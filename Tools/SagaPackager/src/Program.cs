@@ -93,7 +93,22 @@ internal static class Program
             options.LockPath, options.GeneratedOut, options.RuntimeBridgePath);
         SagaProjectKit.Core.CanonicalJson.Write(options.OutPath, report);
         Console.WriteLine($"sagapack resolve-candidate: {report.Status}");
+        WriteFailureDiagnostics(report.Status, report.Diagnostics);
         return report.Status == "Passed" ? Passed : Failed;
+    }
+
+    /// The report file stays the machine contract; stderr carries the same
+    /// diagnostics so a failed invocation is actionable without opening it.
+    private static void WriteFailureDiagnostics(string status,
+        IEnumerable<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+    {
+        if (status == "Passed") return;
+        foreach (var diagnostic in diagnostics)
+        {
+            Console.Error.WriteLine(string.IsNullOrEmpty(diagnostic.Path)
+                ? $"{diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message}"
+                : $"{diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message} [{diagnostic.Path}]");
+        }
     }
 
     private static int RunGenerationRefresh(CommandOptions options)
@@ -112,6 +127,7 @@ internal static class Program
             options.GeneratedOut, options.RuntimeBridgePath);
         SagaProjectKit.Core.CanonicalJson.Write(options.OutPath, report);
         Console.WriteLine($"sagapack generation-refresh: {report.Status}");
+        WriteFailureDiagnostics(report.Status, report.Diagnostics);
         return report.Status == "Passed" ? Passed : Failed;
     }
 
@@ -141,6 +157,7 @@ internal static class Program
             options.ScriptManifestPath);
         SagaProjectKit.Core.CanonicalJson.Write(Path.Combine(options.OutPath, "compile-result.json"), result);
         Console.WriteLine($"sagapack compile-{domain}: {result.Status}");
+        WriteFailureDiagnostics(result.Status, result.Diagnostics);
         return result.Status == "Passed" ? Passed : Failed;
     }
 
@@ -160,6 +177,7 @@ internal static class Program
             options.RuntimeBridgePath);
         SagaProjectKit.Core.CanonicalJson.Write(options.OutPath, report);
         Console.WriteLine($"sagapack resolve: {report.Status}");
+        WriteFailureDiagnostics(report.Status, report.Diagnostics);
         return report.Status == "Passed" ? Passed : Failed;
     }
 
@@ -177,6 +195,7 @@ internal static class Program
             options.RuntimeBridgePath, options.GeneratedOut);
         SagaProjectKit.Core.CanonicalJson.Write(options.OutPath, report);
         Console.WriteLine($"sagapack lock-verify: {report.Status}");
+        WriteFailureDiagnostics(report.Status, report.Diagnostics);
         return report.Status == "Passed" ? Passed : Failed;
     }
 

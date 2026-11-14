@@ -95,3 +95,30 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert rows["collectibles.lowlevel"]["enabled"] is False
         assert rows["collectibles.lowlevel"]["runtimeReadiness"] == "RuntimeBacked"
         assert rows["collectibles.lowlevel"]["blocksSurfaces"] == []
+
+    # A lock that no longer matches the engine distribution must fail closed and
+    # explain itself on stderr, not only inside the report file.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        canonical = root / "ArenaRush"
+        shutil.copytree(arena_root, canonical, ignore=shutil.ignore_patterns("Build", ".saga"))
+        lock_path = canonical / "SagaPackage.lock"
+        surface_id = "com.saga.gameplay.foundation.api-surface"
+        text = lock_path.read_text(encoding="utf-8")
+        marker = text.index(f'"artifactId": "{surface_id}"')
+        hash_start = text.rindex('"artifactHash": "sha256:', 0, marker) + len('"artifactHash": "sha256:')
+        stale = text[:hash_start] + ("0" * 64) + text[hash_start + 64:]
+        assert stale != text
+        lock_path.write_text(stale, encoding="utf-8")
+        report = root / "refresh.json"
+        result = run_cli(
+            "generation-refresh", "--project", str(canonical / "ArenaRush.sagaproj"),
+            "--engine-root", str(repo_root), "--lock", str(lock_path),
+            "--generated-out", str(canonical / "Build/Packages"),
+            "--runtime-bridge", str(runtime_bridge), "--out", str(report))
+        assert result.returncode == 1, result.stderr + result.stdout
+        assert load(report)["status"] == "Failed"
+        assert "Package.Lock.ArtifactHashMismatch" in result.stderr, result.stderr
+        assert surface_id in result.stderr, result.stderr
+        assert lock_path.read_text(encoding="utf-8") == stale
+        assert not (canonical / "Build/Packages/manifests/current.json").exists()

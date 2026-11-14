@@ -144,6 +144,25 @@ function(saga_register_local_test_suites)
             TIMEOUT 60)
     endforeach()
 
+    # A tracked sample lock pins engine-distribution artifact hashes. Verify it
+    # with the staged private packager so a distribution change that was not
+    # re-resolved fails here instead of deep inside product workflows.
+    foreach(_sample IN ITEMS StarterArena ArenaRush)
+        add_test(NAME "Saga${_sample}LockCurrent"
+            COMMAND "${SAGA_DOTNET_EXECUTABLE}"
+                "${SAGA_MANAGED_TOOL_RUNTIME_STAGE}/tools/${SAGA_MANAGED_PACKAGER_DIRECTORY}/${SAGA_MANAGED_PACKAGER_ASSEMBLY}.dll"
+                lock-verify
+                --project "${SAGA_ROOT}/Samples/${_sample}/${_sample}.sagaproj"
+                --engine-root "${SAGA_ROOT}"
+                --lock "${SAGA_ROOT}/Samples/${_sample}/SagaPackage.lock"
+                --runtime-bridge "${SAGA_SCRIPT_RUNTIME_BRIDGE_ASSEMBLY}"
+                --out "${CMAKE_BINARY_DIR}/reports/sample-locks/${_sample}.json")
+        set_tests_properties("Saga${_sample}LockCurrent" PROPERTIES
+            LABELS "managed;tool;package;sample"
+            ENVIRONMENT "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
+            TIMEOUT 120)
+    endforeach()
+
     if(TARGET SagaEditorAuthoringModuleTests)
         add_test(NAME StandaloneBuildContractTests
             COMMAND SagaEditorAuthoringModuleTests
@@ -166,7 +185,8 @@ function(saga_register_local_test_suites)
             SagaCiToolTests RepoAuditTests ArchitectureTests CoreModuleTests
             MathModuleTests DiagnosticsModuleTests SagaProjectKitStagedCliSmoke
             SagaScriptStagedCliSmoke SagaPackagerStagedCliSmoke
-            SagaScriptRuntimeContractTests
+            SagaScriptRuntimeContractTests SagaStarterArenaLockCurrent
+            SagaArenaRushLockCurrent
         TARGETS
             SagaCoreModuleTests SagaMathModuleTests SagaDiagnosticsModuleTests
             SagaArchitectureTests SagaScriptRuntimeBridge SagaManagedToolRuntimeStage)
@@ -205,6 +225,7 @@ function(saga_register_local_test_suites)
         TIMEOUT 900
         TESTS SagaProjectKitStagedCliSmoke SagaScriptStagedCliSmoke
             SagaPackagerStagedCliSmoke SagaScriptRuntimeContractTests
+            SagaStarterArenaLockCurrent SagaArenaRushLockCurrent
         TARGETS SagaManagedToolRuntimeStage SagaScriptRuntimeBridge)
 
     saga_define_test_suite(
