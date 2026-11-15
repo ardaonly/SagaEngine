@@ -313,6 +313,137 @@ def test_controlled_edit_plans_exact_constant_initializer() -> None:
         assert candidate[start + 2:] == original[end:]
 
 
+GENERAL_CONTROLLED_SOURCE = (
+    "namespace Game.Rules;\n"
+    "public sealed class Mover {\n"
+    "  private const float Speed = 2.5f;\n"
+    "  private const int Lives = 3;\n"
+    "  private const bool Enabled = true;\n"
+    "  private const string Label = \"Go\";\n"
+    "  private const double Rate = -1.5;\n"
+    "  private const int Ratio = 12 / Lives;\n"
+    "  private const int Hex = 0x10;\n"
+    "  private const string Verbatim = @\"x\";\n"
+    "  private static readonly int Computed = 4;\n"
+    "  private int _state = 5;\n"
+    "  public sealed class Nested { public const int Depth = 2; }\n"
+    "}\n"
+    "public sealed class Generic<T> { private const int Hidden = 1; }\n"
+)
+
+
+def _field(owner: str, name: str) -> str:
+    return f"field://{owner}/{name}/initializer"
+
+
+def test_controlled_projection_covers_every_supported_constant() -> None:
+    with tempfile.TemporaryDirectory(prefix="sagascript-language-") as temporary:
+        root = Path(temporary).resolve()
+        source = GENERAL_CONTROLLED_SOURCE
+        identity = {"documentId": "mover", "documentVersion": 1}
+        opaque_source = "namespace Game; public sealed class Empty { void Run() { } }"
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(root / "Mover.cs"), "text": source}),
+            _request(4, "controlled-projection", root, **identity,
+                     payload={"sourceText": source, "sourceHash": _sha256_text(source)}),
+            _request(5, "controlled-projection", root, **identity,
+                     payload={"sourceText": opaque_source,
+                              "sourceHash": _sha256_text(opaque_source)}),
+            _request(6, "shutdown", root),
+        ]
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        projection = next(item for item in responses if item["requestId"] == 4)["payload"]
+        assert projection["opaque"] is False
+        fields = {item["fieldId"]: item for item in projection["editableFields"]}
+        owner = "Game.Rules.Mover"
+        assert set(fields) == {
+            _field(owner, "Speed"), _field(owner, "Lives"), _field(owner, "Enabled"),
+            _field(owner, "Label"), _field(owner, "Rate"),
+            _field(owner + ".Nested", "Depth"),
+        }, sorted(fields)
+        expected = {
+            "Speed": ("Single", "2.5f", "2.5"), "Lives": ("Int32", "3", "3"),
+            "Enabled": ("Boolean", "true", "true"), "Label": ("String", '"Go"', "Go"),
+            "Rate": ("Double", "-1.5", "-1.5"),
+        }
+        encoded = source.encode("utf-8")
+        for name, (value_type, literal, edit_value) in expected.items():
+            item = fields[_field(owner, name)]
+            assert item["name"] == name and item["containingSymbol"] == owner
+            assert item["valueType"] == value_type
+            assert item["value"] == literal and item["editValue"] == edit_value
+            assert item["initializerRole"] == "ConstantInitializerLiteral"
+            assert encoded[item["startByte"]:item["endByte"]].decode("utf-8") == literal
+            assert item["checksum"] == _sha256_text(literal)
+        empty = next(item for item in responses if item["requestId"] == 5)["payload"]
+        assert empty["opaque"] is True and empty["editableFields"] == []
+        assert "supported literal initializer" in empty["opaqueReason"]
+
+
+def test_controlled_edit_plans_each_supported_type_exactly() -> None:
+    with tempfile.TemporaryDirectory(prefix="sagascript-language-") as temporary:
+        root = Path(temporary).resolve()
+        source = GENERAL_CONTROLLED_SOURCE
+        identity = {"documentId": "mover", "documentVersion": 1}
+        owner = "Game.Rules.Mover"
+        requested = [
+            ("Speed", 4, "4.0f"), ("Lives", -2, "-2"), ("Enabled", False, "false"),
+            ("Label", 'Say "hi"\n', '"Say \\"hi\\"\\n"'), ("Rate", 0.25, "0.25"),
+        ]
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(root / "Mover.cs"), "text": source}),
+        ]
+        for index, (name, value, _) in enumerate(requested):
+            messages.append(_request(10 + index, "controlled-edit/plan", root, **identity,
+                                     payload={"fieldId": _field(owner, name), "value": value}))
+        messages += [
+            # A syntactically valid literal that breaks compilation is planned but refused.
+            _request(30, "controlled-edit/plan", root, **identity,
+                     payload={"fieldId": _field(owner, "Lives"), "value": 0}),
+            _request(31, "controlled-edit/plan", root, **identity,
+                     payload={"fieldId": _field(owner, "Lives"), "value": "many"}),
+            _request(32, "controlled-edit/plan", root, **identity,
+                     payload={"fieldId": _field(owner, "Hex"), "value": 1}),
+            _request(33, "controlled-edit/plan", root, **identity,
+                     payload={"fieldId": _field(owner, "_state"), "value": 1}),
+            _request(34, "controlled-edit/plan", root, **identity,
+                     payload={"fieldId": _field("Game.Rules.Generic", "Hidden"), "value": 1}),
+            _request(40, "shutdown", root),
+        ]
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        by_id = {item["requestId"]: item for item in responses
+                 if item["messageType"] != "notification"}
+        original = source.encode("utf-8")
+        for index, (name, _, replacement) in enumerate(requested):
+            plan = by_id[10 + index]["payload"]
+            assert by_id[10 + index]["messageType"] == "response", by_id[10 + index]
+            assert plan["accepted"] is True, plan
+            assert plan["replacement"] == replacement, (name, plan["replacement"])
+            candidate = plan["candidateText"].encode("utf-8")
+            start, end = plan["startByte"], plan["endByte"]
+            # Only the initializer bytes change; everything else is byte-identical.
+            assert candidate[:start] == original[:start]
+            assert candidate[start:start + len(replacement.encode())] == replacement.encode()
+            assert candidate[start + len(replacement.encode()):] == original[end:]
+            assert plan["oldChecksum"] == _sha256_text(original[start:end].decode("utf-8"))
+            assert plan["candidateHash"] == _sha256_text(plan["candidateText"])
+        assert by_id[30]["payload"]["accepted"] is False
+        assert by_id[30]["payload"]["replacement"] == "0"
+        assert by_id[31]["messageType"] == "error"
+        assert by_id[31]["payload"]["code"] == "LanguageService.InvalidControlledValue"
+        for request_id in (32, 33, 34):
+            assert by_id[request_id]["messageType"] == "error", by_id[request_id]
+            assert by_id[request_id]["payload"]["code"] == "LanguageService.OpaqueField"
+
+
 def test_controlled_edit_plans_full_arena_rush_source() -> None:
     with tempfile.TemporaryDirectory(prefix="sagascript-language-") as temporary:
         root = Path(temporary).resolve()
@@ -680,6 +811,8 @@ TESTS = (test_reuses_workspace_and_rejects_stale_versions,
          test_all_interactive_features_and_preflight,
          test_malformed_envelope_is_fatal,
          test_controlled_edit_plans_exact_constant_initializer,
+         test_controlled_projection_covers_every_supported_constant,
+         test_controlled_edit_plans_each_supported_type_exactly,
          test_controlled_edit_plans_full_arena_rush_source,
          test_metadata_references_require_containment_and_matching_hash,
          test_package_visibility_filters_features_and_controlled_preflight,

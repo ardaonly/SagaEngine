@@ -5,15 +5,19 @@
 #include "SagaEditor/VisualBlocks/ControlledBlockEditController.h"
 
 #include <QtConcurrent/QtConcurrentRun>
+#include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QFutureWatcher>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -23,6 +27,60 @@
 
 namespace SagaEditor
 {
+namespace
+{
+constexpr const char* kEditorPrefix = "ControlledFieldEditor:";
+constexpr const char* kPreviewPrefix = "ControlledFieldPreview:";
+
+QWidget* CreateFieldEditor(const VisualBlocks::EditableProjectionField& field,
+                           QWidget* parent)
+{
+    if (field.valueType == "Boolean") return new QCheckBox(parent);
+    if (field.valueType == "Int32")
+    {
+        auto* editor = new QSpinBox(parent);
+        editor->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
+        return editor;
+    }
+    if (field.valueType == "Single" || field.valueType == "Double")
+    {
+        auto* editor = new QDoubleSpinBox(parent);
+        editor->setRange(-1.0e12, 1.0e12);
+        editor->setDecimals(6);
+        return editor;
+    }
+    if (field.valueType == "String") return new QLineEdit(parent);
+    return nullptr;
+}
+
+void PresentFieldValue(QWidget* editor, const VisualBlocks::EditableProjectionField& field)
+{
+    const QSignalBlocker blocker(editor);
+    const auto value = QString::fromStdString(field.editValue);
+    if (auto* boolean = qobject_cast<QCheckBox*>(editor))
+        boolean->setChecked(value == QStringLiteral("true"));
+    else if (auto* integer = qobject_cast<QSpinBox*>(editor))
+        integer->setValue(value.toInt());
+    else if (auto* real = qobject_cast<QDoubleSpinBox*>(editor))
+        real->setValue(value.toDouble());
+    else if (auto* text = qobject_cast<QLineEdit*>(editor))
+        text->setText(value);
+}
+
+std::string RequestedFieldValue(const QWidget* editor)
+{
+    if (const auto* boolean = qobject_cast<const QCheckBox*>(editor))
+        return boolean->isChecked() ? "true" : "false";
+    if (const auto* integer = qobject_cast<const QSpinBox*>(editor))
+        return std::to_string(integer->value());
+    if (const auto* real = qobject_cast<const QDoubleSpinBox*>(editor))
+        return QString::number(real->value(), 'g', 15).toStdString();
+    if (const auto* text = qobject_cast<const QLineEdit*>(editor))
+        return text->text().toStdString();
+    return {};
+}
+}
+
 ReadOnlyBlocksWidget::ReadOnlyBlocksWidget(QWidget* parent) : QWidget(parent)
 {
     auto* layout = new QVBoxLayout(this);
@@ -34,40 +92,19 @@ ReadOnlyBlocksWidget::ReadOnlyBlocksWidget(QWidget* parent) : QWidget(parent)
     tree_->header()->setStretchLastSection(false);
     tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    auto* energyCore = new QWidget(this);
-    energyCore->setObjectName(QStringLiteral("EnergyCoreControlledFields"));
-    energyCore->setAccessibleName(QStringLiteral("Energy Core controlled fields"));
-    auto* form = new QFormLayout(energyCore);
-    score_ = new QSpinBox(energyCore);
-    score_->setAccessibleName(QStringLiteral("Energy Core score"));
-    score_->setRange(1, std::numeric_limits<int>::max());
-    score_->setValue(10);
-    respawn_ = new QDoubleSpinBox(energyCore);
-    respawn_->setAccessibleName(QStringLiteral("Energy Core respawn seconds"));
-    respawn_->setRange(0.0, 86400.0);
-    respawn_->setDecimals(6);
-    respawn_->setValue(2.0);
-    previewScore_ = new QPushButton(QStringLiteral("Preview score change"), energyCore);
-    previewRespawn_ = new QPushButton(QStringLiteral("Preview respawn change"), energyCore);
-    form->addRow(QStringLiteral("Energy Core score"), score_);
-    form->addRow(QStringLiteral("Respawn seconds"), respawn_);
-    form->addRow(previewScore_);
-    form->addRow(previewRespawn_);
+    fields_ = new QWidget(this);
+    fields_->setObjectName(QStringLiteral("ControlledFields"));
+    fields_->setAccessibleName(QStringLiteral("Controlled constant fields"));
+    fieldForm_ = new QFormLayout(fields_);
+    noFields_ = new QLabel(QStringLiteral(
+        "No controlled constants in this source. Blocks can edit bool, int, float, "
+        "double, and string constants that have one literal value."), this);
+    noFields_->setObjectName(QStringLiteral("ControlledFieldsEmpty"));
+    noFields_->setWordWrap(true);
     layout->addWidget(status_);
-    layout->addWidget(energyCore);
+    layout->addWidget(fields_);
+    layout->addWidget(noFields_);
     layout->addWidget(tree_, 1);
-    connect(previewScore_, &QPushButton::clicked, this, [this]
-    {
-        PreviewControlledField(
-            "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer",
-            std::to_string(score_->value()));
-    });
-    connect(previewRespawn_, &QPushButton::clicked, this, [this]
-    {
-        PreviewControlledField(
-            "field://ArenaRush.ArenaRushGameMode/EnergyCoreRespawnSeconds/initializer",
-            QString::number(respawn_->value(), 'g', 15).toStdString());
-    });
     RefreshControlledState();
     connect(tree_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item)
     {
@@ -94,31 +131,103 @@ void ReadOnlyBlocksWidget::SetControlledEditing(
 {
     if (planWatcher_ && planWatcher_->isRunning()) planWatcher_->waitForFinished();
     controlledController_ = controller;
+    if (document && rowsDocument_ != document)
+    {
+        // Rows belong to one document; never show another source's constants.
+        // A transient detach (document == nullptr) keeps them, disabled, so a
+        // re-attach of the same document does not rebuild the form.
+        while (fieldForm_->rowCount() > 0) fieldForm_->removeRow(0);
+        rows_.clear();
+        rowsDocument_ = document;
+    }
     controlledDocument_ = document;
+    RebuildControlledFields();
+}
+
+std::vector<VisualBlocks::EditableProjectionField>
+ReadOnlyBlocksWidget::DocumentFields() const
+{
+    std::vector<VisualBlocks::EditableProjectionField> fields;
+    if (!projection_ || !controlledDocument_) return fields;
+    // A project-wide projection carries every source; only constants declared
+    // in the open document can be planned against it.
+    const auto document =
+        controlledDocument_->Snapshot().canonicalSourcePath.generic_string();
+    for (const auto& field : projection_->EditableFields())
+    {
+        const auto& path = field.source.sourcePath;
+        if (path.empty() || !document.ends_with(path)) continue;
+        if (document.size() > path.size() &&
+            document[document.size() - path.size() - 1] != '/') continue;
+        fields.push_back(field);
+    }
+    return fields;
+}
+
+void ReadOnlyBlocksWidget::RebuildControlledFields()
+{
+    if (!projection_ || !controlledDocument_)
+    {
+        // Between projections (dirty, analyzing) and during a transient
+        // document detach the rows stay, disabled.
+        RefreshControlledState();
+        return;
+    }
+    const auto fields = DocumentFields();
+    const bool sameRows = fields.size() == rows_.size() &&
+        std::equal(fields.begin(), fields.end(), rows_.begin(),
+            [](const auto& field, const FieldRow& row)
+            { return field.fieldId == row.fieldId && field.valueType == row.valueType; });
+    if (!sameRows)
+    {
+        while (fieldForm_->rowCount() > 0) fieldForm_->removeRow(0);
+        rows_.clear();
+        for (const auto& field : fields)
+        {
+            auto* row = new QWidget(fields_);
+            auto* rowLayout = new QHBoxLayout(row);
+            rowLayout->setContentsMargins(0, 0, 0, 0);
+            auto* editor = CreateFieldEditor(field, row);
+            if (!editor) { delete row; continue; }
+            const auto fieldId = QString::fromStdString(field.fieldId);
+            editor->setObjectName(QString::fromLatin1(kEditorPrefix) + fieldId);
+            editor->setAccessibleName(QString::fromStdString(
+                field.containingSymbol + "." + field.name));
+            auto* preview = new QPushButton(QStringLiteral("Preview change"), row);
+            preview->setObjectName(QString::fromLatin1(kPreviewPrefix) + fieldId);
+            rowLayout->addWidget(editor, 1);
+            rowLayout->addWidget(preview);
+            auto* label = new QLabel(QString::fromStdString(field.name), fields_);
+            label->setToolTip(QString::fromStdString(
+                field.containingSymbol + " — " + field.valueType + " constant"));
+            fieldForm_->addRow(label, row);
+            rows_.push_back({field.fieldId, field.valueType, editor, preview});
+            connect(preview, &QPushButton::clicked, this,
+                [this, id = field.fieldId, editor]
+                { PreviewControlledField(id, RequestedFieldValue(editor)); });
+        }
+    }
+    for (const auto& field : fields)
+    {
+        const auto row = std::find_if(rows_.begin(), rows_.end(),
+            [&field](const FieldRow& candidate) { return candidate.fieldId == field.fieldId; });
+        if (row != rows_.end()) PresentFieldValue(row->editor, field);
+    }
     RefreshControlledState();
 }
 
 void ReadOnlyBlocksWidget::RefreshControlledState()
 {
-    const bool supported = controlledController_ && controlledDocument_ &&
-        controlledDocument_->Snapshot().canonicalSourcePath.filename() ==
-            "ArenaRushGameMode.cs";
-    const bool scoreSupported = supported && projection_ &&
-        std::ranges::any_of(projection_->EditableFields(), [](const auto& field)
-        {
-            return field.fieldId ==
-                "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer";
-        });
-    const bool respawnSupported = supported && projection_ &&
-        std::ranges::any_of(projection_->EditableFields(), [](const auto& field)
-        {
-            return field.fieldId ==
-                "field://ArenaRush.ArenaRushGameMode/EnergyCoreRespawnSeconds/initializer";
-        });
-    score_->setEnabled(scoreSupported);
-    previewScore_->setEnabled(scoreSupported);
-    respawn_->setEnabled(respawnSupported);
-    previewRespawn_->setEnabled(respawnSupported);
+    const bool planning = planWatcher_ && planWatcher_->isRunning();
+    const bool editable = controlledController_ && controlledDocument_ && projection_ &&
+        !planning;
+    for (const auto& row : rows_)
+    {
+        row.editor->setEnabled(editable);
+        row.preview->setEnabled(editable);
+    }
+    fields_->setVisible(!rows_.empty());
+    noFields_->setVisible(rows_.empty() && projection_ != nullptr);
 }
 
 void ReadOnlyBlocksWidget::PreviewControlledField(
@@ -127,8 +236,6 @@ void ReadOnlyBlocksWidget::PreviewControlledField(
     if (!controlledController_ || !controlledDocument_ ||
         (planWatcher_ && planWatcher_->isRunning())) return;
     SetStatus(QStringLiteral("Planning controlled source edit..."));
-    previewScore_->setEnabled(false);
-    previewRespawn_->setEnabled(false);
     auto* controller = controlledController_;
     auto* document = controlledDocument_;
     planWatcher_ = new QFutureWatcher<ControlledBlockEditPlan>(this);
@@ -151,7 +258,10 @@ void ReadOnlyBlocksWidget::PreviewControlledField(
         auto* diff = new QPlainTextEdit(review);
         diff->setAccessibleName(QStringLiteral("Controlled C# diff"));
         diff->setReadOnly(true);
-        diff->setPlainText(QString::fromStdString(plan.minimalDiff));
+        QString preview = QString::fromStdString(plan.minimalDiff);
+        for (const auto& diagnostic : plan.diagnostics)
+            preview += QStringLiteral("\n") + QString::fromStdString(diagnostic);
+        diff->setPlainText(preview);
         layout->addWidget(diff);
         auto* buttons = new QDialogButtonBox(
             QDialogButtonBox::Apply | QDialogButtonBox::Cancel, review);
@@ -171,13 +281,16 @@ void ReadOnlyBlocksWidget::PreviewControlledField(
         connect(review, &QDialog::rejected, this, [this, controller]
         {
             controller->Cancel();
-            RefreshControlledState();
+            // A refused or cancelled plan leaves source untouched; show it again.
+            RebuildControlledFields();
         });
         review->open();
+        RefreshControlledState();
     });
     planWatcher_->setFuture(QtConcurrent::run(
         [controller, document, fieldId, value]
         { return controller->Plan(*document, fieldId, value); }));
+    RefreshControlledState();
 }
 
 void ReadOnlyBlocksWidget::Present(
@@ -188,21 +301,14 @@ void ReadOnlyBlocksWidget::Present(
     tree_->clear();
     if (!projection_)
     {
-        RefreshControlledState();
+        RebuildControlledFields();
         SetStatus(QStringLiteral("No current projection"));
         return;
-    }
-    for (const auto& field : projection_->EditableFields())
-    {
-        if (field.fieldId.ends_with("/EnergyCoreScore/initializer"))
-            score_->setValue(QString::fromStdString(field.value).toInt());
-        else if (field.fieldId.ends_with("/EnergyCoreRespawnSeconds/initializer"))
-            respawn_->setValue(QString::fromStdString(field.value).toDouble());
     }
     for (const auto& card : projection_->Roots()) AddCard(card, nullptr);
     for (const auto& card : projection_->OpaqueRegions()) AddCard(card, nullptr);
     tree_->expandAll();
-    RefreshControlledState();
+    RebuildControlledFields();
     SetStatus(QStringLiteral("Current controlled projection - revision %1 - %2")
         .arg(QString::fromStdString(projection_->SourceRevision()),
             QString::fromStdString(projection_->PackageGenerationId())));

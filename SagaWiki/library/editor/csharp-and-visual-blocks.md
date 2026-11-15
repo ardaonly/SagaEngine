@@ -44,9 +44,25 @@ High-level scripting contracts are the default authoring surface. Low-level life
 ## Current surface boundary
 
 The production `Code Box` presents canonical `C#` and
-`Blocks — Read-only projection` tabs. The read-only label is a product contract:
-the current Blocks view can navigate and explain analyzed source, but it cannot
-mutate C#.
+`Blocks - Controlled C# authoring` tabs. Blocks shows the analyzed source as
+cards and offers exactly one kind of edit today: replacing the literal
+initializer of a constant.
+
+A constant is a controlled field when it is declared `const` in a non-generic
+type, its type is `bool`, `int`, `float`, `double`, or `string`, and its
+initializer is one plain literal (an optional leading minus for numbers, a
+regular quoted string for text). Hexadecimal, verbatim, raw, interpolated, and
+computed initializers, and every other declaration, statement, and expression,
+stay opaque: they are shown and navigable but not editable from Blocks.
+
+An edit is planned by the language service, reviewed as a diff, and applied as
+one document transaction that replaces only the initializer bytes. It is
+refused when the value does not parse for the field type, when the candidate
+source introduces a new compile error or a disabled-package reference, or when
+the document, span checksum, or package generation changed after planning.
+Applied edits share Editor Undo/Redo with typed C# edits and are saved,
+compiled, and played like any other source change. Blocks never run and are
+never stored as a second source.
 
 Code Box capability routing is explicit by module language. The C# backend supplies
 source editing, diagnostics, navigation, projection, and controlled-edit services.

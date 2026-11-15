@@ -266,7 +266,7 @@ playable core only.
 
 ## Non-claims
 
-The current surface does not establish a finished editor, stable public editor SDK, arbitrary plugin ecosystem, complete scene/prefab/world authoring, safe undo for every operation, hosted collaboration, maximum customization, editable Visual Blocks, generalized recovery for every document kind, arbitrary-project preparation equivalence, or production packaging. Public manager/widget/host types can be transitional and require later visibility audit.
+The current surface does not establish a finished editor, stable public editor SDK, arbitrary plugin ecosystem, complete scene/prefab/world authoring, safe undo for every operation, hosted collaboration, maximum customization, general editable Visual Blocks beyond literal constant initializers, generalized recovery for every document kind, arbitrary-project preparation equivalence, or production packaging. Public manager/widget/host types can be transitional and require later visibility audit.
 
 ## Change checklist
 

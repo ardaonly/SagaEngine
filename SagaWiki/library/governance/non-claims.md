@@ -21,7 +21,7 @@ SagaEngine contains substantial foundations, but foundations must not be describ
 - no finished end-to-end editor product;
 - no complete asset/scene workflow across all intended formats;
 - no generalized crash recovery beyond the current text-document journal contract;
-- no editable Visual Blocks UI or second visual runtime;
+- no general editable Visual Blocks UI (Blocks edit only literal constant initializers; statements, calls, and control flow are view-only) and no second visual runtime;
 - no shipped production collaborative editing service;
 - no hosted collaboration security, tenancy, or operations claim;
 - Visual Blocks are not a second runtime or graph VM.
@@ -46,8 +46,8 @@ SagaEngine contains substantial foundations, but foundations must not be describ
   first-playable core: saved canonical source is prepared into verified artifacts,
   the runtime HUD shows the configured interaction label, the logical interaction
   opens and closes the scripted door, and a structured runtime result is returned.
-  Its read-only block projection and text recovery are bounded evidence; they do
-  not demonstrate editable Visual Blocks, recovery for every document type,
+  Its block projection and text recovery are bounded evidence; they do
+  not demonstrate general editable Visual Blocks, recovery for every document type,
   production packaging, or general compatibility with arbitrary projects;
 - generated files and evidence reports are not independent source authorities;
 - historical plans, inventories, audits, and migration closures are not current capability descriptions.

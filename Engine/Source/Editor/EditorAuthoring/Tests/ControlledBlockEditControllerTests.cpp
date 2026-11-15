@@ -68,9 +68,17 @@ TEST(ControlledBlockEditControllerTests, PlansAppliesRejectsStaleAndSharesUndo)
     auto& document = *workspace.Scripts().front();
     const auto initialProjection = controller.AnalyzeProjection(document);
     ASSERT_TRUE(initialProjection.Succeeded()) << initialProjection.diagnostic;
-    EXPECT_EQ(initialProjection.projection->EditableFields().size(), 2u);
+    ASSERT_EQ(initialProjection.projection->EditableFields().size(), 2u);
+    EXPECT_EQ(initialProjection.projection->EditableFields()[0].name, "EnergyCoreScore");
+    EXPECT_EQ(initialProjection.projection->EditableFields()[0].valueType, "Int32");
+    EXPECT_EQ(initialProjection.projection->EditableFields()[1].editValue, "2.0");
+    ASSERT_EQ(initialProjection.projection->Roots().size(), 1u);
+    EXPECT_EQ(initialProjection.projection->Roots()[0].Id(),
+        "controlled://ArenaRush.ArenaRushGameMode");
+    EXPECT_EQ(initialProjection.projection->Roots()[0].Children().size(), 2u);
+    EXPECT_TRUE(initialProjection.projection->OpaqueRegions().empty());
     const auto invalid = controller.Plan(document,
-        "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer", "0");
+        "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer", "many");
     EXPECT_FALSE(invalid.accepted);
     EXPECT_EQ(controller.State(),
         SagaEditor::ControlledBlockEditState::SemanticRejected);
@@ -110,6 +118,95 @@ TEST(ControlledBlockEditControllerTests, PlansAppliesRejectsStaleAndSharesUndo)
     Write(scriptPath, source + "// external\n");
     EXPECT_FALSE(controller.Apply(document, external));
     EXPECT_EQ(controller.State(), SagaEditor::ControlledBlockEditState::Conflict);
+    language.Shutdown();
+    fs::remove_all(root);
+}
+
+TEST(ControlledBlockEditControllerTests, ProjectsAndEditsAnyTypedConstantOfAnySource)
+{
+    const auto root = fs::temp_directory_path() /
+        ("saga-controlled-general-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto projectPath = root / "Project.sagaproj";
+    const std::string source =
+        "namespace Game;\n"
+        "public sealed class Lift {\n"
+        "    private const float Speed = 2.5f;\n"
+        "    private const bool Loops = true;\n"
+        "    private const string Label = \"Kat\";\n"
+        "    private const int Computed = 1 + 2;\n"
+        "}\n";
+    Write(projectPath, "{}\n");
+    Write(root / "SagaPackage.lock", "{}\n");
+    Write(root / "Scripts/Lift.cs", source);
+    Write(root / "Scripts/Plain.cs", "namespace Game; public sealed class Plain { void Run() { } }\n");
+    auto client = std::make_shared<PassedProjectClient>();
+    client->result.passed = true;
+    client->result.project.projectId = "controlled-general-project";
+    client->result.project.displayName = "Controlled General";
+    client->result.project.projectRoot = root;
+    client->result.project.manifestPath = projectPath;
+    client->result.project.sources = {
+        {"scriptFolder", "scripts", "csharp", "Scripts", root / "Scripts"}};
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(projectPath));
+    ASSERT_EQ(workspace.Scripts().size(), 2u);
+    SagaEditor::EditorDiagnosticsService diagnostics;
+    SagaEditor::SagaScriptLanguageServiceSession language(workspace, diagnostics);
+    language.Refresh();
+    ASSERT_EQ(language.State(), SagaEditor::LanguageServiceState::Ready)
+        << language.LastDiagnostic();
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::ControlledBlockEditController controller(language, journal);
+    SagaEditor::CSharpSourceDocument* lift = nullptr;
+    SagaEditor::CSharpSourceDocument* plain = nullptr;
+    for (const auto& script : workspace.Scripts())
+        (script->Snapshot().canonicalSourcePath.filename() == "Lift.cs" ? lift : plain) =
+            script.get();
+    ASSERT_NE(lift, nullptr);
+    ASSERT_NE(plain, nullptr);
+
+    const auto projection = controller.AnalyzeProjection(*lift);
+    ASSERT_TRUE(projection.Succeeded()) << projection.diagnostic;
+    const auto& fields = projection.projection->EditableFields();
+    ASSERT_EQ(fields.size(), 3u);
+    EXPECT_EQ(fields[0].fieldId, "field://Game.Lift/Speed/initializer");
+    EXPECT_EQ(fields[0].valueType, "Single");
+    EXPECT_EQ(fields[0].editValue, "2.5");
+    EXPECT_EQ(fields[1].valueType, "Boolean");
+    EXPECT_EQ(fields[2].valueType, "String");
+    EXPECT_EQ(fields[2].editValue, "Kat");
+    EXPECT_EQ(source.substr(fields[2].source.startByte,
+        fields[2].source.endByte - fields[2].source.startByte), "\"Kat\"");
+
+    const auto opaque = controller.AnalyzeProjection(*plain);
+    ASSERT_TRUE(opaque.Succeeded()) << opaque.diagnostic;
+    EXPECT_TRUE(opaque.projection->EditableFields().empty());
+    EXPECT_TRUE(opaque.projection->Roots().empty());
+    ASSERT_EQ(opaque.projection->OpaqueRegions().size(), 1u);
+
+    struct Edit { const char* field; const char* value; const char* expected; };
+    for (const Edit& edit : {
+             Edit{"field://Game.Lift/Speed/initializer", "4", "Speed = 4.0f;"},
+             Edit{"field://Game.Lift/Loops/initializer", "false", "Loops = false;"},
+             Edit{"field://Game.Lift/Label/initializer", "Çatı \"A\"",
+                  "Label = \"Çatı \\\"A\\\"\";"}})
+    {
+        const auto plan = controller.Plan(*lift, edit.field, edit.value);
+        ASSERT_TRUE(plan.accepted) << edit.field << ": " <<
+            (plan.diagnostics.empty() ? controller.Diagnostic() : plan.diagnostics.front());
+        ASSERT_TRUE(controller.Apply(*lift, plan)) << controller.Diagnostic();
+        EXPECT_NE(lift->Text().find(edit.expected), std::string::npos) << lift->Text();
+        language.Refresh();
+    }
+    // Everything outside the three initializers is untouched.
+    EXPECT_NE(lift->Text().find("private const int Computed = 1 + 2;"), std::string::npos);
+    const auto computed = controller.Plan(*lift,
+        "field://Game.Lift/Computed/initializer", "5");
+    EXPECT_FALSE(computed.accepted);
+    EXPECT_EQ(controller.State(), SagaEditor::ControlledBlockEditState::OpaqueReadOnly);
+    journal.Undo(); journal.Undo(); journal.Undo();
+    EXPECT_EQ(lift->Text(), source);
     language.Shutdown();
     fs::remove_all(root);
 }

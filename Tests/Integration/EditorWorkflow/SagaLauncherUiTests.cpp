@@ -6,6 +6,18 @@
 
 namespace
 {
+QSpinBox* ScoreEditor(QWidget* fields)
+{
+    return fields->findChild<QSpinBox*>(QStringLiteral(
+        "ControlledFieldEditor:field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer"));
+}
+
+QDoubleSpinBox* RespawnEditor(QWidget* fields)
+{
+    return fields->findChild<QDoubleSpinBox*>(QStringLiteral(
+        "ControlledFieldEditor:field://ArenaRush.ArenaRushGameMode/EnergyCoreRespawnSeconds/initializer"));
+}
+
 TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
 {
     if (QApplication::platformName() != QStringLiteral("xcb"))
@@ -55,18 +67,18 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
         {
             for (auto* candidate : codeDock->findChildren<QWidget*>())
                 if (candidate->accessibleName() ==
-                    QStringLiteral("Energy Core controlled fields"))
+                    QStringLiteral("Controlled constant fields"))
                 {
                     energyCore = candidate;
                     break;
                 }
-            return energyCore &&
-                energyCore->findChild<QSpinBox*>()->isEnabled() &&
-                energyCore->findChild<QDoubleSpinBox*>()->isEnabled();
+            return energyCore && ScoreEditor(energyCore) && RespawnEditor(energyCore) &&
+                ScoreEditor(energyCore)->isEnabled() &&
+                RespawnEditor(energyCore)->isEnabled();
         }));
         ASSERT_TRUE(WaitUntil([analyze] { return analyze->isEnabled(); }, 60000));
-        EXPECT_EQ(energyCore->findChild<QSpinBox*>()->value(), 10);
-        EXPECT_DOUBLE_EQ(energyCore->findChild<QDoubleSpinBox*>()->value(), 2.0);
+        EXPECT_EQ(ScoreEditor(energyCore)->value(), 10);
+        EXPECT_DOUBLE_EQ(RespawnEditor(energyCore)->value(), 2.0);
         auto* tabs = codeDock->findChild<QTabWidget*>();
         ASSERT_NE(tabs, nullptr);
         ASSERT_EQ(tabs->count(), 2);
@@ -178,19 +190,20 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
         editor->setPlainText(originalSource);
         ASSERT_TRUE(WaitUntil([energyCore, diagnosticList]
         {
-            if (!energyCore->findChild<QSpinBox*>()->isEnabled() ||
-                !energyCore->findChild<QDoubleSpinBox*>()->isEnabled()) return false;
+            if (!ScoreEditor(energyCore) || !RespawnEditor(energyCore) ||
+                !ScoreEditor(energyCore)->isEnabled() ||
+                !RespawnEditor(energyCore)->isEnabled()) return false;
             return !ListContains(diagnosticList,
                 {"CS0246", "CS1002", "CS0116"});
         }));
 
         tabs->setCurrentIndex(1);
-        auto* score = energyCore->findChild<QSpinBox*>();
-        auto* respawn = energyCore->findChild<QDoubleSpinBox*>();
-        auto* previewScore = FindButton(energyCore,
-            QStringLiteral("Preview score change"));
-        auto* previewRespawn = FindButton(energyCore,
-            QStringLiteral("Preview respawn change"));
+        auto* score = ScoreEditor(energyCore);
+        auto* respawn = RespawnEditor(energyCore);
+        auto* previewScore = energyCore->findChild<QPushButton*>(QStringLiteral(
+            "ControlledFieldPreview:field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer"));
+        auto* previewRespawn = energyCore->findChild<QPushButton*>(QStringLiteral(
+            "ControlledFieldPreview:field://ArenaRush.ArenaRushGameMode/EnergyCoreRespawnSeconds/initializer"));
         ASSERT_NE(previewScore, nullptr);
         ASSERT_NE(previewRespawn, nullptr);
         score->setValue(20);

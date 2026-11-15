@@ -407,15 +407,19 @@ internal static class LanguageService
             Document document, Envelope request,
             PackageVisibilityCatalog visibility, CancellationToken cancellation)
         {
-            const string scoreField = "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer";
             var fieldId = request.Payload?["fieldId"]?.GetValue<string>() ??
                 throw new ProtocolException("LanguageService.InvalidPayload", "controlled-edit/plan requires fieldId.");
-            var replacement = fieldId == scoreField
-                ? NormalizeInteger(request.Payload?["value"])
-                : NormalizeDouble(request.Payload?["value"]);
-            var resolved = await ResolveControlledFieldAsync(document, fieldId, cancellation);
-            var fieldName = resolved.Field.Name;
-            var initializer = resolved.Initializer;
+            var field = await ResolveControlledFieldAsync(document, fieldId, cancellation);
+            string replacement;
+            try
+            {
+                replacement = ControlledFieldCatalog.FormatReplacement(field, request.Payload?["value"]);
+            }
+            catch (ControlledValueException error)
+            {
+                throw new ProtocolException("LanguageService.InvalidControlledValue", error.Message);
+            }
+            var initializer = field.Initializer;
 
             var text = await document.GetTextAsync(cancellation);
             var source = text.ToString();
@@ -435,24 +439,25 @@ internal static class LanguageService
                 node?["id"]?.GetValue<string>() ==
                     "Script.PackageVisibility.DisabledModule");
             blocked = blocked || !packageVisibilityPassed;
-            var startByte = Encoding.UTF8.GetByteCount(source.AsSpan(0, initializer.Span.Start));
-            var oldBytes = Encoding.UTF8.GetBytes(oldValue);
+            var span = ControlledFieldCatalog.ByteSpan(source, field);
             return new JsonObject
             {
                 ["accepted"] = !blocked,
                 ["fieldId"] = fieldId,
-                ["containingSymbol"] = resolved.ContainingType.ToDisplayString(),
+                ["name"] = field.Name,
+                ["valueType"] = field.ValueType,
+                ["containingSymbol"] = field.ContainingSymbol,
                 ["documentId"] = request.DocumentId,
                 ["documentVersion"] = request.DocumentVersion,
                 ["projectSnapshotIdentity"] = request.ProjectSnapshotIdentity,
-                ["startByte"] = startByte,
-                ["endByte"] = startByte + oldBytes.Length,
-                ["oldChecksum"] = Hash(oldBytes),
+                ["startByte"] = span.StartByte,
+                ["endByte"] = span.EndByte,
+                ["oldChecksum"] = span.Checksum,
                 ["oldValue"] = oldValue,
                 ["replacement"] = replacement,
                 ["candidateHash"] = Hash(Encoding.UTF8.GetBytes(candidate)),
                 ["candidateText"] = candidate,
-                ["minimalDiff"] = $"- {fieldName} = {oldValue}\n+ {fieldName} = {replacement}",
+                ["minimalDiff"] = $"- {field.Name} = {oldValue}\n+ {field.Name} = {replacement}",
                 ["diagnostics"] = diagnostics,
                 ["parsePassed"] = !blocked,
                 ["semanticPassed"] = !blocked,
@@ -468,8 +473,6 @@ internal static class LanguageService
         private static async Task<JsonNode> ControlledProjectionAsync(
             Document document, Envelope request, CancellationToken cancellation)
         {
-            const string scoreField = "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer";
-            const string respawnField = "field://ArenaRush.ArenaRushGameMode/EnergyCoreRespawnSeconds/initializer";
             var sourceText = request.Payload?["sourceText"]?.GetValue<string>() ??
                 throw new ProtocolException("LanguageService.InvalidPayload",
                     "controlled-projection requires exact sourceText.");
@@ -483,37 +486,27 @@ internal static class LanguageService
             Require(source == sourceText,
                 "LanguageService.CandidateIdentityChanged",
                 "Controlled projection source identity changed.");
+            var root = await document.GetSyntaxRootAsync(cancellation) ??
+                throw new ProtocolException("LanguageService.SyntaxUnavailable",
+                    "Controlled projection requires a C# syntax tree.");
             var fields = new JsonArray();
-            foreach (var definition in new[]
+            foreach (var field in ControlledFieldCatalog.Enumerate(root))
             {
-                (Id: scoreField, ValueType: "Int32", Minimum: "1"),
-                (Id: respawnField, ValueType: "Double", Minimum: "0.0")
-            })
-            {
-                try
+                var span = ControlledFieldCatalog.ByteSpan(source, field);
+                fields.Add(new JsonObject
                 {
-                    var resolved = await ResolveControlledFieldAsync(document, definition.Id, cancellation);
-                    var initializer = resolved.Initializer;
-                    var oldValue = source.Substring(initializer.Span.Start, initializer.Span.Length);
-                    var startByte = Encoding.UTF8.GetByteCount(source.AsSpan(0, initializer.Span.Start));
-                    var bytes = Encoding.UTF8.GetBytes(oldValue);
-                    fields.Add(new JsonObject
-                    {
-                        ["fieldId"] = definition.Id,
-                        ["valueType"] = definition.ValueType,
-                        ["minimum"] = definition.Minimum,
-                        ["containingSymbol"] = resolved.ContainingType.ToDisplayString(),
-                        ["initializerRole"] = "ConstantInitializerLiteral",
-                        ["startByte"] = startByte,
-                        ["endByte"] = startByte + bytes.Length,
-                        ["checksum"] = Hash(bytes),
-                        ["value"] = oldValue
-                    });
-                }
-                catch (ProtocolException)
-                {
-                    // A changed source shape is represented as an opaque projection.
-                }
+                    ["fieldId"] = field.FieldId,
+                    ["name"] = field.Name,
+                    ["valueType"] = field.ValueType,
+                    ["minimum"] = "",
+                    ["containingSymbol"] = field.ContainingSymbol,
+                    ["initializerRole"] = ControlledFieldCatalog.InitializerRole,
+                    ["startByte"] = span.StartByte,
+                    ["endByte"] = span.EndByte,
+                    ["checksum"] = span.Checksum,
+                    ["value"] = field.LiteralText,
+                    ["editValue"] = field.EditValue
+                });
             }
             return new JsonObject
             {
@@ -522,66 +515,21 @@ internal static class LanguageService
                 ["projectSnapshotIdentity"] = request.ProjectSnapshotIdentity,
                 ["sourceHash"] = sourceHash,
                 ["editableFields"] = fields,
-                ["opaque"] = fields.Count != 2,
-                ["opaqueReason"] = fields.Count == 2 ? "" :
-                    "Supported constant initializer shape is unavailable."
+                ["opaque"] = fields.Count == 0,
+                ["opaqueReason"] = fields.Count == 0 ? ControlledFieldCatalog.UnsupportedReason : ""
             };
         }
 
         private static async Task<ControlledField> ResolveControlledFieldAsync(
             Document document, string fieldId, CancellationToken cancellation)
         {
-            const string scoreField = "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer";
-            const string respawnField = "field://ArenaRush.ArenaRushGameMode/EnergyCoreRespawnSeconds/initializer";
-            var fieldName = fieldId switch
-            {
-                scoreField => "EnergyCoreScore",
-                respawnField => "EnergyCoreRespawnSeconds",
-                _ => throw new ProtocolException("LanguageService.OpaqueField", "Field is not a supported controlled edit surface.")
-            };
-            var compilation = await document.Project.GetCompilationAsync(cancellation);
-            var type = compilation?.GetTypeByMetadataName("ArenaRush.ArenaRushGameMode") ??
-                throw new ProtocolException("LanguageService.FieldShapeChanged", "Containing type is unavailable.");
-            var field = type.GetMembers(fieldName).OfType<IFieldSymbol>().SingleOrDefault();
-            Require(field is { IsConst: true }, "LanguageService.FieldShapeChanged", "Controlled field must remain a unique constant.");
-            var syntax = await field!.DeclaringSyntaxReferences.Single().GetSyntaxAsync(cancellation);
-            Require(syntax is VariableDeclaratorSyntax { Initializer: not null },
-                "LanguageService.FieldShapeChanged", "Controlled field initializer is unavailable.");
-            var initializer = ((VariableDeclaratorSyntax)syntax).Initializer!.Value;
-            Require(initializer is LiteralExpressionSyntax,
-                "LanguageService.FieldShapeChanged", "Controlled field initializer must remain a literal.");
-            Require(fieldId != scoreField || field.Type.SpecialType == SpecialType.System_Int32,
-                "LanguageService.FieldShapeChanged", "EnergyCoreScore must remain an int constant.");
-            Require(fieldId != respawnField || field.Type.SpecialType == SpecialType.System_Double,
-                "LanguageService.FieldShapeChanged", "EnergyCoreRespawnSeconds must remain a double constant.");
-            return new ControlledField(type, field, initializer);
-        }
-
-        private sealed record ControlledField(
-            INamedTypeSymbol ContainingType, IFieldSymbol Field, ExpressionSyntax Initializer);
-
-        private static string NormalizeInteger(JsonNode? value)
-        {
-            var parsed = value is JsonValue json && json.TryGetValue<int>(out var number)
-                ? number
-                : int.TryParse(value?.ToString(), NumberStyles.Integer,
-                    CultureInfo.InvariantCulture, out number) ? number : 0;
-            Require(parsed >= 1, "LanguageService.InvalidControlledValue", "Integer value must be at least 1.");
-            return parsed.ToString(CultureInfo.InvariantCulture);
-        }
-
-        private static string NormalizeDouble(JsonNode? value)
-        {
-            var parsed = value is JsonValue json && json.TryGetValue<double>(out var number)
-                ? number
-                : double.TryParse(value?.ToString(), NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out number) ? number : double.NaN;
-            Require(double.IsFinite(parsed) && parsed >= 0,
-                "LanguageService.InvalidControlledValue", "Double value must be finite and non-negative.");
-            var normalized = parsed.ToString("R", CultureInfo.InvariantCulture);
-            if (!normalized.Contains('.') && !normalized.Contains('E') && !normalized.Contains('e'))
-                normalized += ".0";
-            return normalized;
+            var root = await document.GetSyntaxRootAsync(cancellation) ??
+                throw new ProtocolException("LanguageService.SyntaxUnavailable",
+                    "Controlled edits require a C# syntax tree.");
+            return ControlledFieldCatalog.Find(root, fieldId) ??
+                throw new ProtocolException("LanguageService.OpaqueField",
+                    "Field is not a supported controlled edit surface: it must be a constant " +
+                    "of type bool, int, float, double, or string with one plain literal initializer.");
         }
 
         private static string Hash(ReadOnlySpan<byte> bytes) =>

@@ -110,6 +110,12 @@ def test_project_worker_is_deterministic_across_clean_roots() -> None:
         assert projection["roots"][0]["displayName"] == "WHEN Interact"
         assert projection["roots"][0]["children"][0]["displayName"] == "set boolean state"
         assert projection["roots"][0]["children"][0]["stateKey"] == "door.target-open"
+        starter_fields = {item["name"]: item for item in projection["editableFields"]}
+        assert set(starter_fields) == {"ClosedHeight", "OpenHeight", "Speed", "TargetOpenState"}
+        assert starter_fields["Speed"]["fieldId"] == \
+            "field://StarterArena.DoorController/Speed/initializer"
+        assert starter_fields["TargetOpenState"]["valueType"] == "String"
+        assert starter_fields["TargetOpenState"]["editValue"] == "door.target-open"
         assert projection["packageGenerationId"] == first_manifest["packageGenerationId"]
         assert projection["diagnostics"] == []
 
@@ -133,9 +139,14 @@ def test_arena_rush_worker_aggregates_contract_only_surfaces() -> None:
         assert projection["controlledEdits"] is True
         fields = {item["fieldId"]: item for item in projection["editableFields"]}
         assert set(fields) == {
+            "field://ArenaRush.ArenaRushGameMode/PlayerSpeed/initializer",
             "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer",
             "field://ArenaRush.ArenaRushGameMode/EnergyCoreRespawnSeconds/initializer",
         }
+        speed = fields["field://ArenaRush.ArenaRushGameMode/PlayerSpeed/initializer"]
+        assert speed["valueType"] == "Single" and speed["value"] == "6.0F"
+        assert speed["editValue"] == "6.0" and speed["name"] == "PlayerSpeed"
+        assert speed["sourceFile"] == "Scripts/ArenaRushGameMode.cs"
         assert fields["field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer"]["value"] == "10"
         assert fields["field://ArenaRush.ArenaRushGameMode/EnergyCoreRespawnSeconds/initializer"]["value"] == "2.0"
         assert all(item["checksum"].startswith("sha256:") for item in fields.values())

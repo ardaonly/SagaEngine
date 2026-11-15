@@ -35,7 +35,12 @@ struct EditableProjectionField final
     std::string packageGenerationId;
     std::string packageGenerationHash;
     std::string checksum;
+    /// Initializer exactly as authored (sign, suffix, quotes included).
     std::string value;
+    /// Declared constant name shown to the author.
+    std::string name;
+    /// Plain invariant value for an editor control (no suffix or quotes).
+    std::string editValue;
 
     bool operator==(const EditableProjectionField&) const = default;
 };

@@ -187,15 +187,17 @@ ControlledProjectionResult ControlledBlockEditController::AnalyzeProjection(
             return result;
         }
         const auto project = languageService_.Snapshot();
+        const auto sourceName = source.canonicalSourcePath.filename().generic_string();
         std::vector<VisualBlocks::EditableProjectionField> fields;
-        std::uint64_t firstByte = sourceText.size();
-        std::uint64_t lastByte = 0;
+        // One root card per declaring type, one child card per constant.
+        std::vector<std::pair<std::string, std::vector<VisualBlocks::ProjectionCard>>> owners;
         for (const auto& field : payload.value("editableFields", Json::array()))
         {
             const auto startByte = field.value<std::uint64_t>("startByte", 0);
             const auto endByte = field.value<std::uint64_t>("endByte", 0);
             const auto checksum = field.value("checksum", std::string{});
-            if (endByte <= startByte || endByte > sourceText.size() ||
+            const auto fieldId = field.value("fieldId", std::string{});
+            if (fieldId.empty() || endByte <= startByte || endByte > sourceText.size() ||
                 HashDocumentBytes(sourceText.substr(
                     static_cast<std::size_t>(startByte),
                     static_cast<std::size_t>(endByte - startByte))) != checksum)
@@ -203,39 +205,46 @@ ControlledProjectionResult ControlledBlockEditController::AnalyzeProjection(
                 result.diagnostic = "Controlled projection span identity is invalid.";
                 return result;
             }
-            firstByte = std::min(firstByte, startByte);
-            lastByte = std::max(lastByte, endByte);
             VisualBlocks::ProjectionSourceSpan span{
-                source.canonicalSourcePath.filename().generic_string(), result.sourceHash,
-                startByte, endByte};
-            fields.push_back({field.value("fieldId", std::string{}),
+                sourceName, result.sourceHash, startByte, endByte};
+            const auto owner = field.value("containingSymbol", std::string{});
+            const auto name = field.value("name", std::string{});
+            const auto value = field.value("value", std::string{});
+            auto group = std::find_if(owners.begin(), owners.end(),
+                [&owner](const auto& candidate) { return candidate.first == owner; });
+            if (group == owners.end())
+                group = owners.insert(owners.end(), {owner, {}});
+            group->second.emplace_back(fieldId, "ControlledField", name + " = " + value,
+                project.packageGeneration, span);
+            fields.push_back({fieldId,
                 field.value("valueType", std::string{}),
-                field.value("minimum", std::string{}),
-                field.value("containingSymbol", std::string{}),
+                field.value("minimum", std::string{}), owner,
                 field.value("initializerRole", std::string{}), std::move(span),
                 std::to_string(source.inMemoryRevision), project.packageGeneration,
-                project.packageGeneration, checksum,
-                field.value("value", std::string{})});
+                project.packageGeneration, checksum, value, name,
+                field.value("editValue", std::string{})});
         }
         std::vector<VisualBlocks::ProjectionCard> roots;
         std::vector<VisualBlocks::ProjectionCard> opaque;
-        if (fields.size() == 2)
+        for (auto& [owner, cards] : owners)
         {
-            VisualBlocks::ProjectionSourceSpan span{
-                source.canonicalSourcePath.filename().generic_string(), result.sourceHash,
-                firstByte, lastByte};
-            roots.emplace_back("controlled://ArenaRush/EnergyCore", "ControlledFields",
-                "Energy Core", project.packageGeneration, std::move(span));
+            auto span = cards.front().Source();
+            for (const auto& card : cards)
+            {
+                span.startByte = std::min(span.startByte, card.Source().startByte);
+                span.endByte = std::max(span.endByte, card.Source().endByte);
+            }
+            roots.emplace_back("controlled://" + owner, "ControlledFields",
+                owner + " constants", project.packageGeneration, std::move(span),
+                std::move(cards));
         }
-        else
+        if (fields.empty())
         {
-            VisualBlocks::ProjectionSourceSpan span{
-                source.canonicalSourcePath.filename().generic_string(), result.sourceHash,
+            VisualBlocks::ProjectionSourceSpan span{sourceName, result.sourceHash,
                 0, static_cast<std::uint64_t>(sourceText.size())};
-            opaque.emplace_back("opaque://ArenaRush/CustomSource", "OpaqueCSharp",
+            opaque.emplace_back("opaque://" + sourceName, "OpaqueCSharp",
                 payload.value("opaqueReason", "Unsupported source shape"),
                 project.packageGeneration, std::move(span));
-            fields.clear();
         }
         result.artifactHash = HashDocumentBytes("controlled-projection\n" +
             result.sourceHash + "\n" + std::to_string(source.inMemoryRevision) + "\n" +

@@ -199,7 +199,9 @@ std::shared_ptr<const VisualBlocks::ReadOnlyScriptProjection> LoadProjection(
             field.value("sourceRevision", std::string{}),
             field.value("packageGenerationId", std::string{}),
             field.value("packageGenerationHash", std::string{}), checksum,
-            field.value("value", std::string{})});
+            field.value("value", std::string{}),
+            field.value("name", std::string{}),
+            field.value("editValue", std::string{})});
     }
     return std::make_shared<const VisualBlocks::ReadOnlyScriptProjection>(
         request.projectId, request.project.hash, request.sourceRevision,

@@ -41,20 +41,37 @@ TEST(SagaHomeUiTest,
     ASSERT_NE(analyze, nullptr);
     analyze->click();
 
-    QWidget* energyCore = nullptr;
-    ASSERT_TRUE(WaitUntil([codeDock, &energyCore]
+    const QString scoreId = QStringLiteral(
+        "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer");
+    const QString respawnId = QStringLiteral(
+        "field://ArenaRush.ArenaRushGameMode/EnergyCoreRespawnSeconds/initializer");
+    const QString speedId = QStringLiteral(
+        "field://ArenaRush.ArenaRushGameMode/PlayerSpeed/initializer");
+    const auto editorName = [](const QString& id)
+    { return QStringLiteral("ControlledFieldEditor:") + id; };
+    const auto previewName = [](const QString& id)
+    { return QStringLiteral("ControlledFieldPreview:") + id; };
+    QWidget* controlledFields = nullptr;
+    ASSERT_TRUE(WaitUntil([&]
     {
-        for (auto* candidate : codeDock->findChildren<QWidget*>())
-            if (candidate->accessibleName() ==
-                QStringLiteral("Energy Core controlled fields"))
-                energyCore = candidate;
-        return energyCore && energyCore->findChild<QSpinBox*>()->isEnabled() &&
-            energyCore->findChild<QDoubleSpinBox*>()->isEnabled();
+        controlledFields = codeDock->findChild<QWidget*>(
+            QStringLiteral("ControlledFields"));
+        if (!controlledFields) return false;
+        auto* score = controlledFields->findChild<QSpinBox*>(editorName(scoreId));
+        auto* respawn = controlledFields->findChild<QDoubleSpinBox*>(
+            editorName(respawnId));
+        return score && respawn && score->isEnabled() && respawn->isEnabled();
     }));
     auto* editor = codeDock->findChild<QPlainTextEdit*>(
         QStringLiteral("CodeBoxCSharpEditor"));
-    auto* score = energyCore->findChild<QSpinBox*>();
-    auto* respawn = energyCore->findChild<QDoubleSpinBox*>();
+    auto* score = controlledFields->findChild<QSpinBox*>(editorName(scoreId));
+    auto* respawn = controlledFields->findChild<QDoubleSpinBox*>(editorName(respawnId));
+    // Every supported constant of the behavior is controlled, not a fixed pair.
+    auto* speed = controlledFields->findChild<QDoubleSpinBox*>(editorName(speedId));
+    ASSERT_NE(speed, nullptr);
+    EXPECT_EQ(speed->value(), 6.0);
+    EXPECT_EQ(score->value(), 10);
+    EXPECT_EQ(respawn->value(), 2.0);
     QLabel* blocksStatus = nullptr;
     for (auto* candidate : codeDock->findChildren<QLabel*>())
         if (candidate->accessibleName() == QStringLiteral("Blocks projection status"))
@@ -63,13 +80,13 @@ TEST(SagaHomeUiTest,
     ASSERT_NE(blocksStatus, nullptr);
 
     const auto apply = [&](QAbstractSpinBox* control, double value,
-                           const QString& previewText)
+                           const QString& fieldId)
     {
         if (auto* integer = qobject_cast<QSpinBox*>(control))
             integer->setValue(static_cast<int>(value));
         else
             qobject_cast<QDoubleSpinBox*>(control)->setValue(value);
-        auto* preview = FindButton(energyCore, previewText);
+        auto* preview = controlledFields->findChild<QPushButton*>(previewName(fieldId));
         ASSERT_NE(preview, nullptr);
         preview->click();
         QDialog* review = nullptr;
@@ -84,13 +101,14 @@ TEST(SagaHomeUiTest,
         buttons->button(QDialogButtonBox::Apply)->click();
     };
 
-    apply(score, 20, QStringLiteral("Preview score change"));
+    apply(score, 20, scoreId);
     ASSERT_TRUE(WaitUntil([editor, score]
     {
         return editor->toPlainText().contains("EnergyCoreScore = 20") &&
             score->isEnabled() && score->value() == 20;
-    }));
-    apply(respawn, 0.5, QStringLiteral("Preview respawn change"));
+    })) << "score=" << score->value() << " enabled=" << score->isEnabled()
+        << " status=" << blocksStatus->text().toStdString();
+    apply(respawn, 0.5, respawnId);
     ASSERT_TRUE(WaitUntil([editor, respawn]
     {
         return editor->toPlainText().contains(
@@ -236,16 +254,13 @@ TEST(SagaHomeUiTest,
     analyze = FindButton(codeDock, QStringLiteral("Analyze"));
     ASSERT_NE(analyze, nullptr);
     analyze->click();
-    ASSERT_TRUE(WaitUntil([codeDock]
+    ASSERT_TRUE(WaitUntil([&]
     {
-        for (auto* candidate : codeDock->findChildren<QWidget*>())
-            if (candidate->accessibleName() ==
-                    QStringLiteral("Energy Core controlled fields") &&
-                candidate->findChild<QSpinBox*>()->value() == 20 &&
-                candidate->findChild<QDoubleSpinBox*>()->value() == 0.5 &&
-                candidate->findChild<QSpinBox*>()->isEnabled())
-                return true;
-        return false;
+        auto* reopenedScore = codeDock->findChild<QSpinBox*>(editorName(scoreId));
+        auto* reopenedRespawn = codeDock->findChild<QDoubleSpinBox*>(
+            editorName(respawnId));
+        return reopenedScore && reopenedRespawn && reopenedScore->isEnabled() &&
+            reopenedScore->value() == 20 && reopenedRespawn->value() == 0.5;
     }));
     EXPECT_EQ(SagaEditor::HashDocumentBytes(ReadTextFile(
         scoreRoot / "Scripts/ArenaRushGameMode.cs")), authoredHash);

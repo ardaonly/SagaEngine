@@ -191,7 +191,7 @@ internal static class ProjectWorkerArtifactBuilder
             sourceSpan = method.Span,
             reason = "Unsupported C# remains source-linked and opaque; projection never rewrites authored C#.",
         })).ToArray();
-        var editableFields = ControlledFields(request, sources, behaviors);
+        var editableFields = ControlledFields(request, sources);
         artifacts.Add(JsonArtifact("scripts.block-projection", "blockProjection", "block_projection_v2.json", new
         {
             schemaVersion = 2, common.projectId, common.projectHash, common.sourceRevision,
@@ -267,55 +267,38 @@ internal static class ProjectWorkerArtifactBuilder
     }
 
     private static object[] ControlledFields(ProjectWorkerRequest request,
-        IReadOnlyList<WorkerSourceInput> sources, IReadOnlyList<WorkerBehavior> behaviors)
+        IReadOnlyList<WorkerSourceInput> sources)
     {
-        const string behaviorId = "ArenaRush.ArenaRushGameMode";
-        var behavior = behaviors.SingleOrDefault(item => item.SourceSymbolId == behaviorId);
-        if (behavior is null) return [];
-        var source = sources.SingleOrDefault(item => item.Path == behavior.SourceFile);
-        if (source is null) return [];
         var projectRoot = Path.GetDirectoryName(request.Project.Path) ?? "";
-        var sourcePath = Path.GetFullPath(Path.Combine(projectRoot, source.Path));
-        var text = File.ReadAllText(sourcePath, Encoding.UTF8);
-        var root = CSharpSyntaxTree.ParseText(text).GetCompilationUnitRoot();
-        var type = root.DescendantNodes().OfType<ClassDeclarationSyntax>()
-            .SingleOrDefault(item => item.Identifier.ValueText == "ArenaRushGameMode");
-        if (type is null) return [];
-        var definitions = new[]
-        {
-            (Name: "EnergyCoreScore", Id: "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer",
-                ValueType: "Int32", Minimum: "1"),
-            (Name: "EnergyCoreRespawnSeconds", Id: "field://ArenaRush.ArenaRushGameMode/EnergyCoreRespawnSeconds/initializer",
-                ValueType: "Double", Minimum: "0.0"),
-        };
         var fields = new List<object>();
-        foreach (var definition in definitions)
+        foreach (var source in sources.OrderBy(item => item.Path, StringComparer.Ordinal))
         {
-            var variable = type.Members.OfType<FieldDeclarationSyntax>()
-                .Where(item => item.Modifiers.Any(token =>
-                    token.IsKind(SyntaxKind.ConstKeyword)))
-                .SelectMany(item => item.Declaration.Variables)
-                .SingleOrDefault(item => item.Identifier.ValueText == definition.Name);
-            if (variable?.Initializer?.Value is not LiteralExpressionSyntax literal) continue;
-            var startByte = Encoding.UTF8.GetByteCount(text.AsSpan(0, literal.SpanStart));
-            var valueBytes = Encoding.UTF8.GetBytes(literal.ToString());
-            fields.Add(new
+            var sourcePath = Path.GetFullPath(Path.Combine(projectRoot, source.Path));
+            var text = File.ReadAllText(sourcePath, Encoding.UTF8);
+            var root = CSharpSyntaxTree.ParseText(text).GetCompilationUnitRoot();
+            foreach (var field in ControlledFieldCatalog.Enumerate(root))
             {
-                fieldId = definition.Id,
-                valueType = definition.ValueType,
-                minimum = definition.Minimum,
-                containingSymbol = behaviorId,
-                initializerRole = "ConstantInitializerLiteral",
-                sourceFile = source.Path,
-                sourceHash = source.Hash,
-                sourceRevision = request.SourceRevision,
-                packageGenerationId = request.PackageGenerationId,
-                packageGenerationHash = request.PackageGenerationHash,
-                startByte,
-                endByte = startByte + valueBytes.Length,
-                checksum = "sha256:" + Convert.ToHexString(SHA256.HashData(valueBytes)).ToLowerInvariant(),
-                value = literal.ToString(),
-            });
+                var span = ControlledFieldCatalog.ByteSpan(text, field);
+                fields.Add(new
+                {
+                    fieldId = field.FieldId,
+                    name = field.Name,
+                    valueType = field.ValueType,
+                    minimum = "",
+                    containingSymbol = field.ContainingSymbol,
+                    initializerRole = ControlledFieldCatalog.InitializerRole,
+                    sourceFile = source.Path,
+                    sourceHash = source.Hash,
+                    sourceRevision = request.SourceRevision,
+                    packageGenerationId = request.PackageGenerationId,
+                    packageGenerationHash = request.PackageGenerationHash,
+                    startByte = span.StartByte,
+                    endByte = span.EndByte,
+                    checksum = span.Checksum,
+                    value = field.LiteralText,
+                    editValue = field.EditValue,
+                });
+            }
         }
         return fields.ToArray();
     }
