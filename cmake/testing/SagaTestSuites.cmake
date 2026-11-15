@@ -216,7 +216,9 @@ function(saga_register_local_test_suites)
             SagaEditorCoreModuleTests SagaEditorFrameworkModuleTests
             SagaEditorAuthoringModuleTests SagaVisualBlocksEditorModuleTests
             SagaEditorCollaborationModuleTests SagaEditorExperimentalModuleTests
-            SagaRuntimeHostUnitTests SagaAssetIdentityGeneratorTests)
+            SagaRuntimeHostUnitTests SagaAssetIdentityGeneratorTests
+            # Editor module tests launch the staged managed tools and SagaRuntime.
+            SagaRuntime SagaManagedToolRuntimeStage SagaScriptRuntimeBridge)
 
     saga_define_test_suite(
         NAME managed-tools

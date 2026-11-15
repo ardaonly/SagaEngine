@@ -105,6 +105,7 @@ saga_register_module_tests(EditorAuthoring
     LABELS "unit;editor;authoring"
     SOURCES
         Tests/BehaviorAuthoringCapabilitiesTests.cpp
+        Tests/SamplePackageGenerationEnvironment.cpp
         Tests/EditorAuthoringSpineTests.cpp
         Tests/InspectorEditingTests.cpp
         Tests/StandaloneBuildCoordinatorTests.cpp
