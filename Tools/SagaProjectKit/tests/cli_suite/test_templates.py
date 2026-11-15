@@ -290,7 +290,29 @@ exit 0
         assert destination.exists()
         assert not list(root.glob(".HeavyStderr.saga-staging-*"))
 
+def test_canonical_json_uses_minimal_escaping_shared_with_native_readers() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        plan_path = root / "plan.json"
+        display_name = 'Şato "Oyun" <1>+\'x\' & \\ a\tb'
+        planned = run_cli(
+            "template-plan", "--destination", str(root / "Created"),
+            "--display-name", display_name, "--template-id", "starter-arena",
+            "--template", str(REPO_ROOT / "Samples" / "StarterArena"),
+            "--out", str(plan_path))
+        assert planned.returncode == 0, planned.stderr
+        raw = plan_path.read_bytes()
+        # Only the quote, backslash, and control characters are escaped; native
+        # consumers re-hash canonical documents with the same rule.
+        expected = '"displayName": "Şato \\"Oyun\\" <1>+\'x\' & \\\\ a\\tb"'
+        assert expected.encode("utf-8") in raw, raw.decode("utf-8")
+        assert b"\\u00" not in raw
+        assert raw.endswith(b"}\n") and b"\r" not in raw
+        assert json.loads(raw)["displayName"] == display_name.strip()
+
+
 TESTS = (
+    test_canonical_json_uses_minimal_escaping_shared_with_native_readers,
     test_template_plan_is_non_mutating_and_create_is_atomic,
     test_template_create_rejects_tampered_plan_without_destination,
     test_arena_rush_template_identity_and_substitution,

@@ -16,14 +16,17 @@ public static class CanonicalJson
         return Serialize(node);
     }
 
+    /// Canonical bytes: ordinal key order, two-space indentation, one trailing
+    /// line feed, and minimal JSON string escaping. Native consumers re-hash
+    /// these documents with their own JSON writer, so the escaping is part of
+    /// the contract: only the quote, the backslash, and control characters are
+    /// escaped, and every other character is written as UTF-8.
     public static byte[] Serialize(JsonNode node)
     {
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
-        {
-            WriteNode(writer, node);
-        }
-        return Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(stream.ToArray()).Replace("\r\n", "\n") + "\n");
+        var builder = new StringBuilder();
+        WriteNode(builder, node, 0);
+        builder.Append('\n');
+        return Encoding.UTF8.GetBytes(builder.ToString());
     }
 
     public static string Hash(byte[] bytes) =>
@@ -48,34 +51,82 @@ public static class CanonicalJson
         WriteIndented = true,
     };
 
-    private static void WriteNode(Utf8JsonWriter writer, JsonNode? node)
+    private static void WriteNode(StringBuilder builder, JsonNode? node, int depth)
     {
         if (node is JsonObject obj)
         {
-            writer.WriteStartObject();
+            if (obj.Count == 0)
+            {
+                builder.Append("{}");
+                return;
+            }
+            builder.Append('{');
+            var first = true;
             foreach (var property in obj.OrderBy(item => item.Key, StringComparer.Ordinal))
             {
-                writer.WritePropertyName(property.Key);
-                WriteNode(writer, property.Value);
+                builder.Append(first ? "\n" : ",\n");
+                first = false;
+                builder.Append(' ', (depth + 1) * 2);
+                WriteString(builder, property.Key);
+                builder.Append(": ");
+                WriteNode(builder, property.Value, depth + 1);
             }
-            writer.WriteEndObject();
+            builder.Append('\n').Append(' ', depth * 2).Append('}');
             return;
         }
         if (node is JsonArray array)
         {
-            writer.WriteStartArray();
-            foreach (var item in array)
+            if (array.Count == 0)
             {
-                WriteNode(writer, item);
+                builder.Append("[]");
+                return;
             }
-            writer.WriteEndArray();
+            builder.Append('[');
+            for (var index = 0; index < array.Count; ++index)
+            {
+                builder.Append(index == 0 ? "\n" : ",\n");
+                builder.Append(' ', (depth + 1) * 2);
+                WriteNode(builder, array[index], depth + 1);
+            }
+            builder.Append('\n').Append(' ', depth * 2).Append(']');
             return;
         }
         if (node is null)
         {
-            writer.WriteNullValue();
+            builder.Append("null");
             return;
         }
-        node.WriteTo(writer);
+        if (node.GetValueKind() == JsonValueKind.String)
+        {
+            WriteString(builder, node.GetValue<string>());
+            return;
+        }
+        // Numbers and booleans contain no escapable characters.
+        builder.Append(node.ToJsonString());
+    }
+
+    private static void WriteString(StringBuilder builder, string value)
+    {
+        builder.Append('"');
+        foreach (var character in value)
+        {
+            switch (character)
+            {
+            case '"': builder.Append("\\\""); break;
+            case '\\': builder.Append("\\\\"); break;
+            case '\b': builder.Append("\\b"); break;
+            case '\f': builder.Append("\\f"); break;
+            case '\n': builder.Append("\\n"); break;
+            case '\r': builder.Append("\\r"); break;
+            case '\t': builder.Append("\\t"); break;
+            default:
+                if (character < ' ')
+                    builder.Append("\\u").Append(((int)character).ToString("x4"));
+                else
+                    builder.Append(character);
+                break;
+            }
+        }
+        builder.Append('"');
     }
 }
