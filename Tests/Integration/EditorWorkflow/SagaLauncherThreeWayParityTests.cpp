@@ -33,10 +33,12 @@ nlohmann::json RunPublishedStandalone(
     std::ifstream envelopeInput(envelopePath, std::ios::binary);
     const auto envelope = Json::parse(envelopeInput);
 
+    // The published launcher is the product entry point. No engine checkout
+    // path and no .NET location is passed: the build must carry its own.
     SagaEditor::ToolProcessRequest request;
-    request.executable = run["executable"].get<std::string>();
-    for (const auto& argument : run["arguments"])
-        request.arguments.push_back(argument.get<std::string>());
+    request.executable = build.outputDirectory / "run";
+    EXPECT_TRUE(std::filesystem::is_directory(
+        build.outputDirectory / "runtime/dotnet/host/fxr"));
     request.arguments.push_back("--headless");
     request.arguments.push_back("--smoke-interactions");
     request.workingDirectory = build.outputDirectory / "Project";
@@ -48,11 +50,6 @@ nlohmann::json RunPublishedStandalone(
                              "XDG_RUNTIME_DIR", "LD_LIBRARY_PATH"})
         if (const char* value = std::getenv(name); value && *value)
             request.environment[name] = value;
-    const auto managedRoot = std::filesystem::path(SAGA_BUILD_ROOT) /
-        "ManagedToolRuntime/runtime/dotnet";
-    request.environment["DOTNET_ROOT"] = managedRoot.string();
-    request.environment["DOTNET_ROOT_X64"] = managedRoot.string();
-    request.environment["DOTNET_SYSTEM_GLOBALIZATION_INVARIANT"] = "1";
     request.timeout = std::chrono::seconds(120);
     const auto process = SagaEditor::ToolProcessRunner{}.Run(request);
     EXPECT_TRUE(process.Succeeded()) << process.diagnosticCode << ": "

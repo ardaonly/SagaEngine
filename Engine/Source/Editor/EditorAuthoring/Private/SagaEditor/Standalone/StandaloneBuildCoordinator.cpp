@@ -711,6 +711,19 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
         cleanup(); return result;
     }
 
+    // The published build must run without the engine checkout or a
+    // machine-global .NET: carry the captured private runtime beside it.
+    const auto capturedDotnet = managedStage / "runtime/dotnet";
+    if (std::filesystem::is_directory(capturedDotnet, error) &&
+        !CopyTree(capturedDotnet, candidate / "runtime/dotnet", error))
+    {
+        result.diagnostics.push_back(Diagnostic("Build.Stage.ManagedRuntimeCopyFailed",
+            "The captured private .NET runtime could not be staged: " + error.message(),
+            candidate / "runtime/dotnet"));
+        cleanup(); return result;
+    }
+    error.clear();
+
     if (!execution.localEnvelopePath.empty())
     {
         const auto envelopeRelative = std::filesystem::relative(
@@ -772,6 +785,28 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
     if (!AtomicWriteDocument(candidate / "StandaloneRun.saga.json",
         run.dump(2) + "\n", result.snapshot.snapshotId, error))
     { cleanup(); return result; }
+#ifndef _WIN32
+    // One obvious entry point. The envelope path is relative to the launcher;
+    // the envelope itself still records this publication's absolute paths.
+    const std::string launcher =
+        "#!/bin/sh\n"
+        "# Runs this published Saga build. Extra arguments go to SagaRuntime.\n"
+        "case \"$0\" in */*) root=\"${0%/*}\" ;; *) root=. ;; esac\n"
+        "root=\"$(cd \"$root\" && pwd)\"\n"
+        "exec \"$root/bin/SagaRuntime\" --play-envelope \"$root/Project/Build/Editor/Play/" +
+        source.playSessionId + "/Transport/local-launch-envelope-v1.json\" \"$@\"\n";
+    if (!AtomicWriteDocument(candidate / "run", launcher, result.snapshot.snapshotId, error))
+    { cleanup(); return result; }
+    std::filesystem::permissions(candidate / "run",
+        std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec |
+        std::filesystem::perms::others_exec, std::filesystem::perm_options::add, error);
+    if (error)
+    {
+        result.diagnostics.push_back(Diagnostic(
+            "Build.Stage.LauncherPermissionsFailed", error.message(), candidate / "run"));
+        cleanup(); return result;
+    }
+#endif
 
     if (request.beforePublish) request.beforePublish();
     if (request.cancellationRequested && request.cancellationRequested())

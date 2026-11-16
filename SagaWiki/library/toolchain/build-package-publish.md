@@ -27,6 +27,43 @@ Compilation consumes one materialized snapshot through the existing SagaProjectK
 
 `StandaloneManifest.saga.json` separates publication-time metadata from the stable content identity. Reproducibility is classified only after comparing two outputs from the same snapshot. A content-addressed semantic match is not reported as byte reproducibility when local envelopes, publication paths, or other artifacts differ.
 
+### Building and running a project from the command line
+
+A project is built with one validated profile from its `BuildProfiles.saga.json`.
+The smallest valid file declares a plain standalone build:
+
+```json
+{
+  "schemaVersion": 1,
+  "profiles": [{ "id": "standalone", "kind": "Standalone" }]
+}
+```
+
+`Diagnostics` and `Benchmark` profiles additionally declare measurement
+counters; any declared profile can drive a build. From a configured build tree:
+
+```sh
+build/RelWithDebInfo-0.0.11/bin/SagaStandaloneBuild \
+  --project MyGame/MyGame.sagaproj --profile standalone \
+  --output MyGame-build \
+  --runtime build/RelWithDebInfo-0.0.11/bin/SagaRuntime --rid linux-x64
+MyGame-build/run
+```
+
+Failures are printed as `code: message [path]` on standard error; the JSON
+report goes to standard output. The published directory contains
+`bin/SagaRuntime`, the captured private .NET runtime under `runtime/dotnet`,
+the verified project artifacts under `Project/`, and a `run` launcher. The
+runtime prefers that adjacent private runtime over `DOTNET_ROOT`, and compiled
+gameplay runs with invariant globalization, so `run` needs neither the engine
+checkout nor a machine-global .NET or ICU. Arguments after `run` are passed to
+SagaRuntime (for example `--headless`).
+
+Current limits: the launch envelope records the publication directory's
+absolute paths, so a published build is not relocatable; the runtime binary is
+copied as built (a RelWithDebInfo runtime is large and unstripped); native
+shared-library dependencies of SagaRuntime are not bundled.
+
 This capability builds a verified local standalone project artifact. It does not claim platform signing, installers, cross-machine reproducibility, console targets, or public distribution readiness.
 
 The primary Linux preset is `linux-gcc`. Install dependencies with Conan, then configure and build with CMake. Source lists and link visibility belong to the owning module `CMakeLists.txt`; top-level files should compose modules rather than absorb implementation ownership.

@@ -131,6 +131,17 @@ TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmut
     EXPECT_TRUE(fs::is_regular_file(
         request.outputDirectory / "Project/BuildInputSnapshot.json"));
     EXPECT_TRUE(fs::is_regular_file(request.outputDirectory / "bin/SagaRuntime"));
+    // The publication carries the captured private runtime and one launcher.
+    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory /
+        "runtime/dotnet/host/fxr/10.0.10/libhostfxr.so"));
+    EXPECT_FALSE(fs::exists(request.outputDirectory / "tools"));
+    const auto launcher = request.outputDirectory / "run";
+    ASSERT_TRUE(fs::is_regular_file(launcher));
+    EXPECT_NE(fs::status(launcher).permissions() & fs::perms::owner_exec, fs::perms::none);
+    std::ifstream launcherInput(launcher);
+    const std::string launcherText{std::istreambuf_iterator<char>(launcherInput), {}};
+    EXPECT_NE(launcherText.find("$root/bin/SagaRuntime"), std::string::npos);
+    EXPECT_EQ(launcherText.find(request.outputDirectory.string()), std::string::npos);
     EXPECT_EQ(progress.back().state, StandaloneBuildState::Succeeded);
     EXPECT_EQ(StandaloneBuildCoordinator::CompareReproducibility(result, result).Name(),
               "byte-reproducible");

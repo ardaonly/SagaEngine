@@ -114,6 +114,19 @@ namespace SagaEngine::Scripting
 
 [[nodiscard]] std::filesystem::path DotnetRootFromEnvironment()
 {
+    // A product layout carries its own pinned runtime next to the executable
+    // (<root>/bin/<program>, <root>/runtime/dotnet). It wins over the process
+    // environment so a published build never depends on a machine-global .NET.
+#ifndef _WIN32
+    std::error_code error;
+    const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
+    if (!error)
+    {
+        const auto adjacent = executable.parent_path().parent_path() / "runtime/dotnet";
+        if (std::filesystem::is_directory(adjacent / "host/fxr", error) && !error)
+            return adjacent;
+    }
+#endif
     const char* value = std::getenv("DOTNET_ROOT");
     if (value == nullptr || std::string_view(value).empty())
     {

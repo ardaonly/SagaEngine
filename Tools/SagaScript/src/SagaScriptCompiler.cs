@@ -252,6 +252,13 @@ internal static class SagaScriptCompiler
                 {
                     name = "Microsoft.NETCore.App",
                     version = ToolInfo.RuntimeFrameworkVersion
+                },
+                // Gameplay runs with invariant globalization: results do not
+                // depend on host culture data, and the pinned private runtime
+                // needs no machine-global ICU installation.
+                configProperties = new Dictionary<string, object>
+                {
+                    ["System.Globalization.Invariant"] = true,
                 }
             }
         };
