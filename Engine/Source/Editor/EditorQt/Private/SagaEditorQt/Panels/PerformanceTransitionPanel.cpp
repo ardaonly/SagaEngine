@@ -159,7 +159,10 @@ struct PerformanceTransitionPanel::Impl
         }
         document = loaded.document;
         for (const auto& profile : document.profiles)
-            if (profile.kind == BuildProfileKind::Benchmark)
+            // Benchmark profiles drive measurement and builds; Standalone
+            // profiles drive builds only.
+            if (profile.kind == BuildProfileKind::Benchmark ||
+                profile.kind == BuildProfileKind::Standalone)
                 profiles->addItem(QString::fromStdString(profile.id));
         status->setText(QStringLiteral("Validated %1 profiles (%2).")
             .arg(document.profiles.size()).arg(QString::fromStdString(document.contentHash)));
@@ -286,11 +289,12 @@ struct PerformanceTransitionPanel::Impl
             return;
         }
         if (document.profiles.empty()) Refresh();
-        const auto [verified, diagnostics] = BuildProfiles::CreateRunInput(
+        const auto [verified, diagnostics] = BuildProfiles::CreateBuildInput(
             document, profiles->currentText().toStdString());
         if (!diagnostics.empty())
         {
-            status->setText(QString::fromStdString(diagnostics.front().code));
+            status->setText(QString::fromStdString(
+                diagnostics.front().code + ": " + diagnostics.front().message));
             return;
         }
         const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
