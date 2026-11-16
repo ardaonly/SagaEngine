@@ -16,6 +16,8 @@ enum class BuildProfileKind
 {
     Diagnostics,
     Benchmark,
+    /// Plain standalone build of the project; declares no measurement.
+    Standalone,
 };
 
 struct BuildProfileDiagnostic final
@@ -74,6 +76,14 @@ struct VerifiedBenchmarkRunInput final
     std::string canonicalJson;
 };
 
+/// Identity a standalone build binds: one validated profile of any kind and
+/// the content hash of the document that declares it.
+struct VerifiedBuildProfileInput final
+{
+    std::string profileId;
+    std::string profileHash;
+};
+
 struct BenchmarkStatistics final
 {
     double medianNanoseconds = 0.0;
@@ -90,6 +100,9 @@ public:
         const std::filesystem::path& projectRoot);
     [[nodiscard]] static std::pair<VerifiedBenchmarkRunInput,
         std::vector<BuildProfileDiagnostic>> CreateRunInput(
+        const BuildProfilesDocument& document, std::string_view profileId);
+    [[nodiscard]] static std::pair<VerifiedBuildProfileInput,
+        std::vector<BuildProfileDiagnostic>> CreateBuildInput(
         const BuildProfilesDocument& document, std::string_view profileId);
     [[nodiscard]] static BenchmarkStatistics CalculateStatistics(
         const std::vector<double>& rawNanoseconds);

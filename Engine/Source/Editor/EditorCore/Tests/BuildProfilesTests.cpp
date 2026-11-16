@@ -50,6 +50,38 @@ TEST_F(BuildProfilesTests, LoadsAndConvertsValidatedBenchmarkWithoutProjectMutat
     EXPECT_FALSE(fs::exists(root / "SagaPackage.lock"));
 }
 
+TEST_F(BuildProfilesTests, StandaloneProfileNeedsNoMeasurementAndBindsBuildIdentity)
+{
+    const auto path = Write(
+        R"({"schemaVersion":1,"profiles":[{"id":"standalone","kind":"Standalone"}]})");
+    const auto loaded = BuildProfiles::Load(path, root);
+    ASSERT_TRUE(loaded.succeeded) <<
+        (loaded.diagnostics.empty() ? "" : loaded.diagnostics.front().message);
+    ASSERT_EQ(loaded.document.profiles.size(), 1U);
+    EXPECT_EQ(loaded.document.profiles[0].kind, BuildProfileKind::Standalone);
+    const auto [build, diagnostics] =
+        BuildProfiles::CreateBuildInput(loaded.document, "standalone");
+    EXPECT_TRUE(diagnostics.empty());
+    EXPECT_EQ(build.profileId, "standalone");
+    EXPECT_EQ(build.profileHash, loaded.document.contentHash);
+
+    // A standalone profile is not a benchmark, and an unknown id names the choices.
+    EXPECT_FALSE(BuildProfiles::CreateRunInput(loaded.document, "standalone").second.empty());
+    const auto missing = BuildProfiles::CreateBuildInput(loaded.document, "release");
+    ASSERT_EQ(missing.second.size(), 1U);
+    EXPECT_EQ(missing.second[0].code, "BuildProfiles.ProfileMissing");
+    EXPECT_NE(missing.second[0].message.find("standalone"), std::string::npos);
+
+    const auto absent = BuildProfiles::Load(root / "Missing.saga.json", root);
+    ASSERT_FALSE(absent.succeeded);
+    EXPECT_EQ(absent.diagnostics[0].code, "BuildProfiles.InputInvalid");
+    EXPECT_NE(absent.diagnostics[0].message.find("\"kind\": \"Standalone\""),
+        std::string::npos);
+    const auto unknownKind = BuildProfiles::Load(Write(
+        R"({"schemaVersion":1,"profiles":[{"id":"x","kind":"Release"}]})"), root);
+    EXPECT_FALSE(unknownKind.succeeded);
+}
+
 TEST_F(BuildProfilesTests, RejectsUnknownVersionAmbiguousScenarioAndEscapedEvidence)
 {
     auto unsupported = BuildProfiles::Load(Write(R"({"schemaVersion":2,"profiles":[]})"), root);

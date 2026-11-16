@@ -112,7 +112,9 @@ BuildProfilesLoadResult BuildProfiles::Load(const fs::path& profilePath,
         fs::file_size(profilePath, error) > MaxProfileBytes || error)
     {
         Add(result.diagnostics, "BuildProfiles.InputInvalid",
-            "BuildProfiles.saga.json must be a regular file no larger than 1 MiB.");
+            "BuildProfiles.saga.json must be a regular file no larger than 1 MiB: " +
+            profilePath.string() + ". A minimal file is {\"schemaVersion\": 1, \"profiles\": "
+            "[{\"id\": \"standalone\", \"kind\": \"Standalone\"}]}.");
         return result;
     }
     Json root;
@@ -157,10 +159,11 @@ BuildProfilesLoadResult BuildProfiles::Load(const fs::path& profilePath,
                 "Profile IDs must be unique bounded identifiers.");
         if (kind == "Diagnostics") profile.kind = BuildProfileKind::Diagnostics;
         else if (kind == "Benchmark") profile.kind = BuildProfileKind::Benchmark;
+        else if (kind == "Standalone") profile.kind = BuildProfileKind::Standalone;
         else
         {
             Add(result.diagnostics, "BuildProfiles.KindInvalid",
-                "Profile kind must be Diagnostics or Benchmark.");
+                "Profile kind must be Standalone, Diagnostics, or Benchmark.");
             continue;
         }
         if (value.contains("requestedCounters") && value["requestedCounters"].is_array())
@@ -175,8 +178,9 @@ BuildProfilesLoadResult BuildProfiles::Load(const fs::path& profilePath,
                     "Requested counters must identify a supported measurement counter.");
             profile.requestedCounters.assign(counters.begin(), counters.end());
         }
-        else Add(result.diagnostics, "BuildProfiles.CountersMissing",
-            "Every profile must declare requestedCounters.");
+        else if (profile.kind != BuildProfileKind::Standalone)
+            Add(result.diagnostics, "BuildProfiles.CountersMissing",
+                "Diagnostics and Benchmark profiles must declare requestedCounters.");
 
         if (profile.kind == BuildProfileKind::Benchmark)
         {
@@ -254,6 +258,29 @@ BuildProfiles::CreateRunInput(const BuildProfilesDocument& document, std::string
         {"runtimeMode", output.runtimeMode},
         {"evidencePath", output.evidencePath.generic_string()}};
     output.canonicalJson = value.dump();
+    return {output, diagnostics};
+}
+
+std::pair<VerifiedBuildProfileInput, std::vector<BuildProfileDiagnostic>>
+BuildProfiles::CreateBuildInput(const BuildProfilesDocument& document,
+    std::string_view profileId)
+{
+    VerifiedBuildProfileInput output;
+    std::vector<BuildProfileDiagnostic> diagnostics;
+    const auto iterator = std::find_if(document.profiles.begin(), document.profiles.end(),
+        [profileId](const auto& profile) { return profile.id == profileId; });
+    if (iterator == document.profiles.end())
+    {
+        std::string known;
+        for (const auto& profile : document.profiles)
+            known += (known.empty() ? "" : ", ") + profile.id;
+        Add(diagnostics, "BuildProfiles.ProfileMissing",
+            "Build profile '" + std::string(profileId) +
+            "' is not declared in BuildProfiles.saga.json. Declared profiles: " + known + ".");
+        return {output, diagnostics};
+    }
+    output.profileId = iterator->id;
+    output.profileHash = document.contentHash;
     return {output, diagnostics};
 }
 

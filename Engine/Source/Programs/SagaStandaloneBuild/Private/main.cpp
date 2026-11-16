@@ -60,7 +60,9 @@ int main(int argc, char* argv[])
     SagaEditor::EditorDocumentWorkspace workspace;
     if (!workspace.OpenProject(arguments.project))
     {
-        std::cerr << "Standalone.Build.ProjectOpenFailed\n";
+        std::cerr << "Standalone.Build.ProjectOpenFailed: '" << arguments.project.string()
+                  << "' is not a valid Saga project manifest. Run `sagaproject validate "
+                     "--project <file> --out <report>` for the exact field.\n";
         return 3;
     }
     const std::filesystem::path root = workspace.Project()->rootPath;
@@ -68,15 +70,17 @@ int main(int argc, char* argv[])
         root / "BuildProfiles.saga.json", root);
     if (!profiles.succeeded)
     {
-        std::cerr << (profiles.diagnostics.empty() ? "BuildProfiles.Invalid" :
-            profiles.diagnostics.front().code) << '\n';
+        if (profiles.diagnostics.empty()) std::cerr << "BuildProfiles.Invalid\n";
+        for (const auto& diagnostic : profiles.diagnostics)
+            std::cerr << diagnostic.code << ": " << diagnostic.message << '\n';
         return 4;
     }
     const auto [verified, profileDiagnostics] =
-        SagaEditor::BuildProfiles::CreateRunInput(profiles.document, arguments.profile);
+        SagaEditor::BuildProfiles::CreateBuildInput(profiles.document, arguments.profile);
     if (!profileDiagnostics.empty())
     {
-        std::cerr << profileDiagnostics.front().code << '\n';
+        for (const auto& diagnostic : profileDiagnostics)
+            std::cerr << diagnostic.code << ": " << diagnostic.message << '\n';
         return 5;
     }
     const auto session = "standalone-" + verified.profileHash.substr(
@@ -84,8 +88,11 @@ int main(int argc, char* argv[])
     const auto captured = SagaEditor::CapturePlaySourceSnapshot(workspace, session);
     if (!captured.Succeeded())
     {
-        std::cerr << (captured.diagnostics.empty() ? "Build.Snapshot.Failed" :
-            captured.diagnostics.front().code) << '\n';
+        if (captured.diagnostics.empty()) std::cerr << "Build.Snapshot.Failed\n";
+        for (const auto& diagnostic : captured.diagnostics)
+            std::cerr << diagnostic.code << ": " << diagnostic.message
+                      << (diagnostic.path.empty() ? "" : " [" + diagnostic.path.string() + "]")
+                      << '\n';
         return 6;
     }
 
@@ -104,5 +111,11 @@ int main(int argc, char* argv[])
 
     const auto result = SagaEditor::StandaloneBuildCoordinator{}.Build(request);
     std::cout << SagaEditor::StandaloneBuildCoordinator::SerializeReport(result);
+    for (const auto& diagnostic : result.diagnostics)
+        std::cerr << diagnostic.code << ": " << diagnostic.message
+                  << (diagnostic.path.empty() ? "" : " [" + diagnostic.path.string() + "]")
+                  << '\n';
+    if (result.Succeeded())
+        std::cerr << "Published standalone build: " << result.outputDirectory.string() << '\n';
     return result.Succeeded() ? 0 : 7;
 }
