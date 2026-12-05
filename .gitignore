@@ -5,6 +5,7 @@ Bin/
 bin/
 obj/
 Install/
+/dist/
 build/
 packages/
 target/

@@ -74,8 +74,8 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade "conan>=2.10,<3"
-          choco install sccache ninja -y --no-progress
-          & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://dot.net/v1/dotnet-install.ps1))) -Channel 10.0 -InstallDir "$env:ProgramFiles\dotnet"
+          choco install sccache ninja innosetup -y --no-progress
+          & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://dot.net/v1/dotnet-install.ps1))) -JsonFile global.json -InstallDir "$env:ProgramFiles\dotnet"
           conan profile detect --force
 
       - name: Restore Conan cache
@@ -100,19 +100,17 @@ jobs:
             throw "Saga --version printed '$out', expected 'Saga $env:SAGA_ENGINE_VERSION'"
           }
 
-      - name: Package
+      - name: Package (installer and zip)
         shell: pwsh
-        run: |
-          $name = "SAGA-windows-x64-v$env:SAGA_ENGINE_VERSION"
-          cmake --install Build\windows-msvc-14.38 --prefix "dist\$name"
-          if ($LASTEXITCODE -ne 0) { throw "cmake --install failed" }
-          Compress-Archive -Path "dist\$name" -DestinationPath "dist\$name.zip"
+        run: scripts\package.ps1
 
       - name: Upload package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-package
-          path: dist/*.zip
+          path: |
+            dist/*.zip
+            dist/SagaSetup-*.exe
           if-no-files-found: error
 
   build-linux:

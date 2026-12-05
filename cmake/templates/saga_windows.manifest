@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  SPDX-License-Identifier: MPL-2.0
+-->
+<!-- Merged into the Windows product executables (Saga, SagaRuntime).
+     longPathAware lifts the 260-character MAX_PATH limit when the machine has
+     LongPathsEnabled set; Saga still keeps its own generated paths short so it
+     works without that setting. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings xmlns:ws2="http://schemas.microsoft.com/SMI/2016/WindowsSettings">
+      <ws2:longPathAware>true</ws2:longPathAware>
+    </windowsSettings>
+  </application>
+</assembly>

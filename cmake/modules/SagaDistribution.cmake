@@ -90,6 +90,12 @@ function(saga_setup_distribution)
             INSTALL_RPATH "$ORIGIN/../lib"
         )
     endif()
+    if(MSVC)
+        foreach(_target IN LISTS _saga_product_distribution_targets)
+            target_sources(${_target} PRIVATE
+                "${SAGA_ROOT}/cmake/templates/saga_windows.manifest")
+        endforeach()
+    endif()
 
     set(_version_json "${CMAKE_BINARY_DIR}/dist/version.json")
     configure_file(
@@ -148,7 +154,58 @@ function(saga_setup_distribution)
         )
     endif()
 
+    # Windows: Qt comes from the Conan cache, whose bin/ is on no search path at
+    # install time, so dependency resolution is told where to look. Qt loads
+    # its plugins from folders beside the executable (bin/platforms, ...).
+    set(_saga_runtime_dependency_dirs)
+    if(WIN32)
+        # Qt is found inside saga_setup_thirdparty(), so Conan's package
+        # variables are out of scope here; the plugin target still names its
+        # directory (<qt>/plugins/platforms).
+        set(_saga_qt_root)
+        if(TARGET Qt6::QWindowsIntegrationPlugin)
+            get_target_property(_saga_qt_plugin_link_dirs
+                Qt6::QWindowsIntegrationPlugin INTERFACE_LINK_DIRECTORIES)
+            foreach(_saga_qt_plugin_link_dir IN LISTS _saga_qt_plugin_link_dirs)
+                # The entry is a "$<$<CONFIG:...>:C:/.../plugins/platforms>"
+                # generator expression; anchor on the drive letter.
+                string(REGEX MATCH "([A-Za-z]:/[^<>;]+)/plugins/platforms"
+                    _saga_qt_plugin_match "${_saga_qt_plugin_link_dir}")
+                if(_saga_qt_plugin_match)
+                    set(_saga_qt_root "${CMAKE_MATCH_1}")
+                    break()
+                endif()
+            endforeach()
+        endif()
+        if(NOT _saga_qt_root OR NOT EXISTS "${_saga_qt_root}/plugins/platforms/qwindows.dll")
+            message(FATAL_ERROR
+                "Saga Windows distribution requires the Conan Qt package (qwindows.dll)")
+        endif()
+        list(APPEND _saga_runtime_dependency_dirs "${_saga_qt_root}/bin")
+        foreach(_saga_qt_plugin IN ITEMS
+                "platforms/qwindows.dll"
+                "styles/qmodernwindowsstyle.dll"
+                "imageformats/qico.dll"
+                "imageformats/qgif.dll")
+            if(EXISTS "${_saga_qt_root}/plugins/${_saga_qt_plugin}")
+                get_filename_component(_saga_qt_plugin_dir "${_saga_qt_plugin}" DIRECTORY)
+                install(FILES "${_saga_qt_root}/plugins/${_saga_qt_plugin}"
+                    DESTINATION "bin/${_saga_qt_plugin_dir}"
+                    COMPONENT SagaDistribution)
+            endif()
+        endforeach()
+        # nethost.dll lives beside the .NET native host headers.
+        get_filename_component(_saga_nethost_dir "${SAGA_DOTNET_NETHOST_LIBRARY}" DIRECTORY)
+        list(APPEND _saga_runtime_dependency_dirs "${_saga_nethost_dir}")
+        # The MSVC runtime is copied app-locally so a clean machine needs no
+        # Visual C++ Redistributable.
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION bin)
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT SagaDistribution)
+        include(InstallRequiredSystemLibraries)
+    endif()
+
     install(RUNTIME_DEPENDENCY_SET SagaDistributionRuntimeDeps
+        DIRECTORIES ${_saga_runtime_dependency_dirs}
         PRE_EXCLUDE_REGEXES
             "api-ms-.*"
             "ext-ms-.*"
@@ -171,10 +228,16 @@ function(saga_setup_distribution)
     install(DIRECTORY "${SAGA_ROOT}/Samples/StarterArena/"
         DESTINATION samples/StarterArena
         COMPONENT SagaDistribution
+        # Generated editor and package state is rebuilt per machine.
+        PATTERN "Build" EXCLUDE
+        PATTERN ".saga" EXCLUDE
     )
     install(DIRECTORY "${SAGA_ROOT}/Samples/ArenaRush/"
         DESTINATION samples/ArenaRush
         COMPONENT SagaDistribution
+        # Generated editor and package state is rebuilt per machine.
+        PATTERN "Build" EXCLUDE
+        PATTERN ".saga" EXCLUDE
     )
     install(DIRECTORY "${SAGA_ROOT}/Engine/Distribution/"
         DESTINATION Engine/Distribution
