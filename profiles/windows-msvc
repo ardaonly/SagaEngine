@@ -3,6 +3,9 @@ os=Windows
 arch=x86_64
 compiler=msvc
 compiler.version=193
+# MSVC 14.38 (v143, VS 2022 17.8 toolset), installed as a side-by-side
+# component of Visual Studio 2026 Build Tools.
+compiler.update=8
 compiler.runtime=dynamic
 compiler.runtime_type=Release
 compiler.cppstd=20
@@ -11,13 +14,23 @@ build_type=RelWithDebInfo
 [conf]
 tools.cmake.cmaketoolchain:generator=Ninja
 tools.build:compiler_executables={"c":"cl", "cpp":"cl"}
-tools.microsoft.msbuild:vs_version=17
+tools.microsoft.msbuild:vs_version=18
 
 [options]
 *:shared=False
 qt/*:shared=True
 *:fPIC=True
 
+[tool_requires]
+# libpqxx 7.9.0 includes CMakeDetermineCompileFeatures, which CMake 4.x
+# removed. Build it with a pinned CMake 3.x instead of patching the recipe
+# (the Linux shell.nix hook solves the same problem by rewriting sources).
+libpqxx/*: cmake/3.28.1
+
 [buildenv]
 CC=cl
 CXX=cl
+# CMake 4.x refuses cmake_minimum_required(VERSION < 3.5), which some
+# ConanCenter sources (rmlui 4.4, ...) still declare. CMake 4 reads this
+# variable from the environment as the oldest policy level to accept.
+CMAKE_POLICY_VERSION_MINIMUM=3.5

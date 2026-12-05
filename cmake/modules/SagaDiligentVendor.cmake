@@ -30,6 +30,26 @@ function(saga_setup_diligent_vendor)
     set(DILIGENT_INSTALL_SAMPLES OFF CACHE BOOL
         "SagaEngine R1 vendors DiligentCore only, not Diligent samples" FORCE)
 
+    # Saga's backend switches decide which Diligent backends exist. Without
+    # this, Diligent enables every backend the platform supports and exports
+    # e.g. D3D12_SUPPORTED=1 on Windows even when SAGA_ENABLE_D3D12 is OFF,
+    # so Saga sources include headers of a backend that is never linked.
+    foreach(_saga_backend_pair IN ITEMS
+            "SAGA_ENABLE_D3D11;DILIGENT_NO_DIRECT3D11"
+            "SAGA_ENABLE_D3D12;DILIGENT_NO_DIRECT3D12"
+            "SAGA_ENABLE_OPENGL;DILIGENT_NO_OPENGL"
+            "SAGA_ENABLE_VULKAN;DILIGENT_NO_VULKAN")
+        list(GET _saga_backend_pair 0 _saga_enable_var)
+        list(GET _saga_backend_pair 1 _saga_diligent_no_var)
+        if(${_saga_enable_var})
+            set(${_saga_diligent_no_var} OFF CACHE BOOL
+                "Controlled by ${_saga_enable_var}" FORCE)
+        else()
+            set(${_saga_diligent_no_var} ON CACHE BOOL
+                "Controlled by ${_saga_enable_var}" FORCE)
+        endif()
+    endforeach()
+
     add_subdirectory("${_saga_diligent_root}" "${CMAKE_BINARY_DIR}/Vendor/Diligent")
 
     add_library(VendorDiligent INTERFACE)

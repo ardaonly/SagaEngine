@@ -49,7 +49,7 @@ set(_runtime_root "${SAGA_STAGE_ROOT}/runtime/dotnet")
 file(REMOVE_RECURSE "${_runtime_root}")
 file(MAKE_DIRECTORY "${_runtime_root}")
 execute_process(
-    COMMAND "${CMAKE_COMMAND}" -E tar xzf "${SAGA_RUNTIME_ARCHIVE}"
+    COMMAND "${CMAKE_COMMAND}" -E tar xf "${SAGA_RUNTIME_ARCHIVE}"
     WORKING_DIRECTORY "${_runtime_root}"
     RESULT_VARIABLE _extract_result
     ERROR_VARIABLE _extract_error)
@@ -57,7 +57,15 @@ if(NOT _extract_result EQUAL 0)
     message(FATAL_ERROR "Managed runtime extraction failed: ${_extract_error}")
 endif()
 
-if(NOT EXISTS "${_runtime_root}/dotnet" OR
+if(CMAKE_HOST_WIN32)
+    set(_runtime_host "${_runtime_root}/dotnet.exe")
+    set(_apphost_suffix ".exe")
+else()
+    set(_runtime_host "${_runtime_root}/dotnet")
+    set(_apphost_suffix "")
+endif()
+
+if(NOT EXISTS "${_runtime_host}" OR
    NOT IS_DIRECTORY "${_runtime_root}/shared/Microsoft.NETCore.App")
     message(FATAL_ERROR "Extracted archive is not a Microsoft.NETCore.App runtime")
 endif()
@@ -91,7 +99,7 @@ foreach(_tool IN ITEMS
                 "Managed tool publish omitted ${_directory}/${_assembly}.${_suffix}")
         endif()
     endforeach()
-    if(EXISTS "${SAGA_STAGE_ROOT}/tools/${_directory}/${_assembly}")
+    if(EXISTS "${SAGA_STAGE_ROOT}/tools/${_directory}/${_assembly}${_apphost_suffix}")
         message(FATAL_ERROR "Managed tool publish produced forbidden apphost: ${_assembly}")
     endif()
 endforeach()
@@ -109,7 +117,7 @@ foreach(_payload IN LISTS _managed_payload_files)
     file(CHMOD "${_payload}" PERMISSIONS
         OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
 endforeach()
-file(CHMOD "${_runtime_root}/dotnet" PERMISSIONS
+file(CHMOD "${_runtime_host}" PERMISSIONS
     OWNER_READ OWNER_WRITE OWNER_EXECUTE
     GROUP_READ GROUP_EXECUTE
     WORLD_READ WORLD_EXECUTE)

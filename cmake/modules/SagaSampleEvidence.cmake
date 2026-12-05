@@ -2,8 +2,16 @@
 # --- SagaSampleEvidence.cmake -----------------------------------------------
 
 function(saga_setup_sample_executable_evidence)
+    # The evidence verifier drives the POSIX tool wrappers (sagaproject,
+    # sagascript, sagapack), so it runs by default only on Linux for now.
+    if(CMAKE_HOST_WIN32)
+        set(_saga_sample_evidence_default OFF)
+    else()
+        set(_saga_sample_evidence_default ON)
+    endif()
     option(SAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE
-        "Run bounded sample executable evidence during the default build" ON)
+        "Run bounded sample executable evidence during the default build"
+        ${_saga_sample_evidence_default})
 
     if(NOT SAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE)
         message(STATUS "Sample executable evidence: disabled")

@@ -25,6 +25,40 @@ string(JSON SAGA_MANAGED_RUNTIME_VERSION GET
     "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}" runtimeVersion)
 string(JSON SAGA_MANAGED_RUNTIME_RID GET
     "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}" rid)
+# The top-level rid/asset pair is the default platform (linux-x64).
+# Other hosts take their pinned archive from platformAssets.<rid>; the
+# build stages a resolved manifest whose rid matches the host it runs on.
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(_saga_managed_host_rid "win-x64")
+else()
+    set(_saga_managed_host_rid "${SAGA_MANAGED_RUNTIME_RID}")
+endif()
+if(NOT _saga_managed_host_rid STREQUAL SAGA_MANAGED_RUNTIME_RID)
+    string(JSON _saga_managed_host_asset ERROR_VARIABLE _saga_managed_asset_error
+        GET "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}"
+        platformAssets ${_saga_managed_host_rid})
+    if(_saga_managed_asset_error)
+        message(FATAL_ERROR
+            "Config/managed-tool-runtime.json has no platformAssets entry for "
+            "${_saga_managed_host_rid}")
+    endif()
+    string(JSON SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON SET
+        "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}" rid
+        "\"${_saga_managed_host_rid}\"")
+    string(JSON SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON SET
+        "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}" asset
+        "${_saga_managed_host_asset}")
+    set(SAGA_MANAGED_RUNTIME_RID "${_saga_managed_host_rid}")
+endif()
+string(JSON _saga_managed_resolved_json ERROR_VARIABLE _saga_managed_remove_error
+    REMOVE "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}" platformAssets)
+if(NOT _saga_managed_remove_error)
+    set(SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON "${_saga_managed_resolved_json}")
+endif()
+set(SAGA_MANAGED_TOOL_RUNTIME_RESOLVED_MANIFEST
+    "${CMAKE_BINARY_DIR}/generated/managed-tool-runtime.json")
+file(CONFIGURE OUTPUT "${SAGA_MANAGED_TOOL_RUNTIME_RESOLVED_MANIFEST}"
+    CONTENT "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}\n" @ONLY)
 string(JSON SAGA_MANAGED_PROJECTKIT_DIRECTORY GET
     "${SAGA_MANAGED_TOOL_RUNTIME_MANIFEST_JSON}" tools 0 directory)
 string(JSON SAGA_MANAGED_PROJECTKIT_ASSEMBLY GET

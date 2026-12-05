@@ -3,7 +3,7 @@
     #
     # Keep boundary and contract checks runnable without pulling in the Qt-heavy
     # editor unit-test link graph.
-    find_program(_saga_python3 NAMES python3)
+    find_program(_saga_python3 NAMES python3 python)
     if(_saga_python3 AND
        EXISTS "${SAGA_ROOT}/Tools/Developer/RepoAudit/tests/test_saga_repo_xray.py")
         add_test(NAME RepoAuditTests

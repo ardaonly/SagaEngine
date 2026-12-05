@@ -16,8 +16,13 @@ function(saga_setup_managed_tool_runtime)
     set(SAGA_MANAGED_TOOL_RUNTIME_CACHE
         "${CMAKE_BINARY_DIR}/downloads"
         CACHE PATH "Preseedable cache for the pinned Saga managed runtime archive")
+    if(_runtime_url MATCHES "\\.zip$")
+        set(_archive_extension "zip")
+    else()
+        set(_archive_extension "tar.gz")
+    endif()
     set(_archive
-        "${SAGA_MANAGED_TOOL_RUNTIME_CACHE}/dotnet-runtime-${SAGA_MANAGED_RUNTIME_VERSION}-${SAGA_MANAGED_RUNTIME_RID}.tar.gz")
+        "${SAGA_MANAGED_TOOL_RUNTIME_CACHE}/dotnet-runtime-${SAGA_MANAGED_RUNTIME_VERSION}-${SAGA_MANAGED_RUNTIME_RID}.${_archive_extension}")
     set(_stamp "${SAGA_MANAGED_TOOL_RUNTIME_STAGE}/.stage-complete")
 
     add_custom_command(
@@ -46,10 +51,11 @@ function(saga_setup_managed_tool_runtime)
             "-DSAGA_RUNTIME_URL=${_runtime_url}"
             "-DSAGA_RUNTIME_SHA512=${_runtime_sha512}"
             "-DSAGA_STAGE_ROOT=${SAGA_MANAGED_TOOL_RUNTIME_STAGE}"
-            "-DSAGA_MANIFEST=${SAGA_ROOT}/Config/managed-tool-runtime.json"
+            "-DSAGA_MANIFEST=${SAGA_MANAGED_TOOL_RUNTIME_RESOLVED_MANIFEST}"
             -P "${SAGA_ROOT}/cmake/scripts/StageManagedToolRuntime.cmake"
         DEPENDS
             "${SAGA_ROOT}/Config/managed-tool-runtime.json"
+            "${SAGA_MANAGED_TOOL_RUNTIME_RESOLVED_MANIFEST}"
             "${SAGA_ROOT}/cmake/scripts/StageManagedToolRuntime.cmake"
             "${SAGA_ROOT}/Tools/SagaProjectKit/SagaProjectKit.csproj"
             "${SAGA_ROOT}/Tools/SagaScript/SagaScript.csproj"

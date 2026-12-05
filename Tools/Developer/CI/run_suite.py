@@ -20,7 +20,10 @@ import xml.etree.ElementTree as ET
 
 
 SCHEMA_VERSION = 1
-DEFAULT_PRESET = "linux-gcc"
+WINDOWS_PRESET = "windows-msvc-14.38"
+LINUX_PRESET = "linux-gcc"
+# Windows is the primary development host; Linux is the secondary platform.
+DEFAULT_PRESET = WINDOWS_PRESET if os.name == "nt" else LINUX_PRESET
 DEFAULT_CONFIGURATION = "RelWithDebInfo"
 CATALOG_RELATIVE_PATH = Path("generated/SagaTestSuites.json")
 
@@ -181,6 +184,9 @@ class Xvfb:
 
 
 def default_build_dir(root: Path) -> Path:
+    if os.name == "nt":
+        # Matches the binaryDir of the windows-msvc-14.38 configure preset.
+        return root / "Build" / WINDOWS_PRESET
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
     return root / "build" / f"RelWithDebInfo-{version}"
 
