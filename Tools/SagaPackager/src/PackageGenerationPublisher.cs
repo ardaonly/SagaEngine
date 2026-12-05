@@ -82,7 +82,7 @@ internal static class PackageGenerationPublisher
             }
             VerifyRuntimeBridgePublicationInput(graph, runtimeBridgePath);
             InjectFailure("before-generation-publish");
-            var finalGeneration = Path.Combine(root, "generations", generationId);
+            var finalGeneration = Path.Combine(root, "generations", GenerationPaths.DirectoryName(generationId));
             Directory.CreateDirectory(Path.GetDirectoryName(finalGeneration)!);
             if (!Directory.Exists(finalGeneration)) Directory.Move(staging, finalGeneration);
             else Directory.Delete(staging, recursive: true);
@@ -93,7 +93,7 @@ internal static class PackageGenerationPublisher
                 schemaVersion = 1, generationId, generationHash,
                 graphHash = graph.Lock.GraphHash, projectId = graph.Lock.ProjectId,
                 projectHash = graph.Lock.ProjectHash,
-                generationManifestPath = $"generations/{generationId}/generation.json",
+                generationManifestPath = $"generations/{GenerationPaths.DirectoryName(generationId)}/generation.json",
                 generationManifestHash = CanonicalJson.Hash(generationManifest),
             }));
         }

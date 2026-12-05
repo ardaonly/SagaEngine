@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
+#include "SagaEditor/Project/GenerationPaths.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 #include "TestSourceRoot.h"
@@ -79,11 +80,7 @@ std::filesystem::path CleanStarterCopy(const std::filesystem::path& parent,
 {
     const auto root = parent / name;
     std::filesystem::create_directories(parent);
-    std::filesystem::copy(StarterArenaProject().parent_path(), root,
-        std::filesystem::copy_options::recursive);
-    std::error_code ignored;
-    std::filesystem::remove_all(root / "Build/Editor", ignored);
-    std::filesystem::remove_all(root / ".saga", ignored);
+    CopyProjectTree(StarterArenaProject().parent_path(), root, {"Build/Editor", ".saga"});
     return root;
 }
 
@@ -211,8 +208,7 @@ TEST(PlayPreparationPipelineTests, LockMutationAtPublicationBarrierCannotReplace
 {
     const auto root = std::filesystem::temp_directory_path() / ("saga-play-lock-race-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::copy(StarterArenaProject().parent_path(), root,
-        std::filesystem::copy_options::recursive);
+    CopyProjectTree(StarterArenaProject().parent_path(), root, {"Build/Editor"});
     const auto projectPath = root / "StarterArena.sagaproj";
     SagaEditor::EditorDocumentWorkspace workspace;
     ASSERT_TRUE(workspace.OpenProject(projectPath));
@@ -241,8 +237,7 @@ TEST(PlayPreparationPipelineTests, RuntimeBridgeMutationAtPublicationBarrierCann
 {
     const auto root = std::filesystem::temp_directory_path() / ("saga-play-bridge-race-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::copy(StarterArenaProject().parent_path(), root,
-        std::filesystem::copy_options::recursive);
+    CopyProjectTree(StarterArenaProject().parent_path(), root, {"Build/Editor"});
     SagaEditor::EditorDocumentWorkspace workspace;
     ASSERT_TRUE(workspace.OpenProject(root / "StarterArena.sagaproj"));
     const auto launchPath = root / "Build/Editor/Play/bridge-race/launch/runtime-launch-v1.json";
@@ -252,7 +247,7 @@ TEST(PlayPreparationPipelineTests, RuntimeBridgeMutationAtPublicationBarrierCann
     std::ifstream currentInput(root / "Build/Packages/manifests/current.json");
     const auto current = nlohmann::json::parse(currentInput);
     const auto generation = root / "Build/Packages/generations" /
-        current.at("generationId").get<std::string>();
+        SagaEditor::GenerationDirectoryName(current.at("generationId").get<std::string>());
     std::ifstream referencesInput(generation / "csharp_references_v1.json");
     const auto references = nlohmann::json::parse(referencesInput);
     const auto bridgePath = generation /
@@ -270,6 +265,10 @@ TEST(PlayPreparationPipelineTests, RuntimeBridgeMutationAtPublicationBarrierCann
     ASSERT_FALSE(result.diagnostics.empty());
     EXPECT_EQ(result.diagnostics.front().code, "Play.Prepare.StaleDependency");
     EXPECT_EQ(ReadFile(launchPath), previous);
+    // Windows cannot delete files that are still open.
+    currentInput.close();
+    referencesInput.close();
+    workspace.Close();
     std::filesystem::remove_all(root);
 }
 

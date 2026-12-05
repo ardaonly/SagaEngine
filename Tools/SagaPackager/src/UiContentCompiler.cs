@@ -306,14 +306,14 @@ internal static class UiContentCompiler
     {
         foreach (var resource in resources)
             resource.Record["path"] =
-                $"ui/generations/{generationId}/resources/{resource.ProjectRelativePath}";
+                $"ui/generations/{GenerationPaths.DirectoryName(generationId)}/resources/{resource.ProjectRelativePath}";
     }
 
     private static bool PublishGeneration(string outputRoot, string generationId,
         IReadOnlyList<Resource> resources, List<ProjectDiagnostic> diagnostics)
     {
         var uiRoot = Path.Combine(Path.GetFullPath(outputRoot), "ui");
-        var destination = Path.Combine(uiRoot, "generations", generationId);
+        var destination = Path.Combine(uiRoot, "generations", GenerationPaths.DirectoryName(generationId));
         var staging = Path.Combine(uiRoot, ".staging", Guid.NewGuid().ToString("N"));
         try
         {

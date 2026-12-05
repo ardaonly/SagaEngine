@@ -216,11 +216,8 @@ TEST(StarterArenaPlayStopIntegrationTests,
     const auto root = std::filesystem::temp_directory_path() /
         ("saga-projection-independent-play-" + std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::copy(StarterArenaProject().parent_path(), root,
-        std::filesystem::copy_options::recursive);
+    CopyProjectTree(StarterArenaProject().parent_path(), root, {"Build/Editor", ".saga"});
     std::error_code cleanupError;
-    std::filesystem::remove_all(root / "Build/Editor", cleanupError);
-    std::filesystem::remove_all(root / ".saga", cleanupError);
     SagaEditor::EditorDocumentWorkspace workspace;
     ASSERT_TRUE(workspace.OpenProject(root / "StarterArena.sagaproj"));
     const auto prepared = SagaEditor::PlayPreparationPipeline{}.Prepare(workspace,
@@ -269,10 +266,7 @@ TEST(RuntimeProcessControllerTests,
                          std::optional<double> respawnSeconds = std::nullopt)
     {
         const auto root = parent / label;
-        std::filesystem::copy(ArenaRushProject().parent_path(), root,
-            std::filesystem::copy_options::recursive);
-        std::error_code ignored;
-        std::filesystem::remove_all(root / "Build/Editor", ignored);
+        CopyProjectTree(ArenaRushProject().parent_path(), root, {"Build/Editor"});
         const auto scenePath = root / "Scenes/ArenaRush.sagascene";
         std::ifstream sceneInput(scenePath, std::ios::binary);
         auto scene = nlohmann::json::parse(sceneInput);
@@ -395,10 +389,8 @@ TEST(StarterArenaGraphicalRuntimeIntegrationTests,
     const auto run = [&](const std::string& label) -> nlohmann::json
     {
         const auto projectRoot = root / ("variant-" + label);
-        std::filesystem::copy(StarterArenaProject().parent_path(), projectRoot,
-            std::filesystem::copy_options::recursive);
-        std::filesystem::remove_all(projectRoot / "Build/Editor", cleanupError);
-        std::filesystem::remove_all(projectRoot / ".saga", cleanupError);
+        CopyProjectTree(StarterArenaProject().parent_path(), projectRoot,
+            {"Build/Editor", ".saga"});
         if (label == "F")
         {
             const auto inputPath = projectRoot / "Input/Input.saga.json";
@@ -681,10 +673,8 @@ TEST(RuntimeProcessControllerTests,
     const auto materializedRoot = std::filesystem::temp_directory_path() /
         ("saga-arena-rush-play-stop-" + std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::copy(ArenaRushProject().parent_path(), materializedRoot,
-        std::filesystem::copy_options::recursive);
+    CopyProjectTree(ArenaRushProject().parent_path(), materializedRoot, {"Build/Editor"});
     std::error_code cleanupError;
-    std::filesystem::remove_all(materializedRoot / "Build/Editor", cleanupError);
 
     const auto verify = [&](const std::filesystem::path& project,
                             std::string_view label)

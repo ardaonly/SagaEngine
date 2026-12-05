@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
+#include "SagaEditor/Project/GenerationPaths.h"
 
 #include "SagaEditor/Diagnostics/IEditorDiagnosticsService.h"
 
@@ -39,7 +40,7 @@ void LoadPackageSnapshot(const std::filesystem::path& root,
         generationHash != "sha256:" + generationId ||
         current.value("projectId", std::string{}) != snapshot.projectId) return;
     const auto generation = std::filesystem::weakly_canonical(
-        packages / "generations" / generationId);
+        packages / "generations" / GenerationDirectoryName(generationId));
     if (!IsContained(root, generation)) return;
     const auto generationManifestPath = generation / "generation.json";
     const auto referencesPath = generation / "csharp_references_v1.json";

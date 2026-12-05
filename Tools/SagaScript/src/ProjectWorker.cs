@@ -824,7 +824,11 @@ internal static class ProjectWorker
         var published = new List<PublishedWorkerArtifact>();
         foreach (var artifact in staged.OrderBy(item => item.ArtifactId, StringComparer.Ordinal))
         {
-            var hashToken = artifact.ArtifactHash["sha256:".Length..];
+            // A 16-digit hash prefix names the object directory, as for package
+            // generations: full hashes push artifact paths past Windows
+            // MAX_PATH. The manifest keeps the full hash, and a prefix
+            // collision is caught below by the byte-hash check.
+            var hashToken = artifact.ArtifactHash.Substring("sha256:".Length, 16);
             var relative = $"objects/{hashToken}/{artifact.FileName}";
             var target = Path.Combine(outputRoot, relative);
             if (!File.Exists(target)) WorkerFileSupport.AtomicWrite(target, artifact.Bytes);

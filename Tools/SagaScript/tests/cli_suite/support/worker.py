@@ -67,7 +67,7 @@ def prepare_worker_request(
     )
     assert package_result.returncode == 0, package_result.stderr + package_result.stdout
     package_current = json.loads((generated / "manifests" / "current.json").read_text(encoding="utf-8"))
-    generation = generated / "generations" / package_current["generationId"]
+    generation = generated / "generations" / package_current["generationId"][:16]
     references_path = generation / "csharp_references_v1.json"
     api_surfaces_path = generation / "api_surfaces_v1.json"
     ownership_path = generation / "api_ownership_v1.json"

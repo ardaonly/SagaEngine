@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Packages/PackageWorkflowToolAdapter.h"
+#include "SagaEditor/Project/GenerationPaths.h"
 
 #include "SagaEditor/Documents/SourceDocuments.h"
 #include "SagaEditor/Play/PlaySourceSnapshot.h"
@@ -149,7 +150,7 @@ ManagedPackageWorkflowToolAdapter::Capture(
     capture.generationManifestHash = current.value(
         "generationManifestHash", std::string{});
     capture.graphHash = current.value("graphHash", std::string{});
-    const auto generation = packages / "generations" / capture.generationId;
+    const auto generation = packages / "generations" / GenerationDirectoryName(capture.generationId);
     Json lock;
     const auto generationManifest = generation / "generation.json";
     capture.derivedStateCurrent = ReadJson(capture.lockPath, lock) &&

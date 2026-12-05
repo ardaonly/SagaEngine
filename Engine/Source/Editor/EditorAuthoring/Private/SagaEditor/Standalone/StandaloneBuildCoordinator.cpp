@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
+#include "SagaEditor/Project/GenerationPaths.h"
 
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
 
@@ -437,7 +438,7 @@ std::optional<BuildInputSnapshot> StandaloneBuildCoordinator::Capture(
             return std::nullopt;
     if (!AddFile(snapshot, currentPath, "Build/Packages/manifests/current.json",
                  seen, diagnostics)) return std::nullopt;
-    const auto generationRoot = packageRoot / "generations" / snapshot.packageGenerationId;
+    const auto generationRoot = packageRoot / "generations" / GenerationDirectoryName(snapshot.packageGenerationId);
     if (!Contained(packageRoot, generationRoot))
     {
         diagnostics.push_back(Diagnostic("Build.Snapshot.GenerationEscape",
@@ -596,7 +597,17 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
         std::filesystem::create_directories(destination.parent_path(), error);
         if (error || !file.ownedBytes || !AtomicWriteDocument(destination, *file.ownedBytes,
                 result.snapshot.snapshotId, error))
+        {
+            if (error == std::errc::filename_too_long)
+            {
+                result.diagnostics.push_back(Diagnostic("Build.Path.TooLong",
+                    "This path is longer than Windows allows (260 characters). "
+                    "Move the project or the build output to a shorter folder, "
+                    "or enable long paths in Windows.", destination));
+                cleanup(); return result;
+            }
             error = std::make_error_code(std::errc::io_error);
+        }
         if (error || HashFile(destination, error) != file.hash)
         {
             result.diagnostics.push_back(Diagnostic("Build.Materialize.VerificationFailed",

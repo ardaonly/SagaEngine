@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
+#include "SagaEditor/Project/GenerationPaths.h"
 
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -320,7 +321,7 @@ ScriptAnalysisResult ScriptAnalysisCoordinator::Analyze(
         return result;
     }
     const auto generationId = current.value("generationId", std::string{});
-    const auto generation = packages / "generations" / generationId;
+    const auto generation = packages / "generations" / GenerationDirectoryName(generationId);
     const auto generationManifestPath = packages /
         current.value("generationManifestPath", std::string{});
     if (generationId.size() != 64 ||

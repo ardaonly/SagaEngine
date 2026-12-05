@@ -409,7 +409,7 @@ internal static class PackageResolutionService
             diagnostics.Add(Error("Package.Generation.IdentityMismatch", currentPath,
                 "Selected generation graph or project identity does not match the verified project."));
 
-        var expectedManifestPath = $"generations/{current.GenerationId}/generation.json";
+        var expectedManifestPath = $"generations/{GenerationPaths.DirectoryName(current.GenerationId)}/generation.json";
         if (Normalize(current.GenerationManifestPath) != expectedManifestPath ||
             !TryResolveContained(root, current.GenerationManifestPath, out var manifestPath))
         {

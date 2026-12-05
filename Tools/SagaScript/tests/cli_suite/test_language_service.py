@@ -109,7 +109,7 @@ def _package_snapshot(root: Path) -> tuple[dict[str, object], Path]:
     )
     assert generated.returncode == 0, generated.stderr + generated.stdout
     current = json.loads((packages / "manifests/current.json").read_text())
-    generation = packages / "generations" / current["generationId"]
+    generation = packages / "generations" / current["generationId"][:16]
     ownership_source = generation / "api_ownership_v1.json"
     ownership = json.loads(ownership_source.read_text())
     references = json.loads((generation / "csharp_references_v1.json").read_text())

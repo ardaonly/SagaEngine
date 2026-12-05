@@ -54,12 +54,27 @@ bool AtomicWriteDocument(const std::filesystem::path& path,
                          std::error_code& error)
 {
     error.clear();
+    // Operation ids can be 64-digit snapshot hashes; a short digest of the id
+    // keeps the temporary name unique per operation without pushing deep
+    // generated paths past Windows MAX_PATH.
+    const auto operationHash = HashDocumentBytes(operationId);
+    const auto digestStart = operationHash.find(':');
     const auto temporary = path.parent_path() /
-        (path.filename().string() + ".saga-tmp-" + operationId);
+        (path.filename().string() + ".saga-tmp-" + operationHash.substr(
+            digestStart == std::string::npos ? 0 : digestStart + 1, 16));
     {
         std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
         if (!output)
         {
+#ifdef _WIN32
+            // Name the cause: without LongPathsEnabled Windows rejects any
+            // path of MAX_PATH (260) characters or more.
+            if (std::filesystem::absolute(temporary).native().size() >= MAX_PATH)
+            {
+                error = std::make_error_code(std::errc::filename_too_long);
+                return false;
+            }
+#endif
             error = std::make_error_code(std::errc::io_error);
             return false;
         }

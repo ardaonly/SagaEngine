@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
+#include "SagaEditor/Project/GenerationPaths.h"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -24,7 +25,7 @@ protected:
         fs::create_directories(project / "Scripts");
         fs::create_directories(project / "Build/Packages/manifests");
         generation = std::string(64, 'a');
-        fs::create_directories(project / "Build/Packages/generations" / generation);
+        fs::create_directories(project / "Build/Packages/generations" / SagaEditor::GenerationDirectoryName(generation));
         Write(project / "Game.sagaproj", "{}\n");
         Write(project / "SagaPackage.lock", "{\"schemaVersion\":1}\n");
         Write(project / "BuildProfiles.saga.json", "{\"schemaVersion\":1}\n");
@@ -33,7 +34,7 @@ protected:
             nlohmann::json({{"schemaVersion", 1}, {"generationId", generation},
                 {"generationHash", std::string(64, 'b')},
                 {"graphHash", std::string(64, 'c')}}).dump() + "\n");
-        Write(project / "Build/Packages/generations" / generation / "generation.json", "{}\n");
+        Write(project / "Build/Packages/generations" / SagaEditor::GenerationDirectoryName(generation) / "generation.json", "{}\n");
         Write(root / "SagaRuntime", "private-runtime\n");
         const auto stage = root / "managed-stage";
         Write(stage / "managed-tool-runtime.json", R"({"schemaVersion":1})");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
+#include "SagaEditor/Project/GenerationPaths.h"
 
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Processes/ToolProcessRunner.h"
@@ -283,7 +284,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
             "Selected package generation identity/hash is invalid."));
         return result;
     }
-    const auto generation = packageRoot / "generations" / generationId;
+    const auto generation = packageRoot / "generations" / GenerationDirectoryName(generationId);
     const auto generationManifestPath = packageRoot /
         packageCurrent.value("generationManifestPath", std::string{});
     const auto expectedManifestHash =

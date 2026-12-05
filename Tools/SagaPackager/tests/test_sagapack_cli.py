@@ -840,8 +840,8 @@ def test_package_resolution_is_offline_and_deterministic_across_roots() -> None:
         first_current = load(first_generated / "manifests" / "current.json")
         second_current = load(second_generated / "manifests" / "current.json")
         assert first_current == second_current
-        first_generation = first_generated / "generations" / first_current["generationId"]
-        second_generation = second_generated / "generations" / second_current["generationId"]
+        first_generation = first_generated / "generations" / first_current["generationId"][:16]
+        second_generation = second_generated / "generations" / second_current["generationId"][:16]
         for name in ["SagaPackage.lock", "csharp_references_v1.json", "api_surfaces_v1.json", "visual_blocks_surfaces_v1.json", "generation.json"]:
             assert (first_generation / name).read_bytes() == (second_generation / name).read_bytes()
         verified = run_lock_verify(

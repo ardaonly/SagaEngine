@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Standalone/StandalonePublicationTransaction.h"
+#include "SagaEditor/Project/GenerationPaths.h"
 
 #include <nlohmann/json.hpp>
 
@@ -54,11 +55,18 @@ std::string DestinationIdentity(const fs::path& output)
     return hash;
 }
 
+// Directory names carry only a prefix of the full identities (which the
+// journal records and verifies) to keep staging paths under Windows MAX_PATH.
+std::string DestinationDirectoryName(const fs::path& output)
+{
+    return GenerationDirectoryName(DestinationIdentity(output));
+}
+
 fs::path TransactionDirectory(const fs::path& output, std::string_view transactionId)
 {
     if (transactionId.starts_with("sha256:")) transactionId.remove_prefix(7);
     return fs::absolute(output.parent_path()).lexically_normal() / NamespaceName /
-        DestinationIdentity(output) / std::string(transactionId);
+        DestinationDirectoryName(output) / GenerationDirectoryName(transactionId);
 }
 
 bool HasSymlink(const fs::path& root, const fs::path& path)
@@ -200,7 +208,7 @@ bool ParseOwnedJournal(const fs::path& output, const fs::path& journalPath,
     owned.previousVerified = journal.value("previousVerified", false);
     owned.json = std::move(journal);
     if (owned.staging.parent_path().parent_path() != parent / NamespaceName ||
-        owned.staging.parent_path().filename() != DestinationIdentity(output) ||
+        owned.staging.parent_path().filename() != DestinationDirectoryName(output) ||
         owned.staging.filename().empty() ||
         !LexicallyContained(owned.staging, owned.candidate) ||
         !LexicallyContained(owned.staging, owned.backup) ||
@@ -436,7 +444,7 @@ StandalonePublicationRecoveryResult StandalonePublicationTransaction::RecoverOwn
     StandalonePublicationRecoveryResult aggregate;
     std::error_code error;
     const auto transactionRoot = fs::absolute(outputDirectory.parent_path()).lexically_normal() /
-        NamespaceName / DestinationIdentity(outputDirectory);
+        NamespaceName / DestinationDirectoryName(outputDirectory);
     if (!fs::is_directory(transactionRoot, error)) return aggregate;
     if (error || fs::is_symlink(transactionRoot, error))
     {

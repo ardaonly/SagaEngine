@@ -209,7 +209,7 @@ def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
             "com.saga.gameplay.foundation",
         ]
         current = load(output / "generated/manifests/current.json")
-        generation = output / "generated/generations" / current["generationId"]
+        generation = output / "generated/generations" / current["generationId"][:16]
         surfaces = load(generation / "api_surfaces_v1.json")["surfaces"]
         assert [item["artifactId"] for item in surfaces] == [
             "com.saga.gameplay.challenge.challenge-core-api-surface",

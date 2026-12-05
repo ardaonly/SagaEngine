@@ -44,6 +44,7 @@ saga_add_editor_module(EditorCore
         Public/SagaEditor/Documents/SourceDocuments.h
         Public/SagaEditor/Documents/SourceDocumentTransaction.h
         Public/SagaEditor/Documents/TextDocument.h
+        Public/SagaEditor/Project/GenerationPaths.h
         Public/SagaEditor/Project/ProjectManager.h
         Public/SagaEditor/Project/ProjectMutation.h
         Public/SagaEditor/Project/RecentProjects.h
