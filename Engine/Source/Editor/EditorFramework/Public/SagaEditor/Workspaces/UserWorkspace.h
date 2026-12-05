@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "SagaEditor/Themes/BuiltinThemes.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -44,7 +46,7 @@ struct UserWorkspaceOverlay
 
 struct AppearanceSettings
 {
-    std::string theme = "Dark";
+    std::string theme = kDefaultThemeName;
     std::string density = "system";
     std::string accent = "default";
 };

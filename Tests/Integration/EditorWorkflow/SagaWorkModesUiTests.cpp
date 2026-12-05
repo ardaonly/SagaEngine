@@ -185,7 +185,7 @@ TEST(SagaWorkModesUiTest,
     EXPECT_EQ(workspaces->currentData().toString(),
         QStringLiteral("arena-authoring"));
     const QString identityBeforeAppearance = workspaces->currentData().toString();
-    appearance->setCurrentText(QStringLiteral("Nord"));
+    appearance->setCurrentText(QStringLiteral("Dark"));
     QApplication::processEvents();
     EXPECT_EQ(workspaces->currentData().toString(), identityBeforeAppearance);
 

@@ -11,6 +11,7 @@
 #include "Workflows/SagaScriptGate.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Processes/ManagedToolRuntime.h"
+#include "SagaEditorQt/EditorStyle.h"
 
 #include <QApplication>
 #include <QByteArray>
@@ -140,6 +141,9 @@ int SagaApp::Run(int argc,
     ConfigureBundledRuntimeEnvironment(config);
 
     QApplication qtApp(argc, argv);
+    // Inter, JetBrains Mono and the icon font ship with Saga; register them
+    // before the first theme is applied.
+    (void)SagaEditor::LoadBundledEditorFonts(config.executablePath);
     SagaMainWindow window(config.executablePath, config.workflowProjectPath,
                           config.authoringMode);
     window.show();

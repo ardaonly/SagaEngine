@@ -13,11 +13,13 @@ namespace SagaEditor
 class EditorWorkModeService;
 class EditorWorkspaceSession;
 class QtSettingsStore;
+class ThemeRegistry;
 }
-class QStackedWidget;
-class QListWidget;
-class QComboBox;
+class QButtonGroup;
 class QCloseEvent;
+class QLabel;
+class QListWidget;
+class QStackedWidget;
 
 namespace SagaProduct
 {
@@ -49,6 +51,12 @@ protected:
 
 private:
     void BuildHome();
+    QWidget* BuildProjectsPage(QWidget* parent);
+    QWidget* BuildLearnPage(QWidget* parent);
+    QWidget* BuildSettingsPage(QWidget* parent);
+    void StartNewProject(SagaEditor::ProjectTemplateId templateId);
+    void ShowAuthoringMode(const std::string& modeId);
+    void ApplyTheme(const std::string& name);
     void RefreshRecents();
     void RefreshEditorProjectPresentation();
 
@@ -59,7 +67,11 @@ private:
     QStackedWidget* stack_ = nullptr;
     QWidget* home_ = nullptr;
     QListWidget* recents_ = nullptr;
-    QComboBox* mode_ = nullptr;
+    QLabel* recentsEmpty_ = nullptr;
+    QButtonGroup* modes_ = nullptr;
+    QLabel* modeDescription_ = nullptr;
+    QButtonGroup* themes_ = nullptr;
+    std::unique_ptr<SagaEditor::ThemeRegistry> themeRegistry_;
     std::unique_ptr<SagaEditor::QtSettingsStore> settings_;
     std::unique_ptr<SagaEditor::EditorWorkModeService> authoringModes_;
     std::unique_ptr<SagaEditor::EditorWorkspaceSession> editor_;

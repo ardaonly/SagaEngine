@@ -26,7 +26,10 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/WorldViewportPanel.cpp
         Private/SagaEditorQt/QtSettingsStore.cpp
         Private/SagaEditorQt/QtUIMainWindow.cpp
+        Private/SagaEditorQt/Style/EditorStyle.cpp
         Private/SagaEditorQt/Themes/ThemeRegistry.cpp
+        Public/SagaEditorQt/EditorIcons.h
+        Public/SagaEditorQt/EditorStyle.h
         Public/SagaEditorQt/QtSettingsStore.h
         Public/SagaEditorQt/QtUIMainWindow.h
 )

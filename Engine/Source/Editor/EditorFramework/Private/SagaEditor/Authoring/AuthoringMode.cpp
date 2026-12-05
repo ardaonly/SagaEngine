@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Authoring/AuthoringMode.h"
 #include "SagaEditor/Settings/IEditorSettingsStore.h"
+#include "SagaEditor/Themes/BuiltinThemes.h"
 
 #include <algorithm>
 #include <cctype>
@@ -20,11 +21,10 @@ std::string ThemeForLegacyPersona(const std::string& value)
 {
     const std::string id = Normalized(value);
     if (id == "saga.persona.beginner")
-        return "Light";
-    if (id == "saga.persona.indie" || id == "saga.persona.custom")
-        return "Dark";
-    if (id == "saga.persona.pro" || id == "saga.persona.technical")
-        return "Midnight";
+        return kSwissLightThemeName;
+    if (id == "saga.persona.indie" || id == "saga.persona.custom" ||
+        id == "saga.persona.pro" || id == "saga.persona.technical")
+        return kSwissDarkThemeName;
     return {};
 }
 }

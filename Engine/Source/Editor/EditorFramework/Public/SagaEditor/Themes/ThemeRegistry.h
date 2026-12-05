@@ -6,6 +6,7 @@
 
 #include "SagaEditor/Themes/EditorTheme.h"
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -24,6 +25,9 @@ public:
     using ThemeChangedCallback = std::function<void(const EditorTheme&)>;
 
     ThemeRegistry();
+    ~ThemeRegistry();
+    ThemeRegistry(const ThemeRegistry&) = delete;
+    ThemeRegistry& operator=(const ThemeRegistry&) = delete;
 
     // ─── Registration ─────────────────────────────────────────────────────────
 
@@ -33,18 +37,27 @@ public:
     /// Remove a theme by name. No-op if the theme is currently active.
     void Unregister(const std::string& name);
 
-    /// Register the five built-in themes (Dark, Light, Nord, SolarizedDark, Midnight).
+    /// Register the built-in themes (SwissLight, SwissDark) and apply the default.
     void RegisterBuiltinThemes();
 
     // ─── Activation ───────────────────────────────────────────────────────────
 
     /// Apply a theme by name. Returns false if the name is not registered.
+    /// "System" applies the built-in theme matching the operating system's
+    /// light/dark setting and keeps following it while it is active.
     [[nodiscard]] bool Apply(const std::string& name);
+
+    /// True while the active theme follows the system setting.
+    [[nodiscard]] bool IsFollowingSystem() const noexcept;
+
+    /// What the user chose: "System" while following the system, otherwise
+    /// the active theme's name. Store this, not GetActiveName().
+    [[nodiscard]] std::string GetPreferenceName() const;
 
     /// Return the currently active theme.
     [[nodiscard]] const EditorTheme& GetActive() const noexcept;
 
-    /// Return the name of the currently active theme.
+    /// Return the name of the currently active (resolved) theme.
     [[nodiscard]] const std::string& GetActiveName() const noexcept;
 
     // ─── Queries ──────────────────────────────────────────────────────────────
@@ -61,6 +74,11 @@ private:
     std::unordered_map<std::string, EditorTheme> m_themes;
     std::string                                   m_activeName;
     std::vector<ThemeChangedCallback>             m_callbacks;
+    bool                                          m_followSystem = false;
+    struct SystemWatch;
+    std::unique_ptr<SystemWatch>                  m_systemWatch;
+
+    bool ApplyResolved(const std::string& name);
 };
 
 } // namespace SagaEditor

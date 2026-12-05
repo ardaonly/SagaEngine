@@ -37,7 +37,7 @@ struct EditorTheme
     FontDescriptor uiFont;      ///< Primary interface font.
     FontDescriptor codeFont;    ///< Monospace font for console and script editors.
     std::string stylesheet;     ///< Full stylesheet applied to UI.
-    bool builtin = false;       ///< True for the five engine-shipped themes.
+    bool builtin = false;       ///< True for the engine-shipped themes.
 };
 
 } // namespace SagaEditor

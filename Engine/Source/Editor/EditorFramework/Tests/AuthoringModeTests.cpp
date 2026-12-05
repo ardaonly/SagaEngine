@@ -59,7 +59,7 @@ TEST(AuthoringModeTests, MigratesProfileBeforePersonaIdempotently)
     EXPECT_EQ(settings.GetString(
         AuthoringModeService::MigrationVersionKey, {}), "3");
     EXPECT_EQ(settings.GetString(
-        AuthoringModeService::ThemeSettingKey, {}), "Midnight");
+        AuthoringModeService::ThemeSettingKey, {}), "SwissDark");
     settings.SetString("profile.activeId", "saga.profile.advanced_pipeline");
     MigrateLegacyEditorPreferences(settings);
     EXPECT_EQ(settings.GetString(AuthoringModeService::SettingKey, {}),
@@ -100,11 +100,11 @@ TEST(AuthoringModeTests, MissingAndPartialLegacySettingsCompleteMigrationOnce)
 TEST(AuthoringModeTests, MigratesEveryLegacyBuiltinPersonaThemeFromVersion1)
 {
     const std::pair<const char*, const char*> cases[] = {
-        {"saga.persona.beginner", "Light"},
-        {"saga.persona.indie", "Dark"},
-        {"saga.persona.custom", "Dark"},
-        {"saga.persona.pro", "Midnight"},
-        {"saga.persona.technical", "Midnight"},
+        {"saga.persona.beginner", "SwissLight"},
+        {"saga.persona.indie", "SwissDark"},
+        {"saga.persona.custom", "SwissDark"},
+        {"saga.persona.pro", "SwissDark"},
+        {"saga.persona.technical", "SwissDark"},
     };
     for (const auto& [persona, expected] : cases)
     {

@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file BuiltinThemes.cpp
+/// @brief Swiss light/dark themes: palette → stylesheet.
+
+#include "SagaEditor/Themes/BuiltinThemes.h"
+
+#include <algorithm>
+#include <cctype>
+#include <string_view>
+#include <utility>
+
+namespace SagaEditor
+{
+namespace
+{
+std::string Lower(std::string value)
+{
+    std::transform(value.begin(), value.end(), value.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value;
+}
+
+// Rules are written once with {token} placeholders and filled from the
+// palette, so both themes always style exactly the same widgets.
+// Spacing follows the 4 px grid; every corner is square and nothing has
+// a shadow or gradient.
+constexpr std::string_view kTemplate = R"QSS(
+* { outline: 0; }
+QWidget { color: {text}; font-size: 13px; }
+QMainWindow, QDialog, QStackedWidget, QWidget[role="page"] { background: {background}; }
+QMainWindow::separator { background: {line}; width: 1px; height: 1px; }
+QToolTip { background: {text}; color: {onText}; border: 0; padding: 4px 8px; }
+
+QLabel { background: transparent; }
+QLabel[role="pageTitle"] { font-size: 22px; font-weight: 600; }
+QLabel[role="sectionTitle"] { font-size: 15px; font-weight: 600; }
+QLabel[role="kicker"] { color: {muted}; font-size: 11px; font-weight: 700; }
+QLabel[role="muted"] { color: {muted}; font-size: 12px; }
+QLabel[role="faint"] { color: {faint}; font-size: 12px; }
+QLabel[role="danger"] { color: {danger}; font-size: 12px; }
+
+QFrame[role="card"], QFrame[role="clickableCard"] { background: {surface}; border: 1px solid {line}; }
+QFrame[role="clickableCard"]:hover { border-color: {lineStrong}; }
+QFrame[role="separator"] { background: {line}; border: 0; min-height: 1px; max-height: 1px; }
+
+QWidget[role="sidebar"] { background: {sidebar}; }
+QWidget[role="sidebar"] QLabel { color: {sidebarText}; }
+QWidget[role="sidebar"] QLabel[role="sidebarBrand"] { color: #ffffff; font-size: 15px; font-weight: 600; }
+QWidget[role="sidebar"] QLabel[role="sidebarMuted"] { color: {faint}; font-size: 11px; }
+QPushButton[kind="sidebar"] { background: transparent; color: {sidebarText}; border: 0;
+    border-left: 3px solid transparent; padding: 8px 16px 8px 13px; text-align: left; font-weight: 500; }
+QPushButton[kind="sidebar"]:hover { background: {sidebarActive}; color: #ffffff; }
+QPushButton[kind="sidebar"]:checked { background: {sidebarActive}; color: #ffffff; border-left-color: {accent}; }
+
+QFrame[role="callout"] { background: {sidebar}; border: 0; }
+QFrame[role="callout"] QLabel { color: #ffffff; }
+QFrame[role="callout"] QLabel[role="onDarkMuted"] { color: {sidebarText}; font-size: 12px; }
+
+QPushButton { background: {surface}; color: {text}; border: 1px solid {lineStrong};
+    padding: 6px 12px; font-weight: 500; min-height: 18px; }
+QPushButton:hover { border-color: {text}; }
+QPushButton:pressed { background: {background}; }
+QPushButton:disabled { color: {faint}; border-color: {line}; }
+QPushButton:focus { border-color: {accent}; }
+QPushButton[kind="primary"] { background: {text}; color: {onText}; border-color: {text}; }
+QPushButton[kind="primary"]:hover { background: {muted}; border-color: {muted}; }
+QPushButton[kind="accent"] { background: {accent}; color: {onAccent}; border-color: {accent}; }
+QPushButton[kind="accent"]:hover { background: {text}; border-color: {text}; }
+QPushButton[kind="ghost"] { background: transparent; color: {muted}; border-color: transparent; }
+QPushButton[kind="ghost"]:hover { color: {text}; border-color: {line}; }
+QPushButton[kind="chip"] { background: {surface}; color: {text}; border: 1px solid {line}; padding: 4px 10px; }
+QPushButton[kind="chip"]:hover { border-color: {text}; }
+QPushButton[kind="chip"]:checked { background: {text}; color: {onText}; border-color: {text}; }
+
+QToolBar { background: {surface}; border: 0; border-bottom: 1px solid {line}; padding: 4px; spacing: 4px; }
+QToolBar::separator { background: {line}; width: 1px; margin: 4px 4px; }
+QToolButton { background: transparent; color: {muted}; border: 1px solid transparent; padding: 4px 8px; }
+QToolButton:hover { color: {text}; border-color: {line}; }
+QToolButton:checked { color: {text}; background: {accentSoft}; }
+QToolButton:pressed { background: {background}; }
+QToolButton[kind="primary"] { background: {text}; color: {onText}; border-color: {text}; font-weight: 500; }
+QToolButton[kind="primary"]:hover { background: {muted}; border-color: {muted}; }
+QToolButton[kind="primary"]:disabled { background: {line}; color: {faint}; border-color: {line}; }
+QToolButton:disabled { color: {faint}; }
+
+QMenuBar { background: {surface}; border-bottom: 1px solid {line}; }
+QMenuBar::item { background: transparent; padding: 4px 8px; }
+QMenuBar::item:selected { background: {background}; }
+QMenu { background: {surface}; border: 1px solid {lineStrong}; padding: 4px 0; }
+QMenu::item { padding: 6px 24px 6px 12px; }
+QMenu::item:selected { background: {accentSoft}; color: {text}; }
+QMenu::item:disabled { color: {faint}; }
+QMenu::separator { height: 1px; background: {line}; margin: 4px 0; }
+
+QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+    background: {surface}; color: {text}; border: 1px solid {lineStrong};
+    padding: 5px 7px; selection-background-color: {accentSoft}; selection-color: {text}; }
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus,
+QSpinBox:focus, QDoubleSpinBox:focus { border-color: {accent}; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled { color: {faint}; border-color: {line}; }
+QLineEdit[readOnly="true"] { background: {background}; }
+QComboBox::drop-down { border: 0; width: 20px; }
+QComboBox QAbstractItemView { background: {surface}; border: 1px solid {lineStrong};
+    selection-background-color: {accentSoft}; selection-color: {text}; }
+
+QAbstractItemView { background: {surface}; alternate-background-color: {background};
+    border: 1px solid {line}; selection-background-color: {accentSoft}; selection-color: {text}; }
+QAbstractItemView::item { padding: 3px 4px; }
+QAbstractItemView::item:hover { background: {background}; }
+QAbstractItemView::item:selected { background: {accentSoft}; color: {text}; }
+QAbstractItemView::item:disabled { color: {faint}; }
+QHeaderView::section { background: {surface}; color: {muted}; border: 0;
+    border-bottom: 1px solid {line}; border-right: 1px solid {line};
+    padding: 4px 8px; font-size: 11px; font-weight: 700; }
+
+QDockWidget::title { background: {surface}; border-bottom: 1px solid {line}; padding: 6px 8px; text-align: left; }
+QDockWidget > QWidget { background: {surface}; }
+QWidget[role="dockTitle"] { background: {surface}; border-bottom: 1px solid {line}; }
+QWidget[role="dockTitle"] QToolButton { padding: 2px; }
+
+QTabWidget::pane { border: 1px solid {line}; background: {surface}; top: -1px; }
+QTabBar::tab { background: transparent; color: {muted}; border: 0; border-bottom: 2px solid transparent;
+    padding: 6px 12px; font-weight: 500; }
+QTabBar::tab:hover { color: {text}; }
+QTabBar::tab:selected { color: {text}; border-bottom-color: {accent}; }
+
+QCheckBox, QRadioButton { spacing: 8px; background: transparent; }
+QCheckBox::indicator, QRadioButton::indicator { width: 12px; height: 12px;
+    border: 1px solid {lineStrong}; background: {surface}; }
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: {text}; }
+QCheckBox::indicator:checked, QRadioButton::indicator:checked { background: {accent}; border-color: {accent}; }
+
+QGroupBox { border: 1px solid {line}; margin-top: 16px; padding: 12px 8px 8px 8px; }
+QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px;
+    color: {muted}; font-size: 11px; font-weight: 700; }
+
+QProgressBar { background: {line}; border: 0; max-height: 4px; text-align: center; color: transparent; }
+QProgressBar::chunk { background: {text}; }
+
+QSplitter::handle { background: {line}; }
+QSplitter::handle:horizontal { width: 1px; }
+QSplitter::handle:vertical { height: 1px; }
+
+QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 0; }
+QScrollBar::handle { background: {lineStrong}; border: 2px solid transparent; }
+QScrollBar::handle:hover { background: {faint}; }
+QScrollBar::handle:vertical { min-height: 24px; }
+QScrollBar::handle:horizontal { min-width: 24px; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+
+QStatusBar { background: {surface}; color: {muted}; border-top: 1px solid {line}; font-size: 12px; }
+QStatusBar::item { border: 0; }
+)QSS";
+
+std::string Fill(std::string_view source, const ColorPalette& p)
+{
+    const std::pair<std::string_view, Color> tokens[] = {
+        {"{background}", p.background}, {"{surface}", p.surface},
+        {"{line}", p.line}, {"{lineStrong}", p.lineStrong},
+        {"{text}", p.text}, {"{muted}", p.muted}, {"{faint}", p.faint},
+        {"{onText}", p.onText}, {"{accent}", p.accent},
+        {"{accentSoft}", p.accentSoft}, {"{onAccent}", p.onAccent},
+        {"{sidebar}", p.sidebar}, {"{sidebarText}", p.sidebarText},
+        {"{sidebarActive}", p.sidebarActive},
+        {"{warnForeground}", p.warnForeground},
+        {"{warnBackground}", p.warnBackground}, {"{danger}", p.danger},
+    };
+    std::string out;
+    out.reserve(source.size() + 1024);
+    std::size_t position = 0;
+    while (position < source.size())
+    {
+        const std::size_t open = source.find('{', position);
+        if (open == std::string_view::npos)
+        {
+            out.append(source.substr(position));
+            break;
+        }
+        out.append(source.substr(position, open - position));
+        bool replaced = false;
+        for (const auto& [name, color] : tokens)
+        {
+            if (source.substr(open, name.size()) == name)
+            {
+                out += ToHex(color);
+                position = open + name.size();
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced)
+        {
+            out += '{'; // a rule block, not a token
+            position = open + 1;
+        }
+    }
+    return out;
+}
+
+EditorTheme MakeSwissTheme(const char* name, const char* description, ColorPalette palette)
+{
+    EditorTheme theme;
+    theme.name = name;
+    theme.description = description;
+    theme.stylesheet = BuildSwissStyleSheet(palette);
+    theme.palette = palette;
+    theme.uiFont = FontDescriptor{"Inter", 10, false, false};
+    theme.codeFont = FontDescriptor{"JetBrains Mono", 10, false, false};
+    theme.builtin = true;
+    return theme;
+}
+} // namespace
+
+const char* ThemeForSystemColorScheme(SystemColorScheme scheme) noexcept
+{
+    return scheme == SystemColorScheme::Dark ? kSwissDarkThemeName : kSwissLightThemeName;
+}
+
+std::string CanonicalThemeName(const std::string& name)
+{
+    const std::string id = Lower(name);
+    if (id == "system")
+        return kSystemThemeName;
+    if (id == "light" || id == "swisslight")
+        return kSwissLightThemeName;
+    if (id == "dark" || id == "midnight" || id == "nord" ||
+        id == "solarizeddark" || id == "swissdark")
+        return kSwissDarkThemeName;
+    return name;
+}
+
+std::string BuildSwissStyleSheet(const ColorPalette& palette)
+{
+    return Fill(kTemplate, palette);
+}
+
+EditorTheme MakeSwissLightTheme()
+{
+    return MakeSwissTheme(kSwissLightThemeName,
+        "Light gray background, white panels, one blue accent.",
+        MakeSwissLightPalette());
+}
+
+EditorTheme MakeSwissDarkTheme()
+{
+    return MakeSwissTheme(kSwissDarkThemeName,
+        "Near-black background, dark panels, one blue accent.",
+        MakeSwissDarkPalette());
+}
+
+} // namespace SagaEditor

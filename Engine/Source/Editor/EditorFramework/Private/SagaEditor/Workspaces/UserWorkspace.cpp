@@ -141,7 +141,8 @@ bool UserWorkspaceService::Init(IEditorSettingsStore& settings,
     if (FindMode(selectedMode)) activeModeId_ = selectedMode;
     if (!configurationRoot.empty())
         storagePath_ = std::move(configurationRoot) / "workspaces-v1.json";
-    appearance_.theme = settings.GetString(AppearanceSettingKey, "Dark");
+    appearance_.theme = CanonicalThemeName(
+        settings.GetString(AppearanceSettingKey, kDefaultThemeName));
     appearance_.density = settings.GetString(
         AppearanceDensitySettingKey, "system");
     appearance_.accent = settings.GetString(

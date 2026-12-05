@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file SagaNewProjectDialog.cpp
+/// @brief Single-window new project form.
+
+#include "Launcher/SagaNewProjectDialog.h"
+
+#include "SagaEditorQt/EditorStyle.h"
+
+#include <QButtonGroup>
+#include <QDir>
+#include <QFileDialog>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QStandardPaths>
+#include <QVBoxLayout>
+
+namespace SagaProduct
+{
+namespace
+{
+struct TemplateChoice
+{
+    SagaEditor::ProjectTemplateId id;
+    const char* label;
+    const char* description;
+};
+
+constexpr TemplateChoice kTemplates[] = {
+    {SagaEditor::ProjectTemplateId::StarterArena, "First game",
+     "A small arena with a player, a goal and a score. Play it, then change it."},
+    {SagaEditor::ProjectTemplateId::ArenaRush, "Arena Rush",
+     "A larger sample game with rounds, challenges and packages."},
+};
+
+QString FolderNameProblem(const QString& name)
+{
+    if (name.isEmpty())
+        return QStringLiteral("Enter a project name.");
+    if (name.size() > 64)
+        return QStringLiteral("Use a name of 64 characters or fewer.");
+    static const QString forbidden = QStringLiteral("<>:\"/\\|?*");
+    for (const QChar c : name)
+        if (forbidden.contains(c) || c.unicode() < 32)
+            return QStringLiteral("A project name cannot contain < > : \" / \\ | ? *");
+    if (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')))
+        return QStringLiteral("A project name cannot end with a dot or a space.");
+    return {};
+}
+
+QLabel* FieldLabel(const QString& text, QWidget* parent)
+{
+    auto* label = new QLabel(text, parent);
+    SagaEditor::SetStyleRole(label, "muted");
+    return label;
+}
+} // namespace
+
+std::filesystem::path SagaNewProjectDialog::DefaultLocation()
+{
+    const QString documents =
+        QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    return std::filesystem::path(documents.toStdWString()) / "Saga Projects";
+}
+
+SagaNewProjectDialog::SagaNewProjectDialog(
+    SagaEditor::ProjectTemplateId initialTemplate, QWidget* parent)
+    : QDialog(parent)
+{
+    setObjectName(QStringLiteral("SagaNewProjectDialog"));
+    setWindowTitle(QStringLiteral("New project"));
+    setModal(true);
+    setMinimumWidth(520);
+
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(24, 24, 24, 24);
+    root->setSpacing(4);
+
+    root->addWidget(SagaEditor::MakeKickerLabel(QStringLiteral("New project"), this));
+    auto* title = new QLabel(QStringLiteral("Name your game and choose where it lives."), this);
+    SagaEditor::SetStyleRole(title, "sectionTitle");
+    root->addWidget(title);
+    root->addSpacing(16);
+
+    root->addWidget(FieldLabel(QStringLiteral("Template"), this));
+    auto* templateRow = new QHBoxLayout();
+    templateRow->setSpacing(8);
+    templates_ = new QButtonGroup(this);
+    templates_->setExclusive(true);
+    auto* templateDescription = new QLabel(this);
+    SagaEditor::SetStyleRole(templateDescription, "muted");
+    templateDescription->setWordWrap(true);
+    for (const auto& choice : kTemplates)
+    {
+        auto* chip = new QPushButton(QString::fromLatin1(choice.label), this);
+        chip->setObjectName(QStringLiteral("SagaNewProjectTemplate.%1")
+            .arg(choice.id == SagaEditor::ProjectTemplateId::StarterArena ?
+                 QStringLiteral("starter-arena") : QStringLiteral("arena-rush")));
+        chip->setCheckable(true);
+        SagaEditor::SetButtonKind(chip, "chip");
+        templates_->addButton(chip, static_cast<int>(choice.id));
+        templateRow->addWidget(chip);
+        if (choice.id == initialTemplate)
+            chip->setChecked(true);
+    }
+    templateRow->addStretch();
+    root->addLayout(templateRow);
+    root->addSpacing(4);
+    root->addWidget(templateDescription);
+    root->addSpacing(16);
+
+    root->addWidget(FieldLabel(QStringLiteral("Name"), this));
+    name_ = new QLineEdit(QStringLiteral("My Game"), this);
+    name_->setObjectName(QStringLiteral("SagaNewProjectName"));
+    name_->selectAll();
+    root->addWidget(name_);
+    root->addSpacing(12);
+
+    root->addWidget(FieldLabel(QStringLiteral("Location"), this));
+    auto* locationRow = new QHBoxLayout();
+    locationRow->setSpacing(8);
+    location_ = new QLineEdit(QString::fromStdWString(DefaultLocation().wstring()), this);
+    location_->setObjectName(QStringLiteral("SagaNewProjectLocation"));
+    auto* browse = new QPushButton(QStringLiteral("Browse…"), this);
+    browse->setObjectName(QStringLiteral("SagaNewProjectBrowse"));
+    locationRow->addWidget(location_, 1);
+    locationRow->addWidget(browse);
+    root->addLayout(locationRow);
+    root->addSpacing(4);
+
+    destination_ = new QLabel(this);
+    destination_->setObjectName(QStringLiteral("SagaNewProjectDestination"));
+    SagaEditor::SetStyleRole(destination_, "faint");
+    destination_->setWordWrap(true);
+    root->addWidget(destination_);
+    problem_ = new QLabel(this);
+    problem_->setObjectName(QStringLiteral("SagaNewProjectProblem"));
+    SagaEditor::SetStyleRole(problem_, "danger");
+    problem_->setWordWrap(true);
+    root->addWidget(problem_);
+
+    root->addSpacing(20);
+    auto* buttons = new QHBoxLayout();
+    buttons->addStretch();
+    auto* cancel = new QPushButton(QStringLiteral("Cancel"), this);
+    create_ = new QPushButton(QStringLiteral("Create project"), this);
+    create_->setObjectName(QStringLiteral("SagaNewProjectCreate"));
+    SagaEditor::SetButtonKind(create_, "primary");
+    create_->setDefault(true);
+    buttons->addWidget(cancel);
+    buttons->addWidget(create_);
+    root->addLayout(buttons);
+
+    const auto describeTemplate = [this, templateDescription]
+    {
+        for (const auto& choice : kTemplates)
+            if (templates_->checkedId() == static_cast<int>(choice.id))
+                templateDescription->setText(QString::fromLatin1(choice.description));
+    };
+    describeTemplate();
+
+    QObject::connect(templates_, &QButtonGroup::idClicked, this, describeTemplate);
+    QObject::connect(name_, &QLineEdit::textChanged, this, [this] { Validate(); });
+    QObject::connect(location_, &QLineEdit::textChanged, this, [this] { Validate(); });
+    QObject::connect(browse, &QPushButton::clicked, this, [this]
+    {
+        const QString chosen = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("Choose where to keep the project"), location_->text());
+        if (!chosen.isEmpty())
+            location_->setText(QDir::toNativeSeparators(chosen));
+    });
+    QObject::connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    QObject::connect(create_, &QPushButton::clicked, this, [this]
+    {
+        Validate();
+        if (!create_->isEnabled())
+            return;
+        // The parent folder (e.g. Documents\Saga Projects) may not exist yet.
+        std::error_code error;
+        std::filesystem::create_directories(
+            std::filesystem::path(location_->text().trimmed().toStdWString()), error);
+        if (error)
+        {
+            problem_->setText(QStringLiteral("Could not create the folder: %1. Choose another location.")
+                .arg(QString::fromLocal8Bit(error.message().c_str())));
+            return;
+        }
+        accept();
+    });
+    Validate();
+}
+
+void SagaNewProjectDialog::Validate()
+{
+    const QString name = name_->text().trimmed();
+    const QString location = location_->text().trimmed();
+    QString problem = FolderNameProblem(name);
+    std::filesystem::path destination;
+    if (problem.isEmpty())
+    {
+        if (location.isEmpty())
+        {
+            problem = QStringLiteral("Choose a location.");
+        }
+        else
+        {
+            destination = std::filesystem::path(location.toStdWString()) / name.toStdWString();
+            std::error_code error;
+            if (std::filesystem::exists(destination, error))
+                problem = QStringLiteral("A folder with this name already exists here. Choose another name.");
+        }
+    }
+    destination_->setText(destination.empty() ? QString() :
+        QStringLiteral("Saga creates %1").arg(QString::fromStdWString(destination.wstring())));
+    problem_->setText(problem);
+    create_->setEnabled(problem.isEmpty());
+}
+
+SagaEditor::ProjectCreationPrompt SagaNewProjectDialog::Prompt() const
+{
+    const QString name = name_->text().trimmed();
+    SagaEditor::ProjectCreationPrompt prompt;
+    prompt.displayName = name.toStdString();
+    prompt.destination =
+        std::filesystem::path(location_->text().trimmed().toStdWString()) / name.toStdWString();
+    prompt.templateId = static_cast<SagaEditor::ProjectTemplateId>(templates_->checkedId());
+    return prompt;
+}
+
+std::optional<SagaEditor::ProjectCreationPrompt> SagaNewProjectDialog::Ask(
+    QWidget* parent, SagaEditor::ProjectTemplateId initialTemplate)
+{
+    SagaNewProjectDialog dialog(initialTemplate, parent);
+    if (dialog.exec() != QDialog::Accepted)
+        return std::nullopt;
+    return dialog.Prompt();
+}
+
+} // namespace SagaProduct

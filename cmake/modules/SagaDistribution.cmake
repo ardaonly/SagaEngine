@@ -264,6 +264,19 @@ function(saga_setup_distribution)
         DESTINATION Engine/Distribution
         COMPONENT SagaDistribution
     )
+    # Editor fonts and icon font, read by Saga from <prefix>/content/editor.
+    install(DIRECTORY "${SAGA_ROOT}/Engine/Content/Editor/Fonts/"
+        DESTINATION content/editor/fonts
+        COMPONENT SagaDistribution
+    )
+    foreach(_saga_font_license IN ITEMS
+            "Inter/LICENSE.txt" "JetBrainsMono/LICENSE.txt" "Lucide/LICENSE")
+        get_filename_component(_saga_font_license_dir "${_saga_font_license}" DIRECTORY)
+        install(FILES "${SAGA_ROOT}/Engine/Content/Editor/Fonts/${_saga_font_license}"
+            DESTINATION "licenses/ThirdParty/${_saga_font_license_dir}"
+            COMPONENT SagaDistribution
+        )
+    endforeach()
 
     if(TARGET SagaManagedToolRuntimeStage)
         install(DIRECTORY "${SAGA_MANAGED_TOOL_RUNTIME_STAGE}/runtime/"

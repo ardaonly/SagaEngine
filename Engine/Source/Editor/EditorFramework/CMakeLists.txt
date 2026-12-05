@@ -34,6 +34,7 @@ saga_add_editor_module(EditorFramework
         Private/SagaEditor/Shell/EditorShell.cpp
         Private/SagaEditor/Shell/EditorShellPanelLifecycle.cpp
         Private/SagaEditor/Shell/ShellCommands.cpp
+        Private/SagaEditor/Themes/BuiltinThemes.cpp
         Private/SagaEditor/Themes/ColorPalette.cpp
         Public/SagaEditor/Authoring/AuthoringMode.h
         Public/SagaEditor/Workspaces/UserWorkspace.h
@@ -89,6 +90,7 @@ saga_add_editor_module(EditorFramework
         Public/SagaEditor/Shell/EditorShell.h
         Public/SagaEditor/Shell/ShellCommands.h
         Public/SagaEditor/Shell/ShellLayout.h
+        Public/SagaEditor/Themes/BuiltinThemes.h
         Public/SagaEditor/Themes/ColorPalette.h
         Public/SagaEditor/Themes/EditorTheme.h
         Public/SagaEditor/Themes/ThemeRegistry.h
@@ -102,6 +104,7 @@ saga_register_module_tests(EditorFramework
     LABELS "unit;editor;framework"
     SOURCES
         Tests/AuthoringModeTests.cpp
+        Tests/BuiltinThemesTests.cpp
         Tests/UserWorkspaceTests.cpp
         Tests/EditorCompositionTests.cpp
         Tests/EditorWorkspaceSessionTests.cpp

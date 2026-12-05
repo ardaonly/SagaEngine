@@ -10,6 +10,7 @@
 #include "SagaEditor/Commands/CommandDispatcher.h"
 #include "SagaEditor/Host/EditorHost.h"
 #include "SagaEditor/Notifications/EditorNotificationCenter.h"
+#include "SagaEditor/Themes/BuiltinThemes.h"
 #include "SagaEditor/Themes/ThemeRegistry.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
 
@@ -112,8 +113,12 @@ struct CustomizeWorkspacePanel::Impl
         resetModeButton->setObjectName(QStringLiteral("SagaWorkspaceResetMode"));
         appearanceCombo = new QComboBox(widget);
         appearanceCombo->setObjectName(QStringLiteral("SagaWorkspaceAppearance"));
-        appearanceCombo->addItems({QStringLiteral("Dark"), QStringLiteral("Light"),
-            QStringLiteral("Midnight"), QStringLiteral("Nord")});
+        appearanceCombo->addItem(QStringLiteral("System"),
+            QString::fromLatin1(kSystemThemeName));
+        appearanceCombo->addItem(QStringLiteral("Light"),
+            QString::fromLatin1(kSwissLightThemeName));
+        appearanceCombo->addItem(QStringLiteral("Dark"),
+            QString::fromLatin1(kSwissDarkThemeName));
         workspaceButtons->addWidget(saveAsButton);
         workspaceButtons->addWidget(loadWorkspaceButton);
         workspaceButtons->addWidget(renameWorkspaceButton);
@@ -230,11 +235,11 @@ struct CustomizeWorkspacePanel::Impl
                 (void)host.GetCommandDispatcher().Dispatch("saga.command.workspace.apply");
                 RefreshPersonalWorkspaces();
             });
-        QObject::connect(appearanceCombo, &QComboBox::currentTextChanged,
-            [this](const QString& value)
+        QObject::connect(appearanceCombo, &QComboBox::currentIndexChanged,
+            [this](int)
             {
                 auto appearance = host.GetUserWorkspaceService().Appearance();
-                appearance.theme = value.toStdString();
+                appearance.theme = appearanceCombo->currentData().toString().toStdString();
                 if (host.GetUserWorkspaceService().SetAppearance(appearance))
                     (void)host.GetThemeRegistry().Apply(appearance.theme);
             });
@@ -336,8 +341,9 @@ struct CustomizeWorkspacePanel::Impl
         const int selected = workspaceCombo->findData(
             QString::fromStdString(state.currentWorkspaceId));
         workspaceCombo->setCurrentIndex(selected < 0 ? 0 : selected);
-        appearanceCombo->setCurrentText(QString::fromStdString(
-            host.GetUserWorkspaceService().Appearance().theme));
+        const int theme = appearanceCombo->findData(QString::fromStdString(
+            CanonicalThemeName(host.GetUserWorkspaceService().Appearance().theme)));
+        appearanceCombo->setCurrentIndex(theme < 0 ? 0 : theme);
         const bool named = !workspaceCombo->currentData().toString().isEmpty();
         loadWorkspaceButton->setEnabled(named);
         renameWorkspaceButton->setEnabled(named);

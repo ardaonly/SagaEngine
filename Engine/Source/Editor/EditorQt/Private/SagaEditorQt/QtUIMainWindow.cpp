@@ -4,10 +4,15 @@
 
 #include "SagaEditorQt/QtUIMainWindow.h"
 #include "SagaEditor/Shell/ShellLayout.h"
+#include "SagaEditorQt/EditorIcons.h"
+#include "SagaEditorQt/EditorStyle.h"
 
 #include <QMainWindow>
 #include <QDockWidget>
 #include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QToolButton>
 #include <QMenuBar>
 #include <QMenu>
 #include <QAction>
@@ -21,12 +26,94 @@
 #include <QScreen>
 #include <QObject>
 #include <algorithm>
+#include <optional>
 #include <utility>
 #include <unordered_map>
 #include <string>
 
 namespace SagaEditor
 {
+
+namespace
+{
+/// Line icon for a toolbar command; commands without one show text only.
+std::optional<EditorIcon> ToolbarIconFor(const std::string& commandId)
+{
+    static const std::unordered_map<std::string, EditorIcon> icons = {
+        {"saga.command.world.play", EditorIcon::Play},
+        {"saga.command.world.stop", EditorIcon::Square},
+        {"saga.command.file.save", EditorIcon::Save},
+        {"saga.command.edit.undo", EditorIcon::Undo},
+        {"saga.command.edit.redo", EditorIcon::Redo},
+        {"saga.command.view.code_box", EditorIcon::Code},
+        {"saga.command.view.problems", EditorIcon::TriangleAlert},
+        {"saga.command.view.packages", EditorIcon::Package},
+        {"saga.command.view.performance_transition", EditorIcon::SlidersHorizontal},
+    };
+    const auto it = icons.find(commandId);
+    if (it == icons.end())
+        return std::nullopt;
+    return it->second;
+}
+
+/// The one primary button of the editor: running the game.
+constexpr const char* kPrimaryToolbarCommand = "saga.command.world.play";
+
+/// Panel title bar in the Swiss style: an upper-case kicker and a close
+/// button. Mouse presses fall through to the dock, so dragging and
+/// double-click-to-float keep working.
+class DockTitleBar final : public QWidget
+{
+public:
+    explicit DockTitleBar(QDockWidget* dock)
+        : QWidget(dock)
+    {
+        setObjectName(QStringLiteral("SagaDockTitleBar"));
+        setAttribute(Qt::WA_StyledBackground, true);
+        SetStyleRole(this, "dockTitle");
+
+        auto* row = new QHBoxLayout(this);
+        row->setContentsMargins(10, 4, 4, 4);
+        row->setSpacing(2);
+
+        title_ = new QLabel(this);
+        title_->setObjectName(QStringLiteral("SagaDockTitle"));
+        row->addWidget(title_, 1);
+
+        close_ = new QToolButton(this);
+        close_->setObjectName(QStringLiteral("SagaDockClose"));
+        close_->setToolTip(QStringLiteral("Close panel"));
+        close_->setAutoRaise(true);
+        close_->setFocusPolicy(Qt::NoFocus);
+        BindThemedIcon(close_, [button = close_](const QIcon& icon) { button->setIcon(icon); },
+                       EditorIcon::X, QPalette::ButtonText, 14);
+        row->addWidget(close_);
+
+        QObject::connect(close_, &QToolButton::clicked, dock, &QDockWidget::close);
+        QObject::connect(dock, &QDockWidget::windowTitleChanged, this,
+                         [this](const QString& title) { SetTitle(title); });
+        QObject::connect(dock, &QDockWidget::featuresChanged, this,
+                         [this](QDockWidget::DockWidgetFeatures features) { SetFeatures(features); });
+        SetTitle(dock->windowTitle());
+        SetFeatures(dock->features());
+    }
+
+private:
+    void SetTitle(const QString& title)
+    {
+        title_->setText(title);
+        ApplyKickerStyle(title_);
+    }
+
+    void SetFeatures(QDockWidget::DockWidgetFeatures features)
+    {
+        close_->setVisible(features.testFlag(QDockWidget::DockWidgetClosable));
+    }
+
+    QLabel* title_ = nullptr;
+    QToolButton* close_ = nullptr;
+};
+} // namespace
 
 // ─── Inner QMainWindow subclass ───────────────────────────────────────────────
 
@@ -246,6 +333,8 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
         m_impl->mainToolbar = new QToolBar(QStringLiteral("Workspace"), m_impl->window);
         m_impl->mainToolbar->setObjectName(QStringLiteral("SagaEditorWorkspaceToolbar"));
         m_impl->mainToolbar->setMovable(false);
+        m_impl->mainToolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        m_impl->mainToolbar->setIconSize(QSize(16, 16));
         m_impl->mainToolbar->setVisible(layout.showMainToolbar);
 
         for (const MenuItemDescriptor& item : layout.mainToolbarItems)
@@ -269,6 +358,24 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
                             return;
                         m_impl->onCommand(action->data().toString().toStdString());
                     });
+            }
+
+            // Toolbar buttons are ghost buttons (the stylesheet's default for
+            // QToolButton); Play alone is primary, with its icon in the
+            // primary button's text color.
+            const bool primary = item.commandId == kPrimaryToolbarCommand;
+            if (primary)
+            {
+                if (auto* button = qobject_cast<QToolButton*>(
+                        m_impl->mainToolbar->widgetForAction(action)))
+                    SetButtonKind(button, "primary");
+            }
+            if (const std::optional<EditorIcon> icon = ToolbarIconFor(item.commandId))
+            {
+                BindThemedIcon(m_impl->mainToolbar,
+                               [action](const QIcon& drawn) { action->setIcon(drawn); },
+                               *icon,
+                               primary ? QPalette::BrightText : QPalette::ButtonText);
             }
         }
 
@@ -350,6 +457,7 @@ void QtUIMainWindow::DockPanel(QWidget*           widget,
 
     auto* dock = new QDockWidget(QString::fromStdString(title), m_impl->window);
     dock->setObjectName(QString::fromStdString(panelId));
+    dock->setTitleBarWidget(new DockTitleBar(dock));
     dock->setWidget(widget);
 
     if (area == UIDockArea::Floating)

@@ -411,9 +411,9 @@ TEST(EditorProductionHostTest, BuiltinModesExcludeProductionDashboard)
 TEST(EditorProductionHostTest, ReconstructsMigratedBuiltinPersonaThemes)
 {
     const std::pair<const char*, const char*> cases[] = {
-        {"saga.persona.beginner", "Light"},
-        {"saga.persona.indie", "Dark"},
-        {"saga.persona.pro", "Midnight"},
+        {"saga.persona.beginner", "SwissLight"},
+        {"saga.persona.indie", "SwissDark"},
+        {"saga.persona.pro", "SwissDark"},
     };
     for (const auto& [persona, expected] : cases)
     {
@@ -439,7 +439,7 @@ TEST(EditorProductionHostTest, InvalidIndependentThemeFallsBackWithoutOverwrite)
     EditorHost host;
     ASSERT_TRUE(host.Init(std::move(settings)));
 
-    EXPECT_EQ(host.GetThemeRegistry().GetActiveName(), "Dark");
+    EXPECT_EQ(host.GetThemeRegistry().GetActiveName(), "SwissLight");
     EXPECT_EQ(host.GetSettingsStore().GetString(
         AuthoringModeService::ThemeSettingKey, {}),
         "extension.theme.unavailable");

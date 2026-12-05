@@ -6,8 +6,13 @@
 ///        need to use Qt for something new, add a sibling here.
 
 #include "SagaEditor/Themes/ThemeRegistry.h"
+#include "SagaEditor/Themes/BuiltinThemes.h"
 #include <QApplication>
+#include <QColor>
 #include <QFont>
+#include <QPalette>
+#include <QStyle>
+#include <QStyleHints>
 #include <algorithm>
 
 namespace SagaEditor
@@ -15,17 +20,75 @@ namespace SagaEditor
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-static QFont FontDescriptorToQFont(const FontDescriptor& fd)
+static QColor ToQColor(const Color& c)
 {
-    QFont f(QString::fromStdString(fd.family), fd.pointSize);
+    return QColor(c.r, c.g, c.b, c.a);
+}
+
+static QFont FontDescriptorToQFont(const FontDescriptor& fd, const char* fallback)
+{
+    QFont f;
+    // Inter and JetBrains Mono ship with Saga; the fallback covers a build
+    // without them.
+    f.setFamilies({QString::fromStdString(fd.family), QString::fromLatin1(fallback)});
+    f.setPointSize(fd.pointSize);
     f.setBold(fd.bold);
     f.setItalic(fd.italic);
     return f;
 }
 
+// Fusion draws from the palette wherever the stylesheet is silent (scroll
+// areas, popups, focus frames), so it gets the same tokens.
+static QPalette ToQPalette(const ColorPalette& p)
+{
+    QPalette palette;
+    palette.setColor(QPalette::Window, ToQColor(p.background));
+    palette.setColor(QPalette::WindowText, ToQColor(p.text));
+    palette.setColor(QPalette::Base, ToQColor(p.surface));
+    palette.setColor(QPalette::AlternateBase, ToQColor(p.background));
+    palette.setColor(QPalette::Text, ToQColor(p.text));
+    palette.setColor(QPalette::PlaceholderText, ToQColor(p.faint));
+    palette.setColor(QPalette::Button, ToQColor(p.surface));
+    palette.setColor(QPalette::ButtonText, ToQColor(p.text));
+    palette.setColor(QPalette::BrightText, ToQColor(p.onText));
+    palette.setColor(QPalette::Highlight, ToQColor(p.accentSoft));
+    palette.setColor(QPalette::HighlightedText, ToQColor(p.text));
+    palette.setColor(QPalette::Link, ToQColor(p.accent));
+    palette.setColor(QPalette::ToolTipBase, ToQColor(p.text));
+    palette.setColor(QPalette::ToolTipText, ToQColor(p.onText));
+    palette.setColor(QPalette::Light, ToQColor(p.surface));
+    palette.setColor(QPalette::Midlight, ToQColor(p.line));
+    palette.setColor(QPalette::Mid, ToQColor(p.lineStrong));
+    palette.setColor(QPalette::Dark, ToQColor(p.lineStrong));
+    palette.setColor(QPalette::Shadow, ToQColor(p.lineStrong));
+    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        palette.setColor(QPalette::Disabled, role, ToQColor(p.faint));
+    return palette;
+}
+
 // ─── Construction ─────────────────────────────────────────────────────────────
 
+// Re-applies the system-matching theme when Windows switches light/dark.
+struct ThemeRegistry::SystemWatch
+{
+    QMetaObject::Connection connection;
+    ~SystemWatch() { QObject::disconnect(connection); }
+};
+
+static SystemColorScheme CurrentSystemColorScheme()
+{
+    if (!qApp || !QGuiApplication::styleHints())
+        return SystemColorScheme::Unknown;
+    switch (QGuiApplication::styleHints()->colorScheme())
+    {
+    case Qt::ColorScheme::Dark: return SystemColorScheme::Dark;
+    case Qt::ColorScheme::Light: return SystemColorScheme::Light;
+    default: return SystemColorScheme::Unknown;
+    }
+}
+
 ThemeRegistry::ThemeRegistry() = default;
+ThemeRegistry::~ThemeRegistry() = default;
 
 // ─── Registration ─────────────────────────────────────────────────────────────
 
@@ -44,94 +107,9 @@ void ThemeRegistry::Unregister(const std::string& name)
 
 void ThemeRegistry::RegisterBuiltinThemes()
 {
-    // ── Dark (default) ────────────────────────────────────────────────────────
-    {
-        EditorTheme t;
-        t.name        = "Dark";
-        t.description = "Deep dark theme — easy on the eyes for long sessions.";
-        t.builtin     = true;
-        t.stylesheet  =
-            "QMainWindow, QDialog, QWidget { background:#1e1e1e; color:#d4d4d4; }"
-            "QMenuBar { background:#2d2d2d; color:#d4d4d4; }"
-            "QMenuBar::item:selected { background:#3a3a3a; }"
-            "QMenu { background:#2d2d2d; color:#d4d4d4; border:1px solid #3a3a3a; }"
-            "QMenu::item:selected { background:#0e639c; }"
-            "QDockWidget { background:#252526; color:#d4d4d4; }"
-            "QDockWidget::title { background:#2d2d2d; padding:4px; }"
-            "QToolBar { background:#2d2d2d; border:none; }"
-            "QStatusBar { background:#007acc; color:#ffffff; }"
-            "QTreeView, QListView { background:#1e1e1e; color:#d4d4d4; border:none; }"
-            "QTreeView::item:selected { background:#0e639c; }"
-            "QLineEdit, QTextEdit { background:#3c3c3c; color:#d4d4d4; border:1px solid #555; }"
-            "QPushButton { background:#3a3a3a; color:#d4d4d4; border:1px solid #555; padding:4px 12px; }"
-            "QPushButton:hover { background:#4a4a4a; }"
-            "QSplitter::handle { background:#3a3a3a; }";
-        Register(std::move(t));
-    }
-
-    // ── Light ─────────────────────────────────────────────────────────────────
-    {
-        EditorTheme t;
-        t.name        = "Light";
-        t.description = "Clean light theme for bright environments.";
-        t.builtin     = true;
-        t.stylesheet  =
-            "QMainWindow, QWidget { background:#f3f3f3; color:#1e1e1e; }"
-            "QMenuBar { background:#e8e8e8; color:#1e1e1e; }"
-            "QDockWidget::title { background:#dcdcdc; padding:4px; }"
-            "QToolBar { background:#e8e8e8; border:none; }"
-            "QStatusBar { background:#0078d4; color:#ffffff; }";
-        Register(std::move(t));
-    }
-
-    // ── Nord ──────────────────────────────────────────────────────────────────
-    {
-        EditorTheme t;
-        t.name        = "Nord";
-        t.description = "Arctic nord color palette — cool and calming.";
-        t.builtin     = true;
-        t.stylesheet  =
-            "QMainWindow, QWidget { background:#2e3440; color:#d8dee9; }"
-            "QMenuBar { background:#3b4252; color:#d8dee9; }"
-            "QDockWidget::title { background:#3b4252; padding:4px; }"
-            "QToolBar { background:#3b4252; border:none; }"
-            "QStatusBar { background:#5e81ac; color:#eceff4; }"
-            "QTreeView::item:selected { background:#4c566a; }";
-        Register(std::move(t));
-    }
-
-    // ── Solarized Dark ────────────────────────────────────────────────────────
-    {
-        EditorTheme t;
-        t.name        = "SolarizedDark";
-        t.description = "Ethan Schoonover's Solarized dark palette.";
-        t.builtin     = true;
-        t.stylesheet  =
-            "QMainWindow, QWidget { background:#002b36; color:#839496; }"
-            "QMenuBar { background:#073642; color:#839496; }"
-            "QDockWidget::title { background:#073642; padding:4px; }"
-            "QToolBar { background:#073642; border:none; }"
-            "QStatusBar { background:#268bd2; color:#fdf6e3; }";
-        Register(std::move(t));
-    }
-
-    // ── Midnight ──────────────────────────────────────────────────────────────
-    {
-        EditorTheme t;
-        t.name        = "Midnight";
-        t.description = "Pure black theme for OLED displays and night sessions.";
-        t.builtin     = true;
-        t.stylesheet  =
-            "QMainWindow, QWidget { background:#000000; color:#e0e0e0; }"
-            "QMenuBar { background:#0a0a0a; color:#e0e0e0; }"
-            "QDockWidget::title { background:#0a0a0a; padding:4px; }"
-            "QToolBar { background:#0a0a0a; border:none; }"
-            "QStatusBar { background:#1a1a2e; color:#e0e0e0; }"
-            "QTreeView::item:selected { background:#16213e; }";
-        Register(std::move(t));
-    }
-
-    if (!Apply("Dark"))
+    Register(MakeSwissLightTheme());
+    Register(MakeSwissDarkTheme());
+    if (!Apply(kDefaultThemeName))
         m_activeName.clear();
 }
 
@@ -139,21 +117,65 @@ void ThemeRegistry::RegisterBuiltinThemes()
 
 bool ThemeRegistry::Apply(const std::string& name)
 {
-    auto it = m_themes.find(name);
+    const std::string canonical = CanonicalThemeName(name);
+    if (canonical != kSystemThemeName)
+    {
+        if (!ApplyResolved(canonical))
+            return false;
+        m_followSystem = false;
+        m_systemWatch.reset();
+        return true;
+    }
+    if (!ApplyResolved(ThemeForSystemColorScheme(CurrentSystemColorScheme())))
+        return false;
+    m_followSystem = true;
+    if (!m_systemWatch && qApp && QGuiApplication::styleHints())
+    {
+        m_systemWatch = std::make_unique<SystemWatch>();
+        m_systemWatch->connection = QObject::connect(
+            QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, qApp,
+            [this](Qt::ColorScheme)
+            {
+                if (m_followSystem)
+                    (void)ApplyResolved(ThemeForSystemColorScheme(CurrentSystemColorScheme()));
+            });
+    }
+    return true;
+}
+
+bool ThemeRegistry::IsFollowingSystem() const noexcept
+{
+    return m_followSystem;
+}
+
+std::string ThemeRegistry::GetPreferenceName() const
+{
+    return m_followSystem ? std::string(kSystemThemeName) : m_activeName;
+}
+
+bool ThemeRegistry::ApplyResolved(const std::string& canonical)
+{
+    auto it = m_themes.find(canonical);
     if (it == m_themes.end())
         return false;
 
     const EditorTheme& theme = it->second;
 
-    // Push stylesheet and font to the Qt application object.
+    // Fusion has no rounded platform chrome or shadows of its own; the
+    // stylesheet and palette then carry the whole look.
     if (qApp)
     {
-        qApp->setStyleSheet(QString::fromStdString(theme.stylesheet));
+        if (QString::compare(qApp->style()->name(), QStringLiteral("fusion"),
+                             Qt::CaseInsensitive) != 0)
+            QApplication::setStyle(QStringLiteral("Fusion"));
         if (!theme.uiFont.family.empty())
-            qApp->setFont(FontDescriptorToQFont(theme.uiFont));
+            QApplication::setFont(FontDescriptorToQFont(theme.uiFont, "Segoe UI"));
+        if (theme.builtin)
+            QApplication::setPalette(ToQPalette(theme.palette));
+        qApp->setStyleSheet(QString::fromStdString(theme.stylesheet));
     }
 
-    m_activeName = name;
+    m_activeName = canonical;
 
     for (auto& cb : m_callbacks)
         cb(theme);

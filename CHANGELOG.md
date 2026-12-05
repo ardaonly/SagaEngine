@@ -10,6 +10,27 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ## [Unreleased]
 
+### Added
+
+- New home screen: a sidebar with Projects, Learn and Settings, template
+  cards, a depth choice (Quick, Balanced, Full Control) and recent projects.
+- New project window: name, location (default `Documents\Saga Projects`) and
+  template in one step, with the problem shown before you create.
+- The editor bundles its fonts (Inter, JetBrains Mono) and line icons
+  (Lucide), so it looks the same on every machine.
+
+### Changed
+
+- New flat light and dark editor theme. By default Saga follows the system's
+  light or dark setting and falls back to light when it cannot tell.
+- Panel titles, the toolbar and Play follow the new style; Play is the one
+  primary button.
+
+### Removed
+
+- The Light, Dark, Midnight, Nord and Solarized Dark themes. A saved choice
+  moves to the new light or dark theme.
+
 ## [0.0.11] - 2026-12-05
 
 ### Added

@@ -4,8 +4,37 @@
 
 #include "SagaLauncherUiTestSupport.h"
 
+#include "Launcher/SagaNewProjectDialog.h"
+
+#include <QLineEdit>
+
+#include <memory>
+
 namespace
 {
+/// A failed open shows a modal error box. Closes the next modal dialog that
+/// appears, so the test does not wait for a person to press OK. Returns a
+/// flag that turns true once a dialog was closed.
+std::shared_ptr<bool> DismissNextModalDialog()
+{
+    auto dismissed = std::make_shared<bool>(false);
+    auto* timer = new QTimer(qApp);
+    timer->setInterval(10);
+    auto attempts = std::make_shared<int>(0);
+    QObject::connect(timer, &QTimer::timeout, timer, [timer, dismissed, attempts]
+    {
+        if (auto* modal = QApplication::activeModalWidget())
+        {
+            modal->close();
+            *dismissed = true;
+        }
+        if (*dismissed || ++*attempts > 500)
+            timer->deleteLater();
+    });
+    timer->start();
+    return dismissed;
+}
+
 TEST(SagaHomeUiTest, PermanentHomeActionsAndModesExist)
 {
     SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
@@ -16,12 +45,77 @@ TEST(SagaHomeUiTest, PermanentHomeActionsAndModesExist)
     EXPECT_NE(window.findChild<QPushButton*>("SagaHomeNewProject"), nullptr);
     EXPECT_NE(window.findChild<QPushButton*>("SagaHomeOpenProject"), nullptr);
     EXPECT_NE(window.findChild<QListWidget*>("SagaHomeRecentProjects"), nullptr);
-    auto* modes = window.findChild<QComboBox*>("SagaHomeAuthoringMode");
-    ASSERT_NE(modes, nullptr);
-    EXPECT_EQ(modes->count(), 3);
-    EXPECT_EQ(modes->itemData(0).toString(), "quick-production");
-    EXPECT_EQ(modes->itemData(1).toString(), "balanced");
-    EXPECT_EQ(modes->itemData(2).toString(), "full-control");
+    // Depth is chosen with three chips; exactly one is selected.
+    int checked = 0;
+    for (const char* mode : {"quick-production", "balanced", "full-control"})
+    {
+        auto* chip = window.findChild<QPushButton*>(
+            QStringLiteral("SagaHomeMode.%1").arg(QString::fromLatin1(mode)));
+        ASSERT_NE(chip, nullptr) << mode;
+        EXPECT_TRUE(chip->isCheckable());
+        EXPECT_EQ(chip->property("modeId").toString(), QString::fromLatin1(mode));
+        checked += chip->isChecked() ? 1 : 0;
+    }
+    EXPECT_EQ(checked, 1);
+}
+
+TEST(SagaHomeUiTest, DepthChipStoresTheSelectedWorkMode)
+{
+    SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+    QPushButton* original = nullptr;
+    for (auto* chip : window.findChildren<QPushButton*>())
+        if (chip->objectName().startsWith("SagaHomeMode.") && chip->isChecked())
+            original = chip;
+    ASSERT_NE(original, nullptr);
+    auto* fullControl = window.findChild<QPushButton*>("SagaHomeMode.full-control");
+    ASSERT_NE(fullControl, nullptr);
+    fullControl->click();
+    QApplication::processEvents();
+    EXPECT_TRUE(fullControl->isChecked());
+    auto* description = window.findChild<QLabel*>("SagaHomeModeDescription");
+    ASSERT_NE(description, nullptr);
+    EXPECT_TRUE(description->text().startsWith("Code first"));
+
+    {
+        SagaProduct::SagaMainWindow reopened(QApplication::applicationFilePath().toStdString());
+        auto* restored = reopened.findChild<QPushButton*>("SagaHomeMode.full-control");
+        ASSERT_NE(restored, nullptr);
+        EXPECT_TRUE(restored->isChecked());
+    }
+    // Leave the stored work mode as the test found it.
+    original->click();
+    QApplication::processEvents();
+}
+
+TEST(SagaHomeUiTest, NewProjectDialogValidatesNameAndDestination)
+{
+    QTemporaryDir parent;
+    ASSERT_TRUE(parent.isValid());
+    std::filesystem::create_directories(
+        std::filesystem::path(parent.path().toStdWString()) / "Taken");
+    SagaProduct::SagaNewProjectDialog dialog(SagaEditor::ProjectTemplateId::StarterArena);
+    auto* name = dialog.findChild<QLineEdit*>("SagaNewProjectName");
+    auto* location = dialog.findChild<QLineEdit*>("SagaNewProjectLocation");
+    auto* create = dialog.findChild<QPushButton*>("SagaNewProjectCreate");
+    ASSERT_NE(name, nullptr);
+    ASSERT_NE(location, nullptr);
+    ASSERT_NE(create, nullptr);
+
+    location->setText(parent.path());
+    name->setText("Taken");
+    EXPECT_FALSE(create->isEnabled());
+    name->setText("Bad:Name");
+    EXPECT_FALSE(create->isEnabled());
+    name->setText("");
+    EXPECT_FALSE(create->isEnabled());
+    name->setText("Fresh Game");
+    EXPECT_TRUE(create->isEnabled());
+
+    const auto prompt = dialog.Prompt();
+    EXPECT_EQ(prompt.displayName, "Fresh Game");
+    EXPECT_EQ(prompt.destination,
+        std::filesystem::path(parent.path().toStdWString()) / "Fresh Game");
+    EXPECT_EQ(prompt.templateId, SagaEditor::ProjectTemplateId::StarterArena);
 }
 
 TEST(SagaHomeUiTest, RoleRouterAndReportControlsAreAbsent)
@@ -44,7 +138,9 @@ TEST(SagaHomeUiTest, FailedOpenStaysHomeAndEditorCanUnmountAndRemount)
 {
     SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
     ASSERT_EQ(window.State(), SagaProduct::SagaMainWindowState::Home);
+    const auto dismissed = DismissNextModalDialog();
     EXPECT_FALSE(window.OpenProject("missing-project.sagaproj"));
+    EXPECT_TRUE(*dismissed) << "a failed open explains itself in an error box";
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Home);
 
     const auto project = TestSourceRoot() /
@@ -97,10 +193,17 @@ TEST(SagaHomeUiTest, NewProjectUsesCanonicalWorkflowAndOpensEditor)
     ASSERT_EQ(window.State(), SagaProduct::SagaMainWindowState::Home);
     auto* recents = window.findChild<QListWidget*>("SagaHomeRecentProjects");
     ASSERT_NE(recents, nullptr);
+    // Recents store the canonical path; on Windows that differs in
+    // separators (and possibly case) from the QTemporaryDir spelling.
+    const auto expected = std::filesystem::weakly_canonical(result.project.manifestPath);
     bool found = false;
     for (int index = 0; index < recents->count(); ++index)
-        found = found || recents->item(index)->data(Qt::UserRole).toString() ==
-            QString::fromStdString(result.project.manifestPath.string());
+    {
+        const std::filesystem::path stored =
+            recents->item(index)->data(Qt::UserRole).toString().toStdWString();
+        std::error_code error;
+        found = found || std::filesystem::equivalent(stored, expected, error);
+    }
     EXPECT_TRUE(found);
 }
 
