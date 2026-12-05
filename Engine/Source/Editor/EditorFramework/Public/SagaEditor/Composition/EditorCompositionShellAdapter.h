@@ -14,7 +14,7 @@ namespace SagaEditor
 {
 
 class CommandRegistry;
-class ResolvedEditorCompositionSnapshot;
+struct ResolvedEditorCompositionSnapshot; // must match the definition: MSVC mangles class/struct differently
 class ShortcutManager;
 
 /// Result of converting a resolved composition snapshot into shell chrome.

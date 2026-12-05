@@ -85,8 +85,13 @@ bool HasExclusiveModule(const Json& root, std::string_view collection,
             bool hasForbidden = false;
             for (const auto& module : dependency.at("modules"))
             {
-                hasRequired = hasRequired || module == required;
-                hasForbidden = hasForbidden || module == forbidden;
+                // Compare as strings: json == std::string_view is ambiguous
+                // under MSVC (C2666); GCC picks the string overload.
+                const bool isString = module.is_string();
+                hasRequired = hasRequired ||
+                    (isString && module.get_ref<const std::string&>() == required);
+                hasForbidden = hasForbidden ||
+                    (isString && module.get_ref<const std::string&>() == forbidden);
             }
             return hasRequired && !hasForbidden;
         }

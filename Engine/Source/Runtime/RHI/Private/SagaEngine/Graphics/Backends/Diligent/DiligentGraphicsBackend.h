@@ -32,7 +32,9 @@ namespace SagaEngine::Graphics::Backends::Diligent
 {
 
 namespace RenderBackend = ::SagaEngine::Render::Backend;
-namespace Runtime = ::SagaEngine::Graphics::Backends::Diligent::Runtime;
+// `Runtime` already names the nested namespace
+// SagaEngine::Graphics::Backends::Diligent::Runtime here. An alias with the
+// same name is ill-formed (MSVC C2386); GCC accepted it silently.
 
 class DiligentFallbackResources;
 struct DiligentBindingCacheResolveResult;

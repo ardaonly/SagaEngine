@@ -14,6 +14,21 @@
 #include <algorithm>
 #include <cstdlib>
 
+#ifdef _WIN32
+// POSIX setenv/unsetenv do not exist in the MSVC CRT.
+namespace
+{
+int setenv(const char* name, const char* value, int /*overwrite*/)
+{
+    return _putenv_s(name, value);
+}
+int unsetenv(const char* name)
+{
+    return _putenv_s(name, "");
+}
+}
+#endif
+
 using namespace SagaProductTestSupport;
 
 namespace

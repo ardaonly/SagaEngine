@@ -34,6 +34,11 @@ public:
     [[nodiscard]] bool IsReady() const noexcept { return m_ready; }
 
 private:
+    // Unit tests reach the token table through this friend. (A
+    // `#define private public` include breaks on MSVC, which encodes member
+    // access in mangled names.)
+    friend struct SandboxImGuiOverlayAdapterTestAccess;
+
     struct TextureToken
     {
         SagaEngine::Render::Backend::RenderOverlayTextureHandle handle{};

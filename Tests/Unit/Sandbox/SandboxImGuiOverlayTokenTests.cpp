@@ -4,18 +4,48 @@
 
 #include "SagaSandbox/UI/SandboxImGuiOverlayToken.h"
 
-#define private public
 #include "SagaSandbox/UI/SandboxImGuiOverlayAdapter.h"
-#undef private
 
 #include <gtest/gtest.h>
 
 #include <cstdint>
 
+namespace SagaSandbox
+{
+struct SandboxImGuiOverlayAdapterTestAccess
+{
+    using Adapter = SandboxImGuiOverlayAdapter;
+    using Handle = SagaEngine::Render::Backend::RenderOverlayTextureHandle;
+
+    static std::uintptr_t CreateToken(Adapter& adapter, Handle handle)
+    {
+        return adapter.CreateToken(handle);
+    }
+    static const Adapter::TextureToken* ResolveToken(
+        const Adapter& adapter, std::uintptr_t token)
+    {
+        return adapter.ResolveToken(token);
+    }
+    static void DestroyToken(Adapter& adapter, std::uintptr_t token)
+    {
+        adapter.DestroyToken(token);
+    }
+    static void InvalidateAllTokens(Adapter& adapter)
+    {
+        adapter.InvalidateAllTokens();
+    }
+    static std::uint32_t InstanceMagic(const Adapter& adapter)
+    {
+        return adapter.m_instanceMagic;
+    }
+};
+} // namespace SagaSandbox
+
 namespace
 {
 
 using namespace SagaSandbox::Detail;
+using Access = SagaSandbox::SandboxImGuiOverlayAdapterTestAccess;
 
 [[nodiscard]] SagaEngine::Render::Backend::RenderOverlayTextureHandle
 OverlayHandle(std::uint32_t index, std::uint32_t generation = 1u) noexcept
@@ -71,75 +101,75 @@ TEST(SandboxImGuiOverlayToken, PointerTextureIdRoundTripsWithoutDereference)
 TEST(SandboxImGuiOverlayAdapterToken, SameTextureReturnsStableToken)
 {
     SagaSandbox::SandboxImGuiOverlayAdapter adapter;
-    const auto token = adapter.CreateToken(OverlayHandle(1u, 7u));
+    const auto token = Access::CreateToken(adapter, OverlayHandle(1u, 7u));
 
     EXPECT_NE(token, 0u);
-    EXPECT_EQ(adapter.CreateToken(OverlayHandle(1u, 7u)), token);
-    ASSERT_NE(adapter.ResolveToken(token), nullptr);
-    EXPECT_EQ(adapter.ResolveToken(token)->handle, OverlayHandle(1u, 7u));
+    EXPECT_EQ(Access::CreateToken(adapter, OverlayHandle(1u, 7u)), token);
+    ASSERT_NE(Access::ResolveToken(adapter, token), nullptr);
+    EXPECT_EQ(Access::ResolveToken(adapter, token)->handle, OverlayHandle(1u, 7u));
 }
 
 TEST(SandboxImGuiOverlayAdapterToken, DestroyTokenInvalidatesLookup)
 {
     SagaSandbox::SandboxImGuiOverlayAdapter adapter;
-    const auto token = adapter.CreateToken(OverlayHandle(2u));
+    const auto token = Access::CreateToken(adapter, OverlayHandle(2u));
 
-    adapter.DestroyToken(token);
+    Access::DestroyToken(adapter, token);
 
-    EXPECT_EQ(adapter.ResolveToken(token), nullptr);
+    EXPECT_EQ(Access::ResolveToken(adapter, token), nullptr);
 }
 
 TEST(SandboxImGuiOverlayAdapterToken, AdapterShutdownInvalidatesAllTokens)
 {
     SagaSandbox::SandboxImGuiOverlayAdapter adapter;
-    const auto first = adapter.CreateToken(OverlayHandle(3u));
-    const auto second = adapter.CreateToken(OverlayHandle(4u));
+    const auto first = Access::CreateToken(adapter, OverlayHandle(3u));
+    const auto second = Access::CreateToken(adapter, OverlayHandle(4u));
 
-    adapter.InvalidateAllTokens();
+    Access::InvalidateAllTokens(adapter);
 
-    EXPECT_EQ(adapter.ResolveToken(first), nullptr);
-    EXPECT_EQ(adapter.ResolveToken(second), nullptr);
+    EXPECT_EQ(Access::ResolveToken(adapter, first), nullptr);
+    EXPECT_EQ(Access::ResolveToken(adapter, second), nullptr);
 }
 
 TEST(SandboxImGuiOverlayAdapterToken, ReusedTokenSlotRejectsOldGeneration)
 {
     SagaSandbox::SandboxImGuiOverlayAdapter adapter;
-    const auto oldToken = adapter.CreateToken(OverlayHandle(5u));
-    adapter.DestroyToken(oldToken);
+    const auto oldToken = Access::CreateToken(adapter, OverlayHandle(5u));
+    Access::DestroyToken(adapter, oldToken);
 
-    const auto newToken = adapter.CreateToken(OverlayHandle(6u));
+    const auto newToken = Access::CreateToken(adapter, OverlayHandle(6u));
 
     EXPECT_NE(newToken, 0u);
     EXPECT_EQ(OverlayTokenId(newToken), OverlayTokenId(oldToken));
     EXPECT_NE(OverlayTokenGeneration(newToken), OverlayTokenGeneration(oldToken));
-    EXPECT_EQ(adapter.ResolveToken(oldToken), nullptr);
-    ASSERT_NE(adapter.ResolveToken(newToken), nullptr);
-    EXPECT_EQ(adapter.ResolveToken(newToken)->handle, OverlayHandle(6u));
+    EXPECT_EQ(Access::ResolveToken(adapter, oldToken), nullptr);
+    ASSERT_NE(Access::ResolveToken(adapter, newToken), nullptr);
+    EXPECT_EQ(Access::ResolveToken(adapter, newToken)->handle, OverlayHandle(6u));
 }
 
 TEST(SandboxImGuiOverlayAdapterToken, FakeTokenIsRejected)
 {
     SagaSandbox::SandboxImGuiOverlayAdapter adapter;
-    const auto fake = PackOverlayToken(adapter.m_instanceMagic, 1u, 42u);
+    const auto fake = PackOverlayToken(Access::InstanceMagic(adapter), 1u, 42u);
 
-    EXPECT_EQ(adapter.ResolveToken(fake), nullptr);
+    EXPECT_EQ(Access::ResolveToken(adapter, fake), nullptr);
 }
 
 TEST(SandboxImGuiOverlayAdapterToken, TokenFromDifferentAdapterIsRejected)
 {
     SagaSandbox::SandboxImGuiOverlayAdapter first;
     SagaSandbox::SandboxImGuiOverlayAdapter second;
-    const auto token = first.CreateToken(OverlayHandle(7u));
+    const auto token = Access::CreateToken(first, OverlayHandle(7u));
 
     EXPECT_NE(token, 0u);
-    EXPECT_EQ(second.ResolveToken(token), nullptr);
+    EXPECT_EQ(Access::ResolveToken(second, token), nullptr);
 }
 
 TEST(SandboxImGuiOverlayAdapterToken, NullTokenIsRejected)
 {
     SagaSandbox::SandboxImGuiOverlayAdapter adapter;
 
-    EXPECT_EQ(adapter.ResolveToken(0u), nullptr);
+    EXPECT_EQ(Access::ResolveToken(adapter, 0u), nullptr);
 }
 
 } // namespace

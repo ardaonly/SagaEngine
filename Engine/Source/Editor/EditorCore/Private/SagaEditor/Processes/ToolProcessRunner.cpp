@@ -7,6 +7,9 @@
 #include <thread>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX // windows.h min/max macros break std::min/std::max below
+#endif
 #include <windows.h>
 #include <processthreadsapi.h>
 #else

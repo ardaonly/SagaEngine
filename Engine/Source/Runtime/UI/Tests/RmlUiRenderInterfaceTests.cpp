@@ -53,7 +53,7 @@ TEST(RmlUiRenderInterfaceTests, ConvertsGeometryTextureTranslationAndScissor)
     ASSERT_TRUE(adapter.GenerateTexture(texture, pixels.data(), {2, 2}));
     EXPECT_NE(texture, 0u);
 
-    Rml::Vertex vertices[3]{};
+    Rml::Vertex vertices[3];
     vertices[0].position = {1.0F, 2.0F};
     vertices[0].tex_coord = {0.25F, 0.5F};
     vertices[0].colour = {1, 2, 3, 4};
@@ -97,12 +97,12 @@ TEST(RmlUiRenderInterfaceTests, HandlesCompiledGeometryMinimizeAndInjectedFailur
     overlay.initializeStatus = Render::RenderOverlaySubmissionStatus::Success;
     ASSERT_TRUE(adapter.Initialize());
 
-    Rml::Vertex vertices[3]{};
+    Rml::Vertex vertices[3];
     int indices[3] = {0, 1, 2};
     const auto geometry = adapter.CompileGeometry(vertices, 3, indices, 3, 0);
     ASSERT_NE(geometry, 0u);
     adapter.BeginFrame();
-    adapter.RenderCompiledGeometry(geometry, {});
+    adapter.RenderCompiledGeometry(geometry, Rml::Vector2f(0.0F, 0.0F));
     overlay.submitStatus = Render::RenderOverlaySubmissionStatus::SubmissionFailure;
     SagaEngine::UI::UiRenderStats stats;
     EXPECT_FALSE(adapter.EndFrame(stats));
@@ -111,7 +111,7 @@ TEST(RmlUiRenderInterfaceTests, HandlesCompiledGeometryMinimizeAndInjectedFailur
               (Render::RenderOverlayTextureHandle{7, 3}));
     adapter.SetViewport({0, 0, 1.0F});
     adapter.BeginFrame();
-    adapter.RenderCompiledGeometry(geometry, {});
+    adapter.RenderCompiledGeometry(geometry, Rml::Vector2f(0.0F, 0.0F));
     EXPECT_TRUE(adapter.EndFrame(stats));
     EXPECT_EQ(overlay.submitCalls, 1);
     adapter.ReleaseCompiledGeometry(geometry);
