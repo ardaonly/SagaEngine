@@ -194,6 +194,27 @@ function(saga_setup_distribution)
                     COMPONENT SagaDistribution)
             endif()
         endforeach()
+        # Qt is shipped under LGPL-3.0 (LICENSES/THIRD_PARTY_NOTICES.md): keep
+        # its license texts and the notices of the code it bundles. The Conan
+        # package also carries commercial-license files, which do not apply.
+        if(EXISTS "${_saga_qt_root}/licenses/qtbase")
+            install(DIRECTORY "${_saga_qt_root}/licenses/qtbase/"
+                DESTINATION licenses/ThirdParty/Qt
+                COMPONENT SagaDistribution
+                PATTERN ".QT-ENTERPRISE-LICENSE-AGREEMENT" EXCLUDE
+                PATTERN "LicenseRef-Qt-Commercial.txt" EXCLUDE
+                PATTERN "cmake" EXCLUDE
+                PATTERN "coin" EXCLUDE
+                PATTERN "doc" EXCLUDE
+                PATTERN "tests" EXCLUDE
+                PATTERN "util" EXCLUDE
+                PATTERN "*.in" EXCLUDE
+                PATTERN "*.json" EXCLUDE
+                PATTERN "*.png" EXCLUDE)
+        else()
+            message(FATAL_ERROR
+                "Saga Windows distribution requires the Qt license files (licenses/qtbase)")
+        endif()
         # nethost.dll lives beside the .NET native host headers.
         get_filename_component(_saga_nethost_dir "${SAGA_DOTNET_NETHOST_LIBRARY}" DIRECTORY)
         list(APPEND _saga_runtime_dependency_dirs "${_saga_nethost_dir}")

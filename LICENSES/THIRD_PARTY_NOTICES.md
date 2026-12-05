@@ -96,6 +96,13 @@ model.
 A release containing Qt must preserve applicable license texts, copyright
 notices, attribution notices, and recipient rights.
 
+The Windows release ships unmodified Qt 6.8.3 shared libraries (`bin/Qt6*.dll`
+and the plugins under `bin/`) under LGPL-3.0-only. Their license texts and the
+notices of the code Qt bundles are in `licenses/ThirdParty/Qt/`. You may
+replace those libraries with your own build of a compatible Qt 6.8. The
+corresponding Qt source is available from
+<https://download.qt.io/archive/qt/6.8/6.8.3/>.
+
 Static Qt distribution is outside the reviewed release configuration and
 requires a separate redistribution review.
 
