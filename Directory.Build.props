@@ -1,0 +1,15 @@
+<Project>
+  <!--
+    SPDX-License-Identifier: MPL-2.0
+  -->
+  <!-- The native Windows build runs inside the MSVC developer environment
+       (vcvars), which exports Platform=x64. MSBuild turns environment variables
+       into properties, so every managed build started from that environment
+       would target x64 instead of AnyCPU and emit different bytes than the same
+       build anywhere else. SagaPackage.lock pins the RuntimeBridge assembly hash,
+       so the leak shows up as Package.Lock.GraphMismatch. Only the leaked value
+       is reset: an explicit -p:Platform=... is a global property and wins. -->
+  <PropertyGroup Condition="'$(Platform)' == 'x64' and '$(VSCMD_ARG_TGT_ARCH)' != ''">
+    <Platform>AnyCPU</Platform>
+  </PropertyGroup>
+</Project>

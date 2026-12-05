@@ -4,6 +4,12 @@
 { pkgs ? import <nixpkgs> {} }:
 
 let
+  # The repository pins its .NET SDK in global.json (rollForward disabled):
+  # sample SagaPackage.lock files record the hash of the locally built
+  # SagaScript.RuntimeBridge.dll, which is only byte-identical across machines
+  # when every host compiles it with the same SDK. Use the 10.0.4xx band.
+  dotnetSdk = pkgs.dotnetCorePackages.sdk_10_0_4xx or pkgs.dotnet-sdk_10;
+
   conan = pkgs.conan.overrideAttrs (old: { doCheck = false; doInstallCheck = false; });
 
   # Conan pre-build hook applied to every package build.  Fixes two NixOS-
@@ -145,7 +151,7 @@ pkgs.mkShell {
     pkgs.ninja
     pkgs.gcc14
     pkgs.sccache
-    pkgs.dotnet-sdk_10
+    dotnetSdk
     pkgs.python3
     pkgs.pkg-config
     pkgs.libGL
@@ -200,7 +206,7 @@ pkgs.mkShell {
   shellHook = ''
     export CC=gcc
     export CXX=g++
-    export DOTNET_ROOT="${pkgs.dotnet-sdk_10}/share/dotnet"
+    export DOTNET_ROOT="${dotnetSdk}/share/dotnet"
     if [ -f "$PWD/VERSION" ]; then
       export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < "$PWD/VERSION")"
     else
@@ -213,7 +219,9 @@ pkgs.mkShell {
 
     # Diligent/volk loads libvulkan.so.1 dynamically at runtime, so pkg-config
     # and executable RUNPATH alone are not enough on NixOS.
-    export LD_LIBRARY_PATH="${pkgs.dotnet-sdk_10}/share/dotnet/host/fxr/10.0.6:${pkgs.dotnet-sdk_10}/share/dotnet/shared/Microsoft.NETCore.App/10.0.6:${pkgs.vulkan-loader}/lib:${pkgs.libglvnd}/lib:${pkgs.libGL}/lib:${pkgs.mesa}/lib:${pkgs.egl-wayland}/lib:''${LD_LIBRARY_PATH:-}"
+    dotnet_fxr="$(ls -d "$DOTNET_ROOT"/host/fxr/*/ 2>/dev/null | sort -V | tail -n 1)"
+    dotnet_runtime="$(ls -d "$DOTNET_ROOT"/shared/Microsoft.NETCore.App/*/ 2>/dev/null | sort -V | tail -n 1)"
+    export LD_LIBRARY_PATH="''${dotnet_fxr%/}:''${dotnet_runtime%/}:${pkgs.vulkan-loader}/lib:${pkgs.libglvnd}/lib:${pkgs.libGL}/lib:${pkgs.mesa}/lib:${pkgs.egl-wayland}/lib:''${LD_LIBRARY_PATH:-}"
 
     # Install the NixOS Conan hook.  Written to ~/.conan2/extensions/hooks/
     # which Conan 2.x picks up automatically for every build.

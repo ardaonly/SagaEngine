@@ -638,9 +638,11 @@ paths = [
   "CMakeLists.txt",
   "CMakePresets.json",
   "Config/**",
+  "Directory.Build.props",
   "VERSION",
   "conanfile.py",
   "export.sh",
+  "global.json",
   "shell.nix",
   "version.json",
 ]
