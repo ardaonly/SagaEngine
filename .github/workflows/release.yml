@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: MPL-2.0
+# Release workflow. Runs only when a version tag (vX.Y.Z) is pushed; see
+# RELEASING.md. It never changes VERSION, CHANGELOG.md or the tag: it checks
+# that they agree, builds, and uploads the packages to a GitHub Release.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-version:
+    name: Verify tag matches VERSION
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Check tag, VERSION and CHANGELOG agree
+        id: version
+        shell: bash
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          tag="${GITHUB_REF_NAME}"
+          if [ "$tag" != "v$version" ]; then
+            echo "::error::Tag $tag does not match VERSION ($version). Expected v$version."
+            exit 1
+          fi
+          if ! grep -Eq "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$version]' section."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    name: Build Windows package
+    needs: verify-version
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      SAGA_ENGINE_VERSION: ${{ needs.verify-version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Install MSVC 14.38 toolset
+        shell: pwsh
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vs = & "$installer\vswhere.exe" -latest -products * -property installationPath
+          $components = @(
+            'Microsoft.VisualStudio.Component.VC.14.38.17.8.x86.x64',
+            'Microsoft.VisualStudio.Component.VC.14.38.17.8.ATL'
+          )
+          $arguments = @('modify', '--installPath', "`"$vs`"", '--quiet', '--norestart', '--nocache')
+          foreach ($c in $components) { $arguments += @('--add', $c) }
+          $p = Start-Process -FilePath "$installer\setup.exe" -ArgumentList ($arguments -join ' ') -Wait -PassThru
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "VS installer failed: $($p.ExitCode)" }
+
+      - name: Install build tools
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade "conan>=2.10,<3"
+          choco install sccache ninja -y --no-progress
+          & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://dot.net/v1/dotnet-install.ps1))) -Channel 10.0 -InstallDir "$env:ProgramFiles\dotnet"
+          conan profile detect --force
+
+      - name: Restore Conan cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-windows-${{ hashFiles('conanfile.py', 'profiles/windows-msvc') }}
+          restore-keys: |
+            conan-windows-
+
+      - name: Build
+        shell: pwsh
+        run: scripts\build.ps1 -Jobs 4
+
+      - name: Check the executable reports VERSION
+        shell: pwsh
+        run: |
+          # Saga.exe loads Qt DLLs at startup; conanrun.ps1 puts them on PATH.
+          . "Build\windows-msvc-14.38\build\RelWithDebInfo-$env:SAGA_ENGINE_VERSION\generators\conanrun.ps1"
+          $out = (& "Build\windows-msvc-14.38\bin\Saga.exe" --version | Out-String).Trim()
+          if ($out -ne "Saga $env:SAGA_ENGINE_VERSION") {
+            throw "Saga --version printed '$out', expected 'Saga $env:SAGA_ENGINE_VERSION'"
+          }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "SAGA-windows-x64-v$env:SAGA_ENGINE_VERSION"
+          cmake --install Build\windows-msvc-14.38 --prefix "dist\$name"
+          if ($LASTEXITCODE -ne 0) { throw "cmake --install failed" }
+          Compress-Archive -Path "dist\$name" -DestinationPath "dist\$name.zip"
+
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-package
+          path: dist/*.zip
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux package
+    needs: verify-version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      SAGA_ENGINE_VERSION: ${{ needs.verify-version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+
+      - name: Build and package
+        run: |
+          nix-shell --run '
+            conan install . -pr:a profiles/linux-gcc --build=missing &&
+            cmake --preset linux-gcc &&
+            cmake --build --preset linux-gcc --parallel 4 &&
+            out="$(build/RelWithDebInfo-$SAGA_ENGINE_VERSION/bin/Saga --version)" &&
+            test "$out" = "Saga $SAGA_ENGINE_VERSION" &&
+            name="SAGA-linux-x64-v$SAGA_ENGINE_VERSION" &&
+            cmake --install build/RelWithDebInfo-$SAGA_ENGINE_VERSION --prefix "dist/$name" &&
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          '
+
+      - name: Upload package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-package
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [verify-version, build-windows, build-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Download packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        shell: bash
+        run: |
+          # Release notes are the CHANGELOG section for this version.
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          gh release create "v$VERSION" dist/* \
+            --title "Saga $VERSION" \
+            --notes-file notes.md \
+            --verify-tag

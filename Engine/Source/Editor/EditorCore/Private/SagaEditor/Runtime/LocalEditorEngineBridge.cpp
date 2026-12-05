@@ -4,6 +4,8 @@
 
 #include "SagaEditor/Runtime/LocalEditorEngineBridge.h"
 
+#include "SagaEngine/BuildVersion.h"
+
 namespace SagaEditor
 {
 
@@ -12,20 +14,12 @@ namespace
 
 [[nodiscard]] const char* BuildVersion() noexcept
 {
-#ifdef SAGA_VERSION
-    return SAGA_VERSION;
-#else
-    return "unknown";
-#endif
+    return SAGA_VERSION_STRING;
 }
 
 [[nodiscard]] const char* BuildCommit() noexcept
 {
-#ifdef SAGA_COMMIT
-    return SAGA_COMMIT;
-#else
-    return "unknown";
-#endif
+    return SAGA_GIT_COMMIT;
 }
 
 } // namespace

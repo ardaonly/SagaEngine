@@ -21,6 +21,11 @@ int main(int argc, char* argv[])
         std::cout << SagaProduct::SagaUsageText();
         return 0;
     }
+    if (parsed.config.showVersion)
+    {
+        std::cout << "Saga " << SagaProduct::SagaBuildVersionString() << '\n';
+        return 0;
+    }
 
     SagaProduct::SagaApp app;
     return app.Run(argc, argv, parsed.config, std::cout, std::cerr);

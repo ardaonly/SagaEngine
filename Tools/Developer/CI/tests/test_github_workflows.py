@@ -98,5 +98,34 @@ class WorkflowContractTests(unittest.TestCase):
             ["check-name-unique"],
         )
 
+    def release_workflow(self, job: str, scope: str) -> str:
+        return workflow().replace(
+            "  fixture:\n",
+            f"  {job}:\n    permissions:\n      {scope}: write\n",
+        )
+
+    def test_release_publish_job_may_write_contents(self) -> None:
+        text = self.release_workflow("publish", "contents")
+        self.assertEqual(checker.check_workflow(".github/workflows/release.yml", text), [])
+
+    def test_write_allowlist_is_limited_to_release_publish_contents(self) -> None:
+        cases = [
+            ("release.yml", "build", "contents"),
+            ("release.yml", "publish", "packages"),
+            ("other.yml", "publish", "contents"),
+        ]
+        for name, job, scope in cases:
+            with self.subTest(name=name, job=job, scope=scope):
+                text = self.release_workflow(job, scope)
+                rules = {f.rule for f in checker.check_workflow(f".github/workflows/{name}", text)}
+                self.assertIn("permissions", rules)
+
+    def test_release_workflow_top_level_write_is_rejected(self) -> None:
+        text = self.release_workflow("publish", "contents").replace(
+            "permissions:\n  contents: read\n", "permissions:\n  contents: write\n", 1)
+        rules = {f.rule for f in checker.check_workflow(".github/workflows/release.yml", text)}
+        self.assertIn("permissions", rules)
+
+
 if __name__ == "__main__":
     unittest.main()

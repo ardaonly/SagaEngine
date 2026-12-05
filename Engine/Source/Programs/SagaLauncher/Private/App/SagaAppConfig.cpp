@@ -4,18 +4,12 @@
 
 #include "App/SagaAppConfig.h"
 
+#include "SagaEngine/BuildVersion.h"
+
 #include <nlohmann/json.hpp>
 
 #include <fstream>
 #include <sstream>
-
-#ifndef SAGA_PRODUCT_VERSION
-#define SAGA_PRODUCT_VERSION "0.0.0"
-#endif
-
-#ifndef SAGA_PRODUCT_GIT_COMMIT
-#define SAGA_PRODUCT_GIT_COMMIT "unknown"
-#endif
 
 #ifndef SAGA_PRODUCT_PLATFORM
 #define SAGA_PRODUCT_PLATFORM "unknown"
@@ -150,6 +144,7 @@ std::string SagaUsageText()
         "  --version-info <path>             Distribution version.json path\n"
         "  --launcher-distribution-report <path> Read-only launcher distribution report override\n"
         "  --prepare-only                    Dev diagnostic: validate and print target prep\n"
+        "  --version                         Print the build version and exit\n"
         "  --help                            Show this help\n";
 }
 
@@ -175,6 +170,11 @@ SagaConfigResult ParseSagaAppConfig(int argc, char* argv[])
         if (arg == "--help" || arg == "-h" || arg == "--?")
         {
             result.config.showHelp = true;
+            return result;
+        }
+        if (arg == "--version")
+        {
+            result.config.showVersion = true;
             return result;
         }
         if (arg == "--workspace")
@@ -579,12 +579,17 @@ SagaConfigResult ParseSagaAppConfig(int argc, char* argv[])
     return result;
 }
 
+const char* SagaBuildVersionString() noexcept
+{
+    return SAGA_VERSION_STRING;
+}
+
 SagaProductInfo MakeBuiltProductInfo()
 {
     SagaProductInfo info;
-    info.distributionVersion = SAGA_PRODUCT_VERSION;
-    info.buildVersion = SAGA_PRODUCT_VERSION;
-    info.gitCommit = SAGA_PRODUCT_GIT_COMMIT;
+    info.distributionVersion = SAGA_VERSION_BASE;
+    info.buildVersion = SAGA_VERSION_STRING;
+    info.gitCommit = SAGA_GIT_COMMIT;
     info.platform = SAGA_PRODUCT_PLATFORM;
     info.binaries = { "Saga" };
     return info;

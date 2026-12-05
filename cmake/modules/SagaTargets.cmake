@@ -572,8 +572,6 @@ function(saga_create_engine_targets)
         SagaProductLib SAGA_PRODUCT_MODULE_TARGETS)
     foreach(_module_target IN LISTS SAGA_PRODUCT_MODULE_TARGETS)
         target_compile_definitions(${_module_target} PRIVATE
-            SAGA_PRODUCT_VERSION="${CMAKE_PROJECT_VERSION}"
-            SAGA_PRODUCT_GIT_COMMIT="${SAGA_GIT_COMMIT}"
             SAGA_PRODUCT_PLATFORM="${CMAKE_SYSTEM_NAME}"
         )
     endforeach()
@@ -596,8 +594,6 @@ function(saga_create_engine_targets)
     )
 
     target_compile_definitions(SagaProductLib PUBLIC
-        SAGA_PRODUCT_VERSION="${CMAKE_PROJECT_VERSION}"
-        SAGA_PRODUCT_GIT_COMMIT="${SAGA_GIT_COMMIT}"
         SAGA_PRODUCT_PLATFORM="${CMAKE_SYSTEM_NAME}"
     )
     set_target_properties(SagaProductLib PROPERTIES

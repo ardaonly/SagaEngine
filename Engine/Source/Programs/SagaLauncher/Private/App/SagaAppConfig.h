@@ -69,7 +69,11 @@ struct SagaAppConfig
     bool                  localWorkspaceApprovalGateSmoke = false;
     bool                  prepareOnly = false;
     bool                  showHelp = false;
+    bool                  showVersion = false;
 };
+
+/// Full build version ("X.Y.Z" or "X.Y.Z-dev+<commit>"), as `Saga --version` prints it.
+[[nodiscard]] const char* SagaBuildVersionString() noexcept;
 
 /// Outcome for config parsing and metadata loading.
 struct SagaConfigResult

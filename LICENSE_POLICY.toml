@@ -346,7 +346,7 @@ effective_commit = ""
 [[domains]]
 id = "saga-documentation"
 priority = 100
-paths = ["SagaWiki/**", "README.md", "CONTRIBUTING.md"]
+paths = ["SagaWiki/**", "README.md", "CONTRIBUTING.md", "CHANGELOG.md", "RELEASING.md"]
 required = true
 domain_owner = "SagaEngine"
 rights_holder_refs = ["RH-ARDA-KOYUNCU"]

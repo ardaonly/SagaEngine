@@ -30,6 +30,16 @@ REPOSITORY_WRITE_RE = re.compile(
 )
 
 
+# The only write permission any workflow may hold: the release workflow's
+# publish job needs contents: write to create the GitHub Release. Every other
+# job, and every workflow's top level, stays read-only.
+RELEASE_WRITE_ALLOWLIST = {("release.yml", "publish"): "contents"}
+JOB_PERMISSION_RE = re.compile(
+    r"^    permissions:\n((?:      [a-z-]+:[ \t]*[a-z]+[ \t]*(?:#.*)?\n)+)",
+    re.MULTILINE,
+)
+
+
 @dataclass(frozen=True)
 class Finding:
     path: str
@@ -82,6 +92,27 @@ def check_repository_job_contracts(texts: dict[str, str]) -> list[Finding]:
     return findings
 
 
+def allowed_write_stripped(path: str, text: str) -> str:
+    """Return text with the single allowlisted job-level write grant removed."""
+    name = Path(path).name
+    jobs = workflow_jobs(text)
+    for (workflow_name, job_name), scope in RELEASE_WRITE_ALLOWLIST.items():
+        if name != workflow_name or job_name not in jobs:
+            continue
+        body = jobs[job_name]
+        match = JOB_PERMISSION_RE.search(body)
+        if not match:
+            continue
+        block = match.group(1)
+        lines = [line for line in block.splitlines() if line.strip()]
+        if lines and all(
+            line.strip().split(":")[0] == scope or line.strip().endswith(": read")
+            for line in lines
+        ):
+            text = text.replace(body, body.replace(block, ""), 1)
+    return text
+
+
 def check_workflow(path: str, text: str) -> list[Finding]:
     findings: list[Finding] = []
 
@@ -91,7 +122,7 @@ def check_workflow(path: str, text: str) -> list[Finding]:
         findings.append(Finding(path, "concurrency", "top-level concurrency is required"))
     if CONTINUE_ON_ERROR_RE.search(text):
         findings.append(Finding(path, "failure-visibility", "errors may not be hidden"))
-    if WRITE_ALL_RE.search(text) or REPOSITORY_WRITE_RE.search(text):
+    if WRITE_ALL_RE.search(text) or REPOSITORY_WRITE_RE.search(allowed_write_stripped(path, text)):
         findings.append(
             Finding(path, "permissions", "workflow and job permissions must remain read-only")
         )
@@ -116,7 +147,7 @@ def check_workflow(path: str, text: str) -> list[Finding]:
 
 def validate_repository(root: Path) -> list[Finding]:
     workflow_root = root / ".github" / "workflows"
-    active = {"export-tools.yml"}
+    active = {"export-tools.yml", "release.yml"}
     retired = {
         "build.yml", "heavy-evidence.yml", "licensing.yml",
         "repository-contracts.yml",

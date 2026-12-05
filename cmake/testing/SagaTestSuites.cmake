@@ -69,7 +69,7 @@ function(_saga_add_python_test name)
 endfunction()
 
 function(saga_register_local_test_suites)
-    find_program(SAGA_SUITE_PYTHON NAMES python3 REQUIRED)
+    find_program(SAGA_SUITE_PYTHON NAMES python3 python REQUIRED)
 
     _saga_add_python_test(SagaMaintainabilityPolicy
         SCRIPT "${SAGA_ROOT}/Tools/Developer/RepoAudit/maintainability_audit.py"
@@ -105,6 +105,21 @@ function(saga_register_local_test_suites)
             -s "${SAGA_ROOT}/Tools/Developer/CI/tests" -p "test_*.py")
     set_tests_properties(SagaCiToolTests PROPERTIES
         WORKING_DIRECTORY "${SAGA_ROOT}" TIMEOUT 120)
+
+    # Versioning: the rule itself, and the built executable agreeing with it.
+    add_test(NAME SagaVersionRuleTests
+        COMMAND "${CMAKE_COMMAND}" -P
+            "${SAGA_ROOT}/cmake/scripts/tests/SagaVersionStringTests.cmake")
+    set_tests_properties(SagaVersionRuleTests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}" TIMEOUT 60)
+    if(TARGET Saga)
+        string(REPLACE "." "\\." _saga_version_regex "${SAGA_VERSION_STRING}")
+        string(REPLACE "+" "\\+" _saga_version_regex "${_saga_version_regex}")
+        add_test(NAME SagaVersionReported COMMAND Saga --version)
+        set_tests_properties(SagaVersionReported PROPERTIES
+            PASS_REGULAR_EXPRESSION "^Saga ${_saga_version_regex}[\r\n]*$"
+            TIMEOUT 30)
+    endif()
 
     _saga_add_python_test(SagaProjectKitCliTests
         SCRIPT "${SAGA_ROOT}/Tools/SagaProjectKit/tests/test_sagaprojectkit_cli.py"
@@ -182,7 +197,8 @@ function(saga_register_local_test_suites)
         TESTS
             SagaMaintainabilityPolicy SagaLicenseUnitTests SagaLicenseTextPolicy
             SagaLicensePolicy SagaWorkflowPolicy SagaBoundaryPolicy SagaWikiPolicy
-            SagaCiToolTests RepoAuditTests ArchitectureTests CoreModuleTests
+            SagaCiToolTests SagaVersionRuleTests RepoAuditTests ArchitectureTests
+            CoreModuleTests
             MathModuleTests DiagnosticsModuleTests SagaProjectKitStagedCliSmoke
             SagaScriptStagedCliSmoke SagaPackagerStagedCliSmoke
             SagaScriptRuntimeContractTests SagaStarterArenaLockCurrent
