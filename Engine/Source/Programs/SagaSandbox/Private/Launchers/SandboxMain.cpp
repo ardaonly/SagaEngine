@@ -8,6 +8,7 @@
 
 #include <SagaEngine/Core/Log/Log.h>
 #include <SagaEngine/Core/Memory/MemoryTracker.h>
+#include <SagaEngine/Core/Platform/ProcessPaths.h>
 #include <SagaEngine/Platform/PlatformFactory.h>
 #include <SagaSandbox/Core/SandboxHost.h>
 #include <SagaSandbox/Core/SandboxConfig.h>
@@ -168,15 +169,8 @@ std::optional<std::filesystem::path> FindRepoRoot()
 
 std::filesystem::path CurrentExecutablePath(const char* argv0)
 {
-    try
-    {
-        const auto procPath = std::filesystem::read_symlink("/proc/self/exe");
-        if (!procPath.empty())
-            return procPath;
-    }
-    catch (...)
-    {
-    }
+    if (auto executable = SagaEngine::Core::CurrentExecutablePath(); !executable.empty())
+        return executable;
 
     return argv0 && argv0[0] != '\0'
         ? std::filesystem::path(argv0)

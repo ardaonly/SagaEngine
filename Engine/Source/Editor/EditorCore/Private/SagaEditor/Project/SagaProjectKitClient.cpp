@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Project/SagaProjectKitClient.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include <nlohmann/json.hpp>
 
@@ -39,12 +40,7 @@ std::filesystem::path FindEngineRoot(std::filesystem::path cursor)
 
 std::filesystem::path CurrentExecutable()
 {
-#ifndef _WIN32
-    std::error_code error;
-    const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
-    if (!error) return executable;
-#endif
-    return {};
+    return SagaEngine::Core::CurrentExecutablePath();
 }
 
 bool IsInstalledProductRoot(const std::filesystem::path& root)

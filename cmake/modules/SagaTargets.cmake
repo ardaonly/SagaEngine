@@ -167,6 +167,16 @@ function(saga_create_engine_targets)
     add_library(SagaDotnetHost INTERFACE)
     target_link_libraries(SagaDotnetHost INTERFACE
         "$<BUILD_INTERFACE:${SAGA_DOTNET_NETHOST_LIBRARY}>")
+    if(WIN32)
+        # nethost.lib is an import library: every executable that hosts the
+        # CLR (SagaRuntime, Saga, tests) needs nethost.dll beside it, or
+        # Windows refuses to start it with STATUS_DLL_NOT_FOUND.
+        get_filename_component(_saga_nethost_dir
+            "${SAGA_DOTNET_NETHOST_LIBRARY}" DIRECTORY)
+        file(MAKE_DIRECTORY "${SAGA_EXECUTABLE_OUTPUT_DIR}")
+        file(COPY_FILE "${_saga_nethost_dir}/nethost.dll"
+            "${SAGA_EXECUTABLE_OUTPUT_DIR}/nethost.dll" ONLY_IF_DIFFERENT)
+    endif()
 
     target_link_libraries(SagaEngine PUBLIC
         SagaCoreLog

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Processes/ManagedToolRuntime.h"
+#include "SagaEngine/Core/Platform/ProcessPaths.h"
 
 #include "SagaEditor/Documents/Document.h"
 #include "SagaManagedToolRuntimeConfig.h"
@@ -26,12 +27,7 @@ std::filesystem::path EnvironmentPath(const char* name)
 
 std::filesystem::path CurrentExecutable()
 {
-#ifndef _WIN32
-    std::error_code error;
-    const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
-    if (!error) return executable;
-#endif
-    return {};
+    return SagaEngine::Core::CurrentExecutablePath();
 }
 
 std::filesystem::path HostPath(std::filesystem::path root)
