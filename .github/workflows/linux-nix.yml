@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Linux verification lane. Windows is the primary development host; this job
+# answers "does Saga still configure and build on Linux?" inside the
+# shell.nix environment. Nobody uses shell.nix for daily development.
+# shell.nix still imports <nixpkgs>; pinning nixpkgs to a commit is follow-up
+# work and is what would make this lane bit-for-bit reproducible.
+#
+# Manual trigger only: per .github/TESTING_ROADMAP.md, automated test runs stay
+# off until a clean-runner build has been proven. This job builds; it does not
+# run the test suites yet.
+name: Linux (Nix) build lane
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-nix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-nix-build:
+    name: Linux build (shell.nix)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+
+      - name: Conan dependencies
+        run: |
+          nix-shell --run 'conan install . --profile:host=profiles/linux-gcc --profile:build=profiles/linux-gcc --build=missing -c tools.build:jobs=4'
+
+      - name: Configure and build
+        run: |
+          nix-shell --run 'export SAGA_ENGINE_VERSION="$(tr -d "[:space:]" < VERSION)"; cmake --preset linux-gcc && cmake --build --preset linux-gcc --parallel 4'

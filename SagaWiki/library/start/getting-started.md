@@ -22,9 +22,12 @@ cmake --preset linux-gcc
 cmake --build --preset linux-gcc --parallel 2
 ```
 
-On NixOS, enter `nix-shell` before running these commands to use the optional
-development environment. Other Linux distributions can use their normal shell
-with the required compiler, CMake, Conan, Ninja, sccache, and system libraries installed.
+These are the Linux commands. On Windows, the primary development host, run
+`scriptsuild.ps1` from PowerShell instead; it performs the same Conan and
+CMake steps with the `windows-msvc-14.38` preset (see the repository README for
+the Visual Studio Build Tools components it needs). Linux builds use the normal
+shell with the required compiler, CMake, Conan, Ninja, sccache, and system
+libraries installed.
 
 Run the desktop product from the configured build:
 

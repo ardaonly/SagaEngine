@@ -22,7 +22,7 @@ Build, package, distribution validation, and publish are separate stages with se
 
 ## Development environment
 
-The primary Linux preset is `linux-gcc`. Install dependencies with Conan, then configure and build with CMake:
+Windows is the primary development platform and uses the `windows-msvc-14.38` preset through `scriptsuild.ps1`. Linux is the secondary platform with the `linux-gcc` preset. Both install dependencies with Conan, then configure and build with CMake:
 
 ```sh
 conan install . --profile:host=profiles/linux-gcc --build=missing
@@ -31,7 +31,7 @@ cmake --preset linux-gcc
 cmake --build --preset linux-gcc --parallel 2
 ```
 
-NixOS remains an optional development environment for this Linux workflow. Nix provides a development shell and tool discovery boundary; it does not prove reproducible binaries across machines, hermetic source fetches, or clean-machine runtime portability unless the complete inputs and resulting artifacts are controlled and compared.
+The repository `shell.nix` is used only by the manually triggered Linux (Nix) build lane in GitHub Actions; it is not a development environment requirement. Nix provides that job a tool discovery boundary; it does not prove reproducible binaries across machines, hermetic source fetches, or clean-machine runtime portability unless the complete inputs and resulting artifacts are controlled and compared.
 
 Documentation uses the preset and discovers the active configured build directory. It should not bake historical `build/RelWithDebInfo-0.0.x` paths into durable architecture text.
 

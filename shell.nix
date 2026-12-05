@@ -1,3 +1,6 @@
+# CI infrastructure for the Linux (Nix) build lane, .github/workflows/linux-nix.yml.
+# Windows is the primary development host; this shell is not a development
+# environment requirement. Changes here should keep that CI job green.
 { pkgs ? import <nixpkgs> {} }:
 
 let

@@ -611,9 +611,11 @@ def validate_claims(articles: list[Article]) -> list[str]:
 def command_build() -> int:
     registry, articles = load_articles()
     output = render_index(registry, articles)
-    INDEX_PATH.write_text(output, encoding="utf-8")
+    # newline="\n": keep generated files LF on Windows too, so a Windows
+    # rebuild does not rewrite every line of the committed output.
+    INDEX_PATH.write_text(output, encoding="utf-8", newline="\n")
     DCO_BRIDGE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    DCO_BRIDGE_PATH.write_text(render_dco_bridge(), encoding="utf-8")
+    DCO_BRIDGE_PATH.write_text(render_dco_bridge(), encoding="utf-8", newline="\n")
     print(
         f"built {INDEX_PATH.relative_to(REPO_ROOT)} from {len(articles)} Markdown articles "
         "and refreshed the licensing policy bridge"

@@ -20,7 +20,38 @@ The legacy top-level source roots are retired. The current map is in [Repository
 
 ## Build
 
-The primary Linux build uses Conan for third-party dependencies and CMake for configuration and compilation. Forge is experimental and is not required to build SagaEngine.
+SagaEngine uses Conan for third-party dependencies and CMake for configuration and compilation. Forge is experimental and is not required to build SagaEngine.
+
+### Windows (primary development host)
+
+Prerequisites: Visual Studio 2026 Build Tools with the "Desktop development
+with C++" workload plus the *MSVC v143 14.38* toolset, its *ATL* component and
+the *Windows 11 SDK (10.0.26100)*; Git, CMake (3.28 or newer), Ninja,
+Python 3 with Conan 2, sccache, and the .NET 10 SDK. Qt is supplied by Conan
+(qtbase only); a separate Qt installation is not used.
+
+```powershell
+git submodule update --init --recursive
+scripts\build.ps1
+scripts\test.ps1
+```
+
+`scripts\build.ps1` runs exactly these steps, which can also be run by hand:
+
+```powershell
+conan install . -pr:a profiles/windows-msvc -s:a build_type=Release -s "&:build_type=RelWithDebInfo" --build=missing -of Build/windows-msvc-14.38
+$env:SAGA_ENGINE_VERSION = (Get-Content VERSION -Raw).Trim()
+cmake --preset windows-msvc-14.38   # inside the MSVC 14.38 environment (conanvcvars.bat)
+cmake --build --preset windows-msvc-14.38
+```
+
+The first `conan install` builds Qt and the other dependencies from source and
+needs roughly 20 GB of free disk space.
+
+### Linux (secondary platform)
+
+Linux is the second supported build platform; it verifies portability, Linux
+packaging and the Qt/XCB product suite with the same Conan and CMake flow.
 
 ```sh
 git submodule update --init --recursive
@@ -34,11 +65,12 @@ This path expects a GCC-compatible compiler, CMake, Conan 2, Ninja, sccache,
 and the host development libraries used by the enabled Linux graphics/window
 backends.
 
-NixOS users may enter the optional development shell with `nix-shell` and run
-the same Conan/CMake steps there. The shell supplies NixOS-specific tool and
-library compatibility; it is not the project's only Linux build path.
+The repository's `shell.nix` exists for the manually triggered
+[Linux (Nix) build lane](.github/workflows/linux-nix.yml) in GitHub Actions,
+which runs these same steps inside it. It is CI infrastructure, not a required
+or recommended development environment.
 
-The stable root wrappers are:
+The stable root wrappers are (`scripts\build.ps1` and `scripts\test.ps1` on Windows):
 
 ```sh
 scripts/build
@@ -50,6 +82,15 @@ scripts/wiki verify
 ```
 
 The wiki wrapper owns standard-library-only documentation generation and verification. The other wrappers route to CMake, CTest, the owning verification tools, or SagaPackager and contain no product logic.
+
+## Versions and releases
+
+The engine version lives only in the root `VERSION` file. Everyday builds
+report `X.Y.Z-dev+<commit>` (`Saga --version`); a build of the matching
+`vX.Y.Z` tag reports `X.Y.Z`. User-visible changes go under `[Unreleased]` in
+[CHANGELOG.md](CHANGELOG.md). Cutting a release is a manual edit, commit and
+tag; pushing the tag builds and publishes the packages. See
+[RELEASING.md](RELEASING.md).
 
 ## Public tooling direction
 

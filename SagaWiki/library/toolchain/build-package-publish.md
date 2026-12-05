@@ -66,7 +66,7 @@ shared-library dependencies of SagaRuntime are not bundled.
 
 This capability builds a verified local standalone project artifact. It does not claim platform signing, installers, cross-machine reproducibility, console targets, or public distribution readiness.
 
-The primary Linux preset is `linux-gcc`. Install dependencies with Conan, then configure and build with CMake. Source lists and link visibility belong to the owning module `CMakeLists.txt`; top-level files should compose modules rather than absorb implementation ownership.
+Windows is the primary development platform (`windows-msvc-14.38` preset, `scriptsuild.ps1`); Linux is the secondary platform (`linux-gcc` preset). Install dependencies with Conan, then configure and build with CMake. Source lists and link visibility belong to the owning module `CMakeLists.txt`; top-level files should compose modules rather than absorb implementation ownership.
 
 ```sh
 conan install . --profile:host=profiles/linux-gcc --build=missing
@@ -75,7 +75,7 @@ cmake --preset linux-gcc
 cmake --build --preset linux-gcc --parallel 2
 ```
 
-NixOS remains an optional development environment for this Linux workflow.
+The repository `shell.nix` is used only by the Linux (Nix) build lane in GitHub Actions.
 
 Generated build directories are disposable output. They must not become inputs to source review or Wiki generation.
 

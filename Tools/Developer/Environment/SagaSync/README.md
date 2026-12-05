@@ -15,14 +15,6 @@ SagaSync uses Python 3 and PySide6 for the GUI:
 python3 -m pip install PySide6
 ```
 
-On NixOS or Nix-enabled systems:
-
-```sh
-cd Tools/Developer/Environment/SagaSync
-nix-shell
-python3 sagasync.py
-```
-
 The non-GUI smoke check does not require PySide6:
 
 ```sh
