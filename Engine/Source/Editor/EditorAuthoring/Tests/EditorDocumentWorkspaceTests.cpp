@@ -106,6 +106,56 @@ TEST(EditorDocumentWorkspaceTests, FailedOpenPreservesCurrentWorkspace)
     fs::remove_all(root);
 }
 
+TEST(EditorDocumentWorkspaceTests, FailedOpenExplainsMissingManifest)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    EXPECT_FALSE(workspace.OpenProject(root / "missing"));
+    ASSERT_FALSE(workspace.LastOpenDiagnostics().empty());
+    EXPECT_EQ(workspace.LastOpenDiagnostics().front().code, "Project.Open.ManifestNotFound");
+    fs::remove_all(root);
+}
+
+TEST(EditorDocumentWorkspaceTests, FailedOpenKeepsValidationDiagnostics)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result.diagnostics.push_back(
+        {"Project.Schema.Invalid", "schemaVersion is missing", root / "Project.sagaproj"});
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    EXPECT_FALSE(workspace.OpenProject(root));
+    ASSERT_EQ(workspace.LastOpenDiagnostics().size(), 1U);
+    EXPECT_EQ(workspace.LastOpenDiagnostics().front().code, "Project.Schema.Invalid");
+    fs::remove_all(root);
+}
+
+TEST(EditorDocumentWorkspaceTests, FailedOpenNamesUnloadableScene)
+{
+    const auto root = FixtureRoot();
+    Write(root / "Scenes/Main.sagascene", "not json");
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    EXPECT_FALSE(workspace.OpenProject(root));
+    ASSERT_FALSE(workspace.LastOpenDiagnostics().empty());
+    EXPECT_FALSE(workspace.LastOpenDiagnostics().front().message.empty());
+    EXPECT_FALSE(workspace.IsOpen());
+    fs::remove_all(root);
+}
+
+TEST(EditorDocumentWorkspaceTests, SuccessfulOpenClearsDiagnostics)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    EXPECT_FALSE(workspace.OpenProject(root));
+    client->result = ProjectResult(root);
+    ASSERT_TRUE(workspace.OpenProject(root));
+    EXPECT_TRUE(workspace.LastOpenDiagnostics().empty());
+    fs::remove_all(root);
+}
+
 TEST(EditorDocumentWorkspaceTests, CreationFailurePreservesStructuredDiagnostic)
 {
     auto client = std::make_shared<FakeProjectClient>();

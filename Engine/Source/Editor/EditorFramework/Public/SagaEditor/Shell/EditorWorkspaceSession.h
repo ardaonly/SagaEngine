@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace SagaEditor
 {
@@ -73,9 +74,13 @@ public:
     [[nodiscard]] const EditorShell* GetShell() const noexcept;
     [[nodiscard]] bool CanCloseWorkspace();
 
+    /// Why the last Mount call failed; empty after a successful mount.
+    [[nodiscard]] const std::vector<DocumentDiagnostic>& LastMountDiagnostics() const noexcept;
+
 private:
     std::unique_ptr<EditorHost> m_host;   ///< Editor service registry for this mount.
     std::unique_ptr<EditorShell> m_shell; ///< Shell attached to the product window.
+    std::vector<DocumentDiagnostic> m_lastDiagnostics; ///< Failure reasons of the last Mount.
 };
 
 } // namespace SagaEditor

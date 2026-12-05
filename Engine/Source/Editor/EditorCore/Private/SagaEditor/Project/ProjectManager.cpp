@@ -56,6 +56,7 @@ struct ProjectManager::Impl
     bool open = false;
     ProjectInfo current;
     std::function<void()> onProjectChanged;
+    std::vector<DocumentDiagnostic> lastDiagnostics;
 };
 
 ProjectManager::ProjectManager(std::shared_ptr<IProjectToolClient> client)
@@ -85,10 +86,30 @@ ProjectToolResult ProjectManager::CreateProject(
 
 bool ProjectManager::OpenProject(const std::string& path)
 {
+    m_impl->lastDiagnostics.clear();
     const auto manifest = ResolveManifestPath(path);
-    if (manifest.empty()) return false;
+    if (manifest.empty())
+    {
+        m_impl->lastDiagnostics.push_back({"Project.Open.ManifestNotFound",
+            "No single .sagaproj file was found at this location.", path});
+        return false;
+    }
     const auto validation = m_impl->client->Validate(manifest);
-    if (!validation.passed) return false;
+    if (!validation.passed)
+    {
+        m_impl->lastDiagnostics = validation.diagnostics;
+        if (m_impl->lastDiagnostics.empty())
+        {
+            std::string message = "Project validation failed.";
+            if (!validation.process.diagnosticMessage.empty())
+                message += " " + validation.process.diagnosticMessage;
+            else if (!validation.process.standardError.empty())
+                message += " " + validation.process.standardError;
+            m_impl->lastDiagnostics.push_back(
+                {"Project.Open.ValidationFailed", std::move(message), manifest});
+        }
+        return false;
+    }
     m_impl->current = ProjectInfoFrom(validation.project);
     m_impl->open = true;
     if (m_impl->onProjectChanged) m_impl->onProjectChanged();
@@ -105,6 +126,8 @@ void ProjectManager::CloseProject()
 
 bool ProjectManager::IsProjectOpen() const noexcept { return m_impl->open; }
 const ProjectInfo& ProjectManager::GetCurrentProject() const { return m_impl->current; }
+const std::vector<DocumentDiagnostic>& ProjectManager::LastDiagnostics() const noexcept
+{ return m_impl->lastDiagnostics; }
 void ProjectManager::SetOnProjectChanged(std::function<void()> cb) { m_impl->onProjectChanged = std::move(cb); }
 
 } // namespace SagaEditor

@@ -31,6 +31,7 @@ EditorWorkspaceSession& EditorWorkspaceSession::operator=(EditorWorkspaceSession
         Unmount();
         m_host = std::move(other.m_host);
         m_shell = std::move(other.m_shell);
+        m_lastDiagnostics = std::move(other.m_lastDiagnostics);
     }
 
     return *this;
@@ -40,19 +41,38 @@ bool EditorWorkspaceSession::Mount(std::unique_ptr<IUIMainWindow> window,
                        std::unique_ptr<IEditorSettingsStore> settingsStore,
                        const EditorWorkspaceSessionConfig& config)
 {
-    if (IsMounted() || !window || !settingsStore)
+    m_lastDiagnostics.clear();
+    const auto fail = [this](std::string code, std::string message,
+                             std::filesystem::path path = {})
+    {
+        m_lastDiagnostics.push_back({std::move(code), std::move(message), std::move(path)});
         return false;
+    };
+    if (IsMounted() || !window || !settingsStore)
+        return fail("Editor.Mount.InvalidRequest",
+                    "The editor is already open or was started without a window.");
 
     auto host = std::make_unique<EditorHost>();
     if (!host->Init(std::move(settingsStore), config.workspacePath))
-        return false;
+        return fail("Editor.Mount.HostInitFailed",
+                    "Editor services could not start for this workspace.",
+                    config.workspacePath);
 
-    if ((!config.authoringModeId.empty() &&
-         !host->GetAuthoringModeService().SetActive(config.authoringModeId)) ||
-        (!config.projectPath.empty() &&
-         !host->GetDocumentWorkspace().OpenProject(config.projectPath)))
+    if (!config.authoringModeId.empty() &&
+        !host->GetAuthoringModeService().SetActive(config.authoringModeId))
     {
         host->Shutdown();
+        return fail("Editor.Mount.UnknownWorkMode",
+                    "Unknown work mode: " + config.authoringModeId);
+    }
+    if (!config.projectPath.empty() &&
+        !host->GetDocumentWorkspace().OpenProject(config.projectPath))
+    {
+        m_lastDiagnostics = host->GetDocumentWorkspace().LastOpenDiagnostics();
+        host->Shutdown();
+        if (m_lastDiagnostics.empty())
+            return fail("Project.Open.Failed", "The project could not be opened.",
+                        config.projectPath);
         return false;
     }
 
@@ -74,7 +94,9 @@ bool EditorWorkspaceSession::Mount(std::unique_ptr<IUIMainWindow> window,
     if (!shell->Init(*host, std::move(window), shellConfig))
     {
         host->Shutdown();
-        return false;
+        return fail("Editor.Mount.ShellInitFailed",
+                    "The editor window could not be built for this project.",
+                    config.projectPath);
     }
 
     m_host = std::move(host);
@@ -116,6 +138,11 @@ EditorShell* EditorWorkspaceSession::GetShell() noexcept
 const EditorShell* EditorWorkspaceSession::GetShell() const noexcept
 {
     return m_shell.get();
+}
+
+const std::vector<DocumentDiagnostic>& EditorWorkspaceSession::LastMountDiagnostics() const noexcept
+{
+    return m_lastDiagnostics;
 }
 
 bool EditorWorkspaceSession::CanCloseWorkspace()

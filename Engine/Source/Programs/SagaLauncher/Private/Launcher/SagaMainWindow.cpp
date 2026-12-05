@@ -26,7 +26,10 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTimer>
 #include <QVBoxLayout>
+
+#include <iostream>
 
 namespace SagaProduct
 {
@@ -39,29 +42,42 @@ QString Bounded(QString text, qsizetype limit)
     return text + "\n…";
 }
 
+void ShowProjectFailure(
+    QWidget* parent, const QString& title, const QString& summary,
+    const std::vector<SagaEditor::DocumentDiagnostic>& diagnostics,
+    const SagaEditor::ToolProcessResult* process = nullptr)
+{
+    QMessageBox message(QMessageBox::Warning, title, summary, QMessageBox::Ok, parent);
+    if (!diagnostics.empty())
+    {
+        message.setInformativeText(Bounded(
+            QString::fromStdString(diagnostics.front().message), 512));
+        QString details;
+        for (const auto& diagnostic : diagnostics)
+        {
+            details += QString::fromStdString(diagnostic.code + ": " + diagnostic.message);
+            if (!diagnostic.path.empty())
+                details += "\nPath: " + QString::fromStdString(diagnostic.path.string());
+            details += "\n\n";
+        }
+        if (process && process->exitCode >= 0)
+            details += "Exit code: " + QString::number(process->exitCode) + "\n";
+        if (process && !process->diagnosticMessage.empty())
+            details += QString::fromStdString(process->diagnosticMessage) + "\n";
+        if (process && !process->standardError.empty())
+            details += "\n" + QString::fromStdString(process->standardError);
+        message.setDetailedText(Bounded(details.trimmed(), 4096));
+        std::cerr << "Saga: " << summary.toStdString() << '\n'
+                  << details.trimmed().toStdString() << '\n';
+    }
+    message.exec();
+}
+
 void ShowProjectCreationFailure(
     QWidget* parent, const SagaEditor::ProjectToolResult& result)
 {
-    QMessageBox message(QMessageBox::Warning, "New Project",
-        "Project creation failed.", QMessageBox::Ok, parent);
-    if (!result.diagnostics.empty())
-    {
-        const auto& diagnostic = result.diagnostics.front();
-        message.setInformativeText(Bounded(
-            QString::fromStdString(diagnostic.message), 512));
-        QString details = QString::fromStdString(
-            diagnostic.code + "\nPath: " + diagnostic.path.string());
-        if (result.process.exitCode >= 0)
-            details += "\nExit code: " + QString::number(result.process.exitCode);
-        if (!result.process.diagnosticMessage.empty())
-            details += "\n" + QString::fromStdString(
-                result.process.diagnosticMessage);
-        if (!result.process.standardError.empty())
-            details += "\n\n" + QString::fromStdString(
-                result.process.standardError);
-        message.setDetailedText(Bounded(details, 4096));
-    }
-    message.exec();
+    ShowProjectFailure(parent, "New Project", "Project creation failed.",
+                       result.diagnostics, &result.process);
 }
 
 std::filesystem::path RecentPath()
@@ -153,8 +169,10 @@ SagaMainWindow::SagaMainWindow(std::filesystem::path productExecutable,
     stack_ = new QStackedWidget(this);
     setCentralWidget(stack_);
     BuildHome();
+    // Open the startup project once the event loop runs, so a failure dialog
+    // has a visible parent window instead of appearing before it.
     if (!initialProject_.empty())
-        (void)OpenProject(initialProject_);
+        QTimer::singleShot(0, this, [this] { (void)OpenProject(initialProject_); });
 }
 
 SagaMainWindow::~SagaMainWindow()
@@ -312,7 +330,9 @@ bool SagaMainWindow::OpenProject(const std::filesystem::path& project)
     {
         state_ = SagaMainWindowState::Home;
         stack_->setCurrentWidget(home_);
-        statusBar()->showMessage("Project open failed validation; Home is unchanged.");
+        statusBar()->showMessage("Project could not be opened.");
+        ShowProjectFailure(this, "Open Project",
+            "Saga could not open this project.", candidate->LastMountDiagnostics());
         return false;
     }
 

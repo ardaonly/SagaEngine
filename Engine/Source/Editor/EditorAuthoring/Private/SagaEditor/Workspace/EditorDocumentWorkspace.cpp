@@ -15,8 +15,13 @@ EditorDocumentWorkspace::~EditorDocumentWorkspace()
 
 bool EditorDocumentWorkspace::OpenProject(const std::filesystem::path& path)
 {
+    openDiagnostics_.clear();
     auto next = std::make_unique<ProjectManager>(client_);
-    if (!next->OpenProject(path.string())) return false;
+    if (!next->OpenProject(path.string()))
+    {
+        openDiagnostics_ = next->LastDiagnostics();
+        return false;
+    }
     return OpenValidated(std::move(next));
 }
 
@@ -29,6 +34,7 @@ ProjectToolResult EditorDocumentWorkspace::CreateStarterArena(
 ProjectToolResult EditorDocumentWorkspace::CreateProject(
     const ProjectTemplateRequest& request)
 {
+    openDiagnostics_.clear();
     auto next = std::make_unique<ProjectManager>(client_);
     auto result = next->CreateProject(request);
     if (!result.passed) return result;
@@ -39,6 +45,8 @@ ProjectToolResult EditorDocumentWorkspace::CreateProject(
             "Project.Workspace.OpenFailed",
             "The project was created, but its canonical documents could not be opened.",
             result.project.manifestPath});
+        result.diagnostics.insert(result.diagnostics.end(),
+            openDiagnostics_.begin(), openDiagnostics_.end());
     }
     return result;
 }
@@ -47,8 +55,16 @@ bool EditorDocumentWorkspace::OpenValidated(std::unique_ptr<ProjectManager> next
 {
     const auto& project = nextManager->GetCurrentProject();
     auto nextRecovery = ProjectMutationRecovery::Scan(project.rootPath);
+    const auto loadFailed = [this](const auto& document, const std::filesystem::path& path)
+    {
+        openDiagnostics_ = document.Diagnostics();
+        if (openDiagnostics_.empty())
+            openDiagnostics_.push_back({"Project.Open.DocumentLoadFailed",
+                "A project document could not be loaded.", path});
+        return false;
+    };
     auto nextProject = std::make_unique<ProjectDocument>(project.manifestPath);
-    if (!nextProject->Load()) return false;
+    if (!nextProject->Load()) return loadFailed(*nextProject, project.manifestPath);
     std::vector<std::unique_ptr<SceneDocument>> nextScenes;
     std::vector<std::unique_ptr<CSharpSourceDocument>> nextScripts;
     std::vector<std::unique_ptr<InputMapDocument>> nextInputs;
@@ -63,13 +79,13 @@ bool EditorDocumentWorkspace::OpenValidated(std::unique_ptr<ProjectManager> next
         if (source.category == "scene")
         {
             auto document = std::make_unique<SceneDocument>(source.absolutePath);
-            if (!document->Load()) return false;
+            if (!document->Load()) return loadFailed(*document, source.absolutePath);
             nextScenes.push_back(std::move(document));
         }
         else if (source.category == "inputMap")
         {
             auto document = std::make_unique<InputMapDocument>(source.absolutePath);
-            if (!document->Load()) return false;
+            if (!document->Load()) return loadFailed(*document, source.absolutePath);
             nextInputs.push_back(std::move(document));
         }
         else if (source.category == "scriptFolder")
@@ -78,12 +94,18 @@ bool EditorDocumentWorkspace::OpenValidated(std::unique_ptr<ProjectManager> next
             std::vector<std::filesystem::path> paths;
             for (const auto& entry : std::filesystem::recursive_directory_iterator(source.absolutePath, error))
                 if (entry.is_regular_file() && entry.path().extension() == ".cs") paths.push_back(entry.path());
-            if (error) return false;
+            if (error)
+            {
+                openDiagnostics_ = {{"Project.Open.ScriptFolderUnreadable",
+                    "The script folder could not be read: " + error.message(),
+                    source.absolutePath}};
+                return false;
+            }
             std::sort(paths.begin(), paths.end());
             for (const auto& path : paths)
             {
                 auto document = std::make_unique<CSharpSourceDocument>(path);
-                if (!document->Load()) return false;
+                if (!document->Load()) return loadFailed(*document, path);
                 nextListing.push_back({"script:" + path.filename().string(), "csharp-source",
                     std::filesystem::relative(path, project.rootPath), ProjectSourceClassification::SourceTruth});
                 nextScripts.push_back(std::move(document));
@@ -144,6 +166,8 @@ const std::vector<std::unique_ptr<SceneDocument>>& EditorDocumentWorkspace::Scen
 const std::vector<std::unique_ptr<CSharpSourceDocument>>& EditorDocumentWorkspace::Scripts() const noexcept { return scripts_; }
 const std::vector<std::unique_ptr<InputMapDocument>>& EditorDocumentWorkspace::InputMaps() const noexcept { return inputs_; }
 const std::vector<ProjectSourceEntry>& EditorDocumentWorkspace::SourceListing() const noexcept { return listing_; }
+const std::vector<DocumentDiagnostic>& EditorDocumentWorkspace::LastOpenDiagnostics() const noexcept
+{ return openDiagnostics_; }
 
 std::vector<std::string> EditorDocumentWorkspace::DirtyDocumentIds() const
 {

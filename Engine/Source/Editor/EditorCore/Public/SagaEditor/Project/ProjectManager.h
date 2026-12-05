@@ -30,6 +30,8 @@ public:
     void          CloseProject();
     bool          IsProjectOpen() const noexcept;
     const ProjectInfo& GetCurrentProject() const;
+    /// Why the last OpenProject call failed; empty after a successful open.
+    [[nodiscard]] const std::vector<DocumentDiagnostic>& LastDiagnostics() const noexcept;
     void SetOnProjectChanged(std::function<void()> cb);
 private:
     struct Impl; std::unique_ptr<Impl> m_impl;

@@ -57,6 +57,8 @@ public:
     [[nodiscard]] const std::vector<std::unique_ptr<CSharpSourceDocument>>& Scripts() const noexcept;
     [[nodiscard]] const std::vector<std::unique_ptr<InputMapDocument>>& InputMaps() const noexcept;
     [[nodiscard]] const std::vector<ProjectSourceEntry>& SourceListing() const noexcept;
+    /// Why the last OpenProject call failed; empty after a successful open.
+    [[nodiscard]] const std::vector<DocumentDiagnostic>& LastOpenDiagnostics() const noexcept;
     [[nodiscard]] std::vector<std::string> DirtyDocumentIds() const;
     [[nodiscard]] bool HasRecoveryRequired() const noexcept;
     [[nodiscard]] const std::vector<ProjectMutationRecoveryResult>&
@@ -79,6 +81,7 @@ private:
     std::vector<std::unique_ptr<InputMapDocument>> inputs_;
     std::vector<ProjectSourceEntry> listing_;
     std::vector<ProjectMutationRecoveryResult> packageRecovery_;
+    std::vector<DocumentDiagnostic> openDiagnostics_;
     std::map<ChangeSubscription, ChangeCallback> callbacks_;
     ChangeSubscription nextSubscription_ = 1;
     std::shared_ptr<std::atomic_uint64_t> revisionFence_ =
