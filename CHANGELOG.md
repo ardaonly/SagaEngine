@@ -10,6 +10,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-05
+
 ### Added
 
 - Windows is the primary development platform: `scripts\build.ps1` and
