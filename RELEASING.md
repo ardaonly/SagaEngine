@@ -22,7 +22,8 @@ group. That is the only bookkeeping.
 
 Example: releasing `0.0.11`.
 
-1. Make sure `main` builds and `scripts\test.ps1` passes.
+1. Make sure `main` builds, `scripts\test.ps1` passes, and the installer from
+   `scripts\package.ps1` installs and starts Saga.
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [0.0.11] - 2026-12-05`
    (today's date) and add a new empty `## [Unreleased]` above it.
 3. Check `VERSION` contains `0.0.11`.
@@ -37,8 +38,9 @@ Example: releasing `0.0.11`.
 5. Pushing the tag starts the **Release** workflow on GitHub. It checks that
    the tag matches `VERSION` and that `CHANGELOG.md` has a `## [0.0.11]`
    section, builds Windows and Linux, checks `Saga --version`, and publishes
-   `SAGA-windows-x64-v0.0.11.zip` and `SAGA-linux-x64-v0.0.11.tar.gz` as a
-   GitHub Release whose notes are that changelog section.
+   `SagaSetup-0.0.11.exe`, `Saga-0.0.11-windows-x64.zip` and
+   `SAGA-linux-x64-v0.0.11.tar.gz` as a GitHub Release whose notes are that
+   changelog section.
 6. Start the next version: set `VERSION` to `0.0.12`, commit
    (`chore: start 0.0.12`) and push.
 

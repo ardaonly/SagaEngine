@@ -18,6 +18,10 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   `X.Y.Z-dev+<commit>`; builds of a release tag show `X.Y.Z`.
 - Release workflow: pushing a `vX.Y.Z` tag that matches `VERSION` builds the
   Windows and Linux packages and publishes them as a GitHub Release.
+- Windows installer (`SagaSetup-X.Y.Z.exe`) and portable zip, built by
+  `scripts\package.ps1`: per-user install without administrator rights, Start
+  menu entry, optional desktop shortcut, `.sagaproj` file association and an
+  uninstaller. Nothing else needs to be installed to run Saga.
 
 ### Changed
 
@@ -29,3 +33,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 ### Fixed
 
 - MSVC build errors in the editor, renderer and test code.
+- Saga opens projects, runs Play and builds on Windows: it finds its tools and
+  the runtime, package locks match the ones made on Linux, deep project folders
+  no longer exceed the 260 character path limit, and non-ASCII text in scripts
+  is no longer corrupted.
+- A project that cannot be opened now shows why instead of failing silently.
