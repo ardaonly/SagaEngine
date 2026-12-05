@@ -294,7 +294,8 @@ def test_canonical_json_uses_minimal_escaping_shared_with_native_readers() -> No
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         plan_path = root / "plan.json"
-        display_name = 'Şato "Oyun" <1>+\'x\' & \\ a\tb'
+        # Non-ASCII on purpose: non-ASCII text must pass through unescaped.
+        display_name = 'Café "Game" <1>+\'x\' & \\ a\tb'
         planned = run_cli(
             "template-plan", "--destination", str(root / "Created"),
             "--display-name", display_name, "--template-id", "starter-arena",
@@ -304,7 +305,7 @@ def test_canonical_json_uses_minimal_escaping_shared_with_native_readers() -> No
         raw = plan_path.read_bytes()
         # Only the quote, backslash, and control characters are escaped; native
         # consumers re-hash canonical documents with the same rule.
-        expected = '"displayName": "Şato \\"Oyun\\" <1>+\'x\' & \\\\ a\\tb"'
+        expected = '"displayName": "Café \\"Game\\" <1>+\'x\' & \\\\ a\\tb"'
         assert expected.encode("utf-8") in raw, raw.decode("utf-8")
         assert b"\\u00" not in raw
         assert raw.endswith(b"}\n") and b"\r" not in raw

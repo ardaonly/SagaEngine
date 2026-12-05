@@ -44,7 +44,14 @@ TEST(ProjectMutationLeaseTests, CanonicalSymlinkAliasContendsWithExistingWriter)
 {
     const auto root = Root("alias");
     const auto alias = root.parent_path() / (root.filename().string() + "-alias");
-    fs::create_directory_symlink(root, alias);
+    std::error_code linkError;
+    fs::create_directory_symlink(root, alias, linkError);
+    if (linkError)
+    {
+        // Windows allows symlinks only with Developer Mode or elevation.
+        fs::remove_all(root);
+        GTEST_SKIP() << "Cannot create a directory symlink here: " << linkError.message();
+    }
     {
         auto [first, firstResult] =
             SagaEditor::ProjectMutationLease::Acquire(root, "package");

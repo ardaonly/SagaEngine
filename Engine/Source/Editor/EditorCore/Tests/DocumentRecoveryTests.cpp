@@ -16,8 +16,8 @@ fs::path Root(std::string_view name)
     const auto root = fs::temp_directory_path() / ("saga-recovery-" + std::string(name) + "-" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(root / "Scripts");
-    std::ofstream(root / "Fixture.sagaproj") << "{}\n";
-    std::ofstream(root / "Scripts/Door.cs") << "original\n";
+    std::ofstream(root / "Fixture.sagaproj", std::ios::binary) << "{}\n";
+    std::ofstream(root / "Scripts/Door.cs", std::ios::binary) << "original\n";
     return root;
 }
 
@@ -58,7 +58,7 @@ TEST(DocumentRecoveryTests, ExternalEditMakesCandidateStaleAndNeverAutoApplies)
         ASSERT_TRUE(first.Load());
         ASSERT_TRUE(first.ReplaceText("candidate\n"));
     }
-    std::ofstream(root / "Scripts/Door.cs") << "external\n";
+    std::ofstream(root / "Scripts/Door.cs", std::ios::binary) << "external\n";
     SagaEditor::TextDocument restarted("door", SagaEditor::DocumentKind::CSharpSource,
         root / "Scripts/Door.cs", 1, true);
     ASSERT_TRUE(restarted.Load());
@@ -177,7 +177,7 @@ TEST(DocumentRecoveryTests, SameDocumentIdAtDifferentPathsUsesDistinctJournals)
 {
     const auto root = Root("path-identity");
     fs::create_directories(root / "Other");
-    std::ofstream(root / "Other/Door.cs") << "other\n";
+    std::ofstream(root / "Other/Door.cs", std::ios::binary) << "other\n";
     SagaEditor::TextDocument first("door", SagaEditor::DocumentKind::CSharpSource,
         root / "Scripts/Door.cs", 1, true);
     SagaEditor::TextDocument second("door", SagaEditor::DocumentKind::CSharpSource,

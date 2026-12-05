@@ -70,8 +70,12 @@ TextDocument::TextDocument(std::string documentId,
     snapshot_.schemaVersion = schemaVersion;
     snapshot_.canSave = canSave;
     const auto projectRoot = FindProjectRoot(snapshot_.canonicalSourcePath);
-    const auto pathIdentity = HashDocumentBytes(
-        snapshot_.canonicalSourcePath.generic_string()).substr(0, 16);
+    // Use only the hex digest: the "sha256:" prefix holds a colon, which
+    // Windows reads as an NTFS alternate data stream inside a file name.
+    const auto pathHash = HashDocumentBytes(snapshot_.canonicalSourcePath.generic_string());
+    const auto digestStart = pathHash.find(':');
+    const auto pathIdentity = pathHash.substr(
+        digestStart == std::string::npos ? 0 : digestStart + 1, 16);
     snapshot_.recoveryReference = projectRoot / ".saga" / "user" / "recovery" /
         (SafeDocumentId(snapshot_.documentId) + "-" + pathIdentity + ".json");
     recovery_.projectIdentity = ProjectIdentity(projectRoot);

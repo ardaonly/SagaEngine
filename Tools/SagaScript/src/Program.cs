@@ -43,7 +43,14 @@ internal static class Program
         {
             if (args.Length != 2 || args[1] != "--stdio")
                 throw new InvalidOperationException("language-service requires --stdio.");
-            return LanguageService.RunAsync(Console.In, Console.Out, Console.Error)
+            // The protocol is UTF-8 JSON lines. Console.In/Out follow the
+            // console code page on Windows (OEM, e.g. 857 on Turkish systems),
+            // which corrupts every non-ASCII character in documents and edits.
+            var utf8 = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            using var input = new StreamReader(Console.OpenStandardInput(), utf8,
+                detectEncodingFromByteOrderMarks: false);
+            using var output = new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true };
+            return LanguageService.RunAsync(input, output, Console.Error)
                 .GetAwaiter().GetResult();
         }
         var options = CliOptions.Parse(args.Skip(1).ToArray());

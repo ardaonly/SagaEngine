@@ -223,7 +223,8 @@ def test_runtime_asset_consumption_runtime_asset_consumption_prerequisite_keeps_
         assert any(item["status"] == "NotImplemented" for item in report["missingRuntimeAssetConsumptionSeams"])
         assert any(item["kind"] == "PackageAssetManifest" for item in report["forbiddenRuntimeAssetInputs"])
         assert report["acceptedAssetReferences"][0]["path"] == "Assets/README.md"
-        assert str(source_truth_root) in report["sourceTruthRoot"]
+        # Compare separator-neutral: the report may use either separator on Windows.
+        assert source_truth_root.as_posix() in report["sourceTruthRoot"].replace("\\", "/")
 
 def test_runtime_projection_freshness_runtime_projection_freshness_gate_keeps_projections_noncanonical() -> None:
     with tempfile.TemporaryDirectory() as tmp:

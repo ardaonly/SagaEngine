@@ -133,7 +133,7 @@ TEST(ControlledBlockEditControllerTests, ProjectsAndEditsAnyTypedConstantOfAnySo
         "public sealed class Lift {\n"
         "    private const float Speed = 2.5f;\n"
         "    private const bool Loops = true;\n"
-        "    private const string Label = \"Kat\";\n"
+        "    private const string Label = \"Floor\";\n"
         "    private const int Computed = 1 + 2;\n"
         "}\n";
     Write(projectPath, "{}\n");
@@ -175,9 +175,9 @@ TEST(ControlledBlockEditControllerTests, ProjectsAndEditsAnyTypedConstantOfAnySo
     EXPECT_EQ(fields[0].editValue, "2.5");
     EXPECT_EQ(fields[1].valueType, "Boolean");
     EXPECT_EQ(fields[2].valueType, "String");
-    EXPECT_EQ(fields[2].editValue, "Kat");
+    EXPECT_EQ(fields[2].editValue, "Floor");
     EXPECT_EQ(source.substr(fields[2].source.startByte,
-        fields[2].source.endByte - fields[2].source.startByte), "\"Kat\"");
+        fields[2].source.endByte - fields[2].source.startByte), "\"Floor\"");
 
     const auto opaque = controller.AnalyzeProjection(*plain);
     ASSERT_TRUE(opaque.Succeeded()) << opaque.diagnostic;
@@ -189,8 +189,10 @@ TEST(ControlledBlockEditControllerTests, ProjectsAndEditsAnyTypedConstantOfAnySo
     for (const Edit& edit : {
              Edit{"field://Game.Lift/Speed/initializer", "4", "Speed = 4.0f;"},
              Edit{"field://Game.Lift/Loops/initializer", "false", "Loops = false;"},
-             Edit{"field://Game.Lift/Label/initializer", "Çatı \"A\"",
-                  "Label = \"Çatı \\\"A\\\"\";"}})
+             // Non-ASCII UTF-8 (e-acute, Greek Omega) as byte escapes, so the
+             // literal does not depend on the compiler's source code page.
+             Edit{"field://Game.Lift/Label/initializer", "Caf\xC3\xA9 \xCE\xA9 \"A\"",
+                  "Label = \"Caf\xC3\xA9 \xCE\xA9 \\\"A\\\"\";"}})
     {
         const auto plan = controller.Plan(*lift, edit.field, edit.value);
         ASSERT_TRUE(plan.accepted) << edit.field << ": " <<

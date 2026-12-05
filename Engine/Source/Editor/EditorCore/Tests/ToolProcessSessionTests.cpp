@@ -8,7 +8,8 @@ TEST(ToolProcessSessionTests, ExchangesMultipleMessagesAndReapsOnShutdown)
 {
 #ifdef _WIN32
     const auto executable = std::filesystem::path{"cmd.exe"};
-    const std::vector<std::string> arguments{"/C", "for /L %i in (1,1,2) do @set /p line= & @echo %line%"};
+    // Delayed expansion (!line!): %line% is expanded once, before the loop runs.
+    const std::vector<std::string> arguments{"/V:ON", "/C", "for /L %i in (1,1,2) do @set /p line=& @echo !line!"};
 #else
     const auto executable = std::filesystem::path{"/bin/sh"};
     const std::vector<std::string> arguments{"-c", "while IFS= read -r line; do printf '%s\\n' \"$line\"; done"};
