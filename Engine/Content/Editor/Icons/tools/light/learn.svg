@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Learn</title>
+  <path d="M1 3H6.5L8 4.5L9.5 3H15V13H9.5L8 14.5L6.5 13H1Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M3 5H7V11H3Z" fill="#D9D9D4" fill-rule="evenodd"/>
+  <path d="M9 5H13V11H9Z" fill="#D9D9D4" fill-rule="evenodd"/>
+</svg>

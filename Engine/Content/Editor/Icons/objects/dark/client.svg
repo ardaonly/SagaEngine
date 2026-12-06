@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Client</title>
+  <path d="M1 2H15V11H1Z" fill="#8FCB78" fill-rule="evenodd"/>
+  <path d="M3 4H13V9H3Z" fill="#2F4529" fill-rule="evenodd"/>
+  <path d="M6 11H10V13H12V15H4V13H6Z" fill="#8FCB78" fill-rule="evenodd"/>
+</svg>

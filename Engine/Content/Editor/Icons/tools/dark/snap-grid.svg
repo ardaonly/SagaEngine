@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Snap to grid</title>
+  <path d="M1 1H15V15H1Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M3 3H7V7H3ZM9 3H13V7H9ZM3 9H7V13H3ZM9 9H13V13H9Z" fill="#4A4C51" fill-rule="evenodd"/>
+</svg>

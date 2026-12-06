@@ -36,19 +36,24 @@ namespace SagaEditor
 
 namespace
 {
-/// Line icon for a toolbar command; commands without one show text only.
-std::optional<EditorIcon> ToolbarIconFor(const std::string& commandId)
+struct ToolbarIcon
 {
-    static const std::unordered_map<std::string, EditorIcon> icons = {
-        {"saga.command.world.play", EditorIcon::Play},
-        {"saga.command.world.stop", EditorIcon::Square},
-        {"saga.command.file.save", EditorIcon::Save},
-        {"saga.command.edit.undo", EditorIcon::Undo},
-        {"saga.command.edit.redo", EditorIcon::Redo},
-        {"saga.command.view.code_box", EditorIcon::Code},
-        {"saga.command.view.problems", EditorIcon::TriangleAlert},
-        {"saga.command.view.packages", EditorIcon::Package},
-        {"saga.command.view.performance_transition", EditorIcon::SlidersHorizontal},
+    EditorIcon icon;
+    EditorIconColor color = EditorIconColor::Mono;
+};
+
+/// Saga 16 icon for a toolbar command; commands without one show text only.
+std::optional<ToolbarIcon> ToolbarIconFor(const std::string& commandId)
+{
+    static const std::unordered_map<std::string, ToolbarIcon> icons = {
+        {"saga.command.world.play", {EditorIcon::Play}},
+        {"saga.command.world.stop", {EditorIcon::Stop}},
+        {"saga.command.file.save", {EditorIcon::Save}},
+        {"saga.command.edit.undo", {EditorIcon::Undo}},
+        {"saga.command.edit.redo", {EditorIcon::Redo}},
+        {"saga.command.view.code_box", {EditorIcon::ScriptCSharp}},
+        {"saga.command.view.problems", {EditorIcon::Warning, EditorIconColor::Category}},
+        {"saga.command.view.packages", {EditorIcon::Package}},
     };
     const auto it = icons.find(commandId);
     if (it == icons.end())
@@ -86,7 +91,7 @@ public:
         close_->setAutoRaise(true);
         close_->setFocusPolicy(Qt::NoFocus);
         BindThemedIcon(close_, [button = close_](const QIcon& icon) { button->setIcon(icon); },
-                       EditorIcon::X, QPalette::ButtonText, 14);
+                       EditorIcon::Close, EditorIconSurface::Theme, EditorIconColor::Mono, 12);
         row->addWidget(close_);
 
         QObject::connect(close_, &QToolButton::clicked, dock, &QDockWidget::close);
@@ -370,12 +375,13 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
                         m_impl->mainToolbar->widgetForAction(action)))
                     SetButtonKind(button, "primary");
             }
-            if (const std::optional<EditorIcon> icon = ToolbarIconFor(item.commandId))
+            if (const std::optional<ToolbarIcon> icon = ToolbarIconFor(item.commandId))
             {
                 BindThemedIcon(m_impl->mainToolbar,
                                [action](const QIcon& drawn) { action->setIcon(drawn); },
-                               *icon,
-                               primary ? QPalette::BrightText : QPalette::ButtonText);
+                               icon->icon,
+                               primary ? EditorIconSurface::Inverse : EditorIconSurface::Theme,
+                               icon->color);
             }
         }
 

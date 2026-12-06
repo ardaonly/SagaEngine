@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Search</title>
+  <path d="M6.5 1A5.5 5.5 0 1 1 6.5 12A5.5 5.5 0 1 1 6.5 1Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M6.5 3A3.5 3.5 0 1 1 6.5 10A3.5 3.5 0 1 1 6.5 3Z" fill="#4A4C51" fill-rule="evenodd"/>
+  <path d="M10 11.4L11.4 10L15 13.6L13.6 15Z" fill="#E6E6E3" fill-rule="evenodd"/>
+</svg>

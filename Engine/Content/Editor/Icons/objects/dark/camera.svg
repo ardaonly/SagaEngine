@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Camera</title>
+  <path d="M1 4H11V13H1Z" fill="#56C2CF" fill-rule="evenodd"/>
+  <path d="M3 6H9V11H3Z" fill="#1E4448" fill-rule="evenodd"/>
+  <path d="M11.5 7L15 4.5V12.5L11.5 10Z" fill="#56C2CF" fill-rule="evenodd"/>
+  <path d="M5 7.5H7V9.5H5Z" fill="#56C2CF" fill-rule="evenodd"/>
+</svg>

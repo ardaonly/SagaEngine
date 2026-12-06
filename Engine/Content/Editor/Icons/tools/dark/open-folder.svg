@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Open folder</title>
+  <path d="M1 2H6L7.5 3.5H13.5V6.5H3.5L1 13Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M3.5 7H15.5L13 14H1Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M5 8.8H13.2L11.8 12.2H3.8Z" fill="#4A4C51" fill-rule="evenodd"/>
+</svg>

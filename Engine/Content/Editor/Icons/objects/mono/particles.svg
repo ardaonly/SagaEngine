@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Particles</title>
+  <path d="M10 1L11.4 4.6L15 6L11.4 7.4L10 11L8.6 7.4L5 6L8.6 4.6Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M10 4.2L10.6 5.4L11.8 6L10.6 6.6L10 7.8L9.4 6.6L8.2 6L9.4 5.4Z" fill="#D9D9D4" fill-rule="evenodd"/>
+  <path d="M3.5 9L4.4 11.1L6.5 12L4.4 12.9L3.5 15L2.6 12.9L0.5 12L2.6 11.1Z" fill="#111111" fill-rule="evenodd"/>
+</svg>

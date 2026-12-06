@@ -107,6 +107,35 @@ ViewportRay ScreenToWorldRay(const ViewportCamera& camera,
     return ray;
 }
 
+// ─── World-to-Screen ──────────────────────────────────────────────────────────
+
+std::optional<std::array<float, 2>> WorldToScreen(const ViewportCamera& camera,
+                                                  const Vec3&           point,
+                                                  float                 viewportWidth,
+                                                  float                 viewportHeight) noexcept
+{
+    if (viewportWidth <= 0.0f || viewportHeight <= 0.0f) return std::nullopt;
+    const Vec3 offset = point - camera.GetPosition();
+    const float depth = offset.Dot(camera.GetForward());
+    const float aspect = viewportWidth / viewportHeight;
+    float ndcX = 0.0f;
+    float ndcY = 0.0f;
+    if (camera.mode == ProjectionMode::Perspective)
+    {
+        if (depth <= camera.nearPlane) return std::nullopt;
+        const float tanFov = std::tan(camera.fovYRadians * 0.5f);
+        ndcX = offset.Dot(camera.GetRight()) / (depth * tanFov * aspect);
+        ndcY = offset.Dot(camera.GetUp()) / (depth * tanFov);
+    }
+    else
+    {
+        ndcX = offset.Dot(camera.GetRight()) / (camera.orthoHalfHeight * aspect);
+        ndcY = offset.Dot(camera.GetUp()) / camera.orthoHalfHeight;
+    }
+    return std::array<float, 2>{(ndcX + 1.0f) * 0.5f * viewportWidth,
+                                (1.0f - ndcY) * 0.5f * viewportHeight};
+}
+
 // ─── Plane Intersection ───────────────────────────────────────────────────────
 
 std::optional<float>

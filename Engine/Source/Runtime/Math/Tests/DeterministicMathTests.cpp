@@ -45,5 +45,21 @@ TEST(DeterministicMathTests, QuaternionRotationPreservesVectorLength)
     EXPECT_NEAR(output.z, -1.0f, 1.0e-5f);
 }
 
+TEST(DeterministicMathTests, EulerAnglesRoundTripThroughQuaternion)
+{
+    const Vec3 cases[] = {{0.3f, -1.1f, 2.0f}, {-0.7f, 2.9f, -0.4f}, {0.0f, 0.0f, 1.2f}};
+    for (const auto& angles : cases)
+    {
+        const auto rotation = Quat::FromEuler(angles.x, angles.y, angles.z);
+        const auto back = rotation.ToEulerAngles();
+        EXPECT_NEAR(back.x, angles.x, 1.0e-4f);
+        EXPECT_NEAR(back.y, angles.y, 1.0e-4f);
+        EXPECT_NEAR(back.z, angles.z, 1.0e-4f);
+    }
+    const auto locked = Quat::FromEuler(kHalfPi, 0.5f, 0.0f).ToEulerAngles();
+    EXPECT_NEAR(locked.x, kHalfPi, 1.0e-3f);
+    EXPECT_NEAR(locked.y, 0.5f, 1.0e-3f);
+}
+
 } // namespace
 } // namespace SagaEngine::Math

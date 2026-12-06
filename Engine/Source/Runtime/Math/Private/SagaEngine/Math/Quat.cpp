@@ -88,26 +88,20 @@ Vec3 Quat::Rotate(const Vec3& v) const noexcept
 
 Vec3 Quat::ToEulerAngles() const noexcept
 {
+    // Inverse of FromEuler: the rotation is Yaw (Y) * Pitch (X) * Roll (Z).
     // Returns pitch (X), yaw (Y), roll (Z) in radians.
-
-    // Pitch (X-axis rotation)
-    const float sinrCosp =  2.0f * (w * x + y * z);
-    const float cosrCosp =  1.0f - 2.0f * (x * x + y * y);
-    const float pitch     = std::atan2(sinrCosp, cosrCosp);
-
-    // Yaw (Y-axis rotation)
-    const float sinp = 2.0f * (w * y - z * x);
-    float yaw;
-    if (std::fabs(sinp) >= 1.0f)
-        yaw = std::copysign(kHalfPi, sinp); // clamp to ±90°
-    else
-        yaw = std::asin(sinp);
-
-    // Roll (Z-axis rotation)
-    const float sinyCosp =  2.0f * (w * z + x * y);
-    const float cosyCosp =  1.0f - 2.0f * (y * y + z * z);
-    const float roll      = std::atan2(sinyCosp, cosyCosp);
-
+    const float m12 = 2.0f * (y * z - w * x);
+    const float sinPitch = std::clamp(-m12, -1.0f, 1.0f);
+    const float pitch = std::asin(sinPitch);
+    if (std::fabs(sinPitch) > 0.99999f)
+    {
+        // Gimbal lock: yaw and roll turn about the same axis, so roll is 0.
+        const float m00 = 1.0f - 2.0f * (y * y + z * z);
+        const float m20 = 2.0f * (x * z - w * y);
+        return { pitch, std::atan2(-m20, m00), 0.0f };
+    }
+    const float yaw  = std::atan2(2.0f * (x * z + w * y), 1.0f - 2.0f * (x * x + y * y));
+    const float roll = std::atan2(2.0f * (x * y + w * z), 1.0f - 2.0f * (x * x + z * z));
     return { pitch, yaw, roll };
 }
 

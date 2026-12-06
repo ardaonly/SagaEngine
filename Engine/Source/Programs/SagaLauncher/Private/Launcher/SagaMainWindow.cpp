@@ -125,10 +125,13 @@ SagaEditor::ProjectWorkflowPrompts MakeProjectWorkflowPrompts(QMainWindow* paren
             detail += QString::fromStdString(id) + QLatin1Char('\n');
         QMessageBox box(
             QMessageBox::Warning,
-            "Unsaved source documents",
-            "Save canonical source changes before continuing?",
+            "Save changes?",
+            "You have unsaved changes. Save them before you go on?",
             QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
             parent);
+        box.setObjectName(QStringLiteral("SagaSaveChangesPrompt"));
+        box.setInformativeText("If you don't save, your changes are lost.");
+        box.button(QMessageBox::Discard)->setText("Don't save");
         box.setDetailedText(detail.trimmed());
         box.setDefaultButton(QMessageBox::Save);
         const auto decision = box.exec();
@@ -137,6 +140,28 @@ SagaEditor::ProjectWorkflowPrompts MakeProjectWorkflowPrompts(QMainWindow* paren
         if (decision == QMessageBox::Discard)
             return SagaEditor::DirtyDocumentDecision::Discard;
         return SagaEditor::DirtyDocumentDecision::Cancel;
+    };
+    prompts.confirmRecovery =
+        [parent](const std::vector<std::string>& documentIds)
+    {
+        QString detail;
+        for (const auto& id : documentIds)
+            detail += QString::fromStdString(id) + QLatin1Char('\n');
+        QMessageBox box(QMessageBox::Question, "Recover unsaved changes?",
+            "Saga closed before your last changes were saved.", QMessageBox::NoButton, parent);
+        box.setObjectName(QStringLiteral("SagaRecoveryPrompt"));
+        box.setInformativeText("Recover them to carry on where you left off, or discard them.");
+        auto* recover = box.addButton("Recover", QMessageBox::AcceptRole);
+        auto* discard = box.addButton("Discard", QMessageBox::DestructiveRole);
+        box.addButton(QMessageBox::Cancel)->hide();
+        box.setDefaultButton(recover);
+        box.setDetailedText(detail.trimmed());
+        (void)box.exec();
+        if (box.clickedButton() == recover)
+            return SagaEditor::RecoveryDecision::Recover;
+        if (box.clickedButton() == discard)
+            return SagaEditor::RecoveryDecision::Discard;
+        return SagaEditor::RecoveryDecision::Later;
     };
     return prompts;
 }
@@ -222,15 +247,12 @@ private:
     std::function<void()> onClick_;
 };
 
-QColor PaletteColor(QPalette::ColorRole role)
-{
-    return QApplication::palette().color(role);
-}
-
-QLabel* IconLabel(SagaEditor::EditorIcon icon, int size, const QColor& color, QWidget* parent)
+QLabel* IconLabel(SagaEditor::EditorIcon icon, int size, QWidget* parent,
+                  SagaEditor::EditorIconColor color = SagaEditor::EditorIconColor::Category)
 {
     auto* label = new QLabel(parent);
-    label->setPixmap(SagaEditor::MakeEditorIcon(icon, color, size).pixmap(size, size));
+    label->setPixmap(SagaEditor::MakeEditorIcon(
+        icon, SagaEditor::EditorIconSurface::Theme, color, size).pixmap(size, size));
     label->setFixedSize(size, size);
     return label;
 }
@@ -272,9 +294,16 @@ void SagaMainWindow::BuildHome()
     auto* side = new QVBoxLayout(sidebar);
     side->setContentsMargins(0, 24, 0, 16);
     side->setSpacing(0);
-    auto* brand = RoleLabel(QStringLiteral("Saga"), "sidebarBrand", sidebar);
-    brand->setContentsMargins(16, 0, 16, 0);
-    side->addWidget(brand);
+    auto* brandRow = new QHBoxLayout();
+    brandRow->setContentsMargins(16, 0, 16, 0);
+    brandRow->setSpacing(8);
+    auto* logo = new QLabel(sidebar);
+    logo->setObjectName("SagaHomeLogo");
+    logo->setPixmap(SagaEditor::MakeSagaLogo(true, 24));
+    logo->setFixedSize(24, 24);
+    brandRow->addWidget(logo);
+    brandRow->addWidget(RoleLabel(QStringLiteral("Saga"), "sidebarBrand", sidebar), 1);
+    side->addLayout(brandRow);
     auto* version = RoleLabel(QStringLiteral("Version %1").arg(
         QString::fromLatin1(SagaBuildVersionString())), "sidebarMuted", sidebar);
     version->setContentsMargins(16, 2, 16, 0);
@@ -291,7 +320,8 @@ void SagaMainWindow::BuildHome()
         auto* button = new QPushButton(text, sidebar);
         button->setObjectName(objectName);
         button->setCheckable(true);
-        button->setIcon(SagaEditor::MakeEditorIcon(icon, QColor(0xc9, 0xc9, 0xcf)));
+        button->setIcon(SagaEditor::MakeEditorIcon(icon, SagaEditor::EditorIconSurface::Dark,
+                                                   SagaEditor::EditorIconColor::Mono));
         button->setIconSize(QSize(16, 16));
         SagaEditor::SetButtonKind(button, "sidebar");
         navigation->addButton(button);
@@ -300,10 +330,10 @@ void SagaMainWindow::BuildHome()
             [pages, index] { pages->setCurrentIndex(index); });
         return button;
     };
-    auto* projectsNav = addNav(QStringLiteral("Projects"), SagaEditor::EditorIcon::Folder,
+    auto* projectsNav = addNav(QStringLiteral("Projects"), SagaEditor::EditorIcon::OpenFolder,
         "SagaHomeNavProjects", BuildProjectsPage(pages));
     side->addWidget(projectsNav);
-    side->addWidget(addNav(QStringLiteral("Learn"), SagaEditor::EditorIcon::GraduationCap,
+    side->addWidget(addNav(QStringLiteral("Learn"), SagaEditor::EditorIcon::Learn,
         "SagaHomeNavLearn", BuildLearnPage(pages)));
     side->addStretch();
     side->addWidget(addNav(QStringLiteral("Settings"), SagaEditor::EditorIcon::Settings,
@@ -356,7 +386,8 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
     calloutRow->addLayout(calloutText, 1);
     auto* newProject = new QPushButton(QStringLiteral("New project"), callout);
     newProject->setObjectName("SagaHomeNewProject");
-    newProject->setIcon(SagaEditor::MakeEditorIcon(SagaEditor::EditorIcon::Plus, Qt::white));
+    newProject->setIcon(SagaEditor::MakeEditorIcon(SagaEditor::EditorIcon::Add,
+                                                   SagaEditor::EditorIconSurface::Dark));
     SagaEditor::SetButtonKind(newProject, "accent");
     calloutRow->addWidget(newProject, 0, Qt::AlignVCenter);
     column->addWidget(callout);
@@ -382,8 +413,8 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
         layout->setContentsMargins(16, 16, 16, 16);
         layout->setSpacing(4);
         const bool enabled = card->property("role").toString() == "clickableCard";
-        layout->addWidget(IconLabel(icon, 20, PaletteColor(
-            enabled ? QPalette::WindowText : QPalette::PlaceholderText), card));
+        layout->addWidget(IconLabel(icon, 20, card, enabled
+            ? SagaEditor::EditorIconColor::Category : SagaEditor::EditorIconColor::Mono));
         layout->addSpacing(8);
         layout->addWidget(RoleLabel(title, enabled ? "sectionTitle" : "faint", card));
         auto* description = RoleLabel(body, enabled ? "muted" : "faint", card);
@@ -397,13 +428,14 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
         layout->addStretch();
         cards->addWidget(card, 1);
     };
-    addCard(SagaEditor::EditorIcon::Gamepad, QStringLiteral("First game"),
-        QStringLiteral("A small arena with a player, a goal and a score. Play it, then change it."),
+    addCard(SagaEditor::EditorIcon::Player, QStringLiteral("First game"),
+        QStringLiteral("A small arena with a door that opens when you press E. Play it, then change it."),
         {}, "SagaHomeTemplateFirstGame",
         [this] { StartNewProject(SagaEditor::ProjectTemplateId::StarterArena); });
-    addCard(SagaEditor::EditorIcon::Box, QStringLiteral("Empty project"),
-        QStringLiteral("A ground, a light, a camera and a spawn point."),
-        QStringLiteral("Coming in the next update."), "SagaHomeTemplateEmpty", {});
+    addCard(SagaEditor::EditorIcon::Part, QStringLiteral("Empty project"),
+        QStringLiteral("A ground, a light, a camera and a player start. Build from there."),
+        {}, "SagaHomeTemplateEmpty",
+        [this] { StartNewProject(SagaEditor::ProjectTemplateId::Empty); });
     cards->addStretch(1);
     column->addLayout(cards);
     column->addSpacing(24);
@@ -450,8 +482,7 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
     recentHeader->addStretch();
     auto* open = new QPushButton(QStringLiteral("Open project…"), page);
     open->setObjectName("SagaHomeOpenProject");
-    open->setIcon(SagaEditor::MakeEditorIcon(SagaEditor::EditorIcon::FolderOpen,
-        PaletteColor(QPalette::WindowText)));
+    open->setIcon(SagaEditor::MakeEditorIcon(SagaEditor::EditorIcon::OpenFolder));
     recentHeader->addWidget(open);
     column->addLayout(recentHeader);
     column->addSpacing(8);
@@ -494,8 +525,7 @@ QWidget* SagaMainWindow::BuildLearnPage(QWidget* parent)
     column->setSpacing(0);
     column->addWidget(RoleLabel(QStringLiteral("Learn"), "pageTitle", page));
     column->addSpacing(32);
-    column->addWidget(IconLabel(SagaEditor::EditorIcon::BookOpen, 24,
-        PaletteColor(QPalette::PlaceholderText), page));
+    column->addWidget(IconLabel(SagaEditor::EditorIcon::Learn, 24, page));
     column->addSpacing(12);
     column->addWidget(RoleLabel(QStringLiteral("Guides are on the way."), "sectionTitle", page));
     column->addSpacing(4);
@@ -662,8 +692,8 @@ void SagaMainWindow::RefreshRecents()
         auto* layout = new QHBoxLayout(row);
         layout->setContentsMargins(12, 10, 12, 10);
         layout->setSpacing(12);
-        layout->addWidget(IconLabel(SagaEditor::EditorIcon::Folder, 16,
-            PaletteColor(recent.exists ? QPalette::WindowText : QPalette::PlaceholderText), row));
+        layout->addWidget(IconLabel(SagaEditor::EditorIcon::Folder, 16, row, recent.exists
+            ? SagaEditor::EditorIconColor::Category : SagaEditor::EditorIconColor::Mono));
         auto* text = new QVBoxLayout();
         text->setSpacing(2);
         auto* name = new QLabel(QString::fromStdString(recent.displayName), row);
@@ -707,7 +737,13 @@ bool SagaMainWindow::OpenProject(const std::filesystem::path& project)
     {
         RefreshEditorProjectPresentation();
     };
+    config.dirtyChanged = [this](bool dirty)
+    {
+        editorDirty_ = dirty;
+        RefreshWindowTitle();
+    };
     config.projectWorkflowPrompts = MakeProjectWorkflowPrompts(this);
+    editorDirty_ = false;
     auto window = std::make_unique<SagaEditor::QtUIMainWindow>(*this, *stack_);
     if (!candidate->Mount(std::move(window),
                           std::make_unique<SagaEditor::QtSettingsStore>(), config))
@@ -735,6 +771,12 @@ bool SagaMainWindow::OpenProject(const std::filesystem::path& project)
     editor_ = std::move(candidate);
     RefreshEditorProjectPresentation();
     state_ = SagaMainWindowState::Editor;
+    // Ask about edits a crash left behind once the editor is on screen.
+    QTimer::singleShot(0, this, [this]
+    {
+        if (editor_ && editor_->GetShell())
+            editor_->GetShell()->OfferRecovery();
+    });
     return true;
 }
 
@@ -745,7 +787,7 @@ void SagaMainWindow::RefreshEditorProjectPresentation()
     const auto* info = editor_->GetHost()->GetDocumentWorkspace().Project();
     if (!info)
         return;
-    setWindowTitle(QString::fromStdString("Saga — " + info->name));
+    RefreshWindowTitle();
     SagaLauncherProjectSummary summary;
     summary.projectId = info->projectId;
     summary.displayName = info->name;
@@ -759,6 +801,22 @@ void SagaMainWindow::RefreshEditorProjectPresentation()
     RefreshRecents();
 }
 
+void SagaMainWindow::RefreshWindowTitle()
+{
+    const auto* info = editor_ && editor_->GetHost() ?
+        editor_->GetHost()->GetDocumentWorkspace().Project() : nullptr;
+    if (!info)
+    {
+        setWindowTitle(QStringLiteral("Saga"));
+        return;
+    }
+    // A dot after the name marks unsaved changes.
+    QString title = QStringLiteral("Saga — ") + QString::fromStdString(info->name);
+    if (editorDirty_)
+        title += QStringLiteral(" •");
+    setWindowTitle(title);
+}
+
 void SagaMainWindow::ReturnHome()
 {
     if (!editor_)
@@ -766,6 +824,7 @@ void SagaMainWindow::ReturnHome()
     state_ = SagaMainWindowState::ReturningHome;
     editor_->Unmount();
     editor_.reset();
+    editorDirty_ = false;
     menuBar()->clear();
     setWindowTitle("Saga");
     (void)authoringModes_->Init(*settings_);

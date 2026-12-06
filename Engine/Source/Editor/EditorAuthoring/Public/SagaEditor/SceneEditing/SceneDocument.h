@@ -21,6 +21,14 @@ struct SceneTransformReadModel
     std::array<double, 3> scale{1.0, 1.0, 1.0};
 };
 
+/// The rotation as Euler angles in degrees: x is pitch, y is yaw, z is roll,
+/// applied yaw, then pitch, then roll.
+[[nodiscard]] std::array<double, 3> RotationToEulerDegrees(
+    const std::array<double, 4>& rotation) noexcept;
+/// The rotation quaternion (x, y, z, w) for Euler angles in degrees.
+[[nodiscard]] std::array<double, 4> EulerDegreesToRotation(
+    const std::array<double, 3>& degrees) noexcept;
+
 struct SceneComponentReadModel
 {
     std::string type;
@@ -55,6 +63,21 @@ public:
     [[nodiscard]] bool RenameEntity(std::string_view entityId, std::string name);
     [[nodiscard]] bool SetTransform(std::string_view entityId,
                                     const SceneTransformReadModel& transform);
+    /// Adds an entity. componentsJson is a JSON array of components. Returns
+    /// the new entity id, made unique from the name.
+    [[nodiscard]] std::optional<std::string> CreateEntity(
+        std::string name, std::optional<std::string> parentEntityId,
+        std::string_view componentsJson);
+    /// Removes the entities and everything parented under them. Fails, and
+    /// changes nothing, while another entity still refers to one of them.
+    [[nodiscard]] bool DeleteEntities(const std::vector<std::string>& entityIds);
+    /// Copies the entity and its children next to it under the same parent.
+    /// Returns the copy's id.
+    [[nodiscard]] std::optional<std::string> DuplicateEntity(std::string_view entityId);
+    /// Moves the entity under another one, or to the top level. Its local
+    /// transform values are kept.
+    [[nodiscard]] bool SetParent(std::string_view entityId,
+                                 std::optional<std::string> parentEntityId);
     [[nodiscard]] DocumentSaveStatus Save() override;
     [[nodiscard]] bool Reload() override;
     [[nodiscard]] DocumentExternalChangeState CheckExternalChange() override;
@@ -63,6 +86,12 @@ public:
     [[nodiscard]] bool CanRedo() const noexcept override;
     [[nodiscard]] bool Undo() override;
     [[nodiscard]] bool Redo() override;
+    /// Unsaved edits that survived a crash, found when the scene loaded.
+    [[nodiscard]] const DocumentRecoverySnapshot& Recovery() const noexcept;
+    /// Restores those edits as unsaved changes.
+    [[nodiscard]] bool RecoverAsDirtyBuffer();
+    /// Deletes the recovery copy.
+    [[nodiscard]] bool DiscardRecovery();
     [[nodiscard]] ChangeSubscription SubscribeChanges(ChangeCallback callback);
     void UnsubscribeChanges(ChangeSubscription subscription);
 

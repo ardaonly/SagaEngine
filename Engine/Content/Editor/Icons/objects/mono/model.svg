@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Model</title>
+  <path d="M6 1H15V10H6Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M8 3H13V8H8Z" fill="#D9D9D4" fill-rule="evenodd"/>
+  <path d="M1 6H10V15H1Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M3 8H8V13H3Z" fill="#D9D9D4" fill-rule="evenodd"/>
+</svg>

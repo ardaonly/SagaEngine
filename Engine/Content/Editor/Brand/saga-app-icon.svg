@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 24 24">
+<title>Saga application icon</title>
+  <rect width="24" height="24" fill="#111111"/>
+  <g transform="translate(4.8 4.8) scale(0.6)">
+    <path d="M3 2L9 7H11V14H13V21H3ZM6 11V15.5H8.5V11Z" fill="#FFFFFF" fill-rule="evenodd"/>
+    <path d="M21 2L15 7H12.5V12.5H14.5V21H21ZM16.5 11V15.5H19V11Z" fill="#1F5EFF" fill-rule="evenodd"/>
+  </g>
+</svg>

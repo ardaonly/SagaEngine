@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <utility>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -60,6 +62,9 @@ struct QtRenderHost::Impl
     std::map<std::string, MaterialId> materials;
     std::map<std::string, MaterialId> highlightedMaterials;
     std::string highlighted;
+    std::vector<TransformGizmoLine> overlayLines;
+    SagaEngine::Render::Backend::RenderOverlayTextureHandle overlayTexture{};
+    bool overlayFailed = false;
     QtRenderHostStatus status;
 
     explicit Impl(BackendFactory value) : factory(std::move(value))
@@ -136,12 +141,94 @@ struct QtRenderHost::Impl
                 highlightedMaterials.emplace(source.materialArtifactId, selectedHandle);
             }
         }
+        BindEntities();
+        return true;
+    }
+
+    void BindEntities()
+    {
         entities.clear();
         std::uint32_t nextId = 0;
         for (const auto& source : snapshot.entities)
             entities.push_back({source, meshes.at(source.meshArtifactId),
                 materials.at(source.materialArtifactId), static_cast<RenderEntityId>(nextId++)});
-        return true;
+    }
+
+    [[nodiscard]] bool ResourcesUploadedFor(const EditorRenderSceneSnapshot& next) const
+    {
+        return std::all_of(next.entities.begin(), next.entities.end(), [this](const auto& entity)
+        {
+            return meshes.contains(entity.meshArtifactId) &&
+                materials.contains(entity.materialArtifactId) &&
+                highlightedMaterials.contains(entity.materialArtifactId);
+        });
+    }
+
+    void ShutdownOverlay()
+    {
+        namespace RB = SagaEngine::Render::Backend;
+        if (backend && overlayTexture)
+        {
+            RB::DestroyBackendOverlayTexture(*backend, overlayTexture);
+            RB::ShutdownBackendOverlayRendering(*backend);
+        }
+        overlayTexture = {};
+        overlayFailed = false;
+    }
+
+    /// Draws each line as a quad textured with one white pixel.
+    void SubmitOverlay()
+    {
+        namespace RB = SagaEngine::Render::Backend;
+        if (overlayLines.empty() || overlayFailed || !backend) return;
+        if (!overlayTexture)
+        {
+            const std::array<std::uint8_t, 4> white{255, 255, 255, 255};
+            if (!RB::InitBackendOverlayRendering(*backend))
+            { overlayFailed = true; Fail("EditorRender.OverlayUnavailable"); return; }
+            overlayTexture = RB::CreateBackendOverlayTexture(*backend, {1, 1, 4}, white.data());
+            if (!overlayTexture)
+            {
+                RB::ShutdownBackendOverlayRendering(*backend);
+                overlayFailed = true; Fail("EditorRender.OverlayUnavailable"); return;
+            }
+        }
+        RB::RenderOverlayDrawList list;
+        const float scale = std::max(surface.devicePixelRatio, 1.0f);
+        for (const auto& line : overlayLines)
+        {
+            const float dx = line.to[0] - line.from[0];
+            const float dy = line.to[1] - line.from[1];
+            const float length = std::sqrt(dx * dx + dy * dy);
+            if (length < 0.01f) continue;
+            const float half = line.thickness * scale * 0.5f;
+            const float nx = -dy / length * half;
+            const float ny = dx / length * half;
+            const auto base = static_cast<std::uint32_t>(list.vertices.size());
+            for (const auto& [x, y] : {std::pair{line.from[0] + nx, line.from[1] + ny},
+                                       std::pair{line.to[0] + nx, line.to[1] + ny},
+                                       std::pair{line.to[0] - nx, line.to[1] - ny},
+                                       std::pair{line.from[0] - nx, line.from[1] - ny}})
+            {
+                RB::RenderOverlayVertex vertex;
+                vertex.pos[0] = x; vertex.pos[1] = y;
+                vertex.uv[0] = 0.5f; vertex.uv[1] = 0.5f;
+                vertex.colorRgba8 = line.colorRgba8;
+                list.vertices.push_back(vertex);
+            }
+            for (const std::uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u}) list.indices.push_back(base + index);
+        }
+        if (list.indices.empty()) return;
+        RB::RenderOverlayDrawCommand command;
+        command.texture = overlayTexture;
+        command.clipRect = {0.0f, 0.0f, static_cast<float>(surface.width), static_cast<float>(surface.height)};
+        command.elementCount = static_cast<std::uint32_t>(list.indices.size());
+        list.commands.push_back(command);
+        RB::RenderOverlayFrame frame;
+        frame.displaySize[0] = static_cast<float>(surface.width);
+        frame.displaySize[1] = static_cast<float>(surface.height);
+        frame.drawLists.push_back(std::move(list));
+        RB::RenderBackendOverlayFrame(*backend, frame);
     }
 
     SagaEngine::Render::Scene::Camera Camera(const ViewportCamera& source) const
@@ -222,6 +309,13 @@ void QtRenderHost::Hide()
 bool QtRenderHost::LoadScene(const EditorRenderSceneSnapshot& snapshot,
                              const std::filesystem::path& cookedContentRoot)
 {
+    if (impl_->status.backendReady && cookedContentRoot == impl_->contentRoot &&
+        impl_->ResourcesUploadedFor(snapshot))
+    {
+        impl_->snapshot = snapshot;
+        impl_->BindEntities();
+        return true;
+    }
     impl_->snapshot = snapshot; impl_->contentRoot = cookedContentRoot;
     impl_->status.diagnostics.clear();
     return !impl_->status.backendReady || impl_->UploadScene();
@@ -233,7 +327,9 @@ bool QtRenderHost::RequestFrame(const ViewportCamera& camera)
         impl_->status.state != QtRenderHostState::Attached) return false;
     const auto view = impl_->BuildView();
     const auto renderCamera = impl_->Camera(camera);
-    impl_->backend->BeginFrame(); impl_->backend->Submit(renderCamera, view); impl_->backend->EndFrame();
+    impl_->backend->BeginFrame(); impl_->backend->Submit(renderCamera, view);
+    impl_->SubmitOverlay();
+    impl_->backend->EndFrame();
     ++impl_->status.framesRendered; impl_->status.drawCount = view.DrawCount();
     return true;
 }
@@ -258,6 +354,7 @@ std::optional<QtRenderFrameEvidence> QtRenderHost::CaptureFrame(
     const auto renderCamera = impl_->Camera(camera);
     impl_->backend->BeginFrame();
     impl_->backend->Submit(renderCamera, view);
+    impl_->SubmitOverlay();
     SagaEngine::Render::Backend::RenderFrameCapture capture;
     const bool captured = impl_->backend->CaptureCurrentColorFrame(capture);
     impl_->backend->EndFrame();
@@ -280,6 +377,8 @@ std::optional<std::string> QtRenderHost::Pick(float x, float y,
     return nearest ? std::optional<std::string>(nearest->second) : std::nullopt;
 }
 void QtRenderHost::SetHighlightedEntity(std::string id) { impl_->highlighted = std::move(id); }
+void QtRenderHost::SetOverlayLines(std::vector<TransformGizmoLine> lines)
+{ impl_->overlayLines = std::move(lines); }
 void QtRenderHost::DeviceLost()
 { Detach(); impl_->status.state = QtRenderHostState::DeviceLost; }
 bool QtRenderHost::Recover(const QtRenderSurface& surface)
@@ -287,6 +386,7 @@ bool QtRenderHost::Recover(const QtRenderSurface& surface)
 void QtRenderHost::Detach()
 {
     impl_->ResetSceneResources();
+    impl_->ShutdownOverlay();
     if (impl_->backend) impl_->backend->Shutdown();
     impl_->backend.reset();
     impl_->status.backendReady = false;

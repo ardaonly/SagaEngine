@@ -51,7 +51,7 @@ internal sealed class SagaPackProcessException(string code, string message, int?
 internal static class ProjectTemplateService
 {
     private static readonly HashSet<string> SupportedTemplateIds =
-        ["starter-arena", "arena-rush"];
+        ["starter-arena", "empty"];
 
     public static ProjectTemplatePlan Plan(
         string destination,

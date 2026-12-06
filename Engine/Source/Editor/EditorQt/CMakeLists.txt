@@ -26,6 +26,7 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/WorldViewportPanel.cpp
         Private/SagaEditorQt/QtSettingsStore.cpp
         Private/SagaEditorQt/QtUIMainWindow.cpp
+        Private/SagaEditorQt/Style/EditorIcons.cpp
         Private/SagaEditorQt/Style/EditorStyle.cpp
         Private/SagaEditorQt/Themes/ThemeRegistry.cpp
         Public/SagaEditorQt/EditorIcons.h
@@ -40,6 +41,7 @@ saga_register_module_tests(EditorQt
     PRIVATE_DEPS
         nlohmann_json::nlohmann_json
     SOURCES
+        Tests/EditorIconsTests.cpp
         Tests/EditorProjectInspectionTests.cpp
         Tests/QtAuthoringPanelsTests.cpp
         Tests/QtReadOnlyBlocksWorkflowTests.cpp

@@ -214,6 +214,67 @@ bool EditorDocumentWorkspace::SaveAll()
     return save(scenes_) && save(scripts_) && save(inputs_);
 }
 
+namespace
+{
+template <typename Visit>
+void ForEachDocument(ProjectDocument* project,
+                     const std::vector<std::unique_ptr<SceneDocument>>& scenes,
+                     const std::vector<std::unique_ptr<CSharpSourceDocument>>& scripts,
+                     const std::vector<std::unique_ptr<InputMapDocument>>& inputs,
+                     Visit&& visit)
+{
+    if (project) visit(*project);
+    for (const auto& document : scenes) visit(*document);
+    for (const auto& document : scripts) visit(*document);
+    for (const auto& document : inputs) visit(*document);
+}
+
+// A recovery copy next to a document that has no unsaved edits in memory was
+// written by an earlier session that never saved. (While editing, the current
+// session keeps its own copy up to date; that one is not "left behind".)
+template <typename Document>
+bool LeftBehind(const Document& document)
+{
+    return !document.Snapshot().dirty &&
+        document.Recovery().status == DocumentRecoveryStatus::Recoverable;
+}
+} // namespace
+
+std::vector<std::string> EditorDocumentWorkspace::RecoverableDocumentIds() const
+{
+    std::vector<std::string> ids;
+    ForEachDocument(projectSource_.get(), scenes_, scripts_, inputs_,
+        [&ids](const auto& document)
+        {
+            if (LeftBehind(document))
+                ids.push_back(document.Snapshot().documentId);
+        });
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+bool EditorDocumentWorkspace::RecoverUnsavedChanges()
+{
+    bool all = true;
+    bool any = false;
+    ForEachDocument(projectSource_.get(), scenes_, scripts_, inputs_,
+        [&all, &any](auto& document)
+        {
+            if (!LeftBehind(document))
+                return;
+            any = true;
+            all = document.RecoverAsDirtyBuffer() && all;
+        });
+    if (any) MarkChanged();
+    return all;
+}
+
+void EditorDocumentWorkspace::DiscardRecoveryCopies()
+{
+    ForEachDocument(projectSource_.get(), scenes_, scripts_, inputs_,
+        [](auto& document) { (void)document.DiscardRecovery(); });
+}
+
 std::uint64_t EditorDocumentWorkspace::Generation() const noexcept
 { return revisionFence_->load(std::memory_order_acquire); }
 

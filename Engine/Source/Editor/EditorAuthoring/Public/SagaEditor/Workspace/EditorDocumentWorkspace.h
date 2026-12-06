@@ -64,6 +64,15 @@ public:
     [[nodiscard]] const std::vector<ProjectMutationRecoveryResult>&
         PackageRecovery() const noexcept;
     [[nodiscard]] bool SaveAll();
+    /// Documents with unsaved edits left behind by a session that ended
+    /// without saving (a crash). Every edit writes a recovery copy under
+    /// .saga/user/recovery; saving removes it.
+    [[nodiscard]] std::vector<std::string> RecoverableDocumentIds() const;
+    /// Brings those edits back as unsaved changes. False if any failed.
+    [[nodiscard]] bool RecoverUnsavedChanges();
+    /// Deletes every recovery copy, for "Discard" after a crash or
+    /// "Don't save" on close. Unsaved edits still in memory stay.
+    void DiscardRecoveryCopies();
     [[nodiscard]] std::uint64_t Generation() const noexcept;
     [[nodiscard]] std::shared_ptr<const std::atomic_uint64_t> RevisionFence() const noexcept;
     [[nodiscard]] ChangeSubscription SubscribeChanges(ChangeCallback callback);

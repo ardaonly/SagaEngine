@@ -48,6 +48,14 @@ std::optional<Json> OneArtifact(const Json& manifest, std::string_view field,
     return matches.size() == 1 ? std::optional<Json>(std::move(matches.front())) : std::nullopt;
 }
 
+std::size_t CountArtifacts(const Json& manifest, std::string_view field, std::string_view value)
+{
+    if (!manifest.contains("artifacts") || !manifest["artifacts"].is_array()) return 0;
+    return static_cast<std::size_t>(std::count_if(manifest["artifacts"].begin(),
+        manifest["artifacts"].end(), [&](const Json& artifact)
+        { return artifact.value(std::string(field), std::string{}) == value; }));
+}
+
 bool IsContained(const std::filesystem::path& root, const std::filesystem::path& path)
 {
     std::error_code error;
@@ -205,7 +213,13 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     const auto actionRecord = OneArtifact(scriptCurrent, "artifactId", "scripts.named-actions");
     const auto capabilityRecord = OneArtifact(scriptCurrent, "artifactId", "scripts.capabilities");
     const auto assemblyManifestRecord = OneArtifact(scriptCurrent, "artifactId", "scripts.assembly-manifest");
-    if (!sceneRecord || !inputRecord || !uiRecord || !assemblyRecord || !runtimeConfigRecord ||
+    // A project without input maps or UI documents cooks no input or UI artifact
+    // and plays without them; more than one of either is still an error.
+    const bool hasInput =
+        CountArtifacts(contentCurrent, "artifactType", "runtime.input-map") > 0;
+    const bool hasUi = CountArtifacts(contentCurrent, "artifactType", "runtime.ui-set") > 0;
+    if (!sceneRecord || (hasInput && !inputRecord) || (hasUi && !uiRecord) ||
+        !assemblyRecord || !runtimeConfigRecord ||
         !behaviorRecord || !behaviorModuleRecord || !behaviorArtifactRecord ||
         !apiOperationRecord || !actionRecord ||
         !capabilityRecord || !assemblyManifestRecord)
@@ -219,13 +233,14 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     auto scriptPath = [&](const Json& record)
     { return scriptRoot / record.value("objectPath", std::string{}); };
     const auto scenePath = contentPath(*sceneRecord);
-    const auto inputPath = contentPath(*inputRecord);
-    const auto uiPath = contentPath(*uiRecord);
-    if (!IsContained(contentRoot, scenePath) || !IsContained(contentRoot, inputPath) ||
-        !IsContained(contentRoot, uiPath) ||
+    const auto inputPath = hasInput ? contentPath(*inputRecord) : std::filesystem::path{};
+    const auto uiPath = hasUi ? contentPath(*uiRecord) : std::filesystem::path{};
+    if (!IsContained(contentRoot, scenePath) ||
         !RuntimePlay::LoadRuntimeSceneArtifact(scenePath).Succeeded() ||
-        !RuntimePlay::LoadRuntimeInputMapArtifact(inputPath).Succeeded() ||
-        !RuntimePlay::LoadRuntimeUiSetArtifact(uiPath).Succeeded())
+        (hasInput && (!IsContained(contentRoot, inputPath) ||
+            !RuntimePlay::LoadRuntimeInputMapArtifact(inputPath).Succeeded())) ||
+        (hasUi && (!IsContained(contentRoot, uiPath) ||
+            !RuntimePlay::LoadRuntimeUiSetArtifact(uiPath).Succeeded())))
     {
         result.diagnostics.push_back(Diagnostic("Play.Prepare.RuntimeArtifactInvalid",
             "Runtime scene, input, or UI artifact failed containment/schema/hash validation."));
@@ -338,7 +353,8 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
         !pinPublicationInput(bridgePath, bridgeHash) ||
         !pinPublicationInput(contentCurrentPath) ||
         !pinPublicationInput(scenePath, sceneRecord->value("fileHash", std::string{})) ||
-        !pinPublicationInput(inputPath, inputRecord->value("fileHash", std::string{})))
+        (hasInput &&
+            !pinPublicationInput(inputPath, inputRecord->value("fileHash", std::string{}))))
     {
         result.diagnostics.push_back(Diagnostic("Play.Prepare.PublicationInputInvalid",
             "A package, script, or content publication input changed before launch assembly."));
@@ -375,10 +391,12 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     launch.playSessionId = request.playSessionId;
     launch.scene = {sceneRecord->value("artifactId", std::string{}),
         sceneRecord->value("fileHash", std::string{})};
-    launch.input = {inputRecord->value("artifactId", std::string{}),
-        inputRecord->value("fileHash", std::string{})};
-    launch.uiSet = {uiRecord->value("artifactId", std::string{}),
-        uiRecord->value("fileHash", std::string{})};
+    if (hasInput)
+        launch.input = {inputRecord->value("artifactId", std::string{}),
+            inputRecord->value("fileHash", std::string{})};
+    if (hasUi)
+        launch.uiSet = {uiRecord->value("artifactId", std::string{}),
+            uiRecord->value("fileHash", std::string{})};
     launch.scriptAssembly = {"scripts.assembly", assemblyRecord->value("artifactHash", std::string{})};
     launch.scriptRuntimeConfig = {"scripts.runtime-config",
         runtimeConfigRecord->value("artifactHash", std::string{})};
@@ -461,8 +479,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     envelope.startupReadyPath = result.buildRoot / "startup-ready-v1.json";
     envelope.environment = {{"SAGA_PLAY_SESSION_ID", request.playSessionId},
                             {"SAGA_RUNTIME_PROFILE", "Client"}};
-    envelope.artifacts = {{launch.scene.logicalId, scenePath}, {launch.input.logicalId, inputPath},
-        {launch.uiSet.logicalId, uiPath},
+    envelope.artifacts = {{launch.scene.logicalId, scenePath},
         {"scripts.assembly", scriptPaths["scripts.assembly"]},
         {"scripts.runtime-config", scriptPaths["scripts.runtime-config"]},
         {"scripts.assembly-manifest", scriptPaths["scripts.assembly-manifest"]},
@@ -478,6 +495,8 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
         {"packages.generation-lock", generation / "SagaPackage.lock"},
         {"packages.tracked-lock", snapshot.trackedLockPath},
         {launch.runtimeBridge.logicalReferenceId, bridgePath}};
+    if (hasInput) envelope.artifacts.emplace(launch.input.logicalId, inputPath);
+    if (hasUi) envelope.artifacts.emplace(launch.uiSet.logicalId, uiPath);
     envelope.artifacts.emplace("content.current", contentCurrentPath);
     for (const auto& artifact : contentCurrent["artifacts"])
     {
@@ -564,6 +583,8 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
         {"namedActions", launch.namedActions.hash}, {"capabilities", launch.capabilities.hash},
         {"packageGeneration", launch.packageGeneration.hash}, {"runtimeBridge", bridgeHash},
         {"launchManifest", result.canonicalManifestHash}};
+    if (!hasInput) result.canonicalHashes.erase("input");
+    if (!hasUi) result.canonicalHashes.erase("uiSet");
     result.passed = true;
     if (request.progress) request.progress("Prepared");
     return result;

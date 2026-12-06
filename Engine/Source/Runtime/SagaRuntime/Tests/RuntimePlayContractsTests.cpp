@@ -188,6 +188,30 @@ TEST(RuntimeLaunchManifestDeterminismTests, SchemaFourPinsSemanticOperationCatal
     EXPECT_EQ(parsed.manifest->apiOperations.logicalId, "api.operations");
 }
 
+TEST(RuntimeLaunchManifestDeterminismTests, ProjectWithoutInputOrUiLaunchesWithoutThem)
+{
+    auto launch = Launch();
+    const auto hash = "sha256:" + std::string(64, 'd');
+    launch.schemaVersion = 4;
+    launch.input = {};
+    launch.behaviorModules = {"behavior.modules", hash};
+    launch.behaviorArtifacts = {"behavior.artifacts", hash};
+    launch.apiOperations = {"api.operations", hash};
+    const auto bytes = SerializeCanonical(launch);
+    const auto json = Json::parse(bytes);
+    EXPECT_FALSE(json["artifacts"].contains("input"));
+    EXPECT_FALSE(json["artifacts"].contains("uiSet"));
+    const auto parsed = ParseCanonicalManifest(bytes, Sha256Bytes(bytes));
+    ASSERT_TRUE(parsed.Succeeded()) << parsed.diagnostics.front().code;
+    EXPECT_TRUE(parsed.manifest->input.logicalId.empty());
+    EXPECT_TRUE(parsed.manifest->uiSet.logicalId.empty());
+
+    auto halfPresent = json;
+    halfPresent["artifacts"]["uiSet"] = {{"hash", ""}, {"logicalId", ""}};
+    EXPECT_FALSE(ParseCanonicalManifest(halfPresent.dump()).Succeeded())
+        << "an absent artifact is left out, not written empty";
+}
+
 TEST(RuntimeResultV1Tests, AcceptsSuccessfulSessionBoundResult)
 {
     const auto hash = "sha256:" + std::string(64, 'a');

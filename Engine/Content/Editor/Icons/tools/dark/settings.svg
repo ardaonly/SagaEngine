@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Settings</title>
+  <path d="M1 3H15V5H1ZM1 11H15V13H1Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M9 1H13V7H9ZM3 9H7V15H3Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M10 2.5H12V5.5H10ZM4 10.5H6V13.5H4Z" fill="#4A4C51" fill-rule="evenodd"/>
+</svg>

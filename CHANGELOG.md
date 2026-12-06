@@ -16,8 +16,27 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   cards, a depth choice (Quick, Balanced, Full Control) and recent projects.
 - New project window: name, location (default `Documents\Saga Projects`) and
   template in one step, with the problem shown before you create.
-- The editor bundles its fonts (Inter, JetBrains Mono) and line icons
-  (Lucide), so it looks the same on every machine.
+- The editor bundles its fonts (Inter, JetBrains Mono), so it looks the
+  same on every machine.
+- Saga has its own logo and application icon, and its own icon set: tools
+  in one color, objects in the hierarchy colored by kind (camera, light,
+  part, script, spawn point).
+- Empty project template: a ground, a light, a camera and a player start.
+- Unsaved changes show as a dot in the window title, and closing asks
+  "Save changes?" with Save, Don't save and Cancel.
+- If Saga closes before you save, it offers your unsaved changes back the
+  next time you open the project.
+- Saga remembers where the camera was in each project.
+- A project with no scripts, input map or UI plays: the Empty template can
+  press Play right after it is created.
+- Hierarchy: right-click to create, duplicate (Ctrl+D), delete (Delete) or
+  move an object to the top level, and drag to change its parent. Each edit
+  can be undone.
+- Inspector edits position, rotation in degrees and scale, one value at a
+  time.
+- The selected object has move (W), rotate (E) and scale (R) handles in the
+  viewport. Hold Ctrl to snap to the grid, press Esc to cancel; a drag is one
+  undo step.
 
 ### Changed
 
@@ -30,6 +49,17 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 - The Light, Dark, Midnight, Nord and Solarized Dark themes. A saved choice
   moves to the new light or dark theme.
+- Arena Rush is no longer a new-project template and is not installed. It
+  stays in the repository under `Samples/ArenaRush`.
+
+### Fixed
+
+- On Windows, Play from the editor now finds `SagaRuntime.exe` and starts the
+  game window instead of reporting the runtime as unavailable or crashing.
+- Stopping an ordinary Play session no longer reports it as failed.
+- Flat ground planes face up, so the Empty template's ground shows in the
+  editor and in the game.
+- Rotations read back as the same angles they were set with.
 
 ## [0.0.11] - 2026-12-05
 

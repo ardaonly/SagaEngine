@@ -95,6 +95,8 @@ bool EditorShell::Init(EditorHost&                    host,
     m_host = &host;
     m_canReturnHome = static_cast<bool>(cfg.returnHome);
     m_workspaceChanged = cfg.workspaceChanged;
+    m_dirtyChanged = cfg.dirtyChanged;
+    m_lastDirty = false;
     m_window = std::move(window);
     if (!m_window)
         return false;
@@ -127,8 +129,14 @@ bool EditorShell::Init(EditorHost&                    host,
                           host.GetUndoRedoStack());
     m_runtimeProcessController = std::make_unique<RuntimeProcessController>();
     m_runtimeExecutable = cfg.runtimeExecutable;
+#if defined(_WIN32)
+    // Callers name the runtime without a platform suffix; on Windows the file is SagaRuntime.exe.
+    if (!m_runtimeExecutable.empty() && m_runtimeExecutable.extension().empty() &&
+        !std::filesystem::exists(m_runtimeExecutable))
+        m_runtimeExecutable += ".exe";
+#endif
     host.GetCommandRegistry().Register({"saga.command.world.play", "Play", "World",
-        [this, &host, runtimeExecutable = cfg.runtimeExecutable]
+        [this, &host, runtimeExecutable = m_runtimeExecutable]
         {
             if (!host.GetProjectReadinessSession().CanPlayOrBuild())
             {
@@ -161,8 +169,9 @@ bool EditorShell::Init(EditorHost&                    host,
         [this, &host]
         {
             const bool saved = host.GetDocumentWorkspace().SaveAll();
-            m_window->SetStatusMessage(saved ? "Saved canonical source documents." :
-                "Save failed; inspect document diagnostics.");
+            m_window->SetStatusMessage(saved ? "All changes saved." :
+                "Could not save. Open Problems to see why.");
+            SyncWorkflowCommandState();
         }});
     host.GetCommandRegistry().Register({"saga.command.file.open_project", "Open Project", "File",
         [this]
@@ -177,6 +186,7 @@ bool EditorShell::Init(EditorHost&                    host,
                     panel->OpenOrRefresh();
                 if (m_workspaceChanged)
                     m_workspaceChanged();
+                OfferRecovery();
             }
             else if (outcome == ProjectWorkflowOutcome::Failed)
                 m_window->SetStatusMessage(
@@ -190,7 +200,7 @@ bool EditorShell::Init(EditorHost&                    host,
             if (outcome == ProjectWorkflowOutcome::Completed)
             {
                 m_window->SetStatusMessage(
-                    "Created and opened Starter Arena project.");
+                    "Created and opened your new project.");
                 if (auto* panel = dynamic_cast<PackagesPanel*>(
                         FindPanel("saga.panel.packages")))
                     panel->OpenOrRefresh();
@@ -460,11 +470,13 @@ void EditorShell::RegisterDefaultPanels()
 {
     auto hierarchy = std::make_unique<HierarchyPanel>();
     hierarchy->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
+    hierarchy->SetUndoRedoStack(&m_host->GetUndoRedoStack());
     hierarchy->SetSelectionManager(&m_host->GetSelectionManager());
     RegisterPanel(std::move(hierarchy), UIDockArea::Left);
     auto viewport = std::make_unique<WorldViewportPanel>();
     viewport->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     viewport->SetSelectionManager(&m_host->GetSelectionManager());
+    viewport->SetUndoRedoStack(&m_host->GetUndoRedoStack());
     RegisterPanel(std::move(viewport), UIDockArea::Center);
     auto inspector = std::make_unique<InspectorPanel>();
     inspector->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
@@ -525,6 +537,15 @@ void EditorShell::WireNotificationSink()
             });
 }
 
+void EditorShell::OfferRecovery()
+{
+    if (!m_projectWorkflowController)
+        return;
+    if (m_projectWorkflowController->OfferRecovery() && m_window)
+        m_window->SetStatusMessage("Recovered your unsaved changes. Save to keep them.");
+    SyncWorkflowCommandState();
+}
+
 void EditorShell::SyncWorkflowCommandState()
 {
     if (!m_host || !m_window)
@@ -534,6 +555,12 @@ void EditorShell::SyncWorkflowCommandState()
     const bool projectOpen = workspace.IsOpen();
     const bool dirty = projectOpen && !workspace.DirtyDocumentIds().empty();
     m_host->GetProjectReadinessSession().SetDirty(dirty);
+    if (dirty != m_lastDirty)
+    {
+        m_lastDirty = dirty;
+        if (m_dirtyChanged)
+            m_dirtyChanged(dirty);
+    }
     const RuntimePlayState runtimeState = m_runtimeProcessController
         ? m_runtimeProcessController->Snapshot().state
         : RuntimePlayState::Idle;

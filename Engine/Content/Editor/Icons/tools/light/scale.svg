@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Scale</title>
+  <path d="M1 1H7V3H3V7H1ZM15 15H9V13H13V9H15Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M5 5H11V11H5Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M7 7H9V9H7Z" fill="#D9D9D4" fill-rule="evenodd"/>
+</svg>

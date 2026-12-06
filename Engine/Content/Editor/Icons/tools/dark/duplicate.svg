@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Duplicate</title>
+  <path d="M1 5H4V12H11V15H1Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M5 1H15V11H5Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M7 3H13V9H7Z" fill="#4A4C51" fill-rule="evenodd"/>
+</svg>

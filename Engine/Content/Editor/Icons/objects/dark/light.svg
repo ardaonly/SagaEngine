@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Light</title>
+  <path d="M8 1A5.5 5.5 0 0 1 11 11.1V12H5V11.1A5.5 5.5 0 0 1 8 1Z" fill="#E8C27A" fill-rule="evenodd"/>
+  <path d="M8 3A3.5 3.5 0 0 1 9.4 9.8H6.6A3.5 3.5 0 0 1 8 3Z" fill="#4E4128" fill-rule="evenodd"/>
+  <path d="M5.5 13H10.5V15H5.5Z" fill="#E8C27A" fill-rule="evenodd"/>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Spot light</title>
+  <path d="M5 1H11V4.5L15 14H1L5 4.5Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M6.6 6H9.4L12 12H4Z" fill="#D9D9D4" fill-rule="evenodd"/>
+</svg>

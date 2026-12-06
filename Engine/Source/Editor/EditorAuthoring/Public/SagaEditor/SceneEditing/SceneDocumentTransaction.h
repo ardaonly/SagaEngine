@@ -4,6 +4,10 @@
 
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 
+#include <optional>
+#include <string>
+#include <vector>
+
 namespace SagaEditor
 {
 class UndoRedoStack;
@@ -14,9 +18,41 @@ public:
     SceneDocumentTransaction(SceneDocument& document, UndoRedoStack& journal);
     [[nodiscard]] bool RenameEntity(std::string entityId, std::string name);
     [[nodiscard]] bool SetTransform(std::string entityId, SceneTransformReadModel transform);
+    /// Each of these is one undoable step. Create and Duplicate return the new id.
+    [[nodiscard]] std::optional<std::string> CreateEntity(
+        std::string name, std::optional<std::string> parentEntityId, std::string componentsJson);
+    [[nodiscard]] bool DeleteEntities(std::vector<std::string> entityIds);
+    [[nodiscard]] std::optional<std::string> DuplicateEntity(std::string entityId);
+    [[nodiscard]] bool SetParent(std::string entityId, std::optional<std::string> parentEntityId);
 
 private:
     SceneDocument& document_;
     UndoRedoStack& journal_;
+};
+
+/// A transform that follows a viewport drag. The scene shows every value
+/// along the way, and the whole drag becomes one "Edit Transform" step.
+class SceneTransformDrag
+{
+public:
+    SceneTransformDrag(SceneDocument& document, UndoRedoStack& journal, std::string entityId);
+    ~SceneTransformDrag();
+    SceneTransformDrag(const SceneTransformDrag&) = delete;
+    SceneTransformDrag& operator=(const SceneTransformDrag&) = delete;
+
+    [[nodiscard]] bool Update(const SceneTransformReadModel& transform);
+    /// Records the drag as one step. False when the drag changed nothing.
+    bool Commit();
+    /// Puts the transform back as it was before the drag.
+    void Cancel();
+
+private:
+    void Revert();
+    SceneDocument& document_;
+    UndoRedoStack& journal_;
+    std::string entityId_;
+    std::size_t applied_ = 0;
+    std::optional<SceneTransformReadModel> last_;
+    bool finished_ = false;
 };
 }

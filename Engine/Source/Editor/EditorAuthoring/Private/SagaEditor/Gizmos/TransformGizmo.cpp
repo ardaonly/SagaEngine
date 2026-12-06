@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file TransformGizmo.cpp
+/// @brief Transform handle hit testing, dragging and line drawing.
+
+#include "SagaEditor/Gizmos/TransformGizmo.h"
+
+#include "SagaEngine/Math/MathConstants.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace SagaEditor
+{
+namespace
+{
+using SagaEngine::Math::Quat;
+using SagaEngine::Math::Transform;
+using SagaEngine::Math::Vec3;
+
+constexpr float kEpsilon = 1.0e-6f;
+constexpr float kHandlePixels = 110.0f;
+
+Vec3 AxisVector(int axis) noexcept
+{
+    return axis == 0 ? Vec3{1.0f, 0.0f, 0.0f} : axis == 1 ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
+}
+
+/// The world axis a handle works along or around; -1 for planes and the centre.
+int HandleAxis(GizmoHandle handle) noexcept
+{
+    switch (handle)
+    {
+        case GizmoHandle::AxisX: case GizmoHandle::RotationX: return 0;
+        case GizmoHandle::AxisY: case GizmoHandle::RotationY: return 1;
+        case GizmoHandle::AxisZ: case GizmoHandle::RotationZ: return 2;
+        default: return -1;
+    }
+}
+
+/// The normal of a plane handle.
+int PlaneNormalAxis(GizmoHandle handle) noexcept
+{
+    switch (handle)
+    {
+        case GizmoHandle::PlaneYZ: return 0;
+        case GizmoHandle::PlaneXZ: return 1;
+        case GizmoHandle::PlaneXY: return 2;
+        default: return -1;
+    }
+}
+
+Transform ToTransform(const SceneTransformReadModel& value) noexcept
+{
+    Transform result;
+    result.position = {static_cast<float>(value.position[0]), static_cast<float>(value.position[1]),
+                       static_cast<float>(value.position[2])};
+    result.rotation = {static_cast<float>(value.rotation[0]), static_cast<float>(value.rotation[1]),
+                       static_cast<float>(value.rotation[2]), static_cast<float>(value.rotation[3])};
+    result.scale = {static_cast<float>(value.scale[0]), static_cast<float>(value.scale[1]),
+                    static_cast<float>(value.scale[2])};
+    return result;
+}
+
+/// Closest point on the line through `origin` along unit `axis` to the ray.
+std::optional<Vec3> ClosestOnAxis(const ViewportRay& ray, const Vec3& origin, const Vec3& axis) noexcept
+{
+    const Vec3 w = origin - ray.origin;
+    const float b = axis.Dot(ray.direction);
+    const float denominator = 1.0f - b * b;
+    if (std::fabs(denominator) < 1.0e-4f) return std::nullopt;
+    const float s = (b * ray.direction.Dot(w) - axis.Dot(w)) / denominator;
+    return origin + axis * s;
+}
+
+std::optional<Vec3> OnPlane(const ViewportRay& ray, const Vec3& origin, const Vec3& normal) noexcept
+{
+    const auto t = IntersectRayPlane(ray, origin, normal);
+    if (!t || *t < 0.0f) return std::nullopt;
+    return ray.PointAt(*t);
+}
+
+double Snap(double value, double step) noexcept
+{
+    return step > 0.0 ? std::round(value / step) * step : value;
+}
+
+std::uint32_t Rgba(std::uint32_t r, std::uint32_t g, std::uint32_t b, std::uint32_t a = 255) noexcept
+{
+    return r | (g << 8) | (b << 16) | (a << 24);
+}
+
+std::uint32_t AxisColor(int axis, bool hot) noexcept
+{
+    if (hot) return Rgba(255, 214, 64);
+    if (axis == 0) return Rgba(232, 72, 72);
+    if (axis == 1) return Rgba(112, 204, 80);
+    return Rgba(72, 132, 240);
+}
+}
+
+void TransformGizmo::SetMode(GizmoMode mode) noexcept
+{
+    if (!IsDragging()) m_mode = mode;
+}
+
+GizmoMode TransformGizmo::GetMode() const noexcept { return m_mode; }
+
+GizmoHitConfig TransformGizmo::ConfigFor(const ViewportCamera& camera, const Vec3& origin,
+                                         float viewportHeight) noexcept
+{
+    const float height = std::max(viewportHeight, 1.0f);
+    float worldPerPixel = 2.0f * camera.orthoHalfHeight / height;
+    if (camera.mode == ProjectionMode::Perspective)
+    {
+        const float depth = std::max((origin - camera.GetPosition()).Dot(camera.GetForward()),
+                                     camera.nearPlane);
+        worldPerPixel = 2.0f * depth * std::tan(camera.fovYRadians * 0.5f) / height;
+    }
+    GizmoHitConfig config;
+    config.axisLength = kHandlePixels * worldPerPixel;
+    config.planeHalfExtent = 14.0f * worldPerPixel;
+    config.axisHitTolerance = 8.0f * worldPerPixel;
+    config.planeHitTolerance = 2.0f * worldPerPixel;
+    return config;
+}
+
+GizmoHandle TransformGizmo::HitTest(const ViewportRay& ray, const Vec3& origin,
+                                    const GizmoHitConfig& config) const noexcept
+{
+    std::optional<GizmoHandleHit> hit;
+    switch (m_mode)
+    {
+        case GizmoMode::Rotate: hit = HitTestRotateGizmo(ray, origin, config); break;
+        case GizmoMode::Scale: hit = HitTestScaleGizmo(ray, origin, config); break;
+        case GizmoMode::Translate:
+        case GizmoMode::Universal: hit = HitTestTranslateGizmo(ray, origin, config); break;
+    }
+    return hit ? hit->handle : GizmoHandle::None;
+}
+
+std::optional<Vec3> TransformGizmo::DragPoint(const ViewportRay& ray) const noexcept
+{
+    const Vec3 origin = m_startWorld.position;
+    if (m_handle == GizmoHandle::ScaleUniform) return OnPlane(ray, origin, m_viewNormal);
+    if (const int normal = PlaneNormalAxis(m_handle); normal >= 0)
+        return OnPlane(ray, origin, AxisVector(normal));
+    const int axis = HandleAxis(m_handle);
+    if (axis < 0) return std::nullopt;
+    if (m_mode == GizmoMode::Rotate) return OnPlane(ray, origin, AxisVector(axis));
+    return ClosestOnAxis(ray, origin, AxisVector(axis));
+}
+
+bool TransformGizmo::BeginDrag(const ViewportRay& ray, const Transform& parentWorld,
+                               const SceneTransformReadModel& local,
+                               const GizmoHitConfig& config) noexcept
+{
+    m_parentWorld = parentWorld;
+    m_startLocal = local;
+    m_startWorld = parentWorld.CombineWith(ToTransform(local));
+    m_handle = HitTest(ray, m_startWorld.position, config);
+    if (m_handle == GizmoHandle::None) return false;
+    m_viewNormal = -ray.direction;
+    const auto grab = DragPoint(ray);
+    if (!grab) { m_handle = GizmoHandle::None; return false; }
+    m_grab = *grab;
+    return true;
+}
+
+std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
+    const ViewportRay& ray, const TransformGizmoSnap& snap) const noexcept
+{
+    if (!IsDragging()) return std::nullopt;
+    const auto point = DragPoint(ray);
+    if (!point) return std::nullopt;
+    const Vec3 origin = m_startWorld.position;
+    auto result = m_startLocal;
+
+    if (m_mode == GizmoMode::Rotate)
+    {
+        const int axis = HandleAxis(m_handle);
+        const Vec3 from = m_grab - origin;
+        const Vec3 to = *point - origin;
+        if (from.LengthSq() < kEpsilon || to.LengthSq() < kEpsilon) return std::nullopt;
+        double degrees = std::atan2(AxisVector(axis).Dot(from.Cross(to)), from.Dot(to)) *
+            180.0 / SagaEngine::Math::kPiD;
+        if (snap.enabled) degrees = Snap(degrees, snap.rotateDegrees);
+        const auto turn = Quat::FromAxisAngle(AxisVector(axis),
+            static_cast<float>(degrees * SagaEngine::Math::kPiD / 180.0));
+        const auto world = (turn * m_startWorld.rotation).Normalized();
+        const auto local = (m_parentWorld.rotation.Conjugate() * world).Normalized();
+        result.rotation = {local.x, local.y, local.z, local.w};
+        return result;
+    }
+
+    if (m_mode == GizmoMode::Scale)
+    {
+        double ratio = 1.0;
+        if (m_handle == GizmoHandle::ScaleUniform)
+        {
+            const float before = (m_grab - origin).Length();
+            if (before < kEpsilon) return std::nullopt;
+            ratio = (*point - origin).Length() / before;
+        }
+        else
+        {
+            const Vec3 axis = AxisVector(HandleAxis(m_handle));
+            const float before = (m_grab - origin).Dot(axis);
+            if (std::fabs(before) < kEpsilon) return std::nullopt;
+            ratio = (*point - origin).Dot(axis) / before;
+        }
+        for (int index = 0; index < 3; ++index)
+        {
+            if (m_handle != GizmoHandle::ScaleUniform && index != HandleAxis(m_handle)) continue;
+            double value = m_startLocal.scale[index] * ratio;
+            if (snap.enabled) value = Snap(value, snap.scaleStep);
+            if (std::fabs(value) < 0.001) value = value < 0.0 ? -0.001 : 0.001;
+            result.scale[index] = value;
+        }
+        return result;
+    }
+
+    Vec3 world = origin + (*point - m_grab);
+    if (snap.enabled)
+    {
+        const int axis = HandleAxis(m_handle);
+        const int normal = PlaneNormalAxis(m_handle);
+        for (int index = 0; index < 3; ++index)
+            if (index == axis || (normal >= 0 && index != normal))
+                world[index] = static_cast<float>(Snap(world[index], snap.translateStep));
+    }
+    const Vec3 local = m_parentWorld.Inverse().TransformPoint(world);
+    result.position = {local.x, local.y, local.z};
+    return result;
+}
+
+void TransformGizmo::EndDrag() noexcept { m_handle = GizmoHandle::None; }
+bool TransformGizmo::IsDragging() const noexcept { return m_handle != GizmoHandle::None; }
+GizmoHandle TransformGizmo::ActiveHandle() const noexcept { return m_handle; }
+
+std::vector<TransformGizmoLine> TransformGizmo::Draw(const ViewportCamera& camera, const Vec3& origin,
+                                                     const GizmoHitConfig& config, float width,
+                                                     float height, GizmoHandle highlighted) const
+{
+    std::vector<TransformGizmoLine> lines;
+    const auto project = [&](const Vec3& point) { return WorldToScreen(camera, point, width, height); };
+    const auto line = [&](const Vec3& a, const Vec3& b, std::uint32_t color, float thickness)
+    {
+        const auto from = project(a);
+        const auto to = project(b);
+        if (from && to) lines.push_back({*from, *to, color, thickness});
+    };
+    const auto box = [&](const Vec3& centre, float half, std::uint32_t color)
+    {
+        const auto at = project(centre);
+        if (!at) return;
+        const float x = (*at)[0];
+        const float y = (*at)[1];
+        lines.push_back({{x - half, y - half}, {x + half, y - half}, color, 2.0f});
+        lines.push_back({{x + half, y - half}, {x + half, y + half}, color, 2.0f});
+        lines.push_back({{x + half, y + half}, {x - half, y + half}, color, 2.0f});
+        lines.push_back({{x - half, y + half}, {x - half, y - half}, color, 2.0f});
+    };
+    const float length = config.axisLength;
+
+    if (m_mode == GizmoMode::Rotate)
+    {
+        constexpr int kSegments = 64;
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            const Vec3 u = AxisVector((axis + 1) % 3);
+            const Vec3 v = AxisVector((axis + 2) % 3);
+            const bool hot = HandleAxis(highlighted) == axis;
+            for (int segment = 0; segment < kSegments; ++segment)
+            {
+                const float a0 = SagaEngine::Math::kTwoPi * segment / kSegments;
+                const float a1 = SagaEngine::Math::kTwoPi * (segment + 1) / kSegments;
+                line(origin + (u * std::cos(a0) + v * std::sin(a0)) * length,
+                     origin + (u * std::cos(a1) + v * std::sin(a1)) * length,
+                     AxisColor(axis, hot), hot ? 3.0f : 2.0f);
+            }
+        }
+        return lines;
+    }
+
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const bool hot = HandleAxis(highlighted) == axis;
+        const auto color = AxisColor(axis, hot);
+        const Vec3 tip = origin + AxisVector(axis) * length;
+        line(origin, tip, color, hot ? 3.5f : 2.5f);
+        if (m_mode == GizmoMode::Scale) { box(tip, 5.0f, color); continue; }
+        // Arrow head: two short strokes back from the tip.
+        const auto from = project(origin);
+        const auto to = project(tip);
+        if (!from || !to) continue;
+        const float dx = (*to)[0] - (*from)[0];
+        const float dy = (*to)[1] - (*from)[1];
+        const float span = std::sqrt(dx * dx + dy * dy);
+        if (span < 1.0f) continue;
+        const float ux = dx / span;
+        const float uy = dy / span;
+        for (const float side : {1.0f, -1.0f})
+            lines.push_back({*to, {(*to)[0] - ux * 12.0f + uy * 6.0f * side,
+                                   (*to)[1] - uy * 12.0f - ux * 6.0f * side}, color, hot ? 3.5f : 2.5f});
+    }
+
+    if (m_mode == GizmoMode::Scale)
+    {
+        box(origin, 6.0f, highlighted == GizmoHandle::ScaleUniform ? AxisColor(0, true) : Rgba(235, 235, 235));
+        return lines;
+    }
+
+    const float extent = config.planeHalfExtent * 2.0f;
+    const GizmoHandle planes[] = {GizmoHandle::PlaneYZ, GizmoHandle::PlaneXZ, GizmoHandle::PlaneXY};
+    for (int normal = 0; normal < 3; ++normal)
+    {
+        const Vec3 u = AxisVector((normal + 1) % 3) * extent;
+        const Vec3 v = AxisVector((normal + 2) % 3) * extent;
+        const auto color = AxisColor(normal, highlighted == planes[normal]);
+        line(origin + u, origin + u + v, color, 2.0f);
+        line(origin + u + v, origin + v, color, 2.0f);
+    }
+    return lines;
+}
+
+} // namespace SagaEditor

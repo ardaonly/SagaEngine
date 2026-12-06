@@ -15,6 +15,7 @@ namespace SagaEditor
 
 class SelectionManager;
 class EditorDocumentWorkspace;
+class UndoRedoStack;
 
 // ─── Hierarchy Panel ──────────────────────────────────────────────────────────
 
@@ -37,6 +38,9 @@ public:
     // ─── Bindings ─────────────────────────────────────────────────────────────
     void SetSelectionManager(SelectionManager* mgr);
     void SetDocumentWorkspace(EditorDocumentWorkspace* workspace);
+    /// Create, delete, duplicate and re-parent go through this journal, so
+    /// each is one undoable step. Without it the tree is read-only.
+    void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
 
 private:
     struct Impl;                    ///< Qt widgets live here — header stays clean.

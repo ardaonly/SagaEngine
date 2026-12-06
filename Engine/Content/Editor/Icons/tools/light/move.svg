@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Move</title>
+  <path d="M8 0.5L11 3.5H9V7H12.5V5L15.5 8L12.5 11V9H9V12.5H11L8 15.5L5 12.5H7V9H3.5V11L0.5 8L3.5 5V7H7V3.5H5Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M6.8 6.8H9.2V9.2H6.8Z" fill="#D9D9D4" fill-rule="evenodd"/>
+</svg>

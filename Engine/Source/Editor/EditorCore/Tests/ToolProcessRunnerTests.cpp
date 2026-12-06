@@ -58,3 +58,22 @@ TEST(ToolProcessRunnerTests, CancellationForceKillsTermIgnoringProcessGroupWithi
     EXPECT_LT(result.duration, std::chrono::seconds(2));
 }
 #endif
+
+#ifdef _WIN32
+TEST(ToolProcessRunnerTests, CleanEnvironmentKeepsWindowsSystemRoot)
+{
+    // Windows system DLLs need SystemRoot; without it a launched runtime crashes.
+    SagaEditor::ToolProcessRequest request;
+    request.executable = "cmd.exe";
+    request.arguments = {"/c", "set"};
+    request.inheritEnvironment = false;
+    request.environment = {{"SAGA_MARKER", "kept"}};
+    const auto result = SagaEditor::ToolProcessRunner{}.Run(request);
+    ASSERT_EQ(result.exitCode, 0) << result.standardError;
+    EXPECT_NE(result.standardOutput.find("SystemRoot="), std::string::npos) << result.standardOutput;
+    EXPECT_NE(result.standardOutput.find("SAGA_MARKER=kept"), std::string::npos)
+        << result.standardOutput;
+    EXPECT_EQ(result.standardOutput.find("USERNAME="), std::string::npos)
+        << "the rest of the editor's environment stays out: " << result.standardOutput;
+}
+#endif

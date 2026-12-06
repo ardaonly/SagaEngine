@@ -8,6 +8,7 @@
 
 #include "SagaEngine/Math/Vec3.h"
 
+#include <array>
 #include <optional>
 
 namespace SagaEditor
@@ -59,6 +60,14 @@ struct ViewportRay
                                            float                 pixelY,
                                            float                 viewportWidth,
                                            float                 viewportHeight) noexcept;
+
+/// The inverse of ScreenToWorldRay: the panel-local pixel where `point`
+/// appears, or `std::nullopt` when it lies behind the camera.
+[[nodiscard]] std::optional<std::array<float, 2>>
+    WorldToScreen(const ViewportCamera&          camera,
+                  const SagaEngine::Math::Vec3&  point,
+                  float                          viewportWidth,
+                  float                          viewportHeight) noexcept;
 
 // ─── Primitive Intersection ───────────────────────────────────────────────────
 

@@ -1,0 +1,9 @@
+{
+  "profiles": [
+    {
+      "id": "standalone",
+      "kind": "Standalone"
+    }
+  ],
+  "schemaVersion": 1
+}

@@ -28,6 +28,14 @@ enum class DirtyDocumentDecision
     Cancel,
 };
 
+/// What to do with unsaved edits found after Saga ended without saving.
+enum class RecoveryDecision
+{
+    Recover,
+    Discard,
+    Later,  ///< keep the recovery copies and ask again next time
+};
+
 enum class ProjectWorkflowOutcome
 {
     Completed,
@@ -41,6 +49,8 @@ struct ProjectWorkflowPrompts
     std::function<std::optional<ProjectCreationPrompt>()> requestNewProject;
     std::function<DirtyDocumentDecision(const std::vector<std::string>&)>
         confirmDirtyDocuments;
+    std::function<RecoveryDecision(const std::vector<std::string>&)>
+        confirmRecovery;
 };
 
 /// Coordinates project replacement decisions without owning UI or toolkit state.
@@ -54,6 +64,9 @@ public:
     [[nodiscard]] ProjectWorkflowOutcome OpenProjectPrompted();
     [[nodiscard]] ProjectWorkflowOutcome CreateStarterArenaPrompted();
     [[nodiscard]] ProjectWorkflowOutcome CreateProjectPrompted();
+    /// After a project opens: if the last session left unsaved edits, asks
+    /// whether to bring them back. Returns true when edits were recovered.
+    bool OfferRecovery();
 
 private:
     [[nodiscard]] ProjectWorkflowOutcome PrepareWorkspaceReplacement();

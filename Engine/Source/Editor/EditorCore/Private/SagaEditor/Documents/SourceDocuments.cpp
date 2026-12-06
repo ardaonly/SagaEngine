@@ -100,6 +100,10 @@ bool ProjectDocument::CanUndo() const noexcept { return text_->CanUndo(); }
 bool ProjectDocument::CanRedo() const noexcept { return text_->CanRedo(); }
 bool ProjectDocument::Undo() { const auto result = text_->Undo(); if (result) NotifyChanged(); return result; }
 bool ProjectDocument::Redo() { const auto result = text_->Redo(); if (result) NotifyChanged(); return result; }
+const DocumentRecoverySnapshot& ProjectDocument::Recovery() const noexcept { return text_->Recovery(); }
+bool ProjectDocument::RecoverAsDirtyBuffer()
+{ const auto result = text_->RecoverAsDirtyBuffer(); if (result) NotifyChanged(); return result; }
+bool ProjectDocument::DiscardRecovery() { return text_->DiscardRecovery(); }
 ProjectDocument::ChangeSubscription ProjectDocument::SubscribeChanges(ChangeCallback callback)
 {
     if (!callback) return InvalidChangeSubscription;
@@ -191,6 +195,10 @@ bool InputMapDocument::CanUndo() const noexcept { return text_->CanUndo(); }
 bool InputMapDocument::CanRedo() const noexcept { return text_->CanRedo(); }
 bool InputMapDocument::Undo() { const auto result = text_->Undo(); if (result) NotifyChanged(); return result; }
 bool InputMapDocument::Redo() { const auto result = text_->Redo(); if (result) NotifyChanged(); return result; }
+const DocumentRecoverySnapshot& InputMapDocument::Recovery() const noexcept { return text_->Recovery(); }
+bool InputMapDocument::RecoverAsDirtyBuffer()
+{ const auto result = text_->RecoverAsDirtyBuffer(); if (result) NotifyChanged(); return result; }
+bool InputMapDocument::DiscardRecovery() { return text_->DiscardRecovery(); }
 InputMapDocument::ChangeSubscription InputMapDocument::SubscribeChanges(ChangeCallback callback)
 {
     if (!callback) return InvalidChangeSubscription;

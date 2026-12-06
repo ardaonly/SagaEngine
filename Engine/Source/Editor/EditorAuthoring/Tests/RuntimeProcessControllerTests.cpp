@@ -3,6 +3,7 @@
 #include "SagaEditor/Play/RuntimeProcessController.h"
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
 #include "SagaEditor/Processes/ToolProcessRunner.h"
+#include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "TestSourceRoot.h"
 
@@ -665,6 +666,51 @@ TEST(RuntimeProcessControllerTests, RunningSessionReturnsValidatedGracefulStopRe
     EXPECT_TRUE(snapshot.runtimeResult->Successful());
     EXPECT_EQ(snapshot.runtimeResult->shutdownClassification, "GracefulStop");
     EXPECT_EQ(snapshot.diagnosticCode, "Play.Runtime.GracefulStop");
+}
+
+TEST(RuntimeProcessControllerTests, EmptyTemplateProjectPlaysAndStops)
+{
+    // A new Empty project has a scene and nothing else: no scripts, input map or UI.
+    const auto parent = std::filesystem::temp_directory_path() / ("saga-empty-play-stop-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(parent);
+    const auto product = std::filesystem::path(SAGA_BUILD_ROOT) / "bin/Saga";
+    SagaEditor::EditorDocumentWorkspace workspace(
+        std::make_shared<SagaEditor::SagaProjectKitClient>(
+            SagaEditor::ResolveEditorToolchain(product).managedRuntime,
+            std::chrono::minutes(2)));
+    const auto created = workspace.CreateProject(SagaEditor::MakeProjectTemplateRequest(
+        SagaEditor::ProjectTemplateId::Empty, parent / "EmptyProject", "Empty Project", product));
+    ASSERT_TRUE(created.passed) << (created.diagnostics.empty() ? "" :
+        created.diagnostics.front().code + ": " + created.diagnostics.front().message);
+
+    SagaEditor::RuntimeProcessController controller;
+    SagaEditor::RuntimeProcessLaunchRequest request;
+    request.playSessionId = "empty-play-stop";
+    request.runtimeExecutable = RuntimeExecutable();
+    request.headless = true;
+    request.startupTimeout = std::chrono::seconds(30);
+    request.runtimeTimeout = std::chrono::seconds(60);
+    ASSERT_TRUE(controller.Start(workspace, request));
+    const auto runningDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while ((controller.Snapshot().state == SagaEditor::RuntimePlayState::Preparing ||
+            controller.Snapshot().state == SagaEditor::RuntimePlayState::Starting) &&
+           std::chrono::steady_clock::now() < runningDeadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ASSERT_EQ(controller.Snapshot().state, SagaEditor::RuntimePlayState::Running)
+        << controller.Snapshot().diagnosticCode << ": " << controller.Snapshot().message;
+
+    controller.Stop();
+    controller.Shutdown();
+    const auto snapshot = controller.Snapshot();
+    ASSERT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Completed)
+        << snapshot.diagnosticCode << ": " << snapshot.message;
+    ASSERT_TRUE(snapshot.runtimeResult.has_value());
+    EXPECT_TRUE(snapshot.runtimeResult->Successful());
+    EXPECT_EQ(snapshot.runtimeResult->shutdownClassification, "GracefulStop");
+    workspace.Close();
+    std::error_code ignored;
+    std::filesystem::remove_all(parent, ignored);
 }
 
 TEST(RuntimeProcessControllerTests,

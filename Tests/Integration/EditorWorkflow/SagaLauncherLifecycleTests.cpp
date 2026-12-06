@@ -6,7 +6,11 @@
 
 #include "Launcher/SagaNewProjectDialog.h"
 
+#include "SagaEditor/Workspace/ProjectViewState.h"
+
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QTreeWidget>
 
 #include <memory>
 
@@ -33,6 +37,72 @@ std::shared_ptr<bool> DismissNextModalDialog()
     });
     timer->start();
     return dismissed;
+}
+
+/// Waits for the message box named `objectName` and presses the button
+/// labeled `buttonText`. The flag turns true once it was pressed.
+std::shared_ptr<bool> AnswerNextMessageBox(const QString& objectName, const QString& buttonText)
+{
+    auto answered = std::make_shared<bool>(false);
+    auto* timer = new QTimer(qApp);
+    timer->setInterval(10);
+    auto attempts = std::make_shared<int>(0);
+    QObject::connect(timer, &QTimer::timeout, timer,
+        [timer, answered, attempts, objectName, buttonText]
+    {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box && box->objectName() == objectName)
+            for (auto* button : box->buttons())
+                if (button->text() == buttonText)
+                {
+                    button->click();
+                    *answered = true;
+                    break;
+                }
+        if (*answered || ++*attempts > 1000)
+            timer->deleteLater();
+    });
+    timer->start();
+    return answered;
+}
+
+QTreeWidget* HierarchyTree(QWidget& window)
+{
+    auto* dock = window.findChild<QDockWidget*>("saga.panel.hierarchy");
+    return dock ? dock->findChild<QTreeWidget*>() : nullptr;
+}
+
+bool HierarchyHas(QWidget& window, const QString& name)
+{
+    auto* tree = HierarchyTree(window);
+    return tree && !tree->findItems(name, Qt::MatchExactly | Qt::MatchRecursive).empty();
+}
+
+/// Selects `from` in the hierarchy and renames it in the inspector.
+testing::AssertionResult RenameInEditor(QWidget& window, const QString& from, const QString& to)
+{
+    if (!WaitUntil([&] { return HierarchyHas(window, from); }, 10000))
+        return testing::AssertionFailure() << "hierarchy has no " << from.toStdString();
+    auto* tree = HierarchyTree(window);
+    tree->setCurrentItem(tree->findItems(from, Qt::MatchExactly | Qt::MatchRecursive).front());
+    QLineEdit* name = nullptr;
+    if (!WaitUntil([&]
+        {
+            name = window.findChild<QLineEdit*>("SagaInspectorName");
+            return name && name->text() == from;
+        }, 10000))
+        return testing::AssertionFailure() << "inspector did not show " << from.toStdString();
+    name->setText(to);
+    emit name->editingFinished();
+    if (!WaitUntil([&] { return HierarchyHas(window, to); }, 10000))
+        return testing::AssertionFailure() << "rename to " << to.toStdString() << " did not land";
+    return testing::AssertionSuccess();
+}
+
+SagaEditor::ProjectToolResult CreateEmptyProject(SagaProduct::SagaMainWindow& window,
+                                                 const std::filesystem::path& root)
+{
+    return window.CreateProject(root, "Roundtrip", SagaEditor::ProjectTemplateId::Empty);
 }
 
 TEST(SagaHomeUiTest, PermanentHomeActionsAndModesExist)
@@ -205,6 +275,140 @@ TEST(SagaHomeUiTest, NewProjectUsesCanonicalWorkflowAndOpensEditor)
         found = found || std::filesystem::equivalent(stored, expected, error);
     }
     EXPECT_TRUE(found);
+}
+
+TEST(SagaHomeUiTest, EmptyTemplateCreatesGroundLightCameraAndPlayerStart)
+{
+    QTemporaryDir parent;
+    ASSERT_TRUE(parent.isValid());
+    const auto destination =
+        std::filesystem::path(parent.path().toStdString()) / "Blank";
+    SagaProduct::SagaMainWindow window(
+        QApplication::applicationFilePath().toStdString());
+
+    const auto result = window.CreateProject(destination, "Blank",
+        SagaEditor::ProjectTemplateId::Empty);
+
+    ASSERT_TRUE(result.passed) <<
+        (result.diagnostics.empty() ? std::string{} :
+         result.diagnostics.front().code + ": " +
+         result.diagnostics.front().message);
+    EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Editor);
+    EXPECT_EQ(window.windowTitle(), "Saga — Blank");
+    EXPECT_FALSE(std::filesystem::exists(destination / "Scripts"));
+    std::ifstream scene(destination / "Scenes/Main.sagascene");
+    const std::string text((std::istreambuf_iterator<char>(scene)),
+                           std::istreambuf_iterator<char>());
+    for (const char* name : {"\"Ground\"", "\"Sun\"", "\"MainCamera\"", "\"PlayerStart\""})
+        EXPECT_NE(text.find(name), std::string::npos) << name;
+    window.ReturnHome();
+    QApplication::processEvents();
+}
+
+TEST(SagaHomeUiTest, CreateEditSaveCloseReopenKeepsTheSameState)
+{
+    QTemporaryDir parent;
+    ASSERT_TRUE(parent.isValid());
+    const auto root = std::filesystem::path(parent.path().toStdString()) / "Roundtrip";
+    std::filesystem::path manifest;
+    {
+        SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+        const auto created = CreateEmptyProject(window, root);
+        ASSERT_TRUE(created.passed);
+        manifest = created.project.manifestPath;
+        EXPECT_EQ(window.windowTitle(), "Saga — Roundtrip");
+
+        ASSERT_TRUE(RenameInEditor(window, "Ground", "Floor"));
+        ASSERT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip •"; }, 5000))
+            << "unsaved changes put a dot in the title: " << window.windowTitle().toStdString();
+
+        auto* save = FindCommand(&window, "saga.command.file.save");
+        ASSERT_NE(save, nullptr);
+        EXPECT_EQ(save->shortcut(), QKeySequence(QStringLiteral("Ctrl+S")));
+        save->trigger();
+        ASSERT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip"; }, 5000));
+        EXPECT_NE(ReadTextFile(root / "Scenes/Main.sagascene").find("\"Floor\""), std::string::npos);
+
+        window.ReturnHome();
+        QApplication::processEvents();
+    }
+
+    // Closing saved the camera. Move it, so reopening has a pose to restore.
+    ASSERT_TRUE(std::filesystem::is_regular_file(SagaEditor::ProjectViewStatePath(root)));
+    SagaEditor::ProjectViewState moved;
+    moved.camera = SagaEditor::ViewportCameraPose{{3.0f, 0.0f, -2.0f}, 6.5f, 0.75, -0.5};
+    ASSERT_TRUE(SagaEditor::SaveProjectViewState(root, moved));
+    {
+        SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+        ASSERT_TRUE(window.OpenProject(manifest));
+        EXPECT_EQ(window.windowTitle(), "Saga — Roundtrip");
+        EXPECT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Floor"); }, 10000));
+        EXPECT_FALSE(HierarchyHas(window, "Ground"));
+        QApplication::processEvents();
+        EXPECT_EQ(QApplication::activeModalWidget(), nullptr)
+            << "a clean close leaves nothing to recover";
+        window.ReturnHome();
+        QApplication::processEvents();
+    }
+    const auto remembered = SagaEditor::LoadProjectViewState(root);
+    ASSERT_TRUE(remembered.camera.has_value());
+    EXPECT_EQ(*remembered.camera, *moved.camera)
+        << "the reopened editor started from the remembered camera";
+}
+
+TEST(SagaHomeUiTest, UnsavedEditsAreOfferedBackAfterACrash)
+{
+    QTemporaryDir parent;
+    ASSERT_TRUE(parent.isValid());
+    const auto root = std::filesystem::path(parent.path().toStdString()) / "Roundtrip";
+    std::filesystem::path manifest;
+    {
+        // Destroying the window without closing it stands in for a crash:
+        // nothing asks to save and nothing is saved.
+        SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+        const auto created = CreateEmptyProject(window, root);
+        ASSERT_TRUE(created.passed);
+        manifest = created.project.manifestPath;
+        ASSERT_TRUE(RenameInEditor(window, "Ground", "Floor"));
+    }
+    EXPECT_EQ(ReadTextFile(root / "Scenes/Main.sagascene").find("\"Floor\""), std::string::npos);
+
+    SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+    const auto answered = AnswerNextMessageBox("SagaRecoveryPrompt", "Recover");
+    ASSERT_TRUE(window.OpenProject(manifest));
+    ASSERT_TRUE(WaitUntil([&] { return *answered; }, 10000)) << "Saga offers to recover";
+    EXPECT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Floor"); }, 10000));
+    EXPECT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip •"; }, 5000))
+        << "recovered edits stay unsaved until saved: " << window.windowTitle().toStdString();
+    window.ReturnHome();
+}
+
+TEST(SagaHomeUiTest, DontSaveOnCloseDropsTheEditsForGood)
+{
+    QTemporaryDir parent;
+    ASSERT_TRUE(parent.isValid());
+    const auto root = std::filesystem::path(parent.path().toStdString()) / "Roundtrip";
+    std::filesystem::path manifest;
+    {
+        SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+        const auto created = CreateEmptyProject(window, root);
+        ASSERT_TRUE(created.passed);
+        manifest = created.project.manifestPath;
+        ASSERT_TRUE(RenameInEditor(window, "Ground", "Floor"));
+        ASSERT_TRUE(WaitUntil(
+            [&] { return window.windowTitle().endsWith(QStringLiteral(" •")); }, 5000));
+        const auto answered = AnswerNextMessageBox("SagaSaveChangesPrompt", "Don't save");
+        EXPECT_TRUE(window.close());
+        EXPECT_TRUE(*answered) << "closing with unsaved changes asks first";
+    }
+
+    SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+    ASSERT_TRUE(window.OpenProject(manifest));
+    EXPECT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Ground"); }, 10000));
+    QApplication::processEvents();
+    EXPECT_EQ(QApplication::activeModalWidget(), nullptr)
+        << "discarded edits are not offered again";
+    window.ReturnHome();
 }
 
 TEST(SagaHomeUiTest, ExistingDestinationIsRejectedWithoutOverwrite)

@@ -91,7 +91,6 @@ retained in the vendor tree.
 | nlohmann/json | 3.11.3 | MIT | Serialization and configuration dependency |
 | Inter | 4.1 | OFL-1.1 | Editor interface font |
 | JetBrains Mono | 2.304 | OFL-1.1 | Editor code font |
-| Lucide | 1.88.0 | ISC AND MIT | Editor line icon font |
 
 Reviewed host profiles require `qt/*:shared=True` for the Editor distribution
 model.
@@ -110,10 +109,8 @@ Static Qt distribution is outside the reviewed release configuration and
 requires a separate redistribution review.
 
 The editor fonts are unmodified upstream files in `content/editor/fonts/`.
-Their licenses (the SIL Open Font License 1.1 for Inter and JetBrains Mono;
-ISC, with MIT for the icons derived from Feather, for Lucide) are in
-`licenses/ThirdParty/Inter/`, `licenses/ThirdParty/JetBrainsMono/` and
-`licenses/ThirdParty/Lucide/`.
+Their license, the SIL Open Font License 1.1, is in
+`licenses/ThirdParty/Inter/` and `licenses/ThirdParty/JetBrainsMono/`.
 
 ## Server and persistence dependencies
 

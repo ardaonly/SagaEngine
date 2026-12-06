@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Material</title>
+  <path d="M8 1A7 7 0 1 1 8 15A7 7 0 1 1 8 1Z" fill="#111111" fill-rule="evenodd"/>
+  <path d="M8 3A5 5 0 1 1 8 13A5 5 0 1 1 8 3Z" fill="#D9D9D4" fill-rule="evenodd"/>
+  <path d="M6 4.5H8.5V7H6Z" fill="#111111" fill-rule="evenodd"/>
+</svg>

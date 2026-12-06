@@ -631,6 +631,14 @@ function(saga_create_engine_targets)
     # --- Application Executables ----------------------------------------------
     saga_get_registered_sources(Saga SAGA_LAUNCHER_PROGRAM_SOURCES)
     qt_add_executable(Saga WIN32 ${SAGA_LAUNCHER_PROGRAM_SOURCES})
+    if(WIN32)
+        # The Saga icon for Saga.exe, its windows, the taskbar and .sagaproj
+        # files. Qt uses the IDI_ICON1 resource as the default window icon.
+        set(SAGA_APP_ICON "${SAGA_ROOT}/Engine/Content/Editor/Brand/saga-app-icon.ico")
+        file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/SagaAppIcon.rc"
+            CONTENT "IDI_ICON1 ICON \"${SAGA_APP_ICON}\"\n")
+        target_sources(Saga PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/SagaAppIcon.rc")
+    endif()
 
     saga_apply_compiler_flags(Saga)
     saga_link_thirdparty(Saga)
@@ -651,15 +659,22 @@ function(saga_create_engine_targets)
         OUTPUT_NAME "Saga"
         FOLDER      "Programs/SagaLauncher"
     )
-    # Editor fonts and the icon font are read from <bin>/../content/editor,
-    # the same layout as the installed product (SagaDistribution.cmake).
-    file(GLOB_RECURSE _saga_editor_font_files CONFIGURE_DEPENDS
-        "${SAGA_ROOT}/Engine/Content/Editor/Fonts/*")
-    foreach(_saga_editor_font_file IN LISTS _saga_editor_font_files)
-        file(RELATIVE_PATH _saga_editor_font_relative
-            "${SAGA_ROOT}/Engine/Content/Editor/Fonts" "${_saga_editor_font_file}")
-        configure_file("${_saga_editor_font_file}"
-            "${SAGA_EXECUTABLE_OUTPUT_DIR}/../content/editor/fonts/${_saga_editor_font_relative}"
+    # Editor content (fonts, icons, logo) is read from <bin>/../content/editor,
+    # the same layout as the installed product (SagaDistribution.cmake):
+    # Engine/Content/Editor/Fonts -> content/editor/fonts, and so on.
+    file(GLOB_RECURSE _saga_editor_content_files CONFIGURE_DEPENDS
+        "${SAGA_ROOT}/Engine/Content/Editor/*")
+    foreach(_saga_editor_content_file IN LISTS _saga_editor_content_files)
+        file(RELATIVE_PATH _saga_editor_content_relative
+            "${SAGA_ROOT}/Engine/Content/Editor" "${_saga_editor_content_file}")
+        string(FIND "${_saga_editor_content_relative}" "/" _saga_editor_content_slash)
+        string(SUBSTRING "${_saga_editor_content_relative}" 0 ${_saga_editor_content_slash}
+            _saga_editor_content_top)
+        string(SUBSTRING "${_saga_editor_content_relative}" ${_saga_editor_content_slash} -1
+            _saga_editor_content_rest)
+        string(TOLOWER "${_saga_editor_content_top}" _saga_editor_content_top)
+        configure_file("${_saga_editor_content_file}"
+            "${SAGA_EXECUTABLE_OUTPUT_DIR}/../content/editor/${_saga_editor_content_top}${_saga_editor_content_rest}"
             COPYONLY)
     endforeach()
 

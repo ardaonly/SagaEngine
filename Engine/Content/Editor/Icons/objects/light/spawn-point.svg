@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Spawn point</title>
+  <path d="M1 11H15V15H1Z" fill="#2E8A4C" fill-rule="evenodd"/>
+  <path d="M3 12.5H13V13.5H3Z" fill="#CFEFD9" fill-rule="evenodd"/>
+  <path d="M8 1L12.5 5.5H9.5V10H6.5V5.5H3.5Z" fill="#2E8A4C" fill-rule="evenodd"/>
+</svg>

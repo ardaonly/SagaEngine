@@ -40,6 +40,8 @@ struct EditorShellConfig
     std::filesystem::path runtimeExecutable;
     std::function<void()> returnHome;
     std::function<void()> workspaceChanged;
+    /// Called when the project gains or loses unsaved changes.
+    std::function<void(bool dirty)> dirtyChanged;
     ProjectWorkflowPrompts projectWorkflowPrompts;
 };
 
@@ -63,6 +65,10 @@ public:
 
     /// Tear down panels and subsystems (called before the event loop exits).
     void Shutdown();
+
+    /// Asks whether to bring back unsaved edits that the last session left
+    /// behind (see EditorProjectWorkflowController::OfferRecovery).
+    void OfferRecovery();
 
     // ─── Panel Management ─────────────────────────────────────────────────────
 
@@ -134,6 +140,8 @@ private:
     std::string m_activeAuthoringModeId;
     bool m_canReturnHome = false;
     std::function<void()> m_workspaceChanged;
+    std::function<void(bool)> m_dirtyChanged;
+    bool m_lastDirty = false;
     std::filesystem::path m_runtimeExecutable;
 };
 

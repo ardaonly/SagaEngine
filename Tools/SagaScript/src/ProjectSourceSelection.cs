@@ -33,10 +33,6 @@ internal sealed record ProjectSourceSelection(string ProjectRoot, ProjectLoadRes
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();
-        if (sources.Length == 0)
-        {
-            throw new InvalidOperationException("Project contains no selected C# source files.");
-        }
         return new ProjectSourceSelection(project.ProjectRoot, project, sources);
     }
 }

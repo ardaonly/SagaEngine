@@ -205,3 +205,59 @@ TEST(EditorDocumentWorkspaceTests, UnknownPackageJournalAllowsInspectionButBlock
     EXPECT_NE(workspace.ProjectSource(), nullptr);
     fs::remove_all(root);
 }
+
+TEST(EditorDocumentWorkspaceTests, UnsavedSceneEditsSurviveACrashAndCanBeRecovered)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    {
+        // The first session edits and then "crashes": it never saves.
+        SagaEditor::EditorDocumentWorkspace crashed(client);
+        ASSERT_TRUE(crashed.OpenProject(root));
+        ASSERT_TRUE(crashed.ActiveScene()->RenameEntity("root", "World"));
+        EXPECT_TRUE(crashed.RecoverableDocumentIds().empty())
+            << "edits of the running session are not offered as recovery";
+    }
+
+    SagaEditor::EditorDocumentWorkspace reopened(client);
+    ASSERT_TRUE(reopened.OpenProject(root));
+    EXPECT_EQ(reopened.ActiveScene()->FindEntity("root")->name, "Root");
+    ASSERT_EQ(reopened.RecoverableDocumentIds(),
+              std::vector<std::string>{"scene:Main.sagascene"});
+    ASSERT_TRUE(reopened.RecoverUnsavedChanges());
+    EXPECT_EQ(reopened.ActiveScene()->FindEntity("root")->name, "World");
+    EXPECT_EQ(reopened.DirtyDocumentIds(),
+              std::vector<std::string>{"scene:Main.sagascene"});
+    ASSERT_TRUE(reopened.SaveAll());
+    EXPECT_NE(Read(root / "Scenes/Main.sagascene").find("\"World\""), std::string::npos);
+
+    SagaEditor::EditorDocumentWorkspace afterSave(client);
+    ASSERT_TRUE(afterSave.OpenProject(root));
+    EXPECT_TRUE(afterSave.RecoverableDocumentIds().empty()) << "saving removes the copy";
+    fs::remove_all(root);
+}
+
+TEST(EditorDocumentWorkspaceTests, DiscardedRecoveryIsNotOfferedAgain)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    {
+        SagaEditor::EditorDocumentWorkspace crashed(client);
+        ASSERT_TRUE(crashed.OpenProject(root));
+        ASSERT_TRUE(crashed.ActiveScene()->RenameEntity("root", "World"));
+    }
+    {
+        SagaEditor::EditorDocumentWorkspace reopened(client);
+        ASSERT_TRUE(reopened.OpenProject(root));
+        ASSERT_FALSE(reopened.RecoverableDocumentIds().empty());
+        reopened.DiscardRecoveryCopies();
+        EXPECT_TRUE(reopened.RecoverableDocumentIds().empty());
+    }
+    SagaEditor::EditorDocumentWorkspace again(client);
+    ASSERT_TRUE(again.OpenProject(root));
+    EXPECT_TRUE(again.RecoverableDocumentIds().empty());
+    EXPECT_EQ(again.ActiveScene()->FindEntity("root")->name, "Root");
+    fs::remove_all(root);
+}

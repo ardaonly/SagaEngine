@@ -115,4 +115,17 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
         { return left.sceneEntityId < right.sceneEntityId; });
     return result;
 }
+
+Transform SceneEntityWorldTransform(const SceneDocument& document, std::string_view entityId)
+{
+    Transform world;
+    const auto* entity = document.FindEntity(entityId);
+    for (std::size_t depth = 0; entity && depth <= document.Entities().size(); ++depth)
+    {
+        world = LocalTransform(*entity).CombineWith(world);
+        entity = entity->parentEntityId ? document.FindEntity(*entity->parentEntityId) : nullptr;
+    }
+    return world;
+}
+
 } // namespace SagaEditor

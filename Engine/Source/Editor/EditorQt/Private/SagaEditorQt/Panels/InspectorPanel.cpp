@@ -18,14 +18,17 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QFrame>
+#include <QHBoxLayout>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <array>
 #include <utility>
 
 namespace SagaEditor
@@ -54,7 +57,10 @@ struct InspectorPanel::Impl
     SceneDocument* observedScene = nullptr;
     SceneDocument::ChangeSubscription sceneSubscription = SceneDocument::InvalidChangeSubscription;
     std::string selectedEntityId;
-    std::vector<QDoubleSpinBox*> transformEditors;
+    QLineEdit* nameEditor = nullptr;
+    /// Position, rotation (Euler degrees) and scale, each X, Y, Z.
+    std::array<std::array<QDoubleSpinBox*, 3>, 3> transformEditors{};
+    std::string componentSignature;
 
     /// Currently nested editor panels. Owned by `m_panels` here so
     /// the inspector controls their lifetime regardless of Qt parent
@@ -90,6 +96,8 @@ struct InspectorPanel::Impl
         scrollArea->setWidget(editorHost);
     }
 
+    enum TransformRow : std::size_t { PositionRow = 0, RotationRow = 1, ScaleRow = 2 };
+
     void ClearSceneForm()
     {
         while (sceneForm->count() > 0)
@@ -98,7 +106,9 @@ struct InspectorPanel::Impl
             delete item->widget();
             delete item;
         }
-        transformEditors.clear();
+        nameEditor = nullptr;
+        transformEditors = {};
+        componentSignature.clear();
         selectedEntityId.clear();
         sceneGroup->setVisible(false);
     }
@@ -112,59 +122,146 @@ struct InspectorPanel::Impl
         return nullptr;
     }
 
-    void CommitTransform()
+    static std::string ComponentSignature(const SceneEntityReadModel& entity)
     {
-        if (!workspace || !workspace->ActiveScene() || !journal ||
-            selectedEntityId.empty() || transformEditors.size() != 10) return;
-        SceneTransformReadModel transform;
-        for (std::size_t index = 0; index < 3; ++index)
-            transform.position[index] = transformEditors[index]->value();
-        for (std::size_t index = 0; index < 4; ++index)
-            transform.rotation[index] = transformEditors[index + 3]->value();
-        for (std::size_t index = 0; index < 3; ++index)
-            transform.scale[index] = transformEditors[index + 7]->value();
-        SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
+        std::string signature = entity.transform ? "T|" : "-|";
+        for (const auto& component : entity.components)
+            if (component.type != "Transform")
+                signature += component.type + "|" + component.canonicalProperties + "|";
+        return signature;
+    }
+
+    static std::array<double, 3> RowValues(const SceneTransformReadModel& transform, std::size_t row)
+    {
+        if (row == PositionRow) return transform.position;
+        if (row == RotationRow) return RotationToEulerDegrees(transform.rotation);
+        return transform.scale;
+    }
+
+    /// One axis of one row changed: only that value is written, so the
+    /// rounding a spin box applies never leaks into the other values.
+    void CommitTransformAxis(std::size_t row, std::size_t axis, double value)
+    {
+        if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty()) return;
+        auto& scene = *workspace->ActiveScene();
+        const auto* entity = scene.FindEntity(selectedEntityId);
+        if (!entity || !entity->transform) return;
+        auto transform = *entity->transform;
+        if (row == PositionRow) transform.position[axis] = value;
+        else if (row == ScaleRow) transform.scale[axis] = value;
+        else
+        {
+            auto degrees = RotationToEulerDegrees(transform.rotation);
+            degrees[axis] = value;
+            transform.rotation = EulerDegreesToRotation(degrees);
+        }
+        SceneDocumentTransaction transaction(scene, *journal);
         (void)transaction.SetTransform(selectedEntityId, transform);
+    }
+
+    void ShowTransformValues(const SceneTransformReadModel& transform)
+    {
+        for (std::size_t row = 0; row < 3; ++row)
+        {
+            const auto values = RowValues(transform, row);
+            for (std::size_t axis = 0; axis < 3; ++axis)
+            {
+                auto* editor = transformEditors[row][axis];
+                if (!editor) continue;
+                const QSignalBlocker blocker(editor);
+                editor->setValue(values[axis]);
+            }
+        }
+    }
+
+    void AddTransformRow(const QString& label, std::size_t row)
+    {
+        static const char* axes[] = {"X", "Y", "Z"};
+        static const char* rowNames[] = {"Position", "Rotation", "Scale"};
+        auto* host = new QWidget(sceneGroup);
+        auto* layout = new QHBoxLayout(host);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(4);
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            auto* editor = new QDoubleSpinBox(host);
+            editor->setObjectName(QStringLiteral("SagaInspector%1%2")
+                .arg(QLatin1String(rowNames[row]), QLatin1String(axes[axis])));
+            editor->setPrefix(QStringLiteral("%1  ").arg(QLatin1String(axes[axis])));
+            editor->setKeyboardTracking(false);
+            editor->setAccelerated(true);
+            if (row == RotationRow)
+            {
+                editor->setRange(-360.0, 360.0);
+                editor->setDecimals(2);
+                editor->setSingleStep(1.0);
+                editor->setSuffix(QString(QChar(0x00B0)));
+            }
+            else
+            {
+                editor->setRange(-1000000.0, 1000000.0);
+                editor->setDecimals(3);
+                editor->setSingleStep(0.1);
+            }
+            layout->addWidget(editor, 1);
+            transformEditors[row][axis] = editor;
+            QObject::connect(editor, qOverload<double>(&QDoubleSpinBox::valueChanged),
+                [this, row, axis](double value) { CommitTransformAxis(row, axis, value); });
+        }
+        sceneForm->addRow(label, host);
+    }
+
+    /// Keeps the open editors when only values changed, so a spin box the
+    /// user is stepping through is not rebuilt under the cursor.
+    bool UpdateSceneEntityInPlace(SelectableId selected)
+    {
+        const auto* entity = ResolveEntity(selected);
+        if (!entity || selectedEntityId != entity->entityId ||
+            componentSignature != ComponentSignature(*entity)) return false;
+        if (nameEditor && !nameEditor->hasFocus())
+            nameEditor->setText(QString::fromStdString(entity->name));
+        if (entity->transform) ShowTransformValues(*entity->transform);
+        return true;
     }
 
     void RebuildSceneEntity(SelectableId selected)
     {
+        if (UpdateSceneEntityInPlace(selected)) return;
         ClearSceneForm();
         const auto* entity = ResolveEntity(selected);
         if (!entity) return;
         selectedEntityId = entity->entityId;
+        componentSignature = ComponentSignature(*entity);
         sceneGroup->setVisible(true);
         auto* identity = new QLabel(QString::fromStdString(entity->entityId), sceneGroup);
+        identity->setObjectName(QStringLiteral("SagaInspectorEntityId"));
         identity->setTextInteractionFlags(Qt::TextSelectableByMouse);
         sceneForm->addRow("Entity ID", identity);
-        auto* name = new QLineEdit(QString::fromStdString(entity->name), sceneGroup);
-        sceneForm->addRow("Name", name);
-        QObject::connect(name, &QLineEdit::editingFinished, [this, name]
+        nameEditor = new QLineEdit(QString::fromStdString(entity->name), sceneGroup);
+        nameEditor->setObjectName(QStringLiteral("SagaInspectorName"));
+        sceneForm->addRow("Name", nameEditor);
+        QObject::connect(nameEditor, &QLineEdit::editingFinished, [this]
         {
-            if (!workspace || !workspace->ActiveScene() || !journal) return;
+            if (!workspace || !workspace->ActiveScene() || !journal || !nameEditor) return;
+            const auto* current = workspace->ActiveScene()->FindEntity(selectedEntityId);
+            const auto name = nameEditor->text().toStdString();
+            if (!current || current->name == name) return;
             SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
-            (void)transaction.RenameEntity(selectedEntityId, name->text().toStdString());
+            (void)transaction.RenameEntity(selectedEntityId, name);
         });
         if (entity->transform)
         {
-            const auto addValue = [this](const QString& label, double value)
-            {
-                auto* editor = new QDoubleSpinBox(sceneGroup);
-                editor->setRange(-1000000.0, 1000000.0);
-                editor->setDecimals(6);
-                editor->setValue(value);
-                sceneForm->addRow(label, editor);
-                transformEditors.push_back(editor);
-                QObject::connect(editor, &QDoubleSpinBox::editingFinished,
-                    [this] { CommitTransform(); });
-            };
-            for (std::size_t i = 0; i < 3; ++i) addValue(QString("Position %1").arg(i), entity->transform->position[i]);
-            for (std::size_t i = 0; i < 4; ++i) addValue(QString("Rotation %1").arg(i), entity->transform->rotation[i]);
-            for (std::size_t i = 0; i < 3; ++i) addValue(QString("Scale %1").arg(i), entity->transform->scale[i]);
+            AddTransformRow("Position", PositionRow);
+            AddTransformRow("Rotation", RotationRow);
+            AddTransformRow("Scale", ScaleRow);
+            ShowTransformValues(*entity->transform);
         }
         for (const auto& component : entity->components)
+        {
+            if (component.type == "Transform") continue;
             sceneForm->addRow(QString::fromStdString(component.type),
                               new QLabel(QString::fromStdString(component.canonicalProperties), sceneGroup));
+        }
     }
 
     void DetachSelection()

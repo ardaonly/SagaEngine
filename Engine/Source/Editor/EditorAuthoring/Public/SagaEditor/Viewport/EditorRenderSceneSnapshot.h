@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SagaEditor
@@ -45,4 +46,9 @@ struct EditorRenderSceneSnapshotResult
 
 [[nodiscard]] EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(
     const SceneDocument& document);
+
+/// The world transform of `entityId`: its own transform combined with its
+/// parents'. Identity for an unknown entity.
+[[nodiscard]] SagaEngine::Math::Transform SceneEntityWorldTransform(
+    const SceneDocument& document, std::string_view entityId);
 } // namespace SagaEditor

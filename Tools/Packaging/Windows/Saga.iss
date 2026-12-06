@@ -36,6 +36,8 @@ OutputBaseFilename=SagaSetup-{#SagaVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; The Saga application icon; Saga.exe carries the same icon as a resource.
+SetupIconFile={#SourcePath}\..\..\..\Engine\Content\Editor\Brand\saga-app-icon.ico
 LicenseFile={#SourceDir}\licenses\LICENSE-SAGA.md
 
 [Languages]
@@ -64,10 +66,15 @@ Root: HKA; Subkey: "Software\Classes\Saga.Project\shell\open\command"; ValueType
 ; state the installer never wrote; remove only that generated state.
 Type: filesandordirs; Name: "{app}\samples\StarterArena\Build"
 Type: filesandordirs; Name: "{app}\samples\StarterArena\.saga"
+Type: filesandordirs; Name: "{app}\samples\EmptyProject\Build"
+Type: filesandordirs; Name: "{app}\samples\EmptyProject\.saga"
+; Saga 0.0.11 shipped the Arena Rush sample. Upgrades keep it in case it was
+; edited in place; uninstalling still cleans it up.
 Type: filesandordirs; Name: "{app}\samples\ArenaRush\Build"
 Type: filesandordirs; Name: "{app}\samples\ArenaRush\.saga"
 Type: dirifempty; Name: "{app}\samples\StarterArena"
 Type: dirifempty; Name: "{app}\samples\ArenaRush"
+Type: dirifempty; Name: "{app}\samples\EmptyProject"
 Type: dirifempty; Name: "{app}\samples"
 Type: dirifempty; Name: "{app}"
 

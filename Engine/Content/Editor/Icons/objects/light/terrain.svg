@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Terrain</title>
+  <path d="M1 15V9L5 4L8.5 8.5L11 6L15 10.5V15Z" fill="#2F6BF0" fill-rule="evenodd"/>
+  <path d="M3 13V9.7L5 7.2L8.5 11.6L11 9L13 11.3V13Z" fill="#CFDDFD" fill-rule="evenodd"/>
+</svg>

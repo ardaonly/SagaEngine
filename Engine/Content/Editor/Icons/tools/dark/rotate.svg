@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Rotate</title>
+  <path d="M8 1.5A6.5 6.5 0 1 1 1.5 8H4A4 4 0 1 0 8 4Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M0 8H5.5L2.75 4.5Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M7 7H9V9H7Z" fill="#4A4C51" fill-rule="evenodd"/>
+</svg>

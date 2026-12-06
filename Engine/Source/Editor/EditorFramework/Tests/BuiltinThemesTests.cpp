@@ -50,7 +50,7 @@ TEST(BuiltinThemesTests, LightThemeUsesTheGuideColors)
     EXPECT_EQ(ToHex(palette.surface), "#ffffff");
     EXPECT_EQ(ToHex(palette.line), "#dcdcd8");
     EXPECT_EQ(ToHex(palette.text), "#18181b");
-    EXPECT_EQ(ToHex(palette.accent), "#2350d8");
+    EXPECT_EQ(ToHex(palette.accent), "#1f5eff");
     EXPECT_EQ(ToHex(Color{1, 2, 3, 128}), "#80010203");
 }
 } // namespace SagaEditor

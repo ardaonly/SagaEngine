@@ -6,19 +6,97 @@
 ///        need to use Qt for something new, add a sibling here.
 
 #include "SagaEditor/Panels/HierarchyPanel.h"
+#include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/SceneEditing/SceneDocument.h"
+#include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditorQt/EditorIcons.h"
+#include "SagaEditorQt/EditorStyle.h"
 
+#include <QAction>
+#include <QDropEvent>
+#include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <algorithm>
+#include <functional>
+#include <optional>
+#include <cctype>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace SagaEditor
 {
+namespace
+{
+constexpr int kIconRole = Qt::UserRole + 2;
+
+/// The Saga 16 object icon for an entity: its most telling component, so
+/// a creator sees a camera, a light or a script at a glance.
+EditorIcon IconForEntity(const SceneEntityReadModel& entity)
+{
+    const auto has = [&entity](std::string_view type)
+    {
+        return std::any_of(entity.components.begin(), entity.components.end(),
+            [type](const SceneComponentReadModel& component) { return component.type == type; });
+    };
+    if (has("Camera")) return EditorIcon::Camera;
+    if (has("SpotLight")) return EditorIcon::SpotLight;
+    if (has("DirectionalLight") || has("PointLight")) return EditorIcon::Light;
+    if (has("TriggerVolume")) return EditorIcon::TriggerArea;
+    if (has("BehaviorAttachment") || has("BehaviorReference")) return EditorIcon::ScriptCSharp;
+    if (has("ScriptActionBinding") || has("ScriptEventBinding")) return EditorIcon::Event;
+    if (has("MeshRenderer")) return EditorIcon::Part;
+    // Scenes mark the player's start with a named empty entity.
+    std::string name = entity.name;
+    std::transform(name.begin(), name.end(), name.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (name.find("spawn") != std::string::npos || name.find("playerstart") != std::string::npos)
+        return EditorIcon::SpawnPoint;
+    return EditorIcon::Model;
+}
+
+constexpr const char* kEmptyComponents =
+    R"([{"type":"Transform","position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}])";
+
+/// A tree that reports where an entity was dropped and leaves the actual move
+/// to the scene, which rebuilds the tree once the change is accepted.
+class EntityTree final : public QTreeWidget
+{
+public:
+    using QTreeWidget::QTreeWidget;
+    /// Dropped entity id, new parent id (empty for the top level).
+    std::function<void(const std::string&, const std::string&)> onReparent;
+
+protected:
+    void dropEvent(QDropEvent* event) override
+    {
+        const auto dragged = selectedItems();
+        if (dragged.empty() || !onReparent) { event->ignore(); return; }
+        auto* target = itemAt(event->position().toPoint());
+        std::string parent;
+        if (target)
+        {
+            auto* owner = dropIndicatorPosition() == QAbstractItemView::OnItem
+                ? target : target->parent();
+            if (owner) parent = owner->data(0, Qt::UserRole + 1).toString().toStdString();
+        }
+        const auto id = dragged.front()->data(0, Qt::UserRole + 1).toString().toStdString();
+        event->setDropAction(Qt::IgnoreAction);
+        event->accept();
+        // The scene change rebuilds this tree; never do that inside Qt's drop handling.
+        QTimer::singleShot(0, this, [this, id, parent] { onReparent(id, parent); });
+    }
+};
+} // namespace
 
 // ─── Qt widget implementation ─────────────────────────────────────────────────
 
@@ -26,7 +104,13 @@ struct HierarchyPanel::Impl
 {
     QWidget*     widget    = nullptr;
     QLineEdit*   searchBox = nullptr;
-    QTreeWidget* tree      = nullptr;
+    EntityTree*  tree      = nullptr;
+    QLabel*      notice    = nullptr;
+    QAction*     deleteAction = nullptr;
+    QAction*     duplicateAction = nullptr;
+    QAction*     createAction = nullptr;
+    QAction*     unparentAction = nullptr;
+    UndoRedoStack* journal = nullptr;
     SelectionManager* selection = nullptr;
     EditorDocumentWorkspace* workspace = nullptr;
     EditorDocumentWorkspace::ChangeSubscription workspaceSubscription =
@@ -47,10 +131,72 @@ struct HierarchyPanel::Impl
         searchBox->setPlaceholderText("Search entities…");
         layout->addWidget(searchBox);
 
-        tree = new QTreeWidget(widget);
+        tree = new EntityTree(widget);
+        tree->setObjectName("SagaHierarchyTree");
         tree->setHeaderHidden(true);
         tree->setUniformRowHeights(true);
+        tree->setIconSize(QSize(16, 16));
+        tree->setDragDropMode(QAbstractItemView::InternalMove);
+        tree->setDefaultDropAction(Qt::MoveAction);
+        tree->setContextMenuPolicy(Qt::CustomContextMenu);
+        tree->onReparent = [this](const std::string& id, const std::string& parent)
+        {
+            Edit([&](SceneDocumentTransaction& edit)
+            {
+                return edit.SetParent(id, parent.empty() ? std::nullopt
+                                                         : std::optional<std::string>(parent));
+            }, "That move would put the object inside itself.");
+            Select(id);
+        };
         layout->addWidget(tree);
+        notice = new QLabel(widget);
+        notice->setObjectName("SagaHierarchyNotice");
+        notice->setWordWrap(true);
+        notice->setVisible(false);
+        layout->addWidget(notice);
+
+        // Shortcuts work while the tree has focus, so they never fight text fields.
+        const auto addAction = [this](const char* name, const char* text, QKeySequence key)
+        {
+            auto* action = new QAction(QString::fromUtf8(text), tree);
+            action->setObjectName(name);
+            if (!key.isEmpty()) action->setShortcut(key);
+            action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+            tree->addAction(action);
+            return action;
+        };
+        createAction = addAction("saga.hierarchy.create-empty", "Create Empty", QKeySequence(QStringLiteral("Ctrl+Shift+N")));
+        duplicateAction = addAction("saga.hierarchy.duplicate", "Duplicate", QKeySequence(QStringLiteral("Ctrl+D")));
+        deleteAction = addAction("saga.hierarchy.delete", "Delete", QKeySequence(QKeySequence::Delete));
+        unparentAction = addAction("saga.hierarchy.unparent", "Move to Top Level", QKeySequence());
+        QObject::connect(createAction, &QAction::triggered, [this] { CreateEmpty(); });
+        QObject::connect(duplicateAction, &QAction::triggered, [this] { DuplicateSelected(); });
+        QObject::connect(deleteAction, &QAction::triggered, [this] { DeleteSelected(); });
+        QObject::connect(unparentAction, &QAction::triggered, [this]
+        {
+            const auto id = SelectedId();
+            if (id.empty()) return;
+            Edit([&](SceneDocumentTransaction& edit) { return edit.SetParent(id, std::nullopt); }, nullptr);
+            Select(id);
+        });
+        QObject::connect(tree, &QWidget::customContextMenuRequested, [this](const QPoint& at)
+        {
+            if (auto* item = tree->itemAt(at)) tree->setCurrentItem(item);
+            else tree->clearSelection();
+            QMenu menu(tree);
+            menu.addAction(createAction);
+            if (!SelectedId().empty())
+            {
+                menu.addSeparator();
+                menu.addAction(duplicateAction);
+                if (tree->selectedItems().front()->parent()) menu.addAction(unparentAction);
+                menu.addSeparator();
+                menu.addAction(deleteAction);
+            }
+            menu.exec(tree->viewport()->mapToGlobal(at));
+        });
+        // Category colors differ between the light and dark theme.
+        BindThemedIcon(tree, [this](const QIcon&) { RefreshIcons(); }, EditorIcon::Part);
 
         QObject::connect(searchBox, &QLineEdit::textChanged,
             [this](const QString& text)
@@ -74,6 +220,71 @@ struct HierarchyPanel::Impl
         });
     }
 
+    [[nodiscard]] std::string SelectedId() const
+    {
+        const auto selected = tree->selectedItems();
+        return selected.empty() ? std::string{}
+            : selected.front()->data(0, Qt::UserRole + 1).toString().toStdString();
+    }
+
+    /// Runs one scene change through the undo journal. A refusal shows why,
+    /// under the tree, until the next change.
+    bool Edit(const std::function<bool(SceneDocumentTransaction&)>& change, const char* refusal)
+    {
+        notice->setVisible(false);
+        if (!workspace || !workspace->ActiveScene() || !journal) return false;
+        SceneDocumentTransaction edit(*workspace->ActiveScene(), *journal);
+        if (change(edit)) return true;
+        if (refusal)
+        {
+            notice->setText(QString::fromUtf8(refusal));
+            notice->setVisible(true);
+        }
+        return false;
+    }
+
+    void Select(const std::string& entityId)
+    {
+        if (!selection || !workspace || !workspace->ActiveScene() || entityId.empty()) return;
+        selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), entityId));
+    }
+
+    void CreateEmpty()
+    {
+        const auto parent = SelectedId();
+        std::optional<std::string> created;
+        Edit([&](SceneDocumentTransaction& edit)
+        {
+            created = edit.CreateEntity("Empty", parent.empty() ? std::nullopt
+                : std::optional<std::string>(parent), kEmptyComponents);
+            return created.has_value();
+        }, "Could not add an object here.");
+        if (created) Select(*created);
+    }
+
+    void DuplicateSelected()
+    {
+        const auto id = SelectedId();
+        if (id.empty()) return;
+        std::optional<std::string> copy;
+        Edit([&](SceneDocumentTransaction& edit)
+        {
+            copy = edit.DuplicateEntity(id);
+            return copy.has_value();
+        }, "Could not duplicate this object.");
+        if (copy) Select(*copy);
+    }
+
+    void DeleteSelected()
+    {
+        const auto id = SelectedId();
+        if (id.empty()) return;
+        if (Edit([&](SceneDocumentTransaction& edit) { return edit.DeleteEntities({id}); },
+                 "Another object still uses this one (for example as an event target), "
+                 "so it was not deleted.") && selection)
+            selection->ClearSelection();
+    }
+
     void Populate()
     {
         tree->clear();
@@ -86,6 +297,7 @@ struct HierarchyPanel::Impl
             item->setData(0, Qt::UserRole,
                 QVariant::fromValue<qulonglong>(SceneSelectionId(scene.SceneId(), entity.entityId)));
             item->setData(0, Qt::UserRole + 1, QString::fromStdString(entity.entityId));
+            item->setData(0, kIconRole, static_cast<int>(IconForEntity(entity)));
             items.emplace(entity.entityId, item);
         }
         for (const auto& entity : scene.Entities())
@@ -96,6 +308,22 @@ struct HierarchyPanel::Impl
             else tree->addTopLevelItem(item);
         }
         tree->expandAll();
+        RefreshIcons();
+    }
+
+    void RefreshIcons()
+    {
+        if (!tree) return;
+        std::unordered_map<int, QIcon> drawn;
+        const auto matches = tree->findItems("*", Qt::MatchWildcard | Qt::MatchRecursive);
+        for (auto* item : matches)
+        {
+            const QVariant icon = item->data(0, kIconRole);
+            if (!icon.isValid()) continue;
+            auto [it, inserted] = drawn.try_emplace(icon.toInt());
+            if (inserted) it->second = MakeEditorIcon(static_cast<EditorIcon>(icon.toInt()));
+            item->setIcon(0, it->second);
+        }
     }
 
     void SyncSelection(const std::vector<SelectableId>& selected)
@@ -175,6 +403,11 @@ void HierarchyPanel::SetSelectionManager(SelectionManager* mgr)
         { impl->SyncSelection(selection); });
         m_impl->SyncSelection(mgr->GetAll());
     }
+}
+
+void HierarchyPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
+{
+    m_impl->journal = journal;
 }
 
 void HierarchyPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace)

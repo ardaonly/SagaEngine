@@ -40,7 +40,7 @@ ColorPalette MakeSwissLightPalette()
     p.muted              = Rgb(0x6b6b70);
     p.faint              = Rgb(0x9a9a9f);
     p.onText             = Rgb(0xffffff);
-    p.accent             = Rgb(0x2350d8);
+    p.accent             = Rgb(0x1f5eff);  // Saga blue, the one accent
     p.accentSoft         = Rgb(0xe8eefc);
     p.onAccent           = Rgb(0xffffff);
     p.sidebar            = Rgb(0x16161a);
@@ -68,7 +68,7 @@ ColorPalette MakeSwissDarkPalette()
     p.muted              = Rgb(0x9a9aa1);
     p.faint              = Rgb(0x6b6b72);
     p.onText             = Rgb(0x111113);
-    p.accent             = Rgb(0x5b82ff);
+    p.accent             = Rgb(0x1f5eff);
     p.accentSoft         = Rgb(0x1d2747);
     p.onAccent           = Rgb(0xffffff);
     p.sidebar            = Rgb(0x0b0b0d);

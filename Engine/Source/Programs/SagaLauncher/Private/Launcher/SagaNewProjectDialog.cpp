@@ -29,9 +29,9 @@ struct TemplateChoice
 
 constexpr TemplateChoice kTemplates[] = {
     {SagaEditor::ProjectTemplateId::StarterArena, "First game",
-     "A small arena with a player, a goal and a score. Play it, then change it."},
-    {SagaEditor::ProjectTemplateId::ArenaRush, "Arena Rush",
-     "A larger sample game with rounds, challenges and packages."},
+     "A small arena with a door that opens when you press E. Play it, then change it."},
+    {SagaEditor::ProjectTemplateId::Empty, "Empty",
+     "A ground, a light, a camera and a player start. Build from there."},
 };
 
 QString FolderNameProblem(const QString& name)
@@ -96,7 +96,7 @@ SagaNewProjectDialog::SagaNewProjectDialog(
         auto* chip = new QPushButton(QString::fromLatin1(choice.label), this);
         chip->setObjectName(QStringLiteral("SagaNewProjectTemplate.%1")
             .arg(choice.id == SagaEditor::ProjectTemplateId::StarterArena ?
-                 QStringLiteral("starter-arena") : QStringLiteral("arena-rush")));
+                 QStringLiteral("starter-arena") : QStringLiteral("empty")));
         chip->setCheckable(true);
         SagaEditor::SetButtonKind(chip, "chip");
         templates_->addButton(chip, static_cast<int>(choice.id));

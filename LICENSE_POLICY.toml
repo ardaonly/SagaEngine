@@ -475,24 +475,6 @@ effective_commit = ""
 notes = "Upstream Inter 4.1 and JetBrains Mono 2.304 font files used by the editor UI, retained unmodified with their exact licenses and checksummed provenance."
 
 [[domains]]
-id = "editor-icon-font"
-priority = 1300
-paths = ["Engine/Content/Editor/Fonts/Lucide/**"]
-required = true
-domain_owner = "upstream"
-rights_holder_refs = []
-current_license_mode = "fixed-spdx"
-resolution_requirement = "upstream-evidence-required"
-current_license_expression = "ISC AND MIT"
-target_license_mode = "fixed-spdx"
-target_license_expression = "ISC AND MIT"
-provenance_review = "cleared"
-licensing_authority_review = "upstream-controlled"
-migration_status = "unchanged"
-effective_commit = ""
-notes = "Upstream Lucide 1.88.0 icon font (ISC; icons derived from Feather under MIT) used for editor line icons, retained unmodified with its exact license and checksummed provenance."
-
-[[domains]]
 id = "saga-content"
 priority = 200
 paths = ["Samples/**/Content/**"]

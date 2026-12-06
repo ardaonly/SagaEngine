@@ -2,8 +2,13 @@
 
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 
+#include "SagaEngine/Math/MathConstants.h"
+#include "SagaEngine/Math/Quat.h"
+
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <set>
 #include <map>
@@ -279,6 +284,98 @@ Json* FindEntityJson(Json& root, std::string_view id)
         if (entity.value("entityId", std::string{}) == id) return &entity;
     return nullptr;
 }
+
+/// "Red Door" -> "red-door"; empty or symbol-only names become "entity".
+std::string SlugFromName(std::string_view name)
+{
+    std::string slug;
+    for (const unsigned char c : name)
+    {
+        if (std::isalnum(c)) slug.push_back(static_cast<char>(std::tolower(c)));
+        else if (!slug.empty() && slug.back() != '-') slug.push_back('-');
+    }
+    while (!slug.empty() && slug.back() == '-') slug.pop_back();
+    return slug.empty() ? std::string{"entity"} : slug;
+}
+
+std::string UniqueValue(const std::string& base, const std::set<std::string>& taken)
+{
+    if (!taken.contains(base)) return base;
+    for (int index = 2;; ++index)
+    {
+        auto candidate = base + "-" + std::to_string(index);
+        if (!taken.contains(candidate)) return candidate;
+    }
+}
+
+/// "Door" -> "Door (1)", "Door (1)" -> "Door (2)", skipping names in use.
+std::string NextCopyName(const std::string& name, const std::set<std::string>& taken)
+{
+    auto stem = name;
+    if (stem.size() > 4 && stem.back() == ')')
+    {
+        const auto open = stem.rfind(" (");
+        if (open != std::string::npos && open + 2 < stem.size() - 1 &&
+            std::all_of(stem.begin() + static_cast<std::ptrdiff_t>(open) + 2, stem.end() - 1,
+                [](unsigned char c) { return std::isdigit(c) != 0; }))
+            stem = stem.substr(0, open);
+    }
+    for (int index = 1;; ++index)
+    {
+        auto candidate = stem + " (" + std::to_string(index) + ")";
+        if (!taken.contains(candidate)) return candidate;
+    }
+}
+
+std::set<std::string> EntityIds(const Json& root)
+{
+    std::set<std::string> ids;
+    for (const auto& entity : root["entities"]) ids.insert(entity.value("entityId", std::string{}));
+    return ids;
+}
+
+/// The entity and every entity parented under it, directly or not.
+std::set<std::string> Subtree(const Json& root, const std::set<std::string>& roots)
+{
+    auto result = roots;
+    for (bool grew = true; grew;)
+    {
+        grew = false;
+        for (const auto& entity : root["entities"])
+        {
+            const auto parent = entity.value("parentEntityId", std::string{});
+            if (!parent.empty() && result.contains(parent) &&
+                result.insert(entity.value("entityId", std::string{})).second)
+                grew = true;
+        }
+    }
+    return result;
+}
+
+double CleanDegrees(double degrees) noexcept
+{
+    const double rounded = std::round(degrees * 1000.0) / 1000.0;
+    return rounded == 0.0 ? 0.0 : rounded;
+}
+}
+
+std::array<double, 3> RotationToEulerDegrees(const std::array<double, 4>& rotation) noexcept
+{
+    const SagaEngine::Math::Quat quat{static_cast<float>(rotation[0]), static_cast<float>(rotation[1]),
+                                      static_cast<float>(rotation[2]), static_cast<float>(rotation[3])};
+    const auto radians = quat.Normalized().ToEulerAngles();
+    constexpr double toDegrees = 180.0 / SagaEngine::Math::kPiD;
+    return {CleanDegrees(radians.x * toDegrees), CleanDegrees(radians.y * toDegrees),
+            CleanDegrees(radians.z * toDegrees)};
+}
+
+std::array<double, 4> EulerDegreesToRotation(const std::array<double, 3>& degrees) noexcept
+{
+    constexpr double toRadians = SagaEngine::Math::kPiD / 180.0;
+    const auto quat = SagaEngine::Math::Quat::FromEuler(static_cast<float>(degrees[0] * toRadians),
+                                                        static_cast<float>(degrees[1] * toRadians),
+                                                        static_cast<float>(degrees[2] * toRadians));
+    return {quat.x, quat.y, quat.z, quat.w};
 }
 
 struct SceneDocument::Impl
@@ -290,9 +387,11 @@ struct SceneDocument::Impl
     std::map<ChangeSubscription, ChangeCallback> callbacks;
     ChangeSubscription nextSubscription = 1;
 
-    explicit Impl(std::filesystem::path path)
+    // The id is built before the path is moved: argument evaluation order is
+    // unspecified, and MSVC moved the path first, leaving the id "scene:".
+    explicit Impl(const std::filesystem::path& path)
         : text("scene:" + path.filename().string(), DocumentKind::Scene,
-               std::move(path), 1, true, ValidateScene) {}
+               path, 1, true, ValidateScene) {}
 };
 
 SceneDocument::SceneDocument(std::filesystem::path sourcePath)
@@ -383,6 +482,131 @@ bool SceneDocument::SetTransform(std::string_view entityId,
     return false;
 }
 
+std::optional<std::string> SceneDocument::CreateEntity(
+    std::string name, std::optional<std::string> parentEntityId,
+    std::string_view componentsJson)
+{
+    if (name.empty() || impl_->root.is_null()) return std::nullopt;
+    Json components;
+    try { components = Json::parse(componentsJson); }
+    catch (const Json::exception&) { return std::nullopt; }
+    if (!components.is_array()) return std::nullopt;
+    auto next = impl_->root;
+    const auto id = UniqueValue(SlugFromName(name), EntityIds(next));
+    Json entity = {{"entityId", id}, {"name", std::move(name)},
+                   {"components", std::move(components)}};
+    if (parentEntityId) entity["parentEntityId"] = *parentEntityId;
+    next["entities"].push_back(std::move(entity));
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n") || !RefreshReadModel())
+        return std::nullopt;
+    return id;
+}
+
+bool SceneDocument::DeleteEntities(const std::vector<std::string>& entityIds)
+{
+    if (entityIds.empty() || impl_->root.is_null()) return false;
+    for (const auto& id : entityIds)
+        if (!FindEntity(id)) return false;
+    auto next = impl_->root;
+    const auto removed = Subtree(next, {entityIds.begin(), entityIds.end()});
+    auto& entities = next["entities"];
+    entities.erase(std::remove_if(entities.begin(), entities.end(), [&](const Json& entity)
+        { return removed.contains(entity.value("entityId", std::string{})); }),
+        entities.end());
+    // The scene validator refuses a scene whose remaining entities still
+    // name a removed one, so a referenced entity is not deleted.
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+    return RefreshReadModel();
+}
+
+std::optional<std::string> SceneDocument::DuplicateEntity(std::string_view entityId)
+{
+    if (!FindEntity(entityId) || impl_->root.is_null()) return std::nullopt;
+    auto next = impl_->root;
+    const auto copied = Subtree(next, {std::string(entityId)});
+    auto takenIds = EntityIds(next);
+    std::set<std::string> takenNames;
+    std::set<std::string> takenAttachments;
+    for (const auto& entity : next["entities"])
+    {
+        takenNames.insert(entity.value("name", std::string{}));
+        for (const auto& component : entity["components"])
+            if (component.contains("attachmentId"))
+                takenAttachments.insert(component.value("attachmentId", std::string{}));
+    }
+    // New ids for every copied entity and behavior attachment, so references
+    // inside the copy point at the copy and never at the original.
+    std::map<std::string, std::string> entityMap;
+    std::map<std::string, std::string> attachmentMap;
+    std::size_t lastIndex = 0;
+    for (std::size_t index = 0; index < next["entities"].size(); ++index)
+    {
+        const auto& entity = next["entities"][index];
+        const auto id = entity.value("entityId", std::string{});
+        if (!copied.contains(id)) continue;
+        lastIndex = index;
+        entityMap[id] = UniqueValue(id, takenIds);
+        takenIds.insert(entityMap[id]);
+        for (const auto& component : entity["components"])
+            if (component.contains("attachmentId"))
+            {
+                const auto attachment = component.value("attachmentId", std::string{});
+                attachmentMap[attachment] = UniqueValue(attachment, takenAttachments);
+                takenAttachments.insert(attachmentMap[attachment]);
+            }
+    }
+    auto remap = [](Json& object, std::string_view field,
+                    const std::map<std::string, std::string>& map)
+    {
+        const auto found = object.find(std::string(field));
+        if (found == object.end() || !found->is_string()) return;
+        const auto mapped = map.find(found->get<std::string>());
+        if (mapped != map.end()) *found = mapped->second;
+    };
+    Json copies = Json::array();
+    for (const auto& entity : next["entities"])
+    {
+        if (!copied.contains(entity.value("entityId", std::string{}))) continue;
+        auto copy = entity;
+        remap(copy, "entityId", entityMap);
+        remap(copy, "parentEntityId", entityMap);
+        if (copy["entityId"] == entityMap.at(std::string(entityId)))
+        {
+            copy["name"] = NextCopyName(copy.value("name", std::string{}), takenNames);
+            takenNames.insert(copy["name"].get<std::string>());
+        }
+        for (auto& component : copy["components"])
+        {
+            remap(component, "attachmentId", attachmentMap);
+            remap(component, "targetAttachmentId", attachmentMap);
+            remap(component, "sourceEntityId", entityMap);
+            remap(component, "targetEntityId", entityMap);
+        }
+        copies.push_back(std::move(copy));
+    }
+    auto& entities = next["entities"];
+    entities.insert(entities.begin() + static_cast<std::ptrdiff_t>(lastIndex) + 1,
+                    copies.begin(), copies.end());
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n") || !RefreshReadModel())
+        return std::nullopt;
+    return entityMap.at(std::string(entityId));
+}
+
+bool SceneDocument::SetParent(std::string_view entityId,
+                              std::optional<std::string> parentEntityId)
+{
+    if (parentEntityId && (*parentEntityId == entityId || !FindEntity(*parentEntityId)))
+        return false;
+    auto next = impl_->root;
+    auto* entity = FindEntityJson(next, entityId);
+    if (!entity) return false;
+    if (parentEntityId) (*entity)["parentEntityId"] = *parentEntityId;
+    else entity->erase("parentEntityId");
+    // A move under one of its own children is a cycle; the validator refuses it.
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+    return RefreshReadModel();
+}
+
 DocumentSaveStatus SceneDocument::Save() { return impl_->text.Save(); }
 bool SceneDocument::Reload() { return impl_->text.Reload() && RefreshReadModel(); }
 DocumentExternalChangeState SceneDocument::CheckExternalChange() { return impl_->text.CheckExternalChange(); }
@@ -391,6 +615,9 @@ bool SceneDocument::CanUndo() const noexcept { return impl_->text.CanUndo(); }
 bool SceneDocument::CanRedo() const noexcept { return impl_->text.CanRedo(); }
 bool SceneDocument::Undo() { return impl_->text.Undo() && RefreshReadModel(); }
 bool SceneDocument::Redo() { return impl_->text.Redo() && RefreshReadModel(); }
+const DocumentRecoverySnapshot& SceneDocument::Recovery() const noexcept { return impl_->text.Recovery(); }
+bool SceneDocument::RecoverAsDirtyBuffer() { return impl_->text.RecoverAsDirtyBuffer() && RefreshReadModel(); }
+bool SceneDocument::DiscardRecovery() { return impl_->text.DiscardRecovery(); }
 
 SceneDocument::ChangeSubscription SceneDocument::SubscribeChanges(ChangeCallback callback)
 {

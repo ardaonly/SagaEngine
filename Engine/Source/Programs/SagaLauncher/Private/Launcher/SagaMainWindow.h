@@ -59,11 +59,13 @@ private:
     void ApplyTheme(const std::string& name);
     void RefreshRecents();
     void RefreshEditorProjectPresentation();
+    void RefreshWindowTitle();
 
     std::filesystem::path executable_;
     std::filesystem::path initialProject_;
     std::string authoringMode_;
     SagaMainWindowState state_ = SagaMainWindowState::Home;
+    bool editorDirty_ = false;
     QStackedWidget* stack_ = nullptr;
     QWidget* home_ = nullptr;
     QListWidget* recents_ = nullptr;

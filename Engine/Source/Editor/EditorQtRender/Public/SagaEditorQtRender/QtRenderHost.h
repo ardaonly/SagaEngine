@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEditor/Viewport/ViewportCamera.h"
 #include "SagaEngine/Platform/IWindow.h"
@@ -66,6 +67,9 @@ public:
     void Resize(std::uint32_t width, std::uint32_t height, float devicePixelRatio);
     void Show();
     void Hide();
+    /// Uploads the scene's meshes and materials. When every mesh and material
+    /// is already uploaded from the same content, only the entities change,
+    /// so moving an object does not reload anything.
     [[nodiscard]] bool LoadScene(const EditorRenderSceneSnapshot& snapshot,
                                  const std::filesystem::path& cookedContentRoot);
     [[nodiscard]] bool RequestFrame(const ViewportCamera& camera);
@@ -76,6 +80,9 @@ public:
     [[nodiscard]] std::optional<std::string> Pick(float pixelX, float pixelY,
                                                    const ViewportCamera& camera) const;
     void SetHighlightedEntity(std::string sceneEntityId);
+    /// Lines drawn over the scene on every frame, in surface pixels, such as
+    /// the transform gizmo. An empty list draws nothing.
+    void SetOverlayLines(std::vector<TransformGizmoLine> lines);
     void DeviceLost();
     [[nodiscard]] bool Recover(const QtRenderSurface& surface);
     void Detach();

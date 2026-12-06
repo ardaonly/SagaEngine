@@ -34,6 +34,9 @@ public:
     [[nodiscard]] bool CanRedo() const noexcept override;
     [[nodiscard]] bool Undo() override;
     [[nodiscard]] bool Redo() override;
+    [[nodiscard]] const DocumentRecoverySnapshot& Recovery() const noexcept;
+    [[nodiscard]] bool RecoverAsDirtyBuffer();
+    [[nodiscard]] bool DiscardRecovery();
     [[nodiscard]] ChangeSubscription SubscribeChanges(ChangeCallback callback);
     void UnsubscribeChanges(ChangeSubscription subscription);
 
@@ -103,6 +106,9 @@ public:
     [[nodiscard]] bool CanRedo() const noexcept override;
     [[nodiscard]] bool Undo() override;
     [[nodiscard]] bool Redo() override;
+    [[nodiscard]] const DocumentRecoverySnapshot& Recovery() const noexcept;
+    [[nodiscard]] bool RecoverAsDirtyBuffer();
+    [[nodiscard]] bool DiscardRecovery();
     [[nodiscard]] ChangeSubscription SubscribeChanges(ChangeCallback callback);
     void UnsubscribeChanges(ChangeSubscription subscription);
 

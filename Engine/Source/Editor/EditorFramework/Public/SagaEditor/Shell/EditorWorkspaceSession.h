@@ -35,6 +35,8 @@ struct EditorWorkspaceSessionConfig
     std::filesystem::path runtimeExecutable;
     std::function<void()> returnHome;
     std::function<void()> workspaceChanged;
+    /// Called when the project gains or loses unsaved changes.
+    std::function<void(bool dirty)> dirtyChanged;
     ProjectWorkflowPrompts projectWorkflowPrompts;
     std::string layoutPreset = "Default";
     bool registerDefaultPanels = true;

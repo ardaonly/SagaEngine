@@ -93,23 +93,23 @@ def test_template_create_rejects_tampered_plan_without_destination() -> None:
         assert report["diagnostics"][0]["code"] == "Project.Template.CreateFailed"
         assert not list(root.glob(".MustRemainAbsent.saga-staging-*"))
 
-def test_arena_rush_template_identity_and_substitution() -> None:
+def test_empty_template_identity_and_substitution() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        destination = root / "EnergyChallenge"
-        plan_path = root / "arena-plan.json"
-        report_path = root / "arena-create.json"
+        destination = root / "Playground"
+        plan_path = root / "empty-plan.json"
+        report_path = root / "empty-create.json"
         planned = run_cli(
             "template-plan",
-            "--template-id", "arena-rush",
-            "--template", str(REPO_ROOT / "Samples/ArenaRush"),
+            "--template-id", "empty",
+            "--template", str(REPO_ROOT / "Samples/EmptyProject"),
             "--destination", str(destination),
-            "--display-name", "My Energy Challenge",
+            "--display-name", "My Playground",
             "--out", str(plan_path),
         )
         assert planned.returncode == 0, planned.stderr + planned.stdout
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
-        assert plan["templateId"] == "arena-rush"
+        assert plan["templateId"] == "empty"
         assert plan["declaredSubstitutions"] == ["displayName", "projectId"]
         created = run_cli(
             "template-create", "--plan", str(plan_path),
@@ -120,12 +120,12 @@ def test_arena_rush_template_identity_and_substitution() -> None:
         )
         assert created.returncode == 0, created.stderr + created.stdout
         manifest = json.loads(
-            (destination / "ArenaRush.sagaproj").read_text(encoding="utf-8")
+            (destination / "EmptyProject.sagaproj").read_text(encoding="utf-8")
         )
         assert manifest["projectId"] == plan["projectId"]
-        assert manifest["displayName"] == "My Energy Challenge"
-        assert (destination / "Scripts/ArenaRushGameMode.cs").is_file()
-        assert (destination / "Content/UI/ThirdParty/DejaVu/DejaVuSans.ttf").is_file()
+        assert manifest["displayName"] == "My Playground"
+        assert (destination / "Scenes/Main.sagascene").is_file()
+        assert not (destination / "Scripts").exists()
         assert json.loads(report_path.read_text(encoding="utf-8"))["status"] == "Passed"
 
 def test_arena_rush_source_truth_and_structural_failures() -> None:

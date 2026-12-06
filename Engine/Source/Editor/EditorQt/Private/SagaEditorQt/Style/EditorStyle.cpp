@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file EditorStyle.cpp
-/// @brief Bundled fonts, line icons and style-role helpers.
+/// @brief Bundled editor content, themed icons and style-role helpers.
 
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
 
 #include <QAbstractButton>
 #include <QEvent>
-#include <QGuiApplication>
 #include <QFontDatabase>
 #include <QLabel>
-#include <QPainter>
-#include <QPixmap>
-#include <QStringList>
 #include <QStyle>
 #include <QWidget>
 
@@ -26,21 +22,16 @@ namespace SagaEditor
 {
 namespace
 {
-QString& IconFamily()
-{
-    static QString family;
-    return family;
-}
-
-/// Redraws a line icon whenever the application palette changes, so icons
-/// follow a theme switch. Lives as a child of the widget it watches.
+/// Redraws an icon whenever the theme switches between light and dark.
+/// Lives as a child of the widget it watches.
 class ThemedIconBinding final : public QObject
 {
 public:
     ThemedIconBinding(QWidget* watched, std::function<void(const QIcon&)> apply,
-                      EditorIcon icon, QPalette::ColorRole role, int pixelSize)
-        : QObject(watched), apply_(std::move(apply)), icon_(icon), role_(role),
-          pixelSize_(pixelSize)
+                      EditorIcon icon, EditorIconSurface surface, EditorIconColor color,
+                      int pixelSize)
+        : QObject(watched), apply_(std::move(apply)), icon_(icon), surface_(surface),
+          color_(color), pixelSize_(pixelSize)
     {
         watched->installEventFilter(this);
         Redraw();
@@ -57,18 +48,19 @@ public:
 private:
     void Redraw()
     {
-        const QColor color = QGuiApplication::palette().color(QPalette::Active, role_);
-        if (color == drawnWith_)
+        const int dark = IsDarkTheme() ? 1 : 0;
+        if (dark == drawnDark_)
             return;
-        drawnWith_ = color;
-        apply_(MakeEditorIcon(icon_, color, pixelSize_));
+        drawnDark_ = dark;
+        apply_(MakeEditorIcon(icon_, surface_, color_, pixelSize_));
     }
 
     std::function<void(const QIcon&)> apply_;
     EditorIcon icon_;
-    QPalette::ColorRole role_;
+    EditorIconSurface surface_;
+    EditorIconColor color_;
     int pixelSize_;
-    QColor drawnWith_;
+    int drawnDark_ = -1;
 };
 
 void Repolish(QWidget* widget)
@@ -79,16 +71,18 @@ void Repolish(QWidget* widget)
 }
 } // namespace
 
-bool LoadBundledEditorFonts(const std::filesystem::path& executablePath)
+bool InitializeEditorContent(const std::filesystem::path& executablePath)
 {
-    const std::filesystem::path root =
-        executablePath.parent_path().parent_path() / "content" / "editor" / "fonts";
-    std::error_code error;
-    if (!std::filesystem::is_directory(root, error))
-        return false;
+    const std::filesystem::path content =
+        executablePath.parent_path().parent_path() / "content" / "editor";
+    SetEditorContentRoot(content);
 
+    std::error_code error;
+    const std::filesystem::path fontRoot = content / "fonts";
+    if (!std::filesystem::is_directory(fontRoot, error))
+        return false;
     std::vector<std::filesystem::path> fonts;
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(root, error))
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(fontRoot, error))
         if (entry.is_regular_file() && entry.path().extension() == ".ttf")
             fonts.push_back(entry.path());
     if (error || fonts.empty())
@@ -97,22 +91,9 @@ bool LoadBundledEditorFonts(const std::filesystem::path& executablePath)
 
     bool allLoaded = true;
     for (const auto& font : fonts)
-    {
-        const int id = QFontDatabase::addApplicationFont(
-            QString::fromStdWString(font.wstring()));
-        if (id < 0)
-        {
-            allLoaded = false;
-            continue;
-        }
-        if (font.parent_path().filename() == "Lucide")
-        {
-            const QStringList families = QFontDatabase::applicationFontFamilies(id);
-            if (!families.isEmpty())
-                IconFamily() = families.front();
-        }
-    }
-    return allLoaded && !IconFamily().isEmpty();
+        allLoaded = QFontDatabase::addApplicationFont(
+            QString::fromStdWString(font.wstring())) >= 0 && allLoaded;
+    return allLoaded && std::filesystem::is_directory(content / "icons", error);
 }
 
 void SetStyleRole(QWidget* widget, const char* role)
@@ -146,48 +127,12 @@ QLabel* MakeKickerLabel(const QString& text, QWidget* parent)
     return label;
 }
 
-QString EditorIconGlyph(EditorIcon icon)
-{
-    return QString(QChar(static_cast<char16_t>(icon)));
-}
-
-QFont EditorIconFont(int pixelSize)
-{
-    QFont font(IconFamily());
-    font.setPixelSize(pixelSize);
-    font.setStyleStrategy(QFont::NoFontMerging);
-    return font;
-}
-
-QIcon MakeEditorIcon(EditorIcon icon, const QColor& color, int pixelSize)
-{
-    QIcon result;
-    // Without the bundled icon font the glyph would draw as a box.
-    if (IconFamily().isEmpty())
-        return result;
-    // Draw at 1x and 2x so the icon stays sharp on high-DPI screens.
-    for (const qreal scale : {1.0, 2.0})
-    {
-        const int side = static_cast<int>(pixelSize * scale);
-        QPixmap pixmap(side, side);
-        pixmap.fill(Qt::transparent);
-        QPainter painter(&pixmap);
-        painter.setRenderHint(QPainter::TextAntialiasing);
-        painter.setPen(color);
-        painter.setFont(EditorIconFont(side));
-        painter.drawText(pixmap.rect(), Qt::AlignCenter, EditorIconGlyph(icon));
-        painter.end();
-        pixmap.setDevicePixelRatio(scale);
-        result.addPixmap(pixmap);
-    }
-    return result;
-}
-
 void BindThemedIcon(QWidget* watched, std::function<void(const QIcon&)> apply,
-                    EditorIcon icon, QPalette::ColorRole role, int pixelSize)
+                    EditorIcon icon, EditorIconSurface surface, EditorIconColor color,
+                    int pixelSize)
 {
     if (!watched || !apply) return;
-    new ThemedIconBinding(watched, std::move(apply), icon, role, pixelSize);
+    new ThemedIconBinding(watched, std::move(apply), icon, surface, color, pixelSize);
 }
 
 } // namespace SagaEditor

@@ -1,0 +1,26 @@
+{
+  "assetId": "empty-project.ground",
+  "geometry": {
+    "dimensions": [
+      32,
+      32
+    ],
+    "shape": "plane"
+  },
+  "kind": "primitive",
+  "material": {
+    "baseColor": [
+      0.55,
+      0.56,
+      0.54,
+      1
+    ],
+    "shaderDependency": "renderer.solid"
+  },
+  "provenance": {
+    "author": "SagaEngine contributors",
+    "license": "MIT",
+    "origin": "SagaEngine empty project template"
+  },
+  "schemaVersion": 1
+}

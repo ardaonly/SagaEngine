@@ -207,7 +207,7 @@ internal static partial class Program
         Console.Error.WriteLine("SagaProjectKit CLI");
         Console.Error.WriteLine("Usage:");
         Console.Error.WriteLine("  sagaproject validate --project <path> --out <report>");
-        Console.Error.WriteLine("  sagaproject template-plan --template-id <starter-arena|arena-rush> --template <seed> --destination <path> [--display-name <name>] --out <plan>");
+        Console.Error.WriteLine("  sagaproject template-plan --template-id <starter-arena|empty> --template <seed> --destination <path> [--display-name <name>] --out <plan>");
         Console.Error.WriteLine("  sagaproject template-create --plan <plan> --dotnet-host <private-dotnet> --sagapack-dll <sagapack.dll> --engine-root <root> --runtime-bridge <dll> --out <report>");
         Console.Error.WriteLine("  sagaproject resolve --project <path> --out <report>");
         Console.Error.WriteLine("  sagaproject doctor --project <path> --out <report>");

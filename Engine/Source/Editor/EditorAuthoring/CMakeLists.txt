@@ -18,6 +18,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Authoring/ScriptPatchReviewWorkflowView.cpp
         Private/SagaEditor/Authoring/ProjectReadinessView.cpp
         Private/SagaEditor/Authoring/ViewNavigationWorkflowState.cpp
+        Private/SagaEditor/Gizmos/TransformGizmo.cpp
         Private/SagaEditor/InspectorEditing/ComponentEditorRegistry.cpp
         Private/SagaEditor/InspectorEditing/InspectorBinder.cpp
         Private/SagaEditor/Standalone/StandaloneBuildCoordinator.cpp
@@ -39,6 +40,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Scripting/SagaScriptLanguageServiceSession.cpp
         Private/SagaEditor/VisualBlocks/ControlledBlockEditController.cpp
         Private/SagaEditor/Workspace/EditorDocumentWorkspace.cpp
+        Private/SagaEditor/Workspace/ProjectViewState.cpp
         Private/SagaEditor/Viewport/CameraController.cpp
         Private/SagaEditor/Viewport/EditorRenderSceneSnapshot.cpp
         Private/SagaEditor/Viewport/GizmoHandle.cpp
@@ -96,6 +98,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Viewport/ViewportContentBuildCoordinator.h
         Public/SagaEditor/WorldEditing/WorldCellEditor.h
         Public/SagaEditor/Workspace/EditorDocumentWorkspace.h
+        Public/SagaEditor/Workspace/ProjectViewState.h
 )
 
 saga_register_module_tests(EditorAuthoring
@@ -116,6 +119,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/RuntimeProcessControllerTests.cpp
         Tests/SceneDocumentTests.cpp
         Tests/EditorDocumentWorkspaceTests.cpp
+        Tests/ProjectViewStateTests.cpp
         Tests/SceneDocumentTransactionTests.cpp
         Tests/SceneSelectionIdentityTests.cpp
         Tests/ScriptAnalysisCoordinatorTests.cpp
@@ -123,6 +127,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/ControlledBlockEditControllerTests.cpp
         Tests/ViewportCameraTests.cpp
         Tests/EditorRenderSceneSnapshotTests.cpp
+        Tests/TransformGizmoTests.cpp
         Tests/ViewportRayTests.cpp
         Tests/ViewportContentBuildCoordinatorTests.cpp
 )

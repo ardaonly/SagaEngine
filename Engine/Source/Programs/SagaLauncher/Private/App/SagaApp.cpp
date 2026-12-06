@@ -143,7 +143,7 @@ int SagaApp::Run(int argc,
     QApplication qtApp(argc, argv);
     // Inter, JetBrains Mono and the icon font ship with Saga; register them
     // before the first theme is applied.
-    (void)SagaEditor::LoadBundledEditorFonts(config.executablePath);
+    (void)SagaEditor::InitializeEditorContent(config.executablePath);
     SagaMainWindow window(config.executablePath, config.workflowProjectPath,
                           config.authoringMode);
     window.show();

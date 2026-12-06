@@ -8,6 +8,8 @@
 #include "SagaEditor/Panels/CodeBoxPanel.h"
 #include "SagaEditor/Panels/PackagesPanel.h"
 #include "SagaEditor/Panels/PerformanceTransitionPanel.h"
+#include "SagaEditor/Panels/WorldViewportPanel.h"
+#include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Packages/PackageAuthoring.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
@@ -16,13 +18,16 @@
 
 #include <gtest/gtest.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QComboBox>
 #include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
@@ -32,6 +37,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -123,6 +129,162 @@ TEST(QtAuthoringPanelsTests, HierarchySelectionDrivesCanonicalInspector)
     auto* inspectorWidget = inspector.Widget();
     EXPECT_FALSE(inspectorWidget->findChildren<QLineEdit*>().empty());
     hierarchy.OnShutdown(); inspector.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, InspectorEditsTransformInDegreesOneAxisAtATime)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    auto* widget = inspector.Widget();
+    auto* yaw = widget->findChild<QDoubleSpinBox*>("SagaInspectorRotationY");
+    auto* positionX = widget->findChild<QDoubleSpinBox*>("SagaInspectorPositionX");
+    ASSERT_NE(yaw, nullptr);
+    ASSERT_NE(positionX, nullptr);
+    EXPECT_EQ(yaw->suffix(), QString(QChar(0x00B0)));
+    EXPECT_DOUBLE_EQ(yaw->value(), 0.0);
+
+    yaw->setValue(90.0);
+    const auto* door = fixture.workspace.ActiveScene()->FindEntity("door");
+    EXPECT_NEAR(door->transform->rotation[1], std::sqrt(0.5), 1.0e-6);
+    EXPECT_NEAR(door->transform->rotation[3], std::sqrt(0.5), 1.0e-6);
+    EXPECT_EQ(journal.GetUndoLabel(), "Edit Transform");
+
+    positionX->setValue(2.5);
+    QApplication::processEvents();
+    door = fixture.workspace.ActiveScene()->FindEntity("door");
+    EXPECT_DOUBLE_EQ(door->transform->position[0], 2.5);
+    EXPECT_NEAR(door->transform->rotation[1], std::sqrt(0.5), 1.0e-6) << "other values stay";
+    EXPECT_EQ(widget->findChild<QDoubleSpinBox*>("SagaInspectorPositionX"), positionX)
+        << "a value edit keeps the editors in place";
+
+    journal.Undo();
+    QApplication::processEvents();
+    EXPECT_DOUBLE_EQ(positionX->value(), 0.0);
+    EXPECT_NEAR(yaw->value(), 90.0, 0.01);
+    const auto labels = widget->findChildren<QLabel*>();
+    EXPECT_TRUE(std::none_of(labels.begin(), labels.end(),
+        [](const QLabel* label) { return label->text().contains("\"Transform\""); }))
+        << "the transform is not repeated as raw component text";
+    inspector.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, ViewportGizmoDragIsOneUndoableMove)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::WorldViewportPanel viewport;
+    viewport.SetDocumentWorkspace(&fixture.workspace);
+    viewport.SetSelectionManager(&selection);
+    viewport.SetUndoRedoStack(&journal);
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    surface->resize(800, 600);
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+
+    // The viewport's starting camera.
+    SagaEditor::ViewportCamera camera;
+    camera.pivot = {0.0f, 1.0f, 0.0f};
+    camera.orbitRadius = 10.0f;
+    camera.yawRadians = 0.0;
+    camera.pitchRadians = -0.25;
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, 600.0f);
+    const auto pixel = [&](float x)
+    {
+        const auto at = SagaEditor::WorldToScreen(camera, {x, 0.0f, 0.0f}, 800.0f, 600.0f);
+        EXPECT_TRUE(at.has_value());
+        return QPointF((*at)[0], (*at)[1]);
+    };
+    const float grab = config.axisLength * 0.7f;
+    const auto send = [&](QEvent::Type type, QPointF at, Qt::MouseButtons buttons)
+    {
+        QMouseEvent event(type, at, surface->mapToGlobal(at), Qt::LeftButton, buttons, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    send(QEvent::MouseButtonPress, pixel(grab), Qt::LeftButton);
+    send(QEvent::MouseMove, pixel(grab + 1.0f), Qt::LeftButton);
+    send(QEvent::MouseMove, pixel(grab + 2.0f), Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, pixel(grab + 2.0f), Qt::NoButton);
+
+    const auto* door = fixture.workspace.ActiveScene()->FindEntity("door");
+    EXPECT_NEAR(door->transform->position[0], 2.0, 0.01);
+    EXPECT_NEAR(door->transform->position[1], 0.0, 1.0e-4);
+    EXPECT_EQ(journal.GetUndoLabel(), "Edit Transform");
+    journal.Undo();
+    EXPECT_DOUBLE_EQ(fixture.workspace.ActiveScene()->FindEntity("door")->transform->position[0], 0.0);
+    EXPECT_FALSE(journal.CanUndo()) << "the drag was a single step";
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door"))
+        << "releasing a drag does not pick another entity";
+    viewport.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, HierarchyEditsAreUndoableSceneSteps)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    hierarchy.SetUndoRedoStack(&journal);
+    hierarchy.OnInit();
+    auto* tree = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyTree");
+    ASSERT_NE(tree, nullptr);
+    const auto action = [&](const char* name)
+    {
+        auto* found = tree->findChild<QAction*>(name);
+        EXPECT_NE(found, nullptr) << name;
+        return found;
+    };
+    const auto select = [&](const char* name)
+    {
+        const auto items = tree->findItems(name, Qt::MatchExactly | Qt::MatchRecursive);
+        ASSERT_EQ(items.size(), 1) << name;
+        tree->setCurrentItem(items.front());
+    };
+    const auto count = [&] { return fixture.workspace.ActiveScene()->Entities().size(); };
+
+    EXPECT_EQ(action("saga.hierarchy.duplicate")->shortcut(), QKeySequence(QStringLiteral("Ctrl+D")));
+    EXPECT_EQ(action("saga.hierarchy.delete")->shortcut(), QKeySequence(QKeySequence::Delete));
+
+    select("Door");
+    action("saga.hierarchy.duplicate")->trigger();
+    ASSERT_EQ(count(), 3U);
+    EXPECT_EQ(tree->findItems("Door (1)", Qt::MatchExactly | Qt::MatchRecursive).size(), 1);
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door-2"))
+        << "the copy is selected";
+
+    action("saga.hierarchy.unparent")->trigger();
+    EXPECT_FALSE(fixture.workspace.ActiveScene()->FindEntity("door-2")->parentEntityId.has_value());
+    EXPECT_EQ(tree->indexOfTopLevelItem(
+        tree->findItems("Door (1)", Qt::MatchExactly | Qt::MatchRecursive).front()), 1);
+
+    select("Root");
+    action("saga.hierarchy.delete")->trigger();
+    EXPECT_EQ(count(), 1U) << "deleting Root takes Door with it";
+    EXPECT_EQ(journal.GetUndoLabel(), "Delete Entity");
+    journal.Undo();
+    EXPECT_EQ(count(), 3U);
+    EXPECT_EQ(tree->findItems("Door", Qt::MatchExactly | Qt::MatchRecursive).size(), 1);
+
+    select("Door");
+    action("saga.hierarchy.create-empty")->trigger();
+    const auto* created = fixture.workspace.ActiveScene()->FindEntity("empty");
+    ASSERT_NE(created, nullptr);
+    EXPECT_EQ(created->parentEntityId, std::optional<std::string>("door"))
+        << "a new object goes under the selected one";
+    EXPECT_TRUE(fixture.workspace.ActiveScene()->Snapshot().dirty);
+    hierarchy.OnShutdown();
 }
 
 TEST(QtAuthoringPanelsTests, RestoredFloatingDockIsClampedToReachableScreen)

@@ -2,6 +2,7 @@
 
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
 #include "SagaEditor/Project/GenerationPaths.h"
+#include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 #include "TestSourceRoot.h"
@@ -202,6 +203,38 @@ TEST(PlayPreparationPipelineTests, ArenaRushPublishesContractOnlyFoundation)
     EXPECT_TRUE(std::filesystem::is_regular_file(
         ArenaRushProject().parent_path() /
         "Build/Editor/Scripting/Artifacts/manifests/current.json"));
+}
+
+TEST(PlayPreparationPipelineTests, ProjectWithoutScriptsInputOrUiPreparesALaunch)
+{
+    // The Empty template has a scene and nothing else: no scripts, no input map, no UI.
+    const auto parent = std::filesystem::temp_directory_path() / ("saga-play-empty-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto root = parent / "EmptyProject";
+    std::filesystem::create_directories(parent);
+    const auto product = std::filesystem::path(SAGA_BUILD_ROOT) / "bin/Saga";
+    SagaEditor::EditorDocumentWorkspace workspace(
+        std::make_shared<SagaEditor::SagaProjectKitClient>(
+            SagaEditor::ResolveEditorToolchain(product).managedRuntime,
+            std::chrono::minutes(2)));
+    const auto created = workspace.CreateProject(SagaEditor::MakeProjectTemplateRequest(
+        SagaEditor::ProjectTemplateId::Empty, root, "Empty Project", product));
+    ASSERT_TRUE(created.passed) << (created.diagnostics.empty() ? "" :
+        created.diagnostics.front().code + ": " + created.diagnostics.front().message);
+    ASSERT_TRUE(workspace.Scripts().empty());
+    const auto result = SagaEditor::PlayPreparationPipeline{}.Prepare(
+        workspace, {"empty-project-play", RuntimeExecutable(), {}, {}, {}});
+
+    ASSERT_TRUE(result.passed) << (result.diagnostics.empty() ? "" :
+        result.diagnostics.front().code + ": " + result.diagnostics.front().message);
+    const auto launch = ReadJson(result.canonicalManifestPath);
+    EXPECT_TRUE(launch.at("artifacts").contains("scene"));
+    EXPECT_FALSE(launch.at("artifacts").contains("input"));
+    EXPECT_FALSE(launch.at("artifacts").contains("uiSet"));
+    EXPECT_FALSE(result.canonicalHashes.contains("input"));
+    EXPECT_FALSE(result.canonicalHashes.contains("uiSet"));
+    std::error_code ignored;
+    std::filesystem::remove_all(parent, ignored);
 }
 
 TEST(PlayPreparationPipelineTests, LockMutationAtPublicationBarrierCannotReplaceLaunch)

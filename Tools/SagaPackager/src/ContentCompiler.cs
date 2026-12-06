@@ -746,7 +746,8 @@ internal static class ContentCompiler
         {
             var x = dimensions[0] / 2.0;
             var z = dimensions[1] / 2.0;
-            return Mesh(shape, [[-x, 0, -z], [x, 0, -z], [x, 0, z], [-x, 0, z]], [0, 1, 2, 0, 2, 3]);
+            // Wound like the box faces, so the top side faces up and is not culled.
+            return Mesh(shape, [[-x, 0, -z], [x, 0, -z], [x, 0, z], [-x, 0, z]], [0, 2, 1, 0, 3, 2]);
         }
         var hx = dimensions[0] / 2.0;
         var hy = dimensions[1] / 2.0;

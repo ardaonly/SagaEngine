@@ -115,11 +115,16 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
             "RuntimeBridge ABI or target framework is incompatible with this SagaRuntime.",
             launch.runtimeBridge.logicalReferenceId});
     }
+    // Input and UI are optional: a project may have no input maps or UI documents.
+    const bool hasInput = !launch.input.logicalId.empty();
+    const bool hasUi = launch.schemaVersion >= 2 && !launch.uiSet.logicalId.empty();
     std::vector<Play::ArtifactIdentity> launchArtifacts{
-        launch.scene, launch.input, launch.scriptAssembly, launch.uiSet,
+        launch.scene, launch.scriptAssembly,
         launch.scriptRuntimeConfig, launch.scriptAssemblyManifest,
         launch.scriptReferenceManifest, launch.behaviors,
         launch.namedActions, launch.capabilities};
+    if (hasInput) launchArtifacts.push_back(launch.input);
+    if (hasUi) launchArtifacts.push_back(launch.uiSet);
     if (launch.schemaVersion >= 3)
     {
         launchArtifacts.push_back(launch.behaviorModules);
@@ -183,13 +188,15 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
     const auto sceneResult = Play::LoadRuntimeSceneArtifact(
         envelope.artifacts.at(launch.scene.logicalId));
-    const auto inputResult = Play::LoadRuntimeInputMapArtifact(
-        envelope.artifacts.at(launch.input.logicalId));
-    const auto uiResult = launch.schemaVersion >= 2
+    const auto inputResult = hasInput
+        ? Play::LoadRuntimeInputMapArtifact(envelope.artifacts.at(launch.input.logicalId))
+        : Play::ArtifactLoadResult<Play::RuntimeInputMapArtifact>{
+              Play::RuntimeInputMapArtifact{}, {}};
+    const auto uiResult = hasUi
         ? Play::LoadRuntimeUiSetArtifact(envelope.artifacts.at(launch.uiSet.logicalId))
         : Play::ArtifactLoadResult<Play::RuntimeUiSetArtifact>{};
     if (!sceneResult.Succeeded() || !inputResult.Succeeded() ||
-        (launch.schemaVersion >= 2 && !uiResult.Succeeded()))
+        (hasUi && !uiResult.Succeeded()))
     {
         writeResult("Failed", "ArtifactFailure", 0, 0, Json::object());
         return Failure("Runtime.Play.ArtifactLoadFailed",
@@ -514,11 +521,9 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         }
     }
 
-    std::size_t behaviorCount = 0;
     for (const auto& entity : world.Scene().entities)
     {
         if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) continue;
-        ++behaviorCount;
         const auto grants = behaviorCapabilities.find(entity.scriptBehavior->behaviorModuleId);
         if (grants == behaviorCapabilities.end())
             return structuredFailure("Runtime.Script.BehaviorManifestMismatch",
@@ -529,10 +534,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                     "Scene behavior requests a capability absent from its verified grant.",
                     "ScriptLoadFailure");
     }
-    if (behaviorCount == 0)
-        return structuredFailure("Runtime.Script.BehaviorMissing",
-            "Runtime scene has no script behavior.", "ScriptLoadFailure");
-    if (launch.schemaVersion >= 2)
+    if (hasUi)
     {
         if (uiResult.value->schemaVersion == 1)
         {
@@ -648,7 +650,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     const Play::RuntimeUiPromptBinding* runtimePrompt = nullptr;
     Scripting::ScriptEntityHandle promptEntity;
     std::string promptText;
-    if (launch.schemaVersion >= 2)
+    if (hasUi)
     {
         if (uiResult.value->schemaVersion == 1)
         {
@@ -697,12 +699,12 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     const bool challengeMicrogame =
         authoredInputActions.contains("StartChallenge");
     const auto challengeBehaviorId =
-        challengeMicrogame && uiResult.value->schemaVersion == 2 &&
+        challengeMicrogame && hasUi && uiResult.value->schemaVersion == 2 &&
                 !uiResult.value->documents.empty()
             ? uiResult.value->documents.front().visibilityBehaviorId
             : std::string{};
     const auto challengePhaseKey =
-        challengeMicrogame && uiResult.value->schemaVersion == 2 &&
+        challengeMicrogame && hasUi && uiResult.value->schemaVersion == 2 &&
                 !uiResult.value->documents.empty()
             ? uiResult.value->documents.front().visibilityStateKey
             : std::string{};
@@ -765,13 +767,19 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     };
     const auto observedEntity = std::find_if(world.Scene().entities.begin(), world.Scene().entities.end(),
         [](const auto& entity) { return !entity.actionBindings.empty(); });
-    if (observedEntity == world.Scene().entities.end())
+    const bool hasObservedEntity = observedEntity != world.Scene().entities.end();
+    // Only the scripted smoke proof needs an action binding to observe; a scene
+    // without scripts still plays.
+    if (smokeInteractions && !hasObservedEntity)
         return structuredFailure("Runtime.Script.ActionBindingMissing",
             "Runtime scene has no observable script action binding.", "ActionBindingFailure");
     const auto record = [&]
     {
-        const auto position = world.GetPosition(world.Handle(observedEntity->entityId));
-        if (position.Succeeded()) observedHeights.push_back(position.position.y);
+        if (hasObservedEntity)
+        {
+            const auto position = world.GetPosition(world.Handle(observedEntity->entityId));
+            if (position.Succeeded()) observedHeights.push_back(position.position.y);
+        }
         if (runtimePrompt != nullptr)
         {
             const auto text = RuntimeUiPromptController::Compose(
@@ -780,7 +788,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         }
     };
     const auto staticInputActionCount = inputResult.value->actions.size();
-    const auto staticUiBindingCount = launch.schemaVersion >= 2
+    const auto staticUiBindingCount = hasUi
         ? uiResult.value->prompts.size() +
               uiResult.value->textBindings.size() +
               uiResult.value->inputLabelBindings.size()
@@ -1112,7 +1120,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         std::uint64_t renderedFrameIndex = 0;
         RuntimeUiSession ui;
         auto* overlay = render.OverlaySubmission();
-        if (launch.schemaVersion >= 2 && (overlay == nullptr ||
+        if (hasUi && (overlay == nullptr ||
             !ui.Initialize(*uiResult.value, *inputResult.value, stateStore,
                 promptEntity, *overlay, render.Width(), render.Height())))
         {
@@ -1130,7 +1138,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         }
         bool recordedOpen = false;
         std::string bindingLabel;
-        const auto evidenceAction = uiResult.value->schemaVersion == 1
+        const auto evidenceAction = !hasUi || uiResult.value->schemaVersion == 1
             ? "Interact" : "StartChallenge";
         for (const auto& action : inputResult.value->actions)
             if (action.actionId == evidenceAction && !action.bindings.empty())
@@ -1142,7 +1150,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         std::transform(bindingLabel.begin(), bindingLabel.end(),
             std::back_inserter(capturePrefix), [](const unsigned char value)
             { return static_cast<char>(std::tolower(value)); });
-        if (capturePrefix.empty())
+        if (smokeInteractions && capturePrefix.empty())
         {
             ui.Shutdown();
             render.Shutdown();
@@ -1247,7 +1255,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                     "Script OnUpdate failed.", "ScriptLifecycleFailure");
             }
             std::optional<RuntimeEvidenceCaptureRequest> captureRequest;
-            if (smokeInteractions && launch.schemaVersion >= 2 &&
+            if (smokeInteractions && hasUi &&
                 runtimePrompt != nullptr &&
                 (frames == 0 || frames == 30 || frames == 190 || frames == 245))
             {
@@ -1272,7 +1280,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                     capturePrefix + "-" + suffix, renderedFrameIndex,
                     bindingLabel, *text, snapshot->value, 0U, prior};
             }
-            if (!render.RenderFrame(launch.schemaVersion >= 2 ? &ui : nullptr,
+            if (!render.RenderFrame(hasUi ? &ui : nullptr,
                                     captureRequest ? &*captureRequest : nullptr))
             {
                 ui.Shutdown();
@@ -1280,7 +1288,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 return structuredFailure("Runtime.Render.FrameFailed",
                     "Runtime renderer failed a frame.", "RendererFailure");
             }
-            if (challengeMicrogame &&
+            if (challengeMicrogame && hasUi &&
                 uiResult.value->schemaVersion == 2 &&
                 (frames == 0 || frames == 30 || frames == 174 ||
                  frames == 190))
@@ -1305,12 +1313,13 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
             if (smokeInteractions && frames >= 350) break;
         }
         record();
-        renderEvidence = uiResult.value->schemaVersion == 2
+        renderEvidence = hasUi && uiResult.value->schemaVersion == 2
             ? render.LastDrawCount() > 0 : render.HasMeaningfulPixels();
         drawCount = render.LastDrawCount();
         Json stylesheetHashes = Json::array();
-        for (const auto& stylesheet : uiResult.value->stylesheets)
-            stylesheetHashes.push_back(stylesheet.hash);
+        if (hasUi)
+            for (const auto& stylesheet : uiResult.value->stylesheets)
+                stylesheetHashes.push_back(stylesheet.hash);
         std::sort(stylesheetHashes.begin(), stylesheetHashes.end());
         for (const auto& capture : render.EvidenceRecords())
         {
@@ -1345,7 +1354,8 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 {"sessionId", envelope.playSessionId},
                 {"sha256", Play::Sha256Bytes(RuntimeLaunchSession::ReadFile(capture.path))},
                 {"uiArtifactHash", launch.uiSet.hash},
-                {"uiDocumentHash", uiResult.value->documents.front().hash},
+                {"uiDocumentHash", hasUi && !uiResult.value->documents.empty()
+                    ? uiResult.value->documents.front().hash : std::string{}},
                 {"uiStylesheetHashes", stylesheetHashes},
                 {"width", capture.width}});
             evidenceCaptures.back()["uiDrawCallCount"] = capture.uiDrawCallCount;
@@ -1390,7 +1400,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 static_cast<double>(resized->height) / open->height;
             resizeAnchored = std::abs(resizedGap - expectedGap) <= 2.0;
         }
-        if (uiResult.value->schemaVersion == 1)
+        if (hasUi && uiResult.value->schemaVersion == 1)
             renderEvidence = renderEvidence && records.size() == 5U &&
             open != records.end() && close != records.end() &&
             reopened != records.end() && resized != records.end() &&
@@ -1438,6 +1448,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     };
     const auto visibilityDocumentFor = [&](std::string_view phase)
     {
+        if (!hasUi) return std::string{};
         const auto found = std::find_if(
             uiResult.value->documents.begin(),
             uiResult.value->documents.end(),
@@ -1466,7 +1477,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 restartCyclesWithScheduledRespawn == 50
             : graphicalChallengeAccepted)
         : transitioned;
-    const Json observed = {{"drawCount", drawCount}, {"entityId", observedEntity->entityId},
+    const Json observed = {{"drawCount", drawCount}, {"entityId", hasObservedEntity ? observedEntity->entityId : std::string{}},
         {"evidenceCaptures", evidenceCaptures},
         {"uiStateEvidence", uiStateEvidence},
         {"meaningfulRendererPixels", renderEvidence}, {"positionY", observedHeights},
@@ -1519,8 +1530,10 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 : (graphicalChallengeAccepted
                     ? "ChallengeUiAccepted" : "Incomplete"))
             : (transitioned ? "ClosedOpenClosed" : "Incomplete")}};
+    // Pixel evidence comes from the named captures of a smoke run; an ordinary
+    // Play session takes none, so only a smoke run is judged by it.
     if ((smokeInteractions && !smokeAccepted) ||
-        (!headless && !renderEvidence))
+        (smokeInteractions && !headless && !renderEvidence))
     {
         writeResult("Failed", "ObservedStateMismatch", frames,
             dispatcher.DispatchCount(), observed);

@@ -124,7 +124,7 @@ struct Quat
 
     // ── Decomposition ─────────────────────────────────────────────────────────
 
-    /// Extract Euler angles (pitch, yaw, roll) in radians.
+    /// Extract Euler angles (pitch, yaw, roll) in radians; the inverse of FromEuler.
     [[nodiscard]] Vec3 ToEulerAngles() const noexcept;
 
     /// Extract the rotation axis (unit vector) and angle in radians.

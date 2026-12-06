@@ -245,8 +245,6 @@ internal static class ProjectWorker
             var operations = request.Operations.Order(StringComparer.Ordinal).ToArray();
             if (!operations.SequenceEqual(SupportedOperations, StringComparer.Ordinal))
                 diagnostics.Add(Error("Script.Worker.OperationSetInvalid", "operations", "Worker operation set must contain analyze, compile, and project-blocks exactly once."));
-            if (request.Sources.Count == 0)
-                diagnostics.Add(Error("Script.Worker.SourceSetMissing", "sources", "Worker request must select at least one source."));
             return request;
         }
         catch (JsonException exception)
@@ -702,8 +700,6 @@ internal static class ProjectWorker
                     entityIds.ToArray(), runtimeRequests.ToArray()));
             }
         }
-        if (behaviors.Count == 0)
-            diagnostics.Add(Error("Script.Worker.BehaviorMissing", "sources", "No SagaBehavior-derived class was found."));
         foreach (var duplicate in behaviors.GroupBy(item => item.BehaviorId, StringComparer.Ordinal).Where(group => group.Count() > 1))
             diagnostics.Add(Error("Script.Worker.BehaviorDuplicate", duplicate.Key, "Behavior identities must be unique."));
         foreach (var duplicate in behaviors.Where(item => item.BehaviorModuleId.Length > 0)

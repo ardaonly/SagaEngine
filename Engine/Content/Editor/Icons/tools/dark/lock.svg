@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Locked</title>
+  <path d="M4 7V5A4 4 0 0 1 12 5V7H10V5A2 2 0 0 0 6 5V7Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M2.5 7H13.5V15H2.5Z" fill="#E6E6E3" fill-rule="evenodd"/>
+  <path d="M4.5 9H11.5V13H4.5Z" fill="#4A4C51" fill-rule="evenodd"/>
+  <path d="M7 10H9V12H7Z" fill="#E6E6E3" fill-rule="evenodd"/>
+</svg>

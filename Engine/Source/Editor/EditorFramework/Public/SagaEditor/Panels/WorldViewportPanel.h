@@ -17,6 +17,7 @@ namespace SagaEditor
 {
 class EditorDocumentWorkspace;
 class SelectionManager;
+class UndoRedoStack;
 
 // ─── Viewport Mode ────────────────────────────────────────────────────────────
 
@@ -25,7 +26,9 @@ enum class ViewportMode : uint8_t { Perspective, Top, Front, Right };
 // ─── World Viewport Panel ─────────────────────────────────────────────────────
 
 /// Renders the 3D world view.
-/// Handles mouse orbit, WASD fly-cam, and scroll-to-zoom.
+/// Handles mouse orbit, WASD fly-cam, and scroll-to-zoom. The selected entity
+/// gets move (W), rotate (E) and scale (R) handles; holding Ctrl while
+/// dragging snaps to the grid.
 class WorldViewportPanel : public IPanel
 {
 public:
@@ -45,6 +48,8 @@ public:
     [[nodiscard]] ViewportMode  GetViewportMode() const noexcept;
     void SetDocumentWorkspace(EditorDocumentWorkspace* workspace) noexcept;
     void SetSelectionManager(SelectionManager* selection) noexcept;
+    /// Where gizmo drags are recorded. Without it the gizmo only draws.
+    void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
 
 private:
     struct Impl;

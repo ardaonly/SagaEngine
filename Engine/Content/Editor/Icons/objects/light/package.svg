@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Package</title>
+  <path d="M1.5 5H14.5V15H1.5Z" fill="#A86F33" fill-rule="evenodd"/>
+  <path d="M3.5 7H12.5V13H3.5Z" fill="#F1DFC6" fill-rule="evenodd"/>
+  <path d="M1 1.5H15V6H1Z" fill="#A86F33" fill-rule="evenodd"/>
+  <path d="M7 7H9V10.5H7Z" fill="#A86F33" fill-rule="evenodd"/>
+</svg>

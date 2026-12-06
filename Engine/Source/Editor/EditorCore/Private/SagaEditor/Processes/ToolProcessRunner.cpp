@@ -110,6 +110,18 @@ std::vector<char> WindowsEnvironment(const ToolProcessRequest& request)
             FreeEnvironmentStringsA(values);
         }
     }
+    else
+    {
+        // A Windows process without SystemRoot crashes inside system DLLs (graphics
+        // drivers among them), so a clean environment still carries the OS basics.
+        for (const char* name : {"SystemRoot", "windir", "SystemDrive", "TEMP", "TMP",
+                                 "LOCALAPPDATA"})
+        {
+            char value[32768];
+            const auto length = GetEnvironmentVariableA(name, value, sizeof(value));
+            if (length > 0 && length < sizeof(value)) environment[name] = value;
+        }
+    }
     for (const auto& [key, value] : request.environment) environment[key] = value;
     std::vector<char> block;
     for (const auto& [key, value] : environment)

@@ -253,10 +253,11 @@ function(saga_setup_distribution)
         PATTERN "Build" EXCLUDE
         PATTERN ".saga" EXCLUDE
     )
-    install(DIRECTORY "${SAGA_ROOT}/Samples/ArenaRush/"
-        DESTINATION samples/ArenaRush
+    # The seed of the "Empty" new-project template. Arena Rush stays in the
+    # repository as a sample and is not shipped.
+    install(DIRECTORY "${SAGA_ROOT}/Samples/EmptyProject/"
+        DESTINATION samples/EmptyProject
         COMPONENT SagaDistribution
-        # Generated editor and package state is rebuilt per machine.
         PATTERN "Build" EXCLUDE
         PATTERN ".saga" EXCLUDE
     )
@@ -264,13 +265,17 @@ function(saga_setup_distribution)
         DESTINATION Engine/Distribution
         COMPONENT SagaDistribution
     )
-    # Editor fonts and icon font, read by Saga from <prefix>/content/editor.
-    install(DIRECTORY "${SAGA_ROOT}/Engine/Content/Editor/Fonts/"
-        DESTINATION content/editor/fonts
-        COMPONENT SagaDistribution
-    )
+    # Editor fonts, icons and logo, read by Saga from <prefix>/content/editor.
+    foreach(_saga_editor_content IN ITEMS Fonts Icons Brand)
+        string(TOLOWER "${_saga_editor_content}" _saga_editor_content_dir)
+        install(DIRECTORY "${SAGA_ROOT}/Engine/Content/Editor/${_saga_editor_content}/"
+            DESTINATION "content/editor/${_saga_editor_content_dir}"
+            COMPONENT SagaDistribution
+            PATTERN "*.ico" EXCLUDE
+        )
+    endforeach()
     foreach(_saga_font_license IN ITEMS
-            "Inter/LICENSE.txt" "JetBrainsMono/LICENSE.txt" "Lucide/LICENSE")
+            "Inter/LICENSE.txt" "JetBrainsMono/LICENSE.txt")
         get_filename_component(_saga_font_license_dir "${_saga_font_license}" DIRECTORY)
         install(FILES "${SAGA_ROOT}/Engine/Content/Editor/Fonts/${_saga_font_license}"
             DESTINATION "licenses/ThirdParty/${_saga_font_license_dir}"

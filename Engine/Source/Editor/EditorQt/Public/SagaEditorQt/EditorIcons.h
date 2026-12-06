@@ -1,85 +1,114 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file EditorIcons.h
-/// @brief The editor's line icons, drawn from the bundled Lucide icon font.
+/// @brief The "Saga 16" editor icons and the Saga logo.
+///
+/// The icons are filled two-tone vectors on a 16 px grid, stored as SVG in
+/// content/editor/icons (source: Engine/Content/Editor/Icons). Saga draws
+/// them itself because the Qt build has no SVG module: the files use only
+/// filled paths (M L H V C S A Z, absolute coordinates).
 
 #pragma once
 
-#include <QColor>
-#include <QFont>
 #include <QIcon>
-#include <QString>
+#include <QPixmap>
 
 namespace SagaEditor
 {
 
-/// Each value is the icon's code point in Lucide 1.88.0
-/// (Engine/Content/Editor/Fonts/Lucide). Code points change between Lucide
-/// releases: update this table together with the font.
-enum class EditorIcon : char16_t
+enum class EditorIcon
 {
-    ArrowLeft = 0xE048,
-    BookOpen = 0xE05F,
-    Box = 0xE061,
-    Blocks = 0xE4FA,
-    Check = 0xE06C,
-    ChevronRight = 0xE06F,
-    CircleAlert = 0xE077,
-    CircleHelp = 0xE082,
-    Clock = 0xE087,
-    Code = 0xE093,
-    Copy = 0xE09E,
-    ExternalLink = 0xE0B9,
-    Eye = 0xE0BA,
-    File = 0xE0C0,
-    FilePlus = 0xE0C9,
-    Folder = 0xE0D7,
-    FolderOpen = 0xE247,
-    FolderPlus = 0xE0D9,
-    Gamepad = 0xE0DF,
-    GraduationCap = 0xE234,
-    Hammer = 0xE0EC,
-    History = 0xE1F5,
-    House = 0xE0F5,
-    Info = 0xE0F9,
-    Layers = 0xE529,
-    LayoutGrid = 0xE0FF,
-    Library = 0xE100,
-    ListTree = 0xE408,
-    Moon = 0xE11E,
-    Move = 0xE121,
-    Package = 0xE129,
-    PanelLeft = 0xE12A,
-    Pause = 0xE12E,
-    Play = 0xE13C,
-    Plus = 0xE13D,
-    Redo = 0xE2A0,
-    Rotate3d = 0xE2EA,
-    Save = 0xE14D,
-    Scale3d = 0xE2EB,
-    Search = 0xE151,
-    Settings = 0xE154,
-    SlidersHorizontal = 0xE29A,
-    Sparkles = 0xE412,
-    Square = 0xE167,
-    Sun = 0xE178,
-    Terminal = 0xE181,
-    Trash = 0xE18E,
-    TriangleAlert = 0xE193,
-    Undo = 0xE2A1,
-    Wrench = 0xE1B1,
-    X = 0xE1B2,
+    // Tools: one color, for toolbars, menus and command buttons.
+    Add,
+    Close,
+    Delete,
+    Duplicate,
+    Export,
+    Hidden,
+    Import,
+    Learn,
+    Lock,
+    Move,
+    OpenFolder,
+    Pause,
+    Play,
+    Redo,
+    Rotate,
+    Save,
+    Scale,
+    Search,
+    Select,
+    Settings,
+    SnapGrid,
+    Stop,
+    Undo,
+    Visible,
+
+    // Objects: colored by category, for the hierarchy, asset lists and
+    // inspector headers.
+    Animation,
+    BlockBehavior,
+    Camera,
+    Client,
+    Event,
+    Folder,
+    Hinge,
+    Light,
+    Material,
+    Model,
+    Package,
+    Part,
+    Particles,
+    Player,
+    ScriptCSharp,
+    ScriptLuau,
+    Server,
+    Sound,
+    SpawnPoint,
+    SpotLight,
+    Terrain,
+    Text,
+    TriggerArea,
+    UserInterface,
+
+    // Status: problems and notifications.
+    Error,
+    Info,
+    Success,
+    Warning,
 };
 
-/// The icon as a one-character string in the icon font.
-[[nodiscard]] QString EditorIconGlyph(EditorIcon icon);
+/// What the icon is drawn on. Icons have a light-surface and a dark-surface
+/// variant; most follow the current theme.
+enum class EditorIconSurface
+{
+    Theme,    ///< the window background of the current theme
+    Inverse,  ///< the opposite: a primary button (dark in the light theme)
+    Dark,     ///< always dark, such as the home sidebar
+};
 
-/// The icon font at a pixel size. Falls back to the default font (which
-/// shows nothing useful) when the bundled icon font was not loaded.
-[[nodiscard]] QFont EditorIconFont(int pixelSize);
+/// Object icons can be drawn in their category color or in one color, for
+/// a toolbar or menu that shows an object.
+enum class EditorIconColor
+{
+    Category,
+    Mono,
+};
 
-/// A square icon of `pixelSize` drawn in one color. Line icons are 16 px
-/// (20 px in large places) and take their color from the text roles:
-/// muted for idle, text for hover/active, accent only for the selection.
-[[nodiscard]] QIcon MakeEditorIcon(EditorIcon icon, const QColor& color, int pixelSize = 16);
+/// The file name (without .svg) of an icon, for tests and diagnostics.
+[[nodiscard]] const char* EditorIconName(EditorIcon icon) noexcept;
+
+/// A square icon, sharp at 1x and 2x. Empty when the icon files were not
+/// found (see InitializeEditorContent in EditorStyle.h).
+[[nodiscard]] QIcon MakeEditorIcon(EditorIcon icon,
+                                   EditorIconSurface surface = EditorIconSurface::Theme,
+                                   EditorIconColor color = EditorIconColor::Category,
+                                   int pixelSize = 16);
+
+/// The Saga logo ("interlocking cat") for a light or dark surface. Null
+/// when the logo files were not found.
+[[nodiscard]] QPixmap MakeSagaLogo(bool onDarkSurface, int pixelSize, qreal devicePixelRatio = 2.0);
+
+/// True when the current application palette is a dark theme.
+[[nodiscard]] bool IsDarkTheme();
 
 } // namespace SagaEditor

@@ -158,7 +158,6 @@ std::string SerializeCanonical(const CanonicalRuntimeLaunchManifest& manifest)
         {"artifacts", {
             {"behaviors", ArtifactJson(manifest.behaviors)},
             {"capabilities", ArtifactJson(manifest.capabilities)},
-            {"input", ArtifactJson(manifest.input)},
             {"namedActions", ArtifactJson(manifest.namedActions)},
             {"packageGeneration", ArtifactJson(manifest.packageGeneration)},
             {"scene", ArtifactJson(manifest.scene)},
@@ -190,7 +189,10 @@ std::string SerializeCanonical(const CanonicalRuntimeLaunchManifest& manifest)
     std::sort(capabilities.begin(), capabilities.end());
     capabilities.erase(std::unique(capabilities.begin(), capabilities.end()), capabilities.end());
     root["requiredRuntimeCapabilities"] = capabilities;
-    if (manifest.schemaVersion >= 2)
+    // A project without input maps or UI documents launches without them.
+    if (!manifest.input.logicalId.empty())
+        root["artifacts"]["input"] = ArtifactJson(manifest.input);
+    if (manifest.schemaVersion >= 2 && !manifest.uiSet.logicalId.empty())
         root["artifacts"]["uiSet"] = ArtifactJson(manifest.uiSet);
     if (manifest.schemaVersion >= 3)
     {
@@ -270,8 +272,9 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
     }
     if (schemaVersion == 4) manifest.apiOperations = ParseArtifact(artifacts, "apiOperations", result.diagnostics);
     manifest.capabilities = ParseArtifact(artifacts, "capabilities", result.diagnostics);
-    manifest.input = ParseArtifact(artifacts, "input", result.diagnostics);
-    if (schemaVersion >= 2)
+    if (artifacts.contains("input"))
+        manifest.input = ParseArtifact(artifacts, "input", result.diagnostics);
+    if (schemaVersion >= 2 && artifacts.contains("uiSet"))
         manifest.uiSet = ParseArtifact(artifacts, "uiSet", result.diagnostics);
     manifest.namedActions = ParseArtifact(artifacts, "namedActions", result.diagnostics);
     manifest.packageGeneration = ParseArtifact(artifacts, "packageGeneration", result.diagnostics);

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Trigger area</title>
+  <path d="M1 1H5.5V3H3V5.5H1ZM10.5 1H15V5.5H13V3H10.5ZM1 10.5H3V13H5.5V15H1ZM13 10.5H15V15H10.5V13H13Z" fill="#EE8F68" fill-rule="evenodd"/>
+  <path d="M5 5H11V11H5Z" fill="#4C2E22" fill-rule="evenodd"/>
+  <path d="M7 7H9V9H7Z" fill="#EE8F68" fill-rule="evenodd"/>
+</svg>

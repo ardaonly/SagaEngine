@@ -1,0 +1,74 @@
+{
+  "assets": [
+    {
+      "id": "empty-project.ground",
+      "kind": "primitive",
+      "path": "Assets/Ground.asset.json"
+    }
+  ],
+  "dependencies": [
+    {
+      "modules": [
+        "gameplay.highlevel"
+      ],
+      "packageId": "com.saga.gameplay.foundation",
+      "version": "0.0.11"
+    }
+  ],
+  "displayName": "EmptyProject",
+  "engineCompatibility": {
+    "channel": "stable",
+    "minimumVersion": "0.0.11",
+    "targetVersion": "0.0.11"
+  },
+  "inputMaps": [],
+  "launchProfiles": [],
+  "packageProfiles": [],
+  "paths": {
+    "diagnostics": "Build/Diagnostics",
+    "generatedReports": "Build/Reports",
+    "generatedState": "Build",
+    "personalState": ".saga/user",
+    "sharedWorkspaceState": ".saga/shared",
+    "sourceTruth": "."
+  },
+  "projectId": "3b7f0c52-6a1e-4d8b-9f43-2c51e8a0d9b6",
+  "scenes": [
+    {
+      "id": "empty-project.scene",
+      "kind": "scene",
+      "path": "Scenes/Main.sagascene"
+    }
+  ],
+  "schemaVersion": 0,
+  "scriptFolders": [],
+  "statePolicies": [
+    {
+      "classification": "SourceTruth",
+      "path": ".",
+      "tracked": true
+    },
+    {
+      "classification": "GeneratedState",
+      "path": "Build",
+      "tracked": false
+    },
+    {
+      "classification": "GeneratedState",
+      "exception": "Sole tracked generated-build exception; verifies the exact offline package graph.",
+      "path": "SagaPackage.lock",
+      "tracked": true
+    },
+    {
+      "classification": "PersonalState",
+      "path": ".saga/user",
+      "tracked": false
+    },
+    {
+      "classification": "SharedWorkspaceState",
+      "path": ".saga/shared",
+      "tracked": false
+    }
+  ],
+  "uiDocuments": []
+}

@@ -22,6 +22,7 @@ public:
         else { succeeded_ = execute_(); executedOnce_ = true; }
     }
     void Undo() override { if (succeeded_) (void)document_.Undo(); }
+    [[nodiscard]] bool Succeeded() const noexcept { return succeeded_; }
     std::string GetLabel() const override { return label_; }
 private:
     std::string label_;
@@ -57,6 +58,97 @@ bool SceneDocumentTransaction::SetTransform(std::string entityId,
         [this, entityId = std::move(entityId), transform]
         { return document_.SetTransform(entityId, transform); }, document_));
     return true;
+}
+
+namespace
+{
+/// Pushes the mutation and reports whether it took effect. A refused change
+/// leaves no step behind to undo.
+bool PushMutation(UndoRedoStack& journal, SceneDocument& document, std::string label,
+                  std::function<bool()> execute)
+{
+    auto action = std::make_unique<SceneMutationAction>(std::move(label), std::move(execute), document);
+    auto* observed = action.get();
+    action->Execute();
+    if (!observed->Succeeded()) return false;
+    journal.PushExecuted(std::move(action));
+    return true;
+}
+}
+
+std::optional<std::string> SceneDocumentTransaction::CreateEntity(
+    std::string name, std::optional<std::string> parentEntityId, std::string componentsJson)
+{
+    std::optional<std::string> created;
+    if (!PushMutation(journal_, document_, "Create Entity", [&]
+        {
+            created = document_.CreateEntity(name, parentEntityId, componentsJson);
+            return created.has_value();
+        })) return std::nullopt;
+    return created;
+}
+
+bool SceneDocumentTransaction::DeleteEntities(std::vector<std::string> entityIds)
+{
+    return PushMutation(journal_, document_,
+        entityIds.size() == 1 ? "Delete Entity" : "Delete Entities",
+        [this, entityIds] { return document_.DeleteEntities(entityIds); });
+}
+
+std::optional<std::string> SceneDocumentTransaction::DuplicateEntity(std::string entityId)
+{
+    std::optional<std::string> copy;
+    if (!PushMutation(journal_, document_, "Duplicate Entity", [&]
+        {
+            copy = document_.DuplicateEntity(entityId);
+            return copy.has_value();
+        })) return std::nullopt;
+    return copy;
+}
+
+bool SceneDocumentTransaction::SetParent(std::string entityId,
+                                         std::optional<std::string> parentEntityId)
+{
+    return PushMutation(journal_, document_, "Change Parent",
+        [this, entityId, parentEntityId] { return document_.SetParent(entityId, parentEntityId); });
+}
+
+SceneTransformDrag::SceneTransformDrag(SceneDocument& document, UndoRedoStack& journal,
+                                       std::string entityId)
+    : document_(document), journal_(journal), entityId_(std::move(entityId)) {}
+
+SceneTransformDrag::~SceneTransformDrag() { if (!finished_) Cancel(); }
+
+bool SceneTransformDrag::Update(const SceneTransformReadModel& transform)
+{
+    if (finished_) return false;
+    for (const auto value : transform.position) if (!std::isfinite(value)) return false;
+    for (const auto value : transform.rotation) if (!std::isfinite(value)) return false;
+    for (const auto value : transform.scale) if (!std::isfinite(value)) return false;
+    if (!document_.SetTransform(entityId_, transform)) return false;
+    ++applied_;
+    last_ = transform;
+    return true;
+}
+
+void SceneTransformDrag::Revert()
+{
+    for (; applied_ > 0; --applied_) (void)document_.Undo();
+}
+
+bool SceneTransformDrag::Commit()
+{
+    if (finished_) return false;
+    finished_ = true;
+    if (applied_ == 0 || !last_) return false;
+    Revert();
+    return SceneDocumentTransaction(document_, journal_).SetTransform(entityId_, *last_);
+}
+
+void SceneTransformDrag::Cancel()
+{
+    finished_ = true;
+    Revert();
 }
 
 } // namespace SagaEditor

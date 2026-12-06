@@ -2,14 +2,17 @@
 
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 
+#include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Processes/ToolProcessRunner.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
+#include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Viewport/CameraController.h"
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEditor/Viewport/ViewportContentBuildCoordinator.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditor/Workspace/ProjectViewState.h"
 #include "SagaEditorQtRender/QtRenderHost.h"
 
 #include <QtConcurrent/QtConcurrentRun>
@@ -40,6 +43,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -165,6 +169,8 @@ public:
     ViewportMode mode = ViewportMode::Perspective;
     EditorDocumentWorkspace* workspace = nullptr;
     SelectionManager* selection = nullptr;
+    UndoRedoStack* journal = nullptr;
+    TransformGizmo gizmo;
 
     void SetMode(ViewportMode value)
     {
@@ -193,9 +199,47 @@ public:
         if (workspace)
         {
             workspaceSubscription = workspace->SubscribeChanges([this]
-            { BindScene(); StartContentBuild(); });
+            { SyncViewStateRoot(); BindScene(); StartContentBuild(); });
         }
-        BindScene(); StartContentBuild();
+        SyncViewStateRoot(); BindScene(); StartContentBuild();
+    }
+
+    ViewportCameraPose Pose() const
+    {
+        return {{camera.pivot.x, camera.pivot.y, camera.pivot.z},
+                camera.orbitRadius, camera.yawRadians, camera.pitchRadians};
+    }
+
+    void ApplyPose(const ViewportCameraPose& pose)
+    {
+        camera.pivot = {pose.pivot[0], pose.pivot[1], pose.pivot[2]};
+        camera.orbitRadius = pose.orbitRadius;
+        camera.yawRadians = pose.yawRadians;
+        camera.pitchRadians = pose.pitchRadians;
+        RequestFrame();
+    }
+
+    // The camera is remembered per project: saved when the project closes or
+    // changes, restored when it opens.
+    void SyncViewStateRoot()
+    {
+        const auto* project = workspace ? workspace->Project() : nullptr;
+        const std::filesystem::path root = project ?
+            std::filesystem::path(project->rootPath) : std::filesystem::path{};
+        if (root == viewStateRoot) return;
+        SaveViewState();
+        viewStateRoot = root;
+        if (root.empty()) return;
+        if (const auto stored = LoadProjectViewState(root).camera)
+            ApplyPose(*stored);
+    }
+
+    void SaveViewState()
+    {
+        if (viewStateRoot.empty()) return;
+        ProjectViewState state;
+        state.camera = Pose();
+        (void)SaveProjectViewState(viewStateRoot, state);
     }
 
     void BindSelection(SelectionManager* value)
@@ -216,7 +260,11 @@ public:
 
 protected:
     QPaintEngine* paintEngine() const override { return nullptr; }
-    void paintEvent(QPaintEvent*) override { (void)host.RequestFrame(camera); }
+    void paintEvent(QPaintEvent*) override
+    {
+        UpdateGizmoOverlay();
+        (void)host.RequestFrame(camera);
+    }
     void showEvent(QShowEvent* event) override
     {
         QWidget::showEvent(event);
@@ -248,10 +296,18 @@ protected:
         lastPosition = event->position(); pressPosition = lastPosition;
         input.buttons = Buttons(event->buttons()); input.modifiers = Modifiers(event->modifiers());
         setFocus();
+        if (event->button() == Qt::LeftButton && !event->modifiers().testFlag(Qt::ShiftModifier))
+            BeginGizmoDrag(event->position());
     }
     void mouseMoveEvent(QMouseEvent* event) override
     {
         const auto position = event->position();
+        if (transformDrag)
+        {
+            UpdateGizmoDrag(position, event->modifiers().testFlag(Qt::ControlModifier));
+            lastPosition = position; RequestFrame(); return;
+        }
+        if (!event->buttons()) UpdateGizmoHover(position);
         input.mouseDeltaX = static_cast<float>(position.x() - lastPosition.x());
         input.mouseDeltaY = static_cast<float>(position.y() - lastPosition.y());
         input.cursorX = static_cast<float>(position.x() * devicePixelRatioF());
@@ -265,6 +321,11 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override
     {
         input.buttons = Buttons(event->buttons());
+        if (transformDrag && event->button() == Qt::LeftButton)
+        {
+            EndGizmoDrag(true);
+            RequestFrame(); return;
+        }
         const auto delta = event->position() - pressPosition;
         if (event->button() == Qt::LeftButton &&
             std::abs(delta.x()) + std::abs(delta.y()) < 4.0 && selection &&
@@ -286,6 +347,14 @@ protected:
     void keyPressEvent(QKeyEvent* event) override
     {
         if (event->key() == Qt::Key_F) FocusSelection();
+        else if (event->key() == Qt::Key_Escape && transformDrag) EndGizmoDrag(false);
+        else if (!event->modifiers() && input.buttons == MouseButton::None && !transformDrag &&
+                 (event->key() == Qt::Key_W || event->key() == Qt::Key_E || event->key() == Qt::Key_R))
+        {
+            gizmo.SetMode(event->key() == Qt::Key_W ? GizmoMode::Translate :
+                          event->key() == Qt::Key_E ? GizmoMode::Rotate : GizmoMode::Scale);
+            RequestFrame();
+        }
         QWidget::keyPressEvent(event);
     }
 
@@ -406,6 +475,86 @@ private:
         host.SetHighlightedEntity({});
     }
 
+    const SceneEntityReadModel* SelectedEntity() const
+    {
+        if (!workspace || !workspace->ActiveScene() || highlightedSelection == kInvalidSelectableId)
+            return nullptr;
+        const auto& scene = *workspace->ActiveScene();
+        for (const auto& entity : scene.Entities())
+            if (SceneSelectionId(scene.SceneId(), entity.entityId) == highlightedSelection)
+                return entity.transform ? &entity : nullptr;
+        return nullptr;
+    }
+
+    ViewportRay RayAt(const QPointF& position) const
+    {
+        return ScreenToWorldRay(camera, static_cast<float>(position.x() * devicePixelRatioF()),
+            static_cast<float>(position.y() * devicePixelRatioF()),
+            static_cast<float>(PhysicalWidth()), static_cast<float>(PhysicalHeight()));
+    }
+
+    SagaEngine::Math::Vec3 GizmoOrigin(const SceneEntityReadModel& entity) const
+    {
+        return SceneEntityWorldTransform(*workspace->ActiveScene(), entity.entityId).position;
+    }
+
+    void UpdateGizmoOverlay()
+    {
+        const auto* entity = SelectedEntity();
+        if (!entity) { host.SetOverlayLines({}); return; }
+        const auto origin = GizmoOrigin(*entity);
+        const auto height = static_cast<float>(PhysicalHeight());
+        host.SetOverlayLines(gizmo.Draw(camera, origin, TransformGizmo::ConfigFor(camera, origin, height),
+            static_cast<float>(PhysicalWidth()), height,
+            transformDrag ? gizmo.ActiveHandle() : hoveredHandle));
+    }
+
+    void UpdateGizmoHover(const QPointF& position)
+    {
+        const auto* entity = SelectedEntity();
+        GizmoHandle hovered = GizmoHandle::None;
+        if (entity)
+        {
+            const auto origin = GizmoOrigin(*entity);
+            hovered = gizmo.HitTest(RayAt(position), origin,
+                TransformGizmo::ConfigFor(camera, origin, static_cast<float>(PhysicalHeight())));
+        }
+        if (hovered != hoveredHandle) { hoveredHandle = hovered; RequestFrame(); }
+    }
+
+    void BeginGizmoDrag(const QPointF& position)
+    {
+        const auto* entity = SelectedEntity();
+        if (!entity || !journal) return;
+        auto& scene = *workspace->ActiveScene();
+        const auto parentWorld = entity->parentEntityId ?
+            SceneEntityWorldTransform(scene, *entity->parentEntityId) : SagaEngine::Math::Transform{};
+        const auto origin = GizmoOrigin(*entity);
+        if (!gizmo.BeginDrag(RayAt(position), parentWorld, *entity->transform,
+                TransformGizmo::ConfigFor(camera, origin, static_cast<float>(PhysicalHeight()))))
+            return;
+        transformDrag = std::make_unique<SceneTransformDrag>(scene, *journal, entity->entityId);
+    }
+
+    void UpdateGizmoDrag(const QPointF& position, bool snapping)
+    {
+        TransformGizmoSnap snap;
+        snap.enabled = snapping;
+        if (const auto transform = gizmo.UpdateDrag(RayAt(position), snap))
+            (void)transformDrag->Update(*transform);
+    }
+
+    void EndGizmoDrag(bool keep)
+    {
+        if (!transformDrag) return;
+        if (keep) (void)transformDrag->Commit();
+        else transformDrag->Cancel();
+        transformDrag.reset();
+        gizmo.EndDrag();
+        input.buttons = MouseButton::None;
+        RequestFrame();
+    }
+
     void FocusSelection()
     {
         if (!workspace || !workspace->ActiveScene()) return;
@@ -422,6 +571,9 @@ private:
 
     void DetachWorkspace()
     {
+        EndGizmoDrag(false);
+        SaveViewState();
+        viewStateRoot.clear();
         if (observedScene && sceneSubscription != SceneDocument::InvalidChangeSubscription)
             observedScene->UnsubscribeChanges(sceneSubscription);
         observedScene = nullptr; sceneSubscription = SceneDocument::InvalidChangeSubscription;
@@ -446,6 +598,7 @@ private:
     std::shared_ptr<std::atomic_bool> contentCancellation;
     QLabel* diagnosticLabel;
     std::filesystem::path contentRoot;
+    std::filesystem::path viewStateRoot;
     std::string contentDiagnostic;
     QPointF lastPosition, pressPosition;
     bool framePending = false;
@@ -457,6 +610,8 @@ private:
     SceneDocument::ChangeSubscription sceneSubscription = SceneDocument::InvalidChangeSubscription;
     SelectionSubscription selectionSubscription = kInvalidSelectionSubscription;
     SelectableId highlightedSelection = kInvalidSelectableId;
+    GizmoHandle hoveredHandle = GizmoHandle::None;
+    std::unique_ptr<SceneTransformDrag> transformDrag;
 };
 
 struct WorldViewportPanel::Impl { ViewportSurface* surface = new ViewportSurface(); };
@@ -476,4 +631,6 @@ void WorldViewportPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace
 { m_impl->surface->BindWorkspace(workspace); }
 void WorldViewportPanel::SetSelectionManager(SelectionManager* selection) noexcept
 { m_impl->surface->BindSelection(selection); }
+void WorldViewportPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
+{ m_impl->surface->journal = journal; }
 } // namespace SagaEditor

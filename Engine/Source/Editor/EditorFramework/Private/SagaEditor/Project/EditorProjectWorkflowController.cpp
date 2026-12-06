@@ -37,11 +37,31 @@ EditorProjectWorkflowController::PrepareWorkspaceReplacement()
             ProjectWorkflowOutcome::Completed :
             ProjectWorkflowOutcome::Failed;
     case DirtyDocumentDecision::Discard:
+        // The edits are dropped on purpose: do not offer them again later.
+        workspace_.DiscardRecoveryCopies();
         return ProjectWorkflowOutcome::Completed;
     case DirtyDocumentDecision::Cancel:
         return ProjectWorkflowOutcome::Cancelled;
     }
     return ProjectWorkflowOutcome::Cancelled;
+}
+
+bool EditorProjectWorkflowController::OfferRecovery()
+{
+    const auto recoverable = workspace_.RecoverableDocumentIds();
+    if (recoverable.empty() || !prompts_.confirmRecovery)
+        return false;
+    switch (prompts_.confirmRecovery(recoverable))
+    {
+    case RecoveryDecision::Recover:
+        return workspace_.RecoverUnsavedChanges();
+    case RecoveryDecision::Discard:
+        workspace_.DiscardRecoveryCopies();
+        return false;
+    case RecoveryDecision::Later:
+        return false;
+    }
+    return false;
 }
 
 ProjectWorkflowOutcome EditorProjectWorkflowController::CanClose()

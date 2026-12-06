@@ -220,24 +220,24 @@ TEST_F(WorkflowFixture, CreateIsTransactionalAcrossSuccessAndFailure)
     EXPECT_EQ(workspace->Project()->name, "Created Project");
 }
 
-TEST_F(WorkflowFixture, GenericCreationCarriesArenaRushTemplateIdentity)
+TEST_F(WorkflowFixture, GenericCreationCarriesEmptyTemplateIdentity)
 {
-    const auto created = root / "ArenaRush";
+    const auto created = root / "Empty";
     ProjectWorkflowPrompts prompts;
     prompts.requestNewProject = [created] {
         return std::optional<ProjectCreationPrompt>{
             ProjectCreationPrompt{
-                "Arena Rush Project",
+                "Empty Project",
                 created,
-                ProjectTemplateId::ArenaRush}};
+                ProjectTemplateId::Empty}};
     };
     EditorProjectWorkflowController controller(*workspace, prompts);
 
     EXPECT_EQ(controller.CreateProjectPrompted(),
               ProjectWorkflowOutcome::Completed);
-    EXPECT_EQ(client->lastTemplateId, ProjectTemplateId::ArenaRush);
+    EXPECT_EQ(client->lastTemplateId, ProjectTemplateId::Empty);
     ASSERT_NE(workspace->Project(), nullptr);
-    EXPECT_EQ(workspace->Project()->name, "Arena Rush Project");
+    EXPECT_EQ(workspace->Project()->name, "Empty Project");
 }
 
 TEST_F(WorkflowFixture, DirtyCancellationVetoesPromptedOpen)

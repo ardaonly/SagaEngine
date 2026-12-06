@@ -88,6 +88,7 @@ bool EditorWorkspaceSession::Mount(std::unique_ptr<IUIMainWindow> window,
     shellConfig.runtimeExecutable = config.runtimeExecutable;
     shellConfig.returnHome = config.returnHome;
     shellConfig.workspaceChanged = config.workspaceChanged;
+    shellConfig.dirtyChanged = config.dirtyChanged;
     shellConfig.projectWorkflowPrompts = config.projectWorkflowPrompts;
 
     auto shell = std::make_unique<EditorShell>();
