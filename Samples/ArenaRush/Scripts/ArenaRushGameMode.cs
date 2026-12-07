@@ -21,11 +21,11 @@ public sealed class ArenaRushGameMode : SagaBehavior
     private int coreScore;
     private int activeCollectibleCount;
     private ArenaRushCollectibleStore cores = null!;
-    private ScriptEntity player = null!;
-    private ScriptEntity door = null!;
-    private ScriptEntity[] coreEntities = [];
-    private ScriptEntity[] spawnEntities = [];
-    private Vector3Value initialPlayerPosition;
+    private GameObject player = null!;
+    private GameObject door = null!;
+    private GameObject[] coreEntities = [];
+    private GameObject[] spawnEntities = [];
+    private Vector3 initialPlayerPosition;
     private int spawnOrdinal;
     private bool initialized;
 
@@ -60,7 +60,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
             RequiredEntity("spawn-05"),
         ];
         initialPlayerPosition = player.TryGetPosition(out var position)
-            ? new Vector3Value(position.X, position.Y, position.Z)
+            ? new Vector3(position.X, position.Y, position.Z)
             : default;
         ResetWorld();
         Publish();
@@ -239,7 +239,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
                 challenge.Phase is ChallengePhase.Armed or ChallengePhase.Running);
     }
 
-    private ScriptEntity RequiredEntity(string stableId)
+    private GameObject RequiredEntity(string stableId)
     {
         if (stableId == "player" &&
             Context.World.TryFindEntity("player", out var playerEntity))

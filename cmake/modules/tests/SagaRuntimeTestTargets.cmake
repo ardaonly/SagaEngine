@@ -360,12 +360,16 @@
             ${SAGA_CSHARP_SCRIPT_HOST_TEST_SOURCE}
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostIdentityTests.hpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostSemanticOperationTests.hpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostPerformanceTests.hpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostHighLevelTests.hpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostLowLevelTests.hpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHost.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCallbacks.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCoreClr.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostInstances.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostInvocation.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostSupport.cpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/Core/Private/SagaEngine/Core/Platform/ProcessPaths.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostVerifiedGeneration.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/OperationAdmission.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptLifecycleService.cpp
@@ -415,6 +419,7 @@
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostInstances.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostInvocation.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostSupport.cpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/Core/Private/SagaEngine/Core/Platform/ProcessPaths.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostVerifiedGeneration.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/OperationAdmission.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptLifecycleService.cpp
@@ -424,6 +429,12 @@
         add_dependencies(CSharpGameplayProofTests
             SagaScriptRuntimeBridge
         )
+        if(TARGET SagaManagedToolRuntimeStage)
+            # The tests compile projects with the staged sagascript tool.
+            add_dependencies(CSharpGameplayProofTests SagaManagedToolRuntimeStage)
+            target_compile_definitions(CSharpGameplayProofTests PRIVATE
+                SAGA_MANAGED_TOOL_STAGE="${SAGA_MANAGED_TOOL_RUNTIME_STAGE}")
+        endif()
         target_link_libraries(CSharpGameplayProofTests PRIVATE
             SagaCoreLog
             SagaShared
@@ -488,5 +499,11 @@
                 SAGA_DOTNET_EXECUTABLE="${SAGA_DOTNET_EXECUTABLE}"
                 SAGA_DOTNET_ROOT="${SAGA_DOTNET_ROOT}"
             )
+            if(TARGET SagaManagedToolRuntimeStage)
+                # The runner proof compiles a project with the staged sagascript tool.
+                add_dependencies(ScriptBindingRuntimeTests SagaManagedToolRuntimeStage)
+                target_compile_definitions(ScriptBindingRuntimeTests PRIVATE
+                    SAGA_MANAGED_TOOL_STAGE="${SAGA_MANAGED_TOOL_RUNTIME_STAGE}")
+            endif()
         endif()
     endif()

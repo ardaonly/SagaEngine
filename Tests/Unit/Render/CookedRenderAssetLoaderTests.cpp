@@ -63,6 +63,34 @@ TEST(CookedRenderAssetLoader, LoadsValidatedMeshAndMaterial)
     std::filesystem::remove(materialPath);
 }
 
+TEST(CookedRenderAssetLoader, GivesEachSideOfABoxItsOwnNormal)
+{
+    // A unit box wound like the packager's primitives.
+    const auto path = WriteArtifact("box", "renderer.mesh",
+        {{"primitive", "box"},
+         {"vertices", {{-0.5, -0.5, -0.5}, {0.5, -0.5, -0.5}, {0.5, 0.5, -0.5}, {-0.5, 0.5, -0.5},
+                       {-0.5, -0.5, 0.5}, {0.5, -0.5, 0.5}, {0.5, 0.5, 0.5}, {-0.5, 0.5, 0.5}}},
+         {"indices", {0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
+                      3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5}}});
+    const auto loaded = SagaEngine::Render::LoadCookedMeshArtifact(path);
+    ASSERT_TRUE(loaded.Succeeded());
+    const auto& lod = loaded.asset.lods[0];
+    ASSERT_EQ(lod.vertices.size(), 36U);
+    ASSERT_EQ(lod.indices.size(), 36U);
+    int up = 0;
+    for (const auto& vertex : lod.vertices)
+    {
+        // Every normal points out of the box, away from its centre.
+        const auto& n = vertex.normal;
+        const auto& p = vertex.position;
+        EXPECT_NEAR(n.x * n.x + n.y * n.y + n.z * n.z, 1.0f, 1.0e-5f);
+        EXPECT_GT(n.x * p.x + n.y * p.y + n.z * p.z, 0.0f);
+        if (n.y > 0.99f) ++up;
+    }
+    EXPECT_EQ(up, 6) << "only the top side faces up";
+    std::filesystem::remove(path);
+}
+
 TEST(CookedRenderAssetLoader, RejectsTamperedMalformedAndWrongTypeArtifacts)
 {
     const auto path = WriteArtifact("tampered", "renderer.mesh", MeshPayload());

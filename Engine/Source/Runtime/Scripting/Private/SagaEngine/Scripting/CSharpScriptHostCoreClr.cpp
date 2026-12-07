@@ -138,13 +138,15 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
     static BridgeLoadAssemblyFn sharedLoadAssembly = nullptr;
     static BridgeCreateInstanceFn sharedCreateInstance = nullptr;
     static BridgeInvokeLifecycleFn sharedInvokeLifecycle = nullptr;
+    static BridgeInvokeUpdateBatchFn sharedInvokeUpdateBatch = nullptr;
     static BridgeInvokeUiNamedActionFn sharedInvokeUiNamedAction = nullptr;
     static BridgeInvokeNamedActionFn sharedInvokeNamedAction = nullptr;
     static BridgeInvokeInt32BinaryMethodFn sharedInvokeInt32BinaryMethod = nullptr;
     static BridgeReleasePackageFn sharedReleasePackage = nullptr;
 
     if (sharedLoadAssembly != nullptr && sharedCreateInstance != nullptr &&
-        sharedInvokeLifecycle != nullptr && sharedInvokeUiNamedAction != nullptr &&
+        sharedInvokeLifecycle != nullptr && sharedInvokeUpdateBatch != nullptr &&
+        sharedInvokeUiNamedAction != nullptr &&
         sharedInvokeNamedAction != nullptr && sharedInvokeInt32BinaryMethod != nullptr &&
         sharedReleasePackage != nullptr)
     {
@@ -152,6 +154,7 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
         loadAssembly = sharedLoadAssembly;
         createInstance = sharedCreateInstance;
         invokeLifecycle = sharedInvokeLifecycle;
+        invokeUpdateBatch = sharedInvokeUpdateBatch;
         invokeUiNamedAction = sharedInvokeUiNamedAction;
         invokeNamedAction = sharedInvokeNamedAction;
         invokeInt32BinaryMethod = sharedInvokeInt32BinaryMethod;
@@ -181,8 +184,13 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
     const auto dotnetRoot = options.dotnetRoot.empty()
                                 ? decltype(ToHostString(options.dotnetRoot)){}
                                 : ToHostString(options.dotnetRoot);
+#ifdef _WIN32
+    constexpr const char* kDotnetHostName = "dotnet.exe";
+#else
+    constexpr const char* kDotnetHostName = "dotnet";
+#endif
     const auto hostPath = options.dotnetRoot.empty() ? decltype(ToHostString(options.dotnetRoot)){}
-                                                     : ToHostString(options.dotnetRoot / "dotnet");
+                                                     : ToHostString(options.dotnetRoot / kDotnetHostName);
 
     hostfxr_initialize_parameters parameters{};
     parameters.size = sizeof(parameters);
@@ -233,6 +241,7 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
     sharedLoadAssembly = loadAssembly;
     sharedCreateInstance = createInstance;
     sharedInvokeLifecycle = invokeLifecycle;
+    sharedInvokeUpdateBatch = invokeUpdateBatch;
     sharedInvokeUiNamedAction = invokeUiNamedAction;
     sharedInvokeNamedAction = invokeNamedAction;
     sharedInvokeInt32BinaryMethod = invokeInt32BinaryMethod;
@@ -303,6 +312,7 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
     return LoadBridgeFunction("LoadAssembly", loadAssembly, diagnostics) &&
            LoadBridgeFunction("CreateInstance", createInstance, diagnostics) &&
            LoadBridgeFunction("InvokeLifecycle", invokeLifecycle, diagnostics) &&
+           LoadBridgeFunction("InvokeUpdateBatch", invokeUpdateBatch, diagnostics) &&
            LoadBridgeFunction("InvokeUiNamedAction", invokeUiNamedAction, diagnostics) &&
            LoadBridgeFunction("InvokeNamedAction", invokeNamedAction, diagnostics) &&
            LoadBridgeFunction("InvokeInt32BinaryMethod", invokeInt32BinaryMethod, diagnostics) &&

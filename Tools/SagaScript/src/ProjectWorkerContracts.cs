@@ -69,6 +69,9 @@ internal sealed record WorkerDiagnostic
     public string Code { get; init; } = "";
     public string Path { get; init; } = "";
     public string Message { get; init; } = "";
+    /// <summary>1-based line in <see cref="Path"/>; 0 when the problem has no place in a file.</summary>
+    public int Line { get; init; }
+    public int Column { get; init; }
 }
 
 internal sealed record ProjectWorkerResult

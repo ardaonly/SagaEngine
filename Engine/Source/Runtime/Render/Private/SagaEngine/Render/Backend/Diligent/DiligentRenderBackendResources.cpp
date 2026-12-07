@@ -100,6 +100,7 @@ World::MaterialId DiligentRenderBackend::CreateMaterial(const MaterialRuntime& r
     gpu.receivesShadows = runtime.receivesShadows;
     gpu.castsShadows = runtime.castsShadows;
     gpu.albedoTex   = runtime.textures[static_cast<std::size_t>(MaterialTextureSlot::Albedo)];
+    gpu.baseColor   = runtime.baseColor;
 
     gpu.binding = m_Impl->runtime->CreateMaterialBinding(*pso);
     if (!gpu.binding.IsValid())

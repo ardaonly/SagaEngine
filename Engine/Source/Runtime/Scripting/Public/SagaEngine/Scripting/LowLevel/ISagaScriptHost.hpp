@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -44,6 +45,24 @@ struct ScriptVector3
     float x = 0.0F;
     float y = 0.0F;
     float z = 0.0F;
+};
+
+/// Rotation as a unit quaternion. Scripts see degrees; the engine stores this.
+struct ScriptQuaternion
+{
+    float x = 0.0F;
+    float y = 0.0F;
+    float z = 0.0F;
+    float w = 1.0F;
+};
+
+/// Linear RGBA color, each channel 0..1.
+struct ScriptColor
+{
+    float r = 1.0F;
+    float g = 1.0F;
+    float b = 1.0F;
+    float a = 1.0F;
 };
 
 struct ScriptClassId
@@ -225,6 +244,21 @@ struct ScriptEntityPositionResult : ScriptHostOperationResult
     ScriptVector3 position;
 };
 
+struct ScriptEntityVector3Result : ScriptHostOperationResult
+{
+    ScriptVector3 value;
+};
+
+struct ScriptEntityRotationResult : ScriptHostOperationResult
+{
+    ScriptQuaternion rotation;
+};
+
+struct ScriptEntityColorResult : ScriptHostOperationResult
+{
+    ScriptColor color;
+};
+
 struct ScriptStateBoolResult : ScriptHostOperationResult
 {
     bool value = false;
@@ -288,6 +322,32 @@ public:
         ScriptEntityHandle, bool) { return {}; }
     [[nodiscard]] virtual ScriptStateBoolResult GetActive(
         ScriptEntityHandle) const { return {}; }
+
+    // A world that does not support one of these leaves the default, which
+    // fails; the host turns the failure into a diagnostic for the script.
+    [[nodiscard]] virtual ScriptHostOperationResult SetRotation(
+        ScriptEntityHandle, ScriptQuaternion) { return {}; }
+    [[nodiscard]] virtual ScriptEntityRotationResult GetRotation(
+        ScriptEntityHandle) const { return {}; }
+    [[nodiscard]] virtual ScriptHostOperationResult SetScale(
+        ScriptEntityHandle, ScriptVector3) { return {}; }
+    [[nodiscard]] virtual ScriptEntityVector3Result GetScale(
+        ScriptEntityHandle) const { return {}; }
+    /// Hidden entities keep running; only drawing stops.
+    [[nodiscard]] virtual ScriptHostOperationResult SetVisible(
+        ScriptEntityHandle, bool) { return {}; }
+    [[nodiscard]] virtual ScriptStateBoolResult GetVisible(
+        ScriptEntityHandle) const { return {}; }
+    /// Tint multiplied with the entity's material color.
+    [[nodiscard]] virtual ScriptHostOperationResult SetColor(
+        ScriptEntityHandle, ScriptColor) { return {}; }
+    [[nodiscard]] virtual ScriptEntityColorResult GetColor(
+        ScriptEntityHandle) const { return {}; }
+    [[nodiscard]] virtual ScriptHostOperationResult DestroyEntity(
+        ScriptEntityHandle) { return {}; }
+    /// False once an entity is destroyed; behavior queries skip it. A world
+    /// that never destroys entities keeps the default.
+    [[nodiscard]] virtual bool Exists(ScriptEntityHandle) const { return true; }
 };
 
 enum class ScriptLogicalInputState : std::uint8_t
@@ -422,6 +482,13 @@ public:
     [[nodiscard]] virtual ScriptHostOperationResult InvokeLifecycle(
         const ScriptLifecycleInvocation& invocation) = 0;
 
+    /// Calls OnUpdate on each instance in order and stops at the first one that
+    /// fails. A host may make all the calls in one crossing into its runtime;
+    /// the default calls InvokeLifecycle once per instance.
+    [[nodiscard]] virtual ScriptHostOperationResult UpdateInstances(
+        std::span<const ScriptInstanceHandle> instances,
+        double deltaTimeSeconds);
+
     [[nodiscard]] virtual ScriptHostOperationResult InvokeUiNamedAction(
         const ScriptUiNamedActionInvocation& invocation);
 
@@ -536,6 +603,24 @@ inline ScriptHostOperationResult ISagaScriptHost::InvokeUiNamedAction(
     diagnostic.metadata["methodName"] = invocation.methodName;
     diagnostic.metadata["actionId"] = invocation.context.actionId;
     result.diagnostics.push_back(std::move(diagnostic));
+    return result;
+}
+
+inline ScriptHostOperationResult ISagaScriptHost::UpdateInstances(
+    const std::span<const ScriptInstanceHandle> instances,
+    const double deltaTimeSeconds)
+{
+    for (const auto instance : instances)
+    {
+        auto result = InvokeLifecycle(
+            {instance, ScriptLifecycleMethod::OnUpdate, deltaTimeSeconds});
+        if (!result.Succeeded())
+        {
+            return result;
+        }
+    }
+    ScriptHostOperationResult result;
+    result.succeeded = true;
     return result;
 }
 

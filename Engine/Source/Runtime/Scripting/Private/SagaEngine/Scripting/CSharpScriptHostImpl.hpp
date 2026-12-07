@@ -13,7 +13,9 @@
 #include <hostfxr.h>
 #include <mutex>
 #include <nlohmann/json_fwd.hpp>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -28,7 +30,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 3;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 5;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -39,10 +41,20 @@ inline constexpr std::string_view kCapabilityInput = "Gameplay.Input.Read";
 inline constexpr std::string_view kCapabilityEntityLookup = "Gameplay.World.FindEntity";
 inline constexpr std::string_view kCapabilityEntityActive = "Gameplay.Entity.Active";
 inline constexpr std::string_view kCapabilityRuntimeExit = "Runtime.Exit";
+inline constexpr std::string_view kCapabilityAppearance = "World.Appearance.ReadWrite";
+inline constexpr std::string_view kCapabilityDestroyEntity = "Gameplay.World.DestroyEntity";
+
+/// Four-float entity properties reached through one callback pair.
+enum class EntityVectorProperty : int
+{
+    Rotation = 1, ///< Unit quaternion x, y, z, w.
+    Scale = 2,    ///< x, y, z; w unused.
+    Color = 3,    ///< r, g, b, a.
+};
 inline const SagaShared::Api::SagaOperationId kGetPositionOperation{
-    "com.saga.gameplay.foundation/gameplay.highlevel/ScriptEntity.TryGetPosition"};
+    "com.saga.gameplay.foundation/gameplay.highlevel/GameObject.TryGetPosition"};
 inline const SagaShared::Api::SagaOperationId kSetPositionOperation{
-    "com.saga.gameplay.foundation/gameplay.highlevel/ScriptEntity.TrySetPosition"};
+    "com.saga.gameplay.foundation/gameplay.highlevel/GameObject.TrySetPosition"};
 
 enum class BridgeStatus : int
 {
@@ -96,6 +108,17 @@ using NativeGetEntityActiveCallbackFn = int (*)(std::int64_t, std::int64_t, int*
 using NativeSetStateInt32CallbackFn = int (*)(std::int64_t, const char*, std::int32_t);
 using NativeSetStateDoubleCallbackFn = int (*)(std::int64_t, const char*, double);
 using NativeRequestExitCallbackFn = int (*)(std::int64_t);
+using NativeSetEntityVectorCallbackFn =
+    int (*)(std::int64_t, std::int64_t, int, float, float, float, float);
+using NativeGetEntityVectorCallbackFn = int (*)(std::int64_t, std::int64_t, int, float*);
+using NativeDestroyEntityCallbackFn = int (*)(std::int64_t, std::int64_t);
+/// Writes up to capacity entity handles and the total count of matching objects.
+using NativeQueryBehaviorEntitiesCallbackFn =
+    int (*)(std::int64_t, const char*, std::int64_t*, int, int*);
+/// Reads or writes x, y, z for count entities in one call.
+using NativeGetEntityPositionsCallbackFn = int (*)(std::int64_t, const std::int64_t*, int, float*);
+using NativeSetEntityPositionsCallbackFn =
+    int (*)(std::int64_t, const std::int64_t*, int, const float*);
 
 struct NativeCallbackTable
 {
@@ -123,6 +146,14 @@ struct NativeCallbackTable
     NativeSetStateInt32CallbackFn setStateInt32 = nullptr;
     NativeSetStateDoubleCallbackFn setStateDouble = nullptr;
     NativeRequestExitCallbackFn requestExit = nullptr;
+    NativeSetEntityVectorCallbackFn setEntityVector = nullptr;
+    NativeGetEntityVectorCallbackFn getEntityVector = nullptr;
+    NativeSetEntityActiveCallbackFn setEntityVisible = nullptr;
+    NativeGetEntityActiveCallbackFn getEntityVisible = nullptr;
+    NativeDestroyEntityCallbackFn destroyEntity = nullptr;
+    NativeQueryBehaviorEntitiesCallbackFn queryBehaviorEntities = nullptr;
+    NativeGetEntityPositionsCallbackFn getEntityPositions = nullptr;
+    NativeSetEntityPositionsCallbackFn setEntityPositions = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -135,6 +166,8 @@ using BridgeCreateInstanceFn = int (*)(std::int64_t,
                                        int,
                                        std::int64_t*);
 using BridgeInvokeLifecycleFn = int (*)(std::int64_t, int, float, char*, int);
+using BridgeInvokeUpdateBatchFn =
+    int (*)(const std::int64_t*, int, float, const int*, int*, char*, int);
 using BridgeInvokeUiNamedActionFn = int (*)(
     std::int64_t, const char*, const char*, const char*, const char*, int, const char*, char*, int);
 using BridgeInvokeNamedActionFn = int (*)(std::int64_t, const char*, const char*, char*, int);
@@ -227,6 +260,15 @@ struct CSharpScriptHost::Impl
         std::string packageGenerationId;
         std::string packageGenerationHash;
         std::string instanceConfigurationCanonicalJson = "{}";
+        /// Parsed once at creation; null when the configuration is not valid JSON.
+        std::shared_ptr<const nlohmann::json> instanceConfiguration;
+        /// Built once at creation and handed to the state and input ports.
+        ScriptStateContext stateContext;
+        /// Capability names already found granted. Grants are fixed for the
+        /// instance's lifetime, so a hit never has to be looked up again.
+        std::vector<std::string_view> grantedCapabilityHits;
+        /// Operation ids the admission policy already allowed for this instance.
+        std::vector<std::string> admittedOperationIds;
         std::vector<ScriptDiagnostic> pendingDiagnostics;
     };
 
@@ -250,6 +292,8 @@ struct CSharpScriptHost::Impl
         const ScriptInstanceCreateRequest& request);
     [[nodiscard]] ScriptHostOperationResult InvokeLifecycle(
         const ScriptLifecycleInvocation& invocation);
+    [[nodiscard]] ScriptHostOperationResult UpdateInstances(
+        std::span<const ScriptInstanceHandle> instances, double deltaTimeSeconds);
     [[nodiscard]] ScriptHostOperationResult InvokeUiNamedAction(
         const ScriptUiNamedActionInvocation& invocation);
     [[nodiscard]] ScriptHostOperationResult InvokeNamedAction(
@@ -264,17 +308,17 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] CapabilitySet ResolveGrantedCapabilities(const PackageState& package,
                                                            const std::string& scriptId) const;
     [[nodiscard]] InstanceState* FindInstanceByContext(std::int64_t contextHandle);
-    [[nodiscard]] static ScriptStateContext StateContext(const InstanceState& state);
+    [[nodiscard]] static const ScriptStateContext& StateContext(const InstanceState& state);
 
     void RecordDiagnostic(InstanceState& state, ScriptDiagnostic diagnostic);
     [[nodiscard]] bool RequireCapability(InstanceState& state,
                                          std::string_view capability,
-                                         std::string operation);
+                                         std::string_view operation);
     [[nodiscard]] bool AdmitOperation(InstanceState& state,
                                       const SagaShared::Api::SagaOperationId& operationId,
                                       std::string_view runtimeBinding);
-    [[nodiscard]] bool RequireWorld(InstanceState& state, std::string operation);
-    [[nodiscard]] bool RequireStatePort(InstanceState& state, std::string operation);
+    [[nodiscard]] bool RequireWorld(InstanceState& state, std::string_view operation);
+    [[nodiscard]] bool RequireStatePort(InstanceState& state, std::string_view operation);
     void RecordInvalidEntityHandle(InstanceState& state,
                                    std::int64_t entityHandle,
                                    std::string operation);
@@ -329,6 +373,25 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] NativeCallbackStatus SetStateDoubleFromManaged(
         std::int64_t, const char*, double);
     [[nodiscard]] NativeCallbackStatus RequestExitFromManaged(std::int64_t);
+    [[nodiscard]] NativeCallbackStatus SetEntityVectorFromManaged(
+        std::int64_t, std::int64_t, int, float, float, float, float);
+    [[nodiscard]] NativeCallbackStatus GetEntityVectorFromManaged(
+        std::int64_t, std::int64_t, int, float*);
+    [[nodiscard]] NativeCallbackStatus SetEntityVisibleFromManaged(
+        std::int64_t, std::int64_t, int);
+    [[nodiscard]] NativeCallbackStatus GetEntityVisibleFromManaged(
+        std::int64_t, std::int64_t, int*);
+    [[nodiscard]] NativeCallbackStatus DestroyEntityFromManaged(std::int64_t, std::int64_t);
+    [[nodiscard]] NativeCallbackStatus QueryBehaviorEntitiesFromManaged(
+        std::int64_t, const char*, std::int64_t*, int, int*);
+    [[nodiscard]] NativeCallbackStatus GetEntityPositionsFromManaged(
+        std::int64_t, const std::int64_t*, int, float*);
+    [[nodiscard]] NativeCallbackStatus SetEntityPositionsFromManaged(
+        std::int64_t, const std::int64_t*, int, const float*);
+    /// Shared admission for entity operations: valid instance, capability, world.
+    [[nodiscard]] NativeCallbackStatus AdmitEntityOperation(
+        std::int64_t contextHandle, std::int64_t entityHandle, std::string_view capability,
+        std::string_view operation, InstanceState*& state);
 
     [[nodiscard]] static std::int64_t AllocateContextHandle(Impl* impl);
     static void ReleaseContextHandle(std::int64_t contextHandle);
@@ -382,6 +445,17 @@ struct CSharpScriptHost::Impl
         std::int64_t, const char*, std::int32_t) noexcept;
     static int SetStateDoubleCallback(std::int64_t, const char*, double) noexcept;
     static int RequestExitCallback(std::int64_t) noexcept;
+    static int SetEntityVectorCallback(
+        std::int64_t, std::int64_t, int, float, float, float, float) noexcept;
+    static int GetEntityVectorCallback(std::int64_t, std::int64_t, int, float*) noexcept;
+    static int SetEntityVisibleCallback(std::int64_t, std::int64_t, int) noexcept;
+    static int GetEntityVisibleCallback(std::int64_t, std::int64_t, int*) noexcept;
+    static int DestroyEntityCallback(std::int64_t, std::int64_t) noexcept;
+    static int QueryBehaviorEntitiesCallback(
+        std::int64_t, const char*, std::int64_t*, int, int*) noexcept;
+    static int GetEntityPositionsCallback(std::int64_t, const std::int64_t*, int, float*) noexcept;
+    static int SetEntityPositionsCallback(
+        std::int64_t, const std::int64_t*, int, const float*) noexcept;
 
     [[nodiscard]] std::optional<std::vector<ArtifactEntry>> LoadArtifactEntries(
         const std::filesystem::path& manifestPath, ScriptPackageLoadResult& result);
@@ -402,6 +476,7 @@ struct CSharpScriptHost::Impl
     BridgeLoadAssemblyFn loadAssembly = nullptr;
     BridgeCreateInstanceFn createInstance = nullptr;
     BridgeInvokeLifecycleFn invokeLifecycle = nullptr;
+    BridgeInvokeUpdateBatchFn invokeUpdateBatch = nullptr;
     BridgeInvokeUiNamedActionFn invokeUiNamedAction = nullptr;
     BridgeInvokeNamedActionFn invokeNamedAction = nullptr;
     BridgeInvokeInt32BinaryMethodFn invokeInt32BinaryMethod = nullptr;
@@ -412,7 +487,21 @@ struct CSharpScriptHost::Impl
     std::unordered_map<std::uint64_t, PackageState> packages;
     std::unordered_map<std::uint64_t, InstanceState> instances;
     std::unordered_map<std::int64_t, std::uint64_t> contextToInstance;
+    struct ClassMember
+    {
+        std::uint64_t instance = 0;
+        ScriptEntityHandle entity;
+    };
+    /// Live instances per managed class with their objects, in creation order,
+    /// so a behavior query lists objects in the same order on every run.
+    std::unordered_map<std::string, std::vector<ClassMember>> instancesByClass;
     std::unordered_set<InstanceIdentity, InstanceIdentityHash> activeIdentities;
+    /// Raised by RecordDiagnostic while an update batch runs, so the managed
+    /// side stops after the instance whose engine call failed.
+    int updateBatchAbort = 0;
+    bool updateBatchActive = false;
+    std::vector<std::int64_t> updateBatchHandles;
+    std::vector<InstanceState*> updateBatchStates;
 };
 
 } // namespace SagaEngine::Scripting

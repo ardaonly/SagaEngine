@@ -23,6 +23,9 @@
 #include <QComboBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QToolButton>
+#include <QMenu>
+#include <QCheckBox>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
@@ -227,6 +230,151 @@ TEST(QtAuthoringPanelsTests, ViewportGizmoDragIsOneUndoableMove)
     viewport.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, InspectorDetailFollowsTheWorkMode)
+{
+    (void)Application();
+    EXPECT_EQ(SagaEditor::InspectorDetailForWorkMode("quick-production"), SagaEditor::InspectorDetail::Essential);
+    EXPECT_EQ(SagaEditor::InspectorDetailForWorkMode("balanced"), SagaEditor::InspectorDetail::Standard);
+    EXPECT_EQ(SagaEditor::InspectorDetailForWorkMode("full-control"), SagaEditor::InspectorDetail::Complete);
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    auto* widget = inspector.Widget();
+    EXPECT_NE(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr);
+
+    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
+    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr) << "Quick hides identifiers";
+    EXPECT_NE(widget->findChild<QDoubleSpinBox*>("SagaInspectorPositionX"), nullptr)
+        << "the transform stays editable at every depth";
+    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
+    EXPECT_NE(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr);
+    inspector.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, InspectorAddsEditsAndRemovesComponents)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    auto* widget = inspector.Widget();
+    const auto hasLight = [&]
+    {
+        const auto& components = fixture.workspace.ActiveScene()->FindEntity("door")->components;
+        return std::any_of(components.begin(), components.end(),
+            [](const auto& component) { return component.type == "DirectionalLight"; });
+    };
+    auto* add = widget->findChild<QToolButton*>("SagaInspectorAddComponent");
+    ASSERT_NE(add, nullptr);
+    ASSERT_NE(add->menu(), nullptr);
+    auto* addLight = add->menu()->findChild<QAction*>("saga.inspector.add.DirectionalLight");
+    ASSERT_NE(addLight, nullptr);
+    addLight->trigger();
+    QApplication::processEvents();
+    ASSERT_TRUE(hasLight());
+    EXPECT_EQ(journal.GetUndoLabel(), "Add Component");
+
+    auto* intensity = widget->findChild<QDoubleSpinBox*>("SagaInspectorDirectionalLight.intensity");
+    auto* shadows = widget->findChild<QCheckBox*>("SagaInspectorDirectionalLight.castsShadows");
+    auto* colorRed = widget->findChild<QDoubleSpinBox*>("SagaInspectorDirectionalLight.color0");
+    ASSERT_NE(intensity, nullptr);
+    ASSERT_NE(shadows, nullptr);
+    ASSERT_NE(colorRed, nullptr);
+    EXPECT_DOUBLE_EQ(intensity->value(), 1.0);
+    EXPECT_TRUE(shadows->isChecked());
+
+    intensity->setValue(3.0);
+    QApplication::processEvents();
+    EXPECT_EQ(journal.GetUndoLabel(), "Edit DirectionalLight");
+    EXPECT_EQ(widget->findChild<QDoubleSpinBox*>("SagaInspectorDirectionalLight.intensity"), intensity)
+        << "a value edit keeps the editors in place";
+    shadows->setChecked(false);
+    colorRed->setValue(0.5);
+    QApplication::processEvents();
+    const auto light = [&]
+    {
+        const auto& components = fixture.workspace.ActiveScene()->FindEntity("door")->components;
+        return std::find_if(components.begin(), components.end(),
+            [](const auto& component) { return component.type == "DirectionalLight"; })->canonicalProperties;
+    };
+    EXPECT_NE(light().find("\"castsShadows\":false"), std::string::npos) << light();
+    EXPECT_NE(light().find("0.5"), std::string::npos) << light();
+
+    journal.Undo();
+    QApplication::processEvents();
+    EXPECT_DOUBLE_EQ(colorRed->value(), 1.0) << "undo shows the stored value";
+
+    auto* remove = widget->findChild<QToolButton*>("SagaInspectorRemoveDirectionalLight");
+    ASSERT_NE(remove, nullptr);
+    remove->click();
+    QApplication::processEvents();
+    EXPECT_FALSE(hasLight());
+    EXPECT_EQ(widget->findChild<QDoubleSpinBox*>("SagaInspectorDirectionalLight.intensity"), nullptr);
+    inspector.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, InspectorNewBehaviorWritesAttachesAndOpensTheScript)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    SagaEditor::CodeBoxPanel codeBox;
+    codeBox.SetUndoRedoStack(&journal);
+    codeBox.SetDocumentWorkspace(&fixture.workspace);
+    codeBox.OnInit();
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    int opened = 0;
+    inspector.SetOpenScriptHandler([&](SagaEditor::CSharpSourceDocument& script)
+    { ++opened; codeBox.OpenScript(script); });
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    QApplication::processEvents();
+
+    auto* add = inspector.Widget()->findChild<QToolButton*>("SagaInspectorAddComponent");
+    ASSERT_NE(add, nullptr);
+    auto* newBehavior = add->menu()->findChild<QAction*>("saga.inspector.add.behavior");
+    ASSERT_NE(newBehavior, nullptr);
+    EXPECT_TRUE(newBehavior->isEnabled());
+
+    EXPECT_EQ(inspector.AddBehavior("door opener"), "");
+    QApplication::processEvents();
+    std::ifstream file(fixture.root / "Scripts/DoorOpener.cs", std::ios::binary);
+    const std::string source{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    EXPECT_NE(source.find("public sealed class DoorOpener : SagaBehavior"), std::string::npos) << source;
+    const auto& components = fixture.workspace.ActiveScene()->FindEntity("door")->components;
+    const auto attachment = std::find_if(components.begin(), components.end(),
+        [](const auto& component) { return component.type == "BehaviorAttachment"; });
+    ASSERT_NE(attachment, components.end());
+    EXPECT_NE(attachment->canonicalProperties.find("behavior://project/door-opener"), std::string::npos);
+    EXPECT_NE(attachment->canonicalProperties.find("attachment://door/door-opener"), std::string::npos);
+    EXPECT_EQ(journal.GetUndoLabel(), "Add Component");
+    EXPECT_EQ(opened, 1);
+    auto* selector = codeBox.Widget()->findChild<QComboBox*>();
+    ASSERT_NE(selector, nullptr);
+    EXPECT_EQ(selector->currentText(), QStringLiteral("DoorOpener.cs"));
+
+    // One behavior per object: the entry turns off, and asking again changes nothing.
+    add = inspector.Widget()->findChild<QToolButton*>("SagaInspectorAddComponent");
+    EXPECT_FALSE(add->menu()->findChild<QAction*>("saga.inspector.add.behavior")->isEnabled());
+    EXPECT_FALSE(inspector.AddBehavior("door opener").empty());
+    EXPECT_FALSE(inspector.AddBehavior("??").empty());
+    inspector.OnShutdown();
+    codeBox.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, HierarchyEditsAreUndoableSceneSteps)
 {
     (void)Application();
@@ -284,6 +432,16 @@ TEST(QtAuthoringPanelsTests, HierarchyEditsAreUndoableSceneSteps)
     EXPECT_EQ(created->parentEntityId, std::optional<std::string>("door"))
         << "a new object goes under the selected one";
     EXPECT_TRUE(fixture.workspace.ActiveScene()->Snapshot().dirty);
+
+    tree->clearSelection();
+    action("saga.hierarchy.create.camera")->trigger();
+    const auto* camera = fixture.workspace.ActiveScene()->FindEntity("camera");
+    ASSERT_NE(camera, nullptr);
+    EXPECT_FALSE(camera->parentEntityId.has_value()) << "nothing selected: added at the top level";
+    EXPECT_TRUE(std::any_of(camera->components.begin(), camera->components.end(),
+        [](const auto& component) { return component.type == "Camera"; }));
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "camera"));
+    EXPECT_NE(action("saga.hierarchy.create.light"), nullptr);
     hierarchy.OnShutdown();
 }
 
@@ -310,6 +468,49 @@ TEST(QtAuthoringPanelsTests, RestoredFloatingDockIsClampedToReachableScreen)
     EXPECT_TRUE(available.intersects(dock->frameGeometry()));
 }
 
+TEST(QtAuthoringPanelsTests, OpeningBlocksGivesAShortDockedCodeBoxRoom)
+{
+    (void)Application();
+    SagaEditor::CodeBoxPanel panel;
+    panel.OnInit();
+    QMainWindow window;
+    window.resize(1200, 900);
+    window.setCentralWidget(new QWidget(&window));
+    auto* dock = new QDockWidget(QStringLiteral("Code Box"), &window);
+    dock->setWidget(panel.Widget());
+    window.addDockWidget(Qt::BottomDockWidgetArea, dock);
+    // The panel owns its widget: hand it back before the window goes.
+    struct GiveBack
+    {
+        QDockWidget* dock;
+        QWidget* widget;
+        ~GiveBack() { dock->setWidget(nullptr); widget->setParent(nullptr); }
+    } giveBack{dock, panel.Widget()};
+    window.resizeDocks({dock}, {160}, Qt::Vertical);
+    window.show();
+    QApplication::processEvents();
+    // The panel's own minimum keeps it from going very short; it is still
+    // shorter than the room blocks want.
+    const int before = dock->height();
+    ASSERT_LT(before, 480);
+
+    auto* tabs = panel.Widget()->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentIndex(1);
+    QApplication::processEvents();
+    EXPECT_GE(dock->height(), 480) << "was " << before;
+
+    // A size the creator chose by floating the box is left alone.
+    tabs->setCurrentIndex(0);
+    dock->setFloating(true);
+    dock->resize(600, 200);
+    QApplication::processEvents();
+    const int floating = dock->height();
+    tabs->setCurrentIndex(1);
+    QApplication::processEvents();
+    EXPECT_EQ(dock->height(), floating);
+}
+
 TEST(QtAuthoringPanelsTests, CodeBoxMutationUsesTransactionAndDoesNotWriteDisk)
 {
     (void)Application();
@@ -325,14 +526,15 @@ TEST(QtAuthoringPanelsTests, CodeBoxMutationUsesTransactionAndDoesNotWriteDisk)
 
     auto* tabs = panel.Widget()->findChild<QTabWidget*>();
     ASSERT_NE(tabs, nullptr);
-    ASSERT_EQ(tabs->count(), 2);
+    ASSERT_EQ(tabs->count(), 3);
     EXPECT_EQ(tabs->tabText(0), "C#");
-    EXPECT_EQ(tabs->tabText(1), QStringLiteral("Blocks - Controlled C# authoring"));
+    EXPECT_EQ(tabs->tabText(1), QStringLiteral("Blocks"));
+    EXPECT_EQ(tabs->tabText(2), QStringLiteral("Values"));
     auto* blocks = panel.Widget()->findChild<QTreeWidget*>();
     ASSERT_NE(blocks, nullptr);
     EXPECT_EQ(blocks->accessibleName(), "Controlled script blocks");
 
-    auto* editor = panel.Widget()->findChild<QPlainTextEdit*>();
+    auto* editor = panel.Widget()->findChild<QPlainTextEdit*>(QStringLiteral("CodeBoxCSharpEditor"));
     ASSERT_NE(editor, nullptr);
     editor->setPlainText("public class Door { public void Open() {} }\n");
     QApplication::processEvents();
@@ -359,7 +561,7 @@ TEST(QtAuthoringPanelsTests, CodeBoxSelectsEachCanonicalSourceDocument)
     panel.SetDocumentWorkspace(&fixture.workspace);
     panel.OnInit();
     auto* selector = panel.Widget()->findChild<QComboBox*>();
-    auto* editor = panel.Widget()->findChild<QPlainTextEdit*>();
+    auto* editor = panel.Widget()->findChild<QPlainTextEdit*>(QStringLiteral("CodeBoxCSharpEditor"));
     ASSERT_NE(selector, nullptr);
     ASSERT_NE(editor, nullptr);
     ASSERT_EQ(selector->count(), 2);

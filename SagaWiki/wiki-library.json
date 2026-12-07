@@ -252,6 +252,13 @@
         ]
       },
       {
+        "path": "Tools/Packaging",
+        "pages": [
+          "build-package-publish",
+          "reference-build-distribution"
+        ]
+      },
+      {
         "path": "Tools/SagaPackager",
         "pages": [
           "build-package-publish",

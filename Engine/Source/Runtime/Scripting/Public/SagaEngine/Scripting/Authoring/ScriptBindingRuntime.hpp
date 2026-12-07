@@ -62,6 +62,7 @@ private:
     std::unordered_map<std::string, ScriptEntityHandle> entities_;
     std::vector<ScriptBindingRuntimeEntry> bindings_;
     std::vector<ScriptBindingRuntimeInstance> instances_;
+    mutable std::vector<ScriptInstanceHandle> updateOrder_; ///< Reused each frame.
 };
 
 } // namespace SagaEngine::Scripting

@@ -7,8 +7,13 @@
   "schemaVersion": 1,
   "targetFramework": "net10.0",
   "types": [
+    "Color",
+    "EntityQuery",
     "SagaActionAttribute",
     "SagaBehavior",
+    "SagaRandom",
+    "SagaSystem",
+    "SagaTime",
     "Gameplay.ChallengeDefinition",
     "Gameplay.ChallengeHighLevel",
     "Gameplay.ChallengePhase",
@@ -20,15 +25,14 @@
     "Gameplay.CollectiblesHighLevel",
     "Gameplay.DevelopmentDiagnostics.CollectibleInstrumentation",
     "Gameplay.DevelopmentDiagnostics.CollectibleInstrumentationState",
+    "GameObject",
     "ScriptConfigurationPort",
     "ScriptContext",
-    "ScriptEntity",
     "ScriptInputPort",
+    "ScriptLogger",
     "ScriptRuntimePort",
     "ScriptStatePort",
     "ScriptWorld",
-    "SelfFacade",
-    "TransformFacade",
-    "Vector3Value"
+    "Vector3"
   ]
 }

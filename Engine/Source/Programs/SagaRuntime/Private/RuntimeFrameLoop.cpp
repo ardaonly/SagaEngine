@@ -25,6 +25,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -334,6 +335,22 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     hostOptions.grantStatePortAccess = true;
     hostOptions.inputPort = &inputPort;
     hostOptions.runtimePort = &exitPort;
+    // What behaviors say (Log.Info and the Say block) goes to standard output,
+    // which Play keeps as SagaRuntime.log. A game that says something every
+    // frame is cut off after a while so the log stays readable.
+    hostOptions.logSink = [said = std::size_t{0}](const Scripting::ScriptLogEvent& event) mutable
+    {
+        constexpr std::size_t MaximumLines = 2000;
+        if (said > MaximumLines) return;
+        const char* level = event.level == Scripting::ScriptLogLevel::Error ? "error"
+            : event.level == Scripting::ScriptLogLevel::Warn ? "warning" : "info";
+        if (++said > MaximumLines)
+            std::fputs("[script] More messages were left out.\n", stdout);
+        else
+            std::fprintf(stdout, "[script %s] %s: %s\n", level, event.scriptId.c_str(),
+                event.message.c_str());
+        std::fflush(stdout);
+    };
     Scripting::CSharpScriptHost host(std::move(hostOptions));
     auto csharpBackend = std::make_shared<Scripting::CSharpBehaviorBackend>(host);
     Scripting::BehaviorBackendCatalog backendCatalog;
@@ -634,6 +651,13 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         instances.emplace(key, created.instance);
     }
 
+    std::vector<Scripting::ScriptInstanceHandle> updateOrder;
+    updateOrder.reserve(instances.size());
+    for (const auto& [identity, instance] : instances)
+    {
+        (void)identity;
+        updateOrder.push_back(instance);
+    }
     RuntimeNamedActionTarget target(host, instances, std::move(methods));
     Play::ScriptActionBindingDispatcher dispatcher(target);
     const auto bindingDiagnostics = dispatcher.Build(world.Scene());
@@ -796,13 +820,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimeGameplaySession gameplay(inputPort, triggers,
         [&](const double fixedDelta)
         {
-            for (const auto& [identity, instance] : instances)
-            {
-                (void)identity;
-                if (!lifecycle.UpdateInstance(instance, fixedDelta).Succeeded())
-                    return false;
-            }
-            return true;
+            return lifecycle.UpdateInstances(updateOrder, fixedDelta).Succeeded();
         },
         [&]
         {

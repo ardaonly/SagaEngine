@@ -50,7 +50,7 @@ internal static class BehaviorIdentityMigration
             var text = File.ReadAllText(sourcePath, Encoding.UTF8);
             var root = CSharpSyntaxTree.ParseText(text).GetCompilationUnitRoot();
             foreach (var type in root.DescendantNodes().OfType<ClassDeclarationSyntax>()
-                         .Where(DerivesFromSagaBehavior))
+                         .Where(SagaBaseTypes.DerivesFromBehavior))
             {
                 if (type.AttributeLists.SelectMany(item => item.Attributes)
                     .Any(item => AttributeName(item) == "SagaBehaviorModule")) continue;
@@ -61,7 +61,8 @@ internal static class BehaviorIdentityMigration
                         $"Legacy C# source symbol '{symbol}' is ambiguous."));
                     continue;
                 }
-                var moduleId = $"behavior://project/{selection.Project.Manifest!.ProjectId.ToLowerInvariant()}/{Guid.NewGuid():N}";
+                // The behavior keeps its source untouched: its id comes from its class name.
+                var moduleId = BehaviorIdentity.FromClassName(symbol);
                 var attachments = FindAttachments(selection, symbol, diagnostics);
                 changes.Add(new BehaviorMigrationChange
                 {
@@ -104,36 +105,8 @@ internal static class BehaviorIdentityMigration
         if (project.ProjectHash != plan.ProjectHash)
             throw new InvalidOperationException("Project manifest changed after migration preview.");
 
+        // Only scenes change; behaviors get their ids from their class names.
         var writes = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        foreach (var sourceGroup in plan.Changes.GroupBy(item => item.SourcePath, StringComparer.Ordinal))
-        {
-            var path = Full(project.ProjectRoot, sourceGroup.Key);
-            if (CanonicalJson.HashFile(path) != sourceGroup.First().SourceHash)
-                throw new InvalidOperationException($"Migration source changed: {sourceGroup.Key}");
-            var text = File.ReadAllText(path, Encoding.UTF8);
-            var insertions = new List<(int Offset, string Text)>();
-            var root = CSharpSyntaxTree.ParseText(text).GetCompilationUnitRoot();
-            foreach (var change in sourceGroup)
-            {
-                var type = root.DescendantNodes().OfType<ClassDeclarationSyntax>()
-                    .SingleOrDefault(item => SourceSymbol(item) == change.SourceSymbolId &&
-                        DerivesFromSagaBehavior(item))
-                    ?? throw new InvalidOperationException(
-                        $"Legacy behavior source symbol disappeared: {change.SourceSymbolId}");
-                if (type.AttributeLists.SelectMany(item => item.Attributes)
-                    .Any(item => AttributeName(item) == "SagaBehaviorModule"))
-                    throw new InvalidOperationException(
-                        $"Behavior acquired conflicting module metadata: {change.SourceSymbolId}");
-                var lineStart = text.LastIndexOf('\n', Math.Max(0, type.SpanStart - 1)) + 1;
-                var indent = text[lineStart..type.SpanStart].TakeWhile(char.IsWhiteSpace).ToArray();
-                insertions.Add((lineStart,
-                    new string(indent) + $"[SagaBehaviorModule(\"{change.BehaviorModuleId}\")]\n"));
-            }
-            foreach (var insertion in insertions.OrderByDescending(item => item.Offset))
-                text = text.Insert(insertion.Offset, insertion.Text);
-            writes[path] = Encoding.UTF8.GetBytes(text);
-        }
-
         foreach (var sceneGroup in plan.Changes.SelectMany(change => change.Attachments.Select(
                      attachment => (Change: change, Attachment: attachment)))
                  .GroupBy(item => item.Attachment.ScenePath, StringComparer.Ordinal))
@@ -239,9 +212,6 @@ internal static class BehaviorIdentityMigration
     {
         foreach (var change in plan.Changes)
         {
-            var source = File.ReadAllText(Full(root, change.SourcePath), Encoding.UTF8);
-            if (!source.Contains($"[SagaBehaviorModule(\"{change.BehaviorModuleId}\")]",
-                    StringComparison.Ordinal)) return false;
             foreach (var attachment in change.Attachments)
             {
                 var scene = File.ReadAllText(Full(root, attachment.ScenePath), Encoding.UTF8);
@@ -288,8 +258,6 @@ internal static class BehaviorIdentityMigration
     };
 
     private static bool Cancelled(string path) => path.Length > 0 && File.Exists(path);
-    private static bool DerivesFromSagaBehavior(ClassDeclarationSyntax type) =>
-        type.BaseList?.Types.Any(item => item.Type.ToString().Split('.').Last() == "SagaBehavior") == true;
     private static string AttributeName(AttributeSyntax attribute) =>
         attribute.Name.ToString().Split('.').Last().Replace("Attribute", "", StringComparison.Ordinal);
     private static string SourceSymbol(ClassDeclarationSyntax type)

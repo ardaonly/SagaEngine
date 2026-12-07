@@ -44,6 +44,8 @@ public:
     void SetProjectionSession(ScriptProjectionSession* session) noexcept;
     void SetLanguageServiceSession(SagaScriptLanguageServiceSession* session) noexcept;
     void SetScriptSourceMutationPort(IScriptSourceMutationPort* port) noexcept;
+    /// Shows one of the workspace's scripts in the editor.
+    void OpenScript(const CSharpSourceDocument& document);
     void Analyze();
     void CancelAnalysis();
     void RequestDefinition();

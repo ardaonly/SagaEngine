@@ -1,6 +1,12 @@
 {
   "allowedCapabilities": [
+    "Gameplay.Entity.Active",
+    "Gameplay.Input.Read",
     "Gameplay.State.ReadWrite",
+    "Gameplay.World.CreateEntity",
+    "Gameplay.World.DestroyEntity",
+    "Gameplay.World.FindEntity",
+    "World.Appearance.ReadWrite",
     "World.Transform.ReadWrite"
   ],
   "analyzerId": "Saga.Gameplay.HighLevel",

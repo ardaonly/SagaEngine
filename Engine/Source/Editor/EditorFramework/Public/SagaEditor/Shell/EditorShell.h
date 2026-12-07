@@ -120,6 +120,8 @@ private:
         UIDockArea fallback) const;
     void WireNotificationSink();
     void SyncWorkflowCommandState();
+    /// Shows why the last Play failed, once per Play session.
+    void ReportPlayFailure();
     void RegisterAuthoringModeCommands();
     void ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLayout);
     void ApplyUserWorkspace(bool restoreLayout);
@@ -142,6 +144,7 @@ private:
     std::function<void()> m_workspaceChanged;
     std::function<void(bool)> m_dirtyChanged;
     bool m_lastDirty = false;
+    std::string m_reportedPlayFailure; ///< Play session whose failure is already shown.
     std::filesystem::path m_runtimeExecutable;
 };
 

@@ -81,10 +81,10 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
         EXPECT_DOUBLE_EQ(RespawnEditor(energyCore)->value(), 2.0);
         auto* tabs = codeDock->findChild<QTabWidget*>();
         ASSERT_NE(tabs, nullptr);
-        ASSERT_EQ(tabs->count(), 2);
-        EXPECT_EQ(tabs->tabText(1),
-            QStringLiteral("Blocks - Controlled C# authoring"));
-        tabs->setCurrentIndex(1);
+        ASSERT_EQ(tabs->count(), 3);
+        EXPECT_EQ(tabs->tabText(1), QStringLiteral("Blocks"));
+        EXPECT_EQ(tabs->tabText(2), QStringLiteral("Values"));
+        tabs->setCurrentIndex(2);
         QApplication::processEvents();
         ASSERT_TRUE(codeDock->grab().save(QString::fromStdString(
             (evidence / "blocks-controlled-fields.png").string())));
@@ -197,7 +197,7 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
                 {"CS0246", "CS1002", "CS0116"});
         }));
 
-        tabs->setCurrentIndex(1);
+        tabs->setCurrentIndex(2);
         auto* score = ScoreEditor(energyCore);
         auto* respawn = RespawnEditor(energyCore);
         auto* previewScore = energyCore->findChild<QPushButton*>(QStringLiteral(
@@ -224,7 +224,7 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
         tabs->setCurrentIndex(0);
         ASSERT_TRUE(codeDock->grab().save(QString::fromStdString(
             (evidence / "code-box-after-apply.png").string())));
-        tabs->setCurrentIndex(1);
+        tabs->setCurrentIndex(2);
         ASSERT_TRUE(WaitUntil([score]
         { return score->isEnabled() && score->value() == 20; }));
         ASSERT_TRUE(codeDock->grab().save(QString::fromStdString(
@@ -259,7 +259,7 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
             QStringLiteral("\n// conflict\n"));
         conflictReview->findChild<QDialogButtonBox*>()->
             button(QDialogButtonBox::Apply)->click();
-        tabs->setCurrentIndex(1);
+        tabs->setCurrentIndex(2);
         ASSERT_TRUE(codeDock->grab().save(QString::fromStdString(
             (evidence / "stale-conflict.png").string())));
 

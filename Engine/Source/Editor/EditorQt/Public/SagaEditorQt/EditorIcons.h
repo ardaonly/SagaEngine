@@ -10,6 +10,7 @@
 #pragma once
 
 #include <QIcon>
+#include <QPainterPath>
 #include <QPixmap>
 
 namespace SagaEditor
@@ -60,7 +61,6 @@ enum class EditorIcon
     Particles,
     Player,
     ScriptCSharp,
-    ScriptLuau,
     Server,
     Sound,
     SpawnPoint,
@@ -110,5 +110,9 @@ enum class EditorIconColor
 
 /// True when the current application palette is a dark theme.
 [[nodiscard]] bool IsDarkTheme();
+
+/// An SVG path's d attribute as a painter path, in the SVG's own units.
+/// Empty when the data cannot be read.
+[[nodiscard]] QPainterPath ParseSvgPathData(const QString& data);
 
 } // namespace SagaEditor

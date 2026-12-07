@@ -55,6 +55,15 @@ internal static class ContentCompiler
                     CompileAsset(load.ProjectRoot, reference, artifacts, assetHashes, diagnostics);
                 }
             }
+            if (domain is "assets")
+            {
+                // The editor builds assets alone, and offers every built-in shape before
+                // a scene uses one. Scene builds add only the shapes their scenes use.
+                foreach (var primitive in BuiltinPrimitives)
+                {
+                    AddBuiltinPrimitive(primitive, artifacts, assetHashes);
+                }
+            }
             if (domain is "scenes" or "all")
             {
                 foreach (var reference in load.Manifest.Scenes.OrderBy(item => item.Id, StringComparer.Ordinal))
@@ -91,6 +100,60 @@ internal static class ContentCompiler
         return ContentPublication.Publish(load, outputRoot, domain, artifacts, diagnostics);
     }
 
+    /// Shapes that come with the engine: scenes use them by id without an asset
+    /// file in the project. Each gives "<id>.mesh" and "<id>.material".
+    private sealed record BuiltinPrimitive(string AssetId, string Shape, double[] Dimensions, double[] BaseColor);
+
+    private const string BuiltinPrimitivePrefix = "saga.primitive.";
+
+    private static readonly BuiltinPrimitive[] BuiltinPrimitives =
+    [
+        new(BuiltinPrimitivePrefix + "cube", "box", [1, 1, 1], [0.8, 0.8, 0.8, 1]),
+        new(BuiltinPrimitivePrefix + "plane", "plane", [10, 10], [0.6, 0.6, 0.6, 1]),
+    ];
+
+    private static void AddBuiltinPrimitive(BuiltinPrimitive primitive,
+        List<(JsonObject Document, ContentCompileArtifact Entry)> artifacts, Dictionary<string, string> hashes)
+    {
+        if (hashes.ContainsKey(primitive.AssetId + ".mesh"))
+        {
+            return;
+        }
+        var definition = new JsonObject
+        {
+            ["assetId"] = primitive.AssetId,
+            ["baseColor"] = new JsonArray(primitive.BaseColor.Select(item => JsonValue.Create(item)).ToArray()),
+            ["dimensions"] = new JsonArray(primitive.Dimensions.Select(item => JsonValue.Create(item)).ToArray()),
+            ["shape"] = primitive.Shape,
+        };
+        var sourceHash = CanonicalJson.Hash(CanonicalJson.Serialize(definition));
+        JsonObject Provenance() => new()
+        {
+            ["author"] = "SagaEngine contributors",
+            ["license"] = "MPL-2.0",
+            ["origin"] = "SagaEngine built-in primitive",
+        };
+        AddArtifact(Artifact(primitive.AssetId + ".mesh", "renderer.mesh", sourceHash,
+            BuildMeshPayload(primitive.Shape, primitive.Dimensions), Provenance(), ["renderer.solid"]), artifacts, hashes);
+        AddArtifact(Artifact(primitive.AssetId + ".material", "renderer.material", sourceHash, new JsonObject
+        {
+            ["baseColor"] = new JsonArray(primitive.BaseColor.Select(item => JsonValue.Create(item)).ToArray()),
+            ["shader"] = "renderer.solid",
+        }, Provenance(), ["renderer.solid"]), artifacts, hashes);
+    }
+
+    /// Adds the built-in shape an artifact id names, such as saga.primitive.cube.mesh.
+    private static void ResolveBuiltinPrimitive(string artifactId,
+        List<(JsonObject Document, ContentCompileArtifact Entry)> artifacts, Dictionary<string, string> hashes)
+    {
+        var primitive = BuiltinPrimitives.FirstOrDefault(item =>
+            artifactId == item.AssetId + ".mesh" || artifactId == item.AssetId + ".material");
+        if (primitive is not null)
+        {
+            AddBuiltinPrimitive(primitive, artifacts, hashes);
+        }
+    }
+
     private static void CompileAsset(string root, SagaProjectKit.Core.ProjectReference reference,
         List<(JsonObject Document, ContentCompileArtifact Entry)> artifacts,
         Dictionary<string, string> hashes, List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
@@ -108,6 +171,12 @@ internal static class ContentCompiler
         if (assetId != reference.Id)
         {
             diagnostics.Add(Error("Asset.Source.IdMismatch", path, "Asset source id must match its project reference id."));
+        }
+        if (assetId.StartsWith(BuiltinPrimitivePrefix, StringComparison.Ordinal))
+        {
+            diagnostics.Add(Error("Asset.Source.IdReserved", path,
+                $"Asset ids starting with {BuiltinPrimitivePrefix} name the engine's built-in shapes."));
+            return;
         }
         if (String(value, "kind", path, diagnostics) != "primitive")
         {
@@ -193,7 +262,7 @@ internal static class ContentCompiler
         IReadOnlySet<string> Actions, IReadOnlySet<string> Capabilities, string ScriptArtifactLogicalId);
 
     private static void CompileScene(ProjectLoadResult load, SagaProjectKit.Core.ProjectReference reference,
-        IReadOnlyDictionary<string, string> assetHashes,
+        Dictionary<string, string> assetHashes,
         string scriptManifestPath,
         List<(JsonObject Document, ContentCompileArtifact Entry)> artifacts,
         List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
@@ -296,6 +365,8 @@ internal static class ContentCompiler
                         RejectUnknown(component, entityId + "#MeshRenderer", ["type", "meshAssetId", "materialAssetId"], diagnostics);
                         var meshId = String(component, "meshAssetId", entityId, diagnostics);
                         var materialId = String(component, "materialAssetId", entityId, diagnostics);
+                        ResolveBuiltinPrimitive(meshId, artifacts, assetHashes);
+                        ResolveBuiltinPrimitive(materialId, artifacts, assetHashes);
                         if (!assetHashes.TryGetValue(meshId, out var meshHash) ||
                             !assetHashes.TryGetValue(materialId, out var materialHash))
                         {

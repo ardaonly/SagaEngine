@@ -37,6 +37,12 @@ public:
         ScriptInstanceHandle instance,
         double deltaTimeSeconds) const;
 
+    /// Updates the instances in order in one host call; stops at the first
+    /// failure.
+    [[nodiscard]] ScriptHostOperationResult UpdateInstances(
+        std::span<const ScriptInstanceHandle> instances,
+        double deltaTimeSeconds) const;
+
     [[nodiscard]] ScriptHostOperationResult DestroyInstance(
         ScriptInstanceHandle instance) const;
 

@@ -8,8 +8,8 @@
       "visibility": "Public"
     },
     {
-      "apiId": "ScriptEntity",
-      "documentationId": "T:SagaEngine.Scripting.ScriptEntity",
+      "apiId": "GameObject",
+      "documentationId": "T:SagaEngine.Scripting.GameObject",
       "blockProjection": "Supported",
       "capability": "World.Transform.ReadWrite",
       "visibility": "Public"
@@ -19,20 +19,6 @@
       "documentationId": "T:SagaEngine.Scripting.ScriptStatePort",
       "blockProjection": "Supported",
       "capability": "Gameplay.State.ReadWrite",
-      "visibility": "Public"
-    },
-    {
-      "apiId": "SelfFacade",
-      "documentationId": "T:SagaEngine.Scripting.SelfFacade",
-      "blockProjection": "Supported",
-      "capability": "World.Transform.ReadWrite",
-      "visibility": "Public"
-    },
-    {
-      "apiId": "TransformFacade",
-      "documentationId": "T:SagaEngine.Scripting.TransformFacade",
-      "blockProjection": "Supported",
-      "capability": "World.Transform.ReadWrite",
       "visibility": "Public"
     },
     {
@@ -57,16 +43,9 @@
       "visibility": "Public"
     },
     {
-      "apiId": "ScriptContext.Self.Transform",
-      "documentationId": "P:SagaEngine.Scripting.SelfFacade.Transform",
-      "blockProjection": "Supported",
-      "capability": "World.Transform.ReadWrite",
-      "visibility": "Public"
-    },
-    {
-      "apiId": "ScriptEntity.TryGetPosition",
-      "operationId": "com.saga.gameplay.foundation/gameplay.highlevel/ScriptEntity.TryGetPosition",
-      "documentationId": "M:SagaEngine.Scripting.ScriptEntity.TryGetPosition(SagaEngine.Scripting.ScriptVector3@)",
+      "apiId": "GameObject.TryGetPosition",
+      "operationId": "com.saga.gameplay.foundation/gameplay.highlevel/GameObject.TryGetPosition",
+      "documentationId": "M:SagaEngine.Scripting.GameObject.TryGetPosition(SagaEngine.Scripting.ScriptVector3@)",
       "blockProjection": "Supported",
       "capability": "World.Transform.ReadWrite",
       "apiLevel": "High",
@@ -76,15 +55,211 @@
       "visibility": "Public"
     },
     {
-      "apiId": "ScriptEntity.TrySetPosition",
-      "operationId": "com.saga.gameplay.foundation/gameplay.highlevel/ScriptEntity.TrySetPosition",
-      "documentationId": "M:SagaEngine.Scripting.ScriptEntity.TrySetPosition(System.Single,System.Single,System.Single)",
+      "apiId": "GameObject.TrySetPosition",
+      "operationId": "com.saga.gameplay.foundation/gameplay.highlevel/GameObject.TrySetPosition",
+      "documentationId": "M:SagaEngine.Scripting.GameObject.TrySetPosition(System.Single,System.Single,System.Single)",
       "blockProjection": "Supported",
       "capability": "World.Transform.ReadWrite",
       "apiLevel": "High",
       "effect": "WriteAuthoritativeState",
       "requiredCapabilities": ["World.Transform.ReadWrite"],
       "runtimeBinding": "Entity.SetPosition",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Vector3",
+      "documentationId": "T:SagaEngine.Scripting.Vector3",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "Color",
+      "documentationId": "T:SagaEngine.Scripting.Color",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaTime",
+      "documentationId": "T:SagaEngine.Scripting.SagaTime",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaRandom",
+      "documentationId": "T:SagaEngine.Scripting.SagaRandom",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaBehavior.Self",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Self",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaBehavior.Time",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Time",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaBehavior.Random",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Random",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaBehavior.Input",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Input",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.Input.Read",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaBehavior.World",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.World",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaBehavior.Log",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Log",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.Position",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.Position",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.Rotation",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.Rotation",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.Scale",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.Scale",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.Move",
+      "documentationId": "M:SagaEngine.Scripting.GameObject.Move(SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.Rotate",
+      "documentationId": "M:SagaEngine.Scripting.GameObject.Rotate(System.Single,System.Single,System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.Visible",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.Visible",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.Color",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.Color",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.Active",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.Active",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.Entity.Active",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.Destroy",
+      "documentationId": "M:SagaEngine.Scripting.GameObject.Destroy",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.DestroyEntity",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWorld.Find",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWorld.Find(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.FindEntity",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWorld.Spawn",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWorld.Spawn(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.CreateEntity",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptInputPort.Value",
+      "documentationId": "M:SagaEngine.Scripting.ScriptInputPort.Value(System.String)",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.Input.Read",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaSystem",
+      "documentationId": "T:SagaEngine.Scripting.SagaSystem",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.State.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "EntityQuery",
+      "documentationId": "T:SagaEngine.Scripting.EntityQuery",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.FindEntity",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWorld.Query",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWorld.Query``1",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.FindEntity",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "EntityQuery.Count",
+      "documentationId": "P:SagaEngine.Scripting.EntityQuery.Count",
+      "blockProjection": "Supported",
+      "capability": "Gameplay.World.FindEntity",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "EntityQuery.Positions",
+      "documentationId": "M:SagaEngine.Scripting.EntityQuery.Positions",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "EntityQuery.SetPositions",
+      "documentationId": "M:SagaEngine.Scripting.EntityQuery.SetPositions(System.ReadOnlySpan{SagaEngine.Scripting.Vector3})",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
       "visibility": "Public"
     },
     {

@@ -3,6 +3,7 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
 #include <algorithm>
+#include <fstream>
 
 namespace SagaEditor
 {
@@ -168,6 +169,44 @@ const std::vector<std::unique_ptr<InputMapDocument>>& EditorDocumentWorkspace::I
 const std::vector<ProjectSourceEntry>& EditorDocumentWorkspace::SourceListing() const noexcept { return listing_; }
 const std::vector<DocumentDiagnostic>& EditorDocumentWorkspace::LastOpenDiagnostics() const noexcept
 { return openDiagnostics_; }
+
+CSharpSourceDocument* EditorDocumentWorkspace::CreateOrOpenScript(
+    const std::string& fileName, const std::string& text)
+{
+    if (!IsOpen() || fileName.empty() || std::filesystem::path(fileName).has_parent_path()) return nullptr;
+    const auto& project = manager_->GetCurrentProject();
+    const auto folder = std::find_if(project.sources.begin(), project.sources.end(),
+        [](const auto& source) { return source.category == "scriptFolder"; });
+    if (folder == project.sources.end()) return nullptr;
+    const auto path = std::filesystem::path(folder->absolutePath) / fileName;
+    std::error_code error;
+    for (const auto& script : scripts_)
+        if (std::filesystem::equivalent(script->Snapshot().canonicalSourcePath, path, error))
+            return script.get();
+    if (std::filesystem::exists(path, error)) return nullptr; // Not a script this workspace loaded.
+    std::filesystem::create_directories(path.parent_path(), error);
+    {
+        std::ofstream stream(path, std::ios::binary);
+        stream << text;
+        if (!stream) return nullptr;
+    }
+    auto document = std::make_unique<CSharpSourceDocument>(path);
+    if (!document->Load()) return nullptr;
+    (void)document->SubscribeChanges([this] { MarkChanged(); });
+    auto* created = document.get();
+    const auto position = std::upper_bound(scripts_.begin(), scripts_.end(), path,
+        [](const auto& candidate, const auto& script)
+        { return candidate < script->Snapshot().canonicalSourcePath; });
+    scripts_.insert(position, std::move(document));
+    listing_.push_back({"script:" + path.filename().string(), "csharp-source",
+        std::filesystem::relative(path, project.rootPath), ProjectSourceClassification::SourceTruth});
+    std::sort(listing_.begin(), listing_.end(), [](const auto& left, const auto& right)
+    {
+        return left.relativePath.generic_string() < right.relativePath.generic_string();
+    });
+    MarkChanged();
+    return created;
+}
 
 std::vector<std::string> EditorDocumentWorkspace::DirtyDocumentIds() const
 {

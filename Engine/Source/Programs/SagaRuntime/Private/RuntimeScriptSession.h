@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace SagaRuntimeApp
 {
@@ -34,10 +35,43 @@ public:
         SagaEngine::Scripting::ScriptEntityHandle entity, bool active) override;
     SagaEngine::Scripting::ScriptStateBoolResult GetActive(
         SagaEngine::Scripting::ScriptEntityHandle entity) const override;
+    SagaEngine::Scripting::ScriptHostOperationResult SetRotation(
+        SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptQuaternion rotation) override;
+    SagaEngine::Scripting::ScriptEntityRotationResult GetRotation(
+        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
+    SagaEngine::Scripting::ScriptHostOperationResult SetScale(
+        SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptVector3 scale) override;
+    SagaEngine::Scripting::ScriptEntityVector3Result GetScale(
+        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
+    SagaEngine::Scripting::ScriptHostOperationResult SetVisible(
+        SagaEngine::Scripting::ScriptEntityHandle entity, bool visible) override;
+    SagaEngine::Scripting::ScriptStateBoolResult GetVisible(
+        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
+    SagaEngine::Scripting::ScriptHostOperationResult SetColor(
+        SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptColor color) override;
+    SagaEngine::Scripting::ScriptEntityColorResult GetColor(
+        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
+    /// Hides and deactivates the entity and invalidates its handle. Entities
+    /// stay in the scene list so other handles keep their meaning.
+    SagaEngine::Scripting::ScriptHostOperationResult DestroyEntity(
+        SagaEngine::Scripting::ScriptEntityHandle entity) override;
+    [[nodiscard]] bool Exists(SagaEngine::Scripting::ScriptEntityHandle entity) const override
+    { return LiveIndex(entity) < scene_.entities.size(); }
+    [[nodiscard]] bool IsDestroyed(std::size_t index) const noexcept
+    { return index < destroyed_.size() && destroyed_[index]; }
 
 private:
+    /// Scene index of a live entity, or the entity count when the handle is
+    /// invalid or destroyed.
+    [[nodiscard]] std::size_t LiveIndex(
+        SagaEngine::Scripting::ScriptEntityHandle entity) const noexcept;
+
     SagaRuntime::Play::RuntimeSceneArtifact scene_;
     std::map<std::string, std::size_t> byId_;
+    std::vector<bool> destroyed_;
 };
 
 class RuntimeScriptInputPort final : public SagaEngine::Scripting::ISagaScriptInputPort

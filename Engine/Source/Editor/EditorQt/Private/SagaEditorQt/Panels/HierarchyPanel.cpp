@@ -9,6 +9,7 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <functional>
 #include <optional>
+#include <vector>
 #include <cctype>
 #include <string>
 #include <string_view>
@@ -63,9 +65,6 @@ EditorIcon IconForEntity(const SceneEntityReadModel& entity)
         return EditorIcon::SpawnPoint;
     return EditorIcon::Model;
 }
-
-constexpr const char* kEmptyComponents =
-    R"([{"type":"Transform","position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}])";
 
 /// A tree that reports where an entity was dropped and leaves the actual move
 /// to the scene, which rebuilds the tree once the change is accepted.
@@ -110,6 +109,7 @@ struct HierarchyPanel::Impl
     QAction*     duplicateAction = nullptr;
     QAction*     createAction = nullptr;
     QAction*     unparentAction = nullptr;
+    std::vector<QAction*> presetActions;
     UndoRedoStack* journal = nullptr;
     SelectionManager* selection = nullptr;
     EditorDocumentWorkspace* workspace = nullptr;
@@ -169,7 +169,15 @@ struct HierarchyPanel::Impl
         duplicateAction = addAction("saga.hierarchy.duplicate", "Duplicate", QKeySequence(QStringLiteral("Ctrl+D")));
         deleteAction = addAction("saga.hierarchy.delete", "Delete", QKeySequence(QKeySequence::Delete));
         unparentAction = addAction("saga.hierarchy.unparent", "Move to Top Level", QKeySequence());
-        QObject::connect(createAction, &QAction::triggered, [this] { CreateEmpty(); });
+        QObject::connect(createAction, &QAction::triggered, [this] { CreatePreset("empty"); });
+        for (const auto& preset : BuiltinSceneObjectPresets())
+        {
+            if (preset.id == "empty") continue;
+            auto* action = addAction(("saga.hierarchy.create." + preset.id).c_str(),
+                                     preset.displayName.c_str(), QKeySequence());
+            QObject::connect(action, &QAction::triggered, [this, id = preset.id] { CreatePreset(id); });
+            presetActions.push_back(action);
+        }
         QObject::connect(duplicateAction, &QAction::triggered, [this] { DuplicateSelected(); });
         QObject::connect(deleteAction, &QAction::triggered, [this] { DeleteSelected(); });
         QObject::connect(unparentAction, &QAction::triggered, [this]
@@ -185,6 +193,9 @@ struct HierarchyPanel::Impl
             else tree->clearSelection();
             QMenu menu(tree);
             menu.addAction(createAction);
+            auto* add = menu.addMenu(QStringLiteral("Add"));
+            add->setObjectName(QStringLiteral("SagaHierarchyAddMenu"));
+            for (auto* action : presetActions) add->addAction(action);
             if (!SelectedId().empty())
             {
                 menu.addSeparator();
@@ -249,14 +260,17 @@ struct HierarchyPanel::Impl
         selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), entityId));
     }
 
-    void CreateEmpty()
+    /// Adds a ready-made object under the selected one, or at the top level.
+    void CreatePreset(const std::string& presetId)
     {
+        const auto* preset = FindSceneObjectPreset(presetId);
+        if (!preset) return;
         const auto parent = SelectedId();
         std::optional<std::string> created;
         Edit([&](SceneDocumentTransaction& edit)
         {
-            created = edit.CreateEntity("Empty", parent.empty() ? std::nullopt
-                : std::optional<std::string>(parent), kEmptyComponents);
+            created = edit.CreateEntity(preset->displayName, parent.empty() ? std::nullopt
+                : std::optional<std::string>(parent), preset->componentsJson);
             return created.has_value();
         }, "Could not add an object here.");
         if (created) Select(*created);

@@ -22,7 +22,7 @@ The post-cutover editor is divided deliberately:
   semantic transactions, Play preparation, viewport controllers, gizmos, and
   inspector integration. Unused import/cook, prefab, world-editing, derived-cache,
   and project-indexer scaffolds are not retained as capability claims.
-- `VisualBlocksEditor` publicly owns the evidenced `Blocks/**` authoring and lowering contracts; its read-only product descriptor remains private integration evidence.
+- `VisualBlocksEditor` owns only the read-only script projection; the block view of a behavior comes from SagaScript and `BehaviorBlocksController`.
 - `Engine/Source/Runtime/Scripting` owns script lifecycle and hosting; `EditorAuthoring` and `VisualBlocksEditor` own current editor-facing script inspection, projection, and patch workflows.
 - `EditorCollaboration` owns the modern `SagaCollaboration` services/model and `SagaShared` collaboration/workspace values; the legacy `SagaEditor::Collaboration` surface is retired.
 - `EditorExperimental` owns deliberately unstable ideas that should not be advertised as stable editor contract.

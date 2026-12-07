@@ -155,7 +155,8 @@ ScriptWorkerResult SagaScriptWorkerClient::Run(const ScriptWorkerRequest& reques
         for (const auto& diagnostic : report.value("diagnostics", Json::array()))
             result.diagnostics.push_back({diagnostic.value("code", std::string{}),
                 diagnostic.value("message", std::string{}),
-                diagnostic.value("path", std::string{})});
+                diagnostic.value("path", std::string{}),
+                diagnostic.value("line", 0u), diagnostic.value("column", 0u)});
         if (result.operationId != request.operationId ||
             result.sourceRevision != request.sourceRevision ||
             result.packageGenerationId != request.packageGenerationId ||

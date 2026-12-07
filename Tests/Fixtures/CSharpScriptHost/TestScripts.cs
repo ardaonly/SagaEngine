@@ -7,25 +7,25 @@ public sealed class PlayerScript : SagaScript
 {
     public override void OnCreate()
     {
-        Log("OnCreate");
+        Record("OnCreate");
     }
 
     public override void OnStart()
     {
-        Log("OnStart");
+        Record("OnStart");
     }
 
     public override void OnUpdate(float deltaTime)
     {
-        Log("OnUpdate:" + deltaTime.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+        Record("OnUpdate:" + deltaTime.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
     }
 
     public override void OnDestroy()
     {
-        Log("OnDestroy");
+        Record("OnDestroy");
     }
 
-    private static void Log(string line)
+    private static void Record(string line)
     {
         var path = Environment.GetEnvironmentVariable("SAGA_CSHARP_HOST_TEST_LOG");
         if (!string.IsNullOrWhiteSpace(path))
@@ -109,7 +109,7 @@ public sealed class RetainedContextProbeScript : SagaScript
 
 public sealed class WorldMutationScript : SagaScript
 {
-    private ScriptEntity? entity;
+    private GameObject? entity;
 
     public override void OnStart()
     {
@@ -229,5 +229,256 @@ public sealed class UiNamedActionScript : SagaScript
 
     public void InvalidUiAction()
     {
+    }
+}
+
+/// <summary>
+/// Measures managed allocations of the per-frame script API. A typical frame
+/// must allocate nothing, or the garbage collector pauses the game.
+/// </summary>
+public sealed class AllocationProbeScript : SagaScript
+{
+    private const int Iterations = 1000;
+
+    public override void OnUpdate(float deltaTime)
+    {
+        Exercise();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var iteration = 0; iteration < Iterations; ++iteration)
+        {
+            Exercise();
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Context.Log.Info("Allocated:" + allocated.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Breakdown();
+    }
+
+    private void Measure(string name, Action action)
+    {
+        action();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; ++i) action();
+        Context.Log.Info("Breakdown:" + name + "=" + (GC.GetAllocatedBytesForCurrentThread() - before));
+    }
+
+    private void Breakdown()
+    {
+        Measure("self", () => { _ = Context.Self; });
+        Measure("getpos", () => { _ = Context.Self.TryGetPosition(out _); });
+        Measure("setpos", () => { Context.Self.TrySetPosition(0, 0, 0); });
+        Measure("setint", () => Context.State.TrySetInt32("probe.counter.value", 1));
+        Measure("getint", () => Context.State.TryGetInt32("probe.counter.value", out _));
+        Measure("addint", () => Context.State.TryAddInt32("probe.counter.value", 1, out _));
+        Measure("setbool", () => Context.State.TrySetBool("probe.flag.enabled", true));
+        Measure("getbool", () => Context.State.TryGetBool("probe.flag.enabled", out _));
+        Measure("setdbl", () => Context.State.TrySetDouble("probe.speed.current", 2.5));
+        Measure("getdbl", () => Context.State.TryGetDouble("probe.speed.current", out _));
+        Measure("pressed", () => Context.Input.IsPressed("probe.action.jump"));
+        Measure("value", () => Context.Input.TryGetValue("probe.axis.horizontal", out _));
+        Measure("config", () => Context.Configuration.TryGetInt32("speed", out _));
+        Measure("highlevel", ExerciseHighLevel);
+    }
+
+    private void Exercise()
+    {
+        var self = Context.Self;
+        if (self.TryGetPosition(out var position)) self.TrySetPosition(position.X + 1.0F, position.Y, position.Z);
+        Context.State.TrySetInt32("probe.counter.value", 1);
+        Context.State.TryGetInt32("probe.counter.value", out _);
+        Context.State.TryAddInt32("probe.counter.value", 1, out _);
+        Context.State.TrySetBool("probe.flag.enabled", true);
+        Context.State.TryGetBool("probe.flag.enabled", out _);
+        Context.State.TrySetDouble("probe.speed.current", 2.5);
+        Context.State.TryGetDouble("probe.speed.current", out _);
+        Context.Input.IsPressed("probe.action.jump");
+        Context.Input.TryGetValue("probe.axis.horizontal", out _);
+        Context.Configuration.TryGetInt32("speed", out _);
+        ExerciseHighLevel();
+    }
+
+    private void ExerciseHighLevel()
+    {
+        Self.Position += Vector3.Up * 0.5f;
+        Self.Move(0.1f, 0, 0);
+        Self.Rotate(0, 1, 0);
+        _ = Self.Rotation;
+        Self.Scale = Self.Scale;
+        Self.Color = Color.Lerp(Self.Color, Color.Gold, 0.5f);
+        Self.Visible = !Self.Visible;
+        _ = Time.Elapsed + Time.Delta;
+        _ = Random.Range(0, 10) + Random.Range(0f, 1f);
+        _ = Input.Value("probe.axis.horizontal");
+        _ = World.Find("missing-entity");
+    }
+}
+
+/// <summary>Reads and writes its own position every frame, the most common behavior shape.</summary>
+public sealed class MoverBenchmarkScript : SagaBehavior
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        var self = Context.Self;
+        if (self.TryGetPosition(out var position)) self.TrySetPosition(position.X + deltaTime, position.Y, position.Z);
+    }
+}
+
+/// <summary>Does nothing, so its benchmark measures only the cost of dispatching an update.</summary>
+public sealed class EmptyBenchmarkScript : SagaBehavior
+{
+    public override void OnUpdate(float deltaTime)
+    {
+    }
+}
+
+/// <summary>The same move as MoverBenchmarkScript, written with the high-level API.</summary>
+public sealed class HighLevelMoverBenchmarkScript : SagaBehavior
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        Self.Position += Vector3.Right * deltaTime;
+    }
+}
+
+/// <summary>Marks the objects a system moves; it has no update of its own.</summary>
+public sealed class QueryTargetBehavior : SagaBehavior
+{
+}
+
+/// <summary>Moves every QueryTargetBehavior object up one unit per second in one pass.</summary>
+public sealed class QueryMoverSystem : SagaSystem
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        var targets = World.Query<QueryTargetBehavior>();
+        var positions = targets.Positions();
+        for (var index = 0; index < positions.Length; ++index)
+            positions[index] += Vector3.Up * deltaTime;
+        targets.SetPositions(positions);
+        Log.Info("query:" + targets.Count);
+    }
+}
+
+/// <summary>The benchmark move for every QueryTargetBehavior object, as one system.</summary>
+public sealed class QueryMoverBenchmarkSystem : SagaSystem
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        var targets = World.Query<QueryTargetBehavior>();
+        var positions = targets.Positions();
+        var step = Vector3.Right * deltaTime;
+        for (var index = 0; index < positions.Length; ++index)
+            positions[index] += step;
+        targets.SetPositions(positions);
+    }
+}
+
+/// <summary>Logs the average cost of each common API call, measured inside managed code.</summary>
+public sealed class CallCostProbeScript : SagaScript
+{
+    private const int Iterations = 20000;
+
+    public override void OnUpdate(float deltaTime)
+    {
+        var self = Context.Self;
+        Report("Self.Position get", () => _ = self.Position);
+        Report("Self.Position set", () => self.Position = default);
+        Report("Self.TryGetPosition", () => self.TryGetPosition(out _));
+        Report("State.TrySetInt32", () => Context.State.TrySetInt32("probe.counter.value", 1));
+        Report("State.TryGetInt32", () => Context.State.TryGetInt32("probe.counter.value", out _));
+        Report("Input.IsPressed", () => Context.Input.IsPressed("probe.action.jump"));
+        Report("Configuration.TryGetInt32", () => Context.Configuration.TryGetInt32("speed", out _));
+    }
+
+    private void Report(string name, Action action)
+    {
+        // Run long enough for tiered JIT to replace the first quick code with
+        // optimized code, so the number is the steady-state cost of a running game.
+        var warmup = System.Diagnostics.Stopwatch.StartNew();
+        while (warmup.ElapsedMilliseconds < 400) action();
+        // Best of several rounds, for the same reason as the native benchmark.
+        var nanoseconds = double.MaxValue;
+        for (var round = 0; round < 5; ++round)
+        {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < Iterations; ++i) action();
+            nanoseconds = Math.Min(nanoseconds, stopwatch.Elapsed.TotalMilliseconds * 1.0e6 / Iterations);
+        }
+        Context.Log.Info("Cost:" + name + "=" +
+            nanoseconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
+    }
+}
+
+/// <summary>Uses the high-level API the way a creator would.</summary>
+public sealed class HighLevelApiScript : SagaBehavior
+{
+    public override void OnUpdate(float dt)
+    {
+        Self.Position += Vector3.Up * 2;
+        Self.Move(1, 0, 0);
+        Self.Rotate(0, 45, 0);
+        Self.Scale = new Vector3(2, 3, 4);
+        Self.Color = Color.Gold;
+        Self.Visible = Time.Frame < 2;
+
+        var extra = World.Spawn("extra");
+        extra.Position = new Vector3(5, 0, 0);
+        extra.Destroy();
+
+        var rotation = Self.Rotation;
+        Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"frame:{Time.Frame} elapsed:{Time.Elapsed:F3} yaw:{rotation.Y:F1} random:{Random.Range(0, 1000000)}"));
+    }
+}
+
+// ─── One small game, two depths ─────────────────────────────────────────────
+// Coins rise in waves; a coin that reaches one meter is collected and starts
+// again from the ground. The high-level version is one behavior per coin and
+// reads like the game; the low-level version is one system that moves every
+// coin in a single pass. Both give the same positions, bit for bit.
+
+/// <summary>High level: each coin moves itself.</summary>
+public sealed class RisingCoin : SagaBehavior
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        var position = Self.Position;
+        position += Vector3.Up * (MathF.Cos(Time.Elapsed * 2f) + 1f) * deltaTime;
+        if (position.Y > 1f)
+        {
+            position = new Vector3(position.X, 0, position.Z);
+            Log.Info("collected");
+        }
+        Self.Position = position;
+    }
+}
+
+/// <summary>Low level: marks a coin; the system below moves it.</summary>
+public sealed class CoinMarker : SagaBehavior
+{
+}
+
+/// <summary>Low level: every coin in one query, one read and one write a frame.</summary>
+public sealed class RisingCoinSystem : SagaSystem
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        var coins = World.Query<CoinMarker>();
+        var positions = coins.Positions();
+        var rise = (MathF.Cos(Time.Elapsed * 2f) + 1f) * deltaTime;
+        var collected = 0;
+        for (var index = 0; index < positions.Length; ++index)
+        {
+            var position = positions[index];
+            position = new Vector3(position.X, position.Y + rise, position.Z);
+            if (position.Y > 1f)
+            {
+                position = new Vector3(position.X, 0, position.Z);
+                ++collected;
+            }
+            positions[index] = position;
+        }
+        coins.SetPositions(positions);
+        if (collected > 0) Log.Info("collected:" + collected.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 }

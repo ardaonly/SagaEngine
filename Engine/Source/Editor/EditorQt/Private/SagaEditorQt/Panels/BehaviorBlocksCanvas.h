@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#pragma once
+
+#include "SagaEditor/VisualBlocks/BehaviorBlocksController.h"
+
+#include <QWidget>
+
+#include <cstdint>
+#include <functional>
+#include <string>
+
+class QComboBox;
+class QHBoxLayout;
+class QLabel;
+class QPlainTextEdit;
+class QScrollArea;
+class QToolButton;
+class QVBoxLayout;
+
+namespace SagaEditor
+{
+
+/// Three looks for the same blocks, each with its own fixed colors.
+/// Swiss label: white blocks, thin lines, square corners and a small
+/// category square. Code line (dark): each block reads like its line of C#.
+/// Soft puzzle: rounded blocks filled with a light category color.
+enum class BlockTheme : std::uint8_t { SwissLabel, CodeLine, SoftPuzzle };
+
+/// The block canvas of one C# document: category chips, a palette, each
+/// behavior's variables and events with their blocks, and the C# the blocks
+/// are. It never edits C# itself: every change is handed to the operation
+/// handler as a block operation.
+class BehaviorBlocksCanvas final : public QWidget
+{
+public:
+    /// Returns empty when the edit was applied, otherwise why it was refused.
+    using OperationHandler = std::function<std::string(const BehaviorBlockOperation&)>;
+
+    explicit BehaviorBlocksCanvas(QWidget* parent = nullptr);
+
+    void Present(BehaviorBlocksProjection projection);
+    /// The C# file the blocks come from, shown under the blocks.
+    void SetSource(const QString& fileName, const QString& text);
+    void SetStatus(const QString& status);
+    void SetOperationHandler(OperationHandler handler);
+    /// Called with the 1-based C# line of a block the creator asks to see.
+    void SetLineActivated(std::function<void(std::uint32_t)> callback);
+    /// Called when the creator picks another look.
+    void SetThemeChanged(std::function<void(BlockTheme)> callback);
+    void SetTheme(BlockTheme theme);
+    [[nodiscard]] BlockTheme Theme() const noexcept { return theme_; }
+    /// Shows only one palette category; empty shows them all.
+    void SetPaletteCategory(const std::string& category);
+    /// Selects a block; palette blocks are then added after it (or inside it).
+    void Select(const std::string& blockId);
+    [[nodiscard]] const std::string& Selected() const noexcept { return selected_; }
+    /// Runs one operation the way a gesture on the canvas would.
+    bool Apply(const BehaviorBlockOperation& operation);
+    /// Adds a palette block after the selected block, at the end of the
+    /// first event, or at the end of `parentId`.
+    bool AddFromPalette(const std::string& templateId, const std::string& parentId = {});
+
+private:
+    void Rebuild();
+    void ApplyChrome();
+    void BuildChips();
+    void BuildPalette();
+    void BuildVariables(const BehaviorBlocksType& type, QVBoxLayout* layout);
+    QWidget* BuildEvent(const BehaviorBlockEvent& event);
+    QWidget* BuildBlock(const BehaviorBlock& block);
+    QWidget* BuildBody(const BehaviorBlock& block, const BehaviorBlockBody& body, QWidget* parent);
+    QWidget* BuildSlot(const std::string& ownerId, const BehaviorBlockSlot& slot, int index, int category,
+        QWidget* parent);
+    void AddTokens(QHBoxLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,
+        const std::string& ownerId, const std::vector<BehaviorBlockSlot>& inputs, int category, bool hat,
+        bool editable);
+    void ShowSelection();
+    void SelectAtLine(int line);
+    void DropAt(const std::string& parentId, int index, const QByteArray& templateId, const QByteArray& blockId);
+
+    BehaviorBlocksProjection projection_;
+    OperationHandler handler_;
+    std::function<void(std::uint32_t)> lineActivated_;
+    std::function<void(BlockTheme)> themeChanged_;
+    BlockTheme theme_ = BlockTheme::SwissLabel;
+    std::string paletteCategory_;
+    std::string selected_;
+    QString sourceName_;
+    QComboBox* themeSelector_ = nullptr;
+    QLabel* status_ = nullptr;
+    QWidget* chips_ = nullptr;
+    QHBoxLayout* chipsLayout_ = nullptr;
+    QScrollArea* paletteScroll_ = nullptr;
+    QWidget* palette_ = nullptr;
+    QVBoxLayout* paletteLayout_ = nullptr;
+    QScrollArea* eventsScroll_ = nullptr;
+    QWidget* events_ = nullptr;
+    QVBoxLayout* eventsLayout_ = nullptr;
+    QWidget* footer_ = nullptr;
+    QLabel* footerTitle_ = nullptr;
+    QLabel* footerNote_ = nullptr;
+    QPlainTextEdit* code_ = nullptr;
+    class BlockCodeHighlighter* highlighter_ = nullptr;
+    bool movingCodeCursor_ = false;
+};
+
+} // namespace SagaEditor

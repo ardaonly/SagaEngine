@@ -18,6 +18,70 @@ namespace SagaEngine::Render
 namespace
 {
 
+[[nodiscard]] MeshVec3 Subtract(const MeshVec3& a, const MeshVec3& b) noexcept
+{
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+
+/// The outward normal of a triangle wound like the packager's primitives.
+[[nodiscard]] MeshVec3 FaceNormal(const MeshVec3& a, const MeshVec3& b, const MeshVec3& c) noexcept
+{
+    const auto u = Subtract(b, a);
+    const auto v = Subtract(c, a);
+    const MeshVec3 cross{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+    const float length = std::sqrt(cross.x * cross.x + cross.y * cross.y + cross.z * cross.z);
+    if (length <= 1.0e-12f) return {0.0f, 1.0f, 0.0f};
+    return {cross.x / length, cross.y / length, cross.z / length};
+}
+
+/// Cooked meshes carry positions only. Gives each triangle its own corners
+/// with the face's normal, so flat shapes such as boxes shade per side.
+/// A mesh too large to split gets normals averaged at shared corners.
+void ApplyFaceNormals(MeshLod& lod, std::size_t vertexBudget)
+{
+    if (lod.indices.size() <= vertexBudget)
+    {
+        std::vector<MeshVertex> flat;
+        flat.reserve(lod.indices.size());
+        for (std::size_t index = 0; index + 2 < lod.indices.size(); index += 3)
+        {
+            const auto& a = lod.vertices[lod.indices[index]];
+            const auto& b = lod.vertices[lod.indices[index + 1]];
+            const auto& c = lod.vertices[lod.indices[index + 2]];
+            const auto normal = FaceNormal(a.position, b.position, c.position);
+            for (const auto* corner : {&a, &b, &c})
+            {
+                auto vertex = *corner;
+                vertex.normal = normal;
+                flat.push_back(vertex);
+            }
+        }
+        lod.vertices = std::move(flat);
+        lod.indices.resize(lod.vertices.size());
+        for (std::size_t index = 0; index < lod.indices.size(); ++index)
+            lod.indices[index] = static_cast<std::uint32_t>(index);
+        return;
+    }
+    std::vector<MeshVec3> sums(lod.vertices.size());
+    for (std::size_t index = 0; index + 2 < lod.indices.size(); index += 3)
+    {
+        const auto normal = FaceNormal(lod.vertices[lod.indices[index]].position,
+            lod.vertices[lod.indices[index + 1]].position, lod.vertices[lod.indices[index + 2]].position);
+        for (std::size_t corner = 0; corner < 3; ++corner)
+        {
+            auto& sum = sums[lod.indices[index + corner]];
+            sum = {sum.x + normal.x, sum.y + normal.y, sum.z + normal.z};
+        }
+    }
+    for (std::size_t index = 0; index < lod.vertices.size(); ++index)
+    {
+        const auto& sum = sums[index];
+        const float length = std::sqrt(sum.x * sum.x + sum.y * sum.y + sum.z * sum.z);
+        if (length > 1.0e-12f)
+            lod.vertices[index].normal = {sum.x / length, sum.y / length, sum.z / length};
+    }
+}
+
 [[nodiscard]] std::uint64_t StableId(std::string_view value) noexcept
 {
     std::uint64_t hash = 14695981039346656037ull;
@@ -188,6 +252,7 @@ CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifac
         return result;
     }
 
+    ApplyFaceNormals(lod, kMaxMeshVerticesPerLod);
     result.asset.meshId = StableId(artifactId);
     result.asset.debugName = artifactId;
     result.asset.lodCount = 1;
@@ -233,6 +298,8 @@ CookedMaterialLoadResult LoadCookedMaterialArtifact(
         result.material = MakeErrorMaterial();
         result.material.materialId = StableId(artifactId);
         result.material.shaderHandle = solidShaderHandle;
+        // renderer.solid is a solid colour lit by the scene's lights.
+        result.material.shadingModel = OpaqueShadingModel::LitDiffuse;
         const auto x = payload["baseColor"][0].get<double>();
         const auto y = payload["baseColor"][1].get<double>();
         const auto z = payload["baseColor"][2].get<double>();
@@ -240,6 +307,7 @@ CookedMaterialLoadResult LoadCookedMaterialArtifact(
         result.material.vectors[0] = {static_cast<float>(x), static_cast<float>(y),
                                       static_cast<float>(z), static_cast<float>(w)};
         const auto& color = result.material.vectors[0];
+        result.material.baseColor = color;
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w) ||
             std::abs(x) > std::numeric_limits<float>::max() || std::abs(y) > std::numeric_limits<float>::max() ||
             std::abs(z) > std::numeric_limits<float>::max() || std::abs(w) > std::numeric_limits<float>::max())

@@ -70,6 +70,7 @@ bool RuntimeProcessController::Start(EditorDocumentWorkspace& workspace,
             "Play.Snapshot.Failed" : captured.diagnostics.front().code;
         snapshot_.message = captured.diagnostics.empty() ?
             "Saved-source snapshot failed." : captured.diagnostics.front().message;
+        snapshot_.diagnostics = captured.diagnostics;
         return false;
     }
     if (worker_.joinable()) worker_.join();
@@ -143,6 +144,8 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
             prepared.diagnostics.front().message;
         SetState(stopRequested_ ? RuntimePlayState::Completed : RuntimePlayState::Failed,
                  code, message);
+        std::scoped_lock lock(mutex_);
+        snapshot_.diagnostics = std::move(prepared.diagnostics);
         return;
     }
     const auto freshness = VerifyPlaySourceSnapshot(sourceSnapshot);

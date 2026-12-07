@@ -408,7 +408,10 @@ TEST(PublicPrivateBoundaryTests, VisualBlocksPublicSurfaceContainsOnlyAuthoringA
     const auto publicVisualBlocks = root / "Public/SagaEditor/VisualBlocks";
     const auto privateVisualBlocks = root / "Private/SagaEditor/VisualBlocks";
 
-    ASSERT_TRUE(std::filesystem::is_directory(publicVisualBlocks / "Blocks"));
+    // Blocks are a view of the C# source (BehaviorBlocksController); the old C++
+    // block model with its own IR is gone and must not come back.
+    EXPECT_FALSE(std::filesystem::exists(publicVisualBlocks / "Blocks"));
+    EXPECT_FALSE(std::filesystem::exists(privateVisualBlocks / "Blocks"));
     for (const auto& entry :
          std::filesystem::recursive_directory_iterator(publicVisualBlocks))
     {
@@ -419,8 +422,7 @@ TEST(PublicPrivateBoundaryTests, VisualBlocksPublicSurfaceContainsOnlyAuthoringA
         const auto relative =
             std::filesystem::relative(entry.path(), publicVisualBlocks);
         ASSERT_FALSE(relative.empty());
-        EXPECT_TRUE((*relative.begin()).string() == "Blocks" ||
-            relative == "ReadOnlyScriptProjection.h" ||
+        EXPECT_TRUE(relative == "ReadOnlyScriptProjection.h" ||
             relative == "BehaviorProjectionRoute.h") << entry.path();
     }
 
@@ -434,15 +436,10 @@ TEST(PublicPrivateBoundaryTests, VisualBlocksPublicSurfaceContainsOnlyAuthoringA
         const auto relative =
             std::filesystem::relative(entry.path(), privateVisualBlocks);
         ASSERT_FALSE(relative.empty());
-        EXPECT_TRUE((*relative.begin()).string() == "Blocks" ||
-            relative == "ReadOnlyScriptProjection.cpp" ||
+        EXPECT_TRUE(relative == "ReadOnlyScriptProjection.cpp" ||
             relative == "BehaviorProjectionRoute.cpp") << entry.path();
     }
 
-    EXPECT_TRUE(std::filesystem::is_regular_file(
-        publicVisualBlocks / "Blocks/BlockDefinition.h"));
-    EXPECT_TRUE(std::filesystem::is_regular_file(
-        publicVisualBlocks / "Blocks/BlockToIRLowerer.h"));
     EXPECT_TRUE(std::filesystem::is_regular_file(
         publicVisualBlocks / "ReadOnlyScriptProjection.h"));
     EXPECT_TRUE(std::filesystem::is_regular_file(

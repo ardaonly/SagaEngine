@@ -267,6 +267,10 @@ struct RuntimeSceneEntity
     std::optional<RuntimeTriggerVolume> triggerVolume;
     std::vector<RuntimeScriptEventBinding> eventBindings;
     bool active = true;
+    /// Drawn when true. A hidden entity still runs its behaviors.
+    bool visible = true;
+    /// RGBA multiplied with the material color; white leaves it unchanged.
+    std::array<double, 4> tint{1.0, 1.0, 1.0, 1.0};
     bool primaryCamera = false;
     double verticalFovDegrees = 60.0;
     double nearClip = 0.1;

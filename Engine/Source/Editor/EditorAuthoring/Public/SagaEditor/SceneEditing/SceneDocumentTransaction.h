@@ -24,6 +24,10 @@ public:
     [[nodiscard]] bool DeleteEntities(std::vector<std::string> entityIds);
     [[nodiscard]] std::optional<std::string> DuplicateEntity(std::string entityId);
     [[nodiscard]] bool SetParent(std::string entityId, std::optional<std::string> parentEntityId);
+    [[nodiscard]] bool AddComponent(std::string entityId, std::string componentJson);
+    [[nodiscard]] bool RemoveComponent(std::string entityId, std::string type);
+    [[nodiscard]] bool SetComponentProperty(std::string entityId, std::string type,
+                                            std::string property, std::string valueJson);
 
 private:
     SceneDocument& document_;

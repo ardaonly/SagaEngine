@@ -25,6 +25,15 @@ Scripting::ScriptEntityHandle RuntimeScriptWorld::Handle(std::string_view id) co
         Scripting::ScriptEntityHandle{item->second + 1};
 }
 
+std::size_t RuntimeScriptWorld::LiveIndex(
+    const Scripting::ScriptEntityHandle entity) const noexcept
+{
+    const auto count = scene_.entities.size();
+    if (entity.value == 0 || entity.value > count) return count;
+    const auto index = static_cast<std::size_t>(entity.value - 1);
+    return IsDestroyed(index) ? count : index;
+}
+
 Scripting::ScriptEntityCreateResult RuntimeScriptWorld::CreateEntity(const std::string& name)
 {
     Scripting::ScriptEntityCreateResult result;
@@ -42,7 +51,7 @@ Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetPosition(
     Scripting::ScriptEntityHandle entity, Scripting::ScriptVector3 position)
 {
     Scripting::ScriptHostOperationResult result;
-    const auto index = entity.value == 0 ? scene_.entities.size() : entity.value - 1;
+    const auto index = LiveIndex(entity);
     if (index >= scene_.entities.size() || !std::isfinite(position.x) ||
         !std::isfinite(position.y) || !std::isfinite(position.z)) return result;
     scene_.entities[index].transform.position = {position.x, position.y, position.z};
@@ -54,7 +63,7 @@ Scripting::ScriptEntityPositionResult RuntimeScriptWorld::GetPosition(
     Scripting::ScriptEntityHandle entity) const
 {
     Scripting::ScriptEntityPositionResult result;
-    const auto index = entity.value == 0 ? scene_.entities.size() : entity.value - 1;
+    const auto index = LiveIndex(entity);
     if (index >= scene_.entities.size()) return result;
     const auto& position = scene_.entities[index].transform.position;
     result.position = {static_cast<float>(position[0]), static_cast<float>(position[1]),
@@ -76,7 +85,7 @@ Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetActive(
     const Scripting::ScriptEntityHandle entity, const bool active)
 {
     Scripting::ScriptHostOperationResult result;
-    const auto index = entity.value == 0 ? scene_.entities.size() : entity.value - 1;
+    const auto index = LiveIndex(entity);
     if (index >= scene_.entities.size()) return result;
     scene_.entities[index].active = active;
     result.succeeded = true;
@@ -87,9 +96,117 @@ Scripting::ScriptStateBoolResult RuntimeScriptWorld::GetActive(
     const Scripting::ScriptEntityHandle entity) const
 {
     Scripting::ScriptStateBoolResult result;
-    const auto index = entity.value == 0 ? scene_.entities.size() : entity.value - 1;
+    const auto index = LiveIndex(entity);
     if (index >= scene_.entities.size()) return result;
     result.value = scene_.entities[index].active;
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetRotation(
+    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptQuaternion rotation)
+{
+    Scripting::ScriptHostOperationResult result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    scene_.entities[index].transform.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptEntityRotationResult RuntimeScriptWorld::GetRotation(
+    const Scripting::ScriptEntityHandle entity) const
+{
+    Scripting::ScriptEntityRotationResult result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    const auto& rotation = scene_.entities[index].transform.rotation;
+    result.rotation = {static_cast<float>(rotation[0]), static_cast<float>(rotation[1]),
+                       static_cast<float>(rotation[2]), static_cast<float>(rotation[3])};
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetScale(
+    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptVector3 scale)
+{
+    Scripting::ScriptHostOperationResult result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    scene_.entities[index].transform.scale = {scale.x, scale.y, scale.z};
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptEntityVector3Result RuntimeScriptWorld::GetScale(
+    const Scripting::ScriptEntityHandle entity) const
+{
+    Scripting::ScriptEntityVector3Result result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    const auto& scale = scene_.entities[index].transform.scale;
+    result.value = {static_cast<float>(scale[0]), static_cast<float>(scale[1]),
+                    static_cast<float>(scale[2])};
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetVisible(
+    const Scripting::ScriptEntityHandle entity, const bool visible)
+{
+    Scripting::ScriptHostOperationResult result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    scene_.entities[index].visible = visible;
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptStateBoolResult RuntimeScriptWorld::GetVisible(
+    const Scripting::ScriptEntityHandle entity) const
+{
+    Scripting::ScriptStateBoolResult result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    result.value = scene_.entities[index].visible;
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetColor(
+    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptColor color)
+{
+    Scripting::ScriptHostOperationResult result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    scene_.entities[index].tint = {color.r, color.g, color.b, color.a};
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptEntityColorResult RuntimeScriptWorld::GetColor(
+    const Scripting::ScriptEntityHandle entity) const
+{
+    Scripting::ScriptEntityColorResult result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    const auto& tint = scene_.entities[index].tint;
+    result.color = {static_cast<float>(tint[0]), static_cast<float>(tint[1]),
+                    static_cast<float>(tint[2]), static_cast<float>(tint[3])};
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptHostOperationResult RuntimeScriptWorld::DestroyEntity(
+    const Scripting::ScriptEntityHandle entity)
+{
+    Scripting::ScriptHostOperationResult result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    scene_.entities[index].active = false;
+    scene_.entities[index].visible = false;
+    if (destroyed_.size() < scene_.entities.size()) destroyed_.resize(scene_.entities.size(), false);
+    destroyed_[index] = true;
     result.succeeded = true;
     return result;
 }

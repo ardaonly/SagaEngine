@@ -144,19 +144,15 @@ ScriptHostOperationResult ScriptBindingRuntime::StartAll() const
 ScriptHostOperationResult ScriptBindingRuntime::UpdateAll(
     const double deltaTimeSeconds) const
 {
-    ScriptHostOperationResult result;
-    result.succeeded = true;
+    updateOrder_.clear();
     for (const auto& instance : instances_)
     {
-        auto updated =
-            lifecycle_.UpdateInstance(instance.instance, deltaTimeSeconds);
-        if (!updated.Succeeded())
-        {
-            result.succeeded = false;
-            AppendDiagnostics(result, std::move(updated.diagnostics));
-            return result;
-        }
+        updateOrder_.push_back(instance.instance);
     }
+    ScriptHostOperationResult result;
+    auto updated = lifecycle_.UpdateInstances(updateOrder_, deltaTimeSeconds);
+    result.succeeded = updated.Succeeded();
+    AppendDiagnostics(result, std::move(updated.diagnostics));
     return result;
 }
 

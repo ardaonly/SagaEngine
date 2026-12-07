@@ -84,7 +84,6 @@ IconEntry Entry(EditorIcon icon) noexcept
     case EditorIcon::Particles: return {IconKind::Object, "particles"};
     case EditorIcon::Player: return {IconKind::Object, "player"};
     case EditorIcon::ScriptCSharp: return {IconKind::Object, "script-csharp"};
-    case EditorIcon::ScriptLuau: return {IconKind::Object, "script-luau"};
     case EditorIcon::Server: return {IconKind::Object, "server"};
     case EditorIcon::Sound: return {IconKind::Object, "sound"};
     case EditorIcon::SpawnPoint: return {IconKind::Object, "spawn-point"};
@@ -488,6 +487,11 @@ void SetEditorContentRoot(const std::filesystem::path& contentRoot)
 const char* EditorIconName(EditorIcon icon) noexcept
 {
     return Entry(icon).file;
+}
+
+QPainterPath ParseSvgPathData(const QString& data)
+{
+    return PathParser(data).Parse().value_or(QPainterPath{});
 }
 
 bool IsDarkTheme()

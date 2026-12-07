@@ -83,7 +83,9 @@ namespace SagaEngine::Scripting
 #if defined(_WIN32)
 [[nodiscard]] std::wstring ToHostString(const std::filesystem::path& path)
 {
-    return path.wstring();
+    // The .NET host builds runtime paths by appending to these with '';
+    // a path with '/' separators (as CMake writes them) ends up mixed.
+    return std::filesystem::path(path).make_preferred().wstring();
 }
 
 [[nodiscard]] std::wstring ToHostString(std::string_view value)

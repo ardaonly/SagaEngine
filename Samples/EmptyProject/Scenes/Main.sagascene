@@ -11,7 +11,7 @@
     {
       "components": [
         { "position": [0, 5, 0], "rotation": [-0.382683, 0.353553, 0.146447, 0.840896], "scale": [1, 1, 1], "type": "Transform" },
-        { "castsShadows": true, "color": [1, 0.96, 0.88], "intensity": 3, "type": "DirectionalLight" }
+        { "castsShadows": true, "color": [1, 0.96, 0.88], "intensity": 1.2, "type": "DirectionalLight" }
       ],
       "entityId": "sun",
       "name": "Sun"

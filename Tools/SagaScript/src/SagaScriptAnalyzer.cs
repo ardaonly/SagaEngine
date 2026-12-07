@@ -123,7 +123,7 @@ internal sealed class SagaScriptAnalyzer
                 .ToArray();
             if (requireManifestReady &&
                 callableMethods.Length > 0 &&
-                !DerivesFromSagaScript(typeDeclaration))
+                !SagaBaseTypes.DerivesFromScript(typeDeclaration))
             {
                 diagnostics.Add(Error(
                     "Script.Class.MissingSagaScriptBase",
@@ -243,22 +243,6 @@ internal sealed class SagaScriptAnalyzer
             SourceHash = sourceHash,
             GeneratedOrigin = BuildGeneratedOrigin(attributes)
         };
-    }
-
-    private static bool DerivesFromSagaScript(TypeDeclarationSyntax typeDeclaration)
-    {
-        if (typeDeclaration.BaseList is null)
-        {
-            return false;
-        }
-
-        return typeDeclaration.BaseList.Types.Any(baseType =>
-        {
-            var name = baseType.Type.ToString();
-            return name == "SagaScript" ||
-                   name == "SagaEngine.Scripting.SagaScript" ||
-                   name.EndsWith(".SagaScript", StringComparison.Ordinal);
-        });
     }
 
     private static void ValidateBinding(ScriptBinding binding, bool requireManifestReady, List<SagaDiagnostic> diagnostics)

@@ -18,6 +18,8 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/ProblemsPanel.cpp
         Private/SagaEditorQt/Panels/PackagesPanel.cpp
         Private/SagaEditorQt/Panels/PerformanceTransitionPanel.cpp
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvas.cpp
+        Private/SagaEditorQt/Panels/BehaviorBlocksCanvas.h
         Private/SagaEditorQt/Panels/ReadOnlyBlocksWidget.cpp
         Private/SagaEditorQt/Panels/ReadOnlyBlocksWidget.h
         Private/SagaEditorQt/Panels/ProductionDashboardPanel.cpp
@@ -41,6 +43,7 @@ saga_register_module_tests(EditorQt
     PRIVATE_DEPS
         nlohmann_json::nlohmann_json
     SOURCES
+        Tests/BehaviorBlocksCanvasTests.cpp
         Tests/EditorIconsTests.cpp
         Tests/EditorProjectInspectionTests.cpp
         Tests/QtAuthoringPanelsTests.cpp

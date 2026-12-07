@@ -74,6 +74,10 @@ struct DrawItem
 
     std::uint8_t lod = 0;   ///< Selected LOD level (0 = highest detail).
 
+    /// Per-draw color multiplied with the material's base color (RGBA).
+    /// White leaves the material unchanged.
+    float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+
     /// Squared distance from camera to entity position. Kept as squared
     /// distance so sort passes can compare without a sqrt. Populated by
     /// the culling pipeline so the LOD pass does not recompute it.

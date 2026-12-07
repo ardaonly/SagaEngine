@@ -153,6 +153,31 @@ ScriptHostOperationResult ScriptLifecycleService::UpdateInstance(
         deltaTimeSeconds);
 }
 
+ScriptHostOperationResult ScriptLifecycleService::UpdateInstances(
+    const std::span<const ScriptInstanceHandle> instances,
+    const double deltaTimeSeconds) const
+{
+    for (const auto instance : instances)
+    {
+        if (instance.IsValid())
+        {
+            continue;
+        }
+        auto result = FailedOperation(MakeHostDiagnostic(
+            ScriptHostDiagnostics::InvalidInstanceHandle,
+            "Invalid script instance handle",
+            "Cannot invoke script lifecycle on an invalid instance handle."));
+        result.diagnostics.front().metadata["lifecycleMethod"] =
+            std::string(ToString(ScriptLifecycleMethod::OnUpdate));
+        EmitDiagnostics(result);
+        return result;
+    }
+
+    auto result = host_.UpdateInstances(instances, deltaTimeSeconds);
+    EmitDiagnostics(result);
+    return result;
+}
+
 ScriptHostOperationResult ScriptLifecycleService::DestroyInstance(
     const ScriptInstanceHandle instance) const
 {

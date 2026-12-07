@@ -234,14 +234,6 @@ internal static partial class SagaWeaverArtifacts
             .ToArray();
     }
 
-    private static bool DerivesFromHighLevelSagaBehavior(TypeDeclarationSyntax typeDeclaration) =>
-        typeDeclaration.BaseList?.Types.Any(item =>
-        {
-            var name = item.Type.ToString();
-            return name is "SagaBehavior" or "SagaEngine.Scripting.SagaBehavior" ||
-                name.EndsWith(".SagaBehavior", StringComparison.Ordinal);
-        }) == true;
-
     private static SagaMetadata? ReadMetadata(AttributeMap attributes, string attributeName)
     {
         if (!attributes.Has(attributeName))

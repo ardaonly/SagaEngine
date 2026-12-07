@@ -213,6 +213,8 @@ struct MaterialRuntime
     bool                  receivesShadows  = true;
     bool                  castsShadows     = true;
     float                 alphaTestThreshold = 0.5f;
+    /// Multiplies the albedo texture. White keeps the texture as it is.
+    MaterialVec4          baseColor{1.0f, 1.0f, 1.0f, 1.0f};
 
     /// Flat parameter arrays, indexed 1:1 with the shader template's
     /// parameter block.  Unused slots are zero.  Keeping everything
@@ -246,6 +248,7 @@ struct MaterialRuntime
     // so the visual is consistent across every subsystem that loads
     // a missing material.
     mat.vectors[0] = { 1.0f, 0.0f, 1.0f, 1.0f };
+    mat.baseColor  = mat.vectors[0];
     return mat;
 }
 

@@ -27,7 +27,7 @@ There is no second graph VM in this contract. Runtime does not interpret the edi
 
 ## Ownership
 
-The scripting tool/runtime owner analyzes, compiles, and applies source patches. `VisualBlocksEditor` publicly owns only the evidenced `Blocks/**` authoring values and lowering contract. `EditorAuthoring` can display scripting-tool reports and request reviewed changes; it does not directly overwrite C#.
+The scripting tool/runtime owner analyzes, compiles, and applies source patches. The block view of a behavior is computed by SagaScript from the C# file (`blocks/projection`, `blocks/plan`); `VisualBlocksEditor` keeps only the read-only script projection used by the Values tab. `EditorAuthoring` can display scripting-tool reports and request reviewed changes; it does not directly overwrite C#.
 
 Compiler, debugger, editor, graph/document, import, node, pin, type-system, evaluation, and runtime-host placeholder APIs are not part of the Visual Blocks public surface. The private product integration can derive a read-only descriptor for evidence, but that descriptor is not behavior authority or a stable editor SDK.
 
@@ -69,11 +69,13 @@ Possible kinds include script/class, callable method, parameter, return, attribu
 
 Projection does not normalize formatting, reorder members/usings, or emit replacement C#. It reads source and reports a view. Source bytes remain unchanged, including comments and opaque regions.
 
-## Blocks and IR
+## Blocks
 
-Block stacks and block IR represent bounded authoring structure for editor analysis and lowering. They are intermediate/editor values. If they are serialized, the file is still derived unless a future project schema deliberately establishes a canonical visual-authoring format.
-
-Lowering validates block kind, slot compatibility, required inputs, supported operation, and deterministic ordering. Missing inputs, type mismatch, invalid snapping, or unsupported blocks produce diagnostics.
+Blocks have no model of their own. Each block is a statement of the C# file,
+recomputed from source after every change; there are no block stacks, block IR
+or lowering step, and nothing about a block is stored apart from the C#. A
+block gesture is planned as a C# edit by SagaScript and applied only when the
+source is unchanged since the plan.
 
 There is no public graph evaluator or Visual Blocks runtime host. Runtime behavior comes from compiled C#.
 
@@ -172,7 +174,7 @@ This proves source-preserving tool orchestration for the fixture/operation. It d
 
 ## Editor integration
 
-Editor views consume artifacts and reports. The production `Code Box` panel has separate `C#` and `Blocks - Controlled C# authoring` tabs. The Blocks widget renders immutable presentation-neutral cards and nesting, including package origin, source spans, busy/stale/failure state, and opaque C# regions. Selecting a card navigates the existing source buffer; it does not recreate or mutate that buffer. The only Blocks edit is the reviewed literal-initializer replacement for controlled constant fields described in [C# and Visual Blocks](../editor/csharp-and-visual-blocks.md); the widget requests it from the controlled-edit controller and never writes source itself.
+Editor views consume artifacts and reports. The production `Code Box` panel has `C#`, `Blocks` and `Values` tabs, described in [C# and Visual Blocks](../editor/csharp-and-visual-blocks.md). The Values tab renders immutable cards with package origin, source spans, busy/stale/failure state, and opaque C# regions, and edits only controlled constant initializers. Neither view writes source itself: edits go through the language service plan and one document transaction.
 
 `ScriptProjectionSession` is Qt-free and accepts only saved-source analysis. Its snapshot states distinguish no document, dirty-needs-save, analyzing, current, stale, failed, cancelled, project closed, and package-generation change. Publication succeeds only while workspace generation, disk hash, document revision, project/package generation, operation identity, and artifact hash still match. Late, cancelled, closed, or replaced results cannot overwrite the current projection.
 

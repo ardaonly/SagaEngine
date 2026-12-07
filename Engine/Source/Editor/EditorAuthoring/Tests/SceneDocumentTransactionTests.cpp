@@ -2,9 +2,11 @@
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -223,5 +225,79 @@ TEST(SceneDocumentTransactionTests, DragBecomesOneUndoStep)
     }
     EXPECT_DOUBLE_EQ(document.FindEntity("box")->transform->position[0], 0.0)
         << "a drag that never ends cleanly puts the entity back";
+    std::filesystem::remove(path);
+}
+
+TEST(SceneDocumentTransactionTests, EveryReadyMadeObjectIsAValidSceneEntity)
+{
+    const auto path = std::filesystem::temp_directory_path() /
+        ("saga-scene-presets-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    std::ofstream(path) << R"({"schemaVersion":1,"sceneId":"main","entities":[]})";
+    SagaEditor::SceneDocument document(path);
+    ASSERT_TRUE(document.Load());
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::SceneDocumentTransaction transaction(document, journal);
+    ASSERT_FALSE(SagaEditor::BuiltinSceneObjectPresets().empty());
+    for (const auto& preset : SagaEditor::BuiltinSceneObjectPresets())
+    {
+        const auto created = transaction.CreateEntity(preset.displayName, std::nullopt, preset.componentsJson);
+        ASSERT_TRUE(created.has_value()) << preset.id;
+        const auto* entity = document.FindEntity(*created);
+        ASSERT_NE(entity, nullptr);
+        EXPECT_TRUE(entity->transform.has_value()) << preset.id;
+        EXPECT_EQ(entity->name, preset.displayName);
+    }
+    EXPECT_NE(SagaEditor::FindSceneObjectPreset("camera"), nullptr);
+    EXPECT_EQ(SagaEditor::FindSceneObjectPreset("nope"), nullptr);
+    std::filesystem::remove(path);
+}
+
+TEST(SceneDocumentTransactionTests, ComponentsAreAddedEditedAndRemovedAsUndoableSteps)
+{
+    const auto path = std::filesystem::temp_directory_path() /
+        ("saga-scene-components-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    std::ofstream(path) << R"({"schemaVersion":1,"sceneId":"main","entities":[]})";
+    SagaEditor::SceneDocument document(path);
+    ASSERT_TRUE(document.Load());
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::SceneDocumentTransaction transaction(document, journal);
+    const auto id = transaction.CreateEntity("Thing", std::nullopt, "[]");
+    ASSERT_TRUE(id.has_value());
+    const auto componentCount = [&] { return document.FindEntity(*id)->components.size(); };
+    const auto before = componentCount();
+
+    for (const auto& preset : SagaEditor::BuiltinComponentPresets())
+    {
+        ASSERT_TRUE(transaction.AddComponent(*id, preset.componentJson)) << preset.type;
+        // One component of each type.
+        EXPECT_FALSE(transaction.AddComponent(*id, preset.componentJson)) << preset.type;
+    }
+    EXPECT_EQ(componentCount(), before + SagaEditor::BuiltinComponentPresets().size());
+
+    ASSERT_TRUE(transaction.SetComponentProperty(*id, "DirectionalLight", "intensity", "2.5"));
+    const auto* entity = document.FindEntity(*id);
+    const auto light = std::find_if(entity->components.begin(), entity->components.end(),
+        [](const auto& component) { return component.type == "DirectionalLight"; });
+    ASSERT_NE(light, entity->components.end());
+    EXPECT_NE(light->canonicalProperties.find("2.5"), std::string::npos);
+    // Same value again changes nothing; the type itself cannot be edited.
+    EXPECT_FALSE(transaction.SetComponentProperty(*id, "DirectionalLight", "intensity", "2.5"));
+    EXPECT_FALSE(transaction.SetComponentProperty(*id, "DirectionalLight", "type", "\"Camera\""));
+    // The scene refuses a camera projection it does not support.
+    EXPECT_FALSE(transaction.SetComponentProperty(*id, "Camera", "projection", "\"Fisheye\""));
+
+    ASSERT_TRUE(transaction.RemoveComponent(*id, "Camera"));
+    EXPECT_FALSE(transaction.RemoveComponent(*id, "Transform"));
+    EXPECT_EQ(componentCount(), before + SagaEditor::BuiltinComponentPresets().size() - 1);
+
+    journal.Undo(); // remove
+    EXPECT_EQ(componentCount(), before + SagaEditor::BuiltinComponentPresets().size());
+    journal.Undo(); // property
+    entity = document.FindEntity(*id);
+    const auto restored = std::find_if(entity->components.begin(), entity->components.end(),
+        [](const auto& component) { return component.type == "DirectionalLight"; });
+    EXPECT_EQ(restored->canonicalProperties.find("2.5"), std::string::npos);
     std::filesystem::remove(path);
 }

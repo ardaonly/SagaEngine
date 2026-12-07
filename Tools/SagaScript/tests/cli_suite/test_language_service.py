@@ -806,7 +806,239 @@ def test_reconfiguration_commits_b_and_rolls_back_invalid_candidate() -> None:
                    for item in by_id[7]["payload"])
 
 
+BLOCK_STUBS = (
+    "public struct Vector3 { public Vector3(float x, float y, float z) { } }\n"
+    "public struct Color { public static Color Gold => default; public static Color Red => default; }\n"
+    "public sealed class Entity { public void Move(float x, float y, float z) { } "
+    "public void Rotate(float x, float y, float z) { } public void Destroy() { } "
+    "public Vector3 Position { get; set; } public bool Visible { get; set; } "
+    "public Color Color { get; set; } public bool Active { get; set; } }\n"
+    "public sealed class Logger { public void Info(string message) { } }\n"
+    "public sealed class InputPort { public bool IsPressed(string action) => false; "
+    "public bool IsHeld(string action) => false; }\n"
+    "public sealed class WorldPort { public Entity Spawn(string name) => new(); }\n"
+    "public sealed class SagaTime { public float Delta => 0; }\n"
+    "public abstract class SagaBehavior { protected Entity Self => new(); protected Logger Log => new(); "
+    "protected SagaTime Time => new(); "
+    "protected InputPort Input => new(); protected WorldPort World => new(); "
+    "public virtual void OnStart() { } public virtual void OnUpdate(float deltaTime) { } "
+    "public virtual void OnDestroy() { } }\n"
+)
+
+BLOCK_SOURCE = (
+    "public sealed class Door : SagaBehavior\n"
+    "{\n"
+    "    public override void OnStart() { }\n"
+    "\n"
+    "    public override void OnUpdate(float deltaTime)\n"
+    "    {\n"
+    "        Self.Rotate(0, 90 * deltaTime, 0);\n"
+    "        var speed = 2;\n"
+    "        if (Input.IsPressed(\"Jump\"))\n"
+    "        {\n"
+    "            Log.Info(\"jump\");\n"
+    "        }\n"
+    "    }\n"
+    "}\n"
+)
+
+
+def test_blocks_project_and_edit_behavior_csharp() -> None:
+    with tempfile.TemporaryDirectory(prefix="sagascript-language-") as temporary:
+        root = Path(temporary).resolve()
+        source = BLOCK_SOURCE + BLOCK_STUBS
+        identity = {"documentId": "door", "documentVersion": 1}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        operations = {
+            10: {"kind": "setSlot", "blockId": "Door/OnUpdate/0", "slot": 0, "value": "2.5"},
+            11: {"kind": "insert", "parentId": "Door/OnUpdate", "templateId": "motion.move"},
+            12: {"kind": "insert", "parentId": "Door/OnStart", "index": 0, "templateId": "looks.color"},
+            13: {"kind": "delete", "blockId": "Door/OnUpdate/1"},
+            14: {"kind": "move", "blockId": "Door/OnUpdate/0", "parentId": "Door/OnUpdate/2", "index": 0},
+            15: {"kind": "addEvent", "typeName": "Door", "event": "OnDestroy"},
+            16: {"kind": "setSlot", "blockId": "Door/OnUpdate/0", "slot": 1, "value": "1"},
+            17: {"kind": "insert", "parentId": "Door/OnUpdate/2", "index": 0, "templateId": "control.if-held"},
+            18: {"kind": "insert", "parentId": "Door/OnStart", "templateId": "motion.spin"},
+        }
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(root / "Door.cs"), "text": source}),
+            _request(4, "blocks/projection", root, **identity, payload=exact),
+        ]
+        for request_id, operation in operations.items():
+            messages.append(_request(request_id, "blocks/plan", root, **identity,
+                                     payload={**exact, "operation": operation}))
+        messages.append(_request(30, "shutdown", root))
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        by_id = {item["requestId"]: item for item in responses}
+
+        projection = by_id[4]["payload"]
+        door = projection["behaviors"][0]
+        assert door["type"] == "Door"
+        assert door["missingEvents"] == ["OnCreate", "OnDestroy"]
+        update = next(item for item in door["events"] if item["event"] == "OnUpdate")
+        assert update["id"] == "Door/OnUpdate" and update["label"] == "Every frame"
+        rotate, code_block, jump = update["blocks"]
+        # "N * deltaTime" is an amount each second: the box shows N.
+        assert rotate["templateId"] == "motion.spin" and rotate["startLine"] == 7
+        assert [(slot["value"], slot["kind"], slot["editable"]) for slot in rotate["slots"]] == [
+            ("0", "Rate", True), ("90", "Rate", True), ("0", "Rate", True)]
+        assert code_block["templateId"] == "variable.let" and code_block["code"] == "var speed = 2;"
+        assert [token["t"] for token in code_block["words"]] == ["kw", "var", "w", "slot"]
+        assert jump["templateId"] == "control.if-pressed" and jump["container"] is True
+        assert jump["slots"][0]["value"] == "Jump"
+        assert jump["children"][0]["id"] == "Door/OnUpdate/2/0"
+        assert jump["children"][0]["templateId"] == "game.say"
+        assert {item["templateId"] for item in projection["palette"]} >= {"motion.move", "control.if-pressed"}
+
+        def candidate(request_id: int) -> str:
+            payload = by_id[request_id]["payload"]
+            assert payload["accepted"] is True, (request_id, payload["diagnostics"])
+            assert payload["candidateHash"] == _sha256_text(payload["candidateText"])
+            return payload["candidateText"]
+
+        assert "Self.Rotate(2.5f * Time.Delta, 90 * deltaTime, 0);" in candidate(10)
+        assert ("            Log.Info(\"jump\");\n        }\n        Self.Move(0, 1, 0);\n    }\n"
+                in candidate(11))
+        assert ("    public override void OnStart() {\n        Self.Color = Color.Gold;\n    }\n"
+                in candidate(12))
+        assert "var speed" not in candidate(13)
+        moved = candidate(14)
+        assert moved.count("Self.Rotate") == 1
+        assert ("        if (Input.IsPressed(\"Jump\"))\n        {\n"
+                "            Self.Rotate(0, 90 * deltaTime, 0);\n            Log.Info") in moved
+        assert "    public override void OnDestroy()\n    {\n    }\n}\n" in candidate(15)
+        assert "Self.Rotate(0, 1 * Time.Delta, 0);" in candidate(16)
+        assert ("            if (Input.IsHeld(\"Jump\"))\n            {\n            }\n"
+                "            Log.Info") in candidate(17)
+        assert "Self.Rotate(0, 90 * Time.Delta, 0);" in candidate(18)
+
+
+RICH_BLOCK_SOURCE = (
+    "public sealed class Coin : SagaBehavior\n"
+    "{\n"
+    "    private float score = 0;\n"
+    "    private bool open;\n"
+    "\n"
+    "    public override void OnUpdate(float deltaTime)\n"
+    "    {\n"
+    "        if (score > 10)\n"
+    "        {\n"
+    "            open = true;\n"
+    "        }\n"
+    "        else\n"
+    "        {\n"
+    "            score += 1;\n"
+    "        }\n"
+    "        for (var i = 0; i < 3; i++)\n"
+    "        {\n"
+    "            Self.Move(0, 1, 0);\n"
+    "        }\n"
+    "        if (open) Log.Info(\"open\");\n"
+    "        Count();\n"
+    "    }\n"
+    "\n"
+    "    private void Count()\n"
+    "    {\n"
+    "        score++;\n"
+    "    }\n"
+    "}\n"
+)
+
+
+def test_blocks_cover_variables_conditions_and_loops() -> None:
+    with tempfile.TemporaryDirectory(prefix="sagascript-language-") as temporary:
+        root = Path(temporary).resolve()
+        source = RICH_BLOCK_SOURCE + BLOCK_STUBS
+        identity = {"documentId": "coin", "documentVersion": 1}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        operations = {
+            20: {"kind": "setSlot", "blockId": "Coin/OnUpdate/0", "slot": 0, "value": "score >= 20"},
+            21: {"kind": "setSlot", "blockId": "Coin/OnUpdate/0", "slot": 0, "value": "score >= 1); Self.Destroy("},
+            22: {"kind": "insert", "parentId": "Coin/OnUpdate/0/e", "index": 0, "templateId": "game.say"},
+            23: {"kind": "insert", "parentId": "Coin/OnUpdate/2", "templateId": "motion.move"},
+            24: {"kind": "insert", "parentId": "Coin/OnUpdate", "templateId": "variable.change"},
+            25: {"kind": "insert", "parentId": "Coin/OnUpdate", "index": 0, "templateId": "variable.let"},
+            26: {"kind": "setSlot", "blockId": "Coin/@fields/score", "slot": 0, "value": "5"},
+            27: {"kind": "addVariable", "typeName": "Coin", "name": "lives", "valueKind": "Number"},
+            28: {"kind": "delete", "blockId": "Coin/@fields/open"},
+            29: {"kind": "setSlot", "blockId": "Coin/OnUpdate/1", "slot": 0, "value": "Speed"},
+            30: {"kind": "move", "blockId": "Coin/OnUpdate/0/0", "parentId": "Coin/OnUpdate/0/e", "index": 0},
+            31: {"kind": "delete", "blockId": "Coin/OnUpdate/2/0"},
+        }
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(root / "Coin.cs"), "text": source}),
+            _request(4, "blocks/projection", root, **identity, payload=exact),
+        ]
+        for request_id, operation in operations.items():
+            messages.append(_request(request_id, "blocks/plan", root, **identity,
+                                     payload={**exact, "operation": operation}))
+        messages.append(_request(40, "shutdown", root))
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        by_id = {item["requestId"]: item for item in responses}
+
+        coin = by_id[4]["payload"]["behaviors"][0]
+        assert [(item["name"], [slot["value"] for slot in item["slots"]]) for item in coin["variables"]] == [
+            ("score", ["0"]), ("open", [])]
+        assert coin["variables"][0]["id"] == "Coin/@fields/score"
+        update = next(item for item in coin["events"] if item["event"] == "OnUpdate")
+        branch, repeat, short_if, call = update["blocks"]
+        assert branch["templateId"] == "control.if-else" and branch["category"] == "Control"
+        assert branch["slots"][0] == {"name": "condition", "kind": "Expression", "value": "score > 10", "editable": True}
+        assert [body["id"] for body in branch["bodies"]] == ["Coin/OnUpdate/0", "Coin/OnUpdate/0/e"]
+        assert branch["bodies"][1]["label"] == "else"
+        assert branch["bodies"][0]["blocks"][0]["templateId"] == "variable.set"
+        assert branch["bodies"][1]["blocks"][0]["id"] == "Coin/OnUpdate/0/e/0"
+        assert branch["bodies"][1]["blocks"][0]["templateId"] == "variable.change"
+        assert {"t": "kw", "x": "if"} in branch["tokens"]
+        assert all(token["t"] != "code" for token in branch["words"])
+        assert repeat["templateId"] == "control.repeat" and repeat["slots"][0]["value"] == "3"
+        assert repeat["children"][0]["templateId"] == "motion.move"
+        assert short_if["templateId"] == "control.if" and short_if["children"][0]["templateId"] == "game.say"
+        assert call["templateId"] == "call" and call["words"][0] == {"t": "fn", "x": "Count"}
+        function = next(item for item in coin["events"] if item["event"] == "Count")
+        assert function["kind"] == "function" and function["blocks"][0]["templateId"] == "variable.increase"
+        palette = {item["templateId"]: item for item in by_id[4]["payload"]["palette"]}
+        assert {"control.if", "control.if-else", "control.repeat", "variable.let", "variable.set"} <= set(palette)
+        assert palette["control.if-else"]["bodies"] == 2 and palette["control.if-else"]["container"] is True
+
+        def candidate(request_id: int) -> str:
+            payload = by_id[request_id]["payload"]
+            assert payload["accepted"] is True, (request_id, payload["diagnostics"])
+            return payload["candidateText"]
+
+        def refused(request_id: int) -> bool:
+            item = by_id[request_id]
+            return item["messageType"] == "error" or item["payload"]["accepted"] is False
+
+        assert "        if (score >= 20)\n" in candidate(20)
+        assert by_id[21]["messageType"] == "error" and "Blocks.InvalidValue" in json.dumps(by_id[21])
+        assert ("        else\n        {\n            Log.Info(\"Hello\");\n            score += 1;\n"
+                in candidate(22))
+        assert ("        if (open)\n        {\n            Log.Info(\"open\");\n            Self.Move(0, 1, 0);\n"
+                "        }\n        Count();\n") in candidate(23)
+        assert "        Count();\n        score += 1;\n    }\n" in candidate(24)
+        assert "    {\n        var value = 0;\n        if (score > 10)\n" in candidate(25)
+        assert "    private float score = 5;\n" in candidate(26)
+        assert "    private bool open;\n    private float lives = 0;\n" in candidate(27)
+        assert refused(28)
+        assert refused(29)
+        moved = candidate(30)
+        assert ("        if (score > 10)\n        {\n        }\n        else\n        {\n"
+                "            open = true;\n            score += 1;\n") in moved
+        assert "        if (open) { }\n" in candidate(31)
+
+
 TESTS = (test_reuses_workspace_and_rejects_stale_versions,
+         test_blocks_project_and_edit_behavior_csharp,
+         test_blocks_cover_variables_conditions_and_loops,
          test_utf16_positions_and_path_escape_fail_closed,
          test_all_interactive_features_and_preflight,
          test_malformed_envelope_is_fatal,

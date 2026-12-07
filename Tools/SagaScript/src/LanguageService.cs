@@ -154,7 +154,7 @@ internal static class LanguageService
                     ["server"] = "SagaScript",
                     ["positionEncoding"] = "utf-16",
                     ["fullTextSynchronization"] = true,
-                    ["capabilities"] = new JsonArray("diagnostics", "classifications", "completion", "hover", "definition", "references", "symbols", "preflight", "controlled-edit/plan", "controlled-projection")
+                    ["capabilities"] = new JsonArray("diagnostics", "classifications", "completion", "hover", "definition", "references", "symbols", "preflight", "controlled-edit/plan", "controlled-projection", "blocks/projection", "blocks/plan")
                 });
                 return;
             }
@@ -221,6 +221,8 @@ internal static class LanguageService
                 "preflight" => await PreflightAsync(document, request, project.Visibility, cancellation),
                 "controlled-edit/plan" => await ControlledEditPlanAsync(document, request, project.Visibility, cancellation),
                 "controlled-projection" => await ControlledProjectionAsync(document, request, cancellation),
+                "blocks/projection" => await BlocksProjectionAsync(document, request, cancellation),
+                "blocks/plan" => await BlocksPlanAsync(document, request, project.Visibility, cancellation),
                 _ => throw new ProtocolException("LanguageService.UnknownMethod", $"Unknown method '{request.Method}'.")
             };
             project.EnsureCurrent(request);
@@ -517,6 +519,73 @@ internal static class LanguageService
                 ["editableFields"] = fields,
                 ["opaque"] = fields.Count == 0,
                 ["opaqueReason"] = fields.Count == 0 ? ControlledFieldCatalog.UnsupportedReason : ""
+            };
+        }
+
+        /// <summary>The document as the exact text the editor holds, checked against its hash.</summary>
+        private static async Task<(Document Document, string Source)> ExactSourceAsync(
+            Document document, Envelope request, CancellationToken cancellation)
+        {
+            var sourceText = request.Payload?["sourceText"]?.GetValue<string>() ??
+                throw new ProtocolException("LanguageService.InvalidPayload", $"{request.Method} requires exact sourceText.");
+            Require((request.Payload?["sourceHash"]?.GetValue<string>() ?? "") == Hash(Encoding.UTF8.GetBytes(sourceText)),
+                "LanguageService.CandidateIdentityChanged", $"{request.Method} source hash does not match sourceText.");
+            document = document.WithText(SourceText.From(sourceText, Encoding.UTF8));
+            var source = (await document.GetTextAsync(cancellation)).ToString();
+            Require(source == sourceText, "LanguageService.CandidateIdentityChanged", "Block source identity changed.");
+            return (document, source);
+        }
+
+        private static async Task<JsonNode> BlocksProjectionAsync(
+            Document document, Envelope request, CancellationToken cancellation)
+        {
+            var (exact, source) = await ExactSourceAsync(document, request, cancellation);
+            var root = await exact.GetSyntaxRootAsync(cancellation) ??
+                throw new ProtocolException("LanguageService.SyntaxUnavailable", "Blocks require a C# syntax tree.");
+            var projection = BehaviorBlocks.Project(root, await exact.GetTextAsync(cancellation));
+            projection["documentId"] = request.DocumentId;
+            projection["documentVersion"] = request.DocumentVersion;
+            projection["projectSnapshotIdentity"] = request.ProjectSnapshotIdentity;
+            projection["sourceHash"] = Hash(Encoding.UTF8.GetBytes(source));
+            return projection;
+        }
+
+        private static async Task<JsonNode> BlocksPlanAsync(
+            Document document, Envelope request,
+            PackageVisibilityCatalog visibility, CancellationToken cancellation)
+        {
+            var (exact, source) = await ExactSourceAsync(document, request, cancellation);
+            if (request.Payload?["operation"] is not JsonObject operation)
+                throw new ProtocolException("LanguageService.InvalidPayload", "blocks/plan requires operation.");
+            string candidate;
+            try
+            {
+                candidate = BehaviorBlocks.Apply(source, operation);
+            }
+            catch (BlockEditException error)
+            {
+                throw new ProtocolException(error.Code, error.Message);
+            }
+            var baseline = (await DiagnosticsAsync(exact, visibility, cancellation)).AsArray()
+                .Where(node => node?["severity"]?.GetValue<string>() == "Error")
+                .Select(node => (node?["id"]?.GetValue<string>() ?? "") + "\n" + (node?["message"]?.GetValue<string>() ?? ""))
+                .ToHashSet(StringComparer.Ordinal);
+            var diagnostics = await DiagnosticsAsync(exact.WithText(SourceText.From(candidate, Encoding.UTF8)),
+                visibility, cancellation);
+            // Ranges move when lines are added, so compare without them.
+            var introduced = diagnostics.AsArray().Where(node =>
+                node?["severity"]?.GetValue<string>() == "Error" &&
+                !baseline.Contains((node?["id"]?.GetValue<string>() ?? "") + "\n" + (node?["message"]?.GetValue<string>() ?? "")))
+                .Select(node => node!.DeepClone()).ToArray();
+            return new JsonObject
+            {
+                ["accepted"] = introduced.Length == 0,
+                ["documentId"] = request.DocumentId,
+                ["documentVersion"] = request.DocumentVersion,
+                ["projectSnapshotIdentity"] = request.ProjectSnapshotIdentity,
+                ["candidateHash"] = Hash(Encoding.UTF8.GetBytes(candidate)),
+                ["candidateText"] = candidate,
+                ["diagnostics"] = new JsonArray(introduced),
             };
         }
 

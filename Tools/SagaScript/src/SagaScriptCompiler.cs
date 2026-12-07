@@ -235,7 +235,9 @@ internal static class SagaScriptCompiler
         {
             Severity = SagaDiagnosticSeverity.Error.ToString(),
             Code = "Script.Compile.Roslyn",
-            Message = diagnostic.ToString(),
+            // English and without the "file(line,col): error" prefix: the
+            // place travels in SourceFile and SourceRange.
+            Message = $"{diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)} ({diagnostic.Id})",
             SourceFile = diagnostic.Location.IsInSource ? span.Path : null,
             SourceRange = range
         };

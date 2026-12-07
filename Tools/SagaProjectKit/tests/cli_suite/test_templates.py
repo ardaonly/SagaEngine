@@ -125,7 +125,9 @@ def test_empty_template_identity_and_substitution() -> None:
         assert manifest["projectId"] == plan["projectId"]
         assert manifest["displayName"] == "My Playground"
         assert (destination / "Scenes/Main.sagascene").is_file()
-        assert not (destination / "Scripts").exists()
+        # A script folder is ready for the first Add Behavior; it holds no C# yet.
+        assert (destination / "Scripts").is_dir()
+        assert not list((destination / "Scripts").glob("*.cs"))
         assert json.loads(report_path.read_text(encoding="utf-8"))["status"] == "Passed"
 
 def test_arena_rush_source_truth_and_structural_failures() -> None:
@@ -316,7 +318,7 @@ TESTS = (
     test_canonical_json_uses_minimal_escaping_shared_with_native_readers,
     test_template_plan_is_non_mutating_and_create_is_atomic,
     test_template_create_rejects_tampered_plan_without_destination,
-    test_arena_rush_template_identity_and_substitution,
+    test_empty_template_identity_and_substitution,
     test_arena_rush_source_truth_and_structural_failures,
     test_duplicate_project_scene_identity_is_rejected,
     test_template_packager_failure_leaves_no_destination_or_staging,

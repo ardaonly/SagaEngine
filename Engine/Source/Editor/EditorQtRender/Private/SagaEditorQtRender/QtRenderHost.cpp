@@ -135,6 +135,7 @@ struct QtRenderHost::Impl
                 auto selectedMaterial = loaded.material;
                 selectedMaterial.materialId ^= 0x53454c4543544544ULL;
                 selectedMaterial.vectors[0] = {1.0f, 0.72f, 0.08f, 1.0f};
+                selectedMaterial.baseColor = selectedMaterial.vectors[0];
                 const auto selectedHandle = backend->CreateMaterial(selectedMaterial);
                 if (selectedHandle == MaterialId::kInvalid)
                 { Fail("EditorRender.HighlightMaterialUploadFailed"); return false; }

@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "SagaEditorQt/Panels/BehaviorBlocksCanvas.h"
+
+#include <gtest/gtest.h>
+
+#include <QApplication>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QFrame>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QToolButton>
+
+#include <vector>
+
+namespace
+{
+QApplication& Application()
+{
+    static const bool configured = [] { qputenv("QT_QPA_PLATFORM", "offscreen"); return true; }();
+    (void)configured;
+    if (auto* existing = qobject_cast<QApplication*>(QCoreApplication::instance())) return *existing;
+    static int argc = 1;
+    static char name[] = "SagaBehaviorBlocksCanvasTests";
+    static char* argv[] = {name, nullptr};
+    static QApplication application(argc, argv);
+    return application;
+}
+
+// What the script tool returns for a Door with a field, a Rotate whose
+// middle value is an expression, a plain C# line, and an if/else whose
+// first body holds a Show.
+constexpr const char* kProjection = R"json({
+  "documentId": "door", "documentVersion": 1, "sourceHash": "sha256:x",
+  "behaviors": [{"type": "Door", "missingEvents": ["OnStart"],
+    "variables": [{"id": "Door/@fields/speed", "name": "speed", "type": "float", "constant": false,
+      "slots": [{"name": "value", "kind": "Number", "value": "2", "editable": true}], "startLine": 3, "endLine": 3}],
+    "events": [{
+    "id": "Door/OnUpdate", "event": "OnUpdate", "label": "Every frame", "kind": "event", "startLine": 5, "blocks": [
+      {"id": "Door/OnUpdate/0", "templateId": "motion.rotate", "category": "Motion", "label": "turn by {x} {y} {z}",
+       "code": "Self.Rotate(0, 90 * deltaTime, 0);", "container": false, "bodies": [], "startLine": 7, "endLine": 7,
+       "words": [{"t": "w", "x": "turn by"}, {"t": "slot", "x": "0", "slot": 0}, {"t": "slot", "x": "", "slot": 1},
+                 {"t": "slot", "x": "0", "slot": 2}],
+       "tokens": [{"t": "var", "x": "Self"}, {"t": "p", "x": "."}, {"t": "fn", "x": "Rotate"}, {"t": "p", "x": "("},
+                  {"t": "slot", "x": "", "slot": 0}, {"t": "p", "x": ", "}, {"t": "slot", "x": "", "slot": 1},
+                  {"t": "p", "x": ", "}, {"t": "slot", "x": "", "slot": 2}, {"t": "p", "x": ");"}],
+       "slots": [{"name": "x", "kind": "Number", "value": "0", "editable": true},
+                 {"name": "y", "kind": "Expression", "value": "90 * deltaTime", "editable": true},
+                 {"name": "z", "kind": "Number", "value": "0", "editable": false}]},
+      {"id": "Door/OnUpdate/1", "templateId": "", "category": "Code", "label": "", "code": "Console.Beep();",
+       "container": false, "bodies": [], "slots": [], "startLine": 8, "endLine": 8,
+       "words": [{"t": "code", "x": "Console.Beep();"}], "tokens": [{"t": "code", "x": "Console.Beep();"}]},
+      {"id": "Door/OnUpdate/2", "templateId": "control.if-else", "category": "Control", "label": "if {condition}",
+       "code": "if (speed > 1) ...", "container": true, "startLine": 9, "endLine": 16,
+       "words": [{"t": "kw", "x": "if"}, {"t": "slot", "x": "", "slot": 0}],
+       "tokens": [{"t": "kw", "x": "if"}, {"t": "p", "x": " ("}, {"t": "slot", "x": "", "slot": 0}, {"t": "p", "x": ")"}],
+       "slots": [{"name": "condition", "kind": "Expression", "value": "speed > 1", "editable": true}],
+       "bodies": [
+         {"key": "", "label": "", "id": "Door/OnUpdate/2", "blocks": [
+           {"id": "Door/OnUpdate/2/0", "templateId": "looks.visible", "category": "Looks", "label": "show {visible}",
+            "code": "Self.Visible = true;", "container": false, "bodies": [], "startLine": 11, "endLine": 11,
+            "words": [{"t": "w", "x": "show"}, {"t": "slot", "x": "", "slot": 0}],
+            "tokens": [{"t": "var", "x": "Self"}, {"t": "p", "x": "."}, {"t": "var", "x": "Visible"},
+                       {"t": "p", "x": " = "}, {"t": "slot", "x": "", "slot": 0}, {"t": "p", "x": ";"}],
+            "slots": [{"name": "visible", "kind": "Toggle", "value": "true", "editable": true}]}]},
+         {"key": "e", "label": "else", "id": "Door/OnUpdate/2/e", "blocks": []}]}]}]}],
+  "palette": [
+    {"templateId": "motion.rotate", "category": "Motion", "label": "turn by {x} {y} {z}",
+     "code": "Self.Rotate({0}, {1}, {2});", "container": false, "bodies": 0,
+     "slots": [{"name": "x", "kind": "Number", "default": "0"}, {"name": "y", "kind": "Number", "default": "90"},
+               {"name": "z", "kind": "Number", "default": "0"}],
+     "words": [{"t": "w", "x": "turn by"}, {"t": "slot", "x": "", "slot": 0}, {"t": "slot", "x": "", "slot": 1},
+               {"t": "slot", "x": "", "slot": 2}],
+     "tokens": [{"t": "fn", "x": "Rotate"}]},
+    {"templateId": "looks.visible", "category": "Looks", "label": "show {visible}",
+     "code": "Self.Visible = {0};", "container": false, "bodies": 0,
+     "slots": [{"name": "visible", "kind": "Toggle", "default": "true"}],
+     "words": [{"t": "w", "x": "show"}, {"t": "slot", "x": "", "slot": 0}], "tokens": [{"t": "var", "x": "Visible"}]},
+    {"templateId": "control.if-else", "category": "Control", "label": "if {condition}",
+     "code": "if ({0}) {} else {}", "container": true, "bodies": 2,
+     "slots": [{"name": "condition", "kind": "Expression", "default": "true"}],
+     "words": [{"t": "kw", "x": "if"}, {"t": "slot", "x": "", "slot": 0}], "tokens": [{"t": "kw", "x": "if"}]}]
+})json";
+
+constexpr const char* kSource =
+    "public sealed class Door : SagaBehavior\n{\n    private float speed = 2;\n\n"
+    "    public override void OnUpdate(float deltaTime)\n    {\n"
+    "        Self.Rotate(0, 90 * deltaTime, 0);\n        Console.Beep();\n"
+    "        if (speed > 1)\n        {\n            Self.Visible = true;\n        }\n"
+    "        else\n        {\n        }\n    }\n}\n";
+
+template <typename T> T* Find(QWidget& root, const QString& name)
+{
+    return root.findChild<T*>(name);
+}
+
+std::vector<QFrame*> Frames(QWidget& root, const char* name)
+{
+    std::vector<QFrame*> frames;
+    for (auto* frame : root.findChildren<QFrame*>(QString::fromLatin1(name))) frames.push_back(frame);
+    return frames;
+}
+
+bool HasLabel(QWidget& root, const QString& text)
+{
+    for (auto* label : root.findChildren<QLabel*>())
+        if (label->text() == text) return true;
+    return false;
+}
+} // namespace
+
+TEST(BehaviorBlocksCanvasTests, ShowsBlocksAndTurnsGesturesIntoCSharpOperations)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.SetSource(QStringLiteral("Door.cs"), QString::fromLatin1(kSource));
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+
+    EXPECT_EQ(Frames(canvas, "SagaBlock").size(), 4u) << "rotate, plain C#, if/else and its child";
+    EXPECT_EQ(Frames(canvas, "SagaBlockMiddle").size(), 1u) << "the else arm";
+    EXPECT_EQ(Frames(canvas, "SagaVariable").size(), 1u);
+    EXPECT_EQ(Frames(canvas, "SagaBlockHat").size(), 1u);
+    ASSERT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate")), nullptr);
+    ASSERT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.event.Door.OnStart")), nullptr)
+        << "a missing event is a palette block";
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("turn by")));
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Console.Beep();"))) << "C# with no block still shows";
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("else")));
+    EXPECT_EQ(Find<QLabel>(canvas, QStringLiteral("SagaBlocksFooterTitle"))->text(),
+        QStringLiteral("THESE BLOCKS = Door.cs"));
+    EXPECT_EQ(Find<QPlainTextEdit>(canvas, QStringLiteral("SagaBlocksCode"))->toPlainText(),
+        QString::fromLatin1(kSource));
+
+    auto* x = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/0.0"));
+    ASSERT_NE(x, nullptr);
+    auto* y = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/0.1"));
+    ASSERT_NE(y, nullptr) << "an expression can be edited as text";
+    EXPECT_EQ(y->text(), QStringLiteral("90 * deltaTime"));
+    auto* z = Find<QLabel>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/0.2"));
+    ASSERT_NE(z, nullptr) << "a value that only C# can change is read-only";
+    auto* condition = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/2.0"));
+    ASSERT_NE(condition, nullptr);
+    EXPECT_EQ(condition->text(), QStringLiteral("speed > 1"));
+    auto* speed = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/@fields/speed.0"));
+    ASSERT_NE(speed, nullptr) << "a variable's starting value is editable";
+
+    x->setText(QStringLiteral("12"));
+    emit x->editingFinished();
+    emit x->editingFinished(); // Return then focus loss: still one edit.
+    QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 1u);
+    EXPECT_EQ(applied[0].kind, "setSlot");
+    EXPECT_EQ(applied[0].blockId, "Door/OnUpdate/0");
+    EXPECT_EQ(applied[0].slot, 0);
+    EXPECT_EQ(applied[0].value, "12");
+
+    y->setText(QStringLiteral("speed * deltaTime"));
+    emit y->editingFinished();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 2u);
+    EXPECT_EQ(applied[1].value, "speed * deltaTime");
+
+    Find<QToolButton>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/2/0.0"))->click();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(applied.size(), 3u);
+    EXPECT_EQ(applied[2].blockId, "Door/OnUpdate/2/0");
+    EXPECT_EQ(applied[2].value, "false");
+
+    // Nothing selected: a palette block goes to the end of the first event.
+    Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.looks.visible"))->click();
+    ASSERT_EQ(applied.size(), 4u);
+    EXPECT_EQ(applied[3].kind, "insert");
+    EXPECT_EQ(applied[3].parentId, "Door/OnUpdate");
+    EXPECT_FALSE(applied[3].index.has_value());
+    // A block selected: right after it. A container selected: inside it.
+    canvas.Select("Door/OnUpdate/0");
+    Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate"))->click();
+    ASSERT_EQ(applied.size(), 5u);
+    EXPECT_EQ(applied[4].parentId, "Door/OnUpdate");
+    EXPECT_EQ(applied[4].index, 1);
+    EXPECT_EQ(canvas.Selected(), "Door/OnUpdate/1");
+    canvas.Select("Door/OnUpdate/2");
+    EXPECT_TRUE(canvas.AddFromPalette("looks.visible"));
+    EXPECT_EQ(applied[5].parentId, "Door/OnUpdate/2");
+    // Selecting a block shows its C# lines.
+    EXPECT_EQ(Find<QPlainTextEdit>(canvas, QStringLiteral("SagaBlocksCode"))->extraSelections().size(), 8);
+
+    Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.event.Door.OnStart"))->click();
+    ASSERT_EQ(applied.size(), 7u);
+    EXPECT_EQ(applied[6].kind, "addEvent");
+    EXPECT_EQ(applied[6].event, "OnStart");
+
+    // A chip shows one category in the palette.
+    Find<QToolButton>(canvas, QStringLiteral("saga.blocks.chip.Control"))->click();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate")), nullptr);
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.control.if-else")), nullptr);
+    Find<QToolButton>(canvas, QStringLiteral("saga.blocks.chip.Control"))->click();
+    QCoreApplication::processEvents();
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate")), nullptr);
+
+    // The same blocks in each look; Code line reads as C#.
+    canvas.SetTheme(SagaEditor::BlockTheme::CodeLine);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(Frames(canvas, "SagaBlock").size(), 4u);
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Rotate")));
+    EXPECT_EQ(Find<QLabel>(canvas, QStringLiteral("SagaBlocksFooterNote"))->text(), QStringLiteral("SAGA NIGHT"));
+    canvas.SetTheme(SagaEditor::BlockTheme::SoftPuzzle);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(Frames(canvas, "SagaBlock").size(), 4u);
+    EXPECT_EQ(Find<QComboBox>(canvas, QStringLiteral("SagaBlocksTheme"))->currentIndex(), 2);
+
+    // A refused edit says why and puts the old value back.
+    canvas.SetOperationHandler([](const SagaEditor::BehaviorBlockOperation&) { return std::string("nope"); });
+    EXPECT_FALSE(canvas.AddFromPalette("motion.rotate"));
+    EXPECT_EQ(Find<QLabel>(canvas, QStringLiteral("SagaBlocksStatus"))->text(), QStringLiteral("nope"));
+    auto* soft = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/0.0"));
+    ASSERT_NE(soft, nullptr);
+    soft->setText(QStringLiteral("fast"));
+    emit soft->editingFinished();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(soft->text(), QStringLiteral("0"));
+}

@@ -4,7 +4,6 @@ using SagaEngine.Scripting;
 
 namespace StarterArena;
 
-[SagaBehaviorModule("behavior://starter-arena/door-controller")]
 public sealed class DoorController : SagaBehavior
 {
     private const float ClosedHeight = 1.0f;
@@ -17,8 +16,7 @@ public sealed class DoorController : SagaBehavior
     {
         _targetHeight = ClosedHeight;
         Context.State.TrySetBool(TargetOpenState, false);
-        var transform = Context.Self.Transform;
-        transform.Position = transform.Position with { Y = ClosedHeight };
+        Self.Position = Self.Position with { Y = ClosedHeight };
     }
 
     [SagaAction("Interact")]
@@ -30,10 +28,9 @@ public sealed class DoorController : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
-        var transform = Context.Self.Transform;
-        var current = transform.Position;
+        var current = Self.Position;
         var distance = _targetHeight - current.Y;
         var step = Math.Clamp(distance, -Speed * deltaTime, Speed * deltaTime);
-        transform.Position = current with { Y = current.Y + step };
+        Self.Position = current with { Y = current.Y + step };
     }
 }

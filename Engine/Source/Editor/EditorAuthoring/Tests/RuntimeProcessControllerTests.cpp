@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Play/RuntimeProcessController.h"
+#include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/Diagnostics/EditorDiagnosticsService.h"
+#include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/SceneObjectPresets.h"
+#include "SagaEditor/Scripting/NewBehavior.h"
+#include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
+#include "SagaEditor/VisualBlocks/BehaviorBlocksController.h"
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
 #include "SagaEditor/Processes/ToolProcessRunner.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
@@ -708,6 +715,88 @@ TEST(RuntimeProcessControllerTests, EmptyTemplateProjectPlaysAndStops)
     ASSERT_TRUE(snapshot.runtimeResult.has_value());
     EXPECT_TRUE(snapshot.runtimeResult->Successful());
     EXPECT_EQ(snapshot.runtimeResult->shutdownClassification, "GracefulStop");
+    workspace.Close();
+    std::error_code ignored;
+    std::filesystem::remove_all(parent, ignored);
+}
+
+TEST(RuntimeProcessControllerTests, CubeBehaviorBuiltWithBlocksRunsInPlay)
+{
+    // The first-creator path end to end: add a cube, give it a behavior, build
+    // the behavior with blocks only, press Play, and see it run.
+    const auto parent = std::filesystem::temp_directory_path() / ("saga-blocks-play-" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(parent);
+    const auto product = std::filesystem::path(SAGA_BUILD_ROOT) / "bin/Saga";
+    SagaEditor::EditorDocumentWorkspace workspace(
+        std::make_shared<SagaEditor::SagaProjectKitClient>(
+            SagaEditor::ResolveEditorToolchain(product).managedRuntime,
+            std::chrono::minutes(2)));
+    const auto created = workspace.CreateProject(SagaEditor::MakeProjectTemplateRequest(
+        SagaEditor::ProjectTemplateId::Empty, parent / "BlocksGame", "Blocks Game", product));
+    ASSERT_TRUE(created.passed) << (created.diagnostics.empty() ? "" :
+        created.diagnostics.front().code + ": " + created.diagnostics.front().message);
+    ASSERT_NE(workspace.ActiveScene(), nullptr);
+
+    SagaEditor::UndoRedoStack journal;
+    const auto* cubePreset = SagaEditor::FindSceneObjectPreset("cube");
+    ASSERT_NE(cubePreset, nullptr);
+    SagaEditor::SceneDocumentTransaction edit(*workspace.ActiveScene(), journal);
+    const auto cube = edit.CreateEntity("Cube", std::nullopt, cubePreset->componentsJson);
+    ASSERT_TRUE(cube.has_value());
+    const auto plan = SagaEditor::PlanNewBehavior("Spinner", *cube);
+    auto* script = workspace.CreateOrOpenScript(plan.fileName, SagaEditor::NewBehaviorSource(plan.className));
+    ASSERT_NE(script, nullptr);
+    ASSERT_TRUE(edit.AddComponent(*cube, SagaEditor::NewBehaviorAttachmentJson(plan)));
+
+    SagaEditor::EditorDiagnosticsService diagnostics;
+    SagaEditor::SagaScriptLanguageServiceSession language(workspace, diagnostics);
+    language.Refresh();
+    ASSERT_EQ(language.State(), SagaEditor::LanguageServiceState::Ready) << language.LastDiagnostic();
+    SagaEditor::BehaviorBlocksController blocks(language, journal);
+    ASSERT_EQ(blocks.Apply(*script, {.kind = "insert", .parentId = "Spinner/OnUpdate",
+        .templateId = "motion.spin"}), "");
+    ASSERT_EQ(blocks.Apply(*script, {.kind = "insert", .parentId = "Spinner/OnUpdate",
+        .templateId = "game.say", .values = {"cube turned"}}), "");
+    EXPECT_NE(script->Text().find("Self.Rotate(0, 90 * Time.Delta, 0);"), std::string::npos) << script->Text();
+    ASSERT_TRUE(workspace.SaveAll());
+
+    SagaEditor::RuntimeProcessController controller;
+    SagaEditor::RuntimeProcessLaunchRequest request;
+    request.playSessionId = "blocks-play";
+    request.runtimeExecutable = RuntimeExecutable();
+    request.headless = true;
+    request.startupTimeout = std::chrono::seconds(60);
+    request.runtimeTimeout = std::chrono::seconds(60);
+    ASSERT_TRUE(controller.Start(workspace, request));
+    const auto runningDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+    while ((controller.Snapshot().state == SagaEditor::RuntimePlayState::Preparing ||
+            controller.Snapshot().state == SagaEditor::RuntimePlayState::Starting) &&
+           std::chrono::steady_clock::now() < runningDeadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ASSERT_EQ(controller.Snapshot().state, SagaEditor::RuntimePlayState::Running)
+        << controller.Snapshot().diagnosticCode << ": " << controller.Snapshot().message;
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    controller.Stop();
+    controller.Shutdown();
+    const auto snapshot = controller.Snapshot();
+    ASSERT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Completed)
+        << snapshot.diagnosticCode << ": " << snapshot.message;
+    ASSERT_TRUE(snapshot.runtimeResult.has_value());
+    EXPECT_TRUE(snapshot.runtimeResult->Successful());
+    EXPECT_TRUE(snapshot.runtimeResult->runtimeDiagnostics.empty());
+    EXPECT_GT(snapshot.runtimeResult->framesExecuted, 1u);
+
+    // What the behavior says lands in the Play log.
+    std::string log;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(parent / "BlocksGame"))
+        if (entry.is_regular_file() && entry.path().filename() == "SagaRuntime.log")
+        {
+            std::ifstream input(entry.path(), std::ios::binary);
+            log.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        }
+    EXPECT_NE(log.find("Spinner started"), std::string::npos) << log;
+    EXPECT_NE(log.find("cube turned"), std::string::npos) << log;
     workspace.Close();
     std::error_code ignored;
     std::filesystem::remove_all(parent, ignored);

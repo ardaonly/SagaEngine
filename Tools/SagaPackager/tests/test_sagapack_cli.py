@@ -1083,6 +1083,56 @@ def test_invalid_scene_does_not_replace_current_manifest() -> None:
         assert "Content.Schema.UnknownField" in [item["code"] for item in result["diagnostics"]]
 
 
+def test_builtin_primitives_need_no_project_asset() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "EmptyProject"
+        shutil.copytree(REPO_ROOT / "Samples" / "EmptyProject", project, ignore=shutil.ignore_patterns("Build"))
+        manifest = project / "EmptyProject.sagaproj"
+        builtins = {"saga.primitive.cube.mesh", "saga.primitive.cube.material",
+                    "saga.primitive.plane.mesh", "saga.primitive.plane.material"}
+
+        # The editor builds assets alone and gets every built-in shape.
+        assets = root / "assets"
+        result = run_cli("compile-assets", "--project", str(manifest), "--out", str(assets))
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert builtins <= set(artifact_hashes(assets))
+
+        # A scene resolves a built-in shape by id. (Without a script manifest the
+        # scene build still fails, but only for that reason.)
+        scene_path = project / "Scenes" / "Main.sagascene"
+        original_scene = load(scene_path)
+
+        def scene_codes(mesh_id: str) -> list[str]:
+            scene = json.loads(json.dumps(original_scene))
+            scene["entities"].append({"entityId": "cube", "name": "Cube", "components": [
+                {"type": "Transform", "position": [0, 0.5, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                {"type": "MeshRenderer", "meshAssetId": mesh_id,
+                 "materialAssetId": "saga.primitive.cube.material"}]})
+            write_json(scene_path, scene)
+            output = root / ("scenes-" + mesh_id)
+            run_cli("compile-scenes", "--project", str(manifest), "--out", str(output))
+            return [item["code"] for item in load(output / "compile-result.json")["diagnostics"]]
+
+        assert "Scene.Asset.Unresolved" not in scene_codes("saga.primitive.cube.mesh")
+        assert "Scene.Asset.Unresolved" in scene_codes("saga.primitive.sphere.mesh")
+        write_json(scene_path, original_scene)
+
+        # Project assets cannot take a built-in shape's name.
+        asset_path = project / "Assets" / "Ground.asset.json"
+        asset = load(asset_path)
+        asset["assetId"] = "saga.primitive.ground"
+        write_json(asset_path, asset)
+        project_manifest = load(manifest)
+        project_manifest["assets"][0]["id"] = "saga.primitive.ground"
+        write_json(manifest, project_manifest)
+        refused = root / "refused"
+        result = run_cli("compile-assets", "--project", str(manifest), "--out", str(refused))
+        assert result.returncode != 0
+        assert "Asset.Source.IdReserved" in [
+            item["code"] for item in load(refused / "compile-result.json")["diagnostics"]]
+
+
 def run_all() -> None:
     tests = [
         lambda: run_package_transaction_tests(
@@ -1096,6 +1146,7 @@ def run_all() -> None:
         test_resolution_failure_injection_preserves_complete_generation,
         test_duplicate_package_artifact_identity_is_rejected,
         test_starter_content_is_deterministic_across_clean_roots,
+        test_builtin_primitives_need_no_project_asset,
         *VISIBLE_SLICE_TESTS,
         test_invalid_scene_does_not_replace_current_manifest,
         test_validate_multiplayer_sandbox_passes,

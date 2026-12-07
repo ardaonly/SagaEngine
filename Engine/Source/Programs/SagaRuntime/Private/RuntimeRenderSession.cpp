@@ -331,12 +331,14 @@ bool RuntimeRenderSession::RenderFrame(
     {
         if (entity.primaryCamera) cameraEntity = &entity;
         if (entity.directionalLight) lightEntity = &entity;
-        if (!entity.active || !entity.meshRenderer) continue;
+        if (!entity.active || !entity.visible || !entity.meshRenderer) continue;
         SagaEngine::Render::Scene::DrawItem item;
         item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
         item.mesh = impl_->meshes.at(entity.meshRenderer->mesh.logicalId);
         item.material = impl_->materials.at(entity.meshRenderer->material.logicalId);
         item.model = SagaEngine::Math::Mat4::FromTransform(transforms.at(entity.entityId));
+        for (std::size_t channel = 0; channel < 4; ++channel)
+            item.tint[channel] = static_cast<float>(entity.tint[channel]);
         view.drawItems.push_back(item);
     }
     if (!cameraEntity) return impl_->Fail("Runtime.Render.PrimaryCameraMissing");

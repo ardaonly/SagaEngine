@@ -26,10 +26,10 @@ namespace
         {"packageGenerationHash", request.packageGenerationHash},
         {"packageGraphHash", request.packageGraphHash},
         {"operations", nlohmann::json::array({
-            operation("com.saga.gameplay.foundation/gameplay.highlevel/ScriptEntity.TryGetPosition",
-                "ReadAuthoritativeState", "Entity.GetPosition", "ScriptEntity.TryGetPosition"),
-            operation("com.saga.gameplay.foundation/gameplay.highlevel/ScriptEntity.TrySetPosition",
-                "WriteAuthoritativeState", "Entity.SetPosition", "ScriptEntity.TrySetPosition")})}};
+            operation("com.saga.gameplay.foundation/gameplay.highlevel/GameObject.TryGetPosition",
+                "ReadAuthoritativeState", "Entity.GetPosition", "GameObject.TryGetPosition"),
+            operation("com.saga.gameplay.foundation/gameplay.highlevel/GameObject.TrySetPosition",
+                "WriteAuthoritativeState", "Entity.SetPosition", "GameObject.TrySetPosition")})}};
 }
 } // namespace
 

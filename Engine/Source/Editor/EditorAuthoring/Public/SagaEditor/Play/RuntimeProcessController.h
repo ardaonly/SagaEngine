@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace SagaEditor
 {
@@ -40,6 +41,8 @@ struct RuntimeProcessSnapshot
     std::string playSessionId;
     std::string diagnosticCode;
     std::string message;
+    /// Every problem behind a failed preparation, such as each compile error.
+    std::vector<DocumentDiagnostic> diagnostics;
     std::filesystem::path resultPath;
     std::filesystem::path startupReadyPath;
     int exitCode = -1;

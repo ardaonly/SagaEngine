@@ -29,7 +29,7 @@ public sealed class ScriptContext
         Runtime = new ScriptRuntimePort(host);
         World = new ScriptWorld(host);
         State = new ScriptStatePort(host);
-        Self = new SelfFacade(new ScriptEntity(host, selfEntityHandle));
+        Self = new GameObject(host, selfEntityHandle);
         Log = new ScriptLogger(host);
     }
 
@@ -38,7 +38,7 @@ public sealed class ScriptContext
     public ScriptConfigurationPort Configuration { get; }
     public ScriptInputPort Input { get; }
     public ScriptRuntimePort Runtime { get; }
-    public SelfFacade Self { get; }
+    public GameObject Self { get; }
     public ScriptLogger Log { get; }
 
     internal NativeScriptHost? Host { get; }
@@ -90,6 +90,10 @@ public sealed class ScriptInputPort
     public bool IsPressed(string actionId) => Query(actionId, LogicalInputState.Pressed);
     public bool IsHeld(string actionId) => Query(actionId, LogicalInputState.Held);
     public bool IsReleased(string actionId) => Query(actionId, LogicalInputState.Released);
+
+    /// <summary>How far an axis action such as "move" is pushed, usually -1 to 1; 0 when unknown.</summary>
+    public float Value(string actionId) =>
+        TryGetValue(actionId, out var value) ? (float)value : 0f;
 
     public bool TryGetValue(string actionId, out double value)
     {
@@ -169,9 +173,9 @@ public sealed class ScriptWorld
         Host = host;
     }
 
-    public bool TryCreateEntity(string name, out ScriptEntity entity)
+    public bool TryCreateEntity(string name, out GameObject entity)
     {
-        entity = ScriptEntity.Invalid;
+        entity = GameObject.Invalid;
         if (Host is null)
         {
             return false;
@@ -182,33 +186,154 @@ public sealed class ScriptWorld
             return false;
         }
 
-        entity = new ScriptEntity(Host, handle);
+        entity = new GameObject(Host, handle);
         return true;
     }
 
-    public bool TryFindEntity(string stableEntityId, out ScriptEntity entity)
+    /// <summary>
+    /// The object with the given scene id, or an invalid object when there is
+    /// none. Found objects are remembered, so calling this every frame is cheap.
+    /// </summary>
+    public GameObject Find(string stableEntityId)
     {
-        entity = ScriptEntity.Invalid;
+        if (found.TryGetValue(stableEntityId, out var cached)) return cached;
+        if (!TryFindEntity(stableEntityId, out var entity)) return entity;
+        found[stableEntityId] = entity;
+        return entity;
+    }
+
+    /// <summary>Creates a new empty object with the given name.</summary>
+    public GameObject Spawn(string name)
+    {
+        TryCreateEntity(name, out var entity);
+        return entity;
+    }
+
+    private readonly Dictionary<string, GameObject> found = new(StringComparer.Ordinal);
+    private readonly Dictionary<Type, EntityQuery> queries = new();
+
+    /// <summary>
+    /// Every object that has behavior <typeparamref name="T"/> attached, refreshed
+    /// on each call so spawned and destroyed objects are counted. Read and write
+    /// their positions for all of them at once with the returned query.
+    /// </summary>
+    public EntityQuery Query<T>() where T : SagaScript
+    {
+        if (!queries.TryGetValue(typeof(T), out var query))
+        {
+            query = new EntityQuery(Host, typeof(T));
+            queries.Add(typeof(T), query);
+        }
+        query.Refresh();
+        return query;
+    }
+
+    public bool TryFindEntity(string stableEntityId, out GameObject entity)
+    {
+        entity = GameObject.Invalid;
         if (Host is null || !Host.TryFindEntity(stableEntityId, out var handle))
         {
             return false;
         }
-        entity = new ScriptEntity(Host, handle);
+        entity = new GameObject(Host, handle);
         return true;
     }
 
     private NativeScriptHost? Host { get; }
 }
 
-public sealed class ScriptEntity
+/// <summary>
+/// An object in the world. The plain properties (Position, Rotation, Visible...)
+/// are the high-level API: a failure, such as a missing permission or a
+/// destroyed object, never throws; the value falls back to its default and
+/// Saga reports the problem. The Try methods are the low-level form.
+/// </summary>
+public sealed class GameObject
 {
-    internal ScriptEntity(NativeScriptHost? host, long handle)
+    internal GameObject(NativeScriptHost? host, long handle)
     {
         Host = host;
         Handle = handle;
     }
 
     public bool IsValid => Host is not null && Handle != 0;
+
+    /// <summary>World position in meters.</summary>
+    public Vector3 Position
+    {
+        get => TryGetPosition(out var value) ? new Vector3(value.X, value.Y, value.Z) : default;
+        set => TrySetPosition(value.X, value.Y, value.Z);
+    }
+
+    /// <summary>Rotation as angles in degrees around X, Y and Z.</summary>
+    public Vector3 Rotation
+    {
+        get => Host is not null &&
+            Host.TryGetEntityVector(Handle, EntityVectorProperty.Rotation, out var x, out var y, out var z, out var w)
+                ? Rotations.ToEuler(x, y, z, w)
+                : default;
+        set
+        {
+            var q = Rotations.FromEuler(value);
+            Host?.TrySetEntityVector(Handle, EntityVectorProperty.Rotation, q.X, q.Y, q.Z, q.W);
+        }
+    }
+
+    /// <summary>Size multiplier on each axis; (1, 1, 1) is the authored size.</summary>
+    public Vector3 Scale
+    {
+        get => Host is not null &&
+            Host.TryGetEntityVector(Handle, EntityVectorProperty.Scale, out var x, out var y, out var z, out _)
+                ? new Vector3(x, y, z)
+                : Vector3.One;
+        set => Host?.TrySetEntityVector(Handle, EntityVectorProperty.Scale, value.X, value.Y, value.Z, 0f);
+    }
+
+    /// <summary>Whether the object is drawn. A hidden object keeps running.</summary>
+    public bool Visible
+    {
+        get => Host is not null && Host.TryGetEntityVisible(Handle, out var visible) && visible;
+        set => Host?.TrySetEntityVisible(Handle, value);
+    }
+
+    /// <summary>Color mixed with the object's material; white leaves it unchanged.</summary>
+    public Color Color
+    {
+        get => Host is not null &&
+            Host.TryGetEntityVector(Handle, EntityVectorProperty.Color, out var r, out var g, out var b, out var a)
+                ? new Color(r, g, b, a)
+                : Color.White;
+        set => Host?.TrySetEntityVector(Handle, EntityVectorProperty.Color, value.R, value.G, value.B, value.A);
+    }
+
+    /// <summary>Whether the object takes part in the game at all.</summary>
+    public bool Active
+    {
+        get => TryGetActive(out var active) && active;
+        set => TrySetActive(value);
+    }
+
+    /// <summary>Moves the object by the given distance in world space.</summary>
+    public void Move(float x, float y, float z) => Move(new Vector3(x, y, z));
+
+    /// <summary>Moves the object by <paramref name="offset"/> in world space.</summary>
+    public void Move(Vector3 offset)
+    {
+        if (TryGetPosition(out var p)) TrySetPosition(p.X + offset.X, p.Y + offset.Y, p.Z + offset.Z);
+    }
+
+    /// <summary>Turns the object by the given degrees around its own axes.</summary>
+    public void Rotate(float x, float y, float z)
+    {
+        if (Host is null ||
+            !Host.TryGetEntityVector(Handle, EntityVectorProperty.Rotation, out var qx, out var qy, out var qz, out var qw))
+            return;
+        var q = Rotations.Multiply((qx, qy, qz, qw), Rotations.FromEuler(new Vector3(x, y, z)));
+        Host.TrySetEntityVector(Handle, EntityVectorProperty.Rotation, q.X, q.Y, q.Z, q.W);
+    }
+
+    /// <summary>Removes the object from the game.</summary>
+    public void Destroy() => Host?.TryDestroyEntity(Handle);
 
     public bool TrySetPosition(float x, float y, float z)
     {
@@ -235,55 +360,12 @@ public sealed class ScriptEntity
         return Host is not null && Host.TryGetEntityActive(Handle, out active);
     }
 
-    internal static ScriptEntity Invalid => new(null, 0);
+    internal static GameObject Invalid { get; } = new(null, 0);
+
+    internal long EntityHandle => Handle;
 
     private NativeScriptHost? Host { get; }
     private long Handle { get; }
-}
-
-/// <summary>Project-facing facade for the behavior's current entity.</summary>
-public sealed class SelfFacade
-{
-    internal SelfFacade(ScriptEntity entity)
-    {
-        Entity = entity;
-        Transform = new TransformFacade(entity);
-    }
-
-    public bool IsValid => Entity.IsValid;
-    public TransformFacade Transform { get; }
-    public bool TrySetPosition(float x, float y, float z) => Entity.TrySetPosition(x, y, z);
-    public bool TryGetPosition(out ScriptVector3 position) => Entity.TryGetPosition(out position);
-
-    private ScriptEntity Entity { get; }
-}
-
-/// <summary>Value used by the high-level transform facade.</summary>
-public readonly record struct Vector3Value(float X, float Y, float Z);
-
-/// <summary>Reads and writes the current entity position through the existing host callbacks.</summary>
-public sealed class TransformFacade
-{
-    internal TransformFacade(ScriptEntity entity)
-    {
-        Entity = entity;
-    }
-
-    public Vector3Value Position
-    {
-        get
-        {
-            return Entity.TryGetPosition(out var value)
-                ? new Vector3Value(value.X, value.Y, value.Z)
-                : default;
-        }
-        set
-        {
-            Entity.TrySetPosition(value.X, value.Y, value.Z);
-        }
-    }
-
-    private ScriptEntity Entity { get; }
 }
 
 public sealed class ScriptLogger
@@ -326,34 +408,110 @@ internal static class NativeCallbackStatus
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct NativeCallbackTable
 {
+    // Calls marked SuppressGCTransition are the per-frame hot path: transform,
+    // state, input and configuration. Their native side is short, never blocks
+    // and never calls back into managed code, so the runtime can skip the
+    // managed-to-native mode switch, which costs more than the call itself.
+    // Log, entity creation, lookup and destruction, activation, exit and the
+    // batch calls keep the full transition because their native side may do
+    // arbitrary work or run long.
     public int Version;
     public delegate* unmanaged[Cdecl]<long, int, byte*, int> Log;
     public delegate* unmanaged[Cdecl]<long, byte*, long*, int> CreateEntity;
-    public delegate* unmanaged[Cdecl]<long, long, float, float, float, int> SetPosition;
-    public delegate* unmanaged[Cdecl]<long, long, float*, float*, float*, int> GetPosition;
-    public delegate* unmanaged[Cdecl]<long, byte*, int*, int> GetStateBool;
-    public delegate* unmanaged[Cdecl]<long, byte*, int, int*, int> AddStateInt32;
-    public delegate* unmanaged[Cdecl]<long, byte*, int, int> SetStateBool;
-    public delegate* unmanaged[Cdecl]<long, byte*, byte*, int> SetStateString;
-    public delegate* unmanaged[Cdecl]<long, int> StatePortAvailable;
-    public delegate* unmanaged[Cdecl]<long, byte*, int*, int> GetConfigurationInt32;
-    public delegate* unmanaged[Cdecl]<long, byte*, double*, int> GetConfigurationDouble;
-    public delegate* unmanaged[Cdecl]<long, byte*, byte*, int, int> GetConfigurationString;
-    public delegate* unmanaged[Cdecl]<long, byte*, int, int*, int> QueryInput;
-    public delegate* unmanaged[Cdecl]<long, byte*, double*, int> GetInputValue;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, float, float, float, int> SetPosition;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, float*, float*, float*, int> GetPosition;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, int*, int> GetStateBool;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, int, int*, int> AddStateInt32;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, int, int> SetStateBool;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, byte*, int> SetStateString;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, int> StatePortAvailable;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, int*, int> GetConfigurationInt32;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, double*, int> GetConfigurationDouble;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, byte*, int, int> GetConfigurationString;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, int, int*, int> QueryInput;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, double*, int> GetInputValue;
     public delegate* unmanaged[Cdecl]<long, byte*, long*, int> FindEntity;
     public delegate* unmanaged[Cdecl]<long, long, int, int> SetEntityActive;
-    public delegate* unmanaged[Cdecl]<long, long, int*, int> GetEntityActive;
-    public delegate* unmanaged[Cdecl]<long, byte*, int*, int> GetStateInt32;
-    public delegate* unmanaged[Cdecl]<long, byte*, double*, int> GetStateDouble;
-    public delegate* unmanaged[Cdecl]<long, byte*, byte*, int, int> GetStateString;
-    public delegate* unmanaged[Cdecl]<long, byte*, int, int> SetStateInt32;
-    public delegate* unmanaged[Cdecl]<long, byte*, double, int> SetStateDouble;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, int*, int> GetEntityActive;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, int*, int> GetStateInt32;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, double*, int> GetStateDouble;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, byte*, int, int> GetStateString;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, int, int> SetStateInt32;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, double, int> SetStateDouble;
     public delegate* unmanaged[Cdecl]<long, int> RequestExit;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, int, float, float, float, float, int> SetEntityVector;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, int, float*, int> GetEntityVector;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, int, int> SetEntityVisible;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, int*, int> GetEntityVisible;
+    public delegate* unmanaged[Cdecl]<long, long, int> DestroyEntity;
+    public delegate* unmanaged[Cdecl]<long, byte*, long*, int, int*, int> QueryBehaviorEntities;
+    public delegate* unmanaged[Cdecl]<long, long*, int, float*, int> GetEntityPositions;
+    public delegate* unmanaged[Cdecl]<long, long*, int, float*, int> SetEntityPositions;
+
+    /// <summary>Layout version shared with the native host.</summary>
+    public const int CurrentVersion = 5;
+}
+
+/// <summary>Four-float entity properties; matches the native EntityVectorProperty.</summary>
+internal enum EntityVectorProperty
+{
+    Rotation = 1,
+    Scale = 2,
+    Color = 3,
+}
+
+/// <summary>
+/// A string passed to native code as null-terminated UTF-8. Short strings are
+/// encoded into caller stack memory and long ones into a pooled buffer, so a
+/// call allocates no managed memory.
+/// </summary>
+internal ref struct Utf8Argument
+{
+    public const int StackBytes = 256;
+
+    private byte[]? rented;
+
+    public Utf8Argument(string? value, Span<byte> scratch)
+    {
+        value ??= string.Empty;
+        var needed = Encoding.UTF8.GetMaxByteCount(value.Length) + 1;
+        if (needed > scratch.Length)
+        {
+            needed = Encoding.UTF8.GetByteCount(value) + 1;
+        }
+
+        Span<byte> target;
+        if (needed <= scratch.Length)
+        {
+            target = scratch;
+        }
+        else
+        {
+            rented = System.Buffers.ArrayPool<byte>.Shared.Rent(needed);
+            target = rented;
+        }
+
+        var count = Encoding.UTF8.GetBytes(value, target);
+        target[count] = 0;
+        Bytes = target[..(count + 1)];
+    }
+
+    public Span<byte> Bytes { get; }
+
+    public void Dispose()
+    {
+        if (rented is not null)
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+            rented = null;
+        }
+    }
 }
 
 internal unsafe sealed class NativeScriptHost
 {
+    private const int StringResultBytes = 4096;
+
     public NativeScriptHost(long contextHandle, NativeCallbackTable callbacks)
     {
         ContextHandle = contextHandle;
@@ -368,9 +526,10 @@ internal unsafe sealed class NativeScriptHost
             return false;
         }
 
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(name, scratch);
         var handle = 0L;
-        var buffer = ToNullTerminatedUtf8(name);
-        fixed (byte* namePointer = buffer)
+        fixed (byte* namePointer = argument.Bytes)
         {
             var status = Callbacks.CreateEntity(ContextHandle, namePointer, &handle);
             entityHandle = handle;
@@ -382,9 +541,10 @@ internal unsafe sealed class NativeScriptHost
     {
         entityHandle = 0;
         if (Callbacks.FindEntity == null) return false;
-        var buffer = ToNullTerminatedUtf8(stableEntityId);
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(stableEntityId, scratch);
         var handle = 0L;
-        fixed (byte* pointer = buffer)
+        fixed (byte* pointer = argument.Bytes)
         {
             var status = Callbacks.FindEntity(ContextHandle, pointer, &handle);
             entityHandle = handle;
@@ -424,9 +584,10 @@ internal unsafe sealed class NativeScriptHost
     {
         value = false;
         if (Callbacks.GetStateBool == null) return false;
-        var buffer = ToNullTerminatedUtf8(key);
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(key, scratch);
         var raw = 0;
-        fixed (byte* pointer = buffer)
+        fixed (byte* pointer = argument.Bytes)
         {
             var status = Callbacks.GetStateBool(ContextHandle, pointer, &raw);
             value = raw != 0;
@@ -450,9 +611,10 @@ internal unsafe sealed class NativeScriptHost
     {
         value = 0;
         if (Callbacks.AddStateInt32 == null) return false;
-        var buffer = ToNullTerminatedUtf8(key);
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(key, scratch);
         var updated = 0;
-        fixed (byte* pointer = buffer)
+        fixed (byte* pointer = argument.Bytes)
         {
             var status = Callbacks.AddStateInt32(ContextHandle, pointer, delta, &updated);
             value = updated;
@@ -463,8 +625,9 @@ internal unsafe sealed class NativeScriptHost
     public bool TrySetBool(string key, bool value)
     {
         if (Callbacks.SetStateBool == null) return false;
-        var buffer = ToNullTerminatedUtf8(key);
-        fixed (byte* pointer = buffer)
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(key, scratch);
+        fixed (byte* pointer = argument.Bytes)
         {
             return Callbacks.SetStateBool(ContextHandle, pointer, value ? 1 : 0) ==
                 NativeCallbackStatus.Ok;
@@ -474,8 +637,9 @@ internal unsafe sealed class NativeScriptHost
     public bool TrySetInt32(string key, int value)
     {
         if (Callbacks.SetStateInt32 == null) return false;
-        var buffer = ToNullTerminatedUtf8(key);
-        fixed (byte* pointer = buffer)
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(key, scratch);
+        fixed (byte* pointer = argument.Bytes)
         {
             return Callbacks.SetStateInt32(ContextHandle, pointer, value) ==
                 NativeCallbackStatus.Ok;
@@ -485,8 +649,9 @@ internal unsafe sealed class NativeScriptHost
     public bool TrySetDouble(string key, double value)
     {
         if (Callbacks.SetStateDouble == null) return false;
-        var buffer = ToNullTerminatedUtf8(key);
-        fixed (byte* pointer = buffer)
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(key, scratch);
+        fixed (byte* pointer = argument.Bytes)
         {
             return Callbacks.SetStateDouble(ContextHandle, pointer, value) ==
                 NativeCallbackStatus.Ok;
@@ -496,10 +661,12 @@ internal unsafe sealed class NativeScriptHost
     public bool TrySetString(string key, string value)
     {
         if (Callbacks.SetStateString == null) return false;
-        var keyBuffer = ToNullTerminatedUtf8(key);
-        var valueBuffer = ToNullTerminatedUtf8(value);
-        fixed (byte* keyPointer = keyBuffer)
-        fixed (byte* valuePointer = valueBuffer)
+        Span<byte> keyScratch = stackalloc byte[Utf8Argument.StackBytes];
+        Span<byte> valueScratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var keyArgument = new Utf8Argument(key, keyScratch);
+        using var valueArgument = new Utf8Argument(value, valueScratch);
+        fixed (byte* keyPointer = keyArgument.Bytes)
+        fixed (byte* valuePointer = valueArgument.Bytes)
         {
             return Callbacks.SetStateString(ContextHandle, keyPointer, valuePointer) ==
                 NativeCallbackStatus.Ok;
@@ -518,9 +685,10 @@ internal unsafe sealed class NativeScriptHost
     public bool QueryInput(string actionId, LogicalInputState state)
     {
         if (Callbacks.QueryInput == null) return false;
-        var buffer = ToNullTerminatedUtf8(actionId);
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(actionId, scratch);
         var result = 0;
-        fixed (byte* pointer = buffer)
+        fixed (byte* pointer = argument.Bytes)
         {
             return Callbacks.QueryInput(
                 ContextHandle, pointer, (int)state, &result) == NativeCallbackStatus.Ok &&
@@ -546,6 +714,85 @@ internal unsafe sealed class NativeScriptHost
         return status == NativeCallbackStatus.Ok;
     }
 
+    public bool TrySetEntityVector(long entityHandle, EntityVectorProperty property,
+        float x, float y, float z, float w) =>
+        Callbacks.SetEntityVector != null &&
+        Callbacks.SetEntityVector(ContextHandle, entityHandle, (int)property, x, y, z, w) ==
+            NativeCallbackStatus.Ok;
+
+    public bool TryGetEntityVector(long entityHandle, EntityVectorProperty property,
+        out float x, out float y, out float z, out float w)
+    {
+        x = y = z = w = 0;
+        if (Callbacks.GetEntityVector == null) return false;
+        var values = stackalloc float[4];
+        var status = Callbacks.GetEntityVector(ContextHandle, entityHandle, (int)property, values);
+        if (status != NativeCallbackStatus.Ok) return false;
+        x = values[0];
+        y = values[1];
+        z = values[2];
+        w = values[3];
+        return true;
+    }
+
+    public bool TrySetEntityVisible(long entityHandle, bool visible) =>
+        Callbacks.SetEntityVisible != null &&
+        Callbacks.SetEntityVisible(ContextHandle, entityHandle, visible ? 1 : 0) ==
+            NativeCallbackStatus.Ok;
+
+    public bool TryGetEntityVisible(long entityHandle, out bool visible)
+    {
+        visible = false;
+        if (Callbacks.GetEntityVisible == null) return false;
+        var result = 0;
+        var status = Callbacks.GetEntityVisible(ContextHandle, entityHandle, &result);
+        visible = result != 0;
+        return status == NativeCallbackStatus.Ok;
+    }
+
+    /// <summary>
+    /// Writes the objects whose attached behavior has the given class into
+    /// <paramref name="entities"/> and returns how many there are in total,
+    /// which can exceed the buffer; -1 when the query is not allowed.
+    /// </summary>
+    public int QueryBehaviorEntities(byte[] classNameUtf8, Span<long> entities)
+    {
+        if (Callbacks.QueryBehaviorEntities == null) return -1;
+        var total = 0;
+        fixed (byte* name = classNameUtf8)
+        fixed (long* buffer = entities)
+        {
+            return Callbacks.QueryBehaviorEntities(ContextHandle, name, buffer, entities.Length, &total) ==
+                NativeCallbackStatus.Ok ? total : -1;
+        }
+    }
+
+    public bool TryGetEntityPositions(ReadOnlySpan<long> entities, Span<Vector3> positions)
+    {
+        if (Callbacks.GetEntityPositions == null || positions.Length < entities.Length) return false;
+        fixed (long* handles = entities)
+        fixed (Vector3* values = positions)
+        {
+            return Callbacks.GetEntityPositions(ContextHandle, handles, entities.Length, (float*)values) ==
+                NativeCallbackStatus.Ok;
+        }
+    }
+
+    public bool TrySetEntityPositions(ReadOnlySpan<long> entities, ReadOnlySpan<Vector3> positions)
+    {
+        if (Callbacks.SetEntityPositions == null || positions.Length < entities.Length) return false;
+        fixed (long* handles = entities)
+        fixed (Vector3* values = positions)
+        {
+            return Callbacks.SetEntityPositions(ContextHandle, handles, entities.Length, (float*)values) ==
+                NativeCallbackStatus.Ok;
+        }
+    }
+
+    public bool TryDestroyEntity(long entityHandle) =>
+        Callbacks.DestroyEntity != null &&
+        Callbacks.DestroyEntity(ContextHandle, entityHandle) == NativeCallbackStatus.Ok;
+
     public bool RequestExit() =>
         Callbacks.RequestExit != null &&
         Callbacks.RequestExit(ContextHandle) == NativeCallbackStatus.Ok;
@@ -557,31 +804,25 @@ internal unsafe sealed class NativeScriptHost
             return;
         }
 
-        var buffer = ToNullTerminatedUtf8(message);
-        fixed (byte* messagePointer = buffer)
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(message, scratch);
+        fixed (byte* messagePointer = argument.Bytes)
         {
             _ = Callbacks.Log(ContextHandle, (int)level, messagePointer);
         }
     }
 
-    private static byte[] ToNullTerminatedUtf8(string? value)
-    {
-        var bytes = Encoding.UTF8.GetBytes(value ?? string.Empty);
-        var buffer = new byte[bytes.Length + 1];
-        bytes.CopyTo(buffer, 0);
-        return buffer;
-    }
-
     private bool TryGetInt32(
-        delegate* unmanaged[Cdecl]<long, byte*, int*, int> callback,
+        delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, int*, int> callback,
         string key,
         out int value)
     {
         value = 0;
         if (callback == null) return false;
-        var buffer = ToNullTerminatedUtf8(key);
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(key, scratch);
         var result = 0;
-        fixed (byte* pointer = buffer)
+        fixed (byte* pointer = argument.Bytes)
         {
             var status = callback(ContextHandle, pointer, &result);
             value = result;
@@ -590,15 +831,16 @@ internal unsafe sealed class NativeScriptHost
     }
 
     private bool TryGetDouble(
-        delegate* unmanaged[Cdecl]<long, byte*, double*, int> callback,
+        delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, double*, int> callback,
         string key,
         out double value)
     {
         value = 0;
         if (callback == null) return false;
-        var buffer = ToNullTerminatedUtf8(key);
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(key, scratch);
         var result = 0.0;
-        fixed (byte* pointer = buffer)
+        fixed (byte* pointer = argument.Bytes)
         {
             var status = callback(ContextHandle, pointer, &result);
             value = result;
@@ -606,27 +848,38 @@ internal unsafe sealed class NativeScriptHost
         }
     }
 
+    /// <remarks>The returned string is the one allocation a string read must make.</remarks>
     private bool TryGetString(
-        delegate* unmanaged[Cdecl]<long, byte*, byte*, int, int> callback,
+        delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, byte*, int, int> callback,
         string key,
         out string value)
     {
         value = string.Empty;
         if (callback == null) return false;
-        var keyBuffer = ToNullTerminatedUtf8(key);
-        var valueBuffer = new byte[4096];
-        fixed (byte* keyPointer = keyBuffer)
-        fixed (byte* valuePointer = valueBuffer)
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(key, scratch);
+        var valueBuffer = System.Buffers.ArrayPool<byte>.Shared.Rent(StringResultBytes);
+        try
         {
-            if (callback(ContextHandle, keyPointer, valuePointer, valueBuffer.Length) !=
-                NativeCallbackStatus.Ok) return false;
+            fixed (byte* keyPointer = argument.Bytes)
+            fixed (byte* valuePointer = valueBuffer)
+            {
+                if (callback(ContextHandle, keyPointer, valuePointer, StringResultBytes) !=
+                    NativeCallbackStatus.Ok) return false;
+            }
+            var length = Array.IndexOf(valueBuffer, (byte)0, 0, StringResultBytes);
+            if (length < 0) return false;
+            value = Encoding.UTF8.GetString(valueBuffer, 0, length);
+            return true;
         }
-        var length = Array.IndexOf(valueBuffer, (byte)0);
-        if (length < 0) return false;
-        value = Encoding.UTF8.GetString(valueBuffer, 0, length);
-        return true;
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(valueBuffer);
+        }
     }
 
-    private long ContextHandle { get; }
-    private NativeCallbackTable Callbacks { get; }
+    // Fields, not auto-properties: a property getter would copy the whole
+    // callback table on every engine call.
+    private readonly long ContextHandle;
+    private readonly NativeCallbackTable Callbacks;
 }

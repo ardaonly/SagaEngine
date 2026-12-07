@@ -103,6 +103,7 @@ struct MaterialGPU
     bool                receivesShadows = true;
     bool                castsShadows = true;
     TextureHandle       albedoTex  = TextureHandle::kInvalid;
+    MaterialVec4        baseColor{1.0f, 1.0f, 1.0f, 1.0f};
 };
 
 struct MeshIdHash

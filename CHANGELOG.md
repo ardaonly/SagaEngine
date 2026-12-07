@@ -12,6 +12,31 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Code box Blocks tab: behaviors appear as event blocks (When the game starts,
+  Every frame, ...) built from the C# file. Change a value, add a block from the
+  palette, drag, delete or add an event, and the editor writes the matching C#
+  as one undoable edit. The former constants view is now the Values tab.
+- Blocks cover most C#: if and if/else (with an else arm), repeat, while, for
+  each, stop, local variables, set, change and add 1 to, and any method call.
+  A value box takes any C# value, such as `speed * deltaTime`, not only a
+  number. C# with no block of its own still shows its code in a block, so
+  nothing is hidden.
+- Blocks show the behavior's variables: change a starting value, delete a
+  variable or make a new one (number, text or true or false).
+- The Blocks tab follows the Visual Blocks design in each of its three looks
+  (Swiss label, Code line, Soft puzzle): category chips filter the palette,
+  C-shaped blocks have an arm and a foot, and the C# the blocks are shows
+  underneath. Click a block to see its lines, or a line to find its block.
+  With a block selected, palette blocks go right after it (or inside it).
+- "Move ... each second" and "turn ... degrees each second" blocks: they
+  multiply by `Time.Delta`, so a block in Every frame moves at the same speed
+  at any frame rate. A plain "turn by 0 90 0" there turned a cube a quarter
+  turn every frame, which looks like it does not move at all.
+- What a behavior says (`Log.Info`, the say block) now reaches the Play log
+  (`SagaRuntime.log`); before, Play dropped it.
+- Opening the Blocks tab gives a short docked Code box room to show the
+  blocks, and the C# under the blocks can be dragged shut.
+
 - New home screen: a sidebar with Projects, Learn and Settings, template
   cards, a depth choice (Quick, Balanced, Full Control) and recent projects.
 - New project window: name, location (default `Documents\Saga Projects`) and
@@ -37,15 +62,54 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - The selected object has move (W), rotate (E) and scale (R) handles in the
   viewport. Hold Ctrl to snap to the grid, press Esc to cancel; a drag is one
   undo step.
+- Add menu in the Hierarchy: Cube, Plane, Camera and Light. Cube and Plane
+  come with the engine, so a project needs no asset file for them.
+- Inspector: add or remove a component (Shape, Camera, Light) and edit its
+  values with number boxes, checkboxes and text fields. Quick mode hides
+  ids and other technical fields.
+- Simpler C# for behaviors: write `Self.Position += Vector3.Up * Time.Delta`,
+  `Self.Rotate(0, 90, 0)`, `Self.Color = Color.Gold` or `Self.Visible = false`
+  directly in a behavior, with `Time`, `Input`, `World`, `Random` and `Log`
+  ready to use. Rotations are in degrees, and `Random` repeats the same
+  numbers for the same object every time the game runs.
+- Behaviors can find objects by id (`World.Find`), spawn new ones
+  (`World.Spawn`) and remove them (`Destroy()`).
+- Systems for many objects: a `SagaSystem` runs once per frame, and
+  `World.Query<Coin>()` reads and writes the positions of every object with
+  the `Coin` behavior in one step. Moving 1,000 objects this way is about
+  twice as fast as each object moving itself.
+- Inspector: Add Component > New Behavior... asks for a name, creates
+  `Scripts/<Name>.cs`, attaches it to the selected object and opens it in
+  the Code box. The permissions it needs come from the code.
 
 ### Changed
+
+- C# API: the object type behind `Self` and `World.Find` is now `GameObject`
+  (was `ScriptEntity`), so compiler messages name it plainly. The unused
+  `Self.Transform` facade (`SelfFacade`, `TransformFacade`, `Vector3Value`) is
+  removed; use `Self.Position`.
 
 - New flat light and dark editor theme. By default Saga follows the system's
   light or dark setting and falls back to light when it cannot tell.
 - Panel titles, the toolbar and Play follow the new style; Play is the one
   primary button.
+- A behavior no longer needs `[SagaBehaviorModule("...")]`: Saga names it
+  after its class (`Coin`, `DoorController`). The attribute stays for a
+  behavior that must keep its name when the class is renamed. Converting an
+  old scene changes only the scene, not your C# files.
+- C# behaviors run faster: all behaviors update in one call per frame, and
+  the everyday script API (transform, state, input, configuration) is
+  cheaper per call and no longer creates garbage for the C# garbage
+  collector.
+- Play saves unsaved changes first. When the game cannot start, the status
+  bar says why in one line and Problems lists every error with its file and
+  line, such as `DoorOpener.cs line 7`. C# errors are in English and no
+  longer repeat the file name in the message.
 
 ### Removed
+
+- The old C++ block model (block definitions, stacks, snap rules, block IR and
+  lowering in VisualBlocksEditor). Blocks are now only a view of the C# file.
 
 - The Light, Dark, Midnight, Nord and Solarized Dark themes. A saved choice
   moves to the new light or dark theme.
@@ -60,6 +124,13 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - Flat ground planes face up, so the Empty template's ground shows in the
   editor and in the game.
 - Rotations read back as the same angles they were set with.
+- Objects show their material color and are lit by the scene's light; before,
+  every shape drew plain white. The selected object shows highlighted.
+- Each side of a box is shaded on its own, so boxes no longer blend into the
+  ground.
+- The Empty template's light is softer, so the ground no longer looks white.
+- C# script tests start on Windows: the .NET runtime is found as
+  `dotnet.exe` and its paths use Windows separators.
 
 ## [0.0.11] - 2026-12-05
 

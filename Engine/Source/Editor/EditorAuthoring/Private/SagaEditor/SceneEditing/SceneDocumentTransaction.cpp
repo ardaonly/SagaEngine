@@ -113,6 +113,26 @@ bool SceneDocumentTransaction::SetParent(std::string entityId,
         [this, entityId, parentEntityId] { return document_.SetParent(entityId, parentEntityId); });
 }
 
+bool SceneDocumentTransaction::AddComponent(std::string entityId, std::string componentJson)
+{
+    return PushMutation(journal_, document_, "Add Component", [this, entityId, componentJson]
+        { return document_.AddComponent(entityId, componentJson); });
+}
+
+bool SceneDocumentTransaction::RemoveComponent(std::string entityId, std::string type)
+{
+    return PushMutation(journal_, document_, "Remove Component", [this, entityId, type]
+        { return document_.RemoveComponent(entityId, type); });
+}
+
+bool SceneDocumentTransaction::SetComponentProperty(std::string entityId, std::string type,
+                                                    std::string property, std::string valueJson)
+{
+    return PushMutation(journal_, document_, "Edit " + type,
+        [this, entityId, type, property, valueJson]
+        { return document_.SetComponentProperty(entityId, type, property, valueJson); });
+}
+
 SceneTransformDrag::SceneTransformDrag(SceneDocument& document, UndoRedoStack& journal,
                                        std::string entityId)
     : document_(document), journal_(journal), entityId_(std::move(entityId)) {}

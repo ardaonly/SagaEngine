@@ -26,6 +26,7 @@ cbuffer CameraCB
     float4x4 g_LightViewProj;
     float4   g_ShadowParams;   // x = constant bias, y = normal bias, z = inv resolution, w = shadows enabled
     float4   g_ShadingFlags;   // x = shading model (0 unlit, 1 lit diffuse)
+    float4   g_BaseColor;      // multiplies the albedo texture
 };
 
 struct VSInput
@@ -78,6 +79,7 @@ cbuffer CameraCB
     float4x4 g_LightViewProj;
     float4   g_ShadowParams;
     float4   g_ShadingFlags;
+    float4   g_BaseColor;
 };
 
 cbuffer BoneCB
@@ -143,6 +145,7 @@ cbuffer CameraCB
     float4x4 g_LightViewProj;
     float4   g_ShadowParams;
     float4   g_ShadingFlags;
+    float4   g_BaseColor;
 };
 
 struct VSInput
@@ -185,6 +188,7 @@ cbuffer CameraCB
     float4x4 g_LightViewProj;
     float4   g_ShadowParams;
     float4   g_ShadingFlags;
+    float4   g_BaseColor;
 };
 
 Texture2D    g_Albedo  : register(t0);
@@ -249,7 +253,7 @@ float ComputeShadowVisibility(float3 worldPos, float3 normal, float3 lightToSurf
 
 float4 main(in PSInput PSIn) : SV_Target
 {
-    float4 texColor = g_Albedo.Sample(g_Albedo_sampler, PSIn.UV);
+    float4 texColor = g_Albedo.Sample(g_Albedo_sampler, PSIn.UV) * g_BaseColor;
 
     if (g_ShadingFlags.x < 0.5)
         return texColor;

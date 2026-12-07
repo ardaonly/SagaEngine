@@ -19,6 +19,7 @@
 #include "SagaEditor/Settings/IEditorSettingsStore.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
+#include "SagaEditor/Play/PlayProblemReport.h"
 #include "SagaEditor/Play/RuntimeProcessController.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include "SagaEditor/Shell/ShellCommands.h"
@@ -149,15 +150,24 @@ bool EditorShell::Init(EditorHost&                    host,
                 m_window->SetStatusMessage("SagaRuntime executable is unavailable for Play.");
                 return;
             }
+            // Play runs what is on screen: like saving on run in other
+            // engines, unsaved edits are saved first.
+            auto& workspace = host.GetDocumentWorkspace();
+            if (!workspace.DirtyDocumentIds().empty() && !workspace.SaveAll())
+            {
+                m_window->SetStatusMessage("Could not save before Play. Open Problems to see why.");
+                return;
+            }
+            host.GetEditorDiagnosticsService().ClearSource(kPlayDiagnosticSource);
             const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
             RuntimeProcessLaunchRequest request;
             request.playSessionId = "editor-play-" + std::to_string(ticks);
             request.runtimeExecutable = runtimeExecutable;
             const bool started = m_runtimeProcessController->Start(
                 host.GetDocumentWorkspace(), std::move(request));
-            m_window->SetStatusMessage(started ?
-                "Preparing saved project source for separate SagaRuntime Play..." :
-                "Play is already active or the request is invalid.");
+            m_window->SetStatusMessage(started ? "Compiling and starting the game..." :
+                "Play is already running.");
+            if (!started) ReportPlayFailure();
         }});
     host.GetCommandRegistry().Register({"saga.command.world.stop", "Stop", "World",
         [this]
@@ -482,6 +492,7 @@ void EditorShell::RegisterDefaultPanels()
     inspector->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     inspector->SetSelectionManager(&m_host->GetSelectionManager());
     inspector->SetUndoRedoStack(&m_host->GetUndoRedoStack());
+    auto* inspectorPanel = inspector.get();
     RegisterPanel(std::move(inspector), UIDockArea::Right);
     auto sources = std::make_unique<AssetBrowserPanel>();
     sources->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
@@ -494,6 +505,13 @@ void EditorShell::RegisterDefaultPanels()
     codeBox->SetProjectionSession(&m_host->GetScriptProjectionSession());
     codeBox->SetLanguageServiceSession(&m_host->GetSagaScriptLanguageServiceSession());
     auto* codeBoxPanel = codeBox.get();
+    inspectorPanel->SetOpenScriptHandler([this, codeBoxPanel](CSharpSourceDocument& script)
+    {
+        codeBoxPanel->OpenScript(script);
+        if (!m_window) return;
+        m_window->SetPanelVisible(codeBoxPanel->GetPanelId(), true);
+        m_window->FocusPanel(codeBoxPanel->GetPanelId());
+    });
     m_host->GetCommandRegistry().Register({"saga.command.script.analyze", "Analyze C#", "Script",
         [codeBoxPanel] { codeBoxPanel->Analyze(); }});
     m_host->GetCommandRegistry().Register({"saga.command.script.cancel", "Cancel Analysis", "Script",
@@ -564,6 +582,7 @@ void EditorShell::SyncWorkflowCommandState()
     const RuntimePlayState runtimeState = m_runtimeProcessController
         ? m_runtimeProcessController->Snapshot().state
         : RuntimePlayState::Idle;
+    if (runtimeState == RuntimePlayState::Failed) ReportPlayFailure();
     const bool playTransition =
         runtimeState == RuntimePlayState::Preparing ||
         runtimeState == RuntimePlayState::Starting ||
@@ -604,6 +623,20 @@ void EditorShell::SyncWorkflowCommandState()
     if (auto* packagePanel = dynamic_cast<PackagesPanel*>(
             FindPanel("saga.panel.packages")))
         packagePanel->Refresh();
+}
+
+void EditorShell::ReportPlayFailure()
+{
+    if (!m_runtimeProcessController || !m_window) return;
+    const auto snapshot = m_runtimeProcessController->Snapshot();
+    if (snapshot.state != RuntimePlayState::Failed ||
+        snapshot.playSessionId == m_reportedPlayFailure) return;
+    m_reportedPlayFailure = snapshot.playSessionId;
+    auto report = DescribePlayFailure(snapshot);
+    m_window->SetStatusMessage(report.statusMessage);
+    m_host->GetEditorDiagnosticsService().ReplaceSource(kPlayDiagnosticSource, std::move(report.problems));
+    m_window->SetPanelVisible("saga.panel.problems", true);
+    m_window->FocusPanel("saga.panel.problems");
 }
 
 void EditorShell::RegisterAuthoringModeCommands()
@@ -685,6 +718,9 @@ void EditorShell::SaveAuthoringModeLayout()
 void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLayout)
 {
     m_activeAuthoringModeId = mode.id;
+    for (const auto& panel : m_panels)
+        if (auto* inspector = dynamic_cast<InspectorPanel*>(panel.get()))
+            inspector->SetDetail(InspectorDetailForWorkMode(mode.id));
     (void)m_host->GetUserWorkspaceService().ActivateMode(mode);
     ApplyUserWorkspace(restoreLayout);
     for (const EditorWorkMode& candidate : m_host->GetEditorWorkModeService().Modes())

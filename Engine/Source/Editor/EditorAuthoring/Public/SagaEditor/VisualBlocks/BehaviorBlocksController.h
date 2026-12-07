@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: MPL-2.0
+#pragma once
+
+#include "SagaEditor/Documents/SourceDocuments.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace SagaEditor
+{
+class SagaScriptLanguageServiceSession;
+class UndoRedoStack;
+
+/// One value in a block, such as the 90 in "turn by 0 90 0".
+/// kind is Number, Text, Toggle, Color, Expression (any C# value, such as
+/// "90 * deltaTime"), Variable or Name. Not editable when the C# there can
+/// only be changed as C#, such as a ref argument.
+struct BehaviorBlockSlot final
+{
+    std::string name;
+    std::string kind;
+    std::string value;
+    bool editable = false;
+};
+
+/// One piece of a block's header. kind is w (a word), slot (a value box;
+/// slot is its index in inputs) or, for the C# tokens, kw, num, str, fn,
+/// type, var or p.
+struct BehaviorBlockToken final
+{
+    std::string kind;
+    std::string text;
+    int slot = -1;
+};
+
+struct BehaviorBlock;
+
+/// The statements inside a container block: an if's first body (key empty)
+/// or its else (key "e"). id is the parent id for blocks added to it.
+struct BehaviorBlockBody final
+{
+    std::string key;
+    std::string label;
+    std::string id;
+    std::vector<BehaviorBlock> blocks;
+};
+
+/// One C# statement. Statements that have no block of their own still show
+/// their C# tokens, so nothing is hidden.
+struct BehaviorBlock final
+{
+    std::string id;
+    std::string templateId;
+    std::string category; ///< Events, Control, Motion, Looks, Game, Variables or Code.
+    std::string label;
+    std::string code;
+    std::vector<BehaviorBlockToken> words;  ///< The header in words, for the label themes.
+    std::vector<BehaviorBlockToken> tokens; ///< The header as C#, for the code theme.
+    std::vector<BehaviorBlockSlot> inputs;
+    std::vector<BehaviorBlockBody> bodies;
+    bool container = false;
+    std::uint32_t startLine = 0;
+    std::uint32_t endLine = 0;
+};
+
+/// One method shown as a hat block: an event such as OnUpdate ("Every
+/// frame"), an input action or one of the behavior's own functions.
+struct BehaviorBlockEvent final
+{
+    std::string id; ///< "Door/OnUpdate": the parent id for blocks added to it.
+    std::string event;
+    std::string label;
+    std::string kind; ///< event, action or function.
+    std::vector<BehaviorBlock> blocks;
+    std::uint32_t startLine = 0;
+};
+
+/// A field of the behavior; its one slot is its starting value, if it has one.
+struct BehaviorBlockVariable final
+{
+    std::string id; ///< "Door/@fields/Speed".
+    std::string name;
+    std::string type;
+    bool constant = false;
+    std::vector<BehaviorBlockSlot> inputs;
+    std::uint32_t startLine = 0;
+    std::uint32_t endLine = 0;
+};
+
+struct BehaviorBlocksType final
+{
+    std::string type;
+    std::vector<BehaviorBlockEvent> events;
+    std::vector<std::string> missingEvents;
+    std::vector<BehaviorBlockVariable> variables;
+};
+
+/// A palette entry; each slot's value is the value it starts with.
+struct BehaviorBlockTemplate final
+{
+    std::string templateId;
+    std::string category;
+    std::string label;
+    std::string code;
+    bool container = false;
+    std::vector<BehaviorBlockSlot> inputs;
+    std::vector<BehaviorBlockToken> words;
+    std::vector<BehaviorBlockToken> tokens;
+    int bodies = 0;
+};
+
+struct BehaviorBlocksProjection final
+{
+    std::string documentId;
+    std::uint64_t documentVersion = 0;
+    std::string sourceHash;
+    std::vector<BehaviorBlocksType> behaviors;
+    std::vector<BehaviorBlockTemplate> palette;
+    std::string diagnostic; ///< Why there is no projection; empty when there is one.
+    [[nodiscard]] bool Succeeded() const noexcept { return diagnostic.empty(); }
+};
+
+/// One block edit. kind is setSlot (blockId, slot, value; a field id sets
+/// its starting value), insert (parentId, index, templateId, optional
+/// values), delete (blockId or field id), move (blockId, parentId, index
+/// after the block is taken out), addEvent (typeName, event) or addVariable
+/// (typeName, name, valueKind Number, Text or Toggle).
+struct BehaviorBlockOperation final
+{
+    std::string kind;
+    std::string blockId;
+    std::string parentId;
+    std::string templateId;
+    std::string value;
+    std::string typeName;
+    std::string event;
+    std::string name;
+    std::string valueKind;
+    std::vector<std::string> values;
+    int slot = -1;
+    std::optional<int> index;
+};
+
+/// The block a block id names, or null.
+[[nodiscard]] const BehaviorBlock* FindBehaviorBlock(const BehaviorBlocksProjection& projection, std::string_view id);
+
+/// Reads a projection payload from the script tool's blocks/projection.
+[[nodiscard]] BehaviorBlocksProjection ParseBehaviorBlocksProjection(const std::string& payloadJson);
+
+/// Blocks as a view of a C# document: the script tool turns the C# into
+/// blocks, and every block edit becomes one undoable edit of that C#.
+class BehaviorBlocksController final
+{
+public:
+    BehaviorBlocksController(SagaScriptLanguageServiceSession& languageService, UndoRedoStack& journal);
+    [[nodiscard]] BehaviorBlocksProjection Project(const CSharpSourceDocument& document);
+    /// The same from a copy of the document, so it can run off the UI thread.
+    [[nodiscard]] BehaviorBlocksProjection Project(DocumentSnapshot source, std::string sourceText);
+    /// Empty on success; otherwise why the edit was refused, and the C# is unchanged.
+    [[nodiscard]] std::string Apply(CSharpSourceDocument& document, const BehaviorBlockOperation& operation);
+
+private:
+    SagaScriptLanguageServiceSession& languageService_;
+    UndoRedoStack& journal_;
+};
+}

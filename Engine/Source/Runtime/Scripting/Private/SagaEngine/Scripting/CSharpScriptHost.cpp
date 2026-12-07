@@ -46,6 +46,13 @@ ScriptHostOperationResult CSharpScriptHost::InvokeLifecycle(
     return impl_->InvokeLifecycle(invocation);
 }
 
+ScriptHostOperationResult CSharpScriptHost::UpdateInstances(
+    const std::span<const ScriptInstanceHandle> instances,
+    const double deltaTimeSeconds)
+{
+    return impl_->UpdateInstances(instances, deltaTimeSeconds);
+}
+
 ScriptHostOperationResult CSharpScriptHost::InvokeUiNamedAction(
     const ScriptUiNamedActionInvocation& invocation)
 {

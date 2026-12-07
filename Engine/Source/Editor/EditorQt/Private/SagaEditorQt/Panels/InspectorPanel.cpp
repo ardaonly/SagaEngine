@@ -11,14 +11,24 @@
 #include "SagaEditor/InspectorEditing/InspectorBinder.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
+#include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
+#include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMenu>
+#include <QMessageBox>
+#include <QToolButton>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
@@ -28,11 +38,35 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
 namespace SagaEditor
 {
+namespace
+{
+/// One value as JSON text, such as 60, true or "Perspective".
+std::string ToJsonText(const QJsonValue& value)
+{
+    const auto text = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
+    return text.mid(1, text.size() - 2).toStdString();
+}
+
+bool IsNumberVector(const QJsonValue& value)
+{
+    if (!value.isArray()) return false;
+    const auto array = value.toArray();
+    if (array.isEmpty() || array.size() > 4) return false;
+    for (const auto& item : array) if (!item.isDouble()) return false;
+    return true;
+}
+
+QJsonObject ParseComponent(const SceneComponentReadModel& component)
+{
+    return QJsonDocument::fromJson(QByteArray::fromStdString(component.canonicalProperties)).object();
+}
+}
 
 // ─── Qt Widget Implementation ─────────────────────────────────────────────────
 
@@ -53,6 +87,7 @@ struct InspectorPanel::Impl
     EditorDocumentWorkspace::ChangeSubscription workspaceSubscription =
         EditorDocumentWorkspace::InvalidChangeSubscription;
     UndoRedoStack* journal = nullptr;
+    std::function<void(CSharpSourceDocument&)> openScript;
     SelectionSubscription selectionSubscription = kInvalidSelectionSubscription;
     SceneDocument* observedScene = nullptr;
     SceneDocument::ChangeSubscription sceneSubscription = SceneDocument::InvalidChangeSubscription;
@@ -61,6 +96,18 @@ struct InspectorPanel::Impl
     /// Position, rotation (Euler degrees) and scale, each X, Y, Z.
     std::array<std::array<QDoubleSpinBox*, 3>, 3> transformEditors{};
     std::string componentSignature;
+    InspectorDetail detail = InspectorDetail::Complete;
+
+    /// An editor for one property of one component.
+    struct ComponentField
+    {
+        std::string type;
+        std::string key;
+        std::vector<QDoubleSpinBox*> numbers; ///< One for a number, several for a vector.
+        QCheckBox* toggle = nullptr;
+        QLineEdit* text = nullptr;
+    };
+    std::vector<ComponentField> componentFields;
 
     /// Currently nested editor panels. Owned by `m_panels` here so
     /// the inspector controls their lifetime regardless of Qt parent
@@ -108,6 +155,7 @@ struct InspectorPanel::Impl
         }
         nameEditor = nullptr;
         transformEditors = {};
+        componentFields.clear();
         componentSignature.clear();
         selectedEntityId.clear();
         sceneGroup->setVisible(false);
@@ -122,13 +170,225 @@ struct InspectorPanel::Impl
         return nullptr;
     }
 
+    /// Which components and properties the entity has, without their values:
+    /// while it is unchanged, the editors stay and only their values update.
     static std::string ComponentSignature(const SceneEntityReadModel& entity)
     {
         std::string signature = entity.transform ? "T|" : "-|";
         for (const auto& component : entity.components)
-            if (component.type != "Transform")
-                signature += component.type + "|" + component.canonicalProperties + "|";
+        {
+            if (component.type == "Transform") continue;
+            signature += component.type + "{";
+            const auto object = ParseComponent(component);
+            for (auto it = object.begin(); it != object.end(); ++it)
+                signature += it.key().toStdString() + ":" + std::to_string(static_cast<int>(it.value().type())) + ",";
+            signature += "}";
+        }
         return signature;
+    }
+
+    void CommitComponentProperty(const std::string& type, const std::string& key, const QJsonValue& value)
+    {
+        if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty()) return;
+        SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
+        if (!transaction.SetComponentProperty(selectedEntityId, type, key, ToJsonText(value)))
+            // Refused or unchanged: show the stored value again.
+            QTimer::singleShot(0, widget, [this] { ShowComponentValues(); });
+    }
+
+    void ShowComponentValues()
+    {
+        const auto* entity = workspace && workspace->ActiveScene() ?
+            workspace->ActiveScene()->FindEntity(selectedEntityId) : nullptr;
+        if (!entity) return;
+        for (const auto& field : componentFields)
+        {
+            const auto found = std::find_if(entity->components.begin(), entity->components.end(),
+                [&](const auto& component) { return component.type == field.type; });
+            if (found == entity->components.end()) continue;
+            const auto value = ParseComponent(*found).value(QString::fromStdString(field.key));
+            if (field.toggle) { const QSignalBlocker blocker(field.toggle); field.toggle->setChecked(value.toBool()); }
+            if (field.text && !field.text->hasFocus()) field.text->setText(value.toString());
+            if (value.isDouble() && field.numbers.size() == 1)
+            { const QSignalBlocker blocker(field.numbers[0]); field.numbers[0]->setValue(value.toDouble()); }
+            if (value.isArray())
+            {
+                const auto array = value.toArray();
+                for (std::size_t index = 0; index < field.numbers.size() && index < static_cast<std::size_t>(array.size()); ++index)
+                {
+                    const QSignalBlocker blocker(field.numbers[index]);
+                    field.numbers[index]->setValue(array[static_cast<int>(index)].toDouble());
+                }
+            }
+        }
+    }
+
+    QDoubleSpinBox* NumberEditor(QWidget* parent, const QString& name)
+    {
+        auto* editor = new QDoubleSpinBox(parent);
+        editor->setObjectName(name);
+        editor->setRange(-1000000.0, 1000000.0);
+        editor->setDecimals(3);
+        editor->setSingleStep(0.1);
+        editor->setKeyboardTracking(false);
+        return editor;
+    }
+
+    void AddComponentFields(const SceneComponentReadModel& component)
+    {
+        const auto type = component.type;
+        auto* header = new QWidget(sceneGroup);
+        auto* headerLayout = new QHBoxLayout(header);
+        headerLayout->setContentsMargins(0, 8, 0, 0);
+        auto* title = new QLabel(QString::fromStdString(type), header);
+        title->setStyleSheet(QStringLiteral("font-weight: 600;"));
+        headerLayout->addWidget(title, 1);
+        if (journal)
+        {
+            auto* remove = new QToolButton(header);
+            remove->setObjectName(QString::fromStdString("SagaInspectorRemove" + type));
+            remove->setText(QStringLiteral("Remove"));
+            remove->setAutoRaise(true);
+            headerLayout->addWidget(remove);
+            QObject::connect(remove, &QToolButton::clicked, [this, type]
+            {
+                if (!workspace || !workspace->ActiveScene() || !journal) return;
+                SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
+                (void)transaction.RemoveComponent(selectedEntityId, type);
+            });
+        }
+        sceneForm->addRow(header);
+
+        const auto object = ParseComponent(component);
+        for (auto it = object.begin(); it != object.end(); ++it)
+        {
+            const auto key = it.key().toStdString();
+            if (key == "type") continue;
+            const auto value = it.value();
+            const auto name = QString::fromStdString("SagaInspector" + type + "." + key);
+            ComponentField field{type, key};
+            QWidget* editor = nullptr;
+            if (value.isBool())
+            {
+                field.toggle = new QCheckBox(sceneGroup);
+                field.toggle->setObjectName(name);
+                QObject::connect(field.toggle, &QCheckBox::toggled, [this, type, key](bool checked)
+                { CommitComponentProperty(type, key, checked); });
+                editor = field.toggle;
+            }
+            else if (value.isDouble())
+            {
+                auto* number = NumberEditor(sceneGroup, name);
+                QObject::connect(number, qOverload<double>(&QDoubleSpinBox::valueChanged),
+                    [this, type, key](double changed) { CommitComponentProperty(type, key, changed); });
+                field.numbers.push_back(number);
+                editor = number;
+            }
+            else if (IsNumberVector(value))
+            {
+                auto* host = new QWidget(sceneGroup);
+                auto* layout = new QHBoxLayout(host);
+                layout->setContentsMargins(0, 0, 0, 0);
+                layout->setSpacing(4);
+                const auto count = value.toArray().size();
+                for (int index = 0; index < count; ++index)
+                {
+                    auto* number = NumberEditor(host, name + QString::number(index));
+                    layout->addWidget(number, 1);
+                    field.numbers.push_back(number);
+                }
+                for (auto* number : field.numbers)
+                    QObject::connect(number, qOverload<double>(&QDoubleSpinBox::valueChanged),
+                        [this, type, key, numbers = field.numbers](double)
+                    {
+                        QJsonArray array;
+                        for (auto* part : numbers) array.append(part->value());
+                        CommitComponentProperty(type, key, array);
+                    });
+                editor = host;
+            }
+            else if (detail == InspectorDetail::Essential)
+                continue; // Names, ids and nested settings are technical.
+            else if (value.isString())
+            {
+                field.text = new QLineEdit(sceneGroup);
+                field.text->setObjectName(name);
+                QObject::connect(field.text, &QLineEdit::editingFinished, [this, type, key, line = field.text]
+                { CommitComponentProperty(type, key, line->text()); });
+                editor = field.text;
+            }
+            else
+            {
+                auto* label = new QLabel(QString::fromUtf8(QJsonDocument(value.isArray() ?
+                    QJsonDocument(value.toArray()) : QJsonDocument(value.toObject())).toJson(QJsonDocument::Compact)),
+                    sceneGroup);
+                label->setWordWrap(true);
+                label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                editor = label;
+            }
+            sceneForm->addRow(it.key(), editor);
+            componentFields.push_back(std::move(field));
+        }
+    }
+
+    void AddComponentMenu(const SceneEntityReadModel& entity)
+    {
+        if (!journal) return;
+        auto* add = new QToolButton(sceneGroup);
+        add->setObjectName(QStringLiteral("SagaInspectorAddComponent"));
+        add->setText(QStringLiteral("Add Component"));
+        add->setPopupMode(QToolButton::InstantPopup);
+        auto* menu = new QMenu(add);
+        for (const auto& preset : BuiltinComponentPresets())
+        {
+            const bool present = std::any_of(entity.components.begin(), entity.components.end(),
+                [&](const auto& component) { return component.type == preset.type; });
+            auto* action = menu->addAction(QString::fromStdString(preset.displayName));
+            action->setObjectName(QString::fromStdString("saga.inspector.add." + preset.type));
+            action->setEnabled(!present);
+            QObject::connect(action, &QAction::triggered, [this, json = preset.componentJson]
+            {
+                if (!workspace || !workspace->ActiveScene() || !journal) return;
+                SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
+                (void)transaction.AddComponent(selectedEntityId, json);
+            });
+        }
+        menu->addSeparator();
+        const bool hasBehavior = std::any_of(entity.components.begin(), entity.components.end(),
+            [](const auto& component) { return component.type == "BehaviorAttachment"; });
+        auto* behavior = menu->addAction(QStringLiteral("New Behavior..."));
+        behavior->setObjectName(QStringLiteral("saga.inspector.add.behavior"));
+        behavior->setEnabled(!hasBehavior && workspace && workspace->IsOpen());
+        QObject::connect(behavior, &QAction::triggered, [this]
+        {
+            bool accepted = false;
+            const auto typed = QInputDialog::getText(widget, QStringLiteral("New Behavior"),
+                QStringLiteral("Name, such as Door Opener:"), QLineEdit::Normal, {}, &accepted);
+            if (!accepted || typed.trimmed().isEmpty()) return;
+            const auto failure = AddBehavior(typed.toStdString());
+            if (!failure.empty())
+                QMessageBox::warning(widget, QStringLiteral("New Behavior"), QString::fromStdString(failure));
+        });
+        add->setMenu(menu);
+        sceneForm->addRow(add);
+    }
+
+    /// Makes (or reuses) the C# file for the typed name, attaches it to the
+    /// selected entity and shows it in the Code box. Empty on success,
+    /// otherwise why it could not.
+    std::string AddBehavior(std::string_view typed)
+    {
+        if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty())
+            return "Select an object in an open scene first.";
+        const auto plan = PlanNewBehavior(typed, selectedEntityId);
+        if (plan.className.empty()) return "The name needs at least one letter.";
+        auto* script = workspace->CreateOrOpenScript(plan.fileName, NewBehaviorSource(plan.className));
+        if (!script) return "Could not create " + plan.fileName + " in the project's script folder.";
+        SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
+        if (!transaction.AddComponent(selectedEntityId, NewBehaviorAttachmentJson(plan)))
+            return "This object already has a behavior.";
+        if (openScript) openScript(*script);
+        return {};
     }
 
     static std::array<double, 3> RowValues(const SceneTransformReadModel& transform, std::size_t row)
@@ -221,6 +481,7 @@ struct InspectorPanel::Impl
         if (nameEditor && !nameEditor->hasFocus())
             nameEditor->setText(QString::fromStdString(entity->name));
         if (entity->transform) ShowTransformValues(*entity->transform);
+        ShowComponentValues();
         return true;
     }
 
@@ -233,10 +494,13 @@ struct InspectorPanel::Impl
         selectedEntityId = entity->entityId;
         componentSignature = ComponentSignature(*entity);
         sceneGroup->setVisible(true);
-        auto* identity = new QLabel(QString::fromStdString(entity->entityId), sceneGroup);
-        identity->setObjectName(QStringLiteral("SagaInspectorEntityId"));
-        identity->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        sceneForm->addRow("Entity ID", identity);
+        if (detail != InspectorDetail::Essential)
+        {
+            auto* identity = new QLabel(QString::fromStdString(entity->entityId), sceneGroup);
+            identity->setObjectName(QStringLiteral("SagaInspectorEntityId"));
+            identity->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            sceneForm->addRow("Entity ID", identity);
+        }
         nameEditor = new QLineEdit(QString::fromStdString(entity->name), sceneGroup);
         nameEditor->setObjectName(QStringLiteral("SagaInspectorName"));
         sceneForm->addRow("Name", nameEditor);
@@ -257,11 +521,9 @@ struct InspectorPanel::Impl
             ShowTransformValues(*entity->transform);
         }
         for (const auto& component : entity->components)
-        {
-            if (component.type == "Transform") continue;
-            sceneForm->addRow(QString::fromStdString(component.type),
-                              new QLabel(QString::fromStdString(component.canonicalProperties), sceneGroup));
-        }
+            if (component.type != "Transform") AddComponentFields(component);
+        ShowComponentValues();
+        AddComponentMenu(*entity);
     }
 
     void DetachSelection()
@@ -411,6 +673,34 @@ void InspectorPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace) no
 void InspectorPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
 {
     m_impl->journal = journal;
+}
+
+void InspectorPanel::SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler)
+{
+    m_impl->openScript = std::move(handler);
+}
+
+std::string InspectorPanel::AddBehavior(std::string_view typedName)
+{
+    return m_impl->AddBehavior(typedName);
+}
+
+void InspectorPanel::SetDetail(InspectorDetail detail)
+{
+    if (m_impl->detail == detail) return;
+    m_impl->detail = detail;
+    const auto selected = m_impl->selectionMgr ? m_impl->selectionMgr->GetPrimary() : kInvalidSelectableId;
+    m_impl->ClearSceneForm();
+    m_impl->RebuildSceneEntity(selected);
+}
+
+InspectorDetail InspectorPanel::GetDetail() const noexcept { return m_impl->detail; }
+
+InspectorDetail InspectorDetailForWorkMode(std::string_view workModeId) noexcept
+{
+    if (workModeId == "quick-production") return InspectorDetail::Essential;
+    if (workModeId == "balanced") return InspectorDetail::Standard;
+    return InspectorDetail::Complete;
 }
 
 // ─── Rebuild ──────────────────────────────────────────────────────────────────

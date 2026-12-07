@@ -144,7 +144,7 @@ internal static partial class SagaWeaverArtifacts
             foreach (var typeDeclaration in root.DescendantNodes().OfType<TypeDeclarationSyntax>())
             {
                 var typeMetadata = ReadMetadata(AttributeMap.From(typeDeclaration.AttributeLists), "SagaBehavior");
-                if (typeMetadata is null && DerivesFromHighLevelSagaBehavior(typeDeclaration))
+                if (typeMetadata is null && SagaBaseTypes.DerivesFromBehavior(typeDeclaration))
                 {
                     typeMetadata = new SagaMetadata("High", "Gameplay", GetDeclaringType(typeDeclaration));
                 }

@@ -83,7 +83,7 @@ bool DiligentRenderBackend::Initialize(const SwapchainDesc& desc)
         using namespace Diligent;
         BufferDesc cbDesc;
         cbDesc.Name           = "CameraCB";
-        cbDesc.Size           = sizeof(float) * 80;
+        cbDesc.Size           = sizeof(float) * 84;
         cbDesc.Usage          = USAGE_DYNAMIC;
         cbDesc.BindFlags      = BIND_UNIFORM_BUFFER;
         cbDesc.CPUAccessFlags = CPU_ACCESS_WRITE;

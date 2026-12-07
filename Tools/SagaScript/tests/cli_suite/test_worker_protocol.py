@@ -74,11 +74,11 @@ def test_project_worker_is_deterministic_across_clean_roots() -> None:
         assert first_manifest["sourceRevision"] == "revision-1"
         behavior = json.loads(first_artifacts["scripts.behaviors"])
         assert behavior["schemaVersion"] == 4
-        assert behavior["behaviors"][0]["behaviorId"] == "behavior://starter-arena/door-controller"
-        assert behavior["behaviors"][0]["behaviorModuleId"] == "behavior://starter-arena/door-controller"
+        assert behavior["behaviors"][0]["behaviorId"] == "behavior://project/starter-arena.door-controller"
+        assert behavior["behaviors"][0]["behaviorModuleId"] == "behavior://project/starter-arena.door-controller"
         assert behavior["behaviors"][0]["sourceSymbolId"] == "StarterArena.DoorController"
         modules = json.loads(first_artifacts["behavior.modules"])
-        assert modules["modules"][0]["behaviorModuleId"] == "behavior://starter-arena/door-controller"
+        assert modules["modules"][0]["behaviorModuleId"] == "behavior://project/starter-arena.door-controller"
         assert modules["modules"][0]["sourceIdentity"]["sourceSymbolId"] == "StarterArena.DoorController"
         assert modules["modules"][0]["ownership"] == {
             "kind": "project", "ownerId": modules["projectId"]}
@@ -87,8 +87,8 @@ def test_project_worker_is_deterministic_across_clean_roots() -> None:
         assert generic_artifacts["artifacts"][0]["artifactId"].startswith("artifact://sha256/")
         operation_catalog = json.loads(first_artifacts["api.operations"])
         assert [item["operationId"] for item in operation_catalog["operations"]] == [
-            "com.saga.gameplay.foundation/gameplay.highlevel/ScriptEntity.TryGetPosition",
-            "com.saga.gameplay.foundation/gameplay.highlevel/ScriptEntity.TrySetPosition",
+            "com.saga.gameplay.foundation/gameplay.highlevel/GameObject.TryGetPosition",
+            "com.saga.gameplay.foundation/gameplay.highlevel/GameObject.TrySetPosition",
         ]
         get_position, set_position = operation_catalog["operations"]
         assert get_position["apiId"] == "com.saga.gameplay.foundation/gameplay.highlevel"
@@ -234,7 +234,7 @@ public sealed class DoorController : SagaBehavior
     public override void OnStart() { Publish(); CycleA(); }
     [SagaAction("Interact")]
     public void OnInteract() { OpenDoor(); }
-    public override void OnUpdate(float deltaTime) { _ = Context.Self.Transform; }
+    public override void OnUpdate(float deltaTime) { _ = Self.Position; }
     private void OpenDoor() { Publish(); }
     private void Publish() { Context.State.TrySetBool("door.target-open", true); }
     private void CycleA() { CycleB(); }
@@ -265,6 +265,100 @@ public sealed class DoorController : SagaBehavior
         ]
         assert "unreachable.permission" not in artifacts["scripts.behaviors"].decode()
 
+def test_worker_infers_capabilities_of_high_and_low_level_behaviors() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "StarterArena"
+        shutil.copytree(STARTER_ROOT, project)
+        (project / "Scripts" / "Coin.cs").write_text(
+            """// SPDX-License-Identifier: MIT
+using SagaEngine.Scripting;
+namespace StarterArena;
+public sealed class Coin : SagaBehavior
+{
+    public override void OnUpdate(float dt)
+    {
+        Self.Rotate(0, 90 * dt, 0);
+        if (Self.Position.Y < 0) Self.Color = Color.Gold;
+    }
+}
+public sealed class CoinSpin : SagaSystem
+{
+    public override void OnUpdate(float dt)
+    {
+        var coins = World.Query<Coin>();
+        var positions = coins.Positions();
+        for (var index = 0; index < positions.Length; ++index)
+            positions[index] += Vector3.Up * dt;
+        coins.SetPositions(positions);
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        output = root / "output"
+        request = prepare_worker_request(root / "work", project, output, "high-low-capabilities")
+        result = run_cli("worker", "--request", str(request[0]), "--result", str(request[1]),
+                         "--progress", str(request[2]))
+        assert result.returncode == 0, result.stderr + result.stdout
+        _, artifacts = read_current_artifacts(output)
+        behaviors = {item["declaringType"]: item for item in
+                     json.loads(artifacts["scripts.behaviors"])["behaviors"]}
+        assert behaviors["StarterArena.Coin"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "World.Appearance.ReadWrite", "World.Transform.ReadWrite"]
+        assert behaviors["StarterArena.CoinSpin"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
+
+def test_worker_accepts_the_editor_new_behavior_template() -> None:
+    """What the inspector's "New Behavior..." makes: a class with no
+    namespace and no attribute, attached with no listed capabilities."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "StarterArena"
+        shutil.copytree(STARTER_ROOT, project)
+        (project / "Scripts" / "DoorOpener.cs").write_text(
+            """using SagaEngine.Scripting;
+
+public sealed class DoorOpener : SagaBehavior
+{
+    public override void OnStart()
+    {
+        Log.Info("DoorOpener started");
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        Self.Rotate(0, 90 * deltaTime, 0);
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        scene_path = project / "Scenes" / "StarterArena.sagascene"
+        scene = json.loads(scene_path.read_text(encoding="utf-8"))
+        scene["entities"].append({
+            "entityId": "door-opener",
+            "name": "DoorOpener",
+            "parentEntityId": "starter-arena",
+            "components": [
+                {"type": "Transform", "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                {"type": "BehaviorAttachment", "attachmentId": "attachment://door-opener/door-opener",
+                 "behaviorModuleId": "behavior://project/door-opener", "enabled": True,
+                 "instanceConfiguration": {}, "requiredCapabilities": []},
+            ],
+        })
+        scene_path.write_text(json.dumps(scene, indent=2) + "\n", encoding="utf-8")
+        output = root / "output"
+        request = prepare_worker_request(root / "work", project, output, "new-behavior-template")
+        result = run_cli("worker", "--request", str(request[0]), "--result", str(request[1]),
+                         "--progress", str(request[2]))
+        assert result.returncode == 0, result.stderr + result.stdout
+        _, artifacts = read_current_artifacts(output)
+        behaviors = {item["declaringType"]: item for item in
+                     json.loads(artifacts["scripts.behaviors"])["behaviors"]}
+        assert behaviors["DoorOpener"]["behaviorModuleId"] == "behavior://project/door-opener"
+        assert "World.Transform.ReadWrite" in behaviors["DoorOpener"]["capabilities"]
+
 def test_worker_rejects_dynamic_state_key_inside_reachable_helper() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -280,7 +374,7 @@ public sealed class DoorController : SagaBehavior
     public override void OnStart() { Write("door.target-open"); }
     [SagaAction("Interact")]
     public void OnInteract() { Write("door.target-open"); }
-    public override void OnUpdate(float deltaTime) { _ = Context.Self.Transform; }
+    public override void OnUpdate(float deltaTime) { _ = Self.Position; }
     private void Write(string key) { Context.State.TrySetBool(key, true); }
 }
 """,
@@ -495,8 +589,12 @@ def test_behavior_module_identity_survives_csharp_symbol_rename() -> None:
         project = root / "StarterArena"
         shutil.copytree(STARTER_ROOT, project)
         source = project / "Scripts/DoorController.cs"
+        # [SagaBehaviorModule] pins the id the class name gave it, so a rename
+        # outside Saga keeps the scene working.
         source.write_text(source.read_text(encoding="utf-8").replace(
-            "class DoorController", "class RenamedDoorController"), encoding="utf-8")
+            "public sealed class DoorController",
+            '[SagaBehaviorModule("behavior://project/starter-arena.door-controller")]\n'
+            "public sealed class RenamedDoorController"), encoding="utf-8")
         output = root / "output"
         request = prepare_worker_request(root / "work", project, output, "stable-module-rename")
         run = run_cli("worker", "--request", str(request[0]), "--result", str(request[1]),
@@ -505,7 +603,7 @@ def test_behavior_module_identity_survives_csharp_symbol_rename() -> None:
         _, artifacts = read_current_artifacts(output)
         modules = json.loads(artifacts["behavior.modules"])
         assert modules["modules"][0]["behaviorModuleId"] == \
-            "behavior://starter-arena/door-controller"
+            "behavior://project/starter-arena.door-controller"
         assert modules["modules"][0]["sourceIdentity"]["sourceSymbolId"] == \
             "StarterArena.RenamedDoorController"
 
@@ -516,8 +614,9 @@ def test_worker_rejects_invalid_and_duplicate_behavior_module_ids() -> None:
         shutil.copytree(STARTER_ROOT, invalid_project)
         invalid_source = invalid_project / "Scripts/DoorController.cs"
         invalid_source.write_text(invalid_source.read_text(encoding="utf-8").replace(
-            "behavior://starter-arena/door-controller",
-            "behavior://Starter-Arena/Door-Controller"), encoding="utf-8")
+            "public sealed class DoorController",
+            '[SagaBehaviorModule("behavior://Starter-Arena/Door-Controller")]\n'
+            "public sealed class DoorController"), encoding="utf-8")
         invalid_request = prepare_worker_request(
             root / "invalid-work", invalid_project, root / "invalid-output", "invalid-module-id")
         invalid_run = run_cli("worker", "--request", str(invalid_request[0]),
@@ -552,9 +651,6 @@ def test_behavior_identity_migration_is_cancel_safe_and_idempotent() -> None:
         project = root / "StarterArena"
         shutil.copytree(STARTER_ROOT, project)
         source = project / "Scripts/DoorController.cs"
-        source.write_text(source.read_text(encoding="utf-8").replace(
-            '[SagaBehaviorModule("behavior://starter-arena/door-controller")]\n', ""),
-            encoding="utf-8")
         scene_path = project / "Scenes/StarterArena.sagascene"
         scene = json.loads(scene_path.read_text(encoding="utf-8"))
         components = next(item for item in scene["entities"]
@@ -581,14 +677,14 @@ def test_behavior_identity_migration_is_cancel_safe_and_idempotent() -> None:
                              "--progress", str(legacy_request[2]))
         assert legacy_run.returncode == 0, legacy_run.stderr + legacy_run.stdout
         _, legacy_artifacts = read_current_artifacts(root / "legacy-output")
+        # Without [SagaBehaviorModule] the class name gives the behavior its id.
+        class_name_id = "behavior://project/starter-arena.door-controller"
         legacy_behaviors = json.loads(legacy_artifacts["scripts.behaviors"])
-        assert legacy_behaviors["behaviors"][0]["identityKind"] == \
-            "LegacyCSharpTypeIdentity"
-        assert legacy_behaviors["behaviors"][0]["behaviorModuleId"] == ""
+        assert legacy_behaviors["behaviors"][0]["identityKind"] == "CanonicalModuleMetadata"
+        assert legacy_behaviors["behaviors"][0]["behaviorModuleId"] == class_name_id
         legacy_modules = json.loads(legacy_artifacts["behavior.modules"])
-        assert legacy_modules["modules"] == []
-        assert legacy_modules["legacySources"][0]["sourceSymbolId"] == \
-            "StarterArena.DoorController"
+        assert legacy_modules["modules"][0]["behaviorModuleId"] == class_name_id
+        assert legacy_modules["legacySources"] == []
         before_source = source.read_bytes()
         before_scene = scene_path.read_bytes()
         plan = root / "migration-plan.json"
@@ -598,7 +694,7 @@ def test_behavior_identity_migration_is_cancel_safe_and_idempotent() -> None:
         planned = json.loads(plan.read_text(encoding="utf-8"))
         assert planned["status"] == "Planned"
         assert planned["changes"][0]["sourceSymbolId"] == "StarterArena.DoorController"
-        assert planned["changes"][0]["behaviorModuleId"].startswith("behavior://project/")
+        assert planned["changes"][0]["behaviorModuleId"] == class_name_id
         cancellation = root / "cancel"
         cancellation.write_text("cancel\n", encoding="utf-8")
         cancelled_report = root / "cancelled.json"
@@ -623,20 +719,15 @@ def test_behavior_identity_migration_is_cancel_safe_and_idempotent() -> None:
                                    if item["entityId"] == "door-root")["components"]
         assert any(item["type"] == "BehaviorAttachment" for item in migrated_components)
         assert not any("behaviorTypeId" in item for item in migrated_components)
-        source.write_text(source.read_text(encoding="utf-8").replace(
-            "class DoorController", "class MigratedDoorController"), encoding="utf-8")
-        renamed_request = prepare_worker_request(
-            root / "renamed-work", project, root / "renamed-output", "migrated-rename")
-        renamed_run = run_cli("worker", "--request", str(renamed_request[0]),
-                              "--result", str(renamed_request[1]),
-                              "--progress", str(renamed_request[2]))
-        assert renamed_run.returncode == 0, renamed_run.stderr + renamed_run.stdout
-        _, renamed_artifacts = read_current_artifacts(root / "renamed-output")
-        renamed_modules = json.loads(renamed_artifacts["behavior.modules"])
-        assert renamed_modules["modules"][0]["behaviorModuleId"] == \
-            planned["changes"][0]["behaviorModuleId"]
-        assert renamed_modules["modules"][0]["sourceIdentity"]["sourceSymbolId"] == \
-            "StarterArena.MigratedDoorController"
+        assert next(item for item in migrated_components
+                    if item["type"] == "BehaviorAttachment")["behaviorModuleId"] == class_name_id
+        assert source.read_bytes() == before_source, "migration leaves the C# source alone"
+        migrated_request = prepare_worker_request(
+            root / "migrated-work", project, root / "migrated-output", "migrated")
+        migrated_run = run_cli("worker", "--request", str(migrated_request[0]),
+                               "--result", str(migrated_request[1]),
+                               "--progress", str(migrated_request[2]))
+        assert migrated_run.returncode == 0, migrated_run.stderr + migrated_run.stdout
 
 TESTS = (
     test_project_forms_analyze_compile_and_project_blocks,
@@ -654,4 +745,6 @@ TESTS = (
     test_behavior_module_identity_survives_csharp_symbol_rename,
     test_worker_rejects_invalid_and_duplicate_behavior_module_ids,
     test_behavior_identity_migration_is_cancel_safe_and_idempotent,
+    test_worker_infers_capabilities_of_high_and_low_level_behaviors,
+    test_worker_accepts_the_editor_new_behavior_template,
 )

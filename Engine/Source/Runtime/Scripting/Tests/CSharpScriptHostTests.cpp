@@ -16,6 +16,7 @@
 #include <fstream>
 #include <memory>
 #include <sstream>
+#include <cstdio>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -30,9 +31,13 @@ using SagaEngine::Scripting::CSharpScriptHost;
 using SagaEngine::Scripting::CSharpScriptHostOptions;
 using SagaEngine::Scripting::ISagaScriptWorld;
 using SagaEngine::Scripting::ScriptClassId;
+using SagaEngine::Scripting::ScriptColor;
+using SagaEngine::Scripting::ScriptEntityColorResult;
 using SagaEngine::Scripting::ScriptEntityCreateResult;
 using SagaEngine::Scripting::ScriptEntityHandle;
 using SagaEngine::Scripting::ScriptEntityPositionResult;
+using SagaEngine::Scripting::ScriptEntityRotationResult;
+using SagaEngine::Scripting::ScriptEntityVector3Result;
 using SagaEngine::Scripting::ScriptHostOperationResult;
 using SagaEngine::Scripting::ScriptHostDiagnostics::AssemblyLoadFailed;
 using SagaEngine::Scripting::ScriptHostDiagnostics::ClassInvalid;
@@ -50,6 +55,8 @@ using SagaEngine::Scripting::ScriptInstanceHandle;
 using SagaEngine::Scripting::ScriptLifecycleService;
 using SagaEngine::Scripting::ScriptLogEvent;
 using SagaEngine::Scripting::ScriptPackageLoadRequest;
+using SagaEngine::Scripting::ScriptQuaternion;
+using SagaEngine::Scripting::ScriptStateBoolResult;
 using SagaEngine::Scripting::ScriptUiNamedActionContext;
 using SagaEngine::Scripting::ScriptUiNamedActionEventType;
 using SagaEngine::Scripting::ScriptUiNamedActionInvocation;
@@ -479,12 +486,138 @@ public:
         return lastCreatedEntity_;
     }
 
+    ScriptHostOperationResult SetRotation(const ScriptEntityHandle entity,
+                                          const ScriptQuaternion rotation) override
+    {
+        return Modify(entity, [&](EntityState& state) { state.rotation = rotation; });
+    }
+
+    ScriptEntityRotationResult GetRotation(const ScriptEntityHandle entity) const override
+    {
+        ScriptEntityRotationResult result;
+        if (const auto* state = Find(entity))
+        {
+            result.rotation = state->rotation;
+            result.succeeded = true;
+        }
+        return result;
+    }
+
+    ScriptHostOperationResult SetScale(const ScriptEntityHandle entity,
+                                       const ScriptVector3 scale) override
+    {
+        return Modify(entity, [&](EntityState& state) { state.scale = scale; });
+    }
+
+    ScriptEntityVector3Result GetScale(const ScriptEntityHandle entity) const override
+    {
+        ScriptEntityVector3Result result;
+        if (const auto* state = Find(entity))
+        {
+            result.value = state->scale;
+            result.succeeded = true;
+        }
+        return result;
+    }
+
+    ScriptHostOperationResult SetVisible(const ScriptEntityHandle entity,
+                                         const bool visible) override
+    {
+        return Modify(entity, [&](EntityState& state) { state.visible = visible; });
+    }
+
+    ScriptStateBoolResult GetVisible(const ScriptEntityHandle entity) const override
+    {
+        ScriptStateBoolResult result;
+        if (const auto* state = Find(entity))
+        {
+            result.value = state->visible;
+            result.succeeded = true;
+        }
+        return result;
+    }
+
+    ScriptHostOperationResult SetColor(const ScriptEntityHandle entity,
+                                       const ScriptColor color) override
+    {
+        return Modify(entity, [&](EntityState& state) { state.color = color; });
+    }
+
+    ScriptEntityColorResult GetColor(const ScriptEntityHandle entity) const override
+    {
+        ScriptEntityColorResult result;
+        if (const auto* state = Find(entity))
+        {
+            result.color = state->color;
+            result.succeeded = true;
+        }
+        return result;
+    }
+
+    ScriptHostOperationResult DestroyEntity(const ScriptEntityHandle entity) override
+    {
+        ScriptHostOperationResult result;
+        result.succeeded = entities_.erase(entity.value) == 1;
+        return result;
+    }
+
+    [[nodiscard]] bool Contains(const ScriptEntityHandle entity) const
+    {
+        return entities_.contains(entity.value);
+    }
+
+    [[nodiscard]] bool Exists(const ScriptEntityHandle entity) const override
+    {
+        return Contains(entity);
+    }
+
+    [[nodiscard]] ScriptQuaternion Rotation(const ScriptEntityHandle entity) const
+    {
+        return entities_.at(entity.value).rotation;
+    }
+
+    [[nodiscard]] ScriptVector3 Scale(const ScriptEntityHandle entity) const
+    {
+        return entities_.at(entity.value).scale;
+    }
+
+    [[nodiscard]] bool Visible(const ScriptEntityHandle entity) const
+    {
+        return entities_.at(entity.value).visible;
+    }
+
+    [[nodiscard]] ScriptColor Color(const ScriptEntityHandle entity) const
+    {
+        return entities_.at(entity.value).color;
+    }
+
 private:
     struct EntityState
     {
         std::string name;
         ScriptVector3 position;
+        ScriptQuaternion rotation;
+        ScriptVector3 scale{1.0F, 1.0F, 1.0F};
+        bool visible = true;
+        ScriptColor color;
     };
+
+    [[nodiscard]] const EntityState* Find(const ScriptEntityHandle entity) const
+    {
+        const auto iterator = entities_.find(entity.value);
+        return iterator == entities_.end() ? nullptr : &iterator->second;
+    }
+
+    template <typename Change>
+    ScriptHostOperationResult Modify(const ScriptEntityHandle entity, Change&& change)
+    {
+        ScriptHostOperationResult result;
+        const auto iterator = entities_.find(entity.value);
+        if (iterator == entities_.end()) return result;
+        change(iterator->second);
+        result.succeeded = true;
+        return result;
+    }
 
     std::uint64_t nextEntityHandle_ = 1;
     ScriptEntityHandle lastCreatedEntity_;
@@ -533,6 +666,10 @@ private:
 } // namespace
 #include "CSharpScriptHostIdentityTests.hpp"
 #include "CSharpScriptHostSemanticOperationTests.hpp"
+#include "CSharpScriptHostPerformanceTests.hpp"
+#include "CSharpScriptHostHighLevelTests.hpp"
+#include "CSharpScriptHostLowLevelTests.hpp"
+#include "CSharpScriptHostTwoDepthsTests.hpp"
 
 TEST(CSharpScriptHostTests, MinimalManagedScriptLoadsAndRunsLifecycle)
 {

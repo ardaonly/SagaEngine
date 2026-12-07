@@ -78,7 +78,7 @@ Runtime modules do not depend on editor modules or programs. A low-level runtime
 - EditorFramework owns shell, host, panels, layouts, docking, customization, and orchestration without owning Qt ABI.
 - EditorQt owns Qt-specific application, widgets, and adapters.
 - EditorAuthoring owns project inspection and semantic authoring workflows.
-- VisualBlocksEditor publicly owns only the evidenced `Blocks/**` authoring and lowering contracts; read-only product descriptor generation remains private.
+- VisualBlocksEditor owns only the read-only script projection; the block view of a behavior comes from SagaScript and `BehaviorBlocksController`.
 - `Engine/Source/Runtime/Scripting` owns script lifecycle and hosting; EditorAuthoring and VisualBlocksEditor own current editor-facing script inspection, projection, and patch workflows.
 - EditorCollaboration owns the modern `SagaCollaboration` and `SagaShared` value/interface contracts; the legacy `SagaEditor::Collaboration` path is retired.
 - EditorExperimental contains deliberately unstable editor work rather than promoting it as stable API.

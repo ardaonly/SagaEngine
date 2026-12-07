@@ -48,9 +48,10 @@ An active managed instance is unique by `(self entity, resolved script or behavi
 Tests demonstrate a minimal managed script lifecycle, script context access, bounded logging, world entity creation and position mutation, self-entity access, UI named-action invocation, missing class/config/assembly failures, invalid signatures, false-return handling, duplicate-identity rejection, stale-handle cleanup, and managed exceptions. Each is focused evidence for that path; it is not a general compatibility promise for arbitrary assemblies or every .NET feature.
 
 The managed bridge also exposes the high-level `SagaBehavior` lifecycle,
-`SagaAction` logical-action marker, and `Context.Self.Transform` facade used by
-StarterArena source compilation. The facade reuses the existing self-entity
-position callbacks; it is not a second runtime or sample-specific native path.
+`SagaAction` logical-action marker, and `GameObject` (`Self`, `World.Find`)
+used by StarterArena source compilation. `Self.Position` reuses the existing
+self-entity position callbacks; it is not a second runtime or sample-specific
+native path.
 Compilation and deterministic artifact evidence alone does not prove interactive
 door execution.
 

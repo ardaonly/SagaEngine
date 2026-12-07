@@ -43,6 +43,13 @@ namespace SagaEngine::Scripting
             ReleaseContextHandle(instanceIterator->second.contextHandle);
             contextToInstance.erase(instanceIterator->second.contextHandle);
             activeIdentities.erase(identity);
+            if (auto byClass = instancesByClass.find(instanceIterator->second.classId);
+                byClass != instancesByClass.end())
+            {
+                std::erase_if(byClass->second, [&](const ClassMember& member)
+                              { return member.instance == instanceIterator->first; });
+                if (byClass->second.empty()) instancesByClass.erase(byClass);
+            }
             instances.erase(instanceIterator);
         }
         return result;
@@ -60,6 +67,86 @@ namespace SagaEngine::Scripting
         result.diagnostics.push_back(std::move(pending));
     }
     instanceIterator->second.pendingDiagnostics.clear();
+    return result;
+}
+
+[[nodiscard]] ScriptHostOperationResult CSharpScriptHost::Impl::UpdateInstances(
+    const std::span<const ScriptInstanceHandle> handles, const double deltaTimeSeconds)
+{
+    ScriptHostOperationResult result;
+    updateBatchHandles.clear();
+    updateBatchStates.clear();
+    for (const auto handle : handles)
+    {
+        const auto iterator = instances.find(handle.value);
+        if (iterator == instances.end())
+        {
+            // Earlier instances still update, as they would one call at a time.
+            if (!updateBatchHandles.empty())
+            {
+                auto earlier = UpdateInstances(handles.first(updateBatchHandles.size()),
+                                               deltaTimeSeconds);
+                if (!earlier.Succeeded())
+                    return earlier;
+            }
+            result.diagnostics.push_back(
+                MakeDiagnostic(ScriptHostDiagnostics::InvalidInstanceHandle,
+                               "Invalid script instance handle",
+                               "C# script host cannot invoke lifecycle on an unknown instance."));
+            return result;
+        }
+        iterator->second.pendingDiagnostics.clear();
+        updateBatchHandles.push_back(iterator->second.bridgeInstanceHandle);
+        updateBatchStates.push_back(&iterator->second);
+    }
+
+    std::array<char, kBridgeErrorBufferSize> error{};
+    int failedIndex = -1;
+    updateBatchAbort = 0;
+    updateBatchActive = true;
+    const auto status = static_cast<BridgeStatus>(
+        invokeUpdateBatch(updateBatchHandles.data(),
+                          static_cast<int>(updateBatchHandles.size()),
+                          static_cast<float>(deltaTimeSeconds),
+                          &updateBatchAbort,
+                          &failedIndex,
+                          error.data(),
+                          static_cast<int>(error.size())));
+    updateBatchActive = false;
+
+    if (status == BridgeStatus::Ok && failedIndex < 0)
+    {
+        result.succeeded = true;
+        return result;
+    }
+
+    if (failedIndex < 0 || static_cast<std::size_t>(failedIndex) >= updateBatchStates.size())
+    {
+        auto diagnostic = MakeDiagnostic(CodeForBridgeStatus(status, "lifecycle"),
+                                         TitleForDiagnostic(CodeForBridgeStatus(status, "lifecycle")),
+                                         "C# script host failed while updating script instances.");
+        diagnostic.metadata["lifecycleMethod"] = std::string(ToString(ScriptLifecycleMethod::OnUpdate));
+        diagnostic.metadata["bridgeError"] = BridgeError(error);
+        result.diagnostics.push_back(std::move(diagnostic));
+        return result;
+    }
+
+    auto& failed = *updateBatchStates[static_cast<std::size_t>(failedIndex)];
+    if (status != BridgeStatus::Ok)
+    {
+        const auto code = CodeForBridgeStatus(status, "lifecycle");
+        auto diagnostic = MakeDiagnostic(code,
+                                         TitleForDiagnostic(code),
+                                         "C# script host failed while invoking a lifecycle method.");
+        diagnostic.metadata["lifecycleMethod"] = std::string(ToString(ScriptLifecycleMethod::OnUpdate));
+        diagnostic.metadata["bridgeError"] = BridgeError(error);
+        result.diagnostics.push_back(std::move(diagnostic));
+    }
+    for (auto& pending : failed.pendingDiagnostics)
+    {
+        result.diagnostics.push_back(std::move(pending));
+    }
+    failed.pendingDiagnostics.clear();
     return result;
 }
 

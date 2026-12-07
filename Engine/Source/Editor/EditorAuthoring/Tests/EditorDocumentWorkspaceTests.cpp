@@ -261,3 +261,34 @@ TEST(EditorDocumentWorkspaceTests, DiscardedRecoveryIsNotOfferedAgain)
     EXPECT_EQ(again.ActiveScene()->FindEntity("root")->name, "Root");
     fs::remove_all(root);
 }
+
+TEST(EditorDocumentWorkspaceTests, CreatesANewScriptOnceAndOpensAnExistingOne)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(root / "Project.sagaproj"));
+    int changes = 0;
+    const auto subscription = workspace.SubscribeChanges([&changes] { ++changes; });
+
+    auto* created = workspace.CreateOrOpenScript("Spinner.cs", "public class Spinner {}\n");
+    ASSERT_NE(created, nullptr);
+    EXPECT_EQ(Read(root / "Scripts/Spinner.cs"), "public class Spinner {}\n");
+    EXPECT_FALSE(created->Snapshot().dirty);
+    ASSERT_EQ(workspace.Scripts().size(), 2u);
+    EXPECT_EQ(workspace.Scripts()[1].get(), created); // Kept in path order: Door, Spinner.
+    EXPECT_TRUE(std::any_of(workspace.SourceListing().begin(), workspace.SourceListing().end(),
+        [](const auto& entry) { return entry.relativePath == fs::path("Scripts/Spinner.cs"); }));
+    EXPECT_EQ(changes, 1);
+
+    // Asking again, or for a file that was already there, never overwrites it.
+    EXPECT_EQ(workspace.CreateOrOpenScript("Spinner.cs", "changed\n"), created);
+    EXPECT_EQ(workspace.CreateOrOpenScript("Door.cs", "changed\n"), workspace.Scripts()[0].get());
+    EXPECT_EQ(Read(root / "Scripts/Door.cs"), "public class Door {}\n");
+    EXPECT_EQ(workspace.CreateOrOpenScript("../Escape.cs", "x"), nullptr);
+    EXPECT_FALSE(fs::exists(root / "Escape.cs"));
+    workspace.UnsubscribeChanges(subscription);
+    workspace.Close();
+    fs::remove_all(root);
+}

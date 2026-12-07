@@ -31,7 +31,7 @@ TEST(ManagedToolRuntimeBoundaryTests, ProductToolsHaveOnePrivateRuntimeAuthority
              root / "Engine/Source"))
     {
         if (!entry.is_regular_file() || entry.path() == managedRuntime ||
-            entry.path().string().find("/Tests/") != std::string::npos)
+            entry.path().generic_string().find("/Tests/") != std::string::npos)
             continue;
         const auto extension = entry.path().extension().string();
         if (extension != ".cpp" && extension != ".h" && extension != ".hpp")

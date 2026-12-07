@@ -243,7 +243,7 @@ TEST(QtReadOnlyBlocksWorkflowTests, PanelNavigationDoesNotMutateOrDirtySource)
     Q_EMIT tree->itemActivated(tree->topLevelItem(0)->child(0), 0);
     QApplication::processEvents();
     auto* tabs = root->findChild<QTabWidget*>();
-    auto* editor = root->findChild<QPlainTextEdit*>();
+    auto* editor = root->findChild<QPlainTextEdit*>(QStringLiteral("CodeBoxCSharpEditor"));
     ASSERT_NE(tabs, nullptr);
     ASSERT_NE(editor, nullptr);
     EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"));

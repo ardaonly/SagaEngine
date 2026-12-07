@@ -24,6 +24,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Standalone/StandaloneBuildCoordinator.cpp
         Private/SagaEditor/Standalone/StandalonePublicationTransaction.cpp
         Private/SagaEditor/Play/PlayPreparationPipeline.cpp
+        Private/SagaEditor/Play/PlayProblemReport.cpp
         Private/SagaEditor/Play/PlaySourceSnapshot.cpp
         Private/SagaEditor/Play/RuntimeProcessController.cpp
         Private/SagaEditor/Packages/PackageAuthoring.cpp
@@ -34,10 +35,13 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/SceneEditing/SceneEditor.cpp
         Private/SagaEditor/SceneEditing/SceneDocument.cpp
         Private/SagaEditor/SceneEditing/SceneDocumentTransaction.cpp
+        Private/SagaEditor/SceneEditing/SceneObjectPresets.cpp
         Private/SagaEditor/SceneEditing/SceneSelectionIdentity.cpp
+        Private/SagaEditor/Scripting/NewBehavior.cpp
         Private/SagaEditor/Scripting/ScriptAnalysisCoordinator.cpp
         Private/SagaEditor/Scripting/ScriptProjectionSession.cpp
         Private/SagaEditor/Scripting/SagaScriptLanguageServiceSession.cpp
+        Private/SagaEditor/VisualBlocks/BehaviorBlocksController.cpp
         Private/SagaEditor/VisualBlocks/ControlledBlockEditController.cpp
         Private/SagaEditor/Workspace/EditorDocumentWorkspace.cpp
         Private/SagaEditor/Workspace/ProjectViewState.cpp
@@ -71,6 +75,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/InspectorEditing/InspectorBinder.h
         Public/SagaEditor/Standalone/StandaloneBuildCoordinator.h
         Public/SagaEditor/Play/PlayPreparationPipeline.h
+        Public/SagaEditor/Play/PlayProblemReport.h
         Public/SagaEditor/Play/PlaySourceSnapshot.h
         Public/SagaEditor/Play/RuntimeProcessController.h
         Public/SagaEditor/Packages/PackageAuthoring.h
@@ -79,13 +84,16 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Performance/CollectibleConversionController.h
         Public/SagaEditor/Performance/CollectibleConversionHistory.h
         Public/SagaEditor/PrefabEditing/PrefabOverrideResolver.h
+        Public/SagaEditor/SceneEditing/SceneObjectPresets.h
         Public/SagaEditor/SceneEditing/SceneEditor.h
         Public/SagaEditor/SceneEditing/SceneDocument.h
         Public/SagaEditor/SceneEditing/SceneDocumentTransaction.h
         Public/SagaEditor/SceneEditing/SceneSelectionIdentity.h
+        Public/SagaEditor/Scripting/NewBehavior.h
         Public/SagaEditor/Scripting/ScriptAnalysisCoordinator.h
         Public/SagaEditor/Scripting/ScriptProjectionSession.h
         Public/SagaEditor/Scripting/SagaScriptLanguageServiceSession.h
+        Public/SagaEditor/VisualBlocks/BehaviorBlocksController.h
         Public/SagaEditor/VisualBlocks/ControlledBlockEditController.h
         Public/SagaEditor/SceneEditing/SceneHierarchyAdapter.h
         Public/SagaEditor/SceneEditing/SceneViewportController.h
@@ -113,6 +121,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/InspectorEditingTests.cpp
         Tests/StandaloneBuildCoordinatorTests.cpp
         Tests/PlayPreparationPipelineTests.cpp
+        Tests/PlayProblemReportTests.cpp
         Tests/PackageAuthoringTests.cpp
         Tests/PackageWorkflowControllerTests.cpp
         Tests/CollectibleConversionControllerTests.cpp
@@ -122,9 +131,11 @@ saga_register_module_tests(EditorAuthoring
         Tests/ProjectViewStateTests.cpp
         Tests/SceneDocumentTransactionTests.cpp
         Tests/SceneSelectionIdentityTests.cpp
+        Tests/NewBehaviorTests.cpp
         Tests/ScriptAnalysisCoordinatorTests.cpp
         Tests/ScriptProjectionSessionTests.cpp
         Tests/ControlledBlockEditControllerTests.cpp
+        Tests/BehaviorBlocksControllerTests.cpp
         Tests/ViewportCameraTests.cpp
         Tests/EditorRenderSceneSnapshotTests.cpp
         Tests/TransformGizmoTests.cpp

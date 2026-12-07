@@ -70,6 +70,11 @@ public:
     [[nodiscard]] ScriptHostOperationResult InvokeLifecycle(
         const ScriptLifecycleInvocation& invocation) override;
 
+    /// Updates all the instances in one call into the managed runtime.
+    [[nodiscard]] ScriptHostOperationResult UpdateInstances(
+        std::span<const ScriptInstanceHandle> instances,
+        double deltaTimeSeconds) override;
+
     [[nodiscard]] ScriptHostOperationResult InvokeUiNamedAction(
         const ScriptUiNamedActionInvocation& invocation) override;
 

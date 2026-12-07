@@ -9,15 +9,49 @@ reviewed_against: 0.0.11-post-cutover
 
 C# source is the behavior source of truth. Visual Blocks are an editor projection and authoring surface over that source. They do not define an independent behavior graph, bytecode format, or second runtime virtual machine.
 
-C# is the current first-class backend behind a language-neutral behavior contract.
-`[SagaBehaviorModule("behavior://...")]` owns the stable logical module identity;
+C# is Saga's only scripting language, behind a language-neutral behavior contract.
+A behavior's logical module identity comes from its class name:
+`StarterArena.DoorController` becomes
+`behavior://project/starter-arena.door-controller`, so creators never write an
+identity. Renaming the class renames the behavior, and scenes that use the old name
+report a missing behavior until it is attached again. A behavior that must keep its
+identity across renames can pin it with `[SagaBehaviorModule("behavior://...")]`;
 the C# fully qualified type and project-relative source path remain separate backend
-source identities. Renaming a type, namespace, or file therefore does not rename an
-authored behavior module. No additional scripting language or runtime VM is implied.
+source identities. No additional scripting language or runtime VM is implied.
+
+## High-level and low-level C#
+
+A behavior derives from `SagaBehavior` and reads as plain game code:
+`Self.Position += Vector3.Up * Time.Delta`, `Self.Rotate(0, 90, 0)`,
+`Self.Color = Color.Gold`, `World.Find("door")`, `World.Spawn("coin")`,
+`Destroy()`. Rotations are in degrees, and `Random` repeats the same numbers for
+the same object on every run. Failed engine calls become diagnostics instead of
+return codes.
+
+A `SagaSystem` is a behavior attached once that works on many objects:
+`World.Query<Coin>()` lists every object with the `Coin` behavior in creation
+order, and `Positions()` / `SetPositions()` read and write all of their positions
+in one engine call. Both levels can be mixed in one file. Capabilities follow the
+code: the script tool infers each behavior's capabilities from the members it
+uses.
+
+## Creating a behavior in the editor
+
+Inspector > Add Component > New Behavior... asks for a name, turns it into a
+class name (`door opener` becomes `DoorOpener`; accented letters lose their
+accent), writes `Scripts/<Name>.cs` from a short high-level template, attaches it to the
+selected object with an empty capability list and opens it in the Code box. A
+file that already exists is reused, never overwritten. An object holds one
+behavior attachment. The editor computes the identity with the same rule as the
+script tool (`NewBehavior.h` mirrors `BehaviorIdentity.cs` for ASCII names).
+
+Play saves unsaved documents, then analyzes and compiles the project. When that
+fails, the status bar names the first problem with its file and line and
+Problems lists all of them; C# compiler messages are reported in English.
 
 ## Many views, one behavior
 
-Block definitions, instances, stacks, slots, snap rules, and block IR support bounded authoring. Compiled assemblies and binding manifests belong to the scripting tool/runtime path. Their authority is bounded:
+Blocks are recomputed from the C# file and have no model or IR of their own. Compiled assemblies and binding manifests belong to the scripting tool/runtime path. Their authority is bounded:
 
 - block values express an authoring projection;
 - generated C# is derived when a visual operation produces source;
@@ -29,7 +63,7 @@ No artifact may silently override the C# source it was derived from.
 
 ## Block and node classification
 
-The editor block library owns palette descriptors, categories, slots, instances, snap rules, and lowering inputs. Script tooling may extract node-library metadata from C# source. Metadata must classify a node honestly as runtime-backed, projection-only, or unsupported/placeholder according to available evidence. A visible node name or generated `node_metadata.json` does not prove inventory, audio, spawning, scheduling, or any other runtime feature by itself.
+SagaScript owns the block palette, its categories and slots (`BehaviorBlocks.cs`). Script tooling may extract node-library metadata from C# source. Metadata must classify a node honestly as runtime-backed, projection-only, or unsupported/placeholder according to available evidence. A visible node name or generated `node_metadata.json` does not prove inventory, audio, spawning, scheduling, or any other runtime feature by itself.
 
 ## Safe patch application
 
@@ -43,39 +77,77 @@ High-level scripting contracts are the default authoring surface. Low-level life
 
 ## Current surface boundary
 
-The production `Code Box` presents canonical `C#` and
-`Blocks - Controlled C# authoring` tabs. Blocks shows the analyzed source as
-cards and offers exactly one kind of edit today: replacing the literal
-initializer of a constant.
+The production `Code Box` has three tabs: `C#`, `Blocks` and `Values`.
 
-A constant is a controlled field when it is declared `const` in a non-generic
-type, its type is `bool`, `int`, `float`, `double`, or `string`, and its
-initializer is one plain literal (an optional leading minus for numbers, a
-regular quoted string for text). Hexadecimal, verbatim, raw, interpolated, and
-computed initializers, and every other declaration, statement, and expression,
-stay opaque: they are shown and navigable but not editable from Blocks.
+**Blocks** shows each behavior class as its variables (fields) and its event
+methods (`OnStart` reads "When the game starts", `OnUpdate` "Every frame",
+`OnCreate` "When created", `OnDestroy` "When removed", a `[SagaAction("Jump")]`
+method "When Jump happens", and each of the behavior's own methods as
+"Function Name()"). Every statement becomes a block:
 
-An edit is planned by the language service, reviewed as a diff, and applied as
-one document transaction that replaces only the initializer bytes. It is
+- Templates with their own words: move, turn, go to, set size, show/hide, set
+  color, set active, remove, spawn, say (`Log.Info`), "when an input is
+  pressed/held", stop (`return;`).
+- Control: `if` and `if`/`else` (the else is a second arm of the same block),
+  `repeat N times` (`for (var i = 0; i < N; i++)`), other `for` loops, `while`,
+  `do`, `foreach`, `break` and `continue`.
+- Variables: `var name = value;`, set (`x = v;`), change (`x += v;`), and add or
+  take 1 (`x++;`, `x--;`).
+- Any method call: the method name followed by one box per argument.
+- Each second: "move x y z meters each second" and "turn x y z degrees each
+  second" write `Self.Move(1 * Time.Delta, 0, 0);` and
+  `Self.Rotate(0, 90 * Time.Delta, 0);`, so a behavior moves at the same speed
+  at any frame rate. Their boxes show the amount per second; C# written as
+  `N * deltaTime` shows as the same block. The plain "move by" and "turn by"
+  move once each time they run, which in "Every frame" is every frame.
+- Anything else still shows its C# in a block, so nothing is hidden.
+
+A value box holds any C# value: `90 * deltaTime` or `score > 10` can be edited
+in place. The language service accepts the new value only when it parses as one
+C# expression and the edited file adds no compile error. A `ref` or `out`
+argument is read-only. A field's starting value is edited the same way; fields
+can also be deleted (when unused) or added (number, text, or true or false).
+
+Every block gesture is a controlled C# edit: change a value, add a block from the
+palette (with nothing selected it goes to the end of the first event; with a
+block selected it goes right after it, or inside a selected container), drag a
+block where you let go, delete, move up or down, and add a missing event
+method. The language service plans the edit, the editor applies it only when
+the source is unchanged since the plan and the candidate adds no new compile
+error, and the result is one `Edit Blocks` undo step in the C# document. Blocks
+are never stored or run on their own; the C# file is the only source.
+
+The `Look` selector switches between three themes of the same blocks, each with
+its own fixed colors: Swiss label (white blocks, thin lines, a small category
+square, the default in the light editor), Code line (dark; each block reads as
+its line of C#, the default in the dark editor) and Soft puzzle (rounded blocks
+with a light category fill and a puzzle tab). Category chips above the palette
+show one category at a time. Under the blocks, the C# file is shown with the
+same colors: clicking a block highlights its lines, and clicking a line selects
+its block.
+
+**Values** lists the constants of the open file and edits one literal at a
+time. A constant is a controlled field when it is declared `const` in a
+non-generic type, its type is `bool`, `int`, `float`, `double`, or `string`, and
+its initializer is one plain literal (an optional leading minus for numbers, a
+regular quoted string for text). Other initializers stay read-only. An edit is
 refused when the value does not parse for the field type, when the candidate
 source introduces a new compile error or a disabled-package reference, or when
 the document, span checksum, or package generation changed after planning.
-Applied edits share Editor Undo/Redo with typed C# edits and are saved,
-compiled, and played like any other source change. Blocks never run and are
-never stored as a second source.
+
+Edits from both tabs share Editor Undo/Redo with typed C# edits and are saved,
+compiled, and played like any other source change.
 
 Code Box capability routing is explicit by module language. The C# backend supplies
 source editing, diagnostics, navigation, projection, and controlled-edit services.
 An unknown or unavailable language produces an unavailable view and never falls back
 silently to C#.
 
-The public `VisualBlocksEditor` surface is intentionally limited to `SagaEditor/VisualBlocks/Blocks/**`. Compiler, debugger, editor, graph, import, node, pin, type-system, evaluation, and runtime-host placeholder surfaces are not public contracts. Product integration emits read-only descriptor/evidence data from private implementation.
-
-| Surface | Contract reading |
-| --- | --- |
-| Block category, definition, kind, slot, instance, stack, script, snap rules, block IR, library, and lowering | The evidenced block-authoring contract. |
-| Read-only descriptor/evidence generation | Private product integration; derived evidence only. |
-| Compiler, debugger, graph editor/document, imports, nodes, pins, type system, evaluation, and runtime host | Absent from the Visual Blocks public contract. |
+The `VisualBlocksEditor` module keeps only the read-only script projection used
+by the Values tab. The earlier C++ block model (block definitions, stacks, snap
+rules, block IR and lowering) was removed because blocks are a view of C#, not
+a second model. Compiler, debugger, graph, node, pin, type-system, evaluation,
+and runtime-host surfaces do not exist.
 
 See [C# and Visual Blocks contracts](../reference/csharp-and-visual-blocks-contracts.md) for compatibility categories, projection/graph/IR boundaries, node levels, exact hash/span patching, staleness, compile, and runtime rules.
 

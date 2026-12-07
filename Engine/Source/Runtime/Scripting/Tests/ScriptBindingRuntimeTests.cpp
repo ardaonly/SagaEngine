@@ -450,10 +450,12 @@ void SetEnvironment(const char* name, const std::string& value)
 
 [[nodiscard]] int RunCommand(const std::string& command)
 {
-    const int status = std::system(command.c_str());
 #if defined(_WIN32)
-    return status;
+    // cmd.exe drops the first and last quote of a command that starts with
+    // one, so wrap the whole line in an extra pair.
+    return std::system(("\"" + command + "\"").c_str());
 #else
+    const int status = std::system(command.c_str());
     if (status == -1)
     {
         return status;
@@ -471,6 +473,10 @@ void ConfigureDotnetEnvironment()
     SetEnvironment(
         "SAGASCRIPT_RUNTIME_BRIDGE_ASSEMBLY",
         std::filesystem::path(SAGA_SCRIPT_RUNTIME_BRIDGE_ASSEMBLY));
+#if defined(SAGA_MANAGED_TOOL_STAGE)
+    // The wrapper's default stage path assumes another build folder layout.
+    SetEnvironment("SAGA_MANAGED_TOOL_STAGE", std::filesystem::path(SAGA_MANAGED_TOOL_STAGE));
+#endif
     SetEnvironment("DOTNET_ROOT", std::filesystem::path(SAGA_DOTNET_ROOT));
     SetEnvironment("DOTNET_CLI_HOME", "/tmp/sagascript-dotnet-home-native");
     SetEnvironment("NUGET_PACKAGES", std::filesystem::path(SAGA_NUGET_PACKAGES));
@@ -492,8 +498,12 @@ void ConfigureDotnetEnvironment()
 
 [[nodiscard]] std::filesystem::path SagaScriptExecutable()
 {
-    return std::filesystem::path(SAGA_SOURCE_ROOT) / "Tools" / "SagaScript" /
-        "sagascript";
+#if defined(_WIN32)
+    constexpr const char* kWrapper = "sagascript.cmd";
+#else
+    constexpr const char* kWrapper = "sagascript";
+#endif
+    return std::filesystem::path(SAGA_SOURCE_ROOT) / "Tools" / "SagaScript" / kWrapper;
 }
 
 [[nodiscard]] std::string RunnerProofSource()

@@ -56,6 +56,12 @@ public:
     [[nodiscard]] const std::vector<std::unique_ptr<SceneDocument>>& Scenes() const noexcept;
     [[nodiscard]] const std::vector<std::unique_ptr<CSharpSourceDocument>>& Scripts() const noexcept;
     [[nodiscard]] const std::vector<std::unique_ptr<InputMapDocument>>& InputMaps() const noexcept;
+    /// The C# file `fileName` in the project's script folder: its open
+    /// document when the file exists, otherwise a new file written with
+    /// `text` and opened. Null when no project is open, it has no script
+    /// folder, or the file cannot be written.
+    [[nodiscard]] CSharpSourceDocument* CreateOrOpenScript(
+        const std::string& fileName, const std::string& text);
     [[nodiscard]] const std::vector<ProjectSourceEntry>& SourceListing() const noexcept;
     /// Why the last OpenProject call failed; empty after a successful open.
     [[nodiscard]] const std::vector<DocumentDiagnostic>& LastOpenDiagnostics() const noexcept;

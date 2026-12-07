@@ -1,0 +1,1232 @@
+// SPDX-License-Identifier: MPL-2.0
+// BehaviorBlocks.cs
+// Blocks are a view of a behavior's C#: one statement is one block, and
+// every block edit is a text edit of that C#. Calls, assignments, local
+// variables, if/else, loops and returns all become blocks whose values can be
+// edited in place; a value that is not a plain literal is an expression slot
+// edited as C# text. Only statements with no block shape (try, switch,
+// lambdas...) stay read-only code blocks, which can still be moved or removed.
+
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
+
+namespace SagaScript;
+
+internal sealed class BlockEditException(string code, string message) : Exception(message)
+{
+    public string Code { get; } = code;
+}
+
+/// <summary>
+/// What a value box holds. Expression is any C# expression typed as text;
+/// Variable is the name of a field or local; Name is a new local's name.
+/// </summary>
+/// Rate is a number per second: the C# multiplies it by Time.Delta, so the
+/// block does the same thing at any frame rate.
+internal enum BlockSlotKind { Number, Text, Toggle, Color, Expression, Variable, Name, Rate }
+
+internal sealed record BlockSlotTemplate(string Name, BlockSlotKind Kind, string Default);
+
+/// <summary>
+/// One palette entry. <see cref="Target"/> is the call or assigned member a
+/// statement must start with to show as this block; <see cref="Code"/> is the
+/// C# written when the block is added, with {0}, {1}... for the slot values.
+/// Generic templates (if, repeat, let...) have no target: every statement of
+/// that shape shows as them.
+/// </summary>
+internal sealed record BlockTemplate(
+    string Id, string Category, string Label, string Target, BlockTemplateShape Shape,
+    string Code, BlockSlotTemplate[] Slots);
+
+internal enum BlockTemplateShape { Call, Assign, AssignVector, AssignColor, IfCall, Generic }
+
+internal static class BehaviorBlocks
+{
+    public static readonly string[] ColorNames =
+        ["White", "Black", "Gray", "Red", "Orange", "Yellow", "Gold", "Green", "Blue", "Purple", "Pink", "Clear"];
+
+    public const string Events = "Events", Control = "Control", Motion = "Motion", Looks = "Looks",
+        Game = "Game", Variables = "Variables", Code = "Code";
+
+    private static BlockSlotTemplate Number(string name, string value) => new(name, BlockSlotKind.Number, value);
+    private static BlockSlotTemplate Rate(string name, string value) => new(name, BlockSlotKind.Rate, value);
+    private static BlockSlotTemplate Text(string name, string value) => new(name, BlockSlotKind.Text, value);
+    private static BlockSlotTemplate Toggle(string name) => new(name, BlockSlotKind.Toggle, "true");
+    private static BlockSlotTemplate Condition(string value) => new("condition", BlockSlotKind.Expression, value);
+
+    public static readonly BlockTemplate[] Palette =
+    [
+        new("control.if", Control, "if {condition}", "", BlockTemplateShape.Generic,
+            "if ({0})\n{{\n}}", [Condition("true")]),
+        new("control.if-else", Control, "if {condition} else", "", BlockTemplateShape.Generic,
+            "if ({0})\n{{\n}}\nelse\n{{\n}}", [Condition("true")]),
+        new("control.repeat", Control, "repeat {times} times", "", BlockTemplateShape.Generic,
+            "for (var i = 0; i < {0}; i++)\n{{\n}}", [Number("times", "10")]),
+        new("control.if-pressed", Control, "when {action} is pressed", "Input.IsPressed", BlockTemplateShape.IfCall,
+            "if (Input.IsPressed({0}))\n{{\n}}", [Text("action", "Jump")]),
+        new("control.if-held", Control, "while {action} is held", "Input.IsHeld", BlockTemplateShape.IfCall,
+            "if (Input.IsHeld({0}))\n{{\n}}", [Text("action", "Jump")]),
+        new("control.stop", Control, "stop", "", BlockTemplateShape.Generic, "return;", []),
+        // Every frame wants these two: they move and turn by an amount each
+        // second instead of each frame.
+        new("motion.glide", Motion, "move {x} {y} {z} meters each second", "Self.Move", BlockTemplateShape.Call,
+            "Self.Move({0}, {1}, {2});", [Rate("x", "1"), Rate("y", "0"), Rate("z", "0")]),
+        new("motion.spin", Motion, "turn {x} {y} {z} degrees each second", "Self.Rotate", BlockTemplateShape.Call,
+            "Self.Rotate({0}, {1}, {2});", [Rate("x", "0"), Rate("y", "90"), Rate("z", "0")]),
+        new("motion.move", Motion, "move by {x} {y} {z}", "Self.Move", BlockTemplateShape.Call,
+            "Self.Move({0}, {1}, {2});", [Number("x", "0"), Number("y", "1"), Number("z", "0")]),
+        new("motion.rotate", Motion, "turn by {x} {y} {z} degrees", "Self.Rotate", BlockTemplateShape.Call,
+            "Self.Rotate({0}, {1}, {2});", [Number("x", "0"), Number("y", "90"), Number("z", "0")]),
+        new("motion.position", Motion, "go to {x} {y} {z}", "Self.Position", BlockTemplateShape.AssignVector,
+            "Self.Position = new Vector3({0}, {1}, {2});", [Number("x", "0"), Number("y", "0"), Number("z", "0")]),
+        new("motion.scale", Motion, "set size to {x} {y} {z}", "Self.Scale", BlockTemplateShape.AssignVector,
+            "Self.Scale = new Vector3({0}, {1}, {2});", [Number("x", "1"), Number("y", "1"), Number("z", "1")]),
+        new("looks.visible", Looks, "show {visible}", "Self.Visible", BlockTemplateShape.Assign,
+            "Self.Visible = {0};", [Toggle("visible")]),
+        new("looks.color", Looks, "set color to {color}", "Self.Color", BlockTemplateShape.AssignColor,
+            "Self.Color = Color.{0};", [new("color", BlockSlotKind.Color, "Gold")]),
+        new("game.say", Looks, "say {message}", "Log.Info", BlockTemplateShape.Call,
+            "Log.Info({0});", [Text("message", "Hello")]),
+        new("game.active", Game, "set active {active}", "Self.Active", BlockTemplateShape.Assign,
+            "Self.Active = {0};", [Toggle("active")]),
+        new("game.destroy", Game, "remove this object", "Self.Destroy", BlockTemplateShape.Call,
+            "Self.Destroy();", []),
+        new("game.spawn", Game, "spawn {name}", "World.Spawn", BlockTemplateShape.Call,
+            "World.Spawn({0});", [Text("name", "Cube")]),
+        new("variable.let", Variables, "let {name} = {value}", "", BlockTemplateShape.Generic,
+            "var {0} = {1};", [new("name", BlockSlotKind.Name, "value"), Number("value", "0")]),
+        new("variable.set", Variables, "set {variable} to {value}", "", BlockTemplateShape.Generic,
+            "{0} = {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "0")]),
+        new("variable.change", Variables, "change {variable} by {value}", "", BlockTemplateShape.Generic,
+            "{0} += {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "1")]),
+    ];
+
+    /// <summary>The events a behavior can react to, in the order they are shown.</summary>
+    public static readonly (string Method, string Label, string Signature)[] EventMethods =
+    [
+        ("OnCreate", "When created", "public override void OnCreate()"),
+        ("OnStart", "When the game starts", "public override void OnStart()"),
+        ("OnUpdate", "Every frame", "public override void OnUpdate(float deltaTime)"),
+        ("OnDestroy", "When removed", "public override void OnDestroy()"),
+    ];
+
+    private const string FieldsSegment = "@fields";
+    private const string ElseSegment = "e";
+
+    // ─── Describing one statement ───────────────────────────────────────────
+
+    /// <summary>One value box: the node it shows and the node an edit replaces.</summary>
+    private sealed record Slot(string Name, BlockSlotKind Kind, ExpressionSyntax Node, SyntaxNode EditTarget,
+        string Value, bool Editable);
+
+    /// <summary>A body a block holds: an if's then and else, a loop's body.</summary>
+    private sealed record Body(string Key, string Label, StatementSyntax Statement);
+
+    private sealed record Token(string Kind, string Text, int Slot = -1);
+
+    private sealed class Description
+    {
+        public string TemplateId = "";
+        public string Category = Code;
+        public string Label = "";
+        public List<Token> Words = [];
+        public List<Slot> Slots = [];
+        public List<Body> Bodies = [];
+        /// <summary>Where the C# shown on the block ends (a container shows only its header).</summary>
+        public int HeaderEnd;
+    }
+
+    private static Description Describe(StatementSyntax statement)
+    {
+        var description = DescribeShape(statement) ?? new Description { Words = [new Token("code", statement.ToString())] };
+        description.HeaderEnd = description.Bodies.Count > 0 ? description.Bodies[0].Statement.SpanStart : statement.Span.End;
+        if (statement is IfStatementSyntax { Else: not null } branch && description.Bodies.Count > 0)
+            description.HeaderEnd = description.Bodies[0].Statement.SpanStart;
+        return description;
+    }
+
+    private static Description? DescribeShape(StatementSyntax statement)
+    {
+        if (MatchTemplate(statement) is { } match) return match;
+        switch (statement)
+        {
+        case IfStatementSyntax branch:
+        {
+            var description = new Description { TemplateId = branch.Else is null ? "control.if" : "control.if-else", Category = Control };
+            description.Words.Add(new Token("kw", "if"));
+            AddSlot(description, "condition", BlockSlotKind.Expression, branch.Condition);
+            description.Bodies.Add(new Body("", "", branch.Statement));
+            if (branch.Else is { } otherwise) description.Bodies.Add(new Body(ElseSegment, "else", otherwise.Statement));
+            return description;
+        }
+        case WhileStatementSyntax loop:
+        {
+            var description = new Description { TemplateId = "control.while", Category = Control };
+            description.Words.Add(new Token("kw", "repeat while"));
+            AddSlot(description, "condition", BlockSlotKind.Expression, loop.Condition);
+            description.Bodies.Add(new Body("", "", loop.Statement));
+            return description;
+        }
+        case DoStatementSyntax loop:
+        {
+            var description = new Description { TemplateId = "control.do", Category = Control };
+            description.Words.Add(new Token("kw", "repeat, then check"));
+            AddSlot(description, "condition", BlockSlotKind.Expression, loop.Condition);
+            description.Bodies.Add(new Body("", "", loop.Statement));
+            return description;
+        }
+        case ForStatementSyntax loop:
+        {
+            var description = new Description { TemplateId = "control.for", Category = Control };
+            if (RepeatCount(loop) is { } count)
+            {
+                description.TemplateId = "control.repeat";
+                description.Words.Add(new Token("kw", "repeat"));
+                AddSlot(description, "times", BlockSlotKind.Number, count);
+                description.Words.Add(new Token("w", "times"));
+            }
+            else
+            {
+                description.Words.Add(new Token("kw", "for"));
+                description.Words.Add(new Token("code", Header(loop, loop.Statement)));
+            }
+            description.Bodies.Add(new Body("", "", loop.Statement));
+            return description;
+        }
+        case ForEachStatementSyntax loop:
+        {
+            var description = new Description { TemplateId = "control.for-each", Category = Control };
+            description.Words.Add(new Token("kw", "for each"));
+            description.Words.Add(new Token("var", loop.Identifier.Text));
+            description.Words.Add(new Token("w", "in"));
+            AddSlot(description, "list", BlockSlotKind.Expression, loop.Expression);
+            description.Bodies.Add(new Body("", "", loop.Statement));
+            return description;
+        }
+        case ReturnStatementSyntax { Expression: null }:
+            return new Description { TemplateId = "control.stop", Category = Control, Words = [new Token("kw", "stop")] };
+        case ReturnStatementSyntax { Expression: { } value }:
+        {
+            var description = new Description { TemplateId = "control.return", Category = Control };
+            description.Words.Add(new Token("kw", "return"));
+            AddSlot(description, "value", BlockSlotKind.Expression, value);
+            return description;
+        }
+        case BreakStatementSyntax:
+            return new Description { TemplateId = "control.break", Category = Control, Words = [new Token("kw", "stop repeating")] };
+        case ContinueStatementSyntax:
+            return new Description { TemplateId = "control.continue", Category = Control, Words = [new Token("kw", "next round")] };
+        case LocalDeclarationStatementSyntax { Declaration.Variables: [{ Initializer: { } initializer } variable] } local
+            when !local.UsingKeyword.IsKind(SyntaxKind.UsingKeyword) && local.AwaitKeyword == default:
+        {
+            var description = new Description { TemplateId = "variable.let", Category = Variables };
+            description.Words.Add(new Token("kw", local.IsConst ? "let constant" : "let"));
+            description.Words.Add(new Token("var", variable.Identifier.Text));
+            description.Words.Add(new Token("w", "="));
+            AddSlot(description, "value", BlockSlotKind.Number, initializer.Value);
+            return description;
+        }
+        case ExpressionStatementSyntax { Expression: var expression }:
+            return DescribeExpressionStatement(expression);
+        default:
+            return null;
+        }
+    }
+
+    private static Description? DescribeExpressionStatement(ExpressionSyntax expression)
+    {
+        switch (expression)
+        {
+        case AssignmentExpressionSyntax assignment:
+        {
+            var target = assignment.Left.ToString();
+            var description = new Description { Category = TargetCategory(target) };
+            switch (assignment.Kind())
+            {
+            case SyntaxKind.SimpleAssignmentExpression:
+                description.TemplateId = "variable.set";
+                description.Words.Add(new Token("kw", "set"));
+                description.Words.Add(new Token("var", target));
+                description.Words.Add(new Token("w", "to"));
+                break;
+            case SyntaxKind.AddAssignmentExpression:
+                description.TemplateId = "variable.change";
+                description.Words.Add(new Token("kw", "change"));
+                description.Words.Add(new Token("var", target));
+                description.Words.Add(new Token("w", "by"));
+                break;
+            case SyntaxKind.SubtractAssignmentExpression:
+                description.TemplateId = "variable.reduce";
+                description.Words.Add(new Token("kw", "reduce"));
+                description.Words.Add(new Token("var", target));
+                description.Words.Add(new Token("w", "by"));
+                break;
+            default:
+                description.TemplateId = "variable.update";
+                description.Words.Add(new Token("kw", "set"));
+                description.Words.Add(new Token("var", target));
+                description.Words.Add(new Token("w", assignment.OperatorToken.Text));
+                break;
+            }
+            AddSlot(description, "value", BlockSlotKind.Number, assignment.Right);
+            return description;
+        }
+        case PostfixUnaryExpressionSyntax { Operand: var operand } step
+            when step.IsKind(SyntaxKind.PostIncrementExpression) || step.IsKind(SyntaxKind.PostDecrementExpression):
+        {
+            var up = step.IsKind(SyntaxKind.PostIncrementExpression);
+            return new Description
+            {
+                TemplateId = up ? "variable.increase" : "variable.decrease",
+                Category = TargetCategory(operand.ToString()),
+                Words = [new Token("kw", up ? "add 1 to" : "take 1 from"), new Token("var", operand.ToString())],
+            };
+        }
+        case PrefixUnaryExpressionSyntax { Operand: var operand } step
+            when step.IsKind(SyntaxKind.PreIncrementExpression) || step.IsKind(SyntaxKind.PreDecrementExpression):
+        {
+            var up = step.IsKind(SyntaxKind.PreIncrementExpression);
+            return new Description
+            {
+                TemplateId = up ? "variable.increase" : "variable.decrease",
+                Category = TargetCategory(operand.ToString()),
+                Words = [new Token("kw", up ? "add 1 to" : "take 1 from"), new Token("var", operand.ToString())],
+            };
+        }
+        case InvocationExpressionSyntax call:
+        {
+            var callee = call.Expression.ToString();
+            var description = new Description { TemplateId = "call", Category = CallCategory(callee) };
+            description.Words.Add(new Token("fn", Flat(call.Expression)));
+            var index = 0;
+            foreach (var argument in call.ArgumentList.Arguments)
+            {
+                var name = argument.NameColon?.Name.Identifier.Text ?? "value" + (++index).ToString(CultureInfo.InvariantCulture);
+                if (argument.NameColon is not null) description.Words.Add(new Token("w", name + ":"));
+                AddSlot(description, name, BlockSlotKind.Expression, argument.Expression,
+                    editable: argument.RefKindKeyword == default);
+            }
+            return description;
+        }
+        case AwaitExpressionSyntax:
+        default:
+            return null;
+        }
+    }
+
+    /// <summary>A template whose call or target the statement starts with.</summary>
+    private static Description? MatchTemplate(StatementSyntax statement)
+    {
+        BlockTemplate? template = null;
+        ExpressionSyntax[] values = [];
+        StatementSyntax? body = null;
+        if (statement is IfStatementSyntax { Else: null } branch && branch.Condition is InvocationExpressionSyntax condition)
+        {
+            template = Palette.FirstOrDefault(item => item.Shape == BlockTemplateShape.IfCall &&
+                item.Target == Flat(condition.Expression) && item.Slots.Length == condition.ArgumentList.Arguments.Count);
+            values = condition.ArgumentList.Arguments.Select(item => item.Expression).ToArray();
+            body = branch.Statement;
+        }
+        else if (statement is ExpressionStatementSyntax { Expression: InvocationExpressionSyntax call })
+        {
+            values = call.ArgumentList.Arguments.Select(item => item.Expression).ToArray();
+            // A call whose values are all "N * Time.Delta" (or 0) is the
+            // each-second block; any other call is the plain one.
+            var perSecond = values.Any(IsRate) && values.All(item => PlainValue(BlockSlotKind.Rate, item).Value is not null);
+            template = Palette.FirstOrDefault(item => item.Shape == BlockTemplateShape.Call &&
+                item.Target == Flat(call.Expression) && item.Slots.Length == call.ArgumentList.Arguments.Count &&
+                item.Slots.Any(slot => slot.Kind == BlockSlotKind.Rate) == perSecond &&
+                call.ArgumentList.Arguments.All(argument => argument.NameColon is null && argument.RefKindKeyword == default));
+        }
+        else if (statement is ExpressionStatementSyntax
+                 { Expression: AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression } assignment })
+        {
+            var target = Flat(assignment.Left);
+            foreach (var candidate in Palette.Where(item => item.Target == target))
+            {
+                if (candidate.Shape is BlockTemplateShape.Assign or BlockTemplateShape.AssignColor)
+                {
+                    template = candidate;
+                    values = [assignment.Right];
+                    break;
+                }
+                if (candidate.Shape == BlockTemplateShape.AssignVector && assignment.Right is BaseObjectCreationExpressionSyntax
+                        { ArgumentList.Arguments.Count: 3 } creation &&
+                    (creation is ImplicitObjectCreationExpressionSyntax ||
+                     creation is ObjectCreationExpressionSyntax { Type: var created } && Flat(created) == "Vector3"))
+                {
+                    template = candidate;
+                    values = creation.ArgumentList!.Arguments.Select(item => item.Expression).ToArray();
+                    break;
+                }
+            }
+        }
+        if (template is null) return null;
+        var description = new Description { TemplateId = template.Id, Category = template.Category, Label = template.Label };
+        var slotIndex = 0;
+        foreach (var part in SplitLabel(template.Label))
+        {
+            if (part.StartsWith('{'))
+            {
+                var slot = template.Slots[slotIndex];
+                AddSlot(description, slot.Name, slot.Kind, values[slotIndex]);
+                ++slotIndex;
+            }
+            else
+            {
+                description.Words.Add(new Token(description.Words.Count == 0 && template.Shape == BlockTemplateShape.IfCall
+                    ? "kw" : "w", part));
+            }
+        }
+        if (body is not null) description.Bodies.Add(new Body("", "", body));
+        return description;
+    }
+
+    private static IEnumerable<string> SplitLabel(string label)
+    {
+        var start = 0;
+        while (start < label.Length)
+        {
+            var open = label.IndexOf('{', start);
+            if (open < 0) { yield return label[start..].Trim(); yield break; }
+            if (open > start && label[start..open].Trim() is { Length: > 0 } words) yield return words;
+            var close = label.IndexOf('}', open);
+            yield return label[open..(close + 1)];
+            start = close + 1;
+        }
+    }
+
+    private static void AddSlot(Description description, string name, BlockSlotKind kind, ExpressionSyntax node,
+        bool editable = true)
+    {
+        // A template slot keeps its kind only while the C# holds a plain value
+        // of that kind; anything else is an expression edited as C# text.
+        var (value, target) = PlainValue(kind, node);
+        if (value is null)
+        {
+            if (PlainValue(BlockSlotKind.Number, node) is ({ } number, var numberTarget) && kind == BlockSlotKind.Expression)
+                (kind, value, target) = (BlockSlotKind.Number, number, numberTarget);
+            else if (PlainValue(BlockSlotKind.Text, node) is ({ } text, var textTarget))
+                (kind, value, target) = (BlockSlotKind.Text, text, textTarget);
+            else if (PlainValue(BlockSlotKind.Toggle, node) is ({ } toggle, var toggleTarget))
+                (kind, value, target) = (BlockSlotKind.Toggle, toggle, toggleTarget);
+            else if (PlainValue(BlockSlotKind.Color, node) is ({ } color, var colorTarget))
+                (kind, value, target) = (BlockSlotKind.Color, color, colorTarget);
+            else
+            {
+                kind = BlockSlotKind.Expression;
+                value = node.ToString();
+                target = node;
+                editable &= !value.Contains('\n');
+            }
+        }
+        description.Words.Add(new Token("slot", value, description.Slots.Count));
+        description.Slots.Add(new Slot(name, kind, node, target, value, editable));
+    }
+
+    /// <summary>The plain value a typed box shows, and the node an edit replaces; null when it is not one.</summary>
+    private static (string? Value, SyntaxNode Target) PlainValue(BlockSlotKind kind, ExpressionSyntax value)
+    {
+        switch (kind)
+        {
+        case BlockSlotKind.Number:
+            var negative = false;
+            var number = value;
+            if (number is PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.UnaryMinusExpression } minus)
+            {
+                negative = true;
+                number = minus.Operand;
+            }
+            if (number is not LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NumericLiteralExpression } literal)
+                return (null, value);
+            var plain = Convert.ToDouble(literal.Token.Value, CultureInfo.InvariantCulture);
+            return ((negative ? -plain : plain).ToString("R", CultureInfo.InvariantCulture), value);
+        case BlockSlotKind.Rate:
+            if (PlainValue(BlockSlotKind.Number, value) is ({ } zero, _) && zero == "0") return ("0", value);
+            if (value is not BinaryExpressionSyntax { RawKind: (int)SyntaxKind.MultiplyExpression } product)
+                return (null, value);
+            var amount = IsDelta(product.Right) ? product.Left : IsDelta(product.Left) ? product.Right : null;
+            return amount is null ? (null, value) : (PlainValue(BlockSlotKind.Number, amount).Value, value);
+        case BlockSlotKind.Text:
+            return value is LiteralExpressionSyntax { RawKind: (int)SyntaxKind.StringLiteralExpression } text &&
+                   !text.Token.Text.StartsWith('@') && !text.Token.Text.StartsWith("\"\"\"", StringComparison.Ordinal)
+                ? (text.Token.ValueText, value) : (null, value);
+        case BlockSlotKind.Toggle:
+            return value.Kind() switch
+            {
+                SyntaxKind.TrueLiteralExpression => ("true", value),
+                SyntaxKind.FalseLiteralExpression => ("false", value),
+                _ => (null, value),
+            };
+        case BlockSlotKind.Color:
+            return value is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "Color" } } color &&
+                   ColorNames.Contains(color.Name.Identifier.Text)
+                ? (color.Name.Identifier.Text, color.Name) : (null, value);
+        default:
+            return (null, value);
+        }
+    }
+
+    /// <summary>Time.Delta, or OnUpdate's deltaTime parameter.</summary>
+    private static bool IsDelta(ExpressionSyntax value) =>
+        Flat(value) is "Time.Delta" or "deltaTime";
+
+    private static bool IsRate(ExpressionSyntax value) =>
+        value is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.MultiplyExpression } product &&
+        (IsDelta(product.Left) || IsDelta(product.Right));
+
+    /// <summary>The count of a plain "for (var i = 0; i &lt; N; i++)" loop.</summary>
+    private static ExpressionSyntax? RepeatCount(ForStatementSyntax loop)
+    {
+        if (loop.Declaration is not { Variables: [{ Initializer.Value: LiteralExpressionSyntax start } counter] } ||
+            start.Token.ValueText != "0" || loop.Initializers.Count != 0 || loop.Incrementors.Count != 1 ||
+            loop.Condition is not BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LessThanExpression } test ||
+            test.Left is not IdentifierNameSyntax { Identifier.Text: var tested } || tested != counter.Identifier.Text)
+            return null;
+        var step = loop.Incrementors[0];
+        var counts = step switch
+        {
+            PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PostIncrementExpression, Operand: IdentifierNameSyntax name } =>
+                name.Identifier.Text == tested,
+            PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PreIncrementExpression, Operand: IdentifierNameSyntax name } =>
+                name.Identifier.Text == tested,
+            _ => false,
+        };
+        return counts ? test.Right : null;
+    }
+
+    private static string Header(StatementSyntax statement, StatementSyntax body) =>
+        statement.ToString()[..(body.SpanStart - statement.SpanStart)].Trim();
+
+    private static string TargetCategory(string target)
+    {
+        if (target.StartsWith("Self.", StringComparison.Ordinal))
+        {
+            var member = target["Self.".Length..];
+            if (member is "Position" or "Rotation" or "Scale") return Motion;
+            if (member is "Color" or "Visible") return Looks;
+            return Game;
+        }
+        return Variables;
+    }
+
+    private static string CallCategory(string callee)
+    {
+        var flat = string.Concat(callee.Where(c => !char.IsWhiteSpace(c)));
+        var root = flat.StartsWith("Context.", StringComparison.Ordinal) ? flat["Context.".Length..] : flat;
+        if (root.StartsWith("Self.", StringComparison.Ordinal))
+            return root is "Self.Move" or "Self.Rotate" || root.StartsWith("Self.LookAt", StringComparison.Ordinal) ? Motion : Game;
+        if (root.StartsWith("State.", StringComparison.Ordinal) || root.StartsWith("Configuration.", StringComparison.Ordinal))
+            return Variables;
+        if (root.StartsWith("Log.", StringComparison.Ordinal) || root.StartsWith("Sound.", StringComparison.Ordinal) ||
+            root.StartsWith("Audio.", StringComparison.Ordinal))
+            return Looks;
+        if (root.StartsWith("Input.", StringComparison.Ordinal)) return Control;
+        return Game;
+    }
+
+    private static string Flat(SyntaxNode node) => string.Concat(node.ToString().Where(c => !char.IsWhiteSpace(c)));
+
+    // ─── Code tokens ────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The block's C# header as coloured tokens, with each value box as one
+    /// slot token: what the Code line theme draws.
+    /// </summary>
+    private static List<Token> CodeTokens(StatementSyntax statement, Description description)
+    {
+        var tokens = new List<Token>();
+        var end = description.HeaderEnd;
+        var emitted = new HashSet<int>();
+        SyntaxToken previous = default;
+        foreach (var token in statement.DescendantTokens())
+        {
+            if (token.SpanStart >= end) break;
+            var slot = description.Slots.FindIndex(item => item.Node.Span.Contains(token.Span));
+            if (previous != default && (previous.HasTrailingTrivia || token.HasLeadingTrivia) &&
+                (previous.TrailingTrivia.Concat(token.LeadingTrivia).Any(trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia) ||
+                    trivia.IsKind(SyntaxKind.EndOfLineTrivia))))
+                tokens.Add(new Token("p", " "));
+            previous = token;
+            if (slot >= 0)
+            {
+                if (!emitted.Add(slot))
+                {
+                    if (tokens.Count > 0 && tokens[^1].Kind == "p" && tokens[^1].Text == " ") tokens.RemoveAt(tokens.Count - 1);
+                    continue;
+                }
+                tokens.Add(new Token("slot", description.Slots[slot].Value, slot));
+                continue;
+            }
+            tokens.Add(new Token(TokenKind(token), token.Text));
+        }
+        return tokens;
+    }
+
+    private static string TokenKind(SyntaxToken token)
+    {
+        if (token.IsKind(SyntaxKind.TrueKeyword) || token.IsKind(SyntaxKind.FalseKeyword) || token.IsKind(SyntaxKind.NullKeyword))
+            return "num";
+        if (SyntaxFacts.IsKeywordKind(token.Kind()) || SyntaxFacts.IsContextualKeyword(token.Kind())) return "kw";
+        if (token.IsKind(SyntaxKind.NumericLiteralToken)) return "num";
+        if (token.IsKind(SyntaxKind.StringLiteralToken) || token.IsKind(SyntaxKind.CharacterLiteralToken) ||
+            token.IsKind(SyntaxKind.InterpolatedStringStartToken) || token.IsKind(SyntaxKind.InterpolatedStringTextToken) ||
+            token.IsKind(SyntaxKind.InterpolatedStringEndToken))
+            return "str";
+        if (token.IsKind(SyntaxKind.IdentifierToken))
+        {
+            if (token.Text is "var" or "nameof" or "await" && token.Parent is IdentifierNameSyntax) return "kw";
+            var next = token.GetNextToken();
+            if (next.IsKind(SyntaxKind.OpenParenToken)) return "fn";
+            var previous = token.GetPreviousToken();
+            if (!previous.IsKind(SyntaxKind.DotToken) && token.Text.Length > 0 && char.IsUpper(token.Text[0]) &&
+                next.IsKind(SyntaxKind.DotToken))
+                return "type";
+            return "var";
+        }
+        return "p";
+    }
+
+    // ─── Projection ─────────────────────────────────────────────────────────
+
+    public static JsonObject Project(SyntaxNode root, SourceText text)
+    {
+        var behaviors = new JsonArray();
+        foreach (var type in root.DescendantNodes().OfType<ClassDeclarationSyntax>()
+                     .Where(SagaBaseTypes.DerivesFromBehavior))
+        {
+            var events = new JsonArray();
+            var missing = new JsonArray();
+            var shown = new HashSet<MethodDeclarationSyntax>();
+            foreach (var (name, label, _) in EventMethods)
+            {
+                var method = FindEventMethod(type, name);
+                if (method is null) { missing.Add(name); continue; }
+                shown.Add(method);
+                events.Add(ProjectMethod(type, method, name, label, "event", text));
+            }
+            foreach (var method in type.Members.OfType<MethodDeclarationSyntax>())
+            {
+                if (shown.Contains(method) || method.Body is null) continue;
+                if (ActionId(method) is { } action)
+                    events.Add(ProjectMethod(type, method, method.Identifier.Text, $"When {action} happens", "action", text));
+                else if (!method.Modifiers.Any(SyntaxKind.OverrideKeyword) && IsUniqueName(type, method))
+                    events.Add(ProjectMethod(type, method, method.Identifier.Text,
+                        $"Function {method.Identifier.Text}{method.ParameterList}", "function", text));
+            }
+            behaviors.Add(new JsonObject
+            {
+                ["type"] = type.Identifier.Text,
+                ["events"] = events,
+                ["missingEvents"] = missing,
+                ["variables"] = ProjectFields(type, text),
+            });
+        }
+        return new JsonObject { ["behaviors"] = behaviors, ["palette"] = PaletteJson() };
+    }
+
+    private static bool IsUniqueName(ClassDeclarationSyntax type, MethodDeclarationSyntax method) =>
+        type.Members.OfType<MethodDeclarationSyntax>().Count(item => item.Identifier.Text == method.Identifier.Text) == 1;
+
+    private static JsonArray ProjectFields(ClassDeclarationSyntax type, SourceText text)
+    {
+        var fields = new JsonArray();
+        foreach (var (field, variable) in Fields(type))
+        {
+            var description = new Description { Category = Variables };
+            if (variable.Initializer is { } initializer)
+                AddSlot(description, "value", BlockSlotKind.Number, initializer.Value);
+            var span = text.Lines.GetLinePositionSpan(field.Span);
+            var slots = SlotsJson(description);
+            fields.Add(new JsonObject
+            {
+                ["id"] = type.Identifier.Text + "/" + FieldsSegment + "/" + variable.Identifier.Text,
+                ["name"] = variable.Identifier.Text,
+                ["type"] = field.Declaration.Type.ToString(),
+                ["constant"] = field.Modifiers.Any(SyntaxKind.ConstKeyword),
+                ["slots"] = slots,
+                ["startLine"] = span.Start.Line + 1,
+                ["endLine"] = span.End.Line + 1,
+            });
+        }
+        return fields;
+    }
+
+    private static IEnumerable<(FieldDeclarationSyntax Field, VariableDeclaratorSyntax Variable)> Fields(ClassDeclarationSyntax type) =>
+        type.Members.OfType<FieldDeclarationSyntax>()
+            .Where(field => !field.Modifiers.Any(SyntaxKind.StaticKeyword) || field.Modifiers.Any(SyntaxKind.ConstKeyword))
+            .SelectMany(field => field.Declaration.Variables.Select(variable => (field, variable)));
+
+    private static JsonArray PaletteJson()
+    {
+        var palette = new JsonArray();
+        foreach (var template in Palette)
+        {
+            var slots = new JsonArray();
+            foreach (var slot in template.Slots)
+                slots.Add(new JsonObject { ["name"] = slot.Name, ["kind"] = slot.Kind.ToString(), ["default"] = slot.Default });
+            var code = StatementCode(template, template.Slots.Select(slot =>
+                slot.Kind == BlockSlotKind.Variable ? "score" : slot.Default).ToArray());
+            var statement = SyntaxFactory.ParseStatement(code);
+            var description = Describe(statement);
+            palette.Add(new JsonObject
+            {
+                ["templateId"] = template.Id,
+                ["category"] = template.Category,
+                ["label"] = template.Label,
+                ["container"] = description.Bodies.Count > 0,
+                ["code"] = template.Code.Replace("{{", "{", StringComparison.Ordinal).Replace("}}", "}", StringComparison.Ordinal),
+                ["slots"] = slots,
+                ["words"] = TokensJson(description.Words),
+                ["tokens"] = TokensJson(CodeTokens(statement, description)),
+                ["bodies"] = description.Bodies.Count,
+            });
+        }
+        return palette;
+    }
+
+    private static JsonObject ProjectMethod(ClassDeclarationSyntax type, MethodDeclarationSyntax method,
+        string name, string label, string kind, SourceText text)
+    {
+        var id = type.Identifier.Text + "/" + name;
+        var span = text.Lines.GetLinePositionSpan(method.Span);
+        return new JsonObject
+        {
+            ["id"] = id,
+            ["event"] = name,
+            ["label"] = label,
+            ["kind"] = kind,
+            ["blocks"] = ProjectStatements(id, method.Body?.Statements ?? default, text),
+            ["opaque"] = method.Body is null,
+            ["startLine"] = span.Start.Line + 1,
+        };
+    }
+
+    private static JsonArray ProjectStatements(string parentId, IReadOnlyList<StatementSyntax> statements, SourceText text)
+    {
+        var blocks = new JsonArray();
+        for (var index = 0; index < statements.Count; ++index)
+            blocks.Add(ProjectStatement(parentId + "/" + index.ToString(CultureInfo.InvariantCulture), statements[index], text));
+        return blocks;
+    }
+
+    private static JsonObject ProjectStatement(string id, StatementSyntax statement, SourceText text)
+    {
+        var span = text.Lines.GetLinePositionSpan(statement.Span);
+        var description = Describe(statement);
+        var bodies = new JsonArray();
+        JsonArray children = [];
+        foreach (var body in description.Bodies)
+        {
+            var bodyId = body.Key.Length == 0 ? id : id + "/" + body.Key;
+            var blocks = ProjectStatements(bodyId, BodyStatements(body.Statement), text);
+            if (body.Key.Length == 0) children = blocks.DeepClone().AsArray();
+            bodies.Add(new JsonObject { ["key"] = body.Key, ["label"] = body.Label, ["id"] = bodyId, ["blocks"] = blocks });
+        }
+        return new JsonObject
+        {
+            ["id"] = id,
+            ["templateId"] = description.TemplateId,
+            ["category"] = description.Category,
+            ["label"] = description.Label,
+            ["code"] = statement.ToString(),
+            ["words"] = TokensJson(description.Words),
+            ["tokens"] = TokensJson(CodeTokens(statement, description)),
+            ["slots"] = SlotsJson(description),
+            ["children"] = children,
+            ["bodies"] = bodies,
+            ["container"] = description.Bodies.Count > 0,
+            ["startLine"] = span.Start.Line + 1,
+            ["endLine"] = span.End.Line + 1,
+        };
+    }
+
+    private static JsonArray TokensJson(IEnumerable<Token> tokens)
+    {
+        var array = new JsonArray();
+        foreach (var token in tokens)
+        {
+            var json = new JsonObject { ["t"] = token.Kind, ["x"] = token.Text };
+            if (token.Slot >= 0) json["slot"] = token.Slot;
+            array.Add(json);
+        }
+        return array;
+    }
+
+    private static JsonArray SlotsJson(Description description)
+    {
+        var slots = new JsonArray();
+        foreach (var slot in description.Slots)
+            slots.Add(new JsonObject
+            {
+                ["name"] = slot.Name,
+                ["kind"] = slot.Kind.ToString(),
+                ["value"] = slot.Value,
+                ["editable"] = slot.Editable,
+            });
+        return slots;
+    }
+
+    private static IReadOnlyList<StatementSyntax> BodyStatements(StatementSyntax body) =>
+        body is BlockSyntax block ? block.Statements : new[] { body };
+
+    // ─── Values ─────────────────────────────────────────────────────────────
+
+    /// <summary>A box value as C#: numbers become float literals, text a string literal.</summary>
+    private static string FormatSlot(BlockSlotKind kind, string value)
+    {
+        switch (kind)
+        {
+        case BlockSlotKind.Number:
+            if (!double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ||
+                !double.IsFinite(number) || Math.Abs(number) > float.MaxValue)
+                // Not a number: it may still be an expression such as "Speed * 2".
+                return FormatSlot(BlockSlotKind.Expression, value);
+            if (number == Math.Floor(number) && Math.Abs(number) < 1e9)
+                return ((long)number).ToString(CultureInfo.InvariantCulture);
+            var formatted = ((float)number).ToString("R", CultureInfo.InvariantCulture);
+            return formatted.Contains('.') || formatted.Contains('E') ? formatted + "f" : formatted;
+        case BlockSlotKind.Rate:
+        {
+            var amount = FormatSlot(BlockSlotKind.Number, value);
+            if (amount == "0") return "0";
+            // An expression amount keeps its own precedence: (speed + 1) * Time.Delta.
+            var plain = double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+            return (plain ? amount : "(" + amount + ")") + " * Time.Delta";
+        }
+        case BlockSlotKind.Text:
+            return SymbolDisplay.FormatLiteral(value, quote: true);
+        case BlockSlotKind.Toggle:
+            return value switch
+            {
+                "true" => "true",
+                "false" => "false",
+                _ => throw new BlockEditException("Blocks.InvalidValue", $"'{value}' is not true or false."),
+            };
+        case BlockSlotKind.Color:
+            return ColorNames.Contains(value) ? value :
+                throw new BlockEditException("Blocks.InvalidValue", $"'{value}' is not a color name.");
+        case BlockSlotKind.Expression:
+        {
+            var trimmed = value.Trim();
+            if (trimmed.Length == 0)
+                throw new BlockEditException("Blocks.InvalidValue", "Type a value.");
+            var expression = SyntaxFactory.ParseExpression(trimmed);
+            if (expression.FullSpan.Length != trimmed.Length || expression.ContainsDiagnostics ||
+                expression.ContainsDirectives || trimmed.Contains('\n'))
+                throw new BlockEditException("Blocks.InvalidValue", $"'{trimmed}' is not a C# value.");
+            return trimmed;
+        }
+        case BlockSlotKind.Variable:
+        case BlockSlotKind.Name:
+        {
+            var trimmed = value.Trim();
+            var expression = SyntaxFactory.ParseExpression(trimmed);
+            var plainName = expression is IdentifierNameSyntax ||
+                kind == BlockSlotKind.Variable && expression is MemberAccessExpressionSyntax access &&
+                access.DescendantNodesAndSelf().All(node => node is MemberAccessExpressionSyntax or IdentifierNameSyntax or ThisExpressionSyntax);
+            if (trimmed.Length == 0 || expression.FullSpan.Length != trimmed.Length || expression.ContainsDiagnostics || !plainName)
+                throw new BlockEditException("Blocks.InvalidValue", $"'{trimmed}' is not a variable name.");
+            return trimmed;
+        }
+        default:
+            throw new BlockEditException("Blocks.InvalidValue", "Unknown value kind.");
+        }
+    }
+
+    // ─── Edits ──────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Applies one block operation and returns the new C#. Operations:
+    /// <c>setSlot</c> (blockId, slot, value), <c>insert</c> (parentId, index,
+    /// templateId, optional values), <c>delete</c> (blockId), <c>move</c>
+    /// (blockId, parentId, index counted after the block is taken out),
+    /// <c>addEvent</c> (typeName, event) and <c>addVariable</c> (typeName,
+    /// name, valueKind). A parent is an event id such as <c>Door/OnUpdate</c>,
+    /// a container block id (its first body) or a container id followed by
+    /// <c>/e</c> (an if's else). A field is <c>Door/@fields/Speed</c>.
+    /// </summary>
+    public static string Apply(string source, JsonObject operation)
+    {
+        var kind = operation["kind"]?.GetValue<string>() ?? "";
+        return kind switch
+        {
+            "setSlot" => SetSlot(source, Required(operation, "blockId"),
+                operation["slot"]?.GetValue<int>() ?? -1,
+                // Empty is a value too (empty text); each slot kind decides whether it accepts it.
+                operation["value"]?.GetValue<string>() ??
+                    throw new BlockEditException("Blocks.InvalidOperation", "The block operation needs 'value'.")),
+            "insert" => InsertTemplate(source, Required(operation, "parentId"), TargetIndex(operation),
+                Template(Required(operation, "templateId")), Values(operation)),
+            "delete" => DeleteBlock(source, Required(operation, "blockId")),
+            "move" => Move(source, Required(operation, "blockId"), Required(operation, "parentId"), TargetIndex(operation)),
+            "addEvent" => AddEvent(source, Required(operation, "typeName"), Required(operation, "event")),
+            "addVariable" => AddVariable(source, Required(operation, "typeName"), Required(operation, "name"),
+                operation["valueKind"]?.GetValue<string>() ?? "Number"),
+            _ => throw new BlockEditException("Blocks.UnknownOperation", $"Unknown block operation '{kind}'."),
+        };
+    }
+
+    private static string Required(JsonObject operation, string name) =>
+        operation[name]?.GetValue<string>() is { Length: > 0 } value ? value :
+        throw new BlockEditException("Blocks.InvalidOperation", $"The block operation needs '{name}'.");
+
+    private static int TargetIndex(JsonObject operation) => operation["index"]?.GetValue<int>() ?? int.MaxValue;
+
+    private static string?[] Values(JsonObject operation) =>
+        operation["values"] is JsonArray values ? values.Select(item => item?.GetValue<string>()).ToArray() : [];
+
+    private static BlockTemplate Template(string id) => Palette.FirstOrDefault(item => item.Id == id) ??
+        throw new BlockEditException("Blocks.UnknownTemplate", $"There is no block '{id}'.");
+
+    private static string StatementCode(BlockTemplate template, IReadOnlyList<string> values) =>
+        string.Format(CultureInfo.InvariantCulture, template.Code, values.Cast<object>().ToArray());
+
+    private static SyntaxNode Parse(string source) =>
+        CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot();
+
+    private static string SetSlot(string source, string blockId, int slot, string value)
+    {
+        var root = Parse(source);
+        Description description;
+        if (FieldId(blockId) is { } field)
+        {
+            var (_, variable) = FindField(root, field.Type, field.Name);
+            description = new Description();
+            if (variable.Initializer is null)
+                throw new BlockEditException("Blocks.InvalidSlot", $"{field.Name} has no starting value to change.");
+            AddSlot(description, "value", BlockSlotKind.Number, variable.Initializer.Value);
+        }
+        else
+        {
+            description = Describe(FindStatement(root, blockId));
+        }
+        if (slot < 0 || slot >= description.Slots.Count)
+            throw new BlockEditException("Blocks.InvalidSlot", $"Block '{blockId}' has no value {slot}.");
+        var target = description.Slots[slot];
+        if (!target.Editable)
+            throw new BlockEditException("Blocks.ReadOnlySlot", "This value can only be changed in C#.");
+        var replacement = FormatSlot(target.Kind, value);
+        return source.Remove(target.EditTarget.SpanStart, target.EditTarget.Span.Length)
+            .Insert(target.EditTarget.SpanStart, replacement);
+    }
+
+    private static string InsertTemplate(string source, string parentId, int index, BlockTemplate template,
+        IReadOnlyList<string?> overrides)
+    {
+        var root = Parse(source);
+        var values = new string[template.Slots.Length];
+        for (var slot = 0; slot < template.Slots.Length; ++slot)
+        {
+            var definition = template.Slots[slot];
+            var given = slot < overrides.Count ? overrides[slot] : null;
+            values[slot] = definition.Kind switch
+            {
+                BlockSlotKind.Name => FormatSlot(BlockSlotKind.Name, given ?? UniqueLocalName(root, parentId, definition.Default)),
+                BlockSlotKind.Variable => FormatSlot(BlockSlotKind.Variable, given ?? DefaultVariable(root, parentId)),
+                _ => FormatSlot(definition.Kind, given ?? definition.Default),
+            };
+        }
+        return Insert(source, parentId, index, StatementCode(template, values));
+    }
+
+    private static string UniqueLocalName(SyntaxNode root, string parentId, string wanted)
+    {
+        var method = FindMethod(root, parentId);
+        var taken = method.DescendantNodes().OfType<VariableDeclaratorSyntax>().Select(item => item.Identifier.Text)
+            .Concat(method.ParameterList.Parameters.Select(item => item.Identifier.Text)).ToHashSet(StringComparer.Ordinal);
+        if (method.Parent is ClassDeclarationSyntax type)
+            taken.UnionWith(Fields(type).Select(item => item.Variable.Identifier.Text));
+        var name = wanted;
+        for (var number = 2; taken.Contains(name); ++number)
+            name = wanted + number.ToString(CultureInfo.InvariantCulture);
+        return name;
+    }
+
+    private static string DefaultVariable(SyntaxNode root, string parentId)
+    {
+        var method = FindMethod(root, parentId);
+        if (method.Parent is ClassDeclarationSyntax type &&
+            Fields(type).FirstOrDefault(item => !item.Field.Modifiers.Any(SyntaxKind.ConstKeyword) &&
+                                                !item.Field.Modifiers.Any(SyntaxKind.ReadOnlyKeyword)) is
+            { Variable: { } variable })
+            return variable.Identifier.Text;
+        throw new BlockEditException("Blocks.NoVariable", "Make a variable first.");
+    }
+
+    private static string Insert(string source, string parentId, int index, string code)
+    {
+        var root = Parse(source);
+        var body = FindBody(root, parentId);
+        if (body is not BlockSyntax block)
+            return Insert(WrapInBraces(source, body), parentId, index, code);
+        var text = SourceText.From(source);
+        var statements = block.Statements;
+        index = Math.Clamp(index, 0, statements.Count);
+        var braceLine = text.Lines.GetLineFromPosition(block.OpenBraceToken.SpanStart);
+        var braceIndent = Indentation(source, braceLine.Start);
+        string indent;
+        int position;
+        if (statements.Count > 0)
+        {
+            var sibling = statements[Math.Min(index, statements.Count - 1)];
+            var siblingLine = text.Lines.GetLineFromPosition(sibling.SpanStart);
+            if (siblingLine.LineNumber == braceLine.LineNumber)
+                return Insert(SplitOneLineBody(source, block), parentId, index, code);
+            indent = Indentation(source, siblingLine.Start);
+            position = index < statements.Count
+                ? text.Lines.GetLineFromPosition(statements[index].SpanStart).Start
+                : text.Lines.GetLineFromPosition(statements[^1].Span.End).EndIncludingLineBreak;
+        }
+        else
+        {
+            indent = braceIndent + "    ";
+            var closeLine = text.Lines.GetLineFromPosition(block.CloseBraceToken.SpanStart);
+            if (closeLine.LineNumber == braceLine.LineNumber)
+            {
+                // "{ }" on one line: open it up.
+                var start = block.OpenBraceToken.Span.End;
+                var replaced = "\n" + Indent(code, indent) + braceIndent;
+                return source.Remove(start, block.CloseBraceToken.SpanStart - start).Insert(start, replaced);
+            }
+            position = closeLine.Start;
+        }
+        var lineBreak = position > 0 && position <= source.Length && source[position - 1] != '\n' ? "\n" : "";
+        return source.Insert(position, lineBreak + Indent(code, indent));
+    }
+
+    /// <summary>"{ A(); B(); }" on one line becomes one statement per line, so blocks can go between them.</summary>
+    private static string SplitOneLineBody(string source, BlockSyntax block)
+    {
+        var text = SourceText.From(source);
+        var braceIndent = Indentation(source, text.Lines.GetLineFromPosition(block.OpenBraceToken.SpanStart).Start);
+        var builder = new StringBuilder("\n");
+        foreach (var statement in block.Statements)
+            builder.Append(Indent(statement.ToString(), braceIndent + "    "));
+        builder.Append(braceIndent);
+        var start = block.OpenBraceToken.Span.End;
+        return source.Remove(start, block.CloseBraceToken.SpanStart - start).Insert(start, builder.ToString());
+    }
+
+    /// <summary>"if (x) A();" or "else if" gets braces, so it can hold more than one block.</summary>
+    private static string WrapInBraces(string source, StatementSyntax body)
+    {
+        var text = SourceText.From(source);
+        var owner = body.Parent is ElseClauseSyntax clause ? (SyntaxNode)clause : body.Parent!;
+        var indent = Indentation(source, text.Lines.GetLineFromPosition(owner.SpanStart).Start);
+        var inner = string.Join('\n', body.ToString().Split('\n').Select(line => line.TrimEnd('\r'))
+            .Select((line, number) => number == 0 ? line : "    " + line));
+        var wrapped = "\n" + indent + "{\n" + indent + "    " + inner + "\n" + indent + "}";
+        var start = body.SpanStart;
+        // Keep "if (x)" on its line; the braces start on the next one.
+        var before = start;
+        while (before > 0 && source[before - 1] is ' ' or '\t' or '\r' or '\n') --before;
+        return source.Remove(before, body.Span.End - before).Insert(before, wrapped);
+    }
+
+    private static string Indent(string code, string indent) =>
+        string.Concat(code.Split('\n').Select(line => line.TrimEnd('\r').Length == 0 ? "\n" : indent + line.TrimEnd('\r') + "\n"));
+
+    private static string Indentation(string source, int lineStart)
+    {
+        var end = lineStart;
+        while (end < source.Length && (source[end] == ' ' || source[end] == '\t')) ++end;
+        return source[lineStart..end];
+    }
+
+    private static string DeleteBlock(string source, string blockId)
+    {
+        if (FieldId(blockId) is { } field)
+        {
+            var (declaration, variable) = FindField(Parse(source), field.Type, field.Name);
+            if (declaration.Declaration.Variables.Count > 1)
+                throw new BlockEditException("Blocks.Unsupported", "Declare this variable on its own line first.");
+            return RemoveLines(source, declaration);
+        }
+        return Delete(source, blockId, out _);
+    }
+
+    private static string RemoveLines(string source, SyntaxNode node)
+    {
+        var text = SourceText.From(source);
+        var first = text.Lines.GetLineFromPosition(node.SpanStart);
+        var last = text.Lines.GetLineFromPosition(node.Span.End);
+        var ownsLines = source[first.Start..node.SpanStart].All(char.IsWhiteSpace) &&
+            source[node.Span.End..last.End].All(char.IsWhiteSpace);
+        return ownsLines
+            ? source.Remove(first.Start, last.EndIncludingLineBreak - first.Start)
+            : source.Remove(node.SpanStart, node.Span.Length);
+    }
+
+    private static string Delete(string source, string blockId, out string removedCode)
+    {
+        var statement = FindStatement(Parse(source), blockId);
+        var text = SourceText.From(source);
+        var first = text.Lines.GetLineFromPosition(statement.SpanStart);
+        var indent = Indentation(source, first.Start);
+        removedCode = string.Join('\n', statement.ToString().Split('\n')
+            .Select(line => line.TrimEnd('\r'))
+            .Select((line, index) => index == 0 ? line : line.StartsWith(indent, StringComparison.Ordinal) ? line[indent.Length..] : line.TrimStart()));
+        // The only statement of "if (x) A();" or an else: leave an empty body.
+        if (statement.Parent is not BlockSyntax)
+        {
+            var start = statement.SpanStart;
+            var before = start;
+            while (before > 0 && source[before - 1] is ' ' or '\t') --before;
+            return source.Remove(start, statement.Span.Length).Insert(start, "{ }");
+        }
+        return RemoveLines(source, statement);
+    }
+
+    private static string Move(string source, string blockId, string parentId, int index)
+    {
+        if (parentId == blockId || parentId.StartsWith(blockId + "/", StringComparison.Ordinal))
+            throw new BlockEditException("Blocks.InvalidMove", "A block cannot move inside itself.");
+        // Taking the block out shifts the ids of later siblings in the same body.
+        var removed = Delete(source, blockId, out var code);
+        return Insert(removed, ShiftAfterRemoval(parentId, blockId), index, code);
+    }
+
+    private static string ShiftAfterRemoval(string id, string removedId)
+    {
+        var cut = removedId.LastIndexOf('/');
+        var removedParent = removedId[..cut] + "/";
+        var removedIndex = int.Parse(removedId[(cut + 1)..], CultureInfo.InvariantCulture);
+        if (!id.StartsWith(removedParent, StringComparison.Ordinal)) return id;
+        var rest = id[removedParent.Length..];
+        var slash = rest.IndexOf('/');
+        var head = slash < 0 ? rest : rest[..slash];
+        if (!int.TryParse(head, NumberStyles.None, CultureInfo.InvariantCulture, out var index) || index <= removedIndex)
+            return id;
+        return removedParent + (index - 1).ToString(CultureInfo.InvariantCulture) + (slash < 0 ? "" : rest[slash..]);
+    }
+
+    private static string AddEvent(string source, string typeName, string eventName)
+    {
+        var root = Parse(source);
+        var type = BehaviorType(root, typeName);
+        if (FindEventMethod(type, eventName) is not null)
+            throw new BlockEditException("Blocks.EventExists", $"{typeName} already has {eventName}.");
+        var signature = EventMethods.FirstOrDefault(item => item.Method == eventName).Signature ??
+            throw new BlockEditException("Blocks.UnknownEvent", $"There is no event '{eventName}'.");
+        return InsertMember(source, type, $"{signature}\n{{\n}}", atStart: false);
+    }
+
+    private static string AddVariable(string source, string typeName, string name, string valueKind)
+    {
+        var root = Parse(source);
+        var type = BehaviorType(root, typeName);
+        name = FormatSlot(BlockSlotKind.Name, name);
+        if (Fields(type).Any(item => item.Variable.Identifier.Text == name) ||
+            type.Members.OfType<MethodDeclarationSyntax>().Any(item => item.Identifier.Text == name))
+            throw new BlockEditException("Blocks.NameTaken", $"{typeName} already has '{name}'.");
+        var declaration = valueKind switch
+        {
+            "Number" => $"private float {name} = 0;",
+            "Text" => $"private string {name} = \"\";",
+            "Toggle" => $"private bool {name} = false;",
+            _ => throw new BlockEditException("Blocks.InvalidValue", $"'{valueKind}' is not a variable kind."),
+        };
+        return InsertMember(source, type, declaration, atStart: true);
+    }
+
+    private static string InsertMember(string source, ClassDeclarationSyntax type, string member, bool atStart)
+    {
+        var text = SourceText.From(source);
+        var openLine = text.Lines.GetLineFromPosition(type.OpenBraceToken.SpanStart);
+        var closeLine = text.Lines.GetLineFromPosition(type.CloseBraceToken.SpanStart);
+        if (closeLine.LineNumber == openLine.LineNumber)
+            throw new BlockEditException("Blocks.Unsupported", "Put the class braces on their own lines first.");
+        var memberIndent = Indentation(source, text.Lines.GetLineFromPosition(type.SpanStart).Start) + "    ";
+        if (atStart)
+        {
+            var lastField = type.Members.OfType<FieldDeclarationSyntax>().LastOrDefault();
+            var position = lastField is null
+                ? openLine.EndIncludingLineBreak
+                : text.Lines.GetLineFromPosition(lastField.Span.End).EndIncludingLineBreak;
+            var gap = lastField is null && type.Members.Count > 0 ? "\n" : "";
+            return source.Insert(position, Indent(member, memberIndent) + gap);
+        }
+        var separator = type.Members.Count > 0 ? "\n" : "";
+        return source.Insert(closeLine.Start, separator + Indent(member, memberIndent));
+    }
+
+    // ─── Ids ────────────────────────────────────────────────────────────────
+
+    private static (string Type, string Name)? FieldId(string id)
+    {
+        var parts = id.Split('/');
+        return parts.Length == 3 && parts[1] == FieldsSegment ? (parts[0], parts[2]) : null;
+    }
+
+    private static (FieldDeclarationSyntax, VariableDeclaratorSyntax) FindField(SyntaxNode root, string typeName, string name)
+    {
+        var type = BehaviorType(root, typeName);
+        foreach (var item in Fields(type))
+            if (item.Variable.Identifier.Text == name) return item;
+        throw new BlockEditException("Blocks.UnknownBlock", $"There is no variable '{name}'.");
+    }
+
+    private static ClassDeclarationSyntax BehaviorType(SyntaxNode root, string name) =>
+        root.DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .FirstOrDefault(type => type.Identifier.Text == name && SagaBaseTypes.DerivesFromBehavior(type)) ??
+        throw new BlockEditException("Blocks.UnknownBehavior", $"There is no behavior '{name}'.");
+
+    private static MethodDeclarationSyntax? FindEventMethod(ClassDeclarationSyntax type, string name) =>
+        type.Members.OfType<MethodDeclarationSyntax>().FirstOrDefault(method =>
+            method.Identifier.Text == name && method.Modifiers.Any(SyntaxKind.OverrideKeyword));
+
+    private static string? ActionId(MethodDeclarationSyntax method) =>
+        method.AttributeLists.SelectMany(list => list.Attributes)
+            .Where(attribute => attribute.Name.ToString() is "SagaAction" or "SagaActionAttribute")
+            .Select(attribute => attribute.ArgumentList?.Arguments.FirstOrDefault()?.Expression)
+            .OfType<LiteralExpressionSyntax>().Select(literal => literal.Token.ValueText).FirstOrDefault();
+
+    private static MethodDeclarationSyntax FindMethod(SyntaxNode root, string id)
+    {
+        var parts = id.Split('/');
+        if (parts.Length < 2) throw new BlockEditException("Blocks.UnknownBlock", $"There is no block '{id}'.");
+        var type = BehaviorType(root, parts[0]);
+        var methods = type.Members.OfType<MethodDeclarationSyntax>().Where(item => item.Identifier.Text == parts[1]).ToList();
+        var method = methods.FirstOrDefault(item => item.Modifiers.Any(SyntaxKind.OverrideKeyword)) ??
+            (methods.Count == 1 ? methods[0] : null);
+        return method is { Body: not null } ? method :
+            throw new BlockEditException("Blocks.UnknownBlock", $"There is no event '{parts[0]}/{parts[1]}'.");
+    }
+
+    /// <summary>The body a parent id names: an event, a container's first body, or "/e" for its else.</summary>
+    private static StatementSyntax FindBody(SyntaxNode root, string parentId)
+    {
+        StatementSyntax body = FindMethod(root, parentId).Body!;
+        var parts = parentId.Split('/');
+        for (var position = 2; position < parts.Length; ++position)
+        {
+            var statements = BodyStatements(body);
+            if (!int.TryParse(parts[position], NumberStyles.None, CultureInfo.InvariantCulture, out var index) ||
+                index >= statements.Count)
+                throw new BlockEditException("Blocks.UnknownBlock", $"There is no block '{parentId}'.");
+            var bodies = Describe(statements[index]).Bodies;
+            var key = position + 1 < parts.Length && parts[position + 1] == ElseSegment ? ElseSegment : "";
+            if (key.Length > 0) ++position;
+            body = bodies.FirstOrDefault(item => item.Key == key)?.Statement ??
+                throw new BlockEditException("Blocks.NotAContainer", "Blocks can only go inside a container block.");
+        }
+        return body;
+    }
+
+    private static StatementSyntax FindStatement(SyntaxNode root, string blockId)
+    {
+        var cut = blockId.LastIndexOf('/');
+        if (cut < 0) throw new BlockEditException("Blocks.UnknownBlock", $"There is no block '{blockId}'.");
+        var statements = BodyStatements(FindBody(root, blockId[..cut]));
+        if (!int.TryParse(blockId[(cut + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var index) ||
+            index >= statements.Count)
+            throw new BlockEditException("Blocks.UnknownBlock", $"There is no block '{blockId}'.");
+        return statements[index];
+    }
+}

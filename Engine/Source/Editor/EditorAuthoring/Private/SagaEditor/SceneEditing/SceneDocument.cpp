@@ -607,6 +607,57 @@ bool SceneDocument::SetParent(std::string_view entityId,
     return RefreshReadModel();
 }
 
+bool SceneDocument::AddComponent(std::string_view entityId, std::string_view componentJson)
+{
+    Json component;
+    try { component = Json::parse(componentJson); }
+    catch (const Json::exception&) { return false; }
+    if (!component.is_object() || !component.contains("type")) return false;
+    auto next = impl_->root;
+    auto* entity = FindEntityJson(next, entityId);
+    if (!entity) return false;
+    (*entity)["components"].push_back(std::move(component));
+    // A second component of a type is refused by the validator.
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+    return RefreshReadModel();
+}
+
+bool SceneDocument::RemoveComponent(std::string_view entityId, std::string_view type)
+{
+    if (type == "Transform") return false;
+    auto next = impl_->root;
+    auto* entity = FindEntityJson(next, entityId);
+    if (!entity) return false;
+    auto& components = (*entity)["components"];
+    const auto before = components.size();
+    components.erase(std::remove_if(components.begin(), components.end(), [type](const Json& component)
+        { return component.value("type", std::string{}) == type; }), components.end());
+    if (components.size() == before) return false;
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+    return RefreshReadModel();
+}
+
+bool SceneDocument::SetComponentProperty(std::string_view entityId, std::string_view type,
+                                         std::string_view property, std::string_view valueJson)
+{
+    if (property.empty() || property == "type") return false;
+    Json value;
+    try { value = Json::parse(valueJson); }
+    catch (const Json::exception&) { return false; }
+    auto next = impl_->root;
+    auto* entity = FindEntityJson(next, entityId);
+    if (!entity) return false;
+    for (auto& component : (*entity)["components"])
+    {
+        if (component.value("type", std::string{}) != type) continue;
+        if (component.contains(property) && component[std::string(property)] == value) return false;
+        component[std::string(property)] = std::move(value);
+        if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+        return RefreshReadModel();
+    }
+    return false;
+}
+
 DocumentSaveStatus SceneDocument::Save() { return impl_->text.Save(); }
 bool SceneDocument::Reload() { return impl_->text.Reload() && RefreshReadModel(); }
 DocumentExternalChangeState SceneDocument::CheckExternalChange() { return impl_->text.CheckExternalChange(); }

@@ -41,7 +41,13 @@
     }
   ],
   "schemaVersion": 0,
-  "scriptFolders": [],
+  "scriptFolders": [
+    {
+      "id": "empty-project.scripts",
+      "kind": "csharp",
+      "path": "Scripts"
+    }
+  ],
   "statePolicies": [
     {
       "classification": "SourceTruth",

@@ -107,7 +107,7 @@ public static unsafe class NativeBridge
 
         try
         {
-            if (callbacks is not null && callbacks->Version != 3)
+            if (callbacks is not null && callbacks->Version != NativeCallbackTable.CurrentVersion)
             {
                 WriteError(errorBuffer, errorBufferLength, "Native callback table version mismatch.");
                 return BridgeStatus.InvalidArgument;
@@ -193,7 +193,7 @@ public static unsafe class NativeBridge
                 instance.OnStart();
                 break;
             case 2:
-                instance.OnUpdate(deltaTime);
+                instance.RunUpdate(deltaTime);
                 break;
             case 3:
                 instance.OnDestroy();
@@ -210,6 +210,62 @@ public static unsafe class NativeBridge
             WriteError(errorBuffer, errorBufferLength, ex.GetType().Name + ": " + ex.Message);
             return BridgeStatus.ManagedException;
         }
+    }
+
+    /// <summary>
+    /// Calls OnUpdate on every instance in one crossing from native code. Stops at
+    /// the first instance that throws, or when the native host raises
+    /// <paramref name="abortFlag"/> because an engine call failed; the index of
+    /// that instance is written to <paramref name="failedIndex"/>.
+    /// </summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static int InvokeUpdateBatch(
+        long* instanceHandles,
+        int count,
+        float deltaTime,
+        int* abortFlag,
+        int* failedIndex,
+        byte* errorBuffer,
+        int errorBufferLength)
+    {
+        if (failedIndex is null || (instanceHandles is null && count > 0) || count < 0)
+        {
+            WriteError(errorBuffer, errorBufferLength, "Update batch arguments are invalid.");
+            return BridgeStatus.InvalidArgument;
+        }
+
+        *failedIndex = -1;
+        lock (Sync)
+        {
+            for (var index = 0; index < count; ++index)
+            {
+                if (!Instances.TryGetValue(instanceHandles[index], out var instance))
+                {
+                    *failedIndex = index;
+                    WriteError(errorBuffer, errorBufferLength, "Script instance handle is invalid.");
+                    return BridgeStatus.InvalidArgument;
+                }
+
+                try
+                {
+                    instance.RunUpdate(deltaTime);
+                }
+                catch (Exception ex)
+                {
+                    *failedIndex = index;
+                    WriteError(errorBuffer, errorBufferLength, ex.GetType().Name + ": " + ex.Message);
+                    return BridgeStatus.ManagedException;
+                }
+
+                if (abortFlag is not null && *abortFlag != 0)
+                {
+                    *failedIndex = index;
+                    return BridgeStatus.Ok;
+                }
+            }
+        }
+
+        return BridgeStatus.Ok;
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
@@ -250,42 +306,20 @@ public static unsafe class NativeBridge
 
         try
         {
-            var methods = instance.GetType()
-                .GetMethods(BindingFlags.Instance | BindingFlags.Public)
-                .Where(method => string.Equals(method.Name, managedMethodName, StringComparison.Ordinal))
-                .ToArray();
-            if (methods.Length == 0)
+            var binding = ActionBindings.ForUiAction(instance.GetType(), managedMethodName);
+            if (binding.Status != BridgeStatus.Ok)
             {
-                WriteError(errorBuffer, errorBufferLength, "UI named action method was not found.");
-                return BridgeStatus.UiNamedActionMethodMissing;
+                WriteError(errorBuffer, errorBufferLength, binding.Error);
+                return binding.Status;
             }
 
-            var validMethods = methods.Where(IsValidUiNamedActionMethod).ToArray();
-            if (validMethods.Length != 1)
-            {
-                WriteError(
-                    errorBuffer,
-                    errorBufferLength,
-                    "UI named action method must be public instance void/bool Method(UiNamedActionContext).");
-                return BridgeStatus.UiNamedActionInvalidSignature;
-            }
-
-            var returnValue = validMethods[0].Invoke(instance, new object[] { context });
-            if (validMethods[0].ReturnType == typeof(bool) &&
-                returnValue is bool handled &&
-                !handled)
+            if (!binding.Invoke(instance, context))
             {
                 WriteError(errorBuffer, errorBufferLength, "UI named action method returned false.");
                 return BridgeStatus.UiNamedActionReturnedFalse;
             }
 
             return BridgeStatus.Ok;
-        }
-        catch (TargetInvocationException ex)
-        {
-            var inner = ex.InnerException ?? ex;
-            WriteError(errorBuffer, errorBufferLength, inner.GetType().Name + ": " + inner.Message);
-            return BridgeStatus.ManagedException;
         }
         catch (Exception ex)
         {
@@ -322,36 +356,16 @@ public static unsafe class NativeBridge
 
         try
         {
-            var methods = instance.GetType()
-                .GetMethods(BindingFlags.Instance | BindingFlags.Public)
-                .Where(method => string.Equals(method.Name, managedMethodName, StringComparison.Ordinal))
-                .ToArray();
-            if (methods.Length == 0)
+            var binding = ActionBindings.ForNamedAction(
+                instance.GetType(), managedMethodName, managedActionId);
+            if (binding.Status != BridgeStatus.Ok)
             {
-                WriteError(errorBuffer, errorBufferLength, "Named action method was not found.");
-                return BridgeStatus.NamedActionMethodMissing;
+                WriteError(errorBuffer, errorBufferLength, binding.Error);
+                return binding.Status;
             }
 
-            var valid = methods.Where(method =>
-                method.ReturnType == typeof(void) &&
-                method.GetParameters().Length == 0 &&
-                method.GetCustomAttribute<SagaActionAttribute>() is { } attribute &&
-                string.Equals(attribute.ActionId, managedActionId, StringComparison.Ordinal)).ToArray();
-            if (valid.Length != 1)
-            {
-                WriteError(errorBuffer, errorBufferLength,
-                    "Named action must be one public instance void method with a matching SagaAction attribute.");
-                return BridgeStatus.NamedActionInvalidContract;
-            }
-
-            valid[0].Invoke(instance, null);
+            binding.Invoke(instance);
             return BridgeStatus.Ok;
-        }
-        catch (TargetInvocationException ex)
-        {
-            var inner = ex.InnerException ?? ex;
-            WriteError(errorBuffer, errorBufferLength, inner.GetType().Name + ": " + inner.Message);
-            return BridgeStatus.ManagedException;
         }
         catch (Exception ex)
         {
@@ -397,44 +411,15 @@ public static unsafe class NativeBridge
 
         try
         {
-            var methods = instance.GetType()
-                .GetMethods(BindingFlags.Instance | BindingFlags.Public)
-                .Where(method => string.Equals(method.Name, managedMethodName, StringComparison.Ordinal))
-                .ToArray();
-            if (methods.Length == 0)
+            var binding = ActionBindings.ForInt32Binary(instance.GetType(), managedMethodName);
+            if (binding.Status != BridgeStatus.Ok)
             {
-                WriteError(errorBuffer, errorBufferLength, "Int32 binary method was not found.");
-                return BridgeStatus.Int32BinaryMethodMissing;
+                WriteError(errorBuffer, errorBufferLength, binding.Error);
+                return binding.Status;
             }
 
-            var validMethods = methods.Where(IsValidInt32BinaryMethod).ToArray();
-            if (validMethods.Length != 1)
-            {
-                WriteError(
-                    errorBuffer,
-                    errorBufferLength,
-                    "Int32 binary method must be public instance int Method(int, int).");
-                return BridgeStatus.Int32BinaryInvalidSignature;
-            }
-
-            var returnValue = validMethods[0].Invoke(instance, new object[] { left, right });
-            if (returnValue is not int intValue)
-            {
-                WriteError(
-                    errorBuffer,
-                    errorBufferLength,
-                    "Int32 binary method returned a non-int value.");
-                return BridgeStatus.Int32BinaryInvalidSignature;
-            }
-
-            *result = intValue;
+            *result = binding.Invoke(instance, left, right);
             return BridgeStatus.Ok;
-        }
-        catch (TargetInvocationException ex)
-        {
-            var inner = ex.InnerException ?? ex;
-            WriteError(errorBuffer, errorBufferLength, inner.GetType().Name + ": " + inner.Message);
-            return BridgeStatus.ManagedException;
         }
         catch (Exception ex)
         {
@@ -452,23 +437,6 @@ public static unsafe class NativeBridge
         }
 
         return BridgeStatus.Ok;
-    }
-
-    private static bool IsValidUiNamedActionMethod(MethodInfo method)
-    {
-        var parameters = method.GetParameters();
-        return parameters.Length == 1 &&
-            parameters[0].ParameterType == typeof(UiNamedActionContext) &&
-            (method.ReturnType == typeof(void) || method.ReturnType == typeof(bool));
-    }
-
-    private static bool IsValidInt32BinaryMethod(MethodInfo method)
-    {
-        var parameters = method.GetParameters();
-        return parameters.Length == 2 &&
-            parameters[0].ParameterType == typeof(int) &&
-            parameters[1].ParameterType == typeof(int) &&
-            method.ReturnType == typeof(int);
     }
 
     private static string ReadUtf8(byte* value)

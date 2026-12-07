@@ -32,23 +32,34 @@ void CSharpScriptHost::Impl::RecordDiagnostic(InstanceState& state, ScriptDiagno
     diagnostic.metadata["classId"] = state.classId;
     diagnostic.metadata["scriptId"] = state.scriptId;
     state.pendingDiagnostics.push_back(std::move(diagnostic));
+    if (updateBatchActive)
+    {
+        updateBatchAbort = 1;
+    }
 }
 
 [[nodiscard]] bool CSharpScriptHost::Impl::RequireCapability(InstanceState& state,
                                                              std::string_view capability,
-                                                             std::string operation)
+                                                             std::string_view operation)
 {
     if (capability == kCapabilityStatePort && options.grantStatePortAccess)
     {
         return true;
     }
-    if (state.grantedCapabilities.find(std::string(capability)) != state.grantedCapabilities.end())
+    for (const auto hit : state.grantedCapabilityHits)
     {
-        return true;
+        if (hit == capability)
+            return true;
     }
-    if ((capability == kCapabilityTransformRead || capability == kCapabilityTransformWrite) &&
-        state.grantedCapabilities.contains(std::string(kCapabilityTransformReadWrite)))
+    const std::string capabilityName(capability);
+    const bool granted =
+        state.grantedCapabilities.contains(capabilityName) ||
+        ((capability == kCapabilityTransformRead || capability == kCapabilityTransformWrite) &&
+         state.grantedCapabilities.contains(std::string(kCapabilityTransformReadWrite)));
+    if (granted)
     {
+        // Callers pass the static capability constants, so the view stays valid.
+        state.grantedCapabilityHits.push_back(capability);
         return true;
     }
 
@@ -57,7 +68,7 @@ void CSharpScriptHost::Impl::RecordDiagnostic(InstanceState& state, ScriptDiagno
         "Script capability denied",
         "Managed script attempted an engine operation without a granted capability.");
     diagnostic.metadata["capability"] = std::string(capability);
-    diagnostic.metadata["operation"] = std::move(operation);
+    diagnostic.metadata["operation"] = std::string(operation);
     RecordDiagnostic(state, std::move(diagnostic));
     return false;
 }
@@ -68,12 +79,22 @@ void CSharpScriptHost::Impl::RecordDiagnostic(InstanceState& state, ScriptDiagno
 {
     if (state.operationCatalog != nullptr)
     {
+        for (const auto& admitted : state.admittedOperationIds)
+        {
+            if (admitted == operationId.value)
+                return true;
+        }
         const auto decision = OperationAdmissionEvaluator::Evaluate(
             {*state.operationCatalog, state.grantedCapabilities,
              state.packageGenerationId, state.packageGenerationHash,
              runtimeBinding}, operationId);
         if (decision.allowed)
+        {
+            // Catalog, grants and generation are fixed per instance, so the
+            // decision for this operation cannot change later.
+            state.admittedOperationIds.push_back(operationId.value);
             return true;
+        }
         auto diagnostic = MakeDiagnostic(
             ScriptHostDiagnostics::OperationAdmissionDenied,
             "Semantic operation denied",
@@ -102,7 +123,7 @@ void CSharpScriptHost::Impl::RecordDiagnostic(InstanceState& state, ScriptDiagno
     return false;
 }
 
-[[nodiscard]] bool CSharpScriptHost::Impl::RequireWorld(InstanceState& state, std::string operation)
+[[nodiscard]] bool CSharpScriptHost::Impl::RequireWorld(InstanceState& state, std::string_view operation)
 {
     if (options.world != nullptr)
     {
@@ -113,13 +134,13 @@ void CSharpScriptHost::Impl::RecordDiagnostic(InstanceState& state, ScriptDiagno
         ScriptHostDiagnostics::ScriptWorldUnavailable,
         "Script world unavailable",
         "Managed script attempted a world operation without an engine world facade.");
-    diagnostic.metadata["operation"] = std::move(operation);
+    diagnostic.metadata["operation"] = std::string(operation);
     RecordDiagnostic(state, std::move(diagnostic));
     return false;
 }
 
 [[nodiscard]] bool CSharpScriptHost::Impl::RequireStatePort(InstanceState& state,
-                                                            std::string operation)
+                                                            std::string_view operation)
 {
     if (options.statePort != nullptr)
     {
@@ -129,7 +150,7 @@ void CSharpScriptHost::Impl::RecordDiagnostic(InstanceState& state, ScriptDiagno
         ScriptHostDiagnostics::ScriptStatePortUnavailable,
         "Script state port unavailable",
         "Managed script attempted a state operation without an application state facade.");
-    diagnostic.metadata["operation"] = std::move(operation);
+    diagnostic.metadata["operation"] = std::string(operation);
     RecordDiagnostic(state, std::move(diagnostic));
     return false;
 }
@@ -397,10 +418,10 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
     if (!RequireCapability(*state, kCapabilityConfiguration, "Configuration.GetInt32"))
         return NativeCallbackStatus::CapabilityDenied;
+    if (state->instanceConfiguration == nullptr) return NativeCallbackStatus::OperationFailed;
     try
     {
-        const auto configuration =
-            nlohmann::json::parse(state->instanceConfigurationCanonicalJson);
+        const auto& configuration = *state->instanceConfiguration;
         const auto item = configuration.find(key);
         if (item == configuration.end() || !item->is_number_integer())
             return NativeCallbackStatus::OperationFailed;
@@ -421,10 +442,10 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
     if (!RequireCapability(*state, kCapabilityConfiguration, "Configuration.GetDouble"))
         return NativeCallbackStatus::CapabilityDenied;
+    if (state->instanceConfiguration == nullptr) return NativeCallbackStatus::OperationFailed;
     try
     {
-        const auto configuration =
-            nlohmann::json::parse(state->instanceConfigurationCanonicalJson);
+        const auto& configuration = *state->instanceConfiguration;
         const auto item = configuration.find(key);
         if (item == configuration.end() || !item->is_number())
             return NativeCallbackStatus::OperationFailed;
@@ -446,10 +467,10 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
     if (!RequireCapability(*state, kCapabilityConfiguration, "Configuration.GetString"))
         return NativeCallbackStatus::CapabilityDenied;
+    if (state->instanceConfiguration == nullptr) return NativeCallbackStatus::OperationFailed;
     try
     {
-        const auto configuration =
-            nlohmann::json::parse(state->instanceConfigurationCanonicalJson);
+        const auto& configuration = *state->instanceConfiguration;
         const auto item = configuration.find(key);
         return item != configuration.end() && item->is_string()
             ? CopyString(item->get<std::string>(), buffer, length)
@@ -491,6 +512,108 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     const auto result = options.inputPort->GetValue(StateContext(*state), actionId);
     if (!result.Succeeded()) return NativeCallbackStatus::OperationFailed;
     *value = result.value;
+    return NativeCallbackStatus::Ok;
+}
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::QueryBehaviorEntitiesFromManaged(
+    const std::int64_t contextHandle, const char* classId, std::int64_t* entities,
+    const int capacity, int* total)
+{
+    if (classId == nullptr || total == nullptr || capacity < 0 ||
+        (entities == nullptr && capacity > 0))
+        return NativeCallbackStatus::InvalidArgument;
+    *total = 0;
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityEntityLookup, "World.Query"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "World.Query")) return NativeCallbackStatus::WorldUnavailable;
+
+    const auto byClass = instancesByClass.find(classId);
+    if (byClass == instancesByClass.end()) return NativeCallbackStatus::Ok;
+    int found = 0;
+    for (const auto& member : byClass->second)
+    {
+        const auto entity = member.entity;
+        if (entity.value == 0 || !options.world->Exists(entity)) continue;
+        if (found < capacity) entities[found] = static_cast<std::int64_t>(entity.value);
+        ++found;
+    }
+    *total = found;
+    return NativeCallbackStatus::Ok;
+}
+
+namespace
+{
+/// Shared argument check for the batch position calls.
+[[nodiscard]] bool ValidBatch(const std::int64_t* entities, const int count,
+                              const void* positions) noexcept
+{
+    return count >= 0 && (count == 0 || (entities != nullptr && positions != nullptr));
+}
+} // namespace
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::GetEntityPositionsFromManaged(
+    const std::int64_t contextHandle, const std::int64_t* entities, const int count,
+    float* positions)
+{
+    if (!ValidBatch(entities, count, positions)) return NativeCallbackStatus::InvalidArgument;
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!AdmitOperation(*state, kGetPositionOperation, "Entity.GetPosition"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "Entity.GetPosition")) return NativeCallbackStatus::WorldUnavailable;
+
+    for (int index = 0; index < count; ++index)
+    {
+        if (entities[index] <= 0)
+        {
+            RecordInvalidEntityHandle(*state, entities[index], "Entity.GetPosition");
+            return NativeCallbackStatus::InvalidEntity;
+        }
+        auto result = options.world->GetPosition(
+            ScriptEntityHandle{static_cast<std::uint64_t>(entities[index])});
+        if (!result.Succeeded())
+        {
+            RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+            return NativeCallbackStatus::InvalidEntity;
+        }
+        positions[index * 3] = result.position.x;
+        positions[index * 3 + 1] = result.position.y;
+        positions[index * 3 + 2] = result.position.z;
+    }
+    return NativeCallbackStatus::Ok;
+}
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::SetEntityPositionsFromManaged(
+    const std::int64_t contextHandle, const std::int64_t* entities, const int count,
+    const float* positions)
+{
+    if (!ValidBatch(entities, count, positions)) return NativeCallbackStatus::InvalidArgument;
+    for (int index = 0; index < count * 3; ++index)
+        if (!std::isfinite(positions[index])) return NativeCallbackStatus::InvalidArgument;
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!AdmitOperation(*state, kSetPositionOperation, "Entity.SetPosition"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "Entity.SetPosition")) return NativeCallbackStatus::WorldUnavailable;
+
+    for (int index = 0; index < count; ++index)
+    {
+        if (entities[index] <= 0)
+        {
+            RecordInvalidEntityHandle(*state, entities[index], "Entity.SetPosition");
+            return NativeCallbackStatus::InvalidEntity;
+        }
+        auto result = options.world->SetPosition(
+            ScriptEntityHandle{static_cast<std::uint64_t>(entities[index])},
+            ScriptVector3{positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]});
+        if (!result.Succeeded())
+        {
+            RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+            return NativeCallbackStatus::InvalidEntity;
+        }
+    }
     return NativeCallbackStatus::Ok;
 }
 
@@ -791,6 +914,195 @@ int CSharpScriptHost::Impl::StatePortAvailableCallback(std::int64_t contextHandl
     }
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::AdmitEntityOperation(
+    const std::int64_t contextHandle, const std::int64_t entityHandle,
+    const std::string_view capability, const std::string_view operation, InstanceState*& state)
+{
+    state = FindInstanceByContext(contextHandle);
+    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, capability, operation))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, operation)) return NativeCallbackStatus::WorldUnavailable;
+    if (entityHandle <= 0)
+    {
+        RecordInvalidEntityHandle(*state, entityHandle, std::string(operation));
+        return NativeCallbackStatus::InvalidEntity;
+    }
+    return NativeCallbackStatus::Ok;
+}
+
+namespace
+{
+[[nodiscard]] bool AllFinite(const float x, const float y, const float z, const float w) noexcept
+{
+    return std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(w);
+}
+
+[[nodiscard]] std::string_view VectorOperationName(const int property, const bool write) noexcept
+{
+    switch (static_cast<EntityVectorProperty>(property))
+    {
+    case EntityVectorProperty::Rotation: return write ? "Entity.SetRotation" : "Entity.GetRotation";
+    case EntityVectorProperty::Scale: return write ? "Entity.SetScale" : "Entity.GetScale";
+    case EntityVectorProperty::Color: return write ? "Entity.SetColor" : "Entity.GetColor";
+    }
+    return {};
+}
+
+[[nodiscard]] std::string_view VectorCapability(const int property, const bool write) noexcept
+{
+    if (static_cast<EntityVectorProperty>(property) == EntityVectorProperty::Color)
+        return kCapabilityAppearance;
+    return write ? kCapabilityTransformWrite : kCapabilityTransformRead;
+}
+} // namespace
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::SetEntityVectorFromManaged(
+    const std::int64_t contextHandle, const std::int64_t entityHandle, const int property,
+    const float x, const float y, const float z, const float w)
+{
+    const auto operation = VectorOperationName(property, true);
+    if (operation.empty() || !AllFinite(x, y, z, w)) return NativeCallbackStatus::InvalidArgument;
+    InstanceState* state = nullptr;
+    const auto admitted = AdmitEntityOperation(
+        contextHandle, entityHandle, VectorCapability(property, true), operation, state);
+    if (admitted != NativeCallbackStatus::Ok) return admitted;
+
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(entityHandle)};
+    ScriptHostOperationResult result;
+    switch (static_cast<EntityVectorProperty>(property))
+    {
+    case EntityVectorProperty::Rotation:
+    {
+        const float length = std::sqrt(x * x + y * y + z * z + w * w);
+        if (length < 1.0e-6F) return NativeCallbackStatus::InvalidArgument;
+        result = options.world->SetRotation(entity, {x / length, y / length, z / length, w / length});
+        break;
+    }
+    case EntityVectorProperty::Scale:
+        result = options.world->SetScale(entity, {x, y, z});
+        break;
+    case EntityVectorProperty::Color:
+        result = options.world->SetColor(entity, {x, y, z, w});
+        break;
+    }
+    if (!result.Succeeded())
+    {
+        RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+        return NativeCallbackStatus::InvalidEntity;
+    }
+    return NativeCallbackStatus::Ok;
+}
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::GetEntityVectorFromManaged(
+    const std::int64_t contextHandle, const std::int64_t entityHandle, const int property,
+    float* values)
+{
+    const auto operation = VectorOperationName(property, false);
+    if (operation.empty() || values == nullptr) return NativeCallbackStatus::InvalidArgument;
+    InstanceState* state = nullptr;
+    const auto admitted = AdmitEntityOperation(
+        contextHandle, entityHandle, VectorCapability(property, false), operation, state);
+    if (admitted != NativeCallbackStatus::Ok) return admitted;
+
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(entityHandle)};
+    std::vector<ScriptDiagnostic> diagnostics;
+    bool succeeded = false;
+    switch (static_cast<EntityVectorProperty>(property))
+    {
+    case EntityVectorProperty::Rotation:
+    {
+        auto result = options.world->GetRotation(entity);
+        succeeded = result.Succeeded();
+        diagnostics = std::move(result.diagnostics);
+        values[0] = result.rotation.x;
+        values[1] = result.rotation.y;
+        values[2] = result.rotation.z;
+        values[3] = result.rotation.w;
+        break;
+    }
+    case EntityVectorProperty::Scale:
+    {
+        auto result = options.world->GetScale(entity);
+        succeeded = result.Succeeded();
+        diagnostics = std::move(result.diagnostics);
+        values[0] = result.value.x;
+        values[1] = result.value.y;
+        values[2] = result.value.z;
+        values[3] = 0.0F;
+        break;
+    }
+    case EntityVectorProperty::Color:
+    {
+        auto result = options.world->GetColor(entity);
+        succeeded = result.Succeeded();
+        diagnostics = std::move(result.diagnostics);
+        values[0] = result.color.r;
+        values[1] = result.color.g;
+        values[2] = result.color.b;
+        values[3] = result.color.a;
+        break;
+    }
+    }
+    if (!succeeded)
+    {
+        RecordWorldDiagnostics(*state, std::move(diagnostics));
+        return NativeCallbackStatus::InvalidEntity;
+    }
+    return NativeCallbackStatus::Ok;
+}
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::SetEntityVisibleFromManaged(
+    const std::int64_t contextHandle, const std::int64_t entityHandle, const int visible)
+{
+    InstanceState* state = nullptr;
+    const auto admitted = AdmitEntityOperation(
+        contextHandle, entityHandle, kCapabilityAppearance, "Entity.SetVisible", state);
+    if (admitted != NativeCallbackStatus::Ok) return admitted;
+    auto result = options.world->SetVisible(
+        {static_cast<std::uint64_t>(entityHandle)}, visible != 0);
+    if (!result.Succeeded())
+    {
+        RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+        return NativeCallbackStatus::InvalidEntity;
+    }
+    return NativeCallbackStatus::Ok;
+}
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::GetEntityVisibleFromManaged(
+    const std::int64_t contextHandle, const std::int64_t entityHandle, int* visible)
+{
+    if (visible == nullptr) return NativeCallbackStatus::InvalidArgument;
+    InstanceState* state = nullptr;
+    const auto admitted = AdmitEntityOperation(
+        contextHandle, entityHandle, kCapabilityAppearance, "Entity.GetVisible", state);
+    if (admitted != NativeCallbackStatus::Ok) return admitted;
+    auto result = options.world->GetVisible({static_cast<std::uint64_t>(entityHandle)});
+    if (!result.Succeeded())
+    {
+        RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+        return NativeCallbackStatus::InvalidEntity;
+    }
+    *visible = result.value ? 1 : 0;
+    return NativeCallbackStatus::Ok;
+}
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::DestroyEntityFromManaged(
+    const std::int64_t contextHandle, const std::int64_t entityHandle)
+{
+    InstanceState* state = nullptr;
+    const auto admitted = AdmitEntityOperation(
+        contextHandle, entityHandle, kCapabilityDestroyEntity, "World.DestroyEntity", state);
+    if (admitted != NativeCallbackStatus::Ok) return admitted;
+    auto result = options.world->DestroyEntity({static_cast<std::uint64_t>(entityHandle)});
+    if (!result.Succeeded())
+    {
+        RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+        return NativeCallbackStatus::InvalidEntity;
+    }
+    return NativeCallbackStatus::Ok;
+}
+
 #define SAGA_CALLBACK_BODY(expression)                                                \
     try                                                                               \
     {                                                                                 \
@@ -894,6 +1206,72 @@ int CSharpScriptHost::Impl::RequestExitCallback(
     const std::int64_t contextHandle) noexcept
 {
     SAGA_CALLBACK_BODY(impl->RequestExitFromManaged(contextHandle))
+}
+
+int CSharpScriptHost::Impl::SetEntityVectorCallback(const std::int64_t contextHandle,
+                                                    const std::int64_t entityHandle,
+                                                    const int property, const float x,
+                                                    const float y, const float z,
+                                                    const float w) noexcept
+{
+    SAGA_CALLBACK_BODY(
+        impl->SetEntityVectorFromManaged(contextHandle, entityHandle, property, x, y, z, w))
+}
+
+int CSharpScriptHost::Impl::GetEntityVectorCallback(const std::int64_t contextHandle,
+                                                    const std::int64_t entityHandle,
+                                                    const int property, float* values) noexcept
+{
+    SAGA_CALLBACK_BODY(
+        impl->GetEntityVectorFromManaged(contextHandle, entityHandle, property, values))
+}
+
+int CSharpScriptHost::Impl::SetEntityVisibleCallback(const std::int64_t contextHandle,
+                                                     const std::int64_t entityHandle,
+                                                     const int visible) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->SetEntityVisibleFromManaged(contextHandle, entityHandle, visible))
+}
+
+int CSharpScriptHost::Impl::GetEntityVisibleCallback(const std::int64_t contextHandle,
+                                                     const std::int64_t entityHandle,
+                                                     int* visible) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->GetEntityVisibleFromManaged(contextHandle, entityHandle, visible))
+}
+
+int CSharpScriptHost::Impl::DestroyEntityCallback(const std::int64_t contextHandle,
+                                                  const std::int64_t entityHandle) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->DestroyEntityFromManaged(contextHandle, entityHandle))
+}
+
+int CSharpScriptHost::Impl::QueryBehaviorEntitiesCallback(const std::int64_t contextHandle,
+                                                          const char* classId,
+                                                          std::int64_t* entities,
+                                                          const int capacity,
+                                                          int* total) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->QueryBehaviorEntitiesFromManaged(
+        contextHandle, classId, entities, capacity, total))
+}
+
+int CSharpScriptHost::Impl::GetEntityPositionsCallback(const std::int64_t contextHandle,
+                                                       const std::int64_t* entities,
+                                                       const int count,
+                                                       float* positions) noexcept
+{
+    SAGA_CALLBACK_BODY(
+        impl->GetEntityPositionsFromManaged(contextHandle, entities, count, positions))
+}
+
+int CSharpScriptHost::Impl::SetEntityPositionsCallback(const std::int64_t contextHandle,
+                                                       const std::int64_t* entities,
+                                                       const int count,
+                                                       const float* positions) noexcept
+{
+    SAGA_CALLBACK_BODY(
+        impl->SetEntityPositionsFromManaged(contextHandle, entities, count, positions))
 }
 
 #undef SAGA_CALLBACK_BODY

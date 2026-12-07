@@ -14,7 +14,7 @@
   "prompts": [
     {
       "actionId": "Interact",
-      "behaviorId": "behavior://starter-arena/door-controller",
+      "behaviorId": "behavior://project/starter-arena.door-controller",
       "elementId": "interaction-prompt",
       "entityId": "door-root",
       "falseLabel": "Open Door",

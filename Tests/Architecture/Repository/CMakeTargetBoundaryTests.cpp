@@ -801,7 +801,14 @@ TEST(CMakeTargetBoundaryTests, LegacyOwnershipRootsStayAbsent)
              "Editor", "Apps", "Content", "core", "docs", "samples",
              std::string("Tools") + "/scripts"})
     {
-        EXPECT_FALSE(std::filesystem::exists(root / legacy)) << legacy;
+        // Compare exact names: on a case-insensitive file system "samples"
+        // would otherwise match the current "Samples" root.
+        const auto path = root / legacy;
+        bool present = false;
+        if (std::filesystem::exists(path.parent_path()))
+            for (const auto& entry : std::filesystem::directory_iterator(path.parent_path()))
+                present |= entry.path().filename() == path.filename();
+        EXPECT_FALSE(present) << legacy;
     }
 }
 

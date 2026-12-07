@@ -2,6 +2,7 @@
 /// @file CSharpScriptHostInstances.cpp
 
 #include "CSharpScriptHostImpl.hpp"
+#include <nlohmann/json.hpp>
 
 namespace SagaEngine::Scripting
 {
@@ -114,6 +115,14 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
         &CSharpScriptHost::Impl::SetStateInt32Callback,
         &CSharpScriptHost::Impl::SetStateDoubleCallback,
         &CSharpScriptHost::Impl::RequestExitCallback,
+        &CSharpScriptHost::Impl::SetEntityVectorCallback,
+        &CSharpScriptHost::Impl::GetEntityVectorCallback,
+        &CSharpScriptHost::Impl::SetEntityVisibleCallback,
+        &CSharpScriptHost::Impl::GetEntityVisibleCallback,
+        &CSharpScriptHost::Impl::DestroyEntityCallback,
+        &CSharpScriptHost::Impl::QueryBehaviorEntitiesCallback,
+        &CSharpScriptHost::Impl::GetEntityPositionsCallback,
+        &CSharpScriptHost::Impl::SetEntityPositionsCallback,
     };
 
     for (const auto& managedPackage : packageIterator->second.managedPackages)
@@ -146,8 +155,21 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
             state.packageGenerationHash = packageIterator->second.packageGenerationHash;
             state.instanceConfigurationCanonicalJson =
                 request.instanceConfigurationCanonicalJson;
+            try
+            {
+                state.instanceConfiguration = std::make_shared<const nlohmann::json>(
+                    nlohmann::json::parse(state.instanceConfigurationCanonicalJson));
+            }
+            catch (const nlohmann::json::exception&)
+            {
+                state.instanceConfiguration = nullptr;
+            }
+            state.stateContext = {state.instance, state.selfEntity, state.scriptId,
+                                  state.scriptId, state.activeInstanceToken};
             auto [inserted, _] = instances.emplace(instanceHandle, std::move(state));
             contextToInstance.emplace(contextHandle, instanceHandle);
+            instancesByClass[inserted->second.classId].push_back(
+                {instanceHandle, inserted->second.selfEntity});
             activeIdentities.emplace(identity);
             if (options.statePort != nullptr)
                 options.statePort->OnInstanceActivated(StateContext(inserted->second));
@@ -185,10 +207,9 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
     return result;
 }
 
-ScriptStateContext CSharpScriptHost::Impl::StateContext(const InstanceState& state)
+const ScriptStateContext& CSharpScriptHost::Impl::StateContext(const InstanceState& state)
 {
-    return {state.instance, state.selfEntity, state.scriptId, state.scriptId,
-            state.activeInstanceToken};
+    return state.stateContext;
 }
 
 [[nodiscard]] std::string CSharpScriptHost::Impl::ResolveScriptId(

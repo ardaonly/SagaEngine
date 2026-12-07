@@ -89,6 +89,8 @@ internal static class ProjectWorker
                     Path = RelativeSource(selection.ProjectRoot, item.SourceFile ?? ""),
                     Message = item.Message,
                     Severity = item.Severity,
+                    Line = item.SourceRange?.StartLine ?? 0,
+                    Column = item.SourceRange?.StartColumn ?? 0,
                 });
             }
             Progress(progressPath, request, "Compiling");
@@ -435,7 +437,13 @@ internal static class ProjectWorker
         {
             foreach (var parseError in tree.GetDiagnostics().Where(item => item.Severity == DiagnosticSeverity.Error))
             {
-                diagnostics.Add(Error("Script.Worker.ParseFailed", relative, parseError.ToString()));
+                var place = parseError.Location.GetLineSpan().StartLinePosition;
+                diagnostics.Add(Error("Script.Worker.ParseFailed", relative,
+                    $"{parseError.GetMessage(System.Globalization.CultureInfo.InvariantCulture)} ({parseError.Id})") with
+                {
+                    Line = place.Line + 1,
+                    Column = place.Character + 1,
+                });
             }
             var root = tree.GetCompilationUnitRoot();
             var model = compilation.GetSemanticModel(tree);
@@ -472,6 +480,11 @@ internal static class ProjectWorker
                         behaviorModuleId = "";
                     }
                 }
+                // Creators never have to name a behavior: without [SagaBehaviorModule]
+                // its id comes from the class name. An invalid attribute already
+                // reported an error above and leaves the id empty.
+                if (behaviorModuleId.Length == 0 && moduleAttributes.Length == 0)
+                    behaviorModuleId = BehaviorIdentity.FromClassName(declaringType);
                 var behaviorId = behaviorModuleId.Length > 0 ? behaviorModuleId : declaringType;
                 var identityKind = behaviorModuleId.Length > 0
                     ? "CanonicalModuleMetadata" : "LegacyCSharpTypeIdentity";
@@ -547,6 +560,7 @@ internal static class ProjectWorker
                     new SortedSet<(string Operation, string ValueType, string Key)>();
                 var entityIds = new SortedSet<string>(StringComparer.Ordinal);
                 var runtimeRequests = new SortedSet<string>(StringComparer.Ordinal);
+                var entityCapabilities = new SortedSet<string>(StringComparer.Ordinal);
                 void Visit(IMethodSymbol methodSymbol)
                 {
                     methodSymbol = methodSymbol.OriginalDefinition;
@@ -627,6 +641,7 @@ internal static class ProjectWorker
                                 "IsHeld" => ("Held", "Bool"),
                                 "IsReleased" => ("Released", "Bool"),
                                 "TryGetValue" => ("GetValue", "Double"),
+                                "Value" => ("GetValue", "Double"),
                                 _ => default,
                             };
                             if (access == default) continue;
@@ -645,7 +660,7 @@ internal static class ProjectWorker
                         }
                         if (target.ContainingType.ToDisplayString() ==
                                 "SagaEngine.Scripting.ScriptWorld" &&
-                            target.Name == "TryFindEntity")
+                            target.Name is "TryFindEntity" or "Find")
                         {
                             var arguments = invocation.ArgumentList.Arguments;
                             var constant = arguments.Count > 0
@@ -664,15 +679,42 @@ internal static class ProjectWorker
                             runtimeRequests.Add("Exit");
                             continue;
                         }
+                        if (target.ContainingType.ToDisplayString() ==
+                                "SagaEngine.Scripting.ScriptWorld" &&
+                            target.Name is "Spawn" or "TryCreateEntity")
+                        {
+                            entityCapabilities.Add("Gameplay.World.CreateEntity");
+                            continue;
+                        }
+                        if (target.ContainingType.ToDisplayString() ==
+                                "SagaEngine.Scripting.ScriptWorld" &&
+                            target.Name == "Query")
+                        {
+                            entityCapabilities.Add("Gameplay.World.FindEntity");
+                            continue;
+                        }
                         if (SymbolEqualityComparer.Default.Equals(target.ContainingType, typeSymbol) &&
                             methodNodes.ContainsKey(target))
                             Visit(target);
                     }
+                    // Entity members are properties as well as methods, so read every
+                    // name that binds to a GameObject or EntityQuery member.
+                    foreach (var name in method.DescendantNodes(node =>
+                                 node == method || node is not LocalFunctionStatementSyntax &&
+                                 node is not AnonymousFunctionExpressionSyntax)
+                             .OfType<SimpleNameSyntax>())
+                    {
+                        var symbol = model.GetSymbolInfo(name).Symbol?.OriginalDefinition;
+                        if (symbol is not (IPropertySymbol or IMethodSymbol) ||
+                            symbol.ContainingType?.ToDisplayString() is not
+                                ("SagaEngine.Scripting.GameObject" or "SagaEngine.Scripting.EntityQuery"))
+                            continue;
+                        var capability = EntityMemberCapability(symbol.Name);
+                        if (capability is not null) entityCapabilities.Add(capability);
+                    }
                 }
                 foreach (var rootMethod in roots) Visit(rootMethod);
                 var capabilities = new SortedSet<string>(StringComparer.Ordinal) { "Gameplay.State.ReadWrite" };
-                if (text.Contains("Context.Self.Transform", StringComparison.Ordinal))
-                    capabilities.Add("World.Transform.ReadWrite");
                 if (text.Contains("TryGetPosition", StringComparison.Ordinal) ||
                     text.Contains("TrySetPosition", StringComparison.Ordinal))
                     capabilities.Add("World.Transform.ReadWrite");
@@ -687,6 +729,7 @@ internal static class ProjectWorker
                     capabilities.Add("Gameplay.Entity.Active");
                 if (runtimeRequests.Count > 0)
                     capabilities.Add("Runtime.Exit");
+                capabilities.UnionWith(entityCapabilities);
                 behaviors.Add(new WorkerBehavior(behaviorId, behaviorModuleId, declaringType,
                     identityKind, "csharp", declaringType, relative,
                     sourceHashes[relative], Span(text, tree, type), lifecycle,
@@ -746,7 +789,8 @@ internal static class ProjectWorker
                         if (!byId.TryGetValue(behaviorId, out var behavior) ||
                             behavior.BehaviorModuleId.Length == 0)
                             diagnostics.Add(Error("Script.Worker.SceneBehaviorMissing", scene.Path,
-                                $"Scene references missing canonical behavior module '{behaviorId}'."));
+                                $"The scene uses behavior '{behaviorId}', but no C# class has that id. " +
+                                "If the class was renamed or deleted, attach the behavior again."));
                     }
                     foreach (var component in components.Where(component =>
                                  component.GetProperty("type").GetString() == "ScriptBehavior"))
@@ -985,10 +1029,6 @@ internal static class ProjectWorker
             "Trusted engine distribution root was not found from the verified RuntimeBridge descriptor.");
     }
 
-    private static bool DerivesFromSagaBehavior(ClassDeclarationSyntax type) =>
-        type.BaseList?.Types.Any(item => item.Type.ToString() is "SagaBehavior" or "SagaEngine.Scripting.SagaBehavior" ||
-            item.Type.ToString().EndsWith(".SagaBehavior", StringComparison.Ordinal)) == true;
-
     private static bool ValidBehaviorModuleId(string value)
     {
         const string prefix = "behavior://";
@@ -1019,6 +1059,8 @@ internal static class ProjectWorker
     private static string RelativeSource(string root, string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return "";
+        // The compiler already names sources relative to the project.
+        if (!Path.IsPathRooted(path)) return path.Replace('\\', '/');
         var relative = Path.GetRelativePath(Path.GetFullPath(root), Path.GetFullPath(path))
             .Replace(Path.DirectorySeparatorChar, '/');
         return relative.StartsWith("../", StringComparison.Ordinal) ? Path.GetFileName(path) : relative;
@@ -1030,6 +1072,18 @@ internal static class ProjectWorker
         Require(input.Path, name + ".path", diagnostics);
         RequireHash(input.Hash, name + ".hash", diagnostics);
     }
+
+    /// <summary>The capability a GameObject member needs, or null when it needs none.</summary>
+    private static string? EntityMemberCapability(string member) => member switch
+    {
+        "Position" or "Rotation" or "Scale" or "Move" or "Rotate" or
+            "TryGetPosition" or "TrySetPosition" or "Positions" or "SetPositions" =>
+            "World.Transform.ReadWrite",
+        "Visible" or "Color" => "World.Appearance.ReadWrite",
+        "Active" or "TryGetActive" or "TrySetActive" => "Gameplay.Entity.Active",
+        "Destroy" => "Gameplay.World.DestroyEntity",
+        _ => null,
+    };
 
     private static void ValidateObject(JsonElement value, string path, IReadOnlyList<string> allowed,
         List<WorkerDiagnostic> diagnostics)

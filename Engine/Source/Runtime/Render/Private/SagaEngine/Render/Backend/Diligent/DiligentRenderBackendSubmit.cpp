@@ -11,6 +11,14 @@ namespace SagaEngine::Render::Backend
 namespace
 {
 
+/// Material base color multiplied by the draw's tint.
+[[nodiscard]] MaterialVec4 Tinted(const MaterialVec4& baseColor,
+                                  const Scene::DrawItem& item) noexcept
+{
+    return {baseColor.x * item.tint[0], baseColor.y * item.tint[1],
+            baseColor.z * item.tint[2], baseColor.w * item.tint[3]};
+}
+
 struct NormalMatrixRows
 {
     float rows[12]{
@@ -238,7 +246,8 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     auto uploadCameraCB = [&](const SagaEngine::Math::Mat4& model,
                               const NormalMatrixRows& normalRows,
                               float shadingModel,
-                              bool shadowsEnabled)
+                              bool shadowsEnabled,
+                              const MaterialVec4& baseColor)
     {
         Diligent::MapHelper<float> cbData(ctx, m_Impl->cameraCB,
                                           Diligent::MAP_WRITE,
@@ -276,6 +285,11 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         cbData[77] = static_cast<float>(m_Impl->shadowSettings.pcfRadius);
         cbData[78] = 0.0f;
         cbData[79] = 0.0f;
+
+        cbData[80] = baseColor.x;
+        cbData[81] = baseColor.y;
+        cbData[82] = baseColor.z;
+        cbData[83] = baseColor.w;
     };
 
     auto bindMeshBuffers = [&](const MeshGPU& mesh,
@@ -358,7 +372,8 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
             }
 
             NormalMatrixRows normalRows{};
-            uploadCameraCB(item.model, normalRows, 0.0f, false);
+            uploadCameraCB(item.model, normalRows, 0.0f, false,
+                           Tinted(matIt->second.baseColor, item));
             bindMeshBuffers(meshIt->second, lastShadowVB, lastShadowIB);
 
             if (meshIt->second.indexBuffer.IsValid() &&
@@ -449,7 +464,8 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
             item.model,
             normalRows,
             mat.shadingModel == OpaqueShadingModel::LitDiffuse ? 1.0f : 0.0f,
-            sampleShadows);
+            sampleShadows,
+            Tinted(mat.baseColor, item));
         if (sampleShadows)
             ++m_Impl->currentFrameDiagnostics.shadowSamplingEnabled;
         LOG_CAT_DEBUG(Render, "Submit: CameraCB mapped OK");

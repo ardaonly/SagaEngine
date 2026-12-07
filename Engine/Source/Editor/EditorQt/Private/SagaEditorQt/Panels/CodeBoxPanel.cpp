@@ -8,14 +8,19 @@
 #include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
 #include "SagaEditor/Scripting/ScriptProjectionSession.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
+#include "SagaEditor/VisualBlocks/BehaviorBlocksController.h"
 #include "SagaEditor/VisualBlocks/ControlledBlockEditController.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditorQt/Panels/BehaviorBlocksCanvas.h"
 #include "SagaEditorQt/Panels/ReadOnlyBlocksWidget.h"
 
+#include <algorithm>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFutureWatcher>
 #include <QCompleter>
 #include <QComboBox>
+#include <QDockWidget>
+#include <QMainWindow>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -29,6 +34,7 @@
 #include <QSyntaxHighlighter>
 #include <QStringListModel>
 #include <QTextCharFormat>
+#include <QApplication>
 #include <QTextBlock>
 #include <QTabWidget>
 #include <QTimer>
@@ -187,6 +193,10 @@ struct CodeBoxPanel::Impl
     QTabWidget* tabs = nullptr;
     QWidget* scriptingTab = nullptr;
     ReadOnlyBlocksWidget* blocks = nullptr;
+    BehaviorBlocksCanvas* blockCanvas = nullptr;
+    std::unique_ptr<BehaviorBlocksController> blocksController;
+    QFutureWatcher<BehaviorBlocksProjection>* blocksWatcher = nullptr;
+    bool blocksRefreshPending = false;
     EditorDocumentWorkspace* workspace = nullptr;
     UndoRedoStack* journal = nullptr;
     CommandDispatcher* dispatcher = nullptr;
@@ -261,9 +271,31 @@ struct CodeBoxPanel::Impl
         languageResults->setAccessibleName(QStringLiteral("Code Box language results"));
         scriptingLayout->addWidget(languageResults, 1);
         blocks = new ReadOnlyBlocksWidget(tabs);
+        blockCanvas = new BehaviorBlocksCanvas(tabs);
         tabs->addTab(scriptingTab, QStringLiteral("C#"));
-        tabs->addTab(blocks, QStringLiteral("Blocks - Controlled C# authoring"));
+        tabs->addTab(blockCanvas, QStringLiteral("Blocks"));
+        tabs->addTab(blocks, QStringLiteral("Values"));
+        blockCanvas->SetOperationHandler([this](const BehaviorBlockOperation& operation) -> std::string
+        {
+            if (!blocksController || !document) return "Open a C# behavior first.";
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            auto failure = blocksController->Apply(*document, operation);
+            QApplication::restoreOverrideCursor();
+            return failure;
+        });
+        blockCanvas->SetLineActivated([this](std::uint32_t line)
+        {
+            if (line == 0) return;
+            QTextCursor cursor(editor->document()->findBlockByNumber(static_cast<int>(line) - 1));
+            editor->setTextCursor(cursor);
+            tabs->setCurrentWidget(scriptingTab);
+            editor->setFocus();
+        });
         layout->addWidget(tabs, 1);
+        QObject::connect(tabs, &QTabWidget::currentChanged, widget, [this](int)
+        {
+            if (tabs->currentWidget() == blockCanvas) GiveBlocksRoom();
+        });
         blocks->SetSourceActivated([this](const VisualBlocks::ProjectionSourceSpan& source)
         {
             if (!document || source.sourcePath.empty()) return;
@@ -326,6 +358,7 @@ struct CodeBoxPanel::Impl
             case LanguageServiceState::Unavailable: state->setText(QStringLiteral("Language service unavailable")); break;
             default:
                 if (projectionRefreshPending) StartControlledProjection();
+                if (blocksRefreshPending) StartBlocksProjection();
                 break;
             }
         });
@@ -360,6 +393,23 @@ struct CodeBoxPanel::Impl
         QObject::connect(discardRecovery, &QPushButton::clicked, [this]
         { if (document) (void)document->DiscardRecovery(); });
         analysisWatcher = new QFutureWatcher<ScriptAnalysisResult>(widget);
+        blocksWatcher = new QFutureWatcher<BehaviorBlocksProjection>(widget);
+        QObject::connect(blocksWatcher, &QFutureWatcher<BehaviorBlocksProjection>::finished, widget, [this]
+        {
+            auto result = blocksWatcher->result();
+            const bool current = document && result.documentId == document->Snapshot().documentId &&
+                result.documentVersion == document->Snapshot().inMemoryRevision &&
+                (!result.Succeeded() || result.sourceHash == HashDocumentBytes(document->Text()));
+            if (current)
+            {
+                blockCanvas->SetSource(QString::fromStdString(
+                    document->Snapshot().canonicalSourcePath.filename().generic_string()),
+                    QString::fromStdString(document->Text()));
+                blockCanvas->Present(std::move(result));
+            }
+            else blocksRefreshPending = true;
+            if (blocksRefreshPending) StartBlocksProjection();
+        });
         projectionWatcher = new QFutureWatcher<ControlledProjectionResult>(widget);
         QObject::connect(projectionWatcher,
             &QFutureWatcher<ControlledProjectionResult>::finished, widget, [this]
@@ -412,6 +462,26 @@ struct CodeBoxPanel::Impl
         });
     }
 
+    // Blocks need room to read. A docked Code box that is shorter than a few
+    // rows of blocks grows when the Blocks tab opens; a floating one is the
+    // user's size and stays as it is.
+    void GiveBlocksRoom()
+    {
+        QDockWidget* dock = nullptr;
+        for (auto* up = widget->parentWidget(); up && !dock; up = up->parentWidget())
+            dock = qobject_cast<QDockWidget*>(up);
+        if (!dock || dock->isFloating()) return;
+        auto* window = qobject_cast<QMainWindow*>(dock->parentWidget());
+        if (!window) return;
+        const auto area = window->dockWidgetArea(dock);
+        const bool vertical = area == Qt::BottomDockWidgetArea || area == Qt::TopDockWidgetArea;
+        const int have = vertical ? dock->height() : dock->width();
+        const int whole = vertical ? window->height() : window->width();
+        const int want = std::min(vertical ? 480 : 760, whole * 3 / 5);
+        if (have >= want) return;
+        window->resizeDocks({dock}, {want}, vertical ? Qt::Vertical : Qt::Horizontal);
+    }
+
     void DetachDocument()
     {
         if (document && documentSubscription != CSharpSourceDocument::InvalidChangeSubscription)
@@ -438,6 +508,33 @@ struct CodeBoxPanel::Impl
             controlledController = std::make_unique<ControlledBlockEditController>(
                 *languageSession, *journal);
         blocks->SetControlledEditing(controlledController.get(), document);
+        if (blocksWatcher && blocksWatcher->isRunning()) blocksWatcher->waitForFinished();
+        blocksController.reset();
+        if (languageSession && journal)
+            blocksController = std::make_unique<BehaviorBlocksController>(*languageSession, *journal);
+    }
+
+    void StartBlocksProjection()
+    {
+        if (!blocksController || !document || blocksWatcher->isRunning() ||
+            languageSession->State() != LanguageServiceState::Ready)
+        {
+            blocksRefreshPending = blocksController && document;
+            return;
+        }
+        blocksRefreshPending = false;
+        auto* controller = blocksController.get();
+        auto source = document->Snapshot();
+        auto sourceText = document->Text();
+        blocksWatcher->setFuture(QtConcurrent::run(
+            [controller, source = std::move(source), sourceText = std::move(sourceText)]() mutable
+            {
+                auto projection = controller->Project(source, std::move(sourceText));
+                // A refused projection still names the document it was for.
+                projection.documentId = source.documentId;
+                projection.documentVersion = source.inMemoryRevision;
+                return projection;
+            }));
     }
 
     void RefreshText()
@@ -451,6 +548,7 @@ struct CodeBoxPanel::Impl
             ScriptProjectionSnapshot snapshot;
             snapshot.state = ScriptProjectionState::NoDocument;
             blocks->PresentSnapshot(snapshot);
+            blockCanvas->Present({.diagnostic = "Open a C# behavior to see its blocks."});
             if (projectionSession) projectionSession->NoDocument();
         }
         else
@@ -477,6 +575,7 @@ struct CodeBoxPanel::Impl
             }
             if (languageSession) languageSession->Refresh();
             if (projectionSession) projectionSession->Dirty(revision, sourceHash);
+            StartBlocksProjection();
             if (controlledController)
             {
                 projectionRefreshPending = true;
@@ -736,6 +835,7 @@ struct CodeBoxPanel::Impl
         Cancel();
         if (analysisWatcher && analysisWatcher->isRunning()) analysisWatcher->waitForFinished();
         if (projectionWatcher && projectionWatcher->isRunning()) projectionWatcher->waitForFinished();
+        if (blocksWatcher && blocksWatcher->isRunning()) blocksWatcher->waitForFinished();
     }
 };
 
@@ -767,6 +867,18 @@ void CodeBoxPanel::SetLanguageServiceSession(SagaScriptLanguageServiceSession* s
 { impl_->AttachLanguageSession(session); }
 void CodeBoxPanel::SetScriptSourceMutationPort(IScriptSourceMutationPort* port) noexcept
 { impl_->mutationPort = port ? port : &impl_->defaultMutationPort; }
+void CodeBoxPanel::OpenScript(const CSharpSourceDocument& document)
+{
+    if (!impl_->workspace) return;
+    for (const auto& script : impl_->workspace->Scripts())
+    {
+        if (script.get() != &document) continue;
+        // RefreshWorkspace keeps the attached document selected.
+        impl_->AttachDocument(script.get());
+        impl_->RefreshWorkspace();
+        return;
+    }
+}
 void CodeBoxPanel::Analyze() { impl_->StartAnalysis(); }
 void CodeBoxPanel::CancelAnalysis() { impl_->Cancel(); }
 void CodeBoxPanel::RequestDefinition() { impl_->StartLanguageRequest("definition", true); }

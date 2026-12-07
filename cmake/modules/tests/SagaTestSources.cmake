@@ -318,6 +318,10 @@
         "${SAGA_SCRIPT_RUNTIME_BRIDGE_OUTPUT_DIR}/SagaScript.RuntimeBridge.dll"
     )
     if(EXISTS "${SAGA_SCRIPT_RUNTIME_BRIDGE_PROJECT}")
+        # Every .cs file in the project compiles into the bridge, so depend on
+        # all of them; a new file then triggers a rebuild without a list edit.
+        file(GLOB SAGA_SCRIPT_RUNTIME_BRIDGE_SOURCES CONFIGURE_DEPENDS
+            "${SAGA_ROOT}/Engine/Managed/SagaScript.RuntimeBridge/*.cs")
         add_custom_command(
             OUTPUT "${SAGA_SCRIPT_RUNTIME_BRIDGE_ASSEMBLY}"
             COMMAND ${CMAKE_COMMAND} -E make_directory
@@ -334,12 +338,7 @@
                 --verbosity minimal
             DEPENDS
                 "${SAGA_SCRIPT_RUNTIME_BRIDGE_PROJECT}"
-                "${SAGA_ROOT}/Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs"
-                "${SAGA_ROOT}/Engine/Managed/SagaScript.RuntimeBridge/ScriptContext.cs"
-                "${SAGA_ROOT}/Engine/Managed/SagaScript.RuntimeBridge/NativeBridge.cs"
-                "${SAGA_ROOT}/Engine/Managed/SagaScript.RuntimeBridge/GameplayContracts.cs"
-                "${SAGA_ROOT}/Engine/Managed/SagaScript.RuntimeBridge/CollectiblesLowLevel.cs"
-                "${SAGA_ROOT}/Engine/Managed/SagaScript.RuntimeBridge/GameplayInstrumentation.cs"
+                ${SAGA_SCRIPT_RUNTIME_BRIDGE_SOURCES}
             COMMENT "Building managed SagaScript runtime bridge"
             VERBATIM
         )

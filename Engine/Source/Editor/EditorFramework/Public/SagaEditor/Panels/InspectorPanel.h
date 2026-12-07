@@ -11,8 +11,11 @@
 
 #include "SagaEditor/Panels/IPanel.h"
 
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <typeindex>
 #include <vector>
 
@@ -24,6 +27,21 @@ class InspectorBinder;
 class SelectionManager;
 class EditorDocumentWorkspace;
 class UndoRedoStack;
+class CSharpSourceDocument;
+
+/// How much of an entity the inspector shows. Essential keeps to what a
+/// first-time creator edits: name, transform and which components it has.
+/// Standard adds identifiers; Complete adds every stored property.
+enum class InspectorDetail : std::uint8_t
+{
+    Essential,
+    Standard,
+    Complete,
+};
+
+/// The detail level for an editor work mode: Quick shows Essential,
+/// Balanced Standard, Full Control (and anything unknown) Complete.
+[[nodiscard]] InspectorDetail InspectorDetailForWorkMode(std::string_view workModeId) noexcept;
 
 // ─── Inspector Panel ──────────────────────────────────────────────────────────
 
@@ -63,6 +81,15 @@ public:
     void SetInspectorBinder(InspectorBinder* binder) noexcept;
     void SetDocumentWorkspace(EditorDocumentWorkspace* workspace) noexcept;
     void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
+    /// Called with the C# file "Add Behavior" made or reused, so the shell
+    /// can show it in the Code box.
+    void SetOpenScriptHandler(std::function<void(CSharpSourceDocument&)> handler);
+    /// What the "New Behavior..." menu entry does after asking for a name:
+    /// creates or reuses Scripts/<Name>.cs, attaches it to the selected
+    /// object and opens it. Empty on success, otherwise why it could not.
+    std::string AddBehavior(std::string_view typedName);
+    void SetDetail(InspectorDetail detail);
+    [[nodiscard]] InspectorDetail GetDetail() const noexcept;
 
     // ─── Rebuild ──────────────────────────────────────────────────────────────
 

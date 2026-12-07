@@ -1,0 +1,1818 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "SagaEditorQt/Panels/BehaviorBlocksCanvas.h"
+
+#include "SagaEditorQt/EditorIcons.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QComboBox>
+#include <QDrag>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDropEvent>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSet>
+#include <QShortcut>
+#include <QSplitter>
+#include <QSyntaxHighlighter>
+#include <QTextBlock>
+#include <QTextEdit>
+#include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <array>
+#include <map>
+#include <memory>
+#include <optional>
+
+namespace SagaEditor
+{
+namespace
+{
+constexpr const char* kTemplateMime = "application/x-saga-block-template";
+constexpr const char* kBlockMime = "application/x-saga-block-id";
+
+// The categories and their colors in each look. "Code" is C# that has no
+// block of its own, such as a call to one of the behavior's functions.
+enum Category : int { kEvents, kControl, kMotion, kLooks, kGame, kVariables, kCode, kCategoryCount };
+constexpr const char* kCategoryIds[kCategoryCount] = {
+    "Events", "Control", "Motion", "Looks", "Game", "Variables", "Code"};
+constexpr const char* kCategoryNames[kCategoryCount] = {
+    "Events", "Control", "Motion", "Sound and looks", "Game", "Variables", "C#"};
+constexpr const char* kSwissColor[kCategoryCount] = {
+    "#D9930D", "#9333C4", "#1F63D6", "#C23A4B", "#3E8A2E", "#B45B0A", "#77776F"};
+constexpr const char* kSoftFill[kCategoryCount] = {
+    "#FCEBC7", "#EEDDFA", "#DCE7FD", "#FADADF", "#DDF0D6", "#FBE2CC", "#ECECE8"};
+constexpr const char* kSoftText[kCategoryCount] = {
+    "#6B4700", "#5B1E85", "#123F8F", "#7E1F2C", "#23561A", "#6E3405", "#3D3D3A"};
+constexpr const char* kCodeColor[kCategoryCount] = {
+    "#E2BE7A", "#C58AE5", "#67AEF5", "#E07F88", "#9BC57E", "#D9A066", "#8A91A0"};
+constexpr const char* kGlyphs[kCategoryCount] = {
+    "M13 2L4 14H11L10 22L20 9H13Z",
+    "M6 3V21M6 8H12A6 6 0 0 1 18 14V21",
+    "M5 12H19M13 6L19 12L13 18",
+    "M4 9H8L13 5V19L8 15H4ZM16.5 9A4 4 0 0 1 16.5 15",
+    "M12 3L14.6 9.2L21 9.6L16 13.8L17.6 20L12 16.6L6.4 20L8 13.8L3 9.6L9.4 9.2Z",
+    "M8 4C5 4 5 8 5 10S3 12 3 12S5 12 5 14S5 20 8 20M16 4C19 4 19 8 19 10S21 12 21 12S19 12 19 14S19 20 16 20",
+    "M8 7L3 12L8 17M16 7L21 12L16 17"};
+constexpr const char* kColorNames[] = {
+    "White", "Black", "Gray", "Red", "Orange", "Yellow", "Gold", "Green", "Blue", "Purple", "Pink", "Clear"};
+
+QColor Hex(const char* value) { return QColor(QString::fromLatin1(value)); }
+
+int CategoryOf(const std::string& id)
+{
+    for (int index = 0; index < kCategoryCount; ++index)
+        if (id == kCategoryIds[index]) return index;
+    return kCode;
+}
+
+QFont SansFont(int pixels, int weight)
+{
+    QFont font;
+    font.setFamilies({QStringLiteral("Inter"), QStringLiteral("Segoe UI"), QStringLiteral("Helvetica Neue"),
+        QStringLiteral("Arial")});
+    font.setPixelSize(pixels);
+    font.setWeight(static_cast<QFont::Weight>(weight));
+    return font;
+}
+
+QFont MonoFont(int pixels, int weight = 400)
+{
+    QFont font;
+    font.setFamilies({QStringLiteral("JetBrains Mono"), QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas"),
+        QStringLiteral("Menlo")});
+    font.setStyleHint(QFont::Monospace);
+    font.setPixelSize(pixels);
+    font.setWeight(static_cast<QFont::Weight>(weight));
+    return font;
+}
+
+/// The colors of everything around the blocks in one look.
+struct Chrome
+{
+    QColor panel, text, muted, border, canvas, dots, footer, accent, error;
+    int gap = 6;
+    QMargins inner;
+    bool dark = false;
+};
+
+Chrome ChromeFor(BlockTheme theme)
+{
+    switch (theme)
+    {
+    case BlockTheme::CodeLine:
+        return {Hex("#1B1C1F"), Hex("#E6E6E3"), Hex("#9A9C9F"), Hex("#2E3035"), Hex("#17181B"), Hex("#26282D"),
+            Hex("#151619"), Hex("#67AEF5"), Hex("#E07F88"), 4, QMargins(6, 4, 0, 4), true};
+    case BlockTheme::SoftPuzzle:
+        // Each soft block keeps 6 pixels under it for its tab, which is the gap.
+        return {Hex("#FFFFFF"), Hex("#111111"), Hex("#5C5C58"), Hex("#DCDCD7"), Hex("#FFFFFF"), Hex("#DDDDD8"),
+            Hex("#FBFBF9"), Hex("#1F5EFF"), Hex("#C23A4B"), 0, QMargins(0, 4, 0, 4), false};
+    case BlockTheme::SwissLabel:
+        break;
+    }
+    return {Hex("#FFFFFF"), Hex("#111111"), Hex("#5C5C58"), Hex("#DCDCD7"), Hex("#FAFAF8"), QColor(),
+        Hex("#FFFFFF"), Hex("#1F5EFF"), Hex("#C23A4B"), 6, QMargins(6, 6, 0, 6), false};
+}
+
+QColor CategoryColor(BlockTheme theme, int category)
+{
+    switch (theme)
+    {
+    case BlockTheme::CodeLine: return Hex(kCodeColor[category]);
+    case BlockTheme::SoftPuzzle: return Hex(kSoftText[category]);
+    case BlockTheme::SwissLabel: break;
+    }
+    return Hex(kSwissColor[category]);
+}
+
+using Radii = std::array<qreal, 4>; ///< Top left, top right, bottom right, bottom left.
+
+/// How one block is drawn.
+struct Look
+{
+    QColor fill, text, border, handle, marker;
+    Radii radius{};
+    int minHeight = 38;
+    int padLeft = 10;
+    int padRight = 12;
+    int weight = 500;
+    bool glyph = false;
+    bool notch = false;
+    bool hat = false;
+    int category = kCode;
+};
+
+enum class Part { Block, Hat, Container, Middle };
+
+Look LookFor(BlockTheme theme, int category, Part part)
+{
+    Look look;
+    look.category = category;
+    look.hat = part == Part::Hat;
+    switch (theme)
+    {
+    case BlockTheme::SwissLabel:
+        look.fill = Hex(look.hat ? "#111111" : "#FFFFFF");
+        look.text = Hex(look.hat ? "#FFFFFF" : "#111111");
+        look.border = Hex(look.hat ? "#111111" : "#CFCFCA");
+        look.handle = Hex(look.hat ? "#6B6B66" : "#BDBDB8");
+        look.marker = Hex(kSwissColor[category]);
+        look.padRight = look.hat ? 14 : 12;
+        break;
+    case BlockTheme::SoftPuzzle:
+        look.fill = Hex(kSoftFill[category]);
+        look.text = Hex(kSoftText[category]);
+        look.minHeight = 42;
+        look.padLeft = 14;
+        look.padRight = 14;
+        look.weight = 600;
+        look.notch = part != Part::Middle;
+        look.radius = look.hat ? Radii{18, 18, 8, 8}
+            : part == Part::Container ? Radii{8, 8, 8, 0}
+            : part == Part::Middle ? Radii{0, 8, 8, 0} : Radii{8, 8, 8, 8};
+        break;
+    case BlockTheme::CodeLine:
+        look.fill = Hex("#22252A");
+        look.text = Hex("#C8CCD3");
+        look.border = Hex("#30343B");
+        look.handle = Hex("#4B4F57");
+        look.marker = Hex(kCodeColor[category]);
+        look.glyph = true;
+        look.radius = {4, 4, 4, 4};
+        look.minHeight = 34;
+        look.weight = 400;
+        break;
+    }
+    if (part == Part::Middle)
+    {
+        look.handle = QColor();
+        look.marker = QColor();
+        look.glyph = false;
+        if (theme == BlockTheme::SwissLabel) look.minHeight = 30;
+        if (theme == BlockTheme::CodeLine) look.minHeight = 28;
+    }
+    return look;
+}
+
+/// The arm of a C-shaped block, or its foot.
+struct StripLook
+{
+    QColor fill, border;
+    Radii radius{};
+    bool leftOnly = false;
+};
+
+StripLook ArmFor(BlockTheme theme, int category)
+{
+    switch (theme)
+    {
+    case BlockTheme::SoftPuzzle: return {Hex(kSoftFill[category]), QColor(), {}, false};
+    case BlockTheme::CodeLine: return {Hex("#1D1F23"), Hex("#30343B"), {}, true};
+    case BlockTheme::SwissLabel: break;
+    }
+    return {Hex("#FFFFFF"), Hex("#CFCFCA"), {}, true};
+}
+
+StripLook FootFor(BlockTheme theme, int category)
+{
+    switch (theme)
+    {
+    case BlockTheme::SoftPuzzle: return {Hex(kSoftFill[category]), QColor(), {0, 8, 8, 8}, false};
+    case BlockTheme::CodeLine: return {Hex("#1D1F23"), Hex("#30343B"), {0, 0, 4, 4}, false};
+    case BlockTheme::SwissLabel: break;
+    }
+    return {Hex("#FFFFFF"), Hex("#CFCFCA"), {}, false};
+}
+
+QPainterPath RoundedPath(const QRectF& rect, Radii radius)
+{
+    const qreal limit = std::min(rect.width(), rect.height()) / 2.0;
+    for (auto& corner : radius) corner = std::min(corner, limit);
+    const auto [tl, tr, br, bl] = radius;
+    QPainterPath path;
+    path.moveTo(rect.left() + tl, rect.top());
+    path.lineTo(rect.right() - tr, rect.top());
+    if (tr > 0) path.arcTo(QRectF(rect.right() - 2 * tr, rect.top(), 2 * tr, 2 * tr), 90, -90);
+    path.lineTo(rect.right(), rect.bottom() - br);
+    if (br > 0) path.arcTo(QRectF(rect.right() - 2 * br, rect.bottom() - 2 * br, 2 * br, 2 * br), 0, -90);
+    path.lineTo(rect.left() + bl, rect.bottom());
+    if (bl > 0) path.arcTo(QRectF(rect.left(), rect.bottom() - 2 * bl, 2 * bl, 2 * bl), 270, -90);
+    path.lineTo(rect.left(), rect.top() + tl);
+    if (tl > 0) path.arcTo(QRectF(rect.left(), rect.top(), 2 * tl, 2 * tl), 180, -90);
+    path.closeSubpath();
+    return path;
+}
+
+void PaintBlock(QWidget& widget, const Look& look, const QColor& accent)
+{
+    QPainter painter(&widget);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF body(0, 0, widget.width(), widget.height() - (look.notch ? 6 : 0));
+    const auto outline = look.border.isValid() ? body.adjusted(0.5, 0.5, -0.5, -0.5) : body;
+    const auto path = RoundedPath(outline, look.radius);
+    painter.fillPath(path, look.fill);
+    if (look.notch) painter.fillPath(RoundedPath(QRectF(20, body.bottom() - 1, 20, 7), {0, 0, 5, 5}), look.fill);
+    if (look.border.isValid())
+    {
+        painter.setPen(QPen(look.border, 1));
+        painter.drawPath(path);
+    }
+    if (widget.property("sagaSelected").toBool())
+    {
+        painter.setPen(QPen(accent, 2));
+        painter.drawPath(RoundedPath(body.adjusted(1, 1, -1, -1), look.radius));
+    }
+    if (widget.property("sagaDropHover").toBool()) painter.fillRect(QRectF(0, 0, body.width(), 3), accent);
+}
+
+bool AcceptsDrop(const QMimeData& mime, const QString& self)
+{
+    return mime.hasFormat(kTemplateMime) ||
+        (mime.hasFormat(kBlockMime) && QString::fromUtf8(mime.data(kBlockMime)) != self);
+}
+
+std::shared_ptr<QMimeData> CopyMime(const QMimeData& source)
+{
+    auto copy = std::make_shared<QMimeData>();
+    for (const auto& format : source.formats()) copy->setData(format, source.data(format));
+    return copy;
+}
+
+using DropHandler = std::function<void(const QMimeData&)>;
+
+/// Runs a drop after the drag is over: the drop can rebuild the canvas.
+void DeferDrop(QWidget& widget, const DropHandler& drop, const QMimeData& mime)
+{
+    QTimer::singleShot(0, widget.window(), [drop, copy = CopyMime(mime)] { drop(*copy); });
+}
+
+void StartDrag(QWidget& source, const char* mimeType, const QString& id, Qt::DropAction action)
+{
+    auto* drag = new QDrag(&source);
+    auto* mime = new QMimeData;
+    mime->setData(QString::fromLatin1(mimeType), id.toUtf8());
+    drag->setMimeData(mime);
+    drag->setPixmap(source.grab());
+    drag->exec(action);
+}
+
+/// The six dots of a drag handle.
+class HandleDots final : public QWidget
+{
+public:
+    HandleDots(QWidget* parent, QColor color) : QWidget(parent), color_(std::move(color))
+    {
+        setFixedSize(8, 14);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color_);
+        for (const qreal y : {2.5, 7.0, 11.5})
+            for (const qreal x : {2.0, 6.0}) painter.drawEllipse(QPointF(x, y), 1.0, 1.0);
+    }
+
+private:
+    QColor color_;
+};
+
+/// A category square, dot or glyph.
+class Swatch final : public QWidget
+{
+public:
+    Swatch(QWidget* parent, QColor color, int size, QString glyph = {}, bool round = false)
+        : QWidget(parent), color_(std::move(color)), glyph_(std::move(glyph)), round_(round)
+    {
+        setFixedSize(size, size);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        if (glyph_.isEmpty())
+        {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(color_);
+            if (round_) painter.drawEllipse(rect());
+            else painter.fillRect(rect(), color_);
+            return;
+        }
+        painter.scale(width() / 24.0, height() / 24.0);
+        painter.setPen(QPen(color_, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(ParseSvgPathData(glyph_));
+    }
+
+private:
+    QColor color_;
+    QString glyph_;
+    bool round_ = false;
+};
+
+/// The arm or foot of a C-shaped block.
+class StripWidget final : public QWidget
+{
+public:
+    StripWidget(QWidget* parent, StripLook look) : QWidget(parent), look_(std::move(look)) {}
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QRectF area(0, 0, width(), height());
+        if (look_.leftOnly)
+        {
+            painter.fillRect(area, look_.fill);
+            if (look_.border.isValid()) painter.fillRect(QRectF(0, 0, 1, height()), look_.border);
+            return;
+        }
+        const auto path = RoundedPath(look_.border.isValid() ? area.adjusted(0.5, 0.5, -0.5, -0.5) : area, look_.radius);
+        painter.fillPath(path, look_.fill);
+        if (look_.border.isValid())
+        {
+            painter.setPen(QPen(look_.border, 1));
+            painter.drawPath(path);
+        }
+    }
+
+private:
+    StripLook look_;
+};
+
+/// A block on the canvas: drawn in its look, dragged to move it, and a
+/// place to drop a block before it (or inside it, for a container).
+class BlockFrame final : public QFrame
+{
+public:
+    BlockFrame(QWidget* parent, Look look, QColor accent, QString dragId, DropHandler drop)
+        : QFrame(parent), look_(std::move(look)), accent_(std::move(accent)), dragId_(std::move(dragId)),
+          drop_(std::move(drop))
+    {
+        setAcceptDrops(static_cast<bool>(drop_));
+        setMinimumHeight(look_.minHeight + (look_.notch ? 6 : 0));
+        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        setFocusPolicy(Qt::ClickFocus);
+        if (!dragId_.isEmpty()) setCursor(Qt::OpenHandCursor);
+    }
+
+    [[nodiscard]] const Look& BlockLook() const noexcept { return look_; }
+
+    std::function<void()> clicked;
+    std::function<void()> doubleClicked;
+
+protected:
+    void paintEvent(QPaintEvent*) override { PaintBlock(*this, look_, accent_); }
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton)
+        {
+            pressed_ = event->position().toPoint();
+            dragged_ = false;
+        }
+        QFrame::mousePressEvent(event);
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (dragId_.isEmpty() || !(event->buttons() & Qt::LeftButton) ||
+            (event->position().toPoint() - pressed_).manhattanLength() < QApplication::startDragDistance())
+            return QFrame::mouseMoveEvent(event);
+        dragged_ = true;
+        StartDrag(*this, kBlockMime, dragId_, Qt::MoveAction);
+    }
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton && !dragged_ && clicked) clicked();
+        QFrame::mouseReleaseEvent(event);
+    }
+    void mouseDoubleClickEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton && doubleClicked) doubleClicked();
+    }
+    void dragEnterEvent(QDragEnterEvent* event) override
+    {
+        if (!AcceptsDrop(*event->mimeData(), dragId_)) return;
+        event->acceptProposedAction();
+        SetHover(true);
+    }
+    void dragLeaveEvent(QDragLeaveEvent*) override { SetHover(false); }
+    void dropEvent(QDropEvent* event) override
+    {
+        SetHover(false);
+        event->acceptProposedAction();
+        DeferDrop(*this, drop_, *event->mimeData());
+    }
+
+private:
+    void SetHover(bool hover)
+    {
+        setProperty("sagaDropHover", hover);
+        update();
+    }
+
+    Look look_;
+    QColor accent_;
+    QString dragId_;
+    DropHandler drop_;
+    QPoint pressed_;
+    bool dragged_ = false;
+};
+
+/// A palette block: click to add it, or drag it onto the canvas.
+class PaletteBlock final : public QPushButton
+{
+public:
+    PaletteBlock(QWidget* parent, Look look, QString templateId)
+        : QPushButton(parent), look_(std::move(look)), templateId_(std::move(templateId))
+    {
+        setMinimumHeight(look_.minHeight + (look_.notch ? 6 : 0));
+        setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+        setCursor(Qt::OpenHandCursor);
+    }
+
+    [[nodiscard]] QSize sizeHint() const override
+    {
+        return layout() ? layout()->sizeHint().expandedTo(QSize(0, minimumHeight())) : QPushButton::sizeHint();
+    }
+    [[nodiscard]] QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override { PaintBlock(*this, look_, QColor()); }
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton) pressed_ = event->position().toPoint();
+        QPushButton::mousePressEvent(event);
+    }
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (templateId_.isEmpty() || !(event->buttons() & Qt::LeftButton) ||
+            (event->position().toPoint() - pressed_).manhattanLength() < QApplication::startDragDistance())
+            return QPushButton::mouseMoveEvent(event);
+        setDown(false);
+        StartDrag(*this, kTemplateMime, templateId_, Qt::CopyAction);
+    }
+
+private:
+    Look look_;
+    QString templateId_;
+    QPoint pressed_;
+};
+
+/// The end of a list of blocks: drop a block here to add it last.
+class DropZone final : public QWidget
+{
+public:
+    DropZone(QWidget* parent, bool empty, QColor accent, QColor hint, DropHandler drop)
+        : QWidget(parent), empty_(empty), accent_(std::move(accent)), hint_(std::move(hint)), drop_(std::move(drop))
+    {
+        setAcceptDrops(true);
+        setFixedSize(empty ? QSize(170, 30) : QSize(150, 10));
+        if (empty) setToolTip(QStringLiteral("Drag a block here."));
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        if (empty_)
+        {
+            painter.setPen(QPen(hover_ ? accent_ : hint_, 1, Qt::DashLine));
+            painter.drawRect(QRectF(0.5, 0.5, width() - 1, height() - 1));
+            painter.setFont(SansFont(11, 500));
+            painter.drawText(rect(), Qt::AlignCenter, QStringLiteral("drop blocks here"));
+        }
+        else if (hover_)
+        {
+            painter.fillRect(QRectF(0, 0, width(), 3), accent_);
+        }
+    }
+    void dragEnterEvent(QDragEnterEvent* event) override
+    {
+        if (!AcceptsDrop(*event->mimeData(), {})) return;
+        event->acceptProposedAction();
+        hover_ = true;
+        update();
+    }
+    void dragLeaveEvent(QDragLeaveEvent*) override
+    {
+        hover_ = false;
+        update();
+    }
+    void dropEvent(QDropEvent* event) override
+    {
+        hover_ = false;
+        event->acceptProposedAction();
+        DeferDrop(*this, drop_, *event->mimeData());
+    }
+
+private:
+    bool empty_ = false;
+    bool hover_ = false;
+    QColor accent_;
+    QColor hint_;
+    DropHandler drop_;
+};
+
+/// The canvas behind the blocks: a plain color with an optional dot grid.
+class DotCanvas final : public QWidget
+{
+public:
+    explicit DotCanvas(QWidget* parent) : QWidget(parent) {}
+    void SetColors(QColor fill, QColor dots)
+    {
+        fill_ = std::move(fill);
+        dots_ = std::move(dots);
+        update();
+    }
+    std::function<void()> clicked;
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        QPainter painter(this);
+        const auto area = event->rect();
+        painter.fillRect(area, fill_);
+        if (!dots_.isValid()) return;
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(dots_);
+        for (int y = area.top() - area.top() % 16; y <= area.bottom() + 1; y += 16)
+            for (int x = area.left() - area.left() % 16; x <= area.right() + 1; x += 16)
+                painter.drawEllipse(QPointF(x, y), 1.0, 1.0);
+    }
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton && clicked) clicked();
+        QWidget::mousePressEvent(event);
+    }
+
+private:
+    QColor fill_ = Qt::white;
+    QColor dots_;
+};
+
+void ClearLayout(QLayout* layout)
+{
+    while (auto* item = layout->takeAt(0))
+    {
+        if (auto* widget = item->widget())
+        {
+            // Out of the tree now, deleted once the event that rebuilt it is over.
+            widget->hide();
+            widget->setParent(nullptr);
+            widget->deleteLater();
+        }
+        else if (auto* child = item->layout())
+        {
+            ClearLayout(child);
+        }
+        delete item;
+    }
+}
+
+QFrame* Rule(QWidget* parent, const QColor& color, bool vertical = false)
+{
+    auto* rule = new QFrame(parent);
+    rule->setObjectName(QStringLiteral("SagaBlocksRule"));
+    if (vertical) rule->setFixedWidth(1);
+    else rule->setFixedHeight(1);
+    rule->setStyleSheet(QStringLiteral("background: %1; border: none;").arg(color.name()));
+    return rule;
+}
+
+std::string ParentOf(const std::string& blockId)
+{
+    const auto cut = blockId.rfind('/');
+    return cut == std::string::npos ? std::string{} : blockId.substr(0, cut);
+}
+
+int IndexOf(const std::string& blockId)
+{
+    const auto cut = blockId.rfind('/');
+    if (cut == std::string::npos) return 0;
+    try { return std::stoi(blockId.substr(cut + 1)); }
+    catch (...) { return 0; }
+}
+
+QString EventLabel(const std::string& event)
+{
+    static const std::map<std::string, const char*> labels = {
+        {"OnCreate", "When created"}, {"OnStart", "When the game starts"},
+        {"OnUpdate", "Every frame"}, {"OnDestroy", "When removed"}};
+    const auto found = labels.find(event);
+    return found == labels.end() ? QString::fromStdString(event) : QString::fromLatin1(found->second);
+}
+
+QString ReadableType(const std::string& type)
+{
+    if (type == "float" || type == "int" || type == "double" || type == "long") return QStringLiteral("number");
+    if (type == "string") return QStringLiteral("text");
+    if (type == "bool") return QStringLiteral("true or false");
+    return QString::fromStdString(type);
+}
+
+/// The C# color of a token or value kind in the dark code look.
+QColor CodeTokenColor(const std::string& kind)
+{
+    if (kind == "kw" || kind == "Toggle") return Hex("#C58AE5");
+    if (kind == "num" || kind == "Number" || kind == "Rate") return Hex("#D9A066");
+    if (kind == "str" || kind == "Text") return Hex("#9BC57E");
+    if (kind == "fn") return Hex("#67AEF5");
+    if (kind == "type" || kind == "Color") return Hex("#E2BE7A");
+    if (kind == "var" || kind == "Variable" || kind == "Name") return Hex("#E07F88");
+    return Hex("#C8CCD3");
+}
+
+const BehaviorBlock* BlockAtLine(const std::vector<BehaviorBlock>& blocks, int line)
+{
+    for (const auto& block : blocks)
+    {
+        if (line < static_cast<int>(block.startLine) || line > static_cast<int>(block.endLine)) continue;
+        for (const auto& body : block.bodies)
+            if (const auto* inner = BlockAtLine(body.blocks, line)) return inner;
+        return &block;
+    }
+    return nullptr;
+}
+} // namespace
+
+/// Colors the C# under the blocks with the same colors as the blocks.
+class BlockCodeHighlighter final : public QSyntaxHighlighter
+{
+public:
+    explicit BlockCodeHighlighter(QTextDocument* document) : QSyntaxHighlighter(document) {}
+    void SetDark(bool dark)
+    {
+        if (dark_ == dark) return;
+        dark_ = dark;
+        rehighlight();
+    }
+
+protected:
+    void highlightBlock(const QString& text) override
+    {
+        const auto format = [this](const char* light, const char* dark)
+        {
+            QTextCharFormat result;
+            result.setForeground(Hex(dark_ ? dark : light));
+            return result;
+        };
+        static const QSet<QString> keywords = {
+            QStringLiteral("public"), QStringLiteral("private"), QStringLiteral("protected"),
+            QStringLiteral("internal"), QStringLiteral("override"), QStringLiteral("virtual"),
+            QStringLiteral("void"), QStringLiteral("class"), QStringLiteral("sealed"), QStringLiteral("static"),
+            QStringLiteral("readonly"), QStringLiteral("const"), QStringLiteral("var"), QStringLiteral("new"),
+            QStringLiteral("return"), QStringLiteral("if"), QStringLiteral("else"), QStringLiteral("for"),
+            QStringLiteral("foreach"), QStringLiteral("in"), QStringLiteral("while"), QStringLiteral("do"),
+            QStringLiteral("break"), QStringLiteral("continue"), QStringLiteral("true"), QStringLiteral("false"),
+            QStringLiteral("null"), QStringLiteral("this"), QStringLiteral("base"), QStringLiteral("using"),
+            QStringLiteral("namespace"), QStringLiteral("float"), QStringLiteral("int"), QStringLiteral("bool"),
+            QStringLiteral("string"), QStringLiteral("double"), QStringLiteral("async"), QStringLiteral("await"),
+            QStringLiteral("is"), QStringLiteral("as"), QStringLiteral("switch"), QStringLiteral("case"),
+            QStringLiteral("default"), QStringLiteral("out"), QStringLiteral("ref")};
+        static const QRegularExpression identifier(QStringLiteral("\\b[A-Za-z_][A-Za-z0-9_]*\\b"));
+        static const QRegularExpression number(QStringLiteral("\\b\\d+(\\.\\d+)?[fFdDmM]?\\b"));
+        static const QRegularExpression string(QStringLiteral("\"(?:[^\"\\\\]|\\\\.)*\""));
+        for (auto words = identifier.globalMatch(text); words.hasNext();)
+        {
+            const auto match = words.next();
+            const auto word = match.captured();
+            auto after = match.capturedEnd();
+            while (after < text.size() && text[after].isSpace()) ++after;
+            const bool call = after < text.size() && text[after] == QLatin1Char('(');
+            const bool member = match.capturedStart() > 0 && text[match.capturedStart() - 1] == QLatin1Char('.');
+            if (keywords.contains(word)) setFormat(match.capturedStart(), match.capturedLength(), format("#9333C4", "#C58AE5"));
+            else if (call) setFormat(match.capturedStart(), match.capturedLength(), format("#1F63D6", "#67AEF5"));
+            else if (word[0].isUpper() && !member)
+                setFormat(match.capturedStart(), match.capturedLength(), format("#946200", "#E2BE7A"));
+            else if (member) setFormat(match.capturedStart(), match.capturedLength(), format("#C23A4B", "#E07F88"));
+        }
+        for (auto numbers = number.globalMatch(text); numbers.hasNext();)
+        {
+            const auto match = numbers.next();
+            setFormat(match.capturedStart(), match.capturedLength(), format("#B45B0A", "#D9A066"));
+        }
+        for (auto strings = string.globalMatch(text); strings.hasNext();)
+        {
+            const auto match = strings.next();
+            setFormat(match.capturedStart(), match.capturedLength(), format("#3E8A2E", "#9BC57E"));
+        }
+        const auto comment = text.indexOf(QStringLiteral("//"));
+        if (comment >= 0) setFormat(comment, static_cast<int>(text.size() - comment), format("#8A8A85", "#6A6D73"));
+    }
+
+private:
+    bool dark_ = false;
+};
+
+BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
+    : QWidget(parent)
+{
+    setObjectName(QStringLiteral("SagaBehaviorBlocksCanvas"));
+    theme_ = IsDarkTheme() ? BlockTheme::CodeLine : BlockTheme::SwissLabel;
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    auto* toolbar = new QWidget(this);
+    auto* toolbarLayout = new QHBoxLayout(toolbar);
+    toolbarLayout->setContentsMargins(14, 8, 14, 8);
+    status_ = new QLabel(toolbar);
+    status_->setObjectName(QStringLiteral("SagaBlocksStatus"));
+    status_->setWordWrap(true);
+    themeSelector_ = new QComboBox(toolbar);
+    themeSelector_->setObjectName(QStringLiteral("SagaBlocksTheme"));
+    themeSelector_->setAccessibleName(QStringLiteral("Block look"));
+    themeSelector_->addItem(QStringLiteral("Swiss label"));
+    themeSelector_->addItem(QStringLiteral("Code line"));
+    themeSelector_->addItem(QStringLiteral("Soft puzzle"));
+    themeSelector_->setCurrentIndex(static_cast<int>(theme_));
+    auto* lookLabel = new QLabel(QStringLiteral("Look"), toolbar);
+    lookLabel->setObjectName(QStringLiteral("SagaBlocksMuted"));
+    toolbarLayout->addWidget(status_, 1);
+    toolbarLayout->addWidget(lookLabel);
+    toolbarLayout->addWidget(themeSelector_);
+    layout->addWidget(toolbar);
+    QObject::connect(themeSelector_, &QComboBox::currentIndexChanged, this, [this](int index)
+    {
+        SetTheme(static_cast<BlockTheme>(index));
+        if (themeChanged_) themeChanged_(theme_);
+    });
+
+    layout->addWidget(Rule(this, ChromeFor(theme_).border));
+    chips_ = new QWidget(this);
+    chips_->setObjectName(QStringLiteral("SagaBlocksChips"));
+    chips_->setAttribute(Qt::WA_StyledBackground);
+    chipsLayout_ = new QHBoxLayout(chips_);
+    chipsLayout_->setContentsMargins(14, 10, 14, 10);
+    chipsLayout_->setSpacing(6);
+    layout->addWidget(chips_);
+    layout->addWidget(Rule(this, ChromeFor(theme_).border));
+
+    auto* splitter = new QSplitter(Qt::Vertical, this);
+    splitter->setObjectName(QStringLiteral("SagaBlocksSplit"));
+    splitter->setChildrenCollapsible(false);
+    auto* body = new QWidget(splitter);
+    auto* bodyLayout = new QHBoxLayout(body);
+    bodyLayout->setContentsMargins(0, 0, 0, 0);
+    bodyLayout->setSpacing(0);
+    paletteScroll_ = new QScrollArea(body);
+    paletteScroll_->setWidgetResizable(true);
+    paletteScroll_->setFixedWidth(300);
+    paletteScroll_->setFrameShape(QFrame::NoFrame);
+    paletteScroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    palette_ = new QWidget(paletteScroll_);
+    palette_->setObjectName(QStringLiteral("SagaBlocksPalette"));
+    palette_->setAttribute(Qt::WA_StyledBackground);
+    paletteLayout_ = new QVBoxLayout(palette_);
+    paletteLayout_->setContentsMargins(14, 14, 10, 14);
+    paletteLayout_->setSpacing(6);
+    paletteLayout_->setAlignment(Qt::AlignTop);
+    paletteScroll_->setWidget(palette_);
+    eventsScroll_ = new QScrollArea(body);
+    eventsScroll_->setWidgetResizable(true);
+    eventsScroll_->setFrameShape(QFrame::NoFrame);
+    auto* canvas = new DotCanvas(eventsScroll_);
+    canvas->clicked = [this] { Select({}); };
+    events_ = canvas;
+    events_->setObjectName(QStringLiteral("SagaBlocksEvents"));
+    eventsLayout_ = new QVBoxLayout(events_);
+    eventsLayout_->setContentsMargins(22, 22, 22, 22);
+    eventsLayout_->setSpacing(18);
+    eventsLayout_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    eventsScroll_->setWidget(events_);
+    bodyLayout->addWidget(paletteScroll_);
+    bodyLayout->addWidget(Rule(body, ChromeFor(theme_).border, true));
+    bodyLayout->addWidget(eventsScroll_, 1);
+
+    footer_ = new QWidget(splitter);
+    footer_->setObjectName(QStringLiteral("SagaBlocksFooter"));
+    footer_->setAttribute(Qt::WA_StyledBackground);
+    auto* footerLayout = new QVBoxLayout(footer_);
+    footerLayout->setContentsMargins(22, 12, 22, 12);
+    footerLayout->setSpacing(8);
+    auto* footerTitles = new QHBoxLayout;
+    footerTitle_ = new QLabel(footer_);
+    footerTitle_->setObjectName(QStringLiteral("SagaBlocksFooterTitle"));
+    footerNote_ = new QLabel(footer_);
+    footerNote_->setObjectName(QStringLiteral("SagaBlocksFooterNote"));
+    footerTitles->addWidget(footerTitle_, 1);
+    footerTitles->addWidget(footerNote_);
+    footerLayout->addLayout(footerTitles);
+    code_ = new QPlainTextEdit(footer_);
+    code_->setObjectName(QStringLiteral("SagaBlocksCode"));
+    code_->setAccessibleName(QStringLiteral("The C# these blocks are"));
+    code_->setReadOnly(true);
+    code_->setLineWrapMode(QPlainTextEdit::NoWrap);
+    code_->setFrameShape(QFrame::NoFrame);
+    code_->setFont(MonoFont(12));
+    code_->setToolTip(QStringLiteral("Click a line to find its block. Edit the C# in the C# tab."));
+    highlighter_ = new BlockCodeHighlighter(code_->document());
+    footerLayout->addWidget(code_, 1);
+    QObject::connect(code_, &QPlainTextEdit::cursorPositionChanged, this, [this]
+    {
+        if (!movingCodeCursor_) SelectAtLine(code_->textCursor().blockNumber() + 1);
+    });
+    splitter->addWidget(body);
+    splitter->addWidget(footer_);
+    // The blocks keep the room; the C# footer gives way first and can be
+    // dragged shut when space is short.
+    body->setMinimumHeight(180);
+    splitter->setCollapsible(0, false);
+    splitter->setCollapsible(1, true);
+    splitter->setStretchFactor(0, 3);
+    splitter->setStretchFactor(1, 1);
+    splitter->setSizes({520, 200});
+    layout->addWidget(splitter, 1);
+
+    auto* remove = new QShortcut(QKeySequence::Delete, this);
+    remove->setContext(Qt::WidgetWithChildrenShortcut);
+    QObject::connect(remove, &QShortcut::activated, this, [this]
+    {
+        if (selected_.empty() || selected_.find('/') == std::string::npos) return;
+        const auto id = selected_;
+        // Events are deleted in C#; blocks and variables here.
+        if (!FindBehaviorBlock(projection_, id) && id.find("/@fields/") == std::string::npos) return;
+        Select({});
+        (void)Apply({.kind = "delete", .blockId = id});
+    });
+    auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    escape->setContext(Qt::WidgetWithChildrenShortcut);
+    QObject::connect(escape, &QShortcut::activated, this, [this] { Select({}); });
+
+    SetStatus(QStringLiteral("Open a C# behavior to see its blocks."));
+    Rebuild();
+}
+
+void BehaviorBlocksCanvas::Present(BehaviorBlocksProjection projection)
+{
+    projection_ = std::move(projection);
+    if (!projection_.Succeeded()) SetStatus(QString::fromStdString(projection_.diagnostic));
+    else if (projection_.behaviors.empty()) SetStatus(QStringLiteral("This file has no behavior class."));
+    else SetStatus({});
+    Rebuild();
+}
+
+void BehaviorBlocksCanvas::SetSource(const QString& fileName, const QString& text)
+{
+    sourceName_ = fileName;
+    footerTitle_->setText(QStringLiteral("THESE BLOCKS = %1").arg(fileName.isEmpty() ? QStringLiteral("C#") : fileName));
+    if (code_->toPlainText() != text)
+    {
+        movingCodeCursor_ = true;
+        const auto scroll = code_->verticalScrollBar()->value();
+        code_->setPlainText(text);
+        code_->verticalScrollBar()->setValue(scroll);
+        movingCodeCursor_ = false;
+    }
+    ShowSelection();
+}
+
+void BehaviorBlocksCanvas::SetStatus(const QString& status)
+{
+    status_->setText(status);
+    status_->setStyleSheet(QStringLiteral("color: %1;").arg(ChromeFor(theme_).muted.name()));
+    status_->setVisible(!status.isEmpty());
+}
+
+void BehaviorBlocksCanvas::SetOperationHandler(OperationHandler handler) { handler_ = std::move(handler); }
+
+void BehaviorBlocksCanvas::SetLineActivated(std::function<void(std::uint32_t)> callback)
+{
+    lineActivated_ = std::move(callback);
+}
+
+void BehaviorBlocksCanvas::SetThemeChanged(std::function<void(BlockTheme)> callback)
+{
+    themeChanged_ = std::move(callback);
+}
+
+void BehaviorBlocksCanvas::SetTheme(BlockTheme theme)
+{
+    if (theme_ == theme && themeSelector_->currentIndex() == static_cast<int>(theme)) return;
+    theme_ = theme;
+    const QSignalBlocker blocker(themeSelector_);
+    themeSelector_->setCurrentIndex(static_cast<int>(theme));
+    Rebuild();
+}
+
+void BehaviorBlocksCanvas::SetPaletteCategory(const std::string& category)
+{
+    paletteCategory_ = category;
+    for (auto* chip : chips_->findChildren<QToolButton*>())
+    {
+        const QSignalBlocker blocker(chip);
+        chip->setChecked(chip->property("category").toString().toStdString() == category);
+    }
+    BuildPalette();
+}
+
+void BehaviorBlocksCanvas::Select(const std::string& blockId)
+{
+    selected_ = blockId;
+    ShowSelection();
+}
+
+bool BehaviorBlocksCanvas::Apply(const BehaviorBlockOperation& operation)
+{
+    if (!handler_)
+    {
+        SetStatus(QStringLiteral("Open a C# behavior first."));
+        return false;
+    }
+    const auto failure = handler_(operation);
+    if (failure.empty())
+    {
+        SetStatus({});
+        return true;
+    }
+    SetStatus(QString::fromStdString(failure));
+    status_->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;").arg(ChromeFor(theme_).error.name()));
+    return false;
+}
+
+bool BehaviorBlocksCanvas::AddFromPalette(const std::string& templateId, const std::string& parentId)
+{
+    auto parent = parentId;
+    std::optional<int> index;
+    if (parent.empty() && !selected_.empty())
+    {
+        if (const auto* block = FindBehaviorBlock(projection_, selected_))
+        {
+            if (block->container && !block->bodies.empty()) parent = block->bodies.front().id;
+            else
+            {
+                parent = ParentOf(block->id);
+                index = IndexOf(block->id) + 1;
+            }
+        }
+        else
+        {
+            for (const auto& type : projection_.behaviors)
+                for (const auto& event : type.events)
+                    if (event.id == selected_) parent = event.id;
+        }
+    }
+    if (parent.empty())
+        for (const auto& type : projection_.behaviors)
+            if (!type.events.empty()) { parent = type.events.front().id; break; }
+    if (parent.empty())
+    {
+        SetStatus(QStringLiteral("Add an event first, such as Every frame."));
+        return false;
+    }
+    BehaviorBlockOperation operation{.kind = "insert", .parentId = parent, .templateId = templateId};
+    operation.index = index;
+    const bool applied = Apply(operation);
+    // The next palette block goes after this one.
+    if (applied && index) selected_ = parent + "/" + std::to_string(*index);
+    return applied;
+}
+
+void BehaviorBlocksCanvas::DropAt(const std::string& parentId, int index, const QByteArray& templateId,
+    const QByteArray& blockId)
+{
+    if (!templateId.isEmpty())
+        (void)Apply({.kind = "insert", .parentId = parentId, .templateId = templateId.toStdString(), .index = index});
+    else if (!blockId.isEmpty())
+        (void)Apply({.kind = "move", .blockId = blockId.toStdString(), .parentId = parentId, .index = index});
+}
+
+void BehaviorBlocksCanvas::ApplyChrome()
+{
+    const auto chrome = ChromeFor(theme_);
+    const auto panel = chrome.panel.name();
+    const auto text = chrome.text.name();
+    const auto muted = chrome.muted.name();
+    const auto border = chrome.border.name();
+    setStyleSheet(QStringLiteral(
+        "QWidget#SagaBehaviorBlocksCanvas, QWidget#SagaBlocksPalette, QWidget#SagaBlocksChips,"
+        " QSplitter#SagaBlocksSplit, QWidget#SagaBlocksVariables { background: %1; color: %2; }"
+        " QWidget#SagaBlocksFooter { background: %5; }"
+        " QLabel { color: %2; background: transparent; }"
+        " QLabel#SagaBlocksMuted, QLabel#SagaBlocksFooterTitle, QLabel#SagaBlocksFooterNote { color: %3; }"
+        " QScrollArea { background: transparent; border: none; }"
+        " QSplitter::handle { background: %4; height: 1px; }"
+        " QComboBox { background: %1; color: %2; border: 1px solid %4; padding: 3px 8px; }"
+        " QComboBox QAbstractItemView { background: %1; color: %2; selection-background-color: %6; }"
+        " QPlainTextEdit#SagaBlocksCode { background: %5; color: %2; border: none; }"
+        " QLineEdit#SagaBlocksVariableName { background: %1; color: %2; border: 1px solid %4; padding: 3px 6px; }"
+        " QPushButton#SagaBlocksTextButton, QToolButton#SagaBlocksTextButton { background: transparent; color: %3;"
+        " border: 1px dashed %4; padding: 4px 9px; }"
+        " QPushButton#SagaBlocksTextButton:hover, QToolButton#SagaBlocksTextButton:hover { color: %2; border-color: %3; }"
+        " QScrollBar:vertical { background: transparent; width: 10px; margin: 0px; }"
+        " QScrollBar:horizontal { background: transparent; height: 10px; margin: 0px; }"
+        " QScrollBar::handle { background: %4; border-radius: 4px; min-height: 24px; min-width: 24px; }"
+        " QScrollBar::handle:hover { background: %3; }"
+        " QScrollBar::add-line, QScrollBar::sub-line { width: 0px; height: 0px; }"
+        " QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
+        .arg(panel, text, muted, border, chrome.footer.name(), chrome.accent.name()));
+    setAutoFillBackground(true);
+    for (auto* rule : findChildren<QFrame*>(QStringLiteral("SagaBlocksRule")))
+        rule->setStyleSheet(QStringLiteral("background: %1; border: none;").arg(border));
+    static_cast<DotCanvas*>(events_)->SetColors(chrome.canvas, chrome.dots);
+    footerTitle_->setFont(SansFont(11, 600));
+    footerTitle_->setText(QStringLiteral("THESE BLOCKS = %1").arg(sourceName_.isEmpty() ? QStringLiteral("C#") : sourceName_));
+    footerNote_->setFont(SansFont(11, 600));
+    footerNote_->setText(chrome.dark ? QStringLiteral("SAGA NIGHT") : QStringLiteral("SAGA DAY"));
+    highlighter_->SetDark(chrome.dark);
+    status_->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
+}
+
+void BehaviorBlocksCanvas::BuildChips()
+{
+    ClearLayout(chipsLayout_);
+    for (int category = 0; category < kVariables + 1; ++category)
+    {
+        auto* chip = new QToolButton(chips_);
+        chip->setObjectName(QStringLiteral("saga.blocks.chip.%1").arg(QString::fromLatin1(kCategoryIds[category])));
+        chip->setProperty("category", QString::fromLatin1(kCategoryIds[category]));
+        chip->setText(QString::fromLatin1(kCategoryNames[category]));
+        chip->setCheckable(true);
+        chip->setChecked(paletteCategory_ == kCategoryIds[category]);
+        chip->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        chip->setFont(SansFont(12, 500));
+        chip->setToolTip(QStringLiteral("Show only %1 blocks in the palette").arg(QString::fromLatin1(kCategoryNames[category])));
+        QPixmap marker(14, 14);
+        marker.setDevicePixelRatio(2.0);
+        marker.fill(Qt::transparent);
+        {
+            QPainter painter(&marker);
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(CategoryColor(theme_, category));
+            if (theme_ == BlockTheme::SoftPuzzle) painter.drawEllipse(QRectF(0, 0, 7, 7));
+            else painter.drawRect(QRectF(0, 0, 7, 7));
+        }
+        chip->setIcon(QIcon(marker));
+        chip->setIconSize(QSize(7, 7));
+        QString style;
+        switch (theme_)
+        {
+        case BlockTheme::SwissLabel:
+            style = QStringLiteral("QToolButton { background: #FFFFFF; color: #111111; border: 1px solid #DCDCD7;"
+                " border-radius: 0px; padding: 4px 8px; } QToolButton:checked { border-color: #111111; background: #F4F4F1; }");
+            break;
+        case BlockTheme::SoftPuzzle:
+            style = QStringLiteral("QToolButton { background: %1; color: %2; border: 1px solid %1; border-radius: 12px;"
+                " padding: 4px 9px; } QToolButton:checked { border-color: %2; }")
+                .arg(QString::fromLatin1(kSoftFill[category]), QString::fromLatin1(kSoftText[category]));
+            break;
+        case BlockTheme::CodeLine:
+            style = QStringLiteral("QToolButton { background: #22252A; color: #C8CCD3; border: 1px solid #30343B;"
+                " border-radius: 3px; padding: 4px 8px; } QToolButton:checked { border-color: #C8CCD3; }");
+            break;
+        }
+        chip->setStyleSheet(style);
+        QObject::connect(chip, &QToolButton::clicked, this, [this, id = std::string(kCategoryIds[category])](bool checked)
+        { SetPaletteCategory(checked ? id : std::string{}); });
+        chipsLayout_->addWidget(chip);
+    }
+    chipsLayout_->addStretch(1);
+}
+
+void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,
+    const std::string& ownerId, const std::vector<BehaviorBlockSlot>& inputs, int category, bool hat, bool editable)
+{
+    const bool code = theme_ == BlockTheme::CodeLine;
+    // Neighbouring tokens of one kind share a label.
+    std::vector<BehaviorBlockToken> pieces;
+    for (const auto& token : tokens)
+    {
+        if (!pieces.empty() && token.kind != "slot" && pieces.back().kind == token.kind)
+            pieces.back().text += token.text;
+        else
+            pieces.push_back(token);
+    }
+    bool first = true;
+    for (auto& piece : pieces)
+    {
+        if (!code)
+        {
+            piece.text = QString::fromStdString(piece.text).trimmed().toStdString();
+            if (piece.text.empty() && piece.kind != "slot") continue;
+        }
+        if (!first && !code) row->addSpacing(7);
+        first = false;
+        if (piece.kind == "slot")
+        {
+            if (piece.slot < 0 || piece.slot >= static_cast<int>(inputs.size())) continue;
+            auto slot = inputs[static_cast<std::size_t>(piece.slot)];
+            if (!editable) slot.editable = false;
+            auto* widget = BuildSlot(ownerId, slot, piece.slot, category, owner);
+            if (!editable) widget->setAttribute(Qt::WA_TransparentForMouseEvents);
+            if (hat && theme_ == BlockTheme::SwissLabel)
+                widget->setStyleSheet(widget->styleSheet() + QStringLiteral(
+                    " QFrame#SagaSlotBox { background: #2B2B2B; border: 1px solid #444444; }"));
+            row->addWidget(widget, 0, Qt::AlignVCenter);
+            continue;
+        }
+        const auto text = QString::fromStdString(piece.text);
+        if (!code && (piece.kind == "var" || piece.kind == "num" || piece.kind == "str"))
+        {
+            // A name or value the block shows but does not edit, in a value box.
+            const auto kind = piece.kind == "var" ? "Variable" : piece.kind == "num" ? "Number" : "Text";
+            auto* box = BuildSlot(ownerId, {.name = {}, .kind = kind, .value = piece.text, .editable = false}, -1,
+                category, owner);
+            box->setToolTip({});
+            if (auto* label = box->findChild<QLabel*>()) label->setObjectName({});
+            row->addWidget(box, 0, Qt::AlignVCenter);
+            continue;
+        }
+        auto* label = new QLabel(text, owner);
+        label->setTextFormat(Qt::PlainText);
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+        if (code)
+        {
+            label->setFont(MonoFont(13, piece.kind == "kw" ? 600 : 400));
+            label->setStyleSheet(QStringLiteral("color: %1;").arg(CodeTokenColor(piece.kind).name()));
+        }
+        else if (piece.kind == "code")
+        {
+            label->setFont(MonoFont(12));
+            label->setStyleSheet(QStringLiteral("color: %1;").arg(LookFor(theme_, category, hat ? Part::Hat : Part::Block).text.name()));
+        }
+        else
+        {
+            const auto look = LookFor(theme_, category, hat ? Part::Hat : Part::Block);
+            const int weight = piece.kind == "kw" || piece.kind == "fn" ? 700 : look.weight;
+            label->setFont(SansFont(13, weight));
+            label->setStyleSheet(QStringLiteral("color: %1;").arg(look.text.name()));
+        }
+        row->addWidget(label, 0, Qt::AlignVCenter);
+    }
+}
+
+QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const BehaviorBlockSlot& slot, int index,
+    int category, QWidget* parent)
+{
+    auto* box = new QFrame(parent);
+    box->setObjectName(QStringLiteral("SagaSlotBox"));
+    box->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    auto* layout = new QHBoxLayout(box);
+    layout->setSpacing(0);
+    QString boxStyle;
+    QColor color;
+    QFont font;
+    switch (theme_)
+    {
+    case BlockTheme::SwissLabel:
+        boxStyle = QStringLiteral("QFrame#SagaSlotBox { background: #F1F1EE; border: 1px solid #D9D9D4; border-radius: 0px; }");
+        layout->setContentsMargins(7, 3, 7, 3);
+        color = Hex("#111111");
+        font = MonoFont(12);
+        break;
+    case BlockTheme::SoftPuzzle:
+        boxStyle = QStringLiteral("QFrame#SagaSlotBox { background: #FFFFFF; border: none; border-radius: 11px; }");
+        layout->setContentsMargins(10, 3, 10, 3);
+        color = Hex(kSoftText[category]);
+        font = SansFont(12, 600);
+        break;
+    case BlockTheme::CodeLine:
+        boxStyle = QStringLiteral("QFrame#SagaSlotBox { background: #17181B; border: 1px solid #33363D; border-radius: 3px; }");
+        layout->setContentsMargins(7, 2, 7, 2);
+        color = CodeTokenColor(slot.kind);
+        font = MonoFont(12);
+        break;
+    }
+    if (!slot.editable && index >= 0) boxStyle.replace(QStringLiteral("solid"), QStringLiteral("dashed"));
+    box->setStyleSheet(boxStyle);
+    const auto colorStyle = QStringLiteral("color: %1; background: transparent; border: none; padding: 0px;").arg(color.name());
+    const auto name = QString::fromStdString("saga.blocks.slot." + ownerId + "." + std::to_string(index));
+    const bool quoted = slot.kind == "Text" && theme_ != BlockTheme::SoftPuzzle;
+    const auto addQuote = [&](const char* open, const char* plain)
+    {
+        auto* quote = new QLabel(theme_ == BlockTheme::CodeLine ? QString::fromLatin1(plain) : QString::fromUtf8(open), box);
+        quote->setFont(font);
+        quote->setStyleSheet(colorStyle);
+        quote->setAttribute(Qt::WA_TransparentForMouseEvents);
+        layout->addWidget(quote);
+    };
+    // An edit can rebuild the canvas, which deletes the editor that made it: apply it later.
+    auto previous = std::make_shared<std::string>(slot.value);
+    const auto commit = [this, ownerId, index, previous](std::string value, std::function<void()> revert)
+    {
+        if (value == *previous) return;
+        const auto before = *previous;
+        *previous = value;
+        QTimer::singleShot(0, this, [this, ownerId, index, value, before, previous, revert]
+        {
+            if (Apply({.kind = "setSlot", .blockId = ownerId, .value = value, .slot = index})) return;
+            *previous = before;
+            if (revert) revert();
+        });
+    };
+    if (quoted) addQuote("\xE2\x80\x9C", "\"");
+    if (!slot.editable)
+    {
+        auto* value = new QLabel(QString::fromStdString(slot.value), box);
+        value->setObjectName(name);
+        value->setTextFormat(Qt::PlainText);
+        value->setFont(font);
+        value->setStyleSheet(colorStyle);
+        box->setToolTip(index >= 0 ? QStringLiteral("This value can only be changed in C#.") : QString());
+        layout->addWidget(value);
+    }
+    else if (slot.kind == "Toggle")
+    {
+        auto* toggle = new QToolButton(box);
+        toggle->setObjectName(name);
+        toggle->setText(QString::fromStdString(slot.value));
+        toggle->setFont(font);
+        toggle->setStyleSheet(colorStyle);
+        toggle->setCursor(Qt::PointingHandCursor);
+        toggle->setToolTip(QStringLiteral("Click to switch between true and false"));
+        QObject::connect(toggle, &QToolButton::clicked, this, [commit, current = slot.value]
+        { commit(current == "true" ? "false" : "true", {}); });
+        layout->addWidget(toggle);
+    }
+    else if (slot.kind == "Color")
+    {
+        auto* colors = new QToolButton(box);
+        colors->setObjectName(name);
+        colors->setText(QString::fromStdString(slot.value));
+        colors->setFont(font);
+        colors->setStyleSheet(colorStyle + QStringLiteral(" QToolButton::menu-indicator { image: none; }"));
+        colors->setPopupMode(QToolButton::InstantPopup);
+        colors->setCursor(Qt::PointingHandCursor);
+        auto* menu = new QMenu(colors);
+        for (const auto* colorName : kColorNames)
+        {
+            auto* action = menu->addAction(QString::fromLatin1(colorName));
+            QObject::connect(action, &QAction::triggered, this, [commit, value = std::string(colorName)]
+            { commit(value, {}); });
+        }
+        colors->setMenu(menu);
+        layout->addWidget(colors);
+    }
+    else
+    {
+        auto* line = new QLineEdit(QString::fromStdString(slot.value), box);
+        line->setObjectName(name);
+        line->setFont(font);
+        line->setFrame(false);
+        line->setStyleSheet(QStringLiteral("QLineEdit { %1 }").arg(colorStyle));
+        if (slot.kind == "Expression") line->setToolTip(QStringLiteral("Any C# value, such as score * 2"));
+        else if (slot.kind == "Number") line->setToolTip(QStringLiteral("A number, or any C# value such as speed * 2"));
+        else if (slot.kind == "Rate") line->setToolTip(QStringLiteral("How much each second, the same at any frame rate"));
+        else if (slot.kind == "Variable") line->setToolTip(QStringLiteral("The name of a variable"));
+        else if (slot.kind == "Name") line->setToolTip(QStringLiteral("A name for the new variable"));
+        const auto fit = [line]
+        {
+            const auto width = line->fontMetrics().horizontalAdvance(line->text().isEmpty() ? QStringLiteral("00")
+                                                                                             : line->text());
+            line->setFixedWidth(std::clamp(width + 6, 18, 360));
+        };
+        fit();
+        QObject::connect(line, &QLineEdit::textChanged, line, fit);
+        QPointer<QLineEdit> guard(line);
+        QObject::connect(line, &QLineEdit::editingFinished, this, [guard, commit, previous]
+        {
+            if (!guard) return;
+            commit(guard->text().toStdString(), [guard, previous]
+            { if (guard) guard->setText(QString::fromStdString(*previous)); });
+        });
+        layout->addWidget(line);
+    }
+    if (quoted) addQuote("\xE2\x80\x9D", "\"");
+    return box;
+}
+
+void BehaviorBlocksCanvas::BuildPalette()
+{
+    ClearLayout(paletteLayout_);
+    const auto chrome = ChromeFor(theme_);
+    const auto heading = [&](int category)
+    {
+        auto* label = new QLabel(QString::fromLatin1(kCategoryNames[category]).toUpper(), palette_);
+        label->setFont(SansFont(11, 600));
+        label->setStyleSheet(QStringLiteral("color: %1; margin-top: 8px;").arg(CategoryColor(theme_, category).name()));
+        paletteLayout_->addWidget(label);
+    };
+    const auto shows = [&](int category)
+    { return paletteCategory_.empty() || paletteCategory_ == kCategoryIds[category]; };
+
+    if (shows(kEvents))
+    {
+        bool headed = false;
+        for (const auto& type : projection_.behaviors)
+            for (const auto& missing : type.missingEvents)
+            {
+                if (!headed) heading(kEvents);
+                headed = true;
+                auto* entry = new PaletteBlock(palette_, LookFor(theme_, kEvents, Part::Hat), {});
+                entry->setObjectName(QString::fromStdString("saga.blocks.palette.event." + type.type + "." + missing));
+                entry->setToolTip(QStringLiteral("Add %1 to %2").arg(EventLabel(missing), QString::fromStdString(type.type)));
+                auto* row = new QHBoxLayout(entry);
+                const auto look = LookFor(theme_, kEvents, Part::Hat);
+                row->setContentsMargins(look.padLeft, 0, look.padRight, look.notch ? 6 : 0);
+                row->setSpacing(0);
+                if (look.marker.isValid())
+                {
+                    row->addWidget(new Swatch(entry, look.marker, look.glyph ? 14 : 8,
+                        look.glyph ? QString::fromLatin1(kGlyphs[kEvents]) : QString()));
+                    row->addSpacing(7);
+                }
+                AddTokens(row, entry, {{"w", EventLabel(missing).toStdString(), -1}}, {}, {}, kEvents, true, false);
+                QObject::connect(entry, &QPushButton::clicked, this, [this, name = type.type, missing]
+                { (void)Apply({.kind = "addEvent", .typeName = name, .event = missing}); });
+                paletteLayout_->addWidget(entry, 0, Qt::AlignLeft);
+            }
+        if (!headed && !paletteCategory_.empty())
+        {
+            auto* none = new QLabel(QStringLiteral("Every event is already on the canvas."), palette_);
+            none->setObjectName(QStringLiteral("SagaBlocksMuted"));
+            none->setWordWrap(true);
+            paletteLayout_->addWidget(none);
+        }
+    }
+
+    int category = -1;
+    for (const auto& entry : projection_.palette)
+    {
+        const int entryCategory = CategoryOf(entry.category);
+        if (!shows(entryCategory)) continue;
+        if (entryCategory != category) heading(entryCategory);
+        category = entryCategory;
+        const auto look = LookFor(theme_, entryCategory, entry.container ? Part::Container : Part::Block);
+        auto* button = new PaletteBlock(palette_, look, QString::fromStdString(entry.templateId));
+        button->setObjectName(QString::fromStdString("saga.blocks.palette." + entry.templateId));
+        button->setToolTip(QString::fromStdString(entry.code));
+        auto* row = new QHBoxLayout(button);
+        row->setContentsMargins(look.padLeft, 0, look.padRight, look.notch ? 6 : 0);
+        row->setSpacing(0);
+        if (look.marker.isValid())
+        {
+            row->addWidget(new Swatch(button, look.marker, look.glyph ? 14 : 8,
+                look.glyph ? QString::fromLatin1(kGlyphs[entryCategory]) : QString()));
+            row->addSpacing(7);
+        }
+        auto tokens = theme_ == BlockTheme::CodeLine ? entry.tokens : entry.words;
+        // An if with an else reads differently from a plain if.
+        if (entry.bodies > 1) tokens.push_back({"kw", theme_ == BlockTheme::CodeLine ? " ... else" : "... else", -1});
+        AddTokens(row, button, tokens, entry.templateId, entry.inputs, entryCategory, false, false);
+        QObject::connect(button, &QPushButton::clicked, this, [this, id = entry.templateId] { (void)AddFromPalette(id); });
+        paletteLayout_->addWidget(button, 0, Qt::AlignLeft);
+    }
+    (void)chrome;
+}
+
+void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QVBoxLayout* layout)
+{
+    const auto chrome = ChromeFor(theme_);
+    auto* section = new QWidget(events_);
+    section->setObjectName(QString::fromStdString("saga.blocks.variables." + type.type));
+    auto* sectionLayout = new QVBoxLayout(section);
+    sectionLayout->setContentsMargins(0, 0, 0, 0);
+    sectionLayout->setSpacing(chrome.gap);
+    auto* heading = new QLabel(QStringLiteral("VARIABLES"), section);
+    heading->setObjectName(QStringLiteral("SagaBlocksMuted"));
+    heading->setFont(SansFont(11, 600));
+    sectionLayout->addWidget(heading);
+    for (const auto& variable : type.variables)
+    {
+        const auto look = LookFor(theme_, kVariables, Part::Block);
+        auto* frame = new BlockFrame(section, look, chrome.accent, {}, {});
+        frame->setObjectName(QStringLiteral("SagaVariable"));
+        frame->setProperty("blockId", QString::fromStdString(variable.id));
+        frame->setToolTip(QStringLiteral("%1 %2").arg(QString::fromStdString(variable.type), QString::fromStdString(variable.name)));
+        auto* row = new QHBoxLayout(frame);
+        row->setContentsMargins(look.padLeft, 0, look.padRight, look.notch ? 6 : 0);
+        row->setSpacing(0);
+        if (look.marker.isValid())
+        {
+            row->addWidget(new Swatch(frame, look.marker, look.glyph ? 14 : 8,
+                look.glyph ? QString::fromLatin1(kGlyphs[kVariables]) : QString()));
+            row->addSpacing(7);
+        }
+        std::vector<BehaviorBlockToken> tokens;
+        if (theme_ == BlockTheme::CodeLine)
+        {
+            if (variable.constant) tokens.push_back({"kw", "const ", -1});
+            tokens.push_back({"type", variable.type + " ", -1});
+            tokens.push_back({"var", variable.name, -1});
+            if (!variable.inputs.empty()) tokens.insert(tokens.end(), {{"p", " = ", -1}, {"slot", {}, 0}});
+        }
+        else
+        {
+            tokens.push_back({"kw", variable.constant ? "constant" : "variable", -1});
+            tokens.push_back({"var", variable.name, -1});
+            if (!variable.inputs.empty()) tokens.insert(tokens.end(), {{"w", "starts at", -1}, {"slot", {}, 0}});
+            tokens.push_back({"w", "(" + ReadableType(variable.type).toStdString() + ")", -1});
+        }
+        AddTokens(row, frame, tokens, variable.id, variable.inputs, kVariables, false, true);
+        frame->clicked = [this, id = variable.id] { Select(id); };
+        frame->doubleClicked = [this, line = variable.startLine] { if (lineActivated_) lineActivated_(line); };
+        frame->setContextMenuPolicy(Qt::CustomContextMenu);
+        QObject::connect(frame, &QWidget::customContextMenuRequested, frame,
+            [this, frame, id = variable.id, line = variable.startLine](const QPoint& point)
+            {
+                QMenu menu(frame);
+                auto* show = menu.addAction(QStringLiteral("Show in C#"));
+                menu.addSeparator();
+                auto* remove = menu.addAction(QStringLiteral("Delete variable"));
+                const auto* chosen = menu.exec(frame->mapToGlobal(point));
+                if (chosen == show && lineActivated_) lineActivated_(line);
+                else if (chosen == remove)
+                    QTimer::singleShot(0, this, [this, id] { (void)Apply({.kind = "delete", .blockId = id}); });
+            });
+        sectionLayout->addWidget(frame, 0, Qt::AlignLeft);
+    }
+
+    auto* make = new QToolButton(section);
+    make->setObjectName(QStringLiteral("SagaBlocksTextButton"));
+    make->setProperty("action", QString::fromStdString("saga.blocks.make-variable." + type.type));
+    make->setAccessibleName(QStringLiteral("Make a variable"));
+    make->setText(QStringLiteral("+ Make a variable"));
+    make->setFont(SansFont(12, 500));
+    auto* form = new QWidget(section);
+    form->setObjectName(QString::fromStdString("saga.blocks.variable-form." + type.type));
+    auto* formLayout = new QHBoxLayout(form);
+    formLayout->setContentsMargins(0, 0, 0, 0);
+    formLayout->setSpacing(6);
+    auto* name = new QLineEdit(form);
+    name->setObjectName(QStringLiteral("SagaBlocksVariableName"));
+    name->setAccessibleName(QStringLiteral("New variable name"));
+    name->setPlaceholderText(QStringLiteral("name, such as score"));
+    name->setFixedWidth(170);
+    auto* kind = new QComboBox(form);
+    kind->setObjectName(QString::fromStdString("saga.blocks.variable-kind." + type.type));
+    kind->addItem(QStringLiteral("number"), QStringLiteral("Number"));
+    kind->addItem(QStringLiteral("text"), QStringLiteral("Text"));
+    kind->addItem(QStringLiteral("true or false"), QStringLiteral("Toggle"));
+    auto* add = new QPushButton(QStringLiteral("Add"), form);
+    add->setObjectName(QStringLiteral("SagaBlocksTextButton"));
+    add->setProperty("action", QString::fromStdString("saga.blocks.variable-add." + type.type));
+    formLayout->addWidget(name);
+    formLayout->addWidget(kind);
+    formLayout->addWidget(add);
+    form->setVisible(false);
+    QObject::connect(make, &QToolButton::clicked, form, [form, name]
+    {
+        form->setVisible(!form->isVisible());
+        if (form->isVisible()) name->setFocus();
+    });
+    const auto submit = [this, name, kind, typeName = type.type]
+    {
+        const auto value = name->text().trimmed().toStdString();
+        if (value.empty())
+        {
+            SetStatus(QStringLiteral("Type a name for the variable."));
+            return;
+        }
+        const auto valueKind = kind->currentData().toString().toStdString();
+        QTimer::singleShot(0, this, [this, typeName, value, valueKind]
+        { (void)Apply({.kind = "addVariable", .typeName = typeName, .name = value, .valueKind = valueKind}); });
+    };
+    QObject::connect(add, &QPushButton::clicked, this, submit);
+    QObject::connect(name, &QLineEdit::returnPressed, this, submit);
+    sectionLayout->addWidget(make, 0, Qt::AlignLeft);
+    sectionLayout->addWidget(form, 0, Qt::AlignLeft);
+    layout->addWidget(section, 0, Qt::AlignLeft);
+}
+
+void BehaviorBlocksCanvas::Rebuild()
+{
+    const int scroll = eventsScroll_->verticalScrollBar()->value();
+    ApplyChrome();
+    BuildChips();
+    BuildPalette();
+    ClearLayout(eventsLayout_);
+    const auto chrome = ChromeFor(theme_);
+    for (const auto& type : projection_.behaviors)
+    {
+        auto* title = new QLabel(QString::fromStdString(type.type), events_);
+        title->setFont(SansFont(18, 700));
+        eventsLayout_->addWidget(title);
+        BuildVariables(type, eventsLayout_);
+        for (const auto& event : type.events) eventsLayout_->addWidget(BuildEvent(event), 0, Qt::AlignLeft);
+        if (!type.missingEvents.empty())
+        {
+            auto* add = new QToolButton(events_);
+            add->setObjectName(QStringLiteral("SagaBlocksTextButton"));
+            add->setProperty("action", QString::fromStdString("saga.blocks.add-event." + type.type));
+            add->setAccessibleName(QStringLiteral("Add event"));
+            add->setText(QStringLiteral("+ Add event"));
+            add->setFont(SansFont(12, 500));
+            add->setPopupMode(QToolButton::InstantPopup);
+            add->setStyleSheet(QStringLiteral("QToolButton::menu-indicator { image: none; }"));
+            auto* menu = new QMenu(add);
+            for (const auto& missing : type.missingEvents)
+            {
+                auto* action = menu->addAction(EventLabel(missing));
+                action->setObjectName(QString::fromStdString("saga.blocks.add-event." + type.type + "." + missing));
+                QObject::connect(action, &QAction::triggered, this, [this, name = type.type, missing]
+                {
+                    QTimer::singleShot(0, this, [this, name, missing]
+                    { (void)Apply({.kind = "addEvent", .typeName = name, .event = missing}); });
+                });
+            }
+            add->setMenu(menu);
+            eventsLayout_->addWidget(add, 0, Qt::AlignLeft);
+        }
+    }
+    (void)chrome;
+    if (!selected_.empty() && !FindBehaviorBlock(projection_, selected_))
+    {
+        bool known = false;
+        for (const auto& type : projection_.behaviors)
+        {
+            for (const auto& event : type.events) known |= event.id == selected_;
+            for (const auto& variable : type.variables) known |= variable.id == selected_;
+        }
+        if (!known) selected_.clear();
+    }
+    ShowSelection();
+    QTimer::singleShot(0, this, [this, scroll] { eventsScroll_->verticalScrollBar()->setValue(scroll); });
+}
+
+QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
+{
+    const auto chrome = ChromeFor(theme_);
+    auto* section = new QWidget(events_);
+    section->setObjectName(QString::fromStdString("saga.blocks.event." + event.id));
+    auto* layout = new QVBoxLayout(section);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(chrome.gap);
+    const auto look = LookFor(theme_, kEvents, Part::Hat);
+    auto* hat = new BlockFrame(section, look, chrome.accent, {}, [this, parent = event.id](const QMimeData& mime)
+    { DropAt(parent, 0, mime.data(kTemplateMime), mime.data(kBlockMime)); });
+    hat->setObjectName(QStringLiteral("SagaBlockHat"));
+    hat->setProperty("blockId", QString::fromStdString(event.id));
+    hat->setToolTip(QStringLiteral("Click, then click palette blocks to add them here. Double-click to see the C#."));
+    auto* row = new QHBoxLayout(hat);
+    row->setContentsMargins(look.padLeft, 0, look.padRight, look.notch ? 6 : 0);
+    row->setSpacing(0);
+    if (look.handle.isValid())
+    {
+        row->addWidget(new HandleDots(hat, look.handle));
+        row->addSpacing(7);
+    }
+    if (look.marker.isValid())
+    {
+        row->addWidget(new Swatch(hat, look.marker, look.glyph ? 14 : 8,
+            look.glyph ? QString::fromLatin1(kGlyphs[kEvents]) : QString()));
+        row->addSpacing(7);
+    }
+    AddTokens(row, hat, {{event.kind == "function" ? "fn" : "w", event.label, -1}}, event.id, {}, kEvents, true, false);
+    hat->clicked = [this, id = event.id] { Select(id); };
+    hat->doubleClicked = [this, line = event.startLine] { if (lineActivated_) lineActivated_(line); };
+    layout->addWidget(hat, 0, Qt::AlignLeft);
+    for (const auto& block : event.blocks) layout->addWidget(BuildBlock(block), 0, Qt::AlignLeft);
+    layout->addWidget(new DropZone(section, event.blocks.empty(), chrome.accent, chrome.muted,
+        [this, parent = event.id, count = static_cast<int>(event.blocks.size())](const QMimeData& mime)
+        { DropAt(parent, count, mime.data(kTemplateMime), mime.data(kBlockMime)); }), 0, Qt::AlignLeft);
+    return section;
+}
+
+QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
+{
+    const auto chrome = ChromeFor(theme_);
+    const int category = CategoryOf(block.category);
+    auto* holder = new QWidget(events_);
+    auto* holderLayout = new QVBoxLayout(holder);
+    holderLayout->setContentsMargins(0, 0, 0, 0);
+    holderLayout->setSpacing(0);
+
+    const auto parent = ParentOf(block.id);
+    const auto index = IndexOf(block.id);
+    const bool container = block.container && !block.bodies.empty();
+    const auto look = LookFor(theme_, category, container ? Part::Container : Part::Block);
+    const auto firstBody = container ? block.bodies.front().id : std::string{};
+    auto* frame = new BlockFrame(holder, look, chrome.accent, QString::fromStdString(block.id),
+        [this, parent, index, firstBody](const QMimeData& mime)
+        {
+            // Dropped on a container: at the top of its first body. Otherwise: before this block.
+            if (!firstBody.empty()) DropAt(firstBody, 0, mime.data(kTemplateMime), mime.data(kBlockMime));
+            else DropAt(parent, index, mime.data(kTemplateMime), mime.data(kBlockMime));
+        });
+    frame->setObjectName(QStringLiteral("SagaBlock"));
+    frame->setProperty("blockId", QString::fromStdString(block.id));
+    frame->setToolTip(QString::fromStdString(block.code).section(QLatin1Char('\n'), 0, 0));
+    auto* row = new QHBoxLayout(frame);
+    row->setContentsMargins(look.padLeft, 0, look.padRight, look.notch ? 6 : 0);
+    row->setSpacing(0);
+    if (look.handle.isValid())
+    {
+        row->addWidget(new HandleDots(frame, look.handle));
+        row->addSpacing(7);
+    }
+    if (look.marker.isValid())
+    {
+        row->addWidget(new Swatch(frame, look.marker, look.glyph ? 14 : 8,
+            look.glyph ? QString::fromLatin1(kGlyphs[category]) : QString()));
+        row->addSpacing(7);
+    }
+    AddTokens(row, frame, theme_ == BlockTheme::CodeLine ? block.tokens : block.words, block.id, block.inputs,
+        category, false, true);
+    frame->clicked = [this, id = block.id] { Select(id); };
+    frame->doubleClicked = [this, line = block.startLine] { if (lineActivated_) lineActivated_(line); };
+    frame->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(frame, &QWidget::customContextMenuRequested, frame,
+        [this, frame, id = block.id, parent, index, line = block.startLine](const QPoint& point)
+        {
+            Select(id);
+            QMenu menu(frame);
+            auto* up = menu.addAction(QStringLiteral("Move up"));
+            up->setEnabled(index > 0);
+            auto* down = menu.addAction(QStringLiteral("Move down"));
+            auto* show = menu.addAction(QStringLiteral("Show in C#"));
+            menu.addSeparator();
+            auto* remove = menu.addAction(QStringLiteral("Delete"));
+            const auto* chosen = menu.exec(frame->mapToGlobal(point));
+            std::optional<BehaviorBlockOperation> operation;
+            if (chosen == up) operation = BehaviorBlockOperation{.kind = "move", .blockId = id, .parentId = parent, .index = index - 1};
+            else if (chosen == down) operation = BehaviorBlockOperation{.kind = "move", .blockId = id, .parentId = parent, .index = index + 1};
+            else if (chosen == remove) operation = BehaviorBlockOperation{.kind = "delete", .blockId = id};
+            else if (chosen == show && lineActivated_) lineActivated_(line);
+            if (operation) QTimer::singleShot(0, this, [this, operation = *operation] { (void)Apply(operation); });
+        });
+    holderLayout->addWidget(frame, 0, Qt::AlignLeft);
+    if (!container) return holder;
+
+    for (std::size_t bodyIndex = 0; bodyIndex < block.bodies.size(); ++bodyIndex)
+    {
+        const auto& body = block.bodies[bodyIndex];
+        if (bodyIndex > 0)
+        {
+            const auto middleLook = LookFor(theme_, category, Part::Middle);
+            auto* middle = new BlockFrame(holder, middleLook, chrome.accent, {},
+                [this, id = body.id](const QMimeData& mime)
+                { DropAt(id, 0, mime.data(kTemplateMime), mime.data(kBlockMime)); });
+            middle->setObjectName(QStringLiteral("SagaBlockMiddle"));
+            middle->setProperty("blockId", QString::fromStdString(body.id));
+            auto* middleRow = new QHBoxLayout(middle);
+            middleRow->setContentsMargins(middleLook.padLeft, 0, middleLook.padRight, middleLook.notch ? 6 : 0);
+            middleRow->setSpacing(0);
+            AddTokens(middleRow, middle, {{"kw", body.label.empty() ? std::string("else") : body.label, -1}}, body.id, {},
+                category, false, false);
+            middle->clicked = [this, id = body.id] { Select(id); };
+            holderLayout->addWidget(middle, 0, Qt::AlignLeft);
+        }
+        holderLayout->addWidget(BuildBody(block, body, holder), 0, Qt::AlignLeft);
+    }
+    auto* foot = new StripWidget(holder, FootFor(theme_, category));
+    foot->setFixedSize(150, 14);
+    holderLayout->addWidget(foot, 0, Qt::AlignLeft);
+    return holder;
+}
+
+QWidget* BehaviorBlocksCanvas::BuildBody(const BehaviorBlock& block, const BehaviorBlockBody& body, QWidget* parent)
+{
+    const auto chrome = ChromeFor(theme_);
+    const int category = CategoryOf(block.category);
+    auto* row = new QWidget(parent);
+    row->setObjectName(QString::fromStdString("saga.blocks.body." + body.id));
+    auto* rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    rowLayout->setSpacing(0);
+    auto* arm = new StripWidget(row, ArmFor(theme_, category));
+    arm->setFixedWidth(16);
+    arm->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Minimum);
+    rowLayout->addWidget(arm);
+    auto* inner = new QWidget(row);
+    auto* innerLayout = new QVBoxLayout(inner);
+    innerLayout->setContentsMargins(chrome.inner);
+    innerLayout->setSpacing(chrome.gap);
+    for (const auto& child : body.blocks) innerLayout->addWidget(BuildBlock(child), 0, Qt::AlignLeft);
+    innerLayout->addWidget(new DropZone(inner, body.blocks.empty(), chrome.accent, chrome.muted,
+        [this, id = body.id, count = static_cast<int>(body.blocks.size())](const QMimeData& mime)
+        { DropAt(id, count, mime.data(kTemplateMime), mime.data(kBlockMime)); }), 0, Qt::AlignLeft);
+    rowLayout->addWidget(inner, 0, Qt::AlignLeft | Qt::AlignTop);
+    return row;
+}
+
+void BehaviorBlocksCanvas::ShowSelection()
+{
+    for (auto* frame : findChildren<QFrame*>())
+    {
+        const auto id = frame->property("blockId");
+        if (!id.isValid()) continue;
+        const bool selected = !selected_.empty() && id.toString().toStdString() == selected_;
+        if (frame->property("sagaSelected").toBool() == selected) continue;
+        frame->setProperty("sagaSelected", selected);
+        frame->update();
+    }
+    std::uint32_t first = 0;
+    std::uint32_t last = 0;
+    if (const auto* block = FindBehaviorBlock(projection_, selected_))
+    {
+        first = block->startLine;
+        last = block->endLine;
+    }
+    else
+    {
+        for (const auto& type : projection_.behaviors)
+        {
+            for (const auto& event : type.events)
+                if (event.id == selected_) first = last = event.startLine;
+            for (const auto& variable : type.variables)
+                if (variable.id == selected_) { first = variable.startLine; last = variable.endLine; }
+        }
+    }
+    QList<QTextEdit::ExtraSelection> selections;
+    if (first > 0 && static_cast<int>(first) <= code_->blockCount())
+    {
+        auto highlight = ChromeFor(theme_).accent;
+        highlight.setAlpha(ChromeFor(theme_).dark ? 60 : 36);
+        for (auto line = first; line <= std::max(first, last) && static_cast<int>(line) <= code_->blockCount(); ++line)
+        {
+            QTextEdit::ExtraSelection selection;
+            selection.cursor = QTextCursor(code_->document()->findBlockByNumber(static_cast<int>(line) - 1));
+            selection.format.setBackground(highlight);
+            selection.format.setProperty(QTextFormat::FullWidthSelection, true);
+            selections.push_back(selection);
+        }
+        if (!code_->hasFocus())
+        {
+            movingCodeCursor_ = true;
+            code_->setTextCursor(QTextCursor(code_->document()->findBlockByNumber(static_cast<int>(first) - 1)));
+            code_->centerCursor();
+            movingCodeCursor_ = false;
+        }
+    }
+    code_->setExtraSelections(selections);
+}
+
+void BehaviorBlocksCanvas::SelectAtLine(int line)
+{
+    for (const auto& type : projection_.behaviors)
+    {
+        for (const auto& variable : type.variables)
+            if (line >= static_cast<int>(variable.startLine) && line <= static_cast<int>(variable.endLine))
+                return Select(variable.id);
+        for (const auto& event : type.events)
+            if (const auto* block = BlockAtLine(event.blocks, line)) return Select(block->id);
+        for (const auto& event : type.events)
+            if (line == static_cast<int>(event.startLine)) return Select(event.id);
+    }
+}
+
+} // namespace SagaEditor

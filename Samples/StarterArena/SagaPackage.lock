@@ -1,12 +1,12 @@
 {
   "engineVersion": "0.0.11",
-  "graphHash": "sha256:7e5d98f6ce3ae79a36203c07d2c9962a8b5107cbbd04d918bf9b54732f36f2d3",
+  "graphHash": "sha256:4f559d96d66e8238ebbd7b6594821bb2d26f00f6a82e604566c36dd28701279d",
   "intentHash": "sha256:8c9b6eb1a2667aa0f7512cd7f149d1dcf2a97b44c8fbfa1da3a9910deca3b706",
   "packages": [
     {
       "artifacts": [
         {
-          "artifactHash": "sha256:02b7457169c4a69779662cf17dd7e03d8c16e6650d5cb5a6f30380585ebed025",
+          "artifactHash": "sha256:22f1e90603ef5243d84d6c90d3fcbd3f90d6b75c37721f7be614ee758ee39f8e",
           "artifactId": "com.saga.gameplay.foundation.analyzer-policy",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/analyzers/gameplay.highlevel.rules.json",
           "kind": "analyzer",
@@ -17,7 +17,7 @@
           "trust": "TrustedEngineDistribution"
         },
         {
-          "artifactHash": "sha256:6be942eab494d900c40b78cb600b69e86066f0524389e04c546108d5885a691c",
+          "artifactHash": "sha256:0e61dc500a61993eb6c8076b02e54928c14994c19ee01ad952136198e723129a",
           "artifactId": "com.saga.gameplay.foundation.api-surface",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/api/gameplay.highlevel.surface.json",
           "kind": "apiSurface",
@@ -28,11 +28,11 @@
           "trust": "TrustedEngineDistribution"
         },
         {
-          "artifactHash": "sha256:bdb59d35d951a5ea4a31f50b6621d9f3bcf4724c6b8b5db2bc0ad862cfdd3f22",
+          "artifactHash": "sha256:900fd5dfd7bc092d2f41bea9e4b12fc18a936dc7839768051f003ade124e11e4",
           "artifactId": "com.saga.gameplay.foundation.managed-reference",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/managed/gameplay.highlevel.reference.json",
           "kind": "managedReference",
-          "resolvedAssemblyHash": "sha256:019447454933f517f9bbaedcd422eb89a7407b1808c7e332427d8aaa2acaa39e",
+          "resolvedAssemblyHash": "sha256:ab57bc11fa17f9c18e4a56fb51ca0ca96fa501485d40306ababfbfef23d02ca0",
           "resolvedAssemblyLogicalPath": "references/com.saga.gameplay.foundation.managed-reference/SagaScript.RuntimeBridge.dll",
           "runtimeCompatibility": "0.0.11",
           "targetFramework": "net10.0",

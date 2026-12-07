@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MPL-2.0
+﻿// SPDX-License-Identifier: MPL-2.0
 /// @file CSharpGameplayProofTests.cpp
 /// @brief Editorless proof tests for CLI-compiled C# gameplay scripts.
 
@@ -36,6 +36,7 @@ using SagaEngine::Scripting::ScriptClassId;
 using SagaEngine::Scripting::ScriptEntityHandle;
 using SagaEngine::Scripting::ScriptHostDiagnostics::CapabilityGrantMissing;
 using SagaEngine::Scripting::ScriptInstanceCreateRequest;
+using SagaEngine::Scripting::ScriptInstanceHandle;
 using SagaEngine::Scripting::ScriptLifecycleService;
 using SagaEngine::Scripting::ScriptLogEvent;
 using SagaEngine::Scripting::ScriptPackageLoadRequest;
@@ -140,10 +141,12 @@ void SetEnvironment(const char* name, const std::string& value)
 
 [[nodiscard]] int RunCommand(const std::string& command)
 {
-    const int status = std::system(command.c_str());
 #if defined(_WIN32)
-    return status;
+    // cmd.exe drops the first and last quote of a command that starts with
+    // one, so wrap the whole line in an extra pair.
+    return std::system(("\"" + command + "\"").c_str());
 #else
+    const int status = std::system(command.c_str());
     if (status == -1)
     {
         return status;
@@ -158,8 +161,12 @@ void SetEnvironment(const char* name, const std::string& value)
 
 [[nodiscard]] std::filesystem::path SagaScriptExecutable()
 {
-    return std::filesystem::path(SAGA_SOURCE_ROOT) / "Tools" / "SagaScript" /
-        "sagascript";
+#if defined(_WIN32)
+    constexpr const char* kWrapper = "sagascript.cmd";
+#else
+    constexpr const char* kWrapper = "sagascript";
+#endif
+    return std::filesystem::path(SAGA_SOURCE_ROOT) / "Tools" / "SagaScript" / kWrapper;
 }
 
 [[nodiscard]] std::filesystem::path RuntimeBridgeAssembly()
@@ -267,6 +274,10 @@ void SetGrantedCapabilities(
 void ConfigureDotnetEnvironment()
 {
     SetEnvironment("SAGASCRIPT_RUNTIME_BRIDGE_ASSEMBLY", RuntimeBridgeAssembly());
+#if defined(SAGA_MANAGED_TOOL_STAGE)
+    // The wrapper's default stage path assumes another build folder layout.
+    SetEnvironment("SAGA_MANAGED_TOOL_STAGE", std::filesystem::path(SAGA_MANAGED_TOOL_STAGE));
+#endif
     SetEnvironment("DOTNET_ROOT", std::filesystem::path(SAGA_DOTNET_ROOT));
     SetEnvironment("DOTNET_CLI_HOME", "/tmp/sagascript-dotnet-home-native");
     SetEnvironment("NUGET_PACKAGES", std::filesystem::path(SAGA_NUGET_PACKAGES));
@@ -512,6 +523,72 @@ TEST(CSharpGameplayProofTests, EditorlessCompiledScriptMutatesSelfPosition)
     EXPECT_TRUE(HasLog(logs, "SelfProof:Update:0.75"));
 }
 
+
+[[nodiscard]] std::string HighLevelMoverSource()
+{
+    return R"csharp(
+namespace Game;
+
+using SagaEngine.Scripting;
+
+[SagaScriptId("script://gameplay/high-level-proof")]
+public sealed class HighLevelMover : SagaBehavior
+{
+    // The legacy compile pipeline packages only scripts with a block binding.
+    [BlockCallable]
+    [BlockCategory("Gameplay")]
+    [BlockName("Rise")]
+    [ServerOnly]
+    [RequiresCapability("Gameplay.Transform.Read")]
+    [RequiresCapability("Gameplay.Transform.Write")]
+    public void RiseBlock()
+    {
+    }
+
+    public override void OnUpdate(float dt)
+    {
+        Self.Position += Vector3.Up * dt;
+        Self.Move(2 * dt, 0, 0);
+        Log.Info("HighLevel:" + Time.Frame);
+    }
+}
+)csharp";
+}
+
+TEST(CSharpGameplayProofTests, CompiledHighLevelBehaviorMovesSelf)
+{
+    EnsureTransformRegistered();
+    const auto root = TempProjectRoot("saga_csharp_gameplay_high_level_proof");
+    ASSERT_TRUE(CompileProject(root, HighLevelMoverSource(), "HighLevelGameplayProof"));
+    SetGrantedCapabilities(root, {kTransformReadCapability, kTransformWriteCapability});
+
+    WorldState worldState;
+    WorldStateScriptWorld scriptWorld(worldState);
+    const auto self = scriptWorld.CreateEntity("self").entity;
+    std::vector<ScriptLogEvent> logs;
+
+    CSharpScriptHost host(HostOptions(scriptWorld, logs));
+    ScriptPackageValidationOptions validationOptions;
+    validationOptions.expectedPackageDestination = "server";
+    ScriptLifecycleService service(host, {}, validationOptions);
+
+    const auto load = service.LoadPackage(MakePackageRequest(root));
+    ASSERT_TRUE(load.Succeeded()) << DescribeDiagnostics(load.diagnostics);
+    const auto instance = service.CreateInstance(MakeInstanceRequest(
+        load.package, "script://gameplay/high-level-proof", "Game.HighLevelMover", self));
+    ASSERT_TRUE(instance.Succeeded()) << DescribeDiagnostics(instance.diagnostics);
+    ASSERT_TRUE(service.StartInstance(instance.instance).Succeeded());
+    const std::vector<ScriptInstanceHandle> batch{instance.instance};
+    ASSERT_TRUE(service.UpdateInstances(batch, 0.25).Succeeded());
+    ASSERT_TRUE(service.UpdateInstances(batch, 0.75).Succeeded());
+
+    const auto position = scriptWorld.GetPosition(self);
+    ASSERT_TRUE(position.Succeeded()) << DescribeDiagnostics(position.diagnostics);
+    EXPECT_FLOAT_EQ(position.position.x, 2.0F);
+    EXPECT_FLOAT_EQ(position.position.y, 1.0F);
+    EXPECT_TRUE(HasLog(logs, "HighLevel:1"));
+    EXPECT_TRUE(HasLog(logs, "HighLevel:2"));
+}
 
 TEST(CSharpGameplayProofTests, EditorlessCompiledScriptCanCreateEntityWhenGranted)
 {
