@@ -61,6 +61,51 @@ Blocks are recomputed from the C# file and have no model or IR of their own. Com
 
 No artifact may silently override the C# source it was derived from.
 
+## Block libraries
+
+Blocks come from libraries, not from a fixed list in the editor, and nobody has
+to mark a method for it to become one. Besides the built-in palette, every
+public method that returns nothing and that a behavior can call is a block: a
+method of a behavior base class, of the type of a behavior member (`Self`,
+`Log`, a project's own `Audio`) or of a public static class, in the project or
+in a referenced package assembly. Its words come from its name and parameters,
+and its description from its documentation summary:
+
+```csharp
+/// <summary>Turns the object to face a point in the world.</summary>
+public void LookAt(float x, float y, float z) { ... }   // "look at x 0 y 0 z 5"
+```
+
+The block writes an ordinary call, reached through the behavior's own members
+(`Self.LookAt(0, 0, 5);`, `Log.Warn("low");`) or through the type for a static
+method. A disabled package's blocks stay out of the palette, and calls the
+built-in blocks already show keep their built-in block.
+
+`[SagaBlock]` is optional, for when the defaults are not enough:
+
+```csharp
+[SagaBlock("save number {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
+    Code = "Context.State.TrySetInt32({key}, {value});")]
+public bool TrySetInt32(string key, int value) { ... }
+```
+
+The label names each parameter in braces, in whatever order reads best.
+`Code` gives the exact statement when the call cannot be written from the
+behavior's members. `Level = BlockLevel.Low` marks a block that exposes the
+exact engine call, so one library can offer everyday blocks and precise ones.
+The attribute also offers a method that would not be found on its own, such as
+one that returns a value, and `Hidden = true` keeps a method out of the
+palette. A `[SagaBlock]` that cannot become a block (an unknown parameter in
+the label, a `ref` parameter, no way to reach the method) is reported with its
+reason in the Blocks tab, never dropped silently.
+
+From the runtime package, `Log.Warn`, `Log.Error`, `LookAt` and `MoveTowards`
+are found this way; end the game, saving to the shared game state and the
+low-level `TrySetPosition` return a value, so they are offered with
+`[SagaBlock]`. A behavior that derives from a project base class
+(`Player : GameBehavior`) is recognized as a behavior, and the base class's
+methods and members work inside it.
+
 ## Block and node classification
 
 SagaScript owns the block palette, its categories and slots (`BehaviorBlocks.cs`). Script tooling may extract node-library metadata from C# source. Metadata must classify a node honestly as runtime-backed, projection-only, or unsupported/placeholder according to available evidence. A visible node name or generated `node_metadata.json` does not prove inventory, audio, spawning, scheduling, or any other runtime feature by itself.
@@ -93,7 +138,12 @@ method "When Jump happens", and each of the behavior's own methods as
   `do`, `foreach`, `break` and `continue`.
 - Variables: `var name = value;`, set (`x = v;`), change (`x += v;`), and add or
   take 1 (`x++;`, `x--;`).
-- Any method call: the method name followed by one box per argument.
+- A call of one of the behavior's own methods reads in words with one box per
+  argument: `Heal(2);` shows as "heal 2", and the palette offers it only inside
+  that behavior and the behaviors that derive from it.
+- A call of a library method shows that library's block (see Block libraries
+  below).
+- Any other method call: the method name followed by one box per argument.
 - Each second: "move x y z meters each second" and "turn x y z degrees each
   second" write `Self.Move(1 * Time.Delta, 0, 0);` and
   `Self.Rotate(0, 90 * Time.Delta, 0);`, so a behavior moves at the same speed
@@ -111,8 +161,12 @@ can also be deleted (when unused) or added (number, text, or true or false).
 Every block gesture is a controlled C# edit: change a value, add a block from the
 palette (with nothing selected it goes to the end of the first event; with a
 block selected it goes right after it, or inside a selected container), drag a
-block where you let go, delete, move up or down, and add a missing event
-method. The language service plans the edit, the editor applies it only when
+block where you let go, delete, move up or down, duplicate, put a block inside
+a new `if` or `repeat`, take a container's blocks out, move a block into a new
+function (values it reads from its event, such as `deltaTime`, become the
+function's parameters, and a call takes its place), rename a variable (a
+private field or a `var` local, everywhere it is used in the file), add a
+missing event method, and add a new function. The language service plans the edit, the editor applies it only when
 the source is unchanged since the plan and the candidate adds no new compile
 error, and the result is one `Edit Blocks` undo step in the C# document. Blocks
 are never stored or run on their own; the C# file is the only source.

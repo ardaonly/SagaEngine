@@ -38,6 +38,7 @@ BehaviorBlock ParseBlock(const Json& block)
     result.category = block.value("category", std::string{});
     result.label = block.value("label", std::string{});
     result.code = block.value("code", std::string{});
+    result.level = block.value("level", std::string{});
     result.words = ParseTokens(block.value("words", Json::array()));
     result.tokens = ParseTokens(block.value("tokens", Json::array()));
     result.inputs = ParseSlots(block.value("slots", Json::array()), "value");
@@ -117,7 +118,10 @@ BehaviorBlocksProjection ParseBehaviorBlocksProjection(const std::string& payloa
                 entry.value("label", std::string{}), entry.value("code", std::string{}),
                 entry.value("container", false), ParseSlots(entry.value("slots", Json::array()), "default"),
                 ParseTokens(entry.value("words", Json::array())), ParseTokens(entry.value("tokens", Json::array())),
-                entry.value("bodies", 0)});
+                entry.value("bodies", 0), entry.value("library", std::string{}), entry.value("level", std::string{}),
+                entry.value("description", std::string{}), entry.value("ownerType", std::string{})});
+        for (const auto& diagnostic : payload.value("libraryDiagnostics", Json::array()))
+            result.libraryDiagnostics.push_back(diagnostic.value("message", std::string{}));
     }
     catch (const Json::exception& error)
     {

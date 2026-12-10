@@ -143,6 +143,12 @@ TEST(BehaviorBlocksControllerTests, ProjectsBlocksAndEachEditIsOneUndoableCSharp
     EXPECT_NE(document.Text().find("            lives += 2;\n            turns += 1;\n"), std::string::npos)
         << document.Text();
 
+    SagaEditor::BehaviorBlockOperation duplicate{.kind = "duplicate", .blockId = "Spinner/OnUpdate/2"};
+    EXPECT_EQ(controller.Apply(document, duplicate), "");
+    EXPECT_NE(document.Text().find("        Self.Move(0, 1, 0);\n        Self.Move(0, 1, 0);\n"), std::string::npos)
+        << document.Text();
+
+    journal.Undo();
     journal.Undo();
     journal.Undo();
     journal.Undo();

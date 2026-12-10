@@ -13,6 +13,7 @@
 #include <QDropEvent>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -916,6 +917,11 @@ void BehaviorBlocksCanvas::Present(BehaviorBlocksProjection projection)
     projection_ = std::move(projection);
     if (!projection_.Succeeded()) SetStatus(QString::fromStdString(projection_.diagnostic));
     else if (projection_.behaviors.empty()) SetStatus(QStringLiteral("This file has no behavior class."));
+    else if (!projection_.libraryDiagnostics.empty())
+        // A [SagaBlock] method that cannot become a block says why, so its author can fix it.
+        SetStatus(QStringLiteral("%1 block definition(s) could not be shown. %2")
+                      .arg(projection_.libraryDiagnostics.size())
+                      .arg(QString::fromStdString(projection_.libraryDiagnostics.front())));
     else SetStatus({});
     Rebuild();
 }
@@ -1034,6 +1040,29 @@ bool BehaviorBlocksCanvas::AddFromPalette(const std::string& templateId, const s
     // The next palette block goes after this one.
     if (applied && index) selected_ = parent + "/" + std::to_string(*index);
     return applied;
+}
+
+void BehaviorBlocksCanvas::RenameBlock(const std::string& blockId, const std::string& current)
+{
+    bool accepted = false;
+    const auto text = QInputDialog::getText(this, QStringLiteral("Rename variable"),
+        QStringLiteral("New name for %1:").arg(QString::fromStdString(current)), QLineEdit::Normal,
+        QString::fromStdString(current), &accepted)
+                          .trimmed();
+    if (!accepted || text.isEmpty() || text.toStdString() == current) return;
+    QTimer::singleShot(0, this, [this, blockId, name = text.toStdString()]
+    { (void)Apply({.kind = "rename", .blockId = blockId, .name = name}); });
+}
+
+void BehaviorBlocksCanvas::ExtractBlock(const std::string& blockId)
+{
+    bool accepted = false;
+    const auto text = QInputDialog::getText(this, QStringLiteral("Move into a function"),
+        QStringLiteral("Name of the new function, such as OpenDoor:"), QLineEdit::Normal, {}, &accepted)
+                          .trimmed();
+    if (!accepted || text.isEmpty()) return;
+    QTimer::singleShot(0, this, [this, blockId, name = text.toStdString()]
+    { (void)Apply({.kind = "extract", .blockId = blockId, .name = name}); });
 }
 
 void BehaviorBlocksCanvas::DropAt(const std::string& parentId, int index, const QByteArray& templateId,
@@ -1345,6 +1374,29 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
     return box;
 }
 
+namespace
+{
+/// What a palette block does, then the C# it writes; low-level blocks say so.
+QString PaletteToolTip(const BehaviorBlockTemplate& entry)
+{
+    QStringList lines;
+    if (!entry.description.empty()) lines << QString::fromStdString(entry.description);
+    if (entry.level == "Low") lines << QStringLiteral("Low-level block: the exact engine call.");
+    if (!entry.ownerType.empty())
+        lines << QStringLiteral("Runs a function of %1.").arg(QString::fromStdString(entry.ownerType));
+    lines << QString::fromStdString(entry.code);
+    return lines.join(QLatin1Char('\n'));
+}
+
+/// The name a let block declares, read from its words.
+std::string DeclaredName(const BehaviorBlock& block)
+{
+    for (const auto& token : block.words)
+        if (token.kind == "var") return token.text;
+    return {};
+}
+} // namespace
+
 void BehaviorBlocksCanvas::BuildPalette()
 {
     ClearLayout(paletteLayout_);
@@ -1404,7 +1456,7 @@ void BehaviorBlocksCanvas::BuildPalette()
         const auto look = LookFor(theme_, entryCategory, entry.container ? Part::Container : Part::Block);
         auto* button = new PaletteBlock(palette_, look, QString::fromStdString(entry.templateId));
         button->setObjectName(QString::fromStdString("saga.blocks.palette." + entry.templateId));
-        button->setToolTip(QString::fromStdString(entry.code));
+        button->setToolTip(PaletteToolTip(entry));
         auto* row = new QHBoxLayout(button);
         row->setContentsMargins(look.padLeft, 0, look.padRight, look.notch ? 6 : 0);
         row->setSpacing(0);
@@ -1472,14 +1524,16 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QVBoxL
         frame->doubleClicked = [this, line = variable.startLine] { if (lineActivated_) lineActivated_(line); };
         frame->setContextMenuPolicy(Qt::CustomContextMenu);
         QObject::connect(frame, &QWidget::customContextMenuRequested, frame,
-            [this, frame, id = variable.id, line = variable.startLine](const QPoint& point)
+            [this, frame, id = variable.id, name = variable.name, line = variable.startLine](const QPoint& point)
             {
                 QMenu menu(frame);
                 auto* show = menu.addAction(QStringLiteral("Show in C#"));
+                auto* rename = menu.addAction(QStringLiteral("Rename..."));
                 menu.addSeparator();
                 auto* remove = menu.addAction(QStringLiteral("Delete variable"));
                 const auto* chosen = menu.exec(frame->mapToGlobal(point));
                 if (chosen == show && lineActivated_) lineActivated_(line);
+                else if (chosen == rename) RenameBlock(id, name);
                 else if (chosen == remove)
                     QTimer::singleShot(0, this, [this, id] { (void)Apply({.kind = "delete", .blockId = id}); });
             });
@@ -1577,6 +1631,23 @@ void BehaviorBlocksCanvas::Rebuild()
             add->setMenu(menu);
             eventsLayout_->addWidget(add, 0, Qt::AlignLeft);
         }
+        auto* function = new QToolButton(events_);
+        function->setObjectName(QStringLiteral("SagaBlocksTextButton"));
+        function->setProperty("action", QString::fromStdString("saga.blocks.add-function." + type.type));
+        function->setAccessibleName(QStringLiteral("Add function"));
+        function->setText(QStringLiteral("+ Add function"));
+        function->setFont(SansFont(12, 500));
+        QObject::connect(function, &QToolButton::clicked, this, [this, function, name = type.type]
+        {
+            bool accepted = false;
+            const auto text = QInputDialog::getText(function, QStringLiteral("Add function"),
+                QStringLiteral("Name of the new function, such as AddScore:"), QLineEdit::Normal, {}, &accepted)
+                                  .trimmed();
+            if (!accepted || text.isEmpty()) return;
+            QTimer::singleShot(0, this, [this, name, text]
+            { (void)Apply({.kind = "addFunction", .typeName = name, .name = text.toStdString()}); });
+        });
+        eventsLayout_->addWidget(function, 0, Qt::AlignLeft);
     }
     (void)chrome;
     if (!selected_.empty() && !FindBehaviorBlock(projection_, selected_))
@@ -1676,21 +1747,38 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
     frame->doubleClicked = [this, line = block.startLine] { if (lineActivated_) lineActivated_(line); };
     frame->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(frame, &QWidget::customContextMenuRequested, frame,
-        [this, frame, id = block.id, parent, index, line = block.startLine](const QPoint& point)
+        [this, frame, id = block.id, parent, index, line = block.startLine, container,
+            declared = block.templateId == "variable.let" ? DeclaredName(block) : std::string{}](const QPoint& point)
         {
             Select(id);
             QMenu menu(frame);
             auto* up = menu.addAction(QStringLiteral("Move up"));
             up->setEnabled(index > 0);
             auto* down = menu.addAction(QStringLiteral("Move down"));
+            auto* duplicate = menu.addAction(QStringLiteral("Duplicate"));
             auto* show = menu.addAction(QStringLiteral("Show in C#"));
+            menu.addSeparator();
+            auto* wrapIf = menu.addAction(QStringLiteral("Put inside if"));
+            auto* wrapRepeat = menu.addAction(QStringLiteral("Put inside repeat"));
+            auto* unwrap = menu.addAction(QStringLiteral("Take blocks out"));
+            unwrap->setEnabled(container);
+            auto* extract = menu.addAction(QStringLiteral("Move into a function..."));
+            QAction* rename = nullptr;
+            if (!declared.empty()) rename = menu.addAction(QStringLiteral("Rename variable..."));
             menu.addSeparator();
             auto* remove = menu.addAction(QStringLiteral("Delete"));
             const auto* chosen = menu.exec(frame->mapToGlobal(point));
             std::optional<BehaviorBlockOperation> operation;
             if (chosen == up) operation = BehaviorBlockOperation{.kind = "move", .blockId = id, .parentId = parent, .index = index - 1};
             else if (chosen == down) operation = BehaviorBlockOperation{.kind = "move", .blockId = id, .parentId = parent, .index = index + 1};
+            else if (chosen == duplicate) operation = BehaviorBlockOperation{.kind = "duplicate", .blockId = id};
+            else if (chosen == wrapIf) operation = BehaviorBlockOperation{.kind = "wrap", .blockId = id, .templateId = "control.if"};
+            else if (chosen == wrapRepeat)
+                operation = BehaviorBlockOperation{.kind = "wrap", .blockId = id, .templateId = "control.repeat"};
+            else if (chosen == unwrap) operation = BehaviorBlockOperation{.kind = "unwrap", .blockId = id};
             else if (chosen == remove) operation = BehaviorBlockOperation{.kind = "delete", .blockId = id};
+            else if (rename != nullptr && chosen == rename) RenameBlock(id, declared);
+            else if (chosen == extract) ExtractBlock(id);
             else if (chosen == show && lineActivated_) lineActivated_(line);
             if (operation) QTimer::singleShot(0, this, [this, operation = *operation] { (void)Apply(operation); });
         });

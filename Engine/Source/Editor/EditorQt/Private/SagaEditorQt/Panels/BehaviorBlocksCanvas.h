@@ -62,6 +62,10 @@ public:
     bool AddFromPalette(const std::string& templateId, const std::string& parentId = {});
 
 private:
+    /// Asks for a new name, then renames a field or a let block's variable everywhere it is used.
+    void RenameBlock(const std::string& blockId, const std::string& current);
+    /// Asks for a name, then moves a block into a new function and leaves a call in its place.
+    void ExtractBlock(const std::string& blockId);
     void Rebuild();
     void ApplyChrome();
     void BuildChips();

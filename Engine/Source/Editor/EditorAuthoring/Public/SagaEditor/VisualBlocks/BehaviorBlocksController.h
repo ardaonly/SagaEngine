@@ -57,6 +57,7 @@ struct BehaviorBlock final
     std::string category; ///< Events, Control, Motion, Looks, Game, Variables or Code.
     std::string label;
     std::string code;
+    std::string level; ///< High for everyday blocks, Low for blocks that show the exact engine call.
     std::vector<BehaviorBlockToken> words;  ///< The header in words, for the label themes.
     std::vector<BehaviorBlockToken> tokens; ///< The header as C#, for the code theme.
     std::vector<BehaviorBlockSlot> inputs;
@@ -110,6 +111,15 @@ struct BehaviorBlockTemplate final
     std::vector<BehaviorBlockToken> words;
     std::vector<BehaviorBlockToken> tokens;
     int bodies = 0;
+    /// Where the block comes from: empty for the built-in blocks, "project"
+    /// for the project's own code, otherwise the assembly that declares it.
+    /// Library blocks are found from the C# methods themselves; [SagaBlock]
+    /// only changes their words or hides them.
+    std::string library;
+    std::string level; ///< High or Low.
+    std::string description;
+    /// Set for a behavior's own function: the one behavior it can go in.
+    std::string ownerType;
 };
 
 struct BehaviorBlocksProjection final
@@ -119,6 +129,8 @@ struct BehaviorBlocksProjection final
     std::string sourceHash;
     std::vector<BehaviorBlocksType> behaviors;
     std::vector<BehaviorBlockTemplate> palette;
+    /// Why a method marked [SagaBlock] did not become a block, one line each.
+    std::vector<std::string> libraryDiagnostics;
     std::string diagnostic; ///< Why there is no projection; empty when there is one.
     [[nodiscard]] bool Succeeded() const noexcept { return diagnostic.empty(); }
 };
@@ -126,8 +138,13 @@ struct BehaviorBlocksProjection final
 /// One block edit. kind is setSlot (blockId, slot, value; a field id sets
 /// its starting value), insert (parentId, index, templateId, optional
 /// values), delete (blockId or field id), move (blockId, parentId, index
-/// after the block is taken out), addEvent (typeName, event) or addVariable
-/// (typeName, name, valueKind Number, Text or Toggle).
+/// after the block is taken out), addEvent (typeName, event), addVariable
+/// (typeName, name, valueKind Number, Text or Toggle), addFunction
+/// (typeName, name), duplicate (blockId), wrap (blockId, templateId of a
+/// container such as control.if or control.repeat), unwrap (blockId of a
+/// container; its blocks take its place), rename (blockId of a private
+/// field or a let block, name) or extract (blockId, name: the block moves
+/// into a new function and a call takes its place).
 struct BehaviorBlockOperation final
 {
     std::string kind;
