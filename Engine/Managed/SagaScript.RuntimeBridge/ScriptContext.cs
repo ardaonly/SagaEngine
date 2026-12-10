@@ -111,6 +111,8 @@ public sealed class ScriptInputPort
 public sealed class ScriptRuntimePort
 {
     internal ScriptRuntimePort(NativeScriptHost? host) { Host = host; }
+    [SagaBlock("end the game", Category = "Control", Code = "Context.Runtime.RequestExit();",
+        Description = "Asks the runtime to close the game after this frame.")]
     public bool RequestExit() => Host is not null && Host.RequestExit();
     private NativeScriptHost? Host { get; }
 }
@@ -151,15 +153,24 @@ public sealed class ScriptStatePort
         return Host is not null && Host.TryAddInt32(key, delta, out value);
     }
 
+    [SagaBlock("save {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
+        Code = "Context.State.TrySetBool({key}, {value});",
+        Description = "Stores a yes or no value in the shared game state.")]
     public bool TrySetBool(string key, bool value) =>
         Host is not null && Host.TrySetBool(key, value);
 
+    [SagaBlock("save number {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
+        Code = "Context.State.TrySetInt32({key}, {value});",
+        Description = "Stores a whole number in the shared game state.")]
     public bool TrySetInt32(string key, int value) =>
         Host is not null && Host.TrySetInt32(key, value);
 
     public bool TrySetDouble(string key, double value) =>
         Host is not null && Host.TrySetDouble(key, value);
 
+    [SagaBlock("save text {value} as {key}", Category = "Variables", Level = BlockLevel.Low,
+        Code = "Context.State.TrySetString({key}, {value});",
+        Description = "Stores a piece of text in the shared game state.")]
     public bool TrySetString(string key, string value) =>
         Host is not null && Host.TrySetString(key, value);
 
@@ -335,6 +346,53 @@ public sealed class GameObject
     /// <summary>Removes the object from the game.</summary>
     public void Destroy() => Host?.TryDestroyEntity(Handle);
 
+    /// <summary>The direction the object faces, as a unit vector in world space.</summary>
+    public Vector3 Forward
+    {
+        get
+        {
+            var degrees = Rotation;
+            var (sinX, cosX) = MathF.SinCos(degrees.X * (MathF.PI / 180f));
+            var (sinY, cosY) = MathF.SinCos(degrees.Y * (MathF.PI / 180f));
+            return new Vector3(-sinY * cosX, sinX, -cosY * cosX);
+        }
+    }
+
+    /// <summary>Turns the object so it faces the point (x, y, z), keeping it upright.</summary>
+    public void LookAt(float x, float y, float z) => LookAt(new Vector3(x, y, z));
+
+    /// <summary>Turns the object so it faces <paramref name="target"/>, keeping it upright.</summary>
+    public void LookAt(Vector3 target)
+    {
+        if (!TryGetPosition(out var p)) return;
+        var dx = target.X - p.X;
+        var dy = target.Y - p.Y;
+        var dz = target.Z - p.Z;
+        var flat = MathF.Sqrt(dx * dx + dz * dz);
+        if (flat < 1e-6f && MathF.Abs(dy) < 1e-6f) return;
+        const float toDegrees = 180f / MathF.PI;
+        var current = Rotation;
+        Rotation = new Vector3(MathF.Atan2(dy, flat) * toDegrees,
+            flat < 1e-6f ? current.Y : MathF.Atan2(-dx, -dz) * toDegrees, 0f);
+    }
+
+    /// <summary>Moves toward (x, y, z) by at most <paramref name="maxDistance"/> and stops on arrival.</summary>
+    public void MoveTowards(float x, float y, float z, float maxDistance)
+    {
+        if (!TryGetPosition(out var p)) return;
+        var offset = new Vector3(x - p.X, y - p.Y, z - p.Z);
+        var distance = offset.Length;
+        if (distance <= maxDistance || distance < 1e-6f)
+        {
+            TrySetPosition(x, y, z);
+            return;
+        }
+        var step = offset * (MathF.Max(maxDistance, 0f) / distance);
+        TrySetPosition(p.X + step.X, p.Y + step.Y, p.Z + step.Z);
+    }
+
+    [SagaBlock("set position to x {x} y {y} z {z} now", Category = "Motion", Level = BlockLevel.Low,
+        Description = "Writes the position straight to the engine and reports whether it worked.")]
     public bool TrySetPosition(float x, float y, float z)
     {
         return Host is not null && Host.TrySetPosition(Handle, x, y, z);
@@ -380,11 +438,13 @@ public sealed class ScriptLogger
         Host?.Log(ScriptLogLevel.Info, message);
     }
 
+    /// <summary>Writes a warning to the console.</summary>
     public void Warn(string message)
     {
         Host?.Log(ScriptLogLevel.Warn, message);
     }
 
+    /// <summary>Writes an error to the console.</summary>
     public void Error(string message)
     {
         Host?.Log(ScriptLogLevel.Error, message);
