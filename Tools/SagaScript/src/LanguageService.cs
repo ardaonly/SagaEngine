@@ -221,7 +221,7 @@ internal static class LanguageService
                 "preflight" => await PreflightAsync(document, request, project.Visibility, cancellation),
                 "controlled-edit/plan" => await ControlledEditPlanAsync(document, request, project.Visibility, cancellation),
                 "controlled-projection" => await ControlledProjectionAsync(document, request, cancellation),
-                "blocks/projection" => await BlocksProjectionAsync(document, request, cancellation),
+                "blocks/projection" => await BlocksProjectionAsync(document, request, project.Visibility, cancellation),
                 "blocks/plan" => await BlocksPlanAsync(document, request, project.Visibility, cancellation),
                 _ => throw new ProtocolException("LanguageService.UnknownMethod", $"Unknown method '{request.Method}'.")
             };
@@ -537,12 +537,17 @@ internal static class LanguageService
         }
 
         private static async Task<JsonNode> BlocksProjectionAsync(
-            Document document, Envelope request, CancellationToken cancellation)
+            Document document, Envelope request,
+            PackageVisibilityCatalog visibility, CancellationToken cancellation)
         {
             var (exact, source) = await ExactSourceAsync(document, request, cancellation);
             var root = await exact.GetSyntaxRootAsync(cancellation) ??
                 throw new ProtocolException("LanguageService.SyntaxUnavailable", "Blocks require a C# syntax tree.");
-            var projection = BehaviorBlocks.Project(root, await exact.GetTextAsync(cancellation));
+            // The semantic model brings library methods, found without markup,
+            // and the behavior's own functions into the palette.
+            var model = await exact.GetSemanticModelAsync(cancellation);
+            var projection = BehaviorBlocks.Project(root, await exact.GetTextAsync(cancellation), model,
+                visibility.IsDisabled);
             projection["documentId"] = request.DocumentId;
             projection["documentVersion"] = request.DocumentVersion;
             projection["projectSnapshotIdentity"] = request.ProjectSnapshotIdentity;
@@ -558,9 +563,10 @@ internal static class LanguageService
             if (request.Payload?["operation"] is not JsonObject operation)
                 throw new ProtocolException("LanguageService.InvalidPayload", "blocks/plan requires operation.");
             string candidate;
+            var model = await exact.GetSemanticModelAsync(cancellation);
             try
             {
-                candidate = BehaviorBlocks.Apply(source, operation);
+                candidate = BehaviorBlocks.Apply(source, operation, model, visibility.IsDisabled);
             }
             catch (BlockEditException error)
             {

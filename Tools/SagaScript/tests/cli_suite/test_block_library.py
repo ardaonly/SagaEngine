@@ -1,0 +1,274 @@
+"""Blocks that come from C# itself: library methods, a behavior's own
+functions, and the edits that reshape code (duplicate, wrap, take out,
+rename, move into a function)."""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+from .test_language_service import (
+    BLOCK_STUBS,
+    _package_snapshot,
+    _request,
+    _run,
+    _sha256_text,
+)
+
+
+LIBRARY_STUBS = (
+    "[System.AttributeUsage(System.AttributeTargets.Method)]\n"
+    "public sealed class SagaBlockAttribute : System.Attribute { public SagaBlockAttribute() { } "
+    "public SagaBlockAttribute(string label) { } "
+    "public string Category { get; init; } = \"\"; public int Level { get; init; } "
+    "public string Code { get; init; } = \"\"; public string Description { get; init; } = \"\"; "
+    "public bool Hidden { get; init; } }\n"
+    "public sealed class Sound { /// <summary>Plays a sound once.</summary>\n"
+    "public void Play(float volume, string clip) { } public bool IsPlaying() => false; "
+    "private void Mix() { } }\n"
+    "public static class Score { [SagaBlock(\"add {points} points\", Category = \"Variables\", Level = 1)] "
+    "public static void Add(int points) { } public static void Clear() { } "
+    "[SagaBlock(\"broken {missing}\")] public static void Broken(int value) { } "
+    "[SagaBlock(Hidden = true)] public static void Secret() { } public static int Total() => 0; }\n"
+    "public static class Exit { public static void Now() { } "
+    "[SagaBlock(\"end the game\", Category = \"Control\", Code = \"Exit.Now();\")] public static bool Quit() => true; }\n"
+    "public abstract class GameBehavior : SagaBehavior { protected Sound Audio => new(); "
+    "protected void Shake(float amount) { } }\n"
+)
+
+LIBRARY_SOURCE = (
+    "public sealed class Player : GameBehavior\n"
+    "{\n"
+    "    private int lives = 3;\n"
+    "    public int Speed = 2;\n"
+    "\n"
+    "    public override void OnUpdate(float deltaTime)\n"
+    "    {\n"
+    "        Audio.Play(0.5f, \"jump\");\n"
+    "        Score.Add(10);\n"
+    "        var step = 1;\n"
+    "        if (lives > 0)\n"
+    "        {\n"
+    "            Shake(step);\n"
+    "        }\n"
+    "        else\n"
+    "        {\n"
+    "            Log.Info(\"over\");\n"
+    "        }\n"
+    "        Heal(2);\n"
+    "        for (var i = 0; i < 2; i++)\n"
+    "        {\n"
+    "            Shake(1);\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    private void Heal(int amount)\n"
+    "    {\n"
+    "        lives += amount;\n"
+    "    }\n"
+    "}\n"
+    "\n"
+    "public sealed class Other : SagaBehavior\n"
+    "{\n"
+    "    public override void OnStart() { }\n"
+    "}\n"
+)
+
+
+def test_blocks_from_libraries_functions_and_structure_edits() -> None:
+    with tempfile.TemporaryDirectory(prefix="sagascript-language-") as temporary:
+        root = Path(temporary).resolve()
+        source = LIBRARY_SOURCE + LIBRARY_STUBS + BLOCK_STUBS
+        identity = {"documentId": "player", "documentVersion": 1}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        operations = {
+            10: {"kind": "insert", "parentId": "Player/OnUpdate", "templateId": "api:M:Sound.Play(System.Single,System.String)"},
+            11: {"kind": "setSlot", "blockId": "Player/OnUpdate/0", "slot": 1, "value": "land"},
+            12: {"kind": "insert", "parentId": "Player/OnUpdate", "index": 0, "templateId": "api:M:Exit.Quit"},
+            13: {"kind": "insert", "parentId": "Player/OnUpdate", "templateId": "function:Player.Heal"},
+            14: {"kind": "insert", "parentId": "Other/OnStart", "templateId": "function:Player.Heal"},
+            15: {"kind": "addFunction", "typeName": "Player", "name": "Respawn"},
+            16: {"kind": "addFunction", "typeName": "Player", "name": "Heal"},
+            17: {"kind": "duplicate", "blockId": "Player/OnUpdate/2"},
+            18: {"kind": "duplicate", "blockId": "Player/OnUpdate/0"},
+            19: {"kind": "wrap", "blockId": "Player/OnUpdate/1", "templateId": "control.repeat"},
+            20: {"kind": "wrap", "blockId": "Player/OnUpdate/1", "templateId": "motion.move"},
+            21: {"kind": "unwrap", "blockId": "Player/OnUpdate/3"},
+            22: {"kind": "rename", "blockId": "Player/@fields/lives", "name": "health"},
+            23: {"kind": "rename", "blockId": "Player/OnUpdate/2", "name": "jump"},
+            24: {"kind": "rename", "blockId": "Player/@fields/Speed", "name": "pace"},
+            25: {"kind": "rename", "blockId": "Player/OnUpdate/2", "name": "lives"},
+            26: {"kind": "insert", "parentId": "Player/OnUpdate", "templateId": "api:M:Score.Add(System.Int32)"},
+            27: {"kind": "unwrap", "blockId": "Player/OnUpdate/5"},
+            28: {"kind": "wrap", "blockId": "Player/OnUpdate/4", "templateId": "control.if-pressed"},
+            29: {"kind": "insert", "parentId": "Player/OnUpdate", "index": 0, "templateId": "function:GameBehavior.Shake"},
+            30: {"kind": "extract", "blockId": "Player/OnUpdate/3", "name": "React"},
+            31: {"kind": "extract", "blockId": "Player/OnUpdate/2", "name": "Step"},
+            32: {"kind": "extract", "blockId": "Player/OnUpdate/1", "name": "Heal"},
+        }
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(root / "Player.cs"), "text": source}),
+            _request(4, "blocks/projection", root, **identity, payload=exact),
+        ]
+        for request_id, operation in operations.items():
+            messages.append(_request(request_id, "blocks/plan", root, **identity,
+                                     payload={**exact, "operation": operation}))
+        messages.append(_request(40, "shutdown", root))
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        by_id = {item["requestId"]: item for item in responses}
+
+        projection = by_id[4]["payload"]
+        player = projection["behaviors"][0]
+        assert player["type"] == "Player"
+        update = next(item for item in player["events"] if item["event"] == "OnUpdate")
+        play, add, _, _, heal, _ = update["blocks"]
+        # Library blocks read in the label's order, whatever the parameter order.
+        assert play["templateId"] == "api:M:Sound.Play(System.Single,System.String)"
+        assert play["category"] == "Looks" and play["level"] == "High"
+        # Found without markup: the words come from the method and its parameters.
+        assert [slot["value"] for slot in play["slots"]] == ["0.5", "jump"]
+        assert [token["x"] for token in play["words"] if token["t"] == "w"] == ["play", "clip"]
+        assert add["templateId"] == "api:M:Score.Add(System.Int32)" and add["level"] == "Low"
+        assert heal["templateId"] == "function:Player.Heal"
+        assert heal["words"] == [{"t": "w", "x": "heal"}, {"t": "slot", "x": "2", "slot": 0}]
+        palette = {item["templateId"]: item for item in projection["palette"]}
+        assert palette["api:M:Sound.Play(System.Single,System.String)"]["code"] == "Audio.Play({0}, {1});"
+        assert palette["api:M:Sound.Play(System.Single,System.String)"]["label"] == "play {volume} clip {clip}"
+        assert palette["api:M:Sound.Play(System.Single,System.String)"]["description"] == "Plays a sound once."
+        assert palette["api:M:Score.Clear"]["label"] == "clear" and palette["api:M:Score.Clear"]["code"] == "Score.Clear();"
+        # [SagaBlock] only changes the words, category and level.
+        assert palette["api:M:Score.Add(System.Int32)"]["label"] == "add {points} points"
+        # Methods that return a value, private ones and hidden ones are not blocks on their own.
+        assert not {"api:M:Sound.IsPlaying", "api:M:Sound.Mix", "api:M:Score.Secret", "api:M:Score.Total"} & set(palette)
+        # A call the built-in blocks already show stays a built-in block.
+        assert not any(item["templateId"].startswith("api:M:Entity.") for item in projection["palette"])
+        categories = [item["category"] for item in projection["palette"]]
+        assert categories == sorted(categories, key=["Control", "Motion", "Looks", "Game", "Variables"].index)
+        assert palette["api:M:Exit.Quit"]["code"] == "Exit.Now();"
+        # A base class in the same file shares its functions with the behaviors that derive from it.
+        assert palette["function:GameBehavior.Shake"]["code"] == "Shake({0});"
+        assert palette["function:Player.Heal"]["ownerType"] == "Player"
+        assert palette["function:Player.Heal"]["library"] == "project"
+        assert "api:M:Score.Broken(System.Int32)" not in palette
+        assert [item["id"] for item in projection["libraryDiagnostics"]] == ["Blocks.Library.UnknownParameter"]
+
+        def candidate(request_id: int) -> str:
+            payload = by_id[request_id]["payload"]
+            assert payload["accepted"] is True, (request_id, payload["diagnostics"])
+            return payload["candidateText"]
+
+        def error(request_id: int) -> str:
+            item = by_id[request_id]
+            assert item["messageType"] == "error", item
+            return item["payload"]["code"]
+
+        assert "        }\n        Audio.Play(0, \"\");\n    }\n" in candidate(10)
+        assert "        Audio.Play(0.5f, \"land\");\n" in candidate(11)
+        assert "    {\n        Exit.Now();\n        Audio.Play" in candidate(12)
+        assert "        }\n        Heal(0);\n    }\n" in candidate(13)
+        assert error(14) == "Blocks.WrongBehavior"
+        assert "    private void Respawn()\n    {\n    }\n}\n" in candidate(15)
+        assert error(16) == "Blocks.NameTaken"
+        assert "        var step = 1;\n        var step2 = 1;\n" in candidate(17)
+        assert candidate(18).count("Audio.Play(0.5f, \"jump\");") == 2
+        assert ("        for (var i = 0; i < 10; i++)\n        {\n            Score.Add(10);\n"
+                "        }\n        var step = 1;\n") in candidate(19)
+        assert error(20) == "Blocks.NotAContainer"
+        assert error(21) == "Blocks.Unsupported"
+        renamed = candidate(22)
+        assert "private int health = 3;" in renamed and "health += amount;" in renamed
+        assert "if (health > 0)" in renamed and "lives" not in renamed
+        assert "var jump = 1;" in candidate(23) and "Shake(jump);" in candidate(23)
+        assert error(24) == "Blocks.Unsupported"
+        assert error(25) == "Blocks.NameTaken"
+        assert "        }\n        Score.Add(0);\n    }\n" in candidate(26)
+        assert "        Heal(2);\n        Shake(1);\n    }\n" in candidate(27)
+        assert ("        if (Input.IsPressed(\"Jump\"))\n        {\n            Heal(2);\n        }\n"
+                in candidate(28))
+        assert "    {\n        Shake(0);\n        Audio.Play" in candidate(29)
+        extracted = candidate(30)
+        assert "        var step = 1;\n        React(step);\n        Heal(2);\n" in extracted
+        assert ("    private void React(int step)\n    {\n        if (lives > 0)\n        {\n"
+                "            Shake(step);\n        }\n        else\n        {\n            Log.Info(\"over\");\n"
+                "        }\n    }\n}\n") in extracted
+        assert error(31) == "Blocks.Unsupported"
+        assert error(32) == "Blocks.NameTaken"
+
+
+def test_runtime_bridge_blocks_come_from_the_package_reference() -> None:
+    with tempfile.TemporaryDirectory(prefix="sagascript-library-") as temporary:
+        root = Path(temporary).resolve()
+        payload, _ = _package_snapshot(root)
+        document = root / "Beacon.cs"
+        source = (
+            "using SagaEngine.Scripting;\n"
+            "public sealed class Beacon : SagaBehavior\n"
+            "{\n"
+            "    public override void OnUpdate(float deltaTime)\n"
+            "    {\n"
+            "        Self.LookAt(0, 0, 5);\n"
+            "        Log.Warn(\"low\");\n"
+            "    }\n"
+            "}\n"
+        )
+        identity = {"documentId": "beacon", "documentVersion": 1}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        warn = "api:M:SagaEngine.Scripting.ScriptLogger.Warn(System.String)"
+        save = "api:M:SagaEngine.Scripting.ScriptStatePort.TrySetInt32(System.String,System.Int32)"
+        toward = ("api:M:SagaEngine.Scripting.GameObject.MoveTowards"
+                  "(System.Single,System.Single,System.Single,System.Single)")
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root, payload=payload),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(document), "text": source}),
+            _request(4, "blocks/projection", root, **identity, payload=exact),
+            _request(5, "blocks/plan", root, **identity, payload={**exact, "operation": {
+                "kind": "insert", "parentId": "Beacon/OnUpdate", "templateId": save}}),
+            _request(6, "blocks/plan", root, **identity, payload={**exact, "operation": {
+                "kind": "insert", "parentId": "Beacon/OnUpdate", "templateId": toward}}),
+            _request(7, "blocks/plan", root, **identity, payload={**exact, "operation": {
+                "kind": "insert", "parentId": "Beacon/OnUpdate", "index": 0,
+                "templateId": "api:M:SagaEngine.Scripting.ScriptRuntimePort.RequestExit"}}),
+            _request(8, "shutdown", root),
+        ]
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        by_id = {item["requestId"]: item for item in responses
+                 if item["messageType"] != "notification"}
+        projection = by_id[4]["payload"]
+        assert projection["libraryDiagnostics"] == []
+        blocks = projection["behaviors"][0]["events"][0]["blocks"]
+        assert [block["templateId"] for block in blocks] == [
+            "api:M:SagaEngine.Scripting.GameObject.LookAt(System.Single,System.Single,System.Single)", warn]
+        assert [slot["value"] for slot in blocks[0]["slots"]] == ["0", "0", "5"]
+        palette = {item["templateId"]: item for item in projection["palette"]}
+        assert palette[warn]["code"] == "Log.Warn({0});" and palette[warn]["category"] == "Looks"
+        # Found without markup, words from the method's name and parameters.
+        assert palette[warn]["label"] == "warn {message}"
+        assert palette[toward]["label"] == "move towards x {x} y {y} z {z} max distance {maxDistance}"
+        assert palette[toward]["category"] == "Motion"
+        # Only the project's own references give blocks, never the tool's.
+        assert all(key.startswith(("api:M:SagaEngine.Scripting.", "function:"))
+                   for key in palette if ":" in key and not key.split(":")[0] in {
+                       "control", "motion", "looks", "game", "variable"}), sorted(palette)
+        assert palette[warn]["library"] == "SagaScript.RuntimeBridge"
+        assert palette[save]["level"] == "Low" and palette[save]["category"] == "Variables"
+        assert palette[save]["code"] == "Context.State.TrySetInt32({1}, {0});"
+
+        def candidate(request_id: int) -> str:
+            result = by_id[request_id]["payload"]
+            assert result["accepted"] is True, (request_id, result["diagnostics"])
+            return result["candidateText"]
+
+        assert "        Log.Warn(\"low\");\n        Context.State.TrySetInt32(\"\", 0);\n" in candidate(5)
+        assert "        Self.MoveTowards(0, 0, 0, 0);\n    }\n" in candidate(6)
+        assert "    {\n        Context.Runtime.RequestExit();\n        Self.LookAt" in candidate(7)
+
+
+TESTS = (test_blocks_from_libraries_functions_and_structure_edits,
+         test_runtime_bridge_blocks_come_from_the_package_reference)

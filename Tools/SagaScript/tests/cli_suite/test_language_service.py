@@ -1002,7 +1002,8 @@ def test_blocks_cover_variables_conditions_and_loops() -> None:
         assert repeat["templateId"] == "control.repeat" and repeat["slots"][0]["value"] == "3"
         assert repeat["children"][0]["templateId"] == "motion.move"
         assert short_if["templateId"] == "control.if" and short_if["children"][0]["templateId"] == "game.say"
-        assert call["templateId"] == "call" and call["words"][0] == {"t": "fn", "x": "Count"}
+        # A behavior's own function is a block of its own, named in plain words.
+        assert call["templateId"] == "function:Coin.Count" and call["words"] == [{"t": "w", "x": "count"}]
         function = next(item for item in coin["events"] if item["event"] == "Count")
         assert function["kind"] == "function" and function["blocks"][0]["templateId"] == "variable.increase"
         palette = {item["templateId"]: item for item in by_id[4]["payload"]["palette"]}

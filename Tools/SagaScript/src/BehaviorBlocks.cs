@@ -41,11 +41,33 @@ internal sealed record BlockSlotTemplate(string Name, BlockSlotKind Kind, string
 /// </summary>
 internal sealed record BlockTemplate(
     string Id, string Category, string Label, string Target, BlockTemplateShape Shape,
-    string Code, BlockSlotTemplate[] Slots);
+    string Code, BlockSlotTemplate[] Slots)
+{
+    /// <summary>
+    /// For each slot, the position of its argument in the call; null when
+    /// slots and arguments are in the same order. A [SagaBlock] label may
+    /// show a method's parameters in any order.
+    /// </summary>
+    public int[]? ArgumentOrder { get; init; }
+
+    /// <summary>The assembly a library block comes from, "project" for a behavior's own function, empty for built-in blocks.</summary>
+    public string Library { get; init; } = "";
+
+    /// <summary>High for everyday blocks, Low for blocks that trade simplicity for speed or control.</summary>
+    public string Level { get; init; } = "High";
+
+    public string Description { get; init; } = "";
+
+    /// <summary>The C# documentation id of the method a library block calls.</summary>
+    public string DocumentationId { get; init; } = "";
+
+    /// <summary>The behavior whose function this block calls; it only works inside that behavior.</summary>
+    public string OwnerType { get; init; } = "";
+}
 
 internal enum BlockTemplateShape { Call, Assign, AssignVector, AssignColor, IfCall, Generic }
 
-internal static class BehaviorBlocks
+internal static partial class BehaviorBlocks
 {
     public static readonly string[] ColorNames =
         ["White", "Black", "Gray", "Red", "Orange", "Yellow", "Gold", "Green", "Blue", "Purple", "Pink", "Clear"];
@@ -134,6 +156,7 @@ internal static class BehaviorBlocks
         public string TemplateId = "";
         public string Category = Code;
         public string Label = "";
+        public string Level = "";
         public List<Token> Words = [];
         public List<Slot> Slots = [];
         public List<Body> Bodies = [];
@@ -327,7 +350,7 @@ internal static class BehaviorBlocks
         StatementSyntax? body = null;
         if (statement is IfStatementSyntax { Else: null } branch && branch.Condition is InvocationExpressionSyntax condition)
         {
-            template = Palette.FirstOrDefault(item => item.Shape == BlockTemplateShape.IfCall &&
+            template = AllTemplates.FirstOrDefault(item => item.Shape == BlockTemplateShape.IfCall &&
                 item.Target == Flat(condition.Expression) && item.Slots.Length == condition.ArgumentList.Arguments.Count);
             values = condition.ArgumentList.Arguments.Select(item => item.Expression).ToArray();
             body = branch.Statement;
@@ -338,16 +361,23 @@ internal static class BehaviorBlocks
             // A call whose values are all "N * Time.Delta" (or 0) is the
             // each-second block; any other call is the plain one.
             var perSecond = values.Any(IsRate) && values.All(item => PlainValue(BlockSlotKind.Rate, item).Value is not null);
-            template = Palette.FirstOrDefault(item => item.Shape == BlockTemplateShape.Call &&
+            // A library block names one method: when the call can be resolved,
+            // only that method's block matches, so overloads stay apart.
+            var called = CalledMethod(call);
+            template = AllTemplates.FirstOrDefault(item => item.Shape == BlockTemplateShape.Call &&
                 item.Target == Flat(call.Expression) && item.Slots.Length == call.ArgumentList.Arguments.Count &&
-                item.Slots.Any(slot => slot.Kind == BlockSlotKind.Rate) == perSecond &&
+                (item.Library.Length > 0
+                    ? called is null || called == item.DocumentationId || item.DocumentationId.Length == 0
+                    : item.Slots.Any(slot => slot.Kind == BlockSlotKind.Rate) == perSecond) &&
                 call.ArgumentList.Arguments.All(argument => argument.NameColon is null && argument.RefKindKeyword == default));
+            if (template is { ArgumentOrder: { } order } && order.Length == values.Length)
+                values = order.Select(position => values[position]).ToArray();
         }
         else if (statement is ExpressionStatementSyntax
                  { Expression: AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression } assignment })
         {
             var target = Flat(assignment.Left);
-            foreach (var candidate in Palette.Where(item => item.Target == target))
+            foreach (var candidate in AllTemplates.Where(item => item.Target == target))
             {
                 if (candidate.Shape is BlockTemplateShape.Assign or BlockTemplateShape.AssignColor)
                 {
@@ -367,7 +397,10 @@ internal static class BehaviorBlocks
             }
         }
         if (template is null) return null;
-        var description = new Description { TemplateId = template.Id, Category = template.Category, Label = template.Label };
+        var description = new Description
+        {
+            TemplateId = template.Id, Category = template.Category, Label = template.Label, Level = template.Level,
+        };
         var slotIndex = 0;
         foreach (var part in SplitLabel(template.Label))
         {
@@ -515,12 +548,23 @@ internal static class BehaviorBlocks
         return Variables;
     }
 
+    internal static string CategoryForCall(string callee) => CallCategory(callee);
+
+    /// <summary>Calls the built-in blocks already show in words, such as Self.Move.</summary>
+    internal static readonly IReadOnlySet<string> BuiltInCallees = Palette
+        .Where(template => template.Shape is BlockTemplateShape.Call or BlockTemplateShape.IfCall &&
+            template.Target.Length > 0)
+        .Select(template => template.Target).ToHashSet(StringComparer.Ordinal);
+
+    private static readonly string[] CategoryOrder = [Events, Control, Motion, Looks, Game, Variables, Code];
+
     private static string CallCategory(string callee)
     {
         var flat = string.Concat(callee.Where(c => !char.IsWhiteSpace(c)));
         var root = flat.StartsWith("Context.", StringComparison.Ordinal) ? flat["Context.".Length..] : flat;
         if (root.StartsWith("Self.", StringComparison.Ordinal))
-            return root is "Self.Move" or "Self.Rotate" || root.StartsWith("Self.LookAt", StringComparison.Ordinal) ? Motion : Game;
+            return root is "Self.Move" or "Self.Rotate" || root.StartsWith("Self.LookAt", StringComparison.Ordinal) ||
+                root.StartsWith("Self.MoveTowards", StringComparison.Ordinal) ? Motion : Game;
         if (root.StartsWith("State.", StringComparison.Ordinal) || root.StartsWith("Configuration.", StringComparison.Ordinal))
             return Variables;
         if (root.StartsWith("Log.", StringComparison.Ordinal) || root.StartsWith("Sound.", StringComparison.Ordinal) ||
@@ -594,11 +638,21 @@ internal static class BehaviorBlocks
 
     // ─── Projection ─────────────────────────────────────────────────────────
 
-    public static JsonObject Project(SyntaxNode root, SourceText text)
+    /// <summary>
+    /// The blocks of every behavior in <paramref name="root"/>. With a
+    /// semantic model of the same text, library methods (found without
+    /// markup; [SagaBlock] only adjusts them) and the behaviors' own
+    /// functions join the palette, and calls of them show as
+    /// those blocks. <paramref name="hidden"/> names symbols whose package is
+    /// not enabled; their blocks stay out of the palette.
+    /// </summary>
+    public static JsonObject Project(SyntaxNode root, SourceText text, SemanticModel? model = null,
+        Func<ISymbol, bool>? hidden = null)
     {
+        using var scope = Enter(model is not null && model.SyntaxTree == root.SyntaxTree ? model : null, hidden);
         var behaviors = new JsonArray();
         foreach (var type in root.DescendantNodes().OfType<ClassDeclarationSyntax>()
-                     .Where(SagaBaseTypes.DerivesFromBehavior))
+                     .Where(IsBehavior))
         {
             var events = new JsonArray();
             var missing = new JsonArray();
@@ -627,7 +681,12 @@ internal static class BehaviorBlocks
                 ["variables"] = ProjectFields(type, text),
             });
         }
-        return new JsonObject { ["behaviors"] = behaviors, ["palette"] = PaletteJson() };
+        return new JsonObject
+        {
+            ["behaviors"] = behaviors,
+            ["palette"] = PaletteJson(),
+            ["libraryDiagnostics"] = current!.Diagnostics.DeepClone(),
+        };
     }
 
     private static bool IsUniqueName(ClassDeclarationSyntax type, MethodDeclarationSyntax method) =>
@@ -665,13 +724,15 @@ internal static class BehaviorBlocks
     private static JsonArray PaletteJson()
     {
         var palette = new JsonArray();
-        foreach (var template in Palette)
+        // Grouped by category, in the palette's order, so each heading shows once.
+        foreach (var template in AllTemplates.OrderBy(template => Array.IndexOf(CategoryOrder, template.Category)))
         {
             var slots = new JsonArray();
             foreach (var slot in template.Slots)
                 slots.Add(new JsonObject { ["name"] = slot.Name, ["kind"] = slot.Kind.ToString(), ["default"] = slot.Default });
             var code = StatementCode(template, template.Slots.Select(slot =>
-                slot.Kind == BlockSlotKind.Variable ? "score" : slot.Default).ToArray());
+                slot.Kind == BlockSlotKind.Variable ? "score" :
+                template.Library.Length > 0 ? PreviewValue(slot) : slot.Default).ToArray());
             var statement = SyntaxFactory.ParseStatement(code);
             var description = Describe(statement);
             palette.Add(new JsonObject
@@ -685,9 +746,20 @@ internal static class BehaviorBlocks
                 ["words"] = TokensJson(description.Words),
                 ["tokens"] = TokensJson(CodeTokens(statement, description)),
                 ["bodies"] = description.Bodies.Count,
+                ["library"] = template.Library,
+                ["level"] = template.Level,
+                ["description"] = template.Description,
+                ["ownerType"] = template.OwnerType,
             });
         }
         return palette;
+    }
+
+    /// <summary>A library slot's default as C#, so the preview statement parses as the block it shows.</summary>
+    private static string PreviewValue(BlockSlotTemplate slot)
+    {
+        try { return FormatSlot(slot.Kind, slot.Default); }
+        catch (BlockEditException) { return "default"; }
     }
 
     private static JsonObject ProjectMethod(ClassDeclarationSyntax type, MethodDeclarationSyntax method,
@@ -741,6 +813,7 @@ internal static class BehaviorBlocks
             ["children"] = children,
             ["bodies"] = bodies,
             ["container"] = description.Bodies.Count > 0,
+            ["level"] = description.Level.Length == 0 ? "High" : description.Level,
             ["startLine"] = span.Start.Line + 1,
             ["endLine"] = span.End.Line + 1,
         };
@@ -846,13 +919,22 @@ internal static class BehaviorBlocks
     /// <c>setSlot</c> (blockId, slot, value), <c>insert</c> (parentId, index,
     /// templateId, optional values), <c>delete</c> (blockId), <c>move</c>
     /// (blockId, parentId, index counted after the block is taken out),
-    /// <c>addEvent</c> (typeName, event) and <c>addVariable</c> (typeName,
-    /// name, valueKind). A parent is an event id such as <c>Door/OnUpdate</c>,
+    /// <c>addEvent</c> (typeName, event), <c>addVariable</c> (typeName,
+    /// name, valueKind), <c>addFunction</c> (typeName, name),
+    /// <c>duplicate</c> (blockId), <c>wrap</c> (blockId, templateId of a
+    /// container such as control.if, optional values), <c>unwrap</c>
+    /// (blockId of a container) and <c>rename</c> (blockId of a field or a
+    /// let block, name). A parent is an event id such as <c>Door/OnUpdate</c>,
     /// a container block id (its first body) or a container id followed by
     /// <c>/e</c> (an if's else). A field is <c>Door/@fields/Speed</c>.
+    /// With a semantic model of <paramref name="source"/>, library and
+    /// function blocks can be inserted and edited, and rename is possible.
     /// </summary>
-    public static string Apply(string source, JsonObject operation)
+    public static string Apply(string source, JsonObject operation, SemanticModel? model = null,
+        Func<ISymbol, bool>? hidden = null)
     {
+        using var scope = Enter(model is not null && model.SyntaxTree.GetRoot().ToFullString() == source ? model : null,
+            hidden);
         var kind = operation["kind"]?.GetValue<string>() ?? "";
         return kind switch
         {
@@ -868,6 +950,13 @@ internal static class BehaviorBlocks
             "addEvent" => AddEvent(source, Required(operation, "typeName"), Required(operation, "event")),
             "addVariable" => AddVariable(source, Required(operation, "typeName"), Required(operation, "name"),
                 operation["valueKind"]?.GetValue<string>() ?? "Number"),
+            "addFunction" => AddFunction(source, Required(operation, "typeName"), Required(operation, "name")),
+            "duplicate" => Duplicate(source, Required(operation, "blockId")),
+            "wrap" => Wrap(source, Required(operation, "blockId"), Template(Required(operation, "templateId")),
+                Values(operation)),
+            "unwrap" => Unwrap(source, Required(operation, "blockId")),
+            "rename" => Rename(source, Required(operation, "blockId"), Required(operation, "name")),
+            "extract" => Extract(source, Required(operation, "blockId"), Required(operation, "name")),
             _ => throw new BlockEditException("Blocks.UnknownOperation", $"Unknown block operation '{kind}'."),
         };
     }
@@ -881,14 +970,20 @@ internal static class BehaviorBlocks
     private static string?[] Values(JsonObject operation) =>
         operation["values"] is JsonArray values ? values.Select(item => item?.GetValue<string>()).ToArray() : [];
 
-    private static BlockTemplate Template(string id) => Palette.FirstOrDefault(item => item.Id == id) ??
+    private static BlockTemplate Template(string id) => AllTemplates.FirstOrDefault(item => item.Id == id) ??
         throw new BlockEditException("Blocks.UnknownTemplate", $"There is no block '{id}'.");
 
     private static string StatementCode(BlockTemplate template, IReadOnlyList<string> values) =>
         string.Format(CultureInfo.InvariantCulture, template.Code, values.Cast<object>().ToArray());
 
+    /// <summary>
+    /// The syntax of <paramref name="source"/>: the analysed tree when it is
+    /// that exact text, so its semantic model applies, otherwise a fresh parse.
+    /// </summary>
     private static SyntaxNode Parse(string source) =>
-        CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot();
+        current is { Model: { } model } context && context.Source == source
+            ? model.SyntaxTree.GetRoot()
+            : CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot();
 
     private static string SetSlot(string source, string blockId, int slot, string value)
     {
@@ -919,7 +1014,22 @@ internal static class BehaviorBlocks
     private static string InsertTemplate(string source, string parentId, int index, BlockTemplate template,
         IReadOnlyList<string?> overrides)
     {
-        var root = Parse(source);
+        RequireOwner(template, parentId);
+        return Insert(source, parentId, index, StatementCode(template, TemplateValues(Parse(source), parentId, template, overrides)));
+    }
+
+    /// <summary>A behavior's function can only be called from inside that behavior or one that derives from it.</summary>
+    private static void RequireOwner(BlockTemplate template, string parentId)
+    {
+        var owner = parentId.Split('/')[0];
+        if (template.OwnerType.Length > 0 && owner != template.OwnerType && !DerivesFrom(owner, template.OwnerType))
+            throw new BlockEditException("Blocks.WrongBehavior",
+                $"This block runs a function of {template.OwnerType}; it can only go inside {template.OwnerType}.");
+    }
+
+    private static string[] TemplateValues(SyntaxNode root, string parentId, BlockTemplate template,
+        IReadOnlyList<string?> overrides)
+    {
         var values = new string[template.Slots.Length];
         for (var slot = 0; slot < template.Slots.Length; ++slot)
         {
@@ -932,7 +1042,7 @@ internal static class BehaviorBlocks
                 _ => FormatSlot(definition.Kind, given ?? definition.Default),
             };
         }
-        return Insert(source, parentId, index, StatementCode(template, values));
+        return values;
     }
 
     private static string UniqueLocalName(SyntaxNode root, string parentId, string wanted)
@@ -1066,12 +1176,7 @@ internal static class BehaviorBlocks
     private static string Delete(string source, string blockId, out string removedCode)
     {
         var statement = FindStatement(Parse(source), blockId);
-        var text = SourceText.From(source);
-        var first = text.Lines.GetLineFromPosition(statement.SpanStart);
-        var indent = Indentation(source, first.Start);
-        removedCode = string.Join('\n', statement.ToString().Split('\n')
-            .Select(line => line.TrimEnd('\r'))
-            .Select((line, index) => index == 0 ? line : line.StartsWith(indent, StringComparison.Ordinal) ? line[indent.Length..] : line.TrimStart()));
+        removedCode = StatementText(source, statement);
         // The only statement of "if (x) A();" or an else: leave an empty body.
         if (statement.Parent is not BlockSyntax)
         {
@@ -1081,6 +1186,16 @@ internal static class BehaviorBlocks
             return source.Remove(start, statement.Span.Length).Insert(start, "{ }");
         }
         return RemoveLines(source, statement);
+    }
+
+    /// <summary>A statement's C# with the indentation of its first line taken off every line.</summary>
+    private static string StatementText(string source, SyntaxNode statement, string? text = null)
+    {
+        var lines = SourceText.From(source).Lines;
+        var indent = Indentation(source, lines.GetLineFromPosition(statement.SpanStart).Start);
+        return string.Join('\n', (text ?? statement.ToString()).Split('\n')
+            .Select(line => line.TrimEnd('\r'))
+            .Select((line, index) => index == 0 ? line : line.StartsWith(indent, StringComparison.Ordinal) ? line[indent.Length..] : line.TrimStart()));
     }
 
     private static string Move(string source, string blockId, string parentId, int index)
@@ -1174,7 +1289,7 @@ internal static class BehaviorBlocks
 
     private static ClassDeclarationSyntax BehaviorType(SyntaxNode root, string name) =>
         root.DescendantNodes().OfType<ClassDeclarationSyntax>()
-            .FirstOrDefault(type => type.Identifier.Text == name && SagaBaseTypes.DerivesFromBehavior(type)) ??
+            .FirstOrDefault(type => type.Identifier.Text == name && IsBehavior(type)) ??
         throw new BlockEditException("Blocks.UnknownBehavior", $"There is no behavior '{name}'.");
 
     private static MethodDeclarationSyntax? FindEventMethod(ClassDeclarationSyntax type, string name) =>

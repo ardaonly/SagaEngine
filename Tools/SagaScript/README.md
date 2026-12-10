@@ -138,6 +138,36 @@ queue bounds, cancellation, and process ownership are
 the cross-platform controls until trustworthy portable process accounting is
 available.
 
+`blocks/projection` turns the exact document into behavior blocks and a
+palette; `blocks/plan` turns one block operation into a candidate C# text and
+accepts it only when it adds no compile error. Operations: `setSlot`, `insert`,
+`delete`, `move`, `addEvent`, `addVariable`, `addFunction`, `duplicate`,
+`wrap` (put a block inside a new `if` or `repeat`), `unwrap` (put a
+container's blocks in its place), `rename` (a private field or a `var` local,
+renamed everywhere it is used in the file) and `extract` (move a block into a
+new function and leave a call in its place; values it reads from its event
+become parameters).
+
+The palette has the built-in blocks plus blocks found in C# itself, with no
+markup: every public method that returns nothing and that a behavior can call,
+on a behavior base class, on the type of a behavior member (`Self`, `Log`, a
+project's own `Audio`) or on a public static class, in the project and in each
+referenced package assembly whose module is enabled. Its words come from its
+name and parameters (`LookAt(x, y, z)` reads "look at x y z"), its
+description from its documentation summary. A behavior's own methods become
+blocks too ("heal 2" for `Heal(2);`), offered only inside that behavior and
+the behaviors that derive from it. Calls the built-in blocks already show keep
+their built-in block.
+
+`[SagaBlock]` is optional. It changes the label (parameters in braces, in any
+order), `Category`, `Level` (`High` or `Low`) or `Description`; gives the
+exact statement with `Code` (for calls the behavior cannot write from its own
+members, such as `Context.Runtime.RequestExit();`); offers a method that would
+not be found on its own, such as one that returns a value; or keeps a method
+out of the palette with `Hidden = true`. A `[SagaBlock]` that cannot become a
+block is reported in `libraryDiagnostics` with the reason, never silently
+dropped.
+
 SagaWeaver MVP outputs:
 
 - `Build/SagaScript/analysis_report.json`
