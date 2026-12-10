@@ -5,13 +5,77 @@
 #include <SagaEngine/Diagnostics/Health/HealthMonitor.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cmath>
+#include <mutex>
 #include <utility>
 
 namespace SagaEngine::Diagnostics
 {
 namespace
 {
+
+[[nodiscard]] bool IsValidKey(std::string_view key) noexcept
+{
+    if (key.empty())
+    {
+        return false;
+    }
+
+    const auto front = static_cast<unsigned char>(key.front());
+    const auto back = static_cast<unsigned char>(key.back());
+    if (std::isspace(front) != 0 || std::isspace(back) != 0)
+    {
+        return false;
+    }
+
+    for (const char ch : key)
+    {
+        if (std::iscntrl(static_cast<unsigned char>(ch)) != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+[[nodiscard]] bool IsValidMetricValue(HealthMetricType type, double value) noexcept
+{
+    if (!std::isfinite(value))
+    {
+        return false;
+    }
+
+    switch (type)
+    {
+        case HealthMetricType::Gauge:
+            return true;
+        case HealthMetricType::Counter:
+        case HealthMetricType::Timing:
+            return value >= 0.0;
+    }
+    return false;
+}
+
+[[nodiscard]] double NormalizeZero(double value) noexcept
+{
+    return value == 0.0 ? 0.0 : value;
+}
+
+[[nodiscard]] HealthMetric MakeMetric(
+    std::string name,
+    HealthMetricType type,
+    double value,
+    std::chrono::system_clock::time_point updatedAt)
+{
+    HealthMetric metric;
+    metric.name = std::move(name);
+    metric.type = type;
+    metric.value = NormalizeZero(value);
+    metric.updatedAt = updatedAt;
+    return metric;
+}
 
 [[nodiscard]] HealthMetricType ExpectedMetricType(HealthRuleType type) noexcept
 {
@@ -69,58 +133,124 @@ namespace
 
 } // namespace
 
-void HealthMonitor::SetGauge(std::string name, double value)
+bool HealthMonitor::RegisterMetric(std::string name,
+                                   HealthMetricType type,
+                                   double initialValue)
 {
-    SetMetric(std::move(name), HealthMetricType::Gauge, value);
-}
-
-void HealthMonitor::IncrementCounter(std::string name, double amount)
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    const auto key = std::move(name);
-    auto& metric = metrics_[key];
-    if (metric.name.empty())
+    if (!IsValidKey(name) || !IsValidMetricValue(type, initialValue))
     {
-        metric.name = key;
+        return false;
     }
-    metric.type = HealthMetricType::Counter;
-    metric.value += amount;
-    metric.updatedAt = std::chrono::system_clock::now();
+
+    std::unique_lock lock(mutex_);
+    if (metrics_.find(std::string_view(name)) != metrics_.end())
+    {
+        return false;
+    }
+
+    const auto now = std::chrono::system_clock::now();
+    auto metric = MakeMetric(name, type, initialValue, now);
+    metrics_.emplace(std::move(name), std::move(metric));
+    return true;
 }
 
-void HealthMonitor::RecordTiming(std::string name, double milliseconds)
+bool HealthMonitor::SetGauge(std::string name, double value)
 {
-    SetMetric(std::move(name), HealthMetricType::Timing, milliseconds);
+    return SetMetric(std::move(name), HealthMetricType::Gauge, value);
 }
 
-void HealthMonitor::RegisterRule(HealthRule rule)
+bool HealthMonitor::IncrementCounter(std::string name, double amount)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    if (!IsValidKey(name) || !IsValidMetricValue(HealthMetricType::Counter, amount))
+    {
+        return false;
+    }
+
+    std::unique_lock lock(mutex_);
+    const auto now = std::chrono::system_clock::now();
+    const auto it = metrics_.find(std::string_view(name));
+    if (it == metrics_.end())
+    {
+        auto metric = MakeMetric(name, HealthMetricType::Counter, amount, now);
+        metrics_.emplace(std::move(name), std::move(metric));
+        return true;
+    }
+
+    if (it->second.type != HealthMetricType::Counter)
+    {
+        return false;
+    }
+
+    const double nextValue = it->second.value + amount;
+    if (!std::isfinite(nextValue))
+    {
+        return false;
+    }
+
+    it->second.value = NormalizeZero(nextValue);
+    it->second.updatedAt = now;
+    return true;
+}
+
+bool HealthMonitor::RecordTiming(std::string name, double milliseconds)
+{
+    return SetMetric(std::move(name), HealthMetricType::Timing, milliseconds);
+}
+
+bool HealthMonitor::RemoveMetric(std::string_view name)
+{
+    if (!IsValidKey(name))
+    {
+        return false;
+    }
+
+    std::unique_lock lock(mutex_);
+    const auto it = metrics_.find(name);
+    if (it == metrics_.end())
+    {
+        return false;
+    }
+
+    metrics_.erase(it);
+    return true;
+}
+
+bool HealthMonitor::RegisterRule(HealthRule rule)
+{
+    if (!IsValidKey(rule.ruleName) || !IsValidKey(rule.metricName) ||
+        !std::isfinite(rule.threshold))
+    {
+        return false;
+    }
+
+    std::unique_lock lock(mutex_);
     const auto key = rule.ruleName;
     rules_[key] = std::move(rule);
+    return true;
 }
 
 void HealthMonitor::ClearRules()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_lock lock(mutex_);
     rules_.clear();
 }
 
 HealthSnapshot HealthMonitor::Snapshot() const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::shared_lock lock(mutex_);
+    const auto capturedAt = std::chrono::system_clock::now();
     std::vector<HealthMetric> metrics;
     metrics.reserve(metrics_.size());
     for (const auto& [_, metric] : metrics_)
     {
         metrics.push_back(metric);
     }
-    return HealthSnapshot(std::move(metrics));
+    return HealthSnapshot(std::move(metrics), capturedAt);
 }
 
 std::vector<HealthRule> HealthMonitor::SnapshotRules() const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::shared_lock lock(mutex_);
     std::vector<HealthRule> rules;
     rules.reserve(rules_.size());
     for (const auto& [_, rule] : rules_)
@@ -164,6 +294,13 @@ std::vector<HealthRuleResult> HealthMonitor::EvaluateRules(
             continue;
         }
 
+        if (!std::isfinite(metric->value) || !std::isfinite(rule.threshold))
+        {
+            result.message = "Metric value is not finite.";
+            results.push_back(std::move(result));
+            continue;
+        }
+
         result.evaluated = true;
         result.observedValue = metric->value;
         result.passed = RulePasses(rule, metric->value);
@@ -176,25 +313,68 @@ std::vector<HealthRuleResult> HealthMonitor::EvaluateRules(
 
 bool HealthMonitor::HasMetric(std::string_view name) const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return metrics_.find(std::string(name)) != metrics_.end();
+    if (!IsValidKey(name))
+    {
+        return false;
+    }
+
+    std::shared_lock lock(mutex_);
+    return metrics_.find(name) != metrics_.end();
+}
+
+std::optional<HealthMetric> HealthMonitor::FindMetric(std::string_view name) const
+{
+    if (!IsValidKey(name))
+    {
+        return std::nullopt;
+    }
+
+    std::shared_lock lock(mutex_);
+    const auto it = metrics_.find(name);
+    if (it == metrics_.end())
+    {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
+std::size_t HealthMonitor::MetricCount() const
+{
+    std::shared_lock lock(mutex_);
+    return metrics_.size();
 }
 
 void HealthMonitor::Clear()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_lock lock(mutex_);
     metrics_.clear();
 }
 
-void HealthMonitor::SetMetric(std::string name, HealthMetricType type, double value)
+bool HealthMonitor::SetMetric(std::string name, HealthMetricType type, double value)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    const auto key = std::move(name);
-    auto& metric = metrics_[key];
-    metric.name = key;
-    metric.type = type;
-    metric.value = value;
-    metric.updatedAt = std::chrono::system_clock::now();
+    if (!IsValidKey(name) || !IsValidMetricValue(type, value))
+    {
+        return false;
+    }
+
+    std::unique_lock lock(mutex_);
+    const auto now = std::chrono::system_clock::now();
+    const auto it = metrics_.find(std::string_view(name));
+    if (it == metrics_.end())
+    {
+        auto metric = MakeMetric(name, type, value, now);
+        metrics_.emplace(std::move(name), std::move(metric));
+        return true;
+    }
+
+    if (it->second.type != type)
+    {
+        return false;
+    }
+
+    it->second.value = NormalizeZero(value);
+    it->second.updatedAt = now;
+    return true;
 }
 
 } // namespace SagaEngine::Diagnostics

@@ -21,6 +21,9 @@ public:
     HealthSnapshot();
     /// Capture the supplied metrics at construction time.
     explicit HealthSnapshot(std::vector<HealthMetric> metrics);
+    /// Capture the supplied metrics with an explicit snapshot timestamp.
+    HealthSnapshot(std::vector<HealthMetric> metrics,
+                   std::chrono::system_clock::time_point capturedAt);
 
     [[nodiscard]] const std::vector<HealthMetric>& Metrics() const noexcept;
     [[nodiscard]] std::optional<HealthMetric> FindMetric(std::string_view name) const;

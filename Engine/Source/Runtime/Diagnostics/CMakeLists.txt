@@ -65,4 +65,5 @@ saga_register_module_tests(Diagnostics
         Tests/DiagnosticReliabilityTests.cpp
         Tests/DiagnosticReportTests.cpp
         Tests/FaultBoundaryTests.cpp
+        Tests/HealthMonitorTests.cpp
 )
