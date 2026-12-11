@@ -131,7 +131,9 @@ struct Transform
         return result;
     }
 
-    /// Return the inverse transform (undo position, rotation, scale).
+    /// Exact for nonzero scale that commutes with rotation (e.g. uniform scale).
+    /// For general TRS, use InverseTransformPoint or InverseTransformVector:
+    /// the inverse may require a different order of rotation and scaling.
     [[nodiscard]] Transform Inverse() const noexcept
     {
         Transform inv;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Gizmos/TransformGizmo.h"
+#include "SagaEngine/Math/MathConstants.h"
 
 #include <gtest/gtest.h>
 
@@ -87,6 +88,40 @@ TEST(TransformGizmoTests, MovingAChildWritesItsLocalPosition)
     const auto moved = gizmo.UpdateDrag(RayAt(camera, {3.0f + grab, 0.0f, 0.0f}), {});
     ASSERT_TRUE(moved.has_value());
     EXPECT_NEAR(moved->position[0], 1.0, 1.0e-3) << "two world units are one local unit";
+}
+
+TEST(TransformGizmoTests, MoveUndoesParentRotationBeforeNonUniformScale)
+{
+    const auto camera = Camera();
+    Transform parent;
+    parent.position = {1.f, 0.f, 0.f};
+    parent.rotation = SagaEngine::Math::Quat::FromAxisAngle({0, 0, 1}, SagaEngine::Math::kHalfPi);
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, parent.position, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    for (float scale : {2.f, -2.f})
+    {
+        parent.scale = {scale, 1.f, 1.f};
+        SagaEditor::TransformGizmo gizmo;
+        ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {1.f, grab, 0.f}), parent, Identity(), config));
+        ASSERT_EQ(gizmo.ActiveHandle(), GizmoHandle::AxisY);
+        const auto moved = gizmo.UpdateDrag(RayAt(camera, {1.f, grab + 2.f, 0.f}), {});
+        ASSERT_TRUE(moved);
+        EXPECT_NEAR(moved->position[0], 2.f / scale, 1e-4);
+        EXPECT_NEAR(moved->position[1], 0, 1e-4);
+        EXPECT_NEAR(moved->position[2], 0, 1e-4);
+    }
+}
+
+TEST(TransformGizmoTests, MoveSkipsSingularParent)
+{
+    const auto camera = Camera();
+    Transform parent;
+    parent.scale = {0.f, 1.f, 1.f};
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    SagaEditor::TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), parent, Identity(), config));
+    EXPECT_FALSE(gizmo.UpdateDrag(RayAt(camera, {grab + 1.f, 0, 0}), {}));
 }
 
 TEST(TransformGizmoTests, RotateRingTurnsAroundItsAxisInSnapSteps)

@@ -61,11 +61,9 @@ namespace SagaEngine::Math::Deterministic
 /// and ensures IEEE-754 round-to-nearest semantics.
 [[nodiscard]] float Sqrt(float value) noexcept;
 
-/// Reproducible sine.  Implemented as a polynomial approximation on the
-/// reduced range [-π, π] so its output is compiler-independent.
+/// Sine and cosine use bounded argument reduction across the binary32 range.
+/// Non-finite inputs return quiet NaN. Sin preserves the sign of zero.
 [[nodiscard]] float Sin(float radians) noexcept;
-
-/// Reproducible cosine.  Shares the same polynomial core as Sin.
 [[nodiscard]] float Cos(float radians) noexcept;
 
 /// Reproducible atan2 — returns an angle in radians in [-π, π].

@@ -228,8 +228,9 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
             if (index == axis || (normal >= 0 && index != normal))
                 world[index] = static_cast<float>(Snap(world[index], snap.translateStep));
     }
-    const Vec3 local = m_parentWorld.Inverse().TransformPoint(world);
-    result.position = {local.x, local.y, local.z};
+    const auto local = m_parentWorld.InverseTransformPoint(world);
+    if (!local) return std::nullopt;
+    result.position = {local->x, local->y, local->z};
     return result;
 }
 

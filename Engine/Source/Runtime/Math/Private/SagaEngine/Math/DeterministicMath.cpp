@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DeterministicMath.cpp
 /// @brief Implementation of the deterministic math primitives.
-///
-/// This file intentionally avoids <glm/*> and uses only the C standard math
-/// library + fesetround to keep its output stable.  The polynomial sine and
-/// cosine kernels are from the public-domain "Nvidia fast cos/sin" family,
-/// truncated to single precision with bit-identical constants so every
-/// compiler produces the same result for a given input.
 
 #include "SagaEngine/Math/DeterministicMath.h"
 
+#include <array>
 #include <cfenv>
 #include <cmath>
 
@@ -66,58 +61,92 @@ float Sqrt(float value) noexcept
     return std::sqrt(Fence(value < 0.0f ? 0.0f : value));
 }
 
-// ─── Sine / Cosine via polynomial approximation ──────────────────────────────
-//
-// We reduce the input to [-π, π] then evaluate a minimax polynomial.  The
-// coefficients are fixed float constants, so every compiler sees the same
-// bit pattern.  Accuracy: ≤ 1.5e-6 absolute error on [-π, π].
-//
-// reference form: s7 * x^7 + s5 * x^5 + s3 * x^3 + x
-//                 c6 * x^6 + c4 * x^4 + c2 * x^2 + 1
-
 namespace
 {
-
-constexpr float kSinC3 = -1.6666667e-1f;   ///< -1/3!
-constexpr float kSinC5 =  8.3333333e-3f;   ///<  1/5!
-constexpr float kSinC7 = -1.9841270e-4f;   ///< -1/7!
-
-constexpr float kCosC2 = -5.0000000e-1f;   ///< -1/2!
-constexpr float kCosC4 =  4.1666667e-2f;   ///<  1/4!
-constexpr float kCosC6 = -1.3888889e-3f;   ///< -1/6!
-
-/// Reduce `radians` to [-π, π] without using fmod (which is not guaranteed
-/// to be bit-identical across libc implementations).  We subtract full
-/// rotations one at a time — safe for the small ranges simulation code
-/// produces, and fully deterministic.
-[[nodiscard]] float ReduceAngle(float radians) noexcept
+struct ReducedAngle
 {
-    while (radians >  kPi) radians -= kTwoPi;
-    while (radians < -kPi) radians += kTwoPi;
-    return radians;
+    double radians;
+    unsigned quadrant;
+};
+
+/// Reduce to the nearest quarter turn and a residual in [-pi/4, pi/4].
+/// The input is a finite, non-negative binary32 magnitude.
+[[nodiscard]] ReducedAngle ReduceAngle(float magnitude) noexcept
+{
+    if (magnitude <= kQuarterPi) return {magnitude, 0};
+
+    // Fixed-point Payne-Hanek reduction. The 192 fractional bits of 2/pi
+    // cover even the largest float exponent with 64 bits left for the phase.
+    constexpr std::uint32_t twoOverPi[] = {
+        0xa2f9836e, 0x4e441529, 0xfc2757d1, 0xf534ddc0, 0xdb629599, 0x3c439041
+    };
+    int exponent = 0;
+    const float fraction = std::frexp(magnitude, &exponent);
+    constexpr int digits = std::numeric_limits<float>::digits;
+    static_assert(digits == 24 && std::numeric_limits<float>::max_exponent == 128);
+    const auto mantissa = static_cast<std::uint64_t>(std::ldexp(fraction, digits));
+
+    // One quarter turn equals 2^62 units. Unsigned wrap drops whole turns.
+    constexpr std::uint64_t quarter = std::uint64_t{1} << 62;
+    std::uint64_t phase = 0;
+    int shift = exponent - digits + 62;
+    for (const auto word : twoOverPi)
+    {
+        shift -= 32;
+        if (shift >= 64) continue;
+        if (shift <= -64) break;
+        const std::uint64_t product = mantissa * word;
+        phase += shift >= 0 ? product << shift : product >> -shift;
+    }
+
+    // Bias by half a quadrant to round to the nearest axis, then undo
+    // the bias in signed arithmetic to recover the small residual angle.
+    constexpr std::int64_t bias = quarter / 2;
+    phase += bias;
+    const auto residual = static_cast<std::int64_t>(phase % quarter) - bias;
+    return {static_cast<double>(residual) * (kHalfPiD / quarter),
+            static_cast<unsigned>(phase / quarter)};
 }
 
+[[nodiscard]] float EvaluateTrig(float radians, bool cosine) noexcept
+{
+    if (!std::isfinite(radians)) return std::numeric_limits<float>::quiet_NaN();
+    const auto angle = ReduceAngle(std::abs(radians));
+    const unsigned quadrant = (angle.quadrant + (cosine ? 1u : 0u)) % 4;
+    const bool useCosine = (quadrant % 2) != 0;
+
+    // Taylor coefficients in descending order, evaluated only on the
+    // reduced interval. Both kernels have the same number of terms.
+    constexpr std::array<double, 6> sinCoefficients{
+        -1.0 / 39916800, 1.0 / 362880, -1.0 / 5040, 1.0 / 120, -1.0 / 6, 1.0
+    };
+    constexpr std::array<double, 6> cosCoefficients{
+        -1.0 / 3628800, 1.0 / 40320, -1.0 / 720, 1.0 / 24, -1.0 / 2, 1.0
+    };
+    const auto& coefficients = useCosine ? cosCoefficients : sinCoefficients;
+    const double square = angle.radians * angle.radians;
+    double value = coefficients.front();
+    for (std::size_t i = 1; i < coefficients.size(); ++i)
+    {
+        // Force the same multiplication rounding on FMA and scalar builds.
+        const volatile double product = value * square;
+        value = product + coefficients[i];
+    }
+    if (!useCosine) value *= angle.radians;
+    if (quadrant >= 2) value = -value;
+    if (!cosine && std::signbit(radians)) value = -value;
+    return static_cast<float>(value);
+}
 } // namespace
 
 float Sin(float radians) noexcept
 {
-    const float x  = Fence(ReduceAngle(radians));
-    const float x2 = Fence(x * x);
-    const float x3 = Fence(x2 * x);
-    const float x5 = Fence(x3 * x2);
-    const float x7 = Fence(x5 * x2);
-
-    return x + kSinC3 * x3 + kSinC5 * x5 + kSinC7 * x7;
+    return EvaluateTrig(radians, false);
 }
 
 float Cos(float radians) noexcept
 {
-    const float x  = Fence(ReduceAngle(radians));
-    const float x2 = Fence(x * x);
-    const float x4 = Fence(x2 * x2);
-    const float x6 = Fence(x4 * x2);
-
-    return 1.0f + kCosC2 * x2 + kCosC4 * x4 + kCosC6 * x6;
+    return EvaluateTrig(radians, true);
 }
 
 // ─── Atan2 ───────────────────────────────────────────────────────────────────

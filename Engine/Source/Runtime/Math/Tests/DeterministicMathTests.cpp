@@ -7,6 +7,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
+
 namespace SagaEngine::Math {
 namespace {
 
@@ -32,6 +35,41 @@ TEST(DeterministicMathTests, ScalarPrimitivesRespectKnownBoundaryValues)
     EXPECT_NEAR(Deterministic::Sin(0.0f), 0.0f, 1.0e-6f);
     EXPECT_NEAR(Deterministic::Cos(0.0f), 1.0f, 1.0e-5f);
     EXPECT_NEAR(Deterministic::Atan2(0.0f, -1.0f), kPi, 1.0e-4f);
+}
+
+TEST(DeterministicMathTests, TrigAcrossAllQuadrants)
+{
+    for (int step = -1024; step <= 1024; ++step)
+    {
+        const float x = step * (kPi / 1024.0f);
+        const float sine = Deterministic::Sin(x);
+        const float cosine = Deterministic::Cos(x);
+        ASSERT_NEAR(sine, std::sin(double(x)), 1e-7) << x;
+        ASSERT_NEAR(cosine, std::cos(double(x)), 1e-7) << x;
+        ASSERT_NEAR(sine * sine + cosine * cosine, 1.f, 2e-7f) << x;
+    }
+}
+
+TEST(DeterministicMathTests, TrigReducesLargeFiniteAngles)
+{
+    for (const float x : {1e9f, -1e9f, 1e20f, -1e20f, std::numeric_limits<float>::max(),
+                          std::numeric_limits<float>::lowest()})
+    {
+        EXPECT_NEAR(Deterministic::Sin(x), std::sin(double(x)), 1e-7) << x;
+        EXPECT_NEAR(Deterministic::Cos(x), std::cos(double(x)), 1e-7) << x;
+    }
+}
+
+TEST(DeterministicMathTests, TrigHandlesZeroAndNonFiniteAngles)
+{
+    EXPECT_TRUE(std::signbit(Deterministic::Sin(-0.0f)));
+    EXPECT_EQ(Deterministic::Cos(-0.0f), 1.f);
+    constexpr float infinity = std::numeric_limits<float>::infinity();
+    for (const float x : {infinity, -infinity, std::numeric_limits<float>::quiet_NaN()})
+    {
+        EXPECT_TRUE(std::isnan(Deterministic::Sin(x)));
+        EXPECT_TRUE(std::isnan(Deterministic::Cos(x)));
+    }
 }
 
 TEST(DeterministicMathTests, QuaternionRotationPreservesVectorLength)
