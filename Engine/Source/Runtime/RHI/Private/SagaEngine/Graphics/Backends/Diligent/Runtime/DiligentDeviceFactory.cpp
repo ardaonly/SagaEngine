@@ -74,6 +74,10 @@ Diligent::SwapChainDesc MakeSwapChainDesc(const SwapchainDesc& desc)
                                      : Diligent::TEX_FORMAT_RGBA8_UNORM_SRGB;
     out.DepthBufferFormat = Diligent::TEX_FORMAT_D32_FLOAT;
     out.BufferCount       = 2;
+    // Frame capture (screenshots, GPU tests) copies out of the back buffer,
+    // which Vulkan only allows when the image was created as a copy source.
+    out.Usage = Diligent::SWAP_CHAIN_USAGE_RENDER_TARGET |
+                Diligent::SWAP_CHAIN_USAGE_COPY_SOURCE;
     return out;
 }
 

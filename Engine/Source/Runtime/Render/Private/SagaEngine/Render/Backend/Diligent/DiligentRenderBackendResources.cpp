@@ -78,36 +78,61 @@ World::MeshId DiligentRenderBackend::CreateMesh(const MeshAsset& asset)
 
 World::MaterialId DiligentRenderBackend::CreateMaterial(const MaterialRuntime& runtime)
 {
-    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Device()) return World::MaterialId::kInvalid;
+    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Device() ||
+        !m_Impl->runtime->SwapChain())
+    {
+        return World::MaterialId::kInvalid;
+    }
 
-    PSOCacheKey key{};
+    // The binding is created from the back-buffer variant; every other
+    // variant (HDR target, other cull modes) shares the same resource
+    // layout, so the binding stays compatible with all of them.
+    const auto& scDesc = m_Impl->runtime->SwapChain()->GetDesc();
+    ScenePipelineKey key{};
+    key.pass        = ScenePass::Main;
+    key.skinned     = false;
     key.cullMode    = static_cast<std::uint8_t>(runtime.cullMode);
     key.renderQueue = static_cast<std::uint8_t>(runtime.renderQueue);
     key.writesDepth = runtime.writesDepth;
+    key.colorFormat = scDesc.ColorBufferFormat;
+    key.depthFormat = scDesc.DepthBufferFormat;
 
-    auto pso = FindOrCreatePSO(m_Impl->psoCache, *m_Impl->runtime->Device(), *m_Impl->runtime->SwapChain(),
-                                m_Impl->solidVS, m_Impl->solidPS, m_Impl->cameraCB, key);
-    if (!pso) return World::MaterialId::kInvalid;
+    const ScenePipeline* pipeline = FindOrCreateScenePipeline(
+        m_Impl->scenePipelines, *m_Impl->runtime->Device(),
+        m_Impl->shaders.View(), m_Impl->ConstantBuffers(), key);
+    if (!pipeline) return World::MaterialId::kInvalid;
 
-    using namespace Diligent;
+    auto texture = [&](MaterialTextureSlot slot)
+    {
+        return runtime.textures[static_cast<std::size_t>(slot)];
+    };
 
     MaterialGPU gpu{};
-    gpu.pso         = pso;
-    gpu.renderQueue = runtime.renderQueue;
-    gpu.cullMode    = runtime.cullMode;
-    gpu.shadingModel = runtime.shadingModel;
-    gpu.writesDepth = runtime.writesDepth;
+    gpu.renderQueue     = runtime.renderQueue;
+    gpu.cullMode        = runtime.cullMode;
+    gpu.shadingModel    = runtime.shadingModel;
+    gpu.writesDepth     = runtime.writesDepth;
     gpu.receivesShadows = runtime.receivesShadows;
-    gpu.castsShadows = runtime.castsShadows;
-    gpu.albedoTex   = runtime.textures[static_cast<std::size_t>(MaterialTextureSlot::Albedo)];
-    gpu.baseColor   = runtime.baseColor;
+    gpu.castsShadows    = runtime.castsShadows;
+    gpu.alphaCutoff     = runtime.alphaTestThreshold;
+    gpu.albedoTex       = texture(MaterialTextureSlot::Albedo);
+    gpu.normalTex       = texture(MaterialTextureSlot::Normal);
+    gpu.mraTex          = texture(MaterialTextureSlot::MRA);
+    gpu.emissiveTex     = texture(MaterialTextureSlot::Emissive);
+    gpu.baseColor       = runtime.baseColor;
+    gpu.emissive        = runtime.emissive;
+    gpu.metallic        = runtime.metallic;
+    gpu.roughness       = runtime.roughness;
+    gpu.normalScale     = runtime.normalScale;
 
-    gpu.binding = m_Impl->runtime->CreateMaterialBinding(*pso);
+    gpu.binding = m_Impl->runtime->CreateMaterialBinding(*pipeline->pso);
     if (!gpu.binding.IsValid())
     {
         LOG_CAT_ERROR(Render, "CreateMaterial: SRB creation failed");
         return World::MaterialId::kInvalid;
     }
+    gpu.bindingVars = LookupSceneBindingVariables(
+        m_Impl->runtime->ResolveMaterialBinding(gpu.binding).srb);
 
     auto id = static_cast<World::MaterialId>(m_Impl->nextMaterialId++);
     m_Impl->materialCache[id] = std::move(gpu);
@@ -143,21 +168,38 @@ void DiligentRenderBackend::DestroyMaterial(World::MaterialId id)
 TextureHandle DiligentRenderBackend::CreateTexture(uint32_t width, uint32_t height,
                                                     const uint8_t* rgba)
 {
-    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Device() || !rgba)
+    TextureUploadDesc desc{};
+    desc.width = width;
+    desc.height = height;
+    desc.rgba = rgba;
+    desc.colorSpace = TextureColorSpace::Linear;
+    desc.generateMips = false;
+    return UploadTexture(desc);
+}
+
+TextureHandle DiligentRenderBackend::UploadTexture(const TextureUploadDesc& desc)
+{
+    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Device() || !desc.rgba)
         return TextureHandle::kInvalid;
-    if (width == 0 || height == 0)
+    if (desc.width == 0 || desc.height == 0)
         return TextureHandle::kInvalid;
 
     Gfx::TextureDesc texDesc;
     texDesc.debugName = "UserTexture";
-    texDesc.width = width;
-    texDesc.height = height;
-    texDesc.format = Gfx::ResourceFormat::Rgba8Unorm;
+    texDesc.width = desc.width;
+    texDesc.height = desc.height;
+    texDesc.format = desc.colorSpace == TextureColorSpace::Srgb
+        ? Gfx::ResourceFormat::Rgba8UnormSrgb
+        : Gfx::ResourceFormat::Rgba8Unorm;
+    // The resource owner derives every level below 0 from the uploaded pixels.
+    texDesc.mipLevels = desc.generateMips
+        ? static_cast<std::uint16_t>(FullMipChainLength(desc.width, desc.height))
+        : 1u;
 
     const Gfx::GraphicsDataView texData{
-        rgba,
-        static_cast<std::uint64_t>(width) * height * 4u,
-        width * 4u,
+        desc.rgba,
+        static_cast<std::uint64_t>(desc.width) * desc.height * 4u,
+        desc.width * 4u,
         0u,
     };
 
@@ -172,14 +214,6 @@ TextureHandle DiligentRenderBackend::CreateTexture(uint32_t width, uint32_t heig
 
     auto handle = static_cast<TextureHandle>(m_Impl->nextTextureId++);
     m_Impl->textureCache[handle] = std::move(gpu);
-
-    {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "CreateTexture: %ux%u → handle %u",
-                      width, height, static_cast<unsigned>(handle));
-        LOG_CAT_DEBUG(Render, buf);
-    }
-
     return handle;
 }
 

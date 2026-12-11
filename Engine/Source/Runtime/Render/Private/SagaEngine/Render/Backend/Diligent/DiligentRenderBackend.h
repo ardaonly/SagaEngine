@@ -66,6 +66,12 @@ struct RenderFrameDiagnostics
     std::uint32_t shadowSamplingEnabled = 0;
     std::uint32_t invalidNormalTransformDraws = 0;
     std::uint32_t additionalFrameSubmitsRejected = 0;
+    std::uint32_t transparentDrawCalls  = 0;
+    std::uint32_t localLightsUploaded   = 0;
+    std::uint32_t localLightsDropped    = 0;
+    std::uint32_t skyPassExecuted       = 0;
+    std::uint32_t toneMapPassExecuted   = 0;
+    std::uint32_t shadowCameraFitted    = 0;
     std::uint64_t gpuSubmissionSerial = 0;
     std::uint64_t gpuCompletedSerial = 0;
     std::uint64_t gpuTargetedWaitCount = 0;
@@ -115,6 +121,8 @@ public:
     [[nodiscard]] ::SagaEngine::Render::TextureHandle
         CreateTexture(uint32_t width, uint32_t height,
                       const uint8_t* rgba) override;
+    [[nodiscard]] ::SagaEngine::Render::TextureHandle
+        UploadTexture(const TextureUploadDesc& desc) override;
     void DestroyTexture(::SagaEngine::Render::TextureHandle tex) override;
 
     // ── IRenderBackend: per-frame submission ────────────────────
@@ -158,6 +166,9 @@ public:
     RuntimeForIntegrationTesting() noexcept;
     [[nodiscard]] bool CaptureCurrentColorFrame(
         RenderFrameCapture& outCapture) override;
+    /// Same capture, with the reason when it fails (GPU tests report it).
+    [[nodiscard]] RenderCaptureResult CaptureCurrentColorFrameWithResult(
+        RenderFrameCapture& outCapture);
 
 private:
     struct Impl;

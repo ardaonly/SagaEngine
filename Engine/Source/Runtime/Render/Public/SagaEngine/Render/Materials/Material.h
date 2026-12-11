@@ -133,6 +133,9 @@ enum class OpaqueShadingModel : std::uint8_t
 {
     Unlit = 0,
     LitDiffuse = 1,
+    /// Metal/roughness shading: GGX specular, optional normal, MRA and
+    /// emissive textures. Uses MaterialRuntime::metallic/roughness/emissive.
+    LitPBR = 2,
 };
 
 // ─── Parameter blocks ───────────────────────────────────────────────────────
@@ -215,6 +218,13 @@ struct MaterialRuntime
     float                 alphaTestThreshold = 0.5f;
     /// Multiplies the albedo texture. White keeps the texture as it is.
     MaterialVec4          baseColor{1.0f, 1.0f, 1.0f, 1.0f};
+
+    // ── Surface parameters (LitPBR; LitDiffuse uses emissive only) ──
+    float                 metallic    = 0.0f;
+    float                 roughness   = 0.6f;
+    float                 normalScale = 1.0f;
+    /// rgb = emissive colour, w = intensity (0 disables emission).
+    MaterialVec4          emissive{0.0f, 0.0f, 0.0f, 0.0f};
 
     /// Flat parameter arrays, indexed 1:1 with the shader template's
     /// parameter block.  Unused slots are zero.  Keeping everything

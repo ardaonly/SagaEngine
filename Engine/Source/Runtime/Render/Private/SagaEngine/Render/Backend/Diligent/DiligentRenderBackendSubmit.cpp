@@ -1,15 +1,53 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentRenderBackendSubmit.cpp
-/// @brief Scene submit and shadow pass execution for DiligentRenderBackend.
+/// @brief Scene submission: shadow pass, main pass, sky and tone mapping.
+///
+/// Submit() runs these steps in order; each is its own function so a new
+/// pass (bloom, FXAA, cascades) is added as one more step, not by growing
+/// one loop:
+///   1. BuildDrawList       — resolve handles, reject invalid items, order draws.
+///   2. WriteFrameConstants — camera, lights, environment (once per Submit).
+///   3. RenderShadowPass    — directional shadow map.
+///   4. RenderScenePass     — opaque, sky, transparent into the view target.
+///   5. RenderToneMapPass   — HDR target to back buffer (only when HDR is on).
 
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
 #include "SagaEngine/Graphics/Backends/Diligent/DiligentFallbackResources.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <vector>
 
 namespace SagaEngine::Render::Backend
 {
 
 namespace
 {
+
+using ::SagaEngine::Math::Mat4;
+using ::SagaEngine::Math::Vec3;
+using Impl = DiligentBackendState;
+
+// ─── Small conversions ───────────────────────────────────────────────
+
+[[nodiscard]] GpuFloat4 F4(float x, float y, float z, float w) noexcept
+{
+    return {x, y, z, w};
+}
+
+[[nodiscard]] GpuFloat4 F4(const Vec3& v, float w) noexcept
+{
+    return {v.x, v.y, v.z, w};
+}
+
+void Store(GpuFloat4x4& dst, const Mat4& src) noexcept
+{
+    std::memcpy(dst.m, src.Data(), sizeof(dst.m));
+}
 
 /// Material base color multiplied by the draw's tint.
 [[nodiscard]] MaterialVec4 Tinted(const MaterialVec4& baseColor,
@@ -21,15 +59,15 @@ namespace
 
 struct NormalMatrixRows
 {
-    float rows[12]{
-        1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f,
+    GpuFloat4 rows[3]{
+        {1.0f, 0.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f, 0.0f},
     };
 };
 
-bool ComputeNormalMatrixRows(const ::SagaEngine::Math::Mat4& model,
-                             NormalMatrixRows& outRows) noexcept
+/// Rows of the inverse-transpose of the model's upper 3x3.
+bool ComputeNormalMatrixRows(const Mat4& model, NormalMatrixRows& outRows) noexcept
 {
     const float a00 = model.At(0, 0), a01 = model.At(0, 1), a02 = model.At(0, 2);
     const float a10 = model.At(1, 0), a11 = model.At(1, 1), a12 = model.At(1, 2);
@@ -56,20 +94,9 @@ bool ComputeNormalMatrixRows(const ::SagaEngine::Math::Mat4& model,
         return false;
 
     const float invDet = 1.0f / det;
-
-    // Rows of inverse-transpose. Translation is intentionally excluded.
-    outRows.rows[0]  = c00 * invDet;
-    outRows.rows[1]  = c01 * invDet;
-    outRows.rows[2]  = c02 * invDet;
-    outRows.rows[3]  = 0.0f;
-    outRows.rows[4]  = c10 * invDet;
-    outRows.rows[5]  = c11 * invDet;
-    outRows.rows[6]  = c12 * invDet;
-    outRows.rows[7]  = 0.0f;
-    outRows.rows[8]  = c20 * invDet;
-    outRows.rows[9]  = c21 * invDet;
-    outRows.rows[10] = c22 * invDet;
-    outRows.rows[11] = 0.0f;
+    outRows.rows[0] = {c00 * invDet, c01 * invDet, c02 * invDet, 0.0f};
+    outRows.rows[1] = {c10 * invDet, c11 * invDet, c12 * invDet, 0.0f};
+    outRows.rows[2] = {c20 * invDet, c21 * invDet, c22 * invDet, 0.0f};
     return true;
 }
 
@@ -91,30 +118,729 @@ bool ComputeNormalMatrixRows(const ::SagaEngine::Math::Mat4& model,
     return true;
 }
 
-[[nodiscard]] ::SagaEngine::Math::Mat4 BuildDirectionalLightViewProjection(
-    const Scene::RenderLightingData& lighting,
-    const DirectionalShadowSettings& settings) noexcept
+[[nodiscard]] float ShadingModelId(OpaqueShadingModel model) noexcept
 {
-    using ::SagaEngine::Math::Mat4;
-    using ::SagaEngine::Math::Vec3;
+    switch (model)
+    {
+        case OpaqueShadingModel::LitDiffuse: return kShaderModelLitDiffuse;
+        case OpaqueShadingModel::LitPBR:     return kShaderModelLitPBR;
+        case OpaqueShadingModel::Unlit:      break;
+    }
+    return kShaderModelUnlit;
+}
 
-    Vec3 dir = lighting.directional.direction;
-    const float lenSq = dir.LengthSq();
-    if (lenSq < 1.0e-6f)
-        dir = {0.5f, -1.0f, 0.25f};
-    dir = dir.Normalized();
+[[nodiscard]] bool IsLit(OpaqueShadingModel model) noexcept
+{
+    return model != OpaqueShadingModel::Unlit;
+}
 
-    const Vec3 center{0.0f, 0.0f, 0.0f};
-    const Vec3 eye = center - dir * (settings.farPlane * 0.5f);
-    Vec3 up = Vec3::Up();
-    if (std::fabs(dir.Dot(up)) > 0.95f)
-        up = Vec3::Back();
+[[nodiscard]] bool IsTransparentQueue(MaterialRenderQueue queue) noexcept
+{
+    return queue == MaterialRenderQueue::Transparent ||
+           queue == MaterialRenderQueue::Overlay;
+}
 
-    const Mat4 view = Mat4::LookAtRH(eye, center, up);
-    const float e = settings.orthographicExtent;
-    const Mat4 proj = Mat4::OrthoRH_ZO(
-        -e, e, -e, e, settings.nearPlane, settings.farPlane);
-    return proj * view;
+// ─── Draw list ───────────────────────────────────────────────────────
+
+struct DrawRecord
+{
+    const Scene::DrawItem* item     = nullptr;
+    const MeshGPU*         mesh     = nullptr;
+    MaterialGPU*           material = nullptr;
+    NormalMatrixRows       normalRows{};
+    float                  viewDistanceSq = 0.0f;
+    bool                   skinned = false;
+};
+
+struct DrawList
+{
+    std::vector<DrawRecord> opaque;       ///< Opaque + alpha-tested, submission order.
+    std::vector<DrawRecord> transparent;  ///< Back to front.
+};
+
+[[nodiscard]] float ViewDistanceSq(const Scene::DrawItem& item,
+                                   const Vec3& cameraPosition) noexcept
+{
+    if (item.distanceSq > 0.0f)
+        return item.distanceSq;
+    const float* m = item.model.Data();
+    const Vec3 delta{m[12] - cameraPosition.x, m[13] - cameraPosition.y,
+                     m[14] - cameraPosition.z};
+    return delta.LengthSq();
+}
+
+DrawList BuildDrawList(Impl& impl,
+                       const Scene::Camera& camera,
+                       const Scene::RenderView& view)
+{
+    DrawList list;
+    list.opaque.reserve(view.drawItems.size());
+    auto& diag = impl.currentFrameDiagnostics;
+
+    for (const auto& item : view.drawItems)
+    {
+        auto meshIt = impl.meshCache.find(item.mesh);
+        if (meshIt == impl.meshCache.end())
+        {
+            ++diag.rejectedDrawItems;
+            continue;
+        }
+        auto matIt = impl.materialCache.find(item.material);
+        if (matIt == impl.materialCache.end())
+        {
+            ++diag.rejectedDrawItems;
+            continue;
+        }
+
+        DrawRecord record{};
+        record.item = &item;
+        record.mesh = &meshIt->second;
+        record.material = &matIt->second;
+        record.skinned = item.boneMatrices != nullptr && item.boneCount > 0;
+        record.viewDistanceSq = ViewDistanceSq(item, camera.position);
+
+        if (IsLit(record.material->shadingModel) &&
+            !ComputeNormalMatrixRows(item.model, record.normalRows))
+        {
+            ++diag.rejectedDrawItems;
+            ++diag.invalidNormalTransformDraws;
+            continue;
+        }
+
+        if (IsTransparentQueue(record.material->renderQueue))
+            list.transparent.push_back(record);
+        else
+            list.opaque.push_back(record);
+    }
+
+    // Alpha-tested after opaque; submission order is kept inside a queue so
+    // coplanar geometry resolves the same way it always has.
+    std::stable_sort(list.opaque.begin(), list.opaque.end(),
+        [](const DrawRecord& a, const DrawRecord& b)
+        {
+            return a.material->renderQueue < b.material->renderQueue;
+        });
+    std::stable_sort(list.transparent.begin(), list.transparent.end(),
+        [](const DrawRecord& a, const DrawRecord& b)
+        {
+            if (a.material->renderQueue != b.material->renderQueue)
+                return a.material->renderQueue < b.material->renderQueue;
+            return a.viewDistanceSq > b.viewDistanceSq;
+        });
+    return list;
+}
+
+// ─── Frame constants ─────────────────────────────────────────────────
+
+void WriteLocalLights(GpuFrameConstants& frame,
+                      const Scene::RenderLightingData& lighting,
+                      const Vec3& cameraPosition,
+                      RenderFrameDiagnostics& diag)
+{
+    const auto& lights = lighting.localLights;
+    std::vector<std::uint32_t> order;
+    order.reserve(lights.size());
+    for (std::uint32_t i = 0; i < lights.size(); ++i)
+    {
+        const auto& light = lights[i];
+        if (light.intensity > 0.0f && light.range > 0.0f &&
+            std::isfinite(light.position.x) && std::isfinite(light.position.y) &&
+            std::isfinite(light.position.z))
+        {
+            order.push_back(i);
+        }
+    }
+    if (order.size() > kSceneMaxLocalLights)
+    {
+        std::partial_sort(order.begin(), order.begin() + kSceneMaxLocalLights, order.end(),
+            [&](std::uint32_t a, std::uint32_t b)
+            {
+                return (lights[a].position - cameraPosition).LengthSq() <
+                       (lights[b].position - cameraPosition).LengthSq();
+            });
+        diag.localLightsDropped +=
+            static_cast<std::uint32_t>(order.size() - kSceneMaxLocalLights);
+        order.resize(kSceneMaxLocalLights);
+    }
+
+    for (std::uint32_t slot = 0; slot < order.size(); ++slot)
+    {
+        const auto& light = lights[order[slot]];
+        Vec3 dir = light.direction;
+        dir = dir.LengthSq() > 1.0e-8f ? dir.Normalized() : Vec3{0.0f, -1.0f, 0.0f};
+        const bool spot = light.type == Scene::LocalLightType::Spot;
+        auto& gpu = frame.localLights[slot];
+        gpu.positionRange  = F4(light.position, light.range);
+        gpu.colorIntensity = F4(light.color, light.intensity);
+        gpu.directionType  = F4(dir, spot ? 1.0f : 0.0f);
+        gpu.cone = F4(std::clamp(light.innerConeCos, -1.0f, 1.0f),
+                      std::clamp(light.outerConeCos, -1.0f, 1.0f), 0.0f, 0.0f);
+    }
+    frame.lightCounts = F4(static_cast<float>(order.size()), 0.0f, 0.0f, 0.0f);
+    diag.localLightsUploaded += static_cast<std::uint32_t>(order.size());
+}
+
+struct FrameSetup
+{
+    Mat4 lightViewProj = Mat4::Identity();
+    bool hdr = false;
+};
+
+void WriteFrameConstants(Impl& impl,
+                         Diligent::IDeviceContext* ctx,
+                         const Scene::Camera& camera,
+                         const Scene::RenderLightingData& lighting,
+                         const Scene::RenderEnvironmentData& env,
+                         const FrameSetup& setup)
+{
+    auto frame = std::make_unique<GpuFrameConstants>();
+    Store(frame->viewProj, camera.viewProj);
+    Mat4 invViewProj;
+    if (!camera.viewProj.InverseChecked(invViewProj))
+        invViewProj = Mat4::Identity();
+    Store(frame->invViewProj, invViewProj);
+    Store(frame->lightViewProj, setup.lightViewProj);
+    frame->cameraPosition = F4(camera.position, 1.0f);
+
+    frame->lightDirection = F4(lighting.directional.direction,
+                               lighting.directionalEnabled ? 1.0f : 0.0f);
+    frame->lightColor = F4(lighting.directional.color, lighting.directional.intensity);
+    frame->ambientColor = F4(lighting.ambient.color, lighting.ambient.intensity);
+    frame->hemisphereSky = F4(env.hemisphere.skyColor, env.hemisphere.enabled ? 1.0f : 0.0f);
+    frame->hemisphereGround = F4(env.hemisphere.groundColor, env.hemisphere.intensity);
+
+    const auto& shadow = impl.shadowSettings;
+    const std::uint32_t shadowRes =
+        impl.shadow.width > 0 ? impl.shadow.width : shadow.resolution;
+    frame->shadowParams = F4(shadow.constantBias, shadow.normalBias,
+                             1.0f / static_cast<float>(shadowRes),
+                             static_cast<float>(shadow.pcfRadius));
+
+    frame->fogColor = F4(env.fog.color, env.fog.enabled ? 1.0f : 0.0f);
+    frame->fogParams = F4(std::max(env.fog.density, 0.0f),
+                          std::max(env.fog.heightFalloff, 0.0f),
+                          env.fog.baseHeight,
+                          std::max(env.fog.startDistance, 0.0f));
+    frame->fogParams2 = F4(std::clamp(env.fog.maxOpacity, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
+
+    frame->skyZenith = F4(env.sky.zenithColor, env.sky.enabled ? 1.0f : 0.0f);
+    frame->skyHorizon = F4(env.sky.horizonColor,
+                           std::clamp(env.sky.sunDiskSize, 0.0f, 0.999999f));
+    frame->skyGround = F4(env.sky.groundColor, std::max(env.sky.sunDiskIntensity, 0.0f));
+
+    frame->postParams = F4(std::max(env.post.exposure, 0.0f),
+                           static_cast<float>(env.post.toneMapper),
+                           setup.hdr ? 1.0f : 0.0f, 0.0f);
+
+    WriteLocalLights(*frame, lighting, camera.position, impl.currentFrameDiagnostics);
+
+    Diligent::MapHelper<GpuFrameConstants> mapped(
+        ctx, impl.frameCB, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD);
+    *mapped = *frame;
+}
+
+// ─── Per-draw uploads ────────────────────────────────────────────────
+
+[[nodiscard]] std::uint32_t TextureBits(const MaterialGPU& material) noexcept
+{
+    std::uint32_t bits = 0;
+    if (material.normalTex != TextureHandle::kInvalid)   bits |= kObjectHasNormalMap;
+    if (material.mraTex != TextureHandle::kInvalid)      bits |= kObjectHasMRAMap;
+    if (material.emissiveTex != TextureHandle::kInvalid) bits |= kObjectHasEmissiveMap;
+    return bits;
+}
+
+void WriteObjectConstants(Impl& impl,
+                          Diligent::IDeviceContext* ctx,
+                          const DrawRecord& record,
+                          bool sampleShadows)
+{
+    const MaterialGPU& mat = *record.material;
+    const MaterialVec4 base = Tinted(mat.baseColor, *record.item);
+    const float emissiveScale = std::max(mat.emissive.w, 0.0f);
+
+    Diligent::MapHelper<GpuObjectConstants> object(
+        ctx, impl.objectCB, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD);
+    Store(object->model, record.item->model);
+    object->normalRow0 = record.normalRows.rows[0];
+    object->normalRow1 = record.normalRows.rows[1];
+    object->normalRow2 = record.normalRows.rows[2];
+    object->baseColor = F4(base.x, base.y, base.z, base.w);
+    object->emissive = F4(mat.emissive.x * emissiveScale, mat.emissive.y * emissiveScale,
+                          mat.emissive.z * emissiveScale, 0.0f);
+    object->material = F4(mat.metallic, mat.roughness, mat.normalScale, mat.alphaCutoff);
+    object->flags = F4(ShadingModelId(mat.shadingModel),
+                       sampleShadows ? 1.0f : 0.0f,
+                       static_cast<float>(mat.renderQueue),
+                       static_cast<float>(TextureBits(mat)));
+}
+
+void WriteBonePalette(Impl& impl, Diligent::IDeviceContext* ctx,
+                      const Scene::DrawItem& item)
+{
+    // boneCount is a uint8 (up to 255); the palette holds kSceneMaxBones.
+    const std::uint32_t count = std::min<std::uint32_t>(item.boneCount, kSceneMaxBones);
+    Diligent::MapHelper<GpuBoneConstants> bones(
+        ctx, impl.boneCB, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD);
+    std::memcpy(bones->bones, item.boneMatrices, count * sizeof(GpuFloat4x4));
+    if (count < kSceneMaxBones)
+    {
+        std::memset(&bones->bones[count], 0,
+                    (kSceneMaxBones - count) * sizeof(GpuFloat4x4));
+    }
+}
+
+/// Binds vertex/index buffers and issues the draw. Returns false when a
+/// buffer could not be resolved (nothing is drawn then).
+[[nodiscard]] bool DrawMesh(Impl& impl,
+                            Diligent::IDeviceContext* ctx,
+                            const MeshGPU& mesh,
+                            std::uint64_t frameSerial,
+                            bool& indexed)
+{
+    auto& resources = impl.runtime->NativeResources();
+    auto* vb = resources.ResolveBuffer(mesh.vertexBuffer);
+    if (!vb)
+        return false;
+    resources.MarkBufferUsed(mesh.vertexBuffer, frameSerial);
+
+    Diligent::IBuffer* ib = nullptr;
+    indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
+    if (indexed)
+    {
+        ib = resources.ResolveBuffer(mesh.indexBuffer);
+        if (!ib)
+            return false;
+        resources.MarkBufferUsed(mesh.indexBuffer, frameSerial);
+    }
+
+    Diligent::Uint64 offsets[] = {0};
+    ctx->SetVertexBuffers(0, 1, &vb, offsets,
+                          Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                          Diligent::SET_VERTEX_BUFFERS_FLAG_RESET);
+    const auto flags = impl.gpuValidation ? Diligent::DRAW_FLAG_VERIFY_ALL
+                                          : Diligent::DRAW_FLAG_NONE;
+    if (indexed)
+    {
+        ctx->SetIndexBuffer(ib, 0, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        Diligent::DrawIndexedAttribs draw;
+        draw.NumIndices = mesh.indexCount;
+        draw.IndexType  = Diligent::VT_UINT32;
+        draw.Flags      = flags;
+        ctx->DrawIndexed(draw);
+    }
+    else
+    {
+        Diligent::DrawAttribs draw;
+        draw.NumVertices = mesh.vertexCount;
+        draw.Flags       = flags;
+        ctx->Draw(draw);
+    }
+    return true;
+}
+
+[[nodiscard]] Diligent::ITextureView* ResolveTexture(Impl& impl,
+                                                     TextureHandle handle,
+                                                     std::uint64_t frameSerial)
+{
+    if (handle == TextureHandle::kInvalid)
+        return nullptr;
+    auto it = impl.textureCache.find(handle);
+    if (it == impl.textureCache.end())
+        return nullptr;
+    auto& resources = impl.runtime->NativeResources();
+    auto* srv = resources.ResolveTextureSrv(it->second.texture);
+    if (srv)
+        resources.MarkTextureUsed(it->second.texture, frameSerial);
+    return srv;
+}
+
+[[nodiscard]] Diligent::ITextureView* WhiteTexture(Impl& impl, std::uint64_t frameSerial)
+{
+    Gfx::Backends::Diligent::DiligentNativeBindingDiagnostics diagnostics{};
+    const auto fallback = impl.runtime->FallbackResources().ResolveWhiteTexture(
+        impl.runtime->NativeResources(), diagnostics);
+    if (fallback.nativeToken.IsValid())
+        impl.runtime->NativeResources().MarkTextureUsed(fallback.nativeToken, frameSerial);
+    return fallback.textureView;
+}
+
+// ─── Render targets ──────────────────────────────────────────────────
+
+bool EnsureShadowMap(Impl& impl, std::uint32_t resolution)
+{
+    using namespace Diligent;
+    auto& shadow = impl.shadow;
+    if (shadow.texture && shadow.width == resolution && shadow.height == resolution)
+        return true;
+
+    auto& diag = impl.currentFrameDiagnostics;
+    if (shadow.texture)
+    {
+        ++shadow.recreationCount;
+        ++diag.shadowResourceRecreationCount;
+        shadow.dsv.Release();
+        shadow.srv.Release();
+        shadow.texture.Release();
+    }
+
+    TextureDesc texDesc;
+    texDesc.Name      = "DirectionalShadowMap";
+    texDesc.Type      = RESOURCE_DIM_TEX_2D;
+    texDesc.Width     = resolution;
+    texDesc.Height    = resolution;
+    texDesc.MipLevels = 1;
+    // A typed depth format: Vulkan barriers derive the image aspect from it.
+    texDesc.Format    = TEX_FORMAT_D32_FLOAT;
+    texDesc.BindFlags = BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE;
+    texDesc.Usage     = USAGE_DEFAULT;
+    impl.runtime->Device()->CreateTexture(texDesc, nullptr, &shadow.texture);
+    if (!shadow.texture)
+    {
+        LOG_CAT_ERROR(Render, "Submit: failed to create directional shadow map");
+        return false;
+    }
+
+    shadow.dsv = shadow.texture->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+    shadow.srv = shadow.texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    if (!shadow.dsv || !shadow.srv)
+    {
+        LOG_CAT_ERROR(Render, "Submit: failed to create directional shadow views");
+        shadow = {};
+        return false;
+    }
+
+    shadow.width  = resolution;
+    shadow.height = resolution;
+    shadow.format = TEX_FORMAT_D32_FLOAT;
+    ++shadow.creationCount;
+    ++diag.shadowResourceCreationCount;
+    return true;
+}
+
+bool EnsureHdrTarget(Impl& impl, std::uint32_t width, std::uint32_t height)
+{
+    using namespace Diligent;
+    auto& target = impl.hdrTarget;
+    if (target.color && target.width == width && target.height == height)
+        return true;
+    target = {};
+
+    TextureDesc colorDesc;
+    colorDesc.Name      = "HdrSceneColor";
+    colorDesc.Type      = RESOURCE_DIM_TEX_2D;
+    colorDesc.Width     = width;
+    colorDesc.Height    = height;
+    colorDesc.MipLevels = 1;
+    colorDesc.Format    = target.colorFormat;
+    colorDesc.BindFlags = BIND_RENDER_TARGET | BIND_SHADER_RESOURCE;
+    colorDesc.Usage     = USAGE_DEFAULT;
+    impl.runtime->Device()->CreateTexture(colorDesc, nullptr, &target.color);
+
+    TextureDesc depthDesc = colorDesc;
+    depthDesc.Name      = "HdrSceneDepth";
+    depthDesc.Format    = target.depthFormat;
+    depthDesc.BindFlags = BIND_DEPTH_STENCIL;
+    impl.runtime->Device()->CreateTexture(depthDesc, nullptr, &target.depth);
+
+    if (!target.color || !target.depth)
+    {
+        LOG_CAT_ERROR(Render, "Submit: failed to create HDR scene target, rendering LDR");
+        target = {};
+        return false;
+    }
+    target.rtv = target.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+    target.srv = target.color->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    target.dsv = target.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+    target.width  = width;
+    target.height = height;
+    return target.rtv && target.srv && target.dsv;
+}
+
+const FullscreenPipelineEntry* FindOrCreateFullscreen(
+    std::vector<FullscreenPipelineEntry>& entries,
+    Diligent::IRenderDevice& device,
+    const FullscreenPipelineDesc& desc)
+{
+    for (const auto& entry : entries)
+    {
+        if (entry.colorFormat == desc.colorFormat && entry.depthFormat == desc.depthFormat)
+            return entry.pso ? &entry : nullptr;
+    }
+
+    FullscreenPipelineEntry entry{};
+    entry.colorFormat = desc.colorFormat;
+    entry.depthFormat = desc.depthFormat;
+    entry.pso = CreateFullscreenPipeline(device, desc);
+    if (entry.pso)
+        entry.pso->CreateShaderResourceBinding(&entry.srb, true);
+    if (!entry.srb)
+        entry.pso.Release();
+    entries.push_back(std::move(entry));
+    return entries.back().pso ? &entries.back() : nullptr;
+}
+
+void BindBackBuffer(Impl& impl, Diligent::IDeviceContext* ctx)
+{
+    auto* rtv = impl.runtime->SwapChain()->GetCurrentBackBufferRTV();
+    auto* dsv = impl.runtime->SwapChain()->GetDepthBufferDSV();
+    ctx->SetRenderTargets(rtv ? 1u : 0u, rtv ? &rtv : nullptr, dsv,
+                          Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    ctx->SetViewports(1, nullptr, 0, 0);
+    ctx->SetScissorRects(0, nullptr, 0, 0);
+}
+
+// ─── Passes ──────────────────────────────────────────────────────────
+
+void RenderShadowPass(Impl& impl,
+                      Diligent::IDeviceContext* ctx,
+                      const DrawList& list,
+                      std::uint64_t frameSerial)
+{
+    using namespace Diligent;
+    auto& shadow = impl.shadow;
+    auto& diag = impl.currentFrameDiagnostics;
+
+    ctx->SetRenderTargets(0, nullptr, shadow.dsv, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Viewport vp{0.0f, 0.0f, static_cast<float>(shadow.width),
+                static_cast<float>(shadow.height), 0.0f, 1.0f};
+    ctx->SetViewports(1, &vp, shadow.width, shadow.height);
+    Rect scissor{0, 0, static_cast<Int32>(shadow.width), static_cast<Int32>(shadow.height)};
+    ctx->SetScissorRects(1, &scissor, shadow.width, shadow.height);
+    ctx->ClearDepthStencil(shadow.dsv, CLEAR_DEPTH_FLAG, 1.0f, 0,
+                           RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+    const ScenePipeline* lastPipeline = nullptr;
+    for (const auto& record : list.opaque)
+    {
+        const MaterialGPU& mat = *record.material;
+        if (!mat.castsShadows)
+            continue;
+
+        ScenePipelineKey key{};
+        key.pass        = ScenePass::ShadowDepth;
+        key.skinned     = record.skinned;
+        key.cullMode    = static_cast<std::uint8_t>(
+            mat.cullMode == MaterialCullMode::None ? MaterialCullMode::None
+                                                   : MaterialCullMode::Back);
+        key.renderQueue = static_cast<std::uint8_t>(mat.renderQueue);
+        key.depthFormat = shadow.format;
+        const ScenePipeline* pipeline = FindOrCreateScenePipeline(
+            impl.scenePipelines, *impl.runtime->Device(), impl.shaders.View(),
+            impl.ConstantBuffers(), key);
+        if (!pipeline)
+            continue;
+
+        WriteObjectConstants(impl, ctx, record, false);
+        if (record.skinned)
+            WriteBonePalette(impl, ctx, *record.item);
+
+        const bool alphaTest = mat.renderQueue == MaterialRenderQueue::AlphaTest;
+        if (alphaTest)
+        {
+            if (auto* var = pipeline->sharedSrb->GetVariableByName(SHADER_TYPE_PIXEL, "g_Albedo"))
+            {
+                auto* albedo = ResolveTexture(impl, mat.albedoTex, frameSerial);
+                var->Set(albedo ? albedo : WhiteTexture(impl, frameSerial));
+            }
+        }
+        if (pipeline != lastPipeline)
+            ctx->SetPipelineState(pipeline->pso);
+        if (pipeline != lastPipeline || alphaTest)
+            ctx->CommitShaderResources(pipeline->sharedSrb,
+                                       RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        lastPipeline = pipeline;
+
+        bool indexed = false;
+        if (DrawMesh(impl, ctx, *record.mesh, frameSerial, indexed))
+            ++diag.shadowPassDrawCalls;
+    }
+    ++diag.shadowPassExecuted;
+}
+
+struct SceneTarget
+{
+    Diligent::TEXTURE_FORMAT colorFormat = Diligent::TEX_FORMAT_UNKNOWN;
+    Diligent::TEXTURE_FORMAT depthFormat = Diligent::TEX_FORMAT_UNKNOWN;
+    bool hdr = false;
+};
+
+/// Resolves the binding of `record`'s variant, creating the skinned one on
+/// first use. Returns an invalid view when the draw cannot be bound.
+DiligentRuntime::NativeShaderBindingView ResolveBinding(
+    Impl& impl,
+    DrawRecord& record,
+    const ScenePipeline& pipeline,
+    SceneBindingVariables*& vars)
+{
+    MaterialGPU& mat = *record.material;
+    if (record.skinned)
+    {
+        if (!mat.skinnedBinding.IsValid())
+        {
+            mat.skinnedBinding = impl.runtime->CreateMaterialBinding(*pipeline.pso);
+            mat.skinnedBindingVars = LookupSceneBindingVariables(
+                impl.runtime->ResolveMaterialBinding(mat.skinnedBinding).srb);
+        }
+        vars = &mat.skinnedBindingVars;
+        return impl.runtime->ResolveMaterialBinding(mat.skinnedBinding);
+    }
+    vars = &mat.bindingVars;
+    return impl.runtime->ResolveMaterialBinding(mat.binding);
+}
+
+void DrawSceneRecords(Impl& impl,
+                      Diligent::IDeviceContext* ctx,
+                      std::vector<DrawRecord>& records,
+                      const SceneTarget& target,
+                      bool shadowActive,
+                      std::uint64_t frameSerial)
+{
+    using namespace Diligent;
+    auto& diag = impl.currentFrameDiagnostics;
+    IPipelineState* lastPso = nullptr;
+
+    for (auto& record : records)
+    {
+        MaterialGPU& mat = *record.material;
+        ++diag.submittedDrawItems;
+
+        ScenePipelineKey key{};
+        key.pass        = ScenePass::Main;
+        key.skinned     = record.skinned;
+        key.cullMode    = static_cast<std::uint8_t>(mat.cullMode);
+        key.renderQueue = static_cast<std::uint8_t>(mat.renderQueue);
+        key.writesDepth = mat.writesDepth;
+        key.colorFormat = target.colorFormat;
+        key.depthFormat = target.depthFormat;
+        const ScenePipeline* pipeline = FindOrCreateScenePipeline(
+            impl.scenePipelines, *impl.runtime->Device(), impl.shaders.View(),
+            impl.ConstantBuffers(), key);
+        if (!pipeline)
+        {
+            ++diag.rejectedDrawItems;
+            continue;
+        }
+
+        SceneBindingVariables* vars = nullptr;
+        const auto binding = ResolveBinding(impl, record, *pipeline, vars);
+        if (!binding.IsValid())
+        {
+            ++diag.rejectedDrawItems;
+            continue;
+        }
+
+        const bool sampleShadows = shadowActive && IsLit(mat.shadingModel) &&
+                                   mat.receivesShadows && impl.shadow.srv;
+        if (sampleShadows)
+            ++diag.shadowSamplingEnabled;
+        WriteObjectConstants(impl, ctx, record, sampleShadows);
+        if (record.skinned)
+            WriteBonePalette(impl, ctx, *record.item);
+
+        ITextureView* white = WhiteTexture(impl, frameSerial);
+        auto bind = [&](IShaderResourceVariable* var, TextureHandle handle)
+        {
+            if (!var)
+                return;
+            ITextureView* view = ResolveTexture(impl, handle, frameSerial);
+            var->Set(view ? view : white);
+        };
+        bind(vars->albedo, mat.albedoTex);
+        bind(vars->normal, mat.normalTex);
+        bind(vars->mra, mat.mraTex);
+        bind(vars->emissive, mat.emissiveTex);
+        if (vars->shadow)
+            vars->shadow->Set(impl.shadow.srv ? impl.shadow.srv.RawPtr() : white);
+
+        if (pipeline->pso.RawPtr() != lastPso)
+        {
+            ctx->SetPipelineState(pipeline->pso);
+            lastPso = pipeline->pso.RawPtr();
+        }
+        ctx->CommitShaderResources(binding.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+        bool indexed = false;
+        if (!DrawMesh(impl, ctx, *record.mesh, frameSerial, indexed))
+        {
+            ++diag.rejectedDrawItems;
+            continue;
+        }
+        if (indexed)
+        {
+            ++diag.indexedDrawCalls;
+            diag.lastIndexedIndexCount = record.mesh->indexCount;
+        }
+        else
+        {
+            ++diag.nonIndexedDrawCalls;
+        }
+        ++diag.mainPassDrawCalls;
+        if (IsTransparentQueue(mat.renderQueue))
+            ++diag.transparentDrawCalls;
+    }
+}
+
+void RenderSky(Impl& impl, Diligent::IDeviceContext* ctx, const SceneTarget& target)
+{
+    const FullscreenConstantBinding constants[] = {{"FrameCB", impl.frameCB.RawPtr()}};
+    FullscreenPipelineDesc desc{};
+    desc.name          = "SkyPSO";
+    desc.vs            = impl.shaders.fullscreenVS;
+    desc.ps            = impl.shaders.skyPS;
+    desc.colorFormat   = target.colorFormat;
+    desc.depthFormat   = target.depthFormat;
+    desc.depthTest     = true;
+    desc.constants     = constants;
+    desc.constantCount = 1;
+    const auto* entry = FindOrCreateFullscreen(
+        impl.skyPipelines, *impl.runtime->Device(), desc);
+    if (!entry)
+        return;
+
+    ctx->SetPipelineState(entry->pso);
+    ctx->CommitShaderResources(entry->srb, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Diligent::DrawAttribs draw{3, Diligent::DRAW_FLAG_NONE};
+    ctx->Draw(draw);
+    ++impl.currentFrameDiagnostics.skyPassExecuted;
+}
+
+void RenderToneMapPass(Impl& impl,
+                       Diligent::IDeviceContext* ctx,
+                       const Scene::PostProcessData& post)
+{
+    BindBackBuffer(impl, ctx);
+    {
+        Diligent::MapHelper<GpuFloat4> params(
+            ctx, impl.postCB, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD);
+        *params = F4(std::max(post.exposure, 0.0f), static_cast<float>(post.toneMapper),
+                     0.0f, 0.0f);
+    }
+
+    const auto& scDesc = impl.runtime->SwapChain()->GetDesc();
+    const FullscreenConstantBinding constants[] = {{"PostCB", impl.postCB.RawPtr()}};
+    FullscreenPipelineDesc desc{};
+    desc.name          = "ToneMapPSO";
+    desc.vs            = impl.shaders.fullscreenVS;
+    desc.ps            = impl.shaders.toneMapPS;
+    desc.colorFormat   = scDesc.ColorBufferFormat;
+    desc.depthFormat   = scDesc.DepthBufferFormat;
+    desc.blend         = FullscreenBlend::AlphaOver;
+    desc.textureName   = "g_HdrScene";
+    desc.constants     = constants;
+    desc.constantCount = 1;
+    const auto* entry = FindOrCreateFullscreen(
+        impl.toneMapPipelines, *impl.runtime->Device(), desc);
+    if (!entry)
+        return;
+
+    if (auto* var = entry->srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_HdrScene"))
+        var->Set(impl.hdrTarget.srv);
+    ctx->SetPipelineState(entry->pso);
+    ctx->CommitShaderResources(entry->srb, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Diligent::DrawAttribs draw{3, Diligent::DRAW_FLAG_NONE};
+    ctx->Draw(draw);
+    ++impl.currentFrameDiagnostics.toneMapPassExecuted;
 }
 
 } // anonymous namespace
@@ -122,548 +848,113 @@ bool ComputeNormalMatrixRows(const ::SagaEngine::Math::Mat4& model,
 void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
                                    const Scene::RenderView& view)
 {
-    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Context() || !m_Impl->cameraCB)
+    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Context() ||
+        !m_Impl->frameCB || !m_Impl->runtime->SwapChain())
+    {
         return;
+    }
 
-    auto* ctx = m_Impl->runtime->Context();
-    const auto activeFrameSerial = m_Impl->runtime->FrameSlots().ActiveFrameSerial();
+    auto& impl = *m_Impl;
+    auto* ctx = impl.runtime->Context();
+    const auto frameSerial = impl.runtime->FrameSlots().ActiveFrameSerial();
+    const auto& env = view.environment;
 
-    // ── Nothing to draw? ─────────────────────────────────────────────
-    if (view.drawItems.empty()) return;
+    if (view.drawItems.empty() && !env.sky.enabled)
+        return;
 
     Scene::RenderLightingData lighting = view.lighting;
     const bool hasValidDirectional = NormalizeDirectionalLight(lighting);
     if (view.lighting.directionalEnabled && !hasValidDirectional)
-    {
         LOG_CAT_DEBUG(Render, "Submit: zero-length directional light disabled");
-    }
 
-    const bool shadowRequested =
-        lighting.directionalEnabled && lighting.shadowsEnabled;
-    if (shadowRequested && m_Impl->shadowSubmitAcceptedThisFrame)
+    // Only one shadow-casting view per frame owns the shadow map.
+    const bool shadowRequested = lighting.directionalEnabled && lighting.shadowsEnabled;
+    if (shadowRequested && impl.shadowSubmitAcceptedThisFrame)
     {
-        ++m_Impl->currentFrameDiagnostics.additionalFrameSubmitsRejected;
-        m_Impl->currentFrameDiagnostics.rejectedDrawItems +=
-            static_cast<std::uint32_t>(view.drawItems.size());
+        ++impl.currentFrameDiagnostics.additionalFrameSubmitsRejected;
         LOG_CAT_DEBUG(Render, "Submit: additional shadow-enabled Submit rejected");
         return;
     }
     if (shadowRequested)
-        m_Impl->shadowSubmitAcceptedThisFrame = true;
+        impl.shadowSubmitAcceptedThisFrame = true;
 
+    DrawList list = BuildDrawList(impl, camera, view);
+
+    // ── Targets ─────────────────────────────────────────────────────
+    const auto& scDesc = impl.runtime->SwapChain()->GetDesc();
+    SceneTarget target{scDesc.ColorBufferFormat, scDesc.DepthBufferFormat, false};
+    if (env.post.toneMapper != Scene::ToneMapper::None &&
+        EnsureHdrTarget(impl, scDesc.Width, scDesc.Height))
     {
-        char msg[128];
-        std::snprintf(msg, sizeof(msg), "Submit: %zu draw item(s) on frame %llu",
-                      view.drawItems.size(),
-                      static_cast<unsigned long long>(m_Impl->runtime->Status().frameIndex));
-        LOG_CAT_DEBUG(Render, msg);
-        if (m_Impl->runtime->Status().frameIndex == 0) LOG_CAT_INFO(Render, msg);
+        target = {impl.hdrTarget.colorFormat, impl.hdrTarget.depthFormat, true};
     }
 
-    const float* vpData = camera.viewProj.Data();
-    const auto lightViewProj =
-        BuildDirectionalLightViewProjection(lighting, m_Impl->shadowSettings);
-    const float* lightVpData = lightViewProj.Data();
-
-    auto ensureShadowResources = [&]() -> bool
+    // ── Shadow projection ───────────────────────────────────────────
+    FrameSetup setup{};
+    setup.hdr = target.hdr;
+    const std::uint32_t shadowResolution = lighting.shadow.resolution > 0
+        ? std::clamp<std::uint32_t>(lighting.shadow.resolution, 256u, 8192u)
+        : impl.shadowSettings.resolution;
+    bool shadowActive = false;
+    if (shadowRequested && EnsureShadowMap(impl, shadowResolution))
     {
-        using namespace Diligent;
-
-        const auto resolution = m_Impl->shadowSettings.resolution;
-        if (resolution == 0)
-            return false;
-
-        const bool needsRecreate =
-            !m_Impl->shadow.texture ||
-            m_Impl->shadow.width != resolution ||
-            m_Impl->shadow.height != resolution;
-
-        if (needsRecreate)
-        {
-            if (m_Impl->shadow.texture)
-            {
-                ++m_Impl->shadow.recreationCount;
-                ++m_Impl->currentFrameDiagnostics.shadowResourceRecreationCount;
-                m_Impl->shadow.dsv.Release();
-                m_Impl->shadow.srv.Release();
-                m_Impl->shadow.texture.Release();
-            }
-
-            TextureDesc texDesc;
-            texDesc.Name      = "DirectionalShadowMap";
-            texDesc.Type      = RESOURCE_DIM_TEX_2D;
-            texDesc.Width     = resolution;
-            texDesc.Height    = resolution;
-            texDesc.Format    = TEX_FORMAT_D32_FLOAT;
-            texDesc.BindFlags = BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE;
-            texDesc.Usage     = USAGE_DEFAULT;
-            texDesc.MipLevels = 1;
-
-            m_Impl->runtime->Device()->CreateTexture(
-                texDesc, nullptr, &m_Impl->shadow.texture);
-            if (!m_Impl->shadow.texture)
-            {
-                LOG_CAT_ERROR(Render, "Submit: failed to create directional shadow map");
-                return false;
-            }
-
-            m_Impl->shadow.dsv = m_Impl->shadow.texture->GetDefaultView(
-                TEXTURE_VIEW_DEPTH_STENCIL);
-            m_Impl->shadow.srv = m_Impl->shadow.texture->GetDefaultView(
-                TEXTURE_VIEW_SHADER_RESOURCE);
-            if (!m_Impl->shadow.dsv || !m_Impl->shadow.srv)
-            {
-                LOG_CAT_ERROR(Render, "Submit: failed to create directional shadow views");
-                m_Impl->shadow.dsv.Release();
-                m_Impl->shadow.srv.Release();
-                m_Impl->shadow.texture.Release();
-                return false;
-            }
-
-            m_Impl->shadow.width = resolution;
-            m_Impl->shadow.height = resolution;
-            m_Impl->shadow.format = TEX_FORMAT_D32_FLOAT;
-            ++m_Impl->shadow.creationCount;
-            ++m_Impl->currentFrameDiagnostics.shadowResourceCreationCount;
-        }
-
-        if (!m_Impl->shadow.depthPSO)
-        {
-            m_Impl->shadow.depthPSO = CreateShadowDepthPSO(
-                *m_Impl->runtime->Device(),
-                m_Impl->shadow.depthVS,
-                m_Impl->cameraCB,
-                m_Impl->shadow.format);
-            if (!m_Impl->shadow.depthPSO)
-                return false;
-        }
-
-        m_Impl->currentFrameDiagnostics.shadowMapWidth = m_Impl->shadow.width;
-        m_Impl->currentFrameDiagnostics.shadowMapHeight = m_Impl->shadow.height;
-        return true;
-    };
-
-    auto uploadCameraCB = [&](const SagaEngine::Math::Mat4& model,
-                              const NormalMatrixRows& normalRows,
-                              float shadingModel,
-                              bool shadowsEnabled,
-                              const MaterialVec4& baseColor)
+        shadowActive = true;
+        impl.currentFrameDiagnostics.shadowMapWidth = impl.shadow.width;
+        impl.currentFrameDiagnostics.shadowMapHeight = impl.shadow.height;
+    }
+    if (lighting.directionalEnabled && lighting.shadow.maxDistance > 0.0f)
     {
-        Diligent::MapHelper<float> cbData(ctx, m_Impl->cameraCB,
-                                          Diligent::MAP_WRITE,
-                                          Diligent::MAP_FLAG_DISCARD);
-        for (int i = 0; i < 16; ++i) cbData[i] = vpData[i];
-        const float* mData = model.Data();
-        for (int i = 0; i < 16; ++i) cbData[16 + i] = mData[i];
-        for (int i = 0; i < 12; ++i) cbData[32 + i] = normalRows.rows[i];
-
-        cbData[44] = lighting.directional.direction.x;
-        cbData[45] = lighting.directional.direction.y;
-        cbData[46] = lighting.directional.direction.z;
-        cbData[47] = lighting.directionalEnabled ? 1.0f : 0.0f;
-
-        cbData[48] = lighting.directional.color.x;
-        cbData[49] = lighting.directional.color.y;
-        cbData[50] = lighting.directional.color.z;
-        cbData[51] = lighting.directional.intensity;
-
-        cbData[52] = lighting.ambient.color.x;
-        cbData[53] = lighting.ambient.color.y;
-        cbData[54] = lighting.ambient.color.z;
-        cbData[55] = lighting.ambient.intensity;
-
-        for (int i = 0; i < 16; ++i) cbData[56 + i] = lightVpData[i];
-
-        cbData[72] = m_Impl->shadowSettings.constantBias;
-        cbData[73] = m_Impl->shadowSettings.normalBias;
-        cbData[74] = m_Impl->shadow.width > 0
-            ? 1.0f / static_cast<float>(m_Impl->shadow.width)
-            : 1.0f / static_cast<float>(m_Impl->shadowSettings.resolution);
-        cbData[75] = shadowsEnabled ? 1.0f : 0.0f;
-
-        cbData[76] = shadingModel;
-        cbData[77] = static_cast<float>(m_Impl->shadowSettings.pcfRadius);
-        cbData[78] = 0.0f;
-        cbData[79] = 0.0f;
-
-        cbData[80] = baseColor.x;
-        cbData[81] = baseColor.y;
-        cbData[82] = baseColor.z;
-        cbData[83] = baseColor.w;
-    };
-
-    auto bindMeshBuffers = [&](const MeshGPU& mesh,
-                               Diligent::IBuffer*& lastVB,
-                               Diligent::IBuffer*& lastIB)
+        CameraFittedShadowInput fit{};
+        fit.lightDirection = lighting.directional.direction;
+        fit.cameraViewProj = camera.viewProj;
+        fit.cameraPosition = camera.position;
+        fit.maxDistance    = lighting.shadow.maxDistance;
+        fit.casterPullback = impl.shadowSettings.casterPullback;
+        fit.resolution     = shadowResolution;
+        const auto fitted = BuildCameraFittedShadowViewProjection(fit);
+        if (fitted.fitted)
+        {
+            setup.lightViewProj = fitted.viewProj;
+            ++impl.currentFrameDiagnostics.shadowCameraFitted;
+        }
+    }
+    if (impl.currentFrameDiagnostics.shadowCameraFitted == 0)
     {
-        auto* vb = m_Impl->runtime->NativeResources().ResolveBuffer(mesh.vertexBuffer);
-        if (!vb)
-        {
-            return;
-        }
-        m_Impl->runtime->NativeResources().MarkBufferUsed(
-            mesh.vertexBuffer,
-            activeFrameSerial);
-        if (vb != lastVB)
-        {
-            Diligent::Uint64 offsets[] = {0};
-            ctx->SetVertexBuffers(0, 1, &vb, offsets,
-                                  Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
-                                  Diligent::SET_VERTEX_BUFFERS_FLAG_RESET);
-            lastVB = vb;
-        }
+        setup.lightViewProj = BuildFixedShadowViewProjection(
+            lighting.directional.direction, impl.shadowSettings.orthographicExtent,
+            impl.shadowSettings.nearPlane, impl.shadowSettings.farPlane);
+    }
 
-        if (mesh.indexBuffer.IsValid() && mesh.indexCount > 0)
-        {
-            auto* ib = m_Impl->runtime->NativeResources().ResolveBuffer(mesh.indexBuffer);
-            if (!ib)
-            {
-                return;
-            }
-            m_Impl->runtime->NativeResources().MarkBufferUsed(
-                mesh.indexBuffer,
-                activeFrameSerial);
-            if (ib != lastIB)
-            {
-                ctx->SetIndexBuffer(ib, 0,
-                                    Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-                lastIB = ib;
-            }
-        }
-    };
+    WriteFrameConstants(impl, ctx, camera, lighting, env, setup);
 
-    if (shadowRequested && ensureShadowResources())
+    // ── Passes ──────────────────────────────────────────────────────
+    if (shadowActive)
     {
-        using namespace Diligent;
+        RenderShadowPass(impl, ctx, list, frameSerial);
+        BindBackBuffer(impl, ctx);
+    }
 
-        ctx->SetRenderTargets(
-            0, nullptr, m_Impl->shadow.dsv,
-            RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-
-        Viewport shadowVp{
-            0.0f, 0.0f,
-            static_cast<float>(m_Impl->shadow.width),
-            static_cast<float>(m_Impl->shadow.height),
-            0.0f, 1.0f};
-        ctx->SetViewports(1, &shadowVp, m_Impl->shadow.width, m_Impl->shadow.height);
-        Rect shadowScissor{
-            0, 0,
-            static_cast<Int32>(m_Impl->shadow.width),
-            static_cast<Int32>(m_Impl->shadow.height)};
-        ctx->SetScissorRects(1, &shadowScissor, m_Impl->shadow.width, m_Impl->shadow.height);
-        ctx->ClearDepthStencil(
-            m_Impl->shadow.dsv,
-            CLEAR_DEPTH_FLAG,
-            1.0f, 0,
-            RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        ctx->SetPipelineState(m_Impl->shadow.depthPSO);
-
-        IBuffer* lastShadowVB = nullptr;
-        IBuffer* lastShadowIB = nullptr;
-        for (const auto& item : view.drawItems)
-        {
-            auto meshIt = m_Impl->meshCache.find(item.mesh);
-            auto matIt = m_Impl->materialCache.find(item.material);
-            if (meshIt == m_Impl->meshCache.end() ||
-                matIt == m_Impl->materialCache.end() ||
-                !matIt->second.castsShadows)
-            {
-                continue;
-            }
-
-            NormalMatrixRows normalRows{};
-            uploadCameraCB(item.model, normalRows, 0.0f, false,
-                           Tinted(matIt->second.baseColor, item));
-            bindMeshBuffers(meshIt->second, lastShadowVB, lastShadowIB);
-
-            if (meshIt->second.indexBuffer.IsValid() &&
-                meshIt->second.indexCount > 0)
-            {
-                DrawIndexedAttribs drawAttribs;
-                drawAttribs.NumIndices = meshIt->second.indexCount;
-                drawAttribs.IndexType  = VT_UINT32;
-                drawAttribs.Flags      = m_Impl->gpuValidation ? DRAW_FLAG_VERIFY_ALL
-                                                      : DRAW_FLAG_NONE;
-                ctx->DrawIndexed(drawAttribs);
-                ++m_Impl->currentFrameDiagnostics.shadowPassDrawCalls;
-            }
-        }
-
-        ++m_Impl->currentFrameDiagnostics.shadowPassExecuted;
-
-        auto* rtv = m_Impl->runtime->SwapChain()->GetCurrentBackBufferRTV();
-        auto* dsv = m_Impl->runtime->SwapChain()->GetDepthBufferDSV();
-        ctx->SetRenderTargets(
-            rtv ? 1u : 0u, rtv ? &rtv : nullptr, dsv,
-            RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    if (target.hdr)
+    {
+        auto* rtv = impl.hdrTarget.rtv.RawPtr();
+        ctx->SetRenderTargets(1, &rtv, impl.hdrTarget.dsv,
+                              Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        constexpr float kTransparent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        ctx->ClearRenderTarget(rtv, kTransparent,
+                               Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        ctx->ClearDepthStencil(impl.hdrTarget.dsv, Diligent::CLEAR_DEPTH_FLAG, 1.0f, 0,
+                               Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         ctx->SetViewports(1, nullptr, 0, 0);
         ctx->SetScissorRects(0, nullptr, 0, 0);
     }
 
-    // ── Draw loop ────────────────────────────────────────────────────
-    Diligent::IPipelineState* lastPSO = nullptr;
-    Diligent::IBuffer*        lastVB  = nullptr;
-    Diligent::IBuffer*        lastIB  = nullptr;
+    DrawSceneRecords(impl, ctx, list.opaque, target, shadowActive, frameSerial);
+    if (env.sky.enabled)
+        RenderSky(impl, ctx, target);
+    DrawSceneRecords(impl, ctx, list.transparent, target, shadowActive, frameSerial);
 
-    int drawIdx = 0;
-    for (const auto& item : view.drawItems)
-    {
-        auto meshIt = m_Impl->meshCache.find(item.mesh);
-        if (meshIt == m_Impl->meshCache.end())
-        {
-            LOG_CAT_DEBUG(Render, "Submit: mesh not in cache, skip");
-            ++m_Impl->currentFrameDiagnostics.rejectedDrawItems;
-            continue;
-        }
-
-        auto matIt = m_Impl->materialCache.find(item.material);
-        if (matIt == m_Impl->materialCache.end())
-        {
-            LOG_CAT_DEBUG(Render, "Submit: material not in cache, skip");
-            ++m_Impl->currentFrameDiagnostics.rejectedDrawItems;
-            continue;
-        }
-
-        auto& mesh = meshIt->second;
-        auto& mat  = matIt->second;
-
-        NormalMatrixRows normalRows{};
-        if (mat.shadingModel == OpaqueShadingModel::LitDiffuse &&
-            !ComputeNormalMatrixRows(item.model, normalRows))
-        {
-            LOG_CAT_DEBUG(Render, "Submit: singular normal transform, skip lit draw");
-            ++m_Impl->currentFrameDiagnostics.rejectedDrawItems;
-            ++m_Impl->currentFrameDiagnostics.invalidNormalTransformDraws;
-            continue;
-        }
-
-        ++m_Impl->currentFrameDiagnostics.submittedDrawItems;
-
-        if (m_Impl->gpuValidation)
-        {
-            auto* dbgVB = m_Impl->runtime->NativeResources().ResolveBuffer(mesh.vertexBuffer);
-            auto* dbgIB = m_Impl->runtime->NativeResources().ResolveBuffer(mesh.indexBuffer);
-            char buf[256];
-            std::snprintf(buf, sizeof(buf),
-                "Submit[%d]: verts=%u idx=%u stride=%u pso=%p binding=%u:%u vb=%p ib=%p",
-                drawIdx, mesh.vertexCount, mesh.indexCount, mesh.vertexStride,
-                static_cast<void*>(mat.pso.RawPtr()),
-                mat.binding.index,
-                mat.binding.generation,
-                static_cast<void*>(dbgVB),
-                static_cast<void*>(dbgIB));
-            LOG_CAT_DEBUG(Render, buf);
-        }
-
-        const bool sampleShadows =
-            shadowRequested &&
-            mat.shadingModel == OpaqueShadingModel::LitDiffuse &&
-            mat.receivesShadows &&
-            m_Impl->shadow.srv;
-        uploadCameraCB(
-            item.model,
-            normalRows,
-            mat.shadingModel == OpaqueShadingModel::LitDiffuse ? 1.0f : 0.0f,
-            sampleShadows,
-            Tinted(mat.baseColor, item));
-        if (sampleShadows)
-            ++m_Impl->currentFrameDiagnostics.shadowSamplingEnabled;
-        LOG_CAT_DEBUG(Render, "Submit: CameraCB mapped OK");
-
-        // ── Skinned draw? Upload bone palette to BoneCB. ────────────
-        const bool isSkinned = (item.boneMatrices != nullptr && item.boneCount > 0);
-        if (isSkinned)
-        {
-            Diligent::MapHelper<float> boneData(ctx, m_Impl->boneCB,
-                                                 Diligent::MAP_WRITE,
-                                                 Diligent::MAP_FLAG_DISCARD);
-            // Copy bone matrices (each Mat4 = 16 floats = 64 bytes).
-            const std::size_t floatCount = static_cast<std::size_t>(item.boneCount) * 16;
-            std::memcpy(&boneData[0], item.boneMatrices, floatCount * sizeof(float));
-            // Zero remaining slots so the shader reads identity-ish data
-            // if any index overshoots (defensive).
-            if (item.boneCount < 128)
-            {
-                const std::size_t remaining = (128 - item.boneCount) * 16;
-                std::memset(&boneData[floatCount], 0, remaining * sizeof(float));
-            }
-            LOG_CAT_DEBUG(Render, "Submit: BoneCB uploaded");
-
-            // Lazily create skinned PSO + SRB for this material if needed.
-            if (!mat.skinnedPso)
-            {
-                PSOCacheKey key{};
-                key.cullMode    = static_cast<std::uint8_t>(mat.cullMode);
-                key.renderQueue = static_cast<std::uint8_t>(mat.renderQueue);
-                key.writesDepth = mat.writesDepth;
-
-                mat.skinnedPso = FindOrCreateSkinnedPSO(
-                    m_Impl->skinnedPsoCache, *m_Impl->runtime->Device(), *m_Impl->runtime->SwapChain(),
-                    m_Impl->skinnedVS, m_Impl->solidPS,
-                    m_Impl->cameraCB, m_Impl->boneCB, key);
-
-                if (mat.skinnedPso)
-                {
-                    mat.skinnedBinding =
-                        m_Impl->runtime->CreateMaterialBinding(
-                            *mat.skinnedPso);
-                }
-            }
-        }
-
-        // Choose PSO and SRB based on skinning.
-        Diligent::IPipelineState*         activePso = nullptr;
-        auto activeBinding =
-            DiligentRuntime::NativeShaderBindingView{};
-
-        if (isSkinned && mat.skinnedPso && mat.skinnedBinding.IsValid())
-        {
-            activePso = mat.skinnedPso.RawPtr();
-            activeBinding =
-                m_Impl->runtime->ResolveMaterialBinding(mat.skinnedBinding);
-        }
-        else
-        {
-            activePso = mat.pso.RawPtr();
-            activeBinding =
-                m_Impl->runtime->ResolveMaterialBinding(mat.binding);
-        }
-
-        if (!activePso || !activeBinding.IsValid())
-        {
-            ++m_Impl->currentFrameDiagnostics.rejectedDrawItems;
-            continue;
-        }
-
-        // Bind albedo texture SRV on the active SRB.
-        {
-            Diligent::ITextureView* texSRV = nullptr;
-            if (mat.albedoTex != TextureHandle::kInvalid)
-            {
-                auto texIt = m_Impl->textureCache.find(mat.albedoTex);
-                if (texIt != m_Impl->textureCache.end())
-                {
-                    texSRV = m_Impl->runtime->NativeResources().ResolveTextureSrv(
-                        texIt->second.texture);
-                    if (texSRV)
-                    {
-                        m_Impl->runtime->NativeResources().MarkTextureUsed(
-                            texIt->second.texture,
-                            activeFrameSerial);
-                    }
-                }
-            }
-            if (!texSRV)
-            {
-                Gfx::Backends::Diligent::DiligentNativeBindingDiagnostics
-                    fallbackDiagnostics{};
-                const auto fallback =
-                    m_Impl->runtime->FallbackResources().ResolveWhiteTexture(
-                        m_Impl->runtime->NativeResources(),
-                        fallbackDiagnostics);
-                texSRV = fallback.textureView;
-                if (fallback.nativeToken.IsValid())
-                {
-                    m_Impl->runtime->NativeResources().MarkTextureUsed(
-                        fallback.nativeToken,
-                        activeFrameSerial);
-                }
-            }
-
-            if (texSRV && activeBinding.albedoVariable)
-            {
-                activeBinding.albedoVariable->Set(texSRV);
-            }
-
-            if (activeBinding.shadowVariable)
-            {
-                if (m_Impl->shadow.srv)
-                    activeBinding.shadowVariable->Set(m_Impl->shadow.srv);
-                else if (texSRV)
-                    activeBinding.shadowVariable->Set(texSRV);
-            }
-        }
-
-        // PSO switch
-        if (activePso != lastPSO)
-        {
-            ctx->SetPipelineState(activePso);
-            lastPSO = activePso;
-            LOG_CAT_DEBUG(Render, "Submit: SetPipelineState OK");
-        }
-
-        // SRB
-        ctx->CommitShaderResources(activeBinding.srb,
-                                   Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        LOG_CAT_DEBUG(Render, "Submit: CommitShaderResources OK");
-
-        // VB
-        auto* vb = m_Impl->runtime->NativeResources().ResolveBuffer(mesh.vertexBuffer);
-        if (!vb)
-        {
-            ++m_Impl->currentFrameDiagnostics.rejectedDrawItems;
-            continue;
-        }
-        m_Impl->runtime->NativeResources().MarkBufferUsed(
-            mesh.vertexBuffer,
-            activeFrameSerial);
-        if (vb != lastVB)
-        {
-            Diligent::Uint64 offsets[] = {0};
-            ctx->SetVertexBuffers(0, 1, &vb, offsets,
-                                  Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
-                                  Diligent::SET_VERTEX_BUFFERS_FLAG_RESET);
-            lastVB = vb;
-            LOG_CAT_DEBUG(Render, "Submit: SetVertexBuffers OK");
-        }
-
-        // IB + Draw
-        if (mesh.indexBuffer.IsValid() && mesh.indexCount > 0)
-        {
-            auto* ib = m_Impl->runtime->NativeResources().ResolveBuffer(mesh.indexBuffer);
-            if (!ib)
-            {
-                ++m_Impl->currentFrameDiagnostics.rejectedDrawItems;
-                continue;
-            }
-            m_Impl->runtime->NativeResources().MarkBufferUsed(
-                mesh.indexBuffer,
-                activeFrameSerial);
-            if (ib != lastIB)
-            {
-                ctx->SetIndexBuffer(ib, 0,
-                                    Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-                lastIB = ib;
-                LOG_CAT_DEBUG(Render, "Submit: SetIndexBuffer OK");
-            }
-
-            Diligent::DrawIndexedAttribs drawAttribs;
-            drawAttribs.NumIndices = mesh.indexCount;
-            drawAttribs.IndexType  = Diligent::VT_UINT32;
-            drawAttribs.Flags      = m_Impl->gpuValidation ? Diligent::DRAW_FLAG_VERIFY_ALL
-                                                  : Diligent::DRAW_FLAG_NONE;
-            ctx->DrawIndexed(drawAttribs);
-            ++m_Impl->currentFrameDiagnostics.indexedDrawCalls;
-            ++m_Impl->currentFrameDiagnostics.mainPassDrawCalls;
-            m_Impl->currentFrameDiagnostics.lastIndexedIndexCount = mesh.indexCount;
-            LOG_CAT_DEBUG(Render, "Submit: DrawIndexed OK");
-        }
-        else
-        {
-            Diligent::DrawAttribs drawAttribs;
-            drawAttribs.NumVertices = mesh.vertexCount;
-            drawAttribs.Flags       = m_Impl->gpuValidation ? Diligent::DRAW_FLAG_VERIFY_ALL
-                                                   : Diligent::DRAW_FLAG_NONE;
-            ctx->Draw(drawAttribs);
-            ++m_Impl->currentFrameDiagnostics.nonIndexedDrawCalls;
-            ++m_Impl->currentFrameDiagnostics.mainPassDrawCalls;
-            LOG_CAT_DEBUG(Render, "Submit: Draw OK");
-        }
-
-        ++drawIdx;
-    }
-    LOG_CAT_DEBUG(Render, "Submit: done");
+    if (target.hdr)
+        RenderToneMapPass(impl, ctx, env.post);
 }
-
 
 } // namespace SagaEngine::Render::Backend

@@ -25,6 +25,21 @@ struct IPipelineState;
 namespace SagaEngine::Render::Backend
 {
 
+/// Number of levels in a full mip chain for a width x height texture.
+[[nodiscard]] constexpr std::uint32_t FullMipChainLength(
+    std::uint32_t width, std::uint32_t height) noexcept
+{
+    std::uint32_t size = width > height ? width : height;
+    std::uint32_t levels = 1u;
+    while (size > 1u)
+    {
+        size >>= 1u;
+        ++levels;
+    }
+    return levels;
+}
+
+
 class DiligentNativeResourceOwner final
 {
 public:

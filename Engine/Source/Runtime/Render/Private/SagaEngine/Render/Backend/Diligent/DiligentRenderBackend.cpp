@@ -21,13 +21,6 @@ std::string_view ToString(GraphicsBackendAPI api) noexcept
     return "Unknown";
 }
 
-namespace
-{
-
-#include "DiligentShaders.inl"
-
-} // anonymous namespace
-
 DiligentRenderBackend::DiligentRenderBackend()
     : m_Impl(std::make_unique<Impl>())
 {
@@ -78,94 +71,39 @@ bool DiligentRenderBackend::Initialize(const SwapchainDesc& desc)
     msg += ")";
     LOG_CAT_INFO(Render, msg.c_str());
 
-    // ── Create CameraCB ──────────────────────────────────────────────
+    // ── Constant buffers ─────────────────────────────────────────────
     {
         using namespace Diligent;
-        BufferDesc cbDesc;
-        cbDesc.Name           = "CameraCB";
-        cbDesc.Size           = sizeof(float) * 84;
-        cbDesc.Usage          = USAGE_DYNAMIC;
-        cbDesc.BindFlags      = BIND_UNIFORM_BUFFER;
-        cbDesc.CPUAccessFlags = CPU_ACCESS_WRITE;
-        m_Impl->runtime->Device()->CreateBuffer(
-            cbDesc, nullptr, &m_Impl->cameraCB);
-        if (!m_Impl->cameraCB)
+        auto createCB = [&](const char* name, Uint64 size,
+                            RefCntAutoPtr<IBuffer>& out) -> bool
         {
-            LOG_CAT_ERROR(Render, "Failed to create CameraCB");
+            BufferDesc cbDesc;
+            cbDesc.Name           = name;
+            cbDesc.Size           = size;
+            cbDesc.Usage          = USAGE_DYNAMIC;
+            cbDesc.BindFlags      = BIND_UNIFORM_BUFFER;
+            cbDesc.CPUAccessFlags = CPU_ACCESS_WRITE;
+            m_Impl->runtime->Device()->CreateBuffer(cbDesc, nullptr, &out);
+            if (!out)
+            {
+                LOG_CAT_ERROR(Render, (std::string("Failed to create ") + name).c_str());
+                return false;
+            }
+            return true;
+        };
+        if (!createCB("FrameCB", sizeof(GpuFrameConstants), m_Impl->frameCB) ||
+            !createCB("ObjectCB", sizeof(GpuObjectConstants), m_Impl->objectCB) ||
+            !createCB("BoneCB", sizeof(GpuBoneConstants), m_Impl->boneCB) ||
+            !createCB("PostCB", sizeof(GpuFloat4), m_Impl->postCB))
+        {
             return rollback();
         }
     }
 
-    // ── Compile solid-color shaders ──────────────────────────────────
+    // ── Shaders ──────────────────────────────────────────────────────
+    if (!CompileSceneShaders(*m_Impl->runtime->Device(), m_Impl->shaders))
     {
-        using namespace Diligent;
-        ShaderCreateInfo ci;
-        ci.SourceLanguage             = SHADER_SOURCE_LANGUAGE_HLSL;
-        ci.Desc.UseCombinedTextureSamplers = True;
-        ci.Desc.CombinedSamplerSuffix      = "_sampler";
-
-        ci.Desc.ShaderType = SHADER_TYPE_VERTEX;
-        ci.Desc.Name       = "Solid VS";
-        ci.EntryPoint      = "main";
-        ci.Source           = kSolidVS;
-        m_Impl->runtime->Device()->CreateShader(ci, &m_Impl->solidVS);
-
-        ci.Desc.ShaderType = SHADER_TYPE_PIXEL;
-        ci.Desc.Name       = "Solid PS";
-        ci.Source           = kSolidPS;
-        m_Impl->runtime->Device()->CreateShader(ci, &m_Impl->solidPS);
-
-        if (!m_Impl->solidVS || !m_Impl->solidPS)
-        {
-            LOG_CAT_ERROR(Render, "Failed to compile solid-color shaders");
-            return rollback();
-        }
-        LOG_CAT_DEBUG(Render, "Solid shaders compiled OK");
-
-        // Skinned vertex shader (shares the same PS).
-        ci.Desc.ShaderType = SHADER_TYPE_VERTEX;
-        ci.Desc.Name       = "Skinned VS";
-        ci.EntryPoint      = "main";
-        ci.Source           = kSkinnedVS;
-        m_Impl->runtime->Device()->CreateShader(ci, &m_Impl->skinnedVS);
-
-        if (!m_Impl->skinnedVS)
-        {
-            LOG_CAT_ERROR(Render, "Failed to compile skinned vertex shader");
-            return rollback();
-        }
-        LOG_CAT_DEBUG(Render, "Skinned VS compiled OK");
-
-        ci.Desc.ShaderType = SHADER_TYPE_VERTEX;
-        ci.Desc.Name       = "Shadow Depth VS";
-        ci.EntryPoint      = "main";
-        ci.Source          = kShadowDepthVS;
-        m_Impl->runtime->Device()->CreateShader(ci, &m_Impl->shadow.depthVS);
-        if (!m_Impl->shadow.depthVS)
-        {
-            LOG_CAT_ERROR(Render, "Failed to compile shadow depth vertex shader");
-            return rollback();
-        }
-        LOG_CAT_DEBUG(Render, "Shadow depth VS compiled OK");
-    }
-
-    // ── Create BoneCB (128 mat4 = 8192 bytes) ──────────────────────
-    {
-        using namespace Diligent;
-        BufferDesc cbDesc;
-        cbDesc.Name           = "BoneCB";
-        cbDesc.Size           = 128 * 64;   // 128 * sizeof(float4x4)
-        cbDesc.Usage          = USAGE_DYNAMIC;
-        cbDesc.BindFlags      = BIND_UNIFORM_BUFFER;
-        cbDesc.CPUAccessFlags = CPU_ACCESS_WRITE;
-        m_Impl->runtime->Device()->CreateBuffer(
-            cbDesc, nullptr, &m_Impl->boneCB);
-        if (!m_Impl->boneCB)
-        {
-            LOG_CAT_ERROR(Render, "Failed to create BoneCB");
-            return rollback();
-        }
-        LOG_CAT_DEBUG(Render, "BoneCB created (8192 bytes)");
+        return rollback();
     }
 
     LOG_CAT_INFO(Render, "Diligent render backend ready");
@@ -194,20 +132,18 @@ void DiligentRenderBackend::Shutdown()
     }
     m_Impl->meshCache.clear();
     m_Impl->materialCache.clear();
-    m_Impl->psoCache.clear();
-    m_Impl->skinnedPsoCache.clear();
+    m_Impl->scenePipelines.clear();
+    m_Impl->skyPipelines.clear();
+    m_Impl->toneMapPipelines.clear();
     m_Impl->textureCache.clear();
     m_Impl->frameCapture.Reset();
-    m_Impl->shadow.depthPSO.Release();
-    m_Impl->shadow.depthVS.Release();
-    m_Impl->shadow.dsv.Release();
-    m_Impl->shadow.srv.Release();
-    m_Impl->shadow.texture.Release();
+    m_Impl->shadow = {};
+    m_Impl->hdrTarget = {};
     m_Impl->boneCB.Release();
-    m_Impl->cameraCB.Release();
-    m_Impl->solidVS.Release();
-    m_Impl->skinnedVS.Release();
-    m_Impl->solidPS.Release();
+    m_Impl->frameCB.Release();
+    m_Impl->objectCB.Release();
+    m_Impl->postCB.Release();
+    m_Impl->shaders = {};
 
     m_Impl->runtime->Shutdown();
     m_Impl->rendererInitialized = false;

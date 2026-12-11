@@ -46,13 +46,111 @@ struct AmbientLightData
     float intensity = 0.0f;
 };
 
+/// Directional shadow coverage. `maxDistance == 0` keeps the legacy fixed
+/// box centred on the world origin (editor and older scenes). A positive
+/// value fits a stable, texel-snapped box around the camera frustum from
+/// the near plane out to `maxDistance` metres; this is the slice a future
+/// cascaded implementation splits further.
+struct DirectionalShadowData
+{
+    float         maxDistance = 0.0f;
+    std::uint32_t resolution  = 0;     ///< 0 = backend default.
+};
+
+enum class LocalLightType : std::uint8_t
+{
+    Point = 0,
+    Spot  = 1,
+};
+
+/// Point or spot light. Spot lights shine along `direction`; the cone
+/// fades from `innerConeCos` (full) to `outerConeCos` (zero).
+struct LocalLightData
+{
+    LocalLightType           type = LocalLightType::Point;
+    ::SagaEngine::Math::Vec3 position{0.0f, 0.0f, 0.0f};
+    ::SagaEngine::Math::Vec3 direction{0.0f, -1.0f, 0.0f};
+    ::SagaEngine::Math::Vec3 color{1.0f, 1.0f, 1.0f};
+    float intensity    = 1.0f;
+    float range        = 10.0f;
+    float innerConeCos = 0.9f;
+    float outerConeCos = 0.8f;
+};
+
+/// Per-view upper bound. Extra lights are dropped, nearest to the camera kept.
+inline constexpr std::size_t kMaxLocalLightsPerView = 16;
+
 struct RenderLightingData
 {
     bool directionalEnabled = false;
     bool shadowsEnabled = false;
     DirectionalLightData directional{};
     AmbientLightData ambient{};
+    DirectionalShadowData shadow{};
+    std::vector<LocalLightData> localLights;
 };
+
+// ─── Environment ──────────────────────────────────────────────────────
+
+/// Procedural gradient sky drawn behind all geometry. The sun disk follows
+/// the directional light when one is enabled.
+struct SkyData
+{
+    bool enabled = false;
+    ::SagaEngine::Math::Vec3 zenithColor{0.18f, 0.36f, 0.72f};
+    ::SagaEngine::Math::Vec3 horizonColor{0.62f, 0.74f, 0.88f};
+    ::SagaEngine::Math::Vec3 groundColor{0.24f, 0.22f, 0.20f};
+    float sunDiskSize      = 0.9995f;  ///< cos of the disk's angular radius.
+    float sunDiskIntensity = 8.0f;
+};
+
+/// Exponential height fog applied to every lit and unlit surface.
+struct FogData
+{
+    bool enabled = false;
+    ::SagaEngine::Math::Vec3 color{0.62f, 0.70f, 0.80f};
+    float density       = 0.015f;  ///< Extinction per metre at baseHeight.
+    float heightFalloff = 0.08f;   ///< Density halves roughly every 1/falloff m.
+    float baseHeight    = 0.0f;
+    float startDistance = 0.0f;
+    float maxOpacity    = 1.0f;
+};
+
+/// Sky/ground ambient: surfaces facing up receive skyColor, down groundColor.
+/// When disabled, RenderLightingData::ambient is used as a flat term.
+struct HemisphereAmbientData
+{
+    bool enabled = false;
+    ::SagaEngine::Math::Vec3 skyColor{0.55f, 0.65f, 0.80f};
+    ::SagaEngine::Math::Vec3 groundColor{0.22f, 0.20f, 0.18f};
+    float intensity = 0.35f;
+};
+
+enum class ToneMapper : std::uint8_t
+{
+    None = 0,  ///< Scene renders straight to the back buffer (LDR).
+    Aces = 1,  ///< Fitted ACES filmic curve.
+    AgX  = 2,  ///< AgX base curve; softer, keeps saturated colours.
+};
+
+/// Post settings. Any tone mapper other than None renders the scene into a
+/// floating-point target first, so values above 1 survive until tone mapping.
+struct PostProcessData
+{
+    ToneMapper toneMapper = ToneMapper::None;
+    float      exposure   = 1.0f;
+};
+
+struct RenderEnvironmentData
+{
+    SkyData               sky{};
+    FogData               fog{};
+    HemisphereAmbientData hemisphere{};
+    PostProcessData       post{};
+};
+
+/// Bone palette limit of the skinned shaders. Extra bones are ignored.
+inline constexpr std::uint32_t kMaxBonesPerDraw = 128;
 
 // ─── DrawItem ─────────────────────────────────────────────────────────
 
@@ -87,7 +185,7 @@ struct DrawItem
     /// Pointer to an array of skin matrices (world * inverseBind) for
     /// this draw.  nullptr means unskinned — the backend uses the static
     /// VS.  The pointer must remain valid until Submit() returns.  The
-    /// count is boneCount; max 128.
+    /// count is boneCount; the backend uses at most kMaxBonesPerDraw.
     const float* boneMatrices = nullptr;
     std::uint8_t boneCount    = 0;
 };
@@ -99,6 +197,7 @@ struct RenderView
 {
     std::vector<DrawItem> drawItems;
     RenderLightingData lighting{};
+    RenderEnvironmentData environment{};
 
     // ── Per-frame counters (diagnostic) ──────────────────────────
 
@@ -113,6 +212,7 @@ struct RenderView
     {
         drawItems.clear();
         lighting = {};
+        environment = {};
         visited          = 0;
         culledFrustum    = 0;
         culledDistance   = 0;

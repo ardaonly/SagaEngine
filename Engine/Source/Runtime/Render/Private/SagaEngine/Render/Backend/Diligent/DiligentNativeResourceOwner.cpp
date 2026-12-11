@@ -13,6 +13,8 @@
 #include "PipelineState.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -215,6 +217,91 @@ constexpr std::uint64_t kMaxM4NativeTextureBytes =
     return payload;
 }
 
+struct Rgba8MipLevel
+{
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::vector<std::uint8_t> pixels;
+};
+
+[[nodiscard]] float SrgbToLinear(std::uint8_t value) noexcept
+{
+    const float c = static_cast<float>(value) / 255.0f;
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+[[nodiscard]] std::uint8_t LinearToSrgb(float value) noexcept
+{
+    const float c = std::clamp(value, 0.0f, 1.0f);
+    const float s = c <= 0.0031308f ? c * 12.92f
+                                    : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+    return static_cast<std::uint8_t>(std::lround(s * 255.0f));
+}
+
+/// Box-filters level 0 down to `levelCount` levels. sRGB data is averaged in
+/// linear space so mips do not darken; alpha is always linear.
+[[nodiscard]] std::vector<Rgba8MipLevel> BuildRgba8MipChain(
+    std::vector<std::uint8_t> level0,
+    std::uint32_t width,
+    std::uint32_t height,
+    std::uint32_t levelCount,
+    bool srgb)
+{
+    std::vector<Rgba8MipLevel> levels;
+    levels.reserve(levelCount);
+    levels.push_back({width, height, std::move(level0)});
+
+    std::array<float, 256> toLinear{};
+    for (std::size_t i = 0; i < toLinear.size(); ++i)
+    {
+        toLinear[i] = srgb ? SrgbToLinear(static_cast<std::uint8_t>(i))
+                           : static_cast<float>(i) / 255.0f;
+    }
+
+    while (levels.size() < levelCount)
+    {
+        const auto& src = levels.back();
+        Rgba8MipLevel dst{};
+        dst.width = std::max(src.width / 2u, 1u);
+        dst.height = std::max(src.height / 2u, 1u);
+        dst.pixels.resize(static_cast<std::size_t>(dst.width) * dst.height * 4u);
+
+        for (std::uint32_t y = 0; y < dst.height; ++y)
+        {
+            for (std::uint32_t x = 0; x < dst.width; ++x)
+            {
+                float sum[4]{};
+                int samples = 0;
+                for (std::uint32_t dy = 0; dy < 2u; ++dy)
+                {
+                    for (std::uint32_t dx = 0; dx < 2u; ++dx)
+                    {
+                        const std::uint32_t sx = std::min(x * 2u + dx, src.width - 1u);
+                        const std::uint32_t sy = std::min(y * 2u + dy, src.height - 1u);
+                        const auto* p = &src.pixels[(static_cast<std::size_t>(sy) * src.width + sx) * 4u];
+                        sum[0] += toLinear[p[0]];
+                        sum[1] += toLinear[p[1]];
+                        sum[2] += toLinear[p[2]];
+                        sum[3] += static_cast<float>(p[3]) / 255.0f;
+                        ++samples;
+                    }
+                }
+                auto* out = &dst.pixels[(static_cast<std::size_t>(y) * dst.width + x) * 4u];
+                for (int c = 0; c < 3; ++c)
+                {
+                    const float avg = sum[c] / static_cast<float>(samples);
+                    out[c] = srgb ? LinearToSrgb(avg)
+                                  : static_cast<std::uint8_t>(std::lround(std::clamp(avg, 0.0f, 1.0f) * 255.0f));
+                }
+                out[3] = static_cast<std::uint8_t>(
+                    std::lround(std::clamp(sum[3] / static_cast<float>(samples), 0.0f, 1.0f) * 255.0f));
+            }
+        }
+        levels.push_back(std::move(dst));
+    }
+    return levels;
+}
+
 [[nodiscard]] std::vector<std::uint8_t> CopyTexturePayload(
     const Gfx::TextureDesc& desc,
     Gfx::GraphicsDataView initialData)
@@ -249,7 +336,9 @@ constexpr std::uint64_t kMaxM4NativeTextureBytes =
 {
     if (desc.dimension != Gfx::TextureDimension::Texture2D ||
         desc.width == 0u || desc.height == 0u || desc.depth != 1u ||
-        desc.mipLevels != 1u || desc.arrayLayers != 1u ||
+        desc.mipLevels == 0u ||
+        desc.mipLevels > FullMipChainLength(desc.width, desc.height) ||
+        desc.arrayLayers != 1u ||
         desc.usage != Gfx::TextureUsageFlags::Sampled)
     {
         return false;
@@ -716,7 +805,9 @@ std::uint64_t DiligentNativeResourceOwner::CreateTextureForToken(
 
     const auto format = ToTextureFormat(desc.format);
     auto payload = CopyTexturePayload(desc, initialData);
-    const auto stride = static_cast<Diligent::Uint64>(desc.width) * 4u;
+    const auto mips = BuildRgba8MipChain(
+        std::move(payload), desc.width, desc.height, desc.mipLevels,
+        desc.format == Gfx::ResourceFormat::Rgba8UnormSrgb);
 
     Diligent::TextureDesc nativeDesc;
     nativeDesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
@@ -726,15 +817,19 @@ std::uint64_t DiligentNativeResourceOwner::CreateTextureForToken(
     nativeDesc.Format = format;
     nativeDesc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
     nativeDesc.Usage = Diligent::USAGE_IMMUTABLE;
-    nativeDesc.MipLevels = 1;
+    nativeDesc.MipLevels = static_cast<Diligent::Uint32>(mips.size());
 
-    Diligent::TextureSubResData subRes;
-    subRes.pData = payload.data();
-    subRes.Stride = stride;
+    std::vector<Diligent::TextureSubResData> subResources(mips.size());
+    for (std::size_t level = 0; level < mips.size(); ++level)
+    {
+        subResources[level].pData = mips[level].pixels.data();
+        subResources[level].Stride =
+            static_cast<Diligent::Uint64>(mips[level].width) * 4u;
+    }
 
     Diligent::TextureData data;
-    data.pSubResources = &subRes;
-    data.NumSubresources = 1;
+    data.pSubResources = subResources.data();
+    data.NumSubresources = static_cast<Diligent::Uint32>(subResources.size());
 
     Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
     m_Impl->services.Device()->CreateTexture(nativeDesc, &data, &texture);

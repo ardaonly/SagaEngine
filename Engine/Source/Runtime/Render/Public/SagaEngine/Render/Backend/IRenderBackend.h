@@ -69,6 +69,24 @@ struct RenderFrameCapture
     std::vector<std::uint8_t> pixels;
 };
 
+/// How texel values are interpreted when sampled. Colour data authored in
+/// image editors (albedo, emissive) is sRGB; data maps (normal, MRA) are linear.
+enum class TextureColorSpace : std::uint8_t
+{
+    Linear = 0,
+    Srgb   = 1,
+};
+
+/// RGBA8 texture upload request.
+struct TextureUploadDesc
+{
+    std::uint32_t       width  = 0;
+    std::uint32_t       height = 0;
+    const std::uint8_t* rgba   = nullptr;  ///< width * height * 4 bytes.
+    TextureColorSpace   colorSpace   = TextureColorSpace::Srgb;
+    bool                generateMips = true;
+};
+
 // ─── Interface ────────────────────────────────────────────────────────
 
 /// One-renderer-per-process interface. Concrete implementations live behind
@@ -104,6 +122,15 @@ public:
     /// @param rgba    Pointer to width*height*4 bytes of RGBA8 pixel data.
     [[nodiscard]] virtual ::SagaEngine::Render::TextureHandle
         CreateTexture(uint32_t width, uint32_t height, const uint8_t* rgba) = 0;
+
+    /// Upload a texture with an explicit colour space and optional mip
+    /// chain. Backends without support fall back to the linear, single-mip
+    /// CreateTexture above.
+    [[nodiscard]] virtual ::SagaEngine::Render::TextureHandle
+        UploadTexture(const TextureUploadDesc& desc)
+    {
+        return CreateTexture(desc.width, desc.height, desc.rgba);
+    }
 
     virtual void DestroyTexture(::SagaEngine::Render::TextureHandle tex) = 0;
 

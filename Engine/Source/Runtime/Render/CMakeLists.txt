@@ -53,6 +53,7 @@ saga_add_runtime_module(Render
         Public/SagaEngine/Render/Scene/FrameContext.h
         Public/SagaEngine/Render/Scene/Frustum.h
         Public/SagaEngine/Render/Scene/RenderFrameSnapshot.h
+        Public/SagaEngine/Render/Scene/RenderEnvironmentPresets.h
         Public/SagaEngine/Render/Scene/RenderView.h
         Public/SagaEngine/Render/Shaders/ShaderPipelineContract.h
         Public/SagaEngine/Render/Shaders/ShaderVariantBudget.h
@@ -95,4 +96,8 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendResources.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendSubmit.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentSceneConstants.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentSceneShaders.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h
 )

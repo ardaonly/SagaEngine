@@ -1,35 +1,69 @@
 /// @file DiligentShaders.inl
-/// @brief Embedded HLSL shader source for the solid-color pipeline, included from DiligentRenderBackend.cpp.
+/// @brief Embedded HLSL for the scene renderer, included from DiligentSceneShaders.cpp.
+///
+/// Every scene shader is built as kSceneCommonHLSL + one body, so the
+/// constant buffer declarations exist exactly once. Their CPU mirrors are in
+/// DiligentSceneConstants.h; keep both in step.
+///
+/// Variants come from macros instead of copied sources:
+///   SAGA_SKINNED    — vertex shader applies the bone palette.
+///   SAGA_DEPTH_ONLY — vertex shader projects with the light matrix.
 ///
 /// MeshVertex layout (76 bytes):
 ///   pos(3f) normal(3f) tangent(3f) handedness(1f) uv0(2f) uv1(2f)
 ///   boneIndices(4u8) boneWeights(4f)
-///
-/// Two VS variants:
-///   kSolidVS    — static geometry, ignores bone attributes.
-///   kSkinnedVS  — applies up to 4-bone weighted skinning from g_BonePalette.
-/// Both share the same PS (kSolidPS).
 
-// ─── Vertex shader ──────────────────────────────────────────────────
+// ─── Shared declarations ────────────────────────────────────────────
 
-static constexpr char kSolidVS[] = R"(
-cbuffer CameraCB
+static constexpr char kSceneCommonHLSL[] = R"(
+#define SAGA_MAX_LOCAL_LIGHTS 16
+#define SAGA_MAX_BONES 128
+#define SAGA_PI 3.14159265
+
+struct LocalLight
 {
-    float4x4 g_ViewProj;
-    float4x4 g_Model;
-    float4   g_NormalMatrixRow0;
-    float4   g_NormalMatrixRow1;
-    float4   g_NormalMatrixRow2;
-    float4   g_LightDirection; // xyz = direction light rays travel, w = directional enabled
-    float4   g_LightColor;     // xyz = light colour, w = intensity
-    float4   g_AmbientColor;   // xyz = ambient colour, w = intensity
-    float4x4 g_LightViewProj;
-    float4   g_ShadowParams;   // x = constant bias, y = normal bias, z = inv resolution, w = shadows enabled
-    float4   g_ShadingFlags;   // x = shading model (0 unlit, 1 lit diffuse)
-    float4   g_BaseColor;      // multiplies the albedo texture
+    float4 PositionRange;
+    float4 ColorIntensity;
+    float4 DirectionType;
+    float4 Cone;
 };
 
-struct VSInput
+cbuffer FrameCB
+{
+    float4x4 g_ViewProj;
+    float4x4 g_InvViewProj;
+    float4x4 g_LightViewProj;
+    float4   g_CameraPosition;
+    float4   g_LightDirection;   // xyz = direction light rays travel, w = enabled
+    float4   g_LightColor;       // rgb, w = intensity
+    float4   g_AmbientColor;     // rgb, w = intensity
+    float4   g_HemisphereSky;    // rgb, w = enabled
+    float4   g_HemisphereGround; // rgb, w = intensity
+    float4   g_ShadowParams;     // x const bias, y normal bias, z inv resolution, w pcf radius
+    float4   g_FogColor;         // rgb, w = enabled
+    float4   g_FogParams;        // x density, y height falloff, z base height, w start distance
+    float4   g_FogParams2;       // x max opacity
+    float4   g_SkyZenith;        // rgb, w = enabled
+    float4   g_SkyHorizon;       // rgb, w = sun disk cos
+    float4   g_SkyGround;        // rgb, w = sun disk intensity
+    float4   g_PostParams;       // x exposure, y tone mapper, z hdr target active
+    float4   g_LightCounts;      // x local light count
+    LocalLight g_LocalLights[SAGA_MAX_LOCAL_LIGHTS];
+};
+
+cbuffer ObjectCB
+{
+    float4x4 g_Model;
+    float4   g_NormalRow0;
+    float4   g_NormalRow1;
+    float4   g_NormalRow2;
+    float4   g_BaseColor;
+    float4   g_Emissive;
+    float4   g_Material;         // x metallic, y roughness, z normal scale, w alpha cutoff
+    float4   g_ObjectFlags;      // x shading model, y sample shadows, z render queue, w texture bits
+};
+
+struct SceneVSInput
 {
     float3 Pos        : ATTRIB0;
     float3 Normal     : ATTRIB1;
@@ -37,176 +71,115 @@ struct VSInput
     float  Handedness : ATTRIB3;
     float2 UV0        : ATTRIB4;
     float2 UV1        : ATTRIB5;
-    uint4  BoneIdx    : ATTRIB6;   // Declared to match 76-byte vertex; unused.
+    uint4  BoneIdx    : ATTRIB6;
     float4 BoneWgt    : ATTRIB7;
 };
 
-struct PSInput
+struct ScenePSInput
 {
-    float4 Pos    : SV_POSITION;
-    float3 WorldPos : TEXCOORD1;
-    float3 Normal : NORMAL;
-    float2 UV     : TEXCOORD0;
+    float4 Pos       : SV_POSITION;
+    float3 WorldPos  : TEXCOORD1;
+    float3 Normal    : NORMAL;
+    float4 Tangent   : TANGENT;
+    float2 UV        : TEXCOORD0;
 };
 
-void main(in VSInput VSIn, out PSInput PSIn)
+float3 ApplyHeightFog(float3 color, float3 worldPos)
 {
-    // Column-major matrices: mul(matrix, vector) is the standard M * v.
-    float4 worldPos = mul(g_Model, float4(VSIn.Pos, 1.0));
-    PSIn.Pos    = mul(g_ViewProj, worldPos);
-    PSIn.WorldPos = worldPos.xyz;
-    PSIn.Normal = float3(
-        dot(g_NormalMatrixRow0.xyz, VSIn.Normal),
-        dot(g_NormalMatrixRow1.xyz, VSIn.Normal),
-        dot(g_NormalMatrixRow2.xyz, VSIn.Normal));
-    PSIn.UV     = VSIn.UV0;
+    if (g_FogColor.w < 0.5)
+        return color;
+
+    float3 toPoint = worldPos - g_CameraPosition.xyz;
+    float  dist = length(toPoint);
+    float  travelled = max(dist - g_FogParams.w, 0.0);
+    if (travelled <= 0.0)
+        return color;
+
+    float falloff = max(g_FogParams.y, 0.0);
+    float densityAtEye = g_FogParams.x *
+        exp(-falloff * (g_CameraPosition.y - g_FogParams.z));
+    float heightTerm = falloff * toPoint.y;
+    float integral = abs(heightTerm) > 0.0001
+        ? (1.0 - exp(-heightTerm)) / heightTerm
+        : 1.0;
+    float amount = 1.0 - exp(-densityAtEye * integral * travelled);
+    amount = clamp(amount, 0.0, g_FogParams2.x);
+    return lerp(color, g_FogColor.rgb, amount);
+}
+
+// Sky colour seen along `dir`, without the sun. Shared by the sky pass and
+// by PBR reflections, so metals reflect the same sky the player sees.
+float3 SkyGradient(float3 dir)
+{
+    if (dir.y >= 0.0)
+        return lerp(g_SkyHorizon.rgb, g_SkyZenith.rgb, pow(saturate(dir.y), 0.45));
+    return lerp(g_SkyHorizon.rgb, g_SkyGround.rgb, pow(saturate(-dir.y * 3.0), 0.6));
 }
 )";
 
-// ─── Skinned vertex shader ──────────────────────────────────────────
+// ─── Scene vertex shader ────────────────────────────────────────────
 
-static constexpr char kSkinnedVS[] = R"(
-cbuffer CameraCB
-{
-    float4x4 g_ViewProj;
-    float4x4 g_Model;
-    float4   g_NormalMatrixRow0;
-    float4   g_NormalMatrixRow1;
-    float4   g_NormalMatrixRow2;
-    float4   g_LightDirection;
-    float4   g_LightColor;
-    float4   g_AmbientColor;
-    float4x4 g_LightViewProj;
-    float4   g_ShadowParams;
-    float4   g_ShadingFlags;
-    float4   g_BaseColor;
-};
-
+static constexpr char kSceneVSBody[] = R"(
+#ifdef SAGA_SKINNED
 cbuffer BoneCB
 {
-    float4x4 g_BonePalette[128];
+    float4x4 g_BonePalette[SAGA_MAX_BONES];
 };
+#endif
 
-struct VSInput
+void main(in SceneVSInput VSIn, out ScenePSInput PSIn)
 {
-    float3 Pos        : ATTRIB0;
-    float3 Normal     : ATTRIB1;
-    float3 Tangent    : ATTRIB2;
-    float  Handedness : ATTRIB3;
-    float2 UV0        : ATTRIB4;
-    float2 UV1        : ATTRIB5;
-    uint4  BoneIdx    : ATTRIB6;
-    float4 BoneWgt    : ATTRIB7;
-};
+    float4 localPos     = float4(VSIn.Pos, 1.0);
+    float3 localNormal  = VSIn.Normal;
+    float3 localTangent = VSIn.Tangent;
 
-struct PSInput
-{
-    float4 Pos    : SV_POSITION;
-    float3 WorldPos : TEXCOORD1;
-    float3 Normal : NORMAL;
-    float2 UV     : TEXCOORD0;
-};
+#ifdef SAGA_SKINNED
+    uint4 idx = min(VSIn.BoneIdx, uint4(SAGA_MAX_BONES - 1, SAGA_MAX_BONES - 1,
+                                        SAGA_MAX_BONES - 1, SAGA_MAX_BONES - 1));
+    float4x4 skin = g_BonePalette[idx.x] * VSIn.BoneWgt.x;
+    skin += g_BonePalette[idx.y] * VSIn.BoneWgt.y;
+    skin += g_BonePalette[idx.z] * VSIn.BoneWgt.z;
+    skin += g_BonePalette[idx.w] * VSIn.BoneWgt.w;
+    localPos     = mul(skin, localPos);
+    localNormal  = mul(skin, float4(localNormal, 0.0)).xyz;
+    localTangent = mul(skin, float4(localTangent, 0.0)).xyz;
+#endif
 
-void main(in VSInput VSIn, out PSInput PSIn)
-{
-    // Weighted bone skinning (up to 4 influences).
-    float4x4 skin = g_BonePalette[VSIn.BoneIdx.x] * VSIn.BoneWgt.x;
-    skin += g_BonePalette[VSIn.BoneIdx.y] * VSIn.BoneWgt.y;
-    skin += g_BonePalette[VSIn.BoneIdx.z] * VSIn.BoneWgt.z;
-    skin += g_BonePalette[VSIn.BoneIdx.w] * VSIn.BoneWgt.w;
-
-    float4 skinnedPos    = mul(skin, float4(VSIn.Pos, 1.0));
-    float3 skinnedNormal = mul(skin, float4(VSIn.Normal, 0.0)).xyz;
-
-    float4 worldPos = mul(g_Model, skinnedPos);
-    PSIn.Pos    = mul(g_ViewProj, worldPos);
+    // Column-major matrices: mul(matrix, vector) is the standard M * v.
+    float4 worldPos = mul(g_Model, localPos);
+#ifdef SAGA_DEPTH_ONLY
+    PSIn.Pos = mul(g_LightViewProj, worldPos);
+#else
+    PSIn.Pos = mul(g_ViewProj, worldPos);
+#endif
     PSIn.WorldPos = worldPos.xyz;
     PSIn.Normal = float3(
-        dot(g_NormalMatrixRow0.xyz, skinnedNormal),
-        dot(g_NormalMatrixRow1.xyz, skinnedNormal),
-        dot(g_NormalMatrixRow2.xyz, skinnedNormal));
-    PSIn.UV     = VSIn.UV0;
+        dot(g_NormalRow0.xyz, localNormal),
+        dot(g_NormalRow1.xyz, localNormal),
+        dot(g_NormalRow2.xyz, localNormal));
+    float3 worldTangent = mul(g_Model, float4(localTangent, 0.0)).xyz;
+    PSIn.Tangent = float4(worldTangent, VSIn.Handedness < 0.0 ? -1.0 : 1.0);
+    PSIn.UV = VSIn.UV0;
 }
 )";
 
-// ─── Shadow depth vertex shader ─────────────────────────────────────
+// ─── Scene pixel shader ─────────────────────────────────────────────
 
-static constexpr char kShadowDepthVS[] = R"(
-cbuffer CameraCB
+static constexpr char kScenePSBody[] = R"(
+Texture2D    g_Albedo;
+SamplerState g_Albedo_sampler;
+Texture2D    g_NormalMap;
+SamplerState g_NormalMap_sampler;
+Texture2D    g_MRAMap;
+SamplerState g_MRAMap_sampler;
+Texture2D    g_EmissiveMap;
+SamplerState g_EmissiveMap_sampler;
+Texture2D    g_ShadowMap;
+SamplerState g_ShadowMap_sampler;
+
+float ComputeShadowVisibility(float3 worldPos, float3 normal, float3 toLight)
 {
-    float4x4 g_ViewProj;
-    float4x4 g_Model;
-    float4   g_NormalMatrixRow0;
-    float4   g_NormalMatrixRow1;
-    float4   g_NormalMatrixRow2;
-    float4   g_LightDirection;
-    float4   g_LightColor;
-    float4   g_AmbientColor;
-    float4x4 g_LightViewProj;
-    float4   g_ShadowParams;
-    float4   g_ShadingFlags;
-    float4   g_BaseColor;
-};
-
-struct VSInput
-{
-    float3 Pos        : ATTRIB0;
-    float3 Normal     : ATTRIB1;
-    float3 Tangent    : ATTRIB2;
-    float  Handedness : ATTRIB3;
-    float2 UV0        : ATTRIB4;
-    float2 UV1        : ATTRIB5;
-    uint4  BoneIdx    : ATTRIB6;
-    float4 BoneWgt    : ATTRIB7;
-};
-
-struct VSOutput
-{
-    float4 Pos : SV_POSITION;
-};
-
-void main(in VSInput VSIn, out VSOutput VSOut)
-{
-    float4 worldPos = mul(g_Model, float4(VSIn.Pos, 1.0));
-    VSOut.Pos = mul(g_LightViewProj, worldPos);
-}
-)";
-
-// ─── Pixel shader ───────────────────────────────────────────────────
-
-static constexpr char kSolidPS[] = R"(
-cbuffer CameraCB
-{
-    float4x4 g_ViewProj;
-    float4x4 g_Model;
-    float4   g_NormalMatrixRow0;
-    float4   g_NormalMatrixRow1;
-    float4   g_NormalMatrixRow2;
-    float4   g_LightDirection;
-    float4   g_LightColor;
-    float4   g_AmbientColor;
-    float4x4 g_LightViewProj;
-    float4   g_ShadowParams;
-    float4   g_ShadingFlags;
-    float4   g_BaseColor;
-};
-
-Texture2D    g_Albedo  : register(t0);
-SamplerState g_Albedo_sampler : register(s0);
-Texture2D    g_ShadowMap : register(t1);
-SamplerState g_ShadowMap_sampler : register(s1);
-
-struct PSInput
-{
-    float4 Pos    : SV_POSITION;
-    float3 WorldPos : TEXCOORD1;
-    float3 Normal : NORMAL;
-    float2 UV     : TEXCOORD0;
-};
-
-float ComputeShadowVisibility(float3 worldPos, float3 normal, float3 lightToSurface)
-{
-    if (g_ShadowParams.w < 0.5)
+    if (g_ObjectFlags.y < 0.5)
         return 1.0;
 
     float4 lightClip = mul(g_LightViewProj, float4(worldPos, 1.0));
@@ -223,7 +196,7 @@ float ComputeShadowVisibility(float3 worldPos, float3 normal, float3 lightToSurf
         return 1.0;
     }
 
-    float ndl = saturate(dot(normal, lightToSurface));
+    float ndl = saturate(dot(normal, toLight));
     float bias = g_ShadowParams.x + g_ShadowParams.y * (1.0 - ndl);
     float texel = g_ShadowParams.z;
 
@@ -247,26 +220,331 @@ float ComputeShadowVisibility(float3 worldPos, float3 normal, float3 lightToSurf
             }
         }
     }
-
     return visibility / 9.0;
 }
 
-float4 main(in PSInput PSIn) : SV_Target
+bool HasTexture(uint bit)
+{
+    return (uint(g_ObjectFlags.w + 0.5) & bit) != 0u;
+}
+
+float3 AmbientIrradiance(float3 dir)
+{
+    if (g_HemisphereSky.w > 0.5)
+    {
+        float t = saturate(dir.y * 0.5 + 0.5);
+        return lerp(g_HemisphereGround.rgb, g_HemisphereSky.rgb, t) * g_HemisphereGround.w;
+    }
+    return g_AmbientColor.rgb * g_AmbientColor.w;
+}
+
+// Light arriving along `dir` for ambient reflections: the sky when it is
+// drawn, blurred toward the ambient irradiance as the surface gets rougher.
+float3 AmbientReflection(float3 dir, float roughness)
+{
+    float3 irradiance = AmbientIrradiance(dir);
+    if (g_SkyZenith.w < 0.5)
+        return irradiance;
+    return lerp(SkyGradient(dir), irradiance, roughness * roughness);
+}
+
+float LocalLightAttenuation(LocalLight light, float3 worldPos, out float3 toLight)
+{
+    float3 delta = light.PositionRange.xyz - worldPos;
+    float  distSq = max(dot(delta, delta), 0.0001);
+    float  dist = sqrt(distSq);
+    toLight = delta / dist;
+
+    float range = max(light.PositionRange.w, 0.001);
+    float ratio = dist / range;
+    float window = saturate(1.0 - ratio * ratio * ratio * ratio);
+    float atten = window * window / (distSq + 1.0);
+
+    if (light.DirectionType.w > 0.5)
+    {
+        float cosAngle = dot(-toLight, normalize(light.DirectionType.xyz));
+        float inner = light.Cone.x;
+        float outer = min(light.Cone.y, inner - 0.0001);
+        atten *= saturate((cosAngle - outer) / (inner - outer));
+    }
+    return atten;
+}
+
+// GGX / Smith / Schlick. Light intensity follows the Lambert convention of
+// this renderer (intensity 1 on a white surface facing the light gives 1),
+// so the specular lobe is scaled by PI to match.
+float3 SpecularGGX(float3 N, float3 V, float3 L, float3 F0, float roughness, out float3 F)
+{
+    float3 H = normalize(V + L);
+    float NdotL = saturate(dot(N, L));
+    float NdotV = max(dot(N, V), 0.0001);
+    float NdotH = saturate(dot(N, H));
+    float VdotH = saturate(dot(V, H));
+
+    float a  = max(roughness * roughness, 0.002);
+    float a2 = a * a;
+    float d  = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    float D  = a2 / (SAGA_PI * d * d);
+
+    float k  = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+    float G  = (NdotV / (NdotV * (1.0 - k) + k)) * (NdotL / (NdotL * (1.0 - k) + k));
+
+    F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+    return (D * G * F) / max(4.0 * NdotV * NdotL, 0.0001) * SAGA_PI;
+}
+
+float4 main(in ScenePSInput PSIn) : SV_Target
 {
     float4 texColor = g_Albedo.Sample(g_Albedo_sampler, PSIn.UV) * g_BaseColor;
 
-    if (g_ShadingFlags.x < 0.5)
-        return texColor;
+    float queue = g_ObjectFlags.z;
+    if (queue > 0.5 && queue < 1.5)
+        clip(texColor.a - g_Material.w);
 
-    float3 N = normalize(PSIn.Normal);
-    float3 lightToSurface = normalize(-g_LightDirection.xyz);
-    float  ndl = saturate(dot(N, lightToSurface)) * g_LightDirection.w;
+    float  shadingModel = g_ObjectFlags.x;
+    float3 emissive = g_Emissive.rgb;
+    if (HasTexture(4u))
+        emissive *= g_EmissiveMap.Sample(g_EmissiveMap_sampler, PSIn.UV).rgb;
 
-    float3 ambient = texColor.rgb * g_AmbientColor.xyz * g_AmbientColor.w;
-    float shadowVisibility = ComputeShadowVisibility(PSIn.WorldPos, N, lightToSurface);
-    float3 diffuse = texColor.rgb * g_LightColor.xyz * g_LightColor.w * ndl * shadowVisibility;
+    float3 color;
+    if (shadingModel < 0.5)
+    {
+        color = texColor.rgb + emissive;
+    }
+    else
+    {
+        float3 N = normalize(PSIn.Normal);
+        if (shadingModel > 1.5 && HasTexture(1u))
+        {
+            float3 T = PSIn.Tangent.xyz - N * dot(N, PSIn.Tangent.xyz);
+            float  tLenSq = dot(T, T);
+            if (tLenSq > 0.000001)
+            {
+                T = T * rsqrt(tLenSq);
+                float3 B = cross(N, T) * PSIn.Tangent.w;
+                float3 nTex = g_NormalMap.Sample(g_NormalMap_sampler, PSIn.UV).xyz * 2.0 - 1.0;
+                nTex.xy *= g_Material.z;
+                N = normalize(nTex.x * T + nTex.y * B + max(nTex.z, 0.0001) * N);
+            }
+        }
 
-    float3 color = ambient + diffuse;
-    return float4(color, texColor.a);
+        float metallic = 0.0;
+        float roughness = 1.0;
+        float occlusion = 1.0;
+        if (shadingModel > 1.5)
+        {
+            metallic  = g_Material.x;
+            roughness = g_Material.y;
+            if (HasTexture(2u))
+            {
+                float3 mra = g_MRAMap.Sample(g_MRAMap_sampler, PSIn.UV).rgb;
+                metallic  *= mra.r;
+                roughness *= mra.g;
+                occlusion  = mra.b;
+            }
+            metallic  = saturate(metallic);
+            roughness = clamp(roughness, 0.04, 1.0);
+        }
+
+        bool   pbr = shadingModel > 1.5;
+        float3 V = normalize(g_CameraPosition.xyz - PSIn.WorldPos);
+        float3 albedo = texColor.rgb;
+        float3 diffuseColor = pbr ? albedo * (1.0 - metallic) : albedo;
+        float3 F0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
+
+        color = diffuseColor * AmbientIrradiance(N) * occlusion;
+        if (pbr)
+        {
+            float NdotV = saturate(dot(N, V));
+            float3 Fr = F0 + (max(float3(1.0 - roughness, 1.0 - roughness, 1.0 - roughness), F0) - F0) *
+                pow(1.0 - NdotV, 5.0);
+            float3 R = reflect(-V, N);
+            color += Fr * AmbientReflection(R, roughness) * occlusion * (1.0 - 0.7 * roughness);
+        }
+
+        if (g_LightDirection.w > 0.5)
+        {
+            float3 L = normalize(-g_LightDirection.xyz);
+            float  ndl = saturate(dot(N, L));
+            float  visibility = ComputeShadowVisibility(PSIn.WorldPos, N, L);
+            float3 radiance = g_LightColor.rgb * g_LightColor.w * ndl * visibility;
+            if (pbr)
+            {
+                float3 F;
+                float3 spec = SpecularGGX(N, V, L, F0, roughness, F);
+                color += (diffuseColor * (1.0 - F) + spec) * radiance;
+            }
+            else
+            {
+                color += diffuseColor * radiance;
+            }
+        }
+
+        int lightCount = (int)g_LightCounts.x;
+        for (int i = 0; i < lightCount; ++i)
+        {
+            float3 L;
+            float  atten = LocalLightAttenuation(g_LocalLights[i], PSIn.WorldPos, L);
+            float  ndl = saturate(dot(N, L));
+            if (atten * ndl <= 0.0)
+                continue;
+            float3 radiance = g_LocalLights[i].ColorIntensity.rgb *
+                g_LocalLights[i].ColorIntensity.w * atten * ndl;
+            if (pbr)
+            {
+                float3 F;
+                float3 spec = SpecularGGX(N, V, L, F0, roughness, F);
+                color += (diffuseColor * (1.0 - F) + spec) * radiance;
+            }
+            else
+            {
+                color += diffuseColor * radiance;
+            }
+        }
+
+        color += emissive;
+    }
+
+    color = ApplyHeightFog(color, PSIn.WorldPos);
+
+    float alpha = texColor.a;
+    if (g_PostParams.z > 0.5 && queue < 1.5)
+        alpha = 1.0;
+    return float4(color, alpha);
+}
+)";
+
+// ─── Shadow depth pixel shader (alpha-tested casters only) ─────────
+
+static constexpr char kShadowAlphaPSBody[] = R"(
+Texture2D    g_Albedo;
+SamplerState g_Albedo_sampler;
+
+void main(in ScenePSInput PSIn)
+{
+    float alpha = g_Albedo.Sample(g_Albedo_sampler, PSIn.UV).a * g_BaseColor.a;
+    clip(alpha - g_Material.w);
+}
+)";
+
+// ─── Full-screen triangle ───────────────────────────────────────────
+
+static constexpr char kFullscreenVS[] = R"(
+struct FullscreenOutput
+{
+    float4 Pos : SV_POSITION;
+    float2 UV  : TEXCOORD0;
+};
+
+void main(in uint vertexId : SV_VertexID, out FullscreenOutput Out)
+{
+    float2 uv = float2((vertexId << 1) & 2, vertexId & 2);
+    Out.UV  = uv;
+    // z = 1 puts the triangle on the far plane, so the sky only fills
+    // pixels no geometry wrote (depth test LESS_EQUAL).
+    Out.Pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0, 1.0);
+}
+)";
+
+// ─── Procedural sky ─────────────────────────────────────────────────
+
+static constexpr char kSkyPSBody[] = R"(
+struct FullscreenOutput
+{
+    float4 Pos : SV_POSITION;
+    float2 UV  : TEXCOORD0;
+};
+
+float4 main(in FullscreenOutput In) : SV_Target
+{
+    float2 ndc = float2(In.UV.x * 2.0 - 1.0, 1.0 - In.UV.y * 2.0);
+    float4 farPoint = mul(g_InvViewProj, float4(ndc, 0.5, 1.0));
+    float3 dir = normalize(farPoint.xyz / farPoint.w - g_CameraPosition.xyz);
+
+    float3 color = SkyGradient(dir);
+
+    if (g_LightDirection.w > 0.5)
+    {
+        float3 toSun = normalize(-g_LightDirection.xyz);
+        float  cosAngle = dot(dir, toSun);
+        float  diskCos = g_SkyHorizon.w;
+        float  edge = (1.0 - diskCos) * 0.25;
+        float  disk = smoothstep(diskCos - edge, diskCos + edge, cosAngle);
+        float  glow = pow(saturate(cosAngle), 48.0) * 0.35;
+        float3 sun = g_LightColor.rgb * g_LightColor.w;
+        color += sun * (disk * g_SkyGround.w + glow) * step(-0.02, dir.y);
+    }
+
+    if (g_FogColor.w > 0.5)
+    {
+        float horizonFog = pow(1.0 - saturate(abs(dir.y) * 2.5), 3.0) * g_FogParams2.x;
+        color = lerp(color, g_FogColor.rgb, horizonFog);
+    }
+
+    return float4(color, 1.0);
+}
+)";
+
+// ─── Tone mapping ───────────────────────────────────────────────────
+
+static constexpr char kToneMapPS[] = R"(
+cbuffer PostCB
+{
+    float4 g_Post; // x exposure, y tone mapper (1 ACES, 2 AgX)
+};
+
+Texture2D    g_HdrScene;
+SamplerState g_HdrScene_sampler;
+
+struct FullscreenOutput
+{
+    float4 Pos : SV_POSITION;
+    float2 UV  : TEXCOORD0;
+};
+
+float3 ToneMapAces(float3 x)
+{
+    // Narkowicz fit of the ACES reference rendering transform.
+    return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+}
+
+float3 AgxContrast(float3 x)
+{
+    float3 x2 = x * x;
+    float3 x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 -
+           6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+
+float3 ToneMapAgx(float3 color)
+{
+    const float3x3 inset = float3x3(
+        0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772, 0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+    const float3x3 outset = float3x3(
+        1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+        -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+    const float minEv = -12.47393;
+    const float maxEv = 4.026069;
+
+    float3 v = mul(max(color, 1e-10), inset);
+    v = clamp(log2(v), minEv, maxEv);
+    v = (v - minEv) / (maxEv - minEv);
+    v = AgxContrast(v);
+    v = mul(v, outset);
+    return pow(max(v, 0.0), 2.2);
+}
+
+float4 main(in FullscreenOutput In) : SV_Target
+{
+    float4 hdr = g_HdrScene.SampleLevel(g_HdrScene_sampler, In.UV, 0);
+    float3 color = max(hdr.rgb, 0.0) * g_Post.x;
+    if (g_Post.y > 1.5)
+        color = ToneMapAgx(color);
+    else if (g_Post.y > 0.5)
+        color = ToneMapAces(color);
+    return float4(color, hdr.a);
 }
 )";

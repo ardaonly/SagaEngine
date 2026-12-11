@@ -11,6 +11,7 @@
 #include "SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentOverlayRenderer.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentPipelineCache.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentSceneConstants.h"
 #include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
 #include "SagaEngine/Core/Log/LogCategories.h"
 #include "SagaEngine/Render/Materials/Material.h"
@@ -22,6 +23,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 // Diligent's PlatformDefinitions.h defines D3D12_SUPPORTED, D3D11_SUPPORTED,
 // VULKAN_SUPPORTED, GL_SUPPORTED. Define the platform/API switches before the
@@ -90,20 +92,39 @@ struct TextureHandleHash
     { return std::hash<std::uint32_t>{}(static_cast<std::uint32_t>(id)); }
 };
 
+/// Shader variables of one material binding, looked up once when the
+/// binding is created. Pointers stay valid while the binding is live.
+struct SceneBindingVariables
+{
+    Diligent::IShaderResourceVariable* albedo   = nullptr;
+    Diligent::IShaderResourceVariable* normal   = nullptr;
+    Diligent::IShaderResourceVariable* mra      = nullptr;
+    Diligent::IShaderResourceVariable* emissive = nullptr;
+    Diligent::IShaderResourceVariable* shadow   = nullptr;
+};
+
 struct MaterialGPU
 {
-    Diligent::RefCntAutoPtr<Diligent::IPipelineState>         pso;
     DiligentRuntime::NativeShaderBindingHandle binding;
-    Diligent::RefCntAutoPtr<Diligent::IPipelineState>         skinnedPso;
+    SceneBindingVariables                      bindingVars{};
     DiligentRuntime::NativeShaderBindingHandle skinnedBinding;
+    SceneBindingVariables                      skinnedBindingVars{};
     MaterialRenderQueue renderQueue = MaterialRenderQueue::Opaque;
     MaterialCullMode    cullMode   = MaterialCullMode::Back;
     OpaqueShadingModel  shadingModel = OpaqueShadingModel::Unlit;
     bool                writesDepth = true;
     bool                receivesShadows = true;
     bool                castsShadows = true;
-    TextureHandle       albedoTex  = TextureHandle::kInvalid;
+    float               alphaCutoff = 0.5f;
+    TextureHandle       albedoTex   = TextureHandle::kInvalid;
+    TextureHandle       normalTex   = TextureHandle::kInvalid;
+    TextureHandle       mraTex      = TextureHandle::kInvalid;
+    TextureHandle       emissiveTex = TextureHandle::kInvalid;
     MaterialVec4        baseColor{1.0f, 1.0f, 1.0f, 1.0f};
+    MaterialVec4        emissive{0.0f, 0.0f, 0.0f, 0.0f};
+    float               metallic = 0.0f;
+    float               roughness = 0.6f;
+    float               normalScale = 1.0f;
 };
 
 struct MeshIdHash
@@ -121,9 +142,13 @@ struct MaterialIdHash
 struct DirectionalShadowSettings
 {
     std::uint32_t resolution = 1024;
+    /// Legacy fixed box (used when RenderLightingData::shadow.maxDistance == 0).
     float orthographicExtent = 8.0f;
     float nearPlane = 0.1f;
     float farPlane = 24.0f;
+    /// Camera-fitted box: casters up to this far behind the fitted volume
+    /// (towards the light) still land in the map.
+    float casterPullback = 60.0f;
     float constantBias = 0.003f;
     float normalBias = 0.006f;
     std::uint32_t pcfRadius = 1;
@@ -134,8 +159,6 @@ struct ShadowResources
     Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
     Diligent::RefCntAutoPtr<Diligent::ITextureView> dsv;
     Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
-    Diligent::RefCntAutoPtr<Diligent::IShader> depthVS;
-    Diligent::RefCntAutoPtr<Diligent::IPipelineState> depthPSO;
     Diligent::TEXTURE_FORMAT format = Diligent::TEX_FORMAT_D32_FLOAT;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -143,23 +166,68 @@ struct ShadowResources
     std::uint32_t recreationCount = 0;
 };
 
-struct DiligentRenderBackend::Impl
+/// Floating-point scene target used while a tone mapper is active.
+struct HdrSceneTarget
+{
+    Diligent::RefCntAutoPtr<Diligent::ITexture>     color;
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> rtv;
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
+    Diligent::RefCntAutoPtr<Diligent::ITexture>     depth;
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> dsv;
+    Diligent::TEXTURE_FORMAT colorFormat = Diligent::TEX_FORMAT_RGBA16_FLOAT;
+    Diligent::TEXTURE_FORMAT depthFormat = Diligent::TEX_FORMAT_D32_FLOAT;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+/// Compiled shader objects owned by the backend.
+struct SceneShaders
+{
+    Diligent::RefCntAutoPtr<Diligent::IShader> staticVS;
+    Diligent::RefCntAutoPtr<Diligent::IShader> skinnedVS;
+    Diligent::RefCntAutoPtr<Diligent::IShader> scenePS;
+    Diligent::RefCntAutoPtr<Diligent::IShader> depthVS;
+    Diligent::RefCntAutoPtr<Diligent::IShader> skinnedDepthVS;
+    Diligent::RefCntAutoPtr<Diligent::IShader> shadowAlphaPS;
+    Diligent::RefCntAutoPtr<Diligent::IShader> fullscreenVS;
+    Diligent::RefCntAutoPtr<Diligent::IShader> skyPS;
+    Diligent::RefCntAutoPtr<Diligent::IShader> toneMapPS;
+
+    [[nodiscard]] SceneShaderSet View() const noexcept
+    {
+        return {staticVS.RawPtr(), skinnedVS.RawPtr(), scenePS.RawPtr(),
+                depthVS.RawPtr(), skinnedDepthVS.RawPtr(), shadowAlphaPS.RawPtr()};
+    }
+};
+
+struct FullscreenPipelineEntry
+{
+    Diligent::TEXTURE_FORMAT colorFormat = Diligent::TEX_FORMAT_UNKNOWN;
+    Diligent::TEXTURE_FORMAT depthFormat = Diligent::TEX_FORMAT_UNKNOWN;
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState>         pso;
+    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
+};
+
+/// Everything the backend owns. Kept at namespace scope (rather than inside
+/// the private Impl) so the render passes in DiligentRenderBackendSubmit.cpp
+/// can be plain functions that take the state they work on.
+struct DiligentBackendState
 {
     RenderBackendConfig                    config{};
     std::unique_ptr<DiligentRuntime::DiligentGraphicsRuntime> runtime;
 
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> cameraCB;
-
-    Diligent::RefCntAutoPtr<Diligent::IShader> solidVS;
-    Diligent::RefCntAutoPtr<Diligent::IShader> skinnedVS;
-    Diligent::RefCntAutoPtr<Diligent::IShader> solidPS;
-
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> frameCB;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> objectCB;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> boneCB;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> postCB;
+
+    SceneShaders       shaders;
+    ScenePipelineCache scenePipelines;
+    std::vector<FullscreenPipelineEntry> skyPipelines;
+    std::vector<FullscreenPipelineEntry> toneMapPipelines;
 
     std::unordered_map<World::MeshId, MeshGPU, MeshIdHash>             meshCache;
     std::unordered_map<World::MaterialId, MaterialGPU, MaterialIdHash> materialCache;
-    std::unordered_map<PSOCacheKey, Diligent::RefCntAutoPtr<Diligent::IPipelineState>, PSOCacheKeyHash> psoCache;
-    std::unordered_map<PSOCacheKey, Diligent::RefCntAutoPtr<Diligent::IPipelineState>, PSOCacheKeyHash> skinnedPsoCache;
 
     std::unordered_map<TextureHandle, TextureGPU, TextureHandleHash> textureCache;
     std::uint32_t nextTextureId = 1;
@@ -179,6 +247,27 @@ struct DiligentRenderBackend::Impl
 
     DirectionalShadowSettings shadowSettings{};
     ShadowResources           shadow{};
+    HdrSceneTarget            hdrTarget{};
+
+    [[nodiscard]] SceneConstantBuffers ConstantBuffers() const noexcept
+    {
+        return {frameCB.RawPtr(), objectCB.RawPtr(), boneCB.RawPtr()};
+    }
 };
+
+struct DiligentRenderBackend::Impl : DiligentBackendState
+{
+};
+
+// ─── Shared helpers (DiligentSceneShaders.cpp) ─────────────────────────
+
+/// Compiles every scene/post shader into `shaders`. Returns false and logs
+/// on the first failure.
+[[nodiscard]] bool CompileSceneShaders(Diligent::IRenderDevice& device,
+                                       SceneShaders& shaders);
+
+/// Looks up the scene texture variables of a freshly created binding.
+[[nodiscard]] SceneBindingVariables LookupSceneBindingVariables(
+    Diligent::IShaderResourceBinding* srb) noexcept;
 
 } // namespace SagaEngine::Render::Backend
