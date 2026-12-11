@@ -28,6 +28,7 @@ jobs:
   build:
     name: Build SagaWiki site
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Check out repository history
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -41,7 +42,7 @@ jobs:
         run: python3 scripts/wiki verify
 
       - name: Upload only the public SagaWiki site
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: SagaWiki/
 
@@ -50,6 +51,7 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       pages: write
       id-token: write
@@ -59,4 +61,4 @@ jobs:
     steps:
       - name: Deploy site
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

@@ -30,10 +30,14 @@ REPOSITORY_WRITE_RE = re.compile(
 )
 
 
-# The only write permission any workflow may hold: the release workflow's
-# publish job needs contents: write to create the GitHub Release. Every other
-# job, and every workflow's top level, stays read-only.
-RELEASE_WRITE_ALLOWLIST = {("release.yml", "publish"): "contents"}
+# The only write permissions any workflow may hold: the release workflow's
+# publish job needs contents: write to create the GitHub Release, and the wiki
+# deploy job needs pages: write to publish SagaWiki to GitHub Pages. Every
+# other job, and every workflow's top level, stays read-only.
+RELEASE_WRITE_ALLOWLIST = {
+    ("release.yml", "publish"): "contents",
+    ("deploy-sagawiki.yml", "deploy"): "pages",
+}
 JOB_PERMISSION_RE = re.compile(
     r"^    permissions:\n((?:      [a-z-]+:[ \t]*[a-z]+[ \t]*(?:#.*)?\n)+)",
     re.MULTILINE,
@@ -93,7 +97,11 @@ def check_repository_job_contracts(texts: dict[str, str]) -> list[Finding]:
 
 
 def allowed_write_stripped(path: str, text: str) -> str:
-    """Return text with the single allowlisted job-level write grant removed."""
+    """Return text with the allowlisted job-level write grant removed.
+
+    id-token: write only lets a job ask for an OIDC token (GitHub Pages
+    deploys need it); it grants no write access to the repository.
+    """
     name = Path(path).name
     jobs = workflow_jobs(text)
     for (workflow_name, job_name), scope in RELEASE_WRITE_ALLOWLIST.items():
@@ -106,7 +114,8 @@ def allowed_write_stripped(path: str, text: str) -> str:
         block = match.group(1)
         lines = [line for line in block.splitlines() if line.strip()]
         if lines and all(
-            line.strip().split(":")[0] == scope or line.strip().endswith(": read")
+            line.strip().split(":")[0] in (scope, "id-token")
+            or line.strip().endswith(": read")
             for line in lines
         ):
             text = text.replace(body, body.replace(block, ""), 1)

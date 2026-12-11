@@ -50,7 +50,10 @@ class RepositoryRiskTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             link = root / "external-link"
-            link.symlink_to(Path(directory).parent / "outside")
+            try:
+                link.symlink_to(Path(directory).parent / "outside")
+            except OSError:
+                self.skipTest("symlinks are not permitted on this machine")
             report = validator.Report()
             with mock.patch.object(
                 validator, "tracked_modes", return_value={"external-link": "120000"}
