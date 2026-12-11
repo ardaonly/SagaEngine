@@ -146,7 +146,8 @@ jobs:
             conan-linux-
 
       # Everything comes from Nix (shell.nix), as on a developer machine.
-      # Conan must not reach for apt: Ubuntu's /usr/include headers clash
+      # Conan must not reach for apt (mode=report only lists what it would
+      # install; there is no "skip" mode): Ubuntu's /usr/include headers clash
       # with Nix's gcc and glibc. Conan's system packages (egl, opengl, xorg)
       # are found through the PKG_CONFIG_PATH that shell.nix sets.
       - name: Build everything (keep going past failures)
@@ -154,7 +155,7 @@ jobs:
           nix-shell --run '
             export SAGA_ENGINE_VERSION="$(tr -d "[:space:]" < VERSION)"
             conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
-              -c tools.system.package_manager:mode=skip &&
+              -c tools.system.package_manager:mode=report &&
             cmake --preset linux-gcc &&
             cmake --build --preset linux-gcc --parallel 4 -- -k 0
           ' 2>&1 | tee build.log
