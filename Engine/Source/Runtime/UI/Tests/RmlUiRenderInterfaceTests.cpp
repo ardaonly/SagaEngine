@@ -87,6 +87,34 @@ TEST(RmlUiRenderInterfaceTests, ConvertsGeometryTextureTranslationAndScissor)
     EXPECT_EQ(overlay.shutdownCalls, 1);
 }
 
+TEST(RmlUiRenderInterfaceTests, AtlasReplacementDuringFrameWaitsForSubmission)
+{
+    RecordingOverlay overlay;
+    RmlUiRenderInterface adapter;
+    adapter.Configure(&overlay, {640, 480, 1.0F});
+    ASSERT_TRUE(adapter.Initialize());
+    Rml::TextureHandle texture{};
+    std::array<Rml::byte, 4> pixels{};
+    ASSERT_TRUE(adapter.GenerateTexture(texture, pixels.data(), {1, 1}));
+    Rml::Vertex vertices[3];
+    for (auto& vertex : vertices)
+    {
+        vertex.position = {0, 0};
+        vertex.tex_coord = {0, 0};
+        vertex.colour = {255, 255, 255, 255};
+    }
+    int indices[]{0, 1, 2};
+    adapter.BeginFrame();
+    adapter.RenderGeometry(vertices, 3, indices, 3, texture, {0, 0});
+    adapter.ReleaseTexture(texture);
+    EXPECT_TRUE(overlay.destroyed.empty());
+    SagaEngine::UI::UiRenderStats stats;
+    ASSERT_TRUE(adapter.EndFrame(stats));
+    ASSERT_EQ(overlay.destroyed.size(), 1u);
+    EXPECT_EQ(overlay.destroyed.front(), overlay.lastFrame.drawLists[0].commands[0].texture);
+    adapter.Shutdown();
+}
+
 TEST(RmlUiRenderInterfaceTests, HandlesCompiledGeometryMinimizeAndInjectedFailures)
 {
     RecordingOverlay overlay;

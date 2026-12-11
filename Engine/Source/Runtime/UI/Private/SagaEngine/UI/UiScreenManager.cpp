@@ -134,6 +134,9 @@ public:
 
         if (screen->state == UiScreenState::Visible)
         {
+            if (screen->descriptor.modal && menuStack_.back() != screenId)
+                return AddDiagnostic(MakeDiagnostic(UiScreenDiagnosticCode::InvalidStateTransition,
+                    UiDiagnosticSeverity::Error, "Menu is already below the active menu.", screenId));
             return MakeSuccess(
                 screen->descriptor.screenId,
                 screen->descriptor.documentId,
@@ -151,7 +154,10 @@ public:
                 screen->document));
         }
 
-        if (!backend_.ShowDocument(screen->document))
+        const bool presented = screen->descriptor.modal
+            ? backend_.ShowModalDocument(screen->document)
+            : backend_.ShowDocument(screen->document);
+        if (!presented)
         {
             return AddDiagnostic(MakeDiagnostic(
                 UiScreenDiagnosticCode::BackendOperationFailed,
@@ -162,6 +168,10 @@ public:
                 screen->document));
         }
 
+        if (screen->descriptor.modal)
+        {
+            menuStack_.push_back(screenId);
+        }
         screen->state = UiScreenState::Visible;
         return MakeSuccess(
             screen->descriptor.screenId,
@@ -194,6 +204,12 @@ public:
                 screen->descriptor.screenId,
                 screen->descriptor.documentId,
                 screen->document);
+        }
+
+        if (screen->descriptor.modal)
+        {
+            // Retire the handle so queued clicks cannot reach a reopened menu.
+            return UnloadScreen(screenId);
         }
 
         if (!backend_.HideDocument(screen->document))
@@ -230,6 +246,13 @@ public:
                 screen->descriptor.documentId);
         }
 
+        if (screen->descriptor.modal && screen->state == UiScreenState::Visible &&
+            menuStack_.back() != screenId)
+        {
+            return AddDiagnostic(MakeDiagnostic(UiScreenDiagnosticCode::InvalidStateTransition,
+                UiDiagnosticSeverity::Error, "Dismiss the active menu first.", screenId));
+        }
+
         const UiDocumentHandle document = screen->document;
         if (!backend_.UnloadDocument(document))
         {
@@ -242,6 +265,10 @@ public:
                 document));
         }
 
+        if (screen->descriptor.modal && screen->state == UiScreenState::Visible)
+        {
+            menuStack_.pop_back();
+        }
         screen->document = UiDocumentHandle::kInvalid;
         screen->state = UiScreenState::Registered;
         return MakeSuccess(
@@ -250,8 +277,29 @@ public:
             document);
     }
 
+    std::span<const UiScreenId> MenuStack() const noexcept override
+    {
+        return menuStack_;
+    }
+
+    UiDocumentHandle ActiveMenuDocument() const noexcept override
+    {
+        return menuStack_.empty() ? UiDocumentHandle::kInvalid
+            : screens_.at(menuStack_.back().value).document;
+    }
+
+    bool AcceptsEvent(const UiScreenId& source, UiDocumentHandle document) const override
+    {
+        if (!menuStack_.empty())
+            return source == menuStack_.back() && document == ActiveMenuDocument();
+
+        const auto it = screens_.find(source.value);
+        return it == screens_.end() || !it->second.descriptor.modal;
+    }
+
     void UnloadAll() override
     {
+        menuStack_.clear();
         for (auto& [id, screen] : screens_)
         {
             (void)id;
@@ -348,7 +396,7 @@ private:
         const UiDocumentHandle document = backend_.LoadDocument(
             UiDocumentRequest::FromDocumentId(
                 screen.descriptor.documentId,
-                showImmediately,
+                showImmediately && !screen.descriptor.modal,
                 screen.descriptor.screenId));
         if (!IsValid(document))
         {
@@ -361,6 +409,11 @@ private:
         }
 
         screen.document = document;
+        if (showImmediately && screen.descriptor.modal)
+        {
+            screen.state = UiScreenState::LoadedHidden;
+            return ShowScreen(screen.descriptor.screenId);
+        }
         screen.state =
             showImmediately ? UiScreenState::Visible : UiScreenState::LoadedHidden;
         return MakeSuccess(
@@ -389,6 +442,7 @@ private:
             "UI screen is not registered.");
     }
 
+    std::vector<UiScreenId> menuStack_;
     IUiBackend& backend_;
     std::unordered_map<std::string, ScreenEntry> screens_;
     std::vector<UiScreenOperationResult> diagnostics_;

@@ -151,6 +151,35 @@ TEST(UiBackendTests, RmlUiBackendReportsMissingDocumentWithoutLeakingTypes)
     backend->Shutdown();
 }
 
+TEST(UiBackendTests, RmlUiAcceptsModifierAndLockKeyTransitions)
+{
+    using SagaEngine::Input::KeyCode;
+    const auto backend = SagaBackendsUI::CreateRmlUiUiBackend();
+    ASSERT_TRUE(backend->Initialize(MakeConfig("ModifierAndLockKeys")));
+
+    constexpr KeyCode keys[] = {
+        KeyCode::LShift, KeyCode::RShift, KeyCode::LCtrl, KeyCode::RCtrl,
+        KeyCode::LAlt, KeyCode::RAlt, KeyCode::LMeta, KeyCode::RMeta,
+        KeyCode::CapsLock, KeyCode::NumLock, KeyCode::ScrollLock};
+    SagaUI::UiInputEvent event;
+    event.type = SagaUI::UiInputEventType::Key;
+    for (const auto key : keys)
+    {
+        SCOPED_TRACE(static_cast<int>(key));
+        event.key = key;
+        for (const bool pressed : {true, false})
+        {
+            event.pressed = pressed;
+            (void)backend->SubmitInput(event);
+        }
+    }
+    for (const auto& diagnostic : backend->Diagnostics())
+    {
+        EXPECT_NE(diagnostic.code, SagaUI::UiDiagnosticCode::UnsupportedInput);
+    }
+    backend->Shutdown();
+}
+
 TEST(UiBackendTests, RmlUiBackendProducesStarterPromptGeometry)
 {
     const auto root = std::filesystem::path(SAGA_SOURCE_ROOT) /

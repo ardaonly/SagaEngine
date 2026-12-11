@@ -139,6 +139,12 @@ public:
     [[nodiscard]] UiActionDispatchResult DispatchEvent(
         const UiEvent& event) override
     {
+        if (!screenManager_.AcceptsEvent(event.screenId, event.document))
+        {
+            return MakeResult(UiActionDiagnosticCode::InactiveMenuEvent,
+                UiDiagnosticSeverity::Info, "Event is outside the active menu.", event);
+        }
+
         const std::string key =
             BindingKey(event.screenId, event.elementId, event.type);
         const auto bindingIt = bindings_.find(key);

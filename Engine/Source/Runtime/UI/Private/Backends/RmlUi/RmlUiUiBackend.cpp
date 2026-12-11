@@ -132,6 +132,17 @@ bool g_rmlUiOwned = false;
     case KeyCode::Num7: return Rml::Input::KI_7;
     case KeyCode::Num8: return Rml::Input::KI_8;
     case KeyCode::Num9: return Rml::Input::KI_9;
+    case KeyCode::LShift: return Rml::Input::KI_LSHIFT;
+    case KeyCode::RShift: return Rml::Input::KI_RSHIFT;
+    case KeyCode::LCtrl: return Rml::Input::KI_LCONTROL;
+    case KeyCode::RCtrl: return Rml::Input::KI_RCONTROL;
+    case KeyCode::LAlt: return Rml::Input::KI_LMENU;
+    case KeyCode::RAlt: return Rml::Input::KI_RMENU;
+    case KeyCode::LMeta: return Rml::Input::KI_LWIN;
+    case KeyCode::RMeta: return Rml::Input::KI_RWIN;
+    case KeyCode::CapsLock: return Rml::Input::KI_CAPITAL;
+    case KeyCode::NumLock: return Rml::Input::KI_NUMLOCK;
+    case KeyCode::ScrollLock: return Rml::Input::KI_SCROLL;
     case KeyCode::Escape: return Rml::Input::KI_ESCAPE;
     case KeyCode::Enter: return Rml::Input::KI_RETURN;
     case KeyCode::Backspace: return Rml::Input::KI_BACK;
@@ -525,6 +536,15 @@ public:
         }
 
         document->document->Show();
+        return true;
+    }
+
+    [[nodiscard]] bool ShowModalDocument(SagaUI::UiDocumentHandle handle) override
+    {
+        DocumentState* state = FindDocument(handle);
+        if (!state) return false;
+        state->document->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Auto);
+        state->document->PullToFront();
         return true;
     }
 

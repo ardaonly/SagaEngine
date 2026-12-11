@@ -86,6 +86,9 @@ public:
     /// Return summary data for the most recent render call.
     [[nodiscard]] virtual UiRenderStats LastRenderStats() const noexcept = 0;
 
+    /// Show a document with exclusive focus. Unsupported backends fail closed.
+    [[nodiscard]] virtual bool ShowModalDocument(UiDocumentHandle) { return false; }
+
 protected:
     IUiBackend() = default;
     IUiBackend(const IUiBackend&) = delete;
@@ -198,6 +201,11 @@ public:
 
         document->visible = true;
         return true;
+    }
+
+    [[nodiscard]] bool ShowModalDocument(UiDocumentHandle handle) override
+    {
+        return ShowDocument(handle);
     }
 
     [[nodiscard]] bool HideDocument(UiDocumentHandle handle) override

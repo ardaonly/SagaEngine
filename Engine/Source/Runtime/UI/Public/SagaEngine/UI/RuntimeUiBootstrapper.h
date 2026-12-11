@@ -72,6 +72,9 @@ struct UiRuntimeBootstrapRequest
     UiDocumentId startupDocumentId =
         UiDocumentId::FromContent("connect_screen");
     bool showStartupScreen = true;
+    /// The host owns the renderer and must keep it alive until Shutdown.
+    Render::Backend::IRenderOverlaySubmission* overlaySubmission = nullptr;
+    std::vector<std::filesystem::path> fontPaths;
 };
 
 /// Owns runtime UI backend, resource provider, and screen manager.
@@ -94,6 +97,19 @@ public:
 
     /// Release screen and backend state. Safe to call multiple times.
     void Shutdown();
+
+    /// Register and present project-defined HUDs and modal menus.
+    [[nodiscard]] IUiScreenManager& Screens() noexcept;
+
+    /// Close the top menu. Returns false when none is open or dismissal fails.
+    [[nodiscard]] bool NavigateBack();
+
+    /// Route an input sample once. Forward captured input to the backend;
+    /// gameplayBlocked remains authoritative even when the widget ignores it.
+    [[nodiscard]] UiInputRoutingResult SubmitInput(const UiInputEvent& event);
+
+    /// Update runtime UI dimensions and device pixel ratio after a resize.
+    void SetViewport(UiViewport viewport);
 
     /// Return the screen manager snapshot.
     [[nodiscard]] UiScreenSnapshot Snapshot() const;

@@ -4,6 +4,8 @@
 
 #include "SagaEngine/UI/IUiInputRouter.h"
 
+#include "SagaEngine/UI/IUiScreenManager.h"
+
 #include <utility>
 
 namespace SagaEngine::UI
@@ -31,17 +33,19 @@ namespace
 class UiInputRouter final : public IUiInputRouter
 {
 public:
+    explicit UiInputRouter(const IUiScreenManager* screens = nullptr) : screens_(screens) {}
+
     [[nodiscard]] UiInputRoutingResult RouteInput(
         const UiInputEvent& event) const override
     {
         UiInputRoutingResult result;
         result.device = DeviceForEvent(event.type);
-        result.captureState = captureState_;
+        result.captureState = CaptureState();
 
         switch (result.device)
         {
         case UiInputDevice::Mouse:
-            if (captureState_.mouseCaptured)
+            if (result.captureState.mouseCaptured)
             {
                 result.decision =
                     UiInputRoutingDecision::BlockedByMouseCapture;
@@ -50,13 +54,13 @@ public:
             }
             break;
         case UiInputDevice::Keyboard:
-            if (captureState_.textInputActive)
+            if (result.captureState.textInputActive)
             {
                 result.decision = UiInputRoutingDecision::BlockedByTextInput;
                 result.uiReceivesInput = true;
                 result.gameplayBlocked = true;
             }
-            else if (captureState_.keyboardCaptured)
+            else if (result.captureState.keyboardCaptured)
             {
                 result.decision =
                     UiInputRoutingDecision::BlockedByKeyboardCapture;
@@ -65,7 +69,7 @@ public:
             }
             break;
         case UiInputDevice::Text:
-            if (captureState_.textInputActive)
+            if (result.captureState.textInputActive)
             {
                 result.decision = UiInputRoutingDecision::BlockedByTextInput;
                 result.uiReceivesInput = true;
@@ -82,6 +86,12 @@ public:
     [[nodiscard]] const UiInputCaptureState& CaptureState()
         const noexcept override
     {
+        if (screens_ && !screens_->MenuStack().empty())
+        {
+            modalCapture_.focusedSurface.screenId = screens_->MenuStack().back();
+            modalCapture_.focusedSurface.document = screens_->ActiveMenuDocument();
+            return modalCapture_;
+        }
         return captureState_;
     }
 
@@ -96,10 +106,17 @@ public:
     }
 
 private:
+    const IUiScreenManager* screens_;
+    mutable UiInputCaptureState modalCapture_{true, true, true, {}};
     UiInputCaptureState captureState_;
 };
 
 } // namespace
+
+std::unique_ptr<IUiInputRouter> CreateUiInputRouter(const IUiScreenManager& screens)
+{
+    return std::make_unique<UiInputRouter>(&screens);
+}
 
 std::unique_ptr<IUiInputRouter> CreateUiInputRouter()
 {

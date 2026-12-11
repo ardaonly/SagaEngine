@@ -57,6 +57,10 @@ private:
     std::unordered_map<Rml::CompiledGeometryHandle, Geometry> geometry_;
     std::unordered_map<Rml::TextureHandle, Render::Backend::RenderOverlayTextureHandle> textures_;
     Render::Backend::RenderOverlayTextureHandle fallbackTexture_;
+    // An atlas can be replaced while sibling documents are still rendering.
+    std::vector<Render::Backend::RenderOverlayTextureHandle> retiredTextures_;
+    bool recording_ = false;
+    void ReleaseRetiredTextures() noexcept;
     UiViewport viewport_;
     Rml::CompiledGeometryHandle nextGeometryHandle_ = 1;
     Rml::TextureHandle nextTextureHandle_ = 1;

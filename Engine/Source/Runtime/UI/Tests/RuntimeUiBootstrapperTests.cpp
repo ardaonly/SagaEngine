@@ -6,6 +6,8 @@
 
 #include "SagaEngine/UI/RuntimeUiBootstrapper.h"
 
+#include "SagaEngine/UI/UiBackendFactory.h"
+
 #include <filesystem>
 #include <fstream>
 
@@ -38,6 +40,153 @@ void WriteConnectScreen(const std::filesystem::path& root)
 }
 
 } // namespace
+
+class RuntimeMenuTests : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        root = TestRoot(::testing::UnitTest::GetInstance()->current_test_info()->name());
+        WriteConnectScreen(root);
+        for (const char* name : {"pause", "settings"})
+        {
+            std::ofstream menu(root / "UI" / (std::string(name) + ".rml"));
+            menu << "<rml><head/><body style='width:100%;height:100%'>"
+                    "<button id='next' style='position:absolute;left:10px;top:10px;"
+                    "width:120px;height:60px;background-color:#ffffff'>"
+                    "</button></body></rml>";
+        }
+        auto request = MakeRequest(root);
+        request.backend = SagaUI::Backends::CreateRmlUiUiBackend();
+        ui = SagaUI::BootstrapRuntimeUi(std::move(request)).context;
+        ASSERT_TRUE(ui);
+        for (const char* name : {"pause", "settings", "missing"})
+        {
+            SagaUI::UiScreenDescriptor descriptor;
+            descriptor.screenId = Id(name);
+            descriptor.documentId = SagaUI::UiDocumentId::FromContent(name);
+            descriptor.modal = true;
+            ASSERT_TRUE(ui->Screens().RegisterScreen(descriptor).Succeeded());
+        }
+    }
+
+    void TearDown() override
+    {
+        ui.reset();
+        std::filesystem::remove_all(root);
+    }
+
+    static SagaUI::UiScreenId Id(const char* name)
+    {
+        return SagaUI::UiScreenId::FromString(name);
+    }
+
+    void Bind(const char* screen, SagaUI::UiActionType type, const char* target)
+    {
+        SagaUI::UiActionBinding binding;
+        binding.screenId = Id(screen);
+        binding.elementId = SagaUI::UiElementId::FromString("next");
+        binding.actionId = SagaUI::UiActionId::FromString("next");
+        binding.actionType = type;
+        binding.targetScreenId = Id(target);
+        ASSERT_TRUE(ui->RegisterActionBinding(binding).Succeeded());
+    }
+
+    void Click()
+    {
+        ui->Update(0.016);
+        SagaUI::UiInputEvent mouse;
+        mouse.type = SagaUI::UiInputEventType::MouseMove;
+        mouse.x = 40;
+        mouse.y = 35;
+        EXPECT_TRUE(ui->SubmitInput(mouse).gameplayBlocked);
+        mouse.type = SagaUI::UiInputEventType::MouseButton;
+        mouse.mouseButton = SagaEngine::Input::MouseButton::Left;
+        mouse.pressed = true;
+        EXPECT_TRUE(ui->SubmitInput(mouse).gameplayBlocked);
+        mouse.pressed = false;
+        EXPECT_TRUE(ui->SubmitInput(mouse).gameplayBlocked);
+        (void)ui->DispatchUiEvents();
+    }
+
+    std::filesystem::path root;
+    std::unique_ptr<SagaUI::UiRuntimeContext> ui;
+};
+
+TEST_F(RuntimeMenuTests, RealPointerClickOpensChildAndBackReturnsToParent)
+{
+    Bind("pause", SagaUI::UiActionType::OpenScreen, "settings");
+    Bind("settings", SagaUI::UiActionType::CloseScreen, "settings");
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    Click();
+    ASSERT_EQ(ui->Screens().MenuStack().size(), 2u);
+    EXPECT_EQ(ui->Screens().MenuStack().back(), Id("settings"));
+    Click();
+    ASSERT_EQ(ui->Screens().MenuStack().size(), 1u);
+    EXPECT_EQ(ui->Screens().MenuStack().back(), Id("pause"));
+    EXPECT_TRUE(ui->NavigateBack());
+    EXPECT_FALSE(ui->NavigateBack());
+    EXPECT_FALSE(ui->InputRouter().CaptureState().HasAnyCapture());
+}
+
+TEST_F(RuntimeMenuTests, NestedMenuPreservesHudAndRestoresPreviousInputOwner)
+{
+    SagaUI::UiInputCaptureState previous;
+    previous.mouseCaptured = true;
+    previous.focusedSurface.screenId = Id("connect_screen");
+    ui->InputRouter().SetCaptureState(previous);
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    const auto pause = ui->Screens().ActiveMenuDocument();
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("settings")).Succeeded());
+    EXPECT_FALSE(ui->Screens().UnloadScreen(Id("pause")).Succeeded());
+    EXPECT_FALSE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    EXPECT_TRUE(ui->Screens().ShowScreen(Id("settings")).Succeeded());
+    EXPECT_EQ(ui->Screens().MenuStack().size(), 2u);
+    const auto snapshot = ui->Snapshot();
+    EXPECT_TRUE(snapshot.screens.front().visible);
+    for (auto type : {SagaUI::UiInputEventType::Key, SagaUI::UiInputEventType::Text,
+                      SagaUI::UiInputEventType::MouseWheel})
+    {
+        SagaUI::UiInputEvent event;
+        event.type = type;
+        auto routed = ui->InputRouter().RouteInput(event);
+        EXPECT_TRUE(routed.gameplayBlocked);
+        EXPECT_EQ(routed.captureState.focusedSurface.screenId, Id("settings"));
+    }
+    ASSERT_TRUE(ui->NavigateBack());
+    EXPECT_EQ(ui->InputRouter().CaptureState().focusedSurface.document, pause);
+    ASSERT_TRUE(ui->NavigateBack());
+    EXPECT_TRUE(ui->InputRouter().CaptureState().mouseCaptured);
+    EXPECT_FALSE(ui->InputRouter().CaptureState().keyboardCaptured);
+}
+
+TEST_F(RuntimeMenuTests, MissingResourceKeepsActiveMenuAndCapture)
+{
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    EXPECT_FALSE(ui->Screens().ShowScreen(Id("missing")).Succeeded());
+    ASSERT_EQ(ui->Screens().MenuStack().size(), 1u);
+    EXPECT_EQ(ui->InputRouter().CaptureState().focusedSurface.screenId, Id("pause"));
+}
+
+TEST_F(RuntimeMenuTests, QueuedClickCannotActivateDismissedOrReopenedMenu)
+{
+    Bind("pause", SagaUI::UiActionType::EmitNamedAction, "");
+    const auto opened = ui->Screens().ShowScreen(Id("pause"));
+    ASSERT_TRUE(opened.Succeeded());
+    SagaUI::UiEvent click;
+    click.screenId = Id("pause");
+    click.elementId = SagaUI::UiElementId::FromString("next");
+    click.document = opened.document;
+    ASSERT_TRUE(ui->NavigateBack());
+    EXPECT_EQ(ui->ActionDispatcher().DispatchEvent(click).code,
+              SagaUI::UiActionDiagnosticCode::InactiveMenuEvent);
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    EXPECT_EQ(ui->ActionDispatcher().DispatchEvent(click).code,
+              SagaUI::UiActionDiagnosticCode::InactiveMenuEvent);
+    EXPECT_TRUE(ui->DrainNamedActions().empty());
+    ui->Screens().UnloadAll();
+    EXPECT_FALSE(ui->InputRouter().CaptureState().HasAnyCapture());
+}
 
 TEST(RuntimeUiBootstrapperTests, BootsConnectScreenThroughScreenManager)
 {

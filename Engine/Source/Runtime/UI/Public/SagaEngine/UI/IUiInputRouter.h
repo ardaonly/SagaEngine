@@ -88,6 +88,11 @@ public:
     virtual void ResetFrameCapture() noexcept = 0;
 };
 
+class IUiScreenManager;
+
+/// Resolve modal capture from the screen manager. The manager must outlive the router.
+[[nodiscard]] std::unique_ptr<IUiInputRouter> CreateUiInputRouter(const IUiScreenManager& screens);
+
 /// Create the default backend-neutral UI input router.
 [[nodiscard]] std::unique_ptr<IUiInputRouter> CreateUiInputRouter();
 

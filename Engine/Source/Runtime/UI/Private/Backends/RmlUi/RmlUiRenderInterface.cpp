@@ -43,6 +43,8 @@ bool RmlUiRenderInterface::Initialize()
 void RmlUiRenderInterface::Shutdown() noexcept
 {
     if (!initialized_ && textures_.empty() && geometry_.empty()) return;
+    recording_ = false;
+    ReleaseRetiredTextures();
     if (submission_ && initialized_)
     {
         for (const auto& [_, texture] : textures_)
@@ -64,8 +66,17 @@ void RmlUiRenderInterface::SetViewport(UiViewport viewport) noexcept
     viewport_ = viewport;
 }
 
+void RmlUiRenderInterface::ReleaseRetiredTextures() noexcept
+{
+    for (const auto handle : retiredTextures_)
+        submission_->DestroyOverlayTextureResource(handle);
+    retiredTextures_.clear();
+}
+
 void RmlUiRenderInterface::BeginFrame()
 {
+    ReleaseRetiredTextures();
+    recording_ = true;
     frame_ = {};
     frame_.displaySize[0] = static_cast<float>(viewport_.width);
     frame_.displaySize[1] = static_cast<float>(viewport_.height);
@@ -78,8 +89,11 @@ bool RmlUiRenderInterface::EndFrame(UiRenderStats& stats)
     stats.drawCallCount = frame_.drawLists.size();
     stats.compiledGeometryCount = geometry_.size();
     stats.textureCount = textures_.size();
-    if (viewport_.width == 0 || viewport_.height == 0) return true;
-    return !submission_ || submission_->SubmitOverlayFrame(frame_).Succeeded();
+    const bool accepted = viewport_.width == 0 || viewport_.height == 0 ||
+        !submission_ || submission_->SubmitOverlayFrame(frame_).Succeeded();
+    recording_ = false;
+    ReleaseRetiredTextures();
+    return accepted;
 }
 
 void RmlUiRenderInterface::RenderGeometry(Rml::Vertex* vertices, int numVertices,
@@ -145,7 +159,8 @@ void RmlUiRenderInterface::ReleaseTexture(Rml::TextureHandle texture)
 {
     const auto found = textures_.find(texture);
     if (found == textures_.end()) return;
-    if (submission_) submission_->DestroyOverlayTextureResource(found->second);
+    if (recording_) retiredTextures_.push_back(found->second);
+    else if (submission_) submission_->DestroyOverlayTextureResource(found->second);
     textures_.erase(found);
 }
 

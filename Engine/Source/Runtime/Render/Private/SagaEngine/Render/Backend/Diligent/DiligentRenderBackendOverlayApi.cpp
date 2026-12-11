@@ -101,14 +101,20 @@ void DiligentRenderBackend::ShutdownOverlay()
 bool DiligentRenderBackend::CaptureCurrentColorFrame(
     RenderFrameCapture& outCapture)
 {
+    return CaptureCurrentColorFrameWithResult(outCapture) ==
+        RenderCaptureResult::kSuccess;
+}
+
+RenderCaptureResult DiligentRenderBackend::CaptureCurrentColorFrameWithResult(
+    RenderFrameCapture& outCapture)
+{
     if (!m_Impl || !m_Impl->runtime->IsInitialized())
     {
         outCapture = {};
-        return false;
+        return RenderCaptureResult::kNotInitialized;
     }
 
-    return m_Impl->frameCapture.Capture(*m_Impl->runtime, outCapture) ==
-        RenderCaptureResult::kSuccess;
+    return m_Impl->frameCapture.Capture(*m_Impl->runtime, outCapture);
 }
 
 // ─── Diagnostics ─────────────────────────────────────────────────────

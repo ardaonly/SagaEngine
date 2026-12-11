@@ -68,6 +68,7 @@ enum class UiActionDiagnosticCode : std::uint8_t
     InvalidTargetScreen,
     ScreenOperationFailed,
     NamedActionEmitted,
+    InactiveMenuEvent,
 };
 
 /// Result of binding lookup or action dispatch.

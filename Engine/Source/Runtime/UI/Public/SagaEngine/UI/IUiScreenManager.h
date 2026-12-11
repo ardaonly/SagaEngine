@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,7 @@ struct UiScreenDescriptor
     UiDocumentId documentId;
     UiScreenLoadPolicy loadPolicy = UiScreenLoadPolicy::Manual;
     bool showOnLoad = false;
+    bool modal = false; ///< An open menu captures input until dismissed.
 };
 
 /// Snapshot row for one registered screen.
@@ -120,6 +122,15 @@ public:
     Diagnostics() const noexcept = 0;
 
     virtual void ClearDiagnostics() noexcept = 0;
+
+    /// Open modal screens in presentation order. The last screen owns input.
+    [[nodiscard]] virtual std::span<const UiScreenId> MenuStack() const noexcept = 0;
+
+    /// Resolve event ownership before dispatch, including events queued before dismissal.
+    [[nodiscard]] virtual bool AcceptsEvent(const UiScreenId& source,
+                                             UiDocumentHandle document) const = 0;
+
+    [[nodiscard]] virtual UiDocumentHandle ActiveMenuDocument() const noexcept = 0;
 };
 
 /// Create the default backend-neutral runtime UI screen manager.

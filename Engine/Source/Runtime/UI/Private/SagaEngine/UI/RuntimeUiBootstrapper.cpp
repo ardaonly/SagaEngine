@@ -127,6 +127,35 @@ void UiRuntimeContext::Shutdown()
     impl_->shutdown = true;
 }
 
+IUiScreenManager& UiRuntimeContext::Screens() noexcept
+{
+    return *impl_->screenManager;
+}
+
+bool UiRuntimeContext::NavigateBack()
+{
+    if (!impl_ || !impl_->screenManager || impl_->screenManager->MenuStack().empty())
+        return false;
+    const UiScreenId top = impl_->screenManager->MenuStack().back();
+    return impl_->screenManager->HideScreen(top).Succeeded();
+}
+
+UiInputRoutingResult UiRuntimeContext::SubmitInput(const UiInputEvent& event)
+{
+    if (!impl_ || !impl_->inputRouter || !impl_->backend)
+        return {};
+    const auto result = impl_->inputRouter->RouteInput(event);
+    if (result.uiReceivesInput)
+        (void)impl_->backend->SubmitInput(event);
+    return result;
+}
+
+void UiRuntimeContext::SetViewport(UiViewport viewport)
+{
+    if (impl_ && impl_->backend)
+        impl_->backend->SetViewport(viewport);
+}
+
 UiScreenSnapshot UiRuntimeContext::Snapshot() const
 {
     if (!impl_ || !impl_->screenManager)
@@ -376,7 +405,6 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
         std::make_unique<UiRuntimeContext::Impl>();
     impl->backend = std::move(request.backend);
     impl->resourceProvider = MakeSharedProvider();
-    impl->inputRouter = CreateUiInputRouter();
     impl->eventQueue = CreateUiEventQueue();
     impl->namedActionHandlers = CreateUiNamedActionHandlerRegistry();
 
@@ -418,6 +446,8 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
 
     UiBackendConfig backendConfig;
     backendConfig.viewport = request.viewport;
+    backendConfig.overlaySubmission = request.overlaySubmission;
+    backendConfig.fontPaths = std::move(request.fontPaths);
     backendConfig.assetRoot =
         request.contentRoot.empty()
             ? std::filesystem::path{}
@@ -440,6 +470,7 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
     }
 
     impl->screenManager = CreateUiScreenManager(*impl->backend);
+    impl->inputRouter = CreateUiInputRouter(*impl->screenManager);
     impl->actionDispatcher = CreateUiActionDispatcher(*impl->screenManager);
 
     UiScreenDescriptor startupScreen;
