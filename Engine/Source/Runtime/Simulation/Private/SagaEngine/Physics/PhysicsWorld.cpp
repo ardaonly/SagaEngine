@@ -20,26 +20,6 @@ using Math::Vec3;
 namespace
 {
 
-<<<<<<< ours
-Math::Sphere3 AsSphere(const RigidBody& body) noexcept
-{
-    return {body.position + body.shape.offset, body.shape.params.x};
-}
-
-Math::Capsule3 AsCapsule(const RigidBody& body) noexcept
-{
-    const auto centre = body.position + body.shape.offset;
-    const Math::Vec3 halfAxis{0, body.shape.params.y, 0};
-    return {{centre - halfAxis, centre + halfAxis}, body.shape.params.x};
-}
-
-Math::Aabb3 ComputeAABB(const RigidBody& body) noexcept
-{
-    if (body.shape.type == ShapeType::Sphere) return AsSphere(body).Bounds();
-    if (body.shape.type == ShapeType::Capsule) return AsCapsule(body).Bounds();
-    const auto centre = body.position + body.shape.offset;
-    return {centre - body.shape.params, centre + body.shape.params};
-=======
 using Mat3 = std::array<float, 9>;
 
 [[nodiscard]] Vec3 Mul(const Mat3& m, const Vec3& v) noexcept
@@ -47,31 +27,11 @@ using Mat3 = std::array<float, 9>;
     return {m[0] * v.x + m[1] * v.y + m[2] * v.z,
             m[3] * v.x + m[4] * v.y + m[5] * v.z,
             m[6] * v.x + m[7] * v.y + m[8] * v.z};
->>>>>>> theirs
 }
 
 [[nodiscard]] Detail::WorldShape ShapeOf(const RigidBody& body) noexcept
 {
-<<<<<<< ours
-    Math::Vec3 posA = a.position + a.shape.offset;
-    Math::Vec3 posB = b.position + b.shape.offset;
-    float rA = a.shape.params.x;
-    float rB = b.shape.params.x;
-
-    Math::Vec3 diff = posB - posA;
-    float distSq = diff.LengthSq();
-    float sumR = rA + rB;
-
-    if (distSq >= sumR * sumR) return false;
-
-    float dist = std::sqrt(distSq);
-    out.normal = (dist > 1e-8f) ? diff / dist : Math::Vec3::Up();
-    out.depth  = sumR - dist;
-    out.point  = posA + out.normal * (rA - out.depth * 0.5f);
-    return true;
-=======
     return Detail::MakeWorldShape(body.shape, body.position, body.rotation);
->>>>>>> theirs
 }
 
 /// A stable pair of tangents for a contact normal, so warm-started
@@ -81,16 +41,9 @@ void TangentBasis(const Vec3& n, Vec3& t1, Vec3& t2) noexcept
     if (std::fabs(n.x) >= 0.57735f)
         t1 = Vec3{n.y, -n.x, 0.0f}.Normalized();
     else
-<<<<<<< ours
-    {
-        out.normal = diff / dist;
-        out.depth  = radius - dist;
-    }
-=======
         t1 = Vec3{0.0f, n.z, -n.y}.Normalized();
     t2 = n.Cross(t1);
 }
->>>>>>> theirs
 
 [[nodiscard]] bool IsLive(const RigidBody& b) noexcept
 {
@@ -196,21 +149,6 @@ BodyId PhysicsWorld::AddBody(const RigidBodyDesc& desc)
 
 void PhysicsWorld::RemoveBody(BodyId id)
 {
-<<<<<<< ours
-    const auto ball = AsSphere(sphere);
-    const auto section = AsCapsule(capsule).SectionNearest(ball.centre);
-    const auto diff = section.centre - ball.centre;
-    float distSq = diff.LengthSq();
-    const float sumR = ball.radius + section.radius;
-
-    if (distSq >= sumR * sumR) return false;
-
-    float dist = std::sqrt(distSq);
-    out.normal = (dist > 1e-8f) ? diff / dist : Math::Vec3::Right();
-    out.depth  = sumR - dist;
-    out.point  = section.centre - out.normal * section.radius;
-    return true;
-=======
     const std::int64_t slot = SlotOf(id);
     if (slot < 0)
         return;
@@ -221,7 +159,6 @@ void PhysicsWorld::RemoveBody(BodyId id)
     m_slotOfId.erase(id);
     m_freeSlots.push_back(s);
     --m_activeCount;
->>>>>>> theirs
 }
 
 RigidBody* PhysicsWorld::GetBody(BodyId id) noexcept
@@ -277,48 +214,6 @@ void PhysicsWorld::WakeOverlapping(std::uint32_t slot)
     }
 }
 
-<<<<<<< ours
-// ─── Ray intersection helpers ────────────────────────────────────────────────
-
-std::optional<Math::RaySurfaceHit> RaycastBody(Math::Ray3 ray, const RigidBody& body,
-                                               float limit) noexcept
-{
-    switch (body.shape.type)
-    {
-    case ShapeType::Sphere:
-        return Math::IntersectSphere(ray, AsSphere(body), limit);
-    case ShapeType::Capsule:
-        if (body.shape.params.y < 0) return {};
-        return Math::IntersectCapsule(ray, AsCapsule(body), limit);
-    case ShapeType::Box:
-    {
-        // Retain the box convention of t = 0 for an inside origin.
-        const auto interval = Math::IntersectRay(ray, ComputeAABB(body), limit, 1e-8f);
-        if (!interval) return {};
-        const auto point = ray.origin + ray.direction * interval->enter;
-        const auto local = point - (body.position + body.shape.offset);
-        const auto half = body.shape.params;
-        const auto relative = [](float coordinate, float extent) {
-            return extent == 0 ? 1.f : std::abs(coordinate / extent);
-        };
-        const float x = relative(local.x, half.x);
-        const float y = relative(local.y, half.y);
-        const float z = relative(local.z, half.z);
-        Math::Vec3 normal;
-        if (x >= y && x >= z)
-            normal = local.x >= 0 ? Math::Vec3::Right() : Math::Vec3::Left();
-        else if (y >= z)
-            normal = local.y >= 0 ? Math::Vec3::Up() : Math::Vec3::Down();
-        else
-            normal = local.z >= 0 ? Math::Vec3::Back() : Math::Vec3::Forward();
-        return Math::RaySurfaceHit{interval->enter, point, normal};
-    }
-    }
-    return {};
-}
-
-} // anonymous namespace
-=======
 void PhysicsWorld::SetKinematicTarget(BodyId id, const Vec3& position)
 {
     RigidBody* b = GetBody(id);
@@ -327,7 +222,6 @@ void PhysicsWorld::SetKinematicTarget(BodyId id, const Vec3& position)
     b->position = position;
     m_wakeTouching[static_cast<std::size_t>(SlotOf(id))] = 1;
 }
->>>>>>> theirs
 
 void PhysicsWorld::SetTransform(BodyId id, const Vec3& position, const Math::Quat& rotation)
 {
@@ -731,38 +625,11 @@ void PhysicsWorld::SolveContacts(float dt)
         }
     }
 
-<<<<<<< ours
-            // ── Velocity impulse ─────────────────────────────────────────────
-            Math::Vec3 relVel = b->velocity - a->velocity;
-            float velAlongNormal = relVel.Dot(c.normal);
-
-            // Separating — don't resolve.
-            if (velAlongNormal > 0.0f) continue;
-
-            // Restitution: use the minimum of both bodies.
-            float e = std::min(a->restitution, b->restitution);
-
-            float j = -(1.0f + e) * velAlongNormal / invMassSum;
-
-            Math::Vec3 impulse = c.normal * j;
-
-            if (a->type == BodyType::Dynamic)
-                a->velocity = a->velocity - impulse * a->invMass;
-            if (b->type == BodyType::Dynamic)
-                b->velocity = b->velocity + impulse * b->invMass;
-
-            // ── Friction impulse (tangential) ────────────────────────────────
-            relVel = b->velocity - a->velocity;
-            Math::Vec3 tangent = relVel.Slide(c.normal);
-            float tangentLen = tangent.Length();
-            if (tangentLen > 1e-6f)
-=======
     for (int iteration = 0; iteration < m_config.solverIterations; ++iteration)
     {
         for (Manifold& m : m_manifolds)
         {
             for (std::uint32_t p = 0; p < m.pointCount; ++p)
->>>>>>> theirs
             {
                 // Friction first, limited by the current normal impulse.
                 const float limit = m.friction * m.normalImpulse[p];
@@ -838,20 +705,6 @@ void PhysicsWorld::IntegratePositions(float dt)
 
 void PhysicsWorld::UpdateSleep(float dt)
 {
-<<<<<<< ours
-    RaycastHit closest{};
-    closest.distance = maxDistance;
-    const auto unit = direction.TryNormalize(1e-8f);
-    if (!unit || !origin.IsFinite()) return closest;
-    const Math::Ray3 ray{origin, *unit};
-
-    for (const auto& body : m_bodies)
-    {
-        if (!body.active) continue;
-        const auto hit = RaycastBody(ray, body, closest.distance);
-        if (hit && hit->t < closest.distance)
-            closest = {body.id, hit->point, hit->normal, hit->t};
-=======
     if (!m_config.enableSleeping)
         return;
     const float linearSq = m_config.sleepLinearSpeed * m_config.sleepLinearSpeed;
@@ -910,7 +763,6 @@ RaycastHit PhysicsWorld::Raycast(const Vec3& origin,
         closest.distance = distance;
         closest.point = origin + dir * distance;
         closest.normal = normal;
->>>>>>> theirs
     }
     return closest;
 }
