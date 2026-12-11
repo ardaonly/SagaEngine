@@ -87,10 +87,7 @@ struct FixedVec3
 
     [[nodiscard]] constexpr FixedVec3 operator-(const FixedVec3& o) const noexcept
     {
-        // Subtraction through Add(-b) keeps us inside the deterministic
-        // helper, which in turn has been audited to not silently emit
-        // a libm call.
-        return { Add(x, -o.x), Add(y, -o.y), Add(z, -o.z) };
+        return { Subtract(x, o.x), Subtract(y, o.y), Subtract(z, o.z) };
     }
 
     [[nodiscard]] constexpr FixedVec3 operator*(Fixed16 scalar) const noexcept
@@ -117,7 +114,7 @@ struct FixedVec3
         const std::int64_t xx = static_cast<std::int64_t>(x) * o.x;
         const std::int64_t yy = static_cast<std::int64_t>(y) * o.y;
         const std::int64_t zz = static_cast<std::int64_t>(z) * o.z;
-        return static_cast<Fixed16>((xx + yy + zz) >> 16);
+        return Detail::SumProducts({xx, yy, zz});
     }
 
     /// Squared magnitude.  Keep in Fixed16 instead of going up to the
@@ -138,9 +135,9 @@ struct FixedVec3
             (static_cast<std::int64_t>(z) * o.x - static_cast<std::int64_t>(x) * o.z) >> 16;
         const std::int64_t cz =
             (static_cast<std::int64_t>(x) * o.y - static_cast<std::int64_t>(y) * o.x) >> 16;
-        return { static_cast<Fixed16>(cx),
-                 static_cast<Fixed16>(cy),
-                 static_cast<Fixed16>(cz) };
+        return { Saturate(cx),
+                 Saturate(cy),
+                 Saturate(cz) };
     }
 
     // ── Comparison ────────────────────────────────────────────────────────
@@ -201,20 +198,18 @@ struct FixedQuat
         // qz = w*o.z + x*o.y - y*o.x + z*o.w
         // qw = w*o.w - x*o.x - y*o.y - z*o.z
         using I64 = std::int64_t;
-        const I64 qx = (I64(w) * o.x + I64(x) * o.w + I64(y) * o.z - I64(z) * o.y) >> 16;
-        const I64 qy = (I64(w) * o.y - I64(x) * o.z + I64(y) * o.w + I64(z) * o.x) >> 16;
-        const I64 qz = (I64(w) * o.z + I64(x) * o.y - I64(y) * o.x + I64(z) * o.w) >> 16;
-        const I64 qw = (I64(w) * o.w - I64(x) * o.x - I64(y) * o.y - I64(z) * o.z) >> 16;
-        return { static_cast<Fixed16>(qx),
-                 static_cast<Fixed16>(qy),
-                 static_cast<Fixed16>(qz),
-                 static_cast<Fixed16>(qw) };
+        return {
+            Detail::SumProducts({I64(w)*o.x, I64(x)*o.w, I64(y)*o.z, -I64(z)*o.y}),
+            Detail::SumProducts({I64(w)*o.y, -I64(x)*o.z, I64(y)*o.w, I64(z)*o.x}),
+            Detail::SumProducts({I64(w)*o.z, I64(x)*o.y, -I64(y)*o.x, I64(z)*o.w}),
+            Detail::SumProducts({I64(w)*o.w, -I64(x)*o.x, -I64(y)*o.y, -I64(z)*o.z})
+        };
     }
 
     /// Conjugate: negate the vector part, keep w.  Pure integer negation.
     [[nodiscard]] constexpr FixedQuat Conjugate() const noexcept
     {
-        return { -x, -y, -z, w };
+        return { Subtract(0, x), Subtract(0, y), Subtract(0, z), w };
     }
 };
 

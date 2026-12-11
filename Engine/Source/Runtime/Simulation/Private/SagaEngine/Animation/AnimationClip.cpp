@@ -11,15 +11,6 @@ namespace SagaEngine::Animation
 
 // ─── Vec3 linear interpolation ───────────────────────────────────────────────
 
-static Math::Vec3 LerpVec3(const Math::Vec3& a, const Math::Vec3& b, float t) noexcept
-{
-    return {
-        a.x + (b.x - a.x) * t,
-        a.y + (b.y - a.y) * t,
-        a.z + (b.z - a.z) * t,
-    };
-}
-
 Math::Vec3 SampleVec3(const std::vector<KeyframeVec3>& keys, float time) noexcept
 {
     if (keys.empty()) return {};
@@ -37,7 +28,7 @@ Math::Vec3 SampleVec3(const std::vector<KeyframeVec3>& keys, float time) noexcep
     const float span = k1.time - k0.time;
     const float t = (span > 0.0f) ? (time - k0.time) / span : 0.0f;
 
-    return LerpVec3(k0.value, k1.value, t);
+    return k0.value.Lerp(k1.value, t);
 }
 
 // ─── Quat slerp sampling ────────────────────────────────────────────────────

@@ -894,3 +894,26 @@ TEST(PhysicsWorldContacts, ReusedSlotsRejectStaleHandlesAndPreservePairOrder)
     EXPECT_EQ(contacts[2].bodyA, second);
     EXPECT_EQ(contacts[2].bodyB, last);
 }
+
+TEST(PhysicsWorldQueries, BoxUsesEntryAndSphereUsesForwardBoundary)
+{
+    using namespace SagaEngine::Physics;
+    PhysicsWorld world;
+    RigidBodyDesc box;
+    box.type = BodyType::Static;
+    box.shape = CollisionShape::Box(1,1,1);
+    const auto boxId = world.AddBody(box);
+    const auto fromOutside = world.Raycast({-3,1,0}, {2,0,0}, 10);
+    EXPECT_EQ(fromOutside.body, boxId);
+    EXPECT_EQ(fromOutside.distance, 2);
+    EXPECT_EQ(world.Raycast({}, {1,0,0}, 10).distance, 0);
+    EXPECT_EQ(world.Raycast({-3,2,0}, {1,0,0}, 10).body, BodyId::kInvalid);
+    RigidBodyDesc sphere;
+    sphere.type = BodyType::Static;
+    sphere.position = {10,0,0};
+    sphere.shape = CollisionShape::Sphere(2);
+    const auto sphereId = world.AddBody(sphere);
+    const auto fromCentre = world.Raycast(sphere.position, {0,1,0}, 10);
+    EXPECT_EQ(fromCentre.body, sphereId);
+    EXPECT_EQ(fromCentre.distance, 2);
+}

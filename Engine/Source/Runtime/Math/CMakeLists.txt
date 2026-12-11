@@ -13,6 +13,11 @@ saga_add_runtime_module(Math
         Public/SagaEngine/Math/DeterministicMath.h
         Public/SagaEngine/Math/DeterministicVectors.h
         Public/SagaEngine/Math/Mat4.h
+        Public/SagaEngine/Math/Segment.h
+        Public/SagaEngine/Math/Geometry2.h
+        Public/SagaEngine/Math/Geometry3.h
+        Public/SagaEngine/Math/GeometryBatch.h
+        Public/SagaEngine/Math/CubicCurve3.h
         Public/SagaEngine/Math/Math.h
         Public/SagaEngine/Math/MathConstants.h
         Public/SagaEngine/Math/MathGLMBridge.h
@@ -29,5 +34,6 @@ saga_register_module_tests(Math
     SOURCES
         Tests/DeterministicMathTests.cpp
         Tests/FromToRotationTests.cpp
+        Tests/GeometryTests.cpp
     LABELS unit runtime math
 )

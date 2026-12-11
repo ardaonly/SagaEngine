@@ -19,6 +19,7 @@
 #include "SagaEngine/Math/Vec3.h"
 #include "SagaEngine/Math/Quat.h"
 
+#include <optional>
 #include <string>
 
 namespace SagaEngine::Math
@@ -96,6 +97,20 @@ struct Transform
     }
 
     // ── Combination ───────────────────────────────────────────────────────────
+
+    /// Undo TransformPoint for unit rotation and arbitrary nonzero axis scales.
+    [[nodiscard]] std::optional<Vec3> InverseTransformPoint(Vec3 world) const noexcept
+    {
+        if (scale.x == 0 || scale.y == 0 || scale.z == 0) return {};
+        const auto local = rotation.Conjugate().Rotate(world - position);
+        return Vec3{local.x / scale.x, local.y / scale.y, local.z / scale.z};
+    }
+
+    /// Undo TransformDirection (orientation only).
+    [[nodiscard]] Vec3 InverseTransformDirection(Vec3 world) const noexcept
+    {
+        return rotation.Conjugate().Rotate(world);
+    }
 
     /// Compose with a child transform (parent.CombineWith(child)).
     /// The child is expressed in the parent's local space.

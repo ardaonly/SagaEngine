@@ -133,6 +133,14 @@ struct Vec3
         return {x / len, y / len, z / len};
     }
 
+    /// Return zero below the caller's minimum usable length.
+    [[nodiscard]] Vec3 NormalizedOrZero(float minimumLength) const noexcept
+    {
+        const float length = Length();
+        if (length == 0 || length < minimumLength) return {};
+        return *this / length;
+    }
+
     /// Dot product with another vector.
     [[nodiscard]] constexpr float Dot(const Vec3& o) const noexcept
     {

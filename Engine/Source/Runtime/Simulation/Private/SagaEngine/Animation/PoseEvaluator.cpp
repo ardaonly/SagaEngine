@@ -139,9 +139,7 @@ bool Evaluate(const Skeleton& skeleton, const AnimationState& state,
     {
         const auto& lp = outBuffer.localPoses[i];
 
-        Math::Mat4 local = Math::Mat4::FromTranslation(lp.position)
-                         * Math::Mat4::FromQuat(lp.rotation)
-                         * Math::Mat4::FromScale(lp.scale);
+        Math::Mat4 local = Math::Mat4::FromTransform({lp.position, lp.rotation, lp.scale});
 
         const auto parent = skeleton.joints[i].parent;
         if (parent != kNoParent && parent < i)

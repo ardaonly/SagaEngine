@@ -4,6 +4,8 @@
 
 #include "SagaEngine/Physics/PhysicsWorld.h"
 
+#include "SagaEngine/Math/Geometry3.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -20,39 +22,7 @@ namespace SagaEngine::Physics
 namespace
 {
 
-float Dot(const Math::Vec3& a, const Math::Vec3& b) noexcept
-{
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-float LengthSq(const Math::Vec3& v) noexcept
-{
-    return v.x * v.x + v.y * v.y + v.z * v.z;
-}
-
-float Length(const Math::Vec3& v) noexcept
-{
-    return std::sqrt(LengthSq(v));
-}
-
-Math::Vec3 Normalize(const Math::Vec3& v) noexcept
-{
-    const float len = Length(v);
-    if (len < 1e-8f) return { 0.0f, 0.0f, 0.0f };
-    return { v.x / len, v.y / len, v.z / len };
-}
-
-// Vec3 arithmetic operators are provided by Vec3.h member functions.
-// Only free-function helpers not in Vec3.h are defined here (Dot, etc.).
-
-/// AABB for broadphase — computed from body position + shape.
-struct AABB
-{
-    Math::Vec3 min{};
-    Math::Vec3 max{};
-};
-
-AABB ComputeAABB(const RigidBody& body) noexcept
+Math::Aabb3 ComputeAABB(const RigidBody& body) noexcept
 {
     const auto& pos = body.position;
     const auto& p   = body.shape.params;
@@ -92,13 +62,13 @@ bool TestSphereSphere(const RigidBody& a, const RigidBody& b, Contact& out) noex
     float rB = b.shape.params.x;
 
     Math::Vec3 diff = posB - posA;
-    float distSq = LengthSq(diff);
+    float distSq = diff.LengthSq();
     float sumR = rA + rB;
 
     if (distSq >= sumR * sumR) return false;
 
     float dist = std::sqrt(distSq);
-    out.normal = (dist > 1e-8f) ? Normalize(diff) : Math::Vec3{ 0.0f, 1.0f, 0.0f };
+    out.normal = (dist > 1e-8f) ? diff.Normalized() : Math::Vec3{ 0.0f, 1.0f, 0.0f };
     out.depth  = sumR - dist;
     out.point  = posA + out.normal * (rA - out.depth * 0.5f);
     return true;
@@ -110,15 +80,11 @@ bool TestRoundedPointBox(const Math::Vec3& sPos, float radius, const Math::Vec3&
 {
     // Closest point on AABB to sphere centre.
     Math::Vec3 local = sPos - bPos;
-    Math::Vec3 clamped{
-        std::clamp(local.x, -half.x, half.x),
-        std::clamp(local.y, -half.y, half.y),
-        std::clamp(local.z, -half.z, half.z),
-    };
+    const auto clamped = Math::Aabb3{-half, half}.ClosestPoint(local);
 
     Math::Vec3 closest = bPos + clamped;
     Math::Vec3 diff = closest - sPos;
-    float distSq = LengthSq(diff);
+    float distSq = diff.LengthSq();
 
     if (distSq >= radius * radius) return false;
 
@@ -142,7 +108,7 @@ bool TestRoundedPointBox(const Math::Vec3& sPos, float radius, const Math::Vec3&
     }
     else
     {
-        out.normal = Normalize(diff);
+        out.normal = diff.Normalized();
         out.depth  = radius - dist;
     }
 
@@ -213,13 +179,13 @@ bool TestSphereCapsule(const RigidBody& sphere, const RigidBody& capsule, Contac
     Math::Vec3 closestOnCapsule = { cPos.x, cPos.y + projY, cPos.z };
 
     Math::Vec3 diff = closestOnCapsule - sPos;
-    float distSq = LengthSq(diff);
+    float distSq = diff.LengthSq();
     float sumR = sR + cR;
 
     if (distSq >= sumR * sumR) return false;
 
     float dist = std::sqrt(distSq);
-    out.normal = (dist > 1e-8f) ? Normalize(diff) : Math::Vec3{ 1.0f, 0.0f, 0.0f };
+    out.normal = (dist > 1e-8f) ? diff.Normalized() : Math::Vec3{ 1.0f, 0.0f, 0.0f };
     out.depth  = sumR - dist;
     out.point  = closestOnCapsule - out.normal * cR;
     return true;
@@ -251,7 +217,7 @@ bool TestCapsuleCapsule(const RigidBody& a, const RigidBody& b, Contact& out) no
     pointA.y = std::clamp(centreB.y, centreA.y - a.shape.params.y, centreA.y + a.shape.params.y);
     pointB.y = std::clamp(pointA.y, centreB.y - b.shape.params.y, centreB.y + b.shape.params.y);
     const auto delta = pointB - pointA;
-    const float distance = Length(delta);
+    const float distance = delta.Length();
     const float radii = a.shape.params.x + b.shape.params.x;
     if (distance >= radii) return false;
     out.normal = distance > 1e-8f ? delta * (1.0f / distance) : Math::Vec3{1.0f, 0.0f, 0.0f};
@@ -308,57 +274,6 @@ bool TestCollision(const RigidBody& a, const RigidBody& b, Contact& out) noexcep
 }
 
 // ─── Ray intersection helpers ────────────────────────────────────────────────
-
-bool RaySphere(const Math::Vec3& origin, const Math::Vec3& dir,
-               const Math::Vec3& centre, float radius,
-               float& outDist) noexcept
-{
-    Math::Vec3 oc = origin - centre;
-    float b = Dot(oc, dir);
-    float c = Dot(oc, oc) - radius * radius;
-
-    float disc = b * b - c;
-    if (disc < 0.0f) return false;
-
-    float sqrtDisc = std::sqrt(disc);
-    float t = -b - sqrtDisc;
-    if (t < 0.0f) t = -b + sqrtDisc;
-    if (t < 0.0f) return false;
-
-    outDist = t;
-    return true;
-}
-
-bool RayAABB(const Math::Vec3& origin, const Math::Vec3& dir,
-             const AABB& box, float& outDist) noexcept
-{
-    float tMin = 0.0f;
-    float tMax = 1e30f;
-
-    auto slab = [&](float o, float d, float bmin, float bmax) -> bool
-    {
-        if (std::abs(d) < 1e-8f)
-            return (o >= bmin && o <= bmax);
-
-        float t1 = (bmin - o) / d;
-        float t2 = (bmax - o) / d;
-        if (t1 > t2) std::swap(t1, t2);
-
-        tMin = std::max(tMin, t1);
-        tMax = std::min(tMax, t2);
-        return tMin <= tMax;
-    };
-
-    if (!slab(origin.x, dir.x, box.min.x, box.max.x)) return false;
-    if (!slab(origin.y, dir.y, box.min.y, box.max.y)) return false;
-    if (!slab(origin.z, dir.z, box.min.z, box.max.z)) return false;
-
-    if (tMin < 0.0f) tMin = tMax;
-    if (tMin < 0.0f) return false;
-
-    outDist = tMin;
-    return true;
-}
 
 } // anonymous namespace
 
@@ -592,7 +507,7 @@ void PhysicsWorld::SolveContacts(float dt)
 
             // ── Velocity impulse ─────────────────────────────────────────────
             Math::Vec3 relVel = b->velocity - a->velocity;
-            float velAlongNormal = Dot(relVel, c.normal);
+            float velAlongNormal = relVel.Dot(c.normal);
 
             // Separating — don't resolve.
             if (velAlongNormal > 0.0f) continue;
@@ -611,13 +526,13 @@ void PhysicsWorld::SolveContacts(float dt)
 
             // ── Friction impulse (tangential) ────────────────────────────────
             relVel = b->velocity - a->velocity;
-            Math::Vec3 tangent = relVel - c.normal * Dot(relVel, c.normal);
-            float tangentLen = Length(tangent);
+            Math::Vec3 tangent = relVel - c.normal * relVel.Dot(c.normal);
+            float tangentLen = tangent.Length();
             if (tangentLen > 1e-6f)
             {
                 tangent = tangent * (1.0f / tangentLen);
 
-                float jt = -Dot(relVel, tangent) / invMassSum;
+                float jt = -relVel.Dot(tangent) / invMassSum;
 
                 // Coulomb friction clamp.
                 float mu = (a->friction + b->friction) * 0.5f;
@@ -651,7 +566,7 @@ RaycastHit PhysicsWorld::Raycast(const Math::Vec3& origin,
                                   const Math::Vec3& direction,
                                   float maxDistance) const
 {
-    Math::Vec3 dir = Normalize(direction);
+    Math::Vec3 dir = direction.NormalizedOrZero(1e-8f);
     RaycastHit closest{};
     closest.distance = maxDistance;
 
@@ -667,13 +582,16 @@ RaycastHit PhysicsWorld::Raycast(const Math::Vec3& origin,
         case ShapeType::Sphere:
         {
             Math::Vec3 centre = b.position + b.shape.offset;
-            hit = RaySphere(origin, dir, centre, b.shape.params.x, dist);
+            const auto boundary = Math::IntersectUnitRaySphere({origin, dir}, centre, b.shape.params.x);
+            hit = boundary.has_value();
+            if (hit) dist = *boundary;
             break;
         }
         case ShapeType::Box:
         {
-            AABB box = ComputeAABB(b);
-            hit = RayAABB(origin, dir, box, dist);
+            const auto interval = Math::IntersectRay({origin, dir}, ComputeAABB(b), 1e30f, 1e-8f);
+            hit = interval.has_value();
+            if (hit) dist = interval->enter;
             break;
         }
         case ShapeType::Capsule:
@@ -681,7 +599,9 @@ RaycastHit PhysicsWorld::Raycast(const Math::Vec3& origin,
             // Approximate capsule as sphere with max extent for raycasting.
             Math::Vec3 centre = b.position + b.shape.offset;
             float approxR = b.shape.params.x + b.shape.params.y;
-            hit = RaySphere(origin, dir, centre, approxR, dist);
+            const auto boundary = Math::IntersectUnitRaySphere({origin, dir}, centre, approxR);
+            hit = boundary.has_value();
+            if (hit) dist = *boundary;
             break;
         }
         }
@@ -696,7 +616,7 @@ RaycastHit PhysicsWorld::Raycast(const Math::Vec3& origin,
             if (b.shape.type == ShapeType::Sphere)
             {
                 Math::Vec3 centre = b.position + b.shape.offset;
-                closest.normal = Normalize(closest.point - centre);
+                closest.normal = (closest.point - centre).NormalizedOrZero(1e-8f);
             }
             else if (b.shape.type == ShapeType::Box)
             {
@@ -719,7 +639,7 @@ RaycastHit PhysicsWorld::Raycast(const Math::Vec3& origin,
             else
             {
                 Math::Vec3 centre = b.position + b.shape.offset;
-                closest.normal = Normalize(closest.point - centre);
+                closest.normal = (closest.point - centre).NormalizedOrZero(1e-8f);
             }
         }
     }

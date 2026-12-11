@@ -4,6 +4,8 @@
 
 #include "SagaEditor/Viewport/ViewportRay.h"
 
+#include "SagaEngine/Math/Geometry3.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -169,29 +171,7 @@ IntersectRaySphere(const ViewportRay& ray,
         return std::nullopt;
     }
 
-    const Vec3 oc{
-        ray.origin.x - centre.x,
-        ray.origin.y - centre.y,
-        ray.origin.z - centre.z,
-    };
-
-    // Quadratic coefficients for `||o + t·d - c||² = r²` with d
-    // unit-length: t² + 2·(d·oc)·t + (oc·oc - r²) = 0.
-    const float b   = ray.direction.Dot(oc);
-    const float c   = oc.Dot(oc) - radius * radius;
-    const float det = b * b - c;
-    if (det < 0.0f)
-    {
-        return std::nullopt;
-    }
-
-    const float sqrtDet = std::sqrt(det);
-    const float tNear   = -b - sqrtDet;
-    const float tFar    = -b + sqrtDet;
-
-    if (tNear >= 0.0f) return tNear;
-    if (tFar  >= 0.0f) return tFar;
-    return std::nullopt;
+    return SagaEngine::Math::IntersectUnitRaySphere({ray.origin, ray.direction}, centre, radius);
 }
 
 // ─── Closest Point Ray ↔ Segment ──────────────────────────────────────────────

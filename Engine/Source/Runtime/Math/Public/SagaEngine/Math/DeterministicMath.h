@@ -35,6 +35,9 @@
 #include "SagaEngine/Math/MathConstants.h"
 
 #include <cstdint>
+#include <initializer_list>
+#include <limits>
+#include <optional>
 
 namespace SagaEngine::Math::Deterministic
 {
@@ -77,13 +80,22 @@ using Fixed16 = std::int32_t;
 /// Scale applied when converting between float and Fixed16.
 inline constexpr std::int32_t kFixed16Scale = 1 << 16;
 
-/// Convert a float to Q16.16 fixed-point.  Rounds to nearest even.
+/// Arithmetic saturates at the Q16.16 limits on overflow.
+[[nodiscard]] constexpr Fixed16 Saturate(std::int64_t value) noexcept
+{
+    constexpr auto low = std::numeric_limits<Fixed16>::min();
+    constexpr auto high = std::numeric_limits<Fixed16>::max();
+    return value < low ? low : value > high ? high : static_cast<Fixed16>(value);
+}
+
+/// Nearest value, ties away from zero. NaN converts to zero.
 [[nodiscard]] constexpr Fixed16 ToFixed16(float value) noexcept
 {
-    // Multiply then round — biasing with 0.5 keeps symmetry around zero.
-    return static_cast<Fixed16>(value >= 0.0f
-        ? (value * kFixed16Scale + 0.5f)
-        : (value * kFixed16Scale - 0.5f));
+    const double scaled = static_cast<double>(value) * kFixed16Scale;
+    if (scaled != scaled) return 0;
+    if (scaled >= std::numeric_limits<Fixed16>::max()) return std::numeric_limits<Fixed16>::max();
+    if (scaled <= std::numeric_limits<Fixed16>::min()) return std::numeric_limits<Fixed16>::min();
+    return static_cast<Fixed16>(scaled >= 0 ? scaled + 0.5 : scaled - 0.5);
 }
 
 /// Convert a Q16.16 value back to float.  Exact for values that fit.
@@ -95,15 +107,43 @@ inline constexpr std::int32_t kFixed16Scale = 1 << 16;
 /// Add two Q16.16 values.  Integer addition is bit-identical on every CPU.
 [[nodiscard]] constexpr Fixed16 Add(Fixed16 a, Fixed16 b) noexcept
 {
-    return a + b;
+    return Saturate(static_cast<std::int64_t>(a) + b);
 }
 
 /// Multiply two Q16.16 values using a widened intermediate so the
 /// fractional bits are preserved.  Deterministic across all targets.
 [[nodiscard]] constexpr Fixed16 Multiply(Fixed16 a, Fixed16 b) noexcept
 {
-    return static_cast<Fixed16>((static_cast<std::int64_t>(a) *
+    return Saturate((static_cast<std::int64_t>(a) *
                                  static_cast<std::int64_t>(b)) >> 16);
+}
+
+[[nodiscard]] constexpr Fixed16 Subtract(Fixed16 a, Fixed16 b) noexcept
+{
+    return Saturate(static_cast<std::int64_t>(a) - b);
+}
+
+/// Quotient truncated toward zero; a zero divisor has no result.
+[[nodiscard]] constexpr std::optional<Fixed16> Divide(Fixed16 a, Fixed16 b) noexcept
+{
+    if (b == 0) return {};
+    return Saturate(static_cast<std::int64_t>(a) * kFixed16Scale / b);
+}
+
+namespace Detail
+{
+/// Signed Q32.32 terms from up to four products. Splitting before summation
+/// preserves cancellation and prevents overflow even at the Fixed16 limits.
+[[nodiscard]] constexpr Fixed16 SumProducts(std::initializer_list<std::int64_t> terms) noexcept
+{
+    std::int64_t whole = 0, remainder = 0;
+    for (const auto term : terms)
+    {
+        whole += term >> 16;
+        remainder += term & 0xffff;
+    }
+    return Saturate(whole + (remainder >> 16));
+}
 }
 
 } // namespace SagaEngine::Math::Deterministic

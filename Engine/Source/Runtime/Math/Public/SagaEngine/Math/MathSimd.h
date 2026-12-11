@@ -155,6 +155,18 @@ inline void Store(float* aligned16, Simd4f value) noexcept
 #endif
 }
 
+/// Store four values at an arbitrary address.
+inline void StoreU(float* out, Simd4f value) noexcept
+{
+#if defined(SAGA_SIMD_SSE) || defined(SAGA_SIMD_AVX2)
+    _mm_storeu_ps(out, value);
+#elif defined(SAGA_SIMD_NEON)
+    vst1q_f32(out, value);
+#else
+    Store(out, value);
+#endif
+}
+
 /// Fused multiply-add: (a * b) + c.  On AVX2 / NEON this compiles to a single
 /// instruction; on older SSE it decays to separate mul + add.
 [[nodiscard]] inline Simd4f Mad(Simd4f a, Simd4f b, Simd4f c) noexcept

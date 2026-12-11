@@ -20,3 +20,6 @@
 #include "SagaEngine/Math/Vec3.h"
 #include "SagaEngine/Math/Quat.h"
 #include "SagaEngine/Math/Transform.h"
+#include "SagaEngine/Math/Geometry2.h"
+#include "SagaEngine/Math/Geometry3.h"
+#include "SagaEngine/Math/CubicCurve3.h"

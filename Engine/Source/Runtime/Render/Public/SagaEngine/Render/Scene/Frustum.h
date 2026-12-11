@@ -40,7 +40,7 @@ struct Plane
     [[nodiscard]] constexpr float SignedDistance(
         const ::SagaEngine::Math::Vec3& p) const noexcept
     {
-        return normal.x * p.x + normal.y * p.y + normal.z * p.z + d;
+        return normal.Dot(p) + d;
     }
 };
 

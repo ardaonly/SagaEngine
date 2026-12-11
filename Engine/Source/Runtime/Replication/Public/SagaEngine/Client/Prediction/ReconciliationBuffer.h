@@ -182,8 +182,7 @@ public:
             if (!predictedAtAck)
                 return positionErrorThresholdSq + 1.0f;
 
-            const auto delta = predictedAtAck->position - ack.position;
-            return delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
+            return predictedAtAck->position.DistanceSqTo(ack.position);
         }();
 
         const bool needsRewind = errorSq > positionErrorThresholdSq;

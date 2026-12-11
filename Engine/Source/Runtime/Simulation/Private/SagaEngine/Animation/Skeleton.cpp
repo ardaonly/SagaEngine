@@ -16,9 +16,7 @@ void Skeleton::ComputeRestPose(Math::Mat4* outWorldMatrices) const noexcept
         const auto& j = joints[i];
 
         // Local transform: T * R * S
-        Math::Mat4 local = Math::Mat4::FromTranslation(j.restPosition)
-                         * Math::Mat4::FromQuat(j.restRotation)
-                         * Math::Mat4::FromScale(j.restScale);
+        Math::Mat4 local = Math::Mat4::FromTransform({j.restPosition, j.restRotation, j.restScale});
 
         if (j.parent != kNoParent && j.parent < i)
             outWorldMatrices[i] = outWorldMatrices[j.parent] * local;
