@@ -10,6 +10,7 @@ saga_add_runtime_module(Math
         Private/SagaEngine/Math/MathGLMBridge.cpp
         Private/SagaEngine/Math/Quat.cpp
         Private/SagaEngine/Math/Transform.cpp
+        Private/SagaEngine/Math/TriangleBvh.cpp
         Private/SagaEngine/Math/Vec3.cpp
         Private/SagaEngine/Math/VectorProducts.h
         Public/SagaEngine/Math/DeterministicMath.h
@@ -29,6 +30,7 @@ saga_add_runtime_module(Math
         Public/SagaEngine/Math/MathSimd.h
         Public/SagaEngine/Math/Quat.h
         Public/SagaEngine/Math/Transform.h
+        Public/SagaEngine/Math/TriangleBvh.h
         Public/SagaEngine/Math/Vec3.h
 )
 
@@ -40,6 +42,7 @@ saga_register_module_tests(Math
         Tests/FromToRotationTests.cpp
         Tests/GeometryTests.cpp
         Tests/RoundShapeTests.cpp
+        Tests/TriangleBvhTests.cpp
         Tests/Vec3Tests.cpp
     LABELS unit runtime math
 )

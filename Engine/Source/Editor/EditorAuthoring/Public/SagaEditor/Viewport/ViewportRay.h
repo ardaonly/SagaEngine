@@ -6,7 +6,7 @@
 
 #include "SagaEditor/Viewport/ViewportCamera.h"
 
-#include "SagaEngine/Math/Geometry3.h"
+#include "SagaEngine/Math/TriangleBvh.h"
 #include "SagaEngine/Math/Transform.h"
 #include <cstdint>
 #include <vector>
@@ -130,9 +130,7 @@ public:
         const SagaEngine::Math::Transform& transform, float minDistance, float maxDistance) const noexcept;
 
 private:
-    std::vector<Vec3> positions_;
-    std::vector<std::uint32_t> indices_;
-    SagaEngine::Math::Aabb3 bounds_{};
+    SagaEngine::Math::TriangleBvh mesh_;
 };
 
 } // namespace SagaEditor

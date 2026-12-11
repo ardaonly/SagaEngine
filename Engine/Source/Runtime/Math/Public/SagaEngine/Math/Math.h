@@ -23,5 +23,6 @@
 #include "SagaEngine/Math/Geometry2.h"
 #include "SagaEngine/Math/Geometry3.h"
 #include "SagaEngine/Math/SurfaceQueries.h"
+#include "SagaEngine/Math/TriangleBvh.h"
 #include "SagaEngine/Math/Motion.h"
 #include "SagaEngine/Math/CubicCurve3.h"

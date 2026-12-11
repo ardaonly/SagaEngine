@@ -6,7 +6,6 @@
 
 #include "SagaEngine/Math/SurfaceQueries.h"
 
-#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -171,46 +170,17 @@ ClosestRayToSegment(const ViewportRay& ray,
 }
 
 ViewportPickMesh::ViewportPickMesh(std::vector<Vec3> positions, std::vector<std::uint32_t> indices)
-    : positions_(std::move(positions)), indices_(std::move(indices))
+    : mesh_(std::move(positions), std::move(indices))
 {
-    if (positions_.empty()) return;
-    bounds_ = {positions_.front(), positions_.front()};
-    for (const auto& p : positions_)
-    {
-        auto& lo = bounds_.min;
-        auto& hi = bounds_.max;
-        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
-        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
-    }
 }
 
 std::optional<MeshSurfaceHit> ViewportPickMesh::Intersect(const ViewportRay& viewRay,
     const SagaEngine::Math::Transform& transform, float minDistance, float maxDistance) const noexcept
 {
-    namespace Math = SagaEngine::Math;
-    const auto origin = transform.InverseTransformPoint(viewRay.origin);
-    const auto direction = transform.InverseTransformVector(viewRay.direction);
-    const bool local = origin && direction;
-    // Do not normalize the transformed direction: t stays in world-distance units.
-    const Math::Ray3 ray = local ? Math::Ray3{*origin, *direction}
-                                : Math::Ray3{viewRay.origin, viewRay.direction};
-    if (local && !Math::IntersectRay(ray, bounds_, maxDistance)) return {};
-    std::optional<MeshSurfaceHit> nearest;
-    for (std::size_t i = 0; i + 2 < indices_.size(); i += 3)
-    {
-        const auto a = indices_[i], b = indices_[i + 1], c = indices_[i + 2];
-        if (std::max({a, b, c}) >= positions_.size()) continue;
-        Math::Triangle3 triangle{positions_[a], positions_[b], positions_[c]};
-        // Singular scale can still leave a visible planar surface.
-        if (!local)
-            triangle = {transform.TransformPoint(triangle.a), transform.TransformPoint(triangle.b),
-                        transform.TransformPoint(triangle.c)};
-        const auto hit = Math::IntersectTriangle(ray, triangle);
-        if (hit && hit->t >= minDistance && hit->t <= maxDistance &&
-            (!nearest || hit->t < nearest->distance))
-            nearest = MeshSurfaceHit{i / 3, hit->t, hit->weights};
-    }
-    return nearest;
+    const auto hit = mesh_.IntersectTransformed({viewRay.origin, viewRay.direction},
+                                                transform, minDistance, maxDistance);
+    if (!hit) return {};
+    return MeshSurfaceHit{hit->triangleIndex, hit->t, hit->weights};
 }
 
 } // namespace SagaEditor

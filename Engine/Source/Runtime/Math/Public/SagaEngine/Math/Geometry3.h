@@ -50,8 +50,10 @@ struct RayInterval
         if (!std::isfinite(origin) || !std::isfinite(direction) || !(lo <= hi)) return false;
         if (direction == 0 || std::abs(direction) < parallelTolerance)
             return origin >= lo && origin <= hi;
-        float near = (lo - origin) / direction;
-        float far = (hi - origin) / direction;
+        // Round only the final parameter, as IntersectTriangle does. Rounding
+        // the subtraction too can reject a face exactly at a BVH clip limit.
+        float near = float((double(lo) - origin) / direction);
+        float far = float((double(hi) - origin) / direction);
         if (near > far) std::swap(near, far);
         range.enter = std::max(range.enter, near);
         range.exit = std::min(range.exit, far);

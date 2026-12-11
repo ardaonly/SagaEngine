@@ -378,6 +378,40 @@ TEST(ViewportRayTest, MeshPicksClosestTriangleAndReusesScaledGeometry)
     EXPECT_FLOAT_EQ(flattened->distance, 10);
 }
 
+TEST(ViewportRayTest, MeshTreeIsReusedAcrossRotatedMirroredAndFlatInstances)
+{
+    using SagaEngine::Math::Quat;
+    using SagaEngine::Math::Transform;
+    std::vector<Vec3> positions;
+    std::vector<std::uint32_t> indices;
+    for (std::uint32_t i = 0; i < 24; ++i)
+    {
+        const float z = float(i);
+        positions.insert(positions.end(), {{0, 0, z}, {1, 0, z}, {0, 1, z}});
+        indices.insert(indices.end(), {3 * i, 3 * i + 1, 3 * i + 2});
+    }
+    const ViewportPickMesh mesh(positions, indices);
+    const Transform instance{{1, 3, -4}, Quat::FromEuler(0.2f, 0.7f, 0.1f), {-2, 3, 0.5f}};
+    const ViewportRay ray{instance.TransformPoint({0.25f, 0.25f, 30}),
+                          instance.TransformDirection(Vec3::Forward())};
+    const auto hit = mesh.Intersect(ray, instance, 4.25f, 20);
+    ASSERT_TRUE(hit);
+    EXPECT_EQ(hit->triangleIndex, 21u);
+    EXPECT_NEAR(hit->distance, 4.5f, 1e-4f);
+    EXPECT_TRUE(VecApprox(hit->weights, {0.5f, 0.25f, 0.25f}));
+
+    Transform flat;
+    flat.scale.z = 0;
+    const ViewportRay front{{0.25f, 0.25f, 30}, Vec3::Forward()};
+    const auto planar = mesh.Intersect(front, flat, 30, 30);
+    ASSERT_TRUE(planar);
+    EXPECT_EQ(planar->triangleIndex, 0u);
+    const auto original = mesh.Intersect(front, {}, 0, 30);
+    ASSERT_TRUE(original);
+    EXPECT_EQ(original->triangleIndex, 23u);
+    EXPECT_EQ(original->distance, 7.f);
+}
+
 TEST(ViewportRayTest, PixelSweepAcrossDiagonalKeepsWorldPositionContinuous)
 {
     const ViewportPickMesh mesh({{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}}, {0,1,2, 0,2,3});
