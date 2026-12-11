@@ -106,8 +106,7 @@ bool ServerConnection::Send(const uint8_t* data, std::size_t size)
     std::vector<uint8_t> buf(size);
     std::memcpy(buf.data(), data, size);
 
-    EnqueueSend(std::move(buf));
-    return true;
+    return EnqueueSend(std::move(buf));
 }
 
 bool ServerConnection::Send(const Packet& packet)
@@ -116,11 +115,10 @@ bool ServerConnection::Send(const Packet& packet)
     if (serialized.empty())
         return false;
 
-    EnqueueSend(std::vector<uint8_t>(serialized.begin(), serialized.end()));
-    return true;
+    return EnqueueSend(std::vector<uint8_t>(serialized.begin(), serialized.end()));
 }
 
-void ServerConnection::EnqueueSend(std::vector<uint8_t> data)
+bool ServerConnection::EnqueueSend(std::vector<uint8_t> data)
 {
     std::lock_guard<std::mutex> lock(m_sendMutex);
 
@@ -131,7 +129,7 @@ void ServerConnection::EnqueueSend(std::vector<uint8_t> data)
                  static_cast<unsigned long long>(m_clientId),
                  m_sendQueueBytes,
                  data.size());
-        return;
+        return false;
     }
 
     m_sendQueueBytes += data.size();
@@ -139,6 +137,7 @@ void ServerConnection::EnqueueSend(std::vector<uint8_t> data)
 
     if (!m_sendActive)
         TryFlushSendQueue();
+    return true;
 }
 
 void ServerConnection::TryFlushSendQueue()

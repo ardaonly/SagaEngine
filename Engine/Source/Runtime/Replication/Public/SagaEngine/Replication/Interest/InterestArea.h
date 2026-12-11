@@ -87,6 +87,8 @@ public:
     void DestroyArea(AreaId areaId);
     
     void UpdateEntityPosition(EntityId entity, const Vector3& position);
+    void BindObserver(ClientId client, EntityId entity);
+    void UnbindObserver(ClientId client);
     void RemoveEntity(EntityId entity);
     
     std::vector<EntityId> GetVisibleEntities(ClientId client) const;
@@ -112,6 +114,7 @@ private:
     mutable std::mutex _mutex;
     
     std::unordered_map<AreaId, std::unique_ptr<InterestArea>> _areas;
+    std::unordered_map<ClientId, EntityId> _observerEntities;
     std::unordered_map<EntityId, Vector3> _entityPositions;
     std::unordered_map<EntityId, AreaId> _entityAreas;
     std::unordered_map<ClientId, std::unordered_set<AreaId>> _clientSubscriptions;

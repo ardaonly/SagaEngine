@@ -80,7 +80,7 @@ void DeltaSnapshotBuilder::PatchHeader(std::vector<uint8_t>& buf,
     assert(buf.size() >= kHeaderWireSize);
 
     const uint32_t payloadBytes =
-        static_cast<uint32_t>(buf.size() - kHeaderWireSize);
+        static_cast<uint32_t>(buf.size() - (m_schemaVersion ? kVersionedHeaderSize : kHeaderWireSize));
 
     std::size_t off = 0;
     std::memcpy(buf.data() + off, &m_header.version,     4); off += 4;
@@ -88,7 +88,9 @@ void DeltaSnapshotBuilder::PatchHeader(std::vector<uint8_t>& buf,
     std::memcpy(buf.data() + off, &m_header.sequence,    8); off += 8;
     std::memcpy(buf.data() + off, &m_header.ackSequence, 8); off += 8;
     std::memcpy(buf.data() + off, &entityCount,          4); off += 4;
-    std::memcpy(buf.data() + off, &payloadBytes,         4);
+    std::memcpy(buf.data() + off, &payloadBytes,         4); off += 4;
+    if (m_schemaVersion)
+        std::memcpy(buf.data() + off, &m_schemaVersion, 4);
 }
 
 void DeltaSnapshotBuilder::WriteEntityDelta(std::vector<uint8_t>& buf,
@@ -121,7 +123,7 @@ std::vector<std::vector<uint8_t>> DeltaSnapshotBuilder::Finalize()
 
     std::vector<uint8_t> current;
     current.reserve(kMaxSnapshotBytes);
-    current.resize(kHeaderWireSize, 0);
+    current.resize(m_schemaVersion ? kVersionedHeaderSize : kHeaderWireSize, 0);
 
     uint32_t entityCountInChunk = 0;
 
@@ -136,7 +138,7 @@ std::vector<std::vector<uint8_t>> DeltaSnapshotBuilder::Finalize()
             chunks.push_back(std::move(current));
 
             current.clear();
-            current.resize(kHeaderWireSize, 0);
+            current.resize(m_schemaVersion ? kVersionedHeaderSize : kHeaderWireSize, 0);
             entityCountInChunk = 0;
         }
 
@@ -188,6 +190,9 @@ bool DeltaSnapshotDecoder::Decode(const uint8_t* data, std::size_t size)
     if (!ReadLE(data, size, offset, m_header.ackSequence))  return false;
     if (!ReadLE(data, size, offset, m_header.entityCount))  return false;
     if (!ReadLE(data, size, offset, m_header.payloadBytes)) return false;
+
+    if (size - offset == sizeof(uint32_t) + static_cast<std::size_t>(m_header.payloadBytes))
+        offset += sizeof(uint32_t); // Schema-versioned header.
 
     if (m_header.version != kDeltaSnapshotVersion)
     {

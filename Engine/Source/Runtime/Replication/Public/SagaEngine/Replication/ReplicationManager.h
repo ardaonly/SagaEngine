@@ -54,7 +54,7 @@ struct ReplicationPriority
 {
     float    distanceScore{0.0f};
     float    importanceScore{0.0f};
-    uint32_t lastReplicatedTick{0};
+    uint64_t lastReplicatedTick{0};
 
     [[nodiscard]] float CalculateScore() const
     {
@@ -71,6 +71,7 @@ struct ClientReplicationState
     std::unordered_map<EntityId, std::vector<ComponentTypeId>>        pendingComponents;
     std::unordered_map<EntityId, ReplicationPriority>                 priorities;
 
+    uint64_t lastSentTick{0};
     uint64_t lastAckedSequence{0};
     bool     isDirty{false};
 };
@@ -110,6 +111,12 @@ public:
     void SetWorldState(Simulation::WorldState* world);
 
     void GatherDirtyEntities(float dt, bool force = false);
+    // The enqueue callback runs under the replication lock and must not re-enter
+    // this manager. A full transport queue leaves this client's updates pending.
+    bool SendZoneUpdates(ClientId clientId,
+                         const std::function<bool(const uint8_t*, std::size_t)>& tryEnqueue);
+    // Ordered zone transport. Advance once per simulation tick before sending to clients.
+    void GatherZoneUpdates(float dt, uint64_t serverTick);
     void SendUpdates(ClientId clientId,
                      std::function<void(const uint8_t*, std::size_t)> sendCallback);
 
@@ -149,7 +156,7 @@ private:
         std::vector<ComponentTypeId> components;
     };
 
-    [[nodiscard]] std::vector<PendingUpdate> CollectPendingUpdates(ClientId clientId);
+    [[nodiscard]] std::vector<PendingUpdate> CollectPendingUpdates(ClientId clientId, std::size_t budget);
     void ProcessEntityDelta(ClientReplicationState& clientState, EntityId entityId);
     bool CheckEntityAuthority(ClientId clientId, EntityId entityId) const;
     void RegisterRPCInternal(const RPCDefinition& def);

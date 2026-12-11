@@ -10,6 +10,8 @@
 #include "SagaEngine/Core/Log/Log.h"
 #include "SagaEngine/Diagnostics/DiagnosticSystem.hpp"
 
+#include "SagaEngine/ECS/Components/TransformComponent.h"
+
 #include <asio.hpp>
 #include <asio/steady_timer.hpp>
 
@@ -592,6 +594,7 @@ ZoneServer::TickMovementAuthority(uint64_t tickIndex, double fixedDelta)
         return report;
     }
 
+    std::lock_guard lock(m_movementAuthorityMutex);
     report = m_movementCommandIntake->Tick(
         tickIndex,
         static_cast<float>(fixedDelta));
@@ -599,32 +602,52 @@ ZoneServer::TickMovementAuthority(uint64_t tickIndex, double fixedDelta)
     if (m_movementDirtyReplicationBridge)
         m_movementDirtyReplicationBridge->RecordMovementTick(report, tickIndex);
 
-    {
-        std::lock_guard<std::mutex> lock(m_movementAuthorityMutex);
-        m_lastMovementTickReport = report;
-    }
+    m_lastMovementTickReport = report;
 
     return report;
 }
 
-void ZoneServer::FlushReplication(uint64_t /*tickIndex*/)
+void ZoneServer::FlushReplication(uint64_t tickIndex)
 {
     if (!m_replicationManager || !m_networkRuntime->connectionManager)
         return;
 
     const float dt = static_cast<float>(m_simTick->FixedDelta());
-    m_replicationManager->GatherDirtyEntities(dt);
+    {
+        // Disconnect and reassignment may run on an I/O thread.
+        std::lock_guard lock(m_movementAuthorityMutex);
+        for (const auto& intent : m_movementDirtyReplicationBridge->ConsumeDirtyMovementIntents())
+        {
+            const auto pos = m_movementCommandIntake->GetActorPosition(intent.entityId);
+            if (!pos) continue;
+            const Math::Vec3 current{pos->x, pos->y, pos->z};
+            if (m_worldState->IsAlive(intent.entityId) &&
+                ECS::ComponentRegistry::Instance().IsRegistered<ECS::TransformComponent>())
+            {
+                auto* transform = m_worldState->GetComponent<ECS::TransformComponent>(intent.entityId);
+                if (transform)
+                {
+                    transform->transform.position = current;
+                    transform->MarkPositionDirty();
+                }
+            }
+            m_interestManager->UpdateEntityPosition(intent.entityId, {current.x, current.y, current.z});
+            m_replicationManager->MarkComponentDirty(intent.entityId, ECS::TransformComponent::kTypeId);
+        }
+    }
+    m_replicationManager->GatherZoneUpdates(dt, tickIndex);
 
     m_networkRuntime->connectionManager->ForEachConnectedClient(
         [this](ClientId clientId,
                ConnectionSendFn sendFn)
         {
-            m_replicationManager->SendUpdates(clientId,
+            m_replicationManager->SendZoneUpdates(clientId,
                 [this, &sendFn](const uint8_t* data, std::size_t size)
                 {
-                    sendFn(data, size);
+                    if (!sendFn(data, size)) return false;
                     m_stats.totalPacketsSent.fetch_add(1, std::memory_order_relaxed);
                     m_stats.totalBytesSent.fetch_add(size, std::memory_order_relaxed);
+                    return true;
                 });
         });
 }
@@ -731,6 +754,7 @@ ZoneServer::RegisterControlledActor(
     if (!m_actorOwnershipRegistry || !m_movementCommandIntake)
         return SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult::NotFound;
 
+    std::lock_guard lock(m_movementAuthorityMutex);
     const auto result = m_actorOwnershipRegistry->RegisterOwnership(
         clientId,
         entityId,
@@ -746,6 +770,13 @@ ZoneServer::RegisterControlledActor(
     }
 
     RecordActiveControlledActorCount();
+    if (m_interestManager && m_replicationManager)
+    {
+        m_interestManager->UpdateEntityPosition(entityId,
+            {initialPosition.x, initialPosition.y, initialPosition.z});
+        m_interestManager->BindObserver(clientId, entityId);
+        m_replicationManager->RegisterEntityForReplication(entityId);
+    }
     RecordEntityCreatedLifecycle(clientId, entityId);
     return result;
 }
@@ -756,6 +787,7 @@ ZoneServer::UnregisterControlledActor(ClientId clientId)
     if (!m_actorOwnershipRegistry || !m_movementCommandIntake)
         return SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult::NotFound;
 
+    std::lock_guard lock(m_movementAuthorityMutex);
     const auto existingActor = m_actorOwnershipRegistry->FindByClient(clientId);
     const auto result = m_actorOwnershipRegistry->UnregisterClient(clientId);
     if (result == SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult::Unregistered)
@@ -764,6 +796,12 @@ ZoneServer::UnregisterControlledActor(ClientId clientId)
         RecordActiveControlledActorCount();
         if (existingActor.has_value())
         {
+            if (m_interestManager && m_replicationManager)
+            {
+                m_interestManager->UnbindObserver(clientId);
+                m_interestManager->RemoveEntity(existingActor->entityId);
+                m_replicationManager->UnregisterEntity(existingActor->entityId);
+            }
             RecordEntityDestroyedLifecycle(clientId, existingActor->entityId);
         }
     }

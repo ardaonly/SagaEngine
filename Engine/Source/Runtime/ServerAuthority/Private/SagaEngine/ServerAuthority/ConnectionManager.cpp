@@ -174,7 +174,8 @@ void ConnectionManager::ForEachConnectedClient(
             (const uint8_t* data, std::size_t size)
         {
             if (auto c = connWeak.lock())
-                c->Send(data, size);
+                return c->Send(data, size);
+            return false;
         };
 
         callback(clientId, std::move(sendFn));

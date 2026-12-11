@@ -7,6 +7,12 @@
 
 #include "SagaEngine/Input/Commands/InputCommandSerializer.h"
 
+#include "SagaEngine/Client/Replication/DeltaSnapshotWire.h"
+#include "SagaEngine/Client/Replication/EcsSnapshotApply.h"
+#include "SagaEngine/Client/Replication/PacketDemux.h"
+#include "SagaEngine/ECS/Components/TransformComponent.h"
+#include "SagaEngine/Simulation/WorldState.h"
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -226,4 +232,175 @@ TEST(MovementDirtyReplicationBridgeTests, NonMutatingAcceptedInputDoesNotProduce
     EXPECT_EQ(report.results[0].decision, AuthoritativeMovementDecision::Accepted);
     EXPECT_FALSE(report.results[0].dirty);
     EXPECT_EQ(server.GetPendingMovementDirtyReplicationIntentCountForTesting(), 0u);
+}
+
+TEST(MovementDirtyReplicationBridgeTests, ObserverAppliesOnlyVisibleAuthoritativeMovement)
+{
+    using namespace SagaEngine;
+    using namespace SagaEngine::Client::Replication;
+    ZoneServerConfig config = TestConfig();
+    config.tickRateHz = 16;
+    config.replicationRateHz = 8;
+    ZoneServer server(config);
+    ASSERT_TRUE(server.Initialize());
+    auto* replication = server.GetReplicationManager();
+    constexpr ClientId observer = 52;
+    constexpr ClientId distant = 63;
+    for (auto id : {kClient, observer, distant})
+        replication->AddClient(id);
+
+    auto& registry = ECS::ComponentRegistry::Instance();
+    if (!registry.IsRegistered<ECS::TransformComponent>())
+        registry.Register<ECS::TransformComponent>(1, "TransformComponent");
+
+    Simulation::WorldState clientWorld;
+    auto actor = clientWorld.CreateEntity();
+    auto* serverWorld = server.GetWorldState();
+    ASSERT_EQ(serverWorld->CreateEntity().id, actor.id);
+    serverWorld->AddComponent<ECS::TransformComponent>(actor.id, {});
+    auto& initial = clientWorld.AddComponent<ECS::TransformComponent>(actor.id, {});
+    initial.transform.scale.x = 3.5f;
+    ASSERT_EQ(server.RegisterControlledActor(kClient, actor.id, {}), ActorOwnershipResult::Registered);
+    ASSERT_EQ(server.RegisterControlledActor(observer, 110, {}), ActorOwnershipResult::Registered);
+    ASSERT_EQ(server.RegisterControlledActor(distant, 120, {2000, 0, 0}), ActorOwnershipResult::Registered);
+
+    AuthorityTable authority;
+    authority.Register(ECS::TransformComponent::kTypeId, ReplicationAuthority::ServerOwned);
+    SnapshotApplyPipeline pipeline;
+    ASSERT_TRUE(pipeline.Configure(&clientWorld, MakeFullSnapshotApplyFn(authority),
+                                   MakeDeltaSnapshotApplyFn(authority)));
+    auto demux = std::make_unique<PacketDemux>();
+    demux->Configure();
+    ApplyOutcome outcome = ApplyOutcome::InternalError;
+    demux->SetCallbacks({}, [&](DecodedDeltaSnapshot&& delta) {
+        outcome = pipeline.SubmitDelta(std::move(delta));
+    }, [&](const char* reason) { ADD_FAILURE() << reason; });
+
+    auto takePacket = [&](ClientId id) {
+        std::vector<uint8_t> bytes;
+        replication->SendZoneUpdates(id, [&](const uint8_t* data, size_t size) {
+            bytes.assign(data, data + size);
+            return true;
+        });
+        return bytes;
+    };
+    auto receive = [&](const std::vector<uint8_t>& bytes, uint64_t tick) {
+        Networking::Packet packet;
+        ASSERT_TRUE(Networking::Packet::Deserialize(bytes.data(), bytes.size(), packet));
+        ASSERT_EQ(packet.GetType(), PacketType::DeltaSnapshot);
+        ASSERT_TRUE(demux->Enqueue(static_cast<uint16_t>(packet.GetType()), packet.GetSequence(),
+                                  bytes.data() + Networking::PACKET_HEADER_SIZE, packet.GetPayloadSize(), tick));
+        demux->ProcessQueue(tick);
+    };
+    auto move = [&](uint32_t tick, float x) {
+        QueueInputFrame(server, kClient, NetworkCommand(tick, x, 0, tick));
+        server.ForceTick(1.0 / config.tickRateHz);
+    };
+    move(1, 1);
+    move(2, 1);
+    bool attempted = false;
+    EXPECT_FALSE(replication->SendZoneUpdates(observer, [&](const uint8_t*, size_t) {
+        attempted = true;
+        return false;
+    }));
+    ASSERT_TRUE(attempted);
+    auto first = takePacket(observer);
+    ASSERT_FALSE(first.empty());
+    ASSERT_TRUE(takePacket(distant).empty());
+    receive(first, 2);
+    ASSERT_EQ(outcome, ApplyOutcome::Ok);
+    auto authorityPosition = server.GetControlledActorPositionForTesting(actor.id);
+    ASSERT_TRUE(authorityPosition);
+    ASSERT_GT(authorityPosition->x, 0);
+    EXPECT_FLOAT_EQ(serverWorld->GetComponent<ECS::TransformComponent>(actor.id)->transform.position.x,
+                    authorityPosition->x);
+    auto* transform = clientWorld.GetComponent<ECS::TransformComponent>(actor.id);
+    ASSERT_NE(transform, nullptr);
+    EXPECT_FLOAT_EQ(transform->transform.position.x, authorityPosition->x);
+    EXPECT_FLOAT_EQ(transform->transform.scale.x, 3.5f);
+
+    move(3, -1);
+    move(4, -1);
+    auto second = takePacket(observer);
+    ASSERT_FALSE(second.empty());
+    receive(second, 4);
+    ASSERT_EQ(outcome, ApplyOutcome::Ok);
+    const float latest = server.GetControlledActorPositionForTesting(actor.id)->x;
+    EXPECT_FLOAT_EQ(transform->transform.position.x, latest);
+    receive(first, 5);
+    EXPECT_EQ(outcome, ApplyOutcome::DroppedOld);
+    EXPECT_FLOAT_EQ(transform->transform.position.x, latest);
+
+    QueueInputFrame(server, 9999, NetworkCommand(5, 1, 0, 5));
+    move(5, 0);
+    move(6, 0);
+    EXPECT_TRUE(takePacket(observer).empty());
+}
+
+
+TEST(MovementDirtyReplicationBridgeTests, PacketBudgetDefersVisibleMovementIndependentlyPerClient)
+{
+    using namespace SagaEngine;
+    using namespace SagaEngine::Client::Replication;
+    auto config = TestConfig();
+    config.tickRateHz = config.replicationRateHz = 16;
+    ZoneServer server(config);
+    ASSERT_TRUE(server.Initialize());
+    auto* replication = server.GetReplicationManager();
+    constexpr ClientId first = 71, second = 72;
+    for (ClientId observer : {first, second})
+    {
+        replication->AddClient(observer);
+        ASSERT_EQ(server.RegisterControlledActor(observer, static_cast<EntityId>(observer), {}),
+                  ActorOwnershipResult::Registered);
+    }
+    constexpr unsigned count = 30;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        ASSERT_EQ(server.RegisterControlledActor(1000 + i, 2000 + i, {}), ActorOwnershipResult::Registered);
+        QueueInputFrame(server, 1000 + i, NetworkCommand(1, 1, 0));
+    }
+
+    std::unordered_set<EntityId> received[2];
+    uint64_t baseline[2]{};
+    for (uint64_t tick = 1; tick <= 4; ++tick)
+    {
+        server.ForceTick(1.0 / config.tickRateHz);
+        for (unsigned i = 0; i < 2; ++i)
+        {
+            if (tick == 1 && i == 1) continue; // One client drains a tick later.
+            ClientId client = i == 0 ? first : second;
+            std::vector<uint8_t> packet;
+            replication->SendZoneUpdates(client, [&](const uint8_t* data, size_t size) {
+                packet.assign(data, data + size);
+                return true;
+            });
+            if (!packet.empty()) {
+                auto size = packet.size();
+                auto data = packet.data();
+                EXPECT_LE(size, 1200u);
+                Networking::Packet envelope;
+                ASSERT_TRUE(Networking::Packet::Deserialize(data, size, envelope));
+                ASSERT_EQ(envelope.GetType(), PacketType::DeltaSnapshot);
+                auto delta = DecodeDeltaWire(data + Networking::PACKET_HEADER_SIZE, envelope.GetPayloadSize());
+                ASSERT_TRUE(delta.success) << delta.error;
+                EXPECT_EQ(delta.decoded.baselineTick, baseline[i]);
+                EXPECT_EQ(delta.decoded.serverTick, tick);
+                baseline[i] = tick;
+                for (const auto& record : delta.decoded.entities)
+                {
+                    EXPECT_GE(record.entityId, 2000u);
+                    EXPECT_LT(record.entityId, 2000u + count);
+                    EXPECT_TRUE(received[i].insert(record.entityId).second);
+                }
+            }
+        }
+        if (tick == 1)
+        {
+            EXPECT_GT(received[0].size(), 0u);
+            EXPECT_LT(received[0].size(), count);
+        }
+    }
+    EXPECT_EQ(received[0].size(), count);
+    EXPECT_EQ(received[1], received[0]);
 }

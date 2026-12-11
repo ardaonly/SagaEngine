@@ -231,3 +231,48 @@ TEST_F(ReplicationTest, RemoveClient)
     _replication->RemoveClient(1);
     EXPECT_FALSE(_replication->HasClient(1));
 }
+
+
+TEST_F(ReplicationTest, OversizeBatchPreservesUnsentComponentIds)
+{
+    using SagaEngine::Networking::Packet;
+    constexpr unsigned count = 350;
+    _replication->AddClient(1);
+    auto entity = _world->CreateEntity();
+    _replication->RegisterEntityForReplication(entity.id);
+    for (unsigned i = 1; i <= count; ++i)
+        _replication->MarkComponentDirty(entity.id, i);
+    _replication->GatherDirtyEntities(0, true);
+
+    std::unordered_set<ComponentTypeId> delivered;
+    unsigned packets = 0;
+    for (unsigned attempt = 0; attempt < 3; ++attempt)
+    {
+        _replication->SendUpdates(1, [&](const uint8_t* data, size_t size) {
+            ++packets;
+            EXPECT_LE(size, 1200u);
+            Packet packet;
+            ASSERT_TRUE(Packet::Deserialize(data, size, packet));
+            size_t offset = 0;
+            uint32_t entities = 0;
+            ASSERT_TRUE(packet.Read(entities, offset));
+            ASSERT_EQ(entities, 1u);
+            EntityId id = 0;
+            uint16_t components = 0;
+            ASSERT_TRUE(packet.Read(id, offset));
+            ASSERT_EQ(id, entity.id);
+            ASSERT_TRUE(packet.Read(components, offset));
+            for (unsigned n = 0; n < components; ++n)
+            {
+                ComponentTypeId type = 0;
+                ASSERT_TRUE(packet.Read(type, offset));
+                EXPECT_TRUE(delivered.insert(type).second);
+            }
+            uint32_t trailerSize = 0;
+            ASSERT_TRUE(packet.Read(trailerSize, offset));
+            EXPECT_EQ(offset + trailerSize, packet.GetPayloadSize());
+        });
+    }
+    EXPECT_EQ(packets, 2u);
+    EXPECT_EQ(delivered.size(), count);
+}

@@ -150,7 +150,7 @@ private:
 
     // ── Send pipeline ─────────────────────────────────────────────────────────
 
-    void EnqueueSend(std::vector<uint8_t> data);
+    bool EnqueueSend(std::vector<uint8_t> data);
     void TryFlushSendQueue();
     void HandleSendComplete(const asio::error_code& ec, std::size_t bytes);
 

@@ -42,6 +42,8 @@ namespace SagaEngine::ECS {
 ///   kFieldCount = 3
 struct alignas(8) TransformComponent
 {
+    static constexpr std::uint16_t kTypeId = 1;
+
     // Field indices for partial dirty tracking.
     enum Field : unsigned
     {

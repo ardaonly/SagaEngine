@@ -11,6 +11,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
+#include <deque>
+#include "SagaEngine/ECS/Components/TransformComponent.h"
 
 namespace SagaEngine::Client::Replication {
 
@@ -202,7 +205,12 @@ DeltaSnapshotApplyFn MakeDeltaSnapshotApplyFn(const AuthorityTable& authority)
 {
     return [&authority](Simulation::WorldState& world, const DecodedDeltaSnapshot& delta) -> bool {
         // Decode the delta payload into a PatchJournal.
-        PatchJournal journal;
+        // The fixed journal is several MiB. Reuse one allocation on each apply thread.
+        static thread_local auto storage = std::make_unique<PatchJournal>();
+        auto& journal = *storage;
+        journal.Clear();
+        // Each write patch borrows its bytes until journal.Apply() completes.
+        std::deque<ECS::TransformComponent> mergedTransforms;
 
         // The delta payload uses the wire format:
         // [entityId:4][componentCount:2][typeId:2][dataLen:2][data:N]...
@@ -223,7 +231,7 @@ DeltaSnapshotApplyFn MakeDeltaSnapshotApplyFn(const AuthorityTable& authority)
             {
                 ComponentRemovePatch removePatch{};
                 removePatch.entityId = entityId;
-                journal.PushDespawn({entityId, 0});
+                if (!journal.PushDespawn({entityId, 0})) return false;
                 continue;
             }
 
@@ -258,7 +266,27 @@ DeltaSnapshotApplyFn MakeDeltaSnapshotApplyFn(const AuthorityTable& authority)
                 writePatch.typeId   = typeId;
                 writePatch.data     = payload;
                 writePatch.dataLen  = dataLen;
-                journal.PushWrite(writePatch);
+                if (typeId == ECS::TransformComponent::kTypeId &&
+                    dataLen == sizeof(ECS::TransformComponent))
+                {
+                    ECS::TransformComponent incoming{};
+                    std::memcpy(&incoming, payload, dataLen);
+                    const auto* block = world.GetBlock(typeId);
+                    if (incoming.dirty.bits == (uint64_t{1} << ECS::TransformComponent::kPosition) &&
+                        block && block->stride == dataLen)
+                    {
+                        auto slot = block->entityToSlot.find(entityId);
+                        if (slot != block->entityToSlot.end())
+                        {
+                            auto& merged = mergedTransforms.emplace_back();
+                            std::memcpy(&merged, block->data.data() + slot->second * block->stride, dataLen);
+                            merged.transform.position = incoming.transform.position;
+                            merged.MarkPositionDirty();
+                            writePatch.data = reinterpret_cast<const uint8_t*>(&merged);
+                        }
+                    }
+                }
+                if (!journal.PushWrite(writePatch)) return false;
 
                 payload += dataLen;
                 remaining -= dataLen;

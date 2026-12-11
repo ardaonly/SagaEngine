@@ -28,7 +28,7 @@ struct StandardComponentRegistrar
 
         // Core spatial component — required for cell splitting,
         // visibility graph queries, and client interpolation.
-        SAGA_REGISTER_COMPONENT(TransformComponent, 1);
+        SAGA_REGISTER_COMPONENT(TransformComponent, TransformComponent::kTypeId);
     }
 } g_standardComponentRegistrar;
 

@@ -212,14 +212,41 @@ std::vector<EntityId> InterestManager::GetEntitiesInArea(AreaId areaId) const {
     return result;
 }
 
+bool InterestManager::GetEntityPosition(EntityId entity, Vector3& outPos) const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    auto it = _entityPositions.find(entity);
+    if (it == _entityPositions.end()) return false;
+    outPos = it->second;
+    return true;
+}
+
+void InterestManager::BindObserver(ClientId client, EntityId entity) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _observerEntities[client] = entity;
+}
+
+void InterestManager::UnbindObserver(ClientId client) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _observerEntities.erase(client);
+}
+
 std::vector<EntityId> InterestManager::GetVisibleEntities(ClientId client) const {
     std::lock_guard<std::mutex> lock(_mutex);
     
     std::unordered_set<EntityId> visible;
     
     auto subIt = _clientSubscriptions.find(client);
+    auto observer = _observerEntities.find(client);
     if (subIt == _clientSubscriptions.end()) {
-        return {};
+        if (observer == _observerEntities.end()) return {};
+        auto origin = _entityPositions.find(observer->second);
+        if (origin == _entityPositions.end()) return {};
+        std::vector<EntityId> nearby;
+        for (const auto& [entity, position] : _entityPositions) {
+            if (origin->second.DistanceTo(position) <= _config.cullRadius)
+                nearby.push_back(entity);
+        }
+        return nearby;
     }
     
     for (AreaId areaId : subIt->second) {
@@ -231,7 +258,8 @@ std::vector<EntityId> InterestManager::GetVisibleEntities(ClientId client) const
         }
     }
     
-    auto posIt = _entityPositions.find(static_cast<EntityId>(client));
+    auto posIt = _entityPositions.find(observer != _observerEntities.end()
+        ? observer->second : static_cast<EntityId>(client));
     if (posIt != _entityPositions.end()) {
         const Vector3& clientPos = posIt->second;
         std::vector<EntityId> culled;

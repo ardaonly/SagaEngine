@@ -42,7 +42,7 @@ using SagaEngine::Networking::ConnectionId;
 // ─── ConnectionSendFn ─────────────────────────────────────────────────────────
 
 /// Send functor handed to the tick thread for zero-copy packet dispatch.
-using ConnectionSendFn = std::function<void(const uint8_t*, std::size_t)>;
+using ConnectionSendFn = std::function<bool(const uint8_t*, std::size_t)>;
 
 // ─── ConnectionManagerConfig ──────────────────────────────────────────────────
 

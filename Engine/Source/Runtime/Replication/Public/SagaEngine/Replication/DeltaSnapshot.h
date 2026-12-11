@@ -91,6 +91,7 @@ using ComponentSerializeFn = std::function<std::size_t(
 class DeltaSnapshotBuilder final
 {
 public:
+    DeltaSnapshotBuilder() = default;
     explicit DeltaSnapshotBuilder(ComponentSerializeFn serializeFn);
 
     DeltaSnapshotBuilder(const DeltaSnapshotBuilder&)            = delete;
@@ -100,6 +101,9 @@ public:
                        uint64_t serverTick,
                        uint64_t sequence,
                        uint64_t clientLastAckedSequence);
+
+    void SetSchemaVersion(uint32_t schemaVersion) { m_schemaVersion = schemaVersion; }
+    static constexpr std::size_t kVersionedHeaderSize = 40;
 
     void AddEntity(const EntityDelta& delta);
     void AddTombstone(EntityId entityId);
@@ -122,6 +126,7 @@ private:
     void PatchHeader(std::vector<uint8_t>& buf, uint32_t entityCount) const;
     void WriteEntityDelta(std::vector<uint8_t>& buf, const EntityDelta& delta) const;
 
+    uint32_t                 m_schemaVersion{0};
     ComponentSerializeFn     m_serializeFn;
     ClientId                 m_clientId{0};
     DeltaSnapshotHeader      m_header;

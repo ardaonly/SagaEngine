@@ -8,7 +8,11 @@
 #include "SagaEngine/Simulation/WorldState.h"
 #include "SagaEngine/Core/Log/Log.h"
 
+#include "SagaEngine/ECS/Components/TransformComponent.h"
+#include "SagaEngine/Replication/DeltaSnapshot.h"
+
 #include <algorithm>
+#include <cstring>
 #include <limits>
 
 namespace SagaEngine::Replication
@@ -25,8 +29,56 @@ struct ReplicationManager::Impl
     Simulation::AuthorityManager*      authorityManager{nullptr};
     Simulation::WorldState*            worldState{nullptr};
     Interest::InterestManager*         interestManager{nullptr};
+    uint64_t                           serverTick{0};
     bool                               isShutdown{false};
+
+    ComponentData ReadComponent(EntityId id, ComponentTypeId type) const;
+
 };
+
+ComponentData ReplicationManager::Impl::ReadComponent(EntityId id, ComponentTypeId type) const
+{
+    ComponentData result{type, {}};
+    if (type > std::numeric_limits<uint16_t>::max())
+        return result;
+
+    const auto* block = worldState ? worldState->GetBlock(type) : nullptr;
+    const uint8_t* source = nullptr;
+    if (block && block->stride <= kMaxSnapshotBytes)
+    {
+        auto slot = block->entityToSlot.find(id);
+        if (slot != block->entityToSlot.end())
+            source = block->data.data() + slot->second * block->stride;
+    }
+    if (type != ECS::TransformComponent::kTypeId)
+    {
+        if (source) result.bytes.assign(source, source + block->stride);
+        return result;
+    }
+
+    Interest::Vector3 pos;
+    if (!interestManager->GetEntityPosition(id, pos))
+        return result;
+    ECS::TransformComponent transform{};
+    if (source && block->stride == sizeof(transform))
+        std::memcpy(&transform, source, sizeof(transform));
+    transform.transform.position = {pos.x, pos.y, pos.z};
+    transform.dirty.Clear();
+    transform.MarkPositionDirty();
+    // The ECS apply contract uses block stride. Leave alignment bytes and
+    // unused fields initialized rather than copying native padding.
+    result.bytes.resize(sizeof(transform));
+    std::memcpy(result.bytes.data() + offsetof(ECS::TransformComponent, dirty), &transform.dirty,
+                sizeof(transform.dirty));
+    const auto& value = transform.transform;
+    constexpr size_t offset = offsetof(ECS::TransformComponent, transform);
+    static_assert(sizeof(value.position) == 3 * sizeof(float));
+    static_assert(sizeof(value.rotation) == 4 * sizeof(float));
+    std::memcpy(result.bytes.data() + offset + offsetof(Math::Transform, position), &value.position, sizeof(value.position));
+    std::memcpy(result.bytes.data() + offset + offsetof(Math::Transform, rotation), &value.rotation, sizeof(value.rotation));
+    std::memcpy(result.bytes.data() + offset + offsetof(Math::Transform, scale), &value.scale, sizeof(value.scale));
+    return result;
+}
 
 ReplicationManager::ReplicationManager()
     : _pimpl(std::make_unique<Impl>())
@@ -42,6 +94,8 @@ void ReplicationManager::Initialize(uint32_t maxClients)
 {
     std::lock_guard<std::mutex> lock(_stateMutex);
     _pimpl->isShutdown = false;
+    _pimpl->serverTick = 0;
+    _accumulator = 0.f;
     _pimpl->clientStates.reserve(maxClients);
     LOG_INFO("Replication", "Initialized (maxClients=%u)", maxClients);
 }
@@ -165,6 +219,15 @@ void ReplicationManager::MarkComponentDirty(EntityId entityId, ComponentTypeId c
         components.push_back(componentId);
 }
 
+void ReplicationManager::GatherZoneUpdates(float dt, uint64_t serverTick)
+{
+    {
+        std::lock_guard<std::mutex> lock(_stateMutex);
+        _pimpl->serverTick = serverTick;
+    }
+    GatherDirtyEntities(dt);
+}
+
 void ReplicationManager::GatherDirtyEntities(float dt, bool force)
 {
     if (!force)
@@ -189,7 +252,11 @@ void ReplicationManager::GatherDirtyEntities(float dt, bool force)
 
             auto& state = *statePtr;
 
-            ProcessEntityDelta(state, entityId);
+            // Zone delivery selects visibility once per client at send time.
+            if (!_pimpl->serverTick)
+                ProcessEntityDelta(state, entityId);
+            else if (!state.priorities.contains(entityId))
+                continue;
 
             auto& pending = state.pendingComponents[entityId];
             for (ComponentTypeId compType : componentTypes)
@@ -206,7 +273,7 @@ void ReplicationManager::GatherDirtyEntities(float dt, bool force)
 }
 
 std::vector<ReplicationManager::PendingUpdate>
-ReplicationManager::CollectPendingUpdates(ClientId clientId)
+ReplicationManager::CollectPendingUpdates(ClientId clientId, std::size_t budget)
 {
     std::vector<PendingUpdate> work;
 
@@ -265,26 +332,96 @@ ReplicationManager::CollectPendingUpdates(ClientId clientId)
         if (pendingIt == state.pendingComponents.end() || pendingIt->second.empty())
             continue;
 
-        PendingUpdate upd;
-        upd.entityId   = entityId;
-        upd.components = pendingIt->second;
-        work.push_back(std::move(upd));
-
-        state.pendingComponents.erase(pendingIt);
+        constexpr size_t header = sizeof(EntityId) + sizeof(uint16_t);
+        if (budget < header + sizeof(ComponentTypeId)) break;
+        auto& pending = pendingIt->second;
+        const size_t count = std::min(pending.size(), (budget - header) / sizeof(ComponentTypeId));
+        auto end = pending.begin() + count;
+        work.push_back({entityId, {pending.begin(), end}});
+        pending.erase(pending.begin(), end);
+        budget -= header + count * sizeof(ComponentTypeId);
+        if (pending.empty()) state.pendingComponents.erase(pendingIt);
     }
 
     state.isDirty = !state.pendingComponents.empty();
     return work;
 }
 
+bool ReplicationManager::SendZoneUpdates(ClientId clientId,
+    const std::function<bool(const uint8_t*, size_t)>& tryEnqueue)
+{
+    using namespace Networking;
+    std::lock_guard<std::mutex> lock(_stateMutex);
+    auto client = _pimpl->clientStates.find(clientId);
+    if (!tryEnqueue || _pimpl->isShutdown || !_pimpl->interestManager ||
+        client == _pimpl->clientStates.end())
+        return false;
+    auto& state = *client->second;
+    if (!state.isDirty || state.lastSentTick >= _pimpl->serverTick)
+        return false;
+
+    auto visible = _pimpl->interestManager->GetVisibleEntities(state.clientId);
+    std::erase_if(visible, [&](EntityId id) { return !state.pendingComponents.contains(id); });
+    std::sort(visible.begin(), visible.end(), [&](EntityId a, EntityId b) {
+        auto rank = [&](EntityId id) { return std::pair{state.priorities.at(id).lastReplicatedTick, id}; };
+        return rank(a) < rank(b);
+    });
+
+    DeltaSnapshotBuilder builder;
+    builder.BeginSnapshot(state.clientId, _pimpl->serverTick, _pimpl->serverTick, state.lastSentTick);
+    builder.SetSchemaVersion(1);
+    size_t bytes = DeltaSnapshotBuilder::kVersionedHeaderSize + PACKET_HEADER_SIZE;
+    std::vector<std::pair<EntityId, ComponentTypeId>> encoded;
+    for (EntityId id : visible)
+    {
+        EntityDelta delta;
+        delta.entityId = id;
+        for (ComponentTypeId type : state.pendingComponents.at(id))
+        {
+            auto component = _pimpl->ReadComponent(id, type);
+            const size_t size = component.bytes.size();
+            if (!size) continue;
+            const size_t cost = (delta.components.empty() ? 6u : 0u) + 4u + size;
+            if (cost > kMaxSnapshotBytes - bytes) continue;
+            delta.components.push_back(std::move(component));
+            encoded.emplace_back(id, type);
+            bytes += cost;
+        }
+        if (!delta.components.empty())
+            builder.AddEntity(delta);
+    }
+    if (encoded.empty()) return false;
+
+    const auto chunks = builder.Finalize();
+    const auto& payload = chunks.front();
+    Packet packet(PacketType::DeltaSnapshot);
+    packet.SetSequence(static_cast<uint32_t>(_pimpl->serverTick));
+    if (!packet.WriteBytes(payload.data(), payload.size())) return false;
+    const auto frame = packet.GetSerializedData();
+    if (!tryEnqueue(frame.data(), frame.size())) return false;
+
+    for (auto [id, type] : encoded)
+    {
+        auto& pending = state.pendingComponents.at(id);
+        std::erase(pending, type);
+        if (pending.empty()) state.pendingComponents.erase(id);
+        state.priorities.at(id).lastReplicatedTick = _pimpl->serverTick;
+        state.sentComponents[id].insert(type);
+    }
+    state.lastSentTick = _pimpl->serverTick;
+    state.isDirty = !state.pendingComponents.empty();
+    return true;
+}
+
 void ReplicationManager::SendUpdates(
     ClientId clientId,
     std::function<void(const uint8_t*, size_t)> sendCallback)
 {
-    if (_pimpl->isShutdown)
-        return;
-
+    if (!sendCallback) return;
     std::vector<PendingUpdate> work;
+    std::vector<uint8_t> trailer;
+    uint32_t trailerCount = 0;
+    bool hasTrailer = false;
     {
         std::lock_guard<std::mutex> lock(_stateMutex);
 
@@ -299,7 +436,38 @@ void ReplicationManager::SendUpdates(
         if (!it->second || !it->second->isDirty)
             return;
 
-        work = CollectPendingUpdates(clientId);
+        if (_pimpl->isShutdown) return;
+        size_t budget = kMaxSnapshotBytes - Networking::PACKET_HEADER_SIZE - sizeof(uint32_t);
+        hasTrailer = _pimpl->worldState || _pimpl->worldSnapshot;
+        if (hasTrailer)
+        {
+            budget -= sizeof(trailerCount);
+            // A trailer is optional. Never advertise bytes that did not fit, or
+            // attach an unfiltered world to a client's interest-filtered update.
+            if (!_pimpl->interestManager && _pimpl->worldState)
+            {
+                trailer = _pimpl->worldState->Serialize();
+                trailerCount = static_cast<uint32_t>(trailer.size());
+            }
+            else if (!_pimpl->interestManager && _pimpl->worldSnapshot)
+            {
+                auto ids = _pimpl->worldSnapshot->GetAllEntities();
+                if (ids.size() <= budget / sizeof(EntityId))
+                {
+                    trailerCount = static_cast<uint32_t>(ids.size());
+                    trailer.resize(ids.size() * sizeof(EntityId));
+                    if (!ids.empty()) std::memcpy(trailer.data(), ids.data(), trailer.size());
+                }
+            }
+            constexpr size_t minimumRecord = sizeof(EntityId) + sizeof(uint16_t) + sizeof(ComponentTypeId);
+            if (trailer.size() > budget - minimumRecord)
+            {
+                trailer.clear();
+                trailerCount = 0;
+            }
+            budget -= trailer.size();
+        }
+        work = CollectPendingUpdates(clientId, budget);
     }
 
     if (work.empty())
@@ -311,13 +479,6 @@ void ReplicationManager::SendUpdates(
 
     for (const auto& upd : work)
     {
-        if (updatePacket.GetTotalSize() > 1200)
-        {
-            LOG_DEBUG("Replication", "MTU limit reached for client %llu",
-                      static_cast<unsigned long long>(clientId));
-            break;
-        }
-
         updatePacket.Write(upd.entityId);
         updatePacket.Write(static_cast<uint16_t>(upd.components.size()));
 
@@ -325,19 +486,10 @@ void ReplicationManager::SendUpdates(
             updatePacket.Write(compType);
     }
 
-    if (_pimpl->worldState)
+    if (hasTrailer)
     {
-        const std::vector<uint8_t> snapshotBytes = _pimpl->worldState->Serialize();
-        updatePacket.Write(static_cast<uint32_t>(snapshotBytes.size()));
-        if (!snapshotBytes.empty())
-            updatePacket.WriteBytes(snapshotBytes.data(), snapshotBytes.size());
-    }
-    else if (_pimpl->worldSnapshot)
-    {
-        const std::vector<EntityId> entities = _pimpl->worldSnapshot->GetAllEntities();
-        updatePacket.Write(static_cast<uint32_t>(entities.size()));
-        for (EntityId entityId : entities)
-            updatePacket.Write(entityId);
+        updatePacket.Write(trailerCount);
+        if (!trailer.empty()) updatePacket.WriteBytes(trailer.data(), trailer.size());
     }
 
     const auto data = updatePacket.GetSerializedData();
