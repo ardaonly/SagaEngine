@@ -8,6 +8,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <functional>
+#include <stdexcept>
+#include <utility>
 
 namespace SagaEngine::Physics
 {
@@ -78,14 +81,6 @@ AABB ComputeAABB(const RigidBody& body) noexcept
     };
 }
 
-bool AABBOverlap(const AABB& a, const AABB& b) noexcept
-{
-    if (a.max.x < b.min.x || b.max.x < a.min.x) return false;
-    if (a.max.y < b.min.y || b.max.y < a.min.y) return false;
-    if (a.max.z < b.min.z || b.max.z < a.min.z) return false;
-    return true;
-}
-
 // ─── Narrowphase collision tests ─────────────────────────────────────────────
 
 /// Sphere vs Sphere.
@@ -110,13 +105,9 @@ bool TestSphereSphere(const RigidBody& a, const RigidBody& b, Contact& out) noex
 }
 
 /// Sphere vs Box (AABB).
-bool TestSphereBox(const RigidBody& sphere, const RigidBody& box, Contact& out) noexcept
+bool TestRoundedPointBox(const Math::Vec3& sPos, float radius, const Math::Vec3& bPos,
+                         const Math::Vec3& half, Contact& out) noexcept
 {
-    Math::Vec3 sPos = sphere.position + sphere.shape.offset;
-    Math::Vec3 bPos = box.position + box.shape.offset;
-    float radius = sphere.shape.params.x;
-    const auto& half = box.shape.params;
-
     // Closest point on AABB to sphere centre.
     Math::Vec3 local = sPos - bPos;
     Math::Vec3 clamped{
@@ -126,7 +117,7 @@ bool TestSphereBox(const RigidBody& sphere, const RigidBody& box, Contact& out) 
     };
 
     Math::Vec3 closest = bPos + clamped;
-    Math::Vec3 diff = sPos - closest;
+    Math::Vec3 diff = closest - sPos;
     float distSq = LengthSq(diff);
 
     if (distSq >= radius * radius) return false;
@@ -135,17 +126,17 @@ bool TestSphereBox(const RigidBody& sphere, const RigidBody& box, Contact& out) 
     // If sphere centre is inside box, push along the shortest axis.
     if (dist < 1e-8f)
     {
-        // Find the axis with smallest penetration.
+        // The solver moves the sphere opposite the normal, toward the nearest face.
         float dx = half.x - std::abs(local.x);
         float dy = half.y - std::abs(local.y);
         float dz = half.z - std::abs(local.z);
 
         if (dx <= dy && dx <= dz)
-            out.normal = { (local.x >= 0.0f ? 1.0f : -1.0f), 0.0f, 0.0f };
+            out.normal = { (local.x >= 0.0f ? -1.0f : 1.0f), 0.0f, 0.0f };
         else if (dy <= dz)
-            out.normal = { 0.0f, (local.y >= 0.0f ? 1.0f : -1.0f), 0.0f };
+            out.normal = { 0.0f, (local.y >= 0.0f ? -1.0f : 1.0f), 0.0f };
         else
-            out.normal = { 0.0f, 0.0f, (local.z >= 0.0f ? 1.0f : -1.0f) };
+            out.normal = { 0.0f, 0.0f, (local.z >= 0.0f ? -1.0f : 1.0f) };
 
         out.depth = radius + std::min({ dx, dy, dz });
     }
@@ -155,8 +146,16 @@ bool TestSphereBox(const RigidBody& sphere, const RigidBody& box, Contact& out) 
         out.depth  = radius - dist;
     }
 
+    if (dist < 1e-8f)
+        closest = sPos - out.normal * (out.depth - radius);
     out.point = closest;
     return true;
+}
+
+bool TestSphereBox(const RigidBody& sphere, const RigidBody& box, Contact& out) noexcept
+{
+    return TestRoundedPointBox(sphere.position + sphere.shape.offset, sphere.shape.params.x,
+                               box.position + box.shape.offset, box.shape.params, out);
 }
 
 /// Box vs Box (AABB vs AABB — separating axis test).
@@ -213,16 +212,51 @@ bool TestSphereCapsule(const RigidBody& sphere, const RigidBody& capsule, Contac
     float projY = std::clamp(sPos.y - cPos.y, -cH, cH);
     Math::Vec3 closestOnCapsule = { cPos.x, cPos.y + projY, cPos.z };
 
-    Math::Vec3 diff = sPos - closestOnCapsule;
+    Math::Vec3 diff = closestOnCapsule - sPos;
     float distSq = LengthSq(diff);
     float sumR = sR + cR;
 
     if (distSq >= sumR * sumR) return false;
 
     float dist = std::sqrt(distSq);
-    out.normal = (dist > 1e-8f) ? Normalize(diff) : Math::Vec3{ 0.0f, 1.0f, 0.0f };
+    out.normal = (dist > 1e-8f) ? Normalize(diff) : Math::Vec3{ 1.0f, 0.0f, 0.0f };
     out.depth  = sumR - dist;
-    out.point  = closestOnCapsule + out.normal * cR;
+    out.point  = closestOnCapsule - out.normal * cR;
+    return true;
+}
+
+// Moving the vertical capsule segment against the box is equivalent to
+// moving its centre against a box expanded by the segment half-height.
+bool TestCapsuleBox(const RigidBody& capsule, const RigidBody& box, Contact& out) noexcept
+{
+    const auto centre = capsule.position + capsule.shape.offset;
+    const auto boxCentre = box.position + box.shape.offset;
+    auto half = box.shape.params;
+    half.y += capsule.shape.params.y;
+    if (!TestRoundedPointBox(centre, capsule.shape.params.x, boxCentre, half, out))
+        return false;
+
+    const auto boxMin = boxCentre - box.shape.params;
+    const auto boxMax = boxCentre + box.shape.params;
+    out.point.y = std::clamp(out.point.y, boxMin.y, boxMax.y);
+    return true;
+}
+
+bool TestCapsuleCapsule(const RigidBody& a, const RigidBody& b, Contact& out) noexcept
+{
+    const auto centreA = a.position + a.shape.offset;
+    const auto centreB = b.position + b.shape.offset;
+    auto pointA = centreA;
+    auto pointB = centreB;
+    pointA.y = std::clamp(centreB.y, centreA.y - a.shape.params.y, centreA.y + a.shape.params.y);
+    pointB.y = std::clamp(pointA.y, centreB.y - b.shape.params.y, centreB.y + b.shape.params.y);
+    const auto delta = pointB - pointA;
+    const float distance = Length(delta);
+    const float radii = a.shape.params.x + b.shape.params.x;
+    if (distance >= radii) return false;
+    out.normal = distance > 1e-8f ? delta * (1.0f / distance) : Math::Vec3{1.0f, 0.0f, 0.0f};
+    out.depth = radii - distance;
+    out.point = pointA + out.normal * (a.shape.params.x - out.depth * 0.5f);
     return true;
 }
 
@@ -260,8 +294,16 @@ bool TestCollision(const RigidBody& a, const RigidBody& b, Contact& out) noexcep
         return hit;
     }
 
-    // TODO: Capsule vs Box, Capsule vs Capsule — approximate with sphere for now.
-    // Fallback: treat both as spheres using max extent.
+    if (tA == ShapeType::Capsule && tB == ShapeType::Box)
+        return TestCapsuleBox(a, b, out);
+    if (tA == ShapeType::Box && tB == ShapeType::Capsule)
+    {
+        const bool hit = TestCapsuleBox(b, a, out);
+        if (hit) out.normal = out.normal * -1.0f;
+        return hit;
+    }
+    if (tA == ShapeType::Capsule && tB == ShapeType::Capsule)
+        return TestCapsuleCapsule(a, b, out);
     return false;
 }
 
@@ -334,6 +376,7 @@ PhysicsWorld::PhysicsWorld(const PhysicsWorldConfig& cfg)
 
 BodyId PhysicsWorld::AddBody(const RigidBodyDesc& desc)
 {
+    if (m_nextId == 0) throw std::overflow_error("Physics body ID space exhausted");
     RigidBody body{};
     body.id          = static_cast<BodyId>(m_nextId++);
     body.type        = desc.type;
@@ -353,49 +396,51 @@ BodyId PhysicsWorld::AddBody(const RigidBodyDesc& desc)
                  ? (1.0f / desc.mass)
                  : 0.0f;
 
-    // Try to reuse an inactive slot.
-    for (auto& slot : m_bodies)
+    const auto slot = m_freeSlots.empty() ? m_bodies.size() : m_freeSlots.front();
+    if (m_freeSlots.empty())
+        m_bodies.emplace_back();
+    try
     {
-        if (!slot.active)
-        {
-            slot = body;
-            ++m_activeCount;
-            return body.id;
-        }
+        m_slots.emplace(body.id, slot);
     }
-
-    m_bodies.push_back(body);
+    catch (...)
+    {
+        if (m_freeSlots.empty()) m_bodies.pop_back();
+        throw;
+    }
+    if (!m_freeSlots.empty())
+    {
+        std::pop_heap(m_freeSlots.begin(), m_freeSlots.end(), std::greater<>{});
+        m_freeSlots.pop_back();
+    }
+    m_bodies[slot] = body;
     ++m_activeCount;
     return body.id;
 }
 
 void PhysicsWorld::RemoveBody(BodyId id)
 {
-    for (auto& b : m_bodies)
-    {
-        if (b.id == id && b.active)
-        {
-            b.active = false;
-            --m_activeCount;
-            return;
-        }
-    }
+    const auto found = m_slots.find(id);
+    if (found == m_slots.end()) return;
+    // Reuse the lowest available slot, matching the original pair ordering.
+    m_freeSlots.push_back(found->second);
+    std::push_heap(m_freeSlots.begin(), m_freeSlots.end(), std::greater<>{});
+    m_bodies[found->second].active = false;
+    m_slots.erase(found);
+    --m_activeCount;
 }
 
 RigidBody* PhysicsWorld::GetBody(BodyId id) noexcept
 {
-    for (auto& b : m_bodies)
-        if (b.id == id && b.active)
-            return &b;
-    return nullptr;
+    return const_cast<RigidBody*>(std::as_const(*this).GetBody(id));
 }
 
 const RigidBody* PhysicsWorld::GetBody(BodyId id) const noexcept
 {
-    for (const auto& b : m_bodies)
-        if (b.id == id && b.active)
-            return &b;
-    return nullptr;
+    const auto found = m_slots.find(id);
+    if (found == m_slots.end()) return nullptr;
+    const auto& body = m_bodies[found->second];
+    return body.active ? &body : nullptr;
 }
 
 void PhysicsWorld::SetKinematicTarget(BodyId id, const Math::Vec3& position)
@@ -472,27 +517,31 @@ void PhysicsWorld::Broadphase()
 {
     m_pairs.clear();
 
-    const auto n = static_cast<std::uint32_t>(m_bodies.size());
-    for (std::uint32_t i = 0; i < n; ++i)
+    m_sweep.clear();
+    for (std::uint32_t slot = 0; slot < m_bodies.size(); ++slot)
     {
-        if (!m_bodies[i].active) continue;
-
-        AABB aabbI = ComputeAABB(m_bodies[i]);
-
-        for (std::uint32_t j = i + 1; j < n; ++j)
+        if (!m_bodies[slot].active) continue;
+        const auto bounds = ComputeAABB(m_bodies[slot]);
+        if (std::isnan(bounds.min.x)) continue;
+        m_sweep.push_back({bounds.min, bounds.max, slot});
+    }
+    std::sort(m_sweep.begin(), m_sweep.end(), [](const SweepEntry& a, const SweepEntry& b)
+    {
+        return a.min.x < b.min.x;
+    });
+    for (auto a = m_sweep.begin(); a != m_sweep.end(); ++a)
+    {
+        for (auto b = a + 1; b != m_sweep.end() && b->min.x <= a->max.x; ++b)
         {
-            if (!m_bodies[j].active) continue;
-
-            // Skip static-static pairs — they can never collide.
-            if (m_bodies[i].type == BodyType::Static &&
-                m_bodies[j].type == BodyType::Static)
-                continue;
-
-            AABB aabbJ = ComputeAABB(m_bodies[j]);
-            if (AABBOverlap(aabbI, aabbJ))
-                m_pairs.emplace_back(i, j);
+            if (m_bodies[a->slot].type == BodyType::Static &&
+                m_bodies[b->slot].type == BodyType::Static) continue;
+            if (a->max.y < b->min.y || b->max.y < a->min.y ||
+                a->max.z < b->min.z || b->max.z < a->min.z) continue;
+            m_pairs.emplace_back(std::min(a->slot, b->slot), std::max(a->slot, b->slot));
         }
     }
+    // Preserve the original slot order for contact events and sequential impulses.
+    std::sort(m_pairs.begin(), m_pairs.end());
 }
 
 void PhysicsWorld::Narrowphase()

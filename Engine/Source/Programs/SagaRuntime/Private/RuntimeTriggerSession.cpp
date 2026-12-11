@@ -13,69 +13,76 @@ namespace SagaRuntimeApp
 namespace Play = SagaRuntime::Play;
 namespace Physics = SagaEngine::Physics;
 
+void RuntimeTriggerSession::Reset() noexcept
+{
+    physics_.reset();
+    bodies_.clear();
+    overlaps_.clear();
+    dispatcher_.Reset();
+}
+
 std::vector<Play::RuntimeDiagnostic> RuntimeTriggerSession::Tick()
 {
-    struct BodyBinding
-    {
-        Physics::BodyId body = Physics::BodyId::kInvalid;
-        std::string entityId;
-        std::string category;
-        bool volume = false;
-    };
-
-    Physics::PhysicsWorld physics({.gravity = 0.0F});
-    std::vector<BodyBinding> bindings;
-    std::set<std::pair<std::string, std::string>> current;
+    if (!physics_) physics_.emplace(Physics::PhysicsWorldConfig{.gravity = 0.0F});
+    auto& physics = *physics_;
     const auto& entities = world_.Scene().entities;
-    bindings.reserve(entities.size());
-    for (const auto& entity : entities)
+    // These proxies track scene slots. Identity and categories for this tick
+    // are always read from the current scene, including after a reorder.
+    for (auto i = entities.size(); i < bodies_.size(); ++i)
     {
-        if (!entity.active) continue;
-        Physics::RigidBodyDesc descriptor;
-        descriptor.position = {
-            static_cast<float>(entity.transform.position[0]),
-            static_cast<float>(entity.transform.position[1]),
-            static_cast<float>(entity.transform.position[2])};
-        descriptor.isTrigger = true;
-        if (entity.triggerVolume && entity.triggerVolume->enabled)
+        physics.RemoveBody(bodies_[i].volume);
+        physics.RemoveBody(bodies_[i].participant);
+    }
+    bodies_.resize(entities.size());
+    for (std::size_t i = 0; i < entities.size(); ++i)
+    {
+        const auto& entity = entities[i];
+        const auto sync = [&](BodyId& id, Physics::BodyType type, const auto* bounds)
         {
-            descriptor.type = Physics::BodyType::Static;
-            descriptor.shape = Physics::CollisionShape::Box(
-                static_cast<float>(entity.triggerVolume->bounds[0] * 0.5),
-                static_cast<float>(entity.triggerVolume->bounds[1] * 0.5),
-                static_cast<float>(entity.triggerVolume->bounds[2] * 0.5));
-            bindings.push_back({physics.AddBody(descriptor), entity.entityId,
-                entity.triggerVolume->acceptedCategory, true});
-        }
-        if (entity.triggerParticipant)
-        {
-            descriptor.type = Physics::BodyType::Kinematic;
-            descriptor.shape = Physics::CollisionShape::Box(
-                static_cast<float>(entity.triggerParticipant->bounds[0] * 0.5),
-                static_cast<float>(entity.triggerParticipant->bounds[1] * 0.5),
-                static_cast<float>(entity.triggerParticipant->bounds[2] * 0.5));
-            bindings.push_back({physics.AddBody(descriptor), entity.entityId,
-                entity.triggerParticipant->category, false});
-        }
+            if (!entity.active || bounds == nullptr)
+            {
+                if (id != BodyId::kInvalid) physics.RemoveBody(id);
+                id = BodyId::kInvalid;
+                return;
+            }
+            const auto& pos = entity.transform.position;
+            const SagaEngine::Math::Vec3 position{static_cast<float>(pos[0]),
+                static_cast<float>(pos[1]), static_cast<float>(pos[2])};
+            const auto shape = Physics::CollisionShape::Box(static_cast<float>((*bounds)[0] * 0.5),
+                static_cast<float>((*bounds)[1] * 0.5), static_cast<float>((*bounds)[2] * 0.5));
+            if (auto* body = physics.GetBody(id))
+            {
+                if (body->position != position) body->position = position;
+                if (body->shape.params != shape.params) body->shape = shape;
+                return;
+            }
+            Physics::RigidBodyDesc desc;
+            desc.type = type;
+            desc.isTrigger = true;
+            desc.position = position;
+            desc.shape = shape;
+            desc.userData = static_cast<std::uint32_t>(i);
+            id = physics.AddBody(desc);
+        };
+        const auto& volume = entity.triggerVolume;
+        const auto& participant = entity.triggerParticipant;
+        sync(bodies_[i].volume, Physics::BodyType::Static,
+             volume && volume->enabled ? &volume->bounds : nullptr);
+        sync(bodies_[i].participant, Physics::BodyType::Kinematic,
+             participant ? &participant->bounds : nullptr);
     }
     physics.Step(1.0F / 60.0F);
-    const auto bindingFor = [&](const Physics::BodyId body)
-        -> const BodyBinding*
-    {
-        const auto found = std::find_if(bindings.begin(), bindings.end(),
-            [body](const BodyBinding& binding) { return binding.body == body; });
-        return found == bindings.end() ? nullptr : &*found;
-    };
+    std::set<std::pair<std::string, std::string>> current;
     for (const auto& contact : physics.GetContacts())
     {
-        const auto* first = bindingFor(contact.bodyA);
-        const auto* second = bindingFor(contact.bodyB);
-        if (first == nullptr || second == nullptr ||
-            first->volume == second->volume) continue;
-        const auto* volume = first->volume ? first : second;
-        const auto* participant = first->volume ? second : first;
-        if (volume->category == participant->category)
-            current.emplace(volume->entityId, participant->entityId);
+        const auto* a = physics.GetBody(contact.bodyA);
+        const auto* b = physics.GetBody(contact.bodyB);
+        if (a->type == b->type) continue;
+        if (a->type != Physics::BodyType::Static) std::swap(a, b);
+        const auto& volume = entities[a->userData];
+        const auto& participant = entities[b->userData];
+        if (volume.triggerVolume->acceptedCategory == participant.triggerParticipant->category)
+            current.emplace(volume.entityId, participant.entityId);
     }
 
     std::vector<std::pair<std::string, std::string>> entered;

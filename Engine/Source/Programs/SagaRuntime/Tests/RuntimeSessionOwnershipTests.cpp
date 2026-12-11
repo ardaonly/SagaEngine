@@ -174,6 +174,55 @@ TEST(RuntimeScriptSessionTests, OwnsRuntimeEntityLookupAndTransforms)
     EXPECT_FLOAT_EQ(position.position.z, 3.0F);
 }
 
+TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)
+{
+    class Recorder final : public Play::INamedActionTarget
+    {
+    public:
+        bool InvokeNamedAction(std::string_view, std::string_view action, std::string_view) override
+        {
+            actions.emplace_back(action);
+            return true;
+        }
+        std::vector<std::string> actions;
+    } target;
+
+    Play::RuntimeSceneArtifact scene;
+    Play::RuntimeSceneEntity zone;
+    zone.entityId = "zone";
+    zone.triggerVolume.emplace().acceptedCategory = "player";
+    zone.scriptBehavior.emplace().behaviorModuleId = "game";
+    for (const auto event : {"TriggerEnter", "TriggerExit"})
+        zone.eventBindings.push_back({event, "zone", "zone", "game", "", event});
+    scene.entities.push_back(zone);
+    Play::RuntimeSceneEntity player;
+    player.entityId = "player";
+    player.triggerParticipant.emplace().category = "player";
+    scene.entities.push_back(player);
+    RuntimeScriptWorld world(std::move(scene));
+    Play::ScriptEventBindingDispatcher dispatcher(target);
+    ASSERT_TRUE(dispatcher.Build(world.Scene()).empty());
+    RuntimeTriggerSession triggers(world, dispatcher);
+    ASSERT_TRUE(triggers.Tick().empty());
+    ASSERT_TRUE(triggers.Tick().empty());
+    const auto handle = world.Handle("player");
+    ASSERT_TRUE(world.SetPosition(handle, {2.0f, 0.0f, 0.0f}).Succeeded());
+    ASSERT_TRUE(triggers.Tick().empty());
+    ASSERT_TRUE(triggers.Tick().empty());
+    ASSERT_TRUE(world.SetPosition(handle, {}).Succeeded());
+    ASSERT_TRUE(triggers.Tick().empty());
+    ASSERT_TRUE(world.SetActive(handle, false).Succeeded());
+    ASSERT_TRUE(triggers.Tick().empty());
+    ASSERT_TRUE(world.SetActive(handle, true).Succeeded());
+    ASSERT_TRUE(triggers.Tick().empty());
+    triggers.Reset();
+    EXPECT_EQ(triggers.OverlapCount(), 0u);
+    EXPECT_EQ(dispatcher.DispatchCount(), 0u);
+    ASSERT_TRUE(triggers.Tick().empty());
+    EXPECT_EQ(target.actions, (std::vector<std::string>{"TriggerEnter", "TriggerExit",
+        "TriggerEnter", "TriggerExit", "TriggerEnter", "TriggerEnter"}));
+}
+
 TEST(RuntimeGameplaySessionTests, LiveOwnershipQueryIsNotAConstructorSnapshot)
 {
     RuntimeScriptWorld world({});

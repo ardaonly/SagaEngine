@@ -3,6 +3,7 @@
 /// @brief Unit tests for WorldState, SimulationTick, Deterministic, and Authority.
 
 #include "SagaEngine/ECS/ComponentRegistry.h"
+#include "SagaEngine/Physics/PhysicsWorld.h"
 #include "SagaEngine/Simulation/WorldState.h"
 #include "SagaEngine/Simulation/SimulationTick.h"
 #include "SagaEngine/Simulation/Deterministic.h"
@@ -766,4 +767,130 @@ TEST_F(AuthorityTest, DeterministicIntegration)
     const auto stored = auth.GetDeterministic().HashAt(5u);
     ASSERT_TRUE(stored.has_value());
     EXPECT_EQ(*stored, r.stateHash);
+}
+
+TEST(PhysicsWorldContacts, SphereSeparatesFromStaticShapeInEitherBodyOrder)
+{
+    using namespace SagaEngine::Physics;
+    for (const auto shape : {CollisionShape::Box(1.0f, 1.0f, 1.0f),
+                             CollisionShape::Capsule(1.0f, 1.0f)})
+    {
+        for (const float x : {0.8f, 1.3f})
+        {
+            for (const bool sphereFirst : {false, true})
+            {
+                PhysicsWorld world({.gravity = 0.0f});
+                RigidBodyDesc obstacle;
+                obstacle.type = BodyType::Static;
+                obstacle.shape = shape;
+                RigidBodyDesc sphere;
+                sphere.shape = CollisionShape::Sphere(0.5f);
+                sphere.position.x = x;
+
+                if (!sphereFirst) (void)world.AddBody(obstacle);
+                const auto id = world.AddBody(sphere);
+                if (sphereFirst) (void)world.AddBody(obstacle);
+
+                world.Step(1.0f / 60.0f);
+                ASSERT_EQ(world.GetContacts().size(), 1u);
+                EXPECT_FLOAT_EQ(world.GetContacts().front().normal.x, sphereFirst ? -1.0f : 1.0f);
+                ASSERT_NE(world.GetBody(id), nullptr);
+                EXPECT_GT(world.GetBody(id)->position.x, x);
+            }
+        }
+    }
+}
+
+TEST(PhysicsWorldContacts, CapsuleLandsOnBoxAndTriggersDoNotPush)
+{
+    using namespace SagaEngine::Physics;
+    for (const bool trigger : {false, true})
+    {
+        for (const bool floorFirst : {false, true})
+        {
+            PhysicsWorld world;
+            RigidBodyDesc floor;
+            floor.type = BodyType::Static;
+            floor.shape = CollisionShape::Box(3.0f, 0.5f, 3.0f);
+            floor.isTrigger = trigger;
+            RigidBodyDesc player;
+            player.shape = CollisionShape::Capsule(0.4f, 0.6f);
+            player.position.y = 2.5f;
+            player.restitution = 0.0f;
+            if (floorFirst) (void)world.AddBody(floor);
+            const auto id = world.AddBody(player);
+            if (!floorFirst) (void)world.AddBody(floor);
+            bool touched = false;
+            for (int tick = 0; tick < 120; ++tick)
+            {
+                world.Step(1.0f / 60.0f);
+                touched |= world.ContactCount() != 0;
+            }
+            EXPECT_TRUE(touched);
+            if (trigger)
+                EXPECT_LT(world.GetBody(id)->position.y, -1.0f);
+            else
+                EXPECT_NEAR(world.GetBody(id)->position.y, 1.5f, 0.03f);
+        }
+    }
+}
+
+TEST(PhysicsWorldContacts, CapsuleEndsAndSidesUseSegmentDistance)
+{
+    using namespace SagaEngine::Physics;
+    for (const auto obstacle : {CollisionShape::Capsule(0.5f, 1.0f),
+                                CollisionShape::Box(0.5f, 1.5f, 0.5f)})
+    {
+        PhysicsWorld world({.gravity = 0.0f});
+        RigidBodyDesc first;
+        first.type = BodyType::Static;
+        first.shape = obstacle;
+        (void)world.AddBody(first);
+        RigidBodyDesc second;
+        second.shape = CollisionShape::Capsule(0.5f, 1.0f);
+        second.isTrigger = true;
+        const auto id = world.AddBody(second);
+        auto* body = world.GetBody(id);
+        body->position = {0.8f, 0.0f, 0.0f};
+        world.Step(0.01f);
+        ASSERT_EQ(world.ContactCount(), 1u);
+        EXPECT_FLOAT_EQ(world.GetContacts().front().normal.x, 1.0f);
+        EXPECT_NEAR(world.GetContacts().front().depth, 0.2f, 1e-5f);
+        body->position = {0.0f, 2.8f, 0.0f};
+        world.Step(0.01f);
+        ASSERT_EQ(world.ContactCount(), 1u);
+        EXPECT_FLOAT_EQ(world.GetContacts().front().normal.y, 1.0f);
+        EXPECT_NEAR(world.GetContacts().front().depth, 0.2f, 1e-5f);
+        body->position = {0.99f, 2.99f, 0.0f};
+        world.Step(0.01f);
+        EXPECT_EQ(world.ContactCount(), 0u);
+    }
+}
+
+TEST(PhysicsWorldContacts, ReusedSlotsRejectStaleHandlesAndPreservePairOrder)
+{
+    using namespace SagaEngine::Physics;
+    PhysicsWorld world({.gravity = 0.0f});
+    RigidBodyDesc desc;
+    desc.isTrigger = true;
+    const auto removed = world.AddBody(desc);
+    const auto second = world.AddBody(desc);
+    const auto third = world.AddBody(desc);
+    // Remove in ascending order to exercise deterministic reuse of multiple slots.
+    world.RemoveBody(removed);
+    world.RemoveBody(third);
+    const auto first = world.AddBody(desc);
+    const auto last = world.AddBody(desc);
+    world.RemoveBody(removed);
+    EXPECT_EQ(world.GetBody(removed), nullptr);
+    EXPECT_EQ(world.BodyCount(), 3u);
+    world.Step(0.01f);
+    const auto& contacts = world.GetContacts();
+    ASSERT_EQ(contacts.size(), 3u);
+    EXPECT_EQ(contacts[0].bodyA, first);
+    EXPECT_EQ(contacts[0].bodyB, second);
+    EXPECT_EQ(contacts[1].bodyA, first);
+    EXPECT_EQ(contacts[1].bodyB, last);
+    EXPECT_EQ(contacts[2].bodyA, second);
+    EXPECT_EQ(contacts[2].bodyB, last);
 }

@@ -9,12 +9,8 @@
 ///
 /// Design rules:
 ///   - Single-threaded step.  The world is ticked once per gameplay frame.
-///   - No allocations during Step() beyond the pre-reserved contact buffer.
-///   - Bodies are stored in a flat vector for cache-friendly iteration;
-///     removed bodies are marked inactive and reused.
-///   - The broadphase is a simple O(n²) sweep suitable for < 4096 bodies.
-///     When body counts grow, a spatial hash can be plugged in without
-///     changing the public API.
+///   - Flat body storage with reusable slots and opaque, non-recycled handles.
+///   - Sweep-and-prune on X with stable slot ordering for contact resolution.
 
 #pragma once
 
@@ -22,6 +18,7 @@
 
 #include <cstdint>
 #include <vector>
+#include <unordered_map>
 
 namespace SagaEngine::Physics
 {
@@ -98,6 +95,14 @@ private:
 
     PhysicsWorldConfig       m_config;
     std::vector<RigidBody>   m_bodies;
+    struct SweepEntry
+    {
+        Math::Vec3 min, max;
+        std::uint32_t slot;
+    };
+    std::vector<SweepEntry> m_sweep;
+    std::vector<std::size_t> m_freeSlots;
+    std::unordered_map<BodyId, std::size_t> m_slots;
     std::vector<Contact>     m_contacts;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> m_pairs;  ///< Broadphase output.
     std::uint32_t            m_nextId      = 1;
