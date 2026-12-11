@@ -6,7 +6,10 @@
 
 #include "SagaEditor/Viewport/ViewportCamera.h"
 
-#include "SagaEngine/Math/Vec3.h"
+#include "SagaEngine/Math/Geometry3.h"
+#include "SagaEngine/Math/Transform.h"
+#include <cstdint>
+#include <vector>
 
 #include <array>
 #include <optional>
@@ -109,5 +112,27 @@ struct RaySegmentClosest
     ClosestRayToSegment(const ViewportRay&             ray,
                         const SagaEngine::Math::Vec3&  a,
                         const SagaEngine::Math::Vec3&  b) noexcept;
+
+struct MeshSurfaceHit
+{
+    std::size_t triangleIndex;
+    float distance;
+    SagaEngine::Math::Vec3 weights;
+};
+
+/// A single local-space mesh shared by every instance of an editor asset.
+class ViewportPickMesh
+{
+public:
+    using Vec3 = SagaEngine::Math::Vec3;
+    ViewportPickMesh(std::vector<Vec3> positions, std::vector<std::uint32_t> indices);
+    [[nodiscard]] std::optional<MeshSurfaceHit> Intersect(const ViewportRay& ray,
+        const SagaEngine::Math::Transform& transform, float minDistance, float maxDistance) const noexcept;
+
+private:
+    std::vector<Vec3> positions_;
+    std::vector<std::uint32_t> indices_;
+    SagaEngine::Math::Aabb3 bounds_{};
+};
 
 } // namespace SagaEditor

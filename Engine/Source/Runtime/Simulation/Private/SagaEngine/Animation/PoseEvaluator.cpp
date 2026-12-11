@@ -4,6 +4,7 @@
 
 #include "SagaEngine/Animation/PoseEvaluator.h"
 
+#include "SagaEngine/Math/Motion.h"
 #include <algorithm>
 #include <cmath>
 
@@ -50,6 +51,8 @@ bool SolveLimb(const Skeleton& skeleton, PoseBuffer& pose, const TwoBoneIK& ik) 
         skeleton.joints[ik.elbow].parent != ik.shoulder || skeleton.joints[ik.hand].parent != ik.elbow)
         return false;
 
+    if (ik.maxTwistRadians && !(*ik.maxTwistRadians >= 0 && *ik.maxTwistRadians <= Math::kPi))
+        return false;
     auto& shoulder = pose.localPoses[ik.shoulder];
     auto& elbow = pose.localPoses[ik.elbow];
     const auto& hand = pose.localPoses[ik.hand];
@@ -85,6 +88,14 @@ bool SolveLimb(const Skeleton& skeleton, PoseBuffer& pose, const TwoBoneIK& ik) 
     const Quat newShoulder = (swing * shoulder.rotation).Normalized();
     const Quat elbowSwing = Quat::FromToRotation(swing.Rotate(lower), newLower);
     elbow.rotation = (newShoulder.Conjugate() * elbowSwing * newShoulder * elbow.rotation).Normalized();
+    if (ik.maxTwistRadians)
+    {
+        const auto rest = skeleton.joints[ik.elbow].restRotation;
+        const auto axisLocal = hand.position.Normalized();
+        const auto parts = Math::DecomposeSwingTwist(rest.Conjugate() * elbow.rotation, axisLocal);
+        const float angle = std::clamp(parts.twistAngle, -*ik.maxTwistRadians, *ik.maxTwistRadians);
+        elbow.rotation = (rest * parts.swing * Quat::FromAxisAngle(axisLocal, angle)).Normalized();
+    }
     shoulder.rotation = newShoulder;
     return true;
 }

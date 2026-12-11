@@ -4,10 +4,11 @@
 
 #include "SagaEditor/Viewport/ViewportRay.h"
 
-#include "SagaEngine/Math/Geometry3.h"
+#include "SagaEngine/Math/SurfaceQueries.h"
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace SagaEditor
 {
@@ -145,18 +146,7 @@ IntersectRayPlane(const ViewportRay& ray,
                   const Vec3&        planePoint,
                   const Vec3&        planeNormal) noexcept
 {
-    const float denom = ray.direction.Dot(planeNormal);
-    if (std::fabs(denom) < kRayEpsilon)
-    {
-        return std::nullopt;
-    }
-
-    const Vec3 toPlane{
-        planePoint.x - ray.origin.x,
-        planePoint.y - ray.origin.y,
-        planePoint.z - ray.origin.z,
-    };
-    return toPlane.Dot(planeNormal) / denom;
+    return SagaEngine::Math::LinePlaneParameter({ray.origin, ray.direction}, planePoint, planeNormal, kRayEpsilon);
 }
 
 // ─── Sphere Intersection ──────────────────────────────────────────────────────
@@ -181,71 +171,52 @@ ClosestRayToSegment(const ViewportRay& ray,
                     const Vec3&        a,
                     const Vec3&        b) noexcept
 {
-    // Parametric forms:
-    //   ray   : R(t) = ray.origin + t * ray.direction      (t in R)
-    //   seg   : S(s) = a + s * (b - a)                     (s in [0,1])
-    //
-    // Closest pair satisfies the system:
-    //   (1) (R(t) - S(s)) · ray.direction = 0
-    //   (2) (R(t) - S(s)) · (b - a)       = 0
-    //
-    // Following the standard derivation (Eberly et al.), with
-    //   d1 = ray.direction, d2 = b - a, w0 = ray.origin - a:
-    //   a = d1·d1 = 1 (unit ray dir)
-    //   b = d1·d2
-    //   c = d2·d2
-    //   d = d1·w0
-    //   e = d2·w0
-    //   denom = a*c - b*b
+    const auto hit = SagaEngine::Math::ClosestLineSegment({ray.origin, ray.direction}, {a, b}, kRayEpsilon);
+    if (!hit) return {};
+    return RaySegmentClosest{hit->t, hit->s, hit->distSq};
+}
 
-    const Vec3 d2{ b.x - a.x, b.y - a.y, b.z - a.z };
-    const Vec3 w0{ ray.origin.x - a.x,
-                   ray.origin.y - a.y,
-                   ray.origin.z - a.z };
-
-    const float aa    = ray.direction.Dot(ray.direction); // ≈ 1
-    const float bb    = ray.direction.Dot(d2);
-    const float cc    = d2.Dot(d2);
-    const float dd    = ray.direction.Dot(w0);
-    const float ee    = d2.Dot(w0);
-    const float denom = aa * cc - bb * bb;
-
-    if (cc < kRayEpsilon || denom < kRayEpsilon)
+ViewportPickMesh::ViewportPickMesh(std::vector<Vec3> positions, std::vector<std::uint32_t> indices)
+    : positions_(std::move(positions)), indices_(std::move(indices))
+{
+    if (positions_.empty()) return;
+    bounds_ = {positions_.front(), positions_.front()};
+    for (const auto& p : positions_)
     {
-        // Segment is degenerate or parallel to the ray.
-        return std::nullopt;
+        auto& lo = bounds_.min;
+        auto& hi = bounds_.max;
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
     }
+}
 
-    const float t = (bb * ee - cc * dd) / denom;
-    float       s = (aa * ee - bb * dd) / denom;
-    s = std::clamp(s, 0.0f, 1.0f);
-
-    // Re-evaluate ray parameter against the clamped segment point so
-    // the reported distance reflects the actual closest pair.
-    const float tFromClamped = (s * bb - dd) / aa;
-
-    const Vec3 closestRay{
-        ray.origin.x + ray.direction.x * tFromClamped,
-        ray.origin.y + ray.direction.y * tFromClamped,
-        ray.origin.z + ray.direction.z * tFromClamped,
-    };
-    const Vec3 closestSeg{
-        a.x + d2.x * s,
-        a.y + d2.y * s,
-        a.z + d2.z * s,
-    };
-    const Vec3 diff{
-        closestRay.x - closestSeg.x,
-        closestRay.y - closestSeg.y,
-        closestRay.z - closestSeg.z,
-    };
-
-    RaySegmentClosest result;
-    result.t      = tFromClamped;
-    result.s      = s;
-    result.distSq = diff.LengthSq();
-    (void)t;
-    return result;
+std::optional<MeshSurfaceHit> ViewportPickMesh::Intersect(const ViewportRay& viewRay,
+    const SagaEngine::Math::Transform& transform, float minDistance, float maxDistance) const noexcept
+{
+    namespace Math = SagaEngine::Math;
+    const auto origin = transform.InverseTransformPoint(viewRay.origin);
+    const auto direction = transform.InverseTransformVector(viewRay.direction);
+    const bool local = origin && direction;
+    // Do not normalize the transformed direction: t stays in world-distance units.
+    const Math::Ray3 ray = local ? Math::Ray3{*origin, *direction}
+                                : Math::Ray3{viewRay.origin, viewRay.direction};
+    if (local && !Math::IntersectRay(ray, bounds_, maxDistance)) return {};
+    std::optional<MeshSurfaceHit> nearest;
+    for (std::size_t i = 0; i + 2 < indices_.size(); i += 3)
+    {
+        const auto a = indices_[i], b = indices_[i + 1], c = indices_[i + 2];
+        if (std::max({a, b, c}) >= positions_.size()) continue;
+        Math::Triangle3 triangle{positions_[a], positions_[b], positions_[c]};
+        // Singular scale can still leave a visible planar surface.
+        if (!local)
+            triangle = {transform.TransformPoint(triangle.a), transform.TransformPoint(triangle.b),
+                        transform.TransformPoint(triangle.c)};
+        const auto hit = Math::IntersectTriangle(ray, triangle);
+        if (hit && hit->t >= minDistance && hit->t <= maxDistance &&
+            (!nearest || hit->t < nearest->distance))
+            nearest = MeshSurfaceHit{i / 3, hit->t, hit->weights};
+    }
+    return nearest;
 }
 
 } // namespace SagaEditor

@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include <optional>
 #include "SagaEngine/Animation/AnimationClip.h"
 #include "SagaEngine/Animation/Skeleton.h"
 
@@ -44,6 +45,8 @@ struct TwoBoneIK
 {
     std::uint8_t shoulder, elbow, hand;
     Math::Vec3 target, pole;
+    /// Symmetric forearm twist limit relative to the rest rotation (radians).
+    std::optional<float> maxTwistRadians{};
 };
 
 /// Sample the clip, solve the limb, then build the skin palette once. Rejects

@@ -15,6 +15,8 @@ saga_add_runtime_module(Math
         Public/SagaEngine/Math/Mat4.h
         Public/SagaEngine/Math/Segment.h
         Public/SagaEngine/Math/Geometry2.h
+        Public/SagaEngine/Math/SurfaceQueries.h
+        Public/SagaEngine/Math/Motion.h
         Public/SagaEngine/Math/Geometry3.h
         Public/SagaEngine/Math/GeometryBatch.h
         Public/SagaEngine/Math/CubicCurve3.h

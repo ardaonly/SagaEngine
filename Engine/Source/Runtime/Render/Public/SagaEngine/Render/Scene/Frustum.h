@@ -20,7 +20,7 @@
 
 #pragma once
 
-#include "SagaEngine/Math/Vec3.h"
+#include "SagaEngine/Math/SurfaceQueries.h"
 
 #include <array>
 #include <cstdint>
@@ -32,19 +32,7 @@ namespace SagaEngine::Render::Scene
 
 /// World-space plane in point-normal form: n·x + d == 0. `normal` points
 /// INTO the frustum (so points inside have non-negative signed distance).
-struct Plane
-{
-    ::SagaEngine::Math::Vec3 normal{0.0f, 0.0f, 0.0f};
-    float                    d = 0.0f;
-
-    [[nodiscard]] constexpr float SignedDistance(
-        const ::SagaEngine::Math::Vec3& p) const noexcept
-    {
-        return normal.Dot(p) + d;
-    }
-};
-
-// ─── Frustum ──────────────────────────────────────────────────────────
+using Plane = ::SagaEngine::Math::Plane3;
 
 /// Six-plane view frustum (left, right, bottom, top, near, far).
 /// Planes are world-space with normals facing inward.

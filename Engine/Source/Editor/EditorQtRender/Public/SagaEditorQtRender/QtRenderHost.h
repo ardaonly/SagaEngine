@@ -44,6 +44,14 @@ struct QtRenderHostStatus
     std::vector<std::string> diagnostics;
 };
 
+struct EditorSurfaceHit
+{
+    std::string entityId;
+    std::size_t triangleIndex{};
+    float distance{};
+    SagaEngine::Math::Vec3 position{}, weights{};
+};
+
 struct QtRenderFrameEvidence
 {
     std::uint32_t width = 0;
@@ -77,6 +85,8 @@ public:
     /// explicit evidence path avoids readback cost during normal UI frames.
     [[nodiscard]] std::optional<QtRenderFrameEvidence> CaptureFrame(
         const ViewportCamera& camera);
+    [[nodiscard]] std::optional<EditorSurfaceHit> PickSurface(float pixelX, float pixelY,
+                                                            const ViewportCamera& camera) const;
     [[nodiscard]] std::optional<std::string> Pick(float pixelX, float pixelY,
                                                    const ViewportCamera& camera) const;
     void SetHighlightedEntity(std::string sceneEntityId);

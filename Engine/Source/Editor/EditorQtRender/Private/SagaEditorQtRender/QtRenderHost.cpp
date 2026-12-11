@@ -52,6 +52,7 @@ struct QtRenderHost::Impl
         RenderEntityId renderId = RenderEntityId::kInvalid;
     };
 
+    std::map<MeshId, ViewportPickMesh> pickMeshes;
     BackendFactory factory;
     std::unique_ptr<Backend> backend;
     QtRenderSurface surface;
@@ -83,6 +84,7 @@ struct QtRenderHost::Impl
             for (const auto& [_, material] : highlightedMaterials)
                 backend->DestroyMaterial(material);
         }
+        pickMeshes.clear();
         meshes.clear();
         materials.clear();
         highlightedMaterials.clear();
@@ -115,10 +117,19 @@ struct QtRenderHost::Impl
             {
                 const auto path = paths.find(source.meshArtifactId);
                 if (path == paths.end()) { Fail("EditorRender.MeshMissing: " + source.meshArtifactId); return false; }
-                const auto loaded = SagaEngine::Render::LoadCookedMeshArtifact(path->second);
+                auto loaded = SagaEngine::Render::LoadCookedMeshArtifact(path->second);
                 if (!loaded.Succeeded()) { Fail("EditorRender.MeshInvalid: " + source.meshArtifactId); return false; }
                 const auto handle = backend->CreateMesh(loaded.asset);
                 if (handle == MeshId::kInvalid) { Fail("EditorRender.MeshUploadFailed"); return false; }
+                auto& lod = loaded.asset.lods[0];
+                std::vector<SagaEngine::Math::Vec3> positions;
+                positions.reserve(lod.vertices.size());
+                for (const auto& vertex : lod.vertices)
+                {
+                    const auto& p = vertex.position;
+                    positions.push_back({p.x, p.y, p.z});
+                }
+                pickMeshes.try_emplace(handle, std::move(positions), std::move(lod.indices));
                 meshes.emplace(source.meshArtifactId, handle);
             }
             if (!materials.contains(source.materialArtifactId))
@@ -365,17 +376,36 @@ std::optional<QtRenderFrameEvidence> QtRenderHost::CaptureFrame(
     return QtRenderFrameEvidence{capture.width, capture.height, std::move(capture.pixels)};
 }
 
-std::optional<std::string> QtRenderHost::Pick(float x, float y,
-                                               const ViewportCamera& camera) const
+std::optional<EditorSurfaceHit> QtRenderHost::PickSurface(float x, float y,
+                                                           const ViewportCamera& camera) const
 {
-    const auto ray = ScreenToWorldRay(camera, x, y,
-        static_cast<float>(impl_->surface.width), static_cast<float>(impl_->surface.height));
-    std::optional<std::pair<float, std::string>> nearest;
+    if (!impl_->surface.width || !impl_->surface.height) return {};
+    const auto ray = ScreenToWorldRay(camera, x, y, static_cast<float>(impl_->surface.width),
+                                      static_cast<float>(impl_->surface.height));
+    const float depthRate = ray.direction.Dot(camera.GetForward());
+    if (!(depthRate > 0)) return {};
+    const float minDistance = camera.nearPlane / depthRate;
+    float maxDistance = camera.farPlane / depthRate;
+    std::optional<EditorSurfaceHit> nearest;
     for (const auto& entity : impl_->entities)
-        if (const auto distance = IntersectRaySphere(ray, entity.source.worldTransform.position,
-                entity.source.boundsRadius); distance && (!nearest || *distance < nearest->first))
-            nearest = std::pair<float, std::string>{*distance, entity.source.sceneEntityId};
-    return nearest ? std::optional<std::string>(nearest->second) : std::nullopt;
+    {
+        const auto& mesh = impl_->pickMeshes.at(entity.mesh);
+        const auto hit = mesh.Intersect(ray, entity.source.worldTransform, minDistance, maxDistance);
+        if (hit && (!nearest || hit->distance < maxDistance))
+        {
+            maxDistance = hit->distance;
+            nearest = EditorSurfaceHit{entity.source.sceneEntityId, hit->triangleIndex,
+                                       hit->distance, ray.PointAt(hit->distance), hit->weights};
+        }
+    }
+    return nearest;
+}
+
+std::optional<std::string> QtRenderHost::Pick(float x, float y, const ViewportCamera& camera) const
+{
+    const auto hit = PickSurface(x, y, camera);
+    if (hit) return hit->entityId;
+    return {};
 }
 void QtRenderHost::SetHighlightedEntity(std::string id) { impl_->highlighted = std::move(id); }
 void QtRenderHost::SetOverlayLines(std::vector<TransformGizmoLine> lines)

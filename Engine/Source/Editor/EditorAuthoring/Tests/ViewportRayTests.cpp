@@ -341,4 +341,51 @@ TEST(GizmoHandleTest, ScaleGizmoFallsBackToAxisOnGrazingMiss)
     EXPECT_EQ(hit->handle, GizmoHandle::AxisX);
 }
 
+TEST(ViewportRayTest, MeshPicksClosestTriangleAndReusesScaledGeometry)
+{
+    const ViewportPickMesh mesh({{0,0,0},{1,0,0},{0,1,0},{0,0,1},{1,0,1},{0,1,1}},
+                                {0,1,2, 3,4,5});
+    SagaEngine::Math::Transform transform;
+    transform.scale = {-2,3,4};
+    const ViewportRay ray{{-.5f,.75f,10},{0,0,-1}};
+    const auto hit = mesh.Intersect(ray, transform, 0, 100);
+    ASSERT_TRUE(hit);
+    EXPECT_EQ(hit->triangleIndex, 1u);
+    EXPECT_FLOAT_EQ(hit->distance, 6);
+    EXPECT_TRUE(VecApprox(hit->weights, {.5f,.25f,.25f}));
+    EXPECT_FALSE(mesh.Intersect(ray, transform, 0, 5));
+    const auto behind = mesh.Intersect(ray, transform, 7, 100);
+    ASSERT_TRUE(behind);
+    EXPECT_FLOAT_EQ(behind->distance, 10);
+    EXPECT_FALSE(mesh.Intersect({{-1.5f,2.5f,10},{0,0,-1}}, transform, 0, 100));
+    transform.scale.z = 0;
+    const auto flattened = mesh.Intersect(ray, transform, 0, 100);
+    ASSERT_TRUE(flattened);
+    EXPECT_FLOAT_EQ(flattened->distance, 10);
+}
+
+TEST(ViewportRayTest, PixelSweepAcrossDiagonalKeepsWorldPositionContinuous)
+{
+    const ViewportPickMesh mesh({{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}}, {0,1,2, 0,2,3});
+    ViewportCamera camera;
+    camera.pivot = {};
+    camera.pitchRadians = camera.yawRadians = 0;
+    for (const auto mode : {ProjectionMode::Perspective, ProjectionMode::Orthographic})
+    {
+        camera.mode = mode;
+        for (int x = 319; x <= 321; ++x)
+        {
+            const auto ray = ScreenToWorldRay(camera, float(x), 180, 640, 360);
+            const auto hit = mesh.Intersect(ray, {}, 0, 100);
+            ASSERT_TRUE(hit);
+            EXPECT_EQ(hit->triangleIndex, x < 320 ? 1u : 0u);
+            const auto point = ray.PointAt(hit->distance);
+            EXPECT_NEAR(point.z, 0, kEps);
+            const auto pixel = WorldToScreen(camera, point, 640, 360);
+            ASSERT_TRUE(pixel);
+            EXPECT_NEAR((*pixel)[0], float(x), kEps);
+        }
+    }
+}
+
 } // namespace

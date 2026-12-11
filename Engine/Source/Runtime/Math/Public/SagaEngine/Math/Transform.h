@@ -101,8 +101,14 @@ struct Transform
     /// Undo TransformPoint for unit rotation and arbitrary nonzero axis scales.
     [[nodiscard]] std::optional<Vec3> InverseTransformPoint(Vec3 world) const noexcept
     {
+        return InverseTransformVector(world - position);
+    }
+
+    /// Convert a displacement (including its magnitude) into local coordinates.
+    [[nodiscard]] std::optional<Vec3> InverseTransformVector(Vec3 world) const noexcept
+    {
         if (scale.x == 0 || scale.y == 0 || scale.z == 0) return {};
-        const auto local = rotation.Conjugate().Rotate(world - position);
+        const auto local = rotation.Conjugate().Rotate(world);
         return Vec3{local.x / scale.x, local.y / scale.y, local.z / scale.z};
     }
 

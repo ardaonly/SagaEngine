@@ -111,6 +111,10 @@ private:
     // ── Input ─────────────────────────────────────────────────────────────────
 
     SagaEngine::Input::InputManager m_inputManager;
+    ::SagaEngine::Math::Vec3 m_cameraEye = m_camPos;
+    ::SagaEngine::Math::Vec3 m_cameraVelocity{};
+    bool m_smoothCamera = false;
+    float m_twistDegrees = 180.f;
     bool m_enableArmIK = true;
     bool m_armSolved = false;
     ::SagaEngine::Math::Vec3 m_armTarget{};

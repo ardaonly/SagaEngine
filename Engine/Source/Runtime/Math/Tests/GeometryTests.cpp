@@ -106,3 +106,84 @@ TEST(DeterministicMathTests, FixedBoundsRoundingAndDivision)
     EXPECT_EQ(ToFixed16(std::numeric_limits<float>::quiet_NaN()),0);
 }
 } // namespace SagaEngine::Math
+
+namespace SagaEngine::Math
+{
+TEST(SurfaceQueries, SharedEdgeHasNoGapAndWeightsReconstructThePoint)
+{
+    const Triangle3 lower{{}, {1,0,0}, {1,1,0}};
+    const Triangle3 upper{{}, {1,1,0}, {0,1,0}};
+    for (const float x : {.4999f, .5f, .5001f})
+    {
+        const Ray3 ray{{x,.5f,2}, {0,0,-2}};
+        const auto a = IntersectTriangle(ray, lower);
+        const auto b = IntersectTriangle(ray, upper);
+        EXPECT_EQ(a.has_value(), x >= .5f);
+        EXPECT_EQ(b.has_value(), x <= .5f);
+        ASSERT_TRUE(a || b);
+        const auto& tri = a ? lower : upper;
+        const auto hit = a ? *a : *b;
+        const auto w = hit.weights;
+        EXPECT_NEAR(w.x + w.y + w.z, 1, 1e-6f);
+        EXPECT_FLOAT_EQ(hit.t, 1);
+        const auto point = tri.a * w.x + tri.b * w.y + tri.c * w.z;
+        EXPECT_LT(point.DistanceTo(ray.origin + ray.direction * hit.t), 1e-6f);
+    }
+}
+
+TEST(SurfaceQueries, TwoSidedCornerParallelBehindAndDegenerate)
+{
+    const Triangle3 triangle{{}, Vec3::Up(), Vec3::Right()};
+    EXPECT_TRUE(IntersectTriangle({{0,0,-1},{0,0,1}}, triangle));
+    EXPECT_TRUE(IntersectTriangle({{1,0,1},{0,0,-1}}, triangle));
+    EXPECT_FALSE(IntersectTriangle({{1,1,1},{0,0,-1}}, triangle));
+    EXPECT_FALSE(IntersectTriangle({{0,0,1},{0,0,1}}, triangle));
+    EXPECT_FALSE(IntersectTriangle({{0,0,1},Vec3::Up()}, triangle));
+    EXPECT_FALSE(IntersectTriangle({{},{}}, triangle));
+    EXPECT_FALSE(IntersectTriangle({{0,0,1},{0,0,-1}}, {{},{1,1,0},{2,2,0}}));
+}
+
+TEST(SurfaceQueries, SignedLineKeepsNegativeParameterAndClampsSegment)
+{
+    const Ray3 line{{}, {2,0,0}};
+    EXPECT_EQ(LinePlaneParameter(line, {-4,0,0}, Vec3::Right()), -2.f);
+    EXPECT_FALSE(LinePlaneParameter(line, {}, Vec3::Up()));
+    const auto hit = ClosestLineSegment(line, {{-3,2,0},{-4,1,0}});
+    ASSERT_TRUE(hit);
+    EXPECT_FLOAT_EQ(hit->t, -2);
+    EXPECT_FLOAT_EQ(hit->s, 1);
+    EXPECT_FLOAT_EQ(hit->distSq, 1);
+    EXPECT_FALSE(ClosestLineSegment(line, {{},Vec3::Right()}));
+}
+
+TEST(Motion, SpringMatchesSingleStepAtThirtySixtyAnd144Hz)
+{
+    const Vec3 target{3,-2,8};
+    Vec3 reference{}, referenceVelocity{1,2,3};
+    StepSpring(reference, referenceVelocity, target, 4, 1);
+    for (int fps : {30,60,144})
+    {
+        Vec3 p{}, velocity{1,2,3};
+        for (int i = 0; i < fps; ++i)
+            StepSpring(p, velocity, target, 4, 1.f / float(fps));
+        EXPECT_LT(p.DistanceTo(reference), 1e-5f);
+        EXPECT_LT(velocity.DistanceTo(referenceVelocity), 2e-5f);
+        StepSpring(p, velocity, target, 4, 100);
+        EXPECT_EQ(p, target);
+        EXPECT_EQ(velocity, Vec3{});
+    }
+}
+
+TEST(Motion, TwistIsSignedAndInvariantToQuaternionSign)
+{
+    const auto q = Quat::FromAxisAngle(Vec3::Right(), .7f) * Quat::FromAxisAngle(Vec3::Up(), -.9f);
+    for (auto rotation : {q, Quat{-q.x,-q.y,-q.z,-q.w}})
+    {
+        const auto parts = DecomposeSwingTwist(rotation, Vec3::Up());
+        EXPECT_NEAR(parts.twistAngle, -.9f, 1e-6f);
+        const auto restored = parts.swing * Quat::FromAxisAngle(Vec3::Up(), parts.twistAngle);
+        EXPECT_NEAR(std::abs(restored.Dot(q)), 1, 1e-6f);
+    }
+    EXPECT_EQ(DecomposeSwingTwist({1,0,0,0}, Vec3::Up()).twistAngle, 0);
+}
+}

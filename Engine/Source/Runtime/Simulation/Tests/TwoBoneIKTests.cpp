@@ -108,3 +108,30 @@ TEST(TwoBoneIKPose, InvalidInputsKeepSampledPose)
     EXPECT_FALSE(EvaluatePose(scaled, {}, pose, {0, 1, 2, {}, {}}));
 }
 }
+
+TEST(TwoBoneIKPose, TwistLimitPreservesReachAndRespectsRestRotation)
+{
+    using namespace SagaEngine::Math;
+    auto skeleton = Limb();
+    skeleton.joints[1].restRotation = Quat::FromAxisAngle(Vec3::Up(), .3f);
+    AnimationClip clip;
+    AnimationChannel channel;
+    channel.jointIndex = 1;
+    channel.target = ChannelTarget::Rotation;
+    channel.quatKeys.push_back({0, Quat::FromAxisAngle(Vec3::Up(), 1.4f)});
+    clip.channels.push_back(channel);
+    AnimationState state;
+    state.clip = &clip;
+    PoseBuffer pose;
+    TwoBoneIK ik{0,1,2,{0,2,0},{1,0,0}};
+    ASSERT_TRUE(EvaluatePose(skeleton, state, pose, ik));
+    EXPECT_NEAR(pose.localPoses[1].rotation.Dot(channel.quatKeys[0].value), 1, 1e-5f);
+    ik.maxTwistRadians = .2f;
+    ASSERT_TRUE(EvaluatePose(skeleton, state, pose, ik));
+    EXPECT_NEAR(pose.localPoses[1].rotation.Dot(Quat::FromAxisAngle(Vec3::Up(), .5f)), 1, 1e-5f);
+    ik.target = {.7f,1,.3f};
+    ASSERT_TRUE(EvaluatePose(skeleton, state, pose, ik));
+    EXPECT_LT(Point(pose, 2).DistanceTo(ik.target), 1e-5f);
+    ik.maxTwistRadians = -1.f;
+    EXPECT_FALSE(EvaluatePose(skeleton, state, pose, ik));
+}

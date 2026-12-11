@@ -2,6 +2,7 @@
 /// @file RenderPlaygroundScenario.cpp
 /// @brief Multi-object scene with frustum culling exercising the render pipeline.
 
+#include <SagaEngine/Math/Motion.h>
 #include "Scenarios/RenderPlaygroundScenario.h"
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 #include <SagaSandbox/Render/PlayableRenderSlice.h>
@@ -542,12 +543,21 @@ void RenderPlaygroundScenario::OnUpdate(float dt, uint64_t tick)
         obj.angle += dt * obj.rotSpeed;
 
     // ── Tick skeletal animation ──────────────────────────────────────────────
+    if (m_smoothCamera)
+        Math::StepSpring(m_cameraEye, m_cameraVelocity, m_camPos, 10.f, dt);
+    else
+    {
+        m_cameraEye = m_camPos;
+        m_cameraVelocity = {};
+    }
+
     m_armAnimState.Tick(dt);
     if (m_enableArmIK)
     {
         const float angle = m_armAnimState.time * 3.14159265f;
         m_armTarget = {0.8f * std::cos(angle), 1.3f, 0.6f * std::sin(angle)};
-        const Anim::TwoBoneIK ik{0, 1, 2, m_armTarget, {1, 0, 0}};
+        Anim::TwoBoneIK ik{0, 1, 2, m_armTarget, {1, 0, 0}};
+        if (m_twistDegrees < 180.f) ik.maxTwistRadians = m_twistDegrees * Math::kDegToRad;
         m_armSolved = Anim::EvaluatePose(m_armSkeleton, m_armAnimState, m_armPoseBuffer, ik);
     }
     else
@@ -563,13 +573,13 @@ void RenderPlaygroundScenario::OnPrepareRender(
 {
     // ── Camera ───────────────────────────────────────────────────────────────
     Math::Vec3 target {
-        m_camPos.x + std::sin(m_yaw) * std::cos(m_pitch),
-        m_camPos.y + std::sin(m_pitch),
-        m_camPos.z - std::cos(m_yaw) * std::cos(m_pitch)
+        m_cameraEye.x + std::sin(m_yaw) * std::cos(m_pitch),
+        m_cameraEye.y + std::sin(m_pitch),
+        m_cameraEye.z - std::cos(m_yaw) * std::cos(m_pitch)
     };
 
-    outCamera.position   = m_camPos;
-    outCamera.view       = Math::Mat4::LookAtRH(m_camPos, target, { 0.0f, 1.0f, 0.0f });
+    outCamera.position   = m_cameraEye;
+    outCamera.view       = Math::Mat4::LookAtRH(m_cameraEye, target, { 0.0f, 1.0f, 0.0f });
     outCamera.projection = Math::Mat4::PerspectiveRH_ZO(
                                1.0472f,        // ~60 FOV
                                16.0f / 9.0f,
@@ -655,7 +665,7 @@ void RenderPlaygroundScenario::OnPrepareRender(
 void RenderPlaygroundScenario::OnRenderDebugUI()
 {
     ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(260, 130), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(360, 305), ImGuiCond_FirstUseEver);
 
     if (ImGui::Begin("Render Stats"))
     {
@@ -665,11 +675,13 @@ void RenderPlaygroundScenario::OnRenderDebugUI()
         ImGui::Text("Draw calls: %u", m_drawCalls);
         ImGui::Separator();
         ImGui::Text("Cam: %.1f, %.1f, %.1f",
-                     m_camPos.x, m_camPos.y, m_camPos.z);
+                     m_cameraEye.x, m_cameraEye.y, m_cameraEye.z);
 
         if (m_armAnimState.clip)
         {
             ImGui::Separator();
+            ImGui::Checkbox("Smooth camera", &m_smoothCamera);
+            ImGui::SliderFloat("Forearm twist limit", &m_twistDegrees, 0.f, 180.f, "%.0f deg");
             ImGui::Checkbox("Follow IK target", &m_enableArmIK);
             ImGui::Text("Skeleton: %u bones", m_armSkeleton.JointCount());
             ImGui::Text("Anim: %.2f / %.2fs  %s",
