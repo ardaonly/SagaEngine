@@ -82,6 +82,8 @@ struct Mat4
     [[nodiscard]] static Mat4 FromTransform(const Transform& xf) noexcept;
 
     /// Right-handed look-at view matrix — camera at `eye` looking at `center`.
+    /// An unusable view direction defaults to -Z. A missing or parallel up
+    /// direction selects a perpendicular frame. A non-finite eye returns identity.
     [[nodiscard]] static Mat4 LookAtRH(const Vec3& eye,
                                        const Vec3& center,
                                        const Vec3& up) noexcept;

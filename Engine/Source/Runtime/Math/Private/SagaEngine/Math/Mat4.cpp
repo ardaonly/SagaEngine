@@ -10,6 +10,8 @@
 #include "SagaEngine/Math/Mat4.h"
 #include "SagaEngine/Math/MathConstants.h"
 
+#include "VectorProducts.h"
+
 #include <cmath>
 #include <cstdio>
 
@@ -87,8 +89,13 @@ Mat4 Mat4::LookAtRH(const Vec3& eye,
                     const Vec3& up) noexcept
 {
     // f = forward (from eye to target), s = side (right), u = re-orthogonalised up.
-    const Vec3 f = (center - eye).Normalized();
-    const Vec3 s = f.Cross(up).Normalized();
+    if (!eye.IsFinite()) return Identity();
+    const Vec3 f = (center - eye).TryNormalize().value_or(Vec3::Forward());
+    // Subtract the products in double precision. Nearly parallel directions
+    // otherwise amplify cancellation error when the side vector is normalized.
+    const auto [sx, sy, sz] = Detail::CrossWide(f, up.NormalizedOrZero(0.f));
+    const auto side = Vec3{float(sx), float(sy), float(sz)}.TryNormalize(1e-6f);
+    const Vec3 s = side ? *side : OrthonormalBasis(f)->tangent;
     const Vec3 u = s.Cross(f);
 
     Mat4 m;

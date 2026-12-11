@@ -10,6 +10,7 @@ saga_add_runtime_module(Math
         Private/SagaEngine/Math/Quat.cpp
         Private/SagaEngine/Math/Transform.cpp
         Private/SagaEngine/Math/Vec3.cpp
+        Private/SagaEngine/Math/VectorProducts.h
         Public/SagaEngine/Math/DeterministicMath.h
         Public/SagaEngine/Math/DeterministicVectors.h
         Public/SagaEngine/Math/Mat4.h
@@ -37,5 +38,6 @@ saga_register_module_tests(Math
         Tests/DeterministicMathTests.cpp
         Tests/FromToRotationTests.cpp
         Tests/GeometryTests.cpp
+        Tests/Vec3Tests.cpp
     LABELS unit runtime math
 )

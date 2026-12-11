@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <string>
 
 namespace
@@ -38,6 +39,19 @@ TEST(ViewportRayTest, PointAtScalesDirection)
 
     EXPECT_TRUE(VecApprox(r.PointAt(0.0f), Vec3{1.0f, 2.0f,  3.0f}));
     EXPECT_TRUE(VecApprox(r.PointAt(2.0f), Vec3{1.0f, 2.0f,  1.0f}));
+}
+
+TEST(ViewportRayTest, InvalidScreenPointUsesForward)
+{
+    ViewportCamera cam;
+    cam.yawRadians = 0.5;
+    for (auto mode : {ProjectionMode::Perspective, ProjectionMode::Orthographic})
+    {
+        cam.mode = mode;
+        const auto ray = ScreenToWorldRay(cam, std::numeric_limits<float>::quiet_NaN(), 0, 800, 600);
+        EXPECT_EQ(ray.origin, cam.GetPosition());
+        EXPECT_TRUE(VecApprox(ray.direction, cam.GetForward()));
+    }
 }
 
 TEST(ViewportRayTest, ScreenCenterPointsThroughCameraForward)

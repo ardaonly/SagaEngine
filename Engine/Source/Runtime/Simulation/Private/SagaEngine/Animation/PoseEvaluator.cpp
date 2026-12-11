@@ -69,12 +69,16 @@ bool SolveLimb(const Skeleton& skeleton, PoseBuffer& pose, const TwoBoneIK& ik) 
         return false;
 
     const Vec3 axis = distance > 0 ? offset / float(distance) : upper / float(a);
-    Vec3 bend = pole - axis * pole.Dot(axis);
+    Vec3 bend = pole.ProjectOnPlane(axis);
     if (bend.LengthSq() <= 1e-10f * pole.LengthSq())
     {
-        bend = upper - axis * upper.Dot(axis);
+        bend = upper.ProjectOnPlane(axis);
         if (bend.LengthSq() <= 1e-10f * upper.LengthSq())
-            bend = axis.Cross(std::abs(axis.x) < 0.8f ? Vec3::Right() : Vec3::Up());
+        {
+            const auto basis = Math::OrthonormalBasis(axis);
+            if (!basis) return false;
+            bend = basis->tangent;
+        }
     }
     bend = bend.Normalized();
 

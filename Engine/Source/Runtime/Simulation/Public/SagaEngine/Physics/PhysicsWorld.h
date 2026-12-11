@@ -72,7 +72,8 @@ public:
 
     // ── Queries ──────────────────────────────────────────────────────────────
 
-    /// Cast a ray and return the closest hit.
+    /// Cast a ray and return the closest hit in world units. Non-finite
+    /// inputs for origin or direction and directions shorter than 1e-8 miss.
     [[nodiscard]] RaycastHit Raycast(const Math::Vec3& origin,
                                       const Math::Vec3& direction,
                                       float maxDistance = 1000.0f) const;

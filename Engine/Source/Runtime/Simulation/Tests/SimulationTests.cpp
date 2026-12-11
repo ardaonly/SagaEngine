@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <thread>
 #include <type_traits>
@@ -916,4 +917,46 @@ TEST(PhysicsWorldQueries, BoxUsesEntryAndSphereUsesForwardBoundary)
     const auto fromCentre = world.Raycast(sphere.position, {0,1,0}, 10);
     EXPECT_EQ(fromCentre.body, sphereId);
     EXPECT_EQ(fromCentre.distance, 2);
+}
+
+TEST(PhysicsWorldQueries, RejectsInvalidDirectionsAndNormalizesLargeRays)
+{
+    using namespace SagaEngine::Physics;
+    PhysicsWorld world;
+    RigidBodyDesc sphere;
+    sphere.type = BodyType::Static;
+    sphere.shape = CollisionShape::Sphere(2);
+    const auto id = world.AddBody(sphere);
+    for (const float x : {0.f, 1e-9f, std::numeric_limits<float>::infinity(),
+                          std::numeric_limits<float>::quiet_NaN()})
+        EXPECT_FALSE(world.Raycast({}, {x, 0, 0}, 10).Hit());
+    EXPECT_FALSE(world.Raycast({std::numeric_limits<float>::infinity(), 0, 0}, {1, 0, 0}).Hit());
+    const auto hit = world.Raycast({-5, 0, 0}, {1e30f, 0, 0}, 10);
+    EXPECT_EQ(hit.body, id);
+    EXPECT_FLOAT_EQ(hit.distance, 3.f);
+}
+
+TEST(PhysicsWorldContacts, FrictionReducesTangentialSpeed)
+{
+    using namespace SagaEngine::Physics;
+    PhysicsWorld world({.gravity = 0.f});
+    RigidBodyDesc floor;
+    floor.type = BodyType::Static;
+    floor.shape = CollisionShape::Box(5, 0.5f, 5);
+    floor.friction = 0.5f;
+    (void)world.AddBody(floor);
+    RigidBodyDesc ball;
+    ball.shape = CollisionShape::Sphere(0.5f);
+    ball.position.y = 0.99f;
+    ball.velocity = {3, -2, 4};
+    ball.linearDamping = ball.restitution = 0.f;
+    ball.friction = 0.5f;
+    const auto id = world.AddBody(ball);
+    world.Step(1.f / 60.f);
+    ASSERT_NE(world.GetBody(id), nullptr);
+    const auto v = world.GetBody(id)->velocity;
+    // Normal impulse cancels 2 m/s and friction removes 1 m/s along (3, 0, 4).
+    EXPECT_NEAR(v.x, 2.4f, 1e-5f);
+    EXPECT_NEAR(v.y, 0.f, 1e-5f);
+    EXPECT_NEAR(v.z, 3.2f, 1e-5f);
 }

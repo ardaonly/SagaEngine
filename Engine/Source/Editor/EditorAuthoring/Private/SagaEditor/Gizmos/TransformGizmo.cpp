@@ -181,11 +181,14 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
         const Vec3 from = m_grab - origin;
         const Vec3 to = *point - origin;
         if (from.LengthSq() < kEpsilon || to.LengthSq() < kEpsilon) return std::nullopt;
-        double degrees = std::atan2(AxisVector(axis).Dot(from.Cross(to)), from.Dot(to)) *
-            180.0 / SagaEngine::Math::kPiD;
-        if (snap.enabled) degrees = Snap(degrees, snap.rotateDegrees);
-        const auto turn = Quat::FromAxisAngle(AxisVector(axis),
-            static_cast<float>(degrees * SagaEngine::Math::kPiD / 180.0));
+        const Vec3 normal = AxisVector(axis);
+        float angle = from.SignedAngle(to, normal);
+        if (snap.enabled)
+        {
+            const double degrees = Snap(SagaEngine::Math::RadiansToDegrees(angle), snap.rotateDegrees);
+            angle = SagaEngine::Math::DegreesToRadians(static_cast<float>(degrees));
+        }
+        const auto turn = Quat::FromAxisAngle(normal, angle);
         const auto world = (turn * m_startWorld.rotation).Normalized();
         const auto local = (m_parentWorld.rotation.Conjugate() * world).Normalized();
         result.rotation = {local.x, local.y, local.z, local.w};

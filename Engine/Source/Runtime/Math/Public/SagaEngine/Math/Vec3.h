@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <iosfwd>
+#include <optional>
 #include <string>
 
 namespace SagaEngine::Math
@@ -133,13 +134,31 @@ struct Vec3
         return {x / len, y / len, z / len};
     }
 
-    /// Return zero below the caller's minimum usable length.
-    [[nodiscard]] Vec3 NormalizedOrZero(float minimumLength) const noexcept
+    [[nodiscard]] bool IsFinite() const noexcept
     {
-        const float length = Length();
-        if (length == 0 || length < minimumLength) return {};
-        return *this / length;
+        return std::isfinite(x) && std::isfinite(y) && std::isfinite(z);
     }
+
+    /// Reject zero, non-finite vectors and lengths below the inclusive minimum.
+    [[nodiscard]] std::optional<Vec3> TryNormalize(float minimumLength = 0.f) const noexcept;
+    [[nodiscard]] Vec3 NormalizedOrZero(float minimumLength) const noexcept;
+
+    /// Axes and normals need not be unit length. A zero or non-finite axis
+    /// gives a zero projection and leaves plane, slide and reflection inputs unchanged.
+    [[nodiscard]] Vec3 Project(const Vec3& axis) const noexcept;
+    [[nodiscard]] Vec3 ProjectOnPlane(const Vec3& normal) const noexcept;
+    [[nodiscard]] Vec3 Slide(const Vec3& normal) const noexcept { return ProjectOnPlane(normal); }
+    [[nodiscard]] Vec3 Reflect(const Vec3& normal) const noexcept;
+
+    /// Right-handed angle about axis in radians, after projection onto its plane.
+    /// Returns zero for undefined directions and +pi for exact opposite directions.
+    [[nodiscard]] float SignedAngle(const Vec3& to, const Vec3& axis) const noexcept;
+
+    /// Move by at most maxDistance without overshoot. Non-positive steps stay put.
+    [[nodiscard]] Vec3 MoveTowards(const Vec3& target, float maxDistance) const noexcept;
+
+    /// Limit length without changing direction. Non-positive limits return zero.
+    [[nodiscard]] Vec3 ClampMagnitude(float maxLength) const noexcept;
 
     /// Dot product with another vector.
     [[nodiscard]] constexpr float Dot(const Vec3& o) const noexcept
@@ -196,6 +215,15 @@ struct Vec3
 }
 
 // ── Free-function utilities ───────────────────────────────────────────────────
+
+struct Basis3
+{
+    Vec3 tangent, bitangent, normal;
+};
+
+/// Right-handed unit frame with tangent cross bitangent equal to normal.
+/// Returns no frame for a zero or non-finite normal.
+[[nodiscard]] std::optional<Basis3> OrthonormalBasis(const Vec3& normal) noexcept;
 
 /// Component-wise minimum.
 [[nodiscard]] inline constexpr Vec3 Min(const Vec3& a, const Vec3& b) noexcept

@@ -68,7 +68,7 @@ bool TestSphereSphere(const RigidBody& a, const RigidBody& b, Contact& out) noex
     if (distSq >= sumR * sumR) return false;
 
     float dist = std::sqrt(distSq);
-    out.normal = (dist > 1e-8f) ? diff.Normalized() : Math::Vec3{ 0.0f, 1.0f, 0.0f };
+    out.normal = (dist > 1e-8f) ? diff / dist : Math::Vec3::Up();
     out.depth  = sumR - dist;
     out.point  = posA + out.normal * (rA - out.depth * 0.5f);
     return true;
@@ -108,7 +108,7 @@ bool TestRoundedPointBox(const Math::Vec3& sPos, float radius, const Math::Vec3&
     }
     else
     {
-        out.normal = diff.Normalized();
+        out.normal = diff / dist;
         out.depth  = radius - dist;
     }
 
@@ -185,7 +185,7 @@ bool TestSphereCapsule(const RigidBody& sphere, const RigidBody& capsule, Contac
     if (distSq >= sumR * sumR) return false;
 
     float dist = std::sqrt(distSq);
-    out.normal = (dist > 1e-8f) ? diff.Normalized() : Math::Vec3{ 1.0f, 0.0f, 0.0f };
+    out.normal = (dist > 1e-8f) ? diff / dist : Math::Vec3::Right();
     out.depth  = sumR - dist;
     out.point  = closestOnCapsule - out.normal * cR;
     return true;
@@ -526,7 +526,7 @@ void PhysicsWorld::SolveContacts(float dt)
 
             // ── Friction impulse (tangential) ────────────────────────────────
             relVel = b->velocity - a->velocity;
-            Math::Vec3 tangent = relVel - c.normal * relVel.Dot(c.normal);
+            Math::Vec3 tangent = relVel.Slide(c.normal);
             float tangentLen = tangent.Length();
             if (tangentLen > 1e-6f)
             {
@@ -566,9 +566,11 @@ RaycastHit PhysicsWorld::Raycast(const Math::Vec3& origin,
                                   const Math::Vec3& direction,
                                   float maxDistance) const
 {
-    Math::Vec3 dir = direction.NormalizedOrZero(1e-8f);
     RaycastHit closest{};
     closest.distance = maxDistance;
+    const auto unit = direction.TryNormalize(1e-8f);
+    if (!unit || !origin.IsFinite()) return closest;
+    const Math::Vec3 dir = *unit;
 
     for (const auto& b : m_bodies)
     {

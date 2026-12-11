@@ -9,6 +9,8 @@
 #include "SagaEngine/Math/Quat.h"
 #include "SagaEngine/Math/MathConstants.h"
 
+#include "VectorProducts.h"
+
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -29,20 +31,10 @@ Quat Quat::FromAxisAngle(const Vec3& axis, float angleRadians) noexcept
 
 Quat Quat::FromToRotation(const Vec3& from, const Vec3& to) noexcept
 {
-    // Double intermediates preserve the direction of tiny and nearly opposite inputs.
-    const auto length = [](const Vec3& v) {
-        return std::hypot(static_cast<double>(v.x), static_cast<double>(v.y),
-                          static_cast<double>(v.z));
-    };
-    const double a = length(from), b = length(to);
-    if (!(a > 0 && b > 0) || !std::isfinite(a) || !std::isfinite(b))
-        return Identity();
-
-    const double x = double(from.y) * to.z - double(from.z) * to.y;
-    const double y = double(from.z) * to.x - double(from.x) * to.z;
-    const double z = double(from.x) * to.y - double(from.y) * to.x;
+    if (!from.IsFinite() || !to.IsFinite()) return Identity();
+    const auto [x, y, z] = Detail::CrossWide(from, to);
     const double sine = std::hypot(x, y, z);
-    const double cosine = double(from.x) * to.x + double(from.y) * to.y + double(from.z) * to.z;
+    const double cosine = Detail::DotWide(from, to);
     if (sine > 0)
     {
         const double half = 0.5 * std::atan2(sine, cosine);
@@ -52,9 +44,8 @@ Quat Quat::FromToRotation(const Vec3& from, const Vec3& to) noexcept
     if (cosine >= 0)
         return Identity();
 
-    const Vec3 unit{float(from.x / a), float(from.y / a), float(from.z / a)};
-    const Vec3 basis = std::abs(unit.x) < 0.8f ? Vec3::Right() : Vec3::Up();
-    const Vec3 axis = unit.Cross(basis).Normalized();
+    // A negative dot product guarantees a nonzero input.
+    const Vec3 axis = OrthonormalBasis(from)->tangent;
     return {axis.x, axis.y, axis.z, 0.0f};
 }
 

@@ -25,16 +25,7 @@ constexpr float kRayEpsilon = 1.0e-6f;
 
 using Vec3 = SagaEngine::Math::Vec3;
 
-[[nodiscard]] inline Vec3 SafeNormalized(const Vec3& v, const Vec3& fallback) noexcept
-{
-    const float lenSq = v.LengthSq();
-    if (lenSq < kRayEpsilon)
-    {
-        return fallback;
-    }
-    const float inv = 1.0f / std::sqrt(lenSq);
-    return Vec3{ v.x * inv, v.y * inv, v.z * inv };
-}
+constexpr float kMinRayLength = 1.0e-3f;
 
 } // namespace
 
@@ -50,15 +41,18 @@ ViewportRay ScreenToWorldRay(const ViewportCamera& camera,
 
     // Camera basis is recomputed on demand by the value type.
     const Vec3 fwd   = camera.GetForward();
+    const Vec3 forwardRay = fwd.TryNormalize(kMinRayLength).value_or(Vec3::Forward());
     const Vec3 right = camera.GetRight();
     const Vec3 up    = camera.GetUp();
     const Vec3 pos   = camera.GetPosition();
 
-    if (viewportWidth <= 0.0f || viewportHeight <= 0.0f)
+    if (viewportWidth <= 0.0f || viewportHeight <= 0.0f ||
+        !std::isfinite(viewportWidth) || !std::isfinite(viewportHeight) ||
+        !std::isfinite(pixelX) || !std::isfinite(pixelY))
     {
         // Degenerate viewport — return a ray that points straight ahead.
         ray.origin    = pos;
-        ray.direction = SafeNormalized(fwd, Vec3{0.0f, 0.0f, -1.0f});
+        ray.direction = forwardRay;
         return ray;
     }
 
@@ -85,7 +79,7 @@ ViewportRay ScreenToWorldRay(const ViewportCamera& camera,
         };
 
         ray.origin    = pos;
-        ray.direction = SafeNormalized(worldDir, fwd);
+        ray.direction = worldDir.TryNormalize(kMinRayLength).value_or(forwardRay);
     }
     else
     {
@@ -104,7 +98,7 @@ ViewportRay ScreenToWorldRay(const ViewportCamera& camera,
         };
 
         ray.origin    = origin;
-        ray.direction = SafeNormalized(fwd, Vec3{0.0f, 0.0f, -1.0f});
+        ray.direction = forwardRay;
     }
 
     return ray;
