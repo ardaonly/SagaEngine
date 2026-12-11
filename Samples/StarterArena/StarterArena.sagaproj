@@ -16,6 +16,13 @@
       "path": "Assets/Ground.asset.json"
     }
   ],
+  "audioBanks": [
+    {
+      "id": "starter-arena.sounds",
+      "kind": "audio-bank",
+      "path": "Content/Audio/door.bank.json"
+    }
+  ],
   "dependencies": [
     {
       "modules": [

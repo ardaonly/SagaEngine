@@ -23,7 +23,9 @@ public sealed class DoorController : SagaBehavior
     public void OnInteract()
     {
         _targetHeight = _targetHeight == ClosedHeight ? OpenHeight : ClosedHeight;
-        Context.State.TrySetBool(TargetOpenState, _targetHeight == OpenHeight);
+        var opening = _targetHeight == OpenHeight;
+        Context.State.TrySetBool(TargetOpenState, opening);
+        Self.PlaySound(opening ? "door.open" : "door.close");
     }
 
     public override void OnUpdate(float deltaTime)

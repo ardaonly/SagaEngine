@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "events": {
+    "door.close": {"clips": ["door-close.wav"], "gain": 0.8, "spatial": true, "minDistance": 2, "maxDistance": 30},
+    "door.open": {"clips": ["door-open.wav"], "gain": 0.8, "spatial": true, "minDistance": 2, "maxDistance": 30}
+  }
+}
