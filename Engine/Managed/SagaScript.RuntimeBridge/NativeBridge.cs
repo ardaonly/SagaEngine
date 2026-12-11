@@ -21,7 +21,7 @@ public static unsafe class NativeBridge
         AssemblyLoadContext.Default.Resolving += ResolveFromProbeDirectories;
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) }, EntryPoint = "SagaBridge_LoadAssembly")]
     public static int LoadAssembly(byte* assemblyPath, byte* errorBuffer, int errorBufferLength, long* packageHandle)
     {
         if (packageHandle is null)
@@ -40,6 +40,21 @@ public static unsafe class NativeBridge
 
         try
         {
+            if (!RuntimeFeature.IsDynamicCodeSupported)
+            {
+                // A published game compiles its scripts into this native
+                // library: the assembly is already here, named like the file.
+                var compiled = Assembly.Load(new AssemblyName(Path.GetFileNameWithoutExtension(path)));
+                lock (Sync)
+                {
+                    var compiledHandle = NextPackageHandle++;
+                    Packages.Add(compiledHandle, new ScriptPackage(compiled));
+                    *packageHandle = compiledHandle;
+                }
+
+                return BridgeStatus.Ok;
+            }
+
             var fullPath = Path.GetFullPath(path);
             var directory = Path.GetDirectoryName(fullPath);
             if (!string.IsNullOrWhiteSpace(directory))
@@ -70,7 +85,7 @@ public static unsafe class NativeBridge
         }
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) }, EntryPoint = "SagaBridge_CreateInstance")]
     public static int CreateInstance(
         long packageHandle,
         byte* className,
@@ -169,7 +184,7 @@ public static unsafe class NativeBridge
         }
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) }, EntryPoint = "SagaBridge_InvokeLifecycle")]
     public static int InvokeLifecycle(long instanceHandle, int lifecycleMethod, float deltaTime, byte* errorBuffer, int errorBufferLength)
     {
         SagaScript instance;
@@ -218,7 +233,7 @@ public static unsafe class NativeBridge
     /// <paramref name="abortFlag"/> because an engine call failed; the index of
     /// that instance is written to <paramref name="failedIndex"/>.
     /// </summary>
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) }, EntryPoint = "SagaBridge_InvokeUpdateBatch")]
     public static int InvokeUpdateBatch(
         long* instanceHandles,
         int count,
@@ -268,7 +283,7 @@ public static unsafe class NativeBridge
         return BridgeStatus.Ok;
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) }, EntryPoint = "SagaBridge_InvokeUiNamedAction")]
     public static int InvokeUiNamedAction(
         long instanceHandle,
         byte* methodName,
@@ -328,7 +343,7 @@ public static unsafe class NativeBridge
         }
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) }, EntryPoint = "SagaBridge_InvokeNamedAction")]
     public static int InvokeNamedAction(
         long instanceHandle,
         byte* methodName,
@@ -374,7 +389,7 @@ public static unsafe class NativeBridge
         }
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) }, EntryPoint = "SagaBridge_InvokeInt32BinaryMethod")]
     public static int InvokeInt32BinaryMethod(
         long instanceHandle,
         byte* methodName,
@@ -428,7 +443,7 @@ public static unsafe class NativeBridge
         }
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) }, EntryPoint = "SagaBridge_ReleasePackage")]
     public static int ReleasePackage(long packageHandle)
     {
         lock (Sync)

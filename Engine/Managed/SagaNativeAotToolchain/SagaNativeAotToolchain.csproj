@@ -1,0 +1,12 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- Restored only: it pulls the pinned NativeAOT compiler and runtime pack
+     that Export Game uses to compile a game's C# into machine code. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishAot>true</PublishAot>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+</Project>

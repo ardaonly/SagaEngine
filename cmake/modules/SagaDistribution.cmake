@@ -292,6 +292,13 @@ function(saga_setup_distribution)
             DESTINATION tools
             USE_SOURCE_PERMISSIONS
             COMPONENT SagaDistribution)
+        if(TARGET SagaNativeAotToolchainStage)
+            install(DIRECTORY "${SAGA_MANAGED_TOOL_RUNTIME_STAGE}/toolchains/"
+                DESTINATION toolchains
+                USE_SOURCE_PERMISSIONS
+                COMPONENT SagaDistribution
+                PATTERN ".stage-complete" EXCLUDE)
+        endif()
         install(FILES
             "${SAGA_MANAGED_TOOL_RUNTIME_STAGE}/managed-tool-runtime.json"
             DESTINATION .

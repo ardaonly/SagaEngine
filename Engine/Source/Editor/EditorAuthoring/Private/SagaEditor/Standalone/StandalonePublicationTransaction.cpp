@@ -2,6 +2,7 @@
 
 #include "SagaEditor/Standalone/StandalonePublicationTransaction.h"
 #include "SagaEditor/Project/GenerationPaths.h"
+#include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 
 #include <nlohmann/json.hpp>
 
@@ -16,7 +17,9 @@ namespace fs = std::filesystem;
 using Json = nlohmann::ordered_json;
 constexpr std::string_view Owner = "SagaEditor.StandalonePublicationTransaction/v2";
 constexpr std::string_view JournalName = "publish-journal.json";
-constexpr std::string_view NamespaceName = ".saga-standalone-publication";
+// Kept short: every staged project path sits under it, and Windows paths
+// stop at 260 characters.
+constexpr std::string_view NamespaceName = ".saga-publish";
 
 DocumentDiagnostic Diagnostic(std::string code, std::string message, fs::path path = {})
 { return {std::move(code), std::move(message), std::move(path), 0, 0}; }
@@ -143,7 +146,7 @@ bool VerifyManifest(const fs::path& root, std::string_view snapshotId,
     if (artifacts == identity->end() || !artifacts->is_object() ||
         artifacts->value("snapshot", "") != snapshotId) return false;
     std::error_code error;
-    return artifacts->value("executable", "") == HashFile(root / "bin/SagaRuntime", error) &&
+    return artifacts->value("executable", "") == HashFile(root / "bin" / StandaloneRuntimeFileName(), error) &&
         !error;
 }
 
@@ -554,7 +557,8 @@ StandalonePublicationResult StandalonePublicationTransaction::Publish(
     if (hadPrevious && !previousValid)
     {
         result.diagnostics.push_back(Diagnostic("Build.Publish.PreviousOutputUnverified",
-            "Existing output is not independently verifiable; publication made no mutation.",
+            "This folder was changed after Saga built it, so Saga left it as it is. "
+            "Delete or rename the folder, then build again.",
             request.destinationDirectory));
         fs::remove_all(request.stagingDirectory, error);
         if (error)

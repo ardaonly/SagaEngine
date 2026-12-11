@@ -75,6 +75,9 @@ struct BuildInputSnapshot
     std::map<std::string, std::string> toolHashes;
     ManagedRuntimeClosure managedRuntimeClosure;
     std::shared_ptr<const std::string> runtimeBytes;
+    /// Shared libraries that sit beside the runtime and ship with it
+    /// (Windows: the C++ runtime and nethost DLLs). Empty elsewhere.
+    std::vector<BuildInputFile> runtimeLibraries;
     std::vector<BuildInputFile> files;
     std::string canonicalJson;
 };
@@ -158,6 +161,13 @@ struct StandaloneBuildResult
     std::string manifestHash;
     std::map<std::string, std::string> artifactHashes;
     std::vector<DocumentDiagnostic> diagnostics;
+    /// The game's C# was compiled to machine code; it ships no IL and no .NET.
+    bool nativeGameCode = false;
+    /// Why the game's C# shipped as IL, when it did.
+    std::string nativeGameCodeNotice;
+    /// Microsoft's C++ Build Tools were the missing piece; Saga can start
+    /// their installer for the creator.
+    bool nativeGameCodeNeedsCppTools = false;
     [[nodiscard]] bool Succeeded() const noexcept
     { return state == StandaloneBuildState::Succeeded && published; }
 };
@@ -165,6 +175,11 @@ struct StandaloneBuildResult
 using StandaloneBuildExecutor = std::function<StandaloneBuildExecution(
     const PlaySourceSnapshot&, const std::filesystem::path&,
     const StandaloneBuildRequest&)>;
+
+/// File name of the native runtime inside a published build's bin folder.
+[[nodiscard]] std::filesystem::path StandaloneRuntimeFileName();
+/// File name of the one launcher a published build offers its player.
+[[nodiscard]] std::filesystem::path StandaloneLauncherFileName();
 
 /// Shared snapshot, staging, verification, and publication authority used by
 /// the Editor and the command-line entry point. Compilation remains delegated

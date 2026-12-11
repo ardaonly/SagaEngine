@@ -21,6 +21,11 @@ struct CSharpScriptHostOptions
 {
     std::filesystem::path runtimeBridgeAssembly; ///< SagaScript.RuntimeBridge.dll path.
     std::filesystem::path dotnetRoot;            ///< Optional dotnet root override.
+    /// A published game: the bridge and its scripts compiled ahead of time
+    /// into one native library. When set, no .NET runtime is loaded and the
+    /// caller has already checked that the library was built from the
+    /// verified assembly, runtime config and bridge.
+    std::filesystem::path nativeScriptLibrary;
     ISagaScriptWorld* world = nullptr;           ///< Optional engine world facade.
     ISagaScriptStatePort* statePort = nullptr;   ///< Optional typed application state facade.
     bool grantStatePortAccess = false;           ///< Explicit host grant for the optional state port.

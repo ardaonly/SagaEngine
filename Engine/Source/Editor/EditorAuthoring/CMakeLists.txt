@@ -21,6 +21,8 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Gizmos/TransformGizmo.cpp
         Private/SagaEditor/InspectorEditing/ComponentEditorRegistry.cpp
         Private/SagaEditor/InspectorEditing/InspectorBinder.cpp
+        Private/SagaEditor/Standalone/GameExport.cpp
+        Private/SagaEditor/Standalone/NativeAotCompiler.cpp
         Private/SagaEditor/Standalone/StandaloneBuildCoordinator.cpp
         Private/SagaEditor/Standalone/StandalonePublicationTransaction.cpp
         Private/SagaEditor/Play/PlayPreparationPipeline.cpp
@@ -73,6 +75,8 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Importers/TextScriptImporter.h
         Public/SagaEditor/InspectorEditing/ComponentEditorRegistry.h
         Public/SagaEditor/InspectorEditing/InspectorBinder.h
+        Public/SagaEditor/Standalone/GameExport.h
+        Public/SagaEditor/Standalone/NativeAotCompiler.h
         Public/SagaEditor/Standalone/StandaloneBuildCoordinator.h
         Public/SagaEditor/Play/PlayPreparationPipeline.h
         Public/SagaEditor/Play/PlayProblemReport.h

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <set>
 
 namespace SagaEditor::Tests
 {
@@ -100,11 +101,20 @@ protected:
     StandaloneBuildExecution Execute(const PlaySourceSnapshot& source,
                                      const fs::path&, const StandaloneBuildRequest&)
     {
-        Write(source.projectRoot / "Build/Editor/Play/standalone-test/launch/runtime-launch-v2.json",
-            "{\"schemaVersion\":2}\n");
-        return {true, false, source.projectRoot / "Build/Editor/Play/standalone-test",
-            source.projectRoot / "Build/Editor/Play/standalone-test/launch/runtime-launch-v2.json",
-            {}, {{"launchManifest", std::string(64, 'e')}}, {}};
+        const auto session = source.projectRoot / "Build/Editor/Play/standalone-test";
+        const auto scripts = source.projectRoot / "Build/Editor/Scripting/Artifacts/objects";
+        Write(session / "launch/runtime-launch-v2.json", "{\"schemaVersion\":2}\n");
+        Write(scripts / "a/source_map_v1.json", "{}\n");
+        Write(scripts / "b/game.dll", "assembly\n");
+        Write(session / "Transport/local-launch-envelope-v1.json", nlohmann::json({
+            {"artifacts", {
+                {"scripts.assembly", (scripts / "b/game.dll").string()},
+                {"packages.tracked-lock", (source.projectRoot / "SagaPackage.lock").string()}}},
+            {"canonicalManifestPath", (session / "launch/runtime-launch-v2.json").string()}})
+            .dump() + "\n");
+        return {true, false, session, session / "launch/runtime-launch-v2.json",
+            session / "Transport/local-launch-envelope-v1.json",
+            {{"launchManifest", std::string(64, 'e')}}, {}};
     }
 
     fs::path root;
@@ -129,19 +139,37 @@ TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmut
     EXPECT_FALSE(result.snapshot.managedRuntimeClosure.entries.empty());
     EXPECT_EQ(result.snapshot.managedRuntimeClosure.hash.size(), 64U);
     EXPECT_TRUE(fs::is_regular_file(result.manifestPath));
+    // The game ships what the runtime reads, never the creator's sources.
+    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/BuildInputSnapshot.json"));
+    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/Scripts/Game.cs"));
+    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/Game.sagaproj"));
+    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/BuildProfiles.saga.json"));
+    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory / "Project/SagaPackage.lock"));
+    // Editor-only artifacts that describe the code stay behind.
+    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory /
+        "Project/Build/Editor/Scripting/Artifacts/objects/b/game.dll"));
+    EXPECT_FALSE(fs::exists(request.outputDirectory /
+        "Project/Build/Editor/Scripting/Artifacts/objects/a/source_map_v1.json"));
+    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/Build/Packages"));
+    const auto envelope = nlohmann::json::parse(Read(request.outputDirectory /
+        "Project/Build/Editor/Play/standalone-test/Transport/local-launch-envelope-v1.json"));
+    EXPECT_EQ(envelope["artifacts"]["packages.tracked-lock"], "../../../../../SagaPackage.lock");
     EXPECT_TRUE(fs::is_regular_file(
-        request.outputDirectory / "Project/BuildInputSnapshot.json"));
-    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory / "bin/SagaRuntime"));
+        request.outputDirectory / "bin" / StandaloneRuntimeFileName()));
     // The publication carries the captured private runtime and one launcher.
     EXPECT_TRUE(fs::is_regular_file(request.outputDirectory /
         "runtime/dotnet/host/fxr/10.0.10/libhostfxr.so"));
     EXPECT_FALSE(fs::exists(request.outputDirectory / "tools"));
-    const auto launcher = request.outputDirectory / "run";
+    const auto launcher = request.outputDirectory / StandaloneLauncherFileName();
     ASSERT_TRUE(fs::is_regular_file(launcher));
-    EXPECT_NE(fs::status(launcher).permissions() & fs::perms::owner_exec, fs::perms::none);
     std::ifstream launcherInput(launcher);
     const std::string launcherText{std::istreambuf_iterator<char>(launcherInput), {}};
+#ifdef _WIN32
+    EXPECT_NE(launcherText.find("%~dp0bin\\SagaRuntime.exe"), std::string::npos);
+#else
+    EXPECT_NE(fs::status(launcher).permissions() & fs::perms::owner_exec, fs::perms::none);
     EXPECT_NE(launcherText.find("$root/bin/SagaRuntime"), std::string::npos);
+#endif
     EXPECT_EQ(launcherText.find(request.outputDirectory.string()), std::string::npos);
     EXPECT_EQ(progress.back().state, StandaloneBuildState::Succeeded);
     EXPECT_EQ(StandaloneBuildCoordinator::CompareReproducibility(result, result).Name(),
@@ -170,6 +198,27 @@ TEST_F(StandaloneBuildCoordinatorTests, ClassifiesOnlyPublicationMetadataAsSeman
     Write(second.outputDirectory / "Project/Game.sagaproj", "changed\n");
     const auto changed = StandaloneBuildCoordinator::CompareReproducibility(first, second);
     EXPECT_EQ(changed.classification, ReproducibilityClassification::NonReproducible);
+}
+
+TEST_F(StandaloneBuildCoordinatorTests, InstalledProductRootShipsOnlyTheManagedTools)
+{
+    // An installed Saga's managed runtime root is the product root, which
+    // also holds the editor, samples and content: none of it ships in a game.
+    Write(root / "managed-stage/bin/Qt6Core.dll", "editor");
+    Write(root / "managed-stage/samples/StarterArena/Build/objects/a.json", "sample");
+    Write(root / "managed-stage/licenses/LICENSE.txt", "license");
+    const auto result = StandaloneBuildCoordinator{}.Build(request,
+        [&](const auto& source, const auto& candidate, const auto& build)
+        { return Execute(source, candidate, build); });
+    ASSERT_TRUE(result.Succeeded()) << (result.diagnostics.empty() ? "" :
+        result.diagnostics.front().code + ": " + result.diagnostics.front().message);
+    std::set<std::string> captured;
+    for (const auto& entry : result.snapshot.managedRuntimeClosure.entries)
+        captured.insert(entry.relativePath.generic_string());
+    EXPECT_TRUE(captured.contains("licenses/LICENSE.txt"));
+    EXPECT_TRUE(captured.contains("managed-tool-runtime.json"));
+    EXPECT_FALSE(captured.contains("bin/Qt6Core.dll"));
+    EXPECT_FALSE(captured.contains("samples/StarterArena/Build/objects/a.json"));
 }
 
 TEST_F(StandaloneBuildCoordinatorTests, RejectsMixedGenerationBeforeExecutorRuns)
@@ -217,8 +266,7 @@ TEST_F(StandaloneBuildCoordinatorTests, PostCaptureMutationCannotChangeMateriali
         });
     EXPECT_TRUE(result.Succeeded());
     EXPECT_TRUE(observedCapturedBytes);
-    EXPECT_EQ(Read(request.outputDirectory / "Project/Scripts/Game.cs"),
-        "public class Game {}\n");
+    EXPECT_FALSE(fs::exists(request.outputDirectory / "Project/Scripts/Game.cs"));
 }
 
 TEST_F(StandaloneBuildCoordinatorTests, CancellationAndFailurePreservePreviousOutput)

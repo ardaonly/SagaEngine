@@ -34,8 +34,13 @@ namespace SagaEngine::Scripting
                                                           &request.namedActionManifest,
                                                           &request.capabilityManifest,
                                                           &request.operationCatalog}};
+    const bool compiledAhead = !options.nativeScriptLibrary.empty();
     for (const auto* file : files)
     {
+        // A published game ships the native library in place of the
+        // assembly and its runtime config: only their recorded hashes remain.
+        if (compiledAhead && (file == &request.assembly || file == &request.runtimeConfig))
+            continue;
         if (file->path.empty() || file->byteHash.empty() ||
             Sha256File(file->path) != file->byteHash)
         {
@@ -45,8 +50,8 @@ namespace SagaEngine::Scripting
             return result;
         }
     }
-    if (options.runtimeBridgeAssembly.empty() ||
-        Sha256File(options.runtimeBridgeAssembly) != request.runtimeBridgeHash)
+    if (!compiledAhead && (options.runtimeBridgeAssembly.empty() ||
+        Sha256File(options.runtimeBridgeAssembly) != request.runtimeBridgeHash))
     {
         fail(ScriptHostDiagnostics::ArtifactHashMismatch,
              "The loaded RuntimeBridge binary does not match the verified generation.",
@@ -405,7 +410,7 @@ namespace SagaEngine::Scripting
              "Verified SagaScript manifest fields have invalid JSON types.");
         return result;
     }
-    if (!ValidateRuntimeConfig(request.runtimeConfig.path, result.diagnostics) ||
+    if ((!compiledAhead && !ValidateRuntimeConfig(request.runtimeConfig.path, result.diagnostics)) ||
         !EnsureRuntime(request.runtimeConfig.path, result.diagnostics))
         return result;
     std::array<char, kBridgeErrorBufferSize> error{};

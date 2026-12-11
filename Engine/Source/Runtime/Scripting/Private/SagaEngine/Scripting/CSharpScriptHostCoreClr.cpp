@@ -13,6 +13,7 @@
 #endif
 
 #include <fstream>
+#include <type_traits>
 
 namespace SagaEngine::Scripting
 {
@@ -159,6 +160,38 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
         invokeNamedAction = sharedInvokeNamedAction;
         invokeInt32BinaryMethod = sharedInvokeInt32BinaryMethod;
         releasePackage = sharedReleasePackage;
+        return true;
+    }
+
+    if (!options.nativeScriptLibrary.empty())
+    {
+        // The native library is the bridge: it is never unloaded, like the
+        // .NET runtime a development build hosts.
+        void* library = OpenLibrary(options.nativeScriptLibrary);
+        const auto bind = [&](const char* name, auto& function)
+        {
+            using Function = std::remove_reference_t<decltype(function)>;
+            function = library == nullptr ? nullptr : LoadSymbol<Function>(library, name);
+            return function != nullptr;
+        };
+        if (!bind("SagaBridge_LoadAssembly", loadAssembly) ||
+            !bind("SagaBridge_CreateInstance", createInstance) ||
+            !bind("SagaBridge_InvokeLifecycle", invokeLifecycle) ||
+            !bind("SagaBridge_InvokeUpdateBatch", invokeUpdateBatch) ||
+            !bind("SagaBridge_InvokeUiNamedAction", invokeUiNamedAction) ||
+            !bind("SagaBridge_InvokeNamedAction", invokeNamedAction) ||
+            !bind("SagaBridge_InvokeInt32BinaryMethod", invokeInt32BinaryMethod) ||
+            !bind("SagaBridge_ReleasePackage", releasePackage))
+        {
+            loadAssembly = nullptr;
+            auto diagnostic = MakeDiagnostic(ScriptHostDiagnostics::ManagedBridgeLoadFailed,
+                                             "Compiled game code failed to load",
+                                             "The game's compiled script library could not be loaded.");
+            diagnostic.metadata["nativeScriptLibrary"] =
+                options.nativeScriptLibrary.generic_string();
+            diagnostics.push_back(std::move(diagnostic));
+            return false;
+        }
         return true;
     }
 
