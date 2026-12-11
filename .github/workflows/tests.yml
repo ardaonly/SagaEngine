@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Builds Saga and runs its tests on GitHub's machines, so nobody has to keep a
+# second 20 GB build on their own disk.
+#
+# For now it runs only when started by hand (Actions > Tests > Run workflow):
+# the first runs measure which tests pass on a clean Windows and Linux machine.
+# It will run on every push once the quick suite is green, so a push never
+# turns red for a test that was already failing.
+#
+# Not run here: GPU tests (runners have no GPU; SAGA_ENABLE_GPU_TEST_EXECUTION
+# stays OFF) and tests that need a real X11 display (they skip themselves).
+# Qt UI tests run with the offscreen platform.
+name: Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "CTest label to run (empty = every registered test)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (MSVC) build and tests
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Install MSVC 14.38 toolset
+        shell: pwsh
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vs = & "$installer\vswhere.exe" -latest -products * -property installationPath
+          $components = @(
+            'Microsoft.VisualStudio.Component.VC.14.38.17.8.x86.x64',
+            'Microsoft.VisualStudio.Component.VC.14.38.17.8.ATL'
+          )
+          $arguments = @('modify', '--installPath', "`"$vs`"", '--quiet', '--norestart', '--nocache')
+          foreach ($c in $components) { $arguments += @('--add', $c) }
+          $p = Start-Process -FilePath "$installer\setup.exe" -ArgumentList ($arguments -join ' ') -Wait -PassThru
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "VS installer failed: $($p.ExitCode)" }
+
+      - name: Install build tools
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade "conan>=2.10,<3"
+          choco install sccache ninja -y --no-progress
+          & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://dot.net/v1/dotnet-install.ps1))) -JsonFile global.json -InstallDir "$env:ProgramFiles\dotnet"
+          conan profile detect --force
+
+      - name: Restore Conan cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
+          restore-keys: |
+            conan-windows-
+
+      - name: Build everything (keep going past failures)
+        shell: pwsh
+        run: scripts\build.ps1 -Jobs 4 -- -- -k 0
+
+      - name: Run tests
+        shell: pwsh
+        run: |
+          $label = '${{ inputs.suite }}'
+          $ctestArgs = @('-j', '2', '--timeout', '1200', '--output-junit', "$env:GITHUB_WORKSPACE\test-results\windows.xml")
+          if ($label) { $ctestArgs += @('-L', $label) }
+          New-Item -ItemType Directory -Force test-results | Out-Null
+          scripts\test.ps1 @ctestArgs *>&1 | Tee-Object test-results\windows-ctest.log
+          exit $LASTEXITCODE
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-test-results
+          path: test-results/
+          if-no-files-found: warn
+
+  linux:
+    name: Linux (GCC) build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+
+      - name: Build everything (keep going past failures)
+        run: |
+          nix-shell --run '
+            export SAGA_ENGINE_VERSION="$(tr -d "[:space:]" < VERSION)"
+            conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 &&
+            cmake --preset linux-gcc &&
+            cmake --build --preset linux-gcc --parallel 4 -- -k 0
+          '
+
+      - name: Run tests
+        run: |
+          mkdir -p test-results
+          label='${{ inputs.suite }}'
+          nix-shell --run "
+            export SAGA_ENGINE_VERSION=\"\$(tr -d '[:space:]' < VERSION)\"
+            ctest --test-dir build/RelWithDebInfo-\$SAGA_ENGINE_VERSION -j 2 --timeout 1200 \
+              --output-on-failure --output-junit \"$PWD/test-results/linux.xml\" ${label:+-L $label}
+          " 2>&1 | tee test-results/linux-ctest.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-test-results
+          path: test-results/
+          if-no-files-found: warn
