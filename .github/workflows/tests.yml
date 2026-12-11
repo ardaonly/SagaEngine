@@ -82,7 +82,19 @@ jobs:
 
       - name: Build everything (keep going past failures)
         shell: pwsh
-        run: scripts\build.ps1 -Jobs 4 -- -- -k 0
+        run: |
+          New-Item -ItemType Directory -Force test-results | Out-Null
+          scripts\build.ps1 -Jobs 4 -- -- -k 0 *>&1 | Tee-Object test-results\windows-build.log
+          exit $LASTEXITCODE
+
+      # Show the first compile errors on the run page, so nobody has to dig
+      # through tens of thousands of log lines.
+      - name: Summarize build errors
+        if: failure()
+        shell: pwsh
+        run: |
+          Select-String -Path test-results\windows-build.log -Pattern ': (fatal )?error |FAILED: |CMake Error|ERROR: ' |
+            Select-Object -First 40 | ForEach-Object { "::error::$($_.Line.Trim())" }
 
       - name: Run tests
         shell: pwsh
@@ -133,17 +145,30 @@ jobs:
           restore-keys: |
             conan-linux-
 
-      # Conan's system packages (egl, opengl, xorg, xkeyboard-config) are
-      # Ubuntu development packages; Conan installs them with apt.
+      # Everything comes from Nix (shell.nix), as on a developer machine.
+      # Conan must not reach for apt: Ubuntu's /usr/include headers clash
+      # with Nix's gcc and glibc. Conan's system packages (egl, opengl, xorg)
+      # are found through the PKG_CONFIG_PATH that shell.nix sets.
       - name: Build everything (keep going past failures)
         run: |
           nix-shell --run '
             export SAGA_ENGINE_VERSION="$(tr -d "[:space:]" < VERSION)"
             conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
-              -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True &&
+              -c tools.system.package_manager:mode=skip &&
             cmake --preset linux-gcc &&
             cmake --build --preset linux-gcc --parallel 4 -- -k 0
-          '
+          ' 2>&1 | tee build.log
+          status="${PIPESTATUS[0]}"
+          mkdir -p test-results && mv build.log test-results/linux-build.log
+          exit "$status"
+
+      # Show the first compile errors on the run page, so nobody has to dig
+      # through tens of thousands of log lines.
+      - name: Summarize build errors
+        if: failure()
+        run: |
+          grep -E ': (fatal )?error|FAILED: |CMake Error|ERROR: ' test-results/linux-build.log |
+            head -40 | sed 's/^/::error::/' || true
 
       - name: Run tests
         run: |
