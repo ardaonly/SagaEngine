@@ -104,8 +104,8 @@ def ensure_cli_built(env: dict[str, str]) -> None:
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/sagascript-dotnet-home")
-    env.setdefault("NUGET_PACKAGES", "/tmp/sagascript-nuget-blockf")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagascript-dotnet-home"))
+    env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "sagascript-nuget-blockf"))
     env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
     ensure_cli_built(env)
     env["SAGASCRIPT_RUNTIME_BRIDGE_ASSEMBLY"] = str(RUNTIME_BRIDGE_ASSEMBLY)

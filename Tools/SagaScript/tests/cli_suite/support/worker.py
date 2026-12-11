@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
 from __future__ import annotations
 
+import os
+import tempfile
 from .environment import *
 
 _packager_built = False
@@ -32,8 +34,8 @@ def prepare_worker_request(
     revision: str = "revision-1",
 ) -> tuple[Path, Path, Path, Path]:
     env = os.environ.copy()
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/sagascript-dotnet-home")
-    env.setdefault("NUGET_PACKAGES", "/tmp/sagascript-nuget-blockf")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagascript-dotnet-home"))
+    env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "sagascript-nuget-blockf"))
     ensure_packager_built(env)
     project_path = next(project_root.glob("*.sagaproj"))
     package_root = root / f"packages-{operation_id}"
@@ -135,8 +137,8 @@ def worker_process(
     publication_barrier: Path | None = None,
 ) -> subprocess.Popen[str]:
     env = os.environ.copy()
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/sagascript-dotnet-home")
-    env.setdefault("NUGET_PACKAGES", "/tmp/sagascript-nuget-blockf")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagascript-dotnet-home"))
+    env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "sagascript-nuget-blockf"))
     env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
     ensure_cli_built(env)
     env["SAGASCRIPT_RUNTIME_BRIDGE_ASSEMBLY"] = str(RUNTIME_BRIDGE_ASSEMBLY)

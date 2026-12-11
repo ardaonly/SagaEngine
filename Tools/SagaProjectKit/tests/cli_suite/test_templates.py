@@ -236,8 +236,10 @@ def test_template_packager_nonzero_is_structured_and_cleans_staging() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         destination, plan, report = template_plan_for(root, "NonZero")
-        fake = root / "fake-packager"
-        write_fake_packager(fake, "printf 'captured-stdout\\n'\nprintf 'captured-stderr\\n' >&2\nexit 17\n")
+        fake = write_fake_packager(root / "fake-packager", (
+            "print('captured-stdout')\n"
+            "print('captured-stderr', file=sys.stderr)\n"
+            "sys.exit(17)\n"))
         result = run_cli("template-create", "--plan", str(plan), "--sagapack", str(fake),
                          "--engine-root", str(REPO_ROOT), "--runtime-bridge", str(RUNTIME_BRIDGE),
                          "--out", str(report))
@@ -254,8 +256,8 @@ def test_template_packager_timeout_kills_tree_and_cleans_staging() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         destination, plan, report = template_plan_for(root, "Timeout")
-        fake = root / "fake-packager"
-        write_fake_packager(fake, "sleep 30\n")
+        fake = write_fake_packager(root / "fake-packager",
+                                   "import time\ntime.sleep(30)\n")
         result = run_cli_env({"SAGAPROJECT_TEMPLATE_PACKAGER_TIMEOUT_MS": "200"},
                              "template-create", "--plan", str(plan), "--sagapack", str(fake),
                              "--engine-root", str(REPO_ROOT), "--runtime-bridge", str(RUNTIME_BRIDGE),
@@ -270,19 +272,15 @@ def test_template_packager_heavy_stderr_drains_without_deadlock() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         destination, plan, report = template_plan_for(root, "HeavyStderr")
-        fake = root / "fake-packager"
-        write_fake_packager(fake, """
-command="$1"
-shift
-lock=""
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "--lock" ]; then shift; lock="$1"; fi
-  shift || true
-done
-i=0
-while [ "$i" -lt 30000 ]; do printf 'heavy-stderr-%s-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n' "$i" >&2; i=$((i + 1)); done
-if [ "$command" = "resolve" ]; then printf '{}\\n' > "$lock"; fi
-exit 0
+        fake = write_fake_packager(root / "fake-packager", """
+command = args[0] if args else ""
+lock = args[args.index("--lock") + 1] if "--lock" in args else ""
+for i in range(30000):
+    sys.stderr.write(f"heavy-stderr-{i}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n")
+if command == "resolve":
+    with open(lock, "w", encoding="utf-8") as handle:
+        handle.write("{}\\n")
+sys.exit(0)
 """)
         result = run_cli_env({"SAGAPROJECT_TEMPLATE_PACKAGER_TIMEOUT_MS": "20000"},
                              "template-create", "--plan", str(plan), "--sagapack", str(fake),

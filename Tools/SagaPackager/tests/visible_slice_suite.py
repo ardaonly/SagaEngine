@@ -17,8 +17,9 @@ PROJECT = REPO_ROOT / "Tools/SagaPackager/SagaPackager.csproj"
 CLI = PROJECT.parent / "bin/Release/net10.0/sagapack.dll"
 STARTER = REPO_ROOT / "Samples/StarterArena"
 ARENA_RUSH = REPO_ROOT / "Samples/ArenaRush"
-BUILD_DIR = Path(os.environ.get(
-    "SAGA_BUILD_DIR", REPO_ROOT / "build" / "RelWithDebInfo-0.0.11"))
+BUILD_DIR = Path(os.environ.get("SAGA_BUILD_DIR") or (
+    REPO_ROOT / "Build" / "windows-msvc-14.38" if os.name == "nt" else
+    REPO_ROOT / "build" / f"RelWithDebInfo-{(REPO_ROOT / 'VERSION').read_text(encoding='utf-8').strip()}"))
 RUNTIME_BRIDGE = (
     BUILD_DIR / "Managed" / "SagaScript.RuntimeBridge" / "SagaScript.RuntimeBridge.dll")
 _built = False
@@ -35,8 +36,8 @@ def write_json(path: Path, value: object) -> None:
 def run_cli(*arguments: str) -> subprocess.CompletedProcess[str]:
     global _built
     environment = os.environ.copy()
-    environment.setdefault("DOTNET_CLI_HOME", "/tmp/sagapack-dotnet-home")
-    environment.setdefault("NUGET_PACKAGES", "/tmp/sagapack-nuget")
+    environment.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagapack-dotnet-home"))
+    environment.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "sagapack-nuget"))
     environment.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
     if not _built:
         built = subprocess.run(["dotnet", "build", str(PROJECT), "--configuration", "Release",

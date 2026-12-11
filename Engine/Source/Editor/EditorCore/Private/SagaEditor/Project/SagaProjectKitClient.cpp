@@ -28,8 +28,12 @@ std::filesystem::path FindEngineRoot(std::filesystem::path cursor)
     if (std::filesystem::is_regular_file(cursor, error)) cursor = cursor.parent_path();
     while (!cursor.empty())
     {
+        // Engine/Source tells a checkout from an installed product: Windows
+        // paths ignore case, so the product's samples/ and tools/ folders also
+        // match Samples/ and Tools/.
         if (std::filesystem::is_regular_file(cursor / "Samples/StarterArena/StarterArena.sagaproj", error) &&
-            std::filesystem::is_directory(cursor / "Tools/SagaPackager", error))
+            std::filesystem::is_directory(cursor / "Tools/SagaPackager", error) &&
+            std::filesystem::is_directory(cursor / "Engine/Source", error))
             return cursor;
         const auto parent = cursor.parent_path();
         if (parent == cursor) break;

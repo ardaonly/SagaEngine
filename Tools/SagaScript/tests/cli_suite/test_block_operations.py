@@ -211,7 +211,8 @@ public sealed class CommentedLogic
         assert "NoInPlaceMutationByDefault" in report["nonClaims"]
         assert before[:start] == patched[:start]
         assert before[end:] == patched[start + len(replacement):]
-        patched_text = patched.decode("utf-8")
+        # Compare text with LF endings: a Windows checkout may hold CRLF.
+        patched_text = patched.decode("utf-8").replace("\r\n", "\n")
         assert '"gold_key"' in patched_text
         assert "using Saga;\nusing Saga.Gameplay.HighLevel;" in patched_text
         assert "// keep this comment" in patched_text

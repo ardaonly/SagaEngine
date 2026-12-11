@@ -39,6 +39,10 @@ TEST(SagaProjectKitClientTests, ResolvesInstalledProductFromExecutableNotCwd)
     Touch(root / "samples/StarterArena/StarterArena.sagaproj");
     Touch(root / "samples/EmptyProject/EmptyProject.sagaproj");
     fs::create_directories(root / "Engine/Distribution");
+    // The installer ships the managed tools under tools/; on Windows that
+    // folder also answers to Tools/, which once made the product look like a
+    // source checkout and pointed packages at a missing bridge.
+    fs::create_directories(root / "tools/SagaPackager");
     Touch(root / "Engine/Managed/SagaScript.RuntimeBridge/"
                  "SagaScript.RuntimeBridge.dll");
 

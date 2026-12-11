@@ -48,7 +48,7 @@ def _request(request_id: int, method: str, root: Path, **extra: object) -> dict[
 
 def _run(messages: list[dict[str, object]]) -> tuple[list[dict[str, object]], str, int]:
     env = os.environ.copy()
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/sagascript-language-service-home")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagascript-language-service-home"))
     env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
     ensure_cli_built(env)
     process = subprocess.Popen(
@@ -69,7 +69,7 @@ def _run(messages: list[dict[str, object]]) -> tuple[list[dict[str, object]], st
 
 def _package_snapshot(root: Path) -> tuple[dict[str, object], Path]:
     env = os.environ.copy()
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/sagascript-language-service-home")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagascript-language-service-home"))
     env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
     ensure_cli_built(env)
     ensure_packager_built(env)
@@ -525,7 +525,13 @@ def test_metadata_references_require_containment_and_matching_hash() -> None:
             "LanguageService.PathEscape"
 
         symlink = root / "references" / "escaped-link.dll"
-        symlink.symlink_to(CLI_ASSEMBLY)
+        try:
+            symlink.symlink_to(CLI_ASSEMBLY)
+        except OSError:
+            # Windows allows symlinks only with Developer Mode or admin
+            # rights; the path-escape check above still ran.
+            print("skipped symlink escape check: symlinks not permitted here")
+            return
         escaped_link, stderr, code = _run([
             _request(1, "initialize", root),
             _request(2, "project/open", root, payload={
@@ -673,7 +679,7 @@ def test_scheduler_wakes_after_completed_background_analysis() -> None:
         root = Path(temporary).resolve()
         document = root / "SchedulerWake.cs"
         env = os.environ.copy()
-        env.setdefault("DOTNET_CLI_HOME", "/tmp/sagascript-language-service-home")
+        env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagascript-language-service-home"))
         env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
         ensure_cli_built(env)
         process = subprocess.Popen(
@@ -768,7 +774,7 @@ def test_reconfiguration_commits_b_and_rolls_back_invalid_candidate() -> None:
         ]
         env = os.environ.copy()
         env.setdefault("DOTNET_CLI_HOME",
-                       "/tmp/sagascript-language-service-home")
+                       os.path.join(tempfile.gettempdir(), "sagascript-language-service-home"))
         env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
         ensure_cli_built(env)
         process = subprocess.Popen(

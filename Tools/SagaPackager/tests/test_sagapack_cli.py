@@ -22,8 +22,9 @@ CLI_ASSEMBLY = PROJECT.parent / "bin" / "Release" / "net10.0" / "sagapack.dll"
 SAMPLE_ROOT = REPO_ROOT / "Samples" / "MultiplayerSandbox"
 STARTER_ROOT = REPO_ROOT / "Samples" / "StarterArena"
 ARENA_ROOT = REPO_ROOT / "Samples" / "ArenaRush"
-BUILD_DIR = Path(os.environ.get(
-    "SAGA_BUILD_DIR", REPO_ROOT / "build" / "RelWithDebInfo-0.0.11"))
+BUILD_DIR = Path(os.environ.get("SAGA_BUILD_DIR") or (
+    REPO_ROOT / "Build" / "windows-msvc-14.38" if os.name == "nt" else
+    REPO_ROOT / "build" / f"RelWithDebInfo-{(REPO_ROOT / 'VERSION').read_text(encoding='utf-8').strip()}"))
 RUNTIME_BRIDGE_ASSEMBLY = (
     BUILD_DIR / "Managed" / "SagaScript.RuntimeBridge" / "SagaScript.RuntimeBridge.dll")
 NATIVE_BIN_DIR = Path(
@@ -56,8 +57,8 @@ def ensure_cli_built(env: dict[str, str]) -> None:
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/sagapack-dotnet-home")
-    env.setdefault("NUGET_PACKAGES", "/tmp/sagapack-nuget")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagapack-dotnet-home"))
+    env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "sagapack-nuget"))
     env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
     ensure_cli_built(env)
     return subprocess.run(
@@ -74,8 +75,8 @@ def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
 def run_cli_env(overrides: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env.update(overrides)
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/sagapack-dotnet-home")
-    env.setdefault("NUGET_PACKAGES", "/tmp/sagapack-nuget")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagapack-dotnet-home"))
+    env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "sagapack-nuget"))
     env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
     ensure_cli_built(env)
     return subprocess.run(["dotnet", str(CLI_ASSEMBLY), *args], cwd=REPO_ROOT, env=env,
@@ -932,8 +933,8 @@ def test_runtime_bridge_mutation_before_generation_publish_preserves_current() -
                      "--out", str(report)]
         env = os.environ.copy()
         env["SAGAPACK_RUNTIME_BRIDGE_BARRIER"] = str(barrier)
-        env.setdefault("DOTNET_CLI_HOME", "/tmp/sagapack-dotnet-home")
-        env.setdefault("NUGET_PACKAGES", "/tmp/sagapack-nuget")
+        env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagapack-dotnet-home"))
+        env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "sagapack-nuget"))
         ensure_cli_built(env)
         process = subprocess.Popen(["dotnet", str(CLI_ASSEMBLY), *arguments], cwd=REPO_ROOT, env=env,
                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

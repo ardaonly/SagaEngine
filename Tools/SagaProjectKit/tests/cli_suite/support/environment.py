@@ -16,9 +16,11 @@ PROJECT = REPO_ROOT / "Tools" / "SagaProjectKit" / "SagaProjectKit.csproj"
 CLI_ASSEMBLY = PROJECT.parent / "bin" / "Release" / "net10.0" / "sagaproject.dll"
 SAMPLE_PROJECT = REPO_ROOT / "Samples" / "MultiplayerSandbox" / "MultiplayerSandbox.sagaproj"
 SAMPLE_SLICE = REPO_ROOT / "Samples" / "MultiplayerSandbox" / ".saga" / "slices" / "designer-local.slice.json"
-SAGAPACK = REPO_ROOT / "Tools" / "SagaPackager" / "sagapack"
-BUILD_DIR = Path(os.environ.get(
-    "SAGA_BUILD_DIR", REPO_ROOT / "build" / "RelWithDebInfo-0.0.11"))
+# Windows runs the batch wrapper; elsewhere the bash one.
+SAGAPACK = REPO_ROOT / "Tools" / "SagaPackager" / ("sagapack.cmd" if os.name == "nt" else "sagapack")
+BUILD_DIR = Path(os.environ.get("SAGA_BUILD_DIR") or (
+    REPO_ROOT / "Build" / "windows-msvc-14.38" if os.name == "nt" else
+    REPO_ROOT / "build" / f"RelWithDebInfo-{(REPO_ROOT / 'VERSION').read_text(encoding='utf-8').strip()}"))
 RUNTIME_BRIDGE = BUILD_DIR / "Managed" / "SagaScript.RuntimeBridge" / "SagaScript.RuntimeBridge.dll"
 _cli_built = False
 
@@ -43,8 +45,8 @@ def ensure_cli_built(env: dict[str, str]) -> None:
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/sagaprojectkit-dotnet-home")
-    env.setdefault("NUGET_PACKAGES", "/tmp/sagaprojectkit-nuget")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagaprojectkit-dotnet-home"))
+    env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "sagaprojectkit-nuget"))
     env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
     ensure_cli_built(env)
     return subprocess.run(
@@ -60,8 +62,8 @@ def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
 def run_cli_env(overrides: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env.update(overrides)
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/sagaprojectkit-dotnet-home")
-    env.setdefault("NUGET_PACKAGES", "/tmp/sagaprojectkit-nuget")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagaprojectkit-dotnet-home"))
+    env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "sagaprojectkit-nuget"))
     env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
     ensure_cli_built(env)
     return subprocess.run(["dotnet", str(CLI_ASSEMBLY), *args], cwd=REPO_ROOT, env=env,

@@ -23,8 +23,8 @@ PROJECT_KIT_ASSEMBLY = PROJECT_KIT.parent / "bin" / "Release" / "net10.0" / "sag
 
 def run_dotnet(assembly: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/starter-conformance-dotnet-home")
-    env.setdefault("NUGET_PACKAGES", "/tmp/starter-conformance-nuget")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "starter-conformance-dotnet-home"))
+    env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "starter-conformance-nuget"))
     env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
     return subprocess.run(
         ["dotnet", str(assembly), *args],
@@ -39,8 +39,8 @@ def run_dotnet(assembly: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 def ensure_tools() -> None:
     env = os.environ.copy()
-    env.setdefault("DOTNET_CLI_HOME", "/tmp/starter-conformance-dotnet-home")
-    env.setdefault("NUGET_PACKAGES", "/tmp/starter-conformance-nuget")
+    env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "starter-conformance-dotnet-home"))
+    env.setdefault("NUGET_PACKAGES", os.path.join(tempfile.gettempdir(), "starter-conformance-nuget"))
     for project in (PROJECT_KIT, script_suite.PACKAGER_PROJECT):
         result = subprocess.run(
             ["dotnet", "build", str(project), "--configuration", "Release", "--nologo", "--verbosity", "quiet"],

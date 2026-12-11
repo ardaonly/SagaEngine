@@ -2,11 +2,13 @@
 setlocal
 set SCRIPT_DIR=%~dp0
 for %%I in ("%SCRIPT_DIR%..\..") do set REPOSITORY_ROOT=%%~fI
-set /p ENGINE_VERSION=<"%REPOSITORY_ROOT%\VERSION"
+rem The Windows build lives in Build\windows-msvc-14.38 (scripts\build.ps1).
 if defined SAGA_MANAGED_TOOL_STAGE (
-    set STAGE_ROOT=%SAGA_MANAGED_TOOL_STAGE%
+    set "STAGE_ROOT=%SAGA_MANAGED_TOOL_STAGE%"
+) else if defined SAGA_BUILD_DIR (
+    set "STAGE_ROOT=%SAGA_BUILD_DIR%\ManagedToolRuntime"
 ) else (
-    set STAGE_ROOT=%REPOSITORY_ROOT%\Build\RelWithDebInfo-%ENGINE_VERSION%\ManagedToolRuntime
+    set "STAGE_ROOT=%REPOSITORY_ROOT%\Build\windows-msvc-14.38\ManagedToolRuntime"
 )
 set PRIVATE_HOST=%STAGE_ROOT%\runtime\dotnet\dotnet.exe
 set TOOL_DLL=%STAGE_ROOT%\tools\SagaScript\sagascript.dll
