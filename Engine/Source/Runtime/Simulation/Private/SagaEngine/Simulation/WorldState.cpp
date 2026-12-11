@@ -75,32 +75,31 @@ std::vector<EntityId> WorldState::Query(const std::vector<ComponentTypeId>& requ
         return all;
     }
 
-    // Start from the smallest block to minimise iteration.
-    const ComponentBlock* smallest = nullptr;
-    for (ComponentTypeId tid : required)
+    const ComponentBlock* smallest = GetBlock(required.front());
+    if (!smallest || smallest->entities.empty())
+        return {};
+
+    std::vector<const ComponentBlock*> others;
+    others.reserve(required.size() - 1);
+    for (std::size_t i = 1; i < required.size(); ++i)
     {
-        const ComponentBlock* b = GetBlock(tid);
-        if (!b) return {};  // No entity can satisfy all requirements.
-        if (!smallest || b->entities.size() < smallest->entities.size())
-            smallest = b;
+        const ComponentBlock* block = GetBlock(required[i]);
+        if (!block || block->entities.empty())
+            return {};
+        if (block == smallest)
+            continue;
+        if (block->entities.size() < smallest->entities.size())
+            std::swap(smallest, block);
+        others.push_back(block);
     }
 
     std::vector<EntityId> result;
     result.reserve(smallest->entities.size());
-
     for (EntityId candidate : smallest->entities)
     {
-        bool satisfies = true;
-        for (ComponentTypeId tid : required)
-        {
-            const ComponentBlock* b = GetBlock(tid);
-            if (!b || !b->entityToSlot.contains(candidate))
-            {
-                satisfies = false;
-                break;
-            }
-        }
-        if (satisfies)
+        if (std::all_of(others.begin(), others.end(), [candidate](const ComponentBlock* block) {
+                return block->entityToSlot.contains(candidate);
+            }))
             result.push_back(candidate);
     }
 

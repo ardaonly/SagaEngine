@@ -3,6 +3,8 @@
 #include "SagaEngine/Simulation/WorldState.h"
 #include "SagaEngine/Core/Log/Log.h"
 
+#include <algorithm>
+
 namespace SagaEngine::ECS
 {
 
@@ -25,25 +27,19 @@ Query& Query::WithFilter(FilterFunc filter)
 
 std::vector<EntityId> Query::Execute()
 {
-    std::vector<EntityId> result;
-
     if (!m_World)
     {
         LOG_ERROR("ECS::Query", "WorldState is null");
-        return result;
+        return {};
     }
 
     auto entities = m_World->Query(m_RequiredComponents);
 
-    for (EntityId entityId : entities)
+    if (m_Filter)
     {
-        if (m_Filter && !m_Filter(entityId))
-            continue;
-
-        result.push_back(entityId);
+        std::erase_if(entities, [this](EntityId id) { return !m_Filter(id); });
     }
-
-    return result;
+    return entities;
 }
 
 } // namespace SagaEngine::ECS

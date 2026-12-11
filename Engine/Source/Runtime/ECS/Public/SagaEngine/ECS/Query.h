@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 #include "Entity.h"
-#include "Component.h"
+#include "ComponentRegistry.h"
 #include <vector>
 #include <functional>
 
@@ -18,6 +18,12 @@ public:
     explicit Query(Simulation::WorldState* world);
     
     Query& WithComponent(ComponentTypeId type);
+
+    template<typename T>
+    Query& WithComponent()
+    {
+        return WithComponent(ComponentRegistry::Instance().GetId<T>());
+    }
     Query& WithFilter(FilterFunc filter);
     
     std::vector<EntityId> Execute();
