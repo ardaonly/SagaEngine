@@ -2,14 +2,50 @@
   "entities": [
     {
       "components": [
-        { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" }
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        }
       ],
       "entityId": "arena-rush",
       "name": "Arena Rush"
     },
     {
       "components": [
-        { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
         {
           "attachmentId": "attachment://arena-rush/game-mode",
           "behaviorModuleId": "behavior://arena-rush/game-mode",
@@ -37,8 +73,32 @@
     },
     {
       "components": [
-        { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "behaviorModuleId": "behavior://arena-rush/game-mode", "inputActionId": "Exit", "namedActionId": "Exit", "targetAttachmentId": "attachment://arena-rush/game-mode", "type": "ScriptActionBinding" }
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "behaviorModuleId": "behavior://arena-rush/game-mode",
+          "inputActionId": "Exit",
+          "namedActionId": "Exit",
+          "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "type": "ScriptActionBinding"
+        }
       ],
       "entityId": "game-mode-exit-binding",
       "name": "Exit Action Binding",
@@ -46,8 +106,32 @@
     },
     {
       "components": [
-        { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "behaviorModuleId": "behavior://arena-rush/game-mode", "inputActionId": "Restart", "namedActionId": "Restart", "targetAttachmentId": "attachment://arena-rush/game-mode", "type": "ScriptActionBinding" }
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "behaviorModuleId": "behavior://arena-rush/game-mode",
+          "inputActionId": "Restart",
+          "namedActionId": "Restart",
+          "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "type": "ScriptActionBinding"
+        }
       ],
       "entityId": "game-mode-restart-binding",
       "name": "Restart Action Binding",
@@ -55,8 +139,32 @@
     },
     {
       "components": [
-        { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "behaviorModuleId": "behavior://arena-rush/game-mode", "inputActionId": "StartChallenge", "namedActionId": "StartChallenge", "targetAttachmentId": "attachment://arena-rush/game-mode", "type": "ScriptActionBinding" }
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "behaviorModuleId": "behavior://arena-rush/game-mode",
+          "inputActionId": "StartChallenge",
+          "namedActionId": "StartChallenge",
+          "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "type": "ScriptActionBinding"
+        }
       ],
       "entityId": "game-mode-start-binding",
       "name": "Start Challenge Action Binding",
@@ -64,8 +172,32 @@
     },
     {
       "components": [
-        { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "behaviorModuleId": "behavior://arena-rush/game-mode", "inputActionId": "Resume", "namedActionId": "Resume", "targetAttachmentId": "attachment://arena-rush/game-mode", "type": "ScriptActionBinding" }
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "behaviorModuleId": "behavior://arena-rush/game-mode",
+          "inputActionId": "Resume",
+          "namedActionId": "Resume",
+          "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "type": "ScriptActionBinding"
+        }
       ],
       "entityId": "game-mode-resume-binding",
       "name": "Resume Action Binding",
@@ -73,14 +205,32 @@
     },
     {
       "components": [
-        { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
         {
           "behaviorModuleId": "behavior://arena-rush/game-mode",
           "eventType": "FocusLost",
           "namedActionId": "FocusLost",
           "sourceEntityId": "game-mode-focus-binding",
-          "targetEntityId": "game-mode",
           "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "targetEntityId": "game-mode",
           "type": "ScriptEventBinding"
         }
       ],
@@ -90,8 +240,30 @@
     },
     {
       "components": [
-        { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.ground.material", "meshAssetId": "arena-rush.ground.mesh", "type": "MeshRenderer" }
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.ground.material",
+          "meshAssetId": "arena-rush.ground.mesh",
+          "type": "MeshRenderer"
+        }
       ],
       "entityId": "ground",
       "name": "Ground",
@@ -99,8 +271,30 @@
     },
     {
       "components": [
-        { "position": [0, 1.25, -10], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.wall.material", "meshAssetId": "arena-rush.wall.mesh", "type": "MeshRenderer" }
+        {
+          "position": [
+            0,
+            1.25,
+            -10
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.wall.material",
+          "meshAssetId": "arena-rush.wall.mesh",
+          "type": "MeshRenderer"
+        }
       ],
       "entityId": "wall-north",
       "name": "North Wall",
@@ -108,8 +302,30 @@
     },
     {
       "components": [
-        { "position": [0, 1.25, 10], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.wall.material", "meshAssetId": "arena-rush.wall.mesh", "type": "MeshRenderer" }
+        {
+          "position": [
+            0,
+            1.25,
+            10
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.wall.material",
+          "meshAssetId": "arena-rush.wall.mesh",
+          "type": "MeshRenderer"
+        }
       ],
       "entityId": "wall-south",
       "name": "South Wall",
@@ -117,8 +333,30 @@
     },
     {
       "components": [
-        { "position": [-10, 1.25, 0], "rotation": [0, 0.707107, 0, 0.707107], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.wall.material", "meshAssetId": "arena-rush.wall.mesh", "type": "MeshRenderer" }
+        {
+          "position": [
+            -10,
+            1.25,
+            0
+          ],
+          "rotation": [
+            0,
+            0.707107,
+            0,
+            0.707107
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.wall.material",
+          "meshAssetId": "arena-rush.wall.mesh",
+          "type": "MeshRenderer"
+        }
       ],
       "entityId": "wall-west",
       "name": "West Wall",
@@ -126,8 +364,30 @@
     },
     {
       "components": [
-        { "position": [10, 1.25, 0], "rotation": [0, 0.707107, 0, 0.707107], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.wall.material", "meshAssetId": "arena-rush.wall.mesh", "type": "MeshRenderer" }
+        {
+          "position": [
+            10,
+            1.25,
+            0
+          ],
+          "rotation": [
+            0,
+            0.707107,
+            0,
+            0.707107
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.wall.material",
+          "meshAssetId": "arena-rush.wall.mesh",
+          "type": "MeshRenderer"
+        }
       ],
       "entityId": "wall-east",
       "name": "East Wall",
@@ -135,8 +395,30 @@
     },
     {
       "components": [
-        { "position": [0, 1.25, -9.7], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.door.material", "meshAssetId": "arena-rush.door.mesh", "type": "MeshRenderer" }
+        {
+          "position": [
+            0,
+            1.25,
+            -9.7
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.door.material",
+          "meshAssetId": "arena-rush.door.mesh",
+          "type": "MeshRenderer"
+        }
       ],
       "entityId": "arena-door",
       "name": "Arena Door",
@@ -144,15 +426,42 @@
     },
     {
       "components": [
-        { "position": [0, 0.75, -7.5], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "acceptedCategory": "Player", "bounds": [3, 1.5, 2], "enabled": true, "type": "TriggerVolume" },
+        {
+          "position": [
+            0,
+            0.75,
+            -7.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "acceptedCategory": "Player",
+          "bounds": [
+            3,
+            1.5,
+            2
+          ],
+          "enabled": true,
+          "type": "TriggerVolume"
+        },
         {
           "behaviorModuleId": "behavior://arena-rush/game-mode",
           "eventType": "TriggerEnter",
           "namedActionId": "EnterChallengeStartVolume",
           "sourceEntityId": "challenge-start-marker",
-          "targetEntityId": "game-mode",
           "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "targetEntityId": "game-mode",
           "type": "ScriptEventBinding"
         }
       ],
@@ -162,9 +471,39 @@
     },
     {
       "components": [
-        { "position": [0, 0.5, -8.5], "rotation": [0, 0, 0, 1], "scale": [0.8, 0.8, 0.8], "type": "Transform" },
-        { "materialAssetId": "arena-rush.core.material", "meshAssetId": "arena-rush.core.mesh", "type": "MeshRenderer" },
-        { "bounds": [0.8, 1, 0.8], "category": "Player", "type": "TriggerParticipant" }
+        {
+          "position": [
+            0,
+            0.5,
+            -8.5
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            0.8,
+            0.8,
+            0.8
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.core.material",
+          "meshAssetId": "arena-rush.core.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "bounds": [
+            0.8,
+            1,
+            0.8
+          ],
+          "category": "Player",
+          "type": "TriggerParticipant"
+        }
       ],
       "entityId": "player",
       "name": "Player",
@@ -172,16 +511,47 @@
     },
     {
       "components": [
-        { "position": [-6, 0.7, -4], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.core.material", "meshAssetId": "arena-rush.core.mesh", "type": "MeshRenderer" },
-        { "acceptedCategory": "Player", "bounds": [1, 1, 1], "enabled": true, "type": "TriggerVolume" },
+        {
+          "position": [
+            -6,
+            0.7,
+            -4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.core.material",
+          "meshAssetId": "arena-rush.core.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "acceptedCategory": "Player",
+          "bounds": [
+            1,
+            1,
+            1
+          ],
+          "enabled": true,
+          "type": "TriggerVolume"
+        },
         {
           "behaviorModuleId": "behavior://arena-rush/game-mode",
           "eventType": "TriggerEnter",
           "namedActionId": "CollectCore01",
           "sourceEntityId": "core-01",
-          "targetEntityId": "game-mode",
           "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "targetEntityId": "game-mode",
           "type": "ScriptEventBinding"
         }
       ],
@@ -191,10 +561,49 @@
     },
     {
       "components": [
-        { "position": [6, 0.7, -4], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.core.material", "meshAssetId": "arena-rush.core.mesh", "type": "MeshRenderer" },
-        { "acceptedCategory": "Player", "bounds": [1, 1, 1], "enabled": true, "type": "TriggerVolume" },
-        { "behaviorModuleId": "behavior://arena-rush/game-mode", "eventType": "TriggerEnter", "namedActionId": "CollectCore02", "sourceEntityId": "core-02", "targetAttachmentId": "attachment://arena-rush/game-mode", "targetEntityId": "game-mode", "type": "ScriptEventBinding" }
+        {
+          "position": [
+            6.0,
+            0.699999988079071,
+            -1.0973567962646484
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.core.material",
+          "meshAssetId": "arena-rush.core.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "acceptedCategory": "Player",
+          "bounds": [
+            1,
+            1,
+            1
+          ],
+          "enabled": true,
+          "type": "TriggerVolume"
+        },
+        {
+          "behaviorModuleId": "behavior://arena-rush/game-mode",
+          "eventType": "TriggerEnter",
+          "namedActionId": "CollectCore02",
+          "sourceEntityId": "core-02",
+          "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "targetEntityId": "game-mode",
+          "type": "ScriptEventBinding"
+        }
       ],
       "entityId": "core-02",
       "name": "Energy Core 02",
@@ -202,10 +611,49 @@
     },
     {
       "components": [
-        { "position": [-6, 0.7, 4], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.core.material", "meshAssetId": "arena-rush.core.mesh", "type": "MeshRenderer" },
-        { "acceptedCategory": "Player", "bounds": [1, 1, 1], "enabled": true, "type": "TriggerVolume" },
-        { "behaviorModuleId": "behavior://arena-rush/game-mode", "eventType": "TriggerEnter", "namedActionId": "CollectCore03", "sourceEntityId": "core-03", "targetAttachmentId": "attachment://arena-rush/game-mode", "targetEntityId": "game-mode", "type": "ScriptEventBinding" }
+        {
+          "position": [
+            -6,
+            0.7,
+            4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.core.material",
+          "meshAssetId": "arena-rush.core.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "acceptedCategory": "Player",
+          "bounds": [
+            1,
+            1,
+            1
+          ],
+          "enabled": true,
+          "type": "TriggerVolume"
+        },
+        {
+          "behaviorModuleId": "behavior://arena-rush/game-mode",
+          "eventType": "TriggerEnter",
+          "namedActionId": "CollectCore03",
+          "sourceEntityId": "core-03",
+          "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "targetEntityId": "game-mode",
+          "type": "ScriptEventBinding"
+        }
       ],
       "entityId": "core-03",
       "name": "Energy Core 03",
@@ -213,10 +661,49 @@
     },
     {
       "components": [
-        { "position": [6, 0.7, 4], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.core.material", "meshAssetId": "arena-rush.core.mesh", "type": "MeshRenderer" },
-        { "acceptedCategory": "Player", "bounds": [1, 1, 1], "enabled": true, "type": "TriggerVolume" },
-        { "behaviorModuleId": "behavior://arena-rush/game-mode", "eventType": "TriggerEnter", "namedActionId": "CollectCore04", "sourceEntityId": "core-04", "targetAttachmentId": "attachment://arena-rush/game-mode", "targetEntityId": "game-mode", "type": "ScriptEventBinding" }
+        {
+          "position": [
+            6,
+            0.7,
+            4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.core.material",
+          "meshAssetId": "arena-rush.core.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "acceptedCategory": "Player",
+          "bounds": [
+            1,
+            1,
+            1
+          ],
+          "enabled": true,
+          "type": "TriggerVolume"
+        },
+        {
+          "behaviorModuleId": "behavior://arena-rush/game-mode",
+          "eventType": "TriggerEnter",
+          "namedActionId": "CollectCore04",
+          "sourceEntityId": "core-04",
+          "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "targetEntityId": "game-mode",
+          "type": "ScriptEventBinding"
+        }
       ],
       "entityId": "core-04",
       "name": "Energy Core 04",
@@ -224,49 +711,213 @@
     },
     {
       "components": [
-        { "position": [0, 0.7, 6], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" },
-        { "materialAssetId": "arena-rush.core.material", "meshAssetId": "arena-rush.core.mesh", "type": "MeshRenderer" },
-        { "acceptedCategory": "Player", "bounds": [1, 1, 1], "enabled": true, "type": "TriggerVolume" },
-        { "behaviorModuleId": "behavior://arena-rush/game-mode", "eventType": "TriggerEnter", "namedActionId": "CollectCore05", "sourceEntityId": "core-05", "targetAttachmentId": "attachment://arena-rush/game-mode", "targetEntityId": "game-mode", "type": "ScriptEventBinding" }
+        {
+          "position": [
+            0,
+            0.7,
+            6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "arena-rush.core.material",
+          "meshAssetId": "arena-rush.core.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "acceptedCategory": "Player",
+          "bounds": [
+            1,
+            1,
+            1
+          ],
+          "enabled": true,
+          "type": "TriggerVolume"
+        },
+        {
+          "behaviorModuleId": "behavior://arena-rush/game-mode",
+          "eventType": "TriggerEnter",
+          "namedActionId": "CollectCore05",
+          "sourceEntityId": "core-05",
+          "targetAttachmentId": "attachment://arena-rush/game-mode",
+          "targetEntityId": "game-mode",
+          "type": "ScriptEventBinding"
+        }
       ],
       "entityId": "core-05",
       "name": "Energy Core 05",
       "parentEntityId": "arena-rush"
     },
     {
-      "components": [{ "position": [-6, 0.4, -4], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" }],
+      "components": [
+        {
+          "position": [
+            -6,
+            0.4,
+            -4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        }
+      ],
       "entityId": "spawn-01",
       "name": "Spawn 01",
       "parentEntityId": "arena-rush"
     },
     {
-      "components": [{ "position": [6, 0.4, -4], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" }],
+      "components": [
+        {
+          "position": [
+            6,
+            0.4,
+            -4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        }
+      ],
       "entityId": "spawn-02",
       "name": "Spawn 02",
       "parentEntityId": "arena-rush"
     },
     {
-      "components": [{ "position": [-6, 0.4, 4], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" }],
+      "components": [
+        {
+          "position": [
+            -6,
+            0.4,
+            4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        }
+      ],
       "entityId": "spawn-03",
       "name": "Spawn 03",
       "parentEntityId": "arena-rush"
     },
     {
-      "components": [{ "position": [6, 0.4, 4], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" }],
+      "components": [
+        {
+          "position": [
+            6,
+            0.4,
+            4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        }
+      ],
       "entityId": "spawn-04",
       "name": "Spawn 04",
       "parentEntityId": "arena-rush"
     },
     {
-      "components": [{ "position": [0, 0.4, 6], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1], "type": "Transform" }],
+      "components": [
+        {
+          "position": [
+            0,
+            0.4,
+            6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        }
+      ],
       "entityId": "spawn-05",
       "name": "Spawn 05",
       "parentEntityId": "arena-rush"
     },
     {
       "components": [
-        { "position": [0, 12, 16], "rotation": [-0.258819, 0, 0, 0.965926], "scale": [1, 1, 1], "type": "Transform" },
-        { "farClip": 250, "nearClip": 0.1, "primary": true, "projection": "Perspective", "type": "Camera", "verticalFovDegrees": 60 }
+        {
+          "position": [
+            0,
+            12,
+            16
+          ],
+          "rotation": [
+            -0.258819,
+            0,
+            0,
+            0.965926
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "farClip": 250,
+          "nearClip": 0.1,
+          "primary": true,
+          "projection": "Perspective",
+          "type": "Camera",
+          "verticalFovDegrees": 60
+        }
       ],
       "entityId": "main-camera",
       "name": "Main Camera",
@@ -274,8 +925,35 @@
     },
     {
       "components": [
-        { "position": [0, 8, 0], "rotation": [-0.382683, 0.353553, 0.146447, 0.840896], "scale": [1, 1, 1], "type": "Transform" },
-        { "castsShadows": true, "color": [0.82, 0.92, 1], "intensity": 3.5, "type": "DirectionalLight" }
+        {
+          "position": [
+            0,
+            8,
+            0
+          ],
+          "rotation": [
+            -0.382683,
+            0.353553,
+            0.146447,
+            0.840896
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "castsShadows": true,
+          "color": [
+            0.82,
+            0.92,
+            1
+          ],
+          "intensity": 3.5,
+          "type": "DirectionalLight"
+        }
       ],
       "entityId": "directional-light",
       "name": "Directional Light",

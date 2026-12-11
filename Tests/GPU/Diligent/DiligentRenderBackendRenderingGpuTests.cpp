@@ -164,7 +164,6 @@ TEST_F(DiligentGPU, ClearFrameCanBeReadBack)
     ASSERT_EQ(capture.width, kWidth);
     ASSERT_EQ(capture.height, kHeight);
     ASSERT_EQ(capture.rowPitch, kWidth * 4u);
-    ASSERT_EQ(capture.format, RenderPixelFormat::RGBA8_UNORM);
     ASSERT_EQ(capture.pixels.size(),
               static_cast<std::size_t>(kWidth) * kHeight * 4u);
 

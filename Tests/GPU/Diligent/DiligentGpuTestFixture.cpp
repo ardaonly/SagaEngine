@@ -210,7 +210,7 @@ TestDiligentRenderBackend::RuntimeForIntegrationTesting() noexcept
 RenderCaptureResult TestDiligentRenderBackend::CaptureCurrentColorFrame(
     RenderFrameCapture& capture)
 {
-    return m_backend.CaptureCurrentColorFrame(capture);
+    return m_backend.CaptureCurrentColorFrameWithResult(capture);
 }
 
 IRenderBackend& TestDiligentRenderBackend::BackendInterface() noexcept
