@@ -65,18 +65,66 @@ struct RayInterval
     return range;
 }
 
-/// First forward boundary hit. Direction must be unit length.
+/// Solid shapes with finite centres/endpoints and a positive radius.
+struct Sphere3
+{
+    Vec3 centre;
+    float radius;
+
+    [[nodiscard]] constexpr Aabb3 Bounds() const noexcept
+    {
+        return {centre - Vec3(radius), centre + Vec3(radius)};
+    }
+    [[nodiscard]] float SignedDistance(Vec3 point) const noexcept;
+    [[nodiscard]] bool Contains(Vec3 point) const noexcept;
+    /// Points already inside the solid are unchanged.
+    [[nodiscard]] Vec3 ClosestPoint(Vec3 point) const noexcept;
+};
+
+/// The segment joins the centres of the hemispheres. Coincident endpoints
+/// describe a sphere. In Math the segment may have any orientation.
+struct Capsule3
+{
+    Segment3 spine;
+    float radius;
+
+    [[nodiscard]] constexpr Aabb3 Bounds() const noexcept
+    {
+        return {Min(spine.start, spine.end) - Vec3(radius),
+                Max(spine.start, spine.end) + Vec3(radius)};
+    }
+    /// Sphere centred at the point on the spine nearest to the query.
+    [[nodiscard]] Sphere3 SectionNearest(Vec3 point) const noexcept
+    {
+        // Preserve the exact contact height for vertical physics capsules.
+        if (spine.start.x == spine.end.x && spine.start.z == spine.end.z)
+            return {Clamp(point, Min(spine.start, spine.end), Max(spine.start, spine.end)), radius};
+        return {spine.ClosestPoint(point), radius};
+    }
+    [[nodiscard]] float SignedDistance(Vec3 p) const noexcept { return SectionNearest(p).SignedDistance(p); }
+    [[nodiscard]] bool Contains(Vec3 p) const noexcept { return SectionNearest(p).Contains(p); }
+    [[nodiscard]] Vec3 ClosestPoint(Vec3 p) const noexcept { return SectionNearest(p).ClosestPoint(p); }
+};
+
+struct RaySurfaceHit
+{
+    float t;
+    Vec3 point, normal;
+};
+
+/// First boundary in [0, maxT] along origin + t * direction. Returns an
+/// outward unit normal, including on exit from inside. A surface start hits
+/// at zero. Invalid shapes, non-finite rays and zero directions miss.
+[[nodiscard]] std::optional<RaySurfaceHit> IntersectSphere(
+    Ray3 ray, Sphere3 sphere, float maxT = std::numeric_limits<float>::infinity()) noexcept;
+[[nodiscard]] std::optional<RaySurfaceHit> IntersectCapsule(
+    Ray3 ray, Capsule3 capsule, float maxT = std::numeric_limits<float>::infinity()) noexcept;
+
+/// Compatibility helper for callers that only need a distance along a unit ray.
 [[nodiscard]] inline std::optional<float> IntersectUnitRaySphere(
     Ray3 ray, Vec3 centre, float radius) noexcept
 {
-    const Vec3 offset = ray.origin - centre;
-    const float b = offset.Dot(ray.direction);
-    const float c = offset.LengthSq() - radius * radius;
-    const float discriminant = b * b - c;
-    if (!(discriminant >= 0)) return {};
-    const float root = std::sqrt(discriminant);
-    if (-b - root >= 0) return -b - root;
-    if (-b + root >= 0) return -b + root;
+    if (const auto hit = IntersectSphere(ray, {centre, radius})) return hit->t;
     return {};
 }
 } // namespace SagaEngine::Math

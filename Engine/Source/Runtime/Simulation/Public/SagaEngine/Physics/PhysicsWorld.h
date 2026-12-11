@@ -72,7 +72,8 @@ public:
 
     // ── Queries ──────────────────────────────────────────────────────────────
 
-    /// Cast a ray and return the closest hit in world units. Non-finite
+    /// Closest hit strictly below maxDistance in world units. Inside a sphere
+    /// or capsule, return the first exit. Inside a box, return t = 0. Non-finite
     /// inputs for origin or direction and directions shorter than 1e-8 miss.
     [[nodiscard]] RaycastHit Raycast(const Math::Vec3& origin,
                                       const Math::Vec3& direction,

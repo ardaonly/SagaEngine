@@ -5,6 +5,7 @@ saga_add_runtime_module(Math
     PUBLIC_DEPS glm::glm
     SOURCES
         Private/SagaEngine/Math/DeterministicMath.cpp
+        Private/SagaEngine/Math/Geometry3.cpp
         Private/SagaEngine/Math/Mat4.cpp
         Private/SagaEngine/Math/MathGLMBridge.cpp
         Private/SagaEngine/Math/Quat.cpp
@@ -38,6 +39,7 @@ saga_register_module_tests(Math
         Tests/DeterministicMathTests.cpp
         Tests/FromToRotationTests.cpp
         Tests/GeometryTests.cpp
+        Tests/RoundShapeTests.cpp
         Tests/Vec3Tests.cpp
     LABELS unit runtime math
 )

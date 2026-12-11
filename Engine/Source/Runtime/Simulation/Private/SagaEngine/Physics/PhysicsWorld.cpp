@@ -22,33 +22,24 @@ namespace SagaEngine::Physics
 namespace
 {
 
+Math::Sphere3 AsSphere(const RigidBody& body) noexcept
+{
+    return {body.position + body.shape.offset, body.shape.params.x};
+}
+
+Math::Capsule3 AsCapsule(const RigidBody& body) noexcept
+{
+    const auto centre = body.position + body.shape.offset;
+    const Math::Vec3 halfAxis{0, body.shape.params.y, 0};
+    return {{centre - halfAxis, centre + halfAxis}, body.shape.params.x};
+}
+
 Math::Aabb3 ComputeAABB(const RigidBody& body) noexcept
 {
-    const auto& pos = body.position;
-    const auto& p   = body.shape.params;
-    const auto& off = body.shape.offset;
-
-    Math::Vec3 centre = pos + off;
-    Math::Vec3 half{};
-
-    switch (body.shape.type)
-    {
-    case ShapeType::Sphere:
-        half = { p.x, p.x, p.x };  // p.x = radius
-        break;
-    case ShapeType::Box:
-        half = p;  // half-extents directly
-        break;
-    case ShapeType::Capsule:
-        // p.x = radius, p.y = halfHeight
-        half = { p.x, p.y + p.x, p.x };
-        break;
-    }
-
-    return {
-        { centre.x - half.x, centre.y - half.y, centre.z - half.z },
-        { centre.x + half.x, centre.y + half.y, centre.z + half.z },
-    };
+    if (body.shape.type == ShapeType::Sphere) return AsSphere(body).Bounds();
+    if (body.shape.type == ShapeType::Capsule) return AsCapsule(body).Bounds();
+    const auto centre = body.position + body.shape.offset;
+    return {centre - body.shape.params, centre + body.shape.params};
 }
 
 // ─── Narrowphase collision tests ─────────────────────────────────────────────
@@ -168,26 +159,18 @@ bool TestBoxBox(const RigidBody& a, const RigidBody& b, Contact& out) noexcept
 /// Sphere vs Capsule (vertical capsule along Y).
 bool TestSphereCapsule(const RigidBody& sphere, const RigidBody& capsule, Contact& out) noexcept
 {
-    Math::Vec3 sPos = sphere.position + sphere.shape.offset;
-    Math::Vec3 cPos = capsule.position + capsule.shape.offset;
-    float sR = sphere.shape.params.x;
-    float cR = capsule.shape.params.x;
-    float cH = capsule.shape.params.y;  // half-height of the line segment
-
-    // Clamp sphere Y onto the capsule's line segment.
-    float projY = std::clamp(sPos.y - cPos.y, -cH, cH);
-    Math::Vec3 closestOnCapsule = { cPos.x, cPos.y + projY, cPos.z };
-
-    Math::Vec3 diff = closestOnCapsule - sPos;
+    const auto ball = AsSphere(sphere);
+    const auto section = AsCapsule(capsule).SectionNearest(ball.centre);
+    const auto diff = section.centre - ball.centre;
     float distSq = diff.LengthSq();
-    float sumR = sR + cR;
+    const float sumR = ball.radius + section.radius;
 
     if (distSq >= sumR * sumR) return false;
 
     float dist = std::sqrt(distSq);
     out.normal = (dist > 1e-8f) ? diff / dist : Math::Vec3::Right();
     out.depth  = sumR - dist;
-    out.point  = closestOnCapsule - out.normal * cR;
+    out.point  = section.centre - out.normal * section.radius;
     return true;
 }
 
@@ -274,6 +257,43 @@ bool TestCollision(const RigidBody& a, const RigidBody& b, Contact& out) noexcep
 }
 
 // ─── Ray intersection helpers ────────────────────────────────────────────────
+
+std::optional<Math::RaySurfaceHit> RaycastBody(Math::Ray3 ray, const RigidBody& body,
+                                               float limit) noexcept
+{
+    switch (body.shape.type)
+    {
+    case ShapeType::Sphere:
+        return Math::IntersectSphere(ray, AsSphere(body), limit);
+    case ShapeType::Capsule:
+        if (body.shape.params.y < 0) return {};
+        return Math::IntersectCapsule(ray, AsCapsule(body), limit);
+    case ShapeType::Box:
+    {
+        // Retain the box convention of t = 0 for an inside origin.
+        const auto interval = Math::IntersectRay(ray, ComputeAABB(body), limit, 1e-8f);
+        if (!interval) return {};
+        const auto point = ray.origin + ray.direction * interval->enter;
+        const auto local = point - (body.position + body.shape.offset);
+        const auto half = body.shape.params;
+        const auto relative = [](float coordinate, float extent) {
+            return extent == 0 ? 1.f : std::abs(coordinate / extent);
+        };
+        const float x = relative(local.x, half.x);
+        const float y = relative(local.y, half.y);
+        const float z = relative(local.z, half.z);
+        Math::Vec3 normal;
+        if (x >= y && x >= z)
+            normal = local.x >= 0 ? Math::Vec3::Right() : Math::Vec3::Left();
+        else if (y >= z)
+            normal = local.y >= 0 ? Math::Vec3::Up() : Math::Vec3::Down();
+        else
+            normal = local.z >= 0 ? Math::Vec3::Back() : Math::Vec3::Forward();
+        return Math::RaySurfaceHit{interval->enter, point, normal};
+    }
+    }
+    return {};
+}
 
 } // anonymous namespace
 
@@ -570,82 +590,15 @@ RaycastHit PhysicsWorld::Raycast(const Math::Vec3& origin,
     closest.distance = maxDistance;
     const auto unit = direction.TryNormalize(1e-8f);
     if (!unit || !origin.IsFinite()) return closest;
-    const Math::Vec3 dir = *unit;
+    const Math::Ray3 ray{origin, *unit};
 
-    for (const auto& b : m_bodies)
+    for (const auto& body : m_bodies)
     {
-        if (!b.active) continue;
-
-        float dist = 0.0f;
-        bool hit = false;
-
-        switch (b.shape.type)
-        {
-        case ShapeType::Sphere:
-        {
-            Math::Vec3 centre = b.position + b.shape.offset;
-            const auto boundary = Math::IntersectUnitRaySphere({origin, dir}, centre, b.shape.params.x);
-            hit = boundary.has_value();
-            if (hit) dist = *boundary;
-            break;
-        }
-        case ShapeType::Box:
-        {
-            const auto interval = Math::IntersectRay({origin, dir}, ComputeAABB(b), 1e30f, 1e-8f);
-            hit = interval.has_value();
-            if (hit) dist = interval->enter;
-            break;
-        }
-        case ShapeType::Capsule:
-        {
-            // Approximate capsule as sphere with max extent for raycasting.
-            Math::Vec3 centre = b.position + b.shape.offset;
-            float approxR = b.shape.params.x + b.shape.params.y;
-            const auto boundary = Math::IntersectUnitRaySphere({origin, dir}, centre, approxR);
-            hit = boundary.has_value();
-            if (hit) dist = *boundary;
-            break;
-        }
-        }
-
-        if (hit && dist < closest.distance && dist >= 0.0f)
-        {
-            closest.body     = b.id;
-            closest.distance = dist;
-            closest.point    = origin + dir * dist;
-
-            // Compute hit normal based on shape.
-            if (b.shape.type == ShapeType::Sphere)
-            {
-                Math::Vec3 centre = b.position + b.shape.offset;
-                closest.normal = (closest.point - centre).NormalizedOrZero(1e-8f);
-            }
-            else if (b.shape.type == ShapeType::Box)
-            {
-                // Approximate: find the face the hit point is closest to.
-                Math::Vec3 centre = b.position + b.shape.offset;
-                Math::Vec3 local = closest.point - centre;
-                const auto& h = b.shape.params;
-
-                float ax = std::abs(local.x / h.x);
-                float ay = std::abs(local.y / h.y);
-                float az = std::abs(local.z / h.z);
-
-                if (ax >= ay && ax >= az)
-                    closest.normal = { (local.x >= 0.0f ? 1.0f : -1.0f), 0.0f, 0.0f };
-                else if (ay >= az)
-                    closest.normal = { 0.0f, (local.y >= 0.0f ? 1.0f : -1.0f), 0.0f };
-                else
-                    closest.normal = { 0.0f, 0.0f, (local.z >= 0.0f ? 1.0f : -1.0f) };
-            }
-            else
-            {
-                Math::Vec3 centre = b.position + b.shape.offset;
-                closest.normal = (closest.point - centre).NormalizedOrZero(1e-8f);
-            }
-        }
+        if (!body.active) continue;
+        const auto hit = RaycastBody(ray, body, closest.distance);
+        if (hit && hit->t < closest.distance)
+            closest = {body.id, hit->point, hit->normal, hit->t};
     }
-
     return closest;
 }
 

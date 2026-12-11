@@ -907,6 +907,7 @@ TEST(PhysicsWorldQueries, BoxUsesEntryAndSphereUsesForwardBoundary)
     const auto fromOutside = world.Raycast({-3,1,0}, {2,0,0}, 10);
     EXPECT_EQ(fromOutside.body, boxId);
     EXPECT_EQ(fromOutside.distance, 2);
+    EXPECT_EQ(fromOutside.normal, SagaEngine::Math::Vec3::Left());
     EXPECT_EQ(world.Raycast({}, {1,0,0}, 10).distance, 0);
     EXPECT_EQ(world.Raycast({-3,2,0}, {1,0,0}, 10).body, BodyId::kInvalid);
     RigidBodyDesc sphere;
@@ -959,4 +960,74 @@ TEST(PhysicsWorldContacts, FrictionReducesTangentialSpeed)
     EXPECT_NEAR(v.x, 2.4f, 1e-5f);
     EXPECT_NEAR(v.y, 0.f, 1e-5f);
     EXPECT_NEAR(v.z, 3.2f, 1e-5f);
+}
+
+TEST(PhysicsWorldQueries, CapsuleDoesNotBlockRaysBesideTheBody)
+{
+    using namespace SagaEngine::Physics;
+    PhysicsWorld world;
+    RigidBodyDesc body;
+    body.type = BodyType::Static;
+    body.shape = CollisionShape::Capsule(0.4f, 0.6f);
+    (void)world.AddBody(body);
+    const SagaEngine::Math::Vec3 origin{0.8f, 0, 3}, direction{0, 0, -1};
+    EXPECT_FALSE(world.Raycast(origin, direction).Hit());
+
+    body.position = {0.8f, 0, -2};
+    body.shape = CollisionShape::Sphere(0.5f);
+    const auto behind = world.AddBody(body);
+    const auto hit = world.Raycast(origin, direction);
+    EXPECT_EQ(hit.body, behind);
+    EXPECT_FLOAT_EQ(hit.distance, 4.5f);
+}
+
+TEST(PhysicsWorldQueries, CapsuleSideUsesOffsetAndWorldDistance)
+{
+    using namespace SagaEngine::Physics;
+    using SagaEngine::Math::Vec3;
+    PhysicsWorld world;
+    RigidBodyDesc body;
+    body.type = BodyType::Static;
+    body.position = {3, -1, 4};
+    body.shape = CollisionShape::Capsule(0.5f, 1);
+    body.shape.offset = {-1, 2, -1};
+    const auto id = world.AddBody(body);
+    const Vec3 origin{2, 1.75f, 6}, direction{0, 0, -7};
+    EXPECT_FALSE(world.Raycast(origin, direction, 2.49f).Hit());
+    EXPECT_FALSE(world.Raycast(origin, direction, 2.5f).Hit());
+    const auto side = world.Raycast(origin, direction, 3);
+    ASSERT_EQ(side.body, id);
+    EXPECT_FLOAT_EQ(side.distance, 2.5f);
+    EXPECT_EQ(side.point, Vec3(2, 1.75f, 3.5f));
+    EXPECT_EQ(side.normal, Vec3::Back());
+    const auto inside = world.Raycast({2, 1, 3}, Vec3::Right());
+    ASSERT_EQ(inside.body, id);
+    EXPECT_FLOAT_EQ(inside.distance, 0.5f);
+    EXPECT_EQ(inside.normal, Vec3::Right());
+}
+
+TEST(PhysicsWorldQueries, CapsuleCapHasOutwardNormal)
+{
+    using namespace SagaEngine::Physics;
+    using SagaEngine::Math::Vec3;
+    PhysicsWorld world;
+    RigidBodyDesc body;
+    body.type = BodyType::Static;
+    body.shape = CollisionShape::Capsule(0.5f, 1);
+    const auto id = world.AddBody(body);
+    const auto hit = world.Raycast({0.3f, 3, 0}, Vec3::Down());
+    ASSERT_EQ(hit.body, id);
+    EXPECT_NEAR(hit.distance, 1.6f, 1e-6f);
+    EXPECT_LT(hit.normal.DistanceTo({0.6f, 0.8f, 0}), 1e-6f);
+}
+
+TEST(PhysicsWorldQueries, DistantSphereRejectsNearMisses)
+{
+    using namespace SagaEngine::Physics;
+    PhysicsWorld world;
+    RigidBodyDesc body;
+    body.type = BodyType::Static;
+    body.shape = CollisionShape::Sphere(1);
+    (void)world.AddBody(body);
+    EXPECT_FALSE(world.Raycast({1.1f, 0, 10000}, {0, 0, -1}, 20000).Hit());
 }
