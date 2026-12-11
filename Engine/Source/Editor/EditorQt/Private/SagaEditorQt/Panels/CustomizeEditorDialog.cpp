@@ -19,13 +19,9 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QFileDialog>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QLabel>
-#include <QLineEdit>
 #include <QListWidget>
-#include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
@@ -44,8 +40,6 @@ namespace SagaEditor
 namespace
 {
 constexpr const char* kApplyWorkspaceCommand = "saga.command.workspace.apply";
-constexpr const char* kCaptureWorkspaceCommand = "saga.command.workspace.capture";
-constexpr const char* kLayoutFileFilter = "Saga layout (*.sagalayout)";
 
 struct ThemeChoice
 {
@@ -136,6 +130,7 @@ struct CustomizeEditorDialog::Impl
     QButtonGroup* themes = nullptr;
     QComboBox* textSize = nullptr;
     QComboBox* density = nullptr;
+    QComboBox* blockLook = nullptr;
 
     // Work modes
     std::string editedMode;
@@ -153,14 +148,6 @@ struct CustomizeEditorDialog::Impl
 
     // Shortcuts
     std::unique_ptr<ShortcutPreferencesPanel> shortcuts;
-
-    // Layouts
-    QListWidget* layouts = nullptr;
-    QPushButton* useLayout = nullptr;
-    QPushButton* renameLayout = nullptr;
-    QPushButton* deleteLayout = nullptr;
-    QPushButton* exportLayout = nullptr;
-    QLabel* layoutStatus = nullptr;
 
     void AddPage(const char* id, const QString& label)
     {
@@ -211,6 +198,12 @@ struct CustomizeEditorDialog::Impl
             const QSignalBlocker block(density);
             const int index = density->findData(QString::fromStdString(appearance.density));
             density->setCurrentIndex(index < 0 ? 0 : index);
+        }
+        {
+            const QSignalBlocker block(blockLook);
+            const int index = blockLook->findData(
+                QString::fromStdString(host.GetEditorPreferences().BlockLook()));
+            blockLook->setCurrentIndex(index < 0 ? 0 : index);
         }
     }
 
@@ -312,80 +305,6 @@ struct CustomizeEditorDialog::Impl
         }
     }
 
-    // ── Layouts ─────────────────────────────────────────────────────────────
-
-    void RefreshLayouts(const std::string& select = {})
-    {
-        const std::string current = select.empty()
-            ? (layouts->currentItem()
-                   ? layouts->currentItem()->data(Qt::UserRole).toString().toStdString()
-                   : std::string{})
-            : select;
-        const QSignalBlocker block(layouts);
-        layouts->clear();
-        const UserWorkspaceState& state = host.GetUserWorkspaceService().State();
-        for (const WorkspaceDefinition& workspace : state.namedWorkspaces)
-        {
-            const EditorWorkMode* mode = FindMode(workspace.modeId);
-            QString text = QString::fromStdString(workspace.displayName);
-            if (mode)
-                text += QStringLiteral("  ·  Based on %1").arg(ModeShortName(*mode));
-            if (workspace.id == state.currentWorkspaceId)
-                text += QStringLiteral("  ·  In use");
-            auto* item = new QListWidgetItem(text, layouts);
-            item->setData(Qt::UserRole, QString::fromStdString(workspace.id));
-            if (mode)
-                item->setIcon(MakeEditorIcon(WorkModeIcon(mode->iconRole)));
-            if (workspace.id == current)
-                layouts->setCurrentItem(item);
-        }
-        UpdateLayoutButtons();
-    }
-
-    void UpdateLayoutButtons()
-    {
-        const bool selected = layouts->currentItem() != nullptr;
-        useLayout->setEnabled(selected);
-        renameLayout->setEnabled(selected);
-        deleteLayout->setEnabled(selected);
-        exportLayout->setEnabled(selected);
-    }
-
-    std::string SelectedLayout() const
-    {
-        return layouts->currentItem()
-            ? layouts->currentItem()->data(Qt::UserRole).toString().toStdString()
-            : std::string{};
-    }
-
-    const WorkspaceDefinition* FindLayout(const std::string& id) const
-    {
-        for (const WorkspaceDefinition& workspace :
-             host.GetUserWorkspaceService().State().namedWorkspaces)
-            if (workspace.id == id)
-                return &workspace;
-        return nullptr;
-    }
-
-    void UseLayout(const std::string& id)
-    {
-        const WorkspaceDefinition* workspace = FindLayout(id);
-        if (!workspace)
-            return;
-        const std::string modeId = workspace->modeId;
-        // A layout belongs to the mode it was saved in; switch to that mode
-        // first, so the layout opens with the mode's own blocks and tools.
-        if (host.GetEditorWorkModeService().Active().id != modeId)
-            (void)host.GetCommandDispatcher().Dispatch("saga.command.authoring." + modeId);
-        if (host.GetUserWorkspaceService().Load(id))
-        {
-            (void)host.GetCommandDispatcher().Dispatch(kApplyWorkspaceCommand);
-            layoutStatus->setText(QStringLiteral("Using %1.")
-                .arg(QString::fromStdString(FindLayout(id)->displayName)));
-        }
-        else
-            layoutStatus->setText(QStringLiteral("That layout could not be opened."));
-    }
 };
 
 CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
@@ -448,7 +367,26 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
         column->addWidget(Note(QStringLiteral(
             "Compact fits more on a small screen. Roomy gives buttons more space."),
             "faint", page));
+        column->addSpacing(12);
+        column->addWidget(MakeKickerLabel(QStringLiteral("Blocks"), page));
+        d.blockLook = new QComboBox(page);
+        d.blockLook->setObjectName(QStringLiteral("SagaCustomizeBlockLook"));
+        d.blockLook->setAccessibleName(QStringLiteral("Block look"));
+        d.blockLook->addItem(QStringLiteral("Match the theme (Saga Day, Saga Night)"), QString());
+        d.blockLook->addItem(QStringLiteral("Swiss label"), QStringLiteral("swiss"));
+        d.blockLook->addItem(QStringLiteral("Code line"), QStringLiteral("code"));
+        d.blockLook->addItem(QStringLiteral("Soft puzzle"), QStringLiteral("puzzle"));
+        column->addWidget(d.blockLook, 0, Qt::AlignLeft);
+        column->addWidget(Note(QStringLiteral(
+            "How behavior blocks look in the Code Box. Saga Day draws labels on a light "
+            "theme, Saga Night draws code lines on a dark one."),
+            "faint", page));
         column->addStretch(1);
+        QObject::connect(d.blockLook, &QComboBox::currentIndexChanged, this, [this](int)
+        {
+            (void)m_impl->host.GetEditorPreferences().SetBlockLook(
+                m_impl->blockLook->currentData().toString().toStdString());
+        });
 
         QObject::connect(d.themes, &QButtonGroup::buttonClicked, this,
                          [this](QAbstractButton*) { m_impl->ApplyAppearance(); });
@@ -588,7 +526,6 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
             (void)m_impl->host.GetUserWorkspaceService().ResetModeDefaults();
             (void)m_impl->host.GetCommandDispatcher().Dispatch(kApplyWorkspaceCommand);
             m_impl->RefreshPanels();
-            m_impl->RefreshLayouts();
         });
     }
 
@@ -601,135 +538,6 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
         d.shortcuts->OnInit();
         if (QWidget* widget = d.shortcuts->Widget())
             column->addWidget(widget, 1);
-    }
-
-    // ── My layouts ──────────────────────────────────────────────────────────
-    d.AddPage(kLayoutsPage, QStringLiteral("My layouts"));
-    {
-        QVBoxLayout* column = MakePage(d.pages, kLayoutsPage, QStringLiteral("My layouts"),
-            QStringLiteral("Save where your panels are and come back to it. Each layout "
-                           "keeps the mode it was made in."));
-        QWidget* page = column->parentWidget();
-        d.layouts = new QListWidget(page);
-        d.layouts->setObjectName(QStringLiteral("SagaCustomizeLayouts"));
-        d.layouts->setMinimumHeight(180);
-        column->addWidget(d.layouts);
-        auto* buttons = new QHBoxLayout();
-        buttons->setSpacing(6);
-        auto* save = new QPushButton(QStringLiteral("Save current layout…"), page);
-        save->setObjectName(QStringLiteral("SagaCustomizeLayoutSave"));
-        d.useLayout = new QPushButton(QStringLiteral("Use"), page);
-        d.useLayout->setObjectName(QStringLiteral("SagaCustomizeLayoutUse"));
-        d.renameLayout = new QPushButton(QStringLiteral("Rename…"), page);
-        d.renameLayout->setObjectName(QStringLiteral("SagaCustomizeLayoutRename"));
-        d.deleteLayout = new QPushButton(QStringLiteral("Delete"), page);
-        d.deleteLayout->setObjectName(QStringLiteral("SagaCustomizeLayoutDelete"));
-        d.exportLayout = new QPushButton(QStringLiteral("Export…"), page);
-        d.exportLayout->setObjectName(QStringLiteral("SagaCustomizeLayoutExport"));
-        auto* importButton = new QPushButton(QStringLiteral("Import…"), page);
-        importButton->setObjectName(QStringLiteral("SagaCustomizeLayoutImport"));
-        for (QPushButton* button : {save, d.useLayout, d.renameLayout, d.deleteLayout,
-                                    d.exportLayout, importButton})
-            buttons->addWidget(button);
-        buttons->addStretch(1);
-        column->addLayout(buttons);
-        d.layoutStatus = Note({}, "faint", page);
-        d.layoutStatus->setObjectName(QStringLiteral("SagaCustomizeLayoutStatus"));
-        column->addWidget(d.layoutStatus);
-        column->addStretch(1);
-
-        QObject::connect(d.layouts, &QListWidget::currentItemChanged, this,
-                         [this] { m_impl->UpdateLayoutButtons(); });
-        QObject::connect(d.layouts, &QListWidget::itemActivated, this,
-                         [this] { m_impl->UseLayout(m_impl->SelectedLayout()); Refresh(); });
-        QObject::connect(save, &QPushButton::clicked, this, [this]
-        {
-            bool accepted = false;
-            const QString name = QInputDialog::getText(this, QStringLiteral("Save layout"),
-                QStringLiteral("Name"), QLineEdit::Normal, {}, &accepted).trimmed();
-            if (!accepted || name.isEmpty())
-                return;
-            Impl& impl = *m_impl;
-            (void)impl.host.GetCommandDispatcher().Dispatch(kCaptureWorkspaceCommand);
-            if (impl.host.GetUserWorkspaceService().SaveAs(name.toStdString()))
-            {
-                (void)impl.host.GetCommandDispatcher().Dispatch(kApplyWorkspaceCommand);
-                impl.layoutStatus->setText(QStringLiteral("Saved %1.").arg(name));
-            }
-            else
-                impl.layoutStatus->setText(QStringLiteral(
-                    "Couldn't save. Try a short name with letters or numbers that isn't used yet."));
-            impl.RefreshLayouts(impl.host.GetUserWorkspaceService().State().currentWorkspaceId);
-        });
-        QObject::connect(d.useLayout, &QPushButton::clicked, this, [this]
-        {
-            m_impl->UseLayout(m_impl->SelectedLayout());
-            Refresh();
-        });
-        QObject::connect(d.renameLayout, &QPushButton::clicked, this, [this]
-        {
-            Impl& impl = *m_impl;
-            const std::string id = impl.SelectedLayout();
-            const WorkspaceDefinition* workspace = impl.FindLayout(id);
-            if (!workspace)
-                return;
-            bool accepted = false;
-            const QString name = QInputDialog::getText(this, QStringLiteral("Rename layout"),
-                QStringLiteral("Name"), QLineEdit::Normal,
-                QString::fromStdString(workspace->displayName), &accepted).trimmed();
-            if (!accepted || name.isEmpty())
-                return;
-            if (!impl.host.GetUserWorkspaceService().Rename(id, name.toStdString()))
-                impl.layoutStatus->setText(QStringLiteral("Couldn't rename that layout."));
-            impl.RefreshLayouts(id);
-        });
-        QObject::connect(d.deleteLayout, &QPushButton::clicked, this, [this]
-        {
-            Impl& impl = *m_impl;
-            const std::string id = impl.SelectedLayout();
-            const WorkspaceDefinition* workspace = impl.FindLayout(id);
-            if (!workspace)
-                return;
-            const auto answer = QMessageBox::question(this, QStringLiteral("Delete layout?"),
-                QStringLiteral("Delete %1? Your project is not changed.")
-                    .arg(QString::fromStdString(workspace->displayName)));
-            if (answer != QMessageBox::Yes)
-                return;
-            if (impl.host.GetUserWorkspaceService().Delete(id))
-                (void)impl.host.GetCommandDispatcher().Dispatch(kApplyWorkspaceCommand);
-            impl.RefreshLayouts();
-        });
-        QObject::connect(d.exportLayout, &QPushButton::clicked, this, [this]
-        {
-            Impl& impl = *m_impl;
-            const std::string id = impl.SelectedLayout();
-            const WorkspaceDefinition* workspace = impl.FindLayout(id);
-            if (!workspace)
-                return;
-            const QString path = QFileDialog::getSaveFileName(this,
-                QStringLiteral("Export layout"),
-                QString::fromStdString(workspace->id) + QStringLiteral(".sagalayout"),
-                QString::fromLatin1(kLayoutFileFilter));
-            if (path.isEmpty())
-                return;
-            impl.layoutStatus->setText(
-                impl.host.GetUserWorkspaceService().Export(id, path.toStdString())
-                    ? QStringLiteral("Exported to %1.").arg(path)
-                    : QStringLiteral("Couldn't write that file."));
-        });
-        QObject::connect(importButton, &QPushButton::clicked, this, [this]
-        {
-            Impl& impl = *m_impl;
-            const QString path = QFileDialog::getOpenFileName(this,
-                QStringLiteral("Import layout"), {}, QString::fromLatin1(kLayoutFileFilter));
-            if (path.isEmpty())
-                return;
-            const auto imported = impl.host.GetUserWorkspaceService().Import(path.toStdString());
-            impl.layoutStatus->setText(imported
-                ? QStringLiteral("Imported. Select it and press Use to open it.")
-                : QStringLiteral("That file isn't a Saga layout this editor can read."));
-            impl.RefreshLayouts(imported.value_or(std::string{}));
-        });
     }
 
     auto* close = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -762,7 +570,6 @@ void CustomizeEditorDialog::Refresh()
     m_impl->RefreshAppearance();
     m_impl->RefreshWorkMode();
     m_impl->RefreshPanels();
-    m_impl->RefreshLayouts();
 }
 
 } // namespace SagaEditor

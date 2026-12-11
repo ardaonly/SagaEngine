@@ -4,6 +4,7 @@
 
 #include "SagaEditor/Panels/IPanel.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -46,6 +47,9 @@ public:
     void SetScriptSourceMutationPort(IScriptSourceMutationPort* port) noexcept;
     /// Shows one of the workspace's scripts in the editor.
     void OpenScript(const CSharpSourceDocument& document);
+    /// Shows a line (1-based) of the open script: its block on the Blocks
+    /// tab, otherwise the line in the C# editor.
+    void RevealLine(std::uint32_t line);
     void Analyze();
     void CancelAnalysis();
     void RequestDefinition();
@@ -57,6 +61,9 @@ public:
     void SetWorkModePresentation(const std::string& view,
                                  const std::string& blockDepth,
                                  bool technicalDetails);
+    /// How blocks are drawn: "" follows the editor theme, or "swiss",
+    /// "code" or "puzzle".
+    void SetBlockLook(const std::string& look);
 
 private:
     struct Impl;

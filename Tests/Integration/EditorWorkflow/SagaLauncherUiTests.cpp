@@ -4,6 +4,8 @@
 
 #include "SagaLauncherUiTestSupport.h"
 
+#include <QToolTip>
+
 namespace
 {
 QSpinBox* ScoreEditor(QWidget* fields)
@@ -59,9 +61,11 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
             QStringLiteral("ArenaRushGameMode.cs"));
         ASSERT_GE(gameModeIndex, 0);
         selector->setCurrentIndex(gameModeIndex);
-        auto* analyze = FindButton(codeDock, QStringLiteral("Analyze"));
+        // The check runs by itself once a saved source opens; the right-click
+        // action runs it now.
+        auto* analyze = codeDock->findChild<QAction*>(QStringLiteral("CodeBoxAnalyzeAction"));
         ASSERT_NE(analyze, nullptr);
-        analyze->click();
+        analyze->trigger();
         QWidget* energyCore = nullptr;
         ASSERT_TRUE(WaitUntil([codeDock, &energyCore]
         {
@@ -127,23 +131,24 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
         tabs->setCurrentIndex(0);
 
         SetCursorAfter(editor, QStringLiteral("EnergyCoreScore"), 1);
-        ASSERT_TRUE(WaitUntil([resultTitle, languageResults]
-        {
-            return resultTitle->text() == QStringLiteral("Hover information") &&
-                languageResults->count() > 0;
-        }));
+        // Hover information shows at the cursor, not in the results list.
+        ASSERT_TRUE(WaitUntil([]
+        { return QToolTip::isVisible() && !QToolTip::text().isEmpty(); }));
+        EXPECT_FALSE(languageResults->isVisible())
+            << "An empty results list takes no room";
         ASSERT_TRUE(codeDock->grab().save(QString::fromStdString(
             (evidence / "hover.png").string())));
 
-        FindButton(codeDock, QStringLiteral("Definition"))->click();
+        codeDock->findChild<QAction*>(QStringLiteral("CodeBoxDefinitionAction"))->trigger();
         ASSERT_TRUE(WaitUntil([resultTitle, languageResults]
         {
             return resultTitle->text() == QStringLiteral("Definition results") &&
                 languageResults->count() > 0;
         }));
+        EXPECT_TRUE(languageResults->isVisible());
         ASSERT_TRUE(codeDock->grab().save(QString::fromStdString(
             (evidence / "definition-results.png").string())));
-        FindButton(codeDock, QStringLiteral("References"))->click();
+        codeDock->findChild<QAction*>(QStringLiteral("CodeBoxReferencesAction"))->trigger();
         ASSERT_TRUE(WaitUntil([resultTitle, languageResults]
         {
             return resultTitle->text() == QStringLiteral("Reference results") &&
@@ -151,7 +156,7 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
         }));
         ASSERT_TRUE(codeDock->grab().save(QString::fromStdString(
             (evidence / "references-results.png").string())));
-        FindButton(codeDock, QStringLiteral("Symbols"))->click();
+        codeDock->findChild<QAction*>(QStringLiteral("CodeBoxSymbolsAction"))->trigger();
         ASSERT_TRUE(WaitUntil([resultTitle, languageResults]
         {
             return resultTitle->text() == QStringLiteral("Symbol results") &&
@@ -265,7 +270,7 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
 
         tabs->setCurrentIndex(0);
         editor->setPlainText(originalSource);
-        auto* saveCode = FindButton(codeDock, QStringLiteral("Save"));
+        auto* saveCode = codeDock->findChild<QPushButton*>(QStringLiteral("CodeBoxSaveButton"));
         ASSERT_NE(saveCode, nullptr);
         saveCode->click();
         ASSERT_TRUE(WaitUntil([editor]

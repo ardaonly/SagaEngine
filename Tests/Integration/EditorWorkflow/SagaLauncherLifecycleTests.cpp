@@ -158,7 +158,7 @@ TEST(SagaHomeUiTest, DepthChipStoresTheSelectedWorkMode)
     QApplication::processEvents();
 }
 
-TEST(SagaHomeUiTest, ModeCardsShowWhatEachModeOpensAndMyLayoutsWaitsBeside)
+TEST(SagaHomeUiTest, ModeCardsShowAnIconAndWhatEachModeGives)
 {
     SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
     QApplication::processEvents();
@@ -169,14 +169,17 @@ TEST(SagaHomeUiTest, ModeCardsShowWhatEachModeOpensAndMyLayoutsWaitsBeside)
         ASSERT_NE(card, nullptr) << mode;
         EXPECT_EQ(card->property("kind").toString(), QStringLiteral("modeCard"));
         EXPECT_NE(card->findChild<QLabel*>(QStringLiteral("SagaWorkModeCardName")), nullptr) << mode;
+        EXPECT_NE(card->findChild<QLabel*>(QStringLiteral("SagaWorkModeCardIcon")), nullptr) << mode;
+        EXPECT_GE(card->findChildren<QLabel*>(QStringLiteral("SagaWorkModeCardBullet")).size(), 2)
+            << mode << " says what it gives in a few short lines";
         EXPECT_FALSE(card->accessibleDescription().isEmpty()) << "the tagline is read out";
         EXPECT_GE(card->minimumWidth(), 240) << "the depth choice is easy to see";
     }
     auto* full = window.findChild<QPushButton*>(QStringLiteral("SagaHomeMode.full-control"));
     EXPECT_EQ(full->findChild<QLabel*>(QStringLiteral("SagaWorkModeCardName"))->text(),
               QStringLiteral("Full Control"));
-    EXPECT_NE(window.findChild<QFrame*>(QStringLiteral("SagaHomeMyLayouts")), nullptr)
-        << "personal layouts have their own place on Home";
+    EXPECT_EQ(window.findChild<QFrame*>(QStringLiteral("SagaHomeMyLayouts")), nullptr)
+        << "Home offers the three modes and nothing beside them";
 }
 
 TEST(SagaHomeUiTest, NewProjectDialogValidatesNameAndDestination)
@@ -317,7 +320,10 @@ TEST(SagaHomeUiTest, EmptyTemplateCreatesGroundLightCameraAndPlayerStart)
          result.diagnostics.front().message);
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Editor);
     EXPECT_EQ(window.windowTitle(), "Saga — Blank");
-    EXPECT_FALSE(std::filesystem::exists(destination / "Scripts"));
+    // Scripts exists (with a README) so Add Behavior has a home, but holds no C#.
+    ASSERT_TRUE(std::filesystem::is_directory(destination / "Scripts"));
+    for (const auto& entry : std::filesystem::directory_iterator(destination / "Scripts"))
+        EXPECT_NE(entry.path().extension(), ".cs") << entry.path().string();
     std::ifstream scene(destination / "Scenes/Main.sagascene");
     const std::string text((std::istreambuf_iterator<char>(scene)),
                            std::istreambuf_iterator<char>());
@@ -528,3 +534,15 @@ TEST(SagaHomeUiTest, AttachedEditorLeavesClosePolicyWithProductWindow)
     EXPECT_EQ(editorCloseCallbackCount, 0);
 }
 } // namespace
+
+TEST(SagaHomeUiTest, LearnPageGuidesTheFirstGameInSevenSteps)
+{
+    SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+    QApplication::processEvents();
+
+    EXPECT_NE(window.findChild<QWidget*>("SagaLearnPage"), nullptr);
+    EXPECT_NE(window.findChild<QPushButton*>("SagaLearnStartFirstGame"), nullptr);
+    for (int step = 1; step <= 7; ++step)
+        EXPECT_NE(window.findChild<QFrame*>(QStringLiteral("SagaLearnStep%1").arg(step)), nullptr) << step;
+    EXPECT_EQ(window.findChild<QFrame*>("SagaLearnStep8"), nullptr);
+}

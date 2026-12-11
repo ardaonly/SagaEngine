@@ -15,10 +15,14 @@
 #include "SagaEditorQt/Panels/ReadOnlyBlocksWidget.h"
 
 #include <algorithm>
+#include <utility>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QFutureWatcher>
 #include <QCompleter>
+#include <QAction>
 #include <QComboBox>
+#include <QMenu>
+#include <QTabBar>
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QHBoxLayout>
@@ -187,16 +191,25 @@ struct CodeBoxPanel::Impl
     QListWidget* languageResults = nullptr;
     QLabel* languageResultTitle = nullptr;
     QPushButton* save = nullptr;
-    QPushButton* analyze = nullptr;
+    /// Shown only while the language service is down, so it can be restarted.
+    QPushButton* restartService = nullptr;
+    /// Code navigation lives in the editor's right-click menu and shortcuts.
+    QAction* analyzeAction = nullptr;
+    QAction* definitionAction = nullptr;
+    QAction* referencesAction = nullptr;
+    QAction* symbolsAction = nullptr;
+    /// Runs the full check once a saved source has settled.
+    QTimer* analysisTimer = nullptr;
+    std::string analyzedKey;
+    bool technical = true;
     QPushButton* recover = nullptr;
     QPushButton* discardRecovery = nullptr;
     QTabWidget* tabs = nullptr;
     QWidget* scriptingTab = nullptr;
-    /// Code navigation buttons; the work mode decides whether they show.
-    std::vector<QPushButton*> technicalButtons;
     std::string presentedView;
     ReadOnlyBlocksWidget* blocks = nullptr;
     BehaviorBlocksCanvas* blockCanvas = nullptr;
+    std::uint32_t pendingBlockLine = 0;
     std::unique_ptr<BehaviorBlocksController> blocksController;
     QFutureWatcher<BehaviorBlocksProjection>* blocksWatcher = nullptr;
     bool blocksRefreshPending = false;
@@ -232,26 +245,29 @@ struct CodeBoxPanel::Impl
         widget = new QWidget();
         auto* layout = new QVBoxLayout(widget);
         auto* toolbar = new QHBoxLayout();
+        // The file list names the open source, so no second label repeats it.
         identity = new QLabel("No C# source open", widget);
+        identity->hide();
         documentSelector = new QComboBox(widget);
+        documentSelector->setObjectName(QStringLiteral("CodeBoxDocumentSelector"));
         documentSelector->setAccessibleName(QStringLiteral("C# source document"));
+        documentSelector->setPlaceholderText(QStringLiteral("No C# source open"));
+        documentSelector->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         state = new QLabel(widget);
+        state->setObjectName(QStringLiteral("CodeBoxState"));
         save = new QPushButton("Save", widget);
-        analyze = new QPushButton("Analyze", widget);
-        auto* definition = new QPushButton("Definition", widget);
-        auto* references = new QPushButton("References", widget);
-        auto* symbols = new QPushButton("Symbols", widget);
-        auto* restartService = new QPushButton("Restart service", widget);
-        technicalButtons = {definition, references, symbols, restartService};
+        save->setObjectName(QStringLiteral("CodeBoxSaveButton"));
+        restartService = new QPushButton("Restart code help", widget);
+        restartService->setObjectName(QStringLiteral("CodeBoxRestartServiceButton"));
+        restartService->setVisible(false);
         recover = new QPushButton("Recover", widget);
         discardRecovery = new QPushButton("Discard recovery", widget);
         recover->setVisible(false);
         discardRecovery->setVisible(false);
-        toolbar->addWidget(identity); toolbar->addWidget(documentSelector, 1); toolbar->addWidget(state);
+        toolbar->addWidget(documentSelector); toolbar->addWidget(state);
+        toolbar->addStretch(1);
         toolbar->addWidget(recover); toolbar->addWidget(discardRecovery);
-        toolbar->addWidget(save); toolbar->addWidget(analyze);
-        toolbar->addWidget(definition); toolbar->addWidget(references);
-        toolbar->addWidget(symbols); toolbar->addWidget(restartService);
+        toolbar->addWidget(restartService); toolbar->addWidget(save);
         layout->addLayout(toolbar);
         tabs = new QTabWidget(widget);
         tabs->setAccessibleName(QStringLiteral("Code Box"));
@@ -265,14 +281,18 @@ struct CodeBoxPanel::Impl
         editor->setLineWrapMode(QPlainTextEdit::NoWrap);
         highlighter = new CSharpHighlighter(editor->document());
         scriptingLayout->addWidget(editor, 3);
+        // Problems and results take room only when there is something in them.
         diagnostics = new QListWidget(scriptingTab);
         diagnostics->setAccessibleName("SagaScript diagnostics");
+        diagnostics->setVisible(false);
         scriptingLayout->addWidget(diagnostics, 1);
         languageResultTitle = new QLabel(QStringLiteral("Language results"), scriptingTab);
         languageResultTitle->setAccessibleName(QStringLiteral("Code Box result type"));
+        languageResultTitle->setVisible(false);
         scriptingLayout->addWidget(languageResultTitle);
         languageResults = new QListWidget(scriptingTab);
         languageResults->setAccessibleName(QStringLiteral("Code Box language results"));
+        languageResults->setVisible(false);
         scriptingLayout->addWidget(languageResults, 1);
         blocks = new ReadOnlyBlocksWidget(tabs);
         blockCanvas = new BehaviorBlocksCanvas(tabs);
@@ -298,8 +318,10 @@ struct CodeBoxPanel::Impl
         layout->addWidget(tabs, 1);
         QObject::connect(tabs, &QTabWidget::currentChanged, widget, [this](int)
         {
+            FitTabsToCurrent();
             if (tabs->currentWidget() == blockCanvas) GiveBlocksRoom();
         });
+        FitTabsToCurrent();
         blocks->SetSourceActivated([this](const VisualBlocks::ProjectionSourceSpan& source)
         {
             if (!document || source.sourcePath.empty()) return;
@@ -323,20 +345,51 @@ struct CodeBoxPanel::Impl
                 *document, *journal, editor->toPlainText().toStdString());
         });
         editor->completionRequested = [this] { StartLanguageRequest("completion", true); };
-        auto* definitionShortcut = new QShortcut(QKeySequence(Qt::Key_F12), widget);
-        definitionShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        QObject::connect(definitionShortcut, &QShortcut::activated, [this]
-        { if (dispatcher) (void)dispatcher->Dispatch("saga.command.script.definition"); });
-        auto* referencesShortcut = new QShortcut(
-            QKeySequence(Qt::SHIFT | Qt::Key_F12), widget);
-        referencesShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        QObject::connect(referencesShortcut, &QShortcut::activated, [this]
-        { if (dispatcher) (void)dispatcher->Dispatch("saga.command.script.references"); });
-        auto* symbolsShortcut = new QShortcut(
-            QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O), widget);
-        symbolsShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-        QObject::connect(symbolsShortcut, &QShortcut::activated, [this]
-        { if (dispatcher) (void)dispatcher->Dispatch("saga.command.script.symbols"); });
+        const auto makeAction = [this](const char* objectName, const QString& text,
+                                       const QKeySequence& keys, const char* command)
+        {
+            auto* action = new QAction(text, widget);
+            action->setObjectName(QString::fromLatin1(objectName));
+            if (!keys.isEmpty())
+            {
+                action->setShortcut(keys);
+                action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+            }
+            const std::string id = command;
+            QObject::connect(action, &QAction::triggered, widget, [this, id]
+            { if (dispatcher) (void)dispatcher->Dispatch(id); });
+            widget->addAction(action);
+            return action;
+        };
+        definitionAction = makeAction("CodeBoxDefinitionAction", QStringLiteral("Go to Definition"),
+            QKeySequence(Qt::Key_F12), "saga.command.script.definition");
+        referencesAction = makeAction("CodeBoxReferencesAction", QStringLiteral("Find References"),
+            QKeySequence(Qt::SHIFT | Qt::Key_F12), "saga.command.script.references");
+        symbolsAction = makeAction("CodeBoxSymbolsAction", QStringLiteral("Go to Symbol in File"),
+            QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O), "saga.command.script.symbols");
+        analyzeAction = makeAction("CodeBoxAnalyzeAction", QStringLiteral("Check Code Now"),
+            QKeySequence(), "saga.command.script.analyze");
+        editor->setContextMenuPolicy(Qt::CustomContextMenu);
+        QObject::connect(editor, &QWidget::customContextMenuRequested, editor,
+            [this](const QPoint& at)
+        {
+            // Navigation starts from the word that was clicked.
+            const QTextCursor clicked = editor->cursorForPosition(at);
+            if (!editor->textCursor().hasSelection()) editor->setTextCursor(clicked);
+            std::unique_ptr<QMenu> menu(editor->createStandardContextMenu());
+            const auto first = menu->actions().isEmpty() ? nullptr : menu->actions().front();
+            menu->insertAction(first, definitionAction);
+            menu->insertAction(first, referencesAction);
+            menu->insertAction(first, symbolsAction);
+            menu->insertSeparator(first);
+            menu->addSeparator();
+            menu->addAction(analyzeAction);
+            menu->exec(editor->viewport()->mapToGlobal(at));
+        });
+        analysisTimer = new QTimer(widget);
+        analysisTimer->setSingleShot(true);
+        analysisTimer->setInterval(600);
+        QObject::connect(analysisTimer, &QTimer::timeout, widget, [this] { AnalyzeIfSettled(); });
         auto* restartShortcut = new QShortcut(
             QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R), widget);
         restartShortcut->setContext(Qt::WidgetWithChildrenShortcut);
@@ -355,11 +408,14 @@ struct CodeBoxPanel::Impl
         QObject::connect(serviceStateTimer, &QTimer::timeout, [this]
         {
             if (!languageSession) return;
-            switch (languageSession->State())
+            const auto serviceState = languageSession->State();
+            restartService->setVisible(serviceState == LanguageServiceState::Recovering ||
+                                       serviceState == LanguageServiceState::Unavailable);
+            switch (serviceState)
             {
-            case LanguageServiceState::Starting: state->setText(QStringLiteral("Language service starting")); break;
-            case LanguageServiceState::Recovering: state->setText(QStringLiteral("Language service recovering")); break;
-            case LanguageServiceState::Unavailable: state->setText(QStringLiteral("Language service unavailable")); break;
+            case LanguageServiceState::Starting: SetState(QStringLiteral("Language service starting")); break;
+            case LanguageServiceState::Recovering: SetState(QStringLiteral("Language service recovering")); break;
+            case LanguageServiceState::Unavailable: SetState(QStringLiteral("Language service unavailable")); break;
             default:
                 if (projectionRefreshPending) StartControlledProjection();
                 if (blocksRefreshPending) StartBlocksProjection();
@@ -381,14 +437,6 @@ struct CodeBoxPanel::Impl
         });
         QObject::connect(save, &QPushButton::clicked, [this]
         { if (dispatcher) (void)dispatcher->Dispatch("saga.command.file.save"); });
-        QObject::connect(analyze, &QPushButton::clicked, [this]
-        { if (dispatcher) (void)dispatcher->Dispatch("saga.command.script.analyze"); });
-        QObject::connect(definition, &QPushButton::clicked, [this]
-        { if (dispatcher) (void)dispatcher->Dispatch("saga.command.script.definition"); });
-        QObject::connect(references, &QPushButton::clicked, [this]
-        { if (dispatcher) (void)dispatcher->Dispatch("saga.command.script.references"); });
-        QObject::connect(symbols, &QPushButton::clicked, [this]
-        { if (dispatcher) (void)dispatcher->Dispatch("saga.command.script.symbols"); });
         QObject::connect(restartService, &QPushButton::clicked, [this]
         { if (dispatcher) (void)dispatcher->Dispatch(
             "saga.command.script.restart_language_service"); });
@@ -410,6 +458,8 @@ struct CodeBoxPanel::Impl
                     document->Snapshot().canonicalSourcePath.filename().generic_string()),
                     QString::fromStdString(document->Text()));
                 blockCanvas->Present(std::move(result));
+                if (pendingBlockLine != 0)
+                    blockCanvas->SelectAtLine(static_cast<int>(std::exchange(pendingBlockLine, 0)));
             }
             else blocksRefreshPending = true;
             if (blocksRefreshPending) StartBlocksProjection();
@@ -448,7 +498,8 @@ struct CodeBoxPanel::Impl
                         QString::fromStdString(diagnostic.path.generic_string()) + QStringLiteral("]");
                 diagnostics->addItem(text);
             }
-            state->setText(result.passed ? QStringLiteral("Analysis passed") :
+            ShowResultLists();
+            SetState(result.passed ? QStringLiteral("Analysis passed") :
                 result.cancelled ? QStringLiteral("Analysis cancelled") :
                 result.stale ? QStringLiteral("Stale result rejected") :
                 QStringLiteral("Analysis failed"));
@@ -461,7 +512,7 @@ struct CodeBoxPanel::Impl
                 snapshot.diagnostic = result.diagnostics.front().code + ": " +
                     result.diagnostics.front().message;
             blocks->PresentSnapshot(snapshot);
-            analyze->setEnabled(document != nullptr);
+            analyzeAction->setEnabled(document != nullptr);
             cancellation.reset();
         });
     }
@@ -472,8 +523,17 @@ struct CodeBoxPanel::Impl
     void PresentWorkMode(const std::string& view, const std::string& blockDepth,
                          bool technicalDetails)
     {
-        for (QPushButton* button : technicalButtons)
-            button->setVisible(technicalDetails);
+        technical = technicalDetails;
+        // Saving is automatic in the simpler modes; Ctrl+S still saves.
+        save->setVisible(technicalDetails);
+        // Quick shows the blocks alone: no code or value tabs around them.
+        const bool blocksOnly = view == "blocks" && !technicalDetails;
+        tabs->setTabVisible(tabs->indexOf(scriptingTab), !blocksOnly);
+        tabs->setTabVisible(tabs->indexOf(blocks), !blocksOnly);
+        tabs->tabBar()->setVisible(!blocksOnly);
+        if (blocksOnly && tabs->currentWidget() != blockCanvas)
+            tabs->setCurrentWidget(blockCanvas);
+        if (!stateText.isEmpty()) SetState(stateText);
         blockCanvas->SetDepth(blockDepth == "high"  ? BlockDepth::High
                               : blockDepth == "low" ? BlockDepth::Low
                                                     : BlockDepth::Mixed);
@@ -486,6 +546,20 @@ struct CodeBoxPanel::Impl
         presentedView = view;
         tabs->setCurrentWidget(view == "code" ? scriptingTab
                                               : static_cast<QWidget*>(blockCanvas));
+    }
+
+    /// Only the open tab sets how small the Code Box may get, so the C#
+    /// editor does not keep the scene short for the blocks it is not showing.
+    void FitTabsToCurrent()
+    {
+        for (int index = 0; index < tabs->count(); ++index)
+        {
+            QWidget* page = tabs->widget(index);
+            const bool open = page == tabs->currentWidget();
+            page->setSizePolicy(open ? QSizePolicy::Preferred : QSizePolicy::Ignored,
+                                open ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+        }
+        tabs->updateGeometry();
     }
 
     void GiveBlocksRoom()
@@ -565,7 +639,7 @@ struct CodeBoxPanel::Impl
         synchronizing = true;
         if (!document)
         {
-            identity->setText("No C# source open"); state->clear(); editor->clear(); editor->setEnabled(false);
+            identity->setText("No C# source open"); SetState(QString()); editor->clear(); editor->setEnabled(false);
             highlighter->ClearSemantic();
             recover->setVisible(false); discardRecovery->setVisible(false);
             ScriptProjectionSnapshot snapshot;
@@ -577,7 +651,7 @@ struct CodeBoxPanel::Impl
         else
         {
             identity->setText(QString::fromStdString(document->Snapshot().canonicalSourcePath.filename().string()));
-            state->setText(document->Snapshot().dirty ? "Modified" : "Saved");
+            SetState(document->Snapshot().dirty ? QStringLiteral("Modified") : QStringLiteral("Saved"));
             const auto recovery = document->Recovery().status;
             const auto canRecover = recovery == DocumentRecoveryStatus::Recoverable &&
                 !document->Snapshot().dirty;
@@ -585,9 +659,9 @@ struct CodeBoxPanel::Impl
             discardRecovery->setVisible(recovery != DocumentRecoveryStatus::None &&
                 !document->Snapshot().dirty);
             if (recovery == DocumentRecoveryStatus::StaleBase)
-                state->setText(QStringLiteral("Stale recovery requires discard"));
+                SetState(QStringLiteral("Stale recovery requires discard"));
             else if (recovery == DocumentRecoveryStatus::Invalid)
-                state->setText(QStringLiteral("Invalid recovery requires discard"));
+                SetState(QStringLiteral("Invalid recovery requires discard"));
             const auto revision = document->Snapshot().inMemoryRevision;
             const auto sourceHash = HashDocumentBytes(document->Text());
             if (document->Snapshot().dirty)
@@ -613,8 +687,65 @@ struct CodeBoxPanel::Impl
             editor->setPlainText(QString::fromStdString(document->Text()));
             editor->setTextCursor(cursor);
             editor->setEnabled(true);
+            ScheduleAnalysis();
         }
         synchronizing = false;
+    }
+
+    /// The full check reads saved files, so it runs once a source is saved
+    /// (or opened) and nothing in the workspace waits to be saved.
+    void ScheduleAnalysis()
+    {
+        if (!document || document->Snapshot().dirty) return;
+        const auto key = document->Snapshot().documentId + "@" + document->Snapshot().baseDiskHash;
+        if (key == analyzedKey) return;
+        analysisTimer->start();
+    }
+
+    void AnalyzeIfSettled()
+    {
+        if (!document || !coordinator || !workspace || document->Snapshot().dirty ||
+            !workspace->DirtyDocumentIds().empty())
+            return;
+        if (analysisWatcher->isRunning()) { analysisTimer->start(); return; }
+        analyzedKey = document->Snapshot().documentId + "@" + document->Snapshot().baseDiskHash;
+        StartAnalysis();
+    }
+
+    void ShowResultLists()
+    {
+        diagnostics->setVisible(diagnostics->count() > 0);
+        const bool results = languageResults->count() > 0;
+        languageResultTitle->setVisible(results);
+        languageResults->setVisible(results);
+    }
+
+    QString stateText;
+
+    /// Full Control reads the engine's own words; the other modes read what
+    /// they mean for the creator.
+    void SetState(const QString& text)
+    {
+        stateText = text;
+        state->setToolTip(text);
+        if (technical || text.isEmpty() || text == QLatin1String("Saved") ||
+            text == QLatin1String("Modified"))
+        {
+            state->setText(text);
+            return;
+        }
+        if (text == QLatin1String("Analysis passed")) state->setText(QStringLiteral("No problems"));
+        else if (text == QLatin1String("Analysis failed")) state->setText(QStringLiteral("Problems found"));
+        else if (text.contains(QLatin1String("recovery"))) state->setText(text);
+        else if (text == QLatin1String("Language service unavailable"))
+            state->setText(QStringLiteral("Code help is off"));
+        else if (text == QLatin1String("Language service ready") ||
+                 text == QLatin1String("Analysis cancelled") ||
+                 text == QLatin1String("Stale result rejected"))
+            state->setText(document ? (document->Snapshot().dirty ? QStringLiteral("Modified")
+                                                                   : QStringLiteral("Saved"))
+                                    : QString());
+        else state->setText(QStringLiteral("Checking…"));
     }
 
     void RefreshWorkspace()
@@ -676,33 +807,34 @@ struct CodeBoxPanel::Impl
             if (!document || document->Snapshot().documentId != expectedId ||
                 document->Snapshot().inMemoryRevision != expectedVersion ||
                 response.documentId != expectedId || response.documentVersion != expectedVersion) return;
+            // Hover shows as a tooltip at the cursor, not in the list.
+            if (requestedMethod == "hover")
+            {
+                if (!response.hoverText.empty())
+                    QToolTip::showText(editor->mapToGlobal(editor->cursorRect().bottomRight()),
+                        QString::fromStdString(response.hoverText), editor);
+                return;
+            }
+            if (requestedMethod == "completion")
+            {
+                QStringList completionValues;
+                for (const auto& item : response.completions)
+                    completionValues.push_back(QString::fromStdString(item.label));
+                editor->ShowCompletions(completionValues);
+                return;
+            }
             languageResults->clear();
             languageResultTitle->setText(QString::fromStdString(
                 requestedMethod == "definition" ? "Definition results" :
                 requestedMethod == "references" ? "Reference results" :
                 requestedMethod == "symbols" ? "Symbol results" :
-                requestedMethod == "hover" ? "Hover information" :
-                "Completion results"));
-            QStringList completionValues;
-            for (const auto& item : response.completions)
-            {
-                languageResults->addItem(QString::fromStdString(item.label));
-                completionValues.push_back(QString::fromStdString(item.label));
-            }
+                "Results"));
             for (const auto& location : response.locations)
                 languageResults->addItem(QString::fromStdString(location.path.generic_string()) +
                     QStringLiteral(":%1:%2").arg(location.range.start.line + 1).arg(location.range.start.character + 1));
             for (const auto& symbol : response.symbols)
                 languageResults->addItem(QString::fromStdString(symbol.kind + " " + symbol.name));
-            if (!response.hoverText.empty())
-            {
-                languageResults->addItem(QString::fromStdString(response.hoverText));
-                QToolTip::showText(editor->mapToGlobal(
-                    editor->cursorRect().bottomRight()),
-                    QString::fromStdString(response.hoverText), editor);
-            }
-            if (requestedMethod == "completion")
-                editor->ShowCompletions(completionValues);
+            ShowResultLists();
         });
         watcher->setFuture(QtConcurrent::run([future = std::move(future)]() mutable
         { return future.get(); }));
@@ -744,8 +876,9 @@ struct CodeBoxPanel::Impl
             selection.format.setProperty(QTextFormat::FullWidthSelection, false);
             diagnosticSelections.push_back(selection);
         }
+        ShowResultLists();
         editor->setExtraSelections(diagnosticSelections);
-        state->setText(QStringLiteral("Language service ready"));
+        SetState(QStringLiteral("Language service ready"));
     }
 
     void AttachLanguageSession(SagaScriptLanguageServiceSession* session)
@@ -821,26 +954,28 @@ struct CodeBoxPanel::Impl
     {
         if (!coordinator || !workspace || analysisWatcher->isRunning()) return;
         diagnostics->clear();
-        state->setText(QStringLiteral("Preparing analysis…"));
+        ShowResultLists();
+        SetState(QStringLiteral("Preparing analysis…"));
         ScriptProjectionSnapshot snapshot;
         snapshot.state = ScriptProjectionState::Analyzing;
         blocks->PresentSnapshot(snapshot);
-        analyze->setEnabled(false);
+        analyzeAction->setEnabled(false);
         cancellation = std::make_shared<std::atomic_bool>(false);
         auto cancelled = cancellation;
         auto* analysisCoordinator = coordinator;
         auto* documentWorkspace = workspace;
         QPointer<QLabel> status = state;
+        const bool plain = !technical;
         ScriptAnalysisRequest analysisRequest;
         analysisRequest.cancellationRequested = [cancelled]
         { return cancelled->load(std::memory_order_relaxed); };
-        analysisRequest.progress = [status](std::string_view stage)
+        analysisRequest.progress = [status, plain](std::string_view stage)
         {
             const auto message = QString::fromStdString(std::string(stage));
             if (!status) return;
-            QMetaObject::invokeMethod(status, [status, message]
+            QMetaObject::invokeMethod(status, [status, message, plain]
             {
-                if (status) status->setText(message);
+                if (status) status->setText(plain ? QStringLiteral("Checking…") : message);
             }, Qt::QueuedConnection);
         };
         analysisWatcher->setFuture(QtConcurrent::run(
@@ -902,6 +1037,24 @@ void CodeBoxPanel::OpenScript(const CSharpSourceDocument& document)
         return;
     }
 }
+void CodeBoxPanel::RevealLine(std::uint32_t line)
+{
+    if (line == 0 || !impl_->document) return;
+    QTextCursor cursor(impl_->editor->document()->findBlockByNumber(static_cast<int>(line) - 1));
+    impl_->editor->setTextCursor(cursor);
+    impl_->editor->centerCursor();
+    if (impl_->tabs->currentWidget() == impl_->blockCanvas)
+    {
+        // The blocks may still be on their way; select once they arrive.
+        impl_->pendingBlockLine = line;
+        impl_->blockCanvas->SelectAtLine(static_cast<int>(line));
+    }
+    else
+    {
+        impl_->tabs->setCurrentWidget(impl_->scriptingTab);
+        impl_->editor->setFocus();
+    }
+}
 void CodeBoxPanel::Analyze() { impl_->StartAnalysis(); }
 void CodeBoxPanel::CancelAnalysis() { impl_->Cancel(); }
 void CodeBoxPanel::SetWorkModePresentation(const std::string& view,
@@ -909,6 +1062,14 @@ void CodeBoxPanel::SetWorkModePresentation(const std::string& view,
                                            bool technicalDetails)
 {
     impl_->PresentWorkMode(view, blockDepth, technicalDetails);
+}
+
+void CodeBoxPanel::SetBlockLook(const std::string& look)
+{
+    if (look == "swiss") impl_->blockCanvas->SetTheme(BlockTheme::SwissLabel);
+    else if (look == "code") impl_->blockCanvas->SetTheme(BlockTheme::CodeLine);
+    else if (look == "puzzle") impl_->blockCanvas->SetTheme(BlockTheme::SoftPuzzle);
+    else impl_->blockCanvas->FollowEditorTheme();
 }
 
 void CodeBoxPanel::RequestDefinition() { impl_->StartLanguageRequest("definition", true); }

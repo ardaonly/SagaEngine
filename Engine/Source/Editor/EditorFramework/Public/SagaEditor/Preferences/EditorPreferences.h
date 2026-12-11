@@ -34,6 +34,9 @@ struct EffectiveWorkModePresentation
     std::string blockDepth;
     bool technicalDetails = false;
     std::vector<std::string> toolbarCommands;
+    /// How behavior blocks are drawn: "" follows the editor theme, or
+    /// "swiss", "code" or "puzzle". The same in every mode.
+    std::string blockLook;
 };
 
 class EditorPreferencesService
@@ -42,6 +45,7 @@ public:
     using Changed = std::function<void()>;
 
     static constexpr const char* TextScaleSettingKey = "Editor/Preferences/TextScale/v1";
+    static constexpr const char* BlockLookSettingKey = "Editor/Preferences/BlockLook/v1";
     static constexpr const char* ModeSettingPrefix = "Editor/Preferences/Mode/";
     static constexpr int DefaultTextScale = 100;
     static constexpr const char* RequiredToolbarCommand = "saga.command.world.play";
@@ -52,6 +56,11 @@ public:
     [[nodiscard]] int TextScale() const noexcept;
     [[nodiscard]] bool SetTextScale(int percent);
     [[nodiscard]] static const std::vector<int>& TextScales();
+
+    /// How behavior blocks are drawn; empty follows the editor theme.
+    [[nodiscard]] std::string BlockLook() const;
+    [[nodiscard]] bool SetBlockLook(const std::string& look);
+    [[nodiscard]] static bool IsBlockLook(const std::string& look);
 
     [[nodiscard]] WorkModePreferences ForMode(const std::string& modeId) const;
     [[nodiscard]] bool SetCodeBoxView(const std::string& modeId, const std::string& view);

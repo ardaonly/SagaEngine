@@ -45,6 +45,9 @@ public:
     void SetStatusMessage(const std::string& message) override;
     void SetCommandEnabled(const std::string& commandId, bool enabled) override;
     void SetCommandChecked(const std::string& commandId, bool checked) override;
+    void SetPlayActive(bool active) override;
+    bool RevealFolder(const std::filesystem::path& folder) override;
+    bool AskYesNo(const std::string& title, const std::string& question) override;
     void ResetWorkspaceLayout() override;
     void ApplyWorkModeLayout(const WorkModeLayout& layout) override;
     void SetWorkModes(const std::vector<EditorWorkMode>& modes,

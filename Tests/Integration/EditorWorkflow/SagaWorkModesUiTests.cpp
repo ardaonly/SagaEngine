@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file SagaWorkModesUiTests.cpp
-/// @brief Rendered product workflow for official modes and named workspaces.
+/// @brief Rendered product workflow for switching between the official modes.
 
 #include "SagaLauncherUiTestSupport.h"
 
@@ -15,6 +15,7 @@
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTextCursor>
+#include <QToolButton>
 
 #include <filesystem>
 #include <fstream>
@@ -30,7 +31,7 @@ std::string ReadWorkModeFile(const std::filesystem::path& path)
 }
 
 TEST(SagaWorkModesUiTest,
-     XcbProgrammaticWidgetsPreserveArenaRushAcrossNamedWorkspaceWorkflow)
+     XcbModeSwitchesPreserveArenaRushAndUnsavedCode)
 {
     if (QApplication::platformName() != QStringLiteral("xcb"))
         GTEST_SKIP() << "This rendered product integration requires Qt xcb.";
@@ -58,32 +59,21 @@ TEST(SagaWorkModesUiTest,
     window.show();
     QApplication::processEvents();
 
-    auto* workspaceDock =
-        window.findChild<QDockWidget*>("saga.panel.customize_workspace");
-    ASSERT_NE(workspaceDock, nullptr);
-    workspaceDock->show();
-    workspaceDock->raise();
-    auto* mode = workspaceDock->findChild<QComboBox*>(
-        "SagaWorkspaceWorkMode");
-    auto* workspaces = workspaceDock->findChild<QComboBox*>(
-        "SagaWorkspaceSelection");
-    auto* name = workspaceDock->findChild<QLineEdit*>("SagaWorkspaceName");
-    auto* saveAs = workspaceDock->findChild<QPushButton*>(
-        "SagaWorkspaceSaveAs");
-    auto* rename = workspaceDock->findChild<QPushButton*>(
-        "SagaWorkspaceRename");
-    auto* remove = workspaceDock->findChild<QPushButton*>(
-        "SagaWorkspaceDelete");
-    auto* appearance = workspaceDock->findChild<QComboBox*>(
-        "SagaWorkspaceAppearance");
-    ASSERT_NE(mode, nullptr);
-    ASSERT_NE(workspaces, nullptr);
-    ASSERT_NE(name, nullptr);
-    ASSERT_NE(saveAs, nullptr);
-    ASSERT_NE(rename, nullptr);
-    ASSERT_NE(remove, nullptr);
-    ASSERT_NE(appearance, nullptr);
-    EXPECT_EQ(mode->currentData().toString(), QStringLiteral("quick-production"));
+    const auto switchTo = [&window](const char* modeId)
+    {
+        auto* button = window.findChild<QToolButton*>(
+            QStringLiteral("SagaWorkModeSwitcher.%1").arg(QString::fromLatin1(modeId)));
+        if (button)
+            button->click();
+        QApplication::processEvents();
+        button = window.findChild<QToolButton*>(
+            QStringLiteral("SagaWorkModeSwitcher.%1").arg(QString::fromLatin1(modeId)));
+        return button != nullptr && button->isChecked();
+    };
+    auto* quick = window.findChild<QToolButton*>(
+        QStringLiteral("SagaWorkModeSwitcher.quick-production"));
+    ASSERT_NE(quick, nullptr);
+    EXPECT_TRUE(quick->isChecked());
 
     auto* codeDock = window.findChild<QDockWidget*>("saga.panel.code_box");
     ASSERT_NE(codeDock, nullptr);
@@ -101,14 +91,10 @@ TEST(SagaWorkModesUiTest,
     editor->insertPlainText(unsavedMarker);
     const int cursorBefore = editor->textCursor().position();
 
-    mode->setCurrentIndex(mode->findData(QStringLiteral("balanced")));
-    QApplication::processEvents();
-    EXPECT_EQ(mode->currentData().toString(), QStringLiteral("balanced"));
+    EXPECT_TRUE(switchTo("balanced"));
     EXPECT_TRUE(editor->toPlainText().endsWith(unsavedMarker));
     EXPECT_EQ(editor->textCursor().position(), cursorBefore);
-    mode->setCurrentIndex(mode->findData(QStringLiteral("full-control")));
-    QApplication::processEvents();
-    EXPECT_EQ(mode->currentData().toString(), QStringLiteral("full-control"));
+    EXPECT_TRUE(switchTo("full-control"));
     EXPECT_TRUE(editor->toPlainText().endsWith(unsavedMarker));
     EXPECT_EQ(editor->textCursor().position(), cursorBefore);
 
@@ -177,28 +163,11 @@ TEST(SagaWorkModesUiTest,
     ASSERT_TRUE(performanceDock->grab().save(QString::fromStdString(
         (evidence / "performance-transition-full-control.png").string())));
 
-    workspaceDock->show();
-    name->setText(QStringLiteral("Arena Authoring"));
-    saveAs->click();
-    QApplication::processEvents();
-    ASSERT_GE(workspaces->findData(QStringLiteral("arena-authoring")), 0);
-    EXPECT_EQ(workspaces->currentData().toString(),
-        QStringLiteral("arena-authoring"));
-    const QString identityBeforeAppearance = workspaces->currentData().toString();
-    appearance->setCurrentText(QStringLiteral("Dark"));
-    QApplication::processEvents();
-    EXPECT_EQ(workspaces->currentData().toString(), identityBeforeAppearance);
-
-    name->setText(QStringLiteral("Arena Review"));
-    rename->click();
-    QApplication::processEvents();
-    EXPECT_GE(workspaces->findText(QStringLiteral("Arena Review")), 0);
-    ASSERT_TRUE(workspaceDock->grab().save(QString::fromStdString(
-        (evidence / "work-modes-named-workspace.png").string())));
-    remove->click();
-    QApplication::processEvents();
-    EXPECT_EQ(workspaces->currentData().toString(), QString());
-    EXPECT_EQ(workspaces->currentText(), QStringLiteral("Full Control Defaults"));
+    EXPECT_TRUE(performanceDock->isFloating())
+        << "Performance opens in its own window, not under the scene";
+    EXPECT_TRUE(switchTo("quick-production"));
+    EXPECT_TRUE(editor->toPlainText().endsWith(unsavedMarker));
+    EXPECT_TRUE(switchTo("full-control"));
 
     EXPECT_EQ(ReadWorkModeFile(projectPath), projectBefore);
     EXPECT_EQ(ReadWorkModeFile(lockPath), lockBefore);

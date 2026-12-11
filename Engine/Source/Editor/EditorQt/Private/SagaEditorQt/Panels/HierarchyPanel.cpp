@@ -20,7 +20,9 @@
 #include <QDropEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QHBoxLayout>
 #include <QMenu>
+#include <QToolButton>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -103,6 +105,7 @@ struct HierarchyPanel::Impl
 {
     QWidget*     widget    = nullptr;
     QLineEdit*   searchBox = nullptr;
+    QToolButton* addButton = nullptr;
     EntityTree*  tree      = nullptr;
     QLabel*      notice    = nullptr;
     QAction*     deleteAction = nullptr;
@@ -127,9 +130,22 @@ struct HierarchyPanel::Impl
         layout->setContentsMargins(4, 4, 4, 4);
         layout->setSpacing(4);
 
+        // Adding an object is one visible click away, beside the search.
+        auto* topRow = new QHBoxLayout();
+        topRow->setContentsMargins(0, 0, 0, 0);
+        topRow->setSpacing(4);
+        addButton = new QToolButton(widget);
+        addButton->setObjectName(QStringLiteral("SagaHierarchyAddButton"));
+        addButton->setText(QStringLiteral("+ Add"));
+        addButton->setToolTip(QStringLiteral("Add an object to the scene"));
+        addButton->setPopupMode(QToolButton::InstantPopup);
+        addButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        topRow->addWidget(addButton);
         searchBox = new QLineEdit(widget);
-        searchBox->setPlaceholderText("Search entities…");
-        layout->addWidget(searchBox);
+        searchBox->setPlaceholderText("Search");
+        searchBox->setClearButtonEnabled(true);
+        topRow->addWidget(searchBox, 1);
+        layout->addLayout(topRow);
 
         tree = new EntityTree(widget);
         tree->setObjectName("SagaHierarchyTree");
@@ -178,6 +194,12 @@ struct HierarchyPanel::Impl
             QObject::connect(action, &QAction::triggered, [this, id = preset.id] { CreatePreset(id); });
             presetActions.push_back(action);
         }
+        auto* addMenu = new QMenu(addButton);
+        addMenu->setObjectName(QStringLiteral("SagaHierarchyAddButtonMenu"));
+        addMenu->addAction(createAction);
+        addMenu->addSeparator();
+        for (auto* action : presetActions) addMenu->addAction(action);
+        addButton->setMenu(addMenu);
         QObject::connect(duplicateAction, &QAction::triggered, [this] { DuplicateSelected(); });
         QObject::connect(deleteAction, &QAction::triggered, [this] { DeleteSelected(); });
         QObject::connect(unparentAction, &QAction::triggered, [this]

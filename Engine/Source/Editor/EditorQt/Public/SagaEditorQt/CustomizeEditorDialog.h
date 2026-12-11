@@ -25,7 +25,6 @@ public:
     static constexpr const char* kWorkModesPage = "modes";
     static constexpr const char* kPanelsPage = "panels";
     static constexpr const char* kShortcutsPage = "shortcuts";
-    static constexpr const char* kLayoutsPage = "layouts";
 
     explicit CustomizeEditorDialog(EditorHost& host, QWidget* parent = nullptr);
     ~CustomizeEditorDialog() override;

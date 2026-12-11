@@ -103,4 +103,20 @@ TEST(EditorPreferencesTests, AnEmptyToolbarChoiceStillKeepsPlay)
     EXPECT_EQ(fixture.preferences.Effective(fixture.modes.Modes()[2]).toolbarCommands,
         fixture.modes.Modes()[2].toolbarCommands);
 }
+
+TEST(EditorPreferencesTests, BlockLookIsOneChoiceForEveryMode)
+{
+    Fixture fixture;
+    EXPECT_EQ(fixture.preferences.BlockLook(), "") << "blocks follow the editor theme";
+    EXPECT_FALSE(fixture.preferences.SetBlockLook("neon"));
+    ASSERT_TRUE(fixture.preferences.SetBlockLook("puzzle"));
+    EditorPreferencesService reloaded;
+    reloaded.Init(fixture.settings);
+    for (const auto& mode : fixture.modes.Modes())
+        EXPECT_EQ(reloaded.Effective(mode).blockLook, "puzzle") << mode.id;
+    reloaded.ResetMode("quick-production");
+    EXPECT_EQ(reloaded.BlockLook(), "puzzle") << "a mode reset keeps the look";
+    reloaded.ResetAll(fixture.modes.Modes());
+    EXPECT_EQ(reloaded.BlockLook(), "");
+}
 } // namespace SagaEditor

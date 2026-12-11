@@ -7,7 +7,6 @@
 #include "SagaEditor/Authoring/AuthoringMode.h"
 #include "SagaEditor/Commands/CommandRegistry.h"
 #include "SagaEditor/Host/EditorHost.h"
-#include "SagaEditor/Panels/CustomizeWorkspacePanel.h"
 #include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Project/ProjectManager.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
@@ -451,7 +450,6 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
         modes_->addButton(card, static_cast<int>(index));
         modeCards->addWidget(card, 1);
     }
-    modeCards->addWidget(BuildMyLayoutsCard(page), 1);
     column->addLayout(modeCards);
     column->addSpacing(10);
     modeDescription_ = RoleLabel({}, "muted", page);
@@ -469,14 +467,6 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
             return;
         authoringMode_ = modes[static_cast<std::size_t>(index)].id;
         (void)authoringModes_->SetActive(authoringMode_);
-        // A mode card opens the mode's own layout, not a saved one.
-        const auto buttons = myLayouts_ ? myLayouts_->buttons() : QList<QAbstractButton*>{};
-        if (std::any_of(buttons.begin(), buttons.end(),
-                        [](const QAbstractButton* row) { return row->isChecked(); }))
-        {
-            settings_->Remove(SagaEditor::UserWorkspaceService::SelectionSettingKey);
-            settings_->Flush();
-        }
         ShowAuthoringMode(authoringMode_);
     });
     ShowAuthoringMode(authoringMode_);
@@ -523,22 +513,102 @@ QWidget* SagaMainWindow::BuildProjectsPage(QWidget* parent)
 
 QWidget* SagaMainWindow::BuildLearnPage(QWidget* parent)
 {
-    auto* page = new QWidget(parent);
+    auto* scroll = new QScrollArea(parent);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* page = new QWidget(scroll);
+    page->setObjectName("SagaLearnPage");
     SagaEditor::SetStyleRole(page, "page");
     page->setAttribute(Qt::WA_StyledBackground);
+    scroll->setWidget(page);
     auto* column = new QVBoxLayout(page);
     column->setContentsMargins(32, 32, 32, 32);
     column->setSpacing(0);
     column->addWidget(RoleLabel(QStringLiteral("Learn"), "pageTitle", page));
-    column->addSpacing(32);
-    column->addWidget(IconLabel(SagaEditor::EditorIcon::Learn, 24, page));
-    column->addSpacing(12);
-    column->addWidget(RoleLabel(QStringLiteral("Guides are on the way."), "sectionTitle", page));
+    column->addSpacing(24);
+
+    column->addWidget(SagaEditor::MakeKickerLabel(QStringLiteral("Guide"), page));
     column->addSpacing(4);
-    column->addWidget(RoleLabel(QStringLiteral(
-        "A step-by-step guide to your first game arrives with Saga 0.1.0."), "muted", page));
+    column->addWidget(RoleLabel(QStringLiteral("Your first game"), "sectionTitle", page));
+    column->addSpacing(4);
+    auto* intro = RoleLabel(QStringLiteral(
+        "Seven short steps, about 15 minutes. You play a small arena, change it, "
+        "give an object its own behavior and share the game as a folder."), "muted", page);
+    intro->setWordWrap(true);
+    column->addWidget(intro);
+    column->addSpacing(12);
+    auto* start = new QPushButton(QStringLiteral("Start: create the First game project"), page);
+    start->setObjectName("SagaLearnStartFirstGame");
+    SagaEditor::SetButtonKind(start, "accent");
+    QObject::connect(start, &QPushButton::clicked, this, [this]
+    {
+        StartNewProject(SagaEditor::ProjectTemplateId::StarterArena);
+    });
+    auto* startRow = new QHBoxLayout();
+    startRow->addWidget(start);
+    startRow->addStretch();
+    column->addLayout(startRow);
+    column->addSpacing(24);
+
+    struct Step { const char* title; const char* body; };
+    static constexpr Step kSteps[] = {
+        {"Create the project",
+         "Press the button above, or New project on the Projects page and pick First game. "
+         "Give it a name; Saga opens it in the editor."},
+        {"Play it",
+         "Press Play at the top. Walk with W A S D and press E near the door to open it. "
+         "Press Stop (the same button) to come back to the editor."},
+        {"Change the scene",
+         "Click the door in Hierarchy. In Inspector, change its Position or Scale. "
+         "Right-click in Hierarchy and choose Add > Cube, then move it with the gizmo "
+         "(W moves, E turns, R scales)."},
+        {"Give an object a behavior",
+         "Select your cube. In Inspector choose Add Component, then New Behavior... "
+         "Saga writes a C# file for it and opens it in the Code box."},
+        {"Build it with blocks",
+         "Open the Blocks tab in the Code box. Drag \"turn ... degrees each second\" into "
+         "Every frame. The C# under the blocks changes with them; you can edit either one."},
+        {"Play again",
+         "Press Play. Saga saves for you and runs the game. If something is wrong, it opens "
+         "the line or block to fix, and Problems lists every message."},
+        {"Share your game",
+         "Choose File > Export Game... Saga builds the game into Saga Exports in your home "
+         "folder and opens it. Zip that folder and send it; the player double-clicks Play.cmd."},
+    };
+    int number = 1;
+    for (const Step& step : kSteps)
+    {
+        auto* card = new QFrame(page);
+        card->setObjectName(QStringLiteral("SagaLearnStep%1").arg(number));
+        SagaEditor::SetStyleRole(card, "card");
+        card->setMaximumWidth(720);
+        auto* row = new QHBoxLayout(card);
+        row->setContentsMargins(16, 12, 16, 12);
+        row->setSpacing(16);
+        auto* index = RoleLabel(QString::number(number), "sectionTitle", card);
+        index->setMinimumWidth(20);
+        row->addWidget(index, 0, Qt::AlignTop);
+        auto* text = new QVBoxLayout();
+        text->setSpacing(2);
+        text->addWidget(RoleLabel(QString::fromUtf8(step.title), "sectionTitle", card));
+        auto* body = RoleLabel(QString::fromUtf8(step.body), "muted", card);
+        body->setWordWrap(true);
+        text->addWidget(body);
+        row->addLayout(text, 1);
+        column->addWidget(card);
+        column->addSpacing(8);
+        ++number;
+    }
+    column->addSpacing(16);
+    auto* next = RoleLabel(QStringLiteral(
+        "Next: switch the depth to Full Control to see every setting, or write C# directly "
+        "in the C# tab. Blocks and C# are the same behavior, so you can go back and forth."),
+        "faint", page);
+    next->setWordWrap(true);
+    next->setMaximumWidth(720);
+    column->addWidget(next);
     column->addStretch();
-    return page;
+    return scroll;
 }
 
 QWidget* SagaMainWindow::BuildSettingsPage(QWidget* parent)
@@ -648,117 +718,6 @@ void SagaMainWindow::ShowAuthoringMode(const std::string& modeId)
             card->setChecked(true);
         modeDescription_->setText(QString::fromStdString(modes[index].tagline));
     }
-    if (!myLayouts_)
-        return;
-    // A saved layout stays chosen only while its own mode is.
-    const std::string selected = settings_->GetString(
-        SagaEditor::UserWorkspaceService::SelectionSettingKey, {});
-    for (QAbstractButton* row : myLayouts_->buttons())
-    {
-        const bool chosen = row->property("workspaceId").toString().toStdString() == selected &&
-            row->property("modeId").toString().toStdString() == modeId;
-        row->setChecked(chosen);
-    }
-}
-
-QWidget* SagaMainWindow::BuildMyLayoutsCard(QWidget* parent)
-{
-    auto* card = new QFrame(parent);
-    myLayoutsCard_ = card;
-    card->setObjectName(QStringLiteral("SagaHomeMyLayouts"));
-    card->setMinimumWidth(200);
-    SagaEditor::SetStyleRole(card, "layoutCard");
-    auto* layout = new QVBoxLayout(card);
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(6);
-    auto* name = new QLabel(QStringLiteral("My layouts"), card);
-    SagaEditor::SetStyleRole(name, "modeName");
-    layout->addWidget(name);
-
-    myLayouts_ = new QButtonGroup(card);
-    myLayouts_->setExclusive(false);
-    std::vector<SagaEditor::WorkspaceDefinition> saved;
-    {
-        // The same file and checks the editor uses when a project opens.
-        SagaEditor::UserWorkspaceService workspaces;
-        if (workspaces.Init(*settings_, settings_->ConfigurationRoot(),
-                            authoringModes_->Modes()))
-            saved = workspaces.State().namedWorkspaces;
-    }
-    constexpr std::size_t kShownLayouts = 4;
-    for (std::size_t index = 0; index < saved.size() && index < kShownLayouts; ++index)
-    {
-        const auto& workspace = saved[index];
-        const SagaEditor::EditorWorkMode* mode = nullptr;
-        for (const auto& candidate : authoringModes_->Modes())
-            if (candidate.id == workspace.modeId)
-                mode = &candidate;
-        if (!mode)
-            continue;
-        auto* row = new QPushButton(card);
-        row->setObjectName(QStringLiteral("SagaHomeMyLayout.%1")
-                               .arg(QString::fromStdString(workspace.id)));
-        row->setProperty("workspaceId", QString::fromStdString(workspace.id));
-        row->setProperty("modeId", QString::fromStdString(workspace.modeId));
-        row->setCheckable(true);
-        row->setText(QString::fromStdString(workspace.displayName));
-        row->setToolTip(QStringLiteral("Based on %1").arg(QString::fromStdString(
-            mode->shortName.empty() ? mode->displayName : mode->shortName)));
-        row->setIcon(SagaEditor::MakeEditorIcon(SagaEditor::WorkModeIcon(mode->iconRole)));
-        SagaEditor::SetButtonKind(row, "layoutRow");
-        myLayouts_->addButton(row);
-        layout->addWidget(row);
-        auto* badge = RoleLabel(QStringLiteral("Based on %1").arg(QString::fromStdString(
-            mode->shortName.empty() ? mode->displayName : mode->shortName)), "badge", card);
-        layout->addWidget(badge, 0, Qt::AlignLeft);
-    }
-    if (myLayouts_->buttons().isEmpty())
-    {
-        auto* empty = RoleLabel(QStringLiteral(
-            "Your own panel layouts show up here. Save one in the editor from "
-            "Customize Editor, under My layouts."), "muted", card);
-        empty->setWordWrap(true);
-        layout->addWidget(empty);
-    }
-    else if (saved.size() > kShownLayouts)
-    {
-        layout->addWidget(RoleLabel(QStringLiteral("%1 more in Customize Editor.")
-            .arg(saved.size() - kShownLayouts), "faint", card));
-    }
-    layout->addStretch(1);
-
-    QObject::connect(myLayouts_, &QButtonGroup::buttonClicked, this,
-        [this](QAbstractButton* row)
-        {
-            const std::string workspaceId = row->property("workspaceId").toString().toStdString();
-            const std::string modeId = row->property("modeId").toString().toStdString();
-            if (!row->isChecked())
-            {
-                // Clicking the chosen layout again goes back to the mode's own.
-                settings_->Remove(SagaEditor::UserWorkspaceService::SelectionSettingKey);
-                settings_->Flush();
-                ShowAuthoringMode(authoringMode_);
-                return;
-            }
-            settings_->SetString(SagaEditor::UserWorkspaceService::SelectionSettingKey,
-                                 workspaceId);
-            settings_->Flush();
-            authoringMode_ = modeId;
-            (void)authoringModes_->SetActive(authoringMode_);
-            ShowAuthoringMode(authoringMode_);
-        });
-    return card;
-}
-
-void SagaMainWindow::RefreshMyLayouts()
-{
-    QWidget* old = myLayoutsCard_;
-    if (!old || !old->parentWidget() || !old->parentWidget()->layout())
-        return;
-    QWidget* fresh = BuildMyLayoutsCard(old->parentWidget());
-    delete old->parentWidget()->layout()->replaceWidget(old, fresh);
-    delete old;
-    ShowAuthoringMode(authoringMode_);
 }
 
 void SagaMainWindow::ApplyPersonalPresentation()
@@ -887,10 +846,6 @@ bool SagaMainWindow::OpenProject(const std::filesystem::path& project)
         return false;
     }
 
-    candidate->GetShell()->RegisterPanel(
-        std::make_unique<SagaEditor::CustomizeWorkspacePanel>(
-            *candidate->GetHost()),
-        SagaEditor::UIDockArea::Right);
     candidate->GetHost()->GetCommandRegistry().Register({
         "saga.command.editor.customize", "Customize Editor…", "View",
         [this, host = candidate->GetHost()]
@@ -979,11 +934,8 @@ void SagaMainWindow::ReturnHome()
     const std::string storedTheme = SagaEditor::CanonicalThemeName(settings_->GetString(
         SagaEditor::EditorWorkModeService::AppearanceSettingKey, SagaEditor::kDefaultThemeName));
     ApplyPersonalPresentation();
-    // Layouts saved in the editor show on the home page right away.
     if (storedTheme != themeRegistry_->GetPreferenceName())
         ApplyTheme(storedTheme);
-    else
-        RefreshMyLayouts();
     stack_->setCurrentWidget(home_);
     RefreshRecents();
     statusBar()->showMessage("Home");

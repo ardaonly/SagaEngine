@@ -8,21 +8,27 @@
 #include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/WorkModeWidgets.h"
 
+#include <QDesktopServices>
 #include <QMainWindow>
 #include <QButtonGroup>
 #include <QFrame>
+#include <QMessageBox>
 #include <QPointer>
+#include <QUrl>
 #include <QDockWidget>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QToolButton>
+#include <QTabBar>
 #include <QMenuBar>
 #include <QMenu>
 #include <QAction>
 #include <QStatusBar>
 #include <QToolBar>
 #include <QTimer>
+#include <QCoreApplication>
+#include <QEvent>
 #include <QStackedWidget>
 #include <QWidget>
 #include <QString>
@@ -120,6 +126,27 @@ public:
         SetFeatures(dock->features());
     }
 
+    /// A panel that shares its zone with others is named by its tab, so the
+    /// bar folds away instead of naming it a second time.
+    void SetCollapsed(bool collapsed)
+    {
+        if (collapsed_ == collapsed)
+            return;
+        collapsed_ = collapsed;
+        title_->setVisible(!collapsed);
+        close_->setVisible(!collapsed && closable_);
+        updateGeometry();
+    }
+
+    [[nodiscard]] QSize sizeHint() const override
+    {
+        return collapsed_ ? QSize(0, 0) : QWidget::sizeHint();
+    }
+    [[nodiscard]] QSize minimumSizeHint() const override
+    {
+        return collapsed_ ? QSize(0, 0) : QWidget::minimumSizeHint();
+    }
+
 private:
     void SetTitle(const QString& title)
     {
@@ -129,11 +156,14 @@ private:
 
     void SetFeatures(QDockWidget::DockWidgetFeatures features)
     {
-        close_->setVisible(features.testFlag(QDockWidget::DockWidgetClosable));
+        closable_ = features.testFlag(QDockWidget::DockWidgetClosable);
+        close_->setVisible(closable_ && !collapsed_);
     }
 
     QLabel* title_ = nullptr;
     QToolButton* close_ = nullptr;
+    bool closable_ = true;
+    bool collapsed_ = false;
 };
 } // namespace
 
@@ -146,7 +176,6 @@ public:
     explicit QtMainWindowWidget(QWidget* parent = nullptr)
         : QMainWindow(parent)
     {
-        setDockNestingEnabled(true);
         setAnimated(false);
     }
 
@@ -183,10 +212,26 @@ struct QtUIMainWindow::Impl
     QTimer*                                       workflowStateTimer = nullptr;
     std::vector<EditorWorkMode>                   workModes;
     std::string                                   activeWorkMode;
+    /// The switcher's buttons, so a check follows the mode even while a
+    /// replaced toolbar still waits to be deleted.
+    std::vector<QPointer<QToolButton>>            modeButtons;
+    QTimer*                                       dockChromeTimer = nullptr;
     QFrame*                                       toast = nullptr;
     QLabel*                                       toastText = nullptr;
     QTimer*                                       toastTimer = nullptr;
     std::unordered_map<std::string, std::vector<QAction*>> commandActions;
+    QAction* playAction = nullptr; ///< The primary toolbar button: Play, or Stop while playing.
+    QIcon playIcon;
+    QIcon stopIcon;
+    bool playActive = false;
+
+    void ShowPlayState()
+    {
+        if (!playAction) return;
+        playAction->setText(playActive ? QStringLiteral("Stop") : QStringLiteral("Play"));
+        playAction->setIcon(playActive ? stopIcon : playIcon);
+        playAction->setToolTip(playActive ? QStringLiteral("Stop the game") : QStringLiteral("Play the game"));
+    }
 
     void StartWorkflowStateTimer()
     {
@@ -208,15 +253,99 @@ struct QtUIMainWindow::Impl
         window->setWindowTitle(QString::fromStdString(title));
         window->resize(w, h);
         window->statusBar()->showMessage("Ready");
+        ConfigureDocking();
         StartWorkflowStateTimer();
     }
 
     Impl(QMainWindow& attachedWindow, QStackedWidget& stack)
         : window(&attachedWindow), centralStack(&stack), ownsWindow(false)
     {
-        window->setDockNestingEnabled(true);
         window->setAnimated(false);
+        ConfigureDocking();
         StartWorkflowStateTimer();
+    }
+
+    void ConfigureDocking()
+    {
+        window->setDockNestingEnabled(true);
+        // Tabs sit on top of a zone and name its panels, as in a browser.
+        window->setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
+        dockChromeTimer = new QTimer(window);
+        dockChromeTimer->setSingleShot(true);
+        dockChromeTimer->setInterval(0);
+        QObject::connect(dockChromeTimer, &QTimer::timeout, window,
+                         [this] { RefreshDockChrome(); });
+        QObject::connect(window, &QMainWindow::tabifiedDockWidgetActivated, window,
+                         [this](QDockWidget*) { ScheduleDockChrome(); });
+    }
+
+    void ScheduleDockChrome()
+    {
+        if (dockChromeTimer)
+            dockChromeTimer->start();
+    }
+
+    /// One name per panel: a panel alone in its zone keeps its title bar,
+    /// panels that share a zone are named by their tabs, which close them.
+    void RefreshDockChrome()
+    {
+        for (const auto& [id, dock] : dockMap)
+        {
+            bool tabbed = false;
+            if (!dock->isFloating() && dock->isVisible())
+                for (QDockWidget* other : window->tabifiedDockWidgets(dock))
+                    if (other->isVisible() && !other->isFloating())
+                    {
+                        tabbed = true;
+                        break;
+                    }
+            if (auto* bar = dynamic_cast<DockTitleBar*>(dock->titleBarWidget()))
+                bar->SetCollapsed(tabbed);
+        }
+        for (QTabBar* tabs : window->findChildren<QTabBar*>(QString(),
+                                                            Qt::FindDirectChildrenOnly))
+        {
+            if (!tabs->property("sagaDockTabs").toBool())
+            {
+                tabs->setProperty("sagaDockTabs", true);
+                tabs->setObjectName(QStringLiteral("SagaDockTabs"));
+                tabs->setElideMode(Qt::ElideNone);
+                tabs->setUsesScrollButtons(true);
+                tabs->setExpanding(false);
+            }
+            // Each tab closes its own panel with the same quiet button the
+            // panel's title bar has.
+            for (int index = 0; index < tabs->count(); ++index)
+            {
+                if (qobject_cast<QToolButton*>(tabs->tabButton(index, QTabBar::RightSide)))
+                    continue;
+                auto* close = new QToolButton(tabs);
+                close->setObjectName(QStringLiteral("SagaDockTabClose"));
+                close->setToolTip(QStringLiteral("Close panel"));
+                close->setAutoRaise(true);
+                close->setFocusPolicy(Qt::NoFocus);
+                close->setFixedSize(18, 18);
+                BindThemedIcon(close, [close](const QIcon& icon) { close->setIcon(icon); },
+                               EditorIcon::Close, EditorIconSurface::Theme,
+                               EditorIconColor::Mono, 10);
+                QObject::connect(close, &QToolButton::clicked, tabs, [this, tabs, close]
+                {
+                    for (int at = 0; at < tabs->count(); ++at)
+                    {
+                        if (tabs->tabButton(at, QTabBar::RightSide) != close)
+                            continue;
+                        const QString title = tabs->tabText(at);
+                        for (const auto& [id, dock] : dockMap)
+                            if (!dock->isFloating() && dock->windowTitle() == title)
+                            {
+                                dock->close();
+                                return;
+                            }
+                    }
+                });
+                tabs->setTabButton(index, QTabBar::RightSide, close);
+            }
+        }
     }
 
     ~Impl()
@@ -303,6 +432,7 @@ struct QtUIMainWindow::Impl
         row->addStretch(1);
         auto* group = new QButtonGroup(container);
         group->setExclusive(true);
+        modeButtons.clear();
         for (const EditorWorkMode& mode : workModes)
         {
             auto* button = new QToolButton(container);
@@ -324,6 +454,7 @@ struct QtUIMainWindow::Impl
                            EditorIconColor::Category, 20);
             group->addButton(button);
             row->addWidget(button);
+            modeButtons.emplace_back(button);
             QObject::connect(button, &QToolButton::clicked, button,
                 [this, id = mode.id]
                 {
@@ -499,6 +630,17 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
                 if (auto* button = qobject_cast<QToolButton*>(
                         m_impl->mainToolbar->widgetForAction(action)))
                     SetButtonKind(button, "primary");
+                m_impl->playAction = action;
+                QObject::connect(action, &QObject::destroyed, m_impl->window,
+                    [impl = m_impl.get(), action] { if (impl->playAction == action) impl->playAction = nullptr; });
+                Impl* impl = m_impl.get();
+                BindThemedIcon(m_impl->mainToolbar,
+                    [impl](const QIcon& drawn) { impl->playIcon = drawn; impl->ShowPlayState(); },
+                    EditorIcon::Play, EditorIconSurface::Inverse, EditorIconColor::Mono);
+                BindThemedIcon(m_impl->mainToolbar,
+                    [impl](const QIcon& drawn) { impl->stopIcon = drawn; impl->ShowPlayState(); },
+                    EditorIcon::Stop, EditorIconSurface::Inverse, EditorIconColor::Mono);
+                continue;
             }
             if (const std::optional<ToolbarIcon> icon = ToolbarIconFor(item.commandId))
             {
@@ -527,6 +669,28 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
 void QtUIMainWindow::SetStatusMessage(const std::string& message)
 {
     m_impl->window->statusBar()->showMessage(QString::fromStdString(message));
+}
+
+void QtUIMainWindow::SetPlayActive(bool active)
+{
+    m_impl->playActive = active;
+    m_impl->ShowPlayState();
+}
+
+bool QtUIMainWindow::RevealFolder(const std::filesystem::path& folder)
+{
+    // Headless runs (tests, CI) never open a file browser.
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen")) return false;
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(
+        QString::fromStdWString(folder.wstring())));
+}
+
+bool QtUIMainWindow::AskYesNo(const std::string& title, const std::string& question)
+{
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen")) return false;
+    return QMessageBox::question(m_impl->window, QString::fromStdString(title),
+               QString::fromStdString(question), QMessageBox::Yes | QMessageBox::No,
+               QMessageBox::Yes) == QMessageBox::Yes;
 }
 
 void QtUIMainWindow::SetCommandEnabled(const std::string& commandId, bool enabled)
@@ -652,11 +816,29 @@ void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
         }
     }
 
+    // Wide tool pages open beside the editor in their own window. A window
+    // the user has already moved stays where it is.
+    for (const std::string& panelId : layout.ownWindowPanels)
+    {
+        QDockWidget* dock = dockFor(panelId);
+        if (!dock || dock->isFloating())
+            continue;
+        dock->setFloating(true);
+        const QSize size = QSize(820, 560).expandedTo(dock->minimumSizeHint())
+                                          .boundedTo(window->size());
+        dock->resize(size);
+        dock->move(window->mapToGlobal(window->rect().center()) -
+                   QPoint(size.width() / 2, size.height() / 2));
+    }
+
     // Visibility is applied after the layout, so sizes and open tabs are set
     // once the panels of this mode are shown.
     QTimer::singleShot(0, window,
         [window, horizontalDocks, horizontalSizes, verticalDocks, verticalSizes, firstTabs]
         {
+            // Panels shown for this mode settle their own minimum sizes first,
+            // so a Code Box that now opens on C# can be given its mode's height.
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
             const auto shown = [](const QList<QPointer<QDockWidget>>& docks,
                                   const QList<int>& sizes,
                                   QList<QDockWidget*>& outDocks, QList<int>& outSizes)
@@ -682,6 +864,7 @@ void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
                 if (dock && dock->isVisible())
                     dock->raise();
         });
+    m_impl->ScheduleDockChrome();
 }
 
 void QtUIMainWindow::SetWorkModes(const std::vector<EditorWorkMode>& modes,
@@ -698,10 +881,10 @@ void QtUIMainWindow::SetWorkModes(const std::vector<EditorWorkMode>& modes,
         return;
     }
     // Same modes: only the checked button changes.
-    for (const EditorWorkMode& mode : modes)
-        if (auto* button = m_impl->window->findChild<QToolButton*>(
-                QStringLiteral("SagaWorkModeSwitcher.%1").arg(QString::fromStdString(mode.id))))
-            button->setChecked(mode.id == activeModeId);
+    for (const QPointer<QToolButton>& button : m_impl->modeButtons)
+        if (button)
+            button->setChecked(button->property("modeId").toString().toStdString() ==
+                               activeModeId);
 }
 
 void QtUIMainWindow::ShowToast(const std::string& message)
@@ -769,6 +952,13 @@ void QtUIMainWindow::DockPanel(QWidget*           widget,
     {
         m_impl->window->addDockWidget(Impl::ToDockArea(area), dock);
     }
+
+    QObject::connect(dock, &QDockWidget::visibilityChanged, dock,
+                     [this](bool) { m_impl->ScheduleDockChrome(); });
+    QObject::connect(dock, &QDockWidget::topLevelChanged, dock,
+                     [this](bool) { m_impl->ScheduleDockChrome(); });
+    QObject::connect(dock, &QDockWidget::dockLocationChanged, dock,
+                     [this](Qt::DockWidgetArea) { m_impl->ScheduleDockChrome(); });
 
     m_impl->dockMap[panelId] = dock;
     m_impl->widgetMap[panelId] = widget;

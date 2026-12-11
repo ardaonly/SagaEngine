@@ -53,9 +53,9 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     quick.iconRole = "quick";
     quick.tagline =
         "Blocks and ready-made objects. Technical settings stay out of the way.";
-    quick.highlights = {"Hierarchy, Scene and a simple Inspector",
-                        "Ready-made blocks you snap together",
-                        "No code or technical settings in the way"};
+    quick.highlights = {"Scene, Hierarchy and a simple Inspector",
+                        "Add ready-made objects with + Add",
+                        "Blocks you snap together, no code in the way"};
     quick.defaultVisiblePanels = {kHierarchy, kViewport, kInspector};
     quick.defaultCommands = {kPlay, kSave};
     quick.densityPolicy = "comfortable";
@@ -68,8 +68,9 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     // The Code Box stays closed in Quick; when a behaviour opens it, it
     // appears as a small strip under the scene.
     quick.layout.groups = {{"left", {kHierarchy}, 240},
-                           {"right", {kInspector}, 300},
-                           {"bottom", {kCodeBox}, 220}};
+                           {"right", {kInspector}, 280},
+                           {"bottom", {kCodeBox}, 260}};
+    quick.layout.ownWindowPanels = {kPackages, kPerformance};
 
     EditorWorkMode balanced;
     balanced.id = "balanced";
@@ -92,8 +93,9 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     balanced.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo,
                                 "saga.command.view.code_box"};
     balanced.layout.groups = {{"left", {kHierarchy, kAssets}, 260},
-                              {"right", {kInspector}, 300},
+                              {"right", {kInspector}, 280},
                               {"bottom", {kCodeBox, kProblems}, 300}};
+    balanced.layout.ownWindowPanels = {kPackages, kPerformance};
 
     EditorWorkMode full;
     full.id = "full-control";
@@ -102,16 +104,15 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     full.iconRole = "full";
     full.tagline =
         "Code first, every setting visible. Blocks are there when you want them.";
-    full.highlights = {"C# editor and low-level blocks first",
-                       "Problems, Console and Performance under the scene",
-                       "Packages and every Inspector field"};
+    full.highlights = {"C# editor first, low-level blocks one tab away",
+                       "Problems and Console under the code",
+                       "Packages and Performance open in their own window"};
+    // Only panels a game maker reads every day are open; the wide tool
+    // pages wait in View and open beside the editor, not inside it.
     full.defaultVisiblePanels = {kHierarchy, kViewport, kInspector, kCodeBox,
-                                 kAssets, kProblems, kPackages, kPerformance,
-                                 kConsole};
+                                 kAssets, kProblems, kConsole};
     full.defaultCommands = {kPlay, kSave, "saga.command.view.code_box",
-                            "saga.command.view.problems",
-                            "saga.command.view.packages",
-                            "saga.command.view.performance_transition"};
+                            "saga.command.view.problems"};
     full.densityPolicy = "compact";
     full.diagnosticPolicy = "verbose";
     full.dockingPolicy = "advanced";
@@ -120,12 +121,12 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     full.technicalDetails = true;
     full.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo,
                             "saga.command.view.code_box",
-                            "saga.command.view.problems",
-                            "saga.command.view.packages"};
+                            "saga.command.view.problems"};
     full.layout.groups = {{"left", {kHierarchy, kAssets}, 260},
-                          {"right", {kInspector, kPackages}, 320},
+                          {"right", {kInspector}, 300},
                           {"bottom", {kCodeBox}, 320},
-                          {"bottom_strip", {kProblems, kConsole, kPerformance}, 160}};
+                          {"bottom_strip", {kProblems, kConsole}, 160}};
+    full.layout.ownWindowPanels = {kPackages, kPerformance};
 
     return {std::move(quick), std::move(balanced), std::move(full)};
 }

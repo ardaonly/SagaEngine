@@ -7,6 +7,7 @@
 #include "SagaEditor/Authoring/AuthoringMode.h"
 #include "SagaEditor/Shell/ShellLayout.h"
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -66,6 +67,13 @@ public:
     /// Synchronise every native action representing a command.
     virtual void SetCommandEnabled(const std::string&, bool) {}
     virtual void SetCommandChecked(const std::string&, bool) {}
+    /// The one Play button turns into Stop while the game runs.
+    virtual void SetPlayActive(bool) {}
+    /// Opens a folder in the system file browser (an exported game, say).
+    virtual bool RevealFolder(const std::filesystem::path&) { return false; }
+    /// Asks the creator a yes or no question. Without a screen the answer is no.
+    virtual bool AskYesNo(const std::string& /*title*/, const std::string& /*question*/)
+    { return false; }
 
     /// Restore the backend's canonical dock placement.
     virtual void ResetWorkspaceLayout() {}

@@ -56,10 +56,8 @@ private:
     QWidget* BuildSettingsPage(QWidget* parent);
     void StartNewProject(SagaEditor::ProjectTemplateId templateId);
     void ShowAuthoringMode(const std::string& modeId);
-    QWidget* BuildMyLayoutsCard(QWidget* parent);
     void ApplyPersonalPresentation();
     void RebuildHome();
-    void RefreshMyLayouts();
     void ApplyTheme(const std::string& name);
     void RefreshRecents();
     void RefreshEditorProjectPresentation();
@@ -76,8 +74,6 @@ private:
     QLabel* recentsEmpty_ = nullptr;
     QButtonGroup* modes_ = nullptr;
     QLabel* modeDescription_ = nullptr;
-    QButtonGroup* myLayouts_ = nullptr;
-    QWidget* myLayoutsCard_ = nullptr;
     QButtonGroup* themes_ = nullptr;
     std::unique_ptr<SagaEditor::ThemeRegistry> themeRegistry_;
     std::unique_ptr<SagaEditor::QtSettingsStore> settings_;

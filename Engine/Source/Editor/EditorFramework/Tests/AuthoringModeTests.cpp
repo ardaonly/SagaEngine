@@ -20,21 +20,23 @@ TEST(AuthoringModeTests, ExposesExactlyThreeStableOfficialWorkModes)
         "quick-production");
 }
 
-TEST(AuthoringModeTests, PerformanceTransitionIsAnExplicitFullControlSurface)
+TEST(AuthoringModeTests, PerformanceAndPackagesOpenInTheirOwnWindowInEveryMode)
 {
     MemoryEditorSettingsStore settings;
     EditorWorkModeService service;
     ASSERT_TRUE(service.Init(settings));
-    const auto hasPerformance = [](const EditorWorkMode& mode)
+    for (const auto& mode : service.Modes())
     {
-        return std::find(mode.defaultVisiblePanels.begin(),
-            mode.defaultVisiblePanels.end(),
-            "saga.panel.performance_transition") !=
-            mode.defaultVisiblePanels.end();
-    };
-    EXPECT_FALSE(hasPerformance(service.Modes()[0]));
-    EXPECT_FALSE(hasPerformance(service.Modes()[1]));
-    EXPECT_TRUE(hasPerformance(service.Modes()[2]));
+        for (const char* panel : {"saga.panel.performance_transition", "saga.panel.packages"})
+        {
+            EXPECT_EQ(std::count(mode.defaultVisiblePanels.begin(),
+                          mode.defaultVisiblePanels.end(), std::string(panel)), 0)
+                << mode.id << " opens " << panel << " by itself";
+            EXPECT_EQ(std::count(mode.layout.ownWindowPanels.begin(),
+                          mode.layout.ownWindowPanels.end(), std::string(panel)), 1)
+                << mode.id << " docks " << panel;
+        }
+    }
 }
 
 TEST(AuthoringModeTests, ExplicitValidWinsAndExplicitUnknownFails)
@@ -240,8 +242,11 @@ TEST(AuthoringModeTests, FullControlTabsItsExtraPanelsInsteadOfStackingThem)
         if (group.area == "bottom_strip")
         {
             EXPECT_EQ(group.panels, (std::vector<std::string>{
-                "saga.panel.problems", "saga.panel.console",
-                "saga.panel.performance_transition"}));
+                "saga.panel.problems", "saga.panel.console"}));
+        }
+        if (group.area == "right")
+        {
+            EXPECT_EQ(group.panels, (std::vector<std::string>{"saga.panel.inspector"}));
         }
     }
     EXPECT_EQ(bottomZones, 2);
@@ -259,9 +264,9 @@ TEST(AuthoringModeTests, DescribesWhatAModeSwitchOpenedAndClosed)
         "Balanced: Code Box, Assets and Problems opened. "
         "The Code Box shows blocks and C# side by side.");
     EXPECT_EQ(DescribeWorkModeChange(full, quick),
-        "Quick: Code Box, Assets, Problems, Packages, Performance and Console closed.");
+        "Quick: Code Box, Assets, Problems and Console closed.");
     EXPECT_EQ(DescribeWorkModeChange(balanced, full),
-        "Full Control: Packages, Performance and Console opened. "
+        "Full Control: Console opened. "
         "The Code Box opens on C#.");
     EXPECT_EQ(DescribeWorkModeChange(balanced, balanced), "Balanced is on.");
     EXPECT_EQ(WorkModePanelDisplayName("saga.panel.viewport"), "Scene");

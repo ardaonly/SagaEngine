@@ -59,6 +59,8 @@ public:
     /// Called when the creator picks another look.
     void SetThemeChanged(std::function<void(BlockTheme)> callback);
     void SetTheme(BlockTheme theme);
+    /// Swiss label on a light editor theme, code line on a dark one.
+    void FollowEditorTheme();
     [[nodiscard]] BlockTheme Theme() const noexcept { return theme_; }
     void SetCodePlacement(BlockCodePlacement placement);
     [[nodiscard]] BlockCodePlacement CodePlacement() const noexcept { return codePlacement_; }
@@ -68,6 +70,8 @@ public:
     void SetPaletteCategory(const std::string& category);
     /// Selects a block; palette blocks are then added after it (or inside it).
     void Select(const std::string& blockId);
+    /// Selects the block, variable or event that holds a C# line (1-based).
+    void SelectAtLine(int line);
     [[nodiscard]] const std::string& Selected() const noexcept { return selected_; }
     /// Runs one operation the way a gesture on the canvas would.
     bool Apply(const BehaviorBlockOperation& operation);
@@ -75,11 +79,12 @@ public:
     /// first event, or at the end of `parentId`.
     bool AddFromPalette(const std::string& templateId, const std::string& parentId = {});
 
-private:
     /// Asks for a new name, then renames a field or a let block's variable everywhere it is used.
     void RenameBlock(const std::string& blockId, const std::string& current);
     /// Asks for a name, then moves a block into a new function and leaves a call in its place.
     void ExtractBlock(const std::string& blockId);
+
+private:
     void Rebuild();
     void ApplyChrome();
     void BuildChips();
@@ -94,7 +99,6 @@ private:
         const std::string& ownerId, const std::vector<BehaviorBlockSlot>& inputs, int category, bool hat,
         bool editable);
     void ShowSelection();
-    void SelectAtLine(int line);
     void DropAt(const std::string& parentId, int index, const QByteArray& templateId, const QByteArray& blockId);
 
     BehaviorBlocksProjection projection_;

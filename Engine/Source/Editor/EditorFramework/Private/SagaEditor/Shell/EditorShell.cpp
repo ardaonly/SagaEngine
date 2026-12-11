@@ -22,6 +22,8 @@
 #include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Play/PlayProblemReport.h"
 #include "SagaEditor/Play/RuntimeProcessController.h"
+#include "SagaEditor/Standalone/GameExport.h"
+#include "SagaEditor/Standalone/NativeAotCompiler.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include "SagaEditor/Shell/ShellCommands.h"
 #include "SagaEditor/Panels/IPanel.h"
@@ -55,7 +57,7 @@ namespace
 constexpr const char* kCompositionShellDiagnosticSource =
     "editor.composition.shell";
 constexpr const char* kWorkModeLayoutSettingPrefix = "Editor/WorkModeLayout/";
-constexpr const char* kWorkModeLayoutVersion = "2";
+constexpr const char* kWorkModeLayoutVersion = "3";
 std::optional<std::vector<std::uint8_t>> DecodeHex(const std::string& text)
 {
     if (text.size() % 2 != 0) return std::nullopt;
@@ -143,6 +145,16 @@ bool EditorShell::Init(EditorHost&                    host,
     host.GetCommandRegistry().Register({"saga.command.world.play", "Play", "World",
         [this, &host, runtimeExecutable = m_runtimeExecutable]
         {
+            // One button: while the game runs, Play stops it.
+            const auto state = m_runtimeProcessController->Snapshot().state;
+            if (state == RuntimePlayState::Preparing || state == RuntimePlayState::Starting ||
+                state == RuntimePlayState::Running)
+            {
+                m_runtimeProcessController->Stop();
+                m_window->SetStatusMessage("Stopping the game...");
+                return;
+            }
+            if (state == RuntimePlayState::Stopping) return;
             if (!host.GetProjectReadinessSession().CanPlayOrBuild())
             {
                 m_window->SetStatusMessage(
@@ -187,6 +199,8 @@ bool EditorShell::Init(EditorHost&                    host,
                 "Could not save. Open Problems to see why.");
             SyncWorkflowCommandState();
         }});
+    host.GetCommandRegistry().Register({"saga.command.file.export_game", "Export Game", "File",
+        [this] { StartGameExport(); }});
     host.GetCommandRegistry().Register({"saga.command.file.open_project", "Open Project", "File",
         [this]
         {
@@ -530,6 +544,7 @@ void EditorShell::RegisterDefaultPanels()
     codeBox->SetProjectionSession(&m_host->GetScriptProjectionSession());
     codeBox->SetLanguageServiceSession(&m_host->GetSagaScriptLanguageServiceSession());
     auto* codeBoxPanel = codeBox.get();
+    m_codeBoxPanel = codeBoxPanel;
     inspectorPanel->SetOpenScriptHandler([this, codeBoxPanel](CSharpSourceDocument& script)
     {
         codeBoxPanel->OpenScript(script);
@@ -553,6 +568,8 @@ void EditorShell::RegisterDefaultPanels()
 
     auto problems = std::make_unique<ProblemsPanel>();
     problems->SetDiagnosticsService(&m_host->GetEditorDiagnosticsService());
+    problems->SetLocationActivated([this](const EditorDiagnosticLocation& location)
+    { (void)ShowSourceLocation(location); });
     RegisterPanel(std::move(problems), UIDockArea::Bottom);
     auto packages = std::make_unique<PackagesPanel>();
     packages->SetCatalog(&m_host->GetPackageStateCatalog());
@@ -633,6 +650,8 @@ void EditorShell::SyncWorkflowCommandState()
         ? m_runtimeProcessController->Snapshot().state
         : RuntimePlayState::Idle;
     if (runtimeState == RuntimePlayState::Failed) ReportPlayFailure();
+    const bool exporting = m_gameExport.valid();
+    if (exporting) FinishGameExport();
     const bool playTransition =
         runtimeState == RuntimePlayState::Preparing ||
         runtimeState == RuntimePlayState::Starting ||
@@ -649,10 +668,14 @@ void EditorShell::SyncWorkflowCommandState()
         m_window->SetCommandEnabled(id, enabled);
     };
     setEnabled("saga.command.file.save", dirty);
+    setEnabled("saga.command.file.export_game", projectOpen && !m_gameExport.valid());
     setEnabled("saga.command.edit.undo", m_host->GetUndoRedoStack().CanUndo());
     setEnabled("saga.command.edit.redo", m_host->GetUndoRedoStack().CanRedo());
+    // Play is also the Stop button while the game runs.
     setEnabled("saga.command.world.play", projectOpen &&
-        m_host->GetProjectReadinessSession().CanPlayOrBuild() && !playActive);
+        (playActive ? runtimeState != RuntimePlayState::Stopping
+                    : m_host->GetProjectReadinessSession().CanPlayOrBuild()));
+    m_window->SetPlayActive(playActive);
     setEnabled("saga.command.world.stop",
         runtimeState == RuntimePlayState::Preparing ||
         runtimeState == RuntimePlayState::Starting ||
@@ -682,11 +705,107 @@ void EditorShell::ReportPlayFailure()
     if (snapshot.state != RuntimePlayState::Failed ||
         snapshot.playSessionId == m_reportedPlayFailure) return;
     m_reportedPlayFailure = snapshot.playSessionId;
-    auto report = DescribePlayFailure(snapshot);
+    auto diagnostics = snapshot.diagnostics;
+    if (diagnostics.empty())
+        diagnostics.push_back({snapshot.diagnosticCode, snapshot.message, {}, 0, 0});
+    ShowProblems(kPlayDiagnosticSource, std::move(diagnostics), "Play stopped");
+}
+
+void EditorShell::ShowProblems(const char* source, std::vector<DocumentDiagnostic> diagnostics,
+                               std::string_view headline)
+{
+    auto report = DescribeProblems(std::move(diagnostics), source, headline);
     m_window->SetStatusMessage(report.statusMessage);
-    m_host->GetEditorDiagnosticsService().ReplaceSource(kPlayDiagnosticSource, std::move(report.problems));
+    const auto first = report.problems.empty() ? EditorDiagnosticLocation{} : report.problems.front().location;
+    m_host->GetEditorDiagnosticsService().ReplaceSource(source, std::move(report.problems));
     m_window->SetPanelVisible("saga.panel.problems", true);
-    m_window->FocusPanel("saga.panel.problems");
+    // A compile error takes you to its line (or block); the full list stays in Problems.
+    if (first.line <= 0 || !ShowSourceLocation(first)) m_window->FocusPanel("saga.panel.problems");
+}
+
+void EditorShell::StartGameExport()
+{
+    if (!m_host || !m_window || m_gameExport.valid()) return;
+    auto& workspace = m_host->GetDocumentWorkspace();
+    if (!workspace.IsOpen())
+    {
+        m_window->SetStatusMessage("Open a project before exporting a game.");
+        return;
+    }
+    // Export ships what is on screen, like Play: unsaved edits are saved first.
+    if (!workspace.DirtyDocumentIds().empty() && !workspace.SaveAll())
+    {
+        m_window->SetStatusMessage("Could not save before exporting. Open Problems to see why.");
+        return;
+    }
+    m_host->GetEditorDiagnosticsService().ClearSource(kExportDiagnosticSource);
+    auto plan = PlanGameExport(workspace, m_runtimeExecutable,
+                               DiscoverScriptAnalysisToolchain());
+    if (!plan.request)
+    {
+        ShowProblems(kExportDiagnosticSource, std::move(plan.diagnostics), "Export stopped");
+        return;
+    }
+    m_window->SetStatusMessage("Exporting your game...");
+    m_gameExport = std::async(std::launch::async, [request = std::move(*plan.request)]
+    { return StandaloneBuildCoordinator{}.Build(request); });
+    SyncWorkflowCommandState();
+}
+
+void EditorShell::FinishGameExport()
+{
+    using namespace std::chrono_literals;
+    if (!m_gameExport.valid() || m_gameExport.wait_for(0s) != std::future_status::ready) return;
+    const auto result = m_gameExport.get();
+    if (!result.Succeeded())
+    {
+        ShowProblems(kExportDiagnosticSource, result.diagnostics, "Export stopped");
+        return;
+    }
+    const bool opened = m_window->RevealFolder(result.outputDirectory);
+    m_window->SetStatusMessage("Your game is exported" +
+        (opened ? std::string{} : " to " + result.outputDirectory.string()) +
+        ". Double-click " + StandaloneLauncherFileName().string() + " to play it." +
+        (result.nativeGameCode ? std::string{} :
+            " Its code is not compiled to machine code, so it is easier to read: " +
+            result.nativeGameCodeNotice));
+    // Microsoft's C++ Build Tools cannot ship with Saga, so offer to install
+    // them; the next export then protects the code.
+    if (result.nativeGameCodeNeedsCppTools &&
+        m_window->AskYesNo("Protect your game's code",
+            "Your game was exported, but its code was not compiled to machine code, "
+            "so others can read it more easily.\n\n"
+            "Saga needs Microsoft's free C++ Build Tools for that (about 3 GB, "
+            "installed once from Microsoft). Install them now? Export your game "
+            "again when the installer finishes."))
+    {
+        std::string error;
+        m_window->SetStatusMessage(StartCppBuildToolsInstall(error)
+            ? "Microsoft's C++ Build Tools installer has started. Export your game again "
+              "when it finishes."
+            : error);
+    }
+}
+
+bool EditorShell::ShowSourceLocation(const EditorDiagnosticLocation& location)
+{
+    if (!m_codeBoxPanel || !m_host || location.resource.empty()) return false;
+    auto resource = location.resource;
+    std::replace(resource.begin(), resource.end(), '\\', '/');
+    for (const auto& script : m_host->GetDocumentWorkspace().Scripts())
+    {
+        const auto path = script->Snapshot().canonicalSourcePath.generic_string();
+        if (path != resource && !path.ends_with("/" + resource)) continue;
+        m_codeBoxPanel->OpenScript(*script);
+        if (m_window)
+        {
+            m_window->SetPanelVisible(m_codeBoxPanel->GetPanelId(), true);
+            m_window->FocusPanel(m_codeBoxPanel->GetPanelId());
+        }
+        if (location.line > 0) m_codeBoxPanel->RevealLine(static_cast<std::uint32_t>(location.line));
+        return true;
+    }
+    return false;
 }
 
 void EditorShell::RegisterAuthoringModeCommands()
@@ -785,8 +904,7 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
         m_window->SetCommandChecked("saga.command.authoring." + candidate.id,
                                     candidate.id == mode.id);
     m_window->SetWorkModes(m_host->GetEditorWorkModeService().Modes(), mode.id);
-    m_window->SetStatusMessage("Work Mode: " + mode.displayName +
-        " | Workspace: " + m_host->GetUserWorkspaceService().Effective().identity);
+    m_window->SetStatusMessage("Work mode: " + mode.displayName);
     if (!change.empty())
         m_window->ShowToast(change);
 }
@@ -798,9 +916,12 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
     const EffectiveWorkModePresentation presentation =
         m_host->GetEditorPreferences().Effective(mode);
     if (auto* codeBox = dynamic_cast<CodeBoxPanel*>(FindPanel("saga.panel.code_box")))
+    {
         codeBox->SetWorkModePresentation(presentation.codeBoxView,
                                          presentation.blockDepth,
                                          presentation.technicalDetails);
+        codeBox->SetBlockLook(presentation.blockLook);
+    }
     if (m_compositionOwnsToolbar)
         return;
     std::vector<MenuItemDescriptor> toolbar;
@@ -850,27 +971,23 @@ void EditorShell::ApplyUserWorkspace(bool restoreLayout)
             settings.Flush();
         }
     }
-    bool restoredSavedLayout = false;
     if (!restoreLayout || presentation.machinePlacementState.empty())
         m_window->ApplyWorkModeLayout(mode.layout);
     if (restoreLayout && !presentation.machinePlacementState.empty())
     {
         const auto decoded = DecodeHex(presentation.machinePlacementState);
-        if (decoded)
-            restoredSavedLayout = m_window->RestoreState(*decoded);
-        if (!restoredSavedLayout)
+        if (!decoded || !m_window->RestoreState(*decoded))
         {
             m_window->ApplyWorkModeLayout(mode.layout);
             m_window->SetStatusMessage(
                 "Workspace placement was unsupported; logical docking was restored.");
         }
     }
-    if (!restoredSavedLayout)
-    {
-        for (const auto& panel : m_panels)
-            m_window->SetPanelVisible(panel->GetPanelId(),
-                visible.contains(panel->GetPanelId()));
-    }
+    // A mode always opens its own panels: a saved placement keeps sizes and
+    // spots, never a panel that was opened once and left open.
+    for (const auto& panel : m_panels)
+        m_window->SetPanelVisible(panel->GetPanelId(),
+            visible.contains(panel->GetPanelId()));
 }
 
 bool EditorShell::BuildCompositionLayout()
@@ -1075,6 +1192,8 @@ void EditorShell::BuildDefaultLayout()
         { "New Project…",    "saga.command.file.new_project",   "Ctrl+N",       false },
         { "Open Project…",   "saga.command.file.open_project",  "Ctrl+O",       false },
         { "Save All",        "saga.command.file.save",          "Ctrl+S",       false },
+        { "",                "",                                "",             true  },
+        { "Export Game…",    "saga.command.file.export_game",   "",             false },
     };
     if (m_canReturnHome)
         file.items.push_back(
@@ -1120,7 +1239,6 @@ void EditorShell::BuildDefaultLayout()
     m_layout.menus = { file, edit, view, authoring };
     m_layout.mainToolbarItems = {
         { "Play", "saga.command.world.play", "", false },
-        { "Stop", "saga.command.world.stop", "", false },
     };
 }
 

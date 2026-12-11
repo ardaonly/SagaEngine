@@ -37,9 +37,9 @@ TEST(SagaHomeUiTest,
         QStringLiteral("ArenaRushGameMode.cs"));
     ASSERT_GE(gameModeIndex, 0);
     selector->setCurrentIndex(gameModeIndex);
-    auto* analyze = FindButton(codeDock, QStringLiteral("Analyze"));
+    auto* analyze = codeDock->findChild<QAction*>(QStringLiteral("CodeBoxAnalyzeAction"));
     ASSERT_NE(analyze, nullptr);
-    analyze->click();
+    analyze->trigger();
 
     const QString scoreId = QStringLiteral(
         "field://ArenaRush.ArenaRushGameMode/EnergyCoreScore/initializer");
@@ -166,7 +166,7 @@ TEST(SagaHomeUiTest,
             respawn->isEnabled() && respawn->value() == 0.5;
     }, 45000));
 
-    auto* save = FindButton(codeDock, QStringLiteral("Save"));
+    auto* save = codeDock->findChild<QPushButton*>(QStringLiteral("CodeBoxSaveButton"));
     ASSERT_NE(save, nullptr);
     save->click();
     ASSERT_TRUE(WaitUntil([&]
@@ -251,9 +251,9 @@ TEST(SagaHomeUiTest,
     ASSERT_NE(selector, nullptr);
     selector->setCurrentIndex(selector->findText(
         QStringLiteral("ArenaRushGameMode.cs")));
-    analyze = FindButton(codeDock, QStringLiteral("Analyze"));
+    analyze = codeDock->findChild<QAction*>(QStringLiteral("CodeBoxAnalyzeAction"));
     ASSERT_NE(analyze, nullptr);
-    analyze->click();
+    analyze->trigger();
     ASSERT_TRUE(WaitUntil([&]
     {
         auto* reopenedScore = codeDock->findChild<QSpinBox*>(editorName(scoreId));

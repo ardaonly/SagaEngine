@@ -795,11 +795,10 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     themeSelector_->addItem(QStringLiteral("Code line"));
     themeSelector_->addItem(QStringLiteral("Soft puzzle"));
     themeSelector_->setCurrentIndex(static_cast<int>(theme_));
-    auto* lookLabel = new QLabel(QStringLiteral("Look"), toolbar);
-    lookLabel->setObjectName(QStringLiteral("SagaBlocksMuted"));
+    // The look is chosen once in Customize Editor > Appearance; the
+    // selector stays as the canvas's record of it, out of the way.
+    themeSelector_->setVisible(false);
     toolbarLayout->addWidget(status_, 1);
-    toolbarLayout->addWidget(lookLabel);
-    toolbarLayout->addWidget(themeSelector_);
     layout->addWidget(toolbar);
     QObject::connect(themeSelector_, &QComboBox::currentIndexChanged, this, [this](int index)
     {
@@ -866,6 +865,8 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     footerNote_ = new QLabel(footer_);
     footerNote_->setObjectName(QStringLiteral("SagaBlocksFooterNote"));
     footerTitles->addWidget(footerTitle_, 1);
+    // The theme's name is said in Customize Editor, not over the code.
+    footerNote_->setVisible(false);
     footerTitles->addWidget(footerNote_);
     footerLayout->addLayout(footerTitles);
     code_ = new QPlainTextEdit(footer_);
@@ -968,6 +969,11 @@ void BehaviorBlocksCanvas::SetTheme(BlockTheme theme)
     const QSignalBlocker blocker(themeSelector_);
     themeSelector_->setCurrentIndex(static_cast<int>(theme));
     Rebuild();
+}
+
+void BehaviorBlocksCanvas::FollowEditorTheme()
+{
+    SetTheme(IsDarkTheme() ? BlockTheme::CodeLine : BlockTheme::SwissLabel);
 }
 
 void BehaviorBlocksCanvas::SetPaletteCategory(const std::string& category)

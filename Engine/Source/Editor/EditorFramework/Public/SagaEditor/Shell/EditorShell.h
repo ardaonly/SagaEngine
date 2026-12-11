@@ -8,17 +8,21 @@
 #include "SagaEditor/Notifications/EditorNotificationCenter.h"
 #include "SagaEditor/Project/EditorProjectWorkflowController.h"
 #include "SagaEditor/Shell/ShellLayout.h"
+#include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include <memory>
 #include <filesystem>
+#include <future>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SagaEditor
 {
 
 struct ResolvedEditorCompositionSnapshot;
+class CodeBoxPanel;
 class EditorHost;
 class IPanel;
 class ProductionDashboardPanel;
@@ -122,6 +126,15 @@ private:
     void SyncWorkflowCommandState();
     /// Shows why the last Play failed, once per Play session.
     void ReportPlayFailure();
+    /// Starts Export Game in the background; one export at a time.
+    void StartGameExport();
+    /// Finishes a background export once it is done: open the folder or show why not.
+    void FinishGameExport();
+    /// Shows a list of problems under one Problems source and jumps to the first line.
+    void ShowProblems(const char* source, std::vector<DocumentDiagnostic> diagnostics,
+                      std::string_view headline);
+    /// Opens the C# file of a problem at its line, on whichever Code box tab is open.
+    bool ShowSourceLocation(const EditorDiagnosticLocation& location);
     void RegisterAuthoringModeCommands();
     void ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLayout);
     void ApplyUserWorkspace(bool restoreLayout);
@@ -147,7 +160,9 @@ private:
     std::function<void(bool)> m_dirtyChanged;
     bool m_lastDirty = false;
     std::string m_reportedPlayFailure; ///< Play session whose failure is already shown.
+    CodeBoxPanel* m_codeBoxPanel = nullptr; ///< Owned by the panel registry.
     std::filesystem::path m_runtimeExecutable;
+    std::future<StandaloneBuildResult> m_gameExport; ///< Valid while an export runs.
 };
 
 } // namespace SagaEditor

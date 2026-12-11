@@ -27,6 +27,9 @@ struct WorkModeDockGroup
 struct WorkModeLayout
 {
     std::vector<WorkModeDockGroup> groups;
+    /// Panels that open in their own window rather than in a zone, because
+    /// they are wide tool pages that would squeeze the scene.
+    std::vector<std::string> ownWindowPanels;
 };
 
 struct EditorWorkMode

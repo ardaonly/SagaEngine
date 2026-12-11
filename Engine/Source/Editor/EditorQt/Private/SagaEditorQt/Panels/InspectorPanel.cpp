@@ -16,6 +16,7 @@
 #include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditorQt/EditorStyle.h"
 
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -46,6 +47,9 @@ namespace SagaEditor
 {
 namespace
 {
+const QString kNothingSelected =
+    QStringLiteral("Select an object in the scene or the Hierarchy, or add one with + Add.");
+
 /// One value as JSON text, such as 60, true or "Perspective".
 std::string ToJsonText(const QJsonValue& value)
 {
@@ -76,7 +80,7 @@ struct InspectorPanel::Impl
     QScrollArea* scrollArea   = nullptr; ///< Scrollable host for the editor list.
     QWidget*     editorHost   = nullptr; ///< Vertical stack of editor frames.
     QVBoxLayout* editorLayout = nullptr; ///< Layout that holds editor frames.
-    QLabel*      placeholder  = nullptr; ///< "Nothing selected." fallback.
+    QLabel*      placeholder  = nullptr; ///< What to do when nothing is selected.
     QGroupBox* sceneGroup = nullptr;
     QFormLayout* sceneForm = nullptr;
 
@@ -136,8 +140,12 @@ struct InspectorPanel::Impl
         sceneGroup->setVisible(false);
         editorLayout->addWidget(sceneGroup);
 
-        placeholder = new QLabel("Nothing selected.", editorHost);
+        placeholder = new QLabel(kNothingSelected, editorHost);
+        placeholder->setObjectName(QStringLiteral("SagaInspectorHint"));
         placeholder->setAlignment(Qt::AlignCenter);
+        placeholder->setWordWrap(true);
+        placeholder->setContentsMargins(12, 24, 12, 24);
+        SetStyleRole(placeholder, "muted");
         editorLayout->addWidget(placeholder);
 
         scrollArea->setWidget(editorHost);
@@ -243,6 +251,25 @@ struct InspectorPanel::Impl
         auto* title = new QLabel(QString::fromStdString(type), header);
         title->setStyleSheet(QStringLiteral("font-weight: 600;"));
         headerLayout->addWidget(title, 1);
+        if (type == "BehaviorAttachment" && openScript)
+        {
+            // A behavior opens in the Code Box under the scene, as blocks in
+            // Quick and as C# in Full Control.
+            const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId"))
+                                      .toString().toStdString();
+            auto* edit = new QToolButton(header);
+            edit->setObjectName(QStringLiteral("SagaInspectorEditBehavior"));
+            edit->setText(QStringLiteral("Edit"));
+            edit->setToolTip(QStringLiteral("Open this behavior in the Code Box"));
+            edit->setAutoRaise(true);
+            edit->setEnabled(FindBehaviorScript(moduleId) != nullptr);
+            headerLayout->addWidget(edit);
+            QObject::connect(edit, &QToolButton::clicked, [this, moduleId]
+            {
+                if (auto* script = FindBehaviorScript(moduleId); script && openScript)
+                    openScript(*script);
+            });
+        }
         if (journal)
         {
             auto* remove = new QToolButton(header);
@@ -371,6 +398,22 @@ struct InspectorPanel::Impl
         });
         add->setMenu(menu);
         sceneForm->addRow(add);
+    }
+
+    /// The open project's C# source that declares this behavior module.
+    CSharpSourceDocument* FindBehaviorScript(const std::string& moduleId) const
+    {
+        if (!workspace || moduleId.empty()) return nullptr;
+        const std::string marker = "SagaBehaviorModule(\"" + moduleId + "\")";
+        for (const auto& script : workspace->Scripts())
+            if (script->Text().find(marker) != std::string::npos)
+                return script.get();
+        // A behavior made with New Behavior is named after its file.
+        for (const auto& script : workspace->Scripts())
+            if (BehaviorIdFromClassName(
+                    script->Snapshot().canonicalSourcePath.stem().string()) == moduleId)
+                return script.get();
+        return nullptr;
     }
 
     /// Makes (or reuses) the C# file for the typed name, attaches it to the
@@ -585,7 +628,7 @@ struct InspectorPanel::Impl
 
         if (!registry || types.empty())
         {
-            placeholder->setText("Nothing selected.");
+            placeholder->setText(kNothingSelected);
             placeholder->setVisible(true);
             return;
         }
@@ -712,7 +755,7 @@ void InspectorPanel::RefreshFromTypes(const std::vector<std::type_index>& compon
 
 void InspectorPanel::ClearEditors()
 {
-    m_impl->ShowPlaceholder("Nothing selected.");
+    m_impl->ShowPlaceholder(kNothingSelected);
 }
 
 std::size_t InspectorPanel::EditorCount() const noexcept

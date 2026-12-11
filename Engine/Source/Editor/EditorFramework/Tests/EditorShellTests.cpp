@@ -771,8 +771,10 @@ TEST(EditorAuthoringModeShellTest, RuntimeModeSwitchChangesPresentationOnly)
     EXPECT_EQ(selectionBefore, &host.GetSelectionManager());
     EXPECT_EQ(commandRegistryBefore, &host.GetCommandRegistry());
     EXPECT_EQ(window.toasts.back(),
-        "Full Control: Code Box, Assets, Problems, Packages, Performance and "
-        "Console opened. The Code Box opens on C#.");
+        "Full Control: Code Box, Assets, Problems and Console opened. "
+        "The Code Box opens on C#.");
+    EXPECT_FALSE(window.visiblePanels["saga.panel.packages"]);
+    EXPECT_FALSE(window.visiblePanels["saga.panel.performance_transition"]);
     EXPECT_EQ(window.workModeIds,
         (std::vector<std::string>{"quick-production", "balanced", "full-control"}));
     EXPECT_EQ(window.activeWorkMode, "full-control");
@@ -851,6 +853,15 @@ TEST(EditorCommandStateShellTest, NoProjectAndUndoRedoPresentationStayTruthful)
     EXPECT_FALSE(windowRaw->commandEnabled["saga.command.world.stop"]);
     EXPECT_FALSE(windowRaw->commandEnabled["saga.command.edit.undo"]);
     EXPECT_FALSE(windowRaw->commandEnabled["saga.command.edit.redo"]);
+    // Export Game lives in the File menu and needs an open project.
+    EXPECT_FALSE(windowRaw->commandEnabled["saga.command.file.export_game"]);
+    bool exportInFileMenu = false;
+    for (const MenuDescriptor& menu : shell.GetShellLayout().menus)
+        for (const MenuItemDescriptor& item : menu.items)
+            exportInFileMenu = exportInFileMenu ||
+                (menu.title == "File" && item.commandId == "saga.command.file.export_game");
+    EXPECT_TRUE(exportInFileMenu);
+    EXPECT_FALSE(host.GetCommandDispatcher().Dispatch("saga.command.file.export_game"));
 
     auto action = std::make_unique<RecordingAction>();
     RecordingAction* actionRaw = action.get();
@@ -937,7 +948,7 @@ TEST(EditorAuthoringModeShellTest, ToolbarFollowsModeAndPersonalChoice)
 
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch(
         "saga.command.authoring.full-control"));
-    EXPECT_EQ(commands().size(), 9u);
+    EXPECT_EQ(commands().size(), 8u) << "Packages opens from the View menu, in its own window";
     EXPECT_EQ(commands().back(), "saga.command.editor.customize");
 
     ASSERT_TRUE(host.GetEditorPreferences().SetToolbarCommands("full-control",

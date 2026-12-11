@@ -78,6 +78,30 @@ const std::vector<int>& EditorPreferencesService::TextScales()
     return scales;
 }
 
+std::string EditorPreferencesService::BlockLook() const
+{
+    if (!settings_)
+        return {};
+    const std::string look = settings_->GetString(BlockLookSettingKey, {});
+    return IsBlockLook(look) ? look : std::string{};
+}
+
+bool EditorPreferencesService::SetBlockLook(const std::string& look)
+{
+    if (!settings_ || (!look.empty() && !IsBlockLook(look)))
+        return false;
+    if (look.empty()) settings_->Remove(BlockLookSettingKey);
+    else settings_->SetString(BlockLookSettingKey, look);
+    settings_->Flush();
+    Notify();
+    return true;
+}
+
+bool EditorPreferencesService::IsBlockLook(const std::string& look)
+{
+    return look == "swiss" || look == "code" || look == "puzzle";
+}
+
 WorkModePreferences EditorPreferencesService::ForMode(const std::string& modeId) const
 {
     WorkModePreferences result;
@@ -162,6 +186,7 @@ void EditorPreferencesService::ResetAll(const std::vector<EditorWorkMode>& modes
         for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar"})
             settings_->Remove(Key(mode.id, name));
     settings_->Remove(TextScaleSettingKey);
+    settings_->Remove(BlockLookSettingKey);
     textScale_ = DefaultTextScale;
     settings_->Flush();
     Notify();
@@ -176,6 +201,7 @@ EffectiveWorkModePresentation EditorPreferencesService::Effective(
     result.blockDepth = mode.blockDepth;
     result.technicalDetails = own.technicalDetails.value_or(mode.technicalDetails);
     result.toolbarCommands = own.toolbarCommands.value_or(mode.toolbarCommands);
+    result.blockLook = BlockLook();
     return result;
 }
 

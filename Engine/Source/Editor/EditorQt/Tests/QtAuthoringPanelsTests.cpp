@@ -747,6 +747,20 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
     ASSERT_EQ(tabs->count(), 3);
     EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"))
         << "Full Control starts the Code Box on C#";
+    auto* save = codeDock->findChild<QPushButton*>(QStringLiteral("CodeBoxSaveButton"));
+    ASSERT_NE(save, nullptr);
+    EXPECT_TRUE(save->isVisibleTo(codeDock)) << "Full Control keeps an explicit Save";
+    EXPECT_NE(codeDock->findChild<QAction*>(QStringLiteral("CodeBoxDefinitionAction")), nullptr)
+        << "code navigation lives in the right-click menu and F12";
+    for (const char* tool : {"saga.panel.packages", "saga.panel.performance_transition"})
+        if (auto* dock = owner.findChild<QDockWidget*>(QString::fromLatin1(tool)))
+        {
+            EXPECT_FALSE(dock->isVisible()) << tool << " stays closed until asked for";
+            EXPECT_TRUE(dock->isFloating()) << tool << " opens in its own window";
+        }
+    EXPECT_EQ(owner.tabPosition(Qt::LeftDockWidgetArea), QTabWidget::North)
+        << "panels that share a side are named by tabs on top";
+    EXPECT_NE(owner.findChild<QToolButton*>(QStringLiteral("SagaHierarchyAddButton")), nullptr);
 
     {
         SagaEditor::CustomizeEditorDialog dialog(host, &owner);
@@ -764,14 +778,25 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
         EXPECT_EQ(host.GetEditorPreferences().Effective(modes.Active()).codeBoxView, "blocks")
             << "the personal choice is kept for this mode";
         EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("Blocks"));
-        EXPECT_NE(dialog.findChild<QWidget*>(QStringLiteral("SagaCustomizeEditorPage.layouts")), nullptr);
+        EXPECT_EQ(dialog.findChild<QWidget*>(QStringLiteral("SagaCustomizeEditorPage.layouts")), nullptr)
+            << "there are no saved layouts to manage";
         EXPECT_NE(dialog.findChild<QComboBox*>(QStringLiteral("SagaCustomizeTextSize")), nullptr);
+        auto* look = dialog.findChild<QComboBox*>(QStringLiteral("SagaCustomizeBlockLook"));
+        ASSERT_NE(look, nullptr) << "the block look is chosen with the rest of the appearance";
+        look->setCurrentIndex(look->findData(QStringLiteral("puzzle")));
+        QApplication::processEvents();
+        auto* canvasLook = codeDock->findChild<QComboBox*>(QStringLiteral("SagaBlocksTheme"));
+        ASSERT_NE(canvasLook, nullptr);
+        EXPECT_FALSE(canvasLook->isVisibleTo(codeDock)) << "no look chooser over the blocks";
+        EXPECT_EQ(canvasLook->currentIndex(), 2) << "the Code Box draws the chosen look";
     }
 
     quick->click();
     QApplication::processEvents();
     EXPECT_EQ(modes.Active().id, "quick-production");
     EXPECT_FALSE(codeDock->isVisible()) << "Quick keeps the Code Box closed";
+    EXPECT_FALSE(tabs->isTabVisible(0)) << "Quick shows blocks without the C# tab";
+    EXPECT_FALSE(save->isVisibleTo(codeDock)) << "Quick saves without a Save button";
 
     shell.Shutdown();
     host.Shutdown();
