@@ -118,6 +118,7 @@ void SandboxHost::OnUpdate()
         SagaEngine::Render::Scene::RenderView view{};
         m_scenarioManager.PrepareRender(cam, view);
         m_renderBackend->Submit(cam, view);
+        m_scenarioManager.RenderGameUI(GetWindow()->GetWidth(), GetWindow()->GetHeight());
     }
 
     // ── ImGui overlay (rendered after scene, before Present) ───────────────

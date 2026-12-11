@@ -16,10 +16,12 @@ saga_add_runtime_module(Input
 saga_register_module_tests(Input
     MODULE_DIR Engine/Source/Runtime/Input
     LINK_TARGET SagaEngine
+    PRIVATE_DEPS SagaPlatformSDL SDL2::SDL2
     LABELS "unit;runtime;input"
     SOURCES
         Tests/InputBufferTests.cpp
         Tests/InputSubsystemTests.cpp
+        Tests/SDLPlatformTests.cpp
         Tests/NetworkInputLayerTests.cpp
 )
 

@@ -10,6 +10,7 @@ saga_add_program(SagaSandbox
     TARGET SagaSandbox
     SOURCES
         Private/Launchers/SandboxMain.cpp
+        Private/src/Scenarios/RmlUiScenario.cpp
 )
 
 saga_add_program(SagaSandbox

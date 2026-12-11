@@ -175,6 +175,10 @@ namespace
 class DefaultUiResourceProvider final : public IUiResourceProvider
 {
 public:
+    explicit DefaultUiResourceProvider(
+        std::map<std::string, std::filesystem::path> verifiedDocuments)
+        : verifiedDocuments_(std::move(verifiedDocuments)) {}
+
     [[nodiscard]] UiResourceMountResult MountContentRoot(
         std::filesystem::path root) override
     {
@@ -242,6 +246,15 @@ public:
         if (!idResult.Succeeded())
         {
             return InvalidIdResult(idResult.diagnostic);
+        }
+
+        if (!verifiedDocuments_.empty())
+        {
+            const auto entry = verifiedDocuments_.find(id.name);
+            if (!id.packageId.empty() || entry == verifiedDocuments_.end())
+                return {UiResourceResolveStatus::ResourceNotFound, {},
+                        "UI document is not in the verified artifact."};
+            return {UiResourceResolveStatus::Ok, entry->second, {}};
         }
 
         return Resolve(id.packageId, id.name, ".rml", "document");
@@ -361,15 +374,17 @@ private:
         };
     }
 
+    std::map<std::string, std::filesystem::path> verifiedDocuments_;
     std::vector<std::filesystem::path> contentRoots_;
     std::vector<PackageMount> packageRoots_;
 };
 
 } // namespace
 
-std::unique_ptr<IUiResourceProvider> CreateDefaultUiResourceProvider()
+std::unique_ptr<IUiResourceProvider> CreateDefaultUiResourceProvider(
+    std::map<std::string, std::filesystem::path> verifiedDocuments)
 {
-    return std::make_unique<DefaultUiResourceProvider>();
+    return std::make_unique<DefaultUiResourceProvider>(std::move(verifiedDocuments));
 }
 
 } // namespace SagaEngine::UI

@@ -113,7 +113,6 @@ saga_setup_assets()
 saga_setup_install()
 saga_setup_distribution()
 saga_setup_sample_executable_evidence()
-add_subdirectory(Samples/RuntimeMenus EXCLUDE_FROM_ALL)
 saga_finalize_test_suites()
 saga_assert_diligent_graphics_backend_single_owner()
 

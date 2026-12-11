@@ -1,0 +1,6 @@
+<rml><head><link type="text/rcss" href="probe.rcss"/></head>
+<body><div class="panel"><h1>Settings</h1>
+<div class="label">Type to test text input</div>
+<input id="text" type="text" maxlength="48" autofocus="autofocus"/>
+<button id="contrast">Toggle high contrast</button>
+<button id="back">Back</button></div></body></rml>

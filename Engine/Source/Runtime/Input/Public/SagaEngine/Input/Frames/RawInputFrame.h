@@ -6,8 +6,8 @@
 ///
 /// Layer  : Input / Foundation
 /// Purpose: IPlatformInputBackend fills one RawInputFrame per PollRawEvents()
-///          call. The frame is passed down to InputDevices which consume
-///          relevant events. Nothing above InputDevice ever sees this struct.
+///          call. Input devices consume per-device batches. UI hosts may
+///          opt into the original order of desktop input events.
 ///
 /// Design notes:
 ///   - Events are batched, never delivered one at a time. This enables
@@ -18,13 +18,13 @@
 #include "SagaEngine/Input/Types/InputTypes.h"
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 namespace SagaEngine::Input
 {
 
 // Raw Event Structs
-/// These are opaque to everything above the InputDevice layer.
 
 struct RawKeyEvent
 {
@@ -104,6 +104,16 @@ struct RawInputFrame
     std::vector<RawGamepadConnectionEvent>gamepadConnections;
     std::vector<RawTextEvent>             text;
 
+    // UI needs the original order even when a click, text and a key share
+    // a timestamp. Opt in before polling. Indices refer to the vectors above.
+    struct DesktopEvent
+    {
+        enum class Type : uint8_t { Key, MouseMove, MouseButton, MouseScroll, Text };
+        Type type;
+        std::size_t index;
+    };
+    std::optional<std::vector<DesktopEvent>> desktopOrder;
+
     void Clear() noexcept
     {
         keys.clear();
@@ -114,6 +124,7 @@ struct RawInputFrame
         gamepadAxes.clear();
         gamepadConnections.clear();
         text.clear();
+        if (desktopOrder) desktopOrder->clear();
     }
 
     [[nodiscard]] bool IsEmpty() const noexcept

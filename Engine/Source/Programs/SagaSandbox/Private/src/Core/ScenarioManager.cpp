@@ -92,6 +92,12 @@ void ScenarioManager::RenderDebugUI()
     }
 }
 
+void ScenarioManager::RenderGameUI(uint32_t width, uint32_t height)
+{
+    if (m_activeScenario && width && height)
+        m_activeScenario->OnRenderGameUI(width, height);
+}
+
 void ScenarioManager::PrepareRender(
     ::SagaEngine::Render::Scene::Camera&     outCam,
     ::SagaEngine::Render::Scene::RenderView& outView)

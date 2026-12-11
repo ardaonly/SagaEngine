@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -88,8 +89,9 @@ public:
     [[nodiscard]] virtual std::size_t PackageMountCount() const noexcept = 0;
 };
 
-/// Create the default filesystem-backed UI resource provider.
+/// A non-empty document table resolves only exact artifact ids, never loose files.
 [[nodiscard]] std::unique_ptr<IUiResourceProvider>
-CreateDefaultUiResourceProvider();
+CreateDefaultUiResourceProvider(
+    std::map<std::string, std::filesystem::path> verifiedDocuments = {});
 
 } // namespace SagaEngine::UI

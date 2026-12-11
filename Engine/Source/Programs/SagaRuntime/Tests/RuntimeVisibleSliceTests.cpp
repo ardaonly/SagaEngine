@@ -2,6 +2,7 @@
 
 #include "RuntimeStateStore.h"
 #include "RuntimeUiPromptController.h"
+#include "RuntimeUiSession.h"
 
 #include <gtest/gtest.h>
 
@@ -99,6 +100,101 @@ TEST(RuntimeUiPromptControllerTests, FailsClosedForMissingActionOrState)
         Prompt(), input, store, context.entity).has_value());
     EXPECT_FALSE(RuntimeUiPromptController::Compose(
         Prompt(), Input(), store, context.entity).has_value());
+}
+
+namespace Render = SagaEngine::Render::Backend;
+
+class UiSubmission final : public SagaEngine::Render::Backend::IRenderOverlaySubmission
+{
+public:
+    Render::RenderOverlaySubmissionResult InitializeOverlay() override
+    { return {Render::RenderOverlaySubmissionStatus::Success, {}}; }
+    Render::RenderOverlayTextureHandle CreateOverlayTextureResource(
+        const Render::RenderOverlayTextureDesc&, const std::uint8_t*) override
+    { return {nextTexture_++, 1}; }
+    void DestroyOverlayTextureResource(Render::RenderOverlayTextureHandle) override {}
+    Render::RenderOverlaySubmissionResult SubmitOverlayFrame(
+        const Render::RenderOverlayFrame&) override
+    { return {Render::RenderOverlaySubmissionStatus::Success, {}}; }
+    void ShutdownOverlay() override {}
+private:
+    std::uint32_t nextTexture_ = 1;
+};
+
+TEST(RuntimeUiSessionTests, StarterArenaBindsPromptAndCleansUpOnFailedRestart)
+{
+    const auto root = std::filesystem::path(SAGA_SOURCE_ROOT) / "Samples/StarterArena/Content/UI";
+    Play::RuntimeUiSetArtifact ui;
+    ui.screenId = "starter-arena.hud";
+    ui.documents.push_back({{}, root / "HUD/interaction-prompt.rml", {}, "starter-arena.hud.document"});
+    ui.stylesheets.push_back({{}, root / "HUD/interaction-prompt.rcss"});
+    ui.fonts.push_back({{}, root / "ThirdParty/DejaVu/DejaVuSans.ttf"});
+    ui.prompts.push_back(Prompt());
+    const auto input = Input("F");
+    const auto actor = Context();
+    auto store = Store();
+    store.OnInstanceActivated(actor);
+    ASSERT_TRUE(store.SetBool(actor, "door.target-open", false).Succeeded());
+    UiSubmission overlay;
+    SagaRuntimeApp::RuntimeUiSession session;
+    ASSERT_TRUE(session.Initialize(ui, input, store, actor.entity, overlay, 640, 360));
+    EXPECT_EQ(session.PromptText(), "[F] Open Door");
+    auto missing = ui;
+    missing.prompts.front().actionId = "missing";
+    EXPECT_FALSE(session.Initialize(missing, input, store, actor.entity, overlay, 640, 360));
+    EXPECT_TRUE(session.PromptText().empty());
+    EXPECT_FALSE(session.SubmitOverlay());
+    ASSERT_TRUE(store.SetBool(actor, "door.target-open", true).Succeeded());
+    ASSERT_TRUE(session.Initialize(ui, input, store, actor.entity, overlay, 640, 360));
+    EXPECT_EQ(session.PromptText(), "[F] Close Door");
+    session.Shutdown();
+    session.Shutdown();
+}
+
+TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
+{
+    const auto root = std::filesystem::path(SAGA_SOURCE_ROOT) / "Samples/ArenaRush/Content/UI";
+    const auto actor = Context();
+    RuntimeStateStore store(RuntimeStateStore::TypedWritePolicy{
+        {actor.behaviorId, {{"phase", "String"}}}});
+    store.OnInstanceActivated(actor);
+    Play::RuntimeUiSetArtifact ui;
+    ui.schemaVersion = 2;
+    ui.screenId = "arena-rush.ui";
+    const auto add = [&](const char* id, const char* file, const char* phase)
+    {
+        Play::RuntimeUiResource doc;
+        doc.documentId = id;
+        doc.path = root / (std::string(file) + ".rml");
+        doc.visibilityBehaviorId = actor.behaviorId;
+        doc.visibilityStateKey = "phase";
+        doc.visibilityEqualsAny = {phase};
+        ui.documents.push_back(doc);
+        ui.stylesheets.push_back({{}, root / (std::string(file) + ".rcss")});
+    };
+    add("menu", "MainMenu/main-menu", "PreStart");
+    add("hud", "HUD/hud", "Running");
+    add("results", "Results/results", "Won");
+    ui.fonts.push_back({{}, root / "ThirdParty/DejaVu/DejaVuSans.ttf"});
+    ui.textBindings.push_back({actor.behaviorId, "hud", "hud-phase", {}, "{value}", "phase", "String"});
+    ui.inputLabelBindings.push_back({"Interact", "menu", "start-key", "{label}: Start"});
+    const auto input = Input();
+    UiSubmission overlay;
+    SagaRuntimeApp::RuntimeUiSession session;
+    ASSERT_TRUE(session.Initialize(ui, input, store, actor.entity, overlay, 640, 360));
+    for (const auto& doc : ui.documents)
+    {
+        ASSERT_TRUE(store.SetString(actor, "phase", doc.visibilityEqualsAny.front()).Succeeded());
+        ASSERT_TRUE(session.PrepareLayout(800, 500, 1.5F, 0.016));
+        EXPECT_EQ(session.VisibleDocuments(), std::vector<std::string>{doc.documentId});
+        ASSERT_TRUE(session.SubmitOverlay());
+        EXPECT_FALSE(session.SubmitOverlay());
+    }
+    store.OnInstanceDeactivated(actor);
+    EXPECT_FALSE(session.PrepareLayout(800, 500, 1.5F, 0.016));
+    EXPECT_FALSE(session.SubmitOverlay());
+    session.Shutdown();
+    EXPECT_TRUE(session.VisibleDocuments().empty());
 }
 
 } // namespace

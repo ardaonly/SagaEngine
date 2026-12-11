@@ -98,6 +98,10 @@ public:
     /// Set the window title bar text at runtime.
     virtual void SetTitle(const std::string& title) { (void)title; }
 
+    /// Request a client size. Return true if the requested size was reached.
+    /// A changed size is reported through the normal resize callback.
+    [[nodiscard]] virtual bool SetSize(uint32_t width, uint32_t height) = 0;
+
     /// Mark that an RHI swap chain owns presentation for this window.
     /// When true, Present() becomes a no-op — the RHI handles flipping.
     void SetRHIOwnsPresent(bool owns) noexcept { m_RHIOwnsPresent = owns; }

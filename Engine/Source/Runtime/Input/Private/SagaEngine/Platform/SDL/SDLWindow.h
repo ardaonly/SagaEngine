@@ -60,7 +60,7 @@ public:
     void SetTitle(const std::string& title) override;
 
     /// Set the window size at runtime.
-    void SetSize(uint32_t width, uint32_t height);
+    [[nodiscard]] bool SetSize(uint32_t width, uint32_t height) override;
 
     /// Set whether the window should be fullscreen.
     void SetFullscreen(bool fullscreen);
@@ -133,6 +133,8 @@ public:
 
 private:
     // ─── Internal Helpers ─────────────────────────────────────────────────────
+
+    void RefreshSize();
 
     /// Handle a single SDL_Event; returns true if the event caused a state change.
     bool DispatchEvent(const SDL_Event& event) noexcept;

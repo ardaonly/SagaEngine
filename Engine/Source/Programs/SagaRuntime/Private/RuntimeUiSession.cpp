@@ -14,6 +14,12 @@ namespace SagaRuntimeApp
 namespace UI = SagaEngine::UI;
 namespace
 {
+UI::UiScreenId ScreenId(const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
+                        const std::string& documentId)
+{
+    return UI::UiScreenId::FromString(ui.screenId + "." + documentId);
+}
+
 std::string ValueText(const RuntimeStateValue& value)
 {
     return std::visit([](const auto& item) -> std::string
@@ -56,37 +62,31 @@ bool RuntimeUiSession::Initialize(
         (ui.schemaVersion == 1 && (ui.documents.size() != 1 ||
                                    ui.prompts.size() != 1)))
         return false;
-    backend_ = UI::Backends::CreateRmlUiUiBackend();
-    UI::UiBackendConfig config;
-    config.viewport = {width, height, 1.0F};
-    config.assetRoot = ui.documents.front().path.parent_path();
-    config.overlaySubmission = &submission;
+    UI::UiRuntimeBootstrapRequest request;
+    request.backend = UI::Backends::CreateRmlUiUiBackend();
+    request.viewport = {width, height, 1.0F};
+    request.overlaySubmission = &submission;
     for (const auto& document : ui.documents)
-        config.verifiedResourcePaths.push_back(document.path);
+    {
+        if (!request.verifiedDocuments.emplace(document.documentId, document.path).second)
+            return false;
+        request.verifiedResourcePaths.push_back(document.path);
+        // Single prompts start visible. Multi-screen visibility comes from
+        // the first state snapshot, before any overlay is submitted.
+        request.screens.push_back({ScreenId(ui, document.documentId),
+            UI::UiDocumentId::FromContent(document.documentId),
+            UI::UiScreenLoadPolicy::Preload, ui.schemaVersion == 1});
+    }
     for (const auto& stylesheet : ui.stylesheets)
-        config.verifiedResourcePaths.push_back(stylesheet.path);
+        request.verifiedResourcePaths.push_back(stylesheet.path);
     for (const auto& font : ui.fonts)
     {
-        config.fontPaths.push_back(font.path);
-        config.verifiedResourcePaths.push_back(font.path);
+        request.fontPaths.push_back(font.path);
+        request.verifiedResourcePaths.push_back(font.path);
     }
-    std::sort(config.verifiedResourcePaths.begin(),
-              config.verifiedResourcePaths.end());
-    if (std::adjacent_find(config.verifiedResourcePaths.begin(),
-                           config.verifiedResourcePaths.end()) !=
-        config.verifiedResourcePaths.end())
-        return false;
-    if (!backend_ || !backend_->Initialize(config)) { Shutdown(); return false; }
-    for (const auto& document : ui.documents)
-    {
-        UI::UiDocumentRequest request = UI::UiDocumentRequest::FromDebugPath(
-            document.path, true, UI::UiScreenId::FromString(
-                ui.screenId + "." + document.documentId));
-        const auto handle = backend_->LoadDocument(request);
-        if (!UI::IsValid(handle) ||
-            !documents_.emplace(document.documentId, handle).second)
-        { Shutdown(); return false; }
-    }
+    auto result = UI::BootstrapRuntimeUi(std::move(request));
+    if (!result.context) return false;
+    context_ = std::move(result.context);
     prompt_ = ui.prompts.empty() ? nullptr : &ui.prompts.front();
     ui_ = &ui;
     input_ = &input;
@@ -96,8 +96,8 @@ bool RuntimeUiSession::Initialize(
     {
         const auto text = RuntimeUiPromptController::Compose(
             *prompt_, *input_, *state_, promptEntity_);
-        if (!text || !backend_->SetDocumentElementText(
-                documents_.begin()->second, prompt_->elementId, *text))
+        if (!text || !context_->SetElementText(
+                ScreenId(ui, ui.documents.front().documentId), prompt_->elementId, *text))
         { Shutdown(); return false; }
         promptText_ = *text;
     }
@@ -105,15 +105,12 @@ bool RuntimeUiSession::Initialize(
     {
         const auto action = std::find_if(input.actions.begin(), input.actions.end(),
             [&](const auto& item) { return item.actionId == binding.actionId; });
-        const auto document = documents_.find(binding.documentId);
         if (action == input.actions.end() || action->bindings.empty() ||
-            document == documents_.end() ||
-            !backend_->SetDocumentElementText(document->second, binding.elementId,
+            !context_->SetElementText(ScreenId(ui, binding.documentId), binding.elementId,
                 Format(binding.format, "{label}",
                        action->bindings.front().displayLabel)))
         { Shutdown(); return false; }
     }
-    initialized_ = true;
     return true;
 }
 
@@ -128,17 +125,17 @@ bool RuntimeUiSession::PrepareLayout(
     const float pixelRatio, const double deltaSeconds)
 {
     layoutPrepared_ = false;
-    if (!initialized_ || width == 0 || height == 0 ||
+    if (!context_ || width == 0 || height == 0 ||
         !std::isfinite(pixelRatio) || pixelRatio <= 0.0F)
         return width == 0 || height == 0;
     pixelRatio_ = pixelRatio;
-    backend_->SetViewport({width, height, pixelRatio_});
+    context_->SetViewport({width, height, pixelRatio_});
     if (prompt_)
     {
         const auto text = RuntimeUiPromptController::Compose(
             *prompt_, *input_, *state_, promptEntity_);
-        if (!text || (*text != promptText_ && !backend_->SetDocumentElementText(
-                documents_.begin()->second, prompt_->elementId, *text))) return false;
+        if (!text || (*text != promptText_ && !context_->SetElementText(
+                ScreenId(*ui_, ui_->documents.front().documentId), prompt_->elementId, *text))) return false;
         promptText_ = *text;
     }
     if (ui_ && ui_->schemaVersion == 2)
@@ -146,35 +143,36 @@ bool RuntimeUiSession::PrepareLayout(
         visibleDocuments_.clear();
         for (const auto& binding : ui_->textBindings)
         {
-            const auto document = documents_.find(binding.documentId);
             const auto snapshot = state_->SnapshotValue(
                 promptEntity_, binding.behaviorId, binding.stateKey);
-            if (document == documents_.end() || !snapshot ||
-                !backend_->SetDocumentElementText(document->second,
+            if (!snapshot ||
+                !context_->SetElementText(ScreenId(*ui_, binding.documentId),
                     binding.elementId, Format(binding.format, "{value}",
                                               ValueText(snapshot->value))))
                 return false;
         }
         for (const auto& resource : ui_->documents)
         {
-            const auto document = documents_.find(resource.documentId);
+            const auto screen = ScreenId(*ui_, resource.documentId);
             const auto snapshot = state_->SnapshotValue(
                 promptEntity_, resource.visibilityBehaviorId,
                 resource.visibilityStateKey);
-            if (document == documents_.end() || !snapshot ||
+            if (!snapshot ||
                 !std::holds_alternative<std::string>(snapshot->value))
                 return false;
             const auto& value = std::get<std::string>(snapshot->value);
             const bool visible = std::find(resource.visibilityEqualsAny.begin(),
                 resource.visibilityEqualsAny.end(), value) !=
                 resource.visibilityEqualsAny.end();
-            if (!(visible ? backend_->ShowDocument(document->second)
-                          : backend_->HideDocument(document->second)))
-                return false;
+            const auto change = visible ? context_->Screens().ShowScreen(screen)
+                                        : context_->Screens().HideScreen(screen);
+            if (!change.Succeeded()) return false;
             if (visible) visibleDocuments_.push_back(resource.documentId);
         }
     }
-    backend_->Update(deltaSeconds);
+    context_->Update(deltaSeconds);
+    // Visibility changes can emit focus events even on a read-only HUD.
+    (void)context_->DispatchUiEvents();
     layoutPrepared_ = ui_ && ui_->schemaVersion == 2
         ? true : PromptBounds().has_value();
     return layoutPrepared_;
@@ -184,36 +182,26 @@ bool RuntimeUiSession::SubmitOverlay()
 {
     if (!layoutPrepared_) return false;
     layoutPrepared_ = false;
-    return backend_->Render();
+    return context_->Render();
 }
 
 std::optional<UI::UiElementBounds> RuntimeUiSession::PromptBounds() const
 {
-    if (!initialized_ || !backend_) return std::nullopt;
+    if (!context_ || !ui_) return std::nullopt;
     if (prompt_)
-        return backend_->GetDocumentElementBounds(
-            documents_.begin()->second, prompt_->elementId);
-    if (ui_ && !ui_->textBindings.empty())
+        return context_->ElementBounds(
+            ScreenId(*ui_, ui_->documents.front().documentId), prompt_->elementId);
+    if (!ui_->textBindings.empty())
     {
-        const auto document = documents_.find(ui_->textBindings.front().documentId);
-        if (document != documents_.end())
-            return backend_->GetDocumentElementBounds(
-                document->second, ui_->textBindings.front().elementId);
+        const auto& binding = ui_->textBindings.front();
+        return context_->ElementBounds(ScreenId(*ui_, binding.documentId), binding.elementId);
     }
     return std::nullopt;
 }
 
 void RuntimeUiSession::Shutdown() noexcept
 {
-    if (backend_)
-    {
-        for (const auto& [_, document] : documents_)
-            if (UI::IsValid(document))
-                static_cast<void>(backend_->UnloadDocument(document));
-        backend_->Shutdown();
-    }
-    backend_.reset();
-    documents_.clear();
+    context_.reset();
     ui_ = nullptr;
     prompt_ = nullptr;
     input_ = nullptr;
@@ -223,7 +211,6 @@ void RuntimeUiSession::Shutdown() noexcept
     visibleDocuments_.clear();
     pixelRatio_ = 1.0F;
     layoutPrepared_ = false;
-    initialized_ = false;
 }
 
 } // namespace SagaRuntimeApp

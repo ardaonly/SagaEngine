@@ -14,7 +14,7 @@
 ///
 /// UI separation:
 ///   - SandboxHost initialises ImGui exclusively for sandbox use.
-///   - RmlUi (game UI) and Qt (editor) are never initialised here.
+///   - Scenarios own in-game UI contexts. Qt belongs to the editor.
 ///   - ImGui context is destroyed on SandboxHost::OnShutdown.
 ///
 /// MMO readiness:

@@ -18,6 +18,9 @@
         nlohmann_json::nlohmann_json
         SDL2::SDL2
     )
+    target_compile_definitions(SagaRuntimeVisibleSliceTests PRIVATE
+        SAGA_SOURCE_ROOT="${SAGA_ROOT}"
+    )
     target_include_directories(SagaRuntimeVisibleSliceTests PRIVATE
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Private
         ${SAGA_MODULE_PUBLIC_INCLUDE_DIRS}

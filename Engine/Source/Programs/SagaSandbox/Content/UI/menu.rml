@@ -1,0 +1,4 @@
+<rml><head><link type="text/rcss" href="probe.rcss"/></head>
+<body><div class="panel"><h1>Paused</h1>
+<button id="open" autofocus="autofocus">Settings and input</button>
+<button id="close">Resume</button></div></body></rml>

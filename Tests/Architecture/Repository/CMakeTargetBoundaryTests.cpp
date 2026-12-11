@@ -944,6 +944,9 @@ TEST(CMakeTargetBoundaryTests, RuntimeHostComposesCohesivePrivateSessions)
     EXPECT_EQ(frameLoop.find("RuntimeLaunchSession::VerifyFile"), std::string::npos);
     EXPECT_NE(render.find("backend->Submit"), std::string::npos);
     EXPECT_EQ(ui.find("RenderView"), std::string::npos);
+    EXPECT_NE(ui.find("BootstrapRuntimeUi("), std::string::npos);
+    EXPECT_EQ(ui.find("FromDebugPath("), std::string::npos);
+    EXPECT_EQ(ui.find("->LoadDocument("), std::string::npos);
     EXPECT_NE(script.find("InvokeNamedAction"), std::string::npos);
     EXPECT_NE(evidence.find("CaptureCurrentColorFrame"), std::string::npos);
     EXPECT_EQ(evidence.find("SetBool"), std::string::npos);

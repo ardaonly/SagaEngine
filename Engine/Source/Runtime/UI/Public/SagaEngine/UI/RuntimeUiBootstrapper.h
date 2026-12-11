@@ -16,7 +16,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <optional>
+#include <string_view>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +47,7 @@ enum class UiRuntimeBootstrapDiagnosticCode : std::uint8_t
     BackendInitializeFailed,
     ScreenRegisterFailed,
     ScreenShowFailed,
+    InvalidVerifiedResources,
 };
 
 /// One runtime UI bootstrap diagnostic.
@@ -75,6 +79,15 @@ struct UiRuntimeBootstrapRequest
     /// The host owns the renderer and must keep it alive until Shutdown.
     Render::Backend::IRenderOverlaySubmission* overlaySubmission = nullptr;
     std::vector<std::filesystem::path> fontPaths;
+
+    /// When supplied, replaces the legacy single startup screen. Preload entries
+    /// are loaded in order. Manual entries remain registered until requested.
+    std::vector<UiScreenDescriptor> screens;
+
+    /// Packaged launches pass the host-verified id table and exact file allowlist
+    /// together. They cannot be combined with loose content or package mounts.
+    std::map<std::string, std::filesystem::path> verifiedDocuments;
+    std::vector<std::filesystem::path> verifiedResourcePaths;
 };
 
 /// Owns runtime UI backend, resource provider, and screen manager.
@@ -110,6 +123,13 @@ public:
 
     /// Update runtime UI dimensions and device pixel ratio after a resize.
     void SetViewport(UiViewport viewport);
+
+    /// Resolve the screen's current document for each operation, including after reload.
+    [[nodiscard]] bool SetElementText(const UiScreenId& screen,
+        std::string_view elementId, std::string_view text);
+    [[nodiscard]] std::optional<UiElementBounds> ElementBounds(
+        const UiScreenId& screen, std::string_view elementId) const;
+    [[nodiscard]] UiRenderStats LastRenderStats() const noexcept;
 
     /// Return the screen manager snapshot.
     [[nodiscard]] UiScreenSnapshot Snapshot() const;

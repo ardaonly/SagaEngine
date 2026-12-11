@@ -130,6 +130,10 @@ public:
     [[nodiscard]] virtual bool AcceptsEvent(const UiScreenId& source,
                                              UiDocumentHandle document) const = 0;
 
+    /// Query the current handle without loading the screen or retaining a stale handle.
+    [[nodiscard]] virtual UiDocumentHandle LoadedDocument(
+        const UiScreenId& screenId) const noexcept = 0;
+
     [[nodiscard]] virtual UiDocumentHandle ActiveMenuDocument() const noexcept = 0;
 };
 

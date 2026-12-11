@@ -282,6 +282,12 @@ public:
         return menuStack_;
     }
 
+    UiDocumentHandle LoadedDocument(const UiScreenId& screenId) const noexcept override
+    {
+        const auto it = screens_.find(screenId.value);
+        return it == screens_.end() ? UiDocumentHandle::kInvalid : it->second.document;
+    }
+
     UiDocumentHandle ActiveMenuDocument() const noexcept override
     {
         return menuStack_.empty() ? UiDocumentHandle::kInvalid

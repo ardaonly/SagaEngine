@@ -19,7 +19,6 @@
 #include <SagaEngine/Render/Scene/RenderView.h>
 
 #include <nlohmann/json.hpp>
-#include <SDL2/SDL.h>
 
 #include <algorithm>
 #include <cmath>
@@ -238,41 +237,39 @@ std::vector<std::string> RuntimeRenderSession::PollLogicalActions(
     const Play::RuntimeInputMapArtifact& inputMap,
     const std::string_view injectedAction)
 {
-    if (!injectedAction.empty())
-    {
-        const auto binding = std::find_if(inputMap.actions.begin(), inputMap.actions.end(),
-            [&](const auto& action)
-            {
-                return action.actionId == injectedAction &&
-                    !action.bindings.empty();
-            });
-        if (binding == inputMap.actions.end()) return {};
-        const auto scancode = SDL_GetScancodeFromName(binding->bindings.front().control.c_str());
-        if (scancode == SDL_SCANCODE_UNKNOWN) return {};
-        SDL_Event event{};
-        event.type = SDL_KEYDOWN;
-        event.key.state = SDL_PRESSED;
-        event.key.keysym.scancode = scancode;
-        event.key.keysym.sym = SDL_GetKeyFromScancode(scancode);
-        SDL_PushEvent(&event);
-    }
     impl_->window->PollEvents();
     SagaEngine::Input::RawInputFrame raw;
     impl_->input->PollRawEvents(raw);
     std::vector<std::string> actions;
-    for (const auto& key : raw.keys)
+    const auto applyKey = [&](std::string_view control, bool pressed, bool repeat)
+    {
+        if (control.empty()) return;
         for (const auto& action : inputMap.actions)
             for (const auto& binding : action.bindings)
             {
-                if (binding.device != "Keyboard" ||
-                    LogicalControl(key.code) != binding.control) continue;
-                if (key.pressed)
+                if (binding.device != "Keyboard" || binding.control != control) continue;
+                if (pressed)
                 {
                     impl_->heldActions.insert(action.actionId);
-                    if (!key.repeat) actions.push_back(action.actionId);
+                    if (!repeat) actions.push_back(action.actionId);
                 }
                 else impl_->heldActions.erase(action.actionId);
             }
+    };
+    for (const auto& key : raw.keys)
+        applyKey(LogicalControl(key.code), key.pressed, key.repeat);
+
+    // Smoke input uses the same binding resolution without posting an OS event.
+    if (!injectedAction.empty())
+    {
+        for (const auto& action : inputMap.actions)
+        {
+            if (action.actionId != injectedAction || action.bindings.empty()) continue;
+            const auto& binding = action.bindings.front();
+            if (binding.device == "Keyboard") applyKey(binding.control, true, false);
+            break;
+        }
+    }
     return actions;
 }
 
@@ -308,17 +305,9 @@ std::uint32_t RuntimeRenderSession::Height() const noexcept
 
 bool RuntimeRenderSession::RequestResize(const std::uint32_t width, const std::uint32_t height)
 {
-    if (!impl_->window || width == 0 || height == 0) return false;
-    SDL_SetWindowSize(static_cast<SDL_Window*>(impl_->window->GetNativeHandle()),
-                      static_cast<int>(width), static_cast<int>(height));
+    if (!impl_->window || !impl_->window->SetSize(width, height)) return false;
     impl_->window->PollEvents();
-    if (impl_->viewportWidth != width || impl_->viewportHeight != height)
-    {
-        impl_->viewportWidth = width;
-        impl_->viewportHeight = height;
-        impl_->backend->OnResize(width, height);
-    }
-    return true;
+    return impl_->viewportWidth == width && impl_->viewportHeight == height;
 }
 
 namespace

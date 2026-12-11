@@ -94,6 +94,8 @@ private:
     SDL_Window* m_window         = nullptr;
     bool        m_initialized    = false;
     bool        m_textEnabled    = false;
+    bool        m_ownsTextInput  = false;
+    bool        m_gamepadInitialized = false;
     bool        m_cursorLocked   = false;
     bool        m_quitRequested  = false;
 

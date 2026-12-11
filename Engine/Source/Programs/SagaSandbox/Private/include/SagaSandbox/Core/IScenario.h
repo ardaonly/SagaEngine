@@ -13,7 +13,7 @@
 ///   - A scenario must NOT hold global state beyond its own lifetime.
 ///   - Scenarios may register ImGui panels; the host will call RenderDebugUI()
 ///     once per frame inside an already-open ImGui frame.
-///   - Scenarios MUST NOT touch RmlUi or Qt. Debug UI is ImGui-only here.
+///   - Debug panels use Dear ImGui. In-game UI probes use the Runtime/UI API.
 ///
 /// MMO note:
 ///   Scenarios that test authoritative simulation (NetworkReplication,
@@ -118,6 +118,9 @@ public:
     /// Called when the scenario is paused (e.g. debugger break, window loses focus).
     virtual void OnPause()  {}
     virtual void OnResume() {}
+
+    /// Draw in-game UI after scene submission, before the host debug overlay.
+    virtual void OnRenderGameUI(uint32_t /*width*/, uint32_t /*height*/) {}
 
 protected:
     IScenario() = default;

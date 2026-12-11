@@ -775,9 +775,13 @@ function(saga_create_engine_targets)
         message(FATAL_ERROR "SagaSandbox launcher not found: ${_saga_sandbox_main}")
     endif()
 
-    add_executable(SagaSandbox "${_saga_sandbox_main}")
+    saga_get_registered_sources(SagaSandbox SAGA_SANDBOX_PROGRAM_SOURCES)
+    add_executable(SagaSandbox ${SAGA_SANDBOX_PROGRAM_SOURCES})
 
-    target_compile_definitions(SagaSandbox PRIVATE SDL_MAIN_HANDLED)
+    target_compile_definitions(SagaSandbox PRIVATE
+        SDL_MAIN_HANDLED
+        SAGA_SANDBOX_SOURCE_ROOT="${SAGA_ROOT}"
+    )
 
     get_target_property(_saga_sandbox_sources_before SagaSandbox SOURCES)
     message(STATUS "[SagaSandbox] SOURCES before helpers = ${_saga_sandbox_sources_before}")
@@ -798,6 +802,7 @@ function(saga_create_engine_targets)
     # stripped by the linker (MSVC discards unreferenced .obj from STATIC libs).
     target_link_libraries(SagaSandbox PRIVATE
         "$<LINK_LIBRARY:WHOLE_ARCHIVE,SagaSandboxLib>"
+        SagaUiBackend
     )
 
     get_target_property(_saga_sandbox_sources_final SagaSandbox SOURCES)

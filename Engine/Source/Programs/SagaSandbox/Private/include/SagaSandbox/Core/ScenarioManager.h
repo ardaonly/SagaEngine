@@ -63,6 +63,7 @@ public:
 
     /// Render active scenario's debug UI. Call inside an ImGui frame.
     void RenderDebugUI();
+    void RenderGameUI(uint32_t width, uint32_t height);
 
     /// Tear down the active scenario and clear all state.
     void Shutdown();

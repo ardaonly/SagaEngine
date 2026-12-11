@@ -9,7 +9,7 @@ reviewed_against: 0.0.11-post-cutover
 
 Runtime UI and Audio are domain modules with backend-neutral contracts. UI turns logical resources and input events into screen state and named actions. Audio turns gameplay/audio events into queued backend work. Neither domain should expose its concrete vendor as the application contract.
 
-## UI pipeline
+## Saga Runtime UI pipeline
 
 The current UI surface separates resource resolution, backend document work, screen lifecycle, event collection, input capture, action dispatch, and managed action handling:
 
@@ -35,7 +35,13 @@ logical UI resource
 
 `IUiActionDispatcher` maps UI events to actions such as showing, hiding, or toggling a screen and emitting a named action. `IUiNamedActionHandler` resolves that semantic name to native behavior; `CSharpUiNamedActionHandler` is the controlled adapter into Runtime Scripting. Missing bindings and handlers produce deterministic diagnostics instead of accidentally invoking a similarly named method.
 
-`RuntimeUiBootstrapper` coordinates the bounded startup of a configured screen. Its tests prove disabled startup, missing documents, missing backend, and one connect-screen path. They do not establish a complete menu or HUD product.
+SagaRuntime and the Sandbox `rml_ui` scenario both call `BootstrapRuntimeUi`. Each host owns its own `UiRuntimeContext`. The screen manager owns loaded document handles. Screen-based text updates and bounds queries resolve the current handle, so closing and reopening a menu cannot leave callers holding a retired document. The context updates layout, submits the overlay and unloads screens before backend shutdown.
+
+An explicit list of screens replaces the single startup screen. Preloaded screens load in declaration order. A manual screen loads on demand. If a preload fails, startup reports that screen and releases earlier loads.
+
+Sandbox uses loose content and keeps ImGui diagnostics in the host. A packaged launch supplies verified document ids and exact resource paths. The bootstrapper rejects mixed mounts, duplicate paths and missing allowlist entries for documents or fonts. The runtime file adapter also checks stylesheet reads against that list. The launch host still verifies hashes.
+
+`RuntimeUiSession` connects script state and input labels to the shared context. Version 2 UI sets preload screens hidden and apply the first state snapshot before drawing. ArenaRush uses this path for its main menu, HUD and results. Gameplay input mapping stays in the runtime frame loop.
 
 StarterArena declares one `uiDocuments` screen in its project manifest. SagaPackager validates the RML, RCSS, descriptor, and project-owned font; publishes their content-addressed bytes; and replaces the UI selector only after the complete immutable generation validates. The schema-version-1 `runtime.ui-set` records resource hashes, screen/document identity, prompt binding, tool identity, and an aggregate manifest hash. Runtime launch schema version 2 pins that UI artifact beside scene and input. Headless startup validates the same bytes and hashes without creating an RmlUi context.
 

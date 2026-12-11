@@ -2,8 +2,7 @@
 /// @file SDLInputBackend.cpp
 /// @brief SDL2/SDL3 implementation of IPlatformInputBackend.
 ///
-/// This is the ONLY .cpp in the entire engine that includes SDL headers.
-/// All SDL types are confined here. Nothing above this file sees SDL.
+/// Translates platform events to Saga input without exposing SDL to consumers.
 
 #include "SagaEngine/Input/Backends/SDL/SDLInputBackend.h"
 
@@ -197,15 +196,11 @@ bool SDLInputBackend::Initialize()
     if (m_initialized) return true;
 
 #if SAGA_SDL_VERSION == 3
-    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+    m_gamepadInitialized = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
 #else
-    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0)
+    m_gamepadInitialized = SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0;
 #endif
-    {
-        // SDL already initialized by Application — not a fatal error
-        // if the subystem init fails here, gamepads just won't work.
-    }
-
+    // Gamepad support is optional. Balance successful subsystem references on shutdown.
     m_initialized    = true;
     m_quitRequested  = false;
     return true;
@@ -225,6 +220,16 @@ void SDLInputBackend::Shutdown()
         }
     }
 
+    SetTextInputEnabled(false);
+    if (m_gamepadInitialized)
+    {
+#if SAGA_SDL_VERSION == 3
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+#else
+        SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
+#endif
+        m_gamepadInitialized = false;
+    }
     m_initialized = false;
 }
 
@@ -236,8 +241,13 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
     outFrame.frameTimestampUs =
         static_cast<uint64_t>(SDL_GetTicks()) * 1000ull; // ms → µs
 
-    SDL_Event ev;
-    while (SDL_PollEvent(&ev))
+    using Type = Input::RawInputFrame::DesktopEvent::Type;
+    const auto record = [&](Type type, std::size_t index)
+    {
+        if (outFrame.desktopOrder) outFrame.desktopOrder->push_back({type, index});
+    };
+
+    const auto consume = [&](const SDL_Event& ev)
     {
         const uint64_t ts = outFrame.frameTimestampUs;
 
@@ -252,14 +262,19 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
             );
             if (code == KeyCode::Unknown) break;
 
-            // Build modifier flags from current SDL modifier state
-            const SDL_Keymod km = SDL_GetModState();
+            // A modifier may already have been released by the end of this frame.
+#if SAGA_SDL_VERSION == 3
+            const auto km = ev.key.mod;
+#else
+            const auto km = ev.key.keysym.mod;
+#endif
             ModifierFlags mods = ModifierFlags::None;
             if (km & KMOD_SHIFT) mods = mods | ModifierFlags::Shift;
             if (km & KMOD_CTRL)  mods = mods | ModifierFlags::Ctrl;
             if (km & KMOD_ALT)   mods = mods | ModifierFlags::Alt;
             if (km & KMOD_GUI)   mods = mods | ModifierFlags::Meta;
 
+            record(Type::Key, outFrame.keys.size());
             outFrame.keys.push_back({
                 .code       = code,
                 .pressed    = (ev.type == SAGA_SDL_KEYDOWN),
@@ -272,6 +287,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
 
         // Mouse motion
         case SAGA_SDL_MOUSEMOTION:
+            record(Type::MouseMove, outFrame.mouseMoves.size());
             outFrame.mouseMoves.push_back({
                 .absX = ev.motion.x,
                 .absY = ev.motion.y,
@@ -297,6 +313,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
             }
             if (btn == MouseButton::Unknown) break;
 
+            record(Type::MouseButton, outFrame.mouseButtons.size());
             outFrame.mouseButtons.push_back({
                 .button     = btn,
                 .pressed    = (ev.type == SAGA_SDL_MOUSEBUTTONDN),
@@ -310,6 +327,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
 
         // Mouse scroll
         case SAGA_SDL_MOUSEWHEEL:
+            record(Type::MouseScroll, outFrame.mouseScrolls.size());
             outFrame.mouseScrolls.push_back({
 #if SAGA_SDL_VERSION == 3
                 .deltaX    = ev.wheel.x,
@@ -328,12 +346,30 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
         case SAGA_SDL_TEXTINPUT:
             if (m_textEnabled)
             {
-                Input::RawTextEvent te{};
-                std::strncpy(te.utf8, ev.text.text, 4);
-                te.timestampUs = ts;
-                outFrame.text.push_back(te);
+                // SDL commits a string, while each RawTextEvent holds one code point.
+                for (const char* p = ev.text.text; p && *p;)
+                {
+                    const char* end = p + 1;
+                    while ((*end & 0xc0) == 0x80) ++end;
+                    const auto length = static_cast<std::size_t>(end - p);
+                    Input::RawTextEvent text{};
+                    if (length < sizeof(text.utf8))
+                    {
+                        std::memcpy(text.utf8, p, length);
+                        text.timestampUs = ts;
+                        record(Type::Text, outFrame.text.size());
+                        outFrame.text.push_back(text);
+                    }
+                    p = end;
+                }
             }
             break;
+
+#if SAGA_SDL_VERSION == 2 && SDL_VERSION_ATLEAST(2, 0, 22)
+        case SDL_TEXTEDITING_EXT:
+            SDL_free(ev.editExt.text);
+            break;
+#endif
 
         // Gamepad buttons
         case SAGA_SDL_GAMEPADDOWN:
@@ -439,16 +475,49 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
         default:
             break;
         }
-    }
+    };
+
+#if SAGA_SDL_VERSION == 3
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) consume(ev);
+#else
+    // Leave window, quit and application events for their owners, including
+    // those queued after the window pump or during a scenario switch.
+    SDL_PumpEvents();
+    if (SDL_HasEvent(SDL_QUIT)) m_quitRequested = true;
+    SDL_Event events[32];
+    int count;
+    while ((count = SDL_PeepEvents(events, 32, SDL_GETEVENT, SDL_KEYDOWN, SDL_FINGERDOWN - 1)) > 0)
+        for (int i = 0; i < count; ++i) consume(events[i]);
+#endif
 }
 
 // Text / Cursor
 
 void SDLInputBackend::SetTextInputEnabled(bool enabled)
 {
+    if (m_textEnabled == enabled) return;
     m_textEnabled = enabled;
-    if (enabled) SDL_StartTextInput();
-    else         SDL_StopTextInput();
+#if SAGA_SDL_VERSION == 3
+    if (enabled)
+        m_ownsTextInput = m_window && !SDL_TextInputActive(m_window) && SDL_StartTextInput(m_window);
+    else if (m_ownsTextInput)
+    {
+        SDL_StopTextInput(m_window);
+        m_ownsTextInput = false;
+    }
+#else
+    if (enabled)
+    {
+        m_ownsTextInput = !SDL_IsTextInputActive();
+        if (m_ownsTextInput) SDL_StartTextInput();
+    }
+    else if (m_ownsTextInput)
+    {
+        SDL_StopTextInput();
+        m_ownsTextInput = false;
+    }
+#endif
 }
 
 void SDLInputBackend::WarpCursor(int32_t x, int32_t y)

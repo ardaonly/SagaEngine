@@ -4,6 +4,7 @@
 
 #include "SagaEngine/UI/RuntimeUiBootstrapper.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace SagaEngine::UI
@@ -45,11 +46,27 @@ void AddScreenDiagnostic(
         screenResult.documentId);
 }
 
-[[nodiscard]] std::shared_ptr<IUiResourceProvider> MakeSharedProvider()
+bool ValidateVerifiedResources(UiRuntimeBootstrapRequest& request)
 {
-    std::unique_ptr<IUiResourceProvider> provider =
-        CreateDefaultUiResourceProvider();
-    return std::shared_ptr<IUiResourceProvider>(std::move(provider));
+    auto& paths = request.verifiedResourcePaths;
+    if (paths.empty() && request.verifiedDocuments.empty()) return true;
+    if (request.verifiedDocuments.empty() || paths.empty() ||
+        !request.contentRoot.empty() || !request.packageMounts.empty())
+        return false;
+
+    // The launch host has already checked the hashes. Preserve its exact set
+    // for RML, relative stylesheet references and font loading.
+    std::sort(paths.begin(), paths.end());
+    if (paths.front().empty() || std::adjacent_find(paths.begin(), paths.end()) != paths.end())
+        return false;
+    const auto allowed = [&](const auto& path)
+    {
+        return std::binary_search(paths.begin(), paths.end(), path);
+    };
+    for (const auto& [id, path] : request.verifiedDocuments)
+        if (!ValidateUiResourceName(id).Succeeded() || !allowed(path))
+            return false;
+    return std::all_of(request.fontPaths.begin(), request.fontPaths.end(), allowed);
 }
 
 } // namespace
@@ -154,6 +171,28 @@ void UiRuntimeContext::SetViewport(UiViewport viewport)
 {
     if (impl_ && impl_->backend)
         impl_->backend->SetViewport(viewport);
+}
+
+bool UiRuntimeContext::SetElementText(const UiScreenId& screen,
+    std::string_view elementId, std::string_view text)
+{
+    if (!impl_ || !impl_->screenManager) return false;
+    const auto document = impl_->screenManager->LoadedDocument(screen);
+    return IsValid(document) && impl_->backend->SetDocumentElementText(document, elementId, text);
+}
+
+std::optional<UiElementBounds> UiRuntimeContext::ElementBounds(
+    const UiScreenId& screen, std::string_view elementId) const
+{
+    if (!impl_ || !impl_->screenManager) return std::nullopt;
+    const auto document = impl_->screenManager->LoadedDocument(screen);
+    if (!IsValid(document)) return std::nullopt;
+    return impl_->backend->GetDocumentElementBounds(document, elementId);
+}
+
+UiRenderStats UiRuntimeContext::LastRenderStats() const noexcept
+{
+    return impl_ && impl_->backend ? impl_->backend->LastRenderStats() : UiRenderStats{};
 }
 
 UiScreenSnapshot UiRuntimeContext::Snapshot() const
@@ -401,10 +440,34 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
         return result;
     }
 
+    if (!ValidateVerifiedResources(request))
+    {
+        AddDiagnostic(result.diagnostics, UiRuntimeBootstrapDiagnosticCode::InvalidVerifiedResources,
+            UiDiagnosticSeverity::Error, "Invalid or mixed verified UI resources.");
+        return result;
+    }
+
+    if (request.screens.empty())
+    {
+        request.screens.push_back({request.startupScreenId, request.startupDocumentId,
+            UiScreenLoadPolicy::Preload, request.showStartupScreen});
+    }
+    const auto& first = request.screens.front();
+    UiBackendConfig backendConfig;
+    if (!request.verifiedDocuments.empty())
+    {
+        const auto initial = request.verifiedDocuments.find(first.documentId.name);
+        if (initial != request.verifiedDocuments.end())
+            backendConfig.assetRoot = initial->second.parent_path();
+        backendConfig.verifiedResourcePaths = std::move(request.verifiedResourcePaths);
+    }
+    else if (!request.contentRoot.empty())
+        backendConfig.assetRoot = request.contentRoot / "UI";
+
     std::unique_ptr<UiRuntimeContext::Impl> impl =
         std::make_unique<UiRuntimeContext::Impl>();
     impl->backend = std::move(request.backend);
-    impl->resourceProvider = MakeSharedProvider();
+    impl->resourceProvider = CreateDefaultUiResourceProvider(std::move(request.verifiedDocuments));
     impl->eventQueue = CreateUiEventQueue();
     impl->namedActionHandlers = CreateUiNamedActionHandlerRegistry();
 
@@ -420,8 +483,8 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
                 UiDiagnosticSeverity::Error,
                 mountResult.diagnostic,
                 request.contentRoot,
-                request.startupScreenId,
-                request.startupDocumentId);
+                first.screenId,
+                first.documentId);
             return result;
         }
     }
@@ -438,20 +501,15 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
                 UiDiagnosticSeverity::Error,
                 mountResult.diagnostic,
                 mount.root,
-                request.startupScreenId,
-                request.startupDocumentId);
+                first.screenId,
+                first.documentId);
             return result;
         }
     }
 
-    UiBackendConfig backendConfig;
     backendConfig.viewport = request.viewport;
     backendConfig.overlaySubmission = request.overlaySubmission;
     backendConfig.fontPaths = std::move(request.fontPaths);
-    backendConfig.assetRoot =
-        request.contentRoot.empty()
-            ? std::filesystem::path{}
-            : request.contentRoot / "UI";
     backendConfig.resourceProvider = impl->resourceProvider;
     backendConfig.eventSink = impl->eventQueue;
     backendConfig.contextName = request.contextName;
@@ -464,8 +522,8 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
             UiDiagnosticSeverity::Error,
             "Runtime UI backend failed to initialize.",
             {},
-            request.startupScreenId,
-            request.startupDocumentId);
+            first.screenId,
+            first.documentId);
         return result;
     }
 
@@ -473,34 +531,16 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
     impl->inputRouter = CreateUiInputRouter(*impl->screenManager);
     impl->actionDispatcher = CreateUiActionDispatcher(*impl->screenManager);
 
-    UiScreenDescriptor startupScreen;
-    startupScreen.screenId = request.startupScreenId;
-    startupScreen.documentId = request.startupDocumentId;
-    startupScreen.loadPolicy = UiScreenLoadPolicy::Manual;
-    startupScreen.showOnLoad = false;
-
-    const UiScreenOperationResult registerResult =
-        impl->screenManager->RegisterScreen(std::move(startupScreen));
-    if (!registerResult.Succeeded())
+    for (auto& screen : request.screens)
     {
-        AddScreenDiagnostic(
-            result.diagnostics,
-            UiRuntimeBootstrapDiagnosticCode::ScreenRegisterFailed,
-            registerResult);
-        impl->backend->Shutdown();
-        return result;
-    }
-
-    const UiScreenOperationResult startupResult =
-        request.showStartupScreen
-            ? impl->screenManager->ShowScreen(request.startupScreenId)
-            : impl->screenManager->LoadScreen(request.startupScreenId);
-    if (!startupResult.Succeeded())
-    {
-        AddScreenDiagnostic(
-            result.diagnostics,
-            UiRuntimeBootstrapDiagnosticCode::ScreenShowFailed,
-            startupResult);
+        const auto registration = impl->screenManager->RegisterScreen(std::move(screen));
+        if (registration.Succeeded()) continue;
+        const bool loadFailed = registration.code == UiScreenDiagnosticCode::BackendLoadFailed ||
+                                registration.code == UiScreenDiagnosticCode::BackendOperationFailed;
+        AddScreenDiagnostic(result.diagnostics,
+            loadFailed ? UiRuntimeBootstrapDiagnosticCode::ScreenShowFailed
+                       : UiRuntimeBootstrapDiagnosticCode::ScreenRegisterFailed,
+            registration);
         impl->screenManager->UnloadAll();
         impl->backend->Shutdown();
         return result;

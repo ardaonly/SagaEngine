@@ -19,6 +19,7 @@
 #   endif
 #endif
 #include <SDL2/SDL_syswm.h>
+#include <climits>
 #include <cstring>
 
 // SDL_image is optional; fall back to SDL's built-in BMP loader if unavailable.
@@ -212,7 +213,7 @@ void SDLWindow::PollEvents()
     // Pump the OS event queue, then selectively extract only the events
     // that belong to the window layer.  Keyboard, mouse, and gamepad
     // events stay in the queue so the InputManager (SDLInputBackend) can
-    // consume them later in the same frame via SDL_PollEvent.
+    // consume them later in the same frame.
     SDL_PumpEvents();
 
     SDL_Event events[32];
@@ -253,14 +254,30 @@ void SDLWindow::SetTitle(const std::string& title)
     }
 }
 
-void SDLWindow::SetSize(uint32_t width, uint32_t height)
+bool SDLWindow::SetSize(uint32_t width, uint32_t height)
 {
-    if (m_Window)
-    {
-        SDL_SetWindowSize(m_Window, static_cast<int>(width), static_cast<int>(height));
-        m_Width = width;
-        m_Height = height;
-    }
+    if (!m_Window || !width || !height || width > INT_MAX || height > INT_MAX)
+        return false;
+
+    SDL_SetWindowSize(m_Window, static_cast<int>(width), static_cast<int>(height));
+    RefreshSize();
+    return m_Width == width && m_Height == height;
+}
+
+void SDLWindow::RefreshSize()
+{
+    // The window manager may clamp a request or queue multiple notifications.
+    int width = 0, height = 0;
+    SDL_GetWindowSize(m_Window, &width, &height);
+    if (width <= 0 || height <= 0) return;
+    const auto w = static_cast<uint32_t>(width);
+    const auto h = static_cast<uint32_t>(height);
+    if (m_Width == w && m_Height == h) return;
+
+    m_Width = w;
+    m_Height = h;
+    LOG_INFO("SDLWindow", "Resized to %u x %u", w, h);
+    if (m_OnResize) m_OnResize(w, h);
 }
 
 void SDLWindow::SetFullscreen(bool fullscreen)
@@ -496,15 +513,10 @@ bool SDLWindow::DispatchEvent(const SDL_Event& event) noexcept
                 return true;
             }
 
-            if (event.window.event == SDL_WINDOWEVENT_RESIZED)
+            if (event.window.event == SDL_WINDOWEVENT_RESIZED ||
+                event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
             {
-                m_Width  = static_cast<uint32_t>(event.window.data1);
-                m_Height = static_cast<uint32_t>(event.window.data2);
-                LOG_INFO("SDLWindow", "Resized to %u x %u", m_Width, m_Height);
-                
-                if (m_OnResize)
-                    m_OnResize(m_Width, m_Height);
-                
+                RefreshSize();
                 return true;
             }
 
