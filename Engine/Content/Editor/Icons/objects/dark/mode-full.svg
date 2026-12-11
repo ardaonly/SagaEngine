@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Full Control mode</title>
+  <path d="M5.5 3L7 4.5L3.5 8L7 11.5L5.5 13L0.5 8Z" fill="#C58AE5" fill-rule="evenodd"/>
+  <path d="M10 2.5H12V4.5H12.5L14 6V7H15.5V9H14V10L12.5 11.5H12V13.5H10V11.5H9.5L8 10V9H6.5V7H8V6L9.5 4.5H10Z" fill="#C58AE5" fill-rule="evenodd"/>
+  <path d="M10 6.5H12V9.5H10Z" fill="#43305A" fill-rule="evenodd"/>
+</svg>

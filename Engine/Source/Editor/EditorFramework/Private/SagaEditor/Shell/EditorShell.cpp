@@ -19,6 +19,7 @@
 #include "SagaEditor/Settings/IEditorSettingsStore.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
+#include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Play/PlayProblemReport.h"
 #include "SagaEditor/Play/RuntimeProcessController.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
@@ -37,6 +38,7 @@
 #include "SagaEditor/Panels/PackagesPanel.h"
 #include "SagaEditor/Panels/PerformanceTransitionPanel.h"
 #include "SagaEditor/Panels/CodeBoxPanel.h"
+#include "SagaEditor/Panels/ConsolePanel.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 
@@ -52,6 +54,8 @@ namespace
 
 constexpr const char* kCompositionShellDiagnosticSource =
     "editor.composition.shell";
+constexpr const char* kWorkModeLayoutSettingPrefix = "Editor/WorkModeLayout/";
+constexpr const char* kWorkModeLayoutVersion = "2";
 std::optional<std::vector<std::uint8_t>> DecodeHex(const std::string& text)
 {
     if (text.size() % 2 != 0) return std::nullopt;
@@ -223,6 +227,19 @@ bool EditorShell::Init(EditorHost&                    host,
         }});
     host.GetCommandRegistry().Register({"saga.command.file.exit", "Exit", "File",
         [this] { m_window->Close(); }});
+    // The Qt composition root replaces this with the Customize Editor window;
+    // without one, the workspace panel is the place to customize.
+    host.GetCommandRegistry().Register({"saga.command.editor.customize",
+        "Customize Editor…", "View", [this]
+        {
+            if (FindPanel("saga.panel.customize_workspace") == nullptr)
+            {
+                m_window->SetStatusMessage("Customize Editor is not available here.");
+                return;
+            }
+            m_window->SetPanelVisible("saga.panel.customize_workspace", true);
+            m_window->FocusPanel("saga.panel.customize_workspace");
+        }});
     if (cfg.returnHome)
     {
         host.GetCommandRegistry().Register({"saga.command.file.close_project",
@@ -296,7 +313,7 @@ bool EditorShell::Init(EditorHost&                    host,
     RegisterAuthoringModeCommands();
 
     BuildDefaultLayout();
-    (void)BuildCompositionLayout();
+    m_compositionOwnsToolbar = BuildCompositionLayout();
     m_window->ApplyShellLayout(m_layout);
     (void)ApplyCompositionShortcuts();
 
@@ -315,6 +332,11 @@ bool EditorShell::Init(EditorHost&                    host,
     {
         SaveAuthoringModeLayout();
         ApplyAuthoringMode(mode, true);
+    });
+    host.GetEditorPreferences().SetOnChanged([this]
+    {
+        if (m_host)
+            ApplyModePresentation(m_host->GetEditorWorkModeService().Active());
     });
     ApplyAuthoringMode(authoringModes.Active(), true);
     if (cfg.showOnInit)
@@ -347,6 +369,8 @@ void EditorShell::Shutdown()
         SaveAuthoringModeLayout();
         m_host->GetSettingsStore().Flush();
     }
+    if (m_host)
+        m_host->GetEditorPreferences().SetOnChanged({});
     if (m_host && m_notificationSubscription !=
                       kInvalidEditorNotificationSubscription)
     {
@@ -385,6 +409,7 @@ void EditorShell::RegisterPanel(std::unique_ptr<IPanel> panel, UIDockArea area)
         if (id == "saga.panel.packages") return "saga.command.view.packages";
         if (id == "saga.panel.performance_transition")
             return "saga.command.view.performance_transition";
+        if (id == "saga.panel.console") return "saga.command.view.console";
         if (id == "saga.panel.customize_workspace")
             return "saga.command.view.customize_workspace";
         return {};
@@ -540,6 +565,17 @@ void EditorShell::RegisterDefaultPanels()
     performance->SetWorkspace(&m_host->GetDocumentWorkspace());
     performance->SetRuntimeExecutable(m_runtimeExecutable);
     RegisterPanel(std::move(performance), UIDockArea::Bottom);
+    auto console = std::make_unique<ConsolePanel>();
+    auto* consolePanel = console.get();
+    RegisterPanel(std::move(console), UIDockArea::Bottom);
+    // The console keeps a running record of what the status bar only shows
+    // for a moment: every editor notification, oldest first.
+    for (const EditorNotification& past : m_host->GetEditorNotificationCenter().Recent())
+        if (!past.message.empty())
+            consolePanel->Log(past.severity == EditorNotificationSeverity::Error
+                ? LogSeverity::Error
+                : past.severity == EditorNotificationSeverity::Warning
+                    ? LogSeverity::Warning : LogSeverity::Info, past.message);
 }
 
 void EditorShell::WireNotificationSink()
@@ -551,6 +587,20 @@ void EditorShell::WireNotificationSink()
                 if (m_window != nullptr && !notification.message.empty())
                 {
                     m_window->SetStatusMessage(notification.message);
+                }
+                if (notification.message.empty())
+                    return;
+                if (auto* console = dynamic_cast<ConsolePanel*>(
+                        FindPanel("saga.panel.console")))
+                {
+                    const LogSeverity severity =
+                        notification.severity == EditorNotificationSeverity::Error
+                            ? LogSeverity::Error
+                            : notification.severity == EditorNotificationSeverity::Warning
+                                ? LogSeverity::Warning : LogSeverity::Info;
+                    console->Log(severity, notification.detail.empty()
+                        ? notification.message
+                        : notification.message + " " + notification.detail);
                 }
             });
 }
@@ -717,28 +767,92 @@ void EditorShell::SaveAuthoringModeLayout()
 
 void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLayout)
 {
+    const EditorWorkMode* previous = nullptr;
+    for (const EditorWorkMode& candidate : m_host->GetEditorWorkModeService().Modes())
+        if (candidate.id == m_activeAuthoringModeId)
+            previous = &candidate;
+    const bool switched = previous != nullptr && previous->id != mode.id;
+    const std::string change = switched ? DescribeWorkModeChange(*previous, mode)
+                                        : std::string{};
     m_activeAuthoringModeId = mode.id;
     for (const auto& panel : m_panels)
         if (auto* inspector = dynamic_cast<InspectorPanel*>(panel.get()))
             inspector->SetDetail(InspectorDetailForWorkMode(mode.id));
     (void)m_host->GetUserWorkspaceService().ActivateMode(mode);
     ApplyUserWorkspace(restoreLayout);
+    ApplyModePresentation(mode);
     for (const EditorWorkMode& candidate : m_host->GetEditorWorkModeService().Modes())
         m_window->SetCommandChecked("saga.command.authoring." + candidate.id,
                                     candidate.id == mode.id);
+    m_window->SetWorkModes(m_host->GetEditorWorkModeService().Modes(), mode.id);
     m_window->SetStatusMessage("Work Mode: " + mode.displayName +
         " | Workspace: " + m_host->GetUserWorkspaceService().Effective().identity);
+    if (!change.empty())
+        m_window->ShowToast(change);
+}
+
+void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
+{
+    if (!m_host || !m_window)
+        return;
+    const EffectiveWorkModePresentation presentation =
+        m_host->GetEditorPreferences().Effective(mode);
+    if (auto* codeBox = dynamic_cast<CodeBoxPanel*>(FindPanel("saga.panel.code_box")))
+        codeBox->SetWorkModePresentation(presentation.codeBoxView,
+                                         presentation.blockDepth,
+                                         presentation.technicalDetails);
+    if (m_compositionOwnsToolbar)
+        return;
+    std::vector<MenuItemDescriptor> toolbar;
+    for (const std::string& command : presentation.toolbarCommands)
+        toolbar.push_back({EditorPreferencesService::ToolbarCommandLabel(command),
+                           command, "", false});
+    toolbar.push_back({"Customize Editor", "saga.command.editor.customize", "", false});
+    const auto sameToolbar = [&toolbar](const std::vector<MenuItemDescriptor>& current)
+    {
+        if (current.size() != toolbar.size()) return false;
+        for (std::size_t index = 0; index < current.size(); ++index)
+            if (current[index].commandId != toolbar[index].commandId ||
+                current[index].separator != toolbar[index].separator)
+                return false;
+        return true;
+    };
+    if (sameToolbar(m_layout.mainToolbarItems))
+        return;
+    m_layout.mainToolbarItems = std::move(toolbar);
+    m_activeToolbarCommands = presentation.toolbarCommands;
+    m_window->ApplyShellLayout(m_layout);
+    for (const EditorWorkMode& candidate : m_host->GetEditorWorkModeService().Modes())
+        m_window->SetCommandChecked("saga.command.authoring." + candidate.id,
+                                    candidate.id == mode.id);
+    SyncWorkflowCommandState();
 }
 
 void EditorShell::ApplyUserWorkspace(bool restoreLayout)
 {
     const auto presentation = m_host->GetUserWorkspaceService().Effective();
+    const EditorWorkMode& mode = m_host->GetEditorWorkModeService().Active();
     std::unordered_set<std::string> visible;
     for (const auto& dock : presentation.docks)
         if (dock.visible) visible.insert(dock.panelId);
+    // Placement saved before each mode had its own layout stacked every
+    // panel under the scene. Each official mode starts once from its own
+    // layout; named personal layouts are left exactly as saved.
+    if (presentation.identity.rfind("mode:", 0) == 0)
+    {
+        auto& settings = m_host->GetSettingsStore();
+        const std::string versionKey =
+            std::string(kWorkModeLayoutSettingPrefix) + mode.id + "/version";
+        if (settings.GetString(versionKey, {}) != kWorkModeLayoutVersion)
+        {
+            restoreLayout = false;
+            settings.SetString(versionKey, kWorkModeLayoutVersion);
+            settings.Flush();
+        }
+    }
     bool restoredSavedLayout = false;
-    if (!restoreLayout)
-        m_window->ResetWorkspaceLayout();
+    if (!restoreLayout || presentation.machinePlacementState.empty())
+        m_window->ApplyWorkModeLayout(mode.layout);
     if (restoreLayout && !presentation.machinePlacementState.empty())
     {
         const auto decoded = DecodeHex(presentation.machinePlacementState);
@@ -746,7 +860,7 @@ void EditorShell::ApplyUserWorkspace(bool restoreLayout)
             restoredSavedLayout = m_window->RestoreState(*decoded);
         if (!restoredSavedLayout)
         {
-            m_window->ResetWorkspaceLayout();
+            m_window->ApplyWorkModeLayout(mode.layout);
             m_window->SetStatusMessage(
                 "Workspace placement was unsupported; logical docking was restored.");
         }
@@ -988,6 +1102,9 @@ void EditorShell::BuildDefaultLayout()
         { "Problems",        "saga.command.view.problems",      "",             false },
         { "Packages",        "saga.command.view.packages",      "",             false },
         { "Gameplay Performance", "saga.command.view.performance_transition", "", false },
+        { "Console",         "saga.command.view.console",       "",             false },
+        { "", "", "", true },
+        { "Customize Editor…", "saga.command.editor.customize", "Ctrl+,",       false },
     };
     MenuDescriptor authoring;
     authoring.title = "Authoring";

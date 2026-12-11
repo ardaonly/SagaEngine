@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Balanced mode</title>
+  <path d="M1 3.5H4V1.5H7V3.5H10V9.5H1Z" fill="#2F6BF0" fill-rule="evenodd"/>
+  <path d="M3 5.5H8V7.5H3Z" fill="#CFDDFD" fill-rule="evenodd"/>
+  <path d="M12 3.5H15V5.5H12ZM12 7.5H15V9.5H12ZM1 11.5H9V13.5H1ZM11 11.5H15V13.5H11Z" fill="#2F6BF0" fill-rule="evenodd"/>
+</svg>

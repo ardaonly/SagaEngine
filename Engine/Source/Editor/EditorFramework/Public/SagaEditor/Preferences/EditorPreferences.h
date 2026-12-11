@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file EditorPreferences.h
+/// @brief Qt-free personal editor preferences layered on the official work modes.
+///
+/// Preferences only change how the editor looks and what it shows. They never
+/// change project data, behaviour or the three official modes themselves, and
+/// every value is bounded so the editor stays recognisably Saga.
+
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace SagaEditor
+{
+class IEditorSettingsStore;
+struct EditorWorkMode;
+
+/// One person's choices for one official work mode. Empty values follow
+/// the mode's own defaults.
+struct WorkModePreferences
+{
+    std::string codeBoxView;                ///< "", "blocks", "split" or "code".
+    std::optional<bool> technicalDetails;   ///< Show advanced tool buttons.
+    std::optional<std::vector<std::string>> toolbarCommands;
+};
+
+/// A mode's presentation after personal preferences are applied.
+struct EffectiveWorkModePresentation
+{
+    std::string codeBoxView;
+    std::string blockDepth;
+    bool technicalDetails = false;
+    std::vector<std::string> toolbarCommands;
+};
+
+class EditorPreferencesService
+{
+public:
+    using Changed = std::function<void()>;
+
+    static constexpr const char* TextScaleSettingKey = "Editor/Preferences/TextScale/v1";
+    static constexpr const char* ModeSettingPrefix = "Editor/Preferences/Mode/";
+    static constexpr int DefaultTextScale = 100;
+    static constexpr const char* RequiredToolbarCommand = "saga.command.world.play";
+
+    void Init(IEditorSettingsStore& settings);
+
+    /// Text size in percent of the theme's base size.
+    [[nodiscard]] int TextScale() const noexcept;
+    [[nodiscard]] bool SetTextScale(int percent);
+    [[nodiscard]] static const std::vector<int>& TextScales();
+
+    [[nodiscard]] WorkModePreferences ForMode(const std::string& modeId) const;
+    [[nodiscard]] bool SetCodeBoxView(const std::string& modeId, const std::string& view);
+    [[nodiscard]] bool SetTechnicalDetails(const std::string& modeId,
+                                           std::optional<bool> visible);
+    [[nodiscard]] bool SetToolbarCommands(const std::string& modeId,
+        std::optional<std::vector<std::string>> commands);
+    void ResetMode(const std::string& modeId);
+    void ResetAll(const std::vector<EditorWorkMode>& modes);
+
+    [[nodiscard]] EffectiveWorkModePresentation Effective(const EditorWorkMode& mode) const;
+
+    /// Commands a person may put on the main toolbar, in toolbar order.
+    [[nodiscard]] static const std::vector<std::string>& ToolbarCandidates();
+    /// The name a toolbar command shows; the id itself when it has none.
+    [[nodiscard]] static std::string ToolbarCommandLabel(const std::string& commandId);
+    [[nodiscard]] static bool IsCodeBoxView(const std::string& view);
+
+    void SetOnChanged(Changed changed);
+
+private:
+    [[nodiscard]] static bool IsModeId(const std::string& modeId);
+    [[nodiscard]] std::string Key(const std::string& modeId, const char* name) const;
+    void Notify();
+
+    IEditorSettingsStore* settings_ = nullptr;
+    int textScale_ = DefaultTextScale;
+    Changed changed_;
+};
+} // namespace SagaEditor

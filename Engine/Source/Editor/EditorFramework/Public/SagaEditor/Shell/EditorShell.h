@@ -125,6 +125,7 @@ private:
     void RegisterAuthoringModeCommands();
     void ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLayout);
     void ApplyUserWorkspace(bool restoreLayout);
+    void ApplyModePresentation(const EditorWorkMode& mode);
     void SaveAuthoringModeLayout();
 
     EditorHost*                          m_host = nullptr; ///< Non-owning.
@@ -140,6 +141,7 @@ private:
     std::unique_ptr<RuntimeProcessController> m_runtimeProcessController;
     std::unique_ptr<EditorProjectWorkflowController> m_projectWorkflowController;
     std::string m_activeAuthoringModeId;
+    bool m_compositionOwnsToolbar = false; ///< A composition artifact set the toolbar.
     bool m_canReturnHome = false;
     std::function<void()> m_workspaceChanged;
     std::function<void(bool)> m_dirtyChanged;

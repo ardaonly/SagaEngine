@@ -102,6 +102,32 @@ std::vector<WorkspaceDockDefinition> DocksFromJson(const Json& values)
     return result;
 }
 
+Json DocksToJson(const std::vector<WorkspaceDockDefinition>& values);
+
+constexpr const char* kWorkspaceExportKind = "saga.workspace";
+
+WorkspaceDefinition WorkspaceFromJson(const Json& value)
+{
+    WorkspaceDefinition definition;
+    definition.id = value.value("id", "");
+    definition.displayName = value.value("displayName", "");
+    definition.modeId = CanonicalEditorWorkModeId(value.value("modeId", ""));
+    definition.docks = DocksFromJson(value.value("docks", Json::array()));
+    definition.splitters = value.value("splitters", std::vector<double>{});
+    definition.activeAuthoringSurface = value.value("activeAuthoringSurface", "");
+    definition.machinePlacementState = value.value("machinePlacementState", "");
+    return definition;
+}
+
+Json WorkspaceToJson(const WorkspaceDefinition& definition)
+{
+    return {{"id", definition.id}, {"displayName", definition.displayName},
+        {"modeId", definition.modeId}, {"docks", DocksToJson(definition.docks)},
+        {"splitters", definition.splitters},
+        {"activeAuthoringSurface", definition.activeAuthoringSurface},
+        {"machinePlacementState", definition.machinePlacementState}};
+}
+
 Json DocksToJson(const std::vector<WorkspaceDockDefinition>& values)
 {
     Json result = Json::array();
@@ -123,7 +149,7 @@ const std::vector<std::string>& ProductPanelIds()
         "saga.panel.hierarchy", "saga.panel.viewport", "saga.panel.inspector",
         "saga.panel.assetbrowser", "saga.panel.code_box", "saga.panel.problems",
         "saga.panel.packages", "saga.panel.performance_transition",
-        "saga.panel.customize_workspace"};
+        "saga.panel.console", "saga.panel.customize_workspace"};
     return ids;
 }
 } // namespace
@@ -527,6 +553,71 @@ bool UserWorkspaceService::SetAppearance(AppearanceSettings appearance)
     return true;
 }
 
+bool UserWorkspaceService::Export(const std::string& id,
+    const std::filesystem::path& destination) const
+{
+    const auto* workspace = FindWorkspace(id);
+    if (!workspace || destination.empty()) return false;
+    const Json root{{"kind", kWorkspaceExportKind}, {"schemaVersion", SchemaVersion},
+        {"workspace", WorkspaceToJson(*workspace)}};
+    std::ofstream output(destination, std::ios::trunc);
+    output << root.dump(2) << '\n';
+    return static_cast<bool>(output);
+}
+
+std::optional<std::string> UserWorkspaceService::Import(
+    const std::filesystem::path& source)
+{
+    std::error_code error;
+    if (source.empty() || !std::filesystem::is_regular_file(source, error) ||
+        std::filesystem::file_size(source, error) > MaximumFileBytes || error)
+        return std::nullopt;
+    WorkspaceDefinition definition;
+    try
+    {
+        std::ifstream input(source);
+        const Json root = Json::parse(input);
+        if (root.value("kind", "") != kWorkspaceExportKind ||
+            root.value("schemaVersion", 0U) != SchemaVersion)
+            return std::nullopt;
+        definition = WorkspaceFromJson(root.at("workspace"));
+    }
+    catch (const std::exception&)
+    {
+        return std::nullopt;
+    }
+    if (!IsValidWorkspace(definition) || state_.namedWorkspaces.size() >= 128)
+        return std::nullopt;
+    const std::string baseName = definition.displayName;
+    for (int copy = 2; FindWorkspace(WorkspaceId(definition.displayName)); ++copy)
+    {
+        if (copy > 99) return std::nullopt;
+        definition.displayName = baseName + " " + std::to_string(copy);
+        if (!IsBoundedText(definition.displayName)) return std::nullopt;
+    }
+    definition.id = WorkspaceId(definition.displayName);
+    if (definition.id.empty()) return std::nullopt;
+    const UserWorkspaceState previous = state_;
+    state_.namedWorkspaces.push_back(definition);
+    if (!Write())
+    {
+        state_ = previous;
+        return std::nullopt;
+    }
+    return definition.id;
+}
+
+bool UserWorkspaceService::IsValidWorkspace(const WorkspaceDefinition& definition) const
+{
+    return IsBoundedText(definition.id, 64) &&
+        IsBoundedText(definition.displayName) &&
+        FindMode(definition.modeId) != nullptr && definition.splitters.size() <= 32 &&
+        definition.docks.size() <= 64 &&
+        IsHexState(definition.machinePlacementState) &&
+        std::all_of(definition.splitters.begin(), definition.splitters.end(),
+            [](double value) { return value >= 0.0 && value <= 1.0; });
+}
+
 const UserWorkspaceState& UserWorkspaceService::State() const noexcept
 { return state_; }
 const AppearanceSettings& UserWorkspaceService::Appearance() const noexcept
@@ -587,23 +678,8 @@ bool UserWorkspaceService::Read()
             throw std::runtime_error("Workspace collection is invalid.");
         for (const auto& value : values)
         {
-            WorkspaceDefinition definition;
-            definition.id = value.value("id", "");
-            definition.displayName = value.value("displayName", "");
-            definition.modeId = CanonicalEditorWorkModeId(value.value("modeId", ""));
-            definition.docks = DocksFromJson(value.value("docks", Json::array()));
-            definition.splitters = value.value("splitters", std::vector<double>{});
-            definition.activeAuthoringSurface =
-                value.value("activeAuthoringSurface", "");
-            definition.machinePlacementState =
-                value.value("machinePlacementState", "");
-            if (!IsBoundedText(definition.id, 64) ||
-                !IsBoundedText(definition.displayName) ||
-                !FindMode(definition.modeId) || definition.splitters.size() > 32 ||
-                !IsHexState(definition.machinePlacementState) ||
-                !std::all_of(definition.splitters.begin(),
-                    definition.splitters.end(), [](double value)
-                    { return value >= 0.0 && value <= 1.0; }))
+            WorkspaceDefinition definition = WorkspaceFromJson(value);
+            if (!IsValidWorkspace(definition))
                 throw std::runtime_error("Workspace definition is invalid.");
             if (FindWorkspace(definition.id))
                 throw std::runtime_error("Workspace identity is duplicated.");
@@ -643,14 +719,7 @@ bool UserWorkspaceService::Write()
     Json root{{"schemaVersion", SchemaVersion}, {"workspaces", Json::array()},
         {"overlays", Json::array()}};
     for (const auto& definition : state_.namedWorkspaces)
-    {
-        root["workspaces"].push_back({
-            {"id", definition.id}, {"displayName", definition.displayName},
-            {"modeId", definition.modeId}, {"docks", DocksToJson(definition.docks)},
-            {"splitters", definition.splitters},
-            {"activeAuthoringSurface", definition.activeAuthoringSurface},
-            {"machinePlacementState", definition.machinePlacementState}});
-    }
+        root["workspaces"].push_back(WorkspaceToJson(definition));
     for (const auto& overlay : overlays_)
         root["overlays"].push_back({{"workspaceId", overlay.workspaceId},
             {"dockOverrides", DocksToJson(overlay.dockOverrides)},

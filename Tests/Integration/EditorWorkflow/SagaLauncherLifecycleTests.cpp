@@ -8,6 +8,7 @@
 
 #include "SagaEditor/Workspace/ProjectViewState.h"
 
+#include <QFrame>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QTreeWidget>
@@ -155,6 +156,27 @@ TEST(SagaHomeUiTest, DepthChipStoresTheSelectedWorkMode)
     // Leave the stored work mode as the test found it.
     original->click();
     QApplication::processEvents();
+}
+
+TEST(SagaHomeUiTest, ModeCardsShowWhatEachModeOpensAndMyLayoutsWaitsBeside)
+{
+    SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+    QApplication::processEvents();
+    for (const char* mode : {"quick-production", "balanced", "full-control"})
+    {
+        auto* card = window.findChild<QPushButton*>(
+            QStringLiteral("SagaHomeMode.%1").arg(QString::fromLatin1(mode)));
+        ASSERT_NE(card, nullptr) << mode;
+        EXPECT_EQ(card->property("kind").toString(), QStringLiteral("modeCard"));
+        EXPECT_NE(card->findChild<QLabel*>(QStringLiteral("SagaWorkModeCardName")), nullptr) << mode;
+        EXPECT_FALSE(card->accessibleDescription().isEmpty()) << "the tagline is read out";
+        EXPECT_GE(card->minimumWidth(), 240) << "the depth choice is easy to see";
+    }
+    auto* full = window.findChild<QPushButton*>(QStringLiteral("SagaHomeMode.full-control"));
+    EXPECT_EQ(full->findChild<QLabel*>(QStringLiteral("SagaWorkModeCardName"))->text(),
+              QStringLiteral("Full Control"));
+    EXPECT_NE(window.findChild<QFrame*>(QStringLiteral("SagaHomeMyLayouts")), nullptr)
+        << "personal layouts have their own place on Home";
 }
 
 TEST(SagaHomeUiTest, NewProjectDialogValidatesNameAndDestination)

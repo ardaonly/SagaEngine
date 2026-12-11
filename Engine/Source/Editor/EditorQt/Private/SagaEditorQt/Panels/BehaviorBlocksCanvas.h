@@ -15,6 +15,7 @@ class QHBoxLayout;
 class QLabel;
 class QPlainTextEdit;
 class QScrollArea;
+class QSplitter;
 class QToolButton;
 class QVBoxLayout;
 
@@ -26,6 +27,15 @@ namespace SagaEditor
 /// category square. Code line (dark): each block reads like its line of C#.
 /// Soft puzzle: rounded blocks filled with a light category color.
 enum class BlockTheme : std::uint8_t { SwissLabel, CodeLine, SoftPuzzle };
+
+/// Where the C# the blocks are is shown: not at all (blocks only), under the
+/// blocks, or beside them so each block and its code read side by side.
+enum class BlockCodePlacement : std::uint8_t { Hidden, Below, Beside };
+
+/// How far down the palette goes. High: everyday blocks first, the blocks
+/// that show the exact engine call wait under "More control". Mixed: both,
+/// in category order. Low: the exact engine calls first in each category.
+enum class BlockDepth : std::uint8_t { High, Mixed, Low };
 
 /// The block canvas of one C# document: category chips, a palette, each
 /// behavior's variables and events with their blocks, and the C# the blocks
@@ -50,6 +60,10 @@ public:
     void SetThemeChanged(std::function<void(BlockTheme)> callback);
     void SetTheme(BlockTheme theme);
     [[nodiscard]] BlockTheme Theme() const noexcept { return theme_; }
+    void SetCodePlacement(BlockCodePlacement placement);
+    [[nodiscard]] BlockCodePlacement CodePlacement() const noexcept { return codePlacement_; }
+    void SetDepth(BlockDepth depth);
+    [[nodiscard]] BlockDepth Depth() const noexcept { return depth_; }
     /// Shows only one palette category; empty shows them all.
     void SetPaletteCategory(const std::string& category);
     /// Selects a block; palette blocks are then added after it (or inside it).
@@ -88,6 +102,9 @@ private:
     std::function<void(std::uint32_t)> lineActivated_;
     std::function<void(BlockTheme)> themeChanged_;
     BlockTheme theme_ = BlockTheme::SwissLabel;
+    BlockCodePlacement codePlacement_ = BlockCodePlacement::Below;
+    BlockDepth depth_ = BlockDepth::Mixed;
+    bool moreControlOpen_ = false;
     std::string paletteCategory_;
     std::string selected_;
     QString sourceName_;
@@ -102,6 +119,7 @@ private:
     QWidget* events_ = nullptr;
     QVBoxLayout* eventsLayout_ = nullptr;
     QWidget* footer_ = nullptr;
+    QSplitter* split_ = nullptr;
     QLabel* footerTitle_ = nullptr;
     QLabel* footerNote_ = nullptr;
     QPlainTextEdit* code_ = nullptr;

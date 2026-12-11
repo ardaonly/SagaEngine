@@ -122,6 +122,15 @@ public:
     [[nodiscard]] bool ResetCurrentWorkspace();
     [[nodiscard]] bool ResetModeDefaults();
     [[nodiscard]] bool SetAppearance(AppearanceSettings appearance);
+    /// Write one named workspace to a file that can be shared or kept.
+    /// The file holds placement only, never project data.
+    [[nodiscard]] bool Export(const std::string& id,
+        const std::filesystem::path& destination) const;
+    /// Add a workspace from an exported file. A name already in use gets a
+    /// number after it. Returns the new workspace id, or nothing when the
+    /// file is not a valid Saga workspace for one of the official modes.
+    [[nodiscard]] std::optional<std::string> Import(
+        const std::filesystem::path& source);
 
     [[nodiscard]] const UserWorkspaceState& State() const noexcept;
     [[nodiscard]] EffectiveWorkspacePresentation Effective() const;
@@ -138,6 +147,7 @@ private:
     [[nodiscard]] WorkspaceDefinition ModeDefault(const EditorWorkMode& mode) const;
     [[nodiscard]] WorkspaceDefinition* FindWorkspace(const std::string& id);
     [[nodiscard]] const WorkspaceDefinition* FindWorkspace(const std::string& id) const;
+    [[nodiscard]] bool IsValidWorkspace(const WorkspaceDefinition& definition) const;
     [[nodiscard]] std::string CurrentIdentity() const;
     [[nodiscard]] UserWorkspaceOverlay* FindOverlay(const std::string& id);
     [[nodiscard]] const UserWorkspaceOverlay* FindOverlay(

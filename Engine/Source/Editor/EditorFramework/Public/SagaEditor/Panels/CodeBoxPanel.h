@@ -51,6 +51,12 @@ public:
     void RequestDefinition();
     void RequestReferences();
     void RequestSymbols();
+    /// Presentation of the active work mode. view is "blocks", "split" or
+    /// "code"; blockDepth is "high", "mixed" or "low"; technicalDetails shows
+    /// the advanced C# tool buttons. None of these change the script.
+    void SetWorkModePresentation(const std::string& view,
+                                 const std::string& blockDepth,
+                                 bool technicalDetails);
 
 private:
     struct Impl;

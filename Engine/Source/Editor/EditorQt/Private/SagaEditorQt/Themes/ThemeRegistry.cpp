@@ -169,10 +169,16 @@ bool ThemeRegistry::ApplyResolved(const std::string& canonical)
                              Qt::CaseInsensitive) != 0)
             QApplication::setStyle(QStringLiteral("Fusion"));
         if (!theme.uiFont.family.empty())
-            QApplication::setFont(FontDescriptorToQFont(theme.uiFont, "Segoe UI"));
+        {
+            QFont font = FontDescriptorToQFont(theme.uiFont, "Segoe UI");
+            if (m_textScale != 100 && font.pointSizeF() > 0)
+                font.setPointSizeF(font.pointSizeF() * m_textScale / 100.0);
+            QApplication::setFont(font);
+        }
         if (theme.builtin)
             QApplication::setPalette(ToQPalette(theme.palette));
-        qApp->setStyleSheet(QString::fromStdString(theme.stylesheet));
+        qApp->setStyleSheet(QString::fromStdString(
+            ScaleStyleSheet(theme.stylesheet, m_textScale, m_density)));
     }
 
     m_activeName = canonical;
@@ -182,6 +188,20 @@ bool ThemeRegistry::ApplyResolved(const std::string& canonical)
 
     return true;
 }
+
+void ThemeRegistry::SetPresentation(int textScalePercent, const std::string& density)
+{
+    const int scale = std::clamp(textScalePercent, 50, 200);
+    if (scale == m_textScale && density == m_density)
+        return;
+    m_textScale = scale;
+    m_density = density;
+    if (!m_activeName.empty())
+        (void)ApplyResolved(m_activeName);
+}
+
+int ThemeRegistry::GetTextScale() const noexcept { return m_textScale; }
+const std::string& ThemeRegistry::GetDensity() const noexcept { return m_density; }
 
 const EditorTheme& ThemeRegistry::GetActive() const noexcept
 {

@@ -14,6 +14,7 @@
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
 #include "SagaEditor/Shell/EditorShell.h"
+#include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/UI/IUIMainWindow.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
 #include <gtest/gtest.h>
@@ -75,6 +76,19 @@ public:
         commandChecked[commandId] = checked;
     }
     void ResetWorkspaceLayout() override { ++resetLayoutCount; }
+    void ApplyWorkModeLayout(const WorkModeLayout& value) override
+    {
+        appliedLayouts.push_back(value);
+        ResetWorkspaceLayout();
+    }
+    void SetWorkModes(const std::vector<EditorWorkMode>& modes,
+                      const std::string& activeModeId) override
+    {
+        workModeIds.clear();
+        for (const auto& mode : modes) workModeIds.push_back(mode.id);
+        activeWorkMode = activeModeId;
+    }
+    void ShowToast(const std::string& message) override { toasts.push_back(message); }
 
     void DockPanel(QWidget*,
                    const std::string& panelId,
@@ -134,6 +148,10 @@ public:
     std::unordered_map<std::string, bool> commandEnabled;
     std::unordered_map<std::string, bool> commandChecked;
     std::vector<std::string> focusedPanels;
+    std::vector<WorkModeLayout> appliedLayouts;
+    std::vector<std::string> workModeIds;
+    std::string activeWorkMode;
+    std::vector<std::string> toasts;
     CloseCallback onClose;
     CommandCallback onCommand;
     WorkflowStateCallback onWorkflowStatePoll;
@@ -749,15 +767,27 @@ TEST(EditorAuthoringModeShellTest, RuntimeModeSwitchChangesPresentationOnly)
     EXPECT_TRUE(window.visiblePanels["saga.panel.assetbrowser"]);
     EXPECT_TRUE(window.visiblePanels["saga.panel.code_box"]);
     EXPECT_TRUE(window.visiblePanels["saga.panel.problems"]);
-    EXPECT_FALSE(window.visiblePanels["saga.panel.console"]);
+    EXPECT_TRUE(window.visiblePanels["saga.panel.console"]);
     EXPECT_EQ(selectionBefore, &host.GetSelectionManager());
     EXPECT_EQ(commandRegistryBefore, &host.GetCommandRegistry());
+    EXPECT_EQ(window.toasts.back(),
+        "Full Control: Code Box, Assets, Problems, Packages, Performance and "
+        "Console opened. The Code Box opens on C#.");
+    EXPECT_EQ(window.workModeIds,
+        (std::vector<std::string>{"quick-production", "balanced", "full-control"}));
+    EXPECT_EQ(window.activeWorkMode, "full-control");
 
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch(
         "saga.command.authoring.balanced"));
     EXPECT_EQ(host.GetEditorWorkModeService().Active().id, "balanced");
     EXPECT_TRUE(window.visiblePanels["saga.panel.code_box"]);
-    EXPECT_FALSE(window.visiblePanels["saga.panel.assetbrowser"]);
+    // Assets and Problems are tabs in Balanced; Console stays a Full Control tool.
+    EXPECT_TRUE(window.visiblePanels["saga.panel.assetbrowser"]);
+    EXPECT_TRUE(window.visiblePanels["saga.panel.problems"]);
+    EXPECT_FALSE(window.visiblePanels["saga.panel.console"]);
+    EXPECT_EQ(window.activeWorkMode, "balanced");
+    ASSERT_FALSE(window.appliedLayouts.empty());
+    EXPECT_EQ(window.appliedLayouts.back().groups.size(), 3u);
 
     shell.Shutdown();
     host.Shutdown();
@@ -876,6 +906,47 @@ TEST(EditorAuthoringModeShellTest, WorkspaceOverlayIsPersonalPerModeAndResetIsSc
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch(
         "saga.command.authoring.balanced"));
     EXPECT_EQ(windowRaw->restoredState, (std::vector<uint8_t>{0x34}));
+
+    shell.Shutdown();
+    host.Shutdown();
+}
+
+TEST(EditorAuthoringModeShellTest, ToolbarFollowsModeAndPersonalChoice)
+{
+    EditorHost host;
+    ASSERT_TRUE(host.Init(std::make_unique<MemoryEditorSettingsStore>()));
+    auto window = std::make_unique<FakeMainWindow>();
+    FakeMainWindow* windowRaw = window.get();
+    EditorShell shell;
+    EditorShellConfig cfg;
+    cfg.registerDefaultPanels = false;
+    cfg.showOnInit = false;
+    ASSERT_TRUE(shell.Init(host, std::move(window), cfg));
+
+    const auto commands = [windowRaw]
+    {
+        std::vector<std::string> ids;
+        for (const auto& item : windowRaw->layout.mainToolbarItems)
+            if (!item.separator) ids.push_back(item.commandId);
+        return ids;
+    };
+    EXPECT_EQ(commands(), (std::vector<std::string>{
+        "saga.command.world.play", "saga.command.world.stop",
+        "saga.command.file.save", "saga.command.edit.undo",
+        "saga.command.edit.redo", "saga.command.editor.customize"}));
+
+    ASSERT_TRUE(host.GetCommandDispatcher().Dispatch(
+        "saga.command.authoring.full-control"));
+    EXPECT_EQ(commands().size(), 9u);
+    EXPECT_EQ(commands().back(), "saga.command.editor.customize");
+
+    ASSERT_TRUE(host.GetEditorPreferences().SetToolbarCommands("full-control",
+        std::vector<std::string>{"saga.command.view.problems"}));
+    EXPECT_EQ(commands(), (std::vector<std::string>{
+        "saga.command.world.play", "saga.command.view.problems",
+        "saga.command.editor.customize"}));
+    EXPECT_EQ(shell.GetActiveToolbarCommands(), (std::vector<std::string>{
+        "saga.command.world.play", "saga.command.view.problems"}));
 
     shell.Shutdown();
     host.Shutdown();

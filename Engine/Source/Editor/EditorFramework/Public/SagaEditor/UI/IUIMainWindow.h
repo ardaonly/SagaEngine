@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "SagaEditor/Authoring/AuthoringMode.h"
 #include "SagaEditor/Shell/ShellLayout.h"
 #include <cstdint>
 #include <functional>
@@ -68,6 +69,18 @@ public:
 
     /// Restore the backend's canonical dock placement.
     virtual void ResetWorkspaceLayout() {}
+
+    /// Arrange docks the way an official work mode describes: tabbed groups
+    /// left, right and under the scene. Backends without zones fall back to
+    /// their canonical placement.
+    virtual void ApplyWorkModeLayout(const WorkModeLayout&) { ResetWorkspaceLayout(); }
+
+    /// Show the always-visible work mode switcher in the window header.
+    virtual void SetWorkModes(const std::vector<EditorWorkMode>&,
+                              const std::string& /*activeModeId*/) {}
+
+    /// A short, self-dismissing message such as what a mode switch opened.
+    virtual void ShowToast(const std::string& message) { SetStatusMessage(message); }
 
     // ─── Panel Docking ────────────────────────────────────────────────────────
 

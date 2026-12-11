@@ -54,6 +54,12 @@ public:
     /// the active theme's name. Store this, not GetActiveName().
     [[nodiscard]] std::string GetPreferenceName() const;
 
+    /// Text size (percent) and density ("system", "compact", "comfortable")
+    /// applied on top of every theme. Re-applies the active theme.
+    void SetPresentation(int textScalePercent, const std::string& density);
+    [[nodiscard]] int GetTextScale() const noexcept;
+    [[nodiscard]] const std::string& GetDensity() const noexcept;
+
     /// Return the currently active theme.
     [[nodiscard]] const EditorTheme& GetActive() const noexcept;
 
@@ -75,6 +81,8 @@ private:
     std::string                                   m_activeName;
     std::vector<ThemeChangedCallback>             m_callbacks;
     bool                                          m_followSystem = false;
+    int                                           m_textScale = 100;
+    std::string                                   m_density = "system";
     struct SystemWatch;
     std::unique_ptr<SystemWatch>                  m_systemWatch;
 

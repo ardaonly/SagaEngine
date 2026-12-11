@@ -6,8 +6,12 @@
 #include "SagaEditor/Shell/ShellLayout.h"
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
+#include "SagaEditorQt/WorkModeWidgets.h"
 
 #include <QMainWindow>
+#include <QButtonGroup>
+#include <QFrame>
+#include <QPointer>
 #include <QDockWidget>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -54,6 +58,7 @@ std::optional<ToolbarIcon> ToolbarIconFor(const std::string& commandId)
         {"saga.command.view.code_box", {EditorIcon::ScriptCSharp}},
         {"saga.command.view.problems", {EditorIcon::Warning, EditorIconColor::Category}},
         {"saga.command.view.packages", {EditorIcon::Package}},
+        {"saga.command.editor.customize", {EditorIcon::Settings}},
     };
     const auto it = icons.find(commandId);
     if (it == icons.end())
@@ -63,6 +68,18 @@ std::optional<ToolbarIcon> ToolbarIconFor(const std::string& commandId)
 
 /// The one primary button of the editor: running the game.
 constexpr const char* kPrimaryToolbarCommand = "saga.command.world.play";
+
+/// The work mode switcher sits just before this toolbar command.
+constexpr const char* kCustomizeEditorCommand = "saga.command.editor.customize";
+
+constexpr int kToastMilliseconds = 4000;
+
+Qt::DockWidgetArea WorkModeDockArea(const std::string& area)
+{
+    if (area == "left") return Qt::LeftDockWidgetArea;
+    if (area == "right") return Qt::RightDockWidgetArea;
+    return Qt::BottomDockWidgetArea;
+}
 
 /// Panel title bar in the Swiss style: an upper-case kicker and a close
 /// button. Mouse presses fall through to the dock, so dragging and
@@ -162,7 +179,13 @@ struct QtUIMainWindow::Impl
     CommandCallback                               onCommand;
     WorkflowStateCallback                         onWorkflowStatePoll;
     QToolBar*                                     mainToolbar = nullptr;
+    QToolBar*                                     modeToolbar = nullptr;
     QTimer*                                       workflowStateTimer = nullptr;
+    std::vector<EditorWorkMode>                   workModes;
+    std::string                                   activeWorkMode;
+    QFrame*                                       toast = nullptr;
+    QLabel*                                       toastText = nullptr;
+    QTimer*                                       toastTimer = nullptr;
     std::unordered_map<std::string, std::vector<QAction*>> commandActions;
 
     void StartWorkflowStateTimer()
@@ -198,6 +221,14 @@ struct QtUIMainWindow::Impl
 
     ~Impl()
     {
+        delete toast;
+        toast = nullptr;
+        if (modeToolbar)
+        {
+            window->removeToolBar(modeToolbar);
+            delete modeToolbar;
+            modeToolbar = nullptr;
+        }
         if (workflowStateTimer)
         {
             workflowStateTimer->stop();
@@ -224,6 +255,105 @@ struct QtUIMainWindow::Impl
         }
         if (ownsWindow)
             delete window;
+    }
+
+    /// Detach a toolbar that is being replaced. It is deleted once control is
+    /// back in the event loop, because one of its own buttons may be the
+    /// reason it is replaced.
+    void RetireToolbar(QToolBar*& toolbar)
+    {
+        if (!toolbar)
+            return;
+        window->removeToolBar(toolbar);
+        toolbar->hide();
+        toolbar->setObjectName({});
+        toolbar->deleteLater();
+        toolbar = nullptr;
+    }
+
+    /// The mode switcher: one large button per work mode, in the middle of
+    /// the workspace toolbar, rebuilt whenever that toolbar is.
+    void RebuildWorkModeSwitcher()
+    {
+        RetireToolbar(modeToolbar);
+        if (workModes.empty())
+            return;
+        QToolBar* host = mainToolbar;
+        if (!host)
+        {
+            modeToolbar = new QToolBar(QStringLiteral("Work Mode"), window);
+            modeToolbar->setObjectName(QStringLiteral("SagaWorkModeToolbar"));
+            modeToolbar->setMovable(false);
+            window->addToolBar(Qt::TopToolBarArea, modeToolbar);
+            host = modeToolbar;
+        }
+        for (QAction* action : host->actions())
+            if (action->property("sagaWorkModeSwitcher").toBool())
+            {
+                host->removeAction(action);
+                delete action;
+            }
+
+        auto* container = new QWidget(host);
+        container->setObjectName(QStringLiteral("SagaWorkModeSwitcher"));
+        container->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        auto* row = new QHBoxLayout(container);
+        row->setContentsMargins(12, 0, 12, 0);
+        row->setSpacing(4);
+        row->addStretch(1);
+        auto* group = new QButtonGroup(container);
+        group->setExclusive(true);
+        for (const EditorWorkMode& mode : workModes)
+        {
+            auto* button = new QToolButton(container);
+            button->setObjectName(QStringLiteral("SagaWorkModeSwitcher.%1")
+                                      .arg(QString::fromStdString(mode.id)));
+            button->setProperty("modeId", QString::fromStdString(mode.id));
+            button->setText(QString::fromStdString(
+                mode.shortName.empty() ? mode.displayName : mode.shortName));
+            button->setToolTip(QString::fromStdString(
+                mode.displayName + (mode.tagline.empty() ? "" : "\n" + mode.tagline)));
+            button->setCheckable(true);
+            button->setChecked(mode.id == activeWorkMode);
+            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            button->setIconSize(QSize(20, 20));
+            button->setCursor(Qt::PointingHandCursor);
+            SetButtonKind(button, "mode");
+            BindThemedIcon(button, [button](const QIcon& icon) { button->setIcon(icon); },
+                           WorkModeIcon(mode.iconRole), EditorIconSurface::Theme,
+                           EditorIconColor::Category, 20);
+            group->addButton(button);
+            row->addWidget(button);
+            QObject::connect(button, &QToolButton::clicked, button,
+                [this, id = mode.id]
+                {
+                    if (id == activeWorkMode)
+                        return;
+                    if (onCommand)
+                        onCommand("saga.command.authoring." + id);
+                });
+        }
+        row->addStretch(1);
+
+        QAction* before = nullptr;
+        for (QAction* action : host->actions())
+            if (action->data().toString() == QLatin1String(kCustomizeEditorCommand))
+                before = action;
+        QAction* inserted = before ? host->insertWidget(before, container)
+                                   : host->addWidget(container);
+        inserted->setProperty("sagaWorkModeSwitcher", true);
+    }
+
+    void PlaceToast()
+    {
+        if (!toast)
+            return;
+        toast->adjustSize();
+        const QRect area = window->rect();
+        const int statusHeight = window->statusBar() && window->statusBar()->isVisible()
+            ? window->statusBar()->height() : 0;
+        toast->move(area.center().x() - toast->width() / 2,
+                    area.bottom() - statusHeight - toast->height() - 24);
     }
 
     // ── Helper: translate UIDockArea → Qt::DockWidgetArea ─────────────────────
@@ -326,12 +456,7 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
         }
     }
 
-    if (m_impl->mainToolbar != nullptr)
-    {
-        m_impl->window->removeToolBar(m_impl->mainToolbar);
-        delete m_impl->mainToolbar;
-        m_impl->mainToolbar = nullptr;
-    }
+    m_impl->RetireToolbar(m_impl->mainToolbar);
 
     if (!layout.mainToolbarItems.empty())
     {
@@ -382,11 +507,21 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
                                icon->icon,
                                primary ? EditorIconSurface::Inverse : EditorIconSurface::Theme,
                                icon->color);
+                // Play keeps its label; the other commands show their icon
+                // and name it in the tooltip, so the mode switcher has room.
+                if (!primary)
+                {
+                    action->setToolTip(QString::fromStdString(item.label));
+                    if (auto* button = qobject_cast<QToolButton*>(
+                            m_impl->mainToolbar->widgetForAction(action)))
+                        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+                }
             }
         }
 
         m_impl->window->addToolBar(Qt::TopToolBarArea, m_impl->mainToolbar);
     }
+    m_impl->RebuildWorkModeSwitcher();
 }
 
 void QtUIMainWindow::SetStatusMessage(const std::string& message)
@@ -437,6 +572,165 @@ void QtUIMainWindow::ResetWorkspaceLayout()
         m_impl->window->tabifyDockWidget(codeBox->second, sources->second);
     if (codeBox != m_impl->dockMap.end() && problems != m_impl->dockMap.end())
         m_impl->window->tabifyDockWidget(codeBox->second, problems->second);
+}
+
+void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
+{
+    if (layout.groups.empty())
+    {
+        ResetWorkspaceLayout();
+        return;
+    }
+    QMainWindow* window = m_impl->window;
+    // The side panels run the full height, so the panels under the scene are
+    // as wide as the scene and no wider.
+    window->setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
+    window->setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
+
+    const auto dockFor = [this](const std::string& panelId) -> QDockWidget*
+    {
+        const auto it = m_impl->dockMap.find(panelId);
+        return it == m_impl->dockMap.end() ? nullptr : it->second;
+    };
+
+    QList<QPointer<QDockWidget>> horizontalDocks;
+    QList<int> horizontalSizes;
+    QList<QPointer<QDockWidget>> verticalDocks;
+    QList<int> verticalSizes;
+    QList<QPointer<QDockWidget>> firstTabs;
+    QDockWidget* bottomFirst = nullptr;
+
+    // The group under the scene is placed before the strip below it.
+    std::vector<const WorkModeDockGroup*> ordered;
+    for (const char* area : {"left", "right", "bottom", "bottom_strip"})
+        for (const WorkModeDockGroup& group : layout.groups)
+            if (group.area == area)
+                ordered.push_back(&group);
+
+    for (const WorkModeDockGroup* group : ordered)
+    {
+        QDockWidget* first = nullptr;
+        for (const std::string& panelId : group->panels)
+        {
+            QDockWidget* dock = dockFor(panelId);
+            if (!dock)
+                continue;
+            dock->setFloating(false);
+            if (!first)
+            {
+                if (group->area == "bottom_strip" && bottomFirst)
+                {
+                    window->addDockWidget(Qt::BottomDockWidgetArea, dock);
+                    window->splitDockWidget(bottomFirst, dock, Qt::Vertical);
+                }
+                else
+                {
+                    window->addDockWidget(WorkModeDockArea(group->area), dock);
+                }
+                first = dock;
+                continue;
+            }
+            window->addDockWidget(WorkModeDockArea(group->area), dock);
+            window->tabifyDockWidget(first, dock);
+        }
+        if (!first)
+            continue;
+        if (group->area == "bottom")
+            bottomFirst = first;
+        firstTabs.push_back(first);
+        if (group->size <= 0)
+            continue;
+        if (group->area == "left" || group->area == "right")
+        {
+            horizontalDocks.push_back(first);
+            horizontalSizes.push_back(group->size);
+        }
+        else
+        {
+            verticalDocks.push_back(first);
+            verticalSizes.push_back(group->size);
+        }
+    }
+
+    // Visibility is applied after the layout, so sizes and open tabs are set
+    // once the panels of this mode are shown.
+    QTimer::singleShot(0, window,
+        [window, horizontalDocks, horizontalSizes, verticalDocks, verticalSizes, firstTabs]
+        {
+            const auto shown = [](const QList<QPointer<QDockWidget>>& docks,
+                                  const QList<int>& sizes,
+                                  QList<QDockWidget*>& outDocks, QList<int>& outSizes)
+            {
+                for (qsizetype index = 0; index < docks.size(); ++index)
+                    if (docks[index] && docks[index]->isVisible())
+                    {
+                        outDocks.push_back(docks[index].data());
+                        outSizes.push_back(sizes[index]);
+                    }
+            };
+            QList<QDockWidget*> docks;
+            QList<int> sizes;
+            shown(horizontalDocks, horizontalSizes, docks, sizes);
+            if (!docks.isEmpty())
+                window->resizeDocks(docks, sizes, Qt::Horizontal);
+            docks.clear();
+            sizes.clear();
+            shown(verticalDocks, verticalSizes, docks, sizes);
+            if (!docks.isEmpty())
+                window->resizeDocks(docks, sizes, Qt::Vertical);
+            for (const QPointer<QDockWidget>& dock : firstTabs)
+                if (dock && dock->isVisible())
+                    dock->raise();
+        });
+}
+
+void QtUIMainWindow::SetWorkModes(const std::vector<EditorWorkMode>& modes,
+                                  const std::string& activeModeId)
+{
+    const bool sameModes = modes.size() == m_impl->workModes.size() &&
+        std::equal(modes.begin(), modes.end(), m_impl->workModes.begin(),
+                   [](const EditorWorkMode& a, const EditorWorkMode& b) { return a.id == b.id; });
+    m_impl->activeWorkMode = activeModeId;
+    if (!sameModes)
+    {
+        m_impl->workModes = modes;
+        m_impl->RebuildWorkModeSwitcher();
+        return;
+    }
+    // Same modes: only the checked button changes.
+    for (const EditorWorkMode& mode : modes)
+        if (auto* button = m_impl->window->findChild<QToolButton*>(
+                QStringLiteral("SagaWorkModeSwitcher.%1").arg(QString::fromStdString(mode.id))))
+            button->setChecked(mode.id == activeModeId);
+}
+
+void QtUIMainWindow::ShowToast(const std::string& message)
+{
+    if (message.empty())
+        return;
+    if (!m_impl->toast)
+    {
+        auto* toast = new QFrame(m_impl->window);
+        toast->setObjectName(QStringLiteral("SagaToast"));
+        toast->setAttribute(Qt::WA_StyledBackground, true);
+        SetStyleRole(toast, "toast");
+        auto* row = new QHBoxLayout(toast);
+        row->setContentsMargins(16, 10, 16, 10);
+        m_impl->toastText = new QLabel(toast);
+        m_impl->toastText->setObjectName(QStringLiteral("SagaToastText"));
+        m_impl->toastText->setWordWrap(true);
+        m_impl->toastText->setMaximumWidth(560);
+        row->addWidget(m_impl->toastText);
+        m_impl->toastTimer = new QTimer(toast);
+        m_impl->toastTimer->setSingleShot(true);
+        QObject::connect(m_impl->toastTimer, &QTimer::timeout, toast, &QWidget::hide);
+        m_impl->toast = toast;
+    }
+    m_impl->toastText->setText(QString::fromStdString(message));
+    m_impl->PlaceToast();
+    m_impl->toast->show();
+    m_impl->toast->raise();
+    m_impl->toastTimer->start(kToastMilliseconds);
 }
 
 // ─── Panel Docking ────────────────────────────────────────────────────────────

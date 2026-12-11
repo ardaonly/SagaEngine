@@ -9,6 +9,26 @@ namespace SagaEditor
 {
 class IEditorSettingsStore;
 
+/// One dock zone of an official work mode. Panels in a group share one
+/// zone as tabs; the first panel is the one in front.
+struct WorkModeDockGroup
+{
+    /// "left", "right", "bottom" (under the scene) or "bottom_strip"
+    /// (a thin row under the bottom zone).
+    std::string area;
+    std::vector<std::string> panels;
+    /// Preferred size in pixels across the zone (width for left/right,
+    /// height for bottom zones). Zero keeps the backend default.
+    int size = 0;
+};
+
+/// Canonical placement of an official work mode. No mode shows more than
+/// four zones around the scene, so extra panels always become tabs.
+struct WorkModeLayout
+{
+    std::vector<WorkModeDockGroup> groups;
+};
+
 struct EditorWorkMode
 {
     std::string id;
@@ -18,6 +38,17 @@ struct EditorWorkMode
     std::string densityPolicy;
     std::string diagnosticPolicy;
     std::string dockingPolicy;
+
+    // Presentation only. None of these change project truth or behaviour.
+    std::string shortName;               ///< "Quick", "Balanced", "Full Control".
+    std::string tagline;                 ///< One line for the mode card.
+    std::vector<std::string> highlights; ///< "What you'll see" bullets.
+    std::string iconRole;                ///< "quick", "balanced" or "full".
+    std::string codeBoxView;             ///< "blocks", "split" or "code".
+    std::string blockDepth;              ///< "high", "mixed" or "low".
+    bool technicalDetails = false;       ///< Show advanced tool buttons.
+    std::vector<std::string> toolbarCommands;
+    WorkModeLayout layout;
 };
 
 class EditorWorkModeService
@@ -55,4 +86,12 @@ void MigrateLegacyEditorPreferences(IEditorSettingsStore& settings);
 [[nodiscard]] std::string AuthoringModeForLegacyPreference(
     const std::string& value);
 [[nodiscard]] std::string CanonicalEditorWorkModeId(const std::string& value);
+
+/// Readable name of a product panel, e.g. "Code Box" for saga.panel.code_box.
+[[nodiscard]] std::string WorkModePanelDisplayName(const std::string& panelId);
+
+/// Short sentence shown after a mode switch, e.g.
+/// "Balanced: Assets, Code Box and Problems opened."
+[[nodiscard]] std::string DescribeWorkModeChange(const EditorWorkMode& from,
+                                                 const EditorWorkMode& to);
 } // namespace SagaEditor

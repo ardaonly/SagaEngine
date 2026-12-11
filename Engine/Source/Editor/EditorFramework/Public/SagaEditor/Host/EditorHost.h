@@ -43,6 +43,7 @@ class PackageModuleWorkflow;
 class PackageWorkflowController;
 class EditorWorkModeService;
 class UserWorkspaceService;
+class EditorPreferencesService;
 
 // ─── Host ─────────────────────────────────────────────────────────────────────
 
@@ -87,6 +88,8 @@ public:
     [[nodiscard]] EditorWorkModeService& GetEditorWorkModeService() noexcept;
     [[nodiscard]] EditorWorkModeService& GetAuthoringModeService() noexcept;
     [[nodiscard]] UserWorkspaceService& GetUserWorkspaceService() noexcept;
+    /// Personal, bounded presentation preferences on top of the work modes.
+    [[nodiscard]] EditorPreferencesService& GetEditorPreferences() noexcept;
 
     // ─── Scene Services ───────────────────────────────────────────────────────
 
@@ -163,6 +166,7 @@ private:
     std::unique_ptr<UndoRedoStack>     m_undoRedoStack;
     std::unique_ptr<EditorWorkModeService> m_editorWorkModeService;
     std::unique_ptr<UserWorkspaceService> m_userWorkspaceService;
+    std::unique_ptr<EditorPreferencesService> m_editorPreferences;
     std::unique_ptr<SelectionManager>  m_selectionManager;
     std::unique_ptr<EditorDocumentWorkspace> m_documentWorkspace;
     std::unique_ptr<ScriptAnalysisCoordinator> m_scriptAnalysisCoordinator;

@@ -15,6 +15,12 @@
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditorQt/QtUIMainWindow.h"
+#include "SagaEditorQt/CustomizeEditorDialog.h"
+#include "SagaEditor/Authoring/AuthoringMode.h"
+#include "SagaEditor/Host/EditorHost.h"
+#include "SagaEditor/Preferences/EditorPreferences.h"
+#include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
+#include "SagaEditor/Shell/EditorShell.h"
 
 #include <gtest/gtest.h>
 
@@ -26,6 +32,7 @@
 #include <QToolButton>
 #include <QMenu>
 #include <QCheckBox>
+#include <QRadioButton>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
@@ -696,4 +703,76 @@ TEST(QtAuthoringPanelsTests, RecoveryButtonsForwardExplicitDocumentGestures)
             SagaEditor::DocumentRecoveryStatus::None);
         panel.OnShutdown();
     }
+}
+
+TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
+{
+    (void)Application();
+    SagaEditor::EditorHost host;
+    ASSERT_TRUE(host.Init(std::make_unique<SagaEditor::MemoryEditorSettingsStore>()));
+    QMainWindow owner;
+    owner.resize(1280, 800);
+    auto* stack = new QStackedWidget(&owner);
+    owner.setCentralWidget(stack);
+    SagaEditor::EditorShell shell;
+    SagaEditor::EditorShellConfig config;
+    config.showOnInit = false;
+    ASSERT_TRUE(shell.Init(host, std::make_unique<SagaEditor::QtUIMainWindow>(owner, *stack), config));
+    owner.show();
+    QApplication::processEvents();
+
+    auto& modes = host.GetEditorWorkModeService();
+    ASSERT_EQ(modes.Active().id, "quick-production");
+    auto* quick = owner.findChild<QToolButton*>(QStringLiteral("SagaWorkModeSwitcher.quick-production"));
+    auto* full = owner.findChild<QToolButton*>(QStringLiteral("SagaWorkModeSwitcher.full-control"));
+    ASSERT_NE(quick, nullptr) << "the mode switcher sits in the editor's top bar";
+    ASSERT_NE(full, nullptr);
+    EXPECT_TRUE(quick->isChecked());
+    EXPECT_EQ(full->text(), QStringLiteral("Full Control"));
+
+    full->click();
+    QApplication::processEvents();
+    EXPECT_EQ(modes.Active().id, "full-control");
+    EXPECT_TRUE(full->isChecked());
+    EXPECT_FALSE(quick->isChecked());
+    auto* toast = owner.findChild<QLabel*>(QStringLiteral("SagaToastText"));
+    ASSERT_NE(toast, nullptr) << "a switch says what changed";
+    EXPECT_TRUE(toast->text().contains(QStringLiteral("Full Control")));
+    auto* codeDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.code_box"));
+    ASSERT_NE(codeDock, nullptr);
+    EXPECT_TRUE(codeDock->isVisible()) << "Full Control opens the Code Box under the scene";
+    EXPECT_EQ(owner.dockWidgetArea(codeDock), Qt::BottomDockWidgetArea);
+    auto* tabs = codeDock->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_EQ(tabs->count(), 3);
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"))
+        << "Full Control starts the Code Box on C#";
+
+    {
+        SagaEditor::CustomizeEditorDialog dialog(host, &owner);
+        dialog.ShowPage(QStringLiteral("modes"));
+        auto* details = dialog.findChild<QCheckBox*>(QStringLiteral("SagaCustomizeTechnicalDetails"));
+        ASSERT_NE(details, nullptr);
+        EXPECT_TRUE(details->isChecked()) << "Full Control shows technical details";
+        auto* codeView = dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeCodeBoxView.code"));
+        ASSERT_NE(codeView, nullptr);
+        EXPECT_TRUE(codeView->isChecked());
+        auto* blocksView = dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeCodeBoxView.blocks"));
+        ASSERT_NE(blocksView, nullptr);
+        blocksView->click();
+        QApplication::processEvents();
+        EXPECT_EQ(host.GetEditorPreferences().Effective(modes.Active()).codeBoxView, "blocks")
+            << "the personal choice is kept for this mode";
+        EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("Blocks"));
+        EXPECT_NE(dialog.findChild<QWidget*>(QStringLiteral("SagaCustomizeEditorPage.layouts")), nullptr);
+        EXPECT_NE(dialog.findChild<QComboBox*>(QStringLiteral("SagaCustomizeTextSize")), nullptr);
+    }
+
+    quick->click();
+    QApplication::processEvents();
+    EXPECT_EQ(modes.Active().id, "quick-production");
+    EXPECT_FALSE(codeDock->isVisible()) << "Quick keeps the Code Box closed";
+
+    shell.Shutdown();
+    host.Shutdown();
 }

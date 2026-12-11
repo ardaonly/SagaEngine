@@ -19,6 +19,7 @@
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
+#include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
 #include "SagaEditor/Scripting/ScriptProjectionSession.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
@@ -116,6 +117,7 @@ bool EditorHost::Init(std::unique_ptr<IEditorSettingsStore> settingsStore,
     m_undoRedoStack     = std::make_unique<UndoRedoStack>();
     m_editorWorkModeService = std::make_unique<EditorWorkModeService>();
     m_userWorkspaceService = std::make_unique<UserWorkspaceService>();
+    m_editorPreferences = std::make_unique<EditorPreferencesService>();
     m_selectionManager  = std::make_unique<SelectionManager>();
     m_documentWorkspace = std::make_unique<EditorDocumentWorkspace>();
     m_scriptAnalysisCoordinator = std::make_unique<ScriptAnalysisCoordinator>();
@@ -132,6 +134,7 @@ bool EditorHost::Init(std::unique_ptr<IEditorSettingsStore> settingsStore,
             m_settingsStore->ConfigurationRoot(), m_editorWorkModeService->Modes()) ||
         !m_userWorkspaceService->ActivateMode(m_editorWorkModeService->Active()))
         return false;
+    m_editorPreferences->Init(*m_settingsStore);
     m_engineBridge      = std::make_unique<LocalEditorEngineBridge>();
     m_editorDiagnosticsService = std::make_unique<EditorDiagnosticsService>();
     m_languageServiceSession = std::make_unique<SagaScriptLanguageServiceSession>(
@@ -151,6 +154,9 @@ bool EditorHost::Init(std::unique_ptr<IEditorSettingsStore> settingsStore,
     m_extensionHost     = std::make_unique<ExtensionHost>(*m_extensionRegistry, *this);
 
     m_themeRegistry->RegisterBuiltinThemes();
+    // Text size and density are personal; they change sizes and spacing only.
+    m_themeRegistry->SetPresentation(m_editorPreferences->TextScale(),
+        m_userWorkspaceService->Appearance().density);
     const std::string preferredTheme = m_settingsStore->GetString(
         AuthoringModeService::ThemeSettingKey, {});
     if (!preferredTheme.empty())
@@ -242,6 +248,7 @@ void EditorHost::Shutdown()
     m_projectReadinessSession.reset();
     m_packageStateCatalog.reset();
     m_undoRedoStack.reset();
+    m_editorPreferences.reset();
     m_userWorkspaceService.reset();
     m_editorWorkModeService.reset();
     m_shortcutManager.reset();
@@ -263,6 +270,8 @@ EditorWorkModeService& EditorHost::GetEditorWorkModeService() noexcept
 }
 EditorWorkModeService& EditorHost::GetAuthoringModeService() noexcept
 { return GetEditorWorkModeService(); }
+EditorPreferencesService& EditorHost::GetEditorPreferences() noexcept
+{ return *m_editorPreferences; }
 UserWorkspaceService& EditorHost::GetUserWorkspaceService() noexcept
 { return *m_userWorkspaceService; }
 SelectionManager&  EditorHost::GetSelectionManager()  noexcept { return *m_selectionManager;  }

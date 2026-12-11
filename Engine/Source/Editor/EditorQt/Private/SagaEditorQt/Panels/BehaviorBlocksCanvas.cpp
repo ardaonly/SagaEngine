@@ -818,6 +818,7 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     layout->addWidget(Rule(this, ChromeFor(theme_).border));
 
     auto* splitter = new QSplitter(Qt::Vertical, this);
+    split_ = splitter;
     splitter->setObjectName(QStringLiteral("SagaBlocksSplit"));
     splitter->setChildrenCollapsible(false);
     auto* body = new QWidget(splitter);
@@ -1446,12 +1447,35 @@ void BehaviorBlocksCanvas::BuildPalette()
         }
     }
 
-    int category = -1;
+    // Blocks that show the exact engine call. In High depth they wait in a
+    // closed "More control" section under the everyday blocks.
+    const auto isLow = [](const BehaviorBlockTemplate& entry)
+    { return entry.level == "Low" || entry.level == "low"; };
+    std::vector<const BehaviorBlockTemplate*> everyday;
+    std::vector<const BehaviorBlockTemplate*> moreControl;
     for (const auto& entry : projection_.palette)
     {
+        if (!shows(CategoryOf(entry.category))) continue;
+        if (depth_ == BlockDepth::High && isLow(entry)) moreControl.push_back(&entry);
+        else everyday.push_back(&entry);
+    }
+    if (depth_ == BlockDepth::Low)
+        std::stable_sort(everyday.begin(), everyday.end(),
+            [&isLow](const BehaviorBlockTemplate* a, const BehaviorBlockTemplate* b)
+            {
+                const int ca = CategoryOf(a->category);
+                const int cb = CategoryOf(b->category);
+                if (ca != cb) return false;
+                return isLow(*a) && !isLow(*b);
+            });
+
+    int category = -1;
+    QWidget* moreControlBody = nullptr;
+    QVBoxLayout* target = paletteLayout_;
+    const auto addEntry = [&](const BehaviorBlockTemplate& entry)
+    {
         const int entryCategory = CategoryOf(entry.category);
-        if (!shows(entryCategory)) continue;
-        if (entryCategory != category) heading(entryCategory);
+        if (entryCategory != category && target == paletteLayout_) heading(entryCategory);
         category = entryCategory;
         const auto look = LookFor(theme_, entryCategory, entry.container ? Part::Container : Part::Block);
         auto* button = new PaletteBlock(palette_, look, QString::fromStdString(entry.templateId));
@@ -1471,9 +1495,77 @@ void BehaviorBlocksCanvas::BuildPalette()
         if (entry.bodies > 1) tokens.push_back({"kw", theme_ == BlockTheme::CodeLine ? " ... else" : "... else", -1});
         AddTokens(row, button, tokens, entry.templateId, entry.inputs, entryCategory, false, false);
         QObject::connect(button, &QPushButton::clicked, this, [this, id = entry.templateId] { (void)AddFromPalette(id); });
-        paletteLayout_->addWidget(button, 0, Qt::AlignLeft);
+        target->addWidget(button, 0, Qt::AlignLeft);
+    };
+    for (const BehaviorBlockTemplate* entry : everyday)
+        addEntry(*entry);
+
+    if (!moreControl.empty())
+    {
+        auto* toggle = new QToolButton(palette_);
+        toggle->setObjectName(QStringLiteral("SagaBlocksMoreControl"));
+        toggle->setCheckable(true);
+        toggle->setChecked(moreControlOpen_);
+        toggle->setAutoRaise(true);
+        toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        toggle->setArrowType(moreControlOpen_ ? Qt::DownArrow : Qt::RightArrow);
+        toggle->setText(QStringLiteral("More control (%1)").arg(moreControl.size()));
+        toggle->setToolTip(QStringLiteral(
+            "Blocks that show the exact engine call. They do the same work as the "
+            "blocks above, with every setting in view."));
+        toggle->setStyleSheet(QStringLiteral("margin-top: 12px; color: %1;")
+                                  .arg(chrome.muted.name()));
+        paletteLayout_->addWidget(toggle, 0, Qt::AlignLeft);
+        moreControlBody = new QWidget(palette_);
+        moreControlBody->setObjectName(QStringLiteral("SagaBlocksMoreControlBlocks"));
+        auto* moreLayout = new QVBoxLayout(moreControlBody);
+        moreLayout->setContentsMargins(0, 0, 0, 0);
+        moreLayout->setSpacing(paletteLayout_->spacing());
+        moreControlBody->setVisible(moreControlOpen_);
+        paletteLayout_->addWidget(moreControlBody);
+        target = moreLayout;
+        category = -1;
+        for (const BehaviorBlockTemplate* entry : moreControl)
+            addEntry(*entry);
+        QObject::connect(toggle, &QToolButton::toggled, this,
+            [this, toggle, moreControlBody](bool open)
+            {
+                moreControlOpen_ = open;
+                toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+                moreControlBody->setVisible(open);
+            });
     }
-    (void)chrome;
+}
+
+void BehaviorBlocksCanvas::SetCodePlacement(BlockCodePlacement placement)
+{
+    if (!split_ || !footer_)
+        return;
+    codePlacement_ = placement;
+    footer_->setVisible(placement != BlockCodePlacement::Hidden);
+    if (placement == BlockCodePlacement::Beside)
+    {
+        split_->setOrientation(Qt::Horizontal);
+        split_->setStretchFactor(0, 1);
+        split_->setStretchFactor(1, 1);
+        const int half = std::max(1, split_->width() / 2);
+        split_->setSizes({half, half});
+    }
+    else if (placement == BlockCodePlacement::Below)
+    {
+        split_->setOrientation(Qt::Vertical);
+        split_->setStretchFactor(0, 3);
+        split_->setStretchFactor(1, 1);
+        split_->setSizes({520, 200});
+    }
+}
+
+void BehaviorBlocksCanvas::SetDepth(BlockDepth depth)
+{
+    if (depth == depth_)
+        return;
+    depth_ = depth;
+    BuildPalette();
 }
 
 void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QVBoxLayout* layout)

@@ -6,6 +6,9 @@
 ///        need to use Qt for something new, add a sibling here.
 
 #include "SagaEditor/Panels/ConsolePanel.h"
+#include "SagaEditorQt/EditorIcons.h"
+
+#include <QDateTime>
 #include <QHBoxLayout>
 #include <QPushButton>
 #include <QScrollBar>
@@ -31,13 +34,16 @@ struct ConsolePanel::Impl
         layout->setContentsMargins(4, 4, 4, 4);
         layout->setSpacing(4);
 
+        widget->setObjectName(QStringLiteral("SagaConsolePanel"));
         output = new QTextEdit(widget);
+        output->setObjectName(QStringLiteral("SagaConsoleOutput"));
         output->setReadOnly(true);
         output->setLineWrapMode(QTextEdit::NoWrap);
         layout->addWidget(output);
 
         auto* bar = new QHBoxLayout();
         clearButton = new QPushButton("Clear", widget);
+        clearButton->setObjectName(QStringLiteral("SagaConsoleClear"));
         bar->addStretch();
         bar->addWidget(clearButton);
         layout->addLayout(bar);
@@ -48,22 +54,27 @@ struct ConsolePanel::Impl
 
     void Log(LogSeverity severity, const std::string& message)
     {
-        const char* color = nullptr;
+        // Saga's status colors, light or dark; plain messages keep the
+        // theme's text color so they stay readable in both themes.
+        const bool dark = IsDarkTheme();
+        QString color;
         switch (severity)
         {
-            case LogSeverity::Warning: color = "#e8c46a"; break;
-            case LogSeverity::Error:   color = "#e06c75"; break;
-            default:                   color = "#abb2bf"; break;
+            case LogSeverity::Warning: color = dark ? "#E8C27A" : "#C98400"; break;
+            case LogSeverity::Error:   color = dark ? "#F07575" : "#D93636"; break;
+            default: break;
         }
 
         const bool atBottom =
             output->verticalScrollBar()->value() >=
             output->verticalScrollBar()->maximum() - 4;
 
-        output->append(
-            QString(R"(<span style="color:%1;">%2</span>)")
-                .arg(QLatin1String(color),
-                     QString::fromStdString(message)));
+        const QString time = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss"));
+        const QString text = QString::fromStdString(message).toHtmlEscaped();
+        output->append(color.isEmpty()
+            ? QStringLiteral("<span>%1&nbsp;&nbsp;%2</span>").arg(time, text)
+            : QStringLiteral("<span style=\"color:%1;\">%2&nbsp;&nbsp;%3</span>")
+                  .arg(color, time, text));
 
         if (atBottom)
             output->verticalScrollBar()->setValue(

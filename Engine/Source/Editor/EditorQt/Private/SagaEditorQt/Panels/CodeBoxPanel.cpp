@@ -192,6 +192,9 @@ struct CodeBoxPanel::Impl
     QPushButton* discardRecovery = nullptr;
     QTabWidget* tabs = nullptr;
     QWidget* scriptingTab = nullptr;
+    /// Code navigation buttons; the work mode decides whether they show.
+    std::vector<QPushButton*> technicalButtons;
+    std::string presentedView;
     ReadOnlyBlocksWidget* blocks = nullptr;
     BehaviorBlocksCanvas* blockCanvas = nullptr;
     std::unique_ptr<BehaviorBlocksController> blocksController;
@@ -239,6 +242,7 @@ struct CodeBoxPanel::Impl
         auto* references = new QPushButton("References", widget);
         auto* symbols = new QPushButton("Symbols", widget);
         auto* restartService = new QPushButton("Restart service", widget);
+        technicalButtons = {definition, references, symbols, restartService};
         recover = new QPushButton("Recover", widget);
         discardRecovery = new QPushButton("Discard recovery", widget);
         recover->setVisible(false);
@@ -465,6 +469,25 @@ struct CodeBoxPanel::Impl
     // Blocks need room to read. A docked Code box that is shorter than a few
     // rows of blocks grows when the Blocks tab opens; a floating one is the
     // user's size and stays as it is.
+    void PresentWorkMode(const std::string& view, const std::string& blockDepth,
+                         bool technicalDetails)
+    {
+        for (QPushButton* button : technicalButtons)
+            button->setVisible(technicalDetails);
+        blockCanvas->SetDepth(blockDepth == "high"  ? BlockDepth::High
+                              : blockDepth == "low" ? BlockDepth::Low
+                                                    : BlockDepth::Mixed);
+        blockCanvas->SetCodePlacement(view == "blocks"  ? BlockCodePlacement::Hidden
+                                      : view == "split" ? BlockCodePlacement::Beside
+                                                        : BlockCodePlacement::Below);
+        // The tab follows a new view only, so a tab the creator picked stays.
+        if (view == presentedView)
+            return;
+        presentedView = view;
+        tabs->setCurrentWidget(view == "code" ? scriptingTab
+                                              : static_cast<QWidget*>(blockCanvas));
+    }
+
     void GiveBlocksRoom()
     {
         QDockWidget* dock = nullptr;
@@ -881,6 +904,13 @@ void CodeBoxPanel::OpenScript(const CSharpSourceDocument& document)
 }
 void CodeBoxPanel::Analyze() { impl_->StartAnalysis(); }
 void CodeBoxPanel::CancelAnalysis() { impl_->Cancel(); }
+void CodeBoxPanel::SetWorkModePresentation(const std::string& view,
+                                           const std::string& blockDepth,
+                                           bool technicalDetails)
+{
+    impl_->PresentWorkMode(view, blockDepth, technicalDetails);
+}
+
 void CodeBoxPanel::RequestDefinition() { impl_->StartLanguageRequest("definition", true); }
 void CodeBoxPanel::RequestReferences() { impl_->StartLanguageRequest("references", true); }
 void CodeBoxPanel::RequestSymbols() { impl_->StartLanguageRequest("symbols", false); }

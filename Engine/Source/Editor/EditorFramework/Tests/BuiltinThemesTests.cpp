@@ -53,4 +53,30 @@ TEST(BuiltinThemesTests, LightThemeUsesTheGuideColors)
     EXPECT_EQ(ToHex(palette.accent), "#1f5eff");
     EXPECT_EQ(ToHex(Color{1, 2, 3, 128}), "#80010203");
 }
+
+TEST(BuiltinThemesTests, TextSizeAndDensityScaleOnlySizesAndSpacing)
+{
+    const std::string qss =
+        "QWidget { color: #111111; font-size: 13px; }\n"
+        "QLabel[role=\"kicker\"] { font-size: 11px; font-weight: 700; }\n"
+        "QPushButton { padding: 6px 12px; min-height: 18px; }\n"
+        "QTabBar::tab { padding: 6px 12px; border-bottom: 2px solid transparent; }";
+    EXPECT_EQ(ScaleStyleSheet(qss, 100, "system"), qss);
+    const std::string larger = ScaleStyleSheet(qss, 130, "system");
+    EXPECT_NE(larger.find("font-size: 17px"), std::string::npos);
+    EXPECT_NE(larger.find("font-size: 14px"), std::string::npos);
+    EXPECT_NE(larger.find("padding: 6px 12px"), std::string::npos);
+    EXPECT_NE(larger.find("min-height: 18px"), std::string::npos);
+    EXPECT_NE(larger.find("#111111"), std::string::npos);
+    const std::string compact = ScaleStyleSheet(qss, 100, "compact");
+    EXPECT_NE(compact.find("padding: 4px 8px"), std::string::npos);
+    EXPECT_NE(compact.find("font-size: 13px"), std::string::npos);
+    EXPECT_NE(compact.find("border-bottom: 2px"), std::string::npos);
+    const std::string roomy = ScaleStyleSheet(qss, 100, "comfortable");
+    EXPECT_NE(roomy.find("padding: 8px 16px"), std::string::npos);
+    // The real themes keep their flat, square look at every size.
+    const std::string theme = ScaleStyleSheet(MakeSwissDarkTheme().stylesheet, 115, "compact");
+    EXPECT_EQ(theme.find("border-radius"), std::string::npos);
+    EXPECT_NE(theme.find("font-size: 15px"), std::string::npos);
+}
 } // namespace SagaEditor

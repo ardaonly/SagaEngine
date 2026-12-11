@@ -163,4 +163,108 @@ TEST(AuthoringModeTests, LegacyModeAliasesResolveImmediatelyToCanonicalIds)
     EXPECT_EQ(settings.GetString(EditorWorkModeService::SettingKey, {}),
         "quick-production");
 }
+
+TEST(AuthoringModeTests, ModesGoFromSimpleToDeep)
+{
+    MemoryEditorSettingsStore settings;
+    EditorWorkModeService service;
+    ASSERT_TRUE(service.Init(settings));
+    const auto& modes = service.Modes();
+    EXPECT_LT(modes[0].defaultVisiblePanels.size(), modes[1].defaultVisiblePanels.size());
+    EXPECT_LT(modes[1].defaultVisiblePanels.size(), modes[2].defaultVisiblePanels.size());
+    EXPECT_EQ(modes[0].codeBoxView, "blocks");
+    EXPECT_EQ(modes[1].codeBoxView, "split");
+    EXPECT_EQ(modes[2].codeBoxView, "code");
+    EXPECT_EQ(modes[0].blockDepth, "high");
+    EXPECT_EQ(modes[1].blockDepth, "mixed");
+    EXPECT_EQ(modes[2].blockDepth, "low");
+    EXPECT_FALSE(modes[0].technicalDetails);
+    EXPECT_FALSE(modes[1].technicalDetails);
+    EXPECT_TRUE(modes[2].technicalDetails);
+    EXPECT_EQ(modes[0].iconRole, "quick");
+    EXPECT_EQ(modes[1].iconRole, "balanced");
+    EXPECT_EQ(modes[2].iconRole, "full");
+    for (const auto& mode : modes)
+    {
+        EXPECT_FALSE(mode.shortName.empty()) << mode.id;
+        EXPECT_FALSE(mode.tagline.empty()) << mode.id;
+        EXPECT_EQ(mode.highlights.size(), 3u) << mode.id;
+        ASSERT_FALSE(mode.toolbarCommands.empty()) << mode.id;
+        EXPECT_EQ(mode.toolbarCommands.front(), "saga.command.world.play") << mode.id;
+    }
+    EXPECT_EQ(modes[2].tagline.rfind("Code first", 0), 0u);
+}
+
+TEST(AuthoringModeTests, EveryVisiblePanelHasOnePlaceAndNoModeHasMoreThanFourZones)
+{
+    MemoryEditorSettingsStore settings;
+    EditorWorkModeService service;
+    ASSERT_TRUE(service.Init(settings));
+    for (const auto& mode : service.Modes())
+    {
+        EXPECT_LE(mode.layout.groups.size(), 4u) << mode.id;
+        std::vector<std::string> placed;
+        for (const auto& group : mode.layout.groups)
+        {
+            EXPECT_TRUE(group.area == "left" || group.area == "right" ||
+                        group.area == "bottom" || group.area == "bottom_strip")
+                << mode.id << " " << group.area;
+            EXPECT_FALSE(group.panels.empty()) << mode.id;
+            for (const auto& panel : group.panels)
+            {
+                EXPECT_EQ(std::count(placed.begin(), placed.end(), panel), 0)
+                    << mode.id << " places " << panel << " twice";
+                placed.push_back(panel);
+            }
+        }
+        for (const auto& panel : mode.defaultVisiblePanels)
+        {
+            if (panel == "saga.panel.viewport") continue;
+            EXPECT_EQ(std::count(placed.begin(), placed.end(), panel), 1)
+                << mode.id << " has no place for " << panel;
+        }
+    }
+}
+
+TEST(AuthoringModeTests, FullControlTabsItsExtraPanelsInsteadOfStackingThem)
+{
+    MemoryEditorSettingsStore settings;
+    EditorWorkModeService service;
+    ASSERT_TRUE(service.Init(settings));
+    const auto& full = service.Modes()[2];
+    int bottomZones = 0;
+    for (const auto& group : full.layout.groups)
+    {
+        if (group.area == "bottom" || group.area == "bottom_strip")
+            ++bottomZones;
+        if (group.area == "bottom_strip")
+        {
+            EXPECT_EQ(group.panels, (std::vector<std::string>{
+                "saga.panel.problems", "saga.panel.console",
+                "saga.panel.performance_transition"}));
+        }
+    }
+    EXPECT_EQ(bottomZones, 2);
+}
+
+TEST(AuthoringModeTests, DescribesWhatAModeSwitchOpenedAndClosed)
+{
+    MemoryEditorSettingsStore settings;
+    EditorWorkModeService service;
+    ASSERT_TRUE(service.Init(settings));
+    const auto& quick = service.Modes()[0];
+    const auto& balanced = service.Modes()[1];
+    const auto& full = service.Modes()[2];
+    EXPECT_EQ(DescribeWorkModeChange(quick, balanced),
+        "Balanced: Code Box, Assets and Problems opened. "
+        "The Code Box shows blocks and C# side by side.");
+    EXPECT_EQ(DescribeWorkModeChange(full, quick),
+        "Quick: Code Box, Assets, Problems, Packages, Performance and Console closed.");
+    EXPECT_EQ(DescribeWorkModeChange(balanced, full),
+        "Full Control: Packages, Performance and Console opened. "
+        "The Code Box opens on C#.");
+    EXPECT_EQ(DescribeWorkModeChange(balanced, balanced), "Balanced is on.");
+    EXPECT_EQ(WorkModePanelDisplayName("saga.panel.viewport"), "Scene");
+    EXPECT_EQ(WorkModePanelDisplayName("plugin.panel"), "plugin.panel");
+}
 } // namespace SagaEditor

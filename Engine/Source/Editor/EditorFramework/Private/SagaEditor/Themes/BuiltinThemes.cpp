@@ -152,6 +152,24 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 QStatusBar { background: {surface}; color: {muted}; border-top: 1px solid {line}; font-size: 12px; }
 QStatusBar::item { border: 0; }
+
+QToolButton[kind="mode"] { color: {text}; border: 1px solid {line}; padding: 5px 12px; font-weight: 500; }
+QToolButton[kind="mode"]:hover { border-color: {lineStrong}; }
+QToolButton[kind="mode"]:checked { background: {accentSoft}; border-color: {accent}; font-weight: 600; }
+QPushButton[kind="modeCard"] { background: {surface}; border: 1px solid {line}; padding: 16px; text-align: left; }
+QPushButton[kind="modeCard"]:hover { border-color: {lineStrong}; }
+QPushButton[kind="modeCard"]:checked { border: 2px solid {accent}; padding: 15px; }
+QFrame[role="layoutCard"] { background: transparent; border: 1px dashed {lineStrong}; }
+QPushButton[kind="layoutRow"] { background: transparent; border: 1px solid transparent; padding: 6px 8px; text-align: left; }
+QPushButton[kind="layoutRow"]:hover { border-color: {line}; }
+QPushButton[kind="layoutRow"]:checked { background: {accentSoft}; border-color: {accent}; }
+QLabel[role="modeName"] { font-size: 16px; font-weight: 600; }
+QLabel[role="modeBullet"] { color: {muted}; font-size: 12px; }
+QLabel[role="badge"] { color: {muted}; border: 1px solid {line}; padding: 1px 6px; font-size: 11px; }
+QFrame[role="toast"] { background: {text}; border: 0; }
+QFrame[role="toast"] QLabel { color: {onText}; font-size: 13px; }
+QListWidget[role="settingsNav"] { background: {background}; border: 0; border-right: 1px solid {line}; }
+QListWidget[role="settingsNav"]::item { padding: 8px 16px; }
 )QSS";
 
 std::string Fill(std::string_view source, const ColorPalette& p)
@@ -234,6 +252,83 @@ std::string CanonicalThemeName(const std::string& name)
 std::string BuildSwissStyleSheet(const ColorPalette& palette)
 {
     return Fill(kTemplate, palette);
+}
+
+namespace
+{
+// Scales every "<number>px" inside the declarations named `property`
+// (e.g. "font-size:" or "padding:"), rounding to whole pixels.
+std::string ScalePixels(const std::string& source, std::string_view property,
+                        int numerator, int denominator, int minimum)
+{
+    if (numerator == denominator)
+        return source;
+    std::string out;
+    out.reserve(source.size());
+    std::size_t position = 0;
+    while (position < source.size())
+    {
+        const std::size_t found = source.find(property, position);
+        if (found == std::string::npos)
+        {
+            out.append(source, position, std::string::npos);
+            break;
+        }
+        // Only whole property names: "padding:" must not match "x-padding:".
+        const bool startsName = found == 0 ||
+            !(std::isalnum(static_cast<unsigned char>(source[found - 1])) ||
+              source[found - 1] == '-');
+        std::size_t end = source.find_first_of(";}", found);
+        if (end == std::string::npos) end = source.size();
+        out.append(source, position, found - position);
+        if (!startsName)
+        {
+            out.append(source, found, property.size());
+            position = found + property.size();
+            continue;
+        }
+        const std::string declaration = source.substr(found, end - found);
+        std::string scaled;
+        std::size_t index = 0;
+        while (index < declaration.size())
+        {
+            if (std::isdigit(static_cast<unsigned char>(declaration[index])) &&
+                (index == 0 || !std::isalnum(static_cast<unsigned char>(declaration[index - 1]))))
+            {
+                std::size_t digits = index;
+                while (digits < declaration.size() &&
+                       std::isdigit(static_cast<unsigned char>(declaration[digits])))
+                    ++digits;
+                if (declaration.compare(digits, 2, "px") == 0)
+                {
+                    const int value = std::stoi(declaration.substr(index, digits - index));
+                    int result = (value * numerator + denominator / 2) / denominator;
+                    if (value > 0) result = std::max(result, minimum);
+                    scaled += std::to_string(result);
+                    index = digits;
+                    continue;
+                }
+            }
+            scaled += declaration[index++];
+        }
+        out += scaled;
+        position = end;
+    }
+    return out;
+}
+} // namespace
+
+std::string ScaleStyleSheet(const std::string& stylesheet, int textScalePercent,
+                            const std::string& density)
+{
+    const int text = std::clamp(textScalePercent, 50, 200);
+    std::string result = ScalePixels(stylesheet, "font-size:", text, 100, 8);
+    const std::string mode = Lower(density);
+    if (mode == "compact")
+        result = ScalePixels(result, "padding:", 2, 3, 1);
+    else if (mode == "comfortable")
+        result = ScalePixels(result, "padding:", 4, 3, 1);
+    return result;
 }
 
 EditorTheme MakeSwissLightTheme()

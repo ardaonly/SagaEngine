@@ -58,6 +58,38 @@ TEST(UserWorkspaceTests, ResolvesOfficialDefaultsNamedWorkspaceAndUserOverlay)
     EXPECT_FALSE(fixture.service.State().dirty);
 }
 
+TEST(UserWorkspaceTests, ExportedLayoutImportsAsACopyWithItsOwnName)
+{
+    Fixture fixture;
+    ASSERT_TRUE(fixture.service.SaveAs("My Layout", {0x12, 0xab}));
+    const auto file = fixture.root / "my-layout.sagalayout";
+    ASSERT_TRUE(fixture.service.Export("my-layout", file));
+    EXPECT_FALSE(fixture.service.Export("missing", fixture.root / "missing.sagalayout"));
+
+    const auto imported = fixture.service.Import(file);
+    ASSERT_TRUE(imported.has_value());
+    EXPECT_EQ(*imported, "my-layout-2");
+    const auto& workspaces = fixture.service.State().namedWorkspaces;
+    ASSERT_EQ(workspaces.size(), 2U);
+    EXPECT_EQ(workspaces.back().displayName, "My Layout 2");
+    EXPECT_EQ(workspaces.back().modeId, "quick-production");
+    EXPECT_EQ(workspaces.back().machinePlacementState, "12ab");
+
+    {
+        std::ofstream other(fixture.root / "other.json");
+        other << R"({"kind":"something-else","schemaVersion":1,"workspace":{}})";
+    }
+    EXPECT_FALSE(fixture.service.Import(fixture.root / "other.json").has_value());
+    {
+        std::ofstream broken(fixture.root / "broken.json");
+        broken << R"({"kind":"saga.workspace","schemaVersion":1,
+            "workspace":{"id":"x","displayName":"X","modeId":"no-such-mode"}})";
+    }
+    EXPECT_FALSE(fixture.service.Import(fixture.root / "broken.json").has_value());
+    EXPECT_FALSE(fixture.service.Import(fixture.root / "absent.json").has_value());
+    EXPECT_EQ(fixture.service.State().namedWorkspaces.size(), 2U);
+}
+
 TEST(UserWorkspaceTests, CrudAndModeFallbackAreDeterministic)
 {
     Fixture fixture;

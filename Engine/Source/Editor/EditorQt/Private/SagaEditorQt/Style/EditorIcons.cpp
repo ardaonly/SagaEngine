@@ -92,6 +92,9 @@ IconEntry Entry(EditorIcon icon) noexcept
     case EditorIcon::Text: return {IconKind::Object, "text"};
     case EditorIcon::TriggerArea: return {IconKind::Object, "trigger-area"};
     case EditorIcon::UserInterface: return {IconKind::Object, "ui"};
+    case EditorIcon::ModeQuick: return {IconKind::Object, "mode-quick"};
+    case EditorIcon::ModeBalanced: return {IconKind::Object, "mode-balanced"};
+    case EditorIcon::ModeFull: return {IconKind::Object, "mode-full"};
     case EditorIcon::Error: return {IconKind::Status, "error"};
     case EditorIcon::Info: return {IconKind::Status, "info"};
     case EditorIcon::Success: return {IconKind::Status, "success"};

@@ -46,6 +46,10 @@ public:
     void SetCommandEnabled(const std::string& commandId, bool enabled) override;
     void SetCommandChecked(const std::string& commandId, bool checked) override;
     void ResetWorkspaceLayout() override;
+    void ApplyWorkModeLayout(const WorkModeLayout& layout) override;
+    void SetWorkModes(const std::vector<EditorWorkMode>& modes,
+                      const std::string& activeModeId) override;
+    void ShowToast(const std::string& message) override;
     void DockPanel(QWidget*           widget,
                    const std::string& panelId,
                    const std::string& title,

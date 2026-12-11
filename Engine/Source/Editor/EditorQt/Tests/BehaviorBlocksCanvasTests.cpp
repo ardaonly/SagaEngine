@@ -12,6 +12,7 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSplitter>
 #include <QToolButton>
 
 #include <vector>
@@ -227,4 +228,60 @@ TEST(BehaviorBlocksCanvasTests, ShowsBlocksAndTurnsGesturesIntoCSharpOperations)
     emit soft->editingFinished();
     QCoreApplication::processEvents();
     EXPECT_EQ(soft->text(), QStringLiteral("0"));
+}
+
+TEST(BehaviorBlocksCanvasTests, WorkModeDepthAndCodePlacementShapeTheCanvas)
+{
+    (void)Application();
+    // The same palette with the rotate block marked as a low-level block.
+    std::string projection = kProjection;
+    const std::string rotate = R"("templateId": "motion.rotate", "category": "Motion", "label": "turn by {x} {y} {z}",
+     "code": "Self.Rotate({0}, {1}, {2});")";
+    const auto at = projection.find(rotate);
+    ASSERT_NE(at, std::string::npos);
+    projection.insert(at, R"("level": "Low", )");
+
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetSource(QStringLiteral("Door.cs"), QString::fromLatin1(kSource));
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
+    canvas.resize(900, 600);
+    canvas.show();
+    QApplication::processEvents();
+
+    EXPECT_EQ(Find<QToolButton>(canvas, QStringLiteral("SagaBlocksMoreControl")), nullptr)
+        << "mixed depth keeps every block in place";
+
+    canvas.SetDepth(SagaEditor::BlockDepth::High);
+    auto* more = Find<QToolButton>(canvas, QStringLiteral("SagaBlocksMoreControl"));
+    ASSERT_NE(more, nullptr) << "high depth tucks low-level blocks away";
+    EXPECT_EQ(more->text(), QStringLiteral("More control (1)"));
+    auto* moreBlocks = Find<QWidget>(canvas, QStringLiteral("SagaBlocksMoreControlBlocks"));
+    ASSERT_NE(moreBlocks, nullptr);
+    EXPECT_FALSE(moreBlocks->isVisible());
+    auto* rotateBlock = Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate"));
+    ASSERT_NE(rotateBlock, nullptr);
+    EXPECT_EQ(rotateBlock->parentWidget(), moreBlocks);
+    more->click();
+    QApplication::processEvents();
+    EXPECT_TRUE(moreBlocks->isVisible()) << "the creator can open More control";
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.looks.visible"))->parentWidget(),
+              moreBlocks);
+
+    auto* footer = Find<QWidget>(canvas, QStringLiteral("SagaBlocksFooter"));
+    auto* split = Find<QSplitter>(canvas, QStringLiteral("SagaBlocksSplit"));
+    ASSERT_NE(footer, nullptr);
+    ASSERT_NE(split, nullptr);
+    canvas.SetCodePlacement(SagaEditor::BlockCodePlacement::Hidden);
+    QApplication::processEvents();
+    EXPECT_FALSE(footer->isVisible());
+    canvas.SetCodePlacement(SagaEditor::BlockCodePlacement::Beside);
+    QApplication::processEvents();
+    EXPECT_TRUE(footer->isVisible());
+    EXPECT_EQ(split->orientation(), Qt::Horizontal);
+    canvas.SetCodePlacement(SagaEditor::BlockCodePlacement::Below);
+    EXPECT_EQ(split->orientation(), Qt::Vertical);
+    EXPECT_EQ(canvas.CodePlacement(), SagaEditor::BlockCodePlacement::Below);
+
+    canvas.SetDepth(SagaEditor::BlockDepth::Low);
+    EXPECT_EQ(Find<QToolButton>(canvas, QStringLiteral("SagaBlocksMoreControl")), nullptr);
 }

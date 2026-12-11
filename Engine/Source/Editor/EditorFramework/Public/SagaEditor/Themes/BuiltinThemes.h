@@ -51,6 +51,14 @@ enum class SystemColorScheme
 /// labels get both from the widget helpers in SagaEditorQt.
 [[nodiscard]] std::string BuildSwissStyleSheet(const ColorPalette& palette);
 
+/// A stylesheet with every px text size scaled to textScalePercent and
+/// every px padding set for density: "compact" (tighter), "comfortable"
+/// (roomier); anything else keeps the theme's own spacing. Colors and
+/// geometry rules are untouched, so the theme stays recognisably Saga.
+[[nodiscard]] std::string ScaleStyleSheet(const std::string& stylesheet,
+                                          int textScalePercent,
+                                          const std::string& density);
+
 [[nodiscard]] EditorTheme MakeSwissLightTheme();
 [[nodiscard]] EditorTheme MakeSwissDarkTheme();
 

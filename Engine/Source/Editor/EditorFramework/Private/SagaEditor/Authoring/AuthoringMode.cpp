@@ -27,6 +27,128 @@ std::string ThemeForLegacyPersona(const std::string& value)
         return kSwissDarkThemeName;
     return {};
 }
+
+constexpr const char* kHierarchy = "saga.panel.hierarchy";
+constexpr const char* kViewport = "saga.panel.viewport";
+constexpr const char* kInspector = "saga.panel.inspector";
+constexpr const char* kCodeBox = "saga.panel.code_box";
+constexpr const char* kAssets = "saga.panel.assetbrowser";
+constexpr const char* kProblems = "saga.panel.problems";
+constexpr const char* kPackages = "saga.panel.packages";
+constexpr const char* kPerformance = "saga.panel.performance_transition";
+constexpr const char* kConsole = "saga.panel.console";
+
+constexpr const char* kPlay = "saga.command.world.play";
+constexpr const char* kStop = "saga.command.world.stop";
+constexpr const char* kSave = "saga.command.file.save";
+constexpr const char* kUndo = "saga.command.edit.undo";
+constexpr const char* kRedo = "saga.command.edit.redo";
+
+std::vector<EditorWorkMode> BuiltinWorkModes()
+{
+    EditorWorkMode quick;
+    quick.id = "quick-production";
+    quick.displayName = "Quick Production";
+    quick.shortName = "Quick";
+    quick.iconRole = "quick";
+    quick.tagline =
+        "Blocks and ready-made objects. Technical settings stay out of the way.";
+    quick.highlights = {"Hierarchy, Scene and a simple Inspector",
+                        "Ready-made blocks you snap together",
+                        "No code or technical settings in the way"};
+    quick.defaultVisiblePanels = {kHierarchy, kViewport, kInspector};
+    quick.defaultCommands = {kPlay, kSave};
+    quick.densityPolicy = "comfortable";
+    quick.diagnosticPolicy = "essential";
+    quick.dockingPolicy = "guided";
+    quick.codeBoxView = "blocks";
+    quick.blockDepth = "high";
+    quick.technicalDetails = false;
+    quick.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo};
+    // The Code Box stays closed in Quick; when a behaviour opens it, it
+    // appears as a small strip under the scene.
+    quick.layout.groups = {{"left", {kHierarchy}, 240},
+                           {"right", {kInspector}, 300},
+                           {"bottom", {kCodeBox}, 220}};
+
+    EditorWorkMode balanced;
+    balanced.id = "balanced";
+    balanced.displayName = "Balanced";
+    balanced.shortName = "Balanced";
+    balanced.iconRole = "balanced";
+    balanced.tagline = "Blocks and C# side by side. See the code your blocks make.";
+    balanced.highlights = {"Blocks and C# side by side in the Code Box",
+                           "The C# your blocks write, right beside them",
+                           "Assets and Problems one tab away"};
+    balanced.defaultVisiblePanels = {kHierarchy, kViewport, kInspector,
+                                     kCodeBox, kAssets, kProblems};
+    balanced.defaultCommands = {kPlay, kSave, "saga.command.view.code_box"};
+    balanced.densityPolicy = "standard";
+    balanced.diagnosticPolicy = "standard";
+    balanced.dockingPolicy = "flexible";
+    balanced.codeBoxView = "split";
+    balanced.blockDepth = "mixed";
+    balanced.technicalDetails = false;
+    balanced.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo,
+                                "saga.command.view.code_box"};
+    balanced.layout.groups = {{"left", {kHierarchy, kAssets}, 260},
+                              {"right", {kInspector}, 300},
+                              {"bottom", {kCodeBox, kProblems}, 300}};
+
+    EditorWorkMode full;
+    full.id = "full-control";
+    full.displayName = "Full Control";
+    full.shortName = "Full Control";
+    full.iconRole = "full";
+    full.tagline =
+        "Code first, every setting visible. Blocks are there when you want them.";
+    full.highlights = {"C# editor and low-level blocks first",
+                       "Problems, Console and Performance under the scene",
+                       "Packages and every Inspector field"};
+    full.defaultVisiblePanels = {kHierarchy, kViewport, kInspector, kCodeBox,
+                                 kAssets, kProblems, kPackages, kPerformance,
+                                 kConsole};
+    full.defaultCommands = {kPlay, kSave, "saga.command.view.code_box",
+                            "saga.command.view.problems",
+                            "saga.command.view.packages",
+                            "saga.command.view.performance_transition"};
+    full.densityPolicy = "compact";
+    full.diagnosticPolicy = "verbose";
+    full.dockingPolicy = "advanced";
+    full.codeBoxView = "code";
+    full.blockDepth = "low";
+    full.technicalDetails = true;
+    full.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo,
+                            "saga.command.view.code_box",
+                            "saga.command.view.problems",
+                            "saga.command.view.packages"};
+    full.layout.groups = {{"left", {kHierarchy, kAssets}, 260},
+                          {"right", {kInspector, kPackages}, 320},
+                          {"bottom", {kCodeBox}, 320},
+                          {"bottom_strip", {kProblems, kConsole, kPerformance}, 160}};
+
+    return {std::move(quick), std::move(balanced), std::move(full)};
+}
+
+std::string JoinNames(const std::vector<std::string>& names)
+{
+    std::string text;
+    for (std::size_t index = 0; index < names.size(); ++index)
+    {
+        if (index > 0)
+            text += index + 1 == names.size() ? " and " : ", ";
+        text += names[index];
+    }
+    return text;
+}
+
+std::string CodeBoxViewSentence(const std::string& view)
+{
+    if (view == "blocks") return "The Code Box shows blocks.";
+    if (view == "split") return "The Code Box shows blocks and C# side by side.";
+    if (view == "code") return "The Code Box opens on C#.";
+    return {};
+}
 }
 
 std::string AuthoringModeForLegacyPreference(const std::string& value)
@@ -104,27 +226,7 @@ bool EditorWorkModeService::Init(IEditorSettingsStore& settings,
                                 const std::string& explicitMode,
                                 const std::string& legacyProfile)
 {
-    modes_ = {
-        {"quick-production", "Quick Production",
-            {"saga.panel.hierarchy", "saga.panel.viewport", "saga.panel.inspector"},
-            {"saga.command.world.play", "saga.command.file.save"},
-            "comfortable", "essential", "guided"},
-        {"balanced", "Balanced",
-            {"saga.panel.hierarchy", "saga.panel.viewport",
-             "saga.panel.inspector", "saga.panel.code_box"},
-            {"saga.command.world.play", "saga.command.file.save",
-             "saga.command.view.code_box"},
-            "standard", "standard", "flexible"},
-        {"full-control", "Full Control",
-            {"saga.panel.hierarchy", "saga.panel.viewport",
-            "saga.panel.inspector", "saga.panel.code_box", "saga.panel.assetbrowser",
-            "saga.panel.problems", "saga.panel.packages",
-            "saga.panel.performance_transition"},
-            {"saga.command.world.play", "saga.command.file.save",
-             "saga.command.view.code_box", "saga.command.view.problems",
-             "saga.command.view.packages", "saga.command.view.performance_transition"},
-            "compact", "verbose", "advanced"},
-    };
+    modes_ = BuiltinWorkModes();
     settings_ = &settings;
     MigrateLegacyEditorPreferences(settings);
     std::string selected = CanonicalEditorWorkModeId(explicitMode);
@@ -167,4 +269,51 @@ bool EditorWorkModeService::IsValid(const std::string& requestedId) const noexce
         [&id](const EditorWorkMode& mode) { return mode.id == id; });
 }
 void EditorWorkModeService::SetOnChanged(Changed changed) { changed_ = std::move(changed); }
+
+std::string WorkModePanelDisplayName(const std::string& panelId)
+{
+    static const std::pair<const char*, const char*> names[] = {
+        {kHierarchy, "Hierarchy"}, {kViewport, "Scene"},
+        {kInspector, "Inspector"}, {kCodeBox, "Code Box"},
+        {kAssets, "Assets"}, {kProblems, "Problems"},
+        {kPackages, "Packages"}, {kPerformance, "Performance"},
+        {kConsole, "Console"},
+        {"saga.panel.customize_workspace", "Customize Workspace"}};
+    for (const auto& [id, name] : names)
+        if (panelId == id) return name;
+    return panelId;
+}
+
+std::string DescribeWorkModeChange(const EditorWorkMode& from,
+                                   const EditorWorkMode& to)
+{
+    const auto contains = [](const std::vector<std::string>& values,
+                             const std::string& value)
+    { return std::find(values.begin(), values.end(), value) != values.end(); };
+    std::vector<std::string> opened;
+    std::vector<std::string> closed;
+    for (const auto& panel : to.defaultVisiblePanels)
+        if (!contains(from.defaultVisiblePanels, panel))
+            opened.push_back(WorkModePanelDisplayName(panel));
+    for (const auto& panel : from.defaultVisiblePanels)
+        if (!contains(to.defaultVisiblePanels, panel))
+            closed.push_back(WorkModePanelDisplayName(panel));
+    const std::string name = to.shortName.empty() ? to.displayName : to.shortName;
+    std::string text = name + ": ";
+    if (!opened.empty() && !closed.empty())
+        text += JoinNames(opened) + " opened; " + JoinNames(closed) + " closed.";
+    else if (!opened.empty())
+        text += JoinNames(opened) + " opened.";
+    else if (!closed.empty())
+        text += JoinNames(closed) + " closed.";
+    else
+        text = name + " is on.";
+    if (from.codeBoxView != to.codeBoxView &&
+        contains(to.defaultVisiblePanels, kCodeBox))
+    {
+        const std::string view = CodeBoxViewSentence(to.codeBoxView);
+        if (!view.empty()) text += " " + view;
+    }
+    return text;
+}
 } // namespace SagaEditor
