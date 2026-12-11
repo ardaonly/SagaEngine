@@ -31,6 +31,7 @@ class SagaEngineConan(ConanFile):
         self.requires("redis-plus-plus/1.3.12")
         self.requires("gtest/1.17.0")
         self.requires("sdl/2.30.2")
+        self.requires("miniaudio/0.11.25", options={"header_only": False, "shared": False})
         self.requires("imgui/1.91.5-docking")
         self.requires("rmlui/4.4")
         # RmlUi's Conan recipe pins older transitive versions; keep it aligned

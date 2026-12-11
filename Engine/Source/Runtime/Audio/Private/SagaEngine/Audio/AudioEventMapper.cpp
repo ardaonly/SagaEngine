@@ -66,6 +66,8 @@ void AudioEventMapper::MapAll(const std::vector<GameplayAudioIntent>& intents,
 
 void AudioEventMapper::RegisterDefaults()
 {
+    if (m_defaultsRegistered) return;
+
     // ─ WeaponFired ───────────────────────────────────────────────
     Register("WeaponFired", [](const GameplayAudioIntent& intent,
                                const ListenerContext& ctx,
@@ -224,6 +226,7 @@ void AudioEventMapper::RegisterDefaults()
 
         out.Push(std::move(e));
     });
+    m_defaultsRegistered = true;
 }
 
 } // namespace SagaEngine::Audio

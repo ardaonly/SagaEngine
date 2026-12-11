@@ -3,6 +3,7 @@
 include(CMakeFindDependencyMacro)
 find_dependency(OpenSSL REQUIRED COMPONENTS Crypto)
 find_dependency(glm CONFIG REQUIRED)
+find_dependency(miniaudio CONFIG REQUIRED)
 find_dependency(asio CONFIG REQUIRED)
 find_dependency(nlohmann_json CONFIG REQUIRED)
 find_dependency(libpqxx CONFIG REQUIRED)

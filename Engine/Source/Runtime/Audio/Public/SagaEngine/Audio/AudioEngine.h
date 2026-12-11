@@ -21,16 +21,21 @@
 #include "SagaEngine/Audio/IAudioBackend.h"
 
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace SagaEngine::Audio
 {
+
+class MiniaudioPlayback;
 
 /// Configuration for the audio engine.
 struct AudioEngineConfig
 {
     AudioFilterConfig filterConfig{};
     bool              useNullBackend = false;   ///< true = silent (headless / tests).
+    std::size_t queueCapacity = AudioQueue::DefaultCapacity;
+    bool offlineOutput = false; ///< Caller pulls stereo float PCM at 48000 Hz.
 };
 
 class AudioEngine
@@ -44,8 +49,20 @@ public:
     [[nodiscard]] bool Initialize(const AudioEngineConfig& cfg = {});
     void               Shutdown();
 
-    /// Attach a custom backend.  Takes ownership.  If not called before
-    /// Initialize(), a NullAudioBackend is created.
+    // Control calls must be serialized with Initialize/Shutdown.
+    // Bank and event names are UTF-8. A play ID addresses one instance.
+    bool LoadBank(const char* path);
+    void UnloadBank(const char* path);
+    [[nodiscard]] AudioPlayId Play(const char* event, AudioObjectId object = AudioObjectId::kInvalid);
+    void Stop(AudioPlayId id);
+    // Native playback controls; return false for custom/silent backends.
+    bool FadeOut(AudioPlayId id, std::uint32_t milliseconds);
+    [[nodiscard]] bool IsPlaying(AudioPlayId id) const;
+    bool RenderOffline(std::span<float> interleavedStereo);
+    [[nodiscard]] std::string OutputName() const;
+    [[nodiscard]] std::string LastPlaybackError() const;
+
+    /// Attach a custom backend before Initialize. Ignored during playback.
     void SetBackend(std::unique_ptr<IAudioBackend> backend);
 
     // ── Per-frame ────────────────────────────────────────────────
@@ -80,6 +97,7 @@ public:
 
     [[nodiscard]] const AudioFilterStats& GetFilterStats() const noexcept;
     [[nodiscard]] std::size_t             QueueDepth()     const noexcept;
+    [[nodiscard]] std::uint64_t DroppedQueueEvents() const noexcept { return m_queue.DroppedEvents(); }
     [[nodiscard]] IAudioBackend*          GetBackend()     const noexcept { return m_backend.get(); }
 
     // ── Mapper access (for registering custom rules) ─────────────
@@ -88,6 +106,8 @@ public:
 
 private:
     std::unique_ptr<IAudioBackend> m_backend;
+    MiniaudioPlayback* m_native = nullptr; // Owned by m_backend.
+    bool m_customBackend = false;
     AudioEventMapper               m_mapper;
     AudioFilter                    m_filter;
     AudioQueue                     m_queue;

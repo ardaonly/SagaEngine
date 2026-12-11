@@ -3,6 +3,7 @@
 /// @brief Top-level audio engine — full pipeline: intent → map → filter → dispatch.
 
 #include "SagaEngine/Audio/AudioEngine.h"
+#include "MiniaudioPlayback.h"
 
 namespace SagaEngine::Audio
 {
@@ -21,16 +22,26 @@ bool AudioEngine::Initialize(const AudioEngineConfig& cfg)
 
     m_filter.SetConfig(cfg.filterConfig);
 
-    // If no backend was set externally, create a null one.
-    if (!m_backend)
-        m_backend = std::make_unique<NullAudioBackend>();
-
-    if (!m_backend->Initialize())
-        return false;
+    if (!m_customBackend)
+    {
+        m_native = nullptr;
+        if (cfg.useNullBackend)
+            m_backend = std::make_unique<NullAudioBackend>();
+        else
+        {
+            auto native = std::make_unique<MiniaudioPlayback>(cfg.offlineOutput);
+            m_native = native.get();
+            m_backend = std::move(native);
+        }
+    }
+    if (!m_backend->Initialize()) return false;
+    m_backend->SetListenerTransform(m_listenerCtx.listenerTransform);
+    if (m_native) m_native->SetRTPC(AudioObjectId::kInvalid, "MasterVolume", m_listenerCtx.masterVolume);
 
     // Register built-in mapping rules.
     m_mapper.RegisterDefaults();
 
+    m_queue.Reset(cfg.queueCapacity);
     m_initialized = true;
     return true;
 }
@@ -52,10 +63,50 @@ void AudioEngine::Shutdown()
 
 void AudioEngine::SetBackend(std::unique_ptr<IAudioBackend> backend)
 {
+    if (m_initialized) return;
+    m_native = nullptr;
+    m_customBackend = static_cast<bool>(backend);
     m_backend = std::move(backend);
 }
 
 // ── Per-frame ────────────────────────────────────────────────────────
+
+bool AudioEngine::LoadBank(const char* path)
+{
+    return m_initialized && path && m_backend->LoadBank(path);
+}
+void AudioEngine::UnloadBank(const char* path)
+{
+    if (m_initialized && path) m_backend->UnloadBank(path);
+}
+AudioPlayId AudioEngine::Play(const char* event, AudioObjectId object)
+{
+    return m_initialized && event ? m_backend->PostEvent(event, object) : AudioPlayId::kInvalid;
+}
+void AudioEngine::Stop(AudioPlayId id)
+{
+    if (m_initialized) m_backend->StopEvent(id);
+}
+bool AudioEngine::FadeOut(AudioPlayId id, std::uint32_t milliseconds)
+{
+    return m_initialized && m_native && m_native->FadeOut(id, milliseconds);
+}
+bool AudioEngine::IsPlaying(AudioPlayId id) const
+{
+    return m_initialized && m_native && m_native->IsPlaying(id);
+}
+bool AudioEngine::RenderOffline(std::span<float> stereo)
+{
+    return m_initialized && m_native && m_native->RenderOffline(stereo);
+}
+std::string AudioEngine::OutputName() const
+{
+    return m_initialized && m_native ? m_native->OutputName() : std::string{};
+}
+std::string AudioEngine::LastPlaybackError() const
+{
+    return m_native ? m_native->LastError() : std::string{};
+}
 
 void AudioEngine::SetListenerContext(const ListenerContext& ctx)
 {
@@ -63,6 +114,7 @@ void AudioEngine::SetListenerContext(const ListenerContext& ctx)
 
     if (m_backend)
         m_backend->SetListenerTransform(ctx.listenerTransform);
+    if (m_native) m_native->SetRTPC(AudioObjectId::kInvalid, "MasterVolume", ctx.masterVolume);
 }
 
 void AudioEngine::PostIntent(const GameplayAudioIntent& intent)
@@ -110,7 +162,7 @@ void AudioEngine::DispatchToBackend()
         m_backend->SetObjectTransform(e.gameObject, e.transform);
 
         // Post the event.
-        m_backend->PostEvent(e.eventName.c_str(), e.gameObject);
+        (void)Play(e.eventName.c_str(), e.gameObject);
     }
 
     // Let the backend do its per-frame processing (Wwise: RenderAudio).

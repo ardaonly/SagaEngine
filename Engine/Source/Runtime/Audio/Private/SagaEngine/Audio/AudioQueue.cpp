@@ -5,6 +5,7 @@
 #include "SagaEngine/Audio/AudioQueue.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace SagaEngine::Audio
 {
@@ -12,6 +13,20 @@ namespace SagaEngine::Audio
 void AudioQueue::Push(AudioEvent event)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
+    PushLocked(std::move(event));
+}
+
+void AudioQueue::PushLocked(AudioEvent&& event)
+{
+    if (m_pending.size() == m_capacity)
+    {
+        ++m_dropped;
+        // Replace the newest event at the lowest priority. Ties keep FIFO.
+        const auto victim = std::min_element(m_pending.rbegin(), m_pending.rend(),
+            [](const AudioEvent& a, const AudioEvent& b) { return a.priority < b.priority; });
+        if (victim == m_pending.rend() || victim->priority >= event.priority) return;
+        m_pending.erase(std::prev(victim.base()));
+    }
     m_pending.push_back(std::move(event));
 }
 
@@ -20,9 +35,8 @@ void AudioQueue::PushBatch(AudioEventBatch& batch)
     if (batch.Empty()) return;
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_pending.reserve(m_pending.size() + batch.events.size());
     for (auto& e : batch.events)
-        m_pending.push_back(std::move(e));
+        PushLocked(std::move(e));
     batch.Clear();
 }
 
@@ -41,8 +55,22 @@ std::uint32_t AudioQueue::Drain(std::vector<AudioEvent>& out)
 
 std::size_t AudioQueue::ApproxSize() const noexcept
 {
-    // No lock — approximate is fine for diagnostics.
+    std::lock_guard<std::mutex> lock(m_mutex);
     return m_pending.size();
+}
+
+std::uint64_t AudioQueue::DroppedEvents() const noexcept
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_dropped;
+}
+
+void AudioQueue::Reset(std::size_t capacity)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_pending.clear();
+    m_capacity = capacity;
+    m_dropped = 0;
 }
 
 void AudioQueue::Clear()

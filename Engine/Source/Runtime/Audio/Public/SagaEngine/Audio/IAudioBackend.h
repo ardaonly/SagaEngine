@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file IAudioBackend.h
-/// @brief Abstract audio backend interface — Wwise (or FMOD / custom) sits behind this.
-///
-/// The engine never calls Wwise directly.  All interaction goes through
-/// IAudioBackend so the audio middleware can be swapped without touching
-/// gameplay or mapper code.
-///
-/// Concrete implementation: WwiseBackend (future), NullAudioBackend (testing).
+/// @brief Compatibility surface for custom audio backends and silent playback.
+/// AudioEngine creates the native miniaudio implementation by default.
 
 #pragma once
 
@@ -29,7 +24,7 @@ public:
     virtual void               Shutdown()   = 0;
 
     /// Call once per frame — lets the backend do internal housekeeping
-    /// (Wwise: AK::SoundEngine::RenderAudio).
+    /// Native playback also releases completed voices here.
     virtual void RenderAudio() = 0;
 
     // ── Game object management ───────────────────────────────────

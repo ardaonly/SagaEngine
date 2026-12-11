@@ -74,8 +74,9 @@ private:
     AudioFilterStats  m_lastStats{};
 
     /// Tracks last-play time per dedupKey for cooldown enforcement.
-    std::unordered_map<std::uint64_t, float> m_cooldownTimers;
-    float m_clockMs = 0.f;
+    std::unordered_map<std::uint64_t, double> m_cooldownTimers;
+    double m_clockMs = 0.0;
+    double m_lastPruneMs = 0.0;
 };
 
 } // namespace SagaEngine::Audio

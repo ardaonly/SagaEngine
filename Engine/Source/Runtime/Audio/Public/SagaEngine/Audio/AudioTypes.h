@@ -90,7 +90,7 @@ enum class DistanceBand : std::uint8_t
 struct AudioTransform
 {
     Math::Vec3 position = {0.f, 0.f, 0.f};
-    Math::Vec3 forward  = {0.f, 0.f, 1.f};
+    Math::Vec3 forward  = {0.f, 0.f, -1.f};
     Math::Vec3 up       = {0.f, 1.f, 0.f};
 };
 

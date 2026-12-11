@@ -116,5 +116,103 @@ TEST(AudioPipelineTests, DistanceFilterKeepsCriticalEventsOnly)
     EXPECT_EQ(batch.events.front().priority, AudioPriority::Critical);
 }
 
+TEST(AudioPipelineTests, RejectedEventsCanCompeteAgainOnTheNextFrame)
+{
+    for (bool categoryCap : {false, true})
+    {
+        AudioFilterConfig config;
+        config.globalMaxPerFrame = categoryCap ? 8 : 1;
+        config.categoryLimits.push_back({AudioCategory::SFX, categoryCap ? 1u : 8u, 500.f});
+        AudioFilter filter(config);
+        AudioEvent first, second;
+        first.dedupKey = 1;
+        second.dedupKey = 2;
+        first.priority = AudioPriority::High;
+        AudioEventBatch batch;
+        batch.Push(first);
+        batch.Push(second);
+        EXPECT_EQ(filter.Filter(batch).culledLimit, 1u);
+        filter.Tick(16.f);
+        batch.Clear();
+        batch.Push(first);
+        batch.Push(second);
+        EXPECT_EQ(filter.Filter(batch).culledCooldown, 1u);
+        ASSERT_EQ(batch.Size(), 1u);
+        EXPECT_EQ(batch.events.front().dedupKey, 2u);
+    }
+}
+
+TEST(AudioPipelineTests, HighestPriorityDuplicateWinsAndTiesKeepSubmissionOrder)
+{
+    AudioFilterConfig config;
+    config.globalMaxPerFrame = 3;
+    AudioFilter filter(config);
+    AudioEventBatch batch;
+    AudioEvent event;
+    event.dedupKey = 1;
+    event.eventName = "low";
+    batch.Push(event);
+    event.priority = AudioPriority::High;
+    for (const char* name : {"first", "duplicate", "second", "third"})
+    {
+        event.eventName = name;
+        batch.Push(event);
+        if (event.eventName != "first") ++event.dedupKey;
+    }
+    const auto stats = filter.Filter(batch);
+    EXPECT_EQ(stats.culledDedup, 2u);
+    ASSERT_EQ(batch.Size(), 3u);
+    EXPECT_EQ(batch.events[0].eventName, "first");
+    EXPECT_EQ(batch.events[1].eventName, "second");
+    EXPECT_EQ(batch.events[2].eventName, "third");
+}
+
+TEST(AudioPipelineTests, PruningHonorsLongCooldownsAndResetClearsThem)
+{
+    AudioFilterConfig config;
+    config.categoryLimits.push_back({AudioCategory::SFX, 8u, 9000.f});
+    AudioFilter filter(config);
+    AudioEvent event;
+    event.dedupKey = 1;
+    AudioEventBatch batch;
+    batch.Push(event);
+    ASSERT_EQ(filter.Filter(batch).passedOut, 1u);
+    filter.Tick(6000.f);
+    batch.Clear();
+    batch.Push(event);
+    EXPECT_EQ(filter.Filter(batch).culledCooldown, 1u);
+    filter.Tick(3000.f);
+    batch.Clear();
+    batch.Push(event);
+    EXPECT_EQ(filter.Filter(batch).passedOut, 1u);
+    filter.ResetCooldowns();
+    batch.Clear();
+    batch.Push(event);
+    EXPECT_EQ(filter.Filter(batch).passedOut, 1u);
+}
+
+TEST(AudioPipelineTests, RestartsKeepOneDefaultMappingAndPreserveCustomRules)
+{
+    BackendState state;
+    AudioEngine engine;
+    engine.SetBackend(std::make_unique<RecordingBackend>(state));
+    int customCalls = 0;
+    engine.GetMapper().Register("Footstep", [&](const auto&, const auto&, auto&) { ++customCalls; });
+    GameplayAudioIntent intent;
+    intent.type = "Footstep";
+    intent.sourceObject = static_cast<AudioObjectId>(17);
+    for (int cycle = 0; cycle <= 10; ++cycle)
+    {
+        ASSERT_TRUE(engine.Initialize());
+        engine.PostIntent(intent);
+        engine.Update(0.016f);
+        EXPECT_EQ(engine.GetFilterStats().totalIn, 1u);
+        engine.DispatchToBackend();
+        EXPECT_EQ(state.postedEvents.size(), static_cast<std::size_t>(cycle + 1));
+        EXPECT_EQ(customCalls, cycle + 1);
+        engine.Shutdown();
+    }
+}
+
 } // namespace
 } // namespace SagaEngine::Audio

@@ -89,6 +89,7 @@ public:
 
 private:
     std::unordered_map<std::string, std::vector<MappingFn>> m_rules;
+    bool m_defaultsRegistered = false;
 };
 
 } // namespace SagaEngine::Audio
