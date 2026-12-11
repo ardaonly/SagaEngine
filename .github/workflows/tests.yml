@@ -20,17 +20,26 @@ on:
         description: "CTest label to run (empty = every registered test)"
         required: false
         default: ""
+      platform:
+        description: "Where to run"
+        type: choice
+        options:
+          - both
+          - windows
+          - linux
+        default: both
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.ref }}-${{ inputs.platform }}
   cancel-in-progress: true
 
 jobs:
   windows:
     name: Windows (MSVC) build and tests
+    if: inputs.platform != 'linux'
     runs-on: windows-2025
     timeout-minutes: 360
     env:
@@ -95,6 +104,7 @@ jobs:
 
   linux:
     name: Linux (GCC) build and tests
+    if: inputs.platform != 'windows'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
@@ -115,11 +125,22 @@ jobs:
         with:
           nix_path: nixpkgs=channel:nixos-unstable
 
+      - name: Restore Conan cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-linux-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
+          restore-keys: |
+            conan-linux-
+
+      # Conan's system packages (egl, opengl, xorg, xkeyboard-config) are
+      # Ubuntu development packages; Conan installs them with apt.
       - name: Build everything (keep going past failures)
         run: |
           nix-shell --run '
             export SAGA_ENGINE_VERSION="$(tr -d "[:space:]" < VERSION)"
-            conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 &&
+            conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
+              -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True &&
             cmake --preset linux-gcc &&
             cmake --build --preset linux-gcc --parallel 4 -- -k 0
           '
