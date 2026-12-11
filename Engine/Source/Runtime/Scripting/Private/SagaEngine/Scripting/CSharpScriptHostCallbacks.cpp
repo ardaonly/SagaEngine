@@ -515,6 +515,38 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     return NativeCallbackStatus::Ok;
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::RaycastFromManaged(
+    const std::int64_t contextHandle, const float* ray, const float maxDistance,
+    const std::int64_t ignoreEntity, std::int64_t* hitEntity, float* hitValues)
+{
+    if (ray == nullptr || hitEntity == nullptr || hitValues == nullptr || ignoreEntity < 0 ||
+        !std::isfinite(maxDistance) || !(maxDistance > 0.0F))
+        return NativeCallbackStatus::InvalidArgument;
+    for (int index = 0; index < 6; ++index)
+        if (!std::isfinite(ray[index])) return NativeCallbackStatus::InvalidArgument;
+    *hitEntity = 0;
+    std::fill(hitValues, hitValues + 7, 0.0F);
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityPhysics, "Physics.Raycast"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "Physics.Raycast")) return NativeCallbackStatus::WorldUnavailable;
+
+    auto result = options.world->Raycast({ray[0], ray[1], ray[2]}, {ray[3], ray[4], ray[5]},
+        maxDistance, ScriptEntityHandle{static_cast<std::uint64_t>(ignoreEntity)});
+    if (!result.Succeeded())
+    {
+        RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+        return NativeCallbackStatus::OperationFailed;
+    }
+    if (!result.hit) return NativeCallbackStatus::Ok;
+    *hitEntity = static_cast<std::int64_t>(result.entity.value);
+    const float values[7] = {result.point.x, result.point.y, result.point.z,
+        result.normal.x, result.normal.y, result.normal.z, result.distance};
+    std::copy(values, values + 7, hitValues);
+    return NativeCallbackStatus::Ok;
+}
+
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::QueryBehaviorEntitiesFromManaged(
     const std::int64_t contextHandle, const char* classId, std::int64_t* entities,
     const int capacity, int* total)
@@ -945,15 +977,33 @@ namespace
     case EntityVectorProperty::Rotation: return write ? "Entity.SetRotation" : "Entity.GetRotation";
     case EntityVectorProperty::Scale: return write ? "Entity.SetScale" : "Entity.GetScale";
     case EntityVectorProperty::Color: return write ? "Entity.SetColor" : "Entity.GetColor";
+    case EntityVectorProperty::Velocity: return write ? "Physics.SetVelocity" : "Physics.GetVelocity";
+    case EntityVectorProperty::AngularVelocity:
+        return write ? "Physics.SetAngularVelocity" : "Physics.GetAngularVelocity";
+    // Pushes are commands; there is nothing to read back.
+    case EntityVectorProperty::Force: return write ? "Physics.AddForce" : "";
+    case EntityVectorProperty::Impulse: return write ? "Physics.AddImpulse" : "";
+    case EntityVectorProperty::Torque: return write ? "Physics.AddTorque" : "";
+    case EntityVectorProperty::LightColor: return write ? "Light.SetColor" : "Light.GetColor";
+    case EntityVectorProperty::LightShape: return write ? "Light.SetShape" : "Light.GetShape";
     }
     return {};
 }
 
 [[nodiscard]] std::string_view VectorCapability(const int property, const bool write) noexcept
 {
-    if (static_cast<EntityVectorProperty>(property) == EntityVectorProperty::Color)
-        return kCapabilityAppearance;
-    return write ? kCapabilityTransformWrite : kCapabilityTransformRead;
+    switch (static_cast<EntityVectorProperty>(property))
+    {
+    case EntityVectorProperty::Color:
+    case EntityVectorProperty::LightColor:
+    case EntityVectorProperty::LightShape: return kCapabilityAppearance;
+    case EntityVectorProperty::Velocity:
+    case EntityVectorProperty::AngularVelocity:
+    case EntityVectorProperty::Force:
+    case EntityVectorProperty::Impulse:
+    case EntityVectorProperty::Torque: return kCapabilityPhysics;
+    default: return write ? kCapabilityTransformWrite : kCapabilityTransformRead;
+    }
 }
 } // namespace
 
@@ -985,6 +1035,47 @@ namespace
     case EntityVectorProperty::Color:
         result = options.world->SetColor(entity, {x, y, z, w});
         break;
+    case EntityVectorProperty::Velocity:
+        result = options.world->SetPhysicsVector(entity, ScriptPhysicsVector::Velocity, {x, y, z});
+        break;
+    case EntityVectorProperty::AngularVelocity:
+        result = options.world->SetPhysicsVector(
+            entity, ScriptPhysicsVector::AngularVelocity, {x, y, z});
+        break;
+    case EntityVectorProperty::Force:
+        result = options.world->ApplyForce(entity, ScriptForceMode::Force, {x, y, z});
+        break;
+    case EntityVectorProperty::Impulse:
+        result = options.world->ApplyForce(entity, ScriptForceMode::Impulse, {x, y, z});
+        break;
+    case EntityVectorProperty::Torque:
+        result = options.world->ApplyForce(entity, ScriptForceMode::Torque, {x, y, z});
+        break;
+    case EntityVectorProperty::LightColor:
+    case EntityVectorProperty::LightShape:
+    {
+        // Each call changes half of the light; read the rest back first.
+        auto current = options.world->GetLight(entity);
+        if (!current.Succeeded())
+        {
+            result.diagnostics = std::move(current.diagnostics);
+            break;
+        }
+        auto light = current.light;
+        if (static_cast<EntityVectorProperty>(property) == EntityVectorProperty::LightColor)
+        {
+            light.color = {x, y, z, 1.0F};
+            light.intensity = w;
+        }
+        else
+        {
+            light.range = x;
+            light.innerConeDegrees = y;
+            light.outerConeDegrees = z;
+        }
+        result = options.world->SetLight(entity, light);
+        break;
+    }
     }
     if (!result.Succeeded())
     {
@@ -1043,6 +1134,37 @@ namespace
         values[3] = result.color.a;
         break;
     }
+    case EntityVectorProperty::Velocity:
+    case EntityVectorProperty::AngularVelocity:
+    {
+        auto result = options.world->GetPhysicsVector(entity,
+            static_cast<EntityVectorProperty>(property) == EntityVectorProperty::Velocity
+                ? ScriptPhysicsVector::Velocity : ScriptPhysicsVector::AngularVelocity);
+        succeeded = result.Succeeded();
+        diagnostics = std::move(result.diagnostics);
+        values[0] = result.value.x;
+        values[1] = result.value.y;
+        values[2] = result.value.z;
+        values[3] = 0.0F;
+        break;
+    }
+    case EntityVectorProperty::LightColor:
+    case EntityVectorProperty::LightShape:
+    {
+        auto result = options.world->GetLight(entity);
+        succeeded = result.Succeeded();
+        diagnostics = std::move(result.diagnostics);
+        const auto& light = result.light;
+        const bool color = static_cast<EntityVectorProperty>(property) == EntityVectorProperty::LightColor;
+        values[0] = color ? light.color.r : light.range;
+        values[1] = color ? light.color.g : light.innerConeDegrees;
+        values[2] = color ? light.color.b : light.outerConeDegrees;
+        values[3] = color ? light.intensity : 0.0F;
+        break;
+    }
+    case EntityVectorProperty::Force:
+    case EntityVectorProperty::Impulse:
+    case EntityVectorProperty::Torque: return NativeCallbackStatus::InvalidArgument;
     }
     if (!succeeded)
     {
@@ -1272,6 +1394,15 @@ int CSharpScriptHost::Impl::SetEntityPositionsCallback(const std::int64_t contex
 {
     SAGA_CALLBACK_BODY(
         impl->SetEntityPositionsFromManaged(contextHandle, entities, count, positions))
+}
+
+int CSharpScriptHost::Impl::RaycastCallback(const std::int64_t contextHandle, const float* ray,
+                                            const float maxDistance,
+                                            const std::int64_t ignoreEntity,
+                                            std::int64_t* hitEntity, float* hitValues) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->RaycastFromManaged(
+        contextHandle, ray, maxDistance, ignoreEntity, hitEntity, hitValues))
 }
 
 #undef SAGA_CALLBACK_BODY

@@ -15,12 +15,14 @@
 #include <SagaEngine/Platform/PlatformFactory.h>
 #include <SagaEngine/Render/Assets/CookedRenderAssetLoader.h>
 #include <SagaEngine/Render/Backend/RenderBackendFactory.h>
+#include <SagaEngine/Render/Scene/RenderEnvironmentPresets.h>
 #include <SagaEngine/Render/Scene/RenderView.h>
 
 #include <nlohmann/json.hpp>
 #include <SDL2/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace SagaRuntimeApp
@@ -319,11 +321,35 @@ bool RuntimeRenderSession::RequestResize(const std::uint32_t width, const std::u
     return true;
 }
 
+namespace
+{
+// Spot lights shine along their local -Y, like the directional light.
+void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
+    const Play::RuntimeSceneEntity& entity, const SagaEngine::Math::Transform& transform)
+{
+    constexpr double degreesToRadians = 3.14159265358979323846 / 180.0;
+    const auto& source = *entity.localLight;
+    SagaEngine::Render::Scene::LocalLightData light;
+    light.type = source.spot ? SagaEngine::Render::Scene::LocalLightType::Spot
+                             : SagaEngine::Render::Scene::LocalLightType::Point;
+    light.position = transform.position;
+    light.direction = transform.rotation.Rotate({0.0f, -1.0f, 0.0f});
+    light.color = {static_cast<float>(source.color[0]), static_cast<float>(source.color[1]),
+        static_cast<float>(source.color[2])};
+    light.intensity = static_cast<float>(source.intensity);
+    light.range = static_cast<float>(source.range);
+    light.innerConeCos = static_cast<float>(std::cos(source.innerConeDegrees * 0.5 * degreesToRadians));
+    light.outerConeCos = static_cast<float>(std::cos(source.outerConeDegrees * 0.5 * degreesToRadians));
+    view.lighting.localLights.push_back(light);
+}
+} // namespace
+
 bool RuntimeRenderSession::RenderFrame(
     RuntimeUiSession* ui, const RuntimeEvidenceCaptureRequest* evidence)
 {
     const auto transforms = impl_->WorldTransforms();
     SagaEngine::Render::Scene::RenderView view;
+    view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
     std::uint32_t nextEntity = 0;
     const Play::RuntimeSceneEntity* cameraEntity = nullptr;
     const Play::RuntimeSceneEntity* lightEntity = nullptr;
@@ -331,6 +357,7 @@ bool RuntimeRenderSession::RenderFrame(
     {
         if (entity.primaryCamera) cameraEntity = &entity;
         if (entity.directionalLight) lightEntity = &entity;
+        if (entity.active && entity.localLight) AddLocalLight(view, entity, transforms.at(entity.entityId));
         if (!entity.active || !entity.visible || !entity.meshRenderer) continue;
         SagaEngine::Render::Scene::DrawItem item;
         item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
@@ -360,6 +387,7 @@ bool RuntimeRenderSession::RenderFrame(
         const auto& lightTransform = transforms.at(lightEntity->entityId);
         view.lighting.directionalEnabled = true;
         view.lighting.shadowsEnabled = lightEntity->castsShadows;
+        view.lighting.shadow = SagaEngine::Render::Scene::MakeGameShadowSettings();
         view.lighting.directional.direction = lightTransform.rotation.Rotate({0.0f, -1.0f, 0.0f});
         view.lighting.directional.color = {static_cast<float>(lightEntity->lightColor[0]),
             static_cast<float>(lightEntity->lightColor[1]), static_cast<float>(lightEntity->lightColor[2])};

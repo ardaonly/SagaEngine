@@ -244,6 +244,46 @@ struct RuntimeTriggerVolume
     std::string acceptedCategory;
 };
 
+/// Physics body for an entity with a Collider. Without one the collider is static.
+struct RuntimeRigidBody
+{
+    std::string bodyType = "Dynamic";  ///< Dynamic, Kinematic or Static.
+    double mass = 1.0;
+    double linearDamping = 0.01;
+    double angularDamping = 0.05;
+    double gravityScale = 1.0;
+    bool fixedRotation = false;
+
+    bool operator==(const RuntimeRigidBody&) const = default;
+};
+
+/// Collision shape. `size` is the full size of the shape's box: a sphere's
+/// diameter is size[0], a capsule's diameter is size[0] and its full height size[1].
+struct RuntimeCollider
+{
+    std::string shape = "Box";  ///< Box, Sphere or Capsule.
+    std::array<double, 3> size{1.0, 1.0, 1.0};
+    std::array<double, 3> center{0.0, 0.0, 0.0};
+    double friction = 0.5;
+    double restitution = 0.0;
+    bool isTrigger = false;
+    std::uint32_t layer = 0;  ///< 0..31.
+
+    bool operator==(const RuntimeCollider&) const = default;
+};
+
+/// Point or spot light. A spot shines along the entity's local -Y axis,
+/// like DirectionalLight.
+struct RuntimeLocalLight
+{
+    bool spot = false;
+    std::array<double, 3> color{1.0, 1.0, 1.0};
+    double intensity = 1.0;
+    double range = 10.0;
+    double innerConeDegrees = 20.0;  ///< Full cone angle at full brightness.
+    double outerConeDegrees = 30.0;  ///< Full cone angle where light reaches zero.
+};
+
 struct RuntimeScriptEventBinding
 {
     std::string eventType;
@@ -266,6 +306,9 @@ struct RuntimeSceneEntity
     std::optional<RuntimeTriggerParticipant> triggerParticipant;
     std::optional<RuntimeTriggerVolume> triggerVolume;
     std::vector<RuntimeScriptEventBinding> eventBindings;
+    std::optional<RuntimeRigidBody> rigidBody;
+    std::optional<RuntimeCollider> collider;
+    std::optional<RuntimeLocalLight> localLight;
     bool active = true;
     /// Drawn when true. A hidden entity still runs its behaviors.
     bool visible = true;

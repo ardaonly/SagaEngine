@@ -26,6 +26,7 @@
     "Gameplay.DevelopmentDiagnostics.CollectibleInstrumentation",
     "Gameplay.DevelopmentDiagnostics.CollectibleInstrumentationState",
     "GameObject",
+    "RaycastHit",
     "ScriptConfigurationPort",
     "ScriptContext",
     "ScriptInputPort",

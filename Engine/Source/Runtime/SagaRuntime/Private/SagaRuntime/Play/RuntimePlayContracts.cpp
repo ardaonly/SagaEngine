@@ -6,6 +6,7 @@
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -44,6 +45,13 @@ bool NonEmptyString(const Json& value, std::string_view name)
 {
     const auto iterator = value.find(std::string(name));
     return iterator != value.end() && iterator->is_string() && !iterator->get_ref<const std::string&>().empty();
+}
+
+/// A number field, or `fallback` when it is missing or not a number.
+double FiniteNumberOr(const Json& value, const char* name, double fallback)
+{
+    const auto iterator = value.find(name);
+    return iterator != value.end() && iterator->is_number() ? iterator->get<double>() : fallback;
 }
 
 template <std::size_t N>
@@ -748,6 +756,93 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                     legacy ? std::string{} : component["targetAttachmentId"].get<std::string>(),
                     component["namedActionId"].get<std::string>()});
             }
+            else if (type == "RigidBody" && sceneSchema == 2)
+            {
+                RuntimeRigidBody body;
+                const auto finite = [&](const char* name, double& out)
+                {
+                    out = FiniteNumberOr(component, name, std::numeric_limits<double>::quiet_NaN());
+                    return std::isfinite(out);
+                };
+                if (!ExactFields(component, {"angularDamping", "bodyType", "fixedRotation",
+                                              "gravityScale", "linearDamping", "mass", "type"}) ||
+                    !NonEmptyString(component, "bodyType") ||
+                    !finite("mass", body.mass) || !finite("linearDamping", body.linearDamping) ||
+                    !finite("angularDamping", body.angularDamping) ||
+                    !finite("gravityScale", body.gravityScale) ||
+                    !component["fixedRotation"].is_boolean() ||
+                    body.mass <= 0.0 || body.linearDamping < 0.0 || body.angularDamping < 0.0)
+                    result.diagnostics.push_back(Error("Runtime.Scene.RigidBodyInvalid",
+                        "RigidBody values are malformed or out of range.", entity.entityId));
+                else
+                {
+                    body.bodyType = component["bodyType"].get<std::string>();
+                    body.fixedRotation = component["fixedRotation"].get<bool>();
+                    if (body.bodyType != "Dynamic" && body.bodyType != "Kinematic" &&
+                        body.bodyType != "Static")
+                        result.diagnostics.push_back(Error("Runtime.Scene.RigidBodyInvalid",
+                            "RigidBody bodyType must be Dynamic, Kinematic, or Static.", entity.entityId));
+                    else entity.rigidBody = std::move(body);
+                }
+            }
+            else if (type == "Collider" && sceneSchema == 2)
+            {
+                RuntimeCollider collider;
+                const auto friction = FiniteNumberOr(component, "friction", -1.0);
+                const auto restitution = FiniteNumberOr(component, "restitution", -1.0);
+                const auto layer = FiniteNumberOr(component, "layer", -1.0);
+                if (!ExactFields(component, {"center", "friction", "isTrigger", "layer",
+                                              "restitution", "shape", "size", "type"}) ||
+                    !NonEmptyString(component, "shape") ||
+                    !NumberArray(component, "size", collider.size) ||
+                    !NumberArray(component, "center", collider.center) ||
+                    std::any_of(collider.size.begin(), collider.size.end(),
+                        [](const double value) { return !(value > 0.0); }) ||
+                    !std::isfinite(friction) || friction < 0.0 ||
+                    !std::isfinite(restitution) || restitution < 0.0 || restitution > 1.0 ||
+                    !std::isfinite(layer) || layer < 0.0 || layer > 31.0 || std::floor(layer) != layer ||
+                    !component["isTrigger"].is_boolean())
+                    result.diagnostics.push_back(Error("Runtime.Scene.ColliderInvalid",
+                        "Collider values are malformed or out of range.", entity.entityId));
+                else
+                {
+                    collider.shape = component["shape"].get<std::string>();
+                    collider.friction = friction;
+                    collider.restitution = restitution;
+                    collider.layer = static_cast<std::uint32_t>(layer);
+                    collider.isTrigger = component["isTrigger"].get<bool>();
+                    if (collider.shape != "Box" && collider.shape != "Sphere" && collider.shape != "Capsule")
+                        result.diagnostics.push_back(Error("Runtime.Scene.ColliderInvalid",
+                            "Collider shape must be Box, Sphere, or Capsule.", entity.entityId));
+                    else entity.collider = std::move(collider);
+                }
+            }
+            else if ((type == "PointLight" || type == "SpotLight") && sceneSchema == 2)
+            {
+                RuntimeLocalLight light;
+                light.spot = type == "SpotLight";
+                light.intensity = FiniteNumberOr(component, "intensity", -1.0);
+                light.range = FiniteNumberOr(component, "range", -1.0);
+                light.innerConeDegrees = light.spot ? FiniteNumberOr(component, "innerConeDegrees", -1.0) : 0.0;
+                light.outerConeDegrees = light.spot ? FiniteNumberOr(component, "outerConeDegrees", -1.0) : 1.0;
+                const bool shape = light.spot
+                    ? ExactFields(component, {"color", "innerConeDegrees", "intensity",
+                                               "outerConeDegrees", "range", "type"})
+                    : ExactFields(component, {"color", "intensity", "range", "type"});
+                if (!shape || !NumberArray(component, "color", light.color) ||
+                    std::any_of(light.color.begin(), light.color.end(), [](double value) { return value < 0.0; }) ||
+                    !std::isfinite(light.intensity) || light.intensity < 0.0 ||
+                    !std::isfinite(light.range) || light.range <= 0.0 ||
+                    !std::isfinite(light.innerConeDegrees) || !std::isfinite(light.outerConeDegrees) ||
+                    light.innerConeDegrees < 0.0 || light.outerConeDegrees <= light.innerConeDegrees ||
+                    light.outerConeDegrees >= 180.0)
+                    result.diagnostics.push_back(Error("Runtime.Scene.LocalLightInvalid",
+                        "Point or spot light values are malformed or out of range.", entity.entityId));
+                else if (entity.localLight)
+                    result.diagnostics.push_back(Error("Runtime.Scene.ComponentDuplicate",
+                        "An entity holds one point or spot light.", entity.entityId + "#" + type));
+                else entity.localLight = std::move(light);
+            }
             else if (type == "Camera")
             {
                 const auto fov = component.value("verticalFovDegrees", -1.0);
@@ -1205,8 +1300,9 @@ std::vector<RuntimeDiagnostic> ScriptActionBindingDispatcher::Dispatch(
 {
     std::vector<RuntimeDiagnostic> diagnostics;
     const auto iterator = bindings_.find(std::string(inputActionId));
-    if (iterator == bindings_.end())
-    { diagnostics.push_back(Error("Runtime.Binding.ActionUnbound", "Logical input action has no script binding.", std::string(inputActionId))); return diagnostics; }
+    // A key with no named action bound is not an error: scripts may poll it
+    // (Input.IsHeld for movement) or the game may not use it at all.
+    if (iterator == bindings_.end()) return diagnostics;
     for (const auto& binding : iterator->second)
         if (!target_.InvokeNamedAction(binding.behaviorModuleId, binding.namedActionId, binding.entityId))
             diagnostics.push_back(Error("Runtime.Binding.InvocationFailed", "Validated named action invocation failed.",

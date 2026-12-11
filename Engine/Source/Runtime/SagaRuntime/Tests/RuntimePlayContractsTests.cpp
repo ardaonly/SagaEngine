@@ -387,6 +387,9 @@ TEST(RuntimeSceneArtifactLoaderTests, ValidatesHashAndBuildsGenericActionBinding
     EXPECT_TRUE(dispatcher.Dispatch("Interact").empty());
     EXPECT_EQ(target.invoked, "Game.Door:Interact:door");
     EXPECT_EQ(dispatcher.DispatchCount(), 1U);
+    // A key nobody bound (movement a script polls, say) is ignored, not fatal.
+    EXPECT_TRUE(dispatcher.Dispatch("MoveForward").empty());
+    EXPECT_EQ(dispatcher.DispatchCount(), 1U);
 
     auto tampered = Json::parse(ArtifactBytes("game.scene", "runtime.scene", ScenePayload()));
     tampered["payload"]["entities"][0]["name"] = "Changed";
@@ -544,6 +547,98 @@ TEST(RuntimeSceneArtifactLoaderTests, RejectsDuplicateIdsMissingParentsAndCycles
     result = LoadRuntimeSceneArtifact(path);
     EXPECT_TRUE(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
         [](const auto& diagnostic) { return diagnostic.code == "Runtime.Scene.ParentCycle"; }));
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+}
+
+namespace
+{
+Json PhysicsScenePayload()
+{
+    auto payload = ScenePayload();
+    payload["schemaVersion"] = 2;
+    auto& components = payload["entities"][0]["components"];
+    components = Json::array({components[0]});  // keep the Transform only
+    components.push_back({{"angularDamping", 0.1}, {"bodyType", "Dynamic"},
+        {"fixedRotation", true}, {"gravityScale", 0.5}, {"linearDamping", 0.02},
+        {"mass", 3.0}, {"type", "RigidBody"}});
+    components.push_back({{"center", {0, 0.5, 0}}, {"friction", 0.8}, {"isTrigger", false},
+        {"layer", 4}, {"restitution", 0.25}, {"shape", "Capsule"}, {"size", {1, 2, 1}},
+        {"type", "Collider"}});
+    components.push_back({{"color", {1, 0.5, 0.25}}, {"innerConeDegrees", 30},
+        {"intensity", 4}, {"outerConeDegrees", 45}, {"range", 12}, {"type", "SpotLight"}});
+    return payload;
+}
+
+bool HasDiagnostic(const ArtifactLoadResult<RuntimeSceneArtifact>& result, std::string_view code)
+{
+    return std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+        [&](const auto& diagnostic) { return diagnostic.code == code; });
+}
+} // namespace
+
+TEST(RuntimeSceneArtifactLoaderTests, ReadsRigidBodyColliderAndSpotLight)
+{
+    const auto root = Temporary("scene-physics");
+    const auto path = root / "scene.json";
+    Write(path, ArtifactBytes("game.scene", "runtime.scene", PhysicsScenePayload()));
+    const auto loaded = LoadRuntimeSceneArtifact(path);
+    ASSERT_TRUE(loaded.Succeeded()) << loaded.diagnostics.front().code;
+    const auto& entity = loaded.value->entities.front();
+    ASSERT_TRUE(entity.rigidBody && entity.collider && entity.localLight);
+    EXPECT_EQ(entity.rigidBody->bodyType, "Dynamic");
+    EXPECT_DOUBLE_EQ(entity.rigidBody->mass, 3.0);
+    EXPECT_TRUE(entity.rigidBody->fixedRotation);
+    EXPECT_DOUBLE_EQ(entity.rigidBody->gravityScale, 0.5);
+    EXPECT_EQ(entity.collider->shape, "Capsule");
+    EXPECT_EQ(entity.collider->layer, 4u);
+    EXPECT_DOUBLE_EQ(entity.collider->size[1], 2.0);
+    EXPECT_DOUBLE_EQ(entity.collider->center[1], 0.5);
+    EXPECT_DOUBLE_EQ(entity.collider->restitution, 0.25);
+    EXPECT_TRUE(entity.localLight->spot);
+    EXPECT_DOUBLE_EQ(entity.localLight->outerConeDegrees, 45.0);
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+}
+
+TEST(RuntimeSceneArtifactLoaderTests, RejectsMalformedPhysicsAndLightComponents)
+{
+    const auto root = Temporary("scene-physics-invalid");
+    const auto path = root / "scene.json";
+    const auto load = [&](Json payload)
+    {
+        Write(path, ArtifactBytes("game.scene", "runtime.scene", std::move(payload)));
+        return LoadRuntimeSceneArtifact(path);
+    };
+
+    auto schemaOne = PhysicsScenePayload();
+    schemaOne.erase("schemaVersion");
+    EXPECT_FALSE(load(schemaOne).Succeeded());
+
+    auto badBody = PhysicsScenePayload();
+    badBody["entities"][0]["components"][1]["bodyType"] = "Floating";
+    EXPECT_TRUE(HasDiagnostic(load(badBody), "Runtime.Scene.RigidBodyInvalid"));
+    auto noMass = PhysicsScenePayload();
+    noMass["entities"][0]["components"][1]["mass"] = 0;
+    EXPECT_TRUE(HasDiagnostic(load(noMass), "Runtime.Scene.RigidBodyInvalid"));
+
+    auto badShape = PhysicsScenePayload();
+    badShape["entities"][0]["components"][2]["shape"] = "Cone";
+    EXPECT_TRUE(HasDiagnostic(load(badShape), "Runtime.Scene.ColliderInvalid"));
+    auto badLayer = PhysicsScenePayload();
+    badLayer["entities"][0]["components"][2]["layer"] = 32;
+    EXPECT_TRUE(HasDiagnostic(load(badLayer), "Runtime.Scene.ColliderInvalid"));
+    auto extraField = PhysicsScenePayload();
+    extraField["entities"][0]["components"][2]["radius"] = 1;
+    EXPECT_TRUE(HasDiagnostic(load(extraField), "Runtime.Scene.ColliderInvalid"));
+
+    auto badCone = PhysicsScenePayload();
+    badCone["entities"][0]["components"][3]["innerConeDegrees"] = 60;
+    EXPECT_TRUE(HasDiagnostic(load(badCone), "Runtime.Scene.LocalLightInvalid"));
+    auto twoLights = PhysicsScenePayload();
+    twoLights["entities"][0]["components"].push_back({{"color", {1, 1, 1}},
+        {"intensity", 1}, {"range", 5}, {"type", "PointLight"}});
+    EXPECT_TRUE(HasDiagnostic(load(twoLights), "Runtime.Scene.ComponentDuplicate"));
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);
 }

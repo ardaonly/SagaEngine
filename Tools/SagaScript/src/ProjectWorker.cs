@@ -688,6 +688,13 @@ internal static class ProjectWorker
                         }
                         if (target.ContainingType.ToDisplayString() ==
                                 "SagaEngine.Scripting.ScriptWorld" &&
+                            target.Name == "Raycast")
+                        {
+                            entityCapabilities.Add("World.Physics.ReadWrite");
+                            continue;
+                        }
+                        if (target.ContainingType.ToDisplayString() ==
+                                "SagaEngine.Scripting.ScriptWorld" &&
                             target.Name == "Query")
                         {
                             entityCapabilities.Add("Gameplay.World.FindEntity");
@@ -1079,7 +1086,10 @@ internal static class ProjectWorker
         "Position" or "Rotation" or "Scale" or "Move" or "Rotate" or
             "TryGetPosition" or "TrySetPosition" or "Positions" or "SetPositions" =>
             "World.Transform.ReadWrite",
-        "Visible" or "Color" => "World.Appearance.ReadWrite",
+        "Visible" or "Color" or "LightColor" or "LightIntensity" or "LightRange" or "SpotAngle" =>
+            "World.Appearance.ReadWrite",
+        "Velocity" or "AngularVelocity" or "AddForce" or "AddImpulse" or "AddTorque" or "Raycast" =>
+            "World.Physics.ReadWrite",
         "Active" or "TryGetActive" or "TrySetActive" => "Gameplay.Entity.Active",
         "Destroy" => "Gameplay.World.DestroyEntity",
         _ => null,

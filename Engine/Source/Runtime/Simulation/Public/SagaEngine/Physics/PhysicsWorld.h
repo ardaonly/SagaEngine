@@ -4,21 +4,28 @@
 ///
 /// Layer  : SagaEngine / Physics
 /// Purpose: PhysicsWorld is the public API for the physics subsystem.  It
-///          manages a flat array of rigid bodies, runs broadphase + narrowphase
-///          each step, applies gravity and impulses, and exposes raycasting.
+///          owns the rigid bodies, runs broadphase + narrowphase each step,
+///          solves contacts with friction and rotation, and answers queries.
 ///
 /// Design rules:
-///   - Single-threaded step.  The world is ticked once per gameplay frame.
-///   - Flat body storage with reusable slots and opaque, non-recycled handles.
-///   - Sweep-and-prune on X with stable slot ordering for contact resolution.
+///   - Single-threaded step.  The world is ticked at a fixed rate.
+///   - Bodies live in a flat vector; a handle → slot table makes lookups
+///     O(1). Removed slots are reused lowest first; handles never are.
+///   - Broadphase is sort-and-sweep on the X axis, so thousands of bodies
+///     cost O(n log n) instead of O(n²).
+///   - Contact solving is sequential impulses with warm starting: up to four
+///     points per touching pair, Coulomb friction on two tangents.
+///   - Bodies that stay still fall asleep and cost nothing until something
+///     touches them, a force is applied or they are moved.
 
 #pragma once
 
 #include "SagaEngine/Physics/PhysicsTypes.h"
 
+#include <array>
 #include <cstdint>
-#include <vector>
 #include <unordered_map>
+#include <vector>
 
 namespace SagaEngine::Physics
 {
@@ -26,10 +33,15 @@ namespace SagaEngine::Physics
 /// Configuration for the physics simulation.
 struct PhysicsWorldConfig
 {
-    float gravity         = kDefaultGravity;   ///< Y-axis gravity (m/s²).
-    int   solverIterations = 4;                ///< Position correction iterations.
+    float gravity          = kDefaultGravity;  ///< Y-axis gravity (m/s²).
+    int   solverIterations = 8;                ///< Velocity solver iterations per step.
     float maxPenetration   = 0.01f;            ///< Allowed overlap before correction.
-    float baumgarte       = 0.2f;             ///< Position correction strength.
+    float baumgarte        = 0.2f;             ///< Position correction strength.
+    float maxCorrectionSpeed = 4.0f;           ///< Cap on push-out speed (m/s) for deep overlaps.
+    bool  enableSleeping   = true;
+    float sleepLinearSpeed  = 0.08f;           ///< m/s below which a body may sleep.
+    float sleepAngularSpeed = 0.08f;           ///< rad/s below which a body may sleep.
+    float timeToSleep       = 0.5f;            ///< Seconds still before sleeping.
 };
 
 class PhysicsWorld
@@ -49,21 +61,41 @@ public:
     /// Add a body to the world.  Returns its handle.
     [[nodiscard]] BodyId AddBody(const RigidBodyDesc& desc);
 
-    /// Remove a body (mark inactive, slot reused later).
+    /// Remove a body (slot reused later).
     void RemoveBody(BodyId id);
 
     /// Get mutable body state.  Returns nullptr if id is invalid/removed.
+    /// Writing position/velocity directly does not wake a sleeping body;
+    /// prefer the setters below.
     [[nodiscard]] RigidBody*       GetBody(BodyId id) noexcept;
     [[nodiscard]] const RigidBody* GetBody(BodyId id) const noexcept;
 
     /// Set the position of a kinematic body directly (teleport).
     void SetKinematicTarget(BodyId id, const Math::Vec3& position);
 
+    /// Teleport any body. Wakes it and the bodies it touched.
+    void SetTransform(BodyId id, const Math::Vec3& position, const Math::Quat& rotation);
+
+    void SetLinearVelocity(BodyId id, const Math::Vec3& velocity);
+    void SetAngularVelocity(BodyId id, const Math::Vec3& angularVelocity);
+
     /// Apply a force (in Newtons) to a dynamic body for this step.
     void ApplyForce(BodyId id, const Math::Vec3& force);
 
+    /// Apply a force at a world-space point; produces torque too.
+    void ApplyForceAtPoint(BodyId id, const Math::Vec3& force, const Math::Vec3& point);
+
+    /// Apply a torque (N·m) for this step.
+    void ApplyTorque(BodyId id, const Math::Vec3& torque);
+
     /// Apply an instantaneous impulse (velocity change = impulse * invMass).
     void ApplyImpulse(BodyId id, const Math::Vec3& impulse);
+
+    /// Apply an impulse at a world-space point; changes spin too.
+    void ApplyImpulseAtPoint(BodyId id, const Math::Vec3& impulse, const Math::Vec3& point);
+
+    /// Wake a sleeping body.
+    void WakeBody(BodyId id);
 
     // ── Simulation ───────────────────────────────────────────────────────────
 
@@ -72,43 +104,106 @@ public:
 
     // ── Queries ──────────────────────────────────────────────────────────────
 
+<<<<<<< ours
     /// Closest hit strictly below maxDistance in world units. Inside a sphere
     /// or capsule, return the first exit. Inside a box, return t = 0. Non-finite
     /// inputs for origin or direction and directions shorter than 1e-8 miss.
+=======
+    /// Cast a ray and return the closest hit (every body, triggers included).
+>>>>>>> theirs
     [[nodiscard]] RaycastHit Raycast(const Math::Vec3& origin,
                                       const Math::Vec3& direction,
                                       float maxDistance = 1000.0f) const;
 
+    /// Cast a ray against the bodies the filter allows.
+    [[nodiscard]] RaycastHit Raycast(const Math::Vec3& origin,
+                                      const Math::Vec3& direction,
+                                      float maxDistance,
+                                      const QueryFilter& filter) const;
+
+    /// Bodies whose shape overlaps the sphere. Appends to `out`; returns count added.
+    std::uint32_t OverlapSphere(const Math::Vec3& centre,
+                                float radius,
+                                std::vector<BodyId>& out,
+                                const QueryFilter& filter = {}) const;
+
     // ── Diagnostics ──────────────────────────────────────────────────────────
 
     [[nodiscard]] std::uint32_t BodyCount()    const noexcept { return m_activeCount; }
+    [[nodiscard]] std::uint32_t SleepingBodyCount() const noexcept;
     [[nodiscard]] std::uint32_t ContactCount() const noexcept { return static_cast<std::uint32_t>(m_contacts.size()); }
+    [[nodiscard]] std::uint32_t BroadphasePairCount() const noexcept { return static_cast<std::uint32_t>(m_pairs.size()); }
     [[nodiscard]] float         LastStepMs()   const noexcept { return m_lastStepMs; }
 
     /// Access the contact list from the last Step() for event processing.
+    /// One entry per touching pair, triggers included.
     [[nodiscard]] const std::vector<Contact>& GetContacts() const noexcept { return m_contacts; }
 
+    /// Up to four solver points for one touching pair, plus the solver's
+    /// per-point scratch data. Internal; public only so the implementation
+    /// file can name it.
+    struct Manifold
+    {
+        std::uint32_t slotA = 0;
+        std::uint32_t slotB = 0;
+        std::uint32_t contactIndex = 0;            ///< Entry in GetContacts().
+        Math::Vec3    normal{ 0.0f, 1.0f, 0.0f };  ///< A → B.
+        Math::Vec3    tangents[2]{};
+        float         friction = 0.5f;
+        float         restitution = 0.0f;
+        std::uint32_t pointCount = 0;
+        Math::Vec3    points[4]{};
+        float         depths[4]{};
+        Math::Vec3    rA[4]{};
+        Math::Vec3    rB[4]{};
+        float         normalMass[4]{};
+        float         tangentMass[4][2]{};
+        float         velocityBias[4]{};
+        float         normalImpulse[4]{};
+        float         tangentImpulse[4][2]{};
+    };
+
 private:
+    struct CachedPoint
+    {
+        Math::Vec3 point{};
+        float normalImpulse = 0.0f;
+        float tangentImpulse[2]{};
+    };
+    struct CachedManifold
+    {
+        std::uint32_t count = 0;
+        CachedPoint   points[4]{};
+        std::uint64_t stepIndex = 0;
+    };
+
     void IntegrateVelocities(float dt);
     void Broadphase();
     void Narrowphase();
     void SolveContacts(float dt);
     void IntegratePositions(float dt);
+    void UpdateSleep(float dt);
+    void WakeSlot(std::uint32_t slot) noexcept;
+    void WakeOverlapping(std::uint32_t slot);
+    void ComputeInertia(std::uint32_t slot) noexcept;
+    [[nodiscard]] std::int64_t SlotOf(BodyId id) const noexcept;
 
     PhysicsWorldConfig       m_config;
     std::vector<RigidBody>   m_bodies;
-    struct SweepEntry
-    {
-        Math::Vec3 min, max;
-        std::uint32_t slot;
-    };
-    std::vector<SweepEntry> m_sweep;
-    std::vector<std::size_t> m_freeSlots;
-    std::unordered_map<BodyId, std::size_t> m_slots;
+    std::unordered_map<BodyId, std::uint32_t> m_slotOfId;  ///< Live handles only.
+    std::vector<std::uint32_t> m_freeSlots;
+    std::vector<std::array<float, 9>> m_invInertiaWorld;  ///< Per slot, row-major.
+    std::vector<std::uint8_t> m_wakeTouching;  ///< Per slot: moved by hand, wake what it touches.
     std::vector<Contact>     m_contacts;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> m_pairs;  ///< Broadphase output.
+    std::vector<Manifold>    m_manifolds;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> m_pairs;  ///< Broadphase output (slots).
+    std::vector<Math::Vec3>  m_aabbMin;      ///< Per slot, rebuilt each step.
+    std::vector<Math::Vec3>  m_aabbMax;
+    std::vector<std::uint32_t> m_sweep;      ///< Slots sorted by AABB min x.
+    std::unordered_map<std::uint64_t, CachedManifold> m_contactCache;  ///< Warm-start impulses.
     std::uint32_t            m_nextId      = 1;
     std::uint32_t            m_activeCount = 0;
+    std::uint64_t            m_stepIndex   = 0;
     float                    m_lastStepMs  = 0.0f;
 };
 

@@ -200,6 +200,83 @@
       "visibility": "Public"
     },
     {
+      "apiId": "GameObject.Velocity",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.Velocity",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.AngularVelocity",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.AngularVelocity",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.AddForce",
+      "documentationId": "M:SagaEngine.Scripting.GameObject.AddForce(SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.AddImpulse",
+      "documentationId": "M:SagaEngine.Scripting.GameObject.AddImpulse(SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.AddTorque",
+      "documentationId": "M:SagaEngine.Scripting.GameObject.AddTorque(SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.Raycast",
+      "documentationId": "M:SagaEngine.Scripting.GameObject.Raycast(SagaEngine.Scripting.Vector3,System.Single,SagaEngine.Scripting.RaycastHit@)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.LightColor",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.LightColor",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.LightIntensity",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.LightIntensity",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.LightRange",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.LightRange",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "GameObject.SpotAngle",
+      "documentationId": "P:SagaEngine.Scripting.GameObject.SpotAngle",
+      "blockProjection": "Supported",
+      "capability": "World.Appearance.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RaycastHit",
+      "documentationId": "T:SagaEngine.Scripting.RaycastHit",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "visibility": "Public"
+    },
+    {
       "apiId": "ScriptWorld.Find",
       "documentationId": "M:SagaEngine.Scripting.ScriptWorld.Find(System.String)",
       "blockProjection": "Supported",
@@ -211,6 +288,13 @@
       "documentationId": "M:SagaEngine.Scripting.ScriptWorld.Spawn(System.String)",
       "blockProjection": "Supported",
       "capability": "Gameplay.World.CreateEntity",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptWorld.Raycast",
+      "documentationId": "M:SagaEngine.Scripting.ScriptWorld.Raycast(SagaEngine.Scripting.Vector3,SagaEngine.Scripting.Vector3,System.Single,SagaEngine.Scripting.RaycastHit@)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
       "visibility": "Public"
     },
     {

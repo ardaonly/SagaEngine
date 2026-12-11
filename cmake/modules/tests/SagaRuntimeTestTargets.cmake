@@ -3,6 +3,7 @@
     add_executable(SagaRuntimeVisibleSliceTests
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeVisibleSliceTests.cpp
         ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimeSessionOwnershipTests.cpp
+        ${SAGA_ROOT}/Engine/Source/Programs/SagaRuntime/Tests/RuntimePhysicsSessionTests.cpp
     )
     target_link_libraries(SagaRuntimeVisibleSliceTests PRIVATE
         SagaEngine
@@ -363,6 +364,7 @@
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostPerformanceTests.hpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostHighLevelTests.hpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostLowLevelTests.hpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostPhysicsTests.hpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHost.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCallbacks.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCoreClr.cpp

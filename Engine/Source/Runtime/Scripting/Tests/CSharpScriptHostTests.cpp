@@ -591,6 +591,113 @@ public:
         return entities_.at(entity.value).color;
     }
 
+    ScriptEntityCreateResult FindEntity(const std::string& name) const override
+    {
+        ScriptEntityCreateResult result;
+        for (const auto& [handle, state] : entities_)
+        {
+            if (state.name != name) continue;
+            result.entity.value = handle;
+            result.succeeded = true;
+        }
+        return result;
+    }
+
+    // Physics: every entity is a body; a wall at x = wall stops rays along +X.
+    ScriptHostOperationResult SetPhysicsVector(const ScriptEntityHandle entity,
+        const SagaEngine::Scripting::ScriptPhysicsVector which,
+        const ScriptVector3 value) override
+    {
+        return Modify(entity, [&](EntityState& state)
+        { (which == SagaEngine::Scripting::ScriptPhysicsVector::Velocity
+               ? state.velocity : state.angularVelocity) = value; });
+    }
+
+    ScriptEntityVector3Result GetPhysicsVector(const ScriptEntityHandle entity,
+        const SagaEngine::Scripting::ScriptPhysicsVector which) const override
+    {
+        ScriptEntityVector3Result result;
+        if (const auto* state = Find(entity))
+        {
+            result.value = which == SagaEngine::Scripting::ScriptPhysicsVector::Velocity
+                ? state->velocity : state->angularVelocity;
+            result.succeeded = true;
+        }
+        return result;
+    }
+
+    ScriptHostOperationResult ApplyForce(const ScriptEntityHandle entity,
+        const SagaEngine::Scripting::ScriptForceMode mode,
+        const ScriptVector3 value) override
+    {
+        return Modify(entity, [&](EntityState& state)
+        { state.pushes.emplace_back(mode, value); });
+    }
+
+    SagaEngine::Scripting::ScriptRaycastResult Raycast(const ScriptVector3 origin,
+        const ScriptVector3 direction, const float maxDistance,
+        const ScriptEntityHandle ignore) const override
+    {
+        SagaEngine::Scripting::ScriptRaycastResult result;
+        result.succeeded = true;
+        rayIgnores_.push_back(ignore.value);
+        for (const auto& [handle, state] : entities_)
+        {
+            if (handle == ignore.value || state.name != "wall" || direction.x <= 0.0F) continue;
+            const float distance = (state.position.x - origin.x) / direction.x;
+            if (distance < 0.0F || distance > maxDistance) continue;
+            result.hit = true;
+            result.entity.value = handle;
+            result.point = ScriptVector3{state.position.x, origin.y, origin.z};
+            result.normal = ScriptVector3{-1.0F, 0.0F, 0.0F};
+            result.distance = distance;
+        }
+        return result;
+    }
+
+    // Lights: only entities named "lamp" carry one.
+    ScriptHostOperationResult SetLight(const ScriptEntityHandle entity,
+        const SagaEngine::Scripting::ScriptLight& light) override
+    {
+        const auto* state = Find(entity);
+        if (state == nullptr || state->name != "lamp") return {};
+        return Modify(entity, [&](EntityState& changed) { changed.light = light; });
+    }
+
+    SagaEngine::Scripting::ScriptLightResult GetLight(const ScriptEntityHandle entity) const override
+    {
+        SagaEngine::Scripting::ScriptLightResult result;
+        if (const auto* state = Find(entity); state != nullptr && state->name == "lamp")
+        {
+            result.light = state->light;
+            result.succeeded = true;
+        }
+        return result;
+    }
+
+    [[nodiscard]] ScriptVector3 Velocity(const ScriptEntityHandle entity) const
+    {
+        return entities_.at(entity.value).velocity;
+    }
+
+    [[nodiscard]] ScriptVector3 AngularVelocity(const ScriptEntityHandle entity) const
+    {
+        return entities_.at(entity.value).angularVelocity;
+    }
+
+    [[nodiscard]] const std::vector<std::pair<SagaEngine::Scripting::ScriptForceMode, ScriptVector3>>&
+    Pushes(const ScriptEntityHandle entity) const
+    {
+        return entities_.at(entity.value).pushes;
+    }
+
+    [[nodiscard]] SagaEngine::Scripting::ScriptLight Light(const ScriptEntityHandle entity) const
+    {
+        return entities_.at(entity.value).light;
+    }
+
+    [[nodiscard]] const std::vector<std::uint64_t>& RayIgnores() const noexcept { return rayIgnores_; }
+
 private:
     struct EntityState
     {
@@ -600,6 +707,10 @@ private:
         ScriptVector3 scale{1.0F, 1.0F, 1.0F};
         bool visible = true;
         ScriptColor color;
+        ScriptVector3 velocity;
+        ScriptVector3 angularVelocity;
+        std::vector<std::pair<SagaEngine::Scripting::ScriptForceMode, ScriptVector3>> pushes;
+        SagaEngine::Scripting::ScriptLight light{ScriptColor{}, 1.0F, 8.0F, 30.0F, 45.0F};
     };
 
     [[nodiscard]] const EntityState* Find(const ScriptEntityHandle entity) const
@@ -622,6 +733,7 @@ private:
     std::uint64_t nextEntityHandle_ = 1;
     ScriptEntityHandle lastCreatedEntity_;
     std::unordered_map<std::uint64_t, EntityState> entities_;
+    mutable std::vector<std::uint64_t> rayIgnores_;
 };
 
 [[nodiscard]] ScriptInstanceCreateRequest MakeInstanceRequest(
@@ -670,6 +782,7 @@ private:
 #include "CSharpScriptHostHighLevelTests.hpp"
 #include "CSharpScriptHostLowLevelTests.hpp"
 #include "CSharpScriptHostTwoDepthsTests.hpp"
+#include "CSharpScriptHostPhysicsTests.hpp"
 
 TEST(CSharpScriptHostTests, MinimalManagedScriptLoadsAndRunsLifecycle)
 {

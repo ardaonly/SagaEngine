@@ -14,6 +14,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeLaunchSession.h
         Private/RuntimeArtifactSession.cpp
         Private/RuntimeArtifactSession.h
+        Private/RuntimePhysicsSession.cpp
+        Private/RuntimePhysicsSession.h
         Private/RuntimeRenderSession.cpp
         Private/RuntimeRenderSession.h
         Private/RuntimeScriptSession.cpp

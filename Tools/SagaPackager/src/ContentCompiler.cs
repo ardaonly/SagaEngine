@@ -508,6 +508,58 @@ internal static class ContentCompiler
                                 "TriggerVolume requires finite positive box bounds[3], enabled, and acceptedCategory."));
                         components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
+                    case "RigidBody" when sceneSchema == 2:
+                        RejectUnknown(component, entityId + "#RigidBody",
+                            ["type", "bodyType", "mass", "linearDamping", "angularDamping", "gravityScale", "fixedRotation"], diagnostics);
+                        var bodyType = String(component, "bodyType", entityId, diagnostics);
+                        var mass = Number(component, "mass", entityId, diagnostics);
+                        var linearDamping = Number(component, "linearDamping", entityId, diagnostics);
+                        var angularDamping = Number(component, "angularDamping", entityId, diagnostics);
+                        var gravityScale = Number(component, "gravityScale", entityId, diagnostics);
+                        if (bodyType is not ("Dynamic" or "Kinematic" or "Static") || !(mass > 0) ||
+                            !(linearDamping >= 0) || !(angularDamping >= 0) || !double.IsFinite(gravityScale) ||
+                            !component.TryGetProperty("fixedRotation", out var fixedRotation) ||
+                            fixedRotation.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                            diagnostics.Add(Error("Scene.Component.RigidBodyInvalid", entityId,
+                                "RigidBody requires Dynamic, Kinematic or Static, mass > 0, non-negative damping, finite gravityScale and fixedRotation."));
+                        components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
+                        break;
+                    case "Collider" when sceneSchema == 2:
+                        RejectUnknown(component, entityId + "#Collider",
+                            ["type", "shape", "size", "center", "friction", "restitution", "isTrigger", "layer"], diagnostics);
+                        var colliderShape = String(component, "shape", entityId, diagnostics);
+                        var colliderSize = NumberArray(component, "size", entityId, diagnostics);
+                        var colliderCenter = NumberArray(component, "center", entityId, diagnostics);
+                        var friction = Number(component, "friction", entityId, diagnostics);
+                        var restitution = Number(component, "restitution", entityId, diagnostics);
+                        var layer = Number(component, "layer", entityId, diagnostics);
+                        if (colliderShape is not ("Box" or "Sphere" or "Capsule") ||
+                            colliderSize.Count != 3 || colliderSize.Any(number => !(number > 0)) ||
+                            colliderCenter.Count != 3 || !(friction >= 0) || !(restitution >= 0 && restitution <= 1) ||
+                            !(layer >= 0 && layer <= 31) || System.Math.Floor(layer) != layer ||
+                            !component.TryGetProperty("isTrigger", out var isTrigger) ||
+                            isTrigger.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                            diagnostics.Add(Error("Scene.Component.ColliderInvalid", entityId,
+                                "Collider requires Box, Sphere or Capsule, positive size[3], center[3], friction >= 0, restitution 0..1, isTrigger and layer 0..31."));
+                        components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
+                        break;
+                    case "PointLight" when sceneSchema == 2:
+                    case "SpotLight" when sceneSchema == 2:
+                        var spot = type == "SpotLight";
+                        RejectUnknown(component, entityId + "#" + type, spot
+                            ? ["type", "color", "intensity", "range", "innerConeDegrees", "outerConeDegrees"]
+                            : ["type", "color", "intensity", "range"], diagnostics);
+                        var localColor = NumberArray(component, "color", entityId, diagnostics);
+                        var localIntensity = Number(component, "intensity", entityId, diagnostics);
+                        var range = Number(component, "range", entityId, diagnostics);
+                        var inner = spot ? Number(component, "innerConeDegrees", entityId, diagnostics) : 0;
+                        var outer = spot ? Number(component, "outerConeDegrees", entityId, diagnostics) : 1;
+                        if (localColor.Count != 3 || localColor.Any(item => item < 0) || !(localIntensity >= 0) ||
+                            !(range > 0) || !(inner >= 0) || !(outer > inner) || !(outer < 180))
+                            diagnostics.Add(Error("Scene.Component.LocalLightInvalid", entityId,
+                                "Point and spot lights require non-negative color[3] and intensity, range > 0, and for spots full cone angles 0 <= inner < outer < 180 degrees."));
+                        components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
+                        break;
                     case "ScriptEventBinding" when sceneSchema == 2:
                         var legacyEventBinding = component.TryGetProperty("behaviorTypeId", out _);
                         RejectUnknown(component, entityId + "#ScriptEventBinding", legacyEventBinding

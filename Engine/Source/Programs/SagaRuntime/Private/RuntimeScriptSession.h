@@ -12,6 +12,7 @@
 
 namespace SagaRuntimeApp
 {
+class RuntimePhysicsSession;
 
 class RuntimeScriptWorld final : public SagaEngine::Scripting::ISagaScriptWorld
 {
@@ -63,6 +64,29 @@ public:
     [[nodiscard]] bool IsDestroyed(std::size_t index) const noexcept
     { return index < destroyed_.size() && destroyed_[index]; }
 
+    /// Physics calls from scripts go to this session; without one they fail.
+    void AttachPhysics(RuntimePhysicsSession* physics) noexcept { physics_ = physics; }
+    SagaEngine::Scripting::ScriptHostOperationResult SetPhysicsVector(
+        SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptPhysicsVector kind,
+        SagaEngine::Scripting::ScriptVector3 value) override;
+    SagaEngine::Scripting::ScriptEntityVector3Result GetPhysicsVector(
+        SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptPhysicsVector kind) const override;
+    SagaEngine::Scripting::ScriptHostOperationResult ApplyForce(
+        SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptForceMode mode,
+        SagaEngine::Scripting::ScriptVector3 value) override;
+    SagaEngine::Scripting::ScriptRaycastResult Raycast(
+        SagaEngine::Scripting::ScriptVector3 origin,
+        SagaEngine::Scripting::ScriptVector3 direction, float maxDistance,
+        SagaEngine::Scripting::ScriptEntityHandle ignore) const override;
+    SagaEngine::Scripting::ScriptHostOperationResult SetLight(
+        SagaEngine::Scripting::ScriptEntityHandle entity,
+        const SagaEngine::Scripting::ScriptLight& light) override;
+    SagaEngine::Scripting::ScriptLightResult GetLight(
+        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
+
 private:
     /// Scene index of a live entity, or the entity count when the handle is
     /// invalid or destroyed.
@@ -72,6 +96,7 @@ private:
     SagaRuntime::Play::RuntimeSceneArtifact scene_;
     std::map<std::string, std::size_t> byId_;
     std::vector<bool> destroyed_;
+    RuntimePhysicsSession* physics_ = nullptr;
 };
 
 class RuntimeScriptInputPort final : public SagaEngine::Scripting::ISagaScriptInputPort

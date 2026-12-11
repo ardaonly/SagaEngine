@@ -11,7 +11,10 @@
 ///   - Shapes are value types — small, copyable, no heap allocs.
 ///   - RigidBody carries both physical properties (mass, restitution)
 ///     and the current simulation state (position, velocity).
-///   - Contact manifold is minimal: one point per pair per frame.
+///   - Shapes follow the body's rotation: boxes are oriented boxes and
+///     capsules lie along the body's local Y axis.
+///   - The solver works on up to four contact points per pair; GetContacts()
+///     still reports one summary Contact per touching pair.
 ///   - No inheritance — collision dispatch uses shape type enum + switch.
 
 #pragma once
@@ -43,8 +46,8 @@ enum class BodyType : std::uint8_t
 enum class ShapeType : std::uint8_t
 {
     Sphere  = 0,
-    Box     = 1,   ///< Axis-aligned bounding box (AABB) in local space.
-    Capsule = 2,   ///< Vertical capsule (Y-axis aligned).
+    Box     = 1,   ///< Box defined by half-extents, rotated with the body.
+    Capsule = 2,   ///< Capsule along the body's local Y axis.
 };
 
 /// A collision shape attached to a rigid body.  Always defined in the
@@ -108,7 +111,14 @@ struct RigidBodyDesc
     float          restitution = 0.3f;       ///< Bounciness [0, 1].
     float          friction    = 0.5f;       ///< Surface friction [0, 1].
     float          linearDamping = 0.01f;    ///< Per-second velocity decay.
+    float          angularDamping = 0.05f;   ///< Per-second spin decay.
+    Math::Vec3     angularVelocity{ 0.0f, 0.0f, 0.0f };  ///< Radians per second.
+    float          gravityScale = 1.0f;      ///< 0 = floats, 1 = normal gravity.
+    bool           fixedRotation = false;    ///< Never rotates (characters).
+    bool           allowSleep  = true;       ///< May fall asleep when at rest.
     bool           isTrigger   = false;      ///< Triggers generate events but no response.
+    std::uint32_t  collisionLayer = 1u;      ///< Bit this body belongs to.
+    std::uint32_t  collisionMask  = ~0u;     ///< Layers this body collides with.
     std::uint32_t  userData    = 0;          ///< Gameplay tag — the world doesn't interpret this.
 };
 
@@ -125,12 +135,23 @@ struct RigidBody
     Math::Quat     rotation   = Math::Quat::Identity();
     Math::Vec3     velocity   { 0.0f, 0.0f, 0.0f };
     Math::Vec3     force      { 0.0f, 0.0f, 0.0f };  ///< Accumulated force for this step.
+    Math::Vec3     angularVelocity{ 0.0f, 0.0f, 0.0f };
+    Math::Vec3     torque     { 0.0f, 0.0f, 0.0f };  ///< Accumulated torque for this step.
+    Math::Vec3     invInertiaLocal{ 0.0f, 0.0f, 0.0f };  ///< Diagonal, body space.
     float          invMass    = 1.0f;       ///< 0 for static/kinematic bodies.
     float          restitution= 0.3f;
     float          friction   = 0.5f;
     float          linearDamping = 0.01f;
+    float          angularDamping = 0.05f;
+    float          gravityScale = 1.0f;
+    float          sleepTimer = 0.0f;       ///< Seconds spent nearly still.
     bool           isTrigger  = false;
-    bool           active     = true;       ///< False = removed / sleeping.
+    bool           fixedRotation = false;
+    bool           allowSleep = true;
+    bool           asleep     = false;      ///< Skipped by integration until woken.
+    bool           active     = true;       ///< False = removed.
+    std::uint32_t  collisionLayer = 1u;
+    std::uint32_t  collisionMask  = ~0u;
     std::uint32_t  userData   = 0;
 };
 
@@ -144,6 +165,7 @@ struct Contact
     Math::Vec3 point  { 0.0f, 0.0f, 0.0f };   ///< World-space contact point.
     Math::Vec3 normal { 0.0f, 1.0f, 0.0f };   ///< Points from A → B.
     float      depth  = 0.0f;                  ///< Penetration depth (positive = overlapping).
+    float      impulse = 0.0f;                 ///< Total normal impulse applied (N·s); 0 for triggers.
 };
 
 // ─── Raycast result ──────────────────────────────────────────────────────────
@@ -158,9 +180,17 @@ struct RaycastHit
     [[nodiscard]] bool Hit() const noexcept { return body != BodyId::kInvalid; }
 };
 
+/// Which bodies a query can hit.
+struct QueryFilter
+{
+    std::uint32_t mask = ~0u;          ///< Collision layers to consider.
+    bool          includeTriggers = true;
+    BodyId        ignoreBody = BodyId::kInvalid;  ///< E.g. the caster itself.
+};
+
 // ─── Limits ──────────────────────────────────────────────────────────────────
 
-inline constexpr std::uint32_t kMaxBodies   = 4096;
+inline constexpr std::uint32_t kMaxBodies   = 65536;  ///< Soft guide; the world grows as needed.
 inline constexpr float         kDefaultGravity = -9.81f;
 
 } // namespace SagaEngine::Physics

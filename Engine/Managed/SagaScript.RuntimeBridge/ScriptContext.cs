@@ -220,6 +220,27 @@ public sealed class ScriptWorld
         return entity;
     }
 
+    /// <summary>
+    /// Casts a ray from <paramref name="origin"/> along <paramref name="direction"/>
+    /// and finds the closest object with a Collider within <paramref name="maxDistance"/>
+    /// meters. Trigger colliders are skipped. Returns false when nothing is hit.
+    /// </summary>
+    public bool Raycast(Vector3 origin, Vector3 direction, float maxDistance, out RaycastHit hit) =>
+        Raycast(origin, direction, maxDistance, GameObject.Invalid, out hit);
+
+    /// <summary>Like Raycast, but passes through <paramref name="ignore"/>.</summary>
+    public bool Raycast(Vector3 origin, Vector3 direction, float maxDistance, GameObject ignore,
+        out RaycastHit hit)
+    {
+        hit = default;
+        if (Host is null ||
+            !Host.TryRaycast(origin, direction, maxDistance, ignore.EntityHandle,
+                out var entity, out var point, out var normal, out var distance))
+            return false;
+        hit = new RaycastHit(new GameObject(Host, entity), point, normal, distance);
+        return true;
+    }
+
     private readonly Dictionary<string, GameObject> found = new(StringComparer.Ordinal);
     private readonly Dictionary<Type, EntityQuery> queries = new();
 
@@ -322,6 +343,135 @@ public sealed class GameObject
     {
         get => TryGetActive(out var active) && active;
         set => TrySetActive(value);
+    }
+
+    // ── Physics: the object needs a RigidBody and a Collider ──────────────
+
+    /// <summary>Speed and direction in meters per second.</summary>
+    public Vector3 Velocity
+    {
+        get => Host is not null &&
+            Host.TryGetEntityVector(Handle, EntityVectorProperty.Velocity, out var x, out var y, out var z, out _)
+                ? new Vector3(x, y, z)
+                : default;
+        set => Host?.TrySetEntityVector(Handle, EntityVectorProperty.Velocity, value.X, value.Y, value.Z, 0f);
+    }
+
+    /// <summary>Spin in degrees per second around the X, Y and Z axes.</summary>
+    public Vector3 AngularVelocity
+    {
+        get => Host is not null &&
+            Host.TryGetEntityVector(Handle, EntityVectorProperty.AngularVelocity, out var x, out var y, out var z, out _)
+                ? new Vector3(x, y, z) * (180f / MathF.PI)
+                : default;
+        set
+        {
+            var radians = value * (MathF.PI / 180f);
+            Host?.TrySetEntityVector(Handle, EntityVectorProperty.AngularVelocity, radians.X, radians.Y, radians.Z, 0f);
+        }
+    }
+
+    /// <summary>Pushes the object with a steady force in newtons, for this frame.</summary>
+    public void AddForce(Vector3 force) =>
+        Host?.TrySetEntityVector(Handle, EntityVectorProperty.Force, force.X, force.Y, force.Z, 0f);
+
+    /// <summary>Pushes the object with a steady force in newtons, for this frame.</summary>
+    public void AddForce(float x, float y, float z) => AddForce(new Vector3(x, y, z));
+
+    /// <summary>Gives the object a sudden push, such as a jump or a hit, in newton-seconds.</summary>
+    public void AddImpulse(Vector3 impulse) =>
+        Host?.TrySetEntityVector(Handle, EntityVectorProperty.Impulse, impulse.X, impulse.Y, impulse.Z, 0f);
+
+    /// <summary>Gives the object a sudden push, such as a jump or a hit, in newton-seconds.</summary>
+    public void AddImpulse(float x, float y, float z) => AddImpulse(new Vector3(x, y, z));
+
+    /// <summary>Twists the object around the X, Y and Z axes, in newton-meters, for this frame.</summary>
+    public void AddTorque(Vector3 torque) =>
+        Host?.TrySetEntityVector(Handle, EntityVectorProperty.Torque, torque.X, torque.Y, torque.Z, 0f);
+
+    /// <summary>
+    /// Casts a ray from this object along <paramref name="direction"/> and finds
+    /// the closest other object with a Collider; this object is passed through.
+    /// </summary>
+    public bool Raycast(Vector3 direction, float maxDistance, out RaycastHit hit)
+    {
+        hit = default;
+        if (Host is null || !TryGetPosition(out var p) ||
+            !Host.TryRaycast(new Vector3(p.X, p.Y, p.Z), direction, maxDistance, Handle,
+                out var entity, out var point, out var normal, out var distance))
+            return false;
+        hit = new RaycastHit(new GameObject(Host, entity), point, normal, distance);
+        return true;
+    }
+
+    // ── Light: the object needs a Directional, Point or Spot light ─────────
+
+    /// <summary>Color of the light the object gives off.</summary>
+    public Color LightColor
+    {
+        get => Host is not null &&
+            Host.TryGetEntityVector(Handle, EntityVectorProperty.LightColor, out var r, out var g, out var b, out _)
+                ? new Color(r, g, b, 1f)
+                : Color.White;
+        set
+        {
+            if (Host is null ||
+                !Host.TryGetEntityVector(Handle, EntityVectorProperty.LightColor, out _, out _, out _, out var intensity))
+                return;
+            Host.TrySetEntityVector(Handle, EntityVectorProperty.LightColor, value.R, value.G, value.B, intensity);
+        }
+    }
+
+    /// <summary>Brightness of the light; 0 turns it off.</summary>
+    public float LightIntensity
+    {
+        get => Host is not null &&
+            Host.TryGetEntityVector(Handle, EntityVectorProperty.LightColor, out _, out _, out _, out var intensity)
+                ? intensity
+                : 0f;
+        set
+        {
+            if (Host is null ||
+                !Host.TryGetEntityVector(Handle, EntityVectorProperty.LightColor, out var r, out var g, out var b, out _))
+                return;
+            Host.TrySetEntityVector(Handle, EntityVectorProperty.LightColor, r, g, b, value);
+        }
+    }
+
+    /// <summary>How far a point or spot light reaches, in meters.</summary>
+    public float LightRange
+    {
+        get => Host is not null &&
+            Host.TryGetEntityVector(Handle, EntityVectorProperty.LightShape, out var range, out _, out _, out _)
+                ? range
+                : 0f;
+        set
+        {
+            if (Host is null ||
+                !Host.TryGetEntityVector(Handle, EntityVectorProperty.LightShape, out _, out var inner, out var outer, out _))
+                return;
+            Host.TrySetEntityVector(Handle, EntityVectorProperty.LightShape, value, inner, outer, 0f);
+        }
+    }
+
+    /// <summary>
+    /// Full width of a spot light's beam in degrees. The bright core keeps its
+    /// share of the beam.
+    /// </summary>
+    public float SpotAngle
+    {
+        get => Host is not null &&
+            Host.TryGetEntityVector(Handle, EntityVectorProperty.LightShape, out _, out _, out var outer, out _)
+                ? outer
+                : 0f;
+        set
+        {
+            if (Host is null ||
+                !Host.TryGetEntityVector(Handle, EntityVectorProperty.LightShape, out var range, out var inner, out var outer, out _) ||
+                outer <= 0f)
+                return;
+            Host.TrySetEntityVector(Handle, EntityVectorProperty.LightShape, range, inner * (value / outer), value, 0f);
+        }
     }
 
     /// <summary>Moves the object by the given distance in world space.</summary>
@@ -507,9 +657,10 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, byte*, long*, int, int*, int> QueryBehaviorEntities;
     public delegate* unmanaged[Cdecl]<long, long*, int, float*, int> GetEntityPositions;
     public delegate* unmanaged[Cdecl]<long, long*, int, float*, int> SetEntityPositions;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, float*, float, long, long*, float*, int> Raycast;
 
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 5;
+    public const int CurrentVersion = 6;
 }
 
 /// <summary>Four-float entity properties; matches the native EntityVectorProperty.</summary>
@@ -518,6 +669,13 @@ internal enum EntityVectorProperty
     Rotation = 1,
     Scale = 2,
     Color = 3,
+    Velocity = 4,
+    AngularVelocity = 5,
+    Force = 6,
+    Impulse = 7,
+    Torque = 8,
+    LightColor = 9,
+    LightShape = 10,
 }
 
 /// <summary>
@@ -792,6 +950,27 @@ internal unsafe sealed class NativeScriptHost
         y = values[1];
         z = values[2];
         w = values[3];
+        return true;
+    }
+
+    /// <summary>Closest collider along the ray; false on a miss or a failure.</summary>
+    public bool TryRaycast(Vector3 origin, Vector3 direction, float maxDistance, long ignoreEntity,
+        out long hitEntity, out Vector3 point, out Vector3 normal, out float distance)
+    {
+        hitEntity = 0;
+        point = normal = default;
+        distance = 0;
+        if (Callbacks.Raycast == null) return false;
+        var ray = stackalloc float[6] { origin.X, origin.Y, origin.Z, direction.X, direction.Y, direction.Z };
+        var values = stackalloc float[7];
+        var entity = 0L;
+        if (Callbacks.Raycast(ContextHandle, ray, maxDistance, ignoreEntity, &entity, values) !=
+                NativeCallbackStatus.Ok || entity == 0)
+            return false;
+        hitEntity = entity;
+        point = new Vector3(values[0], values[1], values[2]);
+        normal = new Vector3(values[3], values[4], values[5]);
+        distance = values[6];
         return true;
     }
 

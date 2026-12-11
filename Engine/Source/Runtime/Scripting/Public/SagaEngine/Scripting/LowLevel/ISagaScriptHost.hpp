@@ -259,6 +259,48 @@ struct ScriptEntityColorResult : ScriptHostOperationResult
     ScriptColor color;
 };
 
+/// Motion values of a body with a RigidBody.
+enum class ScriptPhysicsVector : std::uint8_t
+{
+    Velocity = 0,        ///< Meters per second.
+    AngularVelocity = 1, ///< Radians per second around each world axis.
+};
+
+/// How a push is applied to a body with a RigidBody.
+enum class ScriptForceMode : std::uint8_t
+{
+    Force = 0,   ///< Newtons, spread over the next physics step.
+    Impulse = 1, ///< Newton-seconds, applied at once; a jump or a hit.
+    Torque = 2,  ///< Newton-meters around each world axis, over the next step.
+};
+
+/// Closest collider along a ray. A miss is a successful query with hit false.
+struct ScriptRaycastResult : ScriptHostOperationResult
+{
+    bool hit = false;
+    ScriptEntityHandle entity;
+    ScriptVector3 point;
+    ScriptVector3 normal;
+    float distance = 0.0F;
+};
+
+/// Light on an entity with a DirectionalLight, PointLight or SpotLight.
+/// Range applies to point and spot lights, cone angles (full angles, in
+/// degrees) to spot lights only.
+struct ScriptLight
+{
+    ScriptColor color;
+    float intensity = 1.0F;
+    float range = 0.0F;
+    float innerConeDegrees = 0.0F;
+    float outerConeDegrees = 0.0F;
+};
+
+struct ScriptLightResult : ScriptHostOperationResult
+{
+    ScriptLight light;
+};
+
 struct ScriptStateBoolResult : ScriptHostOperationResult
 {
     bool value = false;
@@ -348,6 +390,23 @@ public:
     /// False once an entity is destroyed; behavior queries skip it. A world
     /// that never destroys entities keeps the default.
     [[nodiscard]] virtual bool Exists(ScriptEntityHandle) const { return true; }
+
+    // Physics. Each fails for an entity without a simulated body.
+    [[nodiscard]] virtual ScriptHostOperationResult SetPhysicsVector(
+        ScriptEntityHandle, ScriptPhysicsVector, ScriptVector3) { return {}; }
+    [[nodiscard]] virtual ScriptEntityVector3Result GetPhysicsVector(
+        ScriptEntityHandle, ScriptPhysicsVector) const { return {}; }
+    [[nodiscard]] virtual ScriptHostOperationResult ApplyForce(
+        ScriptEntityHandle, ScriptForceMode, ScriptVector3) { return {}; }
+    /// `direction` need not be unit length; `ignore` may be invalid.
+    [[nodiscard]] virtual ScriptRaycastResult Raycast(ScriptVector3 /*origin*/,
+        ScriptVector3 /*direction*/, float /*maxDistance*/, ScriptEntityHandle /*ignore*/) const
+    { return {}; }
+
+    // Lights. Each fails for an entity without a light.
+    [[nodiscard]] virtual ScriptHostOperationResult SetLight(
+        ScriptEntityHandle, const ScriptLight&) { return {}; }
+    [[nodiscard]] virtual ScriptLightResult GetLight(ScriptEntityHandle) const { return {}; }
 };
 
 enum class ScriptLogicalInputState : std::uint8_t

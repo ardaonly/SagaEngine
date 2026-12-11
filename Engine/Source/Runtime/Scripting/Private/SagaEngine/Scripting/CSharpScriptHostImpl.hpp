@@ -30,7 +30,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 5;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 6;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -43,6 +43,7 @@ inline constexpr std::string_view kCapabilityEntityActive = "Gameplay.Entity.Act
 inline constexpr std::string_view kCapabilityRuntimeExit = "Runtime.Exit";
 inline constexpr std::string_view kCapabilityAppearance = "World.Appearance.ReadWrite";
 inline constexpr std::string_view kCapabilityDestroyEntity = "Gameplay.World.DestroyEntity";
+inline constexpr std::string_view kCapabilityPhysics = "World.Physics.ReadWrite";
 
 /// Four-float entity properties reached through one callback pair.
 enum class EntityVectorProperty : int
@@ -50,6 +51,13 @@ enum class EntityVectorProperty : int
     Rotation = 1, ///< Unit quaternion x, y, z, w.
     Scale = 2,    ///< x, y, z; w unused.
     Color = 3,    ///< r, g, b, a.
+    Velocity = 4,        ///< m/s x, y, z; w unused.
+    AngularVelocity = 5, ///< rad/s around x, y, z; w unused.
+    Force = 6,           ///< Write only: newtons over the next step.
+    Impulse = 7,         ///< Write only: newton-seconds at once.
+    Torque = 8,          ///< Write only: newton-meters over the next step.
+    LightColor = 9,      ///< r, g, b, intensity.
+    LightShape = 10,     ///< range, inner cone degrees, outer cone degrees; w unused.
 };
 inline const SagaShared::Api::SagaOperationId kGetPositionOperation{
     "com.saga.gameplay.foundation/gameplay.highlevel/GameObject.TryGetPosition"};
@@ -119,6 +127,10 @@ using NativeQueryBehaviorEntitiesCallbackFn =
 using NativeGetEntityPositionsCallbackFn = int (*)(std::int64_t, const std::int64_t*, int, float*);
 using NativeSetEntityPositionsCallbackFn =
     int (*)(std::int64_t, const std::int64_t*, int, const float*);
+/// origin[3], direction[3], max distance, entity to skip (0 for none). Writes
+/// the hit entity (0 on a miss) and point[3], normal[3], distance.
+using NativeRaycastCallbackFn =
+    int (*)(std::int64_t, const float*, float, std::int64_t, std::int64_t*, float*);
 
 struct NativeCallbackTable
 {
@@ -154,6 +166,7 @@ struct NativeCallbackTable
     NativeQueryBehaviorEntitiesCallbackFn queryBehaviorEntities = nullptr;
     NativeGetEntityPositionsCallbackFn getEntityPositions = nullptr;
     NativeSetEntityPositionsCallbackFn setEntityPositions = nullptr;
+    NativeRaycastCallbackFn raycast = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -382,6 +395,9 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] NativeCallbackStatus GetEntityVisibleFromManaged(
         std::int64_t, std::int64_t, int*);
     [[nodiscard]] NativeCallbackStatus DestroyEntityFromManaged(std::int64_t, std::int64_t);
+    [[nodiscard]] NativeCallbackStatus RaycastFromManaged(std::int64_t contextHandle,
+        const float* ray, float maxDistance, std::int64_t ignoreEntity,
+        std::int64_t* hitEntity, float* hitValues);
     [[nodiscard]] NativeCallbackStatus QueryBehaviorEntitiesFromManaged(
         std::int64_t, const char*, std::int64_t*, int, int*);
     [[nodiscard]] NativeCallbackStatus GetEntityPositionsFromManaged(
@@ -456,6 +472,8 @@ struct CSharpScriptHost::Impl
     static int GetEntityPositionsCallback(std::int64_t, const std::int64_t*, int, float*) noexcept;
     static int SetEntityPositionsCallback(
         std::int64_t, const std::int64_t*, int, const float*) noexcept;
+    static int RaycastCallback(
+        std::int64_t, const float*, float, std::int64_t, std::int64_t*, float*) noexcept;
 
     [[nodiscard]] std::optional<std::vector<ArtifactEntry>> LoadArtifactEntries(
         const std::filesystem::path& manifestPath, ScriptPackageLoadResult& result);

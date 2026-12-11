@@ -7,6 +7,7 @@
     "Gameplay.World.DestroyEntity",
     "Gameplay.World.FindEntity",
     "World.Appearance.ReadWrite",
+    "World.Physics.ReadWrite",
     "World.Transform.ReadWrite"
   ],
   "analyzerId": "Saga.Gameplay.HighLevel",

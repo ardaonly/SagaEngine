@@ -6,6 +6,8 @@ saga_add_runtime_module(Simulation
         Private/SagaEngine/Animation/AnimationClip.cpp
         Private/SagaEngine/Animation/PoseEvaluator.cpp
         Private/SagaEngine/Animation/Skeleton.cpp
+        Private/SagaEngine/Physics/PhysicsCollision.cpp
+        Private/SagaEngine/Physics/PhysicsCollision.h
         Private/SagaEngine/Physics/PhysicsEngine.cpp
         Private/SagaEngine/Physics/PhysicsWorld.cpp
         Private/SagaEngine/Simulation/Authority.cpp
@@ -31,6 +33,7 @@ saga_register_module_tests(Simulation
     LINK_TARGET SagaEngine
     LABELS "unit;runtime;simulation"
     SOURCES
+        Tests/PhysicsWorldTests.cpp
         Tests/SimulationTests.cpp
         Tests/TwoBoneIKTests.cpp
 )

@@ -2,6 +2,8 @@
 
 #include "RuntimeScriptSession.h"
 
+#include "RuntimePhysicsSession.h"
+
 #include <cmath>
 #include <algorithm>
 #include <iterator>
@@ -207,6 +209,154 @@ Scripting::ScriptHostOperationResult RuntimeScriptWorld::DestroyEntity(
     scene_.entities[index].visible = false;
     if (destroyed_.size() < scene_.entities.size()) destroyed_.resize(scene_.entities.size(), false);
     destroyed_[index] = true;
+    result.succeeded = true;
+    return result;
+}
+
+namespace
+{
+[[nodiscard]] bool Finite(const Scripting::ScriptVector3& value) noexcept
+{
+    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+}
+} // namespace
+
+Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetPhysicsVector(
+    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptPhysicsVector kind,
+    const Scripting::ScriptVector3 value)
+{
+    Scripting::ScriptHostOperationResult result;
+    const auto index = LiveIndex(entity);
+    if (physics_ == nullptr || index >= scene_.entities.size() || !Finite(value)) return result;
+    const auto& id = scene_.entities[index].entityId;
+    const RuntimePhysicsSession::Vec3 vector{value.x, value.y, value.z};
+    result.succeeded = kind == Scripting::ScriptPhysicsVector::Velocity
+        ? physics_->SetVelocity(id, vector)
+        : physics_->SetAngularVelocity(id, vector);
+    return result;
+}
+
+Scripting::ScriptEntityVector3Result RuntimeScriptWorld::GetPhysicsVector(
+    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptPhysicsVector kind) const
+{
+    Scripting::ScriptEntityVector3Result result;
+    const auto index = LiveIndex(entity);
+    if (physics_ == nullptr || index >= scene_.entities.size()) return result;
+    const auto& id = scene_.entities[index].entityId;
+    const auto value = kind == Scripting::ScriptPhysicsVector::Velocity
+        ? physics_->GetVelocity(id) : physics_->GetAngularVelocity(id);
+    if (!value) return result;
+    result.value = {value->x, value->y, value->z};
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptHostOperationResult RuntimeScriptWorld::ApplyForce(
+    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptForceMode mode,
+    const Scripting::ScriptVector3 value)
+{
+    Scripting::ScriptHostOperationResult result;
+    const auto index = LiveIndex(entity);
+    if (physics_ == nullptr || index >= scene_.entities.size() || !Finite(value)) return result;
+    const auto& id = scene_.entities[index].entityId;
+    const RuntimePhysicsSession::Vec3 vector{value.x, value.y, value.z};
+    switch (mode)
+    {
+    case Scripting::ScriptForceMode::Force: result.succeeded = physics_->AddForce(id, vector); break;
+    case Scripting::ScriptForceMode::Impulse: result.succeeded = physics_->AddImpulse(id, vector); break;
+    case Scripting::ScriptForceMode::Torque: result.succeeded = physics_->AddTorque(id, vector); break;
+    }
+    return result;
+}
+
+Scripting::ScriptRaycastResult RuntimeScriptWorld::Raycast(
+    const Scripting::ScriptVector3 origin, const Scripting::ScriptVector3 direction,
+    const float maxDistance, const Scripting::ScriptEntityHandle ignore) const
+{
+    Scripting::ScriptRaycastResult result;
+    if (physics_ == nullptr || !Finite(origin) || !Finite(direction) ||
+        !(maxDistance > 0.0F) || direction.x * direction.x + direction.y * direction.y +
+            direction.z * direction.z < 1.0e-12F) return result;
+    const auto ignoreIndex = LiveIndex(ignore);
+    const std::string_view ignoreId = ignoreIndex < scene_.entities.size()
+        ? std::string_view(scene_.entities[ignoreIndex].entityId) : std::string_view{};
+    result.succeeded = true;
+    const auto hit = physics_->Raycast({origin.x, origin.y, origin.z},
+        {direction.x, direction.y, direction.z}, maxDistance, ignoreId);
+    if (!hit) return result;
+    result.hit = true;
+    result.entity = Handle(hit->entityId);
+    result.point = {hit->point.x, hit->point.y, hit->point.z};
+    result.normal = {hit->normal.x, hit->normal.y, hit->normal.z};
+    result.distance = hit->distance;
+    return result;
+}
+
+Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetLight(
+    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptLight& light)
+{
+    Scripting::ScriptHostOperationResult result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    auto& target = scene_.entities[index];
+    const auto& c = light.color;
+    if (!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b) ||
+        c.r < 0.0F || c.g < 0.0F || c.b < 0.0F ||
+        !std::isfinite(light.intensity) || light.intensity < 0.0F) return result;
+    if (target.localLight)
+    {
+        auto& local = *target.localLight;
+        if (!std::isfinite(light.range) || !(light.range > 0.0F)) return result;
+        if (local.spot && (!std::isfinite(light.innerConeDegrees) ||
+                !std::isfinite(light.outerConeDegrees) || light.innerConeDegrees < 0.0F ||
+                light.outerConeDegrees <= light.innerConeDegrees ||
+                light.outerConeDegrees >= 180.0F)) return result;
+        local.color = {c.r, c.g, c.b};
+        local.intensity = light.intensity;
+        local.range = light.range;
+        if (local.spot)
+        {
+            local.innerConeDegrees = light.innerConeDegrees;
+            local.outerConeDegrees = light.outerConeDegrees;
+        }
+    }
+    else if (target.directionalLight)
+    {
+        target.lightColor = {c.r, c.g, c.b};
+        target.lightIntensity = light.intensity;
+    }
+    else return result;
+    result.succeeded = true;
+    return result;
+}
+
+Scripting::ScriptLightResult RuntimeScriptWorld::GetLight(
+    const Scripting::ScriptEntityHandle entity) const
+{
+    Scripting::ScriptLightResult result;
+    const auto index = LiveIndex(entity);
+    if (index >= scene_.entities.size()) return result;
+    const auto& source = scene_.entities[index];
+    const auto narrow = [](const double value) { return static_cast<float>(value); };
+    if (source.localLight)
+    {
+        const auto& local = *source.localLight;
+        result.light.color = {narrow(local.color[0]), narrow(local.color[1]), narrow(local.color[2]), 1.0F};
+        result.light.intensity = narrow(local.intensity);
+        result.light.range = narrow(local.range);
+        if (local.spot)
+        {
+            result.light.innerConeDegrees = narrow(local.innerConeDegrees);
+            result.light.outerConeDegrees = narrow(local.outerConeDegrees);
+        }
+    }
+    else if (source.directionalLight)
+    {
+        result.light.color = {narrow(source.lightColor[0]), narrow(source.lightColor[1]),
+                              narrow(source.lightColor[2]), 1.0F};
+        result.light.intensity = narrow(source.lightIntensity);
+    }
+    else return result;
     result.succeeded = true;
     return result;
 }

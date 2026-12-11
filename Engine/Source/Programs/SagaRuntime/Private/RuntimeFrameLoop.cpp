@@ -9,6 +9,7 @@
 #include "RuntimeRenderSession.h"
 #include "RuntimeScriptSession.h"
 #include "RuntimeStateStore.h"
+#include "RuntimePhysicsSession.h"
 #include "RuntimeTriggerSession.h"
 #include "RuntimeUiPromptController.h"
 #include "RuntimeUiSession.h"
@@ -119,11 +120,44 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     // Input and UI are optional: a project may have no input maps or UI documents.
     const bool hasInput = !launch.input.logicalId.empty();
     const bool hasUi = launch.schemaVersion >= 2 && !launch.uiSet.logicalId.empty();
+    // A published game ships its scripts and the bridge compiled ahead of
+    // time into one native library. Its manifest names the verified files it
+    // was built from, which then no longer need to be present.
+    std::filesystem::path nativeScriptLibrary;
+    if (const auto native = envelope.artifacts.find("scripts.native-library");
+        native != envelope.artifacts.end())
+    {
+        const auto manifestPath = envelope.artifacts.find("scripts.native-manifest");
+        Json nativeManifest;
+        try
+        {
+            if (manifestPath != envelope.artifacts.end())
+                nativeManifest = Json::parse(RuntimeLaunchSession::ReadFile(manifestPath->second));
+        }
+        catch (const Json::exception&) {}
+        const auto compiledFrom = nativeManifest.is_object()
+            ? nativeManifest.value("compiledFrom", Json::object()) : Json::object();
+        if (!nativeManifest.is_object() || nativeManifest.value("schemaVersion", -1) != 1 ||
+            nativeManifest.value("libraryHash", std::string{}) !=
+                Play::Sha256Bytes(RuntimeLaunchSession::ReadFile(native->second)) ||
+            compiledFrom.value("scriptAssembly", std::string{}) != launch.scriptAssembly.hash ||
+            compiledFrom.value("scriptRuntimeConfig", std::string{}) !=
+                launch.scriptRuntimeConfig.hash ||
+            compiledFrom.value("runtimeBridge", std::string{}) != launch.runtimeBridge.assemblyHash)
+            envelopeResult.diagnostics.push_back({"Runtime.Launch.NativeScriptsMismatch",
+                "The compiled game code does not match the verified scripts.",
+                "scripts.native-library"});
+        nativeScriptLibrary = native->second;
+    }
     std::vector<Play::ArtifactIdentity> launchArtifacts{
-        launch.scene, launch.scriptAssembly,
-        launch.scriptRuntimeConfig, launch.scriptAssemblyManifest,
+        launch.scene, launch.scriptAssemblyManifest,
         launch.scriptReferenceManifest, launch.behaviors,
         launch.namedActions, launch.capabilities};
+    if (nativeScriptLibrary.empty())
+    {
+        launchArtifacts.push_back(launch.scriptAssembly);
+        launchArtifacts.push_back(launch.scriptRuntimeConfig);
+    }
     if (hasInput) launchArtifacts.push_back(launch.input);
     if (hasUi) launchArtifacts.push_back(launch.uiSet);
     if (launch.schemaVersion >= 3)
@@ -136,8 +170,9 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         envelope.artifacts, launchArtifacts, envelopeResult.diagnostics));
     const Play::ArtifactIdentity bridge{launch.runtimeBridge.logicalReferenceId,
                                         launch.runtimeBridge.assemblyHash};
-    static_cast<void>(RuntimeArtifactSession::VerifyFiles(
-        envelope.artifacts, {bridge}, envelopeResult.diagnostics));
+    if (nativeScriptLibrary.empty())
+        static_cast<void>(RuntimeArtifactSession::VerifyFiles(
+            envelope.artifacts, {bridge}, envelopeResult.diagnostics));
     const auto packageCurrentPath = envelope.artifacts.find("packages.current");
     const auto packageManifestPath = envelope.artifacts.find("packages.generation-manifest");
     const auto generationLockPath = envelope.artifacts.find("packages.generation-lock");
@@ -328,8 +363,10 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimeScriptInputPort inputPort(std::move(inputReads));
     RuntimeExitPort exitPort;
     Scripting::CSharpScriptHostOptions hostOptions;
-    hostOptions.runtimeBridgeAssembly =
-        envelope.artifacts.at(launch.runtimeBridge.logicalReferenceId);
+    if (nativeScriptLibrary.empty())
+        hostOptions.runtimeBridgeAssembly =
+            envelope.artifacts.at(launch.runtimeBridge.logicalReferenceId);
+    hostOptions.nativeScriptLibrary = nativeScriptLibrary;
     hostOptions.world = &world;
     hostOptions.statePort = &stateStore;
     hostOptions.grantStatePortAccess = true;
@@ -670,6 +707,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         return structuredFailure(eventBindingDiagnostics.front().code,
             eventBindingDiagnostics.front().message, "EventBindingFailure");
     RuntimeTriggerSession triggers(world, eventDispatcher);
+    RuntimePhysicsSession physics(world);
 
     const Play::RuntimeUiPromptBinding* runtimePrompt = nullptr;
     Scripting::ScriptEntityHandle promptEntity;
@@ -820,7 +858,10 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimeGameplaySession gameplay(inputPort, triggers,
         [&](const double fixedDelta)
         {
-            return lifecycle.UpdateInstances(updateOrder, fixedDelta).Succeeded();
+            if (!lifecycle.UpdateInstances(updateOrder, fixedDelta).Succeeded()) return false;
+            // Scripts move things first, then physics resolves what they hit.
+            physics.Tick(fixedDelta);
+            return true;
         },
         [&]
         {
@@ -882,7 +923,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 const auto dispatchAction = [&](std::string_view action)
                 {
                     const auto diagnostics = dispatcher.Dispatch(action);
-                    if (action == "Restart") gameplay.Reset();
+                    if (action == "Restart") { gameplay.Reset(); physics.Reset(); }
                     return diagnostics.empty();
                 };
                 const auto tick = [&](const int count)
@@ -1229,7 +1270,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                     return structuredFailure(dispatch.front().code,
                         dispatch.front().message, "ActionDispatchFailure");
                 }
-                if (action == "Restart") gameplay.Reset();
+                if (action == "Restart") { gameplay.Reset(); physics.Reset(); }
             }
             if (challengeMicrogame && smokeInteractions &&
                 ((frames >= 40 && frames <= 44) ||

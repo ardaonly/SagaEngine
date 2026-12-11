@@ -49,6 +49,9 @@ public readonly record struct Vector3(float X, float Y, float Z)
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"({X}, {Y}, {Z})");
 }
 
+/// <summary>What a raycast hit: the object, where, the surface direction there and how far away.</summary>
+public readonly record struct RaycastHit(GameObject Object, Vector3 Point, Vector3 Normal, float Distance);
+
 /// <summary>A color with red, green, blue and alpha from 0 to 1.</summary>
 public readonly record struct Color(float R, float G, float B, float A = 1f)
 {

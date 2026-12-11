@@ -482,3 +482,32 @@ public sealed class RisingCoinSystem : SagaSystem
         if (collected > 0) Log.Info("collected:" + collected.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 }
+
+// ─── Physics and lights ─────────────────────────────────────────────────────
+
+/// <summary>Drives its own body, looks ahead with a ray and dims a lamp.</summary>
+public sealed class PhysicsAndLightScript : SagaBehavior
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        Self.Velocity = new Vector3(1, 2, 3);
+        Self.AngularVelocity = new Vector3(0, 180, 0);
+        Self.AddForce(0, 10, 0);
+        Self.AddImpulse(new Vector3(0, 0, 4));
+        Self.AddTorque(new Vector3(1, 0, 0));
+
+        var lamp = World.Find("lamp");
+        lamp.LightColor = new Color(1f, 0.5f, 0.25f, 1f);
+        lamp.LightIntensity = 3f;
+        lamp.LightRange = 12f;
+        lamp.SpotAngle = 60f;
+
+        var spin = Self.AngularVelocity;
+        var ahead = Self.Raycast(new Vector3(1, 0, 0), 50f, out var hit);
+        var missed = !World.Raycast(Vector3.Zero, Vector3.Up, 50f, out _);
+        Log.Info(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"velocity:{Self.Velocity.Y:F1} spin:{spin.Y:F0} ahead:{ahead} wall:{(ahead ? hit.Object.Position.X : -1f):F0} " +
+            $"distance:{hit.Distance:F1} normal:{hit.Normal.X:F0} missed:{missed} " +
+            $"range:{lamp.LightRange:F0} angle:{lamp.SpotAngle:F0} intensity:{lamp.LightIntensity:F0}"));
+    }
+}
