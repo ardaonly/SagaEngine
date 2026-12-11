@@ -81,10 +81,10 @@ def expected_legacy_payload(policy: dict[str, Any]) -> dict[str, Any]:
         "version": "1.0",
         "mode": "deprecated-compatibility",
         "authoritative": False,
-        "source_of_truth": "LICENSE_POLICY.toml",
+        "source_of_truth": "Config/licensing/LICENSE_POLICY.toml",
         "generated_by": "Tools/Licensing/generate_legacy_path_rules.py",
         "description": (
-            "Compatibility projection only. LICENSE_POLICY.toml is authoritative."
+            "Compatibility projection only. Config/licensing/LICENSE_POLICY.toml is authoritative."
         ),
         "rules": sorted(
             rules,

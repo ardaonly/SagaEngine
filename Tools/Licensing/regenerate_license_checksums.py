@@ -38,7 +38,7 @@ def main() -> int:
 
     root = repository_root(args.root)
     policy = tomllib.loads(
-        (root / "LICENSE_POLICY.toml").read_text(encoding="utf-8")
+        (root / "Config/licensing/LICENSE_POLICY.toml").read_text(encoding="utf-8")
     )
 
     if args.include_existing_legacy:
@@ -49,7 +49,7 @@ def main() -> int:
         include_legacy = policy["legacy"]["cleanup_status"] != "complete"
 
     expected = render(root, include_legacy)
-    destination = root / "SHA256SUMS"
+    destination = root / "Config/licensing/SHA256SUMS"
 
     if args.check:
         current = (
@@ -58,9 +58,9 @@ def main() -> int:
             else ""
         )
         if current != expected:
-            print("SHA256SUMS is stale.")
+            print("Config/licensing/SHA256SUMS is stale.")
             return 1
-        print("SHA256SUMS is current.")
+        print("Config/licensing/SHA256SUMS is current.")
         return 0
 
     destination.write_text(expected, encoding="utf-8", newline="\n")

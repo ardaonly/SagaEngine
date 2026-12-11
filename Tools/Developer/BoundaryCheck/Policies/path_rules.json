@@ -3,10 +3,22 @@
   "version": "1.0",
   "mode": "deprecated-compatibility",
   "authoritative": false,
-  "source_of_truth": "LICENSE_POLICY.toml",
+  "source_of_truth": "Config/licensing/LICENSE_POLICY.toml",
   "generated_by": "Tools/Licensing/generate_legacy_path_rules.py",
-  "description": "Compatibility projection only. LICENSE_POLICY.toml is authoritative.",
+  "description": "Compatibility projection only. Config/licensing/LICENSE_POLICY.toml is authoritative.",
   "rules": [
+    {
+      "pattern": "Engine/Content/Editor/Fonts/Inter/**",
+      "license": "OFL-1.1",
+      "domain_id": "editor-ui-fonts",
+      "priority": 1300
+    },
+    {
+      "pattern": "Engine/Content/Editor/Fonts/JetBrainsMono/**",
+      "license": "OFL-1.1",
+      "domain_id": "editor-ui-fonts",
+      "priority": 1300
+    },
     {
       "pattern": "Samples/ArenaRush/Content/UI/ThirdParty/DejaVu/DejaVuSans.ttf",
       "license": "Bitstream-Vera",
@@ -111,6 +123,24 @@
     },
     {
       "pattern": ".reuse/**",
+      "license": "0BSD",
+      "domain_id": "license-foundation-metadata",
+      "priority": 1000
+    },
+    {
+      "pattern": "Config/licensing/LICENSE_POLICY.toml",
+      "license": "MPL-2.0",
+      "domain_id": "license-policy",
+      "priority": 1000
+    },
+    {
+      "pattern": "Config/licensing/LICENSE_TEXT_SOURCES.toml",
+      "license": "0BSD",
+      "domain_id": "license-foundation-metadata",
+      "priority": 1000
+    },
+    {
+      "pattern": "Config/licensing/SHA256SUMS",
       "license": "0BSD",
       "domain_id": "license-foundation-metadata",
       "priority": 1000
@@ -266,6 +296,54 @@
       "priority": 200
     },
     {
+      "pattern": ".github/CONTRIBUTING.md",
+      "license": "Apache-2.0",
+      "domain_id": "saga-documentation",
+      "priority": 101
+    },
+    {
+      "pattern": "CHANGELOG.md",
+      "license": "Apache-2.0",
+      "domain_id": "saga-documentation",
+      "priority": 101
+    },
+    {
+      "pattern": "CONTRIBUTING.md",
+      "license": "Apache-2.0",
+      "domain_id": "saga-documentation",
+      "priority": 101
+    },
+    {
+      "pattern": "Config/conan/profiles/**",
+      "license": "MPL-2.0",
+      "domain_id": "saga-profiles",
+      "priority": 101
+    },
+    {
+      "pattern": "README.md",
+      "license": "Apache-2.0",
+      "domain_id": "saga-documentation",
+      "priority": 101
+    },
+    {
+      "pattern": "RELEASING.md",
+      "license": "Apache-2.0",
+      "domain_id": "saga-documentation",
+      "priority": 101
+    },
+    {
+      "pattern": "SagaWiki/**",
+      "license": "Apache-2.0",
+      "domain_id": "saga-documentation",
+      "priority": 101
+    },
+    {
+      "pattern": "profiles/**",
+      "license": "MPL-2.0",
+      "domain_id": "saga-profiles",
+      "priority": 101
+    },
+    {
       "pattern": ".clang-format",
       "license": "MPL-2.0",
       "domain_id": "repository-root-build",
@@ -314,13 +392,13 @@
       "priority": 100
     },
     {
-      "pattern": "CONTRIBUTING.md",
-      "license": "Apache-2.0",
-      "domain_id": "saga-documentation",
+      "pattern": "Config/**",
+      "license": "MPL-2.0",
+      "domain_id": "repository-root-build",
       "priority": 100
     },
     {
-      "pattern": "Config/**",
+      "pattern": "Directory.Build.props",
       "license": "MPL-2.0",
       "domain_id": "repository-root-build",
       "priority": 100
@@ -329,18 +407,6 @@
       "pattern": "Engine/**",
       "license": "MPL-2.0",
       "domain_id": "saga-engine",
-      "priority": 100
-    },
-    {
-      "pattern": "README.md",
-      "license": "Apache-2.0",
-      "domain_id": "saga-documentation",
-      "priority": 100
-    },
-    {
-      "pattern": "SagaWiki/**",
-      "license": "Apache-2.0",
-      "domain_id": "saga-documentation",
       "priority": 100
     },
     {
@@ -380,9 +446,9 @@
       "priority": 100
     },
     {
-      "pattern": "profiles/**",
+      "pattern": "global.json",
       "license": "MPL-2.0",
-      "domain_id": "saga-profiles",
+      "domain_id": "repository-root-build",
       "priority": 100
     },
     {

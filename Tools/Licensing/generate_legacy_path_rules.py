@@ -41,10 +41,10 @@ def build_payload(policy: dict) -> dict:
         "version": "1.0",
         "mode": "deprecated-compatibility",
         "authoritative": False,
-        "source_of_truth": "LICENSE_POLICY.toml",
+        "source_of_truth": "Config/licensing/LICENSE_POLICY.toml",
         "generated_by": "Tools/Licensing/generate_legacy_path_rules.py",
         "description": (
-            "Compatibility projection only. LICENSE_POLICY.toml is authoritative."
+            "Compatibility projection only. Config/licensing/LICENSE_POLICY.toml is authoritative."
         ),
         "rules": sorted(
             rules,
@@ -73,7 +73,7 @@ def main() -> int:
 
     root = repository_root(args.root)
     policy = tomllib.loads(
-        (root / "LICENSE_POLICY.toml").read_text(encoding="utf-8")
+        (root / "Config/licensing/LICENSE_POLICY.toml").read_text(encoding="utf-8")
     )
     output = root / args.output
     expected = json.dumps(build_payload(policy), indent=2) + "\n"

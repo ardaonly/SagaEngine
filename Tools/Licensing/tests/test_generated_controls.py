@@ -73,7 +73,7 @@ class GeneratedControlTests(unittest.TestCase):
     def test_current_generated_path_rules_match_policy_projection(self) -> None:
         import tomllib
 
-        policy = tomllib.loads((ROOT / "LICENSE_POLICY.toml").read_text(encoding="utf-8"))
+        policy = tomllib.loads((ROOT / "Config/licensing/LICENSE_POLICY.toml").read_text(encoding="utf-8"))
         actual = json.loads(
             (
                 ROOT

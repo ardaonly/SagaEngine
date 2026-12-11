@@ -16,7 +16,7 @@ For a fresh clone, initialize submodules before dependency setup:
 ```sh
 git status --short
 git submodule update --init --recursive
-conan install . --profile:host=profiles/linux-gcc --build=missing
+conan install . --profile:host=Config/conan/profiles/linux-gcc --build=missing
 export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
 cmake --preset linux-gcc
 cmake --build --preset linux-gcc --parallel 2

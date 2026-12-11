@@ -7,11 +7,11 @@ reviewed_against: 0.0.11-post-cutover
 
 # Licensing, contribution, and third-party governance
 
-This reference explains the current authority chain and durable review rules. It does not replace the primary MPL-2.0 text in `LICENSE`, the mixed-license scope and exceptions guide in `LICENSING.md`, or the machine-readable path authority in `LICENSE_POLICY.toml`. If the Wiki disagrees with those authorities, treat the Wiki as drift and resolve the discrepancy before distributing or accepting affected work.
+This reference explains the current authority chain and durable review rules. It does not replace the primary MPL-2.0 text in `LICENSE`, the mixed-license scope and exceptions guide in `LICENSING.md`, or the machine-readable path authority in `Config/licensing/LICENSE_POLICY.toml`. If the Wiki disagrees with those authorities, treat the Wiki as drift and resolve the discrepancy before distributing or accepting affected work.
 
 ## Current direction
 
-Saga-owned engine, runtime, editor, programs, tests, CMake, scripts, profiles, and other classified domains follow the active MPL-centered policy recorded in `LICENSE_POLICY.toml`. Editor source is not currently governed by the historical read-only/no-AI proposal. Experimental Forge, vendor/imported content, and other specifically classified areas follow their own recorded domains and upstream terms.
+Saga-owned engine, runtime, editor, programs, tests, CMake, scripts, profiles, and other classified domains follow the active MPL-centered policy recorded in `Config/licensing/LICENSE_POLICY.toml`. Editor source is not currently governed by the historical read-only/no-AI proposal. Experimental Forge, vendor/imported content, and other specifically classified areas follow their own recorded domains and upstream terms.
 
 There is no stable public plugin domain or plugin API contract. Historical plugin licensing material remains private/archive reference for Arda if a real plugin contract is created. It is not current public policy.
 
@@ -22,11 +22,11 @@ The important authorities are:
 1. applicable legal grants and verified upstream terms;
 2. effective migration/decision records, the primary MPL-2.0 text in `LICENSE`, and the mixed-license scope and exceptions guide in `LICENSING.md`;
 3. embedded SPDX metadata, sidecars, and `.reuse/dep5` as applicable;
-4. active `LICENSE_POLICY.toml` domain/path policy;
+4. active `Config/licensing/LICENSE_POLICY.toml` domain/path policy;
 5. `LICENSES/THIRD_PARTY_NOTICES.md` and included SPDX/upstream texts;
 6. generated path rules, checksums, reports, and Wiki summaries as derived controls.
 
-`LICENSE_TEXT_SOURCES.toml` records text-source provenance. `SHA256SUMS` and generated path rules detect drift; they do not grant rights or supersede a license.
+`Config/licensing/LICENSE_TEXT_SOURCES.toml` records text-source provenance. `Config/licensing/SHA256SUMS` and generated path rules detect drift; they do not grant rights or supersede a license.
 
 ## Domain model
 
@@ -135,7 +135,7 @@ A repository-wide dependency list must not be copied blindly into every package.
 
 `Tools/Licensing/validate_license_policy.py` is the compatible command-line entry point for schema, repository, governance, and CMake composition checks. The authoritative model, schema parser, deterministic Git inventory, validators, reports, and orchestration live in the shared `Tools/Licensing/licensing_policy/` package. `normalize_spdx.py` and the maintainability audit load that same policy context and resolver rather than maintaining independent ownership or license maps.
 
-File policy resolution has one ordered chain: embedded SPDX metadata, then an authoritative sidecar, then DEP5, then the matched policy-domain default. A separate internal file decision carries matched-domain evidence, diagnostics, generated or third-party classification, and modification permission without changing the public JSON `Resolution` shape. The generated legacy `path_rules.json` remains compatibility output sourced from `LICENSE_POLICY.toml`; checksum regeneration records current controlled file hashes.
+File policy resolution has one ordered chain: embedded SPDX metadata, then an authoritative sidecar, then DEP5, then the matched policy-domain default. A separate internal file decision carries matched-domain evidence, diagnostics, generated or third-party classification, and modification permission without changing the public JSON `Resolution` shape. The generated legacy `path_rules.json` remains compatibility output sourced from `Config/licensing/LICENSE_POLICY.toml`; checksum regeneration records current controlled file hashes.
 
 Validation reports are evidence. A zero-error report means configured checks passed at that tree state; it does not resolve unknown upstream legal facts or approve a release automatically.
 

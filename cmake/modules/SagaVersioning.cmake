@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 # Build version stamping. The root VERSION file is the single source of truth;
-# see RELEASING.md for how a release is cut.
+# see SagaWiki/library/toolchain/build-package-publish.md for how a release is cut.
 
 include("${CMAKE_CURRENT_LIST_DIR}/../scripts/SagaVersionString.cmake")
 

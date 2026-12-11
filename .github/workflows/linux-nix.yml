@@ -40,7 +40,7 @@ jobs:
 
       - name: Conan dependencies
         run: |
-          nix-shell --run 'conan install . --profile:host=profiles/linux-gcc --profile:build=profiles/linux-gcc --build=missing -c tools.build:jobs=4'
+          nix-shell --run 'conan install . --profile:host=Config/conan/profiles/linux-gcc --profile:build=Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4'
 
       - name: Configure and build
         run: |

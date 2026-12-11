@@ -672,9 +672,9 @@ def command_verify() -> int:
         elif DCO_BRIDGE_PATH.read_text(encoding="utf-8") != expected_bridge:
             errors.append("licensing policy bridge is stale; run scripts/wiki build")
         else:
-            contributing_path = REPO_ROOT / "CONTRIBUTING.md"
+            contributing_path = REPO_ROOT / ".github/CONTRIBUTING.md"
             if not contributing_path.is_file():
-                errors.append("CONTRIBUTING.md is missing")
+                errors.append(".github/CONTRIBUTING.md is missing")
             else:
                 contributing = contributing_path.read_text(encoding="utf-8")
                 match = re.search(
@@ -688,7 +688,7 @@ def command_verify() -> int:
                     r"\A(?:<!--.*?-->\s*)+", "", expected_bridge, flags=re.DOTALL
                 ).strip()
                 if not match or match.group(1).strip() != bridge_body:
-                    errors.append("CONTRIBUTING.md DCO section differs from the Wiki policy source")
+                    errors.append(".github/CONTRIBUTING.md DCO section differs from the Wiki policy source")
         expected = render_index(registry, articles)
         if not INDEX_PATH.is_file():
             errors.append("generated SagaWiki/index.html is missing")

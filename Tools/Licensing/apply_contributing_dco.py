@@ -50,7 +50,7 @@ def main() -> int:
 
     root = repository_root(args.root)
     policy = tomllib.loads(
-        (root / "LICENSE_POLICY.toml").read_text(encoding="utf-8")
+        (root / "Config/licensing/LICENSE_POLICY.toml").read_text(encoding="utf-8")
     )
     governance = policy["governance"]
     destination = root / governance["contributing_document"]

@@ -76,7 +76,7 @@ class ReleasePathTests(unittest.TestCase):
         self.assertIn("--version", workflow)
 
     def test_release_guide_exists(self) -> None:
-        guide = read("RELEASING.md")
+        guide = read("SagaWiki/library/toolchain/build-package-publish.md")
         self.assertIn("git tag v", guide)
         self.assertIn("VERSION", guide)
 

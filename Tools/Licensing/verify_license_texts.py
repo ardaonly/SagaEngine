@@ -64,11 +64,11 @@ METADATA_REQUIREMENTS = {
         "SPDX-FileCopyrightText: 2026 Arda Koyuncu",
         "SPDX-License-Identifier: CC-BY-4.0",
     ),
-    "LICENSE_POLICY.toml": (
+    "Config/licensing/LICENSE_POLICY.toml": (
         "SPDX-FileCopyrightText: 2026 Arda Koyuncu",
         "SPDX-License-Identifier: MPL-2.0",
     ),
-    "LICENSE_TEXT_SOURCES.toml": (
+    "Config/licensing/LICENSE_TEXT_SOURCES.toml": (
         "SPDX-FileCopyrightText: 2026 Arda Koyuncu",
         "SPDX-License-Identifier: 0BSD",
     ),
@@ -114,18 +114,18 @@ def parse_checksums(path: Path) -> dict[str, str]:
     ):
         match = re.fullmatch(r"([0-9a-f]{64})  ([^\r\n]+)", line)
         if not match:
-            raise ValueError(f"Invalid SHA256SUMS line {number}: {line!r}")
+            raise ValueError(f"Invalid Config/licensing/SHA256SUMS line {number}: {line!r}")
         digest, relative = match.groups()
         if not safe_relative_path(relative):
-            raise ValueError(f"Unsafe SHA256SUMS path: {relative}")
+            raise ValueError(f"Unsafe Config/licensing/SHA256SUMS path: {relative}")
         if relative in entries:
-            raise ValueError(f"Duplicate SHA256SUMS path: {relative}")
+            raise ValueError(f"Duplicate Config/licensing/SHA256SUMS path: {relative}")
         entries[relative] = digest
     return entries
 
 
 def validate_manifest(root: Path, failures: list[str]) -> tuple[dict, set[str]]:
-    manifest_path = root / "LICENSE_TEXT_SOURCES.toml"
+    manifest_path = root / "Config/licensing/LICENSE_TEXT_SOURCES.toml"
     try:
         data = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
     except Exception as exc:
@@ -264,7 +264,7 @@ def main() -> int:
 
     try:
         policy = tomllib.loads(
-            (root / "LICENSE_POLICY.toml").read_text(encoding="utf-8")
+            (root / "Config/licensing/LICENSE_POLICY.toml").read_text(encoding="utf-8")
         )
     except Exception as exc:
         failures.append(f"Policy parse failure: {exc}")
@@ -305,14 +305,14 @@ def main() -> int:
             failures.append(f"Symlink not permitted in licensing foundation: {relative}")
 
     try:
-        entries = parse_checksums(root / "SHA256SUMS")
+        entries = parse_checksums(root / "Config/licensing/SHA256SUMS")
         expected = expected_checksum_paths(
             root,
             include_existing_legacy=include_legacy,
         )
         if set(entries) != expected:
             failures.append(
-                "SHA256SUMS set mismatch: "
+                "Config/licensing/SHA256SUMS set mismatch: "
                 f"missing={sorted(expected - set(entries))}, "
                 f"unexpected={sorted(set(entries) - expected)}"
             )
@@ -322,10 +322,10 @@ def main() -> int:
                 actual = sha256(path)
                 if actual != digest:
                     failures.append(
-                        f"SHA256SUMS mismatch {relative}: expected {digest}, got {actual}"
+                        f"Config/licensing/SHA256SUMS mismatch {relative}: expected {digest}, got {actual}"
                     )
     except Exception as exc:
-        failures.append(f"SHA256SUMS validation failure: {exc}")
+        failures.append(f"Config/licensing/SHA256SUMS validation failure: {exc}")
 
     for relative, required_strings in METADATA_REQUIREMENTS.items():
         path = root / relative
@@ -340,7 +340,7 @@ def main() -> int:
     if dep5_path.is_file():
         dep5 = dep5_path.read_text(encoding="utf-8", errors="replace")
         for required in (
-            "Files: SHA256SUMS",
+            "Files: Config/licensing/SHA256SUMS",
             "Files: .reuse/dep5",
             "Copyright: 2026 Arda Koyuncu",
             "License: 0BSD",
@@ -355,7 +355,7 @@ def main() -> int:
         return 1
 
     checksum_count = len(
-        parse_checksums(root / "SHA256SUMS")
+        parse_checksums(root / "Config/licensing/SHA256SUMS")
     )
     print("License foundation verification passed.")
     print(f"Verified normative documents: {len(CANONICAL_DOCUMENT_PATHS)}")

@@ -36,10 +36,11 @@ def context(root: Path, domains: list[Domain] | None = None) -> LoadedPolicyCont
         "metadata": {"precedence": ["embedded-spdx", "sidecar", "reuse-dep5"]},
         "submodules": [],
     }
-    (root / "LICENSE_TEXT_SOURCES.toml").write_text("files = []\n", encoding="utf-8")
+    (root / "Config/licensing").mkdir(parents=True, exist_ok=True)
+    (root / "Config/licensing/LICENSE_TEXT_SOURCES.toml").write_text("files = []\n", encoding="utf-8")
     return LoadedPolicyContext(
         root=root,
-        policy_path=root / "LICENSE_POLICY.toml",
+        policy_path=root / "Config/licensing/LICENSE_POLICY.toml",
         policy=policy,
         rights_holders=set(),
         domains=selected,
@@ -51,7 +52,8 @@ class PolicyLoadingTests(unittest.TestCase):
     def test_malformed_toml_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "LICENSE_POLICY.toml").write_text("invalid = [\n", encoding="utf-8")
+            (root / "Config/licensing").mkdir(parents=True)
+            (root / "Config/licensing/LICENSE_POLICY.toml").write_text("invalid = [\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "invalid canonical licensing policy"):
                 load_policy_context(root)
 

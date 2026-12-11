@@ -221,7 +221,7 @@ def dep5_spdx(
 
 
 def canonical_manifest_paths(root: Path, report: Report) -> set[str]:
-    path = root / "LICENSE_TEXT_SOURCES.toml"
+    path = root / "Config/licensing/LICENSE_TEXT_SOURCES.toml"
     if not path.is_file():
         report.add("ERROR", "CANONICAL_MANIFEST_MISSING", str(path.relative_to(root)))
         return set()

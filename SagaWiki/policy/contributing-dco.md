@@ -11,7 +11,7 @@ the work.
 
 Contributions use inbound-equals-outbound: the contribution is accepted under
 the current effective license of the affected file or path at merge time. A
-future target recorded in `LICENSE_POLICY.toml` is not the inbound license
+future target recorded in `Config/licensing/LICENSE_POLICY.toml` is not the inbound license
 until its migration becomes effective.
 
 Contributors must disclose copied, adapted, generated, or AI-assisted material

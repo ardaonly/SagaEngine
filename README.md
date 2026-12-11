@@ -4,6 +4,8 @@ SagaEngine is an active open-source game-engine and authoring-toolchain codebase
 
 It is not a finished game-engine product, public SDK, production networking stack, or end-to-end editor workflow. See [SagaWiki](SagaWiki/index.html) for the canonical human-facing documentation and [capability boundaries](SagaWiki/index.html#non-claims) before interpreting repository foundations as product completion.
 
+For a first change, see [Contributing](.github/CONTRIBUTING.md#your-first-contribution).
+
 ## Repository layout
 
 - `Engine/Source/Runtime` — runtime modules with explicit Public, Private, Tests, and CMake ownership.
@@ -36,17 +38,23 @@ scripts\build.ps1
 scripts\test.ps1
 ```
 
+For the quick test suite after building, run `scripts\test.ps1 -L suite-quick`.
+The first `conan install` builds Qt and the other dependencies from source and
+needs roughly 20 GB of free disk space.
+
+<details>
+<summary>Manual Windows build steps</summary>
+
 `scripts\build.ps1` runs exactly these steps, which can also be run by hand:
 
 ```powershell
-conan install . -pr:a profiles/windows-msvc -s:a build_type=Release -s "&:build_type=RelWithDebInfo" --build=missing -of Build/windows-msvc-14.38
+conan install . -pr:a Config/conan/profiles/windows-msvc -s:a build_type=Release -s "&:build_type=RelWithDebInfo" --build=missing -of Build/windows-msvc-14.38
 $env:SAGA_ENGINE_VERSION = (Get-Content VERSION -Raw).Trim()
 cmake --preset windows-msvc-14.38   # inside the MSVC 14.38 environment (conanvcvars.bat)
 cmake --build --preset windows-msvc-14.38
 ```
 
-The first `conan install` builds Qt and the other dependencies from source and
-needs roughly 20 GB of free disk space.
+</details>
 
 ### Linux (secondary platform)
 
@@ -55,7 +63,7 @@ packaging and the Qt/XCB product suite with the same Conan and CMake flow.
 
 ```sh
 git submodule update --init --recursive
-conan install . --profile:host=profiles/linux-gcc --build=missing
+conan install . --profile:host=Config/conan/profiles/linux-gcc --build=missing
 export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
 cmake --preset linux-gcc
 cmake --build --preset linux-gcc --parallel 2
@@ -90,7 +98,7 @@ report `X.Y.Z-dev+<commit>` (`Saga --version`); a build of the matching
 `vX.Y.Z` tag reports `X.Y.Z`. User-visible changes go under `[Unreleased]` in
 [CHANGELOG.md](CHANGELOG.md). Cutting a release is a manual edit, commit and
 tag; pushing the tag builds and publishes the packages. See
-[RELEASING.md](RELEASING.md).
+[release guide](SagaWiki/library/toolchain/build-package-publish.md#releasing-saga-engine).
 
 ## Public tooling direction
 
@@ -109,7 +117,7 @@ relative to the Saga layout.
 
 ## Licensing
 
-[LICENSE](LICENSE) is the primary MPL-2.0 license text. [LICENSING.md](LICENSING.md) explains the repository's mixed-license scope and exceptions. [LICENSE_POLICY.toml](LICENSE_POLICY.toml) is the machine-readable authority for path-specific licensing. [LICENSES/THIRD_PARTY_NOTICES.md](LICENSES/THIRD_PARTY_NOTICES.md) is the authoritative third-party notice; additional SPDX texts and validation metadata live under `LICENSES/`, `LICENSE_TEXT_SOURCES.toml`, `.reuse/dep5`, and generated checksums.
+[LICENSE](LICENSE) is the primary MPL-2.0 license text. [LICENSING.md](LICENSING.md) explains the repository's mixed-license scope and exceptions. [Config/licensing/LICENSE_POLICY.toml](Config/licensing/LICENSE_POLICY.toml) is the machine-readable authority for path-specific licensing. [LICENSES/THIRD_PARTY_NOTICES.md](LICENSES/THIRD_PARTY_NOTICES.md) is the authoritative third-party notice; additional SPDX texts and validation metadata live under `LICENSES/`, `Config/licensing/LICENSE_TEXT_SOURCES.toml`, `.reuse/dep5`, and generated checksums.
 
 Automated GitHub test execution is temporarily disabled while its native test
 graph is redesigned. Existing local test and policy commands remain available;

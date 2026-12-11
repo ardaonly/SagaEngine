@@ -15,15 +15,15 @@ review_record_paths = [
   ".github/dependabot.yml",
   ".github/TESTING_ROADMAP.md",
   ".github/workflows/export-tools.yml",
-  "LICENSE_POLICY.toml",
-  "SHA256SUMS",
+  "Config/licensing/LICENSE_POLICY.toml",
+  "Config/licensing/SHA256SUMS",
   "Tests/Contract/InstalledConsumer/SagaGraphicsInstalledConsumerTest.cmake",
   "Tools/Licensing/validate_license_policy.py",
   "Tools/Licensing/check_dco.py",
   "Tools/Developer/CI/check_github_workflows.py",
   "cmake/modules/SagaInstallGraphics.cmake",
   "LICENSES/THIRD_PARTY_NOTICES.md",
-  "CONTRIBUTING.md",
+  ".github/CONTRIBUTING.md",
   "LICENSE",
   "LICENSING.md",
   "Tools/Developer/BoundaryCheck/Policies/path_rules.json",
@@ -69,7 +69,7 @@ conflict_action = "deny"
 [legacy]
 path_rules_path = "Tools/Developer/BoundaryCheck/Policies/path_rules.json"
 path_rules_status = "deprecated-generated-compatibility"
-path_rules_source_of_truth = "LICENSE_POLICY.toml"
+path_rules_source_of_truth = "Config/licensing/LICENSE_POLICY.toml"
 duplicate_license_paths = ["LICENSES/LICENSE", "LICENSES/LICENSE-EDITOR"]
 notice_path = "LICENSES/NOTICE"
 transition_status = "cleanup-complete"
@@ -83,7 +83,7 @@ required_documents = [
   "SagaWiki/pages/licensing.html",
   "LICENSES/THIRD_PARTY_NOTICES.md",
 ]
-contributing_document = "CONTRIBUTING.md"
+contributing_document = ".github/CONTRIBUTING.md"
 contributing_section_source = "SagaWiki/pages/licensing.html"
 contributing_marker_begin = "<!-- SAGA-LICENSING-DCO:BEGIN -->"
 contributing_marker_end = "<!-- SAGA-LICENSING-DCO:END -->"
@@ -276,9 +276,10 @@ migration_status = "effective"
 effective_commit = "8a39e5fbfc3fa9c687dde14a033d6c795763946b"
 
 [[domains]]
+# Keep former paths classified for Git rename validation.
 id = "saga-profiles"
-priority = 100
-paths = ["profiles/**"]
+priority = 101
+paths = ["Config/conan/profiles/**", "profiles/**"]
 required = true
 domain_owner = "SagaEngine"
 rights_holder_refs = ["RH-ARDA-KOYUNCU"]
@@ -345,8 +346,8 @@ effective_commit = ""
 
 [[domains]]
 id = "saga-documentation"
-priority = 100
-paths = ["SagaWiki/**", "README.md", "CONTRIBUTING.md", "CHANGELOG.md", "RELEASING.md"]
+priority = 101
+paths = ["SagaWiki/**", "README.md", ".github/CONTRIBUTING.md", "CONTRIBUTING.md", "RELEASING.md", "CHANGELOG.md"]
 required = true
 domain_owner = "SagaEngine"
 rights_holder_refs = ["RH-ARDA-KOYUNCU"]
@@ -582,7 +583,7 @@ effective_commit = ""
 [[domains]]
 id = "license-policy"
 priority = 1000
-paths = ["LICENSE_POLICY.toml"]
+paths = ["Config/licensing/LICENSE_POLICY.toml", "LICENSE_POLICY.toml"]
 required = true
 domain_owner = "SagaEngine"
 rights_holder_refs = ["RH-ARDA-KOYUNCU"]
@@ -616,7 +617,7 @@ effective_commit = ""
 [[domains]]
 id = "license-foundation-metadata"
 priority = 1000
-paths = ["LICENSE_TEXT_SOURCES.toml", "SHA256SUMS", ".reuse/**"]
+paths = ["Config/licensing/LICENSE_TEXT_SOURCES.toml", "Config/licensing/SHA256SUMS", "LICENSE_TEXT_SOURCES.toml", "SHA256SUMS", ".reuse/**"]
 required = true
 domain_owner = "SagaEngine"
 rights_holder_refs = ["RH-ARDA-KOYUNCU"]
@@ -659,13 +660,13 @@ paths = [
   "CMakeLists.txt",
   "CMakePresets.json",
   "Config/**",
+  "version.json",
   "Directory.Build.props",
   "VERSION",
   "conanfile.py",
   "export.sh",
   "global.json",
   "shell.nix",
-  "version.json",
 ]
 required = true
 domain_owner = "SagaEngine"

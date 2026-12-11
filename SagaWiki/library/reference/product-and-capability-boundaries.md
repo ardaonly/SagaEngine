@@ -100,7 +100,7 @@ The supported development entry is repository-first:
 ```sh
 git status --short
 scripts/wiki verify
-conan install . --profile:host=profiles/linux-gcc --build=missing
+conan install . --profile:host=Config/conan/profiles/linux-gcc --build=missing
 export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
 cmake --preset linux-gcc
 cmake --build --preset linux-gcc --parallel 2

@@ -3,7 +3,7 @@
 All notable changes to Saga Engine are recorded here, newest first.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and versions follow `MAJOR.MINOR.PATCH` from the root `VERSION` file.
-See [RELEASING.md](RELEASING.md) for how a release is cut.
+See [release guide](SagaWiki/library/toolchain/build-package-publish.md#releasing-saga-engine) for how a release is cut.
 
 Write each entry for someone using Saga, not for the code: what changed for
 them, in one line. Group entries under Added, Changed, Fixed or Removed.

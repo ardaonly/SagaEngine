@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 # Release workflow. Runs only when a version tag (vX.Y.Z) is pushed; see
-# RELEASING.md. It never changes VERSION, CHANGELOG.md or the tag: it checks
+# SagaWiki/library/toolchain/build-package-publish.md. It never changes VERSION, CHANGELOG.md or the tag: it checks
 # that they agree, builds, and uploads the packages to a GitHub Release.
 name: Release
 
@@ -82,7 +82,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.conan2/p
-          key: conan-windows-${{ hashFiles('conanfile.py', 'profiles/windows-msvc') }}
+          key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
           restore-keys: |
             conan-windows-
 
@@ -134,7 +134,7 @@ jobs:
       - name: Build and package
         run: |
           nix-shell --run '
-            conan install . -pr:a profiles/linux-gcc --build=missing &&
+            conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing &&
             cmake --preset linux-gcc &&
             cmake --build --preset linux-gcc --parallel 4 &&
             out="$(build/RelWithDebInfo-$SAGA_ENGINE_VERSION/bin/Saga --version)" &&

@@ -13,7 +13,7 @@ import json
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "validate_license_policy.py"
-POLICY_PATH = Path(__file__).resolve().parents[3] / "LICENSE_POLICY.toml"
+POLICY_PATH = Path(__file__).resolve().parents[3] / "Config/licensing/LICENSE_POLICY.toml"
 sys.path.insert(0, str(MODULE_PATH.parent))
 SPEC = importlib.util.spec_from_file_location("validate_license_policy", MODULE_PATH)
 assert SPEC is not None and SPEC.loader is not None

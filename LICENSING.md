@@ -15,7 +15,7 @@ that applies to a specific file.
 
 The MPL-centered mixed-license model is effective for the Saga-owned source
 domains recorded as `migration_status = "effective"` in
-`LICENSE_POLICY.toml`.
+`Config/licensing/LICENSE_POLICY.toml`.
 
 The effective source scope includes Engine, Runtime, Server, Shared, Collaboration, Backends, applications, Editor, tests, CMake and build logic, scripts, profiles, core metadata, schemas, Saga-specific tools, Diligent integration metadata, repository automation, and repository root build files.
 
@@ -75,7 +75,7 @@ Relevant sources include:
 4. adjacent `.license` sidecars;
 5. `.reuse/dep5`;
 6. effective migration records;
-7. `LICENSE_POLICY.toml`.
+7. `Config/licensing/LICENSE_POLICY.toml`.
 
 A target license recorded in policy is not effective until the corresponding
 migration requirements have been completed.
@@ -99,7 +99,7 @@ The Developer Certificate of Origin is stored in `DCO`.
 
 ## Machine-readable policy
 
-`LICENSE_POLICY.toml` records current treatment, approved targets, stable
+`Config/licensing/LICENSE_POLICY.toml` records current treatment, approved targets, stable
 domain IDs, repository paths, target composition and submodule boundaries.
 
 Paths may change. Stable domain IDs are the policy identity. A move or rename

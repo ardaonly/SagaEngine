@@ -35,7 +35,7 @@ def load_policy_context(
     policy_path: Path | None = None,
 ) -> LoadedPolicyContext:
     root = root.resolve()
-    selected = (policy_path or root / "LICENSE_POLICY.toml").resolve()
+    selected = (policy_path or root / "Config/licensing/LICENSE_POLICY.toml").resolve()
     try:
         policy = tomllib.loads(selected.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:

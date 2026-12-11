@@ -19,7 +19,7 @@ SagaEngine uses multiple representations of the same project information. This r
 | Asset identity and ownership | project asset source manifest | inventory, runtime manifest, package artifact |
 | Package graph | `.sagaproj` dependency intent plus trusted distribution manifests | `SagaPackage.lock`, reference/API-surface metadata, staged package |
 | Build graph | CMake sources, targets, presets | generated build directory and target graph |
-| License policy | `LICENSE_POLICY.toml` and authoritative license texts | generated path rules, checksums, validation reports |
+| License policy | `Config/licensing/LICENSE_POLICY.toml` and authoritative license texts | generated path rules, checksums, validation reports |
 | Wiki knowledge | `SagaWiki/library` plus `wiki-library.json` | generated offline `index.html` |
 | Runtime claim | current implementation plus applicable evidence | report, screenshot, or summary of a specific run |
 

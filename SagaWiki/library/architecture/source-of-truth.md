@@ -16,7 +16,7 @@ SagaEngine follows one rule across projects, scripts, scenes, generated files, p
 | Script behavior | C# source | Visual projections, binding descriptors, compiled assemblies, source maps |
 | Scene/entity authoring | Project-owned scene source | Imported/runtime representations and evidence fixtures |
 | Build graph | CMake declarations and presets | Generated build directory and target listings |
-| License policy | `LICENSE_POLICY.toml` and recorded license texts | Path rules, checksums, validation reports |
+| License policy | `Config/licensing/LICENSE_POLICY.toml` and recorded license texts | Path rules, checksums, validation reports |
 | Wiki knowledge | `SagaWiki/library/*.md` plus registry metadata | Generated `SagaWiki/index.html` reader |
 | Runtime claims | Implemented code plus relevant tests/evidence | Reports and screenshots from a specific run |
 

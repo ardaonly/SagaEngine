@@ -11,7 +11,7 @@ Build, package, distribution validation, and publish are separate stages with se
 
 ## Tool ownership
 
-- Conan resolves third-party C++ dependencies; `profiles/` owns Conan host/build settings.
+- Conan resolves third-party C++ dependencies; `Config/conan/profiles/` owns Conan host/build settings.
 - CMake owns target declaration, dependency visibility, build, install, and export composition.
 - Forge is an optional experimental C++ workflow frontend and does not participate in SagaEngine builds.
 - SagaProjectKit validates `.sagaproj` and project reports.
@@ -25,7 +25,7 @@ Build, package, distribution validation, and publish are separate stages with se
 Windows is the primary development platform and uses the `windows-msvc-14.38` preset through `scriptsuild.ps1`. Linux is the secondary platform with the `linux-gcc` preset. Both install dependencies with Conan, then configure and build with CMake:
 
 ```sh
-conan install . --profile:host=profiles/linux-gcc --build=missing
+conan install . --profile:host=Config/conan/profiles/linux-gcc --build=missing
 export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
 cmake --preset linux-gcc
 cmake --build --preset linux-gcc --parallel 2

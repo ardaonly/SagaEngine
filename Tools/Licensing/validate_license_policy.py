@@ -68,7 +68,7 @@ def main() -> int:
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-    policy_path = args.policy.resolve() if args.policy else root / "LICENSE_POLICY.toml"
+    policy_path = args.policy.resolve() if args.policy else root / "Config/licensing/LICENSE_POLICY.toml"
     if not policy_path.is_file():
         print(f"ERROR: policy not found: {policy_path}", file=sys.stderr)
         return 2

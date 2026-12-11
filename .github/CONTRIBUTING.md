@@ -3,6 +3,16 @@
 Contributions must preserve SagaEngine's ownership, architecture, evidence, and
 source-provenance boundaries.
 
+## Your first contribution
+
+1. Follow the [Windows build steps](../README.md#windows-primary-development-host).
+2. Keep changes with the module that owns the behavior. For example, editor
+   play-process handling lives in `Engine/Source/Editor/EditorAuthoring/`.
+   Its implementation is in `Private/SagaEditor/Play/RuntimeProcessController.cpp`
+   and its tests are in `Tests/RuntimeProcessControllerTests.cpp` within that module.
+3. From the repository root, rebuild with `scripts\build.ps1` and run
+   `scripts\test.ps1`. Use `git commit -s` to sign off your reviewed change.
+
 ## Third-Party Source And Provenance Policy
 
 ### Acceptable Sources
@@ -94,7 +104,7 @@ the work.
 
 Contributions use inbound-equals-outbound: the contribution is accepted under
 the current effective license of the affected file or path at merge time. A
-future target recorded in `LICENSE_POLICY.toml` is not the inbound license
+future target recorded in `Config/licensing/LICENSE_POLICY.toml` is not the inbound license
 until its migration becomes effective.
 
 Contributors must disclose copied, adapted, generated, or AI-assisted material

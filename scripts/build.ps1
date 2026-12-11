@@ -35,7 +35,7 @@ try {
     if ($Deps -or -not (Test-Path $Toolchain)) {
         # Third-party packages build as Release (runtime_type=Release matches
         # the RelWithDebInfo consumer); only Saga itself is RelWithDebInfo.
-        Invoke-Step 'conan' @('install', '.', '-pr:a', 'profiles/windows-msvc',
+        Invoke-Step 'conan' @('install', '.', '-pr:a', 'Config/conan/profiles/windows-msvc',
             '-s:a', 'build_type=Release', '-s', '&:build_type=RelWithDebInfo',
             '-c', "tools.build:jobs=$Jobs", '--build=missing', '-of', $OutputFolder)
     }

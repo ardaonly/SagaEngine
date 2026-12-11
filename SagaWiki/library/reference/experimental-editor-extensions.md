@@ -34,7 +34,7 @@ Qt types should remain in EditorQt or private Qt implementation. An experimental
 
 There is no declared stable plugin ABI, dynamic loader, discovery directory, or plugin package schema. The repository does not promise that an extension compiled for this revision will load in a later revision. Extension points, lifecycle order, serialization bytes, and available context operations may change while the surface remains under EditorExperimental.
 
-Because there is no stable public plugin domain or plugin contract, historical plugin licensing material is not current SagaWiki policy. It remains private/history reference for a future decision if a real contract is introduced. Current licensing authority remains `LICENSE_POLICY.toml` and its registered domains.
+Because there is no stable public plugin domain or plugin contract, historical plugin licensing material is not current SagaWiki policy. It remains private/history reference for a future decision if a real contract is introduced. Current licensing authority remains `Config/licensing/LICENSE_POLICY.toml` and its registered domains.
 
 ## Loading and trust
 
