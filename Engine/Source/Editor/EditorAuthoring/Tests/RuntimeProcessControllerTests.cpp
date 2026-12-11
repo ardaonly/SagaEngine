@@ -11,6 +11,8 @@
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
 #include "SagaEditor/Processes/ToolProcessRunner.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
+#include "SagaEditor/Standalone/GameExport.h"
+#include "SagaEditor/Standalone/NativeAotCompiler.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "TestSourceRoot.h"
 
@@ -720,18 +722,12 @@ TEST(RuntimeProcessControllerTests, EmptyTemplateProjectPlaysAndStops)
     std::filesystem::remove_all(parent, ignored);
 }
 
-TEST(RuntimeProcessControllerTests, CubeBehaviorBuiltWithBlocksRunsInPlay)
+/// Creates an Empty project whose cube spins and says "cube turned", built
+/// with blocks only: the first creator's path up to pressing Play.
+void CreateSpinningCubeGame(SagaEditor::EditorDocumentWorkspace& workspace,
+                            const std::filesystem::path& parent)
 {
-    // The first-creator path end to end: add a cube, give it a behavior, build
-    // the behavior with blocks only, press Play, and see it run.
-    const auto parent = std::filesystem::temp_directory_path() / ("saga-blocks-play-" +
-        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::create_directories(parent);
     const auto product = std::filesystem::path(SAGA_BUILD_ROOT) / "bin/Saga";
-    SagaEditor::EditorDocumentWorkspace workspace(
-        std::make_shared<SagaEditor::SagaProjectKitClient>(
-            SagaEditor::ResolveEditorToolchain(product).managedRuntime,
-            std::chrono::minutes(2)));
     const auto created = workspace.CreateProject(SagaEditor::MakeProjectTemplateRequest(
         SagaEditor::ProjectTemplateId::Empty, parent / "BlocksGame", "Blocks Game", product));
     ASSERT_TRUE(created.passed) << (created.diagnostics.empty() ? "" :
@@ -760,6 +756,33 @@ TEST(RuntimeProcessControllerTests, CubeBehaviorBuiltWithBlocksRunsInPlay)
         .templateId = "game.say", .values = {"cube turned"}}), "");
     EXPECT_NE(script->Text().find("Self.Rotate(0, 90 * Time.Delta, 0);"), std::string::npos) << script->Text();
     ASSERT_TRUE(workspace.SaveAll());
+}
+
+SagaEditor::EditorDocumentWorkspace MakeProductWorkspace()
+{
+    const auto product = std::filesystem::path(SAGA_BUILD_ROOT) / "bin/Saga";
+    return SagaEditor::EditorDocumentWorkspace(
+        std::make_shared<SagaEditor::SagaProjectKitClient>(
+            SagaEditor::ResolveEditorToolchain(product).managedRuntime,
+            std::chrono::minutes(2)));
+}
+
+std::filesystem::path TemporaryParent(const std::string& prefix)
+{
+    const auto parent = std::filesystem::temp_directory_path() / (prefix +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(parent);
+    return parent;
+}
+
+TEST(RuntimeProcessControllerTests, CubeBehaviorBuiltWithBlocksRunsInPlay)
+{
+    // The first-creator path end to end: add a cube, give it a behavior, build
+    // the behavior with blocks only, press Play, and see it run.
+    const auto parent = TemporaryParent("saga-blocks-play-");
+    auto workspace = MakeProductWorkspace();
+    CreateSpinningCubeGame(workspace, parent);
+    if (HasFatalFailure()) return;
 
     SagaEditor::RuntimeProcessController controller;
     SagaEditor::RuntimeProcessLaunchRequest request;
@@ -800,6 +823,114 @@ TEST(RuntimeProcessControllerTests, CubeBehaviorBuiltWithBlocksRunsInPlay)
     workspace.Close();
     std::error_code ignored;
     std::filesystem::remove_all(parent, ignored);
+}
+
+TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
+{
+    // Export Game: one request from the open project, a folder that runs on
+    // its own, still runs after it is moved, and says what the behavior says.
+    const auto parent = TemporaryParent("saga-export-");
+    auto workspace = MakeProductWorkspace();
+    CreateSpinningCubeGame(workspace, parent);
+    if (HasFatalFailure()) return;
+
+    // A short exports root, like the real one in the user's home folder:
+    // the build stages whole projects under it.
+    const auto exports = std::filesystem::temp_directory_path() / ("sx" +
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count() % 1000000));
+    auto plan = SagaEditor::PlanGameExport(workspace,
+        std::filesystem::path(SAGA_BUILD_ROOT) / "bin" / SagaEditor::StandaloneRuntimeFileName(),
+        SagaEditor::DiscoverScriptAnalysisToolchain(), exports);
+    ASSERT_TRUE(plan.request.has_value()) << (plan.diagnostics.empty() ? "" :
+        plan.diagnostics.front().code + ": " + plan.diagnostics.front().message);
+    EXPECT_EQ(plan.request->outputDirectory, exports / "Blocks Game");
+    const auto result = SagaEditor::StandaloneBuildCoordinator{}.Build(*plan.request);
+    ASSERT_TRUE(result.Succeeded()) << (result.diagnostics.empty() ? "" :
+        result.diagnostics.front().code + ": " + result.diagnostics.front().message +
+        " " + result.diagnostics.front().path.string());
+    workspace.Close();
+
+    const auto moved = exports / "Shared Copy";
+    std::filesystem::create_directories(moved.parent_path());
+    std::filesystem::rename(result.outputDirectory, moved);
+    const auto launcher = moved / SagaEditor::StandaloneLauncherFileName();
+    ASSERT_TRUE(std::filesystem::is_regular_file(launcher));
+    const auto runtime = moved / "bin" / SagaEditor::StandaloneRuntimeFileName();
+    ASSERT_TRUE(std::filesystem::is_regular_file(runtime));
+#ifdef _WIN32
+    // On Windows the game's C# ships as machine code, with no IL and no .NET.
+    EXPECT_TRUE(result.nativeGameCode) << result.nativeGameCodeNotice;
+#endif
+    if (result.nativeGameCode)
+    {
+        EXPECT_FALSE(std::filesystem::exists(moved / "runtime"));
+        bool nativeLibrary = false;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(moved / "Project"))
+        {
+            const auto name = entry.path().filename().string();
+            nativeLibrary = nativeLibrary || name == SagaEditor::NativeGameCodeFileName();
+            EXPECT_FALSE(name.ends_with(".scripts.dll")) << entry.path();
+            EXPECT_NE(name, "SagaScript.RuntimeBridge.dll") << entry.path();
+        }
+        EXPECT_TRUE(nativeLibrary);
+    }
+    else
+        ASSERT_TRUE(std::filesystem::is_directory(moved / "runtime/dotnet"));
+    // The C# the creator wrote stays home, and so do the editor files that
+    // describe it line by line: the game runs from the compiled DLL.
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(moved))
+    {
+        const auto extension = entry.path().extension();
+        const auto name = entry.path().filename().string();
+        EXPECT_NE(extension, ".cs") << entry.path();
+        EXPECT_NE(extension, ".sagaproj") << entry.path();
+        EXPECT_NE(extension, ".sagascene") << entry.path();
+        EXPECT_NE(extension, ".pdb") << entry.path();
+        EXPECT_FALSE(name.starts_with("source_map")) << entry.path();
+        EXPECT_FALSE(name.starts_with("block_projection")) << entry.path();
+    }
+
+    std::filesystem::path envelope;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(moved / "Project"))
+        if (entry.path().filename() == "local-launch-envelope-v1.json") envelope = entry.path();
+    ASSERT_FALSE(envelope.empty());
+    std::ifstream envelopeInput(envelope, std::ios::binary);
+    const std::string envelopeText{std::istreambuf_iterator<char>(envelopeInput), {}};
+    EXPECT_EQ(envelopeText.find(exports.filename().string()), std::string::npos)
+        << "The exported envelope must not name the folder it was built in.\n" << envelopeText;
+    std::ifstream launcherInput(launcher, std::ios::binary);
+    const std::string launcherText{std::istreambuf_iterator<char>(launcherInput), {}};
+    EXPECT_NE(launcherText.find(
+        std::filesystem::relative(envelope, moved).filename().string()), std::string::npos);
+
+    const auto playRoot = envelope.parent_path().parent_path();
+    const auto log = parent / "exported.log";
+    std::thread game([&]
+    {
+#ifdef _WIN32
+        const auto command = "\"\"" + runtime.string() + "\" --headless --play-envelope \"" +
+            envelope.string() + "\" > \"" + log.string() + "\" 2>&1\"";
+#else
+        const auto command = "\"" + runtime.string() + "\" --headless --play-envelope \"" +
+            envelope.string() + "\" > \"" + log.string() + "\" 2>&1";
+#endif
+        (void)std::system(command.c_str());
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!std::filesystem::exists(playRoot / "startup-ready-v1.json") &&
+           std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    std::ofstream(playRoot / "stop-request-v1.json") << "{}\n";
+    game.join();
+    ASSERT_TRUE(std::filesystem::exists(playRoot / "startup-ready-v1.json"));
+    std::ifstream logInput(log, std::ios::binary);
+    const std::string logText{std::istreambuf_iterator<char>(logInput), {}};
+    EXPECT_NE(logText.find("Spinner started"), std::string::npos) << logText;
+    EXPECT_NE(logText.find("cube turned"), std::string::npos) << logText;
+    std::error_code ignored;
+    std::filesystem::remove_all(parent, ignored);
+    std::filesystem::remove_all(exports, ignored);
 }
 
 TEST(RuntimeProcessControllerTests,

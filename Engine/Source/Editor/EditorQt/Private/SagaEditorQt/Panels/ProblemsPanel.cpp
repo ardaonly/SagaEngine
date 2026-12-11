@@ -79,6 +79,7 @@ struct ProblemsPanel::Impl
     EditorDiagnosticsSubscription subscription =
         kInvalidEditorDiagnosticsSubscription;
     std::vector<EditorDiagnostic> diagnostics;
+    std::function<void(const EditorDiagnosticLocation&)> locationActivated;
 
     Impl()
     {
@@ -114,6 +115,16 @@ struct ProblemsPanel::Impl
         tree->header()->setSectionResizeMode(3, QHeaderView::Stretch);
         layout->addWidget(tree);
 
+        tree->setToolTip(QStringLiteral("Double-click a problem to go to its line"));
+        QObject::connect(tree, &QTreeWidget::itemActivated,
+            [this](QTreeWidgetItem* item, int)
+            {
+                const auto index = tree->indexOfTopLevelItem(item);
+                if (index < 0 || static_cast<std::size_t>(index) >= diagnostics.size() || !locationActivated)
+                    return;
+                const auto& location = diagnostics[static_cast<std::size_t>(index)].location;
+                if (!location.resource.empty()) locationActivated(location);
+            });
         QObject::connect(clearButton, &QPushButton::clicked,
             [this]()
             {
@@ -235,6 +246,12 @@ void ProblemsPanel::OnShutdown()
 void ProblemsPanel::SetDiagnosticsService(IEditorDiagnosticsService* service)
 {
     m_impl->Connect(service);
+}
+
+void ProblemsPanel::SetLocationActivated(
+    std::function<void(const EditorDiagnosticLocation&)> handler)
+{
+    m_impl->locationActivated = std::move(handler);
 }
 
 void ProblemsPanel::SetDiagnostics(std::vector<EditorDiagnostic> diagnostics)

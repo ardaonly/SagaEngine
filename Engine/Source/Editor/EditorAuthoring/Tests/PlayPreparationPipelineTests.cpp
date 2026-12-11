@@ -231,8 +231,10 @@ TEST(PlayPreparationPipelineTests, ProjectWithoutScriptsInputOrUiPreparesALaunch
     EXPECT_TRUE(launch.at("artifacts").contains("scene"));
     EXPECT_FALSE(launch.at("artifacts").contains("input"));
     EXPECT_FALSE(launch.at("artifacts").contains("uiSet"));
+    EXPECT_FALSE(launch.at("artifacts").contains("audioSet"));
     EXPECT_FALSE(result.canonicalHashes.contains("input"));
     EXPECT_FALSE(result.canonicalHashes.contains("uiSet"));
+    EXPECT_FALSE(result.canonicalHashes.contains("audioSet"));
     std::error_code ignored;
     std::filesystem::remove_all(parent, ignored);
 }

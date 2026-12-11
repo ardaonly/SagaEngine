@@ -83,18 +83,27 @@ RuntimeLaunchReadResult RuntimeLaunchSession::ReadEnvelope(const std::filesystem
         return result;
     }
     auto& envelope = result.envelope;
+    // An exported game records its paths relative to this envelope so the
+    // folder can be moved or copied to another machine.
+    const auto envelopeDirectory = std::filesystem::absolute(path).parent_path();
+    const auto local = [&](const std::string& text) -> std::filesystem::path
+    {
+        const std::filesystem::path value(text);
+        if (value.empty() || value.is_absolute()) return value;
+        return (envelopeDirectory / value).lexically_normal();
+    };
     envelope.schemaVersion = 1;
     envelope.playSessionId = root.value("playSessionId", std::string{});
-    envelope.canonicalManifestPath = root.value("canonicalManifestPath", std::string{});
+    envelope.canonicalManifestPath = local(root.value("canonicalManifestPath", std::string{}));
     envelope.canonicalManifestHash = root.value("canonicalManifestHash", std::string{});
-    envelope.runtimeExecutable = root.value("runtimeExecutable", std::string{});
-    envelope.workingDirectory = root.value("workingDirectory", std::string{});
-    envelope.resultPath = root.value("resultPath", std::string{});
-    envelope.logPath = root.value("logPath", std::string{});
-    envelope.stopPath = root.value("stopPath", std::string{});
-    envelope.startupReadyPath = root.value("startupReadyPath", std::string{});
+    envelope.runtimeExecutable = local(root.value("runtimeExecutable", std::string{}));
+    envelope.workingDirectory = local(root.value("workingDirectory", std::string{}));
+    envelope.resultPath = local(root.value("resultPath", std::string{}));
+    envelope.logPath = local(root.value("logPath", std::string{}));
+    envelope.stopPath = local(root.value("stopPath", std::string{}));
+    envelope.startupReadyPath = local(root.value("startupReadyPath", std::string{}));
     for (const auto& [id, value] : root["artifacts"].items())
-        if (value.is_string() && !id.empty()) envelope.artifacts.emplace(id, value.get<std::string>());
+        if (value.is_string() && !id.empty()) envelope.artifacts.emplace(id, local(value.get<std::string>()));
         else result.diagnostics.push_back({"Runtime.Envelope.ArtifactInvalid",
             "Artifact entries require non-empty logical ids and paths.", id});
     for (const auto& [name, value] : root["environment"].items())

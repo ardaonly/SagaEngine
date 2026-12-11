@@ -321,8 +321,17 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
     }
     if (!parsed.result->Successful())
     {
-        SetState(RuntimePlayState::Failed, "Play.Runtime.ReportedFailure",
-                 "SagaRuntime returned a valid structured failure result.");
+        // Say what the game itself reported, not only that it failed.
+        const auto& reported = !parsed.result->runtimeDiagnostics.empty()
+            ? parsed.result->runtimeDiagnostics : parsed.result->startupDiagnostics;
+        std::string message = "The game stopped with an error.";
+        if (!reported.empty())
+            message = "The game stopped: " + reported.front().message +
+                (reported.front().subject.empty() ? std::string{}
+                                                  : " (" + reported.front().subject + ")");
+        SetState(RuntimePlayState::Failed, reported.empty()
+                     ? std::string("Play.Runtime.ReportedFailure") : reported.front().code,
+                 message);
         return;
     }
     if (userStopRequested && parsed.result->shutdownClassification == "GracefulStop")

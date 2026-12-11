@@ -10,6 +10,7 @@
 #include "SagaEditor/Panels/IPanel.h"
 
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,6 +38,9 @@ public:
 
     /// Attach a diagnostics service; the panel subscribes until shutdown.
     void SetDiagnosticsService(IEditorDiagnosticsService* service);
+
+    /// Called when a problem with a place is opened (double-click or Enter).
+    void SetLocationActivated(std::function<void(const EditorDiagnosticLocation&)> handler);
 
     /// Replace the displayed diagnostics snapshot without mutating the service.
     void SetDiagnostics(std::vector<EditorDiagnostic> diagnostics);
