@@ -111,6 +111,9 @@ private:
     // ── Input ─────────────────────────────────────────────────────────────────
 
     SagaEngine::Input::InputManager m_inputManager;
+    bool m_enableArmIK = true;
+    bool m_armSolved = false;
+    ::SagaEngine::Math::Vec3 m_armTarget{};
     bool m_cursorLocked = true;
 
     // ── Host callback ─────────────────────────────────────────────────────────

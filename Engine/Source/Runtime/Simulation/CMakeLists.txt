@@ -32,4 +32,5 @@ saga_register_module_tests(Simulation
     LABELS "unit;runtime;simulation"
     SOURCES
         Tests/SimulationTests.cpp
+        Tests/TwoBoneIKTests.cpp
 )

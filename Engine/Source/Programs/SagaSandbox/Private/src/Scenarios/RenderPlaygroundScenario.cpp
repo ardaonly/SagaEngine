@@ -543,7 +543,18 @@ void RenderPlaygroundScenario::OnUpdate(float dt, uint64_t tick)
 
     // ── Tick skeletal animation ──────────────────────────────────────────────
     m_armAnimState.Tick(dt);
-    Anim::EvaluatePose(m_armSkeleton, m_armAnimState, m_armPoseBuffer);
+    if (m_enableArmIK)
+    {
+        const float angle = m_armAnimState.time * 3.14159265f;
+        m_armTarget = {0.8f * std::cos(angle), 1.3f, 0.6f * std::sin(angle)};
+        const Anim::TwoBoneIK ik{0, 1, 2, m_armTarget, {1, 0, 0}};
+        m_armSolved = Anim::EvaluatePose(m_armSkeleton, m_armAnimState, m_armPoseBuffer, ik);
+    }
+    else
+    {
+        m_armSolved = false;
+        Anim::EvaluatePose(m_armSkeleton, m_armAnimState, m_armPoseBuffer);
+    }
 }
 
 void RenderPlaygroundScenario::OnPrepareRender(
@@ -596,6 +607,15 @@ void RenderPlaygroundScenario::OnPrepareRender(
         arm.boneCount    = m_armPoseBuffer.JointCount();
 
         outView.drawItems.push_back(arm);
+        if (m_armSolved && m_cubeMesh != World::MeshId::kInvalid && m_cubeMaterial != World::MaterialId::kInvalid)
+        {
+            Scene::DrawItem marker{};
+            marker.mesh = m_cubeMesh;
+            marker.material = m_cubeMaterial;
+            marker.model = arm.model * Math::Mat4::FromTranslation(m_armTarget)
+                         * Math::Mat4::FromScale({0.16f, 0.16f, 0.16f});
+            outView.drawItems.push_back(marker);
+        }
     }
 
     // ── Frustum-cull scene objects and emit draw items ────────────────────────
@@ -650,6 +670,7 @@ void RenderPlaygroundScenario::OnRenderDebugUI()
         if (m_armAnimState.clip)
         {
             ImGui::Separator();
+            ImGui::Checkbox("Follow IK target", &m_enableArmIK);
             ImGui::Text("Skeleton: %u bones", m_armSkeleton.JointCount());
             ImGui::Text("Anim: %.2f / %.2fs  %s",
                          m_armAnimState.time,

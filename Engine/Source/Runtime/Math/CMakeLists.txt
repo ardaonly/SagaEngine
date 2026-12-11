@@ -28,5 +28,6 @@ saga_register_module_tests(Math
     LINK_TARGET SagaEngine
     SOURCES
         Tests/DeterministicMathTests.cpp
+        Tests/FromToRotationTests.cpp
     LABELS unit runtime math
 )

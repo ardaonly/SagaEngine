@@ -4,6 +4,7 @@
 
 #include "SagaEngine/Animation/PoseEvaluator.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace SagaEngine::Animation
@@ -39,9 +40,57 @@ void AnimationState::Tick(float dt) noexcept
 
 // ─── Pose evaluation ─────────────────────────────────────────────────────────
 
-void EvaluatePose(const Skeleton&       skeleton,
-                  const AnimationState& state,
-                  PoseBuffer&           outBuffer) noexcept
+namespace
+{
+bool SolveLimb(const Skeleton& skeleton, PoseBuffer& pose, const TwoBoneIK& ik) noexcept
+{
+    using Math::Quat;
+    using Math::Vec3;
+    if (ik.hand >= pose.JointCount() || ik.shoulder >= ik.elbow || ik.elbow >= ik.hand ||
+        skeleton.joints[ik.elbow].parent != ik.shoulder || skeleton.joints[ik.hand].parent != ik.elbow)
+        return false;
+
+    auto& shoulder = pose.localPoses[ik.shoulder];
+    auto& elbow = pose.localPoses[ik.elbow];
+    const auto& hand = pose.localPoses[ik.hand];
+    const Vec3 unitScale{1, 1, 1};
+    if (shoulder.scale != unitScale || elbow.scale != unitScale)
+        return false;
+
+    const Vec3 upper = shoulder.rotation.Rotate(elbow.position);
+    const Vec3 lower = (shoulder.rotation * elbow.rotation).Rotate(hand.position);
+    const Vec3 offset = ik.target - shoulder.position;
+    const Vec3 pole = ik.pole - shoulder.position;
+    const double a = upper.Length(), b = lower.Length(), distance = offset.Length();
+    if (!(a > 0 && b > 0) || !std::isfinite(a + b + distance) || !std::isfinite(pole.LengthSq()))
+        return false;
+
+    const Vec3 axis = distance > 0 ? offset / float(distance) : upper / float(a);
+    Vec3 bend = pole - axis * pole.Dot(axis);
+    if (bend.LengthSq() <= 1e-10f * pole.LengthSq())
+    {
+        bend = upper - axis * upper.Dot(axis);
+        if (bend.LengthSq() <= 1e-10f * upper.LengthSq())
+            bend = axis.Cross(std::abs(axis.x) < 0.8f ? Vec3::Right() : Vec3::Up());
+    }
+    bend = bend.Normalized();
+
+    // Law of cosines in the plane defined by the target axis and pole.
+    const double reach = std::clamp(distance, std::abs(a - b), a + b);
+    const double along = reach > 0 ? std::clamp(((a - b) * (a + b) / reach + reach) * 0.5, -a, a) : 0;
+    const double height = std::sqrt(std::max(0.0, (a - along) * (a + along)));
+    const Vec3 newUpper = axis * float(along) + bend * float(height);
+    const Vec3 newLower = axis * float(reach) - newUpper;
+    const Quat swing = Quat::FromToRotation(upper, newUpper);
+    const Quat newShoulder = (swing * shoulder.rotation).Normalized();
+    const Quat elbowSwing = Quat::FromToRotation(swing.Rotate(lower), newLower);
+    elbow.rotation = (newShoulder.Conjugate() * elbowSwing * newShoulder * elbow.rotation).Normalized();
+    shoulder.rotation = newShoulder;
+    return true;
+}
+
+bool Evaluate(const Skeleton& skeleton, const AnimationState& state,
+              PoseBuffer& outBuffer, const TwoBoneIK* ik) noexcept
 {
     const auto jointCount = skeleton.JointCount();
     outBuffer.Resize(jointCount);
@@ -80,6 +129,8 @@ void EvaluatePose(const Skeleton&       skeleton,
         }
     }
 
+    const bool solved = ik && SolveLimb(skeleton, outBuffer, *ik);
+
     // 3. Forward-pass: accumulate local → world matrices.
     //    Joints are sorted parent-before-child, so a single pass suffices.
     Math::Mat4 worldMatrices[kMaxBones];
@@ -106,6 +157,19 @@ void EvaluatePose(const Skeleton&       skeleton,
         outBuffer.skinMatrices[i] = worldMatrices[i]
                                   * skeleton.joints[i].inverseBindMatrix;
     }
+    return solved;
+}
+} // namespace
+
+void EvaluatePose(const Skeleton& skeleton, const AnimationState& state, PoseBuffer& outBuffer) noexcept
+{
+    Evaluate(skeleton, state, outBuffer, nullptr);
+}
+
+bool EvaluatePose(const Skeleton& skeleton, const AnimationState& state,
+                  PoseBuffer& outBuffer, const TwoBoneIK& ik) noexcept
+{
+    return Evaluate(skeleton, state, outBuffer, &ik);
 }
 
 } // namespace SagaEngine::Animation

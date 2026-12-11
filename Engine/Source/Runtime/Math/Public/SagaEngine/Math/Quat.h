@@ -49,6 +49,9 @@ struct Quat
     /// Construct from an axis (unit vector) and angle in radians.
     [[nodiscard]] static Quat FromAxisAngle(const Vec3& axis, float angleRadians) noexcept;
 
+    /// Shortest rotation between finite directions. A zero direction returns identity.
+    [[nodiscard]] static Quat FromToRotation(const Vec3& from, const Vec3& to) noexcept;
+
     /// Construct from Euler angles (pitch/yaw/roll) in radians, applied YXZ order.
     [[nodiscard]] static Quat FromEuler(float pitchRad,
                                         float yawRad,

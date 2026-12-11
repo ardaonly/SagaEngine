@@ -38,4 +38,18 @@ void EvaluatePose(const Skeleton&      skeleton,
                   const AnimationState& state,
                   PoseBuffer&           outBuffer) noexcept;
 
+/// Consecutive shoulder, elbow and hand joints. Both points use the shoulder
+/// parent's coordinates (model coordinates when the shoulder is a root).
+struct TwoBoneIK
+{
+    std::uint8_t shoulder, elbow, hand;
+    Math::Vec3 target, pole;
+};
+
+/// Sample the clip, solve the limb, then build the skin palette once. Rejects
+/// invalid chains, zero-length segments and scaled shoulder/elbow poses.
+/// On rejection, returns false and produces the ordinary sampled pose.
+[[nodiscard]] bool EvaluatePose(const Skeleton& skeleton, const AnimationState& state,
+                                PoseBuffer& outBuffer, const TwoBoneIK& ik) noexcept;
+
 } // namespace SagaEngine::Animation
