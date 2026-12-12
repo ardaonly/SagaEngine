@@ -163,6 +163,9 @@ jobs:
         run: |
           export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
           conan profile detect --force
+          # Keeps old recipes (libpqxx, spirv-cross, ...) building with current CMake.
+          mkdir -p ~/.conan2/extensions/hooks
+          cp Config/conan/hooks/hook_cmake_compat.py ~/.conan2/extensions/hooks/
           {
             conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
               -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True &&
