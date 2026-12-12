@@ -6,12 +6,17 @@ saga_add_runtime_module(Audio
         Private/SagaEngine/Audio/MiniaudioPlayback.cpp
         Private/SagaEngine/Audio/MiniaudioPlayback.h
         Private/SagaEngine/Audio/MasterOutput.h
+        Private/SagaEngine/Audio/CueVariation.h
         Private/SagaEngine/Audio/AudioEngine.cpp
+        Private/SagaEngine/Audio/AudioGeometry.cpp
+        Private/SagaEngine/Audio/AudioCrowd.cpp
         Private/SagaEngine/Audio/AudioEventMapper.cpp
         Private/SagaEngine/Audio/AudioFilter.cpp
         Private/SagaEngine/Audio/PcmMixer.cpp
         Private/SagaEngine/Audio/AudioQueue.cpp
         Public/SagaEngine/Audio/AudioEngine.h
+        Public/SagaEngine/Audio/AudioGeometry.h
+        Public/SagaEngine/Audio/AudioCrowd.h
         Public/SagaEngine/Audio/AudioEvent.h
         Public/SagaEngine/Audio/AudioEventMapper.h
         Public/SagaEngine/Audio/AudioFilter.h

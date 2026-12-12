@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 #include "AudioLabBank.h"
+#include "AudioLabCrowd.h"
 #include <future>
 #include "SagaSandbox/Core/IScenario.h"
 
@@ -47,6 +48,14 @@ private:
 
     void RenderEmitterPanel();
     void RenderEmitterTable();
+    void RenderVariations();
+    void RenderGeometry();
+    void RenderCrowd();
+    std::optional<SagaEngine::Audio::AudioShape> m_shape;
+    int m_shapeKind{};
+    float m_shapeRadius = 1.5f;
+    bool m_manual{}, m_pointOnly{};
+    SagaEngine::Audio::AudioPlayId m_river{};
     void RenderFilterStatsPanel();
     void RenderEventLogPanel();
     void RenderControlPanel();
@@ -55,8 +64,17 @@ private:
 
     AudioLab::DemoBank m_demo;
     SagaEngine::Audio::AudioEngine m_audioEngine;
+    SagaEngine::Audio::AudioCrowd m_crowd{m_audioEngine, AudioLab::PlazaConfig()};
+    std::vector<SagaEngine::Audio::CrowdSource> m_walkers;
+    int m_population = 512;
+    bool m_plazaActive{};
+    float m_plazaTime{};
     using PlayId = SagaEngine::Audio::AudioPlayId;
-    PlayId m_music{}, m_preview{};
+    PlayId m_music{}, m_preview{}, m_turbine{};
+    SagaEngine::Audio::VoiceInfo m_lastStep{};
+    bool m_hasStep{};
+    int m_surface{};
+    float m_intensity = 0.7f;
     std::vector<PlayId> m_ambient;
     std::string m_demoPath, m_notice, m_loadedPath, m_pendingPath;
     char m_bankPath[1024]{}, m_event[128]{"Lab_Bell"}, m_wave[1024]{"audio-preview.wav"};

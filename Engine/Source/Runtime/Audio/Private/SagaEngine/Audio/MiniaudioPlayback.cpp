@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "MiniaudioPlayback.h"
 #include "MasterOutput.h"
+#include "CueVariation.h"
 
 #include <nlohmann/json.hpp>
 #include <chrono>
@@ -9,6 +10,7 @@
 #include <future>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -101,6 +103,7 @@ struct Clip
 struct Cue
 {
     std::vector<Clip> clips;
+    std::unique_ptr<Detail::Variation> variation;
     std::size_t next{};
     std::string selector;
     std::map<std::string, std::size_t> choices;
@@ -117,7 +120,11 @@ struct Playing
     fs::path bank;
     unsigned priority{};
     Bus bus{};
-    float gain{};
+    float baseGain{};
+    std::optional<MiniaudioPlayback::Placement> placement;
+    VoiceInfo info;
+    Detail::Modulation modulation;
+    double fraction{};
     bool spatial{}, loop{}, virtualize{};
     PlaybackState state = PlaybackState::Playing;
     ma_uint64 start{}, cursor{}, since{}, end{};
@@ -126,6 +133,7 @@ struct Playing
 };
 struct Object
 {
+    Detail::Parameters parameters;
     AudioTransform transform;
     std::map<std::string, std::string> switches;
 };
@@ -179,6 +187,7 @@ struct MiniaudioPlayback::Impl
     std::map<fs::path, Bank> banks;
     std::map<AudioPlayId, Playing> voices;
     std::map<AudioObjectId, Object> objects;
+    Detail::Parameters globals;
     std::map<std::string, std::string> states;
     AudioTransform listener;
     PlaybackStats counters{};
@@ -246,8 +255,9 @@ struct MiniaudioPlayback::Impl
     {
         std::ifstream input(path);
         const auto json = Json::parse(input);
-        if (json.at("version") != 1 || !json.at("events").is_object() || json.at("events").empty())
-            throw std::runtime_error("Expected a version 1 bank with named events");
+        const bool modern = json.at("version") == 2;
+        if ((!modern && json.at("version") != 1) || !json.at("events").is_object() || json.at("events").empty())
+            throw std::runtime_error("Expected a version 1 or 2 bank with named events");
         Bank bank;
         std::map<fs::path, std::shared_ptr<Samples>> decoded;
         for (const auto& [name, j] : json.at("events").items())
@@ -282,7 +292,14 @@ struct MiniaudioPlayback::Impl
             }
             if (cue.clips.empty()) throw std::runtime_error("Event has no clips");
             cue.selector = j.value("selector", std::string{});
-            if (j.contains("choices"))
+            if (modern)
+            {
+                if (cue.gain > 64.f) throw std::runtime_error("Excessive source gain: " + name);
+                cue.variation = std::make_unique<Detail::Variation>();
+                try { cue.variation->Load(j, name, cue.clips.size(), !cue.selector.empty(), limits.variationSeed); }
+                catch (const std::exception& e) { throw std::runtime_error(name + ": " + e.what()); }
+            }
+            else if (j.contains("choices"))
             {
                 cue.choices = j.at("choices").get<decltype(cue.choices)>();
                 if (cue.selector.empty()) throw std::runtime_error("choices requires selector");
@@ -326,6 +343,7 @@ struct MiniaudioPlayback::Impl
         voices.clear();
         banks.clear();
         objects.clear();
+        globals.clear();
         states.clear();
         while (busCount) ma_sound_group_uninit(&buses[--busCount]);
         if (ready) ma_engine_uninit(&engine);
@@ -333,13 +351,52 @@ struct MiniaudioPlayback::Impl
         status = BankStatus::Idle;
     }
 
+    // A virtual loop has no decoder. Integrate its previous rate before a
+    // parameter change so the new pitch never applies to elapsed time.
+    static void Advance(Playing& v, ma_uint64 now)
+    {
+        const double position = std::fmod(double(v.cursor) + v.fraction +
+            double(now - v.since) * v.info.pitch, double(v.samples->Frames()));
+        v.cursor = static_cast<ma_uint64>(position);
+        v.fraction = position - double(v.cursor);
+        v.since = now;
+    }
+
+    void Modulate(Playing& v)
+    {
+        const auto obj = objects.find(v.owner);
+        v.modulation.Apply(v.info, v.baseGain, globals,
+            v.placement || obj == objects.end() ? nullptr : &obj->second.parameters);
+        if (v.placement) v.info.gain *= v.placement->gain;
+        if (v.node)
+        {
+            ma_sound_set_volume(&v.node->sound, v.info.gain);
+            ma_sound_set_pitch(&v.node->sound, v.info.pitch);
+        }
+    }
+
+    void Refresh(AudioObjectId owner, std::string_view key)
+    {
+        const auto now = Now();
+        for (auto& [_, v] : voices)
+        {
+            if (owner != AudioObjectId::kInvalid && owner != v.owner) continue;
+            const auto& curves = v.modulation.curves;
+            if (!curves || std::none_of(curves->begin(), curves->end(),
+                [&](const auto& c) { return c.name == key; })) continue;
+            if (v.state == PlaybackState::Virtual) Advance(v, now);
+            Modulate(v);
+        }
+    }
+
     float Audibility(const Playing& v) const
     {
-        float gain = v.gain * ma_sound_group_get_volume(&buses[v.bus]);
+        float gain = v.info.gain * ma_sound_group_get_volume(&buses[v.bus]);
         if (v.spatial)
         {
             const auto it = objects.find(v.owner);
-            const auto p = it == objects.end() ? AudioTransform{}.position : it->second.transform.position;
+            const auto p = v.placement ? v.placement->position :
+                (it == objects.end() ? AudioTransform{}.position : it->second.transform.position);
             gain /= std::max(1.f, p.DistanceTo(listener.position));
         }
         return gain;
@@ -395,17 +452,28 @@ struct MiniaudioPlayback::Impl
     void Start(Playing& v, ma_uint64 now)
     {
         auto* sound = &v.node->sound;
-        ma_sound_set_volume(sound, v.gain);
+        ma_sound_set_volume(sound, v.info.gain);
+        ma_sound_set_pitch(sound, v.info.pitch);
         ma_sound_set_looping(sound, v.loop);
-        if (auto it = objects.find(v.owner); it != objects.end())
+        if (v.placement)
+        {
+            const auto& p = v.placement->position;
+            ma_sound_set_position(sound, p.x, p.y, p.z);
+            if (v.state != PlaybackState::Virtual)
+            {
+                Check(ma_sound_seek_to_pcm_frame(sound, v.cursor), "Set loop phase");
+                ma_sound_set_fade_in_pcm_frames(sound, 0, 1, 576);
+            }
+        }
+        else if (auto it = objects.find(v.owner); it != objects.end())
         {
             const auto& p = it->second.transform.position;
             ma_sound_set_position(sound, p.x, p.y, p.z);
         }
         if (v.state == PlaybackState::Virtual)
         {
-            const auto offset = (v.cursor + now - v.since) % v.samples->Frames();
-            Check(ma_sound_seek_to_pcm_frame(sound, offset), "Restore virtual cursor");
+            Advance(v, now);
+            Check(ma_sound_seek_to_pcm_frame(sound, v.cursor), "Restore virtual cursor");
             ma_sound_set_fade_in_pcm_frames(sound, 0, 1, 240);
             ++counters.promotions;
         }
@@ -422,6 +490,7 @@ struct MiniaudioPlayback::Impl
         {
             ma_sound_stop(&v.node->sound);
             ma_sound_get_cursor_in_pcm_frames(&v.node->sound, &v.cursor);
+            v.fraction = 0;
             v.since = now;
             v.node.reset();
             v.state = PlaybackState::Virtual;
@@ -615,7 +684,8 @@ AudioPlayId MiniaudioPlayback::PlayAt(const char* name, std::uint64_t frame, Aud
 {
     return Submit(name, owner, frame, -1);
 }
-AudioPlayId MiniaudioPlayback::Submit(const char* name, AudioObjectId owner, std::uint64_t frame, int priority)
+AudioPlayId MiniaudioPlayback::Submit(const char* name, AudioObjectId owner, std::uint64_t frame, int priority,
+                                      const Placement* placement)
 {
     std::lock_guard lock(m->mutex);
     if (!m->ready || !name) return AudioPlayId::kInvalid;
@@ -626,15 +696,53 @@ AudioPlayId MiniaudioPlayback::Submit(const char* name, AudioObjectId owner, std
         if (found == bank.end()) continue;
         auto& cue = found->second;
         Playing v;
+        if (placement)
+        {
+            if (!cue.spatial || !cue.virtualize)
+            {
+                ++m->counters.rejected;
+                m->error = std::string(name) + ": expected a virtualizable spatial effects loop";
+                return AudioPlayId::kInvalid;
+            }
+            v.placement = *placement;
+        }
         v.owner = owner;
         v.bank = path;
         v.priority = priority < 0 ? cue.priority : std::max(cue.priority, unsigned(priority));
-        v.gain = cue.gain;
+        v.baseGain = cue.gain;
         v.bus = cue.bus;
         v.loop = cue.loop;
         v.spatial = cue.spatial;
         v.virtualize = cue.virtualize;
         v.start = frame;
+        auto object = m->objects.find(owner);
+        auto index = cue.next;
+        const std::string* value = nullptr;
+        if (!cue.selector.empty())
+        {
+            if (auto state = m->states.find(cue.selector); state != m->states.end()) value = &state->second;
+            if (!placement && object != m->objects.end())
+            {
+                auto sw = object->second.switches.find(cue.selector);
+                if (sw != object->second.switches.end()) value = &sw->second;
+            }
+            if (value && cue.choices.contains(*value)) index = cue.choices.at(*value);
+        }
+        Detail::Variation::Selection selected;
+        if (cue.variation)
+        {
+            if (!cue.variation->Select(owner, value, selected))
+            {
+                ++m->counters.rejected;
+                m->error = std::string(name) + ": no matching " + cue.selector + " or Default pool";
+                return AudioPlayId::kInvalid;
+            }
+            index = selected.index;
+            v.modulation = selected.modulation;
+        }
+        v.info.clipIndex = static_cast<std::uint32_t>(index);
+        m->Modulate(v);
+
         const auto now = m->Now();
         const bool logicalFull = m->voices.size() >= m->limits.logicalVoices;
         const bool full = m->Physical() >= m->limits.physicalVoices;
@@ -650,21 +758,9 @@ AudioPlayId MiniaudioPlayback::Submit(const char* name, AudioObjectId owner, std
             v.state = PlaybackState::Virtual;
             v.since = now;
         }
-        auto object = m->objects.find(owner);
-        auto index = cue.next;
-        if (!cue.selector.empty())
-        {
-            const std::string* value = nullptr;
-            if (auto state = m->states.find(cue.selector); state != m->states.end()) value = &state->second;
-            if (object != m->objects.end())
-            {
-                auto sw = object->second.switches.find(cue.selector);
-                if (sw != object->second.switches.end()) value = &sw->second;
-            }
-            if (value && cue.choices.contains(*value)) index = cue.choices.at(*value);
-        }
         auto& clip = cue.clips[index];
         v.samples = clip.samples;
+        if (placement) v.cursor = placement->phase % v.samples->Frames();
         const auto id = NextId();
         if (id == AudioPlayId::kInvalid) { m->error = "Play ID exhausted"; return id; }
         try
@@ -684,7 +780,8 @@ AudioPlayId MiniaudioPlayback::Submit(const char* name, AudioObjectId owner, std
             m->error = e.what();
             return AudioPlayId::kInvalid;
         }
-        cue.next = (index + 1) % cue.clips.size();
+        if (cue.variation) cue.variation->Commit(owner, selected);
+        else cue.next = (index + 1) % cue.clips.size();
         m->error.clear();
         return id;
     }
@@ -746,7 +843,7 @@ bool MiniaudioPlayback::Pause(AudioPlayId id)
     const auto now = m->Now();
     const auto state = m->Current(v, now);
     if (state == PlaybackState::Virtual)
-        v.cursor = (v.cursor + now - v.since) % v.samples->Frames();
+        Impl::Advance(v, now);
     else if (state != PlaybackState::Playing || ma_sound_stop(&v.node->sound) != MA_SUCCESS) return false;
     v.state = PlaybackState::Paused;
     return true;
@@ -767,6 +864,23 @@ bool MiniaudioPlayback::Resume(AudioPlayId id)
     v.state = PlaybackState::Playing;
     return true;
 }
+bool MiniaudioPlayback::MoveInstance(AudioPlayId id, Math::Vec3 position, float gain)
+{
+    std::lock_guard lock(m->mutex);
+    auto it = m->voices.find(id);
+    if (it == m->voices.end() || !it->second.placement) return false;
+    auto& voice = it->second;
+    auto& placement = *voice.placement;
+    placement.position = position;
+    if (voice.node) ma_sound_set_position(&voice.node->sound, position.x, position.y, position.z);
+    if (placement.gain != gain)
+    {
+        placement.gain = gain;
+        m->Modulate(voice);
+    }
+    return true;
+}
+
 bool MiniaudioPlayback::FadeOut(AudioPlayId id, std::uint32_t ms)
 {
     std::lock_guard lock(m->mutex);
@@ -796,14 +910,18 @@ void MiniaudioPlayback::RegisterGameObject(AudioObjectId id)
 }
 void MiniaudioPlayback::UnregisterGameObject(AudioObjectId id)
 {
-    std::lock_guard lock(m->mutex); m->objects.erase(id);
+    std::lock_guard lock(m->mutex);
+    m->objects.erase(id);
+    for (auto& bank : m->banks)
+        for (auto& [_, cue] : bank.second)
+            if (cue.variation) cue.variation->Forget(id);
 }
 void MiniaudioPlayback::SetObjectTransform(AudioObjectId id, const AudioTransform& t)
 {
     std::lock_guard lock(m->mutex);
     m->objects[id].transform = t;
     for (auto& [_, v] : m->voices)
-        if (v.owner == id && v.node) ma_sound_set_position(&v.node->sound, t.position.x, t.position.y, t.position.z);
+        if (!v.placement && v.owner == id && v.node) ma_sound_set_position(&v.node->sound, t.position.x, t.position.y, t.position.z);
 }
 void MiniaudioPlayback::SetListenerTransform(const AudioTransform& t)
 {
@@ -814,12 +932,46 @@ void MiniaudioPlayback::SetListenerTransform(const AudioTransform& t)
     ma_engine_listener_set_direction(&m->engine, 0, t.forward.x, t.forward.y, t.forward.z);
     ma_engine_listener_set_world_up(&m->engine, 0, t.up.x, t.up.y, t.up.z);
 }
+bool MiniaudioPlayback::GetVoiceInfo(AudioPlayId id, VoiceInfo& info) const
+{
+    std::lock_guard lock(m->mutex);
+    const auto it = m->voices.find(id);
+    if (it == m->voices.end() || m->Current(it->second, m->Now()) == PlaybackState::Finished) return false;
+    info = it->second.info;
+    return true;
+}
+void MiniaudioPlayback::ClearObjectRTPC(AudioObjectId owner, const char* key)
+{
+    std::lock_guard lock(m->mutex);
+    const auto it = m->objects.find(owner);
+    if (m->ready && key && it != m->objects.end() && it->second.parameters.erase(key))
+        m->Refresh(owner, key);
+}
 void MiniaudioPlayback::SetRTPC(AudioObjectId obj, const char* key, float value)
 {
-    if (obj != AudioObjectId::kInvalid || !key || !std::isfinite(value) || value < 0) return;
+    if (!key || !*key || !std::isfinite(value)) return;
     std::lock_guard lock(m->mutex);
     if (!m->ready) return;
     const std::string_view name(key);
+    if (obj != AudioObjectId::kInvalid)
+    {
+        auto& local = m->objects[obj].parameters;
+        if (auto it = local.find(key); it != local.end() && it->second == value) return;
+        local[key] = value;
+        m->Refresh(obj, key);
+        return;
+    }
+    if (name == "MasterVolume" || name == "EffectsVolume" || name == "VoiceVolume" ||
+        name == "MusicVolume" || name == "UIVolume")
+    {
+        if (value < 0) return;
+    }
+    else
+    {
+        m->globals[key] = value;
+        m->Refresh(obj, key);
+        return;
+    }
     if (name == "MasterVolume") ma_engine_set_volume(&m->engine, value);
     else if (name == "EffectsVolume") ma_sound_group_set_volume(&m->buses[Effects], value);
     else if (name == "MusicVolume") ma_sound_group_set_volume(&m->buses[Music], value);

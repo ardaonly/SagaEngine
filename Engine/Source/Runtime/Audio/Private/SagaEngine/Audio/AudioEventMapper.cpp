@@ -12,14 +12,6 @@ namespace SagaEngine::Audio
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
-static float Distance(const Math::Vec3& a, const Math::Vec3& b)
-{
-    float dx = a.x - b.x;
-    float dy = a.y - b.y;
-    float dz = a.z - b.z;
-    return std::sqrt(dx * dx + dy * dy + dz * dz);
-}
-
 static DistanceBand ClassifyDistance(float d)
 {
     if (d < 5.f)  return DistanceBand::Near;
@@ -73,8 +65,7 @@ void AudioEventMapper::RegisterDefaults()
                                const ListenerContext& ctx,
                                AudioEventBatch& out)
     {
-        float dist = Distance(intent.sourceTransform.position,
-                              ctx.listenerTransform.position);
+        float dist = intent.sourceTransform.position.DistanceTo(ctx.listenerTransform.position);
         DistanceBand band = ClassifyDistance(dist);
 
         AudioEvent e;
@@ -108,8 +99,7 @@ void AudioEventMapper::RegisterDefaults()
                             const ListenerContext& ctx,
                             AudioEventBatch& out)
     {
-        float dist = Distance(intent.sourceTransform.position,
-                              ctx.listenerTransform.position);
+        float dist = intent.sourceTransform.position.DistanceTo(ctx.listenerTransform.position);
         DistanceBand band = ClassifyDistance(dist);
 
         // Footsteps beyond Mid range are usually inaudible — cull early.
@@ -151,8 +141,7 @@ void AudioEventMapper::RegisterDefaults()
                                     const ListenerContext& ctx,
                                     AudioEventBatch& out)
     {
-        float dist = Distance(intent.sourceTransform.position,
-                              ctx.listenerTransform.position);
+        float dist = intent.sourceTransform.position.DistanceTo(ctx.listenerTransform.position);
 
         AudioEvent e;
         e.eventName    = "Play_Spell_Cast";
@@ -176,8 +165,7 @@ void AudioEventMapper::RegisterDefaults()
                               const ListenerContext& ctx,
                               AudioEventBatch& out)
     {
-        float dist = Distance(intent.sourceTransform.position,
-                              ctx.listenerTransform.position);
+        float dist = intent.sourceTransform.position.DistanceTo(ctx.listenerTransform.position);
 
         AudioEvent e;
         e.eventName    = "Play_Death";
@@ -199,8 +187,7 @@ void AudioEventMapper::RegisterDefaults()
                           const ListenerContext& ctx,
                           AudioEventBatch& out)
     {
-        float dist = Distance(intent.sourceTransform.position,
-                              ctx.listenerTransform.position);
+        float dist = intent.sourceTransform.position.DistanceTo(ctx.listenerTransform.position);
 
         AudioEvent e;
         e.eventName    = "Play_Impact";

@@ -3,6 +3,8 @@
 /// @brief Audio pipeline test scenario — exercises the full intent→dispatch chain.
 
 #include "Scenarios/AudioTestScenario.h"
+#include "Scenarios/AudioLabGeometry.h"
+#include <type_traits>
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 
 #include <SagaEngine/Core/Log/Log.h>
@@ -208,7 +210,7 @@ void AudioTestScenario::OnUpdate(float dt, [[maybe_unused]] uint64_t tick)
             m_pendingPath.clear();
         }
     }
-    if (!m_ready || m_paused)
+    if (!m_ready)
     {
         m_audioEngine.DispatchToBackend();
         AdvanceOffline(dt);
@@ -218,26 +220,44 @@ void AudioTestScenario::OnUpdate(float dt, [[maybe_unused]] uint64_t tick)
     m_clock += dt;
 
     // ── Move listener in orbit ───────────────────────────────────────────
-    if (m_listenerOrbiting)
+    if (m_listenerOrbiting && !m_manual && !m_paused)
     {
         m_listenerAngle += m_orbitSpeed * dt;
         if (m_listenerAngle > 2.f * kPi) m_listenerAngle -= 2.f * kPi;
     }
-    m_listenerPos = {
-        std::cos(m_listenerAngle) * m_orbitRadius,
-        0.f,
-        std::sin(m_listenerAngle) * m_orbitRadius
-    };
+    if (!m_manual)
+        m_listenerPos = {std::cos(m_listenerAngle) * m_orbitRadius, 0.f,
+                         std::sin(m_listenerAngle) * m_orbitRadius};
 
     SagaEngine::Audio::ListenerContext lctx;
     lctx.listenerTransform.position = m_listenerPos;
-    lctx.listenerTransform.forward  = { -std::cos(m_listenerAngle), 0.f, -std::sin(m_listenerAngle) };
+    if (!m_manual)
+        lctx.listenerTransform.forward = {-std::cos(m_listenerAngle), 0.f, -std::sin(m_listenerAngle)};
     lctx.listenerTransform.up       = { 0.f, 1.f, 0.f };
     lctx.environment    = SagaEngine::Audio::EnvironmentType::Outdoor;
     lctx.isFirstPerson  = true;
     lctx.isInMenu       = false;
     lctx.masterVolume   = m_master;
     m_audioEngine.SetListenerContext(lctx);
+    if (m_plazaActive)
+    {
+        if (!m_paused) m_plazaTime += dt;
+        m_walkers.resize(m_population);
+        AudioLab::PopulatePlaza(m_walkers, m_plazaTime);
+        if (!m_crowd.Update(m_walkers, dt))
+        {
+            m_notice = "Crowd playback unavailable";
+            m_plazaActive = false;
+            m_crowd.Stop();
+        }
+        else if (m_crowd.Stats().rejected) m_notice = m_audioEngine.LastPlaybackError();
+    }
+    if (m_paused)
+    {
+        m_audioEngine.DispatchToBackend();
+        AdvanceOffline(dt);
+        return;
+    }
 
     // ── Update emitter transforms ────────────────────────────────────────
     for (auto& em : m_emitters)
@@ -350,6 +370,8 @@ void AudioTestScenario::OnShutdown()
     if (m_export.valid()) m_export.wait();
     m_emitters.clear();
     m_eventLog.clear();
+    m_crowd.Stop();
+    m_plazaActive = false;
     m_audioEngine.Shutdown();
     m_demo.Clear();
 
@@ -444,6 +466,21 @@ void AudioTestScenario::RenderEmitterPanel()
                 ImGui::TextUnformatted("Green: mixed      Grey: virtual or off");
                 ImGui::EndTabItem();
             }
+            if (ImGui::BeginTabItem("Geometry"))
+            {
+                RenderGeometry();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Crowd"))
+            {
+                RenderCrowd();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Variations"))
+            {
+                RenderVariations();
+                ImGui::EndTabItem();
+            }
             if (ImGui::BeginTabItem("Emitter controls"))
             {
                 RenderEmitterTable();
@@ -453,6 +490,230 @@ void AudioTestScenario::RenderEmitterPanel()
         }
     }
     ImGui::End();
+}
+
+void AudioTestScenario::RenderCrowd()
+{
+    using namespace SagaEngine::Audio;
+    using SagaEngine::Math::Vec3;
+    ImGui::BeginDisabled(!m_ready);
+    if (ImGui::Button(m_plazaActive ? "Stop crowd" : "Play crowd"))
+    {
+        m_plazaActive = !m_plazaActive;
+        if (!m_plazaActive) m_crowd.Stop();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Orbit")) { m_manual = false; m_listenerOrbiting = true; }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(130);
+    ImGui::SliderInt("Walkers", &m_population, 1, 1000);
+    const auto stats = m_crowd.Stats();
+    const auto voices = m_crowd.Voices();
+    ImGui::Text("Represented %zu   Outside %zu   Omitted %zu", stats.represented, stats.outside, stats.omitted);
+    ImGui::Text("Loops %zu   Releasing %zu   Started %zu   Rejected %zu",
+                voices.size(), stats.releasing, stats.started, stats.rejected);
+    if (!m_plazaActive)
+    {
+        ImGui::TextWrapped("Start the plaza and drag the white listener. Up to six walkers, four groups "
+                           "and two ambience loops share twelve slots.");
+        return;
+    }
+
+    constexpr ImU32 colors[]{IM_COL32(105,239,184,255), IM_COL32(255,191,95,255), IM_COL32(148,168,255,255)};
+    const auto start = ImGui::GetCursorScreenPos();
+    const auto avail = ImGui::GetContentRegionAvail();
+    const ImVec2 area{std::max(120.f, avail.x), std::max(78.f, avail.y - 24)};
+    const ImVec2 center{start.x + area.x/2, start.y + area.y/2};
+    const float scale = std::min(area.x / 208, area.y / 72);
+    auto screen = [&](Vec3 p) { return ImVec2{center.x + p.x * scale, center.y + p.z * scale}; };
+    ImGui::InvisibleButton("##plaza", area);
+    if (ImGui::IsItemActive() && ImGui::IsMouseDown(0))
+    {
+        const auto mouse = ImGui::GetMousePos();
+        m_manual = true;
+        m_listenerPos = {std::clamp((mouse.x - center.x) / scale, -104.f, 104.f), 0,
+                         std::clamp((mouse.y - center.y) / scale, -36.f, 36.f)};
+    }
+    auto* draw = ImGui::GetWindowDrawList();
+    const ImVec2 end{start.x + area.x, start.y + area.y};
+    draw->PushClipRect(start, end, true);
+    draw->AddRectFilled(start, end, IM_COL32(17,23,32,255));
+    const auto ear = screen(m_listenerPos);
+    const auto config = AudioLab::PlazaConfig();
+    for (float radius : {config.individualRadius, config.groupRadius, config.audibleRadius})
+        draw->AddCircle(ear, radius * scale, IM_COL32(144,175,209,95), 64);
+    for (const auto& walker : m_walkers)
+        draw->AddCircleFilled(screen(walker.position), 1.4f, IM_COL32(130,148,171,160), 6);
+    unsigned counts[3]{};
+    for (const auto& voice : voices)
+    {
+        const auto index = static_cast<unsigned>(voice.tier);
+        ++counts[index];
+        const auto p = screen(voice.position);
+        draw->AddCircle(p, 4 + float(index) * 2, colors[index], 18, 2);
+        if (ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect({p.x-5,p.y-5}, {p.x+5,p.y+5}))
+            ImGui::SetTooltip("Sources %zu  |  gain %.2f  |  %s", voice.sources, voice.gain,
+                m_audioEngine.State(voice.play) == PlaybackState::Virtual ? "virtual" : "physical");
+    }
+    draw->AddCircleFilled(ear, 4, IM_COL32_WHITE);
+    draw->PopClipRect();
+    constexpr const char* labels[]{"Individual", "Group", "Ambience"};
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        if (i) ImGui::SameLine();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colors[i]), "%s %u", labels[i], counts[i]);
+    }
+}
+
+void AudioTestScenario::RenderGeometry()
+{
+    using namespace SagaEngine::Audio;
+    using namespace SagaEngine::Math;
+    constexpr AudioObjectId owner{3200};
+    const char* kinds[] = {"River", "Shoreline", "Sphere", "Box", "Rotated box", "Capsule"};
+    ImGui::SetNextItemWidth(132.f);
+    bool change = ImGui::Combo("##shape", &m_shapeKind, kinds, 6);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(112.f);
+    change |= ImGui::SliderFloat("Radius / width", &m_shapeRadius, 0.2f, 6.f, "%.1fm");
+    if (change || !m_shape) m_shape = AudioLab::MakeShape(m_shapeKind, m_shapeRadius);
+    const auto state = m_audioEngine.State(m_river);
+    const bool running = state != PlaybackState::Finished;
+    ImGui::BeginDisabled(!m_ready);
+    if (ImGui::Button(running ? "Stop water" : "Play water"))
+    {
+        if (running)
+        {
+            m_audioEngine.UnregisterObject(owner);
+            m_river = {};
+            m_manual = false;
+        }
+        else
+        {
+            m_audioEngine.RegisterObject(owner);
+            if (!m_pointOnly && !m_audioEngine.SetEmitterShape(owner, *m_shape))
+                m_notice = "Invalid geometry";
+            else
+                m_river = m_audioEngine.Play("Lab_Water", owner);
+            if (m_river == PlayId::kInvalid) m_notice = m_audioEngine.LastPlaybackError();
+        }
+    }
+    ImGui::SameLine();
+    change |= ImGui::Checkbox("Point A/B", &m_pointOnly);
+    ImGui::SameLine();
+    if (ImGui::Button("Orbit")) { m_manual = false; m_listenerOrbiting = true; }
+    ImGui::EndDisabled();
+    if (change && m_audioEngine.State(m_river) != PlaybackState::Finished)
+    {
+        if (m_pointOnly) m_audioEngine.ClearEmitterShape(owner);
+        else if (!m_audioEngine.SetEmitterShape(owner, *m_shape)) m_notice = "Invalid geometry";
+    }
+
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const auto avail = ImGui::GetContentRegionAvail();
+    const ImVec2 area{std::max(120.f, avail.x), std::max(84.f, avail.y - 23)};
+    const ImVec2 center{start.x + area.x/2, start.y + area.y/2};
+    const float scale = std::min(area.x / 62, area.y / 32);
+    auto screen = [&](Vec3 p) { return ImVec2{center.x + p.x * scale, center.y + p.z * scale}; };
+    ImGui::InvisibleButton("##listener", area);
+    if (ImGui::IsItemActive() && ImGui::IsMouseDown(0))
+    {
+        const ImVec2 mouse = ImGui::GetMousePos();
+        m_manual = true;
+        m_listenerPos = {std::clamp((mouse.x - center.x) / scale, -30.f, 30.f), 0,
+                         std::clamp((mouse.y - center.y) / scale, -15.f, 15.f)};
+    }
+    auto* draw = ImGui::GetWindowDrawList();
+    const ImVec2 end{start.x + area.x, start.y + area.y};
+    draw->PushClipRect(start, end, true);
+    draw->AddRectFilled(start, end, IM_COL32(15,26,39,255));
+    const auto fill = IM_COL32(22,95,130,255);
+    const auto line = IM_COL32(67,193,226,255);
+    for (int i = -30; i <= 30; i += 5)
+    {
+        const float x = float(i);
+        draw->AddLine(screen({x,0,-30}), screen({x,0,30}), IM_COL32(31,48,66,255));
+        draw->AddLine(screen({-32,0,x}), screen({32,0,x}), IM_COL32(31,48,66,255));
+    }
+    std::visit([&](const auto& shape) {
+        using T = std::decay_t<decltype(shape)>;
+        if constexpr (std::is_same_v<T, AudioSpline>)
+        {
+            if (!shape.path) return;
+            std::array<ImVec2, 97> points;
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                auto sample = shape.path->SampleAtDistance(shape.path->Length() * double(i) / 96.);
+                if (!sample) return;
+                points[i] = screen(sample->position);
+            }
+            draw->AddPolyline(points.data(), 97, fill, 0, std::max(2.f, 2 * shape.radius * scale));
+            draw->AddPolyline(points.data(), 97, line, 0, 1.5f);
+        }
+        else if constexpr (std::is_same_v<T, Sphere3>)
+            draw->AddCircleFilled(screen(shape.centre), shape.radius * scale, fill, 48);
+        else if constexpr (std::is_same_v<T, Aabb3>)
+            draw->AddRectFilled(screen(shape.min), screen(shape.max), fill);
+        else if constexpr (std::is_same_v<T, Obb3>)
+        {
+            const auto a = shape.axes[0] * shape.halfExtents.x;
+            const auto b = shape.axes[2] * shape.halfExtents.z;
+            draw->AddQuadFilled(screen(shape.centre-a-b), screen(shape.centre+a-b),
+                                screen(shape.centre+a+b), screen(shape.centre-a+b), fill);
+        }
+        else
+        {
+            const auto a = screen(shape.spine.start), b = screen(shape.spine.end);
+            draw->AddLine(a, b, fill, shape.radius * scale * 2);
+            draw->AddCircleFilled(a, shape.radius * scale, fill);
+            draw->AddCircleFilled(b, shape.radius * scale, fill);
+        }
+    }, *m_shape);
+    auto sample = m_audioEngine.GetEmitterSample(owner);
+    if (!sample && !m_pointOnly) sample = ProjectEmitter(*m_shape, m_listenerPos);
+    const auto point = sample ? sample->position : Vec3{};
+    draw->AddLine(screen(m_listenerPos), screen(point), IM_COL32(248,187,72,255), 1.5f);
+    draw->AddCircleFilled(screen(point), 5, IM_COL32(91,246,181,255));
+    draw->AddCircle(screen(m_listenerPos), 7, IM_COL32(255,196,83,255), 20, 2.5f);
+    draw->PopClipRect();
+    ImGui::Text("Drag listener    Gap %.2f m    Path %.1f m", point.DistanceTo(m_listenerPos),
+                sample ? sample->pathDistance : 0.);
+}
+
+void AudioTestScenario::RenderVariations()
+{
+    using namespace SagaEngine::Audio;
+    constexpr auto owner = static_cast<AudioObjectId>(3001);
+    const char* surfaces[] = {"Stone", "Wood", "Metal", "Unknown"};
+    ImGui::BeginDisabled(!m_ready);
+    ImGui::Combo("Surface", &m_surface, surfaces, 4);
+    ImGui::SliderFloat("Intensity", &m_intensity, 0, 1);
+    if (m_ready) m_audioEngine.SetObjectRTPC(owner, "Intensity", m_intensity);
+    if (ImGui::Button("Play step"))
+    {
+        m_audioEngine.SetSwitch(owner, "SurfaceType", surfaces[m_surface]);
+        // Place each preview at the listener, independent of the orbit radius.
+        AudioTransform t;
+        t.position = m_listenerPos;
+        m_audioEngine.SetObjectTransform(owner, t);
+        auto id = m_audioEngine.Play("Lab_Play_Footstep", owner);
+        m_hasStep = m_audioEngine.GetVoiceInfo(id, m_lastStep);
+        if (!m_hasStep) m_notice = m_audioEngine.LastPlaybackError();
+    }
+    ImGui::SameLine();
+    if (m_audioEngine.IsPlaying(m_turbine))
+    {
+        if (ImGui::Button("Stop turbine")) { m_audioEngine.Stop(m_turbine); m_turbine = {}; }
+    }
+    else if (ImGui::Button("Start turbine")) m_turbine = m_audioEngine.Play("Lab_Turbine", owner);
+    ImGui::EndDisabled();
+    if (m_hasStep)
+        ImGui::Text("Last step  #%u   Gain %.2f   Pitch %.3fx", m_lastStep.clipIndex, m_lastStep.gain, m_lastStep.pitch);
+    VoiceInfo turbine;
+    if (m_audioEngine.GetVoiceInfo(m_turbine, turbine))
+        ImGui::Text("Turbine    Gain %.2f   Pitch %.3fx", turbine.gain, turbine.pitch);
+    ImGui::TextWrapped("Repeat a step to compare clips. Unknown uses the default. Adjust intensity while the turbine is running.");
 }
 
 void AudioTestScenario::RenderEmitterTable()

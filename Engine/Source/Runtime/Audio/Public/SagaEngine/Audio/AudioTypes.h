@@ -133,6 +133,14 @@ struct PlaybackConfig
     std::uint32_t maxStreams = 16; // Includes prepared streams.
     std::uint64_t residentBytes = 64ull * 1024 * 1024;
     float limiterCeiling = 0.95f;
+    std::uint64_t variationSeed = 0x53616761;
+};
+
+struct VoiceInfo
+{
+    std::uint32_t clipIndex{};
+    float gain = 1; // Linear source gain before bus, attenuation and limiting.
+    float pitch = 1; // Playback rate, 1 is original speed.
 };
 
 struct PlaybackStats

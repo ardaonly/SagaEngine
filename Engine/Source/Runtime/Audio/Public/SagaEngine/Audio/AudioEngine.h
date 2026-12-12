@@ -14,6 +14,9 @@
 #pragma once
 
 #include "SagaEngine/Audio/AudioTypes.h"
+#include "SagaEngine/Audio/AudioGeometry.h"
+#include <mutex>
+#include <unordered_map>
 #include "SagaEngine/Audio/AudioEvent.h"
 #include "SagaEngine/Audio/AudioEventMapper.h"
 #include "SagaEngine/Audio/AudioFilter.h"
@@ -100,9 +103,19 @@ public:
     void UnregisterObject(AudioObjectId id);
     void SetObjectTransform(AudioObjectId id, const AudioTransform& t);
 
+    // Shape owners use the supplied pose until SetObjectTransform moves them.
+    // A single projection drives intent filtering and every attached spatial voice.
+    [[nodiscard]] bool SetEmitterShape(AudioObjectId owner, AudioShape shape, const AudioTransform& pose = {});
+    bool ClearEmitterShape(AudioObjectId owner);
+    [[nodiscard]] std::optional<EmitterSample> GetEmitterSample(AudioObjectId owner) const;
+
     // ── State / Switch shortcuts ─────────────────────────────────
 
     void SetEnvironment(EnvironmentType env);
+    void SetSwitch(AudioObjectId owner, const char* group, const char* value);
+    void SetObjectRTPC(AudioObjectId owner, const char* param, float value);
+    void ClearObjectRTPC(AudioObjectId owner, const char* param);
+    [[nodiscard]] bool GetVoiceInfo(AudioPlayId id, VoiceInfo& info) const;
     void SetGlobalRTPC(const char* param, float value);
 
     // ── Diagnostics ──────────────────────────────────────────────
@@ -117,6 +130,7 @@ public:
     [[nodiscard]] AudioEventMapper&       GetMapper() noexcept { return m_mapper; }
 
 private:
+    friend class AudioCrowd;
     std::unique_ptr<IAudioBackend> m_backend;
     MiniaudioPlayback* m_native = nullptr; // Owned by m_backend.
     bool m_customBackend = false;
@@ -128,6 +142,15 @@ private:
     std::vector<GameplayAudioIntent> m_pendingIntents;
     AudioEventBatch                  m_frameBatch;
 
+    struct Binding
+    {
+        AudioShape shape;
+        AudioTransform pose;
+        EmitterSample sample;
+    };
+    void SendProjection(AudioObjectId owner, const Binding& binding);
+    mutable std::mutex m_shapeMutex;
+    std::unordered_map<AudioObjectId, Binding> m_shapes;
     bool m_initialized = false;
 };
 

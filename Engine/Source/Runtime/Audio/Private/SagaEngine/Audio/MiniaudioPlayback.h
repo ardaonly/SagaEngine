@@ -29,7 +29,16 @@ public:
     // Absolute 48 kHz mix clock. Scheduled voices reserve capacity.
     std::uint64_t ClockFrames() const;
     AudioPlayId PlayAt(const char* event, std::uint64_t frame, AudioObjectId object = AudioObjectId::kInvalid);
-    AudioPlayId Submit(const char*, AudioObjectId, std::uint64_t, int priority);
+    // Per-instance placement has no game-object registration or shared transform.
+    struct Placement
+    {
+        Math::Vec3 position;
+        float gain;
+        std::uint64_t phase;
+    };
+    AudioPlayId Submit(const char*, AudioObjectId, std::uint64_t, int priority,
+                       const Placement* placement = nullptr);
+    bool MoveInstance(AudioPlayId id, Math::Vec3 position, float gain);
     bool LoadBank(const char*) override;
     void UnloadBank(const char*) override;
     AudioPlayId PostEvent(const char*, AudioObjectId) override;
@@ -39,6 +48,8 @@ public:
     void UnregisterGameObject(AudioObjectId) override;
     void SetObjectTransform(AudioObjectId, const AudioTransform&) override;
     void SetListenerTransform(const AudioTransform&) override;
+    bool GetVoiceInfo(AudioPlayId, VoiceInfo&) const;
+    void ClearObjectRTPC(AudioObjectId, const char*);
     void SetRTPC(AudioObjectId, const char*, float) override;
     void SetSwitch(AudioObjectId, const char*, const char*) override;
     void SetState(const char*, const char*) override;

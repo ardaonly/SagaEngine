@@ -52,6 +52,7 @@ void AudioEngine::Shutdown()
 
     m_queue.Clear();
     m_pendingIntents.clear();
+    m_shapes.clear();
     m_frameBatch.Clear();
     m_filter.ResetCooldowns();
 
@@ -142,11 +143,25 @@ std::string AudioEngine::LastPlaybackError() const
 
 void AudioEngine::SetListenerContext(const ListenerContext& ctx)
 {
+    if (!ctx.listenerTransform.position.IsFinite()) return;
+    std::lock_guard lock(m_shapeMutex);
+    const bool moved = ctx.listenerTransform.position != m_listenerCtx.listenerTransform.position;
     m_listenerCtx = ctx;
 
     if (m_backend)
         m_backend->SetListenerTransform(ctx.listenerTransform);
     if (m_native) m_native->SetRTPC(AudioObjectId::kInvalid, "MasterVolume", ctx.masterVolume);
+    if (!moved) return;
+    for (auto& [id, binding] : m_shapes)
+    {
+        const auto sample = ProjectEmitter(binding.shape, ctx.listenerTransform.position,
+                                           binding.pose, &binding.sample);
+        if (!sample) continue;
+        const bool changed = sample->position != binding.sample.position ||
+                             sample->distance != binding.sample.distance;
+        binding.sample = *sample;
+        if (changed) SendProjection(id, binding);
+    }
 }
 
 void AudioEngine::PostIntent(const GameplayAudioIntent& intent)
@@ -163,6 +178,16 @@ void AudioEngine::Update(float dt)
 
     // Step 1: Map all pending intents → AudioEvents.
     m_frameBatch.Clear();
+    if (!m_pendingIntents.empty())
+    {
+        // Distance culling in the mapper must see the audible point, even if
+        // the owning transform is hundreds of metres away.
+        std::lock_guard lock(m_shapeMutex);
+        if (!m_shapes.empty())
+            for (auto& intent : m_pendingIntents)
+                if (const auto it = m_shapes.find(intent.sourceObject); it != m_shapes.end())
+                    intent.sourceTransform.position = it->second.sample.position;
+    }
     m_mapper.MapAll(m_pendingIntents, m_listenerCtx, m_frameBatch);
     m_pendingIntents.clear();
 
@@ -182,16 +207,20 @@ void AudioEngine::DispatchToBackend()
 
     for (auto& e : events)
     {
-        // Set RTPCs before posting.
-        for (auto& rtpc : e.rtpcs)
-            m_backend->SetRTPC(e.gameObject, rtpc.paramName.c_str(), rtpc.value);
+        // The shape owns Distance while bound. Ignore stale distances and
+        // point transforms in events queued before the listener moved.
+        {
+            std::lock_guard lock(m_shapeMutex);
+            const bool shaped = m_shapes.contains(e.gameObject);
+            for (auto& rtpc : e.rtpcs)
+                if (!shaped || rtpc.paramName != "Distance")
+                    m_backend->SetRTPC(e.gameObject, rtpc.paramName.c_str(), rtpc.value);
+            if (!shaped) m_backend->SetObjectTransform(e.gameObject, e.transform);
+        }
 
         // Set switches.
         for (auto& sw : e.switches)
             m_backend->SetSwitch(e.gameObject, sw.groupName.c_str(), sw.valueName.c_str());
-
-        // Update position.
-        m_backend->SetObjectTransform(e.gameObject, e.transform);
 
         // Post the event.
         if (m_native)
@@ -213,6 +242,10 @@ void AudioEngine::RegisterObject(AudioObjectId id)
 
 void AudioEngine::UnregisterObject(AudioObjectId id)
 {
+    {
+        std::lock_guard lock(m_shapeMutex);
+        m_shapes.erase(id);
+    }
     if (m_backend)
     {
         m_backend->StopAll(id);
@@ -222,7 +255,55 @@ void AudioEngine::UnregisterObject(AudioObjectId id)
 
 void AudioEngine::SetObjectTransform(AudioObjectId id, const AudioTransform& t)
 {
-    if (m_backend) m_backend->SetObjectTransform(id, t);
+    if (!m_backend) return;
+    std::lock_guard lock(m_shapeMutex);
+    auto it = m_shapes.find(id);
+    if (it == m_shapes.end()) { m_backend->SetObjectTransform(id, t); return; }
+    auto& binding = it->second;
+    const auto sample = ProjectEmitter(binding.shape, m_listenerCtx.listenerTransform.position, t, &binding.sample);
+    if (!sample) return;
+    binding.pose = t;
+    binding.sample = *sample;
+    SendProjection(id, binding);
+}
+
+void AudioEngine::SendProjection(AudioObjectId owner, const Binding& binding)
+{
+    auto projected = binding.pose;
+    projected.position = binding.sample.position;
+    m_backend->SetObjectTransform(owner, projected);
+    m_backend->SetRTPC(owner, "Distance", binding.sample.distance);
+}
+
+bool AudioEngine::SetEmitterShape(AudioObjectId owner, AudioShape shape, const AudioTransform& pose)
+{
+    if (!m_initialized || owner == AudioObjectId::kInvalid) return false;
+    std::lock_guard lock(m_shapeMutex);
+    if (m_shapes.size() >= kMaxAudioObjects && !m_shapes.contains(owner)) return false;
+    const auto sample = ProjectEmitter(shape, m_listenerCtx.listenerTransform.position, pose);
+    if (!sample) return false;
+    const auto it = m_shapes.insert_or_assign(owner, Binding{std::move(shape), pose, *sample}).first;
+    SendProjection(owner, it->second);
+    return true;
+}
+
+bool AudioEngine::ClearEmitterShape(AudioObjectId owner)
+{
+    std::lock_guard lock(m_shapeMutex);
+    const auto it = m_shapes.find(owner);
+    if (it == m_shapes.end()) return false;
+    m_backend->SetObjectTransform(owner, it->second.pose);
+    if (m_native) m_native->ClearObjectRTPC(owner, "Distance");
+    m_shapes.erase(it);
+    return true;
+}
+
+std::optional<EmitterSample> AudioEngine::GetEmitterSample(AudioObjectId owner) const
+{
+    std::lock_guard lock(m_shapeMutex);
+    const auto it = m_shapes.find(owner);
+    if (it == m_shapes.end()) return {};
+    return it->second.sample;
 }
 
 // ── State / Switch shortcuts ─────────────────────────────────────────
@@ -243,6 +324,26 @@ void AudioEngine::SetEnvironment(EnvironmentType env)
         default: break;
     }
     m_backend->SetState("Environment", stateName);
+}
+
+void AudioEngine::SetSwitch(AudioObjectId owner, const char* group, const char* value)
+{
+    if (m_initialized && group && value) m_backend->SetSwitch(owner, group, value);
+}
+
+void AudioEngine::SetObjectRTPC(AudioObjectId owner, const char* param, float value)
+{
+    if (m_initialized && owner != AudioObjectId::kInvalid && param) m_backend->SetRTPC(owner, param, value);
+}
+
+void AudioEngine::ClearObjectRTPC(AudioObjectId owner, const char* param)
+{
+    if (m_initialized && m_native && param) m_native->ClearObjectRTPC(owner, param);
+}
+
+bool AudioEngine::GetVoiceInfo(AudioPlayId id, VoiceInfo& info) const
+{
+    return m_initialized && m_native && m_native->GetVoiceInfo(id, info);
 }
 
 void AudioEngine::SetGlobalRTPC(const char* param, float value)

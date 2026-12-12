@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <SagaEngine/Audio/AudioEngine.h>
+#include <SagaEngine/Audio/AudioCrowd.h>
 #include <gtest/gtest.h>
 #include <miniaudio.h>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -195,4 +197,280 @@ TEST(AudioWindow, AdmissionDoesNotResetWithEveryFrame)
         EXPECT_EQ(8u, filter.Filter(batch).passedOut);
     }
 }
+TEST_F(PlaybackRuntime, SurfacePoolsAreIndependentAndRejectUnknownSurfacesWithoutDefault)
+{
+    std::ofstream(folder / "bank.json") << R"({"version":2,"events":{
+        "step":{"clips":["test.wav","test.wav","test.wav","test.wav"],"selector":"Surface",
+        "choices":{"Stone":[0,1,2],"Wood":3,"Default":3},"selection":"random","weights":[2,1,3,1],
+        "noRepeat":2,"pitchSemitones":[-1,1],"gainDbRange":[-5,0]},
+        "strict":{"clips":["test.wav"],"selector":"Surface","choices":{"Stone":0}}
+    }})";
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str())) << engine.LastPlaybackError();
+    const auto a = AudioObjectId(1), b = AudioObjectId(2);
+    engine.SetSwitch(a, "Surface", "Unknown");
+    EXPECT_EQ(engine.Play("strict", a), AudioPlayId::kInvalid);
+    auto play = [&](AudioObjectId owner) {
+        const auto id = engine.Play("step", owner);
+        VoiceInfo info;
+        EXPECT_TRUE(engine.GetVoiceInfo(id, info));
+        engine.Stop(id);
+        return info;
+    };
+    EXPECT_EQ(play(a).clipIndex, 3u);
+    engine.SetSwitch(a, "Surface", "Stone");
+    engine.SetSwitch(b, "Surface", "Stone");
+    auto first = play(a);
+    auto second = play(a);
+    EXPECT_NE(first.clipIndex, second.clipIndex);
+    for (int i = 0; i < 12; ++i) (void)play(b);
+    engine.SetSwitch(a, "Surface", "Wood");
+    EXPECT_EQ(play(a).clipIndex, 3u);
+    engine.SetSwitch(a, "Surface", "Stone");
+    const auto third = play(a);
+    EXPECT_EQ(first.clipIndex + second.clipIndex + third.clipIndex, 3u);
+    EXPECT_GE(third.pitch, 0.943f);
+    EXPECT_LE(third.pitch, 1.06f);
+    EXPECT_LE(third.gain, 1.f);
+    engine.UnregisterObject(a);
+    engine.SetSwitch(a, "Surface", "Stone");
+    const auto replay = play(a);
+    EXPECT_EQ(first.clipIndex, replay.clipIndex);
+    EXPECT_EQ(first.pitch, replay.pitch);
+    EXPECT_EQ(first.gain, replay.gain);
+}
+
+TEST_F(PlaybackRuntime, LiveCurveOverrideAndVirtualRateAffectRenderedPCM)
+{
+    std::ofstream(folder / "bank.json") << R"({"version":2,"events":{
+        "tone":{"clips":["test.wav"],"loop":true,"parameters":{
+            "Speed":{"points":[[0,-20,0],[1,0,12]]}}},
+        "hit":{"clips":["test.wav"],"priority":3}
+    }})";
+    config.playback.physicalVoices = 1;
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str())) << engine.LastPlaybackError();
+    const auto owner = AudioObjectId(11);
+    const auto tone = engine.Play("tone", owner);
+    VoiceInfo info;
+    ASSERT_TRUE(engine.RenderOffline(block));
+    EXPECT_LT(std::abs(block.back()), 0.1f);
+    engine.SetGlobalRTPC("Speed", 0.5f);
+    ASSERT_TRUE(engine.GetVoiceInfo(tone, info));
+    EXPECT_NEAR(info.gain, 0.31623f, 0.0001f);
+    EXPECT_NEAR(info.pitch, 1.41421f, 0.0001f);
+    engine.SetObjectRTPC(owner, "Speed", 2.f);
+    engine.SetGlobalRTPC("Speed", 0);
+    ASSERT_TRUE(engine.GetVoiceInfo(tone, info));
+    EXPECT_FLOAT_EQ(info.pitch, 2.f);
+    const auto hit = engine.Play("hit");
+    ASSERT_EQ(engine.State(tone), PlaybackState::Virtual);
+    for (int i = 0; i < 2; ++i) ASSERT_TRUE(engine.RenderOffline(block));
+    engine.ClearObjectRTPC(owner, "Speed");
+    ASSERT_TRUE(engine.GetVoiceInfo(tone, info));
+    EXPECT_FLOAT_EQ(info.pitch, 1.f);
+    ASSERT_TRUE(engine.RenderOffline(block));
+    engine.Stop(hit);
+    ASSERT_TRUE(engine.RenderOffline(block));
+    EXPECT_LT(block.back(), -0.02f);
+    engine.SetGlobalRTPC("Speed", 1.f);
+    ASSERT_TRUE(engine.RenderOffline(block));
+    EXPECT_GT(std::abs(block.back()), 0.25f);
+}
+
+TEST_F(PlaybackRuntime, RejectedPlaysDoNotAdvanceAndBadCurvesDoNotReplaceBank)
+{
+    std::ofstream(folder / "bank.json") << R"({"version":2,"events":{
+        "seq":{"clips":["test.wav","test.wav"]}}})";
+    config.playback.physicalVoices = 1;
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str()));
+    const auto id = engine.Play("seq");
+    EXPECT_EQ(engine.Play("seq"), AudioPlayId::kInvalid);
+    engine.Stop(id);
+
+    std::ofstream(folder / "bank.json") << R"({"version":2,"events":{
+        "bad":{"stream":true,"clips":["test.wav"],"parameters":{"X":{"points":[[1,0,0],[1,1,0]]}}}
+    }})";
+    EXPECT_FALSE(engine.LoadBank(path.c_str()));
+    EXPECT_NE(engine.LastPlaybackError().find("increase"), std::string::npos);
+    VoiceInfo info;
+    ASSERT_TRUE(engine.GetVoiceInfo(engine.Play("seq"), info));
+    EXPECT_EQ(info.clipIndex, 1u);
+}
+TEST_F(PlaybackRuntime, CrowdKeepsLoopsStableAndAccountsForOverflow)
+{
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str()));
+    const auto music = engine.Play("music");
+    CrowdConfig settings{"loop", "loop", "loop"};
+    settings.individuals = settings.groups = settings.ambience = 1;
+    AudioCrowd crowd(engine, settings);
+    std::array<CrowdSource, 8> sources{{
+        {1,{2,0,0}}, {2,{3,0,0}}, {3,{7,0,0},0.5f},
+        {4,{44,0,0}}, {5,{48,0,0}}, {8,{-66,0,0}}, {6,{90,0,0}}, {7,{},0}
+    }};
+    ASSERT_TRUE(crowd.Update(sources, 0.016f));
+    const auto voices = crowd.Voices();
+    ASSERT_EQ(voices.size(), 3u);
+    EXPECT_EQ(voices[0].tier, CrowdTier::Individual);
+    EXPECT_EQ(voices[1].sources, 2u);
+    EXPECT_NEAR(voices[1].position.x, 3.8f, 1.e-5f);
+    EXPECT_EQ(voices[2].sources, 3u);
+    EXPECT_NEAR(voices[2].position.x, 46.f, 1.e-5f);
+    EXPECT_GT(voices[2].gain, 1.42f);
+    EXPECT_EQ(crowd.Stats().represented, 6u);
+    EXPECT_EQ(crowd.Stats().outside, 1u);
+    EXPECT_EQ(crowd.Stats().inactive, 1u);
+    EXPECT_EQ(engine.Stats().virtualized, 2u);
+    const auto first = voices[0].play;
+    std::reverse(sources.begin(), sources.end());
+    ASSERT_TRUE(crowd.Update(sources, 0.016f));
+    EXPECT_EQ(crowd.Stats().started, 0u);
+    EXPECT_EQ(crowd.Voices()[0].play, first);
+    sources[1].id = sources[2].id;
+    EXPECT_FALSE(crowd.Update(sources, 0.016f));
+    EXPECT_EQ(crowd.Voices()[0].play, first);
+    ASSERT_TRUE(engine.RenderOffline(block));
+    crowd.Stop();
+    EXPECT_TRUE(engine.IsPlaying(music));
+    EXPECT_EQ(engine.Stats().physical, 1u);
+    EXPECT_EQ(engine.Stats().virtualized, 0u);
+}
+
+TEST_F(PlaybackRuntime, CrowdHysteresisAndReleaseRespectHardLimit)
+{
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str()));
+    CrowdConfig settings{"loop", "loop", "loop"};
+    settings.individuals = 1;
+    settings.groups = settings.ambience = 0;
+    AudioCrowd crowd(engine, settings);
+    std::array<CrowdSource, 1> source{{{1,{7.9f,0,0}}}};
+    ASSERT_TRUE(crowd.Update(source, 0.01f));
+    ASSERT_EQ(crowd.Voices().size(), 1u);
+    const auto id = crowd.Voices().front().play;
+    for (float x : {8.1f, 7.95f, 8.9f})
+    {
+        source[0].position.x = x;
+        ASSERT_TRUE(crowd.Update(source, 0.01f));
+        ASSERT_EQ(crowd.Voices().size(), 1u);
+        EXPECT_EQ(crowd.Voices().front().play, id);
+        ASSERT_TRUE(engine.RenderOffline(block));
+    }
+    source[0].position.x = 9.1f;
+    ASSERT_TRUE(crowd.Update(source, 0.01f));
+    EXPECT_EQ(crowd.Stats().releasing, 1u);
+    source[0].position.x = 6;
+    ASSERT_TRUE(crowd.Update(source, 0.01f));
+    EXPECT_TRUE(crowd.Voices().empty());
+    EXPECT_EQ(crowd.Stats().omitted, 1u);
+    ASSERT_TRUE(engine.RenderOffline(block));
+    ASSERT_TRUE(engine.RenderOffline(block));
+    ASSERT_TRUE(crowd.Update(source, 0.01f));
+    ASSERT_EQ(crowd.Voices().size(), 1u);
+    EXPECT_NE(crowd.Voices().front().play, id);
+    ASSERT_TRUE(crowd.Update({}, 0.01f));
+    EXPECT_TRUE(crowd.Voices().empty());
+}
+
+TEST_F(PlaybackRuntime, ShapedVoiceCrossesStereoFieldAndSurvivesReposition)
+{
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str()));
+    constexpr AudioObjectId owner{80};
+    ASSERT_TRUE(engine.SetEmitterShape(owner, SagaEngine::Math::Capsule3{{{0,0,-50},{0,0,50}}, 1}));
+    auto voice = engine.Play("loop", owner);
+    ASSERT_NE(voice, AudioPlayId::kInvalid);
+    ListenerContext ctx;
+    for (float x : {-3.f, 0.f, 3.f})
+    {
+        ctx.listenerTransform.position = {x,0,30};
+        engine.SetListenerContext(ctx);
+        const auto sample = engine.GetEmitterSample(owner);
+        ASSERT_TRUE(sample);
+        EXPECT_NEAR(sample->distance, x == 0 ? 0.f : 2.f, 1.e-4f);
+        for (int i = 0; i < 3; ++i) ASSERT_TRUE(engine.RenderOffline(block));
+        const auto stats = engine.Stats();
+        EXPECT_EQ(1u, stats.physical);
+        EXPECT_TRUE(engine.IsPlaying(voice));
+        if (x < 0) EXPECT_GT(stats.rmsRight, stats.rmsLeft);
+        if (x > 0) EXPECT_GT(stats.rmsLeft, stats.rmsRight);
+        if (x == 0)
+        {
+            EXPECT_NEAR(stats.rmsRight, stats.rmsLeft, 0.001f);
+            EXPECT_GT(stats.rmsRight, 0.1f);
+        }
+    }
+    AudioTransform moved;
+    moved.position = {20,0,0};
+    engine.SetObjectTransform(owner, moved);
+    EXPECT_FALSE(engine.SetEmitterShape(owner, AudioSpline{}));
+    const auto after = engine.GetEmitterSample(owner);
+    ASSERT_TRUE(after);
+    EXPECT_NEAR(after->distance, 16, 1.e-4f);
+    ASSERT_TRUE(engine.ClearEmitterShape(owner));
+    EXPECT_FALSE(engine.GetEmitterSample(owner));
+    EXPECT_TRUE(engine.IsPlaying(voice));
+    engine.UnregisterObject(owner);
+    EXPECT_FALSE(engine.IsPlaying(voice));
+}
+
+TEST_F(PlaybackRuntime, ShapePositionDrivesCullingAndVirtualVoiceSelection)
+{
+    using namespace SagaEngine::Math;
+    config.playback.physicalVoices = 1;
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str()));
+    const auto owner = AudioObjectId(23);
+    AudioTransform pose;
+    pose.position.x = 200;
+    ASSERT_TRUE(engine.SetEmitterShape(owner, Aabb3{{-199,-1,-1},{1,1,1}}, pose));
+    GameplayAudioIntent foot;
+    foot.type = "Footstep";
+    foot.sourceTransform = pose;
+    foot.sourceObject = owner;
+    engine.PostIntent(foot);
+    engine.Update(0.01f);
+    EXPECT_EQ(1u, engine.QueueDepth());
+    ListenerContext listener;
+    listener.listenerTransform.position.x = -50;
+    engine.SetListenerContext(listener);
+    engine.DispatchToBackend();
+    const auto near = engine.Play("loop", AudioObjectId(24));
+    const auto shaped = engine.Play("loop", owner);
+    EXPECT_EQ(engine.State(shaped), PlaybackState::Virtual);
+    listener.listenerTransform.position.x = 100;
+    engine.SetListenerContext(listener);
+    engine.DispatchToBackend();
+    EXPECT_TRUE(engine.IsPlaying(shaped));
+    EXPECT_EQ(engine.State(near), PlaybackState::Virtual);
+    engine.Shutdown();
+    EXPECT_FALSE(engine.GetEmitterSample(owner));
+}
+
+TEST_F(PlaybackRuntime, ShapeDistanceUpdatesTheActiveCurveEvenIfTheClosestPointIsStationary)
+{
+    std::ofstream(folder / "bank.json") << R"({"version":2,"events":{
+        "bed":{"clips":["test.wav"],"loop":true,"spatial":true,
+               "parameters":{"Distance":{"points":[[0,0,0],[10,-20,0]]}}}
+    }})";
+    ASSERT_TRUE(engine.Initialize(config));
+    ASSERT_TRUE(engine.LoadBank(path.c_str()));
+    const auto id = AudioObjectId(124);
+    ASSERT_TRUE(engine.SetEmitterShape(id, SagaEngine::Math::Sphere3{{},1}));
+    const auto bed = engine.Play("bed", id);
+    ListenerContext ctx;
+    VoiceInfo info;
+    for (float gap : {5.f, 10.f, 0.f})
+    {
+        ctx.listenerTransform.position.x = 1 + gap;
+        engine.SetListenerContext(ctx);
+        ASSERT_TRUE(engine.GetVoiceInfo(bed, info));
+        EXPECT_NEAR(info.gain, std::pow(10.f, -gap / 10), 1.e-5f);
+    }
+    engine.UnregisterObject(id);
+    EXPECT_FALSE(engine.GetEmitterSample(id));
+}
+
 } // namespace
