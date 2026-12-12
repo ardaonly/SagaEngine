@@ -283,6 +283,7 @@ void WriteLocalLights(GpuFrameConstants& frame,
 struct FrameSetup
 {
     Mat4 lightViewProj = Mat4::Identity();
+    ShadowProjectionMetrics shadowMetrics{};
     bool hdr = false;
 };
 
@@ -312,9 +313,11 @@ void WriteFrameConstants(Impl& impl,
     const auto& shadow = impl.shadowSettings;
     const std::uint32_t shadowRes =
         impl.shadow.width > 0 ? impl.shadow.width : shadow.resolution;
-    frame->shadowParams = F4(shadow.constantBias, shadow.normalBias,
+    const ShadowBiasParams bias = ComputeShadowBiasParams(setup.shadowMetrics, shadow.bias);
+    frame->shadowParams = F4(bias.depthBiasNdc,
+                             bias.normalOffsetWorld,
                              1.0f / static_cast<float>(shadowRes),
-                             static_cast<float>(shadow.pcfRadius));
+                             static_cast<float>(std::min(shadow.pcfRadius, 3u)));
 
     frame->fogColor = F4(env.fog.color, env.fog.enabled ? 1.0f : 0.0f);
     frame->fogParams = F4(std::max(env.fog.density, 0.0f),
@@ -751,7 +754,11 @@ void DrawSceneRecords(Impl& impl,
         bind(vars->mra, mat.mraTex);
         bind(vars->emissive, mat.emissiveTex);
         if (vars->shadow)
-            vars->shadow->Set(impl.shadow.srv ? impl.shadow.srv.RawPtr() : white);
+        {
+            ITextureView* shadowView = impl.shadow.srv ? impl.shadow.srv.RawPtr()
+                                                       : impl.shadowFallback.srv.RawPtr();
+            vars->shadow->Set(shadowView ? shadowView : white);
+        }
 
         if (pipeline->pso.RawPtr() != lastPso)
         {
@@ -915,17 +922,24 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         if (fitted.fitted)
         {
             setup.lightViewProj = fitted.viewProj;
+            setup.shadowMetrics = fitted.metrics;
             ++impl.currentFrameDiagnostics.shadowCameraFitted;
         }
     }
     if (impl.currentFrameDiagnostics.shadowCameraFitted == 0)
     {
-        setup.lightViewProj = BuildFixedShadowViewProjection(
-            lighting.directional.direction, impl.shadowSettings.orthographicExtent,
-            impl.shadowSettings.nearPlane, impl.shadowSettings.farPlane);
+        const auto& settings = impl.shadowSettings;
+        setup.lightViewProj = BuildFixedShadowViewProjection(lighting.directional.direction,
+                                                             settings.orthographicExtent,
+                                                             settings.nearPlane,
+                                                             settings.farPlane);
+        setup.shadowMetrics = FixedShadowProjectionMetrics(
+            settings.orthographicExtent, settings.nearPlane, settings.farPlane, shadowResolution);
     }
 
     WriteFrameConstants(impl, ctx, camera, lighting, env, setup);
+    if (!impl.shadow.srv)
+        (void)EnsureShadowFallback(impl, ctx);
 
     // ── Passes ──────────────────────────────────────────────────────
     if (shadowActive)

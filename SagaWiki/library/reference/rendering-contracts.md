@@ -185,6 +185,8 @@ Light direction is the direction rays travel; the surface-to-light vector is its
 
 Shadow resources, depth pass, sampling, bias, filtering, projection, and capture diagnostics are private implementation. Current evidence for one directional orthographic shadow map must not be expanded into a claim for cascades, point/spot shadows, transparent/skinned/terrain shadow completeness, cross-vendor depth sampling, or production performance.
 
+Shadow bias is tuned in shadow-map texels and converted to world size from the projection in use, so the fixed box and the camera-fitted box keep the same bias in metres. The receiver lookup is offset along the vertex normal, most at grazing light, and the depth pass adds a slope-scaled bias. Sampling uses hardware depth comparison with bilinear filtering over a square of taps, so an edge falls off across texels instead of stepping. When no shadow map exists, a one-texel depth map cleared to the far plane is bound in its place. These are private defaults, not public settings.
+
 Color space is likewise explicit. A procedural fixture using linear-valued RGBA bytes does not prove asset-driven sRGB decode or a full color-managed pipeline. Swapchain sRGB format and source texture decode are separate decisions; shaders must not accidentally apply a second gamma conversion.
 
 ## Render graph boundary
@@ -247,7 +249,7 @@ Pixel tests should compare robust properties: non-clear coverage, relative lumin
 
 ### Current GPU evidence map
 
-The current Diligent tests contain focused evidence for lifecycle/reinitialize/resize, native buffers/textures/samplers/shaders/pipelines, constant/texture/sampler bindings, inline constants per draw (two draws in one pass, a spilled chunk, frame reset and frame overflow) and cache invalidation, stale/destroyed handle rejection, coordinate/depth/winding/UV behavior, overlay draw/scissor/alpha/order/lifetime/thread rejection, directional lighting, and shadow behavior. StarterArena graphical evidence is environment-bound and must record the backend, GPU, display, capture hashes, and pixel statistics; an unexecuted graphical record is not a pixel pass.
+The current Diligent tests contain focused evidence for lifecycle/reinitialize/resize, native buffers/textures/samplers/shaders/pipelines, constant/texture/sampler bindings, inline constants per draw (two draws in one pass, a spilled chunk, frame reset and frame overflow) and cache invalidation, stale/destroyed handle rejection, coordinate/depth/winding/UV behavior, overlay draw/scissor/alpha/order/lifetime/thread rejection, directional lighting, shadow behavior, and shadow quality (contact at a caster's base, a thin caster near the ground in a deep camera-fitted box, edge falloff on a coarse map, and no self-shadowing on a flat receiver at grazing light). StarterArena graphical evidence is environment-bound and must record the backend, GPU, display, capture hashes, and pixel statistics; an unexecuted graphical record is not a pixel pass.
 
 Render also owns vendor-neutral schema-version-1 cooked mesh and material
 loaders. They populate the existing `MeshAsset` and `MaterialRuntime` values,

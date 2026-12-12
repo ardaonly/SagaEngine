@@ -138,6 +138,7 @@ void DiligentRenderBackend::Shutdown()
     m_Impl->textureCache.clear();
     m_Impl->frameCapture.Reset();
     m_Impl->shadow = {};
+    m_Impl->shadowFallback = {};
     m_Impl->hdrTarget = {};
     m_Impl->boneCB.Release();
     m_Impl->frameCB.Release();

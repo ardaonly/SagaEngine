@@ -130,8 +130,36 @@ CameraFittedShadowResult BuildCameraFittedShadowViewProjection(
 
     result.viewProj = proj * view;
     result.radius = radius;
+    result.metrics.texelWorldSize = 2.0f * radius / resolution;
+    result.metrics.depthRange = 2.0f * radius + pullback;
     result.fitted = true;
     return result;
+}
+
+ShadowProjectionMetrics FixedShadowProjectionMetrics(float orthographicExtent,
+                                                     float nearPlane,
+                                                     float farPlane,
+                                                     std::uint32_t resolution) noexcept
+{
+    ShadowProjectionMetrics metrics{};
+    metrics.texelWorldSize = 2.0f * orthographicExtent /
+                             static_cast<float>(std::max(resolution, 1u));
+    metrics.depthRange = farPlane - nearPlane;
+    return metrics;
+}
+
+ShadowBiasParams ComputeShadowBiasParams(const ShadowProjectionMetrics& metrics,
+                                         const ShadowBiasTuning& tuning) noexcept
+{
+    ShadowBiasParams params{};
+    const float texel = metrics.texelWorldSize;
+    if (!(texel > 0.0f) || !std::isfinite(texel))
+        return params;
+
+    params.normalOffsetWorld = std::max(tuning.normalOffsetTexels, 0.0f) * texel;
+    if (metrics.depthRange > 0.0f && std::isfinite(metrics.depthRange))
+        params.depthBiasNdc = std::max(tuning.depthBiasTexels, 0.0f) * texel / metrics.depthRange;
+    return params;
 }
 
 } // namespace SagaEngine::Render::Backend

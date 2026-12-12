@@ -4,16 +4,17 @@
 
 #pragma once
 
-#include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.h"
+#include "SagaEngine/Core/Log/LogCategories.h"
+#include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameCapture.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameSlotTracker.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentGpuTimeline.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentOverlayRenderer.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentPipelineCache.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentSceneConstants.h"
-#include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
-#include "SagaEngine/Core/Log/LogCategories.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
 #include "SagaEngine/Render/Materials/Material.h"
 #include "SagaEngine/Render/Materials/MeshAsset.h"
 
@@ -149,9 +150,20 @@ struct DirectionalShadowSettings
     /// Camera-fitted box: casters up to this far behind the fitted volume
     /// (towards the light) still land in the map.
     float casterPullback = 60.0f;
-    float constantBias = 0.003f;
-    float normalBias = 0.006f;
+    /// Biases are in texel widths, so they keep their world size when the
+    /// box grows or shrinks (see ComputeShadowBiasParams).
+    ShadowBiasTuning bias{};
+    /// Comparison taps on each side of the centre: 1 = 3x3, at most 3.
     std::uint32_t pcfRadius = 1;
+};
+
+/// 1x1 depth map cleared to the far plane. Bound in place of the shadow map
+/// when none exists, because the comparison sampler is not defined on the
+/// colour fallback textures.
+struct ShadowFallbackResources
+{
+    Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
 };
 
 struct ShadowResources
@@ -247,6 +259,7 @@ struct DiligentBackendState
 
     DirectionalShadowSettings shadowSettings{};
     ShadowResources           shadow{};
+    ShadowFallbackResources shadowFallback{};
     HdrSceneTarget            hdrTarget{};
 
     [[nodiscard]] SceneConstantBuffers ConstantBuffers() const noexcept
@@ -269,5 +282,11 @@ struct DiligentRenderBackend::Impl : DiligentBackendState
 /// Looks up the scene texture variables of a freshly created binding.
 [[nodiscard]] SceneBindingVariables LookupSceneBindingVariables(
     Diligent::IShaderResourceBinding* srb) noexcept;
+
+// ─── Shared helpers (DiligentRenderBackendResources.cpp) ───────────────
+
+/// Creates the 1x1 depth map, cleared to the far plane, that stands in for
+/// the shadow map when none exists. Safe to call every frame.
+[[nodiscard]] bool EnsureShadowFallback(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
 
 } // namespace SagaEngine::Render::Backend

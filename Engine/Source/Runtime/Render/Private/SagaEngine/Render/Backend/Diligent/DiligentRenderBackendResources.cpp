@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentRenderBackendResources.cpp
-/// @brief Mesh, material, and texture resource upload for DiligentRenderBackend.
+/// @brief Mesh, material, and texture resource upload for DiligentRenderBackend,
+///        plus the fallback depth map bound when no shadow map exists.
 
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
 
@@ -225,6 +226,46 @@ void DiligentRenderBackend::DestroyTexture(TextureHandle tex)
         m_Impl->runtime->NativeResources().DestroyTexture(it->second.texture);
         m_Impl->textureCache.erase(it);
     }
+}
+
+// ─── Shadow fallback ─────────────────────────────────────────────────
+
+bool EnsureShadowFallback(DiligentBackendState& impl, Diligent::IDeviceContext* ctx)
+{
+    using namespace Diligent;
+    auto& fallback = impl.shadowFallback;
+    if (fallback.srv)
+        return true;
+
+    TextureDesc texDesc;
+    texDesc.Name = "DirectionalShadowFallback";
+    texDesc.Type = RESOURCE_DIM_TEX_2D;
+    texDesc.Width = 1;
+    texDesc.Height = 1;
+    texDesc.MipLevels = 1;
+    texDesc.Format = TEX_FORMAT_D32_FLOAT;
+    texDesc.BindFlags = BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE;
+    texDesc.Usage = USAGE_DEFAULT;
+    impl.runtime->Device()->CreateTexture(texDesc, nullptr, &fallback.texture);
+    if (!fallback.texture)
+    {
+        LOG_CAT_ERROR(Render, "Render: failed to create shadow fallback depth map");
+        return false;
+    }
+
+    ITextureView* dsv = fallback.texture->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+    ITextureView* srv = fallback.texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    if (!dsv || !srv)
+    {
+        LOG_CAT_ERROR(Render, "Render: failed to create shadow fallback views");
+        fallback = {};
+        return false;
+    }
+    // Far plane everywhere: any comparison against it reads as lit.
+    ctx->ClearDepthStencil(
+        dsv, CLEAR_DEPTH_FLAG, 1.0f, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    fallback.srv = srv;
+    return true;
 }
 
 // ─── Frame lifecycle ─────────────────────────────────────────────────

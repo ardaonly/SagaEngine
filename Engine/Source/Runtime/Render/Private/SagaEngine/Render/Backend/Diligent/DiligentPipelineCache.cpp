@@ -37,6 +37,8 @@ constexpr std::array<LayoutElement, 8> kMeshVertexLayout{{
     {7, 0, 4, VT_FLOAT32, False},  // BoneWeights
 }};
 
+constexpr float kShadowSlopeScaledDepthBias = 1.5f;
+
 constexpr const char* kSceneTextures[] = {
     "g_Albedo", "g_NormalMap", "g_MRAMap", "g_EmissiveMap",
 };
@@ -63,6 +65,18 @@ SamplerDesc PointClampSampler()
     desc.AddressU  = TEXTURE_ADDRESS_CLAMP;
     desc.AddressV  = TEXTURE_ADDRESS_CLAMP;
     desc.AddressW  = TEXTURE_ADDRESS_CLAMP;
+    return desc;
+}
+
+/// Hardware depth comparison with bilinear filtering: each tap returns the
+/// lit fraction of a 2x2 texel footprint instead of a hard 0 or 1.
+SamplerDesc ShadowComparisonSampler()
+{
+    SamplerDesc desc = PointClampSampler();
+    desc.MinFilter = FILTER_TYPE_COMPARISON_LINEAR;
+    desc.MagFilter = FILTER_TYPE_COMPARISON_LINEAR;
+    desc.MipFilter = FILTER_TYPE_COMPARISON_POINT;
+    desc.ComparisonFunc = COMPARISON_FUNC_LESS_EQUAL;
     return desc;
 }
 
@@ -153,6 +167,12 @@ const ScenePipeline* FindOrCreateScenePipeline(
     // CCW front face (standard 3D convention; matches glTF, OBJ, FBX).
     psoCI.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise = True;
     psoCI.GraphicsPipeline.RasterizerDesc.CullMode = ToCullMode(key.cullMode);
+    if (shadow)
+    {
+        // Steep receivers need more depth bias than flat ones; the constant
+        // part stays in the shader where it is converted from texels.
+        psoCI.GraphicsPipeline.RasterizerDesc.SlopeScaledDepthBias = kShadowSlopeScaledDepthBias;
+    }
 
     if (!shadow && transparent)
     {
@@ -174,7 +194,7 @@ const ScenePipeline* FindOrCreateScenePipeline(
     std::array<ImmutableSamplerDesc, 5> samplers{};
     Uint32 varCount = 0;
     const SamplerDesc materialSampler = MaterialSampler();
-    const SamplerDesc shadowSampler = PointClampSampler();
+    const SamplerDesc shadowSampler = ShadowComparisonSampler();
     if (!shadow)
     {
         for (const char* texture : kSceneTextures)
