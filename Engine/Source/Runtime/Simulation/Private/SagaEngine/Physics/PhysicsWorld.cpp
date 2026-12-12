@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace SagaEngine::Physics
@@ -74,6 +75,16 @@ void TangentBasis(const Vec3& n, Vec3& t1, Vec3& t2) noexcept
 [[nodiscard]] bool IsLive(const RigidBody& b) noexcept
 {
     return b.type == BodyType::Kinematic || (b.type == BodyType::Dynamic && !b.asleep);
+}
+
+bool Continuous(const RigidBody& b) noexcept
+{
+    return b.active && b.type == BodyType::Dynamic && b.continuous;
+}
+
+Vec3 Displacement(const RigidBody& b, float dt) noexcept
+{
+    return IsLive(b) ? b.velocity * dt : Vec3{};
 }
 
 [[nodiscard]] bool LayersMatch(const RigidBody& a, const RigidBody& b) noexcept
@@ -145,6 +156,7 @@ BodyId PhysicsWorld::AddBody(const RigidBodyDesc& desc)
     body.collisionLayer = desc.collisionLayer;
     body.collisionMask  = desc.collisionMask;
     body.userData       = desc.userData;
+    body.continuous     = desc.continuous;
     body.active         = true;
     body.invMass = (desc.type == BodyType::Dynamic && desc.mass > 0.0f) ? 1.0f / desc.mass : 0.0f;
 
@@ -367,6 +379,7 @@ void PhysicsWorld::Step(float dt)
     if (dt <= 0.0f)
         return;
     ++m_stepIndex;
+    m_continuousLimited = false;
 
     IntegrateVelocities(dt);
     Broadphase();
@@ -420,9 +433,10 @@ void PhysicsWorld::IntegrateVelocities(float dt)
     }
 }
 
-void PhysicsWorld::Broadphase()
+void PhysicsWorld::Broadphase(float sweepTime)
 {
-    m_pairs.clear();
+    auto& pairs = sweepTime > 0 ? m_continuousPairs : m_pairs;
+    pairs.clear();
     const auto n = static_cast<std::uint32_t>(m_bodies.size());
     m_aabbMin.resize(n);
     m_aabbMax.resize(n);
@@ -435,6 +449,13 @@ void PhysicsWorld::Broadphase()
         const Detail::Aabb box = Detail::ComputeAabb(ShapeOf(m_bodies[i]));
         m_aabbMin[i] = box.min;
         m_aabbMax[i] = box.max;
+        if (sweepTime > 0)
+        {
+            // Targets move too, including unflagged bodies and kinematic platforms.
+            const auto travel = Displacement(m_bodies[i], sweepTime);
+            m_aabbMin[i] += Math::Min(travel, Vec3{});
+            m_aabbMax[i] += Math::Max(travel, Vec3{});
+        }
         m_sweep.push_back(i);
     }
 
@@ -462,17 +483,19 @@ void PhysicsWorld::Broadphase()
             // unless a trigger needs to keep reporting the overlap.
             if (!IsLive(a) && !IsLive(b) && !a.isTrigger && !b.isTrigger)
                 continue;
+            if (sweepTime > 0 && !Continuous(a) && !Continuous(b))
+                continue;
             if (!LayersMatch(a, b))
                 continue;
             if (m_aabbMin[i].y > m_aabbMax[j].y || m_aabbMin[j].y > m_aabbMax[i].y ||
                 m_aabbMin[i].z > m_aabbMax[j].z || m_aabbMin[j].z > m_aabbMax[i].z)
                 continue;
-            m_pairs.emplace_back(std::min(i, j), std::max(i, j));
+            pairs.emplace_back(std::min(i, j), std::max(i, j));
         }
     }
 
     // Same order as slot order, so results do not depend on sort ties.
-    std::sort(m_pairs.begin(), m_pairs.end());
+    std::sort(pairs.begin(), pairs.end());
 }
 
 void PhysicsWorld::Narrowphase()
@@ -703,13 +726,115 @@ void PhysicsWorld::SolveContacts(float dt)
     }
 }
 
+void PhysicsWorld::AdvanceContinuous(float dt)
+{
+    struct Impact
+    {
+        std::uint32_t i, j;
+        Math::ConvexSweep hit;
+    };
+    std::vector<Impact> hits;
+    float remaining = dt;
+    // Advance to the earliest solid impact, then recompute all trajectories.
+    // A trigger behind a wall must not fire on the discarded part of the path.
+    constexpr int maxPasses = 32;
+    for (int pass = 0; remaining > 0; ++pass)
+    {
+        Broadphase(remaining);
+        hits.clear();
+        double earliest = 1;
+        bool limited = false;
+        for (const auto& [i, j] : m_continuousPairs)
+        {
+            const auto& a = m_bodies[i];
+            const auto& b = m_bodies[j];
+            const auto da = Displacement(a, remaining), db = Displacement(b, remaining);
+            if (da == db) continue;
+            const bool trigger = a.isTrigger || b.isTrigger;
+            const auto hit = Detail::Sweep(ShapeOf(a), da, ShapeOf(b), db);
+            if (!hit.Hit())
+            {
+                if (hit.status != Math::SweepStatus::Miss)
+                {
+                    m_continuousLimited = true;
+                    if (!trigger) limited = true;
+                }
+                continue;
+            }
+            if (!trigger)
+            {
+                // The discrete solver already handled persistent contacts.
+                // Only approaching surfaces require a new linear impulse.
+                const float approach = (a.velocity - b.velocity).Dot(hit.normal);
+                // Dot products after an oblique impact can leave a rounding-size
+                // inward speed. Do not keep resolving the same sliding contact.
+                const float speed = std::max(a.velocity.Length(), b.velocity.Length());
+                const float roundoff = 4 * std::numeric_limits<float>::epsilon() * speed;
+                if (approach <= roundoff || a.invMass + b.invMass <= 0) continue;
+                earliest = std::min(earliest, hit.fraction);
+                if (pass >= maxPasses) limited = true;
+            }
+            hits.push_back({i, j, hit});
+        }
+
+        if (limited)
+        {
+            // Stop unresolved pairs at their last safe positions. Unrelated
+            // bodies still finish their step, even in a trapped bounce loop.
+            m_continuousLimited = true;
+            std::vector<bool> hold(m_bodies.size());
+            for (const auto& [i, j] : m_continuousPairs)
+                if (!m_bodies[i].isTrigger && !m_bodies[j].isTrigger)
+                    hold[i] = hold[j] = true;
+            for (auto i : m_sweep)
+                if (!hold[i]) m_bodies[i].position += Displacement(m_bodies[i], remaining);
+            return;
+        }
+
+        const float elapsed = float(earliest * remaining);
+        for (auto i : m_sweep)
+            m_bodies[i].position += Displacement(m_bodies[i], elapsed);
+
+        for (const auto& [i, j, hit] : hits)
+        {
+            if (hit.fraction > earliest) continue;
+            auto& a = m_bodies[i];
+            auto& b = m_bodies[j];
+            float impulse = 0;
+            if (!a.isTrigger && !b.isTrigger)
+            {
+                const float approach = (a.velocity - b.velocity).Dot(hit.normal);
+                if (approach <= 0) continue;
+                const float bounce = approach > kRestitutionThreshold ?
+                    std::min(a.restitution, b.restitution) : 0.f;
+                impulse = (1 + bounce) * approach / (a.invMass + b.invMass);
+                if (a.invMass > 0) WakeSlot(i);
+                if (b.invMass > 0) WakeSlot(j);
+                a.velocity -= hit.normal * (impulse * a.invMass);
+                b.velocity += hit.normal * (impulse * b.invMass);
+            }
+            // A pair can meet more than once. Retain one summary per step.
+            const auto existing = std::find_if(m_contacts.begin(), m_contacts.end(),
+                [&](const Contact& c) { return c.bodyA == a.id && c.bodyB == b.id; });
+            if (existing != m_contacts.end())
+                existing->impulse += impulse;
+            else
+                m_contacts.push_back({a.id, b.id, (hit.pointA + hit.pointB) * 0.5f,
+                                      hit.normal, 0.f, impulse});
+        }
+        remaining -= elapsed;
+    }
+}
+
 void PhysicsWorld::IntegratePositions(float dt)
 {
+    const bool sweep = std::any_of(m_bodies.begin(), m_bodies.end(), Continuous);
+    if (sweep) AdvanceContinuous(dt);
     for (RigidBody& b : m_bodies)
     {
         if (!b.active || b.type == BodyType::Static || b.asleep)
             continue;
-        b.position += b.velocity * dt;
+        if (!sweep) b.position += b.velocity * dt;
 
         if (b.fixedRotation)
             continue;

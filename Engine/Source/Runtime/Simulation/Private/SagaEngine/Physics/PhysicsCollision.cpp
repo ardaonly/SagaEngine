@@ -436,15 +436,23 @@ Aabb ComputeAabb(const WorldShape& s) noexcept
     return {s.centre - half, s.centre + half};
 }
 
+static Math::ConvexShape3 AsConvex(const WorldShape& s) noexcept
+{
+    if (s.type == ShapeType::Box) return AsBox(s);
+    if (s.type == ShapeType::Sphere) return Math::Sphere3{s.centre, s.params.x};
+    if (s.type != ShapeType::Capsule || s.params.y < 0) return Math::ConvexHull3{};
+    const Swept sw = AsSwept(s);
+    return Math::Capsule3{{sw.p0, sw.p1}, sw.radius};
+}
+
+Math::ConvexSweep Sweep(const WorldShape& a, Vec3 deltaA, const WorldShape& b, Vec3 deltaB) noexcept
+{
+    return Math::SweepConvex(AsConvex(a), deltaA, AsConvex(b), deltaB);
+}
+
 std::optional<bool> OverlapsHull(Math::ConvexHull3 hull, const WorldShape& s) noexcept
 {
-    if (s.type == ShapeType::Box)
-        return Math::IntersectsConvex(hull, AsBox(s));
-    if (s.type == ShapeType::Sphere)
-        return Math::IntersectsConvex(hull, Math::Sphere3{s.centre, s.params.x});
-    if (s.type != ShapeType::Capsule || s.params.y < 0) return {};
-    const Swept sw = AsSwept(s);
-    return Math::IntersectsConvex(hull, Math::Capsule3{{sw.p0, sw.p1}, sw.radius});
+    return Math::IntersectsConvex(hull, AsConvex(s));
 }
 
 bool Collide(const WorldShape& a, const WorldShape& b, ContactResult& out) noexcept

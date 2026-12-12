@@ -140,8 +140,14 @@ public:
     [[nodiscard]] std::uint32_t BroadphasePairCount() const noexcept { return static_cast<std::uint32_t>(m_pairs.size()); }
     [[nodiscard]] float         LastStepMs()   const noexcept { return m_lastStepMs; }
 
+    /// True if a sweep failed or the step exhausted its 32 impact passes.
+    /// Unresolved solid candidates keep their last safe translation in that case.
+    [[nodiscard]] bool ContinuousStepLimited() const noexcept { return m_continuousLimited; }
+
     /// Access the contact list from the last Step() for event processing.
-    /// One entry per touching pair, triggers included.
+    /// One entry per pair including swept impacts and trigger crossings.
+    /// Linear CCD holds orientation fixed. Rotation is integrated once at
+    /// the end of the step. Teleports are not swept.
     [[nodiscard]] const std::vector<Contact>& GetContacts() const noexcept { return m_contacts; }
 
     /// Up to four solver points for one touching pair, plus the solver's
@@ -183,7 +189,8 @@ private:
     };
 
     void IntegrateVelocities(float dt);
-    void Broadphase();
+    void Broadphase(float sweepTime = 0.f);
+    void AdvanceContinuous(float dt);
     void Narrowphase();
     void SolveContacts(float dt);
     void IntegratePositions(float dt);
@@ -202,6 +209,8 @@ private:
     std::vector<Contact>     m_contacts;
     std::vector<Manifold>    m_manifolds;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> m_pairs;  ///< Broadphase output (slots).
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> m_continuousPairs;
+    bool m_continuousLimited = false;
     std::vector<Math::Vec3>  m_aabbMin;      ///< Per slot, rebuilt each step.
     std::vector<Math::Vec3>  m_aabbMax;
     std::vector<std::uint32_t> m_sweep;      ///< Slots sorted by AABB min x.

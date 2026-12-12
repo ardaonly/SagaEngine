@@ -120,6 +120,7 @@ struct RigidBodyDesc
     std::uint32_t  collisionLayer = 1u;      ///< Bit this body belongs to.
     std::uint32_t  collisionMask  = ~0u;     ///< Layers this body collides with.
     std::uint32_t  userData    = 0;          ///< Gameplay tag — the world doesn't interpret this.
+    bool           continuous = false;      ///< Dynamic bodies: sweep translation during Step().
 };
 
 // ─── Runtime body state ──────────────────────────────────────────────────────
@@ -153,6 +154,7 @@ struct RigidBody
     std::uint32_t  collisionLayer = 1u;
     std::uint32_t  collisionMask  = ~0u;
     std::uint32_t  userData   = 0;
+    bool           continuous = false;      ///< Dynamic bodies: sweep translation during Step().
 };
 
 // ─── Contact ─────────────────────────────────────────────────────────────────

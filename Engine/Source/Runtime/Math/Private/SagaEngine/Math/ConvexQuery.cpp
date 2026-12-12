@@ -108,11 +108,21 @@ struct Pair
 {
     Core a, b;
     double epsilon;
+    D offsetA{}, offsetB{};
+
+    bool Init(const ConvexShape3& first, const ConvexShape3& second) noexcept
+    {
+        if (!a.Init(first) || !b.Init(second)) return false;
+        // Translation and the initial gap must not inflate the contact tolerance.
+        epsilon = 1.e-10 * std::max({a.extent, b.extent, a.radius + b.radius});
+        return true;
+    }
 
     Vertex Support(D direction) const noexcept
     {
         const D pa = a.Support(direction), pb = b.Support(direction * -1);
-        return {pa, pb, pa - pb};
+        // Translate support points without moving or copying the hull vertices.
+        return {pa + offsetA, pb + offsetB, (pa - pb) + (offsetA - offsetB)};
     }
 
     ConvexContact Result(D pa, D pb, D normal, double distance) const noexcept
@@ -141,8 +151,12 @@ struct Feature
     void Consider(D p, int i, int j = -1, int k = -1, double v = 0, double w = 0) noexcept
     {
         const double d = DotWide(p, p);
-        if (d < squared)
-            *this = {d, p, 1 + (j >= 0) + (k >= 0), {i, j, k}, {1 - v - w, v, w}};
+        const int size = 1 + (j >= 0) + (k >= 0);
+        // An interior projection can tie its edge after rounding. Prefer the
+        // higher-dimensional feature so GJK does not re-add the same vertex.
+        constexpr double slack = 8 * std::numeric_limits<double>::epsilon();
+        if (d < squared || (size > count && d <= squared * (1 + slack)))
+            *this = {d, p, size, {i, j, k}, {1 - v - w, v, w}};
     }
 
     void Edge(const Vertex* points, int i, int j) noexcept
@@ -163,7 +177,7 @@ struct Feature
         const double v = DotWide(CrossWide(ac, a), n) / denom;
         const double w = DotWide(CrossWide(a, ab), n) / denom;
         if (v > 0 && w > 0 && v + w < 1)
-            Consider(a + ab * v + ac * w, i, j, k, v, w);
+            Consider(n * (DotWide(a, n) / denom), i, j, k, v, w);
     }
 
     ConvexContact Contact(const Pair& pair, const Vertex* points, D normal, double distance) const noexcept
@@ -337,16 +351,11 @@ ConvexContact Expand(const Pair& pair, const Simplex& seed) noexcept
     return failed;
 }
 
-ConvexContact Solve(const ConvexShape3& a, const ConvexShape3& b, bool details) noexcept
+ConvexContact Solve(const Pair& pair, bool details, D* separatingAxis = nullptr) noexcept
 {
-    Pair pair{};
-    if (!pair.a.Init(a) || !pair.b.Init(b)) return {};
     const double margin = pair.a.radius + pair.b.radius;
-    // The geometry scale controls contact tolerance. Translation and the
-    // initial gap must not turn two small, separated shapes into a hit.
-    pair.epsilon = 1.e-10 * std::max({pair.a.extent, pair.b.extent, margin});
-
-    D direction = (pair.b.start - pair.a.start) + (pair.b.end - pair.a.end);
+    D direction = (pair.b.start - pair.a.start) + (pair.b.end - pair.a.end) +
+                  (pair.offsetB - pair.offsetA) * 2;
     if (Length(direction) == 0) direction = {1, 0, 0};
     Simplex simplex{};
     simplex.points[simplex.count++] = pair.Support(direction);
@@ -376,7 +385,10 @@ ConvexContact Solve(const ConvexShape3& a, const ConvexShape3& b, bool details) 
         // In particular, two point hulls have zero geometric extent.
         const double roundoff = 8 * std::numeric_limits<double>::epsilon() * distance;
         if (distance - lower <= pair.epsilon + roundoff)
+        {
+            if (separatingAxis) *separatingAxis = direction;
             return closest.Contact(pair, simplex.points, direction, distance);
+        }
         simplex.Reduce(closest);
         simplex.points[simplex.count++] = next;
     }
@@ -386,13 +398,56 @@ ConvexContact Solve(const ConvexShape3& a, const ConvexShape3& b, bool details) 
 
 ConvexContact QueryConvex(const ConvexShape3& a, const ConvexShape3& b) noexcept
 {
-    return Solve(a, b, true);
+    Pair pair{};
+    if (!pair.Init(a, b)) return {};
+    return Solve(pair, true);
 }
 
 std::optional<bool> IntersectsConvex(const ConvexShape3& a, const ConvexShape3& b) noexcept
 {
-    const auto hit = Solve(a, b, false);
+    Pair pair{};
+    if (!pair.Init(a, b)) return {};
+    const auto hit = Solve(pair, false);
     if (hit.status == ConvexStatus::InvalidInput || hit.status == ConvexStatus::NoConvergence) return {};
     return hit.Intersects();
+}
+
+ConvexSweep SweepConvex(const ConvexShape3& a, Vec3 deltaA,
+                        const ConvexShape3& b, Vec3 deltaB) noexcept
+{
+    Pair pair{};
+    if (!deltaA.IsFinite() || !deltaB.IsFinite() || !pair.Init(a, b)) return {};
+    const D relative = Wide(deltaA) - Wide(deltaB);
+    double t = 0;
+    D lastAxis{};
+    for (int step = 0; step < 64; ++step)
+    {
+        pair.offsetA = Wide(deltaA) * t;
+        pair.offsetB = Wide(deltaB) * t;
+        D axis{};
+        const auto contact = Solve(pair, true, &axis);
+        if (contact.status == ConvexStatus::NoConvergence)
+            return {SweepStatus::NoConvergence, t};
+        if (contact.Intersects() || contact.signedDistance <= 2 * pair.epsilon)
+        {
+            // At a zero-thickness feature the contact normal can be ambiguous.
+            // Use the last separating plane when approaching from outside.
+            return {t == 0 ? SweepStatus::InitialOverlap : SweepStatus::Hit, t,
+                    t == 0 ? contact.normal : Narrow(lastAxis), contact.pointA, contact.pointB};
+        }
+
+        // A separating support plane cannot close before gap / closing.
+        // Advance by that lower bound, then query again as the nearest feature
+        // can change. An upper bound from the closest simplex could skip a thin wall.
+        const double closing = DotWide(relative, axis);
+        const double gap = -DotWide(pair.Support(axis).diff, axis) - pair.a.radius - pair.b.radius;
+        if (closing <= 0 || gap > closing * (1 - t) + pair.epsilon)
+            return {SweepStatus::Miss, 1};
+        const double next = std::min(1.0, t + gap / closing);
+        if (!(next > t)) return {SweepStatus::NoConvergence, t};
+        lastAxis = axis;
+        t = next;
+    }
+    return {SweepStatus::NoConvergence, t};
 }
 } // namespace SagaEngine::Math

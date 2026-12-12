@@ -46,4 +46,25 @@ struct ConvexContact
 /// true to distinguish a hit from an engaged optional holding false.
 [[nodiscard]] std::optional<bool> IntersectsConvex(const ConvexShape3& a,
                                                     const ConvexShape3& b) noexcept;
+
+enum class SweepStatus { InvalidInput, NoConvergence, Miss, Hit, InitialOverlap };
+
+struct ConvexSweep
+{
+    SweepStatus status = SweepStatus::InvalidInput;
+    double fraction = 0; ///< First contact in [0, 1] along the two displacements.
+    Vec3 normal{};       ///< From A towards B, as in QueryConvex.
+    Vec3 pointA{}, pointB{};
+
+    [[nodiscard]] bool Hit() const noexcept
+    {
+        return status == SweepStatus::Hit || status == SweepStatus::InitialOverlap;
+    }
+};
+
+/// Linear continuous collision query. Orientations and shape dimensions stay fixed.
+/// Both endpoints count. Initial contact (including touching) has fraction zero.
+/// A miss, invalid input and an exhausted iteration budget are distinct results.
+[[nodiscard]] ConvexSweep SweepConvex(const ConvexShape3& a, Vec3 deltaA,
+                                      const ConvexShape3& b, Vec3 deltaB = {}) noexcept;
 } // namespace SagaEngine::Math

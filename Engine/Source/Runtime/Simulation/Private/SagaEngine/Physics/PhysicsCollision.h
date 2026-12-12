@@ -45,6 +45,9 @@ struct ContactResult
 
 [[nodiscard]] Aabb ComputeAabb(const WorldShape& shape) noexcept;
 
+[[nodiscard]] Math::ConvexSweep Sweep(const WorldShape& a, Math::Vec3 deltaA,
+                                      const WorldShape& b, Math::Vec3 deltaB) noexcept;
+
 [[nodiscard]] std::optional<bool> OverlapsHull(Math::ConvexHull3 hull,
                                                const WorldShape& shape) noexcept;
 

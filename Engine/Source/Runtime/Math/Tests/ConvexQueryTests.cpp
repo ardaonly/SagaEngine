@@ -194,4 +194,84 @@ TEST(ConvexQuery, RandomBoxesAndSpheresMatchIndependentGeometryQueries)
         CheckWitnesses(round);
     }
 }
+TEST(ConvexSweep, ThinWallAndMovingWitnesses)
+{
+    const Obb3 wall{{5, 0, 0}, {0.001f, 2, 2}};
+    const auto hit = SweepConvex(Sphere3{{}, 0.25f}, {102, 0, 0}, wall, {2, 0, 0});
+    ASSERT_EQ(hit.status, SweepStatus::Hit);
+    EXPECT_NEAR(hit.fraction, 0.04749, 1.e-9);
+    EXPECT_NEAR(hit.pointA.x, 4.999 + 2 * hit.fraction, 1.e-5);
+    EXPECT_LT(hit.pointA.DistanceTo(hit.pointB), 1.e-5f);
+    EXPECT_GT(hit.normal.x, 0.99999f);
+    const auto reversed = SweepConvex(wall, {2, 0, 0}, Sphere3{{}, 0.25f}, {102, 0, 0});
+    ASSERT_TRUE(reversed.Hit());
+    EXPECT_NEAR(reversed.fraction, hit.fraction, 1.e-9);
+    EXPECT_LT(reversed.normal.x, -0.99999f);
+}
+
+TEST(ConvexSweep, CapsuleAndHullDoNotNeedAnInflatedBoundingBox)
+{
+    const Capsule3 capsule{{{-4, -0.5f, 0}, {-4, 0.5f, 0}}, 0.25f};
+    const auto wall = SweepConvex(capsule, {10, 0, 0}, unit);
+    ASSERT_TRUE(wall.Hit());
+    EXPECT_NEAR(wall.fraction, 0.275, 1.e-8);
+    const ConvexHull3 hull{tetra};
+    const auto slant = SweepConvex(hull, {3, 0, 0}, Sphere3{{2, 0.5f, 0.5f}, 0.25f});
+    ASSERT_TRUE(slant.Hit());
+    EXPECT_NEAR(slant.fraction, (1 - 0.25 * std::sqrt(3.)) / 3, 1.e-7);
+    EXPECT_EQ(SweepConvex(hull, {3, 0, 0}, Sphere3{{2, 1.8f, 1.8f}, 0.25f}).status,
+              SweepStatus::Miss);
+    EXPECT_EQ(tetra[0], Vec3{});
+}
+
+TEST(ConvexSweep, RelativeMotionAndEndpoints)
+{
+    const Sphere3 a{{}, 1}, b{{4, 0, 0}, 1};
+    EXPECT_EQ(SweepConvex(a, {}, b).status, SweepStatus::Miss);
+    EXPECT_EQ(SweepConvex(a, {8, 0, 0}, b, {8, 0, 0}).status, SweepStatus::Miss);
+    EXPECT_EQ(SweepConvex(a, {-1, 0, 0}, b).status, SweepStatus::Miss);
+    EXPECT_EQ(SweepConvex(a, {}, a).status, SweepStatus::InitialOverlap);
+    EXPECT_EQ(SweepConvex(unit, {}, unit).status, SweepStatus::InitialOverlap);
+    EXPECT_EQ(SweepConvex(a, {-3, 0, 0}, Sphere3{{2, 0, 0}, 1}).status, SweepStatus::InitialOverlap);
+    const auto end = SweepConvex(a, {1, 0, 0}, b, {-1, 0, 0});
+    ASSERT_TRUE(end.Hit());
+    EXPECT_EQ(end.fraction, 1);
+    EXPECT_EQ(SweepConvex(a, {1.9999f, 0, 0}, b).status, SweepStatus::Miss);
+    EXPECT_EQ(SweepConvex(ConvexHull3{}, {}, b).status, SweepStatus::InvalidInput);
+    EXPECT_EQ(SweepConvex(a, {NAN, 0, 0}, b).status, SweepStatus::InvalidInput);
+}
+
+TEST(ConvexSweep, TangentAndNearMiss)
+{
+    const Sphere3 target{{}, 1};
+    const auto graze = SweepConvex(Sphere3{{-3, 2, 0}, 1}, {6, 0, 0}, target);
+    ASSERT_TRUE(graze.Hit());
+    EXPECT_NEAR(graze.fraction, 0.5, 1.e-5);
+    EXPECT_LT(graze.normal.y, -0.99999f);
+    EXPECT_EQ(SweepConvex(Sphere3{{-3, 2.0001f, 0}, 1}, {6, 0, 0}, target).status, SweepStatus::Miss);
+}
+
+TEST(ConvexSweep, RotatedBoxesMatchSweptSat)
+{
+    std::mt19937 rng{78219};
+    std::uniform_real_distribution<float> value(-3, 3);
+    const auto direction = [&]() { return Vec3{value(rng), value(rng), value(rng)}; };
+    const auto makeBox = [&]() {
+        const Transform t{direction(), Quat::FromAxisAngle(direction().NormalizedOrZero(0), value(rng)),
+                          {0.35f, 1.5f, 0.05f}};
+        return Obb3::FromTransform(unit.Bounds(), t);
+    };
+    for (int i = 0; i < 512; ++i)
+    {
+        SCOPED_TRACE(i);
+        const auto a = makeBox(), b = makeBox();
+        const Vec3 da = direction(), db = direction();
+        const auto sat = SweepBoxes(a, da, b, db);
+        const auto sweep = SweepConvex(a, da, b, db);
+        ASSERT_NE(sweep.status, SweepStatus::NoConvergence);
+        ASSERT_EQ(sweep.Hit(), bool(sat));
+        if (sat) EXPECT_NEAR(sweep.fraction, sat->enter, 2.e-5);
+    }
+}
+
 } // namespace

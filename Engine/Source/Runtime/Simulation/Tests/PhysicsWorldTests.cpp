@@ -290,6 +290,197 @@ TEST(PhysicsWorldQueries, RaycastFilterSkipsLayersTriggersAndSelf)
     EXPECT_EQ(world.Raycast({}, {1, 0, 0}, 20.0f, ignoreTrigger).body, wallId);
 }
 
+RigidBodyDesc ThinWall(float x)
+{
+    auto wall = Crate({x, 0, 0});
+    wall.type = BodyType::Static;
+    wall.shape = CollisionShape::Box(0.01f, 3, 3);
+    return wall;
+}
+
+RigidBodyDesc MovingBody(float x, float speed)
+{
+    auto body = Crate({x, 0, 0});
+    body.shape = CollisionShape::Sphere(0.25f);
+    body.linearDamping = 0;
+    body.velocity = {speed, 0, 0};
+    body.continuous = true;
+    return body;
+}
+
+TEST(PhysicsWorldContinuous, ThinWallStopsEveryPrimitive)
+{
+    for (const auto shape : {CollisionShape::Sphere(0.25f), CollisionShape::Box(0.25f, 1, 1),
+                             CollisionShape::Capsule(0.25f, 0.75f)})
+    {
+        PhysicsWorld world({.gravity = 0.f});
+        auto moving = MovingBody(0, 600);
+        moving.shape = shape;
+        moving.shape.offset.x = 0.5f;
+        const auto id = world.AddBody(moving);
+        const auto wall = world.AddBody(ThinWall(4));
+        world.Step(kDt);
+        EXPECT_FALSE(world.ContinuousStepLimited());
+        EXPECT_NEAR(world.GetBody(id)->position.x, 3.24f, 1.e-4f);
+        EXPECT_NEAR(world.GetBody(id)->velocity.x, 0, 1.e-4f);
+        ASSERT_EQ(world.ContactCount(), 1u);
+        const auto& contact = world.GetContacts()[0];
+        EXPECT_EQ(contact.bodyB, wall);
+        EXPECT_NEAR(contact.point.x, 3.99f, 1.e-4f);
+        EXPECT_GT(contact.normal.x, 0.999f);
+        EXPECT_NEAR(contact.impulse, 600, 1.e-3f);
+    }
+}
+
+TEST(PhysicsWorldContinuous, OffByDefaultAndSlotReuseClearsFlag)
+{
+    PhysicsWorld world({.gravity = 0.f});
+    const auto old = world.AddBody(MovingBody(0, 600));
+    world.RemoveBody(old);
+    auto discrete = Crate({});
+    discrete.velocity.x = 600;
+    discrete.linearDamping = 0;
+    const auto id = world.AddBody(discrete);
+    (void)world.AddBody(ThinWall(4));
+    world.Step(kDt);
+    EXPECT_FALSE(world.GetBody(id)->continuous);
+    EXPECT_NEAR(world.GetBody(id)->position.x, 10.f, 1.e-5f);
+    EXPECT_EQ(world.ContactCount(), 0u);
+}
+
+TEST(PhysicsWorldContinuous, FirstSolidLimitsTriggersAndHonoursBothMasks)
+{
+    PhysicsWorld world({.gravity = 0.f});
+    auto moving = MovingBody(0, 600);
+    moving.collisionMask = 1;
+    const auto id = world.AddBody(moving);
+    auto masked = ThinWall(1);
+    masked.collisionLayer = 2;
+    (void)world.AddBody(masked);
+    masked.collisionLayer = 1;
+    masked.collisionMask = 0;
+    (void)world.AddBody(masked);
+    auto trigger = ThinWall(7);
+    trigger.isTrigger = true;
+    (void)world.AddBody(trigger);
+    (void)world.AddBody(ThinWall(9));
+    trigger.position.x = 2;
+    const auto sensor = world.AddBody(trigger);
+    const auto wall = world.AddBody(ThinWall(4));
+    world.Step(kDt);
+    ASSERT_EQ(world.ContactCount(), 2u);
+    EXPECT_EQ(world.GetContacts()[0].bodyB, sensor);
+    EXPECT_EQ(world.GetContacts()[0].impulse, 0);
+    EXPECT_EQ(world.GetContacts()[1].bodyB, wall);
+    EXPECT_NEAR(world.GetBody(id)->position.x, 3.74f, 1.e-4f);
+}
+
+TEST(PhysicsWorldContinuous, TwoMovingBodiesExchangeVelocityAndConsumeRemainingTime)
+{
+    PhysicsWorld world({.gravity = 0.f});
+    auto a = MovingBody(-4, 300), b = MovingBody(4, -300);
+    a.restitution = b.restitution = 1;
+    b.continuous = false;
+    const auto first = world.AddBody(a);
+    const auto second = world.AddBody(b);
+    world.Step(kDt);
+    EXPECT_EQ(world.ContactCount(), 1u);
+    EXPECT_NEAR(world.GetBody(first)->position.x, -1.5f, 1.e-4f);
+    EXPECT_NEAR(world.GetBody(second)->position.x, 1.5f, 1.e-4f);
+    EXPECT_NEAR(world.GetBody(first)->velocity.x, -300, 1.e-4f);
+    EXPECT_NEAR(world.GetBody(second)->velocity.x, 300, 1.e-4f);
+    EXPECT_FALSE(world.ContinuousStepLimited());
+}
+
+TEST(PhysicsWorldContinuous, KinematicTargetCanHitStationaryBody)
+{
+    PhysicsWorld world({.gravity = 0.f});
+    auto wall = ThinWall(4);
+    wall.type = BodyType::Kinematic;
+    wall.velocity.x = -600;
+    const auto platform = world.AddBody(wall);
+    const auto id = world.AddBody(MovingBody(0, 0));
+    world.Step(kDt);
+    EXPECT_NEAR(world.GetBody(platform)->position.x, -6, 1.e-4f);
+    EXPECT_NEAR(world.GetBody(id)->position.x, -6.26f, 1.e-4f);
+    EXPECT_NEAR(world.GetBody(id)->velocity.x, -600, 1.e-4f);
+}
+
+TEST(PhysicsWorldContinuous, SlidingAndSeparatingBodiesRemainFree)
+{
+    PhysicsWorld world({.gravity = 0.f});
+    auto a = MovingBody(0, 600);
+    a.velocity.y = 30;
+    const auto id = world.AddBody(a);
+    (void)world.AddBody(ThinWall(4));
+    world.Step(kDt);
+    EXPECT_NEAR(world.GetBody(id)->position.y, 0.5f, 1.e-5f);
+    world.SetLinearVelocity(id, {-60, 0, 0});
+    world.Step(kDt);
+    EXPECT_NEAR(world.GetBody(id)->position.x, 2.74f, 1.e-4f);
+    EXPECT_FALSE(world.ContinuousStepLimited());
+}
+
+TEST(PhysicsWorldContinuous, ObliqueImpactSlidesAlongRotatedWall)
+{
+    for (int i = 1; i <= 60; ++i)
+    {
+        SCOPED_TRACE(i);
+        PhysicsWorld world({.gravity = 0.f});
+        auto wall = ThinWall(0);
+        wall.rotation = Quat::FromAxisAngle(Vec3::Back(), float(i) * 0.015f);
+        wall.shape = CollisionShape::Box(0.01f, 20, 3);
+        const Vec3 normal = wall.rotation.Rotate(Vec3::Right());
+        const Vec3 tangent = wall.rotation.Rotate(Vec3::Up());
+        auto moving = MovingBody(0, 0);
+        moving.position = normal * -4;
+        moving.velocity = normal * 600 + tangent * 180;
+        const auto id = world.AddBody(moving);
+        (void)world.AddBody(wall);
+        world.Step(kDt);
+        ASSERT_FALSE(world.ContinuousStepLimited());
+        EXPECT_NEAR(world.GetBody(id)->position.Dot(normal), -0.26f, 1.e-4f);
+        EXPECT_NEAR(world.GetBody(id)->position.Dot(tangent), 3.f, 1.e-4f);
+    }
+}
+
+TEST(PhysicsWorldContinuous, MultipleBouncesKeepOneSummaryPerPair)
+{
+    PhysicsWorld world({.gravity = 0.f});
+    auto wall = ThinWall(1.26f);
+    auto moving = MovingBody(0, 360);
+    wall.restitution = moving.restitution = 1;
+    (void)world.AddBody(wall);
+    wall.position.x *= -1;
+    (void)world.AddBody(wall);
+    const auto id = world.AddBody(moving);
+    world.Step(kDt);
+    EXPECT_FALSE(world.ContinuousStepLimited());
+    EXPECT_EQ(world.ContactCount(), 2u);
+    EXPECT_NEAR(world.GetBody(id)->position.x, 0, 1.e-4f);
+    EXPECT_NEAR(world.GetBody(id)->velocity.x, -360, 1.e-4f);
+}
+
+TEST(PhysicsWorldContinuous, BounceLimitDoesNotFreezeDistantBodies)
+{
+    PhysicsWorld world({.gravity = 0.f});
+    auto wall = ThinWall(1.26f);
+    auto moving = MovingBody(0, 12000);
+    wall.restitution = moving.restitution = 1;
+    (void)world.AddBody(wall);
+    wall.position.x *= -1;
+    (void)world.AddBody(wall);
+    const auto id = world.AddBody(moving);
+    const auto distant = world.AddBody(MovingBody(1000, 60));
+    world.Step(kDt);
+    EXPECT_TRUE(world.ContinuousStepLimited());
+    EXPECT_LE(std::abs(world.GetBody(id)->position.x), 1.001f);
+    EXPECT_NEAR(world.GetBody(distant)->position.x, 1001, 0.002f);
+    world.SetLinearVelocity(id, {});
+    world.Step(kDt);
+    EXPECT_FALSE(world.ContinuousStepLimited());
+}
+
 TEST(PhysicsWorldQueries, ConvexHullSkipsEmptyCornersAndHonoursFilters)
 {
     PhysicsWorld world;
