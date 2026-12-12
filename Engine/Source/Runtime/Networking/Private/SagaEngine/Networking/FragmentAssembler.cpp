@@ -186,11 +186,16 @@ std::vector<Fragment> FragmentAssembler::Fragmentize(
         return out;
     }
 
+    // Split evenly: every fragment but the last carries ceil(size / count)
+    // bytes. Feed() recomputes offsets with that same rule, so the receiver
+    // needs nothing but the header. chunk <= maxFragmentBody always holds.
+    const std::size_t chunk = (payloadSize + count - 1) / count;
+
     out.reserve(count);
     for (std::size_t i = 0; i < count; ++i)
     {
-        const std::size_t offset   = i * maxFragmentBody;
-        const std::size_t chunkLen = std::min(maxFragmentBody, payloadSize - offset);
+        const std::size_t offset   = i * chunk;
+        const std::size_t chunkLen = std::min(chunk, payloadSize - offset);
 
         Fragment frag;
         frag.messageId     = messageId;

@@ -35,6 +35,7 @@ saga_register_module_tests(Networking
     PRIVATE_DEPS SagaDiagnostics
     LABELS "unit;runtime;networking"
     SOURCES
+        Tests/FragmentAssemblerTests.cpp
         Tests/NetworkChaosLayerTests.cpp
         Tests/ReliableChannelTests.cpp
         Tests/ServerPacketNormalizationTests.cpp
