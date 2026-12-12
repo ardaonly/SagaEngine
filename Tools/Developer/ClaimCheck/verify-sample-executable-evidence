@@ -610,6 +610,18 @@ def main() -> int:
 
     print(f"sample executable evidence report: {report_out}")
     print(f"sample executable evidence status: {report['status']}")
+    if report["status"] != "passed-with-limitations":
+        # Say why right here, so nobody has to fetch the report from the runner.
+        for command in report["commands"]:
+            if command["required"] and command["exitCode"] != 0:
+                print(f"FAILED: {command['label']} (exit {command['exitCode']})")
+                print(f"  command: {command['command']}")
+                tail = (command["stderr"] or command["stdout"]).strip().splitlines()[-15:]
+                for line in tail:
+                    print(f"  | {line}")
+        for artifact in report["artifacts"]:
+            if artifact["required"] and not artifact["exists"]:
+                print(f"MISSING: {artifact['label']}: {artifact.get('path', '')}")
     return 0 if report["status"] == "passed-with-limitations" else 1
 
 

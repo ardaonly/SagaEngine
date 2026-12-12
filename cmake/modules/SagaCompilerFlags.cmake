@@ -1,4 +1,14 @@
 # SPDX-License-Identifier: MPL-2.0
+
+# MSVC refuses std::aligned_storage for types aligned beyond max_align_t
+# (8 bytes) unless told which layout to use; std::stable_sort uses it for
+# its buffer, so sorting any 16-byte-aligned record (SIMD matrices) stops
+# the build. Everything is built from source, so the correct, conforming
+# layout is safe.
+if(MSVC)
+    add_compile_definitions(_ENABLE_EXTENDED_ALIGNED_STORAGE)
+endif()
+
 function(saga_apply_compiler_flags target_name)
     target_compile_features(${target_name} PUBLIC cxx_std_20)
     

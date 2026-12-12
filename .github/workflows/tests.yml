@@ -228,7 +228,7 @@ jobs:
           {
             conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
               -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True &&
-            cmake --preset linux-gcc ${{ inputs.sanitize == 'address' && '-DSAGA_SANITIZE=address,undefined' || inputs.sanitize == 'thread' && '-DSAGA_SANITIZE=thread' || '' }} &&
+            cmake --preset linux-gcc -DSAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE=OFF ${{ inputs.sanitize == 'address' && '-DSAGA_SANITIZE=address,undefined' || inputs.sanitize == 'thread' && '-DSAGA_SANITIZE=thread' || '' }} &&
             cmake --build --preset linux-gcc --parallel 4 -- -k 0
           } 2>&1 | tee build.log
           status="${PIPESTATUS[0]}"
@@ -258,6 +258,18 @@ jobs:
             --output-on-failure --output-junit "$PWD/test-results/linux.xml" ${label:+-L "$label"} \
             2>&1 | tee test-results/linux-ctest.log
           exit "${PIPESTATUS[0]}"
+
+      # Runs the samples' project, C# analyze/compile and headless smoke
+      # commands. A separate step, so a failure here does not hide the build
+      # or the test results, and says which command failed and why.
+      - name: Check sample evidence
+        if: ${{ !cancelled() }}
+        run: |
+          build="build/RelWithDebInfo-$(tr -d '[:space:]' < VERSION)"
+          mkdir -p test-results
+          Tools/Developer/ClaimCheck/verify-sample-executable-evidence \
+            --source-root . --build-dir "$build" --bin-dir "$build/bin" \
+            --report-out test-results/sample_executable_evidence_report.json
 
       # The exported-game smoke test's numbers (startup, memory, frames).
       - name: Collect export smoke report
