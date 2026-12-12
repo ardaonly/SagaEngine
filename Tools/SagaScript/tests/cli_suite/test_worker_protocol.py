@@ -332,6 +332,21 @@ public sealed class Swimmer : SagaBehavior
         if (IsTouching("Water")) Shared.Change("air", -dt);
     }
 }
+public sealed class Spawner : SagaBehavior
+{
+    public override void OnUpdate(float dt)
+    {
+        if (Every(2)) CopyAt("Coin", 0, 1, 0);
+    }
+}
+public sealed class Splitter : SagaBehavior
+{
+    public override void OnStart()
+    {
+        World.Clone("Rock");
+        Self.Clone();
+    }
+}
 """,
             encoding="utf-8",
         )
@@ -362,6 +377,14 @@ public sealed class Swimmer : SagaBehavior
         assert behaviors["StarterArena.Swimmer"]["capabilities"] == [
             "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Physics.ReadWrite"]
         assert behaviors["StarterArena.Swimmer"]["entityIds"] == ["Water"]
+        # A copy is made, then shown, switched on and moved.
+        assert behaviors["StarterArena.Spawner"]["capabilities"] == [
+            "Gameplay.Entity.Active", "Gameplay.State.ReadWrite", "Gameplay.World.CreateEntity",
+            "Gameplay.World.FindEntity", "World.Appearance.ReadWrite", "World.Transform.ReadWrite"]
+        assert behaviors["StarterArena.Spawner"]["entityIds"] == ["Coin"]
+        assert behaviors["StarterArena.Splitter"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "Gameplay.World.CreateEntity", "Gameplay.World.FindEntity"]
+        assert behaviors["StarterArena.Splitter"]["entityIds"] == ["Rock"]
 
 def test_worker_accepts_the_editor_new_behavior_template() -> None:
     """What the inspector's "New Behavior..." makes: a class with no

@@ -161,14 +161,65 @@ bool WorldStateScriptWorld::Exists(const ScriptEntityHandle entity) const
 ScriptEntityCreateResult WorldStateScriptWorld::CreateEntity(const std::string& name)
 {
     ScriptEntityCreateResult result;
-    const auto base = "runtime-entity-" + std::to_string(entities_.size() + 1);
-    auto id = base;
-    // sometimes the scene already got this name
-    for (std::size_t suffix = 1; byStableId_.contains(id); ++suffix)
-        id = base + "-" + std::to_string(suffix);
-    result.entity = AddEntity(std::move(id), name);
+    result.entity = AddEntity(FreeStableId("runtime-entity-" + std::to_string(entities_.size() + 1)), name);
     result.succeeded = true;
     if (entityCreated_) entityCreated_(result.entity);
+    return result;
+}
+
+std::string WorldStateScriptWorld::FreeStableId(std::string base) const
+{
+    // The scene may already use the name.
+    auto id = base;
+    for (std::size_t suffix = 1; byStableId_.contains(id); ++suffix)
+        id = base + "-" + std::to_string(suffix);
+    return id;
+}
+
+ScriptEntityCreateResult WorldStateScriptWorld::CloneEntity(const ScriptEntityHandle source)
+{
+    if (Live(source) == nullptr) return InvalidEntity<ScriptEntityCreateResult>(source, "CloneEntity");
+    // The entity and its live descendants, each after its parent.
+    std::vector<ScriptEntityHandle> originals{source};
+    for (std::size_t next = 0; next < originals.size(); ++next)
+        for (std::size_t index = 0; index < entities_.size(); ++index)
+        {
+            const ScriptEntityHandle child{index + 1};
+            if (entities_[index].parent.value == originals[next].value && Live(child) != nullptr)
+                originals.push_back(child);
+        }
+
+    std::vector<ScriptEntityHandle> copies;
+    copies.reserve(originals.size());
+    for (const auto original : originals)
+    {
+        const auto& binding = entities_[original.value - 1];
+        auto id = FreeStableId(binding.stableId + "-copy-" + std::to_string(entities_.size() + 1));
+        auto name = binding.name;  // AddEntity may move the bindings.
+        const auto copy = AddEntity(std::move(id), std::move(name));
+        CopyComponent<TransformComponent>(original, copy);
+        CopyComponent<EntityStateComponent>(original, copy);
+        CopyComponent<TintComponent>(original, copy);
+        CopyComponent<DirectionalLightComponent>(original, copy);
+        CopyComponent<LocalLightComponent>(original, copy);
+        copies.push_back(copy);
+    }
+    // The copy sits next to the original; the children keep their places.
+    for (std::size_t index = 0; index < copies.size(); ++index)
+    {
+        auto parent = Parent(originals[index]);
+        if (index > 0)
+            for (std::size_t other = 0; other < index; ++other)
+                if (originals[other].value == parent.value) parent = copies[other];
+        if (parent.IsValid()) (void)SetParent(copies[index], parent);
+    }
+    if (entityCloned_)
+        for (std::size_t index = 0; index < copies.size(); ++index)
+            entityCloned_(originals[index], copies[index]);
+
+    ScriptEntityCreateResult result;
+    result.entity = copies.front();
+    result.succeeded = true;
     return result;
 }
 

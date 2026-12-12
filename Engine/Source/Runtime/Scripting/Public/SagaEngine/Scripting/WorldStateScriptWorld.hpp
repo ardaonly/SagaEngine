@@ -93,6 +93,11 @@ public:
     /// Called after each entity a script creates, with its handle.
     void SetEntityCreatedListener(std::function<void(ScriptEntityHandle)> listener)
     { entityCreated_ = std::move(listener); }
+    /// Called after a clone for each entity it copied, parents first, with
+    /// the original and its copy.
+    void SetEntityClonedListener(
+        std::function<void(ScriptEntityHandle original, ScriptEntityHandle copy)> listener)
+    { entityCloned_ = std::move(listener); }
 
     /// Number of handles issued so far, destroyed entities included.
     [[nodiscard]] std::size_t HandleCount() const noexcept { return entities_.size(); }
@@ -146,6 +151,9 @@ public:
     /// Uses "runtime-entity-<handle>" with a suffix on collision.
     [[nodiscard]] ScriptEntityCreateResult CreateEntity(const std::string& name) override;
     [[nodiscard]] ScriptEntityCreateResult FindEntity(const std::string& stableId) const override;
+    /// Copies the entity and its live descendants with every component the
+    /// world keeps. Each copy gets the id "<original id>-copy-<handle>".
+    [[nodiscard]] ScriptEntityCreateResult CloneEntity(ScriptEntityHandle source) override;
     /// Removes the entity and all its descendants from the WorldState and
     /// invalidates their handles.
     [[nodiscard]] ScriptHostOperationResult DestroyEntity(ScriptEntityHandle entity) override;
@@ -193,6 +201,13 @@ private:
     };
 
     void Destroy(std::size_t index);
+    /// A stable id no entity has yet, built from `base`.
+    [[nodiscard]] std::string FreeStableId(std::string base) const;
+    template <typename T>
+    void CopyComponent(ScriptEntityHandle from, ScriptEntityHandle to)
+    {
+        if (const auto* component = Get<T>(from)) (void)Set(to, T{*component});
+    }
 
     [[nodiscard]] const EntityBinding* Live(ScriptEntityHandle entity) const noexcept;
 
@@ -200,6 +215,7 @@ private:
     std::vector<EntityBinding> entities_;  ///< Index is handle value - 1.
     std::map<std::string, ScriptEntityHandle, std::less<>> byStableId_;
     std::function<void(ScriptEntityHandle)> entityCreated_;
+    std::function<void(ScriptEntityHandle, ScriptEntityHandle)> entityCloned_;
     ISagaScriptPhysicsPort* physics_ = nullptr;
 };
 

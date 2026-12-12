@@ -126,6 +126,8 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
         &CSharpScriptHost::Impl::RaycastCallback,
         &CSharpScriptHost::Impl::GetInputVectorCallback,
         &CSharpScriptHost::Impl::GetTouchingCallback,
+        &CSharpScriptHost::Impl::CloneEntityCallback,
+        &CSharpScriptHost::Impl::EntityExistsCallback,
     };
 
     for (const auto& managedPackage : packageIterator->second.managedPackages)

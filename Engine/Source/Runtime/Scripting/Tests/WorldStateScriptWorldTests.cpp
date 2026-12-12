@@ -248,6 +248,52 @@ TEST(WorldStateScriptWorldTests, PhysicsGoesThroughThePortOnlyForLiveEntities)
     EXPECT_FALSE(world.Raycast({}, {}, 10.0F, {}).Succeeded());  // zero direction
 }
 
+TEST(WorldStateScriptWorldTests, CloneCopiesTheEntityItsChildrenAndTheirState)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto room = world.AddEntity("room", "Room");
+    const auto coin = world.AddEntity("coin", "Coin");
+    const auto shine = world.AddEntity("shine", "Shine");
+    const auto gone = world.AddEntity("gone", "Gone");
+    ASSERT_TRUE(world.SetParent(coin, room));
+    ASSERT_TRUE(world.SetParent(shine, coin));
+    ASSERT_TRUE(world.SetParent(gone, coin));
+    ASSERT_TRUE(world.DestroyEntity(gone).Succeeded());
+    ASSERT_TRUE(world.SetPosition(coin, {1.0F, 2.0F, 3.0F}).Succeeded());
+    ASSERT_TRUE(world.SetVisible(coin, false).Succeeded());
+    ASSERT_TRUE(world.SetColor(shine, {1.0F, 0.5F, 0.0F, 1.0F}).Succeeded());
+    ASSERT_TRUE(world.Set(shine, ECS::LocalLightComponent{}));
+
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> cloned;
+    world.SetEntityClonedListener([&](ScriptEntityHandle original, ScriptEntityHandle copy)
+                                  { cloned.emplace_back(original.value, copy.value); });
+    const auto copy = world.CloneEntity(coin);
+    ASSERT_TRUE(copy.Succeeded());
+    EXPECT_EQ(copy.entity.value, 5U);
+    EXPECT_EQ(world.HandleCount(), 6U);
+    EXPECT_EQ(world.StableId(copy.entity), "coin-copy-5");
+    EXPECT_EQ(world.Name(copy.entity), "Coin");
+    // Next to the original, and the destroyed child is not copied.
+    EXPECT_EQ(world.Parent(copy.entity).value, room.value);
+    const ScriptEntityHandle shineCopy{6};
+    EXPECT_EQ(world.Parent(shineCopy).value, copy.entity.value);
+    EXPECT_EQ(world.StableId(shineCopy), "shine-copy-6");
+    EXPECT_FLOAT_EQ(world.GetPosition(copy.entity).position.z, 3.0F);
+    EXPECT_FALSE(world.GetVisible(copy.entity).value);
+    EXPECT_FLOAT_EQ(world.GetColor(shineCopy).color.g, 0.5F);
+    EXPECT_NE(world.Get<ECS::LocalLightComponent>(shineCopy), nullptr);
+    EXPECT_EQ(cloned, (std::vector<std::pair<std::uint64_t, std::uint64_t>>{{2, 5}, {3, 6}}));
+
+    // Copies are independent, and a removed object cannot be copied.
+    ASSERT_TRUE(world.SetPosition(copy.entity, {9.0F, 0.0F, 0.0F}).Succeeded());
+    EXPECT_FLOAT_EQ(world.GetPosition(coin).position.x, 1.0F);
+    EXPECT_FALSE(world.CloneEntity(gone).Succeeded());
+    ASSERT_TRUE(world.DestroyEntity(copy.entity).Succeeded());
+    EXPECT_TRUE(world.IsDestroyed(shineCopy));
+    EXPECT_TRUE(world.Exists(shine));
+}
+
 TEST(WorldStateScriptWorldTests, TouchingListsOnlyOtherLiveEntities)
 {
     Simulation::WorldState state;

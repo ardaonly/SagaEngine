@@ -171,6 +171,10 @@ struct NativeCallbackTable
     /// Entity, then up to capacity handles of the entities it touches and
     /// their total count.
     int (*getTouching)(std::int64_t, std::int64_t, std::int64_t*, int, int*) = nullptr;
+    /// Entity to copy; writes the copy's handle.
+    int (*cloneEntity)(std::int64_t, std::int64_t, std::int64_t*) = nullptr;
+    /// Whether an entity still exists; needs no capability.
+    int (*entityExists)(std::int64_t, std::int64_t, int*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -408,6 +412,9 @@ struct CSharpScriptHost::Impl
         std::int64_t, const char*, std::int64_t*, int, int*);
     [[nodiscard]] NativeCallbackStatus GetTouchingFromManaged(
         std::int64_t, std::int64_t, std::int64_t*, int, int*);
+    [[nodiscard]] NativeCallbackStatus CloneEntityFromManaged(
+        std::int64_t, std::int64_t, std::int64_t*);
+    [[nodiscard]] NativeCallbackStatus EntityExistsFromManaged(std::int64_t, std::int64_t, int*);
     [[nodiscard]] NativeCallbackStatus GetEntityPositionsFromManaged(
         std::int64_t, const std::int64_t*, int, float*);
     [[nodiscard]] NativeCallbackStatus SetEntityPositionsFromManaged(
@@ -480,6 +487,8 @@ struct CSharpScriptHost::Impl
         std::int64_t, const char*, std::int64_t*, int, int*) noexcept;
     static int GetTouchingCallback(
         std::int64_t, std::int64_t, std::int64_t*, int, int*) noexcept;
+    static int CloneEntityCallback(std::int64_t, std::int64_t, std::int64_t*) noexcept;
+    static int EntityExistsCallback(std::int64_t, std::int64_t, int*) noexcept;
     static int GetEntityPositionsCallback(std::int64_t, const std::int64_t*, int, float*) noexcept;
     static int SetEntityPositionsCallback(
         std::int64_t, const std::int64_t*, int, const float*) noexcept;

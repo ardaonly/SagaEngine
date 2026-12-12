@@ -356,6 +356,9 @@ public:
 
     [[nodiscard]] virtual ScriptEntityCreateResult CreateEntity(
         const std::string& name) = 0;
+    /// A copy of a live entity and its children, with the same live state,
+    /// next to it under the same parent. Fails for a world that cannot copy.
+    [[nodiscard]] virtual ScriptEntityCreateResult CloneEntity(ScriptEntityHandle) { return {}; }
 
     [[nodiscard]] virtual ScriptHostOperationResult SetPosition(
         ScriptEntityHandle entity,

@@ -610,8 +610,10 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
         return NativeCallbackStatus::CapabilityDenied;
     if (!RequireWorld(*state, "Physics.Touching")) return NativeCallbackStatus::WorldUnavailable;
 
-    auto result =
-        options.world->Touching(ScriptEntityHandle{static_cast<std::uint64_t>(entityHandle)});
+    // A removed object touches nothing; asking about it is not an error.
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(entityHandle)};
+    if (!options.world->Exists(entity)) return NativeCallbackStatus::Ok;
+    auto result = options.world->Touching(entity);
     if (!result.Succeeded())
     {
         RecordWorldDiagnostics(*state, std::move(result.diagnostics));
@@ -624,6 +626,43 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
         ++found;
     }
     *total = found;
+    return NativeCallbackStatus::Ok;
+}
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::CloneEntityFromManaged(
+    const std::int64_t contextHandle, const std::int64_t sourceHandle, std::int64_t* copyHandle)
+{
+    if (sourceHandle <= 0 || copyHandle == nullptr) return NativeCallbackStatus::InvalidArgument;
+    *copyHandle = 0;
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityCreateEntity, "World.Clone"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "World.Clone")) return NativeCallbackStatus::WorldUnavailable;
+
+    // A removed object cannot be copied; the script gets no object back.
+    const ScriptEntityHandle source{static_cast<std::uint64_t>(sourceHandle)};
+    if (!options.world->Exists(source)) return NativeCallbackStatus::InvalidEntity;
+    auto result = options.world->CloneEntity(source);
+    if (!result.Succeeded())
+    {
+        RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+        return NativeCallbackStatus::OperationFailed;
+    }
+    *copyHandle = static_cast<std::int64_t>(result.entity.value);
+    return NativeCallbackStatus::Ok;
+}
+
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::EntityExistsFromManaged(
+    const std::int64_t contextHandle, const std::int64_t entityHandle, int* exists)
+{
+    if (exists == nullptr) return NativeCallbackStatus::InvalidArgument;
+    *exists = 0;
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireWorld(*state, "Entity.Exists")) return NativeCallbackStatus::WorldUnavailable;
+    *exists = entityHandle > 0 &&
+        options.world->Exists(ScriptEntityHandle{static_cast<std::uint64_t>(entityHandle)}) ? 1 : 0;
     return NativeCallbackStatus::Ok;
 }
 
@@ -1444,6 +1483,20 @@ int CSharpScriptHost::Impl::GetTouchingCallback(const std::int64_t contextHandle
 {
     SAGA_CALLBACK_BODY(
         impl->GetTouchingFromManaged(contextHandle, entityHandle, entities, capacity, total))
+}
+
+int CSharpScriptHost::Impl::CloneEntityCallback(const std::int64_t contextHandle,
+                                                const std::int64_t sourceHandle,
+                                                std::int64_t* copyHandle) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->CloneEntityFromManaged(contextHandle, sourceHandle, copyHandle))
+}
+
+int CSharpScriptHost::Impl::EntityExistsCallback(const std::int64_t contextHandle,
+                                                 const std::int64_t entityHandle,
+                                                 int* exists) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->EntityExistsFromManaged(contextHandle, entityHandle, exists))
 }
 
 int CSharpScriptHost::Impl::GetEntityPositionsCallback(const std::int64_t contextHandle,

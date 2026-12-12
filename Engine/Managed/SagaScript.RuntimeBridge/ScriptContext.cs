@@ -221,7 +221,12 @@ public sealed class ScriptWorld
     /// </summary>
     public GameObject Find(string stableEntityId)
     {
-        if (found.TryGetValue(stableEntityId, out var cached)) return cached;
+        // A remembered object may have been removed since.
+        if (found.TryGetValue(stableEntityId, out var cached))
+        {
+            if (cached.Exists) return cached;
+            found.Remove(stableEntityId);
+        }
         if (!TryFindEntity(stableEntityId, out var entity)) return entity;
         found[stableEntityId] = entity;
         return entity;
@@ -233,6 +238,13 @@ public sealed class ScriptWorld
         TryCreateEntity(name, out var entity);
         return entity;
     }
+
+    /// <summary>
+    /// A copy of the object with the scene id <paramref name="stableEntityId"/>
+    /// and its children: same place, look, collider, body and behavior, whose
+    /// OnStart runs before the next frame. Invalid when there is no such object.
+    /// </summary>
+    public GameObject Clone(string stableEntityId) => Find(stableEntityId).Clone();
 
     /// <summary>
     /// Casts a ray from <paramref name="origin"/> along <paramref name="direction"/>
@@ -558,7 +570,7 @@ public sealed class GameObject
     /// <summary>Meters between this object and <paramref name="other"/>; infinity when either is gone.</summary>
     public float DistanceTo(GameObject other)
     {
-        if (!other.IsValid || !TryGetPosition(out var p) || !other.TryGetPosition(out var q))
+        if (!other.IsValid || !other.Exists || !TryGetPosition(out var p) || !other.TryGetPosition(out var q))
             return float.PositiveInfinity;
         return Vector3.Distance(new Vector3(p.X, p.Y, p.Z), new Vector3(q.X, q.Y, q.Z));
     }
@@ -594,6 +606,20 @@ public sealed class GameObject
         return Host is not null && Host.TryGetEntityActive(Handle, out active);
     }
 
+    /// <summary>
+    /// False once the object has been removed, whoever removed it. Unlike
+    /// IsValid, this asks the engine.
+    /// </summary>
+    public bool Exists => IsValid && Host!.EntityExists(Handle);
+
+    /// <summary>
+    /// A copy of this object and its children, with the same position, look,
+    /// collider, body and behavior. The copy's behavior starts (OnCreate,
+    /// OnStart) before the next frame. Invalid when this object is gone.
+    /// </summary>
+    public GameObject Clone() =>
+        IsValid && Host!.TryCloneEntity(Handle, out var copy) ? new GameObject(Host, copy) : Invalid;
+
     /// <summary>True when both name the same object in the scene.</summary>
     public bool Is(GameObject other) => IsValid && other is not null && Handle == other.Handle;
 
@@ -610,7 +636,7 @@ public sealed class GameObject
     /// </summary>
     public bool IsTouching(GameObject other)
     {
-        if (!IsValid || other is null || !other.IsValid || other.Handle == Handle) return false;
+        if (!IsValid || other is null || !other.IsValid || other.Handle == Handle || !other.Exists) return false;
         Span<long> buffer = stackalloc long[32];
         var count = TouchingHandles(ref buffer);
         for (var i = 0; i < count; ++i)
@@ -739,6 +765,8 @@ public unsafe struct NativeCallbackTable
 
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, float*, int> GetInputVector;
     public delegate* unmanaged[Cdecl]<long, long, long*, int, int*, int> GetTouching;
+    public delegate* unmanaged[Cdecl]<long, long, long*, int> CloneEntity;
+    public delegate* unmanaged[Cdecl]<long, long, int*, int> EntityExists;
 
     /// <summary>Layout version shared with the native host.</summary>
     public const int CurrentVersion = 8;
@@ -1100,6 +1128,25 @@ internal unsafe sealed class NativeScriptHost
     /// <paramref name="entities"/> and returns how many there are in total,
     /// which can exceed the buffer; -1 when the query is not allowed.
     /// </summary>
+    public bool TryCloneEntity(long entityHandle, out long copyHandle)
+    {
+        copyHandle = 0;
+        if (Callbacks.CloneEntity == null) return false;
+        var copy = 0L;
+        var status = Callbacks.CloneEntity(ContextHandle, entityHandle, &copy);
+        copyHandle = copy;
+        return status == NativeCallbackStatus.Ok && copy != 0;
+    }
+
+    /// <summary>Whether the entity still exists; true when the host cannot tell.</summary>
+    public bool EntityExists(long entityHandle)
+    {
+        if (Callbacks.EntityExists == null) return true;
+        var exists = 0;
+        return Callbacks.EntityExists(ContextHandle, entityHandle, &exists) != NativeCallbackStatus.Ok ||
+            exists != 0;
+    }
+
     public int GetTouching(long entityHandle, Span<long> entities)
     {
         if (Callbacks.GetTouching == null) return -1;

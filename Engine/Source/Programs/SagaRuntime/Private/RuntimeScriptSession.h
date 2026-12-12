@@ -11,11 +11,13 @@
 #include <SagaEngine/Scripting/ScriptLifecycleService.hpp>
 #include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
 #include <SagaEngine/Simulation/WorldState.h>
+#include <SagaShared/Behavior/BehaviorModuleDescriptor.hpp>
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
 #include <array>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -192,6 +194,9 @@ public:
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,
         RuntimeScriptContracts& contracts);
     [[nodiscard]] RuntimeNamedActionTarget MakeActionTarget(RuntimeScriptContracts& contracts);
+    /// Ends the behaviors of removed objects (OnDestroy), starts the
+    /// behaviors of copies made since the last update (OnCreate, OnStart),
+    /// then runs every behavior's update.
     [[nodiscard]] bool Update(double fixedDelta);
     [[nodiscard]] std::size_t InstanceCount() const;
     [[nodiscard]] std::optional<RuntimePlayError> Stop();
@@ -200,12 +205,25 @@ private:
     [[nodiscard]] std::optional<RuntimePlayError> StartInstances(
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope, RuntimeWorld& world,
         const RuntimeScriptContracts& contracts, SagaEngine::Scripting::ScriptPackageHandle package,
-        SagaEngine::Scripting::CSharpBehaviorBackend& backend);
+        std::shared_ptr<SagaEngine::Scripting::CSharpBehaviorBackend> backend);
+    /// Creates and starts the behavior of the entity at `index`, if it has one.
+    [[nodiscard]] std::optional<RuntimePlayError> StartEntity(std::size_t index);
+    void RetireRemovedEntities();
 
     SagaEngine::Scripting::CSharpScriptHost host;
     SagaEngine::Scripting::ScriptLifecycleService lifecycle;
     std::map<std::pair<std::string, std::string>, SagaEngine::Scripting::ScriptInstanceHandle> instances;
     std::vector<SagaEngine::Scripting::ScriptInstanceHandle> updateOrder;
+    /// What starting a behavior after Start needs.
+    std::shared_ptr<SagaEngine::Scripting::CSharpBehaviorBackend> backend_;
+    SagaEngine::Scripting::ScriptPackageHandle package_{};
+    std::map<std::string, SagaShared::Behavior::BehaviorModuleDescriptor> behaviorModules_;
+    std::string playSessionId_;
+    RuntimeWorld* world_ = nullptr;
+    std::size_t startedEntities_ = 0;  ///< Entities looked at for a behavior so far.
+    bool playing_ = false;  ///< Start finished; later behaviors belong to copies.
+    /// World entity index of each instance, to end it when its object is removed.
+    std::map<std::uint64_t, std::size_t> instanceEntity_;
 };
 
 } // namespace SagaRuntimeApp

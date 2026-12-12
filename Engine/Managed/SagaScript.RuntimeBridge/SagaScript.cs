@@ -118,6 +118,28 @@ public abstract class SagaScript
     protected bool IsTouching(string target) => Self.IsTouching(World.Find(target));
 
     /// <summary>
+    /// Makes a copy of the object with the scene id <paramref name="target"/>,
+    /// shown and active even when the original is a hidden template, and
+    /// returns it. The copy's behavior starts before the next frame.
+    /// </summary>
+    protected GameObject Copy(string target)
+    {
+        var copy = World.Clone(target);
+        if (!copy.IsValid) return copy;
+        copy.Active = true;
+        copy.Visible = true;
+        return copy;
+    }
+
+    /// <summary>Makes a copy of <paramref name="target"/> like Copy, and puts it at x, y, z.</summary>
+    protected GameObject CopyAt(string target, float x, float y, float z)
+    {
+        var copy = Copy(target);
+        if (copy.IsValid) copy.Position = new Vector3(x, y, z);
+        return copy;
+    }
+
+    /// <summary>
     /// Called by the runtime once per frame: advances Time, calls OnTouch and
     /// OnTouchEnd for touches that began or ended, then runs OnUpdate.
     /// </summary>

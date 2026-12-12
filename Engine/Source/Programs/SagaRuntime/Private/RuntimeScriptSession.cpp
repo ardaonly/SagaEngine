@@ -78,6 +78,22 @@ RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
         definition.name = std::string(script_.Name(handle));
         definitions_.push_back(std::move(definition));
     });
+    // A copy has its original's mesh, collider, body and behavior. Scene
+    // bindings name the original, so the copy has none of them.
+    script_.SetEntityClonedListener(
+        [this](const Scripting::ScriptEntityHandle original, const Scripting::ScriptEntityHandle copy)
+    {
+        auto definition = definitions_[original.value - 1];
+        definition.entityId = std::string(script_.StableId(copy));
+        definition.name = std::string(script_.Name(copy));
+        const auto parent = script_.Parent(copy);
+        definition.parentEntityId = parent.IsValid()
+            ? std::optional<std::string>(script_.StableId(parent)) : std::nullopt;
+        definition.actionBindings.clear();
+        definition.eventBindings.clear();
+        definition.primaryCamera = false;
+        definitions_.push_back(std::move(definition));
+    });
 }
 
 std::optional<std::size_t> RuntimeWorld::IndexOf(
@@ -425,85 +441,120 @@ std::optional<RuntimePlayError> RuntimeScriptSession::Start(
                 "Verified script assembly could not be loaded.", package),
             "ScriptLoadFailure"};
     if (auto error = contracts.Validate(artifacts, world, backendCatalog)) return error;
-    return StartInstances(envelope, world, contracts, package.package, *csharpBackend);
+    return StartInstances(envelope, world, contracts, package.package, csharpBackend);
 }
 
 std::optional<RuntimePlayError> RuntimeScriptSession::StartInstances(
     const Play::ResolvedLocalLaunchEnvelope& envelope, RuntimeWorld& world,
     const RuntimeScriptContracts& contracts, Scripting::ScriptPackageHandle package,
-    Scripting::CSharpBehaviorBackend& backend)
+    std::shared_ptr<Scripting::CSharpBehaviorBackend> backend)
 {
-    const auto& behaviorModules = contracts.behaviorModules;
-    // OnStart may create entities and reallocate the definitions. Reacquire
-    // each original slot by index and leave spawned entities out of this pass.
+    // Kept for the copies scripts make while playing.
+    backend_ = std::move(backend);
+    package_ = package;
+    behaviorModules_ = contracts.behaviorModules;
+    playSessionId_ = envelope.playSessionId;
+    world_ = &world;
+    // OnStart may create entities and reallocate the definitions. Each
+    // original slot is reacquired by index; entities made meanwhile wait for
+    // the first update.
     const auto initialCount = world.EntityCount();
     for (std::size_t index = 0; index < initialCount; ++index)
-    {
-        const auto& entity = world.Definitions()[index];
-        if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) continue;
-        const auto key = std::make_pair(entity.entityId, entity.scriptBehavior->behaviorModuleId);
-        if (instances.contains(key))
-            return RuntimePlayError{"Runtime.Script.InstanceIdentityDuplicate",
-                "Script instance identity must be unique by entity and behavior type.",
-                "ScriptLifecycleFailure"};
-        const auto module = behaviorModules.find(entity.scriptBehavior->behaviorModuleId);
-        if (module == behaviorModules.end() &&
-            !entity.scriptBehavior->legacyCSharpTypeIdentity)
-            return RuntimePlayError{"Runtime.Script.ModuleCatalogMismatch",
-                "Scene attachment has no canonical behavior module descriptor.",
-                "ScriptLifecycleFailure"};
-        Scripting::ScriptInstanceCreateResult created;
-        if (entity.scriptBehavior->legacyCSharpTypeIdentity)
-        {
-            Scripting::ScriptInstanceCreateRequest legacy;
-            legacy.package = package;
-            legacy.classId.value = entity.scriptBehavior->behaviorModuleId;
-            legacy.scriptId = entity.scriptBehavior->behaviorModuleId;
-            legacy.selfEntity = world.Handle(entity.entityId);
-            legacy.instanceConfigurationCanonicalJson =
-                entity.scriptBehavior->instanceConfigurationCanonicalJson;
-            created = lifecycle.CreateInstance(legacy);
-        }
-        else
-        {
-            Scripting::CSharpBehaviorInstanceCreateRequest create;
-            create.package = package;
-            create.module = module->second;
-            create.attachment.attachmentId = entity.scriptBehavior->attachmentId;
-            create.attachment.behaviorModuleId.value = entity.scriptBehavior->behaviorModuleId;
-            create.attachment.instanceConfigurationCanonicalJson =
-                entity.scriptBehavior->instanceConfigurationCanonicalJson;
-            create.attachment.requiredCapabilities = entity.scriptBehavior->requiredCapabilities;
-            create.attachment.enabled = entity.scriptBehavior->enabled;
-            create.instanceIdentity.value = "behavior-instance://" + envelope.playSessionId + "/" +
-                entity.scriptBehavior->attachmentId;
-            create.instanceIdentity.behaviorModuleId = create.attachment.behaviorModuleId;
-            create.instanceIdentity.attachmentId = create.attachment.attachmentId;
-            create.instanceIdentity.worldGenerationId = envelope.playSessionId;
-            create.selfEntity = world.Handle(entity.entityId);
-            created = backend.CreateInstance(create);
-        }
-        if (!created.Succeeded())
-            return RuntimePlayError{"Runtime.Script.InstanceCreateFailed",
-                DescribeHostFailure(
-                    "Script behavior instance could not be created.", created),
-                "ScriptLifecycleFailure"};
-        const auto started = lifecycle.StartInstance(created.instance);
-        if (!started.Succeeded())
-            return RuntimePlayError{"Runtime.Script.InstanceStartFailed",
-                DescribeHostFailure(
-                    "Script behavior instance failed to start.", started),
-                "ScriptLifecycleFailure"};
-        instances.emplace(key, created.instance);
-    }
-
+        if (auto error = StartEntity(index)) return error;
+    startedEntities_ = initialCount;
+    // Scene behaviors update in identity order, copies after them in the
+    // order they were made.
     updateOrder.reserve(instances.size());
     for (const auto& [identity, instance] : instances)
     {
         (void)identity;
         updateOrder.push_back(instance);
     }
+    playing_ = true;
     return std::nullopt;
+}
+
+std::optional<RuntimePlayError> RuntimeScriptSession::StartEntity(const std::size_t index)
+{
+    auto& world = *world_;
+    if (world.IsDestroyed(index)) return std::nullopt;
+    // Copied: starting the behavior may add entities and move the definitions.
+    const auto entity = world.Definitions()[index];
+    if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) return std::nullopt;
+    const auto key = std::make_pair(entity.entityId, entity.scriptBehavior->behaviorModuleId);
+    if (instances.contains(key))
+        return RuntimePlayError{"Runtime.Script.InstanceIdentityDuplicate",
+            "Script instance identity must be unique by entity and behavior type.",
+            "ScriptLifecycleFailure"};
+    const auto module = behaviorModules_.find(entity.scriptBehavior->behaviorModuleId);
+    if (module == behaviorModules_.end() && !entity.scriptBehavior->legacyCSharpTypeIdentity)
+        return RuntimePlayError{"Runtime.Script.ModuleCatalogMismatch",
+            "Scene attachment has no canonical behavior module descriptor.",
+            "ScriptLifecycleFailure"};
+    Scripting::ScriptInstanceCreateResult created;
+    if (entity.scriptBehavior->legacyCSharpTypeIdentity)
+    {
+        Scripting::ScriptInstanceCreateRequest legacy;
+        legacy.package = package_;
+        legacy.classId.value = entity.scriptBehavior->behaviorModuleId;
+        legacy.scriptId = entity.scriptBehavior->behaviorModuleId;
+        legacy.selfEntity = RuntimeWorld::HandleAt(index);
+        legacy.instanceConfigurationCanonicalJson =
+            entity.scriptBehavior->instanceConfigurationCanonicalJson;
+        created = lifecycle.CreateInstance(legacy);
+    }
+    else
+    {
+        Scripting::CSharpBehaviorInstanceCreateRequest create;
+        create.package = package_;
+        create.module = module->second;
+        create.attachment.attachmentId = entity.scriptBehavior->attachmentId;
+        create.attachment.behaviorModuleId.value = entity.scriptBehavior->behaviorModuleId;
+        create.attachment.instanceConfigurationCanonicalJson =
+            entity.scriptBehavior->instanceConfigurationCanonicalJson;
+        create.attachment.requiredCapabilities = entity.scriptBehavior->requiredCapabilities;
+        create.attachment.enabled = entity.scriptBehavior->enabled;
+        // A copy shares its original's attachment, so its instance also
+        // names the entity.
+        create.instanceIdentity.value = "behavior-instance://" + playSessionId_ + "/" +
+            entity.scriptBehavior->attachmentId + (playing_ ? "/" + entity.entityId : "");
+        create.instanceIdentity.behaviorModuleId = create.attachment.behaviorModuleId;
+        create.instanceIdentity.attachmentId = create.attachment.attachmentId;
+        create.instanceIdentity.worldGenerationId = playSessionId_;
+        create.selfEntity = RuntimeWorld::HandleAt(index);
+        created = backend_->CreateInstance(create);
+    }
+    if (!created.Succeeded())
+        return RuntimePlayError{"Runtime.Script.InstanceCreateFailed",
+            DescribeHostFailure(
+                "Script behavior instance could not be created.", created),
+            "ScriptLifecycleFailure"};
+    const auto started = lifecycle.StartInstance(created.instance);
+    if (!started.Succeeded())
+        return RuntimePlayError{"Runtime.Script.InstanceStartFailed",
+            DescribeHostFailure(
+                "Script behavior instance failed to start.", started),
+            "ScriptLifecycleFailure"};
+    instances.emplace(key, created.instance);
+    instanceEntity_.emplace(created.instance.value, index);
+    if (playing_) updateOrder.push_back(created.instance);
+    return std::nullopt;
+}
+
+void RuntimeScriptSession::RetireRemovedEntities()
+{
+    std::vector<Scripting::ScriptInstanceHandle> retired;
+    for (const auto& [instance, index] : instanceEntity_)
+        if (world_->IsDestroyed(index)) retired.push_back({instance});
+    for (const auto instance : retired)
+    {
+        // OnDestroy still runs; what it asks of the removed object fails
+        // without stopping the game.
+        (void)lifecycle.DestroyInstance(instance);
+        instanceEntity_.erase(instance.value);
+        std::erase_if(updateOrder, [&](const auto& item) { return item.value == instance.value; });
+        std::erase_if(instances, [&](const auto& item) { return item.second.value == instance.value; });
+    }
 }
 
 RuntimeNamedActionTarget RuntimeScriptSession::MakeActionTarget(RuntimeScriptContracts& contracts)
@@ -513,6 +564,18 @@ RuntimeNamedActionTarget RuntimeScriptSession::MakeActionTarget(RuntimeScriptCon
 
 bool RuntimeScriptSession::Update(double fixedDelta)
 {
+    if (playing_)
+    {
+        RetireRemovedEntities();
+        const auto count = world_->EntityCount();
+        for (auto index = startedEntities_; index < count; ++index)
+            if (auto error = StartEntity(index))
+            {
+                std::fprintf(stderr, "[script] %s: %s\n", error->code.c_str(), error->message.c_str());
+                return false;
+            }
+        startedEntities_ = std::max(startedEntities_, count);
+    }
     return lifecycle.UpdateInstances(updateOrder, fixedDelta).Succeeded();
 }
 
@@ -529,6 +592,8 @@ std::optional<RuntimePlayError> RuntimeScriptSession::Stop()
                 "Script OnDestroy failed.", "ScriptLifecycleFailure"};
     instances.clear();
     updateOrder.clear();
+    instanceEntity_.clear();
+    playing_ = false;
     return std::nullopt;
 }
 

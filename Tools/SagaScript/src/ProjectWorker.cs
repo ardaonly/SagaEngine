@@ -672,7 +672,7 @@ internal static class ProjectWorker
                         }
                         if (target.ContainingType.ToDisplayString() ==
                                 "SagaEngine.Scripting.ScriptWorld" &&
-                            target.Name is "TryFindEntity" or "Find")
+                            target.Name is "TryFindEntity" or "Find" or "Clone")
                         {
                             var arguments = invocation.ArgumentList.Arguments;
                             var constant = arguments.Count > 0
@@ -682,6 +682,7 @@ internal static class ProjectWorker
                                 diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", relative,
                                     "Stable entity ids must be non-empty compile-time strings."));
                             else entityIds.Add(key);
+                            if (target.Name == "Clone") entityCapabilities.Add("Gameplay.World.CreateEntity");
                             continue;
                         }
                         // The behavior helpers that name another object by its
@@ -689,7 +690,8 @@ internal static class ProjectWorker
                         // GameObject.Is("Coin") only compares, but names an object too.
                         if ((target.ContainingType.ToDisplayString() ==
                                 "SagaEngine.Scripting.SagaScript" &&
-                            target.Name is "IsNear" or "DistanceTo" or "Chase" or "Face" or "IsTouching") ||
+                            target.Name is "IsNear" or "DistanceTo" or "Chase" or "Face" or "IsTouching" or
+                                "Copy" or "CopyAt") ||
                             (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.GameObject" &&
                             target.Name == "Is" && target.Parameters is [{ Type.SpecialType: SpecialType.System_String }]))
                         {
@@ -703,6 +705,14 @@ internal static class ProjectWorker
                             else entityIds.Add(key);
                             if (target.Name == "IsTouching")
                                 entityCapabilities.Add("World.Physics.ReadWrite");
+                            else if (target.Name is "Copy" or "CopyAt")
+                            {
+                                // A copy is made, then shown, switched on and, at a place, moved.
+                                entityCapabilities.Add("Gameplay.World.CreateEntity");
+                                entityCapabilities.Add("Gameplay.Entity.Active");
+                                entityCapabilities.Add("World.Appearance.ReadWrite");
+                                if (target.Name == "CopyAt") entityCapabilities.Add("World.Transform.ReadWrite");
+                            }
                             else if (target.Name != "Is")
                                 entityCapabilities.Add("World.Transform.ReadWrite");
                             continue;
@@ -1130,6 +1140,7 @@ internal static class ProjectWorker
             "World.Physics.ReadWrite",
         "Active" or "TryGetActive" or "TrySetActive" => "Gameplay.Entity.Active",
         "Destroy" => "Gameplay.World.DestroyEntity",
+        "Clone" => "Gameplay.World.CreateEntity",
         _ => null,
     };
 
