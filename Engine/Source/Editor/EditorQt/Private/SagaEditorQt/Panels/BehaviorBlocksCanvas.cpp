@@ -669,7 +669,8 @@ QString EventLabel(const std::string& event)
 {
     static const std::map<std::string, const char*> labels = {
         {"OnCreate", "When created"}, {"OnStart", "When the game starts"},
-        {"OnUpdate", "Every frame"}, {"OnDestroy", "When removed"}};
+        {"OnUpdate", "Every frame"}, {"OnDestroy", "When removed"},
+        {"OnTouch", "When touching something"}, {"OnTouchEnd", "When no longer touching"}};
     const auto found = labels.find(event);
     return found == labels.end() ? QString::fromStdString(event) : QString::fromLatin1(found->second);
 }

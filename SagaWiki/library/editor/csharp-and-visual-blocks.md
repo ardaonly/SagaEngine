@@ -167,6 +167,46 @@ by their scene id, which must be written as text in the code, so the script
 tool can list the objects a behavior reaches and grant it the right to move
 toward them.
 
+### Touching
+
+Two objects touch when their colliders overlap or their surfaces meet,
+whatever moves them: physics, a script, or nothing at all. A ball resting on
+the floor touches it, and so does a trigger the player walks into.
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| When touching something | `public override void OnTouch(GameObject other)` | An event: runs once when this object starts touching another, just before Every frame. `other` is the object it touched. |
+| When no longer touching | `public override void OnTouchEnd(GameObject other)` | Runs once when they stop touching. |
+| if the touched object is "Coin" | `if (other.Is("Coin")) { }` | Inside a touch event, asks which object was touched. |
+| remove the touched object | `other.Destroy();` | Inside a touch event, removes the object that was touched. |
+| if touching "Lava" | `if (IsTouching("Lava")) { }` | Anywhere: asks whether this object touches that one right now. |
+
+A player that collects coins and loses on lava:
+
+```csharp
+public sealed class Player : SagaBehavior
+{
+    public override void OnTouch(GameObject other)
+    {
+        if (other.Is("Coin"))
+        {
+            Shared.Change("score", 1);
+            other.Destroy();
+        }
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        if (IsTouching("Lava")) Broadcast("lost");
+    }
+}
+```
+
+Only objects with a Collider touch anything, and only root objects, as with
+physics. `Self.Touching()` lists every object touching this one, and
+`Self.IsTouching(other)` asks about any object. A behavior that uses touches
+needs the physics capability, which the script tool grants on its own.
+
 ## Block and node classification
 
 SagaScript owns the block palette, its categories and slots (`BehaviorBlocks.cs`). Script tooling may extract node-library metadata from C# source. Metadata must classify a node honestly as runtime-backed, projection-only, or unsupported/placeholder according to available evidence. A visible node name or generated `node_metadata.json` does not prove inventory, audio, spawning, scheduling, or any other runtime feature by itself.
@@ -187,7 +227,8 @@ The production `Code Box` has three tabs: `C#`, `Blocks` and `Values`.
 
 **Blocks** shows each behavior class as its variables (fields) and its event
 methods (`OnStart` reads "When the game starts", `OnUpdate` "Every frame",
-`OnCreate` "When created", `OnDestroy` "When removed", a `[SagaAction("Jump")]`
+`OnCreate` "When created", `OnDestroy` "When removed", `OnTouch` "When
+touching something", `OnTouchEnd` "When no longer touching", a `[SagaAction("Jump")]`
 method "When Jump happens", and each of the behavior's own methods as
 "Function Name()"). Every statement becomes a block:
 
@@ -196,8 +237,9 @@ method "When Jump happens", and each of the behavior's own methods as
   pressed/held/released", stop (`return;`).
 - Game blocks (see Making a game with blocks below): every N seconds, once
   after N seconds, broadcast and "when I receive", if near an object, chase
-  and face an object, and set, change or test a shared value such as the
-  score.
+  and face an object, set, change or test a shared value such as the
+  score, and the touch blocks: if touching an object, if the touched object
+  is, and remove the touched object.
 - Control: `if` and `if`/`else` (the else is a second arm of the same block),
   `repeat N times` (`for (var i = 0; i < N; i++)`), other `for` loops, `while`,
   `do`, `foreach`, `break` ("stop repeating") and `continue` ("next round").

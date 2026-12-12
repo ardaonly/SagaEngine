@@ -105,6 +105,11 @@ internal static partial class BehaviorBlocks
             "if (Received({0}))\n{{\n}}", [Text("message", "start")]),
         new("control.if-near", Control, "if near {target} within {meters} meters", "IsNear", BlockTemplateShape.IfCall,
             "if (IsNear({0}, {1}))\n{{\n}}", [Text("target", "Player"), Number("meters", "1")]),
+        new("control.if-touching", Control, "if touching {target}", "IsTouching", BlockTemplateShape.IfCall,
+            "if (IsTouching({0}))\n{{\n}}", [Text("target", "Coin")]),
+        // "other" is what the touch events name the object they touched.
+        new("control.if-touched", Control, "if the touched object is {target}", "other.Is",
+            BlockTemplateShape.IfCall, "if (other.Is({0}))\n{{\n}}", [Text("target", "Coin")]),
         new("control.stop", Control, "stop", "", BlockTemplateShape.Generic, "return;", []),
         // Only valid inside a loop; the compile check refuses them anywhere else.
         new("control.break", Control, "stop repeating", "", BlockTemplateShape.Generic, "break;", []),
@@ -137,6 +142,8 @@ internal static partial class BehaviorBlocks
             "Self.Active = {0};", [Toggle("active")]),
         new("game.destroy", Game, "remove this object", "Self.Destroy", BlockTemplateShape.Call,
             "Self.Destroy();", []),
+        new("game.destroy-touched", Game, "remove the touched object", "other.Destroy", BlockTemplateShape.Call,
+            "other.Destroy();", []),
         new("game.broadcast", Game, "broadcast {message}", "Broadcast", BlockTemplateShape.Call,
             "Broadcast({0});", [Text("message", "start")]),
         new("game.spawn", Game, "spawn {name}", "World.Spawn", BlockTemplateShape.Call,
@@ -166,6 +173,8 @@ internal static partial class BehaviorBlocks
         ("OnStart", "When the game starts", "public override void OnStart()"),
         ("OnUpdate", "Every frame", "public override void OnUpdate(float deltaTime)"),
         ("OnDestroy", "When removed", "public override void OnDestroy()"),
+        ("OnTouch", "When touching something", "public override void OnTouch(GameObject other)"),
+        ("OnTouchEnd", "When no longer touching", "public override void OnTouchEnd(GameObject other)"),
     ];
 
     private const string FieldsSegment = "@fields";

@@ -173,4 +173,90 @@ def test_game_blocks_read_and_insert() -> None:
         assert "        if (IsNear(\"Goal\", 1.5f))\n" in candidate(21)
 
 
-TESTS = (test_game_blocks_read_and_insert,)
+TOUCH_STUBS = GAME_STUBS.replace(
+    "public virtual void OnStart() { }",
+    "protected bool IsTouching(string target) => false; "
+    "public virtual void OnTouch(GameObject other) { } public virtual void OnTouchEnd(GameObject other) { } "
+    "public virtual void OnStart() { }",
+) + "public sealed class GameObject { public bool Is(string id) => false; public void Destroy() { } }\n"
+
+TOUCH_SOURCE = (
+    "public sealed class Player : SagaBehavior\n"
+    "{\n"
+    "    public override void OnTouch(GameObject other)\n"
+    "    {\n"
+    "        if (other.Is(\"Coin\"))\n"
+    "        {\n"
+    "            Shared.Change(\"score\", 1);\n"
+    "            other.Destroy();\n"
+    "        }\n"
+    "    }\n"
+    "\n"
+    "    public override void OnUpdate(float deltaTime)\n"
+    "    {\n"
+    "        if (IsTouching(\"Lava\"))\n"
+    "        {\n"
+    "            Self.Destroy();\n"
+    "        }\n"
+    "    }\n"
+    "}\n"
+)
+
+
+def test_touch_events_and_blocks() -> None:
+    """"When touching something" is an event with the touched object as
+    "other"; blocks ask what it is, remove it, or ask about a touch anywhere."""
+    with tempfile.TemporaryDirectory(prefix="sagascript-touch-") as temporary:
+        root = Path(temporary).resolve()
+        source = TOUCH_SOURCE + TOUCH_STUBS
+        identity = {"documentId": "player", "documentVersion": 1}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        operations = {
+            10: {"kind": "addEvent", "typeName": "Player", "event": "OnTouchEnd"},
+            11: {"kind": "insert", "parentId": "Player/OnTouch", "templateId": "control.if-touched"},
+            12: {"kind": "insert", "parentId": "Player/OnTouch", "templateId": "game.destroy-touched"},
+            13: {"kind": "insert", "parentId": "Player/OnUpdate", "templateId": "control.if-touching"},
+            # Only a touch event has a touched object.
+            14: {"kind": "insert", "parentId": "Player/OnUpdate", "templateId": "game.destroy-touched"},
+        }
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(root / "Player.cs"), "text": source}),
+            _request(4, "blocks/projection", root, **identity, payload=exact),
+        ]
+        for request_id, operation in operations.items():
+            messages.append(_request(request_id, "blocks/plan", root, **identity,
+                                     payload={**exact, "operation": operation}))
+        messages.append(_request(40, "shutdown", root))
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        by_id = {item["requestId"]: item for item in responses}
+
+        player = by_id[4]["payload"]["behaviors"][0]
+        assert player["missingEvents"] == ["OnCreate", "OnStart", "OnDestroy", "OnTouchEnd"]
+        events = {item["event"]: item for item in player["events"]}
+        assert events["OnTouch"]["label"] == "When touching something"
+        (touched,) = events["OnTouch"]["blocks"]
+        assert touched["templateId"] == "control.if-touched"
+        assert _words(touched) == ["if the touched object is", "Coin"]
+        assert [item["templateId"] for item in touched["children"]] == [
+            "variable.shared-change", "game.destroy-touched"]
+        (lava,) = events["OnUpdate"]["blocks"]
+        assert lava["templateId"] == "control.if-touching"
+        assert _words(lava) == ["if touching", "Lava"]
+
+        def candidate(request_id: int) -> str:
+            payload = by_id[request_id]["payload"]
+            assert payload["accepted"] is True, (request_id, payload["diagnostics"])
+            return payload["candidateText"]
+
+        assert "public override void OnTouchEnd(GameObject other)\n    {\n    }" in candidate(10)
+        assert "        if (other.Is(\"Coin\"))\n        {\n        }\n    }\n" in candidate(11)
+        assert "        other.Destroy();\n    }\n" in candidate(12)
+        assert "        if (IsTouching(\"Coin\"))\n        {\n        }\n    }\n" in candidate(13)
+        assert by_id[14]["payload"]["accepted"] is False
+
+
+TESTS = (test_game_blocks_read_and_insert, test_touch_events_and_blocks)
