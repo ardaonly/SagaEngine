@@ -113,6 +113,10 @@ jobs:
 
       - name: Run tests
         shell: pwsh
+        env:
+          # DeterministicSimulationTests write per-tick hashes here; the
+          # determinism job compares them with Linux's.
+          SAGA_DETERMINISM_TRACE_DIR: ${{ github.workspace }}\test-results\determinism
         run: |
           $label = '${{ inputs.suite }}'
           $ctestArgs = @('-j', '2', '--timeout', '1200', '--output-junit', "$env:GITHUB_WORKSPACE\test-results\windows.xml")
@@ -217,6 +221,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:strict_string_checks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+          SAGA_DETERMINISM_TRACE_DIR: ${{ github.workspace }}/test-results/determinism
         run: |
           mkdir -p test-results
           label='${{ inputs.suite }}'
@@ -237,4 +242,45 @@ jobs:
         with:
           name: linux-test-results
           path: test-results/
+          if-no-files-found: warn
+
+  # Windows and Linux must compute the same simulation, or players on the two
+  # platforms would desync. Compares the per-tick hashes both test runs wrote.
+  determinism:
+    name: Windows and Linux give the same simulation
+    needs: [windows, linux]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.platform == 'both') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          sparse-checkout: Tools/Developer/CI
+
+      - name: Download both platforms' traces
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for platform in windows linux; do
+            gh run download "${{ github.run_id }}" --repo "$GITHUB_REPOSITORY" \
+              -n "$platform-test-results" -D "results/$platform" ||
+              echo "::warning::No $platform test results to compare."
+          done
+
+      - name: Compare
+        run: |
+          python3 Tools/Developer/CI/compare_determinism_traces.py \
+            results/windows/determinism results/linux/determinism \
+            --json determinism/result.json --github
+
+      - name: Upload comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: determinism-comparison
+          path: determinism/
           if-no-files-found: warn

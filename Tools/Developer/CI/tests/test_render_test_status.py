@@ -70,6 +70,18 @@ class RenderTestStatusTests(unittest.TestCase):
         self.assertIn("DeltaWireFuzzTests.&lt;Round&gt;Trip", page)
         self.assertNotIn("<Round>", page)
 
+    def test_determinism_card_shows_the_latest_comparison(self) -> None:
+        self.add_run(3, "2026-12-20", summary("Windows", 120, 0))
+        (self.root / "3" / "determinism").mkdir()
+        (self.root / "3" / "determinism" / "result.json").write_text(json.dumps({
+            "platforms": ["Windows", "Linux"], "identical": False,
+            "scenarios": [{"name": "authoritative-movement", "ticks": 2400, "status": "different",
+                           "firstTick": 17, "detail": "Windows and Linux disagree from tick 17"}]}))
+        page = status.render(status.load_runs(self.root))
+        self.assertIn("Determinism", page)
+        self.assertIn("Windows and Linux disagree", page)
+        self.assertIn("from tick 17", page)
+
 
 if __name__ == "__main__":
     unittest.main()

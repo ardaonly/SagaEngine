@@ -9,10 +9,12 @@ downloads them:
     runs/<run id>/windows/windows-summary.json  written by summarize_test_results.py
     runs/<run id>/linux/linux-summary.json
     runs/<run id>/windows/godot-comparison/results.json   (optional)
+    runs/<run id>/determinism/result.json      written by compare_determinism_traces.py (optional)
 
 Output is one self-contained HTML page: the latest results per platform and
-engine area, the trend over the last runs, failing tests, and the latest
-Saga and Godot comparison. Standard library only.
+engine area, the trend over the last runs, failing tests, whether Windows
+and Linux computed the same simulation, and the latest Saga and Godot
+comparison. Standard library only.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ class Run:
     url: str
     platforms: dict[str, dict]
     godot: dict | None
+    determinism: dict | None = None
 
 
 def load_runs(root: Path) -> list[Run]:
@@ -56,11 +59,14 @@ def load_runs(root: Path) -> list[Run]:
         godot = None
         for results in folder.rglob("godot-comparison/results.json"):
             godot = json.loads(results.read_text(encoding="utf-8-sig"))
-        if not platforms and godot is None:
+        determinism = None
+        for result in folder.rglob("determinism/result.json"):
+            determinism = json.loads(result.read_text(encoding="utf-8"))
+        if not platforms and godot is None and determinism is None:
             continue
         runs.append(Run(str(meta.get("id", folder.name)), meta.get("createdAt", ""),
                         meta.get("event", ""), meta.get("conclusion", ""),
-                        meta.get("sha", "")[:8], meta.get("url", ""), platforms, godot))
+                        meta.get("sha", "")[:8], meta.get("url", ""), platforms, godot, determinism))
     runs.sort(key=lambda run: run.created)
     return runs
 
@@ -130,6 +136,32 @@ def platform_card(platform: str, data: dict) -> str:
 </section>"""
 
 
+def determinism_card(result: dict) -> str:
+    scenarios = result.get("scenarios", [])
+    different = [s for s in scenarios if s.get("status") == "different"]
+    compared = [s for s in scenarios if s.get("status") in ("identical", "different")]
+    if different:
+        dot, verdict = "bad", "Windows and Linux disagree"
+    elif compared:
+        dot, verdict = "ok", "Windows and Linux agree"
+    else:
+        dot, verdict = "bad", "Not compared"
+    rows = "".join(
+        f"<tr><td>{esc(s['name'])}</td><td class=num>{esc(s.get('ticks', ''))}</td>"
+        f"<td>{'identical' if s.get('status') == 'identical' else esc(s.get('detail', s.get('status')))}</td></tr>"
+        for s in scenarios)
+    table = (f"<table><thead><tr><th>Scenario</th><th class=num>Ticks</th><th>Result</th></tr></thead>"
+             f"<tbody>{rows}</tbody></table>") if rows else ""
+    return f"""
+<section class="card">
+  <h3><span class="dot {dot}"></span>Determinism</h3>
+  <p class="big">{esc(verdict)}</p>
+  <p class="muted">The same scripted inputs run on both platforms; every tick's world state is hashed
+  and compared bit for bit. A difference would make players on the two platforms desync.</p>
+  {table}
+</section>"""
+
+
 def godot_section(godot: dict) -> str:
     rows = "".join(
         f"<tr><td>{esc(r['engine'])}</td><td>{esc(r['variant'])}</td><td class=num>{r['objects']:,}</td>"
@@ -190,6 +222,9 @@ def render(runs: list[Run]) -> str:
         if trends:
             cards.append(f'<section class="card wide"><h3>Recent runs</h3>'
                          f'<p class="muted">Test cases passed (green) and failed (red) per run.</p>{trends}</section>')
+        determinism = latest.determinism
+        if determinism:
+            cards.append(determinism_card(determinism))
         godot = next((run.godot for run in reversed(runs) if run.godot), None)
         if godot:
             cards.append(godot_section(godot))

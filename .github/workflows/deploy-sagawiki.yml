@@ -77,6 +77,8 @@ jobs:
                 -D "$folder/$platform" >/dev/null 2>&1 ||
                 echo "Run $id has no $platform results (cancelled or older format)."
             done
+            gh run download "$id" --repo "$GITHUB_REPOSITORY" -n determinism-comparison \
+              -D "$folder/determinism" >/dev/null 2>&1 || true
           done
 
       - name: Build test status page
