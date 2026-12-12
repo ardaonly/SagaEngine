@@ -106,6 +106,67 @@ low-level `TrySetPosition` return a value, so they are offered with
 (`Player : GameBehavior`) is recognized as a behavior, and the base class's
 methods and members work inside it.
 
+## Making a game with blocks
+
+Most small games need the same few things: something that happens on a
+clock, behaviors that tell each other what happened, a score the whole game
+can read, and a way to know that two objects touch. Each is one block, and
+each block is one line of ordinary C# on the behavior:
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| every 2 seconds | `if (Every(2)) { }` | Runs its blocks once every two seconds of game time. Each place it is written keeps its own clock. |
+| once after 3 seconds | `if (After(3)) { }` | Runs its blocks a single time, three seconds after it first ran. |
+| broadcast "start" | `Broadcast("start");` | Sends a message to every behavior in the game, this one included. |
+| when I receive "start" | `if (Received("start")) { }` | Runs its blocks once for each message with that name. |
+| if near "Player" within 1 meters | `if (IsNear("Player", 1)) { }` | Asks whether this object is within that distance of the object with that scene id. |
+| chase "Player" at 3 meters each second | `Chase("Player", 3);` | Moves toward the object and stops on arrival; put it in Every frame. |
+| face "Player" | `Face("Player");` | Turns to look at the object, keeping upright. |
+| set shared "score" to 0 | `Shared.Set("score", 0);` | Sets a number every behavior can read. A number never set reads 0. |
+| change shared "score" by 1 | `Shared.Change("score", 1);` | Adds to it; a negative amount takes away. |
+| if shared "score" is at least 10 | `if (Shared.AtLeast("score", 10)) { }` | Tests it. `Shared.Get("score")` gives the number for any other test. |
+
+A coin that spins, counts itself when the player reaches it, and a ghost that
+chases the player and gets faster after each coin:
+
+```csharp
+public sealed class Coin : SagaBehavior
+{
+    public override void OnUpdate(float deltaTime)
+    {
+        Self.Rotate(0, 90 * deltaTime, 0);
+        if (IsNear("Player", 1.5f))
+        {
+            Shared.Change("score", 1);
+            Broadcast("coin taken");
+            Self.Destroy();
+        }
+    }
+}
+
+public sealed class Ghost : SagaBehavior
+{
+    private float speed = 1;
+
+    public override void OnUpdate(float deltaTime)
+    {
+        Chase("Player", speed);
+        Face("Player");
+        if (Received("coin taken")) speed += 0.5f;
+        if (Shared.AtLeast("score", 5)) Log.Info("You win!");
+    }
+}
+```
+
+Clocks count the behavior's own game time, so they repeat the same way on
+every run. A behavior receives the messages sent after it was created, each
+one once: those sent earlier in the same frame, and the rest on its next
+frame. Shared values and messages belong to one running game; they are not
+saved and not sent to other players. The objects these blocks name are found
+by their scene id, which must be written as text in the code, so the script
+tool can list the objects a behavior reaches and grant it the right to move
+toward them.
+
 ## Block and node classification
 
 SagaScript owns the block palette, its categories and slots (`BehaviorBlocks.cs`). Script tooling may extract node-library metadata from C# source. Metadata must classify a node honestly as runtime-backed, projection-only, or unsupported/placeholder according to available evidence. A visible node name or generated `node_metadata.json` does not prove inventory, audio, spawning, scheduling, or any other runtime feature by itself.
@@ -133,6 +194,10 @@ method "When Jump happens", and each of the behavior's own methods as
 - Templates with their own words: move, turn, go to, set size, show/hide, set
   color, set active, remove, spawn, say (`Log.Info`), "when an input is
   pressed/held/released", stop (`return;`).
+- Game blocks (see Making a game with blocks below): every N seconds, once
+  after N seconds, broadcast and "when I receive", if near an object, chase
+  and face an object, and set, change or test a shared value such as the
+  score.
 - Control: `if` and `if`/`else` (the else is a second arm of the same block),
   `repeat N times` (`for (var i = 0; i < N; i++)`), other `for` loops, `while`,
   `do`, `foreach`, `break` ("stop repeating") and `continue` ("next round").
