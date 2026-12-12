@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Quick repository checks on every push: leftover merge conflict markers,
+# types defined twice, source files no target builds, and copy-pasted code.
+# Known findings live in Tools/Developer/CI/repository_hygiene_baseline.json,
+# so only new problems turn this red. Takes well under a minute.
+name: Checks
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    name: Repository hygiene
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Check the repository
+        run: python3 Tools/Developer/CI/check_repository_hygiene.py --github
+
+      - name: Test the CI tools
+        run: python3 -m unittest discover -s Tools/Developer/CI/tests
