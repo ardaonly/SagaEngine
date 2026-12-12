@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project Sdk="Godot.NET.Sdk/4.8.0">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <!-- The editor binary runs the Debug assembly; optimize it like a release. -->
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+</Project>

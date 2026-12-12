@@ -36,6 +36,10 @@ on:
           - address
           - thread
         default: none
+      compare_godot:
+        description: "Windows only: also measure scripted-object cost in Saga and Godot (see Tools/Developer/Benchmarks/GodotComparison)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -89,6 +93,7 @@ jobs:
             conan-windows-
 
       - name: Build everything (keep going past failures)
+        id: build
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force test-results | Out-Null
@@ -113,6 +118,13 @@ jobs:
           New-Item -ItemType Directory -Force test-results | Out-Null
           scripts\test.ps1 @ctestArgs *>&1 | Tee-Object test-results\windows-ctest.log
           exit $LASTEXITCODE
+
+      # Runs even when some tests or other targets failed; it needs only
+      # CSharpScriptHostTests.exe.
+      - name: Compare with Godot
+        if: ${{ !cancelled() && inputs.compare_godot }}
+        shell: pwsh
+        run: Tools\Developer\Benchmarks\GodotComparison\run_comparison.ps1 -OutDir test-results\godot-comparison
 
       - name: Upload test results
         if: always()
