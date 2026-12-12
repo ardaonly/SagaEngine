@@ -12,6 +12,25 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Learn page: "Your first game", a seven-step guide (create, play, change
+  the scene, add a behavior, build it with blocks, play again, share) with a
+  button that creates the First game project.
+- File > Export Game…: one click builds your game into its own folder in
+  `Saga Exports` (in your home folder) and opens it. Double-click `Play.cmd`
+  to play. The folder runs without Saga installed and still runs after you
+  move, copy or zip it.
+  It holds only what the game reads at run time. Your C# files, scenes,
+  project settings and the editor's code maps stay home: the game runs
+  from the compiled code.
+  On Windows the game's code is compiled to machine code, so the folder
+  needs no .NET and your code is much harder to read back. If your PC lacks
+  the free Microsoft C++ build tools this needs, the export still works and
+  Saga offers to install them in one click.
+- Play is one button: press it to play, press it again (now Stop) to stop.
+- When Play or Export stops on an error, Saga opens the C# line (or the block
+  on the Blocks tab) that needs fixing. Double-click any problem in Problems
+  to go to its line.
+
 - Code box Blocks tab: behaviors appear as event blocks (When the game starts,
   Every frame, ...) built from the C# file. Change a value, add a block from the
   palette, drag, delete or add an event, and the editor writes the matching C#
@@ -118,6 +137,13 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Fixed
 
+- The installed Saga on Windows no longer mistakes itself for a source
+  checkout. Before, packages failed to load (Package.Lock.GraphMismatch) and
+  Play stayed greyed out.
+- Pressing a key no script listens to (W, A, S or D in Arena Rush, which
+  reads movement with `Input.IsHeld`) no longer closes the game.
+- When the game itself reports an error, Play now says what it was instead
+  of "SagaRuntime returned a valid structured failure result".
 - On Windows, Play from the editor now finds `SagaRuntime.exe` and starts the
   game window instead of reporting the runtime as unavailable or crashing.
 - Stopping an ordinary Play session no longer reports it as failed.

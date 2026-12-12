@@ -27,6 +27,36 @@ Compilation consumes one materialized snapshot through the existing SagaProjectK
 
 `StandaloneManifest.saga.json` separates publication-time metadata from the stable content identity. Reproducibility is classified only after comparing two outputs from the same snapshot. A content-addressed semantic match is not reported as byte reproducibility when local envelopes, publication paths, or other artifacts differ.
 
+### Export Game in the editor
+
+**File > Export Game…** is the one-click path. It saves unsaved edits, picks
+the project's first `Standalone` profile (writing the default
+`BuildProfiles.saga.json` when the project has none), and runs the same
+coordinator in the background. The game is published to
+`Saga Exports/<game name>` in the user's home folder and that folder opens when
+the build is done; double-click `Play.cmd` (Windows) or `run` to play. A failed
+export lists its problems under the `export` source in Problems and opens the
+first C# line (or block) that needs fixing, like a failed Play. The exports
+folder sits in the home folder and not inside the project because the build
+stages the whole project under it, and Windows paths stop at 260 characters.
+
+### Native game code
+
+On Windows the export compiles the game's C# and the script bridge ahead of
+time with NativeAOT into one machine-code library, `Native/GameCode.dll`. The
+runtime loads it directly, so the exported game ships no .NET runtime and no
+IL assemblies, which keeps the code much harder to read back. The exporter
+writes `Native/native-scripts-v1.json` with the library hash and the hashes of
+the script assembly, runtime config and bridge it was compiled from; the
+runtime refuses to start (`Runtime.Launch.NativeScriptsMismatch`) when the
+library or those hashes do not match the launch manifest.
+
+The ILCompiler toolchain is installed with Saga under `toolchains/NativeAot`.
+Linking also needs the MSVC linker and the Windows SDK, which Saga cannot
+redistribute. When they are missing the export still succeeds with the IL
+assemblies and the .NET runtime, says so, and offers a one-click install of the
+Visual Studio C++ Build Tools through winget.
+
 ### Building and running a project from the command line
 
 A project is built with one validated profile from its `BuildProfiles.saga.json`.
@@ -50,19 +80,26 @@ build/RelWithDebInfo-0.0.11/bin/SagaStandaloneBuild \
 MyGame-build/run
 ```
 
+On Windows the runtime is `bin\SagaRuntime.exe` and the launcher is
+`MyGame-build\Play.cmd`.
+
 Failures are printed as `code: message [path]` on standard error; the JSON
 report goes to standard output. The published directory contains
-`bin/SagaRuntime`, the captured private .NET runtime under `runtime/dotnet`,
-the verified project artifacts under `Project/`, and a `run` launcher. The
+`bin/SagaRuntime` (`bin\SagaRuntime.exe` with the C++ runtime and `nethost`
+DLLs beside it on Windows), the captured private .NET runtime under
+`runtime/dotnet`, the compiled project artifacts under `Project/` (no C# or scene sources, project manifest or build settings), and a `run`
+(or `Play.cmd`) launcher. The
 runtime prefers that adjacent private runtime over `DOTNET_ROOT`, and compiled
 gameplay runs with invariant globalization, so `run` needs neither the engine
 checkout nor a machine-global .NET or ICU. Arguments after `run` are passed to
 SagaRuntime (for example `--headless`).
 
-Current limits: the launch envelope records the publication directory's
-absolute paths, so a published build is not relocatable; the runtime binary is
-copied as built (a RelWithDebInfo runtime is large and unstripped); native
-shared-library dependencies of SagaRuntime are not bundled.
+The launch envelope records its paths relative to its own folder and the
+launcher uses paths relative to itself, so a published build can be moved or
+copied as a folder. Current limits: the runtime binary is copied as built (a
+RelWithDebInfo runtime is large and unstripped); on Linux, native
+shared-library dependencies of SagaRuntime are not bundled; the game writes
+its logs and results inside its own folder, so it needs a writable location.
 
 This capability builds a verified local standalone project artifact. It does not claim platform signing, installers, cross-machine reproducibility, console targets, or public distribution readiness.
 

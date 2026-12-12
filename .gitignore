@@ -26,7 +26,6 @@ target/
 *.ilk
 
 *.log
-!docs/internal/phase-evidence/**/commands.log
 
 CMakeFiles/
 CMakeCache.txt
@@ -95,3 +94,4 @@ imgui.ini
 
 # MultiplayerSandbox generated evidence
 Samples/MultiplayerSandbox/Generated/
+/forge.lock
