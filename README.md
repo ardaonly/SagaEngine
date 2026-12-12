@@ -1,11 +1,13 @@
 # SagaEngine
 
 [![Checks](https://github.com/ardaonly/SagaEngine/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/ardaonly/SagaEngine/actions/workflows/checks.yml)
-[![Weekly tests](https://github.com/ardaonly/SagaEngine/actions/workflows/tests.yml/badge.svg?event=schedule)](https://github.com/ardaonly/SagaEngine/actions/workflows/tests.yml?query=event%3Aschedule)
+[![Weekly tests](https://github.com/ardaonly/SagaEngine/actions/workflows/tests.yml/badge.svg?event=schedule)](https://ardaonly.github.io/SagaEngine/status.html)
 
 SagaEngine is an active open-source game-engine and authoring-toolchain codebase focused on explicit module ownership, authoritative simulation, project/package contracts, C# source authoring, rendering foundations, editor infrastructure, and evidence-bounded development.
 
 It is not a finished game-engine product, public SDK, production networking stack, or end-to-end editor workflow. See [SagaWiki](SagaWiki/index.html) for the canonical human-facing documentation and [capability boundaries](SagaWiki/index.html#non-claims) before interpreting repository foundations as product completion.
+
+Test results for Windows and Linux, updated every week, are on the [test status page](https://ardaonly.github.io/SagaEngine/status.html).
 
 For a first change, see [Contributing](.github/CONTRIBUTING.md#your-first-contribution).
 

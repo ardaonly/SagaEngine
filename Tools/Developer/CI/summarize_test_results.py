@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from dataclasses import dataclass, field
+import json
 import os
 from pathlib import Path
 import re
@@ -139,16 +140,44 @@ def render(targets: list[TestTarget], title: str) -> tuple[str, list[str]]:
     return "\n".join(out) + "\n", annotations
 
 
+def to_json(targets: list[TestTarget], title: str) -> dict:
+    """Machine-readable totals, read by the SagaWiki test status page."""
+    areas: dict[str, dict] = defaultdict(lambda: {"programs": 0, "failed": 0, "cases": 0})
+    for target in targets:
+        area = areas[target.area]
+        area["programs"] += 1
+        area["failed"] += target.status == "failed"
+        area["cases"] += target.cases_passed
+    return {
+        "platform": title,
+        "programs": len(targets),
+        "programsPassed": sum(t.status == "passed" for t in targets),
+        "programsFailed": sum(t.status == "failed" for t in targets),
+        "programsSkipped": sum(t.status == "skipped" for t in targets),
+        "casesPassed": sum(t.cases_passed for t in targets),
+        "casesFailed": sum(len(t.failed_cases) for t in targets),
+        "areas": dict(sorted(areas.items())),
+        "failed": [{"program": t.name, "area": t.area, "cases": t.failed_cases}
+                   for t in targets if t.status == "failed"],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("junit", type=Path)
     parser.add_argument("--title", default="Test")
+    parser.add_argument("--json", type=Path, help="also write totals as JSON here")
     args = parser.parse_args(argv)
 
     if not args.junit.is_file():
         print(f"::warning::{args.junit} was not written; the tests did not run.")
         return 0
-    summary, annotations = render(parse(args.junit), args.title)
+    targets = parse(args.junit)
+    summary, annotations = render(targets, args.title)
+    if args.json:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps(to_json(targets, args.title), indent=2) + "\n",
+                             encoding="utf-8")
     for line in annotations:
         print(line)
     target = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -156,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         with open(target, "a", encoding="utf-8") as handle:
             handle.write(summary)
     else:
-        sys.stdout.write(summary)
+        sys.stdout.buffer.write(summary.encode("utf-8"))
     return 0
 
 

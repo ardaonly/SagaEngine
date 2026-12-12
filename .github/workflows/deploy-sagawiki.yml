@@ -8,6 +8,12 @@ on:
       - "SagaWiki/**"
       - "scripts/wiki"
       - ".github/workflows/deploy-sagawiki.yml"
+      - "Tools/Developer/CI/render_test_status.py"
+  # Rebuilds the test status page after every Tests run on main.
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
   pull_request:
     branches:
       - main
@@ -29,6 +35,9 @@ jobs:
     name: Build SagaWiki site
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Check out repository history
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -40,6 +49,38 @@ jobs:
 
       - name: Verify Wiki sources and generated reader
         run: python3 scripts/wiki verify
+
+      # Downloads the summaries of the last 12 Tests runs on main (artifacts are
+      # kept 90 days) and turns them into SagaWiki/status.html.
+      - name: Collect recent test results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="$RUNNER_TEMP/test-runs"
+          mkdir -p "$runs"
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow tests.yml --branch main \
+            --status completed --limit 12 \
+            --json databaseId,createdAt,event,conclusion,headSha,url > "$RUNNER_TEMP/runs.json"
+          python3 - "$RUNNER_TEMP/runs.json" "$runs" <<'PY'
+          import json, pathlib, sys
+          for run in json.load(open(sys.argv[1])):
+              folder = pathlib.Path(sys.argv[2]) / str(run["databaseId"])
+              folder.mkdir(parents=True, exist_ok=True)
+              (folder / "run.json").write_text(json.dumps({
+                  "id": run["databaseId"], "createdAt": run["createdAt"], "event": run["event"],
+                  "conclusion": run["conclusion"], "sha": run["headSha"], "url": run["url"]}))
+          PY
+          for folder in "$runs"/*/; do
+            id="$(basename "$folder")"
+            for platform in windows linux; do
+              gh run download "$id" --repo "$GITHUB_REPOSITORY" -n "$platform-test-results" \
+                -D "$folder/$platform" >/dev/null 2>&1 ||
+                echo "Run $id has no $platform results (cancelled or older format)."
+            done
+          done
+
+      - name: Build test status page
+        run: python3 Tools/Developer/CI/render_test_status.py "$RUNNER_TEMP/test-runs" SagaWiki/status.html
 
       - name: Upload only the public SagaWiki site
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4

@@ -76,6 +76,12 @@ class SummarizeTestResultsTests(unittest.TestCase):
         self.assertEqual(len(annotations), 1)
         self.assertTrue(annotations[0].startswith("::error"))
 
+    def test_json_totals(self) -> None:
+        data = summary.to_json(summary.parse(self.path), "Linux")
+        self.assertEqual((data["programs"], data["programsFailed"], data["casesPassed"]), (3, 1, 42))
+        self.assertEqual(data["areas"]["replication"]["failed"], 1)
+        self.assertEqual(data["failed"][0]["cases"], ["DeltaWireFuzzTests.ValidSnapshotRoundTrips"])
+
     def test_missing_file_is_a_warning_not_a_failure(self) -> None:
         self.assertEqual(summary.main([str(self.path.with_name("absent.xml"))]), 0)
 

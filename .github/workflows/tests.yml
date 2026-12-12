@@ -131,7 +131,7 @@ jobs:
       # Puts a pass/fail table per engine area on the run's summary page.
       - name: Summarize test results
         if: always()
-        run: python Tools/Developer/CI/summarize_test_results.py test-results/windows.xml --title Windows
+        run: python Tools/Developer/CI/summarize_test_results.py test-results/windows.xml --title Windows --json test-results/windows-summary.json
 
       - name: Upload test results
         if: always()
@@ -229,7 +229,7 @@ jobs:
       # Puts a pass/fail table per engine area on the run's summary page.
       - name: Summarize test results
         if: always()
-        run: python3 Tools/Developer/CI/summarize_test_results.py test-results/linux.xml --title Linux
+        run: python3 Tools/Developer/CI/summarize_test_results.py test-results/linux.xml --title Linux --json test-results/linux-summary.json
 
       - name: Upload test results
         if: always()
