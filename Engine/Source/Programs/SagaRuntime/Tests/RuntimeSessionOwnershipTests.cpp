@@ -77,6 +77,21 @@ private:
     std::filesystem::path root_;
 };
 
+// A launch whose only script contract is the given behaviors document, with
+// empty named-action and capability sets.
+void WriteScriptInputLaunch(const ScopedFiles& files,
+    Play::ResolvedLocalLaunchEnvelope& envelope,
+    SagaRuntimeApp::RuntimePlayArtifacts& artifacts, std::string_view behaviors)
+{
+    artifacts.launch.schemaVersion = 2;
+    artifacts.launch.namedActions.logicalId = "actions";
+    artifacts.launch.behaviors.logicalId = "behaviors";
+    artifacts.launch.capabilities.logicalId = "capabilities";
+    envelope.artifacts["actions"] = files.Write("actions.json", "{}");
+    envelope.artifacts["capabilities"] = files.Write("capabilities.json", "{}");
+    envelope.artifacts["behaviors"] = files.Write("behaviors.json", behaviors);
+}
+
 class CapturingBackend final : public SagaEngine::Render::Backend::IRenderBackend
 {
 public:
@@ -589,13 +604,7 @@ TEST(RuntimeScriptSessionTests, RejectsUndeclaredInputBeforeStartingHost)
     ScopedFiles files;
     Play::ResolvedLocalLaunchEnvelope envelope;
     RuntimePlayArtifacts artifacts;
-    artifacts.launch.schemaVersion = 2;
-    artifacts.launch.namedActions.logicalId = "actions";
-    artifacts.launch.behaviors.logicalId = "behaviors";
-    artifacts.launch.capabilities.logicalId = "capabilities";
-    envelope.artifacts["actions"] = files.Write("actions.json", "{}");
-    envelope.artifacts["capabilities"] = files.Write("capabilities.json", "{}");
-    envelope.artifacts["behaviors"] = files.Write("behaviors.json",
+    WriteScriptInputLaunch(files, envelope, artifacts,
         R"({"schemaVersion":3,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
         R"("inputAccesses":[{"key":"Missing","operation":"Pressed","valueType":"Bool"}]}]})");
     RuntimeScriptContracts contracts;
@@ -612,13 +621,7 @@ TEST(RuntimeScriptSessionTests, TypedSamplesSurviveTicksWithoutBecomingButtonPre
     ScopedFiles files;
     Play::ResolvedLocalLaunchEnvelope envelope;
     RuntimePlayArtifacts artifacts;
-    artifacts.launch.schemaVersion = 2;
-    artifacts.launch.namedActions.logicalId = "actions";
-    artifacts.launch.behaviors.logicalId = "behaviors";
-    artifacts.launch.capabilities.logicalId = "capabilities";
-    envelope.artifacts["actions"] = files.Write("actions.json", "{}");
-    envelope.artifacts["capabilities"] = files.Write("capabilities.json", "{}");
-    envelope.artifacts["behaviors"] = files.Write("behaviors.json",
+    WriteScriptInputLaunch(files, envelope, artifacts,
         R"({"schemaVersion":4,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
         R"("inputAccesses":[{"key":"Move","operation":"GetVector","valueType":"Vector2"},)"
         R"({"key":"Throttle","operation":"GetValue","valueType":"Double"}]}]})");
@@ -661,13 +664,7 @@ TEST(RuntimeScriptSessionTests, ContextPolicyIsScopedToBehaviorNameAndOperation)
     ScopedFiles files;
     Play::ResolvedLocalLaunchEnvelope envelope;
     RuntimePlayArtifacts artifacts;
-    artifacts.launch.schemaVersion = 2;
-    artifacts.launch.namedActions.logicalId = "actions";
-    artifacts.launch.behaviors.logicalId = "behaviors";
-    artifacts.launch.capabilities.logicalId = "capabilities";
-    envelope.artifacts["actions"] = files.Write("actions.json", "{}");
-    envelope.artifacts["capabilities"] = files.Write("capabilities.json", "{}");
-    envelope.artifacts["behaviors"] = files.Write("behaviors.json",
+    WriteScriptInputLaunch(files, envelope, artifacts,
         R"({"schemaVersion":4,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
         R"("inputAccesses":[{"key":"Menu","operation":"PushContext","valueType":"Bool"},)"
         R"({"key":"Menu","operation":"IsContextActive","valueType":"Bool"}]}]})");
