@@ -48,6 +48,11 @@ def load_runs(root: Path) -> list[Run]:
         for summary in folder.rglob("*-summary.json"):
             data = json.loads(summary.read_text(encoding="utf-8"))
             platforms[data.get("platform", summary.stem)] = data
+        # Runs from before the summaries existed still have the CTest JUnit file.
+        for name, title in (("windows.xml", "Windows"), ("linux.xml", "Linux")):
+            if title not in platforms:
+                for junit in folder.rglob(name):
+                    platforms[title] = _summaries().to_json(_summaries().parse(junit), title)
         godot = None
         for results in folder.rglob("godot-comparison/results.json"):
             godot = json.loads(results.read_text(encoding="utf-8-sig"))
@@ -58,6 +63,17 @@ def load_runs(root: Path) -> list[Run]:
                         meta.get("sha", "")[:8], meta.get("url", ""), platforms, godot))
     runs.sort(key=lambda run: run.created)
     return runs
+
+
+def _summaries():
+    """summarize_test_results.py from this folder, loaded on first use."""
+    import importlib.util
+    path = Path(__file__).with_name("summarize_test_results.py")
+    spec = importlib.util.spec_from_file_location("summarize_test_results", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(spec.name, module)
+    spec.loader.exec_module(module)
+    return module
 
 
 def esc(value: object) -> str:
