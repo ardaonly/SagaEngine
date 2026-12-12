@@ -4,14 +4,14 @@
 
 #include "SagaEngine/Render/RenderGraph/RenderGraphFrameExecutor.h"
 
-#include "SagaEngine/RHI/IRHI.h"
+#include "SagaEngine/Graphics/Backend/GraphicsBackend.h"
 
 namespace SagaEngine::Render::RG
 {
 
 RGFrameExecutionResult RenderGraphFrameExecutor::Execute(
     RenderGraph& graph,
-    RHI::IRHI& rhi,
+    Graphics::IGraphicsBackend& backend,
     const RGFrameExecutionDesc& desc) const
 {
     RGFrameExecutionResult result{};
@@ -42,9 +42,9 @@ RGFrameExecutionResult RenderGraphFrameExecutor::Execute(
         return result;
     }
 
-    rhi.BeginFrame();
-    graph.Execute(rhi);
-    rhi.EndFrame();
+    backend.BeginFrame();
+    graph.Execute();
+    backend.EndFrame();
 
     const auto& execution = graph.GetLastExecutionSnapshot();
     result.submitted = execution.executed;

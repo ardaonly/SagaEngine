@@ -11,8 +11,6 @@
 #include <string>
 #include <vector>
 
-namespace SagaEngine::RHI { class IRHI; }
-
 namespace SagaEngine::Render::RG
 {
 
@@ -90,19 +88,20 @@ public:
     void AddPass(const std::string& name,
                  std::vector<RGResourceUsage> inputs,
                  std::vector<RGResourceUsage> outputs,
-                 std::function<void(RHI::IRHI&)> execute);
+                 std::function<void(RGPassContext&)> execute);
 
     /// Add a dependency-free pass. This is a convenience for tests and
     /// graph-level utility passes; resource-producing passes should use the
     /// full overload with explicit inputs and outputs.
     void AddPass(const std::string& name,
-                 std::function<void(RHI::IRHI&)> execute);
+                 std::function<void(RGPassContext&)> execute);
 
     /// Compile the graph into execution order.
     [[nodiscard]] bool Compile();
 
-    /// Execute the compiled graph against the given RHI.
-    void Execute(RHI::IRHI& rhi);
+    /// Run the compiled passes in order. Each pass receives a context that
+    /// lives only for its callback.
+    void Execute();
 
     [[nodiscard]] const RGCompileSnapshot& GetLastCompileSnapshot()
         const noexcept

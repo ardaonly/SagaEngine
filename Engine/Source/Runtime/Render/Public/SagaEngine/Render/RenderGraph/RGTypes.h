@@ -4,8 +4,7 @@
 
 #pragma once
 
-#include "SagaEngine/RHI/Types/TextureTypes.h"
-#include "SagaEngine/RHI/Types/BufferTypes.h"
+#include "SagaEngine/Graphics/Core/GraphicsTypes.h"
 
 #include <cstdint>
 #include <string>
@@ -37,8 +36,8 @@ struct RGTextureDesc
     std::string              debugName;
     std::uint32_t            width    = 0;
     std::uint32_t            height   = 0;
-    RHI::TextureFormat       format   = RHI::TextureFormat::RGBA8_UNorm;
-    RHI::TextureUsageFlags   usage    = RHI::TextureUsageFlags::RenderTarget;
+    Graphics::ResourceFormat     format   = Graphics::ResourceFormat::Rgba8Unorm;
+    Graphics::TextureUsageFlags  usage    = Graphics::TextureUsageFlags::RenderTarget;
     RGLifetime               lifetime = RGLifetime::Transient;
 };
 
@@ -47,7 +46,7 @@ struct RGBufferDesc
 {
     std::string              debugName;
     std::uint64_t            sizeBytes = 0;
-    RHI::BufferUsage         usage     = RHI::BufferUsage::Vertex;
+    Graphics::BufferUsage        usage     = Graphics::BufferUsage::Vertex;
     RGLifetime               lifetime  = RGLifetime::Transient;
 };
 

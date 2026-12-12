@@ -8,9 +8,9 @@
 
 #include <cstdint>
 
-namespace SagaEngine::RHI
+namespace SagaEngine::Graphics
 {
-class IRHI;
+class IGraphicsBackend;
 }
 
 namespace SagaEngine::Render::RG
@@ -44,7 +44,7 @@ class RenderGraphFrameExecutor
 public:
     [[nodiscard]] RGFrameExecutionResult Execute(
         RenderGraph& graph,
-        RHI::IRHI& rhi,
+        Graphics::IGraphicsBackend& backend,
         const RGFrameExecutionDesc& desc = {}) const;
 };
 

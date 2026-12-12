@@ -5,7 +5,6 @@ saga_add_runtime_module(RHI
     SOURCES
         Private/SagaEngine/Graphics/Backend/GraphicsRenderBackendMapping.h
         Private/SagaEngine/Graphics/Frame/FrameResourceAllocator.h
-        Private/SagaEngine/RHI/RHI.cpp
         Public/SagaEngine/Graphics/Backend/GraphicsBackend.h
         Public/SagaEngine/Graphics/Bindings/GraphicsBindingTypes.h
         Public/SagaEngine/Graphics/Bindings/GraphicsBindingValidation.h
@@ -14,13 +13,6 @@ saga_add_runtime_module(RHI
         Public/SagaEngine/Graphics/Frame/FrameResources.h
         Public/SagaEngine/Graphics/Graphics.h
         Public/SagaEngine/Graphics/Handles/GraphicsHandle.h
-        Public/SagaEngine/RHI/DescriptorCache.h
-        Public/SagaEngine/RHI/IRHI.h
-        Public/SagaEngine/RHI/RHIResources.h
-        Public/SagaEngine/RHI/Types/BufferTypes.h
-        Public/SagaEngine/RHI/Types/PipelineTypes.h
-        Public/SagaEngine/RHI/Types/ShaderTypes.h
-        Public/SagaEngine/RHI/Types/TextureTypes.h
 )
 
 saga_add_runtime_module(RHI

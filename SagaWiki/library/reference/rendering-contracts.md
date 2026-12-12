@@ -11,7 +11,9 @@ This reference describes the current public vocabulary, private backend ownershi
 
 ## Ownership split
 
-`Engine/Source/Runtime/RHI` owns the lower-level graphics abstraction: vendor-neutral handles and descriptions, device-facing operations, binding validation, frame-resource vocabulary, backend selection, and private native backend implementation. `Engine/Source/Runtime/Render` owns scene-facing policy: views, cameras, render entities, frame snapshots, culling, LOD, materials, render graph vocabulary, pipeline configuration, world interest, and submission to an `IRenderBackend`.
+`Engine/Source/Runtime/RHI` owns the lower-level graphics abstraction: vendor-neutral handles and descriptions, device-facing operations, binding validation, frame-resource vocabulary, backend selection, and private native backend implementation. `Engine/Source/Runtime/Render` owns scene-facing policy: views, cameras, render entities, frame snapshots, culling, LOD, materials, render graph vocabulary, world interest, and submission to an `IRenderBackend`.
+
+SagaGraphics (`SagaEngine/Graphics`, with `IGraphicsBackend` as its backend interface) is the only Saga RHI. The earlier `SagaEngine/RHI` layer (`IRHI` and its handle and descriptor types) never had a backend and was removed together with the renderer scaffolding built on it; architecture tests keep that vocabulary from returning.
 
 The private Diligent implementation spans the intended RHI/Render backend owners. Native device, immediate context, swapchain, pipeline, texture, buffer, descriptor/binding, capture, and synchronization details do not become public contract merely because a test needs to inspect them.
 
@@ -56,9 +58,9 @@ Some current public headers remain broader than an ideal stable SDK. Their prese
 
 ## Config-first extension boundary
 
-Render customization starts with declarative configuration rather than arbitrary native callbacks. `RenderPipelineConfig` and supporting option/status structures can express desired features, quality, post-processing, shadow, output, and budget settings. The private renderer validates and translates those values into its graph and backend operations.
+Render customization starts with declarative configuration rather than arbitrary native callbacks. There is no public pipeline-configuration type today; one is added when a renderer feature actually reads it, and the private renderer validates such values before translating them into graph and backend operations.
 
-A future custom-pass or plugin boundary would require explicit lifecycle, ordering, resource declaration, validation, compatibility, thread, backend-access, and failure rules. Naming a registry today would imply those rules already exist. Current code must not expose `IRHI` or a native command list to a consumer callback simply to create a quick extension seam.
+A future custom-pass or plugin boundary would require explicit lifecycle, ordering, resource declaration, validation, compatibility, thread, backend-access, and failure rules. Naming a registry today would imply those rules already exist. Current code must not expose the graphics backend or a native command list to a consumer callback simply to create a quick extension seam.
 
 Allowed public extension data is copied, stable, and engine-owned. Forbidden extension data includes mutable graph compiler state, transient resource lifetime internals, backend caches, native descriptor objects, concrete pass implementation objects, or ownership of presentation.
 
@@ -172,6 +174,8 @@ Color space is likewise explicit. A procedural fixture using linear-valued RGBA 
 ## Render graph boundary
 
 The render graph can describe resource uses, passes, dependencies, compilation order, and deterministic dumps. Validation detects duplicate declarations, invalid resource references, incompatible uses, cycles, missing writers/readers where required, and execution of dirty/uncompiled state.
+
+Each pass callback receives an `RGPassContext` that lives only for that callback. It carries the pass name and execution index and deliberately exposes no backend object; GPU work reaches passes through SagaGraphics vocabulary added to that context. The private frame executor brackets graph execution with the backend's frame begin and end.
 
 CPU graph compilation and callback order do not by themselves prove native GPU execution, transient aliasing, framebuffer creation, descriptor binding, or synchronization. Private executors bridge graph output to command recording only where implemented and tested. Built-in G-buffer, lighting, shadow, and post-process implementation types remain private even if their configuration is public.
 

@@ -4,14 +4,13 @@
 
 #pragma once
 
+#include "SagaEngine/Render/RenderGraph/RGPassContext.h"
 #include "SagaEngine/Render/RenderGraph/RGTypes.h"
 
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
-
-namespace SagaEngine::RHI { class IRHI; }
 
 namespace SagaEngine::Render::RG
 {
@@ -31,7 +30,7 @@ struct RGPass
     std::uint32_t                   order = 0;     ///< Topological order after compilation.
     std::vector<RGResourceUsage>    inputs;
     std::vector<RGResourceUsage>    outputs;
-    std::function<void(RHI::IRHI&)> execute;       ///< The actual rendering callback.
+    std::function<void(RGPassContext&)> execute;   ///< The actual rendering callback.
 
     void AddInput(RGResourceId id, RGAccess access = RGAccess::Read)
     { inputs.push_back({id, access}); }

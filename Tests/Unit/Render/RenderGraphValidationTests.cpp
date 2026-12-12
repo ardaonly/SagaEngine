@@ -3,7 +3,7 @@
 
 #include "SagaEngine/Render/RenderGraph/RenderGraphFrameExecutor.h"
 #include "SagaEngine/Render/RenderGraph/RenderGraph.h"
-#include "SagaEngine/RHI/IRHI.h"
+#include "SagaEngine/Graphics/Backend/GraphicsBackend.h"
 
 #include <algorithm>
 #include <string>
@@ -13,69 +13,58 @@ namespace
 {
 
 namespace RG = SagaEngine::Render::RG;
-namespace RHI = SagaEngine::RHI;
 
-class FakeRHI final : public RHI::IRHI
+namespace Graphics = SagaEngine::Graphics;
+
+// Records frame lifecycle calls; every resource call is inert because the
+// frame executor must only bracket graph execution with Begin/EndFrame.
+class RecordingGraphicsBackend final : public Graphics::IGraphicsBackend
 {
 public:
-    bool Initialize() override { return true; }
+    bool Initialize(const Graphics::RenderBackendDesc&,
+                    const Graphics::SwapchainDesc&) override
+    {
+        return true;
+    }
     void Shutdown() override {}
+    void Resize(std::uint32_t, std::uint32_t) override {}
 
-    RHI::BufferHandle CreateBuffer(const RHI::BufferDesc&) override
+    Graphics::TextureHandle CreateTexture(const Graphics::TextureDesc&) override
     {
-        return RHI::BufferHandle::kInvalid;
+        return {};
+    }
+    Graphics::TextureHandle CreateTexture(const Graphics::TextureDesc&,
+                                          Graphics::GraphicsDataView) override
+    {
+        return {};
+    }
+    Graphics::BufferHandle CreateBuffer(const Graphics::BufferDesc&) override
+    {
+        return {};
+    }
+    Graphics::BufferHandle CreateBuffer(const Graphics::BufferDesc&,
+                                        Graphics::GraphicsDataView) override
+    {
+        return {};
+    }
+    Graphics::ShaderHandle CreateShader(const Graphics::ShaderDesc&) override
+    {
+        return {};
+    }
+    Graphics::PipelineHandle CreatePipeline(const Graphics::PipelineDesc&) override
+    {
+        return {};
+    }
+    Graphics::SamplerHandle CreateSampler(const Graphics::SamplerDesc&) override
+    {
+        return {};
     }
 
-    RHI::ShaderHandle CreateShader(const RHI::ShaderDesc&) override
-    {
-        return RHI::ShaderHandle::kInvalid;
-    }
-
-    RHI::PipelineHandle CreateGraphicsPipeline(
-        const RHI::GraphicsPipelineDesc&) override
-    {
-        return RHI::PipelineHandle::kInvalid;
-    }
-
-    void DestroyBuffer(RHI::BufferHandle) override {}
-    void DestroyShader(RHI::ShaderHandle) override {}
-    void DestroyPipeline(RHI::PipelineHandle) override {}
-
-    void* MapBuffer(RHI::BufferHandle) override { return nullptr; }
-    void UnmapBuffer(RHI::BufferHandle) override {}
-
-    void BeginFrame() override {}
-    void EndFrame() override {}
-};
-
-class RecordingRHI final : public RHI::IRHI
-{
-public:
-    bool Initialize() override { return true; }
-    void Shutdown() override {}
-
-    RHI::BufferHandle CreateBuffer(const RHI::BufferDesc&) override
-    {
-        return RHI::BufferHandle::kInvalid;
-    }
-
-    RHI::ShaderHandle CreateShader(const RHI::ShaderDesc&) override
-    {
-        return RHI::ShaderHandle::kInvalid;
-    }
-
-    RHI::PipelineHandle CreateGraphicsPipeline(
-        const RHI::GraphicsPipelineDesc&) override
-    {
-        return RHI::PipelineHandle::kInvalid;
-    }
-
-    void DestroyBuffer(RHI::BufferHandle) override {}
-    void DestroyShader(RHI::ShaderHandle) override {}
-    void DestroyPipeline(RHI::PipelineHandle) override {}
-
-    void* MapBuffer(RHI::BufferHandle) override { return nullptr; }
-    void UnmapBuffer(RHI::BufferHandle) override {}
+    void DestroyTexture(Graphics::TextureHandle) override {}
+    void DestroyBuffer(Graphics::BufferHandle) override {}
+    void DestroyShader(Graphics::ShaderHandle) override {}
+    void DestroyPipeline(Graphics::PipelineHandle) override {}
+    void DestroySampler(Graphics::SamplerHandle) override {}
 
     void BeginFrame() override
     {
@@ -87,6 +76,36 @@ public:
     {
         ++endFrameCalls;
         events.push_back("end");
+    }
+
+    Graphics::RenderBackendStatus GetStatus() const noexcept override
+    {
+        return {};
+    }
+    Graphics::RenderBackendCapabilities GetCapabilities() const noexcept override
+    {
+        return {};
+    }
+    Graphics::GraphicsResourceMemoryReport GetResourceMemoryReport()
+        const noexcept override
+    {
+        return {};
+    }
+    Graphics::GraphicsResourceFailure GetLastResourceFailure()
+        const noexcept override
+    {
+        return {};
+    }
+    Graphics::GraphicsResourceLeakSummary GetLastShutdownResourceLeakSummary()
+        const noexcept override
+    {
+        return {};
+    }
+    Graphics::GraphicsResourceQueryResult QueryResource(
+        Graphics::GraphicsResourceKind,
+        Graphics::GraphicsHandle) const override
+    {
+        return {};
     }
 
     std::uint32_t beginFrameCalls = 0;
@@ -154,7 +173,7 @@ TEST(RenderGraphValidation, DeterministicDumpIsStableAcrossCompiles)
     graph.AddPass("write",
                   {},
                   {Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     ASSERT_TRUE(graph.Compile());
     const auto firstDump = graph.DumpLastCompile();
@@ -199,15 +218,15 @@ TEST(RenderGraphValidation, DumpIncludesResourcesPassesAndCompiledOrder)
     graph.AddPass("write constants",
                   {},
                   {Write(constants)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
     graph.AddPass("write color",
                   {Read(constants)},
                   {Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
     graph.AddPass("read color",
                   {Read(color)},
                   {},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     ASSERT_TRUE(graph.Compile());
     const auto dump = graph.DumpLastCompile();
@@ -244,11 +263,11 @@ TEST(RenderGraphValidation, SuccessfulCompileSnapshotIncludesCounts)
     graph.AddPass("write constants",
                   {},
                   {Write(constants)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
     graph.AddPass("write color",
                   {Read(constants)},
                   {Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     ASSERT_TRUE(graph.Compile());
     const auto& snapshot = graph.GetLastCompileSnapshot();
@@ -271,7 +290,7 @@ TEST(RenderGraphValidation, FailedCompileSnapshotIncludesCounts)
     graph.AddPass("read",
                   {Read(color)},
                   {},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     ASSERT_FALSE(graph.Compile());
     const auto& snapshot = graph.GetLastCompileSnapshot();
@@ -293,7 +312,7 @@ TEST(RenderGraphValidation, EmptyTextureNameDiagnostic)
     graph.AddPass("write",
                   {},
                   {Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(HasDiagnostic(graph.GetLastCompileSnapshot(),
@@ -310,7 +329,7 @@ TEST(RenderGraphValidation, InvalidTextureSizeDiagnostic)
     graph.AddPass("write",
                   {},
                   {Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(HasDiagnostic(graph.GetLastCompileSnapshot(),
@@ -326,7 +345,7 @@ TEST(RenderGraphValidation, EmptyBufferNameDiagnostic)
     graph.AddPass("write",
                   {},
                   {Write(constants)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(HasDiagnostic(graph.GetLastCompileSnapshot(),
@@ -343,7 +362,7 @@ TEST(RenderGraphValidation, InvalidBufferSizeDiagnostic)
     graph.AddPass("write",
                   {},
                   {Write(constants)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(HasDiagnostic(graph.GetLastCompileSnapshot(),
@@ -354,8 +373,8 @@ TEST(RenderGraphValidation, DuplicatePassNameDiagnostic)
 {
     RG::RenderGraph graph;
 
-    graph.AddPass("utility", [](RHI::IRHI&) {});
-    graph.AddPass("utility", [](RHI::IRHI&) {});
+    graph.AddPass("utility", [](RG::RGPassContext&) {});
+    graph.AddPass("utility", [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(HasDiagnostic(graph.GetLastCompileSnapshot(),
@@ -370,7 +389,7 @@ TEST(RenderGraphValidation, DuplicateInputResourceDiagnostic)
     graph.AddPass("read",
                   {Read(color), Read(color)},
                   {},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(
@@ -387,7 +406,7 @@ TEST(RenderGraphValidation, DuplicateOutputResourceDiagnostic)
     graph.AddPass("write",
                   {},
                   {Write(color), Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(
@@ -404,7 +423,7 @@ TEST(RenderGraphValidation, SamePassReadWriteResourceDiagnostic)
     graph.AddPass("read-write",
                   {Read(color)},
                   {Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(
@@ -419,7 +438,7 @@ TEST(RenderGraphValidation, InvalidResourceIdDiagnostic)
     graph.AddPass("invalid-read",
                   {Read(RG::RGResourceId::kInvalid)},
                   {},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(HasDiagnostic(graph.GetLastCompileSnapshot(),
@@ -432,7 +451,7 @@ TEST(RenderGraphValidation, InvalidOutputResourceIdDiagnostic)
     graph.AddPass("invalid-output",
                   {},
                   {Write(RG::RGResourceId::kInvalid)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
 
@@ -454,11 +473,11 @@ TEST(RenderGraphValidation, ReadBeforeWriteDiagnostic)
     graph.AddPass("read",
                   {Read(color)},
                   {},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
     graph.AddPass("write",
                   {},
                   {Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(HasDiagnostic(graph.GetLastCompileSnapshot(),
@@ -473,11 +492,11 @@ TEST(RenderGraphValidation, DuplicateWriterDiagnostic)
     graph.AddPass("write-a",
                   {},
                   {Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
     graph.AddPass("write-b",
                   {},
                   {Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(HasDiagnostic(graph.GetLastCompileSnapshot(),
@@ -492,7 +511,7 @@ TEST(RenderGraphValidation, MissingProducerDiagnostic)
     graph.AddPass("read",
                   {Read(color)},
                   {},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(HasDiagnostic(graph.GetLastCompileSnapshot(),
@@ -507,7 +526,7 @@ TEST(RenderGraphValidation, EmptyPassNameDiagnostic)
     graph.AddPass("",
                   {},
                   {Write(color)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     EXPECT_FALSE(graph.Compile());
     EXPECT_TRUE(HasDiagnostic(graph.GetLastCompileSnapshot(),
@@ -522,15 +541,15 @@ TEST(RenderGraphValidation, MultipleDiagnosticsKeepStableOrder)
     graph.AddPass("",
                   {},
                   {Write(RG::RGResourceId::kInvalid)},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
     graph.AddPass("missing-producer",
                   {Read(color)},
                   {},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
     graph.AddPass("invalid-read",
                   {Read(RG::RGResourceId::kInvalid)},
                   {},
-                  [](RHI::IRHI&) {});
+                  [](RG::RGPassContext&) {});
 
     ASSERT_FALSE(graph.Compile());
     const auto firstDump = graph.DumpLastCompile();
@@ -558,27 +577,26 @@ TEST(RenderGraphValidation, MultipleDiagnosticsKeepStableOrder)
 TEST(RenderGraphValidation, SuccessfulGraphCompileAndExecuteOrderUnchanged)
 {
     RG::RenderGraph graph;
-    FakeRHI rhi;
     std::vector<int> executionOrder;
     const auto color = graph.AddTexture(TextureDesc());
 
     graph.AddPass("write",
                   {},
                   {Write(color)},
-                  [&executionOrder](RHI::IRHI&)
+                  [&executionOrder](RG::RGPassContext&)
                   {
                       executionOrder.push_back(1);
                   });
     graph.AddPass("read",
                   {Read(color)},
                   {},
-                  [&executionOrder](RHI::IRHI&)
+                  [&executionOrder](RG::RGPassContext&)
                   {
                       executionOrder.push_back(2);
                   });
 
     ASSERT_TRUE(graph.Compile());
-    graph.Execute(rhi);
+    graph.Execute();
 
     EXPECT_EQ(executionOrder, (std::vector<int>{1, 2}));
     EXPECT_TRUE(graph.GetLastCompileSnapshot().valid);
@@ -596,18 +614,17 @@ TEST(RenderGraphValidation, SuccessfulGraphCompileAndExecuteOrderUnchanged)
 TEST(RenderGraphValidation, AddPassAfterCompileInvalidatesExecution)
 {
     RG::RenderGraph graph;
-    FakeRHI rhi;
     int executeCount = 0;
 
     graph.AddPass("first",
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
 
     ASSERT_TRUE(graph.Compile());
     graph.AddPass("second",
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
@@ -616,7 +633,7 @@ TEST(RenderGraphValidation, AddPassAfterCompileInvalidatesExecution)
     EXPECT_FALSE(graph.HasCompiledState());
     EXPECT_FALSE(graph.IsCompiledStateValid());
 
-    graph.Execute(rhi);
+    graph.Execute();
 
     EXPECT_EQ(executeCount, 0);
     const auto& execution = graph.GetLastExecutionSnapshot();
@@ -633,11 +650,10 @@ TEST(RenderGraphValidation, AddPassAfterCompileInvalidatesExecution)
 TEST(RenderGraphValidation, AddResourceAfterCompileInvalidatesExecution)
 {
     RG::RenderGraph graph;
-    FakeRHI rhi;
     int executeCount = 0;
 
     graph.AddPass("utility",
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
@@ -645,7 +661,7 @@ TEST(RenderGraphValidation, AddResourceAfterCompileInvalidatesExecution)
     ASSERT_TRUE(graph.Compile());
     const auto lateTexture = graph.AddTexture(TextureDesc("late"));
     EXPECT_NE(lateTexture, RG::RGResourceId::kInvalid);
-    graph.Execute(rhi);
+    graph.Execute();
 
     EXPECT_EQ(executeCount, 0);
     const auto& execution = graph.GetLastExecutionSnapshot();
@@ -657,18 +673,17 @@ TEST(RenderGraphValidation, AddResourceAfterCompileInvalidatesExecution)
 TEST(RenderGraphValidation, ClearAfterCompileReturnsToGraphNotCompiled)
 {
     RG::RenderGraph graph;
-    FakeRHI rhi;
     int executeCount = 0;
 
     graph.AddPass("utility",
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
 
     ASSERT_TRUE(graph.Compile());
     graph.Clear();
-    graph.Execute(rhi);
+    graph.Execute();
 
     EXPECT_EQ(executeCount, 0);
     const auto& execution = graph.GetLastExecutionSnapshot();
@@ -680,23 +695,22 @@ TEST(RenderGraphValidation, ClearAfterCompileReturnsToGraphNotCompiled)
 TEST(RenderGraphValidation, RecompileAfterMutationRestoresExecution)
 {
     RG::RenderGraph graph;
-    FakeRHI rhi;
     std::vector<int> executionOrder;
 
     graph.AddPass("first",
-                  [&executionOrder](RHI::IRHI&)
+                  [&executionOrder](RG::RGPassContext&)
                   {
                       executionOrder.push_back(1);
                   });
 
     ASSERT_TRUE(graph.Compile());
     graph.AddPass("second",
-                  [&executionOrder](RHI::IRHI&)
+                  [&executionOrder](RG::RGPassContext&)
                   {
                       executionOrder.push_back(2);
                   });
     ASSERT_TRUE(graph.Compile());
-    graph.Execute(rhi);
+    graph.Execute();
 
     EXPECT_EQ(executionOrder, (std::vector<int>{1, 2}));
     const auto& execution = graph.GetLastExecutionSnapshot();
@@ -710,19 +724,18 @@ TEST(RenderGraphValidation, RecompileAfterMutationRestoresExecution)
 TEST(RenderGraphValidation, InvalidCompileExecuteIsNoOp)
 {
     RG::RenderGraph graph;
-    FakeRHI rhi;
     int executeCount = 0;
 
     graph.AddPass("invalid",
                   {Read(RG::RGResourceId::kInvalid)},
                   {},
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
 
     ASSERT_FALSE(graph.Compile());
-    graph.Execute(rhi);
+    graph.Execute();
 
     EXPECT_EQ(executeCount, 0);
     const auto& execution = graph.GetLastExecutionSnapshot();
@@ -737,16 +750,15 @@ TEST(RenderGraphValidation, InvalidCompileExecuteIsNoOp)
 TEST(RenderGraphValidation, ExecuteBeforeCompileReportsGraphNotCompiled)
 {
     RG::RenderGraph graph;
-    FakeRHI rhi;
     int executeCount = 0;
 
     graph.AddPass("utility",
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
 
-    graph.Execute(rhi);
+    graph.Execute();
 
     EXPECT_EQ(executeCount, 0);
     const auto& execution = graph.GetLastExecutionSnapshot();
@@ -762,17 +774,16 @@ TEST(RenderGraphValidation, ExecuteBeforeCompileReportsGraphNotCompiled)
 TEST(RenderGraphValidation, DependencyFreePassOverloadExecutes)
 {
     RG::RenderGraph graph;
-    FakeRHI rhi;
     int executeCount = 0;
 
     graph.AddPass("utility",
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
 
     ASSERT_TRUE(graph.Compile());
-    graph.Execute(rhi);
+    graph.Execute();
 
     EXPECT_EQ(executeCount, 1);
     const auto& execution = graph.GetLastExecutionSnapshot();
@@ -785,27 +796,27 @@ TEST(RenderGraphValidation, FrameExecutorWrapsGraphExecutionInFrameLifecycle)
 {
     RG::RenderGraph graph;
     RG::RenderGraphFrameExecutor executor;
-    RecordingRHI rhi;
+    RecordingGraphicsBackend backend;
     const auto color = graph.AddTexture(TextureDesc());
 
     graph.AddPass("write",
                   {},
                   {Write(color)},
-                  [&rhi](RHI::IRHI&)
+                  [&backend](RG::RGPassContext&)
                   {
-                      rhi.events.push_back("pass");
+                      backend.events.push_back("pass");
                   });
 
     ASSERT_TRUE(graph.Compile());
-    const auto result = executor.Execute(graph, rhi);
+    const auto result = executor.Execute(graph, backend);
 
     EXPECT_TRUE(result.attempted);
     EXPECT_TRUE(result.submitted);
     EXPECT_EQ(result.skipReason, RG::RGFrameExecutionSkipReason::None);
     EXPECT_EQ(result.executedPassCount, 1u);
-    EXPECT_EQ(rhi.beginFrameCalls, 1u);
-    EXPECT_EQ(rhi.endFrameCalls, 1u);
-    EXPECT_EQ(rhi.events,
+    EXPECT_EQ(backend.beginFrameCalls, 1u);
+    EXPECT_EQ(backend.endFrameCalls, 1u);
+    EXPECT_EQ(backend.events,
               (std::vector<std::string>{"begin", "pass", "end"}));
     EXPECT_TRUE(graph.GetLastExecutionSnapshot().executed);
 }
@@ -814,51 +825,51 @@ TEST(RenderGraphValidation, FrameExecutorSkipsInvalidCompileWithoutSubmitting)
 {
     RG::RenderGraph graph;
     RG::RenderGraphFrameExecutor executor;
-    RecordingRHI rhi;
+    RecordingGraphicsBackend backend;
     int executeCount = 0;
 
     graph.AddPass("invalid",
                   {Read(RG::RGResourceId::kInvalid)},
                   {},
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
 
     ASSERT_FALSE(graph.Compile());
-    const auto result = executor.Execute(graph, rhi);
+    const auto result = executor.Execute(graph, backend);
 
     EXPECT_TRUE(result.attempted);
     EXPECT_FALSE(result.submitted);
     EXPECT_EQ(result.skipReason, RG::RGFrameExecutionSkipReason::InvalidCompile);
     EXPECT_EQ(result.executedPassCount, 0u);
     EXPECT_EQ(executeCount, 0);
-    EXPECT_EQ(rhi.beginFrameCalls, 0u);
-    EXPECT_EQ(rhi.endFrameCalls, 0u);
-    EXPECT_TRUE(rhi.events.empty());
+    EXPECT_EQ(backend.beginFrameCalls, 0u);
+    EXPECT_EQ(backend.endFrameCalls, 0u);
+    EXPECT_TRUE(backend.events.empty());
 }
 
 TEST(RenderGraphValidation, FrameExecutorSkipsDirtyGraphWithoutSubmitting)
 {
     RG::RenderGraph graph;
     RG::RenderGraphFrameExecutor executor;
-    RecordingRHI rhi;
+    RecordingGraphicsBackend backend;
     int executeCount = 0;
 
     graph.AddPass("first",
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
 
     ASSERT_TRUE(graph.Compile());
     graph.AddPass("second",
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
 
-    const auto result = executor.Execute(graph, rhi);
+    const auto result = executor.Execute(graph, backend);
 
     EXPECT_TRUE(result.attempted);
     EXPECT_FALSE(result.submitted);
@@ -866,20 +877,20 @@ TEST(RenderGraphValidation, FrameExecutorSkipsDirtyGraphWithoutSubmitting)
         result.skipReason,
         RG::RGFrameExecutionSkipReason::CompiledStateInvalidated);
     EXPECT_EQ(executeCount, 0);
-    EXPECT_EQ(rhi.beginFrameCalls, 0u);
-    EXPECT_EQ(rhi.endFrameCalls, 0u);
-    EXPECT_TRUE(rhi.events.empty());
+    EXPECT_EQ(backend.beginFrameCalls, 0u);
+    EXPECT_EQ(backend.endFrameCalls, 0u);
+    EXPECT_TRUE(backend.events.empty());
 }
 
 TEST(RenderGraphValidation, FrameExecutorSkipsInvalidFrameWithoutSubmitting)
 {
     RG::RenderGraph graph;
     RG::RenderGraphFrameExecutor executor;
-    RecordingRHI rhi;
+    RecordingGraphicsBackend backend;
     int executeCount = 0;
 
     graph.AddPass("utility",
-                  [&executeCount](RHI::IRHI&)
+                  [&executeCount](RG::RGPassContext&)
                   {
                       ++executeCount;
                   });
@@ -887,13 +898,42 @@ TEST(RenderGraphValidation, FrameExecutorSkipsInvalidFrameWithoutSubmitting)
     ASSERT_TRUE(graph.Compile());
     RG::RGFrameExecutionDesc desc{};
     desc.frameValid = false;
-    const auto result = executor.Execute(graph, rhi, desc);
+    const auto result = executor.Execute(graph, backend, desc);
 
     EXPECT_TRUE(result.attempted);
     EXPECT_FALSE(result.submitted);
     EXPECT_EQ(result.skipReason, RG::RGFrameExecutionSkipReason::InvalidFrame);
     EXPECT_EQ(executeCount, 0);
-    EXPECT_EQ(rhi.beginFrameCalls, 0u);
-    EXPECT_EQ(rhi.endFrameCalls, 0u);
-    EXPECT_TRUE(rhi.events.empty());
+    EXPECT_EQ(backend.beginFrameCalls, 0u);
+    EXPECT_EQ(backend.endFrameCalls, 0u);
+    EXPECT_TRUE(backend.events.empty());
+}
+
+TEST(RenderGraphValidation, PassContextCarriesNameAndExecutionIndex)
+{
+    RG::RenderGraph graph;
+    const auto color = graph.AddTexture(TextureDesc("color"));
+    std::vector<std::string> seen;
+
+    graph.AddPass("scene",
+                  {},
+                  {Write(color)},
+                  [&seen](RG::RGPassContext& context)
+                  {
+                      seen.push_back(std::string(context.PassName()) + "#" +
+                                     std::to_string(context.ExecutionIndex()));
+                  });
+
+    graph.AddPass("present",
+                  {Read(color)},
+                  {},
+                  [&seen](RG::RGPassContext& context)
+                  {
+                      seen.push_back(std::string(context.PassName()) + "#" +
+                                     std::to_string(context.ExecutionIndex()));
+                  });
+    ASSERT_TRUE(graph.Compile());
+    graph.Execute();
+
+    EXPECT_EQ(seen, (std::vector<std::string>{"scene#0", "present#1"}));
 }

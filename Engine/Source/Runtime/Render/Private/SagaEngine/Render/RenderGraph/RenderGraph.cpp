@@ -4,7 +4,6 @@
 
 #include "SagaEngine/Render/RenderGraph/RGCompilation.h"
 #include "SagaEngine/Render/RenderGraph/RenderGraph.h"
-#include "SagaEngine/RHI/IRHI.h"
 
 #include <sstream>
 #include <utility>
@@ -63,7 +62,7 @@ RGResourceId RenderGraph::AddBuffer(const RGBufferDesc& desc)
 void RenderGraph::AddPass(const std::string& name,
                           std::vector<RGResourceUsage> inputs,
                           std::vector<RGResourceUsage> outputs,
-                          std::function<void(RHI::IRHI&)> execute)
+                          std::function<void(RGPassContext&)> execute)
 {
     InvalidateCompiledStateForMutation();
 
@@ -76,7 +75,7 @@ void RenderGraph::AddPass(const std::string& name,
 }
 
 void RenderGraph::AddPass(const std::string& name,
-                          std::function<void(RHI::IRHI&)> execute)
+                          std::function<void(RGPassContext&)> execute)
 {
     AddPass(name, {}, {}, std::move(execute));
 }
@@ -121,7 +120,7 @@ bool RenderGraph::Compile()
     return m_compiledValid;
 }
 
-void RenderGraph::Execute(RHI::IRHI& rhi)
+void RenderGraph::Execute()
 {
     m_lastExecutionSnapshot = {};
     m_lastExecutionSnapshot.attempted = true;
@@ -155,7 +154,10 @@ void RenderGraph::Execute(RHI::IRHI& rhi)
     {
         if (pass->execute)
         {
-            pass->execute(rhi);
+            RGPassContext context(
+                pass->debugName,
+                m_lastExecutionSnapshot.executedPassCount);
+            pass->execute(context);
         }
         m_lastExecutionSnapshot.passOrder.push_back(pass->debugName);
         ++m_lastExecutionSnapshot.executedPassCount;
