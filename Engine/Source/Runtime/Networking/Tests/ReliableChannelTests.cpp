@@ -120,17 +120,18 @@ TEST_F(ReliableChannelTest, WindowSizeLimit) {
 }
 
 TEST_F(ReliableChannelTest, RttCalculation) {
+    m_Channel->Update(1000);
     Packet packet(PacketType::KeepAlive);
     m_Channel->Send(std::move(packet));
     auto toSend = m_Channel->GetPacketsToSend();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    m_Channel->Update(1050); // The ACK arrives 50 ms later on the channel's clock.
     Packet ack(PacketType::Ack);
     ack.Write(toSend[0].GetSequence());
     ack.Write(static_cast<uint32_t>(0)); // SACK bitmask
     auto data = ack.GetSerializedData();
     m_Channel->Receive(data.data(), data.size());
     auto stats = m_Channel->GetStatistics();
-    EXPECT_GT(stats.currentRttMs, 0.0f);
+    EXPECT_FLOAT_EQ(stats.currentRttMs, 50.0f);
 }
 
 TEST_F(ReliableChannelTest, Shutdown) {
@@ -327,12 +328,14 @@ TEST_F(ReliableChannelTest, KarnsAlgorithmIgnoresRetransmittedRtt) {
     auto toSend = m_Channel->GetPacketsToSend();
     auto seq = toSend[0].GetSequence();
     
-    // Simulate timeout retransmission by calling Update with large time delta
-    m_Channel->Update(10000); // Will trigger retransmit
+    // Stamp the send, then let the retransmission timeout (100 ms) pass.
+    m_Channel->Update(1000);
+    m_Channel->Update(1200);
+    EXPECT_EQ(m_Channel->GetStatistics().timeoutRetransmits, 1u);
     m_Channel->GetPacketsToSend(); // Clear queue
-    
-    // Now ACK the retransmitted packet after a delay
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    // ACK the retransmitted packet. It is ambiguous which copy it answers.
+    m_Channel->Update(1250);
     Packet ack(PacketType::Ack);
     ack.Write(seq);
     ack.Write(static_cast<uint32_t>(0));
@@ -340,10 +343,9 @@ TEST_F(ReliableChannelTest, KarnsAlgorithmIgnoresRetransmittedRtt) {
     m_Channel->Receive(ackData.data(), ackData.size());
     
     auto stats = m_Channel->GetStatistics();
-    // RTT should not have been updated because it was a retransmission
-    // The first RTT sample would be 0 since sendTime gets reset on retransmit
-    // Karn's algorithm ensures we don't corrupt RTT estimation
-    EXPECT_GE(stats.averageRttMs, 0.0f);
+    // Karn's algorithm: an ACK for a retransmitted packet gives no RTT sample.
+    EXPECT_EQ(stats.packetsAcknowledged, 1u);
+    EXPECT_FLOAT_EQ(stats.averageRttMs, 0.0f);
 }
 
 // ─── Stress and Edge Cases ─────────────────────────────────────────────────

@@ -105,7 +105,9 @@ public:
     void Receive(const uint8_t* data, size_t size);
 
     /// @brief Periodic update call (checks retransmissions, sends deferred ACKs).
-    /// @param currentTimeMs Current monotonic clock in milliseconds.
+    /// @param currentTimeMs Current monotonic clock in milliseconds. This is
+    ///        the channel's only clock: send times, timeouts and RTT samples
+    ///        are all measured against the last value passed here.
     void Update(uint32_t currentTimeMs);
 
     /// @brief Drain received packets (caller-owned).
@@ -159,6 +161,7 @@ private:
     float m_SmoothedRtt{0.0f};
     float m_RttVariation{0.0f};
     uint32_t m_LastRttUpdateTime{0};
+    uint32_t m_NowMs{0}; ///< Last time given to Update(); 0 before the first call.
 
     // Fast retransmit: track duplicate ACK counts per sequence
     std::unordered_map<uint32_t, uint32_t> m_DupAckCounts;

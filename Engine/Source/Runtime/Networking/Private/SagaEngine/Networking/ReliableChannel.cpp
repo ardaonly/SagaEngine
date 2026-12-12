@@ -43,6 +43,7 @@ bool ReliableChannel::Initialize(const ReliableChannelConfig& config) {
     m_SmoothedRtt = 0.0f;
     m_RttVariation = 0.0f;
     m_LastRttUpdateTime = 0;
+    m_NowMs = 0;
     m_LastAckSent = 0;
     m_PacketsSinceLastAck = 0;
     m_Statistics.Reset();
@@ -87,13 +88,11 @@ bool ReliableChannel::Send(Packet packet) {
     uint32_t sequence = m_NextSendSequence.fetch_add(1, std::memory_order_relaxed);
     packet.SetSequence(sequence);
 
-    auto currentTime = static_cast<uint32_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count());
-
     PendingPacket pending;
     pending.packet = std::move(packet);
-    pending.sendTime = currentTime;
+    // Measured on the caller's clock. Before the first Update() this is 0,
+    // which CheckRetransmissions() treats as "stamp me on the next tick".
+    pending.sendTime = m_NowMs;
     pending.retransmitCount = 0;
     pending.acknowledged = false;
     pending.isRetransmission = false;
@@ -141,6 +140,7 @@ void ReliableChannel::Update(uint32_t currentTimeMs) {
     if (!m_IsConnected) {
         return;
     }
+    m_NowMs = currentTimeMs;
     CheckRetransmissions(currentTimeMs);
     if (m_PacketsSinceLastAck >= m_Config.ackFrequency) {
         SendAck();
@@ -258,11 +258,8 @@ void ReliableChannel::ProcessAck(uint32_t ackSequence, uint32_t sackBitmask) {
     LOG_INFO("ReliableChannel", "ACK received for seq %u, removing from window", ackSequence);
 
     uint32_t rtt = 0;
-    if (it->sendTime > 0) {
-        auto currentTime = static_cast<uint32_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count());
-        rtt = currentTime - it->sendTime;
+    if (it->sendTime > 0 && m_NowMs >= it->sendTime) {
+        rtt = m_NowMs - it->sendTime;
     }
 
     bool isRetransmission = it->isRetransmission;

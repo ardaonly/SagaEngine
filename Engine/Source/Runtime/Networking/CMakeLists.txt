@@ -37,6 +37,7 @@ saga_register_module_tests(Networking
     SOURCES
         Tests/FragmentAssemblerTests.cpp
         Tests/NetworkChaosLayerTests.cpp
+        Tests/ReliableChannelLossyLinkTests.cpp
         Tests/ReliableChannelTests.cpp
         Tests/ServerPacketNormalizationTests.cpp
         Tests/TransportFactoryTests.cpp
