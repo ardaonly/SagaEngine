@@ -132,6 +132,22 @@ jobs:
         shell: pwsh
         run: Tools\Developer\Benchmarks\GodotComparison\run_comparison.ps1 -OutDir test-results\godot-comparison
 
+      # The built product as a zip, so it can be downloaded from the run page
+      # and tried by hand. Not a release: no tag, no installer, kept 14 days.
+      - name: Package the built product
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: scripts\package.ps1 -ZipOnly
+
+      - name: Upload the built product
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-build
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
       # The exported-game smoke test's numbers (startup, memory, frames).
       - name: Collect export smoke report
         if: always()
