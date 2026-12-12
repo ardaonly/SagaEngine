@@ -55,6 +55,28 @@ TEST_F(SDLPlatformTests, MetricsFollowActualDrawableAndClientAfterResize)
     EXPECT_FALSE((Saga::WindowMetrics{971, 541, 0, 0}).Drawable());
 }
 
+TEST_F(SDLPlatformTests, QueuedKeyEdgesRetainEventTimeInsideOnePoll)
+{
+    Input::InputActionSet map;
+    ASSERT_TRUE(map.Bind("Use", Input::KeyCode::E));
+    ASSERT_TRUE(map.BindInteraction("Hold", Input::InteractionType::Hold, {"Use"}, 2));
+    // SDL_PushEvent rewrites timestamps. Queue two explicitly dated events instead.
+    if (SDL_GetTicks() < 4) SDL_Delay(4);
+    SDL_Event keys[2]{};
+    keys[0].type = SDL_KEYDOWN;
+    keys[0].key.keysym.scancode = SDL_SCANCODE_E;
+    keys[0].key.timestamp = 1;
+    keys[1] = keys[0];
+    keys[1].type = SDL_KEYUP;
+    keys[1].key.timestamp = 3;
+    ASSERT_EQ(SDL_PeepEvents(keys, 2, SDL_ADDEVENT, 0, 0), 2);
+    input->PollRawEvents(frame);
+    ASSERT_EQ(frame.keys.size(), 2U);
+    EXPECT_EQ(frame.keys[1].timestampUs - frame.keys[0].timestampUs, 2000U);
+    map.Advance(frame);
+    EXPECT_TRUE(map.Released().contains("Hold"));
+}
+
 TEST_F(SDLPlatformTests, LogicalActionSurvivesKeyboardToMouseHandoffWithinOnePoll)
 {
     Input::DigitalActionMap map;

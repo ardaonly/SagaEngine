@@ -918,6 +918,36 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
     return result;
 }
 
+static bool ReadInteraction(const Json& rule, const std::set<std::string>& buttons,
+                            RuntimeInputInteraction& item)
+{
+    using namespace SagaEngine::Input;
+    if (!ExactFields(rule, {"actionId", "type", "inputs", "durationMs", "windowMs"}) ||
+        !NonEmptyString(rule, "actionId") || !NonEmptyString(rule, "type") ||
+        !rule.contains("inputs") || !rule["inputs"].is_array()) return false;
+    item.actionId = rule["actionId"].get<std::string>();
+    item.type = rule["type"].get<std::string>();
+    const auto type = ParseInteractionType(item.type);
+    const auto time = [&](const char* key, std::uint32_t& result) {
+        if (!rule.contains(key)) return true;
+        const auto& value = rule[key];
+        if (!value.is_number_unsigned() || value == 0 || value > 60000) return false;
+        result = value.get<std::uint32_t>();
+        return true;
+    };
+    if (!type || !time("durationMs", item.durationMs) || !time("windowMs", item.windowMs) ||
+        !ValidInteraction(*type, rule["inputs"].size(), item.durationMs, item.windowMs)) return false;
+    for (const auto& source : rule["inputs"])
+    {
+        if (!source.is_string()) return false;
+        const auto& name = source.get_ref<const std::string&>();
+        if (!buttons.contains(name) || (*type == InteractionType::Chord &&
+            std::find(item.inputs.begin(), item.inputs.end(), name) != item.inputs.end())) return false;
+        item.inputs.push_back(name);
+    }
+    return true;
+}
+
 ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
     const std::filesystem::path& path)
 {
@@ -935,7 +965,7 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
             "Runtime.Input.SchemaUnsupported",
             "Runtime input artifact schema must be 1.", path);
     const auto& payload = root["payload"];
-    if (!ExactFields(payload, {"actions", "inputMapId", "contexts"}) || !NonEmptyString(payload, "inputMapId") ||
+    if (!ExactFields(payload, {"actions", "inputMapId", "contexts", "interactions"}) || !NonEmptyString(payload, "inputMapId") ||
         !payload.contains("actions") || !payload["actions"].is_array())
     { result.diagnostics.push_back(Error("Runtime.Input.PayloadInvalid", "Runtime input payload is invalid.")); return result; }
     RuntimeInputMapArtifact map;
@@ -1048,6 +1078,24 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
             action.bindings.push_back(std::move(value));
         }
         map.actions.push_back(std::move(action));
+    }
+    if (payload.contains("interactions"))
+    {
+        const auto& rules = payload["interactions"];
+        if (!rules.is_array())
+            return ArtifactFailure<RuntimeInputMapArtifact>("Runtime.Input.InteractionInvalid",
+                "Input interactions must be an array.", path);
+        std::set<std::string> buttons;
+        for (const auto& action : map.actions)
+            if (action.valueType == "Button" && !action.bindings.empty()) buttons.insert(action.actionId);
+        for (const auto& rule : rules)
+        {
+            RuntimeInputInteraction item;
+            if (!ReadInteraction(rule, buttons, item) || !actionIds.insert(item.actionId).second)
+                return ArtifactFailure<RuntimeInputMapArtifact>("Runtime.Input.InteractionInvalid",
+                    "Invalid interaction, duplicate output or missing source button.", path);
+            map.interactions.push_back(std::move(item));
+        }
     }
     if (result.diagnostics.empty()) result.value = std::move(map);
     return result;

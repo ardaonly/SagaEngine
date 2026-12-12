@@ -137,7 +137,7 @@ RuntimeHostResult FinishRuntimePlay(const RuntimeGameplayResultContext& context,
     const RuntimePlayArtifacts& artifacts, const RuntimePlayEvidence& proof,
     std::uint64_t actions, std::uint64_t ticks, bool headless, bool smokeInteractions)
 {
-    const auto staticInputActionCount = artifacts.input.actions.size();
+    const auto staticInputActionCount = artifacts.input.actions.size() + artifacts.input.interactions.size();
     const auto staticUiBindingCount = artifacts.ui
         ? artifacts.ui->prompts.size() +
               artifacts.ui->textBindings.size() +

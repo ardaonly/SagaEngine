@@ -614,6 +614,55 @@ TEST(RuntimeScriptSessionTests, RejectsUndeclaredInputBeforeStartingHost)
     EXPECT_EQ(error->classification, "ScriptLoadFailure");
 }
 
+TEST(RuntimeScriptSessionTests, InteractionsUseVerifiedButtonAccessAndSurviveFrameAccumulation)
+{
+    using namespace SagaRuntimeApp;
+    using namespace SagaEngine::Input;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    RuntimePlayArtifacts artifacts;
+    WriteScriptInputLaunch(files, envelope, artifacts,
+        R"({"schemaVersion":4,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
+        R"("inputAccesses":[{"key":"Dash","operation":"Pressed","valueType":"Bool"},)"
+        R"({"key":"Sprint","operation":"Held","valueType":"Bool"}]}]})");
+    artifacts.input.actions.push_back({"MoveButton", "Move", "Gameplay",
+        {{"Keyboard", "E", "E", "Keyboard E"}}});
+    artifacts.input.interactions = {{"Dash", "Tap", {"MoveButton"}, 220},
+                                    {"Sprint", "Hold", {"MoveButton"}, 220}};
+    RuntimeScriptContracts contracts;
+    ASSERT_FALSE(contracts.Read(envelope, artifacts));
+    RuntimeScriptInputPort port(std::move(contracts.inputReads));
+    ASSERT_TRUE(port.Configure(artifacts.input));
+    SagaEngine::Scripting::ScriptStateContext caller{};
+    caller.behaviorId = "game";
+    using State = SagaEngine::Scripting::ScriptLogicalInputState;
+    auto poll = [&](const RawInputFrame& raw) {
+        const auto& input = port.Poll(raw, false, "");
+        port.Accumulate({input.Presses().begin(), input.Presses().end()}, input.Held(), input.Released());
+    };
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::E, true, false, {}, 1000}, {KeyCode::E, false, false, {}, 2000}};
+    poll(raw);
+    raw.keys = {{KeyCode::E, true, false, {}, 3000}};
+    poll(raw);
+    EXPECT_TRUE(port.Query(caller, "Dash", State::Pressed).value);
+    EXPECT_FALSE(port.Query(caller, "MoveButton", State::Pressed).succeeded);
+    EXPECT_FALSE(port.Query(caller, "Sprint", State::Held).value);
+    port.ClearEdges();
+    raw.Clear();
+    raw.frameTimestampUs = 223000;
+    poll(raw);
+    EXPECT_FALSE(port.Query(caller, "Dash", State::Pressed).value);
+    EXPECT_TRUE(port.Query(caller, "Sprint", State::Held).value);
+    const auto& cancelled = port.Poll({}, true, "MoveButton");
+    EXPECT_TRUE(cancelled.Presses().empty());
+    EXPECT_TRUE(cancelled.Released().contains("Sprint"));
+
+    artifacts.input.interactions.back().inputs = {"Dash"};
+    EXPECT_FALSE(port.Configure(artifacts.input));
+    EXPECT_TRUE(port.Poll({}, false, "MoveButton").Released().contains("Dash"));
+}
+
 TEST(RuntimeScriptSessionTests, TypedSamplesSurviveTicksWithoutBecomingButtonPresses)
 {
     using namespace SagaRuntimeApp;

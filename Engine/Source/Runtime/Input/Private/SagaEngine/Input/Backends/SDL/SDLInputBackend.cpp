@@ -238,8 +238,13 @@ void SDLInputBackend::Shutdown()
 void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
 {
     outFrame.Clear();
-    outFrame.frameTimestampUs =
-        static_cast<uint64_t>(SDL_GetTicks()) * 1000ull; // ms → µs
+#if SAGA_SDL_VERSION == 3
+    outFrame.frameTimestampUs = SDL_GetTicksNS() / 1000ULL;
+#elif SDL_VERSION_ATLEAST(2, 0, 18)
+    outFrame.frameTimestampUs = SDL_GetTicks64() * 1000ULL;
+#else
+    outFrame.frameTimestampUs = static_cast<uint64_t>(SDL_GetTicks()) * 1000ULL;
+#endif
 
     using Type = Input::RawInputFrame::DesktopEvent::Type;
     const auto record = [&](Type type, std::size_t index)
@@ -249,7 +254,16 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
 
     const auto consume = [&](const SDL_Event& ev)
     {
-        const uint64_t ts = outFrame.frameTimestampUs;
+        // Queued edges can span a full tap or hold during one slow frame.
+#if SAGA_SDL_VERSION == 3
+        const uint64_t ts = ev.common.timestamp ? ev.common.timestamp / 1000ULL : outFrame.frameTimestampUs;
+#else
+        // SDL2 stores event time in a wrapping 32-bit millisecond counter.
+        const uint64_t now = outFrame.frameTimestampUs / 1000ULL;
+        const uint32_t age = static_cast<uint32_t>(now) - ev.common.timestamp;
+        const uint64_t ts = ev.common.timestamp && age <= now && age < 0x80000000u
+            ? (now - age) * 1000ULL : outFrame.frameTimestampUs;
+#endif
 
         switch (ev.type)
         {

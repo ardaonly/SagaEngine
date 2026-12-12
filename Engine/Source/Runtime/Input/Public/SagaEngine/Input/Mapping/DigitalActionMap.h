@@ -46,6 +46,8 @@ public:
     bool SetContextPriority(std::string_view name, int priority);
     bool Bind(std::string action, DigitalControl control, std::string_view context = {},
               bool consumeInput = true);
+    bool BindInteraction(std::string action, InteractionType type, const std::vector<std::string>& inputs,
+                         uint32_t durationMs = 0, uint32_t windowMs = 0);
     bool BindAxis(std::string action, ActionValueType type, AxisBinding binding,
                   std::string_view context = {}, bool consumeInput = true);
     [[nodiscard]] std::optional<AxisValue> Axis(std::string_view name) const;
@@ -84,6 +86,7 @@ private:
         AxisState* axis = nullptr;
         AxisDirection direction = AxisDirection::Analog;
         AxisValue sample{};
+        bool derived = false;
     };
     std::map<std::string, AxisState, std::less<>> axes_;
     std::vector<Source> sources_;

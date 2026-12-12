@@ -189,10 +189,12 @@ public sealed class ArenaRushGameMode : SagaBehavior
     {
         if (player is null || !player.TryGetPosition(out var position)) return;
         var move = Context.Input.Vector("Move");
+        var speed = Context.Input.IsHeld("Sprint") ? PlayerSpeed * 1.5F : PlayerSpeed;
+        var distance = speed * deltaTime + (Context.Input.IsPressed("Dash") ? 1.25F : 0F);
         player.TrySetPosition(
-            Math.Clamp(position.X + move.X * PlayerSpeed * deltaTime, -9.0F, 9.0F),
+            Math.Clamp(position.X + move.X * distance, -9.0F, 9.0F),
             position.Y,
-            Math.Clamp(position.Z + move.Y * PlayerSpeed * deltaTime, -9.0F, 9.0F));
+            Math.Clamp(position.Z + move.Y * distance, -9.0F, 9.0F));
     }
 
     private void ResetWorld()

@@ -602,6 +602,47 @@ TEST(RuntimeInputMapArtifactLoaderTests, ValidatesTypedSourcesAndPhysicalStickOv
     std::filesystem::remove_all(root);
 }
 
+TEST(RuntimeInputMapArtifactLoaderTests, InteractionOutputsAreUniqueAndReferencePhysicalButtons)
+{
+    const Json source = {{"actionId", "Use"}, {"displayName", "Use"}, {"runtimeRole", "Gameplay"},
+        {"bindings", Json::array({{{"device", "Keyboard"}, {"control", "E"},
+                                    {"displayName", "Keyboard E"}, {"displayLabel", "E"}}})}};
+    const Json rule = {{"actionId", "Pair"}, {"type", "DoubleTap"}, {"inputs", {"Use"}},
+                       {"durationMs", 100}, {"windowMs", 300}};
+    Json payload = {{"inputMapId", "game.input"}, {"actions", Json::array({source})},
+                    {"interactions", Json::array({rule})}};
+    const auto root = Temporary("interactions");
+    const auto path = root / "input.json";
+    const auto load = [&] {
+        Write(path, ArtifactBytes("game.input", "runtime.input-map", payload));
+        return LoadRuntimeInputMapArtifact(path);
+    };
+    const auto loaded = load();
+    ASSERT_TRUE(loaded.Succeeded());
+    ASSERT_EQ(loaded.value->interactions.size(), 1U);
+    EXPECT_EQ(loaded.value->interactions[0].windowMs, 300U);
+    auto& item = payload["interactions"][0];
+    for (const Json& invalid : Json::array({0, -1, 60001, 1.5, true, "10", nullptr}))
+    {
+        item["windowMs"] = invalid;
+        EXPECT_FALSE(load().Succeeded()) << invalid;
+    }
+    item = rule;
+    item["inputs"] = {"Missing"};
+    EXPECT_FALSE(load().Succeeded());
+    item = rule;
+    item["actionId"] = "Use";
+    EXPECT_FALSE(load().Succeeded());
+    item = {{"actionId", "Chord"}, {"type", "Chord"}, {"inputs", {"Use", "Use"}}};
+    EXPECT_FALSE(load().Succeeded());
+    item = {{"actionId", "Chain"}, {"type", "Combo"}, {"inputs", {"Use", "Use"}}, {"windowMs", 150}};
+    EXPECT_TRUE(load().Succeeded());
+    payload["interactions"].push_back({{"actionId", "Nested"}, {"type", "Tap"},
+                                      {"inputs", {"Chain"}}, {"durationMs", 150}});
+    EXPECT_FALSE(load().Succeeded());
+    std::filesystem::remove_all(root);
+}
+
 TEST(RuntimeInputMapArtifactLoaderTests, RejectsDuplicatePhysicalBindings)
 {
     Json payload = {{"actions", Json::array({

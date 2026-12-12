@@ -191,15 +191,23 @@ void Sample(Maps maps, PhysicalState physical, std::vector<InputActionId>& down,
 
 void Transitions(const std::vector<InputActionId>& before,
                  const std::vector<InputActionId>& after, uint32_t tick,
-                 std::vector<InputActionEvent>& events, bool includeHeld)
+                 std::vector<InputActionEvent>& events, bool includeHeld,
+                 InputInteractions* interactions = nullptr, bool cancelled = false)
 {
     for (auto id : before)
-        if (!Contains(after, id)) events.push_back({id, ActionState::Released, 0.f, tick});
+        if (!Contains(after, id))
+        {
+            events.push_back({id, ActionState::Released, 0.f, tick});
+            if (interactions) interactions->Edge(id, false, cancelled, tick, events);
+        }
     for (auto id : after)
     {
         const bool held = Contains(before, id);
         if (!held || includeHeld)
+        {
             events.push_back({id, held ? ActionState::Held : ActionState::Pressed, 1.f, tick});
+            if (interactions && !held) interactions->Edge(id, true, false, tick, events);
+        }
     }
 }
 
@@ -238,13 +246,20 @@ struct InputActionResolver::Poll
     uint32_t tick;
     std::vector<InputActionEvent>& events;
 
-    void Resolve(size_t pressed = slotCount, bool final = false, bool switching = false)
+    void Time(uint64_t timestampUs)
+    {
+        if (!stream.interactions_.Empty()) stream.interactions_.AdvanceTime(timestampUs, tick, events);
+    }
+
+    void Resolve(size_t pressed = slotCount, bool final = false, bool switching = false,
+                 bool disconnected = false)
     {
         if (final) stream.routes_.clear();
         Routing routes{stream.routes_, stream.suppressed_, switching, final};
         Sample(maps, {stream.state_, false}, stream.next_, tick, final ? &events : nullptr,
                pressed, &stream.preferredDevice_, &routes);
-        Transitions(stream.active_, stream.next_, tick, events, false);
+        Transitions(stream.active_, stream.next_, tick, events, false,
+                    stream.interactions_.Empty() ? nullptr : &stream.interactions_, switching || disconnected);
         stream.active_.swap(stream.next_);
     }
 
@@ -252,6 +267,7 @@ struct InputActionResolver::Poll
     {
         if (stream.revision_ == revision) return;
         stream.revision_ = revision;
+        stream.interactions_.BreakSequences();
         Resolve(slotCount, false, true);
     }
 
@@ -312,7 +328,8 @@ struct InputActionResolver::Poll
             if (!stream.state_.gamepad.buttonsCurrent.test(i)) Rearm(padBase + i);
         if (stream.preferredDevice_ == "Gamepad" && stream.pads_.empty())
             stream.preferredDevice_ = "Keyboard";
-        Resolve();
+        stream.interactions_.BreakSequences();
+        Resolve(slotCount, false, false, true);
     }
 
     void Tap(DigitalControl control)
@@ -334,11 +351,13 @@ struct InputActionResolver::Poll
             {
             case Type::Key: {
                 const auto& key = raw.keys.at(index);
+                Time(key.timestampUs);
                 if (!key.repeat) Set(key.code, key.pressed);
                 break;
             }
             case Type::MouseButton: {
                 const auto& mouse = raw.mouseButtons.at(index);
+                Time(mouse.timestampUs);
                 Set(mouse.button, mouse.pressed);
                 break;
             }
@@ -352,6 +371,7 @@ struct InputActionResolver::Poll
                 break;
             }
             case Type::GamepadButton:
+                Time(raw.gamepadButtons.at(index).timestampUs);
                 PadButton(raw.gamepadButtons.at(index));
                 break;
             case Type::GamepadConnection: {
@@ -359,6 +379,7 @@ struct InputActionResolver::Poll
                 if (link.deviceId == kInvalidDeviceId) break;
                 if (link.connected) Pad(link.deviceId);
                 else Disconnect(link.deviceId);
+                Time(link.timestampUs);
                 break;
             }
             default: break;
@@ -380,7 +401,9 @@ struct InputActionResolver::Poll
             });
         }
         else MergePads();
+        Time(raw.frameTimestampUs);
         Resolve(slotCount, true);
+        stream.interactions_.Finish(first, tick, events);
 
         // Stable holds are reported once per poll, never once per raw event.
         const size_t last = events.size();
@@ -411,6 +434,7 @@ void InputActionResolver::Advance(const InputActionMapStack& stack, const RawInp
 void InputActionResolver::Cancel(uint32_t tick, std::vector<InputActionEvent>& events)
 {
     for (auto id : active_) events.push_back({id, ActionState::Released, 0.f, tick});
+    interactions_.Cancel(tick, events);
     routes_.clear();
     suppressed_.clear();
     active_.clear();

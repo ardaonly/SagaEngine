@@ -3,6 +3,7 @@
 
 #include "SagaEngine/Input/Frames/RawInputFrame.h"
 #include "SagaEngine/Input/Mapping/InputActionMap.h"
+#include "SagaEngine/Input/Mapping/InputInteractions.h"
 
 #include <map>
 #include <string_view>
@@ -21,6 +22,7 @@ public:
     void Advance(const InputActionMapStack& stack, const RawInputFrame& raw, uint32_t tick,
                  std::vector<InputActionEvent>& events, const InputState* merged = nullptr);
 
+    bool BindInteraction(InputInteraction binding) { return interactions_.Bind(std::move(binding)); }
     void Cancel(uint32_t tick, std::vector<InputActionEvent>& events);
     void Tap(const InputActionMap& map, DigitalControl control, uint32_t tick,
              std::vector<InputActionEvent>& events);
@@ -30,6 +32,7 @@ public:
 
 private:
     struct Poll;
+    InputInteractions interactions_;
     // A route is a physical slot and a logical action. A newly exposed route
     // cannot inherit a down edge from the context it just replaced.
     using Route = std::pair<size_t, InputActionId>;

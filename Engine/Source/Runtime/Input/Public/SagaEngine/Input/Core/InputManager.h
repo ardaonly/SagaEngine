@@ -83,6 +83,7 @@ public:
 
     // Action map management
 
+    bool BindInteraction(InputInteraction binding) { return m_resolver.BindInteraction(std::move(binding)); }
     void PushActionMap(std::shared_ptr<InputActionMap> map, int priority = 0, bool exclusive = false);
     bool SetActionMapPriority(std::string_view name, int priority);
     void PopActionMap();

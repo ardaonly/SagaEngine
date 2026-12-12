@@ -154,6 +154,12 @@ bool RuntimeScriptInputPort::Configure(const Play::RuntimeInputMapArtifact& inpu
                 !std::holds_alternative<SagaEngine::Input::KeyCode>(it->second)) it->second = *control;
         }
     }
+    for (const auto& interaction : input.interactions)
+    {
+        const auto type = SagaEngine::Input::ParseInteractionType(interaction.type);
+        if (!type || !actions.BindInteraction(interaction.actionId, *type, interaction.inputs,
+                                               interaction.durationMs, interaction.windowMs)) return false;
+    }
     actions_ = std::move(actions);
     primary_ = std::move(primary);
     vectors_ = std::move(vectors);
@@ -165,8 +171,12 @@ const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
     const SagaEngine::Input::RawInputFrame& raw, bool cancel, std::string_view injection)
 {
     sampled_ = !cancel;
-    if (cancel) actions_.Cancel();
-    else actions_.Advance(raw);
+    if (cancel)
+    {
+        actions_.Cancel();
+        return actions_;
+    }
+    actions_.Advance(raw);
     if (const auto it = primary_.find(injection); it != primary_.end()) actions_.Tap(it->second);
     return actions_;
 }

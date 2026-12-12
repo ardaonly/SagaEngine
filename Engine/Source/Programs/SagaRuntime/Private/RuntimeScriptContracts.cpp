@@ -111,6 +111,8 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::ReadInputPolicy(
     std::map<std::string, std::string> authoredInputActions;
     for (const auto& action : input.actions)
         authoredInputActions.emplace(action.actionId, action.valueType);
+    for (const auto& interaction : input.interactions)
+        authoredInputActions.emplace(interaction.actionId, "Button");
     try
     {
         for (const auto& behavior : behaviorManifest["behaviors"])

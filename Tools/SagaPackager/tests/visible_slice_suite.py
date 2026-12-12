@@ -162,6 +162,45 @@ def test_typed_input_rejects_inconsistent_bindings_and_processor_ranges() -> Non
         assert compile_inputs() == 0
 
 
+def test_interactions_validate_button_references_and_timing() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        project = copy_starter(root)
+        path = project / "Input/Input.saga.json"
+        source = load(path)
+        source["actions"].extend([
+            {"actionId": "Alt", "displayName": "Alt", "runtimeRole": "Gameplay",
+             "bindings": [{"device": "Keyboard", "control": "F", "displayName": "Keyboard F"}]},
+            {"actionId": "Steer", "displayName": "Steer", "runtimeRole": "Gameplay", "valueType": "Axis1D",
+             "bindings": [{"device": "Gamepad", "control": "LeftX", "displayName": "Gamepad LeftX"}]},
+        ])
+        rules = [
+            {"actionId": "Tap", "type": "Tap", "inputs": ["Interact"], "durationMs": 180},
+            {"actionId": "Hold", "type": "Hold", "inputs": ["Interact"], "durationMs": 180},
+            {"actionId": "Pair", "type": "DoubleTap", "inputs": ["Interact"], "durationMs": 180, "windowMs": 250},
+            {"actionId": "Both", "type": "Chord", "inputs": ["Interact", "Alt"]},
+            {"actionId": "Chain", "type": "Combo", "inputs": ["Alt", "Interact", "Alt"], "windowMs": 350},
+        ]
+        output = root / "game"
+        source["interactions"] = rules
+        write_json(path, source)
+        result = compile_starter(project, output, "compile-inputs")
+        assert result.returncode == 0, result.stderr + result.stdout
+        assert artifact(output, "starter-arena.input")["payload"]["interactions"] == rules
+        previous = hashes(output)
+        for invalid in (rules[0], dict(rules[0], actionId="Interact"), dict(rules[0], inputs=["Tap"]),
+                        dict(rules[0], inputs=["Steer"]), dict(rules[0], inputs=["Missing"]),
+                        dict(rules[0], durationMs=-1), dict(rules[0], durationMs=0.2),
+                        dict(rules[0], durationMs=True), dict(rules[0], durationMs=60001),
+                        dict(rules[0], type="DoubleTap"), dict(rules[0], type="Unknown"),
+                        dict(rules[3], inputs=["Alt", "Alt"]), dict(rules[3], durationMs=1),
+                        dict(rules[4], inputs=["Alt"] * 17), dict(rules[4], windowMs=0)):
+            source["interactions"] = [rules[0], invalid] if invalid is rules[0] else [invalid]
+            write_json(path, source)
+            assert compile_starter(project, output, "compile-inputs").returncode != 0, invalid
+            assert hashes(output) == previous
+
+
 def test_input_multiple_devices_and_strict_controls() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
@@ -281,9 +320,13 @@ def test_arena_rush_assets_inputs_and_composite_ui_compile() -> None:
         assert len(ui["payload"]["inputLabelBindings"]) == 6
         input_artifact = artifact(root / "compile-inputs-first", "arena-rush.input")
         assert [item["actionId"] for item in input_artifact["payload"]["actions"]] == [
-            "Exit", "Move", "Restart", "Resume", "StartChallenge",
+            "Exit", "Mobility", "Move", "Restart", "Resume", "StartChallenge",
         ]
-        move = input_artifact["payload"]["actions"][1]
+        assert input_artifact["payload"]["interactions"] == [
+            {"actionId": "Dash", "type": "Tap", "inputs": ["Mobility"], "durationMs": 220},
+            {"actionId": "Sprint", "type": "Hold", "inputs": ["Mobility"], "durationMs": 220},
+        ]
+        move = input_artifact["payload"]["actions"][2]
         assert move["valueType"] == "Axis2D"
         assert [b.get("direction") for b in move["bindings"][:4]] == [
             "NegativeX", "PositiveX", "PositiveY", "NegativeY"]
@@ -398,6 +441,7 @@ def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
 TESTS = (test_input_rebind_changes_only_input_artifact,
          test_input_contexts_scope_conflicts_and_preserve_priority,
          test_typed_input_rejects_inconsistent_bindings_and_processor_ranges,
+         test_interactions_validate_button_references_and_timing,
          test_input_multiple_devices_and_strict_controls,
          test_runtime_ui_set_is_deterministic_and_strict,
          test_runtime_ui_stylesheet_is_external_authority,

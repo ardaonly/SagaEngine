@@ -20,6 +20,7 @@ saga_register_module_tests(Input
     LABELS "unit;runtime;input"
     SOURCES
         Tests/InputActionResolverTests.cpp
+        Tests/InputInteractionTests.cpp
         Tests/InputBufferTests.cpp
         Tests/InputSubsystemTests.cpp
         Tests/SDLPlatformTests.cpp
@@ -41,6 +42,7 @@ saga_add_runtime_module(Input
         Private/SagaEngine/Input/Mapping/DigitalActionMap.cpp
         Private/SagaEngine/Input/Mapping/InputActionMap.cpp
         Private/SagaEngine/Input/Mapping/InputActionResolver.cpp
+        Private/SagaEngine/Input/Mapping/InputInteractions.cpp
         Private/SagaEngine/Input/Networking/InputCommandInbox.cpp
         Private/SagaEngine/Input/Networking/InputPacketHandler.cpp
         Private/SagaEngine/Input/Networking/ServerInputProcessor.cpp
@@ -62,6 +64,7 @@ saga_add_runtime_module(Input
         Public/SagaEngine/Input/Mapping/DigitalActionMap.h
         Public/SagaEngine/Input/Mapping/InputActionMap.h
         Public/SagaEngine/Input/Mapping/InputActionResolver.h
+        Public/SagaEngine/Input/Mapping/InputInteractions.h
         Public/SagaEngine/Input/Networking/ClientPrediction.h
         Public/SagaEngine/Input/Networking/InputCommandInbox.h
         Public/SagaEngine/Input/Networking/InputPacketHandler.h

@@ -757,6 +757,65 @@ internal static class ContentCompiler
         return deadZone >= 0 && deadZone < saturation && saturation <= 1 && exponent is >= 0.1f and <= 8;
     }
 
+    private static JsonArray CompileInteractions(JsonElement source, string path,
+        List<JsonObject> actions, HashSet<string> ids, List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+    {
+        var compiled = new JsonArray();
+        if (!source.TryGetProperty("interactions", out var rules)) return compiled;
+        if (rules.ValueKind != JsonValueKind.Array)
+        {
+            diagnostics.Add(Error("Input.Interaction.Invalid", path, "Expected an array of input interactions."));
+            return compiled;
+        }
+        var buttons = actions.Where(a => a["valueType"] is null && a["bindings"]!.AsArray().Count != 0)
+            .Select(a => a["actionId"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        foreach (var rule in rules.EnumerateArray())
+        {
+            RejectUnknown(rule, path, ["actionId", "type", "inputs", "durationMs", "windowMs"], diagnostics);
+            if (rule.ValueKind != JsonValueKind.Object) continue;
+            var id = String(rule, "actionId", path, diagnostics);
+            var type = String(rule, "type", path, diagnostics);
+            if (!ids.Add(id))
+                diagnostics.Add(Error("Input.Interaction.DuplicateId", path, $"Duplicate action id '{id}'."));
+            if (!rule.TryGetProperty("inputs", out var inputs) || inputs.ValueKind != JsonValueKind.Array)
+            {
+                diagnostics.Add(Error("Input.Interaction.InputsMissing", path, $"Expected a button list for '{id}'."));
+                continue;
+            }
+            var count = inputs.GetArrayLength();
+            bool Time(string key, bool required) =>
+                rule.TryGetProperty(key, out var value)
+                    ? required && value.ValueKind == JsonValueKind.Number &&
+                        value.TryGetInt32(out var n) && n is > 0 and <= 60000
+                    : !required;
+            var valid = type switch
+            {
+                "Tap" or "Hold" => count == 1 && Time("durationMs", true) && Time("windowMs", false),
+                "DoubleTap" => count == 1 && Time("durationMs", true) && Time("windowMs", true),
+                "Chord" => count is >= 2 and <= 16 && Time("durationMs", false) && Time("windowMs", false),
+                "Combo" => count is >= 2 and <= 16 && Time("durationMs", false) && Time("windowMs", true),
+                _ => false,
+            };
+            if (!valid)
+            {
+                diagnostics.Add(Error("Input.Interaction.Invalid", path,
+                    $"Invalid type, button count or timing for '{id}'. Times must be integers from 1 to 60000 ms."));
+                continue;
+            }
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var input in inputs.EnumerateArray())
+            {
+                if (input.ValueKind != JsonValueKind.String || !buttons.Contains(input.GetString()!) ||
+                    (type == "Chord" && !seen.Add(input.GetString()!)))
+                    diagnostics.Add(Error("Input.Interaction.InvalidSource", path,
+                        $"'{id}' must reference bound buttons. Chord members must be distinct."));
+            }
+            // Preserve author order for simultaneous interactions and repeated combo steps.
+            compiled.Add(JsonNode.Parse(rule.GetRawText()));
+        }
+        return compiled;
+    }
+
     private static void CompileInput(string root, SagaProjectKit.Core.ProjectReference reference,
         List<(JsonObject Document, ContentCompileArtifact Entry)> artifacts,
         List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
@@ -768,7 +827,7 @@ internal static class ContentCompiler
             return;
         }
         var value = source.RootElement;
-        RejectUnknown(value, path, ["schemaVersion", "inputMapId", "actions", "contexts"], diagnostics);
+        RejectUnknown(value, path, ["schemaVersion", "inputMapId", "actions", "contexts", "interactions"], diagnostics);
         RequireSchemaOne(value, path, diagnostics);
         var mapId = String(value, "inputMapId", path, diagnostics);
         if (mapId != reference.Id)
@@ -934,6 +993,7 @@ internal static class ContentCompiler
             if (!consume) actions[^1]["consumeInput"] = false;
             if (valueType != "Button") actions[^1]["valueType"] = valueType;
         }
+        var interactions = CompileInteractions(value, path, actions, actionIds, diagnostics);
         if (diagnostics.Any(item => item.Severity == "Error" && item.Path.StartsWith(path, StringComparison.Ordinal)))
         {
             return;
@@ -945,6 +1005,7 @@ internal static class ContentCompiler
             ["inputMapId"] = mapId,
         };
         if (contexts.Count > 0) payload["contexts"] = contexts;
+        if (interactions.Count > 0) payload["interactions"] = interactions;
         AddArtifact(Artifact(mapId, "runtime.input-map", CanonicalJson.HashFile(path), payload, null, []), artifacts, null);
     }
 

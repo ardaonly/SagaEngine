@@ -3,12 +3,25 @@
     { "contextId": "Global", "priority": 200, "enabled": true, "exclusive": false },
     { "contextId": "Pause", "priority": 100, "enabled": false, "exclusive": true }
   ],
+  "interactions": [
+    { "actionId": "Dash", "type": "Tap", "inputs": ["Mobility"], "durationMs": 220 },
+    { "actionId": "Sprint", "type": "Hold", "inputs": ["Mobility"], "durationMs": 220 }
+  ],
   "actions": [
     {
       "actionId": "Exit",
       "context": "Global",
       "bindings": [{ "control": "Escape", "device": "Keyboard", "displayName": "Keyboard Escape" }],
       "displayName": "Exit",
+      "runtimeRole": "Gameplay"
+    },
+    {
+      "actionId": "Mobility",
+      "bindings": [
+        { "control": "Space", "device": "Keyboard", "displayName": "Keyboard Space" },
+        { "control": "South", "device": "Gamepad", "displayName": "Gamepad South" }
+      ],
+      "displayName": "Dash / Sprint",
       "runtimeRole": "Gameplay"
     },
     {

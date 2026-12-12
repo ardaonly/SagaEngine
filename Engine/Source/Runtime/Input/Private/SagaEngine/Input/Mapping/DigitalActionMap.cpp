@@ -152,9 +152,31 @@ bool InputActionSet::Bind(std::string action, DigitalControl control,
     if (axes_.contains(action)) return false;
     const auto found = std::find_if(sources_.begin(), sources_.end(),
         [&](const Source& source) { return source.name == action; });
+    if (found != sources_.end() && found->derived) return false;
     const auto id = static_cast<InputActionId>(found - sources_.begin() + 1);
     if (!target->second.map->BindExclusive(id, chord, consumeInput)) return false;
     if (found == sources_.end()) sources_.push_back({std::move(action)});
+    return true;
+}
+
+bool InputActionSet::BindInteraction(std::string action, InteractionType type,
+                                     const std::vector<std::string>& inputs,
+                                     uint32_t durationMs, uint32_t windowMs)
+{
+    if (action.empty() || !ValidInteraction(type, inputs.size(), durationMs, windowMs) ||
+        std::any_of(sources_.begin(), sources_.end(),
+            [&](const Source& source) { return source.name == action; })) return false;
+    InputInteraction rule{static_cast<InputActionId>(sources_.size() + 1), type, {}, durationMs, windowMs};
+    for (const auto& name : inputs)
+    {
+        const auto source = std::find_if(sources_.begin(), sources_.end(),
+            [&](const Source& entry) { return entry.name == name; });
+        if (source == sources_.end() || source->axis || source->derived) return false;
+        rule.inputs.push_back(static_cast<InputActionId>(source - sources_.begin() + 1));
+    }
+    if (!resolver_.BindInteraction(std::move(rule))) return false;
+    sources_.push_back({std::move(action)});
+    sources_.back().derived = true;
     return true;
 }
 

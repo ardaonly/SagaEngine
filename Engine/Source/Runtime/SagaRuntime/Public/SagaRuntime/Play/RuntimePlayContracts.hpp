@@ -366,6 +366,15 @@ struct RuntimeInputContext
     bool exclusive = false;
 };
 
+struct RuntimeInputInteraction
+{
+    std::string actionId;
+    std::string type;
+    std::vector<std::string> inputs;
+    std::uint32_t durationMs = 0;
+    std::uint32_t windowMs = 0;
+};
+
 struct RuntimeInputMapArtifact
 {
     std::string artifactId;
@@ -373,6 +382,7 @@ struct RuntimeInputMapArtifact
     std::string sourceHash;
     std::vector<RuntimeInputAction> actions;
     std::vector<RuntimeInputContext> contexts;
+    std::vector<RuntimeInputInteraction> interactions;
 };
 
 struct RuntimeUiResource
