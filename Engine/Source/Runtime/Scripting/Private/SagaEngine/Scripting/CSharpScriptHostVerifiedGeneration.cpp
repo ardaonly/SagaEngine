@@ -148,7 +148,7 @@ namespace SagaEngine::Scripting
             assembly.value("targetFramework", std::string{}) != request.targetFramework ||
             assembly.value("runtimeCompatibility", std::string{}) != request.runtimeCompatibility ||
             assembly.value("trust", std::string{}) != request.trust ||
-            request.runtimeBridgeAbi != "NativeCallbackTable.v7+NamedAction.v1")
+            request.runtimeBridgeAbi != "NativeCallbackTable.v8+NamedAction.v1")
         {
             fail(ScriptHostDiagnostics::RuntimeBridgeMismatch,
                  "RuntimeBridge identity, ABI, framework, runtime, or trust is inconsistent.");

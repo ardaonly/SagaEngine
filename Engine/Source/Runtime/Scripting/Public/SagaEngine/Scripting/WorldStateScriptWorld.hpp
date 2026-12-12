@@ -64,6 +64,10 @@ public:
     /// `ignore` is invalid when no entity is skipped.
     [[nodiscard]] virtual std::optional<RayHit> Raycast(ScriptVector3 origin,
         ScriptVector3 direction, float maxDistance, ScriptEntityHandle ignore) = 0;
+    /// Entities whose collider touches `entity`'s collider now; empty when
+    /// it has no collider.
+    [[nodiscard]] virtual std::vector<ScriptEntityHandle> Touching(ScriptEntityHandle /*entity*/)
+    { return {}; }
 };
 
 class WorldStateScriptWorld final : public ISagaScriptWorld
@@ -172,6 +176,7 @@ public:
         ScriptForceMode mode, ScriptVector3 value) override;
     [[nodiscard]] ScriptRaycastResult Raycast(ScriptVector3 origin, ScriptVector3 direction,
         float maxDistance, ScriptEntityHandle ignore) const override;
+    [[nodiscard]] ScriptEntityListResult Touching(ScriptEntityHandle entity) const override;
 
     [[nodiscard]] ScriptHostOperationResult SetLight(
         ScriptEntityHandle entity, const ScriptLight& light) override;

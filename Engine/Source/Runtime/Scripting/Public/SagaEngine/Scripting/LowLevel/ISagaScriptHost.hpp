@@ -284,6 +284,12 @@ struct ScriptRaycastResult : ScriptHostOperationResult
     float distance = 0.0F;
 };
 
+/// Entities an entity touches now, by handle.
+struct ScriptEntityListResult : ScriptHostOperationResult
+{
+    std::vector<ScriptEntityHandle> entities;
+};
+
 /// Light on an entity with a DirectionalLight, PointLight or SpotLight.
 /// Range applies to point and spot lights, cone angles (full angles, in
 /// degrees) to spot lights only.
@@ -402,6 +408,8 @@ public:
     [[nodiscard]] virtual ScriptRaycastResult Raycast(ScriptVector3 /*origin*/,
         ScriptVector3 /*direction*/, float /*maxDistance*/, ScriptEntityHandle /*ignore*/) const
     { return {}; }
+    /// The entities whose collider touches this entity's collider now.
+    [[nodiscard]] virtual ScriptEntityListResult Touching(ScriptEntityHandle) const { return {}; }
 
     // Lights. Each fails for an entity without a light.
     [[nodiscard]] virtual ScriptHostOperationResult SetLight(

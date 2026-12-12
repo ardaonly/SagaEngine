@@ -79,6 +79,8 @@ void RuntimePhysicsSession::Reset() noexcept
 {
     physics_.reset();
     proxies_.clear();
+    contacts_.Reset();
+    contactsWanted_ = false;
 }
 
 std::size_t RuntimePhysicsSession::BodyCount() const noexcept
@@ -93,6 +95,38 @@ void RuntimePhysicsSession::Tick(const double fixedDelta)
     Sync(fixedDelta);
     physics_->Step(static_cast<float>(fixedDelta));
     WriteBack();
+    if (contactsWanted_) UpdateContacts();
+}
+
+void RuntimePhysicsSession::UpdateContacts()
+{
+    auto& physics = Physics();
+    std::vector<SagaEngine::Gameplay::ContactBody> bodies;
+    for (std::size_t i = 0; i < proxies_.size(); ++i)
+    {
+        const Proxy& proxy = proxies_[i];
+        const auto* body = physics.GetBody(proxy.body);
+        if (body == nullptr || !proxy.collider) continue;
+        bodies.push_back({static_cast<std::uint32_t>(i), MakeShape(*proxy.collider, proxy.scale),
+                          body->position, body->rotation});
+    }
+    contacts_.Update(bodies);
+}
+
+std::vector<Scripting::ScriptEntityHandle> RuntimePhysicsSession::Touching(
+    const Scripting::ScriptEntityHandle entity)
+{
+    const auto index = world_.IndexOf(entity);
+    if (!index) return {};
+    if (!contactsWanted_)
+    {
+        contactsWanted_ = true;
+        UpdateContacts();
+    }
+    std::vector<Scripting::ScriptEntityHandle> handles;
+    for (const auto other : contacts_.TouchingOf(static_cast<std::uint32_t>(*index)))
+        handles.push_back(RuntimeWorld::HandleAt(other));
+    return handles;
 }
 
 void RuntimePhysicsSession::Sync(const double fixedDelta)

@@ -14,6 +14,7 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <vector>
 
 namespace SagaEngine::Scripting
 {
@@ -41,10 +42,16 @@ public:
         ignored = ignore;
         return RayHit{ScriptEntityHandle{1}, {}, {0.0F, 1.0F, 0.0F}, 2.0F};
     }
+    std::vector<ScriptEntityHandle> Touching(ScriptEntityHandle entity) override
+    {
+        last = entity;
+        return touching;
+    }
 
     ScriptEntityHandle last;
     ScriptEntityHandle ignored{99};
     ScriptVector3 velocity{};
+    std::vector<ScriptEntityHandle> touching;
 };
 
 TEST(WorldStateScriptWorldTests, EntitiesAreWorldStateEntitiesWithStandardComponents)
@@ -239,6 +246,31 @@ TEST(WorldStateScriptWorldTests, PhysicsGoesThroughThePortOnlyForLiveEntities)
     EXPECT_TRUE(ray.hit);
     EXPECT_FALSE(physics.ignored.IsValid());  // a destroyed entity is not skipped
     EXPECT_FALSE(world.Raycast({}, {}, 10.0F, {}).Succeeded());  // zero direction
+}
+
+TEST(WorldStateScriptWorldTests, TouchingListsOnlyOtherLiveEntities)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto player = world.AddEntity("player", "Player");
+    const auto coin = world.AddEntity("coin", "Coin");
+    const auto gone = world.AddEntity("gone", "Gone");
+    ASSERT_TRUE(world.DestroyEntity(gone).Succeeded());
+
+    // Without physics nothing has a collider, so nothing touches.
+    const auto none = world.Touching(player);
+    ASSERT_TRUE(none.Succeeded());
+    EXPECT_TRUE(none.entities.empty());
+
+    RecordingPhysics physics;
+    physics.touching = {coin, player, gone};
+    world.AttachPhysics(&physics);
+    const auto touching = world.Touching(player);
+    ASSERT_TRUE(touching.Succeeded());
+    EXPECT_EQ(physics.last.value, player.value);
+    ASSERT_EQ(touching.entities.size(), 1U);
+    EXPECT_EQ(touching.entities[0].value, coin.value);
+    EXPECT_FALSE(world.Touching(gone).Succeeded());
 }
 
 TEST(WorldStateScriptWorldTests, LightsKeepTheirKindAndValidateValues)

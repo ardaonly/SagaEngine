@@ -318,6 +318,20 @@ public sealed class Clock : SagaBehavior
         if (After(3)) Shared.Set("round", 2);
     }
 }
+public sealed class Collector : SagaBehavior
+{
+    public override void OnTouch(GameObject other)
+    {
+        if (other.Is("Coin")) other.Destroy();
+    }
+}
+public sealed class Swimmer : SagaBehavior
+{
+    public override void OnUpdate(float dt)
+    {
+        if (IsTouching("Water")) Shared.Change("air", -dt);
+    }
+}
 """,
             encoding="utf-8",
         )
@@ -339,6 +353,15 @@ public sealed class Clock : SagaBehavior
             "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
         assert behaviors["StarterArena.Ghost"]["entityIds"] == ["Goal", "Player"]
         assert behaviors["StarterArena.Clock"]["capabilities"] == ["Gameplay.State.ReadWrite"]
+        # Touches come from physics; a touch event alone asks for it.
+        assert behaviors["StarterArena.Collector"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "Gameplay.World.DestroyEntity", "Gameplay.World.FindEntity",
+            "World.Physics.ReadWrite"]
+        assert behaviors["StarterArena.Collector"]["entityIds"] == ["Coin"]
+        assert [item["name"] for item in behaviors["StarterArena.Collector"]["lifecycleMethods"]] == []
+        assert behaviors["StarterArena.Swimmer"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Physics.ReadWrite"]
+        assert behaviors["StarterArena.Swimmer"]["entityIds"] == ["Water"]
 
 def test_worker_accepts_the_editor_new_behavior_template() -> None:
     """What the inspector's "New Behavior..." makes: a class with no

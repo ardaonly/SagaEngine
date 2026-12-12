@@ -501,6 +501,13 @@ internal static class ProjectWorker
                     .Select(item => item.Syntax)
                     .Select(method => new WorkerMethod(method.Identifier.ValueText, Span(text, tree, method)))
                     .OrderBy(method => method.Name, StringComparer.Ordinal).ToArray();
+                // Touch events are called from the update, so they are not
+                // lifecycle methods, but what they reach needs capabilities too.
+                var touchMethods = declaredMethods
+                    .Where(item => item.Symbol.IsOverride &&
+                        item.Symbol.Name is "OnTouch" or "OnTouchEnd")
+                    .Select(item => item.Symbol)
+                    .ToArray();
                 var actions = new List<WorkerAction>();
                 var actionRoots = new List<IMethodSymbol>();
                 foreach (var (method, methodSymbol) in declaredMethods)
@@ -548,7 +555,8 @@ internal static class ProjectWorker
                     SymbolEqualityComparer.Default);
                 foreach (var item in declaredMethods)
                     methodNodes[item.Symbol.OriginalDefinition] = item.Syntax;
-                var roots = lifecycleMethods.Select(item => item.Symbol).Concat(actionRoots)
+                var roots = lifecycleMethods.Select(item => item.Symbol).Concat(touchMethods)
+                    .Concat(actionRoots)
                     .OrderBy(item => item.Locations.FirstOrDefault()?.SourceSpan.Start ?? int.MaxValue)
                     .ThenBy(item => item.ToDisplayString(), StringComparer.Ordinal)
                     .ToArray();
@@ -561,6 +569,8 @@ internal static class ProjectWorker
                 var entityIds = new SortedSet<string>(StringComparer.Ordinal);
                 var runtimeRequests = new SortedSet<string>(StringComparer.Ordinal);
                 var entityCapabilities = new SortedSet<string>(StringComparer.Ordinal);
+                // Touches are found by the physics world.
+                if (touchMethods.Length > 0) entityCapabilities.Add("World.Physics.ReadWrite");
                 void Visit(IMethodSymbol methodSymbol)
                 {
                     methodSymbol = methodSymbol.OriginalDefinition;
@@ -676,9 +686,12 @@ internal static class ProjectWorker
                         }
                         // The behavior helpers that name another object by its
                         // scene id find it and read or change transforms.
-                        if (target.ContainingType.ToDisplayString() ==
+                        // GameObject.Is("Coin") only compares, but names an object too.
+                        if ((target.ContainingType.ToDisplayString() ==
                                 "SagaEngine.Scripting.SagaScript" &&
-                            target.Name is "IsNear" or "DistanceTo" or "Chase" or "Face")
+                            target.Name is "IsNear" or "DistanceTo" or "Chase" or "Face" or "IsTouching") ||
+                            (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.GameObject" &&
+                            target.Name == "Is" && target.Parameters is [{ Type.SpecialType: SpecialType.System_String }]))
                         {
                             var arguments = invocation.ArgumentList.Arguments;
                             var constant = arguments.Count > 0
@@ -688,7 +701,10 @@ internal static class ProjectWorker
                                 diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", relative,
                                     "Stable entity ids must be non-empty compile-time strings."));
                             else entityIds.Add(key);
-                            entityCapabilities.Add("World.Transform.ReadWrite");
+                            if (target.Name == "IsTouching")
+                                entityCapabilities.Add("World.Physics.ReadWrite");
+                            else if (target.Name != "Is")
+                                entityCapabilities.Add("World.Transform.ReadWrite");
                             continue;
                         }
                         if (target.ContainingType.ToDisplayString() ==
@@ -1109,7 +1125,8 @@ internal static class ProjectWorker
             "World.Transform.ReadWrite",
         "Visible" or "Color" or "LightColor" or "LightIntensity" or "LightRange" or "SpotAngle" =>
             "World.Appearance.ReadWrite",
-        "Velocity" or "AngularVelocity" or "AddForce" or "AddImpulse" or "AddTorque" or "Raycast" =>
+        "Velocity" or "AngularVelocity" or "AddForce" or "AddImpulse" or "AddTorque" or "Raycast" or
+            "IsTouching" or "Touching" =>
             "World.Physics.ReadWrite",
         "Active" or "TryGetActive" or "TrySetActive" => "Gameplay.Entity.Active",
         "Destroy" => "Gameplay.World.DestroyEntity",

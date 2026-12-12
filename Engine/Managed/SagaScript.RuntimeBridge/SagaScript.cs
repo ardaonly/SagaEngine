@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 
 namespace SagaEngine.Scripting;
@@ -109,14 +111,47 @@ public abstract class SagaScript
         if (other.IsValid) Self.LookAt(other.Position);
     }
 
-    /// <summary>Called by the runtime once per frame: advances Time, then runs OnUpdate.</summary>
+    /// <summary>
+    /// Whether this object's collider touches the collider of the object with
+    /// the scene id <paramref name="target"/>. False when there is no such object.
+    /// </summary>
+    protected bool IsTouching(string target) => Self.IsTouching(World.Find(target));
+
+    /// <summary>
+    /// Called by the runtime once per frame: advances Time, calls OnTouch and
+    /// OnTouchEnd for touches that began or ended, then runs OnUpdate.
+    /// </summary>
     internal void RunUpdate(float deltaTime)
     {
         Time.Advance(deltaTime);
         messagesFrom = messagesTo;
         messagesTo = Session.Messages.End;
+        if (HandlesTouches(GetType())) DispatchTouches();
         OnUpdate(deltaTime);
     }
+
+    /// <summary>Compares what this object touches now with the last frame.</summary>
+    private void DispatchTouches()
+    {
+        Span<long> buffer = stackalloc long[32];
+        var count = Self.TouchingHandles(ref buffer);
+        var now = count == 0 ? Array.Empty<long>() : buffer[..count].ToArray();
+        Array.Sort(now);
+        var before = touching;
+        touching = now;
+        foreach (var handle in now)
+            if (Array.BinarySearch(before, handle) < 0) OnTouch(Self.Other(handle));
+        foreach (var handle in before)
+            if (Array.BinarySearch(now, handle) < 0) OnTouchEnd(Self.Other(handle));
+    }
+
+    /// <summary>Whether the behavior type overrides OnTouch or OnTouchEnd; asked once per type.</summary>
+    private static bool HandlesTouches(Type type) => touchTypes.GetOrAdd(type, static t =>
+        Overrides(t, nameof(OnTouch)) || Overrides(t, nameof(OnTouchEnd)));
+
+    private static bool Overrides(Type type, string name) =>
+        type.GetMethod(name, BindingFlags.Instance | BindingFlags.Public, [typeof(GameObject)])
+            ?.DeclaringType != typeof(SagaScript);
 
     /// <summary>The game this behavior belongs to; a behavior starts receiving messages from here on.</summary>
     internal GameSession Session
@@ -134,6 +169,8 @@ public abstract class SagaScript
     private long messagesFrom;
     private long messagesTo;
     private SagaRandom? random;
+    private long[] touching = [];
+    private static readonly ConcurrentDictionary<Type, bool> touchTypes = new();
 
     public virtual void OnCreate()
     {
@@ -148,6 +185,19 @@ public abstract class SagaScript
     }
 
     public virtual void OnDestroy()
+    {
+    }
+
+    /// <summary>
+    /// Called when this object's collider starts touching <paramref name="other"/>'s,
+    /// once per touch, just before OnUpdate.
+    /// </summary>
+    public virtual void OnTouch(GameObject other)
+    {
+    }
+
+    /// <summary>Called when this object stops touching <paramref name="other"/>.</summary>
+    public virtual void OnTouchEnd(GameObject other)
     {
     }
 }

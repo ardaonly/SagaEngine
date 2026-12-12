@@ -3,6 +3,7 @@
 
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
+#include <SagaEngine/Gameplay/ContactTracker.h>
 #include <SagaEngine/Math/Quat.h>
 #include <SagaEngine/Math/Vec3.h>
 #include <SagaEngine/Physics/PhysicsWorld.h>
@@ -26,6 +27,9 @@ class RuntimeWorld;
 /// body back into the entity's TransformComponent. Kinematic bodies follow their scene transform and push dynamic
 /// bodies out of the way. Only root entities are simulated; a Collider on a
 /// child entity is ignored.
+///
+/// Once a script first asks what an entity touches, every tick also records
+/// which colliders touch, triggers and resting bodies included.
 class RuntimePhysicsSession final : public SagaEngine::Scripting::ISagaScriptPhysicsPort
 {
 public:
@@ -84,6 +88,8 @@ public:
     [[nodiscard]] std::optional<SagaEngine::Scripting::ISagaScriptPhysicsPort::RayHit> Raycast(
         SagaEngine::Scripting::ScriptVector3 origin, SagaEngine::Scripting::ScriptVector3 direction,
         float maxDistance, SagaEngine::Scripting::ScriptEntityHandle ignore) override;
+    [[nodiscard]] std::vector<SagaEngine::Scripting::ScriptEntityHandle> Touching(
+        SagaEngine::Scripting::ScriptEntityHandle entity) override;
 
 private:
     using BodyId = SagaEngine::Physics::BodyId;
@@ -102,6 +108,8 @@ private:
 
     void Sync(double fixedDelta);
     void WriteBack();
+    /// Records which colliders touch, as the bodies stand now.
+    void UpdateContacts();
     [[nodiscard]] BodyId BodyOf(std::string_view entityId);
     [[nodiscard]] BodyId DynamicBodyOf(std::string_view entityId);
     [[nodiscard]] SagaEngine::Physics::PhysicsWorld& Physics();
@@ -112,5 +120,7 @@ private:
     RuntimeWorld& world_;
     std::optional<SagaEngine::Physics::PhysicsWorld> physics_;
     std::vector<Proxy> proxies_;  ///< Per world entity index.
+    SagaEngine::Gameplay::ContactTracker contacts_;
+    bool contactsWanted_ = false;  ///< Set by the first Touching query.
 };
 } // namespace SagaRuntimeApp

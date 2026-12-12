@@ -596,6 +596,37 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     return NativeCallbackStatus::Ok;
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::GetTouchingFromManaged(
+    const std::int64_t contextHandle, const std::int64_t entityHandle, std::int64_t* entities,
+    const int capacity, int* total)
+{
+    if (entityHandle <= 0 || total == nullptr || capacity < 0 ||
+        (entities == nullptr && capacity > 0))
+        return NativeCallbackStatus::InvalidArgument;
+    *total = 0;
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityPhysics, "Physics.Touching"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "Physics.Touching")) return NativeCallbackStatus::WorldUnavailable;
+
+    auto result =
+        options.world->Touching(ScriptEntityHandle{static_cast<std::uint64_t>(entityHandle)});
+    if (!result.Succeeded())
+    {
+        RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+        return NativeCallbackStatus::InvalidEntity;
+    }
+    int found = 0;
+    for (const auto other : result.entities)
+    {
+        if (found < capacity) entities[found] = static_cast<std::int64_t>(other.value);
+        ++found;
+    }
+    *total = found;
+    return NativeCallbackStatus::Ok;
+}
+
 namespace
 {
 /// Shared argument check for the batch position calls.
@@ -1403,6 +1434,16 @@ int CSharpScriptHost::Impl::QueryBehaviorEntitiesCallback(const std::int64_t con
 {
     SAGA_CALLBACK_BODY(impl->QueryBehaviorEntitiesFromManaged(
         contextHandle, classId, entities, capacity, total))
+}
+
+int CSharpScriptHost::Impl::GetTouchingCallback(const std::int64_t contextHandle,
+                                                const std::int64_t entityHandle,
+                                                std::int64_t* entities,
+                                                const int capacity,
+                                                int* total) noexcept
+{
+    SAGA_CALLBACK_BODY(
+        impl->GetTouchingFromManaged(contextHandle, entityHandle, entities, capacity, total))
 }
 
 int CSharpScriptHost::Impl::GetEntityPositionsCallback(const std::int64_t contextHandle,

@@ -30,7 +30,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 7;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 8;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -168,6 +168,9 @@ struct NativeCallbackTable
     NativeSetEntityPositionsCallbackFn setEntityPositions = nullptr;
     NativeRaycastCallbackFn raycast = nullptr;
     int (*getInputVector)(std::int64_t, const char*, float*) = nullptr;
+    /// Entity, then up to capacity handles of the entities it touches and
+    /// their total count.
+    int (*getTouching)(std::int64_t, std::int64_t, std::int64_t*, int, int*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -403,6 +406,8 @@ struct CSharpScriptHost::Impl
         std::int64_t* hitEntity, float* hitValues);
     [[nodiscard]] NativeCallbackStatus QueryBehaviorEntitiesFromManaged(
         std::int64_t, const char*, std::int64_t*, int, int*);
+    [[nodiscard]] NativeCallbackStatus GetTouchingFromManaged(
+        std::int64_t, std::int64_t, std::int64_t*, int, int*);
     [[nodiscard]] NativeCallbackStatus GetEntityPositionsFromManaged(
         std::int64_t, const std::int64_t*, int, float*);
     [[nodiscard]] NativeCallbackStatus SetEntityPositionsFromManaged(
@@ -473,6 +478,8 @@ struct CSharpScriptHost::Impl
     static int DestroyEntityCallback(std::int64_t, std::int64_t) noexcept;
     static int QueryBehaviorEntitiesCallback(
         std::int64_t, const char*, std::int64_t*, int, int*) noexcept;
+    static int GetTouchingCallback(
+        std::int64_t, std::int64_t, std::int64_t*, int, int*) noexcept;
     static int GetEntityPositionsCallback(std::int64_t, const std::int64_t*, int, float*) noexcept;
     static int SetEntityPositionsCallback(
         std::int64_t, const std::int64_t*, int, const float*) noexcept;

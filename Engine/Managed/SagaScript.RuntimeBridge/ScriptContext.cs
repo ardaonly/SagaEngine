@@ -594,6 +594,58 @@ public sealed class GameObject
         return Host is not null && Host.TryGetEntityActive(Handle, out active);
     }
 
+    /// <summary>True when both name the same object in the scene.</summary>
+    public bool Is(GameObject other) => IsValid && other is not null && Handle == other.Handle;
+
+    /// <summary>
+    /// True when this is the object with the scene id <paramref name="stableEntityId"/>;
+    /// in OnTouch: <c>if (other.Is("Coin"))</c>.
+    /// </summary>
+    public bool Is(string stableEntityId) =>
+        IsValid && Host!.TryFindEntity(stableEntityId, out var handle) && handle == Handle;
+
+    /// <summary>
+    /// Whether this object's collider touches <paramref name="other"/>'s:
+    /// they overlap or their surfaces meet, whatever moves them.
+    /// </summary>
+    public bool IsTouching(GameObject other)
+    {
+        if (!IsValid || other is null || !other.IsValid || other.Handle == Handle) return false;
+        Span<long> buffer = stackalloc long[32];
+        var count = TouchingHandles(ref buffer);
+        for (var i = 0; i < count; ++i)
+            if (buffer[i] == other.Handle) return true;
+        return false;
+    }
+
+    /// <summary>The objects whose colliders touch this object's collider now.</summary>
+    public IReadOnlyList<GameObject> Touching()
+    {
+        Span<long> buffer = stackalloc long[32];
+        var count = TouchingHandles(ref buffer);
+        var objects = new GameObject[count];
+        for (var i = 0; i < count; ++i) objects[i] = new GameObject(Host, buffer[i]);
+        return objects;
+    }
+
+    /// <summary>
+    /// Fills <paramref name="buffer"/> with the handles this object touches,
+    /// growing it when needed, and returns how many there are; 0 on failure.
+    /// </summary>
+    internal int TouchingHandles(ref Span<long> buffer)
+    {
+        if (Host is null || Handle == 0) return 0;
+        var total = Host.GetTouching(Handle, buffer);
+        if (total > buffer.Length)
+        {
+            buffer = new long[total];
+            total = Host.GetTouching(Handle, buffer);
+        }
+        return System.Math.Clamp(total, 0, buffer.Length);
+    }
+
+    internal GameObject Other(long handle) => new(Host, handle);
+
     internal static GameObject Invalid { get; } = new(null, 0);
 
     internal long EntityHandle => Handle;
@@ -686,9 +738,10 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, float*, float, long, long*, float*, int> Raycast;
 
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, float*, int> GetInputVector;
+    public delegate* unmanaged[Cdecl]<long, long, long*, int, int*, int> GetTouching;
 
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 7;
+    public const int CurrentVersion = 8;
 }
 
 /// <summary>Four-float entity properties; matches the native EntityVectorProperty.</summary>
@@ -1047,6 +1100,17 @@ internal unsafe sealed class NativeScriptHost
     /// <paramref name="entities"/> and returns how many there are in total,
     /// which can exceed the buffer; -1 when the query is not allowed.
     /// </summary>
+    public int GetTouching(long entityHandle, Span<long> entities)
+    {
+        if (Callbacks.GetTouching == null) return -1;
+        var total = 0;
+        fixed (long* buffer = entities)
+        {
+            return Callbacks.GetTouching(ContextHandle, entityHandle, buffer, entities.Length, &total) ==
+                NativeCallbackStatus.Ok ? total : -1;
+        }
+    }
+
     public int QueryBehaviorEntities(byte[] classNameUtf8, Span<long> entities)
     {
         if (Callbacks.QueryBehaviorEntities == null) return -1;

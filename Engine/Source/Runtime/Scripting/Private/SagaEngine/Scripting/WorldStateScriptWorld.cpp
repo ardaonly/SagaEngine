@@ -375,6 +375,18 @@ ScriptRaycastResult WorldStateScriptWorld::Raycast(const ScriptVector3 origin,
     return result;
 }
 
+ScriptEntityListResult WorldStateScriptWorld::Touching(const ScriptEntityHandle entity) const
+{
+    ScriptEntityListResult result;
+    if (Live(entity) == nullptr) return InvalidEntity<ScriptEntityListResult>(entity, "Touching");
+    // Without physics nothing has a collider, so nothing touches.
+    result.succeeded = true;
+    if (physics_ == nullptr) return result;
+    for (const auto other : physics_->Touching(entity))
+        if (other.value != entity.value && Live(other) != nullptr) result.entities.push_back(other);
+    return result;
+}
+
 // ── Lights ─────────────────────────────────────────────────────────────────
 
 ScriptHostOperationResult WorldStateScriptWorld::SetLight(
