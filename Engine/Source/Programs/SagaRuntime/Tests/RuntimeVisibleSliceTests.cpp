@@ -3,6 +3,7 @@
 #include "RuntimeStateStore.h"
 #include "RuntimeUiPromptController.h"
 #include "RuntimeUiSession.h"
+#include "RuntimeScriptSession.h"
 
 #include <gtest/gtest.h>
 
@@ -222,11 +223,24 @@ TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
     UiSubmission overlay;
     SagaRuntimeApp::RuntimeUiSession session;
     ASSERT_TRUE(session.Initialize(ui, input, store, actor.entity, overlay, 640, 360));
+    SagaRuntimeApp::RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(input));
     for (const auto& doc : ui.documents)
     {
         ASSERT_TRUE(store.SetString(actor, "phase", doc.visibilityEqualsAny.front()).Succeeded());
         ASSERT_TRUE(session.PrepareLayout(800, 500, 1.5F, 0.016));
         EXPECT_EQ(session.VisibleDocuments(), std::vector<std::string>{doc.documentId});
+        // State-driven documents, including the start prompt, keep gameplay bindings live.
+        SagaEngine::Input::RawInputFrame raw;
+        raw.keys.push_back({SagaEngine::Input::KeyCode::E, true, false, {}, 1});
+        raw.keys.push_back({SagaEngine::Input::KeyCode::E, false, false, {}, 2});
+        const auto& routed = session.RouteInput(raw, {});
+        ASSERT_EQ(routed.gameplay.keys.size(), 2u);
+        EXPECT_FALSE(routed.wantsTextInput);
+        const auto& actions = port.Poll(routed.gameplay, false, {});
+        EXPECT_EQ(actions.Presses(), (std::vector<std::string>{"Interact"}));
+        EXPECT_TRUE(actions.Released().contains("Interact"));
+        EXPECT_TRUE(actions.Held().empty());
         ASSERT_TRUE(session.SubmitOverlay());
         EXPECT_FALSE(session.SubmitOverlay());
     }

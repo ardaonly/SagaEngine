@@ -33,6 +33,7 @@ struct RawKeyEvent
     bool          repeat;       ///< true = OS auto-repeat (skip for game input, keep for UI)
     ModifierFlags modifiers;    ///< Active modifiers at event time
     uint64_t      timestampUs;  ///< Platform timestamp in microseconds
+    bool          cancelled = false; ///< Synthetic up on ownership loss. Cannot complete a tap.
 };
 
 struct RawMouseMoveEvent
@@ -49,6 +50,7 @@ struct RawMouseButtonEvent
     int32_t     x, y;           ///< Cursor position at click time
     uint8_t     clickCount;     ///< 1 = single, 2 = double
     uint64_t    timestampUs;
+    bool        cancelled = false; ///< Synthetic up on ownership loss. Cannot complete a click.
 };
 
 struct RawMouseScrollEvent

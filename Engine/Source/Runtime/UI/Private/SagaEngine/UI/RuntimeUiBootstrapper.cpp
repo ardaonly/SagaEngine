@@ -4,6 +4,8 @@
 
 #include "SagaEngine/UI/RuntimeUiBootstrapper.h"
 
+#include "UiInputStream.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -81,6 +83,7 @@ struct UiRuntimeContext::Impl
     std::unique_ptr<IUiNamedActionHandlerRegistry> namedActionHandlers;
     std::shared_ptr<IUiEventQueue> eventQueue;
     std::vector<UiRuntimeBootstrapDiagnostic> diagnostics;
+    UiInputStream inputStream;
     bool shutdown = false;
 };
 
@@ -165,6 +168,14 @@ UiInputRoutingResult UiRuntimeContext::SubmitInput(const UiInputEvent& event)
     if (result.uiReceivesInput)
         (void)impl_->backend->SubmitInput(event);
     return result;
+}
+
+const UiInputFrameResult& UiRuntimeContext::RouteInputFrame(
+    const Input::RawInputFrame& raw, const UiInputFrameOptions& options)
+{
+    static const UiInputFrameResult empty;
+    if (!impl_ || impl_->shutdown) return empty;
+    return impl_->inputStream.Route(*this, *impl_->backend, raw, options);
 }
 
 void UiRuntimeContext::SetViewport(UiViewport viewport)
@@ -538,7 +549,7 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
     }
 
     impl->screenManager = CreateUiScreenManager(*impl->backend);
-    impl->inputRouter = CreateUiInputRouter(*impl->screenManager);
+    impl->inputRouter = CreateUiInputRouter(*impl->screenManager, impl->backend.get());
     impl->actionDispatcher = CreateUiActionDispatcher(*impl->screenManager);
 
     for (auto& screen : request.screens)

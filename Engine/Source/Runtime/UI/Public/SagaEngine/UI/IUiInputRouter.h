@@ -89,9 +89,11 @@ public:
 };
 
 class IUiScreenManager;
+class IUiBackend;
 
-/// Resolve modal capture from the screen manager. The manager must outlive the router.
-[[nodiscard]] std::unique_ptr<IUiInputRouter> CreateUiInputRouter(const IUiScreenManager& screens);
+/// Resolve modal capture from the screen manager. Both dependencies must outlive the router.
+[[nodiscard]] std::unique_ptr<IUiInputRouter> CreateUiInputRouter(
+    const IUiScreenManager& screens, const IUiBackend* backend = nullptr);
 
 /// Create the default backend-neutral UI input router.
 [[nodiscard]] std::unique_ptr<IUiInputRouter> CreateUiInputRouter();

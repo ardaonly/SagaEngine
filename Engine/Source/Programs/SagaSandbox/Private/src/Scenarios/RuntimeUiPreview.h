@@ -30,12 +30,10 @@ public:
             viewport.pixelRatio != old.pixelRatio || viewport.Density() != old.Density();
     }
 
-    bool Map(SagaEngine::UI::UiInputEvent& event)
+    void ObservePointer(const SagaEngine::UI::UiInputFrameResult::Pointer& sample)
     {
-        pointer_ = ImVec2(static_cast<float>(event.x), static_cast<float>(event.y));
-        if (!mapping.MapPointer(event.x, event.y)) return false;
-        mapped_ = ImVec2(static_cast<float>(event.x), static_cast<float>(event.y));
-        return true;
+        pointer_ = ImVec2(static_cast<float>(sample.windowX), static_cast<float>(sample.windowY));
+        mapped_ = ImVec2(static_cast<float>(sample.pixelX), static_cast<float>(sample.pixelY));
     }
 
     void Draw(const Saga::WindowMetrics& host, const SagaEngine::UI::UiRuntimeContext& ui,

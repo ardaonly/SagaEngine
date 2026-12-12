@@ -70,6 +70,9 @@ public:
     /// Change the scheme without reloading documents. Unsupported backends opt out.
     [[nodiscard]] virtual bool SetColorScheme(UiColorScheme) { return false; }
 
+    /// True while a focused editable control requests OS text composition.
+    [[nodiscard]] virtual bool WantsTextInput(UiDocumentHandle) const noexcept { return false; }
+
     [[nodiscard]] virtual UiInteractionSnapshot Interaction() const { return {}; }
 
     /// Advance UI animations, layout, and backend state.

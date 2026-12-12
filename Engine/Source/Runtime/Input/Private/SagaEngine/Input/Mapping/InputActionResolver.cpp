@@ -252,14 +252,14 @@ struct InputActionResolver::Poll
     }
 
     void Resolve(size_t pressed = slotCount, bool final = false, bool switching = false,
-                 bool disconnected = false)
+                 bool cancelled = false)
     {
         if (final) stream.routes_.clear();
         Routing routes{stream.routes_, stream.suppressed_, switching, final};
         Sample(maps, {stream.state_, false}, stream.next_, tick, final ? &events : nullptr,
                pressed, &stream.preferredDevice_, &routes);
         Transitions(stream.active_, stream.next_, tick, events, false,
-                    stream.interactions_.Empty() ? nullptr : &stream.interactions_, switching || disconnected);
+                    stream.interactions_.Empty() ? nullptr : &stream.interactions_, switching || cancelled);
         stream.active_.swap(stream.next_);
     }
 
@@ -277,7 +277,7 @@ struct InputActionResolver::Poll
     }
 
     template<class Code>
-    void Set(Code code, bool down)
+    void Set(Code code, bool down, bool cancelled = false)
     {
         if (Slot(code) == slotCount || PhysicalState{stream.state_, false}.Down(code) == down) return;
         if constexpr (std::is_same_v<Code, KeyCode>)
@@ -290,7 +290,7 @@ struct InputActionResolver::Poll
             stream.state_.gamepad.SetButtonDown(code, down);
         }
         if (!down) Rearm(Slot(code));
-        Resolve(down ? Slot(code) : slotCount);
+        Resolve(down ? Slot(code) : slotCount, false, false, cancelled);
     }
 
     GamepadState& Pad(DeviceId id)
@@ -351,14 +351,23 @@ struct InputActionResolver::Poll
             {
             case Type::Key: {
                 const auto& key = raw.keys.at(index);
-                Time(key.timestampUs);
-                if (!key.repeat) Set(key.code, key.pressed);
+                // A revoked press must leave the pending hold queue before time advances.
+                if (key.cancelled) Set(key.code, false, true);
+                else
+                {
+                    Time(key.timestampUs);
+                    if (!key.repeat) Set(key.code, key.pressed);
+                }
                 break;
             }
             case Type::MouseButton: {
                 const auto& mouse = raw.mouseButtons.at(index);
-                Time(mouse.timestampUs);
-                Set(mouse.button, mouse.pressed);
+                if (mouse.cancelled) Set(mouse.button, false, true);
+                else
+                {
+                    Time(mouse.timestampUs);
+                    Set(mouse.button, mouse.pressed);
+                }
                 break;
             }
             case Type::GamepadAxis: {

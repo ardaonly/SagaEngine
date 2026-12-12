@@ -152,7 +152,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         }
         const auto injectedAction = smokeInteractions
             ? InjectedAction(proof.challengeMicrogame, proof.frames) : std::string_view{};
-        const auto& input = render.PollLogicalActions(inputPort, injectedAction);
+        const auto& input = render.PollLogicalActions(inputPort, injectedAction, artifacts.ui ? &ui : nullptr);
         const auto& actions = input.Presses();
         if (render.ConsumeFocusLost())
         {

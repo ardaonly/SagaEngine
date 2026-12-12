@@ -36,7 +36,7 @@ public:
     void Shutdown();
     [[nodiscard]] bool ShouldClose() const noexcept;
     [[nodiscard]] const SagaEngine::Input::InputActionSet& PollLogicalActions(
-        RuntimeScriptInputPort& port, std::string_view injectedAction = {});
+        RuntimeScriptInputPort& port, std::string_view injectedAction = {}, RuntimeUiSession* ui = nullptr);
     [[nodiscard]] bool ConsumeFocusLost() noexcept;
     void ReleaseCursor() noexcept;
     [[nodiscard]] SagaEngine::Render::Backend::IRenderOverlaySubmission*

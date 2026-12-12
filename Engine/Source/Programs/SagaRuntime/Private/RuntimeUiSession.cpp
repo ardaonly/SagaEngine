@@ -111,6 +111,13 @@ bool RuntimeUiSession::Initialize(
     return true;
 }
 
+const UI::UiInputFrameResult& RuntimeUiSession::RouteInput(
+    const SagaEngine::Input::RawInputFrame& raw, const UI::UiInputFrameOptions& options)
+{
+    static const UI::UiInputFrameResult empty;
+    return context_ ? context_->RouteInputFrame(raw, options) : empty;
+}
+
 bool RuntimeUiSession::SetInputDevice(std::string_view device)
 {
     if (!context_ || !ui_ || !input_) return false;

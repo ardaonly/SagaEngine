@@ -226,13 +226,24 @@ bool RuntimeRenderSession::ShouldClose() const noexcept
 { return !impl_->window || impl_->window->ShouldClose(); }
 
 const Input::InputActionSet& RuntimeRenderSession::PollLogicalActions(
-    RuntimeScriptInputPort& port, const std::string_view injectedAction)
+    RuntimeScriptInputPort& port, const std::string_view injectedAction, RuntimeUiSession* ui)
 {
     impl_->window->PollEvents();
     impl_->RefreshSurface();
     impl_->input->PollRawEvents(impl_->raw);
-    // A poll can span both focus loss and regain. Discard that entire batch.
-    return port.Poll(impl_->raw, !impl_->focused || impl_->focusLost, injectedAction);
+    // Discard a poll spanning focus loss and regain before resolving actions.
+    const auto& metrics = impl_->metrics;
+    const bool inactive = !impl_->focused || impl_->focusLost;
+    if (!ui) return port.Poll(impl_->raw, inactive, injectedAction);
+
+    SagaEngine::UI::UiInputFrameOptions options;
+    options.focused = !inactive && metrics.Drawable();
+    options.mapping = SagaEngine::UI::UiViewportMapping::Fit(
+        {metrics.pixelWidth, metrics.pixelHeight}, metrics.width, metrics.height,
+        metrics.pixelWidth, metrics.pixelHeight);
+    const auto& routed = ui->RouteInput(impl_->raw, options);
+    impl_->input->SetTextInputEnabled(routed.wantsTextInput);
+    return port.Poll(routed.gameplay, !options.focused, injectedAction);
 }
 
 bool RuntimeRenderSession::ConsumeFocusLost() noexcept

@@ -45,6 +45,9 @@ public:
         SagaEngine::Render::Backend::IRenderOverlaySubmission& submission,
         std::uint32_t width, std::uint32_t height, float pixelRatio = 1.0F,
         SagaEngine::UI::UiScalePolicy scaling = {});
+    /// Consume one window poll before action resolution. The result is borrowed until the next poll.
+    [[nodiscard]] const SagaEngine::UI::UiInputFrameResult& RouteInput(
+        const SagaEngine::Input::RawInputFrame& raw, const SagaEngine::UI::UiInputFrameOptions& options);
     [[nodiscard]] bool SetInputDevice(std::string_view device);
     [[nodiscard]] bool Render(std::uint32_t width, std::uint32_t height,
                               double deltaSeconds);
