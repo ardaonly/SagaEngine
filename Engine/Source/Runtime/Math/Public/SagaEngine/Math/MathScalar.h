@@ -19,6 +19,7 @@
 #include "SagaEngine/Math/MathConstants.h"
 
 #include <cmath>
+#include <type_traits>
 
 namespace SagaEngine::Math
 {
@@ -74,11 +75,15 @@ template <typename T>
 
 /// Quintic smootherstep — zero first and second derivative at endpoints.
 /// Slightly more expensive but eliminates visible acceleration jumps.
-[[nodiscard]] constexpr float SmootherStep(float t) noexcept
+template<typename T> requires std::is_floating_point_v<T>
+[[nodiscard]] constexpr T SmootherStep(T t) noexcept
 {
-    const float x = Saturate(t);
-    return x * x * x * (x * (x * 6.0f - 15.0f) + 10.0f);
+    const T x = Clamp(t, T(0), T(1));
+    return x * x * x * (x * (x * T(6) - T(15)) + T(10));
 }
+
+// Retain the original float overload for callers passing integer literals.
+[[nodiscard]] constexpr float SmootherStep(float t) noexcept { return SmootherStep<float>(t); }
 
 // ─── Approximate equality ────────────────────────────────────────────────────
 
