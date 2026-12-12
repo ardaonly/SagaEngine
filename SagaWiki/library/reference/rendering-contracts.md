@@ -114,6 +114,14 @@ Normal frame flow does not call global `WaitForIdle`. Per-frame synchronization 
 
 The high-level backend contract follows begin, submit, and end/present semantics. `BeginFrame` establishes the current render target/frame slot and resets per-frame diagnostics. Render constructs or receives a `RenderFrameSnapshot`, culls and orders visible items, builds draw submissions, and submits through the backend. `EndFrame` finalizes/presents and advances lifetime tracking.
 
+### Command recording
+
+`GraphicsCommandList` records engine-level commands: begin and end a render pass, set a pipeline, binding set, vertex buffer or index buffer, set the viewport and scissor, and draw with or without indices. A render pass is described by `GraphicsRenderPassDesc`, which names up to eight color targets and one depth target, each with a load operation (load, clear or don't care) and a store operation. Clearing happens through a pass's load operation; there is no separate clear command. The current swapchain image is the reserved `SwapchainTextureHandle()`, which a backend reports through `GetSwapchainTexture()` and which is invalid when the backend is headless or has no swapchain.
+
+Recording rejects a command that breaks the list's rules and records nothing for it: a command after `Close`, a nested render pass, a draw outside a pass, a draw or binding set without a pipeline, an indexed draw without an index buffer, an empty draw, a vertex slot out of range or an invalid handle. The list counts rejected commands and keeps the last error. Pipeline and index buffer state do not carry across render passes.
+
+`IGraphicsBackend::Submit` takes a closed list during an open frame. It first checks that every target, pipeline, binding set and buffer is still live, then resolves every command to native objects, and only then issues native work. If any step fails, nothing from that list reaches the device and `GetLastSubmitFailure()` names the reason. A headless backend validates the list without drawing.
+
 An invalid phase transition is diagnosed: submit before begin, a second begin, end without begin, stale resource submission, or a submission incompatible with the active frame configuration is rejected. The renderer must not continue by drawing with undefined old state.
 
 Frame data is snapshot-like. Simulation and replication do not expose mutable ECS storage to an asynchronous renderer. A snapshot carries the view family, visible/draw data, stable resource handles, and diagnostics/counters needed for that frame. This establishes a possible render-thread boundary without claiming a dedicated render thread is currently complete.
@@ -175,7 +183,9 @@ Color space is likewise explicit. A procedural fixture using linear-valued RGBA 
 
 The render graph can describe resource uses, passes, dependencies, compilation order, and deterministic dumps. Validation detects duplicate declarations, invalid resource references, incompatible uses, cycles, missing writers/readers where required, and execution of dirty/uncompiled state.
 
-Each pass callback receives an `RGPassContext` that lives only for that callback. It carries the pass name and execution index and deliberately exposes no backend object; GPU work reaches passes through SagaGraphics vocabulary added to that context. The private frame executor brackets graph execution with the backend's frame begin and end.
+Each pass callback receives an `RGPassContext` that lives only for that callback. It carries the pass name, the execution index, the frame's `GraphicsCommandList` through `Commands()`, and the swapchain `TextureHandle` through `SwapchainTexture()`. It deliberately exposes no backend object, so a pass can record work but cannot submit it.
+
+The private frame executor owns one command list per frame. It begins the backend frame, resets the list, runs the graph, closes the list, submits it once, and ends the frame. A list that cannot close because a pass left a render pass open is not submitted, and a submit failure is reported as a skipped frame with its typed reason.
 
 CPU graph compilation and callback order do not by themselves prove native GPU execution, transient aliasing, framebuffer creation, descriptor binding, or synchronization. Private executors bridge graph output to command recording only where implemented and tested. Built-in G-buffer, lighting, shadow, and post-process implementation types remain private even if their configuration is public.
 

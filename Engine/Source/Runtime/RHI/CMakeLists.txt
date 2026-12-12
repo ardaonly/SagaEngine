@@ -8,6 +8,7 @@ saga_add_runtime_module(RHI
         Public/SagaEngine/Graphics/Backend/GraphicsBackend.h
         Public/SagaEngine/Graphics/Bindings/GraphicsBindingTypes.h
         Public/SagaEngine/Graphics/Bindings/GraphicsBindingValidation.h
+        Public/SagaEngine/Graphics/Commands/GraphicsCommandList.h
         Public/SagaEngine/Graphics/Core/GraphicsTypes.h
         Public/SagaEngine/Graphics/Descs/ResourceDescs.h
         Public/SagaEngine/Graphics/Frame/FrameResources.h
@@ -20,7 +21,9 @@ saga_add_runtime_module(RHI
     TARGET SagaGraphicsCore
     SOURCES
         Private/SagaEngine/Graphics/Backend/NullGraphicsBackend.cpp
+        Private/SagaEngine/Graphics/Backend/NullGraphicsBackendCommands.cpp
         Private/SagaEngine/Graphics/Bindings/GraphicsBindingValidation.cpp
+        Private/SagaEngine/Graphics/Commands/GraphicsCommandList.cpp
 )
 
 saga_add_runtime_module(RHI
@@ -37,6 +40,7 @@ saga_add_runtime_module(RHI
         Private/SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackend.cpp
         Private/SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackend.h
         Private/SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackendBindings.cpp
+        Private/SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackendCommands.cpp
         Private/SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackendDiagnostics.cpp
         Private/SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackendFrame.cpp
         Private/SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackendResources.cpp

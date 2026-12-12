@@ -48,3 +48,20 @@ TEST(SagaGraphicsHeaderSmokeTests, GraphicsUmbrellaHeaderIsSelfContained)
     backend.Shutdown();
     EXPECT_FALSE(backend.CreateTexture({}).IsValid());
 }
+
+TEST(SagaGraphicsHeaderSmokeTests, GraphicsUmbrellaHeaderExposesCommandRecording)
+{
+    SagaEngine::Graphics::NullGraphicsBackend backend;
+    ASSERT_TRUE(backend.Initialize({}, {}));
+
+    SagaEngine::Graphics::GraphicsRenderPassDesc pass{};
+    pass.colorCount = 1u;
+    pass.colors[0].target = backend.GetSwapchainTexture();
+    pass.colors[0].load = SagaEngine::Graphics::GraphicsLoadOp::Clear;
+
+    SagaEngine::Graphics::GraphicsCommandList commands;
+    ASSERT_TRUE(commands.BeginRenderPass(pass));
+    ASSERT_TRUE(commands.EndRenderPass());
+    ASSERT_TRUE(commands.Close());
+    EXPECT_TRUE(backend.Submit(commands));
+}

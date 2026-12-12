@@ -100,8 +100,10 @@ public:
     [[nodiscard]] bool Compile();
 
     /// Run the compiled passes in order. Each pass receives a context that
-    /// lives only for its callback.
-    void Execute();
+    /// lives only for its callback and records into @p commands. The caller
+    /// owns the list and submits it after Execute returns.
+    void Execute(Graphics::GraphicsCommandList& commands,
+                 Graphics::TextureHandle swapchainTexture = {});
 
     [[nodiscard]] const RGCompileSnapshot& GetLastCompileSnapshot()
         const noexcept

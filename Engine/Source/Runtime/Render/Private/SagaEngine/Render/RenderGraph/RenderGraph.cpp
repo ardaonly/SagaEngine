@@ -120,7 +120,8 @@ bool RenderGraph::Compile()
     return m_compiledValid;
 }
 
-void RenderGraph::Execute()
+void RenderGraph::Execute(Graphics::GraphicsCommandList& commands,
+                          Graphics::TextureHandle swapchainTexture)
 {
     m_lastExecutionSnapshot = {};
     m_lastExecutionSnapshot.attempted = true;
@@ -156,7 +157,9 @@ void RenderGraph::Execute()
         {
             RGPassContext context(
                 pass->debugName,
-                m_lastExecutionSnapshot.executedPassCount);
+                m_lastExecutionSnapshot.executedPassCount,
+                commands,
+                swapchainTexture);
             pass->execute(context);
         }
         m_lastExecutionSnapshot.passOrder.push_back(pass->debugName);

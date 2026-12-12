@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentGraphicsRuntime.h
-/// @brief Private Diligent runtime frame, upload, and command vocabulary.
+/// @brief Private Diligent runtime frame and upload vocabulary.
 
 #pragma once
 
@@ -139,44 +139,6 @@ private:
     UploadArenaDiagnostics m_diagnostics{};
 };
 
-enum class GraphicsCommandError : std::uint8_t
-{
-    None,
-    FrameNotOpen,
-    RenderPassNotOpen,
-    RenderPassAlreadyOpen,
-    Submitted,
-};
-
-struct GraphicsCommandDiagnostics
-{
-    GraphicsCommandError lastError = GraphicsCommandError::None;
-    std::uint32_t rejectedCommandCount = 0;
-    std::uint32_t drawCount = 0;
-    std::uint32_t indexedDrawCount = 0;
-    std::uint32_t passCount = 0;
-    std::uint32_t submitCount = 0;
-    std::uint32_t presentCount = 0;
-};
-
-struct GraphicsViewport
-{
-    float x = 0.0f;
-    float y = 0.0f;
-    float width = 0.0f;
-    float height = 0.0f;
-    float minDepth = 0.0f;
-    float maxDepth = 1.0f;
-};
-
-struct GraphicsScissor
-{
-    std::int32_t x = 0;
-    std::int32_t y = 0;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-};
-
 struct NativeShaderBindingHandle
 {
     std::uint32_t index = 0;
@@ -211,69 +173,10 @@ struct NativeOverlayBindingView
     }
 };
 
-class GraphicsCommandEncoder;
-
-class GraphicsRenderPassEncoder final
-{
-public:
-    explicit GraphicsRenderPassEncoder(GraphicsCommandEncoder& encoder);
-
-    [[nodiscard]] bool ClearColor(TextureHandle target, const float rgba[4]);
-    [[nodiscard]] bool ClearDepth(TextureHandle target, float depth);
-    [[nodiscard]] bool SetPipeline(PipelineHandle pipeline);
-    [[nodiscard]] bool SetBindingSet(BindingSetHandle bindingSet);
-    [[nodiscard]] bool SetVertexBuffer(BufferHandle buffer);
-    [[nodiscard]] bool SetIndexBuffer(BufferHandle buffer);
-    [[nodiscard]] bool SetViewport(GraphicsViewport viewport);
-    [[nodiscard]] bool SetScissor(GraphicsScissor scissor);
-    [[nodiscard]] bool Draw(std::uint32_t vertexCount);
-    [[nodiscard]] bool DrawIndexed(std::uint32_t indexCount);
-    [[nodiscard]] bool EndRenderPass();
-
-private:
-    GraphicsCommandEncoder* m_encoder = nullptr;
-};
-
-class GraphicsCommandEncoder final
-{
-public:
-    explicit GraphicsCommandEncoder(FrameToken token);
-
-    [[nodiscard]] GraphicsRenderPassEncoder BeginRenderPass();
-    [[nodiscard]] bool TransitionResource(GraphicsHandle resource);
-    [[nodiscard]] bool ClearColor(TextureHandle target, const float rgba[4]);
-    [[nodiscard]] bool ClearDepth(TextureHandle target, float depth);
-    [[nodiscard]] bool SetPipeline(PipelineHandle pipeline);
-    [[nodiscard]] bool SetBindingSet(BindingSetHandle bindingSet);
-    [[nodiscard]] bool SetVertexBuffer(BufferHandle buffer);
-    [[nodiscard]] bool SetIndexBuffer(BufferHandle buffer);
-    [[nodiscard]] bool SetViewport(GraphicsViewport viewport);
-    [[nodiscard]] bool SetScissor(GraphicsScissor scissor);
-    [[nodiscard]] bool Draw(std::uint32_t vertexCount);
-    [[nodiscard]] bool DrawIndexed(std::uint32_t indexCount);
-    [[nodiscard]] bool EndRenderPass();
-    [[nodiscard]] bool Submit();
-    [[nodiscard]] bool Present();
-
-    [[nodiscard]] const FrameToken& Token() const noexcept;
-    [[nodiscard]] GraphicsCommandDiagnostics Diagnostics() const noexcept;
-
-private:
-    [[nodiscard]] bool Reject(GraphicsCommandError error) noexcept;
-    [[nodiscard]] bool RequireFrameOpen() noexcept;
-    [[nodiscard]] bool RequirePassOpen() noexcept;
-
-    FrameToken m_token{};
-    bool m_passOpen = false;
-    bool m_submitted = false;
-    GraphicsCommandDiagnostics m_diagnostics{};
-};
-
 struct GraphicsFrameContext
 {
     FrameToken token{};
     DiligentFrameUploadArena* uploads = nullptr;
-    std::unique_ptr<GraphicsCommandEncoder> commands;
 };
 
 class DiligentGraphicsRuntime final
@@ -297,8 +200,6 @@ public:
 
     [[nodiscard]] GraphicsFrameContext BeginFrame(
         std::uint64_t completedSerial);
-    void Submit(GraphicsCommandEncoder& encoder);
-    void Present(GraphicsCommandEncoder& encoder);
     [[nodiscard]] std::uint64_t DeferredReleaseSerial() const noexcept;
     void RetireCompleted(std::uint64_t completedSerial) noexcept;
 
