@@ -10,7 +10,7 @@
 ///          fails validation, the entire journal is discarded.
 ///
 /// Design rules:
-///   - Deterministic ordering: patches sorted by (entityId, generation,
+///   - Deterministic ordering: patches sorted by (entityId, lifecycle phase,
 ///     componentTypeId) so apply order is identical across all clients.
 ///   - Two-step apply: Validate (pure, no side effects) → Commit
 ///     (deterministic, applies to WorldState).
@@ -30,9 +30,7 @@
 #include <cstring>
 #include <vector>
 
-namespace SagaEngine::Simulation {
-class WorldState;
-} // namespace SagaEngine::Simulation
+#include "SagaEngine/Simulation/WorldStateFwd.h"
 
 namespace SagaEngine::Client::Replication {
 
@@ -128,6 +126,8 @@ enum class ValidateResult : std::uint8_t
     ComponentNotFound,
     GenerationMismatch,
     DataSizeMismatch,
+    InvalidSpawn,
+    Unsorted,
 };
 
 // ─── Patch journal ─────────────────────────────────────────────────────────
@@ -179,7 +179,7 @@ public:
 
     // ─── Deterministic ordering ──────────────────────────────────────────
 
-    /// Sort patches by (entityId ASC, generation ASC, componentTypeId ASC).
+    /// Sort by entity, then spawn, component updates by type, and finally despawn.
     /// Must be called before Validate and Commit.
     void Sort() noexcept;
 

@@ -75,8 +75,8 @@ public:
     // ── Entities ───────────────────────────────────────────────────────────
 
     /// Adds an entity with default transform, state and tint components and
-    /// returns its handle. When `stableId` is already taken the entity is
-    /// still added, but FindEntity keeps returning the first one.
+    /// returns its handle. A new binding can replace a destroyed one.
+    /// If the existing binding is live it keeps the stable ID.
     ScriptEntityHandle AddEntity(std::string stableId, std::string name);
 
     /// Makes `parent` the parent of `child`, so destroying the parent
@@ -139,7 +139,7 @@ public:
 
     // ── ISagaScriptWorld ───────────────────────────────────────────────────
 
-    /// Creates an entity with the stable id "runtime-entity-<handle>".
+    /// Uses "runtime-entity-<handle>" with a suffix on collision.
     [[nodiscard]] ScriptEntityCreateResult CreateEntity(const std::string& name) override;
     [[nodiscard]] ScriptEntityCreateResult FindEntity(const std::string& stableId) const override;
     /// Removes the entity and all its descendants from the WorldState and

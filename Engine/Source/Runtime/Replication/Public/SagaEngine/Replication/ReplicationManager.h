@@ -9,6 +9,7 @@
 #include "SagaEngine/Replication/Interest/InterestArea.h"
 #include "SagaEngine/ECS/Entity.h"
 #include "SagaEngine/ECS/Component.h"
+#include "SagaEngine/Simulation/WorldStateFwd.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -23,7 +24,6 @@
 namespace SagaEngine::Simulation
 {
     class AuthorityManager;
-    class WorldState;
 }
 
 namespace SagaEngine::Replication

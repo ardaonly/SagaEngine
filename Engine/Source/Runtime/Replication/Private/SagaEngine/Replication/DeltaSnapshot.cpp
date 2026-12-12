@@ -66,11 +66,12 @@ void DeltaSnapshotBuilder::AddEntity(const EntityDelta& delta)
     m_pendingDeltas.push_back(delta);
 }
 
-void DeltaSnapshotBuilder::AddTombstone(EntityId entityId)
+void DeltaSnapshotBuilder::AddTombstone(EntityId entityId, ECS::EntityVersion generation)
 {
     EntityDelta tombstone;
     tombstone.entityId    = entityId;
     tombstone.isTombstone = true;
+    tombstone.generation = generation;
     m_pendingDeltas.push_back(std::move(tombstone));
 }
 
@@ -100,7 +101,9 @@ void DeltaSnapshotBuilder::WriteEntityDelta(std::vector<uint8_t>& buf,
 
     if (delta.isTombstone)
     {
-        WriteLE(buf, kTombstoneComponentCount);
+        WriteLE(buf, delta.generation == 0 ? kTombstoneComponentCount : kVersionedTombstoneCount);
+        if (delta.generation != 0)
+            WriteLE(buf, delta.generation);
         return;
     }
 
@@ -200,6 +203,8 @@ bool DeltaSnapshotDecoder::Decode(const uint8_t* data, std::size_t size)
         return false;
     }
 
+    if (size - offset != m_header.payloadBytes || m_header.entityCount > m_header.payloadBytes / 6)
+        return false;
     m_deltas.reserve(m_header.entityCount);
 
     for (uint32_t e = 0; e < m_header.entityCount; ++e)
@@ -219,8 +224,10 @@ bool DeltaSnapshotDecoder::Decode(const uint8_t* data, std::size_t size)
             return false;
         }
 
-        if (componentCount == kTombstoneComponentCount)
+        if (componentCount == kTombstoneComponentCount || componentCount == kVersionedTombstoneCount)
         {
+            if (componentCount == kVersionedTombstoneCount && !ReadLE(data, size, offset, delta.generation))
+                return false;
             delta.isTombstone = true;
             m_deltas.push_back(std::move(delta));
             continue;
@@ -266,7 +273,7 @@ bool DeltaSnapshotDecoder::Decode(const uint8_t* data, std::size_t size)
         m_deltas.push_back(std::move(delta));
     }
 
-    return true;
+    return offset == size;
 }
 
 const DeltaSnapshotHeader& DeltaSnapshotDecoder::GetHeader() const noexcept

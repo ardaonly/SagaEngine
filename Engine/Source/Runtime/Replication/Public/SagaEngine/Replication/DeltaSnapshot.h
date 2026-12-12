@@ -15,7 +15,8 @@
 /// Guarantees:
 ///   - Components not marked dirty since baseline are omitted.
 ///   - New entities always receive a full component dump regardless of dirty state.
-///   - Destroyed entities emit a tombstone record (componentCount=0xFFFF).
+///   - A legacy tombstone (0xFFFF) refers to generation zero only.
+///     For recycled IDs, 0xFFFE is followed by the 16-bit entity generation.
 ///   - If the payload exceeds kMaxSnapshotBytes the builder splits it into
 ///     multiple MTU-safe chunks, each with its own DeltaSnapshotHeader.
 
@@ -36,6 +37,7 @@ namespace SagaEngine::Replication
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 static constexpr uint16_t    kTombstoneComponentCount = 0xFFFF;
+static constexpr uint16_t    kVersionedTombstoneCount = 0xFFFE;
 static constexpr uint32_t    kDeltaSnapshotVersion    = 1;
 static constexpr std::size_t kMaxSnapshotBytes        = 1200;   ///< MTU-safe payload cap
 
@@ -55,9 +57,12 @@ struct EntityDelta
     bool                        isTombstone{false};
     bool                        isNew{false};
     std::vector<ComponentData>  components;
+    ECS::EntityVersion          generation{0};
 
     [[nodiscard]] std::size_t EstimatedWireBytes() const noexcept
     {
+        if (isTombstone)
+            return generation == 0 ? 6 : 8;
         std::size_t total = 6; // entityId(4) + componentCount(2)
         for (const auto& c : components)
             total += 4 + c.bytes.size(); // typeId(2) + len(2) + data
@@ -106,7 +111,7 @@ public:
     static constexpr std::size_t kVersionedHeaderSize = 40;
 
     void AddEntity(const EntityDelta& delta);
-    void AddTombstone(EntityId entityId);
+    void AddTombstone(EntityId entityId, ECS::EntityVersion generation = 0);
 
     /// Finalise and return MTU-split chunks. Each chunk carries a full header.
     [[nodiscard]] std::vector<std::vector<uint8_t>> Finalize();

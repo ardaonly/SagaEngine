@@ -66,7 +66,12 @@ bool PatchJournal::PushSpawn(EntitySpawnPatch patch) noexcept
 {
     if (patchCount_ >= kMaxPatches)
         return false;
-    if (EstimatedBytes() + sizeof(EntitySpawnPatch) > kMaxByteBudget)
+    if (patch.componentCount > kMaxSpawnComponents)
+        return false;
+    auto total = EstimatedBytes() + sizeof(EntitySpawnPatch);
+    for (std::size_t i = 0; i < patch.componentCount; ++i)
+        total += patch.components[i].dataLen;
+    if (total > kMaxByteBudget)
         return false;
 
     Patch& p = patches_[patchCount_++];
@@ -158,15 +163,15 @@ namespace {
 struct PatchSortKey
 {
     std::uint32_t entityId;
-    std::uint32_t generation;
+    std::uint32_t phase;
     std::uint32_t componentTypeId;
 
     bool operator>(const PatchSortKey& other) const noexcept
     {
         if (entityId != other.entityId)
             return entityId > other.entityId;
-        if (generation != other.generation)
-            return generation > other.generation;
+        if (phase != other.phase)
+            return phase > other.phase;
         return componentTypeId > other.componentTypeId;
     }
 };
@@ -176,15 +181,31 @@ PatchSortKey SortKeyOf(const Patch& p) noexcept
     switch (p.type)
     {
         case PatchType::Spawn:
-            return {p.data.spawn.entityId, p.data.spawn.generation, 0};
+            return {p.data.spawn.entityId, 0, 0};
         case PatchType::ComponentWrite:
-            return {p.data.write.entityId, 0, p.data.write.typeId};
+            return {p.data.write.entityId, 1, p.data.write.typeId};
         case PatchType::ComponentRemove:
-            return {p.data.remove.entityId, 0, p.data.remove.typeId};
+            return {p.data.remove.entityId, 1, p.data.remove.typeId};
         case PatchType::Despawn:
-            return {p.data.despawn.entityId, p.data.despawn.generation, 0xFFFFFFFFu};
+            return {p.data.despawn.entityId, 2, 0};
     }
     return {0, 0, 0};
+}
+
+const std::uint8_t* SpawnData(const EntitySpawnPatch::ComponentEntry& entry) noexcept
+{
+    return entry.dataLen <= kMaxInlineComponentData ? entry.inlineData : entry.dataPtr;
+}
+
+ValidateResult CheckComponent(const Simulation::WorldState& world, ECS::ComponentTypeId type,
+                              const std::uint8_t* bytes, std::size_t length) noexcept
+{
+    const auto stride = world.ComponentSize(type);
+    if (!stride || type == ECS::INVALID_COMPONENT_TYPE)
+        return ValidateResult::ComponentNotRegistered;
+    if (!bytes || length != stride)
+        return ValidateResult::DataSizeMismatch;
+    return ValidateResult::Ok;
 }
 
 } // namespace
@@ -214,34 +235,74 @@ void PatchJournal::Sort() noexcept
 
 ValidateResult PatchJournal::Validate(Simulation::WorldState& world) const noexcept
 {
+    // Sorted patches for one entity are adjacent. Resolve its prospective lifetime
+    // without changing the world until every record has passed validation.
+    ECS::EntityId entity = ECS::INVALID_ENTITY_ID;
+    bool spawned = false;
+    bool despawned = false;
     for (std::size_t i = 0; i < patchCount_; ++i)
     {
         const Patch& p = patches_[i];
+        const auto key = SortKeyOf(p);
+        if (i && SortKeyOf(patches_[i - 1]) > key)
+            return ValidateResult::Unsorted;
+        const auto id = key.entityId;
+        if (id == ECS::INVALID_ENTITY_ID)
+            return ValidateResult::EntityNotFound;
+        if (id != entity)
+        {
+            entity = id;
+            spawned = false;
+            despawned = false;
+        }
+        if (despawned)
+            return ValidateResult::EntityNotFound;
+        if (p.type != PatchType::Spawn && !spawned && !world.IsAlive(id))
+            return ValidateResult::EntityNotFound;
+
         switch (p.type)
         {
             case PatchType::Spawn:
-                // Entity must NOT already exist.
-                if (world.IsAlive(p.data.spawn.entityId))
+            {
+                const auto& spawn = p.data.spawn;
+                if (spawned || world.IsAlive(id))
                     return ValidateResult::EntityAlreadyExists;
+                if (spawn.generation > UINT16_MAX ||
+                    !world.CanSpawn({id, static_cast<ECS::EntityVersion>(spawn.generation)}))
+                    return ValidateResult::GenerationMismatch;
+                for (std::size_t c = 0; c < spawn.componentCount; ++c)
+                {
+                    const auto& entry = spawn.components[c];
+                    for (std::size_t prev = 0; prev < c; ++prev)
+                        if (spawn.components[prev].typeId == entry.typeId)
+                            return ValidateResult::InvalidSpawn;
+                    const auto result = CheckComponent(world, entry.typeId, SpawnData(entry), entry.dataLen);
+                    if (result != ValidateResult::Ok)
+                        return result;
+                }
+                spawned = true;
                 break;
-
+            }
             case PatchType::ComponentWrite:
-                // Entity must exist.
-                if (!world.IsAlive(p.data.write.entityId))
-                    return ValidateResult::EntityNotFound;
-                // Type must be registered (checked by AddComponent internally).
+            {
+                const auto& write = p.data.write;
+                const auto result = CheckComponent(world, write.typeId, write.data, write.dataLen);
+                if (result != ValidateResult::Ok)
+                    return result;
                 break;
-
+            }
             case PatchType::ComponentRemove:
-                if (!world.IsAlive(p.data.remove.entityId))
-                    return ValidateResult::EntityNotFound;
                 break;
-
             case PatchType::Despawn:
-                // Entity must exist and generation must match.
-                if (!world.IsAlive(p.data.despawn.entityId))
-                    return ValidateResult::EntityNotFound;
+            {
+                if (spawned)
+                    return ValidateResult::InvalidSpawn;
+                const auto generation = p.data.despawn.generation;
+                if (world.Resolve(id).version != generation)
+                    return ValidateResult::GenerationMismatch;
+                despawned = true;
                 break;
+            }
         }
     }
 
@@ -252,6 +313,10 @@ ValidateResult PatchJournal::Validate(Simulation::WorldState& world) const noexc
 
 ValidateResult PatchJournal::Commit(Simulation::WorldState& world) const noexcept
 {
+    const auto validation = Validate(world);
+    if (validation != ValidateResult::Ok)
+        return validation;
+
     for (std::size_t i = 0; i < patchCount_; ++i)
     {
         const Patch& p = patches_[i];
@@ -259,10 +324,15 @@ ValidateResult PatchJournal::Commit(Simulation::WorldState& world) const noexcep
         {
             case PatchType::Spawn:
             {
-                // Spawn patches are handled by the ECS apply layer which has
-                // access to the ComponentSerializerRegistry.  The journal
-                // validates but delegates actual component writes to the
-                // authority-aware apply function.
+                const auto& spawn = p.data.spawn;
+                if (!world.SpawnEntity({spawn.entityId, static_cast<ECS::EntityVersion>(spawn.generation)}))
+                    return ValidateResult::GenerationMismatch;
+                for (std::size_t c = 0; c < spawn.componentCount; ++c)
+                {
+                    const auto& entry = spawn.components[c];
+                    if (!world.WriteComponentRaw(spawn.entityId, entry.typeId, {SpawnData(entry), entry.dataLen}))
+                        return ValidateResult::DataSizeMismatch;
+                }
                 break;
             }
 
@@ -272,42 +342,9 @@ ValidateResult PatchJournal::Commit(Simulation::WorldState& world) const noexcep
                 if (!world.IsAlive(write.entityId))
                     return ValidateResult::EntityNotFound;
 
-                // Write raw component bytes into the WorldState block.
-                // This uses the raw block API to avoid template instantiation.
-                Simulation::ComponentBlock* block = world.GetBlock(write.typeId);
-                if (!block)
-                {
-                    // Block doesn't exist — component type not registered.
-                    // In a production system this should have been caught in
-                    // Validate, but we guard here as well.
-                    return ValidateResult::ComponentNotRegistered;
-                }
-
-                // Check stride matches.
-                if (block->stride != write.dataLen)
-                {
-                    // Size mismatch — component schema changed.
+                if (!write.data || !world.WriteComponentRaw(write.entityId, write.typeId,
+                        {write.data, write.dataLen}))
                     return ValidateResult::DataSizeMismatch;
-                }
-
-                // Find or create slot for this entity.
-                auto it = block->entityToSlot.find(write.entityId);
-                if (it != block->entityToSlot.end())
-                {
-                    // Overwrite existing component in-place.
-                    std::uint8_t* dest = block->data.data() + it->second * block->stride;
-                    std::memcpy(dest, write.data, write.dataLen);
-                }
-                else
-                {
-                    // Append new component slot.
-                    std::uint32_t slot = static_cast<std::uint32_t>(block->entities.size());
-                    block->entities.push_back(write.entityId);
-                    block->data.resize(block->data.size() + block->stride);
-                    std::uint8_t* dest = block->data.data() + slot * block->stride;
-                    std::memcpy(dest, write.data, write.dataLen);
-                    block->entityToSlot.emplace(write.entityId, slot);
-                }
                 break;
             }
 
@@ -317,38 +354,13 @@ ValidateResult PatchJournal::Commit(Simulation::WorldState& world) const noexcep
                 if (!world.IsAlive(remove.entityId))
                     return ValidateResult::EntityNotFound;
 
-                Simulation::ComponentBlock* block = world.GetBlock(remove.typeId);
-                if (!block)
-                    break;  // Already absent — no-op.
-
-                auto it = block->entityToSlot.find(remove.entityId);
-                if (it == block->entityToSlot.end())
-                    break;  // Already absent — no-op.
-
-                std::uint32_t slot = it->second;
-                std::uint32_t last = static_cast<std::uint32_t>(block->entities.size()) - 1u;
-
-                if (slot != last)
-                {
-                    // Swap-and-pop.
-                    const ECS::EntityId movedEntity = block->entities[last];
-                    block->entities[slot] = movedEntity;
-                    std::uint8_t* dst = block->data.data() + slot * block->stride;
-                    const std::uint8_t* src = block->data.data() + last * block->stride;
-                    std::memcpy(dst, src, block->stride);
-                    block->entityToSlot[movedEntity] = slot;
-                }
-
-                block->entities.pop_back();
-                block->data.resize(block->data.size() - block->stride);
-                block->entityToSlot.erase(it);
+                world.RemoveComponentRaw(remove.entityId, remove.typeId);
                 break;
             }
 
             case PatchType::Despawn:
             {
-                if (world.IsAlive(p.data.despawn.entityId))
-                    world.DestroyEntity(p.data.despawn.entityId);
+                world.DestroyEntity(p.data.despawn.entityId);
                 break;
             }
         }
@@ -360,11 +372,6 @@ ValidateResult PatchJournal::Commit(Simulation::WorldState& world) const noexcep
 ValidateResult PatchJournal::Apply(Simulation::WorldState& world) noexcept
 {
     Sort();
-
-    ValidateResult vr = Validate(world);
-    if (vr != ValidateResult::Ok)
-        return vr;
-
     return Commit(world);
 }
 

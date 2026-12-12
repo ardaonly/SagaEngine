@@ -58,9 +58,7 @@
 #include <functional>
 #include <vector>
 
-namespace SagaEngine::Simulation {
-class WorldState;
-} // namespace SagaEngine::Simulation
+#include "SagaEngine/Simulation/WorldStateFwd.h"
 
 namespace SagaEngine::Client::Replication {
 

@@ -11,14 +11,25 @@ using EntityVersion = uint16_t;
 
 constexpr EntityId INVALID_ENTITY_ID = UINT32_MAX;
 
+/// Identity supplied by a snapshot before binding to a local world.
+struct EntityKey
+{
+    EntityId id{INVALID_ENTITY_ID};
+    EntityVersion version{0};
+};
+
+/// Process-local reference. WorldState::IsValid also checks liveness.
 struct EntityHandle
 {
     EntityId id{INVALID_ENTITY_ID};
     EntityVersion version{0};
-    
-    bool IsValid() const { return id != INVALID_ENTITY_ID; }
-    bool operator==(const EntityHandle& other) const { return id == other.id && version == other.version; }
-    bool operator!=(const EntityHandle& other) const { return !(*this == other); }
+    uint64_t world{0};
+
+    [[nodiscard]] constexpr bool IsValid() const noexcept
+    {
+        return id != INVALID_ENTITY_ID && world != 0;
+    }
+    bool operator==(const EntityHandle&) const = default;
 };
 
 class Entity

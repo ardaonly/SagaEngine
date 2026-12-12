@@ -90,7 +90,9 @@ ScriptEntityHandle WorldStateScriptWorld::AddEntity(std::string stableId, std::s
     world_.AddComponent<EntityStateComponent>(ecs.id);
     world_.AddComponent<TintComponent>(ecs.id);
     const ScriptEntityHandle handle{entities_.size() + 1};
-    byStableId_.emplace(stableId, handle);
+    auto [slot, inserted] = byStableId_.try_emplace(stableId, handle);
+    if (!inserted && !Live(slot->second))
+        slot->second = handle;
     entities_.push_back({ecs, std::move(stableId), std::move(name), {}, false});
     return handle;
 }
@@ -133,8 +135,7 @@ std::string_view WorldStateScriptWorld::Name(const ScriptEntityHandle entity) co
 
 bool WorldStateScriptWorld::IsDestroyed(const ScriptEntityHandle entity) const noexcept
 {
-    return entity.value != 0 && entity.value <= entities_.size() &&
-        entities_[entity.value - 1].destroyed;
+    return entity.value != 0 && entity.value <= entities_.size() && !Live(entity);
 }
 
 const WorldStateScriptWorld::EntityBinding* WorldStateScriptWorld::Live(
@@ -160,7 +161,12 @@ bool WorldStateScriptWorld::Exists(const ScriptEntityHandle entity) const
 ScriptEntityCreateResult WorldStateScriptWorld::CreateEntity(const std::string& name)
 {
     ScriptEntityCreateResult result;
-    result.entity = AddEntity("runtime-entity-" + std::to_string(entities_.size() + 1), name);
+    const auto base = "runtime-entity-" + std::to_string(entities_.size() + 1);
+    auto id = base;
+    // sometimes the scene already got this name
+    for (std::size_t suffix = 1; byStableId_.contains(id); ++suffix)
+        id = base + "-" + std::to_string(suffix);
+    result.entity = AddEntity(std::move(id), name);
     result.succeeded = true;
     if (entityCreated_) entityCreated_(result.entity);
     return result;
@@ -186,7 +192,7 @@ void WorldStateScriptWorld::Destroy(const std::size_t index)
     auto& binding = entities_[index];
     if (binding.destroyed) return;
     binding.destroyed = true;
-    world_.DestroyEntity(binding.ecs.id);
+    (void)world_.DestroyEntity(binding.ecs);
     // Children were added after or before their parent; check every entity.
     for (std::size_t child = 0; child < entities_.size(); ++child)
         if (entities_[child].parent.value == index + 1) Destroy(child);

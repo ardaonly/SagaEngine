@@ -132,6 +132,68 @@ TEST(WorldStateScriptWorldTests, DestroyRemovesTheEntityAndInvalidatesItsHandle)
     EXPECT_EQ(world.StableId(entity), "door");
 }
 
+TEST(WorldStateScriptWorldTests, DestroySubtreeSkipsChildIdReusedOutsideScripting)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto root = world.AddEntity("root", "Root");
+    const auto child = world.AddEntity("child", "Child");
+    ASSERT_TRUE(world.SetParent(child, root));
+    const auto old = world.EcsEntity(child);
+    ASSERT_TRUE(old.has_value());
+    state.DestroyEntity(old->id);
+    const auto replacement = state.CreateEntity();
+    ASSERT_EQ(replacement.id, old->id);
+    ASSERT_FALSE(world.Exists(child));
+
+    ASSERT_TRUE(world.DestroyEntity(root).Succeeded());
+    EXPECT_TRUE(state.IsValid(replacement));
+    EXPECT_EQ(state.EntityCount(), 1U);
+}
+
+TEST(WorldStateScriptWorldTests, StableLookupCanBeReusedWithoutRevivingAnOldHandle)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto first = world.AddEntity("door", "Door");
+    ASSERT_TRUE(world.DestroyEntity(first).Succeeded());
+    const auto replacement = world.AddEntity("door", "New door");
+    EXPECT_EQ(world.Find("door").value, replacement.value);
+    EXPECT_NE(first.value, replacement.value);
+    EXPECT_FALSE(world.Exists(first));
+    EXPECT_FALSE(world.DestroyEntity(first).Succeeded());
+    EXPECT_TRUE(world.Exists(replacement));
+    EXPECT_EQ(world.Name(first), "Door");
+}
+
+TEST(WorldStateScriptWorldTests, GeneratedIdsDoNotShadowSceneObjects)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto authored = world.AddEntity("runtime-entity-2", "Door");
+    const auto created = world.CreateEntity("Light");
+    ASSERT_TRUE(created.Succeeded());
+    EXPECT_EQ(world.Find("runtime-entity-2").value, authored.value);
+    EXPECT_NE(world.StableId(created.entity), "runtime-entity-2");
+    EXPECT_EQ(world.Find(world.StableId(created.entity)).value, created.entity.value);
+}
+
+TEST(WorldStateScriptWorldTests, ReplacingWorldDoesNotRebindScriptObjects)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto door = world.AddEntity("door", "Door");
+    const auto original = world.EcsEntity(door);
+    ASSERT_TRUE(original.has_value());
+    state = Simulation::WorldState::Deserialize(state.Serialize());
+    EXPECT_TRUE(state.IsAlive(original->id));
+    EXPECT_FALSE(world.Exists(door));
+    EXPECT_TRUE(world.IsDestroyed(door));
+    EXPECT_FALSE(world.Find("door").IsValid());
+    EXPECT_FALSE(world.DestroyEntity(door).Succeeded());
+    EXPECT_EQ(state.EntityCount(), 1u);
+}
+
 TEST(WorldStateScriptWorldTests, DestroyTakesTheWholeSubtree)
 {
     Simulation::WorldState state;

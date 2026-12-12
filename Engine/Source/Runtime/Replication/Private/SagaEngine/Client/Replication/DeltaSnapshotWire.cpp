@@ -42,7 +42,8 @@ constexpr const char* kLogTag = "Replication";
 
 // version(4) + serverTick(8) + sequence(8) + ackSequence(8) +
 // entityCount(4) + payloadBytes(4) + schemaVersion(4) = 40 bytes.
-inline constexpr std::size_t kDeltaHeaderSize = 40;
+inline constexpr std::size_t kDeltaHeaderSize = 36;
+inline constexpr std::size_t kSchemaHeaderSize = 40;
 
 // ─── Decode ────────────────────────────────────────────────────────────────
 
@@ -54,7 +55,7 @@ DeltaDecodeResult DecodeDeltaWire(
     DeltaDecodeResult result;
 
     // Bounds check: minimum header size.
-    if (size < kDeltaHeaderSize)
+    if (!data || size < kDeltaHeaderSize)
     {
         result.error = "DeltaSnapshot: payload too small for header";
         return result;
@@ -67,7 +68,8 @@ DeltaDecodeResult DecodeDeltaWire(
     std::uint64_t ackSequence  = ReadLE64(data + 20);
     std::uint32_t entityCount  = ReadLE32(data + 28);
     std::uint32_t payloadBytes = ReadLE32(data + 32);
-    std::uint32_t schemaVer    = (size >= kDeltaHeaderSize) ? ReadLE32(data + 36) : 0;
+    const bool hasSchema = size >= kSchemaHeaderSize && size - kSchemaHeaderSize == payloadBytes;
+    const std::uint32_t schemaVer = hasSchema ? ReadLE32(data + kDeltaHeaderSize) : 0;
 
     // Version check.
     if (version != kDeltaWireVersion)
@@ -98,10 +100,10 @@ DeltaDecodeResult DecodeDeltaWire(
     }
 
     // Verify declared payload fits within actual data.
-    std::size_t payloadOffset = kDeltaHeaderSize;
-    if (payloadOffset + payloadBytes > size)
+    const std::size_t payloadOffset = hasSchema ? kSchemaHeaderSize : kDeltaHeaderSize;
+    if (payloadOffset + payloadBytes != size)
     {
-        result.error = "DeltaSnapshot: declared payload exceeds available data";
+        result.error = "DeltaSnapshot: declared payload size mismatch";
         return result;
     }
 
@@ -140,8 +142,19 @@ DeltaDecodeResult DecodeDeltaWire(
         entity.entityId = entityId;
 
         // Tombstone check.
-        if (compCount == kWireTombstoneMarker)
+        if (compCount == kWireTombstoneMarker || compCount == kWireVersionedTombstoneMarker)
         {
+            if (compCount == kWireVersionedTombstoneMarker)
+            {
+                if (remaining < 2)
+                {
+                    result.error = "DeltaSnapshot: truncated tombstone generation";
+                    return result;
+                }
+                entity.generation = ReadLE16(payload + bytesConsumed);
+                bytesConsumed += 2;
+                remaining -= 2;
+            }
             entity.isTombstone = true;
             result.decoded.entities.push_back(std::move(entity));
             continue;

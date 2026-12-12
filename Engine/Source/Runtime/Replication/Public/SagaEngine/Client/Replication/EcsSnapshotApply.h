@@ -24,10 +24,6 @@
 #include <cstdint>
 #include <functional>
 
-namespace SagaEngine::Simulation {
-class WorldState;
-} // namespace SagaEngine::Simulation
-
 namespace SagaEngine::Client::Replication {
 
 // ─── Authority enum ────────────────────────────────────────────────────────
@@ -55,7 +51,11 @@ enum class ReplicationAuthority : std::uint8_t
 class AuthorityTable
 {
 public:
-    AuthorityTable() = default;
+    constexpr AuthorityTable() noexcept
+    {
+        for (auto& entry : table_)
+            entry = static_cast<std::uint8_t>(ReplicationAuthority::ClientOnly);
+    }
 
     /// Maximum component type ID the table supports.
     static constexpr std::uint32_t kMaxComponentTypes = 1024;

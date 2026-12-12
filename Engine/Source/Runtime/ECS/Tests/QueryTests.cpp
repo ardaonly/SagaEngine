@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/ECS/Query.h"
-#include "SagaEngine/Simulation/WorldState.h"
+#include "SagaEngine/ECS/WorldState.h"
 
 #include <gtest/gtest.h>
 
@@ -17,7 +17,7 @@ TEST(QueryTests, RegisteredTypesAndNumericIdsSelectTheSameLiveEntities)
         registry.Register<QueryPosition>(0x71700001, "QueryPosition");
     if (!registry.IsRegistered<QueryVisible>())
         registry.Register<QueryVisible>(0x71700002, "QueryVisible");
-    Simulation::WorldState world;
+    WorldState world;
     const auto first = world.CreateEntity().id;
     const auto second = world.CreateEntity().id;
     const auto third = world.CreateEntity().id;
@@ -46,7 +46,7 @@ TEST(QueryTests, RegisteredTypesAndNumericIdsSelectTheSameLiveEntities)
 
 TEST(QueryTests, EmptyRequirementsFollowEntityLifetime)
 {
-    Simulation::WorldState world;
+    WorldState world;
     Query query(&world);
     EXPECT_TRUE(query.Execute().empty());
     const auto first = world.CreateEntity().id;

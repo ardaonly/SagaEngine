@@ -163,6 +163,103 @@ TEST_F(SimulationTest, WorldState_DestroyedIdGetsRecycledWithNewVersion)
     EXPECT_TRUE(world.IsValid(h2));
 }
 
+TEST_F(SimulationTest, HandlesCannotCrossWorldsOrRecycledSlots)
+{
+    SagaEngine::Simulation::WorldState a, b;
+    const auto first = a.CreateEntity();
+    const auto foreign = b.CreateEntity();
+    ASSERT_EQ(first.id, foreign.id);
+    ASSERT_EQ(first.version, foreign.version);
+    EXPECT_NE(first, foreign);
+    EXPECT_FALSE(a.IsValid(foreign));
+    ASSERT_TRUE(a.DestroyEntity(first));
+    EXPECT_FALSE(a.Resolve(first.id).IsValid());
+    const auto current = a.CreateEntity();
+    ASSERT_EQ(first.id, current.id);
+    const auto other = b.CreateEntity();
+    ASSERT_TRUE(b.DestroyEntity(foreign));
+    const auto sameSlot = b.CreateEntity();
+    ASSERT_EQ(current.version, sameSlot.version);
+    ASSERT_EQ(current.id, sameSlot.id);
+    a.AddComponent<HealthComponent>(current, {75, 100});
+    const auto& read = a;
+    for (const auto invalid : {first, sameSlot, other, SagaEngine::ECS::EntityHandle{}})
+    {
+        EXPECT_FALSE(a.IsValid(invalid));
+        EXPECT_FALSE(a.DestroyEntity(invalid));
+        EXPECT_FALSE(a.HasComponent<HealthComponent>(invalid));
+        EXPECT_EQ(a.GetComponent<HealthComponent>(invalid), nullptr);
+        EXPECT_EQ(read.GetComponent<HealthComponent>(invalid), nullptr);
+        EXPECT_THROW(a.AddComponent<HealthComponent>(invalid), std::logic_error);
+        a.RemoveComponent<HealthComponent>(invalid);
+    }
+    ASSERT_TRUE(a.HasComponent<HealthComponent>(current));
+    EXPECT_EQ(read.GetComponent<HealthComponent>(current)->current, 75);
+    a.RemoveComponent<HealthComponent>(current);
+    EXPECT_FALSE(a.HasComponent<HealthComponent>(current));
+}
+
+TEST_F(SimulationTest, CopiesAndSavedWorldsHaveLocalHandlesButIdenticalState)
+{
+    using SagaEngine::Simulation::WorldState;
+    WorldState world;
+    const auto entity = world.CreateEntity();
+    world.AddComponent<HealthComponent>(entity, {13, 100});
+    const auto bytes = world.Serialize();
+    const auto copy = world;
+    const auto restored = WorldState::Deserialize(bytes);
+    WorldState assigned;
+    const auto previous = assigned.CreateEntity();
+    assigned = world;
+    EXPECT_FALSE(assigned.IsValid(previous));
+    for (const WorldState* other : {&copy, &restored, &std::as_const(assigned)})
+    {
+        EXPECT_FALSE(other->IsValid(entity));
+        const auto local = other->Resolve(entity.id);
+        ASSERT_TRUE(other->IsValid(local));
+        EXPECT_FALSE(world.IsValid(local));
+        EXPECT_EQ(other->Serialize(), bytes);
+        EXPECT_EQ(other->Hash(), world.Hash());
+    }
+    EXPECT_NE(copy.Resolve(entity.id), restored.Resolve(entity.id));
+}
+
+TEST_F(SimulationTest, HandlesFollowMovesAndNeverReviveInMovedFromWorld)
+{
+    SagaEngine::Simulation::WorldState source, target;
+    const auto original = source.CreateEntity();
+    const auto previous = target.CreateEntity();
+    auto moved = std::move(source);
+    EXPECT_TRUE(moved.IsValid(original));
+    EXPECT_EQ(source.EntityCount(), 0u);
+    EXPECT_NE(source.CreateEntity(), original);
+    target = std::move(moved);
+    EXPECT_TRUE(target.IsValid(original));
+    EXPECT_FALSE(target.IsValid(previous));
+    EXPECT_EQ(moved.EntityCount(), 0u);
+    EXPECT_NE(moved.CreateEntity(), original);
+}
+
+TEST_F(SimulationTest, DraftHandlesCannotEscapeOrReplaceTheOriginalWorld)
+{
+    SagaEngine::Simulation::WorldState world;
+    const auto original = world.CreateEntity();
+    SagaEngine::ECS::EntityHandle draftHandle;
+    ASSERT_TRUE(world.TryUpdate([&](auto& draft) {
+        draftHandle = draft.CreateEntity();
+        return true;
+    }));
+    EXPECT_FALSE(world.IsValid(draftHandle));
+    EXPECT_TRUE(world.IsAlive(draftHandle.id));
+    EXPECT_TRUE(world.IsValid(original));
+    EXPECT_FALSE(world.TryUpdate([](auto& draft) {
+        draft = SagaEngine::Simulation::WorldState{};
+        return true;
+    }));
+    EXPECT_TRUE(world.IsValid(original));
+    EXPECT_EQ(world.EntityCount(), 2u);
+}
+
 TEST_F(SimulationTest, WorldState_DestroyNonAliveEntityIsNoop)
 {
     SagaEngine::Simulation::WorldState world;

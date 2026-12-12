@@ -5,10 +5,7 @@
 namespace SagaEngine::ECS
 {
 
-Entity::Entity()
-    : m_Handle{INVALID_ENTITY_ID, 0}
-{
-}
+Entity::Entity() = default;
 
 Entity::Entity(EntityHandle handle)
     : m_Handle(handle)
@@ -17,8 +14,7 @@ Entity::Entity(EntityHandle handle)
 
 void Entity::Invalidate()
 {
-    m_Handle.id = INVALID_ENTITY_ID;
-    m_Handle.version = 0;
+    m_Handle = {};
 }
 
 } // namespace SagaEngine::ECS

@@ -104,5 +104,6 @@ saga_register_module_tests(Replication
         Tests/CommandCodecTests.cpp
         Tests/ComponentDirtyMaskTests.cpp
         Tests/InterestTests.cpp
+        Tests/EcsMutationTests.cpp
         Tests/ReplicationTests.cpp
 )

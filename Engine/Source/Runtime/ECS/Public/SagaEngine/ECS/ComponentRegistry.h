@@ -83,6 +83,9 @@ public:
     /// @throws std::logic_error if the type has not been registered.
     [[nodiscard]] ComponentTypeId GetId(std::type_index type) const;
 
+    /// Byte size of a registered component, or zero for an unknown ID.
+    [[nodiscard]] std::size_t GetSize(ComponentTypeId id) const noexcept;
+
     /// Return the human-readable name for a type ID, or "<unknown>".
     [[nodiscard]] std::string_view GetName(ComponentTypeId id) const noexcept;
 
@@ -105,7 +108,7 @@ private:
 
     mutable std::mutex                                    m_mutex;
     std::unordered_map<std::type_index, ComponentTypeId>  m_typeToId; ///< type → stable ID
-    std::unordered_map<ComponentTypeId, std::type_index>  m_idToType; ///< stable ID → type
+    std::unordered_map<ComponentTypeId, std::size_t>      m_idToSize;
     std::unordered_map<ComponentTypeId, std::string>      m_idToName; ///< stable ID → debug name
 };
 
@@ -130,7 +133,7 @@ void ComponentRegistry::Register(ComponentTypeId id, std::string_view name)
         throw std::logic_error("ComponentRegistry: type already registered");
     }
 
-    if (m_idToType.contains(id))
+    if (m_idToSize.contains(id))
     {
         LOG_ERROR("ComponentRegistry",
             "ID %u already taken by '%s', cannot register '%.*s'.",
@@ -140,7 +143,7 @@ void ComponentRegistry::Register(ComponentTypeId id, std::string_view name)
     }
 
     m_typeToId.emplace(ti, id);
-    m_idToType.emplace(id, ti);
+    m_idToSize.emplace(id, sizeof(T));
     m_idToName.emplace(id, std::string(name));
 
     LOG_INFO("ComponentRegistry", "Registered '%.*s' → id=%u",

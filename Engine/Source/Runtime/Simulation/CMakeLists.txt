@@ -14,7 +14,6 @@ saga_add_runtime_module(Simulation
         Private/SagaEngine/Simulation/Deterministic.cpp
         Private/SagaEngine/Simulation/SimulationTick.cpp
         Private/SagaEngine/Simulation/WorldPartitionSystem.cpp
-        Private/SagaEngine/Simulation/WorldState.cpp
         Public/SagaEngine/Animation/AnimationClip.h
         Public/SagaEngine/Animation/PoseEvaluator.h
         Public/SagaEngine/Animation/Skeleton.h
@@ -26,6 +25,7 @@ saga_add_runtime_module(Simulation
         Public/SagaEngine/Simulation/SimulationTick.h
         Public/SagaEngine/Simulation/WorldPartitionSystem.h
         Public/SagaEngine/Simulation/WorldState.h
+        Public/SagaEngine/Simulation/WorldStateFwd.h
 )
 
 saga_register_module_tests(Simulation

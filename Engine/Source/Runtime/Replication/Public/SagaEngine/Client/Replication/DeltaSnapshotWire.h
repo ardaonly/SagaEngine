@@ -9,11 +9,11 @@
 ///          malicious payloads are rejected before they reach the ECS.
 ///
 /// Wire format (must match server-side DeltaSnapshotBuilder::Finalize):
-///   [DeltaSnapshotHeader: 40 bytes]
+///   [DeltaSnapshotHeader: 36 bytes, 40 with schemaVersion]
 ///     version(4) | serverTick(8) | sequence(8) | ackSequence(8) |
 ///     entityCount(4) | payloadBytes(4) | schemaVersion(4)
 ///   [Per Entity:]
-///     entityId(4) | componentCount(2)  -- 0xFFFF = tombstone
+///     entityId(4) | componentCount(2)  -- 0xFFFF = generation zero, 0xFFFE = tombstone + generation(2)
 ///     [Per Component:]
 ///       typeId(2) | dataLen(2) | data[N]
 
@@ -43,6 +43,7 @@ inline constexpr std::uint32_t kMaxDeltaPayloadBytes = 256 * 1024;
 
 /// Tombstone component count marker in wire format.
 inline constexpr std::uint16_t kWireTombstoneMarker = 0xFFFF;
+inline constexpr std::uint16_t kWireVersionedTombstoneMarker = 0xFFFE;
 
 // ─── Decoded entity delta ──────────────────────────────────────────────────
 
@@ -62,6 +63,7 @@ struct EntityDeltaRecord
         std::uint16_t   dataLen = 0;
     };
     std::vector<ComponentRef> components;
+    std::uint16_t generation = 0;
 };
 
 // ─── Decoded delta snapshot ────────────────────────────────────────────────

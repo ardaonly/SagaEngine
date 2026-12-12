@@ -417,7 +417,7 @@
             ${SAGA_CSHARP_GAMEPLAY_PROOF_TEST_SOURCE}
             ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/ComponentRegistration.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/ComponentRegistry.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Simulation/Private/SagaEngine/Simulation/WorldState.cpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/WorldState.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHost.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCallbacks.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCoreClr.cpp

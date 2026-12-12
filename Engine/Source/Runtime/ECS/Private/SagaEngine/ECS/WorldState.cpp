@@ -2,36 +2,134 @@
 /// @file WorldState.cpp
 /// @brief WorldState method implementations.
 
-#include "SagaEngine/Simulation/WorldState.h"
+#include "SagaEngine/ECS/WorldState.h"
 #include "SagaEngine/Core/Log/Log.h"
 
 #include <algorithm>
+#include <atomic>
+#include <exception>
+#include <utility>
 #include <cstring>
+#include <functional>
 #include <stdexcept>
 
-namespace SagaEngine::Simulation {
+namespace SagaEngine::ECS {
 
 // ─── Entity lifecycle ──────────────────────────────────────────────────────────
 
+uint64_t WorldState::NextWorldId() noexcept
+{
+    static std::atomic<uint64_t> next{1};
+    const auto id = next.fetch_add(1, std::memory_order_relaxed);
+    if (id == 0)
+        std::terminate();
+    return id;
+}
+
+WorldState::WorldState(const WorldState& other)
+    : m_alive(other.m_alive), m_versions(other.m_versions), m_freeList(other.m_freeList),
+      m_nextId(other.m_nextId), m_blocks(other.m_blocks)
+{
+}
+
+WorldState& WorldState::operator=(const WorldState& other)
+{
+    if (this != &other)
+        *this = WorldState(other);
+    return *this;
+}
+
+WorldState::WorldState(WorldState&& other) noexcept
+{
+    std::swap(m_worldId, other.m_worldId);
+    SwapStorage(other);
+}
+
+WorldState& WorldState::operator=(WorldState&& other) noexcept
+{
+    if (this != &other)
+    {
+        WorldState incoming(std::move(other));
+        std::swap(m_worldId, incoming.m_worldId);
+        SwapStorage(incoming);
+    }
+    return *this;
+}
+
+void WorldState::SwapStorage(WorldState& other) noexcept
+{
+    m_alive.swap(other.m_alive);
+    m_versions.swap(other.m_versions);
+    m_freeList.swap(other.m_freeList);
+    std::swap(m_nextId, other.m_nextId);
+    m_blocks.swap(other.m_blocks);
+}
+
 EntityHandle WorldState::CreateEntity()
 {
-    EntityId id;
-
     if (!m_freeList.empty())
     {
-        id = m_freeList.back();
+        const EntityId id = m_freeList.back();
+        m_alive.insert(id);
         m_freeList.pop_back();
-    }
-    else
-    {
-        id = m_nextId++;
+        return {id, static_cast<EntityVersion>(m_versions.at(id)), m_worldId};
     }
 
-    EnsureVersionCapacity(id);
+    // Imported IDs can be sparse. Only advance the local cursor past occupied or retired slots.
+    while (m_nextId != INVALID_ENTITY_ID && (IsAlive(m_nextId) || m_versions.contains(m_nextId)))
+        ++m_nextId;
+    if (m_nextId == INVALID_ENTITY_ID)
+        throw std::overflow_error("WorldState: entity IDs exhausted");
+    m_alive.insert(m_nextId);
+    return {m_nextId++, 0, m_worldId};
+}
 
+bool WorldState::EnsureEntity(EntityId id)
+{
+    if (id == INVALID_ENTITY_ID)
+        return false;
+    if (IsAlive(id))
+        return true;
+    const auto it = m_versions.find(id);
+    if (it != m_versions.end() && it->second > UINT16_MAX)
+        return false;
     m_alive.insert(id);
+    if (it != m_versions.end())
+        std::erase(m_freeList, id);
+    return true;
+}
 
-    return EntityHandle{ id, m_versions[id] };
+bool WorldState::CanSpawn(EntityKey key) const noexcept
+{
+    if (key.id == INVALID_ENTITY_ID || IsAlive(key.id))
+        return false;
+    const auto it = m_versions.find(key.id);
+    return it == m_versions.end() || it->second == key.version;
+}
+
+bool WorldState::SpawnEntity(EntityKey key)
+{
+    if (!CanSpawn(key))
+        return false;
+    if (key.version != 0)
+        m_versions.try_emplace(key.id, key.version);
+    return EnsureEntity(key.id);
+}
+
+EntityHandle WorldState::Resolve(EntityId id) const noexcept
+{
+    if (!IsAlive(id))
+        return {};
+    const auto it = m_versions.find(id);
+    return {id, it == m_versions.end() ? EntityVersion{} : static_cast<EntityVersion>(it->second), m_worldId};
+}
+
+bool WorldState::DestroyEntity(EntityHandle handle)
+{
+    if (!IsValid(handle))
+        return false;
+    DestroyEntity(handle.id);
+    return true;
 }
 
 void WorldState::DestroyEntity(EntityId id)
@@ -46,10 +144,8 @@ void WorldState::DestroyEntity(EntityId id)
     m_alive.erase(id);
 
     // Bump generation so stale handles become invalid.
-    EnsureVersionCapacity(id);
-    ++m_versions[id];
-
-    m_freeList.push_back(id);
+    if (++m_versions[id] <= UINT16_MAX)
+        m_freeList.push_back(id);
 }
 
 bool WorldState::IsAlive(EntityId id) const noexcept
@@ -59,9 +155,7 @@ bool WorldState::IsAlive(EntityId id) const noexcept
 
 bool WorldState::IsValid(EntityHandle handle) const noexcept
 {
-    if (!IsAlive(handle.id)) return false;
-    if (handle.id >= static_cast<EntityId>(m_versions.size())) return false;
-    return m_versions[handle.id] == handle.version;
+    return handle.world == m_worldId && Resolve(handle.id) == handle;
 }
 
 // ─── Query ─────────────────────────────────────────────────────────────────────
@@ -113,7 +207,7 @@ const ComponentBlock* WorldState::GetBlock(ComponentTypeId id) const noexcept
     return it != m_blocks.end() ? &it->second : nullptr;
 }
 
-ComponentBlock* WorldState::GetBlock(ComponentTypeId id) noexcept
+ComponentBlock* WorldState::FindMutableBlock(ComponentTypeId id) noexcept
 {
     const auto it = m_blocks.find(id);
     return it != m_blocks.end() ? &it->second : nullptr;
@@ -197,9 +291,8 @@ std::vector<uint8_t> WorldState::Serialize() const
     for (EntityId eid : sortedEntities)
     {
         writeU32(eid);
-        const EntityVersion ver = (eid < static_cast<EntityId>(m_versions.size()))
-                                  ? m_versions[eid] : 0u;
-        writeU16(ver);
+        const auto it = m_versions.find(eid);
+        writeU16(it == m_versions.end() ? EntityVersion{} : static_cast<EntityVersion>(it->second));
     }
 
     // Component section.
@@ -235,7 +328,7 @@ WorldState WorldState::Deserialize(std::span<const uint8_t> bytes)
 
     const auto checkRemaining = [&](std::size_t needed)
     {
-        if (offset + needed > bytes.size())
+        if (needed > bytes.size() - offset)
             throw std::runtime_error("WorldState::Deserialize: truncated input");
     };
 
@@ -278,13 +371,8 @@ WorldState WorldState::Deserialize(std::span<const uint8_t> bytes)
         const EntityId eid        = readU32();
         const EntityVersion eVer  = readU16();
 
-        state.EnsureVersionCapacity(eid);
-        state.m_versions[eid] = eVer;
-        state.m_alive.insert(eid);
-
-        // Keep m_nextId past all deserialized IDs so new creates don't collide.
-        if (eid >= state.m_nextId)
-            state.m_nextId = eid + 1;
+        if (!state.SpawnEntity({eid, eVer}))
+            throw std::runtime_error("WorldState::Deserialize: invalid entity ID");
     }
 
     // Component section.
@@ -294,18 +382,20 @@ WorldState WorldState::Deserialize(std::span<const uint8_t> bytes)
         const uint32_t        stride   = readU32();
         const uint32_t        instCount = readU32();
 
-        ComponentBlock& block = state.GetOrCreateBlock(tid, stride);
+        if (state.GetBlock(tid))
+            throw std::runtime_error("WorldState::Deserialize: duplicate component block");
+        const auto* block = state.GetOrCreateBlock(tid, stride);
+        if (!block)
+            throw std::runtime_error("WorldState::Deserialize: invalid component block");
 
         for (uint32_t i = 0; i < instCount; ++i)
         {
             const EntityId eid = readU32();
             checkRemaining(stride);
 
-            const uint32_t slot = static_cast<uint32_t>(block.entities.size());
-            block.entities.push_back(eid);
-            block.data.resize(block.data.size() + stride);
-            std::memcpy(block.data.data() + slot * stride, bytes.data() + offset, stride);
-            block.entityToSlot.emplace(eid, slot);
+            if (block->entityToSlot.contains(eid) ||
+                !state.WriteComponentRaw(eid, tid, bytes.subspan(offset, stride)))
+                throw std::runtime_error("WorldState::Deserialize: invalid component instance");
 
             offset += stride;
         }
@@ -345,55 +435,108 @@ uint32_t WorldState::TotalComponents() const noexcept
 
 // ─── Private helpers ───────────────────────────────────────────────────────────
 
-ComponentBlock& WorldState::GetOrCreateBlock(ComponentTypeId id, std::size_t stride)
+std::size_t WorldState::ComponentSize(ComponentTypeId type) const noexcept
 {
-    auto it = m_blocks.find(id);
-    if (it != m_blocks.end())
-        return it->second;
+    const auto* block = GetBlock(type);
+    return block ? block->stride : ComponentRegistry::Instance().GetSize(type);
+}
 
-    ComponentBlock block;
+ComponentBlock* WorldState::GetOrCreateBlock(ComponentTypeId id, std::size_t stride)
+{
+    if (!stride || stride > UINT32_MAX || id == INVALID_COMPONENT_TYPE)
+        return nullptr;
+    if (auto* existing = FindMutableBlock(id))
+        return existing->stride == stride ? existing : nullptr;
+
+    const auto registeredSize = ComponentRegistry::Instance().GetSize(id);
+    if (registeredSize && registeredSize != stride)
+        return nullptr;
+
+    auto& block = m_blocks.try_emplace(id).first->second;
     block.typeId = id;
     block.stride = stride;
-    return m_blocks.emplace(id, std::move(block)).first->second;
-}
-
-ComponentBlock& WorldState::GetOrCreateBlockRaw(ComponentTypeId id, std::size_t stride)
-{
-    return GetOrCreateBlock(id, stride);
-}
-
-void WorldState::EnsureVersionCapacity(EntityId id)
-{
-    if (static_cast<std::size_t>(id) >= m_versions.size())
-        m_versions.resize(static_cast<std::size_t>(id) + 1, 0);
+    return &block;
 }
 
 void WorldState::StripAllComponents(EntityId id)
 {
-    for (auto& [tid, block] : m_blocks)
-    {
-        const auto it = block.entityToSlot.find(id);
-        if (it == block.entityToSlot.end()) continue;
-
-        const uint32_t slot = it->second;
-        const uint32_t last = static_cast<uint32_t>(block.entities.size()) - 1u;
-
-        if (slot != last)
-        {
-            const EntityId movedEntity = block.entities[last];
-            block.entities[slot] = movedEntity;
-
-            uint8_t* dst = block.data.data() + slot * block.stride;
-            const uint8_t* src = block.data.data() + last * block.stride;
-            std::memcpy(dst, src, block.stride);
-
-            block.entityToSlot[movedEntity] = slot;
-        }
-
-        block.entities.pop_back();
-        block.data.resize(block.data.size() - block.stride);
-        block.entityToSlot.erase(it);
-    }
+    for (auto& [type, block] : m_blocks)
+        RemoveFromBlock(block, id);
 }
 
-} // namespace SagaEngine::Simulation
+uint8_t* WorldState::WriteComponentRaw(EntityId entity, ComponentTypeId type,
+                                       std::span<const uint8_t> bytes)
+{
+    if (!IsAlive(entity) || bytes.empty())
+        return nullptr;
+    auto* storage = GetOrCreateBlock(type, bytes.size());
+    if (!storage)
+        return nullptr;
+    auto& block = *storage;
+
+    const auto existing = block.entityToSlot.find(entity);
+    if (existing != block.entityToSlot.end())
+    {
+        auto* dest = block.data.data() + existing->second * block.stride;
+        std::memmove(dest, bytes.data(), bytes.size());
+        return dest;
+    }
+
+    // The caller may be copying a component from another entity in this block.
+    std::vector<uint8_t> copy;
+    if (!block.data.empty() && !std::less<>{}(bytes.data(), block.data.data()) &&
+        std::less<>{}(bytes.data(), block.data.data() + block.data.size()))
+    {
+        copy.assign(bytes.begin(), bytes.end());
+        bytes = copy;
+    }
+
+    const auto slot = static_cast<uint32_t>(block.entities.size());
+    const auto offset = block.data.size();
+    block.entities.push_back(entity);
+    try
+    {
+        block.data.insert(block.data.end(), bytes.begin(), bytes.end());
+        block.entityToSlot.emplace(entity, slot);
+    }
+    catch (...)
+    {
+        block.data.resize(offset);
+        block.entities.pop_back();
+        throw;
+    }
+    return block.data.data() + offset;
+}
+
+void WorldState::RemoveComponentRaw(EntityId entity, ComponentTypeId type)
+{
+    if (auto* block = FindMutableBlock(type))
+        RemoveFromBlock(*block, entity);
+}
+
+void WorldState::RemoveFromBlock(ComponentBlock& block, EntityId id)
+{
+    const auto it = block.entityToSlot.find(id);
+    if (it == block.entityToSlot.end()) return;
+
+    const uint32_t slot = it->second;
+    const uint32_t last = static_cast<uint32_t>(block.entities.size()) - 1u;
+
+    if (slot != last)
+    {
+        const EntityId movedEntity = block.entities[last];
+        block.entities[slot] = movedEntity;
+
+        uint8_t* dst = block.data.data() + slot * block.stride;
+        const uint8_t* src = block.data.data() + last * block.stride;
+        std::memcpy(dst, src, block.stride);
+
+        block.entityToSlot[movedEntity] = slot;
+    }
+
+    block.entities.pop_back();
+    block.data.resize(block.data.size() - block.stride);
+    block.entityToSlot.erase(it);
+}
+
+} // namespace SagaEngine::ECS

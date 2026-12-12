@@ -30,6 +30,13 @@ ComponentTypeId ComponentRegistry::GetId(std::type_index type) const
     return it->second;
 }
 
+std::size_t ComponentRegistry::GetSize(ComponentTypeId id) const noexcept
+{
+    std::lock_guard lock(m_mutex);
+    const auto it = m_idToSize.find(id);
+    return it == m_idToSize.end() ? 0 : it->second;
+}
+
 std::string_view ComponentRegistry::GetName(ComponentTypeId id) const noexcept
 {
     std::lock_guard lock(m_mutex);
@@ -46,7 +53,7 @@ std::string_view ComponentRegistry::GetName(ComponentTypeId id) const noexcept
 bool ComponentRegistry::IsIdTaken(ComponentTypeId id) const noexcept
 {
     std::lock_guard lock(m_mutex);
-    return m_idToType.contains(id);
+    return m_idToSize.contains(id);
 }
 
 // ─── Maintenance ──────────────────────────────────────────────────────────────
@@ -55,7 +62,7 @@ void ComponentRegistry::Reset() noexcept
 {
     std::lock_guard lock(m_mutex);
     m_typeToId.clear();
-    m_idToType.clear();
+    m_idToSize.clear();
     m_idToName.clear();
 }
 
