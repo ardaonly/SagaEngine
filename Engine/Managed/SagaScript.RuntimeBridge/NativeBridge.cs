@@ -161,6 +161,7 @@ public static unsafe class NativeBridge
                 : new ScriptContext(
                     new NativeScriptHost(contextHandle, *callbacks),
                     selfEntityHandle);
+            instance.Session = package.Session;
 
             lock (Sync)
             {
@@ -520,7 +521,11 @@ public static unsafe class NativeBridge
         return null;
     }
 
-    private sealed record ScriptPackage(Assembly Assembly);
+    private sealed record ScriptPackage(Assembly Assembly)
+    {
+        /// <summary>What the behaviors created from this package share while the game runs.</summary>
+        public GameSession Session { get; } = new();
+    }
 }
 
 internal static class BridgeStatus

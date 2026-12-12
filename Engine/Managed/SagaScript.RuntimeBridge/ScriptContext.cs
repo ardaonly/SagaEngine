@@ -555,6 +555,18 @@ public sealed class GameObject
         TrySetPosition(p.X + step.X, p.Y + step.Y, p.Z + step.Z);
     }
 
+    /// <summary>Meters between this object and <paramref name="other"/>; infinity when either is gone.</summary>
+    public float DistanceTo(GameObject other)
+    {
+        if (!other.IsValid || !TryGetPosition(out var p) || !other.TryGetPosition(out var q))
+            return float.PositiveInfinity;
+        return Vector3.Distance(new Vector3(p.X, p.Y, p.Z), new Vector3(q.X, q.Y, q.Z));
+    }
+
+    /// <summary>Whether <paramref name="other"/> is a different object within <paramref name="distance"/> meters of this one.</summary>
+    public bool IsNear(GameObject other, float distance) =>
+        other.IsValid && other.Handle != Handle && DistanceTo(other) <= distance;
+
     [SagaBlock("set position to x {x} y {y} z {z} now", Category = "Motion", Level = BlockLevel.Low,
         Description = "Writes the position straight to the engine and reports whether it worked.")]
     public bool TrySetPosition(float x, float y, float z)

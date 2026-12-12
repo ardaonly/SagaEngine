@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+using System.Runtime.CompilerServices;
+
 namespace SagaEngine.Scripting;
 
 public abstract class SagaScript
@@ -24,13 +26,113 @@ public abstract class SagaScript
     /// <summary>Messages shown in Saga's output.</summary>
     protected ScriptLogger Log => Context.Log;
 
+    /// <summary>Numbers every behavior in the game can read and change, such as a score.</summary>
+    protected SharedValues Shared => Session.Values;
+
+    /// <summary>
+    /// True once every <paramref name="seconds"/> of game time, counted from the
+    /// first time this line runs. Use it as the condition of an if inside
+    /// OnUpdate: <c>if (Every(2)) { ... }</c> runs its blocks every two seconds.
+    /// Each place it is written keeps its own clock.
+    /// </summary>
+    protected bool Every(float seconds, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+    {
+        var key = (member, line);
+        var now = Time.Elapsed;
+        if (!clocks.TryGetValue(key, out var next))
+        {
+            clocks[key] = now + MathF.Max(seconds, 0f);
+            return false;
+        }
+        if (now < next) return false;
+        // A long frame fires once, not once for every interval it skipped.
+        next += MathF.Max(seconds, 0f);
+        clocks[key] = next <= now ? now + MathF.Max(seconds, 0f) : next;
+        return true;
+    }
+
+    /// <summary>
+    /// True once, on the first frame at least <paramref name="seconds"/> after
+    /// this line first ran, and false before and after:
+    /// <c>if (After(3)) { ... }</c> runs its blocks a single time.
+    /// </summary>
+    protected bool After(float seconds, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+    {
+        var key = (member, line);
+        var now = Time.Elapsed;
+        if (!clocks.TryGetValue(key, out var due))
+        {
+            clocks[key] = now + MathF.Max(seconds, 0f);
+            return false;
+        }
+        if (float.IsPositiveInfinity(due) || now < due) return false;
+        clocks[key] = float.PositiveInfinity;
+        return true;
+    }
+
+    /// <summary>Sends <paramref name="message"/> to every behavior in the game, this one included.</summary>
+    protected void Broadcast(string message) => Session.Messages.Send(message);
+
+    /// <summary>
+    /// True when <paramref name="message"/> was sent since this behavior last
+    /// looked: each message is received once by each behavior, during OnUpdate.
+    /// </summary>
+    protected bool Received(string message) => Session.Messages.Contains(message, messagesFrom, messagesTo);
+
+    /// <summary>
+    /// Whether this object is within <paramref name="distance"/> meters of the
+    /// object with the scene id <paramref name="target"/>: Saga's way of asking
+    /// "am I touching it?". False when there is no such object.
+    /// </summary>
+    protected bool IsNear(string target, float distance) => Self.IsNear(World.Find(target), distance);
+
+    /// <summary>Meters from this object to the object with the scene id <paramref name="target"/>; infinity when there is none.</summary>
+    protected float DistanceTo(string target) => Self.DistanceTo(World.Find(target));
+
+    /// <summary>
+    /// Moves this object toward the object with the scene id
+    /// <paramref name="target"/> at <paramref name="metersPerSecond"/>, and
+    /// stops on arrival. Call it every frame.
+    /// </summary>
+    protected void Chase(string target, float metersPerSecond)
+    {
+        var other = World.Find(target);
+        if (!other.IsValid) return;
+        var p = other.Position;
+        Self.MoveTowards(p.X, p.Y, p.Z, metersPerSecond * Time.Delta);
+    }
+
+    /// <summary>Turns this object to face the object with the scene id <paramref name="target"/>, keeping it upright.</summary>
+    protected void Face(string target)
+    {
+        var other = World.Find(target);
+        if (other.IsValid) Self.LookAt(other.Position);
+    }
+
     /// <summary>Called by the runtime once per frame: advances Time, then runs OnUpdate.</summary>
     internal void RunUpdate(float deltaTime)
     {
         Time.Advance(deltaTime);
+        messagesFrom = messagesTo;
+        messagesTo = Session.Messages.End;
         OnUpdate(deltaTime);
     }
 
+    /// <summary>The game this behavior belongs to; a behavior starts receiving messages from here on.</summary>
+    internal GameSession Session
+    {
+        get => session;
+        set
+        {
+            session = value;
+            messagesFrom = messagesTo = value.Messages.End;
+        }
+    }
+
+    private readonly Dictionary<(string Member, int Line), float> clocks = new();
+    private GameSession session = new();
+    private long messagesFrom;
+    private long messagesTo;
     private SagaRandom? random;
 
     public virtual void OnCreate()

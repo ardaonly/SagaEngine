@@ -302,6 +302,22 @@ public sealed class CoinSpin : SagaSystem
         coins.SetPositions(positions);
     }
 }
+public sealed class Ghost : SagaBehavior
+{
+    public override void OnUpdate(float dt)
+    {
+        Chase("Player", 2);
+        if (Every(1) && IsNear("Goal", 1.5f)) Broadcast("caught");
+        if (Received("caught")) Shared.Change("score", 1);
+    }
+}
+public sealed class Clock : SagaBehavior
+{
+    public override void OnUpdate(float dt)
+    {
+        if (After(3)) Shared.Set("round", 2);
+    }
+}
 """,
             encoding="utf-8",
         )
@@ -317,6 +333,12 @@ public sealed class CoinSpin : SagaSystem
             "Gameplay.State.ReadWrite", "World.Appearance.ReadWrite", "World.Transform.ReadWrite"]
         assert behaviors["StarterArena.CoinSpin"]["capabilities"] == [
             "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
+        # Helpers that name an object by its scene id find it and move it;
+        # clocks, messages and shared values need nothing from the engine.
+        assert behaviors["StarterArena.Ghost"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
+        assert behaviors["StarterArena.Ghost"]["entityIds"] == ["Goal", "Player"]
+        assert behaviors["StarterArena.Clock"]["capabilities"] == ["Gameplay.State.ReadWrite"]
 
 def test_worker_accepts_the_editor_new_behavior_template() -> None:
     """What the inspector's "New Behavior..." makes: a class with no

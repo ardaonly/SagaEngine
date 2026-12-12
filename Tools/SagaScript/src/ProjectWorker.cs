@@ -674,6 +674,23 @@ internal static class ProjectWorker
                             else entityIds.Add(key);
                             continue;
                         }
+                        // The behavior helpers that name another object by its
+                        // scene id find it and read or change transforms.
+                        if (target.ContainingType.ToDisplayString() ==
+                                "SagaEngine.Scripting.SagaScript" &&
+                            target.Name is "IsNear" or "DistanceTo" or "Chase" or "Face")
+                        {
+                            var arguments = invocation.ArgumentList.Arguments;
+                            var constant = arguments.Count > 0
+                                ? model.GetConstantValue(arguments[0].Expression) : default;
+                            if (!constant.HasValue || constant.Value is not string key ||
+                                string.IsNullOrWhiteSpace(key))
+                                diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", relative,
+                                    "Stable entity ids must be non-empty compile-time strings."));
+                            else entityIds.Add(key);
+                            entityCapabilities.Add("World.Transform.ReadWrite");
+                            continue;
+                        }
                         if (target.ContainingType.ToDisplayString() ==
                                 "SagaEngine.Scripting.ScriptRuntimePort" &&
                             target.Name == "RequestExit")
@@ -1087,7 +1104,8 @@ internal static class ProjectWorker
     private static string? EntityMemberCapability(string member) => member switch
     {
         "Position" or "Rotation" or "Scale" or "Move" or "Rotate" or
-            "TryGetPosition" or "TrySetPosition" or "Positions" or "SetPositions" =>
+            "TryGetPosition" or "TrySetPosition" or "Positions" or "SetPositions" or
+            "LookAt" or "MoveTowards" or "Forward" or "DistanceTo" or "IsNear" =>
             "World.Transform.ReadWrite",
         "Visible" or "Color" or "LightColor" or "LightIntensity" or "LightRange" or "SpotAngle" =>
             "World.Appearance.ReadWrite",
