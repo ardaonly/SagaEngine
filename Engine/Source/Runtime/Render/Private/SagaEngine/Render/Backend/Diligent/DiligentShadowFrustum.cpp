@@ -45,20 +45,6 @@ using ::SagaEngine::Math::Vec3;
 
 } // namespace
 
-Mat4 BuildFixedShadowViewProjection(const Vec3& lightDirection,
-                                    float orthographicExtent,
-                                    float nearPlane,
-                                    float farPlane) noexcept
-{
-    const Vec3 dir = SafeLightDirection(lightDirection);
-    const Vec3 center{0.0f, 0.0f, 0.0f};
-    const Vec3 eye = center - dir * (farPlane * 0.5f);
-    const Mat4 view = Mat4::LookAtRH(eye, center, LightUp(dir));
-    const float e = orthographicExtent;
-    const Mat4 proj = Mat4::OrthoRH_ZO(-e, e, -e, e, nearPlane, farPlane);
-    return proj * view;
-}
-
 CameraFittedShadowResult BuildCameraFittedShadowViewProjection(
     const CameraFittedShadowInput& input) noexcept
 {
@@ -134,18 +120,6 @@ CameraFittedShadowResult BuildCameraFittedShadowViewProjection(
     result.metrics.depthRange = 2.0f * radius + pullback;
     result.fitted = true;
     return result;
-}
-
-ShadowProjectionMetrics FixedShadowProjectionMetrics(float orthographicExtent,
-                                                     float nearPlane,
-                                                     float farPlane,
-                                                     std::uint32_t resolution) noexcept
-{
-    ShadowProjectionMetrics metrics{};
-    metrics.texelWorldSize = 2.0f * orthographicExtent /
-                             static_cast<float>(std::max(resolution, 1u));
-    metrics.depthRange = farPlane - nearPlane;
-    return metrics;
 }
 
 ShadowBiasParams ComputeShadowBiasParams(const ShadowProjectionMetrics& metrics,

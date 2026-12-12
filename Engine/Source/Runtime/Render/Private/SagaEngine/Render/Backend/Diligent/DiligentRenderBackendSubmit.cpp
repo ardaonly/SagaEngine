@@ -7,9 +7,13 @@
 /// one loop:
 ///   1. BuildDrawList       — resolve handles, reject invalid items, order draws.
 ///   2. WriteFrameConstants — camera, lights, environment (once per Submit).
-///   3. RenderShadowPass    — directional shadow map.
+///   3. RenderShadowPass    — directional shadow map, fitted to the camera.
 ///   4. RenderScenePass     — opaque, sky, transparent into the view target.
 ///   5. RenderToneMapPass   — HDR target to back buffer (only when HDR is on).
+///
+/// The quality settings (impl.quality.applied) decide whether the shadow
+/// pass runs, the map size, its reach, the filter width and the size of
+/// the HDR target relative to the back buffer.
 
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
@@ -310,14 +314,16 @@ void WriteFrameConstants(Impl& impl,
     frame->hemisphereSky = F4(env.hemisphere.skyColor, env.hemisphere.enabled ? 1.0f : 0.0f);
     frame->hemisphereGround = F4(env.hemisphere.groundColor, env.hemisphere.intensity);
 
-    const auto& shadow = impl.shadowSettings;
-    const std::uint32_t shadowRes =
-        impl.shadow.width > 0 ? impl.shadow.width : shadow.resolution;
-    const ShadowBiasParams bias = ComputeShadowBiasParams(setup.shadowMetrics, shadow.bias);
+    const auto& shadowQuality = impl.quality.applied.shadows;
+    const std::uint32_t shadowRes = impl.shadow.width > 0 ? impl.shadow.width
+                                                          : shadowQuality.resolution;
+    const ShadowBiasParams bias = ComputeShadowBiasParams(setup.shadowMetrics,
+                                                          impl.shadowSettings.bias);
     frame->shadowParams = F4(bias.depthBiasNdc,
                              bias.normalOffsetWorld,
                              1.0f / static_cast<float>(shadowRes),
-                             static_cast<float>(std::min(shadow.pcfRadius, 3u)));
+                             static_cast<float>(std::min(shadowQuality.filterRadius,
+                                                         Quality::kMaxShadowFilterRadius)));
 
     frame->fogColor = F4(env.fog.color, env.fog.enabled ? 1.0f : 0.0f);
     frame->fogParams = F4(std::max(env.fog.density, 0.0f),
@@ -875,7 +881,9 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         LOG_CAT_DEBUG(Render, "Submit: zero-length directional light disabled");
 
     // Only one shadow-casting view per frame owns the shadow map.
-    const bool shadowRequested = lighting.directionalEnabled && lighting.shadowsEnabled;
+    const auto& quality = impl.quality.applied;
+    const bool shadowRequested = lighting.directionalEnabled && lighting.shadowsEnabled &&
+                                 quality.shadows.enabled;
     if (shadowRequested && impl.shadowSubmitAcceptedThisFrame)
     {
         ++impl.currentFrameDiagnostics.additionalFrameSubmitsRejected;
@@ -888,53 +896,50 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     DrawList list = BuildDrawList(impl, camera, view);
 
     // ── Targets ─────────────────────────────────────────────────────
+    // The render scale shrinks the offscreen scene; tone mapping upsamples
+    // it to the back buffer. Without tone mapping there is no offscreen
+    // target, so the scene is drawn at full size.
     const auto& scDesc = impl.runtime->SwapChain()->GetDesc();
     SceneTarget target{scDesc.ColorBufferFormat, scDesc.DepthBufferFormat, false};
-    if (env.post.toneMapper != Scene::ToneMapper::None &&
-        EnsureHdrTarget(impl, scDesc.Width, scDesc.Height))
+    if (env.post.toneMapper != Scene::ToneMapper::None)
     {
-        target = {impl.hdrTarget.colorFormat, impl.hdrTarget.depthFormat, true};
+        const float scale = quality.resolution.renderScale;
+        const auto scaled = [scale](std::uint32_t size) {
+            return std::max(1u, static_cast<std::uint32_t>(std::lround(size * scale)));
+        };
+        if (EnsureHdrTarget(impl, scaled(scDesc.Width), scaled(scDesc.Height)))
+        {
+            target = {impl.hdrTarget.colorFormat, impl.hdrTarget.depthFormat, true};
+            impl.currentFrameDiagnostics.sceneTargetWidth = impl.hdrTarget.width;
+            impl.currentFrameDiagnostics.sceneTargetHeight = impl.hdrTarget.height;
+        }
     }
 
     // ── Shadow projection ───────────────────────────────────────────
+    // The map always follows the camera; a camera that cannot be fitted
+    // (singular matrix) simply renders without shadows this frame.
     FrameSetup setup{};
     setup.hdr = target.hdr;
-    const std::uint32_t shadowResolution = lighting.shadow.resolution > 0
-        ? std::clamp<std::uint32_t>(lighting.shadow.resolution, 256u, 8192u)
-        : impl.shadowSettings.resolution;
     bool shadowActive = false;
-    if (shadowRequested && EnsureShadowMap(impl, shadowResolution))
-    {
-        shadowActive = true;
-        impl.currentFrameDiagnostics.shadowMapWidth = impl.shadow.width;
-        impl.currentFrameDiagnostics.shadowMapHeight = impl.shadow.height;
-    }
-    if (lighting.directionalEnabled && lighting.shadow.maxDistance > 0.0f)
+    if (shadowRequested)
     {
         CameraFittedShadowInput fit{};
         fit.lightDirection = lighting.directional.direction;
         fit.cameraViewProj = camera.viewProj;
         fit.cameraPosition = camera.position;
-        fit.maxDistance    = lighting.shadow.maxDistance;
+        fit.maxDistance = quality.shadows.maxDistance;
         fit.casterPullback = impl.shadowSettings.casterPullback;
-        fit.resolution     = shadowResolution;
+        fit.resolution = quality.shadows.resolution;
         const auto fitted = BuildCameraFittedShadowViewProjection(fit);
-        if (fitted.fitted)
+        if (fitted.fitted && EnsureShadowMap(impl, quality.shadows.resolution))
         {
+            shadowActive = true;
             setup.lightViewProj = fitted.viewProj;
             setup.shadowMetrics = fitted.metrics;
             ++impl.currentFrameDiagnostics.shadowCameraFitted;
+            impl.currentFrameDiagnostics.shadowMapWidth = impl.shadow.width;
+            impl.currentFrameDiagnostics.shadowMapHeight = impl.shadow.height;
         }
-    }
-    if (impl.currentFrameDiagnostics.shadowCameraFitted == 0)
-    {
-        const auto& settings = impl.shadowSettings;
-        setup.lightViewProj = BuildFixedShadowViewProjection(lighting.directional.direction,
-                                                             settings.orthographicExtent,
-                                                             settings.nearPlane,
-                                                             settings.farPlane);
-        setup.shadowMetrics = FixedShadowProjectionMetrics(
-            settings.orthographicExtent, settings.nearPlane, settings.farPlane, shadowResolution);
     }
 
     WriteFrameConstants(impl, ctx, camera, lighting, env, setup);

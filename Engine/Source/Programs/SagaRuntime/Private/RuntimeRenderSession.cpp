@@ -351,7 +351,6 @@ bool RuntimeRenderSession::RenderFrame(
         const auto& lightTransform = transforms[lightIndex];
         view.lighting.directionalEnabled = true;
         view.lighting.shadowsEnabled = directional->castsShadows;
-        view.lighting.shadow = SagaEngine::Render::Scene::MakeGameShadowSettings();
         view.lighting.directional.direction = lightTransform.rotation.Rotate({0.0f, -1.0f, 0.0f});
         view.lighting.directional.color = {directional->color[0], directional->color[1],
             directional->color[2]};

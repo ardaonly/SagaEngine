@@ -183,9 +183,26 @@ final   = ambient + shadowVisibility * diffuse
 
 Light direction is the direction rays travel; the surface-to-light vector is its negation. Unlit materials ignore directional and shadow contribution. Ambient remains separate so a surface without positive diffuse can remain visible according to configured ambient intensity.
 
-Shadow resources, depth pass, sampling, bias, filtering, projection, and capture diagnostics are private implementation. Current evidence for one directional orthographic shadow map must not be expanded into a claim for cascades, point/spot shadows, transparent/skinned/terrain shadow completeness, cross-vendor depth sampling, or production performance.
+Shadow resources, depth pass, sampling, bias, projection, and capture diagnostics are private implementation; only the cost settings under Quality settings below (on or off, map size, reach, filter width) are public. Current evidence for one directional orthographic shadow map must not be expanded into a claim for cascades, point/spot shadows, transparent/skinned/terrain shadow completeness, cross-vendor depth sampling, or production performance.
 
-Shadow bias is tuned in shadow-map texels and converted to world size from the projection in use, so the fixed box and the camera-fitted box keep the same bias in metres. The receiver lookup is offset along the vertex normal, most at grazing light, and the depth pass adds a slope-scaled bias. Sampling uses hardware depth comparison with bilinear filtering over a square of taps, so an edge falls off across texels instead of stepping. When no shadow map exists, a one-texel depth map cleared to the far plane is bound in its place. These are private defaults, not public settings.
+Shadow bias is tuned in shadow-map texels and converted to world size from the projection in use, so a coarse map and a fine map keep the same bias in metres. The receiver lookup is offset along the vertex normal, most at grazing light, and the depth pass adds a slope-scaled bias. Sampling uses hardware depth comparison with bilinear filtering over a square of taps, so an edge falls off across texels instead of stepping. When no shadow map exists, a one-texel depth map cleared to the far plane is bound in its place. These are private defaults, not public settings.
+
+### Quality settings
+
+How much a frame costs is a quality setting, not part of the scene. `RenderView` carries what is in the scene; `IRenderBackend::SetQualitySettings` takes a `Render::Quality::RenderQualitySettings` that applies from the next `Submit`. `MakeRenderQualitySettings` builds one of four presets, and any field can be changed after that:
+
+| Preset | Shadows | Shadow map | Shadow reach | Filter | Render scale |
+| --- | --- | --- | --- | --- | --- |
+| Low | off | — | — | — | 0.75 |
+| Medium | on | 1024 | 30 m | 3x3 | 1 |
+| High (default) | on | 2048 | 45 m | 3x3 | 1 |
+| Ultra | on | 4096 | 60 m | 5x5 | 1 |
+
+HDR rendering and tone mapping stay on at every level. Render scale sizes the HDR target relative to the back buffer, and the tone-map pass scales it back up, so it only applies when a tone mapper is set. Groups for textures, ambient occlusion, reflections, bloom and anti-aliasing are added with their features.
+
+The directional shadow always follows the camera: its box covers the view out to the shadow reach. The earlier fixed box around the origin is gone.
+
+Values outside the supported range, or above what the device allows (such as its largest texture), are clamped. `QualityReport()` returns what was requested, what is applied, a flag for each clamp, the adapter class and a recommended preset (Ultra on a discrete GPU, Medium on an integrated one, Low on a software driver). The recommendation is a starting point for a settings menu, never a cap: the engine applies whatever the game asks for, within the device's real limits. A backend that ignores quality settings reports `supported == false`.
 
 Color space is likewise explicit. A procedural fixture using linear-valued RGBA bytes does not prove asset-driven sRGB decode or a full color-managed pipeline. Swapchain sRGB format and source texture decode are separate decisions; shaders must not accidentally apply a second gamma conversion.
 
@@ -249,7 +266,7 @@ Pixel tests should compare robust properties: non-clear coverage, relative lumin
 
 ### Current GPU evidence map
 
-The current Diligent tests contain focused evidence for lifecycle/reinitialize/resize, native buffers/textures/samplers/shaders/pipelines, constant/texture/sampler bindings, inline constants per draw (two draws in one pass, a spilled chunk, frame reset and frame overflow) and cache invalidation, stale/destroyed handle rejection, coordinate/depth/winding/UV behavior, overlay draw/scissor/alpha/order/lifetime/thread rejection, directional lighting, shadow behavior, and shadow quality (contact at a caster's base, a thin caster near the ground in a deep camera-fitted box, edge falloff on a coarse map, and no self-shadowing on a flat receiver at grazing light). StarterArena graphical evidence is environment-bound and must record the backend, GPU, display, capture hashes, and pixel statistics; an unexecuted graphical record is not a pixel pass.
+The current Diligent tests contain focused evidence for lifecycle/reinitialize/resize, native buffers/textures/samplers/shaders/pipelines, constant/texture/sampler bindings, inline constants per draw (two draws in one pass, a spilled chunk, frame reset and frame overflow) and cache invalidation, stale/destroyed handle rejection, coordinate/depth/winding/UV behavior, overlay draw/scissor/alpha/order/lifetime/thread rejection, directional lighting, shadow behavior, and shadow quality (contact at a caster's base, a thin caster near the ground in a deep camera-fitted box, edge falloff on a coarse map, and no self-shadowing on a flat receiver at grazing light), and quality presets (each preset's shadow pass, map size and scene target size, switching presets at run time, clamping to the device and keeping the framing at a lower render scale). StarterArena graphical evidence is environment-bound and must record the backend, GPU, display, capture hashes, and pixel statistics; an unexecuted graphical record is not a pixel pass.
 
 Render also owns vendor-neutral schema-version-1 cooked mesh and material
 loaders. They populate the existing `MeshAsset` and `MaterialRuntime` values,

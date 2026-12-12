@@ -34,6 +34,7 @@ saga_add_runtime_module(Render
         Public/SagaEngine/Render/Materials/MaterialRuntimeContract.h
         Public/SagaEngine/Render/Materials/MeshAsset.h
         Public/SagaEngine/Render/RenderCore.h
+        Public/SagaEngine/Render/Quality/RenderQualitySettings.h
         Public/SagaEngine/Render/RenderGraph/RGPass.h
         Public/SagaEngine/Render/RenderGraph/RGPassContext.h
         Public/SagaEngine/Render/RenderGraph/RGTypes.h

@@ -57,9 +57,9 @@ TEST(DiligentShadowBias, TexelTuningKeepsItsWorldSizeAcrossBoxes)
     tuning.depthBiasTexels = 1.0f;
     tuning.normalOffsetTexels = 1.5f;
 
-    const auto small = FixedShadowProjectionMetrics(8.0f, 0.1f, 24.1f, 1024u);
-    EXPECT_FLOAT_EQ(small.texelWorldSize, 16.0f / 1024.0f);
-    EXPECT_FLOAT_EQ(small.depthRange, 24.0f);
+    ShadowProjectionMetrics small{};
+    small.texelWorldSize = 16.0f / 1024.0f;
+    small.depthRange = 24.0f;
 
     ShadowProjectionMetrics large{};
     large.texelWorldSize = small.texelWorldSize;
@@ -160,6 +160,55 @@ protected:
         m_Backend.DestroyMesh(cube);
     }
 
+    void UseShadowQuality(float maxDistance,
+                          std::uint32_t resolution,
+                          std::uint32_t filterRadius = 1u)
+    {
+        auto quality = SagaEngine::Render::Quality::MakeRenderQualitySettings(
+            SagaEngine::Render::Quality::RenderQualityPreset::High);
+        quality.shadows.maxDistance = maxDistance;
+        quality.shadows.resolution = resolution;
+        quality.shadows.filterRadius = filterRadius;
+        m_Backend.SetQualitySettings(quality);
+    }
+
+    struct EdgeProfile
+    {
+        float contrast = 0.0f;
+        float maxStep = 0.0f;
+        std::uint32_t transitionPixels = 0;
+    };
+
+    /// Renders the cube scene and walks one pixel column across the side
+    /// edge of its shadow (world y = +kCubeHalf).
+    EdgeProfile MeasureShadowEdge()
+    {
+        const auto camera = SagaTests::Render::MakeCamera();
+        const auto capture = RenderAndCapture(camera, MakeView(true));
+        EXPECT_EQ(m_Backend.LastFrameDiagnostics().shadowCameraFitted, 1u);
+
+        const float x = kCubeCenterX + kCubeHalf + 0.25f;
+        const auto from = ProjectToPixel(camera, capture, {x, 0.0f, 0.0f});
+        const auto to = ProjectToPixel(camera, capture, {x, 0.8f, 0.0f});
+        EXPECT_GT(from.y, to.y);
+
+        std::vector<float> column;
+        for (std::uint32_t y = to.y; y <= from.y; ++y)
+            column.push_back(LuminanceAt(capture, {from.x, y}));
+        const auto [minIt, maxIt] = std::minmax_element(column.begin(), column.end());
+
+        EdgeProfile edge{};
+        edge.contrast = *maxIt - *minIt;
+        for (std::size_t i = 1; i < column.size(); ++i)
+            edge.maxStep = std::max(edge.maxStep, std::fabs(column[i] - column[i - 1]));
+        for (const float l : column)
+        {
+            if (l > *minIt + 0.1f * edge.contrast && l < *maxIt - 0.1f * edge.contrast)
+                ++edge.transitionPixels;
+        }
+        return edge;
+    }
+
     [[nodiscard]] RenderView MakeView(bool withCube) const
     {
         RenderView view{};
@@ -192,8 +241,7 @@ TEST_F(DiligentShadowQualityGPU, CameraFittedShadowTouchesTheCasterBase)
     CreateScene();
     auto view = MakeView(true);
     // The normal offset must not lift the shadow off a solid caster.
-    view.lighting.shadow.maxDistance = 35.0f;
-    view.lighting.shadow.resolution = 2048u;
+    UseShadowQuality(35.0f, 2048u);
 
     const auto camera = SagaTests::Render::MakeCamera();
     const auto capture = RenderAndCapture(camera, view);
@@ -219,8 +267,7 @@ TEST_F(DiligentShadowQualityGPU, ThinCasterNearTheGroundStillCastsAShadow)
     // A deep camera-fitted box: when the bias was a fixed share of the map
     // depth it grew to more than half a metre here and swallowed the
     // shadow of anything thinner than that, like this 4 cm plate.
-    view.lighting.shadow.maxDistance = 35.0f;
-    view.lighting.shadow.resolution = 2048u;
+    UseShadowQuality(35.0f, 2048u);
     DrawItem plate{};
     plate.mesh = cube;
     plate.material = cubeMat;
@@ -249,50 +296,40 @@ TEST_F(DiligentShadowQualityGPU, ThinCasterNearTheGroundStillCastsAShadow)
 TEST_F(DiligentShadowQualityGPU, ShadowEdgeFallsOffAcrossSeveralPixels)
 {
     CreateScene();
-    auto view = MakeView(true);
-    // Coarse fixed box: one texel spans several screen pixels, so an
-    // unfiltered compare would step in large blocks.
-    view.lighting.shadow.resolution = 256u;
+    // Coarse map: one texel spans several screen pixels, so an unfiltered
+    // compare would step in large blocks.
+    UseShadowQuality(12.0f, 256u);
 
-    const auto camera = SagaTests::Render::MakeCamera();
-    const auto capture = RenderAndCapture(camera, view);
-    ASSERT_EQ(m_Backend.LastFrameDiagnostics().shadowCameraFitted, 0u);
+    const auto edge = MeasureShadowEdge();
+    ASSERT_GT(edge.contrast, 40.0f) << "column does not cross the shadow edge";
+    EXPECT_LT(edge.maxStep, 0.2f * edge.contrast) << "edge steps in blocks";
+    EXPECT_GE(edge.transitionPixels, 6u) << "edge is a hard line";
+    DestroyScene();
+}
 
-    // Walk across the side edge of the shadow (world y = +kCubeHalf).
-    const float x = kCubeCenterX + kCubeHalf + 0.25f;
-    const auto from = ProjectToPixel(camera, capture, {x, 0.0f, 0.0f});
-    const auto to = ProjectToPixel(camera, capture, {x, 0.8f, 0.0f});
-    ASSERT_GT(from.y, to.y);
+TEST_F(DiligentShadowQualityGPU, WiderShadowFilterSoftensTheEdge)
+{
+    CreateScene();
+    UseShadowQuality(12.0f, 256u, 0u);
+    const auto single = MeasureShadowEdge();
+    UseShadowQuality(12.0f, 256u, SagaEngine::Render::Quality::kMaxShadowFilterRadius);
+    const auto wide = MeasureShadowEdge();
 
-    std::vector<float> column;
-    for (std::uint32_t y = to.y; y <= from.y; ++y)
-        column.push_back(LuminanceAt(capture, {from.x, y}));
-    const auto [minIt, maxIt] = std::minmax_element(column.begin(), column.end());
-    const float contrast = *maxIt - *minIt;
-    ASSERT_GT(contrast, 40.0f) << "column does not cross the shadow edge";
-
-    float maxStep = 0.0f;
-    std::uint32_t transitionPixels = 0;
-    for (std::size_t i = 1; i < column.size(); ++i)
-        maxStep = std::max(maxStep, std::fabs(column[i] - column[i - 1]));
-    for (const float l : column)
-    {
-        if (l > *minIt + 0.1f * contrast && l < *maxIt - 0.1f * contrast)
-            ++transitionPixels;
-    }
-    EXPECT_LT(maxStep, 0.2f * contrast) << "edge steps in blocks";
-    EXPECT_GE(transitionPixels, 6u) << "edge is a hard line";
+    ASSERT_GT(single.contrast, 40.0f);
+    ASSERT_GT(wide.contrast, 40.0f);
+    EXPECT_GT(wide.transitionPixels, single.transitionPixels)
+        << "filter width has no effect on the edge";
     DestroyScene();
 }
 
 TEST_F(DiligentShadowQualityGPU, FlatReceiverAtGrazingLightHasNoSelfShadowing)
 {
     CreateScene();
-    for (const float maxDistance : {0.0f, 35.0f})
+    for (const float maxDistance : {10.0f, 35.0f})
     {
+        UseShadowQuality(maxDistance, 2048u);
         auto view = MakeView(false);
         view.lighting.directional.direction = {0.95f, 0.0f, -0.3f};
-        view.lighting.shadow.maxDistance = maxDistance;
         auto unshadowed = view;
         unshadowed.lighting.shadowsEnabled = false;
 

@@ -12,13 +12,6 @@
 namespace SagaEngine::Render::Backend
 {
 
-/// Legacy box: fixed extent, centred on the world origin.
-[[nodiscard]] ::SagaEngine::Math::Mat4 BuildFixedShadowViewProjection(
-    const ::SagaEngine::Math::Vec3& lightDirection,
-    float orthographicExtent,
-    float nearPlane,
-    float farPlane) noexcept;
-
 struct CameraFittedShadowInput
 {
     ::SagaEngine::Math::Vec3 lightDirection{0.0f, -1.0f, 0.0f};
@@ -52,10 +45,6 @@ struct CameraFittedShadowResult
 /// to whole shadow-map texels so edges do not shimmer while it moves.
 [[nodiscard]] CameraFittedShadowResult BuildCameraFittedShadowViewProjection(
     const CameraFittedShadowInput& input) noexcept;
-
-/// Metrics of the legacy fixed box built by BuildFixedShadowViewProjection.
-[[nodiscard]] ShadowProjectionMetrics FixedShadowProjectionMetrics(
-    float orthographicExtent, float nearPlane, float farPlane, std::uint32_t resolution) noexcept;
 
 struct ShadowBiasTuning
 {

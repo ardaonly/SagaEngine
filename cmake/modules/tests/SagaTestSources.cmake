@@ -184,6 +184,7 @@
         "${SAGA_ROOT}/Tests/Unit/Render/NetEntityBindingTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderGraphValidationTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderInterestWorldStreamingTests.cpp"
+        "${SAGA_ROOT}/Tests/Unit/Render/RenderQualitySettingsTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderSceneExtractionTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderStreamingResidencyTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderSubsystemIntegrationTests.cpp"

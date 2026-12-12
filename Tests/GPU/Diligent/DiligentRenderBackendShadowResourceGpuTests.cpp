@@ -32,8 +32,9 @@ TEST_F(DiligentGPU, ShadowPassSubmitsDepthDraws)
     EXPECT_EQ(diagnostics.shadowPassExecuted, 1u);
     EXPECT_EQ(diagnostics.shadowPassDrawCalls, 1u);
     EXPECT_EQ(diagnostics.mainPassDrawCalls, 1u);
-    EXPECT_EQ(diagnostics.shadowMapWidth, 1024u);
-    EXPECT_EQ(diagnostics.shadowMapHeight, 1024u);
+    const auto mapSize = m_Backend.QualityReport().applied.shadows.resolution;
+    EXPECT_EQ(diagnostics.shadowMapWidth, mapSize);
+    EXPECT_EQ(diagnostics.shadowMapHeight, mapSize);
     EXPECT_EQ(diagnostics.shadowSamplingEnabled, 1u);
 
     m_Backend.DestroyMaterial(material);

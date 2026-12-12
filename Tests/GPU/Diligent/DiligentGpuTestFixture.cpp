@@ -181,6 +181,17 @@ void TestDiligentRenderBackend::EndFrame()
     m_backend.EndFrame();
 }
 
+void TestDiligentRenderBackend::SetQualitySettings(
+    const SagaEngine::Render::Quality::RenderQualitySettings& settings)
+{
+    m_backend.SetQualitySettings(settings);
+}
+
+SagaEngine::Render::Quality::RenderQualityReport TestDiligentRenderBackend::QualityReport() const
+{
+    return m_backend.QualityReport();
+}
+
 GraphicsBackendAPI TestDiligentRenderBackend::SelectedAPI() const noexcept
 {
     return m_backend.SelectedAPI();

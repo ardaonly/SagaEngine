@@ -142,19 +142,12 @@ struct MaterialIdHash
 
 struct DirectionalShadowSettings
 {
-    std::uint32_t resolution = 1024;
-    /// Legacy fixed box (used when RenderLightingData::shadow.maxDistance == 0).
-    float orthographicExtent = 8.0f;
-    float nearPlane = 0.1f;
-    float farPlane = 24.0f;
-    /// Camera-fitted box: casters up to this far behind the fitted volume
-    /// (towards the light) still land in the map.
+    /// Casters up to this far behind the fitted volume (towards the light)
+    /// still land in the map.
     float casterPullback = 60.0f;
     /// Biases are in texel widths, so they keep their world size when the
     /// box grows or shrinks (see ComputeShadowBiasParams).
     ShadowBiasTuning bias{};
-    /// Comparison taps on each side of the centre: 1 = 3x3, at most 3.
-    std::uint32_t pcfRadius = 1;
 };
 
 /// 1x1 depth map cleared to the far plane. Bound in place of the shadow map
@@ -223,6 +216,15 @@ struct FullscreenPipelineEntry
 /// Everything the backend owns. Kept at namespace scope (rather than inside
 /// the private Impl) so the render passes in DiligentRenderBackendSubmit.cpp
 /// can be plain functions that take the state they work on.
+[[nodiscard]] inline Quality::RenderQualityReport MakeInitialQualityReport() noexcept
+{
+    Quality::RenderQualityReport report{};
+    report.supported = true;
+    report.requested = Quality::MakeRenderQualitySettings(Quality::RenderQualityPreset::High);
+    report.applied = report.requested;
+    return report;
+}
+
 struct DiligentBackendState
 {
     RenderBackendConfig                    config{};
@@ -258,6 +260,8 @@ struct DiligentBackendState
     DiligentOverlayRenderer overlayRenderer;
 
     DirectionalShadowSettings shadowSettings{};
+    /// Requested and clamped quality. Starts at the High preset.
+    Quality::RenderQualityReport quality = MakeInitialQualityReport();
     ShadowResources           shadow{};
     ShadowFallbackResources shadowFallback{};
     HdrSceneTarget            hdrTarget{};

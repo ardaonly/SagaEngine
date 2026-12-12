@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file RenderEnvironmentPresets.h
-/// @brief Ready-made environment and shadow settings for game views.
+/// @brief Ready-made environment settings for game views.
 ///
 /// The backend keeps every environment feature off by default so editor
 /// viewports and tests render exactly as before. Games opt in through a
-/// preset; scenes can still override any field afterwards.
+/// preset; scenes can still override any field afterwards. Shadow cost
+/// (map size, distance) is a quality setting, see RenderQualitySettings.h.
 
 #pragma once
 
@@ -29,16 +30,6 @@ namespace SagaEngine::Render::Scene
     env.post.toneMapper = ToneMapper::Aces;
     env.post.exposure = 1.0f;
     return env;
-}
-
-/// Shadow settings that follow the camera, so shadows exist wherever the
-/// player is instead of only around the world origin.
-[[nodiscard]] inline DirectionalShadowData MakeGameShadowSettings() noexcept
-{
-    DirectionalShadowData shadow{};
-    shadow.maxDistance = 45.0f;
-    shadow.resolution = 2048u;
-    return shadow;
 }
 
 } // namespace SagaEngine::Render::Scene

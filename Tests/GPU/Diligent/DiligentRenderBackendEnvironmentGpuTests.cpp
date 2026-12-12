@@ -289,15 +289,17 @@ TEST_F(DiligentEnvironmentGPU, FogPullsDistantSurfaceTowardFogColor)
     Destroy(scene);
 }
 
-TEST_F(DiligentEnvironmentGPU, CameraFittedShadowIsUsedWhenMaxDistanceIsSet)
+TEST_F(DiligentEnvironmentGPU, ShadowFollowsTheCameraWithTheQualityMapSize)
 {
     const auto scene = CreateQuad(411u, {220u, 220u, 220u, 255u}, EngineRender::OpaqueShadingModel::LitDiffuse);
     auto view = MakeSingleDrawView(scene.mesh, scene.material);
     view.lighting.directionalEnabled = true;
     view.lighting.shadowsEnabled = true;
     view.lighting.directional.direction = {0.2f, -0.3f, -1.0f};
-    view.lighting.shadow.maxDistance = 20.0f;
-    view.lighting.shadow.resolution = 1024u;
+    auto quality = SagaEngine::Render::Quality::MakeRenderQualitySettings(
+        SagaEngine::Render::Quality::RenderQualityPreset::Medium);
+    quality.shadows.maxDistance = 20.0f;
+    m_Backend.SetQualitySettings(quality);
 
     (void)RenderAndCapture(SagaTests::Render::MakeCamera(), view);
     const auto diag = m_Backend.LastFrameDiagnostics();

@@ -72,6 +72,9 @@ struct RenderFrameDiagnostics
     std::uint32_t skyPassExecuted       = 0;
     std::uint32_t toneMapPassExecuted   = 0;
     std::uint32_t shadowCameraFitted    = 0;
+    /// Offscreen scene size; 0 when the scene is drawn to the back buffer.
+    std::uint32_t sceneTargetWidth      = 0;
+    std::uint32_t sceneTargetHeight     = 0;
     std::uint64_t gpuSubmissionSerial = 0;
     std::uint64_t gpuCompletedSerial = 0;
     std::uint64_t gpuTargetedWaitCount = 0;
@@ -130,6 +133,10 @@ public:
     void Submit(const Scene::Camera&     camera,
                 const Scene::RenderView& view) override;
     void EndFrame() override;
+
+    // ── IRenderBackend: quality ─────────────────────────────────
+    void SetQualitySettings(const Quality::RenderQualitySettings& settings) override;
+    [[nodiscard]] Quality::RenderQualityReport QualityReport() const override;
 
     // ── Overlay rendering ──────────────────────────────────────
 
