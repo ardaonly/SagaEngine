@@ -49,6 +49,7 @@ saga_register_module_tests(ServerAuthority
         Tests/ConnectionManagerTests.cpp
         Tests/GameplayCommandDispatcherTests.cpp
         Tests/MovementDirtyReplicationBridgeTests.cpp
+        Tests/MultiplayerSessionTests.cpp
         Tests/ServerLifecycleDiagnosticsTests.cpp
         Tests/ZoneServerSecurityBoundaryTests.cpp
         Tests/ZoneServerDiagnosticsTests.cpp
