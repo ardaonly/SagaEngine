@@ -103,6 +103,7 @@ saga_register_module_tests(Replication
     SOURCES
         Tests/CommandCodecTests.cpp
         Tests/ComponentDirtyMaskTests.cpp
+        Tests/DeltaWireFuzzTests.cpp
         Tests/InterestTests.cpp
         Tests/EcsMutationTests.cpp
         Tests/ReplicationTests.cpp
