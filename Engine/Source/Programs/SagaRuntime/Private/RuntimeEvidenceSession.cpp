@@ -53,15 +53,9 @@ std::optional<Region> ToPhysicalRegion(
     const SagaEngine::UI::UiElementBounds& bounds,
     const std::uint32_t width, const std::uint32_t height)
 {
-    const float right = bounds.x + bounds.width;
-    const float bottom = bounds.y + bounds.height;
-    if (!std::isfinite(bounds.x) || !std::isfinite(bounds.y) ||
-        !std::isfinite(bounds.width) || !std::isfinite(bounds.height) ||
-        !std::isfinite(right) || !std::isfinite(bottom) ||
-        bounds.width <= 0.0F || bounds.height <= 0.0F ||
-        bounds.x < 0.0F || bounds.y < 0.0F ||
-        right > static_cast<float>(width) || bottom > static_cast<float>(height))
-        return std::nullopt;
+    if (!bounds.FitsViewport(width, height)) return std::nullopt;
+    const double right = static_cast<double>(bounds.x) + bounds.width;
+    const double bottom = static_cast<double>(bounds.y) + bounds.height;
     const auto leftPixel = static_cast<std::uint32_t>(std::floor(bounds.x));
     const auto topPixel = static_cast<std::uint32_t>(std::floor(bounds.y));
     const auto rightPixel = std::min(width,

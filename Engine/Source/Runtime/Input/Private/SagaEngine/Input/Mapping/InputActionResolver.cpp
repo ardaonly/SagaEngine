@@ -345,7 +345,7 @@ struct InputActionResolver::Poll
     void Run(const RawInputFrame& raw, const InputState* merged)
     {
         const size_t first = events.size();
-        Detail::VisitOrdered(raw, [&](Type type, size_t index)
+        VisitOrderedInputEvents(raw, [&](Type type, size_t index)
         {
             switch (type)
             {

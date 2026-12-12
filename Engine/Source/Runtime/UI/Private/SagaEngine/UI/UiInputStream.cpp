@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "UiInputStream.h"
 
-#include <algorithm>
+#include "SagaEngine/Input/Frames/OrderedInputEvents.h"
+
 #include <cstring>
 
 namespace SagaEngine::UI
@@ -17,48 +18,6 @@ void Append(Frame& frame, Type type, std::vector<T>& stream, const T& sample)
 {
     frame.desktopOrder->push_back({type, stream.size()});
     stream.push_back(sample);
-}
-
-// SDL provides exact order. Other backends may omit it or order only desktop
-// events. Keep all streams in that case, with deterministic timestamp ties.
-template<class Visit>
-void InOrder(const Frame& raw, Visit visit)
-{
-    const std::array sizes{raw.keys.size(), raw.mouseMoves.size(), raw.mouseButtons.size(),
-        raw.mouseScrolls.size(), raw.text.size(), raw.gamepadButtons.size(),
-        raw.gamepadConnections.size(), raw.gamepadAxes.size()};
-    if (raw.desktopOrder)
-    {
-        std::array<std::size_t, sizes.size()> next{};
-        const auto valid = [&](Event e)
-        {
-            const auto i = static_cast<std::size_t>(e.type);
-            return i < sizes.size() && e.index == next[i]++ && e.index < sizes[i];
-        };
-        if (std::all_of(raw.desktopOrder->begin(), raw.desktopOrder->end(), valid) && next == sizes)
-        {
-            for (auto event : *raw.desktopOrder) visit(event);
-            return;
-        }
-    }
-    struct TimedEvent { std::uint64_t time; Event event; };
-    std::vector<TimedEvent> events;
-    const auto collect = [&](Type type, const auto& samples)
-    {
-        for (std::size_t i = 0; i < samples.size(); ++i)
-            events.push_back({samples[i].timestampUs, {type, i}});
-    };
-    collect(Type::Key, raw.keys);
-    collect(Type::MouseMove, raw.mouseMoves);
-    collect(Type::MouseButton, raw.mouseButtons);
-    collect(Type::MouseScroll, raw.mouseScrolls);
-    collect(Type::Text, raw.text);
-    collect(Type::GamepadConnection, raw.gamepadConnections);
-    collect(Type::GamepadButton, raw.gamepadButtons);
-    collect(Type::GamepadAxis, raw.gamepadAxes);
-    std::stable_sort(events.begin(), events.end(),
-        [](const auto& a, const auto& b) { return a.time < b.time; });
-    for (const auto& item : events) visit(item.event);
 }
 
 bool Translate(const Frame& raw, Event sample, UiInputEvent& event, std::uint64_t& time)
@@ -187,9 +146,9 @@ const UiInputFrameResult& UiInputStream::Route(UiRuntimeContext& ui, IUiBackend&
         return result_;
     }
 
-    InOrder(raw, [&](Event sample)
+    Input::VisitOrderedInputEvents(raw, [&](Type type, std::size_t i)
     {
-        const auto i = sample.index;
+        const Event sample{type, i};
         switch (sample.type)
         {
         case Type::GamepadButton:

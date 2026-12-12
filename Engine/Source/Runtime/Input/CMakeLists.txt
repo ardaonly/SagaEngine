@@ -38,7 +38,6 @@ saga_add_runtime_module(Input
         Private/SagaEngine/Input/Devices/GamepadDevice.cpp
         Private/SagaEngine/Input/Devices/KeyboardDevice.cpp
         Private/SagaEngine/Input/Devices/MouseDevice.cpp
-        Private/SagaEngine/Input/Frames/OrderedInputEvents.h
         Private/SagaEngine/Input/Mapping/DigitalActionMap.cpp
         Private/SagaEngine/Input/Mapping/InputActionMap.cpp
         Private/SagaEngine/Input/Mapping/InputActionResolver.cpp
@@ -58,6 +57,7 @@ saga_add_runtime_module(Input
         Public/SagaEngine/Input/Devices/InputDevice.h
         Public/SagaEngine/Input/Devices/KeyboardDevice.h
         Public/SagaEngine/Input/Devices/MouseDevice.h
+        Public/SagaEngine/Input/Frames/OrderedInputEvents.h
         Public/SagaEngine/Input/Frames/RawInputFrame.h
         Public/SagaEngine/Input/Mapping/GameplayInputFrame.h
         Public/SagaEngine/Input/Mapping/InputAction.h

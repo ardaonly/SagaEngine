@@ -12,6 +12,14 @@ namespace SagaEngine::UI
 struct UiElementBounds
 {
     float x = 0, y = 0, width = 0, height = 0;
+
+    /// Diagnostic reads require the full border box, with no clipping.
+    [[nodiscard]] bool FitsViewport(std::uint32_t pixelWidth, std::uint32_t pixelHeight) const noexcept
+    {
+        return x >= 0 && y >= 0 && width > 0 && height > 0 &&
+            static_cast<double>(x) + width <= pixelWidth &&
+            static_cast<double>(y) + height <= pixelHeight;
+    }
 };
 
 enum class UiScaleMode : std::uint8_t

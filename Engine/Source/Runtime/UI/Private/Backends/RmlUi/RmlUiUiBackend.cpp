@@ -517,15 +517,7 @@ public:
         const auto size = element->GetBox().GetSize(Rml::Box::BORDER);
         SagaUI::UiElementBounds bounds{
             offset.x, offset.y, size.x, size.y};
-        const float right = bounds.x + bounds.width;
-        const float bottom = bounds.y + bounds.height;
-        if (!std::isfinite(bounds.x) || !std::isfinite(bounds.y) ||
-            !std::isfinite(bounds.width) || !std::isfinite(bounds.height) ||
-            !std::isfinite(right) || !std::isfinite(bottom) ||
-            bounds.width <= 0.0F || bounds.height <= 0.0F ||
-            bounds.x < 0.0F || bounds.y < 0.0F ||
-            right > static_cast<float>(config_.viewport.width) ||
-            bottom > static_cast<float>(config_.viewport.height))
+        if (!bounds.FitsViewport(config_.viewport.width, config_.viewport.height))
             return std::nullopt;
         return bounds;
     }
