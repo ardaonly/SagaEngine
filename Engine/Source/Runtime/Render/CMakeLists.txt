@@ -74,6 +74,8 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceToken.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentNativeTextureFactory.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentNativeTextureFactory.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentOverlayRenderer.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentOverlayRenderer.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentOverlayTextureRegistry.h

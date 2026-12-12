@@ -20,6 +20,12 @@ TextureHandle NullGraphicsBackend::GetSwapchainTexture() const noexcept
                : TextureHandle{};
 }
 
+GraphicsExtent NullGraphicsBackend::GetSwapchainExtent() const noexcept
+{
+    return GetSwapchainTexture().IsValid() ? GraphicsExtent{Width(), Height()}
+                                           : GraphicsExtent{};
+}
+
 bool NullGraphicsBackend::Submit(const GraphicsCommandList& commands)
 {
     if (!GetStatus().initialized)

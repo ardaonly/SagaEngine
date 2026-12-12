@@ -15,13 +15,6 @@
 namespace SagaEngine::Render::RG
 {
 
-/// Describes one resource dependency for a pass.
-struct RGResourceUsage
-{
-    RGResourceId resource = RGResourceId::kInvalid;
-    RGAccess     access   = RGAccess::Read;
-};
-
 /// A render pass node.  During graph compilation the scheduler walks
 /// these to determine execution order, resource lifetimes, and barriers.
 struct RGPass

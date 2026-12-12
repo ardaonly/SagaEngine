@@ -28,6 +28,35 @@ struct TextureDesc
     TextureUsageFlags  usage       = TextureUsageFlags::Sampled;
 };
 
+/// Checks that the usage flags fit the texture. A render pass target is one
+/// plain 2D image: one mip, one layer. A color target needs a color format and
+/// a depth target a depth format, a texture is never both, and a depth target
+/// cannot be sampled yet. Textures that are only sampled are not limited here.
+[[nodiscard]] constexpr bool IsValidTextureUsage(const TextureDesc& desc) noexcept
+{
+    const bool color = HasFlag(desc.usage, TextureUsageFlags::RenderTarget);
+    const bool depth = HasFlag(desc.usage, TextureUsageFlags::DepthStencil);
+    if (!color && !depth)
+    {
+        return true;
+    }
+    if (color && depth)
+    {
+        return false;
+    }
+    if (desc.dimension != TextureDimension::Texture2D || desc.depth != 1u ||
+        desc.mipLevels != 1u || desc.arrayLayers != 1u)
+    {
+        return false;
+    }
+    if (depth)
+    {
+        return IsDepthFormat(desc.format) &&
+               !HasFlag(desc.usage, TextureUsageFlags::Sampled);
+    }
+    return IsColorFormat(desc.format);
+}
+
 struct BufferDesc
 {
     std::string   debugName;

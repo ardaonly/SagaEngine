@@ -65,7 +65,20 @@ struct RGExecutionSnapshot
     bool validCompile = false;
     RGExecutionSkipReason skipReason = RGExecutionSkipReason::GraphNotCompiled;
     std::uint32_t executedPassCount = 0;
+    /// RGPassContext::Texture calls for resources the pass did not declare.
+    std::uint32_t rejectedResourceAccessCount = 0;
     std::vector<std::string> passOrder;
+};
+
+/// One texture that a compiled pass uses, as the frame executor sees it.
+struct RGTextureUse
+{
+    RGResourceId id = RGResourceId::kInvalid;
+    RGTextureDesc desc{};
+    /// The swapchain image imported with RenderGraph::ImportSwapchain.
+    bool importedSwapchain = false;
+    /// Some compiled pass lists the texture as an input.
+    bool read = false;
 };
 
 /// Per-frame render graph.  Users add passes + virtual resources, then
@@ -84,6 +97,11 @@ public:
     /// Register a virtual buffer resource. Returns its handle.
     [[nodiscard]] RGResourceId AddBuffer(const RGBufferDesc& desc);
 
+    /// The frame's swapchain image as a graph resource. Unlike other
+    /// resources it exists before any pass, so a pass may read it without a
+    /// producer. Calling it again in the same graph returns the same id.
+    [[nodiscard]] RGResourceId ImportSwapchain();
+
     /// Add a pass. The execute callback will be invoked at the right time.
     void AddPass(const std::string& name,
                  std::vector<RGResourceUsage> inputs,
@@ -101,9 +119,14 @@ public:
 
     /// Run the compiled passes in order. Each pass receives a context that
     /// lives only for its callback and records into @p commands. The caller
-    /// owns the list and submits it after Execute returns.
+    /// owns the list and submits it after Execute returns. @p resources holds
+    /// the real textures the passes reach through RGPassContext::Texture.
     void Execute(Graphics::GraphicsCommandList& commands,
-                 Graphics::TextureHandle swapchainTexture = {});
+                 const RGResolvedResources& resources = {});
+
+    /// Fills @p out with every texture the compiled passes use, in resource
+    /// id order. Empty unless the compiled state is valid.
+    void CollectCompiledTextureUses(std::vector<RGTextureUse>& out) const;
 
     [[nodiscard]] const RGCompileSnapshot& GetLastCompileSnapshot()
         const noexcept
@@ -152,6 +175,7 @@ private:
     {
         Texture = 0,
         Buffer,
+        ImportedSwapchain,
     };
 
     struct ResourceRecord
@@ -164,6 +188,9 @@ private:
 
     [[nodiscard]] std::vector<RGDiagnostic> ValidateGraph() const;
     [[nodiscard]] bool ResourceExists(RGResourceId id) const noexcept;
+    [[nodiscard]] bool IsImported(RGResourceId id) const noexcept;
+    [[nodiscard]] static bool IsValidTextureDesc(
+        const RGTextureDesc& desc) noexcept;
     [[nodiscard]] std::string BuildDeterministicDump() const;
     void InvalidateCompiledStateForMutation();
 
@@ -173,6 +200,7 @@ private:
     std::vector<RGBufferDesc>  m_buffers;
     std::vector<ResourceRecord> m_resourceRecords;
     std::uint32_t              m_nextResourceId = 1;
+    RGResourceId               m_swapchainId = RGResourceId::kInvalid;
     bool                       m_compiledValid = false;
     bool                       m_compileAttempted = false;
     bool                       m_compiledStateDirty = false;

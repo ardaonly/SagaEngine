@@ -26,13 +26,27 @@ namespace SagaEngine::Graphics::Backends::Diligent
            format == ResourceFormat::Depth32Float;
 }
 
+/// Native textures are either sampled RGBA8 images with data, or render pass
+/// targets (color, optionally sampled, or depth) that start without data.
 [[nodiscard]] constexpr bool IsValidTextureDesc(
     const TextureDesc& desc) noexcept
 {
-    return desc.width != 0u && desc.height != 0u && desc.depth == 1u &&
-           desc.mipLevels == 1u && desc.arrayLayers == 1u &&
-           desc.dimension == TextureDimension::Texture2D &&
-           (desc.format == ResourceFormat::Rgba8Unorm ||
+    if (desc.width == 0u || desc.height == 0u || desc.depth != 1u ||
+        desc.mipLevels != 1u || desc.arrayLayers != 1u ||
+        desc.dimension != TextureDimension::Texture2D)
+    {
+        return false;
+    }
+    if (IsAttachmentUsage(desc.usage))
+    {
+        constexpr auto kAllowed = TextureUsageFlags::RenderTarget |
+                                  TextureUsageFlags::DepthStencil |
+                                  TextureUsageFlags::Sampled;
+        return IsValidTextureUsage(desc) &&
+               (static_cast<std::uint16_t>(desc.usage) &
+                ~static_cast<std::uint16_t>(kAllowed)) == 0u;
+    }
+    return (desc.format == ResourceFormat::Rgba8Unorm ||
             desc.format == ResourceFormat::Rgba8UnormSrgb) &&
            desc.usage == TextureUsageFlags::Sampled;
 }
@@ -153,7 +167,7 @@ namespace SagaEngine::Graphics::Backends::Diligent
         return true;
     }
 
-    if (!initialData.data)
+    if (!initialData.data || IsAttachmentUsage(desc.usage))
     {
         return false;
     }

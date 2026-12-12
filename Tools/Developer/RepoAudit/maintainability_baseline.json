@@ -36,7 +36,7 @@
     },
     {
       "path": "Engine/Source/Runtime/Render/Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.cpp",
-      "maximumPhysicalLines": 1414,
+      "maximumPhysicalLines": 1226,
       "reason": "Native resource lifetime is centralized intentionally; split resource families only with explicit shared lifetime contracts.",
       "owner": "Render",
       "disposition": "follow-up-debt"

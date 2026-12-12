@@ -154,4 +154,22 @@ struct GraphicsResourceQueryResult
             static_cast<std::uint16_t>(flag)) != 0u;
 }
 
+[[nodiscard]] constexpr bool IsDepthFormat(ResourceFormat format) noexcept
+{
+    return format == ResourceFormat::Depth24Stencil8 ||
+           format == ResourceFormat::Depth32Float;
+}
+
+[[nodiscard]] constexpr bool IsColorFormat(ResourceFormat format) noexcept
+{
+    return format != ResourceFormat::Unknown && !IsDepthFormat(format);
+}
+
+/// True when the texture can be a render pass target.
+[[nodiscard]] constexpr bool IsAttachmentUsage(TextureUsageFlags usage) noexcept
+{
+    return HasFlag(usage, TextureUsageFlags::RenderTarget) ||
+           HasFlag(usage, TextureUsageFlags::DepthStencil);
+}
+
 } // namespace SagaEngine::Graphics

@@ -179,6 +179,7 @@
         "${SAGA_ROOT}/Tests/Unit/Render/LODSelectorTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/LightingContractTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderGraphFrameExecutorTests.cpp"
+        "${SAGA_ROOT}/Tests/Unit/Render/RenderGraphTextureTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/NetEntityBindingTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderGraphValidationTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/RenderInterestWorldStreamingTests.cpp"

@@ -217,6 +217,16 @@ struct GraphicsDataView
                : RenderCapabilityFallback::DisabledUnsupported;
 }
 
+/// Size of an image in pixels.
+struct GraphicsExtent
+{
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+
+    [[nodiscard]] friend constexpr bool operator==(
+        const GraphicsExtent&, const GraphicsExtent&) noexcept = default;
+};
+
 class IGraphicsBackend
 {
 public:
@@ -269,6 +279,9 @@ public:
     /// Handle naming the current swapchain image, or an invalid handle when
     /// the backend has no swapchain. See SwapchainTextureHandle().
     [[nodiscard]] virtual TextureHandle GetSwapchainTexture() const noexcept = 0;
+    /// Size of the current swapchain image, or 0 x 0 when
+    /// GetSwapchainTexture() is invalid. Changes after Resize().
+    [[nodiscard]] virtual GraphicsExtent GetSwapchainExtent() const noexcept = 0;
 
     /// Replays a closed command list on the frame opened by BeginFrame, in
     /// recording order. The whole list is checked before any work is issued:
@@ -349,6 +362,7 @@ public:
     void EndFrame() override;
 
     [[nodiscard]] TextureHandle GetSwapchainTexture() const noexcept override;
+    [[nodiscard]] GraphicsExtent GetSwapchainExtent() const noexcept override;
     [[nodiscard]] bool Submit(const GraphicsCommandList& commands) override;
     [[nodiscard]] GraphicsSubmitFailure GetLastSubmitFailure()
         const noexcept override;

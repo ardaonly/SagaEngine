@@ -90,7 +90,7 @@ TEST(RenderGraphValidation, DeterministicDumpIsStableAcrossCompiles)
     const auto secondDump = graph.DumpLastCompile();
 
     EXPECT_EQ(firstDump, secondDump);
-    EXPECT_NE(firstDump.find("RenderGraphDump v1"), std::string::npos);
+    EXPECT_NE(firstDump.find("RenderGraphDump v2"), std::string::npos);
     EXPECT_NE(firstDump.find("\"write\""), std::string::npos);
 }
 
@@ -105,7 +105,7 @@ TEST(RenderGraphValidation, EmptyGraphDumpIsStableAndStructured)
     const auto secondDump = graph.DumpLastCompile();
 
     EXPECT_EQ(firstDump, secondDump);
-    EXPECT_NE(firstDump.find("RenderGraphDump v1"), std::string::npos);
+    EXPECT_NE(firstDump.find("RenderGraphDump v2"), std::string::npos);
     EXPECT_NE(firstDump.find("valid: true"), std::string::npos);
     EXPECT_NE(firstDump.find("dirty: false"), std::string::npos);
     EXPECT_NE(firstDump.find("passCount: 0"), std::string::npos);

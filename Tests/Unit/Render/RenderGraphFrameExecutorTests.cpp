@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 
+#include "RecordingGraphicsBackend.h"
+
 #include "SagaEngine/Render/RenderGraph/RenderGraphFrameExecutor.h"
 #include "SagaEngine/Render/RenderGraph/RenderGraph.h"
 #include "SagaEngine/Graphics/Backend/GraphicsBackend.h"
@@ -19,132 +21,7 @@ namespace RG = SagaEngine::Render::RG;
 
 namespace Graphics = SagaEngine::Graphics;
 
-// Records frame lifecycle and submit calls; every resource call is inert
-// because the frame executor only brackets graph execution with
-// Begin/EndFrame and submits the frame's command list once.
-class RecordingGraphicsBackend final : public Graphics::IGraphicsBackend
-{
-public:
-    bool Initialize(const Graphics::RenderBackendDesc&,
-                    const Graphics::SwapchainDesc&) override
-    {
-        return true;
-    }
-    void Shutdown() override {}
-    void Resize(std::uint32_t, std::uint32_t) override {}
-
-    Graphics::TextureHandle CreateTexture(const Graphics::TextureDesc&) override
-    {
-        return {};
-    }
-    Graphics::TextureHandle CreateTexture(const Graphics::TextureDesc&,
-                                          Graphics::GraphicsDataView) override
-    {
-        return {};
-    }
-    Graphics::BufferHandle CreateBuffer(const Graphics::BufferDesc&) override
-    {
-        return {};
-    }
-    Graphics::BufferHandle CreateBuffer(const Graphics::BufferDesc&,
-                                        Graphics::GraphicsDataView) override
-    {
-        return {};
-    }
-    Graphics::ShaderHandle CreateShader(const Graphics::ShaderDesc&) override
-    {
-        return {};
-    }
-    Graphics::PipelineHandle CreatePipeline(const Graphics::PipelineDesc&) override
-    {
-        return {};
-    }
-    Graphics::SamplerHandle CreateSampler(const Graphics::SamplerDesc&) override
-    {
-        return {};
-    }
-
-    void DestroyTexture(Graphics::TextureHandle) override {}
-    void DestroyBuffer(Graphics::BufferHandle) override {}
-    void DestroyShader(Graphics::ShaderHandle) override {}
-    void DestroyPipeline(Graphics::PipelineHandle) override {}
-    void DestroySampler(Graphics::SamplerHandle) override {}
-
-    void BeginFrame() override
-    {
-        ++beginFrameCalls;
-        events.push_back("begin");
-    }
-
-    void EndFrame() override
-    {
-        ++endFrameCalls;
-        events.push_back("end");
-    }
-
-    Graphics::TextureHandle GetSwapchainTexture() const noexcept override
-    {
-        return Graphics::SwapchainTextureHandle();
-    }
-
-    bool Submit(const Graphics::GraphicsCommandList& commands) override
-    {
-        events.push_back("submit");
-        ++submitCalls;
-        submittedCommandCount = commands.Commands().size();
-        submittedDrawCount = commands.Diagnostics().drawCount;
-        lastSubmitFailure = failSubmit
-                                ? Graphics::GraphicsSubmitFailure::UnknownResource
-                                : Graphics::GraphicsSubmitFailure::None;
-        return !failSubmit;
-    }
-
-    Graphics::GraphicsSubmitFailure GetLastSubmitFailure()
-        const noexcept override
-    {
-        return lastSubmitFailure;
-    }
-
-    Graphics::RenderBackendStatus GetStatus() const noexcept override
-    {
-        return {};
-    }
-    Graphics::RenderBackendCapabilities GetCapabilities() const noexcept override
-    {
-        return {};
-    }
-    Graphics::GraphicsResourceMemoryReport GetResourceMemoryReport()
-        const noexcept override
-    {
-        return {};
-    }
-    Graphics::GraphicsResourceFailure GetLastResourceFailure()
-        const noexcept override
-    {
-        return {};
-    }
-    Graphics::GraphicsResourceLeakSummary GetLastShutdownResourceLeakSummary()
-        const noexcept override
-    {
-        return {};
-    }
-    Graphics::GraphicsResourceQueryResult QueryResource(
-        Graphics::GraphicsResourceKind,
-        Graphics::GraphicsHandle) const override
-    {
-        return {};
-    }
-
-    std::uint32_t beginFrameCalls = 0;
-    std::uint32_t endFrameCalls = 0;
-    std::uint32_t submitCalls = 0;
-    std::size_t submittedCommandCount = 0;
-    std::uint32_t submittedDrawCount = 0;
-    bool failSubmit = false;
-    Graphics::GraphicsSubmitFailure lastSubmitFailure =
-        Graphics::GraphicsSubmitFailure::None;
-    std::vector<std::string> events;
-};
+using SagaTests::Render::RecordingGraphicsBackend;
 
 // Runs the graph into a throwaway list for tests that only check ordering.
 void ExecuteGraph(RG::RenderGraph& graph)
@@ -161,7 +38,7 @@ Graphics::PipelineHandle FakePipeline()
     return handle;
 }
 
-Graphics::GraphicsRenderPassDesc ClearSwapchainPass(
+Graphics::GraphicsRenderPassDesc ClearColorPass(
     Graphics::TextureHandle target)
 {
     Graphics::GraphicsRenderPassDesc desc{};
@@ -346,30 +223,33 @@ TEST(RenderGraphValidation, PassesRecordIntoOneFrameListThatIsSubmittedOnce)
     RG::RenderGraphFrameExecutor executor;
     RecordingGraphicsBackend backend;
     const auto color = graph.AddTexture(TextureDesc());
+    const auto swapchain = graph.ImportSwapchain();
+    Graphics::TextureHandle seenColor{};
     Graphics::TextureHandle seenSwapchain{};
 
     graph.AddPass("scene",
                   {},
                   {Write(color)},
-                  [&seenSwapchain](RG::RGPassContext& context)
+                  [&seenColor, color](RG::RGPassContext& context)
                   {
-                      seenSwapchain = context.SwapchainTexture();
+                      seenColor = context.Texture(color);
                       auto& commands = context.Commands();
                       ASSERT_TRUE(commands.BeginRenderPass(
-                          ClearSwapchainPass(context.SwapchainTexture())));
+                          ClearColorPass(seenColor)));
                       ASSERT_TRUE(commands.SetPipeline(FakePipeline()));
                       ASSERT_TRUE(commands.Draw({3u}));
                       ASSERT_TRUE(commands.EndRenderPass());
                   });
     graph.AddPass("present",
                   {Read(color)},
-                  {},
-                  [](RG::RGPassContext& context)
+                  {Write(swapchain)},
+                  [&seenSwapchain, swapchain](RG::RGPassContext& context)
                   {
+                      seenSwapchain = context.Texture(swapchain);
                       auto& commands = context.Commands();
                       Graphics::GraphicsRenderPassDesc load{};
                       load.colorCount = 1u;
-                      load.colors[0].target = context.SwapchainTexture();
+                      load.colors[0].target = seenSwapchain;
                       ASSERT_TRUE(commands.BeginRenderPass(load));
                       ASSERT_TRUE(commands.SetPipeline(FakePipeline()));
                       ASSERT_TRUE(commands.Draw({6u}));
@@ -382,6 +262,9 @@ TEST(RenderGraphValidation, PassesRecordIntoOneFrameListThatIsSubmittedOnce)
     EXPECT_TRUE(result.submitted);
     EXPECT_EQ(result.skipReason, RG::RGFrameExecutionSkipReason::None);
     EXPECT_EQ(result.rejectedCommandCount, 0u);
+    EXPECT_EQ(result.rejectedResourceAccessCount, 0u);
+    EXPECT_TRUE(seenColor.IsValid());
+    EXPECT_FALSE(Graphics::IsSwapchainTexture(seenColor));
     EXPECT_TRUE(Graphics::IsSwapchainTexture(seenSwapchain));
     EXPECT_EQ(backend.submitCalls, 1u);
     EXPECT_EQ(backend.submittedCommandCount, 8u);
@@ -400,10 +283,10 @@ TEST(RenderGraphValidation, FrameIsNotSubmittedWhenAPassLeavesARenderPassOpen)
     graph.AddPass("unfinished",
                   {},
                   {Write(color)},
-                  [](RG::RGPassContext& context)
+                  [color](RG::RGPassContext& context)
                   {
                       ASSERT_TRUE(context.Commands().BeginRenderPass(
-                          ClearSwapchainPass(context.SwapchainTexture())));
+                          ClearColorPass(context.Texture(color))));
                   });
 
     ASSERT_TRUE(graph.Compile());

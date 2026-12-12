@@ -92,6 +92,7 @@ public:
     void EndFrame() override;
 
     [[nodiscard]] TextureHandle GetSwapchainTexture() const noexcept override;
+    [[nodiscard]] GraphicsExtent GetSwapchainExtent() const noexcept override;
     [[nodiscard]] bool Submit(const GraphicsCommandList& commands) override;
     [[nodiscard]] GraphicsSubmitFailure GetLastSubmitFailure()
         const noexcept override;

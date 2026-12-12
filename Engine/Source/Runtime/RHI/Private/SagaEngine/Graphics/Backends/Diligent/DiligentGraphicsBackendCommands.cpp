@@ -98,6 +98,16 @@ TextureHandle DiligentGraphicsBackend::GetSwapchainTexture() const noexcept
     return SwapchainTextureHandle();
 }
 
+GraphicsExtent DiligentGraphicsBackend::GetSwapchainExtent() const noexcept
+{
+    if (!GetSwapchainTexture().IsValid())
+    {
+        return {};
+    }
+    const auto& desc = m_Runtime->SwapChain()->GetDesc();
+    return {desc.Width, desc.Height};
+}
+
 GraphicsSubmitFailure DiligentGraphicsBackend::GetLastSubmitFailure()
     const noexcept
 {

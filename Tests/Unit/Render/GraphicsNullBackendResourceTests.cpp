@@ -671,4 +671,86 @@ TEST(GraphicsNullBackendResources, SelfMoveAssignKeepsRegistryOwnedOnce)
     EXPECT_EQ(backend.GetResourceMemoryReport().totalLiveBytes, 0u);
 }
 
+TEST(GraphicsNullBackendResources, AcceptsColorAndDepthRenderTargets)
+{
+    Graphics::NullGraphicsBackend backend;
+    ASSERT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+
+    auto color = MakeTextureDesc();
+    color.format = Graphics::ResourceFormat::Rgba16Float;
+    color.usage = Graphics::TextureUsageFlags::RenderTarget |
+                  Graphics::TextureUsageFlags::Sampled;
+    EXPECT_TRUE(backend.CreateTexture(color).IsValid());
+
+    auto depth = MakeTextureDesc();
+    depth.format = Graphics::ResourceFormat::Depth24Stencil8;
+    depth.usage = Graphics::TextureUsageFlags::DepthStencil;
+    EXPECT_TRUE(backend.CreateTexture(depth).IsValid());
+}
+
+TEST(GraphicsNullBackendResources, RejectsRenderTargetsThatDoNotFit)
+{
+    Graphics::NullGraphicsBackend backend;
+    ASSERT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+
+    auto depthFormatColor = MakeTextureDesc();
+    depthFormatColor.format = Graphics::ResourceFormat::Depth32Float;
+    depthFormatColor.usage = Graphics::TextureUsageFlags::RenderTarget;
+    EXPECT_FALSE(backend.CreateTexture(depthFormatColor).IsValid());
+
+    auto colorFormatDepth = MakeTextureDesc();
+    colorFormatDepth.usage = Graphics::TextureUsageFlags::DepthStencil;
+    EXPECT_FALSE(backend.CreateTexture(colorFormatDepth).IsValid());
+
+    auto both = MakeTextureDesc();
+    both.usage = Graphics::TextureUsageFlags::RenderTarget |
+                 Graphics::TextureUsageFlags::DepthStencil;
+    EXPECT_FALSE(backend.CreateTexture(both).IsValid());
+
+    auto sampledDepth = MakeTextureDesc();
+    sampledDepth.format = Graphics::ResourceFormat::Depth32Float;
+    sampledDepth.usage = Graphics::TextureUsageFlags::DepthStencil |
+                         Graphics::TextureUsageFlags::Sampled;
+    EXPECT_FALSE(backend.CreateTexture(sampledDepth).IsValid());
+
+    auto mippedTarget = MakeTextureDesc();
+    mippedTarget.mipLevels = 2u;
+    mippedTarget.usage = Graphics::TextureUsageFlags::RenderTarget;
+    EXPECT_FALSE(backend.CreateTexture(mippedTarget).IsValid());
+    EXPECT_EQ(backend.GetLastResourceFailure(),
+              Graphics::GraphicsResourceFailure::InvalidTextureDesc);
+}
+
+TEST(GraphicsNullBackendResources, RenderTargetsStartWithoutData)
+{
+    Graphics::NullGraphicsBackend backend;
+    ASSERT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+    const std::array<std::uint8_t, 64> pixels{};
+
+    auto color = MakeTextureDesc();
+    color.usage = Graphics::TextureUsageFlags::RenderTarget;
+    EXPECT_FALSE(backend.CreateTexture(color, MakeDataView(pixels)).IsValid());
+    EXPECT_EQ(backend.GetLastResourceFailure(),
+              Graphics::GraphicsResourceFailure::InvalidInitialData);
+}
+
+TEST(GraphicsNullBackendResources, SwapchainExtentFollowsResize)
+{
+    Graphics::NullGraphicsBackend backend;
+    Graphics::SwapchainDesc swapchain{};
+    swapchain.width = 320u;
+    swapchain.height = 200u;
+    ASSERT_TRUE(backend.Initialize({}, swapchain));
+    EXPECT_EQ(backend.GetSwapchainExtent(),
+              (Graphics::GraphicsExtent{320u, 200u}));
+
+    backend.Resize(640u, 480u);
+    EXPECT_EQ(backend.GetSwapchainExtent(),
+              (Graphics::GraphicsExtent{640u, 480u}));
+
+    Graphics::NullGraphicsBackend headless;
+    ASSERT_TRUE(headless.Initialize(MakeHeadlessDesc(), {}));
+    EXPECT_EQ(headless.GetSwapchainExtent(), Graphics::GraphicsExtent{});
+}
+
 } // namespace
