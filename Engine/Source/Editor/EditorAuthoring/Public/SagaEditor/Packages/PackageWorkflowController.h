@@ -5,6 +5,7 @@
 #include "SagaEditor/Packages/PackageWorkflowToolAdapter.h"
 #include "SagaEditor/Project/ProjectMutation.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>

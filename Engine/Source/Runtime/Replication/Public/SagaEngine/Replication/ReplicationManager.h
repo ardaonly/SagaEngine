@@ -11,6 +11,7 @@
 #include "SagaEngine/ECS/Component.h"
 #include "SagaEngine/Simulation/WorldStateFwd.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
