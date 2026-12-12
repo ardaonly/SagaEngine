@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file Frustum.h
-/// @brief Six-plane view frustum with sphere / AABB intersection tests.
+/// @brief Six-plane view frustum with sphere / AABB / OBB intersection tests.
 ///
 /// Layer  : SagaEngine / Render / Scene
 /// Purpose: The frustum culler walks RenderWorld once per camera and asks
 ///          "is this entity's bounding sphere at least partially inside my
 ///          view volume?". Frustum stores the six camera planes in world
-///          space with outward-facing normals; a point is inside when its
+///          space with inward-facing normals; a point is inside when its
 ///          signed distance to every plane is >= 0.
 ///
 /// Design rules:
@@ -21,6 +21,7 @@
 #pragma once
 
 #include "SagaEngine/Math/SurfaceQueries.h"
+#include "SagaEngine/Math/OrientedBox.h"
 
 #include <array>
 #include <cstdint>
@@ -65,6 +66,16 @@ struct Frustum
             if (p.SignedDistance(centre) < -radius)
                 return false;
         }
+        return true;
+    }
+
+    /// Conservative plane test. Keep invalid bounds visible to avoid false culling.
+    [[nodiscard]] bool IntersectsObb(const ::SagaEngine::Math::Obb3& box) const noexcept
+    {
+        if (!box.IsValid()) return true;
+        for (const auto& p : planes)
+            if (p.SignedDistance(box.centre) < -box.ProjectionRadius(p.normal))
+                return false;
         return true;
     }
 

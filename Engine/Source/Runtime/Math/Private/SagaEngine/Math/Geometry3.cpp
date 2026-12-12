@@ -10,11 +10,6 @@ using Detail::CrossWide;
 using Detail::DotWide;
 using Detail::WideVector;
 
-WideVector Difference(Vec3 a, Vec3 b) noexcept
-{
-    return {double(a.x) - b.x, double(a.y) - b.y, double(a.z) - b.z};
-}
-
 WideVector Perpendicular(WideVector v, WideVector axis, double axisSq) noexcept
 {
     // The double cross also gives exactly zero for parallel axis-aligned rays.
@@ -69,8 +64,8 @@ std::optional<RaySurfaceHit> Trace(Ray3 ray, Segment3 spine, double radius, floa
         !ray.origin.IsFinite() || !ray.direction.IsFinite() || ray.direction == Vec3{})
         return {};
 
-    const auto offset = Difference(ray.origin, spine.start);
-    const auto axis = Difference(spine.end, spine.start);
+    const auto offset = Detail::DifferenceWide(ray.origin, spine.start);
+    const auto axis = Detail::DifferenceWide(spine.end, spine.start);
     const double axisSq = DotWide(axis, axis);
     const WideVector dir{ray.direction.x, ray.direction.y, ray.direction.z};
     double best = std::numeric_limits<double>::infinity();
@@ -103,7 +98,7 @@ std::optional<RaySurfaceHit> Trace(Ray3 ray, Segment3 spine, double radius, floa
         BoundaryRoots(offset, dir, radius, [&](double t, WideVector r) {
             if (DotWide(r, axis) <= 0) accept(t, r);
         });
-        const auto endOffset = Difference(ray.origin, spine.end);
+        const auto endOffset = Detail::DifferenceWide(ray.origin, spine.end);
         BoundaryRoots(endOffset, dir, radius, [&](double t, WideVector r) {
             if (DotWide(r, axis) >= 0) accept(t, r, 1);
         });
@@ -121,19 +116,19 @@ std::optional<RaySurfaceHit> Trace(Ray3 ray, Segment3 spine, double radius, floa
 
 float Sphere3::SignedDistance(Vec3 point) const noexcept
 {
-    const auto d = Difference(point, centre);
+    const auto d = Detail::DifferenceWide(point, centre);
     return float(std::sqrt(DotWide(d, d)) - radius);
 }
 
 bool Sphere3::Contains(Vec3 point) const noexcept
 {
-    const auto d = Difference(point, centre);
+    const auto d = Detail::DifferenceWide(point, centre);
     return DotWide(d, d) <= double(radius) * radius;
 }
 
 Vec3 Sphere3::ClosestPoint(Vec3 point) const noexcept
 {
-    const auto d = Difference(point, centre);
+    const auto d = Detail::DifferenceWide(point, centre);
     const double lengthSq = DotWide(d, d);
     if (lengthSq <= double(radius) * radius) return point;
     const double scale = radius / std::sqrt(lengthSq);

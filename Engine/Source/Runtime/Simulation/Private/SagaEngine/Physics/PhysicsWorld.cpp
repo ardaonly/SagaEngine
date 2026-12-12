@@ -209,7 +209,7 @@ void PhysicsWorld::WakeOverlapping(std::uint32_t slot)
         RigidBody& other = m_bodies[i];
         if (i == slot || !other.active || !other.asleep)
             continue;
-        if (Detail::Overlaps(box, Detail::ComputeAabb(ShapeOf(other))))
+        if (box.Overlaps(Detail::ComputeAabb(ShapeOf(other))))
             WakeSlot(i);
     }
 }
@@ -785,7 +785,7 @@ std::uint32_t PhysicsWorld::OverlapSphere(const Vec3& centre,
         if (b.isTrigger && !filter.includeTriggers)
             continue;
         const Detail::WorldShape shape = ShapeOf(b);
-        if (!Detail::Overlaps(probeBox, Detail::ComputeAabb(shape)))
+        if (!probeBox.Overlaps(Detail::ComputeAabb(shape)))
             continue;
         Detail::ContactResult result;
         if (!Detail::Collide(probe, shape, result))

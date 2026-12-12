@@ -21,6 +21,13 @@ struct Aabb3
 {
     Vec3 min, max; // Ordered, inclusive corners.
 
+    [[nodiscard]] constexpr bool Overlaps(const Aabb3& b) const noexcept
+    {
+        return min.x <= b.max.x && b.min.x <= max.x &&
+               min.y <= b.max.y && b.min.y <= max.y &&
+               min.z <= b.max.z && b.min.z <= max.z;
+    }
+
     [[nodiscard]] constexpr Vec3 ClosestPoint(Vec3 p) const noexcept
     {
         return {std::clamp(p.x, min.x, max.x), std::clamp(p.y, min.y, max.y),
@@ -37,16 +44,14 @@ struct RayInterval
     float enter, exit;
 };
 
-/// Parameters along origin + t * direction. For a unit direction these are distances.
-/// An inside origin enters at zero. parallelTolerance and limit allow callers
-/// to retain their own parallel-axis and clipping policies.
-[[nodiscard]] inline std::optional<RayInterval> IntersectRay(
-    Ray3 ray, Aabb3 box, float limit = std::numeric_limits<float>::infinity(),
-    float parallelTolerance = 0.f) noexcept
+namespace Detail
+{
+[[nodiscard]] inline std::optional<RayInterval> ClipRayToAabb(
+    Ray3 ray, Aabb3 box, float limit, float parallelTolerance, int* entryAxis) noexcept
 {
     RayInterval range{0, limit};
     if (!(limit >= 0) || !(parallelTolerance >= 0)) return {};
-    const auto clip = [&](float origin, float direction, float lo, float hi) {
+    const auto clip = [&](float origin, float direction, float lo, float hi, int axis) {
         if (!std::isfinite(origin) || !std::isfinite(direction) || !(lo <= hi)) return false;
         if (direction == 0 || std::abs(direction) < parallelTolerance)
             return origin >= lo && origin <= hi;
@@ -55,16 +60,31 @@ struct RayInterval
         float near = float((double(lo) - origin) / direction);
         float far = float((double(hi) - origin) / direction);
         if (near > far) std::swap(near, far);
-        range.enter = std::max(range.enter, near);
+        if (near > range.enter)
+        {
+            range.enter = near;
+            if (entryAxis) *entryAxis = axis;
+        }
         range.exit = std::min(range.exit, far);
         return range.enter <= range.exit;
     };
     // A stationary ray is a point query, with a hit at t = 0 only.
     if (ray.direction == Vec3{}) range.exit = 0;
-    if (!clip(ray.origin.x, ray.direction.x, box.min.x, box.max.x) ||
-        !clip(ray.origin.y, ray.direction.y, box.min.y, box.max.y) ||
-        !clip(ray.origin.z, ray.direction.z, box.min.z, box.max.z)) return {};
+    if (!clip(ray.origin.x, ray.direction.x, box.min.x, box.max.x, 0) ||
+        !clip(ray.origin.y, ray.direction.y, box.min.y, box.max.y, 1) ||
+        !clip(ray.origin.z, ray.direction.z, box.min.z, box.max.z, 2)) return {};
     return range;
+}
+} // namespace Detail
+
+/// Parameters along origin + t * direction. For a unit direction these are distances.
+/// An inside origin enters at zero. parallelTolerance and limit allow callers
+/// to retain their own parallel-axis and clipping policies.
+[[nodiscard]] inline std::optional<RayInterval> IntersectRay(
+    Ray3 ray, Aabb3 box, float limit = std::numeric_limits<float>::infinity(),
+    float parallelTolerance = 0.f) noexcept
+{
+    return Detail::ClipRayToAabb(ray, box, limit, parallelTolerance, nullptr);
 }
 
 /// Solid shapes with finite centres/endpoints and a positive radius.

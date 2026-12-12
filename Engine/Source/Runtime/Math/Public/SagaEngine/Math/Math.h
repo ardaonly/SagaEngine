@@ -22,6 +22,7 @@
 #include "SagaEngine/Math/Transform.h"
 #include "SagaEngine/Math/Geometry2.h"
 #include "SagaEngine/Math/Geometry3.h"
+#include "SagaEngine/Math/OrientedBox.h"
 #include "SagaEngine/Math/SurfaceQueries.h"
 #include "SagaEngine/Math/TriangleBvh.h"
 #include "SagaEngine/Math/Motion.h"

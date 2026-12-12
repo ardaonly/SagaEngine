@@ -5,7 +5,7 @@
 
 #include "PhysicsCollision.h"
 
-#include "SagaEngine/Math/Geometry3.h"
+#include "SagaEngine/Math/OrientedBox.h"
 
 #include <algorithm>
 #include <cmath>
@@ -168,61 +168,16 @@ bool CollideSwept(const Swept& a, const Swept& b, ContactResult& out) noexcept
 
 // ─── Box helpers ─────────────────────────────────────────────────────
 
-[[nodiscard]] Vec3 ToLocal(const WorldShape& box, const Vec3& p) noexcept
+[[nodiscard]] Math::Obb3 AsBox(const WorldShape& s) noexcept
 {
-    const Vec3 d = p - box.centre;
-    return {Dot(d, box.axes[0]), Dot(d, box.axes[1]), Dot(d, box.axes[2])};
-}
-
-[[nodiscard]] Vec3 ToWorld(const WorldShape& box, const Vec3& local) noexcept
-{
-    return box.centre + box.axes[0] * local.x + box.axes[1] * local.y + box.axes[2] * local.z;
-}
-
-/// Sphere at `centre` against an oriented box; normal from box to sphere.
-bool SphereBox(const WorldShape& box, const Vec3& centre, float radius,
-               Vec3& outNormal, Vec3& outBoxPoint, float& outDepth) noexcept
-{
-    const Vec3& h = box.params;
-    const Vec3 local = ToLocal(box, centre);
-    const Vec3 clamped{std::clamp(local.x, -h.x, h.x), std::clamp(local.y, -h.y, h.y),
-                       std::clamp(local.z, -h.z, h.z)};
-    const Vec3 diff = local - clamped;
-    const float distSq = diff.LengthSq();
-    if (distSq > radius * radius)
-        return false;
-
-    if (distSq > kEpsilon * kEpsilon)
-    {
-        const float dist = std::sqrt(distSq);
-        const Vec3 nLocal = diff * (1.0f / dist);
-        outNormal = box.axes[0] * nLocal.x + box.axes[1] * nLocal.y + box.axes[2] * nLocal.z;
-        outBoxPoint = ToWorld(box, clamped);
-        outDepth = radius - dist;
-        return true;
-    }
-
-    // Centre inside the box: push out through the nearest face.
-    const float dx = h.x - std::fabs(local.x);
-    const float dy = h.y - std::fabs(local.y);
-    const float dz = h.z - std::fabs(local.z);
-    int axis = 0;
-    float face = dx;
-    if (dy < face) { axis = 1; face = dy; }
-    if (dz < face) { axis = 2; face = dz; }
-    const float sign = local[static_cast<std::size_t>(axis)] >= 0.0f ? 1.0f : -1.0f;
-    outNormal = box.axes[axis] * sign;
-    Vec3 surface = local;
-    surface[static_cast<std::size_t>(axis)] = h[static_cast<std::size_t>(axis)] * sign;
-    outBoxPoint = ToWorld(box, surface);
-    outDepth = radius + face;
-    return true;
+    return {s.centre, s.params, {s.axes[0], s.axes[1], s.axes[2]}};
 }
 
 bool CollideBoxSwept(const WorldShape& box, const Swept& swept, ContactResult& out) noexcept
 {
     // Test the segment ends and the segment point nearest the box centre;
     // a capsule lying on a face gets two points from its ends.
+    const auto bounds = AsBox(box);
     Vec3 candidates[3] = {swept.p0, swept.p1, ClosestOnSegment(box.centre, swept.p0, swept.p1)};
     const std::uint32_t candidateCount = (swept.p0 - swept.p1).LengthSq() > kEpsilon ? 3u : 1u;
 
@@ -233,10 +188,10 @@ bool CollideBoxSwept(const WorldShape& box, const Swept& swept, ContactResult& o
     std::uint32_t deepestIndex = 0;
     for (std::uint32_t i = 0; i < candidateCount; ++i)
     {
-        Vec3 normal, boxPoint;
-        float depth = 0.0f;
-        if (!SphereBox(box, candidates[i], swept.radius, normal, boxPoint, depth))
+        const auto contact = Math::IntersectBoxSphere(bounds, {candidates[i], swept.radius});
+        if (!contact)
             continue;
+        const auto& [normal, boxPoint, depth] = *contact;
         // Skip a duplicate of an end point.
         bool duplicate = false;
         for (std::uint32_t k = 0; k < foundCount; ++k)
@@ -335,77 +290,20 @@ void ReducePoints(ContactPoint* points, std::uint32_t& count, const Vec3& normal
 
 bool CollideBoxBox(const WorldShape& a, const WorldShape& b, ContactResult& out) noexcept
 {
-    const Vec3 t = b.centre - a.centre;
+    const auto overlap = Math::IntersectBoxes(AsBox(a), AsBox(b));
+    if (!overlap)
+        return false;
+
+    // Prefer stable reference faces on near-ties. Contact policy belongs to the solver.
+    const bool refIsA = overlap->faceB.depth >= overlap->faceA.depth - 1.0e-4f;
+    const auto& face = refIsA ? overlap->faceA : overlap->faceB;
+    const float bestFacePen = face.depth;
     const float ha[3] = {a.params.x, a.params.y, a.params.z};
     const float hb[3] = {b.params.x, b.params.y, b.params.z};
 
-    float absR[3][3];
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j)
-            absR[i][j] = std::fabs(Dot(a.axes[i], b.axes[j])) + 1.0e-5f;
-
-    auto penetration = [&](const Vec3& axis, float& outPen) -> bool
+    if (overlap->edge.depth < 0.95f * bestFacePen - 0.005f)
     {
-        float ra = 0.0f, rb = 0.0f;
-        for (int k = 0; k < 3; ++k)
-        {
-            ra += ha[k] * std::fabs(Dot(a.axes[k], axis));
-            rb += hb[k] * std::fabs(Dot(b.axes[k], axis));
-        }
-        outPen = ra + rb - std::fabs(Dot(t, axis));
-        return outPen >= 0.0f;
-    };
-
-    // Face axes of A (0-2) and B (3-5).
-    float bestFacePen = 1e30f;
-    int bestFace = -1;
-    for (int i = 0; i < 6; ++i)
-    {
-        const Vec3& axis = i < 3 ? a.axes[i] : b.axes[i - 3];
-        float pen;
-        if (!penetration(axis, pen))
-            return false;
-        // Prefer A's faces on near-ties so the reference face stays stable.
-        if (pen < bestFacePen - (i >= 3 ? 1.0e-4f : 0.0f))
-        {
-            bestFacePen = pen;
-            bestFace = i;
-        }
-    }
-
-    // Edge axes.
-    float bestEdgePen = 1e30f;
-    int bestEdgeA = -1, bestEdgeB = -1;
-    Vec3 bestEdgeAxis{};
-    for (int i = 0; i < 3; ++i)
-    {
-        for (int j = 0; j < 3; ++j)
-        {
-            Vec3 axis = a.axes[i].Cross(b.axes[j]);
-            const float lenSq = axis.LengthSq();
-            if (lenSq < 1.0e-6f)
-                continue;
-            axis = axis * (1.0f / std::sqrt(lenSq));
-            float pen;
-            if (!penetration(axis, pen))
-                return false;
-            if (pen < bestEdgePen)
-            {
-                bestEdgePen = pen;
-                bestEdgeA = i;
-                bestEdgeB = j;
-                bestEdgeAxis = axis;
-            }
-        }
-    }
-    (void)absR;
-
-    // Edge contact only when clearly better than any face.
-    if (bestEdgeA >= 0 && bestEdgePen < 0.95f * bestFacePen - 0.005f)
-    {
-        Vec3 n = bestEdgeAxis;
-        if (Dot(n, t) < 0.0f)
-            n = n * -1.0f;
+        const auto& [n, bestEdgePen, bestEdgeA, bestEdgeB] = overlap->edge;
         Vec3 pa = a.centre;
         Vec3 pb = b.centre;
         for (int k = 0; k < 3; ++k)
@@ -426,16 +324,12 @@ bool CollideBoxBox(const WorldShape& a, const WorldShape& b, ContactResult& out)
     }
 
     // Face contact: reference face on `ref`, clip the incident face of `inc`.
-    const bool refIsA = bestFace < 3;
     const WorldShape& ref = refIsA ? a : b;
     const WorldShape& inc = refIsA ? b : a;
     const float* hRef = refIsA ? ha : hb;
     const float* hInc = refIsA ? hb : ha;
-    const int refAxis = refIsA ? bestFace : bestFace - 3;
-
-    Vec3 n = refIsA ? a.axes[refAxis] : b.axes[refAxis];
-    if (Dot(n, t) < 0.0f)
-        n = n * -1.0f;                         // A → B.
+    const int refAxis = refIsA ? face.axisA : face.axisB;
+    const Vec3 n = face.normal;
     const Vec3 refNormal = refIsA ? n : n * -1.0f;  // Outward from the reference box.
 
     // Incident face: the face of `inc` most opposed to refNormal.
@@ -535,13 +429,7 @@ Aabb ComputeAabb(const WorldShape& s) noexcept
             half = {s.params.x, s.params.x, s.params.x};
             break;
         case ShapeType::Box:
-            for (std::size_t i = 0; i < 3; ++i)
-            {
-                half[i] = std::fabs(s.axes[0][i]) * s.params.x +
-                          std::fabs(s.axes[1][i]) * s.params.y +
-                          std::fabs(s.axes[2][i]) * s.params.z;
-            }
-            break;
+            return AsBox(s).Bounds();
         case ShapeType::Capsule:
             for (std::size_t i = 0; i < 3; ++i)
                 half[i] = std::fabs(s.axes[1][i]) * s.params.y + s.params.x;
@@ -579,37 +467,8 @@ bool RayCast(const WorldShape& s, const Vec3& origin, const Vec3& dir, float max
             boundary = Math::IntersectSphere({origin, dir}, {s.centre, s.params.x}, maxDistance);
             break;
         case ShapeType::Box:
-        {
-            // Oriented box: intersect in the box's own frame.
-            const Vec3 o = ToLocal(s, origin);
-            const Vec3 d{Dot(dir, s.axes[0]), Dot(dir, s.axes[1]), Dot(dir, s.axes[2])};
-            const Math::Aabb3 local{s.params * -1.0f, s.params};
-            const auto range = Math::IntersectRay({o, d}, local, maxDistance, kEpsilon);
-            if (!range)
-                return false;
-            outDistance = range->enter;
-            if (range->enter <= 0.0f)
-            {
-                outNormal = dir * -1.0f;  // Started inside the box.
-                return true;
-            }
-            // The entry face is the axis whose slab was entered last.
-            const Vec3 hit = o + d * range->enter;
-            std::size_t axis = 0;
-            float best = -1.0f;
-            for (std::size_t i = 0; i < 3; ++i)
-            {
-                const float h = s.params[i];
-                const float closeness = h > 0.0f ? std::fabs(hit[i]) / h : 1.0f;
-                if (std::fabs(d[i]) > kEpsilon && closeness > best)
-                {
-                    best = closeness;
-                    axis = i;
-                }
-            }
-            outNormal = s.axes[axis] * (hit[axis] >= 0.0f ? 1.0f : -1.0f);
-            return true;
-        }
+            boundary = Math::IntersectObb({origin, dir}, AsBox(s), maxDistance, kEpsilon);
+            break;
         case ShapeType::Capsule:
         {
             if (s.params.y < 0) return false;

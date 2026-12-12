@@ -8,6 +8,7 @@
 #pragma once
 
 #include "SagaEngine/Physics/PhysicsTypes.h"
+#include "SagaEngine/Math/Geometry3.h"
 
 #include <cstdint>
 
@@ -23,11 +24,7 @@ struct WorldShape
     Math::Vec3 params{};  ///< As CollisionShape::params.
 };
 
-struct Aabb
-{
-    Math::Vec3 min{};
-    Math::Vec3 max{};
-};
+using Aabb = Math::Aabb3;
 
 struct ContactPoint
 {
@@ -47,13 +44,6 @@ struct ContactResult
                                         const Math::Quat& rotation) noexcept;
 
 [[nodiscard]] Aabb ComputeAabb(const WorldShape& shape) noexcept;
-
-[[nodiscard]] inline bool Overlaps(const Aabb& a, const Aabb& b) noexcept
-{
-    return a.min.x <= b.max.x && b.min.x <= a.max.x &&
-           a.min.y <= b.max.y && b.min.y <= a.max.y &&
-           a.min.z <= b.max.z && b.min.z <= a.max.z;
-}
 
 /// Contact points between two overlapping shapes. False when apart.
 [[nodiscard]] bool Collide(const WorldShape& a, const WorldShape& b, ContactResult& out) noexcept;

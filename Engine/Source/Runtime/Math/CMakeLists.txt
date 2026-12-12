@@ -7,6 +7,7 @@ saga_add_runtime_module(Math
         Private/SagaEngine/Math/DeterministicMath.cpp
         Private/SagaEngine/Math/Geometry3.cpp
         Private/SagaEngine/Math/Mat4.cpp
+        Private/SagaEngine/Math/OrientedBox.cpp
         Private/SagaEngine/Math/MathGLMBridge.cpp
         Private/SagaEngine/Math/Quat.cpp
         Private/SagaEngine/Math/Transform.cpp
@@ -21,6 +22,7 @@ saga_add_runtime_module(Math
         Public/SagaEngine/Math/SurfaceQueries.h
         Public/SagaEngine/Math/Motion.h
         Public/SagaEngine/Math/Geometry3.h
+        Public/SagaEngine/Math/OrientedBox.h
         Public/SagaEngine/Math/GeometryBatch.h
         Public/SagaEngine/Math/CubicCurve3.h
         Public/SagaEngine/Math/Math.h
@@ -41,6 +43,7 @@ saga_register_module_tests(Math
         Tests/DeterministicMathTests.cpp
         Tests/FromToRotationTests.cpp
         Tests/GeometryTests.cpp
+        Tests/OrientedBoxTests.cpp
         Tests/RoundShapeTests.cpp
         Tests/TriangleBvhTests.cpp
         Tests/Vec3Tests.cpp

@@ -76,6 +76,19 @@ TEST(Frustum, SphereExactlyOnPlaneCountsAsInside)
     EXPECT_TRUE(f.IntersectsSphere(Vec3{1.0f, 0, 0}, 0.0f));
 }
 
+TEST(Frustum, RotatedBoxUsesProjectedExtentAndKeepsTouchingFaces)
+{
+    const auto f = UnitCubeFrustum();
+    SagaEngine::Math::Obb3 box{{2.f, 0, 0}, {1.f, 0.1f, 0.1f}};
+    EXPECT_TRUE(f.IntersectsObb(box));
+    box.axes = {Vec3::Up(), -Vec3::Right(), Vec3::Back()};
+    EXPECT_FALSE(f.IntersectsObb(box));
+    box.centre.x = 1.05f;
+    EXPECT_TRUE(f.IntersectsObb(box));
+    box.axes[0] = {};
+    EXPECT_TRUE(f.IntersectsObb(box));
+}
+
 TEST(Frustum, AabbInsideAndOutside)
 {
     const auto f = UnitCubeFrustum();

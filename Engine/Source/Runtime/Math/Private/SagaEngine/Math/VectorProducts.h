@@ -10,6 +10,11 @@ struct WideVector
     double x, y, z;
 };
 
+[[nodiscard]] constexpr WideVector DifferenceWide(const auto& a, const auto& b) noexcept
+{
+    return {double(a.x) - b.x, double(a.y) - b.y, double(a.z) - b.z};
+}
+
 [[nodiscard]] constexpr double DotWide(const auto& a, const auto& b) noexcept
 {
     return double(a.x) * b.x + double(a.y) * b.y + double(a.z) * b.z;
