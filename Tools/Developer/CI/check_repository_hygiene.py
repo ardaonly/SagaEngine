@@ -161,6 +161,10 @@ def check_duplicate_types(root: Path, files: list[str]) -> list[Finding]:
         suffix = Path(rel).suffix.lower()
         if suffix not in CODE_SUFFIXES or "/Tests/" in f"/{rel}" or rel.startswith("Tests/"):
             continue
+        # A type defined in a .cpp file is local to that file; only headers
+        # put a name where two modules can collide.
+        if suffix in CPP_SOURCE_SUFFIXES:
+            continue
         text = read_text(root / rel)
         if text is None:
             continue
