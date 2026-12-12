@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
+#include "SagaEngine/Math/Vec3d.h"
+
 namespace SagaEngine::Math::Detail
 {
-// Widen before multiplication so tiny or large finite float directions retain
-// their orientation. Keep double intermediates private to the math module.
-struct WideVector
-{
-    double x, y, z;
-};
+using WideVector = Vec3d;
 
 [[nodiscard]] constexpr WideVector DifferenceWide(const auto& a, const auto& b) noexcept
 {

@@ -15,7 +15,7 @@ using Detail::WideVector;
 
 WideVector AddScaled(WideVector a, WideVector b, double scale) noexcept
 {
-    return {a.x + scale*b.x, a.y + scale*b.y, a.z + scale*b.z};
+    return a + b * scale;
 }
 
 /// B(t) = p0 + a*t + b*t^2 + c*t^3. Widen before subtracting coordinates.

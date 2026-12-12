@@ -35,5 +35,6 @@ saga_register_module_tests(Simulation
     SOURCES
         Tests/PhysicsWorldTests.cpp
         Tests/SimulationTests.cpp
+        Tests/WorldPartitionTests.cpp
         Tests/TwoBoneIKTests.cpp
 )

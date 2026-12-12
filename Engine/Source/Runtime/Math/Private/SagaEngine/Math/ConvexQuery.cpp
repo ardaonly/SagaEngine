@@ -27,11 +27,7 @@ using D = Detail::WideVector;
 using Detail::DotWide;
 using Detail::CrossWide;
 
-D Wide(Vec3 p) noexcept { return {p.x, p.y, p.z}; }
 Vec3 Narrow(D p) noexcept { return {float(p.x), float(p.y), float(p.z)}; }
-D operator+(D a, D b) noexcept { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-D operator-(D a, D b) noexcept { return Detail::DifferenceWide(a, b); }
-D operator*(D p, double s) noexcept { return {p.x * s, p.y * s, p.z * s}; }
 double Length(D v) noexcept { return std::sqrt(DotWide(v, v)); }
 
 // A sphere is a point plus a radius, a capsule a segment plus a radius.
@@ -50,21 +46,21 @@ struct Core
             const auto bounds = h->Bounds();
             if (!bounds) return false;
             hull = h->vertices;
-            start = Wide(bounds->min);
-            end = Wide(bounds->max);
+            start = D::From(bounds->min);
+            end = D::From(bounds->max);
         }
         else if (const auto* obb = std::get_if<Obb3>(&shape))
         {
             box = obb;
             if (!box->IsValid()) return false;
-            start = end = Wide(box->centre);
-            extent = 2 * Length(Wide(box->halfExtents));
+            start = end = D::From(box->centre);
+            extent = 2 * Length(D::From(box->halfExtents));
             return true;
         }
         else if (const auto* s = std::get_if<Sphere3>(&shape))
         {
             if (!s->centre.IsFinite() || !(s->radius > 0) || !std::isfinite(s->radius)) return false;
-            start = end = Wide(s->centre);
+            start = end = D::From(s->centre);
             radius = s->radius;
         }
         else
@@ -72,8 +68,8 @@ struct Core
             const auto& c = std::get<Capsule3>(shape);
             if (!c.spine.start.IsFinite() || !c.spine.end.IsFinite() ||
                 !(c.radius > 0) || !std::isfinite(c.radius)) return false;
-            start = Wide(c.spine.start);
-            end = Wide(c.spine.end);
+            start = D::From(c.spine.start);
+            end = D::From(c.spine.end);
             radius = c.radius;
         }
         extent = Length(end - start);
@@ -87,16 +83,16 @@ struct Core
             D p = start;
             for (int i = 0; i < 3; ++i)
             {
-                const D axis = Wide(box->axes[i]);
+                const D axis = D::From(box->axes[i]);
                 const double half = box->halfExtents[i];
                 p = p + axis * (DotWide(direction, axis) < 0 ? -half : half);
             }
             return p;
         }
         if (hull.empty()) return DotWide(end - start, direction) > 0 ? end : start;
-        D best = Wide(hull.front());
+        D best = D::From(hull.front());
         for (Vec3 p : hull.subspan(1))
-            if (DotWide(Wide(p) - best, direction) > 0) best = Wide(p);
+            if (DotWide(D::From(p) - best, direction) > 0) best = D::From(p);
         return best;
     }
 };
@@ -417,13 +413,13 @@ ConvexSweep SweepConvex(const ConvexShape3& a, Vec3 deltaA,
 {
     Pair pair{};
     if (!deltaA.IsFinite() || !deltaB.IsFinite() || !pair.Init(a, b)) return {};
-    const D relative = Wide(deltaA) - Wide(deltaB);
+    const D relative = D::From(deltaA) - D::From(deltaB);
     double t = 0;
     D lastAxis{};
     for (int step = 0; step < 64; ++step)
     {
-        pair.offsetA = Wide(deltaA) * t;
-        pair.offsetB = Wide(deltaB) * t;
+        pair.offsetA = D::From(deltaA) * t;
+        pair.offsetB = D::From(deltaB) * t;
         D axis{};
         const auto contact = Solve(pair, true, &axis);
         if (contact.status == ConvexStatus::NoConvergence)

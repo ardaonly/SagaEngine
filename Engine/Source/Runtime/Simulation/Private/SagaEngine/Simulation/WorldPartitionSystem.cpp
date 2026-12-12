@@ -4,11 +4,12 @@
 
 #include "SagaEngine/Simulation/WorldPartitionSystem.h"
 #include "SagaEngine/Core/Log/Log.h"
+#include "SagaEngine/Math/SpatialGrid3.h"
 
 #include <algorithm>
 #include <cmath>
 #include <optional>
-#include <unordered_map>
+#include <limits>
 
 namespace SagaEngine::Simulation {
 
@@ -16,34 +17,52 @@ static constexpr const char* kTag = "WorldPartitionSystem";
 
 // ─── Configuration ─────────────────────────────────────────────────────────────
 
+namespace
+{
+using Index = std::int64_t;
+
+// floor division: global cell -1 is the final local cell in zone -1.
+bool SplitIndex(Index index, Index count, std::int32_t& zone, std::int16_t& local) noexcept
+{
+    Index remainder = index % count;
+    if (remainder < 0) remainder += count;
+    const Index quotient = (index - remainder) / count;
+    if (quotient < std::numeric_limits<std::int32_t>::min() ||
+        quotient > std::numeric_limits<std::int32_t>::max()) return false;
+    zone = static_cast<std::int32_t>(quotient);
+    local = static_cast<std::int16_t>(remainder);
+    return true;
+}
+} // namespace
+
+bool WorldPartitionSystem::TryConfigure(ZoneConfig config) noexcept
+{
+    if (!entityCells_.empty() || !std::isfinite(config.zoneSize) || config.zoneSize <= 0 ||
+        config.cellsPerZoneAxis == 0 || config.cellsPerZoneAxis > 32768) return false;
+    config_ = config;
+    return true;
+}
+
 void WorldPartitionSystem::Configure(ZoneConfig config) noexcept
 {
-    config_ = config;
-    LOG_INFO(kTag, "World partition configured: zone=%.0f, cells=%ux%u, cellSize=%.0f",
-             config.zoneSize, config.cellsPerZoneAxis, config.cellsPerZoneAxis,
-             config.zoneSize / static_cast<float>(config.cellsPerZoneAxis));
+    if (!TryConfigure(config))
+        LOG_WARN(kTag, "Cannot configure a populated partition or use invalid dimensions.");
 }
 
 // ─── Entity tracking ──────────────────────────────────────────────────────────
 
 void WorldPartitionSystem::RegisterEntity(ECS::EntityId entityId, const Math::Vec3& position)
 {
-    if (entityCells_.count(entityId) > 0)
-    {
-        LOG_WARN(kTag, "Entity %u already registered, use UpdateEntityPosition instead.",
-                 entityId);
-        return;
-    }
+    if (!RegisterWorldEntity(entityId, Math::Vec3d::From(position)))
+        LOG_WARN(kTag, "Entity %u already registered or position out of range.", entityId);
+}
 
-    const GlobalCellId cellId = WorldToGlobalCell(position);
-
-    entityCells_[entityId] = cellId;
-
-    PartitionCell& cell = GetOrCreateCell(cellId.zone, cellId.local);
-    cell.entities.insert(entityId);
-
-    PartitionZone& zone = GetOrCreateZone(cellId.zone);
-    zone.allEntitiesInZone.insert(entityId);
+bool WorldPartitionSystem::RegisterWorldEntity(ECS::EntityId entityId, Math::Vec3d position)
+{
+    const auto cell = TryWorldToGlobalCell(position);
+    if (!cell || !entityCells_.emplace(entityId, *cell).second) return false;
+    Attach(entityId, *cell);
+    return true;
 }
 
 void WorldPartitionSystem::UnregisterEntity(ECS::EntityId entityId)
@@ -52,54 +71,36 @@ void WorldPartitionSystem::UnregisterEntity(ECS::EntityId entityId)
     if (it == entityCells_.end())
         return;
 
-    const GlobalCellId cellId = it->second;
-
-    // Remove from cell
-    auto zoneIt = zones_.find(cellId.zone);
-    if (zoneIt != zones_.end())
-    {
-        auto cellIt = zoneIt->second.cells.find(cellId.local);
-        if (cellIt != zoneIt->second.cells.end())
-        {
-            cellIt->second.entities.erase(entityId);
-
-            // Clean up empty cells
-            if (cellIt->second.entities.empty())
-            {
-                zoneIt->second.cells.erase(cellIt);
-            }
-        }
-
-        zoneIt->second.allEntitiesInZone.erase(entityId);
-
-        // Clean up empty zones
-        if (zoneIt->second.cells.empty() && zoneIt->second.allEntitiesInZone.empty())
-        {
-            zones_.erase(zoneIt);
-        }
-    }
-
+    Detach(entityId, it->second, true);
     entityCells_.erase(it);
 }
 
 void WorldPartitionSystem::UpdateEntityPosition(ECS::EntityId entityId, const Math::Vec3& position)
 {
+    if (!UpdateWorldPosition(entityId, Math::Vec3d::From(position)))
+        LOG_WARN(kTag, "Entity %u unregistered or position out of range.", entityId);
+}
+
+bool WorldPartitionSystem::UpdateWorldPosition(ECS::EntityId entityId, Math::Vec3d position)
+{
     auto it = entityCells_.find(entityId);
-    if (it == entityCells_.end())
-    {
-        LOG_WARN(kTag, "Entity %u not registered, use RegisterEntity first.", entityId);
-        return;
-    }
+    if (it == entityCells_.end()) return false;
+    const auto next = TryWorldToGlobalCell(position);
+    if (!next) return false;
+    const GlobalCellId previous = it->second;
+    if (previous == *next) return true;
 
-    const GlobalCellId oldCellId = it->second;
-    const GlobalCellId newCellId = WorldToGlobalCell(position);
+    const bool crossed = previous.zone != next->zone;
+    Attach(entityId, *next);
+    const bool unloaded = Detach(entityId, previous, crossed);
+    it->second = *next;
 
-    if (oldCellId != newCellId)
-    {
-        MoveEntityToCell(entityId, oldCellId, newCellId);
-    }
-
-    it->second = newCellId;
+    // Both indices must agree before callbacks can query the new position.
+    if (unloaded)
+        for (const auto& cb : zoneExitCallbacks_) cb(entityId, previous.zone);
+    if (crossed)
+        for (const auto& cb : zoneEnterCallbacks_) cb(entityId, next->zone);
+    return true;
 }
 
 std::optional<GlobalCellId> WorldPartitionSystem::GetEntityCell(
@@ -140,15 +141,7 @@ std::vector<ECS::EntityId> WorldPartitionSystem::GetEntitiesInInterestRange(
     if (it == entityCells_.end())
         return {};
 
-    const GlobalCellId& centerCell = it->second;
-    const std::int32_t radius = static_cast<std::int32_t>(config_.interestRadiusCells);
-
-    return CollectEntitiesInCellRange(
-        centerCell.zone,
-        centerCell.local.localX - radius,
-        centerCell.local.localZ - radius,
-        centerCell.local.localX + radius,
-        centerCell.local.localZ + radius);
+    return CollectEntitiesInCellRange(it->second, config_.interestRadiusCells);
 }
 
 std::vector<ECS::EntityId> WorldPartitionSystem::GetEntitiesInCell(
@@ -170,82 +163,49 @@ std::vector<ECS::EntityId> WorldPartitionSystem::GetEntitiesInCell(
 std::vector<ECS::EntityId> WorldPartitionSystem::GetEntitiesInRadius(
     const Math::Vec3& center, float radius) const
 {
-    std::vector<ECS::EntityId> result;
-
-    // WorldPartitionSystem does not store per-entity positions, so this query
-    // returns every entity in cells overlapped by the radius instead of applying
-    // exact per-entity distance filtering.
-    const GlobalCellId centerCell = WorldToGlobalCell(center);
-    const float cellSize = CellSize();
-    const int cellsRadius = static_cast<int>(std::ceil(radius / cellSize));
-
-    // Iterate over cells in the bounding box of the sphere
-    for (int dx = -cellsRadius; dx <= cellsRadius; ++dx)
-    {
-        for (int dz = -cellsRadius; dz <= cellsRadius; ++dz)
-        {
-            const std::int16_t testCellX = static_cast<std::int16_t>(
-                centerCell.local.localX + dx);
-            const std::int16_t testCellZ = static_cast<std::int16_t>(
-                centerCell.local.localZ + dz);
-
-            // Clamp to valid zone bounds
-            if (testCellX < 0 || testCellX >= static_cast<std::int16_t>(config_.cellsPerZoneAxis) ||
-                testCellZ < 0 || testCellZ >= static_cast<std::int16_t>(config_.cellsPerZoneAxis))
-            {
-                continue;
-            }
-
-            GlobalCellId testCellId{centerCell.zone, {testCellX, testCellZ}};
-            auto entities = GetEntitiesInCell(testCellId);
-
-            for (const auto& eid : entities)
-            {
-                result.push_back(eid);
-            }
-        }
-    }
-
-    // Deduplicate
-    std::sort(result.begin(), result.end());
-    result.erase(std::unique(result.begin(), result.end()), result.end());
-
-    return result;
+    return GetEntitiesInWorldRadius(Math::Vec3d::From(center), radius);
 }
 
-// ─── Zone/cell conversion ─────────────────────────────────────────────────────
+std::vector<ECS::EntityId> WorldPartitionSystem::GetEntitiesInWorldRadius(
+    Math::Vec3d center, double radius) const
+{
+    if (!std::isfinite(radius) || radius < 0) return {};
+    const auto cell = TryWorldToGlobalCell(center);
+    if (!cell) return {};
+    // The entire addressable grid spans at most 2^32 zones * 2^15 cells.
+    constexpr Index full = Index{1} << 47;
+    // ceil(r / cellSize) = -floor(-r / cellSize), including rounded edges.
+    const auto cells = Math::SubcellAt(-radius, config_.zoneSize, config_.cellsPerZoneAxis);
+    const Index extent = cells ? std::min(full, -*cells) : full;
+    return CollectEntitiesInCellRange(*cell, extent);
+}
+
+std::optional<GlobalCellId> WorldPartitionSystem::TryWorldToGlobalCell(
+    Math::Vec3d position) const noexcept
+{
+    if (!position.IsFinite()) return {};
+    const auto count = config_.cellsPerZoneAxis;
+    const auto x = Math::SubcellAt(position.x, config_.zoneSize, count);
+    const auto z = Math::SubcellAt(position.z, config_.zoneSize, count);
+    GlobalCellId cell;
+    if (!x || !z || !SplitIndex(*x, count, cell.zone.worldX, cell.local.localX) ||
+        !SplitIndex(*z, count, cell.zone.worldZ, cell.local.localZ)) return {};
+    return cell;
+}
 
 ZoneId WorldPartitionSystem::WorldToZone(const Math::Vec3& position) const noexcept
 {
-    const float zoneSize = config_.zoneSize;
-    return ZoneId{
-        static_cast<std::int32_t>(std::floor(position.x / zoneSize)),
-        static_cast<std::int32_t>(std::floor(position.z / zoneSize))
-    };
+    return WorldToGlobalCell(position).zone;
 }
 
 CellCoord WorldPartitionSystem::WorldToCellLocal(const Math::Vec3& position) const noexcept
 {
-    const float zoneSize = config_.zoneSize;
-    const float cellSize = CellSize();
-
-    // Position within the zone
-    const float localX = position.x - std::floor(position.x / zoneSize) * zoneSize;
-    const float localZ = position.z - std::floor(position.z / zoneSize) * zoneSize;
-
-    return CellCoord{
-        static_cast<std::int16_t>(std::min(
-            static_cast<std::int32_t>(localX / cellSize),
-            static_cast<std::int32_t>(config_.cellsPerZoneAxis) - 1)),
-        static_cast<std::int16_t>(std::min(
-            static_cast<std::int32_t>(localZ / cellSize),
-            static_cast<std::int32_t>(config_.cellsPerZoneAxis) - 1))
-    };
+    return WorldToGlobalCell(position).local;
 }
 
 GlobalCellId WorldPartitionSystem::WorldToGlobalCell(const Math::Vec3& position) const noexcept
 {
-    return GlobalCellId{WorldToZone(position), WorldToCellLocal(position)};
+    return TryWorldToGlobalCell(Math::Vec3d::From(position)).value_or(GlobalCellId{});
 }
 
 // ─── Zone transition triggers ─────────────────────────────────────────────────
@@ -282,127 +242,79 @@ std::size_t WorldPartitionSystem::LoadedCellCount() const noexcept
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
-PartitionZone& WorldPartitionSystem::GetOrCreateZone(const ZoneId& zoneId)
+void WorldPartitionSystem::Attach(ECS::EntityId id, const GlobalCellId& cell)
 {
-    auto it = zones_.find(zoneId);
-    if (it != zones_.end())
-        return it->second;
-
-    PartitionZone zone;
-    zone.id = zoneId;
-    return zones_.emplace(zoneId, std::move(zone)).first->second;
+    auto& zone = zones_[cell.zone];
+    zone.id = cell.zone;
+    zone.cells[cell.local].entities.insert(id);
+    zone.allEntitiesInZone.insert(id);
 }
 
-PartitionCell& WorldPartitionSystem::GetOrCreateCell(const ZoneId& zoneId,
-                                                      const CellCoord& cellCoord)
+bool WorldPartitionSystem::Detach(ECS::EntityId id, const GlobalCellId& cell, bool leavesZone)
 {
-    PartitionZone& zone = GetOrCreateZone(zoneId);
-
-    auto it = zone.cells.find(cellCoord);
-    if (it != zone.cells.end())
-        return it->second;
-
-    PartitionCell cell;
-    return zone.cells.emplace(cellCoord, std::move(cell)).first->second;
-}
-
-void WorldPartitionSystem::MoveEntityToCell(ECS::EntityId entityId,
-                                             const GlobalCellId& fromCell,
-                                             const GlobalCellId& toCell)
-{
-    const bool zoneChanged = fromCell.zone != toCell.zone;
-
-    // Remove from old cell
-    auto fromZoneIt = zones_.find(fromCell.zone);
-    if (fromZoneIt != zones_.end())
+    const auto zone = zones_.find(cell.zone);
+    if (zone == zones_.end()) return false;
+    auto& cells = zone->second.cells;
+    const auto entry = cells.find(cell.local);
+    if (entry != cells.end())
     {
-        auto fromCellIt = fromZoneIt->second.cells.find(fromCell.local);
-        if (fromCellIt != fromZoneIt->second.cells.end())
-        {
-            fromCellIt->second.entities.erase(entityId);
-
-            // Clean up empty cells
-            if (fromCellIt->second.entities.empty())
-            {
-                fromZoneIt->second.cells.erase(fromCellIt);
-            }
-        }
-
-        if (zoneChanged)
-        {
-            fromZoneIt->second.allEntitiesInZone.erase(entityId);
-
-            // Clean up empty zones
-            if (fromZoneIt->second.cells.empty() && fromZoneIt->second.allEntitiesInZone.empty())
-            {
-                // Fire zone exit callbacks
-                for (const auto& cb : zoneExitCallbacks_)
-                    cb(entityId, fromCell.zone);
-
-                zones_.erase(fromZoneIt);
-            }
-        }
+        entry->second.entities.erase(id);
+        if (entry->second.entities.empty()) cells.erase(entry);
     }
-
-    // Add to new cell
-    PartitionCell& toCellRef = GetOrCreateCell(toCell.zone, toCell.local);
-    toCellRef.entities.insert(entityId);
-
-    PartitionZone& toZoneRef = GetOrCreateZone(toCell.zone);
-    toZoneRef.allEntitiesInZone.insert(entityId);
-
-    // Fire zone callbacks if zone changed
-    if (zoneChanged)
-    {
-        for (const auto& cb : zoneEnterCallbacks_)
-            cb(entityId, toCell.zone);
-    }
+    if (!leavesZone) return false;
+    zone->second.allEntitiesInZone.erase(id);
+    if (!cells.empty()) return false;
+    zones_.erase(zone);
+    return true;
 }
 
 std::vector<ECS::EntityId> WorldPartitionSystem::CollectEntitiesInCellRange(
-    const ZoneId& zoneId,
-    std::int16_t minCellX, std::int16_t minCellZ,
-    std::int16_t maxCellX, std::int16_t maxCellZ) const
+    const GlobalCellId& center, Index radius) const
 {
     std::vector<ECS::EntityId> result;
+    if (zones_.empty()) return result;
+    const Index count = config_.cellsPerZoneAxis;
+    const Index x = center.zone.worldX * count + center.local.localX;
+    const Index z = center.zone.worldZ * count + center.local.localZ;
+    const auto append = [&](const PartitionCell& cell) {
+        result.insert(result.end(), cell.entities.begin(), cell.entities.end());
+    };
 
-    auto zoneIt = zones_.find(zoneId);
-    if (zoneIt == zones_.end())
-        return result;
-
-    // Clamp to valid zone bounds
-    minCellX = std::max<std::int16_t>(minCellX, 0);
-    minCellZ = std::max<std::int16_t>(minCellZ, 0);
-    maxCellX = std::min<std::int16_t>(maxCellX,
-                                       static_cast<std::int16_t>(config_.cellsPerZoneAxis) - 1);
-    maxCellZ = std::min<std::int16_t>(maxCellZ,
-                                       static_cast<std::int16_t>(config_.cellsPerZoneAxis) - 1);
-
-    for (std::int16_t cx = minCellX; cx <= maxCellX; ++cx)
+    // Probe nearby cells directly. Switch to occupied cells for huge or sparse
+    // queries instead of walking an unbounded rectangle of empty coordinates.
+    const auto side = static_cast<std::uint64_t>(2 * radius + 1);
+    if (radius <= 4 || side <= entityCells_.size() / side)
     {
-        for (std::int16_t cz = minCellZ; cz <= maxCellZ; ++cz)
+        GlobalCellId key;
+        for (Index cx = x-radius; cx <= x+radius; ++cx)
         {
-            CellCoord coord{cx, cz};
-            auto cellIt = zoneIt->second.cells.find(coord);
-            if (cellIt != zoneIt->second.cells.end())
+            if (!SplitIndex(cx, count, key.zone.worldX, key.local.localX)) continue;
+            for (Index cz = z-radius; cz <= z+radius; ++cz)
             {
-                result.insert(result.end(),
-                              cellIt->second.entities.begin(),
-                              cellIt->second.entities.end());
+                if (!SplitIndex(cz, count, key.zone.worldZ, key.local.localZ)) continue;
+                const auto zone = zones_.find(key.zone);
+                if (zone == zones_.end()) continue;
+                const auto cell = zone->second.cells.find(key.local);
+                if (cell != zone->second.cells.end()) append(cell->second);
             }
         }
     }
+    else
+    {
+        for (const auto& [id, zone] : zones_)
+        {
+            const Index dx = id.worldX * count - x, dz = id.worldZ * count - z;
+            if (dx > radius || dz > radius || dx + count <= -radius || dz + count <= -radius)
+                continue;
+            for (const auto& [coord, cell] : zone.cells)
+                if (std::abs(dx + coord.localX) <= radius && std::abs(dz + coord.localZ) <= radius)
+                    append(cell);
+        }
+    }
 
-    // Deduplicate
+    // Each entity belongs to exactly one cell.
     std::sort(result.begin(), result.end());
-    result.erase(std::unique(result.begin(), result.end()), result.end());
-
     return result;
-}
-
-float WorldPartitionSystem::CellSize() const noexcept
-{
-    return config_.zoneSize / static_cast<float>(config_.cellsPerZoneAxis);
 }
 
 } // namespace SagaEngine::Simulation

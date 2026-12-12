@@ -33,3 +33,4 @@
 #include "SagaEngine/Math/Spline3.h"
 #include "SagaEngine/Math/ShapeProjection3.h"
 #include "SagaEngine/Math/SpatialGrid3.h"
+#include "SagaEngine/Math/WorldCoordinates.h"

@@ -161,3 +161,39 @@ TEST(CameraFrustum, FrustumFollowsViewProjMutations)
     // A point deeper inside the new frustum is still inside.
     EXPECT_TRUE (cam.frustum.IntersectsSphere(Vec3{0.1f, 0, 0}, 0.05f));
 }
+
+TEST(CameraFrustum, WorldViewAndCullingSurviveOriginChange)
+{
+    using namespace SagaEngine::Math;
+    WorldOrigin origin{{1e12, 0, -1e12}};
+    const Vec3d eye = origin.position + Vec3d{16.5, 0, -4};
+    const WorldAabb inside{eye + Vec3d{0.5,0,0}, eye + Vec3d{0.75,0.5,0.5}};
+    const WorldAabb outside{eye + Vec3d{1.25,0,0}, eye + Vec3d{1.5,0.5,0.5}};
+    Camera camera;
+    for (int frame = 0; frame < 2; ++frame)
+    {
+        if (frame) ASSERT_TRUE(RebaseNear(origin, eye, 8));
+        ASSERT_TRUE(camera.SetWorldView(origin, eye, Quat::Identity()));
+        const auto a = inside.ToLocal(origin), b = outside.ToLocal(origin);
+        ASSERT_TRUE(a && b);
+        EXPECT_TRUE(camera.frustum.IntersectsAabb(a->min, a->max));
+        EXPECT_FALSE(camera.frustum.IntersectsAabb(b->min, b->max));
+        EXPECT_EQ(camera.viewProj.TransformPoint(a->min), (Vec3{0.5f,0,0}));
+    }
+}
+
+TEST(CameraFrustum, SeparateViewsAndInvalidInputs)
+{
+    using namespace SagaEngine::Math;
+    const Vec3d eye{1.e9,0,-1.e9};
+    Camera a, b;
+    const Quat q = Quat::FromAxisAngle(Vec3::Up(), 0.75f);
+    ASSERT_TRUE(a.SetWorldView({eye}, eye, q));
+    ASSERT_TRUE(b.SetWorldView({eye + Vec3d{8,0,0}}, eye, q));
+    const Vec3 forward = q.Rotate(Vec3::Forward());
+    EXPECT_LT(a.view.TransformPoint(forward).DistanceTo(Vec3::Forward()), 1e-5f);
+    EXPECT_LT(b.view.TransformPoint(b.position + forward).DistanceTo(Vec3::Forward()), 1e-5f);
+    EXPECT_FALSE(b.SetWorldView({}, eye, {0,0,0,0}));
+    EXPECT_EQ(b.position, (Vec3{-8,0,0}));
+    EXPECT_EQ(a.position, Vec3::Zero());
+}

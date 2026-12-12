@@ -21,6 +21,7 @@
 
 #include "SagaEngine/Math/Mat4.h"
 #include "SagaEngine/Math/Vec3.h"
+#include "SagaEngine/Math/WorldCoordinates.h"
 #include "SagaEngine/Render/Scene/Frustum.h"
 #include "SagaEngine/Render/World/RenderEntity.h"
 
@@ -64,6 +65,13 @@ struct Camera
 
     // ── Derivation helpers ────────────────────────────────────────
 
+    /// Build a rigid view in the same local frame used for object transforms
+    /// and bounds. Set projection first. The origin belongs to this view only.
+    /// Invalid inputs leave the previously cached camera untouched.
+    [[nodiscard]] bool SetWorldView(const ::SagaEngine::Math::WorldOrigin& origin,
+                                    ::SagaEngine::Math::Vec3d eye,
+                                    ::SagaEngine::Math::Quat orientation) noexcept;
+
     /// Multiply projection * view and cache the result in `viewProj`.
     /// Call this whenever `view` or `projection` change.
     void RecomputeViewProj() noexcept;
@@ -77,23 +85,28 @@ struct Camera
 
 // ─── Inline implementation ────────────────────────────────────────────
 
+inline bool Camera::SetWorldView(const ::SagaEngine::Math::WorldOrigin& origin,
+                                ::SagaEngine::Math::Vec3d eye,
+                                ::SagaEngine::Math::Quat orientation) noexcept
+{
+    using namespace ::SagaEngine::Math;
+    const auto local = WorldTransform{eye, orientation}.ToLocal(origin);
+    if (!local) return false;
+    Camera next = *this;
+    next.position = local->position;
+    next.view = Mat4::FromQuat(orientation.Conjugate()) * Mat4::FromTranslation(-next.position);
+    next.RecomputeViewProj();
+    for (float v : next.viewProj.data) if (!std::isfinite(v)) return false;
+    next.RecomputeFrustum();
+    for (const auto& plane : next.frustum.planes)
+        if (!plane.normal.IsFinite() || !std::isfinite(plane.d)) return false;
+    *this = next;
+    return true;
+}
+
 inline void Camera::RecomputeViewProj() noexcept
 {
-    // projection * view, column-major (matches Mat4 convention).
-    const ::SagaEngine::Math::Mat4& P = projection;
-    const ::SagaEngine::Math::Mat4& V = view;
-    ::SagaEngine::Math::Mat4 R{};
-    for (int col = 0; col < 4; ++col)
-    {
-        for (int row = 0; row < 4; ++row)
-        {
-            float sum = 0.0f;
-            for (int k = 0; k < 4; ++k)
-                sum += P.data[k * 4 + row] * V.data[col * 4 + k];
-            R.data[col * 4 + row] = sum;
-        }
-    }
-    viewProj = R;
+    viewProj = projection * view;
 }
 
 inline void Camera::RecomputeFrustum() noexcept

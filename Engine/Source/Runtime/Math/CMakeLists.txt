@@ -21,6 +21,7 @@ saga_add_runtime_module(Math
         Private/SagaEngine/Math/TriangleBvh.cpp
         Private/SagaEngine/Math/Vec3.cpp
         Private/SagaEngine/Math/VectorProducts.h
+        Private/SagaEngine/Math/WorldCoordinates.cpp
         Public/SagaEngine/Math/DeterministicMath.h
         Public/SagaEngine/Math/DeterministicVectors.h
         Public/SagaEngine/Math/Mat4.h
@@ -46,6 +47,8 @@ saga_add_runtime_module(Math
         Public/SagaEngine/Math/Transform.h
         Public/SagaEngine/Math/TriangleBvh.h
         Public/SagaEngine/Math/Vec3.h
+        Public/SagaEngine/Math/Vec3d.h
+        Public/SagaEngine/Math/WorldCoordinates.h
 )
 
 saga_register_module_tests(Math
@@ -64,6 +67,7 @@ saga_register_module_tests(Math
         Tests/SpatialTests.cpp
         Tests/TriangleBvhTests.cpp
         Tests/Vec3Tests.cpp
+        Tests/WorldCoordinatesTests.cpp
     LABELS unit runtime math
 )
 

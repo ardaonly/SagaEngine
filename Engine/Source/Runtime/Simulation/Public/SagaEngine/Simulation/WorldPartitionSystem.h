@@ -20,7 +20,7 @@
 #pragma once
 
 #include "SagaEngine/ECS/Entity.h"
-#include "SagaEngine/Math/Vec3.h"
+#include "SagaEngine/Math/Vec3d.h"
 
 #include <cstdint>
 #include <functional>
@@ -257,10 +257,17 @@ public:
     WorldPartitionSystem(const WorldPartitionSystem&)            = delete;
     WorldPartitionSystem& operator=(const WorldPartitionSystem&) = delete;
 
-    /// Configure the partition system. Must be called before use.
+    /// Configuration requires finite positive zone size, 1..32768 cells
+    /// per axis and no registered entities. Rejection preserves the old grid.
+    [[nodiscard]] bool TryConfigure(ZoneConfig config) noexcept;
     void Configure(ZoneConfig config) noexcept;
 
     // ─── Entity tracking ──────────────────────────────────────────────────────
+
+    /// Absolute double coordinates. Invalid or unrepresentable positions
+    /// never change membership. Zone IDs remain signed 32-bit on each axis.
+    [[nodiscard]] bool RegisterWorldEntity(ECS::EntityId entityId, Math::Vec3d position);
+    [[nodiscard]] bool UpdateWorldPosition(ECS::EntityId entityId, Math::Vec3d position);
 
     /// Register an entity at a world position and record its cell/zone membership.
     void RegisterEntity(ECS::EntityId entityId, const Math::Vec3& position);
@@ -290,6 +297,11 @@ public:
     [[nodiscard]] std::vector<ECS::EntityId> GetEntitiesInCell(
         const GlobalCellId& cellId) const;
 
+    /// Conservative XZ square of cells, including neighbouring zones.
+    /// Negative/non-finite radii and invalid centres return an empty result.
+    [[nodiscard]] std::vector<ECS::EntityId> GetEntitiesInWorldRadius(
+        Math::Vec3d center, double radius) const;
+
     /// Return entities from cells overlapping a radius around a world position.
     ///
     /// This is a cell-overlap approximation; per-entity positions are not stored,
@@ -299,6 +311,9 @@ public:
 
     // ─── Zone/cell conversion ─────────────────────────────────────────────────
 
+    [[nodiscard]] std::optional<GlobalCellId> TryWorldToGlobalCell(Math::Vec3d position) const noexcept;
+
+    /// Legacy Vec3 conversions return zero-initialized IDs for invalid input.
     /// Convert world position to zone ID.
     [[nodiscard]] ZoneId WorldToZone(const Math::Vec3& position) const noexcept;
 
@@ -340,25 +355,13 @@ private:
 
     // ─── Internal helpers ─────────────────────────────────────────────────────
 
-    /// Get or create a zone.
-    PartitionZone& GetOrCreateZone(const ZoneId& zoneId);
+    void Attach(ECS::EntityId id, const GlobalCellId& cell);
 
-    /// Get or create a cell within a zone.
-    PartitionCell& GetOrCreateCell(const ZoneId& zoneId, const CellCoord& cellCoord);
+    /// Return true when removing the last occupant unloads the zone.
+    bool Detach(ECS::EntityId id, const GlobalCellId& cell, bool leavesZone);
 
-    /// Move an entity to a new cell, firing zone callbacks as needed.
-    void MoveEntityToCell(ECS::EntityId entityId,
-                          const GlobalCellId& fromCell,
-                          const GlobalCellId& toCell);
-
-    /// Collect entities in a rectangular area of cells.
     [[nodiscard]] std::vector<ECS::EntityId> CollectEntitiesInCellRange(
-        const ZoneId& zoneId,
-        std::int16_t minCellX, std::int16_t minCellZ,
-        std::int16_t maxCellX, std::int16_t maxCellZ) const;
-
-    /// Compute cell size from zone config.
-    [[nodiscard]] float CellSize() const noexcept;
+        const GlobalCellId& center, std::int64_t radius) const;
 };
 
 } // namespace SagaEngine::Simulation
