@@ -13,7 +13,7 @@ namespace
 {
 namespace Play = SagaRuntime::Play;
 using SagaRuntimeApp::RuntimePhysicsSession;
-using SagaRuntimeApp::RuntimeScriptWorld;
+using SagaRuntimeApp::RuntimeWorld;
 
 constexpr double kStep = 1.0 / 60.0;
 
@@ -36,9 +36,9 @@ Play::RuntimeSceneEntity Crate(std::string id, double height)
     return crate;
 }
 
-double Height(const RuntimeScriptWorld& world, std::string_view id)
+double Height(const RuntimeWorld& world, std::string_view id)
 {
-    const auto position = world.GetPosition(world.Handle(id));
+    const auto position = world.Script().GetPosition(world.Handle(id));
     return position.Succeeded() ? position.position.y : NAN;
 }
 
@@ -52,7 +52,7 @@ TEST(RuntimePhysicsSessionTests, DynamicCrateFallsAndRestsOnStaticFloor)
 {
     Play::RuntimeSceneArtifact scene;
     scene.entities = {Floor(), Crate("crate", 3.0)};
-    RuntimeScriptWorld world(std::move(scene));
+    RuntimeWorld world(scene);
     RuntimePhysicsSession physics(world);
     Simulate(physics, 3.0);
     EXPECT_EQ(physics.BodyCount(), 2u);
@@ -64,12 +64,12 @@ TEST(RuntimePhysicsSessionTests, ScriptMovesAndCommandsReachTheBody)
 {
     Play::RuntimeSceneArtifact scene;
     scene.entities = {Floor(), Crate("crate", 0.5)};
-    RuntimeScriptWorld world(std::move(scene));
+    RuntimeWorld world(scene);
     RuntimePhysicsSession physics(world);
     Simulate(physics, 0.5);
 
     // A script teleport is taken as the new position, not undone.
-    ASSERT_TRUE(world.SetPosition(world.Handle("crate"), {4.0F, 5.0F, 0.0F}).Succeeded());
+    ASSERT_TRUE(world.Script().SetPosition(world.Handle("crate"), {4.0F, 5.0F, 0.0F}).Succeeded());
     physics.Tick(kStep);
     EXPECT_GT(Height(world, "crate"), 4.9);
 
@@ -86,7 +86,7 @@ TEST(RuntimePhysicsSessionTests, RaycastNamesTheEntityAndSkipsTheCaller)
 {
     Play::RuntimeSceneArtifact scene;
     scene.entities = {Floor(), Crate("crate", 0.5)};
-    RuntimeScriptWorld world(std::move(scene));
+    RuntimeWorld world(scene);
     RuntimePhysicsSession physics(world);
     physics.Tick(kStep);
 
@@ -108,15 +108,15 @@ TEST(RuntimePhysicsSessionTests, DisabledDestroyedAndTriggerEntitiesDoNotBlock)
     zone.rigidBody.reset();
     zone.collider->isTrigger = true;
     scene.entities = {Floor(), Crate("crate", 4.0), zone};
-    RuntimeScriptWorld world(std::move(scene));
+    RuntimeWorld world(scene);
     RuntimePhysicsSession physics(world);
     Simulate(physics, 3.0);
     EXPECT_NEAR(Height(world, "crate"), 0.5, 0.03);  // fell through the trigger
 
-    ASSERT_TRUE(world.SetActive(world.Handle("floor"), false).Succeeded());
+    ASSERT_TRUE(world.Script().SetActive(world.Handle("floor"), false).Succeeded());
     Simulate(physics, 0.5);
     EXPECT_LT(Height(world, "crate"), 0.0);
-    ASSERT_TRUE(world.DestroyEntity(world.Handle("crate")).Succeeded());
+    ASSERT_TRUE(world.Script().DestroyEntity(world.Handle("crate")).Succeeded());
     physics.Tick(kStep);
     EXPECT_EQ(physics.BodyCount(), 1u);  // only the trigger remains
 }
@@ -128,17 +128,17 @@ TEST(RuntimePhysicsSessionTests, KinematicPlatformCarriesItsVelocityIntoContacts
     pusher.transform.position = {-2.0, 0.5, 0.0};
     pusher.rigidBody->bodyType = "Kinematic";
     scene.entities = {Floor(), Crate("crate", 0.5), pusher};
-    RuntimeScriptWorld world(std::move(scene));
+    RuntimeWorld world(scene);
     RuntimePhysicsSession physics(world);
     Simulate(physics, 0.5);
     const auto pusherHandle = world.Handle("pusher");
     for (int tick = 0; tick < 120; ++tick)
     {
         const auto x = -2.0F + 3.0F * static_cast<float>(tick + 1) / 120.0F;
-        ASSERT_TRUE(world.SetPosition(pusherHandle, {x, 0.5F, 0.0F}).Succeeded());
+        ASSERT_TRUE(world.Script().SetPosition(pusherHandle, {x, 0.5F, 0.0F}).Succeeded());
         physics.Tick(kStep);
     }
-    const auto crate = world.GetPosition(world.Handle("crate"));
+    const auto crate = world.Script().GetPosition(world.Handle("crate"));
     ASSERT_TRUE(crate.Succeeded());
     EXPECT_GT(crate.position.x, 1.5F);  // pushed ahead of the pusher at x = 1
     EXPECT_NEAR(Height(world, "pusher"), 0.5, 1e-6);
@@ -148,7 +148,7 @@ TEST(RuntimePhysicsSessionTests, ResetDropsVelocitiesAndRebuildsFromTheScene)
 {
     Play::RuntimeSceneArtifact scene;
     scene.entities = {Floor(), Crate("crate", 0.5)};
-    RuntimeScriptWorld world(std::move(scene));
+    RuntimeWorld world(scene);
     RuntimePhysicsSession physics(world);
     physics.Tick(kStep);
     ASSERT_TRUE(physics.SetVelocity("crate", {3.0F, 0.0F, 0.0F}));

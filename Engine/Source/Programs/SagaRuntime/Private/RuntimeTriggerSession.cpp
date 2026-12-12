@@ -25,9 +25,9 @@ std::vector<Play::RuntimeDiagnostic> RuntimeTriggerSession::Tick()
 {
     if (!physics_) physics_.emplace(Physics::PhysicsWorldConfig{.gravity = 0.0F});
     auto& physics = *physics_;
-    const auto& entities = world_.Scene().entities;
-    // These proxies track scene slots. Identity and categories for this tick
-    // are always read from the current scene, including after a reorder.
+    const auto& entities = world_.Definitions();
+    // These proxies track world entity slots. Identity and categories come
+    // from the definitions; position and activity from the live world state.
     for (auto i = entities.size(); i < bodies_.size(); ++i)
     {
         physics.RemoveBody(bodies_[i].volume);
@@ -37,17 +37,17 @@ std::vector<Play::RuntimeDiagnostic> RuntimeTriggerSession::Tick()
     for (std::size_t i = 0; i < entities.size(); ++i)
     {
         const auto& entity = entities[i];
+        const auto* live = world_.LocalTransform(i);
+        const bool active = live != nullptr && world_.IsActive(i);
         const auto sync = [&](BodyId& id, Physics::BodyType type, const auto* bounds)
         {
-            if (!entity.active || bounds == nullptr)
+            if (!active || bounds == nullptr)
             {
                 if (id != BodyId::kInvalid) physics.RemoveBody(id);
                 id = BodyId::kInvalid;
                 return;
             }
-            const auto& pos = entity.transform.position;
-            const SagaEngine::Math::Vec3 position{static_cast<float>(pos[0]),
-                static_cast<float>(pos[1]), static_cast<float>(pos[2])};
+            const SagaEngine::Math::Vec3 position = live->position;
             const auto shape = Physics::CollisionShape::Box(static_cast<float>((*bounds)[0] * 0.5),
                 static_cast<float>((*bounds)[1] * 0.5), static_cast<float>((*bounds)[2] * 0.5));
             if (auto* body = physics.GetBody(id))

@@ -83,8 +83,9 @@ private:
 ///
 /// Example:
 ///   SAGA_REGISTER_COMPONENT_AUTH(TransformComponent, 1, ServerOwned);
-///   SAGA_REGISTER_COMPONENT_AUTH(InputStateComponent, 5, ClientPredicted);
-///   SAGA_REGISTER_COMPONENT_AUTH(CameraComponent, 10, ClientOnly);
+///   SAGA_REGISTER_COMPONENT_AUTH(InputStateComponent, 1001, ClientPredicted);
+///   SAGA_REGISTER_COMPONENT_AUTH(CameraComponent, 1002, ClientOnly);
+/// (IDs below 1000 are reserved for engine components; see ComponentRegistry.h.)
 #define SAGA_REGISTER_COMPONENT_AUTH(Type, Id, Auth)         \
     ::SagaEngine::Client::Replication::g_AuthorityTable.Register(  \
         (Id),                                                    \

@@ -20,12 +20,16 @@ saga_add_runtime_module(ECS
         Public/SagaEngine/ECS/ComponentObserver.h
         Public/SagaEngine/ECS/ComponentRegistry.h
         Public/SagaEngine/ECS/ComponentSerializerRegistry.h
+        Public/SagaEngine/ECS/Components/EntityStateComponent.h
+        Public/SagaEngine/ECS/Components/LightComponents.h
+        Public/SagaEngine/ECS/Components/TintComponent.h
         Public/SagaEngine/ECS/Components/TransformComponent.h
         Public/SagaEngine/ECS/EcsSubsystemAdapter.h
         Public/SagaEngine/ECS/Entity.h
         Public/SagaEngine/ECS/ParallelSystemExecutor.h
         Public/SagaEngine/ECS/PartialComponentDirty.h
         Public/SagaEngine/ECS/Query.h
+        Public/SagaEngine/ECS/StandardComponents.h
         Public/SagaEngine/ECS/System.h
 )
 

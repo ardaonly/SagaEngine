@@ -78,9 +78,9 @@ bool RuntimeFrameExecution::CollectRound()
     for (const auto& collectibleId : proof.collectibleEntityIds)
     {
         const auto collectible =
-            world.GetPosition(world.Handle(collectibleId));
+            world.Script().GetPosition(world.Handle(collectibleId));
         if (!collectible.Succeeded() ||
-            !world.SetPosition(world.Handle(
+            !world.Script().SetPosition(world.Handle(
                 proof.participantEntityId),
                 collectible.position).Succeeded() || !Tick(1))
             return false;
@@ -150,13 +150,13 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::CheckRespawns(int scoreAf
 
 std::optional<RuntimePlayError> RuntimeFrameExecution::CheckCollection()
 {
-    const auto safePlayerPosition = world.GetPosition(
+    const auto safePlayerPosition = world.Script().GetPosition(
         world.Handle(proof.participantEntityId));
-    const auto firstCollectible = world.GetPosition(
+    const auto firstCollectible = world.Script().GetPosition(
         world.Handle(proof.collectibleEntityIds.front()));
     if (!safePlayerPosition.Succeeded() ||
         !firstCollectible.Succeeded() ||
-        !world.SetPosition(world.Handle(proof.participantEntityId),
+        !world.Script().SetPosition(world.Handle(proof.participantEntityId),
             firstCollectible.position).Succeeded() || !Tick(1))
         return RuntimePlayError{
             "Runtime.Play.ArenaCollectFailed",
@@ -174,7 +174,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::CheckCollection()
     else
     {
         if (!CollectRound() ||
-            !world.SetPosition(world.Handle(
+            !world.Script().SetPosition(world.Handle(
                 proof.participantEntityId),
                 safePlayerPosition.position).Succeeded())
             return RuntimePlayError{
@@ -256,11 +256,11 @@ void RuntimeFrameExecution::CheckRestartCycles()
     for (int cycle = 0;
          proof.restartCyclesPassed && cycle < 50; ++cycle)
     {
-        const auto collectible = world.GetPosition(
+        const auto collectible = world.Script().GetPosition(
             world.Handle(proof.collectibleEntityIds.front()));
         if (!DispatchChallengeAction("StartChallenge") || !Tick(1) ||
             !collectible.Succeeded() ||
-            !world.SetPosition(world.Handle(proof.participantEntityId),
+            !world.Script().SetPosition(world.Handle(proof.participantEntityId),
                 collectible.position).Succeeded() ||
             !Tick(1))
         {

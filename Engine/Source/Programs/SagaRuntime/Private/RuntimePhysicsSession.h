@@ -6,8 +6,8 @@
 #include <SagaEngine/Math/Quat.h>
 #include <SagaEngine/Math/Vec3.h>
 #include <SagaEngine/Physics/PhysicsWorld.h>
+#include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
 
-#include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -16,25 +16,25 @@
 
 namespace SagaRuntimeApp
 {
-class RuntimeScriptWorld;
+class RuntimeWorld;
 
 /// Simulates scene entities that have a Collider, on the gameplay thread.
 ///
-/// Each fixed tick it brings the physics bodies in line with the scene
-/// (new, removed, disabled or script-moved entities), steps the world and
-/// writes the new position and rotation of every dynamic body back into the
-/// scene. Kinematic bodies follow their scene transform and push dynamic
+/// Each fixed tick it brings the physics bodies in line with the world's
+/// live state (new, removed, disabled or script-moved entities), steps the
+/// physics world and writes the new position and rotation of every dynamic
+/// body back into the entity's TransformComponent. Kinematic bodies follow their scene transform and push dynamic
 /// bodies out of the way. Only root entities are simulated; a Collider on a
 /// child entity is ignored.
-class RuntimePhysicsSession
+class RuntimePhysicsSession final : public SagaEngine::Scripting::ISagaScriptPhysicsPort
 {
 public:
     using Vec3 = SagaEngine::Math::Vec3;
 
-    /// Registers itself with `world` so script physics calls reach it, and
-    /// unregisters on destruction.
-    explicit RuntimePhysicsSession(RuntimeScriptWorld& world);
-    ~RuntimePhysicsSession();
+    /// Registers itself with `world`'s script world so script physics calls
+    /// reach it, and unregisters on destruction.
+    explicit RuntimePhysicsSession(RuntimeWorld& world);
+    ~RuntimePhysicsSession() override;
     RuntimePhysicsSession(const RuntimePhysicsSession&) = delete;
     RuntimePhysicsSession& operator=(const RuntimePhysicsSession&) = delete;
 
@@ -70,17 +70,32 @@ public:
     [[nodiscard]] std::optional<RayHit> Raycast(const Vec3& origin, const Vec3& direction,
         float maxDistance, std::string_view ignoreEntityId = {}, bool includeTriggers = false);
 
+    // ── ISagaScriptPhysicsPort ─────────────────────────────────────────
+
+    [[nodiscard]] bool SetVector(SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptPhysicsVector kind,
+        SagaEngine::Scripting::ScriptVector3 value) override;
+    [[nodiscard]] std::optional<SagaEngine::Scripting::ScriptVector3> GetVector(
+        SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptPhysicsVector kind) override;
+    [[nodiscard]] bool ApplyForce(SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptForceMode mode,
+        SagaEngine::Scripting::ScriptVector3 value) override;
+    [[nodiscard]] std::optional<SagaEngine::Scripting::ISagaScriptPhysicsPort::RayHit> Raycast(
+        SagaEngine::Scripting::ScriptVector3 origin, SagaEngine::Scripting::ScriptVector3 direction,
+        float maxDistance, SagaEngine::Scripting::ScriptEntityHandle ignore) override;
+
 private:
     using BodyId = SagaEngine::Physics::BodyId;
 
     struct Proxy
     {
         BodyId body = BodyId::kInvalid;
-        /// Scene transform as physics last saw or wrote it; a difference
+        /// Entity transform as physics last saw or wrote it; a difference
         /// means a script moved the entity.
-        std::array<double, 3> position{};
-        std::array<double, 4> rotation{0.0, 0.0, 0.0, 1.0};
-        std::array<double, 3> scale{1.0, 1.0, 1.0};
+        SagaEngine::Math::Vec3 position{};
+        SagaEngine::Math::Quat rotation = SagaEngine::Math::Quat::Identity();
+        SagaEngine::Math::Vec3 scale = SagaEngine::Math::Vec3::One();
         std::optional<SagaRuntime::Play::RuntimeCollider> collider;
         std::optional<SagaRuntime::Play::RuntimeRigidBody> rigidBody;
     };
@@ -91,8 +106,11 @@ private:
     [[nodiscard]] BodyId DynamicBodyOf(std::string_view entityId);
     [[nodiscard]] SagaEngine::Physics::PhysicsWorld& Physics();
 
-    RuntimeScriptWorld& world_;
+    /// Entity id of a handle, or empty.
+    [[nodiscard]] std::string_view IdOf(SagaEngine::Scripting::ScriptEntityHandle entity) const;
+
+    RuntimeWorld& world_;
     std::optional<SagaEngine::Physics::PhysicsWorld> physics_;
-    std::vector<Proxy> proxies_;  ///< Per scene entity index.
+    std::vector<Proxy> proxies_;  ///< Per world entity index.
 };
 } // namespace SagaRuntimeApp

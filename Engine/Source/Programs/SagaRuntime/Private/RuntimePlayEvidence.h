@@ -14,8 +14,8 @@ class RuntimeRenderSession;
 /// Per-play observations. Own IDs and values, never iterators into the mutable world.
 struct RuntimePlayEvidence final
 {
-    RuntimePlayEvidence(const RuntimePlayArtifacts& artifacts, const RuntimeScriptWorld& world);
-    void Record(RuntimeScriptWorld& world, const RuntimeStateStore& stateStore,
+    RuntimePlayEvidence(const RuntimePlayArtifacts& artifacts, const RuntimeWorld& world);
+    void Record(RuntimeWorld& world, const RuntimeStateStore& stateStore,
         const RuntimeUiBinding& binding, const SagaRuntime::Play::RuntimeInputMapArtifact& input);
     void RecordPhase(const RuntimeStateStore& stateStore, SagaEngine::Scripting::ScriptEntityHandle entity);
     [[nodiscard]] std::size_t PendingRespawns(const RuntimeStateStore& stateStore,

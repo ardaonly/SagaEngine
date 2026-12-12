@@ -11,10 +11,18 @@
 /// explicit, hard-coded uint32_t before any WorldState is created.
 /// ComponentRegistry is the single source of truth for those IDs.
 ///
+/// ID ranges (never change an ID once it is used):
+///   1 - 999     engine components, registered by
+///               ECS::EnsureStandardComponentsRegistered() (StandardComponents.h):
+///               1 TransformComponent, 2 EntityStateComponent, 3 TintComponent,
+///               4 DirectionalLightComponent, 5 LocalLightComponent.
+///   1000 and up everything else: tests, samples, sandbox scenarios and game
+///               code. A component outside the engine must never take an ID
+///               below 1000, so it can never collide with an engine component.
+///
 /// Usage pattern (one registration .cpp per project):
-///   SAGA_REGISTER_COMPONENT(TransformComponent, 1);
-///   SAGA_REGISTER_COMPONENT(HealthComponent,    2);
-///   SAGA_REGISTER_COMPONENT(VelocityComponent,  3);
+///   SAGA_REGISTER_COMPONENT(HealthComponent,    1001);
+///   SAGA_REGISTER_COMPONENT(VelocityComponent,  1002);
 ///
 /// Thread safety: Register() is mutex-protected for safe concurrent startup.
 ///               GetId() is read-only after startup — safe for concurrent reads.
@@ -42,6 +50,9 @@ namespace SagaEngine::ECS {
 class ComponentRegistry
 {
 public:
+    /// Highest ID reserved for engine components; others start above it.
+    static constexpr ComponentTypeId kLastEngineComponentId = 999;
+
     /// Return the process-wide singleton registry.
     [[nodiscard]] static ComponentRegistry& Instance() noexcept;
 
@@ -171,7 +182,7 @@ bool ComponentRegistry::IsRegistered() const noexcept
 /// any WorldState is constructed.
 ///
 /// Example:
-///   SAGA_REGISTER_COMPONENT(TransformComponent, 1);
-///   SAGA_REGISTER_COMPONENT(HealthComponent,    2);
+///   SAGA_REGISTER_COMPONENT(HealthComponent,    1001);
+///   SAGA_REGISTER_COMPONENT(VelocityComponent,  1002);
 #define SAGA_REGISTER_COMPONENT(Type, Id) \
     ::SagaEngine::ECS::ComponentRegistry::Instance().Register<Type>((Id), #Type)

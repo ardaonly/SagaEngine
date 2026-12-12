@@ -14,6 +14,8 @@
 #include "RuntimeScriptSession.h"
 #include "RuntimeTriggerSession.h"
 
+#include <SagaEngine/ECS/Components/LightComponents.h>
+#include <SagaEngine/ECS/Components/TransformComponent.h>
 #include <SagaEngine/Render/Backend/IRenderBackend.h>
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
@@ -33,7 +35,7 @@ using SagaRuntimeApp::RuntimeGameplaySession;
 using SagaRuntimeApp::RuntimeLaunchSession;
 using SagaRuntimeApp::RuntimeRenderSession;
 using SagaRuntimeApp::RuntimeScriptInputPort;
-using SagaRuntimeApp::RuntimeScriptWorld;
+using SagaRuntimeApp::RuntimeWorld;
 using SagaRuntimeApp::RuntimeTriggerSession;
 
 class AcceptingNamedActionTarget final : public Play::INamedActionTarget
@@ -168,15 +170,138 @@ TEST(RuntimeScriptSessionTests, OwnsRuntimeEntityLookupAndTransforms)
 {
     Play::RuntimeSceneArtifact scene;
     scene.entities.push_back({.entityId = "door", .name = "Door"});
-    RuntimeScriptWorld world(std::move(scene));
+    RuntimeWorld world(scene);
     const auto door = world.Handle("door");
     ASSERT_TRUE(door.IsValid());
-    EXPECT_TRUE(world.SetPosition(door, {1.0F, 2.0F, 3.0F}).Succeeded());
-    const auto position = world.GetPosition(door);
+    EXPECT_TRUE(world.Script().SetPosition(door, {1.0F, 2.0F, 3.0F}).Succeeded());
+    const auto position = world.Script().GetPosition(door);
     ASSERT_TRUE(position.Succeeded());
     EXPECT_FLOAT_EQ(position.position.x, 1.0F);
     EXPECT_FLOAT_EQ(position.position.y, 2.0F);
     EXPECT_FLOAT_EQ(position.position.z, 3.0F);
+}
+
+TEST(RuntimeScriptSessionTests, LiveSceneStateLivesInTheWorldState)
+{
+    namespace ECS = SagaEngine::ECS;
+    Play::RuntimeSceneArtifact scene;
+    Play::RuntimeSceneEntity lamp;
+    lamp.entityId = "lamp";
+    lamp.name = "Lamp";
+    lamp.transform.position = {1.0, 2.0, 3.0};
+    lamp.transform.scale = {2.0, 2.0, 2.0};
+    lamp.visible = false;
+    lamp.tint = {0.5, 0.25, 1.0, 1.0};
+    lamp.localLight.emplace().spot = true;
+    lamp.localLight->range = 4.0;
+    scene.entities.push_back(lamp);
+    Play::RuntimeSceneEntity sun;
+    sun.entityId = "sun";
+    sun.active = false;
+    sun.directionalLight = true;
+    sun.lightIntensity = 3.0;
+    sun.castsShadows = true;
+    scene.entities.push_back(sun);
+    RuntimeWorld world(scene);
+
+    // The scene artifact is only the starting point: live values come from
+    // components of the WorldState.
+    EXPECT_EQ(world.State().EntityCount(), 2U);
+    const auto lampHandle = world.Handle("lamp");
+    const auto* transform = world.Script().Get<ECS::TransformComponent>(lampHandle);
+    ASSERT_NE(transform, nullptr);
+    EXPECT_FLOAT_EQ(transform->transform.position.y, 2.0F);
+    EXPECT_FLOAT_EQ(transform->transform.scale.x, 2.0F);
+    EXPECT_TRUE(world.IsActive(0));
+    EXPECT_FALSE(world.IsVisible(0));
+    EXPECT_FLOAT_EQ(world.Tint(0)[1], 0.25F);
+    ASSERT_NE(world.LocalLight(0), nullptr);
+    EXPECT_TRUE(world.LocalLight(0)->spot);
+    EXPECT_EQ(world.DirectionalLight(0), nullptr);
+    EXPECT_FALSE(world.IsActive(1));
+    ASSERT_NE(world.DirectionalLight(1), nullptr);
+    EXPECT_TRUE(world.DirectionalLight(1)->castsShadows);
+
+    auto& script = world.Script();
+    ASSERT_TRUE(script.SetVisible(lampHandle, true).Succeeded());
+    ASSERT_TRUE(script.SetColor(lampHandle, {1.0F, 0.0F, 0.0F, 0.5F}).Succeeded());
+    SagaEngine::Scripting::ScriptLight light;
+    light.color = {0.0F, 1.0F, 0.0F, 1.0F};
+    light.intensity = 2.0F;
+    light.range = 6.0F;
+    light.innerConeDegrees = 10.0F;
+    light.outerConeDegrees = 40.0F;
+    ASSERT_TRUE(script.SetLight(lampHandle, light).Succeeded());
+    EXPECT_TRUE(world.IsVisible(0));
+    EXPECT_FLOAT_EQ(world.Tint(0)[3], 0.5F);
+    EXPECT_FLOAT_EQ(world.LocalLight(0)->range, 6.0F);
+    EXPECT_FLOAT_EQ(world.LocalLight(0)->outerConeDegrees, 40.0F);
+    const auto* stored = world.State().GetComponent<ECS::LocalLightComponent>(
+        script.EcsEntity(lampHandle)->id);
+    ASSERT_NE(stored, nullptr);
+    EXPECT_FLOAT_EQ(stored->intensity, 2.0F);
+
+    // A spot light refuses an invalid cone; a directional light keeps its range-less values.
+    light.outerConeDegrees = 5.0F;
+    EXPECT_FALSE(script.SetLight(lampHandle, light).Succeeded());
+    light.range = 0.0F;
+    ASSERT_TRUE(script.SetLight(world.Handle("sun"), light).Succeeded());
+    EXPECT_FLOAT_EQ(world.DirectionalLight(1)->intensity, 2.0F);
+}
+
+TEST(RuntimeScriptSessionTests, CreatedAndDestroyedEntitiesKeepTheirIndex)
+{
+    Play::RuntimeSceneArtifact scene;
+    scene.entities.push_back({.entityId = "door", .name = "Door"});
+    RuntimeWorld world(scene);
+    auto& script = world.Script();
+
+    const auto created = script.CreateEntity("Spark");
+    ASSERT_TRUE(created.Succeeded());
+    EXPECT_EQ(created.entity.value, 2U);
+    ASSERT_EQ(world.EntityCount(), 2U);
+    EXPECT_EQ(world.Definitions()[1].entityId, "runtime-entity-2");
+    EXPECT_EQ(world.Definitions()[1].name, "Spark");
+    EXPECT_EQ(world.Handle("runtime-entity-2").value, created.entity.value);
+    EXPECT_TRUE(world.IsActive(1));
+    EXPECT_TRUE(world.IsVisible(1));
+    EXPECT_EQ(world.State().EntityCount(), 2U);
+
+    const auto door = world.Handle("door");
+    ASSERT_TRUE(script.DestroyEntity(door).Succeeded());
+    EXPECT_TRUE(world.IsDestroyed(0));
+    EXPECT_FALSE(script.Exists(door));
+    EXPECT_FALSE(world.IsActive(0));
+    EXPECT_FALSE(world.IsVisible(0));
+    EXPECT_EQ(world.LocalTransform(0), nullptr);
+    EXPECT_EQ(world.State().EntityCount(), 1U);
+    EXPECT_FALSE(script.SetPosition(door, {1.0F, 0.0F, 0.0F}).Succeeded());
+    EXPECT_FALSE(script.DestroyEntity(door).Succeeded());
+    // A destroyed entity is no longer found by its id.
+    EXPECT_FALSE(world.Handle("door").IsValid());
+    EXPECT_FALSE(script.FindEntity("door").Succeeded());
+    EXPECT_EQ(world.EntityCount(), 2U);
+}
+
+TEST(RuntimeScriptSessionTests, DestroyingAParentDestroysItsChildren)
+{
+    Play::RuntimeSceneArtifact scene;
+    // The child comes before its parent in the scene.
+    scene.entities.push_back({.entityId = "handle", .name = "Handle", .parentEntityId = "door"});
+    scene.entities.push_back({.entityId = "door", .name = "Door", .parentEntityId = "house"});
+    scene.entities.push_back({.entityId = "house", .name = "House"});
+    scene.entities.push_back({.entityId = "tree", .name = "Tree"});
+    RuntimeWorld world(scene);
+    ASSERT_EQ(world.State().EntityCount(), 4U);
+    EXPECT_EQ(world.Script().Parent(world.Handle("handle")).value, world.Handle("door").value);
+
+    ASSERT_TRUE(world.Script().DestroyEntity(world.Handle("house")).Succeeded());
+    EXPECT_TRUE(world.IsDestroyed(0));
+    EXPECT_TRUE(world.IsDestroyed(1));
+    EXPECT_TRUE(world.IsDestroyed(2));
+    EXPECT_FALSE(world.IsDestroyed(3));
+    EXPECT_EQ(world.State().EntityCount(), 1U);
+    EXPECT_TRUE(world.Handle("tree").IsValid());
 }
 
 TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)
@@ -204,21 +329,21 @@ TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)
     player.entityId = "player";
     player.triggerParticipant.emplace().category = "player";
     scene.entities.push_back(player);
-    RuntimeScriptWorld world(std::move(scene));
+    RuntimeWorld world(scene);
     Play::ScriptEventBindingDispatcher dispatcher(target);
-    ASSERT_TRUE(dispatcher.Build(world.Scene()).empty());
+    ASSERT_TRUE(dispatcher.Build(scene).empty());
     RuntimeTriggerSession triggers(world, dispatcher);
     ASSERT_TRUE(triggers.Tick().empty());
     ASSERT_TRUE(triggers.Tick().empty());
     const auto handle = world.Handle("player");
-    ASSERT_TRUE(world.SetPosition(handle, {2.0f, 0.0f, 0.0f}).Succeeded());
+    ASSERT_TRUE(world.Script().SetPosition(handle, {2.0f, 0.0f, 0.0f}).Succeeded());
     ASSERT_TRUE(triggers.Tick().empty());
     ASSERT_TRUE(triggers.Tick().empty());
-    ASSERT_TRUE(world.SetPosition(handle, {}).Succeeded());
+    ASSERT_TRUE(world.Script().SetPosition(handle, {}).Succeeded());
     ASSERT_TRUE(triggers.Tick().empty());
-    ASSERT_TRUE(world.SetActive(handle, false).Succeeded());
+    ASSERT_TRUE(world.Script().SetActive(handle, false).Succeeded());
     ASSERT_TRUE(triggers.Tick().empty());
-    ASSERT_TRUE(world.SetActive(handle, true).Succeeded());
+    ASSERT_TRUE(world.Script().SetActive(handle, true).Succeeded());
     ASSERT_TRUE(triggers.Tick().empty());
     triggers.Reset();
     EXPECT_EQ(triggers.OverlapCount(), 0u);
@@ -230,7 +355,7 @@ TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)
 
 TEST(RuntimeGameplaySessionTests, LiveOwnershipQueryIsNotAConstructorSnapshot)
 {
-    RuntimeScriptWorld world({});
+    RuntimeWorld world({});
     RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
     AcceptingNamedActionTarget target;
     Play::ScriptEventBindingDispatcher dispatcher(target);
@@ -256,7 +381,7 @@ TEST(RuntimeGameplaySessionTests, LiveOwnershipQueryIsNotAConstructorSnapshot)
 
 TEST(RuntimeRenderSessionTests, UninitializedShutdownIsIdempotent)
 {
-    RuntimeScriptWorld world({});
+    RuntimeWorld world({});
     const std::map<std::string, std::filesystem::path> artifacts;
     std::vector<Play::RuntimeDiagnostic> diagnostics;
     RuntimeRenderSession render(world, artifacts, diagnostics, {});
@@ -380,7 +505,7 @@ TEST(RuntimeScriptSessionTests, MissingOperationCatalogReturnsStructuredFailure)
     artifacts.launch.runtimeBridge.logicalReferenceId = "bridge";
     envelope.artifacts.emplace("bridge", "unused.dll");
     RuntimeScriptContracts contracts;
-    RuntimeScriptWorld world({});
+    RuntimeWorld world({});
     RuntimeStateStore state;
     RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
     RuntimeExitPort exitPort;
@@ -411,7 +536,7 @@ TEST(RuntimeScriptSessionTests, NativeGenerationReachesManifestVerificationWitho
     for (const auto* id : {"operations", "assembly-manifest", "behaviors", "actions", "capabilities"})
         envelope.artifacts.emplace(id, "unverified.json");
     RuntimeScriptContracts contracts;
-    RuntimeScriptWorld world({});
+    RuntimeWorld world({});
     RuntimeStateStore state;
     RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
     RuntimeExitPort exitPort;
@@ -460,13 +585,13 @@ TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInter
     door.scriptBehavior->enabled = true;
     door.actionBindings.push_back({"Interact", "game", "", "Toggle"});
     artifacts.scene.entities.push_back(door);
-    RuntimeScriptWorld world(std::move(artifacts.scene));
+    RuntimeWorld world(artifacts.scene);
     RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
     RuntimeStateStore state;
     RuntimeUiBinding binding;
     AcceptingNamedActionTarget target;
     Play::ScriptActionBindingDispatcher actions(target);
-    ASSERT_TRUE(actions.Build(world.Scene()).empty());
+    ASSERT_TRUE(actions.Build(artifacts.scene).empty());
     Play::ScriptEventBindingDispatcher events(target);
     RuntimeTriggerSession triggers(world, events);
     RuntimePhysicsSession physics(world);
@@ -480,9 +605,9 @@ TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInter
             EXPECT_EQ(ready.at("playSessionId"), envelope.playSessionId);
             EXPECT_EQ(ready.at("canonicalLaunchManifestHash"), envelope.canonicalManifestHash);
             EXPECT_EQ(ready.at("status"), "Ready");
-            EXPECT_TRUE(world.CreateEntity("spawned").Succeeded());
+            EXPECT_TRUE(world.Script().CreateEntity("spawned").Succeeded());
         }
-        return world.SetPosition(world.Handle("door"),
+        return world.Script().SetPosition(world.Handle("door"),
             {0.0F, actions.DispatchCount() == 1 ? 1.0F : 0.0F, 0.0F}).Succeeded();
     }, [] { return RuntimeGameplayOwnershipCounters{}; });
     RuntimeFrameExecution run{envelope, artifacts, world, state, gameplay, physics,
@@ -521,7 +646,7 @@ TEST(RuntimeFrameLoopTests, GraphicalChallengeRequiresMatchingVisibleScreensAndD
     RuntimePlayArtifacts artifacts;
     auto& ui = artifacts.ui.emplace();
     ui.schemaVersion = 2;
-    RuntimeScriptWorld world({});
+    RuntimeWorld world({});
     RuntimePlayEvidence proof(artifacts, world);
     proof.challengeMicrogame = true;
     proof.renderEvidence = true;

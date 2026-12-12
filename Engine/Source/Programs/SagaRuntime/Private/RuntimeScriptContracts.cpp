@@ -240,7 +240,7 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::ValidateCatalog(
 }
 
 std::optional<RuntimePlayError> RuntimeScriptContracts::Validate(
-    const RuntimePlayArtifacts& artifacts, const RuntimeScriptWorld& world,
+    const RuntimePlayArtifacts& artifacts, const RuntimeWorld& world,
     Scripting::BehaviorBackendCatalog& backendCatalog)
 {
     for (const auto& action : namedActions.value("actions", Json::array()))
@@ -286,7 +286,7 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::Validate(
         }
     }
 
-    for (const auto& entity : world.Scene().entities)
+    for (const auto& entity : world.Definitions())
     {
         if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) continue;
         const auto grants = behaviorCapabilities.find(entity.scriptBehavior->behaviorModuleId);

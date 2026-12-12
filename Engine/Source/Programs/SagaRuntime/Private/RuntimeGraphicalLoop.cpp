@@ -74,10 +74,10 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::PositionParticipant()
                 "ObservedStateMismatch"};
         }
         const auto core =
-            world.GetPosition(world.Handle(
+            world.Script().GetPosition(world.Handle(
                 proof.collectibleEntityIds[index]));
         if (!core.Succeeded() ||
-            !world.SetPosition(
+            !world.Script().SetPosition(
                 world.Handle(proof.participantEntityId),
                 core.position).Succeeded())
         {

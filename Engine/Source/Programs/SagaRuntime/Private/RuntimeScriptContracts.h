@@ -24,7 +24,7 @@ struct RuntimeScriptContracts
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
         const RuntimePlayArtifacts& artifacts);
     [[nodiscard]] std::optional<RuntimePlayError> Validate(
-        const RuntimePlayArtifacts& artifacts, const RuntimeScriptWorld& world,
+        const RuntimePlayArtifacts& artifacts, const RuntimeWorld& world,
         SagaEngine::Scripting::BehaviorBackendCatalog& backendCatalog);
 
 private:

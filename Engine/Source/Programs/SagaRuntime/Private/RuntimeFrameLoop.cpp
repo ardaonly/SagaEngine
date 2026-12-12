@@ -44,7 +44,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimeScriptContracts contracts;
     if (auto error = contracts.Read(envelope, artifacts)) return fail(*error);
 
-    RuntimeScriptWorld world(std::move(artifacts.scene));
+    RuntimeWorld world(artifacts.scene);
     RuntimeStateStore stateStore(contracts.stateWrites);
     RuntimeScriptInputPort inputPort(std::move(contracts.inputReads));
     RuntimeExitPort exitPort;
@@ -53,10 +53,10 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
     auto target = scripts.MakeActionTarget(contracts);
     Play::ScriptActionBindingDispatcher dispatcher(target);
-    if (const auto errors = dispatcher.Build(world.Scene()); !errors.empty())
+    if (const auto errors = dispatcher.Build(artifacts.scene); !errors.empty())
         return fail({errors.front().code, errors.front().message, "ActionBindingFailure"});
     Play::ScriptEventBindingDispatcher eventDispatcher(target);
-    if (const auto errors = eventDispatcher.Build(world.Scene()); !errors.empty())
+    if (const auto errors = eventDispatcher.Build(artifacts.scene); !errors.empty())
         return fail({errors.front().code, errors.front().message, "EventBindingFailure"});
     RuntimeTriggerSession triggers(world, eventDispatcher);
     RuntimePhysicsSession physics(world);

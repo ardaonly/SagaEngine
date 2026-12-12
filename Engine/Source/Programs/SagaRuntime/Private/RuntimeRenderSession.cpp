@@ -7,6 +7,8 @@
 #include "RuntimeScriptSession.h"
 #include "RuntimeUiSession.h"
 
+#include <SagaEngine/ECS/Components/LightComponents.h>
+
 #include <SagaEngine/Input/Backends/IPlatformInputBackend.h>
 #include <SagaEngine/Input/Frames/RawInputFrame.h>
 #include <SagaEngine/Math/Mat4.h>
@@ -46,20 +48,11 @@ std::string LogicalControl(const SagaEngine::Input::KeyCode code)
     }
 }
 
-SagaEngine::Math::Transform ToMathTransform(const Play::RuntimeTransform& source)
-{
-    return {{static_cast<float>(source.position[0]), static_cast<float>(source.position[1]),
-             static_cast<float>(source.position[2])},
-            {static_cast<float>(source.rotation[0]), static_cast<float>(source.rotation[1]),
-             static_cast<float>(source.rotation[2]), static_cast<float>(source.rotation[3])},
-            {static_cast<float>(source.scale[0]), static_cast<float>(source.scale[1]),
-             static_cast<float>(source.scale[2])}};
-}
 }
 
 struct RuntimeRenderSession::Impl
 {
-    RuntimeScriptWorld& world;
+    RuntimeWorld& world;
     const std::map<std::string, std::filesystem::path>& artifacts;
     std::vector<Play::RuntimeDiagnostic>& diagnostics;
     std::unique_ptr<Saga::PlatformFactory> platform;
@@ -75,7 +68,7 @@ struct RuntimeRenderSession::Impl
     std::uint32_t viewportWidth = 0;
     std::uint32_t viewportHeight = 0;
 
-    Impl(RuntimeScriptWorld& sourceWorld,
+    Impl(RuntimeWorld& sourceWorld,
          const std::map<std::string, std::filesystem::path>& sourceArtifacts,
          std::vector<Play::RuntimeDiagnostic>& sourceDiagnostics,
          std::filesystem::path capturePath)
@@ -90,7 +83,7 @@ struct RuntimeRenderSession::Impl
 
     bool UploadResources()
     {
-        for (const auto& entity : world.Scene().entities)
+        for (const auto& entity : world.Definitions())
         {
             if (!entity.meshRenderer) continue;
             const auto& renderer = *entity.meshRenderer;
@@ -133,27 +126,34 @@ struct RuntimeRenderSession::Impl
         return !meshes.empty() && !materials.empty();
     }
 
+    /// World transform of every entity, by entity id. A destroyed entity has
+    /// no transform left and counts as identity; its children are destroyed
+    /// with it, so nothing drawn depends on that.
     std::map<std::string, SagaEngine::Math::Transform> WorldTransforms() const
     {
-        std::map<std::string, const Play::RuntimeSceneEntity*> byId;
-        for (const auto& entity : world.Scene().entities) byId.emplace(entity.entityId, &entity);
+        const auto& entities = world.Definitions();
+        std::map<std::string, std::size_t> byId;
+        for (std::size_t index = 0; index < entities.size(); ++index)
+            byId.emplace(entities[index].entityId, index);
         std::map<std::string, SagaEngine::Math::Transform> result;
-        const auto resolve = [&](const auto& self, const Play::RuntimeSceneEntity& entity)
+        const auto resolve = [&](const auto& self, const std::size_t index)
             -> SagaEngine::Math::Transform
         {
+            const auto& entity = entities[index];
             if (const auto found = result.find(entity.entityId); found != result.end()) return found->second;
-            auto value = ToMathTransform(entity.transform);
+            const auto* local = world.LocalTransform(index);
+            auto value = local != nullptr ? *local : SagaEngine::Math::Transform::Identity();
             if (entity.parentEntityId)
-                value = self(self, *byId.at(*entity.parentEntityId)).CombineWith(value);
+                value = self(self, byId.at(*entity.parentEntityId)).CombineWith(value);
             result.emplace(entity.entityId, value);
             return value;
         };
-        for (const auto& entity : world.Scene().entities) (void)resolve(resolve, entity);
+        for (std::size_t index = 0; index < entities.size(); ++index) (void)resolve(resolve, index);
         return result;
     }
 };
 
-RuntimeRenderSession::RuntimeRenderSession(RuntimeScriptWorld& world,
+RuntimeRenderSession::RuntimeRenderSession(RuntimeWorld& world,
     const std::map<std::string, std::filesystem::path>& artifacts,
     std::vector<Play::RuntimeDiagnostic>& diagnostics, std::filesystem::path capturePath)
     : impl_(std::make_unique<Impl>(world, artifacts, diagnostics, std::move(capturePath))) {}
@@ -314,10 +314,9 @@ namespace
 {
 // Spot lights shine along their local -Y, like the directional light.
 void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
-    const Play::RuntimeSceneEntity& entity, const SagaEngine::Math::Transform& transform)
+    const SagaEngine::ECS::LocalLightComponent& source, const SagaEngine::Math::Transform& transform)
 {
     constexpr double degreesToRadians = 3.14159265358979323846 / 180.0;
-    const auto& source = *entity.localLight;
     SagaEngine::Render::Scene::LocalLightData light;
     light.type = source.spot ? SagaEngine::Render::Scene::LocalLightType::Spot
                              : SagaEngine::Render::Scene::LocalLightType::Point;
@@ -327,8 +326,10 @@ void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
         static_cast<float>(source.color[2])};
     light.intensity = static_cast<float>(source.intensity);
     light.range = static_cast<float>(source.range);
-    light.innerConeCos = static_cast<float>(std::cos(source.innerConeDegrees * 0.5 * degreesToRadians));
-    light.outerConeCos = static_cast<float>(std::cos(source.outerConeDegrees * 0.5 * degreesToRadians));
+    light.innerConeCos = static_cast<float>(
+        std::cos(static_cast<double>(source.innerConeDegrees) * 0.5 * degreesToRadians));
+    light.outerConeCos = static_cast<float>(
+        std::cos(static_cast<double>(source.outerConeDegrees) * 0.5 * degreesToRadians));
     view.lighting.localLights.push_back(light);
 }
 } // namespace
@@ -340,21 +341,34 @@ bool RuntimeRenderSession::RenderFrame(
     SagaEngine::Render::Scene::RenderView view;
     view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
     std::uint32_t nextEntity = 0;
-    const Play::RuntimeSceneEntity* cameraEntity = nullptr;
-    const Play::RuntimeSceneEntity* lightEntity = nullptr;
-    for (const auto& entity : impl_->world.Scene().entities)
+    const auto& world = impl_->world;
+    const auto& entities = world.Definitions();
+    const RuntimeEntityDefinition* cameraEntity = nullptr;
+    const RuntimeEntityDefinition* lightEntity = nullptr;
+    const SagaEngine::ECS::DirectionalLightComponent* directional = nullptr;
+    for (std::size_t index = 0; index < entities.size(); ++index)
     {
+        const auto& entity = entities[index];
+        // A destroyed entity is neither a camera nor a light any more.
+        if (world.IsDestroyed(index)) continue;
+        const bool active = world.IsActive(index);
         if (entity.primaryCamera) cameraEntity = &entity;
-        if (entity.directionalLight) lightEntity = &entity;
-        if (entity.active && entity.localLight) AddLocalLight(view, entity, transforms.at(entity.entityId));
-        if (!entity.active || !entity.visible || !entity.meshRenderer) continue;
+        if (const auto* light = world.DirectionalLight(index))
+        {
+            lightEntity = &entity;
+            directional = light;
+        }
+        if (const auto* local = world.LocalLight(index); active && local != nullptr)
+            AddLocalLight(view, *local, transforms.at(entity.entityId));
+        if (!active || !world.IsVisible(index) || !entity.meshRenderer) continue;
         SagaEngine::Render::Scene::DrawItem item;
         item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
         item.mesh = impl_->meshes.at(entity.meshRenderer->mesh.logicalId);
         item.material = impl_->materials.at(entity.meshRenderer->material.logicalId);
         item.model = SagaEngine::Math::Mat4::FromTransform(transforms.at(entity.entityId));
+        const auto tint = world.Tint(index);
         for (std::size_t channel = 0; channel < 4; ++channel)
-            item.tint[channel] = static_cast<float>(entity.tint[channel]);
+            item.tint[channel] = tint[channel];
         view.drawItems.push_back(item);
     }
     if (!cameraEntity) return impl_->Fail("Runtime.Render.PrimaryCameraMissing");
@@ -375,12 +389,12 @@ bool RuntimeRenderSession::RenderFrame(
     {
         const auto& lightTransform = transforms.at(lightEntity->entityId);
         view.lighting.directionalEnabled = true;
-        view.lighting.shadowsEnabled = lightEntity->castsShadows;
+        view.lighting.shadowsEnabled = directional->castsShadows;
         view.lighting.shadow = SagaEngine::Render::Scene::MakeGameShadowSettings();
         view.lighting.directional.direction = lightTransform.rotation.Rotate({0.0f, -1.0f, 0.0f});
-        view.lighting.directional.color = {static_cast<float>(lightEntity->lightColor[0]),
-            static_cast<float>(lightEntity->lightColor[1]), static_cast<float>(lightEntity->lightColor[2])};
-        view.lighting.directional.intensity = static_cast<float>(lightEntity->lightIntensity);
+        view.lighting.directional.color = {directional->color[0], directional->color[1],
+            directional->color[2]};
+        view.lighting.directional.intensity = directional->intensity;
         view.lighting.ambient = {{1.0f, 1.0f, 1.0f}, 0.12f};
     }
     impl_->backend->BeginFrame();

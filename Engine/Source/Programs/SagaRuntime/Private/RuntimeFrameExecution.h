@@ -11,7 +11,7 @@
 
 namespace SagaRuntimeApp
 {
-class RuntimeScriptWorld;
+class RuntimeWorld;
 class RuntimeStateStore;
 class RuntimeGameplaySession;
 class RuntimePhysicsSession;
@@ -27,7 +27,7 @@ struct RuntimeFrameExecution final
 {
     const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope;
     const RuntimePlayArtifacts& artifacts;
-    RuntimeScriptWorld& world;
+    RuntimeWorld& world;
     RuntimeStateStore& stateStore;
     RuntimeGameplaySession& gameplay;
     RuntimePhysicsSession& physics;

@@ -264,7 +264,7 @@ std::optional<RuntimePlayError> RuntimeUiSession::ValidateBindings(
 std::optional<RuntimePlayError> RuntimeUiSession::ResolveBinding(
     const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
     const SagaRuntime::Play::RuntimeInputMapArtifact& input,
-    const RuntimeScriptWorld& world, const RuntimeStateStore& stateStore,
+    const RuntimeWorld& world, const RuntimeStateStore& stateStore,
     RuntimeUiBinding& binding)
 {
     binding = {};

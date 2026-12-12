@@ -17,26 +17,20 @@ using SagaEngine::Math::Vec3;
 namespace
 {
 
-[[nodiscard]] Vec3 ToVec3(const std::array<double, 3>& value) noexcept
+/// The rotation as a unit quaternion; identity when it cannot be normalized.
+[[nodiscard]] Quat Normalized(const Quat& q) noexcept
 {
-    return {static_cast<float>(value[0]), static_cast<float>(value[1]), static_cast<float>(value[2])};
-}
-
-[[nodiscard]] Quat ToQuat(const std::array<double, 4>& value) noexcept
-{
-    const Quat q{static_cast<float>(value[0]), static_cast<float>(value[1]),
-                 static_cast<float>(value[2]), static_cast<float>(value[3])};
     const float lengthSq = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
     return lengthSq > 1.0e-12f && std::isfinite(lengthSq) ? q.Normalized() : Quat::Identity();
 }
 
 /// The collider's shape in body space, scaled by the entity's scale.
 [[nodiscard]] Physics::CollisionShape MakeShape(const Play::RuntimeCollider& collider,
-                                                const std::array<double, 3>& scale) noexcept
+                                                const Vec3& scale) noexcept
 {
-    const float sx = static_cast<float>(collider.size[0] * std::fabs(scale[0]));
-    const float sy = static_cast<float>(collider.size[1] * std::fabs(scale[1]));
-    const float sz = static_cast<float>(collider.size[2] * std::fabs(scale[2]));
+    const float sx = static_cast<float>(collider.size[0] * std::fabs(static_cast<double>(scale.x)));
+    const float sy = static_cast<float>(collider.size[1] * std::fabs(static_cast<double>(scale.y)));
+    const float sz = static_cast<float>(collider.size[2] * std::fabs(static_cast<double>(scale.z)));
     Physics::CollisionShape shape;
     if (collider.shape == "Sphere")
         shape = Physics::CollisionShape::Sphere(0.5f * std::max({sx, sy, sz}));
@@ -47,9 +41,9 @@ namespace
     }
     else
         shape = Physics::CollisionShape::Box(0.5f * sx, 0.5f * sy, 0.5f * sz);
-    shape.offset = {static_cast<float>(collider.center[0] * scale[0]),
-                    static_cast<float>(collider.center[1] * scale[1]),
-                    static_cast<float>(collider.center[2] * scale[2])};
+    shape.offset = {static_cast<float>(collider.center[0] * scale.x),
+                    static_cast<float>(collider.center[1] * scale.y),
+                    static_cast<float>(collider.center[2] * scale.z)};
     return shape;
 }
 
@@ -71,14 +65,14 @@ Physics::PhysicsWorld& RuntimePhysicsSession::Physics()
     return *physics_;
 }
 
-RuntimePhysicsSession::RuntimePhysicsSession(RuntimeScriptWorld& world) : world_(world)
+RuntimePhysicsSession::RuntimePhysicsSession(RuntimeWorld& world) : world_(world)
 {
-    world_.AttachPhysics(this);
+    world_.Script().AttachPhysics(this);
 }
 
 RuntimePhysicsSession::~RuntimePhysicsSession()
 {
-    world_.AttachPhysics(nullptr);
+    world_.Script().AttachPhysics(nullptr);
 }
 
 void RuntimePhysicsSession::Reset() noexcept
@@ -104,14 +98,15 @@ void RuntimePhysicsSession::Tick(const double fixedDelta)
 void RuntimePhysicsSession::Sync(const double fixedDelta)
 {
     auto& physics = *physics_;
-    const auto& entities = world_.Scene().entities;
+    const auto& entities = world_.Definitions();
     proxies_.resize(std::max(proxies_.size(), entities.size()));
 
     for (std::size_t i = 0; i < proxies_.size(); ++i)
     {
         Proxy& proxy = proxies_[i];
-        const Play::RuntimeSceneEntity* entity = i < entities.size() ? &entities[i] : nullptr;
-        const bool simulated = entity != nullptr && entity->active && !world_.IsDestroyed(i) &&
+        const RuntimeEntityDefinition* entity = i < entities.size() ? &entities[i] : nullptr;
+        const SagaEngine::Math::Transform* live = entity != nullptr ? world_.LocalTransform(i) : nullptr;
+        const bool simulated = live != nullptr && world_.IsActive(i) &&
             entity->collider.has_value() && !entity->parentEntityId.has_value();
         const auto drop = [&]
         {
@@ -124,7 +119,7 @@ void RuntimePhysicsSession::Sync(const double fixedDelta)
             continue;
         }
 
-        const auto& transform = entity->transform;
+        const auto& transform = *live;
         // A changed collider, body settings or scale rebuilds the body.
         if (proxy.body != BodyId::kInvalid &&
             (proxy.collider != entity->collider || proxy.rigidBody != entity->rigidBody ||
@@ -137,8 +132,8 @@ void RuntimePhysicsSession::Sync(const double fixedDelta)
             Physics::RigidBodyDesc desc;
             desc.type = TypeOf(entity->rigidBody);
             desc.shape = MakeShape(collider, transform.scale);
-            desc.position = ToVec3(transform.position);
-            desc.rotation = ToQuat(transform.rotation);
+            desc.position = transform.position;
+            desc.rotation = Normalized(transform.rotation);
             desc.friction = static_cast<float>(collider.friction);
             desc.restitution = static_cast<float>(collider.restitution);
             desc.isTrigger = collider.isTrigger;
@@ -167,16 +162,16 @@ void RuntimePhysicsSession::Sync(const double fixedDelta)
         if (body->type == Physics::BodyType::Kinematic)
         {
             // Move kinematic bodies by velocity, so what they bump into is pushed.
-            const Vec3 target = ToVec3(transform.position);
+            const Vec3 target = transform.position;
             if (proxy.rotation != transform.rotation)
-                physics.SetTransform(proxy.body, body->position, ToQuat(transform.rotation));
+                physics.SetTransform(proxy.body, body->position, Normalized(transform.rotation));
             physics.SetLinearVelocity(proxy.body,
                 moved ? (target - body->position) * static_cast<float>(1.0 / fixedDelta) : Vec3{});
         }
         else if (moved)
         {
             // A script teleported the entity; dynamic bodies keep their velocity.
-            physics.SetTransform(proxy.body, ToVec3(transform.position), ToQuat(transform.rotation));
+            physics.SetTransform(proxy.body, transform.position, Normalized(transform.rotation));
         }
         proxy.position = transform.position;
         proxy.rotation = transform.rotation;
@@ -191,17 +186,18 @@ void RuntimePhysicsSession::WriteBack()
         Proxy& proxy = proxies_[i];
         const auto* body = physics.GetBody(proxy.body);
         if (body == nullptr || body->type != Physics::BodyType::Dynamic || body->asleep) continue;
-        const Scripting::ScriptEntityHandle handle{i + 1};
+        const auto handle = RuntimeWorld::HandleAt(i);
         const Scripting::ScriptVector3 position{body->position.x, body->position.y, body->position.z};
         const Scripting::ScriptQuaternion rotation{body->rotation.x, body->rotation.y,
                                                    body->rotation.z, body->rotation.w};
-        if (!world_.SetPosition(handle, position).succeeded ||
-            !world_.SetRotation(handle, rotation).succeeded)
+        auto& script = world_.Script();
+        if (!script.SetPosition(handle, position).succeeded ||
+            !script.SetRotation(handle, rotation).succeeded)
             continue;
         // Remember the stored values exactly, so the next sync sees no script move.
-        const auto& transform = world_.Scene().entities[i].transform;
-        proxy.position = transform.position;
-        proxy.rotation = transform.rotation;
+        const auto* transform = world_.LocalTransform(i);
+        proxy.position = transform->position;
+        proxy.rotation = transform->rotation;
     }
 }
 
@@ -289,9 +285,60 @@ std::optional<RuntimePhysicsSession::RayHit> RuntimePhysicsSession::Raycast(
     const auto hit = physics.Raycast(origin, direction, maxDistance, filter);
     if (!hit.Hit()) return std::nullopt;
     const auto* body = physics.GetBody(hit.body);
-    const auto& entities = world_.Scene().entities;
+    const auto& entities = world_.Definitions();
     if (body == nullptr || body->userData >= entities.size()) return std::nullopt;
     return RayHit{entities[body->userData].entityId, hit.point, hit.normal, hit.distance};
+}
+
+std::string_view RuntimePhysicsSession::IdOf(const Scripting::ScriptEntityHandle entity) const
+{
+    const auto index = world_.IndexOf(entity);
+    return index ? std::string_view(world_.Definitions()[*index].entityId) : std::string_view{};
+}
+
+bool RuntimePhysicsSession::SetVector(const Scripting::ScriptEntityHandle entity,
+    const Scripting::ScriptPhysicsVector kind, const Scripting::ScriptVector3 value)
+{
+    const Vec3 vector{value.x, value.y, value.z};
+    const auto id = IdOf(entity);
+    return kind == Scripting::ScriptPhysicsVector::Velocity
+        ? SetVelocity(id, vector) : SetAngularVelocity(id, vector);
+}
+
+std::optional<Scripting::ScriptVector3> RuntimePhysicsSession::GetVector(
+    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptPhysicsVector kind)
+{
+    const auto id = IdOf(entity);
+    const auto value = kind == Scripting::ScriptPhysicsVector::Velocity
+        ? GetVelocity(id) : GetAngularVelocity(id);
+    if (!value) return std::nullopt;
+    return Scripting::ScriptVector3{value->x, value->y, value->z};
+}
+
+bool RuntimePhysicsSession::ApplyForce(const Scripting::ScriptEntityHandle entity,
+    const Scripting::ScriptForceMode mode, const Scripting::ScriptVector3 value)
+{
+    const Vec3 vector{value.x, value.y, value.z};
+    const auto id = IdOf(entity);
+    switch (mode)
+    {
+    case Scripting::ScriptForceMode::Force: return AddForce(id, vector);
+    case Scripting::ScriptForceMode::Impulse: return AddImpulse(id, vector);
+    case Scripting::ScriptForceMode::Torque: return AddTorque(id, vector);
+    }
+    return false;
+}
+
+std::optional<Scripting::ISagaScriptPhysicsPort::RayHit> RuntimePhysicsSession::Raycast(
+    const Scripting::ScriptVector3 origin, const Scripting::ScriptVector3 direction,
+    const float maxDistance, const Scripting::ScriptEntityHandle ignore)
+{
+    const auto hit = Raycast(Vec3{origin.x, origin.y, origin.z},
+        Vec3{direction.x, direction.y, direction.z}, maxDistance, IdOf(ignore));
+    if (!hit) return std::nullopt;
+    return Scripting::ISagaScriptPhysicsPort::RayHit{world_.Handle(hit->entityId),
+        {hit->point.x, hit->point.y, hit->point.z},
+        {hit->normal.x, hit->normal.y, hit->normal.z}, hit->distance};
 }
 
 } // namespace SagaRuntimeApp

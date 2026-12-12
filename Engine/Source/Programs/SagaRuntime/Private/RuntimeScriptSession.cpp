@@ -3,8 +3,11 @@
 #include "RuntimeScriptSession.h"
 
 #include "RuntimeArtifactSession.h"
-#include "RuntimePhysicsSession.h"
 #include "RuntimeScriptContracts.h"
+
+#include <SagaEngine/ECS/Components/EntityStateComponent.h>
+#include <SagaEngine/ECS/Components/TintComponent.h>
+#include <SagaEngine/ECS/Components/TransformComponent.h>
 
 #include <algorithm>
 #include <cmath>
@@ -16,352 +19,107 @@ namespace SagaRuntimeApp
 namespace Scripting = SagaEngine::Scripting;
 namespace Play = SagaRuntime::Play;
 
-RuntimeScriptWorld::RuntimeScriptWorld(Play::RuntimeSceneArtifact scene)
-    : scene_(std::move(scene))
-{
-    for (std::size_t index = 0; index < scene_.entities.size(); ++index)
-        byId_.emplace(scene_.entities[index].entityId, index);
-}
-
-Scripting::ScriptEntityHandle RuntimeScriptWorld::Handle(std::string_view id) const
-{
-    const auto item = byId_.find(std::string(id));
-    return item == byId_.end() ? Scripting::ScriptEntityHandle{} :
-        Scripting::ScriptEntityHandle{item->second + 1};
-}
-
-std::size_t RuntimeScriptWorld::LiveIndex(
-    const Scripting::ScriptEntityHandle entity) const noexcept
-{
-    const auto count = scene_.entities.size();
-    if (entity.value == 0 || entity.value > count) return count;
-    const auto index = static_cast<std::size_t>(entity.value - 1);
-    return IsDestroyed(index) ? count : index;
-}
-
-Scripting::ScriptEntityCreateResult RuntimeScriptWorld::CreateEntity(const std::string& name)
-{
-    Scripting::ScriptEntityCreateResult result;
-    Play::RuntimeSceneEntity entity;
-    entity.entityId = "runtime-entity-" + std::to_string(scene_.entities.size() + 1);
-    entity.name = name;
-    byId_.emplace(entity.entityId, scene_.entities.size());
-    scene_.entities.push_back(std::move(entity));
-    result.succeeded = true;
-    result.entity.value = scene_.entities.size();
-    return result;
-}
-
-Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetPosition(
-    Scripting::ScriptEntityHandle entity, Scripting::ScriptVector3 position)
-{
-    Scripting::ScriptHostOperationResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size() || !std::isfinite(position.x) ||
-        !std::isfinite(position.y) || !std::isfinite(position.z)) return result;
-    scene_.entities[index].transform.position = {position.x, position.y, position.z};
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptEntityPositionResult RuntimeScriptWorld::GetPosition(
-    Scripting::ScriptEntityHandle entity) const
-{
-    Scripting::ScriptEntityPositionResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    const auto& position = scene_.entities[index].transform.position;
-    result.position = {static_cast<float>(position[0]), static_cast<float>(position[1]),
-                       static_cast<float>(position[2])};
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptEntityCreateResult RuntimeScriptWorld::FindEntity(
-    const std::string& stableId) const
-{
-    Scripting::ScriptEntityCreateResult result;
-    result.entity = Handle(stableId);
-    result.succeeded = result.entity.IsValid();
-    return result;
-}
-
-Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetActive(
-    const Scripting::ScriptEntityHandle entity, const bool active)
-{
-    Scripting::ScriptHostOperationResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    scene_.entities[index].active = active;
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptStateBoolResult RuntimeScriptWorld::GetActive(
-    const Scripting::ScriptEntityHandle entity) const
-{
-    Scripting::ScriptStateBoolResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    result.value = scene_.entities[index].active;
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetRotation(
-    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptQuaternion rotation)
-{
-    Scripting::ScriptHostOperationResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    scene_.entities[index].transform.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptEntityRotationResult RuntimeScriptWorld::GetRotation(
-    const Scripting::ScriptEntityHandle entity) const
-{
-    Scripting::ScriptEntityRotationResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    const auto& rotation = scene_.entities[index].transform.rotation;
-    result.rotation = {static_cast<float>(rotation[0]), static_cast<float>(rotation[1]),
-                       static_cast<float>(rotation[2]), static_cast<float>(rotation[3])};
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetScale(
-    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptVector3 scale)
-{
-    Scripting::ScriptHostOperationResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    scene_.entities[index].transform.scale = {scale.x, scale.y, scale.z};
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptEntityVector3Result RuntimeScriptWorld::GetScale(
-    const Scripting::ScriptEntityHandle entity) const
-{
-    Scripting::ScriptEntityVector3Result result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    const auto& scale = scene_.entities[index].transform.scale;
-    result.value = {static_cast<float>(scale[0]), static_cast<float>(scale[1]),
-                    static_cast<float>(scale[2])};
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetVisible(
-    const Scripting::ScriptEntityHandle entity, const bool visible)
-{
-    Scripting::ScriptHostOperationResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    scene_.entities[index].visible = visible;
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptStateBoolResult RuntimeScriptWorld::GetVisible(
-    const Scripting::ScriptEntityHandle entity) const
-{
-    Scripting::ScriptStateBoolResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    result.value = scene_.entities[index].visible;
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetColor(
-    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptColor color)
-{
-    Scripting::ScriptHostOperationResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    scene_.entities[index].tint = {color.r, color.g, color.b, color.a};
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptEntityColorResult RuntimeScriptWorld::GetColor(
-    const Scripting::ScriptEntityHandle entity) const
-{
-    Scripting::ScriptEntityColorResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    const auto& tint = scene_.entities[index].tint;
-    result.color = {static_cast<float>(tint[0]), static_cast<float>(tint[1]),
-                    static_cast<float>(tint[2]), static_cast<float>(tint[3])};
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptHostOperationResult RuntimeScriptWorld::DestroyEntity(
-    const Scripting::ScriptEntityHandle entity)
-{
-    Scripting::ScriptHostOperationResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    scene_.entities[index].active = false;
-    scene_.entities[index].visible = false;
-    if (destroyed_.size() < scene_.entities.size()) destroyed_.resize(scene_.entities.size(), false);
-    destroyed_[index] = true;
-    result.succeeded = true;
-    return result;
-}
-
 namespace
 {
-[[nodiscard]] bool Finite(const Scripting::ScriptVector3& value) noexcept
+[[nodiscard]] SagaEngine::Math::Transform ToTransform(const Play::RuntimeTransform& source) noexcept
 {
-    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+    const auto f = [](const double value) { return static_cast<float>(value); };
+    return {{f(source.position[0]), f(source.position[1]), f(source.position[2])},
+            {f(source.rotation[0]), f(source.rotation[1]), f(source.rotation[2]),
+             f(source.rotation[3])},
+            {f(source.scale[0]), f(source.scale[1]), f(source.scale[2])}};
+}
+
+[[nodiscard]] RuntimeEntityDefinition DefinitionOf(const Play::RuntimeSceneEntity& entity)
+{
+    return {entity.entityId, entity.name, entity.parentEntityId, entity.meshRenderer,
+            entity.scriptBehavior, entity.actionBindings, entity.triggerParticipant,
+            entity.triggerVolume, entity.eventBindings, entity.rigidBody, entity.collider,
+            entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip};
 }
 } // namespace
 
-Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetPhysicsVector(
-    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptPhysicsVector kind,
-    const Scripting::ScriptVector3 value)
+RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
 {
-    Scripting::ScriptHostOperationResult result;
-    const auto index = LiveIndex(entity);
-    if (physics_ == nullptr || index >= scene_.entities.size() || !Finite(value)) return result;
-    const auto& id = scene_.entities[index].entityId;
-    const RuntimePhysicsSession::Vec3 vector{value.x, value.y, value.z};
-    result.succeeded = kind == Scripting::ScriptPhysicsVector::Velocity
-        ? physics_->SetVelocity(id, vector)
-        : physics_->SetAngularVelocity(id, vector);
-    return result;
-}
-
-Scripting::ScriptEntityVector3Result RuntimeScriptWorld::GetPhysicsVector(
-    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptPhysicsVector kind) const
-{
-    Scripting::ScriptEntityVector3Result result;
-    const auto index = LiveIndex(entity);
-    if (physics_ == nullptr || index >= scene_.entities.size()) return result;
-    const auto& id = scene_.entities[index].entityId;
-    const auto value = kind == Scripting::ScriptPhysicsVector::Velocity
-        ? physics_->GetVelocity(id) : physics_->GetAngularVelocity(id);
-    if (!value) return result;
-    result.value = {value->x, value->y, value->z};
-    result.succeeded = true;
-    return result;
-}
-
-Scripting::ScriptHostOperationResult RuntimeScriptWorld::ApplyForce(
-    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptForceMode mode,
-    const Scripting::ScriptVector3 value)
-{
-    Scripting::ScriptHostOperationResult result;
-    const auto index = LiveIndex(entity);
-    if (physics_ == nullptr || index >= scene_.entities.size() || !Finite(value)) return result;
-    const auto& id = scene_.entities[index].entityId;
-    const RuntimePhysicsSession::Vec3 vector{value.x, value.y, value.z};
-    switch (mode)
+    namespace ECS = SagaEngine::ECS;
+    const auto f = [](const double value) { return static_cast<float>(value); };
+    definitions_.reserve(scene.entities.size());
+    for (const auto& entity : scene.entities)
     {
-    case Scripting::ScriptForceMode::Force: result.succeeded = physics_->AddForce(id, vector); break;
-    case Scripting::ScriptForceMode::Impulse: result.succeeded = physics_->AddImpulse(id, vector); break;
-    case Scripting::ScriptForceMode::Torque: result.succeeded = physics_->AddTorque(id, vector); break;
-    }
-    return result;
-}
-
-Scripting::ScriptRaycastResult RuntimeScriptWorld::Raycast(
-    const Scripting::ScriptVector3 origin, const Scripting::ScriptVector3 direction,
-    const float maxDistance, const Scripting::ScriptEntityHandle ignore) const
-{
-    Scripting::ScriptRaycastResult result;
-    if (physics_ == nullptr || !Finite(origin) || !Finite(direction) ||
-        !(maxDistance > 0.0F) || direction.x * direction.x + direction.y * direction.y +
-            direction.z * direction.z < 1.0e-12F) return result;
-    const auto ignoreIndex = LiveIndex(ignore);
-    const std::string_view ignoreId = ignoreIndex < scene_.entities.size()
-        ? std::string_view(scene_.entities[ignoreIndex].entityId) : std::string_view{};
-    result.succeeded = true;
-    const auto hit = physics_->Raycast({origin.x, origin.y, origin.z},
-        {direction.x, direction.y, direction.z}, maxDistance, ignoreId);
-    if (!hit) return result;
-    result.hit = true;
-    result.entity = Handle(hit->entityId);
-    result.point = {hit->point.x, hit->point.y, hit->point.z};
-    result.normal = {hit->normal.x, hit->normal.y, hit->normal.z};
-    result.distance = hit->distance;
-    return result;
-}
-
-Scripting::ScriptHostOperationResult RuntimeScriptWorld::SetLight(
-    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptLight& light)
-{
-    Scripting::ScriptHostOperationResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    auto& target = scene_.entities[index];
-    const auto& c = light.color;
-    if (!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b) ||
-        c.r < 0.0F || c.g < 0.0F || c.b < 0.0F ||
-        !std::isfinite(light.intensity) || light.intensity < 0.0F) return result;
-    if (target.localLight)
-    {
-        auto& local = *target.localLight;
-        if (!std::isfinite(light.range) || !(light.range > 0.0F)) return result;
-        if (local.spot && (!std::isfinite(light.innerConeDegrees) ||
-                !std::isfinite(light.outerConeDegrees) || light.innerConeDegrees < 0.0F ||
-                light.outerConeDegrees <= light.innerConeDegrees ||
-                light.outerConeDegrees >= 180.0F)) return result;
-        local.color = {c.r, c.g, c.b};
-        local.intensity = light.intensity;
-        local.range = light.range;
-        if (local.spot)
+        const auto handle = script_.AddEntity(entity.entityId, entity.name);
+        definitions_.push_back(DefinitionOf(entity));
+        script_.Get<ECS::TransformComponent>(handle)->transform = ToTransform(entity.transform);
+        *script_.Get<ECS::EntityStateComponent>(handle) = {entity.active, entity.visible};
+        script_.Get<ECS::TintComponent>(handle)->rgba = {
+            f(entity.tint[0]), f(entity.tint[1]), f(entity.tint[2]), f(entity.tint[3])};
+        if (entity.directionalLight)
+            (void)script_.Set(handle, ECS::DirectionalLightComponent{
+                {f(entity.lightColor[0]), f(entity.lightColor[1]), f(entity.lightColor[2])},
+                f(entity.lightIntensity), entity.castsShadows});
+        if (entity.localLight)
         {
-            local.innerConeDegrees = light.innerConeDegrees;
-            local.outerConeDegrees = light.outerConeDegrees;
+            const auto& light = *entity.localLight;
+            (void)script_.Set(handle, ECS::LocalLightComponent{light.spot,
+                {f(light.color[0]), f(light.color[1]), f(light.color[2])},
+                f(light.intensity), f(light.range),
+                f(light.innerConeDegrees), f(light.outerConeDegrees)});
         }
     }
-    else if (target.directionalLight)
+    // Parents are linked once every entity exists, so a child may come
+    // before its parent in the scene; destroying a parent destroys its children.
+    for (std::size_t index = 0; index < definitions_.size(); ++index)
+        if (const auto& parent = definitions_[index].parentEntityId)
+            (void)script_.SetParent(HandleAt(index), script_.Find(*parent));
+    // Entities scripts create get a bare definition: an id and a name.
+    script_.SetEntityCreatedListener([this](const Scripting::ScriptEntityHandle handle)
     {
-        target.lightColor = {c.r, c.g, c.b};
-        target.lightIntensity = light.intensity;
-    }
-    else return result;
-    result.succeeded = true;
-    return result;
+        RuntimeEntityDefinition definition;
+        definition.entityId = std::string(script_.StableId(handle));
+        definition.name = std::string(script_.Name(handle));
+        definitions_.push_back(std::move(definition));
+    });
 }
 
-Scripting::ScriptLightResult RuntimeScriptWorld::GetLight(
-    const Scripting::ScriptEntityHandle entity) const
+std::optional<std::size_t> RuntimeWorld::IndexOf(
+    const Scripting::ScriptEntityHandle entity) const noexcept
 {
-    Scripting::ScriptLightResult result;
-    const auto index = LiveIndex(entity);
-    if (index >= scene_.entities.size()) return result;
-    const auto& source = scene_.entities[index];
-    const auto narrow = [](const double value) { return static_cast<float>(value); };
-    if (source.localLight)
-    {
-        const auto& local = *source.localLight;
-        result.light.color = {narrow(local.color[0]), narrow(local.color[1]), narrow(local.color[2]), 1.0F};
-        result.light.intensity = narrow(local.intensity);
-        result.light.range = narrow(local.range);
-        if (local.spot)
-        {
-            result.light.innerConeDegrees = narrow(local.innerConeDegrees);
-            result.light.outerConeDegrees = narrow(local.outerConeDegrees);
-        }
-    }
-    else if (source.directionalLight)
-    {
-        result.light.color = {narrow(source.lightColor[0]), narrow(source.lightColor[1]),
-                              narrow(source.lightColor[2]), 1.0F};
-        result.light.intensity = narrow(source.lightIntensity);
-    }
-    else return result;
-    result.succeeded = true;
-    return result;
+    if (entity.value == 0 || entity.value > definitions_.size()) return std::nullopt;
+    return static_cast<std::size_t>(entity.value - 1);
+}
+
+bool RuntimeWorld::IsActive(const std::size_t index) const
+{
+    const auto* state = script_.Get<SagaEngine::ECS::EntityStateComponent>(HandleAt(index));
+    return state != nullptr && state->active;
+}
+
+bool RuntimeWorld::IsVisible(const std::size_t index) const
+{
+    const auto* state = script_.Get<SagaEngine::ECS::EntityStateComponent>(HandleAt(index));
+    return state != nullptr && state->visible;
+}
+
+const SagaEngine::Math::Transform* RuntimeWorld::LocalTransform(const std::size_t index) const
+{
+    const auto* transform = script_.Get<SagaEngine::ECS::TransformComponent>(HandleAt(index));
+    return transform != nullptr ? &transform->transform : nullptr;
+}
+
+std::array<float, 4> RuntimeWorld::Tint(const std::size_t index) const
+{
+    const auto* tint = script_.Get<SagaEngine::ECS::TintComponent>(HandleAt(index));
+    return tint != nullptr ? tint->rgba : std::array<float, 4>{1.0F, 1.0F, 1.0F, 1.0F};
+}
+
+const SagaEngine::ECS::DirectionalLightComponent* RuntimeWorld::DirectionalLight(
+    const std::size_t index) const
+{
+    return script_.Get<SagaEngine::ECS::DirectionalLightComponent>(HandleAt(index));
+}
+
+const SagaEngine::ECS::LocalLightComponent* RuntimeWorld::LocalLight(const std::size_t index) const
+{
+    return script_.Get<SagaEngine::ECS::LocalLightComponent>(HandleAt(index));
 }
 
 void RuntimeScriptInputPort::Advance(
@@ -440,7 +198,7 @@ namespace
 {
 Scripting::CSharpScriptHostOptions MakeHostOptions(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
-    RuntimeScriptWorld& world, RuntimeStateStore& stateStore,
+    RuntimeWorld& world, RuntimeStateStore& stateStore,
     RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort)
 {
     const auto& launch = artifacts.launch;
@@ -450,7 +208,7 @@ Scripting::CSharpScriptHostOptions MakeHostOptions(
         hostOptions.runtimeBridgeAssembly =
             envelope.artifacts.at(launch.runtimeBridge.logicalReferenceId);
     hostOptions.nativeScriptLibrary = nativeScriptLibrary;
-    hostOptions.world = &world;
+    hostOptions.world = &world.Script();
     hostOptions.statePort = &stateStore;
     hostOptions.grantStatePortAccess = true;
     hostOptions.inputPort = &inputPort;
@@ -493,7 +251,7 @@ std::string DescribeHostFailure(std::string detail, const Scripting::ScriptHostO
 
 RuntimeScriptSession::RuntimeScriptSession(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
-    RuntimeScriptWorld& world, RuntimeStateStore& stateStore,
+    RuntimeWorld& world, RuntimeStateStore& stateStore,
     RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort)
     : host(MakeHostOptions(envelope, artifacts, world, stateStore, inputPort, exitPort)),
       lifecycle(host)
@@ -502,7 +260,7 @@ RuntimeScriptSession::RuntimeScriptSession(
 
 std::optional<RuntimePlayError> RuntimeScriptSession::Start(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
-    RuntimeScriptWorld& world, RuntimeScriptContracts& contracts)
+    RuntimeWorld& world, RuntimeScriptContracts& contracts)
 {
     const auto& launch = artifacts.launch;
     if (launch.apiOperations.logicalId.empty())
@@ -560,17 +318,17 @@ std::optional<RuntimePlayError> RuntimeScriptSession::Start(
 }
 
 std::optional<RuntimePlayError> RuntimeScriptSession::StartInstances(
-    const Play::ResolvedLocalLaunchEnvelope& envelope, RuntimeScriptWorld& world,
+    const Play::ResolvedLocalLaunchEnvelope& envelope, RuntimeWorld& world,
     const RuntimeScriptContracts& contracts, Scripting::ScriptPackageHandle package,
     Scripting::CSharpBehaviorBackend& backend)
 {
     const auto& behaviorModules = contracts.behaviorModules;
-    // OnStart may append entities and reallocate the scene vector. Reacquire
+    // OnStart may create entities and reallocate the definitions. Reacquire
     // each original slot by index and leave spawned entities out of this pass.
     const auto initialCount = world.EntityCount();
     for (std::size_t index = 0; index < initialCount; ++index)
     {
-        const auto& entity = world.Scene().entities[index];
+        const auto& entity = world.Definitions()[index];
         if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) continue;
         const auto key = std::make_pair(entity.entityId, entity.scriptBehavior->behaviorModuleId);
         if (instances.contains(key))

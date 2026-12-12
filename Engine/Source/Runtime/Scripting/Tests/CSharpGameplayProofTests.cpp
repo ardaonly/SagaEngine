@@ -349,7 +349,7 @@ void EnsureTransformRegistered()
     auto& registry = ComponentRegistry::Instance();
     if (!registry.IsRegistered<TransformComponent>())
     {
-        registry.Register<TransformComponent>(1, "TransformComponent");
+        registry.Register<TransformComponent>(TransformComponent::kTypeId, "TransformComponent");
     }
 }
 

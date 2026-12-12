@@ -16,7 +16,7 @@
 namespace SagaRuntimeApp
 {
 
-class RuntimeScriptWorld;
+class RuntimeWorld;
 
 struct RuntimeUiBinding
 {
@@ -34,7 +34,7 @@ public:
     [[nodiscard]] static std::optional<RuntimePlayError> ResolveBinding(
         const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
         const SagaRuntime::Play::RuntimeInputMapArtifact& input,
-        const RuntimeScriptWorld& world, const RuntimeStateStore& stateStore,
+        const RuntimeWorld& world, const RuntimeStateStore& stateStore,
         RuntimeUiBinding& binding);
     [[nodiscard]] bool Initialize(
         const SagaRuntime::Play::RuntimeUiSetArtifact& ui,

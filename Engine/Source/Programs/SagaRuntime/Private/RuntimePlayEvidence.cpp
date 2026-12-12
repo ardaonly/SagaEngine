@@ -15,11 +15,11 @@ namespace Scripting = SagaEngine::Scripting;
 namespace Play = SagaRuntime::Play;
 
 RuntimePlayEvidence::RuntimePlayEvidence(
-    const RuntimePlayArtifacts& artifacts, const RuntimeScriptWorld& world)
+    const RuntimePlayArtifacts& artifacts, const RuntimeWorld& world)
 {
-    const auto observedEntity = std::find_if(world.Scene().entities.begin(), world.Scene().entities.end(),
+    const auto observedEntity = std::find_if(world.Definitions().begin(), world.Definitions().end(),
         [](const auto& entity) { return !entity.actionBindings.empty(); });
-    if (observedEntity != world.Scene().entities.end())
+    if (observedEntity != world.Definitions().end())
         observedEntityId = observedEntity->entityId;
     challengeMicrogame = std::any_of(artifacts.input.actions.begin(), artifacts.input.actions.end(),
         [](const auto& action) { return action.actionId == "StartChallenge"; });
@@ -31,7 +31,7 @@ RuntimePlayEvidence::RuntimePlayEvidence(
         challengePhaseKey = document.visibilityStateKey;
     }
     std::string participantCategory;
-    for (const auto& entity : world.Scene().entities)
+    for (const auto& entity : world.Definitions())
         for (const auto& binding : entity.eventBindings)
             if (binding.behaviorModuleId == challengeBehaviorId &&
                 binding.eventType == "TriggerEnter" &&
@@ -44,14 +44,14 @@ RuntimePlayEvidence::RuntimePlayEvidence(
             }
     std::sort(collectibleEntityIds.begin(),
               collectibleEntityIds.end());
-    for (const auto& entity : world.Scene().entities)
+    for (const auto& entity : world.Definitions())
         if (entity.triggerParticipant &&
             entity.triggerParticipant->category == participantCategory)
         {
             participantEntityId = entity.entityId;
             break;
         }
-    for (const auto& entity : world.Scene().entities)
+    for (const auto& entity : world.Definitions())
         if (entity.scriptBehavior &&
             entity.scriptBehavior->behaviorModuleId == challengeBehaviorId)
         {
@@ -72,12 +72,12 @@ RuntimePlayEvidence::RuntimePlayEvidence(
     timeoutConfigurationScenario = authoredDuration <= 1.0;
 }
 
-void RuntimePlayEvidence::Record(RuntimeScriptWorld& world, const RuntimeStateStore& stateStore,
+void RuntimePlayEvidence::Record(RuntimeWorld& world, const RuntimeStateStore& stateStore,
     const RuntimeUiBinding& binding, const Play::RuntimeInputMapArtifact& input)
 {
     if (!observedEntityId.empty())
     {
-        const auto position = world.GetPosition(world.Handle(observedEntityId));
+        const auto position = world.Script().GetPosition(world.Handle(observedEntityId));
         if (position.Succeeded()) observedHeights.push_back(position.position.y);
     }
     if (binding.prompt)
