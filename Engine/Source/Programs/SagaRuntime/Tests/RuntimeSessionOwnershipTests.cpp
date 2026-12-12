@@ -3,6 +3,11 @@
 #include "RuntimeArtifactSession.h"
 #include "RuntimeEvidenceSession.h"
 #include "RuntimeFrameLoop.h"
+#include "RuntimeFrameExecution.h"
+#include "RuntimeGameplayResultWriter.h"
+#include "RuntimePhysicsSession.h"
+#include "RuntimePlayEvidence.h"
+#include "RuntimeScriptContracts.h"
 #include "RuntimeGameplaySession.h"
 #include "RuntimeLaunchSession.h"
 #include "RuntimeRenderSession.h"
@@ -334,6 +339,153 @@ TEST(RuntimeEvidenceSessionTests, BindsNamedFramesToSemanticAndPixelMetrics)
     EXPECT_FALSE(evidence.BeginNamedFrame(backend,
         RuntimeEvidenceCaptureRequest{"../escape", 999, {}, {}, false, 0U, {}},
         {6.0F, 15.0F, 18.0F, 7.0F}, 1.0F));
+}
+
+TEST(RuntimeFrameLoopTests, RejectsLegacyModeBeforeOpeningAnEnvelope)
+{
+    const auto result = SagaRuntimeApp::RunRuntimeFrameLoop({}, true, false, true);
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(result.exitCode, 2);
+    EXPECT_EQ(result.diagnosticId, SagaRuntimeApp::RuntimeHostDiagnostics::GenericProjectModeUnsupported);
+}
+
+TEST(RuntimeFrameLoopTests, InvalidManifestDoesNotPublishReadyOrDuplicateDiagnostics)
+{
+    using namespace SagaRuntimeApp;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    envelope.canonicalManifestPath = files.Write("manifest.json", "{}");
+    envelope.startupReadyPath = files.Root() / "ready.json";
+    RuntimeGameplayResultContext result;
+    result.resultPath = files.Root() / "result.json";
+    RuntimePlayArtifacts artifacts;
+    std::vector<Play::RuntimeDiagnostic> diagnostics;
+    const auto error = RuntimeArtifactSession::Load(envelope, diagnostics, result, artifacts);
+    ASSERT_TRUE(error);
+    EXPECT_EQ(error->code, "Runtime.Launch.ManifestInvalid");
+    const auto count = diagnostics.size();
+    EXPECT_FALSE(WriteRuntimeFailure(result, diagnostics, *error).ok);
+    const auto output = nlohmann::json::parse(RuntimeLaunchSession::ReadFile(result.resultPath));
+    EXPECT_EQ(output.at("exitClassification"), "LaunchValidationFailure");
+    EXPECT_EQ(output.at("runtimeDiagnostics").size(), count);
+    EXPECT_FALSE(std::filesystem::exists(envelope.startupReadyPath));
+}
+
+TEST(RuntimeScriptSessionTests, RejectsUndeclaredInputBeforeStartingHost)
+{
+    using namespace SagaRuntimeApp;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    RuntimePlayArtifacts artifacts;
+    artifacts.launch.schemaVersion = 2;
+    artifacts.launch.namedActions.logicalId = "actions";
+    artifacts.launch.behaviors.logicalId = "behaviors";
+    artifacts.launch.capabilities.logicalId = "capabilities";
+    envelope.artifacts["actions"] = files.Write("actions.json", "{}");
+    envelope.artifacts["capabilities"] = files.Write("capabilities.json", "{}");
+    envelope.artifacts["behaviors"] = files.Write("behaviors.json",
+        R"({"schemaVersion":3,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
+        R"("inputAccesses":[{"key":"Missing","operation":"Pressed","valueType":"Bool"}]}]})");
+    RuntimeScriptContracts contracts;
+    const auto error = contracts.Read(envelope, artifacts);
+    ASSERT_TRUE(error);
+    EXPECT_EQ(error->code, "Runtime.Script.InputContractInvalid");
+    EXPECT_EQ(error->classification, "ScriptLoadFailure");
+}
+
+TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInteractions)
+{
+    using namespace SagaRuntimeApp;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    envelope.startupReadyPath = files.Root() / "ready.json";
+    envelope.playSessionId = "test-session";
+    envelope.canonicalManifestHash = "test-hash";
+    RuntimePlayArtifacts artifacts;
+    Play::RuntimeSceneEntity door;
+    door.entityId = "door";
+    door.scriptBehavior.emplace().behaviorModuleId = "game";
+    door.scriptBehavior->enabled = true;
+    door.actionBindings.push_back({"Interact", "game", "", "Toggle"});
+    artifacts.scene.entities.push_back(door);
+    RuntimeScriptWorld world(std::move(artifacts.scene));
+    RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
+    RuntimeStateStore state;
+    RuntimeUiBinding binding;
+    AcceptingNamedActionTarget target;
+    Play::ScriptActionBindingDispatcher actions(target);
+    ASSERT_TRUE(actions.Build(world.Scene()).empty());
+    Play::ScriptEventBindingDispatcher events(target);
+    RuntimeTriggerSession triggers(world, events);
+    RuntimePhysicsSession physics(world);
+    RuntimePlayEvidence proof(artifacts, world);
+    proof.Record(world, state, binding, artifacts.input);
+    RuntimeGameplaySession gameplay(input, triggers, [&](double)
+    {
+        if (gameplay.TickCount() == 0)
+        {
+            const auto ready = nlohmann::json::parse(RuntimeLaunchSession::ReadFile(envelope.startupReadyPath));
+            EXPECT_EQ(ready.at("playSessionId"), envelope.playSessionId);
+            EXPECT_EQ(ready.at("canonicalLaunchManifestHash"), envelope.canonicalManifestHash);
+            EXPECT_EQ(ready.at("status"), "Ready");
+            EXPECT_TRUE(world.CreateEntity("spawned").Succeeded());
+        }
+        return world.SetPosition(world.Handle("door"),
+            {0.0F, actions.DispatchCount() == 1 ? 1.0F : 0.0F, 0.0F}).Succeeded();
+    }, [] { return RuntimeGameplayOwnershipCounters{}; });
+    RuntimeFrameExecution run{envelope, artifacts, world, state, gameplay, physics,
+        actions, binding, proof, true};
+    const auto error = run.RunHeadless();
+    ASSERT_FALSE(error) << (error ? error->code : "");
+    EXPECT_EQ(actions.DispatchCount(), 2U);
+    EXPECT_EQ(gameplay.TickCount(), 240U);
+    EXPECT_EQ(proof.frames, 240U);
+    EXPECT_EQ(proof.observedHeights, (std::vector<double>{0, 1, 0}));
+    RuntimeGameplayResultContext context;
+    context.resultPath = files.Root() / "result.json";
+    ASSERT_TRUE(FinishRuntimePlay(context, {}, artifacts, proof,
+        actions.DispatchCount(), gameplay.TickCount(), true, true).ok);
+    const auto result = nlohmann::json::parse(RuntimeLaunchSession::ReadFile(context.resultPath));
+    EXPECT_EQ(result.at("observedState").at("transition"), "ClosedOpenClosed");
+    EXPECT_EQ(result.at("framesExecuted"), 240U);
+    EXPECT_EQ(result.at("interactionActionCount"), 2U);
+}
+
+TEST(RuntimeFrameLoopTests, ReportsReadyPublicationFailure)
+{
+    using namespace SagaRuntimeApp;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    envelope.startupReadyPath = files.Write("file", "blocked") / "ready.json";
+    const auto error = RuntimeLaunchSession::PublishReady(envelope);
+    ASSERT_TRUE(error);
+    EXPECT_EQ(error->code, "Runtime.Startup.ReadyPublishFailed");
+    EXPECT_EQ(error->classification, "LaunchValidationFailure");
+}
+
+TEST(RuntimeFrameLoopTests, GraphicalChallengeRequiresMatchingVisibleScreensAndDrawCalls)
+{
+    using namespace SagaRuntimeApp;
+    RuntimePlayArtifacts artifacts;
+    auto& ui = artifacts.ui.emplace();
+    ui.schemaVersion = 2;
+    RuntimeScriptWorld world({});
+    RuntimePlayEvidence proof(artifacts, world);
+    proof.challengeMicrogame = true;
+    proof.renderEvidence = true;
+    for (const auto* phase : {"PreStart", "Running", "Won"})
+    {
+        auto& doc = ui.documents.emplace_back();
+        doc.documentId = phase;
+        doc.visibilityEqualsAny = {phase};
+    }
+    for (const auto* phase : {"PreStart", "Running", "Won", "PreStart"})
+        proof.uiStateEvidence.push_back({{"phase", phase}, {"drawCallCount", 1U},
+            {"visibleDocuments", nlohmann::json::array({phase})}});
+    EXPECT_TRUE(FinishRuntimePlay({}, {}, artifacts, proof, 2, 350, false, true).ok);
+    proof.uiStateEvidence[2]["drawCallCount"] = 0;
+    EXPECT_FALSE(FinishRuntimePlay({}, {}, artifacts, proof, 2, 350, false, true).ok);
+    EXPECT_TRUE(FinishRuntimePlay({}, {}, artifacts, proof, 2, 350, false, false).ok);
 }
 
 TEST(RuntimeFrameLoopTests, RejectsMissingEnvelopeBeforeStartingSubsystems)

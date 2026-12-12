@@ -116,7 +116,8 @@ public:
     Render::RenderOverlaySubmissionResult SubmitOverlayFrame(
         const Render::RenderOverlayFrame&) override
     { return {Render::RenderOverlaySubmissionStatus::Success, {}}; }
-    void ShutdownOverlay() override {}
+    void ShutdownOverlay() override { ++shutdowns; }
+    std::size_t shutdowns = 0;
 private:
     std::uint32_t nextTexture_ = 1;
 };
@@ -148,7 +149,15 @@ TEST(RuntimeUiSessionTests, StarterArenaBindsPromptAndCleansUpOnFailedRestart)
     ASSERT_TRUE(session.Initialize(ui, input, store, actor.entity, overlay, 640, 360));
     EXPECT_EQ(session.PromptText(), "[F] Close Door");
     session.Shutdown();
+    const auto afterShutdown = overlay.shutdowns;
     session.Shutdown();
+    EXPECT_EQ(overlay.shutdowns, afterShutdown);
+    {
+        // Match the graphical adapter's early-return path with a borrowed overlay.
+        SagaRuntimeApp::RuntimeUiSession scoped;
+        ASSERT_TRUE(scoped.Initialize(ui, input, store, actor.entity, overlay, 640, 360));
+    }
+    EXPECT_EQ(overlay.shutdowns, afterShutdown + 1U);
 }
 
 TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)

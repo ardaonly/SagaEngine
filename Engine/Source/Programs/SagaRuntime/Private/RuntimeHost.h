@@ -45,4 +45,13 @@ private:
     bool legacyGenericMode_ = true;
 };
 
+struct RuntimePlayError
+{
+    std::string code;
+    std::string message;
+    std::string classification;
+    // Some validators have already supplied their own detailed diagnostics.
+    bool appendDiagnostic = true;
+};
+
 } // namespace SagaRuntimeApp

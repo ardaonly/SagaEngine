@@ -24,6 +24,13 @@ saga_add_program(SagaRuntime
         Private/RuntimeEvidenceSession.h
         Private/RuntimeFrameLoop.cpp
         Private/RuntimeFrameLoop.h
+        Private/RuntimeFrameExecution.h
+        Private/RuntimeHeadlessLoop.cpp
+        Private/RuntimeGraphicalLoop.cpp
+        Private/RuntimePlayEvidence.h
+        Private/RuntimePlayEvidence.cpp
+        Private/RuntimeScriptContracts.h
+        Private/RuntimeScriptContracts.cpp
         Private/RuntimeGameplayResultWriter.cpp
         Private/RuntimeGameplayResultWriter.h
         Private/RuntimeGameplaySession.cpp

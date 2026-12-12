@@ -98,24 +98,10 @@
       "disposition": "follow-up-debt"
     },
     {
-      "path": "Engine/Source/Programs/SagaRuntime/Private/RuntimeFrameLoop.cpp",
-      "maximumPhysicalLines": 1539,
-      "reason": "Reviewed stable-behavior catalog validation growth in the runtime composition root; lifecycle, telemetry, presentation, and catalog validation require a deliberate ownership split.",
-      "owner": "SagaRuntimeProgram",
-      "disposition": "follow-up-debt"
-    },
-    {
       "path": "Engine/Source/Runtime/SagaRuntime/Private/SagaRuntime/Play/RuntimePlayContracts.cpp",
       "maximumPhysicalLines": 1215,
       "reason": "Reviewed canonical behavior-attachment reader growth; scene and launch schema families should be separated when this contract owner next changes.",
       "owner": "SagaRuntime",
-      "disposition": "follow-up-debt"
-    },
-    {
-      "path": "Tests/Architecture/Repository/CMakeTargetBoundaryTests.cpp",
-      "maximumPhysicalLines": 1024,
-      "reason": "Reviewed existing architecture-policy baseline; target-boundary scenario families remain candidates for extraction.",
-      "owner": "ArchitectureTests",
       "disposition": "follow-up-debt"
     },
     {

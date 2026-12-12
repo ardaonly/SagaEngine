@@ -42,6 +42,8 @@ public:
     [[nodiscard]] bool Advance(double deltaSeconds,
         std::set<std::string> pressed = {},
         std::set<std::string> held = {});
+    [[nodiscard]] bool AdvanceFrame(std::set<std::string> pressed = {},
+                                    std::set<std::string> held = {});
     void Reset() noexcept;
     [[nodiscard]] RuntimeGameplayOwnershipCounters
         LiveOwnershipCounters() const;

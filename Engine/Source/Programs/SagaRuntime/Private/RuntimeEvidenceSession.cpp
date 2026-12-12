@@ -2,6 +2,11 @@
 
 #include "RuntimeEvidenceSession.h"
 
+#include "RuntimeArtifactSession.h"
+#include "RuntimeLaunchSession.h"
+#include "RuntimePlayEvidence.h"
+#include "RuntimeRenderSession.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -274,6 +279,119 @@ bool RuntimeEvidenceSession::EndNamedFrame(
         {pending_->request.name, std::move(postOverlay), pending_->region});
     pending_.reset();
     return true;
+}
+
+namespace
+{
+bool PromptCapturesMatch(const std::vector<RuntimeEvidenceCaptureRecord>& records,
+                         const std::string& capturePrefix)
+{
+    const auto findCapture = [&](std::string_view suffix)
+    {
+        return std::find_if(records.begin(), records.end(),
+            [&](const auto& value) { return value.name == capturePrefix + std::string(suffix); });
+    };
+    const auto open = findCapture("-open");
+    const auto close = findCapture("-close");
+    const auto reopened = findCapture("-reopened");
+    const auto resized = findCapture("-resized");
+    const auto hasBaselineDifference = [](const auto& capture)
+    {
+        return capture.baselineDifferencePixelCount >= 32U &&
+            capture.baselineRgbAbsoluteDifference >= 2048U;
+    };
+    const auto hasSemanticDifference = [](const auto& capture)
+    {
+        return capture.priorSemanticDifferencePixelCount >= 16U &&
+            capture.priorSemanticRgbAbsoluteDifference >= 1024U;
+    };
+    const auto centered = [](const auto& capture)
+    {
+        const double center = capture.layoutBounds.x +
+            capture.layoutBounds.width * 0.5;
+        return std::abs(center - static_cast<double>(capture.width) * 0.5) <= 2.0;
+    };
+    bool resizeAnchored = false;
+    if (open != records.end() && resized != records.end() &&
+        (open->width != resized->width || open->height != resized->height))
+    {
+        const double baselineGap = static_cast<double>(open->height) -
+            (open->layoutBounds.y + open->layoutBounds.height);
+        const double resizedGap = static_cast<double>(resized->height) -
+            (resized->layoutBounds.y + resized->layoutBounds.height);
+        const double expectedGap = baselineGap *
+            static_cast<double>(resized->height) / open->height;
+        resizeAnchored = std::abs(resizedGap - expectedGap) <= 2.0;
+    }
+    return records.size() == 5U &&
+    open != records.end() && close != records.end() &&
+    reopened != records.end() && resized != records.end() &&
+    hasBaselineDifference(*open) && hasBaselineDifference(*close) &&
+    hasBaselineDifference(*reopened) && hasBaselineDifference(*resized) &&
+    hasSemanticDifference(*close) && hasSemanticDifference(*reopened) &&
+    centered(*open) && centered(*close) && centered(*reopened) &&
+    centered(*resized) && resizeAnchored;
+}
+} // namespace
+
+void RuntimePlayEvidence::RecordCaptures(const RuntimeRenderSession& render,
+    const std::string& capturePrefix, const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
+    const RuntimePlayArtifacts& artifacts, std::vector<SagaRuntime::Play::RuntimeDiagnostic>& diagnostics)
+{
+    using Json = nlohmann::json;
+    namespace Play = SagaRuntime::Play;
+    const auto& launch = artifacts.launch;
+    renderEvidence = artifacts.ui && artifacts.ui->schemaVersion == 2
+        ? render.LastDrawCount() > 0 : render.HasMeaningfulPixels();
+    drawCount = render.LastDrawCount();
+    Json stylesheetHashes = Json::array();
+    if (artifacts.ui)
+        for (const auto& stylesheet : artifacts.ui->stylesheets)
+            stylesheetHashes.push_back(stylesheet.hash);
+    std::sort(stylesheetHashes.begin(), stylesheetHashes.end());
+    for (const auto& capture : render.EvidenceRecords())
+    {
+        evidenceCaptures.push_back({
+            {"baselineDifferencePixelCount", capture.baselineDifferencePixelCount},
+            {"baselineRgbAbsoluteDifference", capture.baselineRgbAbsoluteDifference},
+            {"canonicalLaunchHash", envelope.canonicalManifestHash},
+            {"doorState", capture.doorState}, {"filePath", capture.path.string()},
+            {"frameIndex", capture.frameIndex},
+            {"height", capture.height},
+            {"hudRegion", {{"height", capture.hudHeight}, {"width", capture.hudWidth},
+                {"x", capture.hudX}, {"y", capture.hudY}}},
+            {"layoutBounds", {{"height", capture.layoutBounds.height},
+                {"width", capture.layoutBounds.width},
+                {"x", capture.layoutBounds.x}, {"y", capture.layoutBounds.y}}},
+            {"inputArtifactHash", launch.input.hash}, {"name", capture.name},
+            {"nonBackgroundPixelCount", capture.nonBackgroundPixelCount},
+            {"packageGenerationHash", launch.packageGeneration.hash},
+            {"pixelRatio", capture.pixelRatio},
+            {"preOverlayFrameIndex", capture.preOverlayFrameIndex},
+            {"preOverlayPath", capture.preOverlayPath.string()},
+            {"preOverlaySha256", Play::Sha256Bytes(
+                RuntimeLaunchSession::ReadFile(capture.preOverlayPath))},
+            {"priorSemanticDifferencePixelCount",
+                capture.priorSemanticDifferencePixelCount},
+            {"priorSemanticRgbAbsoluteDifference",
+                capture.priorSemanticRgbAbsoluteDifference},
+            {"promptBindingLabel", capture.promptBindingLabel},
+            {"promptSemanticLabel", capture.promptSemanticLabel},
+            {"sceneHash", launch.scene.hash},
+            {"scriptAssemblyHash", launch.scriptAssembly.hash},
+            {"sessionId", envelope.playSessionId},
+            {"sha256", Play::Sha256Bytes(RuntimeLaunchSession::ReadFile(capture.path))},
+            {"uiArtifactHash", launch.uiSet.hash},
+            {"uiDocumentHash", artifacts.ui && !artifacts.ui->documents.empty()
+                ? artifacts.ui->documents.front().hash : std::string{}},
+            {"uiStylesheetHashes", stylesheetHashes},
+            {"width", capture.width}});
+        evidenceCaptures.back()["uiDrawCallCount"] = capture.uiDrawCallCount;
+        diagnostics.push_back({"Runtime.Render.NamedFrameCapture",
+            capture.name, capture.path.string()});
+    }
+    if (artifacts.ui && artifacts.ui->schemaVersion == 1)
+        renderEvidence = renderEvidence && PromptCapturesMatch(render.EvidenceRecords(), capturePrefix);
 }
 
 } // namespace SagaRuntimeApp

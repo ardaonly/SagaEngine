@@ -39,4 +39,10 @@ RuntimeGameplaySession::LiveOwnershipCounters() const
     return counters;
 }
 
+bool RuntimeGameplaySession::AdvanceFrame(
+    std::set<std::string> pressed, std::set<std::string> held)
+{
+    return Advance(FixedDelta, std::move(pressed), std::move(held));
+}
+
 } // namespace SagaRuntimeApp

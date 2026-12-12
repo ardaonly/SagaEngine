@@ -2,6 +2,7 @@
 #pragma once
 
 #include "RuntimeStateStore.h"
+#include "RuntimeHost.h"
 
 #include <SagaEngine/Render/Backend/RenderBackendFactory.h>
 #include <SagaEngine/UI/RuntimeUiBootstrapper.h>
@@ -15,10 +16,26 @@
 namespace SagaRuntimeApp
 {
 
+class RuntimeScriptWorld;
+
+struct RuntimeUiBinding
+{
+    const SagaRuntime::Play::RuntimeUiPromptBinding* prompt = nullptr;
+    SagaEngine::Scripting::ScriptEntityHandle entity;
+};
+
 /// Owns the graphical runtime UI context below the verified UI artifact.
 class RuntimeUiSession
 {
 public:
+    [[nodiscard]] static std::optional<RuntimePlayError> ValidateBindings(
+        const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
+        const RuntimeStateStore::TypedWritePolicy& stateWrites);
+    [[nodiscard]] static std::optional<RuntimePlayError> ResolveBinding(
+        const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
+        const SagaRuntime::Play::RuntimeInputMapArtifact& input,
+        const RuntimeScriptWorld& world, const RuntimeStateStore& stateStore,
+        RuntimeUiBinding& binding);
     [[nodiscard]] bool Initialize(
         const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
         const SagaRuntime::Play::RuntimeInputMapArtifact& input,

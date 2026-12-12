@@ -132,4 +132,17 @@ bool RuntimeLaunchSession::VerifyFile(
     return true;
 }
 
+std::optional<RuntimePlayError> RuntimeLaunchSession::PublishReady(
+    const Play::ResolvedLocalLaunchEnvelope& envelope)
+{
+    if (!WriteJson(envelope.startupReadyPath,
+            {{"canonicalLaunchManifestHash", envelope.canonicalManifestHash},
+             {"playSessionId", envelope.playSessionId}, {"schemaVersion", 1},
+             {"status", "Ready"}}))
+        return RuntimePlayError{"Runtime.Startup.ReadyPublishFailed",
+            "The session-bound startup-ready record could not be published.",
+            "LaunchValidationFailure"};
+    return std::nullopt;
+}
+
 } // namespace SagaRuntimeApp

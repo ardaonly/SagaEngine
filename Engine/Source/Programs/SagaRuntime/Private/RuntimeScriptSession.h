@@ -2,13 +2,19 @@
 
 #pragma once
 
+#include "RuntimeHost.h"
+
 #include <SagaEngine/Scripting/CSharpScriptHost.hpp>
+#include <SagaEngine/Scripting/ScriptLifecycleService.hpp>
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
+
+namespace SagaEngine::Scripting { class CSharpBehaviorBackend; }
 
 namespace SagaRuntimeApp
 {
@@ -148,6 +154,38 @@ private:
     std::map<std::pair<std::string, std::string>,
              SagaEngine::Scripting::ScriptInstanceHandle> instances_;
     std::map<std::pair<std::string, std::string>, std::string> methods_;
+};
+
+struct RuntimePlayArtifacts;
+struct RuntimeScriptContracts;
+class RuntimeStateStore;
+
+/// The host borrows the world and ports. Its lifetime encloses all script instances.
+class RuntimeScriptSession final
+{
+public:
+    RuntimeScriptSession(const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
+        const RuntimePlayArtifacts& artifacts, RuntimeScriptWorld& world,
+        RuntimeStateStore& stateStore, RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort);
+    [[nodiscard]] std::optional<RuntimePlayError> Start(
+        const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
+        const RuntimePlayArtifacts& artifacts, RuntimeScriptWorld& world,
+        RuntimeScriptContracts& contracts);
+    [[nodiscard]] RuntimeNamedActionTarget MakeActionTarget(RuntimeScriptContracts& contracts);
+    [[nodiscard]] bool Update(double fixedDelta);
+    [[nodiscard]] std::size_t InstanceCount() const;
+    [[nodiscard]] std::optional<RuntimePlayError> Stop();
+
+private:
+    [[nodiscard]] std::optional<RuntimePlayError> StartInstances(
+        const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope, RuntimeScriptWorld& world,
+        const RuntimeScriptContracts& contracts, SagaEngine::Scripting::ScriptPackageHandle package,
+        SagaEngine::Scripting::CSharpBehaviorBackend& backend);
+
+    SagaEngine::Scripting::CSharpScriptHost host;
+    SagaEngine::Scripting::ScriptLifecycleService lifecycle;
+    std::map<std::pair<std::string, std::string>, SagaEngine::Scripting::ScriptInstanceHandle> instances;
+    std::vector<SagaEngine::Scripting::ScriptInstanceHandle> updateOrder;
 };
 
 } // namespace SagaRuntimeApp

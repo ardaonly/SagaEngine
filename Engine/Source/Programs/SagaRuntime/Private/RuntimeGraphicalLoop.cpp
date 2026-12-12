@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "RuntimeFrameExecution.h"
+
+#include "RuntimeArtifactSession.h"
+#include "RuntimeEvidenceSession.h"
+#include "RuntimeLaunchSession.h"
+#include "RuntimePhysicsSession.h"
+#include "RuntimePlayEvidence.h"
+#include "RuntimeRenderSession.h"
+#include "RuntimeUiPromptController.h"
+
+#include <algorithm>
+#include <cctype>
+#include <iterator>
+
+namespace SagaRuntimeApp
+{
+namespace
+{
+std::string_view InjectedAction(bool challenge, std::uint64_t frame)
+{
+    if (frame != 30 && frame != 190) return {};
+    if (!challenge) return "Interact";
+    return frame == 30 ? "StartChallenge" : "Restart";
+}
+
+std::optional<RuntimePlayError> PrepareCapture(
+    const RuntimeUiBinding& binding, const RuntimeStateStore& stateStore,
+    const SagaRuntime::Play::RuntimeInputMapArtifact& input, std::uint64_t frames,
+    const std::string& bindingLabel, const std::string& capturePrefix,
+    std::optional<RuntimeEvidenceCaptureRequest>& captureRequest)
+{
+    if (!binding.prompt || (frames != 0 && frames != 30 && frames != 190 && frames != 245))
+        return std::nullopt;
+    const auto snapshot = stateStore.Snapshot(
+        binding.entity, binding.prompt->behaviorId, binding.prompt->stateKey);
+    const auto text = RuntimeUiPromptController::Compose(
+        *binding.prompt, input, stateStore, binding.entity);
+    if (!snapshot || !text)
+    {
+        return RuntimePlayError{"Runtime.Render.EvidenceSemanticStateMissing",
+            "Named capture semantic state was unavailable for its frame.",
+            "RendererFailure"};
+    }
+    const auto suffix = frames == 0 ? "open" : frames == 30 ? "close" :
+        frames == 190 ? "reopened" : "resized";
+    const auto prior = frames == 30 ? capturePrefix + "-open" :
+        frames == 190 ? capturePrefix + "-close" :
+        frames == 245 ? capturePrefix + "-reopened" : std::string{};
+    captureRequest = RuntimeEvidenceCaptureRequest{
+        capturePrefix + "-" + suffix, frames,
+        bindingLabel, *text, snapshot->value, 0U, prior};
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<RuntimePlayError> RuntimeFrameExecution::PositionParticipant()
+{
+    if (proof.challengeMicrogame && smokeInteractions &&
+        ((proof.frames >= 40 && proof.frames <= 44) ||
+         (proof.frames >= 170 && proof.frames <= 174)))
+    {
+        const auto index = proof.frames >= 170
+            ? static_cast<std::size_t>(proof.frames - 170)
+            : static_cast<std::size_t>(proof.frames - 40);
+        if (index >= proof.collectibleEntityIds.size())
+        {
+            return RuntimePlayError{
+                "Runtime.Play.ChallengeEvidenceInvalid",
+                "Graphical challenge evidence requires five verified "
+                "collectible trigger sources.",
+                "ObservedStateMismatch"};
+        }
+        const auto core =
+            world.GetPosition(world.Handle(
+                proof.collectibleEntityIds[index]));
+        if (!core.Succeeded() ||
+            !world.SetPosition(
+                world.Handle(proof.participantEntityId),
+                core.position).Succeeded())
+        {
+            return RuntimePlayError{"Runtime.Play.ArenaCollectFailed",
+                "Graphical challenge could not position the participant for "
+                "deterministic trigger evidence.",
+                "ObservedStateMismatch"};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
+    std::vector<SagaRuntime::Play::RuntimeDiagnostic>& diagnostics,
+    RuntimeScriptInputPort& inputPort, const RuntimeExitPort& exitPort,
+    SagaRuntime::Play::ScriptEventBindingDispatcher& eventDispatcher)
+{
+    RuntimeRenderSession render(world, envelope.artifacts, diagnostics,
+        envelope.workingDirectory / "captures");
+    if (!render.Initialize())
+    {
+        if (diagnostics.empty())
+            return RuntimePlayError{"Runtime.Render.InitializeFailed",
+                "Runtime renderer failed to initialize.", "RendererFailure"};
+        return RuntimePlayError{diagnostics.back().code, diagnostics.back().message,
+            "RendererFailure", false};
+    }
+    // UI borrows the renderer's overlay. Reverse local destruction order releases
+    // the UI context first on every return, including failed startup and dispatch.
+    RuntimeUiSession ui;
+    auto* overlay = render.OverlaySubmission();
+    if (artifacts.ui && (overlay == nullptr ||
+        !ui.Initialize(*artifacts.ui, artifacts.input, stateStore,
+            binding.entity, *overlay, render.Width(), render.Height())))
+    {
+        return RuntimePlayError{"Runtime.UI.BootstrapFailed",
+            "Verified runtime UI context, font, document, or prompt failed to initialize.",
+            "UiBootstrapFailure"};
+    }
+    if (auto error = RuntimeLaunchSession::PublishReady(envelope)) return error;
+    bool recordedOpen = false;
+    std::string bindingLabel;
+    const auto evidenceAction = !artifacts.ui || artifacts.ui->schemaVersion == 1
+        ? "Interact" : "StartChallenge";
+    for (const auto& action : artifacts.input.actions)
+        if (action.actionId == evidenceAction && !action.bindings.empty())
+        {
+            bindingLabel = action.bindings.front().displayLabel;
+            break;
+        }
+    std::string capturePrefix;
+    std::transform(bindingLabel.begin(), bindingLabel.end(),
+        std::back_inserter(capturePrefix), [](const unsigned char value)
+        { return static_cast<char>(std::tolower(value)); });
+    if (smokeInteractions && capturePrefix.empty())
+    {
+        return RuntimePlayError{"Runtime.Render.EvidenceBindingMissing",
+            "Named graphical evidence requires a verified display label.",
+            "RendererFailure"};
+    }
+    while (!render.ShouldClose())
+    {
+        if (std::filesystem::exists(envelope.stopPath)) { proof.gracefulStop = true; break; }
+        if (smokeInteractions && proof.frames == 240 && !render.RequestResize(1024, 640))
+        {
+            return RuntimePlayError{"Runtime.Render.EvidenceResizeFailed",
+                "The named resize evidence frame could not resize the viewport.",
+                "RendererFailure"};
+        }
+        const auto injectedAction = smokeInteractions
+            ? InjectedAction(proof.challengeMicrogame, proof.frames) : std::string_view{};
+        auto actions =
+            render.PollLogicalActions(artifacts.input, injectedAction);
+        if (!injectedAction.empty() &&
+            std::find(actions.begin(), actions.end(), injectedAction) ==
+                actions.end())
+            actions.emplace_back(injectedAction);
+        if (render.ConsumeFocusLost())
+        {
+            inputPort.Clear();
+            render.ReleaseCursor();
+            const auto focusDiagnostics =
+                eventDispatcher.Dispatch("FocusLost", "game-mode-focus-binding");
+            if (!focusDiagnostics.empty())
+            {
+                return RuntimePlayError{focusDiagnostics.front().code,
+                    focusDiagnostics.front().message, "EventDispatchFailure"};
+            }
+        }
+        for (const auto& action : actions)
+        {
+            if (smokeInteractions && dispatcher.DispatchCount() == 1 && !recordedOpen)
+            {
+                proof.Record(world, stateStore, binding, artifacts.input);
+                recordedOpen = true;
+            }
+            const auto dispatch = dispatcher.Dispatch(action);
+            if (!dispatch.empty())
+            {
+                return RuntimePlayError{dispatch.front().code,
+                    dispatch.front().message, "ActionDispatchFailure"};
+            }
+            if (action == "Restart") { gameplay.Reset(); physics.Reset(); }
+        }
+        if (auto error = PositionParticipant()) return error;
+        if (!gameplay.AdvanceFrame(
+                std::set<std::string>(actions.begin(), actions.end()),
+                render.HeldLogicalActions()))
+        {
+            return RuntimePlayError{"Runtime.Script.UpdateFailed",
+                "Script OnUpdate failed.", "ScriptLifecycleFailure"};
+        }
+        std::optional<RuntimeEvidenceCaptureRequest> captureRequest;
+        if (smokeInteractions)
+        {
+            if (auto error = PrepareCapture(binding, stateStore, artifacts.input, proof.frames,
+                    bindingLabel, capturePrefix, captureRequest))
+                return error;
+        }
+        if (!render.RenderFrame(artifacts.ui ? &ui : nullptr,
+                                captureRequest ? &*captureRequest : nullptr))
+        {
+            return RuntimePlayError{"Runtime.Render.FrameFailed",
+                "Runtime renderer failed a frame.", "RendererFailure"};
+        }
+        if (proof.challengeMicrogame && artifacts.ui &&
+            artifacts.ui->schemaVersion == 2 &&
+            (proof.frames == 0 || proof.frames == 30 || proof.frames == 174 ||
+             proof.frames == 190))
+            proof.RecordUi(ui, stateStore, binding.entity);
+        ++proof.frames;
+        if (exitPort.Requested()) { proof.gracefulStop = true; break; }
+        if (smokeInteractions && proof.frames >= 350) break;
+    }
+    proof.Record(world, stateStore, binding, artifacts.input);
+    proof.RecordCaptures(render, capturePrefix, envelope, artifacts, diagnostics);
+    return std::nullopt;
+}
+
+} // namespace SagaRuntimeApp

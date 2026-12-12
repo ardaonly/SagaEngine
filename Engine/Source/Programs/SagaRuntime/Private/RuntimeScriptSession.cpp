@@ -2,10 +2,13 @@
 
 #include "RuntimeScriptSession.h"
 
+#include "RuntimeArtifactSession.h"
 #include "RuntimePhysicsSession.h"
+#include "RuntimeScriptContracts.h"
 
-#include <cmath>
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <iterator>
 
 namespace SagaRuntimeApp
@@ -431,6 +434,215 @@ bool RuntimeNamedActionTarget::InvokeNamedAction(std::string_view behaviorModule
     if (instance == instances_.end() || method == methods_.end()) return false;
     return host_.InvokeNamedAction(
         {instance->second, method->second, std::string(namedActionId)}).Succeeded();
+}
+
+namespace
+{
+Scripting::CSharpScriptHostOptions MakeHostOptions(
+    const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
+    RuntimeScriptWorld& world, RuntimeStateStore& stateStore,
+    RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort)
+{
+    const auto& launch = artifacts.launch;
+    const auto& nativeScriptLibrary = artifacts.nativeScriptLibrary;
+    Scripting::CSharpScriptHostOptions hostOptions;
+    if (nativeScriptLibrary.empty())
+        hostOptions.runtimeBridgeAssembly =
+            envelope.artifacts.at(launch.runtimeBridge.logicalReferenceId);
+    hostOptions.nativeScriptLibrary = nativeScriptLibrary;
+    hostOptions.world = &world;
+    hostOptions.statePort = &stateStore;
+    hostOptions.grantStatePortAccess = true;
+    hostOptions.inputPort = &inputPort;
+    hostOptions.runtimePort = &exitPort;
+    // What behaviors say (Log.Info and the Say block) goes to standard output,
+    // which Play keeps as SagaRuntime.log. A game that says something every
+    // frame is cut off after a while so the log stays readable.
+    hostOptions.logSink = [said = std::size_t{0}](const Scripting::ScriptLogEvent& event) mutable
+    {
+        constexpr std::size_t MaximumLines = 2000;
+        if (said > MaximumLines) return;
+        const char* level = event.level == Scripting::ScriptLogLevel::Error ? "error"
+            : event.level == Scripting::ScriptLogLevel::Warn ? "warning" : "info";
+        if (++said > MaximumLines)
+            std::fputs("[script] More messages were left out.\n", stdout);
+        else
+            std::fprintf(stdout, "[script %s] %s: %s\n", level, event.scriptId.c_str(),
+                event.message.c_str());
+        std::fflush(stdout);
+    };
+    return hostOptions;
+}
+
+std::string DescribeHostFailure(std::string detail, const Scripting::ScriptHostOperationResult& result)
+{
+    if (result.diagnostics.empty()) return detail;
+    const auto& diagnostic = result.diagnostics.front();
+    detail += " " + diagnostic.diagnostic.code.value + ": " +
+        diagnostic.diagnostic.message;
+    const auto bridgeError = diagnostic.metadata.find("bridgeError");
+    if (bridgeError != diagnostic.metadata.end() &&
+        !bridgeError->second.empty())
+        detail += " (" + bridgeError->second + ")";
+    for (const auto& [key, value] : diagnostic.metadata)
+        if (key != "bridgeError" && !value.empty())
+            detail += " [" + key + "=" + value + "]";
+    return detail;
+}
+} // namespace
+
+RuntimeScriptSession::RuntimeScriptSession(
+    const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
+    RuntimeScriptWorld& world, RuntimeStateStore& stateStore,
+    RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort)
+    : host(MakeHostOptions(envelope, artifacts, world, stateStore, inputPort, exitPort)),
+      lifecycle(host)
+{
+}
+
+std::optional<RuntimePlayError> RuntimeScriptSession::Start(
+    const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
+    RuntimeScriptWorld& world, RuntimeScriptContracts& contracts)
+{
+    const auto& launch = artifacts.launch;
+    auto csharpBackend = std::make_shared<Scripting::CSharpBehaviorBackend>(host);
+    Scripting::BehaviorBackendCatalog backendCatalog;
+    const auto backendRegistration = backendCatalog.Register(csharpBackend);
+    if (!backendRegistration.succeeded)
+        return RuntimePlayError{"Runtime.Script.BackendRegistrationFailed",
+            backendRegistration.message, "ScriptLoadFailure"};
+    Scripting::VerifiedScriptGenerationLoadRequest loadRequest{
+        .assembly = {envelope.artifacts.at(launch.scriptAssembly.logicalId), launch.scriptAssembly.hash},
+        .runtimeConfig = {envelope.artifacts.at(launch.scriptRuntimeConfig.logicalId), launch.scriptRuntimeConfig.hash},
+        .assemblyManifest = {envelope.artifacts.at(launch.scriptAssemblyManifest.logicalId), launch.scriptAssemblyManifest.hash},
+        .behaviorManifest = {envelope.artifacts.at(launch.behaviors.logicalId), launch.behaviors.hash},
+        .namedActionManifest = {envelope.artifacts.at(launch.namedActions.logicalId), launch.namedActions.hash},
+        .capabilityManifest = {envelope.artifacts.at(launch.capabilities.logicalId), launch.capabilities.hash},
+        .operationCatalog = {envelope.artifacts.at(launch.apiOperations.logicalId), launch.apiOperations.hash},
+        .projectId = launch.projectId, .projectHash = launch.projectHash,
+        .sourceRevision = launch.scriptSourceRevision, .sourceSetHash = launch.scriptSourceSetHash,
+        .referenceManifestHash = launch.scriptReferenceManifest.hash,
+        .packageGraphHash = launch.packageGraphHash,
+        .packageGenerationId = launch.packageGeneration.logicalId,
+        .packageGenerationHash = launch.packageGeneration.hash,
+        .runtimeBridgeLogicalReferenceId = launch.runtimeBridge.logicalReferenceId,
+        .runtimeBridgeHash = launch.runtimeBridge.assemblyHash, .runtimeBridgeAbi = launch.runtimeBridge.abi,
+        .targetFramework = launch.runtimeBridge.targetFramework,
+        .runtimeCompatibility = launch.runtimeBridge.runtimeCompatibility,
+        .trust = launch.runtimeBridge.trust};
+    const auto csharpResolution = backendCatalog.Resolve(
+        SagaShared::Behavior::CSharpBehaviorLanguage);
+    if (!csharpResolution.succeeded || csharpResolution.backend != csharpBackend.get())
+        return RuntimePlayError{"Runtime.Script.BackendUnavailable",
+            csharpResolution.message, "ScriptLoadFailure"};
+    const auto package = csharpBackend->LoadVerifiedGeneration(loadRequest);
+    if (!package.Succeeded())
+        return RuntimePlayError{"Runtime.Script.PackageLoadFailed",
+            DescribeHostFailure(
+                "Verified script assembly could not be loaded.", package),
+            "ScriptLoadFailure"};
+    if (auto error = contracts.Validate(artifacts, world, backendCatalog)) return error;
+    return StartInstances(envelope, world, contracts, package.package, *csharpBackend);
+}
+
+std::optional<RuntimePlayError> RuntimeScriptSession::StartInstances(
+    const Play::ResolvedLocalLaunchEnvelope& envelope, RuntimeScriptWorld& world,
+    const RuntimeScriptContracts& contracts, Scripting::ScriptPackageHandle package,
+    Scripting::CSharpBehaviorBackend& backend)
+{
+    const auto& behaviorModules = contracts.behaviorModules;
+    for (const auto& entity : world.Scene().entities)
+    {
+        if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) continue;
+        const auto key = std::make_pair(entity.entityId, entity.scriptBehavior->behaviorModuleId);
+        if (instances.contains(key))
+            return RuntimePlayError{"Runtime.Script.InstanceIdentityDuplicate",
+                "Script instance identity must be unique by entity and behavior type.",
+                "ScriptLifecycleFailure"};
+        const auto module = behaviorModules.find(entity.scriptBehavior->behaviorModuleId);
+        if (module == behaviorModules.end() &&
+            !entity.scriptBehavior->legacyCSharpTypeIdentity)
+            return RuntimePlayError{"Runtime.Script.ModuleCatalogMismatch",
+                "Scene attachment has no canonical behavior module descriptor.",
+                "ScriptLifecycleFailure"};
+        Scripting::ScriptInstanceCreateResult created;
+        if (entity.scriptBehavior->legacyCSharpTypeIdentity)
+        {
+            Scripting::ScriptInstanceCreateRequest legacy;
+            legacy.package = package;
+            legacy.classId.value = entity.scriptBehavior->behaviorModuleId;
+            legacy.scriptId = entity.scriptBehavior->behaviorModuleId;
+            legacy.selfEntity = world.Handle(entity.entityId);
+            legacy.instanceConfigurationCanonicalJson =
+                entity.scriptBehavior->instanceConfigurationCanonicalJson;
+            created = lifecycle.CreateInstance(legacy);
+        }
+        else
+        {
+            Scripting::CSharpBehaviorInstanceCreateRequest create;
+            create.package = package;
+            create.module = module->second;
+            create.attachment.attachmentId = entity.scriptBehavior->attachmentId;
+            create.attachment.behaviorModuleId.value = entity.scriptBehavior->behaviorModuleId;
+            create.attachment.instanceConfigurationCanonicalJson =
+                entity.scriptBehavior->instanceConfigurationCanonicalJson;
+            create.attachment.requiredCapabilities = entity.scriptBehavior->requiredCapabilities;
+            create.attachment.enabled = entity.scriptBehavior->enabled;
+            create.instanceIdentity.value = "behavior-instance://" + envelope.playSessionId + "/" +
+                entity.scriptBehavior->attachmentId;
+            create.instanceIdentity.behaviorModuleId = create.attachment.behaviorModuleId;
+            create.instanceIdentity.attachmentId = create.attachment.attachmentId;
+            create.instanceIdentity.worldGenerationId = envelope.playSessionId;
+            create.selfEntity = world.Handle(entity.entityId);
+            created = backend.CreateInstance(create);
+        }
+        if (!created.Succeeded())
+            return RuntimePlayError{"Runtime.Script.InstanceCreateFailed",
+                DescribeHostFailure(
+                    "Script behavior instance could not be created.", created),
+                "ScriptLifecycleFailure"};
+        const auto started = lifecycle.StartInstance(created.instance);
+        if (!started.Succeeded())
+            return RuntimePlayError{"Runtime.Script.InstanceStartFailed",
+                DescribeHostFailure(
+                    "Script behavior instance failed to start.", started),
+                "ScriptLifecycleFailure"};
+        instances.emplace(key, created.instance);
+    }
+
+    updateOrder.reserve(instances.size());
+    for (const auto& [identity, instance] : instances)
+    {
+        (void)identity;
+        updateOrder.push_back(instance);
+    }
+    return std::nullopt;
+}
+
+RuntimeNamedActionTarget RuntimeScriptSession::MakeActionTarget(RuntimeScriptContracts& contracts)
+{
+    return RuntimeNamedActionTarget(host, instances, std::move(contracts.methods));
+}
+
+bool RuntimeScriptSession::Update(double fixedDelta)
+{
+    return lifecycle.UpdateInstances(updateOrder, fixedDelta).Succeeded();
+}
+
+std::size_t RuntimeScriptSession::InstanceCount() const
+{
+    return host.InstanceCount();
+}
+
+std::optional<RuntimePlayError> RuntimeScriptSession::Stop()
+{
+    for (auto iterator = instances.rbegin(); iterator != instances.rend(); ++iterator)
+        if (!lifecycle.DestroyInstance(iterator->second).Succeeded())
+            return RuntimePlayError{"Runtime.Script.DestroyFailed",
+                "Script OnDestroy failed.", "ScriptLifecycleFailure"};
+    instances.clear();
+    updateOrder.clear();
+    return std::nullopt;
 }
 
 } // namespace SagaRuntimeApp

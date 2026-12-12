@@ -2,11 +2,14 @@
 
 #pragma once
 
+#include "RuntimeHost.h"
+
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 #include <nlohmann/json_fwd.hpp>
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +27,8 @@ class RuntimeLaunchSession final
 public:
     [[nodiscard]] static RuntimeLaunchReadResult ReadEnvelope(
         const std::filesystem::path& path);
+    [[nodiscard]] static std::optional<RuntimePlayError> PublishReady(
+        const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope);
     [[nodiscard]] static std::string ReadFile(const std::filesystem::path& path);
     [[nodiscard]] static bool WriteJson(const std::filesystem::path& path,
                                         const nlohmann::json& value);

@@ -2,7 +2,12 @@
 
 #include "RuntimeGameplayResultWriter.h"
 
+#include "RuntimeArtifactSession.h"
 #include "RuntimeLaunchSession.h"
+#include "RuntimePlayEvidence.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace SagaRuntimeApp
 {
@@ -59,4 +64,157 @@ bool WriteRuntimeGameplayResult(
          {"shutdownClassification", classification == "GracefulStop" ?
              "GracefulStop" : (status == "Succeeded" ? "Clean" : "StartupFailure")}});
 }
+
+using Json = nlohmann::json;
+namespace Play = SagaRuntime::Play;
+
+RuntimeHostResult WriteRuntimeFailure(const RuntimeGameplayResultContext& context,
+    std::vector<Play::RuntimeDiagnostic>& diagnostics, const RuntimePlayError& error)
+{
+    if (error.appendDiagnostic) diagnostics.push_back({error.code, error.message, {}});
+    if (!context.resultPath.empty())
+        static_cast<void>(WriteRuntimeGameplayResult(context, diagnostics, "Failed",
+            error.classification, 0, 0, Json::object()));
+    return {false, 1, error.code, error.message};
+}
+
+namespace
+{
+bool GraphicalChallengeAccepted(const RuntimePlayArtifacts& artifacts, const Json& uiStateEvidence)
+{
+    const auto uiEvidenceMatches = [&](const std::size_t index,
+        std::string_view phase, std::string_view document)
+    {
+        if (index >= uiStateEvidence.size()) return false;
+        const auto& evidence = uiStateEvidence[index];
+        if (evidence.value("phase", std::string{}) != phase ||
+            evidence.value("drawCallCount", 0U) == 0U ||
+            !evidence.contains("visibleDocuments") ||
+            !evidence["visibleDocuments"].is_array() ||
+            evidence["visibleDocuments"].size() != 1)
+            return false;
+        return evidence["visibleDocuments"].front().get<std::string>() ==
+            document;
+    };
+    const auto visibilityDocumentFor = [&](std::string_view phase)
+    {
+        if (!artifacts.ui) return std::string{};
+        const auto found = std::find_if(
+            artifacts.ui->documents.begin(),
+            artifacts.ui->documents.end(),
+            [&](const auto& document)
+            {
+                return std::find(document.visibilityEqualsAny.begin(),
+                    document.visibilityEqualsAny.end(), phase) !=
+                    document.visibilityEqualsAny.end();
+            });
+        return found == artifacts.ui->documents.end()
+            ? std::string{} : found->documentId;
+    };
+    return
+        uiStateEvidence.size() == 4 &&
+        uiEvidenceMatches(0, "PreStart",
+            visibilityDocumentFor("PreStart")) &&
+        uiEvidenceMatches(1, "Running",
+            visibilityDocumentFor("Running")) &&
+        uiEvidenceMatches(2, "Won", visibilityDocumentFor("Won")) &&
+        uiEvidenceMatches(3, "PreStart",
+            visibilityDocumentFor("PreStart"));
+}
+
+Json OwnershipJson(const RuntimeGameplayOwnershipCounters& counters)
+{
+    return {{"activeTriggerOverlaps", counters.activeTriggerOverlaps},
+            {"runtimeEntities", counters.runtimeEntities},
+            {"scriptInstances", counters.scriptInstances},
+            {"stateKeys", counters.stateKeys},
+            {"triggerBindings", counters.triggerBindings}};
+}
+} // namespace
+
+RuntimeHostResult FinishRuntimePlay(const RuntimeGameplayResultContext& context,
+    const std::vector<Play::RuntimeDiagnostic>& diagnostics,
+    const RuntimePlayArtifacts& artifacts, const RuntimePlayEvidence& proof,
+    std::uint64_t actions, std::uint64_t ticks, bool headless, bool smokeInteractions)
+{
+    const auto staticInputActionCount = artifacts.input.actions.size();
+    const auto staticUiBindingCount = artifacts.ui
+        ? artifacts.ui->prompts.size() +
+              artifacts.ui->textBindings.size() +
+              artifacts.ui->inputLabelBindings.size()
+        : 0U;
+    const bool transitioned = proof.observedHeights.size() == 3 &&
+        proof.observedHeights[0] < proof.observedHeights[1] &&
+        std::abs(proof.observedHeights[0] - proof.observedHeights[2]) < 0.01;
+    const bool challengeAccepted = proof.timeoutConfigurationScenario
+        ? proof.observedPhases.size() == 4 &&
+            proof.observedPhases[0] == "PreStart" &&
+            proof.observedPhases[1] == "Running" &&
+            proof.observedPhases[2] == "Timeout" &&
+            proof.observedPhases[3] == "PreStart"
+        : proof.observedPhases.size() == 6 &&
+            proof.observedPhases[0] == "PreStart" &&
+            proof.observedPhases[1] == "Running" &&
+            proof.observedPhases[2] == "Won" &&
+            proof.observedPhases[3] == "PreStart" &&
+            proof.observedPhases[4] == "Timeout" &&
+            proof.observedPhases[5] == "PreStart";
+    const bool graphicalChallengeAccepted = GraphicalChallengeAccepted(artifacts, proof.uiStateEvidence);
+    const bool smokeAccepted = proof.challengeMicrogame
+        ? (headless
+            ? challengeAccepted && proof.restartCyclesPassed &&
+                proof.restartCycleCount == 50 &&
+                proof.restartCyclesWithScheduledRespawn == 50
+            : graphicalChallengeAccepted)
+        : transitioned;
+    const Json observed = {{"drawCount", proof.drawCount}, {"entityId", proof.observedEntityId},
+        {"evidenceCaptures", proof.evidenceCaptures},
+        {"uiStateEvidence", proof.uiStateEvidence},
+        {"meaningfulRendererPixels", proof.renderEvidence}, {"positionY", proof.observedHeights},
+        {"promptText", proof.observedPrompts},
+        {"authoredConfiguration", proof.authoredChallengeConfiguration},
+        {"challengePhases", proof.observedPhases},
+        {"collectibleLifecycle", proof.collectibleLifecycleEvidence},
+        {"restartCycles", {
+            {"completed", proof.restartCycleCount},
+            {"passed", proof.restartCyclesPassed},
+            {"scheduledRespawnCycles",
+                proof.restartCyclesWithScheduledRespawn}}},
+        {"liveOwnershipCounters", {
+            {"baseline", OwnershipJson(proof.liveOwnershipBaseline)},
+            {"final", OwnershipJson(proof.liveOwnershipFinal)}}},
+        {"pendingTransientState", {
+            {"baselineCollectibleRespawns",
+                proof.liveOwnershipBaseline.pendingCollectibleRespawns},
+            {"finalCollectibleRespawns",
+                proof.liveOwnershipFinal.pendingCollectibleRespawns}}},
+        {"staticTopology", {
+            {"collectibles", proof.collectibleEntityIds.size()},
+            {"collectibleIds", proof.collectibleEntityIds},
+            {"inputActions", staticInputActionCount},
+            {"uiArtifactBindings", staticUiBindingCount}}},
+        {"simulationTicks", ticks},
+        {"transition", proof.challengeMicrogame
+            ? (headless
+                ? (challengeAccepted
+                    ? (proof.timeoutConfigurationScenario
+                        ? "ChallengeTimeoutConfigurationAccepted"
+                        : "ChallengeAccepted")
+                    : "Incomplete")
+                : (graphicalChallengeAccepted
+                    ? "ChallengeUiAccepted" : "Incomplete"))
+            : (transitioned ? "ClosedOpenClosed" : "Incomplete")}};
+    // Ordinary Play sessions do not capture pixels or run scripted interactions.
+    const bool failed = smokeInteractions && (!smokeAccepted || (!headless && !proof.renderEvidence));
+    if (!context.resultPath.empty())
+        static_cast<void>(WriteRuntimeGameplayResult(context, diagnostics,
+            failed ? "Failed" : "Succeeded",
+            failed ? "ObservedStateMismatch" : (proof.gracefulStop ? "GracefulStop" : "Completed"),
+            proof.frames, actions, observed));
+    if (failed)
+        return {false, 1, "Runtime.Play.ObservedStateMismatch",
+            "Script-driven transform did not complete closed/open/closed transitions."};
+    return {true, 0, {}, "Runtime Play completed successfully."};
+}
+
 } // namespace SagaRuntimeApp

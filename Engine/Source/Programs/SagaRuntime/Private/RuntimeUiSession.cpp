@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "RuntimeUiSession.h"
 
+#include "RuntimeScriptSession.h"
 #include "RuntimeUiPromptController.h"
 
 #include <SagaEngine/UI/UiBackendFactory.h>
@@ -211,6 +212,92 @@ void RuntimeUiSession::Shutdown() noexcept
     visibleDocuments_.clear();
     pixelRatio_ = 1.0F;
     layoutPrepared_ = false;
+}
+
+std::optional<RuntimePlayError> RuntimeUiSession::ValidateBindings(
+    const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
+    const RuntimeStateStore::TypedWritePolicy& stateWrites)
+{
+    if (ui.schemaVersion == 1 && ui.prompts.size() != 1)
+        return RuntimePlayError{"Runtime.UI.PromptBindingInvalid",
+            "Exactly one verified runtime prompt is required.",
+            "UiBootstrapFailure"};
+    if (ui.schemaVersion == 1)
+    {
+        const auto& prompt = ui.prompts.front();
+        const auto allowed = stateWrites.find(prompt.behaviorId);
+        if (allowed == stateWrites.end() ||
+            !allowed->second.contains(prompt.stateKey) ||
+            allowed->second.at(prompt.stateKey) != "Bool")
+            return RuntimePlayError{"Runtime.UI.StateContractMismatch",
+                "Verified UI prompt state is absent from the behavior state-access contract.",
+                "UiBootstrapFailure"};
+    }
+    else
+    {
+        for (const auto& binding : ui.textBindings)
+        {
+            const auto allowed = stateWrites.find(binding.behaviorId);
+            if (allowed == stateWrites.end() ||
+                !allowed->second.contains(binding.stateKey) ||
+                allowed->second.at(binding.stateKey) != binding.valueType)
+                return RuntimePlayError{"Runtime.UI.StateContractMismatch",
+                    "Typed UI text state is absent from the behavior contract.",
+                    "UiBootstrapFailure"};
+        }
+        for (const auto& document : ui.documents)
+        {
+            const auto allowed =
+                stateWrites.find(document.visibilityBehaviorId);
+            if (allowed == stateWrites.end() ||
+                !allowed->second.contains(document.visibilityStateKey) ||
+                allowed->second.at(document.visibilityStateKey) !=
+                    document.visibilityValueType)
+                return RuntimePlayError{"Runtime.UI.StateContractMismatch",
+                    "Typed UI visibility state is absent from the behavior contract.",
+                    "UiBootstrapFailure"};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<RuntimePlayError> RuntimeUiSession::ResolveBinding(
+    const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
+    const SagaRuntime::Play::RuntimeInputMapArtifact& input,
+    const RuntimeScriptWorld& world, const RuntimeStateStore& stateStore,
+    RuntimeUiBinding& binding)
+{
+    binding = {};
+    if (ui.schemaVersion == 1)
+    {
+        if (ui.prompts.size() != 1)
+            return RuntimePlayError{"Runtime.UI.PromptBindingInvalid",
+                "Exactly one verified runtime prompt is required.",
+                "UiBootstrapFailure"};
+        binding.prompt = &ui.prompts.front();
+        binding.entity = world.Handle(binding.prompt->entityId);
+        const auto text = RuntimeUiPromptController::Compose(
+            *binding.prompt, input, stateStore, binding.entity);
+        if (!text)
+            return RuntimePlayError{"Runtime.UI.PromptStateUnavailable",
+                "The prompt could not join verified input and active script state.",
+                "UiBootstrapFailure"};
+    }
+    else
+    {
+        if (ui.textBindings.empty() && ui.documents.empty())
+            return RuntimePlayError{"Runtime.UI.EntityMissing",
+                "Typed UI binding entity is absent from the runtime scene.", "UiBootstrapFailure"};
+        const auto entityId = !ui.textBindings.empty()
+            ? ui.textBindings.front().entityId
+            : ui.documents.front().visibilityEntityId;
+        binding.entity = world.Handle(entityId);
+        if (!binding.entity.IsValid())
+            return RuntimePlayError{"Runtime.UI.EntityMissing",
+                "Typed UI binding entity is absent from the runtime scene.",
+                "UiBootstrapFailure"};
+    }
+    return std::nullopt;
 }
 
 } // namespace SagaRuntimeApp
