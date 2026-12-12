@@ -104,12 +104,14 @@ public:
 
     // ── Queries ──────────────────────────────────────────────────────────────
 
-    /// Cast a ray and return the closest hit (every body, triggers included).
+    /// Return the nearest hit strictly below maxDistance in world units, including triggers.
+    /// Direction need not be unit length. From inside a sphere or capsule the
+    /// hit is the exit surface. From inside a box the distance is zero.
     [[nodiscard]] RaycastHit Raycast(const Math::Vec3& origin,
                                       const Math::Vec3& direction,
                                       float maxDistance = 1000.0f) const;
 
-    /// Cast a ray against the bodies the filter allows.
+    /// Same distance rules as above, restricted to bodies allowed by the filter.
     [[nodiscard]] RaycastHit Raycast(const Math::Vec3& origin,
                                       const Math::Vec3& direction,
                                       float maxDistance,

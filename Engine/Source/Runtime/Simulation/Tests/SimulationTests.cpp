@@ -124,8 +124,8 @@ TEST_F(SimulationTest, Registry_IsRegisteredPredicate)
 TEST_F(SimulationTest, Registry_NamesAreReturned)
 {
     auto& reg = SagaEngine::ECS::ComponentRegistry::Instance();
-    EXPECT_EQ(reg.GetName(1), "PositionComponent");
-    EXPECT_EQ(reg.GetName(2), "HealthComponent");
+    EXPECT_EQ(reg.GetName(kPositionId), "PositionComponent");
+    EXPECT_EQ(reg.GetName(kHealthId), "HealthComponent");
     EXPECT_EQ(reg.GetName(9999), "<unknown>");
 }
 

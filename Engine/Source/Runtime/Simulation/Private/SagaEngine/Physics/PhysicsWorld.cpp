@@ -631,15 +631,17 @@ void PhysicsWorld::SolveContacts(float dt)
         {
             for (std::uint32_t p = 0; p < m.pointCount; ++p)
             {
-                // Friction first, limited by the current normal impulse.
-                const float limit = m.friction * m.normalImpulse[p];
-                for (int t = 0; t < 2; ++t)
-                {
-                    const float vt = relativeVelocity(m, p).Dot(m.tangents[t]);
-                    const float old = m.tangentImpulse[p][t];
-                    m.tangentImpulse[p][t] = std::clamp(old - vt * m.tangentMass[p][t], -limit, limit);
-                    applyImpulse(m, p, m.tangents[t] * (m.tangentImpulse[p][t] - old));
-                }
+                // Both tangents share one Coulomb limit. Independent clamps
+                // allow excessive friction along a diagonal.
+                const Vec3 v = relativeVelocity(m, p);
+                auto& jt = m.tangentImpulse[p];
+                const Vec3 trial{jt[0] - v.Dot(m.tangents[0]) * m.tangentMass[p][0],
+                                 jt[1] - v.Dot(m.tangents[1]) * m.tangentMass[p][1], 0.f};
+                const Vec3 next = trial.ClampMagnitude(m.friction * m.normalImpulse[p]);
+                applyImpulse(m, p, m.tangents[0] * (next.x - jt[0]) +
+                                   m.tangents[1] * (next.y - jt[1]));
+                jt[0] = next.x;
+                jt[1] = next.y;
 
                 const float vn = relativeVelocity(m, p).Dot(m.normal);
                 const float old = m.normalImpulse[p];
@@ -742,10 +744,10 @@ RaycastHit PhysicsWorld::Raycast(const Vec3& origin,
 {
     RaycastHit closest{};
     closest.distance = maxDistance;
-    const float lenSq = direction.LengthSq();
-    if (lenSq < 1.0e-12f || maxDistance <= 0.0f)
+    const auto unit = direction.TryNormalize(1e-8f);
+    if (!unit || !origin.IsFinite() || !(maxDistance > 0.0f))
         return closest;
-    const Vec3 dir = direction * (1.0f / std::sqrt(lenSq));
+    const Vec3 dir = *unit;
 
     for (const RigidBody& b : m_bodies)
     {
@@ -757,7 +759,7 @@ RaycastHit PhysicsWorld::Raycast(const Vec3& origin,
         Vec3 normal{};
         if (!Detail::RayCast(ShapeOf(b), origin, dir, closest.distance, distance, normal))
             continue;
-        if (distance < 0.0f || distance > closest.distance || (closest.Hit() && distance == closest.distance))
+        if (!(distance >= 0.0f && distance < closest.distance))
             continue;
         closest.body = b.id;
         closest.distance = distance;

@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <vector>
@@ -19,11 +20,11 @@ using SagaEngine::Math::Vec3;
 
 constexpr float kDt = 1.0f / 60.0f;
 
-BodyId AddGround(PhysicsWorld& world, float friction = 0.6f)
+BodyId AddGround(PhysicsWorld& world, float friction = 0.6f, float halfWidth = 50.0f)
 {
     RigidBodyDesc ground;
     ground.type = BodyType::Static;
-    ground.shape = CollisionShape::Box(50.0f, 0.5f, 50.0f);
+    ground.shape = CollisionShape::Box(halfWidth, 0.5f, halfWidth);
     ground.position = {0.0f, -0.5f, 0.0f};
     ground.friction = friction;
     return world.AddBody(ground);
@@ -338,7 +339,8 @@ TEST(PhysicsWorldScale, ThousandsOfBodiesUseSortAndSweep)
 TEST(PhysicsWorldScale, TumblingPileSettlesWithoutExploding)
 {
     PhysicsWorld world;
-    (void)AddGround(world);
+    // Keep rolling bodies on the test floor for the full 15 seconds.
+    (void)AddGround(world, 0.6f, 100.f);
     std::vector<BodyId> bodies;
     // 6 layers of 5 × 5 mixed shapes, each turned a little, dropped onto each other.
     for (int layer = 0; layer < 6; ++layer)
