@@ -62,7 +62,7 @@ void RegisterTestComponents()
     auto& csr = ECS::ComponentSerializerRegistry::Instance();
     csr.Register<TestTransformComponent>(
         kTestTransformTypeId,
-        "TestTransform",
+        "TestTransformComponent",
         [](const TestTransformComponent& d, void* buf, size_t sz) -> size_t {
             if (sz < sizeof(TestTransformComponent)) return 0;
             std::memcpy(buf, &d, sizeof(TestTransformComponent));

@@ -24,6 +24,7 @@ saga_add_runtime_module(Math
         Private/SagaEngine/Math/WorldCoordinates.cpp
         Public/SagaEngine/Math/DeterministicMath.h
         Public/SagaEngine/Math/DeterministicVectors.h
+        Public/SagaEngine/Math/Fixed32.h
         Public/SagaEngine/Math/Mat4.h
         Public/SagaEngine/Math/Segment.h
         Public/SagaEngine/Math/Geometry2.h
@@ -56,6 +57,7 @@ saga_register_module_tests(Math
     LINK_TARGET SagaEngine
     SOURCES
         Tests/DeterministicMathTests.cpp
+        Tests/FixedPointTests.cpp
         Tests/FromToRotationTests.cpp
         Tests/GeometryTests.cpp
         Tests/GeometryBatchTests.cpp

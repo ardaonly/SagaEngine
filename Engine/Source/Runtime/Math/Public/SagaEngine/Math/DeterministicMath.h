@@ -22,7 +22,6 @@
 ///     once at start-up to lock FE_TONEAREST across all threads.
 ///
 /// Reserved follow-up strategy:
-///   - Full fixed-point Q16.16 / Q32.32 vector math pipeline.
 ///   - Cross-compiler bit-identical transcendentals via polynomial tables.
 ///
 /// Non-goals:
@@ -86,14 +85,23 @@ inline constexpr std::int32_t kFixed16Scale = 1 << 16;
     return value < low ? low : value > high ? high : static_cast<Fixed16>(value);
 }
 
-/// Nearest value, ties away from zero. NaN converts to zero.
-[[nodiscard]] constexpr Fixed16 ToFixed16(float value) noexcept
+/// Keep the network v1 truncation rule distinct from simulation rounding.
+enum class FixedRounding { NearestAway, TowardZero };
+
+/// Saturate before converting to avoid invalid casts. NaN maps to zero.
+[[nodiscard]] constexpr Fixed16 Quantize16(float value, FixedRounding rounding) noexcept
 {
     const double scaled = static_cast<double>(value) * kFixed16Scale;
     if (scaled != scaled) return 0;
     if (scaled >= std::numeric_limits<Fixed16>::max()) return std::numeric_limits<Fixed16>::max();
     if (scaled <= std::numeric_limits<Fixed16>::min()) return std::numeric_limits<Fixed16>::min();
+    if (rounding == FixedRounding::TowardZero) return static_cast<Fixed16>(scaled);
     return static_cast<Fixed16>(scaled >= 0 ? scaled + 0.5 : scaled - 0.5);
+}
+
+[[nodiscard]] constexpr Fixed16 ToFixed16(float value) noexcept
+{
+    return Quantize16(value, FixedRounding::NearestAway);
 }
 
 /// Convert a Q16.16 value back to float.  Exact for values that fit.

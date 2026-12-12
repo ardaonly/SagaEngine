@@ -24,10 +24,10 @@
 ///   Floating point is NEVER used in simulation-visible command fields.
 ///   Use FixedFromFloat() / FloatFromFixed() helpers for conversion.
 ///
-/// Serialized wire size: 32 bytes (no padding, network byte order).
+/// Serialized wire size: 40 bytes (little-endian, two reserved bytes).
 
 #include <cstdint>
-#include <cmath>
+#include "SagaEngine/Math/DeterministicMath.h"
 
 namespace SagaEngine::Input
 {
@@ -36,16 +36,16 @@ namespace SagaEngine::Input
 /// Q16.16 fixed point: 16 bits integer part, 16 bits fractional.
 /// Range: [-32768.0, 32767.99998]. Precision: ~0.000015.
 
-inline constexpr int32_t kFixedScale = 65536;  // 1 << 16
+inline constexpr int32_t kFixedScale = Math::Deterministic::kFixed16Scale;
 
 [[nodiscard]] constexpr int32_t FixedFromFloat(float v) noexcept
 {
-    return static_cast<int32_t>(v * static_cast<float>(kFixedScale));
+    return Math::Deterministic::Quantize16(v, Math::Deterministic::FixedRounding::TowardZero);
 }
 
 [[nodiscard]] constexpr float FloatFromFixed(int32_t v) noexcept
 {
-    return static_cast<float>(v) / static_cast<float>(kFixedScale);
+    return Math::Deterministic::FromFixed16(v);
 }
 
 // Button bit positions

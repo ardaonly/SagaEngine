@@ -16,6 +16,9 @@
 
 #include "SagaEngine/ServerAuthority/Simulation/AuthoritativeMovementCore.h"
 
+#include "SagaEngine/Input/Commands/InputCommandSerializer.h"
+#include "SagaEngine/Input/Networking/ClientPrediction.h"
+#include "SagaEngine/Simulation/FixedMotion.h"
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -25,6 +28,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -217,4 +221,60 @@ TEST(DeterministicSimulationTests, DifferentInputsGiveDifferentResults)
     const auto a = RunScenario(3, ArrivalOrder::Ascending);
     const auto b = RunScenario(4, ArrivalOrder::Ascending);
     EXPECT_NE(a.back(), b.back());
+}
+
+TEST(DeterministicSimulationTests, FixedMotionWireReplayAndPrediction)
+{
+    namespace Input = SagaEngine::Input;
+    using SagaEngine::Simulation::FixedMotion;
+    using Codec = Input::InputCommandSerializer;
+    const auto step = [](FixedMotion state, const Input::InputCommand& cmd) {
+        // X/Y input maps to the X/Z plane, as in AuthoritativeMovementInputAdapter.
+        EXPECT_TRUE(state.Step({cmd.moveX, 0, cmd.moveY}, 475136, 60)); // 7.25 m/s
+        return state;
+    };
+    Input::ClientPrediction<FixedMotion> client({step, std::equal_to<FixedMotion>{}});
+    ScriptRng rng{0x714be037u};
+    const auto axis = [&] { return static_cast<std::int32_t>(rng.Next() % 131073u) - 65536; };
+    FixedMotion server{}, checkpoint{};
+    std::vector<Input::InputCommand> pending;
+    std::vector<std::uint64_t> trace;
+    for (std::uint32_t tick = 1; tick <= kTicks; ++tick)
+    {
+        auto cmd = Input::MakeInputCommand(tick, tick, 0);
+        cmd.moveX = axis();
+        cmd.moveY = axis();
+        Input::InputCommand decoded{};
+        ASSERT_EQ(Codec::Deserialize(Codec::Serialize(cmd), decoded), Codec::DeserializeResult::Ok);
+        server = step(server, decoded);
+        if (tick == 2200) checkpoint = server;
+        if (tick > 2200) pending.push_back(cmd);
+        if (tick == 2200) cmd.moveX = 2 * Input::kFixedScale; // Deliberate prediction mismatch.
+        client.ApplyLocalCommand(cmd, client.GetPredictedState());
+        if (tick < 2200) ASSERT_EQ(client.GetPredictedState(), server);
+
+        Fnv hash;
+        const auto add = [&](std::uint64_t word) {
+            for (int i = 0; i < 8; ++i) hash.Add(static_cast<std::uint8_t>(word >> (8*i)));
+        };
+        add(tick);
+        add(server.position.x.raw);
+        add(server.position.y.raw);
+        add(server.position.z.raw);
+        for (const auto carry : server.remainder) add(carry);
+        add(server.tickRate);
+        trace.push_back(hash.value);
+    }
+
+    ASSERT_NE(client.GetPredictedState(), server);
+    const auto correction = client.Reconcile(2200, checkpoint, pending);
+    ASSERT_TRUE(correction.corrected);
+    EXPECT_EQ(correction.correctedState, server);
+    EXPECT_EQ(client.GetPredictedState(), server);
+    // Independent integer reference, including per-axis division remainders.
+    EXPECT_EQ(trace.front(), 0x6dc04a108a310a56ULL);
+    EXPECT_EQ(trace[59], 0xdc79be4c19a2b236ULL);
+    EXPECT_EQ(trace[599], 0x133751fff859f45dULL);
+    EXPECT_EQ(trace.back(), 0x38385827985f7e1dULL);
+    WriteTrace("fixed-motion", trace);
 }

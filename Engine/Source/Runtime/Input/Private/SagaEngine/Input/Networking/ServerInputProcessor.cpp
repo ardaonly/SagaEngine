@@ -18,9 +18,14 @@ using InputCommand = SagaEngine::Input::InputCommand;
 namespace
 {
     /// Clamp a floating-point config value to the fixed-point command domain.
-    [[nodiscard]] constexpr int32_t ToFixedLimit(float value) noexcept
+    [[nodiscard]] int32_t ToFixedLimit(float value) noexcept
     {
-        return FixedFromFloat(value);
+        return value > 0 && std::isfinite(value) ? FixedFromFloat(value) : 0;
+    }
+    // Pass packed fields by value. Negating the signed minimum is undefined.
+    [[nodiscard]] constexpr int32_t ClampAxis(int32_t value, int32_t limit) noexcept
+    {
+        return std::clamp(value, -limit, limit);
     }
 } // namespace
 
@@ -116,10 +121,10 @@ bool ServerInputProcessor::ValidateCommand(
     const int32_t moveLimit = ToFixedLimit(m_config.maxMoveValue);
     const int32_t lookLimit = ToFixedLimit(m_config.maxLookDelta);
 
-    if (std::abs(cmd.moveX) > moveLimit) return false;
-    if (std::abs(cmd.moveY) > moveLimit) return false;
-    if (std::abs(cmd.lookX) > lookLimit) return false;
-    if (std::abs(cmd.lookY) > lookLimit) return false;
+    if (ClampAxis(cmd.moveX, moveLimit) != cmd.moveX ||
+        ClampAxis(cmd.moveY, moveLimit) != cmd.moveY ||
+        ClampAxis(cmd.lookX, lookLimit) != cmd.lookX ||
+        ClampAxis(cmd.lookY, lookLimit) != cmd.lookY) return false;
 
     if ((cmd.buttons & m_config.forbiddenButtonMask) != 0u)
     {
@@ -150,20 +155,13 @@ InputCommand ServerInputProcessor::Sanitize(
 {
     InputCommand out = cmd;
 
-    auto Clamp = [](int32_t value, int32_t limit) noexcept -> int32_t
-    {
-        if (value > limit) return limit;
-        if (value < -limit) return -limit;
-        return value;
-    };
-
     const int32_t moveLimit = ToFixedLimit(m_config.maxMoveValue);
     const int32_t lookLimit = ToFixedLimit(m_config.maxLookDelta);
 
-    out.moveX = Clamp(cmd.moveX, moveLimit);
-    out.moveY = Clamp(cmd.moveY, moveLimit);
-    out.lookX = Clamp(cmd.lookX, lookLimit);
-    out.lookY = Clamp(cmd.lookY, lookLimit);
+    out.moveX = ClampAxis(cmd.moveX, moveLimit);
+    out.moveY = ClampAxis(cmd.moveY, moveLimit);
+    out.lookX = ClampAxis(cmd.lookX, lookLimit);
+    out.lookY = ClampAxis(cmd.lookY, lookLimit);
     out.buttons &= ~m_config.forbiddenButtonMask;
     out.version = InputCommand::kCurrentVersion;
 

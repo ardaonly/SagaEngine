@@ -10,6 +10,7 @@
 #include <atomic>
 #include <span>
 #include <algorithm>
+#include <limits>
 
 #include "SagaEngine/Input/Commands/InputCommand.h"
 #include "SagaEngine/Input/Commands/InputCommandSerializer.h"
@@ -44,6 +45,24 @@ TEST(InputCommandTest, FixedPointRoundTrip)
     const float   back  = FloatFromFixed(fixed);
 
     EXPECT_NEAR(back, kOriginal, 0.001f);
+}
+
+TEST(InputCommandTest, VersionOneTruncatesAndKeepsItsWireBytes)
+{
+    constexpr float fraction = 1.75f / kFixedScale;
+    static_assert(FixedFromFloat(fraction) == 1 && FixedFromFloat(-fraction) == -1);
+    static_assert(SagaEngine::Math::Deterministic::ToFixed16(fraction) == 2);
+    static_assert(FixedFromFloat(32768.f) == std::numeric_limits<int32_t>::max());
+    EXPECT_EQ(FixedFromFloat(std::numeric_limits<float>::quiet_NaN()), 0);
+    EXPECT_EQ(FixedFromFloat(-std::numeric_limits<float>::infinity()), std::numeric_limits<int32_t>::min());
+    auto cmd = MakeCmd(1, 2, FixedFromFloat(-fraction), FixedFromFloat(0.5f));
+    cmd.lookX = std::numeric_limits<int32_t>::min();
+    cmd.lookY = std::numeric_limits<int32_t>::max();
+    constexpr InputCommandSerializer::WireBuffer expected{
+        1, 1,0,0,0, 2,0,0,0, 0,0,0,0,0,0,0,0, 0,0,0,0,
+        255,255,255,255, 0,128,0,0, 0,0,0,128, 255,255,255,127, 0,0,0
+    };
+    EXPECT_EQ(InputCommandSerializer::Serialize(cmd), expected);
 }
 
 TEST(InputCommandTest, ButtonSetAndClear)
@@ -320,6 +339,39 @@ TEST_F(ServerInputProcessorTest, SanitizesClampedMove)
     EXPECT_TRUE(result.entries[0].wasInvalid);
     EXPECT_EQ(result.entries[0].command.moveX,  FixedFromFloat(cfg.maxMoveValue));
     EXPECT_EQ(result.entries[0].command.moveY, -FixedFromFloat(cfg.maxMoveValue));
+}
+
+TEST(ServerFixedInput, ExtremeValuesAreRejectedAndClamped)
+{
+    ServerInputProcessor processor;
+    processor.AddClient(1);
+    constexpr auto min = std::numeric_limits<int32_t>::min();
+    constexpr auto max = std::numeric_limits<int32_t>::max();
+    auto cmd = MakeCmd(1, 10, min, min);
+    cmd.lookX = cmd.lookY = min;
+    (void)processor.GetInbox(1)->PushReceived(cmd);
+    const auto result = processor.ProcessTick(10);
+    ASSERT_EQ(result.entries.size(), 1u);
+    const auto& entry = result.entries.front();
+    ASSERT_TRUE(entry.hasCommand);
+    EXPECT_TRUE(entry.wasInvalid);
+    EXPECT_EQ(int32_t(entry.command.moveX), -kFixedScale);
+    EXPECT_EQ(int32_t(entry.command.moveY), -kFixedScale);
+    EXPECT_EQ(int32_t(entry.command.lookX), -32*kFixedScale);
+    EXPECT_EQ(int32_t(entry.command.lookY), -32*kFixedScale);
+
+    InputValidationConfig config;
+    config.maxMoveValue = -1;
+    config.maxLookDelta = std::numeric_limits<float>::infinity();
+    ServerInputProcessor invalid(config);
+    invalid.AddClient(1);
+    cmd.moveX = cmd.lookX = max;
+    (void)invalid.GetInbox(1)->PushReceived(cmd);
+    const auto rejected = invalid.ProcessTick(10);
+    const auto& clamped = rejected.entries.front();
+    EXPECT_TRUE(clamped.wasInvalid);
+    EXPECT_EQ(int32_t(clamped.command.moveX), 0);
+    EXPECT_EQ(int32_t(clamped.command.lookX), 0);
 }
 
 TEST_F(ServerInputProcessorTest, StripsForbiddenButtons)

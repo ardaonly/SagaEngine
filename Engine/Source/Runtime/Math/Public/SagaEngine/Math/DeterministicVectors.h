@@ -1,49 +1,52 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DeterministicVectors.h
-/// @brief Q16.16 fixed-point Vec3 / Quat for deterministic simulation.
-///
-/// Layer  : SagaEngine / Math
-/// Purpose: `DeterministicMath.h` provides fixed-point scalars
-///          and polynomial transcendentals.  That is enough to start
-///          running a deterministic sim, but every time the sim touches
-///          a position or velocity it still has to cross the float
-///          boundary, and float drift immediately undoes all the work.
-///
-///          `FixedVec3` and `FixedQuat` store
-///          their components as `Fixed16`, operate on them with pure
-///          integer math, and never take a single detour through
-///          `std::sin` or `std::sqrt`.  Bit-identical replays across
-///          CPUs/compilers are the whole point.
-///
-/// Design rules:
-///   - Every operation that must stay bit-identical uses only integer
-///     add, subtract, multiply, shift.  Any transcendental goes through
-///     the `Deterministic::` polynomial replacements.
-///   - Vectors convert to and from `Math::Vec3` explicitly.  The
-///     conversion is a *programmer-visible* boundary — the whole point
-///     is that you see where float touches your deterministic code.
-///   - Operator overloads stay constexpr so the compiler can fold
-///     lookup-table constants at build time.
-///
-/// What this header is NOT:
-///   - Not a drop-in replacement for Vec3.  Render, editor, and client
-///     prediction keep using the float path.  Only the authoritative
-///     tick on the server calls into these types.
-///   - Not a full math library — no cross product shortcuts via
-///     approximate normalisation, no float-friendly FMA.  That's by
-///     design: every shortcut risks introducing a compiler-dependent
-///     rounding.
+/// @brief Integer vector, quaternion and position math for reproducible ticks.
+/// Float and double conversions are explicit presentation boundaries.
 
 #pragma once
 
-#include "SagaEngine/Math/DeterministicMath.h"
-#include "SagaEngine/Math/Vec3.h"
+#include "SagaEngine/Math/Fixed32.h"
+#include "SagaEngine/Math/Vec3d.h"
 #include "SagaEngine/Math/Quat.h"
 
+#include <array>
 #include <cstdint>
 
 namespace SagaEngine::Math::Deterministic
 {
+
+namespace Detail
+{
+constexpr U64 Square(Fixed16 x) noexcept { return U64(I64(x) * x); }
+
+/// Each normalized component is rounded once, ties away from zero. Find
+/// floor(2 * abs(component) * scale / length) by comparing squared integers.
+/// Four INT32_MIN components give exactly 2^64, handled as a carry.
+template<std::size_t N>
+constexpr std::optional<std::array<Fixed16, N>> Unit(std::array<Fixed16, N> v, bool nearest = true) noexcept
+{
+    static_assert(N == 3 || N == 4);
+    U64 sum = 0;
+    for (auto x : v) sum += Square(x);
+    if (!sum && v[0] == 0) return {};
+    for (auto& x : v)
+    {
+        if (!x) continue;
+        const U64 twice = Magnitude(x) << 17;
+        const Product target = FullProduct(twice, twice);
+        U64 q = 0;
+        for (U64 bit = U64{1} << 17; bit; bit >>= 1)
+        {
+            const U64 square = (q | bit) * (q | bit);
+            const Product trial = sum ? FullProduct(square, sum) : Product{square, 0};
+            if (trial.hi < target.hi || (trial.hi == target.hi && trial.lo <= target.lo)) q |= bit;
+        }
+        const auto rounded = static_cast<Fixed16>((q + (nearest ? 1 : 0)) >> 1);
+        x = x < 0 ? -rounded : rounded;
+    }
+    return v;
+}
+} // namespace Detail
 
 // ─── FixedVec3 ──────────────────────────────────────────────────────────────
 
@@ -123,6 +126,34 @@ struct FixedVec3
     [[nodiscard]] constexpr Fixed16 MagnitudeSq() const noexcept
     {
         return Dot(*this);
+    }
+
+    /// Exact squared length in raw units. Three signed 32-bit squares fit
+    /// in uint64_t even when the Q16.16 result of MagnitudeSq saturates.
+    [[nodiscard]] constexpr std::uint64_t SquaredRaw() const noexcept
+    {
+        return Detail::Square(x) + Detail::Square(y) + Detail::Square(z);
+    }
+
+    [[nodiscard]] constexpr Fixed16 Length() const noexcept
+    {
+        return Saturate(static_cast<std::int64_t>(Detail::IntegerRoot(SquaredRaw())));
+    }
+
+    [[nodiscard]] constexpr std::optional<FixedVec3> Normalized() const noexcept
+    {
+        const auto v = Detail::Unit(std::array{x,y,z});
+        if (!v) return {};
+        return FixedVec3{(*v)[0], (*v)[1], (*v)[2]};
+    }
+
+    /// Preserve partial analogue input but cap diagonal motion to a unit vector.
+    [[nodiscard]] constexpr FixedVec3 ClampToUnit() const noexcept
+    {
+        if (SquaredRaw() <= Detail::Square(kFixed16Scale)) return *this;
+        // Round inward to avoid a diagonal overshoot of one raw unit.
+        const auto v = *Detail::Unit(std::array{x,y,z}, false);
+        return {v[0], v[1], v[2]};
     }
 
     /// Cross product.  Every intermediate is a 64-bit product so two
@@ -206,6 +237,38 @@ struct FixedQuat
         };
     }
 
+    [[nodiscard]] constexpr std::optional<FixedQuat> Normalized() const noexcept
+    {
+        const auto q = Detail::Unit(std::array{x,y,z,w});
+        if (!q) return {};
+        return FixedQuat{(*q)[0], (*q)[1], (*q)[2], (*q)[3]};
+    }
+
+    /// Apply the normalized rotation using Q32.32 matrix coefficients.
+    /// Round each final component down, with no saturated intermediate vector.
+    [[nodiscard]] constexpr std::optional<FixedVec3> Rotate(FixedVec3 v) const noexcept
+    {
+        const auto unit = Normalized();
+        if (!unit) return {};
+        using I = std::int64_t;
+        const I a = unit->x, b = unit->y, c = unit->z, d = unit->w;
+        const auto row = [v](I i, I j, I k) {
+            // Split Q32.32 coefficients into signed whole and unsigned low
+            // halves before multiplying by potentially extreme Q16.16 inputs.
+            const auto upper = [](I n) { return n >> 16; };
+            const auto lower = [](I n) { return n & 0xffff; };
+            const I high = upper(i)*v.x + upper(j)*v.y + upper(k)*v.z;
+            const I low = lower(i)*v.x + lower(j)*v.y + lower(k)*v.z;
+            return Saturate((high + (low >> 16)) >> 16);
+        };
+        constexpr I one = Fixed32::scale;
+        return FixedVec3{
+            row(one-2*(b*b+c*c), 2*(a*b-c*d), 2*(a*c+b*d)),
+            row(2*(a*b+c*d), one-2*(a*a+c*c), 2*(b*c-a*d)),
+            row(2*(a*c-b*d), 2*(b*c+a*d), one-2*(a*a+b*b))
+        };
+    }
+
     /// Conjugate: negate the vector part, keep w.  Pure integer negation.
     [[nodiscard]] constexpr FixedQuat Conjugate() const noexcept
     {
@@ -214,6 +277,25 @@ struct FixedQuat
 };
 
 // ─── Boundary helpers ───────────────────────────────────────────────────────
+
+/// Q32.32 coordinates for simulation. Convert to double only after ticking.
+struct FixedPosition3
+{
+    Fixed32 x{}, y{}, z{};
+    constexpr bool operator==(const FixedPosition3&) const noexcept = default;
+
+    [[nodiscard]] constexpr Vec3d ToWorld() const noexcept
+    {
+        return {x.ToDouble(), y.ToDouble(), z.ToDouble()};
+    }
+
+    [[nodiscard]] constexpr std::optional<FixedPosition3> TryAdd(FixedPosition3 delta) const noexcept
+    {
+        const auto a = x.TryAdd(delta.x), b = y.TryAdd(delta.y), c = z.TryAdd(delta.z);
+        if (!a || !b || !c) return {};
+        return FixedPosition3{*a, *b, *c};
+    }
+};
 
 /// Convert back to float Vec3.  Free function mirrors Vec3's style for
 /// call-site consistency.
