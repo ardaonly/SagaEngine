@@ -108,9 +108,9 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::ReadInputPolicy(
     if (behaviorSchema < 3) return std::nullopt;
     std::set<std::string> authoredContexts;
     for (const auto& context : input.contexts) authoredContexts.insert(context.contextId);
-    std::set<std::string> authoredInputActions;
+    std::map<std::string, std::string> authoredInputActions;
     for (const auto& action : input.actions)
-        authoredInputActions.insert(action.actionId);
+        authoredInputActions.emplace(action.actionId, action.valueType);
     try
     {
         for (const auto& behavior : behaviorManifest["behaviors"])
@@ -138,14 +138,16 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::ReadInputPolicy(
                         ? Operation::Push : operation == "PopContext" ? Operation::Pop : Operation::IsActive);
                     continue;
                 }
-                if (!access.is_object() || access.size() != 3 ||
-                    actionId.empty() ||
-                    (operation != "Pressed" && operation != "Held" &&
-                     operation != "Released" && operation != "GetValue") ||
-                    !authoredInputActions.contains(actionId))
+                const auto found = authoredInputActions.find(actionId);
+                const auto valueType = access.value("valueType", std::string{});
+                const bool valid = found != authoredInputActions.end() &&
+                    ((operation == "GetVector" && valueType == "Vector2" && found->second == "Axis2D") ||
+                     (operation == "GetValue" && valueType == "Double" && found->second != "Axis2D") ||
+                     ((operation == "Pressed" || operation == "Held" || operation == "Released") &&
+                       valueType == "Bool" && found->second == "Button"));
+                if (!access.is_object() || access.size() != 3 || actionId.empty() || !valid)
                     return RuntimePlayError{"Runtime.Script.InputContractInvalid",
-                        "Behavior input access is undeclared by the compiled input artifact.",
-                        "ScriptLoadFailure"};
+                        "Input action or value type disagrees with the compiled input map.", "ScriptLoadFailure"};
                 actions.insert(actionId);
             }
         }

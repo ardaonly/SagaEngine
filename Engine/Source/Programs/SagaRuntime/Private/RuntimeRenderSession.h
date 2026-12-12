@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace SagaEngine::Input { class DigitalActionMap; }
+namespace SagaEngine::Input { class InputActionSet; }
 namespace SagaEngine::Render::Backend { class IRenderOverlaySubmission; }
 
 namespace SagaRuntimeApp
@@ -35,7 +35,7 @@ public:
     [[nodiscard]] bool Initialize();
     void Shutdown();
     [[nodiscard]] bool ShouldClose() const noexcept;
-    [[nodiscard]] const SagaEngine::Input::DigitalActionMap& PollLogicalActions(
+    [[nodiscard]] const SagaEngine::Input::InputActionSet& PollLogicalActions(
         RuntimeScriptInputPort& port, std::string_view injectedAction = {});
     [[nodiscard]] bool ConsumeFocusLost() noexcept;
     void ReleaseCursor() noexcept;

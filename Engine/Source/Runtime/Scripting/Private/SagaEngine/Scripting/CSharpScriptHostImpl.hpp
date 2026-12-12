@@ -30,7 +30,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 6;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 7;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -167,6 +167,7 @@ struct NativeCallbackTable
     NativeGetEntityPositionsCallbackFn getEntityPositions = nullptr;
     NativeSetEntityPositionsCallbackFn setEntityPositions = nullptr;
     NativeRaycastCallbackFn raycast = nullptr;
+    int (*getInputVector)(std::int64_t, const char*, float*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -367,6 +368,8 @@ struct CSharpScriptHost::Impl
         std::int64_t, const char*, char*, int);
     [[nodiscard]] NativeCallbackStatus QueryInputFromManaged(
         std::int64_t, const char*, int, int*);
+    [[nodiscard]] NativeCallbackStatus GetInputVectorFromManaged(
+        std::int64_t, const char*, float*);
     [[nodiscard]] NativeCallbackStatus GetInputValueFromManaged(
         std::int64_t, const char*, double*);
     [[nodiscard]] NativeCallbackStatus FindEntityFromManaged(
@@ -448,6 +451,7 @@ struct CSharpScriptHost::Impl
     static int GetConfigurationStringCallback(
         std::int64_t, const char*, char*, int) noexcept;
     static int QueryInputCallback(std::int64_t, const char*, int, int*) noexcept;
+    static int GetInputVectorCallback(std::int64_t, const char*, float*) noexcept;
     static int GetInputValueCallback(std::int64_t, const char*, double*) noexcept;
     static int FindEntityCallback(std::int64_t, const char*, std::int64_t*) noexcept;
     static int SetEntityActiveCallback(std::int64_t, std::int64_t, int) noexcept;

@@ -8,6 +8,8 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <random>
+#include <limits>
+#include <cmath>
 
 namespace
 {
@@ -482,5 +484,155 @@ TEST(InputContextTests, ExclusiveMapStopsLegacyMovementAxes)
     manager.Update(4);
     EXPECT_NE(manager.GetCurrentFrame().move.y, 0.f);
     manager.Shutdown();
+}
+
+TEST(InputAxisTests, RadialResponsePreservesDirectionAndRejectsInvalidSamples)
+{
+    AxisProcessor processor{0.2f, 0.8f, 2.f, true, false};
+    EXPECT_FLOAT_EQ(processor.Apply(0.12f, 0.16f).LengthSquared(), 0.f);
+    const auto sample = processor.Apply(0.3f, -0.4f);
+    EXPECT_NEAR(sample.x, -0.15f, 1e-6f);
+    EXPECT_NEAR(sample.y, -0.20f, 1e-6f);
+    EXPECT_NEAR(processor.Apply(1.f, 1.f).LengthSquared(), 1.f, 1e-6f);
+    EXPECT_EQ(processor.Apply(std::numeric_limits<float>::infinity()).x, 0.f);
+    EXPECT_EQ(processor.Apply(std::numeric_limits<float>::quiet_NaN(), 1.f).y, 0.f);
+    processor.saturation = processor.deadZone;
+    EXPECT_FALSE(processor.Valid());
+    EXPECT_EQ(processor.Apply(1.f).x, 0.f);
+}
+
+TEST(InputAxisTests, KeyboardCompositesCancelOppositesAndNormalizeDiagonals)
+{
+    InputActionSet map;
+    constexpr auto type = ActionValueType::Axis2D;
+    for (const auto& [key, direction] : {std::pair{"D", "PositiveX"}, {"Right", "PositiveX"},
+                                        {"A", "NegativeX"}, {"W", "NegativeY"}})
+    {
+        const auto source = ParseAxisBinding(type, "Keyboard", key, direction);
+        ASSERT_TRUE(source);
+        ASSERT_TRUE(map.BindAxis("Move", type, *source));
+    }
+    EXPECT_FALSE(map.Bind("Move", KeyCode::F));
+    EXPECT_FALSE(map.Bind("Other", KeyCode::W));
+    EXPECT_FALSE(map.Axis("Missing"));
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::D, true, false, {}, 1}, {KeyCode::Right, true, false, {}, 2},
+                {KeyCode::W, true, false, {}, 3}};
+    map.Advance(raw);
+    EXPECT_NEAR(map.Axis("Move")->x, 0.707107f, 1e-6f);
+    EXPECT_NEAR(map.Axis("Move")->y, -0.707107f, 1e-6f);
+    EXPECT_TRUE(map.Presses().empty());
+    EXPECT_TRUE(map.Held().empty());
+    raw.keys = {{KeyCode::A, true, false, {}, 4}};
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->x, 0.f);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->y, -1.f);
+    map.Cancel();
+    EXPECT_FLOAT_EQ(map.Axis("Move")->LengthSquared(), 0.f);
+    EXPECT_TRUE(map.Released().empty());
+}
+
+TEST(InputAxisTests, TriggerAndSignedAxisStayDistinctAndStableAcrossPolls)
+{
+    InputActionSet map;
+    constexpr auto type = ActionValueType::Axis1D;
+    const AxisProcessor linear{0.f};
+    ASSERT_TRUE(map.BindAxis("Speed", type,
+        ParseAxisBinding(type, "Gamepad", "RightTrigger", "", linear).value()));
+    ASSERT_TRUE(map.BindAxis("Steer", type,
+        ParseAxisBinding(type, "Gamepad", "LeftX", "", linear).value()));
+    EXPECT_FALSE(ParseAxisBinding(type, "Gamepad", "LeftStick", ""));
+    EXPECT_FALSE(ParseAxisBinding(type, "Keyboard", "D", "PositiveY"));
+    EXPECT_FALSE(ParseAxisBinding(ActionValueType::Axis2D, "Gamepad", "LeftX", ""));
+    RawInputFrame raw;
+    raw.gamepadAxes = {{7, GamepadAxis::RightTrigger, 0.375f, 1}, {7, GamepadAxis::LeftX, -0.6f, 2}};
+    map.Advance(raw);
+    map.Advance({});
+    EXPECT_FLOAT_EQ(map.Axis("Speed")->x, 0.375f);
+    EXPECT_FLOAT_EQ(map.Axis("Steer")->x, -0.6f);
+    EXPECT_EQ(map.PreferredDevice(), "Gamepad");
+    raw.gamepadAxes = {{7, GamepadAxis::RightTrigger, -0.4f, 3},
+                       {7, GamepadAxis::LeftX, std::numeric_limits<float>::quiet_NaN(), 4}};
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Speed")->x, 0.f);
+    EXPECT_FLOAT_EQ(map.Axis("Steer")->x, 0.f);
+}
+
+TEST(InputAxisTests, AStickNeverCombinesComponentsAcrossDevicesOrKeyboard)
+{
+    InputActionSet map;
+    constexpr auto type = ActionValueType::Axis2D;
+    ASSERT_TRUE(map.BindAxis("Move", type,
+        ParseAxisBinding(type, "Gamepad", "LeftStick", "", {0.f}).value()));
+    ASSERT_TRUE(map.BindAxis("Move", type, ParseAxisBinding(type, "Keyboard", "W", "NegativeY").value()));
+    EXPECT_FALSE(map.BindAxis("Overlapping", ActionValueType::Axis1D,
+        ParseAxisBinding(ActionValueType::Axis1D, "Gamepad", "LeftY", "").value()));
+    RawInputFrame raw;
+    raw.gamepadAxes = {{8, GamepadAxis::LeftY, 0.75f, 1}, {3, GamepadAxis::LeftX, -0.5f, 2}};
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->x, -0.5f);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->y, 0.f);
+    raw.Clear();
+    raw.keys = {{KeyCode::W, true, false, {}, 3}};
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->x, 0.f);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->y, -1.f);
+    raw.keys = {{KeyCode::W, false, false, {}, 4}};
+    raw.gamepadConnections = {{3, false, 5}};
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->x, 0.f);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->y, 0.75f);
+    raw.Clear();
+    raw.gamepadConnections = {{8, false, 6}};
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->LengthSquared(), 0.f);
+}
+
+TEST(InputAxisTests, ContextCaptureRequiresNeutralEvenWhenClosingWithinAFrame)
+{
+    InputActionSet map;
+    constexpr auto type = ActionValueType::Axis2D;
+    const auto stick = ParseAxisBinding(type, "Gamepad", "LeftStick", "").value();
+    ASSERT_TRUE(map.DefineContext("Menu", 50));
+    ASSERT_TRUE(map.BindAxis("Move", type, stick));
+    ASSERT_TRUE(map.BindAxis("Navigate", type, stick, "Menu"));
+    RawInputFrame raw;
+    raw.gamepadAxes = {{4, GamepadAxis::LeftX, 1.f, 1}};
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->x, 1.f);
+    ASSERT_TRUE(map.PushContext("Menu"));
+    map.Advance({});
+    EXPECT_FLOAT_EQ(map.Axis("Move")->x, 0.f);
+    EXPECT_FLOAT_EQ(map.Axis("Navigate")->x, 0.f);
+    raw.gamepadAxes = {{4, GamepadAxis::LeftX, 0.09f, 2}, {4, GamepadAxis::LeftX, -1.f, 3}};
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Navigate")->x, -1.f);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->x, 0.f);
+    ASSERT_TRUE(map.PopContext("Menu"));
+    map.Advance({});
+    EXPECT_FLOAT_EQ(map.Axis("Move")->x, 0.f);
+    map.Advance(raw);
+    EXPECT_FLOAT_EQ(map.Axis("Move")->x, -1.f);
+}
+
+TEST(InputAxisTests, SnapshotStickClaimsBothPhysicalComponents)
+{
+    auto game = std::make_shared<InputActionMap>("Game");
+    auto menu = std::make_shared<InputActionMap>("Menu");
+    game->Bind(interact, GamepadAxisChord{GamepadAxis::LeftY, 0.f, 1.f});
+    menu->Bind(confirm, GamepadAnalogChord{GamepadAxis::LeftX, GamepadAxis::LeftY, {0.f}});
+    InputActionMapStack stack;
+    stack.Push(game);
+    stack.Push(menu, 10);
+    InputState state;
+    state.gamepad.connected = true;
+    state.gamepad.SetAxis(GamepadAxis::LeftX, -0.3f);
+    state.gamepad.SetAxis(GamepadAxis::LeftY, 0.4f);
+    GameplayInputFrame frame;
+    frame.actions = stack.ResolveAll(state, 7);
+    ASSERT_EQ(frame.actions.size(), 1U);
+    EXPECT_FLOAT_EQ(frame.GetVector(confirm).x, -0.3f);
+    EXPECT_FLOAT_EQ(frame.GetVector(confirm).y, 0.4f);
+    EXPECT_FLOAT_EQ(frame.GetValue(interact), 0.f);
 }
 } // namespace

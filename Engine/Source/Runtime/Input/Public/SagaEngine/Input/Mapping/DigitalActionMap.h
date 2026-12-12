@@ -17,15 +17,28 @@ namespace SagaEngine::Input
 // deliberately absent from bindings and are resolved when events arrive.
 std::optional<DigitalControl> ParseDigitalControl(std::string_view device, std::string_view control);
 
-class DigitalActionMap
+enum class ActionValueType { Button, Axis1D, Axis2D };
+enum class AxisDirection { Analog, NegativeX, PositiveX, NegativeY, PositiveY };
+
+struct AxisBinding
+{
+    InputChord chord;
+    AxisDirection direction;
+};
+
+// The cooker and the runtime use the same physical control vocabulary.
+std::optional<AxisBinding> ParseAxisBinding(ActionValueType type, std::string_view device,
+    std::string_view control, std::string_view direction, AxisProcessor processor = {});
+
+class InputActionSet
 {
 public:
-    DigitalActionMap();
+    InputActionSet();
     // A stream owns its mutable bindings and activation history.
-    DigitalActionMap(const DigitalActionMap&) = delete;
-    DigitalActionMap& operator=(const DigitalActionMap&) = delete;
-    DigitalActionMap(DigitalActionMap&&) = default;
-    DigitalActionMap& operator=(DigitalActionMap&&) = default;
+    InputActionSet(const InputActionSet&) = delete;
+    InputActionSet& operator=(const InputActionSet&) = delete;
+    InputActionSet(InputActionSet&&) = default;
+    InputActionSet& operator=(InputActionSet&&) = default;
     bool DefineContext(std::string name, int priority, bool exclusive = false, bool enabled = false);
     bool PushContext(std::string_view name);
     bool PopContext(std::string_view name);
@@ -33,6 +46,9 @@ public:
     bool SetContextPriority(std::string_view name, int priority);
     bool Bind(std::string action, DigitalControl control, std::string_view context = {},
               bool consumeInput = true);
+    bool BindAxis(std::string action, ActionValueType type, AxisBinding binding,
+                  std::string_view context = {}, bool consumeInput = true);
+    [[nodiscard]] std::optional<AxisValue> Axis(std::string_view name) const;
     void Advance(const RawInputFrame& raw);
     void Cancel();
     // Append a synthetic tap without releasing a physical source already held.
@@ -56,10 +72,26 @@ private:
     std::map<std::string, Context, std::less<>> contexts_;
     InputActionMapStack stack_;
     InputActionResolver resolver_;
-    std::vector<std::string> names_;
+    struct AxisState
+    {
+        ActionValueType type;
+        AxisValue value{};
+        unsigned directions = 0;
+    };
+    struct Source
+    {
+        std::string name;
+        AxisState* axis = nullptr;
+        AxisDirection direction = AxisDirection::Analog;
+        AxisValue sample{};
+    };
+    std::map<std::string, AxisState, std::less<>> axes_;
+    std::vector<Source> sources_;
     std::vector<InputActionEvent> events_;
     std::vector<std::string> presses_;
     std::set<std::string> held_;
     std::set<std::string> released_;
 };
+// Preserve existing digital-only callers.
+using DigitalActionMap = InputActionSet;
 } // namespace SagaEngine::Input

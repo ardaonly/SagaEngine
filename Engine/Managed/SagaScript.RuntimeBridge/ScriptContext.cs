@@ -100,6 +100,15 @@ public sealed class ScriptInputPort
     public float Value(string actionId) =>
         TryGetValue(actionId, out var value) ? (float)value : 0f;
 
+    public System.Numerics.Vector2 Vector(string actionId) =>
+        TryGetVector(actionId, out var value) ? value : default;
+
+    public bool TryGetVector(string actionId, out System.Numerics.Vector2 value)
+    {
+        value = default;
+        return Host is not null && Host.TryGetInputVector(actionId, out value);
+    }
+
     public bool TryGetValue(string actionId, out double value)
     {
         value = 0;
@@ -664,8 +673,10 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, long*, int, float*, int> SetEntityPositions;
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, float*, float, long, long*, float*, int> Raycast;
 
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, float*, int> GetInputVector;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 6;
+    public const int CurrentVersion = 7;
 }
 
 /// <summary>Four-float entity properties; matches the native EntityVectorProperty.</summary>
@@ -923,8 +934,29 @@ internal unsafe sealed class NativeScriptHost
         }
     }
 
-    public bool TryGetInputValue(string actionId, out double value) =>
-        TryGetDouble(Callbacks.GetInputValue, actionId, out value);
+    public bool TryGetInputValue(string actionId, out double value)
+    {
+        value = default;
+        return !string.IsNullOrEmpty(actionId) && !actionId.Contains('\0') &&
+            TryGetDouble(Callbacks.GetInputValue, actionId, out value);
+    }
+
+    public bool TryGetInputVector(string actionId, out System.Numerics.Vector2 result)
+    {
+        result = default;
+        if (Callbacks.GetInputVector == null || string.IsNullOrEmpty(actionId) || actionId.Contains('\0'))
+            return false;
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(actionId, scratch);
+        float* values = stackalloc float[2];
+        fixed (byte* pointer = argument.Bytes)
+        {
+            if (Callbacks.GetInputVector(ContextHandle, pointer, values) != NativeCallbackStatus.Ok)
+                return false;
+        }
+        result = new(values[0], values[1]);
+        return true;
+    }
 
     public bool TrySetEntityActive(long entityHandle, bool active) =>
         Callbacks.SetEntityActive != null &&

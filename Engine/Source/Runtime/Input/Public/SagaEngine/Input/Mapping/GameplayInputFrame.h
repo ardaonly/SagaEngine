@@ -84,6 +84,13 @@ struct GameplayInputFrame
         return 0.f;
     }
 
+    [[nodiscard]] AxisValue GetVector(InputActionId id) const noexcept
+    {
+        for (auto it = actions.rbegin(); it != actions.rend(); ++it)
+            if (it->id == id && it->state == ActionState::Analog) return {it->value, it->valueY};
+        return {};
+    }
+
     void Clear() noexcept
     {
         actions.clear();

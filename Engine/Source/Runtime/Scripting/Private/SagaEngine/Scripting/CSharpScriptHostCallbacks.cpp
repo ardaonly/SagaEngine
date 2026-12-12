@@ -505,6 +505,22 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     return NativeCallbackStatus::Ok;
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::GetInputVectorFromManaged(
+    const std::int64_t contextHandle, const char* actionId, float* value)
+{
+    if (!actionId || !value) return NativeCallbackStatus::InvalidArgument;
+    auto* state = FindInstanceByContext(contextHandle);
+    if (!state) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityInput, "Input.GetVector"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!options.inputPort) return NativeCallbackStatus::WorldUnavailable;
+    const auto result = options.inputPort->GetVector(StateContext(*state), actionId);
+    if (!result.Succeeded()) return NativeCallbackStatus::OperationFailed;
+    value[0] = result.x;
+    value[1] = result.y;
+    return NativeCallbackStatus::Ok;
+}
+
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::GetInputValueFromManaged(
     const std::int64_t contextHandle, const char* actionId, double* value)
 {
@@ -1267,6 +1283,12 @@ int CSharpScriptHost::Impl::QueryInputCallback(
     const int state, int* value) noexcept
 {
     SAGA_CALLBACK_BODY(impl->QueryInputFromManaged(contextHandle, actionId, state, value))
+}
+
+int CSharpScriptHost::Impl::GetInputVectorCallback(
+    const std::int64_t contextHandle, const char* actionId, float* value) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->GetInputVectorFromManaged(contextHandle, actionId, value))
 }
 
 int CSharpScriptHost::Impl::GetInputValueCallback(

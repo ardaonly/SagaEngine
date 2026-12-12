@@ -120,6 +120,48 @@ def test_input_contexts_scope_conflicts_and_preserve_priority() -> None:
         assert compile_starter(project, output, "compile-inputs").returncode != 0
 
 
+def test_typed_input_rejects_inconsistent_bindings_and_processor_ranges() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        project = copy_starter(root)
+        path = project / "Input/Input.saga.json"
+        source = load(path)
+        trigger = {"device": "Gamepad", "control": "RightTrigger", "displayName": "Gamepad RightTrigger",
+                   "processor": {"deadZone": 0.1, "saturation": 0.9, "exponent": 2}}
+        axis = {"actionId": "Throttle", "displayName": "Throttle", "runtimeRole": "Gameplay",
+                "valueType": "Axis1D", "bindings": [trigger]}
+        source["actions"].append(axis)
+        output = root / "game"
+
+        def compile_inputs():
+            write_json(path, source)
+            return compile_starter(project, output, "compile-inputs").returncode
+
+        assert compile_inputs() == 0
+        for invalid in ({"deadZone": -0.1}, {"deadZone": 0.5, "saturation": 0.5},
+                        {"exponent": 0}, {"exponent": 9}, {"invertX": 1}, {"invertY": True},
+                        {"saturation": 1.1}, {"typo": True}):
+            trigger["processor"] = invalid
+            assert compile_inputs() != 0
+        del trigger["processor"]
+        for kind in ("Button", "Axis2D", "Vector"):
+            axis["valueType"] = kind
+            assert compile_inputs() != 0
+        axis["valueType"] = "Axis1D"
+        trigger.update(control="LeftX", displayName="Gamepad LeftX")
+        source["actions"].append({"actionId": "Move", "displayName": "Move", "runtimeRole": "Gameplay",
+            "valueType": "Axis2D", "bindings": [
+                {"device": "Gamepad", "control": "LeftStick", "displayName": "Gamepad LeftStick"}]})
+        assert compile_inputs() != 0
+        source["actions"].pop()
+        trigger.update(device="Keyboard", control="T", displayName="Keyboard T")
+        assert compile_inputs() != 0
+        trigger["direction"] = "NegativeY"
+        assert compile_inputs() != 0
+        trigger["direction"] = "NegativeX"
+        assert compile_inputs() == 0
+
+
 def test_input_multiple_devices_and_strict_controls() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
@@ -239,9 +281,13 @@ def test_arena_rush_assets_inputs_and_composite_ui_compile() -> None:
         assert len(ui["payload"]["inputLabelBindings"]) == 6
         input_artifact = artifact(root / "compile-inputs-first", "arena-rush.input")
         assert [item["actionId"] for item in input_artifact["payload"]["actions"]] == [
-            "Exit", "MoveBack", "MoveForward", "MoveLeft", "MoveRight",
-            "Restart", "Resume", "StartChallenge",
+            "Exit", "Move", "Restart", "Resume", "StartChallenge",
         ]
+        move = input_artifact["payload"]["actions"][1]
+        assert move["valueType"] == "Axis2D"
+        assert [b.get("direction") for b in move["bindings"][:4]] == [
+            "NegativeX", "PositiveX", "PositiveY", "NegativeY"]
+        assert move["bindings"][4]["processor"] == {"deadZone": 0.16, "saturation": 0.96, "exponent": 1.25}
 
 def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
     with tempfile.TemporaryDirectory() as temporary:
@@ -351,6 +397,7 @@ def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
 
 TESTS = (test_input_rebind_changes_only_input_artifact,
          test_input_contexts_scope_conflicts_and_preserve_priority,
+         test_typed_input_rejects_inconsistent_bindings_and_processor_ranges,
          test_input_multiple_devices_and_strict_controls,
          test_runtime_ui_set_is_deterministic_and_strict,
          test_runtime_ui_stylesheet_is_external_authority,

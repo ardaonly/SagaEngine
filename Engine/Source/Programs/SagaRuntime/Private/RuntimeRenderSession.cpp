@@ -225,7 +225,7 @@ void RuntimeRenderSession::Shutdown()
 bool RuntimeRenderSession::ShouldClose() const noexcept
 { return !impl_->window || impl_->window->ShouldClose(); }
 
-const Input::DigitalActionMap& RuntimeRenderSession::PollLogicalActions(
+const Input::InputActionSet& RuntimeRenderSession::PollLogicalActions(
     RuntimeScriptInputPort& port, const std::string_view injectedAction)
 {
     impl_->window->PollEvents();

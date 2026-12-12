@@ -2,6 +2,7 @@
 #include "SagaEngine/Input/Mapping/DigitalActionMap.h"
 
 #include <algorithm>
+#include <cmath>
 #include <type_traits>
 #include <utility>
 
@@ -50,7 +51,49 @@ std::optional<DigitalControl> ParseDigitalControl(std::string_view device, std::
     return Lookup(keys, name);
 }
 
-DigitalActionMap::DigitalActionMap()
+static InputChord DigitalChord(DigitalControl control)
+{
+    return std::visit([](auto key) -> InputChord
+    {
+        if constexpr (std::is_same_v<decltype(key), KeyCode>) return KeyChord{key};
+        else if constexpr (std::is_same_v<decltype(key), MouseButton>) return MouseButtonChord{key};
+        else return GamepadButtonChord{key};
+    }, control);
+}
+
+std::optional<AxisBinding> ParseAxisBinding(ActionValueType type, std::string_view device,
+    std::string_view control, std::string_view direction, AxisProcessor processor)
+{
+    if (type == ActionValueType::Button || !processor.Valid()) return {};
+    const bool vector = type == ActionValueType::Axis2D;
+    if (!vector && processor.invertY) return {};
+    if (const auto key = ParseDigitalControl(device, control))
+    {
+        AxisDirection component;
+        if (direction == "NegativeX") component = AxisDirection::NegativeX;
+        else if (direction == "PositiveX") component = AxisDirection::PositiveX;
+        else if (vector && direction == "NegativeY") component = AxisDirection::NegativeY;
+        else if (vector && direction == "PositiveY") component = AxisDirection::PositiveY;
+        else return {};
+        return AxisBinding{DigitalChord(*key), component};
+    }
+    if (device != "Gamepad" || !direction.empty()) return {};
+    using A = GamepadAxis;
+    GamepadAnalogChord chord{A::Unknown, A::Unknown, processor};
+    if (vector && control == "LeftStick") { chord.x = A::LeftX; chord.y = A::LeftY; }
+    else if (vector && control == "RightStick") { chord.x = A::RightX; chord.y = A::RightY; }
+    else if (vector) return {};
+    else if (control == "LeftX") chord.x = A::LeftX;
+    else if (control == "LeftY") chord.x = A::LeftY;
+    else if (control == "RightX") chord.x = A::RightX;
+    else if (control == "RightY") chord.x = A::RightY;
+    else if (control == "LeftTrigger") chord.x = A::LeftTrigger;
+    else if (control == "RightTrigger") chord.x = A::RightTrigger;
+    else return {};
+    return AxisBinding{chord, AxisDirection::Analog};
+}
+
+InputActionSet::InputActionSet()
 {
     // Unscoped v1 bindings live in an always-enabled base map.
     auto base = std::make_shared<InputActionMap>("");
@@ -58,14 +101,14 @@ DigitalActionMap::DigitalActionMap()
     stack_.Push(std::move(base));
 }
 
-bool DigitalActionMap::DefineContext(std::string name, int priority, bool exclusive, bool enabled)
+bool InputActionSet::DefineContext(std::string name, int priority, bool exclusive, bool enabled)
 {
     if (name.empty() || contexts_.contains(name)) return false;
     contexts_.emplace(name, Context{std::make_shared<InputActionMap>(name), priority, exclusive});
     return !enabled || PushContext(name);
 }
 
-bool DigitalActionMap::PushContext(std::string_view name)
+bool InputActionSet::PushContext(std::string_view name)
 {
     const auto found = contexts_.find(name);
     if (name.empty() || found == contexts_.end()) return false;
@@ -74,19 +117,19 @@ bool DigitalActionMap::PushContext(std::string_view name)
     return true;
 }
 
-bool DigitalActionMap::PopContext(std::string_view name)
+bool InputActionSet::PopContext(std::string_view name)
 {
     if (name.empty() || !contexts_.contains(name)) return false;
     stack_.Remove(name);
     return true;
 }
 
-bool DigitalActionMap::IsContextActive(std::string_view name) const
+bool InputActionSet::IsContextActive(std::string_view name) const
 {
     return stack_.Contains(name);
 }
 
-bool DigitalActionMap::SetContextPriority(std::string_view name, int priority)
+bool InputActionSet::SetContextPriority(std::string_view name, int priority)
 {
     const auto found = contexts_.find(name);
     if (name.empty() || found == contexts_.end()) return false;
@@ -95,7 +138,7 @@ bool DigitalActionMap::SetContextPriority(std::string_view name, int priority)
     return true;
 }
 
-bool DigitalActionMap::Bind(std::string action, DigitalControl control,
+bool InputActionSet::Bind(std::string action, DigitalControl control,
                             std::string_view context, bool consumeInput)
 {
     const auto target = contexts_.find(context);
@@ -103,58 +146,127 @@ bool DigitalActionMap::Bind(std::string action, DigitalControl control,
     if (action.empty() || std::visit([](auto key)
         { return key == decltype(key)::Unknown || key >= decltype(key)::COUNT; }, control))
         return false;
-    const auto chord = std::visit([](auto key) -> InputChord
-    {
-        if constexpr (std::is_same_v<decltype(key), KeyCode>) return KeyChord{key};
-        else if constexpr (std::is_same_v<decltype(key), MouseButton>) return MouseButtonChord{key};
-        else return GamepadButtonChord{key};
-    }, control);
+    const auto chord = DigitalChord(control);
 
     // Local IDs are dense and one-based. Names never become hashes or wire IDs.
-    const auto found = std::find(names_.begin(), names_.end(), action);
-    const auto id = static_cast<InputActionId>(found - names_.begin() + 1);
+    if (axes_.contains(action)) return false;
+    const auto found = std::find_if(sources_.begin(), sources_.end(),
+        [&](const Source& source) { return source.name == action; });
+    const auto id = static_cast<InputActionId>(found - sources_.begin() + 1);
     if (!target->second.map->BindExclusive(id, chord, consumeInput)) return false;
-    if (found == names_.end()) names_.push_back(std::move(action));
+    if (found == sources_.end()) sources_.push_back({std::move(action)});
     return true;
 }
 
-void DigitalActionMap::Publish()
+bool InputActionSet::BindAxis(std::string action, ActionValueType type, AxisBinding binding,
+                              std::string_view context, bool consumeInput)
+{
+    const auto target = contexts_.find(context);
+    if (target == contexts_.end() || action.empty() || type == ActionValueType::Button) return false;
+    const auto* analog = std::get_if<GamepadAnalogChord>(&binding.chord);
+    if (analog)
+    {
+        if (binding.direction != AxisDirection::Analog || !analog->processor.Valid() ||
+            analog->x == GamepadAxis::Unknown || analog->x >= GamepadAxis::COUNT ||
+            analog->y >= GamepadAxis::COUNT ||
+            (analog->y != GamepadAxis::Unknown) != (type == ActionValueType::Axis2D)) return false;
+        if (type == ActionValueType::Axis2D &&
+            !(analog->x == GamepadAxis::LeftX && analog->y == GamepadAxis::LeftY) &&
+            !(analog->x == GamepadAxis::RightX && analog->y == GamepadAxis::RightY)) return false;
+    }
+    else if (binding.direction == AxisDirection::Analog || binding.direction > AxisDirection::PositiveY ||
+             std::holds_alternative<GamepadAxisChord>(binding.chord) ||
+             (type == ActionValueType::Axis1D && (binding.direction == AxisDirection::NegativeY ||
+                                                 binding.direction == AxisDirection::PositiveY))) return false;
+    const auto existing = axes_.find(action);
+    if (existing != axes_.end() && existing->second.type != type) return false;
+    if (existing == axes_.end() && std::any_of(sources_.begin(), sources_.end(),
+        [&](const Source& source) { return source.name == action; })) return false;
+    const auto id = static_cast<InputActionId>(sources_.size() + 1);
+    if (!target->second.map->BindExclusive(id, binding.chord, consumeInput)) return false;
+    auto& state = axes_.try_emplace(action, AxisState{type}).first->second;
+    sources_.push_back({std::move(action), &state, binding.direction});
+    return true;
+}
+
+std::optional<AxisValue> InputActionSet::Axis(std::string_view name) const
+{
+    const auto found = axes_.find(name);
+    if (found == axes_.end()) return {};
+    return found->second.value;
+}
+
+void InputActionSet::Publish()
 {
     for (const auto& event : events_)
     {
-        const auto& name = names_.at(event.id - 1);
+        auto& source = sources_.at(event.id - 1);
+        if (source.axis)
+        {
+            source.sample = {event.value, event.valueY};
+            continue;
+        }
         if (event.state == ActionState::Pressed)
         {
-            held_.insert(name);
-            presses_.push_back(name);
+            held_.insert(source.name);
+            presses_.push_back(source.name);
         }
         else if (event.state == ActionState::Released)
         {
-            held_.erase(name);
-            released_.insert(name);
+            held_.erase(source.name);
+            released_.insert(source.name);
         }
     }
     events_.clear();
+    if (axes_.empty()) return;
+    for (auto& [_, axis] : axes_) axis.directions = 0;
+    // Opposite directions cancel. Multiple keys for one direction count once.
+    for (const auto& source : sources_)
+        if (source.axis && source.direction != AxisDirection::Analog && source.sample.x != 0.f)
+            source.axis->directions |= 1u << static_cast<unsigned>(source.direction);
+    for (auto& [_, axis] : axes_)
+    {
+        const auto active = [&](AxisDirection direction) {
+            return (axis.directions & (1u << static_cast<unsigned>(direction))) ? 1.f : 0.f;
+        };
+        auto& v = axis.value;
+        v.x = active(AxisDirection::PositiveX) - active(AxisDirection::NegativeX);
+        v.y = active(AxisDirection::PositiveY) - active(AxisDirection::NegativeY);
+        if (v.LengthSquared() > 1.f)
+        {
+            const float scale = 1.f / std::sqrt(v.LengthSquared());
+            v = {v.x * scale, v.y * scale};
+        }
+    }
+    // Never mix X from one device with Y from another. Strongest source wins.
+    for (const auto& source : sources_)
+        if (source.axis && source.direction == AxisDirection::Analog &&
+            source.sample.LengthSquared() > source.axis->value.LengthSquared())
+            source.axis->value = source.sample;
 }
 
-void DigitalActionMap::Cancel()
+void InputActionSet::Cancel()
 {
     presses_.clear();
     released_.clear();
+    for (auto& source : sources_) source.sample = {};
     resolver_.Cancel(0, events_);
     Publish();
 }
 
-void DigitalActionMap::Tap(DigitalControl control)
+void InputActionSet::Tap(DigitalControl control)
 {
     resolver_.Tap(stack_, control, 0, events_);
     Publish();
 }
 
-void DigitalActionMap::Advance(const RawInputFrame& raw)
+void InputActionSet::Advance(const RawInputFrame& raw)
 {
     presses_.clear();
     released_.clear();
+    if (!axes_.empty())
+        for (auto& source : sources_)
+            if (source.axis && source.direction == AxisDirection::Analog) source.sample = {};
     resolver_.Advance(stack_, raw, raw.frameIndex, events_);
     Publish();
 }

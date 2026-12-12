@@ -124,15 +124,28 @@ const SagaEngine::ECS::LocalLightComponent* RuntimeWorld::LocalLight(const std::
 
 bool RuntimeScriptInputPort::Configure(const Play::RuntimeInputMapArtifact& input)
 {
-    SagaEngine::Input::DigitalActionMap actions;
+    SagaEngine::Input::InputActionSet actions;
     decltype(primary_) primary;
+    decltype(vectors_) vectors;
     for (const auto& context : input.contexts)
         if (!actions.DefineContext(context.contextId, context.priority, context.exclusive, context.enabled))
             return false;
     for (const auto& action : input.actions)
     {
+        using namespace SagaEngine::Input;
+        if (action.valueType == "Axis2D") vectors.insert(action.actionId);
+        else if (action.valueType != "Button" && action.valueType != "Axis1D") return false;
         for (const auto& binding : action.bindings)
         {
+            if (action.valueType != "Button")
+            {
+                const auto type = action.valueType == "Axis2D" ? ActionValueType::Axis2D : ActionValueType::Axis1D;
+                const auto source = ParseAxisBinding(type, binding.device, binding.control, binding.direction,
+                    {binding.deadZone, binding.saturation, binding.exponent, binding.invertX, binding.invertY});
+                if (!source || !actions.BindAxis(action.actionId, type, *source, action.context, action.consumeInput))
+                    return false;
+                continue;
+            }
             const auto control = SagaEngine::Input::ParseDigitalControl(binding.device, binding.control);
             if (!control || !actions.Bind(action.actionId, *control, action.context, action.consumeInput))
                 return false;
@@ -143,13 +156,15 @@ bool RuntimeScriptInputPort::Configure(const Play::RuntimeInputMapArtifact& inpu
     }
     actions_ = std::move(actions);
     primary_ = std::move(primary);
+    vectors_ = std::move(vectors);
     Clear();
     return true;
 }
 
-const SagaEngine::Input::DigitalActionMap& RuntimeScriptInputPort::Poll(
+const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
     const SagaEngine::Input::RawInputFrame& raw, bool cancel, std::string_view injection)
 {
+    sampled_ = !cancel;
     if (cancel) actions_.Cancel();
     else actions_.Advance(raw);
     if (const auto it = primary_.find(injection); it != primary_.end()) actions_.Tap(it->second);
@@ -203,6 +218,7 @@ void RuntimeScriptInputPort::ClearEdges()
 
 void RuntimeScriptInputPort::Clear()
 {
+    sampled_ = false;
     ClearEdges();
     held_.clear();
 }
@@ -219,7 +235,7 @@ Scripting::ScriptStateBoolResult RuntimeScriptInputPort::Query(
     const Scripting::ScriptLogicalInputState state) const
 {
     Scripting::ScriptStateBoolResult result;
-    if (!Allowed(context, action)) return result;
+    if (!Allowed(context, action) || actions_.Axis(action)) return result;
     result.succeeded = true;
     result.value = state == Scripting::ScriptLogicalInputState::Pressed
         ? pressed_.contains(action)
@@ -232,9 +248,26 @@ Scripting::ScriptStateDoubleResult RuntimeScriptInputPort::GetValue(
     const Scripting::ScriptStateContext& context, const std::string& action) const
 {
     Scripting::ScriptStateDoubleResult result;
-    if (!Allowed(context, action)) return result;
+    if (!Allowed(context, action) || vectors_.contains(action)) return result;
     result.succeeded = true;
-    result.value = held_.contains(action) ? 1.0 : 0.0;
+    const auto axis = actions_.Axis(action);
+    result.value = axis ? (sampled_ ? axis->x : 0.0) : (held_.contains(action) ? 1.0 : 0.0);
+    return result;
+}
+
+Scripting::ScriptInputVectorResult RuntimeScriptInputPort::GetVector(
+    const Scripting::ScriptStateContext& context, const std::string& action) const
+{
+    Scripting::ScriptInputVectorResult result;
+    if (!Allowed(context, action) || !vectors_.contains(action)) return result;
+    const auto axis = actions_.Axis(action);
+    if (!axis) return result;
+    result.succeeded = true;
+    if (sampled_)
+    {
+        result.x = axis->x;
+        result.y = axis->y;
+    }
     return result;
 }
 

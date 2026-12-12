@@ -605,6 +605,56 @@ TEST(RuntimeScriptSessionTests, RejectsUndeclaredInputBeforeStartingHost)
     EXPECT_EQ(error->classification, "ScriptLoadFailure");
 }
 
+TEST(RuntimeScriptSessionTests, TypedSamplesSurviveTicksWithoutBecomingButtonPresses)
+{
+    using namespace SagaRuntimeApp;
+    using SagaEngine::Input::GamepadAxis;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    RuntimePlayArtifacts artifacts;
+    artifacts.launch.schemaVersion = 2;
+    artifacts.launch.namedActions.logicalId = "actions";
+    artifacts.launch.behaviors.logicalId = "behaviors";
+    artifacts.launch.capabilities.logicalId = "capabilities";
+    envelope.artifacts["actions"] = files.Write("actions.json", "{}");
+    envelope.artifacts["capabilities"] = files.Write("capabilities.json", "{}");
+    envelope.artifacts["behaviors"] = files.Write("behaviors.json",
+        R"({"schemaVersion":4,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
+        R"("inputAccesses":[{"key":"Move","operation":"GetVector","valueType":"Vector2"},)"
+        R"({"key":"Throttle","operation":"GetValue","valueType":"Double"}]}]})");
+    artifacts.input.actions.push_back({"Move", "Move", "Gameplay",
+        {{"Gamepad", "LeftStick", "LeftStick", "Gamepad LeftStick", "", 0.f}}, "", true, "Axis1D"});
+    artifacts.input.actions.push_back({"Throttle", "Throttle", "Gameplay",
+        {{"Gamepad", "RightTrigger", "RightTrigger", "Gamepad RightTrigger", "", 0.f}}, "", true, "Axis1D"});
+    RuntimeScriptContracts mismatch;
+    ASSERT_TRUE(mismatch.Read(envelope, artifacts));
+    artifacts.input.actions.front().valueType = "Axis2D";
+    RuntimeScriptContracts contracts;
+    ASSERT_FALSE(contracts.Read(envelope, artifacts));
+    RuntimeScriptInputPort port(std::move(contracts.inputReads));
+    ASSERT_TRUE(port.Configure(artifacts.input));
+    SagaEngine::Input::RawInputFrame raw;
+    raw.gamepadAxes = {{5, GamepadAxis::LeftX, 0.25f, 1}, {5, GamepadAxis::LeftY, -0.5f, 2},
+                       {5, GamepadAxis::RightTrigger, 0.375f, 3}};
+    EXPECT_TRUE(port.Poll(raw, false, "").Presses().empty());
+    SagaEngine::Scripting::ScriptStateContext caller{};
+    caller.behaviorId = "unrelated";
+    EXPECT_FALSE(port.GetVector(caller, "Move").succeeded);
+    caller.behaviorId = "game";
+    EXPECT_FALSE(port.GetVector(caller, "Throttle").succeeded);
+    EXPECT_FALSE(port.GetValue(caller, "Move").succeeded);
+    EXPECT_FALSE(port.Query(caller, "Throttle", SagaEngine::Scripting::ScriptLogicalInputState::Held).succeeded);
+    port.ClearEdges();
+    const auto move = port.GetVector(caller, "Move");
+    ASSERT_TRUE(move.succeeded);
+    EXPECT_FLOAT_EQ(move.x, 0.25f);
+    EXPECT_FLOAT_EQ(move.y, -0.5f);
+    EXPECT_DOUBLE_EQ(port.GetValue(caller, "Throttle").value, 0.375);
+    port.Poll({}, true, "");
+    EXPECT_FLOAT_EQ(port.GetVector(caller, "Move").y, 0.f);
+    EXPECT_DOUBLE_EQ(port.GetValue(caller, "Throttle").value, 0.0);
+}
+
 TEST(RuntimeScriptSessionTests, ContextPolicyIsScopedToBehaviorNameAndOperation)
 {
     using namespace SagaRuntimeApp;

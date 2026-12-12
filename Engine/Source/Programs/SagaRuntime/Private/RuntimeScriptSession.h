@@ -115,7 +115,7 @@ public:
     explicit RuntimeScriptInputPort(Policy policy, ContextPolicy contexts = {})
         : policy_(std::move(policy)), contexts_(std::move(contexts)) {}
     [[nodiscard]] bool Configure(const SagaRuntime::Play::RuntimeInputMapArtifact& input);
-    const SagaEngine::Input::DigitalActionMap& Poll(const SagaEngine::Input::RawInputFrame& raw,
+    const SagaEngine::Input::InputActionSet& Poll(const SagaEngine::Input::RawInputFrame& raw,
                                                     bool cancel, std::string_view injection);
     SagaEngine::Scripting::ScriptStateBoolResult Context(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&, Operation) override;
@@ -128,6 +128,8 @@ public:
     SagaEngine::Scripting::ScriptStateBoolResult Query(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&,
         SagaEngine::Scripting::ScriptLogicalInputState) const override;
+    SagaEngine::Scripting::ScriptInputVectorResult GetVector(
+        const SagaEngine::Scripting::ScriptStateContext&, const std::string&) const override;
     SagaEngine::Scripting::ScriptStateDoubleResult GetValue(
         const SagaEngine::Scripting::ScriptStateContext&,
         const std::string&) const override;
@@ -136,7 +138,9 @@ private:
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&) const;
     Policy policy_;
     ContextPolicy contexts_;
-    SagaEngine::Input::DigitalActionMap actions_;
+    SagaEngine::Input::InputActionSet actions_;
+    std::set<std::string> vectors_;
+    bool sampled_ = false;
     std::map<std::string, SagaEngine::Input::DigitalControl, std::less<>> primary_;
     std::set<std::string> pressed_;
     std::set<std::string> held_;

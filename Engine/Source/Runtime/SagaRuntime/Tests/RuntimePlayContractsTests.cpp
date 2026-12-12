@@ -81,7 +81,7 @@ CanonicalRuntimeLaunchManifest Launch()
     manifest.scriptSourceRevision = hash;
     manifest.scriptSourceSetHash = hash;
     manifest.runtimeBridge = {"runtime.bridge", hash,
-                              "NativeCallbackTable.v3+NamedAction.v1",
+                              "NativeCallbackTable.v7+NamedAction.v1",
                               "net10.0", "0.0.11", "TrustedEngineDistribution"};
     manifest.requiredRuntimeCapabilities = {"World.Transform.ReadWrite"};
     manifest.toolVersions = {{"sagapack", "0.0.11"}, {"sagascript", "0.0.11"}};
@@ -120,7 +120,7 @@ std::string RuntimeResultBytes(std::string session = "session",
 TEST(RuntimeLaunchCompatibilityTests, WrongRuntimeBridgeAbiIsRejectedByRuntimeContract)
 {
     auto launch = Launch();
-    launch.runtimeBridge.abi = "NativeCallbackTable.v1";
+    launch.runtimeBridge.abi = "NativeCallbackTable.v3+NamedAction.v1";
     const auto parsed = ParseCanonicalManifest(SerializeCanonical(launch));
     ASSERT_FALSE(parsed.Succeeded());
     EXPECT_TRUE(std::any_of(parsed.diagnostics.begin(), parsed.diagnostics.end(),
@@ -557,6 +557,47 @@ TEST(RuntimeInputMapArtifactLoaderTests, ValidatesContextReferencesAndScopedBind
     payload["contexts"][0]["priority"] = -10;
     EXPECT_TRUE(load().Succeeded());
     payload["actions"][0]["consumeInput"] = "false";
+    EXPECT_FALSE(load().Succeeded());
+    std::filesystem::remove_all(root);
+}
+
+TEST(RuntimeInputMapArtifactLoaderTests, ValidatesTypedSourcesAndPhysicalStickOverlap)
+{
+    const Json stick = {{"control", "LeftStick"}, {"device", "Gamepad"},
+        {"displayLabel", "LeftStick"}, {"displayName", "Gamepad LeftStick"},
+        {"processor", {{"deadZone", 0.2}, {"saturation", 0.95}, {"exponent", 2}, {"invertY", true}}}};
+    const Json key = {{"control", "W"}, {"device", "Keyboard"}, {"displayLabel", "W"},
+                      {"displayName", "Keyboard W"}, {"direction", "NegativeY"}};
+    Json payload = {{"inputMapId", "game.input"}, {"actions", Json::array({
+        {{"actionId", "Move"}, {"displayName", "Move"}, {"runtimeRole", "Gameplay"},
+         {"valueType", "Axis2D"}, {"bindings", Json::array({key, stick})}}})}};
+    const auto root = Temporary("typed-input");
+    const auto path = root / "input.json";
+    const auto load = [&] {
+        Write(path, ArtifactBytes("game.input", "runtime.input-map", payload));
+        return LoadRuntimeInputMapArtifact(path);
+    };
+    const auto result = load();
+    ASSERT_TRUE(result.Succeeded());
+    const auto& move = result.value->actions.front();
+    EXPECT_EQ(move.valueType, "Axis2D");
+    EXPECT_EQ(move.bindings.front().direction, "NegativeY");
+    EXPECT_FLOAT_EQ(move.bindings.back().exponent, 2.f);
+    EXPECT_TRUE(move.bindings.back().invertY);
+    auto& bindings = payload["actions"][0]["bindings"];
+    bindings[1]["processor"]["deadZone"] = 0.95;
+    EXPECT_FALSE(load().Succeeded());
+    bindings[1] = stick;
+    bindings[1]["processor"]["invertY"] = 1;
+    EXPECT_FALSE(load().Succeeded());
+    bindings[1] = stick;
+    bindings[0].erase("direction");
+    EXPECT_FALSE(load().Succeeded());
+    bindings[0] = key;
+    payload["actions"].push_back({{"actionId", "X"}, {"displayName", "X"},
+        {"runtimeRole", "Gameplay"}, {"valueType", "Axis1D"}, {"bindings", Json::array({
+            {{"control", "LeftX"}, {"device", "Gamepad"}, {"displayLabel", "LeftX"},
+             {"displayName", "Gamepad LeftX"}}})}});
     EXPECT_FALSE(load().Succeeded());
     std::filesystem::remove_all(root);
 }

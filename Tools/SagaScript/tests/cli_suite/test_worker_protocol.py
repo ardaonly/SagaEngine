@@ -137,6 +137,7 @@ def test_arena_rush_worker_aggregates_contract_only_surfaces() -> None:
         behaviors = json.loads(artifacts["scripts.behaviors"])["behaviors"]
         game = next(item for item in behaviors if "Gameplay.Input.Context" in item["capabilities"])
         assert "Gameplay.Input.Read" in game["capabilities"]
+        assert {"operation": "GetVector", "valueType": "Vector2", "key": "Move"} in game["inputAccesses"]
         assert {(access["operation"], access["key"]) for access in game["inputAccesses"]
                 if access["operation"].endswith("Context")} == {
             ("PushContext", "Pause"), ("PopContext", "Pause")}

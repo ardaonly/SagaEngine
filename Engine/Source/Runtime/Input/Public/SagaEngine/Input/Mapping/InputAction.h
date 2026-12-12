@@ -80,11 +80,39 @@ struct GamepadAxisChord
     float       direction   = 1.f;      ///< +1 or -1 for axis direction binding
 };
 
+struct AxisValue
+{
+    float x = 0.f;
+    float y = 0.f;
+    [[nodiscard]] float LengthSquared() const noexcept { return x * x + y * y; }
+};
+
+struct AxisProcessor
+{
+    float deadZone = 0.15f;
+    float saturation = 1.f;
+    float exponent = 1.f;
+    bool invertX = false;
+    bool invertY = false;
+
+    [[nodiscard]] bool Valid() const noexcept;
+    [[nodiscard]] AxisValue Apply(float x, float y = 0.f) const noexcept;
+};
+
+// A stick is one radial source. Its components must come from the same pad.
+struct GamepadAnalogChord
+{
+    GamepadAxis x;
+    GamepadAxis y = GamepadAxis::Unknown;
+    AxisProcessor processor{};
+};
+
 using InputChord = std::variant<
     KeyChord,
     MouseButtonChord,
     GamepadButtonChord,
-    GamepadAxisChord
+    GamepadAxisChord,
+    GamepadAnalogChord
 >;
 
 // Action Event
@@ -97,6 +125,7 @@ struct InputActionEvent
     ActionState   state   = ActionState::Pressed;
     float         value   = 0.f;   ///< [0,1] for digital, analog for axis
     uint32_t      tick    = 0;     ///< Simulation tick this event belongs to
+    float         valueY  = 0.f;   ///< Second component of a two-dimensional action
 };
 
 // Binding Entry

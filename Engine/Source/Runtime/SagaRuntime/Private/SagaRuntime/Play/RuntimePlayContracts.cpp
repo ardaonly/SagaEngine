@@ -300,7 +300,7 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
                               "runtimeCompatibility", "targetFramework", "trust"}) ||
         !NonEmptyString(bridge, "abi") || !NonEmptyString(bridge, "logicalReferenceId") ||
         !NonEmptyString(bridge, "targetFramework") || !NonEmptyString(bridge, "runtimeCompatibility") ||
-        bridge.value("abi", std::string{}) != "NativeCallbackTable.v3+NamedAction.v1" ||
+        bridge.value("abi", std::string{}) != "NativeCallbackTable.v7+NamedAction.v1" ||
         bridge.value("targetFramework", std::string{}) != "net10.0" ||
         bridge.value("runtimeCompatibility", std::string{}) != "0.0.11" ||
         bridge.value("trust", std::string{}) != "TrustedEngineDistribution" ||
@@ -973,7 +973,9 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
     }
     for (const auto& source : payload["actions"])
     {
-        if (!ExactFields(source, {"actionId", "bindings", "displayName", "runtimeRole", "context", "consumeInput"}) ||
+        if (!ExactFields(source, {"actionId", "bindings", "displayName", "runtimeRole", "context", "consumeInput", "valueType"}) ||
+            (source.contains("valueType") && source["valueType"] != "Button" &&
+             source["valueType"] != "Axis1D" && source["valueType"] != "Axis2D") ||
             (source.contains("context") && (!NonEmptyString(source, "context") ||
              !contextIds.contains(source["context"].get<std::string>()))) ||
             (source.contains("consumeInput") && !source["consumeInput"].is_boolean()) ||
@@ -989,11 +991,18 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
         action.runtimeRole = source["runtimeRole"].get<std::string>();
         action.context = source.value("context", std::string{});
         action.consumeInput = source.value("consumeInput", true);
+        action.valueType = source.value("valueType", "Button");
+        using namespace SagaEngine::Input;
+        const auto type = action.valueType == "Axis2D" ? ActionValueType::Axis2D :
+                          action.valueType == "Axis1D" ? ActionValueType::Axis1D : ActionValueType::Button;
+        if (type != ActionValueType::Button && source["bindings"].empty())
+            result.diagnostics.push_back(Error("Runtime.Input.BindingInvalid", "Axis has no bindings.", action.actionId));
         if (!actionIds.insert(action.actionId).second) result.diagnostics.push_back(Error(
             "Runtime.Input.ActionDuplicate", "Runtime input action ids must be unique.", action.actionId));
         for (const auto& binding : source["bindings"])
         {
-            if (!ExactFields(binding, {"control", "device", "displayLabel", "displayName"}) ||
+            if (!ExactFields(binding, {"control", "device", "displayLabel", "displayName", "direction", "processor"}) ||
+                (binding.contains("direction") && !NonEmptyString(binding, "direction")) ||
                 !NonEmptyString(binding, "device") || !NonEmptyString(binding, "control") ||
                 !NonEmptyString(binding, "displayLabel") ||
                 !NonEmptyString(binding, "displayName"))
@@ -1001,12 +1010,41 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
             RuntimePhysicalBinding value{binding["device"].get<std::string>(),
                 binding["control"].get<std::string>(), binding["displayLabel"].get<std::string>(),
                 binding["displayName"].get<std::string>()};
-            if (!SagaEngine::Input::ParseDigitalControl(value.device, value.control) ||
-                value.displayLabel != value.control ||
+            value.direction = binding.value("direction", "");
+            const bool digital = ParseDigitalControl(value.device, value.control).has_value();
+            if (binding.contains("processor"))
+            {
+                const auto& settings = binding["processor"];
+                if (digital || !ExactFields(settings, {"deadZone", "saturation", "exponent", "invertX", "invertY"}) ||
+                    (settings.contains("deadZone") && !settings["deadZone"].is_number()) ||
+                    (settings.contains("saturation") && !settings["saturation"].is_number()) ||
+                    (settings.contains("exponent") && !settings["exponent"].is_number()) ||
+                    (settings.contains("invertX") && !settings["invertX"].is_boolean()) ||
+                    (settings.contains("invertY") &&
+                        (type != ActionValueType::Axis2D || !settings["invertY"].is_boolean())))
+                    return ArtifactFailure<RuntimeInputMapArtifact>("Runtime.Input.ProcessorInvalid",
+                        "Invalid axis processor fields.", path);
+                value.deadZone = settings.value("deadZone", 0.15f);
+                value.saturation = settings.value("saturation", 1.f);
+                value.exponent = settings.value("exponent", 1.f);
+                value.invertX = settings.value("invertX", false);
+                value.invertY = settings.value("invertY", false);
+            }
+            const AxisProcessor processor{value.deadZone, value.saturation, value.exponent,
+                                          value.invertX, value.invertY};
+            const bool supported = type == ActionValueType::Button
+                ? digital && value.direction.empty()
+                : ParseAxisBinding(type, value.device, value.control, value.direction, processor).has_value();
+            if (!supported || value.displayLabel != value.control ||
                 value.displayName != value.device + " " + value.control)
                 result.diagnostics.push_back(Error("Runtime.Input.BindingUnsupported", "Physical device/control/display contract is unsupported.", action.actionId));
-            if (!physical.emplace(action.context, value.device, value.control).second)
-                result.diagnostics.push_back(Error("Runtime.Input.BindingAmbiguous", "Physical binding maps ambiguously.", value.displayName));
+            const auto claim = [&](std::string name) {
+                if (!physical.emplace(action.context, value.device, name).second)
+                    result.diagnostics.push_back(Error("Runtime.Input.BindingAmbiguous", "Physical binding maps ambiguously.", value.displayName));
+            };
+            if (value.control == "LeftStick") { claim("LeftX"); claim("LeftY"); }
+            else if (value.control == "RightStick") { claim("RightX"); claim("RightY"); }
+            else claim(value.control);
             action.bindings.push_back(std::move(value));
         }
         map.actions.push_back(std::move(action));

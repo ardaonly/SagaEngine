@@ -643,6 +643,7 @@ internal static class ProjectWorker
                                 "IsReleased" => ("Released", "Bool"),
                                 "TryGetValue" => ("GetValue", "Double"),
                                 "Value" => ("GetValue", "Double"),
+                                "Vector" or "TryGetVector" => ("GetVector", "Vector2"),
                                 _ => default,
                             };
                             if (access == default) continue;

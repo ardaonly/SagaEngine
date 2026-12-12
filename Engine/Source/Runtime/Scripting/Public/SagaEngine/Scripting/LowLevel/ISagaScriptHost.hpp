@@ -424,6 +424,12 @@ enum class ScriptInputContextOperation : std::uint8_t
     IsActive = 5,
 };
 
+struct ScriptInputVectorResult : ScriptHostOperationResult
+{
+    float x = 0.f;
+    float y = 0.f;
+};
+
 /// Runtime-owned logical input snapshot. Implementations whitelist action ids.
 class ISagaScriptInputPort
 {
@@ -436,6 +442,8 @@ public:
         ScriptLogicalInputState state) const = 0;
     [[nodiscard]] virtual ScriptStateDoubleResult GetValue(
         const ScriptStateContext&, const std::string& actionId) const = 0;
+    [[nodiscard]] virtual ScriptInputVectorResult GetVector(
+        const ScriptStateContext&, const std::string&) const { return {}; }
 };
 
 /// Generic runtime control requests, intentionally free of game-specific policy.

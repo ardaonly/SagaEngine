@@ -339,6 +339,12 @@ struct RuntimePhysicalBinding
     std::string control;
     std::string displayLabel;
     std::string displayName;
+    std::string direction;
+    float deadZone = 0.15f;
+    float saturation = 1.f;
+    float exponent = 1.f;
+    bool invertX = false;
+    bool invertY = false;
 };
 
 struct RuntimeInputAction
@@ -349,6 +355,7 @@ struct RuntimeInputAction
     std::vector<RuntimePhysicalBinding> bindings;
     std::string context;
     bool consumeInput = true;
+    std::string valueType = "Button";
 };
 
 struct RuntimeInputContext

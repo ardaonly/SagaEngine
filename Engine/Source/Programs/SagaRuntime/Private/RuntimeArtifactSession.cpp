@@ -31,7 +31,7 @@ void VerifyDependencies(const Play::ResolvedLocalLaunchEnvelope& envelope,
     std::vector<Play::RuntimeDiagnostic>& diagnostics,
     std::filesystem::path& nativeScriptLibrary)
 {
-    if (launch.runtimeBridge.abi != "NativeCallbackTable.v3+NamedAction.v1" ||
+    if (launch.runtimeBridge.abi != "NativeCallbackTable.v7+NamedAction.v1" ||
         launch.runtimeBridge.targetFramework != "net10.0")
     {
         diagnostics.push_back({"Runtime.Bridge.AbiMismatch",

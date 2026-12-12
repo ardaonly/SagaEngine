@@ -148,7 +148,7 @@ namespace SagaEngine::Scripting
             assembly.value("targetFramework", std::string{}) != request.targetFramework ||
             assembly.value("runtimeCompatibility", std::string{}) != request.runtimeCompatibility ||
             assembly.value("trust", std::string{}) != request.trust ||
-            request.runtimeBridgeAbi != "NativeCallbackTable.v3+NamedAction.v1")
+            request.runtimeBridgeAbi != "NativeCallbackTable.v7+NamedAction.v1")
         {
             fail(ScriptHostDiagnostics::RuntimeBridgeMismatch,
                  "RuntimeBridge identity, ABI, framework, runtime, or trust is inconsistent.");
@@ -333,7 +333,8 @@ namespace SagaEngine::Scripting
                     const bool supported =
                         ((context || operation == "Pressed" || operation == "Held" ||
                           operation == "Released") && valueType == "Bool") ||
-                        (operation == "GetValue" && valueType == "Double");
+                        (operation == "GetValue" && valueType == "Double") ||
+                        (operation == "GetVector" && valueType == "Vector2");
                     if (!access.is_object() || access.size() != 3 ||
                         !supported || key.empty() ||
                         !inputAccesses.emplace(operation, valueType, key).second ||

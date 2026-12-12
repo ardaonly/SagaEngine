@@ -733,6 +733,30 @@ internal static class ContentCompiler
         return result;
     }
 
+    private static bool ValidAxisProcessor(JsonElement settings, bool vector)
+    {
+        if (settings.ValueKind != JsonValueKind.Object) return false;
+        float deadZone = 0.15f, saturation = 1, exponent = 1;
+        foreach (var item in settings.EnumerateObject())
+        {
+            if (item.Name == "invertX" || (vector && item.Name == "invertY"))
+            {
+                if (item.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false;
+                continue;
+            }
+            if (item.Value.ValueKind != JsonValueKind.Number || !item.Value.TryGetSingle(out var number))
+                return false;
+            switch (item.Name)
+            {
+                case "deadZone": deadZone = number; break;
+                case "saturation": saturation = number; break;
+                case "exponent": exponent = number; break;
+                default: return false;
+            }
+        }
+        return deadZone >= 0 && deadZone < saturation && saturation <= 1 && exponent is >= 0.1f and <= 8;
+    }
+
     private static void CompileInput(string root, SagaProjectKit.Core.ProjectReference reference,
         List<(JsonObject Document, ContentCompileArtifact Entry)> artifacts,
         List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
@@ -800,7 +824,11 @@ internal static class ContentCompiler
         foreach (var action in actionArray.EnumerateArray())
         {
             RejectUnknown(action, path + "#action", ["actionId", "displayName", "runtimeRole", "bindings",
-                "context", "consumeInput"], diagnostics);
+                "context", "consumeInput", "valueType"], diagnostics);
+            var valueType = action.TryGetProperty("valueType", out _)
+                ? String(action, "valueType", path, diagnostics) : "Button";
+            if (valueType is not ("Button" or "Axis1D" or "Axis2D"))
+                diagnostics.Add(Error("Input.Action.ValueTypeInvalid", path, "Expected Button, Axis1D or Axis2D."));
             var contextId = action.TryGetProperty("context", out _)
                 ? String(action, "context", path, diagnostics) : "";
             if (action.TryGetProperty("context", out _) && !contextIds.Contains(contextId))
@@ -829,13 +857,33 @@ internal static class ContentCompiler
             }
             foreach (var binding in bindingArray.EnumerateArray())
             {
-                RejectUnknown(binding, actionId + "#binding", ["device", "control", "displayName"], diagnostics);
+                RejectUnknown(binding, actionId + "#binding",
+                    ["device", "control", "displayName", "direction", "processor"], diagnostics);
                 var device = String(binding, "device", actionId, diagnostics);
                 var control = String(binding, "control", actionId, diagnostics);
                 var physicalName = String(binding, "displayName", actionId, diagnostics);
-                if (!physicalBindings.Add((contextId, device, control)))
-                    diagnostics.Add(Error("Input.Binding.DuplicatePhysical", device + " " + control,
-                        "A physical binding may map to only one logical action per context."));
+                string[] slots = control switch
+                {
+                    "LeftStick" => ["LeftX", "LeftY"],
+                    "RightStick" => ["RightX", "RightY"],
+                    _ => [control],
+                };
+                foreach (var slot in slots)
+                    if (!physicalBindings.Add((contextId, device, slot)))
+                        diagnostics.Add(Error("Input.Binding.DuplicatePhysical", device + " " + slot,
+                            "A physical binding may map to only one logical action per context."));
+                var analog = device == "Gamepad" && (valueType switch
+                {
+                    "Axis1D" => control is "LeftX" or "LeftY" or "RightX" or "RightY" or "LeftTrigger" or "RightTrigger",
+                    "Axis2D" => control is "LeftStick" or "RightStick",
+                    _ => false,
+                });
+                var hasDirection = binding.TryGetProperty("direction", out _);
+                var direction = hasDirection ? String(binding, "direction", path, diagnostics) : "";
+                if (analog || valueType == "Button" ? hasDirection :
+                    !(direction is "NegativeX" or "PositiveX" ||
+                      (valueType == "Axis2D" && direction is "NegativeY" or "PositiveY")))
+                    diagnostics.Add(Error("Input.Binding.DirectionInvalid", path, "Only digital axis bindings require a matching direction."));
                 bool? supported = device switch
                 {
                     "Keyboard" => Regex.IsMatch(control,
@@ -848,7 +896,7 @@ internal static class ContentCompiler
                 };
                 if (supported is null)
                     diagnostics.Add(Error("Input.Binding.DeviceUnknown", actionId, $"Unknown input device: {device}."));
-                else if (!supported.Value)
+                else if (!supported.Value && !analog)
                     diagnostics.Add(Error("Input.Binding.ControlUnknown", actionId, $"Unknown {device} control: {control}."));
                 if (physicalName != $"{device} {control}")
                 {
@@ -862,7 +910,16 @@ internal static class ContentCompiler
                     ["displayLabel"] = control,
                     ["displayName"] = physicalName,
                 });
+                if (hasDirection) bindings[^1]["direction"] = direction;
+                if (binding.TryGetProperty("processor", out var settings))
+                {
+                    if (!analog || !ValidAxisProcessor(settings, valueType == "Axis2D"))
+                        diagnostics.Add(Error("Input.Binding.ProcessorInvalid", path, "Invalid analog processing parameters."));
+                    else bindings[^1]["processor"] = JsonNode.Parse(settings.GetRawText());
+                }
             }
+            if (valueType != "Button" && bindings.Count == 0)
+                diagnostics.Add(Error("Input.Binding.Missing", path, "Axis has no bindings."));
             actions.Add(new JsonObject
             {
                 ["actionId"] = actionId,
@@ -875,6 +932,7 @@ internal static class ContentCompiler
             });
             if (contextId.Length > 0) actions[^1]["context"] = contextId;
             if (!consume) actions[^1]["consumeInput"] = false;
+            if (valueType != "Button") actions[^1]["valueType"] = valueType;
         }
         if (diagnostics.Any(item => item.Severity == "Error" && item.Path.StartsWith(path, StringComparison.Ordinal)))
         {

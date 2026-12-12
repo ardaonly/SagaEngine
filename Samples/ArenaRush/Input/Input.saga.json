@@ -12,27 +12,21 @@
       "runtimeRole": "Gameplay"
     },
     {
-      "actionId": "MoveBack",
-      "bindings": [{ "control": "S", "device": "Keyboard", "displayName": "Keyboard S" }],
-      "displayName": "Move Back",
-      "runtimeRole": "Gameplay"
-    },
-    {
-      "actionId": "MoveForward",
-      "bindings": [{ "control": "W", "device": "Keyboard", "displayName": "Keyboard W" }],
-      "displayName": "Move Forward",
-      "runtimeRole": "Gameplay"
-    },
-    {
-      "actionId": "MoveLeft",
-      "bindings": [{ "control": "A", "device": "Keyboard", "displayName": "Keyboard A" }],
-      "displayName": "Move Left",
-      "runtimeRole": "Gameplay"
-    },
-    {
-      "actionId": "MoveRight",
-      "bindings": [{ "control": "D", "device": "Keyboard", "displayName": "Keyboard D" }],
-      "displayName": "Move Right",
+      "actionId": "Move",
+      "valueType": "Axis2D",
+      "bindings": [
+        { "control": "W", "device": "Keyboard", "displayName": "Keyboard W", "direction": "NegativeY" },
+        { "control": "S", "device": "Keyboard", "displayName": "Keyboard S", "direction": "PositiveY" },
+        { "control": "A", "device": "Keyboard", "displayName": "Keyboard A", "direction": "NegativeX" },
+        { "control": "D", "device": "Keyboard", "displayName": "Keyboard D", "direction": "PositiveX" },
+        {
+          "control": "LeftStick",
+          "device": "Gamepad",
+          "displayName": "Gamepad LeftStick",
+          "processor": { "deadZone": 0.16, "saturation": 0.96, "exponent": 1.25 }
+        }
+      ],
+      "displayName": "Move",
       "runtimeRole": "Gameplay"
     },
     {

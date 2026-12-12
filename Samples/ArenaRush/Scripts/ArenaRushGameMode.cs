@@ -188,19 +188,11 @@ public sealed class ArenaRushGameMode : SagaBehavior
     private void MovePlayer(float deltaTime)
     {
         if (player is null || !player.TryGetPosition(out var position)) return;
-        var x = (Context.Input.IsHeld("MoveRight") ? 1.0F : 0.0F) -
-                (Context.Input.IsHeld("MoveLeft") ? 1.0F : 0.0F);
-        var z = (Context.Input.IsHeld("MoveBack") ? 1.0F : 0.0F) -
-                (Context.Input.IsHeld("MoveForward") ? 1.0F : 0.0F);
-        if (x != 0 && z != 0)
-        {
-            x *= 0.70710678F;
-            z *= 0.70710678F;
-        }
+        var move = Context.Input.Vector("Move");
         player.TrySetPosition(
-            Math.Clamp(position.X + x * PlayerSpeed * deltaTime, -9.0F, 9.0F),
+            Math.Clamp(position.X + move.X * PlayerSpeed * deltaTime, -9.0F, 9.0F),
             position.Y,
-            Math.Clamp(position.Z + z * PlayerSpeed * deltaTime, -9.0F, 9.0F));
+            Math.Clamp(position.Z + move.Y * PlayerSpeed * deltaTime, -9.0F, 9.0F));
     }
 
     private void ResetWorld()

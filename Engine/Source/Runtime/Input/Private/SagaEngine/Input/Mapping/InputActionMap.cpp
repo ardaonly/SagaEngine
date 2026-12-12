@@ -5,6 +5,7 @@
 #include "SagaEngine/Input/Mapping/InputActionMap.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string_view>
 #include <type_traits>
 #include <tuple>
@@ -15,6 +16,12 @@ namespace SagaEngine::Input
 {
 namespace
 {
+    bool Overlaps(const GamepadAnalogChord& a, const GamepadAnalogChord& b) noexcept
+    {
+        return a.x == b.x || a.x == b.y ||
+               (a.y != GamepadAxis::Unknown && (a.y == b.x || a.y == b.y));
+    }
+
     /// Compare two input chords by value without requiring operator== in the header.
     [[nodiscard]] bool ChordsEqual(const InputChord& lhs, const InputChord& rhs) noexcept
     {
@@ -40,6 +47,10 @@ namespace
                 {
                     return a.button == b.button;
                 }
+                else if constexpr (std::is_same_v<A, GamepadAnalogChord>)
+                {
+                    return a.x == b.x && a.y == b.y;
+                }
                 else if constexpr (std::is_same_v<A, GamepadAxisChord>)
                 {
                     return a.axis == b.axis
@@ -59,6 +70,24 @@ namespace
 
 // ─── Binding Management ──────────────────────────────────────────────────────
 
+bool AxisProcessor::Valid() const noexcept
+{
+    return deadZone >= 0.f && deadZone < saturation && saturation <= 1.f &&
+           exponent >= 0.1f && exponent <= 8.f;
+}
+
+AxisValue AxisProcessor::Apply(float x, float y) const noexcept
+{
+    if (!Valid() || !std::isfinite(x) || !std::isfinite(y)) return {};
+    x = std::clamp(x, -1.f, 1.f);
+    y = std::clamp(y, -1.f, 1.f);
+    const float length = std::sqrt(x * x + y * y);
+    if (length <= deadZone) return {};
+    const float t = std::min((length - deadZone) / (saturation - deadZone), 1.f);
+    const float scale = (exponent == 1.f ? t : std::pow(t, exponent)) / length;
+    return {(invertX ? -x : x) * scale, (invertY ? -y : y) * scale};
+}
+
 InputActionMap::InputActionMap(std::string name)
     : m_name(std::move(name))
 {
@@ -72,7 +101,11 @@ void InputActionMap::Bind(InputActionId action, InputChord chord, bool consumeIn
 bool InputActionMap::BindExclusive(InputActionId action, InputChord chord, bool consumeInput)
 {
     if (std::any_of(m_bindings.begin(), m_bindings.end(),
-        [&](const InputBinding& binding) { return ChordsEqual(binding.chord, chord); }))
+        [&](const InputBinding& binding) {
+            const auto* a = std::get_if<GamepadAnalogChord>(&binding.chord);
+            const auto* b = std::get_if<GamepadAnalogChord>(&chord);
+            return a && b ? Overlaps(*a, *b) : ChordsEqual(binding.chord, chord);
+        }))
         return false;
     Bind(action, std::move(chord), consumeInput);
     return true;

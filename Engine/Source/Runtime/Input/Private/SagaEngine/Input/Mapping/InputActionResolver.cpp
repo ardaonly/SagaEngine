@@ -82,6 +82,11 @@ struct Routing
     bool switching;
     bool record;
 
+    void Neutral(size_t slot, InputActionId id)
+    {
+        std::erase(suppressed, Route{slot, id});
+    }
+
     bool Allow(size_t slot, InputActionId id)
     {
         const Route route{slot, id};
@@ -113,7 +118,37 @@ void Sample(Maps maps, PhysicalState physical, std::vector<InputActionId>& down,
             std::visit([&](const auto& chord)
             {
                 using T = std::decay_t<decltype(chord)>;
-                if constexpr (std::is_same_v<T, GamepadAxisChord>)
+                if constexpr (std::is_same_v<T, GamepadAnalogChord>)
+                {
+                    if (physical.previous) return;
+                    const auto x = Slot(chord.x);
+                    const auto y = Slot(chord.y);
+                    const bool pair = chord.y != GamepadAxis::Unknown;
+                    if (x == slotCount || (pair && y == slotCount)) return;
+                    const auto& pad = physical.state.gamepad;
+                    auto input = pad.GetAxis(chord.x);
+                    if (chord.x == GamepadAxis::LeftTrigger || chord.x == GamepadAxis::RightTrigger)
+                        input = std::max(0.f, input);
+                    const auto value = pad.connected
+                        ? chord.processor.Apply(input, pair ? pad.GetAxis(chord.y) : 0.f)
+                        : AxisValue{};
+                    if (value.LengthSquared() == 0.f)
+                    {
+                        if (routing) routing->Neutral(x, binding.id);
+                        return;
+                    }
+                    if (blocked.test(x) || (pair && blocked.test(y))) return;
+                    if (binding.consumeInput)
+                    {
+                        claims.set(x);
+                        if (pair) claims.set(y);
+                    }
+                    if (routing && !routing->Allow(x, binding.id)) return;
+                    if (preferred && (pressed == x || (pair && pressed == y))) *preferred = "Gamepad";
+                    if (analog)
+                        analog->push_back({binding.id, ActionState::Analog, value.x, tick, value.y});
+                }
+                else if constexpr (std::is_same_v<T, GamepadAxisChord>)
                 {
                     const size_t slot = Slot(chord.axis);
                     if (!analog || slot == slotCount || blocked.test(slot) ||
@@ -309,8 +344,11 @@ struct InputActionResolver::Poll
             }
             case Type::GamepadAxis: {
                 const auto& axis = raw.gamepadAxes.at(index);
-                if (axis.deviceId != kInvalidDeviceId)
-                    Pad(axis.deviceId).SetAxis(axis.axis, axis.value);
+                if (axis.deviceId == kInvalidDeviceId || Slot(axis.axis) == slotCount) break;
+                Pad(axis.deviceId).SetAxis(axis.axis, std::isfinite(axis.value) ? axis.value : 0.f);
+                MergePads();
+                // Visit intermediate neutral samples to rearm within a single poll.
+                if (stream.state_.gamepad.deviceId == axis.deviceId) Resolve(Slot(axis.axis));
                 break;
             }
             case Type::GamepadButton:
@@ -337,7 +375,8 @@ struct InputActionResolver::Poll
                 const auto slot = route.first;
                 if (slot < mouseBase) return !snapshot.Down(static_cast<KeyCode>(slot));
                 if (slot < padBase) return !snapshot.Down(static_cast<MouseButton>(slot - mouseBase));
-                return !snapshot.Down(static_cast<GamepadButton>(slot - padBase));
+                if (slot < axisBase) return !snapshot.Down(static_cast<GamepadButton>(slot - padBase));
+                return false; // Analog rearming uses the binding's own dead zone.
             });
         }
         else MergePads();
