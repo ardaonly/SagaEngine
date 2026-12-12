@@ -2,101 +2,100 @@
 
 #pragma once
 
+#include <SagaEngine/ECS/Components/LightComponents.h>
+#include <SagaEngine/Math/Transform.h>
 #include <SagaEngine/Scripting/CSharpScriptHost.hpp>
+#include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
+#include <SagaEngine/Simulation/WorldState.h>
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
+#include <array>
+#include <cstddef>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SagaRuntimeApp
 {
-class RuntimePhysicsSession;
 
-class RuntimeScriptWorld final : public SagaEngine::Scripting::ISagaScriptWorld
+/// Scene definition of one runtime entity: what it was authored with, which
+/// does not change while playing. Its live state (transform, active, visible,
+/// tint and light values) lives in the WorldState, behind RuntimeWorld.
+struct RuntimeEntityDefinition
+{
+    std::string entityId;
+    std::string name;
+    std::optional<std::string> parentEntityId;
+    std::optional<SagaRuntime::Play::RuntimeMeshRenderer> meshRenderer;
+    std::optional<SagaRuntime::Play::RuntimeScriptBehavior> scriptBehavior;
+    std::vector<SagaRuntime::Play::RuntimeScriptActionBinding> actionBindings;
+    std::optional<SagaRuntime::Play::RuntimeTriggerParticipant> triggerParticipant;
+    std::optional<SagaRuntime::Play::RuntimeTriggerVolume> triggerVolume;
+    std::vector<SagaRuntime::Play::RuntimeScriptEventBinding> eventBindings;
+    std::optional<SagaRuntime::Play::RuntimeRigidBody> rigidBody;
+    std::optional<SagaRuntime::Play::RuntimeCollider> collider;
+    bool primaryCamera = false;
+    double verticalFovDegrees = 60.0;
+    double nearClip = 0.1;
+    double farClip = 1000.0;
+};
+
+/// The world a Play session runs: one Simulation::WorldState holding every
+/// entity's live state, the script world over it, and the scene definitions.
+///
+/// Entities are addressed by index: scene entities first, in scene order,
+/// then the entities scripts create, in creation order. Index i has script
+/// handle i + 1. A destroyed entity keeps its index and definition but has no
+/// live state left: it reads as inactive and hidden and has no transform.
+class RuntimeWorld
 {
 public:
-    explicit RuntimeScriptWorld(SagaRuntime::Play::RuntimeSceneArtifact scene);
-    [[nodiscard]] SagaEngine::Scripting::ScriptEntityHandle Handle(std::string_view id) const;
-    [[nodiscard]] const SagaRuntime::Play::RuntimeSceneArtifact& Scene() const noexcept
-    { return scene_; }
-    [[nodiscard]] std::size_t EntityCount() const noexcept
-    { return scene_.entities.size(); }
+    explicit RuntimeWorld(const SagaRuntime::Play::RuntimeSceneArtifact& scene);
+    RuntimeWorld(const RuntimeWorld&) = delete;
+    RuntimeWorld& operator=(const RuntimeWorld&) = delete;
 
-    SagaEngine::Scripting::ScriptEntityCreateResult CreateEntity(const std::string& name) override;
-    SagaEngine::Scripting::ScriptHostOperationResult SetPosition(
-        SagaEngine::Scripting::ScriptEntityHandle entity,
-        SagaEngine::Scripting::ScriptVector3 position) override;
-    SagaEngine::Scripting::ScriptEntityPositionResult GetPosition(
-        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
-    SagaEngine::Scripting::ScriptEntityCreateResult FindEntity(
-        const std::string& stableId) const override;
-    SagaEngine::Scripting::ScriptHostOperationResult SetActive(
-        SagaEngine::Scripting::ScriptEntityHandle entity, bool active) override;
-    SagaEngine::Scripting::ScriptStateBoolResult GetActive(
-        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
-    SagaEngine::Scripting::ScriptHostOperationResult SetRotation(
-        SagaEngine::Scripting::ScriptEntityHandle entity,
-        SagaEngine::Scripting::ScriptQuaternion rotation) override;
-    SagaEngine::Scripting::ScriptEntityRotationResult GetRotation(
-        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
-    SagaEngine::Scripting::ScriptHostOperationResult SetScale(
-        SagaEngine::Scripting::ScriptEntityHandle entity,
-        SagaEngine::Scripting::ScriptVector3 scale) override;
-    SagaEngine::Scripting::ScriptEntityVector3Result GetScale(
-        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
-    SagaEngine::Scripting::ScriptHostOperationResult SetVisible(
-        SagaEngine::Scripting::ScriptEntityHandle entity, bool visible) override;
-    SagaEngine::Scripting::ScriptStateBoolResult GetVisible(
-        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
-    SagaEngine::Scripting::ScriptHostOperationResult SetColor(
-        SagaEngine::Scripting::ScriptEntityHandle entity,
-        SagaEngine::Scripting::ScriptColor color) override;
-    SagaEngine::Scripting::ScriptEntityColorResult GetColor(
-        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
-    /// Hides and deactivates the entity and invalidates its handle. Entities
-    /// stay in the scene list so other handles keep their meaning.
-    SagaEngine::Scripting::ScriptHostOperationResult DestroyEntity(
-        SagaEngine::Scripting::ScriptEntityHandle entity) override;
-    [[nodiscard]] bool Exists(SagaEngine::Scripting::ScriptEntityHandle entity) const override
-    { return LiveIndex(entity) < scene_.entities.size(); }
-    [[nodiscard]] bool IsDestroyed(std::size_t index) const noexcept
-    { return index < destroyed_.size() && destroyed_[index]; }
+    /// The script world over this world's WorldState; give it to the script host.
+    [[nodiscard]] SagaEngine::Scripting::WorldStateScriptWorld& Script() noexcept
+    { return script_; }
+    [[nodiscard]] const SagaEngine::Scripting::WorldStateScriptWorld& Script() const noexcept
+    { return script_; }
+    [[nodiscard]] const SagaEngine::Simulation::WorldState& State() const noexcept
+    { return state_; }
 
-    /// Physics calls from scripts go to this session; without one they fail.
-    void AttachPhysics(RuntimePhysicsSession* physics) noexcept { physics_ = physics; }
-    SagaEngine::Scripting::ScriptHostOperationResult SetPhysicsVector(
-        SagaEngine::Scripting::ScriptEntityHandle entity,
-        SagaEngine::Scripting::ScriptPhysicsVector kind,
-        SagaEngine::Scripting::ScriptVector3 value) override;
-    SagaEngine::Scripting::ScriptEntityVector3Result GetPhysicsVector(
-        SagaEngine::Scripting::ScriptEntityHandle entity,
-        SagaEngine::Scripting::ScriptPhysicsVector kind) const override;
-    SagaEngine::Scripting::ScriptHostOperationResult ApplyForce(
-        SagaEngine::Scripting::ScriptEntityHandle entity,
-        SagaEngine::Scripting::ScriptForceMode mode,
-        SagaEngine::Scripting::ScriptVector3 value) override;
-    SagaEngine::Scripting::ScriptRaycastResult Raycast(
-        SagaEngine::Scripting::ScriptVector3 origin,
-        SagaEngine::Scripting::ScriptVector3 direction, float maxDistance,
-        SagaEngine::Scripting::ScriptEntityHandle ignore) const override;
-    SagaEngine::Scripting::ScriptHostOperationResult SetLight(
-        SagaEngine::Scripting::ScriptEntityHandle entity,
-        const SagaEngine::Scripting::ScriptLight& light) override;
-    SagaEngine::Scripting::ScriptLightResult GetLight(
-        SagaEngine::Scripting::ScriptEntityHandle entity) const override;
+    /// Entities ever added, destroyed ones included.
+    [[nodiscard]] std::size_t EntityCount() const noexcept { return definitions_.size(); }
+    [[nodiscard]] const std::vector<RuntimeEntityDefinition>& Definitions() const noexcept
+    { return definitions_; }
 
-private:
-    /// Scene index of a live entity, or the entity count when the handle is
-    /// invalid or destroyed.
-    [[nodiscard]] std::size_t LiveIndex(
+    [[nodiscard]] SagaEngine::Scripting::ScriptEntityHandle Handle(std::string_view id) const
+    { return script_.Find(id); }
+    [[nodiscard]] static SagaEngine::Scripting::ScriptEntityHandle HandleAt(
+        std::size_t index) noexcept
+    { return SagaEngine::Scripting::ScriptEntityHandle{index + 1}; }
+    /// Index of a handle this world issued, destroyed entities included.
+    [[nodiscard]] std::optional<std::size_t> IndexOf(
         SagaEngine::Scripting::ScriptEntityHandle entity) const noexcept;
 
-    SagaRuntime::Play::RuntimeSceneArtifact scene_;
-    std::map<std::string, std::size_t> byId_;
-    std::vector<bool> destroyed_;
-    RuntimePhysicsSession* physics_ = nullptr;
+    // ── Live state by index ────────────────────────────────────────────
+
+    [[nodiscard]] bool IsDestroyed(std::size_t index) const noexcept
+    { return script_.IsDestroyed(HandleAt(index)); }
+    [[nodiscard]] bool IsActive(std::size_t index) const;
+    [[nodiscard]] bool IsVisible(std::size_t index) const;
+    /// Local transform; nullptr for a destroyed entity.
+    [[nodiscard]] const SagaEngine::Math::Transform* LocalTransform(std::size_t index) const;
+    [[nodiscard]] std::array<float, 4> Tint(std::size_t index) const;
+    [[nodiscard]] const SagaEngine::ECS::DirectionalLightComponent* DirectionalLight(
+        std::size_t index) const;
+    [[nodiscard]] const SagaEngine::ECS::LocalLightComponent* LocalLight(std::size_t index) const;
+
+private:
+    SagaEngine::Simulation::WorldState state_;
+    SagaEngine::Scripting::WorldStateScriptWorld script_{state_};
+    std::vector<RuntimeEntityDefinition> definitions_;
 };
 
 class RuntimeScriptInputPort final : public SagaEngine::Scripting::ISagaScriptInputPort

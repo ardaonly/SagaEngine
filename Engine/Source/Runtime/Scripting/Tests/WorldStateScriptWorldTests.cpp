@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include "SagaEngine/Scripting/WorldStateScriptWorld.hpp"
+
+#include "SagaEngine/ECS/Components/EntityStateComponent.h"
+#include "SagaEngine/ECS/Components/LightComponents.h"
+#include "SagaEngine/ECS/Components/TintComponent.h"
+#include "SagaEngine/ECS/Components/TransformComponent.h"
+#include "SagaEngine/ECS/ComponentRegistry.h"
+#include "SagaEngine/Simulation/WorldState.h"
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+#include <optional>
+
+namespace SagaEngine::Scripting
+{
+namespace
+{
+
+class RecordingPhysics final : public ISagaScriptPhysicsPort
+{
+public:
+    bool SetVector(ScriptEntityHandle entity, ScriptPhysicsVector, ScriptVector3 value) override
+    {
+        last = entity;
+        velocity = value;
+        return true;
+    }
+    std::optional<ScriptVector3> GetVector(ScriptEntityHandle, ScriptPhysicsVector) override
+    { return velocity; }
+    bool ApplyForce(ScriptEntityHandle entity, ScriptForceMode, ScriptVector3) override
+    {
+        last = entity;
+        return true;
+    }
+    std::optional<RayHit> Raycast(ScriptVector3, ScriptVector3, float, ScriptEntityHandle ignore) override
+    {
+        ignored = ignore;
+        return RayHit{ScriptEntityHandle{1}, {}, {0.0F, 1.0F, 0.0F}, 2.0F};
+    }
+
+    ScriptEntityHandle last;
+    ScriptEntityHandle ignored{99};
+    ScriptVector3 velocity{};
+};
+
+TEST(WorldStateScriptWorldTests, EntitiesAreWorldStateEntitiesWithStandardComponents)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto first = world.AddEntity("crate", "Crate");
+    const auto created = world.CreateEntity("Spark");
+    ASSERT_TRUE(created.Succeeded());
+    EXPECT_EQ(first.value, 1U);
+    EXPECT_EQ(created.entity.value, 2U);
+    EXPECT_EQ(world.HandleCount(), 2U);
+    EXPECT_EQ(state.EntityCount(), 2U);
+    EXPECT_EQ(world.StableId(created.entity), "runtime-entity-2");
+    EXPECT_EQ(world.Name(created.entity), "Spark");
+    EXPECT_EQ(world.Find("crate").value, first.value);
+    EXPECT_TRUE(world.FindEntity("runtime-entity-2").Succeeded());
+    EXPECT_FALSE(world.FindEntity("missing").Succeeded());
+
+    const auto& registry = ECS::ComponentRegistry::Instance();
+    EXPECT_EQ(registry.GetId<ECS::TransformComponent>(), ECS::TransformComponent::kTypeId);
+    EXPECT_EQ(registry.GetId<ECS::EntityStateComponent>(), ECS::EntityStateComponent::kTypeId);
+    EXPECT_EQ(registry.GetId<ECS::TintComponent>(), ECS::TintComponent::kTypeId);
+    const auto ecs = world.EcsEntity(first);
+    ASSERT_TRUE(ecs.has_value());
+    EXPECT_NE(state.GetComponent<ECS::TransformComponent>(ecs->id), nullptr);
+    EXPECT_NE(state.GetComponent<ECS::EntityStateComponent>(ecs->id), nullptr);
+    EXPECT_NE(state.GetComponent<ECS::TintComponent>(ecs->id), nullptr);
+}
+
+TEST(WorldStateScriptWorldTests, ScriptCallsChangeComponentsInTheWorldState)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto entity = world.AddEntity("door", "Door");
+    const auto id = world.EcsEntity(entity)->id;
+
+    ASSERT_TRUE(world.SetPosition(entity, {1.0F, 2.0F, 3.0F}).Succeeded());
+    ASSERT_TRUE(world.SetRotation(entity, {0.0F, 1.0F, 0.0F, 0.0F}).Succeeded());
+    ASSERT_TRUE(world.SetScale(entity, {2.0F, 2.0F, 2.0F}).Succeeded());
+    ASSERT_TRUE(world.SetActive(entity, false).Succeeded());
+    ASSERT_TRUE(world.SetVisible(entity, false).Succeeded());
+    ASSERT_TRUE(world.SetColor(entity, {0.5F, 0.5F, 0.5F, 1.0F}).Succeeded());
+    const auto* transform = state.GetComponent<ECS::TransformComponent>(id);
+    EXPECT_FLOAT_EQ(transform->transform.position.z, 3.0F);
+    EXPECT_FLOAT_EQ(transform->transform.rotation.y, 1.0F);
+    EXPECT_FLOAT_EQ(transform->transform.scale.x, 2.0F);
+    EXPECT_TRUE(transform->dirty.IsDirty(ECS::TransformComponent::kPosition));
+    EXPECT_FALSE(state.GetComponent<ECS::EntityStateComponent>(id)->active);
+    EXPECT_FALSE(state.GetComponent<ECS::EntityStateComponent>(id)->visible);
+    EXPECT_FLOAT_EQ(state.GetComponent<ECS::TintComponent>(id)->rgba[0], 0.5F);
+    EXPECT_FALSE(world.GetActive(entity).value);
+    EXPECT_FLOAT_EQ(world.GetPosition(entity).position.y, 2.0F);
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(world.SetPosition(entity, {nan, 0.0F, 0.0F}).Succeeded());
+    EXPECT_FLOAT_EQ(world.GetPosition(entity).position.x, 1.0F);
+    // An entity without a light refuses light calls.
+    EXPECT_FALSE(world.GetLight(entity).Succeeded());
+    EXPECT_FALSE(world.SetLight(entity, {}).Succeeded());
+}
+
+TEST(WorldStateScriptWorldTests, DestroyRemovesTheEntityAndInvalidatesItsHandle)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto entity = world.AddEntity("door", "Door");
+    ASSERT_TRUE(world.DestroyEntity(entity).Succeeded());
+    EXPECT_EQ(state.EntityCount(), 0U);
+    EXPECT_FALSE(world.Exists(entity));
+    EXPECT_TRUE(world.IsDestroyed(entity));
+    EXPECT_FALSE(world.EcsEntity(entity).has_value());
+    const auto position = world.GetPosition(entity);
+    EXPECT_FALSE(position.Succeeded());
+    ASSERT_EQ(position.diagnostics.size(), 1U);
+    EXPECT_EQ(position.diagnostics[0].diagnostic.code.value,
+              ScriptHostDiagnostics::InvalidEntityHandle);
+
+    // A reused WorldState id does not bring the old handle back.
+    const auto next = world.AddEntity("crate", "Crate");
+    EXPECT_FALSE(world.Exists(entity));
+    EXPECT_TRUE(world.Exists(next));
+    EXPECT_EQ(world.Find("door").value, entity.value);
+}
+
+TEST(WorldStateScriptWorldTests, PhysicsGoesThroughThePortOnlyForLiveEntities)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto entity = world.AddEntity("crate", "Crate");
+    const auto gone = world.AddEntity("gone", "Gone");
+    ASSERT_TRUE(world.DestroyEntity(gone).Succeeded());
+    EXPECT_FALSE(world.SetPhysicsVector(entity, ScriptPhysicsVector::Velocity, {1.0F, 0.0F, 0.0F})
+                     .Succeeded());  // no port attached
+
+    RecordingPhysics physics;
+    world.AttachPhysics(&physics);
+    ASSERT_TRUE(world.SetPhysicsVector(entity, ScriptPhysicsVector::Velocity, {1.0F, 0.0F, 0.0F})
+                    .Succeeded());
+    EXPECT_EQ(physics.last.value, entity.value);
+    EXPECT_FLOAT_EQ(world.GetPhysicsVector(entity, ScriptPhysicsVector::Velocity).value.x, 1.0F);
+    EXPECT_FALSE(world.ApplyForce(gone, ScriptForceMode::Impulse, {}).Succeeded());
+
+    const auto ray = world.Raycast({}, {0.0F, -1.0F, 0.0F}, 10.0F, gone);
+    ASSERT_TRUE(ray.Succeeded());
+    EXPECT_TRUE(ray.hit);
+    EXPECT_FALSE(physics.ignored.IsValid());  // a destroyed entity is not skipped
+    EXPECT_FALSE(world.Raycast({}, {}, 10.0F, {}).Succeeded());  // zero direction
+}
+
+TEST(WorldStateScriptWorldTests, LightsKeepTheirKindAndValidateValues)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto sun = world.AddEntity("sun", "Sun");
+    ASSERT_TRUE(world.Set(sun, ECS::DirectionalLightComponent{{1.0F, 1.0F, 1.0F}, 1.0F, true}));
+    ScriptLight light;
+    light.color = {0.2F, 0.4F, 0.6F, 1.0F};
+    light.intensity = 3.0F;
+    ASSERT_TRUE(world.SetLight(sun, light).Succeeded());
+    const auto read = world.GetLight(sun);
+    ASSERT_TRUE(read.Succeeded());
+    EXPECT_FLOAT_EQ(read.light.color.b, 0.6F);
+    EXPECT_FLOAT_EQ(read.light.intensity, 3.0F);
+    EXPECT_TRUE(world.Get<ECS::DirectionalLightComponent>(sun)->castsShadows);
+    light.intensity = -1.0F;
+    EXPECT_FALSE(world.SetLight(sun, light).Succeeded());
+
+    const auto bulb = world.AddEntity("bulb", "Bulb");
+    ASSERT_TRUE(world.Set(bulb, ECS::LocalLightComponent{}));
+    light.intensity = 1.0F;
+    light.range = 0.0F;
+    EXPECT_FALSE(world.SetLight(bulb, light).Succeeded());  // a point light needs a range
+    light.range = 5.0F;
+    ASSERT_TRUE(world.SetLight(bulb, light).Succeeded());
+    EXPECT_FLOAT_EQ(world.GetLight(bulb).light.range, 5.0F);
+}
+
+} // namespace
+} // namespace SagaEngine::Scripting

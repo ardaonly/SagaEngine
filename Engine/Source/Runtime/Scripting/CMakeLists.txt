@@ -74,4 +74,5 @@ saga_register_module_tests(Scripting
     SOURCES
         Tests/BehaviorBackendTests.cpp
         Tests/ScriptLifecycleServiceTests.cpp
+        Tests/WorldStateScriptWorldTests.cpp
 )

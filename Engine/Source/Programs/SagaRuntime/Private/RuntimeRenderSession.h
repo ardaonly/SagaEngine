@@ -17,7 +17,7 @@ namespace SagaEngine::Render::Backend { class IRenderOverlaySubmission; }
 
 namespace SagaRuntimeApp
 {
-class RuntimeScriptWorld;
+class RuntimeWorld;
 class RuntimeUiSession;
 struct RuntimeEvidenceCaptureRequest;
 struct RuntimeEvidenceCaptureRecord;
@@ -25,7 +25,7 @@ struct RuntimeEvidenceCaptureRecord;
 class RuntimeRenderSession final
 {
 public:
-    RuntimeRenderSession(RuntimeScriptWorld& world,
+    RuntimeRenderSession(RuntimeWorld& world,
         const std::map<std::string, std::filesystem::path>& artifacts,
         std::vector<SagaRuntime::Play::RuntimeDiagnostic>& diagnostics,
         std::filesystem::path capturePath);

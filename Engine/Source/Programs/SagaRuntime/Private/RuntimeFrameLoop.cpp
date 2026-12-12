@@ -358,7 +358,8 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 "ScriptLoadFailure");
         }
     }
-    RuntimeScriptWorld world(*sceneResult.value);
+    RuntimeWorld world(*sceneResult.value);
+    auto& scriptWorld = world.Script();
     RuntimeStateStore stateStore(stateWrites);
     RuntimeScriptInputPort inputPort(std::move(inputReads));
     RuntimeExitPort exitPort;
@@ -367,7 +368,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         hostOptions.runtimeBridgeAssembly =
             envelope.artifacts.at(launch.runtimeBridge.logicalReferenceId);
     hostOptions.nativeScriptLibrary = nativeScriptLibrary;
-    hostOptions.world = &world;
+    hostOptions.world = &scriptWorld;
     hostOptions.statePort = &stateStore;
     hostOptions.grantStatePortAccess = true;
     hostOptions.inputPort = &inputPort;
@@ -575,7 +576,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         }
     }
 
-    for (const auto& entity : world.Scene().entities)
+    for (const auto& entity : world.Definitions())
     {
         if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) continue;
         const auto grants = behaviorCapabilities.find(entity.scriptBehavior->behaviorModuleId);
@@ -629,7 +630,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     }
 
     std::map<std::pair<std::string, std::string>, Scripting::ScriptInstanceHandle> instances;
-    for (const auto& entity : world.Scene().entities)
+    for (const auto& entity : world.Definitions())
     {
         if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) continue;
         const auto key = std::make_pair(entity.entityId, entity.scriptBehavior->behaviorModuleId);
@@ -697,12 +698,12 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     }
     RuntimeNamedActionTarget target(host, instances, std::move(methods));
     Play::ScriptActionBindingDispatcher dispatcher(target);
-    const auto bindingDiagnostics = dispatcher.Build(world.Scene());
+    const auto bindingDiagnostics = dispatcher.Build(*sceneResult.value);
     if (!bindingDiagnostics.empty())
         return structuredFailure(bindingDiagnostics.front().code,
             bindingDiagnostics.front().message, "ActionBindingFailure");
     Play::ScriptEventBindingDispatcher eventDispatcher(target);
-    const auto eventBindingDiagnostics = eventDispatcher.Build(world.Scene());
+    const auto eventBindingDiagnostics = eventDispatcher.Build(*sceneResult.value);
     if (!eventBindingDiagnostics.empty())
         return structuredFailure(eventBindingDiagnostics.front().code,
             eventBindingDiagnostics.front().message, "EventBindingFailure");
@@ -775,7 +776,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     if (challengeMicrogame)
     {
         std::string participantCategory;
-        for (const auto& entity : world.Scene().entities)
+        for (const auto& entity : world.Definitions())
             for (const auto& binding : entity.eventBindings)
                 if (binding.behaviorModuleId == challengeBehaviorId &&
                     binding.eventType == "TriggerEnter" &&
@@ -788,7 +789,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 }
         std::sort(collectibleEntityIds.begin(),
                   collectibleEntityIds.end());
-        for (const auto& entity : world.Scene().entities)
+        for (const auto& entity : world.Definitions())
             if (entity.triggerParticipant &&
                 entity.triggerParticipant->category == participantCategory)
             {
@@ -798,7 +799,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     }
     Json authoredChallengeConfiguration = Json::object();
     if (challengeMicrogame)
-        for (const auto& entity : world.Scene().entities)
+        for (const auto& entity : world.Definitions())
             if (entity.scriptBehavior &&
                 entity.scriptBehavior->behaviorModuleId == challengeBehaviorId)
             {
@@ -827,9 +828,9 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         if (snapshot && std::holds_alternative<std::string>(snapshot->value))
             observedPhases.push_back(std::get<std::string>(snapshot->value));
     };
-    const auto observedEntity = std::find_if(world.Scene().entities.begin(), world.Scene().entities.end(),
+    const auto observedEntity = std::find_if(world.Definitions().begin(), world.Definitions().end(),
         [](const auto& entity) { return !entity.actionBindings.empty(); });
-    const bool hasObservedEntity = observedEntity != world.Scene().entities.end();
+    const bool hasObservedEntity = observedEntity != world.Definitions().end();
     // Only the scripted smoke proof needs an action binding to observe; a scene
     // without scripts still plays.
     if (smokeInteractions && !hasObservedEntity)
@@ -839,7 +840,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     {
         if (hasObservedEntity)
         {
-            const auto position = world.GetPosition(world.Handle(observedEntity->entityId));
+            const auto position = scriptWorld.GetPosition(world.Handle(observedEntity->entityId));
             if (position.Succeeded()) observedHeights.push_back(position.position.y);
         }
         if (runtimePrompt != nullptr)
@@ -940,9 +941,9 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                     for (const auto& collectibleId : collectibleEntityIds)
                     {
                         const auto collectible =
-                            world.GetPosition(world.Handle(collectibleId));
+                            scriptWorld.GetPosition(world.Handle(collectibleId));
                         if (!collectible.Succeeded() ||
-                            !world.SetPosition(world.Handle(
+                            !scriptWorld.SetPosition(world.Handle(
                                 participantEntityId),
                                 collectible.position).Succeeded() || !tick(1))
                             return false;
@@ -981,13 +982,13 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                             ? std::get<std::int32_t>(snapshot->value)
                             : -1;
                     };
-                    const auto safePlayerPosition = world.GetPosition(
+                    const auto safePlayerPosition = scriptWorld.GetPosition(
                         world.Handle(participantEntityId));
-                    const auto firstCollectible = world.GetPosition(
+                    const auto firstCollectible = scriptWorld.GetPosition(
                         world.Handle(collectibleEntityIds.front()));
                     if (!safePlayerPosition.Succeeded() ||
                         !firstCollectible.Succeeded() ||
-                        !world.SetPosition(world.Handle(participantEntityId),
+                        !scriptWorld.SetPosition(world.Handle(participantEntityId),
                             firstCollectible.position).Succeeded() || !tick(1))
                         return structuredFailure(
                             "Runtime.Play.ArenaCollectFailed",
@@ -1005,7 +1006,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                     else
                     {
                         if (!collectRound() ||
-                            !world.SetPosition(world.Handle(
+                            !scriptWorld.SetPosition(world.Handle(
                                 participantEntityId),
                                 safePlayerPosition.position).Succeeded())
                             return structuredFailure(
@@ -1099,11 +1100,11 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 for (int cycle = 0;
                      restartCyclesPassed && cycle < 50; ++cycle)
                 {
-                    const auto collectible = world.GetPosition(
+                    const auto collectible = scriptWorld.GetPosition(
                         world.Handle(collectibleEntityIds.front()));
                     if (!dispatchAction("StartChallenge") || !tick(1) ||
                         !collectible.Succeeded() ||
-                        !world.SetPosition(world.Handle(participantEntityId),
+                        !scriptWorld.SetPosition(world.Handle(participantEntityId),
                             collectible.position).Succeeded() ||
                         !tick(1))
                     {
@@ -1290,10 +1291,10 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                         "ObservedStateMismatch");
                 }
                 const auto core =
-                    world.GetPosition(world.Handle(
+                    scriptWorld.GetPosition(world.Handle(
                         collectibleEntityIds[index]));
                 if (!core.Succeeded() ||
-                    !world.SetPosition(
+                    !scriptWorld.SetPosition(
                         world.Handle(participantEntityId),
                         core.position).Succeeded())
                 {

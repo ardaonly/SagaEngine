@@ -1,57 +1,188 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file WorldStateScriptWorld.hpp
-/// @brief Adapts Simulation::WorldState to the minimal SagaScript world facade.
+/// @brief The script world: SagaScript's view of the entities in a Simulation::WorldState.
+///
+/// This is the engine's one ISagaScriptWorld. Everything a script can read or
+/// change about an entity lives as components in the WorldState it wraps:
+///
+///   - TransformComponent        position, rotation, scale
+///   - EntityStateComponent      active, visible
+///   - TintComponent             RGBA tint
+///   - DirectionalLightComponent / LocalLightComponent   light values
+///
+/// The world adds a stable string id and a name to each entity, so scripts can
+/// find entities by the ids a scene was authored with, and it hands out script
+/// handles. Handles are issued in order, starting at 1, and are never reused:
+/// the n-th entity added or created has handle n. A destroyed entity is
+/// removed from the WorldState and its handle stops working.
+///
+/// Physics calls are passed to an optional ISagaScriptPhysicsPort; without
+/// one they fail.
 
 #pragma once
 
 #include "SagaEngine/Scripting/Namespace.hpp"
 #include "SagaEngine/Scripting/ISagaScriptHost.hpp"
 
-#include <cstdint>
-#include <string>
-#include <unordered_map>
+#include "SagaEngine/ECS/Entity.h"
+#include "SagaEngine/Simulation/WorldState.h"
 
-namespace SagaEngine::Simulation
-{
-class WorldState;
-}
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace SagaEngine::Scripting
 {
 
-/// Script-facing facade over the authoritative simulation WorldState.
+/// Physics behind the script world, addressed by script entity handle. The
+/// world has already checked that the entity is live and the values finite.
+class ISagaScriptPhysicsPort
+{
+public:
+    virtual ~ISagaScriptPhysicsPort() = default;
+
+    struct RayHit
+    {
+        ScriptEntityHandle entity;
+        ScriptVector3 point{};
+        ScriptVector3 normal{};
+        float distance = 0.0F;
+    };
+
+    [[nodiscard]] virtual bool SetVector(
+        ScriptEntityHandle entity, ScriptPhysicsVector kind, ScriptVector3 value) = 0;
+    [[nodiscard]] virtual std::optional<ScriptVector3> GetVector(
+        ScriptEntityHandle entity, ScriptPhysicsVector kind) = 0;
+    [[nodiscard]] virtual bool ApplyForce(
+        ScriptEntityHandle entity, ScriptForceMode mode, ScriptVector3 value) = 0;
+    /// `ignore` is invalid when no entity is skipped.
+    [[nodiscard]] virtual std::optional<RayHit> Raycast(ScriptVector3 origin,
+        ScriptVector3 direction, float maxDistance, ScriptEntityHandle ignore) = 0;
+};
+
 class WorldStateScriptWorld final : public ISagaScriptWorld
 {
 public:
+    /// Registers the standard components the world uses, if needed.
     explicit WorldStateScriptWorld(Simulation::WorldState& world);
 
-    [[nodiscard]] ScriptEntityCreateResult CreateEntity(
-        const std::string& name) override;
+    // ── Entities ───────────────────────────────────────────────────────────
+
+    /// Adds an entity with default transform, state and tint components and
+    /// returns its handle. When `stableId` is already taken the entity is
+    /// still added, but FindEntity keeps returning the first one.
+    ScriptEntityHandle AddEntity(std::string stableId, std::string name);
+
+    /// Called after each entity a script creates, with its handle.
+    void SetEntityCreatedListener(std::function<void(ScriptEntityHandle)> listener)
+    { entityCreated_ = std::move(listener); }
+
+    /// Number of handles issued so far, destroyed entities included.
+    [[nodiscard]] std::size_t HandleCount() const noexcept { return entities_.size(); }
+
+    /// Handle for a stable id, also when that entity was destroyed; invalid
+    /// when the id is unknown.
+    [[nodiscard]] ScriptEntityHandle Find(std::string_view stableId) const;
+
+    /// Stable id of a handle, destroyed entities included; empty for an
+    /// unknown handle.
+    [[nodiscard]] std::string_view StableId(ScriptEntityHandle entity) const noexcept;
+    /// Name given when the entity was added or created; empty for an unknown handle.
+    [[nodiscard]] std::string_view Name(ScriptEntityHandle entity) const noexcept;
+
+    [[nodiscard]] bool IsDestroyed(ScriptEntityHandle entity) const noexcept;
+
+    /// WorldState entity of a live handle.
+    [[nodiscard]] std::optional<ECS::EntityHandle> EcsEntity(
+        ScriptEntityHandle entity) const noexcept;
+
+    /// Component of a live entity, or nullptr.
+    template <typename T>
+    [[nodiscard]] const T* Get(ScriptEntityHandle entity) const
+    {
+        const auto ecs = EcsEntity(entity);
+        return ecs ? world_.GetComponent<T>(ecs->id) : nullptr;
+    }
+    template <typename T>
+    [[nodiscard]] T* Get(ScriptEntityHandle entity)
+    {
+        const auto ecs = EcsEntity(entity);
+        return ecs ? world_.GetComponent<T>(ecs->id) : nullptr;
+    }
+    /// Adds or replaces a component on a live entity; false when it is not live.
+    template <typename T>
+    bool Set(ScriptEntityHandle entity, const T& component)
+    {
+        const auto ecs = EcsEntity(entity);
+        if (!ecs) return false;
+        world_.AddComponent<T>(ecs->id, component);
+        return true;
+    }
+
+    [[nodiscard]] Simulation::WorldState& State() noexcept { return world_; }
+    [[nodiscard]] const Simulation::WorldState& State() const noexcept { return world_; }
+
+    void AttachPhysics(ISagaScriptPhysicsPort* physics) noexcept { physics_ = physics; }
+
+    // ── ISagaScriptWorld ───────────────────────────────────────────────────
+
+    /// Creates an entity with the stable id "runtime-entity-<handle>".
+    [[nodiscard]] ScriptEntityCreateResult CreateEntity(const std::string& name) override;
+    [[nodiscard]] ScriptEntityCreateResult FindEntity(const std::string& stableId) const override;
+    /// Removes the entity from the WorldState and invalidates its handle.
+    [[nodiscard]] ScriptHostOperationResult DestroyEntity(ScriptEntityHandle entity) override;
+    [[nodiscard]] bool Exists(ScriptEntityHandle entity) const override;
 
     [[nodiscard]] ScriptHostOperationResult SetPosition(
-        ScriptEntityHandle entity,
-        ScriptVector3 position) override;
+        ScriptEntityHandle entity, ScriptVector3 position) override;
+    [[nodiscard]] ScriptEntityPositionResult GetPosition(ScriptEntityHandle entity) const override;
+    [[nodiscard]] ScriptHostOperationResult SetRotation(
+        ScriptEntityHandle entity, ScriptQuaternion rotation) override;
+    [[nodiscard]] ScriptEntityRotationResult GetRotation(ScriptEntityHandle entity) const override;
+    [[nodiscard]] ScriptHostOperationResult SetScale(
+        ScriptEntityHandle entity, ScriptVector3 scale) override;
+    [[nodiscard]] ScriptEntityVector3Result GetScale(ScriptEntityHandle entity) const override;
 
-    [[nodiscard]] ScriptEntityPositionResult GetPosition(
-        ScriptEntityHandle entity) const override;
+    [[nodiscard]] ScriptHostOperationResult SetActive(ScriptEntityHandle entity, bool active) override;
+    [[nodiscard]] ScriptStateBoolResult GetActive(ScriptEntityHandle entity) const override;
+    [[nodiscard]] ScriptHostOperationResult SetVisible(ScriptEntityHandle entity, bool visible) override;
+    [[nodiscard]] ScriptStateBoolResult GetVisible(ScriptEntityHandle entity) const override;
+    [[nodiscard]] ScriptHostOperationResult SetColor(ScriptEntityHandle entity, ScriptColor color) override;
+    [[nodiscard]] ScriptEntityColorResult GetColor(ScriptEntityHandle entity) const override;
+
+    [[nodiscard]] ScriptHostOperationResult SetPhysicsVector(ScriptEntityHandle entity,
+        ScriptPhysicsVector kind, ScriptVector3 value) override;
+    [[nodiscard]] ScriptEntityVector3Result GetPhysicsVector(
+        ScriptEntityHandle entity, ScriptPhysicsVector kind) const override;
+    [[nodiscard]] ScriptHostOperationResult ApplyForce(ScriptEntityHandle entity,
+        ScriptForceMode mode, ScriptVector3 value) override;
+    [[nodiscard]] ScriptRaycastResult Raycast(ScriptVector3 origin, ScriptVector3 direction,
+        float maxDistance, ScriptEntityHandle ignore) const override;
+
+    [[nodiscard]] ScriptHostOperationResult SetLight(
+        ScriptEntityHandle entity, const ScriptLight& light) override;
+    [[nodiscard]] ScriptLightResult GetLight(ScriptEntityHandle entity) const override;
 
 private:
     struct EntityBinding
     {
-        std::uint32_t entityId = 0;
-        std::uint16_t version = 0;
+        ECS::EntityHandle ecs;
+        std::string stableId;
         std::string name;
+        bool destroyed = false;
     };
 
-    [[nodiscard]] const EntityBinding* Resolve(
-        ScriptEntityHandle entity) const noexcept;
-    [[nodiscard]] EntityBinding* Resolve(
-        ScriptEntityHandle entity) noexcept;
-    [[nodiscard]] bool IsAlive(const EntityBinding& binding) const noexcept;
+    [[nodiscard]] const EntityBinding* Live(ScriptEntityHandle entity) const noexcept;
 
     Simulation::WorldState& world_;
-    std::uint64_t nextEntityHandle_ = 1;
-    std::unordered_map<std::uint64_t, EntityBinding> entities_;
+    std::vector<EntityBinding> entities_;  ///< Index is handle value - 1.
+    std::map<std::string, ScriptEntityHandle, std::less<>> byStableId_;
+    std::function<void(ScriptEntityHandle)> entityCreated_;
+    ISagaScriptPhysicsPort* physics_ = nullptr;
 };
 
 } // namespace SagaEngine::Scripting

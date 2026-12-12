@@ -13,14 +13,14 @@
 
 namespace SagaRuntimeApp
 {
-class RuntimeScriptWorld;
+class RuntimeWorld;
 
 /// Deterministic overlap-set owner for verified scene trigger components.
 class RuntimeTriggerSession
 {
 public:
     RuntimeTriggerSession(
-        RuntimeScriptWorld& world,
+        RuntimeWorld& world,
         SagaRuntime::Play::ScriptEventBindingDispatcher& dispatcher)
         : world_(world), dispatcher_(dispatcher) {}
 
@@ -37,7 +37,7 @@ private:
     };
     std::optional<SagaEngine::Physics::PhysicsWorld> physics_;
     std::vector<EntityBodies> bodies_;
-    RuntimeScriptWorld& world_;
+    RuntimeWorld& world_;
     SagaRuntime::Play::ScriptEventBindingDispatcher& dispatcher_;
     std::set<std::pair<std::string, std::string>> overlaps_;
 };
