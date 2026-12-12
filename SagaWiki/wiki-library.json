@@ -50,6 +50,13 @@
         ]
       },
       {
+        "path": "Engine/Source/Runtime/Gameplay",
+        "pages": [
+          "reference-runtime-scripting",
+          "reference-world-simulation"
+        ]
+      },
+      {
         "path": "Engine/Source/Runtime/Input",
         "pages": [
           "reference-input-platform"

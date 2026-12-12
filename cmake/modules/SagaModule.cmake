@@ -406,6 +406,7 @@ function(saga_register_source_modules)
         Engine/Source/Runtime/Persistence/CMakeLists.txt
         Engine/Source/Runtime/Simulation/CMakeLists.txt
         Engine/Source/Runtime/World/CMakeLists.txt
+        Engine/Source/Runtime/Gameplay/CMakeLists.txt
         Engine/Source/Runtime/ServerAuthority/CMakeLists.txt
         Engine/Source/Runtime/SagaRuntime/CMakeLists.txt
         Engine/Source/Editor/EditorCore/CMakeLists.txt
