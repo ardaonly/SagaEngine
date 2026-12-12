@@ -8,11 +8,14 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
+#include <utility>
 
 class QComboBox;
 class QHBoxLayout;
 class QLabel;
+class QLineEdit;
 class QPlainTextEdit;
 class QScrollArea;
 class QSplitter;
@@ -83,6 +86,15 @@ public:
     void RenameBlock(const std::string& blockId, const std::string& current);
     /// Asks for a name, then moves a block into a new function and leaves a call in its place.
     void ExtractBlock(const std::string& blockId);
+    /// Puts a block's C# (its note included) on the clipboard.
+    void CopyBlock(const std::string& blockId);
+    /// Pastes the clipboard's C# as blocks: at `index` of `parentId`, or
+    /// where a palette block would go when no parent is given.
+    bool PasteClipboard(const std::string& parentId = {}, std::optional<int> index = {});
+    /// Asks for a block's note (the // lines above it in C#); an empty note removes it.
+    void EditNote(const std::string& blockId, const std::string& current);
+    /// Shows only palette blocks whose words, description or C# contain `text`.
+    void SetPaletteFilter(const QString& text);
 
 private:
     void Rebuild();
@@ -99,6 +111,9 @@ private:
         const std::string& ownerId, const std::vector<BehaviorBlockSlot>& inputs, int category, bool hat,
         bool editable);
     void ShowSelection();
+    /// Where a new block goes: after the selected block, inside a selected
+    /// container or event, or at the end of the first event.
+    [[nodiscard]] std::pair<std::string, std::optional<int>> InsertionPoint() const;
     void DropAt(const std::string& parentId, int index, const QByteArray& templateId, const QByteArray& blockId);
 
     BehaviorBlocksProjection projection_;
@@ -110,6 +125,8 @@ private:
     BlockDepth depth_ = BlockDepth::Mixed;
     bool moreControlOpen_ = false;
     std::string paletteCategory_;
+    QString paletteFilter_;
+    QLineEdit* paletteSearch_ = nullptr;
     std::string selected_;
     QString sourceName_;
     QComboBox* themeSelector_ = nullptr;

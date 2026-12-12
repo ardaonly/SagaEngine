@@ -6,7 +6,9 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
+#include <QCompleter>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
@@ -42,6 +44,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <tuple>
 
 namespace SagaEditor
 {
@@ -824,9 +827,24 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     auto* bodyLayout = new QHBoxLayout(body);
     bodyLayout->setContentsMargins(0, 0, 0, 0);
     bodyLayout->setSpacing(0);
-    paletteScroll_ = new QScrollArea(body);
+    auto* paletteColumn = new QWidget(body);
+    paletteColumn->setFixedWidth(300);
+    auto* paletteColumnLayout = new QVBoxLayout(paletteColumn);
+    paletteColumnLayout->setContentsMargins(0, 0, 0, 0);
+    paletteColumnLayout->setSpacing(0);
+    paletteSearch_ = new QLineEdit(paletteColumn);
+    paletteSearch_->setObjectName(QStringLiteral("SagaBlocksSearch"));
+    paletteSearch_->setAccessibleName(QStringLiteral("Find a block"));
+    paletteSearch_->setPlaceholderText(QStringLiteral("Find a block, such as move or score"));
+    paletteSearch_->setClearButtonEnabled(true);
+    auto* searchRow = new QHBoxLayout;
+    searchRow->setContentsMargins(14, 12, 10, 0);
+    searchRow->addWidget(paletteSearch_);
+    paletteColumnLayout->addLayout(searchRow);
+    QObject::connect(paletteSearch_, &QLineEdit::textChanged, this,
+        [this](const QString& text) { SetPaletteFilter(text); });
+    paletteScroll_ = new QScrollArea(paletteColumn);
     paletteScroll_->setWidgetResizable(true);
-    paletteScroll_->setFixedWidth(300);
     paletteScroll_->setFrameShape(QFrame::NoFrame);
     paletteScroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     palette_ = new QWidget(paletteScroll_);
@@ -849,7 +867,8 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     eventsLayout_->setSpacing(18);
     eventsLayout_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     eventsScroll_->setWidget(events_);
-    bodyLayout->addWidget(paletteScroll_);
+    paletteColumnLayout->addWidget(paletteScroll_, 1);
+    bodyLayout->addWidget(paletteColumn);
     bodyLayout->addWidget(Rule(body, ChromeFor(theme_).border, true));
     bodyLayout->addWidget(eventsScroll_, 1);
 
@@ -905,6 +924,20 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
         if (!FindBehaviorBlock(projection_, id) && id.find("/@fields/") == std::string::npos) return;
         Select({});
         (void)Apply({.kind = "delete", .blockId = id});
+    });
+    auto* copy = new QShortcut(QKeySequence::Copy, this);
+    copy->setContext(Qt::WidgetWithChildrenShortcut);
+    QObject::connect(copy, &QShortcut::activated, this, [this]
+    { if (FindBehaviorBlock(projection_, selected_)) CopyBlock(selected_); });
+    auto* paste = new QShortcut(QKeySequence::Paste, this);
+    paste->setContext(Qt::WidgetWithChildrenShortcut);
+    QObject::connect(paste, &QShortcut::activated, this, [this] { (void)PasteClipboard(); });
+    auto* duplicate = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_D), this);
+    duplicate->setContext(Qt::WidgetWithChildrenShortcut);
+    QObject::connect(duplicate, &QShortcut::activated, this, [this]
+    {
+        if (!FindBehaviorBlock(projection_, selected_)) return;
+        (void)Apply({.kind = "duplicate", .blockId = selected_});
     });
     auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     escape->setContext(Qt::WidgetWithChildrenShortcut);
@@ -1011,11 +1044,11 @@ bool BehaviorBlocksCanvas::Apply(const BehaviorBlockOperation& operation)
     return false;
 }
 
-bool BehaviorBlocksCanvas::AddFromPalette(const std::string& templateId, const std::string& parentId)
+std::pair<std::string, std::optional<int>> BehaviorBlocksCanvas::InsertionPoint() const
 {
-    auto parent = parentId;
+    std::string parent;
     std::optional<int> index;
-    if (parent.empty() && !selected_.empty())
+    if (!selected_.empty())
     {
         if (const auto* block = FindBehaviorBlock(projection_, selected_))
         {
@@ -1036,6 +1069,14 @@ bool BehaviorBlocksCanvas::AddFromPalette(const std::string& templateId, const s
     if (parent.empty())
         for (const auto& type : projection_.behaviors)
             if (!type.events.empty()) { parent = type.events.front().id; break; }
+    return {parent, index};
+}
+
+bool BehaviorBlocksCanvas::AddFromPalette(const std::string& templateId, const std::string& parentId)
+{
+    auto parent = parentId;
+    std::optional<int> index;
+    if (parent.empty()) std::tie(parent, index) = InsertionPoint();
     if (parent.empty())
     {
         SetStatus(QStringLiteral("Add an event first, such as Every frame."));
@@ -1072,6 +1113,62 @@ void BehaviorBlocksCanvas::ExtractBlock(const std::string& blockId)
     { (void)Apply({.kind = "extract", .blockId = blockId, .name = name}); });
 }
 
+void BehaviorBlocksCanvas::CopyBlock(const std::string& blockId)
+{
+    const auto* block = FindBehaviorBlock(projection_, blockId);
+    if (!block) return;
+    QApplication::clipboard()->setText(QString::fromStdString(block->text.empty() ? block->code : block->text));
+    SetStatus(QStringLiteral("Copied. Paste it with Ctrl+V into any event, here or in another behavior."));
+}
+
+bool BehaviorBlocksCanvas::PasteClipboard(const std::string& parentId, std::optional<int> index)
+{
+    const auto text = QApplication::clipboard()->text().trimmed();
+    if (text.isEmpty())
+    {
+        SetStatus(QStringLiteral("Copy a block or some C# first."));
+        return false;
+    }
+    auto parent = parentId;
+    if (parent.empty()) std::tie(parent, index) = InsertionPoint();
+    if (parent.empty())
+    {
+        SetStatus(QStringLiteral("Add an event first, such as Every frame."));
+        return false;
+    }
+    BehaviorBlockOperation operation{.kind = "paste", .parentId = parent, .value = text.toStdString()};
+    operation.index = index;
+    const bool applied = Apply(operation);
+    if (applied && index) selected_ = parent + "/" + std::to_string(*index);
+    return applied;
+}
+
+void BehaviorBlocksCanvas::EditNote(const std::string& blockId, const std::string& current)
+{
+    bool accepted = false;
+    const auto title = current.empty() ? QStringLiteral("Add note") : QStringLiteral("Edit note");
+    const auto text = QInputDialog::getMultiLineText(this, title,
+        QStringLiteral("A note for this block. It is written in the C# as // lines above it;"
+                       " leave it empty to remove it."),
+        QString::fromStdString(current), &accepted);
+    if (!accepted || text.toStdString() == current) return;
+    QTimer::singleShot(0, this, [this, blockId, value = text.toStdString()]
+    { (void)Apply({.kind = "setNote", .blockId = blockId, .value = value}); });
+}
+
+void BehaviorBlocksCanvas::SetPaletteFilter(const QString& text)
+{
+    const auto filter = text.trimmed();
+    if (filter == paletteFilter_) return;
+    paletteFilter_ = filter;
+    if (paletteSearch_ && paletteSearch_->text().trimmed() != filter)
+    {
+        const QSignalBlocker blocker(paletteSearch_);
+        paletteSearch_->setText(filter);
+    }
+    BuildPalette();
+}
+
 void BehaviorBlocksCanvas::DropAt(const std::string& parentId, int index, const QByteArray& templateId,
     const QByteArray& blockId)
 {
@@ -1099,7 +1196,8 @@ void BehaviorBlocksCanvas::ApplyChrome()
         " QComboBox { background: %1; color: %2; border: 1px solid %4; padding: 3px 8px; }"
         " QComboBox QAbstractItemView { background: %1; color: %2; selection-background-color: %6; }"
         " QPlainTextEdit#SagaBlocksCode { background: %5; color: %2; border: none; }"
-        " QLineEdit#SagaBlocksVariableName { background: %1; color: %2; border: 1px solid %4; padding: 3px 6px; }"
+        " QLineEdit#SagaBlocksVariableName, QLineEdit#SagaBlocksSearch { background: %1; color: %2;"
+        " border: 1px solid %4; padding: 3px 6px; }"
         " QPushButton#SagaBlocksTextButton, QToolButton#SagaBlocksTextButton { background: transparent; color: %3;"
         " border: 1px dashed %4; padding: 4px 9px; }"
         " QPushButton#SagaBlocksTextButton:hover, QToolButton#SagaBlocksTextButton:hover { color: %2; border-color: %3; }"
@@ -1360,6 +1458,18 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         else if (slot.kind == "Rate") line->setToolTip(QStringLiteral("How much each second, the same at any frame rate"));
         else if (slot.kind == "Variable") line->setToolTip(QStringLiteral("The name of a variable"));
         else if (slot.kind == "Name") line->setToolTip(QStringLiteral("A name for the new variable"));
+        // The variables this block can read are offered as the creator types.
+        const auto* owner = slot.kind == "Name" ? nullptr : FindBehaviorBlock(projection_, ownerId);
+        if (owner && !owner->scope.empty())
+        {
+            QStringList names;
+            for (const auto& entry : owner->scope) names << QString::fromStdString(entry.name);
+            auto* completer = new QCompleter(names, line);
+            completer->setCaseSensitivity(Qt::CaseInsensitive);
+            line->setCompleter(completer);
+            line->setToolTip(
+                line->toolTip() + QStringLiteral("\nCan use: %1").arg(names.join(QStringLiteral(", "))));
+        }
         const auto fit = [line]
         {
             const auto width = line->fontMetrics().horizontalAdvance(line->text().isEmpty() ? QStringLiteral("00")
@@ -1417,6 +1527,16 @@ void BehaviorBlocksCanvas::BuildPalette()
     };
     const auto shows = [&](int category)
     { return paletteCategory_.empty() || paletteCategory_ == kCategoryIds[category]; };
+    const auto found = [&](const QString& text)
+    { return paletteFilter_.isEmpty() || text.contains(paletteFilter_, Qt::CaseInsensitive); };
+    const auto matches = [&](const BehaviorBlockTemplate& entry)
+    {
+        QString words;
+        for (const auto& token : entry.words) words += QString::fromStdString(token.text) + QLatin1Char(' ');
+        return found(QString::fromStdString(entry.label)) || found(words) ||
+            found(QString::fromStdString(entry.description)) || found(QString::fromStdString(entry.code));
+    };
+    bool anyShown = false;
 
     if (shows(kEvents))
     {
@@ -1424,6 +1544,8 @@ void BehaviorBlocksCanvas::BuildPalette()
         for (const auto& type : projection_.behaviors)
             for (const auto& missing : type.missingEvents)
             {
+                if (!found(EventLabel(missing))) continue;
+                anyShown = true;
                 if (!headed) heading(kEvents);
                 headed = true;
                 auto* entry = new PaletteBlock(palette_, LookFor(theme_, kEvents, Part::Hat), {});
@@ -1444,7 +1566,7 @@ void BehaviorBlocksCanvas::BuildPalette()
                 { (void)Apply({.kind = "addEvent", .typeName = name, .event = missing}); });
                 paletteLayout_->addWidget(entry, 0, Qt::AlignLeft);
             }
-        if (!headed && !paletteCategory_.empty())
+        if (!headed && !paletteCategory_.empty() && paletteFilter_.isEmpty())
         {
             auto* none = new QLabel(QStringLiteral("Every event is already on the canvas."), palette_);
             none->setObjectName(QStringLiteral("SagaBlocksMuted"));
@@ -1461,7 +1583,8 @@ void BehaviorBlocksCanvas::BuildPalette()
     std::vector<const BehaviorBlockTemplate*> moreControl;
     for (const auto& entry : projection_.palette)
     {
-        if (!shows(CategoryOf(entry.category))) continue;
+        if (!shows(CategoryOf(entry.category)) || !matches(entry)) continue;
+        anyShown = true;
         if (depth_ == BlockDepth::High && isLow(entry)) moreControl.push_back(&entry);
         else everyday.push_back(&entry);
     }
@@ -1505,16 +1628,24 @@ void BehaviorBlocksCanvas::BuildPalette()
     };
     for (const BehaviorBlockTemplate* entry : everyday)
         addEntry(*entry);
+    if (!anyShown && !paletteFilter_.isEmpty())
+    {
+        auto* none = new QLabel(QStringLiteral("No block matches \u201C%1\u201D.").arg(paletteFilter_), palette_);
+        none->setObjectName(QStringLiteral("SagaBlocksMuted"));
+        none->setWordWrap(true);
+        paletteLayout_->addWidget(none);
+    }
 
     if (!moreControl.empty())
     {
         auto* toggle = new QToolButton(palette_);
         toggle->setObjectName(QStringLiteral("SagaBlocksMoreControl"));
         toggle->setCheckable(true);
-        toggle->setChecked(moreControlOpen_);
+        const bool open = moreControlOpen_ || !paletteFilter_.isEmpty();
+        toggle->setChecked(open);
         toggle->setAutoRaise(true);
         toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        toggle->setArrowType(moreControlOpen_ ? Qt::DownArrow : Qt::RightArrow);
+        toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
         toggle->setText(QStringLiteral("More control (%1)").arg(moreControl.size()));
         toggle->setToolTip(QStringLiteral(
             "Blocks that show the exact engine call. They do the same work as the "
@@ -1527,7 +1658,7 @@ void BehaviorBlocksCanvas::BuildPalette()
         auto* moreLayout = new QVBoxLayout(moreControlBody);
         moreLayout->setContentsMargins(0, 0, 0, 0);
         moreLayout->setSpacing(paletteLayout_->spacing());
-        moreControlBody->setVisible(moreControlOpen_);
+        moreControlBody->setVisible(open);
         paletteLayout_->addWidget(moreControlBody);
         target = moreLayout;
         category = -1;
@@ -1793,6 +1924,20 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
     AddTokens(row, hat, {{event.kind == "function" ? "fn" : "w", event.label, -1}}, event.id, {}, kEvents, true, false);
     hat->clicked = [this, id = event.id] { Select(id); };
     hat->doubleClicked = [this, line = event.startLine] { if (lineActivated_) lineActivated_(line); };
+    hat->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(hat, &QWidget::customContextMenuRequested, hat,
+        [this, hat, id = event.id, line = event.startLine,
+            count = static_cast<int>(event.blocks.size())](const QPoint& point)
+        {
+            Select(id);
+            QMenu menu(hat);
+            auto* paste = menu.addAction(QStringLiteral("Paste at the end"));
+            paste->setEnabled(!QApplication::clipboard()->text().trimmed().isEmpty());
+            auto* show = menu.addAction(QStringLiteral("Show in C#"));
+            const auto* chosen = menu.exec(hat->mapToGlobal(point));
+            if (chosen == paste) QTimer::singleShot(0, this, [this, id, count] { (void)PasteClipboard(id, count); });
+            else if (chosen == show && lineActivated_) lineActivated_(line);
+        });
     layout->addWidget(hat, 0, Qt::AlignLeft);
     for (const auto& block : event.blocks) layout->addWidget(BuildBlock(block), 0, Qt::AlignLeft);
     layout->addWidget(new DropZone(section, event.blocks.empty(), chrome.accent, chrome.muted,
@@ -1815,6 +1960,25 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
     const bool container = block.container && !block.bodies.empty();
     const auto look = LookFor(theme_, category, container ? Part::Container : Part::Block);
     const auto firstBody = container ? block.bodies.front().id : std::string{};
+    if (!block.note.empty())
+    {
+        // The // lines above the statement, shown as a note on the block.
+        auto* note = new QLabel(QString::fromStdString(block.note), holder);
+        note->setObjectName(QStringLiteral("SagaBlockNote"));
+        note->setProperty("noteFor", QString::fromStdString(block.id));
+        note->setTextFormat(Qt::PlainText);
+        note->setWordWrap(true);
+        note->setMaximumWidth(460);
+        auto font = SansFont(12, 400);
+        font.setItalic(true);
+        note->setFont(font);
+        note->setStyleSheet(
+            QStringLiteral("color: %1; border-left: 2px solid %2; padding: 1px 8px; margin-bottom: 3px;")
+                .arg(chrome.muted.name(), CategoryColor(theme_, category).name()));
+        note->setToolTip(QStringLiteral(
+            "A note: the // lines above this block in C#. Right-click the block to change it."));
+        holderLayout->addWidget(note, 0, Qt::AlignLeft);
+    }
     auto* frame = new BlockFrame(holder, look, chrome.accent, QString::fromStdString(block.id),
         [this, parent, index, firstBody](const QMimeData& mime)
         {
@@ -1845,7 +2009,7 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
     frame->doubleClicked = [this, line = block.startLine] { if (lineActivated_) lineActivated_(line); };
     frame->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(frame, &QWidget::customContextMenuRequested, frame,
-        [this, frame, id = block.id, parent, index, line = block.startLine, container,
+        [this, frame, id = block.id, parent, index, line = block.startLine, container, note = block.note,
             declared = block.templateId == "variable.let" ? DeclaredName(block) : std::string{}](const QPoint& point)
         {
             Select(id);
@@ -1854,7 +2018,14 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
             up->setEnabled(index > 0);
             auto* down = menu.addAction(QStringLiteral("Move down"));
             auto* duplicate = menu.addAction(QStringLiteral("Duplicate"));
+            auto* copy = menu.addAction(QStringLiteral("Copy"));
+            auto* paste = menu.addAction(QStringLiteral("Paste after"));
+            paste->setEnabled(!QApplication::clipboard()->text().trimmed().isEmpty());
             auto* show = menu.addAction(QStringLiteral("Show in C#"));
+            menu.addSeparator();
+            auto* editNote =
+                menu.addAction(note.empty() ? QStringLiteral("Add note...") : QStringLiteral("Edit note..."));
+            QAction* removeNote = note.empty() ? nullptr : menu.addAction(QStringLiteral("Remove note"));
             menu.addSeparator();
             auto* wrapIf = menu.addAction(QStringLiteral("Put inside if"));
             auto* wrapRepeat = menu.addAction(QStringLiteral("Put inside repeat"));
@@ -1878,6 +2049,12 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
             else if (rename != nullptr && chosen == rename) RenameBlock(id, declared);
             else if (chosen == extract) ExtractBlock(id);
             else if (chosen == show && lineActivated_) lineActivated_(line);
+            else if (chosen == copy) CopyBlock(id);
+            else if (chosen == paste)
+                QTimer::singleShot(0, this, [this, parent, index] { (void)PasteClipboard(parent, index + 1); });
+            else if (chosen == editNote) EditNote(id, note);
+            else if (removeNote != nullptr && chosen == removeNote)
+                operation = BehaviorBlockOperation{.kind = "setNote", .blockId = id};
             if (operation) QTimer::singleShot(0, this, [this, operation = *operation] { (void)Apply(operation); });
         });
     holderLayout->addWidget(frame, 0, Qt::AlignLeft);

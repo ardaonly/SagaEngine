@@ -132,12 +132,12 @@ method "When Jump happens", and each of the behavior's own methods as
 
 - Templates with their own words: move, turn, go to, set size, show/hide, set
   color, set active, remove, spawn, say (`Log.Info`), "when an input is
-  pressed/held", stop (`return;`).
+  pressed/held/released", stop (`return;`).
 - Control: `if` and `if`/`else` (the else is a second arm of the same block),
   `repeat N times` (`for (var i = 0; i < N; i++)`), other `for` loops, `while`,
-  `do`, `foreach`, `break` and `continue`.
-- Variables: `var name = value;`, set (`x = v;`), change (`x += v;`), and add or
-  take 1 (`x++;`, `x--;`).
+  `do`, `foreach`, `break` ("stop repeating") and `continue` ("next round").
+- Variables: `var name = value;`, set (`x = v;`), change (`x += v;`), reduce
+  (`x -= v;`), and add or take 1 (`x++;`, `x--;`).
 - A call of one of the behavior's own methods reads in words with one box per
   argument: `Heal(2);` shows as "heal 2", and the palette offers it only inside
   that behavior and the behaviors that derive from it.
@@ -153,7 +153,9 @@ method "When Jump happens", and each of the behavior's own methods as
 - Anything else still shows its C# in a block, so nothing is hidden.
 
 A value box holds any C# value: `90 * deltaTime` or `score > 10` can be edited
-in place. The language service accepts the new value only when it parses as one
+in place. While typing, the box offers the variables the block can read:
+locals declared before it, loop variables, the event's parameters and the
+behavior's fields. The language service accepts the new value only when it parses as one
 C# expression and the edited file adds no compile error. A `ref` or `out`
 argument is read-only. A field's starting value is edited the same way; fields
 can also be deleted (when unused) or added (number, text, or true or false).
@@ -166,7 +168,13 @@ a new `if` or `repeat`, take a container's blocks out, move a block into a new
 function (values it reads from its event, such as `deltaTime`, become the
 function's parameters, and a call takes its place), rename a variable (a
 private field or a `var` local, everywhere it is used in the file), add a
-missing event method, and add a new function. The language service plans the edit, the editor applies it only when
+missing event method, add a new function, copy a block and paste it after
+another block or at the end of an event (in this behavior or another one; the
+clipboard holds the block's C#, so C# copied from anywhere else pastes as
+blocks too), and write a note on a block. A note is the `//` lines right above
+the statement, with no blank line between; the block shows it, and it moves,
+copies and is deleted with its block. Ctrl+C, Ctrl+V and Ctrl+D copy, paste
+and duplicate the selected block. The language service plans the edit, the editor applies it only when
 the source is unchanged since the plan and the candidate adds no new compile
 error, and the result is one `Edit Blocks` undo step in the C# document. Blocks
 are never stored or run on their own; the C# file is the only source.
@@ -176,7 +184,8 @@ its own fixed colors: Swiss label (white blocks, thin lines, a small category
 square, the default in the light editor), Code line (dark; each block reads as
 its line of C#, the default in the dark editor) and Soft puzzle (rounded blocks
 with a light category fill and a puzzle tab). Category chips above the palette
-show one category at a time. Under the blocks, the C# file is shown with the
+show one category at a time, and the search box above the palette keeps
+only the blocks whose words, description or C# contain what is typed. Under the blocks, the C# file is shown with the
 same colors: clicking a block highlights its lines, and clicking a line selects
 its block.
 

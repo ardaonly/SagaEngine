@@ -38,6 +38,16 @@ struct BehaviorBlockToken final
 
 struct BehaviorBlock;
 
+/// A variable code at a block can read: a local declared before it, a loop
+/// variable, a parameter of its method or a field of its behavior. kind is
+/// local, parameter or field; type is the C# type ("var" when it is not known).
+struct BehaviorBlockScopeEntry final
+{
+    std::string name;
+    std::string type;
+    std::string kind;
+};
+
 /// The statements inside a container block: an if's first body (key empty)
 /// or its else (key "e"). id is the parent id for blocks added to it.
 struct BehaviorBlockBody final
@@ -65,6 +75,13 @@ struct BehaviorBlock final
     bool container = false;
     std::uint32_t startLine = 0;
     std::uint32_t endLine = 0;
+    /// The // lines right above the statement, one per line; empty when it has none.
+    /// A note moves, copies and goes away with its block.
+    std::string note;
+    /// The block as it is copied: its note and its C#, without its indentation.
+    /// A paste operation takes it back.
+    std::string text;
+    std::vector<BehaviorBlockScopeEntry> scope; ///< What the block can read, nearest first.
 };
 
 /// One method shown as a hat block: an event such as OnUpdate ("Every
@@ -77,6 +94,7 @@ struct BehaviorBlockEvent final
     std::string kind; ///< event, action or function.
     std::vector<BehaviorBlock> blocks;
     std::uint32_t startLine = 0;
+    std::vector<BehaviorBlockScopeEntry> scope; ///< What a block added at the end can read.
 };
 
 /// A field of the behavior; its one slot is its starting value, if it has one.
@@ -144,7 +162,9 @@ struct BehaviorBlocksProjection final
 /// container such as control.if or control.repeat), unwrap (blockId of a
 /// container; its blocks take its place), rename (blockId of a private
 /// field or a let block, name) or extract (blockId, name: the block moves
-/// into a new function and a call takes its place).
+/// into a new function and a call takes its place), setNote (blockId, value:
+/// the block's note; empty removes it) or paste (parentId, index, value:
+/// whole C# statements, such as a block's text).
 struct BehaviorBlockOperation final
 {
     std::string kind;

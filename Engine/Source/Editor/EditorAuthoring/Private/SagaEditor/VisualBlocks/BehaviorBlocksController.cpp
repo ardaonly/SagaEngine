@@ -30,6 +30,15 @@ std::vector<BehaviorBlockToken> ParseTokens(const Json& tokens)
     return result;
 }
 
+std::vector<BehaviorBlockScopeEntry> ParseScope(const Json& scope)
+{
+    std::vector<BehaviorBlockScopeEntry> result;
+    for (const auto& entry : scope)
+        result.push_back({entry.value("name", std::string{}), entry.value("type", std::string{}),
+            entry.value("kind", std::string{})});
+    return result;
+}
+
 BehaviorBlock ParseBlock(const Json& block)
 {
     BehaviorBlock result;
@@ -52,6 +61,9 @@ BehaviorBlock ParseBlock(const Json& block)
     result.container = block.value("container", false);
     result.startLine = block.value("startLine", 0u);
     result.endLine = block.value("endLine", 0u);
+    result.note = block.value("note", std::string{});
+    result.text = block.value("text", std::string{});
+    result.scope = ParseScope(block.value("scope", Json::array()));
     return result;
 }
 
@@ -73,6 +85,7 @@ Json OperationJson(const BehaviorBlockOperation& operation)
     if (!operation.parentId.empty()) json["parentId"] = operation.parentId;
     if (!operation.templateId.empty()) json["templateId"] = operation.templateId;
     if (operation.kind == "setSlot") { json["value"] = operation.value; json["slot"] = operation.slot; }
+    if (operation.kind == "setNote" || operation.kind == "paste") json["value"] = operation.value;
     if (!operation.typeName.empty()) json["typeName"] = operation.typeName;
     if (!operation.event.empty()) json["event"] = operation.event;
     if (!operation.name.empty()) json["name"] = operation.name;
@@ -100,7 +113,7 @@ BehaviorBlocksProjection ParseBehaviorBlocksProjection(const std::string& payloa
             {
                 BehaviorBlockEvent parsed{event.value("id", std::string{}), event.value("event", std::string{}),
                     event.value("label", std::string{}), event.value("kind", std::string{"event"}), {},
-                    event.value("startLine", 0u)};
+                    event.value("startLine", 0u), ParseScope(event.value("scope", Json::array()))};
                 for (const auto& block : event.value("blocks", Json::array())) parsed.blocks.push_back(ParseBlock(block));
                 type.events.push_back(std::move(parsed));
             }

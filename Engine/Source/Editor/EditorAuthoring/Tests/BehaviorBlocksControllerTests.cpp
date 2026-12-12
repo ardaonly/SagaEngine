@@ -118,6 +118,15 @@ TEST(BehaviorBlocksControllerTests, ProjectsBlocksAndEachEditIsOneUndoableCSharp
     EXPECT_EQ(spinner.variables[0].inputs[0].value, "0");
     ASSERT_FALSE(projection.palette.empty());
     EXPECT_FALSE(projection.palette.front().words.empty());
+    // What a block can read, nearest first, and the C# it copies as.
+    ASSERT_EQ(branch.scope.size(), 2u);
+    EXPECT_EQ(branch.scope[0].name, "deltaTime");
+    EXPECT_EQ(branch.scope[0].kind, "parameter");
+    EXPECT_EQ(branch.scope[1].name, "turns");
+    EXPECT_EQ(branch.scope[1].type, "float");
+    EXPECT_EQ(spinner.events[0].scope.size(), 2u);
+    EXPECT_EQ(rotate.text, "Self.Rotate(0, 90, 0);");
+    EXPECT_TRUE(rotate.note.empty());
 
     SagaEditor::BehaviorBlockOperation setSpeed{.kind = "setSlot", .blockId = rotate.id, .value = "45", .slot = 1};
     EXPECT_EQ(controller.Apply(document, setSpeed), "");
@@ -148,11 +157,26 @@ TEST(BehaviorBlocksControllerTests, ProjectsBlocksAndEachEditIsOneUndoableCSharp
     EXPECT_NE(document.Text().find("        Self.Move(0, 1, 0);\n        Self.Move(0, 1, 0);\n"), std::string::npos)
         << document.Text();
 
-    journal.Undo();
-    journal.Undo();
-    journal.Undo();
-    journal.Undo();
-    journal.Undo();
+    SagaEditor::BehaviorBlockOperation note{.kind = "setNote", .blockId = "Spinner/OnUpdate/0",
+        .value = "Spin a quarter turn"};
+    EXPECT_EQ(controller.Apply(document, note), "");
+    EXPECT_NE(document.Text().find("        // Spin a quarter turn\n        Self.Rotate(0, 45, 0);\n"),
+        std::string::npos) << document.Text();
+    const auto noted = controller.Project(document);
+    ASSERT_TRUE(noted.Succeeded()) << noted.diagnostic;
+    const auto* spin = SagaEditor::FindBehaviorBlock(noted, "Spinner/OnUpdate/0");
+    ASSERT_NE(spin, nullptr);
+    EXPECT_EQ(spin->note, "Spin a quarter turn");
+
+    // A copied block pastes back as the same C#, note included.
+    SagaEditor::BehaviorBlockOperation paste{.kind = "paste", .parentId = "Spinner/OnUpdate/1/e",
+        .value = spin->text};
+    EXPECT_EQ(controller.Apply(document, paste), "");
+    EXPECT_NE(document.Text().find("            turns += 1;\n            // Spin a quarter turn\n"
+                                   "            Self.Rotate(0, 45, 0);\n"),
+        std::string::npos) << document.Text();
+
+    for (int step = 0; step < 7; ++step) journal.Undo();
     EXPECT_EQ(document.Text(), original);
     std::error_code error;
     fs::remove_all(root, error);
