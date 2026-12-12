@@ -127,7 +127,31 @@ TEST(WorldStateScriptWorldTests, DestroyRemovesTheEntityAndInvalidatesItsHandle)
     const auto next = world.AddEntity("crate", "Crate");
     EXPECT_FALSE(world.Exists(entity));
     EXPECT_TRUE(world.Exists(next));
-    EXPECT_EQ(world.Find("door").value, entity.value);
+    EXPECT_FALSE(world.Find("door").IsValid());
+    EXPECT_FALSE(world.FindEntity("door").Succeeded());
+    EXPECT_EQ(world.StableId(entity), "door");
+}
+
+TEST(WorldStateScriptWorldTests, DestroyTakesTheWholeSubtree)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto root = world.AddEntity("root", "Root");
+    const auto child = world.AddEntity("child", "Child");
+    const auto grandchild = world.AddEntity("grandchild", "Grandchild");
+    const auto other = world.AddEntity("other", "Other");
+    ASSERT_TRUE(world.SetParent(child, root));
+    ASSERT_TRUE(world.SetParent(grandchild, child));
+    EXPECT_FALSE(world.SetParent(root, grandchild));  // would make a cycle
+    EXPECT_FALSE(world.SetParent(other, other));
+
+    ASSERT_TRUE(world.DestroyEntity(child).Succeeded());
+    EXPECT_TRUE(world.Exists(root));
+    EXPECT_FALSE(world.Exists(child));
+    EXPECT_FALSE(world.Exists(grandchild));
+    EXPECT_TRUE(world.Exists(other));
+    EXPECT_EQ(state.EntityCount(), 2U);
+    EXPECT_FALSE(world.SetParent(other, child));  // a destroyed parent is refused
 }
 
 TEST(WorldStateScriptWorldTests, PhysicsGoesThroughThePortOnlyForLiveEntities)

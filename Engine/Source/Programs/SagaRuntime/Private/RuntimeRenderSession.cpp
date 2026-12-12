@@ -127,7 +127,8 @@ struct RuntimeRenderSession::Impl
     }
 
     /// World transform of every entity, by entity id. A destroyed entity has
-    /// no transform left and counts as identity for its children.
+    /// no transform left and counts as identity; its children are destroyed
+    /// with it, so nothing drawn depends on that.
     std::map<std::string, SagaEngine::Math::Transform> WorldTransforms() const
     {
         const auto& entities = world.Definitions();

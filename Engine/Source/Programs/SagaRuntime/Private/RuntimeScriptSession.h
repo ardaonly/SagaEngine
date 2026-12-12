@@ -48,8 +48,9 @@ struct RuntimeEntityDefinition
 ///
 /// Entities are addressed by index: scene entities first, in scene order,
 /// then the entities scripts create, in creation order. Index i has script
-/// handle i + 1. A destroyed entity keeps its index and definition but has no
-/// live state left: it reads as inactive and hidden and has no transform.
+/// handle i + 1. Destroying an entity destroys its children too. A destroyed
+/// entity keeps its index and definition but has no live state left: it reads
+/// as inactive and hidden, has no transform, and its id no longer finds it.
 class RuntimeWorld
 {
 public:
@@ -70,6 +71,7 @@ public:
     [[nodiscard]] const std::vector<RuntimeEntityDefinition>& Definitions() const noexcept
     { return definitions_; }
 
+    /// Handle of the live entity with this id; invalid once it is destroyed.
     [[nodiscard]] SagaEngine::Scripting::ScriptEntityHandle Handle(std::string_view id) const
     { return script_.Find(id); }
     [[nodiscard]] static SagaEngine::Scripting::ScriptEntityHandle HandleAt(

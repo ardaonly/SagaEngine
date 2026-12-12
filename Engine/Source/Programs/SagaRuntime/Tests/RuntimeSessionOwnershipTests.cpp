@@ -272,10 +272,31 @@ TEST(RuntimeScriptSessionTests, CreatedAndDestroyedEntitiesKeepTheirIndex)
     EXPECT_EQ(world.State().EntityCount(), 1U);
     EXPECT_FALSE(script.SetPosition(door, {1.0F, 0.0F, 0.0F}).Succeeded());
     EXPECT_FALSE(script.DestroyEntity(door).Succeeded());
-    // The stable id still names the destroyed entity, so FindEntity answers
-    // with a handle that no longer works, as before.
-    EXPECT_EQ(world.Handle("door").value, door.value);
+    // A destroyed entity is no longer found by its id.
+    EXPECT_FALSE(world.Handle("door").IsValid());
+    EXPECT_FALSE(script.FindEntity("door").Succeeded());
     EXPECT_EQ(world.EntityCount(), 2U);
+}
+
+TEST(RuntimeScriptSessionTests, DestroyingAParentDestroysItsChildren)
+{
+    Play::RuntimeSceneArtifact scene;
+    // The child comes before its parent in the scene.
+    scene.entities.push_back({.entityId = "handle", .name = "Handle", .parentEntityId = "door"});
+    scene.entities.push_back({.entityId = "door", .name = "Door", .parentEntityId = "house"});
+    scene.entities.push_back({.entityId = "house", .name = "House"});
+    scene.entities.push_back({.entityId = "tree", .name = "Tree"});
+    RuntimeWorld world(scene);
+    ASSERT_EQ(world.State().EntityCount(), 4U);
+    EXPECT_EQ(world.Script().Parent(world.Handle("handle")).value, world.Handle("door").value);
+
+    ASSERT_TRUE(world.Script().DestroyEntity(world.Handle("house")).Succeeded());
+    EXPECT_TRUE(world.IsDestroyed(0));
+    EXPECT_TRUE(world.IsDestroyed(1));
+    EXPECT_TRUE(world.IsDestroyed(2));
+    EXPECT_FALSE(world.IsDestroyed(3));
+    EXPECT_EQ(world.State().EntityCount(), 1U);
+    EXPECT_TRUE(world.Handle("tree").IsValid());
 }
 
 TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)

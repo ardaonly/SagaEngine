@@ -91,14 +91,32 @@ ScriptEntityHandle WorldStateScriptWorld::AddEntity(std::string stableId, std::s
     world_.AddComponent<TintComponent>(ecs.id);
     const ScriptEntityHandle handle{entities_.size() + 1};
     byStableId_.emplace(stableId, handle);
-    entities_.push_back({ecs, std::move(stableId), std::move(name), false});
+    entities_.push_back({ecs, std::move(stableId), std::move(name), {}, false});
     return handle;
+}
+
+bool WorldStateScriptWorld::SetParent(
+    const ScriptEntityHandle child, const ScriptEntityHandle parent)
+{
+    if (Live(child) == nullptr || Live(parent) == nullptr || child.value == parent.value)
+        return false;
+    for (auto ancestor = parent; ancestor.IsValid(); ancestor = Parent(ancestor))
+        if (ancestor.value == child.value) return false;
+    entities_[child.value - 1].parent = parent;
+    return true;
+}
+
+ScriptEntityHandle WorldStateScriptWorld::Parent(const ScriptEntityHandle entity) const noexcept
+{
+    if (entity.value == 0 || entity.value > entities_.size()) return {};
+    return entities_[entity.value - 1].parent;
 }
 
 ScriptEntityHandle WorldStateScriptWorld::Find(const std::string_view stableId) const
 {
     const auto found = byStableId_.find(stableId);
-    return found == byStableId_.end() ? ScriptEntityHandle{} : found->second;
+    return found == byStableId_.end() || Live(found->second) == nullptr
+        ? ScriptEntityHandle{} : found->second;
 }
 
 std::string_view WorldStateScriptWorld::StableId(const ScriptEntityHandle entity) const noexcept
@@ -158,11 +176,20 @@ ScriptEntityCreateResult WorldStateScriptWorld::FindEntity(const std::string& st
 
 ScriptHostOperationResult WorldStateScriptWorld::DestroyEntity(const ScriptEntityHandle entity)
 {
-    const auto* binding = Live(entity);
-    if (binding == nullptr) return InvalidEntity(entity, "DestroyEntity");
-    world_.DestroyEntity(binding->ecs.id);
-    entities_[entity.value - 1].destroyed = true;
+    if (Live(entity) == nullptr) return InvalidEntity(entity, "DestroyEntity");
+    Destroy(static_cast<std::size_t>(entity.value - 1));
     return Succeeded();
+}
+
+void WorldStateScriptWorld::Destroy(const std::size_t index)
+{
+    auto& binding = entities_[index];
+    if (binding.destroyed) return;
+    binding.destroyed = true;
+    world_.DestroyEntity(binding.ecs.id);
+    // Children were added after or before their parent; check every entity.
+    for (std::size_t child = 0; child < entities_.size(); ++child)
+        if (entities_[child].parent.value == index + 1) Destroy(child);
 }
 
 // ── Transform ──────────────────────────────────────────────────────────────

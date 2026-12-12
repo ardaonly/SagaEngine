@@ -60,6 +60,11 @@ RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
                 f(light.innerConeDegrees), f(light.outerConeDegrees)});
         }
     }
+    // Parents are linked once every entity exists, so a child may come
+    // before its parent in the scene; destroying a parent destroys its children.
+    for (std::size_t index = 0; index < definitions_.size(); ++index)
+        if (const auto& parent = definitions_[index].parentEntityId)
+            (void)script_.SetParent(HandleAt(index), script_.Find(*parent));
     // Entities scripts create get a bare definition: an id and a name.
     script_.SetEntityCreatedListener([this](const Scripting::ScriptEntityHandle handle)
     {

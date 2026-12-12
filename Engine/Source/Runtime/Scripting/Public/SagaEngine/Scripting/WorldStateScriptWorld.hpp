@@ -13,8 +13,10 @@
 /// The world adds a stable string id and a name to each entity, so scripts can
 /// find entities by the ids a scene was authored with, and it hands out script
 /// handles. Handles are issued in order, starting at 1, and are never reused:
-/// the n-th entity added or created has handle n. A destroyed entity is
-/// removed from the WorldState and its handle stops working.
+/// the n-th entity added or created has handle n. Entities can have a parent;
+/// destroying an entity destroys its children too. A destroyed entity is
+/// removed from the WorldState, its handle stops working and its stable id
+/// no longer finds it.
 ///
 /// Physics calls are passed to an optional ISagaScriptPhysicsPort; without
 /// one they fail.
@@ -77,6 +79,13 @@ public:
     /// still added, but FindEntity keeps returning the first one.
     ScriptEntityHandle AddEntity(std::string stableId, std::string name);
 
+    /// Makes `parent` the parent of `child`, so destroying the parent
+    /// destroys the child as well. False when either is not live, they are
+    /// the same entity, or `child` is an ancestor of `parent`.
+    bool SetParent(ScriptEntityHandle child, ScriptEntityHandle parent);
+    /// Parent of a handle, destroyed entities included; invalid for none.
+    [[nodiscard]] ScriptEntityHandle Parent(ScriptEntityHandle entity) const noexcept;
+
     /// Called after each entity a script creates, with its handle.
     void SetEntityCreatedListener(std::function<void(ScriptEntityHandle)> listener)
     { entityCreated_ = std::move(listener); }
@@ -84,8 +93,8 @@ public:
     /// Number of handles issued so far, destroyed entities included.
     [[nodiscard]] std::size_t HandleCount() const noexcept { return entities_.size(); }
 
-    /// Handle for a stable id, also when that entity was destroyed; invalid
-    /// when the id is unknown.
+    /// Handle of the live entity with a stable id; invalid when the id is
+    /// unknown or its entity was destroyed.
     [[nodiscard]] ScriptEntityHandle Find(std::string_view stableId) const;
 
     /// Stable id of a handle, destroyed entities included; empty for an
@@ -133,7 +142,8 @@ public:
     /// Creates an entity with the stable id "runtime-entity-<handle>".
     [[nodiscard]] ScriptEntityCreateResult CreateEntity(const std::string& name) override;
     [[nodiscard]] ScriptEntityCreateResult FindEntity(const std::string& stableId) const override;
-    /// Removes the entity from the WorldState and invalidates its handle.
+    /// Removes the entity and all its descendants from the WorldState and
+    /// invalidates their handles.
     [[nodiscard]] ScriptHostOperationResult DestroyEntity(ScriptEntityHandle entity) override;
     [[nodiscard]] bool Exists(ScriptEntityHandle entity) const override;
 
@@ -173,8 +183,11 @@ private:
         ECS::EntityHandle ecs;
         std::string stableId;
         std::string name;
+        ScriptEntityHandle parent;
         bool destroyed = false;
     };
+
+    void Destroy(std::size_t index);
 
     [[nodiscard]] const EntityBinding* Live(ScriptEntityHandle entity) const noexcept;
 
