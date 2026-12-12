@@ -253,6 +253,15 @@ bool InputActionSet::BindAxis(std::string action, ActionValueType type, AxisBind
     return true;
 }
 
+std::optional<ActionValueType> InputActionSet::ValueType(std::string_view name) const
+{
+    const auto axis = axes_.find(name);
+    if (axis != axes_.end()) return axis->second.type;
+    for (const auto& source : sources_)
+        if (source.name == name) return ActionValueType::Button;
+    return std::nullopt;
+}
+
 std::optional<AxisValue> InputActionSet::Axis(std::string_view name) const
 {
     const auto found = axes_.find(name);

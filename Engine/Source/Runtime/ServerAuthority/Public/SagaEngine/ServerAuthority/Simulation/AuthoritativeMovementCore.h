@@ -54,6 +54,10 @@ struct AuthoritativeMovementResult
     bool                          mutated{false};
     bool                          dirty{false};
     MovementDecision              validatorDecision{MovementDecision::Accept};
+    std::uint32_t                 buttonMask{0};
+    float                         lookYaw{0.f};
+    float                         lookPitch{0.f};
+    bool                          requestAck{false};
 };
 
 /// Per-tick output in the exact order commands were evaluated.

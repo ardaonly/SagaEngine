@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: MPL-2.0
+#pragma once
+
+#include "SagaEngine/Input/Commands/InputCommandBuffer.h"
+#include "SagaEngine/Input/Commands/InputCommandSerializer.h"
+#include "SagaEngine/Input/Mapping/DigitalActionMap.h"
+#include "SagaEngine/Networking/ServerPacketNormalizer.h"
+
+#include <array>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace SagaEngine::Input
+{
+enum class CommandTrigger { Press, Hold, Release };
+
+struct CommandButtonBinding
+{
+    std::string action;
+    uint32_t bit;
+    CommandTrigger trigger = CommandTrigger::Press;
+};
+
+struct InputCommandLayout
+{
+    std::string move;
+    std::string look;
+    std::vector<CommandButtonBinding> buttons;
+};
+
+// ZoneServer reads a length-prefixed frame. Replies share the same Packet
+// envelope as the handshake and replication updates on the return stream.
+struct ZoneInputFrames
+{
+    using Command = std::array<uint8_t, Networking::kServerPacketFrameHeaderSize +
+                                        InputCommandSerializer::kWireSize>;
+    static Command Encode(const InputCommand& command) noexcept;
+    static std::vector<uint8_t> Acknowledge(uint32_t sequence, uint32_t tick);
+};
+
+enum class QueueInputResult { Queued, Unconfigured, StaleTick, Full, SequenceExhausted };
+
+// One stream per connection. Poll, fixed step, send and ack run on the owning thread.
+// Sequence numbers start at one. Reset only when establishing a fresh session.
+class InputCommandStream
+{
+public:
+    [[nodiscard]] bool Configure(const InputActionSet& actions, InputCommandLayout layout);
+    void Sample(const InputActionSet& actions);
+    void CancelInput() noexcept;
+    void Reset() noexcept;
+    [[nodiscard]] QueueInputResult QueueTick(uint32_t simulationTick, uint64_t clientTimeUs);
+
+    // A failed enqueue leaves the same sequence and bytes pending for the next flush.
+    size_t Flush(const std::function<bool(const InputCommand&)>& send);
+    size_t FlushZone(const std::function<bool(std::span<const uint8_t>)>& send);
+    [[nodiscard]] bool ReceiveZoneAck(std::span<const uint8_t> frame);
+    [[nodiscard]] bool ReceiveAck(const Networking::Packet& packet);
+    [[nodiscard]] const InputCommandBuffer& History() const noexcept { return history_; }
+    [[nodiscard]] uint32_t LastAck() const noexcept { return lastAck_; }
+    [[nodiscard]] uint32_t LastServerTick() const noexcept { return lastServerTick_; }
+
+private:
+    bool Acknowledge(uint32_t sequence, uint32_t serverTick);
+    InputCommandBuffer history_;
+    InputCommandLayout layout_;
+    std::array<uint16_t, 32> pulses_{};
+    AxisValue move_{}, look_{};
+    uint32_t held_ = 0;
+    uint32_t sequence_ = 0, lastTick_ = 0, lastSent_ = 0, lastAck_ = 0, lastServerTick_ = 0;
+    bool configured_ = false;
+};
+} // namespace SagaEngine::Input

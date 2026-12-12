@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: MPL-2.0
+#include "SagaEngine/Input/Networking/InputCommandStream.h"
+#include "SagaEngine/Input/Networking/InputPacketHandler.h"
+#include "SagaEngine/Networking/ReliableChannel.h"
+
+#include <gtest/gtest.h>
+
+namespace
+{
+using namespace SagaEngine::Input;
+using namespace SagaEngine::Networking;
+
+class InputCommandStreamTests : public testing::Test
+{
+protected:
+    InputActionSet actions;
+    InputCommandStream stream;
+    InputCommandLayout layout{"Move", "", {{"Jump", kButtonJump}, {"Run", kButtonSprint, CommandTrigger::Hold},
+                                            {"Jump", kButtonInteract, CommandTrigger::Release}}};
+
+    void SetUp() override
+    {
+        ASSERT_TRUE(actions.Bind("Jump", KeyCode::Space));
+        ASSERT_TRUE(actions.Bind("Run", KeyCode::R));
+        ASSERT_TRUE(actions.BindAxis("Move", ActionValueType::Axis2D,
+            *ParseAxisBinding(ActionValueType::Axis2D, "Keyboard", "D", "PositiveX")));
+        ASSERT_TRUE(actions.BindAxis("Move", ActionValueType::Axis2D,
+            *ParseAxisBinding(ActionValueType::Axis2D, "Keyboard", "W", "PositiveY")));
+        ASSERT_TRUE(stream.Configure(actions, layout));
+    }
+
+    void Poll(const RawInputFrame& raw)
+    {
+        actions.Advance(raw);
+        stream.Sample(actions);
+    }
+};
+
+TEST_F(InputCommandStreamTests, RejectsUnknownOrAmbiguousLayoutsWithoutReplacingTheWorkingMap)
+{
+    EXPECT_FALSE(stream.Configure(actions, {}));
+    EXPECT_FALSE(stream.Configure(actions, {"Jump", "", {}}));
+    EXPECT_FALSE(stream.Configure(actions, {"Move", "Missing", {}}));
+    EXPECT_FALSE(stream.Configure(actions, {"", "", {{"Move", kButtonJump}}}));
+    EXPECT_FALSE(stream.Configure(actions, {"", "", {{"Jump", 0}}}));
+    EXPECT_FALSE(stream.Configure(actions, {"", "", {{"Jump", 3}}}));
+    EXPECT_FALSE(stream.Configure(actions, {"", "", {{"Jump", 1}, {"Run", 1}}}));
+    ASSERT_EQ(stream.QueueTick(0, 42), QueueInputResult::Queued);
+    EXPECT_FALSE(stream.Configure(actions, layout));
+    EXPECT_EQ(stream.QueueTick(0, 43), QueueInputResult::StaleTick);
+    EXPECT_EQ(stream.History().GetPendingCount(), 1u);
+}
+
+TEST_F(InputCommandStreamTests, ShortPressSurvivesEmptyPollAndHoldSurvivesCatchUp)
+{
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::Space, true}, {KeyCode::Space, false}, {KeyCode::R, true},
+                {KeyCode::D, true}, {KeyCode::W, true}};
+    Poll(raw);
+    Poll({});
+    ASSERT_EQ(stream.QueueTick(50, 100), QueueInputResult::Queued);
+    ASSERT_EQ(stream.QueueTick(51, 110), QueueInputResult::Queued);
+    const auto pending = stream.History().PeekPending();
+    ASSERT_EQ(pending.size(), 2u);
+    EXPECT_EQ(pending[0].buttons, kButtonJump | kButtonInteract | kButtonSprint);
+    EXPECT_EQ(pending[1].buttons, kButtonSprint);
+    EXPECT_EQ(pending[1].moveX, pending[1].moveY);
+    EXPECT_NEAR(FloatFromFixed(pending[1].moveX), 0.7071f, 0.0001f);
+    EXPECT_EQ(pending[1].flags, kRequestInputAck);
+    stream.CancelInput();
+    ASSERT_EQ(stream.QueueTick(52, 120), QueueInputResult::Queued);
+    auto neutral = stream.History().FindByTick(52);
+    ASSERT_TRUE(neutral.has_value());
+    EXPECT_EQ(neutral->buttons, 0u);
+    EXPECT_EQ(neutral->moveX, 0);
+}
+
+TEST_F(InputCommandStreamTests, TwoTapsRemainDistinctAcrossPollBoundaries)
+{
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::Space, true}, {KeyCode::Space, false},
+                {KeyCode::Space, true}, {KeyCode::Space, false}};
+    Poll(raw);
+    for (uint32_t tick = 1; tick <= 3; ++tick)
+        ASSERT_EQ(stream.QueueTick(tick, tick), QueueInputResult::Queued);
+    const auto pending = stream.History().PeekPending();
+    ASSERT_EQ(pending.size(), 3u);
+    EXPECT_TRUE(HasButton(pending[0], kButtonJump));
+    EXPECT_TRUE(HasButton(pending[1], kButtonJump));
+    EXPECT_EQ(pending[2].buttons, 0u);
+}
+
+TEST_F(InputCommandStreamTests, OnlyAcknowledgeSentSequencesAndRetryTheSameBytes)
+{
+    ASSERT_EQ(stream.QueueTick(11, 100), QueueInputResult::Queued);
+    ASSERT_EQ(stream.QueueTick(12, 200), QueueInputResult::Queued);
+    std::vector<uint8_t> failed;
+    EXPECT_EQ(stream.FlushZone([&](auto frame) {
+        if (failed.empty()) { failed.push_back(0); return true; }
+        failed.assign(frame.begin(), frame.end());
+        return false;
+    }), 1u);
+    EXPECT_EQ(stream.History().GetPendingCount(), 1u);
+    EXPECT_FALSE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(2, 12)));
+    auto malformed = ZoneInputFrames::Acknowledge(1, 11);
+    malformed[0] ^= 0xff;
+    EXPECT_FALSE(stream.ReceiveZoneAck(malformed));
+    auto damaged = ZoneInputFrames::Acknowledge(1, 11);
+    damaged.back() ^= 1;
+    EXPECT_FALSE(stream.ReceiveZoneAck(damaged));
+    auto extra = ZoneInputFrames::Acknowledge(1, 11);
+    extra.push_back(0);
+    EXPECT_FALSE(stream.ReceiveZoneAck(extra));
+    EXPECT_FALSE(stream.ReceiveZoneAck(std::span(failed).first(7)));
+    EXPECT_FALSE(stream.ReceiveZoneAck(failed));
+    EXPECT_TRUE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(1, 11)));
+    EXPECT_FALSE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(1, 11)));
+    EXPECT_EQ(stream.FlushZone([&](auto frame) {
+        EXPECT_EQ(std::vector<uint8_t>(frame.begin(), frame.end()), failed);
+        return true;
+    }), 1u);
+    EXPECT_FALSE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(2, 10)));
+    EXPECT_EQ(stream.History().GetUnackedCount(), 1u);
+    EXPECT_TRUE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(2, 12)));
+    EXPECT_EQ(stream.History().GetUnackedCount(), 0u);
+    stream.Reset();
+    EXPECT_EQ(stream.LastAck(), 0u);
+    ASSERT_EQ(stream.QueueTick(1, 0), QueueInputResult::Queued);
+    EXPECT_EQ(stream.History().PeekPending().front().sequence, 1u);
+}
+
+TEST_F(InputCommandStreamTests, BackpressureDoesNotLoseAPressOrAdvanceSequence)
+{
+    for (uint32_t n = 1; n <= kMaxUnackedCommands; ++n)
+        ASSERT_EQ(stream.QueueTick(n, n), QueueInputResult::Queued);
+    ASSERT_EQ(stream.Flush([](const auto&) { return true; }), kMaxUnackedCommands);
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::Space, true}, {KeyCode::Space, false}};
+    Poll(raw);
+    EXPECT_EQ(stream.QueueTick(300, 500), QueueInputResult::Full);
+    EXPECT_TRUE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(100, 300)));
+    ASSERT_EQ(stream.QueueTick(301, 600), QueueInputResult::Queued);
+    const auto pending = stream.History().PeekPending();
+    ASSERT_EQ(pending.size(), 1u);
+    EXPECT_TRUE(HasButton(pending.front(), kButtonJump));
+    EXPECT_EQ(pending.front().sequence, kMaxUnackedCommands + 1);
+}
+
+TEST_F(InputCommandStreamTests, ReliableLoopbackRetiresMoreThanOneHistoryWindow)
+{
+    ServerInputProcessor processor;
+    processor.AddClient(1);
+    InputPacketHandler handler(processor);
+    ReliableChannel client(1), server(2);
+    ASSERT_TRUE(client.Initialize({}));
+    ASSERT_TRUE(server.Initialize({}));
+    client.SetConnected(true);
+    server.SetConnected(true);
+    const auto transfer = [](ReliableChannel& from, ReliableChannel& to) {
+        for (const auto& packet : from.GetPacketsToSend())
+        {
+            const auto bytes = packet.GetSerializedData();
+            to.Receive(bytes.data(), bytes.size());
+        }
+    };
+    for (uint32_t tick = 1; tick <= 300; ++tick)
+    {
+        client.Update(tick * 16);
+        server.Update(tick * 16);
+        RawInputFrame raw;
+        if (tick == 300) raw.keys = {{KeyCode::Space, true}, {KeyCode::Space, false}};
+        Poll(raw);
+        ASSERT_EQ(stream.QueueTick(tick, tick * 16000), QueueInputResult::Queued);
+        ASSERT_EQ(stream.Flush([&](const InputCommand& command) {
+            Packet packet(PacketType::InputCommand);
+            const auto bytes = InputCommandSerializer::Serialize(command);
+            return packet.WriteBytes(bytes.data(), bytes.size()) && client.Send(std::move(packet));
+        }), 1u);
+        transfer(client, server);
+        for (const auto& packet : server.GetReceivedPackets()) handler.OnPacketReceived(1, packet);
+        const auto result = processor.ProcessTick(tick);
+        ASSERT_EQ(result.entries.size(), 1u);
+        ASSERT_TRUE(result.entries.front().hasCommand);
+        ASSERT_FALSE(result.entries.front().wasInvalid);
+        EXPECT_EQ(HasButton(result.entries.front().command, kButtonJump), tick == 300);
+        for (auto& ack : handler.BuildAckPackets(result.acks, tick)) ASSERT_TRUE(server.Send(std::move(ack.packet)));
+        transfer(server, client);
+        for (const auto& packet : client.GetReceivedPackets()) ASSERT_TRUE(stream.ReceiveAck(packet));
+        ASSERT_EQ(stream.LastAck(), tick);
+        EXPECT_EQ(stream.History().GetUnackedCount(), 0u);
+    }
+    const auto gap = processor.ProcessTick(301);
+    ASSERT_EQ(gap.entries.size(), 1u);
+    EXPECT_FALSE(gap.entries.front().hasCommand);
+    EXPECT_TRUE(gap.acks.empty());
+}
+
+TEST_F(InputCommandStreamTests, PacketHandlerRejectsTrailingBytes)
+{
+    ServerInputProcessor processor;
+    processor.AddClient(1);
+    InputPacketHandler handler(processor);
+    Packet packet(PacketType::InputCommand);
+    const auto data = InputCommandSerializer::Serialize(MakeInputCommand(1, 1, 1));
+    ASSERT_TRUE(packet.WriteBytes(data.data(), data.size()));
+    ASSERT_TRUE(packet.Write(uint8_t{0}));
+    handler.OnPacketReceived(1, packet);
+    EXPECT_EQ(handler.GetTotalPacketsRejected(), 1u);
+    EXPECT_EQ(processor.GetInbox(1)->GetQueueDepth(), 0u);
+}
+} // namespace

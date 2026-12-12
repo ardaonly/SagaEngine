@@ -104,6 +104,11 @@ bool InputCommandQueue::Enqueue(const InputCommand& cmd)
         return false;
     }
 
+    if (m_Config.capacity == 0)
+    {
+        ++m_Stats.overruns;
+        return false;
+    }
     if (m_Ring.size() >= m_Config.capacity)
     {
         ++m_Stats.overruns;
@@ -133,7 +138,8 @@ std::optional<InputCommand> InputCommandQueue::Dequeue(std::uint64_t serverTick)
         return std::nullopt;
 
     const auto& front = m_Ring.front();
-    if (front.clientTick > serverTick + m_Config.maxJitterTicks)
+    if (front.clientTick > serverTick &&
+        (m_Config.alignToTick || front.clientTick - serverTick > m_Config.maxJitterTicks))
         return std::nullopt;
 
     InputCommand cmd = front;
@@ -157,7 +163,8 @@ std::vector<InputCommand> InputCommandQueue::DrainForTick(std::uint64_t serverTi
     while (!m_Ring.empty() && out.size() < maxCount)
     {
         const auto& front = m_Ring.front();
-        if (front.clientTick > serverTick + m_Config.maxJitterTicks)
+        if (front.clientTick > serverTick &&
+            (m_Config.alignToTick || front.clientTick - serverTick > m_Config.maxJitterTicks))
             break;
 
         out.push_back(front);

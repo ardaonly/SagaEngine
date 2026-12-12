@@ -107,8 +107,16 @@ bool NetworkReplicationScenario::OnInit()
 
     // ── Server input processor ────────────────────────────────────────────────
 
+    m_stats = {};
+    m_commands.Reset();
+    m_actions = Input::InputActionSet{};
+    const auto axis = Input::ParseAxisBinding(Input::ActionValueType::Axis2D, "Gamepad", "LeftStick", "", {0.f});
+    if (!axis || !m_actions.BindAxis("Move", Input::ActionValueType::Axis2D, *axis) ||
+        !m_actions.Bind("Jump", Input::GamepadButton::South) ||
+        !m_commands.Configure(m_actions, {"Move", "", {{"Jump", Input::kButtonJump}}})) return false;
     InputValidationConfig valCfg;
     m_serverInputProcessor = std::make_unique<ServerInputProcessor>(valCfg);
+    m_handler = std::make_unique<Input::InputPacketHandler>(*m_serverInputProcessor);
 
     for (uint32_t i = 0; i < m_simulatedClients; ++i)
         m_serverInputProcessor->AddClient(i + 1);
@@ -128,6 +136,7 @@ bool NetworkReplicationScenario::OnInit()
     for (uint32_t i = 0; i < 16; ++i)
     {
         const auto entity = m_serverWorld->CreateEntity();
+        if (i == 0) m_player = entity.id;
         SbNetPosition pos{ static_cast<float>(i) * 5.f, 0.f };
         m_serverWorld->AddComponent<SbNetPosition>(entity.id, pos);
         m_replicationManager->RegisterEntityForReplication(entity.id);
@@ -153,29 +162,35 @@ bool NetworkReplicationScenario::OnInit()
     return true;
 }
 
-void NetworkReplicationScenario::OnUpdate(float dt, uint64_t tick)
+namespace
 {
-    TickClient(dt, tick);
-    TickServer(dt, tick);
-
-    // ── Loopback exchange: client → server ────────────────────────────────────
+void Transfer(ReliableChannel& from, ReliableChannel& to)
+{
+    for (const auto& packet : from.GetPacketsToSend())
     {
-        auto clientToServer = m_clientChannel->GetPacketsToSend();
-        for (auto& pkt : clientToServer)
-        {
-            auto data = pkt.GetSerializedData();
-            m_serverChannel->Receive(data.data(), data.size());
-        }
+        const auto bytes = packet.GetSerializedData();
+        to.Receive(bytes.data(), bytes.size());
     }
+}
+}
 
-    // ── Loopback exchange: server → client ────────────────────────────────────
+void NetworkReplicationScenario::OnUpdate(float dt, uint64_t)
+{
+    const auto steps = m_serverSimTick->Advance(static_cast<double>(dt));
+    for (uint32_t step = 0; step < steps; ++step)
     {
-        auto serverToClient = m_serverChannel->GetPacketsToSend();
-        for (auto& pkt : serverToClient)
-        {
-            auto data = pkt.GetSerializedData();
-            m_clientChannel->Receive(data.data(), data.size());
-        }
+        const auto tick = static_cast<uint32_t>(m_serverSimTick->CurrentTick() - steps + step + 1);
+        const auto now = static_cast<uint32_t>(uint64_t(tick) * 1000 / 30);
+        m_clientChannel->Update(now);
+        m_serverChannel->Update(now);
+        TickClient(tick);
+        Transfer(*m_clientChannel, *m_serverChannel);
+        for (const auto& packet : m_serverChannel->GetReceivedPackets())
+            m_handler->OnPacketReceived(1, packet);
+        TickServer(tick);
+        Transfer(*m_serverChannel, *m_clientChannel);
+        for (const auto& packet : m_clientChannel->GetReceivedPackets())
+            (void)m_commands.ReceiveAck(packet);
     }
 
     // ── Replication: gather dirty, send deltas ────────────────────────────────
@@ -203,66 +218,76 @@ void NetworkReplicationScenario::OnUpdate(float dt, uint64_t tick)
     }
 }
 
-void NetworkReplicationScenario::TickServer(float dt, uint64_t tick)
+void NetworkReplicationScenario::TickServer(uint32_t tick)
 {
-    // Process input from all fake clients for this tick
-    auto result = m_serverInputProcessor->ProcessTick(
-        static_cast<uint32_t>(tick));
-
-    m_stats.commandsProcessed += static_cast<uint64_t>(result.entries.size());
-
-    // Advance the simulation tick accumulator.
-    // Advance() returns how many fixed steps are ready; we consume them here.
-    const uint32_t steps = m_serverSimTick->Advance(static_cast<double>(dt));
-    (void)steps; // Systems would run once per step in production.
-
-    // Move entities in circles and mark them dirty for replication.
-    // GetAliveEntities() is the correct API — WorldState has no GetAllEntities().
-    const auto& alive = m_serverWorld->GetAliveEntities();
-    for (const auto eid : alive)
+    const auto result = m_serverInputProcessor->ProcessTick(tick);
+    for (const auto& entry : result.entries)
     {
+        if (!entry.hasCommand || entry.wasLate || entry.wasInvalid) continue;
+        ++m_stats.commandsProcessed;
+        if (entry.clientId != 1) continue;
+        auto* pos = m_serverWorld->GetComponent<SbNetPosition>(m_player);
+        if (!pos) continue;
+        if (Input::HasButton(entry.command, Input::kButtonJump)) ++m_stats.jumps;
+        const auto distance = 6.f * static_cast<float>(m_serverSimTick->FixedDelta());
+        pos->x += Input::FloatFromFixed(entry.command.moveX) * distance;
+        pos->y += Input::FloatFromFixed(entry.command.moveY) * distance;
+        m_playerPosition[0] = pos->x;
+        m_playerPosition[1] = pos->y;
+        if (entry.command.moveX || entry.command.moveY)
+            m_replicationManager->MarkComponentDirty(m_player, ECS::ComponentRegistry::Instance().GetId<SbNetPosition>());
+    }
+    for (auto& ack : m_handler->BuildAckPackets(result.acks, tick))
+        (void)m_serverChannel->Send(std::move(ack.packet));
+
+    for (const auto eid : m_serverWorld->GetAliveEntities())
+    {
+        if (eid == m_player) continue;
         auto* pos = m_serverWorld->GetComponent<SbNetPosition>(eid);
         if (!pos) continue;
-
-        pos->x = std::cos(static_cast<float>(tick) * 0.02f + static_cast<float>(eid) * 0.5f) * 10.f;
-        pos->y = std::sin(static_cast<float>(tick) * 0.02f + static_cast<float>(eid) * 0.5f) * 10.f;
-
-        m_replicationManager->MarkComponentDirty(
-            eid, ECS::ComponentRegistry::Instance().GetId<SbNetPosition>());
+        const float angle = static_cast<float>(tick) * 0.02f + static_cast<float>(eid) * 0.5f;
+        pos->x = std::cos(angle) * 10.f;
+        pos->y = std::sin(angle) * 10.f;
+        m_replicationManager->MarkComponentDirty(eid, ECS::ComponentRegistry::Instance().GetId<SbNetPosition>());
     }
 }
 
-void NetworkReplicationScenario::TickClient(float dt, uint64_t tick)
+void NetworkReplicationScenario::TickClient(uint32_t tick)
 {
-    // Fake client: push one input command per tick for client #1
-    auto cmd = Input::MakeInputCommand(
-        ++m_clientSequence,
-        static_cast<uint32_t>(tick),
-        0
-    );
-    cmd.moveX = Input::FixedFromFloat(std::cos(static_cast<float>(tick) * 0.03f));
-    cmd.moveY = Input::FixedFromFloat(std::sin(static_cast<float>(tick) * 0.03f));
-
-    m_clientCommandBuffer.PushLocal(cmd);
-    m_stats.commandsSent++;
-
-    // Route command directly to server inbox (loopback, no network serialization)
-    auto* inbox = m_serverInputProcessor->GetInbox(1);
-    if (inbox) inbox->PushReceived(cmd);
-
-    (void)dt;
+    const float angle = static_cast<float>(tick) * 0.03f;
+    const auto time = uint64_t(tick) * 1000000 / 30;
+    Input::RawInputFrame frame;
+    frame.frameTimestampUs = time;
+    frame.gamepadAxes = {
+        {1, Input::GamepadAxis::LeftX, m_autoMove ? std::cos(angle) : m_stick[0], time},
+        {1, Input::GamepadAxis::LeftY, m_autoMove ? std::sin(angle) : m_stick[1], time}};
+    if (m_jump)
+    {
+        frame.gamepadButtons = {{1, Input::GamepadButton::South, true, time},
+                                {1, Input::GamepadButton::South, false, time}};
+        m_jump = false;
+    }
+    m_actions.Advance(frame);
+    m_commands.Sample(m_actions);
+    (void)m_commands.QueueTick(tick, time);
+    m_stats.commandsSent += m_commands.Flush([&](const Input::InputCommand& command) {
+        Packet packet(PacketType::InputCommand);
+        const auto data = Input::InputCommandSerializer::Serialize(command);
+        return packet.WriteBytes(data.data(), data.size()) && m_clientChannel->Send(std::move(packet));
+    });
 }
 
 void NetworkReplicationScenario::OnShutdown()
 {
     m_replicationManager->Shutdown();
     m_replicationManager.reset();
+    m_handler.reset();
     m_serverInputProcessor.reset();
     m_serverSimTick.reset();
     m_serverWorld.reset();
     m_serverChannel.reset();
     m_clientChannel.reset();
-    m_clientCommandBuffer.Reset();
+    m_commands.Reset();
 
     LOG_INFO(kTag, "Network replication scenario shut down. "
                    "cmds_sent=%llu replicated=%llu",
@@ -331,12 +356,18 @@ void NetworkReplicationScenario::RenderClientPanel()
 {
     if (!ImGui::Begin("Client")) { ImGui::End(); return; }
 
+    ImGui::Checkbox("Automatic movement", &m_autoMove);
+    if (!m_autoMove) ImGui::SliderFloat2("Move", m_stick, -1.f, 1.f);
+    if (ImGui::Button("Jump")) m_jump = true;
+    ImGui::Text("Server position  : %.2f, %.2f", m_playerPosition[0], m_playerPosition[1]);
+    ImGui::Text("Jump presses     : %u", m_stats.jumps);
+    ImGui::Text("Last input ACK   : %u", m_commands.LastAck());
     ImGui::Text("Commands sent    : %llu",
                 static_cast<unsigned long long>(m_stats.commandsSent));
     ImGui::Text("Unacked cmds     : %zu",
-                m_clientCommandBuffer.GetUnackedCount());
+                m_commands.History().GetUnackedCount());
     ImGui::Text("Pending cmds     : %zu",
-                m_clientCommandBuffer.GetPendingCount());
+                m_commands.History().GetPendingCount());
 
     ImGui::End();
 }

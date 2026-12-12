@@ -44,7 +44,7 @@ void InputPacketHandler::OnPacketReceived(
     size_t offset = 0;
     std::array<uint8_t, InputCommandSerializer::kWireSize> raw{};
 
-    if (!packet.ReadBytes(raw.data(), raw.size(), offset))
+    if (packet.GetPayloadSize() != raw.size() || !packet.ReadBytes(raw.data(), raw.size(), offset))
     {
         ++m_packetsRejected;
         return;
@@ -92,6 +92,14 @@ bool InputPacketHandler::OnRawBytesReceived(
 
 // ─── Send path ───────────────────────────────────────────────────────────────
 
+Packet InputPacketHandler::MakeAck(uint32_t sequence, uint32_t serverTick)
+{
+    Packet packet(PacketType::InputAck);
+    packet.Write(InputAckPayload{sequence, serverTick});
+    packet.SetTimestamp(serverTick);
+    return packet;
+}
+
 std::vector<InputPacketHandler::AckPacket>
 InputPacketHandler::BuildAckPackets(
     const std::vector<AckEntry>& acks,
@@ -102,15 +110,7 @@ InputPacketHandler::BuildAckPackets(
 
     for (const auto& ack : acks)
     {
-        InputAckPayload payload{
-            .lastProcessedSequence = ack.sequence,
-            .serverTick            = serverTick
-        };
-
-        Packet packet(PacketType::InputAck);
-        packet.Write(payload);
-        packet.SetTimestamp(serverTick);
-
+        auto packet = MakeAck(ack.sequence, serverTick);
         out.push_back(AckPacket{
             .connectionId = ack.clientId,
             .packet       = std::move(packet)

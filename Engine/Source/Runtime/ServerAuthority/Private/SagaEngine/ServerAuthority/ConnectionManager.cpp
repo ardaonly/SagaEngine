@@ -159,6 +159,18 @@ void ConnectionManager::DrainInboundPackets(OnPacketReceivedCallback callback)
     m_inboundSwap.clear();
 }
 
+bool ConnectionManager::SendToClient(ClientId client, const uint8_t* data, std::size_t size) const
+{
+    std::shared_ptr<ServerConnection> connection;
+    {
+        std::shared_lock lock(m_sessionMutex);
+        const auto it = m_sessions.find(client);
+        if (it == m_sessions.end()) return false;
+        connection = it->second;
+    }
+    return connection && connection->IsConnected() && connection->Send(data, size);
+}
+
 void ConnectionManager::ForEachConnectedClient(
     std::function<void(ClientId, ConnectionSendFn)> callback) const
 {

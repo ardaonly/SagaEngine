@@ -37,6 +37,7 @@ bool RuntimeGameplaySession::RunTicks(const double deltaSeconds)
         if (!triggers_.Tick().empty()) return false;
         accumulator_ -= FixedDelta;
         ++tickCount_;
+        input_.StepNetworkInput(static_cast<std::uint32_t>(1.0 / FixedDelta + 0.5));
     }
     return true;
 }

@@ -171,14 +171,55 @@ bool RuntimeScriptInputPort::Compile(const InputMap& input, Compiled& compiled)
     return true;
 }
 
+bool RuntimeScriptInputPort::ConnectInput(SagaEngine::Input::InputCommandLayout layout,
+                                         std::uint32_t firstServerTick, SendInput send,
+                                         std::uint32_t serverHz)
+{
+    if (network_ || !send || serverHz == 0 || serverHz > 1000) return false;
+    auto connection = std::make_unique<Connection>();
+    if (!connection->stream.Configure(actions_, std::move(layout))) return false;
+    connection->nextTick = firstServerTick;
+    connection->serverHz = serverHz;
+    connection->send = std::move(send);
+    network_ = std::move(connection);
+    return true;
+}
+
+void RuntimeScriptInputPort::StepNetworkInput(std::uint32_t localHz)
+{
+    if (!network_ || localHz == 0) return;
+    auto& connection = *network_;
+    // Integer resampling avoids drift between a 60 Hz client and e.g. a 64 Hz zone.
+    connection.tickRemainder += connection.serverHz;
+    while (connection.tickRemainder >= localHz)
+    {
+        connection.tickRemainder -= localHz;
+        const auto status = connection.stream.QueueTick(connection.nextTick++, connection.timestampUs);
+        if (status != SagaEngine::Input::QueueInputResult::Queued &&
+            status != SagaEngine::Input::QueueInputResult::Full)
+        {
+            DisconnectInput(); // A wrapped clock needs a fresh session.
+            return;
+        }
+    }
+    connection.stream.FlushZone(connection.send);
+}
+
+bool RuntimeScriptInputPort::ReceiveInputAck(std::span<const std::uint8_t> frame)
+{
+    return network_ && network_->stream.ReceiveZoneAck(frame);
+}
+
 const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
     const SagaEngine::Input::RawInputFrame& raw, bool cancel, std::string_view injection,
     const SagaEngine::Input::RawInputFrame* physical)
 {
     sampled_ = !cancel;
+    if (network_) network_->timestampUs = raw.frameTimestampUs;
     if (cancel)
     {
         if (capture_) Profile(ProfileOp::CancelCapture);
+        if (network_) network_->stream.CancelInput();
         actions_.Cancel();
         return actions_;
     }
@@ -196,6 +237,7 @@ const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
         return actions_;
     }
     actions_.Advance(raw);
+    if (network_) network_->stream.Sample(actions_);
     if (const auto it = primary_.find(injection); it != primary_.end()) actions_.Tap(it->second);
     return actions_;
 }
@@ -247,6 +289,7 @@ void RuntimeScriptInputPort::ClearEdges()
 
 void RuntimeScriptInputPort::Clear()
 {
+    if (network_) network_->stream.CancelInput();
     sampled_ = false;
     ClearEdges();
     held_.clear();

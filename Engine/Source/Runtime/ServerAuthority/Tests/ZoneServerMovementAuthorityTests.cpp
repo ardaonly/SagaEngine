@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file ZoneServerMovementAuthorityTests.cpp
-/// @brief Socket-free tests for ZoneServer authoritative movement intake wiring.
+/// @brief Tests for ZoneServer authoritative movement intake wiring.
 
 #include "SagaEngine/ServerAuthority/ZoneServer.h"
 
 #include "SagaEngine/Input/Commands/InputCommandSerializer.h"
 
+#include "SagaEngine/Input/Networking/InputCommandStream.h"
+
 #include <gtest/gtest.h>
+#include <asio.hpp>
+#include <chrono>
+#include <thread>
 
 #include <cstring>
 #include <cstdint>
@@ -218,4 +223,196 @@ TEST(ZoneServerMovementAuthorityTests, NonInputFrameNormalizesButDoesNotEnqueue)
     const auto position = server.GetControlledActorPositionForTesting(kEntity);
     ASSERT_TRUE(position.has_value());
     ExpectPosition(*position, 1.0f, 2.0f, 3.0f);
+}
+
+TEST(ZoneServerMovementAuthorityTests, OrderedActionsReachOnlyTheOwnedActorAtTheTargetTick)
+{
+    using namespace SagaEngine::Input;
+    struct Observer final : IZoneServerListener
+    {
+        std::vector<SagaEngine::ServerAuthority::Simulation::AuthoritativeMovementResult> events;
+        void OnPlayerInput(const SagaEngine::ServerAuthority::Simulation::AuthoritativeMovementResult& result) override
+        { events.push_back(result); }
+    } observer;
+    ZoneServer server(TestConfig());
+    server.AddListener(&observer);
+    ASSERT_EQ(server.RegisterControlledActor(kClient, kEntity, {}), ActorOwnershipResult::Registered);
+    ASSERT_EQ(server.RegisterControlledActor(kClient + 1, kEntity + 1, {}), ActorOwnershipResult::Registered);
+    InputActionSet actions;
+    ASSERT_TRUE(actions.BindAxis("Move", ActionValueType::Axis2D,
+        *ParseAxisBinding(ActionValueType::Axis2D, "Gamepad", "LeftStick", "", {0.f})));
+    ASSERT_TRUE(actions.BindAxis("Look", ActionValueType::Axis2D,
+        *ParseAxisBinding(ActionValueType::Axis2D, "Gamepad", "RightStick", "", {0.f})));
+    ASSERT_TRUE(actions.Bind("Use", KeyCode::E));
+    ASSERT_TRUE(actions.BindInteraction("Tap", InteractionType::Tap, {"Use"}, 200));
+    InputCommandStream stream;
+    ASSERT_TRUE(stream.Configure(actions, {"Move", "Look", {{"Tap", kButtonInteract}}}));
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::E, true, false, {}, 100}, {KeyCode::E, false, false, {}, 200}};
+    raw.gamepadAxes = {{3, GamepadAxis::LeftY, -0.5f, 300}, {3, GamepadAxis::RightX, 0.25f, 400}};
+    actions.Advance(raw);
+    stream.Sample(actions);
+    ASSERT_EQ(stream.QueueTick(2, 500), QueueInputResult::Queued);
+    ASSERT_EQ(stream.QueueTick(3, 600), QueueInputResult::Queued);
+    std::vector<std::vector<uint8_t>> wire;
+    ASSERT_EQ(stream.FlushZone([&](auto bytes) {
+        wire.emplace_back(bytes.begin(), bytes.end());
+        return true;
+    }), 2u);
+    const auto deliver = [&](size_t index) {
+        EXPECT_EQ(server.ProcessRawInboundPacketForTesting(kClient, wire[index].data(), wire[index].size()),
+                  ServerPacketNormalizationStatus::Success);
+    };
+    deliver(1);
+    deliver(0);
+    deliver(0);
+    ASSERT_TRUE(server.TickMovementForTesting(1, 1.0).results.empty());
+    EXPECT_TRUE(observer.events.empty());
+    const auto report = server.TickMovementForTesting(2, 1.0);
+    ASSERT_EQ(report.results.size(), 1u);
+    ASSERT_EQ(observer.events.size(), 1u);
+    const auto& first = observer.events.front();
+    EXPECT_EQ(first.clientId, kClient);
+    EXPECT_EQ(first.entityId, kEntity);
+    EXPECT_EQ(first.inputSequence, 1u);
+    EXPECT_EQ(first.buttonMask, kButtonInteract);
+    EXPECT_FLOAT_EQ(first.lookYaw, 0.25f);
+    EXPECT_TRUE(first.requestAck);
+    ExpectPosition(first.finalPosition, 0.f, 0.f, -3.f);
+    EXPECT_EQ(server.GetPendingMovementDirtyReplicationIntentCountForTesting(), 1u);
+    EXPECT_TRUE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(1, 2)));
+    EXPECT_EQ(stream.History().GetUnackedCount(), 1u);
+    deliver(0);
+    ASSERT_EQ(server.TickMovementForTesting(3, 1.0).results.size(), 1u);
+    ASSERT_EQ(observer.events.size(), 2u);
+    EXPECT_EQ(observer.events.back().buttonMask, 0u);
+    ExpectPosition(observer.events.back().finalPosition, 0.f, 0.f, -6.f);
+    ExpectPosition(*server.GetControlledActorPositionForTesting(kEntity + 1), 0.f, 0.f, 0.f);
+    EXPECT_TRUE(server.TickMovementForTesting(4, 1.0).results.empty());
+    server.RemoveListener(&observer);
+}
+
+TEST(ZoneServerMovementAuthorityTests, RejectsDisallowedActionsAndOversizedLookBeforeQueuing)
+{
+    using namespace SagaEngine::Input;
+    auto config = TestConfig();
+    config.allowedInputButtons = kButtonJump;
+    ZoneServer server(config);
+    ASSERT_EQ(server.RegisterControlledActor(kClient, kEntity, {}), ActorOwnershipResult::Registered);
+    const auto reject = [&](InputCommand command) {
+        const auto bytes = ZoneInputFrames::Encode(command);
+        EXPECT_EQ(server.ProcessRawInboundPacketForTesting(kClient, bytes.data(), bytes.size()),
+                  ServerPacketNormalizationStatus::Success);
+        const auto intake = server.GetLastMovementIntakeResultForTesting();
+        ASSERT_TRUE(intake && intake->movementResult);
+        EXPECT_EQ(intake->movementResult->decision, AuthoritativeMovementDecision::RejectInput);
+    };
+    auto command = NetworkCommand(1, 0.5f, 0.f);
+    command.buttons = kButtonInteract;
+    reject(command);
+    command.buttons = kButtonJump;
+    command.lookX = INT32_MIN;
+    reject(command);
+    command.lookX = 0;
+    command.moveX = FixedFromFloat(1.f);
+    command.moveY = FixedFromFloat(1.f);
+    reject(command);
+    EXPECT_TRUE(server.TickMovementForTesting(1, 1.0).results.empty());
+    EXPECT_EQ(server.GetPendingMovementDirtyReplicationIntentCountForTesting(), 0u);
+}
+
+TEST(ZoneServerMovementAuthorityTests, BurstCannotMultiplyDistanceInOneStep)
+{
+    ZoneServer server(TestConfig());
+    ASSERT_EQ(server.RegisterControlledActor(kClient, kEntity, {}), ActorOwnershipResult::Registered);
+    for (uint32_t seq = 1; seq <= 3; ++seq)
+    {
+        const auto bytes = SagaEngine::Input::ZoneInputFrames::Encode(NetworkCommand(seq, 1.f, 0.f));
+        ASSERT_EQ(server.ProcessRawInboundPacketForTesting(kClient, bytes.data(), bytes.size()),
+                  ServerPacketNormalizationStatus::Success);
+    }
+    const auto report = server.TickMovementForTesting(1, 1.0);
+    ASSERT_EQ(report.results.size(), 1u);
+    ExpectPosition(report.results.front().finalPosition, 6.f, 0.f, 0.f);
+}
+
+TEST(ZoneServerMovementAuthorityTests, TcpLoopbackAcknowledgesProcessedInputOnTheOwningConnection)
+{
+    using namespace SagaEngine::Input;
+    using namespace SagaEngine::Networking;
+    using namespace std::chrono_literals;
+    auto config = TestConfig();
+    config.ioThreadCount = 1;
+    ZoneServer server(config);
+    ASSERT_TRUE(server.Initialize());
+    asio::io_context context;
+    asio::ip::tcp::socket client(context);
+    std::thread worker([&] { server.Run(); });
+    struct Stop
+    {
+        ZoneServer& server;
+        std::thread& worker;
+        ~Stop() { server.RequestShutdown(); worker.join(); }
+    } stop{server, worker};
+
+    // Keep the socket alive until the tick and I/O threads have both stopped.
+    client.connect({asio::ip::address_v4::loopback(), server.GetBoundPort()});
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    auto receive = [&](std::vector<uint8_t>& bytes) {
+        const auto read = [&](size_t offset, size_t length) {
+            while (client.available() < length)
+            {
+                if (std::chrono::steady_clock::now() >= deadline) return false;
+                std::this_thread::sleep_for(1ms);
+            }
+            return asio::read(client, asio::buffer(bytes.data() + offset, length)) == length;
+        };
+        bytes.resize(PACKET_HEADER_SIZE);
+        if (!read(0, PACKET_HEADER_SIZE)) return false;
+        constexpr auto field = offsetof(PacketHeader, payloadSize);
+        const size_t size = (size_t(bytes[field]) << 8) | bytes[field + 1];
+        if (size > MAX_PAYLOAD_SIZE) return false;
+        bytes.resize(PACKET_HEADER_SIZE + size);
+        return read(PACKET_HEADER_SIZE, size);
+    };
+    std::vector<uint8_t> bytes;
+    ASSERT_TRUE(receive(bytes));
+    Packet challenge;
+    ASSERT_TRUE(Packet::Deserialize(bytes.data(), bytes.size(), challenge));
+    ASSERT_EQ(challenge.GetType(), PacketType::HandshakeRequest);
+    size_t offset = 0;
+    uint32_t version = 0;
+    ClientId id = 0;
+    ASSERT_TRUE(challenge.Read(version, offset));
+    ASSERT_TRUE(challenge.Read(id, offset));
+    ASSERT_EQ(server.RegisterControlledActor(id, kEntity, {}), ActorOwnershipResult::Registered);
+    std::vector<uint8_t> response(sizeof(version));
+    std::memcpy(response.data(), &version, sizeof(version));
+    asio::write(client, asio::buffer(MakeFrame(PacketType::HandshakeResponse, response)));
+
+    InputActionSet actions;
+    ASSERT_TRUE(actions.BindAxis("Move", ActionValueType::Axis2D,
+        *ParseAxisBinding(ActionValueType::Axis2D, "Keyboard", "D", "PositiveX")));
+    InputCommandStream stream;
+    ASSERT_TRUE(stream.Configure(actions, {"Move", "", {}}));
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::D, true}};
+    actions.Advance(raw);
+    stream.Sample(actions);
+    const auto target = static_cast<uint32_t>(server.GetStats().totalTicksProcessed.load() + 2);
+    ASSERT_EQ(stream.QueueTick(target, 100), QueueInputResult::Queued);
+    ASSERT_EQ(stream.FlushZone([&](auto frame) {
+        return asio::write(client, asio::buffer(frame.data(), frame.size())) == frame.size();
+    }), 1u);
+    while (stream.LastAck() == 0 && std::chrono::steady_clock::now() < deadline)
+    {
+        ASSERT_TRUE(receive(bytes));
+        if (stream.ReceiveZoneAck(bytes)) break;
+    }
+    EXPECT_EQ(stream.LastAck(), 1u);
+    EXPECT_GE(stream.LastServerTick(), target);
+    EXPECT_EQ(stream.History().GetUnackedCount(), 0u);
+    const auto position = server.GetControlledActorPositionForTesting(kEntity);
+    ASSERT_TRUE(position.has_value());
+    EXPECT_NEAR(position->x, 6.f / config.tickRateHz, 1e-5f);
 }

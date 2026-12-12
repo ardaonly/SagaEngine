@@ -53,6 +53,7 @@ public:
                          uint32_t durationMs = 0, uint32_t windowMs = 0);
     bool BindAxis(std::string action, ActionValueType type, AxisBinding binding,
                   std::string_view context = {}, bool consumeInput = true);
+    [[nodiscard]] std::optional<ActionValueType> ValueType(std::string_view name) const;
     [[nodiscard]] std::optional<AxisValue> Axis(std::string_view name) const;
     // Keep the resolver, activation order and current dispatch snapshot intact.
     bool CompatibleControls(const InputActionSet& candidate) const;

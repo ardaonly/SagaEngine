@@ -204,6 +204,7 @@ bool RuntimeScriptInputPort::Configure(const InputMap& input, std::filesystem::p
     profiles_ = storageError_ ? Profiles{} : std::move(players);
     status_ = storageError_ ? Status::StorageError : Status::Ok;
     capture_.reset();
+    DisconnectInput();
     actions_ = std::move(compiled.actions);
     vectors_ = std::move(compiled.vectors);
     primary_ = std::move(compiled.primary);
@@ -246,6 +247,7 @@ RuntimeScriptInputPort::ProfileResult RuntimeScriptInputPort::Profile(
         if (operation == ProfileOp::BeginCapture)
         {
             if (!SagaEngine::Input::ParseDigitalControl(device, original)) return finish(Status::InvalidControl);
+            if (network_) network_->stream.CancelInput();
             capture_ = slot;
             return finish(Status::Waiting);
         }

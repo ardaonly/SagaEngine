@@ -430,6 +430,17 @@ TEST(RuntimeGameplaySessionTests, InputEdgesSurviveZeroTicksAndExpireDuringCatch
     session.Reset();
     ASSERT_TRUE(session.AdvanceFrame());
     EXPECT_EQ(samples.back(), 0);
+
+    Play::RuntimeInputMapArtifact map;
+    map.actions.push_back({"Use", "Use", "Gameplay", {{"Keyboard", "E", "E", "Keyboard E"}}});
+    ASSERT_TRUE(input.Configure(map));
+    unsigned sends = 0;
+    ASSERT_TRUE(input.ConnectInput({"", "", {{"Use", SagaEngine::Input::kButtonInteract}}}, 1,
+        [&](auto) { ++sends; return true; }));
+    ASSERT_TRUE(session.Advance(1.0 / 120));
+    EXPECT_EQ(sends, 0u);
+    ASSERT_TRUE(session.Advance(5.0 / 120));
+    EXPECT_EQ(sends, 3u);
 }
 
 TEST(RuntimeGameplaySessionTests, LiveOwnershipQueryIsNotAConstructorSnapshot)
@@ -795,6 +806,60 @@ Play::RuntimeInputMapArtifact ProfileMap()
     map.interactions = {{"QuickUse", "Tap", {"Use"}, 200}, {"LongUse", "Hold", {"Use"}, 200}};
     return map;
 }
+}
+
+TEST(RuntimeInputProfileTests, NetworkStreamFollowsRebindAndIgnoresCaptureFocusLossAndInjection)
+{
+    using namespace SagaEngine::Input;
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    std::vector<InputCommand> sent;
+    const auto send = [&](std::span<const std::uint8_t> frame) {
+        InputCommand command{};
+        if (InputCommandSerializer::Deserialize(frame.subspan(8), command) !=
+            InputCommandSerializer::DeserializeResult::Ok) return false;
+        sent.push_back(command);
+        return true;
+    };
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {{"QuickUse", kButtonInteract}}}, 20, send));
+    ASSERT_EQ(port.Profile(ProfileOperation::Rebind, "Use", "Keyboard", "E", "R").status, ProfileStatus::Ok);
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::R, true, false, {}, 100}, {KeyCode::R, false, false, {}, 200},
+                {KeyCode::W, true, false, {}, 300}};
+    raw.frameTimestampUs = 350;
+    port.Poll(raw, false, "");
+    port.StepNetworkInput(60);
+    port.StepNetworkInput(60);
+    ASSERT_EQ(sent.size(), 2u);
+    EXPECT_EQ(sent[0].simulationTick, 20u);
+    EXPECT_EQ(sent[0].clientTimeUs, 350u);
+    EXPECT_TRUE(HasButton(sent[0], kButtonInteract));
+    EXPECT_EQ(sent[1].buttons, 0u);
+    EXPECT_EQ(sent[1].moveY, kFixedScale);
+    port.Profile(ProfileOperation::BeginCapture, "Use", "Keyboard", "E");
+    raw.keys = {{KeyCode::Q, true, false, {}, 400}};
+    port.Poll(raw, false, "");
+    port.StepNetworkInput(60);
+    port.Poll({}, false, "Use");
+    port.StepNetworkInput(60);
+    port.Poll({}, true, "");
+    port.StepNetworkInput(60);
+    ASSERT_EQ(sent.size(), 5u);
+    for (size_t n = 2; n < sent.size(); ++n)
+    {
+        EXPECT_EQ(sent[n].buttons, 0u);
+        EXPECT_EQ(sent[n].moveY, 0);
+    }
+    EXPECT_TRUE(port.ReceiveInputAck(ZoneInputFrames::Acknowledge(5, 24)));
+    EXPECT_EQ(port.CommandStream()->History().GetUnackedCount(), 0u);
+    port.DisconnectInput();
+    port.StepNetworkInput(60);
+    EXPECT_EQ(sent.size(), 5u);
+    sent.clear();
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {}}, 100, send, 64));
+    for (int i = 0; i < 60; ++i) port.StepNetworkInput(60);
+    ASSERT_EQ(sent.size(), 64u);
+    EXPECT_EQ(sent.back().simulationTick, 163u);
 }
 
 TEST(RuntimeInputProfileTests, ReloadsActiveProfileAndRestoresAuthoredLabelsBySlot)

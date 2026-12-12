@@ -7,6 +7,7 @@
 #include <SagaEngine/ECS/Components/LightComponents.h>
 #include <SagaEngine/Math/Transform.h>
 #include <SagaEngine/Input/Mapping/DigitalActionMap.h>
+#include <SagaEngine/Input/Networking/InputCommandStream.h>
 #include <SagaEngine/Scripting/CSharpScriptHost.hpp>
 #include <SagaEngine/Scripting/ScriptLifecycleService.hpp>
 #include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
@@ -15,6 +16,9 @@
 
 #include <array>
 #include <filesystem>
+#include <functional>
+#include <memory>
+#include <span>
 #include <tuple>
 #include <cstddef>
 #include <map>
@@ -124,6 +128,16 @@ public:
     static std::filesystem::path ProfilePath(std::string_view project, std::string_view artifact);
     [[nodiscard]] bool Configure(const InputMap& input, std::filesystem::path file = {});
     const InputMap& EffectiveMap() const noexcept { return effective_; }
+    // Local Play stays offline until a transport supplies a synchronized target tick.
+    using SendInput = std::function<bool(std::span<const std::uint8_t>)>;
+    [[nodiscard]] bool ConnectInput(SagaEngine::Input::InputCommandLayout layout,
+                                    std::uint32_t firstServerTick, SendInput send,
+                                    std::uint32_t serverHz = 60);
+    void DisconnectInput() noexcept { network_.reset(); }
+    void StepNetworkInput(std::uint32_t localHz);
+    [[nodiscard]] bool ReceiveInputAck(std::span<const std::uint8_t> frame);
+    [[nodiscard]] const SagaEngine::Input::InputCommandStream* CommandStream() const noexcept
+    { return network_ ? &network_->stream : nullptr; }
     bool Capturing() const noexcept { return capture_.has_value(); }
     std::uint64_t BindingRevision() const noexcept { return revision_; }
     ProfileResult Profile(ProfileOp operation, const std::string& action = {},
@@ -169,6 +183,16 @@ private:
     ProfileStatus Build(const Overrides&, InputMap&, Compiled&) const;
     bool Load(Profiles&) const;
     bool Save(const Profiles&) const;
+    struct Connection
+    {
+        SagaEngine::Input::InputCommandStream stream;
+        SendInput send;
+        std::uint32_t nextTick = 0;
+        std::uint32_t serverHz = 0;
+        std::uint64_t tickRemainder = 0;
+        std::uint64_t timestampUs = 0;
+    };
+    std::unique_ptr<Connection> network_;
     Profiles profiles_;
     std::filesystem::path profileFile_;
     InputMap defaults_, effective_;

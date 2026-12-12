@@ -60,6 +60,7 @@ struct InputCommand
 
     std::array<std::uint8_t, 32> payload{}; ///< Optional gameplay-specific data.
     std::uint8_t                 payloadSize{0};
+    bool                         requestAck{false};
 };
 
 // ─── Configuration ────────────────────────────────────────────────────────────
@@ -72,6 +73,7 @@ struct InputQueueConfig
     std::uint32_t maxLagTicks{32};           ///< Tolerated behind-server window.
     std::uint32_t duplicateWindow{256};      ///< Remembered sequences for dedup.
     bool          rejectOutOfOrder{false};   ///< If true, discard late sequences.
+    bool          alignToTick{false};        ///< Buffer future commands until their target tick.
 };
 
 // ─── Statistics ───────────────────────────────────────────────────────────────

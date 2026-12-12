@@ -3,6 +3,7 @@
 /// @brief ZoneServer — local-only authoritative simulation harness.
 
 #include "SagaEngine/ServerAuthority/ZoneServer.h"
+#include "SagaEngine/Input/Networking/InputCommandStream.h"
 #include "SagaEngine/ServerAuthority/ConnectionManager.h"
 #include "SagaEngine/Networking/NetworkTypes.h"
 #include "SagaEngine/Simulation/SimulationTick.h"
@@ -49,13 +50,24 @@ struct ZoneServer::NetworkRuntime
 
 // ─── Construction ─────────────────────────────────────────────────────────────
 
+static Simulation::AuthoritativeMovementCommandIntakeConfig ZoneInputConfig(const ZoneServerConfig& zone)
+{
+    Simulation::AuthoritativeMovementCommandIntakeConfig config;
+    config.inputAdapter.allowedButtons = zone.allowedInputButtons;
+    auto& core = config.inputAdapter.movementCore;
+    core.inputQueue.rejectOutOfOrder = true;
+    core.inputQueue.alignToTick = true;
+    core.maxCommandsPerClientPerTick = 1;
+    return config;
+}
+
 ZoneServer::ZoneServer(ZoneServerConfig config)
     : m_config(std::move(config))
     , m_networkRuntime(std::make_unique<NetworkRuntime>(*this))
     , m_actorOwnershipRegistry(
           std::make_unique<SagaEngine::ServerAuthority::Simulation::ActorOwnershipRegistry>())
     , m_movementCommandIntake(
-          std::make_unique<SagaEngine::ServerAuthority::Simulation::AuthoritativeMovementCommandIntake>())
+          std::make_unique<Simulation::AuthoritativeMovementCommandIntake>(ZoneInputConfig(m_config)))
     , m_movementDirtyReplicationBridge(
           std::make_unique<SagaEngine::Replication::MovementDirtyReplicationBridge>())
 {
@@ -594,15 +606,35 @@ ZoneServer::TickMovementAuthority(uint64_t tickIndex, double fixedDelta)
         return report;
     }
 
-    std::lock_guard lock(m_movementAuthorityMutex);
-    report = m_movementCommandIntake->Tick(
-        tickIndex,
-        static_cast<float>(fixedDelta));
+    {
+        std::lock_guard lock(m_movementAuthorityMutex);
+        report = m_movementCommandIntake->Tick(tickIndex, static_cast<float>(fixedDelta));
+        if (m_movementDirtyReplicationBridge)
+            m_movementDirtyReplicationBridge->RecordMovementTick(report, tickIndex);
+        m_lastMovementTickReport = report;
+    }
 
-    if (m_movementDirtyReplicationBridge)
-        m_movementDirtyReplicationBridge->RecordMovementTick(report, tickIndex);
-
-    m_lastMovementTickReport = report;
+    // An acknowledgement retires a processed sequence, including a validator
+    // rejection. Only accepted commands may drive game actions.
+    for (const auto& result : report.results)
+    {
+        if (result.requestAck && m_networkRuntime->connectionManager)
+        {
+            const auto ack = Input::ZoneInputFrames::Acknowledge(
+                static_cast<uint32_t>(result.inputSequence), static_cast<uint32_t>(tickIndex));
+            if (m_networkRuntime->connectionManager->SendToClient(result.clientId, ack.data(), ack.size()))
+            {
+                m_stats.totalPacketsSent.fetch_add(1, std::memory_order_relaxed);
+                m_stats.totalBytesSent.fetch_add(ack.size(), std::memory_order_relaxed);
+            }
+        }
+        using Decision = Simulation::AuthoritativeMovementDecision;
+        if (result.decision == Decision::Accepted || result.decision == Decision::Clamped)
+        {
+            std::lock_guard<std::mutex> lock(m_listenerMutex);
+            for (auto* listener : m_listeners) listener->OnPlayerInput(result);
+        }
+    }
 
     return report;
 }

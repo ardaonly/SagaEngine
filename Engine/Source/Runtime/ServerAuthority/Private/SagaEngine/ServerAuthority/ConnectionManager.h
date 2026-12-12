@@ -120,6 +120,8 @@ public:
     /// the callback for each. Called exclusively from the tick thread.
     void DrainInboundPackets(OnPacketReceivedCallback callback);
 
+    [[nodiscard]] bool SendToClient(ClientId client, const uint8_t* data, std::size_t size) const;
+
     /// Iterate all Connected sessions and invoke the callback.
     /// The callback receives the ClientId and a bound send functor.
     void ForEachConnectedClient(
