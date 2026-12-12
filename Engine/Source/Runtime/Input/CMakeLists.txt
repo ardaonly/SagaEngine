@@ -64,7 +64,6 @@ saga_add_runtime_module(Input
         Public/SagaEngine/Platform/IDebugRenderer2D.h
         Public/SagaEngine/Platform/IFileSystem.h
         Public/SagaEngine/Platform/IHighPrecisionTimer.h
-        Public/SagaEngine/Platform/IInputDevice.h
         Public/SagaEngine/Platform/IWindow.h
         Public/SagaEngine/Platform/PlatformFactory.h
 )

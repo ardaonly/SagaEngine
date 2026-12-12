@@ -1,6 +1,4 @@
 Build/
-!Engine/Source/Runtime/Assets/Public/SagaShared/Build/
-!Engine/Source/Runtime/Assets/Public/SagaShared/Build/*.hpp
 Bin/
 bin/
 obj/
@@ -80,8 +78,6 @@ Thumbs.db
 *.downloads
 *.conan.lock
 Build
-!Engine/Source/Runtime/Assets/Public/SagaShared/Build/
-!Engine/Source/Runtime/Assets/Public/SagaShared/Build/*.hpp
 python
 python_path.txt
 

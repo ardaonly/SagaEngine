@@ -3,6 +3,7 @@
 /// @brief JSON loader for editor composition artifacts and manifests.
 
 #include "SagaEditor/Composition/EditorCompositionArtifactLoader.h"
+#include "SagaEngine/Core/Encoding/Hash.h"
 
 #include <fstream>
 #include <iomanip>
@@ -22,12 +23,7 @@ constexpr const char* kExpectedSchemaPackage = "saga.editor";
 
 void HashAppend(uint64_t& hash, const std::string& bytes)
 {
-    constexpr uint64_t kPrime = 1099511628211ull;
-    for (unsigned char c : bytes)
-    {
-        hash ^= static_cast<uint64_t>(c);
-        hash *= kPrime;
-    }
+    hash = SagaEngine::Core::Hash::Fnv1a64(bytes, hash);
 }
 
 [[nodiscard]] std::string Hex64(uint64_t value)
@@ -39,7 +35,7 @@ void HashAppend(uint64_t& hash, const std::string& bytes)
 
 [[nodiscard]] std::string StableHashBytes(const std::string& bytes)
 {
-    uint64_t hash = 14695981039346656037ull;
+    uint64_t hash = SagaEngine::Core::Hash::kFnv1a64Offset;
     HashAppend(hash, bytes);
     return Hex64(hash);
 }

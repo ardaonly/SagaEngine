@@ -39,7 +39,7 @@
 ///
 /// What this header is NOT:
 ///   - Not a spatial index.  Per-entity queries go through
-///     `VisibilityGraph`; cells are a streaming unit, not a broadphase.
+///     `InterestArea`; cells are a streaming unit, not a broadphase.
 ///   - Not a chunk of memory.  The cell descriptor carries only asset
 ///     ids; decoded bytes live in `ResourceManager`.
 

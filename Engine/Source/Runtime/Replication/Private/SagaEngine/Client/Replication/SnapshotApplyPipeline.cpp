@@ -3,6 +3,7 @@
 /// @brief Client-side pipeline that folds server snapshots into the local ECS.
 
 #include "SagaEngine/Client/Replication/SnapshotApplyPipeline.h"
+#include "SagaEngine/Core/Encoding/Hash.h"
 
 #include "SagaEngine/Core/Log/Log.h"
 #include "SagaEngine/Simulation/WorldState.h"
@@ -17,17 +18,9 @@ namespace {
 
 constexpr const char* kLogTag = "Replication";
 
-/// FNV-1a 64-bit hash for CRC32 validation.
 [[nodiscard]] std::uint32_t CRC32_Fast(const std::uint8_t* data, std::size_t size) noexcept
 {
-    std::uint32_t crc = 0xFFFFFFFFu;
-    for (std::size_t i = 0; i < size; ++i)
-    {
-        crc ^= static_cast<std::uint32_t>(data[i]);
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc >> 1) ^ ((crc & 1) ? 0xEDB88320u : 0);
-    }
-    return crc ^ 0xFFFFFFFFu;
+    return ::SagaEngine::Core::Hash::Crc32(data, size);
 }
 
 } // namespace

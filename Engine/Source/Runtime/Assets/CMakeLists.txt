@@ -26,30 +26,6 @@ saga_add_runtime_module(Assets
         Public/SagaShared/Artifacts/ArtifactManifest.hpp
         Public/SagaShared/Artifacts/ArtifactRef.hpp
         Public/SagaShared/Artifacts/ArtifactStatus.hpp
-        Public/SagaShared/Build/BuildConfiguration.hpp
-        Public/SagaShared/Build/BuildId.hpp
-        Public/SagaShared/Build/BuildProfile.hpp
-        Public/SagaShared/Build/BuildProfileId.hpp
-        Public/SagaShared/Build/BuildReport.hpp
-        Public/SagaShared/Build/BuildStatus.hpp
-        Public/SagaShared/Build/BuildStepKind.hpp
-        Public/SagaShared/Build/BuildStepResult.hpp
-        Public/SagaShared/Build/TargetPlatform.hpp
-        Public/SagaShared/Packages/PackageCompatibility.hpp
-        Public/SagaShared/Packages/PackageDependency.hpp
-        Public/SagaShared/Packages/PackageId.hpp
-        Public/SagaShared/Packages/PackageKind.hpp
-        Public/SagaShared/Packages/PackageManifest.hpp
-        Public/SagaShared/Packages/PackageValidationResult.hpp
-        Public/SagaShared/Packages/PackageVersion.hpp
-        Public/SagaShared/Project/ProjectDescriptor.hpp
-        Public/SagaShared/Project/ProjectValidationState.hpp
-        Public/SagaShared/Project/ProjectVersion.hpp
-        Public/SagaShared/Publish/PublishBlocker.hpp
-        Public/SagaShared/Publish/PublishBlockerKind.hpp
-        Public/SagaShared/Publish/PublishReadiness.hpp
-        Public/SagaShared/Publish/PublishReport.hpp
-        Public/SagaShared/Publish/PublishStatus.hpp
 )
 
 saga_register_module_tests(Assets

@@ -4,6 +4,7 @@
 /// @brief Subsystem-level and component-level hash for desync debugging.
 
 #include "SagaEngine/Client/Replication/GranularWorldHash.h"
+#include "SagaEngine/Core/Encoding/Hash.h"
 
 #include "SagaEngine/Client/Replication/EcsSnapshotApply.h"
 #include "SagaEngine/Simulation/WorldState.h"
@@ -16,15 +17,11 @@ namespace SagaEngine::Client::Replication {
 
 namespace {
 
-/// FNV-1a 64-bit hash constants.
-inline constexpr std::uint64_t kFNVOffsetBasis = 14695981039346656037ULL;
-inline constexpr std::uint64_t kFNVPrime       = 1099511628211ULL;
+inline constexpr std::uint64_t kFNVOffsetBasis = ::SagaEngine::Core::Hash::kFnv1a64Offset;
 
 [[nodiscard]] std::uint64_t FNV1a_Byte(std::uint64_t hash, std::uint8_t byte) noexcept
 {
-    hash ^= static_cast<std::uint64_t>(byte);
-    hash *= kFNVPrime;
-    return hash;
+    return ::SagaEngine::Core::Hash::Fnv1a64Byte(hash, byte);
 }
 
 [[nodiscard]] std::uint64_t FNV1a_U32(std::uint64_t hash, std::uint32_t val) noexcept

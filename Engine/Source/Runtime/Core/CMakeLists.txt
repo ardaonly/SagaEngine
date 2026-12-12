@@ -15,8 +15,8 @@ saga_add_runtime_module(Core
         Private/SagaEngine/Core/Threading/TaskGraph.cpp
         Private/SagaEngine/Core/Time/Time.cpp
         Public/SagaEngine/Core/Application/Application.h
+        Public/SagaEngine/Core/Encoding/Hash.h
         Public/SagaEngine/Core/Encoding/VarInt.h
-        Public/SagaEngine/Core/Events/EventBus.h
         Public/SagaEngine/Core/Memory/ArenaAllocator.h
         Public/SagaEngine/Core/Memory/MemoryTracker.h
         Public/SagaEngine/Core/Memory/PoolAllocator.h

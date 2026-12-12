@@ -3,6 +3,7 @@
 /// @brief WorldSnapshotCapture and WorldSnapshotDecoder implementations.
 
 #include "SagaEngine/Replication/WorldSnapshot.h"
+#include "SagaEngine/Core/Encoding/Hash.h"
 #include "SagaEngine/Core/Log/Log.h"
 
 #include <cassert>
@@ -21,14 +22,7 @@ namespace
 
 uint32_t ComputeCRC32(const uint8_t* data, std::size_t size) noexcept
 {
-    uint32_t crc = 0xFFFFFFFFu;
-    for (std::size_t i = 0; i < size; ++i)
-    {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc >> 1) ^ (0xEDB88320u & -(crc & 1u));
-    }
-    return crc ^ 0xFFFFFFFFu;
+    return ::SagaEngine::Core::Hash::Crc32(data, size);
 }
 
 template<typename T>

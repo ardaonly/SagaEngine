@@ -19,7 +19,6 @@ saga_add_runtime_module(ServerAuthority
         Private/SagaEngine/ServerAuthority/Simulation/MovementValidator.cpp
         Private/SagaEngine/ServerAuthority/ZoneServer.cpp
         Public/SagaEngine/ServerAuthority/ConnectionMigration.h
-        Public/SagaEngine/ServerAuthority/CrossZoneVisibility.h
         Public/SagaEngine/ServerAuthority/DynamicZoneSpawner.h
         Public/SagaEngine/ServerAuthority/Gameplay/GameplayCommandDispatcher.h
         Public/SagaEngine/ServerAuthority/Security/AuthToken.h

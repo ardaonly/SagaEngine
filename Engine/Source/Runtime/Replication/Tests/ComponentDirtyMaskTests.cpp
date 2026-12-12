@@ -12,7 +12,7 @@
 ///            - Serialization/deserialization of dirty masks
 ///            - Edge cases (64 components, overflow, underflow)
 
-#include "SagaEngine/Replication/WorldSnapshotWire.h"
+#include "SagaEngine/Replication/SnapshotBuilder.h"
 #include "SagaEngine/Core/Log/Log.h"
 
 #include <gtest/gtest.h>
@@ -21,6 +21,7 @@
 #include <vector>
 
 using namespace SagaEngine::Replication;
+using namespace SagaShared::Replication;
 
 // ─── ComponentMask Bit Operations ───────────────────────────────────────────
 

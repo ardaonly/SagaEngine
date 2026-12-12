@@ -507,18 +507,6 @@ void FlipResult(ContactResult& result) noexcept
     result.normal = result.normal * -1.0f;
 }
 
-// ─── Rays ────────────────────────────────────────────────────────────
-
-bool RaySphere(const Vec3& origin, const Vec3& dir, const Vec3& centre, float radius, float& t) noexcept
-{
-    // From inside the sphere this reports the exit, as before.
-    const auto hit = Math::IntersectUnitRaySphere({origin, dir}, centre, radius);
-    if (!hit)
-        return false;
-    t = *hit;
-    return true;
-}
-
 } // namespace
 
 // ─── Public functions ────────────────────────────────────────────────
@@ -583,15 +571,15 @@ bool Collide(const WorldShape& a, const WorldShape& b, ContactResult& out) noexc
 bool RayCast(const WorldShape& s, const Vec3& origin, const Vec3& dir, float maxDistance,
              float& outDistance, Vec3& outNormal) noexcept
 {
-    float t = 0.0f;
     switch (s.type)
     {
         case ShapeType::Sphere:
         {
-            if (!RaySphere(origin, dir, s.centre, s.params.x, t) || t > maxDistance)
+            const auto hit = Math::IntersectSphere({origin, dir}, {s.centre, s.params.x}, maxDistance);
+            if (!hit)
                 return false;
-            outDistance = t;
-            outNormal = SafeNormal(origin + dir * t - s.centre, dir * -1.0f);
+            outDistance = hit->t;
+            outNormal = hit->normal;
             return true;
         }
         case ShapeType::Box:
@@ -629,36 +617,11 @@ bool RayCast(const WorldShape& s, const Vec3& origin, const Vec3& dir, float max
         case ShapeType::Capsule:
         {
             const Swept sw = AsSwept(s);
-            float best = 1e30f;
-            // Cylinder body (Inigo Quilez's capsule intersection).
-            const Vec3 ba = sw.p1 - sw.p0;
-            const Vec3 oa = origin - sw.p0;
-            const float baba = Dot(ba, ba);
-            const float bard = Dot(ba, dir);
-            const float baoa = Dot(ba, oa);
-            const float rdoa = Dot(dir, oa);
-            const float oaoa = Dot(oa, oa);
-            const float qa = baba - bard * bard;
-            const float qb = baba * rdoa - baoa * bard;
-            const float qc = baba * oaoa - baoa * baoa - sw.radius * sw.radius * baba;
-            const float h = qb * qb - qa * qc;
-            if (qa > kEpsilon && h >= 0.0f)
-            {
-                const float tb = (-qb - std::sqrt(h)) / qa;
-                const float y = baoa + tb * bard;
-                if (tb >= 0.0f && y > 0.0f && y < baba)
-                    best = tb;
-            }
-            float tc = 0.0f;
-            if (RaySphere(origin, dir, sw.p0, sw.radius, tc))
-                best = std::min(best, tc);
-            if (RaySphere(origin, dir, sw.p1, sw.radius, tc))
-                best = std::min(best, tc);
-            if (best > maxDistance)
+            const auto hit = Math::IntersectCapsule({origin, dir}, {{sw.p0, sw.p1}, sw.radius}, maxDistance);
+            if (!hit)
                 return false;
-            outDistance = best;
-            const Vec3 hit = origin + dir * best;
-            outNormal = SafeNormal(hit - ClosestOnSegment(hit, sw.p0, sw.p1), dir * -1.0f);
+            outDistance = hit->t;
+            outNormal = hit->normal;
             return true;
         }
     }

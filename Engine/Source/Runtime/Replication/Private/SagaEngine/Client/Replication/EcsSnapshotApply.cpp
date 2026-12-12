@@ -3,6 +3,7 @@
 /// @brief Authority-aware ECS apply functions for replication pipeline.
 
 #include "SagaEngine/Client/Replication/EcsSnapshotApply.h"
+#include "SagaEngine/Core/Encoding/Hash.h"
 
 #include "SagaEngine/ECS/ComponentSerializerRegistry.h"
 #include "SagaEngine/Simulation/WorldState.h"
@@ -325,14 +326,7 @@ std::uint64_t ComputeCanonicalWorldHash(
 
     auto bytes = world.Serialize();
 
-    // FNV-1a 64-bit hash.
-    std::uint64_t hash = 14695981039346656037ULL;
-    for (std::uint8_t b : bytes)
-    {
-        hash ^= static_cast<std::uint64_t>(b);
-        hash *= 1099511628211ULL;
-    }
-    return hash;
+    return ::SagaEngine::Core::Hash::Fnv1a64(bytes.data(), bytes.size());
 }
 
 } // namespace SagaEngine::Client::Replication

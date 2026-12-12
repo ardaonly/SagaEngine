@@ -54,11 +54,11 @@ Parallel system execution does not permit two systems to mutate the same state w
 
 The authority surface registers systems and advances them in a defined order. Determinism evidence records and verifies state hashes over a bounded history. A hash match is useful evidence for the state included in the hash. It does not prove that omitted state, external I/O, floating-point vendor code, or asynchronous callbacks were deterministic.
 
-`WorldPartitionSystem` currently records entity cell and zone membership, reports zone transitions, and supports bounded radius queries. It is not the owner of source scene schemas, streaming storage, network interest, or a production sharding service. Those concerns meet at explicit adapters described in [World and simulation contracts](world-and-simulation-contracts.md).
+Spatial partitioning is owned by the World module (`World/Partition`), not Simulation.
 
 ## Physics and animation placement
 
-Physics and animation headers currently live under Simulation. The public surface includes physics types, a physics world/engine, animation clips, skeletons, and pose evaluation. This placement records current source ownership; it does not assert that the APIs are feature-complete or permanently frozen.
+Physics and animation headers currently live under Simulation. The public surface includes physics types, a physics world, animation clips, skeletons, and pose evaluation. This placement records current source ownership; it does not assert that the APIs are feature-complete or permanently frozen.
 
 Authoritative gameplay must decide explicitly which physics results enter deterministic state. A visual pose, interpolated transform, or backend contact callback is not automatically simulation truth. Animation assets and authored skeleton data remain source/artifact concerns until loaded and validated; evaluated poses are derived runtime values.
 
