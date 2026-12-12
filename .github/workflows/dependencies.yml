@@ -8,6 +8,10 @@
 # Only the finished packages are kept: sources, downloads and build folders
 # are removed first (Qt's sources alone are over 4 GB). The cache is keyed on
 # conanfile.py and the Conan profile; when either changes, a new set is built.
+#
+# The same packages are also uploaded as a download (conan-libraries-windows,
+# conan-libraries-linux; kept 30 days), so a developer can build Saga locally
+# without compiling Qt: scripts\install-libraries.ps1 puts them in place.
 name: Dependencies
 
 on:
@@ -41,7 +45,6 @@ jobs:
         with:
           path: ~/.conan2/p
           key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
-          lookup-only: true
 
       - name: Install MSVC 14.38 toolset
         if: steps.cache.outputs.cache-hit != 'true'
@@ -79,7 +82,23 @@ jobs:
       - name: Already built
         if: steps.cache.outputs.cache-hit == 'true'
         shell: pwsh
-        run: '"### Windows libraries`n`nAlready built for this dependency list; nothing to do." >> $env:GITHUB_STEP_SUMMARY'
+        run: '"### Windows libraries`n`nAlready built for this dependency list; nothing to build." >> $env:GITHUB_STEP_SUMMARY'
+
+      - name: Pack for download
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          tar -a -cf dist\conan-libraries-windows.zip -C "$HOME\.conan2" p
+          "Download size: {0:N2} GB" -f ((Get-Item dist\conan-libraries-windows.zip).Length / 1GB) >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload for local builds
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conan-libraries-windows
+          path: dist/conan-libraries-windows.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
 
   linux:
     name: Linux libraries
@@ -95,7 +114,6 @@ jobs:
         with:
           path: ~/.conan2/p
           key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
-          lookup-only: true
 
       # Same compiler and Conan command as the Tests and Product workflows, so
       # the packages built here are the ones they look for.
@@ -126,4 +144,19 @@ jobs:
 
       - name: Already built
         if: steps.cache.outputs.cache-hit == 'true'
-        run: printf '### Linux libraries\n\nAlready built for this dependency list; nothing to do.\n' >> "$GITHUB_STEP_SUMMARY"
+        run: printf '### Linux libraries\n\nAlready built for this dependency list; nothing to build.\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Pack for download
+        run: |
+          mkdir -p dist
+          tar -C ~/.conan2 -czf dist/conan-libraries-linux.tar.gz p
+          printf 'Download size: %s\n' "$(du -h dist/conan-libraries-linux.tar.gz | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload for local builds
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conan-libraries-linux
+          path: dist/conan-libraries-linux.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
