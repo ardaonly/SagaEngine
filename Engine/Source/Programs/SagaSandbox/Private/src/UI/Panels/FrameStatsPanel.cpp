@@ -4,6 +4,7 @@
 
 #include "SagaSandbox/UI/Panels/FrameStatsPanel.h"
 #include <SagaEngine/Simulation/WorldState.h>
+#include "SagaSandbox/UI/SwissTechnical.h"
 #include <imgui.h>
 #include <algorithm>
 #include <cstdio>
@@ -13,6 +14,7 @@ namespace SagaSandbox
 
 void FrameStatsPanel::Render(float dt, uint64_t tick)
 {
+    ImGui::SetNextWindowSize(ImVec2(318, 286), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(GetTitle().data(), &m_open))
     {
         ImGui::End();
@@ -26,25 +28,18 @@ void FrameStatsPanel::Render(float dt, uint64_t tick)
     m_historyOffset = (m_historyOffset + 1) % kHistorySize;
     m_worstFrameMs  = std::max(m_worstFrameMs, ms);
 
-    char overlay[48];
-    std::snprintf(overlay, sizeof(overlay), "%.2f ms", ms);
-
-    // Colour the sparkline red when > 16.67 ms (60 fps threshold)
-    const ImVec4 lineCol = (ms > 16.67f)
-        ? ImVec4(1.f, 0.3f, 0.3f, 1.f)
-        : ImVec4(0.4f, 0.9f, 0.4f, 1.f);
-
-    ImGui::PushStyleColor(ImGuiCol_PlotLines, lineCol);
-    ImGui::PlotLines("##ft", m_frameTimes.data(), kHistorySize,
-                     m_historyOffset, overlay, 0.f, 33.f, ImVec2(0, 60));
-    ImGui::PopStyleColor();
-
-    // ─── Stats ────────────────────────────────────────────────────────────────
-
-    ImGui::Separator();
-    ImGui::Text("Frame time : %.3f ms  (%.1f fps)", ms, ms > 0.f ? 1000.f / ms : 0.f);
-    ImGui::Text("Worst      : %.3f ms", m_worstFrameMs);
-    ImGui::Text("Tick       : %llu", (unsigned long long)tick);
+    if (m_sampleCount < kHistorySize) ++m_sampleCount;
+    ImGui::SetWindowFontScale(1.4f);
+    ImGui::Text("%.0f FPS", ms > 0 ? 1000.f / ms : 0.f);
+    ImGui::SameLine();
+    char value[48];
+    std::snprintf(value, sizeof(value), "%.2f ms", ms);
+    Swiss::Right(value);
+    ImGui::SetWindowFontScale(1.f);
+    ImGui::SeparatorText("FRAME HISTORY");
+    Swiss::History("##ft", "ms", m_frameTimes, m_historyOffset, m_sampleCount);
+    Swiss::Metric("Worst frame", "%.3f ms", m_worstFrameMs);
+    Swiss::Metric("Tick", "%llu", static_cast<unsigned long long>(tick));
 
     if (ImGui::Button("Reset worst"))
         m_worstFrameMs = 0.f;

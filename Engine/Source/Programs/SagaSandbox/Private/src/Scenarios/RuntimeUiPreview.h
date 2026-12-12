@@ -3,6 +3,7 @@
 
 #include <SagaEngine/Platform/IWindow.h>
 #include <SagaEngine/UI/RuntimeUiBootstrapper.h>
+#include "SagaSandbox/UI/SwissTechnical.h"
 #include <imgui.h>
 
 namespace SagaSandbox
@@ -40,11 +41,11 @@ public:
     void Draw(const Saga::WindowMetrics& host, const SagaEngine::UI::UiRuntimeContext& ui,
               const std::string& menu)
     {
-        ImGui::Separator();
-        ImGui::Text("Window %u x %u   Pixels %u x %u", host.width, host.height,
-                    host.pixelWidth, host.pixelHeight);
-        ImGui::Text("UI %u x %u   DPI %.2f   px/dp %.2f", viewport.width,
-                    viewport.height, viewport.pixelRatio, viewport.Density());
+        ImGui::SeparatorText("VIEWPORT");
+        Swiss::Metric("Window / pixels", "%ux%u / %ux%u", host.width, host.height,
+                      host.pixelWidth, host.pixelHeight);
+        Swiss::Metric("UI / density", "%ux%u / %.2f px/dp", viewport.width,
+                      viewport.height, viewport.Density());
         ImGui::SetNextItemWidth(158);
         ImGui::Combo("Resolution", &resolution_,
             "Live window\0" "1024 x 768\0" "1280 x 720\0" "1920 x 1080\0"
@@ -67,20 +68,23 @@ public:
             inset_ = 0;
             bounds_ = false;
         }
+        ImGui::SeparatorText("INSPECTION");
         const auto state = ui.Interaction();
-        ImGui::Text("Hover: %s   Focus: %s", state.hoveredId.c_str(), state.focusedId.c_str());
-        ImGui::Text("Pointer %.0f,%.0f -> %.0f,%.0f", pointer_.x, pointer_.y, mapped_.x, mapped_.y);
+        Swiss::Metric("Hover / focus", "%s / %s",
+                      state.hoveredId.empty() ? "-" : state.hoveredId.c_str(),
+                      state.focusedId.empty() ? "-" : state.focusedId.c_str());
+        Swiss::Metric("Pointer", "%.0f,%.0f -> %.0f,%.0f", pointer_.x, pointer_.y, mapped_.x, mapped_.y);
         const auto stats = ui.LastRenderStats();
-        ImGui::Text("Draws %zu   Textures %zu   Geometry %zu", stats.drawCallCount,
-                    stats.textureCount, stats.compiledGeometryCount);
+        Swiss::Metric("Draws / tex / geometry", "%zu / %zu / %zu", stats.drawCallCount,
+                      stats.textureCount, stats.compiledGeometryCount);
         if (resolution_) Outline(viewport.SafeBounds(0), IM_COL32(140, 166, 190, 210));
         if (inset_ > 0) Outline(viewport.SafeBounds(inset_ * 0.01f), IM_COL32(245, 190, 60, 230));
         if (bounds_ && !menu.empty())
         {
             const auto screen = SagaEngine::UI::UiScreenId::FromString(menu);
-            for (const char* id : {"open", "close", "text", "contrast", "back"})
+            for (const char* id : {"open", "close", "text", "theme", "contrast", "back"})
                 if (const auto rect = ui.ElementBounds(screen, id))
-                    Outline(*rect, IM_COL32(50, 245, 190, 220));
+                    Outline(*rect, IM_COL32(106, 155, 255, 240));
         }
     }
 

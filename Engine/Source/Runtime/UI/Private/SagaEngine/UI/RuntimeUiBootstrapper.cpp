@@ -190,6 +190,11 @@ std::optional<UiElementBounds> UiRuntimeContext::ElementBounds(
     return impl_->backend->GetDocumentElementBounds(document, elementId);
 }
 
+bool UiRuntimeContext::SetColorScheme(UiColorScheme scheme)
+{
+    return impl_ && impl_->backend && impl_->backend->SetColorScheme(scheme);
+}
+
 UiInteractionSnapshot UiRuntimeContext::Interaction() const
 {
     return impl_ && impl_->backend ? impl_->backend->Interaction() : UiInteractionSnapshot{};

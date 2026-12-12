@@ -30,6 +30,7 @@ public:
 
 private:
     static constexpr int kHistorySize = 128;
+    int m_sampleCount = 0;
     std::array<float, kHistorySize> m_allocHistory{};  ///< MB history for plot
     int    m_historyOffset = 0;
     size_t m_peakAllocated = 0;

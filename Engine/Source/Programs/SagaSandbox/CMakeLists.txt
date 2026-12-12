@@ -55,6 +55,7 @@ saga_add_program(SagaSandbox
         Private/src/Scenarios/RenderPlaygroundScenario.cpp
         Private/src/Scenarios/RenderPlaygroundScenario.h
         Private/src/UI/DebugHud.cpp
+        Private/include/SagaSandbox/UI/SwissTechnical.h
         Private/src/UI/Panels/EventLogPanel.cpp
         Private/src/UI/Panels/FrameStatsPanel.cpp
         Private/src/UI/Panels/MemoryStatsPanel.cpp

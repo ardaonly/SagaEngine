@@ -4,6 +4,7 @@
 
 #include "SagaSandbox/UI/Panels/MemoryStatsPanel.h"
 #include <SagaEngine/Core/Memory/MemoryTracker.h>
+#include "SagaSandbox/UI/SwissTechnical.h"
 #include <imgui.h>
 #include <cstdio>
 
@@ -12,6 +13,7 @@ namespace SagaSandbox
 
 void MemoryStatsPanel::Render(float /*dt*/, uint64_t /*tick*/)
 {
+    ImGui::SetNextWindowSize(ImVec2(318, 278), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(GetTitle().data(), &m_open))
     {
         ImGui::End();
@@ -35,19 +37,13 @@ void MemoryStatsPanel::Render(float /*dt*/, uint64_t /*tick*/)
 
     // ─── Render ───────────────────────────────────────────────────────────────
 
-    char overlayBuf[64];
-    std::snprintf(overlayBuf, sizeof(overlayBuf), "%.2f MB", totalMB);
-
-    ImGui::PlotLines("##mem", m_allocHistory.data(), kHistorySize,
-                     m_historyOffset, overlayBuf, 0.f, 512.f,
-                     ImVec2(0, 60));
-
-    ImGui::Separator();
-
-    ImGui::Text("Live allocations : %zu", totalAllocs);
-    ImGui::Text("Total heap       : %.3f MB", totalMB);
-    ImGui::Text("Peak heap        : %.3f MB",
-                static_cast<float>(m_peakAllocated) / (1024.f * 1024.f));
+    if (m_sampleCount < kHistorySize) ++m_sampleCount;
+    ImGui::SeparatorText("TRACKED MEMORY");
+    Swiss::History("##mem", "MiB", m_allocHistory, m_historyOffset, m_sampleCount);
+    Swiss::Metric("Allocations", "%zu", totalAllocs);
+    Swiss::Metric("Live", "%.3f MiB", totalMB);
+    Swiss::Metric("Peak observed", "%.3f MiB",
+                  static_cast<float>(m_peakAllocated) / (1024.f * 1024.f));
 
     if (ImGui::Button("Dump Leaks to Log"))
     {

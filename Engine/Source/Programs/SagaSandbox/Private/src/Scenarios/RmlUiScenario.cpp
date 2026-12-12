@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 #include "RuntimeUiPreview.h"
+#include "SagaSandbox/UI/SwissTechnical.h"
 
 #include <SagaEngine/Core/Log/Log.h>
 #include <SagaEngine/Render/Backend/RenderBackendFactory.h>
@@ -9,6 +10,7 @@
 #include <SagaEngine/Input/Backends/IPlatformInputBackend.h>
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 
@@ -122,6 +124,7 @@ public:
         if (!Bind("menu", "open", Event::Click, Action::OpenScreen, "input") ||
             !Bind("menu", "close", Event::Click, Action::CloseScreen, "menu") ||
             !Bind("input", "back", Event::Click, Action::CloseScreen, "input") ||
+            !Bind("input", "theme", Event::Click, Action::EmitNamedAction, "") ||
             !Bind("input", "contrast", Event::Click, Action::EmitNamedAction, "") ||
             !Bind("input", "text", Event::TextChanged, Action::EmitNamedAction, ""))
             return false;
@@ -177,9 +180,11 @@ public:
             }
             for (const auto& action : ui_->DrainNamedActions())
             {
+                if (action.actionId.value == "theme") SetDark(!dark_);
                 if (action.actionId.value == "contrast")
                 {
                     SetBackground("contrast", contrast_);
+                    UpdateThemeLabel();
                     ++activations_;
                 }
                 if (action.actionId.value == "text") text_ = action.sourceEvent.text;
@@ -189,6 +194,7 @@ public:
         const bool editing = !stack.empty() && stack.back().value == "input";
         if (editing != editing_)
         {
+            if (editing) UpdateThemeLabel();
             input_->SetTextInputEnabled(editing);
             editing_ = editing;
         }
@@ -208,15 +214,22 @@ public:
     void OnRenderDebugUI() override
     {
         if (!ui_) return;
-        ImGui::SetNextWindowPos(ImVec2(18, 70), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Saga Runtime UI diagnostics"))
+        ImGui::SetNextWindowPos(ImVec2(16, 48), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(368, (std::min)(608.f,
+            ImGui::GetIO().DisplaySize.y - 64.f)), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Runtime UI###SagaRuntimeDiagnostics"))
         {
             const auto stack = ui_->Screens().MenuStack();
-            ImGui::Text("Active menu: %s", stack.empty() ? "(HUD)" : stack.back().value.c_str());
-            ImGui::Text("Draw submission: %s", rendered_ ? "OK" : "Unavailable");
-            ImGui::Text("Contrast toggles: %u", activations_);
-            ImGui::Text("Gameplay key presses: %u", gameplayPresses_);
-            ImGui::Text("Text input: %s", text_.c_str());
+            ImGui::SeparatorText("SWISS MINIMAL");
+            bool dark = dark_;
+            if (ImGui::Checkbox("Dark theme", &dark)) SetDark(dark);
+            ImGui::SameLine();
+            Swiss::Right(dark_ ? "SwissDark" : "SwissLight");
+            Swiss::Metric("Active menu:", "%s", stack.empty() ? "(HUD)" : stack.back().value.c_str());
+            Swiss::Metric("Draw submission:", "%s", rendered_ ? "OK" : "Unavailable");
+            Swiss::Metric("Contrast toggles:", "%u", activations_);
+            Swiss::Metric("Gameplay key presses:", "%u", gameplayPresses_);
+            Swiss::Metric("Text input:", "%s", text_.empty() ? "-" : text_.c_str());
             preview_.Draw(*metrics_, *ui_, stack.empty() ? "" : stack.back().value);
         }
         ImGui::End();
@@ -245,6 +258,24 @@ private:
         binding.actionId = UI::UiActionId::FromString(element);
         binding.targetScreenId = UI::UiScreenId::FromString(target);
         return ui_->RegisterActionBinding(binding).Succeeded();
+    }
+
+    void SetDark(bool dark)
+    {
+        if (!ui_->SetColorScheme(dark ? UI::UiColorScheme::Dark : UI::UiColorScheme::Light))
+            return;
+        dark_ = dark;
+        UpdateThemeLabel();
+        ui_->Update(0);
+    }
+
+    void UpdateThemeLabel()
+    {
+        const auto screen = UI::UiScreenId::FromString("input");
+        if (!UI::IsValid(ui_->Screens().LoadedDocument(screen))) return;
+        (void)ui_->SetElementText(screen, "theme", dark_ ? "Use light theme" : "Use dark theme");
+        (void)ui_->SetElementText(screen, "contrast",
+                                  contrast_ ? "Restore backdrop" : "Black backdrop");
     }
 
     void SetBackground(const char* name, bool& visible)
@@ -342,6 +373,7 @@ private:
     std::string text_;
     unsigned activations_ = 0;
     unsigned gameplayPresses_ = 0;
+    bool dark_ = false;
     bool contrast_ = false;
     bool alternate_ = false;
     float delta_ = 0;

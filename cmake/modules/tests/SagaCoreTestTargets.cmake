@@ -28,6 +28,7 @@
     target_link_libraries(SagaSandboxUnitTests PRIVATE
         SagaSandboxLib
         SagaEngine
+        imgui::imgui
         GTest::gtest
         GTest::gmock
         GTest::gtest_main

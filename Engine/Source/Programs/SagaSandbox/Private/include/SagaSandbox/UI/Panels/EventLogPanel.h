@@ -43,6 +43,7 @@ private:
     {
         SagaEngine::Core::Log::Level level;
         std::string                  text;
+        double                       seconds;
     };
 
     std::deque<LogLine> m_lines;

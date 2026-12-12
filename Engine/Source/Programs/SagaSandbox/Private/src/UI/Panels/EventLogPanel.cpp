@@ -2,26 +2,10 @@
 /// @file EventLogPanel.cpp
 /// @brief Engine log mirror panel implementation.
 ///
-/// Architecture note on the log hook:
-///   SagaEngine::Core::Log currently uses a global printf-style Logf() with
-///   no external sink registration. The cleanest zero-engine-modification
-///   approach here is to keep a global static pointer to this panel and
-///   intercept at compile time — but that creates a coupling we don't want.
-///
-///   Short-term solution used here: PushLine() is public. The Sandbox can
-///   override global operator new / set a custom sink in a thin shim that
-///   wraps Logf. For now we leave the hook body as a no-op stub and document
-///   the correct integration path below.
-///
-///   Proper integration (requires one engine addition):
-///     Add to Log.h:
-///       using LogSinkFn = std::function<void(Level, const char*, const char*)>;
-///       void SetSink(LogSinkFn fn);
-///     Then in EventLogPanel::EventLogPanel():
-///       SagaEngine::Core::Log::SetSink(&EventLogPanel::LogHook);
-
 #include "SagaSandbox/UI/Panels/EventLogPanel.h"
+#include "SagaSandbox/UI/SwissTechnical.h"
 #include <imgui.h>
+#include <chrono>
 #include <cstdio>
 
 namespace SagaSandbox
@@ -50,8 +34,11 @@ void EventLogPanel::PushLine(SagaEngine::Core::Log::Level level, std::string lin
     std::lock_guard lock(m_mutex);
     if (static_cast<int>(m_lines.size()) >= kMaxLines)
         m_lines.pop_front();
-    m_lines.push_back({level, std::move(line)});
-    m_scrollToEnd = m_autoScroll;
+    using Clock = std::chrono::steady_clock;
+    static const auto start = Clock::now();
+    const double elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+    m_lines.push_back({level, std::move(line), elapsed});
+    m_scrollToEnd = true;
 }
 
 void EventLogPanel::LogHook(SagaEngine::Core::Log::Level level,
@@ -67,6 +54,7 @@ void EventLogPanel::LogHook(SagaEngine::Core::Log::Level level,
 
 void EventLogPanel::Render(float /*dt*/, uint64_t /*tick*/)
 {
+    ImGui::SetNextWindowSize(ImVec2(600, 290), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(GetTitle().data(), &m_open))
     {
         ImGui::End();
@@ -89,10 +77,10 @@ void EventLogPanel::Render(float /*dt*/, uint64_t /*tick*/)
 
     // Level filter combo
     static const char* kLevelNames[] =
-        { "Trace", "Debug", "Info", "Warn", "Error", "Critical" };
+        { "Trace", "Debug", "Info", "Warn", "Error", "Critical", "Fatal" };
 
     int filterIdx = static_cast<int>(m_filterLevel);
-    if (ImGui::Combo("Min Level", &filterIdx, kLevelNames, 6))
+    if (ImGui::Combo("Min Level", &filterIdx, kLevelNames, IM_ARRAYSIZE(kLevelNames)))
         m_filterLevel = static_cast<SagaEngine::Core::Log::Level>(filterIdx);
 
     ImGui::Separator();
@@ -108,26 +96,21 @@ void EventLogPanel::Render(float /*dt*/, uint64_t /*tick*/)
         {
             if (line.level < m_filterLevel) continue;
 
-            ImVec4 col;
-            switch (line.level)
-            {
             using L = SagaEngine::Core::Log::Level;
-            case L::Trace:    col = ImVec4(0.5f, 0.5f, 0.5f, 1.f); break;
-            case L::Debug:    col = ImVec4(0.7f, 0.7f, 1.0f, 1.f); break;
-            case L::Info:     col = ImVec4(1.0f, 1.0f, 1.0f, 1.f); break;
-            case L::Warn:     col = ImVec4(1.0f, 0.8f, 0.0f, 1.f); break;
-            case L::Error:    col = ImVec4(1.0f, 0.3f, 0.3f, 1.f); break;
-            case L::Critical: col = ImVec4(1.0f, 0.0f, 0.5f, 1.f); break;
-            default:          col = ImVec4(1.0f, 1.0f, 1.0f, 1.f); break;
-            }
-
-            ImGui::TextColored(col, "%s", line.text.c_str());
+            const auto color = line.level >= L::Error ? Swiss::Rgb(0xf07575) :
+                               line.level == L::Warn ? Swiss::Rgb(0xe8c27a) :
+                               line.level == L::Info ? Swiss::Rgb(0x6a9bff) :
+                               ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+            ImGui::TextDisabled("%8.2fs", line.seconds);
+            ImGui::SameLine();
+            const auto index = static_cast<unsigned>(line.level);
+            ImGui::TextColored(color, "%-8s", index < IM_ARRAYSIZE(kLevelNames)
+                               ? kLevelNames[index] : "Unknown");
+            ImGui::SameLine();
+            ImGui::TextUnformatted(line.text.c_str());
         }
-    }
-
-    if (m_scrollToEnd)
-    {
-        ImGui::SetScrollHereY(1.f);
+        if (m_scrollToEnd && m_autoScroll && !m_lines.empty())
+            ImGui::SetScrollHereY(1.f);
         m_scrollToEnd = false;
     }
 

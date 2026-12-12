@@ -302,6 +302,8 @@ int main(int argc, char* argv[])
     Saga::PlatformFactory::Set(platformFactory.get());
 
     SagaSandbox::SandboxConfig config;
+    config.debugFontPath = SAGA_SANDBOX_SOURCE_ROOT
+        "/Engine/Content/Editor/Fonts/JetBrainsMono/JetBrainsMono-Regular.ttf";
     config.windowTitle       = "SagaEngine Sandbox";
     config.initialScenarioId = "render_playground";
     config.renderBackend.preferredAPI = SagaEngine::Render::Backend::GraphicsBackendAPI::kNativePortable;

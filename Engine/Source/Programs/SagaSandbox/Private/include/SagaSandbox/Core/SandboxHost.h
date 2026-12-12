@@ -108,6 +108,7 @@ private:
     uint64_t                   m_tickCounter    = 0;
     float                      m_fpsAccumulator = 0.0f;
     int                        m_fpsFrameCount  = 0;
+    bool                       m_hudKeyDown = false;
     bool                       m_imguiReady     = false;
     bool                       m_imguiGpuReady  = false;
 };

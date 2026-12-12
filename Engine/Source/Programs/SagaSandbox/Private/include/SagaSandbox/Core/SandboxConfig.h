@@ -65,6 +65,9 @@ struct SandboxConfig
 
     /// Log scenario lifecycle events (init/switch/shutdown) to engine log.
     bool verboseScenarioLog = true;
+
+    /// Optional local font for diagnostics. Headless launches need no assets.
+    std::string debugFontPath;
 };
 
 } // namespace SagaSandbox

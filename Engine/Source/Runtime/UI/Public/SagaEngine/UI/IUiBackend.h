@@ -67,6 +67,9 @@ public:
         return std::nullopt;
     }
 
+    /// Change the scheme without reloading documents. Unsupported backends opt out.
+    [[nodiscard]] virtual bool SetColorScheme(UiColorScheme) { return false; }
+
     [[nodiscard]] virtual UiInteractionSnapshot Interaction() const { return {}; }
 
     /// Advance UI animations, layout, and backend state.

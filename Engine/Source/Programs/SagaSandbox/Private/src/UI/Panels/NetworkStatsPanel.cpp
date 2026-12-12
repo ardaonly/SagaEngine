@@ -2,6 +2,7 @@
 /// @file NetworkStatsPanel.cpp
 
 #include "SagaSandbox/UI/Panels/NetworkStatsPanel.h"
+#include "SagaSandbox/UI/SwissTechnical.h"
 #include <imgui.h>
 #include <cstdio>
 
@@ -10,57 +11,40 @@ namespace SagaSandbox
 
 void NetworkStatsPanel::Render(float /*dt*/, uint64_t /*tick*/)
 {
+    ImGui::SetNextWindowSize(ImVec2(340, 510), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(GetTitle().data(), &m_open))
     {
         ImGui::End();
         return;
     }
 
-    // ─── History update ───────────────────────────────────────────────────────
-
-    m_rttHistory[m_historyOffset]  = m_channel.rttMs;
-    m_lossHistory[m_historyOffset] = m_channel.packetLossRate * 100.f;
-    m_historyOffset = (m_historyOffset + 1) % kHistorySize;
-
-    // ─── Channel section ──────────────────────────────────────────────────────
-
-    ImGui::SeparatorText("Reliable Channel");
-
-    char rttOverlay[32];
-    std::snprintf(rttOverlay, sizeof(rttOverlay), "RTT %.1f ms", m_channel.rttMs);
-    ImGui::PlotLines("##rtt", m_rttHistory.data(), kHistorySize,
-                     m_historyOffset, rttOverlay, 0.f, 200.f, ImVec2(0, 50));
-
-    char lossOverlay[32];
-    std::snprintf(lossOverlay, sizeof(lossOverlay), "Loss %.1f%%",
-                  m_channel.packetLossRate * 100.f);
-    ImGui::PlotLines("##loss", m_lossHistory.data(), kHistorySize,
-                     m_historyOffset, lossOverlay, 0.f, 100.f, ImVec2(0, 40));
-
-    ImGui::Separator();
-    ImGui::Text("RTT         : %.2f ms", m_channel.rttMs);
-    ImGui::Text("Jitter      : %.2f ms", m_channel.jitterMs);
-
-    const float lossPercent = m_channel.packetLossRate * 100.f;
-    if (lossPercent > 5.f)
-        ImGui::TextColored(ImVec4(1, 0.3f, 0.3f, 1), "Packet Loss : %.1f%%", lossPercent);
-    else
-        ImGui::Text("Packet Loss : %.1f%%", lossPercent);
-
-    ImGui::Text("Sent        : %llu", (unsigned long long)m_channel.packetsSent);
-    ImGui::Text("Received    : %llu", (unsigned long long)m_channel.packetsReceived);
-    ImGui::Text("Lost        : %llu", (unsigned long long)m_channel.packetsLost);
-    ImGui::Text("Retransmit  : %llu", (unsigned long long)m_channel.packetsRetransmit);
-
-    // ─── Replication section ──────────────────────────────────────────────────
-
-    ImGui::SeparatorText("Replication");
-
-    ImGui::Text("Clients         : %u",  m_replication.connectedClients);
-    ImGui::Text("Entities rep.   : %u",  m_replication.entitiesReplicated);
-    ImGui::Text("Dirty components: %u",  m_replication.dirtyComponents);
-    ImGui::Text("Replication Hz  : %.1f", m_replication.replicationHz);
-
+    ImGui::SeparatorText("RELIABLE CHANNEL");
+    if (m_hasChannel)
+    {
+        m_rttHistory[m_historyOffset] = m_channel.rttMs;
+        m_lossHistory[m_historyOffset] = m_channel.packetLossRate * 100.f;
+        m_historyOffset = (m_historyOffset + 1) % kHistorySize;
+        if (m_sampleCount < kHistorySize) ++m_sampleCount;
+        Swiss::Metric("RTT", "%.2f ms", m_channel.rttMs);
+        Swiss::History("##rtt", "ms", m_rttHistory, m_historyOffset, m_sampleCount);
+        Swiss::Metric("Jitter", "%.2f ms", m_channel.jitterMs);
+        Swiss::Metric("Loss", "%.1f%%", m_channel.packetLossRate * 100.f);
+        Swiss::History("##loss", "%", m_lossHistory, m_historyOffset, m_sampleCount);
+        Swiss::Metric("Sent", "%llu", static_cast<unsigned long long>(m_channel.packetsSent));
+        Swiss::Metric("Received", "%llu", static_cast<unsigned long long>(m_channel.packetsReceived));
+        Swiss::Metric("Lost", "%llu", static_cast<unsigned long long>(m_channel.packetsLost));
+        Swiss::Metric("Retransmitted", "%llu", static_cast<unsigned long long>(m_channel.packetsRetransmit));
+    }
+    else ImGui::TextDisabled("No channel samples");
+    ImGui::SeparatorText("REPLICATION");
+    if (m_hasReplication)
+    {
+        Swiss::Metric("Clients", "%u", m_replication.connectedClients);
+        Swiss::Metric("Entities", "%u", m_replication.entitiesReplicated);
+        Swiss::Metric("Dirty components", "%u", m_replication.dirtyComponents);
+        Swiss::Metric("Replication", "%.1f Hz", m_replication.replicationHz);
+    }
+    else ImGui::TextDisabled("No replication samples");
     ImGui::End();
 }
 

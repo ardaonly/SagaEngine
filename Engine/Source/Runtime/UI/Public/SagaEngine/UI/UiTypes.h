@@ -39,6 +39,9 @@ enum class UiDocumentHandle : std::uint32_t
     return handle != UiDocumentHandle::kInvalid;
 }
 
+/// A presentation preference. Documents supply their own style rules.
+enum class UiColorScheme : std::uint8_t { Light, Dark };
+
 /// Optional inspection of the currently hovered and focused named elements.
 struct UiInteractionSnapshot
 {

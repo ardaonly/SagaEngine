@@ -48,14 +48,17 @@ public:
         float    replicationHz      = 0.f;
     };
 
-    void UpdateChannelStats(const ChannelSnapshot& snap)    noexcept { m_channel = snap; }
-    void UpdateReplicationStats(const ReplicationSnapshot& snap) noexcept { m_replication = snap; }
+    void UpdateChannelStats(const ChannelSnapshot& snap)    noexcept { m_channel = snap; m_hasChannel = true; }
+    void UpdateReplicationStats(const ReplicationSnapshot& snap) noexcept { m_replication = snap; m_hasReplication = true; }
 
     void Render(float dt, uint64_t tick) override;
 
 private:
     static constexpr int kHistorySize = 128;
+    int m_sampleCount = 0;
 
+    bool m_hasChannel = false;
+    bool m_hasReplication = false;
     ChannelSnapshot     m_channel;
     ReplicationSnapshot m_replication;
 

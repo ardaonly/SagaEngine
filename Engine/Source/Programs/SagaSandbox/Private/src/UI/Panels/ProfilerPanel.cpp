@@ -3,6 +3,7 @@
 /// @brief Sandbox HUD profiler panel — sortable sample table.
 
 #include "SagaSandbox/UI/Panels/ProfilerPanel.h"
+#include "SagaSandbox/UI/SwissTechnical.h"
 #include <imgui.h>
 #include <algorithm>
 #include <cstdio>
@@ -12,6 +13,7 @@ namespace SagaSandbox
 
 void ProfilerPanel::Render(float dt, uint64_t /*tick*/)
 {
+    ImGui::SetNextWindowSize(ImVec2(660, 400), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(GetTitle().data(), &m_open))
     {
         ImGui::End();
@@ -20,13 +22,14 @@ void ProfilerPanel::Render(float dt, uint64_t /*tick*/)
 
     // ─── Refresh snapshot at interval ────────────────────────────────────────
 
+    bool dirty = false;
     m_refreshAccum += dt;
-    if (m_refreshAccum >= kRefreshInterval || m_rows.empty())
+    if (m_refreshAccum >= kRefreshInterval)
     {
+        dirty = true;
         m_refreshAccum = 0.f;
         m_rows.clear();
 
-        // GetAllSamplesSnapshot() — requires the Profiler patch
         auto raw = SagaEngine::Core::Profiler::Instance().GetAllSamplesSnapshot();
         m_rows.reserve(raw.size());
 
@@ -52,29 +55,14 @@ void ProfilerPanel::Render(float dt, uint64_t /*tick*/)
 
     // ─── Sort ─────────────────────────────────────────────────────────────────
 
-    std::sort(m_rows.begin(), m_rows.end(), [this](const Row& a, const Row& b)
-    {
-        bool less = false;
-        switch (m_sortColumn)
-        {
-        case 0: less = a.name    < b.name;    break;
-        case 1: less = a.calls   < b.calls;   break;
-        case 2: less = a.totalMs < b.totalMs; break;
-        case 3: less = a.avgUs   < b.avgUs;   break;
-        case 4: less = a.minUs   < b.minUs;   break;
-        case 5: less = a.maxUs   < b.maxUs;   break;
-        default: break;
-        }
-        return m_sortAscending ? less : !less;
-    });
-
-    // ─── Controls ─────────────────────────────────────────────────────────────
-
-    ImGui::Text("%zu samples | refresh: %.0fms",
+    ImGui::TextDisabled("%zu samples   /   %.0f ms refresh",
                 m_rows.size(), kRefreshInterval * 1000.f);
 
     if (ImGui::Button("Clear"))
+    {
         SagaEngine::Core::Profiler::Instance().Clear();
+        m_rows.clear();
+    }
 
     ImGui::SameLine();
     if (ImGui::Button("Dump to File"))
@@ -107,12 +95,32 @@ void ProfilerPanel::Render(float dt, uint64_t /*tick*/)
         {
             if (sortSpecs->SpecsDirty && sortSpecs->SpecsCount > 0)
             {
+                dirty = true;
                 m_sortColumn    = sortSpecs->Specs[0].ColumnIndex;
                 m_sortAscending = (sortSpecs->Specs[0].SortDirection == ImGuiSortDirection_Ascending);
                 sortSpecs->SpecsDirty = false;
             }
         }
 
+        if (dirty)
+        {
+            std::sort(m_rows.begin(), m_rows.end(), [this](const Row& lhs, const Row& rhs)
+            {
+                // Reverse the operands so ties stay equal in descending order.
+                const Row& a = m_sortAscending ? lhs : rhs;
+                const Row& b = m_sortAscending ? rhs : lhs;
+                switch (m_sortColumn)
+                {
+                case 0: return a.name < b.name;
+                case 1: return a.calls < b.calls;
+                case 2: return a.totalMs < b.totalMs;
+                case 3: return a.avgUs < b.avgUs;
+                case 4: return a.minUs < b.minUs;
+                case 5: return a.maxUs < b.maxUs;
+                default: return false;
+                }
+            });
+        }
         char buf[64];
         for (const auto& row : m_rows)
         {
@@ -120,19 +128,19 @@ void ProfilerPanel::Render(float dt, uint64_t /*tick*/)
             ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(row.name.c_str());
             ImGui::TableSetColumnIndex(1);
             std::snprintf(buf, sizeof(buf), "%llu", (unsigned long long)row.calls);
-            ImGui::TextUnformatted(buf);
+            Swiss::Right(buf);
             ImGui::TableSetColumnIndex(2);
             std::snprintf(buf, sizeof(buf), "%.3f", row.totalMs);
-            ImGui::TextUnformatted(buf);
+            Swiss::Right(buf);
             ImGui::TableSetColumnIndex(3);
             std::snprintf(buf, sizeof(buf), "%.1f", row.avgUs);
-            ImGui::TextUnformatted(buf);
+            Swiss::Right(buf);
             ImGui::TableSetColumnIndex(4);
             std::snprintf(buf, sizeof(buf), "%.1f", row.minUs);
-            ImGui::TextUnformatted(buf);
+            Swiss::Right(buf);
             ImGui::TableSetColumnIndex(5);
             std::snprintf(buf, sizeof(buf), "%.1f", row.maxUs);
-            ImGui::TextUnformatted(buf);
+            Swiss::Right(buf);
         }
 
         ImGui::EndTable();

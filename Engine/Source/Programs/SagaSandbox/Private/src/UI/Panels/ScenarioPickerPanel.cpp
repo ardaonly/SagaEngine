@@ -3,6 +3,7 @@
 
 #include "SagaSandbox/UI/Panels/ScenarioPickerPanel.h"
 #include "SagaSandbox/Core/ScenarioManager.h"
+#include "SagaSandbox/UI/SwissTechnical.h"
 #include <imgui.h>
 #include <algorithm>
 #include <map>
@@ -18,6 +19,7 @@ ScenarioPickerPanel::ScenarioPickerPanel(ScenarioManager& mgr)
 
 void ScenarioPickerPanel::Render(float /*dt*/, uint64_t /*tick*/)
 {
+    ImGui::SetNextWindowSize(ImVec2(310, 450), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(GetTitle().data(), &m_open))
     {
         ImGui::End();
@@ -30,13 +32,13 @@ void ScenarioPickerPanel::Render(float /*dt*/, uint64_t /*tick*/)
 
     if (m_mgr.HasActiveScenario())
     {
-        ImGui::TextColored(ImVec4(0.2f, 1.f, 0.4f, 1.f),
-                           "Active: %s", activeId.c_str());
+        ImGui::SeparatorText("ACTIVE SCENARIO");
+        ImGui::TextUnformatted(activeId.c_str());
 
         if (m_mgr.IsSwitchPending())
         {
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.f, 0.8f, 0.f, 1.f), "(switch pending)");
+            ImGui::TextColored(Swiss::Rgb(0xe8c27a), "(switch pending)");
         }
 
         if (ImGui::Button("Stop"))
@@ -44,10 +46,10 @@ void ScenarioPickerPanel::Render(float /*dt*/, uint64_t /*tick*/)
     }
     else
     {
-        ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.f), "No active scenario");
+        ImGui::TextDisabled("No active scenario");
     }
 
-    ImGui::Separator();
+    ImGui::SeparatorText("SCENARIOS");
 
     // ─── Group descriptors by category ───────────────────────────────────────
 

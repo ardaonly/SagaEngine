@@ -25,7 +25,6 @@ body {
   padding: 12dp 18dp;
   color: #ffffff;
   background-color: rgba(12, 18, 28, 210);
-  border: 1dp #78b8ff;
-  border-radius: 5dp;
+  border-left: 4dp #1f5eff;
   font-size: 24dp;
 }

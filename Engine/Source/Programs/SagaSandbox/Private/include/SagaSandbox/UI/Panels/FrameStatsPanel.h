@@ -30,6 +30,7 @@ public:
 private:
     // Ring buffer of recent frame times for the sparkline graph
     static constexpr int kHistorySize = 128;
+    int m_sampleCount = 0;
     std::array<float, kHistorySize> m_frameTimes{};
     int                             m_historyOffset = 0;
     float                           m_worstFrameMs  = 0.f;

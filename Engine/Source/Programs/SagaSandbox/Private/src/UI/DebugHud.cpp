@@ -10,6 +10,7 @@
 #include "SagaSandbox/UI/Panels/NetworkStatsPanel.h"
 #include "SagaSandbox/UI/Panels/EventLogPanel.h"
 #include "SagaSandbox/UI/Panels/ScenarioPickerPanel.h"
+#include "SagaSandbox/UI/SwissTechnical.h"
 #include <imgui.h>
 
 namespace SagaSandbox
@@ -41,6 +42,8 @@ void DebugHud::Init()
     );
     m_builtinPanels.push_back(std::make_unique<EventLogPanel>());
 
+    // Open panels on demand. Six overlapping windows obscure the active scene.
+    for (auto& panel : m_builtinPanels) panel->Close();
     m_initialized = true;
 }
 
@@ -55,7 +58,12 @@ void DebugHud::Shutdown()
 
 void DebugHud::Render(float dt, uint64_t tick)
 {
-    if (!m_visible || !m_initialized) return;
+    if (!IsVisible() || !m_initialized) return;
+    if (m_mode == Mode::Minimal)
+    {
+        RenderFpsOverlay(dt);
+        return;
+    }
 
     RenderMainMenuBar();
     RenderDockspace();
@@ -84,10 +92,30 @@ void DebugHud::RenderMainMenuBar()
 {
     if (!ImGui::BeginMainMenuBar()) return;
 
+    const auto brand = ImGui::GetCursorScreenPos();
+    const float brandWidth = ImGui::CalcTextSize("SAGA").x + 16;
+    ImGui::GetWindowDrawList()->AddRectFilled(brand, ImVec2(brand.x + brandWidth,
+        brand.y + ImGui::GetFrameHeight()), ImGui::GetColorU32(ImGuiCol_ButtonActive));
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8);
+    ImGui::TextUnformatted("SAGA");
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8);
+    ImGui::Separator();
+    if (ImGui::BeginMenu("Scenarios"))
+    {
+        const auto active = m_scenarioManager.GetActiveScenarioId();
+        for (auto* scenario : m_scenarioManager.GetAllDescriptors())
+        {
+            ImGui::PushID(scenario->id.data(), scenario->id.data() + scenario->id.size());
+            if (ImGui::MenuItem(scenario->displayName.data(), nullptr, active == scenario->id))
+                const_cast<ScenarioManager&>(m_scenarioManager).RequestSwitch(scenario->id);
+            ImGui::PopID();
+        }
+        ImGui::EndMenu();
+    }
     if (ImGui::BeginMenu("Sandbox"))
     {
-        if (ImGui::MenuItem("Toggle HUD", "F1"))
-            ToggleVisible();
+        if (ImGui::MenuItem("Minimal HUD", "F1")) SetMode(Mode::Minimal);
+        if (ImGui::MenuItem("Hide HUD")) SetMode(Mode::Hidden);
 
         ImGui::MenuItem("FPS Overlay", nullptr, &m_showFpsOverlay);
 
@@ -107,22 +135,21 @@ void DebugHud::RenderMainMenuBar()
             if (ImGui::MenuItem(panel->GetTitle().data(), nullptr, open))
             {
                 if (open) panel->Close();
-                // re-open: panels don't have a dedicated Open() — toggle via
-                // the menu just closes them; user can re-enable via Window menu
+                else panel->Open();
             }
         }
         ImGui::EndMenu();
     }
 
-    // Right-aligned: show active scenario name
-    const std::string activeId = m_scenarioManager.GetActiveScenarioId();
-    if (!activeId.empty())
+    const auto activeId = m_scenarioManager.GetActiveScenarioId();
+    const char* name = activeId.empty() ? "Idle" : activeId.c_str();
+    const float width = ImGui::CalcTextSize(name).x + 120;
+    if (ImGui::GetContentRegionAvail().x > width)
     {
-        const float textWidth = ImGui::CalcTextSize(activeId.c_str()).x + 16.f;
-        ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - textWidth);
-        ImGui::TextColored(ImVec4(0.4f, 1.f, 0.4f, 1.f), "%s", activeId.c_str());
+        ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - width);
+        ImGui::TextDisabled("F1  HUD    /");
+        ImGui::TextUnformatted(name);
     }
-
     ImGui::EndMainMenuBar();
 }
 
@@ -159,36 +186,17 @@ void DebugHud::RenderDockspace()
 
 void DebugHud::RenderFpsOverlay(float dt)
 {
-    constexpr float kPad = 10.f;
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-
-    ImGui::SetNextWindowPos(
-        ImVec2(vp->WorkPos.x + vp->WorkSize.x - kPad,
-               vp->WorkPos.y + kPad),
-        ImGuiCond_Always,
-        ImVec2(1.f, 0.f)   // anchor top-right
-    );
-    ImGui::SetNextWindowBgAlpha(0.55f);
-
-    ImGuiWindowFlags overlayFlags =
-        ImGuiWindowFlags_NoDecoration    |
-        ImGuiWindowFlags_AlwaysAutoResize|
-        ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_NoFocusOnAppearing |
-        ImGuiWindowFlags_NoNav           |
-        ImGuiWindowFlags_NoMove;
-
-    if (ImGui::Begin("##fps_overlay", nullptr, overlayFlags))
+    const auto* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 16, vp->WorkPos.y + 12),
+                            ImGuiCond_Always, ImVec2(1, 0));
+    constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking;
+    if (ImGui::Begin("##fps_overlay", nullptr, flags))
     {
-        const float ms  = dt * 1000.f;
-        const float fps = ms > 0.f ? 1000.f / ms : 0.f;
-
-        if (fps < 30.f)
-            ImGui::TextColored(ImVec4(1, 0.3f, 0.3f, 1), "%.0f fps  %.2f ms", fps, ms);
-        else if (fps < 55.f)
-            ImGui::TextColored(ImVec4(1, 0.8f, 0.f, 1), "%.0f fps  %.2f ms", fps, ms);
-        else
-            ImGui::Text("%.0f fps  %.2f ms", fps, ms);
+        ImGui::Text("%5.0f FPS", dt > 0 ? 1.f / dt : 0.f);
+        ImGui::SameLine();
+        ImGui::TextDisabled(" / %7.2f ms", dt * 1000);
     }
     ImGui::End();
 }

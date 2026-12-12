@@ -6,8 +6,6 @@
 /// Purpose: Calls Profiler::GetAllSamplesSnapshot() each frame and renders
 ///          a sortable table of call counts, total time, and avg/min/max.
 ///
-/// NOTE: Requires the Profiler patch (GetAllSamplesSnapshot public method).
-///       See PROFILER_PATCH_NOTE.txt.
 
 #pragma once
 
@@ -49,7 +47,7 @@ private:
     };
 
     std::vector<Row> m_rows;
-    float            m_refreshAccum = 0.f;
+    float            m_refreshAccum = kRefreshInterval;
     static constexpr float kRefreshInterval = 0.25f;  ///< Refresh every 250ms
 };
 

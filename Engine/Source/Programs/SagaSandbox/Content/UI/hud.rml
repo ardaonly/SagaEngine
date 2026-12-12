@@ -1,2 +1,13 @@
-<rml><head><link type="text/rcss" href="probe.rcss"/></head>
-<body><div class="hint">Esc  Menu     Space  Change background</div></body></rml>
+<rml>
+<head>
+    <title>Controls</title>
+    <link type="text/rcss" href="swiss.rcss"/>
+    <link type="text/rcss" href="probe.rcss"/>
+</head>
+<body class="hud">
+    <div class="hint">
+        <span class="key">ESC</span> Menu
+        <span class="key">SPACE</span> Background
+    </div>
+</body>
+</rml>

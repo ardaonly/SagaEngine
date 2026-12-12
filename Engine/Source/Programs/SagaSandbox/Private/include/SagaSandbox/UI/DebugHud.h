@@ -53,9 +53,17 @@ public:
 
     // ── Visibility ────────────────────────────────────────────────────────────
 
-    void SetVisible(bool visible) noexcept { m_visible = visible; }
-    void ToggleVisible()          noexcept { m_visible = !m_visible; }
-    [[nodiscard]] bool IsVisible() const   noexcept { return m_visible; }
+    enum class Mode { Expanded, Minimal, Hidden };
+    void SetMode(Mode mode) noexcept { m_mode = mode; }
+    [[nodiscard]] Mode GetMode() const noexcept { return m_mode; }
+    void CycleMode() noexcept
+    {
+        m_mode = m_mode == Mode::Expanded ? Mode::Minimal :
+                 m_mode == Mode::Minimal ? Mode::Hidden : Mode::Expanded;
+    }
+    void SetVisible(bool visible) noexcept { m_mode = visible ? Mode::Expanded : Mode::Hidden; }
+    void ToggleVisible()          noexcept { SetVisible(!IsVisible()); }
+    [[nodiscard]] bool IsVisible() const   noexcept { return m_mode != Mode::Hidden; }
 
     void SetFpsOverlayVisible(bool visible) noexcept { m_showFpsOverlay = visible; }
     [[nodiscard]] bool IsFpsOverlayVisible() const noexcept { return m_showFpsOverlay; }
@@ -87,7 +95,7 @@ private:
     // ── State ─────────────────────────────────────────────────────────────────
 
     const ScenarioManager& m_scenarioManager;  ///< Read-only reference for picker panel
-    bool                   m_visible      = true;
+    Mode                   m_mode = Mode::Expanded;
     bool                   m_showFpsOverlay = true;
     bool                   m_initialized  = false;
 };

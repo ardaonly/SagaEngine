@@ -13,6 +13,8 @@
 
 #include "SagaSandbox/Core/SandboxHost.h"
 #include "SagaSandbox/UI/DebugHud.h"
+#include "SagaSandbox/UI/SwissTechnical.h"
+#include <filesystem>
 #include "SagaSandbox/UI/SandboxImGuiOverlayAdapter.h"
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 #include <SagaEngine/Core/Log/Log.h>
@@ -290,7 +292,16 @@ void SandboxHost::InitImGui()
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 
-    ImGui::StyleColorsDark();
+    Swiss::Apply();
+    // Bake once before the adapter uploads the atlas. Keep the default fallback
+    // for standalone builds without the optional repository font.
+    std::error_code ec;
+    if (!m_config.debugFontPath.empty() && std::filesystem::is_regular_file(
+            std::filesystem::path(m_config.debugFontPath), ec))
+    {
+        static const ImWchar glyphs[] = {0x20, 0xff, 0x11e, 0x11f, 0x130, 0x131, 0x15e, 0x15f, 0};
+        io.Fonts->AddFontFromFileTTF(m_config.debugFontPath.c_str(), 16.f, nullptr, glyphs);
+    }
 
     // Set display size so ImGui::NewFrame() doesn't assert on zero dimensions.
     auto* window = GetWindow();
@@ -358,6 +369,10 @@ void SandboxHost::TickImGui(float dt)
     io.MouseDown[1] = (buttons & SDL_BUTTON_RMASK) != 0;
     io.MouseDown[2] = (buttons & SDL_BUTTON_MMASK) != 0;
 
+    // Same snapshot as the existing ImGui mouse adapter, no second event pump.
+    const bool hudKey = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_F1] != 0;
+    if (hudKey && !m_hudKeyDown && m_debugHud) m_debugHud->CycleMode();
+    m_hudKeyDown = hudKey;
     ImGui::NewFrame();
 
     // ── Render HUD (scenario picker, panels, overlays) ────────────────────────
@@ -367,7 +382,8 @@ void SandboxHost::TickImGui(float dt)
     }
 
     // ── Render scenario-specific debug UI ─────────────────────────────────────
-    m_scenarioManager.RenderDebugUI();
+    if (m_debugHud && m_debugHud->GetMode() == DebugHud::Mode::Expanded)
+        m_scenarioManager.RenderDebugUI();
 
     ImGui::Render();
 

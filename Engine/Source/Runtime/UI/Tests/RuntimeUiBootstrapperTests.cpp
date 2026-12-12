@@ -154,6 +154,44 @@ TEST_F(RuntimeMenuTests, DensityChangeRelayoutsWithoutResizeAndMappedClickHitsOn
     EXPECT_EQ(ui->Screens().MenuStack().back(), Id("settings"));
 }
 
+TEST_F(RuntimeMenuTests, ColorSchemeRestylesExistingAndLazyDocumentsWithoutReopening)
+{
+    for (const char* name : {"pause", "settings"})
+    {
+        std::ofstream menu(root / "UI" / (std::string(name) + ".rml"));
+        menu << "<rml><head><style type='text/rcss'>body {width:100%;height:100%;}"
+                "button {position:absolute;left:10px;top:10px;width:120dp;height:60dp;} .saga-dark button {width:180dp;}"
+                "</style></head><body><button id='next'></button></body></rml>";
+    }
+    Bind("pause", SagaUI::UiActionType::OpenScreen, "settings");
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    const auto original = ui->Screens().LoadedDocument(Id("pause"));
+    ui->Update(0);
+    const auto light = ui->ElementBounds(Id("pause"), "next");
+    ASSERT_TRUE(light);
+    ASSERT_TRUE(ui->SetColorScheme(SagaUI::UiColorScheme::Dark));
+    ui->Update(0);
+    const auto dark = ui->ElementBounds(Id("pause"), "next");
+    ASSERT_TRUE(dark);
+    EXPECT_NEAR(dark->width - light->width, 60, 1);
+    EXPECT_EQ(ui->Screens().LoadedDocument(Id("pause")), original);
+    Click();
+    ASSERT_EQ(ui->Screens().MenuStack().size(), 2u);
+    ui->Update(0);
+    const auto lazy = ui->ElementBounds(Id("settings"), "next");
+    ASSERT_TRUE(lazy);
+    EXPECT_FLOAT_EQ(lazy->width, dark->width);
+    ASSERT_TRUE(ui->SetColorScheme(SagaUI::UiColorScheme::Light));
+    ui->Update(0);
+    const auto restored = ui->ElementBounds(Id("settings"), "next");
+    ASSERT_TRUE(restored);
+    EXPECT_FLOAT_EQ(restored->width, light->width);
+    EXPECT_TRUE(ui->NavigateBack());
+    EXPECT_EQ(ui->Screens().LoadedDocument(Id("pause")), original);
+    ui->Shutdown();
+    EXPECT_FALSE(ui->SetColorScheme(SagaUI::UiColorScheme::Dark));
+}
+
 TEST_F(RuntimeMenuTests, RealPointerClickOpensChildAndBackReturnsToParent)
 {
     Bind("pause", SagaUI::UiActionType::OpenScreen, "settings");

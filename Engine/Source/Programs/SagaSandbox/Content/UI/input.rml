@@ -1,6 +1,18 @@
-<rml><head><link type="text/rcss" href="probe.rcss"/></head>
-<body><div class="panel"><h1>Settings</h1>
-<div class="label">Type to test text input</div>
-<input id="text" type="text" maxlength="48" autofocus="autofocus"/>
-<button id="contrast">Toggle high contrast</button>
-<button id="back">Back</button></div></body></rml>
+<rml>
+<head>
+    <title>Settings</title>
+    <link type="text/rcss" href="swiss.rcss"/>
+    <link type="text/rcss" href="probe.rcss"/>
+</head>
+<body class="settings">
+    <div class="panel">
+        <div class="eyebrow">SAGA  /  SANDBOX</div>
+        <h1>Settings</h1>
+        <div class="label">Text input</div>
+        <input id="text" type="text" maxlength="48" autofocus="autofocus"/>
+        <button id="theme">Use dark theme</button>
+        <button id="contrast">Black backdrop</button>
+        <button class="primary" id="back">Back</button>
+    </div>
+</body>
+</rml>

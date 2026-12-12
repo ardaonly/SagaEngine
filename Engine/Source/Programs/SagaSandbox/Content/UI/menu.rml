@@ -1,4 +1,15 @@
-<rml><head><link type="text/rcss" href="probe.rcss"/></head>
-<body><div class="panel"><h1>Paused</h1>
-<button id="open" autofocus="autofocus">Settings and input</button>
-<button id="close">Resume</button></div></body></rml>
+<rml>
+<head>
+    <title>Paused</title>
+    <link type="text/rcss" href="swiss.rcss"/>
+    <link type="text/rcss" href="probe.rcss"/>
+</head>
+<body class="menu">
+    <div class="panel">
+        <div class="eyebrow">SAGA  /  SANDBOX</div>
+        <h1>Paused</h1>
+        <button class="primary" id="close" autofocus="autofocus">Resume game</button>
+        <button id="open">Settings</button>
+    </div>
+</body>
+</rml>

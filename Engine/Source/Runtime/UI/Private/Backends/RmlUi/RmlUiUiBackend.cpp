@@ -427,6 +427,7 @@ public:
             }
         }
         documents_.clear();
+        darkScheme_ = false;
         context_ = nullptr;
         renderInterface_.Shutdown();
 
@@ -444,6 +445,17 @@ public:
         initialized_ = false;
         nextHandle_ = 1;
         lastRenderStats_ = SagaUI::UiRenderStats{};
+    }
+
+    [[nodiscard]] bool SetColorScheme(SagaUI::UiColorScheme scheme) override
+    {
+        if (!context_) return false;
+        const bool dark = scheme == SagaUI::UiColorScheme::Dark;
+        if (dark == darkScheme_) return true;
+        darkScheme_ = dark;
+        for (auto& [_, state] : documents_)
+            state.document->SetClass("saga-dark", dark);
+        return true;
     }
 
     [[nodiscard]] SagaUI::UiInteractionSnapshot Interaction() const override
@@ -508,6 +520,7 @@ public:
 
         const SagaUI::UiDocumentHandle handle =
             static_cast<SagaUI::UiDocumentHandle>(nextHandle_++);
+        if (darkScheme_) document->SetClass("saga-dark", true);
         DocumentState loadedDocument;
         loadedDocument.document = document;
         loadedDocument.path = resolved;
@@ -1015,6 +1028,7 @@ private:
     std::unique_ptr<EventBridgeListener> focusGainedListener_;
     std::unique_ptr<EventBridgeListener> focusLostListener_;
     RmlUiRenderInterface renderInterface_;
+    bool darkScheme_ = false;
     Rml::Context* context_ = nullptr;
     std::unordered_map<SagaUI::UiDocumentHandle, DocumentState> documents_;
     SagaUI::UiRenderStats lastRenderStats_;

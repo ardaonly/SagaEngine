@@ -30,6 +30,7 @@ public:
 
     /// Whether this panel's ImGui window is open (checked by close button).
     [[nodiscard]] virtual bool IsOpen() const noexcept { return m_open; }
+    void Open() noexcept { m_open = true; }
     void Close() noexcept { m_open = false; }
 
 protected:
