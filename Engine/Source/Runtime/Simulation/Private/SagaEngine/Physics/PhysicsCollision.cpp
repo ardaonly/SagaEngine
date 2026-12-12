@@ -5,8 +5,6 @@
 
 #include "PhysicsCollision.h"
 
-#include "SagaEngine/Math/OrientedBox.h"
-
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -436,6 +434,17 @@ Aabb ComputeAabb(const WorldShape& s) noexcept
             break;
     }
     return {s.centre - half, s.centre + half};
+}
+
+std::optional<bool> OverlapsHull(Math::ConvexHull3 hull, const WorldShape& s) noexcept
+{
+    if (s.type == ShapeType::Box)
+        return Math::IntersectsConvex(hull, AsBox(s));
+    if (s.type == ShapeType::Sphere)
+        return Math::IntersectsConvex(hull, Math::Sphere3{s.centre, s.params.x});
+    if (s.type != ShapeType::Capsule || s.params.y < 0) return {};
+    const Swept sw = AsSwept(s);
+    return Math::IntersectsConvex(hull, Math::Capsule3{{sw.p0, sw.p1}, sw.radius});
 }
 
 bool Collide(const WorldShape& a, const WorldShape& b, ContactResult& out) noexcept

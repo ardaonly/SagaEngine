@@ -290,6 +290,37 @@ TEST(PhysicsWorldQueries, RaycastFilterSkipsLayersTriggersAndSelf)
     EXPECT_EQ(world.Raycast({}, {1, 0, 0}, 20.0f, ignoreTrigger).body, wallId);
 }
 
+TEST(PhysicsWorldQueries, ConvexHullSkipsEmptyCornersAndHonoursFilters)
+{
+    PhysicsWorld world;
+    const Vec3 tetra[] = {{0, 0, 0}, {4, 0, 0}, {0, 4, 0}, {0, 0, 4}};
+    const auto inside = world.AddBody(Crate({1, 1, 1}, 0.1f));
+    const auto outside = world.AddBody(Crate({3, 3, 3}, 0.1f));
+    auto ball = Crate({-0.5f, 1, 1});
+    ball.shape = CollisionShape::Sphere(0.5f);
+    ball.isTrigger = true;
+    const auto touching = world.AddBody(ball);
+    auto capsule = Crate({5, 0.5f, 1});
+    capsule.shape = CollisionShape::Capsule(0.25f, 0.25f);
+    capsule.shape.offset = {-4, 0, 0};
+    capsule.collisionLayer = 2;
+    const auto offset = world.AddBody(capsule);
+
+    std::vector<BodyId> found{outside};
+    EXPECT_EQ(world.OverlapConvex(tetra, found), 3u);
+    EXPECT_EQ(found, (std::vector<BodyId>{outside, inside, touching, offset}));
+    found.clear();
+    QueryFilter filter;
+    filter.includeTriggers = false;
+    filter.ignoreBody = inside;
+    EXPECT_EQ(world.OverlapConvex(tetra, found, filter), 1u);
+    EXPECT_EQ(found, (std::vector<BodyId>{offset}));
+    filter.mask = 1u;
+    EXPECT_EQ(world.OverlapConvex(tetra, found, filter), 0u);
+    EXPECT_FALSE(world.OverlapConvex({}, found).has_value());
+    EXPECT_EQ(found, (std::vector<BodyId>{offset}));
+}
+
 TEST(PhysicsWorldQueries, OverlapSphereFindsTouchingShapes)
 {
     PhysicsWorld world({.gravity = 0.0f});

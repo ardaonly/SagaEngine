@@ -34,6 +34,32 @@ using Mat3 = std::array<float, 9>;
     return Detail::MakeWorldShape(body.shape, body.position, body.rotation);
 }
 
+bool AllowsQuery(const RigidBody& b, const QueryFilter& filter) noexcept
+{
+    return b.active && b.id != filter.ignoreBody && (b.collisionLayer & filter.mask) != 0u &&
+           (!b.isTrigger || filter.includeTriggers);
+}
+
+std::optional<std::uint32_t> CollectOverlaps(std::span<const RigidBody> bodies,
+    const Detail::Aabb& bounds, std::vector<BodyId>& out, const QueryFilter& filter, const auto& test)
+{
+    const auto start = out.size();
+    for (const auto& b : bodies)
+    {
+        if (!AllowsQuery(b, filter)) continue;
+        const auto shape = ShapeOf(b);
+        if (!bounds.Overlaps(Detail::ComputeAabb(shape))) continue;
+        const std::optional<bool> hit = test(shape);
+        if (!hit)
+        {
+            out.resize(start);
+            return {};
+        }
+        if (*hit) out.push_back(b.id);
+    }
+    return static_cast<std::uint32_t>(out.size() - start);
+}
+
 /// A stable pair of tangents for a contact normal, so warm-started
 /// friction impulses stay meaningful from one step to the next.
 void TangentBasis(const Vec3& n, Vec3& t1, Vec3& t2) noexcept
@@ -751,9 +777,7 @@ RaycastHit PhysicsWorld::Raycast(const Vec3& origin,
 
     for (const RigidBody& b : m_bodies)
     {
-        if (!b.active || b.id == filter.ignoreBody || (b.collisionLayer & filter.mask) == 0u)
-            continue;
-        if (b.isTrigger && !filter.includeTriggers)
+        if (!AllowsQuery(b, filter))
             continue;
         float distance = 0.0f;
         Vec3 normal{};
@@ -776,24 +800,21 @@ std::uint32_t PhysicsWorld::OverlapSphere(const Vec3& centre,
 {
     const Detail::WorldShape probe =
         Detail::MakeWorldShape(CollisionShape::Sphere(radius), centre, Math::Quat::Identity());
-    const Detail::Aabb probeBox = Detail::ComputeAabb(probe);
-    std::uint32_t added = 0;
-    for (const RigidBody& b : m_bodies)
-    {
-        if (!b.active || b.id == filter.ignoreBody || (b.collisionLayer & filter.mask) == 0u)
-            continue;
-        if (b.isTrigger && !filter.includeTriggers)
-            continue;
-        const Detail::WorldShape shape = ShapeOf(b);
-        if (!probeBox.Overlaps(Detail::ComputeAabb(shape)))
-            continue;
-        Detail::ContactResult result;
-        if (!Detail::Collide(probe, shape, result))
-            continue;
-        out.push_back(b.id);
-        ++added;
-    }
-    return added;
+    return CollectOverlaps(m_bodies, Detail::ComputeAabb(probe), out, filter,
+        [&](const Detail::WorldShape& shape) {
+            Detail::ContactResult result;
+            return Detail::Collide(probe, shape, result);
+        }).value();
+}
+
+std::optional<std::uint32_t> PhysicsWorld::OverlapConvex(
+    std::span<const Vec3> vertices, std::vector<BodyId>& out, const QueryFilter& filter) const
+{
+    const Math::ConvexHull3 hull{vertices};
+    const auto bounds = hull.Bounds();
+    if (!bounds) return {};
+    return CollectOverlaps(m_bodies, *bounds, out, filter,
+        [&](const Detail::WorldShape& shape) { return Detail::OverlapsHull(hull, shape); });
 }
 
 } // namespace SagaEngine::Physics

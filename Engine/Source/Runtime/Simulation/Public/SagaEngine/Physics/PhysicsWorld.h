@@ -24,6 +24,8 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -122,6 +124,13 @@ public:
                                 float radius,
                                 std::vector<BodyId>& out,
                                 const QueryFilter& filter = {}) const;
+
+    /// Append bodies touching the convex hull of world-space points.
+    /// Returns the number added. Invalid input or an inconclusive query
+    /// returns nullopt and leaves the previous contents of out intact.
+    [[nodiscard]] std::optional<std::uint32_t> OverlapConvex(
+        std::span<const Math::Vec3> vertices, std::vector<BodyId>& out,
+        const QueryFilter& filter = {}) const;
 
     // ── Diagnostics ──────────────────────────────────────────────────────────
 

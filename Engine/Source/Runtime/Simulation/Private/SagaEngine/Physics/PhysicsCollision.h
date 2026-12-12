@@ -8,7 +8,7 @@
 #pragma once
 
 #include "SagaEngine/Physics/PhysicsTypes.h"
-#include "SagaEngine/Math/Geometry3.h"
+#include "SagaEngine/Math/ConvexQuery.h"
 
 #include <cstdint>
 
@@ -44,6 +44,9 @@ struct ContactResult
                                         const Math::Quat& rotation) noexcept;
 
 [[nodiscard]] Aabb ComputeAabb(const WorldShape& shape) noexcept;
+
+[[nodiscard]] std::optional<bool> OverlapsHull(Math::ConvexHull3 hull,
+                                               const WorldShape& shape) noexcept;
 
 /// Contact points between two overlapping shapes. False when apart.
 [[nodiscard]] bool Collide(const WorldShape& a, const WorldShape& b, ContactResult& out) noexcept;
