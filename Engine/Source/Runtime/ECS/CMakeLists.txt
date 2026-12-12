@@ -40,6 +40,7 @@ saga_register_module_tests(ECS
     LINK_TARGET SagaEngine
     SOURCES
         Tests/ArchetypeMigrationTests.cpp
+        Tests/ComponentStorageTests.cpp
         Tests/QueryTests.cpp
     LABELS unit runtime ecs
 )

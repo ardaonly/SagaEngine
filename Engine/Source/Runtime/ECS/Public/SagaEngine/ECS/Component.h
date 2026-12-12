@@ -7,7 +7,7 @@
 #include <vector>
 #include <unordered_map>
 #include <type_traits>
-#include <atomic>
+#include <typeindex>
 
 namespace SagaEngine::ECS
 {
@@ -19,19 +19,14 @@ constexpr ComponentTypeId INVALID_COMPONENT_TYPE = UINT32_MAX;
 
 namespace detail
 {
-    inline std::atomic<ComponentTypeId>& GlobalComponentCounter()
-    {
-        static std::atomic<ComponentTypeId> s_Counter{0};
-        return s_Counter;
-    }
+    ComponentTypeId RegisteredComponentId(std::type_index type);
 }
 
 template<typename T>
 inline ComponentTypeId GetComponentTypeId()
 {
-    static const ComponentTypeId s_Id =
-        detail::GlobalComponentCounter().fetch_add(1, std::memory_order_relaxed);
-    return s_Id;
+    // client and server dont always load things in the same order
+    return detail::RegisteredComponentId(typeid(T));
 }
 
 class ComponentArray
@@ -61,6 +56,11 @@ public:
 
     ComponentIndex AddComponent(EntityId entityId, const T& component)
     {
+        if (const auto it = m_IndexOf.find(entityId); it != m_IndexOf.end())
+        {
+            m_Data[it->second] = component;
+            return it->second;
+        }
         ComponentIndex index = static_cast<ComponentIndex>(m_Data.size());
         m_Data.push_back(component);
         m_Version.push_back(1);

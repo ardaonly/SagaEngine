@@ -4,6 +4,8 @@
 
 #include "SagaEngine/ECS/ComponentRegistry.h"
 
+#include <utility>
+
 namespace SagaEngine::ECS {
 
 // ─── Singleton ────────────────────────────────────────────────────────────────
@@ -16,54 +18,81 @@ ComponentRegistry& ComponentRegistry::Instance() noexcept
 
 // ─── Lookup ───────────────────────────────────────────────────────────────────
 
-ComponentTypeId ComponentRegistry::GetId(std::type_index type) const
+ComponentTypeId detail::RegisteredComponentId(std::type_index type)
+{
+    return ComponentRegistry::Instance().GetId(type);
+}
+
+void ComponentRegistry::RegisterType(ComponentTypeId id, ComponentMetadata metadata)
+{
+    if (id == INVALID_COMPONENT_TYPE)
+        throw std::logic_error("ComponentRegistry: reserved ID");
+
+    std::lock_guard lock(m_mutex);
+    if (m_components.contains(id))
+        throw std::logic_error("ComponentRegistry: ID collision");
+    const auto [type, inserted] = m_typeToId.emplace(metadata.type, id);
+    if (!inserted)
+        throw std::logic_error("ComponentRegistry: type already registered");
+    try
+    {
+        m_components.emplace(id, std::move(metadata));
+    }
+    catch (...)
+    {
+        m_typeToId.erase(type);
+        throw;
+    }
+    LOG_INFO("ComponentRegistry", "Registered '%s' id=%u", m_components.at(id).name.c_str(), id);
+}
+
+ComponentTypeId ComponentRegistry::TryGetId(std::type_index type) const noexcept
 {
     std::lock_guard lock(m_mutex);
-
     const auto it = m_typeToId.find(type);
-    if (it == m_typeToId.end())
+    return it == m_typeToId.end() ? INVALID_COMPONENT_TYPE : it->second;
+}
+
+ComponentTypeId ComponentRegistry::GetId(std::type_index type) const
+{
+    const auto id = TryGetId(type);
+    if (id == INVALID_COMPONENT_TYPE)
     {
-        LOG_ERROR("ComponentRegistry",
-            "Unregistered type_index: %s.", type.name());
+        LOG_ERROR("ComponentRegistry", "Unregistered component type: %s.", type.name());
         throw std::logic_error("ComponentRegistry: type not registered");
     }
-    return it->second;
+    return id;
+}
+
+const ComponentMetadata* ComponentRegistry::Find(ComponentTypeId id) const noexcept
+{
+    std::lock_guard lock(m_mutex);
+    const auto it = m_components.find(id);
+    return it == m_components.end() ? nullptr : &it->second;
 }
 
 std::size_t ComponentRegistry::GetSize(ComponentTypeId id) const noexcept
 {
-    std::lock_guard lock(m_mutex);
-    const auto it = m_idToSize.find(id);
-    return it == m_idToSize.end() ? 0 : it->second;
+    const auto* metadata = Find(id);
+    return metadata ? metadata->size : 0;
 }
 
 std::string_view ComponentRegistry::GetName(ComponentTypeId id) const noexcept
 {
-    std::lock_guard lock(m_mutex);
-
-    const auto it = m_idToName.find(id);
-    if (it == m_idToName.end())
-        return "<unknown>";
-
-    return std::string_view(it->second);
+    const auto* metadata = Find(id);
+    return metadata ? std::string_view(metadata->name) : std::string_view("<unknown>");
 }
-
-// ─── Predicates ───────────────────────────────────────────────────────────────
 
 bool ComponentRegistry::IsIdTaken(ComponentTypeId id) const noexcept
 {
-    std::lock_guard lock(m_mutex);
-    return m_idToSize.contains(id);
+    return Find(id) != nullptr;
 }
-
-// ─── Maintenance ──────────────────────────────────────────────────────────────
 
 void ComponentRegistry::Reset() noexcept
 {
     std::lock_guard lock(m_mutex);
     m_typeToId.clear();
-    m_idToSize.clear();
-    m_idToName.clear();
+    m_components.clear();
 }
 
 } // namespace SagaEngine::ECS

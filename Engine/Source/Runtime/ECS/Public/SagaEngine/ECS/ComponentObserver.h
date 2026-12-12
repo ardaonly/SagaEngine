@@ -8,10 +8,7 @@
 ///          per-component-type and fire synchronously on the thread that performs
 ///          the mutation.
 ///
-/// Integration:
-///   - Archetype migration (ArchetypeMigrator) fires OnAdd / OnRemove.
-///   - TypedComponentArray can fire OnModified if wrapped with a dirty setter.
-///   - Replication dirty-marking hooks into OnModified to auto-mark components.
+/// Dispatch is explicit. ArchetypeMigrator has a separate signature callback.
 ///
 /// Threading: NOT inherently thread-safe.  If mutations happen from multiple
 ///            threads, external synchronisation or deferred dispatch is required.
@@ -112,7 +109,7 @@ public:
     // ── Dispatch ──────────────────────────────────────────────────────────────
 
     /// Fire all matching observers for a component event.
-    /// Called by the ECS internals (ArchetypeMigrator, ComponentArray wrappers).
+    /// Called by the owner of the mutation after it succeeds.
     void Notify(EntityId        entityId,
                 ComponentTypeId typeId,
                 ComponentEvent  event) const;

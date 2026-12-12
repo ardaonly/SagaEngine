@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
+/// @file Archetype.cpp
+/// @brief Signature lookup and exact matches over live component blocks.
+
 #include "SagaEngine/ECS/Archetype.h"
-#include "SagaEngine/Core/Log/Log.h"
+#include "SagaEngine/ECS/WorldState.h"
 #include <algorithm>
 #include <functional>
 
 namespace SagaEngine::ECS
 {
-
-Archetype::Archetype() = default;
 
 Archetype::Archetype(std::vector<ComponentTypeId> componentTypes)
     : m_ComponentTypes(std::move(componentTypes))
@@ -18,39 +19,12 @@ Archetype::Archetype(std::vector<ComponentTypeId> componentTypes)
         m_ComponentTypes.end());
 }
 
-bool Archetype::HasComponent(ComponentTypeId type) const
+bool Archetype::HasComponent(ComponentTypeId type) const noexcept
 {
-    return std::find(m_ComponentTypes.begin(), m_ComponentTypes.end(), type) != m_ComponentTypes.end();
+    return std::binary_search(m_ComponentTypes.begin(), m_ComponentTypes.end(), type);
 }
 
-void Archetype::AddComponentType(ComponentTypeId type)
-{
-    if (!HasComponent(type)) {
-        m_ComponentTypes.push_back(type);
-        std::sort(m_ComponentTypes.begin(), m_ComponentTypes.end());
-    }
-}
-
-void Archetype::AddEntity(EntityId entity)
-{
-    m_Entities.push_back(entity);
-}
-
-void Archetype::RemoveEntity(EntityId entity)
-{
-    auto it = std::find(m_Entities.begin(), m_Entities.end(), entity);
-    if (it != m_Entities.end()) {
-        *it = m_Entities.back();
-        m_Entities.pop_back();
-    }
-}
-
-bool Archetype::operator==(const Archetype& other) const
-{
-    return m_ComponentTypes == other.m_ComponentTypes;
-}
-
-size_t Archetype::GetHash() const
+std::size_t Archetype::GetHash() const noexcept
 {
     size_t hash = 0;
     std::hash<ComponentTypeId> hasher;
@@ -60,35 +34,56 @@ size_t Archetype::GetHash() const
     return hash;
 }
 
-// ArchetypeManager
-
-Archetype& ArchetypeManager::GetOrCreateArchetype(const std::vector<ComponentTypeId>& types)
+const Archetype* ArchetypeManager::Find(const Archetype& key) const
 {
-    Archetype query(types);
-    size_t hash = query.GetHash();
-    
-    for (auto& archetype : m_Archetypes) {
-        if (archetype->GetHash() == hash && *archetype == query) {
-            return *archetype;
-        }
-    }
-    
-    m_Archetypes.push_back(std::make_unique<Archetype>(types));
+    for (const auto& signature : m_Archetypes)
+        if (*signature == key)
+            return signature.get();
+    return nullptr;
+}
+
+const Archetype& ArchetypeManager::GetOrCreateArchetype(const std::vector<ComponentTypeId>& types)
+{
+    Archetype key(types);
+    if (const auto* found = Find(key))
+        return *found;
+    m_Archetypes.push_back(std::make_unique<const Archetype>(std::move(key)));
     return *m_Archetypes.back();
 }
 
-Archetype* ArchetypeManager::GetArchetype(const std::vector<ComponentTypeId>& types)
+const Archetype* ArchetypeManager::GetArchetype(const std::vector<ComponentTypeId>& types) const
 {
-    Archetype query(types);
-    size_t hash = query.GetHash();
-    
-    for (auto& archetype : m_Archetypes) {
-        if (archetype->GetHash() == hash && *archetype == query) {
-            return archetype.get();
-        }
-    }
-    
-    return nullptr;
+    return Find(Archetype(types));
+}
+
+std::optional<Archetype> WorldState::GetArchetype(EntityHandle handle) const
+{
+    if (!IsValid(handle))
+        return std::nullopt;
+
+    std::vector<ComponentTypeId> types;
+    for (const auto& [type, block] : m_blocks)
+        if (block.entityToSlot.contains(handle.id))
+            types.push_back(type);
+    return Archetype(std::move(types));
+}
+
+std::vector<EntityId> WorldState::QueryExact(const Archetype& signature) const
+{
+    auto matches = Query(signature.GetComponentTypes());
+    if (matches.empty()) return matches;
+
+    std::vector<const ComponentBlock*> excluded;
+    for (const auto& [type, block] : m_blocks)
+        if (!block.entities.empty() && !signature.HasComponent(type))
+            excluded.push_back(&block);
+
+    std::erase_if(matches, [&](EntityId id) {
+        return std::any_of(excluded.begin(), excluded.end(), [id](const auto* block) {
+            return block->entityToSlot.contains(id);
+        });
+    });
+    return matches;
 }
 
 } // namespace SagaEngine::ECS

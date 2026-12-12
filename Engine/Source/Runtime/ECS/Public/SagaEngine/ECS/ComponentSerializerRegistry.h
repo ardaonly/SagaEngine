@@ -9,6 +9,8 @@
 /// no implicit ordering dependency. Two binaries that register the same
 /// component with the same ID will serialize/deserialize compatibly.
 
+#include "SagaEngine/ECS/ComponentRegistry.h"
+
 #include <cstdint>
 #include <cstddef>
 #include <vector>
@@ -17,12 +19,10 @@
 #include <memory>
 #include <unordered_map>
 #include <typeindex>
-#include <atomic>
+#include <utility>
 #include <mutex>
 
 namespace SagaEngine::ECS {
-
-using ComponentTypeId = uint32_t;
 
 /// Serialize / deserialize interface for a single component type.
 class Serializer {
@@ -41,7 +41,7 @@ public:
     using SizeFunc = std::function<size_t()>;
 
     TypedSerializer(SerializeFunc ser, DeserializeFunc deser, SizeFunc size)
-        : _serialize(ser), _deserialize(deser), _getSize(size) {}
+        : _serialize(std::move(ser)), _deserialize(std::move(deser)), _getSize(std::move(size)) {}
 
     size_t Serialize(const void* data, void* buffer, size_t bufferSize) const override {
         return _serialize(*static_cast<const T*>(data), buffer, bufferSize);
@@ -74,7 +74,7 @@ public:
     /// Register a component type with an explicit, deterministic ID.
     /// @param id   Must match the same value in every binary that serializes
     ///             this component. Collisions throw std::logic_error.
-    /// @param name Human-readable identifier (used for diagnostics only).
+    /// @param name Component name registered for T in ComponentRegistry.
     /// @param ser    Serialization lambda for this component type.
     /// @param deser  Deserialization lambda for this component type.
     /// @param size   Size-of-serialized-form lambda for this component type.
@@ -98,32 +98,18 @@ public:
     [[nodiscard]] const Serializer* GetSerializer(ComponentTypeId id) const;
 
     /// Number of registered component types.
-    [[nodiscard]] size_t GetComponentCount() const { return _components.size(); }
+    [[nodiscard]] size_t GetComponentCount() const
+    {
+        std::lock_guard lock(_mutex);
+        return _serializers.size();
+    }
 
     /// Clear all registrations (for test teardown only).
     void Reset();
 
 private:
-    struct ComponentInfo {
-        std::string name;
-        ComponentTypeId id;
-        std::unique_ptr<Serializer> serializer;
-        std::type_index typeIndex;
-
-        ComponentInfo()
-            : id(0)
-            , typeIndex(std::type_index(typeid(void))) {}
-
-        ComponentInfo(std::string n, ComponentTypeId i,
-                     std::unique_ptr<Serializer> s, std::type_index t)
-            : name(std::move(n))
-            , id(i)
-            , serializer(std::move(s))
-            , typeIndex(t) {}
-    };
-
-    std::unordered_map<std::string, ComponentInfo> _components;
-    std::unordered_map<ComponentTypeId, std::string> _idToName;
+    std::unordered_map<ComponentTypeId, std::unique_ptr<Serializer>> _serializers;
+    std::unordered_map<std::string, ComponentTypeId> _nameToId;
     mutable std::mutex _mutex;
 };
 
@@ -133,26 +119,26 @@ void ComponentSerializerRegistry::Register(ComponentTypeId id,
                                            typename TypedSerializer<T>::SerializeFunc ser,
                                            typename TypedSerializer<T>::DeserializeFunc deser,
                                            typename TypedSerializer<T>::SizeFunc size) {
-    std::lock_guard<std::mutex> lock(_mutex);
+    const auto* metadata = ComponentRegistry::Instance().Find(id);
+    if (!metadata || metadata->type != typeid(T) || !name || metadata->name != name)
+        throw std::logic_error("ComponentSerializerRegistry: component registration mismatch");
+    if (!ser || !deser || !size)
+        throw std::logic_error("ComponentSerializerRegistry: incomplete serializer");
 
-    if (id == UINT32_MAX) {
-        throw std::logic_error(
-            "ComponentSerializerRegistry::Register: ComponentTypeId UINT32_MAX is reserved.");
+    auto serializer = std::make_unique<TypedSerializer<T>>(std::move(ser), std::move(deser), std::move(size));
+    std::lock_guard lock(_mutex);
+    if (_serializers.contains(id) || _nameToId.contains(name))
+        throw std::logic_error("ComponentSerializerRegistry: duplicate ID or name");
+    const auto entry = _nameToId.emplace(name, id).first;
+    try
+    {
+        _serializers.emplace(id, std::move(serializer));
     }
-
-    if (_idToName.find(id) != _idToName.end()) {
-        throw std::logic_error(
-            ("ComponentSerializerRegistry::Register: ID collision on " +
-             std::to_string(id)).c_str());
+    catch (...)
+    {
+        _nameToId.erase(entry);
+        throw;
     }
-
-    _components[name] = ComponentInfo{
-        name,
-        id,
-        std::make_unique<TypedSerializer<T>>(ser, deser, size),
-        std::type_index(typeid(T))
-    };
-    _idToName[id] = name;
 }
 
 } // namespace SagaEngine::ECS

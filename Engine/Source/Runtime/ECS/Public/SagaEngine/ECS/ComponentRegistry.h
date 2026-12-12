@@ -2,14 +2,8 @@
 /// @file ComponentRegistry.h
 /// @brief Deterministic component type ID registry for cross-binary ECS serialization.
 ///
-/// Problem solved: GetComponentTypeId<T>() uses an atomic runtime counter whose
-/// value depends on static-initialization order and link order. Two separately
-/// compiled binaries (client + server) may assign different IDs to the same type,
-/// breaking WorldState serialization and replication.
-///
-/// Solution: every component type used in WorldState must be registered with an
-/// explicit, hard-coded uint32_t before any WorldState is created.
-/// ComponentRegistry is the single source of truth for those IDs.
+/// Components use the same explicit ID in each binary. Register types before
+/// creating worlds that store them.
 ///
 /// ID ranges (never change an ID once it is used):
 ///   1 - 999     engine components, registered by
@@ -32,14 +26,25 @@
 #include "SagaEngine/ECS/Component.h"
 #include "SagaEngine/Core/Log/Log.h"
 
+#include <cstring>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <typeindex>
 #include <unordered_map>
+#include <utility>
 
 namespace SagaEngine::ECS {
+
+struct ComponentMetadata
+{
+    std::type_index type;
+    std::size_t size;
+    std::size_t alignment;
+    std::string name;
+    void (*writeDefault)(uint8_t*) = nullptr;
+};
 
 /// Deterministic, explicit component type ID registry.
 ///
@@ -83,6 +88,16 @@ public:
     /// @throws std::logic_error if the type has not been registered.
     [[nodiscard]] ComponentTypeId GetId(std::type_index type) const;
 
+    /// Returns INVALID_COMPONENT_TYPE if T has no registration.
+    template<typename T>
+    [[nodiscard]] ComponentTypeId TryGetId() const noexcept
+    {
+        return TryGetId(typeid(T));
+    }
+
+    /// Metadata remains valid until test teardown calls Reset().
+    [[nodiscard]] const ComponentMetadata* Find(ComponentTypeId id) const noexcept;
+
     /// Byte size of a registered component, or zero for an unknown ID.
     [[nodiscard]] std::size_t GetSize(ComponentTypeId id) const noexcept;
 
@@ -106,10 +121,12 @@ public:
 private:
     ComponentRegistry() = default;
 
-    mutable std::mutex                                    m_mutex;
-    std::unordered_map<std::type_index, ComponentTypeId>  m_typeToId; ///< type → stable ID
-    std::unordered_map<ComponentTypeId, std::size_t>      m_idToSize;
-    std::unordered_map<ComponentTypeId, std::string>      m_idToName; ///< stable ID → debug name
+    void RegisterType(ComponentTypeId id, ComponentMetadata metadata);
+    [[nodiscard]] ComponentTypeId TryGetId(std::type_index type) const noexcept;
+
+    mutable std::mutex m_mutex;
+    std::unordered_map<std::type_index, ComponentTypeId> m_typeToId;
+    std::unordered_map<ComponentTypeId, ComponentMetadata> m_components;
 };
 
 // ─── Template implementations ─────────────────────────────────────────────────
@@ -120,59 +137,27 @@ void ComponentRegistry::Register(ComponentTypeId id, std::string_view name)
     static_assert(std::is_trivially_copyable_v<T>,
         "WorldState components must be trivially copyable for deterministic serialization.");
 
-    std::lock_guard lock(m_mutex);
-
-    const std::type_index ti(typeid(T));
-
-    if (m_typeToId.contains(ti))
+    ComponentMetadata info{typeid(T), sizeof(T), alignof(T), std::string(name)};
+    if constexpr (std::is_default_constructible_v<T>)
     {
-        LOG_ERROR("ComponentRegistry",
-            "Type '%.*s' already registered (existing id=%u).",
-            static_cast<int>(name.size()), name.data(),
-            m_typeToId.at(ti));
-        throw std::logic_error("ComponentRegistry: type already registered");
+        info.writeDefault = [](uint8_t* out) {
+            const T value{};
+            std::memcpy(out, &value, sizeof(T));
+        };
     }
-
-    if (m_idToSize.contains(id))
-    {
-        LOG_ERROR("ComponentRegistry",
-            "ID %u already taken by '%s', cannot register '%.*s'.",
-            id, m_idToName.at(id).c_str(),
-            static_cast<int>(name.size()), name.data());
-        throw std::logic_error("ComponentRegistry: ID collision");
-    }
-
-    m_typeToId.emplace(ti, id);
-    m_idToSize.emplace(id, sizeof(T));
-    m_idToName.emplace(id, std::string(name));
-
-    LOG_INFO("ComponentRegistry", "Registered '%.*s' → id=%u",
-             static_cast<int>(name.size()), name.data(), id);
+    RegisterType(id, std::move(info));
 }
 
 template<typename T>
 ComponentTypeId ComponentRegistry::GetId() const
 {
-    const std::type_index ti(typeid(T));
-    std::lock_guard lock(m_mutex);
-
-    const auto it = m_typeToId.find(ti);
-    if (it == m_typeToId.end())
-    {
-        LOG_ERROR("ComponentRegistry",
-            "Unregistered component type: %s. "
-            "Call SAGA_REGISTER_COMPONENT at startup.", typeid(T).name());
-        throw std::logic_error("ComponentRegistry: type not registered");
-    }
-    return it->second;
+    return GetId(typeid(T));
 }
 
 template<typename T>
 bool ComponentRegistry::IsRegistered() const noexcept
 {
-    const std::type_index ti(typeid(T));
-    std::lock_guard lock(m_mutex);
-    return m_typeToId.contains(ti);
+    return TryGetId<T>() != INVALID_COMPONENT_TYPE;
 }
 
 } // namespace SagaEngine::ECS

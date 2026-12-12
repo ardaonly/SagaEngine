@@ -11,31 +11,29 @@ ComponentSerializerRegistry& ComponentSerializerRegistry::Instance() {
 }
 
 ComponentTypeId ComponentSerializerRegistry::GetComponentTypeId(const char* name) const {
-    std::lock_guard<std::mutex> lock(_mutex);
-    auto it = _components.find(name);
-    return it != _components.end() ? it->second.id : UINT32_MAX;
+    if (!name) return INVALID_COMPONENT_TYPE;
+    std::lock_guard lock(_mutex);
+    const auto it = _nameToId.find(name);
+    return it == _nameToId.end() ? INVALID_COMPONENT_TYPE : it->second;
 }
 
 const char* ComponentSerializerRegistry::GetComponentName(ComponentTypeId id) const {
-    std::lock_guard<std::mutex> lock(_mutex);
-    auto it = _idToName.find(id);
-    return it != _idToName.end() ? it->second.c_str() : nullptr;
+    std::lock_guard lock(_mutex);
+    if (!_serializers.contains(id)) return nullptr;
+    const auto* metadata = ComponentRegistry::Instance().Find(id);
+    return metadata ? metadata->name.c_str() : nullptr;
 }
 
 const Serializer* ComponentSerializerRegistry::GetSerializer(ComponentTypeId id) const {
-    std::lock_guard<std::mutex> lock(_mutex);
-    for (const auto& [name, info] : _components) {
-        if (info.id == id) {
-            return info.serializer.get();
-        }
-    }
-    return nullptr;
+    std::lock_guard lock(_mutex);
+    const auto it = _serializers.find(id);
+    return it == _serializers.end() ? nullptr : it->second.get();
 }
 
 void ComponentSerializerRegistry::Reset() {
-    std::lock_guard<std::mutex> lock(_mutex);
-    _components.clear();
-    _idToName.clear();
+    std::lock_guard lock(_mutex);
+    _serializers.clear();
+    _nameToId.clear();
 }
 
 } // namespace SagaEngine::ECS

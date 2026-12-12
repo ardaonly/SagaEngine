@@ -437,25 +437,23 @@ uint32_t WorldState::TotalComponents() const noexcept
 
 std::size_t WorldState::ComponentSize(ComponentTypeId type) const noexcept
 {
+    const auto* info = ComponentRegistry::Instance().Find(type);
     const auto* block = GetBlock(type);
-    return block ? block->stride : ComponentRegistry::Instance().GetSize(type);
+    if (!block) return info ? info->size : 0;
+    return block->Matches(info) ? block->stride : 0;
 }
 
 ComponentBlock* WorldState::GetOrCreateBlock(ComponentTypeId id, std::size_t stride)
 {
     if (!stride || stride > UINT32_MAX || id == INVALID_COMPONENT_TYPE)
         return nullptr;
-    if (auto* existing = FindMutableBlock(id))
-        return existing->stride == stride ? existing : nullptr;
-
-    const auto registeredSize = ComponentRegistry::Instance().GetSize(id);
-    if (registeredSize && registeredSize != stride)
+    const auto* info = ComponentRegistry::Instance().Find(id);
+    if (info && info->size != stride)
         return nullptr;
+    if (auto* existing = FindMutableBlock(id))
+        return existing->stride == stride && existing->Matches(info) ? existing : nullptr;
 
-    auto& block = m_blocks.try_emplace(id).first->second;
-    block.typeId = id;
-    block.stride = stride;
-    return &block;
+    return &m_blocks.try_emplace(id, id, stride, info).first->second;
 }
 
 void WorldState::StripAllComponents(EntityId id)

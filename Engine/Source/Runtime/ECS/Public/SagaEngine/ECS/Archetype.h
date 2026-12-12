@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
+/// @file Archetype.h
+/// @brief Canonical component signatures for WorldState.
+
 #pragma once
-#include "Entity.h"
-#include "Component.h"
-#include <vector>
-#include <unordered_set>
+
+#include "SagaEngine/ECS/Component.h"
+
 #include <memory>
+#include <vector>
 
 namespace SagaEngine::ECS
 {
@@ -12,37 +15,31 @@ namespace SagaEngine::ECS
 class Archetype
 {
 public:
-    Archetype();
+    Archetype() = default;
     explicit Archetype(std::vector<ComponentTypeId> componentTypes);
-    
-    const std::vector<ComponentTypeId>& GetComponentTypes() const { return m_ComponentTypes; }
-    bool HasComponent(ComponentTypeId type) const;
-    void AddComponentType(ComponentTypeId type);
-    
-    size_t GetEntityCount() const { return m_Entities.size(); }
-    const std::vector<EntityId>& GetEntities() const { return m_Entities; }
-    
-    void AddEntity(EntityId entity);
-    void RemoveEntity(EntityId entity);
-    
-    bool operator==(const Archetype& other) const;
-    size_t GetHash() const;
-    
+
+    [[nodiscard]] const std::vector<ComponentTypeId>& GetComponentTypes() const noexcept { return m_ComponentTypes; }
+    [[nodiscard]] bool HasComponent(ComponentTypeId type) const noexcept;
+    bool operator==(const Archetype&) const = default;
+    [[nodiscard]] std::size_t GetHash() const noexcept;
+
 private:
+    // we only keep the types here
+    // a second list of entities gets out of sync when a snapshot comes in - arda
     std::vector<ComponentTypeId> m_ComponentTypes;
-    std::vector<EntityId> m_Entities;
 };
 
+/// Optional interning for callers that reuse the same signatures across worlds.
 class ArchetypeManager
 {
 public:
-    Archetype& GetOrCreateArchetype(const std::vector<ComponentTypeId>& types);
-    Archetype* GetArchetype(const std::vector<ComponentTypeId>& types);
-    
-    const std::vector<std::unique_ptr<Archetype>>& GetAllArchetypes() const { return m_Archetypes; }
-    
+    const Archetype& GetOrCreateArchetype(const std::vector<ComponentTypeId>& types);
+    [[nodiscard]] const Archetype* GetArchetype(const std::vector<ComponentTypeId>& types) const;
+    [[nodiscard]] const auto& GetAllArchetypes() const noexcept { return m_Archetypes; }
+
 private:
-    std::vector<std::unique_ptr<Archetype>> m_Archetypes;
+    [[nodiscard]] const Archetype* Find(const Archetype& key) const;
+    std::vector<std::unique_ptr<const Archetype>> m_Archetypes;
 };
 
 } // namespace SagaEngine::ECS

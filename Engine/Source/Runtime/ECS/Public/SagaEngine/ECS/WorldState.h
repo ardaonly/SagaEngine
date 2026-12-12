@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include "SagaEngine/ECS/Archetype.h"
 #include "SagaEngine/ECS/ComponentRegistry.h"
 #include "SagaEngine/ECS/Entity.h"
 
@@ -30,6 +31,9 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <new>
+#include <optional>
+#include <utility>
 #include <span>
 #include <stdexcept>
 #include <unordered_map>
@@ -38,15 +42,66 @@
 
 namespace SagaEngine::ECS {
 
+namespace detail {
+
+template<typename T>
+struct ComponentAllocator
+{
+    using value_type = T;
+    using propagate_on_container_copy_assignment = std::true_type;
+    using propagate_on_container_move_assignment = std::true_type;
+    using propagate_on_container_swap = std::true_type;
+
+    std::size_t alignment;
+
+    explicit ComponentAllocator(std::size_t align = __STDCPP_DEFAULT_NEW_ALIGNMENT__) noexcept
+        : alignment(std::max(align, std::size_t{__STDCPP_DEFAULT_NEW_ALIGNMENT__})) {}
+
+    template<typename U>
+    ComponentAllocator(const ComponentAllocator<U>& other) noexcept : alignment(other.alignment) {}
+
+    [[nodiscard]] T* allocate(std::size_t count)
+    {
+        if (count > SIZE_MAX / sizeof(T))
+            throw std::bad_array_new_length();
+        if (alignment <= __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+            return std::allocator<T>{}.allocate(count);
+        return static_cast<T*>(::operator new(count * sizeof(T), std::align_val_t{alignment}));
+    }
+
+    void deallocate(T* ptr, std::size_t count) noexcept
+    {
+        if (alignment <= __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+            std::allocator<T>{}.deallocate(ptr, count);
+        else
+            ::operator delete(ptr, std::align_val_t{alignment});
+    }
+
+    bool operator==(const ComponentAllocator&) const = default;
+};
+
+} // namespace detail
+
 /// Flat, contiguous storage for one component type.
 ///
 /// Data layout: parallel arrays — data[] and entities[] share the same index.
 /// Removal uses swap-and-pop for O(1) amortised cost and cache-friendliness.
 struct ComponentBlock
 {
-    ComponentTypeId          typeId{0};     ///< Stable registered ID.
-    std::size_t              stride{0};     ///< sizeof(component T).
-    std::vector<uint8_t>     data;          ///< Raw component bytes, stride-aligned.
+    ComponentBlock(ComponentTypeId id, std::size_t size, const ComponentMetadata* info)
+        : typeId(id), stride(size), type(info ? info->type : std::type_index(typeid(void))),
+          data(detail::ComponentAllocator<uint8_t>{info ? info->alignment : 1}) {}
+
+    [[nodiscard]] bool Matches(const ComponentMetadata* info) const noexcept
+    {
+        // same size doesnt mean its the same component
+        return info ? type == info->type && stride == info->size : type == typeid(void);
+    }
+
+    ComponentTypeId typeId;
+    std::size_t stride;
+    std::type_index type;
+    std::vector<uint8_t, detail::ComponentAllocator<uint8_t>> data;
     std::vector<EntityId>    entities;      ///< Parallel owner entity per slot.
     std::unordered_map<EntityId, uint32_t>  entityToSlot; ///< EntityId → slot index.
 };
@@ -162,6 +217,12 @@ public:
 
     // ─── Query ─────────────────────────────────────────────────────────────────
 
+    /// A live entity with no components has an empty signature. Invalid handles have none.
+    [[nodiscard]] std::optional<Archetype> GetArchetype(EntityHandle handle) const;
+
+    /// Only entities with exactly this set of types, sorted by ID.
+    [[nodiscard]] std::vector<EntityId> QueryExact(const Archetype& signature) const;
+
     /// Return all alive entities that possess every listed component type.
     ///
     /// Results are sorted by entity ID regardless of storage order.
@@ -268,42 +329,34 @@ T& WorldState::AddComponent(EntityId id, T component)
 template<typename T>
 T* WorldState::GetComponent(EntityId id) noexcept
 {
-    const ComponentTypeId typeId = ECS::ComponentRegistry::Instance().GetId<T>();
-    ComponentBlock* block = FindMutableBlock(typeId);
-    if (!block || block->stride != sizeof(T)) return nullptr;
-
-    const auto it = block->entityToSlot.find(id);
-    if (it == block->entityToSlot.end()) return nullptr;
-
-    return reinterpret_cast<T*>(block->data.data() + it->second * sizeof(T));
+    return const_cast<T*>(std::as_const(*this).GetComponent<T>(id));
 }
 
 template<typename T>
 const T* WorldState::GetComponent(EntityId id) const noexcept
 {
-    const ComponentTypeId typeId = ECS::ComponentRegistry::Instance().GetId<T>();
-    const ComponentBlock* block = GetBlock(typeId);
-    if (!block || block->stride != sizeof(T)) return nullptr;
+    const auto typeId = ComponentRegistry::Instance().TryGetId<T>();
+    if (typeId == INVALID_COMPONENT_TYPE) return nullptr;
+    const auto* block = GetBlock(typeId);
+    if (!block || block->type != typeid(T) || block->stride != sizeof(T)) return nullptr;
 
     const auto it = block->entityToSlot.find(id);
     if (it == block->entityToSlot.end()) return nullptr;
-
     return reinterpret_cast<const T*>(block->data.data() + it->second * sizeof(T));
 }
 
 template<typename T>
 bool WorldState::HasComponent(EntityId id) const noexcept
 {
-    const ComponentTypeId typeId = ECS::ComponentRegistry::Instance().GetId<T>();
-    const ComponentBlock* block = GetBlock(typeId);
-    if (!block || block->stride != sizeof(T)) return false;
-    return block->entityToSlot.contains(id);
+    return GetComponent<T>(id) != nullptr;
 }
 
 template<typename T>
 void WorldState::RemoveComponent(EntityId id)
 {
-    RemoveComponentRaw(id, ECS::ComponentRegistry::Instance().GetId<T>());
+    const auto typeId = ComponentRegistry::Instance().TryGetId<T>();
+    if (auto* block = FindMutableBlock(typeId); block && block->type == typeid(T))
+        RemoveFromBlock(*block, id);
 }
 
 } // namespace SagaEngine::ECS
