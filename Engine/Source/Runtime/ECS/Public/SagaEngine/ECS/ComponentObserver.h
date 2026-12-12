@@ -2,13 +2,8 @@
 /// @file ComponentObserver.h
 /// @brief Event-driven component lifecycle observers for the ECS.
 ///
-/// Layer  : Engine / ECS
-/// Purpose: Allows gameplay and engine systems to react to component additions,
-///          removals, and modifications without polling.  Observers are registered
-///          per-component-type and fire synchronously on the thread that performs
-///          the mutation.
-///
-/// Dispatch is explicit. ArchetypeMigrator has a separate signature callback.
+/// WorldState queues events until the simulation thread dispatches them.
+/// Standalone registries can still notify ID-based observers immediately.
 ///
 /// Threading: NOT inherently thread-safe.  If mutations happen from multiple
 ///            threads, external synchronisation or deferred dispatch is required.
@@ -20,7 +15,8 @@
 
 #include <cstdint>
 #include <functional>
-#include <unordered_map>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace SagaEngine::ECS
@@ -84,6 +80,8 @@ class ComponentObserverRegistry final
 public:
     ComponentObserverRegistry()  = default;
     ~ComponentObserverRegistry() = default;
+    ComponentObserverRegistry(ComponentObserverRegistry&&) noexcept = default;
+    ComponentObserverRegistry& operator=(ComponentObserverRegistry&&) noexcept = default;
 
     ComponentObserverRegistry(const ComponentObserverRegistry&)            = delete;
     ComponentObserverRegistry& operator=(const ComponentObserverRegistry&) = delete;
@@ -99,6 +97,17 @@ public:
     /// Register an observer for ALL component types and a specific event.
     [[nodiscard]] ObserverHandle RegisterGlobal(ComponentEvent     event,
                                                 ComponentObserverFn callback);
+
+    /// Receives the original generation even when an entity is gone at dispatch.
+    template<typename T>
+    [[nodiscard]] ObserverHandle Observe(ComponentEvent event, std::function<void(EntityHandle)> callback)
+    {
+        if (!callback) return kInvalidObserverHandle;
+        return Subscribe(GetComponentTypeId<T>(), event,
+            [fn = std::move(callback)](EntityHandle entity, ComponentTypeId, ComponentEvent) {
+                if (entity.IsValid()) fn(entity);
+            });
+    }
 
     /// Remove a previously registered observer.
     void Unregister(ObserverHandle handle);
@@ -120,21 +129,39 @@ public:
     [[nodiscard]] std::size_t ObserverCount() const noexcept;
 
 private:
+    friend class WorldState;
+    using Callback = std::function<void(EntityHandle, ComponentTypeId, ComponentEvent)>;
     struct Entry
     {
-        ObserverHandle      handle{kInvalidObserverHandle};
-        ComponentTypeId     typeId{INVALID_COMPONENT_TYPE}; ///< INVALID = global
-        ComponentEvent      event{ComponentEvent::Added};
-        ComponentObserverFn callback;
+        ObserverHandle handle;
+        ComponentTypeId type;
+        ComponentEvent event;
+        Callback callback;
+
+        bool Matches(ComponentTypeId id, ComponentEvent kind) const noexcept
+        {
+            return event == kind && (type == INVALID_COMPONENT_TYPE || type == id);
+        }
     };
 
-    /// Monotonically increasing handle counter.
-    ObserverHandle m_nextHandle{1};
+    struct Delivery
+    {
+        EntityHandle entity;
+        ComponentTypeId type;
+        std::weak_ptr<Entry> observer;
+    };
 
-    /// All registered observers. Linear scan is acceptable for typical counts
-    /// (< 100 observers); if profiling reveals a bottleneck, switch to a
-    /// two-level map (typeId → vector<Entry>).
-    std::vector<Entry> m_observers;
+    ObserverHandle Subscribe(ComponentTypeId type, ComponentEvent event, Callback callback);
+    void Queue(EntityHandle entity, ComponentTypeId type, ComponentEvent event);
+    void BeginDraft(const ComponentObserverRegistry& source);
+    void Publish(ComponentObserverRegistry& draft, uint64_t world);
+    void Dispatch();
+
+    ObserverHandle m_nextHandle{1};
+    std::vector<std::shared_ptr<Entry>> m_observers;
+    std::vector<Delivery> m_pending;
+    bool m_isDraft{false};
+    bool m_dispatching{false};
 };
 
 } // namespace SagaEngine::ECS

@@ -48,10 +48,10 @@ RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
     {
         const auto handle = script_.AddEntity(entity.entityId, entity.name);
         definitions_.push_back(DefinitionOf(entity));
-        script_.Get<ECS::TransformComponent>(handle)->transform = ToTransform(entity.transform);
-        *script_.Get<ECS::EntityStateComponent>(handle) = {entity.active, entity.visible};
-        script_.Get<ECS::TintComponent>(handle)->rgba = {
-            f(entity.tint[0]), f(entity.tint[1]), f(entity.tint[2]), f(entity.tint[3])};
+        (void)script_.Set(handle, ECS::TransformComponent{ToTransform(entity.transform), {}});
+        (void)script_.Set(handle, ECS::EntityStateComponent{entity.active, entity.visible});
+        (void)script_.Set(handle, ECS::TintComponent{{
+            f(entity.tint[0]), f(entity.tint[1]), f(entity.tint[2]), f(entity.tint[3])}});
         if (entity.directionalLight)
             (void)script_.Set(handle, ECS::DirectionalLightComponent{
                 {f(entity.lightColor[0]), f(entity.lightColor[1]), f(entity.lightColor[2])},

@@ -111,6 +111,7 @@ bool WorldState::ChangeParent(EntityHandle child, EntityId parent, ReparentMode 
     {
         local->transform = adjusted;
         local->MarkAllDirty();
+        MarkModified<TransformComponent>(child);
     }
     return true;
 }

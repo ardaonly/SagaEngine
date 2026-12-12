@@ -27,7 +27,7 @@ uint64_t WorldState::NextWorldId() noexcept
 }
 
 WorldState::WorldState(const WorldState& other)
-    : m_parents(other.m_parents), m_children(other.m_children),
+    : m_revision(other.m_revision), m_parents(other.m_parents), m_children(other.m_children),
       m_alive(other.m_alive), m_versions(other.m_versions), m_freeList(other.m_freeList),
       m_nextId(other.m_nextId), m_blocks(other.m_blocks)
 {
@@ -43,6 +43,7 @@ WorldState& WorldState::operator=(const WorldState& other)
 WorldState::WorldState(WorldState&& other) noexcept
 {
     std::swap(m_worldId, other.m_worldId);
+    m_observers = std::move(other.m_observers);
     SwapStorage(other);
 }
 
@@ -52,6 +53,7 @@ WorldState& WorldState::operator=(WorldState&& other) noexcept
     {
         WorldState incoming(std::move(other));
         std::swap(m_worldId, incoming.m_worldId);
+        m_observers = std::move(incoming.m_observers);
         SwapStorage(incoming);
     }
     return *this;
@@ -59,6 +61,7 @@ WorldState& WorldState::operator=(WorldState&& other) noexcept
 
 void WorldState::SwapStorage(WorldState& other) noexcept
 {
+    std::swap(m_revision, other.m_revision);
     m_parents.swap(other.m_parents);
     m_children.swap(other.m_children);
     m_alive.swap(other.m_alive);
@@ -514,10 +517,37 @@ ComponentBlock* WorldState::GetOrCreateBlock(ComponentTypeId id, std::size_t str
     return &m_blocks.try_emplace(id, id, stride, info).first->second;
 }
 
+bool WorldState::ChangedSince(EntityHandle entity, ComponentTypeId type, ChangeCursor since) const noexcept
+{
+    if (since.world != m_worldId || !IsValid(entity)) return false;
+    const auto* block = GetBlock(type);
+    if (!block) return false;
+    const auto it = block->entityToSlot.find(entity.id);
+    return it != block->entityToSlot.end() && block->revisions[it->second] > since.revision;
+}
+
+void WorldState::RecordWrite(ComponentBlock& block, EntityId id, uint32_t slot, ComponentEvent event)
+{
+    block.revisions[slot] = ++m_revision;
+    if (m_observers.ObserverCount())
+        m_observers.Queue(Resolve(id), block.typeId, event);
+}
+
 void WorldState::StripAllComponents(EntityId id)
 {
-    for (auto& [type, block] : m_blocks)
-        RemoveFromBlock(block, id);
+    if (!m_observers.ObserverCount())
+    {
+        for (auto& [type, block] : m_blocks)
+            RemoveFromBlock(block, id);
+        return;
+    }
+
+    // unordered storage shouldnt decide which remove event runs first
+    std::vector<ComponentTypeId> types;
+    for (const auto& [type, block] : m_blocks)
+        if (block.entityToSlot.contains(id)) types.push_back(type);
+    std::sort(types.begin(), types.end());
+    for (auto type : types) RemoveComponentRaw(id, type);
 }
 
 uint8_t* WorldState::WriteComponentRaw(EntityId entity, ComponentTypeId type,
@@ -534,7 +564,9 @@ uint8_t* WorldState::WriteComponentRaw(EntityId entity, ComponentTypeId type,
     if (existing != block.entityToSlot.end())
     {
         auto* dest = block.data.data() + existing->second * block.stride;
+        if (std::memcmp(dest, bytes.data(), bytes.size()) == 0) return dest;
         std::memmove(dest, bytes.data(), bytes.size());
+        RecordWrite(block, entity, existing->second, ComponentEvent::Modified);
         return dest;
     }
 
@@ -553,14 +585,17 @@ uint8_t* WorldState::WriteComponentRaw(EntityId entity, ComponentTypeId type,
     try
     {
         block.data.insert(block.data.end(), bytes.begin(), bytes.end());
+        block.revisions.push_back(0);
         block.entityToSlot.emplace(entity, slot);
     }
     catch (...)
     {
+        block.revisions.resize(slot);
         block.data.resize(offset);
         block.entities.pop_back();
         throw;
     }
+    RecordWrite(block, entity, slot, ComponentEvent::Added);
     return block.data.data() + offset;
 }
 
@@ -582,6 +617,7 @@ void WorldState::RemoveFromBlock(ComponentBlock& block, EntityId id)
     {
         const EntityId movedEntity = block.entities[last];
         block.entities[slot] = movedEntity;
+        block.revisions[slot] = block.revisions[last];
 
         uint8_t* dst = block.data.data() + slot * block.stride;
         const uint8_t* src = block.data.data() + last * block.stride;
@@ -592,7 +628,11 @@ void WorldState::RemoveFromBlock(ComponentBlock& block, EntityId id)
 
     block.entities.pop_back();
     block.data.resize(block.data.size() - block.stride);
+    block.revisions.pop_back();
     block.entityToSlot.erase(it);
+    ++m_revision;
+    if (m_observers.ObserverCount())
+        m_observers.Queue(Resolve(id), block.typeId, ComponentEvent::Removed);
 }
 
 } // namespace SagaEngine::ECS

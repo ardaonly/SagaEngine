@@ -47,6 +47,31 @@ public:
     ScriptVector3 velocity{};
 };
 
+TEST(WorldStateScriptWorldTests, ScriptWritesReportOnlyChangesToLiveComponents)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto door = world.AddEntity("door", "Door");
+    const auto entity = *world.EcsEntity(door);
+    const auto cursor = state.Changes();
+    std::vector<ECS::ComponentTypeId> changed;
+    ASSERT_NE(state.Observers().RegisterGlobal(ECS::ComponentEvent::Modified,
+        [&](ECS::EntityId id, ECS::ComponentTypeId type, ECS::ComponentEvent) {
+            EXPECT_EQ(id, entity.id);
+            changed.push_back(type);
+        }), 0u);
+
+    ASSERT_TRUE(world.SetPosition(door, {3, 0, 0}).Succeeded());
+    ASSERT_TRUE(world.SetPosition(door, {3, 0, 0}).Succeeded());
+    ASSERT_TRUE(world.SetVisible(door, false).Succeeded());
+    ASSERT_TRUE(world.SetVisible(door, false).Succeeded());
+    EXPECT_FALSE(world.SetPosition(door, {std::numeric_limits<float>::infinity(), 0, 0}).Succeeded());
+    EXPECT_TRUE(state.ChangedSince(entity, ECS::TransformComponent::kTypeId, cursor));
+    state.DispatchComponentEvents();
+    EXPECT_EQ(changed, (std::vector<ECS::ComponentTypeId>{
+        ECS::TransformComponent::kTypeId, ECS::EntityStateComponent::kTypeId}));
+}
+
 TEST(WorldStateScriptWorldTests, ParentAndDestructionFollowLiveEcsLinks)
 {
     Simulation::WorldState state;

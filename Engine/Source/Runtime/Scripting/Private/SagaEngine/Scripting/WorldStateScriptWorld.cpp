@@ -203,9 +203,10 @@ ScriptHostOperationResult WorldStateScriptWorld::SetPosition(
     auto* transform = Get<TransformComponent>(entity);
     if (transform == nullptr) return InvalidEntity(entity, "SetPosition");
     if (!Finite(position)) return {};
-    transform->transform.position = {position.x, position.y, position.z};
-    transform->MarkPositionDirty();
-    return Succeeded();
+    auto next = *transform;
+    next.transform.position = {position.x, position.y, position.z};
+    next.MarkPositionDirty();
+    return Succeeded(Set(entity, next));
 }
 
 ScriptEntityPositionResult WorldStateScriptWorld::GetPosition(const ScriptEntityHandle entity) const
@@ -224,9 +225,10 @@ ScriptHostOperationResult WorldStateScriptWorld::SetRotation(
 {
     auto* transform = Get<TransformComponent>(entity);
     if (transform == nullptr) return InvalidEntity(entity, "SetRotation");
-    transform->transform.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
-    transform->MarkRotationDirty();
-    return Succeeded();
+    auto next = *transform;
+    next.transform.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
+    next.MarkRotationDirty();
+    return Succeeded(Set(entity, next));
 }
 
 ScriptEntityRotationResult WorldStateScriptWorld::GetRotation(const ScriptEntityHandle entity) const
@@ -245,9 +247,10 @@ ScriptHostOperationResult WorldStateScriptWorld::SetScale(
 {
     auto* transform = Get<TransformComponent>(entity);
     if (transform == nullptr) return InvalidEntity(entity, "SetScale");
-    transform->transform.scale = {scale.x, scale.y, scale.z};
-    transform->MarkScaleDirty();
-    return Succeeded();
+    auto next = *transform;
+    next.transform.scale = {scale.x, scale.y, scale.z};
+    next.MarkScaleDirty();
+    return Succeeded(Set(entity, next));
 }
 
 ScriptEntityVector3Result WorldStateScriptWorld::GetScale(const ScriptEntityHandle entity) const
@@ -268,8 +271,9 @@ ScriptHostOperationResult WorldStateScriptWorld::SetActive(
 {
     auto* state = Get<EntityStateComponent>(entity);
     if (state == nullptr) return InvalidEntity(entity, "SetActive");
-    state->active = active;
-    return Succeeded();
+    auto next = *state;
+    next.active = active;
+    return Succeeded(Set(entity, next));
 }
 
 ScriptStateBoolResult WorldStateScriptWorld::GetActive(const ScriptEntityHandle entity) const
@@ -287,8 +291,9 @@ ScriptHostOperationResult WorldStateScriptWorld::SetVisible(
 {
     auto* state = Get<EntityStateComponent>(entity);
     if (state == nullptr) return InvalidEntity(entity, "SetVisible");
-    state->visible = visible;
-    return Succeeded();
+    auto next = *state;
+    next.visible = visible;
+    return Succeeded(Set(entity, next));
 }
 
 ScriptStateBoolResult WorldStateScriptWorld::GetVisible(const ScriptEntityHandle entity) const
@@ -306,8 +311,9 @@ ScriptHostOperationResult WorldStateScriptWorld::SetColor(
 {
     auto* tint = Get<TintComponent>(entity);
     if (tint == nullptr) return InvalidEntity(entity, "SetColor");
-    tint->rgba = {color.r, color.g, color.b, color.a};
-    return Succeeded();
+    auto next = *tint;
+    next.rgba = {color.r, color.g, color.b, color.a};
+    return Succeeded(Set(entity, next));
 }
 
 ScriptEntityColorResult WorldStateScriptWorld::GetColor(const ScriptEntityHandle entity) const
@@ -391,21 +397,23 @@ ScriptHostOperationResult WorldStateScriptWorld::SetLight(
                 !std::isfinite(light.outerConeDegrees) || light.innerConeDegrees < 0.0F ||
                 light.outerConeDegrees <= light.innerConeDegrees ||
                 light.outerConeDegrees >= 180.0F)) return {};
-        local->color = {c.r, c.g, c.b};
-        local->intensity = light.intensity;
-        local->range = light.range;
-        if (local->spot)
+        auto next = *local;
+        next.color = {c.r, c.g, c.b};
+        next.intensity = light.intensity;
+        next.range = light.range;
+        if (next.spot)
         {
-            local->innerConeDegrees = light.innerConeDegrees;
-            local->outerConeDegrees = light.outerConeDegrees;
+            next.innerConeDegrees = light.innerConeDegrees;
+            next.outerConeDegrees = light.outerConeDegrees;
         }
-        return Succeeded();
+        return Succeeded(Set(entity, next));
     }
     if (auto* directional = Get<DirectionalLightComponent>(entity))
     {
-        directional->color = {c.r, c.g, c.b};
-        directional->intensity = light.intensity;
-        return Succeeded();
+        auto next = *directional;
+        next.color = {c.r, c.g, c.b};
+        next.intensity = light.intensity;
+        return Succeeded(Set(entity, next));
     }
     return {};
 }

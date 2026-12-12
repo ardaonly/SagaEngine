@@ -24,6 +24,7 @@
 #pragma once
 
 #include "SagaEngine/ECS/Archetype.h"
+#include "SagaEngine/ECS/ComponentObserver.h"
 #include "SagaEngine/ECS/ComponentRegistry.h"
 #include "SagaEngine/ECS/Entity.h"
 #include "SagaEngine/Math/Transform.h"
@@ -104,8 +105,15 @@ struct ComponentBlock
     std::size_t stride;
     std::type_index type;
     std::vector<uint8_t, detail::ComponentAllocator<uint8_t>> data;
+    std::vector<uint64_t> revisions; ///< Last write per slot, local to this world.
     std::vector<EntityId>    entities;      ///< Parallel owner entity per slot.
     std::unordered_map<EntityId, uint32_t>  entityToSlot; ///< EntityId → slot index.
+};
+
+struct ChangeCursor
+{
+    uint64_t world{};
+    uint64_t revision{};
 };
 
 enum class ReparentMode { KeepLocal, KeepWorld };
@@ -128,9 +136,11 @@ public:
     [[nodiscard]] bool TryUpdate(Update&& update)
     {
         WorldState draft(*this);
+        draft.m_observers.BeginDraft(m_observers);
         const auto draftId = draft.m_worldId;
         if (!update(draft) || draft.m_worldId != draftId)
             return false;
+        m_observers.Publish(draft.m_observers, m_worldId);
         SwapStorage(draft);
         return true;
     }
@@ -233,6 +243,60 @@ public:
 
     // ─── Query ─────────────────────────────────────────────────────────────────
 
+    /// Tags use the same registered type IDs, storage and lifetime as components.
+    template<typename Tag>
+    bool AddTag(EntityHandle entity)
+    {
+        static_assert(std::is_empty_v<Tag>);
+        if (!IsValid(entity) || HasComponent<Tag>(entity)) return false;
+        const uint8_t marker[sizeof(Tag)]{};
+        return WriteComponentRaw(entity.id, GetComponentTypeId<Tag>(), marker) != nullptr;
+    }
+
+    template<typename Tag>
+    bool RemoveTag(EntityHandle entity)
+    {
+        static_assert(std::is_empty_v<Tag>);
+        if (!HasComponent<Tag>(entity)) return false;
+        RemoveComponent<Tag>(entity);
+        return true;
+    }
+
+    template<typename Tag>
+    [[nodiscard]] bool HasTag(EntityHandle entity) const noexcept
+    {
+        static_assert(std::is_empty_v<Tag>);
+        return HasComponent<Tag>(entity);
+    }
+
+    /// Registered component intersection in ascending ID order.
+    template<typename... Ts>
+    [[nodiscard]] std::vector<EntityHandle> Query() const
+    {
+        const auto ids = Query({ComponentRegistry::Instance().GetId<Ts>()...});
+        std::vector<EntityHandle> result;
+        result.reserve(ids.size());
+        for (auto id : ids)
+            if ((HasComponent<Ts>(id) && ...)) result.push_back(Resolve(id));
+        return result;
+    }
+
+    [[nodiscard]] ChangeCursor Changes() const noexcept { return {m_worldId, m_revision}; }
+    [[nodiscard]] bool ChangedSince(EntityHandle entity, ComponentTypeId type, ChangeCursor since) const noexcept;
+
+    /// Call after writing through a mutable component pointer. Reads never advance the cursor.
+    template<typename T>
+    bool MarkModified(EntityHandle entity)
+    {
+        if (!HasComponent<T>(entity)) return false;
+        auto& block = m_blocks.at(ComponentRegistry::Instance().GetId<T>());
+        RecordWrite(block, entity.id, block.entityToSlot.at(entity.id), ComponentEvent::Modified);
+        return true;
+    }
+
+    [[nodiscard]] ComponentObserverRegistry& Observers() noexcept { return m_observers; }
+    void DispatchComponentEvents() { m_observers.Dispatch(); }
+
     /// A live entity with no components has an empty signature. Invalid handles have none.
     [[nodiscard]] std::optional<Archetype> GetArchetype(EntityHandle handle) const;
 
@@ -304,6 +368,8 @@ private:
     // two worlds can have the same door with the same id
     // keep this local so both still get the same save and hash - arda
     uint64_t m_worldId{NextWorldId()};
+    uint64_t m_revision{};
+    ComponentObserverRegistry m_observers;
     std::unordered_map<EntityId, EntityId> m_parents;
     std::unordered_map<EntityId, std::set<EntityId>> m_children;
     std::unordered_set<EntityId>   m_alive;    ///< Fast alive-check.
@@ -322,7 +388,8 @@ private:
 
     ComponentBlock* FindMutableBlock(ComponentTypeId id) noexcept;
 
-    static void RemoveFromBlock(ComponentBlock& block, EntityId entity);
+    void RecordWrite(ComponentBlock& block, EntityId id, uint32_t slot, ComponentEvent event);
+    void RemoveFromBlock(ComponentBlock& block, EntityId entity);
 
     /// Remove entity from every component block.
     void StripAllComponents(EntityId id);

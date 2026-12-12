@@ -1,45 +1,73 @@
 // SPDX-License-Identifier: MPL-2.0
+/// @file Query.cpp
+/// @brief Deterministic component selection and change filters.
+
 #include "SagaEngine/ECS/Query.h"
-#include "SagaEngine/ECS/WorldState.h"
-#include "SagaEngine/Core/Log/Log.h"
 
 #include <algorithm>
 
 namespace SagaEngine::ECS
 {
 
-Query::Query(WorldState* world)
-    : m_World(world)
-{
-}
+Query::Query(const WorldState* world) : m_world(world) {}
 
 Query& Query::WithComponent(ComponentTypeId type)
 {
-    m_RequiredComponents.push_back(type);
+    if (std::find(m_required.begin(), m_required.end(), type) == m_required.end())
+        m_required.push_back(type);
+    return *this;
+}
+
+Query& Query::WithoutComponent(ComponentTypeId type)
+{
+    m_excluded.push_back(type);
     return *this;
 }
 
 Query& Query::WithFilter(FilterFunc filter)
 {
-    m_Filter = std::move(filter);
+    m_filter = std::move(filter);
     return *this;
 }
 
-std::vector<EntityId> Query::Execute()
+bool Query::Matches(EntityHandle entity) const
 {
-    if (!m_World)
-    {
-        LOG_ERROR("ECS::Query", "WorldState is null");
-        return {};
-    }
+    if (!m_world->IsValid(entity)) return false;
+    const auto has = [&](ComponentTypeId type) {
+        const auto* block = m_world->GetBlock(type);
+        return block && block->entityToSlot.contains(entity.id) &&
+               block->Matches(ComponentRegistry::Instance().Find(type));
+    };
+    if (!std::all_of(m_required.begin(), m_required.end(), has) ||
+        std::any_of(m_excluded.begin(), m_excluded.end(), has)) return false;
+    for (const auto& [type, since] : m_changes)
+        if (!m_world->ChangedSince(entity, type, since)) return false;
+    return true;
+}
 
-    auto entities = m_World->Query(m_RequiredComponents);
+std::vector<EntityHandle> Query::Handles() const
+{
+    if (!m_world) return {};
+    const auto ids = m_world->Query(m_required);
+    std::vector<EntityHandle> result;
+    result.reserve(ids.size());
+    // the filter can delete another entity and reuse its id
+    for (auto id : ids) result.push_back(m_world->Resolve(id));
+    std::erase_if(result, [&](EntityHandle entity) {
+        return !Matches(entity) || (m_filter && !m_filter(entity.id));
+    });
+    if (m_filter)
+        std::erase_if(result, [&](EntityHandle entity) { return !Matches(entity); });
+    return result;
+}
 
-    if (m_Filter)
-    {
-        std::erase_if(entities, [this](EntityId id) { return !m_Filter(id); });
-    }
-    return entities;
+std::vector<EntityId> Query::Execute() const
+{
+    const auto handles = Handles();
+    std::vector<EntityId> result;
+    result.reserve(handles.size());
+    for (auto entity : handles) result.push_back(entity.id);
+    return result;
 }
 
 } // namespace SagaEngine::ECS

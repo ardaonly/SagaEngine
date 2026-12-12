@@ -41,6 +41,7 @@ saga_register_module_tests(ECS
     LINK_TARGET SagaEngine
     SOURCES
         Tests/ArchetypeMigrationTests.cpp
+        Tests/ComponentEventsTests.cpp
         Tests/ComponentStorageTests.cpp
         Tests/HierarchyTests.cpp
         Tests/QueryTests.cpp

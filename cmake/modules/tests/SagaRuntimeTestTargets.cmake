@@ -415,6 +415,7 @@
        TARGET SagaScriptRuntimeBridge)
         add_executable(CSharpGameplayProofTests
             ${SAGA_CSHARP_GAMEPLAY_PROOF_TEST_SOURCE}
+            ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/ComponentObserver.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/ComponentRegistration.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/ComponentRegistry.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/WorldState.cpp

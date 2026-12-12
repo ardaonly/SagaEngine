@@ -82,6 +82,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         {
             if (!scripts.Update(fixedDelta)) return false;
             physics.Tick(fixedDelta);
+            world.Script().State().DispatchComponentEvents();
             return true;
         },
         [&]
