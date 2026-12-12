@@ -3,10 +3,10 @@
 # Builds Saga and runs its tests on GitHub's machines, so nobody has to keep a
 # second 20 GB build on their own disk.
 #
-# For now it runs only when started by hand (Actions > Tests > Run workflow):
-# the first runs measure which tests pass on a clean Windows and Linux machine.
-# It will run on every push once the quick suite is green, so a push never
-# turns red for a test that was already failing.
+# The full build takes hours, so it does not run on every push (the quick
+# Checks workflow does). It runs by itself once a week, Sunday 00:00 UTC
+# (03:00 in Turkey), on both platforms and with the Godot comparison, and can
+# be started by hand any time (Actions > Tests > Run workflow).
 #
 # Not run here: GPU tests (runners have no GPU; SAGA_ENABLE_GPU_TEST_EXECUTION
 # stays OFF) and tests that need a real X11 display (they skip themselves).
@@ -14,6 +14,8 @@
 name: Tests
 
 on:
+  schedule:
+    - cron: "0 0 * * 0"
   workflow_dispatch:
     inputs:
       suite:
@@ -122,7 +124,7 @@ jobs:
       # Runs even when some tests or other targets failed; it needs only
       # CSharpScriptHostTests.exe.
       - name: Compare with Godot
-        if: ${{ !cancelled() && inputs.compare_godot }}
+        if: ${{ !cancelled() && (inputs.compare_godot || github.event_name == 'schedule') }}
         shell: pwsh
         run: Tools\Developer\Benchmarks\GodotComparison\run_comparison.ps1 -OutDir test-results\godot-comparison
 
