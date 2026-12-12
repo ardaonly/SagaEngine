@@ -28,6 +28,10 @@ on:
           - windows
           - linux
         default: both
+      sanitize:
+        description: "Linux only: build with AddressSanitizer and UndefinedBehaviorSanitizer"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -169,7 +173,7 @@ jobs:
           {
             conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
               -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True &&
-            cmake --preset linux-gcc &&
+            cmake --preset linux-gcc ${{ inputs.sanitize && '-DSAGA_SANITIZE=address,undefined' || '' }} &&
             cmake --build --preset linux-gcc --parallel 4 -- -k 0
           } 2>&1 | tee build.log
           status="${PIPESTATUS[0]}"
@@ -185,6 +189,10 @@ jobs:
             head -40 | sed 's/^/::error::/' || true
 
       - name: Run tests
+        env:
+          # Leak reports from Qt and the .NET host would drown real findings.
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:strict_string_checks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
           mkdir -p test-results
           label='${{ inputs.suite }}'

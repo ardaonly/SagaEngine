@@ -12,6 +12,20 @@ project(SagaEngine VERSION ${SAGA_PROJECT_VERSION} LANGUAGES CXX)
 # that sccache with GCC cannot handle ("must specify either -M or -MM").
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
+# Sanitizer builds for the test workflow, e.g. -DSAGA_SANITIZE=address,undefined.
+# Applies to every target Saga builds; Conan packages stay uninstrumented.
+set(SAGA_SANITIZE "" CACHE STRING "Comma-separated -fsanitize list (GCC/Clang), or address (MSVC)")
+if(SAGA_SANITIZE)
+    if(MSVC)
+        add_compile_options(/fsanitize=${SAGA_SANITIZE} /Zi)
+        # Conan-built libraries carry no container annotations.
+        add_compile_definitions(_DISABLE_STRING_ANNOTATION _DISABLE_VECTOR_ANNOTATION)
+    else()
+        add_compile_options(-fsanitize=${SAGA_SANITIZE} -fno-omit-frame-pointer -fno-sanitize-recover=all)
+        add_link_options(-fsanitize=${SAGA_SANITIZE})
+    endif()
+endif()
+
 set(SAGA_ROOT "${CMAKE_SOURCE_DIR}" CACHE PATH "Engine root directory" FORCE)
 message(STATUS "Engine root: ${SAGA_ROOT}")
 
