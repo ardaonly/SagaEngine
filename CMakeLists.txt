@@ -8,6 +8,10 @@ file(READ "${CMAKE_SOURCE_DIR}/VERSION" SAGA_PROJECT_VERSION)
 string(STRIP "${SAGA_PROJECT_VERSION}" SAGA_PROJECT_VERSION)
 project(SagaEngine VERSION ${SAGA_PROJECT_VERSION} LANGUAGES CXX)
 
+# The engine uses no C++20 modules. Module scanning adds a dependency pass
+# that sccache with GCC cannot handle ("must specify either -M or -MM").
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
 set(SAGA_ROOT "${CMAKE_SOURCE_DIR}" CACHE PATH "Engine root directory" FORCE)
 message(STATUS "Engine root: ${SAGA_ROOT}")
 
