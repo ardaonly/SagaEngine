@@ -397,6 +397,46 @@ TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)
         "TriggerEnter", "TriggerExit", "TriggerEnter", "TriggerEnter"}));
 }
 
+TEST(RuntimeGameplaySessionTests, FixedStepRunsPhysicsBeforeEventsAndTriggersAfterEvents)
+{
+    Play::RuntimeSceneArtifact scene;
+    Play::RuntimeSceneEntity zone;
+    zone.entityId = "zone";
+    zone.triggerVolume.emplace().acceptedCategory = "player";
+    zone.transform.position[0] = 10.0;
+    Play::RuntimeSceneEntity player;
+    player.entityId = "player";
+    player.triggerParticipant.emplace().category = "player";
+    Play::RuntimeSceneEntity floor;
+    floor.entityId = "floor";
+    floor.collider.emplace();
+    scene.entities = {zone, player, floor};
+    RuntimeWorld world(scene);
+    RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
+    AcceptingNamedActionTarget target;
+    Play::ScriptEventBindingDispatcher dispatcher(target);
+    ASSERT_TRUE(dispatcher.Build(scene).empty());
+    RuntimeTriggerSession triggers(world, dispatcher);
+    SagaRuntimeApp::RuntimePhysicsSession physics(world);
+    bool delivered = false;
+    const auto observer = world.Script().State().Observers().Observe<SagaEngine::ECS::TransformComponent>(
+        SagaEngine::ECS::ComponentEvent::Modified, [&](auto) {
+            EXPECT_EQ(physics.BodyCount(), 1u);
+            EXPECT_EQ(triggers.OverlapCount(), 0u);
+            delivered = true;
+        });
+    ASSERT_NE(observer, 0u);
+    RuntimeGameplaySession session(world, input, triggers, [&](double dt) {
+        EXPECT_DOUBLE_EQ(dt, 1.0 / 60.0);
+        EXPECT_EQ(physics.BodyCount(), 0u);
+        return world.Script().SetPosition(world.Handle("zone"), {}).Succeeded();
+    }, [] { return RuntimeGameplayOwnershipCounters{}; }, &physics);
+    ASSERT_TRUE(session.AdvanceFrame());
+    EXPECT_TRUE(delivered);
+    EXPECT_EQ(triggers.OverlapCount(), 1u);
+    EXPECT_EQ(session.TickCount(), 1u);
+}
+
 TEST(RuntimeGameplaySessionTests, InputEdgesSurviveZeroTicksAndExpireDuringCatchUp)
 {
     RuntimeWorld world({});
@@ -409,7 +449,7 @@ TEST(RuntimeGameplaySessionTests, InputEdgesSurviveZeroTicksAndExpireDuringCatch
     using State = SagaEngine::Scripting::ScriptLogicalInputState;
     const auto read = [&](State state) { return input.Query(context, "Use", state).value; };
     std::vector<int> samples;
-    RuntimeGameplaySession session(input, triggers, [&](double)
+    RuntimeGameplaySession session(world, input, triggers, [&](double)
     {
         samples.push_back((read(State::Pressed) ? 1 : 0) | (read(State::Held) ? 2 : 0) |
                           (read(State::Released) ? 4 : 0));
@@ -456,7 +496,7 @@ TEST(RuntimeGameplaySessionTests, LiveOwnershipQueryIsNotAConstructorSnapshot)
         .triggerBindings = 3,
         .stateKeys = 4,
         .pendingCollectibleRespawns = 5};
-    RuntimeGameplaySession session(input, triggers,
+    RuntimeGameplaySession session(world, input, triggers,
         [](double) { return true; },
         [&] { return ownerState; });
 
@@ -1189,7 +1229,7 @@ TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInter
     RuntimePhysicsSession physics(world);
     RuntimePlayEvidence proof(artifacts, world);
     proof.Record(world, state, binding, artifacts.input);
-    RuntimeGameplaySession gameplay(input, triggers, [&](double)
+    RuntimeGameplaySession gameplay(world, input, triggers, [&](double)
     {
         using State = SagaEngine::Scripting::ScriptLogicalInputState;
         const bool tapped = gameplay.TickCount() == 0 || gameplay.TickCount() == 120;

@@ -15,6 +15,7 @@ saga_add_runtime_module(ECS
         Private/SagaEngine/ECS/ParallelSystemExecutor.cpp
         Private/SagaEngine/ECS/Query.cpp
         Private/SagaEngine/ECS/System.cpp
+        Private/SagaEngine/ECS/SystemCommandBuffer.cpp
         Private/SagaEngine/ECS/WorldState.cpp
         Public/SagaEngine/ECS/Archetype.h
         Public/SagaEngine/ECS/ArchetypeMigration.h
@@ -33,6 +34,7 @@ saga_add_runtime_module(ECS
         Public/SagaEngine/ECS/Query.h
         Public/SagaEngine/ECS/StandardComponents.h
         Public/SagaEngine/ECS/System.h
+        Public/SagaEngine/ECS/SystemCommandBuffer.h
         Public/SagaEngine/ECS/WorldState.h
 )
 
@@ -45,5 +47,6 @@ saga_register_module_tests(ECS
         Tests/ComponentStorageTests.cpp
         Tests/HierarchyTests.cpp
         Tests/QueryTests.cpp
+        Tests/SystemSchedulingTests.cpp
     LABELS unit runtime ecs
 )

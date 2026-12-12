@@ -79,20 +79,14 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         return fail({"Runtime.Script.ActionBindingMissing",
             "Runtime scene has no observable script action binding.", "ActionBindingFailure"});
 
-    RuntimeGameplaySession gameplay(inputPort, triggers,
-        [&](double fixedDelta)
-        {
-            if (!scripts.Update(fixedDelta)) return false;
-            physics.Tick(fixedDelta);
-            world.Script().State().DispatchComponentEvents();
-            return true;
-        },
+    RuntimeGameplaySession gameplay(world, inputPort, triggers,
+        [&](double fixedDelta) { return scripts.Update(fixedDelta); },
         [&]
         {
             return RuntimeGameplayOwnershipCounters{
                 world.EntityCount(), scripts.InstanceCount(), eventDispatcher.BindingCount(),
                 0, stateStore.KeyCount(), proof.PendingRespawns(stateStore, binding.entity)};
-        });
+        }, &physics);
     proof.liveOwnershipBaseline = gameplay.LiveOwnershipCounters();
     proof.liveOwnershipFinal = proof.liveOwnershipBaseline;
     proof.Record(world, stateStore, binding, artifacts.input);
