@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "MiniaudioPlayback.h"
+#include "MasterOutput.h"
 
-#include <miniaudio.h>
 #include <nlohmann/json.hpp>
-
-#include <algorithm>
-#include <atomic>
-#include <cmath>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <map>
 #include <mutex>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace SagaEngine::Audio
 {
@@ -19,50 +19,7 @@ namespace fs = std::filesystem;
 namespace
 {
 using Json = nlohmann::json;
-struct SoundDeleter
-{
-    void operator()(ma_sound* s) const noexcept { ma_sound_uninit(s); delete s; }
-};
-using Sound = std::unique_ptr<ma_sound, SoundDeleter>;
-enum Bus : unsigned { Effects, Music, Voice, BusCount };
-
-struct Clip
-{
-    fs::path file;
-    Sound resident;
-};
-struct Cue
-{
-    std::vector<Clip> clips;
-    std::size_t next = 0;
-    std::string selector;
-    std::map<std::string, std::size_t> choices;
-    Bus bus = Effects;
-    unsigned priority = 1;
-    float gain = 1;
-    bool spatial = false, loop = false;
-};
-using Bank = std::map<std::string, Cue>;
-struct DecoderDeleter
-{
-    void operator()(ma_decoder* d) const noexcept { ma_decoder_uninit(d); delete d; }
-};
-using Decoder = std::unique_ptr<ma_decoder, DecoderDeleter>;
-
-struct Playing
-{
-    // Destruction order: detach the sound before releasing its data source.
-    Decoder offlineStream;
-    Sound sound;
-    AudioObjectId owner;
-    fs::path bank;
-    unsigned priority;
-};
-struct Object
-{
-    AudioTransform transform;
-    std::map<std::string, std::string> switches;
-};
+enum Bus { Effects, Music, Voice, UI, BusCount };
 
 void Check(ma_result result, const std::string& operation)
 {
@@ -76,19 +33,111 @@ std::string Utf8(const fs::path& path)
     return {u8.begin(), u8.end()};
 }
 
-ma_result OpenFile(ma_engine* engine, const fs::path& path, ma_uint32 flags,
-                   ma_sound_group* group, ma_sound* out)
+// Reserve before allocating. Old generations remain charged while in use.
+struct Reservation
 {
+    std::atomic<std::uint64_t>& used;
+    const std::uint64_t size;
+    Reservation(std::atomic<std::uint64_t>& counter, std::uint64_t amount, std::uint64_t limit)
+        : used(counter), size(amount)
+    {
+        auto n = used.load();
+        do
+        {
+            if (n > limit || amount > limit - n)
+                throw std::runtime_error("Audio memory or stream budget exhausted");
+        } while (!used.compare_exchange_weak(n, n + amount));
+    }
+    Reservation(const Reservation&) = delete;
+    ~Reservation() { used.fetch_sub(size); }
+};
+
+struct Samples
+{
+    Reservation charge;
+    std::vector<float> data;
+    ma_uint32 channels;
+    Samples(std::atomic<std::uint64_t>& used, std::uint64_t limit, ma_uint64 frames, ma_uint32 ch)
+        : charge(used, frames * ch * sizeof(float), limit), data(size_t(frames * ch)), channels(ch) {}
+    ma_uint64 Frames() const { return data.size() / channels; }
+};
+
+struct Decoder
+{
+    ma_decoder value{};
+    explicit Decoder(const fs::path& file)
+    {
+        auto config = ma_decoder_config_init(ma_format_f32, 0, 48000);
 #ifdef _WIN32
-    return ma_sound_init_from_file_w(engine, path.c_str(), flags, group, nullptr, out);
+        Check(ma_decoder_init_file_w(file.c_str(), &config, &value), Utf8(file));
 #else
-    return ma_sound_init_from_file(engine, path.c_str(), flags, group, nullptr, out);
+        Check(ma_decoder_init_file(file.c_str(), &config, &value), Utf8(file));
 #endif
+    }
+    ~Decoder() { ma_decoder_uninit(&value); }
+};
+
+// Stable storage for miniaudio nodes and the borrowed data source.
+struct Node
+{
+    std::unique_ptr<Reservation> stream;
+    std::unique_ptr<Decoder> decoder;
+    ma_audio_buffer_ref buffer{};
+    ma_sound sound{};
+    bool initialized{}, buffered{};
+    ~Node()
+    {
+        if (initialized) ma_sound_uninit(&sound);
+        if (buffered) ma_audio_buffer_ref_uninit(&buffer);
+    }
+};
+
+struct Clip
+{
+    fs::path file;
+    std::shared_ptr<Samples> samples;
+    std::unique_ptr<Node> primed;
+};
+struct Cue
+{
+    std::vector<Clip> clips;
+    std::size_t next{};
+    std::string selector;
+    std::map<std::string, std::size_t> choices;
+    Bus bus = Effects;
+    unsigned priority = 1;
+    float gain = 1;
+    bool spatial{}, loop{}, virtualize{};
+};
+using Bank = std::map<std::string, Cue>;
+
+struct Playing
+{
+    AudioObjectId owner{};
+    fs::path bank;
+    unsigned priority{};
+    Bus bus{};
+    float gain{};
+    bool spatial{}, loop{}, virtualize{};
+    PlaybackState state = PlaybackState::Playing;
+    ma_uint64 start{}, cursor{}, since{}, end{};
+    std::shared_ptr<Samples> samples;
+    std::unique_ptr<Node> node;
+};
+struct Object
+{
+    AudioTransform transform;
+    std::map<std::string, std::string> switches;
+};
+
+fs::path PathFromUtf8(std::string_view text)
+{
+    return fs::path(std::u8string(text.begin(), text.end()));
 }
 
 fs::path ResolveClip(const fs::path& directory, const std::string& name)
 {
-    const auto relative = fs::u8path(name);
+    const auto relative = PathFromUtf8(name);
     if (relative.empty() || relative.has_root_path())
         throw std::runtime_error("Expected a bank-relative clip path: " + name);
     const auto file = fs::canonical(directory / relative);
@@ -103,44 +152,8 @@ Bus ParseBus(const std::string& name)
     if (name == "effects") return Effects;
     if (name == "music") return Music;
     if (name == "voice") return Voice;
+    if (name == "ui") return UI;
     throw std::runtime_error("Unknown bus: " + name);
-}
-
-Cue ReadCue(ma_engine& engine, const fs::path& directory, const Json& j)
-{
-    Cue cue;
-    cue.bus = ParseBus(j.value("bus", std::string("effects")));
-    cue.gain = j.value("gain", 1.f);
-    const int priority = j.value("priority", 1);
-    if (!std::isfinite(cue.gain) || cue.gain < 0 || priority < 0 || priority > 3)
-        throw std::runtime_error("Invalid gain or priority");
-    cue.priority = static_cast<unsigned>(priority);
-    cue.loop = j.value("loop", false);
-    cue.spatial = j.value("spatial", false);
-    const bool stream = j.value("stream", false);
-    const auto paths = j.at("clips").get<std::vector<std::string>>();
-    if (paths.empty()) throw std::runtime_error("Event has no clips");
-    for (const auto& name : paths)
-    {
-        Clip clip{ResolveClip(directory, name), {}};
-        if (!stream)
-        {
-            auto source = std::make_unique<ma_sound>();
-            Check(OpenFile(&engine, clip.file, MA_SOUND_FLAG_DECODE | MA_SOUND_FLAG_NO_DEFAULT_ATTACHMENT,
-                           nullptr, source.get()), "Decode " + name);
-            clip.resident.reset(source.release());
-        }
-        cue.clips.push_back(std::move(clip));
-    }
-    cue.selector = j.value("selector", std::string{});
-    if (j.contains("choices"))
-    {
-        cue.choices = j.at("choices").get<decltype(cue.choices)>();
-        if (cue.selector.empty()) throw std::runtime_error("choices requires selector");
-        for (const auto& choice : cue.choices)
-            if (choice.second >= cue.clips.size()) throw std::runtime_error("Invalid clip index");
-    }
-    return cue;
 }
 
 AudioPlayId NextId()
@@ -153,21 +166,163 @@ AudioPlayId NextId()
 
 struct MiniaudioPlayback::Impl
 {
-    explicit Impl(bool renderOffline) : offline(renderOffline) {}
+    Impl(bool noDevice, PlaybackConfig config) : offline(noDevice), limits(config) {}
     mutable std::mutex mutex;
     const bool offline;
+    const PlaybackConfig limits;
+    MasterOutput output;
     ma_engine engine{};
     ma_sound_group buses[BusCount]{};
     unsigned busCount = 0;
     bool ready = false;
+    std::atomic<std::uint64_t> memory{}, streams{};
     std::map<fs::path, Bank> banks;
     std::map<AudioPlayId, Playing> voices;
     std::map<AudioObjectId, Object> objects;
     std::map<std::string, std::string> states;
-    std::string error;
+    AudioTransform listener;
+    PlaybackStats counters{};
+    std::string error, bankError;
+    fs::path pending;
+    std::future<Bank> loading;
+    BankStatus status = BankStatus::Idle;
+    std::atomic<bool> cancel{};
+
+    ma_uint64 Now() { return ma_engine_get_time_in_pcm_frames(&engine); }
+
+    std::unique_ptr<Node> Stream(const fs::path& path, Bus bus, bool spatial)
+    {
+        auto n = std::make_unique<Node>();
+        n->stream = std::make_unique<Reservation>(streams, 1, limits.maxStreams);
+        const ma_uint32 flags = spatial ? 0 : MA_SOUND_FLAG_NO_SPATIALIZATION;
+        if (offline)
+        {
+            // Offline rendering can run faster than a streaming worker.
+            n->decoder = std::make_unique<Decoder>(path);
+            Check(ma_sound_init_from_data_source(&engine, &n->decoder->value, flags,
+                                                  &buses[bus], &n->sound), Utf8(path));
+        }
+        else
+        {
+#ifdef _WIN32
+            Check(ma_sound_init_from_file_w(&engine, path.c_str(), flags | MA_SOUND_FLAG_STREAM,
+                                              &buses[bus], nullptr, &n->sound), Utf8(path));
+#else
+            Check(ma_sound_init_from_file(&engine, path.c_str(), flags | MA_SOUND_FLAG_STREAM,
+                                            &buses[bus], nullptr, &n->sound), Utf8(path));
+#endif
+        }
+        n->initialized = true;
+        return n;
+    }
+
+    std::shared_ptr<Samples> Decode(const fs::path& path)
+    {
+        Decoder decoder(path);
+        auto& d = decoder.value;
+        ma_uint64 frames{};
+        Check(ma_decoder_get_length_in_pcm_frames(&d, &frames), Utf8(path));
+        if (!frames || !d.outputChannels || frames > SIZE_MAX / sizeof(float) / d.outputChannels)
+            throw std::runtime_error("Invalid clip length: " + Utf8(path));
+        auto pcm = std::make_shared<Samples>(memory, limits.residentBytes, frames, d.outputChannels);
+        ma_uint64 offset = 0;
+        while (offset < frames && !cancel)
+        {
+            ma_uint64 read{};
+            const auto result = ma_decoder_read_pcm_frames(&d, pcm->data.data() + offset * d.outputChannels,
+                std::min<ma_uint64>(frames - offset, 16384), &read);
+            if (result != MA_AT_END) Check(result, Utf8(path));
+            offset += read;
+            if (!read || result == MA_AT_END) break;
+        }
+        if (!offset || cancel) throw std::runtime_error("Empty or cancelled clip");
+        pcm->data.resize(size_t(offset * d.outputChannels));
+        return pcm;
+    }
+
+    // A worker builds an isolated candidate. Only atomics and the stable
+    // miniaudio engine/groups are shared until the control thread publishes it.
+    Bank Prepare(const fs::path& path, bool async = false)
+    {
+        std::ifstream input(path);
+        const auto json = Json::parse(input);
+        if (json.at("version") != 1 || !json.at("events").is_object() || json.at("events").empty())
+            throw std::runtime_error("Expected a version 1 bank with named events");
+        Bank bank;
+        std::map<fs::path, std::shared_ptr<Samples>> decoded;
+        for (const auto& [name, j] : json.at("events").items())
+        {
+            if (name.empty()) throw std::runtime_error("Empty event name");
+            auto& cue = bank[name];
+            cue.bus = ParseBus(j.value("bus", std::string("effects")));
+            cue.gain = j.value("gain", 1.f);
+            const int priority = j.value("priority", 1);
+            if (!std::isfinite(cue.gain) || cue.gain < 0 || priority < 0 || priority > 3)
+                throw std::runtime_error("Invalid gain or priority");
+            cue.priority = static_cast<unsigned>(priority);
+            cue.loop = j.value("loop", false);
+            cue.spatial = j.value("spatial", false);
+            const bool stream = j.value("stream", false);
+            cue.virtualize = !stream && cue.loop && cue.bus == Effects && j.value("virtualize", true);
+            for (const auto& file : j.at("clips").get<std::vector<std::string>>())
+            {
+                if (cancel) throw std::runtime_error("Bank cancelled");
+                Clip clip;
+                clip.file = ResolveClip(path.parent_path(), file);
+                if (!stream)
+                {
+                    auto& shared = decoded[clip.file];
+                    if (!shared) shared = Decode(clip.file);
+                    clip.samples = shared;
+                }
+                else if (j.value("prime", async && cue.bus == Music && streams.load() < limits.maxStreams))
+                    clip.primed = Stream(clip.file, cue.bus, cue.spatial);
+                else { Decoder validate(clip.file); }
+                cue.clips.push_back(std::move(clip));
+            }
+            if (cue.clips.empty()) throw std::runtime_error("Event has no clips");
+            cue.selector = j.value("selector", std::string{});
+            if (j.contains("choices"))
+            {
+                cue.choices = j.at("choices").get<decltype(cue.choices)>();
+                if (cue.selector.empty()) throw std::runtime_error("choices requires selector");
+                for (const auto& choice : cue.choices)
+                    if (choice.second >= cue.clips.size()) throw std::runtime_error("Invalid clip index");
+            }
+        }
+        return bank;
+    }
+
+    void Publish(Bank bank)
+    {
+        for (const auto& [path, entries] : banks)
+            if (path != pending)
+                for (const auto& item : bank)
+                    if (entries.contains(item.first)) throw std::runtime_error("Duplicate event: " + item.first);
+        banks.insert_or_assign(pending, std::move(bank));
+        status = BankStatus::Ready;
+        error.clear();
+    }
+
+    void Poll()
+    {
+        if (!loading.valid() || loading.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        try
+        {
+            auto bank = loading.get();
+            if (!cancel) Publish(std::move(bank));
+        }
+        catch (const std::exception& e)
+        {
+            if (!cancel) { bankError = error = e.what(); status = BankStatus::Failed; }
+        }
+        if (cancel) status = BankStatus::Cancelled;
+    }
 
     void Close()
     {
+        cancel = true;
+        if (loading.valid()) { loading.wait(); loading = {}; }
         voices.clear();
         banks.clear();
         objects.clear();
@@ -175,24 +330,188 @@ struct MiniaudioPlayback::Impl
         while (busCount) ma_sound_group_uninit(&buses[--busCount]);
         if (ready) ma_engine_uninit(&engine);
         ready = false;
+        status = BankStatus::Idle;
     }
+
+    float Audibility(const Playing& v) const
+    {
+        float gain = v.gain * ma_sound_group_get_volume(&buses[v.bus]);
+        if (v.spatial)
+        {
+            const auto it = objects.find(v.owner);
+            const auto p = it == objects.end() ? AudioTransform{}.position : it->second.transform.position;
+            gain /= std::max(1.f, p.DistanceTo(listener.position));
+        }
+        return gain;
+    }
+
+    float Score(const Playing& v) const
+    {
+        const float gain = Audibility(v);
+        return float(v.priority) * 2.f + gain / (1.f + gain);
+    }
+
+    unsigned Physical() const
+    {
+        return static_cast<unsigned>(std::count_if(voices.begin(), voices.end(),
+            [](const auto& v) { return bool(v.second.node); }));
+    }
+
+    using Iterator = std::map<AudioPlayId, Playing>::iterator;
+    Iterator Victim(const Playing& incoming)
+    {
+        // The first music, dialogue and UI slots are reclaimable by their
+        // owners. Additional layers compete on normal priority.
+        unsigned counts[BusCount]{};
+        for (auto& [_, v] : voices) if (v.node) ++counts[v.bus];
+        const bool reclaim = incoming.bus != Effects && !counts[incoming.bus];
+        float lowest = reclaim ? 10.f : Score(incoming);
+        auto victim = voices.end();
+        for (auto it = voices.begin(); it != voices.end(); ++it)
+        {
+            auto& v = it->second;
+            if (!v.node || (v.bus != Effects && counts[v.bus] == 1)) continue;
+            if (v.state == PlaybackState::Paused || v.state == PlaybackState::Scheduled) continue;
+            const float score = Score(v);
+            if (score < lowest) { lowest = score; victim = it; }
+        }
+        return victim;
+    }
+
+    void BuildNode(Playing& v)
+    {
+        auto n = std::make_unique<Node>();
+        auto& pcm = *v.samples;
+        Check(ma_audio_buffer_ref_init(ma_format_f32, pcm.channels, pcm.data.data(), pcm.Frames(),
+                                       &n->buffer), "PCM view");
+        n->buffered = true;
+        n->buffer.sampleRate = 48000;
+        const ma_uint32 flags = v.spatial ? 0 : MA_SOUND_FLAG_NO_SPATIALIZATION;
+        Check(ma_sound_init_from_data_source(&engine, &n->buffer, flags, &buses[v.bus], &n->sound), "Create voice");
+        n->initialized = true;
+        v.node = std::move(n);
+    }
+
+    void Start(Playing& v, ma_uint64 now)
+    {
+        auto* sound = &v.node->sound;
+        ma_sound_set_volume(sound, v.gain);
+        ma_sound_set_looping(sound, v.loop);
+        if (auto it = objects.find(v.owner); it != objects.end())
+        {
+            const auto& p = it->second.transform.position;
+            ma_sound_set_position(sound, p.x, p.y, p.z);
+        }
+        if (v.state == PlaybackState::Virtual)
+        {
+            const auto offset = (v.cursor + now - v.since) % v.samples->Frames();
+            Check(ma_sound_seek_to_pcm_frame(sound, offset), "Restore virtual cursor");
+            ma_sound_set_fade_in_pcm_frames(sound, 0, 1, 240);
+            ++counters.promotions;
+        }
+        ma_sound_set_start_time_in_pcm_frames(sound, v.start);
+        Check(ma_sound_start(sound), "Start voice");
+        v.state = v.start > now ? PlaybackState::Scheduled : PlaybackState::Playing;
+    }
+
+    void Evict(Iterator it, ma_uint64 now, bool stolen = true)
+    {
+        auto& v = it->second;
+        if (stolen) ++counters.stolen;
+        if (v.virtualize && v.state == PlaybackState::Playing && voices.size() <= limits.logicalVoices)
+        {
+            ma_sound_stop(&v.node->sound);
+            ma_sound_get_cursor_in_pcm_frames(&v.node->sound, &v.cursor);
+            v.since = now;
+            v.node.reset();
+            v.state = PlaybackState::Virtual;
+        }
+        else voices.erase(it);
+    }
+
+    PlaybackState Current(const Playing& v, ma_uint64 now) const
+    {
+        if (v.state == PlaybackState::Paused || v.state == PlaybackState::Virtual) return v.state;
+        if (v.state == PlaybackState::FadingOut && now >= v.end) return PlaybackState::Finished;
+        if (ma_sound_at_end(&v.node->sound)) return PlaybackState::Finished;
+        if (v.state == PlaybackState::Scheduled && now >= v.start) return PlaybackState::Playing;
+        return v.state;
+    }
+
     void Collect()
     {
-        std::erase_if(voices, [](const auto& v) { return !ma_sound_is_playing(v.second.sound.get()); });
+        Poll();
+        const auto now = Now();
+        for (auto it = voices.begin(); it != voices.end();)
+        {
+            auto& v = it->second;
+            v.state = Current(v, now);
+            if (v.state == PlaybackState::Finished) it = voices.erase(it);
+            else ++it;
+        }
+    }
+
+    // Called at control ticks and between offline blocks, never in the device callback.
+    void Balance()
+    {
+        Collect();
+        const auto now = Now();
+        // Hysteresis keeps low-level loops from toggling at the boundary.
+        for (auto it = voices.begin(); it != voices.end();)
+        {
+            auto current = it++;
+            const auto& v = current->second;
+            if (v.virtualize && v.state == PlaybackState::Playing && Audibility(v) < 0.001f)
+                Evict(current, now, false);
+        }
+        for (;;)
+        {
+            auto best = voices.end();
+            float high = 0;
+            for (auto it = voices.begin(); it != voices.end(); ++it)
+            {
+                if (it->second.state != PlaybackState::Virtual || Audibility(it->second) < 0.002f) continue;
+                const float score = Score(it->second);
+                if (best == voices.end() || score > high) { high = score; best = it; }
+            }
+            if (best == voices.end()) return;
+            auto victim = voices.end();
+            if (Physical() >= limits.physicalVoices)
+            {
+                victim = Victim(best->second);
+                if (victim == voices.end() || high <= Score(victim->second) + 0.005f) return;
+            }
+            try
+            {
+                BuildNode(best->second);
+                Start(best->second, now);
+                if (victim != voices.end()) Evict(victim, now);
+            }
+            catch (const std::exception& e) { error = e.what(); voices.erase(best); }
+        }
     }
 };
 
-MiniaudioPlayback::MiniaudioPlayback(bool offline) : m(std::make_unique<Impl>(offline)) {}
+MiniaudioPlayback::MiniaudioPlayback(bool offline, PlaybackConfig config)
+    : m(std::make_unique<Impl>(offline, config)) {}
 MiniaudioPlayback::~MiniaudioPlayback() { Shutdown(); }
 
 bool MiniaudioPlayback::Initialize()
 {
     std::lock_guard lock(m->mutex);
     if (m->ready) return true;
+    const auto& limits = m->limits;
+    if (!limits.physicalVoices || limits.logicalVoices < limits.physicalVoices ||
+        !(limits.limiterCeiling > 0 && limits.limiterCeiling <= 1))
+    { m->error = "Invalid audio limits"; return false; }
+    m->output.Reset(limits.limiterCeiling);
+    m->counters = {};
     auto config = ma_engine_config_init();
     config.noDevice = m->offline;
     config.channels = 2;
     config.sampleRate = 48000;
+    config.onProcess = MasterOutput::Process;
+    config.pProcessUserData = &m->output;
     try
     {
         Check(ma_engine_init(&config, &m->engine), "Initialize stereo output");
@@ -206,7 +525,11 @@ bool MiniaudioPlayback::Initialize()
     catch (const std::exception& e) { m->error = e.what(); m->Close(); return false; }
 }
 void MiniaudioPlayback::Shutdown() { std::lock_guard lock(m->mutex); m->Close(); }
-void MiniaudioPlayback::RenderAudio() { std::lock_guard lock(m->mutex); m->Collect(); }
+void MiniaudioPlayback::RenderAudio()
+{
+    std::lock_guard lock(m->mutex);
+    if (m->ready) m->Balance();
+}
 std::string MiniaudioPlayback::OutputName() const
 {
     std::lock_guard lock(m->mutex);
@@ -222,44 +545,77 @@ std::string MiniaudioPlayback::OutputName() const
 }
 std::string MiniaudioPlayback::LastError() const { std::lock_guard lock(m->mutex); return m->error; }
 
+bool MiniaudioPlayback::LoadBankAsync(const char* filename)
+{
+    std::lock_guard lock(m->mutex);
+    if (!m->ready || !filename) return false;
+    m->Poll();
+    if (m->loading.valid()) { m->error = "Bank load in progress"; return false; }
+    try
+    {
+        m->cancel = false;
+        m->pending = fs::weakly_canonical(fs::absolute(PathFromUtf8(filename)));
+        m->loading = std::async(std::launch::async, [impl = m.get(), path = m->pending] {
+            return impl->Prepare(path, true);
+        });
+        m->status = BankStatus::Loading;
+        m->error.clear();
+        return true;
+    }
+    catch (const std::exception& e) { m->bankError = m->error = e.what(); m->status = BankStatus::Failed; return false; }
+}
+
+BankStatus MiniaudioPlayback::PollBank()
+{
+    std::lock_guard lock(m->mutex);
+    m->Poll();
+    if (m->status == BankStatus::Failed) m->error = m->bankError;
+    return m->status;
+}
+
 bool MiniaudioPlayback::LoadBank(const char* filename)
 {
     std::lock_guard lock(m->mutex);
     if (!m->ready || !filename) return false;
+    m->Poll();
+    if (m->loading.valid()) { m->error = "Bank load in progress"; return false; }
     try
     {
-        const auto path = fs::canonical(fs::u8path(filename));
-        std::ifstream input(path);
-        const auto j = Json::parse(input);
-        if (j.at("version") != 1 || !j.at("events").is_object() || j.at("events").empty())
-            throw std::runtime_error("Expected a version 1 bank with named events");
-        Bank bank;
-        for (const auto& [name, def] : j.at("events").items())
-        {
-            if (name.empty()) throw std::runtime_error("Empty event name");
-            for (const auto& [other, entries] : m->banks)
-                if (other != path && entries.contains(name)) throw std::runtime_error("Duplicate event: " + name);
-            bank.emplace(name, ReadCue(m->engine, path.parent_path(), def));
-        }
-        m->banks.insert_or_assign(path, std::move(bank));
-        m->error.clear();
+        m->cancel = false;
+        m->pending = fs::canonical(PathFromUtf8(filename));
+        m->Publish(m->Prepare(m->pending));
         return true;
     }
-    catch (const std::exception& e) { m->error = e.what(); return false; }
+    catch (const std::exception& e) { m->bankError = m->error = e.what(); m->status = BankStatus::Failed; return false; }
 }
 
 void MiniaudioPlayback::UnloadBank(const char* filename)
 {
     std::lock_guard lock(m->mutex);
-    if (!filename) return;
+    if (!filename || !m->ready) return;
     std::error_code ec;
-    auto path = fs::weakly_canonical(fs::u8path(filename), ec);
+    const auto absolute = fs::absolute(PathFromUtf8(filename), ec);
     if (ec) return;
+    auto path = fs::weakly_canonical(absolute, ec);
+    if (ec) return;
+    if (path == m->pending)
+    {
+        if (m->loading.valid()) m->cancel = true;
+        else m->status = BankStatus::Idle;
+    }
     std::erase_if(m->voices, [&](const auto& v) { return v.second.bank == path; });
     m->banks.erase(path);
 }
 
 AudioPlayId MiniaudioPlayback::PostEvent(const char* name, AudioObjectId owner)
+{
+    return Submit(name, owner, 0, -1);
+}
+AudioPlayId MiniaudioPlayback::PlayAt(const char* name, std::uint64_t frame, AudioObjectId owner)
+{
+    return Submit(name, owner, frame, -1);
+}
+AudioPlayId MiniaudioPlayback::Submit(const char* name, AudioObjectId owner, std::uint64_t frame, int priority)
 {
     std::lock_guard lock(m->mutex);
     if (!m->ready || !name) return AudioPlayId::kInvalid;
@@ -269,14 +625,30 @@ AudioPlayId MiniaudioPlayback::PostEvent(const char* name, AudioObjectId owner)
         auto found = bank.find(name);
         if (found == bank.end()) continue;
         auto& cue = found->second;
-        auto victim = m->voices.end();
-        if (m->voices.size() >= kMaxConcurrentVoices)
+        Playing v;
+        v.owner = owner;
+        v.bank = path;
+        v.priority = priority < 0 ? cue.priority : std::max(cue.priority, unsigned(priority));
+        v.gain = cue.gain;
+        v.bus = cue.bus;
+        v.loop = cue.loop;
+        v.spatial = cue.spatial;
+        v.virtualize = cue.virtualize;
+        v.start = frame;
+        const auto now = m->Now();
+        const bool logicalFull = m->voices.size() >= m->limits.logicalVoices;
+        const bool full = m->Physical() >= m->limits.physicalVoices;
+        auto victim = full || logicalFull ? m->Victim(v) : m->voices.end();
+        if ((full || logicalFull) && victim == m->voices.end())
         {
-            victim = std::min_element(m->voices.begin(), m->voices.end(), [](const auto& a, const auto& b) {
-                return a.second.priority < b.second.priority;
-            });
-            if (victim->second.priority >= cue.priority)
-            { m->error = "Voice budget exhausted"; return AudioPlayId::kInvalid; }
+            if (logicalFull || !v.virtualize || frame > now)
+            {
+                ++m->counters.rejected;
+                m->error = "Voice budget exhausted";
+                return AudioPlayId::kInvalid;
+            }
+            v.state = PlaybackState::Virtual;
+            v.since = now;
         }
         auto object = m->objects.find(owner);
         auto index = cue.next;
@@ -291,81 +663,129 @@ AudioPlayId MiniaudioPlayback::PostEvent(const char* name, AudioObjectId owner)
             }
             if (value && cue.choices.contains(*value)) index = cue.choices.at(*value);
         }
-        const auto& clip = cue.clips[index];
-        ma_uint32 flags = cue.spatial ? 0 : MA_SOUND_FLAG_NO_SPATIALIZATION;
-        auto raw = std::make_unique<ma_sound>();
-        auto* group = &m->buses[cue.bus];
-        Decoder decoder;
-        ma_result result;
-        if (clip.resident)
-            result = ma_sound_init_copy(&m->engine, clip.resident.get(), flags, group, raw.get());
-        else if (m->offline)
-        {
-            // Offline rendering can run faster than a streaming worker. Pull from
-            // the decoder synchronously to avoid baking worker underruns into WAVs.
-            auto pending = std::make_unique<ma_decoder>();
-#ifdef _WIN32
-            result = ma_decoder_init_file_w(clip.file.c_str(), nullptr, pending.get());
-#else
-            result = ma_decoder_init_file(clip.file.c_str(), nullptr, pending.get());
-#endif
-            if (result == MA_SUCCESS)
-            {
-                decoder.reset(pending.release());
-                result = ma_sound_init_from_data_source(&m->engine, decoder.get(), flags, group, raw.get());
-            }
-        }
-        else
-            result = OpenFile(&m->engine, clip.file, flags | MA_SOUND_FLAG_STREAM, group, raw.get());
-        if (result != MA_SUCCESS)
-        { m->error = Utf8(clip.file) + ": " + ma_result_description(result); return AudioPlayId::kInvalid; }
-        Sound sound(raw.release());
-        ma_sound_set_volume(sound.get(), cue.gain);
-        ma_sound_set_looping(sound.get(), cue.loop);
-        if (object != m->objects.end())
-        {
-            const auto& p = object->second.transform.position;
-            ma_sound_set_position(sound.get(), p.x, p.y, p.z);
-        }
+        auto& clip = cue.clips[index];
+        v.samples = clip.samples;
         const auto id = NextId();
         if (id == AudioPlayId::kInvalid) { m->error = "Play ID exhausted"; return id; }
-        result = ma_sound_start(sound.get());
-        if (result != MA_SUCCESS)
-        { m->error = ma_result_description(result); return AudioPlayId::kInvalid; }
-        m->voices.emplace(id, Playing{std::move(decoder), std::move(sound), owner, path, cue.priority});
-        if (victim != m->voices.end()) m->voices.erase(victim);
+        try
+        {
+            if (v.state != PlaybackState::Virtual)
+            {
+                if (v.samples) m->BuildNode(v);
+                else v.node = clip.primed ? std::move(clip.primed) : m->Stream(clip.file, cue.bus, cue.spatial);
+                m->Start(v, now);
+            }
+            m->voices.emplace(id, std::move(v));
+            if (victim != m->voices.end()) m->Evict(victim, now);
+        }
+        catch (const std::exception& e)
+        {
+            ++m->counters.rejected;
+            m->error = e.what();
+            return AudioPlayId::kInvalid;
+        }
         cue.next = (index + 1) % cue.clips.size();
         m->error.clear();
         return id;
     }
+    ++m->counters.rejected;
     m->error = std::string("Unknown audio event: ") + name;
     return AudioPlayId::kInvalid;
 }
-void MiniaudioPlayback::StopEvent(AudioPlayId id) { std::lock_guard lock(m->mutex); m->voices.erase(id); }
+
+void MiniaudioPlayback::StopEvent(AudioPlayId id)
+{
+    std::lock_guard lock(m->mutex);
+    m->voices.erase(id);
+}
 void MiniaudioPlayback::StopAll(AudioObjectId id)
 {
     std::lock_guard lock(m->mutex);
     std::erase_if(m->voices, [&](const auto& v) { return v.second.owner == id; });
 }
+std::uint64_t MiniaudioPlayback::ClockFrames() const
+{
+    std::lock_guard lock(m->mutex);
+    return m->ready ? m->Now() : 0;
+}
+PlaybackState MiniaudioPlayback::State(AudioPlayId id) const
+{
+    std::lock_guard lock(m->mutex);
+    const auto it = m->voices.find(id);
+    return it == m->voices.end() ? PlaybackState::Finished : m->Current(it->second, m->Now());
+}
+PlaybackStats MiniaudioPlayback::Stats() const
+{
+    std::lock_guard lock(m->mutex);
+    auto s = m->counters;
+    s.residentBytes = m->memory.load();
+    s.streams = static_cast<unsigned>(m->streams.load());
+    m->output.Snapshot(s);
+    for (const auto& [_, v] : m->voices)
+    {
+        const auto state = m->Current(v, m->Now());
+        if (state == PlaybackState::Finished) continue;
+        if (v.node) ++s.physical;
+        if (state == PlaybackState::Paused) ++s.paused;
+        if (state == PlaybackState::Scheduled) ++s.scheduled;
+        if (state == PlaybackState::Virtual) ++s.virtualized;
+    }
+    return s;
+}
 bool MiniaudioPlayback::IsPlaying(AudioPlayId id)
+{
+    const auto state = State(id);
+    return state == PlaybackState::Playing || state == PlaybackState::FadingOut;
+}
+bool MiniaudioPlayback::Pause(AudioPlayId id)
 {
     std::lock_guard lock(m->mutex);
     auto it = m->voices.find(id);
-    return it != m->voices.end() && ma_sound_is_playing(it->second.sound.get());
+    if (it == m->voices.end()) return false;
+    auto& v = it->second;
+    const auto now = m->Now();
+    const auto state = m->Current(v, now);
+    if (state == PlaybackState::Virtual)
+        v.cursor = (v.cursor + now - v.since) % v.samples->Frames();
+    else if (state != PlaybackState::Playing || ma_sound_stop(&v.node->sound) != MA_SUCCESS) return false;
+    v.state = PlaybackState::Paused;
+    return true;
+}
+bool MiniaudioPlayback::Resume(AudioPlayId id)
+{
+    std::lock_guard lock(m->mutex);
+    auto it = m->voices.find(id);
+    if (it == m->voices.end() || it->second.state != PlaybackState::Paused) return false;
+    auto& v = it->second;
+    if (!v.node)
+    {
+        v.state = PlaybackState::Virtual;
+        v.since = m->Now();
+        return true;
+    }
+    if (ma_sound_start(&v.node->sound) != MA_SUCCESS) return false;
+    v.state = PlaybackState::Playing;
+    return true;
 }
 bool MiniaudioPlayback::FadeOut(AudioPlayId id, std::uint32_t ms)
 {
     std::lock_guard lock(m->mutex);
     auto it = m->voices.find(id);
     if (it == m->voices.end()) return false;
-    if (!ms) { m->voices.erase(it); return true; }
-    return ma_sound_stop_with_fade_in_milliseconds(it->second.sound.get(), ms) == MA_SUCCESS;
+    auto& v = it->second;
+    const auto now = m->Now();
+    if (!ms || m->Current(v, now) != PlaybackState::Playing) { m->voices.erase(it); return true; }
+    if (ma_sound_stop_with_fade_in_milliseconds(&v.node->sound, ms) != MA_SUCCESS) return false;
+    v.state = PlaybackState::FadingOut;
+    v.end = now + ma_uint64(ms) * 48;
+    return true;
 }
 bool MiniaudioPlayback::RenderOffline(std::span<float> stereo)
 {
     std::lock_guard lock(m->mutex);
     if (!m->ready || !m->offline || stereo.size() % 2) return false;
     if (stereo.empty()) return true;
+    m->Balance();
     ma_uint64 frames = 0;
     const auto result = ma_engine_read_pcm_frames(&m->engine, stereo.data(), stereo.size()/2, &frames);
     return result == MA_SUCCESS && frames == stereo.size()/2;
@@ -383,12 +803,13 @@ void MiniaudioPlayback::SetObjectTransform(AudioObjectId id, const AudioTransfor
     std::lock_guard lock(m->mutex);
     m->objects[id].transform = t;
     for (auto& [_, v] : m->voices)
-        if (v.owner == id) ma_sound_set_position(v.sound.get(), t.position.x, t.position.y, t.position.z);
+        if (v.owner == id && v.node) ma_sound_set_position(&v.node->sound, t.position.x, t.position.y, t.position.z);
 }
 void MiniaudioPlayback::SetListenerTransform(const AudioTransform& t)
 {
     std::lock_guard lock(m->mutex);
     if (!m->ready) return;
+    m->listener = t;
     ma_engine_listener_set_position(&m->engine, 0, t.position.x, t.position.y, t.position.z);
     ma_engine_listener_set_direction(&m->engine, 0, t.forward.x, t.forward.y, t.forward.z);
     ma_engine_listener_set_world_up(&m->engine, 0, t.up.x, t.up.y, t.up.z);
@@ -402,6 +823,7 @@ void MiniaudioPlayback::SetRTPC(AudioObjectId obj, const char* key, float value)
     if (name == "MasterVolume") ma_engine_set_volume(&m->engine, value);
     else if (name == "EffectsVolume") ma_sound_group_set_volume(&m->buses[Effects], value);
     else if (name == "MusicVolume") ma_sound_group_set_volume(&m->buses[Music], value);
+    else if (name == "UIVolume") ma_sound_group_set_volume(&m->buses[UI], value);
     else if (name == "VoiceVolume") ma_sound_group_set_volume(&m->buses[Voice], value);
 }
 void MiniaudioPlayback::SetSwitch(AudioObjectId id, const char* key, const char* value)

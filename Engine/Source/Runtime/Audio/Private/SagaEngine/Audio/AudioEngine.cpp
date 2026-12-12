@@ -29,7 +29,7 @@ bool AudioEngine::Initialize(const AudioEngineConfig& cfg)
             m_backend = std::make_unique<NullAudioBackend>();
         else
         {
-            auto native = std::make_unique<MiniaudioPlayback>(cfg.offlineOutput);
+            auto native = std::make_unique<MiniaudioPlayback>(cfg.offlineOutput, cfg.playback);
             m_native = native.get();
             m_backend = std::move(native);
         }
@@ -71,6 +71,38 @@ void AudioEngine::SetBackend(std::unique_ptr<IAudioBackend> backend)
 
 // ── Per-frame ────────────────────────────────────────────────────────
 
+bool AudioEngine::LoadBankAsync(const char* path)
+{
+    return m_initialized && m_native && path && m_native->LoadBankAsync(path);
+}
+BankStatus AudioEngine::PollBank()
+{
+    return m_initialized && m_native ? m_native->PollBank() : BankStatus::Idle;
+}
+bool AudioEngine::Pause(AudioPlayId id)
+{
+    return m_initialized && m_native && m_native->Pause(id);
+}
+bool AudioEngine::Resume(AudioPlayId id)
+{
+    return m_initialized && m_native && m_native->Resume(id);
+}
+PlaybackState AudioEngine::State(AudioPlayId id) const
+{
+    return m_initialized && m_native ? m_native->State(id) : PlaybackState::Finished;
+}
+PlaybackStats AudioEngine::Stats() const
+{
+    return m_initialized && m_native ? m_native->Stats() : PlaybackStats{};
+}
+std::uint64_t AudioEngine::ClockFrames() const
+{
+    return m_initialized && m_native ? m_native->ClockFrames() : 0;
+}
+AudioPlayId AudioEngine::PlayAt(const char* event, std::uint64_t frame, AudioObjectId object)
+{
+    return m_initialized && m_native && event ? m_native->PlayAt(event, frame, object) : AudioPlayId::kInvalid;
+}
 bool AudioEngine::LoadBank(const char* path)
 {
     return m_initialized && path && m_backend->LoadBank(path);
@@ -162,7 +194,10 @@ void AudioEngine::DispatchToBackend()
         m_backend->SetObjectTransform(e.gameObject, e.transform);
 
         // Post the event.
-        (void)Play(e.eventName.c_str(), e.gameObject);
+        if (m_native)
+            m_native->Submit(e.eventName.c_str(), e.gameObject, 0, static_cast<int>(e.priority));
+        else
+            (void)Play(e.eventName.c_str(), e.gameObject);
     }
 
     // Let the backend do its per-frame processing (Wwise: RenderAudio).

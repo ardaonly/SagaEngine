@@ -9,6 +9,7 @@
 
 #include <imgui.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -32,6 +33,7 @@ bool AudioTestScenario::OnInit()
     SagaEngine::Audio::AudioFilterConfig filterCfg;
     filterCfg.cullDistance       = 80.f;
     filterCfg.globalMaxPerFrame = 32;
+    filterCfg.categoryWindowMs = 50.f;
     filterCfg.categoryLimits    = {
         { SagaEngine::Audio::AudioCategory::Weapon,   5, 100.f },
         { SagaEngine::Audio::AudioCategory::Footstep, 3,  80.f },
@@ -42,11 +44,28 @@ bool AudioTestScenario::OnInit()
 
     SagaEngine::Audio::AudioEngineConfig cfg;
     cfg.filterConfig   = filterCfg;
-    cfg.useNullBackend = true;   // No Wwise needed — NullAudioBackend.
-
+    cfg.offlineOutput = m_offline;
+    cfg.playback.physicalVoices = 16; // Make pressure visible on a small scene.
     if (!m_audioEngine.Initialize(cfg))
     {
-        LOG_ERROR(kTag, "AudioEngine init failed!");
+        m_notice = m_audioEngine.LastPlaybackError();
+        if (m_offline) return false;
+        cfg.offlineOutput = m_offline = true;
+        if (!m_audioEngine.Initialize(cfg)) return false;
+    }
+    try
+    {
+        m_demoPath = m_demo.Create();
+        std::snprintf(m_bankPath, sizeof(m_bankPath), "%s", m_demoPath.c_str());
+        const bool loaded = m_offline ? m_audioEngine.LoadBank(m_demoPath.c_str())
+                                      : m_audioEngine.LoadBankAsync(m_demoPath.c_str());
+        if (!loaded) throw std::runtime_error(m_audioEngine.LastPlaybackError());
+        m_pendingPath = m_demoPath;
+    }
+    catch (const std::exception& e)
+    {
+        LOG_ERROR(kTag, "Audio lab setup failed: %s", e.what());
+        m_audioEngine.Shutdown();
         return false;
     }
 
@@ -65,6 +84,20 @@ bool AudioTestScenario::OnInit()
             e.distance   = 0.f;   // will be re-computed, but intent is self-contained here
             out.Push(std::move(e));
         });
+
+    // Keep built-in event names available to the user's audition bank.
+    auto& mapper = m_audioEngine.GetMapper();
+    for (const char* type : {"Footstep", "Impact", "SpellCastStarted", "WeaponFired", "Explosion"})
+    {
+        mapper.Register(std::string("Lab.") + type, [this, type](const auto& intent, const auto& ctx, auto& out) {
+            auto source = intent;
+            source.type = type;
+            const auto first = out.Size();
+            m_audioEngine.GetMapper().Map(source, ctx, out);
+            for (auto i = first; i < out.Size(); ++i)
+                out.events[i].eventName.insert(0, "Lab_");
+        });
+    }
 
     // ── Spawn emitters in a grid ─────────────────────────────────────────
     auto nextId = [n = std::uint64_t{1}]() mutable {
@@ -151,7 +184,36 @@ bool AudioTestScenario::OnInit()
 
 void AudioTestScenario::OnUpdate(float dt, [[maybe_unused]] uint64_t tick)
 {
-    if (m_paused) return;
+    using namespace SagaEngine::Audio;
+    if (!m_pendingPath.empty())
+    {
+        const auto status = m_audioEngine.PollBank();
+        if (status == BankStatus::Ready)
+        {
+            if (!m_loadedPath.empty() && m_loadedPath != m_demoPath && m_loadedPath != m_pendingPath)
+                m_audioEngine.UnloadBank(m_loadedPath.c_str());
+            m_loadedPath = m_pendingPath;
+            m_pendingPath.clear();
+            if (!m_ready)
+            {
+                m_audioEngine.SetGlobalRTPC("MasterVolume", m_master);
+                m_audioEngine.SetGlobalRTPC("MusicVolume", m_musicGain);
+                m_music = m_audioEngine.Play("Lab_Music");
+                m_ready = true;
+            }
+        }
+        else if (status == BankStatus::Failed)
+        {
+            m_notice = m_audioEngine.LastPlaybackError();
+            m_pendingPath.clear();
+        }
+    }
+    if (!m_ready || m_paused)
+    {
+        m_audioEngine.DispatchToBackend();
+        AdvanceOffline(dt);
+        return;
+    }
 
     m_clock += dt;
 
@@ -174,7 +236,7 @@ void AudioTestScenario::OnUpdate(float dt, [[maybe_unused]] uint64_t tick)
     lctx.environment    = SagaEngine::Audio::EnvironmentType::Outdoor;
     lctx.isFirstPerson  = true;
     lctx.isInMenu       = false;
-    lctx.masterVolume   = 1.f;
+    lctx.masterVolume   = m_master;
     m_audioEngine.SetListenerContext(lctx);
 
     // ── Update emitter transforms ────────────────────────────────────────
@@ -196,7 +258,7 @@ void AudioTestScenario::OnUpdate(float dt, [[maybe_unused]] uint64_t tick)
             em.cooldown = em.interval;
 
             SagaEngine::Audio::GameplayAudioIntent intent;
-            intent.type = em.intentType;
+            intent.type = "Lab." + em.intentType;
             intent.sourceObject = em.id;
             intent.sourceTransform.position = em.position;
             intent.surfaceType = em.surface;
@@ -232,15 +294,16 @@ void AudioTestScenario::OnUpdate(float dt, [[maybe_unused]] uint64_t tick)
     // ── Spam stress test ─────────────────────────────────────────────────
     if (m_spamRate > 0.f)
     {
-        int spamCount = static_cast<int>(m_spamRate * dt);
-        if (spamCount < 1 && m_spamRate > 0.f) spamCount = 1; // at least 1
+        m_spamCredit += m_spamRate * std::clamp(dt, 0.f, 0.25f);
+        const int spamCount = static_cast<int>(m_spamCredit);
+        m_spamCredit -= float(spamCount);
 
         const char* spamTypes[] = { "WeaponFired", "Footstep", "SpellCastStarted", "Impact" };
 
         for (int i = 0; i < spamCount; ++i)
         {
             SagaEngine::Audio::GameplayAudioIntent intent;
-            intent.type = spamTypes[m_spamCategory % 4];
+            intent.type = std::string("Lab.") + spamTypes[m_spamCategory % 4];
             intent.sourceObject = static_cast<SagaEngine::Audio::AudioObjectId>(
                                       900 + (m_totalIntentsPosted % 50));
             intent.sourceTransform.position = {
@@ -261,6 +324,20 @@ void AudioTestScenario::OnUpdate(float dt, [[maybe_unused]] uint64_t tick)
     m_totalEventsDispatched += static_cast<std::uint32_t>(m_audioEngine.QueueDepth());
 
     m_audioEngine.DispatchToBackend();
+    AdvanceOffline(dt);
+}
+
+void AudioTestScenario::AdvanceOffline(float dt)
+{
+    if (!m_offline) return;
+    m_frames += 48000.0 * std::clamp(dt, 0.f, 0.25f);
+    std::array<float, 1024> pcm{};
+    while (m_frames >= 1)
+    {
+        const auto n = std::min<size_t>(512, size_t(m_frames));
+        if (!m_audioEngine.RenderOffline(std::span(pcm).first(n * 2))) break;
+        m_frames -= double(n);
+    }
 }
 
 void AudioTestScenario::OnShutdown()
@@ -270,9 +347,11 @@ void AudioTestScenario::OnShutdown()
     for (auto& em : m_emitters)
         m_audioEngine.UnregisterObject(em.id);
 
+    if (m_export.valid()) m_export.wait();
     m_emitters.clear();
     m_eventLog.clear();
     m_audioEngine.Shutdown();
+    m_demo.Clear();
 
     LOG_INFO(kTag, "Audio test scenario shut down. Total intents posted: %u, dispatched: %u",
              m_totalIntentsPosted, m_totalEventsDispatched);
@@ -284,6 +363,8 @@ void AudioTestScenario::OnShutdown()
 
 void AudioTestScenario::OnRenderDebugUI()
 {
+    RenderMix();
+    RenderBank();
     RenderControlPanel();
     RenderEmitterPanel();
     RenderFilterStatsPanel();
@@ -299,7 +380,7 @@ void AudioTestScenario::RenderControlPanel()
 
     if (ImGui::Begin("Audio Controls"))
     {
-        ImGui::Checkbox("Paused", &m_paused);
+        ImGui::Checkbox("Freeze emitters", &m_paused);
         ImGui::Separator();
 
         ImGui::Text("Listener");
@@ -317,7 +398,7 @@ void AudioTestScenario::RenderControlPanel()
         ImGui::Separator();
         ImGui::Text("Totals");
         ImGui::Text("  Intents posted:    %u", m_totalIntentsPosted);
-        ImGui::Text("  Events dispatched: %u", m_totalEventsDispatched);
+        ImGui::Text("  Submitted events: %u", m_totalEventsDispatched);
         ImGui::Text("  Queue depth:       %zu", m_audioEngine.QueueDepth());
         ImGui::Text("  Clock:             %.1f s", m_clock);
     }
@@ -333,41 +414,82 @@ void AudioTestScenario::RenderEmitterPanel()
 
     if (ImGui::Begin("Audio Emitters"))
     {
-        ImGui::Columns(5, "emitters");
-        ImGui::SetColumnWidth(0, 100);
-        ImGui::SetColumnWidth(1, 100);
-        ImGui::SetColumnWidth(2, 80);
-        ImGui::SetColumnWidth(3, 80);
-        ImGui::SetColumnWidth(4, 60);
-
-        ImGui::Text("Label");      ImGui::NextColumn();
-        ImGui::Text("Type");       ImGui::NextColumn();
-        ImGui::Text("Pos XZ");     ImGui::NextColumn();
-        ImGui::Text("Dist");       ImGui::NextColumn();
-        ImGui::Text("Auto");       ImGui::NextColumn();
-        ImGui::Separator();
-
-        for (std::size_t i = 0; i < m_emitters.size(); ++i)
+        if (ImGui::BeginTabBar("Sources"))
         {
-            auto& em = m_emitters[i];
-            float dx = em.position.x - m_listenerPos.x;
-            float dz = em.position.z - m_listenerPos.z;
-            float dist = std::sqrt(dx * dx + dz * dz);
-
-            ImGui::Text("%s", em.label.c_str());          ImGui::NextColumn();
-            ImGui::Text("%s", em.intentType.c_str());     ImGui::NextColumn();
-            ImGui::Text("%.0f,%.0f", em.position.x, em.position.z); ImGui::NextColumn();
-            ImGui::Text("%.1fm", dist);                   ImGui::NextColumn();
-
-            ImGui::PushID(static_cast<int>(i));
-            ImGui::Checkbox("##auto", &em.autoFire);
-            ImGui::PopID();
-            ImGui::NextColumn();
+            if (ImGui::BeginTabItem("Spatial view"))
+            {
+                const auto start = ImGui::GetCursorScreenPos();
+                const auto size = ImGui::GetContentRegionAvail();
+                const float radius = std::max(1.f, std::min(size.x, size.y) * 0.46f);
+                const float scale = radius / std::max(32.f, m_orbitRadius + 2);
+                const ImVec2 center(start.x + size.x * 0.5f, start.y + size.y * 0.5f);
+                auto point = [&](float x, float z) { return ImVec2(center.x + scale*x, center.y + scale*z); };
+                auto* draw = ImGui::GetWindowDrawList();
+                for (int i = 1; i <= 3; ++i)
+                    draw->AddCircle(center, scale * 10 * i, IM_COL32(90,130,170,110), 64);
+                for (const auto& e : m_emitters)
+                    draw->AddCircleFilled(point(e.position.x, e.position.z), 4.f,
+                        e.autoFire ? IM_COL32(151,180,255,255) : IM_COL32(112,112,112,255));
+                for (size_t i = 0; i < m_ambient.size(); ++i)
+                {
+                    const float angle = float(i) * kPi / 24;
+                    const bool real = m_audioEngine.IsPlaying(m_ambient[i]);
+                    draw->AddCircleFilled(point(10 * std::cos(angle), 10 * std::sin(angle)), 2.4f,
+                        real ? IM_COL32(90,235,168,255) : IM_COL32(105,112,124,255));
+                }
+                auto listener = point(m_listenerPos.x, m_listenerPos.z);
+                draw->AddLine(listener, center, IM_COL32(255,195,90,130), 1.5f);
+                draw->AddCircleFilled(listener, 5.5f, IM_COL32(255,195,90,255));
+                ImGui::TextUnformatted("Amber: listener   Blue: emitters");
+                ImGui::TextUnformatted("Green: mixed      Grey: virtual or off");
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Emitter controls"))
+            {
+                RenderEmitterTable();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
         }
-
-        ImGui::Columns(1);
     }
     ImGui::End();
+}
+
+void AudioTestScenario::RenderEmitterTable()
+{
+    ImGui::Columns(5, "emitters");
+    ImGui::SetColumnWidth(0, 100);
+    ImGui::SetColumnWidth(1, 100);
+    ImGui::SetColumnWidth(2, 80);
+    ImGui::SetColumnWidth(3, 80);
+    ImGui::SetColumnWidth(4, 60);
+
+    ImGui::Text("Label");      ImGui::NextColumn();
+    ImGui::Text("Type");       ImGui::NextColumn();
+    ImGui::Text("Pos XZ");     ImGui::NextColumn();
+    ImGui::Text("Dist");       ImGui::NextColumn();
+    ImGui::Text("Auto");       ImGui::NextColumn();
+    ImGui::Separator();
+
+    for (std::size_t i = 0; i < m_emitters.size(); ++i)
+    {
+        auto& em = m_emitters[i];
+        float dx = em.position.x - m_listenerPos.x;
+        float dz = em.position.z - m_listenerPos.z;
+        float dist = std::sqrt(dx * dx + dz * dz);
+
+        ImGui::Text("%s", em.label.c_str());          ImGui::NextColumn();
+        ImGui::Text("%s", em.intentType.c_str());     ImGui::NextColumn();
+        ImGui::Text("%.0f,%.0f", em.position.x, em.position.z); ImGui::NextColumn();
+        ImGui::Text("%.1fm", dist);                   ImGui::NextColumn();
+
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::Checkbox("##auto", &em.autoFire);
+        ImGui::PopID();
+        ImGui::NextColumn();
+    }
+
+    ImGui::Columns(1);
 }
 
 // ── Filter Stats Panel ───────────────────────────────────────────────────────
@@ -408,7 +530,7 @@ void AudioTestScenario::RenderFilterStatsPanel()
 void AudioTestScenario::RenderEventLogPanel()
 {
     ImGui::SetNextWindowPos(ImVec2(470, 280), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(380, 300), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(340, 300), ImGuiCond_FirstUseEver);
 
     if (ImGui::Begin("Audio Event Log"))
     {
@@ -420,6 +542,154 @@ void AudioTestScenario::RenderEventLogPanel()
             ImGui::TextUnformatted(it->text.c_str());
 
         ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
+void AudioTestScenario::RenderMix()
+{
+    using namespace SagaEngine::Audio;
+    ImGui::SetNextWindowPos(ImVec2(650, 10), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(425, 260), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Audio Lab | Master"))
+    {
+        const auto s = m_audioEngine.Stats();
+        ImGui::TextWrapped("%s", m_audioEngine.OutputName().c_str());
+        ImGui::Text("Physical %u / 16    Virtual %u    Paused %u", s.physical, s.virtualized, s.paused);
+        ImGui::Text("Streams %u    PCM %.2f MiB    Scheduled %u", s.streams,
+                    double(s.residentBytes) / 1048576, s.scheduled);
+        ImGui::Text("Stolen %llu    Restored %llu    Rejected %llu",
+                    (unsigned long long)s.stolen, (unsigned long long)s.promotions, (unsigned long long)s.rejected);
+        auto meter = [](const char* channel, float peak, float rms) {
+            char label[80];
+            std::snprintf(label, sizeof(label), "%s    Peak %5.1f    RMS %5.1f dBFS", channel,
+                20 * std::log10(std::max(0.00001f, peak)), 20 * std::log10(std::max(0.00001f, rms)));
+            ImGui::ProgressBar(peak, ImVec2(-1, 15), label);
+        };
+        meter("L", s.peakLeft, s.rmsLeft);
+        meter("R", s.peakRight, s.rmsRight);
+        ImGui::Text("Limiter %.1f dB    Pre-limit overs %llu", s.gainReductionDb,
+                    (unsigned long long)s.overRangeSamples);
+        if (ImGui::SliderFloat("Master", &m_master, 0, 1)) m_audioEngine.SetGlobalRTPC("MasterVolume", m_master);
+        if (ImGui::SliderFloat("Music", &m_musicGain, 0, 1)) m_audioEngine.SetGlobalRTPC("MusicVolume", m_musicGain);
+        if (ImGui::SliderFloat("Effects", &m_effects, 0, 2)) m_audioEngine.SetGlobalRTPC("EffectsVolume", m_effects);
+    }
+    ImGui::End();
+}
+
+void AudioTestScenario::RenderBank()
+{
+    using namespace SagaEngine::Audio;
+    ImGui::SetNextWindowPos(ImVec2(820, 280), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(445, 420), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Audio Lab | Playback"))
+    {
+        if (m_export.valid() && m_export.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+            m_notice = m_export.get();
+        ImGui::BeginDisabled(!m_ready);
+        const auto music = m_audioEngine.State(m_music);
+        if (music == PlaybackState::Finished)
+        {
+            if (ImGui::Button("Play music")) m_music = m_audioEngine.Play("Lab_Music");
+        }
+        else if (music == PlaybackState::Paused)
+        {
+            if (ImGui::Button("Resume music")) m_audioEngine.Resume(m_music);
+        }
+        else if (ImGui::Button("Pause music")) m_audioEngine.Pause(m_music);
+        ImGui::SameLine();
+        if (ImGui::Button("Fade 1s")) m_audioEngine.FadeOut(m_music, 1000);
+        ImGui::SameLine();
+        if (ImGui::Button("Chime in 1s"))
+            (void)m_audioEngine.PlayAt("Lab_Bell", m_audioEngine.ClockFrames() + 48000);
+        if (ImGui::Button(m_ambient.empty() ? "Add 48 spatial loops" : "Clear spatial loops"))
+        {
+            if (m_ambient.empty())
+            {
+                for (unsigned i = 0; i < 48; ++i)
+                {
+                    const auto owner = static_cast<AudioObjectId>(2000 + i);
+                    const float angle = float(i) * kPi / 24.f;
+                    AudioTransform transform;
+                    transform.position = {10 * std::cos(angle), 0, 10 * std::sin(angle)};
+                    m_audioEngine.RegisterObject(owner);
+                    m_audioEngine.SetObjectTransform(owner, transform);
+                    m_ambient.push_back(m_audioEngine.Play("Lab_Air", owner));
+                }
+            }
+            else
+            {
+                for (unsigned i = 0; i < m_ambient.size(); ++i)
+                    m_audioEngine.UnregisterObject(static_cast<AudioObjectId>(2000 + i));
+                m_ambient.clear();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("8 chimes"))
+            for (int i = 0; i < 8; ++i) (void)m_audioEngine.Play("Lab_Bell");
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        ImGui::InputText("Bank JSON", m_bankPath, sizeof(m_bankPath));
+        ImGui::BeginDisabled(!m_pendingPath.empty());
+        if (ImGui::Button("Load bank"))
+        {
+            std::error_code ec;
+            const std::string input(m_bankPath);
+            const auto file = std::filesystem::canonical(
+                std::filesystem::path(std::u8string(input.begin(), input.end())), ec);
+            if (ec) m_notice = ec.message();
+            else
+            {
+                const auto path = AudioLab::Utf8(file);
+                if (m_audioEngine.LoadBankAsync(path.c_str())) { m_pendingPath = path; m_notice.clear(); }
+                else m_notice = m_audioEngine.LastPlaybackError();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Use demo"))
+        {
+            if (!m_loadedPath.empty() && m_loadedPath != m_demoPath)
+                m_audioEngine.UnloadBank(m_loadedPath.c_str());
+            std::snprintf(m_bankPath, sizeof(m_bankPath), "%s", m_demoPath.c_str());
+            m_loadedPath = m_demoPath;
+            std::snprintf(m_event, sizeof(m_event), "Lab_Bell");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Unload custom") && !m_loadedPath.empty() && m_loadedPath != m_demoPath)
+        {
+            m_audioEngine.UnloadBank(m_loadedPath.c_str());
+            m_loadedPath = m_demoPath;
+        }
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("%s", m_pendingPath.empty() ? m_loadedPath.c_str() : "Preparing bank...");
+        ImGui::InputText("Event", m_event, sizeof(m_event));
+        if (ImGui::Button("Play event"))
+        {
+            m_audioEngine.Stop(m_preview);
+            m_preview = m_audioEngine.Play(m_event);
+            m_notice = m_preview == PlayId::kInvalid ? m_audioEngine.LastPlaybackError() : "";
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Stop event")) m_audioEngine.Stop(m_preview);
+        ImGui::Separator();
+        ImGui::InputText("Output WAV", m_wave, sizeof(m_wave));
+        ImGui::SliderInt("Seconds", &m_seconds, 1, 60);
+        ImGui::BeginDisabled(m_export.valid() || m_loadedPath.empty() || !m_pendingPath.empty());
+        if (ImGui::Button("Render event to WAV"))
+        {
+            m_notice = "Rendering...";
+            m_export = std::async(std::launch::async, [bank = m_loadedPath, name = std::string(m_event),
+                file = std::string(m_wave), duration = unsigned(m_seconds)]() -> std::string {
+                try
+                {
+                    AudioLab::Export(bank.c_str(), name.c_str(), file.c_str(), duration);
+                    return "Rendered " + file;
+                }
+                catch (const std::exception& e) { return e.what(); }
+            });
+        }
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("%s", m_notice.c_str());
     }
     ImGui::End();
 }

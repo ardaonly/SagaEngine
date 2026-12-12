@@ -13,11 +13,23 @@ namespace SagaEngine::Audio
 class MiniaudioPlayback final : public IAudioBackend
 {
 public:
-    explicit MiniaudioPlayback(bool offline);
+    explicit MiniaudioPlayback(bool offline, PlaybackConfig);
     ~MiniaudioPlayback() override;
     bool Initialize() override;
     void Shutdown() override;
     void RenderAudio() override;
+    // One outstanding bank request per engine. PollBank, dispatch or render
+    // publishes a validated bank. Old voices keep their original clip data.
+    bool LoadBankAsync(const char* path);
+    BankStatus PollBank();
+    bool Pause(AudioPlayId id);
+    bool Resume(AudioPlayId id);
+    PlaybackState State(AudioPlayId id) const;
+    PlaybackStats Stats() const;
+    // Absolute 48 kHz mix clock. Scheduled voices reserve capacity.
+    std::uint64_t ClockFrames() const;
+    AudioPlayId PlayAt(const char* event, std::uint64_t frame, AudioObjectId object = AudioObjectId::kInvalid);
+    AudioPlayId Submit(const char*, AudioObjectId, std::uint64_t, int priority);
     bool LoadBank(const char*) override;
     void UnloadBank(const char*) override;
     AudioPlayId PostEvent(const char*, AudioObjectId) override;

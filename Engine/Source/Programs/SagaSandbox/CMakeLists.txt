@@ -38,6 +38,7 @@ saga_add_program(SagaSandbox
         Private/src/Core/ScenarioRegistry.cpp
         Private/src/Scenarios/AudioTestScenario.cpp
         Private/src/Scenarios/AudioTestScenario.h
+        Private/src/Scenarios/AudioLabBank.h
         Private/src/Scenarios/DirectionalLightShadowSliceScenario.cpp
         Private/src/Scenarios/DirectionalLightShadowSliceScenario.h
         Private/src/Scenarios/First3DVerticalSliceScenario.cpp

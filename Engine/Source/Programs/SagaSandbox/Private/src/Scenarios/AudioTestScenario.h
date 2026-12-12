@@ -1,21 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-/// @file AudioTestScenario.h
-/// @brief Sandbox scenario that exercises the full audio pipeline end-to-end.
-///
-/// Layer  : Sandbox / Scenarios / Catalog
-/// Purpose: Tests every stage of the audio system:
-///   Server Event (gameplay intent) → AudioEventMapper → AudioFilter → AudioQueue → IAudioBackend
-///
-/// Features exercised:
-///   - AudioEngine initialisation with NullAudioBackend (no Wwise required)
-///   - Default mapping rules (WeaponFired, Footstep, SpellCast, EntityDied, Impact)
-///   - Custom user-registered mapping rules
-///   - AudioFilter with distance culling, dedup, cooldown, per-category limits
-///   - Live ImGui panels showing: emitter grid, filter stats, queue depth, event log
-///   - Simulated 3D emitter grid with moving listener
-
 #pragma once
-
+#include "AudioLabBank.h"
+#include <future>
 #include "SagaSandbox/Core/IScenario.h"
 
 #include <SagaEngine/Audio/AudioEngine.h>
@@ -35,9 +21,9 @@ public:
     static constexpr ScenarioDescriptor kDescriptor
     {
         .id          = "audio_test",
-        .displayName = "Audio Pipeline Test",
+        .displayName = "Audio Lab",
         .category    = "Audio",
-        .description = "Exercises the full audio pipeline: intent mapping, filtering, queue, backend dispatch.",
+        .description = "Audition banks, monitor the stereo mix and stress physical and virtual voices.",
     };
 
     AudioTestScenario()  = default;
@@ -50,6 +36,7 @@ public:
         return kDescriptor;
     }
 
+    void OnAttach(const ScenarioContext& ctx) override { m_offline = ctx.renderBackend == nullptr; }
     [[nodiscard]] bool OnInit()                          override;
     void               OnUpdate(float dt, uint64_t tick) override;
     void               OnShutdown()                      override;
@@ -59,13 +46,28 @@ private:
     // ── ImGui panels ──────────────────────────────────────────────────────────
 
     void RenderEmitterPanel();
+    void RenderEmitterTable();
     void RenderFilterStatsPanel();
     void RenderEventLogPanel();
     void RenderControlPanel();
 
     // ── Audio engine ──────────────────────────────────────────────────────────
 
+    AudioLab::DemoBank m_demo;
     SagaEngine::Audio::AudioEngine m_audioEngine;
+    using PlayId = SagaEngine::Audio::AudioPlayId;
+    PlayId m_music{}, m_preview{};
+    std::vector<PlayId> m_ambient;
+    std::string m_demoPath, m_notice, m_loadedPath, m_pendingPath;
+    char m_bankPath[1024]{}, m_event[128]{"Lab_Bell"}, m_wave[1024]{"audio-preview.wav"};
+    std::future<std::string> m_export;
+    bool m_offline = false, m_ready = false;
+    float m_master = 0.45f, m_effects = 1, m_musicGain = 0.75f, m_spamCredit = 0;
+    double m_frames = 0;
+    int m_seconds = 6;
+    void RenderMix();
+    void RenderBank();
+    void AdvanceOffline(float dt);
 
     // ── Simulated 3D world ────────────────────────────────────────────────────
 

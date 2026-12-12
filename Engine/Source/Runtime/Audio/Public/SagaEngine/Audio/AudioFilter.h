@@ -17,6 +17,7 @@
 #include "SagaEngine/Audio/AudioEvent.h"
 
 #include <cstdint>
+#include <deque>
 #include <unordered_map>
 #include <vector>
 
@@ -37,6 +38,9 @@ struct AudioFilterConfig
     float           cullDistance     = kDefaultCullDistance;
     std::uint32_t   globalMaxPerFrame = kMaxConcurrentVoices;
     std::vector<CategoryLimit> categoryLimits;
+    // Zero keeps legacy per-frame admission. Otherwise the same category
+    // ceiling also applies to this rolling interval across updates.
+    float categoryWindowMs = 0.f;
 };
 
 /// Per-frame statistics after filtering.
@@ -56,7 +60,7 @@ public:
     AudioFilter() = default;
     explicit AudioFilter(const AudioFilterConfig& cfg) : m_config(cfg) {}
 
-    void SetConfig(const AudioFilterConfig& cfg) { m_config = cfg; }
+    void SetConfig(const AudioFilterConfig& cfg) { m_config = cfg; m_windows.clear(); }
 
     /// Filter a batch in-place.  Returns the stats for this frame.
     AudioFilterStats Filter(AudioEventBatch& batch);
@@ -75,6 +79,7 @@ private:
 
     /// Tracks last-play time per dedupKey for cooldown enforcement.
     std::unordered_map<std::uint64_t, double> m_cooldownTimers;
+    std::unordered_map<AudioCategory, std::deque<double>> m_windows;
     double m_clockMs = 0.0;
     double m_lastPruneMs = 0.0;
 };

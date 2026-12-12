@@ -5,6 +5,7 @@ saga_add_runtime_module(Audio
     SOURCES
         Private/SagaEngine/Audio/MiniaudioPlayback.cpp
         Private/SagaEngine/Audio/MiniaudioPlayback.h
+        Private/SagaEngine/Audio/MasterOutput.h
         Private/SagaEngine/Audio/AudioEngine.cpp
         Private/SagaEngine/Audio/AudioEventMapper.cpp
         Private/SagaEngine/Audio/AudioFilter.cpp
@@ -28,11 +29,7 @@ saga_register_module_tests(Audio
         Tests/AudioPipelineTests.cpp
         Tests/PcmMixerTests.cpp
         Tests/MiniaudioEngineTests.cpp
+        Tests/PlaybackRuntimeTests.cpp
     PRIVATE_DEPS miniaudio::miniaudio
     LABELS unit runtime audio
 )
-
-# Small audio-only player for auditioning banks or rendering them without a device.
-add_executable(SagaAudioPlay EXCLUDE_FROM_ALL "${SAGA_ROOT}/Tools/Audio/SagaAudioPlay.cpp")
-target_compile_features(SagaAudioPlay PRIVATE cxx_std_20)
-target_link_libraries(SagaAudioPlay PRIVATE SagaEngine miniaudio::miniaudio)

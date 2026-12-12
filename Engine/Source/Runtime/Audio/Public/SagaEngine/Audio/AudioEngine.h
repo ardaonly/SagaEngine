@@ -36,6 +36,7 @@ struct AudioEngineConfig
     bool              useNullBackend = false;   ///< true = silent (headless / tests).
     std::size_t queueCapacity = AudioQueue::DefaultCapacity;
     bool offlineOutput = false; ///< Caller pulls stereo float PCM at 48000 Hz.
+    PlaybackConfig playback{};
 };
 
 class AudioEngine
@@ -51,6 +52,17 @@ public:
 
     // Control calls must be serialized with Initialize/Shutdown.
     // Bank and event names are UTF-8. A play ID addresses one instance.
+    // One outstanding bank request per engine. PollBank, dispatch or render
+    // publishes a validated bank. Old voices keep their original clip data.
+    bool LoadBankAsync(const char* path);
+    BankStatus PollBank();
+    bool Pause(AudioPlayId id);
+    bool Resume(AudioPlayId id);
+    PlaybackState State(AudioPlayId id) const;
+    PlaybackStats Stats() const;
+    // Absolute 48 kHz mix clock. Scheduled voices reserve capacity.
+    std::uint64_t ClockFrames() const;
+    AudioPlayId PlayAt(const char* event, std::uint64_t frame, AudioObjectId object = AudioObjectId::kInvalid);
     bool LoadBank(const char* path);
     void UnloadBank(const char* path);
     [[nodiscard]] AudioPlayId Play(const char* event, AudioObjectId object = AudioObjectId::kInvalid);

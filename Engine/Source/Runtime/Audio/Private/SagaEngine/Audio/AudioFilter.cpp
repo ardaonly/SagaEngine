@@ -54,6 +54,18 @@ AudioFilterStats AudioFilter::Filter(AudioEventBatch& batch)
             ++stats.culledLimit;
             continue;
         }
+        if (!critical && m_config.categoryWindowMs > 0)
+        {
+            auto& recent = m_windows[event.category];
+            while (!recent.empty() && m_clockMs - recent.front() >= m_config.categoryWindowMs)
+                recent.pop_front();
+            if (recent.size() >= policy.maxPerFrame)
+            {
+                ++stats.culledLimit;
+                continue;
+            }
+            recent.push_back(m_clockMs);
+        }
         ++count;
         if (event.dedupKey != 0)
             acceptedKeys.insert(event.dedupKey);
@@ -86,6 +98,7 @@ void AudioFilter::Tick(float dtMs)
 
 void AudioFilter::ResetCooldowns()
 {
+    m_windows.clear();
     m_cooldownTimers.clear();
     m_clockMs = 0.0;
     m_lastPruneMs = 0.0;

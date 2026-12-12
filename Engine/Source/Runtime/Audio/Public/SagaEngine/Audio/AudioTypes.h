@@ -123,4 +123,22 @@ constexpr std::uint32_t kMaxConcurrentVoices  = 64;
 constexpr std::uint32_t kMaxAudioObjects      = 4096;
 constexpr float         kDefaultCullDistance   = 100.f;
 
+enum class PlaybackState { Finished, Scheduled, Playing, Virtual, Paused, FadingOut };
+enum class BankStatus { Idle, Loading, Ready, Failed, Cancelled };
+
+struct PlaybackConfig
+{
+    std::uint32_t physicalVoices = kMaxConcurrentVoices;
+    std::uint32_t logicalVoices = 1024;
+    std::uint32_t maxStreams = 16; // Includes prepared streams.
+    std::uint64_t residentBytes = 64ull * 1024 * 1024;
+    float limiterCeiling = 0.95f;
+};
+
+struct PlaybackStats
+{
+    std::uint32_t physical{}, virtualized{}, paused{}, scheduled{}, streams{};
+    std::uint64_t residentBytes{}, rejected{}, stolen{}, promotions{}, overRangeSamples{};
+    float peakLeft{}, peakRight{}, rmsLeft{}, rmsRight{}, gainReductionDb{};
+};
 } // namespace SagaEngine::Audio
