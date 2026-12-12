@@ -107,7 +107,8 @@ void RuntimePhysicsSession::Sync(const double fixedDelta)
         const RuntimeEntityDefinition* entity = i < entities.size() ? &entities[i] : nullptr;
         const SagaEngine::Math::Transform* live = entity != nullptr ? world_.LocalTransform(i) : nullptr;
         const bool simulated = live != nullptr && world_.IsActive(i) &&
-            entity->collider.has_value() && !entity->parentEntityId.has_value();
+            entity->collider.has_value() &&
+            !world_.Script().Parent(RuntimeWorld::HandleAt(i)).IsValid();
         const auto drop = [&]
         {
             if (proxy.body != BodyId::kInvalid) physics.RemoveBody(proxy.body);

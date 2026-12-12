@@ -319,6 +319,35 @@ TEST(RuntimeScriptSessionTests, DestroyingAParentDestroysItsChildren)
     EXPECT_TRUE(world.Handle("tree").IsValid());
 }
 
+TEST(RuntimeTriggerSessionTests, TriggerFollowsParentMotionAndLiveDetach)
+{
+    Play::RuntimeSceneArtifact scene;
+    Play::RuntimeSceneEntity zone;
+    zone.entityId = "zone";
+    zone.parentEntityId = "lift";
+    zone.triggerVolume.emplace().acceptedCategory = "player";
+    Play::RuntimeSceneEntity player;
+    player.entityId = "player";
+    player.triggerParticipant.emplace().category = "player";
+    player.transform.position[0] = 10.0;
+    scene.entities = {zone, player, {.entityId = "lift"}};
+    RuntimeWorld world(scene);
+    AcceptingNamedActionTarget target;
+    Play::ScriptEventBindingDispatcher dispatcher(target);
+    ASSERT_TRUE(dispatcher.Build(scene).empty());
+    RuntimeTriggerSession triggers(world, dispatcher);
+    ASSERT_TRUE(triggers.Tick().empty());
+    EXPECT_EQ(triggers.OverlapCount(), 0u);
+    ASSERT_TRUE(world.Script().SetPosition(world.Handle("lift"), {10, 0, 0}).Succeeded());
+    EXPECT_FLOAT_EQ(world.WorldTransforms().at(0).position.x, 10);
+    ASSERT_TRUE(triggers.Tick().empty());
+    EXPECT_EQ(triggers.OverlapCount(), 1u);
+    ASSERT_TRUE(world.Script().ClearParent(world.Handle("zone")));
+    EXPECT_FLOAT_EQ(world.WorldTransforms().at(0).position.x, 0);
+    ASSERT_TRUE(triggers.Tick().empty());
+    EXPECT_EQ(triggers.OverlapCount(), 0u);
+}
+
 TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)
 {
     class Recorder final : public Play::INamedActionTarget

@@ -47,6 +47,25 @@ public:
     ScriptVector3 velocity{};
 };
 
+TEST(WorldStateScriptWorldTests, ParentAndDestructionFollowLiveEcsLinks)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto child = world.AddEntity("seat", "Seat");
+    const auto parent = world.AddEntity("car", "Car");
+    ASSERT_TRUE(world.SetPosition(parent, {5, 0, 0}).Succeeded());
+    ASSERT_TRUE(state.SetParent(*world.EcsEntity(child), *world.EcsEntity(parent)));
+    EXPECT_EQ(world.Parent(child).value, parent.value);
+    ASSERT_TRUE(world.ClearParent(child, ECS::ReparentMode::KeepWorld));
+    EXPECT_FLOAT_EQ(world.GetPosition(child).position.x, 5);
+    ASSERT_TRUE(world.SetParent(child, parent, ECS::ReparentMode::KeepWorld));
+    EXPECT_FLOAT_EQ(world.GetPosition(child).position.x, 0);
+    ASSERT_TRUE(state.ClearParent(*world.EcsEntity(child)));
+    ASSERT_TRUE(world.DestroyEntity(parent).Succeeded());
+    EXPECT_FALSE(world.IsDestroyed(child));
+    EXPECT_FALSE(world.Parent(child).IsValid());
+}
+
 TEST(WorldStateScriptWorldTests, EntitiesAreWorldStateEntitiesWithStandardComponents)
 {
     Simulation::WorldState state;

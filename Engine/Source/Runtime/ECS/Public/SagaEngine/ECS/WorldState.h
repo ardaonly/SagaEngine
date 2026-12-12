@@ -26,6 +26,7 @@
 #include "SagaEngine/ECS/Archetype.h"
 #include "SagaEngine/ECS/ComponentRegistry.h"
 #include "SagaEngine/ECS/Entity.h"
+#include "SagaEngine/Math/Transform.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -34,6 +35,7 @@
 #include <new>
 #include <optional>
 #include <utility>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <unordered_map>
@@ -106,6 +108,8 @@ struct ComponentBlock
     std::unordered_map<EntityId, uint32_t>  entityToSlot; ///< EntityId → slot index.
 };
 
+enum class ReparentMode { KeepLocal, KeepWorld };
+
 /// Authoritative entity-component world snapshot for one simulation tick.
 class WorldState
 {
@@ -149,8 +153,20 @@ public:
     /// Destroy only the entity this handle refers to.
     [[nodiscard]] bool DestroyEntity(EntityHandle handle);
 
-    /// For immediate operations on a known local ID.
+    /// Single-entity removal detaches children, retaining their local transforms.
     void DestroyEntity(EntityId id);
+
+    /// Parent links belong to this world. TransformComponent always stores local TRS.
+    [[nodiscard]] EntityHandle Parent(EntityHandle child) const noexcept;
+    [[nodiscard]] std::vector<EntityHandle> Children(EntityHandle parent) const;
+    [[nodiscard]] bool SetParent(EntityHandle child, EntityHandle parent,
+                                 ReparentMode mode = ReparentMode::KeepLocal);
+    [[nodiscard]] bool ClearParent(EntityHandle child, ReparentMode mode = ReparentMode::KeepLocal);
+    [[nodiscard]] bool DestroySubtree(EntityHandle root);
+
+    /// A node without a transform acts as an identity group.
+    [[nodiscard]] std::optional<Math::Transform> WorldTransform(EntityHandle entity) const;
+    [[nodiscard]] std::unordered_map<EntityId, Math::Transform> WorldTransforms() const;
 
     /// Return true if the entity exists in this state.
     [[nodiscard]] bool IsAlive(EntityId id) const noexcept;
@@ -278,12 +294,18 @@ public:
 private:
     // ─── Entity storage ────────────────────────────────────────────────────────
 
+    bool ChangeParent(EntityHandle child, EntityId parent, ReparentMode mode);
+    void Unlink(EntityId child);
+    Math::Transform LocalOrIdentity(EntityId id) const;
+
     static uint64_t NextWorldId() noexcept;
     void SwapStorage(WorldState& other) noexcept;
 
     // two worlds can have the same door with the same id
     // keep this local so both still get the same save and hash - arda
     uint64_t m_worldId{NextWorldId()};
+    std::unordered_map<EntityId, EntityId> m_parents;
+    std::unordered_map<EntityId, std::set<EntityId>> m_children;
     std::unordered_set<EntityId>   m_alive;    ///< Fast alive-check.
     // Values beyond UINT16_MAX retire a slot instead of reviving generation zero.
     std::unordered_map<EntityId, uint32_t> m_versions;
@@ -309,6 +331,7 @@ private:
 
     static constexpr uint32_t kMagic   = 0x47415357u; ///< "WSAG" little-endian.
     static constexpr uint16_t kVersion = 1u;
+    static constexpr uint16_t kHierarchyVersion = 2u;
 };
 
 // ─── Template implementations ─────────────────────────────────────────────────

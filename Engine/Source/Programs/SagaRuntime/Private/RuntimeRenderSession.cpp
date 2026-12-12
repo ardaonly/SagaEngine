@@ -122,32 +122,6 @@ struct RuntimeRenderSession::Impl
         }
         return !meshes.empty() && !materials.empty();
     }
-
-    /// World transform of every entity, by entity id. A destroyed entity has
-    /// no transform left and counts as identity; its children are destroyed
-    /// with it, so nothing drawn depends on that.
-    std::map<std::string, SagaEngine::Math::Transform> WorldTransforms() const
-    {
-        const auto& entities = world.Definitions();
-        std::map<std::string, std::size_t> byId;
-        for (std::size_t index = 0; index < entities.size(); ++index)
-            byId.emplace(entities[index].entityId, index);
-        std::map<std::string, SagaEngine::Math::Transform> result;
-        const auto resolve = [&](const auto& self, const std::size_t index)
-            -> SagaEngine::Math::Transform
-        {
-            const auto& entity = entities[index];
-            if (const auto found = result.find(entity.entityId); found != result.end()) return found->second;
-            const auto* local = world.LocalTransform(index);
-            auto value = local != nullptr ? *local : SagaEngine::Math::Transform::Identity();
-            if (entity.parentEntityId)
-                value = self(self, byId.at(*entity.parentEntityId)).CombineWith(value);
-            result.emplace(entity.entityId, value);
-            return value;
-        };
-        for (std::size_t index = 0; index < entities.size(); ++index) (void)resolve(resolve, index);
-        return result;
-    }
 };
 
 RuntimeRenderSession::RuntimeRenderSession(RuntimeWorld& world,
@@ -317,14 +291,15 @@ bool RuntimeRenderSession::RenderFrame(
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return true;
     }
-    const auto transforms = impl_->WorldTransforms();
     SagaEngine::Render::Scene::RenderView view;
     view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
     std::uint32_t nextEntity = 0;
     const auto& world = impl_->world;
+    const auto transforms = world.WorldTransforms();
     const auto& entities = world.Definitions();
     const RuntimeEntityDefinition* cameraEntity = nullptr;
-    const RuntimeEntityDefinition* lightEntity = nullptr;
+    std::size_t cameraIndex = 0;
+    std::size_t lightIndex = 0;
     const SagaEngine::ECS::DirectionalLightComponent* directional = nullptr;
     for (std::size_t index = 0; index < entities.size(); ++index)
     {
@@ -332,27 +307,31 @@ bool RuntimeRenderSession::RenderFrame(
         // A destroyed entity is neither a camera nor a light any more.
         if (world.IsDestroyed(index)) continue;
         const bool active = world.IsActive(index);
-        if (entity.primaryCamera) cameraEntity = &entity;
+        if (entity.primaryCamera)
+        {
+            cameraEntity = &entity;
+            cameraIndex = index;
+        }
         if (const auto* light = world.DirectionalLight(index))
         {
-            lightEntity = &entity;
+            lightIndex = index;
             directional = light;
         }
         if (const auto* local = world.LocalLight(index); active && local != nullptr)
-            AddLocalLight(view, *local, transforms.at(entity.entityId));
+            AddLocalLight(view, *local, transforms[index]);
         if (!active || !world.IsVisible(index) || !entity.meshRenderer) continue;
         SagaEngine::Render::Scene::DrawItem item;
         item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
         item.mesh = impl_->meshes.at(entity.meshRenderer->mesh.logicalId);
         item.material = impl_->materials.at(entity.meshRenderer->material.logicalId);
-        item.model = SagaEngine::Math::Mat4::FromTransform(transforms.at(entity.entityId));
+        item.model = SagaEngine::Math::Mat4::FromTransform(transforms[index]);
         const auto tint = world.Tint(index);
         for (std::size_t channel = 0; channel < 4; ++channel)
             item.tint[channel] = tint[channel];
         view.drawItems.push_back(item);
     }
     if (!cameraEntity) return impl_->Fail("Runtime.Render.PrimaryCameraMissing");
-    const auto& transform = transforms.at(cameraEntity->entityId);
+    const auto& transform = transforms[cameraIndex];
     SagaEngine::Render::Scene::Camera camera;
     camera.position = transform.position;
     const auto forward = transform.rotation.Rotate({0.0f, 0.0f, -1.0f});
@@ -365,9 +344,9 @@ bool RuntimeRenderSession::RenderFrame(
         static_cast<float>(cameraEntity->nearClip), static_cast<float>(cameraEntity->farClip));
     camera.RecomputeViewProj();
     camera.RecomputeFrustum();
-    if (lightEntity)
+    if (directional)
     {
-        const auto& lightTransform = transforms.at(lightEntity->entityId);
+        const auto& lightTransform = transforms[lightIndex];
         view.lighting.directionalEnabled = true;
         view.lighting.shadowsEnabled = directional->castsShadows;
         view.lighting.shadow = SagaEngine::Render::Scene::MakeGameShadowSettings();

@@ -35,6 +35,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace SagaEngine::Scripting
@@ -79,11 +80,12 @@ public:
     /// If the existing binding is live it keeps the stable ID.
     ScriptEntityHandle AddEntity(std::string stableId, std::string name);
 
-    /// Makes `parent` the parent of `child`, so destroying the parent
-    /// destroys the child as well. False when either is not live, they are
-    /// the same entity, or `child` is an ancestor of `parent`.
-    bool SetParent(ScriptEntityHandle child, ScriptEntityHandle parent);
-    /// Parent of a handle, destroyed entities included; invalid for none.
+    /// Link live entities in the ECS hierarchy. Cycles are rejected.
+    bool SetParent(ScriptEntityHandle child, ScriptEntityHandle parent,
+                   ECS::ReparentMode mode = ECS::ReparentMode::KeepLocal);
+    bool ClearParent(ScriptEntityHandle child,
+                     ECS::ReparentMode mode = ECS::ReparentMode::KeepLocal);
+    /// Returns an invalid handle if the parent has no live script binding.
     [[nodiscard]] ScriptEntityHandle Parent(ScriptEntityHandle entity) const noexcept;
 
     /// Called after each entity a script creates, with its handle.
@@ -183,16 +185,13 @@ private:
         ECS::EntityHandle ecs;
         std::string stableId;
         std::string name;
-        ScriptEntityHandle parent;
-        bool destroyed = false;
     };
-
-    void Destroy(std::size_t index);
 
     [[nodiscard]] const EntityBinding* Live(ScriptEntityHandle entity) const noexcept;
 
     Simulation::WorldState& world_;
     std::vector<EntityBinding> entities_;  ///< Index is handle value - 1.
+    std::unordered_map<ECS::EntityId, ScriptEntityHandle> byEcsId_;
     std::map<std::string, ScriptEntityHandle, std::less<>> byStableId_;
     std::function<void(ScriptEntityHandle)> entityCreated_;
     ISagaScriptPhysicsPort* physics_ = nullptr;

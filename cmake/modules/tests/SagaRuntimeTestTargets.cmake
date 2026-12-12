@@ -418,6 +418,9 @@
             ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/ComponentRegistration.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/ComponentRegistry.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/WorldState.cpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/Hierarchy.cpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/Math/Private/SagaEngine/Math/Quat.cpp
+            ${SAGA_ROOT}/Engine/Source/Runtime/Math/Private/SagaEngine/Math/Vec3.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHost.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCallbacks.cpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCoreClr.cpp

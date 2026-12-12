@@ -34,7 +34,6 @@ struct RuntimeEntityDefinition
 {
     std::string entityId;
     std::string name;
-    std::optional<std::string> parentEntityId;
     std::optional<SagaRuntime::Play::RuntimeMeshRenderer> meshRenderer;
     std::optional<SagaRuntime::Play::RuntimeScriptBehavior> scriptBehavior;
     std::vector<SagaRuntime::Play::RuntimeScriptActionBinding> actionBindings;
@@ -95,6 +94,8 @@ public:
     [[nodiscard]] bool IsVisible(std::size_t index) const;
     /// Local transform; nullptr for a destroyed entity.
     [[nodiscard]] const SagaEngine::Math::Transform* LocalTransform(std::size_t index) const;
+    /// World transforms in definition order. Destroyed slots hold identity.
+    [[nodiscard]] std::vector<SagaEngine::Math::Transform> WorldTransforms() const;
     [[nodiscard]] std::array<float, 4> Tint(std::size_t index) const;
     [[nodiscard]] const SagaEngine::ECS::DirectionalLightComponent* DirectionalLight(
         std::size_t index) const;

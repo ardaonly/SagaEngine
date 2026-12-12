@@ -60,6 +60,27 @@ TEST(RuntimePhysicsSessionTests, DynamicCrateFallsAndRestsOnStaticFloor)
     EXPECT_NEAR(Height(world, "floor"), -0.5, 1e-6);
 }
 
+TEST(RuntimePhysicsSessionTests, OnlyLiveRootsAreSimulatedAfterReparenting)
+{
+    Play::RuntimeSceneArtifact scene;
+    auto crate = Crate("crate", 3.0);
+    crate.parentEntityId = "floor";
+    scene.entities = {crate, Floor()};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    const auto handle = world.Handle("crate");
+    physics.Tick(kStep);
+    EXPECT_EQ(physics.BodyCount(), 1u);
+    EXPECT_FLOAT_EQ(world.WorldTransforms().at(0).position.y, 2.5f);
+    ASSERT_TRUE(world.Script().ClearParent(handle, SagaEngine::ECS::ReparentMode::KeepWorld));
+    EXPECT_DOUBLE_EQ(Height(world, "crate"), 2.5);
+    physics.Tick(kStep);
+    EXPECT_EQ(physics.BodyCount(), 2u);
+    ASSERT_TRUE(world.Script().SetParent(handle, world.Handle("floor")));
+    physics.Tick(kStep);
+    EXPECT_EQ(physics.BodyCount(), 1u);
+}
+
 TEST(RuntimePhysicsSessionTests, ScriptMovesAndCommandsReachTheBody)
 {
     Play::RuntimeSceneArtifact scene;

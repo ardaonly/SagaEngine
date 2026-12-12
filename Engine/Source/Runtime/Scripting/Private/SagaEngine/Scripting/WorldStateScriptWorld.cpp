@@ -93,25 +93,33 @@ ScriptEntityHandle WorldStateScriptWorld::AddEntity(std::string stableId, std::s
     auto [slot, inserted] = byStableId_.try_emplace(stableId, handle);
     if (!inserted && !Live(slot->second))
         slot->second = handle;
-    entities_.push_back({ecs, std::move(stableId), std::move(name), {}, false});
+    entities_.push_back({ecs, std::move(stableId), std::move(name)});
+    byEcsId_.insert_or_assign(ecs.id, handle);
     return handle;
 }
 
 bool WorldStateScriptWorld::SetParent(
-    const ScriptEntityHandle child, const ScriptEntityHandle parent)
+    const ScriptEntityHandle child, const ScriptEntityHandle parent, const ECS::ReparentMode mode)
 {
-    if (Live(child) == nullptr || Live(parent) == nullptr || child.value == parent.value)
-        return false;
-    for (auto ancestor = parent; ancestor.IsValid(); ancestor = Parent(ancestor))
-        if (ancestor.value == child.value) return false;
-    entities_[child.value - 1].parent = parent;
-    return true;
+    const auto c = EcsEntity(child);
+    const auto p = EcsEntity(parent);
+    return c && p && world_.SetParent(*c, *p, mode);
+}
+
+bool WorldStateScriptWorld::ClearParent(const ScriptEntityHandle child, const ECS::ReparentMode mode)
+{
+    const auto ecs = EcsEntity(child);
+    return ecs && world_.ClearParent(*ecs, mode);
 }
 
 ScriptEntityHandle WorldStateScriptWorld::Parent(const ScriptEntityHandle entity) const noexcept
 {
-    if (entity.value == 0 || entity.value > entities_.size()) return {};
-    return entities_[entity.value - 1].parent;
+    const auto* binding = Live(entity);
+    if (!binding) return {};
+    const auto parent = world_.Parent(binding->ecs);
+    const auto it = byEcsId_.find(parent.id);
+    if (it == byEcsId_.end() || EcsEntity(it->second) != parent) return {};
+    return it->second;
 }
 
 ScriptEntityHandle WorldStateScriptWorld::Find(const std::string_view stableId) const
@@ -143,7 +151,7 @@ const WorldStateScriptWorld::EntityBinding* WorldStateScriptWorld::Live(
 {
     if (entity.value == 0 || entity.value > entities_.size()) return nullptr;
     const auto& binding = entities_[entity.value - 1];
-    return !binding.destroyed && world_.IsValid(binding.ecs) ? &binding : nullptr;
+    return world_.IsValid(binding.ecs) ? &binding : nullptr;
 }
 
 std::optional<ECS::EntityHandle> WorldStateScriptWorld::EcsEntity(
@@ -182,20 +190,9 @@ ScriptEntityCreateResult WorldStateScriptWorld::FindEntity(const std::string& st
 
 ScriptHostOperationResult WorldStateScriptWorld::DestroyEntity(const ScriptEntityHandle entity)
 {
-    if (Live(entity) == nullptr) return InvalidEntity(entity, "DestroyEntity");
-    Destroy(static_cast<std::size_t>(entity.value - 1));
+    const auto ecs = EcsEntity(entity);
+    if (!ecs || !world_.DestroySubtree(*ecs)) return InvalidEntity(entity, "DestroyEntity");
     return Succeeded();
-}
-
-void WorldStateScriptWorld::Destroy(const std::size_t index)
-{
-    auto& binding = entities_[index];
-    if (binding.destroyed) return;
-    binding.destroyed = true;
-    (void)world_.DestroyEntity(binding.ecs);
-    // Children were added after or before their parent; check every entity.
-    for (std::size_t child = 0; child < entities_.size(); ++child)
-        if (entities_[child].parent.value == index + 1) Destroy(child);
 }
 
 // ── Transform ──────────────────────────────────────────────────────────────

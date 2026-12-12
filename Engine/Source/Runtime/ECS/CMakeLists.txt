@@ -11,6 +11,7 @@ saga_add_runtime_module(ECS
         Private/SagaEngine/ECS/ComponentRegistry.cpp
         Private/SagaEngine/ECS/ComponentSerializerRegistry.cpp
         Private/SagaEngine/ECS/Entity.cpp
+        Private/SagaEngine/ECS/Hierarchy.cpp
         Private/SagaEngine/ECS/ParallelSystemExecutor.cpp
         Private/SagaEngine/ECS/Query.cpp
         Private/SagaEngine/ECS/System.cpp
@@ -41,6 +42,7 @@ saga_register_module_tests(ECS
     SOURCES
         Tests/ArchetypeMigrationTests.cpp
         Tests/ComponentStorageTests.cpp
+        Tests/HierarchyTests.cpp
         Tests/QueryTests.cpp
     LABELS unit runtime ecs
 )

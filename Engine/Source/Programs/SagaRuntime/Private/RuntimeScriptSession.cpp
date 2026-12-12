@@ -32,7 +32,7 @@ namespace
 
 [[nodiscard]] RuntimeEntityDefinition DefinitionOf(const Play::RuntimeSceneEntity& entity)
 {
-    return {entity.entityId, entity.name, entity.parentEntityId, entity.meshRenderer,
+    return {entity.entityId, entity.name, entity.meshRenderer,
             entity.scriptBehavior, entity.actionBindings, entity.triggerParticipant,
             entity.triggerVolume, entity.eventBindings, entity.rigidBody, entity.collider,
             entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip};
@@ -68,7 +68,7 @@ RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
     // Parents are linked once every entity exists, so a child may come
     // before its parent in the scene; destroying a parent destroys its children.
     for (std::size_t index = 0; index < definitions_.size(); ++index)
-        if (const auto& parent = definitions_[index].parentEntityId)
+        if (const auto& parent = scene.entities[index].parentEntityId)
             (void)script_.SetParent(HandleAt(index), script_.Find(*parent));
     // Entities scripts create get a bare definition: an id and a name.
     script_.SetEntityCreatedListener([this](const Scripting::ScriptEntityHandle handle)
@@ -103,6 +103,16 @@ const SagaEngine::Math::Transform* RuntimeWorld::LocalTransform(const std::size_
 {
     const auto* transform = script_.Get<SagaEngine::ECS::TransformComponent>(HandleAt(index));
     return transform != nullptr ? &transform->transform : nullptr;
+}
+
+std::vector<SagaEngine::Math::Transform> RuntimeWorld::WorldTransforms() const
+{
+    const auto live = state_.WorldTransforms();
+    std::vector<SagaEngine::Math::Transform> result(definitions_.size());
+    for (std::size_t i = 0; i < definitions_.size(); ++i)
+        if (const auto entity = script_.EcsEntity(HandleAt(i)))
+            result[i] = live.at(entity->id);
+    return result;
 }
 
 std::array<float, 4> RuntimeWorld::Tint(const std::size_t index) const
