@@ -14,6 +14,7 @@ saga_add_runtime_module(Math
         Private/SagaEngine/Math/ConvexQuery.cpp
         Private/SagaEngine/Math/MathGLMBridge.cpp
         Private/SagaEngine/Math/Quat.cpp
+        Private/SagaEngine/Math/Spline3.cpp
         Private/SagaEngine/Math/Transform.cpp
         Private/SagaEngine/Math/TriangleBvh.cpp
         Private/SagaEngine/Math/Vec3.cpp
@@ -30,6 +31,7 @@ saga_add_runtime_module(Math
         Public/SagaEngine/Math/ConvexQuery.h
         Public/SagaEngine/Math/GeometryBatch.h
         Public/SagaEngine/Math/CubicCurve3.h
+        Public/SagaEngine/Math/Spline3.h
         Public/SagaEngine/Math/Math.h
         Public/SagaEngine/Math/MathConstants.h
         Public/SagaEngine/Math/MathGLMBridge.h
@@ -52,6 +54,7 @@ saga_register_module_tests(Math
         Tests/OrientedBoxTests.cpp
         Tests/ConvexQueryTests.cpp
         Tests/RoundShapeTests.cpp
+        Tests/Spline3Tests.cpp
         Tests/TriangleBvhTests.cpp
         Tests/Vec3Tests.cpp
     LABELS unit runtime math
