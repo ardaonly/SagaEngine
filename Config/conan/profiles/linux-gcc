@@ -18,4 +18,4 @@ qt/*:shared=True
 [buildenv]
 CC=gcc
 CXX=g++
-SCCACHE_DIR=${profile_dir:../../cache/sccache}
+SCCACHE_DIR={{ os.path.normpath(os.path.join(profile_dir, "../../../cache/sccache")) }}

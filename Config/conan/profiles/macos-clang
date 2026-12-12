@@ -10,7 +10,7 @@ build_type=RelWithDebInfo
 
 [conf]
 tools.cmake.cmaketoolchain:generator=Ninja
-core.cache:storage_path=${profile_dir:../../cache/conan}
+core.cache:storage_path={{ os.path.normpath(os.path.join(profile_dir, "../../../cache/conan")) }}
 
 [options]
 *:shared=False
@@ -20,4 +20,4 @@ qt/*:shared=True
 [buildenv]
 CC=clang
 CXX=clang++
-SCCACHE_DIR=${profile_dir:../../cache/sccache}
+SCCACHE_DIR={{ os.path.normpath(os.path.join(profile_dir, "../../../cache/sccache")) }}
