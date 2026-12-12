@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <string_view>
 #include <type_traits>
+#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -68,12 +69,12 @@ void InputActionMap::Bind(InputActionId action, InputChord chord, bool consumeIn
     m_bindings.push_back(InputBinding{ action, std::move(chord), consumeInput });
 }
 
-bool InputActionMap::BindExclusive(InputActionId action, InputChord chord)
+bool InputActionMap::BindExclusive(InputActionId action, InputChord chord, bool consumeInput)
 {
     if (std::any_of(m_bindings.begin(), m_bindings.end(),
         [&](const InputBinding& binding) { return ChordsEqual(binding.chord, chord); }))
         return false;
-    Bind(action, std::move(chord));
+    Bind(action, std::move(chord), consumeInput);
     return true;
 }
 
@@ -108,30 +109,63 @@ bool InputActionMap::LoadFromConfig(std::string_view /*configText*/)
 
 // ─── Stack Resolution ────────────────────────────────────────────────────────
 
-void InputActionMapStack::Push(std::shared_ptr<InputActionMap> map)
+void InputActionMapStack::Sort()
 {
-    m_stack.push_back(std::move(map));
+    std::sort(m_stack.begin(), m_stack.end(), [](const Layer& a, const Layer& b)
+    {
+        return std::tie(a.priority, a.activation) < std::tie(b.priority, b.activation);
+    });
+}
+
+void InputActionMapStack::Push(std::shared_ptr<InputActionMap> map, int priority, bool exclusive)
+{
+    if (!map) return;
+    m_stack.push_back({std::move(map), priority, exclusive, ++m_revision});
+    Sort();
+}
+
+bool InputActionMapStack::SetPriority(std::string_view name, int priority)
+{
+    const auto layer = std::find_if(m_stack.rbegin(), m_stack.rend(),
+        [name](const Layer& item) { return item.map->GetName() == name; });
+    if (layer == m_stack.rend()) return false;
+    if (layer->priority != priority)
+    {
+        layer->priority = priority;
+        ++m_revision;
+        Sort();
+    }
+    return true;
+}
+
+bool InputActionMapStack::Contains(std::string_view name) const
+{
+    return std::any_of(m_stack.begin(), m_stack.end(),
+        [name](const Layer& item) { return item.map->GetName() == name; });
+}
+
+bool InputActionMapStack::HasExclusiveLayer() const
+{
+    return std::any_of(m_stack.begin(), m_stack.end(),
+        [](const Layer& item) { return item.exclusive; });
 }
 
 void InputActionMapStack::Pop()
 {
-    if (!m_stack.empty())
-    {
-        m_stack.pop_back();
-    }
+    if (m_stack.empty()) return;
+    m_stack.pop_back();
+    ++m_revision;
 }
 
 void InputActionMapStack::Remove(std::string_view name)
 {
-    std::erase_if(m_stack,
-        [name](const std::shared_ptr<InputActionMap>& map)
-        {
-            return map && map->GetName() == name;
-        });
+    if (std::erase_if(m_stack, [name](const Layer& item) { return item.map->GetName() == name; }))
+        ++m_revision;
 }
 
 void InputActionMapStack::Clear()
 {
+    if (!m_stack.empty()) ++m_revision;
     m_stack.clear();
 }
 

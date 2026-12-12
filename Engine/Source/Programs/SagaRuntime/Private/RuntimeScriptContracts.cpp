@@ -105,7 +105,9 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::ReadStatePolicy()
 std::optional<RuntimePlayError> RuntimeScriptContracts::ReadInputPolicy(
     const Play::RuntimeInputMapArtifact& input)
 {
-    if (behaviorSchema != 3) return std::nullopt;
+    if (behaviorSchema < 3) return std::nullopt;
+    std::set<std::string> authoredContexts;
+    for (const auto& context : input.contexts) authoredContexts.insert(context.contextId);
     std::set<std::string> authoredInputActions;
     for (const auto& action : input.actions)
         authoredInputActions.insert(action.actionId);
@@ -124,6 +126,18 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::ReadInputPolicy(
             {
                 const auto actionId = access.value("key", std::string{});
                 const auto operation = access.value("operation", std::string{});
+                if (operation == "PushContext" || operation == "PopContext" ||
+                    operation == "IsContextActive")
+                {
+                    if (access.size() != 3 || access.value("valueType", std::string{}) != "Bool" ||
+                        !authoredContexts.contains(actionId))
+                        return RuntimePlayError{"Runtime.Script.InputContractInvalid",
+                            "Input context is absent from the verified map.", "ScriptLoadFailure"};
+                    using Operation = RuntimeScriptInputPort::Operation;
+                    inputContexts[behaviorId][actionId].insert(operation == "PushContext"
+                        ? Operation::Push : operation == "PopContext" ? Operation::Pop : Operation::IsActive);
+                    continue;
+                }
                 if (!access.is_object() || access.size() != 3 ||
                     actionId.empty() ||
                     (operation != "Pressed" && operation != "Held" &&

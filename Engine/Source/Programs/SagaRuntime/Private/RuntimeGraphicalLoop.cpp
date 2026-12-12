@@ -100,7 +100,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
 {
     RuntimeRenderSession render(world, envelope.artifacts, diagnostics,
         envelope.workingDirectory / "captures");
-    if (!render.Initialize(artifacts.input))
+    if (!render.Initialize())
     {
         if (diagnostics.empty())
             return RuntimePlayError{"Runtime.Render.InitializeFailed",
@@ -152,7 +152,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         }
         const auto injectedAction = smokeInteractions
             ? InjectedAction(proof.challengeMicrogame, proof.frames) : std::string_view{};
-        const auto& input = render.PollLogicalActions(injectedAction);
+        const auto& input = render.PollLogicalActions(inputPort, injectedAction);
         const auto& actions = input.Presses();
         if (render.ConsumeFocusLost())
         {

@@ -88,6 +88,38 @@ def test_input_rebind_changes_only_input_artifact() -> None:
         assert sorted(key for key in hashes(before) if hashes(before)[key] != hashes(after)[key]) == ["starter-arena.input"]
 
 
+def test_input_contexts_scope_conflicts_and_preserve_priority() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        project = copy_starter(root)
+        path = project / "Input/Input.saga.json"
+        source = load(path)
+        menu = {"contextId": "Menu", "priority": 100, "enabled": False, "exclusive": True}
+        source["contexts"] = [menu]
+        confirm = {"actionId": "MenuConfirm", "displayName": "Confirm", "runtimeRole": "Gameplay",
+                   "bindings": [{"device": "Keyboard", "control": "E", "displayName": "Keyboard E"}],
+                   "context": "Menu", "consumeInput": False}
+        source["actions"].append(confirm)
+        write_json(path, source)
+        output = root / "game"
+        result = compile_starter(project, output, "compile-inputs")
+        assert result.returncode == 0, result.stdout + result.stderr
+        payload = artifact(output, "starter-arena.input")["payload"]
+        assert payload["contexts"] == [menu]
+        action = next(item for item in payload["actions"] if item["actionId"] == "MenuConfirm")
+        assert action["context"] == "Menu" and action["consumeInput"] is False
+        for target, key, invalid in ((source, "contexts", [menu, menu]), (confirm, "context", "Missing"),
+                                     (confirm, "consumeInput", 1), (menu, "priority", 2**31),
+                                     (menu, "exclusive", "true"), (menu, "contextId", "bad id")):
+            original, target[key] = target[key], invalid
+            write_json(path, source)
+            assert compile_starter(project, output, "compile-inputs").returncode != 0
+            target[key] = original
+        del confirm["context"]
+        write_json(path, source)
+        assert compile_starter(project, output, "compile-inputs").returncode != 0
+
+
 def test_input_multiple_devices_and_strict_controls() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
@@ -318,6 +350,7 @@ def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
 
 
 TESTS = (test_input_rebind_changes_only_input_artifact,
+         test_input_contexts_scope_conflicts_and_preserve_priority,
          test_input_multiple_devices_and_strict_controls,
          test_runtime_ui_set_is_deterministic_and_strict,
          test_runtime_ui_stylesheet_is_external_authority,

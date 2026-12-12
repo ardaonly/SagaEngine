@@ -122,6 +122,59 @@ const SagaEngine::ECS::LocalLightComponent* RuntimeWorld::LocalLight(const std::
     return script_.Get<SagaEngine::ECS::LocalLightComponent>(HandleAt(index));
 }
 
+bool RuntimeScriptInputPort::Configure(const Play::RuntimeInputMapArtifact& input)
+{
+    SagaEngine::Input::DigitalActionMap actions;
+    decltype(primary_) primary;
+    for (const auto& context : input.contexts)
+        if (!actions.DefineContext(context.contextId, context.priority, context.exclusive, context.enabled))
+            return false;
+    for (const auto& action : input.actions)
+    {
+        for (const auto& binding : action.bindings)
+        {
+            const auto control = SagaEngine::Input::ParseDigitalControl(binding.device, binding.control);
+            if (!control || !actions.Bind(action.actionId, *control, action.context, action.consumeInput))
+                return false;
+            auto [it, inserted] = primary.try_emplace(action.actionId, *control);
+            if (!inserted && binding.device == "Keyboard" &&
+                !std::holds_alternative<SagaEngine::Input::KeyCode>(it->second)) it->second = *control;
+        }
+    }
+    actions_ = std::move(actions);
+    primary_ = std::move(primary);
+    Clear();
+    return true;
+}
+
+const SagaEngine::Input::DigitalActionMap& RuntimeScriptInputPort::Poll(
+    const SagaEngine::Input::RawInputFrame& raw, bool cancel, std::string_view injection)
+{
+    if (cancel) actions_.Cancel();
+    else actions_.Advance(raw);
+    if (const auto it = primary_.find(injection); it != primary_.end()) actions_.Tap(it->second);
+    return actions_;
+}
+
+Scripting::ScriptStateBoolResult RuntimeScriptInputPort::Context(
+    const Scripting::ScriptStateContext& caller, const std::string& name, Operation operation)
+{
+    Scripting::ScriptStateBoolResult result;
+    const auto behavior = contexts_.find(caller.behaviorId);
+    if (behavior == contexts_.end()) return result;
+    const auto grant = behavior->second.find(name);
+    if (grant == behavior->second.end() || !grant->second.contains(operation)) return result;
+    switch (operation)
+    {
+    case Operation::Push: result.value = actions_.PushContext(name); break;
+    case Operation::Pop: result.value = actions_.PopContext(name); break;
+    case Operation::IsActive: result.value = actions_.IsContextActive(name); break;
+    default: return result;
+    }
+    result.succeeded = true;
+    return result;
+}
+
 void RuntimeScriptInputPort::Advance(
     std::set<std::string> pressed, std::set<std::string> held, std::set<std::string> released)
 {

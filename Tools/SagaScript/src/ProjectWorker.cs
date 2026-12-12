@@ -637,6 +637,7 @@ internal static class ProjectWorker
                         {
                             var access = target.Name switch
                             {
+                                "PushContext" or "PopContext" or "IsContextActive" => (target.Name, "Bool"),
                                 "IsPressed" => ("Pressed", "Bool"),
                                 "IsHeld" => ("Held", "Bool"),
                                 "IsReleased" => ("Released", "Bool"),
@@ -727,8 +728,9 @@ internal static class ProjectWorker
                     capabilities.Add("World.Transform.ReadWrite");
                 if (configurationAccesses.Count > 0)
                     capabilities.Add("Gameplay.Configuration.Read");
-                if (inputAccesses.Count > 0)
-                    capabilities.Add("Gameplay.Input.Read");
+                foreach (var access in inputAccesses)
+                    capabilities.Add(access.Operation is "PushContext" or "PopContext" or "IsContextActive"
+                        ? "Gameplay.Input.Context" : "Gameplay.Input.Read");
                 if (entityIds.Count > 0)
                     capabilities.Add("Gameplay.World.FindEntity");
                 if (text.Contains("TrySetActive", StringComparison.Ordinal) ||

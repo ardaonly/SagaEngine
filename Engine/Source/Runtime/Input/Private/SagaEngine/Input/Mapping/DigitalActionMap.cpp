@@ -50,8 +50,56 @@ std::optional<DigitalControl> ParseDigitalControl(std::string_view device, std::
     return Lookup(keys, name);
 }
 
-bool DigitalActionMap::Bind(std::string action, DigitalControl control)
+DigitalActionMap::DigitalActionMap()
 {
+    // Unscoped v1 bindings live in an always-enabled base map.
+    auto base = std::make_shared<InputActionMap>("");
+    contexts_.emplace("", Context{base, 0, false});
+    stack_.Push(std::move(base));
+}
+
+bool DigitalActionMap::DefineContext(std::string name, int priority, bool exclusive, bool enabled)
+{
+    if (name.empty() || contexts_.contains(name)) return false;
+    contexts_.emplace(name, Context{std::make_shared<InputActionMap>(name), priority, exclusive});
+    return !enabled || PushContext(name);
+}
+
+bool DigitalActionMap::PushContext(std::string_view name)
+{
+    const auto found = contexts_.find(name);
+    if (name.empty() || found == contexts_.end()) return false;
+    const auto& context = found->second;
+    if (!stack_.Contains(name)) stack_.Push(context.map, context.priority, context.exclusive);
+    return true;
+}
+
+bool DigitalActionMap::PopContext(std::string_view name)
+{
+    if (name.empty() || !contexts_.contains(name)) return false;
+    stack_.Remove(name);
+    return true;
+}
+
+bool DigitalActionMap::IsContextActive(std::string_view name) const
+{
+    return stack_.Contains(name);
+}
+
+bool DigitalActionMap::SetContextPriority(std::string_view name, int priority)
+{
+    const auto found = contexts_.find(name);
+    if (name.empty() || found == contexts_.end()) return false;
+    found->second.priority = priority;
+    if (stack_.Contains(name)) stack_.SetPriority(name, priority);
+    return true;
+}
+
+bool DigitalActionMap::Bind(std::string action, DigitalControl control,
+                            std::string_view context, bool consumeInput)
+{
+    const auto target = contexts_.find(context);
+    if (target == contexts_.end()) return false;
     if (action.empty() || std::visit([](auto key)
         { return key == decltype(key)::Unknown || key >= decltype(key)::COUNT; }, control))
         return false;
@@ -65,7 +113,7 @@ bool DigitalActionMap::Bind(std::string action, DigitalControl control)
     // Local IDs are dense and one-based. Names never become hashes or wire IDs.
     const auto found = std::find(names_.begin(), names_.end(), action);
     const auto id = static_cast<InputActionId>(found - names_.begin() + 1);
-    if (!map_.BindExclusive(id, chord)) return false;
+    if (!target->second.map->BindExclusive(id, chord, consumeInput)) return false;
     if (found == names_.end()) names_.push_back(std::move(action));
     return true;
 }
@@ -99,7 +147,7 @@ void DigitalActionMap::Cancel()
 
 void DigitalActionMap::Tap(DigitalControl control)
 {
-    resolver_.Tap(map_, control, 0, events_);
+    resolver_.Tap(stack_, control, 0, events_);
     Publish();
 }
 
@@ -107,7 +155,7 @@ void DigitalActionMap::Advance(const RawInputFrame& raw)
 {
     presses_.clear();
     released_.clear();
-    resolver_.Advance(map_, raw, raw.frameIndex, events_);
+    resolver_.Advance(stack_, raw, raw.frameIndex, events_);
     Publish();
 }
 } // namespace SagaEngine::Input

@@ -58,6 +58,7 @@
           "requiredCapabilities": [
             "Gameplay.Configuration.Read",
             "Gameplay.Entity.Active",
+            "Gameplay.Input.Context",
             "Gameplay.Input.Read",
             "Gameplay.State.ReadWrite",
             "Gameplay.World.FindEntity",

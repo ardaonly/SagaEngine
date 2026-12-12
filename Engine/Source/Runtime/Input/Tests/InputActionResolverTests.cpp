@@ -319,4 +319,168 @@ TEST(InputActionResolverTests, ManagerAndNamedRuntimeAgreeAcrossOrderedPolls)
     }
     manager.Shutdown();
 }
+
+TEST(InputContextTests, PriorityWinsThenMostRecentActivationBreaksTies)
+{
+    DigitalActionMap actions;
+    ASSERT_TRUE(actions.DefineContext("Menu", 50, false, true));
+    ASSERT_TRUE(actions.DefineContext("Chat", 10, false, true));
+    EXPECT_FALSE(actions.DefineContext("Chat", 100));
+    EXPECT_FALSE(actions.PushContext("Missing"));
+    EXPECT_FALSE(actions.Bind("Unknown", KeyCode::E, "Missing"));
+    ASSERT_TRUE(actions.Bind("Use", KeyCode::E));
+    ASSERT_TRUE(actions.Bind("Accept", KeyCode::E, "Menu"));
+    ASSERT_TRUE(actions.Bind("Send", KeyCode::E, "Chat"));
+    EXPECT_FALSE(actions.Bind("Duplicate", KeyCode::E, "Chat"));
+
+    const auto expectTap = [&](const char* name) {
+        actions.Advance({});
+        actions.Tap(KeyCode::E);
+        EXPECT_EQ(actions.Presses(), std::vector<std::string>{name});
+    };
+    expectTap("Accept");
+    ASSERT_TRUE(actions.SetContextPriority("Chat", 50));
+    expectTap("Send");
+    ASSERT_TRUE(actions.PushContext("Menu"));
+    expectTap("Send");
+    ASSERT_TRUE(actions.PopContext("Menu"));
+    ASSERT_TRUE(actions.PushContext("Menu"));
+    expectTap("Accept");
+    ASSERT_TRUE(actions.SetContextPriority("Menu", -1));
+    ASSERT_TRUE(actions.PopContext("Chat"));
+    expectTap("Use");
+}
+
+TEST(InputContextTests, NonConsumingLayerCanObserveAnInputWithoutBlockingIt)
+{
+    DigitalActionMap actions;
+    ASSERT_TRUE(actions.DefineContext("Overlay", 1, false, true));
+    ASSERT_TRUE(actions.Bind("Mark", MouseButton::Left, "Overlay", false));
+    ASSERT_TRUE(actions.Bind("Select", MouseButton::Left));
+    RawInputFrame raw;
+    raw.mouseButtons = {{MouseButton::Left, true, 0, 0, 1, 0}};
+    actions.Advance(raw);
+    EXPECT_EQ(actions.Presses(), (std::vector<std::string>{"Mark", "Select"}));
+    ASSERT_TRUE(actions.PopContext("Overlay"));
+    actions.Advance({});
+    EXPECT_TRUE(actions.Presses().empty());
+    EXPECT_TRUE(actions.Released().contains("Mark"));
+    EXPECT_TRUE(actions.Held().contains("Select"));
+}
+
+TEST(InputContextTests, AKeyHeldAcrossBothTransitionsMustBeRearmed)
+{
+    DigitalActionMap actions;
+    ASSERT_TRUE(actions.DefineContext("Menu", 1));
+    ASSERT_TRUE(actions.Bind("Use", KeyCode::E));
+    ASSERT_TRUE(actions.Bind("Walk", KeyCode::W));
+    ASSERT_TRUE(actions.Bind("Confirm", KeyCode::E, "Menu"));
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::E, true, false, {}, 1}, {KeyCode::W, true, false, {}, 2}};
+    actions.Advance(raw);
+    ASSERT_TRUE(actions.PushContext("Menu"));
+    raw.keys = {{KeyCode::E, true, true, {}, 3}};
+    actions.Advance(raw);
+    EXPECT_TRUE(actions.Presses().empty());
+    EXPECT_TRUE(actions.Released().contains("Use"));
+    EXPECT_EQ(actions.Held(), std::set<std::string>{"Walk"});
+
+    raw.keys = {{KeyCode::E, false, false, {}, 4}, {KeyCode::E, true, false, {}, 5}};
+    actions.Advance(raw);
+    EXPECT_EQ(actions.Presses(), std::vector<std::string>{"Confirm"});
+    ASSERT_TRUE(actions.PopContext("Menu"));
+    actions.Advance({});
+    EXPECT_TRUE(actions.Released().contains("Confirm"));
+    EXPECT_TRUE(actions.Presses().empty());
+    EXPECT_EQ(actions.Held(), std::set<std::string>{"Walk"});
+    actions.Advance(raw);
+    EXPECT_EQ(actions.Presses(), std::vector<std::string>{"Use"});
+}
+
+TEST(InputContextTests, ExclusiveLayerBlocksUnboundControlsButKeepsHigherLayers)
+{
+    DigitalActionMap actions;
+    ASSERT_TRUE(actions.DefineContext("Global", 20, false, true));
+    ASSERT_TRUE(actions.DefineContext("Pause", 10, true, true));
+    ASSERT_TRUE(actions.Bind("Exit", KeyCode::Escape, "Global"));
+    ASSERT_TRUE(actions.Bind("Move", KeyCode::W));
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::W, true, false, {}, 1}, {KeyCode::Escape, true, false, {}, 2}};
+    actions.Advance(raw);
+    EXPECT_EQ(actions.Presses(), std::vector<std::string>{"Exit"});
+    ASSERT_TRUE(actions.PopContext("Pause"));
+    actions.Advance({});
+    EXPECT_EQ(actions.Held(), std::set<std::string>{"Exit"});
+    actions.Cancel();
+    actions.Advance(raw);
+    EXPECT_TRUE(actions.Held().contains("Move"));
+}
+
+TEST(InputContextTests, PadCaptureEndsOnlyAfterTheLastSourceDisconnects)
+{
+    DigitalActionMap actions;
+    ASSERT_TRUE(actions.DefineContext("Menu", 50));
+    ASSERT_TRUE(actions.Bind("Jump", GamepadButton::South));
+    ASSERT_TRUE(actions.Bind("Confirm", GamepadButton::South, "Menu"));
+    RawInputFrame raw;
+    raw.gamepadButtons = {{10, GamepadButton::South, true, 1}, {20, GamepadButton::South, true, 2}};
+    actions.Advance(raw);
+    ASSERT_TRUE(actions.PushContext("Menu"));
+    raw.Clear();
+    raw.gamepadConnections = {{10, false, 3}};
+    actions.Advance(raw);
+    EXPECT_TRUE(actions.Released().contains("Jump"));
+    EXPECT_TRUE(actions.Held().empty());
+    raw.gamepadConnections = {{20, false, 4}};
+    actions.Advance(raw);
+    raw.Clear();
+    raw.gamepadButtons = {{10, GamepadButton::South, true, 5}};
+    actions.Advance(raw);
+    EXPECT_EQ(actions.Presses(), std::vector<std::string>{"Confirm"});
+}
+
+TEST(InputContextTests, SnapshotOnlyDevicesCanRearmAfterAContextChange)
+{
+    auto game = std::make_shared<InputActionMap>("game");
+    game->Bind(interact, KeyChord{KeyCode::E});
+    InputActionMapStack stack;
+    stack.Push(game);
+    stack.Push(std::make_shared<InputActionMap>("pause"), 1, true);
+    InputActionResolver resolver;
+    InputState state;
+    GameplayInputFrame frame;
+    state.keyboard.SetDown(KeyCode::E, true);
+    resolver.Advance(stack, {}, 1, frame.actions, &state);
+    stack.Pop();
+    resolver.Advance(stack, {}, 2, frame.actions, &state);
+    EXPECT_TRUE(frame.actions.empty());
+    state.keyboard.SetDown(KeyCode::E, false);
+    resolver.Advance(stack, {}, 3, frame.actions, &state);
+    state.keyboard.SetDown(KeyCode::E, true);
+    resolver.Advance(stack, {}, 4, frame.actions, &state);
+    EXPECT_TRUE(frame.WasPressed(interact));
+}
+
+TEST(InputContextTests, ExclusiveMapStopsLegacyMovementAxes)
+{
+    auto backend = std::make_unique<FrameBackend>();
+    auto& raw = backend->frame;
+    InputManager manager;
+    manager.SetBackend(std::move(backend));
+    ASSERT_TRUE(manager.Initialize());
+    manager.RegisterDevice(MakeKeyboardDevice(1));
+    raw.keys = {{KeyCode::W, true, false, {}, 1}};
+    manager.Update(1);
+    EXPECT_NE(manager.GetCurrentFrame().move.y, 0.f);
+    manager.PushActionMap(std::make_shared<InputActionMap>("Pause"), 100, true);
+    manager.Update(2);
+    EXPECT_FLOAT_EQ(manager.GetCurrentFrame().move.y, 0.f);
+    manager.PopActionMap();
+    manager.Update(3);
+    EXPECT_FLOAT_EQ(manager.GetCurrentFrame().move.y, 0.f);
+    raw.keys = {{KeyCode::W, false, false, {}, 4}, {KeyCode::W, true, false, {}, 5}};
+    manager.Update(4);
+    EXPECT_NE(manager.GetCurrentFrame().move.y, 0.f);
+    manager.Shutdown();
+}
 } // namespace

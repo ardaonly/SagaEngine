@@ -605,6 +605,50 @@ TEST(RuntimeScriptSessionTests, RejectsUndeclaredInputBeforeStartingHost)
     EXPECT_EQ(error->classification, "ScriptLoadFailure");
 }
 
+TEST(RuntimeScriptSessionTests, ContextPolicyIsScopedToBehaviorNameAndOperation)
+{
+    using namespace SagaRuntimeApp;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    RuntimePlayArtifacts artifacts;
+    artifacts.launch.schemaVersion = 2;
+    artifacts.launch.namedActions.logicalId = "actions";
+    artifacts.launch.behaviors.logicalId = "behaviors";
+    artifacts.launch.capabilities.logicalId = "capabilities";
+    envelope.artifacts["actions"] = files.Write("actions.json", "{}");
+    envelope.artifacts["capabilities"] = files.Write("capabilities.json", "{}");
+    envelope.artifacts["behaviors"] = files.Write("behaviors.json",
+        R"({"schemaVersion":4,"behaviors":[{"behaviorId":"game","stateAccesses":[],)"
+        R"("inputAccesses":[{"key":"Menu","operation":"PushContext","valueType":"Bool"},)"
+        R"({"key":"Menu","operation":"IsContextActive","valueType":"Bool"}]}]})");
+    RuntimeScriptContracts missing;
+    const auto error = missing.Read(envelope, artifacts);
+    ASSERT_TRUE(error);
+    EXPECT_EQ(error->code, "Runtime.Script.InputContractInvalid");
+
+    artifacts.input.contexts.push_back({"Menu", 100, false, true});
+    artifacts.input.contexts.push_back({"Other", 90, false, false});
+    artifacts.input.actions.push_back({"Use", "Use", "Gameplay", {{"Keyboard", "E", "E", "Keyboard E"}}});
+    artifacts.input.actions.push_back({"Confirm", "Confirm", "Gameplay",
+        {{"Keyboard", "E", "E", "Keyboard E"}}, "Menu", true});
+    RuntimeScriptContracts contracts;
+    ASSERT_FALSE(contracts.Read(envelope, artifacts));
+    RuntimeScriptInputPort port(std::move(contracts.inputReads), std::move(contracts.inputContexts));
+    ASSERT_TRUE(port.Configure(artifacts.input));
+    using Operation = RuntimeScriptInputPort::Operation;
+    SagaEngine::Scripting::ScriptStateContext caller{};
+    caller.behaviorId = "other";
+    EXPECT_FALSE(port.Context(caller, "Menu", Operation::Push).succeeded);
+    caller.behaviorId = "game";
+    EXPECT_FALSE(port.Context(caller, "Other", Operation::Push).succeeded);
+    EXPECT_FALSE(port.Context(caller, "Menu", Operation::IsActive).value);
+    EXPECT_EQ(port.Poll({}, false, "Use").Presses(), std::vector<std::string>{"Use"});
+    ASSERT_TRUE(port.Context(caller, "Menu", Operation::Push).value);
+    EXPECT_FALSE(port.Context(caller, "Menu", Operation::Pop).succeeded);
+    EXPECT_TRUE(port.Context(caller, "Menu", Operation::IsActive).value);
+    EXPECT_EQ(port.Poll({}, false, "Confirm").Presses(), std::vector<std::string>{"Confirm"});
+}
+
 TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInteractions)
 {
     using namespace SagaRuntimeApp;

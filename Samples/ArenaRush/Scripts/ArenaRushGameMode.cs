@@ -103,6 +103,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
     {
         if (!initialized) return;
         challenge = ChallengeHighLevel.Suspend(challenge);
+        if (challenge.Phase == ChallengePhase.Suspended) Context.Input.PushContext("Pause");
         Publish();
     }
 
@@ -111,6 +112,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
     {
         if (!initialized) return;
         challenge = ChallengeHighLevel.Resume(challenge);
+        Context.Input.PopContext("Pause");
         Publish();
     }
 
@@ -119,6 +121,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
     {
         if (!initialized) return;
         challenge = ChallengeHighLevel.Restart(challenge);
+        Context.Input.PopContext("Pause");
         spawnOrdinal = 0;
         cores.Reset();
         ResetWorld();

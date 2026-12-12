@@ -520,6 +520,47 @@ TEST(RuntimeInputMapArtifactLoaderTests, AcceptsMultipleDevicesAndRejectsWrongCo
     std::filesystem::remove_all(root);
 }
 
+TEST(RuntimeInputMapArtifactLoaderTests, ValidatesContextReferencesAndScopedBindings)
+{
+    const Json binding = {{"control", "E"}, {"device", "Keyboard"},
+                          {"displayLabel", "E"}, {"displayName", "Keyboard E"}};
+    const Json menu = {{"contextId", "Menu"}, {"priority", 100}, {"enabled", false}, {"exclusive", true}};
+    Json payload = {{"inputMapId", "game.input"}, {"contexts", Json::array({menu})},
+        {"actions", Json::array({
+            {{"actionId", "Confirm"}, {"bindings", Json::array({binding})}, {"context", "Menu"},
+             {"consumeInput", false}, {"displayName", "Confirm"}, {"runtimeRole", "Gameplay"}},
+            {{"actionId", "Use"}, {"bindings", Json::array({binding})},
+             {"displayName", "Use"}, {"runtimeRole", "Gameplay"}}})}};
+    const auto root = Temporary("input-contexts");
+    const auto path = root / "input.json";
+    const auto load = [&] {
+        Write(path, ArtifactBytes("game.input", "runtime.input-map", payload));
+        return LoadRuntimeInputMapArtifact(path);
+    };
+    const auto loaded = load();
+    ASSERT_TRUE(loaded.Succeeded());
+    ASSERT_EQ(loaded.value->contexts.size(), 1U);
+    EXPECT_EQ(loaded.value->contexts.front().priority, 100);
+    EXPECT_TRUE(loaded.value->contexts.front().exclusive);
+    EXPECT_FALSE(loaded.value->actions.front().consumeInput);
+    EXPECT_TRUE(loaded.value->actions.back().consumeInput);
+    payload["actions"][1]["context"] = "Menu";
+    EXPECT_FALSE(load().Succeeded());
+    payload["actions"][1]["context"] = "Missing";
+    EXPECT_FALSE(load().Succeeded());
+    payload["actions"][1].erase("context");
+    payload["contexts"].push_back(menu);
+    EXPECT_FALSE(load().Succeeded());
+    payload["contexts"] = Json::array({menu});
+    payload["contexts"][0]["priority"] = 2147483648LL;
+    EXPECT_FALSE(load().Succeeded());
+    payload["contexts"][0]["priority"] = -10;
+    EXPECT_TRUE(load().Succeeded());
+    payload["actions"][0]["consumeInput"] = "false";
+    EXPECT_FALSE(load().Succeeded());
+    std::filesystem::remove_all(root);
+}
+
 TEST(RuntimeInputMapArtifactLoaderTests, RejectsDuplicatePhysicalBindings)
 {
     Json payload = {{"actions", Json::array({

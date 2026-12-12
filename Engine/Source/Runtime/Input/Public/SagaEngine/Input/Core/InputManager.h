@@ -36,6 +36,7 @@
 #include "SagaEngine/Input/Mapping/InputActionResolver.h"
 #include "SagaEngine/Input/Mapping/GameplayInputFrame.h"
 #include "SagaEngine/Input/Backends/IPlatformInputBackend.h"
+#include <bitset>
 #include <memory>
 #include <functional>
 
@@ -82,7 +83,8 @@ public:
 
     // Action map management
 
-    void PushActionMap(std::shared_ptr<InputActionMap> map);
+    void PushActionMap(std::shared_ptr<InputActionMap> map, int priority = 0, bool exclusive = false);
+    bool SetActionMapPriority(std::string_view name, int priority);
     void PopActionMap();
     void RemoveActionMap(std::string_view name);
 
@@ -126,7 +128,7 @@ private:
     void MergeDeviceStates();
 
     /// Build the analog move/look axes from merged state or action events.
-    void BuildAnalogAxes(GameplayInputFrame& frame) const;
+    void BuildAnalogAxes(GameplayInputFrame& frame);
 
     InputManagerConfig                                      m_config;
     std::unique_ptr<Platform::IPlatformInputBackend>        m_backend;
@@ -138,6 +140,9 @@ private:
     InputState                                              m_mergedState;
     GameplayInputFrame                                      m_currentFrame;
 
+    std::bitset<KeyboardState::kKeyCount> m_capturedKeys;
+    bool m_capturedMove = false;
+    bool m_capturedLook = false;
     bool m_initialized = false;
 };
 

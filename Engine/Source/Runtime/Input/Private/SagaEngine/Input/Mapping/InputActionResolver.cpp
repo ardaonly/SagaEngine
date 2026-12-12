@@ -14,7 +14,7 @@ namespace
 struct Maps
 {
     const InputActionMap* single;
-    std::span<const std::shared_ptr<InputActionMap>> stack;
+    std::span<const InputActionMapStack::Layer> stack;
 };
 
 // Physical slots never alias across device families. A layer commits its
@@ -74,11 +74,33 @@ struct PhysicalState
     }
 };
 
+struct Routing
+{
+    using Route = std::pair<size_t, InputActionId>;
+    std::vector<Route>& previous;
+    std::vector<Route>& suppressed;
+    bool switching;
+    bool record;
+
+    bool Allow(size_t slot, InputActionId id)
+    {
+        const Route route{slot, id};
+        if (std::find(suppressed.begin(), suppressed.end(), route) != suppressed.end()) return false;
+        if (switching && std::find(previous.begin(), previous.end(), route) == previous.end())
+        {
+            suppressed.push_back(route);
+            return false;
+        }
+        if (record) previous.push_back(route);
+        return true;
+    }
+};
+
 // Both snapshot and ordered event input use this binding traversal. Only
 // active bindings participate in capture. Digital sources are ORed by ID.
 void Sample(Maps maps, PhysicalState physical, std::vector<InputActionId>& down,
             uint32_t tick, std::vector<InputActionEvent>* analog,
-            size_t pressed = slotCount, std::string_view* preferred = nullptr)
+            size_t pressed = slotCount, std::string_view* preferred = nullptr, Routing* routing = nullptr)
 {
     down.clear();
     Claims blocked;
@@ -115,6 +137,7 @@ void Sample(Maps maps, PhysicalState physical, std::vector<InputActionId>& down,
                     const size_t slot = Slot(code);
                     if (slot == slotCount || blocked.test(slot) || !physical.Down(code)) return;
                     if (binding.consumeInput) claims.set(slot);
+                    if (routing && !routing->Allow(slot, binding.id)) return;
                     if (preferred && pressed == slot)
                         *preferred = slot < mouseBase ? "Keyboard" : slot < padBase ? "Mouse" : "Gamepad";
                     if (!Contains(down, binding.id)) down.push_back(binding.id);
@@ -125,7 +148,10 @@ void Sample(Maps maps, PhysicalState physical, std::vector<InputActionId>& down,
     };
     if (maps.single) layer(*maps.single);
     for (auto it = maps.stack.rbegin(); it != maps.stack.rend(); ++it)
-        if (*it) layer(**it);
+    {
+        layer(*it->map);
+        if (it->exclusive) break;
+    }
 }
 
 void Transitions(const std::vector<InputActionId>& before,
@@ -177,12 +203,26 @@ struct InputActionResolver::Poll
     uint32_t tick;
     std::vector<InputActionEvent>& events;
 
-    void Resolve(size_t pressed = slotCount, bool final = false)
+    void Resolve(size_t pressed = slotCount, bool final = false, bool switching = false)
     {
+        if (final) stream.routes_.clear();
+        Routing routes{stream.routes_, stream.suppressed_, switching, final};
         Sample(maps, {stream.state_, false}, stream.next_, tick, final ? &events : nullptr,
-               pressed, &stream.preferredDevice_);
+               pressed, &stream.preferredDevice_, &routes);
         Transitions(stream.active_, stream.next_, tick, events, false);
         stream.active_.swap(stream.next_);
+    }
+
+    void Switch(uint64_t revision)
+    {
+        if (stream.revision_ == revision) return;
+        stream.revision_ = revision;
+        Resolve(slotCount, false, true);
+    }
+
+    void Rearm(size_t slot)
+    {
+        std::erase_if(stream.suppressed_, [slot](const auto& route) { return route.first == slot; });
     }
 
     template<class Code>
@@ -198,6 +238,7 @@ struct InputActionResolver::Poll
             stream.state_.gamepad.connected = true;
             stream.state_.gamepad.SetButtonDown(code, down);
         }
+        if (!down) Rearm(Slot(code));
         Resolve(down ? Slot(code) : slotCount);
     }
 
@@ -232,9 +273,21 @@ struct InputActionResolver::Poll
     {
         if (!stream.pads_.erase(id)) return;
         MergePads();
+        for (size_t i = 1; i < GamepadState::kButtonCount; ++i)
+            if (!stream.state_.gamepad.buttonsCurrent.test(i)) Rearm(padBase + i);
         if (stream.preferredDevice_ == "Gamepad" && stream.pads_.empty())
             stream.preferredDevice_ = "Keyboard";
         Resolve();
+    }
+
+    void Tap(DigitalControl control)
+    {
+        std::visit([&](auto code)
+        {
+            if (Slot(code) == slotCount || PhysicalState{stream.state_, false}.Down(code)) return;
+            Set(code, true);
+            Set(code, false);
+        }, control);
     }
 
     void Run(const RawInputFrame& raw, const InputState* merged)
@@ -275,7 +328,18 @@ struct InputActionResolver::Poll
         });
 
         // The registry also supports devices that publish snapshots only.
-        if (merged) stream.state_ = *merged;
+        if (merged)
+        {
+            stream.state_ = *merged;
+            const PhysicalState snapshot{stream.state_, false};
+            std::erase_if(stream.suppressed_, [&](const auto& route)
+            {
+                const auto slot = route.first;
+                if (slot < mouseBase) return !snapshot.Down(static_cast<KeyCode>(slot));
+                if (slot < padBase) return !snapshot.Down(static_cast<MouseButton>(slot - mouseBase));
+                return !snapshot.Down(static_cast<GamepadButton>(slot - padBase));
+            });
+        }
         else MergePads();
         Resolve(slotCount, true);
 
@@ -300,12 +364,16 @@ void InputActionResolver::Advance(const InputActionMapStack& stack, const RawInp
                                   uint32_t tick, std::vector<InputActionEvent>& events,
                                   const InputState* merged)
 {
-    Poll{*this, {nullptr, stack.m_stack}, tick, events}.Run(raw, merged);
+    Poll poll{*this, {nullptr, stack.m_stack}, tick, events};
+    poll.Switch(stack.m_revision);
+    poll.Run(raw, merged);
 }
 
 void InputActionResolver::Cancel(uint32_t tick, std::vector<InputActionEvent>& events)
 {
     for (auto id : active_) events.push_back({id, ActionState::Released, 0.f, tick});
+    routes_.clear();
+    suppressed_.clear();
     active_.clear();
     pads_.clear();
     state_ = {};
@@ -314,12 +382,14 @@ void InputActionResolver::Cancel(uint32_t tick, std::vector<InputActionEvent>& e
 void InputActionResolver::Tap(const InputActionMap& map, DigitalControl control, uint32_t tick,
                               std::vector<InputActionEvent>& events)
 {
-    Poll poll{*this, {&map, {}}, tick, events};
-    std::visit([&](auto code)
-    {
-        if (Slot(code) == slotCount || PhysicalState{state_, false}.Down(code)) return;
-        poll.Set(code, true);
-        poll.Set(code, false);
-    }, control);
+    Poll{*this, {&map, {}}, tick, events}.Tap(control);
+}
+
+void InputActionResolver::Tap(const InputActionMapStack& stack, DigitalControl control,
+                              uint32_t tick, std::vector<InputActionEvent>& events)
+{
+    Poll poll{*this, {nullptr, stack.m_stack}, tick, events};
+    poll.Switch(stack.m_revision);
+    poll.Tap(control);
 }
 } // namespace SagaEngine::Input

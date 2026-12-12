@@ -485,16 +485,21 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::QueryInputFromManaged(
     const std::int64_t contextHandle, const char* actionId, const int inputState, int* value)
 {
-    if (actionId == nullptr || value == nullptr || inputState < 0 || inputState > 2)
+    if (actionId == nullptr || value == nullptr || inputState < 0 ||
+        inputState > static_cast<int>(ScriptInputContextOperation::IsActive))
         return NativeCallbackStatus::InvalidArgument;
     auto* state = FindInstanceByContext(contextHandle);
     if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
-    if (!RequireCapability(*state, kCapabilityInput, "Input.Query"))
+    const bool context = inputState >= static_cast<int>(ScriptInputContextOperation::Push);
+    if (!RequireCapability(*state, context ? "Gameplay.Input.Context" : kCapabilityInput,
+                           context ? "Input.Context" : "Input.Query"))
         return NativeCallbackStatus::CapabilityDenied;
     if (options.inputPort == nullptr) return NativeCallbackStatus::WorldUnavailable;
-    const auto result = options.inputPort->Query(
-        StateContext(*state), actionId,
-        static_cast<ScriptLogicalInputState>(inputState));
+    const auto result = context
+        ? options.inputPort->Context(StateContext(*state), actionId,
+              static_cast<ScriptInputContextOperation>(inputState))
+        : options.inputPort->Query(StateContext(*state), actionId,
+              static_cast<ScriptLogicalInputState>(inputState));
     if (!result.Succeeded()) return NativeCallbackStatus::OperationFailed;
     *value = result.value ? 1 : 0;
     return NativeCallbackStatus::Ok;

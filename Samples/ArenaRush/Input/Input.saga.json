@@ -1,7 +1,12 @@
 {
+  "contexts": [
+    { "contextId": "Global", "priority": 200, "enabled": true, "exclusive": false },
+    { "contextId": "Pause", "priority": 100, "enabled": false, "exclusive": true }
+  ],
   "actions": [
     {
       "actionId": "Exit",
+      "context": "Global",
       "bindings": [{ "control": "Escape", "device": "Keyboard", "displayName": "Keyboard Escape" }],
       "displayName": "Exit",
       "runtimeRole": "Gameplay"
@@ -32,12 +37,14 @@
     },
     {
       "actionId": "Restart",
+      "context": "Global",
       "bindings": [{ "control": "R", "device": "Keyboard", "displayName": "Keyboard R" }],
       "displayName": "Restart",
       "runtimeRole": "Gameplay"
     },
     {
       "actionId": "Resume",
+      "context": "Pause",
       "bindings": [{ "control": "Space", "device": "Keyboard", "displayName": "Keyboard Space" }],
       "displayName": "Resume",
       "runtimeRole": "Gameplay"

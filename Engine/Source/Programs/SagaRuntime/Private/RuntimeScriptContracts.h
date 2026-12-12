@@ -17,6 +17,7 @@ struct RuntimeScriptContracts
 {
     RuntimeStateStore::TypedWritePolicy stateWrites;
     RuntimeScriptInputPort::Policy inputReads;
+    RuntimeScriptInputPort::ContextPolicy inputContexts;
     std::map<std::pair<std::string, std::string>, std::string> methods;
     std::map<std::string, SagaShared::Behavior::BehaviorModuleDescriptor> behaviorModules;
 

@@ -46,7 +46,10 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 
     RuntimeWorld world(artifacts.scene);
     RuntimeStateStore stateStore(contracts.stateWrites);
-    RuntimeScriptInputPort inputPort(std::move(contracts.inputReads));
+    RuntimeScriptInputPort inputPort(std::move(contracts.inputReads), std::move(contracts.inputContexts));
+    if (!inputPort.Configure(artifacts.input))
+        return fail({"Runtime.Input.BindingInvalid", "Could not configure input contexts.",
+                     "ArtifactFailure", false});
     RuntimeExitPort exitPort;
     RuntimeScriptSession scripts(envelope, artifacts, world, stateStore, inputPort, exitPort);
     if (auto error = scripts.Start(envelope, artifacts, world, contracts)) return fail(*error);

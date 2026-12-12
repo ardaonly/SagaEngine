@@ -134,6 +134,12 @@ def test_arena_rush_worker_aggregates_contract_only_surfaces() -> None:
         )
         assert worker.returncode == 0, worker.stderr + worker.stdout
         _, artifacts = read_current_artifacts(output)
+        behaviors = json.loads(artifacts["scripts.behaviors"])["behaviors"]
+        game = next(item for item in behaviors if "Gameplay.Input.Context" in item["capabilities"])
+        assert "Gameplay.Input.Read" in game["capabilities"]
+        assert {(access["operation"], access["key"]) for access in game["inputAccesses"]
+                if access["operation"].endswith("Context")} == {
+            ("PushContext", "Pause"), ("PopContext", "Pause")}
         projection = json.loads(artifacts["scripts.block-projection"])
         assert projection["schemaVersion"] == 2
         assert projection["controlledEdits"] is True

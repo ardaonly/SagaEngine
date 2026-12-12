@@ -347,6 +347,16 @@ struct RuntimeInputAction
     std::string displayName;
     std::string runtimeRole;
     std::vector<RuntimePhysicalBinding> bindings;
+    std::string context;
+    bool consumeInput = true;
+};
+
+struct RuntimeInputContext
+{
+    std::string contextId;
+    int priority = 0;
+    bool enabled = false;
+    bool exclusive = false;
 };
 
 struct RuntimeInputMapArtifact
@@ -355,6 +365,7 @@ struct RuntimeInputMapArtifact
     std::string contentHash;
     std::string sourceHash;
     std::vector<RuntimeInputAction> actions;
+    std::vector<RuntimeInputContext> contexts;
 };
 
 struct RuntimeUiResource

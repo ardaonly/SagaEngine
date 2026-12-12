@@ -18,6 +18,7 @@ namespace SagaEngine::Render::Backend { class IRenderOverlaySubmission; }
 namespace SagaRuntimeApp
 {
 class RuntimeWorld;
+class RuntimeScriptInputPort;
 class RuntimeUiSession;
 struct RuntimeEvidenceCaptureRequest;
 struct RuntimeEvidenceCaptureRecord;
@@ -31,11 +32,11 @@ public:
         std::filesystem::path capturePath);
     ~RuntimeRenderSession();
 
-    [[nodiscard]] bool Initialize(const SagaRuntime::Play::RuntimeInputMapArtifact& inputMap);
+    [[nodiscard]] bool Initialize();
     void Shutdown();
     [[nodiscard]] bool ShouldClose() const noexcept;
     [[nodiscard]] const SagaEngine::Input::DigitalActionMap& PollLogicalActions(
-        std::string_view injectedAction = {});
+        RuntimeScriptInputPort& port, std::string_view injectedAction = {});
     [[nodiscard]] bool ConsumeFocusLost() noexcept;
     void ReleaseCursor() noexcept;
     [[nodiscard]] SagaEngine::Render::Backend::IRenderOverlaySubmission*

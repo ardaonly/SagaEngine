@@ -6,6 +6,7 @@
 
 #include <map>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace SagaEngine::Input
@@ -23,10 +24,17 @@ public:
     void Cancel(uint32_t tick, std::vector<InputActionEvent>& events);
     void Tap(const InputActionMap& map, DigitalControl control, uint32_t tick,
              std::vector<InputActionEvent>& events);
+    void Tap(const InputActionMapStack& stack, DigitalControl control, uint32_t tick,
+             std::vector<InputActionEvent>& events);
     [[nodiscard]] std::string_view PreferredDevice() const noexcept { return preferredDevice_; }
 
 private:
     struct Poll;
+    // A route is a physical slot and a logical action. A newly exposed route
+    // cannot inherit a down edge from the context it just replaced.
+    using Route = std::pair<size_t, InputActionId>;
+    std::vector<Route> routes_, suppressed_;
+    uint64_t revision_ = 0;
     InputState state_;
     std::map<DeviceId, GamepadState> pads_;
     std::vector<InputActionId> active_;

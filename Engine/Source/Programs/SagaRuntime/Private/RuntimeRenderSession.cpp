@@ -51,9 +51,7 @@ struct RuntimeRenderSession::Impl
     std::map<std::string, SagaEngine::Render::World::MaterialId> materials;
     RuntimeEvidenceSession evidence;
     std::size_t lastDrawCount = 0;
-    Input::DigitalActionMap actions;
     Input::RawInputFrame raw;
-    std::map<std::string, Input::DigitalControl, std::less<>> primaryControls;
     bool focused = true;
     bool focusLost = false;
     Saga::WindowMetrics metrics;
@@ -159,25 +157,11 @@ RuntimeRenderSession::RuntimeRenderSession(RuntimeWorld& world,
 
 RuntimeRenderSession::~RuntimeRenderSession() { Shutdown(); }
 
-bool RuntimeRenderSession::Initialize(const Play::RuntimeInputMapArtifact& inputMap)
+bool RuntimeRenderSession::Initialize()
 {
-    impl_->actions = {};
-    impl_->primaryControls.clear();
     impl_->raw.desktopOrder.emplace();
     impl_->focused = true;
     impl_->focusLost = false;
-    for (const auto& action : inputMap.actions)
-    {
-        for (const auto& binding : action.bindings)
-        {
-            const auto control = Input::ParseDigitalControl(binding.device, binding.control);
-            if (!control || !impl_->actions.Bind(action.actionId, *control))
-                return impl_->Fail("Runtime.Input.BindingInvalid");
-            auto [primary, inserted] = impl_->primaryControls.try_emplace(action.actionId, *control);
-            if (!inserted && binding.device == "Keyboard" &&
-                !std::holds_alternative<Input::KeyCode>(primary->second)) primary->second = *control;
-        }
-    }
     impl_->platform = Saga::CreateSDLPlatformFactory();
     impl_->window = impl_->platform ? impl_->platform->CreateWindow() : nullptr;
     Saga::WindowDesc windowDesc;
@@ -242,23 +226,13 @@ bool RuntimeRenderSession::ShouldClose() const noexcept
 { return !impl_->window || impl_->window->ShouldClose(); }
 
 const Input::DigitalActionMap& RuntimeRenderSession::PollLogicalActions(
-    const std::string_view injectedAction)
+    RuntimeScriptInputPort& port, const std::string_view injectedAction)
 {
     impl_->window->PollEvents();
     impl_->RefreshSurface();
     impl_->input->PollRawEvents(impl_->raw);
     // A poll can span both focus loss and regain. Discard that entire batch.
-    if (!impl_->focused || impl_->focusLost)
-        impl_->actions.Cancel();
-    else
-        impl_->actions.Advance(impl_->raw);
-
-    if (!injectedAction.empty())
-    {
-        const auto control = impl_->primaryControls.find(injectedAction);
-        if (control != impl_->primaryControls.end()) impl_->actions.Tap(control->second);
-    }
-    return impl_->actions;
+    return port.Poll(impl_->raw, !impl_->focused || impl_->focusLost, injectedAction);
 }
 
 bool RuntimeRenderSession::ConsumeFocusLost() noexcept

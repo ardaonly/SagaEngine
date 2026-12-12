@@ -87,6 +87,11 @@ public sealed class ScriptInputPort
 {
     internal ScriptInputPort(NativeScriptHost? host) { Host = host; }
 
+    // Changes affect routing from the next poll. The current snapshot stays stable.
+    public bool PushContext(string contextId) => Host?.InputOperation(contextId, 3) == true;
+    public bool PopContext(string contextId) => Host?.InputOperation(contextId, 4) == true;
+    public bool IsContextActive(string contextId) => Host?.InputOperation(contextId, 5) == true;
+
     public bool IsPressed(string actionId) => Query(actionId, LogicalInputState.Pressed);
     public bool IsHeld(string actionId) => Query(actionId, LogicalInputState.Held);
     public bool IsReleased(string actionId) => Query(actionId, LogicalInputState.Released);
@@ -900,16 +905,20 @@ internal unsafe sealed class NativeScriptHost
     public bool TryGetConfigurationString(string key, out string value) =>
         TryGetString(Callbacks.GetConfigurationString, key, out value);
 
-    public bool QueryInput(string actionId, LogicalInputState state)
+    public bool QueryInput(string actionId, LogicalInputState state) =>
+        InputOperation(actionId, (int)state);
+
+    internal bool InputOperation(string actionId, int operation)
     {
-        if (Callbacks.QueryInput == null) return false;
+        if (Callbacks.QueryInput == null || string.IsNullOrEmpty(actionId) || actionId.Contains('\0'))
+            return false;
         Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
         using var argument = new Utf8Argument(actionId, scratch);
         var result = 0;
         fixed (byte* pointer = argument.Bytes)
         {
             return Callbacks.QueryInput(
-                ContextHandle, pointer, (int)state, &result) == NativeCallbackStatus.Ok &&
+                ContextHandle, pointer, operation, &result) == NativeCallbackStatus.Ok &&
                 result != 0;
         }
     }

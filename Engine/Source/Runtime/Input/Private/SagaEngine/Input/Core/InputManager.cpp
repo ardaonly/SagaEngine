@@ -51,6 +51,8 @@ void InputManager::Shutdown()
         m_backend->Shutdown();
 
     m_resolver = {};
+    m_capturedKeys.reset();
+    m_capturedMove = m_capturedLook = false;
     m_currentFrame.Clear();
     m_mergedState = {};
     m_initialized = false;
@@ -70,9 +72,14 @@ void InputManager::SetDeviceEventCallback(DeviceEventCallback cb)
 
 // ── Action map management ─────────────────────────────────────────────────────
 
-void InputManager::PushActionMap(std::shared_ptr<InputActionMap> map)
+void InputManager::PushActionMap(std::shared_ptr<InputActionMap> map, int priority, bool exclusive)
 {
-    m_mapStack.Push(std::move(map));
+    m_mapStack.Push(std::move(map), priority, exclusive);
+}
+
+bool InputManager::SetActionMapPriority(std::string_view name, int priority)
+{
+    return m_mapStack.SetPriority(name, priority);
 }
 
 void InputManager::PopActionMap()
@@ -210,7 +217,7 @@ void InputManager::MergeDeviceStates()
 
 // ── Private: BuildAnalogAxes ──────────────────────────────────────────────────
 
-void InputManager::BuildAnalogAxes(GameplayInputFrame& frame) const
+void InputManager::BuildAnalogAxes(GameplayInputFrame& frame)
 {
     // The mapping layer already resolved MoveForward/Back/Left/Right actions.
     // Here we also provide a direct analog-aggregated move vector for
@@ -222,7 +229,27 @@ void InputManager::BuildAnalogAxes(GameplayInputFrame& frame) const
 
     const bool hasGamepadInput = (gpMoveX * gpMoveX + gpMoveY * gpMoveY) > 0.04f;
 
-    if (hasGamepadInput)
+    const float gpLookX = m_mergedState.gamepad.GetAxis(GamepadAxis::RightX);
+    const float gpLookY = m_mergedState.gamepad.GetAxis(GamepadAxis::RightY);
+    const bool hasGamepadLook = (gpLookX * gpLookX + gpLookY * gpLookY) > 0.04f;
+
+    // Direct axes bypass action bindings. A modal layer owns a held source
+    // until the key is released or the stick returns to its dead zone.
+    const bool modal = m_mapStack.HasExclusiveLayer();
+    m_capturedMove = hasGamepadInput && (modal || m_capturedMove);
+    m_capturedLook = hasGamepadLook && (modal || m_capturedLook);
+    for (const auto& event : m_rawFrame.keys)
+        if (!event.pressed && event.code < KeyCode::COUNT)
+            m_capturedKeys.reset(static_cast<size_t>(event.code));
+    for (const auto key : {KeyCode::W, KeyCode::A, KeyCode::S, KeyCode::D})
+    {
+        const auto index = static_cast<size_t>(key);
+        m_capturedKeys.set(index, m_mergedState.keyboard.IsDown(key) &&
+                                  (modal || m_capturedKeys.test(index)));
+    }
+    if (modal) return;
+
+    if (hasGamepadInput && !m_capturedMove)
     {
         frame.move.x = gpMoveX;
         frame.move.y = gpMoveY;
@@ -232,12 +259,15 @@ void InputManager::BuildAnalogAxes(GameplayInputFrame& frame) const
         // Build from keyboard: WASD → ±1.0 axes.
         // Action events already carry this as Held flags; here we also
         // write the float pair so gameplay can interpolate/normalize.
+        const auto down = [&](KeyCode key) {
+            return !m_capturedKeys.test(static_cast<size_t>(key)) && m_mergedState.keyboard.IsDown(key);
+        };
         float mx = 0.f, my = 0.f;
 
-        if (m_mergedState.keyboard.IsDown(KeyCode::D)) mx += 1.f;
-        if (m_mergedState.keyboard.IsDown(KeyCode::A)) mx -= 1.f;
-        if (m_mergedState.keyboard.IsDown(KeyCode::W)) my -= 1.f;  // -Y = forward
-        if (m_mergedState.keyboard.IsDown(KeyCode::S)) my += 1.f;
+        if (down(KeyCode::D)) mx += 1.f;
+        if (down(KeyCode::A)) mx -= 1.f;
+        if (down(KeyCode::W)) my -= 1.f;  // -Y = forward
+        if (down(KeyCode::S)) my += 1.f;
 
         // Normalize diagonal.
         if (mx != 0.f && my != 0.f)
@@ -252,11 +282,7 @@ void InputManager::BuildAnalogAxes(GameplayInputFrame& frame) const
     }
 
     // Look axes: gamepad right stick or mouse delta.
-    const float gpLookX = m_mergedState.gamepad.GetAxis(GamepadAxis::RightX);
-    const float gpLookY = m_mergedState.gamepad.GetAxis(GamepadAxis::RightY);
-    const bool hasGamepadLook = (gpLookX * gpLookX + gpLookY * gpLookY) > 0.04f;
-
-    if (hasGamepadLook)
+    if (hasGamepadLook && !m_capturedLook)
     {
         frame.look.x = gpLookX;
         frame.look.y = gpLookY;

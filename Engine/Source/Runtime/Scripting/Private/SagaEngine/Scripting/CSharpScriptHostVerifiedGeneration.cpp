@@ -328,17 +328,19 @@ namespace SagaEngine::Scripting
                     const auto valueType =
                         access.value("valueType", std::string{});
                     const auto key = access.value("key", std::string{});
+                    const bool context = operation == "PushContext" || operation == "PopContext" ||
+                        operation == "IsContextActive";
                     const bool supported =
-                        ((operation == "Pressed" || operation == "Held" ||
+                        ((context || operation == "Pressed" || operation == "Held" ||
                           operation == "Released") && valueType == "Bool") ||
                         (operation == "GetValue" && valueType == "Double");
                     if (!access.is_object() || access.size() != 3 ||
                         !supported || key.empty() ||
                         !inputAccesses.emplace(operation, valueType, key).second ||
-                        !granted.contains("Gameplay.Input.Read"))
+                        !granted.contains(context ? "Gameplay.Input.Context" : "Gameplay.Input.Read"))
                     {
                         fail(ScriptHostDiagnostics::ManifestInvalid,
-                            "Behavior input accesses must be unique typed reads backed "
+                            "Behavior input accesses must be unique typed operations backed "
                             "by the verified input capability.");
                         return result;
                     }

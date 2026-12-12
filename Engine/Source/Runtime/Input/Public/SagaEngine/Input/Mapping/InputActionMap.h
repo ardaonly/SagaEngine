@@ -49,7 +49,7 @@ public:
     void Bind(InputActionId action, InputChord chord, bool consumeInput = true);
 
     // Strict project maps reject an identical chord even for a different action.
-    [[nodiscard]] bool BindExclusive(InputActionId action, InputChord chord);
+    [[nodiscard]] bool BindExclusive(InputActionId action, InputChord chord, bool consumeInput = true);
 
     /// Remove all bindings for an action.
     void Unbind(InputActionId action);
@@ -99,8 +99,19 @@ private:
 class InputActionMapStack
 {
 public:
-    /// Push a map. Highest push order = highest priority.
-    void Push(std::shared_ptr<InputActionMap> map);
+    struct Layer
+    {
+        std::shared_ptr<InputActionMap> map;
+        int priority;
+        bool exclusive;
+        uint64_t activation;
+    };
+
+    // Higher priorities win. Equal priorities use most recent activation.
+    void Push(std::shared_ptr<InputActionMap> map, int priority = 0, bool exclusive = false);
+    bool SetPriority(std::string_view name, int priority);
+    [[nodiscard]] bool Contains(std::string_view name) const;
+    [[nodiscard]] bool HasExclusiveLayer() const;
 
     /// Pop the top map.
     void Pop();
@@ -118,7 +129,9 @@ public:
 
 private:
     friend class InputActionResolver;
-    std::vector<std::shared_ptr<InputActionMap>> m_stack;
+    void Sort();
+    std::vector<Layer> m_stack;
+    uint64_t m_revision = 0;
 };
 
 } // namespace SagaEngine::Input

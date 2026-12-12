@@ -935,17 +935,49 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
             "Runtime.Input.SchemaUnsupported",
             "Runtime input artifact schema must be 1.", path);
     const auto& payload = root["payload"];
-    if (!ExactFields(payload, {"actions", "inputMapId"}) || !NonEmptyString(payload, "inputMapId") ||
+    if (!ExactFields(payload, {"actions", "inputMapId", "contexts"}) || !NonEmptyString(payload, "inputMapId") ||
         !payload.contains("actions") || !payload["actions"].is_array())
     { result.diagnostics.push_back(Error("Runtime.Input.PayloadInvalid", "Runtime input payload is invalid.")); return result; }
     RuntimeInputMapArtifact map;
     map.artifactId = root["artifactId"].get<std::string>();
     map.contentHash = root["contentHash"].get<std::string>();
     map.sourceHash = root["sourceHash"].get<std::string>();
-    std::set<std::string> actionIds, physical;
+    std::set<std::string> actionIds, contextIds;
+    std::set<std::tuple<std::string, std::string, std::string>> physical;
+    if (payload.contains("contexts"))
+    {
+        const auto& contexts = payload["contexts"];
+        if (!contexts.is_array())
+            return ArtifactFailure<RuntimeInputMapArtifact>("Runtime.Input.ContextInvalid",
+                "Input contexts must be an array.", path);
+        for (const auto& context : contexts)
+        {
+            if (!ExactFields(context, {"contextId", "priority", "enabled", "exclusive"}) ||
+                !NonEmptyString(context, "contextId") || !context.contains("priority") ||
+                !context["priority"].is_number_integer() || context["priority"] < INT32_MIN ||
+                context["priority"] > INT32_MAX || !context.contains("enabled") ||
+                !context["enabled"].is_boolean() || !context.contains("exclusive") ||
+                !context["exclusive"].is_boolean())
+                return ArtifactFailure<RuntimeInputMapArtifact>("Runtime.Input.ContextInvalid",
+                    "Invalid input context fields.", path);
+            const auto id = context["contextId"].get<std::string>();
+            constexpr std::string_view first = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+            if (id.size() > 64 || first.find(id.front()) == std::string_view::npos ||
+                id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789.-") !=
+                    std::string::npos || !contextIds.insert(id).second)
+                return ArtifactFailure<RuntimeInputMapArtifact>("Runtime.Input.ContextInvalid",
+                    "Invalid or duplicate input context id.", path);
+            map.contexts.push_back({id, context["priority"].get<int>(),
+                context["enabled"].get<bool>(), context["exclusive"].get<bool>()});
+        }
+    }
     for (const auto& source : payload["actions"])
     {
-        if (!ExactFields(source, {"actionId", "bindings", "displayName", "runtimeRole"}) ||
+        if (!ExactFields(source, {"actionId", "bindings", "displayName", "runtimeRole", "context", "consumeInput"}) ||
+            (source.contains("context") && (!NonEmptyString(source, "context") ||
+             !contextIds.contains(source["context"].get<std::string>()))) ||
+            (source.contains("consumeInput") && !source["consumeInput"].is_boolean()) ||
+            !NonEmptyString(source, "runtimeRole") ||
             !NonEmptyString(source, "actionId") || !NonEmptyString(source, "displayName") ||
             !source.contains("bindings") || !source["bindings"].is_array() ||
             (source.value("runtimeRole", std::string{}) != "Gameplay" &&
@@ -955,6 +987,8 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
         action.actionId = source["actionId"].get<std::string>();
         action.displayName = source["displayName"].get<std::string>();
         action.runtimeRole = source["runtimeRole"].get<std::string>();
+        action.context = source.value("context", std::string{});
+        action.consumeInput = source.value("consumeInput", true);
         if (!actionIds.insert(action.actionId).second) result.diagnostics.push_back(Error(
             "Runtime.Input.ActionDuplicate", "Runtime input action ids must be unique.", action.actionId));
         for (const auto& binding : source["bindings"])
@@ -971,7 +1005,7 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
                 value.displayLabel != value.control ||
                 value.displayName != value.device + " " + value.control)
                 result.diagnostics.push_back(Error("Runtime.Input.BindingUnsupported", "Physical device/control/display contract is unsupported.", action.actionId));
-            if (!physical.insert(value.device + "\x1f" + value.control).second)
+            if (!physical.emplace(action.context, value.device, value.control).second)
                 result.diagnostics.push_back(Error("Runtime.Input.BindingAmbiguous", "Physical binding maps ambiguously.", value.displayName));
             action.bindings.push_back(std::move(value));
         }

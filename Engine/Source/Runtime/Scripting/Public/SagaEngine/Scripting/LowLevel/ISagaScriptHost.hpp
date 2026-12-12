@@ -416,11 +416,21 @@ enum class ScriptLogicalInputState : std::uint8_t
     Released = 2,
 };
 
+// Disjoint operation codes share the existing (handle, id, operation, bool*) ABI.
+enum class ScriptInputContextOperation : std::uint8_t
+{
+    Push = 3,
+    Pop = 4,
+    IsActive = 5,
+};
+
 /// Runtime-owned logical input snapshot. Implementations whitelist action ids.
 class ISagaScriptInputPort
 {
 public:
     virtual ~ISagaScriptInputPort() = default;
+    [[nodiscard]] virtual ScriptStateBoolResult Context(
+        const ScriptStateContext&, const std::string&, ScriptInputContextOperation) { return {}; }
     [[nodiscard]] virtual ScriptStateBoolResult Query(
         const ScriptStateContext&, const std::string& actionId,
         ScriptLogicalInputState state) const = 0;

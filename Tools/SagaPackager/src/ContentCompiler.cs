@@ -744,7 +744,7 @@ internal static class ContentCompiler
             return;
         }
         var value = source.RootElement;
-        RejectUnknown(value, path, ["schemaVersion", "inputMapId", "actions"], diagnostics);
+        RejectUnknown(value, path, ["schemaVersion", "inputMapId", "actions", "contexts"], diagnostics);
         RequireSchemaOne(value, path, diagnostics);
         var mapId = String(value, "inputMapId", path, diagnostics);
         if (mapId != reference.Id)
@@ -753,7 +753,45 @@ internal static class ContentCompiler
         }
         var actions = new List<JsonObject>();
         var actionIds = new HashSet<string>(StringComparer.Ordinal);
-        var physicalBindings = new HashSet<string>(StringComparer.Ordinal);
+        var physicalBindings = new HashSet<(string Context, string Device, string Control)>();
+        var contexts = new JsonArray();
+        var contextIds = new HashSet<string>(StringComparer.Ordinal);
+        if (value.TryGetProperty("contexts", out var contextArray))
+        {
+            if (contextArray.ValueKind != JsonValueKind.Array)
+            {
+                diagnostics.Add(Error("Input.Context.Invalid", path, "Expected an array of input contexts."));
+                return;
+            }
+            foreach (var context in contextArray.EnumerateArray())
+            {
+                if (context.ValueKind != JsonValueKind.Object)
+                {
+                    diagnostics.Add(Error("Input.Context.Invalid", path, "Expected an input context object."));
+                    continue;
+                }
+                RejectUnknown(context, path, ["contextId", "priority", "enabled", "exclusive"], diagnostics);
+                var id = String(context, "contextId", path, diagnostics);
+                if (!Regex.IsMatch(id, @"\A[A-Za-z_][A-Za-z0-9_.-]{0,63}\z") ||
+                    !contextIds.Add(id) || !context.TryGetProperty("priority", out var rank) ||
+                    rank.ValueKind != JsonValueKind.Number || !rank.TryGetInt32(out var priority) ||
+                    !context.TryGetProperty("enabled", out var enabled) ||
+                    enabled.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
+                    !context.TryGetProperty("exclusive", out var exclusive) ||
+                    exclusive.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                {
+                    diagnostics.Add(Error("Input.Context.Invalid", path,
+                        "Each context needs a unique id, integer priority and boolean enabled and exclusive flags."));
+                    continue;
+                }
+                // Declaration order breaks priority ties for initially active contexts.
+                contexts.Add(new JsonObject
+                {
+                    ["contextId"] = id, ["priority"] = priority,
+                    ["enabled"] = enabled.GetBoolean(), ["exclusive"] = exclusive.GetBoolean(),
+                });
+            }
+        }
         if (!value.TryGetProperty("actions", out var actionArray) || actionArray.ValueKind != JsonValueKind.Array)
         {
             diagnostics.Add(Error("Input.Source.ActionsMissing", path, "Input actions must be an array."));
@@ -761,7 +799,19 @@ internal static class ContentCompiler
         }
         foreach (var action in actionArray.EnumerateArray())
         {
-            RejectUnknown(action, path + "#action", ["actionId", "displayName", "runtimeRole", "bindings"], diagnostics);
+            RejectUnknown(action, path + "#action", ["actionId", "displayName", "runtimeRole", "bindings",
+                "context", "consumeInput"], diagnostics);
+            var contextId = action.TryGetProperty("context", out _)
+                ? String(action, "context", path, diagnostics) : "";
+            if (action.TryGetProperty("context", out _) && !contextIds.Contains(contextId))
+                diagnostics.Add(Error("Input.Context.Unknown", path, $"Unknown input context: {contextId}."));
+            bool consume = true;
+            if (action.TryGetProperty("consumeInput", out var consumeValue))
+            {
+                if (consumeValue.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    consume = consumeValue.GetBoolean();
+                else diagnostics.Add(Error("Input.Binding.InvalidConsumption", path, "consumeInput must be boolean."));
+            }
             var actionId = String(action, "actionId", path, diagnostics);
             if (!actionIds.Add(actionId))
                 diagnostics.Add(Error("Input.Action.DuplicateId", actionId, "Input action identities must be unique."));
@@ -783,9 +833,9 @@ internal static class ContentCompiler
                 var device = String(binding, "device", actionId, diagnostics);
                 var control = String(binding, "control", actionId, diagnostics);
                 var physicalName = String(binding, "displayName", actionId, diagnostics);
-                if (!physicalBindings.Add(device + "\u001f" + control))
+                if (!physicalBindings.Add((contextId, device, control)))
                     diagnostics.Add(Error("Input.Binding.DuplicatePhysical", device + " " + control,
-                        "A physical binding may map to only one logical action in input source v1."));
+                        "A physical binding may map to only one logical action per context."));
                 bool? supported = device switch
                 {
                     "Keyboard" => Regex.IsMatch(control,
@@ -823,6 +873,8 @@ internal static class ContentCompiler
                 ["displayName"] = displayName,
                 ["runtimeRole"] = role,
             });
+            if (contextId.Length > 0) actions[^1]["context"] = contextId;
+            if (!consume) actions[^1]["consumeInput"] = false;
         }
         if (diagnostics.Any(item => item.Severity == "Error" && item.Path.StartsWith(path, StringComparison.Ordinal)))
         {
@@ -834,6 +886,7 @@ internal static class ContentCompiler
                 .Select(item => (JsonNode)item).ToArray()),
             ["inputMapId"] = mapId,
         };
+        if (contexts.Count > 0) payload["contexts"] = contexts;
         AddArtifact(Artifact(mapId, "runtime.input-map", CanonicalJson.HashFile(path), payload, null, []), artifacts, null);
     }
 

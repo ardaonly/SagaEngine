@@ -6,6 +6,7 @@
 
 #include <SagaEngine/ECS/Components/LightComponents.h>
 #include <SagaEngine/Math/Transform.h>
+#include <SagaEngine/Input/Mapping/DigitalActionMap.h>
 #include <SagaEngine/Scripting/CSharpScriptHost.hpp>
 #include <SagaEngine/Scripting/ScriptLifecycleService.hpp>
 #include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
@@ -109,7 +110,15 @@ class RuntimeScriptInputPort final : public SagaEngine::Scripting::ISagaScriptIn
 {
 public:
     using Policy = std::map<std::string, std::set<std::string>>;
-    explicit RuntimeScriptInputPort(Policy policy) : policy_(std::move(policy)) {}
+    using Operation = SagaEngine::Scripting::ScriptInputContextOperation;
+    using ContextPolicy = std::map<std::string, std::map<std::string, std::set<Operation>>>;
+    explicit RuntimeScriptInputPort(Policy policy, ContextPolicy contexts = {})
+        : policy_(std::move(policy)), contexts_(std::move(contexts)) {}
+    [[nodiscard]] bool Configure(const SagaRuntime::Play::RuntimeInputMapArtifact& input);
+    const SagaEngine::Input::DigitalActionMap& Poll(const SagaEngine::Input::RawInputFrame& raw,
+                                                    bool cancel, std::string_view injection);
+    SagaEngine::Scripting::ScriptStateBoolResult Context(
+        const SagaEngine::Scripting::ScriptStateContext&, const std::string&, Operation) override;
     void Advance(std::set<std::string> pressed, std::set<std::string> held,
                  std::set<std::string> released = {});
     void Accumulate(std::set<std::string> pressed, std::set<std::string> held,
@@ -126,6 +135,9 @@ private:
     [[nodiscard]] bool Allowed(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&) const;
     Policy policy_;
+    ContextPolicy contexts_;
+    SagaEngine::Input::DigitalActionMap actions_;
+    std::map<std::string, SagaEngine::Input::DigitalControl, std::less<>> primary_;
     std::set<std::string> pressed_;
     std::set<std::string> held_;
     std::set<std::string> released_;
