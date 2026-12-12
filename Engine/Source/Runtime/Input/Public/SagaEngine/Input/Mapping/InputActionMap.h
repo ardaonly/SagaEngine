@@ -19,7 +19,7 @@
 ///   - InputActionMap is completely stateless regarding InputState — it
 ///     only reads from the state passed to Resolve() each frame.
 ///   - InputActionMap has NO knowledge of:
-///       * Network, serialization, tick numbers
+///       * Network or serialization
 ///       * SDL or any backend
 ///       * Game simulation
 
@@ -28,7 +28,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include <unordered_map>
+#include <span>
 #include <memory>
 
 namespace SagaEngine::Input
@@ -47,6 +47,9 @@ public:
 
     /// Add a binding. Multiple bindings per action are allowed.
     void Bind(InputActionId action, InputChord chord, bool consumeInput = true);
+
+    // Strict project maps reject an identical chord even for a different action.
+    [[nodiscard]] bool BindExclusive(InputActionId action, InputChord chord);
 
     /// Remove all bindings for an action.
     void Unbind(InputActionId action);
@@ -78,18 +81,13 @@ public:
         std::vector<InputActionEvent>& outEvents
     ) const;
 
+    [[nodiscard]] std::span<const InputBinding> Bindings() const noexcept { return m_bindings; }
+
     // Diagnostics
 
     [[nodiscard]] size_t GetBindingCount() const noexcept { return m_bindings.size(); }
 
 private:
-    bool ResolveChord(
-        const InputChord&  chord,
-        const InputState&  state,
-        ActionState&       outState,
-        float&             outValue
-    ) const noexcept;
-
     std::string                    m_name;
     std::vector<InputBinding>      m_bindings;
 };
@@ -119,6 +117,7 @@ public:
     void Clear();
 
 private:
+    friend class InputActionResolver;
     std::vector<std::shared_ptr<InputActionMap>> m_stack;
 };
 

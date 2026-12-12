@@ -33,6 +33,7 @@ void KeyboardDevice::ConsumeFrame(const RawInputFrame& frame)
     // Apply all key events in arrival order.
     for (const auto& ev : frame.keys)
     {
+        if (ev.repeat) continue;
         m_state.keyboard.SetDown(ev.code, ev.pressed);
 
         // Rebuild modifier flags from dedicated modifier keys.

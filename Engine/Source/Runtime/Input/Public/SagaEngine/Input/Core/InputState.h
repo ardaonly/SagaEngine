@@ -168,6 +168,19 @@ struct GamepadState
         if (idx < kButtonCount) buttonsCurrent.set(idx, down);
     }
 
+    // Buttons are shared across pads. Keep a single, stable source for all axes.
+    void Merge(const GamepadState& source) noexcept
+    {
+        if (!source.connected) return;
+        buttonsCurrent |= source.buttonsCurrent;
+        if (!connected || source.deviceId < deviceId)
+        {
+            connected = true;
+            deviceId = source.deviceId;
+            axes = source.axes;
+        }
+    }
+
     void SetAxis(GamepadAxis axis, float value) noexcept
     {
         const auto idx = static_cast<size_t>(axis);

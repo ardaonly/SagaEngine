@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: MPL-2.0
+#include <SagaEngine/Input/Core/InputManager.h>
+#include <SagaEngine/Input/Devices/GamepadDevice.h>
+#include <SagaEngine/Input/Devices/KeyboardDevice.h>
+#include <SagaEngine/Input/Devices/MouseDevice.h>
+#include <SagaEngine/Input/Mapping/DigitalActionMap.h>
+
+#include <gtest/gtest.h>
+#include <memory>
+#include <random>
+
+namespace
+{
+using namespace SagaEngine::Input;
+constexpr InputActionId interact = 7;
+constexpr InputActionId confirm = 9;
+
+TEST(InputActionResolverTests, ConsumptionIsPhysicalAndAppliesOnlyToLowerMaps)
+{
+    InputState state;
+    state.keyboard.SetDown(KeyCode::E, true);
+    auto game = std::make_shared<InputActionMap>("game");
+    auto menu = std::make_shared<InputActionMap>("menu");
+    game->Bind(interact, KeyChord{KeyCode::E});
+    game->Bind(interact, MouseButtonChord{MouseButton::Left});
+    menu->Bind(confirm, KeyChord{KeyCode::E});
+    InputActionMapStack stack;
+    stack.Push(game);
+    stack.Push(menu);
+
+    auto events = stack.ResolveAll(state, 1);
+    ASSERT_EQ(events.size(), 1U);
+    EXPECT_EQ(events.front().id, confirm);
+    state.mouse.SetButtonDown(MouseButton::Left, true);
+    events = stack.ResolveAll(state, 2);
+    ASSERT_EQ(events.size(), 2U);
+    EXPECT_EQ(events.back().id, interact);
+
+    state.mouse.SetButtonDown(MouseButton::Left, false);
+    menu->Clear();
+    menu->Bind(confirm, KeyChord{KeyCode::E}, false);
+    events = stack.ResolveAll(state, 3);
+    ASSERT_EQ(events.size(), 2U);
+    EXPECT_EQ(events[0].id, confirm);
+    EXPECT_EQ(events[1].id, interact);
+}
+
+TEST(InputActionResolverTests, DroppingModifierReleasesChordAndRestoresBaseBinding)
+{
+    auto game = std::make_shared<InputActionMap>("game");
+    auto menu = std::make_shared<InputActionMap>("menu");
+    game->Bind(interact, KeyChord{KeyCode::E});
+    menu->Bind(confirm, KeyChord{KeyCode::E, ModifierFlags::Shift});
+    InputActionMapStack stack;
+    stack.Push(game);
+    stack.Push(menu);
+    InputState state;
+    state.keyboard.SetDown(KeyCode::E, true);
+    state.keyboard.SetDown(KeyCode::RShift, true);
+    state.FlipFrame();
+    state.keyboard.SetDown(KeyCode::RShift, false);
+
+    const auto result = stack.ResolveAll(state, 10);
+    ASSERT_EQ(result.size(), 2U);
+    EXPECT_EQ(result[0].id, confirm);
+    EXPECT_EQ(result[0].state, ActionState::Released);
+    EXPECT_EQ(result[1].id, interact);
+    EXPECT_EQ(result[1].state, ActionState::Pressed);
+}
+
+TEST(InputActionResolverTests, MultipleSourcesResolveOneLogicalTransition)
+{
+    InputActionMap map("game");
+    map.Bind(interact, KeyChord{KeyCode::E});
+    map.Bind(interact, GamepadButtonChord{GamepadButton::South});
+    InputState state;
+    state.keyboard.SetDown(KeyCode::E, true);
+    state.gamepad.connected = true;
+    state.gamepad.SetButtonDown(GamepadButton::South, true);
+    std::vector<InputActionEvent> events{{confirm, ActionState::Pressed, 1.f, 1}};
+    map.Resolve(state, 4, events);
+    state.FlipFrame();
+    state.keyboard.SetDown(KeyCode::E, false);
+    map.Resolve(state, 5, events);
+    state.BeginAggregateFrame();
+    map.Resolve(state, 6, events);
+    ASSERT_EQ(events.size(), 4U);
+    EXPECT_EQ(events[0].id, confirm);
+    EXPECT_EQ(events[1].state, ActionState::Pressed);
+    EXPECT_EQ(events[2].state, ActionState::Held);
+    EXPECT_EQ(events[3].state, ActionState::Released);
+    EXPECT_EQ(events[3].tick, 6U);
+}
+
+TEST(InputActionResolverTests, SnapshotAndOrderedStreamAgreeOnEverySingleKeyTransition)
+{
+    auto game = std::make_shared<InputActionMap>("game");
+    auto menu = std::make_shared<InputActionMap>("menu");
+    game->Bind(interact, KeyChord{KeyCode::E});
+    game->Bind(interact, KeyChord{KeyCode::Space});
+    menu->Bind(confirm, KeyChord{KeyCode::E, ModifierFlags::Ctrl});
+    InputActionMapStack stack;
+    stack.Push(game);
+    stack.Push(menu);
+
+    constexpr KeyCode keys[]{KeyCode::E, KeyCode::Space, KeyCode::LCtrl, KeyCode::RCtrl};
+    // For each starting mask, exercise every possible single-key transition.
+    for (unsigned mask = 0; mask < 16; ++mask)
+    {
+        for (auto key : keys)
+        {
+            InputActionResolver resolver;
+            InputState state;
+            RawInputFrame raw;
+            for (unsigned i = 0; i < 4; ++i)
+            {
+                if ((mask & (1U << i)) == 0) continue;
+                state.keyboard.SetDown(keys[i], true);
+                raw.keys.push_back({keys[i], true, false, {}, 0});
+            }
+            GameplayInputFrame ordered;
+            resolver.Advance(stack, raw, 1, ordered.actions);
+            ordered.Clear();
+            state.FlipFrame();
+            const bool down = !state.keyboard.IsDown(key);
+            state.keyboard.SetDown(key, down);
+            raw.keys = {{key, down, false, {}, 1}};
+            resolver.Advance(stack, raw, 2, ordered.actions);
+            GameplayInputFrame snapshot;
+            snapshot.actions = stack.ResolveAll(state, 2);
+            ASSERT_EQ(ordered.actions.size(), snapshot.actions.size());
+            for (auto id : {interact, confirm})
+            {
+                EXPECT_EQ(ordered.WasPressed(id), snapshot.WasPressed(id));
+                EXPECT_EQ(ordered.WasReleased(id), snapshot.WasReleased(id));
+                EXPECT_EQ(ordered.IsHeld(id), snapshot.IsHeld(id));
+            }
+        }
+    }
+}
+
+TEST(InputActionResolverTests, SeparatePlayersShareBindingsWithoutSharingState)
+{
+    InputActionMap map("game");
+    map.Bind(interact, KeyChord{KeyCode::E});
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::E, true, false, {}, 0}};
+    InputActionResolver first, second;
+    std::vector<InputActionEvent> events;
+    first.Advance(map, raw, 1, events);
+    second.Advance(map, {}, 1, events);
+    first.Advance(map, {}, 2, events);
+    map.Unbind(interact);
+    first.Advance(map, {}, 3, events);
+    first.Cancel(4, events);
+    ASSERT_EQ(events.size(), 3U);
+    EXPECT_EQ(events[0].state, ActionState::Pressed);
+    EXPECT_EQ(events[1].state, ActionState::Held);
+    EXPECT_EQ(events[2].state, ActionState::Released);
+    EXPECT_EQ(events[2].tick, 3U);
+}
+
+TEST(InputActionResolverTests, AnalogSampleIsEmittedOnceEvenWithManyDigitalEdges)
+{
+    auto game = std::make_shared<InputActionMap>("game");
+    game->Bind(interact, KeyChord{KeyCode::E});
+    game->Bind(confirm, GamepadAxisChord{GamepadAxis::LeftX, 0.25f, -1.f});
+    InputActionMapStack stack;
+    stack.Push(game);
+    InputActionResolver resolver;
+    GameplayInputFrame frame;
+    RawInputFrame raw;
+    raw.gamepadAxes = {{12, GamepadAxis::LeftX, -0.625f, 1}};
+    raw.keys = {{KeyCode::E, true, false, {}, 2}, {KeyCode::E, false, false, {}, 3}};
+    resolver.Advance(stack, raw, 6, frame.actions);
+    ASSERT_EQ(frame.actions.size(), 3U);
+    EXPECT_FLOAT_EQ(frame.GetValue(confirm), 0.5f);
+    EXPECT_FALSE(frame.IsHeld(interact));
+    EXPECT_TRUE(frame.WasPressed(interact));
+    EXPECT_TRUE(frame.WasReleased(interact));
+    EXPECT_FLOAT_EQ(frame.GetValue(interact), 0.f);
+    frame.Clear();
+    raw.Clear();
+    raw.gamepadConnections = {{12, false, 4}};
+    resolver.Advance(stack, raw, 7, frame.actions);
+    EXPECT_TRUE(frame.actions.empty());
+}
+
+class FrameBackend final : public SagaEngine::Platform::IPlatformInputBackend
+{
+public:
+    RawInputFrame frame;
+    bool Initialize() override { return true; }
+    void Shutdown() override {}
+    void PollRawEvents(RawInputFrame& out) override
+    {
+        out = frame;
+        frame.Clear();
+    }
+    void SetTextInputEnabled(bool) override {}
+    void SetCursorVisible(bool) override {}
+    void SetCursorLocked(bool) override {}
+    std::string_view GetBackendName() const noexcept override { return "FrameBackend"; }
+};
+
+TEST(InputActionResolverTests, UnregisteredKeyboardCannotProduceAPhantomTap)
+{
+    auto backend = std::make_unique<FrameBackend>();
+    auto& raw = backend->frame;
+    InputManager manager;
+    manager.SetBackend(std::move(backend));
+    ASSERT_TRUE(manager.Initialize());
+    manager.RegisterDevice(MakeMouseDevice(2));
+    auto map = std::make_shared<InputActionMap>("game");
+    map->Bind(interact, KeyChord{KeyCode::E});
+    map->Bind(confirm, MouseButtonChord{MouseButton::Left});
+    manager.PushActionMap(map);
+    raw.keys = {{KeyCode::E, true, false, {}, 1}};
+    raw.mouseButtons = {{MouseButton::Left, true, 0, 0, 1, 2}};
+    manager.Update(1);
+    EXPECT_FALSE(manager.GetCurrentFrame().WasPressed(interact));
+    EXPECT_TRUE(manager.GetCurrentFrame().WasPressed(confirm));
+}
+
+TEST(InputActionResolverTests, EqualTimestampsAndReconnectDoNotReviveOldPadInputs)
+{
+    auto pad = MakeGamepadDevice(8);
+    RawInputFrame raw;
+    raw.gamepadConnections = {{8, true, 1}};
+    raw.gamepadButtons = {{8, GamepadButton::South, true, 1}};
+    pad->ConsumeFrame(raw);
+    EXPECT_TRUE(pad->GetState().gamepad.IsButtonDown(GamepadButton::South));
+    pad->BeginFrame();
+    using Type = RawInputFrame::DesktopEvent::Type;
+    raw.gamepadConnections = {{8, false, 1}, {8, true, 1}};
+    raw.gamepadAxes = {{8, GamepadAxis::LeftX, 1.f, 1}};
+    raw.desktopOrder.emplace();
+    *raw.desktopOrder = {{Type::GamepadButton, 0}, {Type::GamepadAxis, 0},
+                         {Type::GamepadConnection, 0}, {Type::GamepadConnection, 1}};
+    pad->ConsumeFrame(raw);
+    EXPECT_TRUE(pad->IsConnected());
+    EXPECT_FALSE(pad->GetState().gamepad.IsButtonDown(GamepadButton::South));
+    EXPECT_FLOAT_EQ(pad->GetState().gamepad.GetAxis(GamepadAxis::LeftX), 0.f);
+}
+
+TEST(InputActionResolverTests, ManagerAndNamedRuntimeAgreeAcrossOrderedPolls)
+{
+    auto backend = std::make_unique<FrameBackend>();
+    auto& raw = backend->frame;
+    InputManager manager;
+    manager.SetBackend(std::move(backend));
+    ASSERT_TRUE(manager.Initialize());
+    manager.RegisterDevice(MakeKeyboardDevice(1));
+    manager.RegisterDevice(MakeMouseDevice(2));
+    auto map = std::make_shared<InputActionMap>("game");
+    map->Bind(interact, KeyChord{KeyCode::E});
+    map->Bind(interact, MouseButtonChord{MouseButton::Left});
+    map->Bind(interact, GamepadButtonChord{GamepadButton::South});
+    map->Bind(confirm, KeyChord{KeyCode::Enter});
+    manager.PushActionMap(map);
+    DigitalActionMap runtime;
+    ASSERT_TRUE(runtime.Bind("Use", KeyCode::E));
+    ASSERT_TRUE(runtime.Bind("Use", MouseButton::Left));
+    ASSERT_TRUE(runtime.Bind("Use", GamepadButton::South));
+    ASSERT_TRUE(runtime.Bind("Confirm", KeyCode::Enter));
+
+    using Type = RawInputFrame::DesktopEvent::Type;
+    raw.desktopOrder.emplace();
+    std::mt19937 random(730);
+    bool connected[2]{};
+    for (uint32_t tick = 0; tick < 2000; ++tick)
+    {
+        auto& order = *raw.desktopOrder;
+        for (auto remaining = random() % 9; remaining; --remaining)
+        {
+            const auto source = random() % 5;
+            const bool down = random() % 2 != 0;
+            if (source < 2)
+            {
+                order.push_back({Type::Key, raw.keys.size()});
+                raw.keys.push_back({source ? KeyCode::E : KeyCode::Enter, down, false, {}, 0});
+            }
+            else if (source == 2)
+            {
+                order.push_back({Type::MouseButton, raw.mouseButtons.size()});
+                raw.mouseButtons.push_back({MouseButton::Left, down, 0, 0, 1, 0});
+            }
+            else
+            {
+                auto& online = connected[source - 3];
+                if (!online || random() % 5 == 0)
+                {
+                    online = !online;
+                    order.push_back({Type::GamepadConnection, raw.gamepadConnections.size()});
+                    raw.gamepadConnections.push_back({source, online, 0});
+                }
+                else
+                {
+                    order.push_back({Type::GamepadButton, raw.gamepadButtons.size()});
+                    raw.gamepadButtons.push_back({source, GamepadButton::South, down, 0});
+                }
+            }
+        }
+        runtime.Advance(raw);
+        manager.Update(tick);
+        const auto& frame = manager.GetCurrentFrame();
+        std::vector<std::string> presses;
+        for (const auto& action : frame.actions)
+        {
+            ASSERT_EQ(action.tick, tick);
+            if (action.state == ActionState::Pressed)
+                presses.emplace_back(action.id == interact ? "Use" : "Confirm");
+        }
+        ASSERT_EQ(presses, runtime.Presses()) << tick;
+        ASSERT_EQ(frame.IsHeld(interact), runtime.Held().contains("Use")) << tick;
+        ASSERT_EQ(frame.WasReleased(interact), runtime.Released().contains("Use")) << tick;
+        ASSERT_EQ(frame.IsHeld(confirm), runtime.Held().contains("Confirm")) << tick;
+        ASSERT_EQ(frame.WasReleased(confirm), runtime.Released().contains("Confirm")) << tick;
+    }
+    manager.Shutdown();
+}
+} // namespace

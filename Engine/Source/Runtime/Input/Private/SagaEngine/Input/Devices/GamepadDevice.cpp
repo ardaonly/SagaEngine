@@ -2,7 +2,7 @@
 /// @file GamepadDevice.cpp
 
 #include "SagaEngine/Input/Devices/GamepadDevice.h"
-#include "SagaEngine/Input/Frames/RawInputFrame.h"
+#include "SagaEngine/Input/Frames/OrderedInputEvents.h"
 
 namespace SagaEngine::Input
 {
@@ -30,31 +30,29 @@ void GamepadDevice::ConsumeFrame(const RawInputFrame& frame)
 {
     m_state.lastUpdateUs = frame.frameTimestampUs;
 
-    // ── Connection events ─────────────────────────────────────────────────────
-    // Process first: if a gamepad disconnects this frame, ignore its other events.
-    for (const auto& ev : frame.gamepadConnections)
+    // Reconnecting a device in the same poll must not revive earlier buttons.
+    using Type = RawInputFrame::DesktopEvent::Type;
+    auto& pad = m_state.gamepad;
+    Detail::VisitOrdered(frame, [&](Type type, size_t index)
     {
-        if (ev.deviceId != m_id) continue;
-        m_state.gamepad.connected = ev.connected;
-        if (!ev.connected)
-            m_state.gamepad.Clear();  // zero-out state on disconnect
-    }
-
-    if (!m_state.gamepad.connected) return;
-
-    // ── Buttons ───────────────────────────────────────────────────────────────
-    for (const auto& ev : frame.gamepadButtons)
-    {
-        if (ev.deviceId != m_id) continue;
-        m_state.gamepad.SetButtonDown(ev.button, ev.pressed);
-    }
-
-    // ── Axes ──────────────────────────────────────────────────────────────────
-    for (const auto& ev : frame.gamepadAxes)
-    {
-        if (ev.deviceId != m_id) continue;
-        m_state.gamepad.SetAxis(ev.axis, ev.value);
-    }
+        if (type == Type::GamepadConnection)
+        {
+            const auto& link = frame.gamepadConnections.at(index);
+            if (link.deviceId != m_id) return;
+            pad.connected = link.connected;
+            if (!link.connected) pad.Clear();
+        }
+        else if (pad.connected && type == Type::GamepadButton)
+        {
+            const auto& button = frame.gamepadButtons.at(index);
+            if (button.deviceId == m_id) pad.SetButtonDown(button.button, button.pressed);
+        }
+        else if (pad.connected && type == Type::GamepadAxis)
+        {
+            const auto& axis = frame.gamepadAxes.at(index);
+            if (axis.deviceId == m_id) pad.SetAxis(axis.axis, axis.value);
+        }
+    });
 }
 
 const InputState& GamepadDevice::GetState() const noexcept

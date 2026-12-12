@@ -63,9 +63,10 @@ struct GameplayInputFrame
 
     [[nodiscard]] bool IsHeld(InputActionId id) const noexcept
     {
-        for (const auto& e : actions)
-            if (e.id == id && (e.state == ActionState::Pressed
-                            || e.state == ActionState::Held)) return true;
+        // A complete tap has both edges in this frame. The last digital edge wins.
+        for (auto it = actions.rbegin(); it != actions.rend(); ++it)
+            if (it->id == id && it->state != ActionState::Analog)
+                return it->state != ActionState::Released;
         return false;
     }
 
@@ -78,8 +79,8 @@ struct GameplayInputFrame
 
     [[nodiscard]] float GetValue(InputActionId id) const noexcept
     {
-        for (const auto& e : actions)
-            if (e.id == id) return e.value;
+        for (auto it = actions.rbegin(); it != actions.rend(); ++it)
+            if (it->id == id) return it->value;
         return 0.f;
     }
 

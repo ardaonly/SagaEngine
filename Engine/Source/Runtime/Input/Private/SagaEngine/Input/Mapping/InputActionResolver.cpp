@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: MPL-2.0
+#include "SagaEngine/Input/Mapping/InputActionResolver.h"
+#include "SagaEngine/Input/Frames/OrderedInputEvents.h"
+
+#include <algorithm>
+#include <bitset>
+#include <cmath>
+#include <type_traits>
+
+namespace SagaEngine::Input
+{
+namespace
+{
+struct Maps
+{
+    const InputActionMap* single;
+    std::span<const std::shared_ptr<InputActionMap>> stack;
+};
+
+// Physical slots never alias across device families. A layer commits its
+// claims after all its bindings have been evaluated, so peers can share a key.
+constexpr size_t mouseBase = KeyboardState::kKeyCount;
+constexpr size_t padBase = mouseBase + MouseState::kButtonCount;
+constexpr size_t axisBase = padBase + GamepadState::kButtonCount;
+constexpr size_t slotCount = axisBase + GamepadState::kAxisCount;
+using Claims = std::bitset<slotCount>;
+
+template<class Code>
+size_t Slot(Code code)
+{
+    if (code == Code::Unknown || code >= Code::COUNT) return slotCount;
+    const auto index = static_cast<size_t>(code);
+    if constexpr (std::is_same_v<Code, KeyCode>) return index;
+    if constexpr (std::is_same_v<Code, MouseButton>) return mouseBase + index;
+    if constexpr (std::is_same_v<Code, GamepadButton>) return padBase + index;
+    return axisBase + index;
+}
+
+bool Contains(const std::vector<InputActionId>& ids, InputActionId id)
+{
+    return std::find(ids.begin(), ids.end(), id) != ids.end();
+}
+
+struct PhysicalState
+{
+    const InputState& state;
+    bool previous;
+
+    bool Down(KeyCode key) const
+    {
+        return previous ? state.keyboard.WasDown(key) : state.keyboard.IsDown(key);
+    }
+
+    ModifierFlags Modifiers() const
+    {
+        ModifierFlags flags = ModifierFlags::None;
+        if (Down(KeyCode::LShift) || Down(KeyCode::RShift)) flags = flags | ModifierFlags::Shift;
+        if (Down(KeyCode::LCtrl) || Down(KeyCode::RCtrl)) flags = flags | ModifierFlags::Ctrl;
+        if (Down(KeyCode::LAlt) || Down(KeyCode::RAlt)) flags = flags | ModifierFlags::Alt;
+        if (Down(KeyCode::LMeta) || Down(KeyCode::RMeta)) flags = flags | ModifierFlags::Meta;
+        return flags;
+    }
+
+    bool Down(MouseButton button) const
+    {
+        return previous ? state.mouse.buttonsPrevious.test(static_cast<size_t>(button))
+                        : state.mouse.IsButtonDown(button);
+    }
+
+    bool Down(GamepadButton button) const
+    {
+        return previous ? state.gamepad.buttonsPrevious.test(static_cast<size_t>(button))
+                        : state.gamepad.connected && state.gamepad.IsButtonDown(button);
+    }
+};
+
+// Both snapshot and ordered event input use this binding traversal. Only
+// active bindings participate in capture. Digital sources are ORed by ID.
+void Sample(Maps maps, PhysicalState physical, std::vector<InputActionId>& down,
+            uint32_t tick, std::vector<InputActionEvent>* analog,
+            size_t pressed = slotCount, std::string_view* preferred = nullptr)
+{
+    down.clear();
+    Claims blocked;
+    const auto mods = physical.Modifiers();
+    const auto layer = [&](const InputActionMap& map)
+    {
+        Claims claims;
+        for (const auto& binding : map.Bindings())
+        {
+            std::visit([&](const auto& chord)
+            {
+                using T = std::decay_t<decltype(chord)>;
+                if constexpr (std::is_same_v<T, GamepadAxisChord>)
+                {
+                    const size_t slot = Slot(chord.axis);
+                    if (!analog || slot == slotCount || blocked.test(slot) ||
+                        !physical.state.gamepad.connected) return;
+                    const float value = physical.state.gamepad.GetAxis(chord.axis) * chord.direction;
+                    const float limit = std::clamp(chord.threshold, 0.f, 0.999f);
+                    if (!std::isfinite(value) || !(value > limit)) return;
+                    analog->push_back({binding.id, ActionState::Analog,
+                        std::clamp((value - limit) / (1.f - limit), 0.f, 1.f), tick});
+                    if (binding.consumeInput) claims.set(slot);
+                }
+                else
+                {
+                    if constexpr (!std::is_same_v<T, GamepadButtonChord>)
+                        if ((mods & chord.modifiers) != chord.modifiers) return;
+                    const auto code = [&]
+                    {
+                        if constexpr (std::is_same_v<T, KeyChord>) return chord.key;
+                        else return chord.button;
+                    }();
+                    const size_t slot = Slot(code);
+                    if (slot == slotCount || blocked.test(slot) || !physical.Down(code)) return;
+                    if (binding.consumeInput) claims.set(slot);
+                    if (preferred && pressed == slot)
+                        *preferred = slot < mouseBase ? "Keyboard" : slot < padBase ? "Mouse" : "Gamepad";
+                    if (!Contains(down, binding.id)) down.push_back(binding.id);
+                }
+            }, binding.chord);
+        }
+        blocked |= claims;
+    };
+    if (maps.single) layer(*maps.single);
+    for (auto it = maps.stack.rbegin(); it != maps.stack.rend(); ++it)
+        if (*it) layer(**it);
+}
+
+void Transitions(const std::vector<InputActionId>& before,
+                 const std::vector<InputActionId>& after, uint32_t tick,
+                 std::vector<InputActionEvent>& events, bool includeHeld)
+{
+    for (auto id : before)
+        if (!Contains(after, id)) events.push_back({id, ActionState::Released, 0.f, tick});
+    for (auto id : after)
+    {
+        const bool held = Contains(before, id);
+        if (!held || includeHeld)
+            events.push_back({id, held ? ActionState::Held : ActionState::Pressed, 1.f, tick});
+    }
+}
+
+void Snapshot(Maps maps, const InputState& state, uint32_t tick,
+              std::vector<InputActionEvent>& events)
+{
+    std::vector<InputActionId> before, after;
+    Sample(maps, {state, true}, before, tick, nullptr);
+    Sample(maps, {state, false}, after, tick, &events);
+    Transitions(before, after, tick, events, true);
+}
+
+using Type = RawInputFrame::DesktopEvent::Type;
+
+} // namespace
+
+void InputActionMap::Resolve(const InputState& state, uint32_t tick,
+                             std::vector<InputActionEvent>& events) const
+{
+    Snapshot({this, {}}, state, tick, events);
+}
+
+std::vector<InputActionEvent> InputActionMapStack::ResolveAll(
+    const InputState& state, uint32_t tick) const
+{
+    std::vector<InputActionEvent> events;
+    Snapshot({nullptr, m_stack}, state, tick, events);
+    return events;
+}
+
+// State lives on the stream. A poll borrows it, its maps and the output buffer.
+struct InputActionResolver::Poll
+{
+    InputActionResolver& stream;
+    Maps maps;
+    uint32_t tick;
+    std::vector<InputActionEvent>& events;
+
+    void Resolve(size_t pressed = slotCount, bool final = false)
+    {
+        Sample(maps, {stream.state_, false}, stream.next_, tick, final ? &events : nullptr,
+               pressed, &stream.preferredDevice_);
+        Transitions(stream.active_, stream.next_, tick, events, false);
+        stream.active_.swap(stream.next_);
+    }
+
+    template<class Code>
+    void Set(Code code, bool down)
+    {
+        if (Slot(code) == slotCount || PhysicalState{stream.state_, false}.Down(code) == down) return;
+        if constexpr (std::is_same_v<Code, KeyCode>)
+            stream.state_.keyboard.SetDown(code, down);
+        else if constexpr (std::is_same_v<Code, MouseButton>)
+            stream.state_.mouse.SetButtonDown(code, down);
+        else
+        {
+            stream.state_.gamepad.connected = true;
+            stream.state_.gamepad.SetButtonDown(code, down);
+        }
+        Resolve(down ? Slot(code) : slotCount);
+    }
+
+    GamepadState& Pad(DeviceId id)
+    {
+        auto& pad = stream.pads_[id];
+        pad.deviceId = id;
+        pad.connected = true;
+        return pad;
+    }
+
+    void PadButton(const RawGamepadButtonEvent& button)
+    {
+        const auto code = button.button;
+        if (button.deviceId == kInvalidDeviceId || Slot(code) == slotCount) return;
+        auto& pad = Pad(button.deviceId);
+        if (pad.IsButtonDown(code) == button.pressed) return;
+        pad.SetButtonDown(code, button.pressed);
+        if (!button.pressed && std::any_of(stream.pads_.begin(), stream.pads_.end(),
+            [code](const auto& source) { return source.second.IsButtonDown(code); })) return;
+        Set(code, button.pressed);
+    }
+
+    void MergePads()
+    {
+        auto& aggregate = stream.state_.gamepad;
+        aggregate.ClearCurrent();
+        for (const auto& [_, pad] : stream.pads_) aggregate.Merge(pad);
+    }
+
+    void Disconnect(DeviceId id)
+    {
+        if (!stream.pads_.erase(id)) return;
+        MergePads();
+        if (stream.preferredDevice_ == "Gamepad" && stream.pads_.empty())
+            stream.preferredDevice_ = "Keyboard";
+        Resolve();
+    }
+
+    void Run(const RawInputFrame& raw, const InputState* merged)
+    {
+        const size_t first = events.size();
+        Detail::VisitOrdered(raw, [&](Type type, size_t index)
+        {
+            switch (type)
+            {
+            case Type::Key: {
+                const auto& key = raw.keys.at(index);
+                if (!key.repeat) Set(key.code, key.pressed);
+                break;
+            }
+            case Type::MouseButton: {
+                const auto& mouse = raw.mouseButtons.at(index);
+                Set(mouse.button, mouse.pressed);
+                break;
+            }
+            case Type::GamepadAxis: {
+                const auto& axis = raw.gamepadAxes.at(index);
+                if (axis.deviceId != kInvalidDeviceId)
+                    Pad(axis.deviceId).SetAxis(axis.axis, axis.value);
+                break;
+            }
+            case Type::GamepadButton:
+                PadButton(raw.gamepadButtons.at(index));
+                break;
+            case Type::GamepadConnection: {
+                const auto& link = raw.gamepadConnections.at(index);
+                if (link.deviceId == kInvalidDeviceId) break;
+                if (link.connected) Pad(link.deviceId);
+                else Disconnect(link.deviceId);
+                break;
+            }
+            default: break;
+            }
+        });
+
+        // The registry also supports devices that publish snapshots only.
+        if (merged) stream.state_ = *merged;
+        else MergePads();
+        Resolve(slotCount, true);
+
+        // Stable holds are reported once per poll, never once per raw event.
+        const size_t last = events.size();
+        for (auto id : stream.active_)
+        {
+            const bool pressed = std::any_of(events.begin() + first, events.begin() + last,
+                [id](const auto& e) { return e.id == id && e.state == ActionState::Pressed; });
+            if (!pressed) events.push_back({id, ActionState::Held, 1.f, tick});
+        }
+    }
+};
+
+void InputActionResolver::Advance(const InputActionMap& map, const RawInputFrame& raw,
+                                  uint32_t tick, std::vector<InputActionEvent>& events)
+{
+    Poll{*this, {&map, {}}, tick, events}.Run(raw, nullptr);
+}
+
+void InputActionResolver::Advance(const InputActionMapStack& stack, const RawInputFrame& raw,
+                                  uint32_t tick, std::vector<InputActionEvent>& events,
+                                  const InputState* merged)
+{
+    Poll{*this, {nullptr, stack.m_stack}, tick, events}.Run(raw, merged);
+}
+
+void InputActionResolver::Cancel(uint32_t tick, std::vector<InputActionEvent>& events)
+{
+    for (auto id : active_) events.push_back({id, ActionState::Released, 0.f, tick});
+    active_.clear();
+    pads_.clear();
+    state_ = {};
+}
+
+void InputActionResolver::Tap(const InputActionMap& map, DigitalControl control, uint32_t tick,
+                              std::vector<InputActionEvent>& events)
+{
+    Poll poll{*this, {&map, {}}, tick, events};
+    std::visit([&](auto code)
+    {
+        if (Slot(code) == slotCount || PhysicalState{state_, false}.Down(code)) return;
+        poll.Set(code, true);
+        poll.Set(code, false);
+    }, control);
+}
+} // namespace SagaEngine::Input

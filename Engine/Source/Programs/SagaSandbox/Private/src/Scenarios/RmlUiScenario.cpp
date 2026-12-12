@@ -295,6 +295,7 @@ private:
         switch (event.type)
         {
         case Type::GamepadButton:
+        case Type::GamepadAxis:
         case Type::GamepadConnection:
             return;
         case Type::Key:

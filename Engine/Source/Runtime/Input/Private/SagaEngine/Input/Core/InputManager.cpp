@@ -8,7 +8,7 @@
 ///   3. registry->BeginFrame()                → flip state
 ///   4. registry->ConsumeFrame()              → update all devices
 ///   5. MergeDeviceStates()                   → unified InputState
-///   6. mapStack.ResolveAll()                 → action events
+///   6. resolver.Advance()                 → action events
 ///   7. BuildAnalogAxes()                     → move/look axes
 ///   8. Fill GameplayInputFrame
 
@@ -40,6 +40,7 @@ bool InputManager::Initialize()
 
     if (!m_backend->Initialize()) return false;
 
+    m_rawFrame.desktopOrder.emplace();
     m_initialized = true;
     return true;
 }
@@ -49,6 +50,9 @@ void InputManager::Shutdown()
     if (m_backend && m_initialized)
         m_backend->Shutdown();
 
+    m_resolver = {};
+    m_currentFrame.Clear();
+    m_mergedState = {};
     m_initialized = false;
 }
 
@@ -107,7 +111,8 @@ void InputManager::Update(uint32_t tick)
     m_currentFrame.tick             = tick;
     m_currentFrame.frameTimestampUs = m_rawFrame.frameTimestampUs;
 
-    m_currentFrame.actions = m_mapStack.ResolveAll(m_mergedState, tick);
+    if (m_config.mergeDeviceStates)
+        m_resolver.Advance(m_mapStack, m_rawFrame, tick, m_currentFrame.actions, &m_mergedState);
 
     // 7. Build analog axes from merged state.
     BuildAnalogAxes(m_currentFrame);
@@ -135,7 +140,7 @@ void InputManager::SetCursorVisible(bool visible)
 void InputManager::MergeDeviceStates()
 {
     // Strategy: merge keyboard from all keyboards (OR of key bits),
-    // merge mouse from all mice (accumulate deltas), take first connected gamepad.
+    // merge mouse from all mice (accumulate deltas), merge pad buttons and keep one analog source.
     // For MMO this is always 1 keyboard + 1 mouse, so the merge is trivial.
     // The structure handles multi-device scenarios (accessibility, HOTAS) cleanly.
 
@@ -155,14 +160,24 @@ void InputManager::MergeDeviceStates()
             if (ks.IsDown(key))
                 m_mergedState.keyboard.SetDown(key, true);
         }
-        // For edge detection on the merged state, we need to also merge
-        // the previous frame bits. We approximate: if any keyboard reported
-        // WasJustPressed, mark it. This is correct for single-keyboard setups.
-        // Multi-keyboard merging of edge detection is undefined behavior by design.
     }
 
     // ── Mouse merge ───────────────────────────────────────────────────────────
     auto mice = m_registry->GetDevicesOfType(DeviceType::Mouse);
+    // An unregistered device must not create a short tap when the stream
+    // reconciles with the registered devices' final state.
+    if (keyboards.empty() || mice.empty())
+    {
+        if (keyboards.empty()) m_rawFrame.keys.clear();
+        if (mice.empty()) m_rawFrame.mouseButtons.clear();
+        if (m_rawFrame.desktopOrder)
+            std::erase_if(*m_rawFrame.desktopOrder, [&](const auto& event)
+            {
+                using Type = RawInputFrame::DesktopEvent::Type;
+                return (keyboards.empty() && event.type == Type::Key) ||
+                       (mice.empty() && event.type == Type::MouseButton);
+            });
+    }
     for (const InputDevice* dev : mice)
     {
         const auto& ms = dev->GetState().mouse;
@@ -189,16 +204,8 @@ void InputManager::MergeDeviceStates()
     }
 
     // ── Gamepad merge ─────────────────────────────────────────────────────────
-    // For MMO: use the first connected gamepad. Multiple gamepads → first wins.
-    auto gamepads = m_registry->GetDevicesOfType(DeviceType::Gamepad);
-    for (const InputDevice* dev : gamepads)
-    {
-        if (!dev->IsConnected()) continue;
-        const auto previous = m_mergedState.gamepad.buttonsPrevious;
-        m_mergedState.gamepad = dev->GetState().gamepad;
-        m_mergedState.gamepad.buttonsPrevious = previous;
-        break;
-    }
+    for (const auto* device : m_registry->GetDevicesOfType(DeviceType::Gamepad))
+        if (device->IsConnected()) m_mergedState.gamepad.Merge(device->GetState().gamepad);
 }
 
 // ── Private: BuildAnalogAxes ──────────────────────────────────────────────────

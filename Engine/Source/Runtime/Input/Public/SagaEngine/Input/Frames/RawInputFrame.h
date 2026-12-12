@@ -108,7 +108,7 @@ struct RawInputFrame
     // a timestamp. Opt in before polling. Indices refer to the vectors above.
     struct DesktopEvent
     {
-        enum class Type : uint8_t { Key, MouseMove, MouseButton, MouseScroll, Text, GamepadButton, GamepadConnection };
+        enum class Type : uint8_t { Key, MouseMove, MouseButton, MouseScroll, Text, GamepadButton, GamepadConnection, GamepadAxis };
         Type type;
         std::size_t index;
     };

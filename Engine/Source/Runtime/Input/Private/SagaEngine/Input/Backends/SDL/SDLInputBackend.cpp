@@ -408,6 +408,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
 #endif
             if (axis == GamepadAxis::Unknown || devId == Input::kInvalidDeviceId) break;
 
+            record(Type::GamepadAxis, outFrame.gamepadAxes.size());
             outFrame.gamepadAxes.push_back({
                 .deviceId    = devId,
                 .axis        = axis,

@@ -33,7 +33,7 @@
 ///   If the game thread reads the frame, protect with a frame copy or double buffer.
 
 #include "SagaEngine/Input/Core/DeviceRegistry.h"
-#include "SagaEngine/Input/Mapping/InputActionMap.h"
+#include "SagaEngine/Input/Mapping/InputActionResolver.h"
 #include "SagaEngine/Input/Mapping/GameplayInputFrame.h"
 #include "SagaEngine/Input/Backends/IPlatformInputBackend.h"
 #include <memory>
@@ -133,6 +133,7 @@ private:
     std::unique_ptr<DeviceRegistry>                         m_registry;
     InputActionMapStack                                     m_mapStack;
 
+    InputActionResolver                                     m_resolver;
     RawInputFrame                                           m_rawFrame;
     InputState                                              m_mergedState;
     GameplayInputFrame                                      m_currentFrame;

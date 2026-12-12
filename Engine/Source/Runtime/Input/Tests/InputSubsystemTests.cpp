@@ -454,10 +454,9 @@ TEST(InputActionMapStackTest, HigherPriorityMapResolvesFirst)
 
     const auto events = stack.ResolveAll(state, 1);
 
-    // Both maps fire (same action, not consumed in this simple case).
-    // But neither should crash and all events should have correct action ID.
-    for (const auto& ev : events)
-        EXPECT_EQ(ev.id, A(Action::Jump));
+    ASSERT_EQ(events.size(), 1U);
+    EXPECT_EQ(events.front().id, A(Action::Jump));
+    EXPECT_EQ(events.front().state, ActionState::Pressed);
 }
 
 TEST(InputActionMapStackTest, RemoveByName)

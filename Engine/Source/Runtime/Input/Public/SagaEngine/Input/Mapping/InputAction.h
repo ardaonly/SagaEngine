@@ -49,6 +49,8 @@ enum class ActionState : uint8_t
 // Input Chords
 /// A chord = one physical input + optional modifier requirement.
 
+using DigitalControl = std::variant<KeyCode, MouseButton, GamepadButton>;
+
 struct KeyChord
 {
     KeyCode       key;
@@ -103,7 +105,7 @@ struct InputBinding
 {
     InputActionId id;
     InputChord    chord;
-    bool          consumeInput = true;  ///< If true, chord won't trigger other actions
+    bool          consumeInput = true;  ///< Capture this physical control in lower maps
 };
 
 } // namespace SagaEngine::Input
