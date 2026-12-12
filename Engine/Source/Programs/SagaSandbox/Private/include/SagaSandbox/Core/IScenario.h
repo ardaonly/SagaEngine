@@ -31,6 +31,8 @@
 #include <string_view>
 #include <cstdint>
 
+namespace Saga { struct WindowMetrics; }
+
 namespace SagaSandbox
 {
 
@@ -45,6 +47,9 @@ struct ScenarioContext
     /// Callback to request the host application to close.
     /// Scenarios call this (e.g. on ESC) instead of coupling to SandboxHost.
     std::function<void()> requestClose;
+
+    /// Host-owned snapshot, refreshed before scenario input and rendering.
+    const Saga::WindowMetrics* metrics = nullptr;
 };
 
 // ─── Scenario Metadata ────────────────────────────────────────────────────────

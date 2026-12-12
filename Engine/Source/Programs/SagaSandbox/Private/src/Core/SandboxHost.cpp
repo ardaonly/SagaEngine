@@ -42,7 +42,7 @@ static constexpr const char* kTag = "SandboxHost";
 // ─── Construction ─────────────────────────────────────────────────────────────
 
 SandboxHost::SandboxHost(SandboxConfig config)
-    : Application(config.windowTitle)
+    : Application(config.windowTitle, /*highDPI=*/true)
     , m_config(std::move(config))
 {
 }
@@ -72,6 +72,7 @@ void SandboxHost::OnInit()
     ScenarioContext ctx{};
     ctx.renderBackend = m_renderBackend.get();  // null if headless or init failed
     ctx.requestClose  = [this]() { RequestClose(); };
+    if (!m_config.headless) ctx.metrics = &m_metrics;
     m_scenarioManager.SetContext(ctx);
 
     // ── 4. Initialise ImGui (skip in headless mode) ───────────────────────────
@@ -104,29 +105,39 @@ void SandboxHost::OnUpdate()
     const float dt = SagaEngine::Core::Time::GetDeltaTime();
     m_tickCounter++;
 
+    if (!m_config.headless && GetWindow())
+    {
+        const auto next = GetWindow()->GetMetrics();
+        if (m_renderBackend && next.Drawable() &&
+            (m_metrics.pixelWidth != next.pixelWidth || m_metrics.pixelHeight != next.pixelHeight))
+            m_renderBackend->OnResize(next.pixelWidth, next.pixelHeight);
+        m_metrics = next;
+    }
+    const bool drawable = m_metrics.Drawable() && IsRenderBackendReady(m_renderBackend.get());
+
     // ── GPU frame begin ───────────────────────────────────────────────────────
-    if (IsRenderBackendReady(m_renderBackend.get()))
+    if (drawable)
         m_renderBackend->BeginFrame();
 
     // ── Scenarios ─────────────────────────────────────────────────────────────
     m_scenarioManager.Update(dt, m_tickCounter);
 
     // ── Scenario-driven render submission ────────────────────────────────────
-    if (IsRenderBackendReady(m_renderBackend.get()))
+    if (drawable)
     {
         SagaEngine::Render::Scene::Camera     cam{};
         SagaEngine::Render::Scene::RenderView view{};
         m_scenarioManager.PrepareRender(cam, view);
         m_renderBackend->Submit(cam, view);
-        m_scenarioManager.RenderGameUI(GetWindow()->GetWidth(), GetWindow()->GetHeight());
+        m_scenarioManager.RenderGameUI(m_metrics.pixelWidth, m_metrics.pixelHeight);
     }
 
     // ── ImGui overlay (rendered after scene, before Present) ───────────────
-    if (!m_config.headless && m_imguiReady && m_imguiGpuReady)
+    if (drawable && m_imguiReady && m_imguiGpuReady)
         TickImGui(dt);
 
     // ── GPU frame end ─────────────────────────────────────────────────────────
-    if (IsRenderBackendReady(m_renderBackend.get()))
+    if (drawable)
         m_renderBackend->EndFrame();
 
     // ── FPS in title bar ──────────────────────────────────────────────────────
@@ -135,7 +146,7 @@ void SandboxHost::OnUpdate()
 
     // Without a GPU swapchain there is no vsync-backed Present() to pace the
     // loop. Keep fallback/no-GPU mode from busy-spinning at millions of FPS.
-    if (!m_config.headless && !IsRenderBackendReady(m_renderBackend.get()))
+    if (!m_config.headless && !drawable)
         SDL_Delay(16);
 }
 
@@ -194,8 +205,9 @@ bool SandboxHost::InitRenderBackend()
 
     RB::SwapchainDesc scDesc{};
     scDesc.nativeWindow = nativeHandle;
-    scDesc.width        = window->GetWidth();
-    scDesc.height       = window->GetHeight();
+    m_metrics = window->GetMetrics();
+    scDesc.width        = m_metrics.pixelWidth;
+    scDesc.height       = m_metrics.pixelHeight;
     scDesc.vsync        = true;
     scDesc.hdr          = false;
 
@@ -215,14 +227,6 @@ bool SandboxHost::InitRenderBackend()
     // SDL_UpdateWindowSurface conflicts with the D3D12/Vulkan swap chain;
     // skipping it prevents an immediate crash on the first Present().
     window->SetRHIOwnsPresent(true);
-
-    // ── Wire resize callback ──────────────────────────────────────────────────
-    auto* rb = m_renderBackend.get();
-    window->SetOnResize([rb](uint32_t w, uint32_t h)
-    {
-        if (rb && w > 0 && h > 0)
-            rb->OnResize(w, h);
-    });
 
     return true;
 }
@@ -292,8 +296,9 @@ void SandboxHost::InitImGui()
     auto* window = GetWindow();
     if (window)
     {
-        io.DisplaySize.x = static_cast<float>(window->GetWidth());
-        io.DisplaySize.y = static_cast<float>(window->GetHeight());
+        io.DisplaySize = ImVec2(static_cast<float>(m_metrics.width),
+                                static_cast<float>(m_metrics.height));
+        io.DisplayFramebufferScale = ImVec2(m_metrics.ScaleX(), m_metrics.ScaleY());
     }
 
     // Initialize the generic overlay renderer and the sandbox ImGui adapter.
@@ -339,8 +344,9 @@ void SandboxHost::TickImGui(float dt)
     auto* window = GetWindow();
     if (window)
     {
-        io.DisplaySize.x = static_cast<float>(window->GetWidth());
-        io.DisplaySize.y = static_cast<float>(window->GetHeight());
+        io.DisplaySize = ImVec2(static_cast<float>(m_metrics.width),
+                                static_cast<float>(m_metrics.height));
+        io.DisplayFramebufferScale = ImVec2(m_metrics.ScaleX(), m_metrics.ScaleY());
         io.DeltaTime     = dt > 0.0f ? dt : (1.0f / 60.0f);
     }
 

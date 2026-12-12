@@ -129,6 +129,7 @@ public:
         std::string_view elementId, std::string_view text);
     [[nodiscard]] std::optional<UiElementBounds> ElementBounds(
         const UiScreenId& screen, std::string_view elementId) const;
+    [[nodiscard]] UiInteractionSnapshot Interaction() const;
     [[nodiscard]] UiRenderStats LastRenderStats() const noexcept;
 
     /// Return the screen manager snapshot.

@@ -122,14 +122,7 @@ public:
 
     // ─── High-DPI Support ─────────────────────────────────────────────────────
 
-    /// Get the window size in screen coordinates (may differ from pixel size on
-    /// high-DPI displays like Retina).
-    [[nodiscard]] uint32_t GetDrawableWidth() const noexcept;
-    [[nodiscard]] uint32_t GetDrawableHeight() const noexcept;
-
-    /// Get the DPI scale factor (drawable pixels / window points).
-    /// On a standard display this is 1.0; on a Retina/2x display it is 2.0.
-    [[nodiscard]] float GetDPIScale() const noexcept;
+    [[nodiscard]] WindowMetrics GetMetrics() const noexcept override;
 
 private:
     // ─── Internal Helpers ─────────────────────────────────────────────────────

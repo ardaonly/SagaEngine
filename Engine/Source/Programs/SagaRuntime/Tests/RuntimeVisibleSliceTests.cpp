@@ -159,6 +159,18 @@ TEST(RuntimeUiSessionTests, StarterArenaBindsPromptAndCleansUpOnFailedRestart)
     ASSERT_TRUE(session.SetInputDevice("Gamepad"));
     ASSERT_TRUE(session.PrepareLayout(640, 360, 1.0F, 1.0 / 60));
     EXPECT_EQ(session.PromptText(), "[South] Open Door");
+    const auto base = session.PromptBounds();
+    ASSERT_TRUE(base);
+    ASSERT_TRUE(session.Render(0, 0, 0.016));
+    EXPECT_FALSE(session.SubmitOverlay());
+    ASSERT_TRUE(session.PrepareLayout(960, 540, 1.5F, 0.016));
+    EXPECT_FLOAT_EQ(session.PixelRatio(), 1.5F);
+    const auto larger = session.PromptBounds();
+    ASSERT_TRUE(larger);
+    EXPECT_GT(larger->height, base->height);
+    ASSERT_TRUE(session.SubmitOverlay());
+    ASSERT_TRUE(session.Render(960, 540, 0.016));
+    EXPECT_FLOAT_EQ(session.PixelRatio(), 1.5F);
     auto missing = ui;
     missing.prompts.front().actionId = "missing";
     EXPECT_FALSE(session.Initialize(missing, input, store, actor.entity, overlay, 640, 360));

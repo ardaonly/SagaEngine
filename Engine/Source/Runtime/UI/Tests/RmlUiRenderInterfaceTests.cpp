@@ -77,7 +77,10 @@ TEST(RmlUiRenderInterfaceTests, ConvertsGeometryTextureTranslationAndScissor)
     EXPECT_EQ(list.commands.front().texture, (Render::RenderOverlayTextureHandle{8, 3}));
     EXPECT_FLOAT_EQ(list.commands.front().clipRect.left, 10.0F);
     EXPECT_FLOAT_EQ(list.commands.front().clipRect.bottom, 60.0F);
-    EXPECT_FLOAT_EQ(overlay.lastFrame.framebufferScale[0], 2.0F);
+    EXPECT_FLOAT_EQ(overlay.lastFrame.displaySize[0], 800.0F);
+    EXPECT_FLOAT_EQ(overlay.lastFrame.displaySize[1], 600.0F);
+    EXPECT_FLOAT_EQ(overlay.lastFrame.framebufferScale[0], 1.0F);
+    EXPECT_FLOAT_EQ(overlay.lastFrame.framebufferScale[1], 1.0F);
     EXPECT_EQ(stats.drawCallCount, 1u);
     EXPECT_EQ(stats.textureCount, 1u);
 

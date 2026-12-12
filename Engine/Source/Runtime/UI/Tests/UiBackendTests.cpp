@@ -208,6 +208,30 @@ TEST(UiBackendTests, RmlUiBackendProducesStarterPromptGeometry)
     ASSERT_TRUE(bounds);
     EXPECT_NEAR(bounds->x + bounds->width * 0.5F, 320.0F, 2.0F);
     EXPECT_NEAR(360.0F - (bounds->y + bounds->height), 28.8F, 2.0F);
+    for (auto viewport : {SagaUI::UiViewport{1024, 768}, SagaUI::UiViewport{1280, 720},
+                          SagaUI::UiViewport{1920, 1080}, SagaUI::UiViewport{1920, 1200},
+                          SagaUI::UiViewport{2560, 1440}, SagaUI::UiViewport{3440, 1440},
+                          SagaUI::UiViewport{3840, 2160}})
+    {
+        for (float ratio : {1.f, 1.25f, 1.5f, 2.f})
+        {
+            SCOPED_TRACE(::testing::Message() << viewport.width << "x" << viewport.height
+                         << " at " << ratio);
+            viewport.pixelRatio = ratio;
+            backend->SetViewport(viewport);
+            backend->Update(0.016);
+            const auto box = backend->GetDocumentElementBounds(document, "interaction-prompt");
+            ASSERT_TRUE(box);
+            EXPECT_NEAR(box->x + box->width * 0.5f, viewport.width * 0.5f, 2);
+            EXPECT_NEAR(viewport.height - box->y - box->height, viewport.height * 0.08f, 2);
+            EXPECT_NEAR(box->height, bounds->height * ratio, 4);
+            ASSERT_TRUE(backend->Render());
+            EXPECT_FLOAT_EQ(submission.lastFrame.displaySize[0], static_cast<float>(viewport.width));
+            EXPECT_FLOAT_EQ(submission.lastFrame.displaySize[1], static_cast<float>(viewport.height));
+            EXPECT_FLOAT_EQ(submission.lastFrame.framebufferScale[0], 1);
+            EXPECT_FLOAT_EQ(submission.lastFrame.framebufferScale[1], 1);
+        }
+    }
     EXPECT_FALSE(backend->GetDocumentElementBounds(document, "missing"));
     ASSERT_TRUE(backend->HideDocument(document));
     backend->Update(1.0 / 60.0);

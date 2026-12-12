@@ -67,6 +67,8 @@ public:
         return std::nullopt;
     }
 
+    [[nodiscard]] virtual UiInteractionSnapshot Interaction() const { return {}; }
+
     /// Advance UI animations, layout, and backend state.
     virtual void Update(double deltaSeconds) = 0;
 

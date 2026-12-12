@@ -190,6 +190,11 @@ std::optional<UiElementBounds> UiRuntimeContext::ElementBounds(
     return impl_->backend->GetDocumentElementBounds(document, elementId);
 }
 
+UiInteractionSnapshot UiRuntimeContext::Interaction() const
+{
+    return impl_ && impl_->backend ? impl_->backend->Interaction() : UiInteractionSnapshot{};
+}
+
 UiRenderStats UiRuntimeContext::LastRenderStats() const noexcept
 {
     return impl_ && impl_->backend ? impl_->backend->LastRenderStats() : UiRenderStats{};

@@ -7,8 +7,8 @@
 
 namespace Saga {
 
-Application::Application(std::string name)
-    : m_Name(std::move(name))
+Application::Application(std::string name, bool highDPI)
+    : m_HighDPI(highDPI), m_Name(std::move(name))
 {
     LOG_INFO("Application", "Created: %s", m_Name.c_str());
 }
@@ -25,6 +25,7 @@ void Application::Run()
     m_Window = PlatformFactory::Get()->CreateWindow();
 
     WindowDesc wDesc;
+    wDesc.highDPI   = m_HighDPI;
     wDesc.title     = m_Name;
     wDesc.width     = 1280;
     wDesc.height    = 720;

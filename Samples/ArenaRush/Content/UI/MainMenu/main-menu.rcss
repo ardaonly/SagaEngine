@@ -9,8 +9,8 @@ body {
   background-color: rgba(3, 10, 20, 220);
   pointer-events: none;
 }
-.menu-card { width: 62%; margin: 12% auto; padding: 36px; text-align: center; background-color: #0b2235; border: 2px #3ff0d0; }
-h1 { font-size: 54px; color: #63ffe0; margin: 0; }
-h2 { font-size: 28px; color: #8fc8ff; }
-.key-line { display: inline-block; margin: 10px; padding: 12px 18px; background-color: #173c55; border: 1px #72cfff; }
-.foundation-note { color: #91a9b8; font-size: 16px; }
+.menu-card { width: 62%; margin: 12% auto; padding: 36dp; text-align: center; background-color: #0b2235; border: 2dp #3ff0d0; }
+h1 { font-size: 54dp; color: #63ffe0; margin: 0; }
+h2 { font-size: 28dp; color: #8fc8ff; }
+.key-line { display: inline-block; margin: 10dp; padding: 12dp 18dp; background-color: #173c55; border: 1dp #72cfff; }
+.foundation-note { color: #91a9b8; font-size: 16dp; }

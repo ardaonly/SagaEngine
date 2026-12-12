@@ -27,6 +27,7 @@
 #include "SagaSandbox/Core/ScenarioManager.h"
 #include "SagaSandbox/Core/SandboxConfig.h"
 #include <SagaEngine/Core/Application/Application.h>
+#include <SagaEngine/Platform/IWindow.h>
 #include <SagaEngine/Render/Backend/IRenderBackend.h>
 #include <memory>
 #include <string>
@@ -101,6 +102,7 @@ private:
     /// Null until InitRenderBackend succeeds. Scenarios may query this
     /// through the public backend factory/status API but do NOT own it or
     /// shut it down; that is SandboxHost's job exclusively.
+    Saga::WindowMetrics m_metrics;
     std::unique_ptr<SagaEngine::Render::Backend::IRenderBackend> m_renderBackend;
 
     uint64_t                   m_tickCounter    = 0;

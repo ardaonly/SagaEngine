@@ -402,7 +402,7 @@ public:
             Shutdown();
             return false;
         }
-        context_->SetDensityIndependentPixelRatio(config_.viewport.pixelRatio);
+        context_->SetDensityIndependentPixelRatio(config_.viewport.Density());
 
         AttachEventListeners();
         initialized_ = true;
@@ -446,16 +446,28 @@ public:
         lastRenderStats_ = SagaUI::UiRenderStats{};
     }
 
+    [[nodiscard]] SagaUI::UiInteractionSnapshot Interaction() const override
+    {
+        if (!context_) return {};
+        const auto id = [](Rml::Element* element) -> std::string
+        {
+            return element ? element->GetId() : std::string{};
+        };
+        return {id(context_->GetHoverElement()), id(context_->GetFocusElement())};
+    }
+
     void SetViewport(SagaUI::UiViewport viewport) override
     {
+        const auto previous = config_.viewport;
         config_.viewport = viewport;
         renderInterface_.SetViewport(viewport);
         if (context_)
         {
-            context_->SetDimensions(Rml::Vector2i(
-                static_cast<int>(viewport.width),
-                static_cast<int>(viewport.height)));
-            context_->SetDensityIndependentPixelRatio(viewport.pixelRatio);
+            if (viewport.width != previous.width || viewport.height != previous.height)
+                context_->SetDimensions(Rml::Vector2i(
+                    static_cast<int>(viewport.width), static_cast<int>(viewport.height)));
+            if (viewport.Density() != previous.Density())
+                context_->SetDensityIndependentPixelRatio(viewport.Density());
         }
     }
 

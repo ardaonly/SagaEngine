@@ -51,6 +51,28 @@ struct WindowDesc
 
 // ─── Window Interface ─────────────────────────────────────────────────────────
 
+/// One snapshot of pointer coordinates (window units) and render target pixels.
+/// A minimized or unavailable surface has no drawable extent.
+struct WindowMetrics
+{
+    uint32_t width = 0, height = 0;
+    uint32_t pixelWidth = 0, pixelHeight = 0;
+
+    [[nodiscard]] bool Drawable() const noexcept
+    {
+        return width && height && pixelWidth && pixelHeight;
+    }
+
+    [[nodiscard]] float ScaleX() const noexcept
+    {
+        return Drawable() ? static_cast<float>(pixelWidth) / width : 1.0f;
+    }
+    [[nodiscard]] float ScaleY() const noexcept
+    {
+        return Drawable() ? static_cast<float>(pixelHeight) / height : 1.0f;
+    }
+};
+
 /// Abstracts a single OS window and its associated event pump.
 ///
 /// Lifecycle contract:
@@ -109,13 +131,19 @@ public:
     /// Query whether an RHI swap chain is managing presentation.
     [[nodiscard]] bool IsRHIOwnsPresent() const noexcept { return m_RHIOwnsPresent; }
 
-    /// Current client area width in pixels (may differ from WindowDesc after resize).
+    /// Current client area width in window units (may differ from WindowDesc after resize).
     [[nodiscard]] virtual uint32_t GetWidth()  const noexcept = 0;
 
-    /// Current client area height in pixels (may differ from WindowDesc after resize).
+    /// Current client area height in window units (may differ from WindowDesc after resize).
     [[nodiscard]] virtual uint32_t GetHeight() const noexcept = 0;
 
-    /// Register a callback invoked when the window is resized.
+    /// Sample after PollEvents, even if the OS did not send a logical resize.
+    [[nodiscard]] virtual WindowMetrics GetMetrics() const noexcept
+    {
+        return {GetWidth(), GetHeight(), GetWidth(), GetHeight()};
+    }
+
+    /// Register a callback invoked when the window is resized (window units).
     using ResizeCallback = std::function<void(uint32_t width, uint32_t height)>;
     virtual void SetOnResize(ResizeCallback callback) { m_OnResize = std::move(callback); }
 

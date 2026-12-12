@@ -57,6 +57,16 @@ The UI backend may translate logical documents and input to the vendor. Render o
 
 The private RmlUi filesystem, system, and render adapters translate vendor geometry, textures, scissor rectangles, and compiled handles into Render-owned overlay submissions. Font-atlas textures and compiled geometry use generation-safe handles. Resize, minimized frames, partial initialization failure, document failure, and repeated shutdown are bounded and diagnosable. The overlay is submitted after world rendering and before presentation.
 
+## Runtime UI coordinates and scaling
+
+After event polling, sample `IWindow::GetMetrics()` once per frame. Window dimensions use the same units as absolute pointer events. Pixel dimensions describe the swap chain. Check both even when moving between monitors leaves the logical size unchanged. A minimized surface skips GPU submission until a drawable extent returns.
+
+`UiViewport` dimensions, `UiElementBounds`, pointer positions submitted to the UI and overlay clipping use physical pixels. Use `UiViewportMapping::Fit` and `MapPointer` on absolute window coordinates before hit testing. Preserve wheel deltas and relative input. Points outside a letterboxed preview must stay outside. A 1280 by 720 window backed by 1920 by 1080 pixels maps its center to (960, 540) regardless of player zoom.
+
+`UiScalePolicy` defaults to native density. Fixed mode keeps a base density of one. Width, height, shortest-side and fit modes compare the drawable with a reference resolution (default 1920 by 1080). Fit uses the smaller ratio. These modes clamp the base between the configured minimum and maximum before applying user zoom. The final density is bounded to 0.125 through 16. Density affects authored `dp` lengths, including text. Authored `px` stays physical. Only the preview projection may rescale the completed game overlay.
+
+In SagaSandbox, open `rml_ui` and use the diagnostics panel to preview resolution, DPI, scale mode and player zoom. The safe inset is a visual guide. Element outlines show the current menu's visible controls. Check the mapped pointer, hover, focus and draw counters while switching between Settings and Resume. Reset preview restores live metrics. ImGui retains the host display size and framebuffer scale throughout.
+
 ## Audio event path
 
 The Audio public surface includes `AudioEngine`, `AudioEvent`, `AudioEventMapper`, `AudioQueue`, filters, shared audio types, and `IAudioBackend`.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaSandbox/Core/ScenarioRegistry.h"
+#include "RuntimeUiPreview.h"
 
 #include <SagaEngine/Core/Log/Log.h>
 #include <SagaEngine/Render/Backend/RenderBackendFactory.h>
@@ -24,7 +25,9 @@ namespace RB = SagaEngine::Render::Backend;
 class BorrowedOverlay final : public RB::IRenderOverlaySubmission
 {
 public:
-    explicit BorrowedOverlay(RB::IRenderOverlaySubmission& owner) : owner_(owner) {}
+    BorrowedOverlay(RB::IRenderOverlaySubmission& owner, const RuntimeUiPreview& preview,
+                    const Saga::WindowMetrics& metrics)
+        : owner_(owner), preview_(preview), metrics_(metrics) {}
     RB::RenderOverlaySubmissionResult InitializeOverlay() override
     {
         return owner_.InitializeOverlay();
@@ -40,11 +43,25 @@ public:
     }
     RB::RenderOverlaySubmissionResult SubmitOverlayFrame(const RB::RenderOverlayFrame& frame) override
     {
-        return owner_.SubmitOverlayFrame(frame);
+        const auto& map = preview_.mapping;
+        if (map.fit == 1 && map.left == 0 && map.top == 0)
+            return owner_.SubmitOverlayFrame(frame);
+
+        // A preset changes the projection and scissor transform only. Never
+        // resize the host swap chain or apply simulated DPI to ImGui.
+        auto fitted = frame;
+        fitted.displayPos[0] = -map.left / map.fit;
+        fitted.displayPos[1] = -map.top / map.fit;
+        fitted.displaySize[0] = metrics_.pixelWidth / map.fit;
+        fitted.displaySize[1] = metrics_.pixelHeight / map.fit;
+        fitted.framebufferScale[0] = fitted.framebufferScale[1] = map.fit;
+        return owner_.SubmitOverlayFrame(fitted);
     }
     void ShutdownOverlay() override {}
 private:
     RB::IRenderOverlaySubmission& owner_;
+    const RuntimeUiPreview& preview_;
+    const Saga::WindowMetrics& metrics_;
 };
 
 class RmlUiScenario final : public IScenario
@@ -56,8 +73,10 @@ public:
 
     void OnAttach(const ScenarioContext& ctx) override
     {
+        metrics_ = ctx.metrics;
+        if (!metrics_) return;
         if (auto* port = dynamic_cast<RB::IRenderOverlaySubmission*>(ctx.renderBackend))
-            overlay_ = std::make_unique<BorrowedOverlay>(*port);
+            overlay_ = std::make_unique<BorrowedOverlay>(*port, preview_, *metrics_);
     }
 
     bool OnInit() override
@@ -74,7 +93,9 @@ public:
         request.contextName = "SandboxRuntimeUI";
         request.contentRoot = root / "Engine/Source/Programs/SagaSandbox/Content";
         request.fontPaths = {root / "Samples/StarterArena/Content/UI/ThirdParty/DejaVu/DejaVuSans.ttf"};
-        request.viewport = {800, 500, 1.0f};
+        if (!metrics_->Drawable()) return false;
+        preview_.Refresh(*metrics_);
+        request.viewport = preview_.viewport;
         for (const char* id : {"hud", "menu", "input", "contrast", "alternate"})
         {
             UI::UiScreenDescriptor screen;
@@ -113,13 +134,38 @@ public:
         // Discard the launcher click and stale keys before the menu opens.
         input_->PollRawEvents(frame_);
         frame_.desktopOrder.emplace();
-        return ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu")).Succeeded();
+        if (!ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu")).Succeeded())
+            return false;
+        ui_->Update(0);
+        return true;
     }
 
     void OnUpdate(float dt, uint64_t) override
     {
         if (!ui_) return;
         input_->PollRawEvents(frame_);
+        if (!metrics_->Drawable())
+        {
+            // A release may arrive while minimized. End a pending drag offscreen.
+            if (pressed_)
+            {
+                UI::UiInputEvent cancel;
+                cancel.type = UI::UiInputEventType::MouseMove;
+                cancel.x = cancel.y = -1;
+                (void)ui_->SubmitInput(cancel);
+                cancel.type = UI::UiInputEventType::MouseButton;
+                cancel.mouseButton = Input::MouseButton::Left;
+                (void)ui_->SubmitInput(cancel);
+                (void)ui_->DispatchUiEvents();
+                pressed_ = false;
+            }
+            return;
+        }
+        if (preview_.Refresh(*metrics_))
+        {
+            ui_->SetViewport(preview_.viewport);
+            ui_->Update(0); // Hit testing must use this frame's geometry.
+        }
         for (const auto& event : *frame_.desktopOrder)
         {
             ProcessInput(event);
@@ -152,12 +198,7 @@ public:
     void OnRenderGameUI(uint32_t width, uint32_t height) override
     {
         if (!ui_) return;
-        if (width != width_ || height != height_)
-        {
-            ui_->SetViewport({width, height, 1.0f});
-            width_ = width;
-            height_ = height;
-        }
+        if (!width || !height) return;
         ui_->Update(delta_);
         const bool ok = ui_->Render();
         if (!ok && rendered_) LOG_WARN("RmlUiScenario", "Game UI overlay submission failed.");
@@ -176,6 +217,7 @@ public:
             ImGui::Text("Contrast toggles: %u", activations_);
             ImGui::Text("Gameplay key presses: %u", gameplayPresses_);
             ImGui::Text("Text input: %s", text_.c_str());
+            preview_.Draw(*metrics_, *ui_, stack.empty() ? "" : stack.back().value);
         }
         ImGui::End();
     }
@@ -188,6 +230,7 @@ public:
         pressed_ = false;
         ui_.reset();
         overlay_.reset();
+        metrics_ = nullptr;
     }
 
 private:
@@ -255,6 +298,7 @@ private:
             input.type = UI::UiInputEventType::MouseMove;
             input.x = frame_.mouseMoves[event.index].absX;
             input.y = frame_.mouseMoves[event.index].absY;
+            if (!preview_.Map(input)) return;
             break;
         case Type::MouseButton:
         {
@@ -265,6 +309,7 @@ private:
             input.type = UI::UiInputEventType::MouseMove;
             input.x = button.x;
             input.y = button.y;
+            if (!preview_.Map(input)) return;
             (void)ui_->SubmitInput(input);
             input.type = UI::UiInputEventType::MouseButton;
             input.mouseButton = button.button;
@@ -290,10 +335,11 @@ private:
 
     std::unique_ptr<SagaEngine::Platform::IPlatformInputBackend> input_;
     Input::RawInputFrame frame_;
+    const Saga::WindowMetrics* metrics_ = nullptr;
+    RuntimeUiPreview preview_;
     std::unique_ptr<BorrowedOverlay> overlay_;
     std::unique_ptr<UI::UiRuntimeContext> ui_;
     std::string text_;
-    uint32_t width_ = 0, height_ = 0;
     unsigned activations_ = 0;
     unsigned gameplayPresses_ = 0;
     bool contrast_ = false;

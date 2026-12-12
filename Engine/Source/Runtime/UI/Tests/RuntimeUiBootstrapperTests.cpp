@@ -53,7 +53,7 @@ protected:
             std::ofstream menu(root / "UI" / (std::string(name) + ".rml"));
             menu << "<rml><head/><body style='width:100%;height:100%'>"
                     "<button id='next' style='position:absolute;left:10px;top:10px;"
-                    "width:120px;height:60px;background-color:#ffffff'>"
+                    "width:120dp;height:60dp;background-color:#ffffff'>"
                     "</button></body></rml>";
         }
         auto request = MakeRequest(root);
@@ -112,6 +112,47 @@ protected:
     std::filesystem::path root;
     std::unique_ptr<SagaUI::UiRuntimeContext> ui;
 };
+
+TEST_F(RuntimeMenuTests, DensityChangeRelayoutsWithoutResizeAndMappedClickHitsOnce)
+{
+    Bind("pause", SagaUI::UiActionType::OpenScreen, "settings");
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ui->Update(0.016);
+    const auto initial = ui->ElementBounds(Id("pause"), "next");
+    ASSERT_TRUE(initial);
+    SagaUI::UiViewport viewport{640, 360, 1.5f};
+    ui->SetViewport(viewport);
+    ui->Update(0.016);
+    const auto scaled = ui->ElementBounds(Id("pause"), "next");
+    ASSERT_TRUE(scaled);
+    EXPECT_NEAR(scaled->width - initial->width, 60, 1);
+    EXPECT_FLOAT_EQ(scaled->x, initial->x); // px stays physical.
+    viewport.scaling.userScale = 4.0f / 3.0f;
+    ui->SetViewport(viewport);
+    ui->Update(0.016);
+    const auto zoomed = ui->ElementBounds(Id("pause"), "next");
+    ASSERT_TRUE(zoomed);
+    EXPECT_NEAR(zoomed->width - initial->width, 120, 1);
+
+    const auto mapping = SagaUI::UiViewportMapping::Fit(viewport, 320, 180, 640, 360);
+    SagaUI::UiInputEvent mouse;
+    mouse.type = SagaUI::UiInputEventType::MouseMove;
+    mouse.x = 110; // Inside only after zoom.
+    mouse.y = 30;
+    ASSERT_TRUE(mapping.MapPointer(mouse.x, mouse.y));
+    ASSERT_TRUE(ui->SubmitInput(mouse).gameplayBlocked);
+    EXPECT_EQ(ui->Interaction().hoveredId, "next");
+    mouse.type = SagaUI::UiInputEventType::MouseButton;
+    mouse.mouseButton = SagaEngine::Input::MouseButton::Left;
+    for (bool pressed : {true, false})
+    {
+        mouse.pressed = pressed;
+        ASSERT_TRUE(ui->SubmitInput(mouse).gameplayBlocked);
+    }
+    (void)ui->DispatchUiEvents();
+    ASSERT_EQ(ui->Screens().MenuStack().size(), 2u);
+    EXPECT_EQ(ui->Screens().MenuStack().back(), Id("settings"));
+}
 
 TEST_F(RuntimeMenuTests, RealPointerClickOpensChildAndBackReturnsToParent)
 {

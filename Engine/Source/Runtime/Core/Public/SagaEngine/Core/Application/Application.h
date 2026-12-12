@@ -31,7 +31,7 @@ class Application
 {
 public:
     /// Construct the application with the given display name.
-    explicit Application(std::string name);
+    explicit Application(std::string name, bool highDPI = false);
     virtual ~Application() = default;
 
     Application(const Application&)            = delete;
@@ -72,6 +72,7 @@ protected:
 
 private:
     bool m_ShouldClose = false;
+    bool                     m_HighDPI = false;
     std::string              m_Name;   ///< Display name; also used as the window title.
     std::unique_ptr<IWindow> m_Window; ///< Owned platform window; null until Run() is called.
 };

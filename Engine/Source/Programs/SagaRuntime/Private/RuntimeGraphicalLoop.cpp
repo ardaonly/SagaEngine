@@ -114,7 +114,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
     auto* overlay = render.OverlaySubmission();
     if (artifacts.ui && (overlay == nullptr ||
         !ui.Initialize(*artifacts.ui, artifacts.input, stateStore,
-            binding.entity, *overlay, render.Width(), render.Height())))
+            binding.entity, *overlay, render.Width(), render.Height(), render.PixelRatio())))
     {
         return RuntimePlayError{"Runtime.UI.BootstrapFailed",
             "Verified runtime UI context, font, document, or prompt failed to initialize.",

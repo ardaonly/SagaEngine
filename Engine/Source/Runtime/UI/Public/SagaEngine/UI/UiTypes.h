@@ -6,6 +6,7 @@
 
 #include "SagaEngine/Input/Types/InputTypes.h"
 #include "SagaEngine/UI/UiResourceIds.h"
+#include "SagaEngine/UI/UiViewport.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -38,21 +39,11 @@ enum class UiDocumentHandle : std::uint32_t
     return handle != UiDocumentHandle::kInvalid;
 }
 
-/// Runtime UI viewport dimensions in physical pixels.
-struct UiViewport
+/// Optional inspection of the currently hovered and focused named elements.
+struct UiInteractionSnapshot
 {
-    std::uint32_t width = 0;     ///< Viewport width in pixels.
-    std::uint32_t height = 0;    ///< Viewport height in pixels.
-    float pixelRatio = 1.0f;     ///< Native display scale used by the backend.
-};
-
-/// Border-box bounds in physical framebuffer pixel coordinates.
-struct UiElementBounds
-{
-    float x = 0.0f;
-    float y = 0.0f;
-    float width = 0.0f;
-    float height = 0.0f;
+    std::string hoveredId;
+    std::string focusedId;
 };
 
 /// Stable runtime UI screen id.
@@ -187,8 +178,8 @@ struct UiInputEvent
     Input::MouseButton mouseButton = Input::MouseButton::Unknown; ///< Button for mouse events.
     bool pressed = false; ///< Pressed state for key and mouse button events.
     bool repeat = false; ///< OS key repeat marker for key events.
-    std::int32_t x = 0; ///< Mouse x coordinate.
-    std::int32_t y = 0; ///< Mouse y coordinate.
+    std::int32_t x = 0; ///< Mouse x in physical viewport pixels.
+    std::int32_t y = 0; ///< Mouse y in physical viewport pixels.
     float wheelX = 0.0f; ///< Horizontal wheel delta.
     float wheelY = 0.0f; ///< Vertical wheel delta.
     char textUtf8[5]{}; ///< Null-terminated UTF-8 text input payload.

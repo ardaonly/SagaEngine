@@ -80,8 +80,8 @@ void RmlUiRenderInterface::BeginFrame()
     frame_ = {};
     frame_.displaySize[0] = static_cast<float>(viewport_.width);
     frame_.displaySize[1] = static_cast<float>(viewport_.height);
-    frame_.framebufferScale[0] = viewport_.pixelRatio;
-    frame_.framebufferScale[1] = viewport_.pixelRatio;
+    // Rml already produced vertices and clip rectangles in physical pixels.
+    frame_.framebufferScale[0] = frame_.framebufferScale[1] = 1.0f;
 }
 
 bool RmlUiRenderInterface::EndFrame(UiRenderStats& stats)

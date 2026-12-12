@@ -23,8 +23,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
+#include <thread>
 
 namespace SagaRuntimeApp
 {
@@ -54,8 +56,16 @@ struct RuntimeRenderSession::Impl
     std::map<std::string, Input::DigitalControl, std::less<>> primaryControls;
     bool focused = true;
     bool focusLost = false;
-    std::uint32_t viewportWidth = 0;
-    std::uint32_t viewportHeight = 0;
+    Saga::WindowMetrics metrics;
+
+    void RefreshSurface()
+    {
+        const auto next = window->GetMetrics();
+        if (next.Drawable() && (next.pixelWidth != metrics.pixelWidth ||
+                                next.pixelHeight != metrics.pixelHeight))
+            backend->OnResize(next.pixelWidth, next.pixelHeight);
+        metrics = next;
+    }
 
     Impl(RuntimeWorld& sourceWorld,
          const std::map<std::string, std::filesystem::path>& sourceArtifacts,
@@ -176,6 +186,7 @@ bool RuntimeRenderSession::Initialize(const Play::RuntimeInputMapArtifact& input
     windowDesc.height = 720;
     windowDesc.vsync = true;
     windowDesc.resizable = true;
+    windowDesc.highDPI = true;
     if (!impl_->window || !impl_->window->Init(windowDesc))
         return impl_->Fail("Runtime.Render.WindowInitFailed");
     impl_->input = SagaEngine::Platform::CreateSDLInputBackend(impl_->window->GetNativeHandle());
@@ -186,22 +197,14 @@ bool RuntimeRenderSession::Initialize(const Play::RuntimeInputMapArtifact& input
     impl_->backend = SagaEngine::Render::Backend::CreateRenderBackend(config);
     SagaEngine::Render::Backend::SwapchainDesc swapchain;
     swapchain.nativeWindow = impl_->window->GetOSNativeHandle();
-    swapchain.width = impl_->window->GetWidth();
-    swapchain.height = impl_->window->GetHeight();
+    impl_->metrics = impl_->window->GetMetrics();
+    swapchain.width = impl_->metrics.pixelWidth;
+    swapchain.height = impl_->metrics.pixelHeight;
     swapchain.vsync = true;
     if (!impl_->backend || !impl_->backend->Initialize(swapchain))
         return impl_->Fail("Runtime.Render.BackendInitFailed");
-    impl_->viewportWidth = swapchain.width;
-    impl_->viewportHeight = swapchain.height;
     impl_->window->SetRHIOwnsPresent(true);
     auto* session = impl_.get();
-    impl_->window->SetOnResize([session](std::uint32_t width, std::uint32_t height)
-    {
-        if (!width || !height) return;
-        session->viewportWidth = width;
-        session->viewportHeight = height;
-        session->backend->OnResize(width, height);
-    });
     impl_->window->SetOnFocusChanged([session](const bool focused)
     {
         session->focused = focused;
@@ -221,7 +224,6 @@ void RuntimeRenderSession::Shutdown()
     if (!impl_) return;
     if (impl_->window)
     {
-        impl_->window->SetOnResize({});
         impl_->window->SetOnFocusChanged({});
     }
     if (impl_->backend)
@@ -243,6 +245,7 @@ const Input::DigitalActionMap& RuntimeRenderSession::PollLogicalActions(
     const std::string_view injectedAction)
 {
     impl_->window->PollEvents();
+    impl_->RefreshSurface();
     impl_->input->PollRawEvents(impl_->raw);
     // A poll can span both focus loss and regain. Discard that entire batch.
     if (!impl_->focused || impl_->focusLost)
@@ -279,15 +282,19 @@ RuntimeRenderSession::OverlaySubmission() noexcept
 }
 
 std::uint32_t RuntimeRenderSession::Width() const noexcept
-{ return impl_->window ? impl_->viewportWidth : 0; }
+{ return impl_->window ? impl_->metrics.pixelWidth : 0; }
 std::uint32_t RuntimeRenderSession::Height() const noexcept
-{ return impl_->window ? impl_->viewportHeight : 0; }
+{ return impl_->window ? impl_->metrics.pixelHeight : 0; }
+
+float RuntimeRenderSession::PixelRatio() const noexcept
+{ return impl_->metrics.ScaleX(); }
 
 bool RuntimeRenderSession::RequestResize(const std::uint32_t width, const std::uint32_t height)
 {
     if (!impl_->window || !impl_->window->SetSize(width, height)) return false;
-    impl_->window->PollEvents();
-    return impl_->viewportWidth == width && impl_->viewportHeight == height;
+    // SetSize takes window units. PollLogicalActions refreshes the drawable.
+    const auto size = impl_->window->GetMetrics();
+    return size.width == width && size.height == height;
 }
 
 namespace
@@ -317,6 +324,14 @@ void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
 bool RuntimeRenderSession::RenderFrame(
     RuntimeUiSession* ui, const RuntimeEvidenceCaptureRequest* evidence)
 {
+    // Keep the event loop alive while minimized, without submitting a zero-sized target.
+    if (!impl_->metrics.Drawable())
+    {
+        if (evidence) return impl_->Fail("Runtime.Render.EvidenceSurfaceUnavailable");
+        // No present/vsync to pace this frame.
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        return true;
+    }
     const auto transforms = impl_->WorldTransforms();
     SagaEngine::Render::Scene::RenderView view;
     view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
@@ -379,7 +394,7 @@ bool RuntimeRenderSession::RenderFrame(
     }
     impl_->backend->BeginFrame();
     impl_->backend->Submit(camera, view);
-    if (ui && !ui->PrepareLayout(Width(), Height(), 1.0F, 1.0 / 60.0))
+    if (ui && !ui->PrepareLayout(Width(), Height(), PixelRatio(), 1.0 / 60.0))
         return impl_->Fail("Runtime.UI.RenderFailed");
     if (evidence)
     {

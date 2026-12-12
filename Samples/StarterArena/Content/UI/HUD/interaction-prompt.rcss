@@ -22,10 +22,10 @@ body {
 
 .interaction-prompt {
   display: inline-block;
-  padding: 12px 18px;
+  padding: 12dp 18dp;
   color: #ffffff;
   background-color: rgba(12, 18, 28, 210);
-  border: 1px #78b8ff;
-  border-radius: 5px;
-  font-size: 24px;
+  border: 1dp #78b8ff;
+  border-radius: 5dp;
+  font-size: 24dp;
 }

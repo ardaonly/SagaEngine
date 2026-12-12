@@ -55,9 +55,13 @@ bool RuntimeUiSession::Initialize(
     RuntimeStateStore& state,
     const SagaEngine::Scripting::ScriptEntityHandle promptEntity,
     SagaEngine::Render::Backend::IRenderOverlaySubmission& submission,
-    const std::uint32_t width, const std::uint32_t height)
+    const std::uint32_t width, const std::uint32_t height,
+    const float pixelRatio, const UI::UiScalePolicy scaling)
 {
     Shutdown();
+    if (!width || !height || !std::isfinite(pixelRatio) || pixelRatio <= 0) return false;
+    pixelRatio_ = pixelRatio;
+    scaling_ = scaling;
     if (ui.documents.empty() || ui.stylesheets.empty() ||
         ui.fonts.empty() || !promptEntity.IsValid() ||
         (ui.schemaVersion == 1 && (ui.documents.size() != 1 ||
@@ -65,7 +69,7 @@ bool RuntimeUiSession::Initialize(
         return false;
     UI::UiRuntimeBootstrapRequest request;
     request.backend = UI::Backends::CreateRmlUiUiBackend();
-    request.viewport = {width, height, 1.0F};
+    request.viewport = {width, height, pixelRatio_, scaling_};
     request.overlaySubmission = &submission;
     for (const auto& document : ui.documents)
     {
@@ -129,7 +133,8 @@ bool RuntimeUiSession::SetInputDevice(std::string_view device)
 bool RuntimeUiSession::Render(const std::uint32_t width, const std::uint32_t height,
                               const double deltaSeconds)
 {
-    return PrepareLayout(width, height, 1.0F, deltaSeconds) && SubmitOverlay();
+    if (!PrepareLayout(width, height, pixelRatio_, deltaSeconds)) return false;
+    return !width || !height || SubmitOverlay();
 }
 
 bool RuntimeUiSession::PrepareLayout(
@@ -137,11 +142,10 @@ bool RuntimeUiSession::PrepareLayout(
     const float pixelRatio, const double deltaSeconds)
 {
     layoutPrepared_ = false;
-    if (!context_ || width == 0 || height == 0 ||
-        !std::isfinite(pixelRatio) || pixelRatio <= 0.0F)
-        return width == 0 || height == 0;
+    if (!context_ || !std::isfinite(pixelRatio) || pixelRatio <= 0.0F) return false;
+    if (!width || !height) return true;
     pixelRatio_ = pixelRatio;
-    context_->SetViewport({width, height, pixelRatio_});
+    context_->SetViewport({width, height, pixelRatio_, scaling_});
     if (prompt_)
     {
         const auto text = RuntimeUiPromptController::Compose(

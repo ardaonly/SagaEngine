@@ -42,6 +42,7 @@ public:
         OverlaySubmission() noexcept;
     [[nodiscard]] std::uint32_t Width() const noexcept;
     [[nodiscard]] std::uint32_t Height() const noexcept;
+    [[nodiscard]] float PixelRatio() const noexcept;
     [[nodiscard]] bool RequestResize(std::uint32_t width, std::uint32_t height);
     [[nodiscard]] bool RenderFrame(RuntimeUiSession* ui,
         const RuntimeEvidenceCaptureRequest* evidence = nullptr);

@@ -43,7 +43,8 @@ public:
         RuntimeStateStore& state,
         SagaEngine::Scripting::ScriptEntityHandle promptEntity,
         SagaEngine::Render::Backend::IRenderOverlaySubmission& submission,
-        std::uint32_t width, std::uint32_t height);
+        std::uint32_t width, std::uint32_t height, float pixelRatio = 1.0F,
+        SagaEngine::UI::UiScalePolicy scaling = {});
     [[nodiscard]] bool SetInputDevice(std::string_view device);
     [[nodiscard]] bool Render(std::uint32_t width, std::uint32_t height,
                               double deltaSeconds);
@@ -70,6 +71,7 @@ private:
     std::string inputDevice_;
     std::string promptText_;
     std::vector<std::string> visibleDocuments_;
+    SagaEngine::UI::UiScalePolicy scaling_;
     float pixelRatio_ = 1.0F;
     bool layoutPrepared_ = false;
 };

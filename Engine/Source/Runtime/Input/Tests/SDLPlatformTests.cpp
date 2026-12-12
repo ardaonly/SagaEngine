@@ -38,6 +38,23 @@ protected:
     Input::RawInputFrame frame;
 };
 
+TEST_F(SDLPlatformTests, MetricsFollowActualDrawableAndClientAfterResize)
+{
+    ASSERT_TRUE(window->SetSize(971, 541));
+    window->PollEvents();
+    const auto metrics = window->GetMetrics();
+    ASSERT_TRUE(metrics.Drawable());
+    EXPECT_EQ(metrics.width, window->GetWidth());
+    EXPECT_EQ(metrics.height, window->GetHeight());
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(static_cast<SDL_Window*>(window->GetNativeHandle()), &w, &h);
+    EXPECT_EQ(metrics.pixelWidth, static_cast<unsigned>(w));
+    EXPECT_EQ(metrics.pixelHeight, static_cast<unsigned>(h));
+    EXPECT_FLOAT_EQ(metrics.ScaleX(), static_cast<float>(w) / 971);
+    EXPECT_FLOAT_EQ(metrics.ScaleY(), static_cast<float>(h) / 541);
+    EXPECT_FALSE((Saga::WindowMetrics{971, 541, 0, 0}).Drawable());
+}
+
 TEST_F(SDLPlatformTests, LogicalActionSurvivesKeyboardToMouseHandoffWithinOnePoll)
 {
     Input::DigitalActionMap map;

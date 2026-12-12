@@ -190,11 +190,9 @@ bool SDLWindow::Init(const WindowDesc& desc)
     // Log display info for high-DPI setups.
     if (m_HighDPI)
     {
-        const int drawableW = GetDrawableWidth();
-        const int drawableH = GetDrawableHeight();
-        const float dpiScale = GetDPIScale();
-        LOG_INFO("SDLWindow", "High-DPI window: client %ux%u, drawable %ux%d, scale %.2f",
-                 m_Width, m_Height, drawableW, drawableH, dpiScale);
+        const auto size = GetMetrics();
+        LOG_INFO("SDLWindow", "High-DPI window: client %ux%u, drawable %ux%u, scale %.2f",
+                 size.width, size.height, size.pixelWidth, size.pixelHeight, size.ScaleX());
     }
 
     // Log display count.
@@ -455,43 +453,24 @@ void SDLWindow::SetBorderless(bool borderless) noexcept
 
 // ─── High-DPI Support ─────────────────────────────────────────────────────────
 
-uint32_t SDLWindow::GetDrawableWidth() const noexcept
+WindowMetrics SDLWindow::GetMetrics() const noexcept
 {
-    if (!m_Window)
-        return m_Width;
-
-    int w = 0;
-    SDL_GL_GetDrawableSize(m_Window, &w, nullptr);
-    return (w > 0) ? static_cast<uint32_t>(w) : m_Width;
-}
-
-uint32_t SDLWindow::GetDrawableHeight() const noexcept
-{
-    if (!m_Window)
-        return m_Height;
-
-    int h = 0;
-    SDL_GL_GetDrawableSize(m_Window, nullptr, &h);
-    return (h > 0) ? static_cast<uint32_t>(h) : m_Height;
-}
-
-float SDLWindow::GetDPIScale() const noexcept
-{
-    if (!m_Window || !m_HighDPI)
-        return 1.0f;
-
-    float hdpi = 1.0f, vdpi = 1.0f;
-    // SDL_GetWindowDisplayIndex may fail if window is not yet shown.
-    const int displayIndex = SDL_GetWindowDisplayIndex(m_Window);
-    if (displayIndex < 0)
-        return 1.0f;
-
-    if (SDL_GetDisplayDPI(displayIndex, nullptr, &hdpi, &vdpi) != 0)
-        return 1.0f;
-
-    // DPI is in dots per inch; 96 DPI = 1.0x scale on Windows.
-    // On macOS Retina, this returns 2.0x (192 DPI).
-    return hdpi / 96.0f;
+    if (!m_Window) return {};
+    int w = 0, h = 0;
+    SDL_GetWindowSize(m_Window, &w, &h);
+    if (w <= 0 || h <= 0) return {};
+    WindowMetrics result{static_cast<uint32_t>(w), static_cast<uint32_t>(h)};
+    if ((SDL_GetWindowFlags(m_Window) & SDL_WINDOW_MINIMIZED) == 0)
+    {
+        // SDL 2.26+ supports non-GL windows, including native swap chains.
+        SDL_GetWindowSizeInPixels(m_Window, &w, &h);
+        if (w > 0 && h > 0)
+        {
+            result.pixelWidth = static_cast<uint32_t>(w);
+            result.pixelHeight = static_cast<uint32_t>(h);
+        }
+    }
+    return result;
 }
 
 // ─── Event Dispatch ───────────────────────────────────────────────────────────
