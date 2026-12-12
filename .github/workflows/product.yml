@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Builds Saga on Windows and Linux and uploads the product, ready to unzip and
+# run, to the run's page (Artifacts: saga-windows, saga-linux; kept 14 days).
+# Not a release: no tag, no version change, no installer.
+#
+# Third-party libraries come from the Dependencies workflow's cache and
+# compiled objects from sccache's, so only Saga's changed files are compiled.
+# Runs on every push to main that touches code, and by hand
+# (Actions > Product > Run workflow). Tests are a separate workflow.
+name: Product
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "SagaWiki/**"
+      - "**/*.md"
+      - "LICENSES/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: product-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows product
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Install MSVC 14.38 toolset
+        shell: pwsh
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vs = & "$installer\vswhere.exe" -latest -products * -property installationPath
+          $components = @(
+            'Microsoft.VisualStudio.Component.VC.14.38.17.8.x86.x64',
+            'Microsoft.VisualStudio.Component.VC.14.38.17.8.ATL'
+          )
+          $arguments = @('modify', '--installPath', "`"$vs`"", '--quiet', '--norestart', '--nocache')
+          foreach ($c in $components) { $arguments += @('--add', $c) }
+          $p = Start-Process -FilePath "$installer\setup.exe" -ArgumentList ($arguments -join ' ') -Wait -PassThru
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "VS installer failed: $($p.ExitCode)" }
+
+      - name: Install build tools
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade "conan>=2.10,<3"
+          choco install ninja -y --no-progress
+          & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://dot.net/v1/dotnet-install.ps1))) -JsonFile global.json -InstallDir "$env:ProgramFiles\dotnet"
+          conan profile detect --force
+
+      - name: Restore libraries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
+          restore-keys: |
+            conan-windows-
+
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - name: Build
+        shell: pwsh
+        run: scripts\build.ps1 -Jobs 4
+
+      - name: Check the executable reports VERSION
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          . "Build\windows-msvc-14.38\build\RelWithDebInfo-$version\generators\conanrun.ps1"
+          $out = (& "Build\windows-msvc-14.38\bin\Saga.exe" --version | Out-String).Trim()
+          if ($out -ne "Saga $version") { throw "Saga --version printed '$out', expected 'Saga $version'" }
+
+      - name: Package
+        shell: pwsh
+        run: scripts\package.ps1 -ZipOnly
+
+      - name: Upload the product
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: saga-windows
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: Linux product
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++-14 ninja-build pkg-config groff python3-pip
+          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 \
+            --slave /usr/bin/g++ g++ /usr/bin/g++-14
+          python3 -m pip install --user --break-system-packages "conan>=2.10,<3" "cmake>=3.28,<4"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile global.json --install-dir "$HOME/.dotnet"
+          echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+          echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+
+      - name: Restore libraries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
+          restore-keys: |
+            conan-linux-ubuntu-
+
+      - name: Set up compiler cache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - name: Build and package
+        run: |
+          export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          conan profile detect --force
+          mkdir -p ~/.conan2/extensions/hooks
+          cp Config/conan/hooks/hook_cmake_compat.py ~/.conan2/extensions/hooks/
+          conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
+            -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True
+          cmake --preset linux-gcc
+          cmake --build --preset linux-gcc --parallel 4
+          build="build/RelWithDebInfo-$SAGA_ENGINE_VERSION"
+          out="$("$build/bin/Saga" --version)"
+          test "$out" = "Saga $SAGA_ENGINE_VERSION" || { echo "::error::Saga --version printed '$out'"; exit 1; }
+          name="Saga-$SAGA_ENGINE_VERSION-linux-x64"
+          cmake --install "$build" --prefix "dist/$name"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+
+      - name: Upload the product
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: saga-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14

@@ -3,8 +3,10 @@
 # Builds Saga and runs its tests on GitHub's machines, so nobody has to keep a
 # second 20 GB build on their own disk.
 #
-# The full build takes hours, so it does not run on every push (the quick
-# Checks workflow does). It runs by itself once a week, Sunday 00:00 UTC
+# It does not run on every push (the quick Checks workflow does). Third-party
+# libraries come from the Dependencies workflow and compiled objects from
+# sccache, both kept in GitHub's cache; the product itself is uploaded by the
+# Product workflow. It runs by itself once a week, Sunday 00:00 UTC
 # (03:00 in Turkey), on both platforms and with the Godot comparison, and can
 # be started by hand any time (Actions > Tests > Run workflow).
 #
@@ -87,16 +89,13 @@ jobs:
           & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://dot.net/v1/dotnet-install.ps1))) -JsonFile global.json -InstallDir "$env:ProgramFiles\dotnet"
           conan profile detect --force
 
-      # Conan packages (Qt above all) take hours to build. Restore the newest
-      # saved set; the save step after the build stores it again even when
-      # the build or tests fail, so the next run starts where this one ended.
+      # Third-party libraries come ready-built from the Dependencies workflow.
       - name: Restore Conan cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.conan2/p
-          key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}-${{ github.run_id }}
+          key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
           restore-keys: |
-            conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}-
             conan-windows-
 
       # Compiled objects are cached on GitHub too, so unchanged files are
@@ -111,13 +110,6 @@ jobs:
           New-Item -ItemType Directory -Force test-results | Out-Null
           scripts\build.ps1 -Jobs 4 -- -- -k 0 *>&1 | Tee-Object test-results\windows-build.log
           exit $LASTEXITCODE
-
-      - name: Save Conan cache
-        if: ${{ !cancelled() }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.conan2/p
-          key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}-${{ github.run_id }}
 
       # Show the first compile errors on the run page, so nobody has to dig
       # through tens of thousands of log lines.
@@ -148,22 +140,6 @@ jobs:
         if: ${{ !cancelled() && (inputs.compare_godot || github.event_name == 'schedule') }}
         shell: pwsh
         run: Tools\Developer\Benchmarks\GodotComparison\run_comparison.ps1 -OutDir test-results\godot-comparison
-
-      # The built product as a zip, so it can be downloaded from the run page
-      # and tried by hand. Not a release: no tag, no installer, kept 14 days.
-      - name: Package the built product
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: scripts\package.ps1 -ZipOnly
-
-      - name: Upload the built product
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows-build
-          path: dist/*.zip
-          if-no-files-found: error
-          retention-days: 14
 
       # The exported-game smoke test's numbers (startup, memory, frames).
       - name: Collect export smoke report
@@ -222,16 +198,13 @@ jobs:
           echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
           echo "$HOME/.dotnet" >> "$GITHUB_PATH"
 
-      # Conan packages (Qt above all) take hours to build. Restore the newest
-      # saved set; the save step after the build stores it again even when
-      # the build or tests fail, so the next run starts where this one ended.
+      # Third-party libraries come ready-built from the Dependencies workflow.
       - name: Restore Conan cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.conan2/p
-          key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}-${{ github.run_id }}
+          key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
           restore-keys: |
-            conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}-
             conan-linux-ubuntu-
 
       # Compiled objects are cached on GitHub too, so unchanged files are
@@ -257,13 +230,6 @@ jobs:
           status="${PIPESTATUS[0]}"
           mkdir -p test-results && mv build.log test-results/linux-build.log
           exit "$status"
-
-      - name: Save Conan cache
-        if: ${{ !cancelled() }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.conan2/p
-          key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}-${{ github.run_id }}
 
       # Show the first compile errors on the run page, so nobody has to dig
       # through tens of thousands of log lines.

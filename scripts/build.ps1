@@ -4,11 +4,13 @@
 #
 #   scripts\build.ps1            # conan install (first run), configure, build
 #   scripts\build.ps1 -Deps      # force conan install again
+#   scripts\build.ps1 -DepsOnly  # only conan install (third-party packages), no Saga build
 #   scripts\build.ps1 -Jobs 2    # limit parallelism (low-RAM machines)
 #   scripts\build.ps1 -- --target Saga   # extra args go to cmake --build
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [switch]$Deps,
+    [switch]$DepsOnly,
     [int]$Jobs = 2,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$BuildArgs
@@ -32,13 +34,15 @@ function Invoke-Step([string]$Exe, [string[]]$Arguments) {
 
 Push-Location $Root
 try {
-    if ($Deps -or -not (Test-Path $Toolchain)) {
+    if ($Deps -or $DepsOnly -or -not (Test-Path $Toolchain)) {
         # Third-party packages build as Release (runtime_type=Release matches
         # the RelWithDebInfo consumer); only Saga itself is RelWithDebInfo.
         Invoke-Step 'conan' @('install', '.', '-pr:a', 'Config/conan/profiles/windows-msvc',
             '-s:a', 'build_type=Release', '-s', '&:build_type=RelWithDebInfo',
             '-c', "tools.build:jobs=$Jobs", '--build=missing', '-of', $OutputFolder)
     }
+
+    if ($DepsOnly) { return }
 
     # Conan's toolchain selects MSVC 14.38 through vcvars at configure time.
     $Vcvars = Join-Path $OutputFolder "build\RelWithDebInfo-$($env:SAGA_ENGINE_VERSION)\generators\conanvcvars.bat"

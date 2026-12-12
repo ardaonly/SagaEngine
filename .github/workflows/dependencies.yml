@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Builds Saga's third-party libraries (Conan packages, Qt above all) once and
+# keeps them in GitHub's cache, so the Product and Tests workflows never build
+# them again. Runs only when the dependency list changes, or by hand
+# (Actions > Dependencies > Run workflow).
+#
+# Only the finished packages are kept: sources, downloads and build folders
+# are removed first (Qt's sources alone are over 4 GB). The cache is keyed on
+# conanfile.py and the Conan profile; when either changes, a new set is built.
+name: Dependencies
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - conanfile.py
+      - Config/conan/**
+      - .github/workflows/dependencies.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependencies-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Windows libraries
+    runs-on: windows-2025
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Look for libraries built earlier
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
+          lookup-only: true
+
+      - name: Install MSVC 14.38 toolset
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vs = & "$installer\vswhere.exe" -latest -products * -property installationPath
+          $components = @(
+            'Microsoft.VisualStudio.Component.VC.14.38.17.8.x86.x64',
+            'Microsoft.VisualStudio.Component.VC.14.38.17.8.ATL'
+          )
+          $arguments = @('modify', '--installPath', "`"$vs`"", '--quiet', '--norestart', '--nocache')
+          foreach ($c in $components) { $arguments += @('--add', $c) }
+          $p = Start-Process -FilePath "$installer\setup.exe" -ArgumentList ($arguments -join ' ') -Wait -PassThru
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "VS installer failed: $($p.ExitCode)" }
+
+      - name: Build the libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade "conan>=2.10,<3"
+          conan profile detect --force
+          scripts\build.ps1 -DepsOnly -Jobs 4
+          conan cache clean "*" --source --build --download --temp
+          $gb = (Get-ChildItem "$HOME\.conan2\p" -Recurse -File | Measure-Object Length -Sum).Sum / 1GB
+          "### Windows libraries`n`nBuilt and kept: {0:N2} GB" -f $gb >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Keep them for later runs
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
+
+      - name: Already built
+        if: steps.cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: '"### Windows libraries`n`nAlready built for this dependency list; nothing to do." >> $env:GITHUB_STEP_SUMMARY'
+
+  linux:
+    name: Linux libraries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Look for libraries built earlier
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
+          lookup-only: true
+
+      # Same compiler and Conan command as the Tests and Product workflows, so
+      # the packages built here are the ones they look for.
+      - name: Build the libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-14 pkg-config python3-pip
+          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 \
+            --slave /usr/bin/g++ g++ /usr/bin/g++-14
+          python3 -m pip install --user --break-system-packages "conan>=2.10,<3" "cmake>=3.28,<4"
+          export PATH="$HOME/.local/bin:$PATH"
+          export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          conan profile detect --force
+          mkdir -p ~/.conan2/extensions/hooks
+          cp Config/conan/hooks/hook_cmake_compat.py ~/.conan2/extensions/hooks/
+          conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
+            -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True
+          conan cache clean "*" --source --build --download --temp
+          printf '### Linux libraries\n\nBuilt and kept: %s\n' "$(du -sh ~/.conan2/p | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep them for later runs
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.conan2/p
+          key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
+
+      - name: Already built
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: printf '### Linux libraries\n\nAlready built for this dependency list; nothing to do.\n' >> "$GITHUB_STEP_SUMMARY"
