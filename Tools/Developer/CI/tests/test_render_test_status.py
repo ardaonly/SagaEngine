@@ -82,6 +82,21 @@ class RenderTestStatusTests(unittest.TestCase):
         self.assertIn("Windows and Linux disagree", page)
         self.assertIn("from tick 17", page)
 
+    def test_export_card_shows_numbers_and_failures(self) -> None:
+        self.add_run(4, "2026-12-27", summary("Windows", 120, 0))
+        reports = self.root / "4" / "windows" / "export-smoke"
+        reports.mkdir()
+        (reports / "StarterArena.json").write_text(json.dumps({
+            "sample": "StarterArena", "passed": False,
+            "metrics": {"exportSizeMb": 512.3,
+                        "play": {"startupSeconds": 2.5, "frames": 410, "peakMemoryMb": 380.0}},
+            "checks": [{"name": "peak memory", "passed": False, "detail": "3000 MiB (budget 2048 MiB)"}]}))
+        page = status.render(status.load_runs(self.root))
+        self.assertIn("Exported game", page)
+        self.assertIn("StarterArena has problems", page)
+        self.assertIn("410", page)
+        self.assertIn("3000 MiB (budget 2048 MiB)", page)
+
 
 if __name__ == "__main__":
     unittest.main()

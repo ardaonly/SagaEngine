@@ -132,6 +132,14 @@ jobs:
         shell: pwsh
         run: Tools\Developer\Benchmarks\GodotComparison\run_comparison.ps1 -OutDir test-results\godot-comparison
 
+      # The exported-game smoke test's numbers (startup, memory, frames).
+      - name: Collect export smoke report
+        if: always()
+        shell: pwsh
+        run: |
+          $reports = 'Build\windows-msvc-14.38\reports\export-smoke'
+          if (Test-Path $reports) { Copy-Item -Recurse -Force $reports test-results\export-smoke }
+
       # Puts a pass/fail table per engine area on the run's summary page.
       - name: Summarize test results
         if: always()
@@ -230,6 +238,13 @@ jobs:
             --output-on-failure --output-junit "$PWD/test-results/linux.xml" ${label:+-L "$label"} \
             2>&1 | tee test-results/linux-ctest.log
           exit "${PIPESTATUS[0]}"
+
+      # The exported-game smoke test's numbers (startup, memory, frames).
+      - name: Collect export smoke report
+        if: always()
+        run: |
+          reports="build/RelWithDebInfo-$(tr -d '[:space:]' < VERSION)/reports/export-smoke"
+          if [ -d "$reports" ]; then mkdir -p test-results && cp -r "$reports" test-results/; fi
 
       # Puts a pass/fail table per engine area on the run's summary page.
       - name: Summarize test results

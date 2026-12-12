@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+"""Exports a sample game the way a creator would, then plays it headless.
+
+This answers "does what the player gets actually run?". It:
+
+  1. copies the sample to a fresh folder (generated state is never reused),
+  2. selects its package generation with the staged packager,
+  3. exports it with SagaStandaloneBuild, exactly as the editor's Export does,
+  4. starts the exported game from its own folder, headless, and
+     a. runs the scripted interaction smoke (fixed frame count), then
+     b. lets it play freely, asks it to stop the way the editor does, and
+        checks that it stops cleanly after at least --min-frames frames,
+  5. checks startup time and peak memory against budgets.
+
+Every step's numbers go to --report as JSON. Exit code 0 means every check
+passed. Standard library only; works on Windows and Linux.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass
+class Check:
+    name: str
+    passed: bool
+    detail: str
+
+
+@dataclass
+class Report:
+    sample: str
+    checks: list[Check] = field(default_factory=list)
+    metrics: dict = field(default_factory=dict)
+
+    def check(self, name: str, passed: bool, detail: str) -> bool:
+        self.checks.append(Check(name, bool(passed), detail))
+        print(f"[{'PASS' if passed else 'FAIL'}] {name}: {detail}", flush=True)
+        return bool(passed)
+
+    @property
+    def passed(self) -> bool:
+        return bool(self.checks) and all(c.passed for c in self.checks)
+
+    def to_json(self) -> dict:
+        return {"schemaVersion": 1, "sample": self.sample, "passed": self.passed,
+                "metrics": self.metrics,
+                "checks": [{"name": c.name, "passed": c.passed, "detail": c.detail} for c in self.checks]}
+
+
+def run_tool(args: list[str], timeout: float, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    print("$ " + " ".join(str(a) for a in args), flush=True)
+    return subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True,
+                          errors="replace", timeout=timeout)
+
+
+def tail(text: str, lines: int = 25) -> str:
+    return "\n".join(text.strip().splitlines()[-lines:])
+
+
+def copy_sample(sample: Path, destination: Path) -> None:
+    shutil.copytree(sample, destination,
+                    ignore=shutil.ignore_patterns("Build", ".saga", "bin", "obj"))
+
+
+def load_launch(output: Path) -> tuple[list[str], dict, Path]:
+    """The command, environment and envelope the export records for itself."""
+    run = json.loads((output / "StandaloneRun.saga.json").read_text(encoding="utf-8"))
+    arguments = list(run["arguments"])
+    envelope_path = Path(arguments[1])
+    if not envelope_path.is_absolute():
+        envelope_path = output / envelope_path
+    envelope = json.loads(envelope_path.read_text(encoding="utf-8"))
+    return [run["executable"], *arguments], envelope, envelope_path.parent
+
+
+def resolve(envelope_dir: Path, value: str) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else (envelope_dir / path)
+
+
+def child_environment(envelope: dict) -> dict:
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE",
+                              "LANG", "LC_ALL", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
+                              "LD_LIBRARY_PATH", "QT_QPA_PLATFORM", "ASAN_OPTIONS", "UBSAN_OPTIONS",
+                              "TSAN_OPTIONS"}}
+    # The export must carry its own .NET; never let the machine's leak in.
+    env.pop("DOTNET_ROOT", None)
+    for key, value in (envelope.get("environment") or {}).items():
+        if isinstance(value, str):
+            env[key] = value
+    return env
+
+
+def linux_peak_mb(pid: int) -> float | None:
+    """VmHWM (peak resident set) of a running Linux process, in MiB."""
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1]) / 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def windows_peak_mb(process: subprocess.Popen) -> float | None:
+    """Peak working set of a finished Windows child, in MiB."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+        counters = Counters()
+        counters.cb = ctypes.sizeof(Counters)
+        handle = wintypes.HANDLE(int(process._handle))  # type: ignore[attr-defined]
+        psapi = ctypes.WinDLL("psapi")
+        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            return counters.PeakWorkingSetSize / (1024 * 1024)
+    return None
+
+
+def play(command: list[str], extra: list[str], envelope: dict, envelope_dir: Path,
+         working_dir: Path, stop_after: float | None, timeout: float) -> dict:
+    """Runs the exported game once. Returns timings, memory and its result file."""
+    result_path = resolve(envelope_dir, envelope["resultPath"])
+    ready_path = resolve(envelope_dir, envelope["startupReadyPath"])
+    stop_path = resolve(envelope_dir, envelope["stopPath"])
+    for stale in (result_path, ready_path, stop_path):
+        stale.unlink(missing_ok=True)
+
+    started = time.monotonic()
+    wall_started = time.time()
+
+    def startup_seconds() -> float | None:
+        # The ready file's own timestamp, so a game that starts and finishes
+        # between two polls still gets a startup time.
+        try:
+            return max(0.0, ready_path.stat().st_mtime - wall_started)
+        except OSError:
+            return None
+
+    process = subprocess.Popen([*command, *extra], cwd=working_dir, env=child_environment(envelope),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               errors="replace")
+    startup = None
+    stop_requested = False
+    linux_peak = None
+    try:
+        while process.poll() is None:
+            now = time.monotonic() - started
+            if sys.platform.startswith("linux"):
+                sample = linux_peak_mb(process.pid)
+                if sample is not None:
+                    linux_peak = max(linux_peak or 0.0, sample)
+            if startup is None:
+                startup = startup_seconds()
+            if stop_after is not None and startup is not None and not stop_requested \
+                    and now - startup >= stop_after:
+                stop_path.write_text(json.dumps({"operation": "Stop", "schemaVersion": 1,
+                                                 "playSessionId": envelope.get("playSessionId", "")}),
+                                     encoding="utf-8")
+                stop_requested = True
+            if now > timeout:
+                process.kill()
+                break
+            time.sleep(0.05)
+        output, _ = process.communicate(timeout=30)
+    finally:
+        if process.poll() is None:
+            process.kill()
+    elapsed = time.monotonic() - started
+    if startup is None:
+        startup = startup_seconds()
+    outcome = {"exitCode": process.returncode, "seconds": round(elapsed, 2),
+               "startupSeconds": round(startup, 2) if startup is not None else None,
+               "peakMemoryMb": None, "result": None, "output": output or "",
+               "timedOut": elapsed > timeout}
+    memory = windows_peak_mb(process) if sys.platform == "win32" else linux_peak
+    outcome["peakMemoryMb"] = round(memory, 1) if memory is not None else None
+    if result_path.is_file():
+        outcome["result"] = json.loads(result_path.read_text(encoding="utf-8"))
+    return outcome
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--sample", type=Path, required=True, help="sample project folder")
+    parser.add_argument("--engine-root", type=Path, required=True)
+    parser.add_argument("--dotnet", type=Path, required=True)
+    parser.add_argument("--packager", type=Path, required=True, help="staged sagapack.dll")
+    parser.add_argument("--runtime-bridge", type=Path, required=True)
+    parser.add_argument("--standalone-build", type=Path, required=True, help="SagaStandaloneBuild")
+    parser.add_argument("--runtime", type=Path, required=True, help="SagaRuntime")
+    parser.add_argument("--rid", required=True, help="e.g. win-x64, linux-x64")
+    parser.add_argument("--profile", default="standalone")
+    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--work", type=Path, help="scratch folder (default: a new temp folder)")
+    parser.add_argument("--min-frames", type=int, default=300)
+    parser.add_argument("--max-startup-seconds", type=float, default=30.0)
+    parser.add_argument("--max-memory-mb", type=float, default=2048.0)
+    args = parser.parse_args(argv)
+
+    project_file = next(args.sample.glob("*.sagaproj"))
+    report = Report(project_file.stem)
+    # Short paths: Windows still limits most tools to 260 characters.
+    work = Path(tempfile.mkdtemp(prefix="saga-smoke-", dir=args.work))
+    try:
+        project = work / "p"
+        output = work / "o"
+        copy_sample(args.sample, project)
+        project_file = project / project_file.name
+        lock = project / "SagaPackage.lock"
+        lock_before = lock.read_bytes()
+
+        refreshed = run_tool([args.dotnet, args.packager, "generation-refresh", "--project", project_file,
+                              "--engine-root", args.engine_root, "--lock", lock,
+                              "--generated-out", project / "Build/Packages",
+                              "--runtime-bridge", args.runtime_bridge,
+                              "--out", project / "Build/TestSetup/package-generation.json"], timeout=300)
+        if not report.check("packages", refreshed.returncode == 0 and lock.read_bytes() == lock_before,
+                            "package generation selected from the tracked lock" if refreshed.returncode == 0
+                            else tail(refreshed.stdout + refreshed.stderr)):
+            return finish(report, args.report)
+
+        started = time.monotonic()
+        built = run_tool([args.standalone_build, "--project", project_file, "--profile", args.profile,
+                          "--output", output, "--runtime", args.runtime, "--rid", args.rid],
+                         timeout=1800)
+        report.metrics["exportSeconds"] = round(time.monotonic() - started, 1)
+        if not report.check("export", built.returncode == 0 and (output / "StandaloneRun.saga.json").is_file(),
+                            f"exported in {report.metrics['exportSeconds']} s" if built.returncode == 0
+                            else tail(built.stderr)):
+            return finish(report, args.report)
+        size = sum(f.stat().st_size for f in output.rglob("*") if f.is_file())
+        report.metrics["exportSizeMb"] = round(size / (1024 * 1024), 1)
+
+        command, envelope, envelope_dir = load_launch(output)
+        working_dir = output / "Project"
+
+        smoke = play(command, ["--headless", "--smoke-interactions"], envelope, envelope_dir,
+                     working_dir, stop_after=None, timeout=300)
+        result = smoke["result"] or {}
+        report.metrics["smoke"] = {k: smoke[k] for k in ("seconds", "startupSeconds", "peakMemoryMb")}
+        report.metrics["smoke"]["frames"] = result.get("framesExecuted")
+        report.check("interaction smoke",
+                     smoke["exitCode"] == 0 and result.get("status") == "Succeeded",
+                     f"{result.get('framesExecuted')} frames, {result.get('interactionActionCount')} actions"
+                     if result.get("status") == "Succeeded"
+                     else f"exit {smoke['exitCode']}, status {result.get('status')}: "
+                          f"{json.dumps(result.get('runtimeDiagnostics', []))[:600]}\n{tail(smoke['output'])}")
+
+        free = play(command, ["--headless"], envelope, envelope_dir, working_dir,
+                    stop_after=8.0, timeout=180)
+        result = free["result"] or {}
+        frames = result.get("framesExecuted") or 0
+        report.metrics["play"] = {k: free[k] for k in ("seconds", "startupSeconds", "peakMemoryMb")}
+        report.metrics["play"]["frames"] = frames
+        report.check("plays and stops cleanly",
+                     free["exitCode"] == 0 and result.get("status") == "Succeeded"
+                     and result.get("shutdownClassification") == "GracefulStop",
+                     f"stopped on request after {frames} frames" if result.get("status") == "Succeeded"
+                     else f"exit {free['exitCode']}, status {result.get('status')}, "
+                          f"shutdown {result.get('shutdownClassification')}\n{tail(free['output'])}")
+        report.check("frame count", frames >= args.min_frames,
+                     f"{frames} frames (needs at least {args.min_frames})")
+
+        startups = [s for s in (smoke["startupSeconds"], free["startupSeconds"]) if s is not None]
+        report.check("startup time", bool(startups) and max(startups) <= args.max_startup_seconds,
+                     f"{max(startups):.2f} s (budget {args.max_startup_seconds:g} s)" if startups
+                     else "the game never reported that it was ready")
+        memories = [m for m in (smoke["peakMemoryMb"], free["peakMemoryMb"]) if m is not None]
+        report.check("peak memory", bool(memories) and max(memories) <= args.max_memory_mb,
+                     f"{max(memories):.0f} MiB (budget {args.max_memory_mb:g} MiB)" if memories
+                     else "could not be measured")
+        return finish(report, args.report)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def finish(report: Report, path: Path) -> int:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report.to_json(), indent=2), encoding="utf-8")
+    print(f"{'PASSED' if report.passed else 'FAILED'}: {report.sample} export smoke. Report: {path}")
+    return 0 if report.passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

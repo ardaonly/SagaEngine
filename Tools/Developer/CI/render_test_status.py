@@ -10,11 +10,12 @@ downloads them:
     runs/<run id>/linux/linux-summary.json
     runs/<run id>/windows/godot-comparison/results.json   (optional)
     runs/<run id>/determinism/result.json      written by compare_determinism_traces.py (optional)
+    runs/<run id>/<platform>/export-smoke/*.json  written by standalone_smoke.py (optional)
 
 Output is one self-contained HTML page: the latest results per platform and
 engine area, the trend over the last runs, failing tests, whether Windows
-and Linux computed the same simulation, and the latest Saga and Godot
-comparison. Standard library only.
+and Linux computed the same simulation, how the exported sample game ran,
+and the latest Saga and Godot comparison. Standard library only.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ class Run:
     platforms: dict[str, dict]
     godot: dict | None
     determinism: dict | None = None
+    exports: dict[str, dict] | None = None
 
 
 def load_runs(root: Path) -> list[Run]:
@@ -62,11 +64,16 @@ def load_runs(root: Path) -> list[Run]:
         determinism = None
         for result in folder.rglob("determinism/result.json"):
             determinism = json.loads(result.read_text(encoding="utf-8"))
+        exports = {}
+        for report in folder.rglob("export-smoke/*.json"):
+            platform = report.parent.parent.name.capitalize()
+            exports[platform] = json.loads(report.read_text(encoding="utf-8"))
         if not platforms and godot is None and determinism is None:
             continue
         runs.append(Run(str(meta.get("id", folder.name)), meta.get("createdAt", ""),
                         meta.get("event", ""), meta.get("conclusion", ""),
-                        meta.get("sha", "")[:8], meta.get("url", ""), platforms, godot, determinism))
+                        meta.get("sha", "")[:8], meta.get("url", ""), platforms, godot, determinism,
+                        exports or None))
     runs.sort(key=lambda run: run.created)
     return runs
 
@@ -162,6 +169,37 @@ def determinism_card(result: dict) -> str:
 </section>"""
 
 
+def export_card(exports: dict[str, dict]) -> str:
+    passed = all(report.get("passed") for report in exports.values())
+    sample = next(iter(exports.values())).get("sample", "the sample")
+
+    def metric(report: dict, run: str, key: str, unit: str) -> str:
+        value = (report.get("metrics", {}).get(run) or {}).get(key)
+        return f"{value}{unit}" if value is not None else "n/a"
+
+    rows = "".join(
+        f"<tr><td>{esc(name)}</td><td>{'passed' if report.get('passed') else 'failed'}</td>"
+        f"<td class=num>{esc(metric(report, 'play', 'startupSeconds', ' s'))}</td>"
+        f"<td class=num>{esc(metric(report, 'play', 'frames', ''))}</td>"
+        f"<td class=num>{esc(metric(report, 'play', 'peakMemoryMb', ' MiB'))}</td>"
+        f"<td class=num>{esc(report.get('metrics', {}).get('exportSizeMb', 'n/a'))} MiB</td></tr>"
+        for name, report in sorted(exports.items()))
+    failures = "".join(
+        f"<li>{esc(name)}: {esc(check['name'])}: {esc(check['detail'][:300])}</li>"
+        for name, report in sorted(exports.items())
+        for check in report.get("checks", []) if not check.get("passed"))
+    return f"""
+<section class="card">
+  <h3><span class="dot {'ok' if passed else 'bad'}"></span>Exported game</h3>
+  <p class="big">{esc(sample)} {'runs' if passed else 'has problems'}</p>
+  <p class="muted">Exported the way a creator exports it, then played headless from its own folder
+  until asked to stop.</p>
+  <table><thead><tr><th>Platform</th><th>Result</th><th class=num>Startup</th><th class=num>Frames</th>
+  <th class=num>Peak memory</th><th class=num>Size</th></tr></thead><tbody>{rows}</tbody></table>
+  {f'<ul class="bad-text">{failures}</ul>' if failures else ''}
+</section>"""
+
+
 def godot_section(godot: dict) -> str:
     rows = "".join(
         f"<tr><td>{esc(r['engine'])}</td><td>{esc(r['variant'])}</td><td class=num>{r['objects']:,}</td>"
@@ -222,6 +260,8 @@ def render(runs: list[Run]) -> str:
         if trends:
             cards.append(f'<section class="card wide"><h3>Recent runs</h3>'
                          f'<p class="muted">Test cases passed (green) and failed (red) per run.</p>{trends}</section>')
+        if latest.exports:
+            cards.append(export_card(latest.exports))
         determinism = latest.determinism
         if determinism:
             cards.append(determinism_card(determinism))
