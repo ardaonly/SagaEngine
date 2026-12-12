@@ -371,6 +371,58 @@ TEST(RuntimeFrameLoopTests, InvalidManifestDoesNotPublishReadyOrDuplicateDiagnos
     EXPECT_FALSE(std::filesystem::exists(envelope.startupReadyPath));
 }
 
+TEST(RuntimeScriptSessionTests, MissingOperationCatalogReturnsStructuredFailure)
+{
+    using namespace SagaRuntimeApp;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    RuntimePlayArtifacts artifacts;
+    artifacts.launch.schemaVersion = 3;
+    artifacts.launch.runtimeBridge.logicalReferenceId = "bridge";
+    envelope.artifacts.emplace("bridge", "unused.dll");
+    RuntimeScriptContracts contracts;
+    RuntimeScriptWorld world({});
+    RuntimeStateStore state;
+    RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
+    RuntimeExitPort exitPort;
+    RuntimeScriptSession scripts(envelope, artifacts, world, state, input, exitPort);
+    const auto error = scripts.Start(envelope, artifacts, world, contracts);
+    ASSERT_TRUE(error);
+    EXPECT_EQ(error->code, "Runtime.Script.OperationCatalogMissing");
+    EXPECT_EQ(error->classification, "ScriptLoadFailure");
+    EXPECT_EQ(scripts.InstanceCount(), 0U);
+}
+
+TEST(RuntimeScriptSessionTests, NativeGenerationReachesManifestVerificationWithoutManagedFiles)
+{
+    using namespace SagaRuntimeApp;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    RuntimePlayArtifacts artifacts;
+    artifacts.nativeScriptLibrary = "unused-native-library";
+    auto& launch = artifacts.launch;
+    launch.schemaVersion = 4;
+    launch.scriptAssembly = {"assembly", "recorded-hash"};
+    launch.scriptRuntimeConfig = {"config", "recorded-hash"};
+    launch.apiOperations.logicalId = "operations";
+    launch.scriptAssemblyManifest.logicalId = "assembly-manifest";
+    launch.behaviors.logicalId = "behaviors";
+    launch.namedActions.logicalId = "actions";
+    launch.capabilities.logicalId = "capabilities";
+    // No assembly or runtime config paths. The required manifests must still fail verification.
+    for (const auto* id : {"operations", "assembly-manifest", "behaviors", "actions", "capabilities"})
+        envelope.artifacts.emplace(id, "unverified.json");
+    RuntimeScriptContracts contracts;
+    RuntimeScriptWorld world({});
+    RuntimeStateStore state;
+    RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
+    RuntimeExitPort exitPort;
+    RuntimeScriptSession scripts(envelope, artifacts, world, state, input, exitPort);
+    const auto error = scripts.Start(envelope, artifacts, world, contracts);
+    ASSERT_TRUE(error);
+    EXPECT_EQ(error->code, "Runtime.Script.PackageLoadFailed");
+    EXPECT_EQ(error->classification, "ScriptLoadFailure");
+    EXPECT_EQ(scripts.InstanceCount(), 0U);
+}
+
 TEST(RuntimeScriptSessionTests, RejectsUndeclaredInputBeforeStartingHost)
 {
     using namespace SagaRuntimeApp;

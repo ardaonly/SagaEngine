@@ -505,15 +505,29 @@ std::optional<RuntimePlayError> RuntimeScriptSession::Start(
     RuntimeScriptWorld& world, RuntimeScriptContracts& contracts)
 {
     const auto& launch = artifacts.launch;
+    if (launch.apiOperations.logicalId.empty())
+        return RuntimePlayError{"Runtime.Script.OperationCatalogMissing",
+            "Verified script loading requires a launch manifest with an API operation catalog.",
+            "ScriptLoadFailure"};
+
     auto csharpBackend = std::make_shared<Scripting::CSharpBehaviorBackend>(host);
     Scripting::BehaviorBackendCatalog backendCatalog;
     const auto backendRegistration = backendCatalog.Register(csharpBackend);
     if (!backendRegistration.succeeded)
         return RuntimePlayError{"Runtime.Script.BackendRegistrationFailed",
             backendRegistration.message, "ScriptLoadFailure"};
+    // Native packages may omit these two managed payloads. Keep their verified
+    // hashes even when only the compiled library is present.
+    const auto managedPayload = [&](const Play::ArtifactIdentity& identity)
+    {
+        const auto file = envelope.artifacts.find(identity.logicalId);
+        return Scripting::VerifiedScriptFile{
+            file == envelope.artifacts.end() ? std::filesystem::path{} : file->second,
+            identity.hash};
+    };
     Scripting::VerifiedScriptGenerationLoadRequest loadRequest{
-        .assembly = {envelope.artifacts.at(launch.scriptAssembly.logicalId), launch.scriptAssembly.hash},
-        .runtimeConfig = {envelope.artifacts.at(launch.scriptRuntimeConfig.logicalId), launch.scriptRuntimeConfig.hash},
+        .assembly = managedPayload(launch.scriptAssembly),
+        .runtimeConfig = managedPayload(launch.scriptRuntimeConfig),
         .assemblyManifest = {envelope.artifacts.at(launch.scriptAssemblyManifest.logicalId), launch.scriptAssemblyManifest.hash},
         .behaviorManifest = {envelope.artifacts.at(launch.behaviors.logicalId), launch.behaviors.hash},
         .namedActionManifest = {envelope.artifacts.at(launch.namedActions.logicalId), launch.namedActions.hash},
@@ -551,8 +565,12 @@ std::optional<RuntimePlayError> RuntimeScriptSession::StartInstances(
     Scripting::CSharpBehaviorBackend& backend)
 {
     const auto& behaviorModules = contracts.behaviorModules;
-    for (const auto& entity : world.Scene().entities)
+    // OnStart may append entities and reallocate the scene vector. Reacquire
+    // each original slot by index and leave spawned entities out of this pass.
+    const auto initialCount = world.EntityCount();
+    for (std::size_t index = 0; index < initialCount; ++index)
     {
+        const auto& entity = world.Scene().entities[index];
         if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) continue;
         const auto key = std::make_pair(entity.entityId, entity.scriptBehavior->behaviorModuleId);
         if (instances.contains(key))
