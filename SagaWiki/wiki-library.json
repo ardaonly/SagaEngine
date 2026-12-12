@@ -231,12 +231,6 @@
         ]
       },
       {
-        "path": "Tools/Audio",
-        "pages": [
-          "reference-ui-audio"
-        ]
-      },
-      {
         "path": "Tools/Developer",
         "pages": [
           "testing-evidence",
