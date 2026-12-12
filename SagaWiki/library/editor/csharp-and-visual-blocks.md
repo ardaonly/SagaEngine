@@ -207,6 +207,25 @@ physics. `Self.Touching()` lists every object touching this one, and
 `Self.IsTouching(other)` asks about any object. A behavior that uses touches
 needs the physics capability, which the script tool grants on its own.
 
+### Copies
+
+A game often needs many of one thing: coins, enemies, bullets. Make one in
+the scene, hide it, and copy it while playing:
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| make a copy of "Coin" | `Copy("Coin");` | Copies the object and its children, with their look, collider, body and behavior, and shows the copy where the original is. |
+| make a copy of "Coin" at 0 1 0 | `CopyAt("Coin", 0, 1, 0);` | The same, and puts the copy at that place. |
+
+The copy's behavior is the original's and starts on its own before the next
+frame: its "When the game starts" runs for each copy. `Copy` returns the new
+object, so C# can go on with it: `var coin = Copy("Coin"); coin.Color = Color.Red;`.
+`World.Clone("Coin")` and `Self.Clone()` make an exact copy, hidden if the
+original is hidden. When an object is removed, its behavior stops: "When
+removed" runs once and nothing else of it runs again. An object that was
+removed is not found any more, so blocks that name it (if near, chase, if
+touching) just do nothing.
+
 ## Block and node classification
 
 SagaScript owns the block palette, its categories and slots (`BehaviorBlocks.cs`). Script tooling may extract node-library metadata from C# source. Metadata must classify a node honestly as runtime-backed, projection-only, or unsupported/placeholder according to available evidence. A visible node name or generated `node_metadata.json` does not prove inventory, audio, spawning, scheduling, or any other runtime feature by itself.
@@ -238,8 +257,9 @@ method "When Jump happens", and each of the behavior's own methods as
 - Game blocks (see Making a game with blocks below): every N seconds, once
   after N seconds, broadcast and "when I receive", if near an object, chase
   and face an object, set, change or test a shared value such as the
-  score, and the touch blocks: if touching an object, if the touched object
-  is, and remove the touched object.
+  score, the touch blocks: if touching an object, if the touched object
+  is, and remove the touched object, and make a copy of an object, here or
+  at a place.
 - Control: `if` and `if`/`else` (the else is a second arm of the same block),
   `repeat N times` (`for (var i = 0; i < N; i++)`), other `for` loops, `while`,
   `do`, `foreach`, `break` ("stop repeating") and `continue` ("next round").

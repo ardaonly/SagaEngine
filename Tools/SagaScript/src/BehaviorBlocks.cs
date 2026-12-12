@@ -148,6 +148,11 @@ internal static partial class BehaviorBlocks
             "Broadcast({0});", [Text("message", "start")]),
         new("game.spawn", Game, "spawn {name}", "World.Spawn", BlockTemplateShape.Call,
             "World.Spawn({0});", [Text("name", "Cube")]),
+        // A hidden object in the scene works as a template: its copies are shown.
+        new("game.copy", Game, "make a copy of {target}", "Copy", BlockTemplateShape.Call,
+            "Copy({0});", [Text("target", "Coin")]),
+        new("game.copy-at", Game, "make a copy of {target} at {x} {y} {z}", "CopyAt", BlockTemplateShape.Call,
+            "CopyAt({0}, {1}, {2}, {3});", [Text("target", "Coin"), Number("x", "0"), Number("y", "1"), Number("z", "0")]),
         // Shared values belong to the whole game, such as the score.
         new("variable.shared-set", Variables, "set shared {name} to {value}", "Shared.Set", BlockTemplateShape.Call,
             "Shared.Set({0}, {1});", [Text("name", "score"), Number("value", "0")]),

@@ -24,6 +24,8 @@ GAME_STUBS = BLOCK_STUBS.replace(
     "protected void Broadcast(string message) { } protected bool Received(string message) => false; "
     "protected bool IsNear(string target, float distance) => false; "
     "protected void Chase(string target, float metersPerSecond) { } protected void Face(string target) { } "
+    "protected Entity Copy(string target) => new(); "
+    "protected Entity CopyAt(string target, float x, float y, float z) => new(); "
     "public virtual void OnStart() { }",
 ) + (
     "public sealed class SharedValues { public float Get(string name) => 0; "
@@ -75,6 +77,15 @@ GAME_SOURCE = (
     "        }\n"
     "    }\n"
     "}\n"
+    "\n"
+    "public sealed class Spawner : SagaBehavior\n"
+    "{\n"
+    "    public override void OnStart()\n"
+    "    {\n"
+    "        Copy(\"Coin\");\n"
+    "        CopyAt(\"Coin\", 1, 2.5f, 3);\n"
+    "    }\n"
+    "}\n"
 )
 
 
@@ -114,6 +125,9 @@ def test_game_blocks_read_and_insert() -> None:
             **exact, "operation": {"kind": "setSlot", "blockId": "Ghost/OnUpdate/0", "slot": 1, "value": "4"}}))
         messages.append(_request(21, "blocks/plan", root, **identity, payload={
             **exact, "operation": {"kind": "setSlot", "blockId": "Coin/OnUpdate/1", "slot": 0, "value": "Goal"}}))
+        for request_id, template in ((24, "game.copy"), (25, "game.copy-at")):
+            messages.append(_request(request_id, "blocks/plan", root, **identity, payload={
+                **exact, "operation": {"kind": "insert", "parentId": "Coin/OnStart", "templateId": template}}))
         messages.append(_request(40, "shutdown", root))
         responses, stderr, code = _run(messages)
         assert code == 0, stderr
@@ -144,6 +158,11 @@ def test_game_blocks_read_and_insert() -> None:
         assert _words(received) == ["when I receive", "coin taken"]
         assert after["templateId"] == "control.after"
         assert won["templateId"] == "control.if-shared"
+        copy, copy_at = event("Spawner", "OnStart")
+        assert copy["templateId"] == "game.copy"
+        assert _words(copy) == ["make a copy of", "Coin"]
+        assert copy_at["templateId"] == "game.copy-at"
+        assert _words(copy_at) == ["make a copy of", "Coin", "at", "1", "2.5", "3"]
         palette = {item["templateId"]: item for item in projection["palette"]}
         assert palette["control.every"]["container"] is True
         assert palette["control.received"]["category"] == "Control"
@@ -166,6 +185,8 @@ def test_game_blocks_read_and_insert() -> None:
             17: "        Broadcast(\"start\");\n",
             18: "        Shared.Set(\"score\", 0);\n",
             19: "        Shared.Change(\"score\", 1);\n",
+            24: "        Copy(\"Coin\");\n",
+            25: "        CopyAt(\"Coin\", 0, 1, 0);\n",
         }
         for request_id, text in expected.items():
             assert ("        Shared.Set(\"score\", 0);\n" + text + "    }\n") in candidate(request_id), request_id
