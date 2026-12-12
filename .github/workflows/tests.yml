@@ -132,33 +132,43 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install Nix
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-        with:
-          nix_path: nixpkgs=channel:nixos-unstable
+      # The runner is plain Ubuntu, so the build uses Ubuntu's own compiler
+      # and system libraries. Mixing in Nix's compiler made Qt pick up
+      # Ubuntu's /usr/include headers, which do not match Nix's glibc.
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++-14 ninja-build sccache pkg-config groff python3-pip
+          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 \
+            --slave /usr/bin/g++ g++ /usr/bin/g++-14
+          python3 -m pip install --user --break-system-packages "conan>=2.10,<3" "cmake>=3.28,<4"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile global.json --install-dir "$HOME/.dotnet"
+          echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+          echo "$HOME/.dotnet" >> "$GITHUB_PATH"
 
       - name: Restore Conan cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.conan2/p
-          key: conan-linux-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
+          key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
           restore-keys: |
-            conan-linux-
+            conan-linux-ubuntu-
 
-      # Everything comes from Nix (shell.nix), as on a developer machine.
-      # Conan must not reach for apt (mode=report only lists what it would
-      # install; there is no "skip" mode): Ubuntu's /usr/include headers clash
-      # with Nix's gcc and glibc. Conan's system packages (egl, opengl, xorg)
-      # are found through the PKG_CONFIG_PATH that shell.nix sets.
+      # Conan installs the Ubuntu development packages its system recipes
+      # (egl, opengl, xorg, xkeyboard-config) need, with sudo.
       - name: Build everything (keep going past failures)
         run: |
-          nix-shell --run '
-            export SAGA_ENGINE_VERSION="$(tr -d "[:space:]" < VERSION)"
+          export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
+          conan profile detect --force
+          {
             conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
-              -c tools.system.package_manager:mode=report &&
+              -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True &&
             cmake --preset linux-gcc &&
             cmake --build --preset linux-gcc --parallel 4 -- -k 0
-          ' 2>&1 | tee build.log
+          } 2>&1 | tee build.log
           status="${PIPESTATUS[0]}"
           mkdir -p test-results && mv build.log test-results/linux-build.log
           exit "$status"
@@ -175,11 +185,10 @@ jobs:
         run: |
           mkdir -p test-results
           label='${{ inputs.suite }}'
-          nix-shell --run "
-            export SAGA_ENGINE_VERSION=\"\$(tr -d '[:space:]' < VERSION)\"
-            ctest --test-dir build/RelWithDebInfo-\$SAGA_ENGINE_VERSION -j 2 --timeout 1200 \
-              --output-on-failure --output-junit \"$PWD/test-results/linux.xml\" ${label:+-L $label}
-          " 2>&1 | tee test-results/linux-ctest.log
+          version="$(tr -d '[:space:]' < VERSION)"
+          ctest --test-dir "build/RelWithDebInfo-$version" -j 2 --timeout 1200 \
+            --output-on-failure --output-junit "$PWD/test-results/linux.xml" ${label:+-L "$label"} \
+            2>&1 | tee test-results/linux-ctest.log
           exit "${PIPESTATUS[0]}"
 
       - name: Upload test results
