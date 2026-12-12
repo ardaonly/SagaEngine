@@ -6,8 +6,10 @@
 # so only new problems turn this red. Takes well under a minute.
 #
 # A second job lists code that was copied with only the names changed (PMD
-# CPD). That list is advice: it is shown on the run's summary page and never
-# turns the run red.
+# CPD). Three more list spelling mistakes (codespell), formatting of the
+# lines the push changed (clang-format) and likely bugs (cppcheck). Those
+# lists are advice: they are shown on the run's summary page and never turn
+# the run red.
 name: Checks
 
 on:
@@ -71,5 +73,101 @@ jobs:
         with:
           name: similar-code
           path: similar-code/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  spelling:
+    name: Spelling report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Install codespell
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --require-hashes \
+            -r Tools/Developer/CI/codespell-requirements.txt
+
+      - name: List spelling mistakes
+        run: >-
+          "$RUNNER_TEMP/venv/bin/python" Tools/Developer/CI/report_static_checks.py
+          spelling --output static-checks --github
+
+      - name: Upload the full list
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spelling
+          path: static-checks/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  format:
+    name: Format report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 2
+
+      - name: Install clang-format
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-format-18
+
+      # Only the lines this push changed are checked, so old code is left
+      # alone. A manual run (or a first push) checks the last commit.
+      - name: Find what the push changed
+        id: base
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base="HEAD~1"
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] &&
+             git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            base="$BEFORE"
+          fi
+          echo "sha=$(git rev-parse "$base")" >> "$GITHUB_OUTPUT"
+
+      - name: List formatting differences
+        run: >-
+          python3 Tools/Developer/CI/report_static_checks.py format
+          --base "${{ steps.base.outputs.sha }}" --output static-checks --github
+
+      - name: Upload the full list and patch
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: format
+          path: static-checks/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  cppcheck:
+    name: Static analysis report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Install cppcheck
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cppcheck
+          cppcheck --version
+
+      - name: List likely bugs
+        run: >-
+          python3 Tools/Developer/CI/report_static_checks.py cppcheck
+          --jobs "$(nproc)" --output static-checks --github
+
+      - name: Upload the full list
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cppcheck
+          path: static-checks/
           retention-days: 14
           if-no-files-found: ignore
