@@ -2,51 +2,34 @@
 /// @file MathSimd.h
 /// @brief Vector-width abstraction layer for SIMD-accelerated math paths.
 ///
-/// Purpose: Batch-oriented systems — replication distance culling, particle
-///          integration, animation sampling — benefit hugely from processing
-///          four or eight entities per instruction.  This header hides the
-///          intrinsic dialect behind a small `Simd4f` type so callers write
-///          portable code and the backend compiles to SSE, AVX, NEON, or a
-///          scalar fallback depending on the target.
-///
-/// Design:
-///   - Architecture detection via predefined macros; the fallback path is
-///     plain scalar arithmetic so unsupported targets still compile.
-///   - `Simd4f` is a 4-wide single-precision value type.  It is trivially
-///     copyable and must stay aligned to 16 bytes — the type itself enforces
-///     this via `alignas`.
-///   - Only the primitives the engine actually needs are exposed (load,
-///     store, add, mul, mad, min, max, sqrt, horizontal add).  Everything
-///     else can be built on top in module-local headers.
-///   - No dependency on Vec3 / Quat: this is a lower-level layer those types
-///     will opt into later once the SIMD paths are benchmarked.
-///
-/// Usage (batch distance-squared for replication graph):
-///   auto dx = Sub(Load(&xs[i]), Load(&px));
-///   auto dy = Sub(Load(&ys[i]), Load(&py));
-///   auto dz = Sub(Load(&zs[i]), Load(&pz));
-///   auto d2 = Mad(dx, dx, Mad(dy, dy, Mul(dz, dz)));
-///   Store(&out[i], d2);
+/// Four-wide primitives for SSE2, ARM NEON and a scalar fallback.
+/// GeometryBatch selects wider kernels at runtime, independently of this header.
+/// Load/Store require 16-byte alignment. LoadU/StoreU do not.
 
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
 // ─── Architecture detection ──────────────────────────────────────────────────
 
-#if defined(__AVX2__)
-    #define SAGA_SIMD_AVX2    1
-    #include <immintrin.h>
-#elif defined(__SSE4_1__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2) || defined(_M_X64)
-    #define SAGA_SIMD_SSE     1
-    #include <emmintrin.h>
-    #include <smmintrin.h>
+#if defined(SAGA_SIMD_FORCE_SCALAR)
+    #define SAGA_SIMD_SCALAR 1
+#elif defined(_M_ARM64) && defined(_MSC_VER) && !defined(__clang__)
+    #define SAGA_SIMD_NEON 1
+    #include <arm64_neon.h>
 #elif defined(__ARM_NEON) || defined(__ARM_NEON__)
-    #define SAGA_SIMD_NEON    1
+    #define SAGA_SIMD_NEON 1
     #include <arm_neon.h>
+#elif defined(__AVX2__)
+    #define SAGA_SIMD_AVX2 1
+    #include <immintrin.h>
+#elif defined(__SSE2__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2) || defined(_M_X64)
+    #define SAGA_SIMD_SSE 1
+    #include <emmintrin.h>
 #else
-    #define SAGA_SIMD_SCALAR  1
+    #define SAGA_SIMD_SCALAR 1
 #endif
 
 namespace SagaEngine::Math::Simd
@@ -167,8 +150,7 @@ inline void StoreU(float* out, Simd4f value) noexcept
 #endif
 }
 
-/// Fused multiply-add: (a * b) + c.  On AVX2 / NEON this compiles to a single
-/// instruction; on older SSE it decays to separate mul + add.
+/// Multiply-add. Fusion depends on target features and compiler settings.
 [[nodiscard]] inline Simd4f Mad(Simd4f a, Simd4f b, Simd4f c) noexcept
 {
 #if defined(SAGA_SIMD_AVX2) && defined(__FMA__)
@@ -213,15 +195,15 @@ inline void StoreU(float* out, Simd4f value) noexcept
 {
 #if defined(SAGA_SIMD_SSE) || defined(SAGA_SIMD_AVX2)
     return _mm_sqrt_ps(a);
-#elif defined(SAGA_SIMD_NEON)
+#elif defined(SAGA_SIMD_NEON) && (defined(__aarch64__) || defined(_M_ARM64))
     return vsqrtq_f32(a);
 #else
-    // Include <cmath> would pull extra headers into every TU — inline the
-    // scalar approximation via std::sqrt only when we actually need it.
-    Simd4f r{};
-    for (std::size_t i = 0; i < 4; ++i)
-        r.v[i] = a.v[i] > 0.0f ? __builtin_sqrtf(a.v[i]) : 0.0f;
-    return r;
+    // ARMv7 NEON has no vector square root. Match hardware semantics for
+    // negative inputs, signed zero and NaNs on the portable path as well.
+    float lanes[4];
+    StoreU(lanes, a);
+    for (float& v : lanes) v = std::sqrt(v);
+    return LoadU(lanes);
 #endif
 }
 
@@ -230,18 +212,14 @@ inline void StoreU(float* out, Simd4f value) noexcept
 [[nodiscard]] inline float HorizontalAdd(Simd4f v) noexcept
 {
 #if defined(SAGA_SIMD_SSE) || defined(SAGA_SIMD_AVX2)
-    __m128 shuf = _mm_movehdup_ps(v);            // [v1, v1, v3, v3]
-    __m128 sums = _mm_add_ps(v, shuf);
-    shuf        = _mm_movehl_ps(shuf, sums);     // [v2+v3, v3, ...]
-    sums        = _mm_add_ss(sums, shuf);
-    return _mm_cvtss_f32(sums);
+    const __m128 swapped = _mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 3, 0, 1));
+    const __m128 sums = _mm_add_ps(v, swapped);
+    return _mm_cvtss_f32(_mm_add_ss(sums, _mm_movehl_ps(sums, sums)));
 #elif defined(SAGA_SIMD_NEON)
-    float32x2_t lo = vget_low_f32(v);
-    float32x2_t hi = vget_high_f32(v);
-    float32x2_t s  = vadd_f32(lo, hi);
-    return vget_lane_f32(vpadd_f32(s, s), 0);
+    const auto sums = vpadd_f32(vget_low_f32(v), vget_high_f32(v));
+    return vget_lane_f32(vpadd_f32(sums, sums), 0);
 #else
-    return v.v[0] + v.v[1] + v.v[2] + v.v[3];
+    return (v.v[0] + v.v[1]) + (v.v[2] + v.v[3]);
 #endif
 }
 
@@ -264,7 +242,7 @@ inline void StoreU(float* out, Simd4f value) noexcept
 #if defined(SAGA_SIMD_AVX2)
     return "AVX2";
 #elif defined(SAGA_SIMD_SSE)
-    return "SSE4.1";
+    return "SSE2";
 #elif defined(SAGA_SIMD_NEON)
     return "NEON";
 #else

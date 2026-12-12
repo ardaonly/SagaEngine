@@ -6,6 +6,9 @@ saga_add_runtime_module(Math
     SOURCES
         Private/SagaEngine/Math/DeterministicMath.cpp
         Private/SagaEngine/Math/Geometry3.cpp
+        Private/SagaEngine/Math/BatchKernels.h
+        Private/SagaEngine/Math/GeometryBatch.cpp
+        Private/SagaEngine/Math/GeometryBatchAvx2.cpp
         Private/SagaEngine/Math/Mat4.cpp
         Private/SagaEngine/Math/OrientedBox.cpp
         Private/SagaEngine/Math/ConvexQuery.cpp
@@ -45,6 +48,7 @@ saga_register_module_tests(Math
         Tests/DeterministicMathTests.cpp
         Tests/FromToRotationTests.cpp
         Tests/GeometryTests.cpp
+        Tests/GeometryBatchTests.cpp
         Tests/OrientedBoxTests.cpp
         Tests/ConvexQueryTests.cpp
         Tests/RoundShapeTests.cpp
@@ -52,3 +56,27 @@ saga_register_module_tests(Math
         Tests/Vec3Tests.cpp
     LABELS unit runtime math
 )
+
+# Keep AVX2 instructions out of the dispatcher, including in unity builds.
+option(SAGA_MATH_AVX2 "Build runtime-dispatched AVX2 batch kernels on x86" ON)
+set(_batch_dir "${CMAKE_CURRENT_LIST_DIR}/Private/SagaEngine/Math")
+set(_batch_main "${_batch_dir}/GeometryBatch.cpp")
+set(_batch_avx "${_batch_dir}/GeometryBatchAvx2.cpp")
+set_source_files_properties("${_batch_main}" "${_batch_avx}" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+if(SAGA_MATH_AVX2 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|x64|i.86|x86)$"
+   AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "ARM"
+   AND NOT CMAKE_OSX_ARCHITECTURES MATCHES "arm"
+   AND (MSVC OR CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"))
+    set_property(SOURCE "${_batch_main}" "${_batch_avx}" APPEND PROPERTY
+        COMPILE_DEFINITIONS SAGA_MATH_HAS_AVX2=1)
+    if(MSVC)
+        set_property(SOURCE "${_batch_avx}" APPEND PROPERTY COMPILE_OPTIONS /arch:AVX2 /fp:precise)
+    else()
+        set_property(SOURCE "${_batch_avx}" APPEND PROPERTY COMPILE_OPTIONS -mavx2 -ffp-contract=off)
+    endif()
+endif()
+
+add_executable(SagaMathBatchBench EXCLUDE_FROM_ALL
+    "${CMAKE_CURRENT_LIST_DIR}/Benchmarks/GeometryBatchBench.cpp")
+target_compile_features(SagaMathBatchBench PRIVATE cxx_std_20)
+target_link_libraries(SagaMathBatchBench PRIVATE SagaEngine)

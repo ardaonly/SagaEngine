@@ -2,33 +2,55 @@
 #pragma once
 
 #include "SagaEngine/Math/Geometry3.h"
-#include "SagaEngine/Math/MathSimd.h"
+#include "SagaEngine/Math/Mat4.h"
+#include <cstdint>
 #include <span>
 
 namespace SagaEngine::Math
 {
-/// Squared distances of finite points to one ordered box, in input order.
-/// Independent x/y/z arrays and a disjoint output span, all of equal size.
+enum class BatchBackend { Auto, Scalar, SSE2, AVX2, Neon };
+
+/// Widest available backend for this build and CPU, cached on first use.
+[[nodiscard]] BatchBackend NativeBatchBackend() noexcept;
+[[nodiscard]] bool BatchBackendAvailable(BatchBackend backend) noexcept;
+[[nodiscard]] const char* BatchBackendName(BatchBackend backend) noexcept;
+
+/// Separate coordinate arrays, no padding or special alignment required.
+struct Batch3
+{
+    std::span<const float> x, y, z;
+};
+
+struct BatchOutput3
+{
+    std::span<float> x, y, z;
+};
+
+/// All arrays must have equal lengths. Inputs must be finite. Output arrays
+/// must be disjoint from each other and the inputs, except that a transform
+/// may overwrite its own x/y/z arrays in place. Invalid spans or unavailable
+/// backends return false without writing. Empty batches are valid.
+[[nodiscard]] bool DotBatch(Batch3 a, Batch3 b, std::span<float> output,
+                            BatchBackend backend = BatchBackend::Auto) noexcept;
+
+/// Squared distances to one ordered box. Retains the original five-argument API.
+[[nodiscard]] bool DistanceSquaredBatch(Aabb3 box, Batch3 points, std::span<float> output,
+                                        BatchBackend backend = BatchBackend::Auto) noexcept;
+
 [[nodiscard]] inline bool DistanceSquaredBatch(Aabb3 box, std::span<const float> x,
     std::span<const float> y, std::span<const float> z, std::span<float> output) noexcept
 {
-    if (x.size() != y.size() || x.size() != z.size() || x.size() != output.size()) return false;
-    const auto delta = [](Simd::Simd4f p, Simd::Simd4f low, Simd::Simd4f high) {
-        return Simd::Sub(p, Simd::Max(low, Simd::Min(high, p)));
-    };
-    const auto lx = Simd::Splat(box.min.x), hx = Simd::Splat(box.max.x);
-    const auto ly = Simd::Splat(box.min.y), hy = Simd::Splat(box.max.y);
-    const auto lz = Simd::Splat(box.min.z), hz = Simd::Splat(box.max.z);
-    std::size_t i = 0;
-    for (; x.size() - i >= 4; i += 4)
-    {
-        const auto dx = delta(Simd::LoadU(x.data()+i), lx, hx);
-        const auto dy = delta(Simd::LoadU(y.data()+i), ly, hy);
-        const auto dz = delta(Simd::LoadU(z.data()+i), lz, hz);
-        const auto xy = Simd::Add(Simd::Mul(dx,dx), Simd::Mul(dy,dy));
-        Simd::StoreU(output.data()+i, Simd::Add(xy, Simd::Mul(dz,dz)));
-    }
-    for (; i < x.size(); ++i) output[i] = box.DistanceSquared({x[i], y[i], z[i]});
-    return true;
+    return DistanceSquaredBatch(box, {x, y, z}, output);
 }
+
+/// One flag per sphere, 1 for touching/overlapping and 0 for a miss.
+/// Non-negative radii and finite, representable squared distances are assumed.
+[[nodiscard]] bool OverlapSpheresBatch(Aabb3 box, Batch3 centres, std::span<const float> radii,
+    std::span<std::uint32_t> flags, BatchBackend backend = BatchBackend::Auto) noexcept;
+
+/// Affine transforms matching Mat4::TransformPoint (w=1) and TransformDirection (w=0).
+[[nodiscard]] bool TransformPointsBatch(const Mat4& matrix, Batch3 points, BatchOutput3 output,
+                                         BatchBackend backend = BatchBackend::Auto) noexcept;
+[[nodiscard]] bool TransformDirectionsBatch(const Mat4& matrix, Batch3 directions, BatchOutput3 output,
+                                             BatchBackend backend = BatchBackend::Auto) noexcept;
 } // namespace SagaEngine::Math
