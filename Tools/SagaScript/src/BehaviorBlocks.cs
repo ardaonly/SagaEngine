@@ -93,7 +93,12 @@ internal static partial class BehaviorBlocks
             "if (Input.IsPressed({0}))\n{{\n}}", [Text("action", "Jump")]),
         new("control.if-held", Control, "while {action} is held", "Input.IsHeld", BlockTemplateShape.IfCall,
             "if (Input.IsHeld({0}))\n{{\n}}", [Text("action", "Jump")]),
+        new("control.if-released", Control, "when {action} is released", "Input.IsReleased", BlockTemplateShape.IfCall,
+            "if (Input.IsReleased({0}))\n{{\n}}", [Text("action", "Jump")]),
         new("control.stop", Control, "stop", "", BlockTemplateShape.Generic, "return;", []),
+        // Only valid inside a loop; the compile check refuses them anywhere else.
+        new("control.break", Control, "stop repeating", "", BlockTemplateShape.Generic, "break;", []),
+        new("control.continue", Control, "next round", "", BlockTemplateShape.Generic, "continue;", []),
         // Every frame wants these two: they move and turn by an amount each
         // second instead of each frame.
         new("motion.glide", Motion, "move {x} {y} {z} meters each second", "Self.Move", BlockTemplateShape.Call,
@@ -126,6 +131,8 @@ internal static partial class BehaviorBlocks
             "{0} = {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "0")]),
         new("variable.change", Variables, "change {variable} by {value}", "", BlockTemplateShape.Generic,
             "{0} += {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "1")]),
+        new("variable.reduce", Variables, "reduce {variable} by {value}", "", BlockTemplateShape.Generic,
+            "{0} -= {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "1")]),
     ];
 
     /// <summary>The events a behavior can react to, in the order they are shown.</summary>
@@ -774,6 +781,8 @@ internal static partial class BehaviorBlocks
             ["label"] = label,
             ["kind"] = kind,
             ["blocks"] = ProjectStatements(id, method.Body?.Statements ?? default, text),
+            // What a block added at the end of the event can read.
+            ["scope"] = method.Body is null ? new JsonArray() : Scope(null, method.Body),
             ["opaque"] = method.Body is null,
             ["startLine"] = span.Start.Line + 1,
         };
@@ -814,6 +823,9 @@ internal static partial class BehaviorBlocks
             ["bodies"] = bodies,
             ["container"] = description.Bodies.Count > 0,
             ["level"] = description.Level.Length == 0 ? "High" : description.Level,
+            ["note"] = Note(statement),
+            ["text"] = CopyText(text, statement),
+            ["scope"] = Scope(statement, statement.Parent!),
             ["startLine"] = span.Start.Line + 1,
             ["endLine"] = span.End.Line + 1,
         };
@@ -923,8 +935,11 @@ internal static partial class BehaviorBlocks
     /// name, valueKind), <c>addFunction</c> (typeName, name),
     /// <c>duplicate</c> (blockId), <c>wrap</c> (blockId, templateId of a
     /// container such as control.if, optional values), <c>unwrap</c>
-    /// (blockId of a container) and <c>rename</c> (blockId of a field or a
-    /// let block, name). A parent is an event id such as <c>Door/OnUpdate</c>,
+    /// (blockId of a container), <c>rename</c> (blockId of a field or a
+    /// let block, name), <c>extract</c> (blockId, name), <c>setNote</c>
+    /// (blockId, value: the // lines above the block; empty removes them)
+    /// and <c>paste</c> (parentId, index, value: whole C# statements, such
+    /// as a block's copied text). A parent is an event id such as <c>Door/OnUpdate</c>,
     /// a container block id (its first body) or a container id followed by
     /// <c>/e</c> (an if's else). A field is <c>Door/@fields/Speed</c>.
     /// With a semantic model of <paramref name="source"/>, library and
@@ -957,6 +972,8 @@ internal static partial class BehaviorBlocks
             "unwrap" => Unwrap(source, Required(operation, "blockId")),
             "rename" => Rename(source, Required(operation, "blockId"), Required(operation, "name")),
             "extract" => Extract(source, Required(operation, "blockId"), Required(operation, "name")),
+            "setNote" => SetNote(source, Required(operation, "blockId"), operation["value"]?.GetValue<string>() ?? ""),
+            "paste" => Paste(source, Required(operation, "parentId"), TargetIndex(operation), Required(operation, "value")),
             _ => throw new BlockEditException("Blocks.UnknownOperation", $"Unknown block operation '{kind}'."),
         };
     }
@@ -1089,8 +1106,9 @@ internal static partial class BehaviorBlocks
             if (siblingLine.LineNumber == braceLine.LineNumber)
                 return Insert(SplitOneLineBody(source, block), parentId, index, code);
             indent = Indentation(source, siblingLine.Start);
+            // Above the next block's note, so a note stays with its block.
             position = index < statements.Count
-                ? text.Lines.GetLineFromPosition(statements[index].SpanStart).Start
+                ? BlockStart(source, statements[index])
                 : text.Lines.GetLineFromPosition(statements[^1].Span.End).EndIncludingLineBreak;
         }
         else
@@ -1176,16 +1194,17 @@ internal static partial class BehaviorBlocks
     private static string Delete(string source, string blockId, out string removedCode)
     {
         var statement = FindStatement(Parse(source), blockId);
-        removedCode = StatementText(source, statement);
         // The only statement of "if (x) A();" or an else: leave an empty body.
         if (statement.Parent is not BlockSyntax)
         {
+            removedCode = StatementText(source, statement);
             var start = statement.SpanStart;
-            var before = start;
-            while (before > 0 && source[before - 1] is ' ' or '\t') --before;
             return source.Remove(start, statement.Span.Length).Insert(start, "{ }");
         }
-        return RemoveLines(source, statement);
+        // The block's note goes with it.
+        var removed = RemoveBlockLines(source, statement, out var withNote);
+        removedCode = withNote ? BlockText(source, statement) : StatementText(source, statement);
+        return removed;
     }
 
     /// <summary>A statement's C# with the indentation of its first line taken off every line.</summary>

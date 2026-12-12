@@ -49,13 +49,13 @@ internal static partial class BehaviorBlocks
         RequireStatementId(blockId, "duplicated; add a new one instead");
         var root = Parse(source);
         var statement = FindStatement(root, blockId);
-        var code = StatementText(source, statement);
+        var code = BlockText(source, statement);
         if (statement is LocalDeclarationStatementSyntax { Declaration.Variables: [var variable] })
         {
             var fresh = UniqueLocalName(root, blockId, variable.Identifier.Text);
             var renamed = statement.ReplaceToken(variable.Identifier,
                 SyntaxFactory.Identifier(fresh).WithTriviaFrom(variable.Identifier));
-            code = StatementText(source, statement, renamed.ToString());
+            code = BlockText(source, statement, renamed.ToString());
         }
         else if (statement.DescendantNodes().OfType<VariableDeclaratorSyntax>().Any() &&
                  statement is LocalDeclarationStatementSyntax)
@@ -96,7 +96,7 @@ internal static partial class BehaviorBlocks
             throw new BlockEditException("Blocks.NotAContainer", "Only a block that holds other blocks can be taken apart.");
         if (bodies.Skip(1).Any(body => BodyStatements(body.Statement).Count > 0))
             throw new BlockEditException("Blocks.Unsupported", "Empty the else part first, or move its blocks out.");
-        var inner = BodyStatements(bodies[0].Statement).Select(item => StatementText(source, item)).ToList();
+        var inner = BodyStatements(bodies[0].Statement).Select(item => BlockText(source, item)).ToList();
         var (parent, index) = Position(blockId);
         var result = Delete(source, blockId, out _);
         for (var offset = 0; offset < inner.Count; ++offset)
@@ -221,7 +221,7 @@ internal static partial class BehaviorBlocks
         })?.ToMinimalDisplayString(model, statement.SpanStart) ?? "object";
         var parameters = string.Join(", ", inputs.Select(symbol => TypeOf(symbol) + " " + symbol.Name));
         var arguments = string.Join(", ", inputs.Select(symbol => symbol.Name));
-        var body = Indent(StatementText(source, statement), "    ");
+        var body = Indent(BlockText(source, statement), "    ");
         var function = $"private void {name}({parameters})\n{{\n{body}}}";
 
         var (parent, index) = Position(blockId);

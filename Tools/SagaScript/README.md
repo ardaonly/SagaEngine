@@ -144,9 +144,18 @@ accepts it only when it adds no compile error. Operations: `setSlot`, `insert`,
 `delete`, `move`, `addEvent`, `addVariable`, `addFunction`, `duplicate`,
 `wrap` (put a block inside a new `if` or `repeat`), `unwrap` (put a
 container's blocks in its place), `rename` (a private field or a `var` local,
-renamed everywhere it is used in the file) and `extract` (move a block into a
+renamed everywhere it is used in the file), `extract` (move a block into a
 new function and leave a call in its place; values it reads from its event
-become parameters).
+become parameters), `setNote` (write or remove the `//` lines right above a
+block) and `paste` (put whole C# statements, such as a copied block, into an
+event or a container).
+
+Each projected block also carries its note (the `//` comment lines right above
+it, with no blank line between), its `text` as it is copied (note included,
+indentation taken off) and its `scope`: the locals declared before it, loop
+variables, parameters and fields it can read, nearest first. Each event
+carries the scope of a block added at its end. A note moves, copies and is
+deleted with its block.
 
 The palette has the built-in blocks plus blocks found in C# itself, with no
 markup: every public method that returns nothing and that a behavior can call,
