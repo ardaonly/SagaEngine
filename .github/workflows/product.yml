@@ -95,7 +95,8 @@ jobs:
           $version = (Get-Content VERSION -Raw).Trim()
           . "Build\windows-msvc-14.38\build\RelWithDebInfo-$version\generators\conanrun.ps1"
           $out = (& "Build\windows-msvc-14.38\bin\Saga.exe" --version | Out-String).Trim()
-          if ($out -ne "Saga $version") { throw "Saga --version printed '$out', expected 'Saga $version'" }
+          # Builds that are not releases add "-dev+<commit>" to the version.
+          if ($out -ne "Saga $version" -and -not $out.StartsWith("Saga $version-dev+")) { throw "Saga --version printed '$out', expected 'Saga $version'" }
 
       - name: Package
         shell: pwsh
@@ -171,7 +172,11 @@ jobs:
           cmake --build --preset linux-gcc --parallel 4
           build="build/RelWithDebInfo-$SAGA_ENGINE_VERSION"
           out="$("$build/bin/Saga" --version)"
-          test "$out" = "Saga $SAGA_ENGINE_VERSION" || { echo "::error::Saga --version printed '$out'"; exit 1; }
+          # Builds that are not releases add "-dev+<commit>" to the version.
+          case "$out" in
+            "Saga $SAGA_ENGINE_VERSION" | "Saga $SAGA_ENGINE_VERSION-dev+"*) ;;
+            *) echo "::error::Saga --version printed '$out'"; exit 1 ;;
+          esac
           name="Saga-$SAGA_ENGINE_VERSION-linux-x64"
           cmake --install "$build" --prefix "dist/$name"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
