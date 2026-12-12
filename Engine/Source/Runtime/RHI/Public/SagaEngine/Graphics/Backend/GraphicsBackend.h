@@ -76,7 +76,19 @@ enum class GraphicsSubmitFailure : std::uint8_t
     UnknownResource,
     InvalidRenderTarget,
     BindingResolveFailed,
+    /// A draw's inline constants do not match its binding set's layout.
+    ConstantsMismatch,
+    /// The frame's inline constants need more than kMaxGraphicsFrameConstantBytes.
+    ConstantUploadOverflow,
+    /// The backend could not get GPU memory for the frame's constants.
+    ConstantUploadFailed,
 };
+
+/// Upper bound of inline constant memory in one frame. Each SetConstants call
+/// takes its size rounded up to kGraphicsConstantUploadAlignment.
+inline constexpr std::uint64_t kMaxGraphicsFrameConstantBytes =
+    16ull * 1024ull * 1024ull;
+inline constexpr std::uint64_t kGraphicsConstantUploadAlignment = 256u;
 
 enum class RenderQualityPreset : std::uint8_t
 {
@@ -413,9 +425,11 @@ private:
     std::uint64_t m_SubmittedDrawCount = 0;
 };
 
-/// Checks that a list is closed and that every texture, pipeline, binding set
-/// and buffer it names is live on @p backend. Backends without native work use
-/// it as their whole submit check; native backends run it before resolving.
+/// Checks that a list is closed, that every texture, pipeline, binding set
+/// and buffer it names is live on @p backend, that every draw has exactly the
+/// inline constants its binding set's layout declares, and that the list's
+/// constants fit kMaxGraphicsFrameConstantBytes. Backends without native work
+/// use it as their whole submit check; native backends run it before resolving.
 [[nodiscard]] GraphicsSubmitFailure ValidateCommandListResources(
     const GraphicsCommandList& commands,
     const IGraphicsBackend& backend);

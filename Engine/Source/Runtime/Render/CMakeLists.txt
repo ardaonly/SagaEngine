@@ -81,6 +81,7 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentOverlayTextureRegistry.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentPipelineCache.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentPipelineCache.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentPipelineResourceLayout.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendFrame.cpp

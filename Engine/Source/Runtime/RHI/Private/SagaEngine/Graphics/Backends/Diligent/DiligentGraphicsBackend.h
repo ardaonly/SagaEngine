@@ -185,6 +185,8 @@ public:
         BindingSetHandle bindingSet) noexcept;
     [[nodiscard]] DiligentNativeBindingDiagnostics
     GetNativeBindingDiagnosticsForTesting() const noexcept;
+    [[nodiscard]] Runtime::ConstantUploadDiagnostics
+    GetConstantUploadDiagnosticsForTesting() const noexcept;
     [[nodiscard]] std::uint64_t GetNativeBindingCacheEntryCountForTesting()
         const noexcept;
     [[nodiscard]] std::uint64_t GetNativeBindingQuarantinedSrbCountForTesting()

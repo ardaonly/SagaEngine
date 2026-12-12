@@ -5,6 +5,7 @@
 #include "SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackend.h"
 
 #include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentBindingCache.h"
+#include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameSlotTracker.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h"
 
@@ -17,7 +18,9 @@
 #include "TextureView.h"
 
 #include <array>
+#include <optional>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -44,10 +47,133 @@ struct NativeSetPipeline
     ::Diligent::IPipelineState* pipeline = nullptr;
 };
 
+struct NativeConstantBind
+{
+    ::Diligent::IShaderResourceVariable* variable = nullptr;
+    Runtime::ConstantSlice slice{};
+};
+
+/// Commits the bound set right before a draw, after pointing every inline
+/// constant variable at the slice the draw reads.
 struct NativeCommitBindings
 {
     ::Diligent::IShaderResourceBinding* srb = nullptr;
+    std::vector<NativeConstantBind> constants;
 };
+
+/// The inline constant slots of the bound set and the slices last set for
+/// them in the current pass.
+class ConstantBindingState
+{
+public:
+    struct Slot
+    {
+        std::uint32_t slot = 0;
+        std::vector<::Diligent::IShaderResourceVariable*> variables;
+    };
+
+    void ResetPass() noexcept
+    {
+        m_srb = nullptr;
+        m_slots.clear();
+        m_slices.clear();
+        m_dirty = false;
+    }
+
+    void Bind(::Diligent::IShaderResourceBinding* srb, std::vector<Slot> slots)
+    {
+        m_srb = srb;
+        m_slots = std::move(slots);
+        m_dirty = true;
+    }
+
+    void Set(std::uint32_t slot, Runtime::ConstantSlice slice)
+    {
+        m_dirty = true;
+        for (auto& entry : m_slices)
+        {
+            if (entry.first == slot)
+            {
+                entry.second = slice;
+                return;
+            }
+        }
+        m_slices.emplace_back(slot, slice);
+    }
+
+    /// The commit a draw needs, or nothing when the last commit still holds.
+    /// The shared validator already proved every slot has its slice.
+    [[nodiscard]] std::optional<NativeCommitBindings> TakeCommit()
+    {
+        if (!m_dirty || !m_srb)
+        {
+            return std::nullopt;
+        }
+        m_dirty = false;
+        NativeCommitBindings commit{m_srb, {}};
+        for (const auto& slot : m_slots)
+        {
+            for (const auto& [index, slice] : m_slices)
+            {
+                if (index != slot.slot)
+                {
+                    continue;
+                }
+                for (auto* variable : slot.variables)
+                {
+                    commit.constants.push_back({variable, slice});
+                }
+            }
+        }
+        return commit;
+    }
+
+private:
+    ::Diligent::IShaderResourceBinding* m_srb = nullptr;
+    std::vector<Slot> m_slots;
+    std::vector<std::pair<std::uint32_t, Runtime::ConstantSlice>> m_slices;
+    bool m_dirty = false;
+};
+
+/// Finds the shader variables of every inline constant slot in @p layout.
+/// A slot that no stage of the pipeline reads is a layout mistake, so it
+/// fails instead of being skipped.
+[[nodiscard]] bool ResolveConstantSlots(
+    ::Diligent::IShaderResourceBinding& srb,
+    const GraphicsBindingLayoutDesc& layout,
+    std::vector<ConstantBindingState::Slot>& out)
+{
+    for (const auto& slot : layout.slots)
+    {
+        if (slot.type != GraphicsBindingType::InlineConstants)
+        {
+            continue;
+        }
+        const auto name = GraphicsInlineConstantsName(slot.slot);
+        ConstantBindingState::Slot resolved{slot.slot, {}};
+        const std::pair<GraphicsShaderStageFlags, ::Diligent::SHADER_TYPE>
+            stages[] = {
+                {kGraphicsShaderStageVertex, ::Diligent::SHADER_TYPE_VERTEX},
+                {kGraphicsShaderStageFragment, ::Diligent::SHADER_TYPE_PIXEL}};
+        for (const auto& [flag, type] : stages)
+        {
+            if ((slot.stages & flag) == 0u)
+            {
+                continue;
+            }
+            if (auto* variable = srb.GetVariableByName(type, name.c_str()))
+            {
+                resolved.variables.push_back(variable);
+            }
+        }
+        if (resolved.variables.empty())
+        {
+            return false;
+        }
+        out.push_back(std::move(resolved));
+    }
+    return true;
+}
 
 struct NativeSetVertexBuffer
 {
@@ -182,6 +308,22 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
     PipelineHandle currentPipeline{};
     ::Diligent::VALUE_TYPE indexType = ::Diligent::VT_UINT32;
     auto failure = GraphicsSubmitFailure::None;
+    auto& constantRing = m_Runtime->Constants();
+    const auto constantMark = constantRing.Position();
+    ConstantBindingState binding;
+    const auto fail = [&](GraphicsSubmitFailure reason)
+    {
+        constantRing.Rewind(constantMark);
+        m_LastSubmitFailure = reason;
+        return false;
+    };
+    const auto flushBindings = [&]
+    {
+        if (auto commit = binding.TakeCommit())
+        {
+            ops.emplace_back(std::move(*commit));
+        }
+    };
 
     for (const auto& command : commands.Commands())
     {
@@ -219,11 +361,13 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                         }
                     }
                     currentPipeline = {};
+                    binding.ResetPass();
                     ops.emplace_back(pass);
                 }
                 else if constexpr (std::is_same_v<T, EndRenderPassCommand>)
                 {
                     currentPipeline = {};
+                    binding.ResetPass();
                 }
                 else if constexpr (std::is_same_v<T, SetPipelineCommand>)
                 {
@@ -246,7 +390,27 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                         failure = GraphicsSubmitFailure::BindingResolveFailed;
                         return;
                     }
-                    ops.emplace_back(NativeCommitBindings{resolved.srb});
+                    const auto set = QueryBindingSet(cmd.bindingSet);
+                    const auto layout = QueryBindingLayout(set.layout);
+                    std::vector<ConstantBindingState::Slot> slots;
+                    if (!ResolveConstantSlots(
+                            *resolved.srb, layout.canonicalLayout, slots))
+                    {
+                        failure = GraphicsSubmitFailure::BindingResolveFailed;
+                        return;
+                    }
+                    binding.Bind(resolved.srb, std::move(slots));
+                }
+                else if constexpr (std::is_same_v<T, SetConstantsCommand>)
+                {
+                    const auto slice =
+                        constantRing.Allocate(commands.ConstantBytes(cmd));
+                    if (!slice.IsValid())
+                    {
+                        failure = GraphicsSubmitFailure::ConstantUploadOverflow;
+                        return;
+                    }
+                    binding.Set(cmd.slot, slice);
                 }
                 else if constexpr (std::is_same_v<T, SetVertexBufferCommand>)
                 {
@@ -275,7 +439,13 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                 }
                 else if constexpr (std::is_same_v<T, DrawIndexedCommand>)
                 {
+                    flushBindings();
                     ops.emplace_back(NativeDrawIndexed{cmd.args, indexType});
+                }
+                else if constexpr (std::is_same_v<T, DrawCommand>)
+                {
+                    flushBindings();
+                    ops.emplace_back(cmd);
                 }
                 else
                 {
@@ -285,12 +455,15 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
             command);
         if (failure != GraphicsSubmitFailure::None)
         {
-            m_LastSubmitFailure = failure;
-            return false;
+            return fail(failure);
         }
     }
 
     auto* ctx = m_Runtime->Context();
+    if (!constantRing.Upload(*m_Runtime->Device(), *ctx))
+    {
+        return fail(GraphicsSubmitFailure::ConstantUploadFailed);
+    }
     constexpr auto kTransition =
         ::Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
     for (const auto& op : ops)
@@ -336,6 +509,13 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                 }
                 else if constexpr (std::is_same_v<T, NativeCommitBindings>)
                 {
+                    for (const auto& constant : native.constants)
+                    {
+                        constant.variable->SetBufferRange(
+                            constantRing.Buffer(constant.slice.chunk),
+                            constant.slice.byteOffset,
+                            constant.slice.byteSize);
+                    }
                     ctx->CommitShaderResources(native.srb, kTransition);
                 }
                 else if constexpr (std::is_same_v<T, NativeSetVertexBuffer>)

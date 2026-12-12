@@ -5,7 +5,9 @@
 #include "SagaEngine/Graphics/Commands/GraphicsCommandList.h"
 
 #include "SagaEngine/Graphics/Backend/GraphicsBackend.h"
+#include "SagaEngine/Graphics/Bindings/GraphicsBindingTypes.h"
 
+#include <cstdint>
 #include <type_traits>
 
 namespace SagaEngine::Graphics
@@ -15,6 +17,7 @@ void GraphicsCommandList::Reset() noexcept
 {
     m_commands.clear();
     m_passes.clear();
+    m_constantBytes.clear();
     m_diagnostics = {};
     m_closed = false;
     m_passOpen = false;
@@ -102,6 +105,36 @@ bool GraphicsCommandList::SetBindingSet(BindingSetHandle bindingSet)
         return Reject(GraphicsCommandError::PipelineNotSet);
     }
     m_commands.emplace_back(SetBindingSetCommand{bindingSet});
+    return true;
+}
+
+bool GraphicsCommandList::SetConstants(
+    std::uint32_t slot,
+    std::span<const std::byte> data)
+{
+    if (!RequirePassOpen())
+    {
+        return false;
+    }
+    // Constants resolve against the bound pipeline's layout, like bindings.
+    if (!m_pipelineSet)
+    {
+        return Reject(GraphicsCommandError::PipelineNotSet);
+    }
+    // Offsets are 32-bit; a list that large is far past any frame budget.
+    if (!IsValidGraphicsInlineConstantSize(data.size()) ||
+        m_constantBytes.size() + data.size() > UINT32_MAX)
+    {
+        return Reject(GraphicsCommandError::InvalidConstants);
+    }
+    const auto offset = static_cast<std::uint32_t>(m_constantBytes.size());
+    m_constantBytes.insert(m_constantBytes.end(), data.begin(), data.end());
+    m_commands.emplace_back(SetConstantsCommand{
+        slot,
+        offset,
+        static_cast<std::uint32_t>(data.size())});
+    ++m_diagnostics.constantUpdateCount;
+    m_diagnostics.constantBytes += data.size();
     return true;
 }
 
@@ -243,6 +276,18 @@ std::span<const GraphicsRenderPassDesc> GraphicsCommandList::RenderPasses()
     return m_passes;
 }
 
+std::span<const std::byte> GraphicsCommandList::ConstantBytes(
+    const SetConstantsCommand& command) const noexcept
+{
+    if (command.byteOffset > m_constantBytes.size() ||
+        command.byteSize > m_constantBytes.size() - command.byteOffset)
+    {
+        return {};
+    }
+    return std::span<const std::byte>(m_constantBytes)
+        .subspan(command.byteOffset, command.byteSize);
+}
+
 GraphicsCommandListDiagnostics GraphicsCommandList::Diagnostics()
     const noexcept
 {
@@ -294,6 +339,90 @@ namespace
     return IsLiveResource(backend, GraphicsResourceKind::Texture, target);
 }
 
+/// Follows which inline constants are set and which the bound binding set's
+/// layout declares, so each draw can be checked against its layout.
+class InlineConstantTracker
+{
+public:
+    void ResetPass() noexcept
+    {
+        m_set.clear();
+        m_declared.clear();
+    }
+
+    void BindLayout(const GraphicsBindingLayoutQueryResult& layout)
+    {
+        m_declared.clear();
+        for (const auto& slot : layout.canonicalLayout.slots)
+        {
+            if (slot.type == GraphicsBindingType::InlineConstants)
+            {
+                m_declared.push_back({slot.slot, slot.constantBytes});
+            }
+        }
+    }
+
+    [[nodiscard]] GraphicsSubmitFailure Set(const SetConstantsCommand& command)
+    {
+        m_frameBytes += AlignUp(command.byteSize);
+        if (m_frameBytes > kMaxGraphicsFrameConstantBytes)
+        {
+            return GraphicsSubmitFailure::ConstantUploadOverflow;
+        }
+        for (auto& entry : m_set)
+        {
+            if (entry.slot == command.slot)
+            {
+                entry.bytes = command.byteSize;
+                return GraphicsSubmitFailure::None;
+            }
+        }
+        m_set.push_back({command.slot, command.byteSize});
+        return GraphicsSubmitFailure::None;
+    }
+
+    /// True when every declared slot is set with its declared size and
+    /// nothing else is set.
+    [[nodiscard]] bool MatchesLayout() const noexcept
+    {
+        if (m_set.size() != m_declared.size())
+        {
+            return false;
+        }
+        for (const auto& declared : m_declared)
+        {
+            bool found = false;
+            for (const auto& entry : m_set)
+            {
+                found = found || (entry.slot == declared.slot &&
+                                  entry.bytes == declared.bytes);
+            }
+            if (!found)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+private:
+    struct SlotBytes
+    {
+        std::uint32_t slot = 0;
+        std::uint32_t bytes = 0;
+    };
+
+    [[nodiscard]] static std::uint64_t AlignUp(std::uint64_t value) noexcept
+    {
+        constexpr auto alignment = kGraphicsConstantUploadAlignment;
+        return (value + alignment - 1u) / alignment * alignment;
+    }
+
+    std::vector<SlotBytes> m_set;
+    std::vector<SlotBytes> m_declared;
+    std::uint64_t m_frameBytes = 0;
+};
+
 } // namespace
 
 GraphicsSubmitFailure ValidateCommandListResources(
@@ -322,14 +451,22 @@ GraphicsSubmitFailure ValidateCommandListResources(
         }
     }
 
+    InlineConstantTracker constants;
     for (const auto& command : commands.Commands())
     {
         bool live = true;
+        auto failure = GraphicsSubmitFailure::None;
         std::visit(
             [&](const auto& cmd)
             {
                 using T = std::decay_t<decltype(cmd)>;
-                if constexpr (std::is_same_v<T, SetPipelineCommand>)
+                if constexpr (
+                    std::is_same_v<T, BeginRenderPassCommand> ||
+                    std::is_same_v<T, EndRenderPassCommand>)
+                {
+                    constants.ResetPass();
+                }
+                else if constexpr (std::is_same_v<T, SetPipelineCommand>)
                 {
                     live = IsLiveResource(
                         backend,
@@ -340,6 +477,15 @@ GraphicsSubmitFailure ValidateCommandListResources(
                 {
                     const auto query = backend.QueryBindingSet(cmd.bindingSet);
                     live = query.valid && query.live;
+                    if (live)
+                    {
+                        constants.BindLayout(
+                            backend.QueryBindingLayout(query.layout));
+                    }
+                }
+                else if constexpr (std::is_same_v<T, SetConstantsCommand>)
+                {
+                    failure = constants.Set(cmd);
                 }
                 else if constexpr (
                     std::is_same_v<T, SetVertexBufferCommand> ||
@@ -350,11 +496,24 @@ GraphicsSubmitFailure ValidateCommandListResources(
                         GraphicsResourceKind::Buffer,
                         cmd.buffer);
                 }
+                else if constexpr (
+                    std::is_same_v<T, DrawCommand> ||
+                    std::is_same_v<T, DrawIndexedCommand>)
+                {
+                    if (!constants.MatchesLayout())
+                    {
+                        failure = GraphicsSubmitFailure::ConstantsMismatch;
+                    }
+                }
             },
             command);
         if (!live)
         {
             return GraphicsSubmitFailure::UnknownResource;
+        }
+        if (failure != GraphicsSubmitFailure::None)
+        {
+            return failure;
         }
     }
 

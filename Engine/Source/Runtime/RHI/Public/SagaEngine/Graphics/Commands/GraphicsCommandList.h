@@ -7,8 +7,10 @@
 #include "SagaEngine/Graphics/Handles/GraphicsHandle.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -116,6 +118,15 @@ struct SetBindingSetCommand
     BindingSetHandle bindingSet{};
 };
 
+/// Inline constants for one InlineConstants slot of the bound binding set.
+/// The bytes live in the list; GraphicsCommandList::ConstantBytes reads them.
+struct SetConstantsCommand
+{
+    std::uint32_t slot = 0;
+    std::uint32_t byteOffset = 0;
+    std::uint32_t byteSize = 0;
+};
+
 struct SetVertexBufferCommand
 {
     std::uint32_t slot = 0;
@@ -155,6 +166,7 @@ using GraphicsCommand = std::variant<
     EndRenderPassCommand,
     SetPipelineCommand,
     SetBindingSetCommand,
+    SetConstantsCommand,
     SetVertexBufferCommand,
     SetIndexBufferCommand,
     SetViewportCommand,
@@ -175,6 +187,7 @@ enum class GraphicsCommandError : std::uint8_t
     IndexBufferNotSet,
     VertexSlotOutOfRange,
     EmptyDraw,
+    InvalidConstants,
 };
 
 struct GraphicsCommandListDiagnostics
@@ -184,13 +197,16 @@ struct GraphicsCommandListDiagnostics
     std::uint32_t passCount = 0;
     std::uint32_t drawCount = 0;
     std::uint32_t indexedDrawCount = 0;
+    std::uint32_t constantUpdateCount = 0;
+    std::uint64_t constantBytes = 0;
 };
 
 /// Records draw work for one frame without touching a GPU. A backend replays a
 /// closed list with IGraphicsBackend::Submit. Every recording call checks the
 /// command against the list state; a rejected command is not recorded and is
-/// counted in Diagnostics(). Pipeline, binding set and buffers are pass state:
-/// BeginRenderPass forgets the previous pass's bindings.
+/// counted in Diagnostics(). Pipeline, binding set, constants and buffers are
+/// pass state: BeginRenderPass forgets the previous pass's bindings. Inline
+/// constants stay set for every later draw of the pass until set again.
 class GraphicsCommandList final
 {
 public:
@@ -205,6 +221,22 @@ public:
     [[nodiscard]] bool EndRenderPass();
     [[nodiscard]] bool SetPipeline(PipelineHandle pipeline);
     [[nodiscard]] bool SetBindingSet(BindingSetHandle bindingSet);
+    /// Copies `data` into the list for the InlineConstants slot `slot`. The
+    /// size must be a nonzero multiple of 16 bytes and at most 4 KB, and must
+    /// match the slot's declared size when the list is submitted.
+    [[nodiscard]] bool SetConstants(
+        std::uint32_t slot,
+        std::span<const std::byte> data);
+    /// Copies one trivially copyable value, such as a shader-side struct.
+    template <typename T>
+        requires(std::is_trivially_copyable_v<T> &&
+                 !std::is_convertible_v<const T&, std::span<const std::byte>>)
+    [[nodiscard]] bool SetConstants(std::uint32_t slot, const T& value)
+    {
+        return SetConstants(
+            slot,
+            std::span<const std::byte>(std::as_bytes(std::span<const T, 1>(&value, 1))));
+    }
     [[nodiscard]] bool SetVertexBuffer(
         BufferHandle buffer,
         std::uint32_t slot = 0,
@@ -226,6 +258,8 @@ public:
     [[nodiscard]] std::span<const GraphicsCommand> Commands() const noexcept;
     [[nodiscard]] std::span<const GraphicsRenderPassDesc> RenderPasses()
         const noexcept;
+    [[nodiscard]] std::span<const std::byte> ConstantBytes(
+        const SetConstantsCommand& command) const noexcept;
     [[nodiscard]] GraphicsCommandListDiagnostics Diagnostics() const noexcept;
 
 private:
@@ -235,6 +269,7 @@ private:
 
     std::vector<GraphicsCommand> m_commands;
     std::vector<GraphicsRenderPassDesc> m_passes;
+    std::vector<std::byte> m_constantBytes;
     GraphicsCommandListDiagnostics m_diagnostics{};
     bool m_closed = false;
     bool m_passOpen = false;

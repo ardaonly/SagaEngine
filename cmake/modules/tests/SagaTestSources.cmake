@@ -174,6 +174,7 @@
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsCommandListTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsCoordinateConventionTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsFrameResourceAllocatorTests.cpp"
+        "${SAGA_ROOT}/Tests/Unit/Render/GraphicsInlineConstantsTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsNullBackendResourceTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsRenderBackendMappingTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/LODSelectorTests.cpp"

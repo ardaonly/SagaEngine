@@ -33,6 +33,7 @@ enum class GraphicsBindingValidationCode : std::uint8_t
     InvalidBufferRange,
     StaleBindingLayout,
     ExplicitCompatibilityKeyMismatch,
+    InvalidConstantsSize,
 };
 
 struct GraphicsBindingValidationResult
@@ -71,7 +72,8 @@ using GraphicsBindingResourceQueryFn = GraphicsResourceQueryResult (*)(
 {
     return type == GraphicsBindingType::Texture ||
            type == GraphicsBindingType::Buffer ||
-           type == GraphicsBindingType::Sampler;
+           type == GraphicsBindingType::Sampler ||
+           type == GraphicsBindingType::InlineConstants;
 }
 
 [[nodiscard]] GraphicsBindingValidationResult MakeGraphicsBindingValidationError(

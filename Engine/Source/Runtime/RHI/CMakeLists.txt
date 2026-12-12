@@ -48,6 +48,8 @@ saga_add_runtime_module(RHI
         Private/SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsResourceRegistry.h
         Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentBindingCache.cpp
         Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentBindingCache.h
+        Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentConstantUploadRing.cpp
+        Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentConstantUploadRing.h
         Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentDeviceFactory.cpp
         Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentDeviceFactory.h
         Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.cpp

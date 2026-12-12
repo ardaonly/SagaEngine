@@ -338,6 +338,13 @@ DiligentGraphicsBackend::ResolveNativeBindingSrbForTesting(
     return result.success ? result.srb : nullptr;
 }
 
+Runtime::ConstantUploadDiagnostics
+DiligentGraphicsBackend::GetConstantUploadDiagnosticsForTesting() const noexcept
+{
+    return m_Runtime ? m_Runtime->Constants().Diagnostics()
+                     : Runtime::ConstantUploadDiagnostics{};
+}
+
 DiligentNativeBindingDiagnostics
 DiligentGraphicsBackend::GetNativeBindingDiagnosticsForTesting()
     const noexcept

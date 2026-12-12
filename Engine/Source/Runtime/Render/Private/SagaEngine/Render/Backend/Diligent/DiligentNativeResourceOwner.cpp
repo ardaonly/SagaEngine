@@ -5,6 +5,7 @@
 #include "SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h"
 
 #include "SagaEngine/Render/Backend/Diligent/DiligentNativeTextureFactory.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentPipelineResourceLayout.h"
 
 #include "RefCntAutoPtr.hpp"
 #include "RenderDevice.h"
@@ -744,18 +745,15 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
         return 0u;
     }
 
-    std::vector<Diligent::LayoutElement> layout;
-    layout.reserve(desc.vertexLayout.size());
-    for (const auto& attr : desc.vertexLayout)
-    {
-        layout.push_back(ToLayoutElement(attr));
-    }
+    std::vector<Diligent::LayoutElement> layout(desc.vertexLayout.size());
+    std::transform(desc.vertexLayout.begin(), desc.vertexLayout.end(),
+                   layout.begin(), ToLayoutElement);
 
     Diligent::GraphicsPipelineStateCreateInfo ci;
     ci.PSODesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
     ci.PSODesc.PipelineType = Diligent::PIPELINE_TYPE_GRAPHICS;
-    ci.PSODesc.ResourceLayout.DefaultVariableType =
-        Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+    const auto resourceLayout = BuildPipelineResourceLayout(
+        desc.bindingCompatibilityLayout, ci.PSODesc.ResourceLayout);
     ci.pVS = vs;
     ci.pPS = ps;
     ci.GraphicsPipeline.NumRenderTargets = desc.colorTargetCount;
