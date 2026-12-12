@@ -417,6 +417,23 @@ enum class ScriptLogicalInputState : std::uint8_t
 };
 
 // Disjoint operation codes share the existing (handle, id, operation, bool*) ABI.
+enum class ScriptProfileOperation : int
+{
+    Active, Select, Binding, Rebind, ResetBinding, ResetProfile, BeginCapture, CancelCapture, Status
+};
+
+enum class ScriptProfileStatus : int
+{
+    Unavailable, Ok, Waiting, Cancelled, UnknownBinding, InvalidControl, Conflict,
+    InvalidProfile, StorageError, Busy
+};
+
+struct ScriptProfileResult
+{
+    ScriptProfileStatus status = ScriptProfileStatus::Unavailable;
+    std::string value;
+};
+
 enum class ScriptInputContextOperation : std::uint8_t
 {
     Push = 3,
@@ -435,6 +452,8 @@ class ISagaScriptInputPort
 {
 public:
     virtual ~ISagaScriptInputPort() = default;
+    virtual ScriptProfileResult Profile(ScriptProfileOperation, const std::string&,
+        const std::string&, const std::string&, const std::string&) { return {}; }
     [[nodiscard]] virtual ScriptStateBoolResult Context(
         const ScriptStateContext&, const std::string&, ScriptInputContextOperation) { return {}; }
     [[nodiscard]] virtual ScriptStateBoolResult Query(

@@ -132,11 +132,9 @@ const SagaEngine::ECS::LocalLightComponent* RuntimeWorld::LocalLight(const std::
     return script_.Get<SagaEngine::ECS::LocalLightComponent>(HandleAt(index));
 }
 
-bool RuntimeScriptInputPort::Configure(const Play::RuntimeInputMapArtifact& input)
+bool RuntimeScriptInputPort::Compile(const InputMap& input, Compiled& compiled)
 {
-    SagaEngine::Input::InputActionSet actions;
-    decltype(primary_) primary;
-    decltype(vectors_) vectors;
+    auto& [actions, vectors, primary] = compiled;
     for (const auto& context : input.contexts)
         if (!actions.DefineContext(context.contextId, context.priority, context.exclusive, context.enabled))
             return false;
@@ -170,20 +168,31 @@ bool RuntimeScriptInputPort::Configure(const Play::RuntimeInputMapArtifact& inpu
         if (!type || !actions.BindInteraction(interaction.actionId, *type, interaction.inputs,
                                                interaction.durationMs, interaction.windowMs)) return false;
     }
-    actions_ = std::move(actions);
-    primary_ = std::move(primary);
-    vectors_ = std::move(vectors);
-    Clear();
     return true;
 }
 
 const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
-    const SagaEngine::Input::RawInputFrame& raw, bool cancel, std::string_view injection)
+    const SagaEngine::Input::RawInputFrame& raw, bool cancel, std::string_view injection,
+    const SagaEngine::Input::RawInputFrame* physical)
 {
     sampled_ = !cancel;
     if (cancel)
     {
+        if (capture_) Profile(ProfileOp::CancelCapture);
         actions_.Cancel();
+        return actions_;
+    }
+    if (capture_)
+    {
+        actions_.Advance(raw, true);
+        const auto& source = physical ? *physical : raw;
+        if (const auto key = SagaEngine::Input::CaptureDigitalControl(source, std::get<1>(*capture_)))
+        {
+            auto [action, device, original] = std::move(*capture_);
+            capture_.reset();
+            status_ = *key == "Escape" ? ProfileStatus::Cancelled :
+                Profile(ProfileOp::Rebind, action, device, original, *key).status;
+        }
         return actions_;
     }
     actions_.Advance(raw);

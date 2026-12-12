@@ -47,7 +47,9 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimeWorld world(artifacts.scene);
     RuntimeStateStore stateStore(contracts.stateWrites);
     RuntimeScriptInputPort inputPort(std::move(contracts.inputReads), std::move(contracts.inputContexts));
-    if (!inputPort.Configure(artifacts.input))
+    const auto profile = headless || smokeInteractions ? std::filesystem::path{}
+        : RuntimeScriptInputPort::ProfilePath(artifacts.launch.projectId, artifacts.input.artifactId);
+    if (!inputPort.Configure(artifacts.input, profile))
         return fail({"Runtime.Input.BindingInvalid", "Could not configure input contexts.",
                      "ArtifactFailure", false});
     RuntimeExitPort exitPort;

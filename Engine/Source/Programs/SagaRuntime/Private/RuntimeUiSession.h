@@ -48,7 +48,7 @@ public:
     /// Consume one window poll before action resolution. The result is borrowed until the next poll.
     [[nodiscard]] const SagaEngine::UI::UiInputFrameResult& RouteInput(
         const SagaEngine::Input::RawInputFrame& raw, const SagaEngine::UI::UiInputFrameOptions& options);
-    [[nodiscard]] bool SetInputDevice(std::string_view device);
+    [[nodiscard]] bool SetInputDevice(std::string_view device, std::uint64_t revision = 0);
     [[nodiscard]] bool Render(std::uint32_t width, std::uint32_t height,
                               double deltaSeconds);
     [[nodiscard]] bool PrepareLayout(std::uint32_t width, std::uint32_t height,
@@ -72,6 +72,7 @@ private:
     RuntimeStateStore* state_ = nullptr;
     SagaEngine::Scripting::ScriptEntityHandle promptEntity_;
     std::string inputDevice_;
+    std::uint64_t bindingRevision_ = 0;
     std::string promptText_;
     std::vector<std::string> visibleDocuments_;
     SagaEngine::UI::UiScalePolicy scaling_;

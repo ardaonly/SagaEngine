@@ -635,6 +635,13 @@ internal static class ProjectWorker
                         if (target.ContainingType.ToDisplayString() ==
                             "SagaEngine.Scripting.ScriptInputPort")
                         {
+                            if (target.Name is "ActiveProfile" or "SelectProfile" or "ResetProfile"
+                                or "GetBinding" or "Rebind" or "ResetBinding" or "BeginRebind"
+                                or "CancelRebind" or "RebindStatus")
+                            {
+                                entityCapabilities.Add("Gameplay.Input.Rebind");
+                                continue;
+                            }
                             var access = target.Name switch
                             {
                                 "PushContext" or "PopContext" or "IsContextActive" => (target.Name, "Bool"),

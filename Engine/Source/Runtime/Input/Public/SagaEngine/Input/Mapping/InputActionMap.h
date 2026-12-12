@@ -129,6 +129,8 @@ public:
 
 private:
     friend class InputActionResolver;
+    friend class InputActionSet;
+    bool m_muted = false;
     void Sort();
     std::vector<Layer> m_stack;
     uint64_t m_revision = 0;

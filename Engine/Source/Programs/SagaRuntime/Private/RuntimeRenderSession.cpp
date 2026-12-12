@@ -212,12 +212,14 @@ const Input::InputActionSet& RuntimeRenderSession::PollLogicalActions(
 
     SagaEngine::UI::UiInputFrameOptions options;
     options.focused = !inactive && metrics.Drawable();
+    // The settings listener owns desktop presses for the whole capture frame.
+    options.hostKeyboard = options.hostMouse = port.Capturing();
     options.mapping = SagaEngine::UI::UiViewportMapping::Fit(
         {metrics.pixelWidth, metrics.pixelHeight}, metrics.width, metrics.height,
         metrics.pixelWidth, metrics.pixelHeight);
     const auto& routed = ui->RouteInput(impl_->raw, options);
     impl_->input->SetTextInputEnabled(routed.wantsTextInput);
-    return port.Poll(routed.gameplay, !options.focused, injectedAction);
+    return port.Poll(routed.gameplay, !options.focused, injectedAction, &impl_->raw);
 }
 
 bool RuntimeRenderSession::ConsumeFocusLost() noexcept

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Input/Mapping/DigitalActionMap.h"
 
+#include "SagaEngine/Input/Frames/OrderedInputEvents.h"
+
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
@@ -49,6 +51,46 @@ std::optional<DigitalControl> ParseDigitalControl(std::string_view device, std::
     if (name.size() == 1 && name[0] >= '0' && name[0] <= '9')
         return static_cast<KeyCode>(static_cast<int>(KeyCode::Num0) + name[0] - '0');
     return Lookup(keys, name);
+}
+
+std::optional<std::string> CaptureDigitalControl(const RawInputFrame& raw, std::string_view device)
+{
+    using Type = RawInputFrame::DesktopEvent::Type;
+    std::optional<std::string> result;
+    auto lookup = [&](const auto& table, DigitalControl control)
+    {
+        for (const auto& entry : table)
+            if (entry.control == control) { result.emplace(entry.name); break; }
+    };
+    VisitOrderedInputEvents(raw, [&](Type type, size_t index)
+    {
+        if (result) return;
+        if (type == Type::Key)
+        {
+            const auto& key = raw.keys.at(index);
+            if (!key.pressed || key.repeat) return;
+            if (key.code == KeyCode::Escape) result = "Escape";
+            else if (device == "Keyboard")
+            {
+                if (key.code >= KeyCode::A && key.code <= KeyCode::Z)
+                    result.emplace(1, static_cast<char>('A' + int(key.code) - int(KeyCode::A)));
+                else if (key.code >= KeyCode::Num0 && key.code <= KeyCode::Num9)
+                    result.emplace(1, static_cast<char>('0' + int(key.code) - int(KeyCode::Num0)));
+                else lookup(keys, key.code);
+            }
+        }
+        else if (type == Type::MouseButton && device == "Mouse")
+        {
+            const auto& button = raw.mouseButtons.at(index);
+            if (button.pressed) lookup(mouse, button.button);
+        }
+        else if (type == Type::GamepadButton && device == "Gamepad")
+        {
+            const auto& button = raw.gamepadButtons.at(index);
+            if (button.pressed && button.deviceId != kInvalidDeviceId) lookup(pad, button.button);
+        }
+    });
+    return result;
 }
 
 static InputChord DigitalChord(DigitalControl control)
@@ -282,8 +324,49 @@ void InputActionSet::Tap(DigitalControl control)
     Publish();
 }
 
-void InputActionSet::Advance(const RawInputFrame& raw)
+bool InputActionSet::CompatibleControls(const InputActionSet& candidate) const
 {
+    if (sources_.size() != candidate.sources_.size() ||
+        contexts_.size() != candidate.contexts_.size()) return false;
+    for (size_t n = 0; n < sources_.size(); ++n)
+    {
+        const auto& a = sources_[n];
+        const auto& b = candidate.sources_[n];
+        if (a.name != b.name || a.direction != b.direction || a.derived != b.derived ||
+            bool(a.axis) != bool(b.axis) || (a.axis && a.axis->type != b.axis->type)) return false;
+    }
+    for (const auto& [name, context] : contexts_)
+    {
+        const auto it = candidate.contexts_.find(name);
+        if (it == candidate.contexts_.end()) return false;
+        const auto before = context.map->Bindings();
+        const auto after = it->second.map->Bindings();
+        if (before.size() != after.size()) return false;
+        for (size_t n = 0; n < before.size(); ++n)
+            if (before[n].id != after[n].id || before[n].consumeInput != after[n].consumeInput ||
+                before[n].chord.index() != after[n].chord.index()) return false;
+    }
+    return true;
+}
+
+bool InputActionSet::ReplaceControls(InputActionSet&& candidate)
+{
+    if (this == &candidate || !CompatibleControls(candidate)) return false;
+    for (auto& [name, context] : contexts_)
+        *context.map = std::move(*candidate.contexts_.at(name).map);
+    ++stack_.m_revision;
+    return true;
+}
+
+void InputActionSet::Advance(const RawInputFrame& raw, bool muted)
+{
+    // Keep tracking physical state while listening. Switching back suppresses
+    // captured controls until release, even if the next poll has no events.
+    if (stack_.m_muted != muted)
+    {
+        stack_.m_muted = muted;
+        ++stack_.m_revision;
+    }
     presses_.clear();
     released_.clear();
     if (!axes_.empty())

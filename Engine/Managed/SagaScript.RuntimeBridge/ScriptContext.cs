@@ -82,10 +82,42 @@ public sealed class ScriptConfigurationPort
     private NativeScriptHost? Host { get; }
 }
 
+public enum InputProfileStatus
+{
+    Unavailable, Ok, Waiting, Cancelled, UnknownBinding, InvalidControl, Conflict,
+    InvalidProfile, StorageError, Busy
+}
+
+internal enum InputProfileOperation
+{
+    Active, Select, Binding, Rebind, ResetBinding, ResetProfile, BeginCapture, CancelCapture, Status
+}
+
 /// <summary>Logical input snapshot selected by the verified input artifact.</summary>
 public sealed class ScriptInputPort
 {
     internal ScriptInputPort(NativeScriptHost? host) { Host = host; }
+
+    private (InputProfileStatus Status, string Value) Profile(InputProfileOperation operation,
+        string action = "", string device = "", string original = "", string value = "") =>
+        Host?.InputProfile(operation, action, device, original, value) ?? (InputProfileStatus.Unavailable, "");
+
+    public string ActiveProfile() => Profile(InputProfileOperation.Active).Value;
+    public InputProfileStatus SelectProfile(string name) =>
+        Profile(InputProfileOperation.Select, value: name).Status;
+    public InputProfileStatus ResetProfile() => Profile(InputProfileOperation.ResetProfile).Status;
+
+    // Original is the authored control, e.g. "W" always identifies the forward slot in WASD.
+    public string GetBinding(string actionId, string device, string original) =>
+        Profile(InputProfileOperation.Binding, actionId, device, original).Value;
+    public InputProfileStatus Rebind(string actionId, string device, string original, string replacement) =>
+        Profile(InputProfileOperation.Rebind, actionId, device, original, replacement).Status;
+    public InputProfileStatus ResetBinding(string actionId, string device, string original) =>
+        Profile(InputProfileOperation.ResetBinding, actionId, device, original).Status;
+    public InputProfileStatus BeginRebind(string actionId, string device, string original) =>
+        Profile(InputProfileOperation.BeginCapture, actionId, device, original).Status;
+    public InputProfileStatus CancelRebind() => Profile(InputProfileOperation.CancelCapture).Status;
+    public InputProfileStatus RebindStatus() => Profile(InputProfileOperation.Status).Status;
 
     // Changes affect routing from the next poll. The current snapshot stays stable.
     public bool PushContext(string contextId) => Host?.InputOperation(contextId, 3) == true;
@@ -674,9 +706,11 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, float*, float, long, long*, float*, int> Raycast;
 
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, byte*, float*, int> GetInputVector;
+    // Profile changes can perform file I/O, so this callback needs a normal GC transition.
+    public delegate* unmanaged[Cdecl]<long, int, byte*, byte*, byte*, byte*, byte*, int, int*, int> InputProfile;
 
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 7;
+    public const int CurrentVersion = 8;
 }
 
 /// <summary>Four-float entity properties; matches the native EntityVectorProperty.</summary>
@@ -939,6 +973,26 @@ internal unsafe sealed class NativeScriptHost
         value = default;
         return !string.IsNullOrEmpty(actionId) && !actionId.Contains('\0') &&
             TryGetDouble(Callbacks.GetInputValue, actionId, out value);
+    }
+
+    public (InputProfileStatus, string) InputProfile(InputProfileOperation op, string action,
+        string device, string original, string value)
+    {
+        static bool Invalid(string s) => s is null || s.Length > 1024 || s.Contains('\0');
+        if (Callbacks.InputProfile == null || Invalid(action) || Invalid(device) || Invalid(original) || Invalid(value))
+            return (InputProfileStatus.Unavailable, "");
+        using var a = new Utf8Argument(action, stackalloc byte[Utf8Argument.StackBytes]);
+        using var d = new Utf8Argument(device, stackalloc byte[Utf8Argument.StackBytes]);
+        using var o = new Utf8Argument(original, stackalloc byte[Utf8Argument.StackBytes]);
+        using var v = new Utf8Argument(value, stackalloc byte[Utf8Argument.StackBytes]);
+        byte* output = stackalloc byte[128];
+        int status;
+        fixed (byte* pa = a.Bytes, pd = d.Bytes, po = o.Bytes, pv = v.Bytes)
+        {
+            if (Callbacks.InputProfile(ContextHandle, (int)op, pa, pd, po, pv, output, 128, &status)
+                != NativeCallbackStatus.Ok) return (InputProfileStatus.Unavailable, "");
+        }
+        return ((InputProfileStatus)status, Marshal.PtrToStringUTF8((nint)output) ?? "");
     }
 
     public bool TryGetInputVector(string actionId, out System.Numerics.Vector2 result)

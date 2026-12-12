@@ -505,6 +505,26 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     return NativeCallbackStatus::Ok;
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::InputProfileFromManaged(
+    std::int64_t handle, int op, const char* action, const char* device, const char* original,
+    const char* value, char* text, int capacity, int* status)
+{
+    if (!action || !device || !original || !value || !text || capacity <= 0 || !status ||
+        op < 0 || op > static_cast<int>(ScriptProfileOperation::Status))
+        return NativeCallbackStatus::InvalidArgument;
+    auto* state = FindInstanceByContext(handle);
+    if (!state) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, "Gameplay.Input.Rebind", "Input.Profile"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!options.inputPort) return NativeCallbackStatus::WorldUnavailable;
+    auto result = options.inputPort->Profile(static_cast<ScriptProfileOperation>(op),
+        action, device, original, value);
+    if (result.value.size() >= static_cast<size_t>(capacity)) return NativeCallbackStatus::InvalidArgument;
+    std::memcpy(text, result.value.c_str(), result.value.size() + 1);
+    *status = static_cast<int>(result.status);
+    return NativeCallbackStatus::Ok;
+}
+
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::GetInputVectorFromManaged(
     const std::int64_t contextHandle, const char* actionId, float* value)
 {
@@ -1283,6 +1303,14 @@ int CSharpScriptHost::Impl::QueryInputCallback(
     const int state, int* value) noexcept
 {
     SAGA_CALLBACK_BODY(impl->QueryInputFromManaged(contextHandle, actionId, state, value))
+}
+
+int CSharpScriptHost::Impl::InputProfileCallback(
+    std::int64_t contextHandle, int op, const char* action, const char* device, const char* original,
+    const char* value, char* text, int capacity, int* status) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->InputProfileFromManaged(contextHandle, op, action, device, original,
+        value, text, capacity, status))
 }
 
 int CSharpScriptHost::Impl::GetInputVectorCallback(

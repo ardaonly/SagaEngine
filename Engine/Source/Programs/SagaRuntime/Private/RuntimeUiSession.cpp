@@ -118,10 +118,10 @@ const UI::UiInputFrameResult& RuntimeUiSession::RouteInput(
     return context_ ? context_->RouteInputFrame(raw, options) : empty;
 }
 
-bool RuntimeUiSession::SetInputDevice(std::string_view device)
+bool RuntimeUiSession::SetInputDevice(std::string_view device, std::uint64_t revision)
 {
     if (!context_ || !ui_ || !input_) return false;
-    if (device == inputDevice_) return true;
+    if (device == inputDevice_ && revision == bindingRevision_) return true;
     for (const auto& binding : ui_->inputLabelBindings)
     {
         const auto& actions = input_->actions;
@@ -133,6 +133,7 @@ bool RuntimeUiSession::SetInputDevice(std::string_view device)
                 ScreenId(*ui_, binding.documentId), binding.elementId,
                 Format(binding.format, "{label}", std::string(label)))) return false;
     }
+    bindingRevision_ = revision;
     inputDevice_ = device;
     return true;
 }

@@ -17,6 +17,9 @@ namespace SagaEngine::Input
 // deliberately absent from bindings and are resolved when events arrive.
 std::optional<DigitalControl> ParseDigitalControl(std::string_view device, std::string_view control);
 
+// First supported press in event order. Escape cancels on every device.
+std::optional<std::string> CaptureDigitalControl(const RawInputFrame& raw, std::string_view device);
+
 enum class ActionValueType { Button, Axis1D, Axis2D };
 enum class AxisDirection { Analog, NegativeX, PositiveX, NegativeY, PositiveY };
 
@@ -51,7 +54,10 @@ public:
     bool BindAxis(std::string action, ActionValueType type, AxisBinding binding,
                   std::string_view context = {}, bool consumeInput = true);
     [[nodiscard]] std::optional<AxisValue> Axis(std::string_view name) const;
-    void Advance(const RawInputFrame& raw);
+    // Keep the resolver, activation order and current dispatch snapshot intact.
+    bool CompatibleControls(const InputActionSet& candidate) const;
+    bool ReplaceControls(InputActionSet&& candidate);
+    void Advance(const RawInputFrame& raw, bool muted = false);
     void Cancel();
     // Append a synthetic tap without releasing a physical source already held.
     void Tap(DigitalControl control);

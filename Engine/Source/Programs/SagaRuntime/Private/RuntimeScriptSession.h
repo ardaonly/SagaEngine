@@ -14,6 +14,8 @@
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
 #include <array>
+#include <filesystem>
+#include <tuple>
 #include <cstddef>
 #include <map>
 #include <optional>
@@ -115,9 +117,21 @@ public:
     using ContextPolicy = std::map<std::string, std::map<std::string, std::set<Operation>>>;
     explicit RuntimeScriptInputPort(Policy policy, ContextPolicy contexts = {})
         : policy_(std::move(policy)), contexts_(std::move(contexts)) {}
-    [[nodiscard]] bool Configure(const SagaRuntime::Play::RuntimeInputMapArtifact& input);
+    using ProfileOp = SagaEngine::Scripting::ScriptProfileOperation;
+    using ProfileResult = SagaEngine::Scripting::ScriptProfileResult;
+    using ProfileStatus = SagaEngine::Scripting::ScriptProfileStatus;
+    using InputMap = SagaRuntime::Play::RuntimeInputMapArtifact;
+    static std::filesystem::path ProfilePath(std::string_view project, std::string_view artifact);
+    [[nodiscard]] bool Configure(const InputMap& input, std::filesystem::path file = {});
+    const InputMap& EffectiveMap() const noexcept { return effective_; }
+    bool Capturing() const noexcept { return capture_.has_value(); }
+    std::uint64_t BindingRevision() const noexcept { return revision_; }
+    ProfileResult Profile(ProfileOp operation, const std::string& action = {},
+        const std::string& device = {}, const std::string& original = {},
+        const std::string& value = {}) override;
     const SagaEngine::Input::InputActionSet& Poll(const SagaEngine::Input::RawInputFrame& raw,
-                                                    bool cancel, std::string_view injection);
+                                                    bool cancel, std::string_view injection,
+                                                    const SagaEngine::Input::RawInputFrame* physical = nullptr);
     SagaEngine::Scripting::ScriptStateBoolResult Context(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&, Operation) override;
     void Advance(std::set<std::string> pressed, std::set<std::string> held,
@@ -137,6 +151,32 @@ public:
 private:
     [[nodiscard]] bool Allowed(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&) const;
+    // The authored control identifies a slot even after repeated edits or array reordering.
+    using Slot = std::tuple<std::string, std::string, std::string>;
+    using Overrides = std::map<Slot, std::string>;
+    struct Profiles
+    {
+        std::string active = "Default";
+        std::map<std::string, Overrides> players{{"Default", {}}};
+    };
+    struct Compiled
+    {
+        SagaEngine::Input::InputActionSet actions;
+        std::set<std::string> vectors;
+        std::map<std::string, SagaEngine::Input::DigitalControl, std::less<>> primary;
+    };
+    static bool Compile(const InputMap&, Compiled&);
+    ProfileStatus Build(const Overrides&, InputMap&, Compiled&) const;
+    bool Load(Profiles&) const;
+    bool Save(const Profiles&) const;
+    Profiles profiles_;
+    std::filesystem::path profileFile_;
+    InputMap defaults_, effective_;
+    std::uint64_t revision_ = 0;
+    std::optional<Slot> capture_;
+    ProfileStatus status_ = ProfileStatus::Ok;
+    bool storageError_ = false;
+
     Policy policy_;
     ContextPolicy contexts_;
     SagaEngine::Input::InputActionSet actions_;

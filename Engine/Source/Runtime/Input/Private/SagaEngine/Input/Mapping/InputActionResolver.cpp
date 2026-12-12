@@ -435,7 +435,9 @@ void InputActionResolver::Advance(const InputActionMapStack& stack, const RawInp
                                   uint32_t tick, std::vector<InputActionEvent>& events,
                                   const InputState* merged)
 {
-    Poll poll{*this, {nullptr, stack.m_stack}, tick, events};
+    Maps maps{nullptr, stack.m_stack};
+    if (stack.m_muted) maps.stack = {};
+    Poll poll{*this, maps, tick, events};
     poll.Switch(stack.m_revision);
     poll.Run(raw, merged);
 }
@@ -460,7 +462,9 @@ void InputActionResolver::Tap(const InputActionMap& map, DigitalControl control,
 void InputActionResolver::Tap(const InputActionMapStack& stack, DigitalControl control,
                               uint32_t tick, std::vector<InputActionEvent>& events)
 {
-    Poll poll{*this, {nullptr, stack.m_stack}, tick, events};
+    Maps maps{nullptr, stack.m_stack};
+    if (stack.m_muted) maps.stack = {};
+    Poll poll{*this, maps, tick, events};
     poll.Switch(stack.m_revision);
     poll.Tap(control);
 }
