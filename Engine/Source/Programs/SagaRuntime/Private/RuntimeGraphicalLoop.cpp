@@ -10,9 +10,12 @@
 #include "RuntimeRenderSession.h"
 #include "RuntimeUiPromptController.h"
 
+#include <SagaEngine/Input/Mapping/DigitalActionMap.h>
+
 #include <algorithm>
 #include <cctype>
 #include <iterator>
+#include <set>
 
 namespace SagaRuntimeApp
 {
@@ -97,7 +100,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
 {
     RuntimeRenderSession render(world, envelope.artifacts, diagnostics,
         envelope.workingDirectory / "captures");
-    if (!render.Initialize())
+    if (!render.Initialize(artifacts.input))
     {
         if (diagnostics.empty())
             return RuntimePlayError{"Runtime.Render.InitializeFailed",
@@ -125,7 +128,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
     for (const auto& action : artifacts.input.actions)
         if (action.actionId == evidenceAction && !action.bindings.empty())
         {
-            bindingLabel = action.bindings.front().displayLabel;
+            bindingLabel = RuntimeUiPromptController::Label(action, "Keyboard");
             break;
         }
     std::string capturePrefix;
@@ -149,12 +152,8 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         }
         const auto injectedAction = smokeInteractions
             ? InjectedAction(proof.challengeMicrogame, proof.frames) : std::string_view{};
-        auto actions =
-            render.PollLogicalActions(artifacts.input, injectedAction);
-        if (!injectedAction.empty() &&
-            std::find(actions.begin(), actions.end(), injectedAction) ==
-                actions.end())
-            actions.emplace_back(injectedAction);
+        const auto& input = render.PollLogicalActions(injectedAction);
+        const auto& actions = input.Presses();
         if (render.ConsumeFocusLost())
         {
             inputPort.Clear();
@@ -167,6 +166,11 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
                     focusDiagnostics.front().message, "EventDispatchFailure"};
             }
         }
+        gameplay.SubmitInput(std::set<std::string>(actions.begin(), actions.end()),
+                             input.Held(), input.Released());
+        if (artifacts.ui && !ui.SetInputDevice(input.PreferredDevice()))
+            return RuntimePlayError{"Runtime.UI.LabelUpdateFailed",
+                "Could not refresh input labels.", "UiBindingFailure"};
         for (const auto& action : actions)
         {
             if (smokeInteractions && dispatcher.DispatchCount() == 1 && !recordedOpen)
@@ -183,9 +187,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             if (action == "Restart") { gameplay.Reset(); physics.Reset(); }
         }
         if (auto error = PositionParticipant()) return error;
-        if (!gameplay.AdvanceFrame(
-                std::set<std::string>(actions.begin(), actions.end()),
-                render.HeldLogicalActions()))
+        if (!gameplay.AdvanceFrame())
         {
             return RuntimePlayError{"Runtime.Script.UpdateFailed",
                 "Script OnUpdate failed.", "ScriptLifecycleFailure"};

@@ -110,7 +110,11 @@ class RuntimeScriptInputPort final : public SagaEngine::Scripting::ISagaScriptIn
 public:
     using Policy = std::map<std::string, std::set<std::string>>;
     explicit RuntimeScriptInputPort(Policy policy) : policy_(std::move(policy)) {}
-    void Advance(std::set<std::string> pressed, std::set<std::string> held);
+    void Advance(std::set<std::string> pressed, std::set<std::string> held,
+                 std::set<std::string> released = {});
+    void Accumulate(std::set<std::string> pressed, std::set<std::string> held,
+                    std::set<std::string> released);
+    void ClearEdges();
     void Clear();
     SagaEngine::Scripting::ScriptStateBoolResult Query(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&,

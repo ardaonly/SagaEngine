@@ -3,6 +3,7 @@
 #include <SagaEngine/Platform/IWindow.h>
 #include <SagaEngine/Platform/PlatformFactory.h>
 
+#include <SagaEngine/Input/Mapping/DigitalActionMap.h>
 #include <SDL2/SDL.h>
 #include <gtest/gtest.h>
 
@@ -36,6 +37,85 @@ protected:
     std::unique_ptr<SagaEngine::Platform::IPlatformInputBackend> input;
     Input::RawInputFrame frame;
 };
+
+TEST_F(SDLPlatformTests, LogicalActionSurvivesKeyboardToMouseHandoffWithinOnePoll)
+{
+    Input::DigitalActionMap map;
+    ASSERT_TRUE(map.Bind("Interact", Input::KeyCode::E));
+    ASSERT_TRUE(map.Bind("Interact", Input::MouseButton::Left));
+    frame.desktopOrder.emplace();
+    SDL_Event key{};
+    key.type = SDL_KEYDOWN;
+    key.key.keysym.scancode = SDL_SCANCODE_E;
+    ASSERT_EQ(SDL_PushEvent(&key), 1);
+    SDL_Event click{};
+    click.type = SDL_MOUSEBUTTONDOWN;
+    click.button.button = SDL_BUTTON_LEFT;
+    ASSERT_EQ(SDL_PushEvent(&click), 1);
+    key.type = SDL_KEYUP;
+    ASSERT_EQ(SDL_PushEvent(&key), 1);
+    input->PollRawEvents(frame);
+    map.Advance(frame);
+    EXPECT_EQ(map.Presses().size(), 1U);
+    EXPECT_TRUE(map.Released().empty());
+    EXPECT_TRUE(map.Held().contains("Interact"));
+    EXPECT_EQ(map.PreferredDevice(), "Mouse");
+    click.type = SDL_MOUSEBUTTONUP;
+    ASSERT_EQ(SDL_PushEvent(&click), 1);
+    input->PollRawEvents(frame);
+    map.Advance(frame);
+    EXPECT_TRUE(map.Released().contains("Interact"));
+    EXPECT_TRUE(map.Held().empty());
+}
+
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+TEST_F(SDLPlatformTests, UnpluggingSecondVirtualControllerLeavesFirstRoutable)
+{
+    struct VirtualController
+    {
+        int index = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,
+            SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
+        ~VirtualController() { if (index >= 0) SDL_JoystickDetachVirtual(index); }
+    };
+    VirtualController first;
+    ASSERT_GE(first.index, 0) << SDL_GetError();
+    VirtualController second;
+    ASSERT_GE(second.index, 0) << SDL_GetError();
+    frame.desktopOrder.emplace();
+    input->PollRawEvents(frame);
+    ASSERT_GE(frame.gamepadConnections.size(), 2U);
+    const auto pushSouth = [&](int index)
+    {
+        SDL_Event event{};
+        event.type = SDL_CONTROLLERBUTTONDOWN;
+        event.cbutton.which = SDL_JoystickGetDeviceInstanceID(index);
+        event.cbutton.button = SDL_CONTROLLER_BUTTON_A;
+        ASSERT_EQ(SDL_PushEvent(&event), 1);
+    };
+    pushSouth(first.index);
+    pushSouth(second.index);
+    input->PollRawEvents(frame);
+    ASSERT_EQ(frame.gamepadButtons.size(), 2U);
+    const auto a = frame.gamepadButtons[0].deviceId;
+    const auto b = frame.gamepadButtons[1].deviceId;
+    ASSERT_NE(a, b);
+    Input::DigitalActionMap map;
+    ASSERT_TRUE(map.Bind("Use", Input::GamepadButton::South));
+    map.Advance(frame);
+    ASSERT_EQ(SDL_JoystickDetachVirtual(second.index), 0);
+    second.index = -1;
+    input->PollRawEvents(frame);
+    ASSERT_EQ(frame.gamepadConnections.size(), 1U);
+    EXPECT_EQ(frame.gamepadConnections[0].deviceId, b);
+    map.Advance(frame);
+    EXPECT_TRUE(map.Held().contains("Use"));
+    EXPECT_TRUE(map.Released().empty());
+    pushSouth(first.index);
+    input->PollRawEvents(frame);
+    ASSERT_EQ(frame.gamepadButtons.size(), 1U);
+    EXPECT_EQ(frame.gamepadButtons.front().deviceId, a);
+}
+#endif
 
 TEST_F(SDLPlatformTests, PreservesClickTextKeyOrderAndUtf8AcrossPolls)
 {

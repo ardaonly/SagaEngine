@@ -8,11 +8,11 @@
 #include <filesystem>
 #include <map>
 #include <memory>
-#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
+namespace SagaEngine::Input { class DigitalActionMap; }
 namespace SagaEngine::Render::Backend { class IRenderOverlaySubmission; }
 
 namespace SagaRuntimeApp
@@ -31,13 +31,11 @@ public:
         std::filesystem::path capturePath);
     ~RuntimeRenderSession();
 
-    [[nodiscard]] bool Initialize();
+    [[nodiscard]] bool Initialize(const SagaRuntime::Play::RuntimeInputMapArtifact& inputMap);
     void Shutdown();
     [[nodiscard]] bool ShouldClose() const noexcept;
-    [[nodiscard]] std::vector<std::string> PollLogicalActions(
-        const SagaRuntime::Play::RuntimeInputMapArtifact& inputMap,
+    [[nodiscard]] const SagaEngine::Input::DigitalActionMap& PollLogicalActions(
         std::string_view injectedAction = {});
-    [[nodiscard]] const std::set<std::string>& HeldLogicalActions() const noexcept;
     [[nodiscard]] bool ConsumeFocusLost() noexcept;
     void ReleaseCursor() noexcept;
     [[nodiscard]] SagaEngine::Render::Backend::IRenderOverlaySubmission*

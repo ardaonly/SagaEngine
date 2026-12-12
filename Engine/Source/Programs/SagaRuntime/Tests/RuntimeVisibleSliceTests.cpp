@@ -89,6 +89,21 @@ TEST(RuntimeUiPromptControllerTests, JoinsVerifiedDisplayLabelAndState)
         Prompt(), Input("F"), store, context.entity), "[F] Close Door");
 }
 
+TEST(RuntimeUiPromptControllerTests, SelectsDeviceAndFallsBackToKeyboard)
+{
+    auto store = Store();
+    auto context = Context();
+    store.OnInstanceActivated(context);
+    ASSERT_TRUE(store.SetBool(context, "door.target-open", false).Succeeded());
+    auto input = Input();
+    auto& bindings = input.actions.front().bindings;
+    bindings.insert(bindings.begin(), {"Gamepad", "South", "South", "Gamepad South"});
+    EXPECT_EQ(RuntimeUiPromptController::Compose(
+        Prompt(), input, store, context.entity, "Gamepad"), "[South] Open Door");
+    EXPECT_EQ(RuntimeUiPromptController::Compose(
+        Prompt(), input, store, context.entity, "Mouse"), "[E] Open Door");
+}
+
 TEST(RuntimeUiPromptControllerTests, FailsClosedForMissingActionOrState)
 {
     auto store = Store();
@@ -131,7 +146,8 @@ TEST(RuntimeUiSessionTests, StarterArenaBindsPromptAndCleansUpOnFailedRestart)
     ui.stylesheets.push_back({{}, root / "HUD/interaction-prompt.rcss"});
     ui.fonts.push_back({{}, root / "ThirdParty/DejaVu/DejaVuSans.ttf"});
     ui.prompts.push_back(Prompt());
-    const auto input = Input("F");
+    auto input = Input("F");
+    input.actions.front().bindings.push_back({"Gamepad", "South", "South", "Gamepad South"});
     const auto actor = Context();
     auto store = Store();
     store.OnInstanceActivated(actor);
@@ -140,6 +156,9 @@ TEST(RuntimeUiSessionTests, StarterArenaBindsPromptAndCleansUpOnFailedRestart)
     SagaRuntimeApp::RuntimeUiSession session;
     ASSERT_TRUE(session.Initialize(ui, input, store, actor.entity, overlay, 640, 360));
     EXPECT_EQ(session.PromptText(), "[F] Open Door");
+    ASSERT_TRUE(session.SetInputDevice("Gamepad"));
+    ASSERT_TRUE(session.PrepareLayout(640, 360, 1.0F, 1.0 / 60));
+    EXPECT_EQ(session.PromptText(), "[South] Open Door");
     auto missing = ui;
     missing.prompts.front().actionId = "missing";
     EXPECT_FALSE(session.Initialize(missing, input, store, actor.entity, overlay, 640, 360));

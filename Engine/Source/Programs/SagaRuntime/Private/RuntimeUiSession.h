@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SagaRuntimeApp
@@ -43,6 +44,7 @@ public:
         SagaEngine::Scripting::ScriptEntityHandle promptEntity,
         SagaEngine::Render::Backend::IRenderOverlaySubmission& submission,
         std::uint32_t width, std::uint32_t height);
+    [[nodiscard]] bool SetInputDevice(std::string_view device);
     [[nodiscard]] bool Render(std::uint32_t width, std::uint32_t height,
                               double deltaSeconds);
     [[nodiscard]] bool PrepareLayout(std::uint32_t width, std::uint32_t height,
@@ -65,6 +67,7 @@ private:
     const SagaRuntime::Play::RuntimeInputMapArtifact* input_ = nullptr;
     RuntimeStateStore* state_ = nullptr;
     SagaEngine::Scripting::ScriptEntityHandle promptEntity_;
+    std::string inputDevice_;
     std::string promptText_;
     std::vector<std::string> visibleDocuments_;
     float pixelRatio_ = 1.0F;

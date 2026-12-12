@@ -123,20 +123,35 @@ const SagaEngine::ECS::LocalLightComponent* RuntimeWorld::LocalLight(const std::
 }
 
 void RuntimeScriptInputPort::Advance(
-    std::set<std::string> pressed, std::set<std::string> held)
+    std::set<std::string> pressed, std::set<std::string> held, std::set<std::string> released)
 {
-    released_.clear();
     std::set_difference(held_.begin(), held_.end(), held.begin(), held.end(),
-        std::inserter(released_, released_.end()));
+        std::inserter(released, released.end()));
     pressed_ = std::move(pressed);
+    released_ = std::move(released);
     held_ = std::move(held);
+}
+
+void RuntimeScriptInputPort::Accumulate(
+    std::set<std::string> pressed, std::set<std::string> held, std::set<std::string> released)
+{
+    // Snapshot-only clients omit releases. Explicit edges also cover a complete
+    // tap or release/repress between two identical held snapshots.
+    pressed.merge(pressed_);
+    released.merge(released_);
+    Advance(std::move(pressed), std::move(held), std::move(released));
+}
+
+void RuntimeScriptInputPort::ClearEdges()
+{
+    pressed_.clear();
+    released_.clear();
 }
 
 void RuntimeScriptInputPort::Clear()
 {
-    pressed_.clear();
+    ClearEdges();
     held_.clear();
-    released_.clear();
 }
 
 bool RuntimeScriptInputPort::Allowed(

@@ -495,6 +495,31 @@ TEST(ScriptActionBindingDispatcherTests, MultipleBehaviorTypesResolveExactEntity
     std::filesystem::remove_all(root);
 }
 
+TEST(RuntimeInputMapArtifactLoaderTests, AcceptsMultipleDevicesAndRejectsWrongControlFamily)
+{
+    Json bindings = Json::array();
+    for (const auto& [device, control] : std::vector<std::pair<std::string, std::string>>{
+            {"Gamepad", "South"}, {"Keyboard", "7"}, {"Mouse", "Left"}})
+        bindings.push_back({{"control", control}, {"device", device},
+            {"displayLabel", control}, {"displayName", device + " " + control}});
+    Json payload = {{"actions", Json::array({
+        {{"actionId", "Interact"}, {"bindings", bindings},
+         {"displayName", "Interact"}, {"runtimeRole", "Gameplay"}}})},
+        {"inputMapId", "game.input"}};
+    const auto root = Temporary("multi-input");
+    const auto path = root / "input.json";
+    Write(path, ArtifactBytes("game.input", "runtime.input-map", payload));
+    const auto loaded = LoadRuntimeInputMapArtifact(path);
+    ASSERT_TRUE(loaded.Succeeded());
+    EXPECT_EQ(loaded.value->actions.front().bindings.size(), 3U);
+    auto& first = payload["actions"][0]["bindings"][0];
+    first["device"] = "Mouse";
+    first["displayName"] = "Mouse South";
+    Write(path, ArtifactBytes("game.input", "runtime.input-map", payload));
+    EXPECT_FALSE(LoadRuntimeInputMapArtifact(path).Succeeded());
+    std::filesystem::remove_all(root);
+}
+
 TEST(RuntimeInputMapArtifactLoaderTests, RejectsDuplicatePhysicalBindings)
 {
     Json payload = {{"actions", Json::array({

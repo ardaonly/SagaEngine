@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace SagaRuntimeApp
 {
@@ -16,11 +17,14 @@ namespace SagaRuntimeApp
 class RuntimeUiPromptController
 {
 public:
+    [[nodiscard]] static std::string_view Label(
+        const SagaRuntime::Play::RuntimeInputAction& action, std::string_view device);
     [[nodiscard]] static std::optional<std::string> Compose(
         const SagaRuntime::Play::RuntimeUiPromptBinding& prompt,
         const SagaRuntime::Play::RuntimeInputMapArtifact& input,
         const RuntimeStateStore& state,
-        SagaEngine::Scripting::ScriptEntityHandle entity);
+        SagaEngine::Scripting::ScriptEntityHandle entity,
+        std::string_view device = "Keyboard");
 };
 
 } // namespace SagaRuntimeApp

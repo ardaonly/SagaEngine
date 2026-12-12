@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+#include <SagaEngine/Input/Mapping/DigitalActionMap.h>
 #include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -966,12 +967,7 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
             RuntimePhysicalBinding value{binding["device"].get<std::string>(),
                 binding["control"].get<std::string>(), binding["displayLabel"].get<std::string>(),
                 binding["displayName"].get<std::string>()};
-            const bool supportedControl =
-                (value.control.size() == 1 && value.control[0] >= 'A' &&
-                 value.control[0] <= 'Z') ||
-                value.control == "Enter" || value.control == "Space" ||
-                value.control == "Escape";
-            if (value.device != "Keyboard" || !supportedControl ||
+            if (!SagaEngine::Input::ParseDigitalControl(value.device, value.control) ||
                 value.displayLabel != value.control ||
                 value.displayName != value.device + " " + value.control)
                 result.diagnostics.push_back(Error("Runtime.Input.BindingUnsupported", "Physical device/control/display contract is unsupported.", action.actionId));

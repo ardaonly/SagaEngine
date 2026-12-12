@@ -220,6 +220,9 @@ private:
         UI::UiInputEvent input;
         switch (event.type)
         {
+        case Type::GamepadButton:
+        case Type::GamepadConnection:
+            return;
         case Type::Key:
         {
             if (debug && debug->WantTextInput) return;

@@ -10,7 +10,7 @@
 #include <SagaEngine/ECS/Components/LightComponents.h>
 
 #include <SagaEngine/Input/Backends/IPlatformInputBackend.h>
-#include <SagaEngine/Input/Frames/RawInputFrame.h>
+#include <SagaEngine/Input/Mapping/DigitalActionMap.h>
 #include <SagaEngine/Math/Mat4.h>
 #include <SagaEngine/Math/Transform.h>
 #include <SagaEngine/Platform/IWindow.h>
@@ -33,21 +33,7 @@ namespace
 using Json = nlohmann::json;
 namespace Play = SagaRuntime::Play;
 
-std::string LogicalControl(const SagaEngine::Input::KeyCode code)
-{
-    const auto value = static_cast<std::uint16_t>(code);
-    if (value >= static_cast<std::uint16_t>(SagaEngine::Input::KeyCode::A) &&
-        value <= static_cast<std::uint16_t>(SagaEngine::Input::KeyCode::Z))
-        return std::string(1, static_cast<char>('A' + value - 1));
-    switch (code)
-    {
-        case SagaEngine::Input::KeyCode::Enter: return "Enter";
-        case SagaEngine::Input::KeyCode::Space: return "Space";
-        case SagaEngine::Input::KeyCode::Escape: return "Escape";
-        default: return {};
-    }
-}
-
+namespace Input = SagaEngine::Input;
 }
 
 struct RuntimeRenderSession::Impl
@@ -63,7 +49,10 @@ struct RuntimeRenderSession::Impl
     std::map<std::string, SagaEngine::Render::World::MaterialId> materials;
     RuntimeEvidenceSession evidence;
     std::size_t lastDrawCount = 0;
-    std::set<std::string> heldActions;
+    Input::DigitalActionMap actions;
+    Input::RawInputFrame raw;
+    std::map<std::string, Input::DigitalControl, std::less<>> primaryControls;
+    bool focused = true;
     bool focusLost = false;
     std::uint32_t viewportWidth = 0;
     std::uint32_t viewportHeight = 0;
@@ -160,8 +149,25 @@ RuntimeRenderSession::RuntimeRenderSession(RuntimeWorld& world,
 
 RuntimeRenderSession::~RuntimeRenderSession() { Shutdown(); }
 
-bool RuntimeRenderSession::Initialize()
+bool RuntimeRenderSession::Initialize(const Play::RuntimeInputMapArtifact& inputMap)
 {
+    impl_->actions = {};
+    impl_->primaryControls.clear();
+    impl_->raw.desktopOrder.emplace();
+    impl_->focused = true;
+    impl_->focusLost = false;
+    for (const auto& action : inputMap.actions)
+    {
+        for (const auto& binding : action.bindings)
+        {
+            const auto control = Input::ParseDigitalControl(binding.device, binding.control);
+            if (!control || !impl_->actions.Bind(action.actionId, *control))
+                return impl_->Fail("Runtime.Input.BindingInvalid");
+            auto [primary, inserted] = impl_->primaryControls.try_emplace(action.actionId, *control);
+            if (!inserted && binding.device == "Keyboard" &&
+                !std::holds_alternative<Input::KeyCode>(primary->second)) primary->second = *control;
+        }
+    }
     impl_->platform = Saga::CreateSDLPlatformFactory();
     impl_->window = impl_->platform ? impl_->platform->CreateWindow() : nullptr;
     Saga::WindowDesc windowDesc;
@@ -198,9 +204,9 @@ bool RuntimeRenderSession::Initialize()
     });
     impl_->window->SetOnFocusChanged([session](const bool focused)
     {
+        session->focused = focused;
         if (focused) return;
         session->focusLost = true;
-        session->heldActions.clear();
         if (session->input)
         {
             session->input->SetCursorLocked(false);
@@ -233,49 +239,23 @@ void RuntimeRenderSession::Shutdown()
 bool RuntimeRenderSession::ShouldClose() const noexcept
 { return !impl_->window || impl_->window->ShouldClose(); }
 
-std::vector<std::string> RuntimeRenderSession::PollLogicalActions(
-    const Play::RuntimeInputMapArtifact& inputMap,
+const Input::DigitalActionMap& RuntimeRenderSession::PollLogicalActions(
     const std::string_view injectedAction)
 {
     impl_->window->PollEvents();
-    SagaEngine::Input::RawInputFrame raw;
-    impl_->input->PollRawEvents(raw);
-    std::vector<std::string> actions;
-    const auto applyKey = [&](std::string_view control, bool pressed, bool repeat)
-    {
-        if (control.empty()) return;
-        for (const auto& action : inputMap.actions)
-            for (const auto& binding : action.bindings)
-            {
-                if (binding.device != "Keyboard" || binding.control != control) continue;
-                if (pressed)
-                {
-                    impl_->heldActions.insert(action.actionId);
-                    if (!repeat) actions.push_back(action.actionId);
-                }
-                else impl_->heldActions.erase(action.actionId);
-            }
-    };
-    for (const auto& key : raw.keys)
-        applyKey(LogicalControl(key.code), key.pressed, key.repeat);
+    impl_->input->PollRawEvents(impl_->raw);
+    // A poll can span both focus loss and regain. Discard that entire batch.
+    if (!impl_->focused || impl_->focusLost)
+        impl_->actions.Cancel();
+    else
+        impl_->actions.Advance(impl_->raw);
 
-    // Smoke input uses the same binding resolution without posting an OS event.
     if (!injectedAction.empty())
     {
-        for (const auto& action : inputMap.actions)
-        {
-            if (action.actionId != injectedAction || action.bindings.empty()) continue;
-            const auto& binding = action.bindings.front();
-            if (binding.device == "Keyboard") applyKey(binding.control, true, false);
-            break;
-        }
+        const auto control = impl_->primaryControls.find(injectedAction);
+        if (control != impl_->primaryControls.end()) impl_->actions.Tap(control->second);
     }
-    return actions;
-}
-
-const std::set<std::string>& RuntimeRenderSession::HeldLogicalActions() const noexcept
-{
-    return impl_->heldActions;
+    return impl_->actions;
 }
 
 bool RuntimeRenderSession::ConsumeFocusLost() noexcept

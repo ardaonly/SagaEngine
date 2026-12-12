@@ -353,6 +353,41 @@ TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)
         "TriggerEnter", "TriggerExit", "TriggerEnter", "TriggerEnter"}));
 }
 
+TEST(RuntimeGameplaySessionTests, InputEdgesSurviveZeroTicksAndExpireDuringCatchUp)
+{
+    RuntimeWorld world({});
+    RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{{"demo", {"Use"}}});
+    AcceptingNamedActionTarget target;
+    Play::ScriptEventBindingDispatcher dispatcher(target);
+    RuntimeTriggerSession triggers(world, dispatcher);
+    SagaEngine::Scripting::ScriptStateContext context{};
+    context.behaviorId = "demo";
+    using State = SagaEngine::Scripting::ScriptLogicalInputState;
+    const auto read = [&](State state) { return input.Query(context, "Use", state).value; };
+    std::vector<int> samples;
+    RuntimeGameplaySession session(input, triggers, [&](double)
+    {
+        samples.push_back((read(State::Pressed) ? 1 : 0) | (read(State::Held) ? 2 : 0) |
+                          (read(State::Released) ? 4 : 0));
+        return true;
+    }, [] { return RuntimeGameplayOwnershipCounters{}; });
+    ASSERT_TRUE(session.Advance(1.0 / 120, {"Use"}, {"Use"}));
+    EXPECT_TRUE(samples.empty());
+    ASSERT_TRUE(session.Advance(1.0 / 120));
+    EXPECT_EQ(samples, (std::vector<int>{5}));
+    session.SubmitInput({"Use"}, {}, {"Use"});
+    EXPECT_TRUE(read(State::Pressed));
+    EXPECT_TRUE(read(State::Released));
+    ASSERT_TRUE(session.AdvanceFrame());
+    ASSERT_TRUE(session.Advance(3.0 / 60, {"Use"}, {"Use"}));
+    ASSERT_TRUE(session.Advance(2.0 / 60));
+    EXPECT_EQ(samples, (std::vector<int>{5, 5, 3, 2, 2, 4, 0}));
+    session.SubmitInput({"Use"}, {"Use"}, {});
+    session.Reset();
+    ASSERT_TRUE(session.AdvanceFrame());
+    EXPECT_EQ(samples.back(), 0);
+}
+
 TEST(RuntimeGameplaySessionTests, LiveOwnershipQueryIsNotAConstructorSnapshot)
 {
     RuntimeWorld world({});
@@ -586,7 +621,9 @@ TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInter
     door.actionBindings.push_back({"Interact", "game", "", "Toggle"});
     artifacts.scene.entities.push_back(door);
     RuntimeWorld world(artifacts.scene);
-    RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
+    RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{{"game", {"Interact"}}});
+    SagaEngine::Scripting::ScriptStateContext contextInput{};
+    contextInput.behaviorId = "game";
     RuntimeStateStore state;
     RuntimeUiBinding binding;
     AcceptingNamedActionTarget target;
@@ -599,6 +636,11 @@ TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInter
     proof.Record(world, state, binding, artifacts.input);
     RuntimeGameplaySession gameplay(input, triggers, [&](double)
     {
+        using State = SagaEngine::Scripting::ScriptLogicalInputState;
+        const bool tapped = gameplay.TickCount() == 0 || gameplay.TickCount() == 120;
+        EXPECT_EQ(input.Query(contextInput, "Interact", State::Pressed).value, tapped);
+        EXPECT_EQ(input.Query(contextInput, "Interact", State::Released).value, tapped);
+        EXPECT_FALSE(input.Query(contextInput, "Interact", State::Held).value);
         if (gameplay.TickCount() == 0)
         {
             const auto ready = nlohmann::json::parse(RuntimeLaunchSession::ReadFile(envelope.startupReadyPath));

@@ -382,8 +382,9 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
             const auto button = MapSDLGamepadButton(ev.cbutton.button);
             const uint32_t devId = FindDeviceId(ev.cbutton.which);
 #endif
-            if (button == GamepadButton::Unknown) break;
+            if (button == GamepadButton::Unknown || devId == Input::kInvalidDeviceId) break;
 
+            record(Type::GamepadButton, outFrame.gamepadButtons.size());
             outFrame.gamepadButtons.push_back({
                 .deviceId    = devId,
                 .button      = button,
@@ -405,7 +406,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
             const float value = NormalizeSDLAxis(ev.caxis.value);
             const uint32_t devId = FindDeviceId(ev.caxis.which);
 #endif
-            if (axis == GamepadAxis::Unknown) break;
+            if (axis == GamepadAxis::Unknown || devId == Input::kInvalidDeviceId) break;
 
             outFrame.gamepadAxes.push_back({
                 .deviceId    = devId,
@@ -432,9 +433,21 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
                         );
                     if (!handle) break;
 
+#if SAGA_SDL_VERSION == 3
+                    const int instance = static_cast<int>(SDL_GetGamepadID(handle));
+#else
+                    const int instance = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(handle));
+#endif
+                    if (instance < 0 || FindDeviceId(instance) != Input::kInvalidDeviceId)
+                    {
+                        SAGA_SDL_CLOSE_GAMEPAD(handle);
+                        break;
+                    }
+                    slot.instanceId = instance;
                     slot.handle   = handle;
                     slot.deviceId = m_nextGamepadDeviceId++;
 
+                    record(Type::GamepadConnection, outFrame.gamepadConnections.size());
                     outFrame.gamepadConnections.push_back({
                         .deviceId    = slot.deviceId,
                         .connected   = true,
@@ -451,9 +464,9 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
         {
             for (auto& slot : m_gamepads)
             {
-                if (slot.handle)
+                if (slot.handle && slot.instanceId == static_cast<int>(SAGA_SDL_GAMEPAD_ID(ev)))
                 {
-                    // SDL2: instanceId in cdevice.which; SDL3: same field
+                    record(Type::GamepadConnection, outFrame.gamepadConnections.size());
                     outFrame.gamepadConnections.push_back({
                         .deviceId    = slot.deviceId,
                         .connected   = false,
@@ -636,20 +649,7 @@ uint32_t SDLInputBackend::FindDeviceId(int sdlJoystickId) const noexcept
 {
     for (const auto& slot : m_gamepads)
     {
-        if (slot.handle)
-        {
-#if SAGA_SDL_VERSION == 3
-            const SDL_JoystickID id =
-                SDL_GetGamepadID(reinterpret_cast<SDL_Gamepad*>(slot.handle));
-#else
-            const SDL_JoystickID id = SDL_JoystickInstanceID(
-                SDL_GameControllerGetJoystick(
-                    reinterpret_cast<SDL_GameController*>(slot.handle)
-                )
-            );
-#endif
-            if (id == sdlJoystickId) return slot.deviceId;
-        }
+        if (slot.handle && slot.instanceId == sdlJoystickId) return slot.deviceId;
     }
     return Input::kInvalidDeviceId;
 }

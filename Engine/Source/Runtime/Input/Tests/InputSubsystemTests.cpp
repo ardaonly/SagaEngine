@@ -5,6 +5,8 @@
 
 #include <gtest/gtest.h>
 #include <memory>
+#include <random>
+#include "SagaEngine/Input/Mapping/DigitalActionMap.h"
 #include <vector>
 #include <string>
 
@@ -583,4 +585,142 @@ TEST(GameplayInputFrameTest, GetValueQuery)
 
     EXPECT_FLOAT_EQ(frame.GetValue(A(Action::MoveForward)), 0.75f);
     EXPECT_FLOAT_EQ(frame.GetValue(A(Action::Jump)), 0.f);  // not present
+}
+
+TEST(DigitalActionMapTests, RejectsUnknownAndAmbiguousControls)
+{
+    DigitalActionMap map;
+    EXPECT_FALSE(map.Bind("", KeyCode::E));
+    EXPECT_FALSE(map.Bind("Use", KeyCode::Unknown));
+    EXPECT_FALSE(map.Bind("Use", MouseButton::COUNT));
+    EXPECT_TRUE(map.Bind("Use", KeyCode::E));
+    EXPECT_FALSE(map.Bind("Other", KeyCode::E));
+    EXPECT_EQ(ParseDigitalControl("Keyboard", "7"), DigitalControl(KeyCode::Num7));
+    EXPECT_EQ(ParseDigitalControl("Mouse", "Left"), DigitalControl(MouseButton::Left));
+    EXPECT_EQ(ParseDigitalControl("Gamepad", "South"), DigitalControl(GamepadButton::South));
+    EXPECT_FALSE(ParseDigitalControl("Mouse", "South"));
+    EXPECT_FALSE(ParseDigitalControl("Keyboard", "E\n"));
+}
+
+TEST(DigitalActionMapTests, TimestampMergeRetainsShortTapsAndIgnoresRepeat)
+{
+    DigitalActionMap map;
+    ASSERT_TRUE(map.Bind("Use", KeyCode::E));
+    ASSERT_TRUE(map.Bind("Jump", MouseButton::Left));
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::E, true, false, {}, 2}, {KeyCode::E, true, true, {}, 3},
+                {KeyCode::E, false, false, {}, 4}, {KeyCode::E, true, false, {}, 6},
+                {KeyCode::E, false, false, {}, 7}};
+    raw.mouseButtons = {{MouseButton::Left, true, 0, 0, 1, 1},
+                        {MouseButton::Left, false, 0, 0, 1, 5}};
+    map.Advance(raw);
+    EXPECT_EQ(map.Presses(), (std::vector<std::string>{"Jump", "Use", "Use"}));
+    EXPECT_EQ(map.Released(), (std::set<std::string>{"Jump", "Use"}));
+    EXPECT_TRUE(map.Held().empty());
+    map.Advance({});
+    EXPECT_TRUE(map.Presses().empty());
+    EXPECT_TRUE(map.Released().empty());
+}
+
+TEST(DigitalActionMapTests, DisconnectRemovesOnlyTheMatchingPad)
+{
+    DigitalActionMap map;
+    ASSERT_TRUE(map.Bind("Use", GamepadButton::South));
+    RawInputFrame raw;
+    raw.gamepadButtons = {{1, GamepadButton::South, true, 1},
+                          {2, GamepadButton::South, true, 2}};
+    raw.gamepadConnections = {{2, false, 3}};
+    map.Advance(raw);
+    EXPECT_EQ(map.Presses().size(), 1U);
+    EXPECT_TRUE(map.Held().contains("Use"));
+    EXPECT_TRUE(map.Released().empty());
+    raw.Clear();
+    raw.gamepadConnections = {{1, false, 4}};
+    map.Advance(raw);
+    EXPECT_FALSE(map.Held().contains("Use"));
+    EXPECT_TRUE(map.Released().contains("Use"));
+    EXPECT_EQ(map.PreferredDevice(), "Keyboard");
+}
+
+TEST(DigitalActionMapTests, CancellationSuppressesRepeatAndAllowsNewTaps)
+{
+    DigitalActionMap map;
+    ASSERT_TRUE(map.Bind("Use", KeyCode::E));
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::E, true, false, {}, 0}};
+    map.Advance(raw);
+    map.Cancel();
+    EXPECT_TRUE(map.Released().contains("Use"));
+    EXPECT_TRUE(map.Held().empty());
+    EXPECT_TRUE(map.Presses().empty());
+    raw.keys.front().repeat = true;
+    map.Advance(raw);
+    EXPECT_TRUE(map.Presses().empty());
+    EXPECT_TRUE(map.Released().empty());
+    map.Tap(KeyCode::E);
+    map.Tap(KeyCode::E);
+    EXPECT_EQ(map.Presses().size(), 2U);
+    EXPECT_TRUE(map.Released().contains("Use"));
+    EXPECT_TRUE(map.Held().empty());
+}
+
+TEST(DigitalActionMapTests, MatchesIndependentSourceMaskAcrossInterleavedPolls)
+{
+    DigitalActionMap map;
+    ASSERT_TRUE(map.Bind("Use", KeyCode::E));
+    ASSERT_TRUE(map.Bind("Use", MouseButton::Left));
+    ASSERT_TRUE(map.Bind("Use", GamepadButton::South));
+    std::mt19937 random(12345);
+    unsigned mask = 0;
+    RawInputFrame raw;
+    raw.desktopOrder.emplace();
+    using Type = RawInputFrame::DesktopEvent::Type;
+    for (int poll = 0; poll < 10000; ++poll)
+    {
+        raw.Clear();
+        const bool cancel = random() % 32 == 0;
+        size_t presses = 0;
+        bool released = false;
+        for (auto remaining = random() % 9; !cancel && remaining; --remaining)
+        {
+            const unsigned source = random() % 4;
+            const bool down = random() % 2 != 0;
+            auto& order = *raw.desktopOrder;
+            if (source == 0)
+            {
+                order.push_back({Type::Key, raw.keys.size()});
+                raw.keys.push_back({KeyCode::E, down, false, {}, 0});
+            }
+            else if (source == 1)
+            {
+                order.push_back({Type::MouseButton, raw.mouseButtons.size()});
+                raw.mouseButtons.push_back({MouseButton::Left, down, 0, 0, 1, 0});
+            }
+            else if (!down && random() % 2)
+            {
+                order.push_back({Type::GamepadConnection, raw.gamepadConnections.size()});
+                raw.gamepadConnections.push_back({source, false, 0});
+            }
+            else
+            {
+                order.push_back({Type::GamepadButton, raw.gamepadButtons.size()});
+                raw.gamepadButtons.push_back({source, GamepadButton::South, down, 0});
+            }
+            const unsigned old = mask;
+            if (down) mask |= 1U << source;
+            else mask &= ~(1U << source);
+            if (!old && mask) ++presses;
+            if (old && !mask) released = true;
+        }
+        if (cancel)
+        {
+            released = mask != 0;
+            mask = 0;
+            map.Cancel();
+        }
+        else map.Advance(raw);
+        ASSERT_EQ(map.Presses().size(), presses) << poll;
+        ASSERT_EQ(map.Held().contains("Use"), mask != 0) << poll;
+        ASSERT_EQ(map.Released().contains("Use"), released) << poll;
+    }
 }

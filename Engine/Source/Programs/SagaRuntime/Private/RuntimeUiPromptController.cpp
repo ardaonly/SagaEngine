@@ -4,11 +4,24 @@
 namespace SagaRuntimeApp
 {
 
+std::string_view RuntimeUiPromptController::Label(
+    const SagaRuntime::Play::RuntimeInputAction& action, std::string_view device)
+{
+    const SagaRuntime::Play::RuntimePhysicalBinding* fallback = nullptr;
+    for (const auto& binding : action.bindings)
+    {
+        if (binding.device == device) return binding.displayLabel;
+        if (!fallback || (fallback->device != "Keyboard" && binding.device == "Keyboard"))
+            fallback = &binding;
+    }
+    return fallback ? std::string_view(fallback->displayLabel) : std::string_view{};
+}
+
 std::optional<std::string> RuntimeUiPromptController::Compose(
     const SagaRuntime::Play::RuntimeUiPromptBinding& prompt,
     const SagaRuntime::Play::RuntimeInputMapArtifact& input,
     const RuntimeStateStore& state,
-    const SagaEngine::Scripting::ScriptEntityHandle entity)
+    const SagaEngine::Scripting::ScriptEntityHandle entity, const std::string_view device)
 {
     const SagaRuntime::Play::RuntimeInputAction* matched = nullptr;
     for (const auto& action : input.actions)
@@ -17,11 +30,12 @@ std::optional<std::string> RuntimeUiPromptController::Compose(
             if (matched != nullptr) return std::nullopt;
             matched = &action;
         }
-    if (matched == nullptr || matched->bindings.size() != 1 ||
-        matched->bindings.front().displayLabel.empty()) return std::nullopt;
+    if (!matched) return std::nullopt;
+    const auto label = Label(*matched, device);
+    if (label.empty()) return std::nullopt;
     const auto snapshot = state.Snapshot(entity, prompt.behaviorId, prompt.stateKey);
     if (!snapshot) return std::nullopt;
-    return "[" + matched->bindings.front().displayLabel + "] " +
+    return "[" + std::string(label) + "] " +
         (snapshot->value ? prompt.trueLabel : prompt.falseLabel);
 }
 

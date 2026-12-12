@@ -41,9 +41,12 @@ public:
 
     [[nodiscard]] bool Advance(double deltaSeconds,
         std::set<std::string> pressed = {},
-        std::set<std::string> held = {});
-    [[nodiscard]] bool AdvanceFrame(std::set<std::string> pressed = {},
-                                    std::set<std::string> held = {});
+        std::set<std::string> held = {},
+        std::set<std::string> released = {});
+    // Publish before action callbacks. The next fixed update sees the same edges.
+    void SubmitInput(std::set<std::string> pressed, std::set<std::string> held,
+                     std::set<std::string> released);
+    [[nodiscard]] bool AdvanceFrame();
     void Reset() noexcept;
     [[nodiscard]] RuntimeGameplayOwnershipCounters
         LiveOwnershipCounters() const;
@@ -56,6 +59,8 @@ private:
     RuntimeTriggerSession& triggers_;
     FixedUpdate update_;
     LiveOwnershipQuery liveOwnershipQuery_;
+    [[nodiscard]] bool RunTicks(double deltaSeconds);
+    bool pendingInput_ = false;
     double accumulator_ = 0;
     std::uint64_t tickCount_ = 0;
 };

@@ -44,6 +44,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunHeadless()
 
     for (int cycle = 0; cycle < 2; ++cycle)
     {
+        gameplay.SubmitInput({"Interact"}, {}, {"Interact"});
         const auto dispatch = dispatcher.Dispatch("Interact");
         if (!dispatch.empty())
             return RuntimePlayError{dispatch.front().code,
@@ -58,6 +59,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunHeadless()
 
 bool RuntimeFrameExecution::DispatchChallengeAction(std::string_view action)
 {
+    gameplay.SubmitInput({std::string(action)}, {}, {std::string(action)});
     const auto diagnostics = dispatcher.Dispatch(action);
     if (action == "Restart") { gameplay.Reset(); physics.Reset(); }
     return diagnostics.empty();

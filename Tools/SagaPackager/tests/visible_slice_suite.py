@@ -88,6 +88,29 @@ def test_input_rebind_changes_only_input_artifact() -> None:
         assert sorted(key for key in hashes(before) if hashes(before)[key] != hashes(after)[key]) == ["starter-arena.input"]
 
 
+def test_input_multiple_devices_and_strict_controls() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        project = copy_starter(root)
+        source_path = project / "Input/Input.saga.json"
+        source = load(source_path)
+        bindings = source["actions"][0]["bindings"]
+        bindings.reverse()
+        write_json(source_path, source)
+        output = root / "game"
+        result = compile_starter(project, output, "compile-inputs")
+        assert result.returncode == 0, result.stderr + result.stdout
+        action = artifact(output, "starter-arena.input")["payload"]["actions"][0]
+        assert [(b["device"], b["displayLabel"]) for b in action["bindings"]] == [
+            ("Keyboard", "E"), ("Gamepad", "South"), ("Mouse", "Left")]
+        for device, control in (("Mouse", "South"), ("Gamepad", "E"), ("Keyboard", "X1"),
+                                ("Tablet", "Left"), ("Keyboard", "E")):
+            bindings.append({"device": device, "control": control, "displayName": f"{device} {control}"})
+            write_json(source_path, source)
+            assert compile_starter(project, output, "compile-inputs").returncode != 0
+            bindings.pop()
+
+
 def test_runtime_ui_set_is_deterministic_and_strict() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
@@ -295,6 +318,7 @@ def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
 
 
 TESTS = (test_input_rebind_changes_only_input_artifact,
+         test_input_multiple_devices_and_strict_controls,
          test_runtime_ui_set_is_deterministic_and_strict,
          test_runtime_ui_stylesheet_is_external_authority,
          test_runtime_ui_failure_preserves_valid_selectors,

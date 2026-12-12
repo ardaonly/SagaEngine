@@ -7,6 +7,16 @@
           "control": "E",
           "device": "Keyboard",
           "displayName": "Keyboard E"
+        },
+        {
+          "control": "Left",
+          "device": "Mouse",
+          "displayName": "Mouse Left"
+        },
+        {
+          "control": "South",
+          "device": "Gamepad",
+          "displayName": "Gamepad South"
         }
       ],
       "displayName": "Interact",

@@ -102,16 +102,27 @@ bool RuntimeUiSession::Initialize(
         { Shutdown(); return false; }
         promptText_ = *text;
     }
-    for (const auto& binding : ui.inputLabelBindings)
+    inputDevice_.clear();
+    if (!SetInputDevice("Keyboard")) { Shutdown(); return false; }
+    return true;
+}
+
+bool RuntimeUiSession::SetInputDevice(std::string_view device)
+{
+    if (!context_ || !ui_ || !input_) return false;
+    if (device == inputDevice_) return true;
+    for (const auto& binding : ui_->inputLabelBindings)
     {
-        const auto action = std::find_if(input.actions.begin(), input.actions.end(),
+        const auto& actions = input_->actions;
+        const auto action = std::find_if(actions.begin(), actions.end(),
             [&](const auto& item) { return item.actionId == binding.actionId; });
-        if (action == input.actions.end() || action->bindings.empty() ||
-            !context_->SetElementText(ScreenId(ui, binding.documentId), binding.elementId,
-                Format(binding.format, "{label}",
-                       action->bindings.front().displayLabel)))
-        { Shutdown(); return false; }
+        if (action == actions.end()) return false;
+        const auto label = RuntimeUiPromptController::Label(*action, device);
+        if (label.empty() || !context_->SetElementText(
+                ScreenId(*ui_, binding.documentId), binding.elementId,
+                Format(binding.format, "{label}", std::string(label)))) return false;
     }
+    inputDevice_ = device;
     return true;
 }
 
@@ -134,7 +145,7 @@ bool RuntimeUiSession::PrepareLayout(
     if (prompt_)
     {
         const auto text = RuntimeUiPromptController::Compose(
-            *prompt_, *input_, *state_, promptEntity_);
+            *prompt_, *input_, *state_, promptEntity_, inputDevice_);
         if (!text || (*text != promptText_ && !context_->SetElementText(
                 ScreenId(*ui_, ui_->documents.front().documentId), prompt_->elementId, *text))) return false;
         promptText_ = *text;

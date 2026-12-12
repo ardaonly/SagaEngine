@@ -104,6 +104,7 @@ private:
     {
         void*    handle   = nullptr;  ///< SDL_GameController* / SDL_Gamepad*
         uint32_t deviceId = Input::kInvalidDeviceId;
+        int instanceId = -1;
     };
 
     static constexpr int kMaxGamepads = 8;

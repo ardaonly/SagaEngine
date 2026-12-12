@@ -786,14 +786,20 @@ internal static class ContentCompiler
                 if (!physicalBindings.Add(device + "\u001f" + control))
                     diagnostics.Add(Error("Input.Binding.DuplicatePhysical", device + " " + control,
                         "A physical binding may map to only one logical action in input source v1."));
-                if (device != "Keyboard")
+                bool? supported = device switch
                 {
+                    "Keyboard" => Regex.IsMatch(control,
+                        @"\A(?:[A-Z0-9]|Enter|Space|Escape|Tab|Backspace|Up|Down|Left|Right)\z"),
+                    "Mouse" => control is "Left" or "Right" or "Middle" or "X1" or "X2",
+                    "Gamepad" => control is "South" or "North" or "East" or "West" or "Start" or "Select"
+                        or "LeftBumper" or "RightBumper" or "LeftThumb" or "RightThumb"
+                        or "DPadUp" or "DPadDown" or "DPadLeft" or "DPadRight",
+                    _ => null,
+                };
+                if (supported is null)
                     diagnostics.Add(Error("Input.Binding.DeviceUnknown", actionId, $"Unknown input device: {device}."));
-                }
-                if (!Regex.IsMatch(control, "^(?:[A-Z]|Enter|Space|Escape)$"))
-                {
-                    diagnostics.Add(Error("Input.Binding.ControlUnknown", actionId, $"Unknown keyboard control: {control}."));
-                }
+                else if (!supported.Value)
+                    diagnostics.Add(Error("Input.Binding.ControlUnknown", actionId, $"Unknown {device} control: {control}."));
                 if (physicalName != $"{device} {control}")
                 {
                     diagnostics.Add(Error("Input.Binding.DisplayNameMismatch", actionId,
@@ -810,7 +816,9 @@ internal static class ContentCompiler
             actions.Add(new JsonObject
             {
                 ["actionId"] = actionId,
-                ["bindings"] = new JsonArray(bindings.OrderBy(item => item["device"]!.GetValue<string>(), StringComparer.Ordinal)
+                ["bindings"] = new JsonArray(bindings
+                    .OrderBy(item => item["device"]!.GetValue<string>() == "Keyboard" ? 0 : 1)
+                    .ThenBy(item => item["device"]!.GetValue<string>(), StringComparer.Ordinal)
                     .ThenBy(item => item["control"]!.GetValue<string>(), StringComparer.Ordinal).Select(item => (JsonNode)item).ToArray()),
                 ["displayName"] = displayName,
                 ["runtimeRole"] = role,

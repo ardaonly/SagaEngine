@@ -9,13 +9,30 @@ namespace SagaRuntimeApp
 
 bool RuntimeGameplaySession::Advance(
     const double deltaSeconds, std::set<std::string> pressed,
-    std::set<std::string> held)
+    std::set<std::string> held, std::set<std::string> released)
 {
     if (!std::isfinite(deltaSeconds) || deltaSeconds < 0) return false;
-    input_.Advance(std::move(pressed), std::move(held));
+    SubmitInput(std::move(pressed), std::move(held), std::move(released));
+    return RunTicks(deltaSeconds);
+}
+
+void RuntimeGameplaySession::SubmitInput(std::set<std::string> pressed,
+    std::set<std::string> held, std::set<std::string> released)
+{
+    if (pendingInput_)
+        input_.Accumulate(std::move(pressed), std::move(held), std::move(released));
+    else
+        input_.Advance(std::move(pressed), std::move(held), std::move(released));
+    pendingInput_ = true;
+}
+
+bool RuntimeGameplaySession::RunTicks(const double deltaSeconds)
+{
     accumulator_ += std::min(deltaSeconds, MaximumCatchUp);
     while (accumulator_ + 1e-12 >= FixedDelta)
     {
+        if (!pendingInput_) input_.ClearEdges();
+        pendingInput_ = false;
         if (!update_(FixedDelta)) return false;
         if (!triggers_.Tick().empty()) return false;
         accumulator_ -= FixedDelta;
@@ -27,6 +44,7 @@ bool RuntimeGameplaySession::Advance(
 void RuntimeGameplaySession::Reset() noexcept
 {
     accumulator_ = 0;
+    pendingInput_ = false;
     input_.Clear();
     triggers_.Reset();
 }
@@ -39,10 +57,9 @@ RuntimeGameplaySession::LiveOwnershipCounters() const
     return counters;
 }
 
-bool RuntimeGameplaySession::AdvanceFrame(
-    std::set<std::string> pressed, std::set<std::string> held)
+bool RuntimeGameplaySession::AdvanceFrame()
 {
-    return Advance(FixedDelta, std::move(pressed), std::move(held));
+    return RunTicks(FixedDelta);
 }
 
 } // namespace SagaRuntimeApp
