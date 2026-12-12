@@ -299,14 +299,20 @@ function(saga_register_local_test_suites)
     endif()
 
     if(TEST StandaloneBuildContractTests)
+        set(_standalone_tests StandaloneBuildContractTests)
+        set(_standalone_targets SagaEditorAuthoringModuleTests SagaStandaloneBuild
+            SagaManagedToolRuntimeStage)
+        if(TEST SagaStarterArenaExportSmoke)
+            list(APPEND _standalone_tests SagaStarterArenaExportSmoke)
+            list(APPEND _standalone_targets SagaRuntime)
+        endif()
         saga_define_test_suite(
             NAME standalone
             DESCRIPTION "Immutable snapshot, staging, verification, publication, and recovery contracts"
             ENVIRONMENT "local-no-display, private-managed-runtime"
             TIMEOUT 900
-            TESTS StandaloneBuildContractTests SagaStarterArenaExportSmoke
-            TARGETS SagaEditorAuthoringModuleTests SagaStandaloneBuild SagaRuntime
-                SagaManagedToolRuntimeStage)
+            TESTS ${_standalone_tests}
+            TARGETS ${_standalone_targets})
     endif()
 endfunction()
 

@@ -11,6 +11,11 @@
 name: Product
 
 on:
+  # After the Dependencies workflow has (re)built the libraries.
+  workflow_run:
+    workflows: [Dependencies]
+    types: [completed]
+    branches: [main]
   push:
     branches: [main]
     paths-ignore:
@@ -22,17 +27,23 @@ on:
 permissions:
   contents: read
 
+# A new push waits for the running build instead of cancelling it; only the
+# newest waiting one is kept.
 concurrency:
   group: product-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   windows:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     name: Windows product
     runs-on: windows-2025
     timeout-minutes: 360
     env:
       SCCACHE_GHA_ENABLED: "true"
+      # A cache hiccup must never fail a compile; it just compiles normally.
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+      QT_QPA_PLATFORM: offscreen
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -61,13 +72,15 @@ jobs:
           & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://dot.net/v1/dotnet-install.ps1))) -JsonFile global.json -InstallDir "$env:ProgramFiles\dotnet"
           conan profile detect --force
 
+      # Stops within minutes, instead of compiling Qt for hours, when the
+      # Dependencies workflow has not built this dependency list yet: run it
+      # first (Actions > Dependencies > Run workflow).
       - name: Restore libraries
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.conan2/p
           key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
-          restore-keys: |
-            conan-windows-
+          fail-on-cache-miss: true
 
       - name: Set up compiler cache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -97,11 +110,15 @@ jobs:
           retention-days: 14
 
   linux:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     name: Linux product
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
       SCCACHE_GHA_ENABLED: "true"
+      # A cache hiccup must never fail a compile; it just compiles normally.
+      SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+      QT_QPA_PLATFORM: offscreen
     steps:
       - name: Free runner disk space
         run: |
@@ -127,13 +144,15 @@ jobs:
           echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
           echo "$HOME/.dotnet" >> "$GITHUB_PATH"
 
+      # Stops within minutes, instead of compiling Qt for hours, when the
+      # Dependencies workflow has not built this dependency list yet: run it
+      # first (Actions > Dependencies > Run workflow).
       - name: Restore libraries
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.conan2/p
           key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
-          restore-keys: |
-            conan-linux-ubuntu-
+          fail-on-cache-miss: true
 
       - name: Set up compiler cache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
