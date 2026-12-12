@@ -251,7 +251,7 @@ TEST(MovementDirtyReplicationBridgeTests, ObserverAppliesOnlyVisibleAuthoritativ
 
     auto& registry = ECS::ComponentRegistry::Instance();
     if (!registry.IsRegistered<ECS::TransformComponent>())
-        registry.Register<ECS::TransformComponent>(1, "TransformComponent");
+        registry.Register<ECS::TransformComponent>(ECS::TransformComponent::kTypeId, "TransformComponent");
 
     Simulation::WorldState clientWorld;
     auto actor = clientWorld.CreateEntity();

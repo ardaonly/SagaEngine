@@ -47,6 +47,11 @@ static_assert(std::is_trivially_copyable_v<VelocityComponent>);
 
 // ─── Test fixture: registers components once, resets registry after suite ────
 
+// Test-only component ids start at 1000; 1-999 belong to engine components.
+constexpr SagaEngine::ECS::ComponentTypeId kPositionId = 1001;
+constexpr SagaEngine::ECS::ComponentTypeId kHealthId = 1002;
+constexpr SagaEngine::ECS::ComponentTypeId kVelocityId = 1003;
+
 class SimulationTest : public ::testing::Test
 {
 protected:
@@ -54,11 +59,11 @@ protected:
     {
         auto& reg = SagaEngine::ECS::ComponentRegistry::Instance();
         if (!reg.IsRegistered<PositionComponent>())
-            reg.Register<PositionComponent>(1, "PositionComponent");
+            reg.Register<PositionComponent>(kPositionId, "PositionComponent");
         if (!reg.IsRegistered<HealthComponent>())
-            reg.Register<HealthComponent>(2, "HealthComponent");
+            reg.Register<HealthComponent>(kHealthId, "HealthComponent");
         if (!reg.IsRegistered<VelocityComponent>())
-            reg.Register<VelocityComponent>(3, "VelocityComponent");
+            reg.Register<VelocityComponent>(kVelocityId, "VelocityComponent");
     }
 };
 
@@ -86,17 +91,17 @@ bool ContainsEntity(const std::vector<SagaEngine::ECS::EntityId>& entities,
 TEST_F(SimulationTest, Registry_IdIsStableAcrossLookups)
 {
     auto& reg = SagaEngine::ECS::ComponentRegistry::Instance();
-    EXPECT_EQ(reg.GetId<PositionComponent>(), 1u);
-    EXPECT_EQ(reg.GetId<PositionComponent>(), 1u);
-    EXPECT_EQ(reg.GetId<HealthComponent>(),   2u);
-    EXPECT_EQ(reg.GetId<VelocityComponent>(), 3u);
+    EXPECT_EQ(reg.GetId<PositionComponent>(), kPositionId);
+    EXPECT_EQ(reg.GetId<PositionComponent>(), kPositionId);
+    EXPECT_EQ(reg.GetId<HealthComponent>(),   kHealthId);
+    EXPECT_EQ(reg.GetId<VelocityComponent>(), kVelocityId);
 }
 
 TEST_F(SimulationTest, Registry_CollisionThrows)
 {
     auto& reg = SagaEngine::ECS::ComponentRegistry::Instance();
     struct AnotherType { int x; };
-    EXPECT_THROW(reg.Register<AnotherType>(1, "AnotherType"), std::logic_error);
+    EXPECT_THROW(reg.Register<AnotherType>(kPositionId, "AnotherType"), std::logic_error);
 }
 
 TEST_F(SimulationTest, Registry_UnregisteredTypeThrows)
