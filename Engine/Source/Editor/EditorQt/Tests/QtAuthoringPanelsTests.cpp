@@ -21,6 +21,7 @@
 #include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
 #include "SagaEditor/Shell/EditorShell.h"
+#include "SagaEditor/Themes/ThemeRegistry.h"
 
 #include <gtest/gtest.h>
 
@@ -38,6 +39,8 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMouseEvent>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScreen>
@@ -327,6 +330,56 @@ TEST(QtAuthoringPanelsTests, InspectorAddsEditsAndRemovesComponents)
     EXPECT_FALSE(hasLight());
     EXPECT_EQ(widget->findChild<QDoubleSpinBox*>("SagaInspectorDirectionalLight.intensity"), nullptr);
     inspector.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, InspectorFitsANarrowPanelSoEditStaysInReach)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.SetOpenScriptHandler([](SagaEditor::CSharpSourceDocument&) {});
+    inspector.OnInit();
+    // The editor's own look and font, whose padded fields made rows wide.
+    const QFont oldFont = QApplication::font();
+    SagaEditor::ThemeRegistry themes;
+    themes.RegisterBuiltinThemes();
+    inspector.Widget()->resize(280, 600);
+    inspector.Widget()->show();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    QApplication::processEvents();
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        QApplication::sendPostedEvents();
+        QApplication::processEvents();
+    }
+
+    // The default side panel is narrow. Every row has to fit it, or the
+    // behavior's Edit button slides out of sight to the right.
+    auto* scroll = inspector.Widget()->findChild<QScrollArea*>();
+    ASSERT_NE(scroll, nullptr);
+    EXPECT_EQ(scroll->horizontalScrollBar()->maximum(), 0) << "no sideways scrolling in the Inspector";
+    auto* edit = inspector.Widget()->findChild<QToolButton*>("SagaInspectorEditBehavior");
+    ASSERT_NE(edit, nullptr);
+    EXPECT_TRUE(edit->isEnabled());
+    const QPoint rightEdge = edit->mapTo(scroll->viewport(), QPoint(edit->width(), 0));
+    EXPECT_LE(rightEdge.x(), scroll->viewport()->width()) << "Edit is visible without scrolling";
+    auto* hint = inspector.Widget()->findChild<QLabel*>("SagaInspectorHint");
+    ASSERT_NE(hint, nullptr);
+    EXPECT_FALSE(hint->isVisible()) << "no 'select an object' hint under a selected object";
+
+    selection.ClearSelection();
+    QApplication::processEvents();
+    EXPECT_TRUE(hint->isVisible()) << "the hint comes back when nothing is selected";
+    inspector.Widget()->hide();
+    inspector.OnShutdown();
+    qApp->setStyleSheet({});
+    QApplication::setFont(oldFont);
 }
 
 TEST(QtAuthoringPanelsTests, InspectorNewBehaviorWritesAttachesAndOpensTheScript)

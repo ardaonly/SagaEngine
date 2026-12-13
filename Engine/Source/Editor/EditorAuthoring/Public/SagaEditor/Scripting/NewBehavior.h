@@ -4,6 +4,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace SagaEditor
 {
@@ -30,6 +31,11 @@ struct NewBehaviorPlan
 /// BehaviorClassNameFromText makes: "Game.DoorOpener" becomes
 /// "behavior://project/game.door-opener". Empty for a name with no letter.
 [[nodiscard]] std::string BehaviorIdFromClassName(std::string_view fullTypeName);
+
+/// The behavior ids of the classes in a C# file that derive from
+/// SagaBehavior, with their namespace, as the script tools derive them
+/// when no [SagaBehaviorModule] attribute is given. Comments are skipped.
+[[nodiscard]] std::vector<std::string> BehaviorIdsDeclaredIn(std::string_view source);
 
 /// Empty className when the typed text has no usable name.
 [[nodiscard]] NewBehaviorPlan PlanNewBehavior(std::string_view typed, std::string_view entityId);

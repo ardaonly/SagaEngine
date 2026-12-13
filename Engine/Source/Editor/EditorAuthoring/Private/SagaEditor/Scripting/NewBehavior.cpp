@@ -5,6 +5,8 @@
 #include <nlohmann/json.hpp>
 
 #include <cctype>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace SagaEditor
@@ -125,6 +127,109 @@ std::string BehaviorIdFromClassName(std::string_view fullTypeName)
         start = end + 1;
     }
     return body.empty() ? std::string{} : std::string(kProjectPrefix) + body;
+}
+
+namespace
+{
+/// Identifiers and single punctuation characters of C# source, with
+/// comments, strings and character literals left out.
+std::vector<std::string> CSharpTokens(std::string_view source)
+{
+    std::vector<std::string> tokens;
+    std::size_t i = 0;
+    const auto isIdent = [](char c) { return IsAlnum(c) || c == '_' || static_cast<unsigned char>(c) >= 0x80; };
+    while (i < source.size())
+    {
+        const char c = source[i];
+        if (c == '/' && i + 1 < source.size() && source[i + 1] == '/')
+        {
+            while (i < source.size() && source[i] != '\n') ++i;
+            continue;
+        }
+        if (c == '/' && i + 1 < source.size() && source[i + 1] == '*')
+        {
+            const auto end = source.find("*/", i + 2);
+            i = end == std::string_view::npos ? source.size() : end + 2;
+            continue;
+        }
+        if (c == '"' || c == '\'')
+        {
+            ++i;
+            while (i < source.size() && source[i] != c)
+                i += source[i] == '\\' ? 2 : 1;
+            ++i;
+            continue;
+        }
+        if (isIdent(c))
+        {
+            const auto start = i;
+            while (i < source.size() && isIdent(source[i])) ++i;
+            tokens.emplace_back(source.substr(start, i - start));
+            continue;
+        }
+        if (c == '.' || c == ';' || c == '{' || c == '}' || c == ':' || c == ',')
+            tokens.emplace_back(1, c);
+        ++i;
+    }
+    return tokens;
+}
+} // namespace
+
+std::vector<std::string> BehaviorIdsDeclaredIn(std::string_view source)
+{
+    const auto tokens = CSharpTokens(source);
+    std::vector<std::string> ids;
+    std::string fileNamespace;
+    // Block namespaces with the brace depth they opened at.
+    std::vector<std::pair<std::string, int>> blockNamespaces;
+    int depth = 0;
+    for (std::size_t i = 0; i < tokens.size(); ++i)
+    {
+        const auto& token = tokens[i];
+        if (token == "{") { ++depth; continue; }
+        if (token == "}")
+        {
+            --depth;
+            if (!blockNamespaces.empty() && blockNamespaces.back().second == depth)
+                blockNamespaces.pop_back();
+            continue;
+        }
+        if (token == "namespace")
+        {
+            std::string name;
+            std::size_t j = i + 1;
+            while (j < tokens.size() && tokens[j] != ";" && tokens[j] != "{")
+                name += tokens[j++];
+            if (j < tokens.size() && tokens[j] == ";")
+                fileNamespace = name;
+            else if (j < tokens.size())
+            {
+                blockNamespaces.emplace_back(name, depth);
+                ++depth;
+            }
+            i = j;
+            continue;
+        }
+        if (token != "class" || i + 1 >= tokens.size()) continue;
+        const std::string className = tokens[i + 1];
+        if (className.size() == 1 && !IsAlnum(className.front()) && className.front() != '_')
+            continue;
+        bool derivesFromBehavior = false;
+        std::size_t j = i + 2;
+        for (; j < tokens.size() && tokens[j] != "{" && tokens[j] != ";"; ++j)
+        {
+            if (tokens[j] == "where") break;
+            if (tokens[j] == "SagaBehavior") derivesFromBehavior = true;
+        }
+        if (!derivesFromBehavior) continue;
+        std::string fullName = fileNamespace;
+        for (const auto& [name, unused] : blockNamespaces)
+            fullName += (fullName.empty() ? "" : ".") + name;
+        fullName += (fullName.empty() ? "" : ".") + className;
+        if (auto id = BehaviorIdFromClassName(fullName); !id.empty())
+            ids.push_back(std::move(id));
+    }
+    return ids;
 }
 
 NewBehaviorPlan PlanNewBehavior(std::string_view typed, std::string_view entityId)

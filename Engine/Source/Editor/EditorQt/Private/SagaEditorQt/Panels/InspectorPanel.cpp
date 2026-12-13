@@ -127,6 +127,9 @@ struct InspectorPanel::Impl
 
         scrollArea = new QScrollArea(widget);
         scrollArea->setWidgetResizable(true);
+        // Rows wrap or shrink to the panel; sideways scrolling would hide
+        // the buttons at the right end of a row, such as a behavior's Edit.
+        scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         layout->addWidget(scrollArea);
 
         editorHost = new QWidget();
@@ -137,6 +140,9 @@ struct InspectorPanel::Impl
 
         sceneGroup = new QGroupBox("Scene Entity", editorHost);
         sceneForm = new QFormLayout(sceneGroup);
+        // In a narrow panel a long field name goes above its field rather
+        // than beside it, so the row still fits.
+        sceneForm->setRowWrapPolicy(QFormLayout::WrapLongRows);
         sceneGroup->setVisible(false);
         editorLayout->addWidget(sceneGroup);
 
@@ -231,9 +237,22 @@ struct InspectorPanel::Impl
         }
     }
 
+    /// A number field sizes itself for its widest value, a million with
+    /// decimals, which is wider than the side panel. It may shrink to a
+    /// readable minimum instead. The small arrows go to make room; the
+    /// mouse wheel and the arrow keys still step the value.
+    static void LetNumberFieldShrink(QDoubleSpinBox* editor)
+    {
+        editor->setMinimumWidth(48);
+        editor->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        editor->setStyleSheet(QStringLiteral("padding: 4px 3px;"));
+        editor->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    }
+
     QDoubleSpinBox* NumberEditor(QWidget* parent, const QString& name)
     {
         auto* editor = new QDoubleSpinBox(parent);
+        LetNumberFieldShrink(editor);
         editor->setObjectName(name);
         editor->setRange(-1000000.0, 1000000.0);
         editor->setDecimals(3);
@@ -250,6 +269,11 @@ struct InspectorPanel::Impl
         headerLayout->setContentsMargins(0, 8, 0, 0);
         auto* title = new QLabel(QString::fromStdString(type), header);
         title->setStyleSheet(QStringLiteral("font-weight: 600;"));
+        // A long name gives way to the buttons beside it instead of pushing
+        // them out of the panel; the whole name stays in the tooltip.
+        title->setToolTip(title->text());
+        title->setMinimumWidth(0);
+        title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         headerLayout->addWidget(title, 1);
         if (type == "BehaviorAttachment" && openScript)
         {
@@ -408,6 +432,14 @@ struct InspectorPanel::Impl
         for (const auto& script : workspace->Scripts())
             if (script->Text().find(marker) != std::string::npos)
                 return script.get();
+        // Without the attribute the id comes from namespace and class, as
+        // the script tools give it (StarterArena.DoorController).
+        for (const auto& script : workspace->Scripts())
+        {
+            const auto ids = BehaviorIdsDeclaredIn(script->Text());
+            if (std::find(ids.begin(), ids.end(), moduleId) != ids.end())
+                return script.get();
+        }
         // A behavior made with New Behavior is named after its file.
         for (const auto& script : workspace->Scripts())
             if (BehaviorIdFromClassName(
@@ -488,9 +520,10 @@ struct InspectorPanel::Impl
         for (std::size_t axis = 0; axis < 3; ++axis)
         {
             auto* editor = new QDoubleSpinBox(host);
+            LetNumberFieldShrink(editor);
             editor->setObjectName(QStringLiteral("SagaInspector%1%2")
                 .arg(QLatin1String(rowNames[row]), QLatin1String(axes[axis])));
-            editor->setPrefix(QStringLiteral("%1  ").arg(QLatin1String(axes[axis])));
+            editor->setPrefix(QStringLiteral("%1 ").arg(QLatin1String(axes[axis])));
             editor->setKeyboardTracking(false);
             editor->setAccelerated(true);
             if (row == RotationRow)
@@ -533,10 +566,19 @@ struct InspectorPanel::Impl
         if (UpdateSceneEntityInPlace(selected)) return;
         ClearSceneForm();
         const auto* entity = ResolveEntity(selected);
-        if (!entity) return;
+        if (!entity)
+        {
+            if (editors.empty())
+            {
+                placeholder->setText(kNothingSelected);
+                placeholder->setVisible(true);
+            }
+            return;
+        }
         selectedEntityId = entity->entityId;
         componentSignature = ComponentSignature(*entity);
         sceneGroup->setVisible(true);
+        placeholder->setVisible(false);
         if (detail != InspectorDetail::Essential)
         {
             auto* identity = new QLabel(QString::fromStdString(entity->entityId), sceneGroup);

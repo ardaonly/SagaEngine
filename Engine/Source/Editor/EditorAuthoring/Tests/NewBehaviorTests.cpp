@@ -5,6 +5,9 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <string>
+#include <vector>
+
 using namespace SagaEditor;
 
 TEST(NewBehaviorTests, TypedTextBecomesAReadableClassName)
@@ -47,4 +50,29 @@ TEST(NewBehaviorTests, PlanMakesTheFileTheIdAndASceneUniqueAttachment)
     const auto source = NewBehaviorSource(plan.className);
     EXPECT_NE(source.find("public sealed class KapiAcici : SagaBehavior"), std::string::npos);
     EXPECT_EQ(source.find("SagaBehaviorModule"), std::string::npos);
+}
+
+// A behavior in a namespace gets its id from namespace and class, as the
+// script tools give it, so the Inspector can find the file to open.
+TEST(NewBehaviorTests, BehaviorIdsDeclaredInASourceFileIncludeTheNamespace)
+{
+    const std::string fileScoped =
+        "using SagaEngine.Scripting;\n"
+        "namespace StarterArena;\n"
+        "// class NotThisOne : SagaBehavior\n"
+        "public sealed class DoorController : SagaBehavior\n{\n}\n";
+    EXPECT_EQ(BehaviorIdsDeclaredIn(fileScoped),
+              std::vector<std::string>{"behavior://project/starter-arena.door-controller"});
+
+    const std::string blockScoped =
+        "namespace Game.Arena\n{\n"
+        "    public class CoinSpin : SagaBehavior { }\n"
+        "    internal sealed class Helper { }\n"
+        "}\n";
+    EXPECT_EQ(BehaviorIdsDeclaredIn(blockScoped),
+              std::vector<std::string>{"behavior://project/game.arena.coin-spin"});
+
+    EXPECT_EQ(BehaviorIdsDeclaredIn("public class Lift : SagaBehavior {}"),
+              std::vector<std::string>{"behavior://project/lift"});
+    EXPECT_TRUE(BehaviorIdsDeclaredIn("public class Plain {}").empty());
 }
