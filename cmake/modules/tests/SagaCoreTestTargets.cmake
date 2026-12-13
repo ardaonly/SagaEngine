@@ -24,6 +24,12 @@
         LABELS "unit;runtime;render")
 
     add_executable(SagaSandboxUnitTests ${SAGA_SANDBOX_UNIT_TEST_SOURCES})
+    if(SAGA_ENABLE_JOLT)
+        target_sources(SagaSandboxUnitTests PRIVATE
+            "${SAGA_ROOT}/Tests/Unit/Sandbox/PhysicsBenchmarkTests.cpp")
+        target_include_directories(SagaSandboxUnitTests PRIVATE
+            "${SAGA_ROOT}/Engine/Source/Programs/SagaSandbox/Private/src")
+    endif()
     saga_apply_compiler_flags(SagaSandboxUnitTests)
     target_link_libraries(SagaSandboxUnitTests PRIVATE
         SagaSandboxLib

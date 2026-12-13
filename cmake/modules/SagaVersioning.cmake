@@ -100,4 +100,5 @@ function(saga_init_versioning)
     option(SAGA_ENABLE_TRACY
         "Send SAGA_PROFILE_* zones to the Tracy profiler (on demand)" OFF)
     option(SAGA_ENABLE_LTO         "Enable LTO on Release"      OFF)
+    option(SAGA_ENABLE_JOLT        "Build the SagaSandbox Jolt comparison" OFF)
 endfunction()

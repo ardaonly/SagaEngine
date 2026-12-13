@@ -484,6 +484,15 @@ function(saga_create_engine_targets)
     saga_apply_compiler_flags(SagaSandboxLib)
     saga_link_thirdparty(SagaSandboxLib)
 
+    if(SAGA_ENABLE_JOLT)
+        # Keep Jolt's public SIMD flags and definitions off all other sources.
+        saga_get_registered_sources(SagaSandboxJolt JOLT_SANDBOX_SOURCES)
+        add_library(SagaSandboxJolt STATIC ${JOLT_SANDBOX_SOURCES})
+        saga_apply_compiler_flags(SagaSandboxJolt)
+        target_link_libraries(SagaSandboxJolt PRIVATE SagaEngine Jolt::Jolt)
+        target_link_libraries(SagaSandboxLib PRIVATE SagaSandboxJolt)
+    endif()
+
     target_link_libraries(SagaSandboxLib PUBLIC
         SagaEngine
         SagaDiligentBackend
