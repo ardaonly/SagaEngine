@@ -63,6 +63,9 @@ jobs:
         with:
           path: ~/.conan2/p
           key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
+          # A changed dependency list starts from the last saved set, so
+          # only the libraries that changed are built (--build=missing).
+          restore-keys: conan-windows-
           fail-on-cache-miss: true
 
       - name: Set up compiler cache
@@ -126,6 +129,9 @@ jobs:
         with:
           path: ~/.conan2/p
           key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
+          # A changed dependency list starts from the last saved set, so
+          # only the libraries that changed are built (--build=missing).
+          restore-keys: conan-linux-ubuntu-
           fail-on-cache-miss: true
 
       - name: Set up compiler cache
