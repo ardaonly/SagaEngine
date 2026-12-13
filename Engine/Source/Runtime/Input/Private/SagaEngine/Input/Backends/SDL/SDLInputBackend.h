@@ -27,6 +27,7 @@
 ///   SDL3 renamed several symbols; the #if guards are contained here.
 
 #include "SagaEngine/Input/Backends/IPlatformInputBackend.h"
+#include "SagaEngine/Input/Haptics/HapticMixer.h"
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -38,7 +39,7 @@ struct SDL_Window;
 namespace SagaEngine::Platform
 {
 
-class SDLInputBackend final : public IPlatformInputBackend
+class SDLInputBackend final : public IPlatformInputBackend, private Input::IHapticOutput
 {
 public:
     /// @param window  The SDL_Window to associate with (for text input rect etc.)
@@ -55,6 +56,11 @@ public:
     void Shutdown()   override;
 
     void PollRawEvents(Input::RawInputFrame& outFrame) override;
+
+    [[nodiscard]] Input::HapticMixer* Haptics() noexcept override
+    {
+        return m_initialized ? &m_haptics : nullptr;
+    }
 
     void SetTextInputEnabled(bool enabled) override;
     void WarpCursor(int32_t x, int32_t y) override;
@@ -107,7 +113,10 @@ private:
         int instanceId = -1;
     };
 
-    static constexpr int kMaxGamepads = 8;
+    bool WriteMotors(Input::DeviceId id, Input::HapticMotors bank, uint16_t a, uint16_t b,
+                     uint32_t durationMs) noexcept override;
+    Input::HapticMixer m_haptics{*this};
+    static constexpr auto kMaxGamepads = Input::HapticMixer::kMaxDevices;
     GamepadSlot m_gamepads[kMaxGamepads]{};
 
     uint32_t m_nextGamepadDeviceId = 2000;

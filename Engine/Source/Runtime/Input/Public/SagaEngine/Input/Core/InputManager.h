@@ -120,6 +120,12 @@ public:
     void SetCursorLocked(bool locked);
     void SetCursorVisible(bool visible);
 
+    /// For backend-owned input. Shared-poll hosts use the platform backend directly.
+    [[nodiscard]] HapticMixer* Haptics() noexcept
+    {
+        return m_initialized && m_backend ? m_backend->Haptics() : nullptr;
+    }
+
     // Diagnostics
 
     [[nodiscard]] bool IsBackendReady() const noexcept { return m_initialized; }

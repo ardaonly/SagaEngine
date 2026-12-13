@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace SagaEngine::Input { class InputActionSet; }
+namespace SagaEngine::Input { class InputActionSet; class HapticMixer; }
 namespace SagaEngine::Render::Backend { class IRenderOverlaySubmission; }
 
 namespace SagaRuntimeApp
@@ -38,6 +38,7 @@ public:
     [[nodiscard]] const SagaEngine::Input::InputActionSet& PollLogicalActions(
         RuntimeScriptInputPort& port, std::string_view injectedAction = {}, RuntimeUiSession* ui = nullptr);
     [[nodiscard]] bool ConsumeFocusLost() noexcept;
+    [[nodiscard]] SagaEngine::Input::HapticMixer* Haptics() noexcept;
     void ReleaseCursor() noexcept;
     [[nodiscard]] SagaEngine::Render::Backend::IRenderOverlaySubmission*
         OverlaySubmission() noexcept;

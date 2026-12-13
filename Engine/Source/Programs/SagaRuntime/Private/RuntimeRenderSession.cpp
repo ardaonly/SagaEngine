@@ -10,6 +10,7 @@
 #include <SagaEngine/ECS/Components/LightComponents.h>
 
 #include <SagaEngine/Input/Backends/IPlatformInputBackend.h>
+#include <SagaEngine/Input/Haptics/HapticMixer.h>
 #include <SagaEngine/Input/Mapping/DigitalActionMap.h>
 #include <SagaEngine/Math/Mat4.h>
 #include <SagaEngine/Math/Transform.h>
@@ -170,6 +171,7 @@ bool RuntimeRenderSession::Initialize()
         session->focusLost = true;
         if (session->input)
         {
+            if (auto* mixer = session->input->Haptics()) mixer->SetFocused(false);
             session->input->SetCursorLocked(false);
             session->input->SetCursorVisible(true);
         }
@@ -204,10 +206,11 @@ const Input::InputActionSet& RuntimeRenderSession::PollLogicalActions(
 {
     impl_->window->PollEvents();
     impl_->RefreshSurface();
-    impl_->input->PollRawEvents(impl_->raw);
     // Discard a poll spanning focus loss and regain before resolving actions.
     const auto& metrics = impl_->metrics;
     const bool inactive = !impl_->focused || impl_->focusLost;
+    if (auto* mixer = Haptics()) mixer->SetFocused(!inactive && metrics.Drawable());
+    impl_->input->PollRawEvents(impl_->raw);
     if (!ui) return port.Poll(impl_->raw, inactive, injectedAction);
 
     SagaEngine::UI::UiInputFrameOptions options;
@@ -227,6 +230,11 @@ bool RuntimeRenderSession::ConsumeFocusLost() noexcept
     const bool value = impl_->focusLost;
     impl_->focusLost = false;
     return value;
+}
+
+Input::HapticMixer* RuntimeRenderSession::Haptics() noexcept
+{
+    return impl_->input ? impl_->input->Haptics() : nullptr;
 }
 
 void RuntimeRenderSession::ReleaseCursor() noexcept

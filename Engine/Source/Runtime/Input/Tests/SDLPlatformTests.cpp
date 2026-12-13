@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <SagaEngine/Input/Backends/IPlatformInputBackend.h>
+#include <SagaEngine/Input/Haptics/HapticMixer.h>
+#include <SagaEngine/Input/Core/InputManager.h>
 #include <SagaEngine/Platform/IWindow.h>
 #include <SagaEngine/Platform/PlatformFactory.h>
 
@@ -197,6 +199,113 @@ TEST_F(SDLPlatformTests, UnpluggingSecondVirtualControllerLeavesFirstRoutable)
     input->PollRawEvents(frame);
     ASSERT_EQ(frame.gamepadButtons.size(), 1U);
     EXPECT_EQ(frame.gamepadButtons.front().deviceId, a);
+}
+#endif
+
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+struct VirtualFeedbackPad
+{
+    uint16_t low = 0, high = 0, left = 0, right = 0;
+    int index = -1;
+    static int SDLCALL Body(void* data, Uint16 low, Uint16 high)
+    {
+        auto& pad = *static_cast<VirtualFeedbackPad*>(data);
+        pad.low = low;
+        pad.high = high;
+        return 0;
+    }
+    static int SDLCALL Triggers(void* data, Uint16 left, Uint16 right)
+    {
+        auto& pad = *static_cast<VirtualFeedbackPad*>(data);
+        pad.left = left;
+        pad.right = right;
+        return 0;
+    }
+    bool Attach()
+    {
+        SDL_VirtualJoystickDesc desc{};
+        desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+        desc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+        desc.naxes = SDL_CONTROLLER_AXIS_MAX;
+        desc.nbuttons = SDL_CONTROLLER_BUTTON_MAX;
+        desc.userdata = this;
+        desc.Rumble = Body;
+        desc.RumbleTriggers = Triggers;
+        index = SDL_JoystickAttachVirtualEx(&desc);
+        return index >= 0;
+    }
+    ~VirtualFeedbackPad() { if (index >= 0) SDL_JoystickDetachVirtual(index); }
+};
+
+TEST_F(SDLPlatformTests, GameplayPressCanDriveFeedbackOnItsAssignedPad)
+{
+    VirtualFeedbackPad pad;
+    Input::InputManager manager;
+    EXPECT_EQ(manager.Haptics(), nullptr);
+    manager.SetBackend(std::move(input));
+    ASSERT_TRUE(manager.Initialize());
+    constexpr Input::InputActionId jump = 1;
+    auto map = std::make_shared<Input::InputActionMap>("Gameplay");
+    map->Bind(jump, Input::GamepadButtonChord{Input::GamepadButton::South});
+    manager.PushActionMap(std::move(map));
+    ASSERT_TRUE(pad.Attach()) << SDL_GetError();
+    manager.Update(1);
+    const auto id = manager.GetMergedState().gamepad.deviceId;
+    ASSERT_NE(id, Input::kInvalidDeviceId);
+    ASSERT_NE(manager.Haptics(), nullptr);
+    ASSERT_NE(manager.Haptics()->Device(id), nullptr);
+    SDL_Event press{};
+    press.type = SDL_CONTROLLERBUTTONDOWN;
+    press.cbutton.which = SDL_JoystickGetDeviceInstanceID(pad.index);
+    press.cbutton.button = SDL_CONTROLLER_BUTTON_A;
+    ASSERT_EQ(SDL_PushEvent(&press), 1);
+    manager.Update(2);
+    ASSERT_TRUE(manager.GetCurrentFrame().WasPressed(jump));
+    ASSERT_TRUE(manager.Haptics()->Play(id, {{.5f, 1.f}, 100}));
+    EXPECT_EQ(pad.low, 32768);
+    EXPECT_EQ(pad.high, 65535);
+    manager.Update(3);
+    EXPECT_FALSE(manager.GetCurrentFrame().WasPressed(jump));
+    manager.Haptics()->SetFocused(false);
+    EXPECT_EQ(pad.low | pad.high, 0);
+    manager.Shutdown();
+    EXPECT_EQ(manager.Haptics(), nullptr);
+}
+
+TEST_F(SDLPlatformTests, VirtualControllerReceivesBothMotorBanksAndStopsBeforeShutdown)
+{
+    VirtualFeedbackPad pad;
+    ASSERT_TRUE(pad.Attach()) << SDL_GetError();
+    input->PollRawEvents(frame);
+    ASSERT_EQ(frame.gamepadConnections.size(), 1u);
+    const auto id = frame.gamepadConnections.front().deviceId;
+    auto* mixer = input->Haptics();
+    ASSERT_NE(mixer, nullptr);
+    ASSERT_NE(mixer->Device(id), nullptr);
+    EXPECT_TRUE(mixer->Device(id)->rumble);
+    EXPECT_TRUE(mixer->Device(id)->triggers);
+    const Input::HapticEffect effect{{1.f, .5f, .25f, .75f}, 1000};
+    const auto first = mixer->Play(id, effect);
+    ASSERT_NE(first, 0u);
+    EXPECT_EQ(pad.low, 65535);
+    EXPECT_EQ(pad.high, 32768);
+    EXPECT_EQ(pad.left, 16384);
+    EXPECT_EQ(pad.right, 49151);
+    ASSERT_EQ(SDL_JoystickDetachVirtual(pad.index), 0);
+    pad.index = -1;
+    input->PollRawEvents(frame);
+    EXPECT_EQ(mixer->Device(id), nullptr);
+    EXPECT_FALSE(mixer->Stop(first));
+    ASSERT_TRUE(pad.Attach()) << SDL_GetError();
+    input->PollRawEvents(frame);
+    ASSERT_EQ(frame.gamepadConnections.size(), 1u);
+    const auto replacement = frame.gamepadConnections.front().deviceId;
+    ASSERT_NE(replacement, id);
+    EXPECT_FALSE(mixer->Play(id, effect));
+    ASSERT_TRUE(mixer->Play(replacement, effect));
+    input->Shutdown();
+    EXPECT_EQ(input->Haptics(), nullptr);
+    EXPECT_EQ(pad.low | pad.high | pad.left | pad.right, 0);
 }
 #endif
 

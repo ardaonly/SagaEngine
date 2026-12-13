@@ -210,6 +210,7 @@ void SDLInputBackend::Shutdown()
 {
     if (!m_initialized) return;
 
+    m_haptics.Reset();
     // Close all open gamepad handles
     for (auto& slot : m_gamepads)
     {
@@ -497,6 +498,17 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
                     slot.instanceId = instance;
                     slot.handle   = handle;
                     slot.deviceId = m_nextGamepadDeviceId++;
+#if SAGA_SDL_VERSION == 3
+                    const auto props = SDL_GetGamepadProperties(handle);
+                    const bool body = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+                    const bool triggers = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN, false);
+#elif SDL_VERSION_ATLEAST(2, 0, 18)
+                    const bool body = SDL_GameControllerHasRumble(handle) == SDL_TRUE;
+                    const bool triggers = SDL_GameControllerHasRumbleTriggers(handle) == SDL_TRUE;
+#else
+                    const bool body = false, triggers = false;
+#endif
+                    m_haptics.Connect(slot.deviceId, body, triggers);
 
                     record(Type::GamepadConnection, outFrame.gamepadConnections.size());
                     outFrame.gamepadConnections.push_back({
@@ -523,6 +535,7 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
                         .connected   = false,
                         .timestampUs = ts
                     });
+                    m_haptics.Disconnect(slot.deviceId);
                     SAGA_SDL_CLOSE_GAMEPAD(slot.handle);
                     slot = {};
                     break;
@@ -554,6 +567,27 @@ void SDLInputBackend::PollRawEvents(Input::RawInputFrame& outFrame)
     while ((count = SDL_PeepEvents(events, 32, SDL_GETEVENT, SDL_KEYDOWN, SDL_FINGERMOTION)) > 0)
         for (int i = 0; i < count; ++i) consume(events[i]);
 #endif
+    m_haptics.Advance(outFrame.frameTimestampUs);
+}
+
+bool SDLInputBackend::WriteMotors(Input::DeviceId id, Input::HapticMotors bank,
+                                  uint16_t a, uint16_t b, uint32_t durationMs) noexcept
+{
+    for (const auto& slot : m_gamepads)
+    {
+        if (!slot.handle || slot.deviceId != id) continue;
+        auto* pad = static_cast<SDLGamepadHandle>(slot.handle);
+#if SAGA_SDL_VERSION == 3
+        return bank == Input::HapticMotors::Body
+            ? SDL_RumbleGamepad(pad, a, b, durationMs)
+            : SDL_RumbleGamepadTriggers(pad, a, b, durationMs);
+#elif SDL_VERSION_ATLEAST(2, 0, 18)
+        return bank == Input::HapticMotors::Body
+            ? SDL_GameControllerRumble(pad, a, b, durationMs) == 0
+            : SDL_GameControllerRumbleTriggers(pad, a, b, durationMs) == 0;
+#endif
+    }
+    return false;
 }
 
 // Text / Cursor
