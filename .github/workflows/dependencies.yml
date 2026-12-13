@@ -95,7 +95,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          tar -a -cf dist\conan-libraries-windows.zip -C "$HOME\.conan2" p
+          # MSYS2 (a build-only tool) carries links into /proc such as
+          # etc/mtab that Windows tar cannot read; nobody needs them.
+          tar -a -cf dist\conan-libraries-windows.zip --exclude "*/msys64/etc/mtab" --exclude "*/msys64/dev/*" -C "$HOME\.conan2" p
           "Download size: {0:N2} GB" -f ((Get-Item dist\conan-libraries-windows.zip).Length / 1GB) >> $env:GITHUB_STEP_SUMMARY
 
       - name: Upload for local builds

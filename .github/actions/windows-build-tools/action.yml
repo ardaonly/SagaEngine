@@ -49,6 +49,8 @@ runs:
         $ok = $LASTEXITCODE -eq 0
         "ok=$ok" >> $env:GITHUB_OUTPUT
         if ($ok) { "MSVC 14.38 toolset: taken from the cache." >> $env:GITHUB_STEP_SUMMARY }
+        # A missing toolset is not an error here: the next step installs it.
+        exit 0
 
     - name: Install MSVC 14.38 toolset
       if: steps.check.outputs.ok != 'True'
