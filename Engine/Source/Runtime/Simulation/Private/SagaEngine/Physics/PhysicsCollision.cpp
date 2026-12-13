@@ -4,6 +4,7 @@
 ///        and oriented box.
 
 #include "PhysicsCollision.h"
+#include "SagaEngine/Math/ClosestPoints.h"
 
 #include <algorithm>
 #include <cmath>
@@ -43,63 +44,6 @@ struct Swept
         return {s.centre - half, s.centre + half, s.params.x};
     }
     return {s.centre, s.centre, s.params.x};
-}
-
-[[nodiscard]] Vec3 ClosestOnSegment(const Vec3& p, const Vec3& a, const Vec3& b) noexcept
-{
-    return Math::Segment3{a, b}.ClosestPoint(p);
-}
-
-/// Closest points between segments p1-q1 and p2-q2 (Ericson, RTCD 5.1.9).
-void ClosestSegmentSegment(const Vec3& p1, const Vec3& q1, const Vec3& p2, const Vec3& q2,
-                           Vec3& c1, Vec3& c2) noexcept
-{
-    const Vec3 d1 = q1 - p1;
-    const Vec3 d2 = q2 - p2;
-    const Vec3 r = p1 - p2;
-    const float a = d1.LengthSq();
-    const float e = d2.LengthSq();
-    const float f = Dot(d2, r);
-    float s = 0.0f;
-    float t = 0.0f;
-
-    if (a <= kEpsilon && e <= kEpsilon)
-    {
-        c1 = p1;
-        c2 = p2;
-        return;
-    }
-    if (a <= kEpsilon)
-    {
-        t = std::clamp(f / e, 0.0f, 1.0f);
-    }
-    else
-    {
-        const float c = Dot(d1, r);
-        if (e <= kEpsilon)
-        {
-            s = std::clamp(-c / a, 0.0f, 1.0f);
-        }
-        else
-        {
-            const float b = Dot(d1, d2);
-            const float denom = a * e - b * b;
-            s = denom > kEpsilon ? std::clamp((b * f - c * e) / denom, 0.0f, 1.0f) : 0.0f;
-            t = (b * s + f) / e;
-            if (t < 0.0f)
-            {
-                t = 0.0f;
-                s = std::clamp(-c / a, 0.0f, 1.0f);
-            }
-            else if (t > 1.0f)
-            {
-                t = 1.0f;
-                s = std::clamp((b - c) / a, 0.0f, 1.0f);
-            }
-        }
-    }
-    c1 = p1 + d1 * s;
-    c2 = p2 + d2 * t;
 }
 
 bool AddSphereContact(const Vec3& ca, const Vec3& cb, float radiusSum,
@@ -143,8 +87,9 @@ bool CollideSwept(const Swept& a, const Swept& b, ContactResult& out) noexcept
             {
                 const Vec3 pa0 = a.p0 + da * lo;
                 const Vec3 pa1 = a.p0 + da * hi;
-                const Vec3 pb0 = ClosestOnSegment(pa0, b.p0, b.p1);
-                const Vec3 pb1 = ClosestOnSegment(pa1, b.p0, b.p1);
+                const Math::Segment3 spineB{b.p0, b.p1};
+                const Vec3 pb0 = spineB.ClosestPoint(pa0);
+                const Vec3 pb1 = spineB.ClosestPoint(pa1);
                 const Vec3 fallback = SafeNormal(pb0 - pa0, {0.0f, 1.0f, 0.0f});
                 bool hit = AddSphereContact(pa0, pb0, radiusSum, fallback, out);
                 hit = AddSphereContact(pa1, pb1, radiusSum, out.normal, out) || hit;
@@ -153,15 +98,15 @@ bool CollideSwept(const Swept& a, const Swept& b, ContactResult& out) noexcept
                     // One shared normal for the manifold.
                     for (std::uint32_t i = 0; i < out.count; ++i)
                         out.points[i].depth = std::max(out.points[i].depth, 0.0f);
+                    return true;
                 }
-                return hit;
+                // Nearly parallel spines may touch only in the interior.
             }
         }
     }
 
-    Vec3 ca, cb;
-    ClosestSegmentSegment(a.p0, a.p1, b.p0, b.p1, ca, cb);
-    return AddSphereContact(ca, cb, radiusSum, {0.0f, 1.0f, 0.0f}, out);
+    const auto pair = Math::ClosestPoints(Math::Segment3{a.p0, a.p1}, Math::Segment3{b.p0, b.p1});
+    return pair && AddSphereContact(pair->pointA, pair->pointB, radiusSum, Vec3::Up(), out);
 }
 
 // ─── Box helpers ─────────────────────────────────────────────────────
@@ -173,11 +118,18 @@ bool CollideSwept(const Swept& a, const Swept& b, ContactResult& out) noexcept
 
 bool CollideBoxSwept(const WorldShape& box, const Swept& swept, ContactResult& out) noexcept
 {
-    // Test the segment ends and the segment point nearest the box centre;
-    // a capsule lying on a face gets two points from its ends.
     const auto bounds = AsBox(box);
-    Vec3 candidates[3] = {swept.p0, swept.p1, ClosestOnSegment(box.centre, swept.p0, swept.p1)};
-    const std::uint32_t candidateCount = (swept.p0 - swept.p1).LengthSq() > kEpsilon ? 3u : 1u;
+    Vec3 candidates[3] = {swept.p0, swept.p1, {}};
+    std::uint32_t candidateCount = 1;
+    if (swept.p0 != swept.p1)
+    {
+        // Keep the ends for resting contacts. The minimum over the full
+        // spine also catches a grazing edge between those ends.
+        const auto pair = Math::ClosestPoints(Math::Segment3{swept.p0, swept.p1}, bounds);
+        if (!pair) return false;
+        candidates[2] = pair->pointA;
+        candidateCount = 3;
+    }
 
     ContactPoint found[3]{};
     Vec3 normals[3]{};
@@ -313,11 +265,12 @@ bool CollideBoxBox(const WorldShape& a, const WorldShape& b, ContactResult& out)
         }
         const Vec3 ea = a.axes[bestEdgeA] * ha[bestEdgeA];
         const Vec3 eb = b.axes[bestEdgeB] * hb[bestEdgeB];
-        Vec3 ca, cb;
-        ClosestSegmentSegment(pa - ea, pa + ea, pb - eb, pb + eb, ca, cb);
+        const auto pair = Math::ClosestPoints(Math::Segment3{pa - ea, pa + ea},
+                                              Math::Segment3{pb - eb, pb + eb});
+        if (!pair) return false;
         out.normal = n;
         out.count = 1;
-        out.points[0] = {(ca + cb) * 0.5f, bestEdgePen};
+        out.points[0] = {(pair->pointA + pair->pointB) * 0.5f, bestEdgePen};
         return true;
     }
 

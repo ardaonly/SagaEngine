@@ -37,6 +37,7 @@ saga_add_program(SagaSandbox
         Private/src/Core/SandboxHost.cpp
         Private/src/Core/ScenarioManager.cpp
         Private/src/Core/ScenarioRegistry.cpp
+        Private/src/Scenarios/GeometryLabScenario.cpp
         Private/src/Scenarios/AudioTestScenario.cpp
         Private/src/Scenarios/AudioTestScenario.h
         Private/src/Scenarios/AudioLabBank.h

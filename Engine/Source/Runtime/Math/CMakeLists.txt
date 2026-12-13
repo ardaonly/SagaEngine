@@ -12,6 +12,7 @@ saga_add_runtime_module(Math
         Private/SagaEngine/Math/Mat4.cpp
         Private/SagaEngine/Math/Noise.cpp
         Private/SagaEngine/Math/OrientedBox.cpp
+        Private/SagaEngine/Math/ClosestPoints.cpp
         Private/SagaEngine/Math/ConvexQuery.cpp
         Private/SagaEngine/Math/MathGLMBridge.cpp
         Private/SagaEngine/Math/Quat.cpp
@@ -33,6 +34,7 @@ saga_add_runtime_module(Math
         Public/SagaEngine/Math/Noise.h
         Public/SagaEngine/Math/Geometry3.h
         Public/SagaEngine/Math/OrientedBox.h
+        Public/SagaEngine/Math/ClosestPoints.h
         Public/SagaEngine/Math/ConvexQuery.h
         Public/SagaEngine/Math/GeometryBatch.h
         Public/SagaEngine/Math/CubicCurve3.h
@@ -63,6 +65,7 @@ saga_register_module_tests(Math
         Tests/GeometryBatchTests.cpp
         Tests/NoiseTests.cpp
         Tests/OrientedBoxTests.cpp
+        Tests/ClosestPointsTests.cpp
         Tests/ConvexQueryTests.cpp
         Tests/RoundShapeTests.cpp
         Tests/Spline3Tests.cpp

@@ -162,6 +162,42 @@ TEST(PhysicsWorldDynamics, FixedRotationBodyNeverTurns)
     EXPECT_GT(body->position.z, 0.3f);
 }
 
+TEST(PhysicsWorldDynamics, NearlyParallelCapsulesMeetOnlyAtTheirMiddle)
+{
+    PhysicsWorld world({.gravity = 0.f});
+    RigidBodyDesc capsule;
+    capsule.shape = CollisionShape::Capsule(0.02f, 10.f);
+    capsule.type = BodyType::Static;
+    (void)world.AddBody(capsule);
+    capsule.type = BodyType::Dynamic;
+    capsule.position = {0, 0, 0.03f};
+    capsule.rotation = Quat::FromAxisAngle(Vec3::Back(), 0.008f);
+    (void)world.AddBody(capsule);
+    world.Step(kDt);
+    EXPECT_EQ(world.ContactCount(), 1u);
+}
+
+TEST(PhysicsWorldDynamics, CapsuleGrazesBoxEdgeBetweenSamples)
+{
+    // At the closest approach the spine is 0.2 from the edge (2, 0.5, z).
+    // Both caps and the projection of the box centre are outside the radius.
+    for (const float radius : {0.19f, 0.25f})
+    {
+        PhysicsWorld world({.gravity = 0.f});
+        RigidBodyDesc box;
+        box.type = BodyType::Static;
+        box.shape = CollisionShape::Box(2.f, 0.5f, 1.f);
+        (void)world.AddBody(box);
+        RigidBodyDesc capsule;
+        capsule.shape = CollisionShape::Capsule(radius, 2.5f);
+        capsule.position = {2.12f, 0.66f, 0.f};
+        capsule.rotation = Quat::FromToRotation(Vec3::Up(), {-0.8f, 0.6f, 0.f});
+        (void)world.AddBody(capsule);
+        world.Step(kDt);
+        EXPECT_EQ(world.ContactCount(), radius > 0.2f ? 1u : 0u);
+    }
+}
+
 TEST(PhysicsWorldDynamics, CapsuleRestsOnRotatedCrate)
 {
     PhysicsWorld world;

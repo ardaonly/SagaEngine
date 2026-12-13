@@ -24,6 +24,7 @@
 #include "SagaEngine/Math/Geometry3.h"
 #include "SagaEngine/Math/GeometryBatch.h"
 #include "SagaEngine/Math/OrientedBox.h"
+#include "SagaEngine/Math/ClosestPoints.h"
 #include "SagaEngine/Math/ConvexQuery.h"
 #include "SagaEngine/Math/SurfaceQueries.h"
 #include "SagaEngine/Math/TriangleBvh.h"
