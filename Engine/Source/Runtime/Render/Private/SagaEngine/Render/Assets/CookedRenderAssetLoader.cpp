@@ -179,6 +179,21 @@ template <typename Result>
     return true;
 }
 
+/// Reads an optional number from 0 to 1. A missing key keeps `value`.
+[[nodiscard]] bool ReadUnitInterval(const nlohmann::json& payload, const char* key, float& value)
+{
+    if (!payload.contains(key))
+        return true;
+    const auto& number = payload[key];
+    if (!number.is_number())
+        return false;
+    const double read = number.get<double>();
+    if (!(read >= 0.0 && read <= 1.0))
+        return false;
+    value = static_cast<float>(read);
+    return true;
+}
+
 } // namespace
 
 CookedMeshLoadResult LoadCookedMeshArtifact(const std::filesystem::path& artifactPath)
@@ -298,8 +313,21 @@ CookedMaterialLoadResult LoadCookedMaterialArtifact(
         result.material = MakeErrorMaterial();
         result.material.materialId = StableId(artifactId);
         result.material.shaderHandle = solidShaderHandle;
-        // renderer.solid is a solid colour lit by the scene's lights.
-        result.material.shadingModel = OpaqueShadingModel::LitDiffuse;
+        // renderer.solid is a solid colour with metal/roughness shading, so
+        // it catches the sun's highlight. Both values are optional in the
+        // payload; the defaults read as plain painted plastic.
+        result.material.shadingModel = OpaqueShadingModel::LitPBR;
+        result.material.metallic = kSolidDefaultMetallic;
+        result.material.roughness = kSolidDefaultRoughness;
+        if (!ReadUnitInterval(payload, "metallic", result.material.metallic) ||
+            !ReadUnitInterval(payload, "roughness", result.material.roughness))
+        {
+            Fail(result,
+                 "RenderArtifact.MaterialSurfaceInvalid",
+                 "metallic and roughness must be numbers from 0 to 1.");
+            result.material = MakeErrorMaterial();
+            return result;
+        }
         const auto x = payload["baseColor"][0].get<double>();
         const auto y = payload["baseColor"][1].get<double>();
         const auto z = payload["baseColor"][2].get<double>();

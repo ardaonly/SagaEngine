@@ -204,6 +204,14 @@ The directional shadow always follows the camera: its box covers the view out to
 
 Values outside the supported range, or above what the device allows (such as its largest texture), are clamped. `QualityReport()` returns what was requested, what is applied, a flag for each clamp, the adapter class and a recommended preset (Ultra on a discrete GPU, Medium on an integrated one, Low on a software driver). The recommendation is a starting point for a settings menu, never a cap: the engine applies whatever the game asks for, within the device's real limits. A backend that ignores quality settings reports `supported == false`.
 
+### Default look
+
+The game, the editor viewport and SagaSandbox start every frame from the same environment, `Render::Scene::MakeOutdoorEnvironment()`: a gradient sky, light height fog from 15 m out tinted to the horizon, hemisphere ambient, ACES tone mapping and an exposure of 1. What the editor shows is therefore what the player sees, before any per-scene changes.
+
+The ACES tone mapper is Stephen Hill's fitted curve: the color is moved into the ACES working space, the RRT and ODT fit is applied, and the result is moved back. It keeps midtones where they were authored instead of lifting them, so a lit scene keeps its contrast.
+
+When a scene has no directional light, the editor and SagaSandbox light it with a preview sun (`ApplyPreviewSunIfUnlit`, with shadows on) so a new scene is not black. The preview sun is never saved into the scene and the game never adds it. In the editor it is the checkable View > Preview Sun command; a scene's own sun always wins, and its `castsShadows` property is honored. SagaSandbox switches between the Low, Medium, High and Ultra presets with keys 1 to 4 and shows the active preset in its title.
+
 Color space is likewise explicit. A procedural fixture using linear-valued RGBA bytes does not prove asset-driven sRGB decode or a full color-managed pipeline. Swapchain sRGB format and source texture decode are separate decisions; shaders must not accidentally apply a second gamma conversion.
 
 ## Render graph boundary
@@ -282,8 +290,11 @@ Render also owns vendor-neutral schema-version-1 cooked mesh and material
 loaders. They populate the existing `MeshAsset` and `MaterialRuntime` values,
 validate schema/type/identity/hash syntax, recompute the canonical payload
 content hash, reject non-finite geometry/material values and invalid indices,
-and require the existing `renderer.solid` shader dependency. They do not
-contain a StarterArena branch or backend API.
+and require the existing `renderer.solid` shader dependency. A
+`renderer.solid` material is shaded as PBR: its optional `metallic` and
+`roughness` values must be numbers from 0 to 1 and default to 0 and 0.5, and a
+value outside that range fails as `RenderArtifact.MaterialSurfaceInvalid`.
+They do not contain a StarterArena branch or backend API.
 
 Each test proves its asserted fixture on the executing GPU environment. A skipped no-display/no-device test remains unavailable evidence. A multi-frame stress-named GPU test remains GPU integration behavior and should not be conflated with the repository's separate StressTests acceptance.
 

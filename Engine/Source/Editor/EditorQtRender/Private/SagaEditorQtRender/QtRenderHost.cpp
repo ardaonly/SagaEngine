@@ -7,6 +7,7 @@
 #include "SagaEngine/Render/Assets/CookedRenderAssetLoader.h"
 #include "SagaEngine/Render/Backend/RenderBackendFactory.h"
 #include "SagaEngine/Render/Materials/Material.h"
+#include "SagaEngine/Render/Scene/RenderEnvironmentPresets.h"
 #include "SagaEngine/Render/Scene/RenderView.h"
 
 #include <nlohmann/json.hpp>
@@ -63,6 +64,7 @@ struct QtRenderHost::Impl
     std::map<std::string, MaterialId> materials;
     std::map<std::string, MaterialId> highlightedMaterials;
     std::string highlighted;
+    bool previewSun = true;
     std::vector<TransformGizmoLine> overlayLines;
     SagaEngine::Render::Backend::RenderOverlayTextureHandle overlayTexture{};
     bool overlayFailed = false;
@@ -273,14 +275,20 @@ struct QtRenderHost::Impl
             item.model = SagaEngine::Math::Mat4::FromTransform(entity.source.worldTransform);
             view.drawItems.push_back(item);
         }
+        // The same sky, fog, ambient and tone mapping the game uses, so the
+        // viewport shows what the player will see.
+        view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
         if (snapshot.directionalLight)
         {
             view.lighting.directionalEnabled = true;
+            view.lighting.shadowsEnabled = snapshot.directionalLight->castsShadows;
             view.lighting.directional.direction = snapshot.directionalLight->direction;
             view.lighting.directional.color = snapshot.directionalLight->color;
             view.lighting.directional.intensity = snapshot.directionalLight->intensity;
             view.lighting.ambient = {{1.0f, 1.0f, 1.0f}, 0.12f};
         }
+        else if (previewSun)
+            SagaEngine::Render::Scene::ApplyPreviewSunIfUnlit(view.lighting);
         return view;
     }
 };
@@ -408,6 +416,8 @@ std::optional<std::string> QtRenderHost::Pick(float x, float y, const ViewportCa
     return {};
 }
 void QtRenderHost::SetHighlightedEntity(std::string id) { impl_->highlighted = std::move(id); }
+void QtRenderHost::SetPreviewSunEnabled(bool enabled) noexcept { impl_->previewSun = enabled; }
+bool QtRenderHost::PreviewSunEnabled() const noexcept { return impl_->previewSun; }
 void QtRenderHost::SetOverlayLines(std::vector<TransformGizmoLine> lines)
 { impl_->overlayLines = std::move(lines); }
 void QtRenderHost::DeviceLost()

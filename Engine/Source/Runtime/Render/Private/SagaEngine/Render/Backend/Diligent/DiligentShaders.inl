@@ -504,10 +504,23 @@ struct FullscreenOutput
     float2 UV  : TEXCOORD0;
 };
 
-float3 ToneMapAces(float3 x)
+float3 ToneMapAces(float3 color)
 {
-    // Narkowicz fit of the ACES reference rendering transform.
-    return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+    // Stephen Hill's fit of the ACES reference and output transforms: the
+    // input matrix moves sRGB into the ACES working space, the rational fit
+    // stands in for RRT + ODT, and the output matrix returns to sRGB. It
+    // keeps mid-grey near 0.18 and rolls bright colours towards white.
+    const float3x3 toAces = float3x3(
+        0.59719, 0.35458, 0.04823,
+        0.07600, 0.90834, 0.01566,
+        0.02840, 0.13383, 0.83777);
+    const float3x3 fromAces = float3x3(
+        1.60475, -0.53108, -0.07367,
+        -0.10208, 1.10813, -0.00605,
+        -0.00327, -0.07276, 1.07602);
+    float3 v = mul(toAces, color);
+    v = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081);
+    return saturate(mul(fromAces, v));
 }
 
 float3 AgxContrast(float3 x)

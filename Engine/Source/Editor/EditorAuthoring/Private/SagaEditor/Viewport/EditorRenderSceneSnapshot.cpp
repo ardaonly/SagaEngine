@@ -104,6 +104,7 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
                 snapshot.color = {color.at(0).get<float>(), color.at(1).get<float>(),
                     color.at(2).get<float>()};
                 snapshot.intensity = properties.at("intensity").get<float>();
+                snapshot.castsShadows = properties.value("castsShadows", true);
                 result.snapshot.directionalLight = snapshot;
             }
             catch (const Json::exception&)

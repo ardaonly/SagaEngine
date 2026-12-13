@@ -1134,6 +1134,40 @@ def test_builtin_primitives_need_no_project_asset() -> None:
             item["code"] for item in load(refused / "compile-result.json")["diagnostics"]]
 
 
+def test_material_surface_values_are_optional_and_range_checked() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = copy_starter(root)
+        plain = root / "plain"
+        assert compile_starter(project, plain).returncode == 0
+        plain_hashes = artifact_hashes(plain)
+
+        # Setting them changes only that material; the rest keep their hashes.
+        asset_path = project / "Assets" / "Ground.asset.json"
+        asset = load(asset_path)
+        asset["material"]["metallic"] = 0
+        asset["material"]["roughness"] = 0.9
+        write_json(asset_path, asset)
+        surfaced = root / "surfaced"
+        result = compile_starter(project, surfaced)
+        assert result.returncode == 0, result.stderr + result.stdout
+        surfaced_hashes = artifact_hashes(surfaced)
+        changed = {key for key in plain_hashes if plain_hashes[key] != surfaced_hashes.get(key)}
+        assert changed == {"starter-arena.ground.material"}, changed
+        manifest = load(surfaced / "manifests" / "current.json")
+        entry = next(item for item in manifest["artifacts"]
+                     if item["artifactId"] == "starter-arena.ground.material")
+        payload = load(surfaced / entry["path"])["payload"]
+        assert payload["metallic"] == 0 and payload["roughness"] == 0.9
+
+        asset["material"]["roughness"] = 1.5
+        write_json(asset_path, asset)
+        refused = root / "refused"
+        assert compile_starter(project, refused).returncode != 0
+        assert "Asset.Source.MaterialSurfaceInvalid" in [
+            item["code"] for item in load(refused / "compile-result.json")["diagnostics"]]
+
+
 def run_all() -> None:
     tests = [
         lambda: run_package_transaction_tests(
@@ -1148,6 +1182,7 @@ def run_all() -> None:
         test_duplicate_package_artifact_identity_is_rejected,
         test_starter_content_is_deterministic_across_clean_roots,
         test_builtin_primitives_need_no_project_asset,
+        test_material_surface_values_are_optional_and_range_checked,
         *VISIBLE_SLICE_TESTS,
         test_invalid_scene_does_not_replace_current_manifest,
         test_validate_multiplayer_sandbox_passes,

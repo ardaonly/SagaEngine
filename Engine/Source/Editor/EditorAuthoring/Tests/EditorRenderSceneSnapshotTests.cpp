@@ -18,6 +18,7 @@ TEST(EditorRenderSceneSnapshotTests, BuildsStableHierarchyAndLogicalRenderIdenti
     EXPECT_EQ(result.snapshot.entities[1].sceneEntityId, "door-mesh");
     EXPECT_EQ(result.snapshot.entities[1].meshArtifactId, "starter-arena.door.mesh");
     EXPECT_FLOAT_EQ(result.snapshot.entities[1].worldTransform.position.y, 1.0f);
-    EXPECT_TRUE(result.snapshot.directionalLight.has_value());
+    ASSERT_TRUE(result.snapshot.directionalLight.has_value());
+    EXPECT_TRUE(result.snapshot.directionalLight->castsShadows);
     EXPECT_FALSE(result.snapshot.revisionHash.empty());
 }

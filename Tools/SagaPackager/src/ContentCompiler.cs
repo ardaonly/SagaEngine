@@ -207,7 +207,8 @@ internal static class ContentCompiler
             diagnostics.Add(Error("Asset.Source.MaterialMissing", path, "Asset material must be an object."));
             return;
         }
-        RejectUnknown(material, path + "#material", ["baseColor", "shaderDependency"], diagnostics);
+        RejectUnknown(material, path + "#material",
+            ["baseColor", "metallic", "roughness", "shaderDependency"], diagnostics);
         var color = NumberArray(material, "baseColor", path, diagnostics);
         var shader = String(material, "shaderDependency", path, diagnostics);
         if (color.Count != 4 || shader != "renderer.solid")
@@ -215,6 +216,8 @@ internal static class ContentCompiler
             diagnostics.Add(Error("Asset.Source.MaterialUnsupported", path,
                 "Primitive materials require RGBA baseColor and renderer.solid."));
         }
+        var metallic = OptionalUnitNumber(material, "metallic", path, diagnostics);
+        var roughness = OptionalUnitNumber(material, "roughness", path, diagnostics);
 
         if (!value.TryGetProperty("provenance", out var provenance) || provenance.ValueKind != JsonValueKind.Object)
         {
@@ -251,6 +254,16 @@ internal static class ContentCompiler
             ["baseColor"] = new JsonArray(color.Select(item => JsonValue.Create(item)).ToArray()),
             ["shader"] = shader,
         };
+        // Written only when the source sets them, so existing materials keep
+        // their payload and content hash.
+        if (metallic is double metallicValue)
+        {
+            materialPayload["metallic"] = metallicValue;
+        }
+        if (roughness is double roughnessValue)
+        {
+            materialPayload["roughness"] = roughnessValue;
+        }
         var materialId = assetId + ".material";
         var materialArtifact = Artifact(materialId, "renderer.material", sourceHash, materialPayload,
             new JsonObject { ["author"] = author, ["license"] = license, ["origin"] = origin }, [shader]);
@@ -1173,6 +1186,28 @@ internal static class ContentCompiler
             diagnostics.Add(Error("Content.Schema.FiniteNumberRequired", path + "#" + name,
                 $"{name} must be a finite number."));
             return double.NaN;
+        }
+        return number;
+    }
+
+    /// An optional number from 0 to 1, such as a surface's roughness. Null when absent.
+    private static double? OptionalUnitNumber(JsonElement value, string name, string path,
+        List<SagaProjectKit.Core.ProjectDiagnostic> diagnostics)
+    {
+        if (!value.TryGetProperty(name, out _))
+        {
+            return null;
+        }
+        var number = Number(value, name, path, diagnostics);
+        if (double.IsNaN(number))
+        {
+            return null;
+        }
+        if (number < 0 || number > 1)
+        {
+            diagnostics.Add(Error("Asset.Source.MaterialSurfaceInvalid", path + "#" + name,
+                $"{name} must be a number from 0 to 1."));
+            return null;
         }
         return number;
     }

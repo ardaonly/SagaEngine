@@ -63,12 +63,14 @@ public:
     void BeginFrame() override { ++begins; }
     void Submit(const SagaEngine::Render::Scene::Camera&,
                 const SagaEngine::Render::Scene::RenderView& view) override
-    { draws = view.DrawCount(); }
+    { draws = view.DrawCount(); lighting = view.lighting; environment = view.environment; }
     void EndFrame() override { ++ends; }
     bool initialized = false;
     int shutdowns = 0, begins = 0, ends = 0;
     std::uint32_t lastWidth = 0, lastHeight = 0;
     std::size_t draws = 0;
+    SagaEngine::Render::Scene::RenderLightingData lighting{};
+    SagaEngine::Render::Scene::RenderEnvironmentData environment{};
     std::uint32_t nextMesh = 0, nextMaterial = 0;
 };
 
@@ -103,6 +105,31 @@ TEST(QtRenderHostTests, OwnsOneBackendLifecycleAndDoesNotRenderWhileHidden)
     EXPECT_EQ(host.Status().framesRendered, 2U);
     host.Destroy();
     EXPECT_EQ(host.Status().state, SagaEditor::QtRenderHostState::Destroyed);
+}
+
+TEST(QtRenderHostTests, ShowsTheGameSkyAndAPreviewSunWhenTheSceneHasNone)
+{
+    RecordingBackend* backend = nullptr;
+    SagaEditor::QtRenderHost host([&]
+    {
+        auto instance = std::make_unique<RecordingBackend>();
+        backend = instance.get(); return instance;
+    });
+    ASSERT_TRUE(host.Attach(Surface()));
+    ASSERT_TRUE(host.PreviewSunEnabled());
+    ASSERT_TRUE(host.RequestFrame({}));
+    EXPECT_TRUE(backend->environment.sky.enabled);
+    EXPECT_TRUE(backend->environment.hemisphere.enabled);
+    EXPECT_EQ(backend->environment.post.toneMapper,
+              SagaEngine::Render::Scene::ToneMapper::Aces);
+    EXPECT_TRUE(backend->lighting.directionalEnabled);
+    EXPECT_TRUE(backend->lighting.shadowsEnabled);
+    EXPECT_GT(backend->lighting.directional.intensity, 0.0f);
+
+    host.SetPreviewSunEnabled(false);
+    ASSERT_TRUE(host.RequestFrame({}));
+    EXPECT_FALSE(backend->lighting.directionalEnabled);
+    EXPECT_TRUE(backend->environment.sky.enabled) << "The sky stays: the game always draws it";
 }
 
 TEST(QtRenderHostTests, RejectsUnknownNativeSurfaceAndSupportsDeviceLossState)

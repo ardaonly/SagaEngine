@@ -2,10 +2,12 @@
 /// @file RenderEnvironmentPresets.h
 /// @brief Ready-made environment settings for game views.
 ///
-/// The backend keeps every environment feature off by default so editor
-/// viewports and tests render exactly as before. Games opt in through a
-/// preset; scenes can still override any field afterwards. Shadow cost
-/// (map size, distance) is a quality setting, see RenderQualitySettings.h.
+/// The backend keeps every environment feature off by default so tests
+/// render exactly what they set. The game, the editor viewport and the
+/// Sandbox all start from MakeOutdoorEnvironment(), so a scene looks the
+/// same in each of them; any field can still be overridden afterwards.
+/// Shadow cost (map size, distance) is a quality setting, see
+/// RenderQualitySettings.h.
 
 #pragma once
 
@@ -30,6 +32,30 @@ namespace SagaEngine::Render::Scene
     env.post.toneMapper = ToneMapper::Aces;
     env.post.exposure = 1.0f;
     return env;
+}
+
+/// Stand-in sun for views whose scene has no directional light, such as a
+/// new scene in the editor. It is never written into the scene. Warm
+/// afternoon light from the upper right, so the top, the side and the front
+/// of a box each get a different shade and shadows fall back and left.
+[[nodiscard]] inline DirectionalLightData MakePreviewSun() noexcept
+{
+    DirectionalLightData sun{};
+    sun.direction = ::SagaEngine::Math::Vec3{-0.55f, -0.70f, -0.30f}.Normalized();
+    sun.color = {1.0f, 0.96f, 0.88f};
+    sun.intensity = 2.0f;
+    return sun;
+}
+
+/// Fills `lighting` with the preview sun and turns its shadows on. Leaves
+/// the lighting alone when the view already has a directional light.
+inline void ApplyPreviewSunIfUnlit(RenderLightingData& lighting) noexcept
+{
+    if (lighting.directionalEnabled)
+        return;
+    lighting.directionalEnabled = true;
+    lighting.shadowsEnabled = true;
+    lighting.directional = MakePreviewSun();
 }
 
 } // namespace SagaEngine::Render::Scene

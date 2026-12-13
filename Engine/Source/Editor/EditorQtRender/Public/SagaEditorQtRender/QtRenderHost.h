@@ -90,6 +90,11 @@ public:
     [[nodiscard]] std::optional<std::string> Pick(float pixelX, float pixelY,
                                                    const ViewportCamera& camera) const;
     void SetHighlightedEntity(std::string sceneEntityId);
+    /// When the scene has no directional light, a stand-in sun lights the
+    /// view so new scenes are not black. It is never saved into the scene.
+    /// On by default.
+    void SetPreviewSunEnabled(bool enabled) noexcept;
+    [[nodiscard]] bool PreviewSunEnabled() const noexcept;
     /// Lines drawn over the scene on every frame, in surface pixels, such as
     /// the transform gizmo. An empty list draws nothing.
     void SetOverlayLines(std::vector<TransformGizmoLine> lines);

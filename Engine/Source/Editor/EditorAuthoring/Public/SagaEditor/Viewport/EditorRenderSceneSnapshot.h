@@ -27,6 +27,7 @@ struct EditorDirectionalLightSnapshot
     SagaEngine::Math::Vec3 direction{0.0f, -1.0f, 0.0f};
     SagaEngine::Math::Vec3 color{1.0f, 1.0f, 1.0f};
     float intensity = 1.0f;
+    bool castsShadows = true;
 };
 
 struct EditorRenderSceneSnapshot

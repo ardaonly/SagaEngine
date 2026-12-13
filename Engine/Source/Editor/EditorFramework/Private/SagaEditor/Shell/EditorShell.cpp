@@ -241,6 +241,22 @@ bool EditorShell::Init(EditorHost&                    host,
         }});
     host.GetCommandRegistry().Register({"saga.command.file.exit", "Exit", "File",
         [this] { m_window->Close(); }});
+    host.GetCommandRegistry().Register({"saga.command.viewport.preview_sun",
+        "Preview Sun", "View", [this]
+        {
+            auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
+            if (viewport == nullptr)
+            {
+                m_window->SetStatusMessage("The world viewport is not open.");
+                return;
+            }
+            viewport->SetPreviewSunEnabled(!viewport->PreviewSunEnabled());
+            m_window->SetCommandChecked("saga.command.viewport.preview_sun",
+                                        viewport->PreviewSunEnabled());
+            m_window->SetStatusMessage(viewport->PreviewSunEnabled() ?
+                "Preview sun on: scenes without a sun are lit by a stand-in." :
+                "Preview sun off: scenes without a sun show only the sky.");
+        }});
     // The Qt composition root replaces this with the Customize Editor window;
     // without one, the workspace panel is the place to customize.
     host.GetCommandRegistry().Register({"saga.command.editor.customize",
@@ -676,6 +692,10 @@ void EditorShell::SyncWorkflowCommandState()
         (playActive ? runtimeState != RuntimePlayState::Stopping
                     : m_host->GetProjectReadinessSession().CanPlayOrBuild()));
     m_window->SetPlayActive(playActive);
+    if (const auto* viewport = dynamic_cast<const WorldViewportPanel*>(
+            FindPanel("saga.panel.viewport")))
+        m_window->SetCommandChecked("saga.command.viewport.preview_sun",
+                                    viewport->PreviewSunEnabled());
     setEnabled("saga.command.world.stop",
         runtimeState == RuntimePlayState::Preparing ||
         runtimeState == RuntimePlayState::Starting ||
@@ -1222,6 +1242,8 @@ void EditorShell::BuildDefaultLayout()
         { "Packages",        "saga.command.view.packages",      "",             false },
         { "Gameplay Performance", "saga.command.view.performance_transition", "", false },
         { "Console",         "saga.command.view.console",       "",             false },
+        { "", "", "", true },
+        { "Preview Sun",     "saga.command.viewport.preview_sun", "",           false },
         { "", "", "", true },
         { "Customize Editor…", "saga.command.editor.customize", "Ctrl+,",       false },
     };

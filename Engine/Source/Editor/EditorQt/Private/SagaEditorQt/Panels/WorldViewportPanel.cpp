@@ -193,6 +193,13 @@ public:
         RequestFrame();
     }
 
+    void SetPreviewSun(bool enabled)
+    {
+        host.SetPreviewSunEnabled(enabled);
+        RequestFrame();
+    }
+    bool PreviewSun() const noexcept { return host.PreviewSunEnabled(); }
+
     void BindWorkspace(EditorDocumentWorkspace* value)
     {
         DetachWorkspace(); workspace = value;
@@ -633,4 +640,8 @@ void WorldViewportPanel::SetSelectionManager(SelectionManager* selection) noexce
 { m_impl->surface->BindSelection(selection); }
 void WorldViewportPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
 { m_impl->surface->journal = journal; }
+void WorldViewportPanel::SetPreviewSunEnabled(bool enabled)
+{ m_impl->surface->SetPreviewSun(enabled); }
+bool WorldViewportPanel::PreviewSunEnabled() const noexcept
+{ return m_impl->surface->PreviewSun(); }
 } // namespace SagaEditor

@@ -51,6 +51,12 @@ public:
     /// Where gizmo drags are recorded. Without it the gizmo only draws.
     void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
 
+    // ─── Lighting preview ─────────────────────────────────────────────────────
+    /// Lights scenes that have no directional light with a stand-in sun.
+    /// It is never saved into the scene. On by default.
+    void SetPreviewSunEnabled(bool enabled);
+    [[nodiscard]] bool PreviewSunEnabled() const noexcept;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;

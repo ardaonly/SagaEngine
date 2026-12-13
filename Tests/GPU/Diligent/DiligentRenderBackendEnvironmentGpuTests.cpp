@@ -41,11 +41,31 @@ using Rgb = std::array<float, 3>;
     return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
 }
 
+/// Matrix times column vector, as HLSL mul(matrix, vector) reads it.
+[[nodiscard]] Rgb MulColumn(const float (&m)[3][3], const Rgb& v)
+{
+    Rgb out{};
+    for (int row = 0; row < 3; ++row)
+        out[row] = m[row][0] * v[0] + m[row][1] * v[1] + m[row][2] * v[2];
+    return out;
+}
+
+/// Stephen Hill's fitted ACES, as the tone map shader runs it.
 [[nodiscard]] Rgb CpuAces(Rgb x)
 {
-    for (auto& c : x)
-        c = std::clamp((c * (2.51f * c + 0.03f)) / (c * (2.43f * c + 0.59f) + 0.14f), 0.0f, 1.0f);
-    return x;
+    static constexpr float toAces[3][3] = {{0.59719f, 0.35458f, 0.04823f},
+                                           {0.07600f, 0.90834f, 0.01566f},
+                                           {0.02840f, 0.13383f, 0.83777f}};
+    static constexpr float fromAces[3][3] = {{1.60475f, -0.53108f, -0.07367f},
+                                             {-0.10208f, 1.10813f, -0.00605f},
+                                             {-0.00327f, -0.07276f, 1.07602f}};
+    Rgb v = MulColumn(toAces, x);
+    for (auto& c : v)
+        c = (c * (c + 0.0245786f) - 0.000090537f) / (c * (0.983729f * c + 0.4329510f) + 0.238081f);
+    v = MulColumn(fromAces, v);
+    for (auto& c : v)
+        c = std::clamp(c, 0.0f, 1.0f);
+    return v;
 }
 
 /// Row vector times a row-major 3x3, as HLSL mul(vector, matrix) reads it.
