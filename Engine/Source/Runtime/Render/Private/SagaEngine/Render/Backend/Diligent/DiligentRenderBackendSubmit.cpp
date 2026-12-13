@@ -15,6 +15,7 @@
 /// pass runs, the map size, its reach, the filter width and the size of
 /// the HDR target relative to the back buffer.
 
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
 #include "SagaEngine/Graphics/Backends/Diligent/DiligentFallbackResources.h"
@@ -177,6 +178,7 @@ DrawList BuildDrawList(Impl& impl,
                        const Scene::Camera& camera,
                        const Scene::RenderView& view)
 {
+    SAGA_PROFILE_BLOCK("Render::BuildDrawList");
     DrawList list;
     list.opaque.reserve(view.drawItems.size());
     auto& diag = impl.currentFrameDiagnostics;
@@ -298,6 +300,7 @@ void WriteFrameConstants(Impl& impl,
                          const Scene::RenderEnvironmentData& env,
                          const FrameSetup& setup)
 {
+    SAGA_PROFILE_BLOCK("Render::WriteFrameConstants");
     auto frame = std::make_unique<GpuFrameConstants>();
     Store(frame->viewProj, camera.viewProj);
     Mat4 invViewProj;
@@ -606,6 +609,7 @@ void RenderShadowPass(Impl& impl,
                       const DrawList& list,
                       std::uint64_t frameSerial)
 {
+    SAGA_PROFILE_BLOCK("Render::ShadowPass");
     using namespace Diligent;
     auto& shadow = impl.shadow;
     auto& diag = impl.currentFrameDiagnostics;
@@ -796,6 +800,7 @@ void DrawSceneRecords(Impl& impl,
 
 void RenderSky(Impl& impl, Diligent::IDeviceContext* ctx, const SceneTarget& target)
 {
+    SAGA_PROFILE_BLOCK("Render::SkyPass");
     const FullscreenConstantBinding constants[] = {{"FrameCB", impl.frameCB.RawPtr()}};
     FullscreenPipelineDesc desc{};
     desc.name          = "SkyPSO";
@@ -822,6 +827,7 @@ void RenderToneMapPass(Impl& impl,
                        Diligent::IDeviceContext* ctx,
                        const Scene::PostProcessData& post)
 {
+    SAGA_PROFILE_BLOCK("Render::ToneMapPass");
     BindBackBuffer(impl, ctx);
     {
         Diligent::MapHelper<GpuFloat4> params(
@@ -861,6 +867,7 @@ void RenderToneMapPass(Impl& impl,
 void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
                                    const Scene::RenderView& view)
 {
+    SAGA_PROFILE_BLOCK("Render::Submit");
     if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Context() ||
         !m_Impl->frameCB || !m_Impl->runtime->SwapChain())
     {
@@ -967,10 +974,16 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         ctx->SetScissorRects(0, nullptr, 0, 0);
     }
 
-    DrawSceneRecords(impl, ctx, list.opaque, target, shadowActive, frameSerial);
+    {
+        SAGA_PROFILE_BLOCK("Render::OpaquePass");
+        DrawSceneRecords(impl, ctx, list.opaque, target, shadowActive, frameSerial);
+    }
     if (env.sky.enabled)
         RenderSky(impl, ctx, target);
-    DrawSceneRecords(impl, ctx, list.transparent, target, shadowActive, frameSerial);
+    {
+        SAGA_PROFILE_BLOCK("Render::TransparentPass");
+        DrawSceneRecords(impl, ctx, list.transparent, target, shadowActive, frameSerial);
+    }
 
     if (target.hdr)
         RenderToneMapPass(impl, ctx, env.post);

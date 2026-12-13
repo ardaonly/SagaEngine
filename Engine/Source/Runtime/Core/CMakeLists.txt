@@ -1,4 +1,10 @@
 # SPDX-License-Identifier: MPL-2.0
+# ProfileZones.cpp is the only file that sees Tracy.
+set(_saga_core_profiling_deps)
+if(SAGA_ENABLE_TRACY)
+    list(APPEND _saga_core_profiling_deps Tracy::TracyClient)
+endif()
+
 saga_add_runtime_module(Core
     MODULE_DIR Engine/Source/Runtime/Core
     TARGET SagaEngine
@@ -9,6 +15,7 @@ saga_add_runtime_module(Core
         Private/SagaEngine/Core/Modules/ModuleManager.cpp
         Private/SagaEngine/Core/Modules/ModuleRegistry.cpp
         Private/SagaEngine/Core/Platform/ProcessPaths.cpp
+        Private/SagaEngine/Core/Profiling/ProfileZones.cpp
         Private/SagaEngine/Core/Profiling/Profiler.cpp
         Private/SagaEngine/Core/Subsystem/SubsystemManager.cpp
         Private/SagaEngine/Core/Threading/JobSystem.cpp
@@ -34,6 +41,8 @@ saga_add_runtime_module(Core
         Public/SagaEngine/Core/Threading/SpinLock.h
         Public/SagaEngine/Core/Threading/TaskGraph.h
         Public/SagaEngine/Core/Time/Time.h
+    PRIVATE_DEPS
+        ${_saga_core_profiling_deps}
 )
 
 saga_register_module_tests(Core
@@ -43,6 +52,7 @@ saga_register_module_tests(Core
     LABELS "unit;runtime;core"
     SOURCES
         Tests/ProcessPathsTests.cpp
+        Tests/ProfilerMacrosTests.cpp
         Tests/ProfilerTests.cpp
         Tests/StaticModuleLifecycleTests.cpp
 )

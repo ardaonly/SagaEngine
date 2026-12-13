@@ -5,6 +5,7 @@
 #include "SagaEngine/Render/RenderGraph/RGCompilation.h"
 #include "SagaEngine/Render/RenderGraph/RenderGraph.h"
 
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Graphics/Descs/ResourceDescs.h"
 
 #include <sstream>
@@ -177,6 +178,7 @@ void RenderGraph::Execute(Graphics::GraphicsCommandList& commands,
     {
         if (pass->execute)
         {
+            SAGA_PROFILE_DYNAMIC_BLOCK(pass->debugName.c_str());
             RGPassContext context(
                 pass->debugName,
                 m_lastExecutionSnapshot.executedPassCount,

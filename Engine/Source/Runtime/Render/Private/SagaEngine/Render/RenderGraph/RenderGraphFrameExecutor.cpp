@@ -4,6 +4,8 @@
 
 #include "SagaEngine/Render/RenderGraph/RenderGraphFrameExecutor.h"
 
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
+
 #include <vector>
 
 namespace SagaEngine::Render::RG
@@ -52,6 +54,7 @@ RGFrameExecutionResult RenderGraphFrameExecutor::Execute(
     Graphics::IGraphicsBackend& backend,
     const RGFrameExecutionDesc& desc)
 {
+    SAGA_PROFILE_BLOCK("RenderGraph::Execute");
     RGFrameExecutionResult result{};
     result.attempted = true;
 

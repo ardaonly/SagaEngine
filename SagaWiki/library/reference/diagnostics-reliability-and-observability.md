@@ -96,6 +96,14 @@ Server-oriented reporting can include zone tick duration/overrun, active connect
 
 Operational reporting is not a production observability platform. It does not claim remote collection, durable retention, alert routing, dashboards, SLOs, tracing infrastructure, or secure administrative access.
 
+## Profiling
+
+Scoped timing goes through one macro set in `SagaEngine/Core/Profiling/ProfilerMacros.h`: `SAGA_PROFILE_BLOCK("Name")` for a named scope, `SAGA_PROFILE_FUNCTION()` for the enclosing function, `SAGA_PROFILE_DYNAMIC_BLOCK(name)` when the name is only known at run time (the string must outlive the scope), and `SAGA_PROFILE_FRAME_MARK()` once per presented frame. Call sites never include a profiler vendor header.
+
+Where zones go is a build choice made in `ProfileZones.cpp`. A default build sends them to the in-house `Profiler`, which the Sandbox profiler panel reads. A build configured with the Conan option `with_tracy=True` (CMake `SAGA_ENABLE_TRACY`) sends them to Tracy 0.15 instead and nothing to `Profiler`, so the Sandbox panel stays empty there. Tracy runs on demand: nothing is recorded until a Tracy 0.15 viewer connects. The macros compile to nothing in builds with `NDEBUG` unless `SAGA_ENABLE_PROFILING` or `SAGA_ENABLE_TRACY` is on.
+
+The renderer marks the frame at the end of `EndFrame`, after present, and opens zones for submit, draw-list building, frame constants, the shadow, opaque, sky, transparent and tone-map passes, present, and RenderGraph execution with one zone per pass. These are CPU times for recording work; GPU timings are not measured yet.
+
 ## Logging and cardinality
 
 Logs explain individual events. Metrics summarize bounded dimensions. Traces correlate operations where implemented. Do not place project paths, entity ids, asset keys, query strings, actor ids, or exception messages into unbounded metric labels. Use counters plus sampled diagnostics or bounded top-N reports.
@@ -128,5 +136,6 @@ Current diagnostics do not establish a hosted monitoring product, production inc
 - Make health freshness and degraded/unavailable distinctions explicit.
 - Keep snapshots copied, bounded, and non-owning.
 - Separate logs, metrics, and traces by cardinality needs.
+- Profile through the `SAGA_PROFILE_*` macros, never a profiler API directly.
 - Test partial startup, shutdown, retry, cancellation, and late completion.
 - Do not turn operational report vocabulary into a production service claim.

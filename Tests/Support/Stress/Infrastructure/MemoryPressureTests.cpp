@@ -9,7 +9,7 @@
 #include "SagaEngine/Core/Memory/ArenaAllocator.h"
 #include "SagaEngine/Core/Memory/PoolAllocator.h"
 #include "SagaEngine/Core/Memory/MemoryTracker.h"
-#include "SagaEngine/Core/Profiling/Profiler.h"
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 
 #include <gtest/gtest.h>
 #include <thread>

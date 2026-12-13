@@ -4,7 +4,7 @@
 
 #include "SagaEngine/Resources/ResourceStreamingPipeline.h"
 #include "SagaEngine/Core/Log/Log.h"
-#include "SagaEngine/Core/Profiling/Profiler.h"
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 
 #include <algorithm>
 #include <chrono>
@@ -179,7 +179,7 @@ void ResourceStreamingPipeline::SetResourceLodTarget(
 
 void ResourceStreamingPipeline::Tick(std::uint64_t currentTick, float deltaTimeSec)
 {
-    SAGA_PROFILE_SCOPE("ResourceStreamingPipeline::Tick");
+    SAGA_PROFILE_BLOCK("ResourceStreamingPipeline::Tick");
 
     // Process completion callbacks (main thread only)
     {
@@ -279,7 +279,7 @@ void ResourceStreamingPipeline::WorkerThreadFunc()
             requestQueue_.pop();
         }
 
-        SAGA_PROFILE_SCOPE("StreamWorker::LoadResource");
+        SAGA_PROFILE_BLOCK("StreamWorker::LoadResource");
 
         // Check if already loaded (double-check after dequeue)
         {
@@ -332,7 +332,7 @@ void ResourceStreamingPipeline::WorkerThreadFunc()
 
 void ResourceStreamingPipeline::EnforceMemoryBudget(std::uint64_t currentTick)
 {
-    SAGA_PROFILE_SCOPE("ResourceStreamingPipeline::EnforceMemoryBudget");
+    SAGA_PROFILE_BLOCK("ResourceStreamingPipeline::EnforceMemoryBudget");
 
     while (currentMemoryUsage_ > config_.memoryBudgetBytes)
     {
@@ -390,7 +390,7 @@ bool ResourceStreamingPipeline::EvictLruResource()
 void ResourceStreamingPipeline::UpdateLodTransitions(float deltaTimeSec,
                                                       std::uint64_t currentTick)
 {
-    SAGA_PROFILE_SCOPE("ResourceStreamingPipeline::UpdateLodTransitions");
+    SAGA_PROFILE_BLOCK("ResourceStreamingPipeline::UpdateLodTransitions");
 
     std::unique_lock<std::shared_mutex> lock(resourceMutex_);
 

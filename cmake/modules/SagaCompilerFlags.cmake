@@ -42,11 +42,11 @@ function(saga_apply_compiler_flags target_name)
         $<$<PLATFORM_ID:Windows>:_WIN32_WINNT=0x0601>
     )
 
-    if(SAGA_ENABLE_PROFILING)
+    if(SAGA_ENABLE_PROFILING OR SAGA_ENABLE_TRACY)
         target_compile_definitions(${target_name} PRIVATE SAGA_PROFILING_ENABLED)
-        if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-            target_compile_options(${target_name} PRIVATE /PROFILE)
-        endif()
+    endif()
+    if(SAGA_ENABLE_PROFILING AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+        target_compile_options(${target_name} PRIVATE /PROFILE)
     endif()
     
     if(SAGA_ENABLE_LTO AND CMAKE_BUILD_TYPE STREQUAL "Release")

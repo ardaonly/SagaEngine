@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <SagaEngine/Persistence/EventSourcing/EventLog.h>
 #include <SagaEngine/Core/Log/Log.h>
-#include <SagaEngine/Core/Profiling/Profiler.h>
+#include <SagaEngine/Core/Profiling/ProfilerMacros.h>
 #include <chrono>
 #include <thread>
 #include <condition_variable>
@@ -124,7 +124,7 @@ EventLog::Stats EventLog::GetStatistics() const {
 }
 
 void EventLog::WorkerLoop() {
-    SAGA_PROFILE_SCOPE("EventLog::WorkerLoop");
+    SAGA_PROFILE_BLOCK("EventLog::WorkerLoop");
     std::vector<EventRecord> batch;
     batch.reserve(_config.batchSize);
     auto lastFlush = std::chrono::steady_clock::now();
@@ -175,7 +175,7 @@ void EventLog::WorkerLoop() {
 }
 
 bool EventLog::CommitBatch(std::vector<EventRecord>& batch) {
-    SAGA_PROFILE_SCOPE("EventLog::CommitBatch");
+    SAGA_PROFILE_BLOCK("EventLog::CommitBatch");
     if (!_database->IsHealthy()) return false;
 
     std::vector<uint8_t> buffer;

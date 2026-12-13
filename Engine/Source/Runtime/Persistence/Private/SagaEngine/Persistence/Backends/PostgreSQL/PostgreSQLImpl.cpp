@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Persistence/Backends/PostgreSQL/PostgreSQLImpl.h"
 #include <SagaEngine/Core/Log/Log.h>
-#include <SagaEngine/Core/Profiling/Profiler.h>
+#include <SagaEngine/Core/Profiling/ProfilerMacros.h>
 #include <pqxx/pqxx>
 #include <queue>
 #include <thread>
@@ -139,7 +139,7 @@ PostgreSQLDatabase::~PostgreSQLDatabase() {
 }
 
 bool PostgreSQLDatabase::Initialize() {
-    SAGA_PROFILE_SCOPE("PostgreSQL::Initialize");
+    SAGA_PROFILE_BLOCK("PostgreSQL::Initialize");
 
     if (IsHealthy()) return true;
     _pimpl->shutdown.store(false, std::memory_order_release);
@@ -177,7 +177,7 @@ bool PostgreSQLDatabase::Initialize() {
 }
 
 void PostgreSQLDatabase::Shutdown() {
-    SAGA_PROFILE_SCOPE("PostgreSQL::Shutdown");
+    SAGA_PROFILE_BLOCK("PostgreSQL::Shutdown");
 
     _isHealthy.store(false, std::memory_order_release);
     _pimpl->shutdown.store(true, std::memory_order_release);
@@ -194,7 +194,7 @@ void PostgreSQLDatabase::Shutdown() {
 }
 
 void PostgreSQLDatabase::WriteEntity(const EntitySnapshot& snapshot, DatabaseCallback cb) {
-    SAGA_PROFILE_SCOPE("PostgreSQL::WriteEntity");
+    SAGA_PROFILE_BLOCK("PostgreSQL::WriteEntity");
     
     if (!_isHealthy.load(std::memory_order_acquire)) {
         if (cb) cb(Failure(DatabaseError::NotInitialized, "Database is not initialized"));
@@ -224,7 +224,7 @@ void PostgreSQLDatabase::WriteEntity(const EntitySnapshot& snapshot, DatabaseCal
 }
 
 void PostgreSQLDatabase::ReadEntity(EntityId entityId, EntityReadCallback cb) {
-    SAGA_PROFILE_SCOPE("PostgreSQL::ReadEntity");
+    SAGA_PROFILE_BLOCK("PostgreSQL::ReadEntity");
 
     if (!IsHealthy()) {
         if (cb) cb(Failure(DatabaseError::NotInitialized, "Database is not initialized"), std::nullopt);
@@ -287,7 +287,7 @@ void PostgreSQLDatabase::ReadEntity(EntityId entityId, EntityReadCallback cb) {
 }
 
 void PostgreSQLDatabase::DeleteEntity(EntityId entityId, DatabaseCallback cb) {
-    SAGA_PROFILE_SCOPE("PostgreSQL::DeleteEntity");
+    SAGA_PROFILE_BLOCK("PostgreSQL::DeleteEntity");
 
     if (!IsHealthy()) {
         if (cb) cb(Failure(DatabaseError::NotInitialized, "Database is not initialized"));
@@ -324,7 +324,7 @@ void PostgreSQLDatabase::DeleteEntity(EntityId entityId, DatabaseCallback cb) {
 }
 
 void PostgreSQLDatabase::AppendEvent(const std::string& type, const std::vector<uint8_t>& data, DatabaseCallback cb) {
-    SAGA_PROFILE_SCOPE("PostgreSQL::AppendEvent");
+    SAGA_PROFILE_BLOCK("PostgreSQL::AppendEvent");
 
     if (!IsHealthy()) {
         if (cb) cb(Failure(DatabaseError::NotInitialized, "Database is not initialized"));
@@ -367,7 +367,7 @@ void PostgreSQLDatabase::AppendEvent(const std::string& type, const std::vector<
 }
 
 void PostgreSQLDatabase::ClearTestData(EntityId minId, EntityId maxId) {
-    SAGA_PROFILE_SCOPE("PostgreSQL::ClearTestData");
+    SAGA_PROFILE_BLOCK("PostgreSQL::ClearTestData");
     
     if (!_isHealthy.load(std::memory_order_acquire)) {
         LOG_WARN("PostgreSQL", "Cannot clear test data - database not healthy");
@@ -406,7 +406,7 @@ void PostgreSQLDatabase::ClearTestData(EntityId minId, EntityId maxId) {
 }
 
 void PostgreSQLDatabase::ProcessWriteQueue() {
-    SAGA_PROFILE_SCOPE("PostgreSQL::WorkerThread");
+    SAGA_PROFILE_BLOCK("PostgreSQL::WorkerThread");
     
     while (true) {
         Impl::WriteRequest request;

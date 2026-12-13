@@ -97,5 +97,7 @@ function(saga_init_versioning)
 
     option(SAGA_BUILD_REPRODUCIBLE "Enable reproducible builds" OFF)
     option(SAGA_ENABLE_PROFILING   "Enable profiling"           OFF)
+    option(SAGA_ENABLE_TRACY
+        "Send SAGA_PROFILE_* zones to the Tracy profiler (on demand)" OFF)
     option(SAGA_ENABLE_LTO         "Enable LTO on Release"      OFF)
 endfunction()

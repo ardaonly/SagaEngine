@@ -6,7 +6,7 @@
 #include "SagaEngine/ECS/Component.h"
 #include "SagaEngine/ECS/ComponentRegistry.h"
 #include "SagaEngine/Simulation/WorldState.h"
-#include "SagaEngine/Core/Profiling/Profiler.h"
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Core/Log/Log.h"
 
 #include <gtest/gtest.h>

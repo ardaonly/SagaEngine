@@ -190,6 +190,11 @@ function(saga_create_engine_targets)
         SagaDotnetHost
         ${CMAKE_DL_LIBS}
     )
+    if(SAGA_ENABLE_TRACY)
+        # Only ProfileZones.cpp includes Tracy; the client is linked here
+        # because object-module deps do not reach the aggregate's link.
+        target_link_libraries(SagaEngine PRIVATE Tracy::TracyClient)
+    endif()
 
     # --- SDL Platform Implementation ----------------------------------------
     add_library(SagaPlatformSDL STATIC)

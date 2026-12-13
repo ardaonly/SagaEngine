@@ -40,6 +40,9 @@ class SagaEngineConan(ConanFile):
         self.requires("robin-hood-hashing/3.11.5", override=True)
         self.requires("rapidcheck/cci.20231215")
         self.requires("glm/0.9.9.8")
+        if self.options.with_tracy:
+            # On demand: nothing is recorded until a Tracy viewer connects.
+            self.requires("tracy/0.15.0", options={"on_demand": True})
 
     def build_requirements(self):
         self.tool_requires("cmake/3.28.1")
@@ -54,6 +57,7 @@ class SagaEngineConan(ConanFile):
         "with_server": [True, False],
         "with_editor": [True, False],
         "with_profiling": [True, False],
+        "with_tracy": [True, False],
     }
 
     default_options = {
@@ -65,6 +69,7 @@ class SagaEngineConan(ConanFile):
         "with_server": True,
         "with_editor": True,
         "with_profiling": False,
+        "with_tracy": False,
         "gtest/*:build_gmock": True,
         "qt/*:shared": True,
         "qt/*:qtbase": True,
@@ -102,6 +107,7 @@ class SagaEngineConan(ConanFile):
         tc.variables["SAGA_ENABLE_SERVER"] = self.options.with_server
         tc.variables["SAGA_ENABLE_EDITOR"] = self.options.with_editor
         tc.variables["SAGA_ENABLE_PROFILING"] = self.options.with_profiling
+        tc.variables["SAGA_ENABLE_TRACY"] = self.options.with_tracy
         tc.variables["CMAKE_C_COMPILER_LAUNCHER"] = "sccache"
         tc.variables["CMAKE_CXX_COMPILER_LAUNCHER"] = "sccache"
         tc.variables["SAGA_BUILD_REPRODUCIBLE"] = "ON"

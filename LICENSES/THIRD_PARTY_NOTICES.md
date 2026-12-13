@@ -136,6 +136,16 @@ link or package them. They are not automatically part of the graphics SDK.
 Its notice is required only for artifacts that ship the corresponding compiled
 implementation or source.
 
+## Optional profiling
+
+| Component | Reviewed version | Reported license | Integration |
+|---|---:|---|---|
+| Tracy profiler client | 0.15.0 | BSD-3-Clause | Profiling client, linked only with the Conan option `with_tracy=True` (`SAGA_ENABLE_TRACY`) |
+
+Default builds do not resolve or link Tracy. Its notice is required only for
+artifacts built with that option. The Tracy viewer is a separate upstream
+program and is not redistributed.
+
 ## Test-only dependencies
 
 | Component | Reviewed version | Reported license |
