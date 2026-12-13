@@ -141,7 +141,9 @@ void Comparison::FinishRun()
         m_ids.clear();
         m_steps = 0;
         const Physics::RigidBodyWorldConfig config{
-            static_cast<std::uint32_t>(m_bodies.size()), m_settings.workers};
+            .capacity = static_cast<std::uint32_t>(m_bodies.size()),
+            .workers = m_settings.workers,
+            .collectContactEvents = false}; // Keep the solver comparison independent of telemetry.
         m_jolt = std::make_unique<Physics::RigidBodyWorld>(config);
         for (const auto& desc : m_bodies)
         {

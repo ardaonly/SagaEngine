@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
-#include "SagaEngine/Physics/PhysicsTypes.h"
+#include "SagaEngine/Physics/CollisionEvent.h"
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace SagaEngine::Physics
 {
@@ -13,6 +14,7 @@ struct RigidBodyWorldConfig
     std::uint32_t capacity = 4096; // 1..65536, including static bodies.
     int workers = 0; // 0..32 extra threads in addition to the calling thread.
     float gravity = kDefaultGravity;
+    bool collectContactEvents = true;
 };
 
 /// A snapshot, never a pointer into the solver. Positions refer to the body
@@ -26,6 +28,8 @@ struct BodyState
     Math::Vec3 angularVelocity;
     bool asleep;
     std::uint32_t userData;
+    CollisionFilter filter{};
+    bool isTrigger{};
 };
 
 /// Single-owner rigid body simulation. Link SagaRigidBody with SAGA_ENABLE_JOLT.
@@ -39,13 +43,27 @@ public:
     RigidBodyWorld(const RigidBodyWorld&) = delete;
     RigidBodyWorld& operator=(const RigidBodyWorld&) = delete;
 
-    /// Returns kInvalid for invalid input, exhausted capacity or non-default
-    /// layer masks. Handles never alias a replacement, even across worlds.
+    /// Returns kInvalid for invalid input or exhausted capacity.
+    /// Handles never alias a replacement, even across worlds.
     [[nodiscard]] BodyId AddBody(const RigidBodyDesc& desc);
     bool RemoveBody(BodyId id);
     [[nodiscard]] std::optional<BodyState> GetBody(BodyId id) const;
     [[nodiscard]] std::uint32_t BodyCount() const;
     void OptimizeBroadPhase();
+
+    /// Mutations take effect on the next fixed step. Sensors are sampled at
+    /// discrete steps, including on bodies with continuous solid collision.
+    bool SetCollisionFilter(BodyId id, CollisionFilter filter);
+    bool SetTrigger(BodyId id, bool enabled);
+
+    /// Events from the last Step or all fixed ticks of the last Advance.
+    /// The view remains valid until the next Step or Advance.
+    [[nodiscard]] std::span<const CollisionEvent> GetContactEvents() const noexcept;
+    using ContactListener = std::function<void(const CollisionEvent&)>;
+    /// Invoked after the solver on the caller thread. Body edits are safe.
+    /// Listener changes take effect next tick. Pass {} to detach.
+    /// Returns false if event collection was disabled at construction.
+    bool SetContactListener(ContactListener listener);
 
     /// Teleport, preserving velocity except for a pending kinematic move.
     bool SetTransform(BodyId id, Math::Vec3 position, Math::Quat rotation);
@@ -72,6 +90,7 @@ public:
     int Advance(double seconds, const std::function<void(float)>& beforeStep = {});
 
 private:
+    void Simulate();
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 };

@@ -191,7 +191,7 @@ TEST(RigidBodyWorld, RejectsBadInputsWithoutMutatingTheWorld)
     d.mass = nan;
     EXPECT_EQ(world.AddBody(d), BodyId::kInvalid);
     d = FreeBody();
-    d.collisionMask = 1;
+    d.angularDamping = -1.f;
     EXPECT_EQ(world.AddBody(d), BodyId::kInvalid);
     d = FreeBody();
     d.allowSleep = false;

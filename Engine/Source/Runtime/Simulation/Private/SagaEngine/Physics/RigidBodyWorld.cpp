@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Physics/RigidBodyWorld.h"
+#include "RigidBodyContacts.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
@@ -26,6 +27,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace SagaEngine::Physics
@@ -93,8 +95,7 @@ bool Valid(const RigidBodyDesc& d)
            std::isfinite(d.friction) && d.friction >= 0 &&
            d.restitution >= 0 && d.restitution <= 1 &&
            std::isfinite(d.linearDamping) && d.linearDamping >= 0 &&
-           std::isfinite(d.angularDamping) && d.angularDamping >= 0 &&
-           d.collisionLayer == 1u && d.collisionMask == ~0u;
+           std::isfinite(d.angularDamping) && d.angularDamping >= 0;
 }
 
 JPH::RefConst<JPH::Shape> MakeShape(const CollisionShape& shape)
@@ -133,6 +134,17 @@ BodyId NextHandle()
         ? static_cast<BodyId>(value) : BodyId::kInvalid;
 }
 
+struct StepGuard
+{
+    bool& running;
+    explicit StepGuard(bool& flag) : running(flag)
+    {
+        if (running) throw std::logic_error("Recursive physics step");
+        running = true;
+    }
+    ~StepGuard() { running = false; }
+};
+
 struct Entry
 {
     JPH::BodyID native;
@@ -141,6 +153,7 @@ struct Entry
     bool fixedRotation;
     bool allowSleep;
     bool targeted = false;
+    std::uint64_t changedAt = 0;
 };
 } // namespace
 
@@ -151,6 +164,12 @@ struct RigidBodyWorld::Impl
     std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> filter;
     JPH::TempAllocatorImplWithMallocFallback scratch{16 * 1024 * 1024};
     JPH::JobSystemThreadPool jobs;
+    JPH::RefConst<Detail::LayerFilter> masks = new Detail::LayerFilter();
+    std::unique_ptr<Detail::RigidBodyContacts> contacts;
+    std::vector<CollisionEvent> events;
+    std::shared_ptr<ContactListener> listener;
+    bool running = false;
+    std::uint64_t tick = 0;
     JPH::PhysicsSystem world;
     JPH::BodyInterface& bodies = world.GetBodyInterface();
     std::unordered_map<BodyId, Entry> entries;
@@ -169,6 +188,11 @@ struct RigidBodyWorld::Impl
         world.Init(capacity, 0, std::max(1024u, capacity * 8), std::max(1024u, capacity * 4),
                    layers, *filter, pairs);
         world.SetGravity({0, config.gravity, 0});
+        if (config.collectContactEvents)
+        {
+            contacts = std::make_unique<Detail::RigidBodyContacts>();
+            world.SetContactListener(contacts.get());
+        }
         entries.reserve(capacity);
     }
 
@@ -228,6 +252,8 @@ BodyId RigidBodyWorld::AddBody(const RigidBodyDesc& desc)
     body.mRestitution = desc.restitution;
     body.mFriction = desc.friction;
     body.mIsSensor = desc.isTrigger;
+    body.mCollisionGroup = JPH::CollisionGroup(m_impl->masks.GetPtr(), desc.collisionLayer, desc.collisionMask);
+    body.mCollideKinematicVsNonDynamic = desc.type == BodyType::Kinematic && desc.isTrigger;
     body.mGravityFactor = desc.gravityScale;
     if (moving)
     {
@@ -280,16 +306,60 @@ std::optional<BodyState> RigidBodyWorld::GetBody(BodyId id) const
     const auto q = b.GetRotation();
     return BodyState{e->type, FromJolt(b.GetPosition()), {q.GetX(), q.GetY(), q.GetZ(), q.GetW()},
                      FromJolt(b.GetLinearVelocity()), FromJolt(b.GetAngularVelocity()),
-                     b.IsDynamic() && !b.IsActive(), std::uint32_t(b.GetUserData() >> 32)};
+                     b.IsDynamic() && !b.IsActive(), std::uint32_t(b.GetUserData() >> 32),
+                     Detail::LayerFilter::Read(b.GetCollisionGroup()), b.IsSensor()};
 }
 
 std::uint32_t RigidBodyWorld::BodyCount() const { return std::uint32_t(m_impl->entries.size()); }
 void RigidBodyWorld::OptimizeBroadPhase() { m_impl->world.OptimizeBroadPhase(); }
 
+bool RigidBodyWorld::SetCollisionFilter(BodyId id, CollisionFilter filter)
+{
+    auto* entry = m_impl->Find(id);
+    if (!entry) return false;
+    const JPH::CollisionGroup group(m_impl->masks.GetPtr(), filter.layer, filter.mask);
+    if (m_impl->bodies.GetCollisionGroup(entry->native) == group) return true;
+    m_impl->bodies.SetCollisionGroup(entry->native, group);
+    m_impl->bodies.InvalidateContactCache(entry->native);
+    entry->changedAt = m_impl->tick + 1;
+    m_impl->WakeNeighbours(*entry);
+    return true;
+}
+
+bool RigidBodyWorld::SetTrigger(BodyId id, bool enabled)
+{
+    auto* entry = m_impl->Find(id);
+    if (!entry) return false;
+    if (m_impl->bodies.IsSensor(entry->native) == enabled) return true;
+    {
+        JPH::BodyLockWrite lock(m_impl->world.GetBodyLockInterface(), entry->native);
+        lock.GetBody().SetIsSensor(enabled);
+        if (entry->type == BodyType::Kinematic)
+            lock.GetBody().SetCollideKinematicVsNonDynamic(enabled);
+    }
+    m_impl->bodies.InvalidateContactCache(entry->native);
+    entry->changedAt = m_impl->tick + 1;
+    m_impl->WakeNeighbours(*entry);
+    return true;
+}
+
+std::span<const CollisionEvent> RigidBodyWorld::GetContactEvents() const noexcept
+{
+    return m_impl->events;
+}
+
+bool RigidBodyWorld::SetContactListener(ContactListener listener)
+{
+    if (!m_impl->contacts) return false;
+    m_impl->listener = listener ? std::make_shared<ContactListener>(std::move(listener)) : nullptr;
+    return true;
+}
+
 bool RigidBodyWorld::SetTransform(BodyId id, Vec3 position, Quat rotation)
 {
     auto* e = m_impl->Find(id);
     if (!e || !position.IsFinite() || !ValidRotation(rotation)) return false;
+    e->changedAt = m_impl->tick + 1;
     m_impl->StopTarget(*e);
     m_impl->WakeNeighbours(*e);
     m_impl->bodies.SetPositionAndRotation(e->native, JPH::RVec3(ToJolt(position)),
@@ -305,6 +375,7 @@ bool RigidBodyWorld::SetShape(BodyId id, const CollisionShape& shape)
     if (!e) return false;
     const auto native = MakeShape(shape);
     if (!native) return false;
+    e->changedAt = m_impl->tick + 1;
     m_impl->StopTarget(*e);
     m_impl->WakeNeighbours(*e);
     m_impl->bodies.SetShape(e->native, native.GetPtr(), false, JPH::EActivation::DontActivate);
@@ -422,16 +493,40 @@ bool RigidBodyWorld::SleepBody(BodyId id)
 
 void RigidBodyWorld::Step()
 {
+    StepGuard guard(m_impl->running);
+    m_impl->events.clear();
+    Simulate();
+}
+
+void RigidBodyWorld::Simulate()
+{
+    ++m_impl->tick;
     const auto error = m_impl->world.Update(float(FixedSeconds), 1, &m_impl->scratch, &m_impl->jobs);
     for (BodyId id : m_impl->targets)
         if (auto* e = m_impl->Find(id)) m_impl->StopTarget(*e);
     m_impl->targets.clear();
     if (error != JPH::EPhysicsUpdateError::None)
+    {
+        if (m_impl->contacts) m_impl->contacts->Discard();
         throw std::runtime_error("Rigid body update exceeded pair or contact capacity");
+    }
+    if (!m_impl->contacts) return;
+    const auto begin = m_impl->events.size();
+    m_impl->contacts->Finish(m_impl->tick, [this](BodyId id) {
+        const auto* entry = m_impl->Find(id);
+        return entry && entry->changedAt < m_impl->tick && !m_impl->bodies.IsActive(entry->native);
+    }, m_impl->events);
+
+    // Keep this listener alive even if it detaches itself or removes bodies.
+    if (auto listener = m_impl->listener)
+        for (auto i = begin; i < m_impl->events.size(); ++i)
+            (*listener)(m_impl->events[i]);
 }
 
 int RigidBodyWorld::Advance(double seconds, const std::function<void(float)>& beforeStep)
 {
+    StepGuard guard(m_impl->running);
+    m_impl->events.clear();
     if (!std::isfinite(seconds) || seconds <= 0) return 0;
     m_impl->accumulator += std::min(seconds, 0.25);
     int count = 0;
@@ -439,7 +534,7 @@ int RigidBodyWorld::Advance(double seconds, const std::function<void(float)>& be
     {
         if (beforeStep) beforeStep(float(FixedSeconds));
         m_impl->accumulator -= FixedSeconds;
-        Step();
+        Simulate();
         ++count;
     }
     return count;

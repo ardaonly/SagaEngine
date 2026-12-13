@@ -37,13 +37,18 @@ if(SAGA_ENABLE_JOLT)
         PUBLIC_DEPS SagaEngine
         SOURCES
             Public/SagaEngine/Physics/RigidBodyWorld.h
+            Public/SagaEngine/Physics/CollisionEvent.h
+            Private/SagaEngine/Physics/RigidBodyContacts.h
+            Private/SagaEngine/Physics/RigidBodyContacts.cpp
             Private/SagaEngine/Physics/RigidBodyWorld.cpp
     )
     saga_register_module_tests(RigidBody
         MODULE_DIR Engine/Source/Runtime/Simulation
         LINK_TARGET SagaRigidBody
         LABELS "unit;runtime;physics"
-        SOURCES Tests/RigidBodyWorldTests.cpp
+        SOURCES
+            Tests/RigidBodyWorldTests.cpp
+            Tests/CollisionEventTests.cpp
     )
 endif()
 
