@@ -111,6 +111,7 @@ private:
     // ── Input ─────────────────────────────────────────────────────────────────
 
     SagaEngine::Input::InputManager m_inputManager;
+    SandboxInput* m_input = nullptr;
     ::SagaEngine::Math::Vec3 m_cameraEye = m_camPos;
     ::SagaEngine::Math::Vec3 m_cameraVelocity{};
     bool m_smoothCamera = false;

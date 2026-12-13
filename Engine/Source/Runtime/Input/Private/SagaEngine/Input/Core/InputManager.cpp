@@ -16,6 +16,7 @@
 #include "SagaEngine/Input/Core/DeviceRegistry.h"
 #include "SagaEngine/Input/Devices/KeyboardDevice.h"
 #include "SagaEngine/Input/Devices/MouseDevice.h"
+#include <utility>
 
 namespace SagaEngine::Input
 {
@@ -99,6 +100,19 @@ void InputManager::Update(uint32_t tick)
     // 1. Poll raw events from platform backend.
     m_rawFrame.frameIndex = tick;
     m_backend->PollRawEvents(m_rawFrame);
+    ProcessFrame(tick);
+}
+
+void InputManager::ConsumeFrame(RawInputFrame& frame)
+{
+    m_rawFrame.Clear();
+    if (!m_rawFrame.desktopOrder) m_rawFrame.desktopOrder.emplace();
+    std::swap(m_rawFrame, frame);
+    ProcessFrame(m_rawFrame.frameIndex);
+}
+
+void InputManager::ProcessFrame(uint32_t tick)
+{
 
     // 2. Handle hotplug (gamepad connect/disconnect).
     m_registry->ProcessConnectionEvents(m_rawFrame);

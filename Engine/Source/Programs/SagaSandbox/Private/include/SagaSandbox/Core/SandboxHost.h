@@ -25,6 +25,7 @@
 #pragma once
 
 #include "SagaSandbox/Core/ScenarioManager.h"
+#include "SagaSandbox/Core/SandboxInput.h"
 #include "SagaSandbox/Core/SandboxConfig.h"
 #include <SagaEngine/Core/Application/Application.h>
 #include <SagaEngine/Platform/IWindow.h>
@@ -77,8 +78,8 @@ private:
     /// Tear down ImGui backend.
     void ShutdownImGui();
 
-    /// Begin a new ImGui frame, tick HUD and scenario UI, then render.
-    void TickImGui(float dt);
+    /// Draw the HUD after scene and game UI submission.
+    void RenderImGui(float dt);
 
     /// Initialise the Diligent render backend from the current IWindow.
     /// Delegates OS-native handle extraction to IWindow::GetOSNativeHandle().
@@ -111,7 +112,7 @@ private:
     uint64_t                   m_tickCounter    = 0;
     float                      m_fpsAccumulator = 0.0f;
     int                        m_fpsFrameCount  = 0;
-    bool                       m_hudKeyDown = false;
+    SandboxInput               m_input;
     bool                       m_imguiReady     = false;
     bool                       m_imguiGpuReady  = false;
 };

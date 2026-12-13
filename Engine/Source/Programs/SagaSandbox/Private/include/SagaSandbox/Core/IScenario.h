@@ -35,6 +35,7 @@ namespace Saga { struct WindowMetrics; }
 
 namespace SagaSandbox
 {
+struct SandboxInput;
 
 // ─── Scenario Context ────────────────────────────────────────────────────────
 
@@ -52,6 +53,8 @@ struct ScenarioContext
     const Saga::WindowMetrics* metrics = nullptr;
     /// False for the entire poll containing a focus loss, including same-poll regain.
     const bool* inputFocused = nullptr;
+    /// One window poll shared by the HUD and the active scenario.
+    SandboxInput* input = nullptr;
 };
 
 // ─── Scenario Metadata ────────────────────────────────────────────────────────

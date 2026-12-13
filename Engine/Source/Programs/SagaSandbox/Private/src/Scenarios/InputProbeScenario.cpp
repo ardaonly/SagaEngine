@@ -6,9 +6,7 @@
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 
 #include <SagaEngine/Core/Log/Log.h>
-#include <SagaEngine/Input/Backends/IPlatformInputBackend.h>
-#include <SagaEngine/Input/Devices/KeyboardDevice.h>
-#include <SagaEngine/Input/Devices/MouseDevice.h>
+#include "SagaSandbox/Core/SandboxInput.h"
 #include <SagaEngine/Input/Commands/InputCommandSerializer.h>
 
 namespace SagaSandbox
@@ -36,20 +34,7 @@ bool InputProbeScenario::OnInit()
 {
     LOG_INFO(kTag, "Initialising input probe…");
 
-    auto backend = SagaEngine::Platform::CreateSDLInputBackend();
-    m_inputManager.SetBackend(std::move(backend));
-
-    if (!m_inputManager.Initialize())
-    {
-        LOG_ERROR(kTag, "InputManager failed to initialise.");
-        return false;
-    }
-
-    // Register keyboard and mouse devices
-    m_inputManager.RegisterDevice(
-        SagaEngine::Input::MakeKeyboardDevice(1));
-    m_inputManager.RegisterDevice(
-        SagaEngine::Input::MakeMouseDevice(2));
+    if (!m_input || !m_input->InitializeGameplay(m_inputManager)) return false;
 
     using namespace SagaEngine::Input;
     auto gameplay = std::make_shared<InputActionMap>("Gameplay");
@@ -119,7 +104,7 @@ void InputProbeScenario::OnUpdate(float, uint64_t tick)
 
 void InputProbeScenario::SampleInput(uint64_t tick)
 {
-    m_inputManager.Update(static_cast<uint32_t>(tick));
+    m_input->ConsumeGameplay(m_inputManager);
 
     const auto& frame = m_inputManager.GetCurrentFrame();
 

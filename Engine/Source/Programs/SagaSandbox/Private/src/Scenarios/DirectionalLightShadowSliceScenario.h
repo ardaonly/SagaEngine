@@ -78,6 +78,7 @@ private:
     std::vector<CubeInstance> m_cubes;
 
     SagaEngine::Input::InputManager m_inputManager;
+    SandboxInput* m_input = nullptr;
     bool m_cursorLocked = true;
     bool m_shadowsEnabled = true;
     ::SagaEngine::Math::Vec3 m_cameraPosition{0.0f, 2.4f, 7.0f};

@@ -19,6 +19,10 @@ saga_add_program(SagaSandbox
     TARGET SagaSandboxLib
     SOURCES
         Private/include/SagaSandbox/Core/IScenario.h
+        Private/include/SagaSandbox/Core/SandboxInput.h
+        Private/src/Core/SandboxInput.cpp
+        Private/include/SagaSandbox/UI/DebugInput.h
+        Private/src/UI/DebugInput.cpp
         Private/include/SagaSandbox/Core/SandboxConfig.h
         Private/include/SagaSandbox/Core/SandboxHost.h
         Private/include/SagaSandbox/Core/ScenarioManager.h

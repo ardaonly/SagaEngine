@@ -48,6 +48,7 @@ public:
         return kDescriptor;
     }
 
+    void OnAttach(const ScenarioContext& ctx) override { m_input = ctx.input; }
     [[nodiscard]] bool OnInit()                          override;
     void               OnUpdate(float dt, uint64_t tick) override;
     void               OnShutdown()                      override;
@@ -66,6 +67,7 @@ private:
     // ── State ─────────────────────────────────────────────────────────────────
 
     SagaEngine::Input::InputManager        m_inputManager;
+    SandboxInput* m_input = nullptr;
     SagaEngine::Input::InputCommandBuffer  m_commandBuffer;
 
     uint32_t                               m_sequenceCounter = 0;

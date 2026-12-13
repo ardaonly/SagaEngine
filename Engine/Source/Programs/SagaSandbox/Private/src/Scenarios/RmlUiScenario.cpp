@@ -7,7 +7,7 @@
 #include <SagaEngine/Render/Backend/RenderBackendFactory.h>
 #include <SagaEngine/UI/RuntimeUiBootstrapper.h>
 #include <SagaEngine/UI/UiBackendFactory.h>
-#include <SagaEngine/Input/Backends/IPlatformInputBackend.h>
+#include "SagaSandbox/Core/SandboxInput.h"
 #include <imgui.h>
 
 #include <algorithm>
@@ -74,6 +74,7 @@ public:
 
     void OnAttach(const ScenarioContext& ctx) override
     {
+        input_ = ctx.input;
         metrics_ = ctx.metrics;
         focused_ = ctx.inputFocused;
         if (!metrics_) return;
@@ -128,15 +129,7 @@ public:
             !Bind("input", "contrast", Event::Click, Action::EmitNamedAction, "") ||
             !Bind("input", "text", Event::TextChanged, Action::EmitNamedAction, ""))
             return false;
-        input_ = SagaEngine::Platform::CreateSDLInputBackend();
-        if (!input_ || !input_->Initialize())
-        {
-            LOG_ERROR("RmlUiScenario", "Could not initialize Saga input.");
-            return false;
-        }
-        // Discard the launcher click and stale keys before the menu opens.
-        input_->PollRawEvents(frame_);
-        frame_.desktopOrder.emplace();
+        if (!input_) return false;
         if (!ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu")).Succeeded())
             return false;
         ui_->Update(0);
@@ -146,7 +139,6 @@ public:
     void OnUpdate(float dt, uint64_t) override
     {
         if (!ui_) return;
-        input_->PollRawEvents(frame_);
         const bool active = metrics_->Drawable() && (!focused_ || *focused_);
         if (active && preview_.Refresh(*metrics_))
         {
@@ -156,12 +148,8 @@ public:
         UI::UiInputFrameOptions options;
         options.mapping = preview_.mapping;
         options.focused = active;
-        if (ImGui::GetCurrentContext())
-        {
-            const auto& debug = ImGui::GetIO();
-            options.hostMouse = debug.WantCaptureMouse;
-            options.hostKeyboard = debug.WantCaptureKeyboard || debug.WantTextInput;
-        }
+        options.hostMouse = input_->mouseCaptured;
+        options.hostKeyboard = input_->keyboardCaptured;
         options.shortcut = [this](Input::KeyCode key)
         {
             if (key == Input::KeyCode::F1) return true; // Host HUD toggle.
@@ -172,8 +160,8 @@ public:
                 (void)ui_->NavigateBack();
             return true;
         };
-        const auto& routed = ui_->RouteInputFrame(frame_, options);
-        input_->SetTextInputEnabled(routed.wantsTextInput);
+        const auto& routed = ui_->RouteInputFrame(input_->frame, options);
+        input_->runtimeText = routed.wantsTextInput;
         if (routed.dispatchFailures)
             LOG_WARN("RmlUiScenario", "%zu input dispatch failures.", routed.dispatchFailures);
         const auto& capture = ui_->InputRouter().CaptureState();
@@ -246,8 +234,7 @@ public:
 
     void OnShutdown() override
     {
-        if (input_) input_->Shutdown();
-        input_.reset();
+        input_ = nullptr;
         settingsOpen_ = false;
         focused_ = nullptr;
         ui_.reset();
@@ -295,8 +282,7 @@ private:
         else LOG_WARN("RmlUiScenario", "%s", result.message.c_str());
     }
 
-    std::unique_ptr<SagaEngine::Platform::IPlatformInputBackend> input_;
-    Input::RawInputFrame frame_;
+    SandboxInput* input_ = nullptr;
     const Saga::WindowMetrics* metrics_ = nullptr;
     RuntimeUiPreview preview_;
     std::unique_ptr<BorrowedOverlay> overlay_;

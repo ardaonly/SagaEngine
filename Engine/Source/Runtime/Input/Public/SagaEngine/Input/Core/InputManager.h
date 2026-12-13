@@ -28,8 +28,8 @@
 ///   - Any gameplay simulation code
 ///
 /// Thread safety:
-///   Update() must be called from the input thread (main thread in most engines).
-///   GetCurrentFrame() returns a const reference valid until next Update().
+///   Update() and ConsumeFrame() run on the input thread.
+///   GetCurrentFrame() returns a const reference valid until the next tick.
 ///   If the game thread reads the frame, protect with a frame copy or double buffer.
 
 #include "SagaEngine/Input/Core/DeviceRegistry.h"
@@ -91,14 +91,18 @@ public:
 
     // Per-frame update
 
-    /// Core method. Must be called once per simulation tick.
+    /// Poll the owned backend. Use either Update or ConsumeFrame once per tick.
     /// @param tick  Current simulation tick number (for stamping events).
     void Update(uint32_t tick);
+
+    /// Consume a frame already polled by a host. No backend is required.
+    /// Ownership transfers to the manager. The caller can reuse the emptied buffers.
+    void ConsumeFrame(RawInputFrame& frame);
 
     // Output
 
     /// Returns the GameplayInputFrame for the most recent tick.
-    /// Valid until the next call to Update().
+    /// Valid until the next Update() or ConsumeFrame().
     [[nodiscard]] const GameplayInputFrame& GetCurrentFrame() const noexcept
     {
         return m_currentFrame;
@@ -131,6 +135,8 @@ public:
     [[nodiscard]] bool IsBackendReady() const noexcept { return m_initialized; }
 
 private:
+    void ProcessFrame(uint32_t tick);
+
     /// Merge all device states into m_mergedState.
     void MergeDeviceStates();
 

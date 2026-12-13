@@ -196,6 +196,7 @@
         "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxDiagnosticMigrationTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxImGuiOverlayTokenTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxSwissThemeTests.cpp"
+        "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxInputTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/PlayableRenderSliceTests.cpp"
     )
     set(SAGA_RUNTIME_HOST_UNIT_TEST_SOURCE

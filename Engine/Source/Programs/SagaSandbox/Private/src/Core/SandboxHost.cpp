@@ -24,7 +24,9 @@
 #include <SagaEngine/Render/Scene/RenderView.h>
 
 #include <imgui.h>
-#include <SDL2/SDL.h>
+#include "SagaSandbox/UI/DebugInput.h"
+#include <chrono>
+#include <thread>
 
 #include <cstdio>
 #include <string>
@@ -76,6 +78,15 @@ void SandboxHost::OnInit()
     ctx.requestClose  = [this]() { RequestClose(); };
     if (!m_config.headless)
     {
+        m_input.platform = SagaEngine::Platform::CreateSDLInputBackend();
+        if (!m_input.platform || !m_input.platform->Initialize())
+        {
+            LOG_ERROR(kTag, "Could not initialize Sandbox input.");
+            m_input.platform.reset();
+            RequestClose();
+            return;
+        }
+        ctx.input = &m_input;
         ctx.metrics = &m_metrics;
         ctx.inputFocused = &m_inputFocused;
         if (auto* window = GetWindow())
@@ -134,7 +145,29 @@ void SandboxHost::OnUpdate()
     // ── Scenarios ─────────────────────────────────────────────────────────────
     m_inputFocused = m_windowFocused && !m_focusLost;
     m_focusLost = false;
+    const bool debugFrame = drawable && m_imguiReady && m_imguiGpuReady && m_debugHud;
+    if (m_input.platform)
+    {
+        m_input.Poll(static_cast<std::uint32_t>(m_tickCounter));
+        if (debugFrame)
+            BeginDebugFrame(m_input, *m_debugHud, m_metrics, dt, m_inputFocused);
+        else if (m_imguiReady)
+        {
+            auto& io = ImGui::GetIO();
+            io.ClearEventsQueue();
+            io.ClearInputMouse();
+            io.ClearInputKeys();
+        }
+        if (!m_inputFocused || !drawable || m_scenarioManager.IsSwitchPending())
+        {
+            m_input.frame.Clear();
+            m_input.keyboardCaptured = m_input.mouseCaptured = true;
+        }
+    }
     m_scenarioManager.Update(dt, m_tickCounter);
+    if (m_input.platform)
+        m_input.platform->SetTextInputEnabled(m_inputFocused && drawable &&
+                                             (m_input.debugText || m_input.runtimeText));
 
     // ── Scenario-driven render submission ────────────────────────────────────
     if (drawable)
@@ -147,8 +180,8 @@ void SandboxHost::OnUpdate()
     }
 
     // ── ImGui overlay (rendered after scene, before Present) ───────────────
-    if (drawable && m_imguiReady && m_imguiGpuReady)
-        TickImGui(dt);
+    if (debugFrame)
+        RenderImGui(dt);
 
     // ── GPU frame end ─────────────────────────────────────────────────────────
     if (drawable)
@@ -161,7 +194,7 @@ void SandboxHost::OnUpdate()
     // Without a GPU swapchain there is no vsync-backed Present() to pace the
     // loop. Keep fallback/no-GPU mode from busy-spinning at millions of FPS.
     if (!m_config.headless && !drawable)
-        SDL_Delay(16);
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
 }
 
 void SandboxHost::OnShutdown()
@@ -170,6 +203,11 @@ void SandboxHost::OnShutdown()
 
     if (auto* window = GetWindow()) window->SetOnFocusChanged({});
     m_scenarioManager.Shutdown();
+    if (m_input.platform)
+    {
+        m_input.platform->Shutdown();
+        m_input.platform.reset();
+    }
 
     if (!m_config.headless && m_imguiReady)
     {
@@ -360,35 +398,8 @@ void SandboxHost::ShutdownImGui()
     LOG_INFO(kTag, "ImGui shut down.");
 }
 
-void SandboxHost::TickImGui(float dt)
+void SandboxHost::RenderImGui(float dt)
 {
-    ImGuiIO& io = ImGui::GetIO();
-
-    // Update display size every frame (handles resize).
-    auto* window = GetWindow();
-    if (window)
-    {
-        io.DisplaySize = ImVec2(static_cast<float>(m_metrics.width),
-                                static_cast<float>(m_metrics.height));
-        io.DisplayFramebufferScale = ImVec2(m_metrics.ScaleX(), m_metrics.ScaleY());
-        io.DeltaTime     = dt > 0.0f ? dt : (1.0f / 60.0f);
-    }
-
-    // ── Feed SDL mouse state to ImGui ────────────────────────────────────────
-    int mx = 0, my = 0;
-    const Uint32 buttons = SDL_GetMouseState(&mx, &my);
-    io.MousePos    = ImVec2(static_cast<float>(mx), static_cast<float>(my));
-    io.MouseDown[0] = (buttons & SDL_BUTTON_LMASK) != 0;
-    io.MouseDown[1] = (buttons & SDL_BUTTON_RMASK) != 0;
-    io.MouseDown[2] = (buttons & SDL_BUTTON_MMASK) != 0;
-
-    // Same snapshot as the existing ImGui mouse adapter, no second event pump.
-    const bool hudKey = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_F1] != 0;
-    if (hudKey && !m_hudKeyDown && m_debugHud) m_debugHud->CycleMode();
-    m_hudKeyDown = hudKey;
-    ImGui::NewFrame();
-
-    // ── Render HUD (scenario picker, panels, overlays) ────────────────────────
     if (m_debugHud && m_debugHud->IsVisible())
     {
         m_debugHud->Render(dt, m_tickCounter);

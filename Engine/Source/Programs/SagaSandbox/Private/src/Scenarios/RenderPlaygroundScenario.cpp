@@ -11,9 +11,7 @@
 #include <SagaEngine/Animation/AnimationClip.h>
 #include <SagaEngine/Animation/PoseEvaluator.h>
 #include <SagaEngine/Core/Log/Log.h>
-#include <SagaEngine/Input/Backends/IPlatformInputBackend.h>
-#include <SagaEngine/Input/Devices/KeyboardDevice.h>
-#include <SagaEngine/Input/Devices/MouseDevice.h>
+#include "SagaSandbox/Core/SandboxInput.h"
 #include <SagaEngine/Render/Materials/MeshAsset.h>
 #include <SagaEngine/Render/Materials/Material.h>
 #include <SagaEngine/Math/Quat.h>
@@ -299,6 +297,7 @@ float HashFloat(uint32_t seed)
 void RenderPlaygroundScenario::OnAttach(const ScenarioContext& ctx)
 {
     m_backend      = ctx.renderBackend;
+    m_input = ctx.input;
     m_requestClose = ctx.requestClose;
 }
 
@@ -313,16 +312,7 @@ bool RenderPlaygroundScenario::OnInit()
     }
 
     // ── Input ────────────────────────────────────────────────────────────────
-    auto backend = SagaEngine::Platform::CreateSDLInputBackend();
-    m_inputManager.SetBackend(std::move(backend));
-    if (!m_inputManager.Initialize())
-    {
-        LOG_ERROR(kTag, "InputManager init failed.");
-        return false;
-    }
-    m_inputManager.RegisterDevice(Input::MakeKeyboardDevice(1));
-    m_inputManager.RegisterDevice(Input::MakeMouseDevice(2));
-    m_inputManager.SetCursorLocked(true);
+    if (!m_input || !m_input->InitializeGameplay(m_inputManager)) return false;
 
     // ── Playable slice resources (cube mesh, checker texture, material) ─────
     auto playableResources =
@@ -483,12 +473,13 @@ bool RenderPlaygroundScenario::OnInit()
     }
 
     LOG_INFO(kTag, "Render playground ready: %zu scene objects.", m_objects.size());
+    m_input->platform->SetCursorLocked(true);
     return true;
 }
 
-void RenderPlaygroundScenario::OnUpdate(float dt, uint64_t tick)
+void RenderPlaygroundScenario::OnUpdate(float dt, uint64_t /*tick*/)
 {
-    m_inputManager.Update(static_cast<uint32_t>(tick));
+    m_input->ConsumeGameplay(m_inputManager);
 
     const auto& state = m_inputManager.GetMergedState();
     const auto& kb    = state.keyboard;
@@ -500,7 +491,7 @@ void RenderPlaygroundScenario::OnUpdate(float dt, uint64_t tick)
     if (kb.WasJustPressed(Input::KeyCode::Tab))
     {
         m_cursorLocked = !m_cursorLocked;
-        m_inputManager.SetCursorLocked(m_cursorLocked);
+        m_input->platform->SetCursorLocked(m_cursorLocked);
     }
 
     if (m_cursorLocked)
@@ -731,7 +722,7 @@ void RenderPlaygroundScenario::OnShutdown()
     m_armTex       = TextureHandle::kInvalid;
     m_objects.clear();
 
-    m_inputManager.SetCursorLocked(false);
+    m_input->platform->SetCursorLocked(false);
     m_inputManager.Shutdown();
     LOG_INFO(kTag, "Render playground shut down.");
 }

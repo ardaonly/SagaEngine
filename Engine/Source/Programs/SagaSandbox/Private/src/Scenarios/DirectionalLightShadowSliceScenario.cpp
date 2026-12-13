@@ -6,9 +6,7 @@
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 
 #include <SagaEngine/Core/Log/Log.h>
-#include <SagaEngine/Input/Backends/IPlatformInputBackend.h>
-#include <SagaEngine/Input/Devices/KeyboardDevice.h>
-#include <SagaEngine/Input/Devices/MouseDevice.h>
+#include "SagaSandbox/Core/SandboxInput.h"
 #include <SagaEngine/Math/Quat.h>
 #include <SagaEngine/Render/Materials/MeshAsset.h>
 #include <SagaEngine/Render/Scene/Camera.h>
@@ -179,6 +177,7 @@ MaterialRuntime BuildLitMaterial(std::uint64_t id, TextureHandle albedo)
 void DirectionalLightShadowSliceScenario::OnAttach(const ScenarioContext& ctx)
 {
     m_backend = ctx.renderBackend;
+    m_input = ctx.input;
     m_requestClose = ctx.requestClose;
 }
 
@@ -191,16 +190,7 @@ bool DirectionalLightShadowSliceScenario::OnInit()
         return false;
     }
 
-    auto inputBackend = SagaEngine::Platform::CreateSDLInputBackend();
-    m_inputManager.SetBackend(std::move(inputBackend));
-    if (!m_inputManager.Initialize())
-    {
-        LOG_ERROR(kTag, "InputManager init failed.");
-        return false;
-    }
-    m_inputManager.RegisterDevice(Input::MakeKeyboardDevice(1));
-    m_inputManager.RegisterDevice(Input::MakeMouseDevice(2));
-    m_inputManager.SetCursorLocked(true);
+    if (!m_input || !m_input->InitializeGameplay(m_inputManager)) return false;
 
     m_cubeMesh = m_backend->CreateMesh(BuildCubeMeshAsset());
     m_groundMesh = m_backend->CreateMesh(BuildGroundMeshAsset());
@@ -236,13 +226,14 @@ bool DirectionalLightShadowSliceScenario::OnInit()
         {{0.9f, 0.45f, 2.0f}, {0.8f, 0.8f, 0.8f}, m_cubeMaterialB, 0.0f, -0.45f, false},
     };
 
+    m_input->platform->SetCursorLocked(true);
     return true;
 }
 
-void DirectionalLightShadowSliceScenario::OnUpdate(float dt, uint64_t tick)
+void DirectionalLightShadowSliceScenario::OnUpdate(float dt, uint64_t /*tick*/)
 {
     m_time += dt;
-    m_inputManager.Update(static_cast<std::uint32_t>(tick));
+    m_input->ConsumeGameplay(m_inputManager);
     const auto& state = m_inputManager.GetMergedState();
     const auto& kb = state.keyboard;
     const auto& mouse = state.mouse;
@@ -252,7 +243,7 @@ void DirectionalLightShadowSliceScenario::OnUpdate(float dt, uint64_t tick)
     if (kb.WasJustPressed(Input::KeyCode::Tab))
     {
         m_cursorLocked = !m_cursorLocked;
-        m_inputManager.SetCursorLocked(m_cursorLocked);
+        m_input->platform->SetCursorLocked(m_cursorLocked);
     }
     if (kb.WasJustPressed(Input::KeyCode::H))
         m_shadowsEnabled = !m_shadowsEnabled;
@@ -395,7 +386,7 @@ void DirectionalLightShadowSliceScenario::OnShutdown()
     m_groundTexture = TextureHandle::kInvalid;
     m_cubes.clear();
 
-    m_inputManager.SetCursorLocked(false);
+    m_input->platform->SetCursorLocked(false);
     m_inputManager.Shutdown();
     LOG_INFO(kTag, "Directional light shadow slice shut down.");
 }
