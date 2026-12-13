@@ -194,6 +194,7 @@
     )
     set(SAGA_SANDBOX_UNIT_TEST_SOURCES
         "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxDiagnosticMigrationTests.cpp"
+        "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxDeviceLifecycleTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxImGuiOverlayTokenTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxSwissThemeTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxInputTests.cpp"

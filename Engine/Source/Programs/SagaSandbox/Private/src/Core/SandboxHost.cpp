@@ -148,7 +148,8 @@ void SandboxHost::OnUpdate()
     const bool debugFrame = drawable && m_imguiReady && m_imguiGpuReady && m_debugHud;
     if (m_input.platform)
     {
-        m_input.Poll(static_cast<std::uint32_t>(m_tickCounter));
+        const bool active = m_inputFocused && drawable && !m_scenarioManager.IsSwitchPending();
+        m_input.Poll(static_cast<std::uint32_t>(m_tickCounter), active);
         if (debugFrame)
             BeginDebugFrame(m_input, *m_debugHud, m_metrics, dt, m_inputFocused);
         else if (m_imguiReady)
@@ -158,11 +159,7 @@ void SandboxHost::OnUpdate()
             io.ClearInputMouse();
             io.ClearInputKeys();
         }
-        if (!m_inputFocused || !drawable || m_scenarioManager.IsSwitchPending())
-        {
-            m_input.frame.Clear();
-            m_input.keyboardCaptured = m_input.mouseCaptured = true;
-        }
+        if (!active) m_input.keyboardCaptured = m_input.mouseCaptured = true;
     }
     m_scenarioManager.Update(dt, m_tickCounter);
     if (m_input.platform)

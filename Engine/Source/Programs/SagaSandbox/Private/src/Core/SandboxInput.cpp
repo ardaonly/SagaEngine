@@ -3,30 +3,69 @@
 #include <SagaEngine/Input/Core/InputManager.h>
 #include <SagaEngine/Input/Devices/KeyboardDevice.h>
 #include <SagaEngine/Input/Devices/MouseDevice.h>
+#include <SagaEngine/Input/Haptics/HapticMixer.h>
 #include <algorithm>
 
 namespace SagaSandbox
 {
 namespace Input = SagaEngine::Input;
 
+namespace
+{
+void RestoreDevices(Input::InputManager& manager, const std::vector<Input::DeviceId>& devices)
+{
+    if (devices.empty()) return;
+    Input::RawInputFrame seed;
+    for (auto id : devices) seed.gamepadConnections.push_back({id, true, 0});
+    manager.ConsumeFrame(seed);
+}
+} // namespace
+
 bool SandboxInput::InitializeGameplay(Input::InputManager& manager) const
 {
     if (!platform) return false;
     manager.RegisterDevice(Input::MakeKeyboardDevice(1));
     manager.RegisterDevice(Input::MakeMouseDevice(2));
+    if (active_) RestoreDevices(manager, connected_);
     return true;
 }
 
-void SandboxInput::Poll(std::uint32_t tick)
+void SandboxInput::Poll(std::uint32_t tick, bool active)
 {
     mouseCaptured = keyboardCaptured = debugText = runtimeText = false;
     if (!frame.desktopOrder) frame.desktopOrder.emplace();
+    if (auto* feedback = platform->Haptics()) feedback->SetFocused(active);
     platform->PollRawEvents(frame);
     frame.frameIndex = tick;
+    transitionDevices_.clear();
+    // Snapshot before applying hotplug so an unplug in the resume poll wins.
+    if (active_ != active) transitionDevices_ = connected_;
+    for (const auto& link : frame.gamepadConnections)
+    {
+        if (!link.connected) std::erase(connected_, link.deviceId);
+        else if (link.deviceId && std::find(connected_.begin(), connected_.end(), link.deviceId) == connected_.end())
+            connected_.push_back(link.deviceId);
+    }
+    active_ = active;
+    if (!active)
+    {
+        using Type = Input::RawInputFrame::DesktopEvent::Type;
+        frame.Clear();
+        for (auto id : transitionDevices_)
+        {
+            frame.desktopOrder->push_back({Type::GamepadConnection, frame.gamepadConnections.size()});
+            frame.gamepadConnections.push_back({id, false, 0});
+        }
+        transitionDevices_.clear();
+        frame.desktopOrder->push_back({Type::Touch, 0});
+        frame.touches.push_back({0, 0, Input::TouchPhase::CancelAll, 0, 0, 0, frame.frameTimestampUs});
+        keyboardCaptured = mouseCaptured = true;
+    }
 }
 
 void SandboxInput::ConsumeGameplay(Input::InputManager& manager)
 {
+    RestoreDevices(manager, transitionDevices_);
     // A captured release must not leave the camera moving after the HUD closes.
     // Cancel only controls previously delivered to this scenario.
     using Type = Input::RawInputFrame::DesktopEvent::Type;
