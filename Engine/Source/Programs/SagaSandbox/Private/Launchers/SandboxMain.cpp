@@ -15,6 +15,7 @@
 
 #include <SDL2/SDL.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -31,6 +32,10 @@
 namespace
 {
 
+// The tracker can allocate while its internal containers are constructed.
+// Publish it only for the running session, outside static startup and teardown.
+std::atomic<SagaEngine::Core::MemoryTracker*> g_tracker{nullptr};
+
 void* SagaSandboxTrackedAlloc(std::size_t size)
 {
     if (size == 0)
@@ -40,8 +45,8 @@ void* SagaSandboxTrackedAlloc(std::size_t size)
     if (!ptr)
         throw std::bad_alloc();
 
-    SagaEngine::Core::MemoryTracker::Instance().TrackAllocation(
-        ptr, size, "global operator new", 0, "SandboxGlobalNew");
+    if (auto* tracker = g_tracker.load(std::memory_order_acquire))
+        tracker->TrackAllocation(ptr, size, "global operator new", 0, "SandboxGlobalNew");
     return ptr;
 }
 
@@ -50,7 +55,8 @@ void SagaSandboxTrackedFree(void* ptr) noexcept
     if (!ptr)
         return;
 
-    SagaEngine::Core::MemoryTracker::Instance().TrackDeallocation(ptr);
+    if (auto* tracker = g_tracker.load(std::memory_order_acquire))
+        tracker->TrackDeallocation(ptr);
     std::free(ptr);
 }
 
@@ -296,6 +302,7 @@ void operator delete[](void* ptr, const std::nothrow_t&) noexcept
 
 int main(int argc, char* argv[])
 {
+    auto& tracker = SagaEngine::Core::MemoryTracker::Instance();
     SagaEngine::Core::Log::Init();
 
     auto platformFactory = Saga::CreateSDLPlatformFactory();
@@ -361,14 +368,16 @@ int main(int argc, char* argv[])
     TryReexecInsideNixShell(argc, argv, vulkanLoaderAvailable);
 
     const bool dumpMemoryLeaksOnExit = config.dumpMemoryLeaksOnExit;
+    g_tracker.store(&tracker, std::memory_order_release);
 
     {
         SagaSandbox::SandboxHost host(std::move(config));
         host.Run();
     }
 
+    g_tracker.store(nullptr, std::memory_order_release);
     if (dumpMemoryLeaksOnExit)
-        SagaEngine::Core::MemoryTracker::Instance().DumpLeaks();
+        tracker.DumpLeaks();
     SagaEngine::Core::MemoryTracker::Shutdown();
 
     return 0;
