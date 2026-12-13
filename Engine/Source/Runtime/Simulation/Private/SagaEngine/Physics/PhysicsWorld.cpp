@@ -932,6 +932,59 @@ std::uint32_t PhysicsWorld::OverlapSphere(const Vec3& centre,
         }).value();
 }
 
+ShapeCastHit PhysicsWorld::ShapeCast(const CollisionShape& shape, const Vec3& position,
+                                     const Math::Quat& rotation, const Vec3& displacement,
+                                     const QueryFilter& filter) const
+{
+    ShapeCastHit closest{};
+    if (!position.IsFinite() || !displacement.IsFinite()) return closest;
+    const auto probe = Detail::MakeWorldShape(shape, position, rotation);
+    auto bounds = Detail::ComputeAabb(probe);
+    const auto moved = Detail::ComputeAabb(Detail::MakeWorldShape(shape, position + displacement, rotation));
+    bounds.min = Math::Min(bounds.min, moved.min);
+    bounds.max = Math::Max(bounds.max, moved.max);
+    for (const RigidBody& b : m_bodies)
+    {
+        if (!AllowsQuery(b, filter)) continue;
+        const auto other = ShapeOf(b);
+        if (!bounds.Overlaps(Detail::ComputeAabb(other))) continue;
+        const auto sweep = Detail::Sweep(probe, displacement, other, Vec3{});
+        if (!sweep.Hit()) continue;
+        const auto fraction = static_cast<float>(sweep.fraction);
+        if (closest.Hit() && !(fraction < closest.fraction)) continue;
+        closest.body = b.id;
+        closest.fraction = fraction;
+        closest.startsInside = sweep.status == Math::SweepStatus::InitialOverlap;
+        closest.normal = -sweep.normal;
+        closest.point = sweep.pointB;
+    }
+    return closest;
+}
+
+std::uint32_t PhysicsWorld::Penetrations(const CollisionShape& shape, const Vec3& position,
+                                         const Math::Quat& rotation, std::vector<Penetration>& out,
+                                         const QueryFilter& filter) const
+{
+    const auto start = out.size();
+    if (!position.IsFinite()) return 0;
+    const auto probe = Detail::MakeWorldShape(shape, position, rotation);
+    const auto bounds = Detail::ComputeAabb(probe);
+    for (const RigidBody& b : m_bodies)
+    {
+        if (!AllowsQuery(b, filter)) continue;
+        const auto other = ShapeOf(b);
+        if (!bounds.Overlaps(Detail::ComputeAabb(other))) continue;
+        Detail::ContactResult result;
+        if (!Detail::Collide(probe, other, result) || result.count == 0) continue;
+        float depth = 0.0f;
+        for (std::uint32_t i = 0; i < result.count; ++i) depth = std::max(depth, result.points[i].depth);
+        if (!(depth > 0.0f)) continue;
+        // The contact normal points from the probe to the body.
+        out.push_back({b.id, -result.normal, depth});
+    }
+    return static_cast<std::uint32_t>(out.size() - start);
+}
+
 std::optional<std::uint32_t> PhysicsWorld::OverlapConvex(
     std::span<const Vec3> vertices, std::vector<BodyId>& out, const QueryFilter& filter) const
 {

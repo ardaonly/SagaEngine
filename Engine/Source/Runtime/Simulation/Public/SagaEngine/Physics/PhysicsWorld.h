@@ -125,6 +125,22 @@ public:
                                 std::vector<BodyId>& out,
                                 const QueryFilter& filter = {}) const;
 
+    /// Moves `shape` from `position` along `displacement` and returns the first
+    /// body in the way. A body the shape starts inside is a hit at fraction 0.
+    [[nodiscard]] ShapeCastHit ShapeCast(const CollisionShape& shape,
+                                         const Math::Vec3& position,
+                                         const Math::Quat& rotation,
+                                         const Math::Vec3& displacement,
+                                         const QueryFilter& filter = {}) const;
+
+    /// Bodies `shape` overlaps at `position`, each with the push that would
+    /// separate them. Appends to `out`; returns count added.
+    std::uint32_t Penetrations(const CollisionShape& shape,
+                               const Math::Vec3& position,
+                               const Math::Quat& rotation,
+                               std::vector<Penetration>& out,
+                               const QueryFilter& filter = {}) const;
+
     /// Append bodies touching the convex hull of world-space points.
     /// Returns the number added. Invalid input or an inconclusive query
     /// returns nullopt and leaves the previous contents of out intact.

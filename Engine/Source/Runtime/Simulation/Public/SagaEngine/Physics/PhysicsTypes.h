@@ -182,6 +182,26 @@ struct RaycastHit
     [[nodiscard]] bool Hit() const noexcept { return body != BodyId::kInvalid; }
 };
 
+/// First body a shape moved along a path would hit.
+struct ShapeCastHit
+{
+    BodyId     body = BodyId::kInvalid;
+    float      fraction = 1.0f;          ///< Of the path, where the shape first touches.
+    Math::Vec3 normal { 0.0f, 1.0f, 0.0f };  ///< Out of the hit body, towards the shape.
+    Math::Vec3 point  { 0.0f, 0.0f, 0.0f };  ///< On the hit body.
+    bool       startsInside = false;     ///< Already overlapping at the start.
+
+    [[nodiscard]] bool Hit() const noexcept { return body != BodyId::kInvalid; }
+};
+
+/// A body a shape overlaps, and how to push the shape out of it.
+struct Penetration
+{
+    BodyId     body = BodyId::kInvalid;
+    Math::Vec3 normal { 0.0f, 1.0f, 0.0f };  ///< Out of the body, towards the shape.
+    float      depth = 0.0f;                 ///< Distance along normal that separates them.
+};
+
 /// Which bodies a query can hit.
 struct QueryFilter
 {
