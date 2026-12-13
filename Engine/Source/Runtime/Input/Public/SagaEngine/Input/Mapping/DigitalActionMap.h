@@ -37,6 +37,8 @@ class InputActionSet
 {
 public:
     InputActionSet();
+    [[nodiscard]] bool ConfigureTouch(TouchSettings settings) noexcept { return resolver_.ConfigureTouch(settings); }
+    [[nodiscard]] const TouchGestures& Touch() const noexcept { return resolver_.Touch(); }
     // A stream owns its mutable bindings and activation history.
     InputActionSet(const InputActionSet&) = delete;
     InputActionSet& operator=(const InputActionSet&) = delete;

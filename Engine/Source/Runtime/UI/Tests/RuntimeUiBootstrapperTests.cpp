@@ -170,6 +170,54 @@ TEST_F(RuntimeMenuTests, RoutingKeepsExactOrderAndChangesOwnerInsideOnePoll)
     EXPECT_EQ(game.desktopOrder->back().index, 1u);
 }
 
+TEST_F(RuntimeMenuTests, TouchOwnershipSurvivesMenuCloseWithoutPromotingASecondFinger)
+{
+    using P = Device::TouchPhase;
+    Bind("pause", SagaUI::UiActionType::CloseScreen, "pause");
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ui->Update(0);
+    Frame raw;
+    raw.touches = {{1, 0, P::Down, .02f, .04f, 1, 10, 320, 180},
+                   {1, 2, P::Down, .5f, .5f, 1, 11, 320, 180},
+                   {1, 0, P::Up, .02f, .04f, 0, 12, 320, 180},
+                   {1, 2, P::Up, .5f, .5f, 0, 13, 320, 180}};
+    SagaUI::UiInputFrameOptions options;
+    options.mapping = SagaUI::UiViewportMapping::Fit({640, 360}, 320, 180, 640, 360);
+    const auto& routed = ui->RouteInputFrame(raw, options);
+    EXPECT_TRUE(ui->Screens().MenuStack().empty());
+    ASSERT_TRUE(routed.lastPointer);
+    EXPECT_EQ(routed.lastPointer->pixelX, 12);
+    EXPECT_EQ(routed.lastPointer->pixelY, 14);
+    EXPECT_TRUE(routed.gameplay.IsEmpty());
+    EXPECT_EQ(routed.uiEvents, 2u);
+}
+
+TEST_F(RuntimeMenuTests, ModalAndFocusLossCancelContactsWithoutCreatingGestures)
+{
+    using P = Device::TouchPhase;
+    Device::InputActionSet actions;
+    ASSERT_TRUE(actions.Bind("Down", Device::TouchButton::Contact));
+    ASSERT_TRUE(actions.Bind("Use", Device::TouchButton::Tap));
+    for (bool modal : {true, false})
+    {
+        Frame raw;
+        raw.touches = {{1, 0, P::Down, .5f, .5f, 1, 10, 640, 360}};
+        actions.Advance(ui->RouteInputFrame(raw).gameplay);
+        ASSERT_TRUE(actions.Held().contains("Down"));
+        raw.Clear();
+        SagaUI::UiInputFrameOptions options;
+        options.focused = modal;
+        if (modal) ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+        actions.Advance(ui->RouteInputFrame(raw, options).gameplay);
+        EXPECT_TRUE(actions.Released().contains("Down"));
+        EXPECT_TRUE(actions.Presses().empty());
+        EXPECT_EQ(actions.Touch().ContactCount(), 0u);
+        if (modal) ASSERT_TRUE(ui->NavigateBack());
+        raw.touches = {{1, 0, P::Up, .5f, .5f, 0, 20, 640, 360}};
+        EXPECT_TRUE(ui->RouteInputFrame(raw).gameplay.IsEmpty());
+    }
+}
+
 TEST_F(RuntimeMenuTests, ModalReleasesHeldActionOnceAndRequiresNewPress)
 {
     Device::InputActionSet actions;

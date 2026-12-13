@@ -55,6 +55,9 @@ bool InputProbeScenario::OnInit()
     auto gameplay = std::make_shared<InputActionMap>("Gameplay");
     gameplay->Bind(Jump, KeyChord{KeyCode::Space});
     gameplay->Bind(Jump, GamepadButtonChord{GamepadButton::South});
+    gameplay->Bind(Jump, TouchButtonChord{TouchButton::Tap});
+    gameplay->Bind(Interact, TouchButtonChord{TouchButton::LongPress});
+    gameplay->Bind(Stick, TouchAxisChord{TouchAxis::Drag, {0.f}});
     gameplay->Bind(Interact, KeyChord{KeyCode::E});
     gameplay->Bind(Interact, MouseButtonChord{MouseButton::Left});
     gameplay->Bind(Run, KeyChord{KeyCode::LShift});
@@ -126,8 +129,10 @@ void InputProbeScenario::SampleInput(uint64_t tick)
     if (frame.WasPressed(QuickUse) || frame.WasPressed(LongUse) || frame.IsHeld(LongUse))
         cmd.buttons |= kButtonInteract;
     if (frame.IsHeld(Run)) cmd.buttons |= kButtonSprint;
-    cmd.moveX = SagaEngine::Input::FixedFromFloat(frame.move.x);
-    cmd.moveY = SagaEngine::Input::FixedFromFloat(frame.move.y);
+    const auto stick = frame.GetVector(Stick);
+    const auto useStick = stick.LengthSquared() > frame.move.x * frame.move.x + frame.move.y * frame.move.y;
+    cmd.moveX = FixedFromFloat(useStick ? stick.x : frame.move.x);
+    cmd.moveY = FixedFromFloat(useStick ? stick.y : frame.move.y);
     cmd.lookX = SagaEngine::Input::FixedFromFloat(frame.look.x);
     cmd.lookY = SagaEngine::Input::FixedFromFloat(frame.look.y);
     const bool full = m_commandBuffer.IsFull();
@@ -159,6 +164,7 @@ void InputProbeScenario::OnRenderDebugUI()
         int mode = m_overlay;
         if (ImGui::Combo("Menu layer", &mode, "Off\0Share Space\0Consume Space\0Exclusive\0")) SetOverlay(mode);
         ImGui::TextDisabled("Space = Jump / Confirm   Shift = Run");
+        ImGui::TextDisabled("Touch: tap to jump, drag to move, long press to interact");
         ImGui::TextDisabled("E or LMB = Quick use (tap) / Long use (hold 250 ms)");
         const auto& frame = m_inputManager.GetCurrentFrame();
         const auto& state = m_inputManager.GetMergedState();

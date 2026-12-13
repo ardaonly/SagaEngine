@@ -4,6 +4,7 @@
 #include "SagaEngine/Input/Frames/RawInputFrame.h"
 #include "SagaEngine/Input/Mapping/InputActionMap.h"
 #include "SagaEngine/Input/Mapping/InputInteractions.h"
+#include "SagaEngine/Input/Touch/TouchGestures.h"
 
 #include <map>
 #include <string_view>
@@ -22,6 +23,8 @@ public:
     void Advance(const InputActionMapStack& stack, const RawInputFrame& raw, uint32_t tick,
                  std::vector<InputActionEvent>& events, const InputState* merged = nullptr);
 
+    [[nodiscard]] bool ConfigureTouch(TouchSettings settings) noexcept { return touch_.Configure(settings); }
+    [[nodiscard]] const TouchGestures& Touch() const noexcept { return touch_; }
     bool BindInteraction(InputInteraction binding) { return interactions_.Bind(std::move(binding)); }
     void Cancel(uint32_t tick, std::vector<InputActionEvent>& events);
     void Tap(const InputActionMap& map, DigitalControl control, uint32_t tick,
@@ -33,6 +36,7 @@ public:
 private:
     struct Poll;
     InputInteractions interactions_;
+    TouchGestures touch_;
     // A route is a physical slot and a logical action. A newly exposed route
     // cannot inherit a down edge from the context it just replaced.
     using Route = std::pair<size_t, InputActionId>;

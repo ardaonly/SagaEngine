@@ -25,6 +25,7 @@ saga_register_module_tests(Input
         Tests/InputCommandStreamTests.cpp
         Tests/InputReplayTests.cpp
         Tests/InputDebuggerTests.cpp
+        Tests/TouchInputTests.cpp
         Tests/InputSubsystemTests.cpp
         Tests/SDLPlatformTests.cpp
         Tests/NetworkInputLayerTests.cpp
@@ -49,6 +50,7 @@ saga_add_runtime_module(Input
         Private/SagaEngine/Input/Networking/InputCommandInbox.cpp
         Private/SagaEngine/Input/Networking/InputCommandStream.cpp
         Private/SagaEngine/Input/Replay/InputReplay.cpp
+        Private/SagaEngine/Input/Touch/TouchGestures.cpp
         Private/SagaEngine/Input/Networking/InputPacketHandler.cpp
         Private/SagaEngine/Input/Networking/ServerInputProcessor.cpp
         Private/SagaEngine/Platform/PlatformFactory.cpp
@@ -76,6 +78,7 @@ saga_add_runtime_module(Input
         Public/SagaEngine/Input/Networking/InputCommandInbox.h
         Public/SagaEngine/Input/Networking/InputCommandStream.h
         Public/SagaEngine/Input/Replay/InputReplay.h
+        Public/SagaEngine/Input/Touch/TouchGestures.h
         Public/SagaEngine/Input/Networking/InputPacketHandler.h
         Public/SagaEngine/Input/Networking/ServerInputProcessor.h
         Public/SagaEngine/Input/Types/InputTypes.h

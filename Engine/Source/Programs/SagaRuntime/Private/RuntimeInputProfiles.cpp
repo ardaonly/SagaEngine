@@ -246,7 +246,9 @@ RuntimeScriptInputPort::ProfileResult RuntimeScriptInputPort::Profile(
         }
         if (operation == ProfileOp::BeginCapture)
         {
-            if (!SagaEngine::Input::ParseDigitalControl(device, original)) return finish(Status::InvalidControl);
+            // Gesture names can be rebound explicitly. A single raw down cannot identify a gesture.
+            if (device == "Touch" || !SagaEngine::Input::ParseDigitalControl(device, original))
+                return finish(Status::InvalidControl);
             if (network_) network_->stream.CancelInput();
             capture_ = slot;
             return finish(Status::Waiting);

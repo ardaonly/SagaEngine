@@ -936,6 +936,11 @@ internal static class ContentCompiler
                     "Axis1D" => control is "LeftX" or "LeftY" or "RightX" or "RightY" or "LeftTrigger" or "RightTrigger",
                     "Axis2D" => control is "LeftStick" or "RightStick",
                     _ => false,
+                }) || device == "Touch" && (valueType switch
+                {
+                    "Axis1D" => control is "Pinch" or "Rotate",
+                    "Axis2D" => control is "Drag" or "Pan",
+                    _ => false,
                 });
                 var hasDirection = binding.TryGetProperty("direction", out _);
                 var direction = hasDirection ? String(binding, "direction", path, diagnostics) : "";
@@ -947,6 +952,8 @@ internal static class ContentCompiler
                 {
                     "Keyboard" => Regex.IsMatch(control,
                         @"\A(?:[A-Z0-9]|Enter|Space|Escape|Tab|Backspace|Up|Down|Left|Right)\z"),
+                    "Touch" => control is "Contact" or "Tap" or "DoubleTap" or "LongPress"
+                        or "SwipeLeft" or "SwipeRight" or "SwipeUp" or "SwipeDown",
                     "Mouse" => control is "Left" or "Right" or "Middle" or "X1" or "X2",
                     "Gamepad" => control is "South" or "North" or "East" or "West" or "Start" or "Select"
                         or "LeftBumper" or "RightBumper" or "LeftThumb" or "RightThumb"

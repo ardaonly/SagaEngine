@@ -55,6 +55,50 @@ TEST_F(SDLPlatformTests, MetricsFollowActualDrawableAndClientAfterResize)
     EXPECT_FALSE((Saga::WindowMetrics{971, 541, 0, 0}).Drawable());
 }
 
+TEST_F(SDLPlatformTests, PreservesNativeFingerOrderAndIgnoresEmulatedPointerMirrors)
+{
+    using Type = Input::RawInputFrame::DesktopEvent::Type;
+    frame.desktopOrder.emplace();
+    SDL_Event event{};
+    event.type = SDL_FINGERDOWN;
+    event.tfinger.touchId = 0x100000002LL;
+    event.tfinger.fingerId = 0x200000003LL;
+    event.tfinger.x = .2f;
+    event.tfinger.y = .7f;
+    event.tfinger.pressure = .75f;
+    ASSERT_EQ(SDL_PushEvent(&event), 1);
+    SDL_Event mouse{};
+    mouse.type = SDL_MOUSEBUTTONDOWN;
+    mouse.button.button = SDL_BUTTON_LEFT;
+    mouse.button.which = SDL_TOUCH_MOUSEID;
+    ASSERT_EQ(SDL_PushEvent(&mouse), 1);
+    mouse.button.which = 2;
+    ASSERT_EQ(SDL_PushEvent(&mouse), 1);
+    event.type = SDL_FINGERMOTION;
+    event.tfinger.x = .3f;
+    ASSERT_EQ(SDL_PushEvent(&event), 1);
+    event.type = SDL_FINGERUP;
+    ASSERT_EQ(SDL_PushEvent(&event), 1);
+    event.type = SDL_FINGERDOWN;
+    event.tfinger.touchId = SDL_MOUSE_TOUCHID;
+    ASSERT_EQ(SDL_PushEvent(&event), 1);
+    window->PollEvents();
+    input->PollRawEvents(frame);
+    ASSERT_EQ(frame.touches.size(), 3u);
+    ASSERT_EQ(frame.mouseButtons.size(), 1u);
+    ASSERT_EQ(frame.desktopOrder->size(), 4u);
+    EXPECT_EQ(frame.desktopOrder->at(0).type, Type::Touch);
+    EXPECT_EQ(frame.desktopOrder->at(1).type, Type::MouseButton);
+    EXPECT_EQ(frame.touches[0].surface, 0x100000002ull);
+    EXPECT_EQ(frame.touches[0].finger, 0x200000003ull);
+    EXPECT_FLOAT_EQ(frame.touches[0].pressure, .75f);
+    EXPECT_GT(frame.touches[0].windowWidth, 0);
+    EXPECT_EQ(frame.touches[1].phase, Input::TouchPhase::Move);
+    EXPECT_EQ(frame.touches[2].phase, Input::TouchPhase::Up);
+    input->PollRawEvents(frame);
+    EXPECT_TRUE(frame.touches.empty());
+}
+
 TEST_F(SDLPlatformTests, QueuedKeyEdgesRetainEventTimeInsideOnePoll)
 {
     Input::InputActionSet map;

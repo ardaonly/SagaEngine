@@ -150,6 +150,9 @@ void InputTraceScope::Emit(TraceStage stage, TraceReason reason, InputActionId i
     event.ordinal = ordinal_;
     event.timestampUs = timestampUs_;
     event.device = device_;
+    event.surface = surface_;
+    event.finger = finger_;
+    event.pressure = pressure_;
     event.control = control_;
     event.action = id;
     if (id && actions_) Copy(event.name, actions_->ActionName(id));
@@ -173,6 +176,8 @@ void InputTraceScope::Emit(TraceStage stage, TraceReason reason, InputActionId i
 void InputTraceScope::FinishDevice() noexcept
 {
     device_ = 0;
+    surface_ = finger_ = 0;
+    pressure_ = 0;
     control_.fill(0);
 }
 
@@ -239,6 +244,18 @@ void InputTraceScope::Device(const RawInputFrame& raw, RawInputFrame::DesktopEve
         const auto axis = static_cast<size_t>(e.axis);
         Copy(control_, axis < std::size(axes) ? axes[axis] : "Unknown");
         Emit(TraceStage::Device, std::isfinite(e.value) ? R::Axis : R::Invalid, 0, e.value);
+        break;
+    }
+    case Type::Touch: {
+        const auto& e = raw.touches.at(index);
+        timestampUs_ = e.timestampUs;
+        surface_ = e.surface;
+        finger_ = e.finger;
+        pressure_ = e.pressure;
+        Copy(control_, "Touch");
+        const auto reason = e.phase == TouchPhase::Down ? R::Down : e.phase == TouchPhase::Up ? R::Up :
+            e.phase == TouchPhase::Move ? R::Motion : R::Cancelled;
+        Emit(TraceStage::Device, reason, 0, e.x, e.y);
         break;
     }
     case Type::GamepadConnection: {

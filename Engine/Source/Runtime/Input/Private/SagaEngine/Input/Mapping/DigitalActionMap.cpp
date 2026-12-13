@@ -23,6 +23,11 @@ constexpr ControlName mouse[] = {
     {"Left", MouseButton::Left}, {"Right", MouseButton::Right}, {"Middle", MouseButton::Middle},
     {"X1", MouseButton::X1}, {"X2", MouseButton::X2}
 };
+constexpr ControlName touch[] = {
+    {"Contact", TouchButton::Contact}, {"Tap", TouchButton::Tap}, {"DoubleTap", TouchButton::DoubleTap},
+    {"LongPress", TouchButton::LongPress}, {"SwipeLeft", TouchButton::SwipeLeft},
+    {"SwipeRight", TouchButton::SwipeRight}, {"SwipeUp", TouchButton::SwipeUp}, {"SwipeDown", TouchButton::SwipeDown}
+};
 constexpr ControlName pad[] = {
     {"South", GamepadButton::South}, {"North", GamepadButton::North}, {"East", GamepadButton::East},
     {"West", GamepadButton::West}, {"Start", GamepadButton::Start}, {"Select", GamepadButton::Select},
@@ -43,6 +48,7 @@ std::optional<DigitalControl> Lookup(const ControlName (&names)[N], std::string_
 
 std::optional<DigitalControl> ParseDigitalControl(std::string_view device, std::string_view name)
 {
+    if (device == "Touch") return Lookup(touch, name);
     if (device == "Mouse") return Lookup(mouse, name);
     if (device == "Gamepad") return Lookup(pad, name);
     if (device != "Keyboard") return std::nullopt;
@@ -99,6 +105,7 @@ static InputChord DigitalChord(DigitalControl control)
     {
         if constexpr (std::is_same_v<decltype(key), KeyCode>) return KeyChord{key};
         else if constexpr (std::is_same_v<decltype(key), MouseButton>) return MouseButtonChord{key};
+        else if constexpr (std::is_same_v<decltype(key), TouchButton>) return TouchButtonChord{key};
         else return GamepadButtonChord{key};
     }, control);
 }
@@ -119,7 +126,15 @@ std::optional<AxisBinding> ParseAxisBinding(ActionValueType type, std::string_vi
         else return {};
         return AxisBinding{DigitalChord(*key), component};
     }
-    if (device != "Gamepad" || !direction.empty()) return {};
+    if (!direction.empty()) return {};
+    if (device == "Touch")
+    {
+        const auto axis = control == "Drag" ? TouchAxis::Drag : control == "Pan" ? TouchAxis::Pan :
+            control == "Pinch" ? TouchAxis::Pinch : control == "Rotate" ? TouchAxis::Rotate : TouchAxis::Unknown;
+        if (axis == TouchAxis::Unknown || vector != (axis == TouchAxis::Drag || axis == TouchAxis::Pan)) return {};
+        return AxisBinding{TouchAxisChord{axis, processor}, AxisDirection::Analog};
+    }
+    if (device != "Gamepad") return {};
     using A = GamepadAxis;
     GamepadAnalogChord chord{A::Unknown, A::Unknown, processor};
     if (vector && control == "LeftStick") { chord.x = A::LeftX; chord.y = A::LeftY; }
@@ -237,6 +252,13 @@ bool InputActionSet::BindAxis(std::string action, ActionValueType type, AxisBind
         if (type == ActionValueType::Axis2D &&
             !(analog->x == GamepadAxis::LeftX && analog->y == GamepadAxis::LeftY) &&
             !(analog->x == GamepadAxis::RightX && analog->y == GamepadAxis::RightY)) return false;
+    }
+    else if (const auto* gesture = std::get_if<TouchAxisChord>(&binding.chord))
+    {
+        if (binding.direction != AxisDirection::Analog || !gesture->processor.Valid() ||
+            gesture->axis == TouchAxis::Unknown || gesture->axis >= TouchAxis::COUNT ||
+            (type == ActionValueType::Axis2D) !=
+                (gesture->axis == TouchAxis::Drag || gesture->axis == TouchAxis::Pan)) return false;
     }
     else if (binding.direction == AxisDirection::Analog || binding.direction > AxisDirection::PositiveY ||
              std::holds_alternative<GamepadAxisChord>(binding.chord) ||

@@ -808,6 +808,51 @@ Play::RuntimeInputMapArtifact ProfileMap()
 }
 }
 
+TEST(RuntimeInputProfileTests, TouchBindingsDriveZoneCommandsAndReplayWithoutMouseEmulation)
+{
+    using namespace SagaEngine::Input;
+    Play::RuntimeInputMapArtifact map;
+    map.actions = {
+        {"Jump", "Jump", "Gameplay", {{"Touch", "Tap", "Tap", "Touch Tap"}}},
+        {"Move", "Move", "Gameplay", {{"Touch", "Drag", "Drag", "Touch Drag", "", 0.f}}, "", true, "Axis2D"}};
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(map));
+    std::vector<InputCommand> sent;
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {{"Jump", kButtonJump}}}, 7, [&](auto frame) {
+        InputCommand cmd{};
+        if (InputCommandSerializer::Deserialize(frame.subspan(8), cmd) !=
+            InputCommandSerializer::DeserializeResult::Ok) return false;
+        sent.push_back(cmd);
+        return true;
+    }));
+    ASSERT_TRUE(port.StartInputRecording());
+    RawInputFrame raw;
+    raw.touches = {{5, 0, TouchPhase::Down, .1f, .1f, 1, 50}, {5, 0, TouchPhase::Up, .1f, .1f, 0, 60}};
+    raw.frameTimestampUs = 70;
+    EXPECT_EQ(port.Poll(raw, false, "").PreferredDevice(), "Touch");
+    port.StepNetworkInput(60);
+    raw.touches = {{5, 1, TouchPhase::Down, .1f, .1f, 1, 90}, {5, 1, TouchPhase::Move, .4f, .1f, 1, 100}};
+    raw.frameTimestampUs = 110;
+    port.Poll(raw, false, "");
+    port.StepNetworkInput(60);
+    port.Poll({}, true, "");
+    port.StepNetworkInput(60);
+    ASSERT_EQ(sent.size(), 3u);
+    EXPECT_EQ(sent[0].buttons, kButtonJump);
+    EXPECT_EQ(sent[1].buttons, 0u);
+    EXPECT_EQ(sent[1].moveX, kFixedScale);
+    EXPECT_EQ(sent[2].moveX, 0);
+    auto capture = port.TakeInputRecording();
+    ASSERT_TRUE(capture);
+    ASSERT_EQ(capture->Play(*port.CommandStream(), 60), ReplayResult::Ok);
+    for (const auto& original : sent)
+    {
+        const auto next = capture->Next();
+        ASSERT_TRUE(next);
+        EXPECT_EQ(ZoneInputFrames::Encode(*next), ZoneInputFrames::Encode(original));
+    }
+}
+
 TEST(RuntimeInputProfileTests, NetworkStreamFollowsRebindAndIgnoresCaptureFocusLossAndInjection)
 {
     using namespace SagaEngine::Input;

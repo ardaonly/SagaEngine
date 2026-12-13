@@ -3,6 +3,8 @@
 
 #include "SagaEngine/Input/Frames/OrderedInputEvents.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace SagaEngine::UI
@@ -76,6 +78,103 @@ void UiInputStream::Dispatch(UiRuntimeContext& ui)
         if (!result.Succeeded()) ++result_.dispatchFailures;
 }
 
+void UiInputStream::CancelTouch(IUiBackend& backend, Contact& touch, uint64_t time)
+{
+    if (touch.press.owner == Owner::Ui)
+    {
+        UiInputEvent cancel;
+        cancel.type = UiInputEventType::MouseMove;
+        cancel.x = cancel.y = -1;
+        (void)backend.SubmitInput(cancel);
+        cancel.type = UiInputEventType::MouseButton;
+        cancel.mouseButton = Input::MouseButton::Left;
+        cancel.pressed = false;
+        (void)backend.SubmitInput(cancel);
+    }
+    if (touch.press.owner == Owner::Gameplay)
+        Append(result_.gameplay, Type::Touch, result_.gameplay.touches,
+               {touch.surface, touch.finger, Input::TouchPhase::Cancel, 0, 0, 0, time});
+    touch = {};
+}
+
+void UiInputStream::RouteTouch(UiRuntimeContext& ui, IUiBackend& backend,
+    const Input::RawTouchEvent& e, const UiInputFrameOptions& options)
+{
+    using Phase = Input::TouchPhase;
+    auto& game = result_.gameplay;
+    if (e.phase == Phase::CancelAll)
+    {
+        for (auto& t : touches_)
+            if (t.press.owner == Owner::Ui) CancelTouch(backend, t, e.timestampUs);
+        touches_ = {};
+        gameplayTouch_ = false;
+        Append(game, Type::Touch, game.touches, e);
+        return;
+    }
+    auto it = std::find_if(touches_.begin(), touches_.end(), [&](const auto& t) {
+        return t.press.owner != Owner::None && t.surface == e.surface && t.finger == e.finger;
+    });
+    const auto& capture = ui.InputRouter().CaptureState();
+    if (e.phase == Phase::Down)
+    {
+        if (it != touches_.end()) return;
+        if (options.hostMouse) { ++result_.hostEvents; return; }
+        // The UI backend has one pointer. Never promote a secondary finger after a release.
+        if (capture.mouseCaptured && std::any_of(touches_.begin(), touches_.end(),
+            [](const auto& t) { return t.press.owner == Owner::Ui; })) return;
+        it = std::find_if(touches_.begin(), touches_.end(),
+            [](const auto& t) { return t.press.owner == Owner::None; });
+        if (it == touches_.end()) return;
+        *it = {e.surface, e.finger, {capture.mouseCaptured ? Owner::Ui : Owner::Gameplay,
+                                    capture.focusedSurface.document}};
+    }
+    if (it == touches_.end()) return;
+    if (e.phase == Phase::Cancel || !std::isfinite(e.x) || !std::isfinite(e.y) || !std::isfinite(e.pressure))
+    {
+        CancelTouch(backend, *it, e.timestampUs);
+        return;
+    }
+    if (it->press.owner == Owner::Gameplay)
+    {
+        gameplayTouch_ = true;
+        Append(game, Type::Touch, game.touches, e);
+        if (e.phase == Phase::Up) *it = {};
+        return;
+    }
+
+    const auto pixel = [](float value, int32_t extent) {
+        return static_cast<int32_t>(std::min<double>(extent - 1, std::clamp<double>(value, 0, 1) * extent));
+    };
+    if (e.windowWidth <= 0 || e.windowHeight <= 0)
+    {
+        CancelTouch(backend, *it, e.timestampUs);
+        return;
+    }
+    UiInputEvent pointer;
+    pointer.type = UiInputEventType::MouseMove;
+    const auto x = pointer.x = pixel(e.x, e.windowWidth);
+    const auto y = pointer.y = pixel(e.y, e.windowHeight);
+    if (!options.mapping.MapPointer(pointer.x, pointer.y))
+    {
+        CancelTouch(backend, *it, e.timestampUs);
+        return;
+    }
+    result_.lastPointer = UiInputFrameResult::Pointer{x, y, pointer.x, pointer.y};
+    (void)ui.SubmitInput(pointer);
+    if (e.phase != Phase::Move)
+    {
+        pointer.type = UiInputEventType::MouseButton;
+        pointer.pressed = e.phase == Phase::Down;
+        pointer.mouseButton = Input::MouseButton::Left;
+        if (e.phase == Phase::Up) *it = {};
+        (void)ui.SubmitInput(pointer);
+    }
+    ++result_.uiEvents;
+    Dispatch(ui);
+    ui.Update(0);
+    Reconcile(backend, ui.InputRouter().CaptureState(), options, e.timestampUs);
+}
+
 // End the original press once. No owner inherits a hold or an auto-repeat.
 void UiInputStream::Reconcile(IUiBackend& backend, const UiInputCaptureState& capture,
     const UiInputFrameOptions& options, std::uint64_t time)
@@ -83,6 +182,17 @@ void UiInputStream::Reconcile(IUiBackend& backend, const UiInputCaptureState& ca
     const bool active = options.focused && options.mapping.fit > 0;
     auto& game = result_.gameplay;
     const auto doc = capture.focusedSurface.document;
+    if (gameplayTouch_ && (!active || options.hostMouse || capture.mouseCaptured))
+    {
+        Append(game, Type::Touch, game.touches, {0, 0, Input::TouchPhase::CancelAll, 0, 0, 0, time});
+        gameplayTouch_ = false;
+        for (auto& t : touches_)
+            if (t.press.owner == Owner::Gameplay) t = {};
+    }
+    for (auto& t : touches_)
+        if (t.press.owner == Owner::Ui &&
+            (!active || options.hostMouse || !capture.mouseCaptured || t.press.document != doc))
+            CancelTouch(backend, t, time);
     const bool keyboard = capture.keyboardCaptured || capture.textInputActive;
     for (std::size_t i = 0; i < keys_.size(); ++i)
     {
@@ -151,6 +261,8 @@ const UiInputFrameResult& UiInputStream::Route(UiRuntimeContext& ui, IUiBackend&
         const Event sample{type, i};
         switch (sample.type)
         {
+        case Type::Touch:
+            return RouteTouch(ui, backend, raw.touches[i], options);
         case Type::GamepadButton:
             return Append(game, sample.type, game.gamepadButtons, raw.gamepadButtons[i]);
         case Type::GamepadConnection:

@@ -16,7 +16,7 @@ void VisitOrderedInputEvents(const RawInputFrame& raw, Visit visit)
     using Type = RawInputFrame::DesktopEvent::Type;
     const std::array sizes{raw.keys.size(), raw.mouseMoves.size(), raw.mouseButtons.size(),
         raw.mouseScrolls.size(), raw.text.size(), raw.gamepadButtons.size(),
-        raw.gamepadConnections.size(), raw.gamepadAxes.size()};
+        raw.gamepadConnections.size(), raw.gamepadAxes.size(), raw.touches.size()};
     std::array<std::size_t, sizes.size()> next{};
     if (raw.desktopOrder)
     {
@@ -67,6 +67,7 @@ void VisitOrderedInputEvents(const RawInputFrame& raw, Visit visit)
             consider(Type::GamepadConnection, links);
         consider(Type::GamepadButton, raw.gamepadButtons);
         consider(Type::GamepadAxis, raw.gamepadAxes);
+        consider(Type::Touch, raw.touches);
         consider(Type::GamepadConnection, links);
         if (stream == sizes.size()) return;
         visit(static_cast<Type>(stream), next[stream]++);

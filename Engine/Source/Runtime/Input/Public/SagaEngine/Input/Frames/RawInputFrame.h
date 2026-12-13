@@ -83,6 +83,19 @@ struct RawGamepadConnectionEvent
     uint64_t    timestampUs;
 };
 
+enum class TouchPhase : uint8_t { Down, Move, Up, Cancel, CancelAll };
+
+// IDs are opaque. Zero is a valid finger ID. Coordinates and pressure are normalized.
+// Window extents allow a captured UI contact to use the same viewport as a mouse.
+struct RawTouchEvent
+{
+    uint64_t surface = 0, finger = 0;
+    TouchPhase phase = TouchPhase::Down;
+    float x = 0, y = 0, pressure = 0;
+    uint64_t timestampUs = 0;
+    int32_t windowWidth = 0, windowHeight = 0;
+};
+
 /// Single UTF-8 character from OS text input (IME-composed, layout-aware).
 struct RawTextEvent
 {
@@ -110,11 +123,13 @@ struct RawInputFrame
     // a timestamp. Opt in before polling. Indices refer to the vectors above.
     struct DesktopEvent
     {
-        enum class Type : uint8_t { Key, MouseMove, MouseButton, MouseScroll, Text, GamepadButton, GamepadConnection, GamepadAxis };
+        enum class Type : uint8_t { Key, MouseMove, MouseButton, MouseScroll, Text, GamepadButton, GamepadConnection, GamepadAxis, Touch };
         Type type;
         std::size_t index;
     };
     std::optional<std::vector<DesktopEvent>> desktopOrder;
+
+    std::vector<RawTouchEvent> touches;
 
     void Clear() noexcept
     {
@@ -126,6 +141,7 @@ struct RawInputFrame
         gamepadAxes.clear();
         gamepadConnections.clear();
         text.clear();
+        touches.clear();
         if (desktopOrder) desktopOrder->clear();
     }
 
@@ -138,7 +154,7 @@ struct RawInputFrame
             && gamepadButtons.empty()
             && gamepadAxes.empty()
             && gamepadConnections.empty()
-            && text.empty();
+            && text.empty() && touches.empty();
     }
 };
 

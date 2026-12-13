@@ -36,6 +36,8 @@ struct InputTraceEvent
     TraceStage stage{};
     TraceReason reason{};
     DeviceId device = 0;
+    uint64_t surface = 0, finger = 0;
+    float pressure = 0;
     InputActionId action = 0;
     std::array<char, 32> control{};
     std::array<char, 48> name{}, context{}, owner{};
@@ -118,6 +120,8 @@ private:
     uint64_t frame_ = 0, timestampUs_ = 0;
     uint32_t tick_, ordinal_ = 0;
     DeviceId device_ = 0;
+    uint64_t surface_ = 0, finger_ = 0;
+    float pressure_ = 0;
     std::array<char, 32> control_{};
     bool stop_ = false, replay_ = false;
 };

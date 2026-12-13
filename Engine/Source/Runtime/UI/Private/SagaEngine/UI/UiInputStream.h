@@ -26,6 +26,16 @@ private:
     };
     std::array<Press, static_cast<std::size_t>(Input::KeyCode::COUNT)> keys_{};
     std::array<Press, static_cast<std::size_t>(Input::MouseButton::COUNT)> buttons_{};
+    struct Contact
+    {
+        uint64_t surface = 0, finger = 0;
+        Press press;
+    };
+    std::array<Contact, 40> touches_{};
+    bool gameplayTouch_ = false;
+    void RouteTouch(UiRuntimeContext& ui, IUiBackend& backend, const Input::RawTouchEvent& event,
+                    const UiInputFrameOptions& options);
+    void CancelTouch(IUiBackend& backend, Contact& touch, uint64_t time);
     UiInputFrameResult result_;
 };
 } // namespace SagaEngine::UI

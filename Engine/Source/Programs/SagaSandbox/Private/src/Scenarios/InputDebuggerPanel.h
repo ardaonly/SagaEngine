@@ -174,6 +174,8 @@ private:
         else
         {
             ImGui::Text("Control %s   Action #%u %s   Context %s", e.control.data(), e.action, e.name.data(), e.context.data());
+            if (std::string_view(e.control.data()) == "Touch")
+                ImGui::Text("Surface %llu   Finger %llu   Pressure %.3f", U64(e.surface), U64(e.finger), e.pressure);
             if (e.owner[0]) ImGui::Text("Captured by %s", e.owner.data());
             if (e.stage == Stage::Interaction) ImGui::Text("Elapsed %.2f ms   Threshold %.2f ms", e.x, e.y);
             else ImGui::Text("Value %.5f, %.5f", e.x, e.y);
