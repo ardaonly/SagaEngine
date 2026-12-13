@@ -416,6 +416,22 @@ public sealed class GameObject
         Host?.TrySetEntityVector(Handle, EntityVectorProperty.Torque, torque.X, torque.Y, torque.Z, 0f);
 
     /// <summary>
+    /// Walks the object by <paramref name="displacement"/> like a character:
+    /// it slides along walls, climbs gentle slopes and stops at steep ones,
+    /// and its feet stay on the ground below. Solid colliders stop it,
+    /// triggers do not. A removed object stays where it was, and the result's
+    /// position is then zero.
+    /// </summary>
+    public CharacterMove Walk(Vector3 displacement)
+    {
+        if (Host is not null && Host.TryMoveCharacter(Handle, displacement, out var move)) return move;
+        return new CharacterMove(Vector3.Zero, false, Vector3.Up, false, false);
+    }
+
+    /// <summary>Walks the object by x, y, z meters like <see cref="Walk(Vector3)"/>.</summary>
+    public CharacterMove Walk(float x, float y, float z) => Walk(new Vector3(x, y, z));
+
+    /// <summary>
     /// Casts a ray from this object along <paramref name="direction"/> and finds
     /// the closest other object with a Collider; this object is passed through.
     /// </summary>
@@ -767,6 +783,7 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, long, long*, int, int*, int> GetTouching;
     public delegate* unmanaged[Cdecl]<long, long, long*, int> CloneEntity;
     public delegate* unmanaged[Cdecl]<long, long, int*, int> EntityExists;
+    public delegate* unmanaged[Cdecl]<long, long, float, float, float, float*, int*, int> MoveCharacter;
 
     /// <summary>Layout version shared with the native host.</summary>
     public const int CurrentVersion = 8;
@@ -1136,6 +1153,20 @@ internal unsafe sealed class NativeScriptHost
         var status = Callbacks.CloneEntity(ContextHandle, entityHandle, &copy);
         copyHandle = copy;
         return status == NativeCallbackStatus.Ok && copy != 0;
+    }
+
+    public bool TryMoveCharacter(long entityHandle, Vector3 displacement, out CharacterMove move)
+    {
+        move = default;
+        if (Callbacks.MoveCharacter == null) return false;
+        var values = stackalloc float[6];
+        var flags = 0;
+        if (Callbacks.MoveCharacter(ContextHandle, entityHandle, displacement.X, displacement.Y, displacement.Z,
+                values, &flags) != NativeCallbackStatus.Ok)
+            return false;
+        move = new CharacterMove(new Vector3(values[0], values[1], values[2]), (flags & 1) != 0,
+            new Vector3(values[3], values[4], values[5]), (flags & 2) != 0, (flags & 4) != 0);
+        return true;
     }
 
     /// <summary>Whether the entity still exists; true when the host cannot tell.</summary>

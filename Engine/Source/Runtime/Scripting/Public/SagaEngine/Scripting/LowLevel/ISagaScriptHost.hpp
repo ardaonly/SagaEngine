@@ -284,6 +284,16 @@ struct ScriptRaycastResult : ScriptHostOperationResult
     float distance = 0.0F;
 };
 
+/// Where a walking character ended up and what it bumped into.
+struct ScriptCharacterMoveResult : ScriptHostOperationResult
+{
+    ScriptVector3 position;
+    ScriptVector3 groundNormal{0.0F, 1.0F, 0.0F};
+    bool grounded = false;
+    bool hitWall = false;
+    bool hitCeiling = false;
+};
+
 /// Entities an entity touches now, by handle.
 struct ScriptEntityListResult : ScriptHostOperationResult
 {
@@ -413,6 +423,10 @@ public:
     { return {}; }
     /// The entities whose collider touches this entity's collider now.
     [[nodiscard]] virtual ScriptEntityListResult Touching(ScriptEntityHandle) const { return {}; }
+    /// Walks the entity by `displacement`: it slides along walls, climbs
+    /// gentle slopes and stops at the rest, then takes the new position.
+    [[nodiscard]] virtual ScriptCharacterMoveResult MoveCharacter(
+        ScriptEntityHandle, ScriptVector3 /*displacement*/) { return {}; }
 
     // Lights. Each fails for an entity without a light.
     [[nodiscard]] virtual ScriptHostOperationResult SetLight(

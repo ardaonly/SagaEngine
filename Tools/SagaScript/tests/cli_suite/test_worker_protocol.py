@@ -347,6 +347,18 @@ public sealed class Splitter : SagaBehavior
         Self.Clone();
     }
 }
+public sealed class Runner : SagaBehavior
+{
+    public override void OnUpdate(float dt) => WalkWithInput(6, jumpAction: "Hop");
+}
+public sealed class Walker : SagaBehavior
+{
+    public override void OnUpdate(float dt)
+    {
+        Walk(1, 0);
+        if (IsOnGround) Self.Walk(0, 0, 1);
+    }
+}
 """,
             encoding="utf-8",
         )
@@ -385,6 +397,17 @@ public sealed class Splitter : SagaBehavior
         assert behaviors["StarterArena.Splitter"]["capabilities"] == [
             "Gameplay.State.ReadWrite", "Gameplay.World.CreateEntity", "Gameplay.World.FindEntity"]
         assert behaviors["StarterArena.Splitter"]["entityIds"] == ["Rock"]
+        # Walking goes through physics; with input it also reads a move vector
+        # and a jump press, by default or by the names given.
+        runner = behaviors["StarterArena.Runner"]
+        assert runner["capabilities"] == [
+            "Gameplay.Input.Read", "Gameplay.State.ReadWrite", "World.Physics.ReadWrite"]
+        assert runner["inputAccesses"] == [
+            {"key": "Move", "operation": "GetVector", "valueType": "Vector2"},
+            {"key": "Hop", "operation": "Pressed", "valueType": "Bool"}]
+        walker = behaviors["StarterArena.Walker"]
+        assert walker["capabilities"] == ["Gameplay.State.ReadWrite", "World.Physics.ReadWrite"]
+        assert walker["inputAccesses"] == []
 
 def test_worker_accepts_the_editor_new_behavior_template() -> None:
     """What the inspector's "New Behavior..." makes: a class with no

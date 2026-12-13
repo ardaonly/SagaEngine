@@ -47,10 +47,23 @@ public:
         last = entity;
         return touching;
     }
+    std::optional<CharacterMove> MoveCharacter(ScriptEntityHandle entity, ScriptVector3 position,
+                                               ScriptVector3 displacement) override
+    {
+        last = entity;
+        from = position;
+        // A floor at y = 0 stops the fall.
+        CharacterMove move;
+        move.position = {position.x + displacement.x, position.y + displacement.y,
+                         position.z + displacement.z};
+        if (move.position.y <= 0.0F) { move.position.y = 0.0F; move.grounded = true; }
+        return move;
+    }
 
     ScriptEntityHandle last;
     ScriptEntityHandle ignored{99};
     ScriptVector3 velocity{};
+    ScriptVector3 from{};
     std::vector<ScriptEntityHandle> touching;
 };
 
@@ -317,6 +330,34 @@ TEST(WorldStateScriptWorldTests, TouchingListsOnlyOtherLiveEntities)
     ASSERT_EQ(touching.entities.size(), 1U);
     EXPECT_EQ(touching.entities[0].value, coin.value);
     EXPECT_FALSE(world.Touching(gone).Succeeded());
+}
+
+TEST(WorldStateScriptWorldTests, MoveCharacterWalksThroughPhysicsAndTakesTheNewPosition)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto player = world.AddEntity("player", "Player");
+    const auto gone = world.AddEntity("gone", "Gone");
+    ASSERT_TRUE(world.SetPosition(player, {1.0F, 2.0F, 3.0F}).Succeeded());
+    ASSERT_TRUE(world.DestroyEntity(gone).Succeeded());
+
+    // Without physics the move is free.
+    const auto free = world.MoveCharacter(player, {1.0F, 0.0F, 0.0F});
+    ASSERT_TRUE(free.Succeeded());
+    EXPECT_FALSE(free.grounded);
+    EXPECT_FLOAT_EQ(world.GetPosition(player).position.x, 2.0F);
+
+    RecordingPhysics physics;
+    world.AttachPhysics(&physics);
+    const auto landed = world.MoveCharacter(player, {0.0F, -5.0F, 0.0F});
+    ASSERT_TRUE(landed.Succeeded());
+    EXPECT_EQ(physics.last.value, player.value);
+    EXPECT_FLOAT_EQ(physics.from.y, 2.0F);
+    EXPECT_TRUE(landed.grounded);
+    EXPECT_FLOAT_EQ(landed.position.y, 0.0F);
+    EXPECT_FLOAT_EQ(world.GetPosition(player).position.y, 0.0F);
+    EXPECT_FALSE(world.MoveCharacter(gone, {1.0F, 0.0F, 0.0F}).Succeeded());
+    EXPECT_FALSE(world.MoveCharacter(player, {NAN, 0.0F, 0.0F}).Succeeded());
 }
 
 TEST(WorldStateScriptWorldTests, LightsKeepTheirKindAndValidateValues)

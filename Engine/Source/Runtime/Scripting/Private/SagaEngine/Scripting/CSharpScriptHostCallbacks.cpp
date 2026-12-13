@@ -629,6 +629,37 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     return NativeCallbackStatus::Ok;
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::MoveCharacterFromManaged(
+    const std::int64_t contextHandle, const std::int64_t entityHandle, const float x,
+    const float y, const float z, float* values, int* flags)
+{
+    if (entityHandle <= 0 || values == nullptr || flags == nullptr || !std::isfinite(x) ||
+        !std::isfinite(y) || !std::isfinite(z))
+        return NativeCallbackStatus::InvalidArgument;
+    std::fill(values, values + 6, 0.0F);
+    *flags = 0;
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityPhysics, "Physics.MoveCharacter"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "Physics.MoveCharacter")) return NativeCallbackStatus::WorldUnavailable;
+
+    // A removed object goes nowhere; moving it is not an error.
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(entityHandle)};
+    if (!options.world->Exists(entity)) return NativeCallbackStatus::InvalidEntity;
+    auto result = options.world->MoveCharacter(entity, {x, y, z});
+    if (!result.Succeeded())
+    {
+        RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+        return NativeCallbackStatus::OperationFailed;
+    }
+    const float written[6] = {result.position.x, result.position.y, result.position.z,
+        result.groundNormal.x, result.groundNormal.y, result.groundNormal.z};
+    std::copy(written, written + 6, values);
+    *flags = (result.grounded ? 1 : 0) | (result.hitWall ? 2 : 0) | (result.hitCeiling ? 4 : 0);
+    return NativeCallbackStatus::Ok;
+}
+
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::CloneEntityFromManaged(
     const std::int64_t contextHandle, const std::int64_t sourceHandle, std::int64_t* copyHandle)
 {
@@ -1490,6 +1521,15 @@ int CSharpScriptHost::Impl::CloneEntityCallback(const std::int64_t contextHandle
                                                 std::int64_t* copyHandle) noexcept
 {
     SAGA_CALLBACK_BODY(impl->CloneEntityFromManaged(contextHandle, sourceHandle, copyHandle))
+}
+
+int CSharpScriptHost::Impl::MoveCharacterCallback(const std::int64_t contextHandle,
+                                                 const std::int64_t entityHandle,
+                                                 const float x, const float y, const float z,
+                                                 float* values, int* flags) noexcept
+{
+    SAGA_CALLBACK_BODY(
+        impl->MoveCharacterFromManaged(contextHandle, entityHandle, x, y, z, values, flags))
 }
 
 int CSharpScriptHost::Impl::EntityExistsCallback(const std::int64_t contextHandle,

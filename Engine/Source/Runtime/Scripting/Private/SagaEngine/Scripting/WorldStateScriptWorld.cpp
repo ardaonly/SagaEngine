@@ -438,6 +438,35 @@ ScriptEntityListResult WorldStateScriptWorld::Touching(const ScriptEntityHandle 
     return result;
 }
 
+ScriptCharacterMoveResult WorldStateScriptWorld::MoveCharacter(
+    const ScriptEntityHandle entity, const ScriptVector3 displacement)
+{
+    auto* transform = Get<TransformComponent>(entity);
+    if (transform == nullptr)
+        return InvalidEntity<ScriptCharacterMoveResult>(entity, "MoveCharacter");
+    ScriptCharacterMoveResult result;
+    if (!Finite(displacement)) return result;
+    const auto& from = transform->transform.position;
+    const ScriptVector3 start{from.x, from.y, from.z};
+    const auto move = physics_ != nullptr
+        ? physics_->MoveCharacter(entity, start, displacement) : std::nullopt;
+    if (move && Finite(move->position))
+    {
+        result.position = move->position;
+        result.groundNormal = move->groundNormal;
+        result.grounded = move->grounded;
+        result.hitWall = move->hitWall;
+        result.hitCeiling = move->hitCeiling;
+    }
+    else
+        result.position = {start.x + displacement.x, start.y + displacement.y,
+                           start.z + displacement.z};
+    transform->transform.position = {result.position.x, result.position.y, result.position.z};
+    transform->MarkPositionDirty();
+    result.succeeded = true;
+    return result;
+}
+
 // ── Lights ─────────────────────────────────────────────────────────────────
 
 ScriptHostOperationResult WorldStateScriptWorld::SetLight(

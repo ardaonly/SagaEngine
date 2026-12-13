@@ -139,6 +139,45 @@ public abstract class SagaScript
         return copy;
     }
 
+    /// <summary>Gravity a walking object falls with, in meters per second squared.</summary>
+    protected float Gravity { get; set; } = 20f;
+
+    /// <summary>Whether this object stood on the ground after its last walk.</summary>
+    protected bool IsOnGround => walk.Grounded;
+
+    /// <summary>
+    /// Walks this object like a player character, called every frame: the
+    /// two-axis input action <paramref name="moveAction"/> moves it at
+    /// <paramref name="metersPerSecond"/> (up is forward), pressing
+    /// <paramref name="jumpAction"/> on the ground jumps
+    /// <paramref name="jumpHeight"/> meters, and it falls when nothing holds
+    /// it up. Walls, slopes and steps are handled; see <see cref="GameObject.Walk(Vector3)"/>.
+    /// </summary>
+    protected void WalkWithInput(float metersPerSecond = 5f, float jumpHeight = 1.2f,
+        string moveAction = "Move", string jumpAction = "Jump")
+    {
+        var input = Input.Vector(moveAction);
+        Walk(input.X * metersPerSecond, -input.Y * metersPerSecond,
+            jumpHeight > 0f && walk.Grounded && Input.IsPressed(jumpAction) ? jumpHeight : 0f);
+    }
+
+    /// <summary>
+    /// Walks this object for one frame at <paramref name="x"/> and
+    /// <paramref name="z"/> meters per second along the ground, with gravity;
+    /// a positive <paramref name="jumpHeight"/> on the ground jumps that high.
+    /// </summary>
+    protected void Walk(float x, float z, float jumpHeight = 0f)
+    {
+        var dt = Time.Delta;
+        if (!(dt > 0f)) return;
+        if (walk.Grounded && verticalSpeed < 0f) verticalSpeed = 0f;
+        if (jumpHeight > 0f && walk.Grounded) verticalSpeed = MathF.Sqrt(2f * Gravity * jumpHeight);
+        verticalSpeed -= Gravity * dt;
+        walk = Self.Walk(x * dt, verticalSpeed * dt, z * dt);
+        if (walk.HitCeiling && verticalSpeed > 0f) verticalSpeed = 0f;
+        if (walk.Grounded && verticalSpeed < 0f) verticalSpeed = 0f;
+    }
+
     /// <summary>
     /// Called by the runtime once per frame: advances Time, calls OnTouch and
     /// OnTouchEnd for touches that began or ended, then runs OnUpdate.
@@ -192,6 +231,8 @@ public abstract class SagaScript
     private long messagesTo;
     private SagaRandom? random;
     private long[] touching = [];
+    private CharacterMove walk;
+    private float verticalSpeed;
     private static readonly ConcurrentDictionary<Type, bool> touchTypes = new();
 
     public virtual void OnCreate()

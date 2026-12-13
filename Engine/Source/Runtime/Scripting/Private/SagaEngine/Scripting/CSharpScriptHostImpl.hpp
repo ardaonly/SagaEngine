@@ -175,6 +175,9 @@ struct NativeCallbackTable
     int (*cloneEntity)(std::int64_t, std::int64_t, std::int64_t*) = nullptr;
     /// Whether an entity still exists; needs no capability.
     int (*entityExists)(std::int64_t, std::int64_t, int*) = nullptr;
+    /// Entity and displacement; writes the new position and ground normal
+    /// (6 floats) and flags: 1 grounded, 2 wall, 4 ceiling.
+    int (*moveCharacter)(std::int64_t, std::int64_t, float, float, float, float*, int*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -415,6 +418,8 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] NativeCallbackStatus CloneEntityFromManaged(
         std::int64_t, std::int64_t, std::int64_t*);
     [[nodiscard]] NativeCallbackStatus EntityExistsFromManaged(std::int64_t, std::int64_t, int*);
+    [[nodiscard]] NativeCallbackStatus MoveCharacterFromManaged(
+        std::int64_t, std::int64_t, float, float, float, float*, int*);
     [[nodiscard]] NativeCallbackStatus GetEntityPositionsFromManaged(
         std::int64_t, const std::int64_t*, int, float*);
     [[nodiscard]] NativeCallbackStatus SetEntityPositionsFromManaged(
@@ -489,6 +494,8 @@ struct CSharpScriptHost::Impl
         std::int64_t, std::int64_t, std::int64_t*, int, int*) noexcept;
     static int CloneEntityCallback(std::int64_t, std::int64_t, std::int64_t*) noexcept;
     static int EntityExistsCallback(std::int64_t, std::int64_t, int*) noexcept;
+    static int MoveCharacterCallback(
+        std::int64_t, std::int64_t, float, float, float, float*, int*) noexcept;
     static int GetEntityPositionsCallback(std::int64_t, const std::int64_t*, int, float*) noexcept;
     static int SetEntityPositionsCallback(
         std::int64_t, const std::int64_t*, int, const float*) noexcept;

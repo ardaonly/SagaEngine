@@ -685,6 +685,26 @@ internal static class ProjectWorker
                             if (target.Name == "Clone") entityCapabilities.Add("Gameplay.World.CreateEntity");
                             continue;
                         }
+                        // Walking moves the object through physics; walking with
+                        // input also reads a move vector and a jump press.
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.SagaScript" &&
+                            target.Name is "Walk" or "WalkWithInput")
+                        {
+                            entityCapabilities.Add("World.Physics.ReadWrite");
+                            if (target.Name == "WalkWithInput")
+                            {
+                                foreach (var (parameter, kind, type) in new[]
+                                         { ("moveAction", "GetVector", "Vector2"), ("jumpAction", "Pressed", "Bool") })
+                                {
+                                    var key = ArgumentConstant(model, invocation, target, parameter);
+                                    if (string.IsNullOrWhiteSpace(key))
+                                        diagnostics.Add(Error("Script.Worker.InputActionNotConstant", relative,
+                                            "Reachable logical input ids must be non-empty compile-time strings."));
+                                    else inputAccesses.Add((kind, type, key));
+                                }
+                            }
+                            continue;
+                        }
                         // The behavior helpers that name another object by its
                         // scene id find it and read or change transforms.
                         // GameObject.Is("Coin") only compares, but names an object too.
@@ -1126,6 +1146,26 @@ internal static class ProjectWorker
         RequireHash(input.Hash, name + ".hash", diagnostics);
     }
 
+    /// <summary>
+    /// The compile-time string passed for <paramref name="parameter"/>, by name or
+    /// position, or its default when left out; null when it is not a constant.
+    /// </summary>
+    private static string? ArgumentConstant(SemanticModel model, InvocationExpressionSyntax invocation,
+        IMethodSymbol method, string parameter)
+    {
+        var index = method.Parameters.IndexOf(method.Parameters.FirstOrDefault(p => p.Name == parameter)!);
+        if (index < 0) return null;
+        var arguments = invocation.ArgumentList.Arguments;
+        ArgumentSyntax? argument = arguments.FirstOrDefault(a => a.NameColon?.Name.Identifier.Text == parameter);
+        if (argument is null && index < arguments.Count && arguments[index].NameColon is null)
+            argument = arguments[index];
+        if (argument is null)
+            return method.Parameters[index].HasExplicitDefaultValue
+                ? method.Parameters[index].ExplicitDefaultValue as string : null;
+        var constant = model.GetConstantValue(argument.Expression);
+        return constant.HasValue ? constant.Value as string : null;
+    }
+
     /// <summary>The capability a GameObject member needs, or null when it needs none.</summary>
     private static string? EntityMemberCapability(string member) => member switch
     {
@@ -1136,7 +1176,7 @@ internal static class ProjectWorker
         "Visible" or "Color" or "LightColor" or "LightIntensity" or "LightRange" or "SpotAngle" =>
             "World.Appearance.ReadWrite",
         "Velocity" or "AngularVelocity" or "AddForce" or "AddImpulse" or "AddTorque" or "Raycast" or
-            "IsTouching" or "Touching" =>
+            "IsTouching" or "Touching" or "Walk" =>
             "World.Physics.ReadWrite",
         "Active" or "TryGetActive" or "TrySetActive" => "Gameplay.Entity.Active",
         "Destroy" => "Gameplay.World.DestroyEntity",

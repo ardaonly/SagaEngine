@@ -68,6 +68,21 @@ public:
     /// it has no collider.
     [[nodiscard]] virtual std::vector<ScriptEntityHandle> Touching(ScriptEntityHandle /*entity*/)
     { return {}; }
+
+    struct CharacterMove
+    {
+        ScriptVector3 position{};
+        ScriptVector3 groundNormal{0.0F, 1.0F, 0.0F};
+        bool grounded = false;
+        bool hitWall = false;
+        bool hitCeiling = false;
+    };
+    /// Moves `entity`, standing at `position`, by `displacement` without
+    /// passing through solid colliders. Nothing when physics cannot move it,
+    /// and the entity then moves freely.
+    [[nodiscard]] virtual std::optional<CharacterMove> MoveCharacter(ScriptEntityHandle /*entity*/,
+        ScriptVector3 /*position*/, ScriptVector3 /*displacement*/)
+    { return std::nullopt; }
 };
 
 class WorldStateScriptWorld final : public ISagaScriptWorld
@@ -185,6 +200,8 @@ public:
     [[nodiscard]] ScriptRaycastResult Raycast(ScriptVector3 origin, ScriptVector3 direction,
         float maxDistance, ScriptEntityHandle ignore) const override;
     [[nodiscard]] ScriptEntityListResult Touching(ScriptEntityHandle entity) const override;
+    [[nodiscard]] ScriptCharacterMoveResult MoveCharacter(ScriptEntityHandle entity,
+        ScriptVector3 displacement) override;
 
     [[nodiscard]] ScriptHostOperationResult SetLight(
         ScriptEntityHandle entity, const ScriptLight& light) override;

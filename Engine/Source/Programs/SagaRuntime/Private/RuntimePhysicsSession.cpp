@@ -3,6 +3,8 @@
 
 #include "RuntimeScriptSession.h"
 
+#include <SagaEngine/Gameplay/CharacterMotor.h>
+
 #include <algorithm>
 #include <cmath>
 
@@ -127,6 +129,39 @@ std::vector<Scripting::ScriptEntityHandle> RuntimePhysicsSession::Touching(
     for (const auto other : contacts_.TouchingOf(static_cast<std::uint32_t>(*index)))
         handles.push_back(RuntimeWorld::HandleAt(other));
     return handles;
+}
+
+std::optional<Scripting::ISagaScriptPhysicsPort::CharacterMove> RuntimePhysicsSession::MoveCharacter(
+    const Scripting::ScriptEntityHandle entity, const Scripting::ScriptVector3 position,
+    const Scripting::ScriptVector3 displacement)
+{
+    const auto index = world_.IndexOf(entity);
+    if (!index) return std::nullopt;
+    const auto& definitions = world_.Definitions();
+    // Children move with their parent; their position is not in world space.
+    if (*index >= definitions.size() || definitions[*index].parentEntityId) return std::nullopt;
+    auto& physics = Physics();
+
+    SagaEngine::Gameplay::CharacterMoveSettings settings;
+    // A standing person's size when the entity has no collider of its own.
+    Physics::CollisionShape shape = Physics::CollisionShape::Capsule(0.35F, 0.55F);
+    if (*index < proxies_.size())
+    {
+        const Proxy& proxy = proxies_[*index];
+        settings.self = proxy.body;
+        if (proxy.collider && !proxy.collider->isTrigger)
+            shape = MakeShape(*proxy.collider, proxy.scale);
+    }
+    const auto result = SagaEngine::Gameplay::MoveCharacter(physics, shape,
+        Vec3{position.x, position.y, position.z},
+        Vec3{displacement.x, displacement.y, displacement.z}, settings);
+    CharacterMove move;
+    move.position = {result.position.x, result.position.y, result.position.z};
+    move.groundNormal = {result.groundNormal.x, result.groundNormal.y, result.groundNormal.z};
+    move.grounded = result.grounded;
+    move.hitWall = result.hitWall;
+    move.hitCeiling = result.hitCeiling;
+    return move;
 }
 
 void RuntimePhysicsSession::Sync(const double fixedDelta)

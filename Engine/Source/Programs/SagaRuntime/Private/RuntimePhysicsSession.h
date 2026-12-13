@@ -28,6 +28,10 @@ class RuntimeWorld;
 /// bodies out of the way. Only root entities are simulated; a Collider on a
 /// child entity is ignored.
 ///
+/// A script can walk a root entity as a character: the move slides along
+/// solid colliders instead of passing through them, using the entity's own
+/// collider (a capsule when it has none) and never the entity's own body.
+///
 /// Once a script first asks what an entity touches, every tick also records
 /// which colliders touch, triggers and resting bodies included.
 class RuntimePhysicsSession final : public SagaEngine::Scripting::ISagaScriptPhysicsPort
@@ -90,6 +94,10 @@ public:
         float maxDistance, SagaEngine::Scripting::ScriptEntityHandle ignore) override;
     [[nodiscard]] std::vector<SagaEngine::Scripting::ScriptEntityHandle> Touching(
         SagaEngine::Scripting::ScriptEntityHandle entity) override;
+    [[nodiscard]] std::optional<CharacterMove> MoveCharacter(
+        SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptVector3 position,
+        SagaEngine::Scripting::ScriptVector3 displacement) override;
 
 private:
     using BodyId = SagaEngine::Physics::BodyId;
