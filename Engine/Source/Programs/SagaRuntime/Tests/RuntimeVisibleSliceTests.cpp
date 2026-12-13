@@ -243,9 +243,18 @@ TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
         EXPECT_TRUE(actions.Held().empty());
         ASSERT_TRUE(session.SubmitOverlay());
         EXPECT_FALSE(session.SubmitOverlay());
+        // Three visibility rules and a text field share the same snapshot.
+        EXPECT_EQ(session.LastBindingReport().sourceReads, 1u);
+        EXPECT_EQ(session.LastBindingReport().textWrites, 1u);
+        ASSERT_TRUE(session.PrepareLayout(800, 500, 1.5F, 0.016));
+        EXPECT_EQ(session.LastBindingReport().textWrites, 0u);
+        EXPECT_EQ(session.LastBindingReport().visibilityChanges, 0u);
+        ASSERT_TRUE(session.SubmitOverlay());
     }
     store.OnInstanceDeactivated(actor);
     EXPECT_FALSE(session.PrepareLayout(800, 500, 1.5F, 0.016));
+    EXPECT_EQ(session.LastBindingReport().error, SagaEngine::UI::UiBindingError::MissingValue);
+    EXPECT_TRUE(session.VisibleDocuments().empty());
     EXPECT_FALSE(session.SubmitOverlay());
     session.Shutdown();
     EXPECT_TRUE(session.VisibleDocuments().empty());

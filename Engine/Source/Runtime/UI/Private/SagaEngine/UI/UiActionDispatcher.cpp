@@ -300,7 +300,7 @@ private:
                 binding.targetScreenId));
         }
 
-        const bool requested = screen->visible || screen->state == UiScreenState::Suspended;
+        const bool requested = screenManager_.WantsVisible(binding.targetScreenId);
         return FinishScreenAction(event, binding, requested
             ? screenManager_.HideScreen(binding.targetScreenId)
             : screenManager_.ShowScreen(binding.targetScreenId));

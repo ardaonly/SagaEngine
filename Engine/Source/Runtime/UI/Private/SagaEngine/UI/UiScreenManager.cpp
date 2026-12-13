@@ -346,6 +346,13 @@ public:
         return MakeSuccess(target, screen.descriptor.documentId, screen.document);
     }
 
+    bool WantsVisible(const UiScreenId& screenId) const noexcept override
+    {
+        const auto it = screens_.find(screenId.value);
+        return it != screens_.end() && (it->second.state == UiScreenState::Visible ||
+                                      it->second.state == UiScreenState::Suspended);
+    }
+
     UiDocumentHandle LoadedDocument(const UiScreenId& screenId) const noexcept override
     {
         const auto it = screens_.find(screenId.value);

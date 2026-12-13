@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: MPL-2.0
+#include <gtest/gtest.h>
+
+#include "SagaEngine/UI/RuntimeUiBootstrapper.h"
+#include "SagaEngine/UI/UiBackendFactory.h"
+
+#include <RmlUi/Core.h>
+#include <RmlUi/Core/ElementText.h>
+
+#include <filesystem>
+#include <fstream>
+#include <limits>
+
+namespace
+{
+using namespace SagaEngine::UI;
+
+class UiDataBindingTests : public ::testing::Test
+{
+protected:
+    const UiScreenId hud = UiScreenId::FromString("hud");
+    const UiScreenId menu = UiScreenId::FromString("menu");
+    std::filesystem::path root;
+    std::unique_ptr<UiRuntimeContext> ui;
+
+    void SetUp() override
+    {
+        root = std::filesystem::temp_directory_path() / "SagaUiBindings" /
+            ::testing::UnitTest::GetInstance()->current_test_info()->name();
+        std::filesystem::create_directories(root / "UI");
+        for (const auto& screen : {hud, menu})
+        {
+            std::ofstream file(root / "UI" / (screen.value + ".rml"));
+            file << "<rml><head/><body><div id='a'></div><div id='b'>initial</div></body></rml>";
+        }
+        UiRuntimeBootstrapRequest request;
+        request.backend = Backends::CreateRmlUiUiBackend();
+        request.viewport = {640, 360, 1.0f};
+        request.contentRoot = root;
+        request.contextName = "BindingTest";
+        request.screens = {
+            {hud, UiDocumentId::FromContent("hud"), UiScreenLoadPolicy::Preload, true,
+                false, UiOverlayPolicy::GameplayOnly},
+            {menu, UiDocumentId::FromContent("menu"), UiScreenLoadPolicy::Manual, false, true}
+        };
+        ui = BootstrapRuntimeUi(std::move(request)).context;
+        ASSERT_TRUE(ui);
+    }
+
+    void TearDown() override
+    {
+        ui.reset();
+        std::filesystem::remove_all(root);
+    }
+
+    // Inspect the actual text node, including literal markup and repeated tokens.
+    static void ExpectText(const char* id, const std::string& expected)
+    {
+        auto* context = Rml::GetContext("BindingTest");
+        ASSERT_NE(context, nullptr);
+        auto* doc = context->GetDocument(0);
+        ASSERT_NE(doc, nullptr);
+        auto* element = doc->GetElementById(id);
+        ASSERT_NE(element, nullptr);
+        ASSERT_EQ(element->GetNumChildren(), 1);
+        auto* node = dynamic_cast<Rml::ElementText*>(element->GetFirstChild());
+        ASSERT_NE(node, nullptr);
+        EXPECT_EQ(node->GetText(), expected);
+    }
+};
+
+TEST_F(UiDataBindingTests, SharesOneSampleAndOnlyWritesChangedFields)
+{
+    int reads = 0;
+    std::int32_t score = 8;
+    UiBindingSet set;
+    set.read = [&](const UiDataKey&) { ++reads; return score; };
+    set.text = {{hud, "a", {"actor", "score"}, "{value}/{value}", UiDataType::Int32},
+                {hud, "b", {"actor", "score"}}};
+    ASSERT_TRUE(ui->SetBindings(std::move(set)));
+    EXPECT_FALSE(ui->Render());
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(reads, 1);
+    EXPECT_EQ(ui->LastBindingReport().textWrites, 2u);
+    ExpectText("a", "8/8");
+    EXPECT_FALSE(ui->SetElementText(hud, "a", "override"));
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(reads, 2);
+    EXPECT_EQ(ui->LastBindingReport().textWrites, 0u);
+    score = -9;
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(reads, 3);
+    ExpectText("b", "-9");
+    ASSERT_TRUE(ui->SetBindings({}));
+    EXPECT_TRUE(ui->SetElementText(hud, "a", "free"));
+}
+
+TEST_F(UiDataBindingTests, TreatsBothInitialAndChangedTextAsLiteral)
+{
+    std::string value = "<div id='injected'>Hello & {value}</div>";
+    UiBindingSet set;
+    set.read = [&](const UiDataKey&) { return value; };
+    set.text = {{hud, "a", {"actor", "name"}}};
+    ASSERT_TRUE(ui->SetBindings(std::move(set)));
+    ASSERT_TRUE(ui->Update(0));
+    ExpectText("a", value);
+    value = "<b>A</b> &amp; B";
+    ASSERT_TRUE(ui->Update(0));
+    ExpectText("a", value);
+}
+
+TEST_F(UiDataBindingTests, DefersUnloadedMenuAndReplaysSameValueOnReopen)
+{
+    UiBindingSet set;
+    set.read = [](const UiDataKey&) { return true; };
+    set.text = {{menu, "a", {"preview", "enabled"}}};
+    ASSERT_TRUE(ui->SetBindings(std::move(set)));
+    for (int i = 0; i < 2; ++i)
+    {
+        ASSERT_TRUE(ui->Update(0));
+        EXPECT_EQ(ui->LastBindingReport().sourceReads, 0u);
+        EXPECT_EQ(ui->LastBindingReport().deferred, 1u);
+        ASSERT_TRUE(ui->Screens().ShowScreen(menu).Succeeded());
+        ASSERT_TRUE(ui->Update(0));
+        EXPECT_EQ(ui->LastBindingReport().textWrites, 1u);
+        ASSERT_TRUE(ui->Screens().UnloadScreen(menu).Succeeded());
+    }
+}
+
+TEST_F(UiDataBindingTests, VisibilityRespectsModalSuspensionAndAnExplicitHide)
+{
+    bool show = true;
+    UiBindingSet set;
+    set.read = [&](const UiDataKey&) { return show; };
+    set.visibility = {{hud, {"actor", "show"}, {}}};
+    set.text = {{hud, "b", {"actor", "show"}}};
+    ASSERT_TRUE(ui->SetBindings(std::move(set)));
+    ASSERT_TRUE(ui->Update(0));
+    ExpectText("b", "true");
+    auto& screens = ui->Screens();
+    ASSERT_TRUE(screens.ShowScreen(menu).Succeeded());
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().visibilityChanges, 0u);
+    EXPECT_TRUE(screens.WantsVisible(hud));
+    EXPECT_FALSE(screens.IsVisible(hud, screens.LoadedDocument(hud)));
+    show = false;
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().visibilityChanges, 1u);
+    ASSERT_TRUE(screens.NavigateBack().Succeeded());
+    EXPECT_FALSE(screens.WantsVisible(hud));
+    show = true;
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_TRUE(screens.IsVisible(hud, screens.LoadedDocument(hud)));
+}
+
+TEST_F(UiDataBindingTests, ValidatesAllSourcesBeforeChangingTheHudAndRetries)
+{
+    std::string phase = "play";
+    std::optional<UiDataValue> score = 2.5;
+    UiBindingSet set;
+    set.read = [&](const UiDataKey& key) -> std::optional<UiDataValue>
+    {
+        if (key.scope == "game") return phase;
+        return score;
+    };
+    set.visibility = {{hud, {"game", "value"}, {"play", "ready"}}};
+    set.text = {{hud, "a", {"game", "value"}},
+                {hud, "b", {"player", "value"}, "{value}", UiDataType::Double}};
+    ASSERT_TRUE(ui->SetBindings(std::move(set)));
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().sourceReads, 2u);
+    ExpectText("b", "2.5");
+    phase = "end";
+    score.reset();
+    EXPECT_FALSE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().error, UiBindingError::MissingValue);
+    EXPECT_EQ(ui->LastBindingReport().source.scope, "player");
+    EXPECT_TRUE(ui->Screens().WantsVisible(hud));
+    ExpectText("a", "play");
+    EXPECT_FALSE(ui->Render());
+    score = false;
+    EXPECT_FALSE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().error, UiBindingError::TypeMismatch);
+    score = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().error, UiBindingError::NonFiniteValue);
+    score = 7.0;
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_FALSE(ui->Screens().WantsVisible(hud));
+    ExpectText("a", "end");
+    ExpectText("b", "7");
+}
+
+TEST_F(UiDataBindingTests, InvalidReplacementPreservesReaderUntilShutdown)
+{
+    auto owner = std::make_shared<int>(5);
+    std::weak_ptr<int> weak = owner;
+    UiBindingSet set;
+    set.read = [owner](const UiDataKey&) { return *owner; };
+    set.text = {{hud, "a", {"actor", "level"}}};
+    ASSERT_TRUE(ui->SetBindings(std::move(set)));
+    owner.reset();
+    UiBindingSet bad;
+    bad.text = {{hud, "a", {"actor", "a"}}, {hud, "a", {"actor", "b"}}};
+    EXPECT_FALSE(ui->SetBindings(bad));
+    EXPECT_EQ(ui->LastBindingReport().error, UiBindingError::MissingReader);
+    bad.read = [](const UiDataKey&) { return false; };
+    EXPECT_FALSE(ui->SetBindings(bad));
+    EXPECT_EQ(ui->LastBindingReport().error, UiBindingError::DuplicateTarget);
+    bad.text.clear();
+    bad.visibility = {{menu, {"actor", "menu"}, {}}};
+    EXPECT_FALSE(ui->SetBindings(bad));
+    EXPECT_EQ(ui->LastBindingReport().error, UiBindingError::InvalidTarget);
+    ASSERT_TRUE(ui->Update(0));
+    ExpectText("a", "5");
+    ui->Shutdown();
+    EXPECT_TRUE(weak.expired());
+}
+
+TEST_F(UiDataBindingTests, SamplesLazyFieldsBeforeShowingTheDocument)
+{
+    ASSERT_TRUE(ui->Screens().UnloadScreen(hud).Succeeded());
+    bool show = false;
+    std::optional<UiDataValue> title;
+    UiBindingSet set;
+    set.read = [&](const UiDataKey& key) -> std::optional<UiDataValue>
+    {
+        if (key.name == "show") return show;
+        return title;
+    };
+    set.visibility = {{hud, {"game", "show"}, {}}};
+    set.text = {{hud, "a", {"game", "title"}}};
+    ASSERT_TRUE(ui->SetBindings(std::move(set)));
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().deferred, 1u);
+    show = true;
+    EXPECT_FALSE(ui->Update(0));
+    EXPECT_FALSE(IsValid(ui->Screens().LoadedDocument(hud)));
+    title = std::string("Ready");
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_TRUE(ui->Screens().WantsVisible(hud));
+    EXPECT_EQ(ui->LastBindingReport().visibilityChanges, 1u);
+    EXPECT_EQ(ui->LastBindingReport().textWrites, 1u);
+    ExpectText("a", "Ready");
+}
+
+TEST_F(UiDataBindingTests, ReportsMissingElementAndBlocksRendering)
+{
+    UiBindingSet set;
+    set.read = [](const UiDataKey&) { return true; };
+    set.text = {{hud, "missing", {"actor", "active"}}};
+    ASSERT_TRUE(ui->SetBindings(std::move(set)));
+    EXPECT_FALSE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().error, UiBindingError::TextWriteFailed);
+    EXPECT_EQ(ui->LastBindingReport().element, "missing");
+    EXPECT_EQ(ui->LastBindingReport().screen, hud);
+    EXPECT_FALSE(ui->Render());
+}
+} // namespace

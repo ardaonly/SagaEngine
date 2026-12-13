@@ -154,6 +154,9 @@ public:
     [[nodiscard]] virtual bool AcceptsEvent(const UiScreenId& source,
                                              UiDocumentHandle document) const = 0;
 
+    /// Includes a HUD suspended by the modal stack. No snapshot allocation.
+    [[nodiscard]] virtual bool WantsVisible(const UiScreenId& screenId) const noexcept = 0;
+
     /// Query the current handle without loading the screen or retaining a stale handle.
     [[nodiscard]] virtual UiDocumentHandle LoadedDocument(
         const UiScreenId& screenId) const noexcept = 0;

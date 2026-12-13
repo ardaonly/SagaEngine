@@ -21,6 +21,7 @@ saga_register_module_tests(UI
         Tests/RmlUiRenderInterfaceTests.cpp
         Tests/UiViewportTests.cpp
         Tests/UiActionBindingTests.cpp
+        Tests/UiDataBindingTests.cpp
         Tests/UiBackendTests.cpp
         Tests/UiEventBridgeTests.cpp
         Tests/UiInputRouterTests.cpp
@@ -38,6 +39,8 @@ saga_add_runtime_module(UI
         Private/SagaEngine/UI/DefaultUiResourceProvider.cpp
         Private/SagaEngine/UI/RuntimeUiBootstrapper.cpp
         Private/SagaEngine/UI/UiActionDispatcher.cpp
+        Private/SagaEngine/UI/UiDataBindings.cpp
+        Private/SagaEngine/UI/UiDataBindings.h
         Private/SagaEngine/UI/UiEventQueue.cpp
         Private/SagaEngine/UI/UiInputRouter.cpp
         Private/SagaEngine/UI/UiInputStream.cpp
@@ -54,6 +57,7 @@ saga_add_runtime_module(UI
         Public/SagaEngine/UI/IUiResourceProvider.h
         Public/SagaEngine/UI/IUiScreenManager.h
         Public/SagaEngine/UI/RuntimeUiBootstrapper.h
+        Public/SagaEngine/UI/UiDataBinding.h
         Public/SagaEngine/UI/UiResourceIds.h
         Public/SagaEngine/UI/UiTypes.h
         Public/SagaEngine/UI/UiViewport.h

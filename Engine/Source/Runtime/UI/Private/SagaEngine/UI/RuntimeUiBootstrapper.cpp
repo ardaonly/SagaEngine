@@ -5,6 +5,7 @@
 #include "SagaEngine/UI/RuntimeUiBootstrapper.h"
 
 #include "UiInputStream.h"
+#include "UiDataBindings.h"
 
 #include <algorithm>
 #include <utility>
@@ -89,6 +90,7 @@ struct UiRuntimeContext::Impl
     std::shared_ptr<IUiEventQueue> eventQueue;
     std::vector<UiRuntimeBootstrapDiagnostic> diagnostics;
     UiInputStream inputStream;
+    UiDataBindings bindings;
     bool shutdown = false;
 };
 
@@ -107,12 +109,24 @@ UiRuntimeContext::UiRuntimeContext(UiRuntimeContext&&) noexcept = default;
 UiRuntimeContext& UiRuntimeContext::operator=(
     UiRuntimeContext&&) noexcept = default;
 
-void UiRuntimeContext::Update(double deltaSeconds)
+bool UiRuntimeContext::SetBindings(UiBindingSet bindings)
 {
-    if (impl_ && impl_->backend && !impl_->shutdown)
-    {
-        impl_->backend->Update(deltaSeconds);
-    }
+    return impl_ && !impl_->shutdown &&
+        impl_->bindings.Configure(std::move(bindings), *impl_->screenManager);
+}
+
+const UiBindingReport& UiRuntimeContext::LastBindingReport() const noexcept
+{
+    static const UiBindingReport empty;
+    return impl_ ? impl_->bindings.report : empty;
+}
+
+bool UiRuntimeContext::Update(double deltaSeconds)
+{
+    if (!impl_ || !impl_->backend || impl_->shutdown) return false;
+    if (!impl_->bindings.Apply(*impl_->screenManager, *impl_->backend)) return false;
+    impl_->backend->Update(deltaSeconds);
+    return true;
 }
 
 bool UiRuntimeContext::Render()
@@ -122,7 +136,7 @@ bool UiRuntimeContext::Render()
         return false;
     }
 
-    return impl_->backend->Render();
+    return impl_->bindings.ready && impl_->backend->Render();
 }
 
 void UiRuntimeContext::Shutdown()
@@ -134,6 +148,7 @@ void UiRuntimeContext::Shutdown()
 
     if (impl_->screenManager)
     {
+        impl_->bindings = {};
         impl_->screenManager->UnloadAll();
         impl_->namedActionHandlers.reset();
         impl_->actionDispatcher.reset();
@@ -193,7 +208,8 @@ bool UiRuntimeContext::SetElementText(const UiScreenId& screen,
 {
     if (!impl_ || !impl_->screenManager) return false;
     const auto document = impl_->screenManager->LoadedDocument(screen);
-    return IsValid(document) && impl_->backend->SetDocumentElementText(document, elementId, text);
+    return IsValid(document) && !impl_->bindings.OwnsText(screen, elementId) &&
+           impl_->backend->SetDocumentElementText(document, elementId, text);
 }
 
 std::optional<UiElementBounds> UiRuntimeContext::ElementBounds(

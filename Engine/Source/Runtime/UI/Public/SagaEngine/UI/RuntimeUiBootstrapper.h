@@ -5,6 +5,7 @@
 #pragma once
 
 #include "SagaEngine/UI/IUiActionDispatcher.h"
+#include "SagaEngine/UI/UiDataBinding.h"
 #include "SagaEngine/UI/IUiBackend.h"
 #include "SagaEngine/UI/IUiEventQueue.h"
 #include "SagaEngine/UI/IUiInputRouter.h"
@@ -136,8 +137,13 @@ public:
     UiRuntimeContext(const UiRuntimeContext&) = delete;
     UiRuntimeContext& operator=(const UiRuntimeContext&) = delete;
 
-    /// Advance UI animations, layout, and backend state.
-    void Update(double deltaSeconds);
+    /// Replace the complete set. Invalid registrations leave the current bindings intact.
+    /// Pass an empty set to disconnect. Bound text targets have a single writer.
+    [[nodiscard]] bool SetBindings(UiBindingSet bindings);
+    [[nodiscard]] const UiBindingReport& LastBindingReport() const noexcept;
+
+    /// Refresh bindings before layout. Failed refreshes block rendering until recovery.
+    bool Update(double deltaSeconds);
 
     /// Render the active runtime UI context.
     [[nodiscard]] bool Render();

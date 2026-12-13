@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <type_traits>
 #include <utility>
 
 namespace SagaRuntimeApp
@@ -22,22 +21,35 @@ UI::UiScreenId ScreenId(const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
     return UI::UiScreenId::FromString(ui.screenId + "." + documentId);
 }
 
-std::string ValueText(const RuntimeStateValue& value)
+bool ConfigureBindings(UI::UiRuntimeContext& context,
+                       const SagaRuntime::Play::RuntimeUiSetArtifact& ui,
+                       RuntimeStateStore& state, SagaEngine::Scripting::ScriptEntityHandle entity)
 {
-    return std::visit([](const auto& item) -> std::string
+    UI::UiBindingSet set;
+    set.read = [&state, entity](const UI::UiDataKey& key) -> std::optional<UI::UiDataValue>
     {
-        using T = std::decay_t<decltype(item)>;
-        if constexpr (std::is_same_v<T, bool>) return item ? "true" : "false";
-        else if constexpr (std::is_same_v<T, std::string>) return item;
-        else if constexpr (std::is_same_v<T, double>)
-        {
-            auto text = std::to_string(item);
-            while (text.size() > 1 && text.back() == '0') text.pop_back();
-            if (!text.empty() && text.back() == '.') text.pop_back();
-            return text;
-        }
-        else return std::to_string(item);
-    }, value);
+        auto snapshot = state.SnapshotValue(entity, key.scope, key.name);
+        if (!snapshot) return std::nullopt;
+        return std::move(snapshot->value);
+    };
+    for (const auto& binding : ui.textBindings)
+    {
+        UI::UiDataType type;
+        if (binding.valueType == "Bool") type = UI::UiDataType::Bool;
+        else if (binding.valueType == "Int32") type = UI::UiDataType::Int32;
+        else if (binding.valueType == "Double") type = UI::UiDataType::Double;
+        else if (binding.valueType == "String") type = UI::UiDataType::String;
+        else return false;
+        set.text.push_back({ScreenId(ui, binding.documentId), binding.elementId,
+            {binding.behaviorId, binding.stateKey}, binding.format, type});
+    }
+    for (const auto& document : ui.documents)
+    {
+        if (document.visibilityEqualsAny.empty()) return false;
+        set.visibility.push_back({ScreenId(ui, document.documentId),
+            {document.visibilityBehaviorId, document.visibilityStateKey}, document.visibilityEqualsAny});
+    }
+    return context.SetBindings(std::move(set));
 }
 
 std::string Format(std::string pattern, std::string_view token,
@@ -95,6 +107,11 @@ bool RuntimeUiSession::Initialize(
     auto result = UI::BootstrapRuntimeUi(std::move(request));
     if (!result.context) return false;
     context_ = std::move(result.context);
+    if (ui.schemaVersion == 2 && !ConfigureBindings(*context_, ui, state, promptEntity))
+    {
+        Shutdown();
+        return false;
+    }
     prompt_ = ui.prompts.empty() ? nullptr : &ui.prompts.front();
     ui_ = &ui;
     input_ = &input;
@@ -165,39 +182,14 @@ bool RuntimeUiSession::PrepareLayout(
                 ScreenId(*ui_, ui_->documents.front().documentId), prompt_->elementId, *text))) return false;
         promptText_ = *text;
     }
+    visibleDocuments_.clear();
+    if (!context_->Update(deltaSeconds)) return false;
     if (ui_ && ui_->schemaVersion == 2)
     {
-        visibleDocuments_.clear();
-        for (const auto& binding : ui_->textBindings)
-        {
-            const auto snapshot = state_->SnapshotValue(
-                promptEntity_, binding.behaviorId, binding.stateKey);
-            if (!snapshot ||
-                !context_->SetElementText(ScreenId(*ui_, binding.documentId),
-                    binding.elementId, Format(binding.format, "{value}",
-                                              ValueText(snapshot->value))))
-                return false;
-        }
         for (const auto& resource : ui_->documents)
-        {
-            const auto screen = ScreenId(*ui_, resource.documentId);
-            const auto snapshot = state_->SnapshotValue(
-                promptEntity_, resource.visibilityBehaviorId,
-                resource.visibilityStateKey);
-            if (!snapshot ||
-                !std::holds_alternative<std::string>(snapshot->value))
-                return false;
-            const auto& value = std::get<std::string>(snapshot->value);
-            const bool visible = std::find(resource.visibilityEqualsAny.begin(),
-                resource.visibilityEqualsAny.end(), value) !=
-                resource.visibilityEqualsAny.end();
-            const auto change = visible ? context_->Screens().ShowScreen(screen)
-                                        : context_->Screens().HideScreen(screen);
-            if (!change.Succeeded()) return false;
-            if (visible) visibleDocuments_.push_back(resource.documentId);
-        }
+            if (context_->Screens().WantsVisible(ScreenId(*ui_, resource.documentId)))
+                visibleDocuments_.push_back(resource.documentId);
     }
-    context_->Update(deltaSeconds);
     // Visibility changes can emit focus events even on a read-only HUD.
     (void)context_->DispatchUiEvents();
     layoutPrepared_ = ui_ && ui_->schemaVersion == 2

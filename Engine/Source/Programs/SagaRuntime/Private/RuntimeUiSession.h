@@ -54,6 +54,8 @@ public:
     [[nodiscard]] bool PrepareLayout(std::uint32_t width, std::uint32_t height,
                                      float pixelRatio, double deltaSeconds);
     [[nodiscard]] bool SubmitOverlay();
+    [[nodiscard]] SagaEngine::UI::UiBindingReport LastBindingReport() const
+    { return context_ ? context_->LastBindingReport() : SagaEngine::UI::UiBindingReport{}; }
     [[nodiscard]] std::optional<SagaEngine::UI::UiElementBounds>
         PromptBounds() const;
     [[nodiscard]] float PixelRatio() const noexcept { return pixelRatio_; }

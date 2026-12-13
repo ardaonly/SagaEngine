@@ -5,6 +5,6 @@
     <link type="text/rcss" href="probe.rcss"/>
 </head>
 <body class="hud">
-    <div class="hint"><span class="key">ESC</span> Pause <span class="key next">SPACE</span> Background</div>
+    <div class="hint"><span class="key">ESC</span> Pause <span class="key next">SPACE</span> Background  /  <span id="surface">Solid</span></div>
 </body>
 </rml>

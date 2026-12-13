@@ -15,7 +15,9 @@
 #include <algorithm>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 
 namespace SagaSandbox
 {
@@ -158,11 +160,10 @@ public:
             !Bind("input", "contrast", Event::Click, Action::EmitNamedAction, "") ||
             !Bind("input", "text", Event::TextChanged, Action::EmitNamedAction, ""))
             return false;
-        if (!input_) return false;
+        if (!input_ || !BindPreview()) return false;
         if (!ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu")).Succeeded())
             return false;
-        ui_->Update(0);
-        return true;
+        return ui_->Update(0);
     }
 
     void OnUpdate(float dt, uint64_t) override
@@ -212,7 +213,6 @@ public:
             if (action.actionId.value == "contrast")
             {
                 SetBackground("contrast", contrast_);
-                UpdateThemeLabel();
                 ++activations_;
             }
             if (action.actionId.value == "text") text_ = action.sourceEvent.text;
@@ -236,12 +236,6 @@ public:
                 }
             }
         }
-        const auto settings = ui_->Screens().LoadedDocument(UI::UiScreenId::FromString("input"));
-        if (settings != settingsDocument_)
-        {
-            settingsDocument_ = settings;
-            if (UI::IsValid(settings)) UpdateThemeLabel();
-        }
         delta_ = dt;
     }
 
@@ -256,7 +250,14 @@ public:
             backdrop_.reset();
             SetBackground("stage", solid_);
         }
-        ui_->Update(delta_);
+        if (!ui_->Update(delta_))
+        {
+            const auto& report = ui_->LastBindingReport();
+            if (rendered_) LOG_WARN("RmlUiScenario", "UI binding failed for %s on %s",
+                                    report.source.name.c_str(), report.screen.value.c_str());
+            rendered_ = false;
+            return;
+        }
         const bool ok = ui_->Render();
         if (!ok && rendered_) LOG_WARN("RmlUiScenario", "Game UI overlay submission failed.");
         rendered_ = ok;
@@ -278,6 +279,11 @@ public:
                 preview_.ShowInput(*ui_);
                 Swiss::Metric("Keyboard", "%s", keyboard_);
                 Swiss::Metric("Mouse", "%s", mouse_);
+                Swiss::Section("Data bindings");
+                const auto& report = ui_->LastBindingReport();
+                Swiss::Metric("Sources read", "%zu", report.sourceReads);
+                Swiss::Metric("Text updates", "%zu", report.textWrites);
+                Swiss::Metric("Deferred fields", "%zu", report.deferred);
                 Swiss::Section("Input events");
                 Swiss::Metric("Contrast changes", "%u", activations_);
                 Swiss::Metric("Gameplay key presses", "%u", gameplayPresses_);
@@ -300,7 +306,6 @@ public:
     void OnShutdown() override
     {
         input_ = nullptr;
-        settingsDocument_ = UI::UiDocumentHandle::kInvalid;
         focused_ = nullptr;
         backdrop_.reset();
         ui_.reset();
@@ -327,17 +332,26 @@ private:
         if (!ui_->SetColorScheme(dark ? UI::UiColorScheme::Dark : UI::UiColorScheme::Light))
             return;
         dark_ = dark;
-        UpdateThemeLabel();
         ui_->Update(0);
     }
 
-    void UpdateThemeLabel()
+    bool BindPreview()
     {
-        const auto screen = UI::UiScreenId::FromString("input");
-        if (!UI::IsValid(ui_->Screens().LoadedDocument(screen))) return;
-        (void)ui_->SetElementText(screen, "scheme", dark_ ? "Dark" : "Light");
-        (void)ui_->SetElementText(screen, "surface", contrast_ ? "Black" :
-                                  alternate_ ? "Slate" : solid_ ? "Solid" : "Terrain");
+        UI::UiBindingSet bindings;
+        bindings.read = [this](const UI::UiDataKey& key) -> std::optional<UI::UiDataValue>
+        {
+            if (key.name == "scheme") return std::string(dark_ ? "Dark" : "Light");
+            if (key.name == "surface")
+                return std::string(contrast_ ? "Black" : alternate_ ? "Slate" : solid_ ? "Solid" : "Terrain");
+            return std::nullopt;
+        };
+        const auto settings = UI::UiScreenId::FromString("input");
+        bindings.text = {
+            {settings, "scheme", {"preview", "scheme"}},
+            {settings, "surface", {"preview", "surface"}},
+            {UI::UiScreenId::FromString("hud"), "surface", {"preview", "surface"}}
+        };
+        return ui_->SetBindings(std::move(bindings));
     }
 
     void SetBackground(const char* name, bool& visible)
@@ -365,7 +379,6 @@ private:
     const bool* focused_ = nullptr;
     const char* keyboard_ = "-";
     const char* mouse_ = "-";
-    UI::UiDocumentHandle settingsDocument_ = UI::UiDocumentHandle::kInvalid;
     bool rendered_ = true;
 };
 SAGA_SANDBOX_REGISTER_SCENARIO(RmlUiScenario);

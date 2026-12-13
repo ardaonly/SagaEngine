@@ -86,6 +86,31 @@ In the Sandbox, open Settings, then press F3 to open Controls. Escape returns to
 Settings. Return to pause menu closes both children. The Input tab shows the live
 stack, and the gameplay hint reappears on resume.
 
+### One-way data binding
+
+Use `UiRuntimeContext::SetBindings` after registering screens. The host owns
+the data. Its synchronous reader maps a scope and key to a boolean, signed
+32-bit integer, finite double or string. Keep the reader free of UI mutations.
+An empty set disconnects the reader. A rejected registration preserves the
+previous set. Shutdown releases the reader before unloading documents.
+
+Each `Update` reads each required key at most once before layout. Text bindings
+substitute every `{value}` in the format and write literal text to a dedicated
+element. Give that element no child controls. Direct writes to bound elements
+are rejected. Unchanged values skip text writes until the document is loaded
+again. Unloaded screens defer their fields until needed.
+
+Visibility bindings accept a boolean or match a string against `equalsAny`.
+The menu stack owns modal screens. A suspended gameplay HUD still counts as
+requested until its visibility binding turns false. If a required value is
+missing or invalid, the update stops before changing any targets. Backend
+failures can occur after partial writes. A failed update blocks rendering until
+recovery. Check `LastBindingReport()` for the key, target and operation counts.
+
+SagaRuntime maps schema 2 behavior state into these bindings. Sandbox shares
+the background value between Settings and the HUD. Its Input inspector shows
+the last update's source reads, text writes and deferred fields.
+
 ## Events, input capture, and actions
 
 `IUiEventQueue` records bounded UI events in deterministic queue order. Events preserve screen, document, element, focus, and payload context where relevant. The queue does not execute gameplay or scripts by itself.

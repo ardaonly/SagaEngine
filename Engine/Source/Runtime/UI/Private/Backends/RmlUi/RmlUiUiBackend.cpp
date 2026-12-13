@@ -13,6 +13,7 @@
 
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
@@ -535,7 +536,19 @@ public:
                 "UI document element was not found.", document->path, handle);
             return false;
         }
-        element->SetInnerRML(Rml::String(text));
+        // State values are literal text. Never parse user or script data as markup.
+        if (element->GetNumChildren() == 1)
+        {
+            if (auto* node = dynamic_cast<Rml::ElementText*>(element->GetFirstChild()))
+            {
+                node->SetText(Rml::String(text));
+                return true;
+            }
+        }
+        auto node = document->document->CreateTextNode(Rml::String(text));
+        if (!node) return false;
+        element->SetInnerRML("");
+        if (!element->AppendChild(std::move(node))) return false;
         return true;
     }
 
