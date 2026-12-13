@@ -74,6 +74,9 @@ public:
     // Preserve press order (including two complete taps in one poll) for dispatch.
     const std::vector<std::string>& Presses() const noexcept { return presses_; }
     const std::set<std::string>& Held() const noexcept { return held_; }
+    // Released() includes forced cleanup. ReleaseEdges() preserves ordered,
+    // intentional releases, including repeated taps within one poll.
+    const std::vector<std::string>& ReleaseEdges() const noexcept { return releaseEdges_; }
     const std::set<std::string>& Released() const noexcept { return released_; }
 
 private:
@@ -106,6 +109,7 @@ private:
     std::vector<Source> sources_;
     std::vector<InputActionEvent> events_;
     std::vector<std::string> presses_;
+    std::vector<std::string> releaseEdges_;
     std::set<std::string> held_;
     std::set<std::string> released_;
 };

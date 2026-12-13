@@ -6,6 +6,7 @@
 
 #include <SagaRuntime/RuntimeStartupSession.hpp>
 
+#include "RuntimeHost.h"
 #include <filesystem>
 
 namespace SagaRuntimeApp
@@ -15,6 +16,7 @@ struct RuntimeCommandLine
 {
     SagaRuntime::RuntimeLaunchOptions launchOptions;
     std::filesystem::path playEnvelope;
+    RuntimeInputOptions input;
     bool smokeInteractions = false;
     bool showHelp = false;
 };

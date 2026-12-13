@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "RuntimeFrameLoop.h"
+#include "RuntimeZoneInput.h"
 
 #include "RuntimeArtifactSession.h"
 #include "RuntimeFrameExecution.h"
@@ -15,7 +16,7 @@ namespace SagaRuntimeApp
 namespace Play = SagaRuntime::Play;
 
 RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
-    bool headless, bool smokeInteractions, bool legacyGenericMode)
+    bool headless, bool smokeInteractions, bool legacyGenericMode, const RuntimeInputOptions& inputOptions)
 {
     if (legacyGenericMode)
         return {false, 2, RuntimeHostDiagnostics::GenericProjectModeUnsupported,
@@ -79,6 +80,10 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         return fail({"Runtime.Script.ActionBindingMissing",
             "Runtime scene has no observable script action binding.", "ActionBindingFailure"});
 
+    RuntimeZoneInput zone(inputPort);
+    if (inputOptions.localZone && !zone.Start(inputOptions.recording))
+        return fail({"Runtime.Input.ZoneStartFailed", zone.Error(), "InputFailure"});
+
     RuntimeGameplaySession gameplay(world, inputPort, triggers,
         [&](double fixedDelta) { return scripts.Update(fixedDelta); },
         [&]
@@ -86,7 +91,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
             return RuntimeGameplayOwnershipCounters{
                 world.EntityCount(), scripts.InstanceCount(), eventDispatcher.BindingCount(),
                 0, stateStore.KeyCount(), proof.PendingRespawns(stateStore, binding.entity)};
-        }, &physics);
+        }, &physics, inputOptions.localZone ? &zone : nullptr);
     proof.liveOwnershipBaseline = gameplay.LiveOwnershipCounters();
     proof.liveOwnershipFinal = proof.liveOwnershipBaseline;
     proof.Record(world, stateStore, binding, artifacts.input);
@@ -96,7 +101,11 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     const auto failure = headless
         ? execution.RunHeadless()
         : execution.RunGraphical(diagnostics, inputPort, exitPort, eventDispatcher);
+    if (!zone.Error().empty())
+        return fail({"Runtime.Input.ZoneFailed", zone.Error(), "InputFailure"});
     if (failure) return fail(*failure);
+    if (inputOptions.localZone && !zone.Finish())
+        return fail({"Runtime.Input.ZoneFinishFailed", zone.Error(), "InputFailure"});
     if (auto error = scripts.Stop()) return fail(*error);
 
     return FinishRuntimePlay(result, diagnostics, artifacts, proof,

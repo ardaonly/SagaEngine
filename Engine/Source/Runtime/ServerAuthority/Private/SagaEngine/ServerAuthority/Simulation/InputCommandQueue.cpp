@@ -130,7 +130,8 @@ bool InputCommandQueue::Enqueue(const InputCommand& cmd)
     return true;
 }
 
-std::optional<InputCommand> InputCommandQueue::Dequeue(std::uint64_t serverTick)
+std::optional<InputCommand> InputCommandQueue::Dequeue(
+    std::uint64_t serverTick, std::optional<std::uint64_t> clientTick)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
 
@@ -138,6 +139,7 @@ std::optional<InputCommand> InputCommandQueue::Dequeue(std::uint64_t serverTick)
         return std::nullopt;
 
     const auto& front = m_Ring.front();
+    if (clientTick && front.clientTick != *clientTick) return std::nullopt;
     if (front.clientTick > serverTick &&
         (m_Config.alignToTick || front.clientTick - serverTick > m_Config.maxJitterTicks))
         return std::nullopt;
@@ -254,8 +256,8 @@ bool InputCommandRouter::Enqueue(ClientId clientId, const InputCommand& cmd)
     return it->second->Enqueue(cmd);
 }
 
-std::optional<InputCommand> InputCommandRouter::Dequeue(ClientId     clientId,
-                                                         std::uint64_t serverTick)
+std::optional<InputCommand> InputCommandRouter::Dequeue(
+    ClientId clientId, std::uint64_t serverTick, std::optional<std::uint64_t> clientTick)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
 
@@ -263,7 +265,7 @@ std::optional<InputCommand> InputCommandRouter::Dequeue(ClientId     clientId,
     if (it == m_Queues.end())
         return std::nullopt;
 
-    return it->second->Dequeue(serverTick);
+    return it->second->Dequeue(serverTick, clientTick);
 }
 
 std::size_t InputCommandRouter::DrainAll(

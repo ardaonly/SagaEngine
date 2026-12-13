@@ -140,6 +140,29 @@ TEST(InputInteractionTests, CancellationAndContextSwitchesCannotCompletePendingI
     EXPECT_TRUE(map.Held().empty());
 }
 
+TEST(InputInteractionTests, GamepadHoldAtTheDeadlineIsIndependentOfPollGrouping)
+{
+    for (bool split : {false, true})
+    {
+        InputActionSet map;
+        ASSERT_TRUE(map.Bind("Use", GamepadButton::South));
+        ASSERT_TRUE(map.BindInteraction("Charge", InteractionType::Hold, {"Use"}, 100));
+        RawInputFrame raw;
+        raw.gamepadButtons = {{7, GamepadButton::South, true, 10000}};
+        if (split)
+        {
+            raw.frameTimestampUs = 10000;
+            map.Advance(raw);
+            raw.Clear();
+        }
+        raw.frameTimestampUs = 110000;
+        raw.gamepadButtons.push_back({7, GamepadButton::South, false, 110000});
+        map.Advance(raw);
+        EXPECT_TRUE(map.Released().contains("Charge"));
+        EXPECT_TRUE(map.Held().empty());
+    }
+}
+
 TEST(InputInteractionTests, DisconnectIsNotATap)
 {
     InputActionSet map;

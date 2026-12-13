@@ -109,7 +109,8 @@ public:
 
     /// Drain the next runnable command for `serverTick`. Returns nullopt when
     /// the queue has nothing ready to execute at the given tick.
-    [[nodiscard]] std::optional<InputCommand> Dequeue(std::uint64_t serverTick);
+    [[nodiscard]] std::optional<InputCommand> Dequeue(std::uint64_t serverTick,
+        std::optional<std::uint64_t> clientTick = std::nullopt);
 
     /// Drain every runnable command at once; honours max per-tick budget.
     [[nodiscard]] std::vector<InputCommand> DrainForTick(std::uint64_t serverTick,
@@ -167,8 +168,8 @@ public:
     [[nodiscard]] bool Enqueue(ClientId clientId, const InputCommand& cmd);
 
     /// Drain the next runnable command for one client.
-    [[nodiscard]] std::optional<InputCommand> Dequeue(ClientId     clientId,
-                                                       std::uint64_t serverTick);
+    [[nodiscard]] std::optional<InputCommand> Dequeue(ClientId clientId, std::uint64_t serverTick,
+        std::optional<std::uint64_t> clientTick = std::nullopt);
 
     /// Drain up to `maxPerClient` commands for each known client into `outByClient`.
     /// Returns the total number of commands emitted.

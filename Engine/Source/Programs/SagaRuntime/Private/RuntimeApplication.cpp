@@ -161,6 +161,15 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
         {
             commandLine.playEnvelope = std::filesystem::path(argv[++i]);
         }
+        else if (arg == "--local-zone")
+        {
+            commandLine.input.localZone = true;
+        }
+        else if (arg == "--record-input" && i + 1 < argc)
+        {
+            commandLine.input.localZone = true;
+            commandLine.input.recording = std::filesystem::path(argv[++i]);
+        }
         else if (arg == "--smoke-interactions")
         {
             commandLine.smokeInteractions = true;
@@ -175,6 +184,8 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                         "                         Resolve package-relative manifest and asset paths from this directory\n"
                         "  --play-envelope <path>\n"
                         "                         Run a verified local launch envelope\n"
+                        "  --local-zone          Stream Play input to a private loopback ZoneServer\n"
+                        "  --record-input <path> Record local zone commands to a new replay file\n"
                         "  --smoke-interactions  Inject the configured logical action twice for headless proof\n"
                         "  --help, --?           Show this help\n");
             commandLine.showHelp = true;
@@ -188,13 +199,13 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
 {
     return argument == "--package-manifest" ||
            argument == "--package-base-directory" ||
-           argument == "--play-envelope";
+           argument == "--record-input" || argument == "--play-envelope";
 }
 
 [[nodiscard]] bool IsFlagOption(const std::string& argument) noexcept
 {
     return argument == "--headless" || argument == "-h" ||
-           argument == "--smoke-interactions" ||
+           argument == "--local-zone" || argument == "--smoke-interactions" ||
            argument == "--help" || argument == "--?";
 }
 
@@ -281,7 +292,7 @@ int RunRuntimeApplication(int argc, char* argv[])
     const SagaRuntimeApp::RuntimeHostResult hostResult =
         SagaRuntimeApp::RuntimeHost(commandLine.playEnvelope,
             commandLine.launchOptions.headless,
-            commandLine.smokeInteractions).Run();
+            commandLine.smokeInteractions, commandLine.input).Run();
     if (!hostResult.ok)
     {
         LOG_ERROR(kLogTag,

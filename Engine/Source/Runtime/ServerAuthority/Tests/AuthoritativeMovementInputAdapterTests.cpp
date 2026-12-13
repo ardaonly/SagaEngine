@@ -186,7 +186,7 @@ TEST(AuthoritativeMovementInputAdapterTests, QueuedInputsPreserveCoreSequenceOrd
 
     auto position = adapter.GetActorPosition(kEntity);
     ASSERT_TRUE(position.has_value());
-    ExpectPosition(*position, 18.0f, 0.0f, 0.0f);
+    ExpectPosition(*position, 6.0f, 0.0f, 0.0f);
 }
 
 TEST(AuthoritativeMovementInputAdapterTests, DirtyEntitiesPassThroughFromCore)

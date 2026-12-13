@@ -137,6 +137,7 @@ struct InputActionEvent
     float         value   = 0.f;   ///< [0,1] for digital, analog for axis
     uint32_t      tick    = 0;     ///< Simulation tick this event belongs to
     float         valueY  = 0.f;   ///< Second component of a two-dimensional action
+    bool          cancelled = false; ///< Release caused by revocation, not a physical edge.
 };
 
 // Binding Entry

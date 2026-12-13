@@ -12,6 +12,7 @@
 #include "RuntimeLaunchSession.h"
 #include "RuntimeRenderSession.h"
 #include "RuntimeScriptSession.h"
+#include "RuntimeZoneInput.h"
 #include "RuntimeTriggerSession.h"
 
 #include <SagaEngine/ECS/Components/LightComponents.h>
@@ -846,6 +847,52 @@ Play::RuntimeInputMapArtifact ProfileMap()
     map.interactions = {{"QuickUse", "Tap", {"Use"}, 200}, {"LongUse", "Hold", {"Use"}, 200}};
     return map;
 }
+}
+
+TEST(RuntimeInputProfileTests, LocalZoneAcknowledgesRealFramesAndSavesAnEquivalentReplay)
+{
+    using namespace SagaEngine::Input;
+    ScopedFiles files;
+    const auto path = files.Root() / "session.sagainput";
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    SagaRuntimeApp::RuntimeZoneInput zone(port);
+    ASSERT_TRUE(zone.Start(path)) << zone.Error();
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::Space, true}, {KeyCode::Space, false}, {KeyCode::W, true}};
+    raw.frameTimestampUs = 1000;
+    port.Poll(raw, false, "");
+    ASSERT_TRUE(zone.Step(60)) << zone.Error();
+    port.Poll({}, true, "");
+    // Simulate a catch-up burst larger than the zone's future tick window.
+    for (unsigned n = 0; n < 15; ++n) ASSERT_TRUE(zone.Step(60)) << zone.Error();
+    ASSERT_TRUE(zone.Finish()) << zone.Error();
+    EXPECT_EQ(zone.Acknowledged(), 16u);
+    EXPECT_EQ(port.CommandStream(), nullptr);
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {{"Jump", kButtonJump}}}, 1, [](auto) { return true; }));
+    InputReplay replay;
+    ASSERT_EQ(replay.Load(path, *port.CommandStream(), 60), ReplayResult::Ok);
+    ASSERT_EQ(replay.Commands().size(), 16u);
+    EXPECT_EQ(replay.Commands()[0].buttons, kButtonJump);
+    EXPECT_EQ(replay.Commands()[0].moveY, kFixedScale);
+    for (const auto& command : replay.Commands().subspan(1))
+    {
+        EXPECT_EQ(command.buttons, 0u);
+        EXPECT_EQ(command.moveY, 0);
+    }
+}
+
+TEST(RuntimeInputProfileTests, LocalZoneRequiresKnownBindingsAndDoesNotOverwriteRecordings)
+{
+    ScopedFiles files;
+    RuntimeScriptInputPort port({});
+    SagaRuntimeApp::RuntimeZoneInput zone(port);
+    EXPECT_FALSE(zone.Start());
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    const auto path = files.Write("existing.sagainput", "existing");
+    EXPECT_FALSE(zone.Start(path));
+    EXPECT_EQ(std::filesystem::file_size(path), 8u);
+    EXPECT_EQ(port.CommandStream(), nullptr);
 }
 
 TEST(RuntimeInputProfileTests, TouchBindingsDriveZoneCommandsAndReplayWithoutMouseEmulation)

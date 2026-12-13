@@ -217,10 +217,11 @@ std::unique_ptr<SagaEngine::Input::InputReplay> RuntimeScriptInputPort::TakeInpu
     return recording;
 }
 
-void RuntimeScriptInputPort::StepNetworkInput(std::uint32_t localHz)
+void RuntimeScriptInputPort::StepNetworkInput(std::uint32_t localHz, std::uint32_t earliestTick)
 {
     if (!network_ || localHz == 0) return;
     auto& connection = *network_;
+    connection.nextTick = std::max(connection.nextTick, earliestTick);
     // Integer resampling avoids drift between a 60 Hz client and e.g. a 64 Hz zone.
     connection.tickRemainder += connection.serverHz;
     while (connection.tickRemainder >= localHz)
@@ -237,7 +238,12 @@ void RuntimeScriptInputPort::StepNetworkInput(std::uint32_t localHz)
             return;
         }
     }
-    connection.stream.FlushZone(connection.send);
+    FlushNetworkInput();
+}
+
+void RuntimeScriptInputPort::FlushNetworkInput()
+{
+    if (network_) network_->stream.FlushZone(network_->send);
 }
 
 bool RuntimeScriptInputPort::ReceiveInputAck(std::span<const std::uint8_t> frame)

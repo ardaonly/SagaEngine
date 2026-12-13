@@ -221,7 +221,7 @@ TEST(AuthoritativeMovementCoreTests, QueuedInputsDrainInSequenceOrder)
 
     auto position = core.GetActorPosition(kEntity);
     ASSERT_TRUE(position.has_value());
-    ExpectPosition(*position, 18.0f, 0.0f, 0.0f);
+    ExpectPosition(*position, 6.0f, 0.0f, 0.0f);
 }
 
 TEST(AuthoritativeMovementCoreTests, DuplicateInputIsRejectedByQueue)
@@ -238,4 +238,53 @@ TEST(AuthoritativeMovementCoreTests, DuplicateInputIsRejectedByQueue)
 
     ASSERT_EQ(report.results.size(), 1u);
     EXPECT_EQ(report.results[0].inputSequence, 1u);
+}
+
+TEST(AuthoritativeMovementCoreTests, BurstAndRepeatedTickShareOneTimeBudgetPerActor)
+{
+    for (std::size_t cap : {1u, 2u, 4u, 8u})
+    {
+        auto config = DefaultConfig();
+        config.maxCommandsPerClientPerTick = cap;
+        AuthoritativeMovementCore core(config);
+        ASSERT_TRUE(core.RegisterActor(kClient, kEntity, {}));
+        ASSERT_TRUE(core.RegisterActor(kClient + 1, kEntity + 1, {}));
+        for (unsigned n = 1; n <= 4; ++n)
+            ASSERT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(n)).decision,
+                      AuthoritativeMovementDecision::Queued);
+        ASSERT_EQ(core.EnqueueInput(kClient + 1, kEntity + 1, MoveCommand(1)).decision,
+                  AuthoritativeMovementDecision::Queued);
+        const auto report = core.Tick(1, 1.f / 60);
+        EXPECT_EQ(report.results.size(), (cap > 4 ? 4 : cap) + 1);
+        EXPECT_NEAR(core.GetActorPosition(kEntity)->x, .1f, 1e-5f);
+        EXPECT_NEAR(core.GetActorPosition(kEntity + 1)->x, .1f, 1e-5f);
+        ASSERT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(5)).decision,
+                  AuthoritativeMovementDecision::Queued);
+        EXPECT_TRUE(core.Tick(1, 1.f / 60).results.empty());
+        EXPECT_TRUE(core.Tick(0, 1.f / 60).results.empty());
+        EXPECT_NEAR(core.GetActorPosition(kEntity)->x, .1f, 1e-5f);
+        EXPECT_FALSE(core.Tick(2, 1.f / 60).results.empty());
+        EXPECT_NEAR(core.GetActorPosition(kEntity)->x, .2f, 1e-5f);
+    }
+}
+
+TEST(AuthoritativeMovementCoreTests, DelayedDistinctTicksKeepTheirMovementAndOrder)
+{
+    AuthoritativeMovementCore core(DefaultConfig());
+    ASSERT_TRUE(core.RegisterActor(kClient, kEntity, {}));
+    for (unsigned n = 1; n <= 4; ++n)
+    {
+        auto command = MoveCommand(n);
+        command.clientTick = n;
+        command.serverRecvTick = 4;
+        ASSERT_EQ(core.EnqueueInput(kClient, kEntity, command).decision,
+                  AuthoritativeMovementDecision::Queued);
+    }
+    for (unsigned n = 1; n <= 4; ++n)
+    {
+        const auto report = core.Tick(n + 3, 1.f / 60);
+        ASSERT_EQ(report.results.size(), 1u);
+        EXPECT_EQ(report.results[0].inputSequence, n);
+        EXPECT_NEAR(core.GetActorPosition(kEntity)->x, .1f * n, 1e-5f);
+    }
 }

@@ -19,6 +19,7 @@ namespace SagaRuntimeApp
 {
 
 class RuntimePhysicsSession;
+class RuntimeZoneInput;
 
 struct RuntimeGameplayOwnershipCounters
 {
@@ -42,7 +43,8 @@ public:
 
     RuntimeGameplaySession(RuntimeWorld& world, RuntimeScriptInputPort& input,
         RuntimeTriggerSession& triggers, FixedUpdate update,
-        LiveOwnershipQuery liveOwnershipQuery, RuntimePhysicsSession* physics = nullptr);
+        LiveOwnershipQuery liveOwnershipQuery, RuntimePhysicsSession* physics = nullptr,
+        RuntimeZoneInput* zone = nullptr);
 
     [[nodiscard]] bool Advance(double deltaSeconds,
         std::set<std::string> pressed = {},
@@ -61,6 +63,7 @@ private:
     static constexpr double FixedDelta = 1.0 / 60.0;
     static constexpr double MaximumCatchUp = 0.25;
     RuntimeScriptInputPort& input_;
+    RuntimeZoneInput* zone_;
     RuntimeTriggerSession& triggers_;
     SagaEngine::ECS::ParallelSystemExecutor schedule_;
     LiveOwnershipQuery liveOwnershipQuery_;

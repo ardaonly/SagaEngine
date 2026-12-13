@@ -4,6 +4,7 @@
 
 #include "RuntimeGameplaySession.h"
 #include "RuntimePhysicsSession.h"
+#include "RuntimeZoneInput.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,8 +16,8 @@ namespace SagaRuntimeApp
 
 RuntimeGameplaySession::RuntimeGameplaySession(RuntimeWorld& world, RuntimeScriptInputPort& input,
     RuntimeTriggerSession& triggers, FixedUpdate update, LiveOwnershipQuery liveOwnershipQuery,
-    RuntimePhysicsSession* physics)
-    : input_(input), triggers_(triggers), schedule_(world.Script().State()),
+    RuntimePhysicsSession* physics, RuntimeZoneInput* zone)
+    : input_(input), zone_(zone), triggers_(triggers), schedule_(world.Script().State()),
       liveOwnershipQuery_(std::move(liveOwnershipQuery))
 {
     auto previous = schedule_.AddSerial("Scripts", std::move(update));
@@ -67,7 +68,12 @@ bool RuntimeGameplaySession::RunTicks(const double deltaSeconds)
         if (!schedule_.Execute(FixedDelta)) return false;
         accumulator_ -= FixedDelta;
         ++tickCount_;
-        input_.StepNetworkInput(static_cast<std::uint32_t>(1.0 / FixedDelta + 0.5));
+        constexpr auto hz = static_cast<std::uint32_t>(1.0 / FixedDelta + 0.5);
+        if (zone_)
+        {
+            if (!zone_->Step(hz)) return false;
+        }
+        else input_.StepNetworkInput(hz);
     }
     return true;
 }

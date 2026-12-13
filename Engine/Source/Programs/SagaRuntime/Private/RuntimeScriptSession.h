@@ -140,7 +140,8 @@ public:
     { return network_ ? network_->recording.get() : nullptr; }
     [[nodiscard]] std::unique_ptr<SagaEngine::Input::InputReplay> TakeInputRecording() noexcept;
     void DisconnectInput() noexcept { network_.reset(); }
-    void StepNetworkInput(std::uint32_t localHz);
+    void StepNetworkInput(std::uint32_t localHz, std::uint32_t earliestTick = 0);
+    void FlushNetworkInput();
     [[nodiscard]] bool ReceiveInputAck(std::span<const std::uint8_t> frame);
     [[nodiscard]] const SagaEngine::Input::InputCommandStream* CommandStream() const noexcept
     { return network_ ? &network_->stream : nullptr; }

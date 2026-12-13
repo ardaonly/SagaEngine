@@ -288,7 +288,7 @@ void Transitions(const std::vector<InputActionId>& before,
     for (auto id : before)
         if (!Contains(after, id))
         {
-            events.push_back({id, ActionState::Released, 0.f, tick});
+            events.push_back({id, ActionState::Released, 0.f, tick, 0.f, cancelled});
             if (interactions) interactions->Edge(id, false, cancelled, tick, events);
         }
     for (auto id : after)
@@ -628,7 +628,7 @@ void InputActionResolver::Advance(const InputActionMapStack& stack, const RawInp
 void InputActionResolver::Cancel(uint32_t tick, std::vector<InputActionEvent>& events)
 {
     const auto first = events.size();
-    for (auto id : active_) events.push_back({id, ActionState::Released, 0.f, tick});
+    for (auto id : active_) events.push_back({id, ActionState::Released, 0.f, tick, 0.f, true});
     interactions_.Cancel(tick, events);
     if (auto* trace = InputTraceScope::Current()) trace->Actions(std::span(events).subspan(first));
     routes_.clear();

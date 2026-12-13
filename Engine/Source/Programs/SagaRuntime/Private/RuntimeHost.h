@@ -29,13 +29,19 @@ struct RuntimeHostResult
     std::string message;          ///< Operator-facing explanation of the result.
 };
 
+struct RuntimeInputOptions
+{
+    bool localZone = false;
+    std::filesystem::path recording;
+};
+
 /// Owns app-private dispatch for generic standalone runtime behavior.
 class RuntimeHost
 {
 public:
     RuntimeHost() = default;
     RuntimeHost(std::filesystem::path playEnvelope, bool headless,
-                bool smokeInteractions);
+                bool smokeInteractions, RuntimeInputOptions input = {});
     [[nodiscard]] RuntimeHostResult Run() const;
 
 private:
@@ -43,6 +49,7 @@ private:
     bool headless_ = false;
     bool smokeInteractions_ = false;
     bool legacyGenericMode_ = true;
+    RuntimeInputOptions input_;
 };
 
 struct RuntimePlayError

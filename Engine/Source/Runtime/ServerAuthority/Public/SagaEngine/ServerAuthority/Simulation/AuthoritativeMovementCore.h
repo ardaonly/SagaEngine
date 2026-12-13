@@ -122,6 +122,8 @@ private:
     InputCommandRouter              m_InputRouter;
     MovementValidator               m_MovementValidator;
 
+    // A repeated call for the same tick must not spend another movement budget.
+    std::optional<std::uint64_t>    m_LastProcessedTick;
     mutable std::mutex              m_Mutex;
     std::unordered_map<ClientId, EntityId> m_ClientActors;
     std::unordered_map<EntityId, ActorState> m_Actors;

@@ -12,5 +12,5 @@ namespace SagaRuntimeApp
     const std::filesystem::path& playEnvelope,
     bool headless,
     bool smokeInteractions,
-    bool legacyGenericMode);
+    bool legacyGenericMode, const RuntimeInputOptions& inputOptions = {});
 } // namespace SagaRuntimeApp

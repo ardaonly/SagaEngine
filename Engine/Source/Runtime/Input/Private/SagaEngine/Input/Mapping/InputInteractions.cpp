@@ -115,7 +115,7 @@ void InputInteractions::Edge(InputActionId id, bool down, bool cancelled, uint32
             state.active = active;
             if (active) report(TraceReason::Performed);
             events.push_back({binding.output, active ? ActionState::Pressed : ActionState::Released,
-                              active ? 1.f : 0.f, tick});
+                              active ? 1.f : 0.f, tick, 0.f, !active && cancelled});
         };
         const auto pulse = [&] { setActive(true); setActive(false); };
         if (binding.type == InteractionType::Chord)
@@ -215,7 +215,7 @@ void InputInteractions::Cancel(uint32_t tick, std::vector<InputActionEvent>& eve
     for (auto& rule : rules_)
     {
         if (rule.state.active)
-            events.push_back({rule.binding.output, ActionState::Released, 0.f, tick});
+            events.push_back({rule.binding.output, ActionState::Released, 0.f, tick, 0.f, true});
         rule.state = {};
     }
     pendingHolds_.clear();

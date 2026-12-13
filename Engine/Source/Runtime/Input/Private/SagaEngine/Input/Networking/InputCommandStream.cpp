@@ -108,7 +108,8 @@ void InputCommandStream::Sample(const InputActionSet& actions)
             held_ |= binding.bit;
         if (binding.trigger == CommandTrigger::Release)
         {
-            if (actions.Released().contains(binding.action) && count < UINT16_MAX) ++count;
+            for (const auto& release : actions.ReleaseEdges())
+                if (release == binding.action && count < UINT16_MAX) ++count;
         }
         else
         {

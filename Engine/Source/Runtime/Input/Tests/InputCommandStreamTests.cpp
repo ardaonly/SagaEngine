@@ -87,7 +87,36 @@ TEST_F(InputCommandStreamTests, TwoTapsRemainDistinctAcrossPollBoundaries)
     ASSERT_EQ(pending.size(), 3u);
     EXPECT_TRUE(HasButton(pending[0], kButtonJump));
     EXPECT_TRUE(HasButton(pending[1], kButtonJump));
+    EXPECT_TRUE(HasButton(pending[0], kButtonInteract));
+    EXPECT_TRUE(HasButton(pending[1], kButtonInteract));
     EXPECT_EQ(pending[2].buttons, 0u);
+}
+
+TEST_F(InputCommandStreamTests, RevocationClearsHeldStateWithoutSendingReleaseCommands)
+{
+    ASSERT_TRUE(actions.Bind("Jump", GamepadButton::South));
+    ASSERT_TRUE(actions.BindInteraction("Long", InteractionType::Hold, {"Jump"}, 10));
+    ASSERT_TRUE(stream.Configure(actions, {"", "", {{"Jump", 1, CommandTrigger::Release},
+                                                    {"Long", 2, CommandTrigger::Release}}}));
+    for (bool pad : {false, true})
+    {
+        RawInputFrame raw;
+        const auto time = pad ? 50000u : 1000u;
+        raw.frameTimestampUs = time + 12000;
+        if (pad) raw.gamepadButtons = {{7, GamepadButton::South, true, time}};
+        else raw.keys = {{KeyCode::Space, true, false, {}, time}};
+        Poll(raw);
+        ASSERT_TRUE(actions.Held().contains("Long"));
+        raw.Clear();
+        if (pad) raw.gamepadConnections = {{7, false, time + 13000}};
+        else raw.keys = {{KeyCode::Space, false, false, {}, time + 13000, true}};
+        Poll(raw);
+        EXPECT_TRUE(actions.Held().empty());
+        EXPECT_TRUE(actions.Released().contains("Jump"));
+        EXPECT_TRUE(actions.ReleaseEdges().empty());
+        ASSERT_EQ(stream.QueueTick(time, time), QueueInputResult::Queued);
+        EXPECT_EQ(stream.History().PeekPending().back().buttons, 0u);
+    }
 }
 
 TEST_F(InputCommandStreamTests, OnlyAcknowledgeSentSequencesAndRetryTheSameBytes)

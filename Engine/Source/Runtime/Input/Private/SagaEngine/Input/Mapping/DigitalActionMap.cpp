@@ -310,6 +310,7 @@ void InputActionSet::Publish()
         {
             held_.erase(source.name);
             released_.insert(source.name);
+            if (!event.cancelled) releaseEdges_.push_back(source.name);
         }
     }
     events_.clear();
@@ -344,6 +345,7 @@ void InputActionSet::Cancel()
 {
     presses_.clear();
     released_.clear();
+    releaseEdges_.clear();
     for (auto& source : sources_) source.sample = {};
     resolver_.Cancel(0, events_);
     Publish();
@@ -400,6 +402,7 @@ void InputActionSet::Advance(const RawInputFrame& raw, bool muted)
     }
     presses_.clear();
     released_.clear();
+    releaseEdges_.clear();
     if (!axes_.empty())
         for (auto& source : sources_)
             if (source.axis && source.direction == AxisDirection::Analog) source.sample = {};

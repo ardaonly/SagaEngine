@@ -705,7 +705,7 @@ function(saga_create_engine_targets)
     set(SAGA_RUNTIME_EXECUTABLE_SOURCES)
     foreach(SAGA_RUNTIME_PROGRAM_SOURCE IN LISTS SAGA_RUNTIME_PROGRAM_SOURCES)
         if(SAGA_RUNTIME_PROGRAM_SOURCE MATCHES
-           "/Runtime(Host|LaunchSession|ArtifactSession|PhysicsSession|RenderSession|ScriptSession|EvidenceSession|FrameLoop|FrameExecution|HeadlessLoop|GraphicalLoop|InputProfiles|PlayEvidence|ScriptContracts|GameplayResultWriter|GameplaySession|StateStore|TriggerSession|UiPromptController|UiSession)\\.(cpp|h)$")
+           "/Runtime(ZoneInput|Host|LaunchSession|ArtifactSession|PhysicsSession|RenderSession|ScriptSession|EvidenceSession|FrameLoop|FrameExecution|HeadlessLoop|GraphicalLoop|InputProfiles|PlayEvidence|ScriptContracts|GameplayResultWriter|GameplaySession|StateStore|TriggerSession|UiPromptController|UiSession)\\.(cpp|h)$")
             list(APPEND SAGA_RUNTIME_APP_PRIVATE_SOURCES
                 "${SAGA_RUNTIME_PROGRAM_SOURCE}")
         else()
@@ -716,9 +716,9 @@ function(saga_create_engine_targets)
 
     list(LENGTH SAGA_RUNTIME_APP_PRIVATE_SOURCES
          SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT)
-    if(NOT SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT EQUAL 36)
+    if(NOT SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT EQUAL 38)
         message(FATAL_ERROR
-            "SagaRuntimeAppLib expected 36 app-private orchestration sources, "
+            "SagaRuntimeAppLib expected 38 app-private orchestration sources, "
             "but found ${SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT}. "
             "Update the ownership filter when Runtime orchestration changes.")
     endif()
@@ -733,6 +733,7 @@ function(saga_create_engine_targets)
     )
     target_link_libraries(SagaRuntimeAppLib PUBLIC
         SagaRuntimeLib
+        SagaServerLib
         SagaEngine
         SagaUiBackend
         SagaDiligentRuntime

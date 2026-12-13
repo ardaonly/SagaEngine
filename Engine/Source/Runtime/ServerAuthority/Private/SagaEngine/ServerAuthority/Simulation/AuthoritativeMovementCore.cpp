@@ -154,6 +154,9 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
     std::lock_guard<std::mutex> lock(m_Mutex);
 
     AuthoritativeMovementTickReport report;
+    if (m_LastProcessedTick && serverTick <= *m_LastProcessedTick) return report;
+    m_LastProcessedTick = serverTick;
+    std::vector<InputCommand> batch;
 
     for (ClientId clientId : m_ClientOrder)
     {
@@ -163,36 +166,45 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
 
         const EntityId entityId = clientIt->second;
 
+        batch.clear();
+        // Delayed packets for distinct client ticks must retain their own time slices.
+        std::optional<std::uint64_t> clientTick;
         for (std::size_t i = 0; i < m_Config.maxCommandsPerClientPerTick; ++i)
         {
-            std::optional<InputCommand> command = m_InputRouter.Dequeue(clientId, serverTick);
-            if (!command)
-                break;
-
+            std::optional<InputCommand> command = m_InputRouter.Dequeue(clientId, serverTick, clientTick);
+            if (!command) break;
+            clientTick = command->clientTick;
+            batch.push_back(*command);
+        }
+        if (batch.empty()) continue;
+        // Preserve every ordered input edge, but spend only one tick per actor.
+        const float step = dtSeconds / static_cast<float>(batch.size());
+        for (const auto& command : batch)
+        {
             auto actorIt = m_Actors.find(entityId);
             if (actorIt == m_Actors.end())
             {
                 report.results.push_back(MakeResult(
-                    clientId, entityId, *command,
+                    clientId, entityId, command,
                     AuthoritativeMovementDecision::RejectOwnership, {}));
                 continue;
             }
 
             const Vector3 previous = actorIt->second.position;
-            const Vector3 proposed = ComputeProposedPosition(previous, *command, dtSeconds);
+            const Vector3 proposed = ComputeProposedPosition(previous, command, step);
 
             AuthoritativeMovementResult result;
             result.clientId = clientId;
             result.entityId = entityId;
-            result.inputSequence = command->sequence;
-            result.requestAck = command->requestAck;
+            result.inputSequence = command.sequence;
+            result.requestAck = command.requestAck;
             result.serverTick = serverTick;
             result.previousPosition = previous;
             result.proposedPosition = proposed;
             result.finalPosition = previous;
 
             MovementVerdict verdict;
-            if (dtSeconds <= 0.0f || !std::isfinite(dtSeconds))
+            if (step <= 0.0f || !std::isfinite(step))
             {
                 verdict.decision = MovementDecision::RejectStale;
                 verdict.correctedPosition = previous;
@@ -200,7 +212,7 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
             else
             {
                 verdict = m_MovementValidator.Evaluate(
-                    entityId, proposed, serverTick, dtSeconds);
+                    entityId, proposed, serverTick, step);
             }
 
             result.validatorDecision = verdict.decision;
@@ -208,9 +220,9 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
 
             if (IsMutatingValidatorDecision(verdict.decision))
             {
-                result.buttonMask = command->buttonMask;
-                result.lookYaw = command->lookYaw;
-                result.lookPitch = command->lookPitch;
+                result.buttonMask = command.buttonMask;
+                result.lookYaw = command.lookYaw;
+                result.lookPitch = command.lookPitch;
                 actorIt->second.position = verdict.correctedPosition;
                 result.finalPosition = verdict.correctedPosition;
                 result.mutated = PositionChanged(previous, verdict.correctedPosition);
