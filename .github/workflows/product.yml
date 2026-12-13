@@ -7,7 +7,9 @@
 # Third-party libraries come from the Dependencies workflow's cache and
 # compiled objects from sccache's, so only Saga's changed files are compiled.
 # Runs on every push to main that touches code, and by hand
-# (Actions > Product > Run workflow). Tests are a separate workflow.
+# (Actions > Product > Run workflow). The newest build whose whole run passed
+# is always at https://nightly.link/ardaonly/SagaEngine/workflows/product/main
+# (a development build, not a release). Tests are a separate workflow.
 name: Product
 
 on:
@@ -101,6 +103,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Say where the latest build stays
+        shell: bash
+        run: |
+          {
+            echo "### Latest main build"
+            echo
+            echo "A development build of main, not a release. This link always serves the newest one whose whole Product run passed, no GitHub sign-in needed:"
+            echo "https://nightly.link/${{ github.repository }}/workflows/product/main/saga-windows.zip"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   linux:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     name: Linux product
@@ -172,3 +184,13 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
           retention-days: 14
+
+      - name: Say where the latest build stays
+        shell: bash
+        run: |
+          {
+            echo "### Latest main build"
+            echo
+            echo "A development build of main, not a release. This link always serves the newest one whose whole Product run passed, no GitHub sign-in needed:"
+            echo "https://nightly.link/${{ github.repository }}/workflows/product/main/saga-linux.zip"
+          } >> "$GITHUB_STEP_SUMMARY"
