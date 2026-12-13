@@ -26,6 +26,9 @@ GAME_STUBS = BLOCK_STUBS.replace(
     "protected void Chase(string target, float metersPerSecond) { } protected void Face(string target) { } "
     "protected Entity Copy(string target) => new(); "
     "protected Entity CopyAt(string target, float x, float y, float z) => new(); "
+    "protected void Walk(float x, float z, float jumpHeight = 0f) { } "
+    "protected void WalkWithInput(float metersPerSecond = 5f, float jumpHeight = 1.2f, "
+    "string moveAction = \"Move\", string jumpAction = \"Jump\") { } "
     "public virtual void OnStart() { }",
 ) + (
     "public sealed class SharedValues { public float Get(string name) => 0; "
@@ -86,6 +89,15 @@ GAME_SOURCE = (
     "        CopyAt(\"Coin\", 1, 2.5f, 3);\n"
     "    }\n"
     "}\n"
+    "\n"
+    "public sealed class Walker : SagaBehavior\n"
+    "{\n"
+    "    public override void OnUpdate(float deltaTime)\n"
+    "    {\n"
+    "        WalkWithInput(6, 1.5f);\n"
+    "        Walk(0, -2);\n"
+    "    }\n"
+    "}\n"
 )
 
 
@@ -125,7 +137,8 @@ def test_game_blocks_read_and_insert() -> None:
             **exact, "operation": {"kind": "setSlot", "blockId": "Ghost/OnUpdate/0", "slot": 1, "value": "4"}}))
         messages.append(_request(21, "blocks/plan", root, **identity, payload={
             **exact, "operation": {"kind": "setSlot", "blockId": "Coin/OnUpdate/1", "slot": 0, "value": "Goal"}}))
-        for request_id, template in ((24, "game.copy"), (25, "game.copy-at")):
+        for request_id, template in ((24, "game.copy"), (25, "game.copy-at"),
+                                     (26, "motion.walk-input"), (27, "motion.walk")):
             messages.append(_request(request_id, "blocks/plan", root, **identity, payload={
                 **exact, "operation": {"kind": "insert", "parentId": "Coin/OnStart", "templateId": template}}))
         messages.append(_request(40, "shutdown", root))
@@ -163,7 +176,13 @@ def test_game_blocks_read_and_insert() -> None:
         assert _words(copy) == ["make a copy of", "Coin"]
         assert copy_at["templateId"] == "game.copy-at"
         assert _words(copy_at) == ["make a copy of", "Coin", "at", "1", "2.5", "3"]
+        walk_input, walk = event("Walker", "OnUpdate")
+        assert walk_input["templateId"] == "motion.walk-input"
+        assert _words(walk_input) == ["walk with the move keys at", "6", "and jump", "1.5"]
+        assert walk["templateId"] == "motion.walk"
+        assert _words(walk) == ["walk", "0", "-2", "meters each second"]
         palette = {item["templateId"]: item for item in projection["palette"]}
+        assert palette["motion.walk-input"]["category"] == "Motion"
         assert palette["control.every"]["container"] is True
         assert palette["control.received"]["category"] == "Control"
         assert palette["game.broadcast"]["category"] == "Game"
@@ -187,6 +206,8 @@ def test_game_blocks_read_and_insert() -> None:
             19: "        Shared.Change(\"score\", 1);\n",
             24: "        Copy(\"Coin\");\n",
             25: "        CopyAt(\"Coin\", 0, 1, 0);\n",
+            26: "        WalkWithInput(5, 1.2f);\n",
+            27: "        Walk(0, -2);\n",
         }
         for request_id, text in expected.items():
             assert ("        Shared.Set(\"score\", 0);\n" + text + "    }\n") in candidate(request_id), request_id

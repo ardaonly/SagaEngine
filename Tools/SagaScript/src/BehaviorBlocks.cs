@@ -132,6 +132,11 @@ internal static partial class BehaviorBlocks
             "Chase({0}, {1});", [Text("target", "Player"), Number("speed", "3")]),
         new("motion.face", Motion, "face {target}", "Face", BlockTemplateShape.Call,
             "Face({0});", [Text("target", "Player")]),
+        // A character walks: walls, slopes and gravity stop it, unlike "move".
+        new("motion.walk-input", Motion, "walk with the move keys at {speed} and jump {height}", "WalkWithInput",
+            BlockTemplateShape.Call, "WalkWithInput({0}, {1});", [Number("speed", "5"), Number("height", "1.2")]),
+        new("motion.walk", Motion, "walk {x} {z} meters each second", "Walk", BlockTemplateShape.Call,
+            "Walk({0}, {1});", [Number("x", "0"), Number("z", "-2")]),
         new("looks.visible", Looks, "show {visible}", "Self.Visible", BlockTemplateShape.Assign,
             "Self.Visible = {0};", [Toggle("visible")]),
         new("looks.color", Looks, "set color to {color}", "Self.Color", BlockTemplateShape.AssignColor,

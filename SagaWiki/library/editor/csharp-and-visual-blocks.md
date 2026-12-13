@@ -226,6 +226,27 @@ removed" runs once and nothing else of it runs again. An object that was
 removed is not found any more, so blocks that name it (if near, chase, if
 touching) just do nothing.
 
+### Walking
+
+"move" puts an object somewhere even if a wall is in the way. A player or an
+enemy should walk instead:
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| walk with the move keys at 5 and jump 1.2 | `WalkWithInput(5, 1.2f);` | Walks with the `Move` input at 5 meters each second (up is forward), jumps 1.2 meters when `Jump` is pressed on the ground, and falls when nothing holds it up. |
+| walk 0 -2 meters each second | `Walk(0, -2);` | Walks along the ground at that speed, with gravity. |
+
+Put either block in "Every frame". Walls stop a walking object and it slides
+along them, it climbs gentle slopes and small steps, stops at steep ones and
+stays on the ground going down; triggers do not stop it. It uses the
+object's own collider (a capsule fits a character best), or a person-sized
+capsule when it has none, and only a root object walks. In C#,
+`IsOnGround` says whether it stands on something, `Gravity` sets how fast it
+falls, `WalkWithInput(6, jumpAction: "Hop")` takes other input names, and
+`Self.Walk(x, y, z)` moves by an amount and returns where it ended up and
+whether it hit the ground, a wall or a ceiling. Walking needs the physics
+capability, and the input it reads, which the script tool grants on its own.
+
 ## Block and node classification
 
 SagaScript owns the block palette, its categories and slots (`BehaviorBlocks.cs`). Script tooling may extract node-library metadata from C# source. Metadata must classify a node honestly as runtime-backed, projection-only, or unsupported/placeholder according to available evidence. A visible node name or generated `node_metadata.json` does not prove inventory, audio, spawning, scheduling, or any other runtime feature by itself.
@@ -258,8 +279,8 @@ method "When Jump happens", and each of the behavior's own methods as
   after N seconds, broadcast and "when I receive", if near an object, chase
   and face an object, set, change or test a shared value such as the
   score, the touch blocks: if touching an object, if the touched object
-  is, and remove the touched object, and make a copy of an object, here or
-  at a place.
+  is, and remove the touched object, make a copy of an object, here or
+  at a place, and walk, with the move keys or at a speed.
 - Control: `if` and `if`/`else` (the else is a second arm of the same block),
   `repeat N times` (`for (var i = 0; i < N; i++)`), other `for` loops, `while`,
   `do`, `foreach`, `break` ("stop repeating") and `continue` ("next round").
