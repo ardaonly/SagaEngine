@@ -4,6 +4,7 @@ saga_add_runtime_module(UI
     TARGET SagaUiBackend
     SOURCES
         Private/Backends/RmlUi/RmlUiInput.h
+        Private/Backends/RmlUi/RmlUiVirtualFileInterface.h
         Private/Backends/RmlUi/RmlUiUiBackend.cpp
         Private/Backends/RmlUi/RmlUiUiBackend.h
         Private/Backends/RmlUi/RmlUiRenderInterface.cpp
@@ -26,6 +27,7 @@ saga_register_module_tests(UI
         Tests/UiInteractionPipelineTests.cpp
         Tests/UiNamedActionHandlerTests.cpp
         Tests/UiResourceProviderTests.cpp
+        Tests/UiVirtualResourceTests.cpp
         Tests/UiScreenManagerTests.cpp
 )
 
@@ -42,6 +44,7 @@ saga_add_runtime_module(UI
         Private/SagaEngine/UI/UiInputStream.h
         Private/SagaEngine/UI/UiNamedActionHandlerRegistry.cpp
         Private/SagaEngine/UI/UiScreenManager.cpp
+        Private/SagaEngine/UI/UiVirtualResources.cpp
         Public/SagaEngine/UI/CSharpUiNamedActionHandler.h
         Public/SagaEngine/UI/IUiActionDispatcher.h
         Public/SagaEngine/UI/IUiBackend.h

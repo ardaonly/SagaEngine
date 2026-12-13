@@ -16,6 +16,11 @@
 #include <utility>
 #include <vector>
 
+namespace SagaEngine::Resources
+{
+class IVirtualFileSystem;
+}
+
 namespace SagaEngine::Render::Backend
 {
 class IRenderOverlaySubmission;
@@ -86,6 +91,14 @@ struct UiBackendConfig
     std::vector<std::filesystem::path>
         verifiedResourcePaths; ///< Optional exact file allowlist for backend resource reads.
     std::string contextName = "SagaRuntimeUi"; ///< Backend context name for diagnostics.
+    /// When set, all backend reads must use the virtual allowlist, with no disk fallback.
+    std::shared_ptr<const Resources::IVirtualFileSystem> virtualFileSystem;
+
+    [[nodiscard]] static bool IsVirtualResourcePath(const std::filesystem::path& path);
+
+    /// Read one permitted virtual resource. Returns a diagnostic on failure.
+    [[nodiscard]] bool ReadVirtualResource(const std::filesystem::path& path,
+        std::vector<std::uint8_t>& bytes, std::string& diagnostic) const;
 };
 
 /// Document load request.
@@ -150,6 +163,7 @@ enum class UiDiagnosticCode : std::uint8_t
     FontLoadFailed,
     ElementUpdateFailed,
     BackendMessage,
+    ResourceReadFailed,
 };
 
 /// A structured UI diagnostic emitted by the active backend.

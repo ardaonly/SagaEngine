@@ -5,6 +5,7 @@
 #include "RmlUiUiBackend.h"
 #include "RmlUiRenderInterface.h"
 #include "RmlUiInput.h"
+#include "RmlUiVirtualFileInterface.h"
 
 #include "SagaEngine/UI/IUiEventQueue.h"
 #include "SagaEngine/UI/IUiResourceProvider.h"
@@ -40,7 +41,7 @@ namespace
 namespace SagaUI = ::SagaEngine::UI;
 namespace SagaInput = ::SagaEngine::Input;
 
-bool g_rmlUiOwned = false;
+const SagaUI::IUiBackend* g_rmlUiOwner = nullptr;
 
 [[nodiscard]] std::filesystem::path ResolvePath(
     const std::filesystem::path& root,
@@ -133,9 +134,9 @@ private:
 class RmlUiFileInterface final : public Rml::FileInterface
 {
 public:
-    explicit RmlUiFileInterface(std::filesystem::path root,
-        const std::vector<std::filesystem::path>& verified)
-        : root_(std::move(root))
+    RmlUiFileInterface(std::filesystem::path root,
+        const std::vector<std::filesystem::path>& verified, DiagnosticCollector& diagnostics)
+        : root_(std::move(root)), diagnostics_(diagnostics)
     {
         for (const auto& path : verified) verified_.insert(
             std::filesystem::weakly_canonical(path));
@@ -146,8 +147,15 @@ public:
         const std::filesystem::path resolved = ResolvePath(root_, path);
         if (!verified_.empty() && !verified_.contains(
                 std::filesystem::weakly_canonical(resolved)))
-            return Rml::FileHandle{};
+        {
+            diagnostics_.Add(SagaUI::UiDiagnosticCode::ResourceReadFailed,
+                SagaUI::UiDiagnosticSeverity::Error, "UI resource is outside the file allowlist.", resolved);
+            return {};
+        }
         std::FILE* file = std::fopen(resolved.string().c_str(), "rb");
+        if (!file && !verified_.empty())
+            diagnostics_.Add(SagaUI::UiDiagnosticCode::ResourceReadFailed,
+                SagaUI::UiDiagnosticSeverity::Error, "Could not open verified UI resource.", resolved);
         return reinterpret_cast<Rml::FileHandle>(file);
     }
 
@@ -193,6 +201,7 @@ public:
 private:
     std::filesystem::path root_;
     std::set<std::filesystem::path> verified_;
+    DiagnosticCollector& diagnostics_;
 };
 
 /// RmlUi-backed implementation hidden behind the Saga UI backend contract.
@@ -215,7 +224,7 @@ public:
             return true;
         }
 
-        if (g_rmlUiOwned)
+        if (g_rmlUiOwner)
         {
             diagnostics_.Add(
                 SagaUI::UiDiagnosticCode::BackendInitializeFailed,
@@ -226,9 +235,11 @@ public:
 
         config_ = config;
         renderInterface_.Configure(config_.overlaySubmission, config_.viewport);
-        fileInterface_ =
-            std::make_unique<RmlUiFileInterface>(
-                config_.assetRoot, config_.verifiedResourcePaths);
+        if (config_.virtualFileSystem)
+            fileInterface_ = std::make_unique<RmlUiVirtualFileInterface>(config_, diagnosticStorage_);
+        else
+            fileInterface_ = std::make_unique<RmlUiFileInterface>(
+                config_.assetRoot, config_.verifiedResourcePaths, diagnostics_);
         systemInterface_ =
             std::make_unique<RmlUiSystemInterface>(diagnostics_);
 
@@ -247,10 +258,11 @@ public:
             Rml::SetSystemInterface(nullptr);
             systemInterface_.reset();
             fileInterface_.reset();
+            config_ = {};
             return false;
         }
 
-        g_rmlUiOwned = true;
+        g_rmlUiOwner = this;
 
         if (!renderInterface_.Initialize())
         {
@@ -294,7 +306,7 @@ public:
 
     void Shutdown() override
     {
-        if (!initialized_ && !g_rmlUiOwned)
+        if (g_rmlUiOwner != this)
         {
             return;
         }
@@ -314,17 +326,15 @@ public:
         context_ = nullptr;
         renderInterface_.Shutdown();
 
-        if (g_rmlUiOwned)
-        {
-            Rml::Shutdown();
-            Rml::SetFileInterface(nullptr);
-            Rml::SetRenderInterface(nullptr);
-            Rml::SetSystemInterface(nullptr);
-            g_rmlUiOwned = false;
-        }
+        Rml::Shutdown();
+        Rml::SetFileInterface(nullptr);
+        Rml::SetRenderInterface(nullptr);
+        Rml::SetSystemInterface(nullptr);
+        g_rmlUiOwner = nullptr;
 
         systemInterface_.reset();
         fileInterface_.reset();
+        config_ = {};
         initialized_ = false;
         nextHandle_ = 1;
         lastRenderStats_ = SagaUI::UiRenderStats{};
@@ -401,8 +411,17 @@ public:
             return SagaUI::UiDocumentHandle::kInvalid;
         }
 
+        // RmlUi can return a document even if a linked stylesheet failed.
+        // Never present a partially loaded package as a successful screen.
+        const auto firstDiagnostic = diagnosticStorage_.size();
         Rml::ElementDocument* document =
             context_->LoadDocument(resolved.generic_string().c_str());
+        if (std::any_of(diagnosticStorage_.begin() + firstDiagnostic, diagnosticStorage_.end(),
+            [](const auto& entry) { return entry.code == SagaUI::UiDiagnosticCode::ResourceReadFailed; }))
+        {
+            if (document) document->Close();
+            return SagaUI::UiDocumentHandle::kInvalid;
+        }
         if (!document)
         {
             diagnostics_.Add(
@@ -907,7 +926,7 @@ private:
     std::vector<SagaUI::UiDiagnostic> diagnosticStorage_;
     DiagnosticCollector diagnostics_{diagnosticStorage_};
     SagaUI::UiBackendConfig config_;
-    std::unique_ptr<RmlUiFileInterface> fileInterface_;
+    std::unique_ptr<Rml::FileInterface> fileInterface_;
     std::unique_ptr<RmlUiSystemInterface> systemInterface_;
     std::unique_ptr<EventBridgeListener> clickListener_;
     std::unique_ptr<EventBridgeListener> submitListener_;

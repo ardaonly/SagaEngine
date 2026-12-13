@@ -27,6 +27,34 @@ logical UI resource
 
 `IUiScreenManager` owns registered, loaded, visible, hidden, and unloaded screen state. Registration is not loading, and loading is not showing. Focused tests cover idempotent load behavior, preload policy, deterministic transitions, backend failure, and snapshots of the current states.
 
+### File sources for runtime screens
+
+A host can supply an existing `Resources::IVirtualFileSystem` in
+`UiRuntimeBootstrapRequest::virtualFileSystem`. The same logical id
+`UiDocumentId::FromContent("view/inventory")` works with each source.
+
+| Source | Host configuration | Document |
+| --- | --- | --- |
+| Loose development files | `contentRoot` | `UI/view/inventory.rml` below the root |
+| Verified native files | `verifiedDocuments` and `verifiedResourcePaths` | Exact artifact path from the launch host |
+| Virtual files | The verified tables and `virtualFileSystem` | `/pack/view/inventory.rml` on the supplied mount |
+
+Virtual paths start with a slash and use the UI resource naming rules for the remaining
+segments. List each document, stylesheet and font explicitly. A relative stylesheet
+such as `theme.rcss` resolves beside its referring document. Opening an unlisted or
+missing linked stylesheet fails the verified screen load, even when the backend
+returns a partially styled document. Startup diagnostics report the failing path.
+
+The host owns integrity verification and mounts. The UI holds a shared reference to
+the source until shutdown. Virtual reads never fall back to the host filesystem.
+Each open file has an independent cursor. Manual screens read their documents on
+demand. The adapter uses synchronous reads, so prepare remote or streamed
+content in Resources before presenting a screen.
+
+The Sandbox `rml_ui` scenario mounts development directories at `/ui` and `/fonts`.
+These mounts exercise the read boundary without creating a package. SagaRuntime
+continues to use the launch artifact's verified native file table.
+
 ## Events, input capture, and actions
 
 `IUiEventQueue` records bounded UI events in deterministic queue order. Events preserve screen, document, element, focus, and payload context where relevant. The queue does not execute gameplay or scripts by itself.

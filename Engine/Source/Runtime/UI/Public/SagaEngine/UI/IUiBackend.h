@@ -128,6 +128,7 @@ public:
     void Shutdown() override
     {
         documents_.clear();
+        config_ = {};
         diagnostics_.clear();
         stats_ = UiRenderStats{};
         initialized_ = false;
@@ -164,7 +165,18 @@ public:
             return UiDocumentHandle::kInvalid;
         }
 
-        if (!std::filesystem::exists(resolved))
+        if (config_.virtualFileSystem)
+        {
+            std::vector<std::uint8_t> bytes;
+            std::string diagnostic;
+            if (!config_.ReadVirtualResource(resolved, bytes, diagnostic))
+            {
+                AddDiagnostic(UiDiagnosticCode::ResourceReadFailed, UiDiagnosticSeverity::Error,
+                    std::move(diagnostic), resolved, UiDocumentHandle::kInvalid);
+                return UiDocumentHandle::kInvalid;
+            }
+        }
+        else if (!std::filesystem::exists(resolved))
         {
             AddDiagnostic(
                 UiDiagnosticCode::DocumentLoadFailed,

@@ -51,13 +51,18 @@ void AddScreenDiagnostic(
 bool ValidateVerifiedResources(UiRuntimeBootstrapRequest& request)
 {
     auto& paths = request.verifiedResourcePaths;
-    if (paths.empty() && request.verifiedDocuments.empty()) return true;
+    if (paths.empty() && request.verifiedDocuments.empty()) return !request.virtualFileSystem;
     if (request.verifiedDocuments.empty() || paths.empty() ||
         !request.contentRoot.empty() || !request.packageMounts.empty())
         return false;
 
     // The launch host has already checked the hashes. Preserve its exact set
     // for RML, relative stylesheet references and font loading.
+    if (request.virtualFileSystem)
+    {
+        for (const auto& path : paths)
+            if (!UiBackendConfig::IsVirtualResourcePath(path)) return false;
+    }
     std::sort(paths.begin(), paths.end());
     if (paths.front().empty() || std::adjacent_find(paths.begin(), paths.end()) != paths.end())
         return false;
@@ -478,7 +483,8 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
     if (!request.verifiedDocuments.empty())
     {
         const auto initial = request.verifiedDocuments.find(first.documentId.name);
-        if (initial != request.verifiedDocuments.end())
+        backendConfig.virtualFileSystem = std::move(request.virtualFileSystem);
+        if (!backendConfig.virtualFileSystem && initial != request.verifiedDocuments.end())
             backendConfig.assetRoot = initial->second.parent_path();
         backendConfig.verifiedResourcePaths = std::move(request.verifiedResourcePaths);
     }
@@ -535,6 +541,21 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
     backendConfig.eventSink = impl->eventQueue;
     backendConfig.contextName = request.contextName;
 
+    // Keep the original bootstrap code and screen identity while surfacing the
+    // resource that failed, including dependencies opened inside a document.
+    const auto explainReadFailure = [&]
+    {
+        const auto& messages = impl->backend->Diagnostics();
+        for (auto it = messages.rbegin(); it != messages.rend(); ++it)
+        {
+            if (it->code != UiDiagnosticCode::ResourceReadFailed) continue;
+            auto& failure = result.diagnostics.back();
+            failure.path = it->path;
+            failure.message += " " + it->message + " (" + it->path.generic_string() + ")";
+            break;
+        }
+    };
+
     if (!impl->backend->Initialize(backendConfig))
     {
         AddDiagnostic(
@@ -545,6 +566,7 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
             {},
             first.screenId,
             first.documentId);
+        explainReadFailure();
         return result;
     }
 
@@ -562,6 +584,7 @@ UiRuntimeBootstrapResult BootstrapRuntimeUi(
             loadFailed ? UiRuntimeBootstrapDiagnosticCode::ScreenShowFailed
                        : UiRuntimeBootstrapDiagnosticCode::ScreenRegisterFailed,
             registration);
+        if (loadFailed) explainReadFailure();
         impl->screenManager->UnloadAll();
         impl->backend->Shutdown();
         return result;

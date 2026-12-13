@@ -117,6 +117,9 @@ struct UiRuntimeBootstrapRequest
     /// together. They cannot be combined with loose content or package mounts.
     std::map<std::string, std::filesystem::path> verifiedDocuments;
     std::vector<std::filesystem::path> verifiedResourcePaths;
+    /// Optional source for the verified table. Paths use /mount/name syntax.
+    /// The host validates package integrity before supplying the source.
+    std::shared_ptr<const Resources::IVirtualFileSystem> virtualFileSystem;
 };
 
 /// Owns runtime UI backend, resource provider, and screen manager.

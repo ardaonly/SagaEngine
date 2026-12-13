@@ -6,6 +6,7 @@
 
 #include <SagaEngine/Core/Log/Log.h>
 #include <SagaEngine/Render/Backend/RenderBackendFactory.h>
+#include <SagaEngine/Resources/VirtualFileSystem.h>
 #include <SagaEngine/UI/RuntimeUiBootstrapper.h>
 #include <SagaEngine/UI/UiBackendFactory.h>
 #include "SagaSandbox/Core/SandboxInput.h"
@@ -13,6 +14,8 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <memory>
+#include <string>
 
 namespace SagaSandbox
 {
@@ -95,14 +98,32 @@ public:
         request.backend = UI::Backends::CreateRmlUiUiBackend();
         request.overlaySubmission = overlay_.get();
         request.contextName = "SandboxRuntimeUI";
-        request.contentRoot = root / "Engine/Source/Programs/SagaSandbox/Content";
-        const auto fonts = root / "Engine/Content/Editor/Fonts/Inter";
-        request.fontPaths = {fonts / "Inter-Regular.ttf", fonts / "Inter-Bold.ttf"};
+        // Exercise the same explicit resource table as a packaged UI, using
+        // development directories as the backing stores for this scenario.
+        using namespace SagaEngine::Resources;
+        auto files = std::make_shared<VirtualFileSystem>();
+        const auto mount = [&](const char* name, const std::filesystem::path& path)
+        {
+            auto result = files->Mount(name,
+                std::make_shared<NativeDirectoryVirtualFileSystemBackend>(root / path));
+            if (!result.Succeeded()) LOG_ERROR("RmlUiScenario", "%s", result.diagnostic.c_str());
+            return result.Succeeded();
+        };
+        if (!mount("/ui", "Engine/Source/Programs/SagaSandbox/Content/UI") ||
+            !mount("/fonts", "Engine/Content/Editor/Fonts/Inter")) return false;
+        request.virtualFileSystem = std::move(files);
+        request.fontPaths = {"/fonts/Inter-Regular.ttf", "/fonts/Inter-Bold.ttf"};
+        request.verifiedResourcePaths = request.fontPaths;
+        request.verifiedResourcePaths.emplace_back("/ui/swiss.rcss");
+        request.verifiedResourcePaths.emplace_back("/ui/probe.rcss");
         if (!metrics_->Drawable()) return false;
         preview_.Refresh(*metrics_);
         request.viewport = preview_.viewport;
         for (const char* id : {"stage", "hud", "menu", "input", "contrast", "alternate"})
         {
+            const auto path = std::filesystem::path("/ui") / (std::string(id) + ".rml");
+            request.verifiedDocuments.emplace(id, path);
+            request.verifiedResourcePaths.push_back(path);
             UI::UiScreenDescriptor screen;
             screen.screenId = UI::UiScreenId::FromString(id);
             screen.documentId = UI::UiDocumentId::FromContent(id);
