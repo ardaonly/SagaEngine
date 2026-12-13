@@ -23,6 +23,7 @@ struct AuthoritativeMovementInputAdapterConfig
     std::uint8_t expectedInputVersion{::SagaEngine::Input::InputCommand::kCurrentVersion};
     std::uint32_t allowedButtons{0xffffffffu};
     float maxLookDelta{32.f};
+    bool requireInputBinding{false};
 };
 
 /// Narrow adapter between Engine's network InputCommand and AuthoritativeMovementCore.
@@ -42,11 +43,13 @@ public:
                                      Vector3  initialPosition);
     void UnregisterActor(ClientId clientId, InputSession session = InputSession::End);
 
+    [[nodiscard]] std::uint64_t InputGeneration(ClientId clientId) const;
     [[nodiscard]] AuthoritativeMovementResult EnqueueNetworkInput(
         ClientId                                clientId,
         const ::SagaEngine::Input::InputCommand& command,
         std::uint64_t                           serverRecvTick,
-        std::uint64_t                           recvTimeUnixMs);
+        std::uint64_t                           recvTimeUnixMs,
+        std::uint64_t                           generation = 0);
 
     [[nodiscard]] AuthoritativeMovementTickReport Tick(std::uint64_t serverTick,
                                                         float         dtSeconds);
@@ -71,7 +74,13 @@ private:
     AuthoritativeMovementCore               m_Core;
 
     mutable std::mutex                      m_Mutex;
-    std::unordered_map<ClientId, EntityId>  m_ClientActors;
+    struct Binding
+    {
+        EntityId entity;
+        std::uint64_t generation;
+    };
+    std::uint64_t m_LastGeneration{0};
+    std::unordered_map<ClientId, Binding> m_ClientActors;
 };
 
 } // namespace SagaEngine::ServerAuthority::Simulation

@@ -276,4 +276,107 @@ TEST_F(InputCommandStreamTests, PacketHandlerRejectsTrailingBytes)
     EXPECT_EQ(handler.GetTotalPacketsRejected(), 1u);
     EXPECT_EQ(processor.GetInbox(1)->GetQueueDepth(), 0u);
 }
+
+TEST_F(InputCommandStreamTests, BindingChangeClearsOldSamplesRetriesAndUnackedHistory)
+{
+    const auto bind = [&](uint64_t generation) {
+        const auto bytes = ZoneInputFrames::Binding(generation);
+        Packet packet;
+        return Packet::Deserialize(bytes.data(), bytes.size(), packet) && stream.ReceiveZoneBinding(packet);
+    };
+    constexpr uint64_t first = 0x0102030405060708ULL;
+    EXPECT_FALSE(bind(0));
+    ASSERT_TRUE(bind(first));
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::Space, true}, {KeyCode::D, true}, {KeyCode::R, true}};
+    Poll(raw);
+    ASSERT_EQ(stream.QueueTick(1, 10), QueueInputResult::Queued);
+    ASSERT_EQ(stream.FlushZone([](auto) { return true; }), 1u);
+    ASSERT_EQ(stream.QueueTick(2, 20), QueueInputResult::Queued);
+    ASSERT_EQ(stream.FlushZone([](auto) { return false; }), 0u);
+    EXPECT_FALSE(bind(first - 1));
+    ASSERT_TRUE(bind(first));
+    EXPECT_EQ(stream.History().GetUnackedCount(), 1u);
+    EXPECT_EQ(stream.History().GetPendingCount(), 1u);
+
+    ASSERT_TRUE(bind(first + 1));
+    EXPECT_EQ(stream.History().GetUnackedCount(), 0u);
+    EXPECT_EQ(stream.History().GetPendingCount(), 0u);
+    EXPECT_EQ(stream.QueueTick(2, 20), QueueInputResult::StaleTick);
+    ASSERT_EQ(stream.QueueTick(3, 30), QueueInputResult::Queued);
+    const auto check = [](std::span<const uint8_t> frame) {
+        if (frame.size() != ZoneInputFrames::BoundCommand{}.size()) return false;
+        InputCommand command{};
+        uint64_t generation = 0;
+        if (!ZoneInputFrames::Decode(frame.subspan(kServerPacketFrameHeaderSize), command, generation))
+            return false;
+        return generation == first + 1 && command.sequence == 3 && command.buttons == 0 &&
+               command.moveX == 0 && command.moveY == 0;
+    };
+    ASSERT_EQ(stream.FlushZone(check), 1u);
+    EXPECT_FALSE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(3, 4)));
+    EXPECT_FALSE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(3, 4, first)));
+    EXPECT_FALSE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(2, 4, first + 1)));
+    EXPECT_EQ(stream.LastAck(), 0u);
+    EXPECT_EQ(stream.History().GetUnackedCount(), 1u);
+    ASSERT_TRUE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(3, 4, first + 1)));
+    stream.Reset();
+    EXPECT_EQ(stream.ZoneGeneration(), 0u);
+    EXPECT_TRUE(bind(1));
+}
+
+TEST_F(InputCommandStreamTests, BoundWireFormatKeepsCommandBytesAndRejectsAmbiguousLengths)
+{
+    const auto command = MakeInputCommand(12, 34, 56);
+    const auto original = InputCommandSerializer::Serialize(command);
+    const auto frame = ZoneInputFrames::EncodeBound(command, 0x0102030405060708ULL);
+    const auto payload = std::span<const uint8_t>(frame).subspan(kServerPacketFrameHeaderSize);
+    ASSERT_EQ(payload.size(), 48u);
+    EXPECT_EQ(frame[4], 48u);
+    EXPECT_TRUE(std::equal(original.begin(), original.end(), payload.begin()));
+    for (size_t n = 0; n < 8; ++n) EXPECT_EQ(payload[40 + n], 8 - n);
+    InputCommand decoded{};
+    uint64_t generation{};
+    for (size_t n = 0; n <= payload.size(); ++n)
+        EXPECT_EQ(ZoneInputFrames::Decode(payload.first(n), decoded, generation), n == 40 || n == 48);
+    EXPECT_EQ(generation, 0x0102030405060708ULL);
+    auto zero = ZoneInputFrames::EncodeBound(command, 0);
+    EXPECT_FALSE(ZoneInputFrames::Decode(std::span<const uint8_t>(zero).subspan(kServerPacketFrameHeaderSize),
+                                         decoded, generation));
+    auto extra = std::vector<uint8_t>(payload.begin(), payload.end());
+    extra.push_back(1);
+    EXPECT_FALSE(ZoneInputFrames::Decode(extra, decoded, generation));
+    Packet truncated(PacketType::InputBinding);
+    truncated.Write(uint32_t{7});
+    EXPECT_FALSE(stream.ReceiveZoneBinding(truncated));
+    Packet wrong(PacketType::InputAck);
+    wrong.Write(uint64_t{3});
+    EXPECT_FALSE(stream.ReceiveZoneBinding(wrong));
+    EXPECT_EQ(stream.ZoneGeneration(), 0u);
+}
+
+TEST_F(InputCommandStreamTests, NewBindingDuringSendCannotRetagTheRestOfTheBatch)
+{
+    const auto bind = [&](uint64_t generation) {
+        const auto bytes = ZoneInputFrames::Binding(generation);
+        Packet packet;
+        return Packet::Deserialize(bytes.data(), bytes.size(), packet) && stream.ReceiveZoneBinding(packet);
+    };
+    ASSERT_TRUE(bind(1));
+    ASSERT_EQ(stream.QueueTick(1, 10), QueueInputResult::Queued);
+    ASSERT_EQ(stream.QueueTick(2, 20), QueueInputResult::Queued);
+    unsigned sends = 0;
+    const auto sent = stream.FlushZone([&](auto) {
+        ++sends;
+        return bind(2);
+    });
+    EXPECT_EQ(sent, 1u);
+    EXPECT_EQ(sends, 1u);
+    EXPECT_EQ(stream.ZoneGeneration(), 2u);
+    EXPECT_FALSE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(1, 2, 2)));
+    EXPECT_EQ(stream.History().GetUnackedCount(), 0u);
+    ASSERT_EQ(stream.QueueTick(3, 30), QueueInputResult::Queued);
+    ASSERT_EQ(stream.FlushZone([](auto) { return true; }), 1u);
+    EXPECT_TRUE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(3, 3, 2)));
+}
 } // namespace

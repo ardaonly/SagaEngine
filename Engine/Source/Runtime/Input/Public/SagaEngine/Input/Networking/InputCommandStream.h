@@ -44,7 +44,13 @@ struct ZoneInputFrames
     using Command = std::array<uint8_t, Networking::kServerPacketFrameHeaderSize +
                                         InputCommandSerializer::kWireSize>;
     static Command Encode(const InputCommand& command) noexcept;
-    static std::vector<uint8_t> Acknowledge(uint32_t sequence, uint32_t tick);
+    // The suffix is transport-only. Replays can bind the same 40-byte command to another actor.
+    using BoundCommand = std::array<uint8_t, Networking::kServerPacketFrameHeaderSize +
+                                            InputCommandSerializer::kWireSize + sizeof(uint64_t)>;
+    static BoundCommand EncodeBound(const InputCommand& command, uint64_t generation) noexcept;
+    static bool Decode(std::span<const uint8_t> payload, InputCommand& command, uint64_t& generation) noexcept;
+    static std::vector<uint8_t> Binding(uint64_t generation);
+    static std::vector<uint8_t> Acknowledge(uint32_t sequence, uint32_t tick, uint64_t generation = 0);
 };
 
 enum class QueueInputResult { Queued, Unconfigured, StaleTick, Full, SequenceExhausted, IncompatibleReplay };
@@ -63,6 +69,9 @@ public:
     // A failed enqueue leaves the same sequence and bytes pending for the next flush.
     size_t Flush(const std::function<bool(const InputCommand&)>& send);
     size_t FlushZone(const std::function<bool(std::span<const uint8_t>)>& send);
+    // Apply between complete frames. Changing actors preserves the connection's sequence and clock.
+    [[nodiscard]] bool ReceiveZoneBinding(const Networking::Packet& packet);
+    [[nodiscard]] uint64_t ZoneGeneration() const noexcept { return generation_; }
     [[nodiscard]] bool ReceiveZoneAck(std::span<const uint8_t> frame);
     [[nodiscard]] bool ReceiveAck(const Networking::Packet& packet);
     [[nodiscard]] const InputCommandBuffer& History() const noexcept { return history_; }
@@ -82,5 +91,7 @@ private:
     uint32_t held_ = 0;
     uint32_t sequence_ = 0, lastTick_ = 0, lastSent_ = 0, lastAck_ = 0, lastServerTick_ = 0;
     bool configured_ = false;
+    uint32_t retiredThrough_ = 0;
+    uint64_t generation_ = 0;
 };
 } // namespace SagaEngine::Input

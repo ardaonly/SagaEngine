@@ -69,6 +69,7 @@ std::vector<std::uint8_t> MakeFrame(PacketType packetType,
 ZoneServerConfig TestConfig()
 {
     ZoneServerConfig config;
+    config.requireInputBinding = false; // Exercise legacy framing.
     config.bindAddress = "127.0.0.1";
     config.port = 0;
     config.zoneId = 12;
@@ -445,13 +446,14 @@ TEST(ZoneServerMovementAuthorityTests, BurstCannotMultiplyDistanceInOneStep)
     ExpectPosition(report.results.front().finalPosition, 6.f, 0.f, 0.f);
 }
 
-TEST(ZoneServerMovementAuthorityTests, TcpLoopbackAcknowledgesProcessedInputOnTheOwningConnection)
+static void ExerciseZoneInputConnection(bool bound)
 {
     using namespace SagaEngine::Input;
     using namespace SagaEngine::Networking;
     using namespace std::chrono_literals;
     auto config = TestConfig();
     config.ioThreadCount = 1;
+    config.requireInputBinding = bound;
     ZoneServer server(config);
     ASSERT_TRUE(server.Initialize());
     asio::io_context context;
@@ -504,6 +506,17 @@ TEST(ZoneServerMovementAuthorityTests, TcpLoopbackAcknowledgesProcessedInputOnTh
         *ParseAxisBinding(ActionValueType::Axis2D, "Keyboard", "D", "PositiveX")));
     InputCommandStream stream;
     ASSERT_TRUE(stream.Configure(actions, {"Move", "", {}}));
+    const auto receiveBinding = [&] {
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (!receive(bytes)) return false;
+            Packet packet;
+            if (!Packet::Deserialize(bytes.data(), bytes.size(), packet)) return false;
+            if (packet.GetType() == PacketType::InputBinding) return stream.ReceiveZoneBinding(packet);
+        }
+        return false;
+    };
+    if (bound) ASSERT_TRUE(receiveBinding());
     RawInputFrame raw;
     raw.keys = {{KeyCode::D, true}};
     actions.Advance(raw);
@@ -524,6 +537,45 @@ TEST(ZoneServerMovementAuthorityTests, TcpLoopbackAcknowledgesProcessedInputOnTh
     const auto position = server.GetControlledActorPositionForTesting(kEntity);
     ASSERT_TRUE(position.has_value());
     EXPECT_NEAR(position->x, 6.f / config.tickRateHz, 1e-5f);
+    if (!bound) return;
+
+    const auto old = stream.ZoneGeneration();
+    ASSERT_NE(old, 0u);
+    ASSERT_EQ(server.UnregisterControlledActor(id), ActorOwnershipResult::Unregistered);
+    ASSERT_EQ(server.RegisterControlledActor(id, kEntity + 1, {}), ActorOwnershipResult::Registered);
+    ASSERT_TRUE(receiveBinding());
+    ASSERT_GT(stream.ZoneGeneration(), old);
+    const auto next = static_cast<uint32_t>(server.GetStats().totalTicksProcessed.load() + 2);
+    // Deliver two old intents before the legitimate command with the very same sequence.
+    // Either being queued would consume its slot and move the new actor backwards.
+    const auto stale = NetworkCommand(2, -1.f, 0.f, next);
+    asio::write(client, asio::buffer(ZoneInputFrames::EncodeBound(stale, old)));
+    asio::write(client, asio::buffer(ZoneInputFrames::Encode(stale)));
+    stream.Sample(actions);
+    ASSERT_EQ(stream.QueueTick(next, 200), QueueInputResult::Queued);
+    ASSERT_EQ(stream.FlushZone([&](auto frame) {
+        return asio::write(client, asio::buffer(frame.data(), frame.size())) == frame.size();
+    }), 1u);
+    while (stream.LastAck() != 2 && std::chrono::steady_clock::now() < deadline)
+    {
+        ASSERT_TRUE(receive(bytes));
+        if (stream.ReceiveZoneAck(bytes)) break;
+    }
+    ASSERT_EQ(stream.LastAck(), 2u);
+    const auto after = server.GetControlledActorPositionForTesting(kEntity + 1);
+    ASSERT_TRUE(after);
+    EXPECT_NEAR(after->x, 6.f / config.tickRateHz, 1e-5f);
+}
+
+TEST(ZoneServerMovementAuthorityTests, TcpLoopbackAcknowledgesProcessedInputOnTheOwningConnection)
+{
+    ExerciseZoneInputConnection(false);
+}
+
+TEST(ZoneServerMovementAuthorityTests, TcpHandoffRejectsDelayedAndUntaggedInputBeforeValidCommand)
+{
+    EXPECT_TRUE(ZoneServerConfig{}.requireInputBinding);
+    ExerciseZoneInputConnection(true);
 }
 
 TEST(ZoneServerMovementAuthorityTests, ConfiguredResponseIntegratesNetworkCommandsAtTheZoneRate)

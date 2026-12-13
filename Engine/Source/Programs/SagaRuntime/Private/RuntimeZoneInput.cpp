@@ -224,8 +224,10 @@ struct RuntimeZoneInput::Session
         if (!sent)
         {
             Input::InputCommand command{};
-            if (Input::InputCommandSerializer::Deserialize(bytes.subspan(Net::kServerPacketFrameHeaderSize),
-                    command) != Input::InputCommandSerializer::DeserializeResult::Ok)
+            std::uint64_t generation = 0;
+            if (bytes.size() < Net::kServerPacketFrameHeaderSize ||
+                !Input::ZoneInputFrames::Decode(bytes.subspan(Net::kServerPacketFrameHeaderSize),
+                                               command, generation) || !generation)
             {
                 failed = true;
                 return false;
@@ -237,7 +239,7 @@ struct RuntimeZoneInput::Session
         return Write(bytes);
     }
 
-    bool Open()
+    bool Open(RuntimeScriptInputPort& input)
     {
         server.AddListener(&trace);
         if (!server.Initialize()) return false;
@@ -273,7 +275,20 @@ struct RuntimeZoneInput::Session
             if (failed || Clock::now() >= deadline) return false;
             std::this_thread::sleep_for(1ms);
         }
-        return true;
+        // Never send an unbound first command, including during replay.
+        while (Clock::now() < deadline)
+        {
+            Net::Packet packet;
+            if (!Read(packet))
+            {
+                if (failed) return false;
+                std::this_thread::sleep_for(1ms);
+                continue;
+            }
+            if (packet.GetType() == Net::PacketType::InputBinding)
+                return input.ReceiveInputBinding(packet);
+        }
+        return false;
     }
 };
 
@@ -320,7 +335,7 @@ bool RuntimeZoneInput::Open()
 {
     try
     {
-        return session_->Open() || Fail("Local zone handshake failed.");
+        return session_->Open(input_) || Fail("Local zone handshake failed.");
     }
     catch (const std::system_error& e) { return Fail(e.what()); }
 }
@@ -411,6 +426,15 @@ bool RuntimeZoneInput::Pump()
     {
         Net::Packet packet;
         if (!session_->Read(packet)) break;
+        if (packet.GetType() == Net::PacketType::InputBinding)
+        {
+            // Local recordings describe a single actor. Never splice a second
+            // control lifetime into the trace or an unfinished TCP write.
+            const auto current = input_.CommandStream()->ZoneGeneration();
+            if (!input_.ReceiveInputBinding(packet) || input_.CommandStream()->ZoneGeneration() != current)
+                return Fail("Unexpected actor change during local input session.");
+            continue;
+        }
         if (packet.GetType() != Net::PacketType::InputAck) continue;
         if (!input_.CommandStream()->History().GetUnackedCount() ||
             !input_.ReceiveInputAck(packet.GetSerializedData()) ||

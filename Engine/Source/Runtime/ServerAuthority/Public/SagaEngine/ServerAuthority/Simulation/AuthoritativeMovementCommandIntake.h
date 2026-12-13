@@ -67,6 +67,11 @@ public:
                                      Vector3  initialPosition);
     void UnregisterActor(ClientId clientId, InputSession session = InputSession::End);
 
+    [[nodiscard]] std::uint64_t InputGeneration(ClientId clientId) const
+    {
+        return m_InputAdapter.InputGeneration(clientId);
+    }
+
     [[nodiscard]] AuthoritativeMovementCommandIntakeResult HandlePacket(
         const AuthoritativeMovementCommandPacketView& packet);
 

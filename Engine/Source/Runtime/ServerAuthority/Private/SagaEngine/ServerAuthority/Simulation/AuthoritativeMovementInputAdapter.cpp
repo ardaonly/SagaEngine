@@ -20,11 +20,12 @@ bool AuthoritativeMovementInputAdapter::RegisterActor(ClientId clientId,
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
 
-    const bool registered = m_Core.RegisterActor(clientId, entityId, initialPosition);
-    if (!registered)
-        return false;
+    const auto current = m_ClientActors.find(clientId);
+    if (current != m_ClientActors.end() && current->second.entity == entityId) return true;
+    if (m_Config.requireInputBinding && m_LastGeneration == UINT64_MAX) return false;
+    if (!m_Core.RegisterActor(clientId, entityId, initialPosition)) return false;
 
-    m_ClientActors[clientId] = entityId;
+    m_ClientActors[clientId] = Binding{entityId, m_Config.requireInputBinding ? ++m_LastGeneration : 0};
     return true;
 }
 
@@ -35,11 +36,19 @@ void AuthoritativeMovementInputAdapter::UnregisterActor(ClientId clientId, Input
     m_Core.UnregisterActor(clientId, session);
 }
 
+std::uint64_t AuthoritativeMovementInputAdapter::InputGeneration(ClientId clientId) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const auto it = m_ClientActors.find(clientId);
+    return it == m_ClientActors.end() ? 0 : it->second.generation;
+}
+
 AuthoritativeMovementResult AuthoritativeMovementInputAdapter::EnqueueNetworkInput(
     ClientId                                  clientId,
     const ::SagaEngine::Input::InputCommand& command,
     std::uint64_t                            serverRecvTick,
-    std::uint64_t                            recvTimeUnixMs)
+    std::uint64_t                            recvTimeUnixMs,
+    std::uint64_t                            generation)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
 
@@ -55,7 +64,10 @@ AuthoritativeMovementResult AuthoritativeMovementInputAdapter::EnqueueNetworkInp
             AuthoritativeMovementDecision::RejectUnknownClient);
     }
 
-    entityId = it->second;
+    entityId = it->second.entity;
+    if (generation != it->second.generation)
+        return MakeRejectedInputResult(clientId, entityId, command, serverRecvTick,
+                                       AuthoritativeMovementDecision::RejectBinding);
 
     const auto maxLook = ::SagaEngine::Input::FixedFromFloat(m_Config.maxLookDelta);
     if (command.version != m_Config.expectedInputVersion ||
@@ -82,7 +94,12 @@ AuthoritativeMovementTickReport AuthoritativeMovementInputAdapter::Tick(
     float         dtSeconds)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    return m_Core.Tick(serverTick, dtSeconds);
+    auto report = m_Core.Tick(serverTick, dtSeconds);
+    // Capture the binding before releasing the lock. ACK delivery can race a handoff.
+    if (m_Config.requireInputBinding)
+        for (auto& result : report.results)
+            result.inputGeneration = m_ClientActors.at(result.clientId).generation;
+    return report;
 }
 
 std::optional<Vector3> AuthoritativeMovementInputAdapter::GetActorPosition(

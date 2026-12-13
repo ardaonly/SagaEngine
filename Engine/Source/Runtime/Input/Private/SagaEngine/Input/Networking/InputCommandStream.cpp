@@ -18,6 +18,24 @@ void Write32(uint8_t* out, uint32_t value) noexcept
     for (unsigned i = 0; i < 4; ++i) out[i] = static_cast<uint8_t>(value >> (8 * i));
 }
 
+using GenerationBytes = std::array<uint8_t, sizeof(uint64_t)>;
+
+GenerationBytes EncodeGeneration(uint64_t value) noexcept
+{
+    GenerationBytes bytes{};
+    Write32(bytes.data(), static_cast<uint32_t>(value));
+    Write32(bytes.data() + 4, static_cast<uint32_t>(value >> 32));
+    return bytes;
+}
+
+uint64_t DecodeGeneration(const uint8_t* bytes) noexcept
+{
+    uint64_t value = 0;
+    for (unsigned i = 0; i < sizeof(value); ++i)
+        value |= uint64_t{bytes[i]} << (8 * i);
+    return value;
+}
+
 template<size_t Size>
 uint8_t* Header(std::array<uint8_t, Size>& frame, Networking::PacketType type) noexcept
 {
@@ -40,9 +58,44 @@ ZoneInputFrames::Command ZoneInputFrames::Encode(const InputCommand& command) no
     return frame;
 }
 
-std::vector<uint8_t> ZoneInputFrames::Acknowledge(uint32_t sequence, uint32_t tick)
+ZoneInputFrames::BoundCommand ZoneInputFrames::EncodeBound(
+    const InputCommand& command, uint64_t generation) noexcept
 {
-    return InputPacketHandler::MakeAck(sequence, tick).GetSerializedData();
+    BoundCommand frame{};
+    auto* payload = Header(frame, Networking::PacketType::InputCommand);
+    const auto bytes = InputCommandSerializer::Serialize(command);
+    const auto suffix = EncodeGeneration(generation);
+    std::copy(bytes.begin(), bytes.end(), payload);
+    std::copy(suffix.begin(), suffix.end(), payload + bytes.size());
+    return frame;
+}
+
+bool ZoneInputFrames::Decode(std::span<const uint8_t> payload, InputCommand& command,
+                             uint64_t& generation) noexcept
+{
+    constexpr auto size = InputCommandSerializer::kWireSize;
+    if (payload.size() != size && payload.size() != size + sizeof(uint64_t)) return false;
+    const bool bound = payload.size() != size;
+    const uint64_t value = bound ? DecodeGeneration(payload.data() + size) : 0;
+    if (bound && !value) return false;
+    if (InputCommandSerializer::Deserialize(payload.first(size), command) !=
+        InputCommandSerializer::DeserializeResult::Ok) return false;
+    generation = value;
+    return true;
+}
+
+std::vector<uint8_t> ZoneInputFrames::Binding(uint64_t generation)
+{
+    Networking::Packet packet(Networking::PacketType::InputBinding);
+    packet.Write(EncodeGeneration(generation));
+    return packet.GetSerializedData();
+}
+
+std::vector<uint8_t> ZoneInputFrames::Acknowledge(uint32_t sequence, uint32_t tick, uint64_t generation)
+{
+    auto packet = InputPacketHandler::MakeAck(sequence, tick);
+    if (generation) packet.Write(EncodeGeneration(generation));
+    return packet.GetSerializedData();
 }
 
 bool InputCommandStream::Configure(const InputActionSet& actions, InputCommandLayout layout)
@@ -161,6 +214,8 @@ void InputCommandStream::Reset() noexcept
 {
     CancelInput();
     history_.Reset();
+    generation_ = 0;
+    retiredThrough_ = 0;
     sequence_ = lastTick_ = lastSent_ = lastAck_ = lastServerTick_ = 0;
 }
 
@@ -212,15 +267,19 @@ size_t InputCommandStream::Flush(const std::function<bool(const InputCommand&)>&
 {
     if (!send) return 0;
     size_t count = 0;
+    const auto binding = generation_;
     for (const auto& command : history_.PeekPending())
     {
         const bool sent = send(command);
         if (auto* trace = InputTraceScope::Current())
             trace->Transport(sent ? TraceReason::Sent : TraceReason::Retry, command);
         if (!sent) break;
+        ++count;
+        // A synchronous send callback may deliver a new binding. PeekPending
+        // returned a copy, so stop before relabeling any remaining commands.
+        if (binding != generation_) break;
         lastSent_ = command.sequence;
         history_.MarkSent(lastSent_);
-        ++count;
     }
     return count;
 }
@@ -228,12 +287,16 @@ size_t InputCommandStream::Flush(const std::function<bool(const InputCommand&)>&
 size_t InputCommandStream::FlushZone(const std::function<bool(std::span<const uint8_t>)>& send)
 {
     if (!send) return 0;
-    return Flush([&](const auto& command) { return send(ZoneInputFrames::Encode(command)); });
+    return Flush([&](const auto& command) {
+        if (generation_) return send(ZoneInputFrames::EncodeBound(command, generation_));
+        return send(ZoneInputFrames::Encode(command));
+    });
 }
 
 bool InputCommandStream::Acknowledge(uint32_t sequence, uint32_t serverTick)
 {
-    const bool valid = sequence > lastAck_ && sequence <= lastSent_ && serverTick >= lastServerTick_;
+    const bool valid = sequence > retiredThrough_ && sequence > lastAck_ &&
+                       sequence <= lastSent_ && serverTick >= lastServerTick_;
     if (auto* trace = InputTraceScope::Current())
         trace->Transport(valid ? TraceReason::Acknowledged : TraceReason::RejectedAck,
                          MakeInputCommand(sequence, serverTick, 0));
@@ -244,9 +307,29 @@ bool InputCommandStream::Acknowledge(uint32_t sequence, uint32_t serverTick)
     return true;
 }
 
+bool InputCommandStream::ReceiveZoneBinding(const Networking::Packet& packet)
+{
+    if (!packet.IsValid() || packet.GetType() != Networking::PacketType::InputBinding ||
+        packet.GetPayloadSize() != sizeof(GenerationBytes)) return false;
+    GenerationBytes bytes{};
+    size_t offset = 0;
+    if (!packet.Read(bytes, offset)) return false;
+    const auto next = DecodeGeneration(bytes.data());
+    if (!next || next < generation_) return false;
+    if (next == generation_) return true;
+
+    CancelInput();
+    history_.Reset();
+    retiredThrough_ = sequence_;
+    lastSent_ = lastAck_;
+    generation_ = next;
+    return true;
+}
+
 bool InputCommandStream::ReceiveZoneAck(std::span<const uint8_t> frame)
 {
-    if (frame.size() != Networking::PACKET_HEADER_SIZE + sizeof(InputAckPayload)) return false;
+    const auto extra = generation_ ? sizeof(GenerationBytes) : 0;
+    if (frame.size() != Networking::PACKET_HEADER_SIZE + sizeof(InputAckPayload) + extra) return false;
     Networking::Packet packet;
     return Networking::Packet::Deserialize(frame.data(), frame.size(), packet) && ReceiveAck(packet);
 }
@@ -254,9 +337,16 @@ bool InputCommandStream::ReceiveZoneAck(std::span<const uint8_t> frame)
 bool InputCommandStream::ReceiveAck(const Networking::Packet& packet)
 {
     if (!packet.IsValid() || packet.GetType() != Networking::PacketType::InputAck ||
-        packet.GetPayloadSize() != sizeof(InputAckPayload)) return false;
+        packet.GetPayloadSize() != sizeof(InputAckPayload) + (generation_ ? sizeof(GenerationBytes) : 0))
+        return false;
     InputAckPayload ack{};
     size_t offset = 0;
-    return packet.Read(ack, offset) && Acknowledge(ack.lastProcessedSequence, ack.serverTick);
+    if (!packet.Read(ack, offset)) return false;
+    if (generation_)
+    {
+        GenerationBytes bytes{};
+        if (!packet.Read(bytes, offset) || DecodeGeneration(bytes.data()) != generation_) return false;
+    }
+    return Acknowledge(ack.lastProcessedSequence, ack.serverTick);
 }
 } // namespace SagaEngine::Input

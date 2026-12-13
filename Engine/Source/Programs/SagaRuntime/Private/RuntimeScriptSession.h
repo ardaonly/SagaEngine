@@ -143,6 +143,8 @@ public:
     void StepNetworkInput(std::uint32_t localHz, std::uint32_t earliestTick = 0);
     [[nodiscard]] bool QueueReplayTick(SagaEngine::Input::InputReplay& replay, std::uint32_t target);
     void FlushNetworkInput();
+    [[nodiscard]] bool ReceiveInputBinding(const SagaEngine::Networking::Packet& packet)
+    { return network_ && network_->stream.ReceiveZoneBinding(packet); }
     [[nodiscard]] bool ReceiveInputAck(std::span<const std::uint8_t> frame);
     [[nodiscard]] const SagaEngine::Input::InputCommandStream* CommandStream() const noexcept
     { return network_ ? &network_->stream : nullptr; }

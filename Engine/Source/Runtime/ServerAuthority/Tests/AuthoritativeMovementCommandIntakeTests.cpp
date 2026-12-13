@@ -5,6 +5,7 @@
 #include "SagaEngine/ServerAuthority/Simulation/AuthoritativeMovementCommandIntake.h"
 
 #include "SagaEngine/Input/Commands/InputCommandSerializer.h"
+#include "SagaEngine/Input/Networking/InputCommandStream.h"
 
 #include <gtest/gtest.h>
 
@@ -257,4 +258,60 @@ TEST(AuthoritativeMovementCommandIntakeTests, PacketsCannotReplayOnAnotherActorB
     EXPECT_EQ(send(17).decision, AuthoritativeMovementDecision::RejectUnknownClient);
     ASSERT_TRUE(intake.RegisterActor(kClient, kEntity, {}));
     EXPECT_EQ(send(1).decision, AuthoritativeMovementDecision::Queued);
+}
+
+TEST(AuthoritativeMovementCommandIntakeTests, FirstDeliveryAfterHandoffCannotMoveReusedActorOrAdvanceSequence)
+{
+    using SagaEngine::Input::ZoneInputFrames;
+    auto config = DefaultConfig();
+    config.inputAdapter.requireInputBinding = true;
+    AuthoritativeMovementCommandIntake intake(config);
+    const auto send = [&](uint64_t generation, uint32_t sequence) {
+        auto command = NetworkCommand(sequence, 1, 0);
+        command.flags = SagaEngine::Input::kRequestInputAck;
+        const auto bytes = ZoneInputFrames::EncodeBound(command, generation);
+        constexpr auto header = SagaEngine::Networking::kServerPacketFrameHeaderSize;
+        return intake.HandlePacket(InputPacket(kClient, bytes.data() + header, bytes.size() - header))
+            .movementResult.value().decision;
+    };
+
+    ASSERT_TRUE(intake.RegisterActor(kClient, kEntity, {}));
+    const auto first = intake.InputGeneration(kClient);
+    ASSERT_NE(first, 0u);
+    ASSERT_TRUE(intake.RegisterActor(kClient + 1, kEntity + 1, {}));
+    const auto other = intake.InputGeneration(kClient + 1);
+    ASSERT_NE(other, first);
+    EXPECT_TRUE(intake.RegisterActor(kClient, kEntity, {}));
+    EXPECT_FALSE(intake.RegisterActor(kClient, kEntity + 1, {}));
+    EXPECT_EQ(intake.InputGeneration(kClient), first);
+    ASSERT_EQ(send(first, 1), AuthoritativeMovementDecision::Queued);
+    ASSERT_TRUE(intake.RegisterActor(kClient, kEntity + 2, {}));
+    const auto second = intake.InputGeneration(kClient);
+    EXPECT_GT(second, first);
+    EXPECT_EQ(send(first, 500), AuthoritativeMovementDecision::RejectBinding);
+    EXPECT_EQ(send(other, 501), AuthoritativeMovementDecision::RejectBinding);
+    EXPECT_TRUE(intake.Tick(1, .25f).results.empty());
+
+    ASSERT_TRUE(intake.RegisterActor(kClient, kEntity, {}));
+    const auto third = intake.InputGeneration(kClient);
+    EXPECT_GT(third, second);
+    EXPECT_EQ(send(first, 502), AuthoritativeMovementDecision::RejectBinding);
+    EXPECT_EQ(send(second, 503), AuthoritativeMovementDecision::RejectBinding);
+    const auto legacy = Serialize(NetworkCommand(504, 1, 0));
+    const auto unbound = intake.HandlePacket(InputPacket(kClient, legacy.data(), legacy.size()));
+    ASSERT_TRUE(unbound.movementResult);
+    EXPECT_EQ(unbound.movementResult->decision, AuthoritativeMovementDecision::RejectBinding);
+    ASSERT_EQ(send(third, 2), AuthoritativeMovementDecision::Queued);
+    const auto report = intake.Tick(2, .25f);
+    ASSERT_EQ(report.results.size(), 1u);
+    EXPECT_EQ(report.results.front().inputSequence, 2u);
+    EXPECT_EQ(report.results.front().inputGeneration, third);
+    EXPECT_TRUE(report.results.front().requestAck);
+    ExpectPosition(report.results.front().finalPosition, 1.5f, 0, 0);
+
+    intake.UnregisterActor(kClient);
+    EXPECT_EQ(intake.InputGeneration(kClient), 0u);
+    ASSERT_TRUE(intake.RegisterActor(kClient, kEntity, {}));
+    EXPECT_EQ(send(third, 1000), AuthoritativeMovementDecision::RejectBinding);
+    EXPECT_EQ(send(intake.InputGeneration(kClient), 1), AuthoritativeMovementDecision::Queued);
 }

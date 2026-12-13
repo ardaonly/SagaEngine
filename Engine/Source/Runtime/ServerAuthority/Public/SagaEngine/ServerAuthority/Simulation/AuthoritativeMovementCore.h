@@ -46,7 +46,8 @@ enum class AuthoritativeMovementDecision : std::uint8_t
     RejectQueue,
     Accepted,
     Clamped,
-    RejectedByValidator
+    RejectedByValidator,
+    RejectBinding
 };
 
 /// Observable result for enqueue rejection/acceptance or tick-time mutation.
@@ -67,6 +68,7 @@ struct AuthoritativeMovementResult
     float                         lookYaw{0.f};
     float                         lookPitch{0.f};
     bool                          requestAck{false};
+    std::uint64_t                 inputGeneration{0};
 };
 
 /// Per-tick output in the exact order commands were evaluated.

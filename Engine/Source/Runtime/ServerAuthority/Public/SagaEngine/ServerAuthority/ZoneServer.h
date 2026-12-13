@@ -91,6 +91,7 @@ struct ZoneServerConfig
     uint32_t    allowedInputButtons{0xffffffffu};
     Simulation::MovementResponse movementResponse{Simulation::MovementResponse::Immediate};
     float movementAcceleration{40.0f}; ///< Horizontal units/s^2 for acceleration-limited movement.
+    bool requireInputBinding{true}; ///< Disable only for peers using the legacy command and ACK format.
 };
 
 // ─── ZoneServerStats ──────────────────────────────────────────────────────────

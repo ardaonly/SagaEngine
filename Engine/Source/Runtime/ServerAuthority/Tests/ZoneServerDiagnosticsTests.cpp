@@ -65,6 +65,7 @@ std::vector<std::uint8_t> MakeFrame(PacketType packetType,
 ZoneServerConfig TestConfig()
 {
     ZoneServerConfig config;
+    config.requireInputBinding = false; // Exercise legacy framing.
     config.bindAddress = "127.0.0.1";
     config.port = 0;
     config.zoneId = 21;

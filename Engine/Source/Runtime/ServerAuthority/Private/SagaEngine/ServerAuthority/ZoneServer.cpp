@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <thread>
+#include <unordered_set>
 
 namespace SagaEngine::ServerAuthority
 {
@@ -46,6 +47,8 @@ struct ZoneServer::NetworkRuntime
     std::unique_ptr<asio::ip::tcp::acceptor> acceptor;
     std::vector<std::thread> ioThreads;
     std::unique_ptr<ConnectionManager> connectionManager;
+    // Protected by m_movementAuthorityMutex. Registration can precede TCP handshake completion.
+    std::unordered_set<ClientId> pendingInputBindings;
 };
 
 // ─── Construction ─────────────────────────────────────────────────────────────
@@ -54,6 +57,7 @@ static Simulation::AuthoritativeMovementCommandIntakeConfig ZoneInputConfig(cons
 {
     Simulation::AuthoritativeMovementCommandIntakeConfig config;
     config.inputAdapter.allowedButtons = zone.allowedInputButtons;
+    config.inputAdapter.requireInputBinding = zone.requireInputBinding;
     auto& core = config.inputAdapter.movementCore;
     core.inputQueue.rejectOutOfOrder = true;
     core.inputQueue.alignToTick = true;
@@ -288,6 +292,12 @@ bool ZoneServer::InitNetworking()
     m_networkRuntime->connectionManager->SetOnClientConnected([this](ClientId clientId)
     {
         m_replicationManager->AddClient(clientId);
+        if (m_config.requireInputBinding)
+        {
+            std::lock_guard lock(m_movementAuthorityMutex);
+            if (m_movementCommandIntake->InputGeneration(clientId))
+                m_networkRuntime->pendingInputBindings.insert(clientId);
+        }
         m_stats.currentClientCount.fetch_add(1, std::memory_order_relaxed);
         RecordSessionConnectedLifecycle(clientId);
         NotifyClientConnected(clientId);
@@ -615,6 +625,22 @@ ZoneServer::TickMovementAuthority(uint64_t tickIndex, double fixedDelta)
 
     {
         std::lock_guard lock(m_movementAuthorityMutex);
+        auto& pending = m_networkRuntime->pendingInputBindings;
+        auto& connections = m_networkRuntime->connectionManager;
+        if (connections && !pending.empty())
+        {
+            std::erase_if(pending, [&](ClientId client) {
+                if (!connections->IsConnected(client)) return false;
+                const auto generation = m_movementCommandIntake->InputGeneration(client);
+                if (!generation) return true;
+                const auto frame = Input::ZoneInputFrames::Binding(generation);
+                // Keep the grant pending if the connection's send queue is full.
+                if (!connections->SendToClient(client, frame.data(), frame.size())) return false;
+                m_stats.totalPacketsSent.fetch_add(1, std::memory_order_relaxed);
+                m_stats.totalBytesSent.fetch_add(frame.size(), std::memory_order_relaxed);
+                return true;
+            });
+        }
         report = m_movementCommandIntake->Tick(tickIndex, static_cast<float>(fixedDelta));
         if (m_movementDirtyReplicationBridge)
             m_movementDirtyReplicationBridge->RecordMovementTick(report, tickIndex);
@@ -628,7 +654,7 @@ ZoneServer::TickMovementAuthority(uint64_t tickIndex, double fixedDelta)
         if (result.requestAck && m_networkRuntime->connectionManager)
         {
             const auto ack = Input::ZoneInputFrames::Acknowledge(
-                static_cast<uint32_t>(result.inputSequence), static_cast<uint32_t>(tickIndex));
+                static_cast<uint32_t>(result.inputSequence), static_cast<uint32_t>(tickIndex), result.inputGeneration);
             if (m_networkRuntime->connectionManager->SendToClient(result.clientId, ack.data(), ack.size()))
             {
                 m_stats.totalPacketsSent.fetch_add(1, std::memory_order_relaxed);
@@ -808,6 +834,9 @@ ZoneServer::RegisterControlledActor(
         return SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult::NotFound;
     }
 
+    if (m_config.requireInputBinding && m_networkRuntime->connectionManager &&
+        m_networkRuntime->connectionManager->HasClient(clientId))
+        m_networkRuntime->pendingInputBindings.insert(clientId);
     RecordActiveControlledActorCount();
     if (m_interestManager && m_replicationManager)
     {
@@ -834,6 +863,7 @@ ZoneServer::UnregisterControlledActor(ClientId clientId, Simulation::InputSessio
     if (result == SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult::Unregistered)
     {
         m_movementCommandIntake->UnregisterActor(clientId, session);
+        m_networkRuntime->pendingInputBindings.erase(clientId);
         if (existingActor && m_movementDirtyReplicationBridge)
             m_movementDirtyReplicationBridge->DiscardEntity(existingActor->entityId);
         RecordActiveControlledActorCount();

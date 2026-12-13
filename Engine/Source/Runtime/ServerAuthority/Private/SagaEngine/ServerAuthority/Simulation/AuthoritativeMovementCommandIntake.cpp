@@ -4,7 +4,7 @@
 
 #include "SagaEngine/ServerAuthority/Simulation/AuthoritativeMovementCommandIntake.h"
 
-#include "SagaEngine/Input/Commands/InputCommandSerializer.h"
+#include "SagaEngine/Input/Networking/InputCommandStream.h"
 
 #include <span>
 
@@ -41,20 +41,10 @@ AuthoritativeMovementCommandIntake::HandlePacket(
         return result;
     }
 
-    if (!packet.payload ||
-        packet.payloadSize != ::SagaEngine::Input::InputCommandSerializer::kWireSize)
-    {
-        result.decision = AuthoritativeMovementCommandIntakeDecision::MalformedInput;
-        return result;
-    }
-
     ::SagaEngine::Input::InputCommand command{};
-    const auto deserializeResult = ::SagaEngine::Input::InputCommandSerializer::Deserialize(
-        std::span<const std::uint8_t>(packet.payload, packet.payloadSize),
-        command);
-
-    if (deserializeResult !=
-        ::SagaEngine::Input::InputCommandSerializer::DeserializeResult::Ok)
+    std::uint64_t generation = 0;
+    if (!packet.payload || !::SagaEngine::Input::ZoneInputFrames::Decode(
+            std::span<const std::uint8_t>(packet.payload, packet.payloadSize), command, generation))
     {
         result.decision = AuthoritativeMovementCommandIntakeDecision::MalformedInput;
         return result;
@@ -66,7 +56,8 @@ AuthoritativeMovementCommandIntake::HandlePacket(
         packet.clientId,
         command,
         packet.serverTick,
-        packet.recvTimeUnixMs);
+        packet.recvTimeUnixMs,
+        generation);
     return result;
 }
 

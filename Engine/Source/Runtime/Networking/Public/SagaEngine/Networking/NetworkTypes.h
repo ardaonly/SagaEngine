@@ -90,6 +90,7 @@ enum class PacketType : std::uint16_t {
 
     InputCommand          = 40,
     InputAck              = 41,
+    InputBinding          = 42,  ///< Server-issued control generation.
 
     AuthorityTransfer     = 50,
     AuthorityRequest      = 51,
@@ -119,6 +120,7 @@ inline const char* PacketTypeToString(PacketType type)
         case PacketType::RPCEvent:           return "RPCEvent";
         case PacketType::InputCommand:       return "InputCommand";
         case PacketType::InputAck:           return "InputAck";
+        case PacketType::InputBinding:       return "InputBinding";
         case PacketType::AuthorityTransfer:  return "AuthorityTransfer";
         case PacketType::AuthorityRequest:   return "AuthorityRequest";
         case PacketType::Custom:             return "Custom";
