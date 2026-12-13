@@ -295,8 +295,12 @@ function(saga_create_registered_object_modules aggregate_target out_var)
                 ${_private_deps}
             )
         endif()
+        # A module may list only headers for an aggregate (RHI does for
+        # SagaEngine). CMake cannot infer a linker language from headers, so
+        # name it instead of failing the generate step.
         set_target_properties(${_object_target} PROPERTIES
             FOLDER "Modules/${aggregate_target}"
+            LINKER_LANGUAGE CXX
         )
     endforeach()
 
