@@ -48,6 +48,7 @@ public:
 
     [[nodiscard]] ReplayMode Mode() const noexcept { return mode_; }
     [[nodiscard]] ReplayResult CaptureStatus() const noexcept { return captureStatus_; }
+    [[nodiscard]] uint64_t LayoutId() const noexcept { return layout_; }
     [[nodiscard]] uint32_t Rate() const noexcept { return hz_; }
     [[nodiscard]] uint32_t Cursor() const noexcept { return cursor_; }
     [[nodiscard]] uint32_t Duration() const noexcept;

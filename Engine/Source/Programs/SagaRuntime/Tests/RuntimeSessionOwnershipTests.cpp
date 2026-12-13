@@ -13,6 +13,8 @@
 #include "RuntimeRenderSession.h"
 #include "RuntimeScriptSession.h"
 #include "RuntimeZoneInput.h"
+#include "RuntimeInputBaseline.h"
+#include <SagaEngine/ServerAuthority/Simulation/AuthoritativeMovementCore.h>
 #include "RuntimeTriggerSession.h"
 
 #include <SagaEngine/ECS/Components/LightComponents.h>
@@ -1043,6 +1045,184 @@ TEST(RuntimeInputProfileTests, LocalZoneReplaysFourDirectionMapsWithoutAnAxisAct
     EXPECT_NEAR(zone.Report().z, 0.07071f, 0.00001f);
     ASSERT_TRUE(zone.Replay(file, zone.Report().hash)) << zone.Error();
     EXPECT_EQ(zone.Acknowledged(), 2u);
+}
+
+class ZoneBaselineTests : public testing::Test
+{
+protected:
+    using Key = SagaEngine::Input::KeyCode;
+    ScopedFiles files;
+    RuntimeScriptInputPort port{{}};
+    SagaRuntimeApp::RuntimeZoneInput zone{port};
+    const std::filesystem::path file = files.Root() / "walk.sagainput";
+    const std::filesystem::path reference = files.Root() / "walk.sagazone";
+    const SagaRuntimeApp::InputBaselineOptions save{reference, {}};
+    const SagaRuntimeApp::InputBaselineOptions check{{}, reference};
+
+    void SetUp() override
+    {
+        ASSERT_TRUE(port.Configure(ProfileMap()));
+        Record(100, 3);
+    }
+
+    void Record(std::uint32_t start, unsigned length, unsigned jump = 0, unsigned gap = 0)
+    {
+        using namespace SagaEngine::Input;
+        RuntimeScriptInputPort writer({});
+        ASSERT_TRUE(writer.Configure(ProfileMap()));
+        ASSERT_TRUE(writer.ConnectInput({"Move", "", {{"Jump", kButtonJump}}}, start, [](auto) { return true; }));
+        ASSERT_TRUE(writer.StartInputRecording());
+        for (unsigned i = 1; i <= length; ++i)
+        {
+            RawInputFrame frame;
+            frame.frameTimestampUs = 1000ull * (start + i);
+            if (i == 1) frame.keys.push_back({Key::W, true});
+            if (i == jump)
+            {
+                frame.keys.push_back({Key::Space, true});
+                frame.keys.push_back({Key::Space, false});
+            }
+            writer.Poll(frame, false, "");
+            writer.StepNetworkInput(60, start + i - 1 + (i > 1 ? gap : 0));
+        }
+        auto tape = writer.TakeInputRecording();
+        ASSERT_TRUE(tape);
+        ASSERT_EQ(tape->Save(file), ReplayResult::Ok);
+    }
+};
+
+TEST_F(ZoneBaselineTests, NormalizesTimeAndReportsInputBeforeItsConsequence)
+{
+    ASSERT_TRUE(zone.Replay(file, {}, save)) << zone.Error();
+    const auto hash = zone.Report().hash;
+    Record(800, 3);
+    ASSERT_TRUE(zone.Replay(file, hash, check)) << zone.Error();
+    EXPECT_FALSE(zone.Report().difference);
+    Record(800, 3, 2);
+    EXPECT_FALSE(zone.Replay(file, hash, check));
+    ASSERT_TRUE(zone.Report().difference);
+    const auto diff = *zone.Report().difference;
+    EXPECT_EQ(diff.command, 2u);
+    EXPECT_EQ(diff.tickOffset, 1u);
+    EXPECT_STREQ(diff.field, "input.buttons");
+    EXPECT_EQ(diff.expected, 0);
+    EXPECT_EQ(diff.actual, SagaEngine::Input::kButtonJump);
+    EXPECT_EQ(port.CommandStream(), nullptr);
+    Record(500, 3, 0, 4);
+    EXPECT_FALSE(zone.Replay(file, {}, check));
+    ASSERT_TRUE(zone.Report().difference);
+    EXPECT_STREQ(zone.Report().difference->field, "input.tickOffset");
+    EXPECT_EQ(zone.Report().difference->expected, 1);
+    EXPECT_EQ(zone.Report().difference->actual, 5);
+}
+
+TEST_F(ZoneBaselineTests, FindsMissingAndExtraCommandsWithoutIndexingPastTheShorterTape)
+{
+    ASSERT_TRUE(zone.Replay(file, {}, save)) << zone.Error();
+    for (unsigned count : {2u, 4u})
+    {
+        Record(100, count);
+        EXPECT_FALSE(zone.Replay(file, {}, check));
+        ASSERT_TRUE(zone.Report().difference);
+        const auto& diff = *zone.Report().difference;
+        EXPECT_STREQ(diff.field, "input.present");
+        EXPECT_EQ(diff.command, count == 2 ? 3u : 4u);
+        EXPECT_EQ(diff.tickOffset, diff.command - 1);
+        EXPECT_EQ(diff.expected, count == 2 ? 1 : 0);
+        EXPECT_EQ(diff.actual, count == 2 ? 0 : 1);
+    }
+}
+
+TEST_F(ZoneBaselineTests, EarlierAuthorityChangeWinsOverLaterInputAndLengthChanges)
+{
+    using namespace SagaEngine::ServerAuthority::Simulation;
+    ASSERT_TRUE(zone.Replay(file, {}, save)) << zone.Error();
+    Record(100, 4, 3);
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {{"Jump", SagaEngine::Input::kButtonJump}}},
+        1, [](auto) { return true; }));
+    SagaEngine::Input::InputReplay tape;
+    ASSERT_EQ(tape.Load(file, *port.CommandStream(), 60), SagaEngine::Input::ReplayResult::Ok);
+    SagaRuntimeApp::RuntimeInputBaseline trace;
+    ASSERT_TRUE(trace.Prepare(check, tape).empty());
+    AuthoritativeMovementResult result;
+    result.decision = AuthoritativeMovementDecision::Accepted;
+    result.inputSequence = 1;
+    result.finalPosition.z = 6.f * (1.f / 60.f);
+    trace.Observe(result);
+    result.inputSequence = 2;
+    result.finalPosition.x = -0.25f;
+    trace.Observe(result);
+    SagaRuntimeApp::ZoneInputReport report;
+    EXPECT_FALSE(trace.Finish(report, false).empty());
+    ASSERT_TRUE(report.difference);
+    EXPECT_EQ(report.difference->command, 2u);
+    EXPECT_STREQ(report.difference->field, "zone.position.x");
+    EXPECT_EQ(report.difference->expected, 0);
+    EXPECT_EQ(report.difference->actual, -0.25);
+}
+
+TEST_F(ZoneBaselineTests, RejectedMovementKeepsEarlierDifferencesAndNeverPublishesAPartialRun)
+{
+    using namespace SagaEngine::Input;
+    ASSERT_TRUE(zone.Replay(file, {}, save)) << zone.Error();
+    RuntimeScriptInputPort writer({});
+    ASSERT_TRUE(writer.Configure(ProfileMap()));
+    ASSERT_TRUE(writer.ConnectInput({"Move", "", {{"Jump", kButtonJump}}}, 1, [](auto) { return true; }));
+    ASSERT_TRUE(writer.StartInputRecording());
+    // Three successive speed changes at 60 Hz exhaust the zone acceleration budget.
+    for (bool held : {true, false, true})
+    {
+        RawInputFrame raw;
+        raw.keys = {{KeyCode::W, held}};
+        writer.Poll(raw, false, "");
+        writer.StepNetworkInput(60);
+    }
+    auto tape = writer.TakeInputRecording();
+    ASSERT_TRUE(tape);
+    const auto stopStart = files.Root() / "restart.sagainput";
+    ASSERT_EQ(tape->Save(stopStart), ReplayResult::Ok);
+    const auto partial = files.Root() / "partial.sagazone";
+    EXPECT_FALSE(zone.Replay(stopStart, {}, {partial, {}}));
+    ASSERT_TRUE(zone.Report().difference);
+    EXPECT_STREQ(zone.Report().difference->field, "zone.accepted");
+    EXPECT_EQ(zone.Report().difference->command, 3u);
+    EXPECT_TRUE(zone.Report().hash.empty());
+    EXPECT_FALSE(std::filesystem::exists(partial));
+    EXPECT_FALSE(zone.Replay(stopStart, {}, check));
+    ASSERT_TRUE(zone.Report().difference);
+    EXPECT_STREQ(zone.Report().difference->field, "input.moveY");
+    EXPECT_EQ(zone.Report().difference->command, 2u);
+}
+
+TEST_F(ZoneBaselineTests, FailedOrConflictingRunsCannotReplaceABaseline)
+{
+    ASSERT_TRUE(zone.Replay(file));
+    auto wrong = zone.Report().hash;
+    wrong.front() = wrong.front() == '0' ? '1' : '0';
+    EXPECT_FALSE(zone.Replay(file, wrong, save));
+    EXPECT_FALSE(std::filesystem::exists(reference));
+    ASSERT_TRUE(zone.Replay(file, {}, save)) << zone.Error();
+    EXPECT_FALSE(zone.Replay(file, {}, save));
+    EXPECT_EQ(zone.Acknowledged(), 0u);
+    ASSERT_TRUE(zone.Replay(file, {}, check)) << zone.Error();
+    auto bytes = RuntimeLaunchSession::ReadFile(reference);
+    ASSERT_GT(bytes.size(), 32u);
+    bytes[31] ^= 1;
+    files.Write("walk.sagazone", bytes);
+    EXPECT_FALSE(zone.Replay(file, {}, check));
+    EXPECT_NE(zone.Error().find("checksum"), std::string::npos);
+    EXPECT_EQ(zone.Acknowledged(), 0u);
+    EXPECT_TRUE(zone.Report().hash.empty());
+    files.Write("walk.sagazone", "short");
+    EXPECT_FALSE(zone.Replay(file, {}, check));
+    EXPECT_EQ(port.CommandStream(), nullptr);
+    SagaRuntimeApp::RuntimeInputOptions options;
+    options.baseline = save;
+    EXPECT_FALSE(options.Validate(false).empty());
+    options.replay = file;
+    EXPECT_TRUE(options.Validate(false).empty());
+    options.baseline.check = reference;
+    EXPECT_FALSE(options.Validate(false).empty());
 }
 
 TEST(RuntimeInputProfileTests, LocalZoneRequiresKnownBindingsAndDoesNotOverwriteRecordings)

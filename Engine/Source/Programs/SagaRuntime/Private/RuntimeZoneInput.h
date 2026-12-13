@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
+#include "RuntimeHost.h"
+
 #include <cstdint>
+#include <optional>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -10,6 +13,15 @@ namespace SagaRuntimeApp
 {
 class RuntimeScriptInputPort;
 
+struct ZoneInputDifference
+{
+    std::uint32_t command = 0;    // One-based ordinal, independent of network sequence.
+    std::uint32_t tickOffset = 0; // Zero-based relative to the first recorded tick.
+    const char* field = "";
+    double expected = 0;
+    double actual = 0;
+};
+
 struct ZoneInputReport
 {
     std::uint32_t commands = 0;
@@ -17,6 +29,7 @@ struct ZoneInputReport
     std::uint32_t clamped = 0;
     float x = 0, y = 0, z = 0;
     std::string hash;
+    std::optional<ZoneInputDifference> difference;
 };
 
 // Optional local Play transport. The input port must outlive the session.
@@ -27,7 +40,8 @@ public:
     ~RuntimeZoneInput();
     [[nodiscard]] bool Start(const std::filesystem::path& recording = {});
     // Blocking headless verification. Only the private zone receives commands.
-    [[nodiscard]] bool Replay(const std::filesystem::path& file, std::string expected = {});
+    [[nodiscard]] bool Replay(const std::filesystem::path& file, std::string expected = {},
+                              const InputBaselineOptions& baseline = {});
     [[nodiscard]] const ZoneInputReport& Report() const noexcept { return report_; }
     [[nodiscard]] bool Step(std::uint32_t localHz);
     [[nodiscard]] bool Finish();

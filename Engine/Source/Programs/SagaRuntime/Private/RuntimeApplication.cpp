@@ -179,6 +179,14 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
         {
             commandLine.input.replayMap = std::filesystem::path(argv[++i]);
         }
+        else if (arg == "--write-input-baseline" && i + 1 < argc)
+        {
+            commandLine.input.baseline.write = std::filesystem::path(argv[++i]);
+        }
+        else if (arg == "--check-input-baseline" && i + 1 < argc)
+        {
+            commandLine.input.baseline.check = std::filesystem::path(argv[++i]);
+        }
         else if (arg == "--expect-input-hash" && i + 1 < argc)
         {
             commandLine.input.expectedHash = argv[++i];
@@ -201,6 +209,8 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                         "  --record-input <path> Record local zone commands to a new replay file\n"
                         "  --replay-input <path> Verify movement with --play-envelope or --replay-map\n"
                         "  --replay-map <path>   Load only a cooked input map for headless verification\n"
+                        "  --write-input-baseline <path> Save per-command replay results to a new file\n"
+                        "  --check-input-baseline <path> Report the first differing command and field\n"
                         "  --expect-input-hash <hex> Fail if the replay result differs from this hash\n"
                         "  --smoke-interactions  Inject the configured logical action twice for headless proof\n"
                         "  --help, --?           Show this help\n");
@@ -215,6 +225,7 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
 {
     return argument == "--package-manifest" ||
            argument == "--package-base-directory" ||
+           argument == "--write-input-baseline" || argument == "--check-input-baseline" ||
            argument == "--replay-input" || argument == "--replay-map" || argument == "--expect-input-hash" ||
            argument == "--record-input" || argument == "--play-envelope";
 }

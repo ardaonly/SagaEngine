@@ -29,6 +29,12 @@ struct RuntimeHostResult
     std::string message;          ///< Operator-facing explanation of the result.
 };
 
+struct InputBaselineOptions
+{
+    std::filesystem::path write;
+    std::filesystem::path check;
+};
+
 struct RuntimeInputOptions
 {
     bool localZone = false;
@@ -36,6 +42,7 @@ struct RuntimeInputOptions
     std::filesystem::path replay;
     std::string expectedHash;
     std::filesystem::path replayMap;
+    InputBaselineOptions baseline;
 
     [[nodiscard]] std::string Validate(bool smokeInteractions) const;
 };

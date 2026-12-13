@@ -9,6 +9,10 @@ namespace SagaRuntimeApp
 
 std::string RuntimeInputOptions::Validate(bool smokeInteractions) const
 {
+    if (!baseline.write.empty() && !baseline.check.empty())
+        return "Choose --write-input-baseline or --check-input-baseline.";
+    if ((!baseline.write.empty() || !baseline.check.empty()) && replay.empty())
+        return "An input baseline requires --replay-input.";
     if (!replayMap.empty() && replay.empty()) return "--replay-map requires --replay-input.";
     if (!replay.empty() && (!recording.empty() || smokeInteractions))
         return "--replay-input cannot be combined with --record-input or --smoke-interactions.";

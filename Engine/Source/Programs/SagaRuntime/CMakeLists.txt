@@ -8,6 +8,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeAssetStartupBootstrap.cpp
         Private/RuntimeAssetStartupBootstrap.hpp
         Private/RuntimeCommandLine.h
+        Private/RuntimeInputBaseline.cpp
+        Private/RuntimeInputBaseline.h
         Private/RuntimeZoneInput.cpp
         Private/RuntimeZoneInput.h
         Private/RuntimeHost.cpp

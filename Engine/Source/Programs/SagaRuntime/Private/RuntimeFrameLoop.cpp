@@ -21,11 +21,17 @@ namespace
 {
 void PrintZoneReport(const ZoneInputReport& report, bool matched)
 {
-    const nlohmann::json result = {
+    nlohmann::json result = {
         {"type", "zone-input"}, {"hash", report.hash}, {"ok", matched},
         {"commands", report.commands}, {"ticks", report.ticks}, {"clamped", report.clamped},
         {"position", {report.x, report.y, report.z}}
     };
+    if (report.difference)
+    {
+        const auto& diff = *report.difference;
+        result["firstDifference"] = {{"command", diff.command}, {"tickOffset", diff.tickOffset},
+            {"field", diff.field}, {"expected", diff.expected}, {"actual", diff.actual}};
+    }
     std::printf("%s\n", result.dump().c_str());
 }
 
@@ -35,8 +41,8 @@ RuntimeHostResult VerifyInput(const Play::RuntimeInputMapArtifact& map, const Ru
     if (!port.Configure(map))
         return {false, 1, "Runtime.Input.BindingInvalid", "Cannot configure replay bindings."};
     RuntimeZoneInput zone(port);
-    const bool matched = zone.Replay(options.replay, options.expectedHash);
-    if (!zone.Report().hash.empty()) PrintZoneReport(zone.Report(), matched);
+    const bool matched = zone.Replay(options.replay, options.expectedHash, options.baseline);
+    if (!zone.Report().hash.empty() || zone.Report().difference) PrintZoneReport(zone.Report(), matched);
     if (!matched) return {false, 1, "Runtime.Input.ReplayFailed", zone.Error()};
     return {true, 0, {}, {}};
 }

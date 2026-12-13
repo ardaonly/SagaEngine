@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "RuntimeZoneInput.h"
+#include "RuntimeInputBaseline.h"
 #include "RuntimeScriptSession.h"
 
 #include <SagaEngine/ServerAuthority/ZoneServer.h>
@@ -75,6 +76,8 @@ bool WouldBlock(const asio::error_code& ec)
 class OutcomeTrace final : public Authority::IZoneServerListener
 {
 public:
+    RuntimeInputBaseline baseline;
+
     void OnPlayerInput(const Authority::Simulation::AuthoritativeMovementResult& result) override
     {
         using Decision = Authority::Simulation::AuthoritativeMovementDecision;
@@ -85,6 +88,7 @@ public:
             invalid = true;
             return;
         }
+        baseline.Observe(result);
         ++summary.commands;
         if (result.decision == Decision::Clamped) ++summary.clamped;
         summary.x = position.x;
@@ -103,9 +107,21 @@ public:
     // a rejection, so the accepted result count must match the entire tape.
     bool Complete(const Input::InputReplay& tape, std::uint32_t acks, ZoneInputReport& output)
     {
-        if (invalid || !acks || summary.commands != acks || tape.Commands().size() != acks)
-            return false;
+        if (!acks || tape.Commands().size() != acks) return false;
         summary.ticks = tape.Duration();
+        if (invalid || summary.commands != acks)
+        {
+            // Only accepted results reach OnPlayerInput. At the first gap the
+            // contiguous prefix stops growing, even if later commands succeed.
+            output = summary;
+            if (summary.commands < acks)
+            {
+                const auto commands = tape.Commands();
+                const auto offset = commands[summary.commands].simulationTick - commands.front().simulationTick;
+                output.difference = ZoneInputDifference{summary.commands + 1, offset, "zone.accepted", 1, 0};
+            }
+            return false;
+        }
         Mix(tape.Rate());
         Mix(summary.commands);
         for (const auto& cmd : tape.Commands())
@@ -321,7 +337,8 @@ bool RuntimeZoneInput::Start(const std::filesystem::path& recording)
     return Open();
 }
 
-bool RuntimeZoneInput::Replay(const std::filesystem::path& file, std::string expected)
+bool RuntimeZoneInput::Replay(const std::filesystem::path& file, std::string expected,
+                              const InputBaselineOptions& baseline)
 {
     if (!Prepare()) return false;
     Input::InputReplay tape;
@@ -329,6 +346,8 @@ bool RuntimeZoneInput::Replay(const std::filesystem::path& file, std::string exp
     const auto& stream = *input_.CommandStream();
     const auto status = tape.Load(file, stream, hz);
     if (status != Input::ReplayResult::Ok) return Fail(Input::ReplayMessage(status));
+    if (const auto error = session_->trace.baseline.Prepare(baseline, tape); !error.empty())
+        return Fail(error.c_str());
     if (tape.Play(stream, hz) != Input::ReplayResult::Ok) return Fail("Cannot start input replay.");
     if (!Open()) return false;
 
@@ -369,12 +388,15 @@ bool RuntimeZoneInput::Replay(const std::filesystem::path& file, std::string exp
         }
     }
     if (!Drain()) return false;
-    if (tape.Mode() != Input::ReplayMode::Finished ||
-        !session_->trace.Complete(tape, acknowledged_, report_))
-        return Fail("Zone did not accept the complete input replay.");
+    if (tape.Mode() != Input::ReplayMode::Finished) return Fail("Incomplete input replay.");
+    const bool complete = session_->trace.Complete(tape, acknowledged_, report_);
+    const bool hashMatched = expected.empty() || expected == report_.hash;
+    if (const auto error = session_->trace.baseline.Finish(report_, complete && hashMatched); !error.empty())
+        return Fail(error.c_str());
+    if (!complete) return Fail("Zone did not accept the complete input replay.");
     input_.DisconnectInput();
     session_.reset();
-    if (!expected.empty() && expected != report_.hash)
+    if (!hashMatched)
     {
         error_ = "Input replay diverged: expected " + expected + ", got " + report_.hash;
         return false;
