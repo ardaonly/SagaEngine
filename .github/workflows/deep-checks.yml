@@ -1,0 +1,256 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Slow checks that look for bugs the normal tests cannot see. They run on a
+# schedule, never on push, and can be started by hand (Actions > Deep checks
+# > Run workflow). Each job builds Saga on Linux its own way:
+#
+#   Memory errors     AddressSanitizer + UndefinedBehaviorSanitizer: reading
+#                     past a buffer, use after free, integer overflow... Then
+#                     fuzzes the network decoders for 5 minutes each.
+#   Thread races      ThreadSanitizer: two threads touching the same data
+#                     without a lock.
+#   Coverage          Which lines no test ever runs (candidates for a test, or
+#                     for deletion). Report only.
+#   Mutation testing  Changes Math, Core and ECS on purpose and checks the
+#                     tests notice. Report only.
+#   Fuzzing (nightly) The network decoders get 30 minutes of malformed input
+#                     each, under AddressSanitizer.
+#
+# Weekly: Saturday 02:00 UTC (05:00 in Turkey). Fuzzing: every night 01:00 UTC.
+name: Deep checks
+
+on:
+  schedule:
+    - cron: "0 2 * * 6"
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+    inputs:
+      check:
+        description: "Which check to run"
+        type: choice
+        options:
+          - all
+          - memory
+          - threads
+          - coverage
+          - mutation
+          - fuzz
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deep-checks-${{ github.ref }}-${{ github.event.schedule || inputs.check }}
+  cancel-in-progress: false
+
+env:
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  memory:
+    name: Memory errors (ASan + UBSan)
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'memory'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build with AddressSanitizer
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: memory
+          cmake-args: -DSAGA_SANITIZE=address,undefined
+
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        env:
+          # Leak reports from Qt and the .NET host would drown real findings.
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:strict_string_checks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
+            --output-on-failure --output-junit "$PWD/test-results/memory.xml" \
+            2>&1 | tee test-results/memory-ctest.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Fuzz the network decoders
+        if: ${{ !cancelled() }}
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: Tools/Developer/CI/run_fuzzers.sh "${{ steps.build.outputs.build-dir }}" 300
+
+      - name: Summarize test results
+        if: always()
+        run: python3 Tools/Developer/CI/summarize_test_results.py test-results/memory.xml --title "Memory errors"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: memory-check-results
+          path: test-results/
+          if-no-files-found: warn
+
+  threads:
+    name: Thread races (TSan)
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'threads'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build with ThreadSanitizer
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: threads
+          cmake-args: -DSAGA_SANITIZE=thread
+
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
+            --output-on-failure --output-junit "$PWD/test-results/threads.xml" \
+            2>&1 | tee test-results/threads-ctest.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Summarize test results
+        if: always()
+        run: python3 Tools/Developer/CI/summarize_test_results.py test-results/threads.xml --title "Thread races"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thread-check-results
+          path: test-results/
+          if-no-files-found: warn
+
+  coverage:
+    name: Coverage report
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'coverage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build with coverage counters
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: coverage
+          cmake-args: -DSAGA_COVERAGE=ON
+
+      # Failing tests still count: the report is about what runs at all.
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        run: |
+          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
+            --output-junit "$PWD/test-results/coverage.xml" > test-results/coverage-ctest.log 2>&1 || true
+
+      - name: Write the report
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get install -y --no-install-recommends gcovr
+          mkdir -p coverage
+          gcovr --root . --object-directory "${{ steps.build.outputs.build-dir }}" \
+            --filter 'Engine/Source/' --exclude '.*/Tests/.*' --exclude '.*/Benchmarks/.*' \
+            --html-details coverage/index.html --json-summary coverage/summary.json \
+            --txt coverage/summary.txt --print-summary
+          python3 Tools/Developer/CI/summarize_coverage.py coverage/summary.json --github
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: coverage/
+          if-no-files-found: warn
+
+  mutation:
+    name: Mutation testing (Math, Core, ECS)
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'mutation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build the module tests
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: mutation
+          targets: SagaMathModuleTests SagaCoreModuleTests SagaECSModuleTests
+
+      - name: Mutate and test
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+        run: |
+          build="${{ steps.build.outputs.build-dir }}"
+          for module in Math Core ECS; do
+            python3 Tools/Developer/CI/mutation_test.py --name "$module" \
+              --build "cmake --build $build --target Saga${module}ModuleTests" \
+              --test "$build/bin/Saga${module}ModuleTests --gtest_brief=1" \
+              --max-mutants 60 --budget-minutes 70 \
+              --json "mutation/$module.json" --github \
+              "Engine/Source/Runtime/$module/Private/**/*.cpp"
+          done
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report
+          path: mutation/
+          if-no-files-found: warn
+
+  fuzz:
+    name: Fuzzing (network decoders)
+    if: github.event.schedule == '0 1 * * *' || inputs.check == 'fuzz'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build the fuzz targets with AddressSanitizer
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: fuzz
+          cmake-args: -DSAGA_SANITIZE=address,undefined
+          targets: NetworkPacketFuzz RpcCodecFuzz SnapshotWireFuzz GameplayCommandFuzz
+
+      - name: Fuzz
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: Tools/Developer/CI/run_fuzzers.sh "${{ steps.build.outputs.build-dir }}" 1800
+
+      - name: Upload crashes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-results
+          path: test-results/fuzz/
+          if-no-files-found: ignore

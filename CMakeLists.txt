@@ -26,6 +26,17 @@ if(SAGA_SANITIZE)
     endif()
 endif()
 
+# Coverage builds for the Deep checks workflow (GCC/Clang): every test run
+# leaves .gcda counters next to the objects, which gcovr turns into a report.
+option(SAGA_COVERAGE "Instrument Saga's own code for line coverage (GCC/Clang)" OFF)
+if(SAGA_COVERAGE)
+    if(MSVC)
+        message(FATAL_ERROR "SAGA_COVERAGE needs GCC or Clang")
+    endif()
+    add_compile_options(--coverage -fprofile-update=atomic)
+    add_link_options(--coverage)
+endif()
+
 set(SAGA_ROOT "${CMAKE_SOURCE_DIR}" CACHE PATH "Engine root directory" FORCE)
 message(STATUS "Engine root: ${SAGA_ROOT}")
 

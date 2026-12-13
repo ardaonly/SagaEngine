@@ -288,6 +288,14 @@ function(saga_register_local_test_suites)
         TARGETS MultiplayerSandboxHeadlessTests SagaRuntimeHostUnitTests
             SagaRuntimeVisibleSliceTests)
 
+    saga_define_test_suite(
+        NAME fuzz
+        DESCRIPTION "Network decoders replay their corpus and fuzz briefly with a fixed seed"
+        ENVIRONMENT "local-no-display-no-gpu"
+        TIMEOUT 300
+        TESTS ${SAGA_FUZZ_TARGETS}
+        TARGETS ${SAGA_FUZZ_TARGETS})
+
     if(TARGET SagaLauncherUiTests)
         saga_define_test_suite(
             NAME product-xcb
