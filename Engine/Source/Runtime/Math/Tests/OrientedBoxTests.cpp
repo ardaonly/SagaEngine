@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Math/OrientedBox.h"
 
+#include "SagaEngine/Math/ConvexQuery.h"
 #include <gtest/gtest.h>
 #include <cmath>
 #include <limits>
@@ -11,6 +12,23 @@ namespace
 using namespace SagaEngine::Math;
 
 constexpr Obb3 unit{{}, {1, 1, 1}};
+
+TEST(OrientedBox, DecimalSharedFaceSurvivesConversionAndBroadphase)
+{
+    for (float scale : {1.f, -1.f})
+    {
+        const Transform t{{}, Quat::Identity(), {scale, 1, 1}};
+        const auto a = Obb3::FromTransform({{0,0,0},{.1f,1,1}}, t);
+        const auto b = Obb3::FromTransform({{.1f,0,0},{.2f,1,1}}, t);
+        EXPECT_TRUE(b.Contains({scale*.1f,0,0}));
+        EXPECT_TRUE(a.Bounds().Overlaps(b.Bounds()));
+        EXPECT_TRUE(IntersectBoxes(a,b));
+        EXPECT_EQ(IntersectsConvex(a,b), true);
+        const auto separated = Obb3::FromTransform({{.10001f,0,0},{.2f,1,1}}, t);
+        EXPECT_FALSE(IntersectBoxes(a,separated));
+        EXPECT_EQ(IntersectsConvex(a,separated), false);
+    }
+}
 
 TEST(OrientedBox, TransformPreservesOffsetAndMirroredScale)
 {

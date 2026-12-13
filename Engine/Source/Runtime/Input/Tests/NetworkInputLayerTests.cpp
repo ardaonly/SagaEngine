@@ -569,3 +569,22 @@ TEST(NetworkInputLayerStressTest, ConcurrentPushAndConsumeInbox)
     EXPECT_EQ(inbox.GetTotalReceived(), static_cast<uint32_t>(kCommands));
     EXPECT_LE(inbox.GetQueueDepth(), SagaEngine::Input::kInboxCapacity);
 }
+
+TEST(ServerInputWindow, ChecksBothSidesOfTickRollover)
+{
+    const auto invalid = [](uint32_t now, uint32_t tick) {
+        ServerInputProcessor server;
+        server.AddClient(1);
+        (void)server.GetInbox(1)->PushReceived(MakeInputCommand(1,tick,0));
+        const auto result = server.ProcessTick(now);
+        EXPECT_EQ(result.entries.size(), 1u);
+        return result.entries.empty() || !result.entries[0].hasCommand || result.entries[0].wasInvalid;
+    };
+    EXPECT_FALSE(invalid(UINT32_MAX,UINT32_MAX));
+    EXPECT_FALSE(invalid(UINT32_MAX,3));
+    EXPECT_TRUE(invalid(UINT32_MAX,4));
+    EXPECT_FALSE(invalid(0,UINT32_MAX-31));
+    EXPECT_TRUE(invalid(0,UINT32_MAX-32));
+    EXPECT_FALSE(invalid(1,UINT32_MAX));
+    EXPECT_TRUE(invalid(0,5));
+}

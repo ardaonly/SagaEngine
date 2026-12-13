@@ -5,6 +5,7 @@
 #include "SagaEngine/Simulation/WorldPartitionSystem.h"
 #include "SagaEngine/Core/Log/Log.h"
 #include "SagaEngine/Math/SpatialGrid3.h"
+#include "SagaEngine/Math/DeterministicVectors.h"
 
 #include <algorithm>
 #include <cmath>
@@ -33,6 +34,14 @@ bool SplitIndex(Index index, Index count, std::int32_t& zone, std::int16_t& loca
     local = static_cast<std::int16_t>(remainder);
     return true;
 }
+
+std::optional<GlobalCellId> JoinAxes(std::optional<Index> x, std::optional<Index> z, Index count) noexcept
+{
+    GlobalCellId cell;
+    if (!x || !z || !SplitIndex(*x, count, cell.zone.worldX, cell.local.localX) ||
+        !SplitIndex(*z, count, cell.zone.worldZ, cell.local.localZ)) return {};
+    return cell;
+}
 } // namespace
 
 bool WorldPartitionSystem::TryConfigure(ZoneConfig config) noexcept
@@ -59,7 +68,17 @@ void WorldPartitionSystem::RegisterEntity(ECS::EntityId entityId, const Math::Ve
 
 bool WorldPartitionSystem::RegisterWorldEntity(ECS::EntityId entityId, Math::Vec3d position)
 {
-    const auto cell = TryWorldToGlobalCell(position);
+    return RegisterCell(entityId, TryWorldToGlobalCell(position));
+}
+
+bool WorldPartitionSystem::RegisterFixedEntity(
+    ECS::EntityId id, const Math::Deterministic::FixedPosition3& p)
+{
+    return RegisterCell(id, TryFixedToGlobalCell(p));
+}
+
+bool WorldPartitionSystem::RegisterCell(ECS::EntityId entityId, std::optional<GlobalCellId> cell)
+{
     if (!cell || !entityCells_.emplace(entityId, *cell).second) return false;
     Attach(entityId, *cell);
     return true;
@@ -83,10 +102,19 @@ void WorldPartitionSystem::UpdateEntityPosition(ECS::EntityId entityId, const Ma
 
 bool WorldPartitionSystem::UpdateWorldPosition(ECS::EntityId entityId, Math::Vec3d position)
 {
+    return UpdateCell(entityId, TryWorldToGlobalCell(position));
+}
+
+bool WorldPartitionSystem::UpdateFixedPosition(
+    ECS::EntityId id, const Math::Deterministic::FixedPosition3& p)
+{
+    return UpdateCell(id, TryFixedToGlobalCell(p));
+}
+
+bool WorldPartitionSystem::UpdateCell(ECS::EntityId entityId, std::optional<GlobalCellId> next)
+{
     auto it = entityCells_.find(entityId);
-    if (it == entityCells_.end()) return false;
-    const auto next = TryWorldToGlobalCell(position);
-    if (!next) return false;
+    if (it == entityCells_.end() || !next) return false;
     const GlobalCellId previous = it->second;
     if (previous == *next) return true;
 
@@ -187,10 +215,15 @@ std::optional<GlobalCellId> WorldPartitionSystem::TryWorldToGlobalCell(
     const auto count = config_.cellsPerZoneAxis;
     const auto x = Math::SubcellAt(position.x, config_.zoneSize, count);
     const auto z = Math::SubcellAt(position.z, config_.zoneSize, count);
-    GlobalCellId cell;
-    if (!x || !z || !SplitIndex(*x, count, cell.zone.worldX, cell.local.localX) ||
-        !SplitIndex(*z, count, cell.zone.worldZ, cell.local.localZ)) return {};
-    return cell;
+    return JoinAxes(x, z, count);
+}
+
+std::optional<GlobalCellId> WorldPartitionSystem::TryFixedToGlobalCell(
+    const Math::Deterministic::FixedPosition3& p) const noexcept
+{
+    const auto count = config_.cellsPerZoneAxis;
+    return JoinAxes(FixedSubcellAt(p.x, config_.zoneSize, count),
+                    FixedSubcellAt(p.z, config_.zoneSize, count), count);
 }
 
 ZoneId WorldPartitionSystem::WorldToZone(const Math::Vec3& position) const noexcept

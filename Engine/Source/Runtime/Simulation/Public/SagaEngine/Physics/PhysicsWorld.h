@@ -21,6 +21,7 @@
 #pragma once
 
 #include "SagaEngine/Physics/PhysicsTypes.h"
+#include "SagaEngine/Math/ConvexQuery.h"
 
 #include <array>
 #include <cstdint>
@@ -226,6 +227,13 @@ private:
     std::vector<Manifold>    m_manifolds;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> m_pairs;  ///< Broadphase output (slots).
     std::vector<std::pair<std::uint32_t, std::uint32_t>> m_continuousPairs;
+    struct Impact
+    {
+        std::uint32_t i, j;
+        Math::ConvexSweep hit;
+    };
+    std::vector<Impact> m_impacts;
+    std::vector<bool> m_held;
     bool m_continuousLimited = false;
     std::vector<Math::Vec3>  m_aabbMin;      ///< Per slot, rebuilt each step.
     std::vector<Math::Vec3>  m_aabbMax;

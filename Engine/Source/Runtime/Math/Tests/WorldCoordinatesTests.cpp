@@ -87,3 +87,20 @@ TEST(WorldCoordinates, HalfOpenGridAndExtremeValues)
     EXPECT_EQ(WorldCellAt({farX+0.125,-0.125,3}, 0.125), (GridCell3{8000000000001LL,-1,24}));
 }
 } // namespace
+
+TEST(WorldCoordinates, LegacyGridClipsWithoutWrappingOrRepeatingNeighbours)
+{
+    using namespace SagaEngine::Math;
+    const auto low = std::numeric_limits<std::int32_t>::min();
+    const auto high = std::numeric_limits<std::int32_t>::max();
+    EXPECT_EQ(GridAxisAt32(1.e30f, .1f), high);
+    EXPECT_EQ(GridAxisAt32(-1.e30f, .1f), low);
+    EXPECT_EQ(GridAxisAt32(NAN, 1.f), 0);
+    int count = 0;
+    VisitGridSquare32(low, high, 1, [&](std::int32_t x, std::int32_t z) {
+        EXPECT_LE(x, low+1);
+        EXPECT_GE(z, high-1);
+        ++count;
+    });
+    EXPECT_EQ(count, 4);
+}

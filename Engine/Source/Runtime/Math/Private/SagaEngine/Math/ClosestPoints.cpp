@@ -21,13 +21,6 @@ std::optional<ClosestPair3> MakePair(Vec3d a, Vec3d b) noexcept
     if (!first || !second) return {};
     return ClosestPair3{*first, *second, DotWide(a - b, a - b)};
 }
-
-Vec3d ProjectOntoSegment(Vec3d point, Vec3d start, Vec3d edge) noexcept
-{
-    const double lengthSq = DotWide(edge, edge);
-    if (lengthSq == 0) return start;
-    return start + edge * std::clamp(DotWide(point - start, edge) / lengthSq, 0., 1.);
-}
 } // namespace
 
 std::optional<ClosestPair3> ClosestPoints(Segment3 a, Segment3 b) noexcept
@@ -44,13 +37,16 @@ std::optional<ClosestPair3> ClosestPoints(Segment3 a, Segment3 b) noexcept
     {
         const double s = DotWide(CrossWide(q - p, v), n) / denom;
         const double t = DotWide(CrossWide(q - p, u), n) / denom;
-        if (s >= 0 && s <= 1 && t >= 0 && t <= 1)
+        // At an endpoint use the original coordinates in the boundary
+        // projection below. Reconstructing p + u can lose a small endpoint.
+        if (s > 0 && s < 1 && t > 0 && t < 1)
             return MakePair(p + u * s, q + v * t);
     }
 
     // Otherwise a minimum lies on the boundary of the parameter square.
     // This also covers collinear segments and one or two point inputs.
-    Vec3d first = p, second = ProjectOntoSegment(p, q, v);
+    const Segment<Vec3d> wideA{p, Vec3d::From(a.end)}, wideB{q, Vec3d::From(b.end)};
+    Vec3d first = p, second = wideB.ClosestPoint(p);
     double best = DotWide(first - second, first - second);
     const auto consider = [&](Vec3d x, Vec3d y) {
         const double d2 = DotWide(x - y, x - y);
@@ -61,10 +57,9 @@ std::optional<ClosestPair3> ClosestPoints(Segment3 a, Segment3 b) noexcept
             best = d2;
         }
     };
-    const auto endA = Vec3d::From(a.end), endB = Vec3d::From(b.end);
-    consider(endA, ProjectOntoSegment(endA, q, v));
-    consider(ProjectOntoSegment(q, p, u), q);
-    consider(ProjectOntoSegment(endB, p, u), endB);
+    consider(wideA.end, wideB.ClosestPoint(wideA.end));
+    consider(wideA.ClosestPoint(q), q);
+    consider(wideA.ClosestPoint(wideB.end), wideB.end);
     return MakePair(first, second);
 }
 

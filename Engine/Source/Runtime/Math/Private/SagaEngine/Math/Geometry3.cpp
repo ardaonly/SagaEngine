@@ -72,7 +72,8 @@ std::optional<RaySurfaceHit> Trace(Ray3 ray, Segment3 spine, double radius, floa
     WideVector radial{};
     double s = 0;
     const auto accept = [&](double t, WideVector r, double fraction = 0.0) {
-        if (!(t >= 0 && t <= maxT)) return;
+        // Clip in the public parameter type, but order the roots in double.
+        if (!(t >= 0 && t <= std::numeric_limits<float>::max()) || float(t) > maxT) return;
         // At extreme distances entry and exit can round to the same t.
         if (t < best || (t == best && DotWide(dir, r) < DotWide(dir, radial)))
         {

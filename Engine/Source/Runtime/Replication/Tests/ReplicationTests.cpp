@@ -10,6 +10,9 @@
 #include <gtest/gtest.h>
 #include <cstring>
 #include <mutex>
+#include <memory>
+#include "SagaEngine/Replication/SnapshotBuilder.h"
+#include "SagaEngine/Replication/WorldSnapshotWire.h"
 
 using namespace SagaEngine::Replication;
 
@@ -275,4 +278,29 @@ TEST_F(ReplicationTest, OversizeBatchPreservesUnsentComponentIds)
     }
     EXPECT_EQ(packets, 2u);
     EXPECT_EQ(delivered.size(), count);
+}
+
+TEST(SnapshotWire, BothHeadersUseTheSameBuilderAndPreserveWireBytes)
+{
+    SnapshotBuilder builder;
+    builder.beginSnapshot(10, 42);
+    const std::uint8_t payload[]{1,2,3};
+    builder.addEntity(11, 2, COMPONENT_TRANSFORM, payload, sizeof(payload));
+    const std::unique_ptr<std::uint8_t[]> full{builder.finalize()};
+    const std::unique_ptr<std::uint8_t[]> delta{builder.buildDelta(9)};
+    ASSERT_TRUE(full);
+    ASSERT_TRUE(delta);
+    WorldSnapshotHeader f;
+    DeltaSnapshotHeader d;
+    std::memcpy(&f, full.get(), sizeof(f));
+    std::memcpy(&d, delta.get(), sizeof(d));
+    EXPECT_EQ(f.sequenceNumber, 10u);
+    EXPECT_EQ(f.timestamp, 42u);
+    EXPECT_EQ(d.sequenceNumber, 10u);
+    EXPECT_EQ(d.baseSequenceNumber, 9u);
+    EXPECT_EQ(f.totalPayloadSize, 23u);
+    EXPECT_EQ(d.totalPayloadSize, 35u);
+    // Independent CRC-32 fixtures for the little-endian records above.
+    EXPECT_EQ(f.checksum, 0x3a7cb623u);
+    EXPECT_EQ(d.checksum, 0x33f141dcu);
 }

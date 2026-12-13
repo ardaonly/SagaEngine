@@ -46,6 +46,13 @@ struct RayInterval
 
 namespace Detail
 {
+// Conservative conversion for both world-space and oriented box bounds.
+[[nodiscard]] inline float RoundUp(double value) noexcept
+{
+    const float rounded = float(value);
+    return rounded < value ? std::nextafter(rounded, std::numeric_limits<float>::infinity()) : rounded;
+}
+
 [[nodiscard]] inline std::optional<RayInterval> ClipRayToAabb(
     Ray3 ray, Aabb3 box, float limit, float parallelTolerance, int* entryAxis) noexcept
 {
@@ -134,7 +141,8 @@ struct RaySurfaceHit
     Vec3 point, normal;
 };
 
-/// First boundary in [0, maxT] along origin + t * direction. Returns an
+/// First boundary along origin + t * direction. The reported float parameter
+/// is clipped to [0, maxT] and can be reused as an inclusive limit. Returns an
 /// outward unit normal, including on exit from inside. A surface start hits
 /// at zero. Invalid shapes, non-finite rays and zero directions miss.
 [[nodiscard]] std::optional<RaySurfaceHit> IntersectSphere(

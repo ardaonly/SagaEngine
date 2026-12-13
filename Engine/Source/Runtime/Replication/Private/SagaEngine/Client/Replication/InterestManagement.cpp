@@ -5,6 +5,7 @@
 #include "SagaEngine/Client/Replication/InterestManagement.h"
 
 #include "SagaEngine/Core/Log/Log.h"
+#include "SagaEngine/Math/SpatialGrid3.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,6 +22,7 @@ constexpr const char* kLogTag = "Replication";
 
 void InterestManager::Configure(InterestConfig config) noexcept
 {
+    if (!(config.cellSize > 0) || !std::isfinite(config.cellSize)) config.cellSize = 1.f;
     config_ = config;
     subscribedCells_.clear();
     entityCells_.clear();
@@ -33,9 +35,8 @@ void InterestManager::Configure(InterestConfig config) noexcept
 
 CellCoord InterestManager::WorldToCell(const Math::Vec3& position) const noexcept
 {
-    std::int32_t cx = static_cast<std::int32_t>(std::floor(position.x / config_.cellSize));
-    std::int32_t cy = static_cast<std::int32_t>(std::floor(position.z / config_.cellSize));
-    return {cx, cy};
+    return {Math::GridAxisAt32(position.x, config_.cellSize),
+            Math::GridAxisAt32(position.z, config_.cellSize)};
 }
 
 // ─── Update client position ─────────────────────────────────────────────────
@@ -51,19 +52,11 @@ void InterestManager::UpdateClientPosition(const Math::Vec3& position) noexcept
     hasClientCell_ = true;
 
     // Recompute subscribed cells with hysteresis.
-    std::int32_t effectiveRadius = static_cast<std::int32_t>(
-        config_.interestRadius + config_.hysteresisMargin);
-
+    const auto radius = std::uint64_t(config_.interestRadius) + config_.hysteresisMargin;
     subscribedCells_.clear();
-
-    for (std::int32_t dx = -effectiveRadius; dx <= effectiveRadius; ++dx)
-    {
-        for (std::int32_t dy = -effectiveRadius; dy <= effectiveRadius; ++dy)
-        {
-            CellCoord cell{clientCell_.x + dx, clientCell_.y + dy};
-            subscribedCells_.insert(cell);
-        }
-    }
+    if (radius > std::numeric_limits<std::int32_t>::max()) return;
+    Math::VisitGridSquare32(clientCell_.x, clientCell_.y, static_cast<std::uint32_t>(radius),
+        [&](std::int32_t x, std::int32_t z) { subscribedCells_.insert(CellCoord{x, z}); });
 }
 
 // ─── Entity registration ───────────────────────────────────────────────────

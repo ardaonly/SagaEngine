@@ -31,6 +31,8 @@
 #include <vector>
 #include <array>
 
+namespace SagaEngine::Math::Deterministic { struct FixedPosition3; }
+
 namespace SagaEngine::Simulation {
 
 // ─── Partition identifiers ──────────────────────────────────────────────────
@@ -269,6 +271,12 @@ public:
     [[nodiscard]] bool RegisterWorldEntity(ECS::EntityId entityId, Math::Vec3d position);
     [[nodiscard]] bool UpdateWorldPosition(ECS::EntityId entityId, Math::Vec3d position);
 
+    /// Use raw Q32.32 positions at cell boundaries, even far from the origin.
+    [[nodiscard]] bool RegisterFixedEntity(ECS::EntityId id, const Math::Deterministic::FixedPosition3& p);
+    [[nodiscard]] bool UpdateFixedPosition(ECS::EntityId id, const Math::Deterministic::FixedPosition3& p);
+    [[nodiscard]] std::optional<GlobalCellId> TryFixedToGlobalCell(
+        const Math::Deterministic::FixedPosition3& p) const noexcept;
+
     /// Register an entity at a world position and record its cell/zone membership.
     void RegisterEntity(ECS::EntityId entityId, const Math::Vec3& position);
 
@@ -354,6 +362,9 @@ private:
     std::vector<ZoneExitFn> zoneExitCallbacks_;
 
     // ─── Internal helpers ─────────────────────────────────────────────────────
+
+    bool RegisterCell(ECS::EntityId entityId, std::optional<GlobalCellId> cell);
+    bool UpdateCell(ECS::EntityId entityId, std::optional<GlobalCellId> next);
 
     void Attach(ECS::EntityId id, const GlobalCellId& cell);
 

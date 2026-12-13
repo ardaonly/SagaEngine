@@ -95,9 +95,19 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          # MSYS2 (a build-only tool) carries links into /proc such as
-          # etc/mtab that Windows tar cannot read; nobody needs them.
-          tar -a -cf dist\conan-libraries-windows.zip --exclude "*/msys64/etc/mtab" --exclude "*/msys64/dev/*" -C "$HOME\.conan2" p
+          # MSYS2 (a build-only tool) carries links into /proc, such as
+          # etc/mtab, that Windows tar cannot even stat. An --exclude is too
+          # late for them (tar stats every entry of a folder it walks into),
+          # so they are deleted first. The cache above is already saved, and
+          # MSYS2 makes the links again when it next starts.
+          Get-ChildItem "$HOME\.conan2\p" -Directory -Filter 'msys2*' | ForEach-Object {
+            Get-ChildItem $_.FullName -Recurse -Directory -Filter msys64 -ErrorAction SilentlyContinue | ForEach-Object {
+              $mtab = Join-Path $_.FullName 'etc\mtab'
+              cmd /c "del /f /q /a `"$mtab`" 2>nul"
+              Write-Host "Left out $mtab and $($_.FullName)\dev"
+            }
+          }
+          tar -a -cf dist\conan-libraries-windows.zip --exclude "*/msys64/dev" -C "$HOME\.conan2" p
           "Download size: {0:N2} GB" -f ((Get-Item dist\conan-libraries-windows.zip).Length / 1GB) >> $env:GITHUB_STEP_SUMMARY
 
       - name: Upload for local builds
