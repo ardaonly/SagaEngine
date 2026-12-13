@@ -15,6 +15,9 @@
 #                     tests notice. Report only.
 #   Fuzzing (nightly) The network decoders get 30 minutes of malformed input
 #                     each, under AddressSanitizer.
+#   Performance       SagaPerfSuite times ECS and networking hot paths and
+#   (nightly)         compares them with the night before; a metric more than
+#                     15% slower becomes a warning on the run page.
 #
 # Weekly: Saturday 02:00 UTC (05:00 in Turkey). Fuzzing: every night 01:00 UTC.
 name: Deep checks
@@ -35,6 +38,7 @@ on:
           - coverage
           - mutation
           - fuzz
+          - performance
         default: all
 
 permissions:
@@ -254,3 +258,60 @@ jobs:
           name: fuzz-results
           path: test-results/fuzz/
           if-no-files-found: ignore
+
+  performance:
+    name: Performance trend
+    if: github.event.schedule == '0 1 * * *' || inputs.check == 'all' || inputs.check == 'performance'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build the performance suite
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: performance
+          targets: SagaPerfSuite
+
+      - name: Measure
+        run: |
+          mkdir -p test-results/performance
+          "${{ steps.build.outputs.build-dir }}/bin/SagaPerfSuite" --samples 21 \
+            --out test-results/performance/perf.json
+
+      # The newest saved numbers (any earlier run); nightly runs keep the
+      # cache entry alive, so it does not expire.
+      - name: Restore the last numbers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: perf-baseline
+          key: perf-baseline-linux-${{ github.run_id }}
+          restore-keys: perf-baseline-linux-
+
+      - name: Compare
+        run: |
+          python3 Tools/Developer/CI/perf_history.py test-results/performance/perf.json \
+            --baseline perf-baseline/perf.json --github
+          mkdir -p perf-baseline
+          cp test-results/performance/perf.json perf-baseline/perf.json
+
+      # Only main's scheduled runs move the baseline, so a manual run on a
+      # branch cannot hide a slowdown.
+      - name: Save tonight's numbers
+        if: github.event_name == 'schedule'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: perf-baseline
+          key: perf-baseline-linux-${{ github.run_id }}
+
+      - name: Upload numbers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance
+          path: test-results/performance/
+          if-no-files-found: warn
