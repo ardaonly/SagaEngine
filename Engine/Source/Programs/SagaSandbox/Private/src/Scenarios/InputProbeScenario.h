@@ -17,6 +17,7 @@
 #pragma once
 
 #include "SagaSandbox/Core/IScenario.h"
+#include "InputDebuggerPanel.h"
 #include <SagaEngine/Input/Core/InputManager.h>
 #include <SagaEngine/Input/Commands/InputCommandBuffer.h>
 #include <memory>
@@ -55,9 +56,12 @@ public:
 private:
     // ── Internal helpers ──────────────────────────────────────────────────────
 
-    void RenderRawInputPanel();
-    void RenderActionMapPanel();
-    void RenderCommandBufferPanel();
+    void SampleInput(uint64_t tick);
+    void SetOverlay(int mode);
+    InputDebuggerPanel m_debugger;
+    int m_overlay = 0;
+    int m_ackDelay = 3;
+    bool m_holdAcks = false;
 
     // ── State ─────────────────────────────────────────────────────────────────
 
@@ -66,14 +70,6 @@ private:
 
     uint32_t                               m_sequenceCounter = 0;
 
-    // Ring buffer of last N keyboard events for display
-    struct KeyEventRecord
-    {
-        SagaEngine::Input::KeyCode key;
-        bool                       pressed;
-        uint64_t                   timestampUs;
-    };
-    std::vector<KeyEventRecord> m_recentKeyEvents;  ///< Capped at 64 entries
 };
 
 } // namespace SagaSandbox

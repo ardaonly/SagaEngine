@@ -55,6 +55,11 @@ public:
                   std::string_view context = {}, bool consumeInput = true);
     [[nodiscard]] std::optional<ActionValueType> ValueType(std::string_view name) const;
     [[nodiscard]] std::optional<AxisValue> Axis(std::string_view name) const;
+    [[nodiscard]] std::string_view ActionName(InputActionId id) const noexcept
+    {
+        if (!id || id > sources_.size()) return {};
+        return sources_[id - 1].name;
+    }
     // Keep the resolver, activation order and current dispatch snapshot intact.
     bool CompatibleControls(const InputActionSet& candidate) const;
     bool ReplaceControls(InputActionSet&& candidate);

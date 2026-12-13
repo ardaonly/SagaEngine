@@ -113,6 +113,8 @@ bool NetworkReplicationScenario::OnInit()
     m_replay = {};
     m_replayStatus = Input::ReplayResult::Ok;
     m_loop = m_jump = false;
+    m_showTrace = false;
+    m_debugger.Reset();
     std::error_code error;
     m_replayFile = std::filesystem::temp_directory_path(error);
     if (!error) m_replayFile /= "SagaSandbox.sagainput";
@@ -192,6 +194,8 @@ void NetworkReplicationScenario::OnUpdate(float dt, uint64_t)
         const auto now = static_cast<uint32_t>(uint64_t(tick) * 1000 / kSimulationHz);
         m_clientChannel->Update(now);
         m_serverChannel->Update(now);
+        std::optional<Input::InputTraceScope> trace;
+        if (m_showTrace) trace.emplace(m_debugger.trace, tick, &m_actions);
         TickClient(tick);
         Transfer(*m_clientChannel, *m_serverChannel);
         for (const auto& packet : m_serverChannel->GetReceivedPackets())
@@ -269,6 +273,7 @@ void NetworkReplicationScenario::TickClient(uint32_t tick)
     {
         const float angle = static_cast<float>(tick) * 0.03f;
         Input::RawInputFrame frame;
+        frame.frameIndex = tick;
         frame.frameTimestampUs = time;
         frame.gamepadAxes = {
             {1, Input::GamepadAxis::LeftX, m_autoMove ? std::cos(angle) : m_stick[0], time},
@@ -318,6 +323,7 @@ void NetworkReplicationScenario::OnRenderDebugUI()
     RenderClientPanel();
     RenderReplicationPanel();
     RenderReliableChannelPanel();
+    if (m_showTrace) m_debugger.Draw("Network Input Debugger");
 }
 
 void NetworkReplicationScenario::RenderServerPanel()
@@ -371,6 +377,7 @@ void NetworkReplicationScenario::RenderClientPanel()
 {
     if (!ImGui::Begin("Client")) { ImGui::End(); return; }
 
+    ImGui::Checkbox("Input debugger", &m_showTrace);
     RenderReplayControls();
     ImGui::SeparatorText("Live input");
     ImGui::BeginDisabled(m_replay.Mode() != Input::ReplayMode::Idle &&

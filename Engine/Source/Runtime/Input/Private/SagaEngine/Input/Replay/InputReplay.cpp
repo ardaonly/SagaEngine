@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Input/Replay/InputReplay.h"
+#include "SagaEngine/Input/Diagnostics/InputDebugger.h"
 
 #include <algorithm>
 #include <array>
@@ -170,8 +171,13 @@ QueueInputResult InputReplay::QueueTick(InputCommandStream& stream, uint32_t tic
     }
 
     stream.CancelInput();
-    if (status != ReplayResult::Ok) return QueueInputResult::IncompatibleReplay;
     auto command = MakeInputCommand(stream.sequence_ + 1, tick, timeUs);
+    auto* trace = InputTraceScope::Current();
+    if (status != ReplayResult::Ok)
+    {
+        if (trace) trace->Command(TraceReason::Incompatible, command);
+        return QueueInputResult::IncompatibleReplay;
+    }
     command.flags = kRequestInputAck;
     if (const auto* source = Current())
     {
@@ -181,7 +187,9 @@ QueueInputResult InputReplay::QueueTick(InputCommandStream& stream, uint32_t tic
         command.lookX = source->lookX;
         command.lookY = source->lookY;
     }
+    if (trace) trace->SetReplay(true);
     const auto result = stream.Enqueue(command);
+    if (trace) trace->SetReplay(false);
     if (result == QueueInputResult::Queued && Active()) Advance();
     return result;
 }

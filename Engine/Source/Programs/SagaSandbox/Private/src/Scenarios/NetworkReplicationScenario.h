@@ -5,6 +5,7 @@
 #pragma once
 
 #include <SagaSandbox/Core/IScenario.h>
+#include "InputDebuggerPanel.h"
 #include <SagaEngine/Input/Networking/ServerInputProcessor.h>
 #include <SagaEngine/Input/Networking/ClientPrediction.h>
 #include <SagaEngine/Input/Replay/InputReplay.h>
@@ -63,6 +64,8 @@ private:
     SagaEngine::Input::ReplayResult m_replayStatus = SagaEngine::Input::ReplayResult::Ok;
     std::filesystem::path m_replayFile;
     bool m_loop = false;
+    bool m_showTrace = false;
+    InputDebuggerPanel m_debugger;
     std::unique_ptr<SagaEngine::Input::InputPacketHandler> m_handler;
     uint32_t m_player = 0;
     bool m_autoMove = true;

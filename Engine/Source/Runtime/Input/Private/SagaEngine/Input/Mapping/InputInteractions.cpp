@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Input/Mapping/InputInteractions.h"
+#include "SagaEngine/Input/Diagnostics/InputDebugger.h"
 
 #include <algorithm>
 #include <utility>
@@ -82,6 +83,9 @@ void InputInteractions::AdvanceTime(uint64_t timestampUs, uint32_t tick,
         auto& rule = rules_[index];
         if (now_ - rule.state.started < rule.binding.durationMs * 1000ULL) break;
         rule.state.active = true;
+        if (auto* trace = InputTraceScope::Current())
+            trace->Interaction(rule.binding.output, TraceReason::Performed,
+                static_cast<float>(now_ - rule.state.started) / 1000.f, static_cast<float>(rule.binding.durationMs));
         events.push_back({rule.binding.output, ActionState::Pressed, 1.f, tick});
         ++due;
     }
@@ -101,9 +105,15 @@ void InputInteractions::Edge(InputActionId id, bool down, bool cancelled, uint32
         auto& state = rule.state;
         const auto duration = binding.durationMs * 1000ULL;
         const auto window = binding.windowMs * 1000ULL;
+        const auto report = [&](TraceReason reason) {
+            if (auto* trace = InputTraceScope::Current())
+                trace->Interaction(binding.output, reason, static_cast<float>(now_ - state.started) / 1000.f,
+                                   static_cast<float>(binding.durationMs));
+        };
         const auto setActive = [&](bool active) {
             if (state.active == active) return;
             state.active = active;
+            if (active) report(TraceReason::Performed);
             events.push_back({binding.output, active ? ActionState::Pressed : ActionState::Released,
                               active ? 1.f : 0.f, tick});
         };
@@ -111,15 +121,22 @@ void InputInteractions::Edge(InputActionId id, bool down, bool cancelled, uint32
         if (binding.type == InteractionType::Chord)
         {
             const auto bit = 1u << (it - inputs.begin());
+            if (down && !state.mask) state.started = now_;
             if (down) state.mask |= bit;
             else state.mask &= ~bit;
             setActive(state.mask == (1u << inputs.size()) - 1);
+            if (down && !state.active) report(TraceReason::Waiting);
             continue;
         }
         if (binding.type == InteractionType::Combo)
         {
             if (!down) continue;
-            if (now_ - state.last > window) state.matched = 0;
+            if (now_ - state.last > window)
+            {
+                if (state.matched) report(TraceReason::Expired);
+                state.matched = 0;
+            }
+            if (!state.matched) state.started = now_;
             while (state.matched && inputs[state.matched] != id)
                 state.matched = rule.prefix[state.matched - 1];
             if (inputs[state.matched] == id) ++state.matched;
@@ -129,13 +146,16 @@ void InputInteractions::Edge(InputActionId id, bool down, bool cancelled, uint32
                 pulse();
                 state.matched = rule.prefix.back();
             }
+            else if (state.matched) report(TraceReason::Waiting);
             continue;
         }
         if (state.down == down) continue;
         state.down = down;
         if (down)
         {
+            if (state.matched && now_ - state.last > window) report(TraceReason::Expired);
             state.started = now_;
+            report(TraceReason::Waiting);
             if (now_ - state.last > window) state.matched = 0;
             if (binding.type == InteractionType::Hold)
             {
@@ -150,11 +170,15 @@ void InputInteractions::Edge(InputActionId id, bool down, bool cancelled, uint32
         }
         else if (binding.type == InteractionType::Hold)
         {
+            if (!state.active) report(TraceReason::Cancelled);
             std::erase(pendingHolds_, index);
             setActive(false);
         }
         else if (cancelled || now_ - state.started >= duration)
+        {
+            report(cancelled ? TraceReason::Cancelled : TraceReason::Expired);
             state.matched = 0;
+        }
         else if (binding.type == InteractionType::Tap || state.matched)
         {
             state.matched = 0;

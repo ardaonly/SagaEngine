@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Input/Networking/InputCommandStream.h"
+#include "SagaEngine/Input/Diagnostics/InputDebugger.h"
 #include "SagaEngine/Input/Networking/InputPacketHandler.h"
 
 #include <algorithm>
@@ -162,13 +163,18 @@ QueueInputResult InputCommandStream::QueueLive(uint32_t tick, uint64_t clientTim
 
 QueueInputResult InputCommandStream::Enqueue(const InputCommand& command)
 {
-    if (!configured_) return QueueInputResult::Unconfigured;
-    if (sequence_ == UINT32_MAX) return QueueInputResult::SequenceExhausted;
-    if (sequence_ && command.simulationTick <= lastTick_) return QueueInputResult::StaleTick;
-    if (!history_.PushLocal(command)) return QueueInputResult::Full;
+    const auto report = [&](QueueInputResult result, TraceReason reason) {
+        if (auto* trace = InputTraceScope::Current()) trace->Command(reason, command);
+        return result;
+    };
+    if (!configured_) return report(QueueInputResult::Unconfigured, TraceReason::NotConfigured);
+    if (sequence_ == UINT32_MAX) return report(QueueInputResult::SequenceExhausted, TraceReason::Exhausted);
+    if (sequence_ && command.simulationTick <= lastTick_)
+        return report(QueueInputResult::StaleTick, TraceReason::Stale);
+    if (!history_.PushLocal(command)) return report(QueueInputResult::Full, TraceReason::Full);
     ++sequence_;
     lastTick_ = command.simulationTick;
-    return QueueInputResult::Queued;
+    return report(QueueInputResult::Queued, TraceReason::Queued);
 }
 
 size_t InputCommandStream::Flush(const std::function<bool(const InputCommand&)>& send)
@@ -177,7 +183,10 @@ size_t InputCommandStream::Flush(const std::function<bool(const InputCommand&)>&
     size_t count = 0;
     for (const auto& command : history_.PeekPending())
     {
-        if (!send(command)) break;
+        const bool sent = send(command);
+        if (auto* trace = InputTraceScope::Current())
+            trace->Transport(sent ? TraceReason::Sent : TraceReason::Retry, command);
+        if (!sent) break;
         lastSent_ = command.sequence;
         history_.MarkSent(lastSent_);
         ++count;
@@ -193,7 +202,11 @@ size_t InputCommandStream::FlushZone(const std::function<bool(std::span<const ui
 
 bool InputCommandStream::Acknowledge(uint32_t sequence, uint32_t serverTick)
 {
-    if (sequence <= lastAck_ || sequence > lastSent_ || serverTick < lastServerTick_) return false;
+    const bool valid = sequence > lastAck_ && sequence <= lastSent_ && serverTick >= lastServerTick_;
+    if (auto* trace = InputTraceScope::Current())
+        trace->Transport(valid ? TraceReason::Acknowledged : TraceReason::RejectedAck,
+                         MakeInputCommand(sequence, serverTick, 0));
+    if (!valid) return false;
     history_.AckUpTo(sequence);
     lastAck_ = sequence;
     lastServerTick_ = serverTick;

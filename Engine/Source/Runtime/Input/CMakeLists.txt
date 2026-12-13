@@ -24,6 +24,7 @@ saga_register_module_tests(Input
         Tests/InputBufferTests.cpp
         Tests/InputCommandStreamTests.cpp
         Tests/InputReplayTests.cpp
+        Tests/InputDebuggerTests.cpp
         Tests/InputSubsystemTests.cpp
         Tests/SDLPlatformTests.cpp
         Tests/NetworkInputLayerTests.cpp
@@ -35,6 +36,7 @@ saga_add_runtime_module(Input
     SOURCES
         Private/SagaEngine/Input/Commands/InputCommandBuffer.cpp
         Private/SagaEngine/Input/Commands/InputCommandSerializer.cpp
+        Private/SagaEngine/Input/Diagnostics/InputDebugger.cpp
         Private/SagaEngine/Input/Core/DeviceRegistry.cpp
         Private/SagaEngine/Input/Core/InputManager.cpp
         Private/SagaEngine/Input/Devices/GamepadDevice.cpp
@@ -54,6 +56,7 @@ saga_add_runtime_module(Input
         Public/SagaEngine/Input/Commands/InputCommand.h
         Public/SagaEngine/Input/Commands/InputCommandBuffer.h
         Public/SagaEngine/Input/Commands/InputCommandSerializer.h
+        Public/SagaEngine/Input/Diagnostics/InputDebugger.h
         Public/SagaEngine/Input/Core/DeviceRegistry.h
         Public/SagaEngine/Input/Core/InputManager.h
         Public/SagaEngine/Input/Core/InputState.h

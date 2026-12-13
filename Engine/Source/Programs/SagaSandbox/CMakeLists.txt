@@ -46,6 +46,7 @@ saga_add_program(SagaSandbox
         Private/src/Scenarios/DirectionalLightShadowSliceScenario.h
         Private/src/Scenarios/First3DVerticalSliceScenario.cpp
         Private/src/Scenarios/First3DVerticalSliceScenario.h
+        Private/src/Scenarios/InputDebuggerPanel.h
         Private/src/Scenarios/InputProbeScenario.cpp
         Private/src/Scenarios/InputProbeScenario.h
         Private/src/Scenarios/NetworkReplicationScenario.cpp
