@@ -8,6 +8,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <map>
+#include <string>
+
 namespace
 {
 
@@ -57,7 +61,7 @@ TEST(GraphicsDiligentBackendAdapter, LogicalBindingLayoutAndSetLifecycleMatchCon
         Adapter::DiligentBindingCompileStatus::Compiled);
     EXPECT_EQ(compiledLayout->layoutHandleGeneration, layout.generation);
     EXPECT_EQ(compiledLayout->entries.size(), 2u);
-    EXPECT_EQ(compiledLayout->entries[0].shaderVariableName, "g_Albedo");
+    EXPECT_EQ(compiledLayout->entries[0].shaderVariableName, "SagaTexture0");
 
     const auto texture = backend->CreateTexture(MakeTextureDesc());
     const auto sampler = backend->CreateSampler({});
@@ -95,6 +99,48 @@ TEST(GraphicsDiligentBackendAdapter, LogicalBindingLayoutAndSetLifecycleMatchCon
     backend->DestroyBindingLayout(layout);
     EXPECT_FALSE(backend->QueryBindingLayout(layout).live);
     EXPECT_EQ(backend->GetCompiledBindingLayoutCountForTesting(), 0u);
+}
+
+TEST(GraphicsDiligentBackendAdapter, ShaderNamesFollowTheSlotNotTheMaterial)
+{
+    FakeRenderState state;
+    auto backend = MakeConcreteBackend(state);
+    EXPECT_TRUE(backend->Initialize({}, MakeSwapchain()));
+
+    Graphics::GraphicsBindingLayoutDesc desc{};
+    const auto addSlot = [&desc](std::uint32_t slot,
+                                 Graphics::GraphicsBindingType type,
+                                 std::uint32_t pairedSampler) {
+        Graphics::GraphicsBindingLayoutSlot entry{};
+        entry.slot = slot;
+        entry.stableId = 300u + slot;
+        entry.type = type;
+        entry.stages = Graphics::kGraphicsShaderStageFragment;
+        entry.pairedSamplerSlot = pairedSampler;
+        desc.slots.push_back(entry);
+    };
+    addSlot(2u,
+            Graphics::GraphicsBindingType::ConstantBuffer,
+            Graphics::kInvalidGraphicsBindingSlot);
+    addSlot(3u, Graphics::GraphicsBindingType::SampledTexture, 4u);
+    addSlot(4u, Graphics::GraphicsBindingType::Sampler, Graphics::kInvalidGraphicsBindingSlot);
+    addSlot(5u, Graphics::GraphicsBindingType::Sampler, Graphics::kInvalidGraphicsBindingSlot);
+
+    const auto layout = backend->CreateBindingLayout(desc);
+    ASSERT_TRUE(layout.IsValid());
+    const auto* compiled = backend->ResolveCompiledBindingLayoutForTesting(layout);
+    ASSERT_NE(compiled, nullptr);
+    std::map<std::uint32_t, std::string> names;
+    for (const auto& entry : compiled->entries)
+    {
+        names[entry.slot] = entry.shaderVariableName;
+    }
+    EXPECT_EQ(names[2u], "SagaBuffer2");
+    EXPECT_EQ(names[3u], "SagaTexture3");
+    EXPECT_EQ(names[4u], "SagaTexture3_sampler");
+    EXPECT_EQ(names[5u], "SagaSampler5");
+    EXPECT_EQ(Graphics::GraphicsTextureName(3u), "SagaTexture3");
+    EXPECT_EQ(Graphics::GraphicsPairedSamplerName(3u), "SagaTexture3_sampler");
 }
 
 TEST(GraphicsDiligentBackendAdapter, LogicalBindingSetRejectsAlreadyStaleResource)
@@ -157,9 +203,7 @@ TEST(GraphicsDiligentBackendAdapter, OptionalBindingRecordsFallbackWithoutNative
     EXPECT_TRUE(nativeRecord->resources.empty());
     ASSERT_EQ(nativeRecord->fallbackRequirements.size(), 1u);
     EXPECT_TRUE(nativeRecord->fallbackRequirements[0].fallbackRequired);
-    EXPECT_EQ(
-        nativeRecord->fallbackRequirements[0].shaderVariableName,
-        "g_Albedo");
+    EXPECT_EQ(nativeRecord->fallbackRequirements[0].shaderVariableName, "SagaTexture0");
     EXPECT_FALSE(
         nativeRecord->fallbackRequirements[0].handle.IsValid());
 }

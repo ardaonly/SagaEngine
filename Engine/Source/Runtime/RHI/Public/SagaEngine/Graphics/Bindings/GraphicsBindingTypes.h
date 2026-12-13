@@ -85,6 +85,30 @@ struct GraphicsBindingLayoutSlot
     return "SagaConstants" + std::to_string(slot);
 }
 
+/// Shader names the graphics adapter binds the other slot types by. A shader
+/// reads texture slot N as SagaTextureN, the sampler paired with it as
+/// SagaTextureN_sampler, a sampler that no texture names as SagaSamplerN and
+/// a constant buffer as SagaBufferN. The name depends only on the slot.
+[[nodiscard]] inline std::string GraphicsTextureName(std::uint32_t slot)
+{
+    return "SagaTexture" + std::to_string(slot);
+}
+
+[[nodiscard]] inline std::string GraphicsPairedSamplerName(std::uint32_t textureSlot)
+{
+    return GraphicsTextureName(textureSlot) + "_sampler";
+}
+
+[[nodiscard]] inline std::string GraphicsSamplerName(std::uint32_t slot)
+{
+    return "SagaSampler" + std::to_string(slot);
+}
+
+[[nodiscard]] inline std::string GraphicsBufferName(std::uint32_t slot)
+{
+    return "SagaBuffer" + std::to_string(slot);
+}
+
 [[nodiscard]] constexpr bool IsValidGraphicsInlineConstantSize(
     std::uint64_t byteSize) noexcept
 {

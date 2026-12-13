@@ -149,7 +149,7 @@ PSInput main(VSInput input)
 )";
 
     static constexpr const char* kPS = R"(
-cbuffer CameraCB
+cbuffer SagaBuffer0
 {
     float4 g_BindingGpuColor;
 };

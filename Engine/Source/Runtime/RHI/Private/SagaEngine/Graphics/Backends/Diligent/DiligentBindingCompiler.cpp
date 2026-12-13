@@ -112,66 +112,19 @@ constexpr std::uint8_t kDiligentVariableTypeDynamic = 2u;
     return nullptr;
 }
 
-[[nodiscard]] std::string TextureVariableName(std::uint32_t slot)
-{
-    if (slot == 0u)
-    {
-        return "g_Albedo";
-    }
-    if (slot == 1u)
-    {
-        return "g_ShadowMap";
-    }
-    return {};
-}
-
 [[nodiscard]] std::string SamplerVariableName(
     const GraphicsBindingLayoutDesc& layout,
     std::uint32_t slot)
 {
     for (const auto& textureSlot : layout.slots)
     {
-        if (textureSlot.type != GraphicsBindingType::Texture ||
-            textureSlot.pairedSamplerSlot != slot)
+        if (textureSlot.type == GraphicsBindingType::Texture &&
+            textureSlot.pairedSamplerSlot == slot)
         {
-            continue;
-        }
-
-        if (textureSlot.slot == 0u)
-        {
-            return "g_Albedo_sampler";
-        }
-        if (textureSlot.slot == 1u)
-        {
-            return "g_ShadowMap_sampler";
+            return GraphicsPairedSamplerName(textureSlot.slot);
         }
     }
-
-    if (slot == 0u)
-    {
-        return "g_Albedo_sampler";
-    }
-    if (slot == 1u)
-    {
-        return "g_ShadowMap_sampler";
-    }
-    return {};
-}
-
-[[nodiscard]] std::string ConstantBufferVariableName(
-    std::uint32_t slot,
-    GraphicsBindingFrequency frequency)
-{
-    if (slot == 0u || frequency == GraphicsBindingFrequency::Frame ||
-        frequency == GraphicsBindingFrequency::Draw)
-    {
-        return "CameraCB";
-    }
-    if (slot == 1u)
-    {
-        return "BoneCB";
-    }
-    return {};
+    return GraphicsSamplerName(slot);
 }
 
 [[nodiscard]] DiligentCompiledBindingEntry CompileEntry(
@@ -195,7 +148,7 @@ constexpr std::uint8_t kDiligentVariableTypeDynamic = 2u;
     {
     case GraphicsBindingType::Texture:
         entry.kind = DiligentCompiledBindingKind::SampledTexture;
-        entry.shaderVariableName = TextureVariableName(slot.slot);
+        entry.shaderVariableName = GraphicsTextureName(slot.slot);
         break;
     case GraphicsBindingType::Sampler:
         entry.kind = DiligentCompiledBindingKind::Sampler;
@@ -203,8 +156,7 @@ constexpr std::uint8_t kDiligentVariableTypeDynamic = 2u;
         break;
     case GraphicsBindingType::Buffer:
         entry.kind = DiligentCompiledBindingKind::ConstantBuffer;
-        entry.shaderVariableName =
-            ConstantBufferVariableName(slot.slot, slot.frequency);
+        entry.shaderVariableName = GraphicsBufferName(slot.slot);
         break;
     case GraphicsBindingType::InlineConstants:
         // The range changes from draw to draw, so the variable is dynamic

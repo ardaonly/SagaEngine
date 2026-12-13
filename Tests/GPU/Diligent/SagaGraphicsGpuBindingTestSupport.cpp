@@ -151,8 +151,8 @@ PSInput main(VSInput input)
 )";
 
     static constexpr const char* kPS = R"(
-Texture2D g_Albedo;
-SamplerState g_Albedo_sampler;
+Texture2D SagaTexture0;
+SamplerState SagaTexture0_sampler;
 
 struct PSInput
 {
@@ -162,7 +162,7 @@ struct PSInput
 
 float4 main(PSInput input) : SV_Target
 {
-    return g_Albedo.Sample(g_Albedo_sampler, input.Uv);
+    return SagaTexture0.Sample(SagaTexture0_sampler, input.Uv);
 }
 )";
 

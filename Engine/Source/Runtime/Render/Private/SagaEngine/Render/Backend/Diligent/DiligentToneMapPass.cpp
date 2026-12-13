@@ -16,9 +16,9 @@ namespace SagaEngine::Render::Backend
 namespace
 {
 
-// Binding slots of the tone map layout. Their shader names are fixed by the
-// graphics adapter (texture slot 0 is g_Albedo, its sampler
-// g_Albedo_sampler, inline constants slot 2 is SagaConstants2).
+// Binding slots of the tone map layout. The shader reads them by their
+// graphics names: SagaTexture0, its sampler SagaTexture0_sampler, and the
+// inline constants SagaConstants2.
 constexpr std::uint32_t kSceneTextureSlot = 0u;
 constexpr std::uint32_t kSceneSamplerSlot = 1u;
 constexpr std::uint32_t kPostConstantsSlot = 2u;
