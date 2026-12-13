@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace SagaEngine::ServerAuthority::Simulation
 {
@@ -53,10 +54,10 @@ AuthoritativeMovementCore::AuthoritativeMovementCore(AuthoritativeMovementCoreCo
     , m_InputRouter(m_Config.inputQueue)
     , m_MovementValidator(m_Config.movementValidator)
 {
-    if (m_Config.movementUnitsPerSecond < 0.0f)
+    if (!std::isfinite(m_Config.movementUnitsPerSecond) || m_Config.movementUnitsPerSecond < 0.0f)
         m_Config.movementUnitsPerSecond = 0.0f;
 
-    if (m_Config.maxInputMagnitude < 0.0f)
+    if (!std::isfinite(m_Config.maxInputMagnitude) || m_Config.maxInputMagnitude < 0.0f)
         m_Config.maxInputMagnitude = 0.0f;
 
     if (m_Config.maxCommandsPerClientPerTick == 0)
@@ -176,7 +177,14 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
             clientTick = command->clientTick;
             batch.push_back(*command);
         }
-        if (batch.empty()) continue;
+        if (batch.empty())
+        {
+            // Without a command the server does not integrate motion. Do not
+            // let the next packet inherit velocity from before the gap.
+            if (auto actor = m_Actors.find(entityId); actor != m_Actors.end())
+                actor->second.velocity = {};
+            continue;
+        }
         // Preserve every ordered input edge, but spend only one tick per actor.
         const float step = dtSeconds / static_cast<float>(batch.size());
         for (const auto& command : batch)
@@ -191,7 +199,8 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
             }
 
             const Vector3 previous = actorIt->second.position;
-            const Vector3 proposed = ComputeProposedPosition(previous, command, step);
+            Vector3 nextVelocity{};
+            const Vector3 proposed = ComputeProposedPosition(actorIt->second, command, step, nextVelocity);
 
             AuthoritativeMovementResult result;
             result.clientId = clientId;
@@ -211,8 +220,8 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
             }
             else
             {
-                verdict = m_MovementValidator.Evaluate(
-                    entityId, proposed, serverTick, step);
+                verdict = m_MovementValidator.EvaluateStep(
+                    entityId, proposed, serverTick, step, MovementValidator::Source::IntegratedCommand);
             }
 
             result.validatorDecision = verdict.decision;
@@ -223,6 +232,15 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
                 result.buttonMask = command.buttonMask;
                 result.lookYaw = command.lookYaw;
                 result.lookPitch = command.lookPitch;
+                if (m_Config.response == MovementResponse::AccelerationLimited)
+                {
+                    if (verdict.decision == MovementDecision::Clamp)
+                    {
+                        nextVelocity.x = (verdict.correctedPosition.x - previous.x) / step;
+                        nextVelocity.z = (verdict.correctedPosition.z - previous.z) / step;
+                    }
+                    actorIt->second.velocity = nextVelocity;
+                }
                 actorIt->second.position = verdict.correctedPosition;
                 result.finalPosition = verdict.correctedPosition;
                 result.mutated = PositionChanged(previous, verdict.correctedPosition);
@@ -249,6 +267,9 @@ bool AuthoritativeMovementCore::CommitPhysicsPosition(
     if (it == m_Actors.end() || it->second.owner != clientId) return false;
     if (!m_MovementValidator.CommitSolvedPosition(entityId, position, serverTick)) return false;
     if (!PositionChanged(it->second.position, position)) return true;
+    // The solver can stop one component against a wall while the other slides.
+    if (position.x != it->second.position.x) it->second.velocity.x = 0;
+    if (position.z != it->second.position.z) it->second.velocity.z = 0;
     it->second.position = position;
     if (m_DirtyEntitySet.insert(entityId).second) m_DirtyEntities.push_back(entityId);
     return true;
@@ -306,29 +327,53 @@ bool AuthoritativeMovementCore::IsInputWithinMagnitude(const InputCommand& comma
 {
     const float maxMagnitude = m_Config.maxInputMagnitude;
     const float magnitudeSquared = InputMagnitudeSquared(command);
-    return magnitudeSquared <= maxMagnitude * maxMagnitude;
+    // Match the Q16.16 replay decoder at the unit circle. Integration still
+    // normalizes the accepted vector, and custom lower limits remain exact.
+    constexpr float roundoff = 4.f * std::numeric_limits<float>::epsilon();
+    return std::isfinite(magnitudeSquared) &&
+        magnitudeSquared <= maxMagnitude * maxMagnitude + (maxMagnitude == 1.f ? roundoff : 0.f);
 }
 
-Vector3 AuthoritativeMovementCore::ComputeProposedPosition(const Vector3&      current,
-                                                           const InputCommand& command,
-                                                           float               dtSeconds) const noexcept
+Vector3 AuthoritativeMovementCore::ComputeProposedPosition(
+    const ActorState& actor, const InputCommand& command, float step, Vector3& nextVelocity) const noexcept
 {
-    if (dtSeconds <= 0.0f || !std::isfinite(dtSeconds))
-        return current;
+    const auto& current = actor.position;
+    if (!(step > 0.f) || !std::isfinite(step)) return current;
 
-    const float magnitudeSquared = InputMagnitudeSquared(command);
-    if (magnitudeSquared <= 0.000001f)
-        return current;
+    const float squared = InputMagnitudeSquared(command);
+    const float scale = squared <= 0.000001f ? 0.f : (squared > 1.f ? 1.f / std::sqrt(squared) : 1.f);
+    const float speed = m_Config.movementUnitsPerSecond;
+    const float distance = speed * step;
+    if (m_Config.response == MovementResponse::Immediate)
+    {
+        // Keep the original operation order for existing replay hashes.
+        return {current.x + command.moveX * scale * distance,
+                current.y + command.moveY * scale * distance,
+                current.z + command.moveZ * scale * distance};
+    }
 
-    // Preserve partial stick deflection. Only cap vectors longer than one.
-    const float invMagnitude = magnitudeSquared > 1.f ? 1.f / std::sqrt(magnitudeSquared) : 1.f;
-    const float distance = m_Config.movementUnitsPerSecond * dtSeconds;
-
-    return Vector3{
-        current.x + command.moveX * invMagnitude * distance,
-        current.y + command.moveY * invMagnitude * distance,
-        current.z + command.moveZ * invMagnitude * distance
-    };
+    // Limit the vector change, not the two axes independently. A diagonal
+    // start, turn or reversal consumes the same acceleration budget.
+    const float acceleration = m_Config.movementValidator.maxAcceleration;
+    const float budget = std::isfinite(acceleration) && acceleration > 0.f ? acceleration * step : 0.f;
+    const float targetX = command.moveX * scale * speed;
+    const float targetZ = command.moveZ * scale * speed;
+    const float dx = targetX - actor.velocity.x;
+    const float dz = targetZ - actor.velocity.z;
+    const float delta = std::hypot(dx, dz);
+    if (delta > budget)
+    {
+        const float fraction = budget / delta;
+        nextVelocity.x = actor.velocity.x + dx * fraction;
+        nextVelocity.z = actor.velocity.z + dz * fraction;
+    }
+    else
+    {
+        nextVelocity.x = targetX;
+        nextVelocity.z = targetZ;
+    }
+    return {current.x + nextVelocity.x * step, current.y + command.moveY * scale * distance,
+            current.z + nextVelocity.z * step};
 }
 
 void AuthoritativeMovementCore::MarkDirtyLocked(EntityId entityId,

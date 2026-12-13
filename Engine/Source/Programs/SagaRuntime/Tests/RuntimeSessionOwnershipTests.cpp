@@ -1161,7 +1161,7 @@ TEST_F(ZoneBaselineTests, EarlierAuthorityChangeWinsOverLaterInputAndLengthChang
     EXPECT_EQ(report.difference->actual, -0.25);
 }
 
-TEST_F(ZoneBaselineTests, RejectedMovementKeepsEarlierDifferencesAndNeverPublishesAPartialRun)
+TEST_F(ZoneBaselineTests, StopAndRestartAreAcceptedAndStillIdentifyTheFirstInputDifference)
 {
     using namespace SagaEngine::Input;
     ASSERT_TRUE(zone.Replay(file, {}, save)) << zone.Error();
@@ -1169,7 +1169,7 @@ TEST_F(ZoneBaselineTests, RejectedMovementKeepsEarlierDifferencesAndNeverPublish
     ASSERT_TRUE(writer.Configure(ProfileMap()));
     ASSERT_TRUE(writer.ConnectInput({"Move", "", {{"Jump", kButtonJump}}}, 1, [](auto) { return true; }));
     ASSERT_TRUE(writer.StartInputRecording());
-    // Three successive speed changes at 60 Hz exhaust the zone acceleration budget.
+    // The zone derives the displacement from the button state on each tick.
     for (bool held : {true, false, true})
     {
         RawInputFrame raw;
@@ -1181,17 +1181,33 @@ TEST_F(ZoneBaselineTests, RejectedMovementKeepsEarlierDifferencesAndNeverPublish
     ASSERT_TRUE(tape);
     const auto stopStart = files.Root() / "restart.sagainput";
     ASSERT_EQ(tape->Save(stopStart), ReplayResult::Ok);
-    const auto partial = files.Root() / "partial.sagazone";
-    EXPECT_FALSE(zone.Replay(stopStart, {}, {partial, {}}));
-    ASSERT_TRUE(zone.Report().difference);
-    EXPECT_STREQ(zone.Report().difference->field, "zone.accepted");
-    EXPECT_EQ(zone.Report().difference->command, 3u);
-    EXPECT_TRUE(zone.Report().hash.empty());
-    EXPECT_FALSE(std::filesystem::exists(partial));
+    const auto stopped = files.Root() / "restart.sagazone";
+    ASSERT_TRUE(zone.Replay(stopStart, {}, {stopped, {}})) << zone.Error();
+    EXPECT_EQ(zone.Acknowledged(), 3u);
+    EXPECT_EQ(zone.Report().commands, 3u);
+    EXPECT_NEAR(zone.Report().z, .2f, .00001f);
+    ASSERT_TRUE(zone.Replay(stopStart, {}, {{}, stopped})) << zone.Error();
+    EXPECT_FALSE(zone.Report().difference);
     EXPECT_FALSE(zone.Replay(stopStart, {}, check));
     ASSERT_TRUE(zone.Report().difference);
     EXPECT_STREQ(zone.Report().difference->field, "input.moveY");
     EXPECT_EQ(zone.Report().difference->command, 2u);
+}
+
+TEST_F(ZoneBaselineTests, RejectedAuthorityResultNeverPublishesAPartialBaseline)
+{
+    using namespace SagaEngine::Input;
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {{"Jump", kButtonJump}}}, 1, [](auto) { return true; }));
+    InputReplay tape;
+    ASSERT_EQ(tape.Load(file, *port.CommandStream(), 60), ReplayResult::Ok);
+    SagaRuntimeApp::RuntimeInputBaseline trace;
+    ASSERT_TRUE(trace.Prepare(save, tape).empty());
+    SagaRuntimeApp::ZoneInputReport report;
+    report.difference = SagaRuntimeApp::ZoneInputDifference{3, 2, "zone.accepted", 1, 0};
+    EXPECT_FALSE(trace.Finish(report, false).empty());
+    ASSERT_TRUE(report.difference);
+    EXPECT_EQ(report.difference->command, 3u);
+    EXPECT_FALSE(std::filesystem::exists(reference));
 }
 
 TEST_F(ZoneBaselineTests, FailedOrConflictingRunsCannotReplaceABaseline)

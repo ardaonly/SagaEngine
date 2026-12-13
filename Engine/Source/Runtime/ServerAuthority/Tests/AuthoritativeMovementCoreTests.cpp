@@ -19,6 +19,8 @@ using SagaEngine::ServerAuthority::Simulation::ClientId;
 using SagaEngine::ServerAuthority::Simulation::EntityId;
 using SagaEngine::ServerAuthority::Simulation::InputCommand;
 using SagaEngine::ServerAuthority::Simulation::MovementDecision;
+using SagaEngine::ServerAuthority::Simulation::MovementResponse;
+using SagaEngine::ServerAuthority::Simulation::MovementValidator;
 using SagaEngine::ServerAuthority::Simulation::Vector3;
 
 constexpr ClientId kClient = 7;
@@ -287,4 +289,152 @@ TEST(AuthoritativeMovementCoreTests, DelayedDistinctTicksKeepTheirMovementAndOrd
         EXPECT_EQ(report.results[0].inputSequence, n);
         EXPECT_NEAR(core.GetActorPosition(kEntity)->x, .1f * n, 1e-5f);
     }
+}
+
+TEST(AuthoritativeMovementCoreTests, EveryDigitalEdgeSurvivesWithoutToleranceAtDifferentTickRates)
+{
+    for (const float rate : {30.f, 60.f, 64.f, 120.f})
+    {
+        auto config = DefaultConfig();
+        config.movementValidator.toleranceBudget = 0;
+        AuthoritativeMovementCore core(config);
+        ASSERT_TRUE(core.RegisterActor(kClient, kEntity, {}));
+        for (unsigned n = 1; n <= 240; ++n)
+        {
+            const float direction = n % 2 == 0 ? 0.f : (n % 4 == 1 ? 1.f : -1.f);
+            auto input = MoveCommand(n, direction);
+            input.clientTick = input.serverRecvTick = n;
+            input.buttonMask = n;
+            input.requestAck = true;
+            input.lookYaw = -0.25f;
+            ASSERT_EQ(core.EnqueueInput(kClient, kEntity, input).decision, AuthoritativeMovementDecision::Queued);
+            const auto report = core.Tick(n, 1.f / rate);
+            ASSERT_EQ(report.results.size(), 1u);
+            const auto& step = report.results.front();
+            EXPECT_EQ(step.validatorDecision, MovementDecision::Accept);
+            EXPECT_EQ(step.buttonMask, n);
+            EXPECT_EQ(step.inputSequence, n);
+            EXPECT_TRUE(step.requestAck);
+            EXPECT_FLOAT_EQ(step.lookYaw, -0.25f);
+            EXPECT_EQ(step.dirty, direction != 0);
+            EXPECT_NEAR(step.finalPosition.x - step.previousPosition.x, direction * 6.f / rate, 1e-6f);
+        }
+        EXPECT_NEAR(core.GetActorPosition(kEntity)->x, 0.f, 1e-6f);
+    }
+}
+
+TEST(AuthoritativeMovementCoreTests, ReportedPositionsStillEnforceAccelerationAndHardLimits)
+{
+    auto limits = DefaultConfig().movementValidator;
+    limits.toleranceBudget = 0.f;
+    MovementValidator validator(limits);
+    validator.Track(kEntity, {});
+    const auto burst = validator.Evaluate(kEntity, {.1f, 0, 0}, 1, 1.f / 60);
+    EXPECT_EQ(burst.decision, MovementDecision::RejectAccel);
+    EXPECT_NEAR(burst.observedAcceleration, 360.f, .001f);
+    EXPECT_FLOAT_EQ(validator.GetLastKnownPosition(kEntity)->x, 0.f);
+    EXPECT_EQ(validator.GetViolations(kEntity), 1u);
+    EXPECT_EQ(validator.Evaluate(kEntity, {30, 0, 0}, 2, 1.f / 60).decision,
+              MovementDecision::RejectTeleport);
+    EXPECT_EQ(validator.Evaluate(kEntity, {}, 3, std::numeric_limits<float>::quiet_NaN()).decision,
+              MovementDecision::RejectStale);
+    EXPECT_EQ(validator.Evaluate(kEntity, {std::numeric_limits<float>::infinity(), 0, 0}, 4, .1f).decision,
+              MovementDecision::RejectStale);
+}
+
+TEST(AuthoritativeMovementCoreTests, ServerStepsNeverBorrowSpeedFromReportTolerance)
+{
+    auto config = DefaultConfig();
+    config.movementValidator.maxHorizontalSpeed = 1;
+    config.movementValidator.maxVerticalSpeed = 2;
+    config.movementValidator.toleranceBudget = 100;
+    AuthoritativeMovementCore core(config);
+    ASSERT_TRUE(core.RegisterActor(kClient, kEntity, {}));
+    ASSERT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(1, .6f, .8f)).decision,
+              AuthoritativeMovementDecision::Queued);
+    const auto report = core.Tick(1, .1f);
+    ASSERT_EQ(report.results.size(), 1u);
+    EXPECT_EQ(report.results[0].decision, AuthoritativeMovementDecision::Clamped);
+    EXPECT_NEAR(report.results[0].finalPosition.x, .1f, 1e-6f);
+    EXPECT_NEAR(report.results[0].finalPosition.y, .2f, 1e-6f);
+}
+
+TEST(AuthoritativeMovementCoreTests, AccelerationLimitsTurnsAndBrakingAsVectors)
+{
+    for (const float rate : {30.f, 60.f, 64.f, 120.f})
+    {
+        auto config = DefaultConfig();
+        config.response = MovementResponse::AccelerationLimited;
+        config.movementValidator.maxAcceleration = 12.f;
+        config.movementValidator.toleranceBudget = 0;
+        AuthoritativeMovementCore core(config);
+        ASSERT_TRUE(core.RegisterActor(kClient, kEntity, {}));
+        float vx = 0, vz = 0;
+        const auto hz = static_cast<unsigned>(rate);
+        for (unsigned n = 1; n <= 3 * hz; ++n)
+        {
+            auto input = MoveCommand(n, 0);
+            if (n <= hz) { input.moveX = .6f; input.moveZ = .8f; }
+            else if (n <= 2 * hz) { input.moveX = -.6f; input.moveZ = -.8f; }
+            input.serverRecvTick = input.clientTick = n;
+            ASSERT_EQ(core.EnqueueInput(kClient, kEntity, input).decision, AuthoritativeMovementDecision::Queued);
+            const auto report = core.Tick(n, 1.f / rate);
+            ASSERT_EQ(report.results.size(), 1u);
+            const auto& step = report.results[0];
+            ASSERT_EQ(step.decision, AuthoritativeMovementDecision::Accepted);
+            const auto x = (step.finalPosition.x - step.previousPosition.x) * rate;
+            const auto z = (step.finalPosition.z - step.previousPosition.z) * rate;
+            EXPECT_LE(std::hypot(x, z), 6.0001f);
+            EXPECT_LE(std::hypot(x - vx, z - vz), 12.f / rate + .0001f);
+            if (n == hz) EXPECT_NEAR(std::hypot(x, z), 6.f, .0001f);
+            if (n == hz + hz / 2) EXPECT_NEAR(std::hypot(x, z), 0.f, .0001f);
+            if (n == 2 * hz) EXPECT_NEAR(x, -3.6f, .0001f);
+            if (n == 3 * hz) EXPECT_FALSE(step.dirty);
+            vx = x;
+            vz = z;
+        }
+    }
+}
+
+TEST(AuthoritativeMovementCoreTests, SubstepsGapsAndSolvedContactsUseActorLocalVelocity)
+{
+    auto config = DefaultConfig();
+    config.response = MovementResponse::AccelerationLimited;
+    config.movementValidator.maxAcceleration = 4.f;
+    AuthoritativeMovementCore core(config);
+    ASSERT_TRUE(core.RegisterActor(kClient, kEntity, {}));
+    ASSERT_TRUE(core.RegisterActor(kClient + 1, kEntity + 1, {}));
+    for (unsigned n = 1; n <= 4; ++n)
+        ASSERT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(n)).decision, AuthoritativeMovementDecision::Queued);
+    ASSERT_EQ(core.EnqueueInput(kClient + 1, kEntity + 1, MoveCommand(1)).decision, AuthoritativeMovementDecision::Queued);
+    const auto batch = core.Tick(1, .25f);
+    ASSERT_EQ(batch.results.size(), 5u);
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        const auto& r = batch.results[i];
+        EXPECT_FLOAT_EQ((r.finalPosition.x - r.previousPosition.x) * 16.f, .25f * (i + 1));
+    }
+    EXPECT_TRUE(core.CommitPhysicsPosition(kClient, kEntity, {}, 1));
+    ASSERT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(5)).decision, AuthoritativeMovementDecision::Queued);
+    const auto wall = core.Tick(2, .25f);
+    ASSERT_EQ(wall.results.size(), 1u);
+    EXPECT_FLOAT_EQ(wall.results[0].finalPosition.x, .25f);
+    ASSERT_EQ(core.EnqueueInput(kClient + 1, kEntity + 1, MoveCommand(2)).decision, AuthoritativeMovementDecision::Queued);
+    const auto resumed = core.Tick(3, .25f);
+    ASSERT_EQ(resumed.results.size(), 1u);
+    EXPECT_FLOAT_EQ(resumed.results[0].finalPosition.x, .5f);
+}
+
+TEST(AuthoritativeMovementCoreTests, FixedPointRoundoffAtUnitCircleDoesNotDropACommand)
+{
+    AuthoritativeMovementCore core(DefaultConfig());
+    ASSERT_TRUE(core.RegisterActor(kClient, kEntity, {}));
+    ASSERT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(1, 1.f, 0.f, 24.f / 65536)).decision,
+              AuthoritativeMovementDecision::Queued);
+    EXPECT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(2, 1.f, 0.f, .001f)).decision,
+              AuthoritativeMovementDecision::RejectInput);
+    const auto report = core.Tick(1, 1.f / 60);
+    ASSERT_EQ(report.results.size(), 1u);
+    const auto p = report.results[0].finalPosition;
+    EXPECT_LE(std::hypot(p.x, p.z), .1000001f);
 }

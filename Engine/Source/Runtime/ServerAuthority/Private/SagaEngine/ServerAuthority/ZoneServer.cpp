@@ -58,6 +58,8 @@ static Simulation::AuthoritativeMovementCommandIntakeConfig ZoneInputConfig(cons
     core.inputQueue.rejectOutOfOrder = true;
     core.inputQueue.alignToTick = true;
     core.maxCommandsPerClientPerTick = 1;
+    core.response = zone.movementResponse;
+    core.movementValidator.maxAcceleration = zone.movementAcceleration;
     return config;
 }
 

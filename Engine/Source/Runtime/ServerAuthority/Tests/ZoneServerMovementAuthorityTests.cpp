@@ -322,8 +322,7 @@ TEST(ZoneServerMovementAuthorityTests, RecordedFramesReproduceEveryAuthoritative
     ASSERT_TRUE(stream.Configure(actions, {"Move", "Look", {{"Use", kButtonInteract}}}));
     InputReplay capture;
     ASSERT_EQ(capture.Record(stream, 60), ReplayResult::Ok);
-    // Direction changes can exhaust the movement validator's acceleration budget.
-    // Preserve the actor state and action count even on ticks with rejected movement.
+    // Every valid stick transition must survive, including turn and magnitude changes.
     std::vector<SagaEngine::ServerAuthority::Simulation::Vector3> positions;
     std::vector<size_t> eventCounts;
     for (uint32_t tick = 1; tick <= 120; ++tick)
@@ -352,7 +351,12 @@ TEST(ZoneServerMovementAuthorityTests, RecordedFramesReproduceEveryAuthoritative
         eventCounts.push_back(original.accepted.size());
         ASSERT_TRUE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(tick, tick)));
     }
-    ASSERT_GE(original.accepted.size(), 60u);
+    ASSERT_EQ(original.accepted.size(), 120u);
+    for (std::size_t i = 0; i < original.accepted.size(); ++i)
+    {
+        EXPECT_EQ(original.accepted[i].inputSequence, i + 1);
+        EXPECT_EQ(original.accepted[i].buttonMask, (i + 1) % 7 == 0 ? kButtonInteract : 0u);
+    }
     ASSERT_EQ(original.accepted[6].buttonMask, kButtonInteract);
     EXPECT_GT(positions.back().x, 1.f);
     capture.Stop();
@@ -520,4 +524,34 @@ TEST(ZoneServerMovementAuthorityTests, TcpLoopbackAcknowledgesProcessedInputOnTh
     const auto position = server.GetControlledActorPositionForTesting(kEntity);
     ASSERT_TRUE(position.has_value());
     EXPECT_NEAR(position->x, 6.f / config.tickRateHz, 1e-5f);
+}
+
+TEST(ZoneServerMovementAuthorityTests, ConfiguredResponseIntegratesNetworkCommandsAtTheZoneRate)
+{
+    using SagaEngine::ServerAuthority::Simulation::MovementResponse;
+    auto config = TestConfig();
+    config.tickRateHz = 60;
+    config.movementResponse = MovementResponse::AccelerationLimited;
+    config.movementAcceleration = 30.f;
+    ZoneServer server(config);
+    ASSERT_TRUE(server.Initialize());
+    ASSERT_EQ(server.RegisterControlledActor(kClient, kEntity, {}), ActorOwnershipResult::Registered);
+    float previous = 0;
+    for (unsigned tick = 1; tick <= 24; ++tick)
+    {
+        const auto command = NetworkCommand(tick, tick <= 12 ? 1.f : 0.f, 0.f, tick);
+        const auto frame = MakeFrame(PacketType::InputCommand, SerializeCommand(command));
+        ASSERT_EQ(server.ProcessRawInboundPacketForTesting(kClient, frame.data(), frame.size()),
+                  ServerPacketNormalizationStatus::Success);
+        const auto intake = server.GetLastMovementIntakeResultForTesting();
+        ASSERT_TRUE(intake && intake->movementResult);
+        ASSERT_EQ(intake->movementResult->decision, AuthoritativeMovementDecision::Queued);
+        server.ForceTick(1. / config.tickRateHz);
+        const auto position = server.GetControlledActorPositionForTesting(kEntity);
+        ASSERT_TRUE(position);
+        const float velocity = (position->x - previous) * config.tickRateHz;
+        previous = position->x;
+        EXPECT_NEAR(velocity, .5f * (tick <= 12 ? tick : 24 - tick), .0001f);
+    }
+    EXPECT_NEAR(server.GetControlledActorPositionForTesting(kEntity)->x, 1.2f, .00001f);
 }

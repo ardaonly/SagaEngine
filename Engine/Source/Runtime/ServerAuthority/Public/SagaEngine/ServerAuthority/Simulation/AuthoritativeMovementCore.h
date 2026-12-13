@@ -17,7 +17,11 @@
 namespace SagaEngine::ServerAuthority::Simulation
 {
 
-/// Configuration for the authoritative movement proof core.
+// Horizontal response to a resolved command. Immediate preserves digital
+// press/release edges. AccelerationLimited changes velocity by at most a * dt.
+enum class MovementResponse : std::uint8_t { Immediate, AccelerationLimited };
+
+/// Configuration for the authoritative movement core.
 struct AuthoritativeMovementCoreConfig
 {
     InputQueueConfig          inputQueue;
@@ -25,6 +29,7 @@ struct AuthoritativeMovementCoreConfig
     float                     movementUnitsPerSecond{6.0f};
     float                     maxInputMagnitude{1.0f};
     std::size_t               maxCommandsPerClientPerTick{4};
+    MovementResponse          response{MovementResponse::Immediate};
 };
 
 /// High-level decision emitted by AuthoritativeMovementCore.
@@ -102,6 +107,7 @@ private:
     {
         ClientId owner{0};
         Vector3  position{};
+        Vector3  velocity{};
     };
 
     [[nodiscard]] AuthoritativeMovementResult MakeResult(
@@ -113,9 +119,8 @@ private:
 
     [[nodiscard]] bool IsInputFinite(const InputCommand& command) const noexcept;
     [[nodiscard]] bool IsInputWithinMagnitude(const InputCommand& command) const noexcept;
-    [[nodiscard]] Vector3 ComputeProposedPosition(const Vector3&      current,
-                                                   const InputCommand& command,
-                                                   float               dtSeconds) const noexcept;
+    [[nodiscard]] Vector3 ComputeProposedPosition(const ActorState& actor, const InputCommand& command,
+                                                   float step, Vector3& nextVelocity) const noexcept;
     void MarkDirtyLocked(EntityId entityId, AuthoritativeMovementTickReport& report);
 
     AuthoritativeMovementCoreConfig m_Config;

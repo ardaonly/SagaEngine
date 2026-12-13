@@ -42,7 +42,7 @@ namespace
 
     Vector3 out = from;
 
-    if (horiz > maxHorizontal && horiz > 0.0001f)
+    if (horiz > maxHorizontal && horiz > 0.f)
     {
         const float scale = maxHorizontal / horiz;
         out.x = from.x + (towards.x - from.x) * scale;
@@ -131,10 +131,18 @@ MovementVerdict MovementValidator::Evaluate(EntityId       entity,
                                              std::uint64_t  serverTick,
                                              float          dtSeconds)
 {
+    return EvaluateStep(entity, proposedPosition, serverTick, dtSeconds, Source::PositionReport);
+}
+
+MovementVerdict MovementValidator::EvaluateStep(EntityId entity, const Vector3& proposedPosition,
+                                                 std::uint64_t serverTick, float dtSeconds, Source source)
+{
     MovementVerdict verdict;
     verdict.correctedPosition = proposedPosition;
 
-    if (dtSeconds <= 0.0f)
+    if (!std::isfinite(dtSeconds) || dtSeconds <= 0.0f ||
+        !std::isfinite(proposedPosition.x) || !std::isfinite(proposedPosition.y) ||
+        !std::isfinite(proposedPosition.z))
     {
         verdict.decision = MovementDecision::RejectStale;
         return verdict;
@@ -196,9 +204,12 @@ MovementVerdict MovementValidator::Evaluate(EntityId       entity,
         return verdict;
     }
 
-    if (horizSpeed > m_Config.maxHorizontalSpeed)
+    // The server already chose the velocity response before integration.
+    // Never spend a position report's tolerance to grant extra command speed.
+    const bool reported = source == Source::PositionReport;
+    if (horizSpeed > m_Config.maxHorizontalSpeed || vertSpeed > m_Config.maxVerticalSpeed)
     {
-        if (rec.tolerance >= 1.0f)
+        if (reported && rec.tolerance >= 1.0f)
         {
             rec.tolerance -= 1.0f;
             verdict.decision = MovementDecision::AcceptSoft;
@@ -213,24 +224,7 @@ MovementVerdict MovementValidator::Evaluate(EntityId       entity,
             verdict.violationsCount = ++rec.violations;
         }
     }
-    else if (vertSpeed > m_Config.maxVerticalSpeed)
-    {
-        if (rec.tolerance >= 1.0f)
-        {
-            rec.tolerance -= 1.0f;
-            verdict.decision = MovementDecision::AcceptSoft;
-        }
-        else
-        {
-            verdict.decision = MovementDecision::Clamp;
-            verdict.correctedPosition = ClampTowards(
-                rec.lastPosition, proposedPosition,
-                m_Config.maxHorizontalSpeed * dtSeconds,
-                m_Config.maxVerticalSpeed   * dtSeconds);
-            verdict.violationsCount = ++rec.violations;
-        }
-    }
-    else if (accelObserved > m_Config.maxAcceleration)
+    else if (reported && accelObserved > m_Config.maxAcceleration)
     {
         if (rec.tolerance >= 0.5f)
         {

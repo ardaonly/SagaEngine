@@ -89,6 +89,8 @@ struct ZoneServerConfig
     bool        enableDetailedPacketLog{false};///< Log every packet (dev only)
     uint32_t    maxTickBudgetUs{14000};        ///< Soft budget warning threshold (µs)
     uint32_t    allowedInputButtons{0xffffffffu};
+    Simulation::MovementResponse movementResponse{Simulation::MovementResponse::Immediate};
+    float movementAcceleration{40.0f}; ///< Horizontal units/s^2 for acceleration-limited movement.
 };
 
 // ─── ZoneServerStats ──────────────────────────────────────────────────────────

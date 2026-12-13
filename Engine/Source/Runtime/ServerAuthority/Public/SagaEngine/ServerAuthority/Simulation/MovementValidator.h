@@ -133,6 +133,13 @@ public:
 private:
     // ── Internal state ───────────────────────────────────────────────────────
 
+    // Only the core constructs a position from server-owned velocity and time.
+    // External position reports must always pass the acceleration check.
+    friend class AuthoritativeMovementCore;
+    enum class Source { PositionReport, IntegratedCommand };
+    [[nodiscard]] MovementVerdict EvaluateStep(EntityId entity, const Vector3& proposedPosition,
+                                               std::uint64_t serverTick, float dtSeconds, Source source);
+
     struct EntityRecord
     {
         Vector3       lastPosition;
