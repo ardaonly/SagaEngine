@@ -37,6 +37,9 @@ saga_add_runtime_module(ServerAuthority
 )
 
 if(SAGA_ENABLE_JOLT)
+    if(NOT EXISTS "${SAGA_ROOT}/Engine/Source/Runtime/Replication/Public/SagaEngine/Replication/EcsSnapshotCodec.h")
+        message(STATUS "Physics replica viewer, Sandbox lab and network tests require versioned ECS snapshots")
+    endif()
     saga_add_runtime_module(PhysicsAuthority
         MODULE_DIR Engine/Source/Runtime/ServerAuthority
         TARGET SagaPhysicsAuthority
@@ -44,12 +47,17 @@ if(SAGA_ENABLE_JOLT)
         SOURCES
             Public/SagaEngine/ServerAuthority/Simulation/PhysicsAuthority.h
             Private/SagaEngine/ServerAuthority/Simulation/PhysicsAuthority.cpp
+            Public/SagaEngine/ServerAuthority/Simulation/PhysicsReplication.h
+            Private/SagaEngine/ServerAuthority/Simulation/PhysicsReplication.cpp
+            Public/SagaEngine/ServerAuthority/Simulation/PhysicsReplicaView.h
+            Private/SagaEngine/ServerAuthority/Simulation/PhysicsReplicaView.cpp
     )
     saga_register_module_tests(PhysicsAuthority
         MODULE_DIR Engine/Source/Runtime/ServerAuthority
         LINK_TARGET SagaPhysicsAuthority
         LABELS "unit;runtime;server;physics"
-        SOURCES Tests/PhysicsAuthorityTests.cpp
+        PRIVATE_DEPS asio::asio
+        SOURCES Tests/PhysicsAuthorityTests.cpp Tests/PhysicsReplicationTests.cpp
     )
 endif()
 

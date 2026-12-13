@@ -55,6 +55,13 @@ public:
     bool QueueMove(ClientId sender, PhysicsBinding target, InputCommand input);
     /// Server-side operations. They are not network commands.
     bool SetTarget(PhysicsBinding target, Math::Vec3 position, Math::Quat orientation);
+    /// Replication is opt-in per binding. RegisterPhysicsReplication must run first.
+    /// Register the entity separately with the host's interest/replication manager.
+    bool SetReplicated(PhysicsBinding target, bool enabled);
+    /// Changes become visible on the next completed tick.
+    bool Teleport(PhysicsBinding target, Math::Vec3 position, Math::Quat rotation);
+    bool SetShape(PhysicsBinding target, const Physics::CollisionShape& shape);
+    bool Sleep(PhysicsBinding target);
     bool Impulse(PhysicsBinding target, Math::Vec3 impulse);
     [[nodiscard]] PhysicsTickResult Step(std::uint64_t tick, double fixedDelta);
     [[nodiscard]] std::uint64_t LastTick() const noexcept { return m_tick; }
@@ -73,6 +80,9 @@ private:
         PhysicsBinding binding;
         Physics::BodyId id;
         ClientId owner;
+        Physics::CollisionShape shape{};
+        bool replicated{};
+        std::uint32_t teleportSerial{};
         Math::Vec3 requested{};
         std::uint64_t lastSequence{}, queuedTick{};
     };

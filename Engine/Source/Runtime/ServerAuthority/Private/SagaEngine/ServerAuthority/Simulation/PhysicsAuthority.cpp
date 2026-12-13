@@ -2,6 +2,7 @@
 #include "SagaEngine/ServerAuthority/Simulation/PhysicsAuthority.h"
 
 #include "SagaEngine/ECS/Components/TransformComponent.h"
+#include "SagaEngine/ServerAuthority/Simulation/PhysicsReplication.h"
 #include <cmath>
 #include <stdexcept>
 
@@ -38,6 +39,8 @@ const PhysicsAuthority::Entry* PhysicsAuthority::Find(PhysicsBinding binding) co
     auto it = m_bodies.find(binding.entity.id);
     if (it == m_bodies.end() || it->second.binding != binding ||
         !m_world.HasComponent<ECS::TransformComponent>(binding.entity) ||
+        (it->second.replicated && (!m_world.HasComponent<ReplicatedBody>(binding.entity) ||
+                                   !m_world.HasComponent<ReplicatedMotion>(binding.entity))) ||
         !m_world.HasComponent<PhysicsMotion>(binding.entity) ||
         m_world.Parent(binding.entity).IsValid()) return nullptr;
     return &it->second;
@@ -71,7 +74,7 @@ std::optional<PhysicsBinding> PhysicsAuthority::Attach(ECS::EntityHandle entity,
     }
     const PhysicsBinding binding{entity, ++m_generation};
     m_bindings.emplace(id, binding);
-    const auto it = m_bodies.emplace(entity.id, Entry{binding, id, owner}).first;
+    const auto it = m_bodies.emplace(entity.id, Entry{binding, id, owner, desc.shape}).first;
     m_world.AddComponent<PhysicsMotion>(entity);
     Publish(it->second);
     return binding;
@@ -90,6 +93,11 @@ bool PhysicsAuthority::Detach(PhysicsBinding binding)
     m_physics.RemoveBody(entry.id);
     // Preserve identity through the next Exit, even if the ECS slot is reused.
     m_retired.push_back(entry.id);
+    if (entry.replicated)
+    {
+        m_world.RemoveComponent<ReplicatedMotion>(binding.entity);
+        m_world.RemoveComponent<ReplicatedBody>(binding.entity);
+    }
     m_bodies.erase(it);
     if (m_world.HasComponent<PhysicsMotion>(binding.entity))
         m_world.RemoveComponent<PhysicsMotion>(binding.entity);
@@ -114,6 +122,60 @@ bool PhysicsAuthority::SetTarget(PhysicsBinding target, Math::Vec3 position, Mat
 {
     const auto* entry = Find(target);
     return entry && m_physics.SetKinematicTarget(entry->id, position, orientation);
+}
+
+bool PhysicsAuthority::SetReplicated(PhysicsBinding target, bool enabled)
+{
+    if (!Find(target)) return false;
+    auto& entry = m_bodies.at(target.entity.id);
+    if (entry.replicated == enabled) return true;
+    const auto entity = target.entity;
+    if (enabled)
+    {
+        const auto& types = ECS::ComponentRegistry::Instance();
+        if (!types.IsRegistered<ReplicatedBody>() || !types.IsRegistered<ReplicatedMotion>() ||
+            m_world.HasComponent<ReplicatedBody>(entity) || m_world.HasComponent<ReplicatedMotion>(entity))
+            return false;
+        const auto state = m_physics.GetBody(entry.id).value();
+        m_world.AddComponent<ReplicatedBody>(entity) = {target.generation, entry.shape,
+            state.filter, state.type, state.isTrigger};
+        m_world.AddComponent<ReplicatedMotion>(entity) = {state.velocity, state.angularVelocity,
+            entry.teleportSerial, state.asleep};
+    }
+    else
+    {
+        m_world.RemoveComponent<ReplicatedMotion>(entity);
+        m_world.RemoveComponent<ReplicatedBody>(entity);
+    }
+    entry.replicated = enabled;
+    return true;
+}
+
+bool PhysicsAuthority::Teleport(PhysicsBinding target, Math::Vec3 position, Math::Quat rotation)
+{
+    const auto* entry = Find(target);
+    if (!entry || !m_physics.SetTransform(entry->id, position, rotation)) return false;
+    ++m_bodies.at(target.entity.id).teleportSerial;
+    return true;
+}
+
+bool PhysicsAuthority::SetShape(PhysicsBinding target, const Physics::CollisionShape& shape)
+{
+    const auto* entry = Find(target);
+    if (!entry || !m_physics.SetShape(entry->id, shape)) return false;
+    m_bodies.at(target.entity.id).shape = shape;
+    if (entry->replicated)
+    {
+        m_world.GetComponent<ReplicatedBody>(target.entity)->shape = shape;
+        m_world.MarkModified<ReplicatedBody>(target.entity);
+    }
+    return true;
+}
+
+bool PhysicsAuthority::Sleep(PhysicsBinding target)
+{
+    const auto* entry = Find(target);
+    return entry && m_physics.SleepBody(entry->id);
 }
 
 bool PhysicsAuthority::Impulse(PhysicsBinding target, Math::Vec3 impulse)
@@ -170,6 +232,16 @@ void PhysicsAuthority::Publish(const Entry& entry)
     {
         motion = next;
         m_world.MarkModified<PhysicsMotion>(entity);
+    }
+    if (entry.replicated)
+    {
+        const ReplicatedMotion update{state.velocity, state.angularVelocity, entry.teleportSerial, state.asleep};
+        auto& replica = *m_world.GetComponent<ReplicatedMotion>(entity);
+        if (replica != update)
+        {
+            replica = update;
+            m_world.MarkModified<ReplicatedMotion>(entity);
+        }
     }
 }
 
