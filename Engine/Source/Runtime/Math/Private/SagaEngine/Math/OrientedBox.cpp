@@ -61,7 +61,10 @@ Obb3 Obb3::FromTransform(Aabb3 local, const Transform& transform) noexcept
                       std::midpoint(local.min.y, local.max.y),
                       std::midpoint(local.min.z, local.max.z)};
     const auto half = [&](int i) {
-        return float((double(local.max[i]) - local.min[i]) * 0.5 * std::abs(transform.scale[i]));
+        // The stored midpoint may be closer to one endpoint than the other.
+        const double radius = std::max(double(middle[i]) - local.min[i],
+                                       double(local.max[i]) - middle[i]);
+        return Detail::RoundUp(radius * std::abs(transform.scale[i]));
     };
     const auto& q = transform.rotation;
     return {transform.TransformPoint(middle), {half(0), half(1), half(2)},
@@ -99,10 +102,16 @@ double Obb3::ProjectionRadius(Vec3 direction) const noexcept
 
 Aabb3 Obb3::Bounds() const noexcept
 {
-    const Vec3 half = AbsComponents(axes[0]) * halfExtents.x +
-                      AbsComponents(axes[1]) * halfExtents.y +
-                      AbsComponents(axes[2]) * halfExtents.z;
-    return {centre - half, centre + half};
+    Aabb3 box{};
+    for (int i = 0; i < 3; ++i)
+    {
+        const double r = double(halfExtents.x) * std::abs(axes[0][i]) +
+                         double(halfExtents.y) * std::abs(axes[1][i]) +
+                         double(halfExtents.z) * std::abs(axes[2][i]);
+        box.min[i] = -Detail::RoundUp(r - centre[i]);
+        box.max[i] =  Detail::RoundUp(r + centre[i]);
+    }
+    return box;
 }
 
 Vec3 Obb3::ClosestPoint(Vec3 point) const noexcept

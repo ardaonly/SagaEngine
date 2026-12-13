@@ -109,8 +109,7 @@ namespace SagaEngine::Math::GlmBridge
 
 // ─── Transform → glm::mat4 convenience ───────────────────────────────────────
 
-/// Build a `glm::mat4` directly from an engine Transform — equivalent to
-/// `ToGlm(Mat4::FromTransform(xf))` but avoids the double copy.
+/// Use the same TRS composition as the engine matrix path.
 [[nodiscard]] glm::mat4 ToGlm(const Transform& xf) noexcept;
 
 } // namespace SagaEngine::Math::GlmBridge

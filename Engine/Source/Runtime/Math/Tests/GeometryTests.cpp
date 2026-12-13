@@ -2,10 +2,43 @@
 #include "SagaEngine/Math/Math.h"
 #include "SagaEngine/Math/DeterministicVectors.h"
 #include "SagaEngine/Math/GeometryBatch.h"
+#include "SagaEngine/Math/MathGLMBridge.h"
 #include <gtest/gtest.h>
 
 namespace SagaEngine::Math
 {
+TEST(Geometry, GlmTransformUsesTheEngineMatrixConvention)
+{
+    const Transform t{{1,2,3}, Quat::FromAxisAngle(Vec3::Up(), .7f), {-1,2,3}};
+    const auto matrix = Mat4::FromTransform(t);
+    const auto glmMatrix = GlmBridge::ToGlm(t);
+    for (int row = 0; row < 4; ++row)
+        for (int col = 0; col < 4; ++col)
+            EXPECT_EQ(glmMatrix[col][row], matrix.At(row,col));
+}
+
+TEST(Geometry, ScalarBoundaryContracts)
+{
+    const float inf = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(ApproxEqualRelative(inf, 0));
+    EXPECT_FALSE(ApproxEqualRelative(inf, -inf));
+    EXPECT_TRUE(ApproxEqualRelative(inf, inf));
+    EXPECT_FALSE(ApproxEqualRelative(NAN, NAN));
+    EXPECT_TRUE(ApproxEqualRelative(1.f, 1.000001f, 0.00001f));
+    EXPECT_LT(Repeat(-1e-8f, 1.f), 1.f);
+    EXPECT_EQ(Repeat(-5.f, 3.f), 1.f);
+    EXPECT_EQ(Repeat(-3.f, 3.f), 0.f);
+    EXPECT_TRUE(std::isnan(Repeat(1.f, 0.f)));
+    EXPECT_TRUE(std::isnan(WrapAnglePi(inf)));
+    EXPECT_EQ(WrapAnglePi(1e-8f), 1e-8f);
+    for (float x : {1e9f, -1e12f, 1e35f, std::numeric_limits<float>::max()})
+    {
+        const float angle = WrapAnglePi(x);
+        EXPECT_LE(std::abs(angle), kPi);
+        EXPECT_NEAR(angle, std::atan2(std::sin(double(x)), std::cos(double(x))), 2.e-7);
+    }
+}
+
 TEST(Geometry, RayBoxBoundaryAndParameterUnits)
 {
     const Aabb3 box{{-1,-1,-1},{1,1,1}};

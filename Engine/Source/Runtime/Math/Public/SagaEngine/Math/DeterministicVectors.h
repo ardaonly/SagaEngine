@@ -6,7 +6,7 @@
 #pragma once
 
 #include "SagaEngine/Math/Fixed32.h"
-#include "SagaEngine/Math/Vec3d.h"
+#include "SagaEngine/Math/SpatialGrid3.h"
 #include "SagaEngine/Math/Quat.h"
 
 #include <array>
@@ -244,29 +244,53 @@ struct FixedQuat
         return FixedQuat{(*q)[0], (*q)[1], (*q)[2], (*q)[3]};
     }
 
-    /// Apply the normalized rotation using Q32.32 matrix coefficients.
-    /// Round each final component down, with no saturated intermediate vector.
+    /// Rotate by q*v*conjugate(q) / dot(q,q), rounding down only once.
+    /// Each output is a signed sum of triple products (< 2^98). Keep the
+    /// numerator in two unsigned limbs so INT_MIN and cancellation are exact.
     [[nodiscard]] constexpr std::optional<FixedVec3> Rotate(FixedVec3 v) const noexcept
     {
-        const auto unit = Normalized();
-        if (!unit) return {};
-        using I = std::int64_t;
-        const I a = unit->x, b = unit->y, c = unit->z, d = unit->w;
-        const auto row = [v](I i, I j, I k) {
-            // Split Q32.32 coefficients into signed whole and unsigned low
-            // halves before multiplying by potentially extreme Q16.16 inputs.
-            const auto upper = [](I n) { return n >> 16; };
-            const auto lower = [](I n) { return n & 0xffff; };
-            const I high = upper(i)*v.x + upper(j)*v.y + upper(k)*v.z;
-            const I low = lower(i)*v.x + lower(j)*v.y + lower(k)*v.z;
-            return Saturate((high + (low >> 16)) >> 16);
+        using namespace Detail;
+        const U64 norm = Square(x) + Square(y) + Square(z) + Square(w);
+        if (!norm)
+        {
+            if (!x) return {};
+            // Only four INT_MIN components can sum to 2^64. This quaternion
+            // is a 120-degree rotation about (1,1,1).
+            return FixedVec3{v.z, v.x, v.y};
+        }
+        const auto row = [norm, d = I64(w)](I64 a, I64 b, I64 c, I64 u, I64 s, I64 t) {
+            Product sum{};
+            const auto add = [&](I64 coefficient, I64 value) {
+                auto [hi, lo] = FullProduct(Magnitude(coefficient), Magnitude(value));
+                if ((coefficient < 0) != (value < 0))
+                {
+                    hi = ~hi + (lo == 0);
+                    lo = U64{0} - lo;
+                }
+                sum.lo += lo;
+                sum.hi += hi + (sum.lo < lo);
+            };
+            add(d*d - b*b, u);
+            add(a*a - c*c, u);
+            add(a*b, 2*s);
+            add(-c*d, 2*s);
+            add(a*c, 2*t);
+            add(b*d, 2*t);
+
+            // floor(-n / norm) = -1 - floor((n-1) / norm).
+            const bool negative = (sum.hi >> 63) != 0;
+            if (negative) sum = {~sum.hi, ~sum.lo};
+            U64 q = 0;
+            for (U64 bit = U64{1} << 30; bit; bit >>= 1)
+            {
+                const auto trial = FullProduct(q | bit, norm);
+                if (trial.hi < sum.hi || (trial.hi == sum.hi && trial.lo <= sum.lo)) q |= bit;
+            }
+            // The 31-bit quotient already saturates at the signed endpoints.
+            return negative ? -1 - Fixed16(q) : Fixed16(q);
         };
-        constexpr I one = Fixed32::scale;
-        return FixedVec3{
-            row(one-2*(b*b+c*c), 2*(a*b-c*d), 2*(a*c+b*d)),
-            row(2*(a*b+c*d), one-2*(a*a+c*c), 2*(b*c-a*d)),
-            row(2*(a*c-b*d), 2*(b*c+a*d), one-2*(a*a+b*b))
-        };
+        return FixedVec3{row(x,y,z,v.x,v.y,v.z), row(y,z,x,v.y,v.z,v.x),
+                          row(z,x,y,v.z,v.x,v.y)};
     }
 
     /// Conjugate: negate the vector part, keep w.  Pure integer negation.
@@ -277,6 +301,20 @@ struct FixedQuat
 };
 
 // ─── Boundary helpers ───────────────────────────────────────────────────────
+
+/// Grid ownership without rounding the position through ToDouble first.
+/// For up to 65535 subdivisions the scaled integer part fits in 47 bits.
+[[nodiscard]] inline std::optional<std::int64_t> FixedSubcellAt(
+    Fixed32 value, float width, std::uint32_t count) noexcept
+{
+    if (!count || count > 65535) return {};
+    const std::uint64_t low = std::uint64_t(std::uint32_t(value.raw)) * count;
+    const auto whole = (value.raw >> 32) * count + std::int64_t(low >> 32);
+    const double fraction = double(std::uint32_t(low)) / Fixed32::scale;
+    const double scaled = double(whole) + fraction;
+    const double error = fraction - (scaled - double(whole));
+    return Math::Detail::ScaledGridAxisAt(scaled, error, width);
+}
 
 /// Q32.32 coordinates for simulation. Convert to double only after ticking.
 struct FixedPosition3

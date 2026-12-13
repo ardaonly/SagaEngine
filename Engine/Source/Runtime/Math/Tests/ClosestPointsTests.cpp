@@ -22,6 +22,26 @@ TEST(ClosestPoints, SkewSegmentsAreSymmetricAtSmallScales)
     EXPECT_DOUBLE_EQ(ab->distanceSquared, 9.);
 }
 
+TEST(ClosestPoints, LongSegmentKeepsTheSmallEndpointInBothDirections)
+{
+    const Vec3 a{1.e20f,0,0}, b{.0001f,0,0};
+    const Segment3 point{b,b};
+    for (const auto& segment : {Segment3{a,b}, Segment3{b,a}})
+    {
+        const auto pair = ClosestPoints(segment, point);
+        ASSERT_TRUE(pair);
+        EXPECT_EQ(pair->pointA, b);
+        EXPECT_EQ(pair->pointB, b);
+        EXPECT_EQ(pair->distanceSquared, 0.);
+        const Segment3 crossing{{b.x,-1,0}, {b.x,1,0}};
+        const auto contact = ClosestPoints(segment,crossing);
+        ASSERT_TRUE(contact);
+        EXPECT_EQ(contact->pointA, b);
+        EXPECT_EQ(contact->pointB, b);
+        EXPECT_EQ(contact->distanceSquared, 0.);
+    }
+}
+
 TEST(ClosestPoints, ProjectsOntoClosedSegmentsIncludingPoints)
 {
     const Segment3 span{{-1, 0, 0}, {1, 0, 0}};

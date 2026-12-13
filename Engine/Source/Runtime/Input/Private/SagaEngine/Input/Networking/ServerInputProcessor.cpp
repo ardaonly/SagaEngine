@@ -131,18 +131,14 @@ bool ServerInputProcessor::ValidateCommand(
         return false;
     }
 
-    if (m_config.enforceTickWindow && serverTick > 0u)
+    if (m_config.enforceTickWindow)
     {
-        if (cmd.simulationTick > serverTick + m_config.maxTickAheadTolerance)
-        {
+        // Unsigned differences count steps across rollover in each direction.
+        // Zero is a real tick, including immediately after UINT32_MAX.
+        const uint32_t ahead = cmd.simulationTick - serverTick;
+        const uint32_t behind = serverTick - cmd.simulationTick;
+        if (ahead > m_config.maxTickAheadTolerance && behind > m_config.maxTickBehindTolerance)
             return false;
-        }
-
-        if (serverTick > m_config.maxTickBehindTolerance
-            && cmd.simulationTick < serverTick - m_config.maxTickBehindTolerance)
-        {
-            return false;
-        }
     }
 
     return true;

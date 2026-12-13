@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Replication/Interest/InterestArea.h"
 #include "SagaEngine/Replication/ReplicationManager.h"
+#include "SagaEngine/Client/Replication/InterestManagement.h"
+#include "SagaEngine/Replication/Interest/VisibilityGraph.h"
+#include <cmath>
 #include <gtest/gtest.h>
 #include <thread>
 #include <chrono>
@@ -171,4 +174,31 @@ TEST_F(InterestTest, ReplicationIntegration) {
     EXPECT_EQ(entitiesReceived, 1);
     
     replication->Shutdown();
+}
+
+TEST(ReplicationGrid, BothPeersAgreeAtHalfOpenBoundaries)
+{
+    namespace Client = SagaEngine::Client::Replication;
+    for (float width : {7.f, 13.f, 41.f, 64.f, 100.f})
+    {
+        Client::InterestManager client;
+        client.Configure({width});
+        VisibilityGraphConfig config;
+        config.cellSize = width;
+        VisibilityGraph server(config);
+        for (int i : {-7,-1,0,1,7})
+        {
+            const float edge = i * width;
+            for (float x : {std::nextafter(edge,-INFINITY), edge, std::nextafter(edge,INFINITY)})
+            {
+                const auto a = client.WorldToCell({x,0,x});
+                const auto b = server.CellFromPosition({x,0,x});
+                const int expected = i - (x < edge);
+                EXPECT_EQ(a.x,expected);
+                EXPECT_EQ(a.y,expected);
+                EXPECT_EQ(b.x,expected);
+                EXPECT_EQ(b.z,expected);
+            }
+        }
+    }
 }

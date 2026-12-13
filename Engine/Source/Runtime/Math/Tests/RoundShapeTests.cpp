@@ -9,6 +9,35 @@ namespace
 {
 constexpr Capsule3 kCapsule{{{0, -1, 0}, {0, 1, 0}}, 0.5f};
 
+TEST(RoundShapes, ThinCapsuleIncludesBothEndsInEitherOrder)
+{
+    for (float length : {1.e4f, 1.e20f})
+    {
+        const Vec3 a{length,0,0}, b{.0001f,0,0};
+        for (auto spine : {Segment3{a,b}, Segment3{b,a}})
+        {
+            const Capsule3 c{spine,.00005f};
+            EXPECT_TRUE(c.Contains(a));
+            EXPECT_TRUE(c.Contains(b));
+            EXPECT_EQ(c.SignedDistance(b), -c.radius);
+            EXPECT_EQ(spine.ClosestPoint({.001f,1,0}), Vec3(.001f,0,0));
+        }
+    }
+}
+
+TEST(RoundShapes, ReportedParameterCanBeReusedAsInclusiveLimit)
+{
+    const Ray3 r{{-2,0,0},{25,0,0}};
+    const Sphere3 s{{},1};
+    const Capsule3 c{{{0,-1,0},{0,1,0}},1};
+    const auto hit = IntersectSphere(r,s);
+    ASSERT_TRUE(hit);
+    EXPECT_TRUE(IntersectSphere(r,s,hit->t));
+    EXPECT_TRUE(IntersectCapsule(r,c,hit->t));
+    EXPECT_FALSE(IntersectSphere(r,s,std::nextafter(hit->t,0.f)));
+    EXPECT_FALSE(IntersectCapsule(r,c,std::nextafter(hit->t,0.f)));
+}
+
 TEST(RoundShapes, SolidQueriesUseTheNearestPartOfTheSpine)
 {
     const Sphere3 sphere{{1, 0, 0}, 2};

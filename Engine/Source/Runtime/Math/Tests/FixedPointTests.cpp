@@ -20,6 +20,18 @@ static_assert(Fixed32::FromInt(4).Sqrt() == Fixed32::FromInt(2));
 static_assert(SqrtFixed16(one) == one);
 static_assert(FixedVec3{3,4,0}.Length() == 5);
 
+TEST(FixedPoint, RotateDividesByOriginalSquaredNormBeforeRounding)
+{
+    for (auto q : {FixedQuat{0,46341,0,46341}, FixedQuat{0,1,0,1},
+                   FixedQuat{0,min16,0,min16}})
+    {
+        EXPECT_EQ(q.Rotate({max16,0,0}), (FixedVec3{0,0,-max16}));
+        EXPECT_EQ(q.Rotate({min16,1,0}), (FixedVec3{0,1,max16}));
+    }
+    // cos = 3/5 and sin = 4/5. Negative fractional components round down.
+    EXPECT_EQ((FixedQuat{0,0,1,2}.Rotate({-1,0,0})), (FixedVec3{-1,-1,0}));
+}
+
 TEST(FixedPoint, NetworkAndSimulationRoundingRemainDistinct)
 {
     for (float sign : {-1.f, 1.f})

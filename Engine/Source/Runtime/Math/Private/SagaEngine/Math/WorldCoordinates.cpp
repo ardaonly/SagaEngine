@@ -52,10 +52,8 @@ std::optional<Aabb3> WorldAabb::ToLocal(WorldOrigin origin) const noexcept
     const Vec3d lo = min - origin.position, hi = max - origin.position;
     const auto a = lo.ToFloat(), b = hi.ToFloat();
     if (!a || !b) return {};
-    constexpr float infinity = std::numeric_limits<float>::infinity();
-    const auto down = [](double d, float f) { return f > d ? std::nextafter(f, -infinity) : f; };
-    const auto up = [](double d, float f) { return f < d ? std::nextafter(f, infinity) : f; };
-    return Aabb3{{down(lo.x, a->x), down(lo.y, a->y), down(lo.z, a->z)},
-                 {up(hi.x, b->x), up(hi.y, b->y), up(hi.z, b->z)}};
+    using Detail::RoundUp;
+    return Aabb3{{-RoundUp(-lo.x), -RoundUp(-lo.y), -RoundUp(-lo.z)},
+                 { RoundUp(hi.x),  RoundUp(hi.y),  RoundUp(hi.z)}};
 }
 } // namespace SagaEngine::Math

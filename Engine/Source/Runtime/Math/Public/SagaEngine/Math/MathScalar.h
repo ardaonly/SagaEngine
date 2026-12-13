@@ -19,6 +19,7 @@
 #include "SagaEngine/Math/MathConstants.h"
 
 #include <cmath>
+#include <limits>
 #include <type_traits>
 
 namespace SagaEngine::Math
@@ -103,6 +104,8 @@ template<typename T> requires std::is_floating_point_v<T>
                                               float b,
                                               float relEpsilon = kEpsilon) noexcept
 {
+    if (a == b) return true;
+    if (!std::isfinite(a) || !std::isfinite(b)) return false;
     const float diff  = std::fabs(a - b);
     const float scale = std::fabs(a) > std::fabs(b) ? std::fabs(a) : std::fabs(b);
     return diff <= relEpsilon * (scale > 1.0f ? scale : 1.0f);
@@ -120,21 +123,35 @@ template<typename T> requires std::is_floating_point_v<T>
 /// Return -1, 0, or +1 according to the sign of `value`.
 [[nodiscard]] constexpr float Sign(float value) noexcept
 {
-    return (value > 0.0f) - (value < 0.0f);
+    return float((value > 0.0f) - (value < 0.0f));
 }
 
 /// Wrap `value` into [0, length) — used for angle normalisation and tiled
 /// world coordinates.  `length` must be > 0.
 [[nodiscard]] inline float Repeat(float value, float length) noexcept
 {
-    return value - std::floor(value / length) * length;
+    if (!(length > 0) || !std::isfinite(length) || !std::isfinite(value))
+        return std::numeric_limits<float>::quiet_NaN();
+    const float remainder = std::fmod(value, length);
+    if (remainder == 0) return 0;
+    if (remainder > 0) return remainder;
+    // A tiny negative offset can round up to the excluded endpoint.
+    const float positive = remainder + length;
+    return positive < length ? positive : std::nextafter(length, 0.f);
 }
 
 /// Normalise an angle in radians to [-π, π].  Useful for interpolating
 /// Euler yaw values received from the network without wrap artefacts.
 [[nodiscard]] inline float WrapAnglePi(float radians) noexcept
 {
-    return Repeat(radians + kPi, kTwoPi) - kPi;
+    if (!std::isfinite(radians)) return std::numeric_limits<float>::quiet_NaN();
+    if (std::abs(radians) < kPi) return radians;
+    if (std::abs(radians) == kPi) return -kPi;
+    // For large angles even a double approximation of tau loses the phase.
+    // Let libm reduce the original argument before reconstructing the angle.
+    const double x = radians;
+    if (std::abs(x) < 65536) return float(std::remainder(x, kTwoPiD));
+    return float(std::atan2(std::sin(x), std::cos(x)));
 }
 
 // ─── Angular lerp ────────────────────────────────────────────────────────────
@@ -143,7 +160,7 @@ template<typename T> requires std::is_floating_point_v<T>
 /// Handles the ±π wrap-around that naive Lerp gets wrong.
 [[nodiscard]] inline float LerpAngle(float a, float b, float t) noexcept
 {
-    const float delta = WrapAnglePi(b - a);
+    const float delta = WrapAnglePi(WrapAnglePi(b) - WrapAnglePi(a));
     return a + delta * t;
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Simulation/WorldPartitionSystem.h"
+#include "SagaEngine/Math/DeterministicVectors.h"
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,29 @@ namespace
 using namespace SagaEngine::Simulation;
 using SagaEngine::Math::Vec3d;
 using Ids = std::vector<SagaEngine::ECS::EntityId>;
+
+TEST(WorldPartitionPrecision, FixedPositionsPreserveTheLastBitAcrossZoneTransitions)
+{
+    using namespace SagaEngine::Math::Deterministic;
+    WorldPartitionSystem p;
+    ASSERT_TRUE(p.TryConfigure({1024,3,1}));
+    const auto edge = Fixed32::FromInt(1024000000);
+    FixedPosition3 point{{edge.raw-1},{},{-edge.raw-1}};
+    const GlobalCellId before{{999999,-1000001},{2,2}};
+    const GlobalCellId after{{1000000,-1000000},{0,0}};
+    EXPECT_EQ(p.TryFixedToGlobalCell(point), before);
+    ASSERT_TRUE(p.RegisterFixedEntity(1,point));
+    EXPECT_EQ(p.GetEntityCell(1), before);
+    point.x = edge;
+    point.z.raw = -edge.raw;
+    ASSERT_TRUE(p.UpdateFixedPosition(1,point));
+    EXPECT_EQ(p.GetEntityCell(1), after);
+    EXPECT_TRUE(p.GetEntitiesInCell(before).empty());
+    EXPECT_EQ(p.GetEntitiesInCell(after), (Ids{1}));
+    EXPECT_EQ(FixedSubcellAt(Fixed32{-1}, 1.f, 32768), -1);
+    EXPECT_EQ(FixedSubcellAt(Fixed32{Fixed32::low}, 1.f, 1), -2147483648LL);
+    EXPECT_FALSE(FixedSubcellAt(edge, 0.f, 1));
+}
 
 TEST(WorldPartitionPrecision, NeighboursAcrossAllFourZones)
 {

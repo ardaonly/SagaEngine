@@ -728,12 +728,7 @@ void PhysicsWorld::SolveContacts(float dt)
 
 void PhysicsWorld::AdvanceContinuous(float dt)
 {
-    struct Impact
-    {
-        std::uint32_t i, j;
-        Math::ConvexSweep hit;
-    };
-    std::vector<Impact> hits;
+    auto& hits = m_impacts;
     float remaining = dt;
     // Advance to the earliest solid impact, then recompute all trajectories.
     // A trigger behind a wall must not fire on the discarded part of the path.
@@ -782,7 +777,8 @@ void PhysicsWorld::AdvanceContinuous(float dt)
             // Stop unresolved pairs at their last safe positions. Unrelated
             // bodies still finish their step, even in a trapped bounce loop.
             m_continuousLimited = true;
-            std::vector<bool> hold(m_bodies.size());
+            auto& hold = m_held;
+            hold.assign(m_bodies.size(), false);
             for (const auto& [i, j] : m_continuousPairs)
                 if (!m_bodies[i].isTrigger && !m_bodies[j].isTrigger)
                     hold[i] = hold[j] = true;

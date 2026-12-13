@@ -4,6 +4,7 @@
 
 #include "SagaEngine/Replication/Interest/VisibilityGraph.h"
 #include "SagaEngine/Core/Log/Log.h"
+#include "SagaEngine/Math/SpatialGrid3.h"
 
 #include <algorithm>
 #include <cassert>
@@ -21,7 +22,7 @@ static constexpr const char* kTag = "VisibilityGraph";
 VisibilityGraph::VisibilityGraph(VisibilityGraphConfig config)
     : m_Config(config)
 {
-    if (m_Config.cellSize <= 0.0f)
+    if (!(m_Config.cellSize > 0) || !std::isfinite(m_Config.cellSize))
     {
         LOG_WARN(kTag, "cellSize %.3f invalid — clamping to 1.0", m_Config.cellSize);
         m_Config.cellSize = 1.0f;
@@ -40,11 +41,8 @@ VisibilityGraph::VisibilityGraph(VisibilityGraphConfig config)
 
 CellCoord VisibilityGraph::CellFromPosition(const Vector3& position) const noexcept
 {
-    const float invCell = 1.0f / m_Config.cellSize;
-    return CellCoord{
-        static_cast<int32_t>(std::floor(position.x * invCell)),
-        static_cast<int32_t>(std::floor(position.z * invCell))
-    };
+    return {Math::GridAxisAt32(position.x, m_Config.cellSize),
+            Math::GridAxisAt32(position.z, m_Config.cellSize)};
 }
 
 VisibilityCell& VisibilityGraph::TouchCell(const CellCoord& coord)
@@ -128,16 +126,11 @@ void VisibilityGraph::UpdateClient(ClientId client, const Vector3& position, int
     const CellCoord centre = CellFromPosition(position);
 
     std::unordered_set<CellCoord, CellCoordHash> nextSet;
-    const std::size_t span = static_cast<std::size_t>(2 * viewRadius + 1);
+    const std::size_t span = 2 * static_cast<std::size_t>(viewRadius) + 1;
     nextSet.reserve(span * span);
 
-    for (int32_t dz = -viewRadius; dz <= viewRadius; ++dz)
-    {
-        for (int32_t dx = -viewRadius; dx <= viewRadius; ++dx)
-        {
-            nextSet.insert(CellCoord{centre.x + dx, centre.z + dz});
-        }
-    }
+    Math::VisitGridSquare32(centre.x, centre.z, static_cast<uint32_t>(viewRadius),
+        [&](int32_t x, int32_t z) { nextSet.insert(CellCoord{x, z}); });
 
     std::unique_lock<std::shared_mutex> lock(m_Mutex);
 
@@ -262,22 +255,13 @@ std::vector<EntityId> VisibilityGraph::QueryEntitiesInRadius(const Vector3& posi
     std::vector<EntityId> out;
     std::unordered_set<EntityId> seen;
 
-    for (int32_t dz = -viewRadius; dz <= viewRadius; ++dz)
-    {
-        for (int32_t dx = -viewRadius; dx <= viewRadius; ++dx)
-        {
-            const CellCoord probe{centre.x + dx, centre.z + dz};
-            auto it = m_Cells.find(probe);
-            if (it == m_Cells.end())
-                continue;
-
+    Math::VisitGridSquare32(centre.x, centre.z, static_cast<uint32_t>(viewRadius),
+        [&](int32_t x, int32_t z) {
+            auto it = m_Cells.find(CellCoord{x, z});
+            if (it == m_Cells.end()) return;
             for (EntityId e : it->second.entities)
-            {
-                if (seen.insert(e).second)
-                    out.push_back(e);
-            }
-        }
-    }
+                if (seen.insert(e).second) out.push_back(e);
+        });
 
     return out;
 }
