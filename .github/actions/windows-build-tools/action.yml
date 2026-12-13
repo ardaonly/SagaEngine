@@ -77,6 +77,24 @@ runs:
           ${{ steps.vs.outputs.cachepath }}/VC/Auxiliary/Build/14.38
         key: msvc-14.38-${{ steps.vs.outputs.vsversion }}-${{ steps.vs.outputs.month }}
 
+    # lld-link links MSVC objects several times faster than link.exe. The
+    # runner image ships it with LLVM or Visual Studio's Clang tools; if it
+    # is missing, the build keeps link.exe.
+    - name: Use the LLVM linker
+      shell: pwsh
+      run: |
+        $candidates = @(
+          "${{ steps.vs.outputs.path }}\VC\Tools\Llvm\x64\bin",
+          "$env:ProgramFiles\LLVM\bin")
+        $dir = $candidates | Where-Object { Test-Path (Join-Path $_ 'lld-link.exe') } | Select-Object -First 1
+        if ($dir) {
+          $dir >> $env:GITHUB_PATH
+          "SAGA_FAST_LINK=ON" >> $env:GITHUB_ENV
+          "Linker: lld-link from $dir" >> $env:GITHUB_STEP_SUMMARY
+        } else {
+          "Linker: link.exe (lld-link not found on this runner)" >> $env:GITHUB_STEP_SUMMARY
+        }
+
     - name: Install Conan, Ninja and the .NET SDK if missing
       shell: pwsh
       run: |

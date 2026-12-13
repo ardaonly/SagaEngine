@@ -27,7 +27,10 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
-          g++-14 ninja-build pkg-config groff python3-pip
+          g++-14 ninja-build pkg-config groff python3-pip mold
+        # mold links several times faster than GNU ld; CMakeLists.txt picks
+        # it up through SAGA_FAST_LINK.
+        echo "SAGA_FAST_LINK=ON" >> "$GITHUB_ENV"
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 \
           --slave /usr/bin/g++ g++ /usr/bin/g++-14
         python3 -m pip install --user --break-system-packages --disable-pip-version-check \
