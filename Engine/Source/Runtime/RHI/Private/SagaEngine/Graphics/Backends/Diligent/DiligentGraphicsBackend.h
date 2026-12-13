@@ -21,6 +21,7 @@ class DiligentNativeResourceOwner;
 namespace Diligent
 {
 struct IBuffer;
+struct ITexture;
 struct ITextureView;
 struct ISampler;
 struct IShader;
@@ -106,6 +107,14 @@ public:
         const noexcept override;
     [[nodiscard]] GraphicsResourceLeakSummary
     GetLastShutdownResourceLeakSummary() const noexcept override;
+    /// Native texture behind @p handle, or null when it has none.
+    ///
+    /// Migration debt (RENDER-FIRST slice F): the render backend's scene
+    /// passes still draw with the device context directly and need the views
+    /// of the scene targets this adapter owns. Removed once the last scene
+    /// pass records into the render graph.
+    [[nodiscard]] ::Diligent::ITexture* ResolveNativeTexture(
+        TextureHandle handle) const noexcept;
     [[nodiscard]] GraphicsResourceQueryResult QueryResource(
         GraphicsResourceKind kind,
         GraphicsHandle handle) const override;
@@ -256,7 +265,6 @@ private:
     std::uint64_t m_PeakLiveBytes = 0;
     std::uint64_t m_FailedCreateCount = 0;
     std::uint64_t m_NextNativeResourceSerial = 1;
-    std::uint64_t m_NextResourceCreationSerial = 1;
     ResourceRegistry<TextureHandle, TextureDesc> m_Textures{1u};
     ResourceRegistry<BufferHandle, BufferDesc> m_Buffers{1001u};
     ResourceRegistry<ShaderHandle, ShaderDesc> m_Shaders{2001u};

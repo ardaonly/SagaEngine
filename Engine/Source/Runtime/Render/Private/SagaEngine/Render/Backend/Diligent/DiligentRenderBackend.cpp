@@ -131,8 +131,7 @@ bool DiligentRenderBackend::Initialize(const SwapchainDesc& desc)
         };
         if (!createCB("FrameCB", sizeof(GpuFrameConstants), m_Impl->frameCB) ||
             !createCB("ObjectCB", sizeof(GpuObjectConstants), m_Impl->objectCB) ||
-            !createCB("BoneCB", sizeof(GpuBoneConstants), m_Impl->boneCB) ||
-            !createCB("PostCB", sizeof(GpuFloat4), m_Impl->postCB))
+            !createCB("BoneCB", sizeof(GpuBoneConstants), m_Impl->boneCB))
         {
             return rollback();
         }
@@ -140,6 +139,20 @@ bool DiligentRenderBackend::Initialize(const SwapchainDesc& desc)
 
     // ── Shaders ──────────────────────────────────────────────────────
     if (!CompileSceneShaders(*m_Impl->runtime->Device(), m_Impl->shaders))
+    {
+        return rollback();
+    }
+
+    // ── Graphics adapter ─────────────────────────────────────────────
+    // The one adapter over this runtime. The scene targets and every pass
+    // that already moved into the render graph live on it.
+    m_Impl->graphics = std::make_unique<GfxDiligent::DiligentGraphicsBackend>(*m_Impl->runtime);
+    if (!m_Impl->graphics->Initialize(Gfx::RenderBackendDesc{}, Gfx::SwapchainDesc{}))
+    {
+        LOG_CAT_ERROR(Render, "Graphics adapter over the render runtime failed to start");
+        return rollback();
+    }
+    if (!CreateToneMapResources(*m_Impl))
     {
         return rollback();
     }
@@ -182,17 +195,27 @@ void DiligentRenderBackend::Shutdown()
     m_Impl->materialCache.clear();
     m_Impl->scenePipelines.clear();
     m_Impl->skyPipelines.clear();
-    m_Impl->toneMapPipelines.clear();
     m_Impl->textureCache.clear();
     m_Impl->frameCapture.Reset();
     m_Impl->shadow = {};
     m_Impl->shadowFallback = {};
-    m_Impl->hdrTarget = {};
     m_Impl->boneCB.Release();
     m_Impl->frameCB.Release();
     m_Impl->objectCB.Release();
-    m_Impl->postCB.Release();
     m_Impl->shaders = {};
+
+    // The adapter's objects go before the adapter, the adapter before the
+    // runtime it sits on.
+    m_Impl->frameGraph.Clear();
+    if (m_Impl->graphics)
+    {
+        m_Impl->graphExecutor.ReleasePooledTextures(*m_Impl->graphics);
+        ReleaseHdrTarget(*m_Impl);
+        DestroyToneMapResources(*m_Impl);
+        m_Impl->graphics->Shutdown();
+        m_Impl->graphics.reset();
+    }
+    m_Impl->hdrTarget = {};
 
     m_Impl->runtime->Shutdown();
     m_Impl->rendererInitialized = false;

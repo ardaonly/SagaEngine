@@ -82,6 +82,40 @@ RGResourceId RenderGraph::ImportSwapchain()
     return m_swapchainId;
 }
 
+RGResourceId RenderGraph::ImportTexture(const std::string& debugName,
+                                        Graphics::TextureHandle texture)
+{
+    if (!texture.IsValid())
+    {
+        return RGResourceId::kInvalid;
+    }
+    if (texture.index == Graphics::kSwapchainTextureIndex)
+    {
+        return ImportSwapchain();
+    }
+    for (const auto& resource : m_resourceRecords)
+    {
+        if (resource.kind == ResourceRecordKind::ImportedTexture &&
+            resource.imported.index == texture.index &&
+            resource.imported.generation == texture.generation)
+        {
+            return resource.id;
+        }
+    }
+
+    InvalidateCompiledStateForMutation();
+
+    const auto id = static_cast<RGResourceId>(m_nextResourceId++);
+    m_resourceRecords.push_back({
+        id,
+        ResourceRecordKind::ImportedTexture,
+        0u,
+        debugName,
+        texture,
+    });
+    return id;
+}
+
 void RenderGraph::AddPass(const std::string& name,
                           std::vector<RGResourceUsage> inputs,
                           std::vector<RGResourceUsage> outputs,
@@ -452,7 +486,22 @@ bool RenderGraph::ResourceExists(RGResourceId id) const noexcept
 
 bool RenderGraph::IsImported(RGResourceId id) const noexcept
 {
-    return id != RGResourceId::kInvalid && id == m_swapchainId;
+    if (id == RGResourceId::kInvalid)
+    {
+        return false;
+    }
+    if (id == m_swapchainId)
+    {
+        return true;
+    }
+    for (const auto& resource : m_resourceRecords)
+    {
+        if (resource.id == id)
+        {
+            return resource.kind == ResourceRecordKind::ImportedTexture;
+        }
+    }
+    return false;
 }
 
 bool RenderGraph::IsValidTextureDesc(const RGTextureDesc& desc) noexcept
@@ -514,7 +563,11 @@ void RenderGraph::CollectCompiledTextureUses(
         use.id = resource.id;
         use.importedSwapchain =
             resource.kind == ResourceRecordKind::ImportedSwapchain;
-        if (!use.importedSwapchain)
+        if (resource.kind == ResourceRecordKind::ImportedTexture)
+        {
+            use.importedTexture = resource.imported;
+        }
+        else if (!use.importedSwapchain)
         {
             use.desc = m_textures[resource.descIndex];
         }
@@ -553,6 +606,12 @@ std::string RenderGraph::BuildDeterministicDump() const
         {
             out << "texture \"" << resource.debugName
                 << "\" imported=swapchain\n";
+            continue;
+        }
+        if (resource.kind == ResourceRecordKind::ImportedTexture)
+        {
+            out << "texture \"" << resource.debugName
+                << "\" imported=texture\n";
             continue;
         }
         out << (resource.kind == ResourceRecordKind::Texture ? "texture"

@@ -33,6 +33,10 @@ enum class RGFrameExecutionSkipReason : std::uint8_t
 struct RGFrameExecutionDesc
 {
     bool frameValid = true;
+    /// The caller has already opened the backend frame and will end it.
+    /// The executor then records and submits only, so the graph's work lands
+    /// after whatever the caller drew earlier in the same frame.
+    bool frameAlreadyOpen = false;
 };
 
 struct RGFrameExecutionResult
@@ -54,15 +58,17 @@ struct RGFrameExecutionResult
 
 /// Runs one frame: gives every graph texture a real texture, opens the frame
 /// on the backend, lets every pass record into one command list, submits that
-/// list and ends the frame. The list is kept between frames so its memory is
-/// reused.
+/// list and ends the frame. With RGFrameExecutionDesc::frameAlreadyOpen the
+/// frame belongs to the caller and only the record and submit happen. The
+/// list is kept between frames so its memory is reused.
 ///
 /// Textures come from a pool owned by the executor. A texture is reused by a
 /// later frame that asks for the same size, format and usage (a persistent
 /// texture also needs the same name, so its contents carry over). A pooled
 /// texture no frame used for kMaxIdleFrames frames is destroyed, and when the
 /// swapchain changes size every texture that follows it is destroyed at once.
-/// Two textures of one frame never share a pooled texture. The owner calls
+/// Two textures of one frame never share a pooled texture. An imported
+/// texture is used as handed in and never enters the pool. The owner calls
 /// ReleasePooledTextures before shutting the backend down.
 class RenderGraphFrameExecutor
 {

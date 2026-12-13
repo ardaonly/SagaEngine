@@ -48,7 +48,7 @@ TextureHandle DiligentGraphicsBackend::CreateTexture(
         backing,
         createNative ? NativeResourceOwnership{}
                      : MakeNativeResourceOwnership(initialData.sizeBytes != 0u),
-        m_NextResourceCreationSerial++,
+        m_Runtime->AllocateResourceCreationSerial(),
         ResourceLifecycleForBacking(backing));
 
     if (createNative)
@@ -111,7 +111,7 @@ BufferHandle DiligentGraphicsBackend::CreateBuffer(
         backing,
         createNative ? NativeResourceOwnership{}
                      : MakeNativeResourceOwnership(initialData.sizeBytes != 0u),
-        m_NextResourceCreationSerial++,
+        m_Runtime->AllocateResourceCreationSerial(),
         ResourceLifecycleForBacking(backing));
 
     if (createNative)
@@ -160,7 +160,7 @@ ShaderHandle DiligentGraphicsBackend::CreateShader(const ShaderDesc& desc)
         {},
         GraphicsResourceBacking::RegisteredOnly,
         {},
-        m_NextResourceCreationSerial++,
+        m_Runtime->AllocateResourceCreationSerial(),
         GraphicsResourceLifecycle::RegisteredOnly);
 
     if (createNative)
@@ -255,7 +255,7 @@ PipelineHandle DiligentGraphicsBackend::CreatePipeline(
         {},
         GraphicsResourceBacking::RegisteredOnly,
         {},
-        m_NextResourceCreationSerial++,
+        m_Runtime->AllocateResourceCreationSerial(),
         GraphicsResourceLifecycle::RegisteredOnly);
 
     if (createNative)
@@ -312,7 +312,7 @@ SamplerHandle DiligentGraphicsBackend::CreateSampler(const SamplerDesc& desc)
         {},
         backing,
         createNative ? NativeResourceOwnership{} : MakeNativeResourceOwnership(false),
-        m_NextResourceCreationSerial++,
+        m_Runtime->AllocateResourceCreationSerial(),
         ResourceLifecycleForBacking(backing));
 
     if (createNative)
@@ -471,6 +471,17 @@ HandleT DiligentGraphicsBackend::RecordSuccessfulCreate(HandleT handle) noexcept
         m_PeakLiveBytes = report.totalLiveBytes;
     }
     return handle;
+}
+
+::Diligent::ITexture* DiligentGraphicsBackend::ResolveNativeTexture(
+    TextureHandle handle) const noexcept
+{
+    const auto query = m_Textures.Query(handle, GraphicsResourceKind::Texture);
+    if (!query.valid || !query.nativeBacked || !m_NativeOwner)
+    {
+        return nullptr;
+    }
+    return m_NativeOwner->ResolveTexture(m_Textures.NativeToken(handle));
 }
 
 void DiligentGraphicsBackend::ReleaseResources() noexcept

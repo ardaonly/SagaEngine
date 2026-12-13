@@ -352,3 +352,75 @@ TEST(RenderGraphTextures, ReleaseDestroysEveryPooledTexture)
     EXPECT_EQ(executor.PooledTextureCount(), 0u);
     EXPECT_EQ(backend.destroyedTextures.size(), 1u);
 }
+
+namespace
+{
+
+Graphics::TextureHandle OwnedHandle(std::uint32_t index)
+{
+    Graphics::TextureHandle handle{};
+    handle.index = index;
+    handle.generation = 3u;
+    return handle;
+}
+
+} // namespace
+
+TEST(RenderGraphTextures, ImportedTextureCanBeReadWithoutAProducer)
+{
+    RG::RenderGraph graph;
+    const auto scene = graph.ImportTexture("hdr scene", OwnedHandle(42u));
+    ASSERT_NE(scene, RG::RGResourceId::kInvalid);
+    EXPECT_EQ(graph.ImportTexture("hdr scene again", OwnedHandle(42u)), scene);
+    graph.AddPass("tone map", {Read(scene)}, {}, [](RG::RGPassContext&) {});
+
+    EXPECT_TRUE(graph.Compile());
+    EXPECT_EQ(graph.ResourceCount(), 1u);
+    EXPECT_NE(graph.DumpLastCompile().find(
+                  "texture \"hdr scene\" imported=texture"),
+              std::string::npos);
+}
+
+TEST(RenderGraphTextures, ImportTextureRejectsInvalidAndRoutesTheSwapchain)
+{
+    RG::RenderGraph graph;
+    EXPECT_EQ(graph.ImportTexture("nothing", Graphics::TextureHandle{}),
+              RG::RGResourceId::kInvalid);
+    const auto swapchain =
+        graph.ImportTexture("back buffer", Graphics::SwapchainTextureHandle());
+    EXPECT_EQ(swapchain, graph.ImportSwapchain());
+    EXPECT_EQ(graph.ResourceCount(), 1u);
+
+    auto otherGeneration = OwnedHandle(42u);
+    const auto first = graph.ImportTexture("a", OwnedHandle(42u));
+    otherGeneration.generation = 4u;
+    EXPECT_NE(graph.ImportTexture("b", otherGeneration), first);
+}
+
+TEST(RenderGraphTextures, ExecutorHandsImportedTextureToPassesWithoutPooling)
+{
+    RG::RenderGraph graph;
+    RG::RenderGraphFrameExecutor executor;
+    RecordingGraphicsBackend backend;
+    const auto scene = graph.ImportTexture("hdr scene", OwnedHandle(42u));
+    const auto swapchain = graph.ImportSwapchain();
+    Graphics::TextureHandle seen{};
+    graph.AddPass("tone map",
+                  {Read(scene)},
+                  {Write(swapchain)},
+                  [&](RG::RGPassContext& context)
+                  { seen = context.Texture(scene); });
+
+    ASSERT_TRUE(graph.Compile());
+    for (int i = 0; i < 5; ++i)
+    {
+        ASSERT_TRUE(executor.Execute(graph, backend).submitted);
+    }
+
+    EXPECT_EQ(seen.index, 42u);
+    EXPECT_EQ(seen.generation, 3u);
+    EXPECT_TRUE(backend.createdTextures.empty());
+    EXPECT_EQ(executor.PooledTextureCount(), 0u);
+    executor.ReleasePooledTextures(backend);
+    EXPECT_TRUE(backend.destroyedTextures.empty());
+}

@@ -90,7 +90,10 @@ RGFrameExecutionResult RenderGraphFrameExecutor::Execute(
         return result;
     }
 
-    backend.BeginFrame();
+    if (!desc.frameAlreadyOpen)
+    {
+        backend.BeginFrame();
+    }
     m_commands.Reset();
     graph.Execute(m_commands, m_resources);
     const auto& execution = graph.GetLastExecutionSnapshot();
@@ -102,7 +105,10 @@ RGFrameExecutionResult RenderGraphFrameExecutor::Execute(
     // the frame is submitted then.
     const bool closed = execution.executed && m_commands.Close();
     const bool submitted = closed && backend.Submit(m_commands);
-    backend.EndFrame();
+    if (!desc.frameAlreadyOpen)
+    {
+        backend.EndFrame();
+    }
 
     const auto commandDiagnostics = m_commands.Diagnostics();
     result.rejectedCommandCount = commandDiagnostics.rejectedCommandCount;
@@ -174,6 +180,11 @@ RGResourceId RenderGraphFrameExecutor::ResolveTextures(
     auto failed = RGResourceId::kInvalid;
     for (const auto& use : m_textureUses)
     {
+        if (use.importedTexture.IsValid())
+        {
+            m_resources.SetTexture(use.id, use.importedTexture);
+            continue;
+        }
         const auto texture = use.importedSwapchain
                                  ? backend.GetSwapchainTexture()
                                  : AcquireTexture(use, extent, backend);

@@ -270,4 +270,18 @@ bool EnsureShadowFallback(DiligentBackendState& impl, Diligent::IDeviceContext* 
 
 // ─── Frame lifecycle ─────────────────────────────────────────────────
 
+void ReleaseHdrTarget(DiligentBackendState& impl) noexcept
+{
+    auto& target = impl.hdrTarget;
+    ForgetToneMapInput(impl);
+    if (impl.graphics)
+    {
+        if (target.color.IsValid())
+            impl.graphics->DestroyTexture(target.color);
+        if (target.depth.IsValid())
+            impl.graphics->DestroyTexture(target.depth);
+    }
+    target = {};
+}
+
 } // namespace SagaEngine::Render::Backend

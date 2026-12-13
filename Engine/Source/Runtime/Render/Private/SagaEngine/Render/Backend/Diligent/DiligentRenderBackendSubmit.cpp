@@ -9,7 +9,8 @@
 ///   2. WriteFrameConstants — camera, lights, environment (once per Submit).
 ///   3. RenderShadowPass    — directional shadow map, fitted to the camera.
 ///   4. RenderScenePass     — opaque, sky, transparent into the view target.
-///   5. RenderToneMapPass   — HDR target to back buffer (only when HDR is on).
+///   5. RenderFrameGraph    — the render graph: tone mapping from the HDR
+///                            target to the back buffer (only when HDR is on).
 ///
 /// The quality settings (impl.quality.applied) decide whether the shadow
 /// pass runs, the map size, its reach, the filter width and the size of
@@ -532,41 +533,41 @@ bool EnsureShadowMap(Impl& impl, std::uint32_t resolution)
 
 bool EnsureHdrTarget(Impl& impl, std::uint32_t width, std::uint32_t height)
 {
-    using namespace Diligent;
     auto& target = impl.hdrTarget;
-    if (target.color && target.width == width && target.height == height)
+    if (target.color.IsValid() && target.width == width && target.height == height)
         return true;
-    target = {};
+    ReleaseHdrTarget(impl);
+    if (!impl.graphics)
+        return false;
 
-    TextureDesc colorDesc;
-    colorDesc.Name      = "HdrSceneColor";
-    colorDesc.Type      = RESOURCE_DIM_TEX_2D;
-    colorDesc.Width     = width;
-    colorDesc.Height    = height;
-    colorDesc.MipLevels = 1;
-    colorDesc.Format    = target.colorFormat;
-    colorDesc.BindFlags = BIND_RENDER_TARGET | BIND_SHADER_RESOURCE;
-    colorDesc.Usage     = USAGE_DEFAULT;
-    impl.runtime->Device()->CreateTexture(colorDesc, nullptr, &target.color);
+    // Made on the graphics adapter so the render graph can read the scene.
+    Gfx::TextureDesc colorDesc;
+    colorDesc.debugName = "HdrSceneColor";
+    colorDesc.width = width;
+    colorDesc.height = height;
+    colorDesc.format = Gfx::ResourceFormat::Rgba16Float;
+    colorDesc.usage = Gfx::TextureUsageFlags::RenderTarget | Gfx::TextureUsageFlags::Sampled;
+    target.color = impl.graphics->CreateTexture(colorDesc);
 
-    TextureDesc depthDesc = colorDesc;
-    depthDesc.Name      = "HdrSceneDepth";
-    depthDesc.Format    = target.depthFormat;
-    depthDesc.BindFlags = BIND_DEPTH_STENCIL;
-    impl.runtime->Device()->CreateTexture(depthDesc, nullptr, &target.depth);
+    Gfx::TextureDesc depthDesc = colorDesc;
+    depthDesc.debugName = "HdrSceneDepth";
+    depthDesc.format = Gfx::ResourceFormat::Depth32Float;
+    depthDesc.usage = Gfx::TextureUsageFlags::DepthStencil;
+    target.depth = impl.graphics->CreateTexture(depthDesc);
 
-    if (!target.color || !target.depth)
+    auto* color = impl.graphics->ResolveNativeTexture(target.color);
+    auto* depth = impl.graphics->ResolveNativeTexture(target.depth);
+    target.rtv = color ? color->GetDefaultView(Diligent::TEXTURE_VIEW_RENDER_TARGET) : nullptr;
+    target.dsv = depth ? depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
+    if (!target.rtv || !target.dsv)
     {
         LOG_CAT_ERROR(Render, "Submit: failed to create HDR scene target, rendering LDR");
-        target = {};
+        ReleaseHdrTarget(impl);
         return false;
     }
-    target.rtv = target.color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
-    target.srv = target.color->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
-    target.dsv = target.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
     target.width  = width;
     target.height = height;
-    return target.rtv && target.srv && target.dsv;
+    return true;
 }
 
 const FullscreenPipelineEntry* FindOrCreateFullscreen(
@@ -823,42 +824,28 @@ void RenderSky(Impl& impl, Diligent::IDeviceContext* ctx, const SceneTarget& tar
     ++impl.currentFrameDiagnostics.skyPassExecuted;
 }
 
-void RenderToneMapPass(Impl& impl,
-                       Diligent::IDeviceContext* ctx,
-                       const Scene::PostProcessData& post)
+/// Runs the passes that already moved into the render graph, after the
+/// native passes above have drawn the scene.
+void RenderFrameGraph(Impl& impl, const Scene::PostProcessData& post)
 {
-    SAGA_PROFILE_BLOCK("Render::ToneMapPass");
-    BindBackBuffer(impl, ctx);
+    auto& graph = impl.frameGraph;
+    graph.Clear();
+    if (!AddToneMapPass(impl, post))
+        return;
+    if (!graph.Compile())
     {
-        Diligent::MapHelper<GpuFloat4> params(
-            ctx, impl.postCB, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD);
-        *params = F4(std::max(post.exposure, 0.0f), static_cast<float>(post.toneMapper),
-                     0.0f, 0.0f);
+        LOG_CAT_ERROR(Render, "Submit: frame graph did not compile");
+        return;
     }
 
-    const auto& scDesc = impl.runtime->SwapChain()->GetDesc();
-    const FullscreenConstantBinding constants[] = {{"PostCB", impl.postCB.RawPtr()}};
-    FullscreenPipelineDesc desc{};
-    desc.name          = "ToneMapPSO";
-    desc.vs            = impl.shaders.fullscreenVS;
-    desc.ps            = impl.shaders.toneMapPS;
-    desc.colorFormat   = scDesc.ColorBufferFormat;
-    desc.depthFormat   = scDesc.DepthBufferFormat;
-    desc.blend         = FullscreenBlend::AlphaOver;
-    desc.textureName   = "g_HdrScene";
-    desc.constants     = constants;
-    desc.constantCount = 1;
-    const auto* entry = FindOrCreateFullscreen(
-        impl.toneMapPipelines, *impl.runtime->Device(), desc);
-    if (!entry)
+    RG::RGFrameExecutionDesc desc{};
+    desc.frameAlreadyOpen = true;
+    const auto result = impl.graphExecutor.Execute(graph, *impl.graphics, desc);
+    if (!result.submitted)
+    {
+        LOG_CAT_ERROR(Render, "Submit: frame graph was not submitted");
         return;
-
-    if (auto* var = entry->srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_HdrScene"))
-        var->Set(impl.hdrTarget.srv);
-    ctx->SetPipelineState(entry->pso);
-    ctx->CommitShaderResources(entry->srb, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    Diligent::DrawAttribs draw{3, Diligent::DRAW_FLAG_NONE};
-    ctx->Draw(draw);
+    }
     ++impl.currentFrameDiagnostics.toneMapPassExecuted;
 }
 
@@ -962,7 +949,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
 
     if (target.hdr)
     {
-        auto* rtv = impl.hdrTarget.rtv.RawPtr();
+        auto* rtv = impl.hdrTarget.rtv;
         ctx->SetRenderTargets(1, &rtv, impl.hdrTarget.dsv,
                               Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         constexpr float kTransparent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -986,7 +973,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     }
 
     if (target.hdr)
-        RenderToneMapPass(impl, ctx, env.post);
+        RenderFrameGraph(impl, env.post);
 }
 
 } // namespace SagaEngine::Render::Backend

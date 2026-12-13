@@ -91,7 +91,7 @@ BindingLayoutHandle DiligentGraphicsBackend::CreateBindingLayout(
         {},
         GraphicsResourceBacking::RegisteredOnly,
         {},
-        m_NextResourceCreationSerial++,
+        m_Runtime->AllocateResourceCreationSerial(),
         GraphicsResourceLifecycle::RegisteredOnly);
 
     auto compiled = CompileDiligentBindingLayout(handle, normalized);
@@ -147,7 +147,7 @@ BindingSetHandle DiligentGraphicsBackend::CreateBindingSet(
         {},
         GraphicsResourceBacking::RegisteredOnly,
         {},
-        m_NextResourceCreationSerial++,
+        m_Runtime->AllocateResourceCreationSerial(),
         GraphicsResourceLifecycle::RegisteredOnly);
 
     const auto compiledLayoutIt = m_CompiledBindingLayouts.find(

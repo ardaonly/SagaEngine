@@ -36,27 +36,6 @@ void SetDiagnostic(std::string* out, const char* message)
 constexpr std::uint64_t kMaxM4NativeTextureBytes =
     256ull * 1024ull * 1024ull;
 
-[[nodiscard]] constexpr std::uint64_t BytesPerPixel(
-    Gfx::ResourceFormat format) noexcept
-{
-    switch (format)
-    {
-    case Gfx::ResourceFormat::Rgba8Unorm:
-    case Gfx::ResourceFormat::Rgba8UnormSrgb:
-    case Gfx::ResourceFormat::Bgra8Unorm:
-    case Gfx::ResourceFormat::Depth24Stencil8:
-    case Gfx::ResourceFormat::Depth32Float:
-        return 4u;
-    case Gfx::ResourceFormat::Rgba16Float:
-        return 8u;
-    case Gfx::ResourceFormat::Rgba32Float:
-        return 16u;
-    case Gfx::ResourceFormat::Unknown:
-    default:
-        return 0u;
-    }
-}
-
 struct Rgba8MipLevel
 {
     std::uint32_t width = 0;
@@ -311,6 +290,8 @@ Diligent::TEXTURE_FORMAT ToNativeTextureFormat(
         return TEX_FORMAT_RGBA8_UNORM_SRGB;
     case Gfx::ResourceFormat::Bgra8Unorm:
         return TEX_FORMAT_BGRA8_UNORM;
+    case Gfx::ResourceFormat::Bgra8UnormSrgb:
+        return TEX_FORMAT_BGRA8_UNORM_SRGB;
     case Gfx::ResourceFormat::Depth24Stencil8:
         return TEX_FORMAT_D24_UNORM_S8_UINT;
     case Gfx::ResourceFormat::Depth32Float:
@@ -322,6 +303,33 @@ Diligent::TEXTURE_FORMAT ToNativeTextureFormat(
     case Gfx::ResourceFormat::Unknown:
     default:
         return TEX_FORMAT_UNKNOWN;
+    }
+}
+
+Gfx::ResourceFormat FromNativeTextureFormat(
+    Diligent::TEXTURE_FORMAT format) noexcept
+{
+    using namespace Diligent;
+    switch (format)
+    {
+    case TEX_FORMAT_RGBA8_UNORM:
+        return Gfx::ResourceFormat::Rgba8Unorm;
+    case TEX_FORMAT_RGBA8_UNORM_SRGB:
+        return Gfx::ResourceFormat::Rgba8UnormSrgb;
+    case TEX_FORMAT_BGRA8_UNORM:
+        return Gfx::ResourceFormat::Bgra8Unorm;
+    case TEX_FORMAT_BGRA8_UNORM_SRGB:
+        return Gfx::ResourceFormat::Bgra8UnormSrgb;
+    case TEX_FORMAT_D24_UNORM_S8_UINT:
+        return Gfx::ResourceFormat::Depth24Stencil8;
+    case TEX_FORMAT_D32_FLOAT:
+        return Gfx::ResourceFormat::Depth32Float;
+    case TEX_FORMAT_RGBA16_FLOAT:
+        return Gfx::ResourceFormat::Rgba16Float;
+    case TEX_FORMAT_RGBA32_FLOAT:
+        return Gfx::ResourceFormat::Rgba32Float;
+    default:
+        return Gfx::ResourceFormat::Unknown;
     }
 }
 

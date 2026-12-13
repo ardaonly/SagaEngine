@@ -344,3 +344,28 @@ TEST(RenderGraphValidation, FrameCountsCommandsThePassesGotWrong)
     const auto second = executor.Execute(graph, backend);
     EXPECT_EQ(second.rejectedCommandCount, 0u);
 }
+
+TEST(RenderGraphValidation, FrameExecutorCanRecordIntoAFrameTheCallerOpened)
+{
+    RG::RenderGraph graph;
+    RG::RenderGraphFrameExecutor executor;
+    RecordingGraphicsBackend backend;
+    const auto color = graph.AddTexture(TextureDesc());
+    graph.AddPass("write",
+                  {},
+                  {Write(color)},
+                  [&backend](RG::RGPassContext&)
+                  { backend.events.push_back("pass"); });
+    ASSERT_TRUE(graph.Compile());
+
+    RG::RGFrameExecutionDesc desc;
+    desc.frameAlreadyOpen = true;
+    const auto result = executor.Execute(graph, backend, desc);
+
+    EXPECT_TRUE(result.submitted);
+    EXPECT_EQ(backend.beginFrameCalls, 0u);
+    EXPECT_EQ(backend.endFrameCalls, 0u);
+    EXPECT_EQ(backend.submitCalls, 1u);
+    EXPECT_EQ(backend.events,
+              (std::vector<std::string>{"pass", "submit"}));
+}

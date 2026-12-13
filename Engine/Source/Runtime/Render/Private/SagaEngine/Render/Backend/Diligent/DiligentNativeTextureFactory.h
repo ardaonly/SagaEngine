@@ -33,6 +33,11 @@ struct DiligentNativeTexture
 [[nodiscard]] Diligent::TEXTURE_FORMAT ToNativeTextureFormat(
     Graphics::ResourceFormat format) noexcept;
 
+/// The inverse of ToNativeTextureFormat; Unknown for a format SagaGraphics
+/// has no name for.
+[[nodiscard]] Graphics::ResourceFormat FromNativeTextureFormat(
+    Diligent::TEXTURE_FORMAT format) noexcept;
+
 /// Creates a sampled image from data (with its mip chain), or an empty render
 /// pass target. On failure the texture is empty and `diagnostic` says why.
 [[nodiscard]] DiligentNativeTexture CreateNativeTexture(

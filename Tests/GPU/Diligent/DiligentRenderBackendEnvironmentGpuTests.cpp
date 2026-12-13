@@ -6,6 +6,9 @@
 
 #include "DiligentGpuTestFixture.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <vector>
 
 using namespace SagaEngine::Render::Backend;
@@ -28,6 +31,76 @@ struct LitQuadScene
 {
     return SagaTests::Render::AverageRegionLuminance(
         capture, capture.width / 2u, capture.height / 2u, radius);
+}
+
+using Rgb = std::array<float, 3>;
+
+[[nodiscard]] float LinearToSrgb(float c)
+{
+    c = std::clamp(c, 0.0f, 1.0f);
+    return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+}
+
+[[nodiscard]] Rgb CpuAces(Rgb x)
+{
+    for (auto& c : x)
+        c = std::clamp((c * (2.51f * c + 0.03f)) / (c * (2.43f * c + 0.59f) + 0.14f), 0.0f, 1.0f);
+    return x;
+}
+
+/// Row vector times a row-major 3x3, as HLSL mul(vector, matrix) reads it.
+[[nodiscard]] Rgb MulRow(const Rgb& v, const float (&m)[3][3])
+{
+    Rgb out{};
+    for (int j = 0; j < 3; ++j)
+        out[j] = v[0] * m[0][j] + v[1] * m[1][j] + v[2] * m[2][j];
+    return out;
+}
+
+[[nodiscard]] Rgb CpuAgx(Rgb color)
+{
+    constexpr float inset[3][3] = {{0.842479062253094f, 0.0423282422610123f, 0.0423756549057051f},
+                                   {0.0784335999999992f, 0.878468636469772f, 0.0784336f},
+                                   {0.0792237451477643f, 0.0791661274605434f, 0.879142973793104f}};
+    constexpr float outset[3][3] = {
+        {1.19687900512017f, -0.0528968517574562f, -0.0529716355144438f},
+        {-0.0980208811401368f, 1.15190312990417f, -0.0980434501171241f},
+        {-0.0990297440797205f, -0.0989611768448433f, 1.15107367264116f}};
+    constexpr float minEv = -12.47393f;
+    constexpr float maxEv = 4.026069f;
+
+    for (auto& c : color)
+        c = std::max(c, 1e-10f);
+    Rgb v = MulRow(color, inset);
+    for (auto& c : v)
+    {
+        c = (std::clamp(std::log2(c), minEv, maxEv) - minEv) / (maxEv - minEv);
+        const float c2 = c * c;
+        const float c4 = c2 * c2;
+        c = 15.5f * c4 * c2 - 40.14f * c4 * c + 31.96f * c4 - 6.868f * c2 * c + 0.4298f * c2 +
+            0.1191f * c - 0.00232f;
+    }
+    v = MulRow(v, outset);
+    for (auto& c : v)
+        c = std::pow(std::max(c, 0.0f), 2.2f);
+    return v;
+}
+
+/// The pixel the tone map pass should write for an unlit albedo, worked out
+/// on the CPU from the same curves the shader uses. The solid test texture
+/// is linear, so its bytes reach the HDR target as they are.
+[[nodiscard]] SagaTests::Render::Rgba8 ExpectedToneMapped(SagaTests::Render::Rgba8 albedo,
+                                                          ToneMapper toneMapper,
+                                                          float exposure)
+{
+    Rgb hdr{albedo.r / 255.0f * exposure,
+            albedo.g / 255.0f * exposure,
+            albedo.b / 255.0f * exposure};
+    const Rgb ldr = toneMapper == ToneMapper::AgX ? CpuAgx(hdr) : CpuAces(hdr);
+    const auto toByte = [](float c) {
+        return static_cast<std::uint8_t>(std::lround(LinearToSrgb(c) * 255.0f));
+    };
+    return {toByte(ldr[0]), toByte(ldr[1]), toByte(ldr[2]), 255u};
 }
 
 } // namespace
@@ -125,6 +198,42 @@ TEST_F(DiligentEnvironmentGPU, ExposureScalesToneMappedBrightness)
     const float dark = CenterLuminance(RenderAndCapture(camera, view));
     const float bright = CenterLuminance(RenderAndCapture(camera, brightView));
     EXPECT_GT(bright, dark + 60.0f);
+    Destroy(scene);
+}
+
+TEST_F(DiligentEnvironmentGPU, ToneMapPassMatchesTheCurvesWorkedOutOnTheCpu)
+{
+    // The tone map runs as a render graph pass. This pins its output to the
+    // curves themselves, so moving the pass again cannot shift a colour.
+    constexpr SagaTests::Render::Rgba8 kAlbedo{200u, 120u, 40u, 255u};
+    const auto scene = CreateQuad(405u, kAlbedo, EngineRender::OpaqueShadingModel::Unlit);
+    const auto camera = SagaTests::Render::MakeCamera();
+
+    struct Case
+    {
+        ToneMapper toneMapper;
+        float exposure;
+    };
+    for (const Case c : {Case{ToneMapper::Aces, 1.0f},
+                         Case{ToneMapper::Aces, 3.0f},
+                         Case{ToneMapper::AgX, 1.0f},
+                         Case{ToneMapper::AgX, 0.5f}})
+    {
+        auto view = MakeSingleDrawView(scene.mesh, scene.material);
+        view.environment.post.toneMapper = c.toneMapper;
+        view.environment.post.exposure = c.exposure;
+
+        const auto capture = RenderAndCapture(camera, view);
+        EXPECT_EQ(m_Backend.LastFrameDiagnostics().toneMapPassExecuted, 1u);
+        const auto expected = ExpectedToneMapped(kAlbedo, c.toneMapper, c.exposure);
+        const auto actual = SagaTests::Render::PixelAt(capture,
+                                                       capture.width / 2u,
+                                                       capture.height / 2u);
+        EXPECT_TRUE(SagaTests::Render::ColorNear(actual, expected, 2))
+            << "tone mapper " << static_cast<int>(c.toneMapper) << " exposure " << c.exposure
+            << ": got " << int(actual.r) << "," << int(actual.g) << "," << int(actual.b)
+            << " expected " << int(expected.r) << "," << int(expected.g) << "," << int(expected.b);
+    }
     Destroy(scene);
 }
 

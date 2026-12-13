@@ -29,6 +29,9 @@ enum class ResourceFormat : std::uint8_t
     Rgba32Float,
     Depth24Stencil8,
     Depth32Float,
+    // Appended so the values above keep their numbers. Swapchains that
+    // present in BGRA order with sRGB encoding report this format.
+    Bgra8UnormSrgb,
 };
 
 enum class TextureDimension : std::uint8_t
@@ -163,6 +166,49 @@ struct GraphicsResourceQueryResult
 [[nodiscard]] constexpr bool IsColorFormat(ResourceFormat format) noexcept
 {
     return format != ResourceFormat::Unknown && !IsDepthFormat(format);
+}
+
+/// True for every format SagaGraphics names; false for Unknown and for values
+/// outside the enum.
+[[nodiscard]] constexpr bool IsKnownFormat(ResourceFormat format) noexcept
+{
+    switch (format)
+    {
+    case ResourceFormat::Rgba8Unorm:
+    case ResourceFormat::Rgba8UnormSrgb:
+    case ResourceFormat::Bgra8Unorm:
+    case ResourceFormat::Bgra8UnormSrgb:
+    case ResourceFormat::Rgba16Float:
+    case ResourceFormat::Rgba32Float:
+    case ResourceFormat::Depth24Stencil8:
+    case ResourceFormat::Depth32Float:
+        return true;
+    case ResourceFormat::Unknown:
+    default:
+        return false;
+    }
+}
+
+/// Bytes one texel takes; 0 for Unknown and for values outside the enum.
+[[nodiscard]] constexpr std::uint64_t BytesPerPixel(ResourceFormat format) noexcept
+{
+    switch (format)
+    {
+    case ResourceFormat::Rgba8Unorm:
+    case ResourceFormat::Rgba8UnormSrgb:
+    case ResourceFormat::Bgra8Unorm:
+    case ResourceFormat::Bgra8UnormSrgb:
+    case ResourceFormat::Depth24Stencil8:
+    case ResourceFormat::Depth32Float:
+        return 4u;
+    case ResourceFormat::Rgba16Float:
+        return 8u;
+    case ResourceFormat::Rgba32Float:
+        return 16u;
+    case ResourceFormat::Unknown:
+    default:
+        return 0u;
+    }
 }
 
 /// True when the texture can be a render pass target.

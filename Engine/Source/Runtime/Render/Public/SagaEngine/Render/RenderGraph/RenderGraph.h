@@ -77,6 +77,9 @@ struct RGTextureUse
     RGTextureDesc desc{};
     /// The swapchain image imported with RenderGraph::ImportSwapchain.
     bool importedSwapchain = false;
+    /// The texture handed in with RenderGraph::ImportTexture; invalid for
+    /// every other resource.
+    Graphics::TextureHandle importedTexture{};
     /// Some compiled pass lists the texture as an input.
     bool read = false;
 };
@@ -101,6 +104,15 @@ public:
     /// resources it exists before any pass, so a pass may read it without a
     /// producer. Calling it again in the same graph returns the same id.
     [[nodiscard]] RGResourceId ImportSwapchain();
+
+    /// A texture the caller owns and fills outside the graph, for example
+    /// one that passes not yet in the graph draw into. Like the swapchain it
+    /// may be read without a producer, and the frame executor neither
+    /// creates nor destroys it. Importing the same texture again in the same
+    /// graph returns the same id, the swapchain handle is the same as
+    /// ImportSwapchain, and an invalid handle returns kInvalid.
+    [[nodiscard]] RGResourceId ImportTexture(const std::string& debugName,
+                                             Graphics::TextureHandle texture);
 
     /// Add a pass. The execute callback will be invoked at the right time.
     void AddPass(const std::string& name,
@@ -176,6 +188,7 @@ private:
         Texture = 0,
         Buffer,
         ImportedSwapchain,
+        ImportedTexture,
     };
 
     struct ResourceRecord
@@ -184,6 +197,7 @@ private:
         ResourceRecordKind kind = ResourceRecordKind::Texture;
         std::uint32_t descIndex = 0;
         std::string debugName;
+        Graphics::TextureHandle imported{};
     };
 
     [[nodiscard]] std::vector<RGDiagnostic> ValidateGraph() const;

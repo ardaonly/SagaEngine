@@ -84,7 +84,6 @@ bool CompileSceneShaders(Diligent::IRenderDevice& device, SceneShaders& shaders)
         {std::addressof(shaders.shadowAlphaPS),  {SHADER_TYPE_PIXEL,  "Shadow Alpha PS", common + kShadowAlphaPSBody}},
         {std::addressof(shaders.fullscreenVS),   {SHADER_TYPE_VERTEX, "Fullscreen VS", kFullscreenVS}},
         {std::addressof(shaders.skyPS),          {SHADER_TYPE_PIXEL,  "Sky PS", common + kSkyPSBody}},
-        {std::addressof(shaders.toneMapPS),      {SHADER_TYPE_PIXEL,  "Tone Map PS", kToneMapPS}},
     };
 
     for (const auto& target : targets)
@@ -95,6 +94,16 @@ bool CompileSceneShaders(Diligent::IRenderDevice& device, SceneShaders& shaders)
     }
     LOG_CAT_DEBUG(Render, "Scene shaders compiled OK");
     return true;
+}
+
+const char* FullscreenVertexShaderSource() noexcept
+{
+    return kFullscreenVS;
+}
+
+const char* ToneMapPixelShaderSource() noexcept
+{
+    return kToneMapPS;
 }
 
 SceneBindingVariables LookupSceneBindingVariables(

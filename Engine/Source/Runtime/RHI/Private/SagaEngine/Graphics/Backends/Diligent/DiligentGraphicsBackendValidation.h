@@ -15,17 +15,6 @@
 namespace SagaEngine::Graphics::Backends::Diligent
 {
 
-[[nodiscard]] constexpr bool IsKnownFormat(ResourceFormat format) noexcept
-{
-    return format == ResourceFormat::Rgba8Unorm ||
-           format == ResourceFormat::Rgba8UnormSrgb ||
-           format == ResourceFormat::Bgra8Unorm ||
-           format == ResourceFormat::Rgba16Float ||
-           format == ResourceFormat::Rgba32Float ||
-           format == ResourceFormat::Depth24Stencil8 ||
-           format == ResourceFormat::Depth32Float;
-}
-
 /// Native textures are either sampled RGBA8 images with data, or render pass
 /// targets (color, optionally sampled, or depth) that start without data.
 [[nodiscard]] constexpr bool IsValidTextureDesc(
@@ -116,27 +105,6 @@ namespace SagaEngine::Graphics::Backends::Diligent
            IsValidAddressMode(desc.addressU) &&
            IsValidAddressMode(desc.addressV) &&
            IsValidAddressMode(desc.addressW);
-}
-
-[[nodiscard]] constexpr std::uint64_t BytesPerPixel(
-    ResourceFormat format) noexcept
-{
-    switch (format)
-    {
-    case ResourceFormat::Rgba8Unorm:
-    case ResourceFormat::Rgba8UnormSrgb:
-    case ResourceFormat::Bgra8Unorm:
-    case ResourceFormat::Depth24Stencil8:
-    case ResourceFormat::Depth32Float:
-        return 4u;
-    case ResourceFormat::Rgba16Float:
-        return 8u;
-    case ResourceFormat::Rgba32Float:
-        return 16u;
-    case ResourceFormat::Unknown:
-    default:
-        return 0u;
-    }
 }
 
 [[nodiscard]] constexpr std::uint64_t EstimateTextureBytes(

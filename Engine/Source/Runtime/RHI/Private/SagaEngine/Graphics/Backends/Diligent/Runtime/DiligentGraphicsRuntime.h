@@ -166,12 +166,21 @@ public:
     [[nodiscard]] DiligentConstantUploadRing& Constants() noexcept;
     [[nodiscard]] const DiligentConstantUploadRing& Constants() const noexcept;
 
+    /// Next creation serial for a graphics resource. Every graphics adapter on
+    /// this runtime takes its serials here, so the binding cache the adapters
+    /// share never mixes up two resources that got the same handle.
+    [[nodiscard]] std::uint64_t AllocateResourceCreationSerial() noexcept
+    {
+        return m_nextResourceCreationSerial++;
+    }
+
 private:
     struct NativeState;
     std::unique_ptr<NativeState> m_native;
     std::vector<std::uint32_t> m_slotGenerations;
     FrameToken m_lastToken{};
     DiligentConstantUploadRing m_constants;
+    std::uint64_t m_nextResourceCreationSerial = 1;
 };
 
 } // namespace SagaEngine::Graphics::Backends::Diligent::Runtime

@@ -487,14 +487,16 @@ float4 main(in FullscreenOutput In) : SV_Target
 
 // ─── Tone mapping ───────────────────────────────────────────────────
 
+// Runs on the graphics adapter, so its bindings follow SagaGraphics names:
+// texture slot 0 with its sampler in slot 1, inline constants in slot 2.
 static constexpr char kToneMapPS[] = R"(
-cbuffer PostCB
+cbuffer SagaConstants2
 {
     float4 g_Post; // x exposure, y tone mapper (1 ACES, 2 AgX)
 };
 
-Texture2D    g_HdrScene;
-SamplerState g_HdrScene_sampler;
+Texture2D    g_Albedo;
+SamplerState g_Albedo_sampler;
 
 struct FullscreenOutput
 {
@@ -539,7 +541,7 @@ float3 ToneMapAgx(float3 color)
 
 float4 main(in FullscreenOutput In) : SV_Target
 {
-    float4 hdr = g_HdrScene.SampleLevel(g_HdrScene_sampler, In.UV, 0);
+    float4 hdr = g_Albedo.SampleLevel(g_Albedo_sampler, In.UV, 0);
     float3 color = max(hdr.rgb, 0.0) * g_Post.x;
     if (g_Post.y > 1.5)
         color = ToneMapAgx(color);

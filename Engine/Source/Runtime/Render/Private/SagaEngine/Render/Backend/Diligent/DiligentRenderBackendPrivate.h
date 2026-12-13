@@ -5,6 +5,7 @@
 #pragma once
 
 #include "SagaEngine/Core/Log/LogCategories.h"
+#include "SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackend.h"
 #include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameCapture.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameSlotTracker.h"
@@ -17,6 +18,8 @@
 #include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
 #include "SagaEngine/Render/Materials/Material.h"
 #include "SagaEngine/Render/Materials/MeshAsset.h"
+#include "SagaEngine/Render/RenderGraph/RenderGraph.h"
+#include "SagaEngine/Render/RenderGraph/RenderGraphFrameExecutor.h"
 
 #include <algorithm>
 #include <array>
@@ -71,6 +74,7 @@ namespace SagaEngine::Render::Backend
 {
 
 namespace Gfx = ::SagaEngine::Graphics;
+namespace GfxDiligent = ::SagaEngine::Graphics::Backends::Diligent;
 namespace DiligentRuntime = ::SagaEngine::Graphics::Backends::Diligent::Runtime;
 
 struct MeshGPU
@@ -171,18 +175,41 @@ struct ShadowResources
     std::uint32_t recreationCount = 0;
 };
 
-/// Floating-point scene target used while a tone mapper is active.
+/// Floating-point scene target used while a tone mapper is active. The
+/// textures belong to the graphics adapter, so the render graph can read
+/// them. The views are borrowed for the scene passes that still draw with
+/// the device context (migration debt, see DiligentGraphicsBackend::
+/// ResolveNativeTexture).
 struct HdrSceneTarget
 {
-    Diligent::RefCntAutoPtr<Diligent::ITexture>     color;
-    Diligent::RefCntAutoPtr<Diligent::ITextureView> rtv;
-    Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
-    Diligent::RefCntAutoPtr<Diligent::ITexture>     depth;
-    Diligent::RefCntAutoPtr<Diligent::ITextureView> dsv;
+    Gfx::TextureHandle color{};
+    Gfx::TextureHandle depth{};
+    Diligent::ITextureView* rtv = nullptr;
+    Diligent::ITextureView* dsv = nullptr;
     Diligent::TEXTURE_FORMAT colorFormat = Diligent::TEX_FORMAT_RGBA16_FLOAT;
     Diligent::TEXTURE_FORMAT depthFormat = Diligent::TEX_FORMAT_D32_FLOAT;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+};
+
+/// Graphics adapter objects of the tone map pass. The pipelines follow the
+/// back buffer formats; the binding set follows the HDR scene texture.
+struct ToneMapResources
+{
+    struct Pipeline
+    {
+        Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
+        Gfx::ResourceFormat depthFormat = Gfx::ResourceFormat::Unknown;
+        Gfx::PipelineHandle handle{};
+    };
+
+    Gfx::ShaderHandle vertexShader{};
+    Gfx::ShaderHandle pixelShader{};
+    Gfx::SamplerHandle sampler{};
+    Gfx::BindingLayoutHandle layout{};
+    std::vector<Pipeline> pipelines;
+    Gfx::BindingSetHandle bindingSet{};
+    Gfx::TextureHandle boundScene{};
 };
 
 /// Compiled shader objects owned by the backend.
@@ -196,7 +223,6 @@ struct SceneShaders
     Diligent::RefCntAutoPtr<Diligent::IShader> shadowAlphaPS;
     Diligent::RefCntAutoPtr<Diligent::IShader> fullscreenVS;
     Diligent::RefCntAutoPtr<Diligent::IShader> skyPS;
-    Diligent::RefCntAutoPtr<Diligent::IShader> toneMapPS;
 
     [[nodiscard]] SceneShaderSet View() const noexcept
     {
@@ -229,16 +255,21 @@ struct DiligentBackendState
 {
     RenderBackendConfig                    config{};
     std::unique_ptr<DiligentRuntime::DiligentGraphicsRuntime> runtime;
+    /// The graphics adapter over `runtime`. Scene targets and every pass that
+    /// already moved into the render graph live here.
+    std::unique_ptr<GfxDiligent::DiligentGraphicsBackend> graphics;
+    /// Rebuilt every Submit from the passes that moved into it so far.
+    RG::RenderGraph frameGraph;
+    RG::RenderGraphFrameExecutor graphExecutor;
+    ToneMapResources toneMap{};
 
     Diligent::RefCntAutoPtr<Diligent::IBuffer> frameCB;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> objectCB;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> boneCB;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> postCB;
 
     SceneShaders       shaders;
     ScenePipelineCache scenePipelines;
     std::vector<FullscreenPipelineEntry> skyPipelines;
-    std::vector<FullscreenPipelineEntry> toneMapPipelines;
 
     std::unordered_map<World::MeshId, MeshGPU, MeshIdHash>             meshCache;
     std::unordered_map<World::MaterialId, MaterialGPU, MaterialIdHash> materialCache;
@@ -283,6 +314,11 @@ struct DiligentRenderBackend::Impl : DiligentBackendState
 [[nodiscard]] bool CompileSceneShaders(Diligent::IRenderDevice& device,
                                        SceneShaders& shaders);
 
+/// HLSL of the fullscreen triangle and of the tone map, for the shaders the
+/// graphics adapter compiles.
+[[nodiscard]] const char* FullscreenVertexShaderSource() noexcept;
+[[nodiscard]] const char* ToneMapPixelShaderSource() noexcept;
+
 /// Looks up the scene texture variables of a freshly created binding.
 [[nodiscard]] SceneBindingVariables LookupSceneBindingVariables(
     Diligent::IShaderResourceBinding* srb) noexcept;
@@ -292,5 +328,28 @@ struct DiligentRenderBackend::Impl : DiligentBackendState
 /// Creates the 1x1 depth map, cleared to the far plane, that stands in for
 /// the shadow map when none exists. Safe to call every frame.
 [[nodiscard]] bool EnsureShadowFallback(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
+
+/// Destroys the HDR scene target on the graphics adapter, and the tone map
+/// binding set that reads it.
+void ReleaseHdrTarget(DiligentBackendState& impl) noexcept;
+
+// ─── Render graph passes (DiligentToneMapPass.cpp) ─────────────────────
+
+/// Creates the tone map's shaders, sampler and binding layout on the
+/// graphics adapter. Pipelines and the binding set come when first needed.
+[[nodiscard]] bool CreateToneMapResources(DiligentBackendState& impl);
+
+/// Destroys every tone map object on the graphics adapter.
+void DestroyToneMapResources(DiligentBackendState& impl) noexcept;
+
+/// Drops the binding set that reads the HDR scene texture. Called before
+/// that texture is destroyed.
+void ForgetToneMapInput(DiligentBackendState& impl) noexcept;
+
+/// Adds the tone map pass to `impl.frameGraph`: the HDR scene texture in,
+/// the back buffer out, composited over what the back buffer holds.
+/// Returns false when the pass cannot be set up this frame.
+[[nodiscard]] bool AddToneMapPass(DiligentBackendState& impl,
+                                  const Scene::PostProcessData& post);
 
 } // namespace SagaEngine::Render::Backend

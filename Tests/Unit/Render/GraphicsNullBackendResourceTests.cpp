@@ -688,6 +688,26 @@ TEST(GraphicsNullBackendResources, AcceptsColorAndDepthRenderTargets)
     EXPECT_TRUE(backend.CreateTexture(depth).IsValid());
 }
 
+TEST(GraphicsNullBackendResources, AcceptsBgraSrgbForSwapchainShapedTargets)
+{
+    // Many swapchains present in BGRA order with sRGB encoding, so a pipeline
+    // that draws into the back buffer has to be able to name that format.
+    Graphics::NullGraphicsBackend backend;
+    ASSERT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+
+    auto pipeline = Graphics::PipelineDesc{};
+    pipeline.colorFormat = Graphics::ResourceFormat::Bgra8UnormSrgb;
+    EXPECT_TRUE(backend.CreatePipeline(pipeline).IsValid());
+
+    auto color = MakeTextureDesc();
+    color.format = Graphics::ResourceFormat::Bgra8UnormSrgb;
+    color.usage = Graphics::TextureUsageFlags::RenderTarget;
+    const auto texture = backend.CreateTexture(color);
+    ASSERT_TRUE(texture.IsValid());
+    // Four bytes a pixel, like the other 8-bit colour formats.
+    EXPECT_EQ(backend.GetResourceMemoryReport().totalLiveBytes, 64u);
+}
+
 TEST(GraphicsNullBackendResources, RejectsRenderTargetsThatDoNotFit)
 {
     Graphics::NullGraphicsBackend backend;
