@@ -434,5 +434,18 @@ function(saga_setup_distribution)
         FOLDER "Distribution"
     )
 
+    # Only what the product ships. The Product workflow builds this instead
+    # of everything, so it skips the ~100 test executables: those take most
+    # of a Windows build's time in linking, which no compiler cache speeds up.
+    add_custom_target(SagaProductBuild)
+    add_dependencies(SagaProductBuild ${_saga_product_distribution_targets})
+    foreach(_staged IN ITEMS SagaManagedToolRuntimeStage SagaNativeAotToolchainStage
+                             SagaScriptRuntimeBridge)
+        if(TARGET ${_staged})
+            add_dependencies(SagaProductBuild ${_staged})
+        endif()
+    endforeach()
+    set_target_properties(SagaProductBuild PROPERTIES FOLDER "Distribution")
+
     message(STATUS "SAGA distribution: ${SAGA_DISTRIBUTION_DIR}")
 endfunction()

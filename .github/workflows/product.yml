@@ -80,7 +80,8 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: scripts\build.ps1 -Jobs 4
+        # Only the shipped programs; the Tests workflow builds the tests.
+        run: scripts\build.ps1 -Jobs 4 -- --target SagaProductBuild
 
       - name: Check the executable reports VERSION
         shell: pwsh
@@ -165,7 +166,7 @@ jobs:
           # Sample evidence is a check, not part of the product: the Tests
           # workflow runs it as its own step.
           cmake --preset linux-gcc -DSAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE=OFF
-          cmake --build --preset linux-gcc --parallel 4
+          cmake --build --preset linux-gcc --parallel 4 --target SagaProductBuild
           build="build/RelWithDebInfo-$SAGA_ENGINE_VERSION"
           out="$("$build/bin/Saga" --version)"
           # Builds that are not releases add "-dev+<commit>" to the version.
