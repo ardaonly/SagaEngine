@@ -20,6 +20,7 @@
 #pragma once
 
 #include "SagaSandbox/UI/Panels/IDebugPanel.h"
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -79,7 +80,7 @@ public:
 private:
     // ── Internal render helpers ───────────────────────────────────────────────
 
-    void RenderMainMenuBar();
+    void RenderMainMenuBar(float dt);
     void RenderDockspace();
     void RenderFpsOverlay(float dt);
     void RenderAllPanels(float dt, uint64_t tick);
@@ -98,6 +99,9 @@ private:
     Mode                   m_mode = Mode::Expanded;
     bool                   m_showFpsOverlay = true;
     bool                   m_initialized  = false;
+    std::array<float, 80>  m_frameMs{};
+    int                    m_sampleCount = 0;
+    int                    m_nextSample = 0;
 };
 
 } // namespace SagaSandbox

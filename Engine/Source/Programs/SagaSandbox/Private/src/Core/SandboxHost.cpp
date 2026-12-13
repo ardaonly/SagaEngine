@@ -351,7 +351,20 @@ void SandboxHost::InitImGui()
             std::filesystem::path(m_config.debugFontPath), ec))
     {
         static const ImWchar glyphs[] = {0x20, 0xff, 0x11e, 0x11f, 0x130, 0x131, 0x15e, 0x15f, 0};
-        io.Fonts->AddFontFromFileTTF(m_config.debugFontPath.c_str(), 16.f, nullptr, glyphs);
+        // The atlas owns every face, including optional labels and headings.
+        const auto family = std::filesystem::path(m_config.debugFontPath).parent_path();
+        const auto add = [&](const std::filesystem::path& path, float size, const ImWchar* range)
+        {
+            return std::filesystem::is_regular_file(path, ec) &&
+                io.Fonts->AddFontFromFileTTF(path.string().c_str(), size, nullptr, range);
+        };
+        static const ImWchar numbers[] = {0x20, 0x7e, 0};
+        const auto inter = family.parent_path() / "Inter";
+        if (add(m_config.debugFontPath, 16.f, glyphs) &&
+            add(m_config.debugFontPath, 31.f, numbers) &&
+            add(inter / "Inter-Regular.ttf", 18.f, glyphs) &&
+            add(inter / "Inter-SemiBold.ttf", 18.f, glyphs))
+            add(inter / "Inter-SemiBold.ttf", 26.f, glyphs);
     }
 
     // Set display size so ImGui::NewFrame() doesn't assert on zero dimensions.

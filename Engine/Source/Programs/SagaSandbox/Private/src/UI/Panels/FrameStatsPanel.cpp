@@ -14,7 +14,7 @@ namespace SagaSandbox
 
 void FrameStatsPanel::Render(float dt, uint64_t tick)
 {
-    ImGui::SetNextWindowSize(ImVec2(318, 286), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(360, 300), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(GetTitle().data(), &m_open))
     {
         ImGui::End();
@@ -29,13 +29,13 @@ void FrameStatsPanel::Render(float dt, uint64_t tick)
     m_worstFrameMs  = std::max(m_worstFrameMs, ms);
 
     if (m_sampleCount < kHistorySize) ++m_sampleCount;
-    ImGui::SetWindowFontScale(1.4f);
+    ImGui::PushFont(Swiss::MetricFont());
     ImGui::Text("%.0f FPS", ms > 0 ? 1000.f / ms : 0.f);
     ImGui::SameLine();
     char value[48];
     std::snprintf(value, sizeof(value), "%.2f ms", ms);
     Swiss::Right(value);
-    ImGui::SetWindowFontScale(1.f);
+    ImGui::PopFont();
     ImGui::SeparatorText("FRAME HISTORY");
     Swiss::History("##ft", "ms", m_frameTimes, m_historyOffset, m_sampleCount);
     Swiss::Metric("Worst frame", "%.3f ms", m_worstFrameMs);

@@ -6,13 +6,14 @@
 </head>
 <body class="settings">
     <div class="panel">
-        <div class="eyebrow">SAGA / GAME SESSION</div>
-        <h1>SETTINGS</h1>
-        <div class="label">TEXT INPUT</div>
+        <div class="eyebrow">SAGA <span class="slash">/</span> GAME SESSION</div>
+        <h1>Settings</h1>
+        <div class="label">Session note</div>
         <input id="text" type="text" maxlength="48" autofocus="autofocus"/>
-        <button id="theme">Use dark theme</button>
-        <button id="contrast">Black backdrop</button>
-        <button class="primary" id="back">Back</button>
+        <div class="label">Appearance</div>
+        <button class="option" id="theme">Theme<span class="value" id="scheme">Light</span><span class="chevron">›</span></button>
+        <button class="option" id="contrast">Background<span class="value" id="surface">Solid</span><span class="chevron">›</span></button>
+        <button class="primary" id="back">Back<span class="keycap">ESC</span></button>
     </div>
 </body>
 </rml>

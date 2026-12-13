@@ -17,6 +17,7 @@
 #include <SagaEngine/Math/Quat.h>
 
 #include <imgui.h>
+#include "SagaSandbox/UI/SwissTechnical.h"
 
 #include <cmath>
 #include <cstdint>
@@ -657,7 +658,7 @@ void RenderPlaygroundScenario::OnPrepareRender(
 void RenderPlaygroundScenario::OnRenderDebugUI()
 {
     const auto* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 16, vp->Pos.y + ImGui::GetFrameHeight() + 16), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 16, vp->Pos.y + Swiss::BarHeight() + 16), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(360, 305), ImGuiCond_FirstUseEver);
 
     if (ImGui::Begin("Render Stats"))

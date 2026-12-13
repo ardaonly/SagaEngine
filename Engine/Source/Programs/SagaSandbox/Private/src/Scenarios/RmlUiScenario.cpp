@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 #include "RuntimeUiPreview.h"
+#include "SagaSandbox/Render/ContourBackdrop.h"
 #include "SagaSandbox/UI/SwissTechnical.h"
 
 #include <SagaEngine/Core/Log/Log.h>
@@ -106,7 +107,7 @@ public:
             screen.screenId = UI::UiScreenId::FromString(id);
             screen.documentId = UI::UiDocumentId::FromContent(id);
             screen.modal = screen.screenId.value == "menu" || screen.screenId.value == "input";
-            if (screen.screenId.value == "hud" || screen.screenId.value == "stage")
+            if (screen.screenId.value == "stage")
             {
                 screen.loadPolicy = UI::UiScreenLoadPolicy::Preload;
                 screen.showOnLoad = true;
@@ -133,6 +134,7 @@ public:
         if (!input_) return false;
         if (!ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu")).Succeeded())
             return false;
+        menuDepth_ = ui_->Screens().MenuStack().size();
         ui_->Update(0);
         return true;
     }
@@ -188,13 +190,31 @@ public:
             if (key.code == Input::KeyCode::Space && key.pressed && !key.repeat)
             {
                 ++gameplayPresses_;
-                SetBackground("alternate", alternate_);
+                if (contrast_) SetBackground("contrast", contrast_);
+                else if (solid_)
+                {
+                    if (!backdrop_) backdrop_ = std::make_unique<Render::ContourBackdrop>(*overlay_);
+                    SetBackground("stage", solid_);
+                }
+                else if (!alternate_) SetBackground("alternate", alternate_);
+                else
+                {
+                    SetBackground("alternate", alternate_);
+                    SetBackground("stage", solid_);
+                }
             }
         }
         const auto stack = ui_->Screens().MenuStack();
         const bool settings = !stack.empty() && stack.back().value == "input";
-        if (settings && !settingsOpen_) UpdateThemeLabel();
-        settingsOpen_ = settings;
+        if (stack.size() != menuDepth_)
+        {
+            menuDepth_ = stack.size();
+            const auto hud = UI::UiScreenId::FromString("hud");
+            if (stack.empty()) (void)ui_->Screens().ShowScreen(hud);
+            else if (hudVisible_) (void)ui_->Screens().HideScreen(hud);
+            hudVisible_ = stack.empty();
+            if (settings) UpdateThemeLabel();
+        }
         delta_ = dt;
     }
 
@@ -202,6 +222,13 @@ public:
     {
         if (!ui_) return;
         if (!width || !height) return;
+        if (backdrop_ && !solid_ && !alternate_ && !contrast_ &&
+            !backdrop_->Draw(static_cast<float>(preview_.viewport.width),
+                             static_cast<float>(preview_.viewport.height), dark_))
+        {
+            backdrop_.reset();
+            SetBackground("stage", solid_);
+        }
         ui_->Update(delta_);
         const bool ok = ui_->Render();
         if (!ok && rendered_) LOG_WARN("RmlUiScenario", "Game UI overlay submission failed.");
@@ -211,63 +238,39 @@ public:
     void OnRenderDebugUI() override
     {
         if (!ui_) return;
-        const auto* vp = ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 16, vp->Pos.y + ImGui::GetFrameHeight() + 16), ImGuiCond_FirstUseEver);
-        const float freeHeight = vp->Size.y - ImGui::GetFrameHeight() - 32.f;
-        ImGui::SetNextWindowSize(ImVec2(360, std::clamp(freeHeight, 200.f, 656.f)),
-                                 ImGuiCond_FirstUseEver);
-        const bool compact = vp->Size.x < 820.f;
-        if (compact != compact_)
+        const auto stack = ui_->Screens().MenuStack();
+        const std::string_view menu = stack.empty() ? std::string_view{} : stack.back().value;
+        if (preview_.Begin(*ui_, rendered_))
         {
-            ImGui::SetNextWindowCollapsed(compact);
-            compact_ = compact;
-        }
-        if (ImGui::Begin("RUNTIME UI###SagaRuntimeDiagnostics"))
-        {
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 5));
-            const auto stack = ui_->Screens().MenuStack();
-            const auto stats = ui_->LastRenderStats();
-            if (ImGui::BeginTable("##overlay", 3, ImGuiTableFlags_SizingStretchSame))
+            if (preview_.InspectingInput())
             {
-                ImGui::TableNextColumn();
-                ImGui::TextDisabled("DRAWS");
-                ImGui::TableNextColumn();
-                ImGui::TextDisabled("TEXTURES");
-                ImGui::TableNextColumn();
-                ImGui::TextDisabled("GEOMETRY");
-                for (const auto value : {stats.drawCallCount, stats.textureCount, stats.compiledGeometryCount})
-                {
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%zu", static_cast<std::size_t>(value));
-                }
-                ImGui::EndTable();
-            }
-            Swiss::Section("APPEARANCE");
-            Swiss::Field("Theme");
-            int theme = dark_ ? 1 : 0;
-            if (ImGui::Combo("##theme", &theme, "Swiss Light\0Swiss Dark\0"))
-                SetDark(theme != 0);
-            Swiss::Metric("Screen", "%s", stack.empty() ? "HUD" : stack.back().value.c_str());
-            Swiss::Metric("Submission", "%s", rendered_ ? "OK" : "Unavailable");
-            preview_.Draw(*metrics_, *ui_, stack.empty() ? "" : stack.back().value);
-            Swiss::Metric("Keyboard / mouse", "%s / %s", keyboard_, mouse_);
-            if (ImGui::CollapsingHeader("Input events"))
-            {
-                Swiss::Metric("Contrast toggles", "%u", activations_);
+                preview_.ShowInput(*ui_);
+                Swiss::Metric("Keyboard", "%s", keyboard_);
+                Swiss::Metric("Mouse", "%s", mouse_);
+                Swiss::Section("Input events");
+                Swiss::Metric("Contrast changes", "%u", activations_);
                 Swiss::Metric("Gameplay key presses", "%u", gameplayPresses_);
-                ImGui::TextDisabled("Text input");
+                ImGui::TextDisabled("Session note");
                 ImGui::TextWrapped("%s", text_.empty() ? "-" : text_.c_str());
             }
-            ImGui::PopStyleVar();
+            else
+            {
+                if (preview_.ChooseDarkTheme(dark_)) SetDark(!dark_);
+                Swiss::Metric("Screen", "%s", menu.empty() ? "HUD" :
+                              menu == "input" ? "Settings" : "Pause");
+                preview_.ShowViewport(*metrics_);
+            }
+            preview_.ShowGuides(*ui_, menu);
         }
-        ImGui::End();
+        preview_.End();
     }
 
     void OnShutdown() override
     {
         input_ = nullptr;
-        settingsOpen_ = false;
+        menuDepth_ = 0;
         focused_ = nullptr;
+        backdrop_.reset();
         ui_.reset();
         overlay_.reset();
         metrics_ = nullptr;
@@ -300,9 +303,9 @@ private:
     {
         const auto screen = UI::UiScreenId::FromString("input");
         if (!UI::IsValid(ui_->Screens().LoadedDocument(screen))) return;
-        (void)ui_->SetElementText(screen, "theme", dark_ ? "Use light theme" : "Use dark theme");
-        (void)ui_->SetElementText(screen, "contrast",
-                                  contrast_ ? "Restore backdrop" : "Black backdrop");
+        (void)ui_->SetElementText(screen, "scheme", dark_ ? "Dark" : "Light");
+        (void)ui_->SetElementText(screen, "surface", contrast_ ? "Black" :
+                                  alternate_ ? "Slate" : solid_ ? "Solid" : "Terrain");
     }
 
     void SetBackground(const char* name, bool& visible)
@@ -318,18 +321,20 @@ private:
     RuntimeUiPreview preview_;
     std::unique_ptr<BorrowedOverlay> overlay_;
     std::unique_ptr<UI::UiRuntimeContext> ui_;
+    std::unique_ptr<Render::ContourBackdrop> backdrop_;
     std::string text_;
     unsigned activations_ = 0;
     unsigned gameplayPresses_ = 0;
     bool dark_ = false;
     bool contrast_ = false;
     bool alternate_ = false;
+    bool solid_ = true;
+    bool hudVisible_ = false;
     float delta_ = 0;
     const bool* focused_ = nullptr;
     const char* keyboard_ = "-";
     const char* mouse_ = "-";
-    bool compact_ = false;
-    bool settingsOpen_ = false;
+    std::size_t menuDepth_ = 0;
     bool rendered_ = true;
 };
 SAGA_SANDBOX_REGISTER_SCENARIO(RmlUiScenario);

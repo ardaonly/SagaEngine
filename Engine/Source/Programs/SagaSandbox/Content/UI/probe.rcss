@@ -4,29 +4,59 @@
 .menu { z-index: 4; }
 .settings { z-index: 5; }
 .panel {
-    box-sizing: border-box; position: absolute; top: 20%; right: 8%;
-    width: 44%; max-width: 496dp; max-height: 66%; overflow: auto;
+    box-sizing: border-box; position: absolute; top: 27%; right: 16%;
+    width: 42%; max-width: 512dp; max-height: 65%; overflow: auto;
 }
-.settings .panel { top: 14%; max-height: 72%; }
-.settings h1 { margin: 16dp 0 20dp; font-size: 32dp; }
-.settings button, .settings input { padding: 10dp 12dp; }
+.settings .panel { top: 19%; max-height: 76%; }
+.settings h1 { margin: 8dp 0 22dp; font-size: 40dp; }
+.settings button, .settings input { padding: 12dp 16dp; margin-top: 6dp; }
+.settings button.primary { margin-top: 24dp; }
+.settings .keycap { top: 9dp; }
 .hint {
-    position: absolute; right: 8%; bottom: 5%; padding: 12dp 16dp;
+    position: absolute; right: 5%; bottom: 5%; padding: 12dp 16dp; white-space: nowrap;
     color: #e6e6e3; background-color: #17181b; font-size: 13dp;
 }
 .hint .key { color: #ffffff; margin-right: 8dp; }
-.hint .next { margin-left: 24dp; }
-@media (max-width: 820dp) {
-    .panel { width: 84%; padding: 20dp; }
-    .settings .panel { top: 17%; max-height: 68%; }
-    h1 { font-size: 32dp; margin: 16dp 0 20dp; }
-    .hint { font-size: 12dp; padding: 8dp; }
-    .hint .next { margin-left: 8dp; }
+.hint .next { margin-left: 16dp; }
+@media (min-width: 1500dp) {
+    .panel { right: 23%; }
 }
-@media (max-height: 600dp) {
-    .panel, .settings .panel { top: 17%; max-height: 70%; padding: 16dp; }
-    h1, .settings h1 { font-size: 24dp; margin: 8dp 0 12dp; }
-    .eyebrow { padding-bottom: 8dp; }
-    button, input, .settings button, .settings input { padding: 6dp 12dp; }
-    .hint { bottom: 2%; padding: 8dp; }
+@media (max-width: 1120dp) {
+    .panel { width: 48%; right: 6%; padding: 28dp; }
+    h1 { font-size: 52dp; }
+    .pause { top: 15dp; height: 36dp; }
+}
+@media (max-width: 820dp) {
+    .panel { width: 50%; right: 5%; padding: 22dp; }
+    .settings .panel { top: 19%; max-height: 76%; }
+    h1 { font-size: 42dp; }
+    .pause { top: 11dp; height: 30dp; border-left-width: 9dp; border-right-width: 9dp; width: 8dp; }
+}
+@media (max-width: 420dp) {
+    .pause { display: none; }
+    .panel { padding: 16dp; }
+    .eyebrow { font-size: 10dp; }
+    h1, .settings h1 { font-size: 30dp; }
+}
+/* Zoom changes dp. Keep the inspector lane clear until the canvas itself is narrow. */
+@media (max-width: 819px) {
+    .panel { width: 84%; max-width: 84%; right: 8%; }
+}
+@media (max-width: 420px) {
+    .panel { width: 92%; max-width: 92%; right: 4%; }
+}
+@media (max-height: 620dp) {
+    .panel, .settings .panel { top: 22%; max-height: 75%; padding: 16dp; }
+    h1, .settings h1 { font-size: 30dp; margin: 0 0 12dp; }
+    .heading { margin: 8dp 0 20dp; }
+    .pause { top: 5dp; height: 26dp; }
+    .settings .eyebrow { display: none; }
+    .label { margin-bottom: 4dp; }
+    button, input, .settings button, .settings input { padding: 8dp 12dp; }
+    input { margin-bottom: 12dp; }
+    .settings button.primary { margin-top: 12dp; }
+    .arrow { top: 3dp; }
+    .keycap, .settings .keycap { top: 5dp; }
+    .value { top: 8dp; }
+    .chevron { top: 2dp; }
 }

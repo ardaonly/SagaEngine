@@ -13,6 +13,7 @@
 #include <SagaEngine/Render/Scene/RenderView.h>
 
 #include <imgui.h>
+#include "SagaSandbox/UI/SwissTechnical.h"
 
 #include <algorithm>
 #include <cmath>
@@ -327,7 +328,7 @@ void First3DVerticalSliceScenario::OnPrepareRender(
 void First3DVerticalSliceScenario::OnRenderDebugUI()
 {
     const auto* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 16, vp->Pos.y + ImGui::GetFrameHeight() + 16), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 16, vp->Pos.y + Swiss::BarHeight() + 16), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(280, 120), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("First 3D Slice"))
     {

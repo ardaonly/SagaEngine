@@ -5,6 +5,7 @@
 #include <SagaEngine/UI/RuntimeUiBootstrapper.h>
 #include "SagaSandbox/UI/SwissTechnical.h"
 #include <imgui.h>
+#include <string_view>
 
 namespace SagaSandbox
 {
@@ -36,48 +37,127 @@ public:
         mapped_ = ImVec2(static_cast<float>(sample.pixelX), static_cast<float>(sample.pixelY));
     }
 
-    void Draw(const Saga::WindowMetrics& host, const SagaEngine::UI::UiRuntimeContext& ui,
-              const std::string& menu)
+    bool Begin(const SagaEngine::UI::UiRuntimeContext& ui, bool rendered)
     {
-        Swiss::Section("VIEWPORT");
-        Swiss::Metric("Window / pixels", "%ux%u / %ux%u", host.width, host.height,
-                      host.pixelWidth, host.pixelHeight);
-        Swiss::Metric("UI / density", "%ux%u / %.2f px/dp", viewport.width,
+        const auto& vp = *ImGui::GetMainViewport();
+        const float top = Swiss::BarHeight();
+        const float height = (std::max)(vp.Size.y - top, 120.f);
+        const bool narrow = vp.Size.x < 820;
+        if (compact_ != narrow)
+        {
+            compact_ = narrow;
+            collapsed_ = narrow;
+        }
+        ImGui::SetNextWindowPos({vp.Pos.x, vp.Pos.y + top}, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize({352, height}, ImGuiCond_FirstUseEver);
+        const float minWidth = (std::min)(300.f, vp.Size.x);
+        const float panelHeight = collapsed_ ? 54.f : height;
+        ImGui::SetNextWindowSizeConstraints({minWidth, panelHeight}, {vp.Size.x, panelHeight});
+        ImGui::PushFont(Swiss::Font(Swiss::Face::Label));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {20, 12});
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {10, 7});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8, 8});
+        const auto flags = ImGuiWindowFlags_NoTitleBar |
+            (collapsed_ ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0);
+        if (!ImGui::Begin("Runtime UI###SagaRuntimeInspector", nullptr, flags)) return false;
+        ImGui::PushFont(Swiss::Font(Swiss::Face::Heading));
+        ImGui::TextUnformatted("Runtime UI");
+        ImGui::PopFont();
+        ImGui::SameLine();
+        const float buttonX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - 32.f;
+        if (rendered && ImGui::GetContentRegionAvail().x >= 116.f)
+        {
+            ImGui::SetCursorPosX(buttonX - 62);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Live");
+            const auto pos = ImGui::GetItemRectMin();
+            const float centerY = pos.y + ImGui::GetItemRectSize().y * 0.5f;
+            ImGui::GetWindowDrawList()->AddRectFilled({pos.x - 14, centerY - 3.5f},
+                {pos.x - 7, centerY + 3.5f}, ImGui::GetColorU32(ImGuiCol_CheckMark));
+            ImGui::SameLine();
+        }
+        ImGui::SetCursorPosX(buttonX);
+        if (ImGui::Button(collapsed_ ? "+##expand" : "-##collapse", {32, 28})) collapsed_ = !collapsed_;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(collapsed_ ? "Expand inspector" : "Collapse inspector");
+        if (collapsed_) return false;
+        ImGui::Spacing();
+        ShowCounters(ui.LastRenderStats());
+        ImGui::Spacing();
+        ShowTabs();
+        if (!rendered) ImGui::TextUnformatted("Overlay unavailable");
+        return true;
+    }
+
+    void End() const
+    {
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+        ImGui::PopFont();
+    }
+
+    bool InspectingInput() const { return inspect_; }
+
+    bool ChooseDarkTheme(bool dark) const
+    {
+        Swiss::Field("Theme");
+        const float width = (ImGui::GetContentRegionAvail().x - 4) * .5f;
+        const bool lightHit = Swiss::Segment("Light", width, !dark);
+        ImGui::SameLine(0, 4);
+        const bool darkHit = Swiss::Segment("Dark", width, dark);
+        return dark ? lightHit : darkHit;
+    }
+
+    void ShowViewport(const Saga::WindowMetrics& host)
+    {
+        Swiss::Section("Viewport");
+        if (host.width != host.pixelWidth || host.height != host.pixelHeight)
+            Swiss::Metric("Window / pixels", "%ux%u / %ux%u", host.width, host.height,
+                          host.pixelWidth, host.pixelHeight);
+        Swiss::Metric("Canvas", "%u x %u   %.2f px/dp", viewport.width,
                       viewport.height, viewport.Density());
-        Swiss::Field("Resolution");
-        ImGui::Combo("##Resolution", &resolution_,
-            "Live window\0" "1024 x 768\0" "1280 x 720\0" "1920 x 1080\0"
-            "1920 x 1200\0" "2560 x 1440\0" "3440 x 1440\0" "3840 x 2160\0");
-        Swiss::Field("DPI");
-        ImGui::Combo("##DPI", &dpi_, "System\0" "100%\0" "125%\0" "150%\0" "200%\0");
-        Swiss::Field("Scale mode");
-        ImGui::Combo("##Scale mode", &mode_,
-            "Native\0Fixed pixels\0Match width\0Match height\0Shortest side\0Fit\0");
-        Swiss::Field("UI / text");
-        ImGui::SliderFloat("##UI / text", &zoom_, 0.75f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-        Swiss::Field("Safe inset");
-        ImGui::SliderFloat("##Safe inset", &inset_, 0, 15, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::Checkbox("Element bounds", &bounds_);
+        ImGui::Spacing();
+        Swiss::Choice("Resolution", resolution_, {"Live window", "1024 x 768", "1280 x 720",
+                      "1920 x 1080", "1920 x 1200", "2560 x 1440", "3440 x 1440", "3840 x 2160"});
+        Swiss::Choice("DPI", dpi_, {"System", "100%", "125%", "150%", "200%"});
+        Swiss::Choice("Scale mode", mode_, {"Native", "Fixed pixels", "Match width",
+                      "Match height", "Shortest side", "Fit"});
+        Swiss::Range("UI scale", zoom_, 0.75f, 2.f, "%.2fx");
+        Swiss::Range("Safe inset", inset_, 0.f, 15.f, "%.0f%%");
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        Swiss::Toggle("Element bounds", bounds_);
         if (ImGui::GetContentRegionAvail().x > 270) ImGui::SameLine();
-        if (ImGui::Button("Reset preview", ImVec2(-1, 0)))
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+        const bool reset = ImGui::Button("Reset preview", ImVec2(-1, 0));
+        ImGui::PopStyleVar();
+        if (reset)
         {
             resolution_ = dpi_ = mode_ = 0;
             zoom_ = 1;
             inset_ = 0;
             bounds_ = false;
         }
-        Swiss::Section("INSPECTION");
+    }
+
+    void ShowInput(const SagaEngine::UI::UiRuntimeContext& ui) const
+    {
+        Swiss::Section("Focus and capture");
         const auto state = ui.Interaction();
         Swiss::Metric("Hover / focus", "%s / %s",
                       state.hoveredId.empty() ? "-" : state.hoveredId.c_str(),
                       state.focusedId.empty() ? "-" : state.focusedId.c_str());
-        Swiss::Metric("Pointer", "%.0f,%.0f -> %.0f,%.0f", pointer_.x, pointer_.y, mapped_.x, mapped_.y);
+        Swiss::Metric("Window pointer", "%.0f, %.0f", pointer_.x, pointer_.y);
+        Swiss::Metric("Mapped pointer", "%.0f, %.0f", mapped_.x, mapped_.y);
+    }
 
+    void ShowGuides(const SagaEngine::UI::UiRuntimeContext& ui, std::string_view menu) const
+    {
         if (resolution_) Outline(viewport.SafeBounds(0), IM_COL32(140, 166, 190, 210));
         if (inset_ > 0) Outline(viewport.SafeBounds(inset_ * 0.01f), IM_COL32(245, 190, 60, 230));
         if (bounds_ && !menu.empty())
         {
-            const auto screen = SagaEngine::UI::UiScreenId::FromString(menu);
+            const auto screen = SagaEngine::UI::UiScreenId::FromString(std::string(menu));
             for (const char* id : {"open", "close", "text", "theme", "contrast", "back"})
                 if (const auto rect = ui.ElementBounds(screen, id))
                     Outline(*rect, IM_COL32(106, 155, 255, 240));
@@ -85,6 +165,50 @@ public:
     }
 
 private:
+    static void ShowCounters(const SagaEngine::UI::UiRenderStats& stats)
+    {
+        if (!ImGui::BeginTable("##render", 3, ImGuiTableFlags_SizingStretchSame |
+                                               ImGuiTableFlags_BordersInnerV)) return;
+        ImGui::PushFont(Swiss::Font(Swiss::Face::Data));
+        for (const char* label : {"DRAWS", "TEXTURES", "GEOMETRY"})
+        {
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("%s", label);
+        }
+        ImGui::PopFont();
+        ImGui::PushFont(Swiss::MetricFont());
+        for (const auto count : {stats.drawCallCount, stats.textureCount, stats.compiledGeometryCount})
+        {
+            ImGui::TableNextColumn();
+            ImGui::Text("%zu", static_cast<std::size_t>(count));
+        }
+        ImGui::PopFont();
+        ImGui::EndTable();
+    }
+
+    void ShowTabs()
+    {
+        ImGui::PushFont(Swiss::Font(Swiss::Face::Strong));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        const float width = ImGui::GetContentRegionAvail().x * .5f;
+        const auto line = ImGui::GetCursorScreenPos();
+        for (int i = 0; i < 2; ++i)
+        {
+            if (i) ImGui::SameLine(0, 0);
+            if (ImGui::Button(i ? "Input" : "Preview", {width, 36})) inspect_ = i == 1;
+        }
+        auto* draw = ImGui::GetWindowDrawList();
+        const float y = ImGui::GetItemRectMax().y;
+        const float x = line.x + (inspect_ ? width : 0.f);
+        draw->AddRectFilled({line.x, y - 1}, {line.x + width * 2, y}, ImGui::GetColorU32(ImGuiCol_Separator));
+        draw->AddRectFilled({x, y - 3}, {x + width, y}, ImGui::GetColorU32(ImGuiCol_ButtonActive));
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::Spacing();
+    }
+
+    bool inspect_ = false, compact_ = false, collapsed_ = false;
+
     void Outline(SagaEngine::UI::UiElementBounds r, ImU32 color) const
     {
         const auto point = [this](float x, float y)

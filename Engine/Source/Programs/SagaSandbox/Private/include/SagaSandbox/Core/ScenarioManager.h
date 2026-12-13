@@ -90,6 +90,10 @@ public:
 
     [[nodiscard]] bool        HasActiveScenario()      const noexcept;
     [[nodiscard]] std::string GetActiveScenarioId()    const noexcept;
+    [[nodiscard]] std::string_view ActiveDisplayName() const noexcept
+    {
+        return m_activeScenario ? m_activeScenario->GetDescriptor().displayName : std::string_view{};
+    }
     [[nodiscard]] bool        IsSwitchPending()        const noexcept;
 
     /// Returns all registered scenario descriptors for the picker UI.
