@@ -111,6 +111,21 @@ bool WorldPartitionSystem::UpdateFixedPosition(
     return UpdateCell(id, TryFixedToGlobalCell(p));
 }
 
+bool WorldPartitionSystem::StepFixedMotion(ECS::EntityId id, FixedMotion& motion,
+    Math::Deterministic::FixedVec3 input, Math::Deterministic::Fixed16 speed, std::uint32_t hz)
+{
+    const auto previous = GetEntityCell(id);
+    if (!previous || previous != TryFixedToGlobalCell(motion.position)) return false;
+    auto next = motion;
+    if (!next.Step(input, speed, hz)) return false;
+    const auto cell = TryFixedToGlobalCell(next.position);
+    if (!cell) return false;
+
+    // No callbacks or mutations occur before both checks above succeed.
+    motion = next;
+    return previous == cell || UpdateCell(id, cell);
+}
+
 bool WorldPartitionSystem::UpdateCell(ECS::EntityId entityId, std::optional<GlobalCellId> next)
 {
     auto it = entityCells_.find(entityId);

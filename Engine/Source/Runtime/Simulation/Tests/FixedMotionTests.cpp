@@ -13,6 +13,50 @@ using namespace SagaEngine::Math::Deterministic;
 using SagaEngine::Simulation::FixedMotion;
 constexpr Fixed16 one = kFixed16Scale;
 
+TEST(FixedMotion, PartitionedTicksPublishMovementBeforeZoneCallbacks)
+{
+    SagaEngine::Simulation::WorldPartitionSystem grid;
+    ASSERT_TRUE(grid.TryConfigure({32,4,1}));
+    FixedMotion state{};
+    state.position.x = Fixed32::FromInt(1024000000);
+    ASSERT_TRUE(grid.RegisterFixedEntity(7,state.position));
+    int crossings = 0;
+    grid.OnZoneEnter([&](auto id, const auto& zone) {
+        ++crossings;
+        EXPECT_EQ(id, 7u);
+        EXPECT_EQ(zone.worldX, 31999999);
+        EXPECT_EQ(grid.GetEntityCell(id), grid.TryFixedToGlobalCell(state.position));
+    });
+    FixedMotion replay = state;
+    for (int i = 0; i < 60; ++i)
+    {
+        ASSERT_TRUE(grid.StepFixedMotion(7,state,{-one,0,0},9*one,60));
+        ASSERT_TRUE(replay.Step({-one,0,0},9*one,60));
+        EXPECT_EQ(state,replay);
+    }
+    EXPECT_EQ(crossings,1);
+    EXPECT_EQ(state.position.x, Fixed32::FromInt(1023999991));
+}
+
+TEST(FixedMotion, RejectedPartitionedTickPreservesStateAndMembership)
+{
+    SagaEngine::Simulation::WorldPartitionSystem grid;
+    ASSERT_TRUE(grid.TryConfigure({.5f,1,1}));
+    FixedMotion state{};
+    state.position.x = Fixed32::FromInt(1073741823);
+    const auto before = state;
+    EXPECT_FALSE(grid.StepFixedMotion(3,state,{one,0,0},one,60));
+    ASSERT_TRUE(grid.RegisterFixedEntity(3,state.position));
+    const auto cell = grid.GetEntityCell(3);
+    EXPECT_FALSE(grid.StepFixedMotion(3,state,{one,0,0},one,1));
+    EXPECT_FALSE(grid.StepFixedMotion(3,state,{one,0,0},one,0));
+    EXPECT_EQ(before,state);
+    EXPECT_EQ(cell,grid.GetEntityCell(3));
+    state.position.x = {};
+    EXPECT_FALSE(grid.StepFixedMotion(3,state,{one,0,0},one,60));
+    EXPECT_EQ(cell,grid.GetEntityCell(3));
+}
+
 TEST(FixedMotion, CompleteSecondsAreExactAtDifferentTickRates)
 {
     for (unsigned hz : {30u, 60u, 64u, 120u, 144u})

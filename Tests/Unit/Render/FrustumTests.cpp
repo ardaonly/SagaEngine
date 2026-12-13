@@ -11,6 +11,7 @@
 
 #include "SagaEngine/Render/Scene/Camera.h"
 #include "SagaEngine/Render/Scene/Frustum.h"
+#include "SagaEngine/Render/Materials/TerrainMesh.h"
 
 #include <gtest/gtest.h>
 
@@ -196,4 +197,95 @@ TEST(CameraFrustum, SeparateViewsAndInvalidInputs)
     EXPECT_FALSE(b.SetWorldView({}, eye, {0,0,0,0}));
     EXPECT_EQ(b.position, (Vec3{-8,0,0}));
     EXPECT_EQ(a.position, Vec3::Zero());
+}
+
+TEST(CameraFrustum, AutoRebasePublishesOnlyValidFrames)
+{
+    using namespace SagaEngine::Math;
+    Camera camera;
+    WorldOrigin origin{};
+    const Vec3d eye{1024000000.25,5,-1024000000};
+    ASSERT_TRUE(camera.SetRebasedWorldView(origin,eye,Quat::Identity(),32));
+    EXPECT_EQ(origin.generation,1u);
+    EXPECT_EQ(camera.position,(Vec3{.25f,5,0}));
+    ASSERT_TRUE(camera.SetRebasedWorldView(origin,eye,Quat::Identity(),32));
+    EXPECT_EQ(origin.generation,1u);
+    const auto next = eye + Vec3d{32,0,0};
+    EXPECT_FALSE(camera.SetRebasedWorldView(origin,next,{0,0,0,0},32));
+    EXPECT_FALSE(camera.SetRebasedWorldView(origin,next,Quat::Identity(),0));
+    EXPECT_EQ(origin.generation,1u);
+    EXPECT_EQ(camera.position,(Vec3{.25f,5,0}));
+    ASSERT_TRUE(camera.SetRebasedWorldView(origin,next,Quat::Identity(),32));
+    EXPECT_EQ(origin.generation,2u);
+    const auto point = origin.ToLocal(next + Vec3d{.5,0,0});
+    ASSERT_TRUE(point);
+    EXPECT_EQ(camera.view.TransformPoint(*point),(Vec3{.5f,0,0}));
+    origin.generation = UINT64_MAX;
+    EXPECT_TRUE(camera.SetRebasedWorldView(origin,eye,Quat::Identity(),32));
+    const auto boundary = eye - Vec3d{.25,0,0};
+    EXPECT_FALSE(camera.SetRebasedWorldView(origin,boundary,Quat::Identity(),32));
+}
+
+TEST(TerrainMesh, AdjacentTilesShareWorldEdgesAndNormalsAcrossRebases)
+{
+    using namespace SagaEngine::Math;
+    using SagaEngine::Render::TerrainMesh;
+    FractalNoise field{871};
+    const auto left = TerrainMesh::Build(field,{1023999968,-32,33,33,1,0,8},1);
+    const auto right = TerrainMesh::Build(field,{1024000000,-32,33,33,1,0,8},2);
+    ASSERT_TRUE(left && right);
+    const auto& a = left->Asset().lods[0];
+    const auto& b = right->Asset().lods[0];
+    EXPECT_EQ(a.vertices.size(),1089u);
+    EXPECT_EQ(a.indices.size(),6144u);
+    WorldOrigin origin{};
+    Camera camera;
+    for (double offset : {-32., 0., 32.})
+    {
+        ASSERT_TRUE(camera.SetRebasedWorldView(origin,{1024000000.+offset,6,-16},Quat::Identity(),32));
+        const auto l = origin.ToLocal(left->Anchor()), r = origin.ToLocal(right->Anchor());
+        ASSERT_TRUE(l && r);
+        for (int z = 0; z <= 32; ++z)
+        {
+            const auto& u = a.vertices[z*33+32];
+            const auto& v = b.vertices[z*33];
+            EXPECT_EQ(l->x + u.position.x, r->x + v.position.x);
+            EXPECT_EQ(u.position.y,v.position.y);
+            EXPECT_EQ(u.normal.x,v.normal.x);
+            EXPECT_EQ(u.normal.y,v.normal.y);
+            EXPECT_EQ(u.normal.z,v.normal.z);
+            EXPECT_EQ(left->HeightAt(1024000000.,z-32),right->HeightAt(1024000000.,z-32));
+        }
+    }
+}
+
+TEST(TerrainMesh, HeightFollowsTheRenderedDiagonalAndRejectsInvalidCoordinates)
+{
+    using SagaEngine::Render::TerrainMesh;
+    const auto tile = TerrainMesh::Build({42},{-1,2,2,2,2,10,30},9);
+    ASSERT_TRUE(tile);
+    const auto& lod = tile->Asset().lods[0];
+    EXPECT_EQ(lod.indices,(std::vector<std::uint32_t>{0,2,1,1,2,3}));
+    const auto y = [&](int n) { return double(lod.vertices[n].position.y); };
+    EXPECT_EQ(tile->HeightAt(-1.5,4.5),float(.5*y(0)+.25*y(1)+.25*y(2)));
+    EXPECT_EQ(tile->HeightAt(-.5,5.5),float(.5*y(3)+.25*y(1)+.25*y(2)));
+    EXPECT_EQ(tile->HeightAt(0,6),float(y(3)));
+    EXPECT_FALSE(tile->HeightAt(1,5));
+    EXPECT_FALSE(tile->HeightAt(NAN,5));
+    EXPECT_FALSE(TerrainMesh::Build({}, {0,0,1,2},1));
+    EXPECT_FALSE(TerrainMesh::Build({}, {0,0,1026,1026},1));
+    EXPECT_FALSE(TerrainMesh::Build({}, {0,0,2,2,0},1));
+}
+
+TEST(TerrainMesh, FractionalSpacingKeepsBothSidesOfASharedEdgeQueryable)
+{
+    using SagaEngine::Render::TerrainMesh;
+    const auto left = TerrainMesh::Build({42},{0,-5,10,10,.1},1);
+    const auto right = TerrainMesh::Build({42},{9,-5,10,10,.1},2);
+    ASSERT_TRUE(left && right);
+    const double edge = right->Anchor().x;
+    ASSERT_TRUE(left->HeightAt(edge,.25));
+    EXPECT_EQ(left->HeightAt(edge,.25),right->HeightAt(edge,.25));
+    EXPECT_FALSE(left->HeightAt(std::nextafter(edge,1.),.25));
+    EXPECT_FALSE(right->HeightAt(std::nextafter(edge,0.),.25));
 }

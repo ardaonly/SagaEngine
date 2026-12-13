@@ -21,6 +21,7 @@
 
 #include "SagaEngine/ECS/Entity.h"
 #include "SagaEngine/Math/Vec3d.h"
+#include "SagaEngine/Simulation/FixedMotion.h"
 
 #include <cstdint>
 #include <functional>
@@ -30,8 +31,6 @@
 #include <unordered_set>
 #include <vector>
 #include <array>
-
-namespace SagaEngine::Math::Deterministic { struct FixedPosition3; }
 
 namespace SagaEngine::Simulation {
 
@@ -276,6 +275,12 @@ public:
     [[nodiscard]] bool UpdateFixedPosition(ECS::EntityId id, const Math::Deterministic::FixedPosition3& p);
     [[nodiscard]] std::optional<GlobalCellId> TryFixedToGlobalCell(
         const Math::Deterministic::FixedPosition3& p) const noexcept;
+
+    /// Advance a registered actor by one fixed tick. A rejected step leaves
+    /// both the grid and the caller's rollback state unchanged. Zone callbacks
+    /// see the new motion and cell together.
+    [[nodiscard]] bool StepFixedMotion(ECS::EntityId id, FixedMotion& motion,
+        Math::Deterministic::FixedVec3 input, Math::Deterministic::Fixed16 speed, std::uint32_t hz);
 
     /// Register an entity at a world position and record its cell/zone membership.
     void RegisterEntity(ECS::EntityId entityId, const Math::Vec3& position);

@@ -4,6 +4,7 @@
 
 #include "SagaEngine/Render/RenderSubsystem.h"
 #include "SagaSandbox/Render/PlayableRenderSlice.h"
+#include "SagaSandbox/Core/ScenarioRegistry.h"
 
 #include <gtest/gtest.h>
 
@@ -32,7 +33,7 @@ public:
         ++createMeshCalls;
         lastMeshVertexCount = asset.lods[0].vertexCountHint;
         lastMeshIndexCount = asset.lods[0].indexCountHint;
-        return failMeshCreate ? World::MeshId::kInvalid
+        return (failMeshCreate || createMeshCalls == failMeshAt) ? World::MeshId::kInvalid
                               : static_cast<World::MeshId>(nextMesh++);
     }
 
@@ -89,6 +90,7 @@ public:
 
     void EndFrame() override { ++endFrameCalls; }
 
+    std::uint32_t failMeshAt = 0;
     bool failMeshCreate = false;
     bool failMaterialCreate = false;
     bool failTextureCreate = false;
@@ -252,4 +254,78 @@ TEST(PlayableRenderSlice, MaterialUploadFailureCleansAcceptedResources)
     EXPECT_EQ(backend.destroyMeshCalls, 1u);
     EXPECT_EQ(backend.destroyTextureCalls, 1u);
     EXPECT_EQ(backend.destroyMaterialCalls, 0u);
+}
+
+TEST(TerrainLab, FixedTicksStreamOnlyNewTilesAndKeepTheCameraRelativeToTheActor)
+{
+    PlayableSliceBackend backend;
+    SagaSandbox::ScenarioManager manager;
+    SagaSandbox::ScenarioRegistry::RegisterAll(manager);
+    SagaSandbox::ScenarioContext context{};
+    context.renderBackend = &backend;
+    manager.SetContext(context);
+    ASSERT_TRUE(manager.Init("terrain_lab"));
+    ASSERT_EQ(backend.createMeshCalls,10u); // Nine tiles and the actor.
+    EXPECT_EQ(backend.lastMeshVertexCount,1089u);
+    EXPECT_EQ(backend.lastMeshIndexCount,6144u);
+    float previousX = 0;
+    int shifts = 0;
+    for (int frame = 0; frame < 2048; ++frame)
+    {
+        manager.Update(1.f/64,frame);
+        Scene::Camera camera;
+        Scene::RenderView view;
+        manager.PrepareRender(camera,view);
+        ASSERT_GT(view.DrawCount(),1u);
+        const auto actor = view.drawItems.back().model.TransformPoint({});
+        EXPECT_NEAR(camera.position.x,actor.x,.0001f);
+        EXPECT_NEAR(camera.position.y-actor.y,9,.0001f);
+        EXPECT_NEAR(camera.position.z-actor.z,13,.0001f);
+        EXPECT_LT(std::abs(actor.x),32.f);
+        if (frame)
+        {
+            const bool shifted = previousX > actor.x;
+            if (shifted) ++shifts;
+            EXPECT_FLOAT_EQ(actor.x-previousX+(shifted ? 32.f : 0.f),.125f);
+        }
+        previousX = actor.x;
+        EXPECT_EQ(backend.createMeshCalls-backend.destroyMeshCalls,10u);
+    }
+    // The first camera snap puts the origin 16 m ahead of the starting point.
+    EXPECT_EQ(shifts,7);
+    EXPECT_EQ(backend.createMeshCalls,10u+8u*3u);
+    manager.Shutdown();
+    EXPECT_EQ(backend.destroyMeshCalls,backend.createMeshCalls);
+    EXPECT_EQ(backend.destroyMaterialCalls,backend.createMaterialCalls);
+    EXPECT_EQ(backend.destroyTextureCalls,backend.createTextureCalls);
+}
+
+TEST(TerrainLab, FailedUploadReleasesPendingMeshesAndPreservesThePreviousWindow)
+{
+    for (auto failure : {5u,12u})
+    {
+        PlayableSliceBackend backend;
+        backend.failMeshAt = failure;
+        SagaSandbox::ScenarioManager manager;
+        SagaSandbox::ScenarioRegistry::RegisterAll(manager);
+        SagaSandbox::ScenarioContext context{};
+        context.renderBackend = &backend;
+        manager.SetContext(context);
+        const bool initialized = manager.Init("terrain_lab");
+        ASSERT_EQ(initialized,failure == 12u);
+        if (initialized)
+        {
+            for (int frame = 0; frame < 256; ++frame) manager.Update(1.f/64,frame);
+            EXPECT_EQ(backend.destroyMeshCalls,1u);
+            Scene::Camera camera;
+            Scene::RenderView view;
+            manager.PrepareRender(camera,view);
+            EXPECT_GT(view.DrawCount(),1u);
+        }
+        EXPECT_EQ(backend.createMeshCalls,failure);
+        manager.Shutdown();
+        EXPECT_EQ(backend.destroyMeshCalls+1,backend.createMeshCalls);
+        EXPECT_EQ(backend.destroyMaterialCalls,backend.createMaterialCalls);
+        EXPECT_EQ(backend.destroyTextureCalls,backend.createTextureCalls);
+    }
 }

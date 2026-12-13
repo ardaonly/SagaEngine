@@ -3,9 +3,12 @@
 /// @brief Global self-registration list and bulk-register helper.
 
 #include "SagaSandbox/Core/ScenarioRegistry.h"
+#include "../Scenarios/TerrainLabScenario.h"
 
 namespace SagaSandbox
 {
+
+SAGA_SANDBOX_REGISTER_SCENARIO(TerrainLabScenario);
 
 std::vector<ScenarioRegistry::RegistrationFn>& ScenarioRegistry::GetRegistrations() noexcept
 {

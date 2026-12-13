@@ -72,6 +72,11 @@ struct Camera
                                     ::SagaEngine::Math::Vec3d eye,
                                     ::SagaEngine::Math::Quat orientation) noexcept;
 
+    /// Snap the view origin when the eye leaves its local range. Publish
+    /// camera and origin together. Derive visible models from the new origin.
+    [[nodiscard]] bool SetRebasedWorldView(::SagaEngine::Math::WorldOrigin& origin,
+        ::SagaEngine::Math::Vec3d eye, ::SagaEngine::Math::Quat orientation, double step) noexcept;
+
     /// Multiply projection * view and cache the result in `viewProj`.
     /// Call this whenever `view` or `projection` change.
     void RecomputeViewProj() noexcept;
@@ -101,6 +106,20 @@ inline bool Camera::SetWorldView(const ::SagaEngine::Math::WorldOrigin& origin,
     for (const auto& plane : next.frustum.planes)
         if (!plane.normal.IsFinite() || !std::isfinite(plane.d)) return false;
     *this = next;
+    return true;
+}
+
+inline bool Camera::SetRebasedWorldView(::SagaEngine::Math::WorldOrigin& origin,
+    ::SagaEngine::Math::Vec3d eye, ::SagaEngine::Math::Quat orientation, double step) noexcept
+{
+    if (!(step > 0) || !std::isfinite(step)) return false;
+    auto frame = origin;
+    (void)::SagaEngine::Math::RebaseNear(frame, eye, step);
+    // RebaseNear also returns empty on invalid input or generation exhaustion.
+    const auto local = eye - frame.position;
+    if (!local.IsFinite() || std::abs(local.x) >= step || std::abs(local.y) >= step ||
+        std::abs(local.z) >= step || !SetWorldView(frame, eye, orientation)) return false;
+    origin = frame;
     return true;
 }
 
