@@ -253,7 +253,11 @@ public sealed class ScriptWorld
     /// </summary>
     public GameObject Find(string stableEntityId)
     {
-        if (found.TryGetValue(stableEntityId, out var cached)) return cached;
+        if (found.TryGetValue(stableEntityId, out var cached))
+        {
+            if (cached.IsValid) return cached;
+            found.Remove(stableEntityId);
+        }
         if (!TryFindEntity(stableEntityId, out var entity)) return entity;
         found[stableEntityId] = entity;
         return entity;
@@ -288,19 +292,23 @@ public sealed class ScriptWorld
     }
 
     private readonly Dictionary<string, GameObject> found = new(StringComparer.Ordinal);
-    private readonly Dictionary<Type, EntityQuery> queries = new();
+    private readonly Dictionary<(Type, Type?), EntityQuery> queries = new();
 
-    /// <summary>
-    /// Every object that has behavior <typeparamref name="T"/> attached, refreshed
-    /// on each call so spawned and destroyed objects are counted. Read and write
-    /// their positions for all of them at once with the returned query.
-    /// </summary>
-    public EntityQuery Query<T>() where T : SagaScript
+    /// <summary>Finds objects carrying a behavior or an engine component.</summary>
+    public EntityQuery Query<T>() where T : IQueryTerm => Refresh(typeof(T), null);
+
+    /// <summary>All objects matching both terms, for example Query&lt;Enemy, TransformComponent&gt;().</summary>
+    public EntityQuery Query<T, TComponent>()
+        where T : IQueryTerm where TComponent : struct, IScriptComponent =>
+        Refresh(typeof(T), typeof(TComponent));
+
+    private EntityQuery Refresh(Type first, Type? second)
     {
-        if (!queries.TryGetValue(typeof(T), out var query))
+        var key = (first, second);
+        if (!queries.TryGetValue(key, out var query))
         {
-            query = new EntityQuery(Host, typeof(T));
-            queries.Add(typeof(T), query);
+            query = new EntityQuery(Host, first, second);
+            queries.Add(key, query);
         }
         query.Refresh();
         return query;
@@ -334,9 +342,20 @@ public sealed class GameObject
         Handle = handle;
     }
 
-    public bool IsValid => Host is not null && Handle != 0;
+    public bool IsValid => Handle != 0 && Host?.MatchesEntity(Handle, 0) == true;
 
-    /// <summary>World position in meters.</summary>
+    public bool Has<T>() where T : struct, IScriptComponent =>
+        Handle != 0 && Host?.MatchesEntity(Handle, ComponentFilter.Mask(typeof(T))) == true;
+
+    /// <summary>Live parent or an invalid object for a root.</summary>
+    public GameObject Parent => Host is not null && Host.TryGetParent(Handle, out var parent)
+        ? new GameObject(Host, parent) : Invalid;
+
+    /// <summary>Position in meters after applying all parent transforms.</summary>
+    public Vector3 WorldPosition => Host is not null && Host.TryGetWorldPosition(Handle, out var value)
+        ? value : default;
+
+    /// <summary>Local position in meters. For a root this is also its world position.</summary>
     public Vector3 Position
     {
         get => TryGetPosition(out var value) ? new Vector3(value.X, value.Y, value.Z) : default;
@@ -700,7 +719,7 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, int, int> SetEntityVisible;
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, int*, int> GetEntityVisible;
     public delegate* unmanaged[Cdecl]<long, long, int> DestroyEntity;
-    public delegate* unmanaged[Cdecl]<long, byte*, long*, int, int*, int> QueryBehaviorEntities;
+    public delegate* unmanaged[Cdecl]<long, byte*, int, long*, int, int*, int> QueryEntities;
     public delegate* unmanaged[Cdecl]<long, long*, int, float*, int> GetEntityPositions;
     public delegate* unmanaged[Cdecl]<long, long*, int, float*, int> SetEntityPositions;
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, float*, float, long, long*, float*, int> Raycast;
@@ -709,8 +728,12 @@ public unsafe struct NativeCallbackTable
     // Profile changes can perform file I/O, so this callback needs a normal GC transition.
     public delegate* unmanaged[Cdecl]<long, int, byte*, byte*, byte*, byte*, byte*, int, int*, int> InputProfile;
 
+    public delegate* unmanaged[Cdecl]<long, long, int, int> MatchesEntity;
+    public delegate* unmanaged[Cdecl]<long, long, long*, int> GetParent;
+    public delegate* unmanaged[Cdecl]<long, long, float*, float*, float*, int> GetWorldPosition;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 8;
+    public const int CurrentVersion = 9;
 }
 
 /// <summary>Four-float entity properties; matches the native EntityVectorProperty.</summary>
@@ -1084,19 +1107,36 @@ internal unsafe sealed class NativeScriptHost
         return status == NativeCallbackStatus.Ok;
     }
 
-    /// <summary>
-    /// Writes the objects whose attached behavior has the given class into
-    /// <paramref name="entities"/> and returns how many there are in total,
-    /// which can exceed the buffer; -1 when the query is not allowed.
-    /// </summary>
-    public int QueryBehaviorEntities(byte[] classNameUtf8, Span<long> entities)
+    public bool MatchesEntity(long entity, int mask) =>
+        Callbacks.MatchesEntity != null &&
+        Callbacks.MatchesEntity(ContextHandle, entity, mask) == NativeCallbackStatus.Ok;
+
+    public bool TryGetParent(long entity, out long parent)
     {
-        if (Callbacks.QueryBehaviorEntities == null) return -1;
+        long handle = 0;
+        var ok = Callbacks.GetParent != null &&
+            Callbacks.GetParent(ContextHandle, entity, &handle) == NativeCallbackStatus.Ok;
+        parent = handle;
+        return ok && handle != 0;
+    }
+
+    public bool TryGetWorldPosition(long entity, out Vector3 position)
+    {
+        float x = 0, y = 0, z = 0;
+        var ok = Callbacks.GetWorldPosition != null &&
+            Callbacks.GetWorldPosition(ContextHandle, entity, &x, &y, &z) == NativeCallbackStatus.Ok;
+        position = new Vector3(x, y, z);
+        return ok;
+    }
+
+    public int QueryEntities(byte[]? classNameUtf8, int mask, Span<long> entities)
+    {
+        if (Callbacks.QueryEntities == null) return -1;
         var total = 0;
         fixed (byte* name = classNameUtf8)
         fixed (long* buffer = entities)
         {
-            return Callbacks.QueryBehaviorEntities(ContextHandle, name, buffer, entities.Length, &total) ==
+            return Callbacks.QueryEntities(ContextHandle, name, mask, buffer, entities.Length, &total) ==
                 NativeCallbackStatus.Ok ? total : -1;
         }
     }

@@ -248,7 +248,8 @@ void WriteJson(const std::filesystem::path& path, const nlohmann::json& value)
 
 void SetGrantedCapabilities(
     const std::filesystem::path& root,
-    const std::vector<std::string>& grants)
+    const std::vector<std::string>& grants,
+    std::string_view scriptId = {})
 {
     const auto granted = JsonStringArray(grants);
 
@@ -257,7 +258,8 @@ void SetGrantedCapabilities(
     auto artifacts = ReadJson(artifactsPath);
     for (auto& artifact : artifacts["artifacts"])
     {
-        artifact["grantedCapabilities"] = granted;
+        if (scriptId.empty() || artifact.at("scriptId").get<std::string>() == scriptId)
+            artifact["grantedCapabilities"] = granted;
     }
     WriteJson(artifactsPath, artifacts);
 
@@ -266,7 +268,8 @@ void SetGrantedCapabilities(
     auto capabilities = ReadJson(capabilitiesPath);
     for (auto& script : capabilities["scripts"])
     {
-        script["grantedCapabilities"] = granted;
+        if (scriptId.empty() || script.at("scriptId").get<std::string>() == scriptId)
+            script["grantedCapabilities"] = granted;
     }
     WriteJson(capabilitiesPath, capabilities);
 }
@@ -588,6 +591,101 @@ TEST(CSharpGameplayProofTests, CompiledHighLevelBehaviorMovesSelf)
     EXPECT_FLOAT_EQ(position.position.y, 1.0F);
     EXPECT_TRUE(HasLog(logs, "HighLevel:1"));
     EXPECT_TRUE(HasLog(logs, "HighLevel:2"));
+}
+
+TEST(CSharpGameplayProofTests, BehaviorSystemAndGameObjectShareLiveEcsState)
+{
+    const auto root = TempProjectRoot("saga_csharp_gameplay_ecs_proof");
+    const auto source = R"csharp(
+namespace Game;
+using SagaEngine.Scripting;
+
+[SagaScriptId("script://gameplay/door")]
+public sealed class Door : SagaBehavior
+{
+    [BlockCallable, BlockCategory("Gameplay"), BlockName("Door"), ServerOnly]
+    [RequiresCapability("Gameplay.Transform.Write")]
+    public void DoorBlock() { }
+
+    public override void OnStart() => Self.Position = new Vector3(2, 0, 0);
+}
+
+[SagaScriptId("script://gameplay/doors")]
+public sealed class Doors : SagaSystem
+{
+    [BlockCallable, BlockCategory("Gameplay"), BlockName("Doors"), ServerOnly]
+    [RequiresCapability("Gameplay.World.FindEntity")]
+    [RequiresCapability("Gameplay.Transform.Read")]
+    [RequiresCapability("Gameplay.Transform.Write")]
+    public void DoorsBlock() { }
+
+    private GameObject previous;
+    public override void OnUpdate(float dt)
+    {
+        var door = World.Find("door");
+        var attached = World.Query<Door, TransformComponent>();
+        if (Time.Frame == 1)
+        {
+            previous = door;
+            if (World.Query<Door>().Count != 1 || attached.Count != 1 ||
+                World.Query<TransformComponent, TintComponent>().Count != 20 ||
+                !door.Has<TransformComponent>() || door.Has<LocalLightComponent>() ||
+                !door.Parent.IsValid || door.Parent.Position.X != 10 ||
+                attached[0].WorldPosition.X != 12 || attached[0].Position.X != 2) return;
+            var rows = attached.Positions();
+            rows[0] = new Vector3(4, 0, 0);
+            attached.SetPositions(rows);
+            if (door.WorldPosition.X == 14) Log.Info("Ecs:shared");
+        }
+        else if (!previous.IsValid && door.IsValid && !door.Parent.IsValid &&
+                 attached.Count == 0 && World.Query<Door>().Count == 0 &&
+                 World.Query<TransformComponent>().Count == 20 && door.Position.X == 7)
+        {
+            Log.Info("Ecs:rebound");
+        }
+    }
+}
+)csharp";
+    ASSERT_TRUE(CompileProject(root, source, "SharedEcsGameplayProof"));
+    SetGrantedCapabilities(root, {kTransformWriteCapability}, "script://gameplay/door");
+    SetGrantedCapabilities(root, {"Gameplay.World.FindEntity", kTransformReadCapability,
+        kTransformWriteCapability}, "script://gameplay/doors");
+
+    WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto parent = world.AddEntity("house", "House");
+    const auto door = world.AddEntity("door", "Door");
+    ASSERT_TRUE(world.SetParent(door, parent));
+    ASSERT_TRUE(world.SetPosition(parent, {10, 0, 0}).Succeeded());
+    for (int i = 0; i < 18; ++i) world.AddEntity("extra" + std::to_string(i), "Extra");
+    std::vector<ScriptLogEvent> logs;
+    CSharpScriptHost host(HostOptions(world, logs));
+    ScriptPackageValidationOptions validation;
+    validation.expectedPackageDestination = "server";
+    ScriptLifecycleService service(host, {}, validation);
+    const auto load = service.LoadPackage(MakePackageRequest(root));
+    ASSERT_TRUE(load.Succeeded()) << DescribeDiagnostics(load.diagnostics);
+    const auto behavior = service.CreateInstance(MakeInstanceRequest(
+        load.package, "script://gameplay/door", "Game.Door", door));
+    const auto system = service.CreateInstance(MakeInstanceRequest(
+        load.package, "script://gameplay/doors", "Game.Doors", parent));
+    ASSERT_TRUE(behavior.Succeeded()) << DescribeDiagnostics(behavior.diagnostics);
+    ASSERT_TRUE(system.Succeeded()) << DescribeDiagnostics(system.diagnostics);
+    ASSERT_TRUE(service.StartInstance(behavior.instance).Succeeded());
+    ASSERT_TRUE(service.StartInstance(system.instance).Succeeded());
+    const std::vector<ScriptInstanceHandle> batch{system.instance};
+    const auto first = service.UpdateInstances(batch, 0.1);
+    ASSERT_TRUE(first.Succeeded()) << DescribeDiagnostics(first.diagnostics);
+    EXPECT_TRUE(HasLog(logs, "Ecs:shared"));
+    const auto old = *world.EcsEntity(door);
+    EXPECT_FLOAT_EQ(state.GetComponent<TransformComponent>(old)->transform.position.x, 4);
+    ASSERT_TRUE(state.DestroyEntity(old));
+    const auto replacement = world.AddEntity("door", "Replacement");
+    EXPECT_EQ(world.EcsEntity(replacement)->id, old.id);
+    ASSERT_TRUE(world.SetPosition(replacement, {7, 0, 0}).Succeeded());
+    const auto second = service.UpdateInstances(batch, 0.1);
+    ASSERT_TRUE(second.Succeeded()) << DescribeDiagnostics(second.diagnostics);
+    EXPECT_TRUE(HasLog(logs, "Ecs:rebound"));
 }
 
 TEST(CSharpGameplayProofTests, EditorlessCompiledScriptCanCreateEntityWhenGranted)

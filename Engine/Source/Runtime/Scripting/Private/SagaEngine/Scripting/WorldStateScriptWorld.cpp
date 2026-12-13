@@ -14,6 +14,7 @@
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 #include "SagaEngine/ECS/StandardComponents.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -164,6 +165,50 @@ std::optional<ECS::EntityHandle> WorldStateScriptWorld::EcsEntity(
 bool WorldStateScriptWorld::Exists(const ScriptEntityHandle entity) const
 {
     return Live(entity) != nullptr;
+}
+
+ScriptEntityPositionResult WorldStateScriptWorld::GetWorldPosition(ScriptEntityHandle entity) const
+{
+    const auto ecs = EcsEntity(entity);
+    if (!ecs || !world_.HasComponent<TransformComponent>(*ecs))
+        return InvalidEntity<ScriptEntityPositionResult>(entity, "GetWorldPosition");
+    const auto position = world_.WorldTransform(*ecs)->position;
+    ScriptEntityPositionResult result;
+    result.position = {position.x, position.y, position.z};
+    result.succeeded = true;
+    return result;
+}
+
+bool WorldStateScriptWorld::HasComponents(ScriptEntityHandle entity, int mask) const
+{
+    const auto ecs = EcsEntity(entity);
+    if (!ecs || !mask || (mask & ~ScriptAllComponents)) return false;
+    return (!(mask & ScriptTransform) || world_.HasComponent<TransformComponent>(*ecs)) &&
+           (!(mask & ScriptEntityState) || world_.HasComponent<EntityStateComponent>(*ecs)) &&
+           (!(mask & ScriptTint) || world_.HasComponent<TintComponent>(*ecs)) &&
+           (!(mask & ScriptDirectionalLight) || world_.HasComponent<DirectionalLightComponent>(*ecs)) &&
+           (!(mask & ScriptLocalLight) || world_.HasComponent<LocalLightComponent>(*ecs));
+}
+
+std::vector<ScriptEntityHandle> WorldStateScriptWorld::QueryComponents(int mask) const
+{
+    if (!mask || (mask & ~ScriptAllComponents)) return {};
+    std::vector<ECS::ComponentTypeId> required;
+    if (mask & ScriptTransform) required.push_back(TransformComponent::kTypeId);
+    if (mask & ScriptEntityState) required.push_back(EntityStateComponent::kTypeId);
+    if (mask & ScriptTint) required.push_back(TintComponent::kTypeId);
+    if (mask & ScriptDirectionalLight) required.push_back(DirectionalLightComponent::kTypeId);
+    if (mask & ScriptLocalLight) required.push_back(LocalLightComponent::kTypeId);
+
+    std::vector<ScriptEntityHandle> result;
+    for (auto id : world_.Query(required))
+    {
+        const auto it = byEcsId_.find(id);
+        if (it != byEcsId_.end() && Live(it->second)) result.push_back(it->second);
+    }
+    // native ids can be recycled but script handles stay in creation order
+    std::sort(result.begin(), result.end(), [](auto a, auto b) { return a.value < b.value; });
+    return result;
 }
 
 ScriptEntityCreateResult WorldStateScriptWorld::CreateEntity(const std::string& name)

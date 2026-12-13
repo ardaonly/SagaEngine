@@ -30,7 +30,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 8;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 9;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -121,8 +121,8 @@ using NativeSetEntityVectorCallbackFn =
 using NativeGetEntityVectorCallbackFn = int (*)(std::int64_t, std::int64_t, int, float*);
 using NativeDestroyEntityCallbackFn = int (*)(std::int64_t, std::int64_t);
 /// Writes up to capacity entity handles and the total count of matching objects.
-using NativeQueryBehaviorEntitiesCallbackFn =
-    int (*)(std::int64_t, const char*, std::int64_t*, int, int*);
+using NativeQueryEntitiesCallbackFn =
+    int (*)(std::int64_t, const char*, int, std::int64_t*, int, int*);
 /// Reads or writes x, y, z for count entities in one call.
 using NativeGetEntityPositionsCallbackFn = int (*)(std::int64_t, const std::int64_t*, int, float*);
 using NativeSetEntityPositionsCallbackFn =
@@ -163,12 +163,15 @@ struct NativeCallbackTable
     NativeSetEntityActiveCallbackFn setEntityVisible = nullptr;
     NativeGetEntityActiveCallbackFn getEntityVisible = nullptr;
     NativeDestroyEntityCallbackFn destroyEntity = nullptr;
-    NativeQueryBehaviorEntitiesCallbackFn queryBehaviorEntities = nullptr;
+    NativeQueryEntitiesCallbackFn queryEntities = nullptr;
     NativeGetEntityPositionsCallbackFn getEntityPositions = nullptr;
     NativeSetEntityPositionsCallbackFn setEntityPositions = nullptr;
     NativeRaycastCallbackFn raycast = nullptr;
     int (*getInputVector)(std::int64_t, const char*, float*) = nullptr;
     int (*inputProfile)(std::int64_t, int, const char*, const char*, const char*, const char*, char*, int, int*) = nullptr;
+    int (*matchesEntity)(std::int64_t, std::int64_t, int) = nullptr;
+    int (*getParent)(std::int64_t, std::int64_t, std::int64_t*) = nullptr;
+    NativeGetPositionCallbackFn getWorldPosition = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -347,7 +350,10 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] NativeCallbackStatus SetPositionFromManaged(
         std::int64_t contextHandle, std::int64_t entityHandle, float x, float y, float z);
     [[nodiscard]] NativeCallbackStatus GetPositionFromManaged(
-        std::int64_t contextHandle, std::int64_t entityHandle, float* x, float* y, float* z);
+        std::int64_t contextHandle, std::int64_t entityHandle, float* x, float* y, float* z,
+        bool worldSpace = false);
+    [[nodiscard]] NativeCallbackStatus MatchesEntityFromManaged(std::int64_t, std::int64_t, int);
+    [[nodiscard]] NativeCallbackStatus GetParentFromManaged(std::int64_t, std::int64_t, std::int64_t*);
     [[nodiscard]] NativeCallbackStatus GetStateBoolFromManaged(std::int64_t contextHandle,
                                                                const char* key,
                                                                int* value);
@@ -404,8 +410,8 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] NativeCallbackStatus RaycastFromManaged(std::int64_t contextHandle,
         const float* ray, float maxDistance, std::int64_t ignoreEntity,
         std::int64_t* hitEntity, float* hitValues);
-    [[nodiscard]] NativeCallbackStatus QueryBehaviorEntitiesFromManaged(
-        std::int64_t, const char*, std::int64_t*, int, int*);
+    [[nodiscard]] NativeCallbackStatus QueryEntitiesFromManaged(
+        std::int64_t, const char*, int, std::int64_t*, int, int*);
     [[nodiscard]] NativeCallbackStatus GetEntityPositionsFromManaged(
         std::int64_t, const std::int64_t*, int, float*);
     [[nodiscard]] NativeCallbackStatus SetEntityPositionsFromManaged(
@@ -476,8 +482,11 @@ struct CSharpScriptHost::Impl
     static int SetEntityVisibleCallback(std::int64_t, std::int64_t, int) noexcept;
     static int GetEntityVisibleCallback(std::int64_t, std::int64_t, int*) noexcept;
     static int DestroyEntityCallback(std::int64_t, std::int64_t) noexcept;
-    static int QueryBehaviorEntitiesCallback(
-        std::int64_t, const char*, std::int64_t*, int, int*) noexcept;
+    static int MatchesEntityCallback(std::int64_t, std::int64_t, int) noexcept;
+    static int GetParentCallback(std::int64_t, std::int64_t, std::int64_t*) noexcept;
+    static int GetWorldPositionCallback(std::int64_t, std::int64_t, float*, float*, float*) noexcept;
+    static int QueryEntitiesCallback(
+        std::int64_t, const char*, int, std::int64_t*, int, int*) noexcept;
     static int GetEntityPositionsCallback(std::int64_t, const std::int64_t*, int, float*) noexcept;
     static int SetEntityPositionsCallback(
         std::int64_t, const std::int64_t*, int, const float*) noexcept;

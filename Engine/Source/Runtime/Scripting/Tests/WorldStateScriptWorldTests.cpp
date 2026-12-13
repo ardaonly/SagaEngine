@@ -72,6 +72,31 @@ TEST(WorldStateScriptWorldTests, ScriptWritesReportOnlyChangesToLiveComponents)
         ECS::TransformComponent::kTypeId, ECS::EntityStateComponent::kTypeId}));
 }
 
+TEST(WorldStateScriptWorldTests, ComponentFiltersFollowNativeChangesAndHandleOrder)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto first = world.AddEntity("first", "First");
+    const auto second = world.AddEntity("second", "Second");
+    constexpr int filter = ScriptTransform | ScriptTint;
+    ASSERT_TRUE(world.HasComponents(first, filter));
+    state.RemoveComponent<ECS::TintComponent>(*world.EcsEntity(first));
+    EXPECT_FALSE(world.HasComponents(first, filter));
+    auto matches = world.QueryComponents(filter);
+    ASSERT_EQ(matches.size(), 1U);
+    EXPECT_EQ(matches.front().value, second.value);
+
+    ASSERT_TRUE(world.DestroyEntity(first).Succeeded());
+    const auto replacement = world.AddEntity("first", "Replacement");
+    EXPECT_FALSE(world.HasComponents(first, ScriptTransform));
+    matches = world.QueryComponents(filter);
+    ASSERT_EQ(matches.size(), 2U);
+    EXPECT_EQ(matches[0].value, second.value);
+    EXPECT_EQ(matches[1].value, replacement.value);
+    EXPECT_TRUE(world.QueryComponents(0).empty());
+    EXPECT_TRUE(world.QueryComponents(ScriptAllComponents + 1).empty());
+}
+
 TEST(WorldStateScriptWorldTests, ParentAndDestructionFollowLiveEcsLinks)
 {
     Simulation::WorldState state;

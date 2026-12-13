@@ -1,36 +1,66 @@
 // SPDX-License-Identifier: MPL-2.0
-// Low-level access for systems: work on every object that shares a behavior in
-// one engine call instead of one call per object. Buffers are reused, so a
-// query that does not grow allocates nothing.
+/// @file LowLevel.cs
+/// @brief Typed selection of live script objects and batch transform access.
+
 using System.Text;
 
 namespace SagaEngine.Scripting;
 
-/// <summary>
-/// The objects that have one behavior attached, from <c>World.Query&lt;T&gt;()</c>.
-/// Objects keep the order they were created in, so a game runs the same way
-/// every time.
-/// </summary>
+public interface IQueryTerm { }
+public interface IScriptComponent : IQueryTerm { }
+
+// these are just filters the actual components stay in the world
+public readonly struct TransformComponent : IScriptComponent { }
+public readonly struct EntityStateComponent : IScriptComponent { }
+public readonly struct TintComponent : IScriptComponent { }
+public readonly struct DirectionalLightComponent : IScriptComponent { }
+public readonly struct LocalLightComponent : IScriptComponent { }
+
+internal static class ComponentFilter
+{
+    // Matches ScriptComponentMask in ISagaScriptHost.hpp.
+    internal static int Mask(Type type)
+    {
+        if (type == typeof(TransformComponent)) return 1;
+        if (type == typeof(EntityStateComponent)) return 2;
+        if (type == typeof(TintComponent)) return 4;
+        if (type == typeof(DirectionalLightComponent)) return 8;
+        if (type == typeof(LocalLightComponent)) return 16;
+        throw new NotSupportedException($"Unsupported ECS query term {type.Name}");
+    }
+}
+
+/// <summary>Live matches refreshed by World.Query. Position buffers are reused.</summary>
 public sealed class EntityQuery
 {
     private const int InitialCapacity = 16;
 
     private readonly NativeScriptHost? host;
-    private readonly byte[] behaviorClassUtf8;
+    private readonly byte[]? behaviorClassUtf8;
+    private readonly int mask;
     private long[] entities = new long[InitialCapacity];
     private Vector3[] positions = new Vector3[InitialCapacity];
 
-    internal EntityQuery(NativeScriptHost? host, Type behavior)
+    internal EntityQuery(NativeScriptHost? host, Type first, Type? second)
     {
         this.host = host;
-        behaviorClassUtf8 = Encoding.UTF8.GetBytes((behavior.FullName ?? behavior.Name) + "\0");
+        if (typeof(SagaScript).IsAssignableFrom(first))
+            behaviorClassUtf8 = Encoding.UTF8.GetBytes((first.FullName ?? first.Name) + "\0");
+        else
+            mask = ComponentFilter.Mask(first);
+        if (second is not null) mask |= ComponentFilter.Mask(second);
     }
+
+    /// <summary>Returns a handle to the same object used by Self and World.Find.</summary>
+    public GameObject this[int index] => (uint)index < (uint)Count
+        ? new GameObject(host, entities[index])
+        : throw new ArgumentOutOfRangeException(nameof(index));
 
     /// <summary>How many objects the query found.</summary>
     public int Count { get; private set; }
 
     /// <summary>
-    /// The positions of all found objects, read in one call. The span stays valid
+    /// The local positions of all found objects, read in one call. The span stays valid
     /// until the next call on this query; change it and pass it to
     /// <see cref="SetPositions"/> to move the objects.
     /// </summary>
@@ -58,11 +88,11 @@ public sealed class EntityQuery
             return;
         }
 
-        var total = host.QueryBehaviorEntities(behaviorClassUtf8, entities);
+        var total = host.QueryEntities(behaviorClassUtf8, mask, entities);
         if (total > entities.Length)
         {
             entities = new long[Math.Max(total, entities.Length * 2)];
-            total = host.QueryBehaviorEntities(behaviorClassUtf8, entities);
+            total = host.QueryEntities(behaviorClassUtf8, mask, entities);
         }
 
         Count = Math.Clamp(total, 0, entities.Length);

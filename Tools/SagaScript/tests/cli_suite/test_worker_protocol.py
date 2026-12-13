@@ -354,6 +354,49 @@ public sealed class CoinSpin : SagaSystem
         assert behaviors["StarterArena.CoinSpin"]["capabilities"] == [
             "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
 
+def test_worker_infers_capabilities_of_live_ecs_queries() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "StarterArena"
+        shutil.copytree(STARTER_ROOT, project)
+        (project / "Scripts" / "DoorController.cs").write_text(
+            """// SPDX-License-Identifier: MIT
+using SagaEngine.Scripting;
+namespace StarterArena;
+public sealed class DoorController : SagaBehavior
+{
+    [SagaAction("Interact")]
+    public void OnInteract() { _ = Self.Parent.WorldPosition; }
+}
+public sealed class LightCheck : SagaBehavior
+{
+    public override void OnStart() { _ = Self.Has<LocalLightComponent>(); }
+}
+public sealed class TintedObjects : SagaSystem
+{
+    public override void OnUpdate(float dt)
+    {
+        var objects = World.Query<TransformComponent, TintComponent>();
+        if (objects.Count > 0) _ = objects[0].IsValid;
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        output = root / "output"
+        request = prepare_worker_request(root / "work", project, output, "live-ecs-capabilities")
+        result = run_cli("worker", "--request", str(request[0]), "--result", str(request[1]),
+                         "--progress", str(request[2]))
+        assert result.returncode == 0, result.stderr or request[1].read_text(encoding="utf-8")
+        _, artifacts = read_current_artifacts(output)
+        behaviors = {item["declaringType"]: item for item in
+                     json.loads(artifacts["scripts.behaviors"])["behaviors"]}
+        for name in ("TintedObjects", "LightCheck"):
+            assert behaviors["StarterArena." + name]["capabilities"] == [
+                "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity"]
+        assert behaviors["StarterArena.DoorController"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
+
 def test_worker_accepts_the_editor_new_behavior_template() -> None:
     """What the inspector's "New Behavior..." makes: a class with no
     namespace and no attribute, attached with no listed capabilities."""

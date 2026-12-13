@@ -120,12 +120,15 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
         &CSharpScriptHost::Impl::SetEntityVisibleCallback,
         &CSharpScriptHost::Impl::GetEntityVisibleCallback,
         &CSharpScriptHost::Impl::DestroyEntityCallback,
-        &CSharpScriptHost::Impl::QueryBehaviorEntitiesCallback,
+        &CSharpScriptHost::Impl::QueryEntitiesCallback,
         &CSharpScriptHost::Impl::GetEntityPositionsCallback,
         &CSharpScriptHost::Impl::SetEntityPositionsCallback,
         &CSharpScriptHost::Impl::RaycastCallback,
         &CSharpScriptHost::Impl::GetInputVectorCallback,
         &CSharpScriptHost::Impl::InputProfileCallback,
+        &CSharpScriptHost::Impl::MatchesEntityCallback,
+        &CSharpScriptHost::Impl::GetParentCallback,
+        &CSharpScriptHost::Impl::GetWorldPositionCallback,
     };
 
     for (const auto& managedPackage : packageIterator->second.managedPackages)

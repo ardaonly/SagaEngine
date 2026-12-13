@@ -86,7 +86,10 @@ public:
     bool ClearParent(ScriptEntityHandle child,
                      ECS::ReparentMode mode = ECS::ReparentMode::KeepLocal);
     /// Returns an invalid handle if the parent has no live script binding.
-    [[nodiscard]] ScriptEntityHandle Parent(ScriptEntityHandle entity) const noexcept;
+    [[nodiscard]] ScriptEntityHandle Parent(ScriptEntityHandle entity) const noexcept override;
+    [[nodiscard]] ScriptEntityPositionResult GetWorldPosition(ScriptEntityHandle entity) const override;
+    [[nodiscard]] bool HasComponents(ScriptEntityHandle entity, int mask) const override;
+    [[nodiscard]] std::vector<ScriptEntityHandle> QueryComponents(int mask) const override;
 
     /// Called after each entity a script creates, with its handle.
     void SetEntityCreatedListener(std::function<void(ScriptEntityHandle)> listener)
