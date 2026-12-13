@@ -81,6 +81,7 @@ void RuntimePhysicsSession::Reset() noexcept
 {
     physics_.reset();
     proxies_.clear();
+    riders_.clear();
     contacts_.Reset();
     contactsWanted_ = false;
 }
@@ -152,9 +153,15 @@ std::optional<Scripting::ISagaScriptPhysicsPort::CharacterMove> RuntimePhysicsSe
         if (proxy.collider && !proxy.collider->isTrigger)
             shape = MakeShape(*proxy.collider, proxy.scale);
     }
+    if (shape.type == Physics::ShapeType::Capsule)
+        settings.maxStepHeight = std::min(0.30F, shape.params.x);
+    if (const auto rider = riders_.find(*index); rider != riders_.end())
+        settings.support = rider->second;
     const auto result = SagaEngine::Gameplay::MoveCharacter(physics, shape,
         Vec3{position.x, position.y, position.z},
         Vec3{displacement.x, displacement.y, displacement.z}, settings);
+    if (result.support.body == BodyId::kInvalid) riders_.erase(*index);
+    else riders_[*index] = result.support;
     CharacterMove move;
     move.position = {result.position.x, result.position.y, result.position.z};
     move.groundNormal = {result.groundNormal.x, result.groundNormal.y, result.groundNormal.z};
@@ -169,6 +176,11 @@ void RuntimePhysicsSession::Sync(const double fixedDelta)
     auto& physics = *physics_;
     const auto& entities = world_.Definitions();
     proxies_.resize(std::max(proxies_.size(), entities.size()));
+    std::erase_if(riders_, [&](const auto& rider) {
+        const auto i = rider.first;
+        return i >= entities.size() || !world_.IsActive(i) ||
+               world_.Script().Parent(RuntimeWorld::HandleAt(i)).IsValid();
+    });
 
     for (std::size_t i = 0; i < proxies_.size(); ++i)
     {

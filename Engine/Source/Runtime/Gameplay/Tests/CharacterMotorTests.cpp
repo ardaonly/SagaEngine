@@ -139,6 +139,18 @@ TEST(CharacterMotorTests, WalksUpAGentleSlopeButNotASteepOne)
         position = MoveCharacter(*steep, Capsule(), position, {0.1F, -0.05F, 0}, settings).position;
     EXPECT_LT(position.x, 1.3F);
     EXPECT_LT(position.y, kFeet + 0.3F);
+
+    settings.maxStepHeight = 0.3F;
+    Vec3 climb{0,kFeet+0.005F,0}, blocked = climb;
+    for (int i = 0; i < 40; ++i)
+    {
+        climb = MoveCharacter(*gentle,Capsule(),climb,{0.1F,-0.05F,0},settings).position;
+        blocked = MoveCharacter(*steep,Capsule(),blocked,{0.1F,-0.05F,0},settings).position;
+    }
+    EXPECT_GT(climb.x,3.0F);
+    EXPECT_GT(climb.y,kFeet+0.5F);
+    EXPECT_LT(blocked.x,1.3F);
+    EXPECT_LT(blocked.y,kFeet+0.3F);
 }
 
 TEST(CharacterMotorTests, TriggersAndItsOwnBodyAreNotInTheWay)
@@ -176,6 +188,200 @@ TEST(CharacterMotorTests, StartingInsideAWallPushesOut)
     const auto result = MoveCharacter(world, Capsule(), {0, kFeet - 0.2F, 0}, {0, 0, 0});
     EXPECT_GE(result.position.y, kFeet - 0.01F);
     EXPECT_TRUE(result.grounded);
+}
+
+BodyId Platform(PhysicsWorld& world)
+{
+    RigidBodyDesc desc;
+    desc.type = BodyType::Kinematic;
+    desc.shape = CollisionShape::Box(3,0.5F,3);
+    desc.position = {0,-0.5F,0};
+    return world.AddBody(desc);
+}
+
+TEST(CharacterMotorTests, StepHeightControlsShortStridesInBothDirections)
+{
+    PhysicsWorld world;
+    AddFloor(world);
+    const auto step = AddStatic(world,CollisionShape::Box(2,0.125F,2),{3,0.125F,0});
+    CharacterMoveSettings settings;
+    settings.maxStepHeight = 0.3F;
+    Vec3 p{0,kFeet+settings.skin,0};
+    bool climbed = false;
+    for (int i = 0; i < 40; ++i)
+    {
+        const auto move = MoveCharacter(world,Capsule(),p,{0.05F,-0.01F,0},settings);
+        climbed |= move.steppedUp;
+        ASSERT_TRUE(move.grounded) << i;
+        p = move.position;
+    }
+    EXPECT_TRUE(climbed);
+    EXPECT_NEAR(p.x,2,0.02F);
+    EXPECT_NEAR(p.y,kFeet+0.26F,0.02F);
+    EXPECT_EQ(MoveCharacter(world,Capsule(),p,{},settings).groundBody,step);
+    const auto down = MoveCharacter(world,Capsule(),p,{-2,0,0},settings);
+    EXPECT_TRUE(down.grounded);
+    EXPECT_NEAR(down.position.y,kFeet+settings.skin,0.01F);
+}
+
+TEST(CharacterMotorTests, StepsRequireClearanceWalkableSupportAndHeightBudget)
+{
+    for (int scenario = 0; scenario < 5; ++scenario)
+    {
+        PhysicsWorld world;
+        if (scenario != 2) AddFloor(world);
+        AddStatic(world,CollisionShape::Box(2,0.15F,2),{3,0.15F,0});
+        if (scenario == 1) AddStatic(world,CollisionShape::Box(4,0.1F,2),{1,2.05F,0});
+        CharacterMoveSettings settings;
+        settings.maxStepHeight = scenario == 0 ? 0.2F : scenario == 3 ? 0.F : 0.32F;
+        auto p = Vec3{0,kFeet+settings.skin,0};
+        const auto move = MoveCharacter(world,Capsule(),p,{2,scenario == 4 ? 0.01F : 0,0},settings);
+        EXPECT_FALSE(move.steppedUp) << scenario;
+        EXPECT_LT(move.position.x,1) << scenario;
+        EXPECT_TRUE(move.hitWall) << scenario;
+    }
+}
+
+TEST(CharacterMotorTests, TangentFloorContactStillFindsWallAndAllowsJump)
+{
+    PhysicsWorld world;
+    AddFloor(world);
+    const auto wall = AddStatic(world,CollisionShape::Box(0.25F,2,4),{2,1,0});
+    const auto shape = CollisionShape::Capsule(0.5F,0.5F);
+    const Vec3 p{0,1,0};
+    EXPECT_TRUE(world.ShapeCast(shape,p,Quat::Identity(),{3,0,0}).startsInside);
+    EXPECT_EQ(world.CastMotion(shape,p,Quat::Identity(),{3,0,0}).body,wall);
+    const auto move = MoveCharacter(world,shape,p,{3,0,2});
+    EXPECT_TRUE(move.hitWall);
+    EXPECT_NEAR(move.position.x,1.25F,0.02F);
+    EXPECT_NEAR(move.position.z,2,0.01F);
+    EXPECT_NEAR(MoveCharacter(world,shape,p,{0,1,0}).position.y,2,0.001F);
+}
+
+TEST(CharacterMotorTests, PlatformTranslationRotationAndJumpUseOneSnapshotPerMove)
+{
+    PhysicsWorld world;
+    const auto lift = Platform(world);
+    CharacterMoveSettings settings;
+    auto move = MoveCharacter(world,Capsule(),{1,kFeet+0.01F,0},{});
+    ASSERT_EQ(move.support.body,lift);
+    settings.support = move.support;
+    const auto turn = Quat::FromAxisAngle({0,1,0},1.57079633F);
+    world.SetTransform(lift,{2,0.5F,0},turn);
+    move = MoveCharacter(world,Capsule(),move.position,{},settings);
+    EXPECT_TRUE(move.grounded);
+    EXPECT_NEAR(move.position.x,2,0.001F);
+    EXPECT_NEAR(move.position.y,kFeet+1.01F,0.001F);
+    EXPECT_NEAR(move.position.z,-1,0.001F);
+    settings.support = move.support;
+    const auto jump = MoveCharacter(world,Capsule(),move.position,{0,1,0},settings);
+    EXPECT_FALSE(jump.grounded);
+    EXPECT_EQ(jump.support.body,BodyId::kInvalid);
+    EXPECT_NEAR(jump.position.y,move.position.y+1,0.001F);
+    EXPECT_NEAR(jump.position.x,move.position.x,0.001F);
+}
+
+TEST(CharacterMotorTests, CarryStopsAtWallAndLosesRemovedOrTeleportedSupport)
+{
+    PhysicsWorld world;
+    const auto lift = Platform(world);
+    AddStatic(world,CollisionShape::Box(0.1F,2,4),{1.5F,2,0});
+    const Vec3 p{0,kFeet+0.01F,0};
+    CharacterMoveSettings settings;
+    settings.support = MoveCharacter(world,Capsule(),p,{}).support;
+    world.SetTransform(lift,{2,-0.5F,0},Quat::Identity());
+    const auto move = MoveCharacter(world,Capsule(),p,{},settings);
+    EXPECT_TRUE(move.hitWall);
+    EXPECT_NEAR(move.position.x,1,0.02F);
+    EXPECT_EQ(MoveCharacter(world,Capsule(),{10,2,0},{},settings).position.x,10);
+    world.RemoveBody(lift);
+    const auto detached = MoveCharacter(world,Capsule(),p,{},settings);
+    EXPECT_FALSE(detached.grounded);
+    EXPECT_EQ(detached.position,p);
+}
+
+TEST(CharacterMotorTests, WalkingOffAnEdgeCannotReuseAnEarlierGroundContact)
+{
+    PhysicsWorld world;
+    (void)Platform(world);
+    const auto move = MoveCharacter(world,Capsule(),{0,kFeet+0.01F,0},{6,-0.5F,0});
+    EXPECT_GT(move.position.x,5.9F);
+    EXPECT_FALSE(move.grounded);
+    EXPECT_EQ(move.groundBody,BodyId::kInvalid);
+    EXPECT_EQ(move.support.body,BodyId::kInvalid);
+}
+
+TEST(CharacterMotorTests, ClimbsAFlightOfStairsWithoutGainingHorizontalSpeed)
+{
+    PhysicsWorld world;
+    AddFloor(world);
+    for (int i = 0; i < 5; ++i)
+    {
+        const float h = (i+1)*0.18F;
+        AddStatic(world,CollisionShape::Box(0.25F,h/2,2),{1.25F+i*0.5F,h/2,0});
+    }
+    CharacterMoveSettings settings;
+    settings.maxStepHeight = 0.3F;
+    for (int count : {32,64,128})
+    {
+        Vec3 p{0,kFeet+settings.skin,0};
+        for (int i = 0; i < count; ++i)
+        {
+            auto move = MoveCharacter(world,Capsule(),p,{3.25F/count,-0.01F,0},settings);
+            ASSERT_TRUE(move.grounded) << count << " / " << i;
+            ASSERT_LE(move.position.x-p.x,3.25F/count+1e-5F);
+            p = move.position;
+        }
+        EXPECT_NEAR(p.x,3.25F,0.025F) << count;
+        EXPECT_NEAR(p.y,kFeet+0.91F,0.02F);
+    }
+}
+
+TEST(CharacterMotorTests, LowStepBudgetCannotBeBypassedByTheRoundedCapsule)
+{
+    PhysicsWorld world;
+    AddFloor(world);
+    AddStatic(world,CollisionShape::Box(2,0.05F,2),{3,0.05F,0});
+    CharacterMoveSettings settings;
+    settings.maxStepHeight = 0.05F;
+    Vec3 p{0,kFeet+settings.skin,0};
+    for (int i = 0; i < 40; ++i)
+        p = MoveCharacter(world,Capsule(),p,{0.05F,-0.01F,0},settings).position;
+    EXPECT_LT(p.x,1);
+    EXPECT_NEAR(p.y,kFeet+settings.skin,0.02F);
+}
+
+TEST(CharacterMotorTests, StepUsesOnlyAvailableHeadroom)
+{
+    PhysicsWorld world;
+    AddFloor(world);
+    AddStatic(world,CollisionShape::Box(2,0.09F,2),{3,0.09F,0});
+    AddStatic(world,CollisionShape::Box(4,0.1F,2),{1,2.15F,0});
+    CharacterMoveSettings settings;
+    settings.maxStepHeight = 0.30F;
+    const auto move = MoveCharacter(world,Capsule(),{0,kFeet+0.01F,0},{2,0,0},settings);
+    EXPECT_TRUE(move.steppedUp);
+    EXPECT_TRUE(move.grounded);
+    EXPECT_NEAR(move.position.x,2,0.01F);
+    EXPECT_NEAR(move.position.y,kFeet+0.19F,0.01F);
+}
+
+TEST(CharacterMotorTests, CarryHonoursSelfTriggersAndCollisionLayers)
+{
+    PhysicsWorld world;
+    const auto lift = Platform(world);
+    const Vec3 p{0,kFeet+0.01F,0};
+    CharacterMoveSettings settings;
+    settings.self = AddStatic(world,Capsule(),p);
+    settings.support = MoveCharacter(world,Capsule(),p,{},settings).support;
+    ASSERT_EQ(settings.support.body,lift);
+    AddStatic(world,CollisionShape::Box(0.1F,1,1),{1,1,0},Quat::Identity(),true);
+    world.SetTransform(lift,{2,-0.5F,0},Quat::Identity());
+    EXPECT_NEAR(MoveCharacter(world,Capsule(),p,{},settings).position.x,2,0.001F);
+    settings.mask = 2;
+    const auto detached = MoveCharacter(world,Capsule(),p,{},settings);
+    EXPECT_EQ(detached.position,p);
+    EXPECT_FALSE(detached.grounded);
 }
 
 } // namespace

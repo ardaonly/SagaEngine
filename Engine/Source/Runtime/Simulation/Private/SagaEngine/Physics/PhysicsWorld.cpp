@@ -928,9 +928,11 @@ std::uint32_t PhysicsWorld::OverlapSphere(const Vec3& centre,
         }).value();
 }
 
-ShapeCastHit PhysicsWorld::ShapeCast(const CollisionShape& shape, const Vec3& position,
-                                     const Math::Quat& rotation, const Vec3& displacement,
-                                     const QueryFilter& filter) const
+namespace
+{
+ShapeCastHit CastBodies(std::span<const RigidBody> bodies, const CollisionShape& shape,
+    const Vec3& position, const Math::Quat& rotation, const Vec3& displacement,
+    const QueryFilter& filter, bool motion, BodyId support)
 {
     ShapeCastHit closest{};
     if (!position.IsFinite() || !displacement.IsFinite()) return closest;
@@ -939,13 +941,16 @@ ShapeCastHit PhysicsWorld::ShapeCast(const CollisionShape& shape, const Vec3& po
     const auto moved = Detail::ComputeAabb(Detail::MakeWorldShape(shape, position + displacement, rotation));
     bounds.min = Math::Min(bounds.min, moved.min);
     bounds.max = Math::Max(bounds.max, moved.max);
-    for (const RigidBody& b : m_bodies)
+    for (const RigidBody& b : bodies)
     {
-        if (!AllowsQuery(b, filter)) continue;
+        if (b.id == support || !AllowsQuery(b, filter)) continue;
         const auto other = ShapeOf(b);
         if (!bounds.Overlaps(Detail::ComputeAabb(other))) continue;
         const auto sweep = Detail::Sweep(probe, displacement, other, Vec3{});
         if (!sweep.Hit()) continue;
+        // Sweep normals point from the probe towards the obstacle.
+        if (motion && sweep.status == Math::SweepStatus::InitialOverlap &&
+            displacement.Dot(sweep.normal) <= 0.0F) continue;
         const auto fraction = static_cast<float>(sweep.fraction);
         if (closest.Hit() && !(fraction < closest.fraction)) continue;
         closest.body = b.id;
@@ -955,6 +960,20 @@ ShapeCastHit PhysicsWorld::ShapeCast(const CollisionShape& shape, const Vec3& po
         closest.point = sweep.pointB;
     }
     return closest;
+}
+} // namespace
+
+ShapeCastHit PhysicsWorld::ShapeCast(const CollisionShape& shape, const Vec3& position,
+                                     const Math::Quat& rotation, const Vec3& displacement,
+                                     const QueryFilter& filter) const
+{
+    return CastBodies(m_bodies, shape, position, rotation, displacement, filter, false, BodyId::kInvalid);
+}
+
+ShapeCastHit PhysicsWorld::CastMotion(const CollisionShape& shape, const Vec3& position,
+    const Math::Quat& rotation, const Vec3& displacement, const QueryFilter& filter, BodyId support) const
+{
+    return CastBodies(m_bodies, shape, position, rotation, displacement, filter, true, support);
 }
 
 std::uint32_t PhysicsWorld::Penetrations(const CollisionShape& shape, const Vec3& position,

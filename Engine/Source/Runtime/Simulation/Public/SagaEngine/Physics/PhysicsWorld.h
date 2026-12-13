@@ -134,6 +134,13 @@ public:
                                          const Math::Vec3& displacement,
                                          const QueryFilter& filter = {}) const;
 
+    /// Motion sweep after resolving penetration. Ignores initial tangential
+    /// and separating contacts. A rider may also exclude its moving support
+    /// without losing the query filter's self exclusion.
+    [[nodiscard]] ShapeCastHit CastMotion(const CollisionShape& shape,
+        const Math::Vec3& position, const Math::Quat& rotation, const Math::Vec3& displacement,
+        const QueryFilter& filter = {}, BodyId support = BodyId::kInvalid) const;
+
     /// Bodies `shape` overlaps at `position`, each with the push that would
     /// separate them. Appends to `out`; returns count added.
     std::uint32_t Penetrations(const CollisionShape& shape,

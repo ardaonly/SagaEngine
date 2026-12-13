@@ -181,3 +181,57 @@ TEST(RuntimePhysicsSessionTests, ResetDropsVelocitiesAndRebuildsFromTheScene)
     ASSERT_TRUE(velocity.has_value());
     EXPECT_NEAR(velocity->x, 0.0F, 0.05F);  // the 3 m/s is gone; only settling jitter is left
 }
+
+TEST(RuntimePhysicsSessionTests, ScriptCapsuleClimbsStepsWithSmallFixedMoves)
+{
+    auto stair = Floor();
+    stair.entityId = "step";
+    stair.collider->size = {3.0,0.25,4.0};
+    stair.transform.position = {2.5,0.125,0};
+    Play::RuntimeSceneEntity walker;
+    walker.entityId = "walker";
+    walker.transform.position = {0,0.91,0};
+    Play::RuntimeSceneArtifact scene;
+    scene.entities = {Floor(),stair,walker};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    const auto handle = world.Handle("walker");
+    for (int i = 0; i < 40; ++i)
+    {
+        physics.Tick(kStep);
+        const auto move = world.Script().MoveCharacter(handle,{0.05F,-0.01F,0});
+        EXPECT_TRUE(move.grounded) << i;
+    }
+    EXPECT_NEAR(world.Script().GetPosition(handle).position.x,2,0.03);
+    EXPECT_NEAR(Height(world,"walker"),1.16,0.02);
+}
+
+TEST(RuntimePhysicsSessionTests, ScriptRiderWithoutColliderFollowsPlatformOnceAndResetDetaches)
+{
+    auto platform = Floor();
+    platform.rigidBody.emplace().bodyType = "Kinematic";
+    Play::RuntimeSceneEntity rider;
+    rider.entityId = "rider";
+    rider.transform.position = {0,0.91,0};
+    Play::RuntimeSceneArtifact scene;
+    scene.entities = {platform,rider};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    const auto handle = world.Handle("rider");
+    const auto floor = world.Handle("floor");
+    physics.Tick(kStep);
+    ASSERT_TRUE(world.Script().MoveCharacter(handle,{}).grounded);
+    ASSERT_TRUE(world.Script().SetPosition(floor,{1,-0.25F,0}).Succeeded());
+    physics.Tick(kStep);
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto move = world.Script().MoveCharacter(handle,{});
+        EXPECT_TRUE(move.grounded);
+        EXPECT_NEAR(move.position.x,1,0.001);
+        EXPECT_NEAR(move.position.y,1.16,0.002);
+    }
+    physics.Reset();
+    ASSERT_TRUE(world.Script().SetPosition(floor,{2,-0.25F,0}).Succeeded());
+    physics.Tick(kStep);
+    EXPECT_NEAR(world.Script().MoveCharacter(handle,{}).position.x,1,0.001);
+}

@@ -34,6 +34,16 @@ class PhysicsWorld;
 namespace SagaEngine::Gameplay
 {
 
+/// Snapshot returned for a kinematic support. Pass it to the next move for
+/// this actor and world. A changed character position detaches the rider.
+struct CharacterSupport
+{
+    Physics::BodyId body = Physics::BodyId::kInvalid;
+    Math::Vec3 characterPosition{};
+    Math::Vec3 platformPosition{};
+    Math::Quat platformRotation = Math::Quat::Identity();
+};
+
 struct CharacterMoveSettings
 {
     /// Steepest surface, in degrees from flat, the character stands on.
@@ -48,6 +58,10 @@ struct CharacterMoveSettings
     Physics::BodyId self = Physics::BodyId::kInvalid;
     /// Collision layers that block the character.
     std::uint32_t mask = ~0U;
+    /// Opt-in height for upright capsule steps up and down, in metres.
+    float maxStepHeight = 0.0F;
+    /// Leave empty to disable platform carry. Use the previous result otherwise.
+    CharacterSupport support{};
 };
 
 struct CharacterMoveResult
@@ -57,10 +71,15 @@ struct CharacterMoveResult
     Math::Vec3 groundNormal{0.0F, 1.0F, 0.0F};
     bool hitCeiling = false;
     bool hitWall = false;
+    bool steppedUp = false;
+    Physics::BodyId groundBody = Physics::BodyId::kInvalid;
+    CharacterSupport support{};
 };
 
 /// Moves `shape` (any collision shape, usually a capsule) from `position`
-/// by `displacement` through `world`, upright.
+/// by `displacement` through `world`, upright. To ride a kinematic body,
+/// feed the returned support into the next move, including idle ticks.
+/// Rotation carries the position along a swept chord, keeping the actor upright.
 [[nodiscard]] CharacterMoveResult MoveCharacter(const Physics::PhysicsWorld& world,
                                                 const Physics::CollisionShape& shape,
                                                 const Math::Vec3& position,

@@ -4,6 +4,7 @@
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
 #include <SagaEngine/Gameplay/ContactTracker.h>
+#include <SagaEngine/Gameplay/CharacterMotor.h>
 #include <SagaEngine/Math/Quat.h>
 #include <SagaEngine/Math/Vec3.h>
 #include <SagaEngine/Physics/PhysicsWorld.h>
@@ -13,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace SagaRuntimeApp
@@ -31,6 +33,8 @@ class RuntimeWorld;
 /// A script can walk a root entity as a character: the move slides along
 /// solid colliders instead of passing through them, using the entity's own
 /// collider (a capsule when it has none) and never the entity's own body.
+/// Capsules step up to the lesser of 30 cm and their radius. Call MoveCharacter
+/// with zero displacement when idle to follow a moving kinematic support.
 ///
 /// Once a script first asks what an entity touches, every tick also records
 /// which colliders touch, triggers and resting bodies included.
@@ -129,6 +133,8 @@ private:
     std::optional<SagaEngine::Physics::PhysicsWorld> physics_;
     std::vector<Proxy> proxies_;  ///< Per world entity index.
     SagaEngine::Gameplay::ContactTracker contacts_;
+    // Characters without colliders have no persistent physics proxy.
+    std::unordered_map<std::size_t, SagaEngine::Gameplay::CharacterSupport> riders_;
     bool contactsWanted_ = false;  ///< Set by the first Touching query.
 };
 } // namespace SagaRuntimeApp
