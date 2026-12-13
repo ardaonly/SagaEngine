@@ -276,6 +276,7 @@ TEST(PhysicsReplication, TwoLoopbackClientsObservePushSleepVisibilityAndDeletion
     };
     moveObserver(80);
     ASSERT_FALSE(right.HasComponent<ReplicatedBody>(crate.id));
+    EXPECT_FALSE(b.view.Sample(crate.id, static_cast<double>(sim.LastTick())));
     EXPECT_FALSE(left.IsValid(crate)); // Server handles are world-local.
     ASSERT_EQ(left.Resolve(crate.id).version, crate.version);
     ASSERT_TRUE(left.HasComponent<ReplicatedBody>(crate.id));
@@ -289,10 +290,15 @@ TEST(PhysicsReplication, TwoLoopbackClientsObservePushSleepVisibilityAndDeletion
     EXPECT_EQ(right.GetComponent<ReplicatedBody>(crate.id)->shape.type, ShapeType::Capsule);
     EXPECT_EQ(right.GetComponent<ReplicatedMotion>(crate.id)->teleportSerial, 2u);
     EXPECT_EQ(right.GetComponent<ECS::TransformComponent>(crate.id)->transform.position, sim.State(box)->position);
+    const auto returned = b.view.Sample(crate.id, static_cast<double>(sim.LastTick()));
+    ASSERT_TRUE(returned);
+    EXPECT_EQ(returned->transform.position, sim.State(box)->position);
+    EXPECT_FLOAT_EQ(returned->correction, 0);
     const Frame delayed = b.last;
     ASSERT_TRUE(sim.Detach(box));
     step();
     EXPECT_FALSE(right.HasComponent<ReplicatedMotion>(crate.id));
+    EXPECT_FALSE(b.view.Sample(crate.id, static_cast<double>(sim.LastTick())));
     EXPECT_TRUE(right.HasComponent<ECS::TransformComponent>(crate.id));
     auto replacement = sim.Attach(crate, d).value();
     ASSERT_TRUE(sim.SetReplicated(replacement, true));
@@ -310,6 +316,8 @@ TEST(PhysicsReplication, TwoLoopbackClientsObservePushSleepVisibilityAndDeletion
     EXPECT_EQ(b.view.Receive(delayed), ApplyOutcome::DroppedOld);
     EXPECT_FALSE(left.IsAlive(crate.id));
     EXPECT_FALSE(right.IsAlive(crate.id));
+    EXPECT_FALSE(a.view.Sample(crate.id, static_cast<double>(sim.LastTick())));
+    EXPECT_FALSE(b.view.Sample(crate.id, static_cast<double>(sim.LastTick())));
     auto bad = original;
     bad.back() ^= 1;
     EXPECT_NE(a.view.Receive(bad), ApplyOutcome::Ok);

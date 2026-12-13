@@ -51,13 +51,18 @@ if(SAGA_ENABLE_JOLT)
             Private/SagaEngine/ServerAuthority/Simulation/PhysicsReplication.cpp
             Public/SagaEngine/ServerAuthority/Simulation/PhysicsReplicaView.h
             Private/SagaEngine/ServerAuthority/Simulation/PhysicsReplicaView.cpp
+            Public/SagaEngine/ServerAuthority/Simulation/PhysicsPresentation.h
+            Private/SagaEngine/ServerAuthority/Simulation/PhysicsPresentation.cpp
     )
     saga_register_module_tests(PhysicsAuthority
         MODULE_DIR Engine/Source/Runtime/ServerAuthority
         LINK_TARGET SagaPhysicsAuthority
         LABELS "unit;runtime;server;physics"
         PRIVATE_DEPS asio::asio
-        SOURCES Tests/PhysicsAuthorityTests.cpp Tests/PhysicsReplicationTests.cpp
+        SOURCES
+            Tests/PhysicsAuthorityTests.cpp
+            Tests/PhysicsReplicationTests.cpp
+            Tests/PhysicsPresentationTests.cpp
     )
 endif()
 
