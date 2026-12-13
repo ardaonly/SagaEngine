@@ -555,3 +555,126 @@ TEST(ZoneServerMovementAuthorityTests, ConfiguredResponseIntegratesNetworkComman
     }
     EXPECT_NEAR(server.GetControlledActorPositionForTesting(kEntity)->x, 1.2f, .00001f);
 }
+
+TEST(ZoneServerMovementAuthorityTests, ReleasingControlRetiresInputUntilDisconnectEvenAcrossRespawns)
+{
+    using SagaEngine::ServerAuthority::Simulation::InputSession;
+    ZoneServer server(TestConfig());
+    const auto send = [&](std::uint32_t sequence, std::uint32_t tick,
+                          AuthoritativeMovementDecision expected)
+    {
+        auto command = NetworkCommand(sequence, 1.f, 0.f, tick);
+        command.buttons = SagaEngine::Input::kButtonInteract;
+        command.flags |= SagaEngine::Input::kRequestInputAck;
+        const auto frame = MakeFrame(PacketType::InputCommand, SerializeCommand(command));
+        ASSERT_EQ(server.ProcessRawInboundPacketForTesting(kClient, frame.data(), frame.size()),
+                  ServerPacketNormalizationStatus::Success);
+        const auto intake = server.GetLastMovementIntakeResultForTesting();
+        ASSERT_TRUE(intake && intake->movementResult);
+        EXPECT_EQ(intake->movementResult->decision, expected);
+    };
+    ASSERT_EQ(server.RegisterControlledActor(kClient, kEntity, {}), ActorOwnershipResult::Registered);
+    send(5, 1, AuthoritativeMovementDecision::Queued);
+    send(8, 4, AuthoritativeMovementDecision::Queued);
+    ASSERT_EQ(server.TickMovementForTesting(1, .25).results.size(), 1u);
+    EXPECT_EQ(server.GetPendingMovementDirtyReplicationIntentCountForTesting(), 1u);
+    ASSERT_EQ(server.UnregisterControlledActor(kClient), ActorOwnershipResult::Unregistered);
+    EXPECT_EQ(server.GetPendingMovementDirtyReplicationIntentCountForTesting(), 0u);
+    send(9, 2, AuthoritativeMovementDecision::RejectUnknownClient);
+
+    ASSERT_EQ(server.RegisterControlledActor(kClient, kEntity + 1, {}), ActorOwnershipResult::Registered);
+    send(7, 3, AuthoritativeMovementDecision::RejectQueue);
+    send(8, 4, AuthoritativeMovementDecision::RejectQueue);
+    EXPECT_TRUE(server.TickMovementForTesting(4, .25).results.empty());
+    ASSERT_EQ(server.UnregisterControlledActor(kClient), ActorOwnershipResult::Unregistered);
+    ASSERT_EQ(server.RegisterControlledActor(kClient, kEntity, {}), ActorOwnershipResult::Registered);
+    send(5, 1, AuthoritativeMovementDecision::RejectQueue);
+    send(9, 5, AuthoritativeMovementDecision::Queued);
+    const auto next = server.TickMovementForTesting(5, .25);
+    ASSERT_EQ(next.results.size(), 1u);
+    EXPECT_EQ(next.results.front().inputSequence, 9u);
+    EXPECT_TRUE(next.results.front().requestAck);
+
+    ASSERT_EQ(server.UnregisterControlledActor(kClient), ActorOwnershipResult::Unregistered);
+    EXPECT_EQ(server.UnregisterControlledActor(kClient, InputSession::End), ActorOwnershipResult::NotFound);
+    ASSERT_EQ(server.RegisterControlledActor(kClient, kEntity, {}), ActorOwnershipResult::Registered);
+    send(1, 6, AuthoritativeMovementDecision::Queued);
+    ASSERT_EQ(server.TickMovementForTesting(6, .25).results.size(), 1u);
+    EXPECT_EQ(server.UnregisterControlledActor(kClient, InputSession::End), ActorOwnershipResult::Unregistered);
+    ASSERT_EQ(server.RegisterControlledActor(kClient, kEntity + 1, {}), ActorOwnershipResult::Registered);
+    send(1, 7, AuthoritativeMovementDecision::Queued);
+}
+
+TEST(ZoneServerMovementAuthorityTests, NormalizedPacketObserverCannotRedirectInFlightInput)
+{
+    struct Observer final : IZoneServerListener
+    {
+        ZoneServer* server{};
+        unsigned packets{};
+        unsigned actions{};
+        void OnInboundPacketNormalized(const NormalizedServerPacketView&) override
+        {
+            if (++packets != 1) return;
+            EXPECT_EQ(server->UnregisterControlledActor(kClient), ActorOwnershipResult::Unregistered);
+            EXPECT_EQ(server->RegisterControlledActor(kClient, kEntity + 1, {3, 0, 0}),
+                      ActorOwnershipResult::Registered);
+        }
+        void OnPlayerInput(const SagaEngine::ServerAuthority::Simulation::AuthoritativeMovementResult& r) override
+        {
+            ++actions;
+            EXPECT_EQ(r.entityId, kEntity + 1);
+            EXPECT_EQ(r.inputSequence, 2u);
+        }
+    } observer;
+    ZoneServer server(TestConfig());
+    observer.server = &server;
+    server.AddListener(&observer);
+    ASSERT_EQ(server.RegisterControlledActor(kClient, kEntity, {}), ActorOwnershipResult::Registered);
+    const auto send = [&](std::uint32_t sequence)
+    {
+        const auto frame = MakeFrame(PacketType::InputCommand, SerializeCommand(NetworkCommand(sequence, 1, 0)));
+        ASSERT_EQ(server.ProcessRawInboundPacketForTesting(kClient, frame.data(), frame.size()),
+                  ServerPacketNormalizationStatus::Success);
+    };
+    send(1);
+    send(1);
+    EXPECT_TRUE(server.TickMovementForTesting(1, .25).results.empty());
+    EXPECT_EQ(observer.actions, 0u);
+    const auto position = server.GetControlledActorPositionForTesting(kEntity + 1);
+    ASSERT_TRUE(position);
+    ExpectPosition(*position, 3, 0, 0);
+    send(2);
+    EXPECT_EQ(server.TickMovementForTesting(2, .25).results.size(), 1u);
+    EXPECT_EQ(observer.actions, 1u);
+    EXPECT_EQ(observer.packets, 3u);
+}
+
+TEST(ZoneServerMovementAuthorityTests, DiscardingOneDirtyActorPreservesOrderAndCoalescingForOthers)
+{
+    ZoneServer server(TestConfig());
+    const auto move = [&](unsigned i, unsigned tick)
+    {
+        const auto frame = MakeFrame(PacketType::InputCommand, SerializeCommand(NetworkCommand(tick, 1, 0, tick)));
+        ASSERT_EQ(server.ProcessRawInboundPacketForTesting(kClient + i, frame.data(), frame.size()),
+                  ServerPacketNormalizationStatus::Success);
+    };
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        ASSERT_EQ(server.RegisterControlledActor(kClient + i, kEntity + i, {}), ActorOwnershipResult::Registered);
+        move(i, 1);
+    }
+    ASSERT_EQ(server.TickMovementForTesting(1, .25).results.size(), 3u);
+    ASSERT_EQ(server.UnregisterControlledActor(kClient + 1), ActorOwnershipResult::Unregistered);
+    ASSERT_EQ(server.RegisterControlledActor(kClient + 3, kEntity + 1, {}), ActorOwnershipResult::Registered);
+    move(2, 2);
+    move(3, 2);
+    ASSERT_EQ(server.TickMovementForTesting(2, .25).results.size(), 2u);
+    const auto intents = server.ConsumeMovementDirtyReplicationIntentsForTesting();
+    ASSERT_EQ(intents.size(), 3u);
+    EXPECT_EQ(intents[0].entityId, kEntity);
+    EXPECT_EQ(intents[0].serverTick, 1u);
+    EXPECT_EQ(intents[1].entityId, kEntity + 2);
+    EXPECT_EQ(intents[1].serverTick, 2u);
+    EXPECT_EQ(intents[2].entityId, kEntity + 1);
+    EXPECT_EQ(intents[2].serverTick, 2u);
+}

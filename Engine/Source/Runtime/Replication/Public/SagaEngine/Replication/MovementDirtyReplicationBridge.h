@@ -37,6 +37,9 @@ public:
     [[nodiscard]] std::vector<MovementDirtyReplicationIntent>
         ConsumeDirtyMovementIntents();
 
+    /// Forget an actor before its numeric entity ID can be reused.
+    void DiscardEntity(SagaEngine::ServerAuthority::Simulation::EntityId entityId);
+
     [[nodiscard]] std::size_t PendingCount() const;
     void Clear();
 

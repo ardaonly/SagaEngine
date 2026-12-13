@@ -196,8 +196,11 @@ public:
             SagaEngine::ServerAuthority::Simulation::EntityId entityId,
             SagaEngine::ServerAuthority::Simulation::Vector3 initialPosition);
 
+    /// While connected, new actors must continue the client's input sequence.
+    /// End the session on disconnect even if the actor was already released.
     [[nodiscard]] SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult
-        UnregisterControlledActor(ClientId clientId);
+        UnregisterControlledActor(ClientId clientId,
+                                  Simulation::InputSession session = Simulation::InputSession::Continue);
 
     [[nodiscard]] std::optional<SagaEngine::ServerAuthority::Simulation::ControlledActor>
         FindControlledActor(ClientId clientId) const;

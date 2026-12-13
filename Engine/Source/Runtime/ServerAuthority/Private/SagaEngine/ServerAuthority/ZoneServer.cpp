@@ -300,7 +300,7 @@ bool ZoneServer::InitNetworking()
     m_networkRuntime->connectionManager->SetOnClientDisconnected([this](ClientId clientId)
     {
         m_replicationManager->RemoveClient(clientId);
-        (void)UnregisterControlledActor(clientId);
+        (void)UnregisterControlledActor(clientId, Simulation::InputSession::End);
         const uint32_t prev = m_stats.currentClientCount.fetch_sub(1, std::memory_order_relaxed);
         if (prev == 0)
             m_stats.currentClientCount.store(0, std::memory_order_relaxed);
@@ -555,7 +555,10 @@ void ZoneServer::HandleNormalizedInboundPacket(
                   packet.payloadSize);
     }
 
-    NotifyInboundPacketNormalized(packet);
+    // An observer may change ownership. Admit movement under the original
+    // binding first, then notify outside the movement lock.
+    if (packet.packetType != Networking::PacketType::InputCommand || !m_movementCommandIntake)
+        NotifyInboundPacketNormalized(packet);
 
     if (packet.packetType != SagaEngine::Networking::PacketType::InputCommand ||
         !m_movementCommandIntake)
@@ -573,12 +576,14 @@ void ZoneServer::HandleNormalizedInboundPacket(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
 
-    const auto intakeResult = m_movementCommandIntake->HandlePacket(intakePacket);
-    RecordMovementIntakeDiagnostics(intakeResult);
+    Simulation::AuthoritativeMovementCommandIntakeResult intakeResult;
     {
-        std::lock_guard<std::mutex> lock(m_movementAuthorityMutex);
+        std::lock_guard lock(m_movementAuthorityMutex);
+        intakeResult = m_movementCommandIntake->HandlePacket(intakePacket);
         m_lastMovementIntakeResult = intakeResult;
     }
+    RecordMovementIntakeDiagnostics(intakeResult);
+    NotifyInboundPacketNormalized(packet);
 }
 
 void ZoneServer::StepSimulation(uint64_t tickIndex, double fixedDelta)
@@ -816,7 +821,7 @@ ZoneServer::RegisterControlledActor(
 }
 
 SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult
-ZoneServer::UnregisterControlledActor(ClientId clientId)
+ZoneServer::UnregisterControlledActor(ClientId clientId, Simulation::InputSession session)
 {
     if (!m_actorOwnershipRegistry || !m_movementCommandIntake)
         return SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult::NotFound;
@@ -824,9 +829,13 @@ ZoneServer::UnregisterControlledActor(ClientId clientId)
     std::lock_guard lock(m_movementAuthorityMutex);
     const auto existingActor = m_actorOwnershipRegistry->FindByClient(clientId);
     const auto result = m_actorOwnershipRegistry->UnregisterClient(clientId);
+    if (result == Simulation::ActorOwnershipResult::NotFound && session == Simulation::InputSession::End)
+        m_movementCommandIntake->UnregisterActor(clientId, session);
     if (result == SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult::Unregistered)
     {
-        m_movementCommandIntake->UnregisterActor(clientId);
+        m_movementCommandIntake->UnregisterActor(clientId, session);
+        if (existingActor && m_movementDirtyReplicationBridge)
+            m_movementDirtyReplicationBridge->DiscardEntity(existingActor->entityId);
         RecordActiveControlledActorCount();
         if (existingActor.has_value())
         {

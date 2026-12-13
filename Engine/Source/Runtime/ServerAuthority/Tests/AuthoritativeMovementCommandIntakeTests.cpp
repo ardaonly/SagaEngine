@@ -231,3 +231,30 @@ TEST(AuthoritativeMovementCommandIntakeTests, DirtyEntitiesPassThroughAfterTick)
     ASSERT_EQ(dirty.size(), 1u);
     EXPECT_EQ(dirty[0], kEntity);
 }
+
+TEST(AuthoritativeMovementCommandIntakeTests, PacketsCannotReplayOnAnotherActorButReconnectCanRestart)
+{
+    AuthoritativeMovementCommandIntake intake(DefaultConfig());
+    auto send = [&](std::uint32_t sequence, std::uint32_t tick = 1)
+    {
+        const auto bytes = Serialize(NetworkCommand(sequence, 1, 0, tick));
+        return intake.HandlePacket(InputPacket(kClient, bytes.data(), bytes.size())).movementResult.value();
+    };
+    ASSERT_TRUE(intake.RegisterActor(kClient, kEntity, {}));
+    ASSERT_EQ(send(15).decision, AuthoritativeMovementDecision::Queued);
+    ASSERT_EQ(intake.Tick(1, .25f).results.size(), 1u);
+    ASSERT_EQ(send(1000, 500).decision, AuthoritativeMovementDecision::RejectQueue);
+    ASSERT_TRUE(intake.RegisterActor(kClient, kEntity + 1, {}));
+    EXPECT_EQ(send(15).decision, AuthoritativeMovementDecision::RejectQueue);
+    EXPECT_EQ(send(14).decision, AuthoritativeMovementDecision::RejectQueue);
+    EXPECT_EQ(send(16).decision, AuthoritativeMovementDecision::Queued);
+    const auto tick = intake.Tick(2, .25f);
+    ASSERT_EQ(tick.results.size(), 1u);
+    EXPECT_EQ(tick.results.front().entityId, kEntity + 1);
+    EXPECT_EQ(tick.results.front().inputSequence, 16u);
+
+    intake.UnregisterActor(kClient);
+    EXPECT_EQ(send(17).decision, AuthoritativeMovementDecision::RejectUnknownClient);
+    ASSERT_TRUE(intake.RegisterActor(kClient, kEntity, {}));
+    EXPECT_EQ(send(1).decision, AuthoritativeMovementDecision::Queued);
+}

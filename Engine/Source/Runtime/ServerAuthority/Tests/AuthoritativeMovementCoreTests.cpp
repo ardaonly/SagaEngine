@@ -438,3 +438,77 @@ TEST(AuthoritativeMovementCoreTests, FixedPointRoundoffAtUnitCircleDoesNotDropAC
     const auto p = report.results[0].finalPosition;
     EXPECT_LE(std::hypot(p.x, p.z), .1000001f);
 }
+
+TEST(AuthoritativeMovementCoreTests, RebindingDropsFutureInputAndRetiresItsSequenceRange)
+{
+    auto config = DefaultConfig();
+    config.inputQueue.alignToTick = true;
+    config.inputQueue.rejectOutOfOrder = false;
+    AuthoritativeMovementCore core(config);
+    ASSERT_TRUE(core.RegisterActor(kClient, kEntity, {}));
+    ASSERT_TRUE(core.RegisterActor(kClient + 1, kEntity + 1, {}));
+    ASSERT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(1)).decision,
+              AuthoritativeMovementDecision::Queued);
+    ASSERT_EQ(core.Tick(1, .25f).results.size(), 1u);
+
+    auto pending = MoveCommand(9);
+    pending.buttonMask = 1;
+    pending.requestAck = true;
+    pending.clientTick = 4;
+    ASSERT_EQ(core.EnqueueInput(kClient, kEntity, pending).decision,
+              AuthoritativeMovementDecision::Queued);
+    ASSERT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(3)).decision,
+              AuthoritativeMovementDecision::Queued);
+    ASSERT_EQ(core.EnqueueInput(kClient + 1, kEntity + 1, pending).decision,
+              AuthoritativeMovementDecision::Queued);
+
+    constexpr EntityId next = kEntity + 2;
+    ASSERT_TRUE(core.RegisterActor(kClient, next, {10, 0, 0}));
+    EXPECT_FALSE(core.GetActorPosition(kEntity));
+    EXPECT_TRUE(core.ConsumeDirtyEntities().empty());
+    EXPECT_EQ(core.EnqueueInput(kClient, next, MoveCommand(8)).decision,
+              AuthoritativeMovementDecision::RejectQueue);
+    EXPECT_TRUE(core.Tick(2, .25f).results.empty());
+    const auto tick = core.Tick(4, .25f);
+    ASSERT_EQ(tick.results.size(), 1u);
+    EXPECT_EQ(tick.results.front().clientId, kClient + 1);
+    EXPECT_TRUE(tick.results.front().requestAck);
+    ExpectPosition(*core.GetActorPosition(next), 10, 0, 0);
+    ASSERT_TRUE(core.RegisterActor(kClient, kEntity, {}));
+    EXPECT_EQ(core.EnqueueInput(kClient, kEntity, pending).decision,
+              AuthoritativeMovementDecision::RejectQueue);
+    ASSERT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(10)).decision,
+              AuthoritativeMovementDecision::Queued);
+    const auto fresh = core.Tick(5, .25f);
+    ASSERT_EQ(fresh.results.size(), 1u);
+    EXPECT_FALSE(fresh.results.front().requestAck);
+    EXPECT_EQ(fresh.results.front().buttonMask, 0u);
+}
+
+TEST(AuthoritativeMovementCoreTests, RegistrationRetriesAndConflictsPreserveMotionAndQueuedEdges)
+{
+    auto config = DefaultConfig();
+    config.response = MovementResponse::AccelerationLimited;
+    config.movementValidator.maxAcceleration = 4.f;
+    AuthoritativeMovementCore core(config);
+    ASSERT_TRUE(core.RegisterActor(kClient, kEntity, {}));
+    ASSERT_TRUE(core.RegisterActor(kClient + 1, kEntity + 1, {}));
+    ASSERT_EQ(core.EnqueueInput(kClient, kEntity, MoveCommand(1)).decision,
+              AuthoritativeMovementDecision::Queued);
+    ASSERT_EQ(core.Tick(1, .25f).results.size(), 1u);
+    auto edge = MoveCommand(2);
+    edge.buttonMask = 4;
+    ASSERT_EQ(core.EnqueueInput(kClient, kEntity, edge).decision, AuthoritativeMovementDecision::Queued);
+    EXPECT_FALSE(core.RegisterActor(kClient, kEntity + 1, {}));
+    EXPECT_TRUE(core.RegisterActor(kClient, kEntity, {100, 0, 0}));
+    const auto tick = core.Tick(2, .25f);
+    ASSERT_EQ(tick.results.size(), 1u);
+    EXPECT_EQ(tick.results[0].buttonMask, 4u);
+    ExpectPosition(tick.results[0].finalPosition, .75f, 0, 0);
+    ASSERT_TRUE(core.RegisterActor(kClient, kEntity + 2, {}));
+    ASSERT_EQ(core.EnqueueInput(kClient, kEntity + 2, MoveCommand(3)).decision,
+              AuthoritativeMovementDecision::Queued);
+    const auto switched = core.Tick(3, .25f);
+    ASSERT_EQ(switched.results.size(), 1u);
+    ExpectPosition(switched.results[0].finalPosition, .25f, 0, 0);
+}

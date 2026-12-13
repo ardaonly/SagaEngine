@@ -24,9 +24,9 @@ bool AuthoritativeMovementCommandIntake::RegisterActor(ClientId clientId,
     return m_InputAdapter.RegisterActor(clientId, entityId, initialPosition);
 }
 
-void AuthoritativeMovementCommandIntake::UnregisterActor(ClientId clientId)
+void AuthoritativeMovementCommandIntake::UnregisterActor(ClientId clientId, InputSession session)
 {
-    m_InputAdapter.UnregisterActor(clientId);
+    m_InputAdapter.UnregisterActor(clientId, session);
 }
 
 AuthoritativeMovementCommandIntakeResult

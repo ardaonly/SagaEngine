@@ -41,6 +41,21 @@ MovementDirtyReplicationBridge::ConsumeDirtyMovementIntents()
     return out;
 }
 
+void MovementDirtyReplicationBridge::DiscardEntity(
+    SagaEngine::ServerAuthority::Simulation::EntityId entityId)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_pendingIndexByEntity.find(entityId);
+    if (it == m_pendingIndexByEntity.end()) return;
+
+    // Preserve the first-dirty order of the other actors.
+    const auto index = it->second;
+    m_pendingIndexByEntity.erase(it);
+    m_pending.erase(m_pending.begin() + index);
+    for (auto i = index; i < m_pending.size(); ++i)
+        m_pendingIndexByEntity.at(m_pending[i].entityId) = i;
+}
+
 std::size_t MovementDirtyReplicationBridge::PendingCount() const
 {
     std::lock_guard<std::mutex> lock(m_mutex);

@@ -70,51 +70,51 @@ bool AuthoritativeMovementCore::RegisterActor(ClientId clientId,
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
 
-    const auto actorIt = m_Actors.find(entityId);
-    if (actorIt != m_Actors.end() && actorIt->second.owner != clientId)
-        return false;
+    if (const auto existing = m_Actors.find(entityId); existing != m_Actors.end())
+        return existing->second.owner == clientId;
 
-    const auto clientIt = m_ClientActors.find(clientId);
-    if (clientIt != m_ClientActors.end() && clientIt->second != entityId)
-    {
-        m_Actors.erase(clientIt->second);
-        m_MovementValidator.Untrack(clientIt->second);
-    }
-
-    const bool hadClient = m_InputRouter.HasClient(clientId);
-    if (!hadClient)
-    {
-        m_InputRouter.AddClient(clientId);
+    auto& client = m_Clients[clientId];
+    if (client.actor)
+        DetachActorLocked(clientId, client);
+    else
         m_ClientOrder.push_back(clientId);
-    }
 
-    m_ClientActors[clientId] = entityId;
-    m_Actors[entityId] = ActorState{clientId, initialPosition};
+    m_InputRouter.AddClient(clientId);
+    client.actor = entityId;
+    m_Actors.emplace(entityId, ActorState{clientId, initialPosition});
     m_MovementValidator.Track(entityId, initialPosition);
     return true;
 }
 
-void AuthoritativeMovementCore::UnregisterActor(ClientId clientId)
+void AuthoritativeMovementCore::DetachActorLocked(ClientId clientId, ClientState& client)
+{
+    const EntityId entityId = *client.actor;
+    m_Actors.erase(entityId);
+    m_MovementValidator.Untrack(entityId);
+    if (m_DirtyEntitySet.erase(entityId))
+        std::erase(m_DirtyEntities, entityId);
+
+    // The queue contains action edges, look deltas and ACK requests, all
+    // scoped to the actor that owned the client input at admission time.
+    m_InputRouter.RemoveClient(clientId);
+    client.actor.reset();
+    client.retiredThrough = client.highestAccepted;
+}
+
+void AuthoritativeMovementCore::UnregisterActor(ClientId clientId, InputSession session)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
+    const auto it = m_Clients.find(clientId);
+    if (it == m_Clients.end()) return;
 
-    const auto clientIt = m_ClientActors.find(clientId);
-    if (clientIt != m_ClientActors.end())
+    auto& client = it->second;
+    if (client.actor)
     {
-        const EntityId entityId = clientIt->second;
-        m_Actors.erase(entityId);
-        m_MovementValidator.Untrack(entityId);
-        m_DirtyEntitySet.erase(entityId);
-        m_DirtyEntities.erase(
-            std::remove(m_DirtyEntities.begin(), m_DirtyEntities.end(), entityId),
-            m_DirtyEntities.end());
-        m_ClientActors.erase(clientIt);
+        DetachActorLocked(clientId, client);
+        std::erase(m_ClientOrder, clientId);
     }
-
-    m_InputRouter.RemoveClient(clientId);
-    m_ClientOrder.erase(
-        std::remove(m_ClientOrder.begin(), m_ClientOrder.end(), clientId),
-        m_ClientOrder.end());
+    if (session == InputSession::End || !client.retiredThrough)
+        m_Clients.erase(it);
 }
 
 AuthoritativeMovementResult AuthoritativeMovementCore::EnqueueInput(
@@ -124,12 +124,12 @@ AuthoritativeMovementResult AuthoritativeMovementCore::EnqueueInput(
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
 
-    const auto clientIt = m_ClientActors.find(clientId);
-    if (clientIt == m_ClientActors.end())
+    const auto clientIt = m_Clients.find(clientId);
+    if (clientIt == m_Clients.end() || !clientIt->second.actor)
         return MakeResult(clientId, entityId, command,
                           AuthoritativeMovementDecision::RejectUnknownClient, {});
 
-    const EntityId ownedEntity = clientIt->second;
+    const EntityId ownedEntity = *clientIt->second.actor;
     const auto actorIt = m_Actors.find(ownedEntity);
     const Vector3 current = actorIt != m_Actors.end() ? actorIt->second.position : Vector3{};
 
@@ -141,10 +141,14 @@ AuthoritativeMovementResult AuthoritativeMovementCore::EnqueueInput(
         return MakeResult(clientId, entityId, command,
                           AuthoritativeMovementDecision::RejectInput, current);
 
-    if (!m_InputRouter.Enqueue(clientId, command))
+    auto& client = clientIt->second;
+    if ((client.retiredThrough && command.sequence <= *client.retiredThrough) ||
+        !m_InputRouter.Enqueue(clientId, command))
         return MakeResult(clientId, entityId, command,
                           AuthoritativeMovementDecision::RejectQueue, current);
 
+    if (!client.highestAccepted || command.sequence > *client.highestAccepted)
+        client.highestAccepted = command.sequence;
     return MakeResult(clientId, entityId, command,
                       AuthoritativeMovementDecision::Queued, current);
 }
@@ -161,11 +165,11 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
 
     for (ClientId clientId : m_ClientOrder)
     {
-        const auto clientIt = m_ClientActors.find(clientId);
-        if (clientIt == m_ClientActors.end())
+        const auto clientIt = m_Clients.find(clientId);
+        if (clientIt == m_Clients.end() || !clientIt->second.actor)
             continue;
 
-        const EntityId entityId = clientIt->second;
+        const EntityId entityId = *clientIt->second.actor;
 
         batch.clear();
         // Delayed packets for distinct client ticks must retain their own time slices.

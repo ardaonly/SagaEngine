@@ -40,7 +40,7 @@ public:
     [[nodiscard]] bool RegisterActor(ClientId clientId,
                                      EntityId entityId,
                                      Vector3  initialPosition);
-    void UnregisterActor(ClientId clientId);
+    void UnregisterActor(ClientId clientId, InputSession session = InputSession::End);
 
     [[nodiscard]] AuthoritativeMovementResult EnqueueNetworkInput(
         ClientId                                clientId,

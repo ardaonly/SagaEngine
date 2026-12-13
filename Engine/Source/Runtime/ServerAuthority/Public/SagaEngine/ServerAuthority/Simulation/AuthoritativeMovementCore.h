@@ -21,6 +21,10 @@ namespace SagaEngine::ServerAuthority::Simulation
 // press/release edges. AccelerationLimited changes velocity by at most a * dt.
 enum class MovementResponse : std::uint8_t { Immediate, AccelerationLimited };
 
+/// Continue retains the accepted sequence range while the client has no actor.
+/// End discards it as well, including when the actor was already detached.
+enum class InputSession : std::uint8_t { Continue, End };
+
 /// Configuration for the authoritative movement core.
 struct AuthoritativeMovementCoreConfig
 {
@@ -82,10 +86,11 @@ public:
     AuthoritativeMovementCore(const AuthoritativeMovementCore&)            = delete;
     AuthoritativeMovementCore& operator=(const AuthoritativeMovementCore&) = delete;
 
+    /// Repeating a binding is a no-op. Switching actors continues the input session.
     [[nodiscard]] bool RegisterActor(ClientId clientId,
                                      EntityId entityId,
                                      Vector3  initialPosition);
-    void UnregisterActor(ClientId clientId);
+    void UnregisterActor(ClientId clientId, InputSession session = InputSession::End);
 
     [[nodiscard]] AuthoritativeMovementResult EnqueueInput(ClientId            clientId,
                                                             EntityId            entityId,
@@ -103,6 +108,17 @@ public:
     [[nodiscard]] std::vector<EntityId>  ConsumeDirtyEntities();
 
 private:
+    struct ClientState
+    {
+        std::optional<EntityId> actor;
+        // Inputs can arrive out of order within one binding. Only a change
+        // of control promotes the highest accepted sequence to a cutoff.
+        std::optional<std::uint64_t> highestAccepted;
+        std::optional<std::uint64_t> retiredThrough;
+    };
+
+    void DetachActorLocked(ClientId clientId, ClientState& client);
+
     struct ActorState
     {
         ClientId owner{0};
@@ -130,7 +146,7 @@ private:
     // A repeated call for the same tick must not spend another movement budget.
     std::optional<std::uint64_t>    m_LastProcessedTick;
     mutable std::mutex              m_Mutex;
-    std::unordered_map<ClientId, EntityId> m_ClientActors;
+    std::unordered_map<ClientId, ClientState> m_Clients;
     std::unordered_map<EntityId, ActorState> m_Actors;
     std::vector<ClientId>           m_ClientOrder;
     std::vector<EntityId>           m_DirtyEntities;

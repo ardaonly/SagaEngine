@@ -28,11 +28,11 @@ bool AuthoritativeMovementInputAdapter::RegisterActor(ClientId clientId,
     return true;
 }
 
-void AuthoritativeMovementInputAdapter::UnregisterActor(ClientId clientId)
+void AuthoritativeMovementInputAdapter::UnregisterActor(ClientId clientId, InputSession session)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_ClientActors.erase(clientId);
-    m_Core.UnregisterActor(clientId);
+    m_Core.UnregisterActor(clientId, session);
 }
 
 AuthoritativeMovementResult AuthoritativeMovementInputAdapter::EnqueueNetworkInput(
