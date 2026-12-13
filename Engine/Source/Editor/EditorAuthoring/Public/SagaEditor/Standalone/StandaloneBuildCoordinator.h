@@ -198,5 +198,9 @@ public:
         const StandaloneBuildResult& second);
     [[nodiscard]] static std::string SerializeReport(
         const StandaloneBuildResult& result);
+
+private:
+    [[nodiscard]] StandaloneBuildResult BuildUnguarded(
+        const StandaloneBuildRequest& request, StandaloneBuildExecutor executor) const;
 };
 } // namespace SagaEditor

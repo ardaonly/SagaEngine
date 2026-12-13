@@ -2,6 +2,8 @@
 
 #include "SagaEditor/Documents/TextDocument.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <fstream>
@@ -100,7 +102,7 @@ bool TextDocument::Load()
     auto bytes = ReadDocumentBytes(snapshot_.canonicalSourcePath, error);
     if (error)
     {
-        diagnostics_ = {{"Document.ReadFailed", error.message(), snapshot_.canonicalSourcePath}};
+        diagnostics_ = {{"Document.ReadFailed", SagaEngine::Core::ErrorText(error), snapshot_.canonicalSourcePath}};
         snapshot_.validation = DocumentValidationState::Invalid;
         return false;
     }
@@ -189,7 +191,7 @@ DocumentSaveStatus TextDocument::Save()
         std::to_string(snapshot_.inMemoryRevision));
     if (!publication.renamed)
     {
-        diagnostics_ = {{"Document.AtomicSaveFailed", publication.error.message(), snapshot_.canonicalSourcePath}};
+        diagnostics_ = {{"Document.AtomicSaveFailed", SagaEngine::Core::ErrorText(publication.error), snapshot_.canonicalSourcePath}};
         return DocumentSaveStatus::WriteFailed;
     }
     snapshot_.baseDiskHash = HashDocumentBytes(text_);
@@ -197,11 +199,11 @@ DocumentSaveStatus TextDocument::Save()
     snapshot_.externalChange = DocumentExternalChangeState::Unchanged;
     diagnostics_.clear();
     if (publication.error)
-        diagnostics_.push_back({"Document.PostRenameDurabilityWarning", publication.error.message(),
+        diagnostics_.push_back({"Document.PostRenameDurabilityWarning", SagaEngine::Core::ErrorText(publication.error),
             snapshot_.canonicalSourcePath});
     std::error_code cleanupError;
     if (!persistence_->Remove(snapshot_.recoveryReference, cleanupError) && cleanupError)
-        diagnostics_.push_back({"Document.RecoveryCleanupDeferred", cleanupError.message(),
+        diagnostics_.push_back({"Document.RecoveryCleanupDeferred", SagaEngine::Core::ErrorText(cleanupError),
             snapshot_.recoveryReference});
     const auto projectIdentity = recovery_.projectIdentity;
     recovery_ = {};
@@ -274,7 +276,7 @@ void TextDocument::PublishRecovery()
     if (!result.renamed)
     {
         recovery_.status = DocumentRecoveryStatus::IoFailure;
-        recovery_.diagnostic = {"Document.RecoveryPublishFailed", result.error.message(),
+        recovery_.diagnostic = {"Document.RecoveryPublishFailed", SagaEngine::Core::ErrorText(result.error),
             snapshot_.recoveryReference};
         return;
     }
@@ -298,7 +300,7 @@ DocumentRecoveryStatus TextDocument::InspectRecovery()
         if (error)
         {
             recovery_.status = DocumentRecoveryStatus::IoFailure;
-            recovery_.diagnostic = {"Document.RecoveryReadFailed", error.message(), snapshot_.recoveryReference};
+            recovery_.diagnostic = {"Document.RecoveryReadFailed", SagaEngine::Core::ErrorText(error), snapshot_.recoveryReference};
         }
         return recovery_.status;
     }
@@ -366,7 +368,7 @@ bool TextDocument::DiscardRecovery()
     if (!removed && error)
     {
         recovery_.status = DocumentRecoveryStatus::IoFailure;
-        recovery_.diagnostic = {"Document.RecoveryDiscardFailed", error.message(),
+        recovery_.diagnostic = {"Document.RecoveryDiscardFailed", SagaEngine::Core::ErrorText(error),
             snapshot_.recoveryReference};
         return false;
     }

@@ -12,6 +12,10 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- When Saga or a game you played closes unexpectedly, it saves a crash
+  report and tells you about it the next time Saga opens, with a button
+  that opens the reports folder (`%LOCALAPPDATA%\Saga\Crashes` on Windows).
+
 - Learn page: "Your first game", a seven-step guide (create, play, change
   the scene, add a behavior, build it with blocks, play again, share) with a
   button that creates the First game project.
@@ -136,6 +140,10 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   stays in the repository under `Samples/ArenaRush`.
 
 ### Fixed
+
+- Error messages from Windows, dotnet and the C# compiler are in English on
+  every Windows display language. Before, a Turkish Windows showed them in
+  Turkish, often with broken letters.
 
 - The installed Saga on Windows no longer mistakes itself for a source
   checkout. Before, packages failed to load (Package.Lock.GraphMismatch) and

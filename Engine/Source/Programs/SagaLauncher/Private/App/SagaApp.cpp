@@ -3,6 +3,7 @@
 /// @brief Saga product orchestration lifecycle implementation.
 
 #include "App/SagaApp.h"
+#include "App/SagaGuardedApplication.h"
 
 #include "ProductIntegration/SagaLocalCollaborationMetadataReports.h"
 #include "ProductIntegration/SagaLocalWorkspaceTransactionReport.h"
@@ -12,8 +13,13 @@
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Processes/ManagedToolRuntime.h"
 #include "SagaEditorQt/EditorStyle.h"
+#include "SagaEngine/Core/Platform/ProductProcess.h"
 
 #include <QApplication>
+#include <QDesktopServices>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QUrl>
 #include <QByteArray>
 
 #include <filesystem>
@@ -21,6 +27,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace SagaProduct
 {
@@ -101,6 +108,32 @@ void ConfigureBundledRuntimeEnvironment(const SagaAppConfig& config)
     }
 }
 
+/// Tells the person, once, that Saga or a game it played closed
+/// unexpectedly last time, and where the report is.
+void ShowUnseenCrashReports(QWidget* parent)
+{
+    const std::filesystem::path directory = SagaEngine::Core::CrashReportDirectory();
+    const std::vector<std::filesystem::path> reports =
+        SagaEngine::Core::UnseenCrashReports(directory);
+    if (reports.empty()) return;
+    SagaEngine::Core::MarkCrashReportsSeen(directory);
+
+    const QString folder = QString::fromStdWString(directory.wstring());
+    QMessageBox box(QMessageBox::Warning, QStringLiteral("Saga closed unexpectedly"),
+        reports.size() == 1
+            ? QStringLiteral("Saga or a game you played closed unexpectedly last time. "
+                             "A crash report was saved.")
+            : QStringLiteral("Saga or a game you played closed unexpectedly %1 times. "
+                             "Crash reports were saved.").arg(reports.size()),
+        QMessageBox::Ok, parent);
+    box.setInformativeText(QStringLiteral("Reports are in %1. Sending the newest one helps "
+                                          "fix the problem.").arg(folder));
+    QPushButton* open = box.addButton(QStringLiteral("Open folder"), QMessageBox::ActionRole);
+    box.exec();
+    if (box.clickedButton() == open)
+        QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+}
+
 void WriteProductDiagnostic(std::ostream& output,
                             const SagaProductDiagnostic& diagnostic)
 {
@@ -140,13 +173,16 @@ int SagaApp::Run(int argc,
 
     ConfigureBundledRuntimeEnvironment(config);
 
-    QApplication qtApp(argc, argv);
+    // Saga's application catches errors thrown from event handlers, so one
+    // failing click or background result does not close the editor.
+    SagaGuardedApplication qtApp(argc, argv);
     // Inter, JetBrains Mono and the icon font ship with Saga; register them
     // before the first theme is applied.
     (void)SagaEditor::InitializeEditorContent(config.executablePath);
     SagaMainWindow window(config.executablePath, config.workflowProjectPath,
                           config.authoringMode);
     window.show();
+    ShowUnseenCrashReports(&window);
     return qtApp.exec();
 }
 

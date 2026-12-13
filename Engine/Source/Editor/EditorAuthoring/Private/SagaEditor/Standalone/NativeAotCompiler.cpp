@@ -4,6 +4,8 @@
 
 #include "SagaEditor/Processes/ToolProcessRunner.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -248,7 +250,7 @@ NativeAotResult CompileNativeGameCode(const NativeAotRequest& request)
     if (error)
     {
         result.message = "The native compiler's work folder could not be created: " +
-            error.message();
+            SagaEngine::Core::ErrorText(error);
         return result;
     }
     const auto object = request.workDirectory / "GameCode.obj";

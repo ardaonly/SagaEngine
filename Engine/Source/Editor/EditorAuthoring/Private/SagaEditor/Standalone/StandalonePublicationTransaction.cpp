@@ -4,6 +4,8 @@
 #include "SagaEditor/Project/GenerationPaths.h"
 #include "SagaEditor/Standalone/StandaloneBuildCoordinator.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -351,7 +353,7 @@ StandalonePublicationRecoveryResult RecoverJournal(
     {
         result.state = StandalonePublicationRecoveryState::FailedClosed;
         result.diagnostics.push_back(Diagnostic("Build.Publish.RecoveryTransitionFailed",
-            error.message(), owned.staging));
+            SagaEngine::Core::ErrorText(error), owned.staging));
         return result;
     }
     if (owned.phase == "PreviousMoved")
@@ -416,7 +418,7 @@ StandalonePublicationRecoveryResult RecoverJournal(
         {
             result.state = StandalonePublicationRecoveryState::FailedClosed;
             result.diagnostics.push_back(Diagnostic("Build.Publish.RecoveryPublishFailed",
-                error.message(), owned.staging));
+                SagaEngine::Core::ErrorText(error), owned.staging));
         }
         return result;
     }
@@ -424,7 +426,7 @@ StandalonePublicationRecoveryResult RecoverJournal(
     {
         result.state = StandalonePublicationRecoveryState::FailedClosed;
         result.diagnostics.push_back(Diagnostic("Build.Publish.RecoveryJournalFailed",
-            error.message(), owned.journalPath));
+            SagaEngine::Core::ErrorText(error), owned.journalPath));
         return result;
     }
     fs::remove_all(owned.staging, error);
@@ -480,7 +482,7 @@ StandalonePublicationRecoveryResult StandalonePublicationTransaction::RecoverOwn
         aggregate.retainedEvidence = true;
         aggregate.terminalFailure = true;
         aggregate.diagnostics.push_back(Diagnostic("Build.Publish.RecoveryNamespaceUnreadable",
-            error.message(), transactionRoot));
+            SagaEngine::Core::ErrorText(error), transactionRoot));
         return aggregate;
     }
     std::sort(journals.begin(), journals.end());
@@ -584,7 +586,7 @@ StandalonePublicationResult StandalonePublicationTransaction::Publish(
     if (!WriteJournal(journalPath, journal, "Prepared", error))
     {
         result.diagnostics.push_back(Diagnostic("Build.Publish.JournalWriteFailed",
-            error.message(), journalPath)); return result;
+            SagaEngine::Core::ErrorText(error), journalPath)); return result;
     }
     const auto interrupted = [&](StandalonePublicationBoundary boundary)
     {
@@ -677,7 +679,7 @@ StandalonePublicationResult StandalonePublicationTransaction::Publish(
     if (!WriteJournal(journalPath, journal, "Completed", error))
     {
         result.diagnostics.push_back(Diagnostic("Build.Publish.CompletionJournalFailed",
-            error.message(), journalPath)); return result;
+            SagaEngine::Core::ErrorText(error), journalPath)); return result;
     }
     if (interrupted(StandalonePublicationBoundary::Completed)) return result;
     fs::remove_all(request.stagingDirectory, error);

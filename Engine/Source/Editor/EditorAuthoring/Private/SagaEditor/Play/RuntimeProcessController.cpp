@@ -7,9 +7,12 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <cstdlib>
+#include <exception>
 #include <fstream>
 #include <sstream>
 
@@ -82,7 +85,7 @@ bool RuntimeProcessController::Start(EditorDocumentWorkspace& workspace,
     snapshot_.playSessionId = request.playSessionId;
     worker_ = std::thread([this, source = *captured.snapshot,
                            request = std::move(request)]() mutable
-    { Run(std::move(source), std::move(request)); });
+    { RunGuarded(std::move(source), std::move(request)); });
     return true;
 }
 
@@ -130,6 +133,23 @@ void RuntimeProcessController::SetState(RuntimePlayState state, std::string code
     snapshot_.message = std::move(message);
 }
 
+void RuntimeProcessController::RunGuarded(PlaySourceSnapshot sourceSnapshot,
+                                          RuntimeProcessLaunchRequest request)
+{
+    // An exception leaving a std::thread calls std::terminate, which closes
+    // the whole editor. Play owns this thread, so a failure ends only Play.
+    std::string reason;
+    try
+    {
+        Run(std::move(sourceSnapshot), std::move(request));
+        return;
+    }
+    catch (const std::exception& error) { reason = error.what(); }
+    catch (...) { reason = "unknown error"; }
+    SetState(RuntimePlayState::Failed, "Play.Internal.Error",
+             "Play stopped because Saga hit an internal error: " + reason);
+}
+
 void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
                                    RuntimeProcessLaunchRequest request)
 {
@@ -171,7 +191,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
     }
     if (fileError)
     {
-        SetState(RuntimePlayState::Failed, "Play.Runtime.ResultPathInvalid", fileError.message());
+        SetState(RuntimePlayState::Failed, "Play.Runtime.ResultPathInvalid", SagaEngine::Core::ErrorText(fileError));
         return;
     }
     {

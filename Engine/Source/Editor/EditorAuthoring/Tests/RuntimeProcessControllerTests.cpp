@@ -28,6 +28,8 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
+#include <string_view>
 #include <thread>
 
 namespace
@@ -613,6 +615,35 @@ TEST(RuntimeProcessControllerTests, RejectsSecondConcurrentPlaySession)
     controller.Stop();
     controller.Shutdown();
     EXPECT_TRUE(Terminal(controller.Snapshot().state));
+}
+
+// An error thrown on the Play thread used to reach std::terminate and close
+// the whole editor. It must end only that Play session, with the reason.
+TEST(RuntimeProcessControllerTests, ErrorWhilePreparingFailsPlayAndKeepsTheEditorOpen)
+{
+    SagaEditor::EditorDocumentWorkspace workspace;
+    ASSERT_TRUE(workspace.OpenProject(StarterArenaProject()));
+    SagaEditor::RuntimeProcessController controller;
+    SagaEditor::RuntimeProcessLaunchRequest request;
+    request.playSessionId = "error-while-preparing";
+    request.runtimeExecutable = RuntimeExecutable();
+    request.headless = true;
+    request.progress = [](std::string_view stage)
+    {
+        if (stage == "ValidateProject") throw std::runtime_error("the disk went away");
+    };
+    ASSERT_TRUE(controller.Start(workspace, request));
+
+    const auto snapshot = WaitForTerminal(controller);
+    EXPECT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Failed);
+    EXPECT_EQ(snapshot.diagnosticCode, "Play.Internal.Error");
+    EXPECT_NE(snapshot.message.find("the disk went away"), std::string::npos);
+
+    // The controller is still usable: the next Play starts normally.
+    request.playSessionId = "error-while-preparing-again";
+    ASSERT_TRUE(controller.Start(workspace, request));
+    EXPECT_EQ(WaitForTerminal(controller).diagnosticCode, "Play.Internal.Error");
+    controller.Shutdown();
 }
 
 TEST(RuntimeProcessControllerTests, WorkspaceDestructionAndRepeatedStopAreBoundedWhilePreparing)

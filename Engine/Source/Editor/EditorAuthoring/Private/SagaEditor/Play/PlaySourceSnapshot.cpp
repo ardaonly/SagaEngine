@@ -4,6 +4,8 @@
 
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <algorithm>
 #include <set>
 
@@ -112,7 +114,7 @@ PlaySourceSnapshotResult CapturePlaySourceSnapshot(
     if (error)
     {
         result.diagnostics.push_back(Diagnostic("Play.Snapshot.SourceReadFailed",
-            error.message()));
+            SagaEngine::Core::ErrorText(error)));
         return result;
     }
     std::sort(snapshot.sources.begin(), snapshot.sources.end(), [](const auto& left, const auto& right)

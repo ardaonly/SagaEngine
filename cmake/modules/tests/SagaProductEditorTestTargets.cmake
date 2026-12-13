@@ -29,7 +29,8 @@
         "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherUiTests.cpp"
         "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherLifecycleTests.cpp"
         "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherControlledBlocksTests.cpp"
-        "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherThreeWayParityTests.cpp")
+        "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherThreeWayParityTests.cpp"
+        "${SAGA_ROOT}/Engine/Source/Programs/SagaLauncher/Tests/SagaGuardedApplicationTests.cpp")
     set(SAGA_WORK_MODES_UI_TEST_SOURCE
         "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaWorkModesUiTests.cpp")
     if(EXISTS "${SAGA_ROOT}/Tests/Integration/EditorWorkflow/SagaLauncherUiTests.cpp")

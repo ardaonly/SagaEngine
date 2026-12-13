@@ -69,6 +69,9 @@ public:
     [[nodiscard]] RuntimeProcessSnapshot Snapshot() const;
 
 private:
+    /// Runs one Play session on the worker thread. Any error it throws ends
+    /// that session as Failed; it never reaches std::terminate.
+    void RunGuarded(PlaySourceSnapshot sourceSnapshot, RuntimeProcessLaunchRequest request);
     void Run(PlaySourceSnapshot sourceSnapshot, RuntimeProcessLaunchRequest request);
     void SetState(RuntimePlayState state, std::string code = {}, std::string message = {});
 

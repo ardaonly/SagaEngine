@@ -5,7 +5,10 @@
 
 #include "Processes/SagaProcessService.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <algorithm>
+#include <exception>
 #include <utility>
 
 namespace SagaProduct
@@ -85,7 +88,7 @@ SagaLauncherActionResult SagaLauncherActionExecutor::Execute(
         result.diagnostics.push_back(
             Diagnostic(SagaLauncherActionDiagnostics::ReportPathInvalid,
                        SagaLauncherDiagnosticSeverity::Error,
-                       "Cannot create launcher report directory: " + filesystemError.message(),
+                       "Cannot create launcher report directory: " + SagaEngine::Core::ErrorText(filesystemError),
                        action,
                        *outputDirectory));
         return result;
@@ -161,7 +164,15 @@ bool SagaLauncherTaskRunner::Start(std::function<void(std::stop_token)> task)
     if (m_thread.joinable())
         m_thread.join();
     m_thread = std::jthread([this, task = std::move(task)](std::stop_token token) {
-        task(token);
+        // An exception leaving this thread would call std::terminate and close
+        // Saga, so the runner always frees itself for the next action.
+        try
+        {
+            task(token);
+        }
+        catch (...)
+        {
+        }
         m_running.store(false);
     });
     return true;
@@ -340,7 +351,7 @@ SagaLauncherCommandResult SagaLauncherController::RunAction(SagaLauncherActionId
 
     const bool started = m_taskRunner->Start(
         [this, actionId, project = *project](std::stop_token stopToken) {
-            CompleteAction(m_executor->Execute(actionId, project, stopToken));
+            CompleteAction(ExecuteGuarded(actionId, project, stopToken));
         });
     if (!started)
     {
@@ -428,6 +439,37 @@ void SagaLauncherController::RefreshReportsLocked()
 void SagaLauncherController::RefreshDistributionStatusLocked()
 {
     m_state.distribution = m_distributionReader->Read();
+}
+
+SagaLauncherActionResult SagaLauncherController::ExecuteGuarded(
+    SagaLauncherActionId actionId,
+    const SagaLauncherProjectSummary& project,
+    std::stop_token stopToken)
+{
+    // The action runs on the launcher's own thread. An error it throws fails
+    // that action and leaves Saga open.
+    std::string reason;
+    try
+    {
+        return m_executor->Execute(actionId, project, stopToken);
+    }
+    catch (const std::exception& error)
+    {
+        reason = error.what();
+    }
+    catch (...)
+    {
+        reason = "unknown error";
+    }
+    SagaLauncherActionResult result;
+    result.actionId = actionId;
+    result.status = SagaLauncherActionStatus::Failed;
+    result.diagnostics.push_back(
+        Diagnostic(SagaLauncherActionDiagnostics::InternalError,
+                   SagaLauncherDiagnosticSeverity::Error,
+                   "The action stopped because Saga hit an internal error: " + reason,
+                   actionId));
+    return result;
 }
 
 void SagaLauncherController::CompleteAction(SagaLauncherActionResult result)

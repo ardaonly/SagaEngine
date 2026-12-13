@@ -5,6 +5,8 @@
 #include "Workflows/SagaScriptGate.h"
 #include "Projects/SagaProjectCatalog.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <ostream>
 #include <utility>
 
@@ -199,7 +201,7 @@ SagaScriptGateResult SagaScriptGate::ValidateProject(
         result.diagnostics.push_back(MakeSagaScriptDiagnostic(
             SagaProductDiagnostics::SagaScriptGateFailed,
             "SagaScript validation could not create Build output folders: " +
-                ec.message(),
+                SagaEngine::Core::ErrorText(ec),
             root / "Build"));
         return result;
     }

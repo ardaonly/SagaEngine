@@ -10,6 +10,7 @@
 #include <chrono>
 #include <fstream>
 #include <set>
+#include <stdexcept>
 
 namespace SagaEditor::Tests
 {
@@ -290,6 +291,23 @@ TEST_F(StandaloneBuildCoordinatorTests, CancellationAndFailurePreservePreviousOu
         });
     EXPECT_FALSE(failed.Succeeded());
     EXPECT_TRUE(fs::is_regular_file(request.outputDirectory / "valid.txt"));
+}
+
+// Export runs on std::async and the editor reads its result on the UI thread,
+// where a thrown error used to pass through Qt and close the editor.
+TEST_F(StandaloneBuildCoordinatorTests, ErrorDuringExportBecomesAProblemInsteadOfAnException)
+{
+    fs::create_directories(request.outputDirectory);
+    Write(request.outputDirectory / "valid.txt", "previous\n");
+    StandaloneBuildResult result;
+    EXPECT_NO_THROW(result = StandaloneBuildCoordinator{}.Build(request,
+        [](const auto&, const auto&, const auto&) -> StandaloneBuildExecution
+        { throw std::runtime_error("the disk went away"); }));
+    EXPECT_FALSE(result.Succeeded());
+    ASSERT_FALSE(result.diagnostics.empty());
+    EXPECT_EQ(result.diagnostics.back().code, "Export.Internal.Error");
+    EXPECT_NE(result.diagnostics.back().message.find("the disk went away"), std::string::npos);
+    EXPECT_EQ(Read(request.outputDirectory / "valid.txt"), "previous\n");
 }
 
 TEST_F(StandaloneBuildCoordinatorTests, PublicationCancellationRestoresVerifiedPreviousOutput)

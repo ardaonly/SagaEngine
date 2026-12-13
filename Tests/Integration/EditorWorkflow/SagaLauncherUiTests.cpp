@@ -4,6 +4,8 @@
 
 #include "SagaLauncherUiTestSupport.h"
 
+#include "App/SagaGuardedApplication.h"
+
 #include <QToolTip>
 
 namespace
@@ -347,7 +349,13 @@ int main(int argc, char** argv)
 {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
-    QApplication application(argc, argv);
+    // The same application class Saga runs with. Any error it catches during
+    // a test is still a test failure.
+    SagaProduct::SagaGuardedApplication application(argc, argv);
+    SagaProduct::SagaGuardedApplication::SetInternalErrorReporter(
+        [](const std::string& reason) {
+            ADD_FAILURE() << "Unexpected internal error: " << reason;
+        });
     QTemporaryDir settingsRoot;
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,

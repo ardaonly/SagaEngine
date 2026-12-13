@@ -109,6 +109,7 @@ public:
                                      std::stop_token token) override
     {
         ++calls;
+        if (!throwMessage.empty()) throw std::runtime_error(throwMessage);
         SagaLauncherActionResult result;
         result.actionId = action;
         result.started = true;
@@ -122,6 +123,7 @@ public:
 
     int calls = 0;
     SagaLauncherActionStatus nextStatus = SagaLauncherActionStatus::Passed;
+    std::string throwMessage;
 };
 
 class EmptyReports final : public ISagaReportCatalog
@@ -373,6 +375,38 @@ TEST(SagaLauncherControllerTest, CancellationAndUnsupportedActionsStayTyped)
     const auto unsupported = fixture.controller->RunAction(SagaLauncherActionId::UnsupportedServer);
     EXPECT_FALSE(unsupported.accepted);
     EXPECT_EQ(fixture.executorPtr->calls, calls);
+}
+
+// The action runs on the launcher's own thread; an error thrown there used to
+// reach std::terminate and close Saga.
+TEST(SagaLauncherControllerTest, ErrorInsideAnActionFailsItAndFreesTheLauncher)
+{
+    const auto root = Temp("saga_launcher_controller_error");
+    ControllerFixture fixture(root);
+    ASSERT_TRUE(fixture.controller->OpenProject(WriteProject(root / "project")).accepted);
+    fixture.executorPtr->throwMessage = "the disk went away";
+    ASSERT_TRUE(
+        fixture.controller->RunAction(SagaLauncherActionId::ValidateProject).accepted);
+    EXPECT_NO_THROW(fixture.taskPtr->Finish());
+
+    const auto state = fixture.controller->GetState();
+    EXPECT_FALSE(state.runningActionId.has_value());
+    const auto action = std::find_if(
+        state.actions.begin(), state.actions.end(), [](const auto& value) {
+            return value.id == SagaLauncherActionId::ValidateProject;
+        });
+    ASSERT_NE(action, state.actions.end());
+    EXPECT_EQ(action->status, SagaLauncherActionStatus::Failed);
+    ASSERT_FALSE(action->diagnostics.empty());
+    EXPECT_EQ(action->diagnostics.back().diagnosticId,
+              SagaLauncherActionDiagnostics::InternalError);
+    EXPECT_NE(action->diagnostics.back().message.find("the disk went away"),
+              std::string::npos);
+
+    fixture.executorPtr->throwMessage.clear();
+    EXPECT_TRUE(
+        fixture.controller->RunAction(SagaLauncherActionId::ValidateProject).accepted);
+    fixture.taskPtr->Finish();
 }
 
 TEST(SagaReportCatalogTest, PreservesRawLimitationsVerificationAndMissingReports)

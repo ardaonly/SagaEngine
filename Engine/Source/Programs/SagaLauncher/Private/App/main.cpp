@@ -5,6 +5,8 @@
 #include "App/SagaApp.h"
 #include "App/SagaAppConfig.h"
 
+#include "SagaEngine/Core/Platform/ProductProcess.h"
+
 #include <iostream>
 
 int main(int argc, char* argv[])
@@ -26,6 +28,8 @@ int main(int argc, char* argv[])
         std::cout << "Saga " << SagaProduct::SagaBuildVersionString() << '\n';
         return 0;
     }
+
+    SagaEngine::Core::PrepareProductProcess("saga");
 
     SagaProduct::SagaApp app;
     return app.Run(argc, argv, parsed.config, std::cout, std::cerr);

@@ -103,6 +103,9 @@ private:
     void ResolveTargetsLocked();
     void RefreshReportsLocked();
     void RefreshDistributionStatusLocked();
+    [[nodiscard]] SagaLauncherActionResult ExecuteGuarded(SagaLauncherActionId actionId,
+                                                          const SagaLauncherProjectSummary& project,
+                                                          std::stop_token stopToken);
     void CompleteAction(SagaLauncherActionResult result);
     void EmitStateChanged();
 
@@ -124,6 +127,7 @@ inline constexpr const char* AlreadyRunning = "Saga.Launcher.Action.AlreadyRunni
 inline constexpr const char* NotRunnable = "Saga.Launcher.Action.NotRunnable";
 inline constexpr const char* NoSelectedProject = "Saga.Launcher.Action.NoSelectedProject";
 inline constexpr const char* ReportPathInvalid = "Saga.Launcher.Action.ReportPathInvalid";
+inline constexpr const char* InternalError = "Saga.Launcher.Action.InternalError";
 } // namespace SagaLauncherActionDiagnostics
 
 } // namespace SagaProduct

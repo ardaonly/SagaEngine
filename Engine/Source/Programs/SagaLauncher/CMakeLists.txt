@@ -10,6 +10,8 @@ saga_add_program(SagaLauncher
         ${SAGA_ROOT}/Engine/Source/Editor/EditorCollaboration/Private
     SOURCES
         Private/App/SagaApp.cpp
+        Private/App/SagaGuardedApplication.cpp
+        Private/App/SagaGuardedApplication.h
         Private/App/SagaApp.h
         Private/App/SagaAppConfig.cpp
         Private/App/SagaAppConfig.h
