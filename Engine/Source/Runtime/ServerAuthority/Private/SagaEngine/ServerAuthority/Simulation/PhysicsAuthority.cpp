@@ -128,6 +128,19 @@ std::optional<Physics::BodyState> PhysicsAuthority::State(PhysicsBinding target)
     return {};
 }
 
+std::optional<PhysicsBinding> PhysicsAuthority::ResolveHit(Physics::BodyId body) const
+{
+    const auto it = m_bindings.find(body);
+    if (it == m_bindings.end() || !Find(it->second)) return {};
+    return it->second;
+}
+
+std::optional<Physics::BodyId> PhysicsAuthority::QueryId(PhysicsBinding binding) const
+{
+    if (const auto* entry = Find(binding)) return entry->id;
+    return {};
+}
+
 std::optional<Vector3> PhysicsAuthority::ValidatedPosition(PhysicsBinding target) const
 {
     if (const auto* entry = Find(target); entry && entry->owner)

@@ -83,5 +83,6 @@ if(SAGA_ENABLE_JOLT)
             Private/src/Scenarios/RigidBodyLabScenario.cpp
             Private/src/Scenarios/CollisionLabScenario.cpp
             Private/src/Scenarios/PhysicsAuthorityLabScenario.cpp
+            Private/src/Scenarios/SceneQueryLabScenario.cpp
     )
 endif()

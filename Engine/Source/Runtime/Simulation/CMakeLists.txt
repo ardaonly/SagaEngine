@@ -42,6 +42,8 @@ if(SAGA_ENABLE_JOLT)
             Private/SagaEngine/Physics/RigidBodyContacts.h
             Private/SagaEngine/Physics/RigidBodyContacts.cpp
             Private/SagaEngine/Physics/RigidBodyWorld.cpp
+            Private/SagaEngine/Physics/RigidBodyQueries.h
+            Private/SagaEngine/Physics/RigidBodyQueries.cpp
     )
     saga_register_module_tests(RigidBody
         MODULE_DIR Engine/Source/Runtime/Simulation
@@ -50,6 +52,7 @@ if(SAGA_ENABLE_JOLT)
         SOURCES
             Tests/RigidBodyWorldTests.cpp
             Tests/CollisionEventTests.cpp
+            Tests/RigidBodyQueryTests.cpp
     )
 endif()
 

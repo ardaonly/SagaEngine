@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace SagaEngine::Physics
 {
@@ -57,6 +58,36 @@ public:
     /// discrete steps, including on bodies with continuous solid collision.
     bool SetCollisionFilter(BodyId id, CollisionFilter filter);
     bool SetTrigger(BodyId id, bool enabled);
+
+    /// Read-only, on the owning thread. Queries see edits immediately. Invalid
+    /// geometry or non-finite inputs throw std::invalid_argument, never a miss.
+    /// Directions need not be unit length. The ray excludes its far endpoint.
+    /// From inside spheres/capsules it hits the exit, inside boxes it hits at 0.
+    [[nodiscard]] RaycastHit Raycast(const Math::Vec3& origin, const Math::Vec3& direction,
+        float maxDistance = 1000.f, const QueryFilter& filter = {}) const;
+
+    /// Fixed orientation, world displacement. Includes both endpoints. At zero
+    /// displacement only the initial pose is tested. The point is on the target.
+    [[nodiscard]] ShapeCastHit ShapeCast(const CollisionShape& shape, const Math::Vec3& position,
+        const Math::Quat& rotation, const Math::Vec3& displacement, const QueryFilter& filter = {}) const;
+    /// Append every crossed body in fraction / BodyId order, including sensors
+    /// and hits beyond the first solid. The caller decides where to stop.
+    std::uint32_t ShapeCastAll(const CollisionShape& shape, const Math::Vec3& position,
+        const Math::Quat& rotation, const Math::Vec3& displacement, std::vector<ShapeCastHit>& out,
+        const QueryFilter& filter = {}) const;
+    /// Ignore separating or tangential initial contacts, plus an optional support.
+    [[nodiscard]] ShapeCastHit CastMotion(const CollisionShape& shape, const Math::Vec3& position,
+        const Math::Quat& rotation, const Math::Vec3& displacement, const QueryFilter& filter = {},
+        BodyId support = BodyId::kInvalid) const;
+
+    /// Append hits ordered by BodyId, leaving the existing prefix intact.
+    /// Overlaps include touching. Depths up to 1 micrometre count as touching.
+    std::uint32_t Overlap(const CollisionShape& shape, const Math::Vec3& position,
+        const Math::Quat& rotation, std::vector<BodyId>& out, const QueryFilter& filter = {}) const;
+    std::uint32_t OverlapSphere(const Math::Vec3& centre, float radius, std::vector<BodyId>& out,
+        const QueryFilter& filter = {}) const;
+    std::uint32_t Penetrations(const CollisionShape& shape, const Math::Vec3& position,
+        const Math::Quat& rotation, std::vector<Penetration>& out, const QueryFilter& filter = {}) const;
 
     /// Events from the last Step or all fixed ticks of the last Advance.
     /// The view remains valid until the next Step or Advance.

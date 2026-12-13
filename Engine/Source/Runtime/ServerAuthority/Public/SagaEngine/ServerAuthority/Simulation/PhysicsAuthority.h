@@ -60,6 +60,11 @@ public:
     [[nodiscard]] std::uint64_t LastTick() const noexcept { return m_tick; }
     [[nodiscard]] std::span<const AuthorityContact> Contacts() const noexcept { return m_events; }
     [[nodiscard]] std::optional<Physics::BodyState> State(PhysicsBinding target) const;
+    /// Authoritative scene inspection on the simulation thread. Resolve hits
+    /// before using them for gameplay. Never send a solver handle over the wire.
+    [[nodiscard]] const Physics::RigidBodyWorld& Queries() const noexcept { return m_physics; }
+    [[nodiscard]] std::optional<PhysicsBinding> ResolveHit(Physics::BodyId body) const;
+    [[nodiscard]] std::optional<Physics::BodyId> QueryId(PhysicsBinding binding) const;
     [[nodiscard]] std::optional<Vector3> ValidatedPosition(PhysicsBinding target) const;
 
 private:

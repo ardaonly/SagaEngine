@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Physics/RigidBodyWorld.h"
 #include "RigidBodyContacts.h"
+#include "RigidBodyQueries.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
@@ -343,6 +344,72 @@ bool RigidBodyWorld::SetTrigger(BodyId id, bool enabled)
     entry->changedAt = m_impl->tick + 1;
     m_impl->WakeNeighbours(*entry);
     return true;
+}
+
+namespace
+{
+JPH::RefConst<JPH::Shape> QueryProbe(const CollisionShape& shape, Vec3 position, Quat rotation)
+{
+    const auto probe = MakeShape(shape);
+    if (!probe || !position.IsFinite() || !ValidRotation(rotation))
+        throw std::invalid_argument("Invalid query shape or pose");
+    return probe;
+}
+} // namespace
+
+RaycastHit RigidBodyWorld::Raycast(const Vec3& origin, const Vec3& direction, float maxDistance,
+                                   const QueryFilter& filter) const
+{
+    return Detail::CastRay(m_impl->world.GetNarrowPhaseQuery(), origin, direction, maxDistance, filter);
+}
+
+ShapeCastHit RigidBodyWorld::ShapeCast(const CollisionShape& shape, const Vec3& position,
+                                       const Quat& rotation, const Vec3& displacement,
+                                       const QueryFilter& filter) const
+{
+    const auto probe = QueryProbe(shape, position, rotation);
+    return Detail::SweepProbe(m_impl->world.GetNarrowPhaseQuery(), *probe, position, rotation,
+                              displacement, filter, false, BodyId::kInvalid);
+}
+
+std::uint32_t RigidBodyWorld::ShapeCastAll(const CollisionShape& shape, const Vec3& position,
+                                             const Quat& rotation, const Vec3& displacement,
+                                             std::vector<ShapeCastHit>& out, const QueryFilter& filter) const
+{
+    const auto probe = QueryProbe(shape, position, rotation);
+    return Detail::SweepAll(m_impl->world.GetNarrowPhaseQuery(), *probe, position, rotation,
+                            displacement, filter, out);
+}
+
+ShapeCastHit RigidBodyWorld::CastMotion(const CollisionShape& shape, const Vec3& position,
+                                        const Quat& rotation, const Vec3& displacement,
+                                        const QueryFilter& filter, BodyId support) const
+{
+    const auto probe = QueryProbe(shape, position, rotation);
+    return Detail::SweepProbe(m_impl->world.GetNarrowPhaseQuery(), *probe, position, rotation,
+                              displacement, filter, true, support);
+}
+
+std::uint32_t RigidBodyWorld::Overlap(const CollisionShape& shape, const Vec3& position,
+                                      const Quat& rotation, std::vector<BodyId>& out,
+                                      const QueryFilter& filter) const
+{
+    const auto probe = QueryProbe(shape, position, rotation);
+    return Detail::CollectOverlaps(m_impl->world.GetNarrowPhaseQuery(), *probe, position, rotation, filter, out);
+}
+
+std::uint32_t RigidBodyWorld::OverlapSphere(const Vec3& centre, float radius, std::vector<BodyId>& out,
+                                            const QueryFilter& filter) const
+{
+    return Overlap(CollisionShape::Sphere(radius), centre, Quat::Identity(), out, filter);
+}
+
+std::uint32_t RigidBodyWorld::Penetrations(const CollisionShape& shape, const Vec3& position,
+                                           const Quat& rotation, std::vector<Penetration>& out,
+                                           const QueryFilter& filter) const
+{
+    const auto probe = QueryProbe(shape, position, rotation);
+    return Detail::CollectOverlaps(m_impl->world.GetNarrowPhaseQuery(), *probe, position, rotation, filter, out);
 }
 
 std::span<const CollisionEvent> RigidBodyWorld::GetContactEvents() const noexcept

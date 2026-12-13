@@ -162,6 +162,24 @@ TEST_F(AuthorityTest, ExpiredEntityAndQueuedInputCannotReachReplacement)
     EXPECT_FALSE(sim.Impulse(live, {2, 0, 0}));
 }
 
+TEST_F(AuthorityTest, QueriesResolveOnlyLiveBindings)
+{
+    const auto actor = sim.Attach(Make(0), {}, 1).value();
+    const auto prop = sim.Attach(Make(3), {}).value();
+    const QueryFilter filter{.ignoreBody = sim.QueryId(actor).value()};
+    const auto hit = sim.Queries().Raycast({}, {1, 0, 0}, 8, filter);
+    ASSERT_EQ(sim.ResolveHit(hit.body), prop);
+    ASSERT_TRUE(sim.Detach(prop));
+    const auto replacement = sim.Attach(prop.entity, {}).value();
+    EXPECT_FALSE(sim.ResolveHit(hit.body));
+    EXPECT_FALSE(sim.QueryId(prop));
+    const auto next = sim.Queries().Raycast({}, {1, 0, 0}, 8, filter);
+    EXPECT_EQ(sim.ResolveHit(next.body), replacement);
+    ASSERT_TRUE(world.DestroyEntity(replacement.entity));
+    EXPECT_FALSE(sim.ResolveHit(next.body));
+    EXPECT_FALSE(sim.QueryId(replacement));
+}
+
 TEST_F(AuthorityTest, HostTicksDriveContactsEvenAfterLateStart)
 {
     PhysicsAuthority late(world, {.gravity = 0, .tickRateHz = 64}, 8000);
