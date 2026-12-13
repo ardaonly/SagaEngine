@@ -121,6 +121,7 @@ saga_register_module_tests(EditorAuthoring
     SOURCES
         Tests/BehaviorAuthoringCapabilitiesTests.cpp
         Tests/CreatorJourneyTests.cpp
+        Tests/ProjectCompatibilityTests.cpp
         Tests/SamplePackageGenerationEnvironment.cpp
         Tests/EditorAuthoringSpineTests.cpp
         Tests/InspectorEditingTests.cpp
@@ -147,3 +148,15 @@ saga_register_module_tests(EditorAuthoring
         Tests/ViewportRayTests.cpp
         Tests/ViewportContentBuildCoordinatorTests.cpp
 )
+
+# Projects saved by earlier Saga versions, kept as zips so they stay byte for
+# byte as that version wrote them. ProjectCompatibilityTests opens copies of
+# them from the build folder.
+file(GLOB _saga_compat_projects CONFIGURE_DEPENDS
+    "${SAGA_ROOT}/Tests/Fixtures/Compatibility/*/*.zip")
+foreach(_zip IN LISTS _saga_compat_projects)
+    get_filename_component(_version_dir "${_zip}" DIRECTORY)
+    get_filename_component(_version "${_version_dir}" NAME)
+    file(ARCHIVE_EXTRACT INPUT "${_zip}"
+        DESTINATION "${CMAKE_BINARY_DIR}/CompatibilityProjects/${_version}")
+endforeach()
