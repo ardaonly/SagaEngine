@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
-#include "SagaEngine/Math/Noise.h"
-#include "SagaEngine/Math/Vec3d.h"
+#include "SagaEngine/Math/HeightField.h"
 #include "SagaEngine/Render/Materials/MeshAsset.h"
 #include <optional>
+#include <utility>
 
 namespace SagaEngine::Render
 {
@@ -19,17 +19,16 @@ public:
         const Math::FractalNoise& field, const Math::TerrainGrid& grid, std::uint64_t meshId);
 
     [[nodiscard]] const MeshAsset& Asset() const noexcept { return mesh_; }
-    [[nodiscard]] Math::Vec3d Anchor() const noexcept { return anchor_; }
+    [[nodiscard]] Math::Vec3d Anchor() const noexcept { return surface_.Anchor(); }
+    [[nodiscard]] const Math::HeightField& Surface() const noexcept { return surface_; }
 
     /// Sample the actual triangles (including the outer edges). No noise
     /// evaluation, clamping to unrelated terrain, or physics side effects.
     [[nodiscard]] std::optional<float> HeightAt(double worldX, double worldZ) const noexcept;
 
 private:
-    TerrainMesh() = default;
+    explicit TerrainMesh(Math::HeightField surface) : surface_(std::move(surface)) {}
     MeshAsset mesh_;
-    Math::Vec3d anchor_{};
-    double maxX_{}, maxZ_{};
-    std::size_t width_{}, depth_{};
+    Math::HeightField surface_;
 };
 } // namespace SagaEngine::Render

@@ -289,3 +289,27 @@ TEST(TerrainMesh, FractionalSpacingKeepsBothSidesOfASharedEdgeQueryable)
     EXPECT_FALSE(left->HeightAt(std::nextafter(edge,1.),.25));
     EXPECT_FALSE(right->HeightAt(std::nextafter(edge,0.),.25));
 }
+
+TEST(TerrainMesh, SurfaceQueriesUseTheUploadedTrianglesAtLargeCoordinates)
+{
+    using SagaEngine::Render::TerrainMesh;
+    const auto tile = TerrainMesh::Build({71},{1024000000,-1024000000,17,11,1,3,8},1);
+    ASSERT_TRUE(tile);
+    const auto& grid = tile->Surface();
+    const auto& lod = tile->Asset().lods[0];
+    for (std::size_t i = 0; i < lod.indices.size(); i += 3)
+    {
+        const auto a = lod.vertices[lod.indices[i]].position;
+        const auto b = lod.vertices[lod.indices[i+1]].position;
+        const auto c = lod.vertices[lod.indices[i+2]].position;
+        const float x = (a.x+b.x+c.x)/3, z = (a.z+b.z+c.z)/3;
+        const auto hit = grid.RaycastLocal({{x,16,z},{0,-1,0}});
+        const auto sample = grid.Sample(tile->Anchor().x+x,tile->Anchor().z+z);
+        ASSERT_TRUE(hit && sample);
+        ASSERT_EQ(hit->triangleIndex,i/3);
+        EXPECT_EQ(sample->triangleIndex,i/3);
+        EXPECT_EQ(hit->normal,sample->normal);
+        EXPECT_NEAR(16-hit->t,(a.y+b.y+c.y)/3,3e-6f);
+        EXPECT_NEAR(16-hit->t,sample->height,3e-6f);
+    }
+}

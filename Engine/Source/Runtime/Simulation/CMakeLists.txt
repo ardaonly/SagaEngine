@@ -23,6 +23,7 @@ saga_add_runtime_module(Simulation
         Public/SagaEngine/Simulation/Authority.h
         Public/SagaEngine/Simulation/Deterministic.h
         Public/SagaEngine/Simulation/FixedMotion.h
+        Public/SagaEngine/Simulation/TerrainMotion.h
         Public/SagaEngine/Simulation/SimulationTick.h
         Public/SagaEngine/Simulation/WorldPartitionSystem.h
         Public/SagaEngine/Simulation/WorldState.h
@@ -58,6 +59,7 @@ saga_register_module_tests(Simulation
     LABELS "unit;runtime;simulation"
     SOURCES
         Tests/FixedMotionTests.cpp
+        Tests/TerrainMotionTests.cpp
         Tests/PhysicsWorldTests.cpp
         Tests/SimulationTests.cpp
         Tests/WorldPartitionTests.cpp

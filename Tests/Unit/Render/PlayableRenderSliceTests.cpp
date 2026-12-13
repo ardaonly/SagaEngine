@@ -3,6 +3,7 @@
 /// @brief Verifies the smallest sandbox render scene reaches backend submit.
 
 #include "SagaEngine/Render/RenderSubsystem.h"
+#include "SagaEngine/Math/HeightField.h"
 #include "SagaSandbox/Render/PlayableRenderSlice.h"
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 
@@ -327,5 +328,50 @@ TEST(TerrainLab, FailedUploadReleasesPendingMeshesAndPreservesThePreviousWindow)
         EXPECT_EQ(backend.destroyMeshCalls+1,backend.createMeshCalls);
         EXPECT_EQ(backend.destroyMaterialCalls,backend.createMaterialCalls);
         EXPECT_EQ(backend.destroyTextureCalls,backend.createTextureCalls);
+    }
+}
+
+TEST(TerrainLab, FallingAndLandingUseFixedTicksEvenWhenFramesAreBatched)
+{
+    Math::FractalNoise noise{871};
+    noise.frequency = .018;
+    const Math::TerrainGrid grid{1024000000,-1024000000,33,33,1,0,6};
+    const auto field = Math::HeightField::Generate(noise,grid);
+    ASSERT_TRUE(field);
+    const auto start = field->Sample(1024000016.,-1023999984.);
+    ASSERT_TRUE(start);
+    std::vector<float> reference;
+    for (int batch : {1,4})
+    {
+        PlayableSliceBackend backend;
+        SagaSandbox::ScenarioManager manager;
+        SagaSandbox::ScenarioRegistry::RegisterAll(manager);
+        SagaSandbox::ScenarioContext context{};
+        context.renderBackend = &backend;
+        manager.SetContext(context);
+        ASSERT_TRUE(manager.Init("terrain_lab"));
+        int contacts = 0;
+        for (int tick = batch; tick <= 96; tick += batch)
+        {
+            manager.Update(float(batch)/64,tick/batch);
+            Scene::Camera camera;
+            Scene::RenderView view;
+            manager.PrepareRender(camera,view);
+            ASSERT_GT(view.DrawCount(),1u);
+            const float foot = view.drawItems.back().model.TransformPoint({}).y-.5f;
+            const auto ground = field->Sample(1024000016.+tick*.125,-1023999984.);
+            ASSERT_TRUE(ground);
+            EXPECT_GE(foot+1e-6f,ground->height);
+            if (tick == 4)
+            {
+                EXPECT_LT(foot,start->height+2.);
+                EXPECT_GT(foot,start->height+1.9);
+            }
+            if (std::abs(foot-ground->height) < 1e-6f) ++contacts;
+            if (batch == 1) reference.push_back(foot);
+            else EXPECT_EQ(foot,reference[tick-1]);
+        }
+        EXPECT_GT(contacts,0);
+        manager.Shutdown();
     }
 }
