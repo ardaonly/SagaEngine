@@ -546,3 +546,47 @@ TEST(SagaHomeUiTest, LearnPageGuidesTheFirstGameInSevenSteps)
         EXPECT_NE(window.findChild<QFrame*>(QStringLiteral("SagaLearnStep%1").arg(step)), nullptr) << step;
     EXPECT_EQ(window.findChild<QFrame*>("SagaLearnStep8"), nullptr);
 }
+
+TEST(SagaHomeUiTest, AddMenuObjectsUndoRedoAndSave)
+{
+    // The first minutes in the editor, clicked through the real window: add
+    // objects from the hierarchy's Add menu, change your mind with Undo and
+    // Redo, and save what is on screen.
+    QTemporaryDir parent;
+    ASSERT_TRUE(parent.isValid());
+    const auto root = std::filesystem::path(parent.path().toStdString()) / "Roundtrip";
+    SagaProduct::SagaMainWindow window(QApplication::applicationFilePath().toStdString());
+    ASSERT_TRUE(CreateEmptyProject(window, root).passed);
+    ASSERT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Ground"); }, 10000));
+
+    auto* addCube = window.findChild<QAction*>("saga.hierarchy.create.cube");
+    auto* addLight = window.findChild<QAction*>("saga.hierarchy.create.light");
+    auto* undo = FindCommand(&window, "saga.command.edit.undo");
+    auto* redo = FindCommand(&window, "saga.command.edit.redo");
+    auto* save = FindCommand(&window, "saga.command.file.save");
+    ASSERT_NE(addCube, nullptr) << "the Add menu offers a cube";
+    ASSERT_NE(addLight, nullptr) << "the Add menu offers a light";
+    ASSERT_NE(undo, nullptr);
+    ASSERT_NE(redo, nullptr);
+    ASSERT_NE(save, nullptr);
+
+    addCube->trigger();
+    ASSERT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Cube"); }, 10000));
+    addLight->trigger();
+    ASSERT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Light"); }, 10000));
+    EXPECT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip •"; }, 5000));
+
+    undo->trigger();
+    EXPECT_TRUE(WaitUntil([&] { return !HierarchyHas(window, "Light"); }, 5000)) << "Undo removes the light";
+    EXPECT_TRUE(HierarchyHas(window, "Cube")) << "Undo takes back one step only";
+    redo->trigger();
+    EXPECT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Light"); }, 5000)) << "Redo brings it back";
+
+    save->trigger();
+    ASSERT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip"; }, 5000));
+    const auto scene = ReadTextFile(root / "Scenes/Main.sagascene");
+    EXPECT_NE(scene.find("\"Cube\""), std::string::npos);
+    EXPECT_NE(scene.find("\"Light\""), std::string::npos);
+    window.ReturnHome();
+    QApplication::processEvents();
+}

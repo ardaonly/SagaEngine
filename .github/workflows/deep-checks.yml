@@ -17,6 +17,8 @@
 #                     each, under AddressSanitizer.
 #   Rendering         Every GPU test, on Mesa's software Vulkan driver under
 #                     Xvfb, including pictures compared with Tests/GPU/Golden.
+#   Editor on X11     The editor's UI tests one by one in a real X11 window
+#                     (Xvfb), which the normal test run only does offscreen.
 #   Server load       100 bots move on one zone server for 10 minutes of game
 #                     time: tick time, memory growth, refused commands.
 #   Performance       SagaPerfSuite times ECS and networking hot paths and
@@ -45,6 +47,7 @@ on:
           - performance
           - load
           - rendering
+          - editor-ui
         default: all
 
 permissions:
@@ -410,4 +413,48 @@ jobs:
             test-results/golden-images/
             test-results/rendering.xml
             test-results/rendering.log
+          if-no-files-found: warn
+
+  editor-ui:
+    name: Editor UI on X11
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'editor-ui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Install an X11 display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
+            libxcb-xinerama0 libxcb-xkb1 libgl1 libegl1
+
+      - name: Build the editor and its UI tests
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: editor-ui
+          targets: SagaLauncherUiTests SagaRuntime SagaManagedToolRuntimeStage
+
+      - name: Run the UI tests on X11
+        run: |
+          mkdir -p test-results
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            ctest --test-dir "${{ steps.build.outputs.build-dir }}" -L suite-product-xcb --timeout 600 \
+            --output-on-failure --output-junit "$PWD/test-results/editor-ui.xml" \
+            2>&1 | tee test-results/editor-ui.log
+          status="${PIPESTATUS[0]}"
+          { echo "## Editor UI on X11"; echo; tail -n 25 test-results/editor-ui.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: editor-ui
+          path: test-results/
           if-no-files-found: warn
