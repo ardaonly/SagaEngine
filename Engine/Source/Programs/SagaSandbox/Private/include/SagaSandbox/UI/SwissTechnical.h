@@ -22,30 +22,33 @@ inline void Apply()
     style.FrameRounding = style.GrabRounding = style.ScrollbarRounding = style.TabRounding = 0;
     style.WindowBorderSize = style.ChildBorderSize = style.PopupBorderSize = 1;
     style.FrameBorderSize = 0;
-    style.WindowPadding = ImVec2(12, 12);
-    style.FramePadding = ImVec2(8, 4);
-    style.ItemSpacing = ImVec2(8, 6);
+    style.WindowPadding = ImVec2(16, 12);
+    style.FramePadding = ImVec2(8, 5);
+    style.ItemSpacing = ImVec2(8, 8);
     style.ItemInnerSpacing = ImVec2(6, 4);
     style.CellPadding = ImVec2(6, 4);
     style.ScrollbarSize = 10;
     style.GrabMinSize = 10;
     style.IndentSpacing = 16;
     style.WindowTitleAlign = ImVec2(0, 0.5f);
-    const auto base = Rgb(0x111113), panel = Rgb(0x1a1a1d), field = Rgb(0x29292e);
-    const auto line = Rgb(0x3d3d42), text = Rgb(0xececee), blue = Rgb(0x1f5eff);
-    const auto hover = Rgb(0x343d57), pressed = Rgb(0x194fdc);
+    const auto base = Rgb(0x17181b), panel = Rgb(0x222328), field = Rgb(0x292b30);
+    const auto line = Rgb(0x383a40), text = Rgb(0xe6e6e3), blue = Rgb(0x1f5eff);
+    const auto hover = Rgb(0x383a40), pressed = Rgb(0x194fdc);
     auto* c = style.Colors;
     c[ImGuiCol_Text] = text;
-    c[ImGuiCol_TextDisabled] = Rgb(0xa6a6ae);
+    c[ImGuiCol_TextDisabled] = Rgb(0xaeb1b9);
     c[ImGuiCol_WindowBg] = c[ImGuiCol_PopupBg] = panel;
     c[ImGuiCol_ChildBg] = c[ImGuiCol_MenuBarBg] = base;
     c[ImGuiCol_Border] = c[ImGuiCol_Separator] = line;
     c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
     c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgCollapsed] = base;
-    c[ImGuiCol_TitleBgActive] = field;
+    c[ImGuiCol_TitleBgActive] = base;
+    c[ImGuiCol_ResizeGrip] = line;
+    c[ImGuiCol_ResizeGripHovered] = hover;
+    c[ImGuiCol_ResizeGripActive] = blue;
     c[ImGuiCol_ScrollbarBg] = base;
     c[ImGuiCol_ScrollbarGrab] = line;
-    c[ImGuiCol_ScrollbarGrabHovered] = Rgb(0x62626a);
+    c[ImGuiCol_ScrollbarGrabHovered] = Rgb(0x62656d);
     c[ImGuiCol_ScrollbarGrabActive] = blue;
     c[ImGuiCol_FrameBg] = c[ImGuiCol_Button] = c[ImGuiCol_Tab] = field;
     c[ImGuiCol_Header] = c[ImGuiCol_TabSelected] = pressed;
@@ -56,16 +59,34 @@ inline void Apply()
     c[ImGuiCol_ButtonActive] = c[ImGuiCol_HeaderActive] = blue;
     c[ImGuiCol_TabSelectedOverline] = c[ImGuiCol_SeparatorActive] = blue;
     c[ImGuiCol_SeparatorHovered] = c[ImGuiCol_SliderGrab] = blue;
-    c[ImGuiCol_SliderGrabActive] = c[ImGuiCol_CheckMark] = Rgb(0x80a5ff);
+    c[ImGuiCol_SliderGrabActive] = c[ImGuiCol_CheckMark] = Rgb(0x6a9bff);
     c[ImGuiCol_PlotLines] = c[ImGuiCol_PlotHistogram] = blue;
     c[ImGuiCol_PlotLinesHovered] = c[ImGuiCol_PlotHistogramHovered] = Rgb(0x90afff);
     c[ImGuiCol_TableHeaderBg] = field;
     c[ImGuiCol_TableBorderLight] = c[ImGuiCol_TableBorderStrong] = line;
     c[ImGuiCol_TableRowBg] = panel;
-    c[ImGuiCol_TableRowBgAlt] = Rgb(0x202024);
+    c[ImGuiCol_TableRowBgAlt] = Rgb(0x292b30);
     c[ImGuiCol_TextSelectedBg] = pressed;
     c[ImGuiCol_DockingPreview] = blue;
     c[ImGuiCol_DockingPreview].w = 0.5f;
+}
+
+inline void Section(const char* title)
+{
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", title);
+}
+
+// Keep control edges aligned even when the diagnostic panel is resized.
+inline void Field(const char* label)
+{
+    const float start = ImGui::GetCursorPosX();
+    const float available = ImGui::GetContentRegionAvail().x;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", label);
+    if (available >= 248.f) ImGui::SameLine(start + available * .40f);
+    ImGui::SetNextItemWidth(-1.f);
 }
 
 inline void Right(const char* value)

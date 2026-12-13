@@ -38,7 +38,8 @@ public:
     void OnUpdate(float dt, uint64_t tick) override;
     void OnPrepareRender(
         ::SagaEngine::Render::Scene::Camera& outCamera,
-        ::SagaEngine::Render::Scene::RenderView& outView) override;
+        ::SagaEngine::Render::Scene::RenderView& outView,
+        float drawableAspect) override;
     void OnRenderDebugUI() override;
     void OnShutdown() override;
 

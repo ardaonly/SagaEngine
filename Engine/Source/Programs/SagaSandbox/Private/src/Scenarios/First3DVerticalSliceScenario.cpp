@@ -282,7 +282,8 @@ void First3DVerticalSliceScenario::OnUpdate(float dt, uint64_t /*tick*/)
 
 void First3DVerticalSliceScenario::OnPrepareRender(
     Scene::Camera& outCamera,
-    Scene::RenderView& outView)
+    Scene::RenderView& outView,
+    float drawableAspect)
 {
     const Math::Vec3 target{
         m_cameraPosition.x + std::sin(m_yaw) * std::cos(m_pitch),
@@ -294,7 +295,7 @@ void First3DVerticalSliceScenario::OnPrepareRender(
     outCamera.view = Math::Mat4::LookAtRH(
         m_cameraPosition, target, {0.0f, 1.0f, 0.0f});
     outCamera.projection = Math::Mat4::PerspectiveRH_ZO(
-        1.0472f, 16.0f / 9.0f, 0.1f, 150.0f);
+        1.0472f, drawableAspect, 0.1f, 150.0f);
     outCamera.RecomputeViewProj();
     outCamera.RecomputeFrustum();
 
@@ -325,7 +326,8 @@ void First3DVerticalSliceScenario::OnPrepareRender(
 
 void First3DVerticalSliceScenario::OnRenderDebugUI()
 {
-    ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_FirstUseEver);
+    const auto* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 16, vp->Pos.y + ImGui::GetFrameHeight() + 16), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(280, 120), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("First 3D Slice"))
     {

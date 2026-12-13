@@ -77,6 +77,7 @@ struct RenderOverlayVertex
 {
     float pos[2] = {0.0f, 0.0f};
     float uv[2] = {0.0f, 0.0f};
+    // Display-encoded sRGB channels, straight alpha. Red occupies the low byte.
     std::uint32_t colorRgba8 = 0xFFFFFFFFu;
 };
 

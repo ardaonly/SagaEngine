@@ -43,6 +43,13 @@ struct PS_INPUT
 
 float4 main(in PS_INPUT input) : SV_Target
 {
-    return input.col * g_Texture.Sample(g_Texture_sampler, input.uv);
+    float4 color = input.col * g_Texture.Sample(g_Texture_sampler, input.uv);
+#if OVERLAY_SRGB_TARGET
+    // Decode the tinted UI sample exactly once. Coverage is already linear.
+    float3 low = color.rgb / 12.92;
+    float3 high = pow((color.rgb + 0.055) / 1.055, 2.4);
+    color.rgb = lerp(low, high, step(0.04045, color.rgb));
+#endif
+    return color;
 }
 )";

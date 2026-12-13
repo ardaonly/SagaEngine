@@ -6,8 +6,8 @@
 </head>
 <body class="hud">
     <div class="hint">
-        <span class="key">ESC</span> Menu
-        <span class="key">SPACE</span> Background
+        <span class="key">ESC</span> Menu / back
+        <span class="key next">SPACE</span> Background
     </div>
 </body>
 </rml>

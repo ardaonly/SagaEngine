@@ -143,7 +143,7 @@ void DebugHud::RenderMainMenuBar()
 
     const auto activeId = m_scenarioManager.GetActiveScenarioId();
     const char* name = activeId.empty() ? "Idle" : activeId.c_str();
-    const float width = ImGui::CalcTextSize(name).x + 120;
+    const float width = ImGui::CalcTextSize(name).x + ImGui::CalcTextSize("F1  HUD    /").x + 24;
     if (ImGui::GetContentRegionAvail().x > width)
     {
         ImGui::SetCursorPosX(ImGui::GetContentRegionMax().x - width);
@@ -187,16 +187,21 @@ void DebugHud::RenderDockspace()
 void DebugHud::RenderFpsOverlay(float dt)
 {
     const auto* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 16, vp->WorkPos.y + 12),
+    const float top = m_mode == Mode::Expanded ? ImGui::GetFrameHeight() : 0.f;
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x - 16, vp->Pos.y + top + 16),
                             ImGuiCond_Always, ImVec2(1, 0));
     constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking;
     if (ImGui::Begin("##fps_overlay", nullptr, flags))
     {
-        ImGui::Text("%5.0f FPS", dt > 0 ? 1.f / dt : 0.f);
+        ImGui::Text("%5.0f", dt > 0 ? 1.f / dt : 0.f);
         ImGui::SameLine();
-        ImGui::TextDisabled(" / %7.2f ms", dt * 1000);
+        ImGui::TextDisabled("FPS");
+        ImGui::SameLine();
+        ImGui::Text("%7.2f", dt * 1000);
+        ImGui::SameLine();
+        ImGui::TextDisabled("ms");
     }
     ImGui::End();
 }

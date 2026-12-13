@@ -398,6 +398,12 @@ bool DiligentOverlayRenderer::Initialize(
 
         ci.Desc.ShaderType = SHADER_TYPE_PIXEL;
         ci.Desc.Name = "Overlay PS";
+        // UNORM targets take display values directly. An sRGB RTV encodes on write.
+        const auto format = sc.GetDesc().ColorBufferFormat;
+        const bool srgb = format == TEX_FORMAT_RGBA8_UNORM_SRGB ||
+                          format == TEX_FORMAT_BGRA8_UNORM_SRGB;
+        const ShaderMacro macros[] = {{"OVERLAY_SRGB_TARGET", srgb ? "1" : "0"}};
+        ci.Macros = {macros, 1};
         ci.Source = kOverlayPS;
         dev.CreateShader(ci, &psShader);
 

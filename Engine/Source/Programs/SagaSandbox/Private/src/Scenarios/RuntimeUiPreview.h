@@ -39,42 +39,40 @@ public:
     void Draw(const Saga::WindowMetrics& host, const SagaEngine::UI::UiRuntimeContext& ui,
               const std::string& menu)
     {
-        ImGui::SeparatorText("VIEWPORT");
+        Swiss::Section("VIEWPORT");
         Swiss::Metric("Window / pixels", "%ux%u / %ux%u", host.width, host.height,
                       host.pixelWidth, host.pixelHeight);
         Swiss::Metric("UI / density", "%ux%u / %.2f px/dp", viewport.width,
                       viewport.height, viewport.Density());
-        ImGui::SetNextItemWidth(158);
-        ImGui::Combo("Resolution", &resolution_,
+        Swiss::Field("Resolution");
+        ImGui::Combo("##Resolution", &resolution_,
             "Live window\0" "1024 x 768\0" "1280 x 720\0" "1920 x 1080\0"
             "1920 x 1200\0" "2560 x 1440\0" "3440 x 1440\0" "3840 x 2160\0");
-        ImGui::SetNextItemWidth(158);
-        ImGui::Combo("DPI", &dpi_, "System\0" "100%\0" "125%\0" "150%\0" "200%\0");
-        ImGui::SetNextItemWidth(158);
-        ImGui::Combo("Scale mode", &mode_,
+        Swiss::Field("DPI");
+        ImGui::Combo("##DPI", &dpi_, "System\0" "100%\0" "125%\0" "150%\0" "200%\0");
+        Swiss::Field("Scale mode");
+        ImGui::Combo("##Scale mode", &mode_,
             "Native\0Fixed pixels\0Match width\0Match height\0Shortest side\0Fit\0");
-        ImGui::SetNextItemWidth(158);
-        ImGui::SliderFloat("UI / text", &zoom_, 0.75f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetNextItemWidth(158);
-        ImGui::SliderFloat("Safe inset", &inset_, 0, 15, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
+        Swiss::Field("UI / text");
+        ImGui::SliderFloat("##UI / text", &zoom_, 0.75f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+        Swiss::Field("Safe inset");
+        ImGui::SliderFloat("##Safe inset", &inset_, 0, 15, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
         ImGui::Checkbox("Element bounds", &bounds_);
-        ImGui::SameLine();
-        if (ImGui::Button("Reset preview"))
+        if (ImGui::GetContentRegionAvail().x > 270) ImGui::SameLine();
+        if (ImGui::Button("Reset preview", ImVec2(-1, 0)))
         {
             resolution_ = dpi_ = mode_ = 0;
             zoom_ = 1;
             inset_ = 0;
             bounds_ = false;
         }
-        ImGui::SeparatorText("INSPECTION");
+        Swiss::Section("INSPECTION");
         const auto state = ui.Interaction();
         Swiss::Metric("Hover / focus", "%s / %s",
                       state.hoveredId.empty() ? "-" : state.hoveredId.c_str(),
                       state.focusedId.empty() ? "-" : state.focusedId.c_str());
         Swiss::Metric("Pointer", "%.0f,%.0f -> %.0f,%.0f", pointer_.x, pointer_.y, mapped_.x, mapped_.y);
-        const auto stats = ui.LastRenderStats();
-        Swiss::Metric("Draws / tex / geometry", "%zu / %zu / %zu", stats.drawCallCount,
-                      stats.textureCount, stats.compiledGeometryCount);
+
         if (resolution_) Outline(viewport.SafeBounds(0), IM_COL32(140, 166, 190, 210));
         if (inset_ > 0) Outline(viewport.SafeBounds(inset_ * 0.01f), IM_COL32(245, 190, 60, 230));
         if (bounds_ && !menu.empty())

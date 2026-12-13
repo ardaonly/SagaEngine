@@ -560,7 +560,8 @@ void RenderPlaygroundScenario::OnUpdate(float dt, uint64_t /*tick*/)
 
 void RenderPlaygroundScenario::OnPrepareRender(
     Scene::Camera&     outCamera,
-    Scene::RenderView& outView)
+    Scene::RenderView& outView,
+    float drawableAspect)
 {
     // ── Camera ───────────────────────────────────────────────────────────────
     Math::Vec3 target {
@@ -573,7 +574,7 @@ void RenderPlaygroundScenario::OnPrepareRender(
     outCamera.view       = Math::Mat4::LookAtRH(m_cameraEye, target, { 0.0f, 1.0f, 0.0f });
     outCamera.projection = Math::Mat4::PerspectiveRH_ZO(
                                1.0472f,        // ~60 FOV
-                               16.0f / 9.0f,
+                               drawableAspect,
                                0.1f,
                                200.0f);
     outCamera.RecomputeViewProj();
@@ -655,7 +656,8 @@ void RenderPlaygroundScenario::OnPrepareRender(
 
 void RenderPlaygroundScenario::OnRenderDebugUI()
 {
-    ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
+    const auto* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 16, vp->Pos.y + ImGui::GetFrameHeight() + 16), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(360, 305), ImGuiCond_FirstUseEver);
 
     if (ImGui::Begin("Render Stats"))

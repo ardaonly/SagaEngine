@@ -1,17 +1,32 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+.stage { z-index: 0; pointer-events: none; }
 .hud { z-index: 3; pointer-events: none; }
-.menu, .settings { z-index: 4; }
+.menu { z-index: 4; }
+.settings { z-index: 5; }
 .panel {
-    position: absolute; top: 14%; right: 6%; width: 33%;
-    max-width: 440dp; max-height: 68%; overflow: auto;
+    box-sizing: border-box; position: absolute; top: 20%; right: 8%;
+    width: 44%; max-width: 496dp; max-height: 66%; overflow: auto;
 }
-.settings .panel { top: 14%; width: 38%; max-height: 70%; padding: 14dp 18dp; }
-.settings .eyebrow { display: none; }
-.settings h1 { font-size: 24dp; margin-bottom: 8dp; }
-.settings button, .settings input { padding: 5dp 8dp; margin-bottom: 5dp; }
+.settings .panel { top: 14%; max-height: 72%; }
+.settings h1 { margin: 16dp 0 20dp; font-size: 32dp; }
+.settings button, .settings input { padding: 10dp 12dp; }
 .hint {
-    position: absolute; right: 6%; bottom: 4%;
-    background-color: #111113; color: #ececee; padding: 10dp 14dp 10dp 0;
-    font-size: 13dp;
+    position: absolute; right: 8%; bottom: 5%; padding: 12dp 16dp;
+    color: #e6e6e3; background-color: #17181b; font-size: 13dp;
 }
-.key { color: #90afff; margin: 0 4dp 0 14dp; }
+.hint .key { color: #ffffff; margin-right: 8dp; }
+.hint .next { margin-left: 24dp; }
+@media (max-width: 820dp) {
+    .panel { width: 84%; padding: 20dp; }
+    .settings .panel { top: 17%; max-height: 68%; }
+    h1 { font-size: 32dp; margin: 16dp 0 20dp; }
+    .hint { font-size: 12dp; padding: 8dp; }
+    .hint .next { margin-left: 8dp; }
+}
+@media (max-height: 600dp) {
+    .panel, .settings .panel { top: 17%; max-height: 70%; padding: 16dp; }
+    h1, .settings h1 { font-size: 24dp; margin: 8dp 0 12dp; }
+    .eyebrow { padding-bottom: 8dp; }
+    button, input, .settings button, .settings input { padding: 6dp 12dp; }
+    .hint { bottom: 2%; padding: 8dp; }
+}

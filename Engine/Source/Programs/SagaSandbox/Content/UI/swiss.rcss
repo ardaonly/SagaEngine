@@ -1,37 +1,47 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Swiss Minimal. Layout belongs to the document. A project can replace this sheet. */
+/* Swiss Minimal. Project styles own placement and can replace this sheet. */
 body {
     width: 100%; height: 100%; margin: 0;
-    font-family: DejaVu Sans; font-size: 16dp; color: #18181b;
+    font-family: Inter; font-size: 16dp; color: #111111;
 }
-.panel { display: block; background-color: #f4f4f2; padding: 24dp; border-top: 4dp #1f5eff; }
-.eyebrow, .label { display: block; color: #55555b; font-size: 13dp; margin-bottom: 8dp; }
-h1 { display: block; margin: 0 0 20dp 0; font-size: 36dp; }
+.stage { background-color: #eaeae7; }
+.panel { display: block; background-color: #ffffff; padding: 32dp; border: 1dp #d0d0cc; }
+.eyebrow, .label, .hint { display: block; color: #666666; font-size: 12dp; }
+.eyebrow, .label, .key { font-weight: bold; letter-spacing: 1dp; }
+.eyebrow { padding-bottom: 16dp; border-bottom: 1dp #d0d0cc; }
+.label { margin-bottom: 8dp; }
+h1 { display: block; margin: 24dp 0 32dp; font-size: 48dp; font-weight: bold; }
 button, input {
-    display: block; margin: 0 0 8dp 0; padding: 10dp 12dp;
-    color: #18181b; background-color: #ffffff; border: 2dp #dcdcd8;
-    text-align: left; tab-index: auto;
+    display: block; box-sizing: border-box; width: 100%; margin: 8dp 0 0;
+    padding: 14dp 16dp; color: #111111; background-color: #f2f2f0;
+    border: 1dp #d0d0cc; text-align: left; tab-index: auto;
 }
-button { width: auto; cursor: pointer; }
-input { box-sizing: border-box; width: 100%; }
-button:hover { background-color: #e8eefc; }
-button:active { background-color: #d1defe; }
+button { cursor: pointer; font-weight: bold; }
+input { background-color: #ffffff; margin-bottom: 16dp; }
+button:hover { background-color: #eaeae7; border-color: #666666; }
+button:active { background-color: #d0d0cc; }
 button:focus, input:focus { border-color: #1f5eff; }
-.saga-dark { color: #ececee; }
-.saga-dark .panel { display: block; background-color: #1a1a1d; }
-.saga-dark .label, .saga-dark .eyebrow { color: #b8b8bf; }
+.key { color: #111111; }
+.pause { display: inline-block; width: 4dp; height: 12dp; margin-right: 8dp;
+         border-left: 4dp #1f5eff; border-right: 4dp #1f5eff; }
+.saga-dark { color: #e6e6e3; }
+.stage.saga-dark { background-color: #17181b; }
+.saga-dark .panel { background-color: #222328; border-color: #383a40; }
+.saga-dark .label, .saga-dark .eyebrow, .saga-dark .hint { color: #b9bcc2; border-color: #383a40; }
+.saga-dark .key { color: #e6e6e3; }
 .saga-dark button, .saga-dark input {
-    background-color: #26262c; border-color: #3d3d42; color: #ececee;
+    background-color: #292b30; border-color: #383a40; color: #e6e6e3;
 }
-.saga-dark button:hover { background-color: #323b54; }
-.saga-dark button:active { background-color: #233565; }
-.saga-dark button:focus, .saga-dark input:focus { border-color: #739aff; }
+.saga-dark input { background-color: #17181b; }
+.saga-dark button:hover { background-color: #383a40; border-color: #96999f; }
+.saga-dark button:active { background-color: #17181b; }
+.saga-dark button:focus, .saga-dark input:focus { border-color: #477aff; }
 button.primary, .saga-dark button.primary {
     background-color: #1f5eff; border-color: #1f5eff; color: #ffffff;
 }
 button.primary:hover, .saga-dark button.primary:hover { background-color: #194fdc; }
 button.primary:active, .saga-dark button.primary:active { background-color: #1642b8; }
-button.primary:focus { border-color: #111113; }
+button.primary:focus { border-color: #111111; }
 .saga-dark button.primary:focus { border-color: #ffffff; }
-button:disabled, input:disabled { background-color: #e4e4e1; color: #6b6b70; }
-.saga-dark button:disabled, .saga-dark input:disabled { background-color: #29292e; color: #99999f; }
+button:disabled, input:disabled { background-color: #e4e4e1; color: #666666; }
+.saga-dark button:disabled, .saga-dark input:disabled { background-color: #292b30; color: #96999f; }

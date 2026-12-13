@@ -6,9 +6,9 @@
 </head>
 <body class="settings">
     <div class="panel">
-        <div class="eyebrow">SAGA  /  SANDBOX</div>
-        <h1>Settings</h1>
-        <div class="label">Text input</div>
+        <div class="eyebrow">SAGA / GAME SESSION</div>
+        <h1>SETTINGS</h1>
+        <div class="label">TEXT INPUT</div>
         <input id="text" type="text" maxlength="48" autofocus="autofocus"/>
         <button id="theme">Use dark theme</button>
         <button id="contrast">Black backdrop</button>

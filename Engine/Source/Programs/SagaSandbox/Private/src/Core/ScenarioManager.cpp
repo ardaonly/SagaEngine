@@ -4,6 +4,7 @@
 
 #include "SagaSandbox/Core/ScenarioManager.h"
 #include <SagaEngine/Core/Log/Log.h>
+#include <SagaEngine/Platform/IWindow.h>
 #include <cassert>
 
 namespace SagaSandbox
@@ -104,7 +105,11 @@ void ScenarioManager::PrepareRender(
 {
     if (m_activeScenario)
     {
-        m_activeScenario->OnPrepareRender(outCam, outView);
+        const auto* metrics = m_context.metrics;
+        const float aspect = metrics && metrics->Drawable()
+            ? static_cast<float>(metrics->pixelWidth) / static_cast<float>(metrics->pixelHeight)
+            : 1.0f;
+        m_activeScenario->OnPrepareRender(outCam, outView, aspect);
     }
 }
 

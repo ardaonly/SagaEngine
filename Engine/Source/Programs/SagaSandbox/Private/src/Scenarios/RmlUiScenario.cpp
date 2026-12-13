@@ -95,17 +95,18 @@ public:
         request.overlaySubmission = overlay_.get();
         request.contextName = "SandboxRuntimeUI";
         request.contentRoot = root / "Engine/Source/Programs/SagaSandbox/Content";
-        request.fontPaths = {root / "Samples/StarterArena/Content/UI/ThirdParty/DejaVu/DejaVuSans.ttf"};
+        const auto fonts = root / "Engine/Content/Editor/Fonts/Inter";
+        request.fontPaths = {fonts / "Inter-Regular.ttf", fonts / "Inter-Bold.ttf"};
         if (!metrics_->Drawable()) return false;
         preview_.Refresh(*metrics_);
         request.viewport = preview_.viewport;
-        for (const char* id : {"hud", "menu", "input", "contrast", "alternate"})
+        for (const char* id : {"stage", "hud", "menu", "input", "contrast", "alternate"})
         {
             UI::UiScreenDescriptor screen;
             screen.screenId = UI::UiScreenId::FromString(id);
             screen.documentId = UI::UiDocumentId::FromContent(id);
             screen.modal = screen.screenId.value == "menu" || screen.screenId.value == "input";
-            if (screen.screenId.value == "hud")
+            if (screen.screenId.value == "hud" || screen.screenId.value == "stage")
             {
                 screen.loadPolicy = UI::UiScreenLoadPolicy::Preload;
                 screen.showOnLoad = true;
@@ -210,24 +211,54 @@ public:
     void OnRenderDebugUI() override
     {
         if (!ui_) return;
-        ImGui::SetNextWindowPos(ImVec2(16, 48), ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize(ImVec2(368, (std::min)(608.f,
-            ImGui::GetIO().DisplaySize.y - 64.f)), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Runtime UI###SagaRuntimeDiagnostics"))
+        const auto* vp = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + 16, vp->Pos.y + ImGui::GetFrameHeight() + 16), ImGuiCond_FirstUseEver);
+        const float freeHeight = vp->Size.y - ImGui::GetFrameHeight() - 32.f;
+        ImGui::SetNextWindowSize(ImVec2(360, std::clamp(freeHeight, 200.f, 656.f)),
+                                 ImGuiCond_FirstUseEver);
+        const bool compact = vp->Size.x < 820.f;
+        if (compact != compact_)
         {
+            ImGui::SetNextWindowCollapsed(compact);
+            compact_ = compact;
+        }
+        if (ImGui::Begin("RUNTIME UI###SagaRuntimeDiagnostics"))
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 5));
             const auto stack = ui_->Screens().MenuStack();
-            ImGui::SeparatorText("SWISS MINIMAL");
-            bool dark = dark_;
-            if (ImGui::Checkbox("Dark theme", &dark)) SetDark(dark);
-            ImGui::SameLine();
-            Swiss::Right(dark_ ? "SwissDark" : "SwissLight");
-            Swiss::Metric("Active menu:", "%s", stack.empty() ? "(HUD)" : stack.back().value.c_str());
-            Swiss::Metric("Keyboard / mouse", "%s / %s", keyboard_, mouse_);
-            Swiss::Metric("Draw submission:", "%s", rendered_ ? "OK" : "Unavailable");
-            Swiss::Metric("Contrast toggles:", "%u", activations_);
-            Swiss::Metric("Gameplay key presses:", "%u", gameplayPresses_);
-            Swiss::Metric("Text input:", "%s", text_.empty() ? "-" : text_.c_str());
+            const auto stats = ui_->LastRenderStats();
+            if (ImGui::BeginTable("##overlay", 3, ImGuiTableFlags_SizingStretchSame))
+            {
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("DRAWS");
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("TEXTURES");
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("GEOMETRY");
+                for (const auto value : {stats.drawCallCount, stats.textureCount, stats.compiledGeometryCount})
+                {
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%zu", static_cast<std::size_t>(value));
+                }
+                ImGui::EndTable();
+            }
+            Swiss::Section("APPEARANCE");
+            Swiss::Field("Theme");
+            int theme = dark_ ? 1 : 0;
+            if (ImGui::Combo("##theme", &theme, "Swiss Light\0Swiss Dark\0"))
+                SetDark(theme != 0);
+            Swiss::Metric("Screen", "%s", stack.empty() ? "HUD" : stack.back().value.c_str());
+            Swiss::Metric("Submission", "%s", rendered_ ? "OK" : "Unavailable");
             preview_.Draw(*metrics_, *ui_, stack.empty() ? "" : stack.back().value);
+            Swiss::Metric("Keyboard / mouse", "%s / %s", keyboard_, mouse_);
+            if (ImGui::CollapsingHeader("Input events"))
+            {
+                Swiss::Metric("Contrast toggles", "%u", activations_);
+                Swiss::Metric("Gameplay key presses", "%u", gameplayPresses_);
+                ImGui::TextDisabled("Text input");
+                ImGui::TextWrapped("%s", text_.empty() ? "-" : text_.c_str());
+            }
+            ImGui::PopStyleVar();
         }
         ImGui::End();
     }
@@ -297,6 +328,7 @@ private:
     const bool* focused_ = nullptr;
     const char* keyboard_ = "-";
     const char* mouse_ = "-";
+    bool compact_ = false;
     bool settingsOpen_ = false;
     bool rendered_ = true;
 };

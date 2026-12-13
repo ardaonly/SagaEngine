@@ -100,12 +100,13 @@ CULL_MODE ToCullMode(std::uint8_t cullMode)
     return CULL_MODE_BACK;
 }
 
-void BindStaticBuffer(IPipelineState& pso, const char* name, IBuffer* buffer)
+void BindStaticBuffer(IPipelineState& pso, const char* name, IBuffer* buffer, bool hasPixelShader = true)
 {
     if (!buffer)
         return;
     for (const auto stage : {SHADER_TYPE_VERTEX, SHADER_TYPE_PIXEL})
     {
+        if (stage == SHADER_TYPE_PIXEL && !hasPixelShader) continue;
         if (auto* var = pso.GetStaticVariableByName(stage, name))
             var->Set(buffer);
     }
@@ -231,10 +232,10 @@ const ScenePipeline* FindOrCreateScenePipeline(
         return nullptr;
     }
 
-    BindStaticBuffer(*entry.pso, "FrameCB", buffers.frame);
-    BindStaticBuffer(*entry.pso, "ObjectCB", buffers.object);
+    BindStaticBuffer(*entry.pso, "FrameCB", buffers.frame, psoCI.pPS != nullptr);
+    BindStaticBuffer(*entry.pso, "ObjectCB", buffers.object, psoCI.pPS != nullptr);
     if (key.skinned)
-        BindStaticBuffer(*entry.pso, "BoneCB", buffers.bones);
+        BindStaticBuffer(*entry.pso, "BoneCB", buffers.bones, psoCI.pPS != nullptr);
 
     if (shadow)
     {

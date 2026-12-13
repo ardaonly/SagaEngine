@@ -111,7 +111,8 @@ public:
     /// Default: identity camera, empty view (nothing drawn).
     virtual void OnPrepareRender(
         ::SagaEngine::Render::Scene::Camera&     /*outCamera*/,
-        ::SagaEngine::Render::Scene::RenderView& /*outView*/) {}
+        ::SagaEngine::Render::Scene::RenderView& /*outView*/,
+        float /*drawableAspect*/) {}
 
     // ── Debug UI ─────────────────────────────────────────────────────────────
 

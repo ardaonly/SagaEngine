@@ -86,6 +86,25 @@ protected:
     }
 };
 
+TEST_F(OverlayGPU, OpaqueUiColorsSurvivePresentationEncoding)
+{
+    ASSERT_TRUE(InitBackendOverlayRendering(m_Backend.BackendInterface()));
+    const auto white = CreateOverlayTexture({255u, 255u, 255u, 255u});
+    ASSERT_TRUE(white);
+    // Include a mid-tone, a dark surface and values on both sides of the sRGB toe.
+    for (const auto rgba : {0xFFFF5E1Fu, 0xFF282322u, 0xFF0B0A04u})
+    {
+        const auto frame = MakeQuadFrame(white, 80.f, 60.f, 240.f, 180.f, rgba);
+        const auto capture = RenderOverlayAndCapture(frame);
+        const auto pixel = SagaTests::Render::PixelAt(
+            capture, capture.width / 2u, capture.height / 2u);
+        EXPECT_NEAR(pixel.r, rgba & 255u, 1);
+        EXPECT_NEAR(pixel.g, (rgba >> 8) & 255u, 1);
+        EXPECT_NEAR(pixel.b, (rgba >> 16) & 255u, 1);
+    }
+    DestroyBackendOverlayTexture(m_Backend.BackendInterface(), white);
+}
+
 TEST_F(OverlayGPU, ColoredQuadProducesPixels)
 {
     ASSERT_TRUE(InitBackendOverlayRendering(m_Backend.BackendInterface()));
