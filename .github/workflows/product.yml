@@ -22,6 +22,11 @@ on:
       - "SagaWiki/**"
       - "**/*.md"
       - "LICENSES/**"
+      # A change to the dependency list starts Dependencies instead, and this
+      # workflow runs when that finishes; starting now would find no libraries.
+      - conanfile.py
+      - "Config/conan/**"
+      - .github/workflows/dependencies.yml
   workflow_dispatch:
 
 permissions:
