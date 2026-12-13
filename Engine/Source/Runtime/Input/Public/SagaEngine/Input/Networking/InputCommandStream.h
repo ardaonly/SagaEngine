@@ -39,7 +39,7 @@ struct ZoneInputFrames
     static std::vector<uint8_t> Acknowledge(uint32_t sequence, uint32_t tick);
 };
 
-enum class QueueInputResult { Queued, Unconfigured, StaleTick, Full, SequenceExhausted };
+enum class QueueInputResult { Queued, Unconfigured, StaleTick, Full, SequenceExhausted, IncompatibleReplay };
 
 // One stream per connection. Poll, fixed step, send and ack run on the owning thread.
 // Sequence numbers start at one. Reset only when establishing a fresh session.
@@ -62,6 +62,10 @@ public:
     [[nodiscard]] uint32_t LastServerTick() const noexcept { return lastServerTick_; }
 
 private:
+    friend class InputReplay;
+    [[nodiscard]] uint64_t LayoutId() const noexcept;
+    QueueInputResult QueueLive(uint32_t tick, uint64_t timeUs, InputCommand* captured);
+    QueueInputResult Enqueue(const InputCommand& command);
     bool Acknowledge(uint32_t sequence, uint32_t serverTick);
     InputCommandBuffer history_;
     InputCommandLayout layout_;

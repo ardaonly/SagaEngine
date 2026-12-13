@@ -185,6 +185,24 @@ bool RuntimeScriptInputPort::ConnectInput(SagaEngine::Input::InputCommandLayout 
     return true;
 }
 
+bool RuntimeScriptInputPort::StartInputRecording(std::uint32_t maxTicks)
+{
+    if (!network_ || network_->recording) return false;
+    auto recording = std::make_unique<SagaEngine::Input::InputReplay>();
+    if (recording->Record(network_->stream, network_->serverHz, maxTicks) !=
+        SagaEngine::Input::ReplayResult::Ok) return false;
+    network_->recording = std::move(recording);
+    return true;
+}
+
+std::unique_ptr<SagaEngine::Input::InputReplay> RuntimeScriptInputPort::TakeInputRecording() noexcept
+{
+    if (!network_) return {};
+    auto recording = std::move(network_->recording);
+    if (recording) recording->Stop();
+    return recording;
+}
+
 void RuntimeScriptInputPort::StepNetworkInput(std::uint32_t localHz)
 {
     if (!network_ || localHz == 0) return;
@@ -194,7 +212,10 @@ void RuntimeScriptInputPort::StepNetworkInput(std::uint32_t localHz)
     while (connection.tickRemainder >= localHz)
     {
         connection.tickRemainder -= localHz;
-        const auto status = connection.stream.QueueTick(connection.nextTick++, connection.timestampUs);
+        const auto tick = connection.nextTick++;
+        const auto status = connection.recording
+            ? connection.recording->QueueTick(connection.stream, tick, connection.timestampUs, connection.serverHz)
+            : connection.stream.QueueTick(tick, connection.timestampUs);
         if (status != SagaEngine::Input::QueueInputResult::Queued &&
             status != SagaEngine::Input::QueueInputResult::Full)
         {

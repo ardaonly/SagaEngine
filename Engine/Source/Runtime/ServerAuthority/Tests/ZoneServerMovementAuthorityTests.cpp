@@ -6,7 +6,7 @@
 
 #include "SagaEngine/Input/Commands/InputCommandSerializer.h"
 
-#include "SagaEngine/Input/Networking/InputCommandStream.h"
+#include "SagaEngine/Input/Replay/InputReplay.h"
 
 #include <gtest/gtest.h>
 #include <asio.hpp>
@@ -290,6 +290,111 @@ TEST(ZoneServerMovementAuthorityTests, OrderedActionsReachOnlyTheOwnedActorAtThe
     ExpectPosition(*server.GetControlledActorPositionForTesting(kEntity + 1), 0.f, 0.f, 0.f);
     EXPECT_TRUE(server.TickMovementForTesting(4, 1.0).results.empty());
     server.RemoveListener(&observer);
+}
+
+TEST(ZoneServerMovementAuthorityTests, RecordedFramesReproduceEveryAuthoritativeStepWithoutDevicePolling)
+{
+    using namespace SagaEngine::Input;
+    using Result = SagaEngine::ServerAuthority::Simulation::AuthoritativeMovementResult;
+    struct Observer final : IZoneServerListener
+    {
+        std::vector<Result> accepted;
+        void OnPlayerInput(const Result& result) override { accepted.push_back(result); }
+    } original, repeated;
+    auto config = TestConfig();
+    config.tickRateHz = 60;
+    config.ioThreadCount = 1;
+    ZoneServer live(config);
+    ZoneServer playback(config);
+    ASSERT_TRUE(live.Initialize());
+    ASSERT_TRUE(playback.Initialize());
+    live.AddListener(&original);
+    playback.AddListener(&repeated);
+    ASSERT_EQ(live.RegisterControlledActor(kClient, kEntity, {}), ActorOwnershipResult::Registered);
+    ASSERT_EQ(playback.RegisterControlledActor(kClient, kEntity, {}), ActorOwnershipResult::Registered);
+    InputActionSet actions;
+    ASSERT_TRUE(actions.BindAxis("Move", ActionValueType::Axis2D,
+        *ParseAxisBinding(ActionValueType::Axis2D, "Gamepad", "LeftStick", "", {0.f})));
+    ASSERT_TRUE(actions.BindAxis("Look", ActionValueType::Axis2D,
+        *ParseAxisBinding(ActionValueType::Axis2D, "Gamepad", "RightStick", "", {0.f})));
+    ASSERT_TRUE(actions.Bind("Use", KeyCode::E));
+    InputCommandStream stream;
+    ASSERT_TRUE(stream.Configure(actions, {"Move", "Look", {{"Use", kButtonInteract}}}));
+    InputReplay capture;
+    ASSERT_EQ(capture.Record(stream, 60), ReplayResult::Ok);
+    // Direction changes can exhaust the movement validator's acceleration budget.
+    // Preserve the actor state and action count even on ticks with rejected movement.
+    std::vector<SagaEngine::ServerAuthority::Simulation::Vector3> positions;
+    std::vector<size_t> eventCounts;
+    for (uint32_t tick = 1; tick <= 120; ++tick)
+    {
+        RawInputFrame raw;
+        const auto time = uint64_t{tick} * 16667;
+        raw.frameTimestampUs = time;
+        raw.gamepadAxes = {{1, GamepadAxis::LeftX, tick <= 60 ? 0.75f : -0.25f, time},
+                           {1, GamepadAxis::LeftY, tick % 3 ? 0.25f : -0.5f, time},
+                           {1, GamepadAxis::RightX, tick % 2 ? 0.125f : -0.125f, time}};
+        if (tick % 7 == 0) raw.keys = {{KeyCode::E, true}, {KeyCode::E, false}};
+        actions.Advance(raw);
+        stream.Sample(actions);
+        ASSERT_EQ(capture.QueueTick(stream, tick, time, 60), QueueInputResult::Queued);
+        ASSERT_EQ(stream.FlushZone([&](auto bytes) {
+            return live.ProcessRawInboundPacketForTesting(kClient, bytes.data(), bytes.size()) ==
+                   ServerPacketNormalizationStatus::Success;
+        }), 1u);
+        const auto intake = live.GetLastMovementIntakeResultForTesting();
+        ASSERT_TRUE(intake && intake->movementResult);
+        ASSERT_EQ(intake->movementResult->decision, AuthoritativeMovementDecision::Queued);
+        live.ForceTick(1.0 / config.tickRateHz);
+        const auto position = live.GetControlledActorPositionForTesting(kEntity);
+        ASSERT_TRUE(position);
+        positions.push_back(*position);
+        eventCounts.push_back(original.accepted.size());
+        ASSERT_TRUE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(tick, tick)));
+    }
+    ASSERT_GE(original.accepted.size(), 60u);
+    ASSERT_EQ(original.accepted[6].buttonMask, kButtonInteract);
+    EXPECT_GT(positions.back().x, 1.f);
+    capture.Stop();
+    InputReplay replay;
+    ASSERT_EQ(replay.Decode(capture.Encode(), stream, 60), ReplayResult::Ok);
+    ASSERT_EQ(replay.Play(stream, 60), ReplayResult::Ok);
+    for (size_t i = 0; i < positions.size(); ++i)
+    {
+        const auto cmd = replay.Next();
+        ASSERT_TRUE(cmd);
+        const auto bytes = ZoneInputFrames::Encode(*cmd);
+        ASSERT_EQ(playback.ProcessRawInboundPacketForTesting(kClient, bytes.data(), bytes.size()),
+                  ServerPacketNormalizationStatus::Success);
+        const auto intake = playback.GetLastMovementIntakeResultForTesting();
+        ASSERT_TRUE(intake && intake->movementResult);
+        ASSERT_EQ(intake->movementResult->decision, AuthoritativeMovementDecision::Queued);
+        playback.ForceTick(1.0 / config.tickRateHz);
+        ASSERT_EQ(repeated.accepted.size(), eventCounts[i]) << i;
+        const auto position = playback.GetControlledActorPositionForTesting(kEntity);
+        ASSERT_TRUE(position);
+        EXPECT_EQ(position->x, positions[i].x);
+        EXPECT_EQ(position->y, positions[i].y);
+        EXPECT_EQ(position->z, positions[i].z);
+    }
+    for (size_t i = 0; i < original.accepted.size(); ++i)
+    {
+        const auto& step = original.accepted[i];
+        const auto& actual = repeated.accepted[i];
+        EXPECT_EQ(actual.serverTick, step.serverTick);
+        EXPECT_EQ(actual.validatorDecision, step.validatorDecision);
+        EXPECT_EQ(actual.inputSequence, step.inputSequence);
+        EXPECT_EQ(actual.buttonMask, step.buttonMask);
+        EXPECT_EQ(actual.lookYaw, step.lookYaw);
+        EXPECT_EQ(actual.finalPosition.x, step.finalPosition.x);
+        EXPECT_EQ(actual.finalPosition.y, step.finalPosition.y);
+        EXPECT_EQ(actual.finalPosition.z, step.finalPosition.z);
+    }
+    EXPECT_EQ(replay.Mode(), ReplayMode::Finished);
+    live.RemoveListener(&original);
+    playback.RemoveListener(&repeated);
+    EXPECT_EQ(live.GetPendingMovementDirtyReplicationIntentCountForTesting(),
+              playback.GetPendingMovementDirtyReplicationIntentCountForTesting());
 }
 
 TEST(ZoneServerMovementAuthorityTests, RejectsDisallowedActionsAndOversizedLookBeforeQueuing)

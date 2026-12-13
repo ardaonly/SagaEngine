@@ -24,6 +24,7 @@
 #include <SagaEngine/Input/Commands/InputCommand.h>
 
 #include <imgui.h>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -40,6 +41,7 @@ using namespace SagaEngine::Replication::Interest;
 using SagaEngine::Input::ServerInputProcessor;
 using SagaEngine::Input::InputValidationConfig;
 
+static constexpr uint32_t kSimulationHz = 30;
 static constexpr const char* kTag = "NetworkReplication";
 
 // ─── Sandbox network component ────────────────────────────────────────────────
@@ -100,7 +102,7 @@ bool NetworkReplicationScenario::OnInit()
 
     // SimulationTick takes a fixed Hz rate — not a config struct.
     // 30 Hz authoritative server tick rate.
-    m_serverSimTick = std::make_unique<Simulation::SimulationTick>(30u);
+    m_serverSimTick = std::make_unique<Simulation::SimulationTick>(kSimulationHz);
 
     // SimulationTick is a pure time accumulator. It does NOT own WorldState.
     // WorldState is driven externally each time Advance() returns ticks > 0.
@@ -108,6 +110,13 @@ bool NetworkReplicationScenario::OnInit()
     // ── Server input processor ────────────────────────────────────────────────
 
     m_stats = {};
+    m_replay = {};
+    m_replayStatus = Input::ReplayResult::Ok;
+    m_loop = m_jump = false;
+    std::error_code error;
+    m_replayFile = std::filesystem::temp_directory_path(error);
+    if (!error) m_replayFile /= "SagaSandbox.sagainput";
+    else m_replayFile.clear();
     m_commands.Reset();
     m_actions = Input::InputActionSet{};
     const auto axis = Input::ParseAxisBinding(Input::ActionValueType::Axis2D, "Gamepad", "LeftStick", "", {0.f});
@@ -180,7 +189,7 @@ void NetworkReplicationScenario::OnUpdate(float dt, uint64_t)
     for (uint32_t step = 0; step < steps; ++step)
     {
         const auto tick = static_cast<uint32_t>(m_serverSimTick->CurrentTick() - steps + step + 1);
-        const auto now = static_cast<uint32_t>(uint64_t(tick) * 1000 / 30);
+        const auto now = static_cast<uint32_t>(uint64_t(tick) * 1000 / kSimulationHz);
         m_clientChannel->Update(now);
         m_serverChannel->Update(now);
         TickClient(tick);
@@ -254,22 +263,28 @@ void NetworkReplicationScenario::TickServer(uint32_t tick)
 
 void NetworkReplicationScenario::TickClient(uint32_t tick)
 {
-    const float angle = static_cast<float>(tick) * 0.03f;
-    const auto time = uint64_t(tick) * 1000000 / 30;
-    Input::RawInputFrame frame;
-    frame.frameTimestampUs = time;
-    frame.gamepadAxes = {
-        {1, Input::GamepadAxis::LeftX, m_autoMove ? std::cos(angle) : m_stick[0], time},
-        {1, Input::GamepadAxis::LeftY, m_autoMove ? std::sin(angle) : m_stick[1], time}};
-    if (m_jump)
+    const auto time = uint64_t(tick) * 1000000 / kSimulationHz;
+    const auto mode = m_replay.Mode();
+    if (mode == Input::ReplayMode::Idle || mode == Input::ReplayMode::Recording)
     {
-        frame.gamepadButtons = {{1, Input::GamepadButton::South, true, time},
-                                {1, Input::GamepadButton::South, false, time}};
-        m_jump = false;
+        const float angle = static_cast<float>(tick) * 0.03f;
+        Input::RawInputFrame frame;
+        frame.frameTimestampUs = time;
+        frame.gamepadAxes = {
+            {1, Input::GamepadAxis::LeftX, m_autoMove ? std::cos(angle) : m_stick[0], time},
+            {1, Input::GamepadAxis::LeftY, m_autoMove ? std::sin(angle) : m_stick[1], time}};
+        if (m_jump)
+        {
+            frame.gamepadButtons = {{1, Input::GamepadButton::South, true, time},
+                                    {1, Input::GamepadButton::South, false, time}};
+            m_jump = false;
+        }
+        m_actions.Advance(frame);
+        m_commands.Sample(m_actions);
     }
-    m_actions.Advance(frame);
-    m_commands.Sample(m_actions);
-    (void)m_commands.QueueTick(tick, time);
+    const auto result = m_replay.QueueTick(m_commands, tick, time, kSimulationHz);
+    if (mode == Input::ReplayMode::Recording) m_replayStatus = m_replay.CaptureStatus();
+    if (result == Input::QueueInputResult::IncompatibleReplay) m_replay.Stop();
     m_stats.commandsSent += m_commands.Flush([&](const Input::InputCommand& command) {
         Packet packet(PacketType::InputCommand);
         const auto data = Input::InputCommandSerializer::Serialize(command);
@@ -356,9 +371,14 @@ void NetworkReplicationScenario::RenderClientPanel()
 {
     if (!ImGui::Begin("Client")) { ImGui::End(); return; }
 
+    RenderReplayControls();
+    ImGui::SeparatorText("Live input");
+    ImGui::BeginDisabled(m_replay.Mode() != Input::ReplayMode::Idle &&
+                         m_replay.Mode() != Input::ReplayMode::Recording);
     ImGui::Checkbox("Automatic movement", &m_autoMove);
     if (!m_autoMove) ImGui::SliderFloat2("Move", m_stick, -1.f, 1.f);
     if (ImGui::Button("Jump")) m_jump = true;
+    ImGui::EndDisabled();
     ImGui::Text("Server position  : %.2f, %.2f", m_playerPosition[0], m_playerPosition[1]);
     ImGui::Text("Jump presses     : %u", m_stats.jumps);
     ImGui::Text("Last input ACK   : %u", m_commands.LastAck());
@@ -370,6 +390,66 @@ void NetworkReplicationScenario::RenderClientPanel()
                 m_commands.History().GetPendingCount());
 
     ImGui::End();
+}
+
+void NetworkReplicationScenario::RenderReplayControls()
+{
+    using Input::ReplayMode;
+    ImGui::SeparatorText("Input replay");
+    const auto mode = m_replay.Mode();
+    if (mode == ReplayMode::Idle)
+    {
+        if (ImGui::Button("Record")) m_replayStatus = m_replay.Record(m_commands, kSimulationHz);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(m_replay.Commands().empty());
+        if (ImGui::Button("Play"))
+        {
+            m_jump = false;
+            m_replayStatus = m_replay.Play(m_commands, kSimulationHz);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Save")) m_replayStatus = m_replay.Save(m_replayFile);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Load")) m_replayStatus = m_replay.Load(m_replayFile, m_commands, kSimulationHz);
+        const auto path = m_replayFile.u8string();
+        ImGui::TextDisabled("File: %s", reinterpret_cast<const char*>(path.c_str()));
+    }
+    else
+    {
+        if (mode == ReplayMode::Recording) ImGui::TextUnformatted("Recording");
+        else if (mode == ReplayMode::Finished) ImGui::TextUnformatted("Finished");
+        else if (mode == ReplayMode::Playing)
+        {
+            if (ImGui::Button("Pause")) m_replay.Pause();
+        }
+        else
+        {
+            if (ImGui::Button("Resume")) m_replay.Resume();
+            ImGui::SameLine();
+            if (ImGui::Button("Step")) (void)m_replay.Step();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Stop")) m_replay.Stop();
+        if (mode != ReplayMode::Recording)
+        {
+            ImGui::SameLine();
+            if (ImGui::Button("Restart")) m_replayStatus = m_replay.Play(m_commands, kSimulationHz);
+            const auto last = static_cast<int>(m_replay.Duration()) - 1;
+            int cursor = std::min(last, static_cast<int>(m_replay.Cursor()));
+            if (ImGui::SliderInt("Input tick", &cursor, 0, last))
+            {
+                m_replay.Pause();
+                (void)m_replay.Seek(static_cast<uint32_t>(cursor));
+            }
+            ImGui::TextDisabled("Seeking moves input only. World time continues.");
+        }
+    }
+    if (ImGui::Checkbox("Loop input", &m_loop)) m_replay.SetLoop(m_loop);
+    ImGui::Text("%zu commands | %.2f s | %u Hz", m_replay.Commands().size(),
+                static_cast<double>(m_replay.Duration()) / kSimulationHz, kSimulationHz);
+    if (m_replayStatus != Input::ReplayResult::Ok)
+        ImGui::TextUnformatted(Input::ReplayMessage(m_replayStatus));
 }
 
 void NetworkReplicationScenario::RenderReplicationPanel()

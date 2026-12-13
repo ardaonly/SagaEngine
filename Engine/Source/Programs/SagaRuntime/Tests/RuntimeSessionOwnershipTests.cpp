@@ -862,6 +862,55 @@ TEST(RuntimeInputProfileTests, NetworkStreamFollowsRebindAndIgnoresCaptureFocusL
     EXPECT_EQ(sent.back().simulationTick, 163u);
 }
 
+TEST(RuntimeInputProfileTests, RecordsResolvedZoneTicksAcrossRebindResamplingAndSendRetries)
+{
+    using namespace SagaEngine::Input;
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    ASSERT_FALSE(port.StartInputRecording());
+    std::vector<ZoneInputFrames::Command> sent;
+    bool blocked = true;
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {{"QuickUse", kButtonInteract}}}, 90,
+        [&](std::span<const uint8_t> frame) {
+            if (blocked || frame.size() != ZoneInputFrames::Command{}.size()) return false;
+            sent.emplace_back();
+            std::copy(frame.begin(), frame.end(), sent.back().begin());
+            return true;
+        }, 64));
+    ASSERT_TRUE(port.StartInputRecording());
+    EXPECT_FALSE(port.StartInputRecording());
+    ASSERT_EQ(port.Profile(ProfileOperation::Rebind, "Use", "Keyboard", "E", "R").status, ProfileStatus::Ok);
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::R, true, false, {}, 100}, {KeyCode::R, false, false, {}, 200},
+                {KeyCode::W, true, false, {}, 300}};
+    raw.frameTimestampUs = 400;
+    port.Poll(raw, false, "");
+    port.StepNetworkInput(60);
+    ASSERT_TRUE(sent.empty());
+    ASSERT_EQ(port.Recording()->Commands().size(), 1u);
+    blocked = false;
+    port.Poll({}, true, "");
+    for (int i = 1; i < 60; ++i) port.StepNetworkInput(60);
+    ASSERT_EQ(sent.size(), 64u);
+    ASSERT_TRUE(port.ReceiveInputAck(ZoneInputFrames::Acknowledge(64, 153)));
+    auto recording = port.TakeInputRecording();
+    ASSERT_TRUE(recording);
+    EXPECT_FALSE(port.Recording());
+    ASSERT_EQ(recording->Commands().size(), sent.size());
+    EXPECT_TRUE(HasButton(recording->Commands().front(), kButtonInteract));
+    EXPECT_EQ(recording->Commands().front().moveY, kFixedScale);
+    EXPECT_EQ(recording->Commands()[1].moveY, 0);
+    ASSERT_EQ(recording->Play(*port.CommandStream(), 64), ReplayResult::Ok);
+    port.DisconnectInput();
+    for (const auto& frame : sent)
+    {
+        const auto command = recording->Next();
+        ASSERT_TRUE(command);
+        EXPECT_EQ(ZoneInputFrames::Encode(*command), frame);
+    }
+    EXPECT_EQ(recording->Mode(), ReplayMode::Finished);
+}
+
 TEST(RuntimeInputProfileTests, ReloadsActiveProfileAndRestoresAuthoredLabelsBySlot)
 {
     using Op = ProfileOperation;

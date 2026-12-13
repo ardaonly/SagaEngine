@@ -61,10 +61,37 @@ bool InputCommandStream::Configure(const InputActionSet& actions, InputCommandLa
              binding.trigger != CommandTrigger::Release)) return false;
         used |= binding.bit;
     }
+    std::sort(layout.buttons.begin(), layout.buttons.end(),
+              [](const auto& a, const auto& b) { return a.bit < b.bit; });
     layout_ = std::move(layout);
     CancelInput();
     configured_ = true;
     return true;
+}
+
+// FNV-1a over length-prefixed semantic names and the canonical button order.
+// Physical keys and controller IDs deliberately do not participate.
+uint64_t InputCommandStream::LayoutId() const noexcept
+{
+    if (!configured_) return 0;
+    uint64_t hash = 14695981039346656037ull;
+    const auto byte = [&](uint8_t value) { hash = (hash ^ value) * 1099511628211ull; };
+    const auto word = [&](uint32_t value) {
+        for (int i = 0; i < 4; ++i) byte(static_cast<uint8_t>(value >> (8 * i)));
+    };
+    const auto name = [&](const std::string& value) {
+        word(static_cast<uint32_t>(value.size()));
+        for (auto c : value) byte(static_cast<uint8_t>(c));
+    };
+    name(layout_.move);
+    name(layout_.look);
+    for (const auto& binding : layout_.buttons)
+    {
+        word(binding.bit);
+        name(binding.action);
+        byte(static_cast<uint8_t>(binding.trigger));
+    }
+    return hash;
 }
 
 void InputCommandStream::Sample(const InputActionSet& actions)
@@ -107,10 +134,11 @@ void InputCommandStream::Reset() noexcept
 
 QueueInputResult InputCommandStream::QueueTick(uint32_t tick, uint64_t clientTimeUs)
 {
-    if (!configured_) return QueueInputResult::Unconfigured;
-    if (sequence_ == UINT32_MAX) return QueueInputResult::SequenceExhausted;
-    if (sequence_ && tick <= lastTick_) return QueueInputResult::StaleTick;
+    return QueueLive(tick, clientTimeUs, nullptr);
+}
 
+QueueInputResult InputCommandStream::QueueLive(uint32_t tick, uint64_t clientTimeUs, InputCommand* captured)
+{
     auto command = MakeInputCommand(sequence_ + 1, tick, clientTimeUs);
     command.flags = kRequestInputAck;
     const auto length = std::sqrt(move_.LengthSquared());
@@ -123,10 +151,23 @@ QueueInputResult InputCommandStream::QueueTick(uint32_t tick, uint64_t clientTim
     for (size_t bit = 0; bit < pulses_.size(); ++bit)
         if (pulses_[bit]) command.buttons |= uint32_t{1} << bit;
 
+    const auto result = Enqueue(command);
+    if (result == QueueInputResult::Queued)
+    {
+        if (captured) *captured = command;
+        for (auto& count : pulses_) if (count) --count;
+    }
+    return result;
+}
+
+QueueInputResult InputCommandStream::Enqueue(const InputCommand& command)
+{
+    if (!configured_) return QueueInputResult::Unconfigured;
+    if (sequence_ == UINT32_MAX) return QueueInputResult::SequenceExhausted;
+    if (sequence_ && command.simulationTick <= lastTick_) return QueueInputResult::StaleTick;
     if (!history_.PushLocal(command)) return QueueInputResult::Full;
-    for (auto& count : pulses_) if (count) --count;
     ++sequence_;
-    lastTick_ = tick;
+    lastTick_ = command.simulationTick;
     return QueueInputResult::Queued;
 }
 

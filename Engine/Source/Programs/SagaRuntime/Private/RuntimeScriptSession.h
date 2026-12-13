@@ -7,7 +7,7 @@
 #include <SagaEngine/ECS/Components/LightComponents.h>
 #include <SagaEngine/Math/Transform.h>
 #include <SagaEngine/Input/Mapping/DigitalActionMap.h>
-#include <SagaEngine/Input/Networking/InputCommandStream.h>
+#include <SagaEngine/Input/Replay/InputReplay.h>
 #include <SagaEngine/Scripting/CSharpScriptHost.hpp>
 #include <SagaEngine/Scripting/ScriptLifecycleService.hpp>
 #include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
@@ -133,6 +133,10 @@ public:
     [[nodiscard]] bool ConnectInput(SagaEngine::Input::InputCommandLayout layout,
                                     std::uint32_t firstServerTick, SendInput send,
                                     std::uint32_t serverHz = 60);
+    [[nodiscard]] bool StartInputRecording(std::uint32_t maxTicks = SagaEngine::Input::InputReplay::kMaxTicks);
+    [[nodiscard]] const SagaEngine::Input::InputReplay* Recording() const noexcept
+    { return network_ ? network_->recording.get() : nullptr; }
+    [[nodiscard]] std::unique_ptr<SagaEngine::Input::InputReplay> TakeInputRecording() noexcept;
     void DisconnectInput() noexcept { network_.reset(); }
     void StepNetworkInput(std::uint32_t localHz);
     [[nodiscard]] bool ReceiveInputAck(std::span<const std::uint8_t> frame);
@@ -186,6 +190,7 @@ private:
     struct Connection
     {
         SagaEngine::Input::InputCommandStream stream;
+        std::unique_ptr<SagaEngine::Input::InputReplay> recording;
         SendInput send;
         std::uint32_t nextTick = 0;
         std::uint32_t serverHz = 0;

@@ -7,7 +7,7 @@
 #include <SagaSandbox/Core/IScenario.h>
 #include <SagaEngine/Input/Networking/ServerInputProcessor.h>
 #include <SagaEngine/Input/Networking/ClientPrediction.h>
-#include <SagaEngine/Input/Networking/InputCommandStream.h>
+#include <SagaEngine/Input/Replay/InputReplay.h>
 #include <SagaEngine/Input/Networking/InputPacketHandler.h>
 #include <SagaEngine/Simulation/WorldState.h>
 #include <SagaEngine/Simulation/SimulationTick.h>
@@ -59,6 +59,10 @@ private:
 
     SagaEngine::Input::InputCommandStream m_commands;
     SagaEngine::Input::InputActionSet m_actions;
+    SagaEngine::Input::InputReplay m_replay;
+    SagaEngine::Input::ReplayResult m_replayStatus = SagaEngine::Input::ReplayResult::Ok;
+    std::filesystem::path m_replayFile;
+    bool m_loop = false;
     std::unique_ptr<SagaEngine::Input::InputPacketHandler> m_handler;
     uint32_t m_player = 0;
     bool m_autoMove = true;
@@ -73,6 +77,7 @@ private:
 
     void RenderServerPanel();
     void RenderClientPanel();
+    void RenderReplayControls();
     void RenderReplicationPanel();
     void RenderReliableChannelPanel();
 
