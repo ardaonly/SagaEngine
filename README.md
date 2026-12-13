@@ -11,6 +11,18 @@ Test results for Windows and Linux, updated every week, are on the [test status 
 
 For a first change, see [Contributing](.github/CONTRIBUTING.md#your-first-contribution).
 
+## Development builds
+
+To try the current state of `main` without building it yourself, download the
+newest development build. It is rebuilt after every change to `main` and only
+replaced once both platforms build and package cleanly. These are snapshots of
+work in progress, not releases: expect missing features and breaking changes.
+
+- [Windows (x64)](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-windows.zip)
+- [Linux (x64)](https://nightly.link/ardaonly/SagaEngine/workflows/product/main/saga-linux.zip)
+
+Each build reports `X.Y.Z-dev+<commit>` from `Saga --version`.
+
 ## Repository layout
 
 - `Engine/Source/Runtime` — runtime modules with explicit Public, Private, Tests, and CMake ownership.
