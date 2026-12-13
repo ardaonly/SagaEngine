@@ -33,6 +33,11 @@ struct RuntimeInputOptions
 {
     bool localZone = false;
     std::filesystem::path recording;
+    std::filesystem::path replay;
+    std::string expectedHash;
+    std::filesystem::path replayMap;
+
+    [[nodiscard]] std::string Validate(bool smokeInteractions) const;
 };
 
 /// Owns app-private dispatch for generic standalone runtime behavior.

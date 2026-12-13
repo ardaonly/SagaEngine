@@ -11,16 +11,63 @@
 #include "RuntimePlayEvidence.h"
 #include "RuntimeScriptContracts.h"
 
+#include <cstdio>
+
 namespace SagaRuntimeApp
 {
 namespace Play = SagaRuntime::Play;
 
+namespace
+{
+void PrintZoneReport(const ZoneInputReport& report, bool matched)
+{
+    const nlohmann::json result = {
+        {"type", "zone-input"}, {"hash", report.hash}, {"ok", matched},
+        {"commands", report.commands}, {"ticks", report.ticks}, {"clamped", report.clamped},
+        {"position", {report.x, report.y, report.z}}
+    };
+    std::printf("%s\n", result.dump().c_str());
+}
+
+RuntimeHostResult VerifyInput(const Play::RuntimeInputMapArtifact& map, const RuntimeInputOptions& options)
+{
+    RuntimeScriptInputPort port({});
+    if (!port.Configure(map))
+        return {false, 1, "Runtime.Input.BindingInvalid", "Cannot configure replay bindings."};
+    RuntimeZoneInput zone(port);
+    const bool matched = zone.Replay(options.replay, options.expectedHash);
+    if (!zone.Report().hash.empty()) PrintZoneReport(zone.Report(), matched);
+    if (!matched) return {false, 1, "Runtime.Input.ReplayFailed", zone.Error()};
+    return {true, 0, {}, {}};
+}
+} // namespace
+
 RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     bool headless, bool smokeInteractions, bool legacyGenericMode, const RuntimeInputOptions& inputOptions)
 {
+    if (const auto error = inputOptions.Validate(smokeInteractions); !error.empty())
+        return {false, 2, "Runtime.Input.InvalidOptions", error};
+    const bool verifying = !inputOptions.replay.empty();
     if (legacyGenericMode)
         return {false, 2, RuntimeHostDiagnostics::GenericProjectModeUnsupported,
             "Generic project execution is unsupported; use a verified Play envelope."};
+    if (!inputOptions.replayMap.empty())
+    {
+        if (!playEnvelope.empty())
+            return {false, 2, "Runtime.Input.InvalidOptions", "Choose --play-envelope or --replay-map."};
+        try
+        {
+            const auto map = Play::LoadRuntimeInputMapArtifact(inputOptions.replayMap);
+            if (!map.diagnostics.empty())
+                return {false, 1, map.diagnostics.front().code, map.diagnostics.front().message};
+            if (map.value) return VerifyInput(*map.value, inputOptions);
+        }
+        catch (const nlohmann::json::exception& e)
+        {
+            return {false, 1, "Runtime.Input.MapInvalid", e.what()};
+        }
+        return {false, 1, "Runtime.Input.MapInvalid", "Missing runtime input map."};
+    }
     if (playEnvelope.empty())
         return {false, 1, RuntimeHostDiagnostics::PlayEnvelopeRequired,
             "SagaRuntime requires --play-envelope for canonical project Play."};
@@ -33,6 +80,8 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     result.canonicalManifestHash = envelope.canonicalManifestHash;
     const auto fail = [&](const RuntimePlayError& error)
     {
+        // Verification can reuse an existing envelope without replacing Play evidence.
+        if (verifying) return RuntimeHostResult{false, 1, error.code, error.message};
         return WriteRuntimeFailure(result, diagnostics, error);
     };
     if (!diagnostics.empty())
@@ -42,6 +91,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimePlayArtifacts artifacts;
     if (auto error = RuntimeArtifactSession::Load(envelope, diagnostics, result, artifacts))
         return fail(*error);
+    if (verifying) return VerifyInput(artifacts.input, inputOptions);
     RuntimeScriptContracts contracts;
     if (auto error = contracts.Read(envelope, artifacts)) return fail(*error);
 
@@ -106,6 +156,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     if (failure) return fail(*failure);
     if (inputOptions.localZone && !zone.Finish())
         return fail({"Runtime.Input.ZoneFinishFailed", zone.Error(), "InputFailure"});
+    if (!inputOptions.recording.empty()) PrintZoneReport(zone.Report(), true);
     if (auto error = scripts.Stop()) return fail(*error);
 
     return FinishRuntimePlay(result, diagnostics, artifacts, proof,

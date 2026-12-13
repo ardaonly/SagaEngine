@@ -241,6 +241,15 @@ void RuntimeScriptInputPort::StepNetworkInput(std::uint32_t localHz, std::uint32
     FlushNetworkInput();
 }
 
+bool RuntimeScriptInputPort::QueueReplayTick(SagaEngine::Input::InputReplay& replay, std::uint32_t target)
+{
+    using namespace SagaEngine::Input;
+    if (!network_ || network_->recording || replay.Mode() != ReplayMode::Playing) return false;
+    const auto hz = network_->serverHz;
+    const auto time = static_cast<std::uint64_t>(replay.Cursor()) * 1'000'000 / hz;
+    return replay.QueueTick(network_->stream, target, time, hz) == QueueInputResult::Queued;
+}
+
 void RuntimeScriptInputPort::FlushNetworkInput()
 {
     if (network_) network_->stream.FlushZone(network_->send);

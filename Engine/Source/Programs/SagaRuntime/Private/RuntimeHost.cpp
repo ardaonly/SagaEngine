@@ -7,6 +7,17 @@
 namespace SagaRuntimeApp
 {
 
+std::string RuntimeInputOptions::Validate(bool smokeInteractions) const
+{
+    if (!replayMap.empty() && replay.empty()) return "--replay-map requires --replay-input.";
+    if (!replay.empty() && (!recording.empty() || smokeInteractions))
+        return "--replay-input cannot be combined with --record-input or --smoke-interactions.";
+    if (!expectedHash.empty() && (replay.empty() || expectedHash.size() != 16 ||
+        expectedHash.find_first_not_of("0123456789abcdef") != std::string::npos))
+        return "--expect-input-hash requires --replay-input and 16 lowercase hexadecimal digits.";
+    return {};
+}
+
 RuntimeHost::RuntimeHost(std::filesystem::path playEnvelope, bool headless,
                          bool smokeInteractions, RuntimeInputOptions input)
     : playEnvelope_(std::move(playEnvelope))

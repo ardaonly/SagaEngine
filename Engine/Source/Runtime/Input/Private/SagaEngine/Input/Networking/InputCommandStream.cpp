@@ -52,7 +52,19 @@ bool InputCommandStream::Configure(const InputActionSet& actions, InputCommandLa
         return name.empty() || actions.ValueType(name) == ActionValueType::Axis2D;
     };
     if (!validAxis(layout.move) || !validAxis(layout.look) ||
-        (layout.move.empty() && layout.look.empty() && layout.buttons.empty())) return false;
+        (layout.move.empty() && !layout.digitalMove && layout.look.empty() && layout.buttons.empty())) return false;
+    if (layout.digitalMove)
+    {
+        if (!layout.move.empty()) return false;
+        const auto& d = *layout.digitalMove;
+        const std::array<std::string_view, 4> names{d.left, d.right, d.back, d.forward};
+        for (size_t i = 0; i < names.size(); ++i)
+        {
+            if (names[i].empty() || actions.ValueType(names[i]) != ActionValueType::Button) return false;
+            for (size_t j = 0; j < i; ++j)
+                if (names[j] == names[i]) return false;
+        }
+    }
     uint32_t used = 0;
     for (const auto& binding : layout.buttons)
     {
@@ -86,6 +98,16 @@ uint64_t InputCommandStream::LayoutId() const noexcept
     };
     name(layout_.move);
     name(layout_.look);
+    if (layout_.digitalMove)
+    {
+        // Zero is not a valid button bit. Existing axis layouts retain their IDs.
+        word(0);
+        const auto& d = *layout_.digitalMove;
+        name(d.left);
+        name(d.right);
+        name(d.back);
+        name(d.forward);
+    }
     for (const auto& binding : layout_.buttons)
     {
         word(binding.bit);
@@ -98,7 +120,15 @@ uint64_t InputCommandStream::LayoutId() const noexcept
 void InputCommandStream::Sample(const InputActionSet& actions)
 {
     if (!configured_) return;
-    move_ = actions.Axis(layout_.move).value_or(AxisValue{});
+    if (layout_.digitalMove)
+    {
+        const auto& d = *layout_.digitalMove;
+        const auto down = [&](const std::string& id) { return actions.Held().contains(id) ? 1.f : 0.f; };
+        move_ = {};
+        move_.x = down(d.right) - down(d.left);
+        move_.y = down(d.forward) - down(d.back);
+    }
+    else move_ = actions.Axis(layout_.move).value_or(AxisValue{});
     look_ = actions.Axis(layout_.look).value_or(AxisValue{});
     held_ = 0;
     for (const auto& binding : layout_.buttons)

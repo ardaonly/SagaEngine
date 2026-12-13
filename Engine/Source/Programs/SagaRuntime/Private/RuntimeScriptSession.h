@@ -141,6 +141,7 @@ public:
     [[nodiscard]] std::unique_ptr<SagaEngine::Input::InputReplay> TakeInputRecording() noexcept;
     void DisconnectInput() noexcept { network_.reset(); }
     void StepNetworkInput(std::uint32_t localHz, std::uint32_t earliestTick = 0);
+    [[nodiscard]] bool QueueReplayTick(SagaEngine::Input::InputReplay& replay, std::uint32_t target);
     void FlushNetworkInput();
     [[nodiscard]] bool ReceiveInputAck(std::span<const std::uint8_t> frame);
     [[nodiscard]] const SagaEngine::Input::InputCommandStream* CommandStream() const noexcept

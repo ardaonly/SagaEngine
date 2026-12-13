@@ -8,6 +8,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -22,11 +23,18 @@ struct CommandButtonBinding
     CommandTrigger trigger = CommandTrigger::Press;
 };
 
+struct DigitalMoveBinding
+{
+    std::string left, right, back, forward;
+};
+
 struct InputCommandLayout
 {
     std::string move;
     std::string look;
     std::vector<CommandButtonBinding> buttons;
+    // Mutually exclusive with the analog move action. Uses resolved action state.
+    std::optional<DigitalMoveBinding> digitalMove = std::nullopt;
 };
 
 // ZoneServer reads a length-prefixed frame. Replies share the same Packet

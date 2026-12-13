@@ -882,6 +882,169 @@ TEST(RuntimeInputProfileTests, LocalZoneAcknowledgesRealFramesAndSavesAnEquivale
     }
 }
 
+TEST(RuntimeInputProfileTests, LocalZoneReplayMatchesLiveAuthorityAndSurfacesDivergence)
+{
+    using namespace SagaEngine::Input;
+    ScopedFiles files;
+    const auto path = files.Root() / "walk.sagainput";
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    SagaRuntimeApp::RuntimeZoneInput zone(port);
+    ASSERT_TRUE(zone.Start(path)) << zone.Error();
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::W, true}, {KeyCode::Space, true}, {KeyCode::Space, false}};
+    port.Poll(raw, false, "");
+    for (unsigned i = 0; i < 12; ++i) ASSERT_TRUE(zone.Step(60)) << zone.Error();
+    ASSERT_TRUE(zone.Finish()) << zone.Error();
+    const auto live = zone.Report();
+    ASSERT_EQ(live.commands, 12u);
+    ASSERT_EQ(live.hash.size(), 16u);
+    EXPECT_NEAR(live.z, 1.2f, 0.00001f);
+    EXPECT_EQ(live.clamped, 0u);
+    ASSERT_TRUE(zone.Replay(path, live.hash)) << zone.Error();
+    EXPECT_EQ(zone.Report().commands, live.commands);
+    EXPECT_EQ(zone.Report().ticks, live.ticks);
+    EXPECT_FLOAT_EQ(zone.Report().z, live.z);
+    EXPECT_EQ(zone.Acknowledged(), 12u);
+    EXPECT_EQ(port.CommandStream(), nullptr);
+
+    auto wrong = live.hash;
+    wrong.front() = wrong.front() == '0' ? '1' : '0';
+    EXPECT_FALSE(zone.Replay(path, wrong));
+    EXPECT_NE(zone.Error().find(live.hash), std::string::npos);
+    EXPECT_NE(zone.Error().find(wrong), std::string::npos);
+    EXPECT_EQ(port.CommandStream(), nullptr);
+}
+
+TEST(RuntimeInputProfileTests, LocalZoneReplayPreservesGapsAndDetectsDifferentPathsToSamePosition)
+{
+    using namespace SagaEngine::Input;
+    ScopedFiles files;
+    const auto path = files.Root() / "sparse.sagainput";
+    const auto makeTape = [&](KeyCode first, KeyCode second, std::uint32_t start, std::uint32_t gap) {
+        RuntimeScriptInputPort writer({});
+        ASSERT_TRUE(writer.Configure(ProfileMap()));
+        ASSERT_TRUE(writer.ConnectInput({"Move", "", {{"Jump", kButtonJump}}}, start, [](auto) { return true; }));
+        ASSERT_TRUE(writer.StartInputRecording());
+        RawInputFrame raw;
+        raw.frameTimestampUs = start * 1000ull;
+        raw.keys = {{first, true}};
+        writer.Poll(raw, false, "");
+        writer.StepNetworkInput(60);
+        raw.frameTimestampUs += 10000;
+        raw.keys = {{first, false}, {second, true}};
+        writer.Poll(raw, false, "");
+        writer.StepNetworkInput(60, start + gap);
+        auto tape = writer.TakeInputRecording();
+        ASSERT_TRUE(tape);
+        ASSERT_EQ(tape->Save(path), ReplayResult::Ok);
+    };
+
+    RuntimeScriptInputPort reader({});
+    ASSERT_TRUE(reader.Configure(ProfileMap()));
+    SagaRuntimeApp::RuntimeZoneInput zone(reader);
+    makeTape(KeyCode::W, KeyCode::S, 500, 9);
+    ASSERT_TRUE(zone.Replay(path)) << zone.Error();
+    EXPECT_EQ(zone.Report().commands, 2u);
+    EXPECT_EQ(zone.Report().ticks, 10u);
+    EXPECT_NEAR(zone.Report().z, 0.f, 0.00001f);
+    const auto baseline = zone.Report().hash;
+    makeTape(KeyCode::W, KeyCode::S, 900, 9);
+    ASSERT_TRUE(zone.Replay(path, baseline)) << zone.Error();
+    makeTape(KeyCode::S, KeyCode::W, 500, 9);
+    ASSERT_TRUE(zone.Replay(path)) << zone.Error();
+    EXPECT_NEAR(zone.Report().z, 0.f, 0.00001f);
+    EXPECT_NE(zone.Report().hash, baseline);
+    makeTape(KeyCode::W, KeyCode::S, 500, 1);
+    ASSERT_TRUE(zone.Replay(path)) << zone.Error();
+    EXPECT_NE(zone.Report().hash, baseline);
+}
+
+TEST(RuntimeInputProfileTests, LocalZoneRejectsBadCapturesBeforePlaybackAndKeepsOtherStreams)
+{
+    using namespace SagaEngine::Input;
+    ScopedFiles files;
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    SagaRuntimeApp::RuntimeZoneInput zone(port);
+    const auto bad = files.Write("bad.sagainput", "truncated");
+    EXPECT_FALSE(zone.Replay(bad));
+    EXPECT_EQ(zone.Error(), ReplayMessage(ReplayResult::InvalidFormat));
+    EXPECT_EQ(port.CommandStream(), nullptr);
+    EXPECT_TRUE(zone.Report().hash.empty());
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {}}, 1, [](auto) { return true; }));
+    ASSERT_TRUE(port.StartInputRecording());
+    port.StepNetworkInput(60);
+    const auto file = files.Root() / "other.sagainput";
+    auto tape = port.TakeInputRecording();
+    ASSERT_TRUE(tape);
+    ASSERT_EQ(tape->Save(file), ReplayResult::Ok);
+    const auto* existing = port.CommandStream();
+    EXPECT_FALSE(zone.Replay(file));
+    EXPECT_EQ(port.CommandStream(), existing);
+    port.DisconnectInput();
+    EXPECT_FALSE(zone.Replay(file));
+    EXPECT_EQ(zone.Error(), ReplayMessage(ReplayResult::LayoutMismatch));
+    EXPECT_EQ(zone.Acknowledged(), 0u);
+    EXPECT_EQ(port.CommandStream(), nullptr);
+    std::ofstream corrupt(file, std::ios::binary | std::ios::in | std::ios::out);
+    corrupt.seekp(32);
+    corrupt.put(0);
+    corrupt.close();
+    EXPECT_FALSE(zone.Replay(file));
+    EXPECT_EQ(zone.Error(), ReplayMessage(ReplayResult::ChecksumMismatch));
+}
+
+TEST(RuntimeInputProfileTests, LocalZoneReplayOptionsRejectAmbiguousSourcesAndInvalidHashes)
+{
+    SagaRuntimeApp::RuntimeInputOptions options;
+    EXPECT_TRUE(options.Validate(false).empty());
+    options.replayMap = "map.json";
+    EXPECT_FALSE(options.Validate(false).empty());
+    options.replayMap.clear();
+    options.expectedHash = "0000000000000000";
+    EXPECT_FALSE(options.Validate(false).empty());
+    options.replay = "walk.sagainput";
+    EXPECT_TRUE(options.Validate(false).empty());
+    EXPECT_FALSE(options.Validate(true).empty());
+    options.recording = "output.sagainput";
+    EXPECT_FALSE(options.Validate(false).empty());
+    options.recording.clear();
+    for (auto invalid : {"1234", "00112233445566778", "001122334455667g"})
+    {
+        options.expectedHash = invalid;
+        EXPECT_FALSE(options.Validate(false).empty());
+    }
+}
+
+TEST(RuntimeInputProfileTests, LocalZoneReplaysFourDirectionMapsWithoutAnAxisAction)
+{
+    using namespace SagaEngine::Input;
+    ScopedFiles files;
+    const auto file = files.Root() / "directions.sagainput";
+    Play::RuntimeInputMapArtifact map;
+    map.actions = {
+        {"MoveForward", "Forward", "Gameplay", {{"Keyboard", "W", "W", "Keyboard W"}}},
+        {"MoveBack", "Back", "Gameplay", {{"Keyboard", "S", "S", "Keyboard S"}}},
+        {"MoveLeft", "Left", "Gameplay", {{"Keyboard", "A", "A", "Keyboard A"}}},
+        {"MoveRight", "Right", "Gameplay", {{"Keyboard", "D", "D", "Keyboard D"}}}};
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(map));
+    SagaRuntimeApp::RuntimeZoneInput zone(port);
+    ASSERT_TRUE(zone.Start(file)) << zone.Error();
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::W, true}, {KeyCode::D, true}};
+    port.Poll(raw, false, "");
+    ASSERT_TRUE(zone.Step(60));
+    port.Poll({}, true, "");
+    ASSERT_TRUE(zone.Step(60));
+    ASSERT_TRUE(zone.Finish()) << zone.Error();
+    EXPECT_NEAR(zone.Report().x, 0.07071f, 0.00001f);
+    EXPECT_NEAR(zone.Report().z, 0.07071f, 0.00001f);
+    ASSERT_TRUE(zone.Replay(file, zone.Report().hash)) << zone.Error();
+    EXPECT_EQ(zone.Acknowledged(), 2u);
+}
+
 TEST(RuntimeInputProfileTests, LocalZoneRequiresKnownBindingsAndDoesNotOverwriteRecordings)
 {
     ScopedFiles files;

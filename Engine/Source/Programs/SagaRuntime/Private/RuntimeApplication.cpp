@@ -170,6 +170,19 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
             commandLine.input.localZone = true;
             commandLine.input.recording = std::filesystem::path(argv[++i]);
         }
+        else if (arg == "--replay-input" && i + 1 < argc)
+        {
+            commandLine.launchOptions.headless = true;
+            commandLine.input.replay = std::filesystem::path(argv[++i]);
+        }
+        else if (arg == "--replay-map" && i + 1 < argc)
+        {
+            commandLine.input.replayMap = std::filesystem::path(argv[++i]);
+        }
+        else if (arg == "--expect-input-hash" && i + 1 < argc)
+        {
+            commandLine.input.expectedHash = argv[++i];
+        }
         else if (arg == "--smoke-interactions")
         {
             commandLine.smokeInteractions = true;
@@ -186,6 +199,9 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                         "                         Run a verified local launch envelope\n"
                         "  --local-zone          Stream Play input to a private loopback ZoneServer\n"
                         "  --record-input <path> Record local zone commands to a new replay file\n"
+                        "  --replay-input <path> Verify movement with --play-envelope or --replay-map\n"
+                        "  --replay-map <path>   Load only a cooked input map for headless verification\n"
+                        "  --expect-input-hash <hex> Fail if the replay result differs from this hash\n"
                         "  --smoke-interactions  Inject the configured logical action twice for headless proof\n"
                         "  --help, --?           Show this help\n");
             commandLine.showHelp = true;
@@ -199,6 +215,7 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
 {
     return argument == "--package-manifest" ||
            argument == "--package-base-directory" ||
+           argument == "--replay-input" || argument == "--replay-map" || argument == "--expect-input-hash" ||
            argument == "--record-input" || argument == "--play-envelope";
 }
 
@@ -272,6 +289,12 @@ int RunRuntimeApplication(int argc, char* argv[])
     {
         SagaEngine::Core::Log::Shutdown();
         return 0;
+    }
+    if (const auto error = commandLine.input.Validate(commandLine.smokeInteractions); !error.empty())
+    {
+        LOG_ERROR(kLogTag, "%s", error.c_str());
+        SagaEngine::Core::Log::Shutdown();
+        return 2;
     }
     auto startupReport = PrepareRuntimeStartup(commandLine.launchOptions);
     if (!startupReport.Succeeded())

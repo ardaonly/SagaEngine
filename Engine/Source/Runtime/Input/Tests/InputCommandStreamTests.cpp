@@ -51,6 +51,45 @@ TEST_F(InputCommandStreamTests, RejectsUnknownOrAmbiguousLayoutsWithoutReplacing
     EXPECT_EQ(stream.History().GetPendingCount(), 1u);
 }
 
+TEST(InputCommandLayoutTests, DigitalMovementCancelsOppositesAndNormalizesDiagonals)
+{
+    InputActionSet actions;
+    ASSERT_TRUE(actions.Bind("Left", KeyCode::A));
+    ASSERT_TRUE(actions.Bind("Right", KeyCode::D));
+    ASSERT_TRUE(actions.Bind("Back", KeyCode::S));
+    ASSERT_TRUE(actions.Bind("Forward", KeyCode::W));
+    ASSERT_TRUE(actions.BindAxis("Stick", ActionValueType::Axis2D,
+        *ParseAxisBinding(ActionValueType::Axis2D, "Keyboard", "E", "PositiveX")));
+    InputCommandStream stream;
+    InputCommandLayout layout;
+    layout.digitalMove = DigitalMoveBinding{"Left", "Right", "Back", "Forward"};
+    ASSERT_TRUE(stream.Configure(actions, layout));
+    for (auto invalid : {"", "Unknown", "Left", "Stick"})
+    {
+        auto bad = layout;
+        bad.digitalMove->forward = invalid;
+        EXPECT_FALSE(stream.Configure(actions, bad));
+    }
+    layout.move = "Stick";
+    EXPECT_FALSE(stream.Configure(actions, layout));
+    for (unsigned keys = 0; keys < 16; ++keys)
+    {
+        RawInputFrame raw;
+        raw.keys = {{KeyCode::A, bool(keys & 1)}, {KeyCode::D, bool(keys & 2)},
+                    {KeyCode::S, bool(keys & 4)}, {KeyCode::W, bool(keys & 8)}};
+        actions.Advance(raw);
+        stream.Sample(actions);
+        ASSERT_EQ(stream.QueueTick(keys + 1, 0), QueueInputResult::Queued);
+        const auto command = stream.History().FindByTick(keys + 1);
+        ASSERT_TRUE(command);
+        const int x = int(bool(keys & 2)) - int(bool(keys & 1));
+        const int y = int(bool(keys & 8)) - int(bool(keys & 4));
+        const float unit = x && y ? 0.70710678f : 1.f;
+        EXPECT_NEAR(FloatFromFixed(command->moveX), x * unit, 0.00002f);
+        EXPECT_NEAR(FloatFromFixed(command->moveY), y * unit, 0.00002f);
+    }
+}
+
 TEST_F(InputCommandStreamTests, ShortPressSurvivesEmptyPollAndHoldSurvivesCatchUp)
 {
     RawInputFrame raw;

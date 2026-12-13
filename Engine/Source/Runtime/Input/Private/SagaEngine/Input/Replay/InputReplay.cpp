@@ -236,7 +236,7 @@ uint32_t Checksum(std::span<const uint8_t> bytes)
 bool ValidPayload(const InputCommand& cmd, const InputCommandLayout& layout, uint32_t mask)
 {
     if (!cmd.sequence || cmd.flags != kRequestInputAck || (cmd.buttons & ~mask)) return false;
-    if (layout.move.empty() && (cmd.moveX || cmd.moveY)) return false;
+    if (layout.move.empty() && !layout.digitalMove && (cmd.moveX || cmd.moveY)) return false;
     if (layout.look.empty() && (cmd.lookX || cmd.lookY)) return false;
     const auto unit = [](int32_t v) { return v >= -kFixedScale && v <= kFixedScale; };
     if (!unit(cmd.moveX) || !unit(cmd.moveY) || !unit(cmd.lookX) || !unit(cmd.lookY)) return false;
