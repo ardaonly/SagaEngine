@@ -2,6 +2,8 @@
 
 #include "SagaEditor/Packages/PackageAuthoring.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -420,7 +422,7 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
         std::filesystem::remove_all(active->stagingRoot, error);
         readiness_.SetMutating(false);
         return {PackageWorkflowStatus::Rejected,
-            "Project.PackageTransaction.StagingFailed", error.message(), {}};
+            "Project.PackageTransaction.StagingFailed", SagaEngine::Core::ErrorText(error), {}};
     }
 
     const auto resolved = request.resolveCandidate(stagedManifest,

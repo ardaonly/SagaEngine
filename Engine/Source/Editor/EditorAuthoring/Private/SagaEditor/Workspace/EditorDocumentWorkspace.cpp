@@ -2,6 +2,8 @@
 
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <algorithm>
 #include <fstream>
 
@@ -98,7 +100,7 @@ bool EditorDocumentWorkspace::OpenValidated(std::unique_ptr<ProjectManager> next
             if (error)
             {
                 openDiagnostics_ = {{"Project.Open.ScriptFolderUnreadable",
-                    "The script folder could not be read: " + error.message(),
+                    "The script folder could not be read: " + SagaEngine::Core::ErrorText(error),
                     source.absolutePath}};
                 return false;
             }

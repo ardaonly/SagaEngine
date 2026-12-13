@@ -4,6 +4,8 @@
 
 #include "Projects/SagaWorkspaceResolver.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -74,7 +76,7 @@ constexpr const char* kDefaultRuntimeRole = "SagaRuntime";
     if (filesystemError)
     {
         error = "Cannot enumerate Saga project directory: " +
-            filesystemError.message();
+            SagaEngine::Core::ErrorText(filesystemError);
         return {};
     }
     std::sort(candidates.begin(), candidates.end());

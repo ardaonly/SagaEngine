@@ -6,6 +6,8 @@
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -273,7 +275,7 @@ ScriptAnalysisResult ScriptAnalysisCoordinator::Analyze(
     if (error)
     {
         result.diagnostics.push_back(Diagnostic("Script.Analysis.TransportCreateFailed",
-            error.message(), transport));
+            SagaEngine::Core::ErrorText(error), transport));
         return result;
     }
 
@@ -437,7 +439,7 @@ ScriptAnalysisResult ScriptAnalysisCoordinator::Analyze(
     if (error)
     {
         result.diagnostics.push_back(Diagnostic("Script.Analysis.VerifiedInputReadFailed",
-            error.message(), generation));
+            SagaEngine::Core::ErrorText(error), generation));
         return result;
     }
     if (request.progress) request.progress("RunningSagaScript");

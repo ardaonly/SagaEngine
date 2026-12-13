@@ -8,6 +8,8 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -121,7 +123,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     std::filesystem::create_directories(result.buildRoot / "Transport", error);
     if (error)
     {
-        result.diagnostics.push_back(Diagnostic("Play.Prepare.BuildRootFailed", error.message(), result.buildRoot));
+        result.diagnostics.push_back(Diagnostic("Play.Prepare.BuildRootFailed", SagaEngine::Core::ErrorText(error), result.buildRoot));
         return result;
     }
     if (request.progress) request.progress("ValidateProject");
@@ -441,7 +443,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     if (error)
     {
         result.diagnostics.push_back(Diagnostic("Play.Prepare.ManifestDirectoryFailed",
-            error.message(), result.canonicalManifestPath.parent_path()));
+            SagaEngine::Core::ErrorText(error), result.canonicalManifestPath.parent_path()));
         return result;
     }
     if (request.beforeLaunchPublication) request.beforeLaunchPublication();
@@ -463,7 +465,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
                              request.playSessionId, error))
     {
         result.diagnostics.push_back(Diagnostic("Play.Prepare.ManifestWriteFailed",
-            error.message(), result.canonicalManifestPath));
+            SagaEngine::Core::ErrorText(error), result.canonicalManifestPath));
         return result;
     }
 
@@ -551,7 +553,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
                              request.playSessionId, error))
     {
         result.diagnostics.push_back(Diagnostic("Play.Prepare.EnvelopeWriteFailed",
-            error.message(), result.localEnvelopePath));
+            SagaEngine::Core::ErrorText(error), result.localEnvelopePath));
         return result;
     }
     freshness = VerifyPlaySourceSnapshot(snapshot);

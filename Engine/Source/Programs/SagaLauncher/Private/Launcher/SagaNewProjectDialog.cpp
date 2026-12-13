@@ -6,6 +6,8 @@
 
 #include "SagaEditorQt/EditorStyle.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <QButtonGroup>
 #include <QDir>
 #include <QFileDialog>
@@ -183,7 +185,7 @@ SagaNewProjectDialog::SagaNewProjectDialog(
         if (error)
         {
             problem_->setText(QStringLiteral("Could not create the folder: %1. Choose another location.")
-                .arg(QString::fromLocal8Bit(error.message().c_str())));
+                .arg(QString::fromStdString(SagaEngine::Core::ErrorText(error))));
             return;
         }
         accept();

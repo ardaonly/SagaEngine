@@ -3,6 +3,8 @@
 
 #include "Projects/SagaProjectCatalog.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <algorithm>
 #include <chrono>
 #include <ctime>
@@ -145,7 +147,7 @@ SagaLauncherProjectSummary SagaProjectCatalog::OpenProject(
         if (error)
         {
             return InvalidProject(SagaLauncherProjectDiagnostics::ManifestInvalid,
-                                  "Project directory cannot be enumerated: " + error.message(),
+                                  "Project directory cannot be enumerated: " + SagaEngine::Core::ErrorText(error),
                                   input);
         }
         std::sort(candidates.begin(), candidates.end());
@@ -302,7 +304,7 @@ bool SagaRecentProjectsStore::Remember(const SagaLauncherProjectSummary& project
     std::filesystem::create_directories(m_storagePath.parent_path(), filesystemError);
     if (filesystemError)
     {
-        error = "Cannot create recent-project settings directory: " + filesystemError.message();
+        error = "Cannot create recent-project settings directory: " + SagaEngine::Core::ErrorText(filesystemError);
         return false;
     }
     std::ofstream output(m_storagePath, std::ios::trunc);

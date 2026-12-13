@@ -4,6 +4,8 @@
 
 #include "SagaEditor/Documents/DocumentPersistence.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 #include <openssl/sha.h>
 
@@ -248,7 +250,7 @@ ProjectMutationLease::Acquire(const fs::path& projectRoot, std::string mutationK
     fs::create_directories(coordination, error);
     if (error)
         return {ProjectMutationLease{},
-            Fail("Project.Mutation.CoordinationUnavailable", error.message())};
+            Fail("Project.Mutation.CoordinationUnavailable", SagaEngine::Core::ErrorText(error))};
 
     auto state = std::make_unique<State>();
     state->root = canonical;
@@ -352,7 +354,7 @@ ProjectMutationResult ProjectMutationJournal::Save(const fs::path& journalPath) 
     const auto result = DefaultDocumentPersistence()->Publish(
         journalPath, value.dump(2) + "\n", transactionId);
     if (!result.renamed || result.error)
-        return Fail("Project.Mutation.JournalWriteFailed", result.error.message());
+        return Fail("Project.Mutation.JournalWriteFailed", SagaEngine::Core::ErrorText(result.error));
     return Ok();
 }
 
@@ -364,7 +366,7 @@ ProjectMutationJournal::Load(const fs::path& path)
         std::error_code error;
         const auto bytes = ReadBytes(path, error);
         if (error) return {std::nullopt,
-            Fail("Project.Mutation.JournalReadFailed", error.message())};
+            Fail("Project.Mutation.JournalReadFailed", SagaEngine::Core::ErrorText(error))};
         const auto value = nlohmann::json::parse(bytes);
         ProjectMutationJournal journal;
         journal.schemaVersion = value.at("schemaVersion").get<int>();
@@ -428,7 +430,7 @@ ProjectMutationResult ProjectMutationTransaction::FailBeforeCommit(
     fs::remove_all(transactionRoot_, cleanupError);
     journal_.phase = ProjectMutationPhase::Cancelled;
     if (cleanupError)
-        return Fail("Project.Mutation.CleanupFailed", cleanupError.message());
+        return Fail("Project.Mutation.CleanupFailed", SagaEngine::Core::ErrorText(cleanupError));
     return Fail(std::move(code), std::move(message));
 }
 
@@ -485,7 +487,7 @@ ProjectMutationResult ProjectMutationTransaction::Stage(
         return Fail("Project.Mutation.InvalidState", "Staging is not valid in the current phase.");
     std::error_code error;
     fs::create_directories(transactionRoot_ / "staged", error);
-    if (error) return Fail("Project.Mutation.StagingUnavailable", error.message());
+    if (error) return Fail("Project.Mutation.StagingUnavailable", SagaEngine::Core::ErrorText(error));
     std::size_t index = 0;
     for (const auto& candidate : candidates)
     {
@@ -500,14 +502,14 @@ ProjectMutationResult ProjectMutationTransaction::Stage(
                 "Every canonical target must be an existing regular file inside the project.");
         const auto oldBytes = ReadBytes(target, error);
         if (error) return FailBeforeCommit(
-            "Project.Mutation.TargetReadFailed", error.message());
+            "Project.Mutation.TargetReadFailed", SagaEngine::Core::ErrorText(error));
         const auto staged = transactionRoot_ / "staged" /
             (std::to_string(index++) + "-" + target.filename().string());
         const auto publication = DefaultDocumentPersistence()->Publish(
             staged, candidate.bytes, journal_.transactionId);
         if (!publication.renamed || publication.error)
             return FailBeforeCommit(
-                "Project.Mutation.StageWriteFailed", publication.error.message());
+                "Project.Mutation.StageWriteFailed", SagaEngine::Core::ErrorText(publication.error));
 #ifndef _WIN32
         struct stat targetState {}, stagedState {};
         if (::stat(target.c_str(), &targetState) != 0 ||
@@ -520,7 +522,7 @@ ProjectMutationResult ProjectMutationTransaction::Stage(
             fs::relative(staged, lease_.ProjectRoot()), Hash(oldBytes),
             Hash(candidate.bytes), Identity(target, error), Identity(staged, error), false});
         if (error) return FailBeforeCommit(
-            "Project.Mutation.IdentityFailed", error.message());
+            "Project.Mutation.IdentityFailed", SagaEngine::Core::ErrorText(error));
     }
     journal_.phase = ProjectMutationPhase::Staging;
     auto result = Persist();
@@ -573,12 +575,12 @@ ProjectMutationResult ProjectMutationTransaction::Publish()
         const auto staged = lease_.ProjectRoot() / file.stagedPath;
         const auto bytes = ReadBytes(staged, error);
         if (error) return EnterRecoveryRequired(
-            "Project.Mutation.StageReadFailed", error.message());
+            "Project.Mutation.StageReadFailed", SagaEngine::Core::ErrorText(error));
         const auto publication = DefaultDocumentPersistence()->Publish(
             lease_.ProjectRoot() / file.relativeTarget, bytes, journal_.transactionId);
         if (!publication.renamed || publication.error)
             return EnterRecoveryRequired(
-                "Project.Mutation.PublishFailed", publication.error.message());
+                "Project.Mutation.PublishFailed", SagaEngine::Core::ErrorText(publication.error));
         file.published = true;
         if (auto persisted = Persist(); !persisted.succeeded)
             return EnterRecoveryRequired(persisted.code, persisted.message);
@@ -596,7 +598,7 @@ ProjectMutationResult ProjectMutationTransaction::Publish()
     journal_.phase = ProjectMutationPhase::Committed;
     if (auto persisted = Persist(); !persisted.succeeded) return persisted;
     fs::remove_all(transactionRoot_, error);
-    return error ? Fail("Project.Mutation.CleanupFailed", error.message()) : Ok();
+    return error ? Fail("Project.Mutation.CleanupFailed", SagaEngine::Core::ErrorText(error)) : Ok();
 }
 
 ProjectMutationResult ProjectMutationTransaction::Cancel()
@@ -607,7 +609,7 @@ ProjectMutationResult ProjectMutationTransaction::Cancel()
     std::error_code error;
     fs::remove_all(transactionRoot_, error);
     journal_.phase = ProjectMutationPhase::Cancelled;
-    return error ? Fail("Project.Mutation.CleanupFailed", error.message()) : Ok();
+    return error ? Fail("Project.Mutation.CleanupFailed", SagaEngine::Core::ErrorText(error)) : Ok();
 }
 const ProjectMutationJournal& ProjectMutationTransaction::Journal() const noexcept
 { return journal_; }
@@ -621,7 +623,7 @@ std::vector<ProjectMutationRecoveryResult> ProjectMutationRecovery::Scan(
     std::error_code error;
     const auto root = fs::canonical(projectRoot, error);
     if (error) return {{ProjectMutationRecoveryAction::RecoveryRequired, {},
-        "Project.Mutation.InvalidRoot", error.message()}};
+        "Project.Mutation.InvalidRoot", SagaEngine::Core::ErrorText(error)}};
     const auto transactions = CoordinationRoot(root);
     if (!fs::exists(transactions, error)) return results;
     std::vector<fs::path> journals;
@@ -678,7 +680,7 @@ ProjectMutationRecoveryResult ProjectMutationRecovery::Recover(
         return {error ? ProjectMutationRecoveryAction::RecoveryRequired
                       : ProjectMutationRecoveryAction::Discarded,
             journalPath, error ? "Project.Mutation.CleanupFailed" : std::string{},
-            error.message()};
+            SagaEngine::Core::ErrorText(error)};
     }
     for (const auto& file : journal.files)
     {
@@ -694,13 +696,13 @@ ProjectMutationRecoveryResult ProjectMutationRecovery::Recover(
             target, bytes, journal.transactionId);
         if (!publication.renamed || publication.error)
             return {ProjectMutationRecoveryAction::RecoveryRequired, journalPath,
-                "Project.Mutation.RecoveryPublishFailed", publication.error.message()};
+                "Project.Mutation.RecoveryPublishFailed", SagaEngine::Core::ErrorText(publication.error)};
     }
     fs::remove_all(journalPath.parent_path(), error);
     return {error ? ProjectMutationRecoveryAction::RecoveryRequired
                   : (allNew ? ProjectMutationRecoveryAction::Finalized
                             : ProjectMutationRecoveryAction::RolledForward),
         journalPath, error ? "Project.Mutation.CleanupFailed" : std::string{},
-        error.message()};
+        SagaEngine::Core::ErrorText(error)};
 }
 }

@@ -8,6 +8,8 @@
 #include "SagaEditor/Authoring/ProjectBrowserWorkflowView.h"
 #include "SagaEditor/Authoring/ProjectReadinessView.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <QByteArray>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -289,7 +291,7 @@ EditorProjectInspectionResult InspectEditorProject(
     if (error)
     {
         result.error = "Unable to create inspection report directory: " +
-            error.message();
+            SagaEngine::Core::ErrorText(error);
         return result;
     }
     std::ofstream output(request.reportPath, std::ios::trunc | std::ios::binary);

@@ -4,7 +4,10 @@
 
 #include "RuntimeApplication.h"
 
+#include "SagaEngine/Core/Platform/ProductProcess.h"
+
 int main(int argc, char* argv[])
 {
+    SagaEngine::Core::PrepareProductProcess("saga-runtime");
     return SagaRuntimeApp::RunRuntimeApplication(argc, argv);
 }

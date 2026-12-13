@@ -114,8 +114,9 @@ std::vector<char> WindowsEnvironment(const ToolProcessRequest& request)
     {
         // A Windows process without SystemRoot crashes inside system DLLs (graphics
         // drivers among them), so a clean environment still carries the OS basics.
+        // The language settings keep dotnet and MSVC messages in English.
         for (const char* name : {"SystemRoot", "windir", "SystemDrive", "TEMP", "TMP",
-                                 "LOCALAPPDATA"})
+                                 "LOCALAPPDATA", "DOTNET_CLI_UI_LANGUAGE", "VSLANG"})
         {
             char value[32768];
             const auto length = GetEnvironmentVariableA(name, value, sizeof(value));
@@ -307,7 +308,14 @@ ToolProcessResult ToolProcessRunner::Run(const ToolProcessRequest& request) cons
             ::chdir(request.workingDirectory.c_str()) != 0)
             _exit(126);
         if (!request.inheritEnvironment)
+        {
+            // Keep dotnet's messages in English in a clean environment too.
+            const char* uiLanguage = ::getenv("DOTNET_CLI_UI_LANGUAGE");
+            const std::string keptLanguage = uiLanguage != nullptr ? uiLanguage : "";
             ::clearenv();
+            if (!keptLanguage.empty())
+                ::setenv("DOTNET_CLI_UI_LANGUAGE", keptLanguage.c_str(), 1);
+        }
         for (const auto& [key, value] : request.environment)
             ::setenv(key.c_str(), value.c_str(), 1);
         std::vector<std::string> storage;

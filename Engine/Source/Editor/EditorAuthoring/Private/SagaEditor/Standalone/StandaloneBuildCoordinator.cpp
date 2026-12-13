@@ -6,6 +6,8 @@
 
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -398,7 +400,7 @@ bool CompileGameCodeAhead(const std::filesystem::path& productRoot,
                 "native", error))
         {
             diagnostics.push_back(Diagnostic("Build.Native.WriteFailed",
-                error.message(), manifestPath));
+                SagaEngine::Core::ErrorText(error), manifestPath));
             return false;
         }
         for (const auto& replaced : {assembly, runtimeConfig, bridgeAssembly})
@@ -690,7 +692,7 @@ std::optional<BuildInputSnapshot> StandaloneBuildCoordinator::Capture(
     if (error || generationInvalid)
     {
         diagnostics.push_back(Diagnostic("Build.Snapshot.GenerationUnreadable",
-            error.message(), generationRoot));
+            SagaEngine::Core::ErrorText(error), generationRoot));
         return std::nullopt;
     }
     std::sort(generated.begin(), generated.end());
@@ -818,7 +820,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
     if (error)
     {
         result.diagnostics.push_back(Diagnostic("Build.Staging.CreateFailed",
-            error.message(), staging));
+            SagaEngine::Core::ErrorText(error), staging));
         return result;
     }
     auto cleanup = [&]() { std::error_code ignored; std::filesystem::remove_all(staging, ignored); };
@@ -879,7 +881,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
             if (error)
             {
                 result.diagnostics.push_back(Diagnostic(
-                    "Build.Materialize.HostPermissionsFailed", error.message(), destination));
+                    "Build.Materialize.HostPermissionsFailed", SagaEngine::Core::ErrorText(error), destination));
                 cleanup(); return result;
             }
         }
@@ -970,7 +972,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
     if (!PublishRuntimeClosure(materialized, execution, candidate / "Project", error))
     {
         result.diagnostics.push_back(Diagnostic("Build.Stage.CopyFailed",
-            error ? error.message() : "The prepared play session could not be published.",
+            error ? SagaEngine::Core::ErrorText(error) : "The prepared play session could not be published.",
             candidate));
         cleanup(); return result;
     }
@@ -980,7 +982,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
             publishedRuntime, *result.snapshot.runtimeBytes,
             result.snapshot.snapshotId, error))
     {
-        result.diagnostics.push_back(Diagnostic("Build.Stage.RuntimeCopyFailed", error.message()));
+        result.diagnostics.push_back(Diagnostic("Build.Stage.RuntimeCopyFailed", SagaEngine::Core::ErrorText(error)));
         cleanup(); return result;
     }
     if (!writeLibraries(candidate / "bin")) { cleanup(); return result; }
@@ -992,7 +994,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
     if (error)
     {
         result.diagnostics.push_back(Diagnostic(
-            "Build.Stage.RuntimePermissionsFailed", error.message()));
+            "Build.Stage.RuntimePermissionsFailed", SagaEngine::Core::ErrorText(error)));
         cleanup(); return result;
     }
 
@@ -1004,7 +1006,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
         !CopyTree(capturedDotnet, candidate / "runtime/dotnet", error))
     {
         result.diagnostics.push_back(Diagnostic("Build.Stage.ManagedRuntimeCopyFailed",
-            "The captured private .NET runtime could not be staged: " + error.message(),
+            "The captured private .NET runtime could not be staged: " + SagaEngine::Core::ErrorText(error),
             candidate / "runtime/dotnet"));
         cleanup(); return result;
     }
@@ -1032,7 +1034,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
             result.snapshot.snapshotId, error))
         {
             result.diagnostics.push_back(Diagnostic("Build.Stage.EnvelopeWriteFailed",
-                error.message(), stagedEnvelope)); cleanup(); return result;
+                SagaEngine::Core::ErrorText(error), stagedEnvelope)); cleanup(); return result;
         }
     }
 
@@ -1104,7 +1106,7 @@ StandaloneBuildResult StandaloneBuildCoordinator::Build(
     if (error)
     {
         result.diagnostics.push_back(Diagnostic(
-            "Build.Stage.LauncherPermissionsFailed", error.message(), candidate / "run"));
+            "Build.Stage.LauncherPermissionsFailed", SagaEngine::Core::ErrorText(error), candidate / "run"));
         cleanup(); return result;
     }
 #endif

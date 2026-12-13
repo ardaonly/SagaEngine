@@ -8,6 +8,8 @@
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -121,10 +123,10 @@ ManagedPackageWorkflowToolAdapter::Capture(
     std::error_code error;
     capture.manifestBytes = ReadDocumentBytes(capture.manifestPath, error);
     if (error) return {capture, Failure("editor.packages.manifest-read-failed",
-        error.message())};
+        SagaEngine::Core::ErrorText(error))};
     capture.lockBytes = ReadDocumentBytes(capture.lockPath, error);
     if (error) return {capture, Failure("editor.packages.lock-read-failed",
-        error.message())};
+        SagaEngine::Core::ErrorText(error))};
     capture.projectHash = saved.projectHash;
     capture.manifestHash = HashDocumentBytes(capture.manifestBytes);
     capture.lockHash = saved.trackedLockHash;
@@ -237,7 +239,7 @@ PackageCandidateResolution ManagedPackageWorkflowToolAdapter::ResolveCandidate(
     std::error_code error;
     const auto lockBytes = ReadDocumentBytes(candidateLock, error);
     if (error) return CandidateFailure(
-        "editor.packages.candidate-lock-invalid", error.message());
+        "editor.packages.candidate-lock-invalid", SagaEngine::Core::ErrorText(error));
     return {true, {}, {}, lockBytes, inspected.inspectionBytes,
         report.value("graphHash", std::string{})};
 }
@@ -253,7 +255,7 @@ PackageUsageAnalysis ManagedPackageWorkflowToolAdapter::AnalyzeUsage(
     std::filesystem::create_directories(stagingRoot, stagingError);
     if (stagingError)
         return UsageFailure("editor.packages.usage-request-write-failed",
-            stagingError.message());
+            SagaEngine::Core::ErrorText(stagingError));
     Json request = {{"schemaVersion", 1},
         {"projectId", ""}, {"projectHash", capture.projectHash},
         {"lockHash", capture.lockHash}, {"graphHash", capture.graphHash},
@@ -341,7 +343,7 @@ PackageInspectionResult ManagedPackageWorkflowToolAdapter::RefreshGeneration(
     std::error_code error;
     std::filesystem::create_directories(transport.parent_path(), error);
     if (error) return {false, "editor.packages.refresh-output-failed",
-        error.message(), {}};
+        SagaEngine::Core::ErrorText(error), {}};
     auto refreshed = RunPackager({"generation-refresh", "--project",
         capture.manifestPath.string(), "--engine-root", toolchain_.engineRoot.string(),
         "--lock", capture.lockPath.string(), "--generated-out", packages.string(),
@@ -362,7 +364,7 @@ PackageInspectionResult ManagedPackageWorkflowToolAdapter::InspectCanonical(
     std::error_code error;
     std::filesystem::create_directories(output.parent_path(), error);
     if (error) return {false, "editor.packages.inspection-output-failed",
-        error.message(), {}};
+        SagaEngine::Core::ErrorText(error), {}};
     return RunPackager({"inspect", "--project", capture.manifestPath.string(),
         "--project-root", capture.projectRoot.string(), "--engine-root",
         toolchain_.engineRoot.string(), "--lock", capture.lockPath.string(),

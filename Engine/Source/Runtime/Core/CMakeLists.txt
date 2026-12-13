@@ -14,7 +14,9 @@ saga_add_runtime_module(Core
         Private/SagaEngine/Core/Memory/MemoryTracker.cpp
         Private/SagaEngine/Core/Modules/ModuleManager.cpp
         Private/SagaEngine/Core/Modules/ModuleRegistry.cpp
+        Private/SagaEngine/Core/Platform/ErrorText.cpp
         Private/SagaEngine/Core/Platform/ProcessPaths.cpp
+        Private/SagaEngine/Core/Platform/ProductProcess.cpp
         Private/SagaEngine/Core/Profiling/ProfileZones.cpp
         Private/SagaEngine/Core/Profiling/Profiler.cpp
         Private/SagaEngine/Core/Subsystem/SubsystemManager.cpp
@@ -30,7 +32,9 @@ saga_add_runtime_module(Core
         Public/SagaEngine/Core/Modules/IModule.h
         Public/SagaEngine/Core/Modules/ModuleManager.h
         Public/SagaEngine/Core/Modules/ModuleRegistry.h
+        Public/SagaEngine/Core/Platform/ErrorText.h
         Public/SagaEngine/Core/Platform/ProcessPaths.h
+        Public/SagaEngine/Core/Platform/ProductProcess.h
         Public/SagaEngine/Core/Profiling/Profiler.h
         Public/SagaEngine/Core/Profiling/ProfilerMacros.h
         Public/SagaEngine/Core/Subsystem/ISubsystem.h
@@ -51,7 +55,9 @@ saga_register_module_tests(Core
     PRIVATE_DEPS SagaCoreLog
     LABELS "unit;runtime;core"
     SOURCES
+        Tests/ErrorTextTests.cpp
         Tests/ProcessPathsTests.cpp
+        Tests/ProductProcessTests.cpp
         Tests/ProfilerMacrosTests.cpp
         Tests/ProfilerTests.cpp
         Tests/StaticModuleLifecycleTests.cpp

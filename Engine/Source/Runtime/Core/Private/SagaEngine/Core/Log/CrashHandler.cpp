@@ -21,8 +21,18 @@
 #include <ctime>
 
 #if defined(_WIN32)
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
     #include <windows.h>
     #include <dbghelp.h>
+    #include <csignal>
+    #include <cstdio>
+    #include <cstdlib>
+    #include <cwchar>
 #else
     #include <csignal>
     #include <fcntl.h>
@@ -52,6 +62,11 @@ struct ResolvedConfig
 };
 
 ResolvedConfig               g_config{};
+#if defined(_WIN32)
+wchar_t                      g_dumpDirectoryWide[1024]{};
+wchar_t                      g_fileStemWide[64]{};
+LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = nullptr;
+#endif
 std::atomic<bool>            g_installed{false};
 std::atomic<bool>            g_alreadyHandling{false};
 
@@ -98,6 +113,131 @@ std::size_t AppendLiteral(char* buf, std::size_t bufSize, std::size_t len, const
     buf[len] = '\0';
     return len;
 }
+
+
+#if defined(_WIN32)
+
+/// Composes `<dir>\\<stem>.<pid>.<epochSecs><extension>` into `out`.
+/// Uses only the stack: the heap may be what broke.
+void ComposeWindowsDumpPath(wchar_t* out, std::size_t outSize, unsigned long long epochSeconds,
+                            const wchar_t* extension) noexcept
+{
+    std::swprintf(out, outSize, L"%ls\\%ls.%lu.%llu%ls", g_dumpDirectoryWide, g_fileStemWide,
+                  static_cast<unsigned long>(::GetCurrentProcessId()), epochSeconds, extension);
+}
+
+unsigned long long CurrentEpochSeconds() noexcept
+{
+    FILETIME now{};
+    ::GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER ticks{};
+    ticks.LowPart = now.dwLowDateTime;
+    ticks.HighPart = now.dwHighDateTime;
+    // FILETIME counts 100 ns steps since 1601-01-01.
+    return (ticks.QuadPart - 116444736000000000ULL) / 10000000ULL;
+}
+
+/// Writes the text summary and a minidump for `info`. Runs once per process.
+void WriteWindowsCrash(EXCEPTION_POINTERS* info, const char* reason) noexcept
+{
+    bool expected = false;
+    if (!g_alreadyHandling.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
+        return;
+
+    const unsigned long long epochSeconds = CurrentEpochSeconds();
+    const EXCEPTION_RECORD* record = info != nullptr ? info->ExceptionRecord : nullptr;
+
+    char text[2048];
+    const char* subsystem = g_frameTagProbe.CurrentSubsystem();
+    const int textLength = std::snprintf(
+        text, sizeof(text),
+        "=== SagaEngine crash dump ===\r\n"
+        "reason=%s\r\n"
+        "exception=0x%08lX\r\n"
+        "address=0x%p\r\n"
+        "thread=%lu\r\n"
+        "tick=%llu\r\n"
+        "subsystem=%s\r\n",
+        reason,
+        record != nullptr ? static_cast<unsigned long>(record->ExceptionCode) : 0UL,
+        record != nullptr ? record->ExceptionAddress : nullptr,
+        static_cast<unsigned long>(::GetCurrentThreadId()),
+        static_cast<unsigned long long>(g_frameTagProbe.CurrentTick()),
+        subsystem != nullptr ? subsystem : "none");
+
+    wchar_t path[1200];
+    ComposeWindowsDumpPath(path, sizeof(path) / sizeof(path[0]), epochSeconds, L".dmp");
+    HANDLE dump = ::CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (dump != INVALID_HANDLE_VALUE)
+    {
+        MINIDUMP_EXCEPTION_INFORMATION exceptionInfo{};
+        exceptionInfo.ThreadId = ::GetCurrentThreadId();
+        exceptionInfo.ExceptionPointers = info;
+        exceptionInfo.ClientPointers = FALSE;
+        const auto dumpType = static_cast<MINIDUMP_TYPE>(
+            MiniDumpWithIndirectlyReferencedMemory | MiniDumpScanMemory | MiniDumpWithThreadInfo);
+        ::MiniDumpWriteDump(::GetCurrentProcess(), ::GetCurrentProcessId(), dump, dumpType,
+                            info != nullptr ? &exceptionInfo : nullptr, nullptr, nullptr);
+        ::CloseHandle(dump);
+    }
+
+    // The text file is written last: its presence tells the next launch
+    // that a complete report is on disk.
+    ComposeWindowsDumpPath(path, sizeof(path) / sizeof(path[0]), epochSeconds, L".txt");
+    HANDLE summary = ::CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (summary != INVALID_HANDLE_VALUE)
+    {
+        DWORD written = 0;
+        if (textLength > 0)
+            ::WriteFile(summary, text, static_cast<DWORD>(textLength), &written, nullptr);
+        ::CloseHandle(summary);
+    }
+}
+
+LONG WINAPI HandleWindowsException(EXCEPTION_POINTERS* info)
+{
+    WriteWindowsCrash(info, "unhandled exception");
+    if (!g_config.reRaiseAfterDump)
+        return EXCEPTION_EXECUTE_HANDLER;
+    return g_previousFilter != nullptr ? g_previousFilter(info) : EXCEPTION_CONTINUE_SEARCH;
+}
+
+/// abort(), std::terminate and qFatal end here; they never reach the
+/// unhandled exception filter, so capture the current context by hand.
+void HandleWindowsAbort(int /*signal*/)
+{
+    CONTEXT context{};
+    ::RtlCaptureContext(&context);
+    EXCEPTION_RECORD record{};
+    record.ExceptionCode = 0xE0000ABBUL; // Saga: abort
+#if defined(_M_X64)
+    record.ExceptionAddress = reinterpret_cast<void*>(context.Rip);
+#elif defined(_M_ARM64)
+    record.ExceptionAddress = reinterpret_cast<void*>(context.Pc);
+#endif
+    EXCEPTION_POINTERS pointers{&record, &context};
+    WriteWindowsCrash(&pointers, "abort");
+    if (g_config.reRaiseAfterDump)
+    {
+        std::signal(SIGABRT, SIG_DFL);
+        ::TerminateProcess(::GetCurrentProcess(), 3);
+    }
+}
+
+void HandleWindowsPureCall()
+{
+    std::abort();
+}
+
+void HandleWindowsInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int,
+                                   uintptr_t)
+{
+    std::abort();
+}
+
+#endif // _WIN32
 
 #if !defined(_WIN32)
 
@@ -205,11 +345,20 @@ bool InstallCrashHandler(const CrashHandlerConfig& config)
     g_config.maxDumpBytes     = config.maxDumpBytes;
 
 #if defined(_WIN32)
-    // Windows path intentionally skipped in this review-only build —
-    // we install SetUnhandledExceptionFilter in a sibling TU that
-    // depends on dbghelp.lib.  Returning true here keeps the cross-
-    // platform caller honest without forcing the Windows link step
-    // on every config that only cares about POSIX behaviour.
+    // Paths are converted to UTF-16 here, outside the handler, so a
+    // user folder with non-ASCII characters still receives the dump.
+    if (::MultiByteToWideChar(CP_UTF8, 0, config.dumpDirectory.c_str(), -1, g_dumpDirectoryWide,
+                              static_cast<int>(sizeof(g_dumpDirectoryWide) / sizeof(wchar_t))) == 0)
+        return false;
+    if (::MultiByteToWideChar(CP_UTF8, 0, config.fileStem.c_str(), -1, g_fileStemWide,
+                              static_cast<int>(sizeof(g_fileStemWide) / sizeof(wchar_t))) == 0)
+        return false;
+
+    g_previousFilter = ::SetUnhandledExceptionFilter(&HandleWindowsException);
+    std::signal(SIGABRT, &HandleWindowsAbort);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    _set_purecall_handler(&HandleWindowsPureCall);
+    _set_invalid_parameter_handler(&HandleWindowsInvalidParameter);
     g_installed.store(true, std::memory_order_release);
     return true;
 #else
@@ -238,6 +387,15 @@ bool InstallCrashHandler(const CrashHandlerConfig& config)
 void UninstallCrashHandler()
 {
 #if defined(_WIN32)
+    if (g_installed.load(std::memory_order_acquire))
+    {
+        ::SetUnhandledExceptionFilter(g_previousFilter);
+        std::signal(SIGABRT, SIG_DFL);
+        _set_purecall_handler(nullptr);
+        _set_invalid_parameter_handler(nullptr);
+        g_previousFilter = nullptr;
+    }
+    g_alreadyHandling.store(false, std::memory_order_release);
     g_installed.store(false, std::memory_order_release);
 #else
     struct sigaction action{};

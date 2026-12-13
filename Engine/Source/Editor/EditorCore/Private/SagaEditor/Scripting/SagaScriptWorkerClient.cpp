@@ -2,6 +2,8 @@
 
 #include "SagaEditor/Scripting/SagaScriptWorkerClient.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <fstream>
@@ -96,7 +98,7 @@ ScriptWorkerResult SagaScriptWorkerClient::Run(const ScriptWorkerRequest& reques
     if (!WriteJson(requestPath, document, writeError))
     {
         result.diagnostics.push_back({"Script.Worker.RequestWriteFailed",
-            writeError.message(), requestPath});
+            SagaEngine::Core::ErrorText(writeError), requestPath});
         return result;
     }
 

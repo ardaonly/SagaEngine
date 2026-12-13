@@ -5,6 +5,8 @@
 
 #include "Processes/SagaProcessService.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -85,7 +87,7 @@ SagaLauncherActionResult SagaLauncherActionExecutor::Execute(
         result.diagnostics.push_back(
             Diagnostic(SagaLauncherActionDiagnostics::ReportPathInvalid,
                        SagaLauncherDiagnosticSeverity::Error,
-                       "Cannot create launcher report directory: " + filesystemError.message(),
+                       "Cannot create launcher report directory: " + SagaEngine::Core::ErrorText(filesystemError),
                        action,
                        *outputDirectory));
         return result;

@@ -2,6 +2,8 @@
 
 #include "SagaEditor/Performance/BuildProfiles.h"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 #include <openssl/sha.h>
 
@@ -68,7 +70,7 @@ bool SafeEvidencePath(const fs::path& root, const fs::path& relative,
     auto cursor = fs::weakly_canonical(root, error);
     if (error)
     {
-        Add(diagnostics, "BuildProfiles.ProjectRootInvalid", error.message());
+        Add(diagnostics, "BuildProfiles.ProjectRootInvalid", SagaEngine::Core::ErrorText(error));
         return false;
     }
     for (const auto& component : normalized)

@@ -7,6 +7,8 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <nlohmann/json.hpp>
 
 #include <cstdlib>
@@ -171,7 +173,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
     }
     if (fileError)
     {
-        SetState(RuntimePlayState::Failed, "Play.Runtime.ResultPathInvalid", fileError.message());
+        SetState(RuntimePlayState::Failed, "Play.Runtime.ResultPathInvalid", SagaEngine::Core::ErrorText(fileError));
         return;
     }
     {

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
+#include "SagaEngine/Core/Platform/ErrorText.h"
+
 #include <SagaEngine/Input/Mapping/DigitalActionMap.h>
 #include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 #include <nlohmann/json.hpp>
@@ -520,7 +522,7 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
 {
     std::error_code error;
     const auto bytes = ReadFile(path, error);
-    if (error) return ArtifactFailure<RuntimeSceneArtifact>("Runtime.Scene.ReadFailed", error.message(), path);
+    if (error) return ArtifactFailure<RuntimeSceneArtifact>("Runtime.Scene.ReadFailed", SagaEngine::Core::ErrorText(error), path);
     Json root;
     try { root = Json::parse(bytes); }
     catch (const Json::exception& exception)
@@ -953,7 +955,7 @@ ArtifactLoadResult<RuntimeInputMapArtifact> LoadRuntimeInputMapArtifact(
 {
     std::error_code error;
     const auto bytes = ReadFile(path, error);
-    if (error) return ArtifactFailure<RuntimeInputMapArtifact>("Runtime.Input.ReadFailed", error.message(), path);
+    if (error) return ArtifactFailure<RuntimeInputMapArtifact>("Runtime.Input.ReadFailed", SagaEngine::Core::ErrorText(error), path);
     Json root;
     try { root = Json::parse(bytes); }
     catch (const Json::exception& exception)
@@ -1107,7 +1109,7 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
     std::error_code error;
     const auto bytes = ReadFile(path, error);
     if (error) return ArtifactFailure<RuntimeUiSetArtifact>(
-        "Runtime.UI.ReadFailed", error.message(), path);
+        "Runtime.UI.ReadFailed", SagaEngine::Core::ErrorText(error), path);
     Json root;
     try { root = Json::parse(bytes); }
     catch (const Json::exception& exception)
