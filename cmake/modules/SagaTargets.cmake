@@ -490,7 +490,11 @@ function(saga_create_engine_targets)
         add_library(SagaRigidBody STATIC ${RIGID_BODY_SOURCES})
         saga_apply_compiler_flags(SagaRigidBody)
         saga_apply_registered_usage(SagaRigidBody)
-        target_link_libraries(SagaSandboxLib PRIVATE SagaRigidBody)
+        saga_get_registered_sources(SagaPhysicsAuthority PHYSICS_AUTHORITY_SOURCES)
+        add_library(SagaPhysicsAuthority STATIC ${PHYSICS_AUTHORITY_SOURCES})
+        saga_apply_compiler_flags(SagaPhysicsAuthority)
+        saga_apply_registered_usage(SagaPhysicsAuthority)
+        target_link_libraries(SagaSandboxLib PRIVATE SagaRigidBody SagaPhysicsAuthority)
     endif()
 
     target_link_libraries(SagaSandboxLib PUBLIC

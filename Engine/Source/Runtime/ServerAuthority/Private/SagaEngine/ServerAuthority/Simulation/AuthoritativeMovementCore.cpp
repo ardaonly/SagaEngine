@@ -226,6 +226,22 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
     return report;
 }
 
+bool AuthoritativeMovementCore::CommitPhysicsPosition(
+    ClientId clientId, EntityId entityId, Vector3 position, std::uint64_t serverTick)
+{
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
+        return false;
+
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    auto it = m_Actors.find(entityId);
+    if (it == m_Actors.end() || it->second.owner != clientId) return false;
+    if (!m_MovementValidator.CommitSolvedPosition(entityId, position, serverTick)) return false;
+    if (!PositionChanged(it->second.position, position)) return true;
+    it->second.position = position;
+    if (m_DirtyEntitySet.insert(entityId).second) m_DirtyEntities.push_back(entityId);
+    return true;
+}
+
 std::optional<Vector3> AuthoritativeMovementCore::GetActorPosition(EntityId entityId) const
 {
     std::lock_guard<std::mutex> lock(m_Mutex);

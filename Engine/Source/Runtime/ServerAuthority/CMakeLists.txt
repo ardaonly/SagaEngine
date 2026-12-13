@@ -36,6 +36,23 @@ saga_add_runtime_module(ServerAuthority
         Public/SagaEngine/ServerAuthority/ZoneTransferProtocol.h
 )
 
+if(SAGA_ENABLE_JOLT)
+    saga_add_runtime_module(PhysicsAuthority
+        MODULE_DIR Engine/Source/Runtime/ServerAuthority
+        TARGET SagaPhysicsAuthority
+        PUBLIC_DEPS SagaRigidBody SagaServerLib
+        SOURCES
+            Public/SagaEngine/ServerAuthority/Simulation/PhysicsAuthority.h
+            Private/SagaEngine/ServerAuthority/Simulation/PhysicsAuthority.cpp
+    )
+    saga_register_module_tests(PhysicsAuthority
+        MODULE_DIR Engine/Source/Runtime/ServerAuthority
+        LINK_TARGET SagaPhysicsAuthority
+        LABELS "unit;runtime;server;physics"
+        SOURCES Tests/PhysicsAuthorityTests.cpp
+    )
+endif()
+
 saga_register_module_tests(ServerAuthority
     MODULE_DIR Engine/Source/Runtime/ServerAuthority
     LINK_TARGET SagaServerLib

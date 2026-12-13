@@ -32,6 +32,7 @@ public:
 class RigidBodyContacts final : public JPH::ContactListener
 {
 public:
+    explicit RigidBodyContacts(float seconds) : m_seconds(seconds) {}
     void OnContactAdded(const JPH::Body&, const JPH::Body&, const JPH::ContactManifold&,
                         JPH::ContactSettings&) override;
     void OnContactPersisted(const JPH::Body&, const JPH::Body&, const JPH::ContactManifold&,
@@ -43,6 +44,7 @@ public:
     void Discard();
 
 private:
+    const float m_seconds;
     struct Bucket
     {
         std::mutex mutex;

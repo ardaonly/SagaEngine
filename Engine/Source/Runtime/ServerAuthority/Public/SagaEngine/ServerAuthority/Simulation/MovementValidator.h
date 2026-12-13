@@ -107,6 +107,18 @@ public:
     /// recovering from a rejected update.
     void ForceResync(EntityId entity, const Vector3& position, std::uint64_t serverTick);
 
+    /// Rebase the next input on the solved pose. Unlike a teleport, a contact
+    /// correction must not reset input acceleration history or tolerance.
+    bool CommitSolvedPosition(EntityId entity, const Vector3& position, std::uint64_t tick)
+    {
+        std::lock_guard lock(m_Mutex);
+        auto it = m_Records.find(entity);
+        if (it == m_Records.end() || tick < it->second.lastTick) return false;
+        it->second.lastPosition = position;
+        it->second.lastTick = tick;
+        return true;
+    }
+
     /// Reset the tolerance budget and violation counter for `entity`.
     void ResetViolations(EntityId entity);
 

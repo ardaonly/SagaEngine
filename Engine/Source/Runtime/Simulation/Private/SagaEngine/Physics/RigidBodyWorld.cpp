@@ -175,10 +175,12 @@ struct RigidBodyWorld::Impl
     std::unordered_map<BodyId, Entry> entries;
     std::vector<BodyId> targets;
     std::uint32_t capacity;
+    const double seconds;
     double accumulator = 0;
 
     explicit Impl(RigidBodyWorldConfig config)
-        : jobs(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, config.workers), capacity(config.capacity)
+        : jobs(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, config.workers), capacity(config.capacity),
+          seconds(1.0 / config.tickRateHz)
     {
         layers.MapObjectToBroadPhaseLayer(StaticLayer, JPH::BroadPhaseLayer(0));
         layers.MapObjectToBroadPhaseLayer(MovingLayer, JPH::BroadPhaseLayer(1));
@@ -190,7 +192,7 @@ struct RigidBodyWorld::Impl
         world.SetGravity({0, config.gravity, 0});
         if (config.collectContactEvents)
         {
-            contacts = std::make_unique<Detail::RigidBodyContacts>();
+            contacts = std::make_unique<Detail::RigidBodyContacts>(float(seconds));
             world.SetContactListener(contacts.get());
         }
         entries.reserve(capacity);
@@ -225,9 +227,9 @@ struct RigidBodyWorld::Impl
 
 RigidBodyWorld::RigidBodyWorld(RigidBodyWorldConfig config)
 {
-    if (!config.capacity || config.capacity > 65536 || config.workers < 0 ||
+    if (!config.tickRateHz || !config.capacity || config.capacity > 65536 || config.workers < 0 ||
         config.workers > 32 || !std::isfinite(config.gravity))
-        throw std::invalid_argument("Invalid rigid body capacity, worker count or gravity");
+        throw std::invalid_argument("Invalid rigid body tick rate, capacity, worker count or gravity");
     static Runtime runtime;
     m_impl = std::make_unique<Impl>(config);
 }
@@ -400,7 +402,7 @@ bool RigidBodyWorld::SetKinematicTarget(BodyId id, Vec3 position, Quat rotation)
     if (!e->targeted) m_impl->targets.push_back(id);
     e->targeted = true;
     const auto q = e->fixedRotation ? m_impl->bodies.GetRotation(e->native) : ToJolt(rotation.Normalized());
-    m_impl->bodies.MoveKinematic(e->native, JPH::RVec3(ToJolt(position)), q, float(FixedSeconds));
+    m_impl->bodies.MoveKinematic(e->native, JPH::RVec3(ToJolt(position)), q, float(m_impl->seconds));
     return true;
 }
 
@@ -491,6 +493,8 @@ bool RigidBodyWorld::SleepBody(BodyId id)
     return true;
 }
 
+double RigidBodyWorld::StepSeconds() const noexcept { return m_impl->seconds; }
+
 void RigidBodyWorld::Step()
 {
     StepGuard guard(m_impl->running);
@@ -501,7 +505,7 @@ void RigidBodyWorld::Step()
 void RigidBodyWorld::Simulate()
 {
     ++m_impl->tick;
-    const auto error = m_impl->world.Update(float(FixedSeconds), 1, &m_impl->scratch, &m_impl->jobs);
+    const auto error = m_impl->world.Update(float(m_impl->seconds), 1, &m_impl->scratch, &m_impl->jobs);
     for (BodyId id : m_impl->targets)
         if (auto* e = m_impl->Find(id)) m_impl->StopTarget(*e);
     m_impl->targets.clear();
@@ -528,12 +532,12 @@ int RigidBodyWorld::Advance(double seconds, const std::function<void(float)>& be
     StepGuard guard(m_impl->running);
     m_impl->events.clear();
     if (!std::isfinite(seconds) || seconds <= 0) return 0;
-    m_impl->accumulator += std::min(seconds, 0.25);
+    m_impl->accumulator += std::min(seconds, 15 * m_impl->seconds);
     int count = 0;
-    while (m_impl->accumulator >= FixedSeconds && count < 15)
+    while (m_impl->accumulator >= m_impl->seconds && count < 15)
     {
-        if (beforeStep) beforeStep(float(FixedSeconds));
-        m_impl->accumulator -= FixedSeconds;
+        if (beforeStep) beforeStep(float(m_impl->seconds));
+        m_impl->accumulator -= m_impl->seconds;
         Simulate();
         ++count;
     }

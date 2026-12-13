@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "RigidBodyContacts.h"
-#include "SagaEngine/Physics/RigidBodyWorld.h"
 
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Collision/EstimateCollisionResponse.h>
@@ -48,7 +47,7 @@ void RigidBodyContacts::OnContactAdded(const JPH::Body& a, const JPH::Body& b,
             const auto q = manifold.GetWorldSpaceContactPointOn2(i);
             const auto closing = a.GetPointVelocity(p) - b.GetPointVelocity(q);
             const float gap = JPH::Vec3(q - p).Dot(manifold.mWorldSpaceNormal);
-            if (closing.Dot(manifold.mWorldSpaceNormal) * float(RigidBodyWorld::FixedSeconds) > gap)
+            if (closing.Dot(manifold.mWorldSpaceNormal) * m_seconds > gap)
             {
                 event.speculative = true;
                 break;

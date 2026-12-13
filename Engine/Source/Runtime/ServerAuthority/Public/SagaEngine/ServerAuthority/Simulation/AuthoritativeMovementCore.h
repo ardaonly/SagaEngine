@@ -89,6 +89,11 @@ public:
     [[nodiscard]] AuthoritativeMovementTickReport Tick(std::uint64_t serverTick,
                                                         float         dtSeconds);
 
+    /// Feed the resolved position back before the next input is validated.
+    /// Keeps queued commands and violation history intact.
+    bool CommitPhysicsPosition(ClientId clientId, EntityId entityId, Vector3 position,
+                               std::uint64_t serverTick);
+
     [[nodiscard]] std::optional<Vector3> GetActorPosition(EntityId entityId) const;
     [[nodiscard]] std::vector<EntityId>  ConsumeDirtyEntities();
 

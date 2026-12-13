@@ -15,6 +15,7 @@ struct RigidBodyWorldConfig
     int workers = 0; // 0..32 extra threads in addition to the calling thread.
     float gravity = kDefaultGravity;
     bool collectContactEvents = true;
+    std::uint32_t tickRateHz = 60; // Constant for the lifetime of this world.
 };
 
 /// A snapshot, never a pointer into the solver. Positions refer to the body
@@ -38,6 +39,7 @@ class RigidBodyWorld
 {
 public:
     static constexpr double FixedSeconds = 1.0 / 60.0;
+    [[nodiscard]] double StepSeconds() const noexcept;
     explicit RigidBodyWorld(RigidBodyWorldConfig config = {});
     ~RigidBodyWorld();
     RigidBodyWorld(const RigidBodyWorld&) = delete;
