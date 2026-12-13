@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Puts the Linux build tools in place without downloading the .NET SDK on
+# every run: the SDK pinned in global.json is kept in GitHub's cache and
+# refreshed once a month. Compiler and Ninja come from Ubuntu's own mirror,
+# which sits next to the runner and takes seconds.
+name: Linux build tools
+description: GCC 14, Ninja, Conan, CMake and the .NET SDK for Saga builds
+
+runs:
+  using: composite
+  steps:
+    - name: Month
+      id: month
+      shell: bash
+      run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore .NET SDK
+      id: dotnet
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.dotnet
+        key: dotnet-linux-${{ hashFiles('global.json') }}-${{ steps.month.outputs.month }}
+
+    - name: Install compiler, Conan and CMake
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          g++-14 ninja-build pkg-config groff python3-pip
+        sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 \
+          --slave /usr/bin/g++ g++ /usr/bin/g++-14
+        python3 -m pip install --user --break-system-packages --disable-pip-version-check \
+          "conan>=2.10,<3" "cmake>=3.28,<4"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Install .NET SDK
+      if: steps.dotnet.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+        bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile global.json --install-dir "$HOME/.dotnet"
+
+    - name: Keep the .NET SDK for later runs
+      if: steps.dotnet.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.dotnet
+        key: dotnet-linux-${{ hashFiles('global.json') }}-${{ steps.month.outputs.month }}
+
+    - name: Use the .NET SDK
+      shell: bash
+      run: |
+        echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+        echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+        if [ "${{ steps.dotnet.outputs.cache-hit }}" = "true" ]; then
+          echo ".NET SDK: taken from the cache." >> "$GITHUB_STEP_SUMMARY"
+        fi

@@ -2,8 +2,8 @@
 #
 # Builds Saga's third-party libraries (Conan packages, Qt above all) once and
 # keeps them in GitHub's cache, so the Product and Tests workflows never build
-# them again. Runs only when the dependency list changes, or by hand
-# (Actions > Dependencies > Run workflow).
+# them again. Runs when the dependency list changes, on the first of each
+# month, or by hand (Actions > Dependencies > Run workflow).
 #
 # Only the finished packages are kept: sources, downloads and build folders
 # are removed first (Qt's sources alone are over 4 GB). The cache is keyed on
@@ -21,6 +21,10 @@ on:
       - conanfile.py
       - Config/conan/**
       - .github/workflows/dependencies.yml
+  # Once a month: rebuilds only if GitHub dropped the cached libraries, and
+  # renews the 30-day download for local builds. Otherwise nothing is built.
+  schedule:
+    - cron: "0 3 1 * *"
   workflow_dispatch:
 
 permissions:
