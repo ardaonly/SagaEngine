@@ -161,8 +161,7 @@ bool UiRuntimeContext::NavigateBack()
 {
     if (!impl_ || !impl_->screenManager || impl_->screenManager->MenuStack().empty())
         return false;
-    const UiScreenId top = impl_->screenManager->MenuStack().back();
-    return impl_->screenManager->HideScreen(top).Succeeded();
+    return impl_->screenManager->NavigateBack().Succeeded();
 }
 
 UiInputRoutingResult UiRuntimeContext::SubmitInput(const UiInputEvent& event)

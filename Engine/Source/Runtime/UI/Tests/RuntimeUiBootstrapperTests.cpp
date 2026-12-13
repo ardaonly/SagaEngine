@@ -790,3 +790,91 @@ TEST(RuntimeUiBootstrapperTests, ReportsSecondScreenOnPartialStartupFailure)
     EXPECT_EQ(result.diagnostics.back().code, SagaUI::UiRuntimeBootstrapDiagnosticCode::ScreenShowFailed);
     std::filesystem::remove_all(root);
 }
+
+TEST_F(RuntimeMenuTests, EscapeUsesTheStackOncePerPressAfterHostCapture)
+{
+    auto& screens = ui->Screens();
+    ASSERT_TRUE(screens.ShowScreen(Id("pause")).Succeeded());
+    ASSERT_TRUE(screens.ShowScreen(Id("settings")).Succeeded());
+    SagaUI::UiInputFrameOptions options;
+    options.mapping = SagaUI::UiViewportMapping::Fit({640, 360}, 640, 360, 640, 360);
+    options.navigateBackOnEscape = true;
+    Frame key;
+    KeyEvent(key, Key::Escape, true);
+    KeyEvent(key, Key::Escape, true, true);
+    KeyEvent(key, Key::Escape, false);
+    options.hostKeyboard = true;
+    EXPECT_TRUE(ui->RouteInputFrame(key, options).gameplay.keys.empty());
+    EXPECT_EQ(screens.MenuStack().size(), 2u);
+    options.hostKeyboard = false;
+    options.shortcut = [](Key) { return true; };
+    EXPECT_TRUE(ui->RouteInputFrame(key, options).gameplay.keys.empty());
+    EXPECT_EQ(screens.MenuStack().size(), 2u);
+    options.shortcut = {};
+    EXPECT_TRUE(ui->RouteInputFrame(key, options).gameplay.keys.empty());
+    ASSERT_EQ(screens.MenuStack().size(), 1u);
+    EXPECT_EQ(screens.MenuStack().back(), Id("pause"));
+    KeyEvent(key, Key::Space, true);
+    const auto& routed = ui->RouteInputFrame(key, options);
+    ASSERT_EQ(routed.gameplay.keys.size(), 1u);
+    EXPECT_EQ(routed.gameplay.keys.front().code, Key::Space);
+    EXPECT_TRUE(screens.MenuStack().empty());
+}
+
+TEST_F(RuntimeMenuTests, PassiveOverlayNeverOwnsInputOrStealsEditableFocus)
+{
+    std::ofstream(root / "UI/edit.rml") <<
+        "<rml><head/><body><input id='name' type='text' autofocus='autofocus'/></body></rml>";
+    auto& screens = ui->Screens();
+    SagaUI::UiScreenDescriptor edit{Id("edit"), SagaUI::UiDocumentId::FromContent("edit")};
+    edit.modal = true;
+    ASSERT_TRUE(screens.RegisterScreen(edit).Succeeded());
+    SagaUI::UiScreenDescriptor badge{Id("badge"), edit.documentId};
+    badge.overlay = SagaUI::UiOverlayPolicy::Persistent;
+    ASSERT_TRUE(screens.RegisterScreen(badge).Succeeded());
+    const auto overlay = screens.ShowScreen(badge.screenId).document;
+    ASSERT_TRUE(SagaUI::IsValid(overlay));
+    SagaUI::UiInputCaptureState capture;
+    capture.mouseCaptured = true;
+    capture.focusedSurface.screenId = badge.screenId;
+    ui->InputRouter().SetCaptureState(capture);
+    EXPECT_FALSE(ui->InputRouter().CaptureState().HasAnyCapture());
+    EXPECT_FALSE(screens.AcceptsEvent(badge.screenId, overlay));
+    ASSERT_TRUE(screens.HideScreen(badge.screenId).Succeeded());
+    ASSERT_TRUE(screens.ShowScreen(edit.screenId).Succeeded());
+    ui->Update(0);
+    ASSERT_TRUE(ui->InputRouter().CaptureState().textInputActive);
+    ASSERT_TRUE(screens.ShowScreen(badge.screenId).Succeeded());
+    ui->Update(0);
+    EXPECT_TRUE(ui->InputRouter().CaptureState().textInputActive);
+    ASSERT_TRUE(screens.ShowScreen(Id("settings")).Succeeded());
+    EXPECT_FALSE(ui->InputRouter().CaptureState().textInputActive);
+    ASSERT_TRUE(ui->NavigateBack());
+    ui->Update(0);
+    EXPECT_EQ(ui->Interaction().focusedId, "name");
+    EXPECT_TRUE(ui->InputRouter().CaptureState().textInputActive);
+    ASSERT_TRUE(ui->NavigateBack());
+    EXPECT_TRUE(screens.IsVisible(badge.screenId, overlay));
+    EXPECT_FALSE(ui->InputRouter().CaptureState().HasAnyCapture());
+}
+
+TEST_F(RuntimeMenuTests, BoundReturnToMenuKeepsTheAncestorAndDiscardsCoveredDocuments)
+{
+    auto& screens = ui->Screens();
+    SagaUI::UiScreenDescriptor help{Id("help"), SagaUI::UiDocumentId::FromContent("pause")};
+    help.modal = true;
+    ASSERT_TRUE(screens.RegisterScreen(help).Succeeded());
+    Bind("help", SagaUI::UiActionType::ReturnToMenu, "pause");
+    Bind("pause", SagaUI::UiActionType::NavigateBack, "");
+    const auto first = screens.ShowScreen(Id("pause")).document;
+    ASSERT_TRUE(screens.ShowScreen(Id("settings")).Succeeded());
+    ASSERT_TRUE(screens.ShowScreen(help.screenId).Succeeded());
+    Click();
+    (void)ui->DispatchUiEvents();
+    ASSERT_EQ(screens.MenuStack().size(), 1u);
+    EXPECT_EQ(screens.ActiveMenuDocument(), first);
+    EXPECT_FALSE(SagaUI::IsValid(screens.LoadedDocument(Id("settings"))));
+    Click();
+    (void)ui->DispatchUiEvents();
+    EXPECT_TRUE(screens.MenuStack().empty());
+}

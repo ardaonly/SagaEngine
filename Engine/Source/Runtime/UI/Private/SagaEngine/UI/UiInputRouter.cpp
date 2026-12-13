@@ -94,7 +94,9 @@ public:
         const noexcept override
     {
         const auto& focus = captureState_.focusedSurface;
-        if (screens_ && focus.IsSet() && !screens_->IsVisible(focus.screenId, focus.document))
+        if (screens_ && focus.IsSet() &&
+            (!screens_->IsVisible(focus.screenId, focus.document) ||
+             (screens_->MenuStack().empty() && !screens_->AcceptsEvent(focus.screenId, focus.document))))
             captureState_ = {};
         if (screens_ && !screens_->MenuStack().empty())
         {

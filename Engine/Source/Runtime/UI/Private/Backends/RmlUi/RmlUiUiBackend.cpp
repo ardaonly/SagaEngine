@@ -478,6 +478,17 @@ public:
         return true;
     }
 
+    [[nodiscard]] bool ShowOverlayDocument(SagaUI::UiDocumentHandle handle) override
+    {
+        DocumentState* state = FindDocument(handle);
+        if (!state) return false;
+        auto* document = state->document;
+        document->SetProperty("pointer-events", "none");
+        document->SetProperty("focus", "none");
+        document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+        return true;
+    }
+
     [[nodiscard]] bool ShowModalDocument(SagaUI::UiDocumentHandle handle) override
     {
         DocumentState* state = FindDocument(handle);
@@ -485,6 +496,17 @@ public:
         state->document->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Auto);
         state->document->PullToFront();
         return true;
+    }
+
+    void RestoreModalFocus(SagaUI::UiDocumentHandle handle) override
+    {
+        DocumentState* state = FindDocument(handle);
+        if (!state || !state->document->IsVisible()) return;
+        auto* focus = context_->GetFocusElement();
+        if (focus && focus->GetOwnerDocument() == state->document && focus != state->document)
+            return;
+        state->document->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Keep);
+        state->document->PullToFront();
     }
 
     [[nodiscard]] bool HideDocument(SagaUI::UiDocumentHandle handle) override

@@ -41,6 +41,8 @@ struct UiInputFrameOptions
     bool hostKeyboard = false;
     /// Called on initial key-down after host capture. Return true to consume the shortcut.
     std::function<bool(Input::KeyCode)> shortcut;
+    /// After host shortcuts, consume an initial Escape while a menu is active.
+    bool navigateBackOnEscape = false;
 };
 
 /// Reused by the context. Gameplay coordinates stay in window units.

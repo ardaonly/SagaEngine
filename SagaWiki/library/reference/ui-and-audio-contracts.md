@@ -55,6 +55,37 @@ The Sandbox `rml_ui` scenario mounts development directories at `/ui` and `/font
 These mounts exercise the read boundary without creating a package. SagaRuntime
 continues to use the launch artifact's verified native file table.
 
+### Modal navigation and passive overlays
+
+`UiScreenDescriptor` keeps existing screens interactive by default. Set `modal = true`
+to push a menu with `ShowScreen`. Only the top menu receives routed input. Closing it
+retires its document and restores focus in the parent. Reopening a menu creates a new
+handle. Discard events carrying a retired handle.
+
+| Presentation | While a menu is open | After the final dismissal |
+| --- | --- | --- |
+| `UiOverlayPolicy::None` | Normal screen behavior, subject to modal input ownership | Previous valid capture can resume |
+| `UiOverlayPolicy::Persistent` | Remains visible without taking focus | Remains visible |
+| `UiOverlayPolicy::GameplayOnly` | A requested HUD stays loaded in `Suspended` state | Same handle becomes visible unless explicitly hidden or unloaded |
+
+Choose an overlay policy only for passive content. Combining a passive overlay and
+a modal on one descriptor fails registration. The screen snapshot includes the menu
+stack from bottom to top. The live `MenuStack()` span is borrowed until the next
+stack change.
+
+- `NavigateBack` pops one menu. Its action binding takes no target. To require a
+  deliberate choice, set `dismissOnBack = false` and bind an explicit `CloseScreen`.
+- `ReturnToMenu` accepts the id of an open ancestor. It checks the target and all
+  dismissal policies before popping anything. If a backend unload fails partway
+  through, the remaining stack stays usable and the operation reports the failure.
+- Set `UiInputFrameOptions::navigateBackOnEscape` to opt in. Host keyboard capture
+  and shortcuts run first. An initial Escape consumes one press including repeats
+  and release. With an empty stack, the host or gameplay handles Escape as usual.
+
+In the Sandbox, open Settings, then press F3 to open Controls. Escape returns to
+Settings. Return to pause menu closes both children. The Input tab shows the live
+stack, and the gameplay hint reappears on resume.
+
 ## Events, input capture, and actions
 
 `IUiEventQueue` records bounded UI events in deterministic queue order. Events preserve screen, document, element, focus, and payload context where relevant. The queue does not execute gameplay or scripts by itself.

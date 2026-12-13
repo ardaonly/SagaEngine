@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
+#include <utility>
 
 namespace SagaRuntimeApp
 {
@@ -78,9 +79,11 @@ bool RuntimeUiSession::Initialize(
         request.verifiedResourcePaths.push_back(document.path);
         // Single prompts start visible. Multi-screen visibility comes from
         // the first state snapshot, before any overlay is submitted.
-        request.screens.push_back({ScreenId(ui, document.documentId),
+        UI::UiScreenDescriptor screen{ScreenId(ui, document.documentId),
             UI::UiDocumentId::FromContent(document.documentId),
-            UI::UiScreenLoadPolicy::Preload, ui.schemaVersion == 1});
+            UI::UiScreenLoadPolicy::Preload, ui.schemaVersion == 1};
+        if (ui.schemaVersion == 1) screen.overlay = UI::UiOverlayPolicy::GameplayOnly;
+        request.screens.push_back(std::move(screen));
     }
     for (const auto& stylesheet : ui.stylesheets)
         request.verifiedResourcePaths.push_back(stylesheet.path);

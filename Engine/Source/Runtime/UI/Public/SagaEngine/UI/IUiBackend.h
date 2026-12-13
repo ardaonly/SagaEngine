@@ -94,8 +94,15 @@ public:
     /// Return summary data for the most recent render call.
     [[nodiscard]] virtual UiRenderStats LastRenderStats() const noexcept = 0;
 
+    /// Show a passive surface without taking keyboard or pointer focus.
+    [[nodiscard]] virtual bool ShowOverlayDocument(UiDocumentHandle) { return false; }
+
     /// Show a document with exclusive focus. Unsupported backends fail closed.
     [[nodiscard]] virtual bool ShowModalDocument(UiDocumentHandle) { return false; }
+
+    /// Re-establish the input owner after a nested modal closes. Backends
+    /// with automatic focus restoration need no additional work.
+    virtual void RestoreModalFocus(UiDocumentHandle) {}
 
 protected:
     IUiBackend() = default;
@@ -221,6 +228,11 @@ public:
 
         document->visible = true;
         return true;
+    }
+
+    [[nodiscard]] bool ShowOverlayDocument(UiDocumentHandle handle) override
+    {
+        return ShowDocument(handle);
     }
 
     [[nodiscard]] bool ShowModalDocument(UiDocumentHandle handle) override

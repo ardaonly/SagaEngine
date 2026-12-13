@@ -158,7 +158,7 @@ public:
         if (bounds_ && !menu.empty())
         {
             const auto screen = SagaEngine::UI::UiScreenId::FromString(std::string(menu));
-            for (const char* id : {"open", "close", "text", "theme", "contrast", "back"})
+            for (const char* id : {"open", "close", "text", "theme", "contrast", "back", "pause"})
                 if (const auto rect = ui.ElementBounds(screen, id))
                     Outline(*rect, IM_COL32(106, 155, 255, 240));
         }

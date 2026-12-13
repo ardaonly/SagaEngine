@@ -81,6 +81,12 @@ public:
                 descriptor.documentId));
         }
 
+        if ((descriptor.modal && descriptor.overlay != UiOverlayPolicy::None) ||
+            (!descriptor.modal && !descriptor.dismissOnBack))
+            return AddDiagnostic(MakeDiagnostic(UiScreenDiagnosticCode::InvalidPresentation,
+                UiDiagnosticSeverity::Error, "A passive overlay cannot be modal. Only menus have a back policy.",
+                descriptor.screenId, descriptor.documentId));
+
         if (screens_.find(descriptor.screenId.value) != screens_.end())
         {
             return AddDiagnostic(MakeDiagnostic(
@@ -96,6 +102,9 @@ public:
         screens_.emplace(
             screenId.value,
             ScreenEntry{std::move(descriptor), UiScreenState::Registered});
+
+        if (screens_.at(screenId.value).descriptor.overlay == UiOverlayPolicy::GameplayOnly)
+            gameplayOverlays_.push_back(screenId);
 
         if (screens_.at(screenId.value).descriptor.loadPolicy ==
             UiScreenLoadPolicy::Preload)
@@ -143,7 +152,13 @@ public:
                 screen->document);
         }
 
-        if (screen->state != UiScreenState::LoadedHidden)
+        if (screen->descriptor.overlay == UiOverlayPolicy::GameplayOnly && !menuStack_.empty())
+        {
+            screen->state = UiScreenState::Suspended;
+            return MakeSuccess(screenId, screen->descriptor.documentId, screen->document);
+        }
+        if (screen->state != UiScreenState::LoadedHidden &&
+            screen->state != UiScreenState::Suspended)
         {
             return AddDiagnostic(MakeDiagnostic(
                 UiScreenDiagnosticCode::InvalidStateTransition,
@@ -154,11 +169,19 @@ public:
                 screen->document));
         }
 
-        const bool presented = screen->descriptor.modal
-            ? backend_.ShowModalDocument(screen->document)
-            : backend_.ShowDocument(screen->document);
+        const bool entering = screen->descriptor.modal && menuStack_.empty();
+        if (entering && !SetGameplaySuspended(true)) return LastDiagnostic();
+
+        bool presented;
+        if (screen->descriptor.modal)
+            presented = backend_.ShowModalDocument(screen->document);
+        else if (screen->descriptor.overlay != UiOverlayPolicy::None)
+            presented = backend_.ShowOverlayDocument(screen->document);
+        else
+            presented = backend_.ShowDocument(screen->document);
         if (!presented)
         {
+            if (entering) (void)SetGameplaySuspended(false);
             return AddDiagnostic(MakeDiagnostic(
                 UiScreenDiagnosticCode::BackendOperationFailed,
                 UiDiagnosticSeverity::Error,
@@ -198,8 +221,10 @@ public:
                 screen->descriptor.documentId));
         }
 
-        if (screen->state == UiScreenState::LoadedHidden)
+        if (screen->state == UiScreenState::LoadedHidden ||
+            screen->state == UiScreenState::Suspended)
         {
+            screen->state = UiScreenState::LoadedHidden;
             return MakeSuccess(
                 screen->descriptor.screenId,
                 screen->descriptor.documentId,
@@ -253,9 +278,14 @@ public:
                 UiDiagnosticSeverity::Error, "Dismiss the active menu first.", screenId));
         }
 
+        // Keep the last modal alive until the HUD has been restored successfully.
+        const bool leaving = screen->descriptor.modal && screen->state == UiScreenState::Visible &&
+            menuStack_.size() == 1;
+        if (leaving && !SetGameplaySuspended(false)) return LastDiagnostic();
         const UiDocumentHandle document = screen->document;
         if (!backend_.UnloadDocument(document))
         {
+            if (leaving) (void)SetGameplaySuspended(true);
             return AddDiagnostic(MakeDiagnostic(
                 UiScreenDiagnosticCode::BackendOperationFailed,
                 UiDiagnosticSeverity::Error,
@@ -268,6 +298,7 @@ public:
         if (screen->descriptor.modal && screen->state == UiScreenState::Visible)
         {
             menuStack_.pop_back();
+            if (!menuStack_.empty()) backend_.RestoreModalFocus(ActiveMenuDocument());
         }
         screen->document = UiDocumentHandle::kInvalid;
         screen->state = UiScreenState::Registered;
@@ -280,6 +311,39 @@ public:
     std::span<const UiScreenId> MenuStack() const noexcept override
     {
         return menuStack_;
+    }
+
+    UiScreenOperationResult NavigateBack() override
+    {
+        if (menuStack_.empty())
+            return AddDiagnostic(MakeDiagnostic(UiScreenDiagnosticCode::NotInMenuStack,
+                UiDiagnosticSeverity::Info, "No menu is open."));
+        // Copy before unloading. The caller may also be borrowing MenuStack().back().
+        const auto top = menuStack_.back();
+        if (!screens_.at(top.value).descriptor.dismissOnBack) return Blocked(top);
+        return UnloadScreen(top);
+    }
+
+    UiScreenOperationResult ReturnToMenu(const UiScreenId& target) override
+    {
+        const auto found = std::find(menuStack_.begin(), menuStack_.end(), target);
+        if (found == menuStack_.end())
+            return AddDiagnostic(MakeDiagnostic(UiScreenDiagnosticCode::NotInMenuStack,
+                UiDiagnosticSeverity::Error, "Navigation target is not an open menu.", target));
+
+        const auto depth = static_cast<std::size_t>(found - menuStack_.begin()) + 1;
+        for (auto i = menuStack_.size(); i > depth; --i)
+        {
+            const auto& id = menuStack_[i - 1];
+            if (!screens_.at(id.value).descriptor.dismissOnBack) return Blocked(id);
+        }
+        while (menuStack_.size() > depth)
+        {
+            auto result = NavigateBack();
+            if (!result.Succeeded()) return result;
+        }
+        const auto& screen = screens_.at(target.value);
+        return MakeSuccess(target, screen.descriptor.documentId, screen.document);
     }
 
     UiDocumentHandle LoadedDocument(const UiScreenId& screenId) const noexcept override
@@ -312,12 +376,35 @@ public:
             return source == menuStack_.back() && document == ActiveMenuDocument();
 
         const auto it = screens_.find(source.value);
-        return it == screens_.end() || !it->second.descriptor.modal;
+        // Handle-free events are also used by synthetic action maps.
+        if (it == screens_.end())
+        {
+            if (!IsValid(document)) return true;
+            if (source.IsSet()) return false;
+            return std::any_of(screens_.begin(), screens_.end(), [document](const auto& entry)
+            {
+                const auto& item = entry.second;
+                return item.document == document && item.state == UiScreenState::Visible &&
+                       item.descriptor.overlay == UiOverlayPolicy::None;
+            });
+        }
+        const auto& screen = it->second;
+        if (screen.descriptor.modal || screen.descriptor.overlay != UiOverlayPolicy::None)
+            return false;
+        return !IsValid(document) || IsVisible(source, document);
     }
 
     void UnloadAll() override
     {
-        menuStack_.clear();
+        // Teardown bypasses back policies and never reopens a suspended HUD.
+        while (!menuStack_.empty())
+        {
+            auto& screen = screens_.at(menuStack_.back().value);
+            (void)backend_.UnloadDocument(screen.document);
+            screen.document = UiDocumentHandle::kInvalid;
+            screen.state = UiScreenState::Registered;
+            menuStack_.pop_back();
+        }
         for (auto& [id, screen] : screens_)
         {
             (void)id;
@@ -334,6 +421,7 @@ public:
     {
         UiScreenSnapshot snapshot;
         snapshot.diagnosticCount = diagnostics_.size();
+        snapshot.menuStack = menuStack_;
         snapshot.screens.reserve(screens_.size());
 
         for (const auto& [id, screen] : screens_)
@@ -347,6 +435,9 @@ public:
                 IsValid(screen.document),
                 screen.state == UiScreenState::Visible,
                 diagnostics_.size(),
+                screen.descriptor.overlay,
+                screen.descriptor.modal,
+                screen.descriptor.dismissOnBack,
             });
         }
 
@@ -379,6 +470,49 @@ private:
         UiScreenState state = UiScreenState::Registered;
         UiDocumentHandle document = UiDocumentHandle::kInvalid;
     };
+
+    UiScreenOperationResult Blocked(const UiScreenId& id)
+    {
+        return AddDiagnostic(MakeDiagnostic(UiScreenDiagnosticCode::BackBlocked,
+            UiDiagnosticSeverity::Info, "This menu requires an explicit close action.", id));
+    }
+
+    bool SetGameplaySuspended(bool suspend)
+    {
+        const auto from = suspend ? UiScreenState::Visible : UiScreenState::Suspended;
+        const auto to = suspend ? UiScreenState::Suspended : UiScreenState::Visible;
+        std::vector<ScreenEntry*> changed;
+        for (const auto& id : gameplayOverlays_)
+        {
+            auto& item = screens_.at(id.value);
+            if (item.state != from) continue;
+            const bool ok = suspend ? backend_.HideDocument(item.document)
+                                    : backend_.ShowOverlayDocument(item.document);
+            if (!ok)
+            {
+                for (auto it = changed.rbegin(); it != changed.rend(); ++it)
+                {
+                    auto& prior = **it;
+                    const bool restored = suspend ? backend_.ShowOverlayDocument(prior.document)
+                                                  : backend_.HideDocument(prior.document);
+                    if (restored) prior.state = from;
+                    else (void)OverlayFailure(prior);
+                }
+                (void)OverlayFailure(item);
+                return false;
+            }
+            item.state = to;
+            changed.push_back(&item);
+        }
+        return true;
+    }
+
+    UiScreenOperationResult OverlayFailure(const ScreenEntry& item)
+    {
+        return AddDiagnostic(MakeDiagnostic(UiScreenDiagnosticCode::BackendOperationFailed,
+            UiDiagnosticSeverity::Error, "Failed to change gameplay overlay visibility.",
+            item.descriptor.screenId, item.descriptor.documentId, item.document));
+    }
 
     [[nodiscard]] ScreenEntry* FindScreen(const UiScreenId& screenId)
     {
@@ -414,7 +548,8 @@ private:
         const UiDocumentHandle document = backend_.LoadDocument(
             UiDocumentRequest::FromDocumentId(
                 screen.descriptor.documentId,
-                showImmediately && !screen.descriptor.modal,
+                showImmediately && !screen.descriptor.modal &&
+                    screen.descriptor.overlay == UiOverlayPolicy::None,
                 screen.descriptor.screenId));
         if (!IsValid(document))
         {
@@ -427,7 +562,8 @@ private:
         }
 
         screen.document = document;
-        if (showImmediately && screen.descriptor.modal)
+        if (showImmediately && (screen.descriptor.modal ||
+            screen.descriptor.overlay != UiOverlayPolicy::None))
         {
             screen.state = UiScreenState::LoadedHidden;
             return ShowScreen(screen.descriptor.screenId);
@@ -460,6 +596,7 @@ private:
             "UI screen is not registered.");
     }
 
+    std::vector<UiScreenId> gameplayOverlays_;
     std::vector<UiScreenId> menuStack_;
     IUiBackend& backend_;
     std::unordered_map<std::string, ScreenEntry> screens_;

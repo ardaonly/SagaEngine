@@ -39,6 +39,8 @@ enum class UiActionType : std::uint8_t
     CloseScreen,
     ToggleScreen,
     EmitNamedAction,
+    NavigateBack, ///< No target. Pops the active menu, subject to its back policy.
+    ReturnToMenu, ///< Reveal targetScreenId without recreating its document.
 };
 
 /// One event-to-action binding.

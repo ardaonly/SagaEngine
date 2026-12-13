@@ -54,7 +54,8 @@ public:
     [[nodiscard]] bool UnloadDocument(SagaUI::UiDocumentHandle handle) override
     {
         ++unloadCount;
-        return documents.erase(handle) > 0;
+        unloaded.push_back(handle);
+        return !failUnload && documents.erase(handle) > 0;
     }
 
     [[nodiscard]] bool ShowDocument(SagaUI::UiDocumentHandle handle) override
@@ -120,6 +121,19 @@ public:
     bool failLoad = false;
     bool failShow = false;
     bool failHide = false;
+    bool failModal = false;
+    bool failUnload = false;
+    std::vector<SagaUI::UiDocumentHandle> unloaded;
+
+    bool ShowModalDocument(SagaUI::UiDocumentHandle handle) override
+    {
+        return !failModal && ShowDocument(handle);
+    }
+
+    bool ShowOverlayDocument(SagaUI::UiDocumentHandle handle) override
+    {
+        return ShowDocument(handle);
+    }
     std::uint32_t nextHandle = 1;
     int loadCount = 0;
     int showCount = 0;
@@ -351,4 +365,143 @@ TEST(UiScreenManagerTests, SnapshotReportsRegisteredLoadedVisibleAndUnloadedStat
     EXPECT_EQ(snapshot.screens[2].state, SagaUI::UiScreenState::Registered);
     EXPECT_EQ(snapshot.screens[3].screenId.value, "visible");
     EXPECT_EQ(snapshot.screens[3].state, SagaUI::UiScreenState::Visible);
+}
+
+namespace
+{
+class UiNavigationTests : public ::testing::Test
+{
+protected:
+    CountingUiBackend backend;
+    std::unique_ptr<SagaUI::IUiScreenManager> screens;
+    const SagaUI::UiScreenId hud{"hud"}, menu{"menu"}, child{"child"}, dialog{"dialog"};
+
+    void SetUp() override
+    {
+        ASSERT_TRUE(backend.Initialize({}));
+        screens = SagaUI::CreateUiScreenManager(backend);
+        for (const auto& id : {menu, child, dialog})
+        {
+            auto entry = MakeDescriptor(id.value.c_str());
+            entry.modal = true;
+            entry.dismissOnBack = id != dialog;
+            ASSERT_TRUE(screens->RegisterScreen(entry).Succeeded());
+        }
+        auto overlay = MakeDescriptor("hud");
+        overlay.overlay = SagaUI::UiOverlayPolicy::GameplayOnly;
+        overlay.loadPolicy = SagaUI::UiScreenLoadPolicy::Preload;
+        overlay.showOnLoad = true;
+        ASSERT_TRUE(screens->RegisterScreen(overlay).Succeeded());
+    }
+
+    SagaUI::UiScreenState HudState() const
+    {
+        for (const auto& entry : screens->Snapshot().screens)
+            if (entry.screenId == hud) return entry.state;
+        return SagaUI::UiScreenState::Unregistered;
+    }
+};
+} // namespace
+
+TEST_F(UiNavigationTests, NestedMenusSuspendHudOnceAndRestoreItsOriginalHandle)
+{
+    const auto original = screens->LoadedDocument(hud);
+    ASSERT_TRUE(screens->ShowScreen(menu).Succeeded());
+    ASSERT_TRUE(screens->ShowScreen(child).Succeeded());
+    EXPECT_EQ(backend.hideCount, 1);
+    EXPECT_EQ(HudState(), SagaUI::UiScreenState::Suspended);
+    const auto snapshot = screens->Snapshot();
+    ASSERT_TRUE(screens->NavigateBack().Succeeded());
+    EXPECT_EQ(HudState(), SagaUI::UiScreenState::Suspended);
+    ASSERT_TRUE(screens->NavigateBack().Succeeded());
+    EXPECT_TRUE(screens->IsVisible(hud, original));
+    EXPECT_TRUE(backend.documents.at(original));
+    EXPECT_EQ(snapshot.menuStack, (std::vector<SagaUI::UiScreenId>{menu, child}));
+    EXPECT_TRUE(screens->MenuStack().empty());
+}
+
+TEST_F(UiNavigationTests, HideOrUnloadWhileSuspendedCancelsRestoration)
+{
+    ASSERT_TRUE(screens->ShowScreen(menu).Succeeded());
+    ASSERT_TRUE(screens->HideScreen(hud).Succeeded());
+    ASSERT_TRUE(screens->NavigateBack().Succeeded());
+    EXPECT_EQ(HudState(), SagaUI::UiScreenState::LoadedHidden);
+    ASSERT_TRUE(screens->ShowScreen(menu).Succeeded());
+    ASSERT_TRUE(screens->ShowScreen(hud).Succeeded());
+    EXPECT_EQ(HudState(), SagaUI::UiScreenState::Suspended);
+    ASSERT_TRUE(screens->UnloadScreen(hud).Succeeded());
+    ASSERT_TRUE(screens->NavigateBack().Succeeded());
+    EXPECT_EQ(HudState(), SagaUI::UiScreenState::Registered);
+}
+
+TEST_F(UiNavigationTests, ProtectedAncestorBlocksEntireRouteUntilExplicitClose)
+{
+    ASSERT_TRUE(screens->ShowScreen(menu).Succeeded());
+    const auto parent = screens->ActiveMenuDocument();
+    ASSERT_TRUE(screens->ShowScreen(dialog).Succeeded());
+    ASSERT_TRUE(screens->ShowScreen(child).Succeeded());
+    EXPECT_EQ(screens->ReturnToMenu(hud).code, SagaUI::UiScreenDiagnosticCode::NotInMenuStack);
+    EXPECT_EQ(screens->ReturnToMenu(menu).code, SagaUI::UiScreenDiagnosticCode::BackBlocked);
+    EXPECT_EQ(backend.unloadCount, 0);
+    ASSERT_TRUE(screens->NavigateBack().Succeeded());
+    EXPECT_EQ(screens->NavigateBack().code, SagaUI::UiScreenDiagnosticCode::BackBlocked);
+    ASSERT_TRUE(screens->HideScreen(dialog).Succeeded());
+    EXPECT_EQ(screens->ActiveMenuDocument(), parent);
+}
+
+TEST_F(UiNavigationTests, FailedTransitionsKeepTheOriginalInputOwnerAndHud)
+{
+    backend.failHide = true;
+    EXPECT_FALSE(screens->ShowScreen(menu).Succeeded());
+    EXPECT_TRUE(screens->MenuStack().empty());
+    EXPECT_EQ(HudState(), SagaUI::UiScreenState::Visible);
+    backend.failHide = false;
+    backend.failModal = true;
+    EXPECT_FALSE(screens->ShowScreen(menu).Succeeded());
+    EXPECT_EQ(HudState(), SagaUI::UiScreenState::Visible);
+    backend.failModal = false;
+    ASSERT_TRUE(screens->ShowScreen(menu).Succeeded());
+    const auto handle = screens->ActiveMenuDocument();
+    backend.failShow = true;
+    EXPECT_FALSE(screens->NavigateBack().Succeeded());
+    EXPECT_EQ(screens->ActiveMenuDocument(), handle);
+    backend.failShow = false;
+    backend.failUnload = true;
+    EXPECT_FALSE(screens->NavigateBack().Succeeded());
+    EXPECT_EQ(HudState(), SagaUI::UiScreenState::Suspended);
+    EXPECT_EQ(screens->ActiveMenuDocument(), handle);
+    backend.failUnload = false;
+    EXPECT_TRUE(screens->NavigateBack().Succeeded());
+}
+
+TEST_F(UiNavigationTests, TeardownUnloadsFromTheTopWithoutReopeningTheHud)
+{
+    ASSERT_TRUE(screens->ShowScreen(menu).Succeeded());
+    ASSERT_TRUE(screens->ShowScreen(dialog).Succeeded());
+    const auto count = backend.showCount;
+    const std::vector expected{screens->LoadedDocument(dialog), screens->LoadedDocument(menu),
+                               screens->LoadedDocument(hud)};
+    screens->UnloadAll();
+    EXPECT_EQ(backend.unloaded, expected);
+    EXPECT_EQ(backend.showCount, count);
+    EXPECT_TRUE(backend.documents.empty());
+}
+
+TEST_F(UiNavigationTests, RejectsContradictoryPoliciesAndRetiredDocumentEvents)
+{
+    auto screen = MakeDescriptor("plain");
+    screen.modal = true;
+    screen.overlay = SagaUI::UiOverlayPolicy::Persistent;
+    EXPECT_EQ(screens->RegisterScreen(screen).code, SagaUI::UiScreenDiagnosticCode::InvalidPresentation);
+    screen.modal = false;
+    screen.overlay = SagaUI::UiOverlayPolicy::None;
+    ASSERT_TRUE(screens->RegisterScreen(screen).Succeeded());
+    const auto& id = screen.screenId;
+    const auto old = screens->ShowScreen(id).document;
+    ASSERT_TRUE(screens->AcceptsEvent(id, old));
+    ASSERT_TRUE(screens->HideScreen(id).Succeeded());
+    EXPECT_FALSE(screens->AcceptsEvent(id, old));
+    ASSERT_TRUE(screens->UnloadScreen(id).Succeeded());
+    ASSERT_TRUE(screens->ShowScreen(id).Succeeded());
+    EXPECT_FALSE(screens->AcceptsEvent(id, old));
 }

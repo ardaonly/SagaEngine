@@ -32,6 +32,9 @@ namespace
         return false;
     }
 
+    if (binding.actionType == UiActionType::NavigateBack)
+        return !binding.targetScreenId.IsSet();
+
     if (binding.actionType != UiActionType::EmitNamedAction &&
         !binding.targetScreenId.IsSet())
     {
@@ -170,6 +173,10 @@ public:
                 event,
                 binding,
                 &IUiScreenManager::HideScreen);
+        case UiActionType::NavigateBack:
+            return FinishScreenAction(event, binding, screenManager_.NavigateBack());
+        case UiActionType::ReturnToMenu:
+            return FinishScreenAction(event, binding, screenManager_.ReturnToMenu(binding.targetScreenId));
         case UiActionType::ToggleScreen:
             return DispatchToggleScreen(event, binding);
         case UiActionType::EmitNamedAction:
@@ -246,8 +253,12 @@ private:
                 binding.targetScreenId));
         }
 
-        const UiScreenOperationResult screenResult =
-            (screenManager_.*operation)(binding.targetScreenId);
+        return FinishScreenAction(event, binding, (screenManager_.*operation)(binding.targetScreenId));
+    }
+
+    UiActionDispatchResult FinishScreenAction(const UiEvent& event,
+        const UiActionBinding& binding, const UiScreenOperationResult& screenResult)
+    {
         if (!screenResult.Succeeded())
         {
             return AddDiagnostic(MakeResult(
@@ -289,30 +300,10 @@ private:
                 binding.targetScreenId));
         }
 
-        const UiScreenOperationResult screenResult =
-            screen->visible
-                ? screenManager_.HideScreen(binding.targetScreenId)
-                : screenManager_.ShowScreen(binding.targetScreenId);
-        if (!screenResult.Succeeded())
-        {
-            return AddDiagnostic(MakeResult(
-                UiActionDiagnosticCode::ScreenOperationFailed,
-                screenResult.severity,
-                screenResult.message,
-                event,
-                binding.actionId,
-                binding.actionType,
-                binding.targetScreenId));
-        }
-
-        return MakeResult(
-            UiActionDiagnosticCode::None,
-            UiDiagnosticSeverity::Info,
-            {},
-            event,
-            binding.actionId,
-            binding.actionType,
-            binding.targetScreenId);
+        const bool requested = screen->visible || screen->state == UiScreenState::Suspended;
+        return FinishScreenAction(event, binding, requested
+            ? screenManager_.HideScreen(binding.targetScreenId)
+            : screenManager_.ShowScreen(binding.targetScreenId));
     }
 
     [[nodiscard]] UiActionDispatchResult AddDiagnostic(

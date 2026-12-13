@@ -32,6 +32,7 @@ enum class UiScreenState : std::uint8_t
     Registered,
     LoadedHidden,
     Visible,
+    Suspended, ///< A requested gameplay overlay is covered by the modal stack.
 };
 
 /// Stable screen manager diagnostic codes.
@@ -46,6 +47,9 @@ enum class UiScreenDiagnosticCode : std::uint8_t
     BackendLoadFailed,
     BackendOperationFailed,
     InvalidStateTransition,
+    InvalidPresentation,
+    BackBlocked,
+    NotInMenuStack,
 };
 
 /// Result of one screen manager operation.
@@ -64,6 +68,14 @@ struct UiScreenOperationResult
     }
 };
 
+/// Passive displays never become input owners or participate in back navigation.
+enum class UiOverlayPolicy : std::uint8_t
+{
+    None = 0,
+    Persistent,   ///< Stays visible with or without a menu.
+    GameplayOnly, ///< Suspended while any modal is open. Explicit hide cancels restoration.
+};
+
 /// Runtime screen registration descriptor.
 struct UiScreenDescriptor
 {
@@ -72,6 +84,8 @@ struct UiScreenDescriptor
     UiScreenLoadPolicy loadPolicy = UiScreenLoadPolicy::Manual;
     bool showOnLoad = false;
     bool modal = false; ///< An open menu captures input until dismissed.
+    UiOverlayPolicy overlay = UiOverlayPolicy::None;
+    bool dismissOnBack = true; ///< A dialog may require an explicit CloseScreen action.
 };
 
 /// Snapshot row for one registered screen.
@@ -84,6 +98,9 @@ struct UiScreenSnapshotEntry
     bool documentHandleValid = false;
     bool visible = false;
     std::size_t diagnosticCount = 0;
+    UiOverlayPolicy overlay = UiOverlayPolicy::None;
+    bool modal = false;
+    bool dismissOnBack = true;
 };
 
 /// Backend-neutral screen manager snapshot.
@@ -91,6 +108,7 @@ struct UiScreenSnapshot
 {
     std::vector<UiScreenSnapshotEntry> screens;
     std::size_t diagnosticCount = 0;
+    std::vector<UiScreenId> menuStack; ///< Bottom to top, independent of the live stack.
 };
 
 /// Owns runtime UI screen registration and backend document handles.
@@ -125,6 +143,12 @@ public:
 
     /// Open modal screens in presentation order. The last screen owns input.
     [[nodiscard]] virtual std::span<const UiScreenId> MenuStack() const noexcept = 0;
+
+    /// Pop the top menu, respecting its dismissal policy.
+    [[nodiscard]] virtual UiScreenOperationResult NavigateBack() = 0;
+
+    /// Reveal an existing ancestor. Check the entire route before closing any menu.
+    [[nodiscard]] virtual UiScreenOperationResult ReturnToMenu(const UiScreenId& target) = 0;
 
     /// Resolve event ownership before dispatch, including events queued before dismissal.
     [[nodiscard]] virtual bool AcceptsEvent(const UiScreenId& source,

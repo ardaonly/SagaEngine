@@ -119,7 +119,7 @@ public:
         if (!metrics_->Drawable()) return false;
         preview_.Refresh(*metrics_);
         request.viewport = preview_.viewport;
-        for (const char* id : {"stage", "hud", "menu", "input", "contrast", "alternate"})
+        for (const char* id : {"stage", "hud", "menu", "input", "controls", "contrast", "alternate"})
         {
             const auto path = std::filesystem::path("/ui") / (std::string(id) + ".rml");
             request.verifiedDocuments.emplace(id, path);
@@ -127,8 +127,12 @@ public:
             UI::UiScreenDescriptor screen;
             screen.screenId = UI::UiScreenId::FromString(id);
             screen.documentId = UI::UiDocumentId::FromContent(id);
-            screen.modal = screen.screenId.value == "menu" || screen.screenId.value == "input";
-            if (screen.screenId.value == "stage")
+            const auto& name = screen.screenId.value;
+            screen.modal = name == "menu" || name == "input" || name == "controls";
+            if (!screen.modal)
+                screen.overlay = name == "hud" ? UI::UiOverlayPolicy::GameplayOnly
+                                               : UI::UiOverlayPolicy::Persistent;
+            if (name == "stage" || name == "hud")
             {
                 screen.loadPolicy = UI::UiScreenLoadPolicy::Preload;
                 screen.showOnLoad = true;
@@ -146,8 +150,10 @@ public:
         using Action = UI::UiActionType;
         using Event = UI::UiEventType;
         if (!Bind("menu", "open", Event::Click, Action::OpenScreen, "input") ||
-            !Bind("menu", "close", Event::Click, Action::CloseScreen, "menu") ||
-            !Bind("input", "back", Event::Click, Action::CloseScreen, "input") ||
+            !Bind("menu", "close", Event::Click, Action::NavigateBack, "") ||
+            !Bind("input", "back", Event::Click, Action::NavigateBack, "") ||
+            !Bind("controls", "back", Event::Click, Action::NavigateBack, "") ||
+            !Bind("controls", "pause", Event::Click, Action::ReturnToMenu, "menu") ||
             !Bind("input", "theme", Event::Click, Action::EmitNamedAction, "") ||
             !Bind("input", "contrast", Event::Click, Action::EmitNamedAction, "") ||
             !Bind("input", "text", Event::TextChanged, Action::EmitNamedAction, ""))
@@ -155,7 +161,6 @@ public:
         if (!input_) return false;
         if (!ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu")).Succeeded())
             return false;
-        menuDepth_ = ui_->Screens().MenuStack().size();
         ui_->Update(0);
         return true;
     }
@@ -174,14 +179,20 @@ public:
         options.focused = active;
         options.hostMouse = input_->mouseCaptured;
         options.hostKeyboard = input_->keyboardCaptured;
+        options.navigateBackOnEscape = true;
         options.shortcut = [this](Input::KeyCode key)
         {
             if (key == Input::KeyCode::F1) return true; // Host HUD toggle.
+            const auto stack = ui_->Screens().MenuStack();
+            if (key == Input::KeyCode::F3 && !stack.empty())
+            {
+                if (stack.back().value == "controls") (void)ui_->NavigateBack();
+                else (void)ui_->Screens().ShowScreen(UI::UiScreenId::FromString("controls"));
+                return true;
+            }
+            if (key == Input::KeyCode::Escape && !stack.empty()) return false;
             if (key != Input::KeyCode::F2 && key != Input::KeyCode::Escape) return false;
-            if (ui_->Screens().MenuStack().empty())
-                (void)ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu"));
-            else if (key == Input::KeyCode::Escape)
-                (void)ui_->NavigateBack();
+            if (stack.empty()) (void)ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu"));
             return true;
         };
         const auto& routed = ui_->RouteInputFrame(input_->frame, options);
@@ -225,16 +236,11 @@ public:
                 }
             }
         }
-        const auto stack = ui_->Screens().MenuStack();
-        const bool settings = !stack.empty() && stack.back().value == "input";
-        if (stack.size() != menuDepth_)
+        const auto settings = ui_->Screens().LoadedDocument(UI::UiScreenId::FromString("input"));
+        if (settings != settingsDocument_)
         {
-            menuDepth_ = stack.size();
-            const auto hud = UI::UiScreenId::FromString("hud");
-            if (stack.empty()) (void)ui_->Screens().ShowScreen(hud);
-            else if (hudVisible_) (void)ui_->Screens().HideScreen(hud);
-            hudVisible_ = stack.empty();
-            if (settings) UpdateThemeLabel();
+            settingsDocument_ = settings;
+            if (UI::IsValid(settings)) UpdateThemeLabel();
         }
         delta_ = dt;
     }
@@ -265,6 +271,10 @@ public:
         {
             if (preview_.InspectingInput())
             {
+                Swiss::Section("Menu stack");
+                if (stack.empty()) ImGui::TextDisabled("Gameplay");
+                for (std::size_t i = 0; i < stack.size(); ++i)
+                    Swiss::Metric(stack[i].value.c_str(), "%s", i + 1 == stack.size() ? "Active" : "Covered");
                 preview_.ShowInput(*ui_);
                 Swiss::Metric("Keyboard", "%s", keyboard_);
                 Swiss::Metric("Mouse", "%s", mouse_);
@@ -278,8 +288,9 @@ public:
             {
                 if (preview_.ChooseDarkTheme(dark_)) SetDark(!dark_);
                 Swiss::Metric("Screen", "%s", menu.empty() ? "HUD" :
-                              menu == "input" ? "Settings" : "Pause");
+                              menu == "input" ? "Settings" : menu == "controls" ? "Controls" : "Pause");
                 preview_.ShowViewport(*metrics_);
+                if (!menu.empty()) ImGui::TextDisabled("F3   Controls");
             }
             preview_.ShowGuides(*ui_, menu);
         }
@@ -289,7 +300,7 @@ public:
     void OnShutdown() override
     {
         input_ = nullptr;
-        menuDepth_ = 0;
+        settingsDocument_ = UI::UiDocumentHandle::kInvalid;
         focused_ = nullptr;
         backdrop_.reset();
         ui_.reset();
@@ -350,12 +361,11 @@ private:
     bool contrast_ = false;
     bool alternate_ = false;
     bool solid_ = true;
-    bool hudVisible_ = false;
     float delta_ = 0;
     const bool* focused_ = nullptr;
     const char* keyboard_ = "-";
     const char* mouse_ = "-";
-    std::size_t menuDepth_ = 0;
+    UI::UiDocumentHandle settingsDocument_ = UI::UiDocumentHandle::kInvalid;
     bool rendered_ = true;
 };
 SAGA_SANDBOX_REGISTER_SCENARIO(RmlUiScenario);

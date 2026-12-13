@@ -3,6 +3,12 @@
 .hud { z-index: 3; pointer-events: none; }
 .menu { z-index: 4; }
 .settings { z-index: 5; }
+.controls.settings { z-index: 6; background-color: #e7e8ea; }
+.controls.saga-dark { background-color: #15171b; }
+.binding { display: block; padding: 9dp 0; border-bottom: 1dp #d0d2d6; }
+.saga-dark .binding { border-bottom-color: #383a40; }
+.shortcut { display: inline-block; width: 80dp; font-weight: bold; color: #194fdc; }
+.saga-dark .shortcut { color: #97b6ff; }
 .panel {
     box-sizing: border-box; position: absolute; top: 27%; right: 16%;
     width: 42%; max-width: 512dp; max-height: 65%; overflow: auto;
@@ -51,6 +57,8 @@
     .heading { margin: 8dp 0 20dp; }
     .pause { top: 5dp; height: 26dp; }
     .settings .eyebrow { display: none; }
+    .binding { padding: 5dp 0; }
+    .shortcut { width: 64dp; }
     .label { margin-bottom: 4dp; }
     button, input, .settings button, .settings input { padding: 8dp 12dp; }
     input { margin-bottom: 12dp; }

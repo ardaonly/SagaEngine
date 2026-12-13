@@ -280,11 +280,21 @@ const UiInputFrameResult& UiInputStream::Route(UiRuntimeContext& ui, IUiBackend&
         if (sample.type == Type::MouseButton) press = &buttons_[static_cast<std::size_t>(event.mouseButton)];
         const bool host = sample.type == Type::Key || sample.type == Type::Text
             ? options.hostKeyboard : options.hostMouse;
-        if (event.type == UiInputEventType::Key && !host && event.pressed && !event.repeat &&
-            options.shortcut && options.shortcut(event.key))
+        const bool initialKey = event.type == UiInputEventType::Key && !host &&
+                                event.pressed && !event.repeat;
+        const bool shortcut = initialKey && options.shortcut && options.shortcut(event.key);
+        const bool back = initialKey && !shortcut && options.navigateBackOnEscape &&
+                          event.key == Input::KeyCode::Escape && !ui.Screens().MenuStack().empty();
+        if (shortcut || back)
         {
             press->owner = Owner::Suppressed;
-            ++result_.hostEvents;
+            if (back)
+            {
+                const auto result = ui.Screens().NavigateBack();
+                if (result.severity == UiDiagnosticSeverity::Error) ++result_.dispatchFailures;
+                ++result_.uiEvents;
+            }
+            else ++result_.hostEvents;
             Dispatch(ui);
             ui.Update(0);
             Reconcile(backend, router.CaptureState(), options, time);
