@@ -8,17 +8,17 @@
 # few seconds with a fixed seed, so a crash found earlier stays fixed. The
 # Deep checks workflow runs them much longer under AddressSanitizer.
 
-set(SAGA_FUZZ_TARGETS
-    NetworkPacketFuzz
-    RpcCodecFuzz
-    SnapshotWireFuzz
-    GameplayCommandFuzz
-)
-
-foreach(_fuzz IN LISTS SAGA_FUZZ_TARGETS)
+set(SAGA_FUZZ_TARGETS)
+foreach(_source IN ITEMS
+        NetworkPacketFuzz.cpp
+        RpcCodecFuzz.cpp
+        SnapshotWireFuzz.cpp
+        GameplayCommandFuzz.cpp)
+    get_filename_component(_fuzz "${_source}" NAME_WE)
+    list(APPEND SAGA_FUZZ_TARGETS ${_fuzz})
     add_executable(${_fuzz}
         "${SAGA_ROOT}/Tests/Fuzz/FuzzDriver.cpp"
-        "${SAGA_ROOT}/Tests/Fuzz/${_fuzz}.cpp")
+        "${SAGA_ROOT}/Tests/Fuzz/${_source}")
     saga_apply_compiler_flags(${_fuzz})
     target_link_libraries(${_fuzz} PRIVATE SagaEngine)
     set_target_properties(${_fuzz} PROPERTIES FOLDER "Tests/Fuzz")

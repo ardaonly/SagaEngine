@@ -51,6 +51,34 @@ bool HasComponent(const SagaEditor::SceneEntityReadModel& entity, const std::str
         [&](const auto& component) { return component.type == type; });
 }
 
+/// Presses Play, lets the game run for half a second once it is up, presses
+/// Stop, and returns how the session ended.
+SagaEditor::RuntimeProcessSnapshot PlayBriefly(SagaEditor::EditorDocumentWorkspace& workspace,
+                                               const std::string& sessionId)
+{
+    SagaEditor::RuntimeProcessLaunchRequest request;
+    request.playSessionId = sessionId;
+    request.runtimeExecutable = BuildBin("SagaRuntime");
+    request.headless = true;
+    request.startupTimeout = std::chrono::seconds(60);
+    request.runtimeTimeout = std::chrono::seconds(60);
+    SagaEditor::RuntimeProcessController controller;
+    if (!controller.Start(workspace, request)) return controller.Snapshot();
+
+    using State = SagaEditor::RuntimePlayState;
+    const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+    for (auto state = controller.Snapshot().state;
+         (state == State::Preparing || state == State::Starting) &&
+         std::chrono::steady_clock::now() < giveUp;
+         state = controller.Snapshot().state)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (controller.Snapshot().state == State::Running)
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    controller.Stop();
+    controller.Shutdown();
+    return controller.Snapshot();
+}
+
 std::string FirstDiagnostic(const std::vector<SagaEditor::DocumentDiagnostic>& diagnostics)
 {
     return diagnostics.empty() ? std::string{}
@@ -139,31 +167,13 @@ TEST(CreatorJourneyTests, SceneBuiltOnDayOneReopensUnchangedAndPlays)
         ASSERT_TRUE(workspace.SaveAll());
     }
 
-    SagaEditor::RuntimeProcessController controller;
-    SagaEditor::RuntimeProcessLaunchRequest request;
-    request.playSessionId = "creator-day-two";
-    request.runtimeExecutable = BuildBin("SagaRuntime");
-    request.headless = true;
-    request.startupTimeout = std::chrono::seconds(60);
-    request.runtimeTimeout = std::chrono::seconds(60);
-    ASSERT_TRUE(controller.Start(workspace, request));
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
-    while ((controller.Snapshot().state == SagaEditor::RuntimePlayState::Preparing ||
-            controller.Snapshot().state == SagaEditor::RuntimePlayState::Starting) &&
-           std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    ASSERT_EQ(controller.Snapshot().state, SagaEditor::RuntimePlayState::Running)
-        << controller.Snapshot().diagnosticCode << ": " << controller.Snapshot().message;
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    controller.Stop();
-    controller.Shutdown();
-    const auto snapshot = controller.Snapshot();
-    ASSERT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Completed)
-        << snapshot.diagnosticCode << ": " << snapshot.message;
-    ASSERT_TRUE(snapshot.runtimeResult.has_value());
-    EXPECT_TRUE(snapshot.runtimeResult->Successful());
-    EXPECT_TRUE(snapshot.runtimeResult->runtimeDiagnostics.empty());
-    EXPECT_GT(snapshot.runtimeResult->framesExecuted, 1u);
+    const auto played = PlayBriefly(workspace, "creator-day-two");
+    ASSERT_EQ(played.state, SagaEditor::RuntimePlayState::Completed)
+        << played.diagnosticCode << ": " << played.message;
+    ASSERT_TRUE(played.runtimeResult.has_value());
+    EXPECT_TRUE(played.runtimeResult->Successful());
+    EXPECT_TRUE(played.runtimeResult->runtimeDiagnostics.empty());
+    EXPECT_GT(played.runtimeResult->framesExecuted, 1u);
 
     workspace.Close();
     std::error_code ignored;
