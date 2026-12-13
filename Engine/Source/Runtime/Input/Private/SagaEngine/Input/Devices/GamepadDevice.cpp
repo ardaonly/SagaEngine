@@ -33,7 +33,7 @@ void GamepadDevice::ConsumeFrame(const RawInputFrame& frame)
     // Reconnecting a device in the same poll must not revive earlier buttons.
     using Type = RawInputFrame::DesktopEvent::Type;
     auto& pad = m_state.gamepad;
-    Detail::VisitOrdered(frame, [&](Type type, size_t index)
+    VisitOrderedInputEvents(frame, [&](Type type, size_t index)
     {
         if (type == Type::GamepadConnection)
         {

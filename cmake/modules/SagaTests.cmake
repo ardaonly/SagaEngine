@@ -39,6 +39,10 @@ function(saga_setup_tests)
 
     include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests/SagaEvidenceTestTargets.cmake")
 
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests/SagaFuzzTargets.cmake")
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests/SagaPerfTargets.cmake")
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/tests/SagaHeaderChecks.cmake")
+
     include("${SAGA_ROOT}/cmake/testing/SagaTestSuites.cmake")
     saga_register_local_test_suites()
 

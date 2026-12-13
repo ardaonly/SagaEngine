@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file Hierarchy.cpp
+/// @brief World-owned parent links and local-to-world transform composition.
+
+#include "SagaEngine/ECS/WorldState.h"
+#include "SagaEngine/ECS/Components/TransformComponent.h"
+
+#include <cmath>
+
+namespace SagaEngine::ECS {
+
+EntityHandle WorldState::Parent(EntityHandle child) const noexcept
+{
+    if (!IsValid(child)) return {};
+    const auto it = m_parents.find(child.id);
+    return it == m_parents.end() ? EntityHandle{} : Resolve(it->second);
+}
+
+std::vector<EntityHandle> WorldState::Children(EntityHandle parent) const
+{
+    std::vector<EntityHandle> result;
+    if (!IsValid(parent)) return result;
+    if (const auto it = m_children.find(parent.id); it != m_children.end())
+    {
+        result.reserve(it->second.size());
+        for (const auto child : it->second)
+            result.push_back(Resolve(child));
+    }
+    return result;
+}
+
+void WorldState::Unlink(EntityId child)
+{
+    const auto it = m_parents.find(child);
+    if (it == m_parents.end()) return;
+    auto siblings = m_children.find(it->second);
+    siblings->second.erase(child);
+    if (siblings->second.empty()) m_children.erase(siblings);
+    m_parents.erase(it);
+}
+
+bool WorldState::SetParent(EntityHandle child, EntityHandle parent, ReparentMode mode)
+{
+    if (!IsValid(parent) || !IsValid(child) || child == parent) return false;
+    if (m_children.contains(child.id))
+        for (auto ancestor = parent; ancestor.IsValid(); ancestor = Parent(ancestor))
+            if (ancestor == child) return false;
+    return ChangeParent(child, parent.id, mode);
+}
+
+bool WorldState::ClearParent(EntityHandle child, ReparentMode mode)
+{
+    return IsValid(child) && ChangeParent(child, INVALID_ENTITY_ID, mode);
+}
+
+bool WorldState::ChangeParent(EntityHandle child, EntityId parent, ReparentMode mode)
+{
+    const auto previous = Parent(child).id;
+    if (previous == parent) return true;
+
+    TransformComponent* local = nullptr;
+    Math::Transform adjusted;
+    if (mode == ReparentMode::KeepWorld)
+    {
+        local = GetComponent<TransformComponent>(child);
+        if (!local) return false;
+        adjusted = *WorldTransform(child);
+        if (parent != INVALID_ENTITY_ID)
+        {
+            const auto basis = *WorldTransform(Resolve(parent));
+            const auto position = basis.InverseTransformPoint(adjusted.position);
+            if (!position) return false;
+            adjusted.position = *position;
+            adjusted.rotation = basis.rotation.Conjugate() * adjusted.rotation;
+            adjusted.scale = {adjusted.scale.x / basis.scale.x, adjusted.scale.y / basis.scale.y,
+                              adjusted.scale.z / basis.scale.z};
+        }
+        const auto finite = [](const Math::Vec3& v) {
+            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        };
+        const auto& q = adjusted.rotation;
+        if (!finite(adjusted.position) || !finite(adjusted.scale) || !std::isfinite(q.x) ||
+            !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w))
+            return false;
+    }
+
+    if (parent == INVALID_ENTITY_ID)
+        Unlink(child.id);
+    else
+    {
+        auto& children = m_children[parent];
+        children.insert(child.id);
+        try
+        {
+            m_parents.insert_or_assign(child.id, parent);
+        }
+        catch (...)
+        {
+            children.erase(child.id);
+            if (children.empty()) m_children.erase(parent);
+            throw;
+        }
+        if (previous != INVALID_ENTITY_ID)
+        {
+            auto& old = m_children.at(previous);
+            old.erase(child.id);
+            if (old.empty()) m_children.erase(previous);
+        }
+    }
+    if (local)
+    {
+        local->transform = adjusted;
+        local->MarkAllDirty();
+        MarkModified<TransformComponent>(child);
+    }
+    return true;
+}
+
+bool WorldState::DestroySubtree(EntityHandle root)
+{
+    if (!IsValid(root)) return false;
+    std::vector<EntityId> ids{root.id};
+    for (std::size_t i = 0; i < ids.size(); ++i)
+    {
+        const auto it = m_children.find(ids[i]);
+        if (it != m_children.end())
+            ids.insert(ids.end(), it->second.begin(), it->second.end());
+    }
+    for (auto it = ids.rbegin(); it != ids.rend(); ++it)
+        DestroyEntity(*it);
+    return true;
+}
+
+Math::Transform WorldState::LocalOrIdentity(EntityId id) const
+{
+    const auto* component = GetComponent<TransformComponent>(id);
+    return component ? component->transform : Math::Transform::Identity();
+}
+
+std::optional<Math::Transform> WorldState::WorldTransform(EntityHandle entity) const
+{
+    if (!IsValid(entity)) return std::nullopt;
+    if (!m_parents.contains(entity.id)) return LocalOrIdentity(entity.id);
+    std::vector<EntityId> path;
+    for (auto node = entity; node.IsValid(); node = Parent(node))
+        path.push_back(node.id);
+
+    auto value = LocalOrIdentity(path.back());
+    for (auto it = path.rbegin() + 1; it != path.rend(); ++it)
+        value = value.CombineWith(LocalOrIdentity(*it));
+    return value;
+}
+
+std::unordered_map<EntityId, Math::Transform> WorldState::WorldTransforms() const
+{
+    // scripts can edit the local transform directly so dont keep this across frames
+    std::unordered_map<EntityId, Math::Transform> result;
+    result.reserve(m_alive.size());
+    std::vector<EntityId> pending;
+    for (const auto id : m_alive)
+    {
+        if (m_parents.contains(id)) continue;
+        result.emplace(id, LocalOrIdentity(id));
+        if (m_children.contains(id)) pending.push_back(id);
+    }
+    while (!pending.empty())
+    {
+        const auto id = pending.back();
+        pending.pop_back();
+        const auto& parent = result.at(id);
+        for (const auto child : m_children.at(id))
+        {
+            result.emplace(child, parent.CombineWith(LocalOrIdentity(child)));
+            if (m_children.contains(child)) pending.push_back(child);
+        }
+    }
+    return result;
+}
+
+} // namespace SagaEngine::ECS

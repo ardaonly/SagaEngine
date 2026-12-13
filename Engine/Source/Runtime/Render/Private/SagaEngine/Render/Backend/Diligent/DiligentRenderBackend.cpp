@@ -8,6 +8,44 @@
 namespace SagaEngine::Render::Backend
 {
 
+namespace
+{
+
+[[nodiscard]] Quality::RenderAdapterClass ToAdapterClass(Diligent::ADAPTER_TYPE type) noexcept
+{
+    switch (type)
+    {
+    case Diligent::ADAPTER_TYPE_DISCRETE:
+        return Quality::RenderAdapterClass::Discrete;
+    case Diligent::ADAPTER_TYPE_INTEGRATED:
+        return Quality::RenderAdapterClass::Integrated;
+    case Diligent::ADAPTER_TYPE_SOFTWARE:
+        return Quality::RenderAdapterClass::Software;
+    default:
+        return Quality::RenderAdapterClass::Unknown;
+    }
+}
+
+/// Clamps `requested` against the device (when one exists) and frees the
+/// GPU resources of any group that is now off.
+void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettings& requested)
+{
+    Quality::RenderQualityLimits limits{};
+    if (impl.runtime && impl.runtime->IsInitialized() && impl.runtime->Device())
+        limits.maxTexture2DSize =
+            impl.runtime->Device()->GetAdapterInfo().Texture.MaxTexture2DDimension;
+
+    auto& report = impl.quality;
+    report.requested = requested;
+    report.adjustments = Quality::kRenderQualityUnchanged;
+    report.applied = Quality::ClampRenderQualitySettings(requested, limits, report.adjustments);
+
+    if (!report.applied.shadows.enabled)
+        impl.shadow = {};
+}
+
+} // namespace
+
 std::string_view ToString(GraphicsBackendAPI api) noexcept
 {
     switch (api)
@@ -106,6 +144,16 @@ bool DiligentRenderBackend::Initialize(const SwapchainDesc& desc)
         return rollback();
     }
 
+    // ── Quality ──────────────────────────────────────────────────────
+    {
+        const auto& adapter = m_Impl->runtime->Device()->GetAdapterInfo();
+        m_Impl->quality.adapter = ToAdapterClass(adapter.Type);
+        m_Impl->quality.recommended = Quality::RecommendRenderQualityPreset(
+            m_Impl->quality.adapter);
+        // Settings chosen before Initialize now meet the real device limits.
+        ApplyQuality(*m_Impl, m_Impl->quality.requested);
+    }
+
     LOG_CAT_INFO(Render, "Diligent render backend ready");
     m_Impl->rendererInitialized = true;
     return true;
@@ -138,6 +186,7 @@ void DiligentRenderBackend::Shutdown()
     m_Impl->textureCache.clear();
     m_Impl->frameCapture.Reset();
     m_Impl->shadow = {};
+    m_Impl->shadowFallback = {};
     m_Impl->hdrTarget = {};
     m_Impl->boneCB.Release();
     m_Impl->frameCB.Release();
@@ -171,6 +220,18 @@ void DiligentRenderBackend::OnResize(std::uint32_t width, std::uint32_t height)
         (void)m_Impl->overlayRenderer.ReconfigureFrameSlots(
             newFrameSlotCount);
     }
+}
+
+// ─── Quality ─────────────────────────────────────────────────────────
+
+void DiligentRenderBackend::SetQualitySettings(const Quality::RenderQualitySettings& settings)
+{
+    ApplyQuality(*m_Impl, settings);
+}
+
+Quality::RenderQualityReport DiligentRenderBackend::QualityReport() const
+{
+    return m_Impl->quality;
 }
 
 // ─── Resource upload ─────────────────────────────────────────────────

@@ -6,6 +6,7 @@
 
 #include "SagaEngine/Graphics/Core/GraphicsTypes.h"
 #include "SagaEngine/Graphics/Bindings/GraphicsBindingTypes.h"
+#include "SagaEngine/Graphics/Commands/GraphicsCommandList.h"
 #include "SagaEngine/Graphics/Descs/ResourceDescs.h"
 #include "SagaEngine/Graphics/Handles/GraphicsHandle.h"
 
@@ -65,6 +66,29 @@ enum class GraphicsResourceFailure : std::uint8_t
     InvalidBindingSetDesc,
     UnsupportedBindingContract,
 };
+
+enum class GraphicsSubmitFailure : std::uint8_t
+{
+    None = 0,
+    BackendNotInitialized,
+    FrameNotOpen,
+    ListNotClosed,
+    UnknownResource,
+    InvalidRenderTarget,
+    BindingResolveFailed,
+    /// A draw's inline constants do not match its binding set's layout.
+    ConstantsMismatch,
+    /// The frame's inline constants need more than kMaxGraphicsFrameConstantBytes.
+    ConstantUploadOverflow,
+    /// The backend could not get GPU memory for the frame's constants.
+    ConstantUploadFailed,
+};
+
+/// Upper bound of inline constant memory in one frame. Each SetConstants call
+/// takes its size rounded up to kGraphicsConstantUploadAlignment.
+inline constexpr std::uint64_t kMaxGraphicsFrameConstantBytes =
+    16ull * 1024ull * 1024ull;
+inline constexpr std::uint64_t kGraphicsConstantUploadAlignment = 256u;
 
 enum class RenderQualityPreset : std::uint8_t
 {
@@ -205,6 +229,16 @@ struct GraphicsDataView
                : RenderCapabilityFallback::DisabledUnsupported;
 }
 
+/// Size of an image in pixels.
+struct GraphicsExtent
+{
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+
+    [[nodiscard]] friend constexpr bool operator==(
+        const GraphicsExtent&, const GraphicsExtent&) noexcept = default;
+};
+
 class IGraphicsBackend
 {
 public:
@@ -253,6 +287,20 @@ public:
 
     virtual void BeginFrame() = 0;
     virtual void EndFrame() = 0;
+
+    /// Handle naming the current swapchain image, or an invalid handle when
+    /// the backend has no swapchain. See SwapchainTextureHandle().
+    [[nodiscard]] virtual TextureHandle GetSwapchainTexture() const noexcept = 0;
+    /// Size of the current swapchain image, or 0 x 0 when
+    /// GetSwapchainTexture() is invalid. Changes after Resize().
+    [[nodiscard]] virtual GraphicsExtent GetSwapchainExtent() const noexcept = 0;
+
+    /// Replays a closed command list on the frame opened by BeginFrame, in
+    /// recording order. The whole list is checked before any work is issued:
+    /// on failure nothing runs and GetLastSubmitFailure() says why.
+    [[nodiscard]] virtual bool Submit(const GraphicsCommandList& commands) = 0;
+    [[nodiscard]] virtual GraphicsSubmitFailure
+    GetLastSubmitFailure() const noexcept = 0;
 
     [[nodiscard]] virtual RenderBackendStatus GetStatus() const noexcept = 0;
     [[nodiscard]] virtual RenderBackendCapabilities
@@ -325,6 +373,12 @@ public:
     void BeginFrame() override;
     void EndFrame() override;
 
+    [[nodiscard]] TextureHandle GetSwapchainTexture() const noexcept override;
+    [[nodiscard]] GraphicsExtent GetSwapchainExtent() const noexcept override;
+    [[nodiscard]] bool Submit(const GraphicsCommandList& commands) override;
+    [[nodiscard]] GraphicsSubmitFailure GetLastSubmitFailure()
+        const noexcept override;
+
     [[nodiscard]] RenderBackendStatus GetStatus() const noexcept override;
     [[nodiscard]] RenderBackendCapabilities GetCapabilities()
         const noexcept override;
@@ -358,10 +412,26 @@ public:
         SamplerHandle handle) const noexcept;
     [[nodiscard]] std::uint32_t Width() const noexcept;
     [[nodiscard]] std::uint32_t Height() const noexcept;
+    [[nodiscard]] std::uint64_t GetSubmittedListCountForTesting()
+        const noexcept;
+    [[nodiscard]] std::uint64_t GetSubmittedDrawCountForTesting()
+        const noexcept;
 
 private:
     struct Impl;
     std::unique_ptr<Impl> m_Impl;
+    GraphicsSubmitFailure m_LastSubmitFailure = GraphicsSubmitFailure::None;
+    std::uint64_t m_SubmittedListCount = 0;
+    std::uint64_t m_SubmittedDrawCount = 0;
 };
+
+/// Checks that a list is closed, that every texture, pipeline, binding set
+/// and buffer it names is live on @p backend, that every draw has exactly the
+/// inline constants its binding set's layout declares, and that the list's
+/// constants fit kMaxGraphicsFrameConstantBytes. Backends without native work
+/// use it as their whole submit check; native backends run it before resolving.
+[[nodiscard]] GraphicsSubmitFailure ValidateCommandListResources(
+    const GraphicsCommandList& commands,
+    const IGraphicsBackend& backend);
 
 } // namespace SagaEngine::Graphics

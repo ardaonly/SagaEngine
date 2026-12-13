@@ -319,6 +319,35 @@ TEST(RuntimeScriptSessionTests, DestroyingAParentDestroysItsChildren)
     EXPECT_TRUE(world.Handle("tree").IsValid());
 }
 
+TEST(RuntimeTriggerSessionTests, TriggerFollowsParentMotionAndLiveDetach)
+{
+    Play::RuntimeSceneArtifact scene;
+    Play::RuntimeSceneEntity zone;
+    zone.entityId = "zone";
+    zone.parentEntityId = "lift";
+    zone.triggerVolume.emplace().acceptedCategory = "player";
+    Play::RuntimeSceneEntity player;
+    player.entityId = "player";
+    player.triggerParticipant.emplace().category = "player";
+    player.transform.position[0] = 10.0;
+    scene.entities = {zone, player, {.entityId = "lift"}};
+    RuntimeWorld world(scene);
+    AcceptingNamedActionTarget target;
+    Play::ScriptEventBindingDispatcher dispatcher(target);
+    ASSERT_TRUE(dispatcher.Build(scene).empty());
+    RuntimeTriggerSession triggers(world, dispatcher);
+    ASSERT_TRUE(triggers.Tick().empty());
+    EXPECT_EQ(triggers.OverlapCount(), 0u);
+    ASSERT_TRUE(world.Script().SetPosition(world.Handle("lift"), {10, 0, 0}).Succeeded());
+    EXPECT_FLOAT_EQ(world.WorldTransforms().at(0).position.x, 10);
+    ASSERT_TRUE(triggers.Tick().empty());
+    EXPECT_EQ(triggers.OverlapCount(), 1u);
+    ASSERT_TRUE(world.Script().ClearParent(world.Handle("zone")));
+    EXPECT_FLOAT_EQ(world.WorldTransforms().at(0).position.x, 0);
+    ASSERT_TRUE(triggers.Tick().empty());
+    EXPECT_EQ(triggers.OverlapCount(), 0u);
+}
+
 TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)
 {
     class Recorder final : public Play::INamedActionTarget
@@ -368,6 +397,46 @@ TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)
         "TriggerEnter", "TriggerExit", "TriggerEnter", "TriggerEnter"}));
 }
 
+TEST(RuntimeGameplaySessionTests, FixedStepRunsPhysicsBeforeEventsAndTriggersAfterEvents)
+{
+    Play::RuntimeSceneArtifact scene;
+    Play::RuntimeSceneEntity zone;
+    zone.entityId = "zone";
+    zone.triggerVolume.emplace().acceptedCategory = "player";
+    zone.transform.position[0] = 10.0;
+    Play::RuntimeSceneEntity player;
+    player.entityId = "player";
+    player.triggerParticipant.emplace().category = "player";
+    Play::RuntimeSceneEntity floor;
+    floor.entityId = "floor";
+    floor.collider.emplace();
+    scene.entities = {zone, player, floor};
+    RuntimeWorld world(scene);
+    RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
+    AcceptingNamedActionTarget target;
+    Play::ScriptEventBindingDispatcher dispatcher(target);
+    ASSERT_TRUE(dispatcher.Build(scene).empty());
+    RuntimeTriggerSession triggers(world, dispatcher);
+    SagaRuntimeApp::RuntimePhysicsSession physics(world);
+    bool delivered = false;
+    const auto observer = world.Script().State().Observers().Observe<SagaEngine::ECS::TransformComponent>(
+        SagaEngine::ECS::ComponentEvent::Modified, [&](auto) {
+            EXPECT_EQ(physics.BodyCount(), 1u);
+            EXPECT_EQ(triggers.OverlapCount(), 0u);
+            delivered = true;
+        });
+    ASSERT_NE(observer, 0u);
+    RuntimeGameplaySession session(world, input, triggers, [&](double dt) {
+        EXPECT_DOUBLE_EQ(dt, 1.0 / 60.0);
+        EXPECT_EQ(physics.BodyCount(), 0u);
+        return world.Script().SetPosition(world.Handle("zone"), {}).Succeeded();
+    }, [] { return RuntimeGameplayOwnershipCounters{}; }, &physics);
+    ASSERT_TRUE(session.AdvanceFrame());
+    EXPECT_TRUE(delivered);
+    EXPECT_EQ(triggers.OverlapCount(), 1u);
+    EXPECT_EQ(session.TickCount(), 1u);
+}
+
 TEST(RuntimeGameplaySessionTests, InputEdgesSurviveZeroTicksAndExpireDuringCatchUp)
 {
     RuntimeWorld world({});
@@ -380,7 +449,7 @@ TEST(RuntimeGameplaySessionTests, InputEdgesSurviveZeroTicksAndExpireDuringCatch
     using State = SagaEngine::Scripting::ScriptLogicalInputState;
     const auto read = [&](State state) { return input.Query(context, "Use", state).value; };
     std::vector<int> samples;
-    RuntimeGameplaySession session(input, triggers, [&](double)
+    RuntimeGameplaySession session(world, input, triggers, [&](double)
     {
         samples.push_back((read(State::Pressed) ? 1 : 0) | (read(State::Held) ? 2 : 0) |
                           (read(State::Released) ? 4 : 0));
@@ -401,6 +470,17 @@ TEST(RuntimeGameplaySessionTests, InputEdgesSurviveZeroTicksAndExpireDuringCatch
     session.Reset();
     ASSERT_TRUE(session.AdvanceFrame());
     EXPECT_EQ(samples.back(), 0);
+
+    Play::RuntimeInputMapArtifact map;
+    map.actions.push_back({"Use", "Use", "Gameplay", {{"Keyboard", "E", "E", "Keyboard E"}}});
+    ASSERT_TRUE(input.Configure(map));
+    unsigned sends = 0;
+    ASSERT_TRUE(input.ConnectInput({"", "", {{"Use", SagaEngine::Input::kButtonInteract}}}, 1,
+        [&](auto) { ++sends; return true; }));
+    ASSERT_TRUE(session.Advance(1.0 / 120));
+    EXPECT_EQ(sends, 0u);
+    ASSERT_TRUE(session.Advance(5.0 / 120));
+    EXPECT_EQ(sends, 3u);
 }
 
 TEST(RuntimeGameplaySessionTests, LiveOwnershipQueryIsNotAConstructorSnapshot)
@@ -416,7 +496,7 @@ TEST(RuntimeGameplaySessionTests, LiveOwnershipQueryIsNotAConstructorSnapshot)
         .triggerBindings = 3,
         .stateKeys = 4,
         .pendingCollectibleRespawns = 5};
-    RuntimeGameplaySession session(input, triggers,
+    RuntimeGameplaySession session(world, input, triggers,
         [](double) { return true; },
         [&] { return ownerState; });
 
@@ -745,6 +825,381 @@ TEST(RuntimeScriptSessionTests, ContextPolicyIsScopedToBehaviorNameAndOperation)
     EXPECT_EQ(port.Poll({}, false, "Confirm").Presses(), std::vector<std::string>{"Confirm"});
 }
 
+namespace
+{
+using ProfileOperation = RuntimeScriptInputPort::ProfileOp;
+using ProfileStatus = RuntimeScriptInputPort::ProfileStatus;
+
+Play::RuntimeInputMapArtifact ProfileMap()
+{
+    Play::RuntimeInputMapArtifact map;
+    map.contexts = {{"Menu", 50, false, true}};
+    map.actions = {
+        {"Use", "Use", "Gameplay", {{"Keyboard", "E", "Use E", "Keyboard E"},
+            {"Gamepad", "South", "A", "Gamepad South"}, {"Mouse", "Left", "LMB", "Mouse Left"}}},
+        {"Jump", "Jump", "Gameplay", {{"Keyboard", "Space", "Space", "Keyboard Space"}}},
+        {"Move", "Move", "Gameplay", {{"Keyboard", "W", "W", "Keyboard W", "PositiveY"},
+            {"Keyboard", "S", "S", "Keyboard S", "NegativeY"},
+            {"Gamepad", "LeftStick", "LS", "Gamepad LeftStick", "", 0.25f}}, "", true, "Axis2D"},
+        {"Throttle", "Throttle", "Gameplay", {{"Gamepad", "RightTrigger", "RT", "Gamepad RT"}}, "", true, "Axis1D"},
+        {"Confirm", "Confirm", "Gameplay", {{"Keyboard", "Q", "Q", "Keyboard Q"}}, "Menu"}};
+    map.interactions = {{"QuickUse", "Tap", {"Use"}, 200}, {"LongUse", "Hold", {"Use"}, 200}};
+    return map;
+}
+}
+
+TEST(RuntimeInputProfileTests, TouchBindingsDriveZoneCommandsAndReplayWithoutMouseEmulation)
+{
+    using namespace SagaEngine::Input;
+    Play::RuntimeInputMapArtifact map;
+    map.actions = {
+        {"Jump", "Jump", "Gameplay", {{"Touch", "Tap", "Tap", "Touch Tap"}}},
+        {"Move", "Move", "Gameplay", {{"Touch", "Drag", "Drag", "Touch Drag", "", 0.f}}, "", true, "Axis2D"}};
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(map));
+    std::vector<InputCommand> sent;
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {{"Jump", kButtonJump}}}, 7, [&](auto frame) {
+        InputCommand cmd{};
+        if (InputCommandSerializer::Deserialize(frame.subspan(8), cmd) !=
+            InputCommandSerializer::DeserializeResult::Ok) return false;
+        sent.push_back(cmd);
+        return true;
+    }));
+    ASSERT_TRUE(port.StartInputRecording());
+    RawInputFrame raw;
+    raw.touches = {{5, 0, TouchPhase::Down, .1f, .1f, 1, 50}, {5, 0, TouchPhase::Up, .1f, .1f, 0, 60}};
+    raw.frameTimestampUs = 70;
+    EXPECT_EQ(port.Poll(raw, false, "").PreferredDevice(), "Touch");
+    port.StepNetworkInput(60);
+    raw.touches = {{5, 1, TouchPhase::Down, .1f, .1f, 1, 90}, {5, 1, TouchPhase::Move, .4f, .1f, 1, 100}};
+    raw.frameTimestampUs = 110;
+    port.Poll(raw, false, "");
+    port.StepNetworkInput(60);
+    port.Poll({}, true, "");
+    port.StepNetworkInput(60);
+    ASSERT_EQ(sent.size(), 3u);
+    EXPECT_EQ(sent[0].buttons, kButtonJump);
+    EXPECT_EQ(sent[1].buttons, 0u);
+    EXPECT_EQ(sent[1].moveX, kFixedScale);
+    EXPECT_EQ(sent[2].moveX, 0);
+    auto capture = port.TakeInputRecording();
+    ASSERT_TRUE(capture);
+    ASSERT_EQ(capture->Play(*port.CommandStream(), 60), ReplayResult::Ok);
+    for (const auto& original : sent)
+    {
+        const auto next = capture->Next();
+        ASSERT_TRUE(next);
+        EXPECT_EQ(ZoneInputFrames::Encode(*next), ZoneInputFrames::Encode(original));
+    }
+}
+
+TEST(RuntimeInputProfileTests, NetworkStreamFollowsRebindAndIgnoresCaptureFocusLossAndInjection)
+{
+    using namespace SagaEngine::Input;
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    std::vector<InputCommand> sent;
+    const auto send = [&](std::span<const std::uint8_t> frame) {
+        InputCommand command{};
+        if (InputCommandSerializer::Deserialize(frame.subspan(8), command) !=
+            InputCommandSerializer::DeserializeResult::Ok) return false;
+        sent.push_back(command);
+        return true;
+    };
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {{"QuickUse", kButtonInteract}}}, 20, send));
+    ASSERT_EQ(port.Profile(ProfileOperation::Rebind, "Use", "Keyboard", "E", "R").status, ProfileStatus::Ok);
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::R, true, false, {}, 100}, {KeyCode::R, false, false, {}, 200},
+                {KeyCode::W, true, false, {}, 300}};
+    raw.frameTimestampUs = 350;
+    port.Poll(raw, false, "");
+    port.StepNetworkInput(60);
+    port.StepNetworkInput(60);
+    ASSERT_EQ(sent.size(), 2u);
+    EXPECT_EQ(sent[0].simulationTick, 20u);
+    EXPECT_EQ(sent[0].clientTimeUs, 350u);
+    EXPECT_TRUE(HasButton(sent[0], kButtonInteract));
+    EXPECT_EQ(sent[1].buttons, 0u);
+    EXPECT_EQ(sent[1].moveY, kFixedScale);
+    port.Profile(ProfileOperation::BeginCapture, "Use", "Keyboard", "E");
+    raw.keys = {{KeyCode::Q, true, false, {}, 400}};
+    port.Poll(raw, false, "");
+    port.StepNetworkInput(60);
+    port.Poll({}, false, "Use");
+    port.StepNetworkInput(60);
+    port.Poll({}, true, "");
+    port.StepNetworkInput(60);
+    ASSERT_EQ(sent.size(), 5u);
+    for (size_t n = 2; n < sent.size(); ++n)
+    {
+        EXPECT_EQ(sent[n].buttons, 0u);
+        EXPECT_EQ(sent[n].moveY, 0);
+    }
+    EXPECT_TRUE(port.ReceiveInputAck(ZoneInputFrames::Acknowledge(5, 24)));
+    EXPECT_EQ(port.CommandStream()->History().GetUnackedCount(), 0u);
+    port.DisconnectInput();
+    port.StepNetworkInput(60);
+    EXPECT_EQ(sent.size(), 5u);
+    sent.clear();
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {}}, 100, send, 64));
+    for (int i = 0; i < 60; ++i) port.StepNetworkInput(60);
+    ASSERT_EQ(sent.size(), 64u);
+    EXPECT_EQ(sent.back().simulationTick, 163u);
+}
+
+TEST(RuntimeInputProfileTests, RecordsResolvedZoneTicksAcrossRebindResamplingAndSendRetries)
+{
+    using namespace SagaEngine::Input;
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    ASSERT_FALSE(port.StartInputRecording());
+    std::vector<ZoneInputFrames::Command> sent;
+    bool blocked = true;
+    ASSERT_TRUE(port.ConnectInput({"Move", "", {{"QuickUse", kButtonInteract}}}, 90,
+        [&](std::span<const uint8_t> frame) {
+            if (blocked || frame.size() != ZoneInputFrames::Command{}.size()) return false;
+            sent.emplace_back();
+            std::copy(frame.begin(), frame.end(), sent.back().begin());
+            return true;
+        }, 64));
+    ASSERT_TRUE(port.StartInputRecording());
+    EXPECT_FALSE(port.StartInputRecording());
+    ASSERT_EQ(port.Profile(ProfileOperation::Rebind, "Use", "Keyboard", "E", "R").status, ProfileStatus::Ok);
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::R, true, false, {}, 100}, {KeyCode::R, false, false, {}, 200},
+                {KeyCode::W, true, false, {}, 300}};
+    raw.frameTimestampUs = 400;
+    port.Poll(raw, false, "");
+    port.StepNetworkInput(60);
+    ASSERT_TRUE(sent.empty());
+    ASSERT_EQ(port.Recording()->Commands().size(), 1u);
+    blocked = false;
+    port.Poll({}, true, "");
+    for (int i = 1; i < 60; ++i) port.StepNetworkInput(60);
+    ASSERT_EQ(sent.size(), 64u);
+    ASSERT_TRUE(port.ReceiveInputAck(ZoneInputFrames::Acknowledge(64, 153)));
+    auto recording = port.TakeInputRecording();
+    ASSERT_TRUE(recording);
+    EXPECT_FALSE(port.Recording());
+    ASSERT_EQ(recording->Commands().size(), sent.size());
+    EXPECT_TRUE(HasButton(recording->Commands().front(), kButtonInteract));
+    EXPECT_EQ(recording->Commands().front().moveY, kFixedScale);
+    EXPECT_EQ(recording->Commands()[1].moveY, 0);
+    ASSERT_EQ(recording->Play(*port.CommandStream(), 64), ReplayResult::Ok);
+    port.DisconnectInput();
+    for (const auto& frame : sent)
+    {
+        const auto command = recording->Next();
+        ASSERT_TRUE(command);
+        EXPECT_EQ(ZoneInputFrames::Encode(*command), frame);
+    }
+    EXPECT_EQ(recording->Mode(), ReplayMode::Finished);
+}
+
+TEST(RuntimeInputProfileTests, ReloadsActiveProfileAndRestoresAuthoredLabelsBySlot)
+{
+    using Op = ProfileOperation;
+    ScopedFiles files;
+    const auto file = files.Root() / "nested" / "profiles.json";
+    auto map = ProfileMap();
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(map, file));
+    ASSERT_EQ(port.Profile(Op::Select, {}, {}, {}, "Player 2").status, ProfileStatus::Ok);
+    ASSERT_EQ(port.Profile(Op::Rebind, "Use", "Keyboard", "E", "Q").status, ProfileStatus::Ok);
+    EXPECT_EQ(port.EffectiveMap().actions.front().bindings.front().displayLabel, "Q");
+    EXPECT_EQ(map.actions.front().bindings.front().displayLabel, "Use E");
+    ASSERT_EQ(port.Profile(Op::Rebind, "Use", "Keyboard", "E", "R").status, ProfileStatus::Ok);
+    ASSERT_EQ(port.Profile(Op::Rebind, "Move", "Keyboard", "W", "Z").status, ProfileStatus::Ok);
+    std::swap(map.actions[2].bindings[0], map.actions[2].bindings[1]);
+    RuntimeScriptInputPort loaded({});
+    ASSERT_TRUE(loaded.Configure(map, file));
+    EXPECT_EQ(loaded.Profile(Op::Active).value, "Player 2");
+    EXPECT_EQ(loaded.Profile(Op::Binding, "Use", "Keyboard", "E").value, "R");
+    EXPECT_EQ(loaded.EffectiveMap().actions[2].bindings[1].control, "Z");
+    EXPECT_EQ(loaded.Profile(Op::Select, {}, {}, {}, "Default").status, ProfileStatus::Ok);
+    EXPECT_EQ(loaded.Profile(Op::Binding, "Use", "Keyboard", "E").value, "E");
+    EXPECT_EQ(loaded.Profile(Op::Select, {}, {}, {}, "Player 2").status, ProfileStatus::Ok);
+    EXPECT_EQ(loaded.Profile(Op::ResetBinding, "Use", "Keyboard", "E").status, ProfileStatus::Ok);
+    EXPECT_EQ(loaded.EffectiveMap().actions.front().bindings.front().displayLabel, "Use E");
+    EXPECT_EQ(loaded.Profile(Op::Binding, "Move", "Keyboard", "W").value, "Z");
+    EXPECT_EQ(loaded.Profile(Op::ResetProfile).status, ProfileStatus::Ok);
+    ASSERT_TRUE(port.Configure(map, file));
+    EXPECT_EQ(port.Profile(Op::Binding, "Move", "Keyboard", "W").value, "W");
+}
+
+TEST(RuntimeInputProfileTests, RejectsConflictsAndBadSlotsWithoutPublishingOrSaving)
+{
+    using Op = ProfileOperation;
+    ScopedFiles files;
+    const auto file = files.Root() / "profiles.json";
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap(), file));
+    const auto revision = port.BindingRevision();
+    EXPECT_EQ(port.Profile(Op::Select, {}, {}, {}, "../game").status, ProfileStatus::InvalidProfile);
+    EXPECT_EQ(port.Profile(Op::Rebind, "QuickUse", "Keyboard", "E", "R").status, ProfileStatus::UnknownBinding);
+    EXPECT_EQ(port.Profile(Op::Rebind, "Use", "Keyboard", "E", "Space").status, ProfileStatus::Conflict);
+    EXPECT_EQ(port.Profile(Op::Rebind, "Use", "Keyboard", "E", "W").status, ProfileStatus::Conflict);
+    EXPECT_EQ(port.Profile(Op::Rebind, "Move", "Keyboard", "W", "S").status, ProfileStatus::Conflict);
+    EXPECT_EQ(port.Profile(Op::Rebind, "Use", "Keyboard", "E", "South").status, ProfileStatus::InvalidControl);
+    EXPECT_EQ(port.Profile(Op::Rebind, "Throttle", "Gamepad", "RightTrigger", "LeftX").status,
+              ProfileStatus::InvalidControl);
+    EXPECT_EQ(port.BindingRevision(), revision);
+    EXPECT_FALSE(std::filesystem::exists(file));
+    EXPECT_EQ(port.Profile(Op::Binding, "Use", "Keyboard", "E").value, "E");
+}
+
+TEST(RuntimeInputProfileTests, HeldControlsDoNotTransferOrCompleteOldInteractions)
+{
+    using namespace SagaEngine::Input;
+    using Op = ProfileOperation;
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::E, true, false, {}, 1000}, {KeyCode::R, true, false, {}, 2000}};
+    const auto& current = port.Poll(raw, false, "");
+    ASSERT_TRUE(current.Held().contains("Use"));
+    ASSERT_EQ(port.Profile(Op::Rebind, "Use", "Keyboard", "E", "R").status, ProfileStatus::Ok);
+    EXPECT_TRUE(current.Held().contains("Use"));
+    const auto& next = port.Poll({}, false, "");
+    EXPECT_TRUE(next.Released().contains("Use"));
+    EXPECT_TRUE(next.Presses().empty());
+    EXPECT_TRUE(next.Held().empty());
+    raw.keys = {{KeyCode::R, false, false, {}, 3000}, {KeyCode::E, false, false, {}, 4000}};
+    EXPECT_TRUE(port.Poll(raw, false, "").Presses().empty());
+    raw.keys = {{KeyCode::R, true, false, {}, 5000}, {KeyCode::R, false, false, {}, 6000}};
+    EXPECT_EQ(port.Poll(raw, false, "").Presses(), (std::vector<std::string>{"Use", "QuickUse"}));
+}
+
+TEST(RuntimeInputProfileTests, CaptureConsumesTheFrameAndWaitsForRelease)
+{
+    using namespace SagaEngine::Input;
+    using Op = ProfileOperation;
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    ASSERT_EQ(port.Profile(Op::BeginCapture, "Use", "Keyboard", "E").status, ProfileStatus::Waiting);
+    EXPECT_EQ(port.Profile(Op::Select, {}, {}, {}, "B").status, ProfileStatus::Busy);
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::Q, true, true, {}, 1000}};
+    raw.mouseButtons = {{MouseButton::Left, true, 0, 0, 1, 2000}};
+    EXPECT_TRUE(port.Poll(raw, false, "Jump").Presses().empty());
+    EXPECT_EQ(port.Profile(Op::Status).status, ProfileStatus::Waiting);
+    raw.Clear();
+    raw.keys = {{KeyCode::R, true, false, {}, 3000}, {KeyCode::Space, true, false, {}, 4000}};
+    EXPECT_TRUE(port.Poll(raw, false, "").Presses().empty());
+    EXPECT_EQ(port.Profile(Op::Status).status, ProfileStatus::Ok);
+    EXPECT_EQ(port.Profile(Op::Binding, "Use", "Keyboard", "E").value, "R");
+    EXPECT_TRUE(port.Poll({}, false, "").Held().empty());
+    raw.keys = {{KeyCode::R, false, false, {}, 5000}, {KeyCode::R, true, false, {}, 6000}};
+    EXPECT_EQ(port.Poll(raw, false, "").Presses(), std::vector<std::string>{"Use"});
+    ASSERT_EQ(port.Profile(Op::BeginCapture, "Jump", "Keyboard", "Space").status, ProfileStatus::Waiting);
+    raw.keys = {{KeyCode::Escape, true, false, {}, 7000}};
+    EXPECT_TRUE(port.Poll(raw, false, "").Presses().empty());
+    EXPECT_EQ(port.Profile(Op::Status).status, ProfileStatus::Cancelled);
+    port.Profile(Op::BeginCapture, "Jump", "Keyboard", "Space");
+    port.Poll({}, true, "");
+    EXPECT_EQ(port.Profile(Op::Status).status, ProfileStatus::Cancelled);
+}
+
+TEST(RuntimeInputProfileTests, MouseAndPadCaptureAndAnalogProcessing)
+{
+    using namespace SagaEngine::Input;
+    using Op = ProfileOperation;
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    RawInputFrame raw;
+    port.Profile(Op::BeginCapture, "Use", "Mouse", "Left");
+    raw.mouseButtons = {{MouseButton::Right, true, 0, 0, 1, 1}};
+    port.Poll(raw, false, "");
+    EXPECT_EQ(port.Profile(Op::Binding, "Use", "Mouse", "Left").value, "Right");
+    port.Profile(Op::BeginCapture, "Use", "Gamepad", "South");
+    raw.Clear();
+    raw.gamepadButtons = {{7, GamepadButton::West, true, 2}};
+    port.Poll(raw, false, "");
+    EXPECT_EQ(port.Profile(Op::Binding, "Use", "Gamepad", "South").value, "West");
+    EXPECT_EQ(port.Profile(Op::BeginCapture, "Move", "Gamepad", "LeftStick").status,
+              ProfileStatus::InvalidControl);
+    ASSERT_EQ(port.Profile(Op::Rebind, "Move", "Gamepad", "LeftStick", "RightStick").status,
+              ProfileStatus::Ok);
+    raw.Clear();
+    raw.gamepadAxes = {{7, GamepadAxis::LeftX, 1.f, 3}, {7, GamepadAxis::RightX, 0.625f, 4}};
+    const auto value = port.Poll(raw, false, "").Axis("Move");
+    ASSERT_TRUE(value);
+    EXPECT_FLOAT_EQ(value->x, 0.5f);
+}
+
+TEST(RuntimeInputProfileTests, PreservesActiveExclusiveContextAcrossEdits)
+{
+    using Op = ProfileOperation;
+    using Context = RuntimeScriptInputPort::Operation;
+    RuntimeScriptInputPort port({}, {{"game", {{"Menu", {Context::Push, Context::Pop}}}}});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    SagaEngine::Scripting::ScriptStateContext caller{};
+    caller.behaviorId = "game";
+    ASSERT_TRUE(port.Context(caller, "Menu", Context::Push).value);
+    ASSERT_EQ(port.Profile(Op::Rebind, "Use", "Keyboard", "E", "Q").status, ProfileStatus::Ok);
+    EXPECT_EQ(port.Poll({}, false, "Use").Presses(), std::vector<std::string>{"Confirm"});
+    ASSERT_TRUE(port.Context(caller, "Menu", Context::Pop).value);
+    EXPECT_EQ(port.Poll({}, false, "Use").Presses(), (std::vector<std::string>{"Use", "QuickUse"}));
+}
+
+TEST(RuntimeInputProfileTests, CaptureSeesPhysicalKeysWhenUiFiltersGameplay)
+{
+    using namespace SagaEngine::Input;
+    using Op = ProfileOperation;
+    RuntimeScriptInputPort port({});
+    ASSERT_TRUE(port.Configure(ProfileMap()));
+    port.Profile(Op::BeginCapture, "Use", "Keyboard", "E");
+    ASSERT_TRUE(port.Capturing());
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::Space, true, false, {}, 100}};
+    EXPECT_TRUE(port.Poll({}, false, "", &raw).Presses().empty());
+    EXPECT_FALSE(port.Capturing());
+    EXPECT_EQ(port.Profile(Op::Status).status, ProfileStatus::Conflict);
+    EXPECT_EQ(port.Profile(Op::Binding, "Use", "Keyboard", "E").value, "E");
+    port.Profile(Op::BeginCapture, "Use", "Keyboard", "E");
+    raw.keys = {{KeyCode::Z, true, false, {}, 200}};
+    EXPECT_TRUE(port.Poll({}, false, "", &raw).Presses().empty());
+    EXPECT_EQ(port.Profile(Op::Binding, "Use", "Keyboard", "E").value, "Z");
+    EXPECT_TRUE(port.Poll({}, false, "").Held().empty());
+}
+
+TEST(RuntimeInputProfileTests, StaleSessionCannotOverwriteNewerSettings)
+{
+    using Op = ProfileOperation;
+    ScopedFiles files;
+    const auto file = files.Root() / "shared.json";
+    RuntimeScriptInputPort first({}), second({});
+    ASSERT_TRUE(first.Configure(ProfileMap(), file));
+    ASSERT_TRUE(second.Configure(ProfileMap(), file));
+    ASSERT_EQ(first.Profile(Op::Rebind, "Use", "Keyboard", "E", "Q").status, ProfileStatus::Ok);
+    EXPECT_EQ(second.Profile(Op::Rebind, "Use", "Keyboard", "E", "R").status, ProfileStatus::StorageError);
+    EXPECT_EQ(second.Profile(Op::Binding, "Use", "Keyboard", "E").value, "E");
+    ASSERT_TRUE(second.Configure(ProfileMap(), file));
+    EXPECT_EQ(second.Profile(Op::Binding, "Use", "Keyboard", "E").value, "Q");
+}
+
+TEST(RuntimeInputProfileTests, DamagedFilesAndWriteFailuresKeepAuthoredMap)
+{
+    using Op = ProfileOperation;
+    ScopedFiles files;
+    RuntimeScriptInputPort port({});
+    for (const std::string bytes : {"{", R"({"version":99,"profiles":{},"active":"Default"})",
+        R"({"version":1,"active":"Default","profiles":{"Default":[{"action":"Use","device":"Keyboard","original":"E","control":"Space"}]}})"})
+    {
+        auto file = files.Write("bad.json", bytes);
+        ASSERT_TRUE(port.Configure(ProfileMap(), file));
+        EXPECT_EQ(port.Profile(Op::Status).status, ProfileStatus::StorageError);
+        EXPECT_EQ(port.Profile(Op::ResetProfile).status, ProfileStatus::StorageError);
+        EXPECT_EQ(RuntimeLaunchSession::ReadFile(file), bytes);
+        EXPECT_EQ(port.Profile(Op::Binding, "Use", "Keyboard", "E").value, "E");
+    }
+    const auto parent = files.Root() / "blocked";
+    ASSERT_TRUE(port.Configure(ProfileMap(), parent / "profiles.json"));
+    files.Write("blocked", "ordinary file");
+    EXPECT_EQ(port.Profile(Op::Rebind, "Use", "Keyboard", "E", "R").status, ProfileStatus::StorageError);
+    EXPECT_EQ(port.Profile(Op::Binding, "Use", "Keyboard", "E").value, "E");
+}
+
 TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInteractions)
 {
     using namespace SagaRuntimeApp;
@@ -774,7 +1229,7 @@ TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInter
     RuntimePhysicsSession physics(world);
     RuntimePlayEvidence proof(artifacts, world);
     proof.Record(world, state, binding, artifacts.input);
-    RuntimeGameplaySession gameplay(input, triggers, [&](double)
+    RuntimeGameplaySession gameplay(world, input, triggers, [&](double)
     {
         using State = SagaEngine::Scripting::ScriptLogicalInputState;
         const bool tapped = gameplay.TickCount() == 0 || gameplay.TickCount() == 120;

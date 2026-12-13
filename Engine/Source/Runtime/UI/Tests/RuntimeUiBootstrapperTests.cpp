@@ -7,6 +7,7 @@
 #include "SagaEngine/UI/RuntimeUiBootstrapper.h"
 
 #include "SagaEngine/UI/UiBackendFactory.h"
+#include "SagaEngine/Input/Mapping/DigitalActionMap.h"
 
 #include <filesystem>
 #include <fstream>
@@ -112,6 +113,335 @@ protected:
     std::filesystem::path root;
     std::unique_ptr<SagaUI::UiRuntimeContext> ui;
 };
+
+namespace
+{
+namespace Device = SagaEngine::Input;
+using Frame = Device::RawInputFrame;
+using Key = Device::KeyCode;
+using Type = Frame::DesktopEvent::Type;
+
+void KeyEvent(Frame& raw, Key code, bool down, bool repeat = false)
+{
+    if (!raw.desktopOrder) raw.desktopOrder.emplace();
+    raw.desktopOrder->push_back({Type::Key, raw.keys.size()});
+    raw.keys.push_back({code, down, repeat, Device::ModifierFlags::None, 10});
+}
+
+void ButtonEvent(Frame& raw, bool down, int x = 20, int y = 20)
+{
+    if (!raw.desktopOrder) raw.desktopOrder.emplace();
+    raw.desktopOrder->push_back({Type::MouseButton, raw.mouseButtons.size()});
+    raw.mouseButtons.push_back({Device::MouseButton::Left, down, x, y, 1, 10});
+}
+} // namespace
+
+TEST_F(RuntimeMenuTests, RoutingKeepsExactOrderAndChangesOwnerInsideOnePoll)
+{
+    Bind("pause", SagaUI::UiActionType::CloseScreen, "pause");
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ui->Update(0);
+    Frame raw;
+    KeyEvent(raw, Key::A, true);
+    ButtonEvent(raw, true, 6, 6);
+    ButtonEvent(raw, false, 6, 6);
+    KeyEvent(raw, Key::A, false);
+    KeyEvent(raw, Key::Space, true);
+    KeyEvent(raw, Key::Space, false);
+    SagaUI::UiInputFrameOptions options;
+    options.mapping = SagaUI::UiViewportMapping::Fit({640, 360}, 320, 180, 640, 360);
+    const auto& routed = ui->RouteInputFrame(raw, options);
+    EXPECT_TRUE(ui->Screens().MenuStack().empty());
+    EXPECT_EQ(routed.dispatchFailures, 0u);
+    EXPECT_EQ(routed.uiEvents, 3u);
+    ASSERT_TRUE(routed.lastPointer);
+    EXPECT_EQ(routed.lastPointer->pixelX, 12);
+    EXPECT_EQ(routed.lastPointer->windowX, 6);
+    EXPECT_EQ(raw.mouseButtons[0].x, 6);
+    EXPECT_EQ(raw.keys.size(), 4u);
+    const auto& game = routed.gameplay;
+    ASSERT_EQ(game.keys.size(), 2u);
+    EXPECT_EQ(game.keys.front().code, Key::Space);
+    EXPECT_TRUE(game.keys.front().pressed);
+    EXPECT_FALSE(game.keys.back().pressed);
+    EXPECT_TRUE(game.mouseButtons.empty());
+    ASSERT_TRUE(game.desktopOrder);
+    ASSERT_EQ(game.desktopOrder->size(), 2u);
+    EXPECT_EQ(game.desktopOrder->back().index, 1u);
+}
+
+TEST_F(RuntimeMenuTests, TouchOwnershipSurvivesMenuCloseWithoutPromotingASecondFinger)
+{
+    using P = Device::TouchPhase;
+    Bind("pause", SagaUI::UiActionType::CloseScreen, "pause");
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ui->Update(0);
+    Frame raw;
+    raw.touches = {{1, 0, P::Down, .02f, .04f, 1, 10, 320, 180},
+                   {1, 2, P::Down, .5f, .5f, 1, 11, 320, 180},
+                   {1, 0, P::Up, .02f, .04f, 0, 12, 320, 180},
+                   {1, 2, P::Up, .5f, .5f, 0, 13, 320, 180}};
+    SagaUI::UiInputFrameOptions options;
+    options.mapping = SagaUI::UiViewportMapping::Fit({640, 360}, 320, 180, 640, 360);
+    const auto& routed = ui->RouteInputFrame(raw, options);
+    EXPECT_TRUE(ui->Screens().MenuStack().empty());
+    ASSERT_TRUE(routed.lastPointer);
+    EXPECT_EQ(routed.lastPointer->pixelX, 12);
+    EXPECT_EQ(routed.lastPointer->pixelY, 14);
+    EXPECT_TRUE(routed.gameplay.IsEmpty());
+    EXPECT_EQ(routed.uiEvents, 2u);
+}
+
+TEST_F(RuntimeMenuTests, ModalAndFocusLossCancelContactsWithoutCreatingGestures)
+{
+    using P = Device::TouchPhase;
+    Device::InputActionSet actions;
+    ASSERT_TRUE(actions.Bind("Down", Device::TouchButton::Contact));
+    ASSERT_TRUE(actions.Bind("Use", Device::TouchButton::Tap));
+    for (bool modal : {true, false})
+    {
+        Frame raw;
+        raw.touches = {{1, 0, P::Down, .5f, .5f, 1, 10, 640, 360}};
+        actions.Advance(ui->RouteInputFrame(raw).gameplay);
+        ASSERT_TRUE(actions.Held().contains("Down"));
+        raw.Clear();
+        SagaUI::UiInputFrameOptions options;
+        options.focused = modal;
+        if (modal) ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+        actions.Advance(ui->RouteInputFrame(raw, options).gameplay);
+        EXPECT_TRUE(actions.Released().contains("Down"));
+        EXPECT_TRUE(actions.Presses().empty());
+        EXPECT_EQ(actions.Touch().ContactCount(), 0u);
+        if (modal) ASSERT_TRUE(ui->NavigateBack());
+        raw.touches = {{1, 0, P::Up, .5f, .5f, 0, 20, 640, 360}};
+        EXPECT_TRUE(ui->RouteInputFrame(raw).gameplay.IsEmpty());
+    }
+}
+
+TEST_F(RuntimeMenuTests, ModalReleasesHeldActionOnceAndRequiresNewPress)
+{
+    Device::InputActionSet actions;
+    ASSERT_TRUE(actions.Bind("Jump", Key::Space));
+    Frame raw;
+    KeyEvent(raw, Key::Space, true);
+    actions.Advance(ui->RouteInputFrame(raw).gameplay);
+    ASSERT_TRUE(actions.Held().contains("Jump"));
+    raw.Clear();
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    actions.Advance(ui->RouteInputFrame(raw).gameplay);
+    EXPECT_TRUE(actions.Released().contains("Jump"));
+    EXPECT_TRUE(actions.Held().empty());
+    actions.Advance(ui->RouteInputFrame(raw).gameplay);
+    EXPECT_TRUE(actions.Released().empty());
+    ASSERT_TRUE(ui->NavigateBack());
+    KeyEvent(raw, Key::Space, true, true);
+    KeyEvent(raw, Key::Space, false);
+    EXPECT_TRUE(ui->RouteInputFrame(raw).gameplay.IsEmpty());
+    raw.Clear();
+    KeyEvent(raw, Key::Space, true);
+    actions.Advance(ui->RouteInputFrame(raw).gameplay);
+    EXPECT_TRUE(actions.Held().contains("Jump"));
+}
+
+TEST_F(RuntimeMenuTests, CaptureCancelsTapAndHoldWithoutAffectingOtherDevices)
+{
+    Device::InputActionSet actions;
+    ASSERT_TRUE(actions.Bind("Use", Key::E));
+    ASSERT_TRUE(actions.Bind("Fire", Device::MouseButton::Left));
+    ASSERT_TRUE(actions.Bind("Move", Device::GamepadButton::South));
+    ASSERT_TRUE(actions.BindInteraction("Quick", Device::InteractionType::Tap, {"Use"}, 200));
+    ASSERT_TRUE(actions.BindInteraction("Click", Device::InteractionType::Tap, {"Fire"}, 200));
+    ASSERT_TRUE(actions.BindInteraction("Charge", Device::InteractionType::Hold, {"Use"}, 200));
+    Frame raw;
+    KeyEvent(raw, Key::E, true);
+    ButtonEvent(raw, true);
+    raw.gamepadButtons.push_back({1, Device::GamepadButton::South, true, 10});
+    raw.desktopOrder->push_back({Type::GamepadButton, 0});
+    raw.frameTimestampUs = 10;
+    actions.Advance(ui->RouteInputFrame(raw).gameplay);
+    ASSERT_EQ(actions.Held().size(), 3u);
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    raw.Clear();
+    raw.frameTimestampUs = 50000;
+    actions.Advance(ui->RouteInputFrame(raw).gameplay);
+    EXPECT_TRUE(actions.Presses().empty());
+    EXPECT_TRUE(actions.Released().contains("Use"));
+    EXPECT_TRUE(actions.Released().contains("Fire"));
+    EXPECT_TRUE(actions.Held().contains("Move"));
+    raw.frameTimestampUs = 250000;
+    actions.Advance(ui->RouteInputFrame(raw).gameplay);
+    EXPECT_TRUE(actions.Presses().empty());
+    ASSERT_TRUE(ui->NavigateBack());
+    KeyEvent(raw, Key::E, true);
+    KeyEvent(raw, Key::E, false);
+    actions.Advance(ui->RouteInputFrame(raw).gameplay);
+    EXPECT_EQ(actions.Presses(), (std::vector<std::string>{"Use", "Quick"}));
+}
+
+TEST_F(RuntimeMenuTests, HostCaptureBeforeLatePollDoesNotFireOverdueHold)
+{
+    Device::InputActionSet actions;
+    ASSERT_TRUE(actions.Bind("Use", Key::E));
+    ASSERT_TRUE(actions.BindInteraction("Charge", Device::InteractionType::Hold, {"Use"}, 200));
+    Frame raw;
+    KeyEvent(raw, Key::E, true);
+    actions.Advance(ui->RouteInputFrame(raw).gameplay);
+    raw.Clear();
+    raw.frameTimestampUs = 500000;
+    SagaUI::UiInputFrameOptions options;
+    options.hostKeyboard = true;
+    actions.Advance(ui->RouteInputFrame(raw, options).gameplay);
+    EXPECT_TRUE(actions.Presses().empty());
+    EXPECT_TRUE(actions.Held().empty());
+    EXPECT_TRUE(actions.Released().contains("Use"));
+}
+
+TEST_F(RuntimeMenuTests, HostMouseCancelsDragAndCannotClickThroughOnRelease)
+{
+    Bind("pause", SagaUI::UiActionType::CloseScreen, "pause");
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ui->Update(0);
+    Frame raw;
+    ButtonEvent(raw, true);
+    (void)ui->RouteInputFrame(raw);
+    raw.Clear();
+    SagaUI::UiInputFrameOptions options;
+    options.hostMouse = true;
+    ButtonEvent(raw, false);
+    KeyEvent(raw, Key::A, true);
+    const auto& routed = ui->RouteInputFrame(raw, options);
+    EXPECT_TRUE(routed.gameplay.IsEmpty());
+    EXPECT_EQ(routed.uiEvents, 1u);
+    ASSERT_EQ(ui->Screens().MenuStack().size(), 1u);
+    raw.Clear();
+    ButtonEvent(raw, true);
+    ButtonEvent(raw, false);
+    (void)ui->RouteInputFrame(raw);
+    EXPECT_TRUE(ui->Screens().MenuStack().empty());
+}
+
+TEST_F(RuntimeMenuTests, HostKeyboardPrecedesShortcutsAndTextWithoutTakingMouse)
+{
+    Frame raw;
+    KeyEvent(raw, Key::Escape, true);
+    raw.text.push_back({"a", 10});
+    raw.desktopOrder->push_back({Type::Text, 0});
+    ButtonEvent(raw, true);
+    SagaUI::UiInputFrameOptions options;
+    options.hostKeyboard = true;
+    int shortcuts = 0;
+    options.shortcut = [&](Key) { ++shortcuts; return true; };
+    const auto& routed = ui->RouteInputFrame(raw, options);
+    EXPECT_FALSE(routed.wantsTextInput);
+    EXPECT_EQ(routed.hostEvents, 2u);
+    EXPECT_EQ(shortcuts, 0);
+    EXPECT_TRUE(routed.gameplay.text.empty());
+    EXPECT_TRUE(routed.gameplay.keys.empty());
+    EXPECT_EQ(routed.gameplay.mouseButtons.size(), 1u);
+    raw.Clear();
+    KeyEvent(raw, Key::Escape, false);
+    ButtonEvent(raw, false);
+    const auto& next = ui->RouteInputFrame(raw);
+    EXPECT_TRUE(next.gameplay.keys.empty());
+    EXPECT_EQ(next.gameplay.mouseButtons.size(), 1u);
+}
+
+TEST_F(RuntimeMenuTests, LostFocusDiscardsMixedPollAndResetsManualCapture)
+{
+    Frame raw;
+    KeyEvent(raw, Key::A, true);
+    ButtonEvent(raw, true);
+    (void)ui->RouteInputFrame(raw);
+    raw.Clear();
+    ui->InputRouter().SetCaptureState({true, true, true, {}});
+    KeyEvent(raw, Key::Space, true);
+    raw.text.push_back({"x", 10});
+    SagaUI::UiInputFrameOptions options;
+    options.focused = false;
+    const auto& routed = ui->RouteInputFrame(raw, options);
+    EXPECT_FALSE(routed.wantsTextInput);
+    EXPECT_FALSE(ui->InputRouter().CaptureState().HasAnyCapture());
+    ASSERT_EQ(routed.gameplay.keys.size(), 1u);
+    EXPECT_EQ(routed.gameplay.keys.front().code, Key::A);
+    EXPECT_FALSE(routed.gameplay.keys.front().pressed);
+    ASSERT_EQ(routed.gameplay.mouseButtons.size(), 1u);
+    EXPECT_FALSE(routed.gameplay.mouseButtons.front().pressed);
+    EXPECT_TRUE(routed.gameplay.text.empty());
+    raw.Clear();
+    KeyEvent(raw, Key::Space, true, true);
+    ButtonEvent(raw, false);
+    EXPECT_TRUE(ui->RouteInputFrame(raw).gameplay.IsEmpty());
+}
+
+TEST_F(RuntimeMenuTests, TextCompositionTracksEditableFocusInsteadOfModalVisibility)
+{
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ui->Update(0);
+    Frame raw;
+    raw.text.push_back({"x", 10});
+    const auto& button = ui->RouteInputFrame(raw);
+    EXPECT_FALSE(button.wantsTextInput);
+    EXPECT_TRUE(button.gameplay.text.empty());
+    std::ofstream(root / "UI/settings.rml") <<
+        "<rml><head/><body><input id='name' type='text' autofocus='autofocus'/></body></rml>";
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("settings")).Succeeded());
+    ui->Update(0);
+    raw.Clear();
+    EXPECT_TRUE(ui->RouteInputFrame(raw).wantsTextInput);
+    SagaUI::UiInputFrameOptions options;
+    options.hostKeyboard = true;
+    EXPECT_FALSE(ui->RouteInputFrame(raw, options).wantsTextInput);
+    options.hostKeyboard = false;
+    options.focused = false;
+    EXPECT_FALSE(ui->RouteInputFrame(raw, options).wantsTextInput);
+    EXPECT_TRUE(ui->RouteInputFrame(raw).wantsTextInput);
+    ASSERT_TRUE(ui->NavigateBack());
+    ui->Update(0);
+    EXPECT_FALSE(ui->RouteInputFrame(raw).wantsTextInput);
+}
+
+TEST_F(RuntimeMenuTests, PartialOrderKeepsControllerEventsAndOriginalGameplayCoordinates)
+{
+    Frame raw;
+    raw.frameIndex = 34;
+    raw.frameTimestampUs = 440;
+    KeyEvent(raw, Key::A, true);
+    raw.mouseMoves.push_back({17, 23, 2, 1, 9});
+    raw.gamepadButtons.push_back({1, Device::GamepadButton::South, true, 11});
+    raw.mouseScrolls.push_back({1, -2, true, 12});
+    raw.desktopOrder->push_back({Type::Key, 99});
+    SagaUI::UiInputFrameOptions options;
+    options.mapping = SagaUI::UiViewportMapping::Fit({640, 360}, 320, 180, 640, 360);
+    const auto& game = ui->RouteInputFrame(raw, options).gameplay;
+    EXPECT_EQ(game.frameIndex, 34u);
+    EXPECT_EQ(game.frameTimestampUs, 440u);
+    ASSERT_TRUE(game.desktopOrder);
+    ASSERT_EQ(game.desktopOrder->size(), 4u);
+    EXPECT_EQ(game.desktopOrder->front().type, Type::MouseMove);
+    EXPECT_EQ((*game.desktopOrder)[2].type, Type::GamepadButton);
+    ASSERT_EQ(game.gamepadButtons.size(), 1u);
+    ASSERT_EQ(game.mouseMoves.size(), 1u);
+    EXPECT_EQ(game.mouseMoves.front().absX, 17);
+    EXPECT_EQ(game.mouseMoves.front().relY, 1);
+    ASSERT_EQ(game.mouseScrolls.size(), 1u);
+    EXPECT_FLOAT_EQ(game.mouseScrolls.front().deltaY, -2);
+}
+
+TEST_F(RuntimeMenuTests, ClosingMenuDoesNotRestoreAnUnloadedCaptureOwner)
+{
+    const auto hud = Id("connect_screen");
+    SagaUI::UiInputCaptureState previous;
+    previous.mouseCaptured = true;
+    previous.focusedSurface.screenId = hud;
+    ui->InputRouter().SetCaptureState(previous);
+    ASSERT_TRUE(ui->InputRouter().CaptureState().mouseCaptured);
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ASSERT_TRUE(ui->Screens().UnloadScreen(hud).Succeeded());
+    ASSERT_TRUE(ui->Screens().ShowScreen(hud).Succeeded());
+    ASSERT_TRUE(ui->NavigateBack());
+    EXPECT_FALSE(ui->InputRouter().CaptureState().HasAnyCapture());
+    EXPECT_FALSE(ui->InputRouter().CaptureState().focusedSurface.IsSet());
+}
 
 TEST_F(RuntimeMenuTests, DensityChangeRelayoutsWithoutResizeAndMappedClickHitsOnce)
 {

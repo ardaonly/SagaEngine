@@ -14,6 +14,7 @@
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 #include "SagaEngine/ECS/StandardComponents.h"
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -93,25 +94,33 @@ ScriptEntityHandle WorldStateScriptWorld::AddEntity(std::string stableId, std::s
     auto [slot, inserted] = byStableId_.try_emplace(stableId, handle);
     if (!inserted && !Live(slot->second))
         slot->second = handle;
-    entities_.push_back({ecs, std::move(stableId), std::move(name), {}, false});
+    entities_.push_back({ecs, std::move(stableId), std::move(name)});
+    byEcsId_.insert_or_assign(ecs.id, handle);
     return handle;
 }
 
 bool WorldStateScriptWorld::SetParent(
-    const ScriptEntityHandle child, const ScriptEntityHandle parent)
+    const ScriptEntityHandle child, const ScriptEntityHandle parent, const ECS::ReparentMode mode)
 {
-    if (Live(child) == nullptr || Live(parent) == nullptr || child.value == parent.value)
-        return false;
-    for (auto ancestor = parent; ancestor.IsValid(); ancestor = Parent(ancestor))
-        if (ancestor.value == child.value) return false;
-    entities_[child.value - 1].parent = parent;
-    return true;
+    const auto c = EcsEntity(child);
+    const auto p = EcsEntity(parent);
+    return c && p && world_.SetParent(*c, *p, mode);
+}
+
+bool WorldStateScriptWorld::ClearParent(const ScriptEntityHandle child, const ECS::ReparentMode mode)
+{
+    const auto ecs = EcsEntity(child);
+    return ecs && world_.ClearParent(*ecs, mode);
 }
 
 ScriptEntityHandle WorldStateScriptWorld::Parent(const ScriptEntityHandle entity) const noexcept
 {
-    if (entity.value == 0 || entity.value > entities_.size()) return {};
-    return entities_[entity.value - 1].parent;
+    const auto* binding = Live(entity);
+    if (!binding) return {};
+    const auto parent = world_.Parent(binding->ecs);
+    const auto it = byEcsId_.find(parent.id);
+    if (it == byEcsId_.end() || EcsEntity(it->second) != parent) return {};
+    return it->second;
 }
 
 ScriptEntityHandle WorldStateScriptWorld::Find(const std::string_view stableId) const
@@ -143,7 +152,7 @@ const WorldStateScriptWorld::EntityBinding* WorldStateScriptWorld::Live(
 {
     if (entity.value == 0 || entity.value > entities_.size()) return nullptr;
     const auto& binding = entities_[entity.value - 1];
-    return !binding.destroyed && world_.IsValid(binding.ecs) ? &binding : nullptr;
+    return world_.IsValid(binding.ecs) ? &binding : nullptr;
 }
 
 std::optional<ECS::EntityHandle> WorldStateScriptWorld::EcsEntity(
@@ -156,6 +165,50 @@ std::optional<ECS::EntityHandle> WorldStateScriptWorld::EcsEntity(
 bool WorldStateScriptWorld::Exists(const ScriptEntityHandle entity) const
 {
     return Live(entity) != nullptr;
+}
+
+ScriptEntityPositionResult WorldStateScriptWorld::GetWorldPosition(ScriptEntityHandle entity) const
+{
+    const auto ecs = EcsEntity(entity);
+    if (!ecs || !world_.HasComponent<TransformComponent>(*ecs))
+        return InvalidEntity<ScriptEntityPositionResult>(entity, "GetWorldPosition");
+    const auto position = world_.WorldTransform(*ecs)->position;
+    ScriptEntityPositionResult result;
+    result.position = {position.x, position.y, position.z};
+    result.succeeded = true;
+    return result;
+}
+
+bool WorldStateScriptWorld::HasComponents(ScriptEntityHandle entity, int mask) const
+{
+    const auto ecs = EcsEntity(entity);
+    if (!ecs || !mask || (mask & ~ScriptAllComponents)) return false;
+    return (!(mask & ScriptTransform) || world_.HasComponent<TransformComponent>(*ecs)) &&
+           (!(mask & ScriptEntityState) || world_.HasComponent<EntityStateComponent>(*ecs)) &&
+           (!(mask & ScriptTint) || world_.HasComponent<TintComponent>(*ecs)) &&
+           (!(mask & ScriptDirectionalLight) || world_.HasComponent<DirectionalLightComponent>(*ecs)) &&
+           (!(mask & ScriptLocalLight) || world_.HasComponent<LocalLightComponent>(*ecs));
+}
+
+std::vector<ScriptEntityHandle> WorldStateScriptWorld::QueryComponents(int mask) const
+{
+    if (!mask || (mask & ~ScriptAllComponents)) return {};
+    std::vector<ECS::ComponentTypeId> required;
+    if (mask & ScriptTransform) required.push_back(TransformComponent::kTypeId);
+    if (mask & ScriptEntityState) required.push_back(EntityStateComponent::kTypeId);
+    if (mask & ScriptTint) required.push_back(TintComponent::kTypeId);
+    if (mask & ScriptDirectionalLight) required.push_back(DirectionalLightComponent::kTypeId);
+    if (mask & ScriptLocalLight) required.push_back(LocalLightComponent::kTypeId);
+
+    std::vector<ScriptEntityHandle> result;
+    for (auto id : world_.Query(required))
+    {
+        const auto it = byEcsId_.find(id);
+        if (it != byEcsId_.end() && Live(it->second)) result.push_back(it->second);
+    }
+    // native ids can be recycled but script handles stay in creation order
+    std::sort(result.begin(), result.end(), [](auto a, auto b) { return a.value < b.value; });
+    return result;
 }
 
 ScriptEntityCreateResult WorldStateScriptWorld::CreateEntity(const std::string& name)
@@ -185,7 +238,7 @@ ScriptEntityCreateResult WorldStateScriptWorld::CloneEntity(const ScriptEntityHa
         for (std::size_t index = 0; index < entities_.size(); ++index)
         {
             const ScriptEntityHandle child{index + 1};
-            if (entities_[index].parent.value == originals[next].value && Live(child) != nullptr)
+            if (Live(child) != nullptr && Parent(child).value == originals[next].value)
                 originals.push_back(child);
         }
 
@@ -233,20 +286,9 @@ ScriptEntityCreateResult WorldStateScriptWorld::FindEntity(const std::string& st
 
 ScriptHostOperationResult WorldStateScriptWorld::DestroyEntity(const ScriptEntityHandle entity)
 {
-    if (Live(entity) == nullptr) return InvalidEntity(entity, "DestroyEntity");
-    Destroy(static_cast<std::size_t>(entity.value - 1));
+    const auto ecs = EcsEntity(entity);
+    if (!ecs || !world_.DestroySubtree(*ecs)) return InvalidEntity(entity, "DestroyEntity");
     return Succeeded();
-}
-
-void WorldStateScriptWorld::Destroy(const std::size_t index)
-{
-    auto& binding = entities_[index];
-    if (binding.destroyed) return;
-    binding.destroyed = true;
-    (void)world_.DestroyEntity(binding.ecs);
-    // Children were added after or before their parent; check every entity.
-    for (std::size_t child = 0; child < entities_.size(); ++child)
-        if (entities_[child].parent.value == index + 1) Destroy(child);
 }
 
 // ── Transform ──────────────────────────────────────────────────────────────
@@ -257,9 +299,10 @@ ScriptHostOperationResult WorldStateScriptWorld::SetPosition(
     auto* transform = Get<TransformComponent>(entity);
     if (transform == nullptr) return InvalidEntity(entity, "SetPosition");
     if (!Finite(position)) return {};
-    transform->transform.position = {position.x, position.y, position.z};
-    transform->MarkPositionDirty();
-    return Succeeded();
+    auto next = *transform;
+    next.transform.position = {position.x, position.y, position.z};
+    next.MarkPositionDirty();
+    return Succeeded(Set(entity, next));
 }
 
 ScriptEntityPositionResult WorldStateScriptWorld::GetPosition(const ScriptEntityHandle entity) const
@@ -278,9 +321,10 @@ ScriptHostOperationResult WorldStateScriptWorld::SetRotation(
 {
     auto* transform = Get<TransformComponent>(entity);
     if (transform == nullptr) return InvalidEntity(entity, "SetRotation");
-    transform->transform.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
-    transform->MarkRotationDirty();
-    return Succeeded();
+    auto next = *transform;
+    next.transform.rotation = {rotation.x, rotation.y, rotation.z, rotation.w};
+    next.MarkRotationDirty();
+    return Succeeded(Set(entity, next));
 }
 
 ScriptEntityRotationResult WorldStateScriptWorld::GetRotation(const ScriptEntityHandle entity) const
@@ -299,9 +343,10 @@ ScriptHostOperationResult WorldStateScriptWorld::SetScale(
 {
     auto* transform = Get<TransformComponent>(entity);
     if (transform == nullptr) return InvalidEntity(entity, "SetScale");
-    transform->transform.scale = {scale.x, scale.y, scale.z};
-    transform->MarkScaleDirty();
-    return Succeeded();
+    auto next = *transform;
+    next.transform.scale = {scale.x, scale.y, scale.z};
+    next.MarkScaleDirty();
+    return Succeeded(Set(entity, next));
 }
 
 ScriptEntityVector3Result WorldStateScriptWorld::GetScale(const ScriptEntityHandle entity) const
@@ -322,8 +367,9 @@ ScriptHostOperationResult WorldStateScriptWorld::SetActive(
 {
     auto* state = Get<EntityStateComponent>(entity);
     if (state == nullptr) return InvalidEntity(entity, "SetActive");
-    state->active = active;
-    return Succeeded();
+    auto next = *state;
+    next.active = active;
+    return Succeeded(Set(entity, next));
 }
 
 ScriptStateBoolResult WorldStateScriptWorld::GetActive(const ScriptEntityHandle entity) const
@@ -341,8 +387,9 @@ ScriptHostOperationResult WorldStateScriptWorld::SetVisible(
 {
     auto* state = Get<EntityStateComponent>(entity);
     if (state == nullptr) return InvalidEntity(entity, "SetVisible");
-    state->visible = visible;
-    return Succeeded();
+    auto next = *state;
+    next.visible = visible;
+    return Succeeded(Set(entity, next));
 }
 
 ScriptStateBoolResult WorldStateScriptWorld::GetVisible(const ScriptEntityHandle entity) const
@@ -360,8 +407,9 @@ ScriptHostOperationResult WorldStateScriptWorld::SetColor(
 {
     auto* tint = Get<TintComponent>(entity);
     if (tint == nullptr) return InvalidEntity(entity, "SetColor");
-    tint->rgba = {color.r, color.g, color.b, color.a};
-    return Succeeded();
+    auto next = *tint;
+    next.rgba = {color.r, color.g, color.b, color.a};
+    return Succeeded(Set(entity, next));
 }
 
 ScriptEntityColorResult WorldStateScriptWorld::GetColor(const ScriptEntityHandle entity) const
@@ -486,21 +534,23 @@ ScriptHostOperationResult WorldStateScriptWorld::SetLight(
                 !std::isfinite(light.outerConeDegrees) || light.innerConeDegrees < 0.0F ||
                 light.outerConeDegrees <= light.innerConeDegrees ||
                 light.outerConeDegrees >= 180.0F)) return {};
-        local->color = {c.r, c.g, c.b};
-        local->intensity = light.intensity;
-        local->range = light.range;
-        if (local->spot)
+        auto next = *local;
+        next.color = {c.r, c.g, c.b};
+        next.intensity = light.intensity;
+        next.range = light.range;
+        if (next.spot)
         {
-            local->innerConeDegrees = light.innerConeDegrees;
-            local->outerConeDegrees = light.outerConeDegrees;
+            next.innerConeDegrees = light.innerConeDegrees;
+            next.outerConeDegrees = light.outerConeDegrees;
         }
-        return Succeeded();
+        return Succeeded(Set(entity, next));
     }
     if (auto* directional = Get<DirectionalLightComponent>(entity))
     {
-        directional->color = {c.r, c.g, c.b};
-        directional->intensity = light.intensity;
-        return Succeeded();
+        auto next = *directional;
+        next.color = {c.r, c.g, c.b};
+        next.intensity = light.intensity;
+        return Succeeded(Set(entity, next));
     }
     return {};
 }

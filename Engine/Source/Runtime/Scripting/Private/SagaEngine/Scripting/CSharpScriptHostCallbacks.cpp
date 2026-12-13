@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <nlohmann/json.hpp>
 
 namespace SagaEngine::Scripting
@@ -283,7 +284,8 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
 }
 
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::GetPositionFromManaged(
-    const std::int64_t contextHandle, const std::int64_t entityHandle, float* x, float* y, float* z)
+    const std::int64_t contextHandle, const std::int64_t entityHandle, float* x, float* y, float* z,
+    const bool worldSpace)
 {
     if (x == nullptr || y == nullptr || z == nullptr)
     {
@@ -310,8 +312,8 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
         return NativeCallbackStatus::InvalidEntity;
     }
 
-    auto result = options.world->GetPosition(
-        ScriptEntityHandle{static_cast<std::uint64_t>(entityHandle)});
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(entityHandle)};
+    auto result = worldSpace ? options.world->GetWorldPosition(entity) : options.world->GetPosition(entity);
     if (!result.Succeeded())
     {
         RecordWorldDiagnostics(*state, std::move(result.diagnostics));
@@ -505,6 +507,26 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     return NativeCallbackStatus::Ok;
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::InputProfileFromManaged(
+    std::int64_t handle, int op, const char* action, const char* device, const char* original,
+    const char* value, char* text, int capacity, int* status)
+{
+    if (!action || !device || !original || !value || !text || capacity <= 0 || !status ||
+        op < 0 || op > static_cast<int>(ScriptProfileOperation::Status))
+        return NativeCallbackStatus::InvalidArgument;
+    auto* state = FindInstanceByContext(handle);
+    if (!state) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, "Gameplay.Input.Rebind", "Input.Profile"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!options.inputPort) return NativeCallbackStatus::WorldUnavailable;
+    auto result = options.inputPort->Profile(static_cast<ScriptProfileOperation>(op),
+        action, device, original, value);
+    if (result.value.size() >= static_cast<size_t>(capacity)) return NativeCallbackStatus::InvalidArgument;
+    std::memcpy(text, result.value.c_str(), result.value.size() + 1);
+    *status = static_cast<int>(result.status);
+    return NativeCallbackStatus::Ok;
+}
+
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::GetInputVectorFromManaged(
     const std::int64_t contextHandle, const char* actionId, float* value)
 {
@@ -568,31 +590,67 @@ void CSharpScriptHost::Impl::RecordWorldDiagnostics(InstanceState& state,
     return NativeCallbackStatus::Ok;
 }
 
-[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::QueryBehaviorEntitiesFromManaged(
-    const std::int64_t contextHandle, const char* classId, std::int64_t* entities,
-    const int capacity, int* total)
+NativeCallbackStatus CSharpScriptHost::Impl::MatchesEntityFromManaged(
+    std::int64_t contextHandle, std::int64_t handle, int mask)
 {
-    if (classId == nullptr || total == nullptr || capacity < 0 ||
-        (entities == nullptr && capacity > 0))
+    auto* state = FindInstanceByContext(contextHandle);
+    if (!state || handle <= 0 || (mask & ~ScriptAllComponents)) return NativeCallbackStatus::InvalidArgument;
+    if (mask && !RequireCapability(*state, kCapabilityEntityLookup, "Entity.Has"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!options.world) return NativeCallbackStatus::WorldUnavailable;
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(handle)};
+    const bool matches = mask ? options.world->HasComponents(entity, mask) : options.world->Exists(entity);
+    return matches ? NativeCallbackStatus::Ok : NativeCallbackStatus::InvalidEntity;
+}
+
+NativeCallbackStatus CSharpScriptHost::Impl::GetParentFromManaged(
+    std::int64_t contextHandle, std::int64_t handle, std::int64_t* parent)
+{
+    if (!parent || handle <= 0) return NativeCallbackStatus::InvalidArgument;
+    *parent = 0;
+    auto* state = FindInstanceByContext(contextHandle);
+    if (!state) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityEntityLookup, "Entity.Parent"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "Entity.Parent")) return NativeCallbackStatus::WorldUnavailable;
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(handle)};
+    if (!options.world->Exists(entity)) return NativeCallbackStatus::InvalidEntity;
+    *parent = static_cast<std::int64_t>(options.world->Parent(entity).value);
+    return NativeCallbackStatus::Ok;
+}
+
+NativeCallbackStatus CSharpScriptHost::Impl::QueryEntitiesFromManaged(
+    std::int64_t contextHandle, const char* classId, int mask, std::int64_t* entities,
+    int capacity, int* total)
+{
+    if ((!classId && !mask) || (mask & ~ScriptAllComponents) || !total || capacity < 0 ||
+        (!entities && capacity > 0))
         return NativeCallbackStatus::InvalidArgument;
     *total = 0;
     auto* state = FindInstanceByContext(contextHandle);
-    if (state == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!state) return NativeCallbackStatus::InvalidArgument;
     if (!RequireCapability(*state, kCapabilityEntityLookup, "World.Query"))
         return NativeCallbackStatus::CapabilityDenied;
     if (!RequireWorld(*state, "World.Query")) return NativeCallbackStatus::WorldUnavailable;
 
+    const auto emit = [&](ScriptEntityHandle entity) {
+        if (*total < capacity) entities[*total] = static_cast<std::int64_t>(entity.value);
+        ++*total;
+    };
+    if (!classId)
+    {
+        for (const auto entity : options.world->QueryComponents(mask)) emit(entity);
+        return NativeCallbackStatus::Ok;
+    }
+
     const auto byClass = instancesByClass.find(classId);
     if (byClass == instancesByClass.end()) return NativeCallbackStatus::Ok;
-    int found = 0;
     for (const auto& member : byClass->second)
     {
         const auto entity = member.entity;
-        if (entity.value == 0 || !options.world->Exists(entity)) continue;
-        if (found < capacity) entities[found] = static_cast<std::int64_t>(entity.value);
-        ++found;
+        if (!entity.value || !options.world->Exists(entity)) continue;
+        if (!mask || options.world->HasComponents(entity, mask)) emit(entity);
     }
-    *total = found;
     return NativeCallbackStatus::Ok;
 }
 
@@ -703,7 +761,8 @@ namespace
 [[nodiscard]] bool ValidBatch(const std::int64_t* entities, const int count,
                               const void* positions) noexcept
 {
-    return count >= 0 && (count == 0 || (entities != nullptr && positions != nullptr));
+    return count >= 0 && count <= std::numeric_limits<int>::max() / 3 &&
+           (count == 0 || (entities != nullptr && positions != nullptr));
 }
 } // namespace
 
@@ -752,13 +811,18 @@ namespace
         return NativeCallbackStatus::CapabilityDenied;
     if (!RequireWorld(*state, "Entity.SetPosition")) return NativeCallbackStatus::WorldUnavailable;
 
+    // an old query can still hold a destroyed object so check the whole batch first
     for (int index = 0; index < count; ++index)
     {
-        if (entities[index] <= 0)
+        if (entities[index] <= 0 ||
+            !options.world->Exists(ScriptEntityHandle{static_cast<std::uint64_t>(entities[index])}))
         {
             RecordInvalidEntityHandle(*state, entities[index], "Entity.SetPosition");
             return NativeCallbackStatus::InvalidEntity;
         }
+    }
+    for (int index = 0; index < count; ++index)
+    {
         auto result = options.world->SetPosition(
             ScriptEntityHandle{static_cast<std::uint64_t>(entities[index])},
             ScriptVector3{positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]});
@@ -1386,6 +1450,14 @@ int CSharpScriptHost::Impl::QueryInputCallback(
     SAGA_CALLBACK_BODY(impl->QueryInputFromManaged(contextHandle, actionId, state, value))
 }
 
+int CSharpScriptHost::Impl::InputProfileCallback(
+    std::int64_t contextHandle, int op, const char* action, const char* device, const char* original,
+    const char* value, char* text, int capacity, int* status) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->InputProfileFromManaged(contextHandle, op, action, device, original,
+        value, text, capacity, status))
+}
+
 int CSharpScriptHost::Impl::GetInputVectorCallback(
     const std::int64_t contextHandle, const char* actionId, float* value) noexcept
 {
@@ -1496,14 +1568,28 @@ int CSharpScriptHost::Impl::DestroyEntityCallback(const std::int64_t contextHand
     SAGA_CALLBACK_BODY(impl->DestroyEntityFromManaged(contextHandle, entityHandle))
 }
 
-int CSharpScriptHost::Impl::QueryBehaviorEntitiesCallback(const std::int64_t contextHandle,
-                                                          const char* classId,
-                                                          std::int64_t* entities,
-                                                          const int capacity,
-                                                          int* total) noexcept
+int CSharpScriptHost::Impl::MatchesEntityCallback(
+    std::int64_t contextHandle, std::int64_t entity, int mask) noexcept
 {
-    SAGA_CALLBACK_BODY(impl->QueryBehaviorEntitiesFromManaged(
-        contextHandle, classId, entities, capacity, total))
+    SAGA_CALLBACK_BODY(impl->MatchesEntityFromManaged(contextHandle, entity, mask))
+}
+
+int CSharpScriptHost::Impl::GetParentCallback(
+    std::int64_t contextHandle, std::int64_t entity, std::int64_t* parent) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->GetParentFromManaged(contextHandle, entity, parent))
+}
+
+int CSharpScriptHost::Impl::GetWorldPositionCallback(
+    std::int64_t contextHandle, std::int64_t entity, float* x, float* y, float* z) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->GetPositionFromManaged(contextHandle, entity, x, y, z, true))
+}
+
+int CSharpScriptHost::Impl::QueryEntitiesCallback(std::int64_t contextHandle,
+    const char* classId, int mask, std::int64_t* entities, int capacity, int* total) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->QueryEntitiesFromManaged(contextHandle, classId, mask, entities, capacity, total))
 }
 
 int CSharpScriptHost::Impl::GetTouchingCallback(const std::int64_t contextHandle,

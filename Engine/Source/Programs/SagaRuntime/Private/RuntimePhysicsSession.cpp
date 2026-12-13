@@ -137,9 +137,9 @@ std::optional<Scripting::ISagaScriptPhysicsPort::CharacterMove> RuntimePhysicsSe
 {
     const auto index = world_.IndexOf(entity);
     if (!index) return std::nullopt;
-    const auto& definitions = world_.Definitions();
     // Children move with their parent; their position is not in world space.
-    if (*index >= definitions.size() || definitions[*index].parentEntityId) return std::nullopt;
+    if (*index >= world_.Definitions().size() || world_.Script().Parent(entity).IsValid())
+        return std::nullopt;
     auto& physics = Physics();
 
     SagaEngine::Gameplay::CharacterMoveSettings settings;
@@ -176,7 +176,8 @@ void RuntimePhysicsSession::Sync(const double fixedDelta)
         const RuntimeEntityDefinition* entity = i < entities.size() ? &entities[i] : nullptr;
         const SagaEngine::Math::Transform* live = entity != nullptr ? world_.LocalTransform(i) : nullptr;
         const bool simulated = live != nullptr && world_.IsActive(i) &&
-            entity->collider.has_value() && !entity->parentEntityId.has_value();
+            entity->collider.has_value() &&
+            !world_.Script().Parent(RuntimeWorld::HandleAt(i)).IsValid();
         const auto drop = [&]
         {
             if (proxy.body != BodyId::kInvalid) physics.RemoveBody(proxy.body);

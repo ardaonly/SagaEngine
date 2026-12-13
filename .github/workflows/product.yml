@@ -7,7 +7,13 @@
 # Third-party libraries come from the Dependencies workflow's cache and
 # compiled objects from sccache's, so only Saga's changed files are compiled.
 # Runs on every push to main that touches code, and by hand
-# (Actions > Product > Run workflow). Tests are a separate workflow.
+# (Actions > Product > Run workflow). The newest build whose whole run passed
+# is always at https://nightly.link/ardaonly/SagaEngine/workflows/product/main
+# (a development build, not a release). Tests are a separate workflow.
+#
+# The Linux package is also started on bare Ubuntu and Debian containers
+# (clean-machine), and its size and start time are compared with the last
+# build of main.
 name: Product
 
 on:
@@ -22,6 +28,11 @@ on:
       - "SagaWiki/**"
       - "**/*.md"
       - "LICENSES/**"
+      # A change to the dependency list starts Dependencies instead, and this
+      # workflow runs when that finishes; starting now would find no libraries.
+      - conanfile.py
+      - "Config/conan/**"
+      - .github/workflows/dependencies.yml
   workflow_dispatch:
 
 permissions:
@@ -50,27 +61,10 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install MSVC 14.38 toolset
-        shell: pwsh
-        run: |
-          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
-          $vs = & "$installer\vswhere.exe" -latest -products * -property installationPath
-          $components = @(
-            'Microsoft.VisualStudio.Component.VC.14.38.17.8.x86.x64',
-            'Microsoft.VisualStudio.Component.VC.14.38.17.8.ATL'
-          )
-          $arguments = @('modify', '--installPath', "`"$vs`"", '--quiet', '--norestart', '--nocache')
-          foreach ($c in $components) { $arguments += @('--add', $c) }
-          $p = Start-Process -FilePath "$installer\setup.exe" -ArgumentList ($arguments -join ' ') -Wait -PassThru
-          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "VS installer failed: $($p.ExitCode)" }
-
+      # MSVC 14.38, .NET SDK, Ninja and Conan; downloaded once a month at
+      # most, then taken from GitHub's cache.
       - name: Install build tools
-        shell: pwsh
-        run: |
-          python -m pip install --upgrade "conan>=2.10,<3"
-          choco install ninja -y --no-progress
-          & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://dot.net/v1/dotnet-install.ps1))) -JsonFile global.json -InstallDir "$env:ProgramFiles\dotnet"
-          conan profile detect --force
+        uses: ./.github/actions/windows-build-tools
 
       # Stops within minutes, instead of compiling Qt for hours, when the
       # Dependencies workflow has not built this dependency list yet: run it
@@ -80,6 +74,9 @@ jobs:
         with:
           path: ~/.conan2/p
           key: conan-windows-${{ hashFiles('conanfile.py', 'Config/conan/profiles/windows-msvc') }}
+          # A changed dependency list starts from the last saved set, so
+          # only the libraries that changed are built (--build=missing).
+          restore-keys: conan-windows-
           fail-on-cache-miss: true
 
       - name: Set up compiler cache
@@ -87,7 +84,8 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: scripts\build.ps1 -Jobs 4
+        # Only the shipped programs; the Tests workflow builds the tests.
+        run: scripts\build.ps1 -Jobs 4 -- --target SagaProductBuild
 
       - name: Check the executable reports VERSION
         shell: pwsh
@@ -95,7 +93,8 @@ jobs:
           $version = (Get-Content VERSION -Raw).Trim()
           . "Build\windows-msvc-14.38\build\RelWithDebInfo-$version\generators\conanrun.ps1"
           $out = (& "Build\windows-msvc-14.38\bin\Saga.exe" --version | Out-String).Trim()
-          if ($out -ne "Saga $version") { throw "Saga --version printed '$out', expected 'Saga $version'" }
+          # Builds that are not releases add "-dev+<commit>" to the version.
+          if ($out -ne "Saga $version" -and -not $out.StartsWith("Saga $version-dev+")) { throw "Saga --version printed '$out', expected 'Saga $version'" }
 
       - name: Package
         shell: pwsh
@@ -108,6 +107,16 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 14
+
+      - name: Say where the latest build stays
+        shell: bash
+        run: |
+          {
+            echo "### Latest main build"
+            echo
+            echo "A development build of main, not a release. This link always serves the newest one whose whole Product run passed, no GitHub sign-in needed:"
+            echo "https://nightly.link/${{ github.repository }}/workflows/product/main/saga-windows.zip"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   linux:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
@@ -130,19 +139,9 @@ jobs:
         with:
           submodules: recursive
 
+      # GCC 14, Ninja, Conan, CMake and the .NET SDK (cached for a month).
       - name: Install build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            g++-14 ninja-build pkg-config groff python3-pip
-          sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 \
-            --slave /usr/bin/g++ g++ /usr/bin/g++-14
-          python3 -m pip install --user --break-system-packages "conan>=2.10,<3" "cmake>=3.28,<4"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
-          bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile global.json --install-dir "$HOME/.dotnet"
-          echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
-          echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+        uses: ./.github/actions/linux-build-tools
 
       # Stops within minutes, instead of compiling Qt for hours, when the
       # Dependencies workflow has not built this dependency list yet: run it
@@ -152,12 +151,16 @@ jobs:
         with:
           path: ~/.conan2/p
           key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
+          # A changed dependency list starts from the last saved set, so
+          # only the libraries that changed are built (--build=missing).
+          restore-keys: conan-linux-ubuntu-
           fail-on-cache-miss: true
 
       - name: Set up compiler cache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build and package
+        id: package
         run: |
           export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
           conan profile detect --force
@@ -168,13 +171,50 @@ jobs:
           # Sample evidence is a check, not part of the product: the Tests
           # workflow runs it as its own step.
           cmake --preset linux-gcc -DSAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE=OFF
-          cmake --build --preset linux-gcc --parallel 4
+          cmake --build --preset linux-gcc --parallel 4 --target SagaProductBuild
           build="build/RelWithDebInfo-$SAGA_ENGINE_VERSION"
           out="$("$build/bin/Saga" --version)"
-          test "$out" = "Saga $SAGA_ENGINE_VERSION" || { echo "::error::Saga --version printed '$out'"; exit 1; }
+          # Builds that are not releases add "-dev+<commit>" to the version.
+          case "$out" in
+            "Saga $SAGA_ENGINE_VERSION" | "Saga $SAGA_ENGINE_VERSION-dev+"*) ;;
+            *) echo "::error::Saga --version printed '$out'"; exit 1 ;;
+          esac
           name="Saga-$SAGA_ENGINE_VERSION-linux-x64"
-          cmake --install "$build" --prefix "dist/$name"
+          # Only what a player and creator get, as on Windows; the static
+          # libraries and headers (SagaDevelopment) need the full build.
+          cmake --install "$build" --prefix "dist/$name" --component SagaDistribution
           tar -C dist -czf "dist/$name.tar.gz" "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      # How big the download is and how long the programs take to start,
+      # against the last build of main. Growth past 5% is a warning on the
+      # run page, never red: a bigger package can be the right change.
+      - name: Measure the package
+        run: |
+          python3 Tools/Developer/CI/package_metrics.py "dist/${{ steps.package.outputs.name }}.tar.gz" \
+            --tree "dist/${{ steps.package.outputs.name }}" --out package-metrics/now.json
+
+      - name: Restore the last package numbers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: package-baseline
+          key: package-baseline-linux-${{ github.run_id }}
+          restore-keys: package-baseline-linux-
+
+      - name: Compare with the last build
+        run: |
+          python3 Tools/Developer/CI/perf_history.py package-metrics/now.json \
+            --baseline package-baseline/package.json --threshold 0.05 \
+            --title "Package size and start time" --unit "MiB or ms" --worse bigger --github
+          mkdir -p package-baseline
+          cp package-metrics/now.json package-baseline/package.json
+
+      - name: Save this build's numbers
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: package-baseline
+          key: package-baseline-linux-${{ github.run_id }}
 
       - name: Upload the product
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -183,3 +223,62 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
           retention-days: 14
+
+      - name: Say where the latest build stays
+        shell: bash
+        run: |
+          {
+            echo "### Latest main build"
+            echo
+            echo "A development build of main, not a release. This link always serves the newest one whose whole Product run passed, no GitHub sign-in needed:"
+            echo "https://nightly.link/${{ github.repository }}/workflows/product/main/saga-linux.zip"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The Linux package on machines that never saw a compiler: a bare Ubuntu
+  # 24.04 with only what a desktop install has. Older distributions are
+  # tried too and reported (not failed): they show which systems the
+  # package can claim to support.
+  clean-machine:
+    name: Linux package on clean machines
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download the Linux package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: saga-linux
+          path: package
+
+      - name: Start it on clean systems
+        run: |
+          cat > check.sh <<'SCRIPT'
+          set -u
+          export DEBIAN_FRONTEND=noninteractive
+          # What a desktop already has; no compiler, no -dev packages.
+          apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends \
+            libgl1 libegl1 libfontconfig1 libxkbcommon0 libdbus-1-3 ca-certificates >/dev/null 2>&1
+          mkdir -p /saga && tar -xzf /package/*.tar.gz -C /saga --strip-components=1
+          missing="$(ldd /saga/bin/Saga /saga/bin/SagaRuntime 2>/dev/null | grep 'not found' | sort -u | tr -s ' \t' ' ')"
+          [ -n "$missing" ] && echo "MISSING:$missing"
+          /saga/bin/Saga --version && /saga/bin/SagaRuntime --help >/dev/null
+          SCRIPT
+          {
+            echo "## Linux package on clean machines"
+            echo
+            echo "| System | Starts | Missing libraries |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          required_failed=0
+          for image in ubuntu:24.04 debian:13 ubuntu:22.04 debian:12; do
+            if output="$(docker run --rm -v "$PWD/package:/package:ro" -v "$PWD/check.sh:/check.sh:ro" \
+                  "$image" bash /check.sh 2>&1)"; then ok=yes; else ok=no; fi
+            missing="$(printf '%s\n' "$output" | sed -n 's/^MISSING://p' | head -c 300)"
+            echo "== $image: starts=$ok"; printf '%s\n' "$output" | tail -n 15
+            echo "| $image | $ok | ${missing:-none} |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$image" = "ubuntu:24.04" ] && [ "$ok" = no ]; then required_failed=1; fi
+          done
+          if [ "$required_failed" = 1 ]; then
+            echo "::error::The Linux package does not start on a clean Ubuntu 24.04"
+            exit 1
+          fi

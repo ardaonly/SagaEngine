@@ -187,6 +187,7 @@ constexpr std::uint8_t kDiligentVariableTypeDynamic = 2u;
     entry.frequency = slot.frequency;
     entry.required = slot.required;
     entry.fallbackPolicy = slot.fallbackPolicy;
+    entry.constantBytes = slot.constantBytes;
     entry.diligentStageMask = ToDiligentStageMask(slot.stages);
     entry.diligentVariableType = ToDiligentVariableType(slot.frequency);
 
@@ -204,6 +205,13 @@ constexpr std::uint8_t kDiligentVariableTypeDynamic = 2u;
         entry.kind = DiligentCompiledBindingKind::ConstantBuffer;
         entry.shaderVariableName =
             ConstantBufferVariableName(slot.slot, slot.frequency);
+        break;
+    case GraphicsBindingType::InlineConstants:
+        // The range changes from draw to draw, so the variable is dynamic
+        // whatever frequency the slot names.
+        entry.kind = DiligentCompiledBindingKind::InlineConstants;
+        entry.shaderVariableName = GraphicsInlineConstantsName(slot.slot);
+        entry.diligentVariableType = kDiligentVariableTypeDynamic;
         break;
     case GraphicsBindingType::StorageBuffer:
     default:

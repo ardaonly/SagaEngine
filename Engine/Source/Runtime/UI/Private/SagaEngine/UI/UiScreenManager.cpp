@@ -288,6 +288,18 @@ public:
         return it == screens_.end() ? UiDocumentHandle::kInvalid : it->second.document;
     }
 
+    bool IsVisible(const UiScreenId& id, UiDocumentHandle document) const noexcept override
+    {
+        if (!id.IsSet())
+            return std::any_of(screens_.begin(), screens_.end(), [document](const auto& item)
+            {
+                return item.second.state == UiScreenState::Visible && item.second.document == document;
+            });
+        const auto it = screens_.find(id.value);
+        return it != screens_.end() && it->second.state == UiScreenState::Visible &&
+            it->second.document == document;
+    }
+
     UiDocumentHandle ActiveMenuDocument() const noexcept override
     {
         return menuStack_.empty() ? UiDocumentHandle::kInvalid

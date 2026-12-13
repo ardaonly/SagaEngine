@@ -1,11 +1,42 @@
 // SPDX-License-Identifier: MPL-2.0
+/// @file RuntimeGameplaySession.cpp
+/// @brief Fixed tick ordering and input accumulation.
+
 #include "RuntimeGameplaySession.h"
+#include "RuntimePhysicsSession.h"
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
+#include <utility>
 
 namespace SagaRuntimeApp
 {
+
+RuntimeGameplaySession::RuntimeGameplaySession(RuntimeWorld& world, RuntimeScriptInputPort& input,
+    RuntimeTriggerSession& triggers, FixedUpdate update, LiveOwnershipQuery liveOwnershipQuery,
+    RuntimePhysicsSession* physics)
+    : input_(input), triggers_(triggers), schedule_(world.Script().State()),
+      liveOwnershipQuery_(std::move(liveOwnershipQuery))
+{
+    auto previous = schedule_.AddSerial("Scripts", std::move(update));
+    const auto after = [&](const char* name, FixedUpdate step) {
+        const auto next = schedule_.AddSerial(name, std::move(step));
+        if (!schedule_.AddDependency(previous, next))
+            throw std::logic_error("Invalid runtime system dependency");
+        previous = next;
+    };
+    if (physics)
+        after("Physics", [physics](double dt) {
+            physics->Tick(dt);
+            return true;
+        });
+    after("ComponentEvents", [&world](double) {
+        world.Script().State().DispatchComponentEvents();
+        return true;
+    });
+    after("Triggers", [&triggers](double) { return triggers.Tick().empty(); });
+}
 
 bool RuntimeGameplaySession::Advance(
     const double deltaSeconds, std::set<std::string> pressed,
@@ -33,10 +64,10 @@ bool RuntimeGameplaySession::RunTicks(const double deltaSeconds)
     {
         if (!pendingInput_) input_.ClearEdges();
         pendingInput_ = false;
-        if (!update_(FixedDelta)) return false;
-        if (!triggers_.Tick().empty()) return false;
+        if (!schedule_.Execute(FixedDelta)) return false;
         accumulator_ -= FixedDelta;
         ++tickCount_;
+        input_.StepNetworkInput(static_cast<std::uint32_t>(1.0 / FixedDelta + 0.5));
     }
     return true;
 }

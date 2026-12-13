@@ -4,7 +4,9 @@
 
 #include "SagaEngine/Render/RenderGraph/RGCompilation.h"
 #include "SagaEngine/Render/RenderGraph/RenderGraph.h"
-#include "SagaEngine/RHI/IRHI.h"
+
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
+#include "SagaEngine/Graphics/Descs/ResourceDescs.h"
 
 #include <sstream>
 #include <utility>
@@ -20,6 +22,7 @@ void RenderGraph::Clear()
     m_buffers.clear();
     m_resourceRecords.clear();
     m_nextResourceId = 1;
+    m_swapchainId = RGResourceId::kInvalid;
     m_compiledPasses.clear();
     m_compiledValid = false;
     m_compileAttempted = false;
@@ -60,10 +63,29 @@ RGResourceId RenderGraph::AddBuffer(const RGBufferDesc& desc)
     return id;
 }
 
+RGResourceId RenderGraph::ImportSwapchain()
+{
+    if (m_swapchainId != RGResourceId::kInvalid)
+    {
+        return m_swapchainId;
+    }
+
+    InvalidateCompiledStateForMutation();
+
+    m_swapchainId = static_cast<RGResourceId>(m_nextResourceId++);
+    m_resourceRecords.push_back({
+        m_swapchainId,
+        ResourceRecordKind::ImportedSwapchain,
+        0u,
+        "Swapchain",
+    });
+    return m_swapchainId;
+}
+
 void RenderGraph::AddPass(const std::string& name,
                           std::vector<RGResourceUsage> inputs,
                           std::vector<RGResourceUsage> outputs,
-                          std::function<void(RHI::IRHI&)> execute)
+                          std::function<void(RGPassContext&)> execute)
 {
     InvalidateCompiledStateForMutation();
 
@@ -76,7 +98,7 @@ void RenderGraph::AddPass(const std::string& name,
 }
 
 void RenderGraph::AddPass(const std::string& name,
-                          std::function<void(RHI::IRHI&)> execute)
+                          std::function<void(RGPassContext&)> execute)
 {
     AddPass(name, {}, {}, std::move(execute));
 }
@@ -121,7 +143,8 @@ bool RenderGraph::Compile()
     return m_compiledValid;
 }
 
-void RenderGraph::Execute(RHI::IRHI& rhi)
+void RenderGraph::Execute(Graphics::GraphicsCommandList& commands,
+                          const RGResolvedResources& resources)
 {
     m_lastExecutionSnapshot = {};
     m_lastExecutionSnapshot.attempted = true;
@@ -155,7 +178,16 @@ void RenderGraph::Execute(RHI::IRHI& rhi)
     {
         if (pass->execute)
         {
-            pass->execute(rhi);
+            SAGA_PROFILE_DYNAMIC_BLOCK(pass->debugName.c_str());
+            RGPassContext context(
+                pass->debugName,
+                m_lastExecutionSnapshot.executedPassCount,
+                commands,
+                pass->inputs,
+                pass->outputs,
+                resources,
+                m_lastExecutionSnapshot.rejectedResourceAccessCount);
+            pass->execute(context);
         }
         m_lastExecutionSnapshot.passOrder.push_back(pass->debugName);
         ++m_lastExecutionSnapshot.executedPassCount;
@@ -183,8 +215,7 @@ std::vector<RGDiagnostic> RenderGraph::ValidateGraph() const
 
         if (resource.kind == ResourceRecordKind::Texture)
         {
-            const auto& desc = m_textures[resource.descIndex];
-            if (desc.width == 0u || desc.height == 0u)
+            if (!IsValidTextureDesc(m_textures[resource.descIndex]))
             {
                 diagnostics.push_back({
                     RGDiagnosticCode::InvalidTextureDesc,
@@ -194,7 +225,7 @@ std::vector<RGDiagnostic> RenderGraph::ValidateGraph() const
                 });
             }
         }
-        else
+        else if (resource.kind == ResourceRecordKind::Buffer)
         {
             const auto& desc = m_buffers[resource.descIndex];
             if (desc.sizeBytes == 0u)
@@ -389,7 +420,7 @@ std::vector<RGDiagnostic> RenderGraph::ValidateGraph() const
                 }
             }
 
-            if (!hasWriter)
+            if (!hasWriter && !IsImported(input.resource))
             {
                 diagnostics.push_back({
                     RGDiagnosticCode::MissingOutputProducer,
@@ -398,7 +429,7 @@ std::vector<RGDiagnostic> RenderGraph::ValidateGraph() const
                     input.resource,
                 });
             }
-            else if (!hasPriorWriter)
+            else if (hasWriter && !hasPriorWriter)
             {
                 diagnostics.push_back({
                     RGDiagnosticCode::ReadBeforeWrite,
@@ -419,6 +450,79 @@ bool RenderGraph::ResourceExists(RGResourceId id) const noexcept
     return value != 0u && value < m_nextResourceId;
 }
 
+bool RenderGraph::IsImported(RGResourceId id) const noexcept
+{
+    return id != RGResourceId::kInvalid && id == m_swapchainId;
+}
+
+bool RenderGraph::IsValidTextureDesc(const RGTextureDesc& desc) noexcept
+{
+    const bool sized = desc.sizing == RGTextureSizing::Fixed
+                           ? desc.width != 0u && desc.height != 0u
+                           : desc.width == 0u && desc.height == 0u;
+    if (!sized || desc.format == Graphics::ResourceFormat::Unknown ||
+        !Graphics::IsAttachmentUsage(desc.usage))
+    {
+        return false;
+    }
+
+    Graphics::TextureDesc concrete;
+    concrete.format = desc.format;
+    concrete.usage = desc.usage;
+    return Graphics::IsValidTextureUsage(concrete);
+}
+
+void RenderGraph::CollectCompiledTextureUses(
+    std::vector<RGTextureUse>& out) const
+{
+    out.clear();
+    if (!IsCompiledStateValid())
+    {
+        return;
+    }
+
+    for (const auto& resource : m_resourceRecords)
+    {
+        if (resource.kind == ResourceRecordKind::Buffer)
+        {
+            continue;
+        }
+
+        bool used = false;
+        bool read = false;
+        for (const auto* pass : m_compiledPasses)
+        {
+            for (const auto& input : pass->inputs)
+            {
+                if (input.resource == resource.id)
+                {
+                    used = true;
+                    read = true;
+                }
+            }
+            for (const auto& output : pass->outputs)
+            {
+                used = used || output.resource == resource.id;
+            }
+        }
+        if (!used)
+        {
+            continue;
+        }
+
+        RGTextureUse use;
+        use.id = resource.id;
+        use.importedSwapchain =
+            resource.kind == ResourceRecordKind::ImportedSwapchain;
+        if (!use.importedSwapchain)
+        {
+            use.desc = m_textures[resource.descIndex];
+        }
+        use.read = read;
+        out.push_back(std::move(use));
+    }
+}
+
 void RenderGraph::InvalidateCompiledStateForMutation()
 {
     if (!m_compileAttempted)
@@ -434,7 +538,7 @@ void RenderGraph::InvalidateCompiledStateForMutation()
 std::string RenderGraph::BuildDeterministicDump() const
 {
     std::ostringstream out;
-    out << "RenderGraphDump v1\n";
+    out << "RenderGraphDump v2\n";
     out << "valid: " << (m_compiledValid ? "true" : "false") << "\n";
     out << "dirty: " << (m_compiledStateDirty ? "true" : "false") << "\n";
     out << "passCount: " << m_lastCompileSnapshot.passCount << "\n";
@@ -445,6 +549,12 @@ std::string RenderGraph::BuildDeterministicDump() const
     for (const auto& resource : m_resourceRecords)
     {
         out << "  " << static_cast<std::uint32_t>(resource.id) << " ";
+        if (resource.kind == ResourceRecordKind::ImportedSwapchain)
+        {
+            out << "texture \"" << resource.debugName
+                << "\" imported=swapchain\n";
+            continue;
+        }
         out << (resource.kind == ResourceRecordKind::Texture ? "texture"
                                                              : "buffer");
         out << " \"" << resource.debugName << "\"";
@@ -454,7 +564,12 @@ std::string RenderGraph::BuildDeterministicDump() const
             out << " width=" << desc.width;
             out << " height=" << desc.height;
             out << " format=" << static_cast<std::uint32_t>(desc.format);
+            out << " usage=" << static_cast<std::uint32_t>(desc.usage);
             out << " lifetime=" << static_cast<std::uint32_t>(desc.lifetime);
+            out << " sizing="
+                << (desc.sizing == RGTextureSizing::MatchSwapchain
+                        ? "swapchain"
+                        : "fixed");
         }
         else
         {

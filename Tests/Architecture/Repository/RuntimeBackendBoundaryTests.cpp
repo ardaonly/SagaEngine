@@ -249,6 +249,99 @@ TEST(RuntimeBackendBoundaryTests, SpeculativeRenderPlaceholdersStayAbsent)
     }
 }
 
+TEST(RuntimeBackendBoundaryTests, RetiredLegacyRenderSurfacesStayRemoved)
+{
+    // SagaGraphics is the only Saga RHI. The old IRHI layer and the renderer
+    // scaffolding built on it never had a backend and were removed; they must
+    // not come back as a second hardware contract.
+    const auto root = std::filesystem::path(SAGA_SOURCE_ROOT);
+    for (const auto& retired : {
+             "Engine/Source/Runtime/RHI/Public/SagaEngine/RHI",
+             "Engine/Source/Runtime/RHI/Private/SagaEngine/RHI",
+             "Engine/Source/Runtime/Render/Private/SagaEngine/Render/"
+             "CommandRecording",
+             "Engine/Source/Runtime/Render/Private/SagaEngine/Render/"
+             "Renderer.h",
+             "Engine/Source/Runtime/Render/Private/SagaEngine/Render/"
+             "FrameGraphExecutor.h",
+             "Engine/Source/Runtime/Render/Public/SagaEngine/Render/"
+             "RenderPipelineConfig.h",
+             "Engine/Source/Runtime/Render/Public/SagaEngine/Render/"
+             "RenderPasses"})
+    {
+        EXPECT_FALSE(std::filesystem::exists(root / retired)) << retired;
+    }
+}
+
+TEST(RuntimeBackendBoundaryTests, LegacyRhiVocabularyStaysOutOfEngineAndTests)
+{
+    const auto root = std::filesystem::path(SAGA_SOURCE_ROOT);
+    std::vector<std::string> offenders;
+    for (const auto* scanRoot : {"Engine/Source", "Tests"})
+    {
+        for (const auto& entry :
+             std::filesystem::recursive_directory_iterator(root / scanRoot))
+        {
+            if (!entry.is_regular_file() || !IsCppFile(entry.path()))
+            {
+                continue;
+            }
+
+            const auto text = ReadText(entry.path());
+            std::istringstream lines(text);
+            std::string line;
+            bool includesLegacy = false;
+            while (std::getline(lines, line))
+            {
+                const auto first = line.find_first_not_of(" \t");
+                if (first != std::string::npos &&
+                    line.compare(first, 8, "#include") == 0 &&
+                    line.find("SagaEngine/RHI/") != std::string::npos)
+                {
+                    includesLegacy = true;
+                }
+            }
+
+            const auto code = StripCommentsAndLiterals(text);
+            if (includesLegacy ||
+                HasAnyToken(code, {"IRHI", "SagaEngine::RHI", "RHI::"}))
+            {
+                offenders.push_back(Relative(entry.path()));
+            }
+        }
+    }
+
+    EXPECT_TRUE(offenders.empty())
+        << "Old RHI vocabulary is retired; use SagaGraphics instead: "
+        << ::testing::PrintToString(offenders);
+}
+
+TEST(RuntimeBackendBoundaryTests, RenderGraphHeadersExposeNoBackendObjects)
+{
+    // A pass reaches GPU work through RGPassContext, never through the whole
+    // graphics backend, a native device or a Diligent object.
+    const auto dir = std::filesystem::path(SAGA_SOURCE_ROOT) /
+                     "Engine/Source/Runtime/Render/Public/SagaEngine/Render/"
+                     "RenderGraph";
+    ASSERT_TRUE(std::filesystem::is_directory(dir));
+    for (const auto& entry : std::filesystem::directory_iterator(dir))
+    {
+        if (!entry.is_regular_file() || !IsHeader(entry.path()))
+        {
+            continue;
+        }
+        const auto text = ReadText(entry.path());
+        const auto code = StripCommentsAndLiterals(text);
+        EXPECT_FALSE(HasAnyToken(
+            code,
+            {"IGraphicsBackend", "Diligent", "IDeviceContext",
+             "IRenderDevice"}))
+            << Relative(entry.path());
+        EXPECT_EQ(text.find("Backend/GraphicsBackend.h"), std::string::npos)
+            << Relative(entry.path());
+    }
+}
+
 TEST(RuntimeBackendBoundaryTests, WaitForIdleIsLimitedToDiagnosticFrameCapture)
 {
     const auto runtimeRoot =

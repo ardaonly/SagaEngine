@@ -37,11 +37,12 @@ std::vector<Play::RuntimeDiagnostic> RuntimeTriggerSession::Tick()
     for (std::size_t i = 0; i < entities.size(); ++i)
     {
         const auto& entity = entities[i];
-        const auto* live = world_.LocalTransform(i);
-        const bool active = live != nullptr && world_.IsActive(i);
+        const auto handle = world_.Script().EcsEntity(RuntimeWorld::HandleAt(i));
+        const auto live = handle && (entity.triggerVolume || entity.triggerParticipant) && world_.IsActive(i)
+            ? world_.State().WorldTransform(*handle) : std::nullopt;
         const auto sync = [&](BodyId& id, Physics::BodyType type, const auto* bounds)
         {
-            if (!active || bounds == nullptr)
+            if (!live || bounds == nullptr)
             {
                 if (id != BodyId::kInvalid) physics.RemoveBody(id);
                 id = BodyId::kInvalid;

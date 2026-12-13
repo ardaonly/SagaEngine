@@ -49,7 +49,13 @@ enum class ActionState : uint8_t
 // Input Chords
 /// A chord = one physical input + optional modifier requirement.
 
-using DigitalControl = std::variant<KeyCode, MouseButton, GamepadButton>;
+enum class TouchButton : uint8_t
+{
+    Unknown, Contact, Tap, DoubleTap, LongPress, SwipeLeft, SwipeRight, SwipeUp, SwipeDown, COUNT
+};
+enum class TouchAxis : uint8_t { Unknown, Drag, Pan, Pinch, Rotate, COUNT };
+
+using DigitalControl = std::variant<KeyCode, MouseButton, GamepadButton, TouchButton>;
 
 struct KeyChord
 {
@@ -107,12 +113,17 @@ struct GamepadAnalogChord
     AxisProcessor processor{};
 };
 
+struct TouchButtonChord { TouchButton button; };
+struct TouchAxisChord { TouchAxis axis; AxisProcessor processor{}; };
+
 using InputChord = std::variant<
     KeyChord,
     MouseButtonChord,
     GamepadButtonChord,
     GamepadAxisChord,
-    GamepadAnalogChord
+    GamepadAnalogChord,
+    TouchButtonChord,
+    TouchAxisChord
 >;
 
 // Action Event

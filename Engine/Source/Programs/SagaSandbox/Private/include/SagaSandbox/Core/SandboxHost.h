@@ -102,6 +102,9 @@ private:
     /// Null until InitRenderBackend succeeds. Scenarios may query this
     /// through the public backend factory/status API but do NOT own it or
     /// shut it down; that is SandboxHost's job exclusively.
+    bool m_windowFocused = true;
+    bool m_focusLost = false;
+    bool m_inputFocused = true;
     Saga::WindowMetrics m_metrics;
     std::unique_ptr<SagaEngine::Render::Backend::IRenderBackend> m_renderBackend;
 

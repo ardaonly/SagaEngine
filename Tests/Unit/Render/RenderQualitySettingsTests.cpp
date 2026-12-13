@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file RenderQualitySettingsTests.cpp
+/// @brief Quality presets, device recommendation and value clamping.
+
+#include "SagaEngine/Render/Backend/IRenderBackend.h"
+#include "SagaEngine/Render/Quality/RenderQualitySettings.h"
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <limits>
+
+namespace Quality = SagaEngine::Render::Quality;
+using Quality::RenderQualityPreset;
+
+namespace
+{
+
+constexpr std::array kPresets{
+    RenderQualityPreset::Low,
+    RenderQualityPreset::Medium,
+    RenderQualityPreset::High,
+    RenderQualityPreset::Ultra,
+};
+
+} // namespace
+
+TEST(RenderQualitySettings, EachPresetNamesItselfAndIsAlreadyInRange)
+{
+    for (const auto preset : kPresets)
+    {
+        const auto settings = Quality::MakeRenderQualitySettings(preset);
+        EXPECT_EQ(settings.preset, preset);
+
+        std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+        (void)Quality::ClampRenderQualitySettings(settings, {}, adjustments);
+        EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged)
+            << "preset " << static_cast<int>(preset);
+    }
+}
+
+TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
+{
+    for (std::size_t i = 1; i < kPresets.size(); ++i)
+    {
+        const auto lower = Quality::MakeRenderQualitySettings(kPresets[i - 1]);
+        const auto higher = Quality::MakeRenderQualitySettings(kPresets[i]);
+        EXPECT_GE(higher.shadows.enabled, lower.shadows.enabled);
+        EXPECT_GE(higher.shadows.resolution, lower.shadows.resolution);
+        EXPECT_GE(higher.shadows.maxDistance, lower.shadows.maxDistance);
+        EXPECT_GE(higher.shadows.filterRadius, lower.shadows.filterRadius);
+        EXPECT_GE(higher.resolution.renderScale, lower.resolution.renderScale);
+    }
+}
+
+TEST(RenderQualitySettings, LowTurnsShadowsOffAndDrawsBelowNativeResolution)
+{
+    const auto low = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    EXPECT_FALSE(low.shadows.enabled);
+    EXPECT_LT(low.resolution.renderScale, 1.0f);
+}
+
+TEST(RenderQualitySettings, HighKeepsThePreviousGameShadowLook)
+{
+    // Games used a 45 m camera-following 2048 map before presets existed.
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    EXPECT_TRUE(high.shadows.enabled);
+    EXPECT_EQ(high.shadows.resolution, 2048u);
+    EXPECT_FLOAT_EQ(high.shadows.maxDistance, 45.0f);
+    EXPECT_EQ(high.shadows.filterRadius, 1u);
+    EXPECT_FLOAT_EQ(high.resolution.renderScale, 1.0f);
+}
+
+TEST(RenderQualitySettings, RecommendationFollowsTheAdapterClass)
+{
+    using Quality::RenderAdapterClass;
+    EXPECT_EQ(Quality::RecommendRenderQualityPreset(RenderAdapterClass::Discrete),
+              RenderQualityPreset::Ultra);
+    EXPECT_EQ(Quality::RecommendRenderQualityPreset(RenderAdapterClass::Integrated),
+              RenderQualityPreset::Medium);
+    EXPECT_EQ(Quality::RecommendRenderQualityPreset(RenderAdapterClass::Software),
+              RenderQualityPreset::Low);
+    EXPECT_EQ(Quality::RecommendRenderQualityPreset(RenderAdapterClass::Unknown),
+              RenderQualityPreset::Low);
+}
+
+TEST(RenderQualitySettings, OutOfRangeValuesAreClampedAndNamed)
+{
+    Quality::RenderQualitySettings wild{};
+    wild.shadows.resolution = 1u;
+    wild.shadows.maxDistance = std::numeric_limits<float>::quiet_NaN();
+    wild.shadows.filterRadius = 9u;
+    wild.resolution.renderScale = 4.0f;
+
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    const auto clamped = Quality::ClampRenderQualitySettings(wild, {}, adjustments);
+    EXPECT_EQ(clamped.shadows.resolution, Quality::kMinShadowResolution);
+    EXPECT_FLOAT_EQ(clamped.shadows.maxDistance, Quality::kMinShadowDistance);
+    EXPECT_EQ(clamped.shadows.filterRadius, Quality::kMaxShadowFilterRadius);
+    EXPECT_FLOAT_EQ(clamped.resolution.renderScale, Quality::kMaxRenderScale);
+    EXPECT_TRUE(adjustments & Quality::kShadowResolutionClamped);
+    EXPECT_TRUE(adjustments & Quality::kShadowDistanceClamped);
+    EXPECT_TRUE(adjustments & Quality::kShadowFilterClamped);
+    EXPECT_TRUE(adjustments & Quality::kRenderScaleClamped);
+    EXPECT_FALSE(adjustments & Quality::kShadowResolutionAboveDeviceMax);
+
+    wild.resolution.renderScale = 0.0f;
+    adjustments = Quality::kRenderQualityUnchanged;
+    EXPECT_FLOAT_EQ(
+        Quality::ClampRenderQualitySettings(wild, {}, adjustments).resolution.renderScale,
+        Quality::kMinRenderScale);
+}
+
+TEST(RenderQualitySettings, DeviceTextureLimitCapsTheShadowMap)
+{
+    auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    Quality::RenderQualityLimits limits{};
+    limits.maxTexture2DSize = 2048u;
+
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    const auto applied = Quality::ClampRenderQualitySettings(ultra, limits, adjustments);
+    EXPECT_EQ(applied.shadows.resolution, 2048u);
+    EXPECT_EQ(adjustments, Quality::kShadowResolutionAboveDeviceMax);
+    // Everything else the caller asked for survives.
+    EXPECT_FLOAT_EQ(applied.shadows.maxDistance, ultra.shadows.maxDistance);
+    EXPECT_EQ(applied.shadows.filterRadius, ultra.shadows.filterRadius);
+    EXPECT_EQ(applied.preset, RenderQualityPreset::Ultra);
+}
+
+TEST(RenderQualitySettings, NullBackendReportsWhatItWasGiven)
+{
+    SagaEngine::Render::Backend::NullRenderBackend backend;
+    EXPECT_TRUE(backend.QualityReport().supported);
+
+    auto settings = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    settings.resolution.renderScale = 0.1f;
+    backend.SetQualitySettings(settings);
+
+    const auto report = backend.QualityReport();
+    EXPECT_TRUE(report.supported);
+    EXPECT_FLOAT_EQ(report.requested.resolution.renderScale, 0.1f);
+    EXPECT_FLOAT_EQ(report.applied.resolution.renderScale, Quality::kMinRenderScale);
+    EXPECT_EQ(report.adjustments, Quality::kRenderScaleClamped);
+}
+
+TEST(RenderQualitySettings, BackendsWithoutQualitySupportSaySo)
+{
+    namespace Backend = SagaEngine::Render::Backend;
+    namespace Render = SagaEngine::Render;
+
+    // A backend that does not override the quality calls reports that it
+    // ignores them instead of pretending the settings took effect.
+    struct IgnoringBackend final : Backend::IRenderBackend
+    {
+        bool Initialize(const Backend::SwapchainDesc&) override { return true; }
+        void Shutdown() override {}
+        void OnResize(std::uint32_t, std::uint32_t) override {}
+        Render::World::MeshId CreateMesh(const Render::MeshAsset&) override
+        {
+            return Render::World::MeshId::kInvalid;
+        }
+        Render::World::MaterialId CreateMaterial(const Render::MaterialRuntime&) override
+        {
+            return Render::World::MaterialId::kInvalid;
+        }
+        void DestroyMesh(Render::World::MeshId) override {}
+        void DestroyMaterial(Render::World::MaterialId) override {}
+        Render::TextureHandle CreateTexture(std::uint32_t,
+                                            std::uint32_t,
+                                            const std::uint8_t*) override
+        {
+            return Render::TextureHandle{};
+        }
+        void DestroyTexture(Render::TextureHandle) override {}
+        void BeginFrame() override {}
+        void Submit(const Render::Scene::Camera&, const Render::Scene::RenderView&) override {}
+        void EndFrame() override {}
+    };
+
+    IgnoringBackend backend;
+    backend.SetQualitySettings(Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra));
+    EXPECT_FALSE(backend.QualityReport().supported);
+}

@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
+/// @file RuntimeGameplaySession.h
+/// @brief Fixed-step simulation scheduling for runtime sessions.
+
 #pragma once
 
 #include "RuntimeScriptSession.h"
 #include "RuntimeTriggerSession.h"
+
+#include <SagaEngine/ECS/ParallelSystemExecutor.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +17,8 @@
 
 namespace SagaRuntimeApp
 {
+
+class RuntimePhysicsSession;
 
 struct RuntimeGameplayOwnershipCounters
 {
@@ -33,11 +40,9 @@ public:
     using LiveOwnershipQuery =
         std::function<RuntimeGameplayOwnershipCounters()>;
 
-    RuntimeGameplaySession(RuntimeScriptInputPort& input,
+    RuntimeGameplaySession(RuntimeWorld& world, RuntimeScriptInputPort& input,
         RuntimeTriggerSession& triggers, FixedUpdate update,
-        LiveOwnershipQuery liveOwnershipQuery)
-        : input_(input), triggers_(triggers), update_(std::move(update)),
-          liveOwnershipQuery_(std::move(liveOwnershipQuery)) {}
+        LiveOwnershipQuery liveOwnershipQuery, RuntimePhysicsSession* physics = nullptr);
 
     [[nodiscard]] bool Advance(double deltaSeconds,
         std::set<std::string> pressed = {},
@@ -57,7 +62,7 @@ private:
     static constexpr double MaximumCatchUp = 0.25;
     RuntimeScriptInputPort& input_;
     RuntimeTriggerSession& triggers_;
-    FixedUpdate update_;
+    SagaEngine::ECS::ParallelSystemExecutor schedule_;
     LiveOwnershipQuery liveOwnershipQuery_;
     [[nodiscard]] bool RunTicks(double deltaSeconds);
     bool pendingInput_ = false;

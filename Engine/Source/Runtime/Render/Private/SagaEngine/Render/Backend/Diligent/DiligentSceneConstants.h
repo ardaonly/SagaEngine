@@ -57,7 +57,7 @@ struct GpuFrameConstants
     GpuFloat4   ambientColor;     ///< rgb, w intensity (flat ambient)
     GpuFloat4   hemisphereSky;    ///< rgb, w enabled
     GpuFloat4   hemisphereGround; ///< rgb, w intensity
-    GpuFloat4   shadowParams;     ///< x const bias, y normal bias, z inv res, w pcf radius
+    GpuFloat4   shadowParams;     ///< x depth bias, y normal offset (m), z inv res, w pcf radius
     GpuFloat4   fogColor;         ///< rgb, w enabled
     GpuFloat4   fogParams;        ///< x density, y height falloff, z base height, w start
     GpuFloat4   fogParams2;       ///< x max opacity

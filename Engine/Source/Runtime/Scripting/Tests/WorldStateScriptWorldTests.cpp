@@ -67,6 +67,75 @@ public:
     std::vector<ScriptEntityHandle> touching;
 };
 
+TEST(WorldStateScriptWorldTests, ScriptWritesReportOnlyChangesToLiveComponents)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto door = world.AddEntity("door", "Door");
+    const auto entity = *world.EcsEntity(door);
+    const auto cursor = state.Changes();
+    std::vector<ECS::ComponentTypeId> changed;
+    ASSERT_NE(state.Observers().RegisterGlobal(ECS::ComponentEvent::Modified,
+        [&](ECS::EntityId id, ECS::ComponentTypeId type, ECS::ComponentEvent) {
+            EXPECT_EQ(id, entity.id);
+            changed.push_back(type);
+        }), 0u);
+
+    ASSERT_TRUE(world.SetPosition(door, {3, 0, 0}).Succeeded());
+    ASSERT_TRUE(world.SetPosition(door, {3, 0, 0}).Succeeded());
+    ASSERT_TRUE(world.SetVisible(door, false).Succeeded());
+    ASSERT_TRUE(world.SetVisible(door, false).Succeeded());
+    EXPECT_FALSE(world.SetPosition(door, {std::numeric_limits<float>::infinity(), 0, 0}).Succeeded());
+    EXPECT_TRUE(state.ChangedSince(entity, ECS::TransformComponent::kTypeId, cursor));
+    state.DispatchComponentEvents();
+    EXPECT_EQ(changed, (std::vector<ECS::ComponentTypeId>{
+        ECS::TransformComponent::kTypeId, ECS::EntityStateComponent::kTypeId}));
+}
+
+TEST(WorldStateScriptWorldTests, ComponentFiltersFollowNativeChangesAndHandleOrder)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto first = world.AddEntity("first", "First");
+    const auto second = world.AddEntity("second", "Second");
+    constexpr int filter = ScriptTransform | ScriptTint;
+    ASSERT_TRUE(world.HasComponents(first, filter));
+    state.RemoveComponent<ECS::TintComponent>(*world.EcsEntity(first));
+    EXPECT_FALSE(world.HasComponents(first, filter));
+    auto matches = world.QueryComponents(filter);
+    ASSERT_EQ(matches.size(), 1U);
+    EXPECT_EQ(matches.front().value, second.value);
+
+    ASSERT_TRUE(world.DestroyEntity(first).Succeeded());
+    const auto replacement = world.AddEntity("first", "Replacement");
+    EXPECT_FALSE(world.HasComponents(first, ScriptTransform));
+    matches = world.QueryComponents(filter);
+    ASSERT_EQ(matches.size(), 2U);
+    EXPECT_EQ(matches[0].value, second.value);
+    EXPECT_EQ(matches[1].value, replacement.value);
+    EXPECT_TRUE(world.QueryComponents(0).empty());
+    EXPECT_TRUE(world.QueryComponents(ScriptAllComponents + 1).empty());
+}
+
+TEST(WorldStateScriptWorldTests, ParentAndDestructionFollowLiveEcsLinks)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto child = world.AddEntity("seat", "Seat");
+    const auto parent = world.AddEntity("car", "Car");
+    ASSERT_TRUE(world.SetPosition(parent, {5, 0, 0}).Succeeded());
+    ASSERT_TRUE(state.SetParent(*world.EcsEntity(child), *world.EcsEntity(parent)));
+    EXPECT_EQ(world.Parent(child).value, parent.value);
+    ASSERT_TRUE(world.ClearParent(child, ECS::ReparentMode::KeepWorld));
+    EXPECT_FLOAT_EQ(world.GetPosition(child).position.x, 5);
+    ASSERT_TRUE(world.SetParent(child, parent, ECS::ReparentMode::KeepWorld));
+    EXPECT_FLOAT_EQ(world.GetPosition(child).position.x, 0);
+    ASSERT_TRUE(state.ClearParent(*world.EcsEntity(child)));
+    ASSERT_TRUE(world.DestroyEntity(parent).Succeeded());
+    EXPECT_FALSE(world.IsDestroyed(child));
+    EXPECT_FALSE(world.Parent(child).IsValid());
+}
+
 TEST(WorldStateScriptWorldTests, EntitiesAreWorldStateEntitiesWithStandardComponents)
 {
     Simulation::WorldState state;

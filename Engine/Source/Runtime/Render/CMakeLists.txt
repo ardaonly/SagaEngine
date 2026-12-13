@@ -7,23 +7,15 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Assets/CookedRenderAssetLoader.cpp
         Private/SagaEngine/Render/Assets/RenderAssetManifest.cpp
         Private/SagaEngine/Render/Bridge/NetEntityBinding.cpp
-        Private/SagaEngine/Render/CommandRecording/CommandBuffer.cpp
-        Private/SagaEngine/Render/CommandRecording/CommandBuffer.h
-        Private/SagaEngine/Render/CommandRecording/CommandRecorder.h
         Private/SagaEngine/Render/Culling/CullingPipeline.cpp
-        Private/SagaEngine/Render/FrameGraphExecutor.cpp
-        Private/SagaEngine/Render/FrameGraphExecutor.h
         Private/SagaEngine/Render/Materials/MaterialGraphContract.cpp
         Private/SagaEngine/Render/Materials/MaterialRuntimeContract.cpp
-        Private/SagaEngine/Render/RenderCommand.cpp
         Private/SagaEngine/Render/RenderGraph/RGCompilation.cpp
         Private/SagaEngine/Render/RenderGraph/RGCompilation.h
         Private/SagaEngine/Render/RenderGraph/RenderGraph.cpp
         Private/SagaEngine/Render/RenderGraph/RenderGraphFrameExecutor.cpp
         Private/SagaEngine/Render/RenderGraph/RenderGraphFrameExecutor.h
         Private/SagaEngine/Render/RenderSubsystem.cpp
-        Private/SagaEngine/Render/Renderer.cpp
-        Private/SagaEngine/Render/Renderer.h
         Private/SagaEngine/Render/Scene/RenderFrameSnapshot.cpp
         Private/SagaEngine/Render/Shaders/ShaderPipelineContract.cpp
         Private/SagaEngine/Render/Shaders/ShaderVariantBudget.cpp
@@ -42,12 +34,11 @@ saga_add_runtime_module(Render
         Public/SagaEngine/Render/Materials/MaterialRuntimeContract.h
         Public/SagaEngine/Render/Materials/MeshAsset.h
         Public/SagaEngine/Render/RenderCore.h
+        Public/SagaEngine/Render/Quality/RenderQualitySettings.h
         Public/SagaEngine/Render/RenderGraph/RGPass.h
+        Public/SagaEngine/Render/RenderGraph/RGPassContext.h
         Public/SagaEngine/Render/RenderGraph/RGTypes.h
         Public/SagaEngine/Render/RenderGraph/RenderGraph.h
-        Public/SagaEngine/Render/RenderPasses/PostProcessGraph.h
-        Public/SagaEngine/Render/RenderPasses/ShadowMap.h
-        Public/SagaEngine/Render/RenderPipelineConfig.h
         Public/SagaEngine/Render/RenderSubsystem.h
         Public/SagaEngine/Render/Scene/Camera.h
         Public/SagaEngine/Render/Scene/FrameContext.h
@@ -84,11 +75,14 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceToken.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentNativeTextureFactory.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentNativeTextureFactory.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentOverlayRenderer.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentOverlayRenderer.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentOverlayTextureRegistry.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentPipelineCache.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentPipelineCache.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentPipelineResourceLayout.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendFrame.cpp

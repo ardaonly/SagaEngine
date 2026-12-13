@@ -74,7 +74,17 @@ void SandboxHost::OnInit()
     ScenarioContext ctx{};
     ctx.renderBackend = m_renderBackend.get();  // null if headless or init failed
     ctx.requestClose  = [this]() { RequestClose(); };
-    if (!m_config.headless) ctx.metrics = &m_metrics;
+    if (!m_config.headless)
+    {
+        ctx.metrics = &m_metrics;
+        ctx.inputFocused = &m_inputFocused;
+        if (auto* window = GetWindow())
+            window->SetOnFocusChanged([this](bool focused)
+            {
+                m_windowFocused = focused;
+                if (!focused) m_focusLost = true;
+            });
+    }
     m_scenarioManager.SetContext(ctx);
 
     // ── 4. Initialise ImGui (skip in headless mode) ───────────────────────────
@@ -122,6 +132,8 @@ void SandboxHost::OnUpdate()
         m_renderBackend->BeginFrame();
 
     // ── Scenarios ─────────────────────────────────────────────────────────────
+    m_inputFocused = m_windowFocused && !m_focusLost;
+    m_focusLost = false;
     m_scenarioManager.Update(dt, m_tickCounter);
 
     // ── Scenario-driven render submission ────────────────────────────────────
@@ -156,6 +168,7 @@ void SandboxHost::OnShutdown()
 {
     LOG_INFO(kTag, "SandboxHost shutting down…");
 
+    if (auto* window = GetWindow()) window->SetOnFocusChanged({});
     m_scenarioManager.Shutdown();
 
     if (!m_config.headless && m_imguiReady)

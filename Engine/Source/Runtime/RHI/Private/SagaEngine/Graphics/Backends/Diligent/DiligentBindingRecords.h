@@ -26,6 +26,7 @@ enum class DiligentCompiledBindingKind : std::uint8_t
     SampledTexture,
     ConstantBuffer,
     Sampler,
+    InlineConstants,
 };
 
 enum class DiligentBindingFailureReason : std::uint8_t
@@ -61,6 +62,7 @@ struct DiligentCompiledBindingEntry
     bool required = true;
     GraphicsBindingFallbackPolicy fallbackPolicy =
         GraphicsBindingFallbackPolicy::None;
+    std::uint32_t constantBytes = 0;
     std::string shaderVariableName;
     std::uint32_t diligentStageMask = 0;
     std::uint8_t diligentVariableType = 1;

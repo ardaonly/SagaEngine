@@ -5,7 +5,7 @@ using System.Runtime.CompilerServices;
 
 namespace SagaEngine.Scripting;
 
-public abstract class SagaScript
+public abstract class SagaScript : IQueryTerm
 {
     public ScriptContext Context { get; internal set; } = ScriptContext.CreateUnavailable();
 
@@ -271,9 +271,8 @@ public abstract class SagaBehavior : SagaScript
 }
 
 /// <summary>
-/// A behavior that works on many objects at once. Attach it once; in OnUpdate,
-/// <c>World.Query&lt;T&gt;()</c> reads and writes every object that has behavior T
-/// in one pass, which is much cheaper than each object updating itself.
+/// A behavior that works on sets of live objects. World.Query accepts a behavior
+/// type or built-in component filters and uses the same world as Self.
 /// </summary>
 public abstract class SagaSystem : SagaBehavior
 {

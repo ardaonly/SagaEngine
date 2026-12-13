@@ -67,6 +67,8 @@ public:
 
     // ── Send path (simulation thread, after ProcessTick) ─────────────────────
 
+    static SagaEngine::Networking::Packet MakeAck(uint32_t sequence, uint32_t serverTick);
+
     struct AckPacket
     {
         SagaEngine::Networking::ConnectionId connectionId;

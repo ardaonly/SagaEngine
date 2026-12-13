@@ -46,17 +46,6 @@ struct AmbientLightData
     float intensity = 0.0f;
 };
 
-/// Directional shadow coverage. `maxDistance == 0` keeps the legacy fixed
-/// box centred on the world origin (editor and older scenes). A positive
-/// value fits a stable, texel-snapped box around the camera frustum from
-/// the near plane out to `maxDistance` metres; this is the slice a future
-/// cascaded implementation splits further.
-struct DirectionalShadowData
-{
-    float         maxDistance = 0.0f;
-    std::uint32_t resolution  = 0;     ///< 0 = backend default.
-};
-
 enum class LocalLightType : std::uint8_t
 {
     Point = 0,
@@ -86,7 +75,6 @@ struct RenderLightingData
     bool shadowsEnabled = false;
     DirectionalLightData directional{};
     AmbientLightData ambient{};
-    DirectionalShadowData shadow{};
     std::vector<LocalLightData> localLights;
 };
 

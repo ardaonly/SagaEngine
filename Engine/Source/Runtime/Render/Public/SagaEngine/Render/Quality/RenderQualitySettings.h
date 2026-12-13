@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file RenderQualitySettings.h
+/// @brief Cost settings for a render backend, grouped like engine scalability
+///        menus (Low / Medium / High / Ultra) and overridable value by value.
+///
+/// Layer  : SagaEngine / Render / Quality
+/// Purpose: A RenderView says what the scene contains (lights, sky, fog).
+///          These settings say how much the backend may spend drawing it.
+///          A preset fills every group; callers may then change single
+///          values, and the backend clamps what the device cannot do and
+///          reports the result through RenderQualityReport.
+///
+/// Design rules:
+///   - Only groups that drive real backend work live here. A group joins
+///     when its feature lands, so no setting is silently ignored.
+///   - A disabled group costs nothing: its pass does not run and its GPU
+///     resources are released.
+///   - The device's recommended preset is only a starting suggestion. The
+///     caller may pick any level; only hard device limits clamp values.
+
+#pragma once
+
+#include "SagaEngine/Graphics/Backend/GraphicsBackend.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+
+namespace SagaEngine::Render::Quality
+{
+
+using RenderQualityPreset = ::SagaEngine::Graphics::RenderQualityPreset;
+
+/// Directional shadow map budget. The map follows the camera and covers
+/// the view from the near plane out to `maxDistance` metres.
+struct ShadowQuality
+{
+    bool enabled = true;
+    std::uint32_t resolution = 2048; ///< Square map size in texels.
+    float maxDistance = 45.0f;       ///< Metres of view covered.
+    std::uint32_t filterRadius = 1;  ///< PCF taps per side: 1 = 3x3, 2 = 5x5.
+};
+
+/// Internal scene resolution relative to the output. Values below 1 draw
+/// the scene into a smaller target and upscale it during tone mapping.
+struct ResolutionQuality
+{
+    float renderScale = 1.0f;
+};
+
+struct RenderQualitySettings
+{
+    RenderQualityPreset preset = RenderQualityPreset::High;
+    ShadowQuality shadows{};
+    ResolutionQuality resolution{};
+};
+
+/// Hard ranges. Values outside them are clamped, never rejected.
+inline constexpr std::uint32_t kMinShadowResolution = 256;
+inline constexpr std::uint32_t kMaxShadowResolution = 8192;
+inline constexpr float kMinShadowDistance = 1.0f;
+inline constexpr float kMaxShadowDistance = 1000.0f;
+inline constexpr std::uint32_t kMaxShadowFilterRadius = 3;
+inline constexpr float kMinRenderScale = 0.5f;
+inline constexpr float kMaxRenderScale = 1.0f;
+
+/// Fills every group for one level. High matches the game defaults that
+/// shipped before presets existed.
+[[nodiscard]] constexpr RenderQualitySettings MakeRenderQualitySettings(
+    RenderQualityPreset preset) noexcept
+{
+    RenderQualitySettings settings{};
+    settings.preset = preset;
+    switch (preset)
+    {
+    case RenderQualityPreset::Low:
+        settings.shadows.enabled = false;
+        settings.shadows.resolution = 1024;
+        settings.shadows.maxDistance = 30.0f;
+        settings.resolution.renderScale = 0.75f;
+        break;
+    case RenderQualityPreset::Medium:
+        settings.shadows.resolution = 1024;
+        settings.shadows.maxDistance = 30.0f;
+        break;
+    case RenderQualityPreset::High:
+        break;
+    case RenderQualityPreset::Ultra:
+        settings.shadows.resolution = 4096;
+        settings.shadows.maxDistance = 60.0f;
+        settings.shadows.filterRadius = 2;
+        break;
+    }
+    return settings;
+}
+
+/// Coarse device class used to suggest a starting preset.
+enum class RenderAdapterClass : std::uint8_t
+{
+    Unknown = 0,
+    Software,
+    Integrated,
+    Discrete,
+};
+
+[[nodiscard]] constexpr RenderQualityPreset RecommendRenderQualityPreset(
+    RenderAdapterClass adapter) noexcept
+{
+    switch (adapter)
+    {
+    case RenderAdapterClass::Discrete:
+        return RenderQualityPreset::Ultra;
+    case RenderAdapterClass::Integrated:
+        return RenderQualityPreset::Medium;
+    case RenderAdapterClass::Software:
+    case RenderAdapterClass::Unknown:
+        break;
+    }
+    return RenderQualityPreset::Low;
+}
+
+/// Device limits that clamp requested values.
+struct RenderQualityLimits
+{
+    std::uint32_t maxTexture2DSize = std::numeric_limits<std::uint32_t>::max();
+};
+
+/// Bit flags naming each value the backend had to change.
+enum RenderQualityAdjustment : std::uint32_t
+{
+    kRenderQualityUnchanged = 0,
+    kShadowResolutionClamped = 1u << 0,
+    kShadowDistanceClamped = 1u << 1,
+    kShadowFilterClamped = 1u << 2,
+    kRenderScaleClamped = 1u << 3,
+    kShadowResolutionAboveDeviceMax = 1u << 4,
+};
+
+/// What the backend was asked for, what it uses, and why they differ.
+struct RenderQualityReport
+{
+    bool supported = false; ///< False: backend ignores quality.
+    RenderQualitySettings requested{};
+    RenderQualitySettings applied{};
+    RenderQualityPreset recommended = RenderQualityPreset::Low;
+    RenderAdapterClass adapter = RenderAdapterClass::Unknown;
+    std::uint32_t adjustments = kRenderQualityUnchanged;
+};
+
+/// Clamps every value into its hard range and the device limits.
+/// Returns the usable settings and ORs the reasons into `adjustments`.
+[[nodiscard]] constexpr RenderQualitySettings ClampRenderQualitySettings(
+    const RenderQualitySettings& requested,
+    const RenderQualityLimits& limits,
+    std::uint32_t& adjustments) noexcept
+{
+    RenderQualitySettings out = requested;
+
+    auto& shadows = out.shadows;
+    const std::uint32_t resolution = std::clamp(shadows.resolution,
+                                                kMinShadowResolution,
+                                                kMaxShadowResolution);
+    if (resolution != shadows.resolution)
+        adjustments |= kShadowResolutionClamped;
+    shadows.resolution = resolution;
+    if (shadows.resolution > limits.maxTexture2DSize)
+    {
+        shadows.resolution = std::max(limits.maxTexture2DSize, kMinShadowResolution);
+        adjustments |= kShadowResolutionAboveDeviceMax;
+    }
+
+    // NaN fails both comparisons, so it lands on the minimum.
+    const float distance = shadows.maxDistance >= kMinShadowDistance
+                               ? std::min(shadows.maxDistance, kMaxShadowDistance)
+                               : kMinShadowDistance;
+    if (distance != shadows.maxDistance)
+        adjustments |= kShadowDistanceClamped;
+    shadows.maxDistance = distance;
+
+    if (shadows.filterRadius > kMaxShadowFilterRadius)
+    {
+        shadows.filterRadius = kMaxShadowFilterRadius;
+        adjustments |= kShadowFilterClamped;
+    }
+
+    auto& scale = out.resolution.renderScale;
+    const float clampedScale = scale >= kMinRenderScale ? std::min(scale, kMaxRenderScale)
+                                                        : kMinRenderScale;
+    if (clampedScale != scale)
+        adjustments |= kRenderScaleClamped;
+    scale = clampedScale;
+    return out;
+}
+
+} // namespace SagaEngine::Render::Quality

@@ -306,10 +306,15 @@ TEST_F(DiligentGPU, ShadowPcfConfigPropagatesConfiguredResolution)
     view.lighting.directional.direction = {0.2f, -0.4f, -1.0f};
     view.lighting.ambient.intensity = 0.2f;
 
+    auto quality = SagaEngine::Render::Quality::MakeRenderQualitySettings(
+        SagaEngine::Render::Quality::RenderQualityPreset::High);
+    quality.shadows.resolution = 512u;
+    m_Backend.SetQualitySettings(quality);
+
     (void)RenderAndCapture(SagaTests::Render::MakeCamera(), view);
     const auto diagnostics = m_Backend.LastFrameDiagnostics();
-    EXPECT_EQ(diagnostics.shadowMapWidth, 1024u);
-    EXPECT_EQ(diagnostics.shadowMapHeight, 1024u);
+    EXPECT_EQ(diagnostics.shadowMapWidth, 512u);
+    EXPECT_EQ(diagnostics.shadowMapHeight, 512u);
     EXPECT_EQ(diagnostics.shadowSamplingEnabled, 1u);
 
     m_Backend.DestroyMaterial(material);
@@ -447,8 +452,9 @@ TEST_F(DiligentGPU, ResizePreservesLightingAndShadows)
     EXPECT_EQ(diagnostics.shadowPassExecuted, 1u);
     EXPECT_EQ(diagnostics.shadowResourceCreationCount, 0u);
     EXPECT_EQ(diagnostics.shadowResourceRecreationCount, 0u);
-    EXPECT_EQ(diagnostics.shadowMapWidth, 1024u);
-    EXPECT_EQ(diagnostics.shadowMapHeight, 1024u);
+    const auto mapSize = m_Backend.QualityReport().applied.shadows.resolution;
+    EXPECT_EQ(diagnostics.shadowMapWidth, mapSize);
+    EXPECT_EQ(diagnostics.shadowMapHeight, mapSize);
 
     m_Backend.DestroyMaterial(material);
     m_Backend.DestroyTexture(tex);

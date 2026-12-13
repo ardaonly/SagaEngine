@@ -69,15 +69,4 @@ private:
     std::chrono::steady_clock::time_point _frameStart;
 };
 
-#define SAGA_PROFILE_SCOPE(name) \
-    ::SagaEngine::Core::Profiler::Instance().BeginSample(name); \
-    struct __ProfilerGuard_##__LINE__ { \
-        ~__ProfilerGuard_##__LINE__() { \
-            ::SagaEngine::Core::Profiler::Instance().EndSample(name); \
-        } \
-    } __profilerGuard_##__LINE__
-
-#define SAGA_PROFILE_FUNCTION() \
-    SAGA_PROFILE_SCOPE(__FUNCTION__)
-
 } // namespace SagaEngine::Core

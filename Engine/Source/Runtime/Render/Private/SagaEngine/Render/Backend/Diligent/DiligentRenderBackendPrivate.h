@@ -4,16 +4,17 @@
 
 #pragma once
 
-#include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.h"
+#include "SagaEngine/Core/Log/LogCategories.h"
+#include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameCapture.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameSlotTracker.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentGpuTimeline.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentOverlayRenderer.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentPipelineCache.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentSceneConstants.h"
-#include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
-#include "SagaEngine/Core/Log/LogCategories.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
 #include "SagaEngine/Render/Materials/Material.h"
 #include "SagaEngine/Render/Materials/MeshAsset.h"
 
@@ -141,17 +142,21 @@ struct MaterialIdHash
 
 struct DirectionalShadowSettings
 {
-    std::uint32_t resolution = 1024;
-    /// Legacy fixed box (used when RenderLightingData::shadow.maxDistance == 0).
-    float orthographicExtent = 8.0f;
-    float nearPlane = 0.1f;
-    float farPlane = 24.0f;
-    /// Camera-fitted box: casters up to this far behind the fitted volume
-    /// (towards the light) still land in the map.
+    /// Casters up to this far behind the fitted volume (towards the light)
+    /// still land in the map.
     float casterPullback = 60.0f;
-    float constantBias = 0.003f;
-    float normalBias = 0.006f;
-    std::uint32_t pcfRadius = 1;
+    /// Biases are in texel widths, so they keep their world size when the
+    /// box grows or shrinks (see ComputeShadowBiasParams).
+    ShadowBiasTuning bias{};
+};
+
+/// 1x1 depth map cleared to the far plane. Bound in place of the shadow map
+/// when none exists, because the comparison sampler is not defined on the
+/// colour fallback textures.
+struct ShadowFallbackResources
+{
+    Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
 };
 
 struct ShadowResources
@@ -211,6 +216,15 @@ struct FullscreenPipelineEntry
 /// Everything the backend owns. Kept at namespace scope (rather than inside
 /// the private Impl) so the render passes in DiligentRenderBackendSubmit.cpp
 /// can be plain functions that take the state they work on.
+[[nodiscard]] inline Quality::RenderQualityReport MakeInitialQualityReport() noexcept
+{
+    Quality::RenderQualityReport report{};
+    report.supported = true;
+    report.requested = Quality::MakeRenderQualitySettings(Quality::RenderQualityPreset::High);
+    report.applied = report.requested;
+    return report;
+}
+
 struct DiligentBackendState
 {
     RenderBackendConfig                    config{};
@@ -246,7 +260,10 @@ struct DiligentBackendState
     DiligentOverlayRenderer overlayRenderer;
 
     DirectionalShadowSettings shadowSettings{};
+    /// Requested and clamped quality. Starts at the High preset.
+    Quality::RenderQualityReport quality = MakeInitialQualityReport();
     ShadowResources           shadow{};
+    ShadowFallbackResources shadowFallback{};
     HdrSceneTarget            hdrTarget{};
 
     [[nodiscard]] SceneConstantBuffers ConstantBuffers() const noexcept
@@ -269,5 +286,11 @@ struct DiligentRenderBackend::Impl : DiligentBackendState
 /// Looks up the scene texture variables of a freshly created binding.
 [[nodiscard]] SceneBindingVariables LookupSceneBindingVariables(
     Diligent::IShaderResourceBinding* srb) noexcept;
+
+// ─── Shared helpers (DiligentRenderBackendResources.cpp) ───────────────
+
+/// Creates the 1x1 depth map, cleared to the far plane, that stands in for
+/// the shadow map when none exists. Safe to call every frame.
+[[nodiscard]] bool EnsureShadowFallback(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
 
 } // namespace SagaEngine::Render::Backend

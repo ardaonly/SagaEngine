@@ -14,6 +14,9 @@
 #include "SagaEngine/UI/UiResourceIds.h"
 #include "SagaEngine/UI/UiTypes.h"
 
+#include "SagaEngine/Input/Frames/RawInputFrame.h"
+
+#include <functional>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -28,6 +31,32 @@ namespace SagaEngine::UI
 {
 
 struct UiRuntimeBootstrapResult;
+
+/// Host policy for a single ordered input poll. No native event types cross this boundary.
+struct UiInputFrameOptions
+{
+    UiViewportMapping mapping;
+    bool focused = true; ///< False also discards a poll spanning focus loss and regain.
+    bool hostMouse = false;
+    bool hostKeyboard = false;
+    /// Called on initial key-down after host capture. Return true to consume the shortcut.
+    std::function<bool(Input::KeyCode)> shortcut;
+};
+
+/// Reused by the context. Gameplay coordinates stay in window units.
+struct UiInputFrameResult
+{
+    Input::RawInputFrame gameplay;
+    bool wantsTextInput = false;
+    struct Pointer
+    {
+        std::int32_t windowX, windowY, pixelX, pixelY;
+    };
+    std::optional<Pointer> lastPointer;
+    std::size_t uiEvents = 0;
+    std::size_t hostEvents = 0;
+    std::size_t dispatchFailures = 0;
+};
 
 /// Package UI mount supplied by runtime/product composition.
 struct UiRuntimePackageMount
@@ -120,6 +149,11 @@ public:
     /// Route an input sample once. Forward captured input to the backend;
     /// gameplayBlocked remains authoritative even when the widget ignores it.
     [[nodiscard]] UiInputRoutingResult SubmitInput(const UiInputEvent& event);
+
+    /// Route before resolving gameplay actions. The result is valid until the next poll.
+    /// The source frame and returned gameplay frame must be distinct.
+    [[nodiscard]] const UiInputFrameResult& RouteInputFrame(
+        const Input::RawInputFrame& raw, const UiInputFrameOptions& options = {});
 
     /// Update runtime UI dimensions and device pixel ratio after a resize.
     void SetViewport(UiViewport viewport);

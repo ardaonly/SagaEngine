@@ -4,6 +4,7 @@
 #
 #   scripts\build.ps1            # conan install (first run), configure, build
 #   scripts\build.ps1 -Deps      # force conan install again
+#   scripts\build.ps1 -Jolt      # refresh dependencies and enable the Sandbox physics comparison
 #   scripts\build.ps1 -DepsOnly  # only conan install (third-party packages), no Saga build
 #   scripts\build.ps1 -Jobs 2    # limit parallelism (low-RAM machines)
 #   scripts\build.ps1 -- --target Saga   # extra args go to cmake --build
@@ -11,6 +12,7 @@
 param(
     [switch]$Deps,
     [switch]$DepsOnly,
+    [switch]$Jolt,
     [int]$Jobs = 2,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$BuildArgs
@@ -34,11 +36,13 @@ function Invoke-Step([string]$Exe, [string[]]$Arguments) {
 
 Push-Location $Root
 try {
-    if ($Deps -or $DepsOnly -or -not (Test-Path $Toolchain)) {
+    $RefreshDeps = $Deps -or $DepsOnly -or $Jolt -or -not (Test-Path $Toolchain)
+    if ($RefreshDeps) {
         # Third-party packages build as Release (runtime_type=Release matches
         # the RelWithDebInfo consumer); only Saga itself is RelWithDebInfo.
         Invoke-Step 'conan' @('install', '.', '-pr:a', 'Config/conan/profiles/windows-msvc',
             '-s:a', 'build_type=Release', '-s', '&:build_type=RelWithDebInfo',
+            '-o', "&:with_jolt=$($Jolt.IsPresent)",
             '-c', "tools.build:jobs=$Jobs", '--build=missing', '-of', $OutputFolder)
     }
 
@@ -47,6 +51,8 @@ try {
     # Conan's toolchain selects MSVC 14.38 through vcvars at configure time.
     $Vcvars = Join-Path $OutputFolder "build\RelWithDebInfo-$($env:SAGA_ENGINE_VERSION)\generators\conanvcvars.bat"
     $Configure = "cmake --preset $Preset"
+    # A previous configure may already have cached the opposite value.
+    if ($RefreshDeps) { $Configure += " -DSAGA_ENABLE_JOLT=$($Jolt.IsPresent)" }
     $Build = "cmake --build --preset $Preset --parallel $Jobs $($BuildArgs -join ' ')"
     # vcvarsall.bat calls vswhere.exe, which the VS installer does not put on
     # PATH; without it vcvars still initialises but returns a non-zero code.

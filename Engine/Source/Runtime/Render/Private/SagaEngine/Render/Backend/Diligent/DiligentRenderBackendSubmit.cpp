@@ -7,10 +7,15 @@
 /// one loop:
 ///   1. BuildDrawList       — resolve handles, reject invalid items, order draws.
 ///   2. WriteFrameConstants — camera, lights, environment (once per Submit).
-///   3. RenderShadowPass    — directional shadow map.
+///   3. RenderShadowPass    — directional shadow map, fitted to the camera.
 ///   4. RenderScenePass     — opaque, sky, transparent into the view target.
 ///   5. RenderToneMapPass   — HDR target to back buffer (only when HDR is on).
+///
+/// The quality settings (impl.quality.applied) decide whether the shadow
+/// pass runs, the map size, its reach, the filter width and the size of
+/// the HDR target relative to the back buffer.
 
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
 #include "SagaEngine/Graphics/Backends/Diligent/DiligentFallbackResources.h"
@@ -173,6 +178,7 @@ DrawList BuildDrawList(Impl& impl,
                        const Scene::Camera& camera,
                        const Scene::RenderView& view)
 {
+    SAGA_PROFILE_BLOCK("Render::BuildDrawList");
     DrawList list;
     list.opaque.reserve(view.drawItems.size());
     auto& diag = impl.currentFrameDiagnostics;
@@ -283,6 +289,7 @@ void WriteLocalLights(GpuFrameConstants& frame,
 struct FrameSetup
 {
     Mat4 lightViewProj = Mat4::Identity();
+    ShadowProjectionMetrics shadowMetrics{};
     bool hdr = false;
 };
 
@@ -293,6 +300,7 @@ void WriteFrameConstants(Impl& impl,
                          const Scene::RenderEnvironmentData& env,
                          const FrameSetup& setup)
 {
+    SAGA_PROFILE_BLOCK("Render::WriteFrameConstants");
     auto frame = std::make_unique<GpuFrameConstants>();
     Store(frame->viewProj, camera.viewProj);
     Mat4 invViewProj;
@@ -309,12 +317,16 @@ void WriteFrameConstants(Impl& impl,
     frame->hemisphereSky = F4(env.hemisphere.skyColor, env.hemisphere.enabled ? 1.0f : 0.0f);
     frame->hemisphereGround = F4(env.hemisphere.groundColor, env.hemisphere.intensity);
 
-    const auto& shadow = impl.shadowSettings;
-    const std::uint32_t shadowRes =
-        impl.shadow.width > 0 ? impl.shadow.width : shadow.resolution;
-    frame->shadowParams = F4(shadow.constantBias, shadow.normalBias,
+    const auto& shadowQuality = impl.quality.applied.shadows;
+    const std::uint32_t shadowRes = impl.shadow.width > 0 ? impl.shadow.width
+                                                          : shadowQuality.resolution;
+    const ShadowBiasParams bias = ComputeShadowBiasParams(setup.shadowMetrics,
+                                                          impl.shadowSettings.bias);
+    frame->shadowParams = F4(bias.depthBiasNdc,
+                             bias.normalOffsetWorld,
                              1.0f / static_cast<float>(shadowRes),
-                             static_cast<float>(shadow.pcfRadius));
+                             static_cast<float>(std::min(shadowQuality.filterRadius,
+                                                         Quality::kMaxShadowFilterRadius)));
 
     frame->fogColor = F4(env.fog.color, env.fog.enabled ? 1.0f : 0.0f);
     frame->fogParams = F4(std::max(env.fog.density, 0.0f),
@@ -597,6 +609,7 @@ void RenderShadowPass(Impl& impl,
                       const DrawList& list,
                       std::uint64_t frameSerial)
 {
+    SAGA_PROFILE_BLOCK("Render::ShadowPass");
     using namespace Diligent;
     auto& shadow = impl.shadow;
     auto& diag = impl.currentFrameDiagnostics;
@@ -751,7 +764,11 @@ void DrawSceneRecords(Impl& impl,
         bind(vars->mra, mat.mraTex);
         bind(vars->emissive, mat.emissiveTex);
         if (vars->shadow)
-            vars->shadow->Set(impl.shadow.srv ? impl.shadow.srv.RawPtr() : white);
+        {
+            ITextureView* shadowView = impl.shadow.srv ? impl.shadow.srv.RawPtr()
+                                                       : impl.shadowFallback.srv.RawPtr();
+            vars->shadow->Set(shadowView ? shadowView : white);
+        }
 
         if (pipeline->pso.RawPtr() != lastPso)
         {
@@ -783,6 +800,7 @@ void DrawSceneRecords(Impl& impl,
 
 void RenderSky(Impl& impl, Diligent::IDeviceContext* ctx, const SceneTarget& target)
 {
+    SAGA_PROFILE_BLOCK("Render::SkyPass");
     const FullscreenConstantBinding constants[] = {{"FrameCB", impl.frameCB.RawPtr()}};
     FullscreenPipelineDesc desc{};
     desc.name          = "SkyPSO";
@@ -809,6 +827,7 @@ void RenderToneMapPass(Impl& impl,
                        Diligent::IDeviceContext* ctx,
                        const Scene::PostProcessData& post)
 {
+    SAGA_PROFILE_BLOCK("Render::ToneMapPass");
     BindBackBuffer(impl, ctx);
     {
         Diligent::MapHelper<GpuFloat4> params(
@@ -848,6 +867,7 @@ void RenderToneMapPass(Impl& impl,
 void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
                                    const Scene::RenderView& view)
 {
+    SAGA_PROFILE_BLOCK("Render::Submit");
     if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Context() ||
         !m_Impl->frameCB || !m_Impl->runtime->SwapChain())
     {
@@ -868,7 +888,9 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         LOG_CAT_DEBUG(Render, "Submit: zero-length directional light disabled");
 
     // Only one shadow-casting view per frame owns the shadow map.
-    const bool shadowRequested = lighting.directionalEnabled && lighting.shadowsEnabled;
+    const auto& quality = impl.quality.applied;
+    const bool shadowRequested = lighting.directionalEnabled && lighting.shadowsEnabled &&
+                                 quality.shadows.enabled;
     if (shadowRequested && impl.shadowSubmitAcceptedThisFrame)
     {
         ++impl.currentFrameDiagnostics.additionalFrameSubmitsRejected;
@@ -881,51 +903,55 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     DrawList list = BuildDrawList(impl, camera, view);
 
     // ── Targets ─────────────────────────────────────────────────────
+    // The render scale shrinks the offscreen scene; tone mapping upsamples
+    // it to the back buffer. Without tone mapping there is no offscreen
+    // target, so the scene is drawn at full size.
     const auto& scDesc = impl.runtime->SwapChain()->GetDesc();
     SceneTarget target{scDesc.ColorBufferFormat, scDesc.DepthBufferFormat, false};
-    if (env.post.toneMapper != Scene::ToneMapper::None &&
-        EnsureHdrTarget(impl, scDesc.Width, scDesc.Height))
+    if (env.post.toneMapper != Scene::ToneMapper::None)
     {
-        target = {impl.hdrTarget.colorFormat, impl.hdrTarget.depthFormat, true};
+        const float scale = quality.resolution.renderScale;
+        const auto scaled = [scale](std::uint32_t size) {
+            return std::max(1u, static_cast<std::uint32_t>(std::lround(size * scale)));
+        };
+        if (EnsureHdrTarget(impl, scaled(scDesc.Width), scaled(scDesc.Height)))
+        {
+            target = {impl.hdrTarget.colorFormat, impl.hdrTarget.depthFormat, true};
+            impl.currentFrameDiagnostics.sceneTargetWidth = impl.hdrTarget.width;
+            impl.currentFrameDiagnostics.sceneTargetHeight = impl.hdrTarget.height;
+        }
     }
 
     // ── Shadow projection ───────────────────────────────────────────
+    // The map always follows the camera; a camera that cannot be fitted
+    // (singular matrix) simply renders without shadows this frame.
     FrameSetup setup{};
     setup.hdr = target.hdr;
-    const std::uint32_t shadowResolution = lighting.shadow.resolution > 0
-        ? std::clamp<std::uint32_t>(lighting.shadow.resolution, 256u, 8192u)
-        : impl.shadowSettings.resolution;
     bool shadowActive = false;
-    if (shadowRequested && EnsureShadowMap(impl, shadowResolution))
-    {
-        shadowActive = true;
-        impl.currentFrameDiagnostics.shadowMapWidth = impl.shadow.width;
-        impl.currentFrameDiagnostics.shadowMapHeight = impl.shadow.height;
-    }
-    if (lighting.directionalEnabled && lighting.shadow.maxDistance > 0.0f)
+    if (shadowRequested)
     {
         CameraFittedShadowInput fit{};
         fit.lightDirection = lighting.directional.direction;
         fit.cameraViewProj = camera.viewProj;
         fit.cameraPosition = camera.position;
-        fit.maxDistance    = lighting.shadow.maxDistance;
+        fit.maxDistance = quality.shadows.maxDistance;
         fit.casterPullback = impl.shadowSettings.casterPullback;
-        fit.resolution     = shadowResolution;
+        fit.resolution = quality.shadows.resolution;
         const auto fitted = BuildCameraFittedShadowViewProjection(fit);
-        if (fitted.fitted)
+        if (fitted.fitted && EnsureShadowMap(impl, quality.shadows.resolution))
         {
+            shadowActive = true;
             setup.lightViewProj = fitted.viewProj;
+            setup.shadowMetrics = fitted.metrics;
             ++impl.currentFrameDiagnostics.shadowCameraFitted;
+            impl.currentFrameDiagnostics.shadowMapWidth = impl.shadow.width;
+            impl.currentFrameDiagnostics.shadowMapHeight = impl.shadow.height;
         }
-    }
-    if (impl.currentFrameDiagnostics.shadowCameraFitted == 0)
-    {
-        setup.lightViewProj = BuildFixedShadowViewProjection(
-            lighting.directional.direction, impl.shadowSettings.orthographicExtent,
-            impl.shadowSettings.nearPlane, impl.shadowSettings.farPlane);
     }
 
     WriteFrameConstants(impl, ctx, camera, lighting, env, setup);
+    if (!impl.shadow.srv)
+        (void)EnsureShadowFallback(impl, ctx);
 
     // ── Passes ──────────────────────────────────────────────────────
     if (shadowActive)
@@ -948,10 +974,16 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         ctx->SetScissorRects(0, nullptr, 0, 0);
     }
 
-    DrawSceneRecords(impl, ctx, list.opaque, target, shadowActive, frameSerial);
+    {
+        SAGA_PROFILE_BLOCK("Render::OpaquePass");
+        DrawSceneRecords(impl, ctx, list.opaque, target, shadowActive, frameSerial);
+    }
     if (env.sky.enabled)
         RenderSky(impl, ctx, target);
-    DrawSceneRecords(impl, ctx, list.transparent, target, shadowActive, frameSerial);
+    {
+        SAGA_PROFILE_BLOCK("Render::TransparentPass");
+        DrawSceneRecords(impl, ctx, list.transparent, target, shadowActive, frameSerial);
+    }
 
     if (target.hdr)
         RenderToneMapPass(impl, ctx, env.post);

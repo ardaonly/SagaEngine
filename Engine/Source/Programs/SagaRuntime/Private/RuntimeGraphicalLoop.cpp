@@ -113,7 +113,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
     RuntimeUiSession ui;
     auto* overlay = render.OverlaySubmission();
     if (artifacts.ui && (overlay == nullptr ||
-        !ui.Initialize(*artifacts.ui, artifacts.input, stateStore,
+        !ui.Initialize(*artifacts.ui, inputPort.EffectiveMap(), stateStore,
             binding.entity, *overlay, render.Width(), render.Height(), render.PixelRatio())))
     {
         return RuntimePlayError{"Runtime.UI.BootstrapFailed",
@@ -152,7 +152,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         }
         const auto injectedAction = smokeInteractions
             ? InjectedAction(proof.challengeMicrogame, proof.frames) : std::string_view{};
-        const auto& input = render.PollLogicalActions(inputPort, injectedAction);
+        const auto& input = render.PollLogicalActions(inputPort, injectedAction, artifacts.ui ? &ui : nullptr);
         const auto& actions = input.Presses();
         if (render.ConsumeFocusLost())
         {
@@ -168,7 +168,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
         }
         gameplay.SubmitInput(std::set<std::string>(actions.begin(), actions.end()),
                              input.Held(), input.Released());
-        if (artifacts.ui && !ui.SetInputDevice(input.PreferredDevice()))
+        if (artifacts.ui && !ui.SetInputDevice(input.PreferredDevice(), inputPort.BindingRevision()))
             return RuntimePlayError{"Runtime.UI.LabelUpdateFailed",
                 "Could not refresh input labels.", "UiBindingFailure"};
         for (const auto& action : actions)

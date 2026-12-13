@@ -11,7 +11,9 @@ This reference describes the current public vocabulary, private backend ownershi
 
 ## Ownership split
 
-`Engine/Source/Runtime/RHI` owns the lower-level graphics abstraction: vendor-neutral handles and descriptions, device-facing operations, binding validation, frame-resource vocabulary, backend selection, and private native backend implementation. `Engine/Source/Runtime/Render` owns scene-facing policy: views, cameras, render entities, frame snapshots, culling, LOD, materials, render graph vocabulary, pipeline configuration, world interest, and submission to an `IRenderBackend`.
+`Engine/Source/Runtime/RHI` owns the lower-level graphics abstraction: vendor-neutral handles and descriptions, device-facing operations, binding validation, frame-resource vocabulary, backend selection, and private native backend implementation. `Engine/Source/Runtime/Render` owns scene-facing policy: views, cameras, render entities, frame snapshots, culling, LOD, materials, render graph vocabulary, world interest, and submission to an `IRenderBackend`.
+
+SagaGraphics (`SagaEngine/Graphics`, with `IGraphicsBackend` as its backend interface) is the only Saga RHI. The earlier `SagaEngine/RHI` layer (`IRHI` and its handle and descriptor types) never had a backend and was removed together with the renderer scaffolding built on it; architecture tests keep that vocabulary from returning.
 
 The private Diligent implementation spans the intended RHI/Render backend owners. Native device, immediate context, swapchain, pipeline, texture, buffer, descriptor/binding, capture, and synchronization details do not become public contract merely because a test needs to inspect them.
 
@@ -56,9 +58,9 @@ Some current public headers remain broader than an ideal stable SDK. Their prese
 
 ## Config-first extension boundary
 
-Render customization starts with declarative configuration rather than arbitrary native callbacks. `RenderPipelineConfig` and supporting option/status structures can express desired features, quality, post-processing, shadow, output, and budget settings. The private renderer validates and translates those values into its graph and backend operations.
+Render customization starts with declarative configuration rather than arbitrary native callbacks. There is no public pipeline-configuration type today; one is added when a renderer feature actually reads it, and the private renderer validates such values before translating them into graph and backend operations.
 
-A future custom-pass or plugin boundary would require explicit lifecycle, ordering, resource declaration, validation, compatibility, thread, backend-access, and failure rules. Naming a registry today would imply those rules already exist. Current code must not expose `IRHI` or a native command list to a consumer callback simply to create a quick extension seam.
+A future custom-pass or plugin boundary would require explicit lifecycle, ordering, resource declaration, validation, compatibility, thread, backend-access, and failure rules. Naming a registry today would imply those rules already exist. Current code must not expose the graphics backend or a native command list to a consumer callback simply to create a quick extension seam.
 
 Allowed public extension data is copied, stable, and engine-owned. Forbidden extension data includes mutable graph compiler state, transient resource lifetime internals, backend caches, native descriptor objects, concrete pass implementation objects, or ownership of presentation.
 
@@ -111,6 +113,22 @@ Normal frame flow does not call global `WaitForIdle`. Per-frame synchronization 
 ## Frame lifecycle
 
 The high-level backend contract follows begin, submit, and end/present semantics. `BeginFrame` establishes the current render target/frame slot and resets per-frame diagnostics. Render constructs or receives a `RenderFrameSnapshot`, culls and orders visible items, builds draw submissions, and submits through the backend. `EndFrame` finalizes/presents and advances lifetime tracking.
+
+### Command recording
+
+`GraphicsCommandList` records engine-level commands: begin and end a render pass, set a pipeline, binding set, inline constants, vertex buffer or index buffer, set the viewport and scissor, and draw with or without indices. A render pass is described by `GraphicsRenderPassDesc`, which names up to eight color targets and one depth target, each with a load operation (load, clear or don't care) and a store operation. Clearing happens through a pass's load operation; there is no separate clear command. The current swapchain image is the reserved `SwapchainTextureHandle()`, which a backend reports through `GetSwapchainTexture()` and which is invalid when the backend is headless or has no swapchain.
+
+Recording rejects a command that breaks the list's rules and records nothing for it: a command after `Close`, a nested render pass, a draw outside a pass, a draw or binding set without a pipeline, an indexed draw without an index buffer, an empty draw, a vertex slot out of range, constants without a pipeline or of a bad size, or an invalid handle. The list counts rejected commands and keeps the last error. Pipeline and index buffer state do not carry across render passes.
+
+### Inline constants
+
+A binding layout slot of type `InlineConstants` declares a block of `constantBytes` that the command list supplies instead of the binding set. The size is a nonzero multiple of 16 bytes and at most 4 KB (`kMaxGraphicsInlineConstantBytes`); the slot has an array count of one, no fallback policy and no paired sampler, and a binding set may not name a resource for it. Only inline slots add their size to the layout key, so every older layout keeps its key.
+
+`SetConstants(slot, bytes)` copies the bytes into the list. It needs an open pass and a pipeline. The values stay set for every later draw of the pass until set again, and a new pass starts without them. At submit, every draw must have exactly the inline slots of the bound set, each with its declared size, or the list fails with `ConstantsMismatch`. A list that needs more than 16 MB of constants in one frame (`kMaxGraphicsFrameConstantBytes`, counted at 256-byte alignment) fails with `ConstantUploadOverflow`.
+
+A shader reads slot `N` as `cbuffer SagaConstants<N>`, so slot 0 is `SagaConstants0`. The Diligent backend makes that variable dynamic and copies each frame's constants into a 1 MB uniform buffer owned by the frame slot. When a chunk is full the frame opens another one and counts it in the upload diagnostics; past 16 chunks the list that overflows fails with `ConstantUploadOverflow`, nothing from it is drawn, and its bytes are taken back so a later list of the same frame still fits. A frame slot's chunks are reused only after the GPU is done with that slot. Before each draw whose constants or binding set changed, the backend points every constant variable at its range and commits the binding. Fixed `CameraCB`/`BoneCB` constant buffers still use their current path until they move to inline constants.
+
+`IGraphicsBackend::Submit` takes a closed list during an open frame. It first checks that every target, pipeline, binding set and buffer is still live, then resolves every command to native objects, and only then issues native work. If any step fails, nothing from that list reaches the device and `GetLastSubmitFailure()` names the reason. A headless backend validates the list without drawing.
 
 An invalid phase transition is diagnosed: submit before begin, a second begin, end without begin, stale resource submission, or a submission incompatible with the active frame configuration is rejected. The renderer must not continue by drawing with undefined old state.
 
@@ -165,13 +183,48 @@ final   = ambient + shadowVisibility * diffuse
 
 Light direction is the direction rays travel; the surface-to-light vector is its negation. Unlit materials ignore directional and shadow contribution. Ambient remains separate so a surface without positive diffuse can remain visible according to configured ambient intensity.
 
-Shadow resources, depth pass, sampling, bias, filtering, projection, and capture diagnostics are private implementation. Current evidence for one directional orthographic shadow map must not be expanded into a claim for cascades, point/spot shadows, transparent/skinned/terrain shadow completeness, cross-vendor depth sampling, or production performance.
+Shadow resources, depth pass, sampling, bias, projection, and capture diagnostics are private implementation; only the cost settings under Quality settings below (on or off, map size, reach, filter width) are public. Current evidence for one directional orthographic shadow map must not be expanded into a claim for cascades, point/spot shadows, transparent/skinned/terrain shadow completeness, cross-vendor depth sampling, or production performance.
+
+Shadow bias is tuned in shadow-map texels and converted to world size from the projection in use, so a coarse map and a fine map keep the same bias in metres. The receiver lookup is offset along the vertex normal, most at grazing light, and the depth pass adds a slope-scaled bias. Sampling uses hardware depth comparison with bilinear filtering over a square of taps, so an edge falls off across texels instead of stepping. When no shadow map exists, a one-texel depth map cleared to the far plane is bound in its place. These are private defaults, not public settings.
+
+### Quality settings
+
+How much a frame costs is a quality setting, not part of the scene. `RenderView` carries what is in the scene; `IRenderBackend::SetQualitySettings` takes a `Render::Quality::RenderQualitySettings` that applies from the next `Submit`. `MakeRenderQualitySettings` builds one of four presets, and any field can be changed after that:
+
+| Preset | Shadows | Shadow map | Shadow reach | Filter | Render scale |
+| --- | --- | --- | --- | --- | --- |
+| Low | off | — | — | — | 0.75 |
+| Medium | on | 1024 | 30 m | 3x3 | 1 |
+| High (default) | on | 2048 | 45 m | 3x3 | 1 |
+| Ultra | on | 4096 | 60 m | 5x5 | 1 |
+
+HDR rendering and tone mapping stay on at every level. Render scale sizes the HDR target relative to the back buffer, and the tone-map pass scales it back up, so it only applies when a tone mapper is set. Groups for textures, ambient occlusion, reflections, bloom and anti-aliasing are added with their features.
+
+The directional shadow always follows the camera: its box covers the view out to the shadow reach. The earlier fixed box around the origin is gone.
+
+Values outside the supported range, or above what the device allows (such as its largest texture), are clamped. `QualityReport()` returns what was requested, what is applied, a flag for each clamp, the adapter class and a recommended preset (Ultra on a discrete GPU, Medium on an integrated one, Low on a software driver). The recommendation is a starting point for a settings menu, never a cap: the engine applies whatever the game asks for, within the device's real limits. A backend that ignores quality settings reports `supported == false`.
 
 Color space is likewise explicit. A procedural fixture using linear-valued RGBA bytes does not prove asset-driven sRGB decode or a full color-managed pipeline. Swapchain sRGB format and source texture decode are separate decisions; shaders must not accidentally apply a second gamma conversion.
 
 ## Render graph boundary
 
 The render graph can describe resource uses, passes, dependencies, compilation order, and deterministic dumps. Validation detects duplicate declarations, invalid resource references, incompatible uses, cycles, missing writers/readers where required, and execution of dirty/uncompiled state.
+
+Each pass callback receives an `RGPassContext` that lives only for that callback. It carries the pass name, the execution index and the frame's `GraphicsCommandList` through `Commands()`. `Texture(id)` returns the real `TextureHandle` behind a graph resource, but only for a resource the pass declared as an input or output; any other id returns an invalid handle and counts as a rejected access in the execution snapshot. The context deliberately exposes no backend object, so a pass can record work but cannot submit it.
+
+### Graph textures
+
+A graph texture is a render pass target: `RGTextureDesc::usage` is `RenderTarget` with a color format or `DepthStencil` with a depth format. Its size is either `Fixed`, with nonzero width and height, or `MatchSwapchain`, with width and height left at zero; any other combination is an `InvalidTextureDesc` diagnostic. The deterministic dump (`RenderGraphDump v2`) prints each texture's size, format, usage, lifetime and sizing.
+
+`ImportSwapchain()` adds the frame's swapchain image as a graph resource. It exists before any pass, so a pass may read it without a producer; it still has at most one writer. Calling it again returns the same id. While the backend has no swapchain it resolves to an invalid handle.
+
+Graphics accepts render pass targets as textures: one 2D image with one mip and one layer, created without initial data. A color target may also be `Sampled`; a depth target cannot be sampled yet. `IGraphicsBackend::GetSwapchainExtent()` reports the swapchain size, and is 0 x 0 when there is no swapchain.
+
+The private frame executor owns one command list per frame. It first gives every texture a compiled pass uses a real texture, then begins the backend frame, resets the list, runs the graph, closes the list, submits it once, and ends the frame. A list that cannot close because a pass left a render pass open is not submitted, and a submit failure is reported as a skipped frame with its typed reason. A texture that cannot be created, or a `MatchSwapchain` texture without a swapchain, skips the frame as `TextureCreateFailed` before the frame opens.
+
+Textures come from a pool owned by the executor. A color texture that a pass reads is created with `Sampled` added; a depth texture a pass reads stays a depth target. A later frame reuses a pooled texture with the same size, format and usage; a `Persistent` texture also needs the same name, so its contents carry over. Two textures of one frame never share a pooled texture, so there is no transient aliasing yet. A pooled texture unused for three frames is destroyed, and a swapchain size change destroys every `MatchSwapchain` texture at once; the backend defers the native destroy until the GPU is done with it. The owner calls `ReleasePooledTextures` before shutting the backend down. A pass that samples a graph texture builds its binding set itself and can cache it by texture handle, because the pool hands the same handle back each frame.
+
+The tested bridge on the Diligent/Vulkan configuration covers an offscreen color and depth pass, sampling that color onto the swapchain, the depth test against a cleared depth target, reuse across frames, rebuild on resize and pixel readback. Constant updates per pass, transient aliasing, multiple writers per resource and compute or storage textures are not part of it.
 
 CPU graph compilation and callback order do not by themselves prove native GPU execution, transient aliasing, framebuffer creation, descriptor binding, or synchronization. Private executors bridge graph output to command recording only where implemented and tested. Built-in G-buffer, lighting, shadow, and post-process implementation types remain private even if their configuration is public.
 
@@ -213,7 +266,7 @@ Pixel tests should compare robust properties: non-clear coverage, relative lumin
 
 ### Current GPU evidence map
 
-The current Diligent tests contain focused evidence for lifecycle/reinitialize/resize, native buffers/textures/samplers/shaders/pipelines, constant/texture/sampler bindings and cache invalidation, stale/destroyed handle rejection, coordinate/depth/winding/UV behavior, overlay draw/scissor/alpha/order/lifetime/thread rejection, directional lighting, and shadow behavior. StarterArena graphical evidence is environment-bound and must record the backend, GPU, display, capture hashes, and pixel statistics; an unexecuted graphical record is not a pixel pass.
+The current Diligent tests contain focused evidence for lifecycle/reinitialize/resize, native buffers/textures/samplers/shaders/pipelines, constant/texture/sampler bindings, inline constants per draw (two draws in one pass, a spilled chunk, frame reset and frame overflow) and cache invalidation, stale/destroyed handle rejection, coordinate/depth/winding/UV behavior, overlay draw/scissor/alpha/order/lifetime/thread rejection, directional lighting, shadow behavior, and shadow quality (contact at a caster's base, a thin caster near the ground in a deep camera-fitted box, edge falloff on a coarse map, and no self-shadowing on a flat receiver at grazing light), and quality presets (each preset's shadow pass, map size and scene target size, switching presets at run time, clamping to the device and keeping the framing at a lower render scale). StarterArena graphical evidence is environment-bound and must record the backend, GPU, display, capture hashes, and pixel statistics; an unexecuted graphical record is not a pixel pass.
 
 Render also owns vendor-neutral schema-version-1 cooked mesh and material
 loaders. They populate the existing `MeshAsset` and `MaterialRuntime` values,

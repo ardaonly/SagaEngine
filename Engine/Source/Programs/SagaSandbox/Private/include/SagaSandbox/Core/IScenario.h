@@ -50,6 +50,8 @@ struct ScenarioContext
 
     /// Host-owned snapshot, refreshed before scenario input and rendering.
     const Saga::WindowMetrics* metrics = nullptr;
+    /// False for the entire poll containing a focus loss, including same-poll regain.
+    const bool* inputFocused = nullptr;
 };
 
 // ─── Scenario Metadata ────────────────────────────────────────────────────────

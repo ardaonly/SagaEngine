@@ -134,6 +134,10 @@ public:
     [[nodiscard]] virtual UiDocumentHandle LoadedDocument(
         const UiScreenId& screenId) const noexcept = 0;
 
+    /// Check visibility and identity together before restoring a prior input owner.
+    [[nodiscard]] virtual bool IsVisible(const UiScreenId& screenId,
+                                         UiDocumentHandle document) const noexcept = 0;
+
     [[nodiscard]] virtual UiDocumentHandle ActiveMenuDocument() const noexcept = 0;
 };
 

@@ -224,13 +224,13 @@ private:
 public:
     bool Initialize(
         const RenderBackendDesc& backend,
-        const SwapchainDesc&)
+        const SwapchainDesc& swapchain)
     {
         m_Status.selectedBackend = backend.preferredBackend;
         m_Status.initialized = true;
-        m_Status.health =
-            backend.headless ? RenderBackendHealth::Headless
-                             : RenderBackendHealth::Ready;
+        m_Status.health = backend.headless ? RenderBackendHealth::Headless
+                                           : RenderBackendHealth::Ready;
+        Resize(swapchain.width, swapchain.height);
         m_Status.failure = RenderBackendFailure::None;
         return true;
     }
@@ -789,7 +789,7 @@ private:
     {
         return desc.width != 0u && desc.height != 0u && desc.depth != 0u &&
                desc.mipLevels != 0u && desc.arrayLayers != 0u &&
-               IsKnownFormat(desc.format);
+               IsKnownFormat(desc.format) && IsValidTextureUsage(desc);
     }
 
     [[nodiscard]] static constexpr bool IsValidBufferDesc(
@@ -904,7 +904,7 @@ private:
             return true;
         }
 
-        if (!initialData.data)
+        if (!initialData.data || IsAttachmentUsage(desc.usage))
         {
             return false;
         }

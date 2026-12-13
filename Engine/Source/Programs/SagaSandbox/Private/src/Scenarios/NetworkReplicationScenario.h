@@ -1,29 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file NetworkReplicationScenario.h
-/// @brief In-process server+client replication stress scenario.
-///
-/// Layer  : Sandbox / Scenarios / Catalog
-/// Purpose: Runs an authoritative server loop and a client prediction loop
-///          inside the same process, communicating via loopback UDP.
-///          Tests the full MMO data flow:
-///
-///   Client input → InputCommand → Server inbox → SimulationTick →
-///   ReplicationManager → Packet → Client reconcile → ClientPrediction
-///
-/// What this scenario exercises:
-///   - InputCommandInbox + ServerInputProcessor per-tick flow
-///   - ReplicationManager dirty-marking and delta send
-///   - InterestArea enter/leave detection
-///   - ClientPrediction divergence detection and rollback
-///   - ReliableChannel RTT and loss statistics
-///   - Snapshot / event log persistence (optional, configurable)
+/// @brief Fixed-step input, acknowledgement and replication over in-process reliable channels.
 
 #pragma once
 
 #include <SagaSandbox/Core/IScenario.h>
+#include "InputDebuggerPanel.h"
 #include <SagaEngine/Input/Networking/ServerInputProcessor.h>
 #include <SagaEngine/Input/Networking/ClientPrediction.h>
-#include <SagaEngine/Input/Commands/InputCommandBuffer.h>
+#include <SagaEngine/Input/Replay/InputReplay.h>
+#include <SagaEngine/Input/Networking/InputPacketHandler.h>
 #include <SagaEngine/Simulation/WorldState.h>
 #include <SagaEngine/Simulation/SimulationTick.h>
 #include <SagaEngine/Replication/ReplicationManager.h>
@@ -41,7 +27,7 @@ public:
         .id          = "network_replication",
         .displayName = "Network Replication",
         .category    = "Network",
-        .description = "In-process authoritative server + client replication over loopback UDP.",
+        .description = "In-process authoritative server + client replication over reliable loopback channels.",
     };
 
     NetworkReplicationScenario()  = default;
@@ -60,7 +46,7 @@ public:
 private:
     // ── Server side ──────────────────────────────────────────────────────────
 
-    void TickServer(float dt, uint64_t tick);
+    void TickServer(uint32_t tick);
 
     std::unique_ptr<SagaEngine::Simulation::WorldState>         m_serverWorld;
     std::unique_ptr<SagaEngine::Simulation::SimulationTick>     m_serverSimTick;
@@ -70,18 +56,31 @@ private:
 
     // ── Client side ───────────────────────────────────────────────────────────
 
-    void TickClient(float dt, uint64_t tick);
+    void TickClient(uint32_t tick);
 
-    SagaEngine::Input::InputCommandBuffer  m_clientCommandBuffer;
+    SagaEngine::Input::InputCommandStream m_commands;
+    SagaEngine::Input::InputActionSet m_actions;
+    SagaEngine::Input::InputReplay m_replay;
+    SagaEngine::Input::ReplayResult m_replayStatus = SagaEngine::Input::ReplayResult::Ok;
+    std::filesystem::path m_replayFile;
+    bool m_loop = false;
+    bool m_showTrace = false;
+    InputDebuggerPanel m_debugger;
+    std::unique_ptr<SagaEngine::Input::InputPacketHandler> m_handler;
+    uint32_t m_player = 0;
+    bool m_autoMove = true;
+    bool m_jump = false;
+    float m_stick[2]{};
+    float m_playerPosition[2]{};
     std::unique_ptr<SagaEngine::Networking::ReliableChannel> m_clientChannel;
 
-    uint32_t m_clientSequence  = 0;
     uint32_t m_simulatedClients = 4;  ///< Configurable via HUD slider
 
     // ── HUD state ─────────────────────────────────────────────────────────────
 
     void RenderServerPanel();
     void RenderClientPanel();
+    void RenderReplayControls();
     void RenderReplicationPanel();
     void RenderReliableChannelPanel();
 
@@ -92,7 +91,7 @@ private:
         uint64_t entitiesReplicated = 0;
         float    avgRttMs          = 0.f;
         float    packetLossRate    = 0.f;
-        uint32_t predictionRollbacks = 0;
+        uint32_t jumps = 0;
     };
     FrameStats m_stats;
 };

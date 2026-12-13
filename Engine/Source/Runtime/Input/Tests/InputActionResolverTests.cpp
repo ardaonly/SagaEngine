@@ -4,6 +4,7 @@
 #include <SagaEngine/Input/Devices/KeyboardDevice.h>
 #include <SagaEngine/Input/Devices/MouseDevice.h>
 #include <SagaEngine/Input/Mapping/DigitalActionMap.h>
+#include <SagaEngine/Input/Frames/OrderedInputEvents.h>
 
 #include <gtest/gtest.h>
 #include <memory>
@@ -222,6 +223,57 @@ TEST(InputActionResolverTests, UnregisteredKeyboardCannotProduceAPhantomTap)
     manager.Update(1);
     EXPECT_FALSE(manager.GetCurrentFrame().WasPressed(interact));
     EXPECT_TRUE(manager.GetCurrentFrame().WasPressed(confirm));
+}
+
+TEST(OrderedInputEventsTests, RejectedOrderCannotReplayPrefixOrDropDesktopSamples)
+{
+    using Type = RawInputFrame::DesktopEvent::Type;
+    RawInputFrame raw;
+    raw.keys = {{KeyCode::A, true, false, {}, 10}, {KeyCode::A, false, false, {}, 15}};
+    raw.mouseMoves = {{17, 23, 1, 1, 9}};
+    raw.mouseButtons = {{MouseButton::Left, true, 17, 23, 1, 11}};
+    raw.text = {{"a", 12}};
+    raw.mouseScrolls = {{0, 1, true, 13}};
+    raw.desktopOrder.emplace();
+    *raw.desktopOrder = {{Type::Key, 0}, {Type::Key, 0}, {Type::MouseButton, 0},
+                         {Type::MouseMove, 0}, {Type::MouseScroll, 0}, {Type::Text, 0}};
+    const std::vector<Type> expected{Type::MouseMove, Type::Key, Type::MouseButton,
+                                     Type::Text, Type::MouseScroll, Type::Key};
+    for (auto bad : {RawInputFrame::DesktopEvent{Type::Key, 0},
+                     RawInputFrame::DesktopEvent{Type::Key, 99},
+                     RawInputFrame::DesktopEvent{static_cast<Type>(255), 0}})
+    {
+        (*raw.desktopOrder)[1] = bad;
+        std::vector<Type> seen;
+        VisitOrderedInputEvents(raw, [&](Type t, std::size_t) { seen.push_back(t); });
+        EXPECT_EQ(seen, expected);
+    }
+}
+
+TEST(OrderedInputEventsTests, DisconnectFollowsSamplesOnTimestampTieUnlessPollSpecifiesOtherwise)
+{
+    using Type = RawInputFrame::DesktopEvent::Type;
+    RawInputFrame raw;
+    raw.gamepadConnections = {{8, true, 1}, {8, false, 1}};
+    raw.gamepadButtons = {{8, GamepadButton::South, true, 1}};
+    raw.gamepadAxes = {{8, GamepadAxis::LeftX, 1.f, 1}};
+    const auto order = [&]
+    {
+        std::vector<Type> seen;
+        VisitOrderedInputEvents(raw, [&](Type t, std::size_t) { seen.push_back(t); });
+        return seen;
+    };
+    const std::vector<Type> fallback{Type::GamepadConnection, Type::GamepadButton,
+                                     Type::GamepadAxis, Type::GamepadConnection};
+    EXPECT_EQ(order(), fallback);
+    raw.desktopOrder.emplace();
+    raw.desktopOrder->push_back({Type::GamepadAxis, 0});
+    EXPECT_EQ(order(), fallback);
+    raw.desktopOrder->push_back({Type::GamepadConnection, 0});
+    raw.desktopOrder->push_back({Type::GamepadConnection, 1});
+    raw.desktopOrder->push_back({Type::GamepadButton, 0});
+    EXPECT_EQ(order(), (std::vector<Type>{Type::GamepadAxis, Type::GamepadConnection,
+                                         Type::GamepadConnection, Type::GamepadButton}));
 }
 
 TEST(InputActionResolverTests, EqualTimestampsAndReconnectDoNotReviveOldPadInputs)

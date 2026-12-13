@@ -47,7 +47,9 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimeWorld world(artifacts.scene);
     RuntimeStateStore stateStore(contracts.stateWrites);
     RuntimeScriptInputPort inputPort(std::move(contracts.inputReads), std::move(contracts.inputContexts));
-    if (!inputPort.Configure(artifacts.input))
+    const auto profile = headless || smokeInteractions ? std::filesystem::path{}
+        : RuntimeScriptInputPort::ProfilePath(artifacts.launch.projectId, artifacts.input.artifactId);
+    if (!inputPort.Configure(artifacts.input, profile))
         return fail({"Runtime.Input.BindingInvalid", "Could not configure input contexts.",
                      "ArtifactFailure", false});
     RuntimeExitPort exitPort;
@@ -77,19 +79,14 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         return fail({"Runtime.Script.ActionBindingMissing",
             "Runtime scene has no observable script action binding.", "ActionBindingFailure"});
 
-    RuntimeGameplaySession gameplay(inputPort, triggers,
-        [&](double fixedDelta)
-        {
-            if (!scripts.Update(fixedDelta)) return false;
-            physics.Tick(fixedDelta);
-            return true;
-        },
+    RuntimeGameplaySession gameplay(world, inputPort, triggers,
+        [&](double fixedDelta) { return scripts.Update(fixedDelta); },
         [&]
         {
             return RuntimeGameplayOwnershipCounters{
                 world.EntityCount(), scripts.InstanceCount(), eventDispatcher.BindingCount(),
                 0, stateStore.KeyCount(), proof.PendingRespawns(stateStore, binding.entity)};
-        });
+        }, &physics);
     proof.liveOwnershipBaseline = gameplay.LiveOwnershipCounters();
     proof.liveOwnershipFinal = proof.liveOwnershipBaseline;
     proof.Record(world, stateStore, binding, artifacts.input);

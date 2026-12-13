@@ -120,6 +120,32 @@ def test_input_contexts_scope_conflicts_and_preserve_priority() -> None:
         assert compile_starter(project, output, "compile-inputs").returncode != 0
 
 
+def test_touch_controls_require_matching_value_types() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        project = copy_starter(root)
+        path = project / "Input/Input.saga.json"
+        source = load(path)
+        output = root / "game"
+        for control in ("Contact", "Tap", "DoubleTap", "LongPress", "SwipeLeft", "SwipeRight",
+                        "SwipeUp", "SwipeDown", "Drag", "Pan", "Pinch", "Rotate"):
+            kind = ("Axis2D" if control in ("Drag", "Pan") else
+                    "Axis1D" if control in ("Pinch", "Rotate") else "Button")
+            binding = {"device": "Touch", "control": control, "displayName": f"Touch {control}"}
+            source["actions"].append({
+                "actionId": f"Touch{control}", "displayName": control, "runtimeRole": "Gameplay",
+                "valueType": kind, "bindings": [binding]})
+        write_json(path, source)
+        result = compile_starter(project, output, "compile-inputs")
+        assert result.returncode == 0, result.stderr + result.stdout
+        for index, kind in ((-1, "Button"), (-2, "Axis2D"), (-3, "Axis1D"), (-4, "Button"), (-5, "Axis2D")):
+            action = source["actions"][index]
+            original, action["valueType"] = action["valueType"], kind
+            write_json(path, source)
+            assert compile_starter(project, output, "compile-inputs").returncode != 0
+            action["valueType"] = original
+
+
 def test_typed_input_rejects_inconsistent_bindings_and_processor_ranges() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
@@ -440,6 +466,7 @@ def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
 
 TESTS = (test_input_rebind_changes_only_input_artifact,
          test_input_contexts_scope_conflicts_and_preserve_priority,
+         test_touch_controls_require_matching_value_types,
          test_typed_input_rejects_inconsistent_bindings_and_processor_ranges,
          test_interactions_validate_button_references_and_timing,
          test_input_multiple_devices_and_strict_controls,

@@ -57,7 +57,11 @@ AuthoritativeMovementResult AuthoritativeMovementInputAdapter::EnqueueNetworkInp
 
     entityId = it->second;
 
-    if (command.version != m_Config.expectedInputVersion)
+    const auto maxLook = ::SagaEngine::Input::FixedFromFloat(m_Config.maxLookDelta);
+    if (command.version != m_Config.expectedInputVersion ||
+        (command.buttons & ~m_Config.allowedButtons) != 0 || maxLook < 0 ||
+        command.lookX < -maxLook || command.lookX > maxLook ||
+        command.lookY < -maxLook || command.lookY > maxLook)
     {
         return MakeRejectedInputResult(
             clientId,
@@ -110,6 +114,7 @@ InputCommand AuthoritativeMovementInputAdapter::ConvertInput(
     out.lookYaw = ::SagaEngine::Input::FloatFromFixed(command.lookX);
     out.lookPitch = ::SagaEngine::Input::FloatFromFixed(command.lookY);
     out.buttonMask = command.buttons;
+    out.requestAck = (command.flags & ::SagaEngine::Input::kRequestInputAck) != 0;
     return out;
 }
 

@@ -185,6 +185,7 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
             result.clientId = clientId;
             result.entityId = entityId;
             result.inputSequence = command->sequence;
+            result.requestAck = command->requestAck;
             result.serverTick = serverTick;
             result.previousPosition = previous;
             result.proposedPosition = proposed;
@@ -207,6 +208,9 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
 
             if (IsMutatingValidatorDecision(verdict.decision))
             {
+                result.buttonMask = command->buttonMask;
+                result.lookYaw = command->lookYaw;
+                result.lookPitch = command->lookPitch;
                 actorIt->second.position = verdict.correctedPosition;
                 result.finalPosition = verdict.correctedPosition;
                 result.mutated = PositionChanged(previous, verdict.correctedPosition);
@@ -288,7 +292,8 @@ Vector3 AuthoritativeMovementCore::ComputeProposedPosition(const Vector3&      c
     if (magnitudeSquared <= 0.000001f)
         return current;
 
-    const float invMagnitude = 1.0f / std::sqrt(magnitudeSquared);
+    // Preserve partial stick deflection. Only cap vectors longer than one.
+    const float invMagnitude = magnitudeSquared > 1.f ? 1.f / std::sqrt(magnitudeSquared) : 1.f;
     const float distance = m_Config.movementUnitsPerSecond * dtSeconds;
 
     return Vector3{

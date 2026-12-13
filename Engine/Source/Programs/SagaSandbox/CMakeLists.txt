@@ -37,6 +37,7 @@ saga_add_program(SagaSandbox
         Private/src/Core/SandboxHost.cpp
         Private/src/Core/ScenarioManager.cpp
         Private/src/Core/ScenarioRegistry.cpp
+        Private/src/Scenarios/GeometryLabScenario.cpp
         Private/src/Scenarios/AudioTestScenario.cpp
         Private/src/Scenarios/AudioTestScenario.h
         Private/src/Scenarios/AudioLabBank.h
@@ -46,6 +47,7 @@ saga_add_program(SagaSandbox
         Private/src/Scenarios/DirectionalLightShadowSliceScenario.h
         Private/src/Scenarios/First3DVerticalSliceScenario.cpp
         Private/src/Scenarios/First3DVerticalSliceScenario.h
+        Private/src/Scenarios/InputDebuggerPanel.h
         Private/src/Scenarios/InputProbeScenario.cpp
         Private/src/Scenarios/InputProbeScenario.h
         Private/src/Scenarios/NetworkReplicationScenario.cpp
@@ -64,3 +66,16 @@ saga_add_program(SagaSandbox
         Private/src/UI/Panels/ScenarioPickerPanel.cpp
         Private/src/UI/SandboxImGuiOverlayAdapter.cpp
 )
+
+if(SAGA_ENABLE_JOLT)
+    saga_add_program(SagaSandbox
+        MODULE_DIR Engine/Source/Programs/SagaSandbox
+        TARGET SagaSandboxLib
+        SOURCES
+            Private/src/Scenarios/PhysicsBenchmark.h
+            Private/src/Scenarios/PhysicsBenchmark.cpp
+            Private/src/Scenarios/PhysicsBenchmarkScenario.cpp
+            Private/src/Scenarios/RigidBodyLabScenario.cpp
+            Private/src/Scenarios/CollisionLabScenario.cpp
+    )
+endif()

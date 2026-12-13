@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include "SagaEngine/Render/Quality/RenderQualitySettings.h"
 #include "SagaEngine/Render/Scene/Camera.h"
 #include "SagaEngine/Render/Scene/RenderView.h"
 #include "SagaEngine/Render/World/RenderEntity.h"
@@ -134,6 +135,16 @@ public:
 
     virtual void DestroyTexture(::SagaEngine::Render::TextureHandle tex) = 0;
 
+    // ── Quality ──────────────────────────────────────────────────
+
+    /// Replaces the cost settings used from the next Submit on. Values the
+    /// device cannot honour are clamped; QualityReport() says which.
+    virtual void SetQualitySettings(const Quality::RenderQualitySettings&) {}
+
+    /// Requested and applied settings. `supported == false` means this
+    /// backend ignores quality settings.
+    [[nodiscard]] virtual Quality::RenderQualityReport QualityReport() const { return {}; }
+
     // ── Per-frame submission ─────────────────────────────────────
 
     /// Called once per frame before any Submit(). Gives the backend a
@@ -183,6 +194,17 @@ public:
     }
     void EndFrame() override {}
 
+    void SetQualitySettings(const Quality::RenderQualitySettings& settings) override
+    {
+        m_Quality = {};
+        m_Quality.supported = true;
+        m_Quality.requested = settings;
+        m_Quality.applied = Quality::ClampRenderQualitySettings(settings,
+                                                                Quality::RenderQualityLimits{},
+                                                                m_Quality.adjustments);
+    }
+    [[nodiscard]] Quality::RenderQualityReport QualityReport() const override { return m_Quality; }
+
     // Diagnostic readout.
     [[nodiscard]] std::uint64_t FrameIndex()    const noexcept { return m_FrameIndex; }
     [[nodiscard]] std::size_t   LastDrawCount() const noexcept { return m_LastDrawCount; }
@@ -193,6 +215,11 @@ private:
     std::uint32_t m_NextMesh       = 1;
     std::uint32_t m_NextMaterial   = 1;
     std::uint32_t m_NextTex        = 1;
+    Quality::RenderQualityReport m_Quality = [] {
+        Quality::RenderQualityReport report{};
+        report.supported = true;
+        return report;
+    }();
 };
 
 } // namespace SagaEngine::Render::Backend

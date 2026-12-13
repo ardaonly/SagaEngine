@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Puts the Windows build tools in place without downloading them on every run.
+#
+# The MSVC 14.38 toolset (with ATL) is the big one: the Visual Studio
+# installer downloads it each time, which takes minutes. Here it is installed
+# once a month, kept in GitHub's cache, and copied back into Visual Studio on
+# later runs. If the copy does not work (a new runner image, a damaged cache),
+# the installer runs as before, so a cache problem never breaks the build.
+#
+# The .NET SDK pinned in global.json and Ninja are usually already on the
+# runner image; they are only downloaded when missing.
+name: Windows build tools
+description: MSVC 14.38 toolset, .NET SDK, Ninja and Conan for Saga builds
+
+runs:
+  using: composite
+  steps:
+    - name: Find Visual Studio
+      id: vs
+      shell: pwsh
+      run: |
+        $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+        $vs = & "$installer\vswhere.exe" -latest -products * -property installationPath
+        "path=$vs" >> $env:GITHUB_OUTPUT
+        # Forward slashes for the cache paths, which are glob patterns.
+        "cachepath=$($vs -replace '\\', '/')" >> $env:GITHUB_OUTPUT
+        "month=$((Get-Date).ToUniversalTime().ToString('yyyy-MM'))" >> $env:GITHUB_OUTPUT
+        # The image's Visual Studio version is part of the key: a new image
+        # gets its own copy of the toolset instead of a mismatched one.
+        $version = & "$installer\vswhere.exe" -latest -products * -property installationVersion
+        "vsversion=$version" >> $env:GITHUB_OUTPUT
+
+    - name: Restore MSVC 14.38 toolset
+      id: msvc
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.vs.outputs.cachepath }}/VC/Tools/MSVC/14.38.*
+          ${{ steps.vs.outputs.cachepath }}/VC/Auxiliary/Build/14.38
+        key: msvc-14.38-${{ steps.vs.outputs.vsversion }}-${{ steps.vs.outputs.month }}
+
+    - name: Check the toolset works
+      id: check
+      shell: pwsh
+      run: |
+        $vcvars = "${{ steps.vs.outputs.path }}\VC\Auxiliary\Build\vcvarsall.bat"
+        cmd /c "`"$vcvars`" x64 -vcvars_ver=14.38 >nul 2>&1 && where cl >nul 2>&1"
+        $ok = $LASTEXITCODE -eq 0
+        "ok=$ok" >> $env:GITHUB_OUTPUT
+        if ($ok) { "MSVC 14.38 toolset: taken from the cache." >> $env:GITHUB_STEP_SUMMARY }
+        # A missing toolset is not an error here: the next step installs it.
+        exit 0
+
+    - name: Install MSVC 14.38 toolset
+      if: steps.check.outputs.ok != 'True'
+      shell: pwsh
+      run: |
+        $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+        $vs = "${{ steps.vs.outputs.path }}"
+        $components = @(
+          'Microsoft.VisualStudio.Component.VC.14.38.17.8.x86.x64',
+          'Microsoft.VisualStudio.Component.VC.14.38.17.8.ATL'
+        )
+        $arguments = @('modify', '--installPath', "`"$vs`"", '--quiet', '--norestart', '--nocache')
+        foreach ($c in $components) { $arguments += @('--add', $c) }
+        $p = Start-Process -FilePath "$installer\setup.exe" -ArgumentList ($arguments -join ' ') -Wait -PassThru
+        if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw "VS installer failed: $($p.ExitCode)" }
+        "MSVC 14.38 toolset: downloaded with the Visual Studio installer." >> $env:GITHUB_STEP_SUMMARY
+
+    - name: Keep the toolset for later runs
+      if: steps.check.outputs.ok != 'True' && steps.msvc.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.vs.outputs.cachepath }}/VC/Tools/MSVC/14.38.*
+          ${{ steps.vs.outputs.cachepath }}/VC/Auxiliary/Build/14.38
+        key: msvc-14.38-${{ steps.vs.outputs.vsversion }}-${{ steps.vs.outputs.month }}
+
+    # lld-link links MSVC objects several times faster than link.exe. The
+    # runner image ships it with LLVM or Visual Studio's Clang tools; if it
+    # is missing, the build keeps link.exe.
+    - name: Use the LLVM linker
+      shell: pwsh
+      run: |
+        $candidates = @(
+          "${{ steps.vs.outputs.path }}\VC\Tools\Llvm\x64\bin",
+          "$env:ProgramFiles\LLVM\bin")
+        $dir = $candidates | Where-Object { Test-Path (Join-Path $_ 'lld-link.exe') } | Select-Object -First 1
+        if ($dir) {
+          $dir >> $env:GITHUB_PATH
+          "SAGA_FAST_LINK=ON" >> $env:GITHUB_ENV
+          "Linker: lld-link from $dir" >> $env:GITHUB_STEP_SUMMARY
+        } else {
+          "Linker: link.exe (lld-link not found on this runner)" >> $env:GITHUB_STEP_SUMMARY
+        }
+
+    - name: Install Conan, Ninja and the .NET SDK if missing
+      shell: pwsh
+      run: |
+        python -m pip install --disable-pip-version-check --quiet --upgrade "conan>=2.10,<3"
+        if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+          choco install ninja -y --no-progress
+        }
+        $sdk = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+        $have = (& dotnet --list-sdks 2>$null) -match "^$([regex]::Escape($sdk)) "
+        if ($have) {
+          ".NET SDK ${sdk}: already on the runner." >> $env:GITHUB_STEP_SUMMARY
+        } else {
+          & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://dot.net/v1/dotnet-install.ps1))) -JsonFile global.json -InstallDir "$env:ProgramFiles\dotnet"
+        }
+        conan profile detect --force

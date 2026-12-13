@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Input/Mapping/InputActionResolver.h"
 #include "SagaEngine/Input/Frames/OrderedInputEvents.h"
+#include "SagaEngine/Input/Diagnostics/InputDebugger.h"
 
 #include <algorithm>
 #include <bitset>
@@ -15,6 +16,7 @@ struct Maps
 {
     const InputActionMap* single;
     std::span<const InputActionMapStack::Layer> stack;
+    bool muted = false;
 };
 
 // Physical slots never alias across device families. A layer commits its
@@ -22,7 +24,9 @@ struct Maps
 constexpr size_t mouseBase = KeyboardState::kKeyCount;
 constexpr size_t padBase = mouseBase + MouseState::kButtonCount;
 constexpr size_t axisBase = padBase + GamepadState::kButtonCount;
-constexpr size_t slotCount = axisBase + GamepadState::kAxisCount;
+constexpr size_t touchBase = axisBase + GamepadState::kAxisCount;
+constexpr size_t gestureBase = touchBase + static_cast<size_t>(TouchButton::COUNT);
+constexpr size_t slotCount = gestureBase + static_cast<size_t>(TouchAxis::COUNT);
 using Claims = std::bitset<slotCount>;
 
 template<class Code>
@@ -33,6 +37,8 @@ size_t Slot(Code code)
     if constexpr (std::is_same_v<Code, KeyCode>) return index;
     if constexpr (std::is_same_v<Code, MouseButton>) return mouseBase + index;
     if constexpr (std::is_same_v<Code, GamepadButton>) return padBase + index;
+    if constexpr (std::is_same_v<Code, TouchButton>) return touchBase + index;
+    if constexpr (std::is_same_v<Code, TouchAxis>) return gestureBase + index;
     return axisBase + index;
 }
 
@@ -45,6 +51,13 @@ struct PhysicalState
 {
     const InputState& state;
     bool previous;
+    const TouchGestures* touch = nullptr;
+    TouchButton pulse = TouchButton::Unknown;
+
+    bool Down(TouchButton button) const
+    {
+        return touch && (pulse == button || touch->Down(button));
+    }
 
     bool Down(KeyCode key) const
     {
@@ -105,20 +118,55 @@ struct Routing
 // active bindings participate in capture. Digital sources are ORed by ID.
 void Sample(Maps maps, PhysicalState physical, std::vector<InputActionId>& down,
             uint32_t tick, std::vector<InputActionEvent>* analog,
-            size_t pressed = slotCount, std::string_view* preferred = nullptr, Routing* routing = nullptr)
+            size_t pressed = slotCount, std::string_view* preferred = nullptr, Routing* routing = nullptr,
+            InputTraceScope* trace = nullptr)
 {
     down.clear();
     Claims blocked;
     const auto mods = physical.Modifiers();
+    std::string_view owner;
+    bool matched = false;
+    if (trace && maps.muted && pressed != slotCount)
+    {
+        trace->Route(0, TraceReason::Muted, {});
+        return;
+    }
     const auto layer = [&](const InputActionMap& map)
     {
         Claims claims;
+        const auto context = map.GetName().empty() ? std::string_view{"Default"} : map.GetName();
         for (const auto& binding : map.Bindings())
         {
+            const auto decision = [&](TraceReason reason, float x = 0, float y = 0) {
+                matched = true;
+                trace->Route(binding.id, reason, context, owner, x, y);
+            };
             std::visit([&](const auto& chord)
             {
                 using T = std::decay_t<decltype(chord)>;
-                if constexpr (std::is_same_v<T, GamepadAnalogChord>)
+                if constexpr (std::is_same_v<T, TouchAxisChord>)
+                {
+                    const auto slot = Slot(chord.axis);
+                    if (!physical.touch || slot == slotCount || !analog) return;
+                    const auto sample = physical.touch->Axis(chord.axis);
+                    const auto value = chord.processor.Apply(sample.x, sample.y);
+                    if (!value.LengthSquared())
+                    {
+                        if (routing) routing->Neutral(slot, binding.id);
+                        if (trace && sample.LengthSquared()) decision(TraceReason::DeadZone);
+                        return;
+                    }
+                    if (blocked.test(slot))
+                    {
+                        if (trace) decision(TraceReason::Consumed);
+                        return;
+                    }
+                    if (binding.consumeInput) claims.set(slot);
+                    if (routing && !routing->Allow(slot, binding.id)) return;
+                    if (trace) decision(binding.consumeInput ? TraceReason::Routed : TraceReason::Shared, value.x, value.y);
+                    analog->push_back({binding.id, ActionState::Analog, value.x, tick, value.y});
+                }
+                else if constexpr (std::is_same_v<T, GamepadAnalogChord>)
                 {
                     if (physical.previous) return;
                     const auto x = Slot(chord.x);
@@ -132,18 +180,30 @@ void Sample(Maps maps, PhysicalState physical, std::vector<InputActionId>& down,
                     const auto value = pad.connected
                         ? chord.processor.Apply(input, pair ? pad.GetAxis(chord.y) : 0.f)
                         : AxisValue{};
+                    const bool observe = trace && pressed != slotCount && (pressed == x || (pair && pressed == y));
                     if (value.LengthSquared() == 0.f)
                     {
+                        if (observe) decision(TraceReason::DeadZone);
                         if (routing) routing->Neutral(x, binding.id);
                         return;
                     }
-                    if (blocked.test(x) || (pair && blocked.test(y))) return;
+                    if (blocked.test(x) || (pair && blocked.test(y)))
+                    {
+                        if (observe) decision(TraceReason::Consumed);
+                        return;
+                    }
                     if (binding.consumeInput)
                     {
                         claims.set(x);
                         if (pair) claims.set(y);
                     }
-                    if (routing && !routing->Allow(x, binding.id)) return;
+                    if (routing && !routing->Allow(x, binding.id))
+                    {
+                        if (observe || (trace && routing->switching)) decision(TraceReason::Suppressed);
+                        return;
+                    }
+                    if (observe) decision(binding.consumeInput ? TraceReason::Routed : TraceReason::Shared,
+                                          value.x, value.y);
                     if (preferred && (pressed == x || (pair && pressed == y))) *preferred = "Gamepad";
                     if (analog)
                         analog->push_back({binding.id, ActionState::Analog, value.x, tick, value.y});
@@ -151,42 +211,73 @@ void Sample(Maps maps, PhysicalState physical, std::vector<InputActionId>& down,
                 else if constexpr (std::is_same_v<T, GamepadAxisChord>)
                 {
                     const size_t slot = Slot(chord.axis);
-                    if (!analog || slot == slotCount || blocked.test(slot) ||
-                        !physical.state.gamepad.connected) return;
+                    if (slot == slotCount || !physical.state.gamepad.connected) return;
+                    if (!analog && !(trace && pressed == slot)) return;
                     const float value = physical.state.gamepad.GetAxis(chord.axis) * chord.direction;
                     const float limit = std::clamp(chord.threshold, 0.f, 0.999f);
-                    if (!std::isfinite(value) || !(value > limit)) return;
+                    if (trace && pressed == slot)
+                        decision(blocked.test(slot) ? TraceReason::Consumed : !(value > limit) ? TraceReason::DeadZone :
+                            binding.consumeInput ? TraceReason::Routed : TraceReason::Shared, value, limit);
+                    if (!analog || blocked.test(slot) || !std::isfinite(value) || !(value > limit)) return;
                     analog->push_back({binding.id, ActionState::Analog,
                         std::clamp((value - limit) / (1.f - limit), 0.f, 1.f), tick});
                     if (binding.consumeInput) claims.set(slot);
                 }
                 else
                 {
-                    if constexpr (!std::is_same_v<T, GamepadButtonChord>)
-                        if ((mods & chord.modifiers) != chord.modifiers) return;
                     const auto code = [&]
                     {
                         if constexpr (std::is_same_v<T, KeyChord>) return chord.key;
                         else return chord.button;
                     }();
                     const size_t slot = Slot(code);
-                    if (slot == slotCount || blocked.test(slot) || !physical.Down(code)) return;
+                    if (slot == slotCount || !physical.Down(code)) return;
+                    const bool observe = trace && pressed == slot;
+                    if constexpr (std::is_same_v<T, KeyChord> || std::is_same_v<T, MouseButtonChord>)
+                    {
+                        if ((mods & chord.modifiers) != chord.modifiers)
+                        {
+                            if (observe) decision(TraceReason::MissingModifier);
+                            return;
+                        }
+                    }
+                    if (blocked.test(slot))
+                    {
+                        if (observe) decision(TraceReason::Consumed);
+                        return;
+                    }
                     if (binding.consumeInput) claims.set(slot);
-                    if (routing && !routing->Allow(slot, binding.id)) return;
+                    if (routing && !routing->Allow(slot, binding.id))
+                    {
+                        if (observe || (trace && routing->switching)) decision(TraceReason::Suppressed);
+                        return;
+                    }
+                    if (observe) decision(binding.consumeInput ? TraceReason::Routed : TraceReason::Shared);
                     if (preferred && pressed == slot)
-                        *preferred = slot < mouseBase ? "Keyboard" : slot < padBase ? "Mouse" : "Gamepad";
+                        *preferred = slot < mouseBase ? "Keyboard" : slot < padBase ? "Mouse" :
+                                     slot < touchBase ? "Gamepad" : "Touch";
                     if (!Contains(down, binding.id)) down.push_back(binding.id);
                 }
             }, binding.chord);
         }
+        if (trace && pressed != slotCount && claims.test(pressed) && owner.empty()) owner = context;
         blocked |= claims;
     };
     if (maps.single) layer(*maps.single);
     for (auto it = maps.stack.rbegin(); it != maps.stack.rend(); ++it)
     {
         layer(*it->map);
-        if (it->exclusive) break;
+        if (it->exclusive)
+        {
+            if (trace && pressed != slotCount && !matched)
+            {
+                trace->Route(0, TraceReason::Exclusive, {}, it->map->GetName());
+                matched = true;
+            }
+            break;
+        }
     }
+    if (trace && pressed != slotCount && !matched) trace->Route(0, TraceReason::Unbound, {});
 }
 
 void Transitions(const std::vector<InputActionId>& before,
@@ -245,21 +336,32 @@ struct InputActionResolver::Poll
     Maps maps;
     uint32_t tick;
     std::vector<InputActionEvent>& events;
+    InputTraceScope* trace = InputTraceScope::Current();
+    size_t reported = events.size();
+
+    void Report()
+    {
+        if (!trace || reported == events.size()) return;
+        trace->Actions(std::span(events).subspan(reported));
+        reported = events.size();
+    }
 
     void Time(uint64_t timestampUs)
     {
         if (!stream.interactions_.Empty()) stream.interactions_.AdvanceTime(timestampUs, tick, events);
+        if (stream.touch_.ContactCount() && stream.touch_.AdvanceTime(timestampUs))
+            Resolve(HasBinding(TouchButton::LongPress) ? Slot(TouchButton::LongPress) : slotCount);
     }
 
     void Resolve(size_t pressed = slotCount, bool final = false, bool switching = false,
-                 bool disconnected = false)
+                 bool cancelled = false, TouchButton pulse = TouchButton::Unknown)
     {
         if (final) stream.routes_.clear();
         Routing routes{stream.routes_, stream.suppressed_, switching, final};
-        Sample(maps, {stream.state_, false}, stream.next_, tick, final ? &events : nullptr,
-               pressed, &stream.preferredDevice_, &routes);
+        Sample(maps, {stream.state_, false, &stream.touch_, pulse}, stream.next_, tick, final ? &events : nullptr,
+               pressed, &stream.preferredDevice_, &routes, trace);
         Transitions(stream.active_, stream.next_, tick, events, false,
-                    stream.interactions_.Empty() ? nullptr : &stream.interactions_, switching || disconnected);
+                    stream.interactions_.Empty() ? nullptr : &stream.interactions_, switching || cancelled);
         stream.active_.swap(stream.next_);
     }
 
@@ -267,8 +369,11 @@ struct InputActionResolver::Poll
     {
         if (stream.revision_ == revision) return;
         stream.revision_ = revision;
+        // A contact cannot start in one context and complete a tap in another.
+        stream.touch_.Cancel();
         stream.interactions_.BreakSequences();
         Resolve(slotCount, false, true);
+        Report();
     }
 
     void Rearm(size_t slot)
@@ -277,9 +382,13 @@ struct InputActionResolver::Poll
     }
 
     template<class Code>
-    void Set(Code code, bool down)
+    void Set(Code code, bool down, bool cancelled = false)
     {
-        if (Slot(code) == slotCount || PhysicalState{stream.state_, false}.Down(code) == down) return;
+        if (Slot(code) == slotCount || PhysicalState{stream.state_, false}.Down(code) == down)
+        {
+            if (trace) trace->Route(0, Slot(code) == slotCount ? TraceReason::Invalid : TraceReason::Unchanged, {});
+            return;
+        }
         if constexpr (std::is_same_v<Code, KeyCode>)
             stream.state_.keyboard.SetDown(code, down);
         else if constexpr (std::is_same_v<Code, MouseButton>)
@@ -290,7 +399,7 @@ struct InputActionResolver::Poll
             stream.state_.gamepad.SetButtonDown(code, down);
         }
         if (!down) Rearm(Slot(code));
-        Resolve(down ? Slot(code) : slotCount);
+        Resolve(down ? Slot(code) : slotCount, false, false, cancelled);
     }
 
     GamepadState& Pad(DeviceId id)
@@ -304,12 +413,24 @@ struct InputActionResolver::Poll
     void PadButton(const RawGamepadButtonEvent& button)
     {
         const auto code = button.button;
-        if (button.deviceId == kInvalidDeviceId || Slot(code) == slotCount) return;
+        if (button.deviceId == kInvalidDeviceId || Slot(code) == slotCount)
+        {
+            if (trace) trace->Route(0, TraceReason::Invalid, {});
+            return;
+        }
         auto& pad = Pad(button.deviceId);
-        if (pad.IsButtonDown(code) == button.pressed) return;
+        if (pad.IsButtonDown(code) == button.pressed)
+        {
+            if (trace) trace->Route(0, TraceReason::Unchanged, {});
+            return;
+        }
         pad.SetButtonDown(code, button.pressed);
         if (!button.pressed && std::any_of(stream.pads_.begin(), stream.pads_.end(),
-            [code](const auto& source) { return source.second.IsButtonDown(code); })) return;
+            [code](const auto& source) { return source.second.IsButtonDown(code); }))
+        {
+            if (trace) trace->Route(0, TraceReason::Shared, {});
+            return;
+        }
         Set(code, button.pressed);
     }
 
@@ -332,42 +453,110 @@ struct InputActionResolver::Poll
         Resolve(slotCount, false, false, true);
     }
 
+    bool HasBinding(TouchButton button) const
+    {
+        const auto bound = [&](const InputActionMap& map) {
+            for (const auto& binding : map.Bindings())
+                if (const auto* chord = std::get_if<TouchButtonChord>(&binding.chord);
+                    chord && chord->button == button) return true;
+            return false;
+        };
+        if (maps.single) return bound(*maps.single);
+        for (auto it = maps.stack.rbegin(); it != maps.stack.rend(); ++it)
+        {
+            if (bound(*it->map)) return true;
+            if (it->exclusive) break;
+        }
+        return false;
+    }
+
+    void Pulse(TouchButton button)
+    {
+        Resolve(Slot(button), false, false, false, button);
+        Resolve();
+    }
+
+    void Touch(const RawTouchEvent& event)
+    {
+        if (maps.muted) return;
+        const bool cancel = event.phase == TouchPhase::Cancel || event.phase == TouchPhase::CancelAll ||
+            !std::isfinite(event.x) || !std::isfinite(event.y) || !std::isfinite(event.pressure);
+        if (!cancel) Time(event.timestampUs);
+        const auto result = stream.touch_.Process(event);
+        if (!result.accepted)
+        {
+            if (trace) trace->Route(0, TraceReason::Invalid, {});
+            return;
+        }
+        if (result.cancelled) stream.interactions_.BreakSequences();
+        if (!cancel) stream.preferredDevice_ = "Touch";
+        const bool start = event.phase == TouchPhase::Down && !result.cancelled && HasBinding(TouchButton::Contact);
+        Resolve(start ? Slot(TouchButton::Contact) : slotCount, false, false, result.cancelled);
+        // A project without a double-tap binding must still receive two rapid taps.
+        if (result.pulse == TouchButton::DoubleTap && !HasBinding(TouchButton::DoubleTap))
+            Pulse(TouchButton::Tap);
+        else if (result.pulse != TouchButton::Unknown) Pulse(result.pulse);
+    }
+
     void Tap(DigitalControl control)
     {
         std::visit([&](auto code)
         {
-            if (Slot(code) == slotCount || PhysicalState{stream.state_, false}.Down(code)) return;
-            Set(code, true);
-            Set(code, false);
+            if (Slot(code) == slotCount || PhysicalState{stream.state_, false, &stream.touch_}.Down(code)) return;
+            if constexpr (std::is_same_v<decltype(code), TouchButton>) Pulse(code);
+            else
+            {
+                Set(code, true);
+                Set(code, false);
+            }
+            Report();
         }, control);
     }
 
     void Run(const RawInputFrame& raw, const InputState* merged)
     {
         const size_t first = events.size();
-        Detail::VisitOrdered(raw, [&](Type type, size_t index)
+        VisitOrderedInputEvents(raw, [&](Type type, size_t index)
         {
+            if (trace && !maps.muted) trace->Device(raw, type, index);
             switch (type)
             {
+            case Type::Touch:
+                Touch(raw.touches.at(index));
+                break;
             case Type::Key: {
                 const auto& key = raw.keys.at(index);
-                Time(key.timestampUs);
-                if (!key.repeat) Set(key.code, key.pressed);
+                // A revoked press must leave the pending hold queue before time advances.
+                if (key.cancelled) Set(key.code, false, true);
+                else
+                {
+                    Time(key.timestampUs);
+                    if (!key.repeat) Set(key.code, key.pressed);
+                }
                 break;
             }
             case Type::MouseButton: {
                 const auto& mouse = raw.mouseButtons.at(index);
-                Time(mouse.timestampUs);
-                Set(mouse.button, mouse.pressed);
+                if (mouse.cancelled) Set(mouse.button, false, true);
+                else
+                {
+                    Time(mouse.timestampUs);
+                    Set(mouse.button, mouse.pressed);
+                }
                 break;
             }
             case Type::GamepadAxis: {
                 const auto& axis = raw.gamepadAxes.at(index);
-                if (axis.deviceId == kInvalidDeviceId || Slot(axis.axis) == slotCount) break;
+                if (axis.deviceId == kInvalidDeviceId || Slot(axis.axis) == slotCount)
+                {
+                    if (trace) trace->Route(0, TraceReason::Invalid, {});
+                    break;
+                }
                 Pad(axis.deviceId).SetAxis(axis.axis, std::isfinite(axis.value) ? axis.value : 0.f);
                 MergePads();
                 // Visit intermediate neutral samples to rearm within a single poll.
                 if (stream.state_.gamepad.deviceId == axis.deviceId) Resolve(Slot(axis.axis));
+                else if (trace) trace->Route(0, TraceReason::Shared, {});
                 break;
             }
             case Type::GamepadButton:
@@ -384,7 +573,9 @@ struct InputActionResolver::Poll
             }
             default: break;
             }
+            Report();
         });
+        if (trace) trace->FrameTime(raw.frameTimestampUs);
 
         // The registry also supports devices that publish snapshots only.
         if (merged)
@@ -413,6 +604,7 @@ struct InputActionResolver::Poll
                 [id](const auto& e) { return e.id == id && e.state == ActionState::Pressed; });
             if (!pressed) events.push_back({id, ActionState::Held, 1.f, tick});
         }
+        Report();
     }
 };
 
@@ -426,19 +618,24 @@ void InputActionResolver::Advance(const InputActionMapStack& stack, const RawInp
                                   uint32_t tick, std::vector<InputActionEvent>& events,
                                   const InputState* merged)
 {
-    Poll poll{*this, {nullptr, stack.m_stack}, tick, events};
+    Maps maps{nullptr, stack.m_stack, stack.m_muted};
+    if (stack.m_muted) maps.stack = {};
+    Poll poll{*this, maps, tick, events};
     poll.Switch(stack.m_revision);
     poll.Run(raw, merged);
 }
 
 void InputActionResolver::Cancel(uint32_t tick, std::vector<InputActionEvent>& events)
 {
+    const auto first = events.size();
     for (auto id : active_) events.push_back({id, ActionState::Released, 0.f, tick});
     interactions_.Cancel(tick, events);
+    if (auto* trace = InputTraceScope::Current()) trace->Actions(std::span(events).subspan(first));
     routes_.clear();
     suppressed_.clear();
     active_.clear();
     pads_.clear();
+    touch_.Cancel();
     state_ = {};
 }
 
@@ -451,7 +648,9 @@ void InputActionResolver::Tap(const InputActionMap& map, DigitalControl control,
 void InputActionResolver::Tap(const InputActionMapStack& stack, DigitalControl control,
                               uint32_t tick, std::vector<InputActionEvent>& events)
 {
-    Poll poll{*this, {nullptr, stack.m_stack}, tick, events};
+    Maps maps{nullptr, stack.m_stack, stack.m_muted};
+    if (stack.m_muted) maps.stack = {};
+    Poll poll{*this, maps, tick, events};
     poll.Switch(stack.m_revision);
     poll.Tap(control);
 }

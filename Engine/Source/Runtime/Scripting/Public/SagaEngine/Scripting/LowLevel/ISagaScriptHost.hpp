@@ -359,6 +359,18 @@ struct ScriptLogEvent
 
 using ScriptLogSink = std::function<void(const ScriptLogEvent&)>;
 
+/// Script query flags are part of the bridge ABI, independent of native component IDs.
+enum ScriptComponentMask : int
+{
+    ScriptTransform = 1,
+    ScriptEntityState = 2,
+    ScriptTint = 4,
+    ScriptDirectionalLight = 8,
+    ScriptLocalLight = 16,
+    ScriptAllComponents = ScriptTransform | ScriptEntityState | ScriptTint |
+                          ScriptDirectionalLight | ScriptLocalLight
+};
+
 class ISagaScriptWorld
 {
 public:
@@ -409,6 +421,11 @@ public:
     /// False once an entity is destroyed; behavior queries skip it. A world
     /// that never destroys entities keeps the default.
     [[nodiscard]] virtual bool Exists(ScriptEntityHandle) const { return true; }
+    [[nodiscard]] virtual ScriptEntityHandle Parent(ScriptEntityHandle) const noexcept { return {}; }
+    [[nodiscard]] virtual ScriptEntityPositionResult GetWorldPosition(ScriptEntityHandle entity) const
+    { return GetPosition(entity); }
+    [[nodiscard]] virtual bool HasComponents(ScriptEntityHandle, int) const { return false; }
+    [[nodiscard]] virtual std::vector<ScriptEntityHandle> QueryComponents(int) const { return {}; }
 
     // Physics. Each fails for an entity without a simulated body.
     [[nodiscard]] virtual ScriptHostOperationResult SetPhysicsVector(
@@ -442,6 +459,23 @@ enum class ScriptLogicalInputState : std::uint8_t
 };
 
 // Disjoint operation codes share the existing (handle, id, operation, bool*) ABI.
+enum class ScriptProfileOperation : int
+{
+    Active, Select, Binding, Rebind, ResetBinding, ResetProfile, BeginCapture, CancelCapture, Status
+};
+
+enum class ScriptProfileStatus : int
+{
+    Unavailable, Ok, Waiting, Cancelled, UnknownBinding, InvalidControl, Conflict,
+    InvalidProfile, StorageError, Busy
+};
+
+struct ScriptProfileResult
+{
+    ScriptProfileStatus status = ScriptProfileStatus::Unavailable;
+    std::string value;
+};
+
 enum class ScriptInputContextOperation : std::uint8_t
 {
     Push = 3,
@@ -460,6 +494,8 @@ class ISagaScriptInputPort
 {
 public:
     virtual ~ISagaScriptInputPort() = default;
+    virtual ScriptProfileResult Profile(ScriptProfileOperation, const std::string&,
+        const std::string&, const std::string&, const std::string&) { return {}; }
     [[nodiscard]] virtual ScriptStateBoolResult Context(
         const ScriptStateContext&, const std::string&, ScriptInputContextOperation) { return {}; }
     [[nodiscard]] virtual ScriptStateBoolResult Query(

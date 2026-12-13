@@ -3,6 +3,7 @@ saga_add_runtime_module(UI
     MODULE_DIR Engine/Source/Runtime/UI
     TARGET SagaUiBackend
     SOURCES
+        Private/Backends/RmlUi/RmlUiInput.h
         Private/Backends/RmlUi/RmlUiUiBackend.cpp
         Private/Backends/RmlUi/RmlUiUiBackend.h
         Private/Backends/RmlUi/RmlUiRenderInterface.cpp
@@ -37,6 +38,8 @@ saga_add_runtime_module(UI
         Private/SagaEngine/UI/UiActionDispatcher.cpp
         Private/SagaEngine/UI/UiEventQueue.cpp
         Private/SagaEngine/UI/UiInputRouter.cpp
+        Private/SagaEngine/UI/UiInputStream.cpp
+        Private/SagaEngine/UI/UiInputStream.h
         Private/SagaEngine/UI/UiNamedActionHandlerRegistry.cpp
         Private/SagaEngine/UI/UiScreenManager.cpp
         Public/SagaEngine/UI/CSharpUiNamedActionHandler.h

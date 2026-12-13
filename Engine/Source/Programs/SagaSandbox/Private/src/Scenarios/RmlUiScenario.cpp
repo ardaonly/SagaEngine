@@ -11,7 +11,6 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <cstring>
 #include <filesystem>
 
 namespace SagaSandbox
@@ -76,6 +75,7 @@ public:
     void OnAttach(const ScenarioContext& ctx) override
     {
         metrics_ = ctx.metrics;
+        focused_ = ctx.inputFocused;
         if (!metrics_) return;
         if (auto* port = dynamic_cast<RB::IRenderOverlaySubmission*>(ctx.renderBackend))
             overlay_ = std::make_unique<BorrowedOverlay>(*port, preview_, *metrics_);
@@ -147,57 +147,65 @@ public:
     {
         if (!ui_) return;
         input_->PollRawEvents(frame_);
-        if (!metrics_->Drawable())
-        {
-            // A release may arrive while minimized. End a pending drag offscreen.
-            if (pressed_)
-            {
-                UI::UiInputEvent cancel;
-                cancel.type = UI::UiInputEventType::MouseMove;
-                cancel.x = cancel.y = -1;
-                (void)ui_->SubmitInput(cancel);
-                cancel.type = UI::UiInputEventType::MouseButton;
-                cancel.mouseButton = Input::MouseButton::Left;
-                (void)ui_->SubmitInput(cancel);
-                (void)ui_->DispatchUiEvents();
-                pressed_ = false;
-            }
-            return;
-        }
-        if (preview_.Refresh(*metrics_))
+        const bool active = metrics_->Drawable() && (!focused_ || *focused_);
+        if (active && preview_.Refresh(*metrics_))
         {
             ui_->SetViewport(preview_.viewport);
             ui_->Update(0); // Hit testing must use this frame's geometry.
         }
-        for (const auto& event : *frame_.desktopOrder)
+        UI::UiInputFrameOptions options;
+        options.mapping = preview_.mapping;
+        options.focused = active;
+        if (ImGui::GetCurrentContext())
         {
-            ProcessInput(event);
-            // Apply menu changes before the next event in this same frame.
-            for (const auto& result : ui_->DispatchUiEvents())
+            const auto& debug = ImGui::GetIO();
+            options.hostMouse = debug.WantCaptureMouse;
+            options.hostKeyboard = debug.WantCaptureKeyboard || debug.WantTextInput;
+        }
+        options.shortcut = [this](Input::KeyCode key)
+        {
+            if (key == Input::KeyCode::F1) return true; // Host HUD toggle.
+            if (key != Input::KeyCode::F2 && key != Input::KeyCode::Escape) return false;
+            if (ui_->Screens().MenuStack().empty())
+                (void)ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu"));
+            else if (key == Input::KeyCode::Escape)
+                (void)ui_->NavigateBack();
+            return true;
+        };
+        const auto& routed = ui_->RouteInputFrame(frame_, options);
+        input_->SetTextInputEnabled(routed.wantsTextInput);
+        if (routed.dispatchFailures)
+            LOG_WARN("RmlUiScenario", "%zu input dispatch failures.", routed.dispatchFailures);
+        const auto& capture = ui_->InputRouter().CaptureState();
+        keyboard_ = !active ? "Inactive" : options.hostKeyboard ? "Debug" :
+            routed.wantsTextInput ? "Text" : capture.keyboardCaptured ? "Menu" : "Game";
+        mouse_ = !active ? "Inactive" : options.hostMouse ? "Debug" :
+            capture.mouseCaptured ? "Menu" : "Game";
+        if (!active) return;
+        if (routed.lastPointer) preview_.ObservePointer(*routed.lastPointer);
+        for (const auto& action : ui_->DrainNamedActions())
+        {
+            if (action.actionId.value == "theme") SetDark(!dark_);
+            if (action.actionId.value == "contrast")
             {
-                if (!result.Succeeded())
-                    LOG_WARN("RmlUiScenario", "%s", result.message.c_str());
+                SetBackground("contrast", contrast_);
+                UpdateThemeLabel();
+                ++activations_;
             }
-            for (const auto& action : ui_->DrainNamedActions())
+            if (action.actionId.value == "text") text_ = action.sourceEvent.text;
+        }
+        for (const auto& key : routed.gameplay.keys)
+        {
+            if (key.code == Input::KeyCode::Space && key.pressed && !key.repeat)
             {
-                if (action.actionId.value == "theme") SetDark(!dark_);
-                if (action.actionId.value == "contrast")
-                {
-                    SetBackground("contrast", contrast_);
-                    UpdateThemeLabel();
-                    ++activations_;
-                }
-                if (action.actionId.value == "text") text_ = action.sourceEvent.text;
+                ++gameplayPresses_;
+                SetBackground("alternate", alternate_);
             }
         }
         const auto stack = ui_->Screens().MenuStack();
-        const bool editing = !stack.empty() && stack.back().value == "input";
-        if (editing != editing_)
-        {
-            if (editing) UpdateThemeLabel();
-            input_->SetTextInputEnabled(editing);
-            editing_ = editing;
-        }
+        const bool settings = !stack.empty() && stack.back().value == "input";
+        if (settings && !settingsOpen_) UpdateThemeLabel();
+        settingsOpen_ = settings;
         delta_ = dt;
     }
 
@@ -226,6 +234,7 @@ public:
             ImGui::SameLine();
             Swiss::Right(dark_ ? "SwissDark" : "SwissLight");
             Swiss::Metric("Active menu:", "%s", stack.empty() ? "(HUD)" : stack.back().value.c_str());
+            Swiss::Metric("Keyboard / mouse", "%s / %s", keyboard_, mouse_);
             Swiss::Metric("Draw submission:", "%s", rendered_ ? "OK" : "Unavailable");
             Swiss::Metric("Contrast toggles:", "%u", activations_);
             Swiss::Metric("Gameplay key presses:", "%u", gameplayPresses_);
@@ -239,8 +248,8 @@ public:
     {
         if (input_) input_->Shutdown();
         input_.reset();
-        editing_ = false;
-        pressed_ = false;
+        settingsOpen_ = false;
+        focused_ = nullptr;
         ui_.reset();
         overlay_.reset();
         metrics_ = nullptr;
@@ -286,85 +295,6 @@ private:
         else LOG_WARN("RmlUiScenario", "%s", result.message.c_str());
     }
 
-    void ProcessInput(const Input::RawInputFrame::DesktopEvent& event)
-    {
-        using Type = Input::RawInputFrame::DesktopEvent::Type;
-        using Key = Input::KeyCode;
-        const auto* debug = ImGui::GetCurrentContext() ? &ImGui::GetIO() : nullptr;
-        UI::UiInputEvent input;
-        switch (event.type)
-        {
-        case Type::GamepadButton:
-        case Type::GamepadAxis:
-        case Type::GamepadConnection:
-            return;
-        case Type::Key:
-        {
-            if (debug && debug->WantTextInput) return;
-            const auto& key = frame_.keys[event.index];
-            if (key.code == Key::F2 || key.code == Key::Escape)
-            {
-                if (key.pressed && !key.repeat)
-                {
-                    if (ui_->Screens().MenuStack().empty())
-                        (void)ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu"));
-                    else if (key.code == Key::Escape)
-                        (void)ui_->NavigateBack();
-                }
-                return;
-            }
-            input.type = UI::UiInputEventType::Key;
-            input.key = key.code;
-            input.pressed = key.pressed;
-            input.repeat = key.repeat;
-            input.modifiers = key.modifiers;
-            break;
-        }
-        case Type::Text:
-            if (debug && debug->WantTextInput) return;
-            input.type = UI::UiInputEventType::Text;
-            std::memcpy(input.textUtf8, frame_.text[event.index].utf8, sizeof(input.textUtf8));
-            break;
-        case Type::MouseMove:
-            if (debug && debug->WantCaptureMouse) return;
-            input.type = UI::UiInputEventType::MouseMove;
-            input.x = frame_.mouseMoves[event.index].absX;
-            input.y = frame_.mouseMoves[event.index].absY;
-            if (!preview_.Map(input)) return;
-            break;
-        case Type::MouseButton:
-        {
-            const auto& button = frame_.mouseButtons[event.index];
-            if (button.button != Input::MouseButton::Left) return;
-            if (button.pressed && debug && debug->WantCaptureMouse) return;
-            if (!button.pressed && !pressed_) return;
-            input.type = UI::UiInputEventType::MouseMove;
-            input.x = button.x;
-            input.y = button.y;
-            if (!preview_.Map(input)) return;
-            (void)ui_->SubmitInput(input);
-            input.type = UI::UiInputEventType::MouseButton;
-            input.mouseButton = button.button;
-            input.pressed = button.pressed;
-            pressed_ = button.pressed;
-            break;
-        }
-        case Type::MouseScroll:
-            if (debug && debug->WantCaptureMouse) return;
-            input.type = UI::UiInputEventType::MouseWheel;
-            input.wheelX = frame_.mouseScrolls[event.index].deltaX;
-            input.wheelY = frame_.mouseScrolls[event.index].deltaY;
-            break;
-        }
-        const auto route = ui_->SubmitInput(input);
-        if (!route.gameplayBlocked && input.key == Input::KeyCode::Space &&
-            input.pressed && !input.repeat)
-        {
-            ++gameplayPresses_;
-            SetBackground("alternate", alternate_);
-        }
-    }
-
     std::unique_ptr<SagaEngine::Platform::IPlatformInputBackend> input_;
     Input::RawInputFrame frame_;
     const Saga::WindowMetrics* metrics_ = nullptr;
@@ -378,8 +308,10 @@ private:
     bool contrast_ = false;
     bool alternate_ = false;
     float delta_ = 0;
-    bool pressed_ = false;
-    bool editing_ = false;
+    const bool* focused_ = nullptr;
+    const char* keyboard_ = "-";
+    const char* mouse_ = "-";
+    bool settingsOpen_ = false;
     bool rendered_ = true;
 };
 SAGA_SANDBOX_REGISTER_SCENARIO(RmlUiScenario);

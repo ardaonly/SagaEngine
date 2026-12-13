@@ -32,7 +32,7 @@ namespace
 
 [[nodiscard]] RuntimeEntityDefinition DefinitionOf(const Play::RuntimeSceneEntity& entity)
 {
-    return {entity.entityId, entity.name, entity.parentEntityId, entity.meshRenderer,
+    return {entity.entityId, entity.name, entity.meshRenderer,
             entity.scriptBehavior, entity.actionBindings, entity.triggerParticipant,
             entity.triggerVolume, entity.eventBindings, entity.rigidBody, entity.collider,
             entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip};
@@ -48,10 +48,10 @@ RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
     {
         const auto handle = script_.AddEntity(entity.entityId, entity.name);
         definitions_.push_back(DefinitionOf(entity));
-        script_.Get<ECS::TransformComponent>(handle)->transform = ToTransform(entity.transform);
-        *script_.Get<ECS::EntityStateComponent>(handle) = {entity.active, entity.visible};
-        script_.Get<ECS::TintComponent>(handle)->rgba = {
-            f(entity.tint[0]), f(entity.tint[1]), f(entity.tint[2]), f(entity.tint[3])};
+        (void)script_.Set(handle, ECS::TransformComponent{ToTransform(entity.transform), {}});
+        (void)script_.Set(handle, ECS::EntityStateComponent{entity.active, entity.visible});
+        (void)script_.Set(handle, ECS::TintComponent{{
+            f(entity.tint[0]), f(entity.tint[1]), f(entity.tint[2]), f(entity.tint[3])}});
         if (entity.directionalLight)
             (void)script_.Set(handle, ECS::DirectionalLightComponent{
                 {f(entity.lightColor[0]), f(entity.lightColor[1]), f(entity.lightColor[2])},
@@ -68,7 +68,7 @@ RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
     // Parents are linked once every entity exists, so a child may come
     // before its parent in the scene; destroying a parent destroys its children.
     for (std::size_t index = 0; index < definitions_.size(); ++index)
-        if (const auto& parent = definitions_[index].parentEntityId)
+        if (const auto& parent = scene.entities[index].parentEntityId)
             (void)script_.SetParent(HandleAt(index), script_.Find(*parent));
     // Entities scripts create get a bare definition: an id and a name.
     script_.SetEntityCreatedListener([this](const Scripting::ScriptEntityHandle handle)
@@ -78,17 +78,15 @@ RuntimeWorld::RuntimeWorld(const Play::RuntimeSceneArtifact& scene)
         definition.name = std::string(script_.Name(handle));
         definitions_.push_back(std::move(definition));
     });
-    // A copy has its original's mesh, collider, body and behavior. Scene
-    // bindings name the original, so the copy has none of them.
+    // A copy has its original's mesh, collider, body and behavior; its parent
+    // lives in the script world. Scene bindings name the original, so the
+    // copy has none of them.
     script_.SetEntityClonedListener(
         [this](const Scripting::ScriptEntityHandle original, const Scripting::ScriptEntityHandle copy)
     {
         auto definition = definitions_[original.value - 1];
         definition.entityId = std::string(script_.StableId(copy));
         definition.name = std::string(script_.Name(copy));
-        const auto parent = script_.Parent(copy);
-        definition.parentEntityId = parent.IsValid()
-            ? std::optional<std::string>(script_.StableId(parent)) : std::nullopt;
         definition.actionBindings.clear();
         definition.eventBindings.clear();
         definition.primaryCamera = false;
@@ -121,6 +119,16 @@ const SagaEngine::Math::Transform* RuntimeWorld::LocalTransform(const std::size_
     return transform != nullptr ? &transform->transform : nullptr;
 }
 
+std::vector<SagaEngine::Math::Transform> RuntimeWorld::WorldTransforms() const
+{
+    const auto live = state_.WorldTransforms();
+    std::vector<SagaEngine::Math::Transform> result(definitions_.size());
+    for (std::size_t i = 0; i < definitions_.size(); ++i)
+        if (const auto entity = script_.EcsEntity(HandleAt(i)))
+            result[i] = live.at(entity->id);
+    return result;
+}
+
 std::array<float, 4> RuntimeWorld::Tint(const std::size_t index) const
 {
     const auto* tint = script_.Get<SagaEngine::ECS::TintComponent>(HandleAt(index));
@@ -138,11 +146,9 @@ const SagaEngine::ECS::LocalLightComponent* RuntimeWorld::LocalLight(const std::
     return script_.Get<SagaEngine::ECS::LocalLightComponent>(HandleAt(index));
 }
 
-bool RuntimeScriptInputPort::Configure(const Play::RuntimeInputMapArtifact& input)
+bool RuntimeScriptInputPort::Compile(const InputMap& input, Compiled& compiled)
 {
-    SagaEngine::Input::InputActionSet actions;
-    decltype(primary_) primary;
-    decltype(vectors_) vectors;
+    auto& [actions, vectors, primary] = compiled;
     for (const auto& context : input.contexts)
         if (!actions.DefineContext(context.contextId, context.priority, context.exclusive, context.enabled))
             return false;
@@ -176,23 +182,97 @@ bool RuntimeScriptInputPort::Configure(const Play::RuntimeInputMapArtifact& inpu
         if (!type || !actions.BindInteraction(interaction.actionId, *type, interaction.inputs,
                                                interaction.durationMs, interaction.windowMs)) return false;
     }
-    actions_ = std::move(actions);
-    primary_ = std::move(primary);
-    vectors_ = std::move(vectors);
-    Clear();
     return true;
 }
 
+bool RuntimeScriptInputPort::ConnectInput(SagaEngine::Input::InputCommandLayout layout,
+                                         std::uint32_t firstServerTick, SendInput send,
+                                         std::uint32_t serverHz)
+{
+    if (network_ || !send || serverHz == 0 || serverHz > 1000) return false;
+    auto connection = std::make_unique<Connection>();
+    if (!connection->stream.Configure(actions_, std::move(layout))) return false;
+    connection->nextTick = firstServerTick;
+    connection->serverHz = serverHz;
+    connection->send = std::move(send);
+    network_ = std::move(connection);
+    return true;
+}
+
+bool RuntimeScriptInputPort::StartInputRecording(std::uint32_t maxTicks)
+{
+    if (!network_ || network_->recording) return false;
+    auto recording = std::make_unique<SagaEngine::Input::InputReplay>();
+    if (recording->Record(network_->stream, network_->serverHz, maxTicks) !=
+        SagaEngine::Input::ReplayResult::Ok) return false;
+    network_->recording = std::move(recording);
+    return true;
+}
+
+std::unique_ptr<SagaEngine::Input::InputReplay> RuntimeScriptInputPort::TakeInputRecording() noexcept
+{
+    if (!network_) return {};
+    auto recording = std::move(network_->recording);
+    if (recording) recording->Stop();
+    return recording;
+}
+
+void RuntimeScriptInputPort::StepNetworkInput(std::uint32_t localHz)
+{
+    if (!network_ || localHz == 0) return;
+    auto& connection = *network_;
+    // Integer resampling avoids drift between a 60 Hz client and e.g. a 64 Hz zone.
+    connection.tickRemainder += connection.serverHz;
+    while (connection.tickRemainder >= localHz)
+    {
+        connection.tickRemainder -= localHz;
+        const auto tick = connection.nextTick++;
+        const auto status = connection.recording
+            ? connection.recording->QueueTick(connection.stream, tick, connection.timestampUs, connection.serverHz)
+            : connection.stream.QueueTick(tick, connection.timestampUs);
+        if (status != SagaEngine::Input::QueueInputResult::Queued &&
+            status != SagaEngine::Input::QueueInputResult::Full)
+        {
+            DisconnectInput(); // A wrapped clock needs a fresh session.
+            return;
+        }
+    }
+    connection.stream.FlushZone(connection.send);
+}
+
+bool RuntimeScriptInputPort::ReceiveInputAck(std::span<const std::uint8_t> frame)
+{
+    return network_ && network_->stream.ReceiveZoneAck(frame);
+}
+
 const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
-    const SagaEngine::Input::RawInputFrame& raw, bool cancel, std::string_view injection)
+    const SagaEngine::Input::RawInputFrame& raw, bool cancel, std::string_view injection,
+    const SagaEngine::Input::RawInputFrame* physical)
 {
     sampled_ = !cancel;
+    if (network_) network_->timestampUs = raw.frameTimestampUs;
     if (cancel)
     {
+        if (capture_) Profile(ProfileOp::CancelCapture);
+        if (network_) network_->stream.CancelInput();
         actions_.Cancel();
         return actions_;
     }
+    if (capture_)
+    {
+        actions_.Advance(raw, true);
+        const auto& source = physical ? *physical : raw;
+        if (const auto key = SagaEngine::Input::CaptureDigitalControl(source, std::get<1>(*capture_)))
+        {
+            auto [action, device, original] = std::move(*capture_);
+            capture_.reset();
+            status_ = *key == "Escape" ? ProfileStatus::Cancelled :
+                Profile(ProfileOp::Rebind, action, device, original, *key).status;
+        }
+        return actions_;
+    }
     actions_.Advance(raw);
+    if (network_) network_->stream.Sample(actions_);
     if (const auto it = primary_.find(injection); it != primary_.end()) actions_.Tap(it->second);
     return actions_;
 }
@@ -244,6 +324,7 @@ void RuntimeScriptInputPort::ClearEdges()
 
 void RuntimeScriptInputPort::Clear()
 {
+    if (network_) network_->stream.CancelInput();
     sampled_ = false;
     ClearEdges();
     held_.clear();

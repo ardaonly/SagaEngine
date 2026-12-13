@@ -33,7 +33,8 @@ namespace
 class UiInputRouter final : public IUiInputRouter
 {
 public:
-    explicit UiInputRouter(const IUiScreenManager* screens = nullptr) : screens_(screens) {}
+    explicit UiInputRouter(const IUiScreenManager* screens = nullptr, const IUiBackend* backend = nullptr)
+        : screens_(screens), backend_(backend) {}
 
     [[nodiscard]] UiInputRoutingResult RouteInput(
         const UiInputEvent& event) const override
@@ -69,7 +70,13 @@ public:
             }
             break;
         case UiInputDevice::Text:
-            if (result.captureState.textInputActive)
+            if (!result.captureState.textInputActive && result.captureState.keyboardCaptured)
+            {
+                // A menu button owns the keyboard but is not a text editor.
+                result.decision = UiInputRoutingDecision::BlockedByKeyboardCapture;
+                result.gameplayBlocked = true;
+            }
+            else if (result.captureState.textInputActive)
             {
                 result.decision = UiInputRoutingDecision::BlockedByTextInput;
                 result.uiReceivesInput = true;
@@ -86,10 +93,15 @@ public:
     [[nodiscard]] const UiInputCaptureState& CaptureState()
         const noexcept override
     {
+        const auto& focus = captureState_.focusedSurface;
+        if (screens_ && focus.IsSet() && !screens_->IsVisible(focus.screenId, focus.document))
+            captureState_ = {};
         if (screens_ && !screens_->MenuStack().empty())
         {
             modalCapture_.focusedSurface.screenId = screens_->MenuStack().back();
             modalCapture_.focusedSurface.document = screens_->ActiveMenuDocument();
+            modalCapture_.textInputActive = backend_ &&
+                backend_->WantsTextInput(modalCapture_.focusedSurface.document);
             return modalCapture_;
         }
         return captureState_;
@@ -97,6 +109,9 @@ public:
 
     void SetCaptureState(UiInputCaptureState state) override
     {
+        auto& focus = state.focusedSurface;
+        if (screens_ && focus.screenId.IsSet() && !IsValid(focus.document))
+            focus.document = screens_->LoadedDocument(focus.screenId);
         captureState_ = std::move(state);
     }
 
@@ -107,15 +122,17 @@ public:
 
 private:
     const IUiScreenManager* screens_;
-    mutable UiInputCaptureState modalCapture_{true, true, true, {}};
-    UiInputCaptureState captureState_;
+    const IUiBackend* backend_;
+    mutable UiInputCaptureState modalCapture_{true, true, false, {}};
+    mutable UiInputCaptureState captureState_;
 };
 
 } // namespace
 
-std::unique_ptr<IUiInputRouter> CreateUiInputRouter(const IUiScreenManager& screens)
+std::unique_ptr<IUiInputRouter> CreateUiInputRouter(
+    const IUiScreenManager& screens, const IUiBackend* backend)
 {
-    return std::make_unique<UiInputRouter>(&screens);
+    return std::make_unique<UiInputRouter>(&screens, backend);
 }
 
 std::unique_ptr<IUiInputRouter> CreateUiInputRouter()

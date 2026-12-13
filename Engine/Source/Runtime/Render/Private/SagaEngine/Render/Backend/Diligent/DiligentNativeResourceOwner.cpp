@@ -4,6 +4,9 @@
 
 #include "SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h"
 
+#include "SagaEngine/Render/Backend/Diligent/DiligentNativeTextureFactory.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentPipelineResourceLayout.h"
+
 #include "RefCntAutoPtr.hpp"
 #include "RenderDevice.h"
 #include "Buffer.h"
@@ -13,8 +16,6 @@
 #include "PipelineState.h"
 
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -54,8 +55,6 @@ void SetDiagnostic(std::string* out, const char* message)
 
 constexpr std::uint64_t kMaxB3NativeBufferBytes =
     256ull * 1024ull * 1024ull;
-constexpr std::uint64_t kMaxM4NativeTextureBytes =
-    256ull * 1024ull * 1024ull;
 
 [[nodiscard]] Diligent::BIND_FLAGS ToBindFlags(Gfx::BufferUsage usage) noexcept
 {
@@ -71,53 +70,6 @@ constexpr std::uint64_t kMaxM4NativeTextureBytes =
     case Gfx::BufferUsage::Storage:
     default:
         return BIND_NONE;
-    }
-}
-
-[[nodiscard]] Diligent::TEXTURE_FORMAT ToTextureFormat(
-    Gfx::ResourceFormat format) noexcept
-{
-    using namespace Diligent;
-    switch (format)
-    {
-    case Gfx::ResourceFormat::Rgba8Unorm:
-        return TEX_FORMAT_RGBA8_UNORM;
-    case Gfx::ResourceFormat::Rgba8UnormSrgb:
-        return TEX_FORMAT_RGBA8_UNORM_SRGB;
-    case Gfx::ResourceFormat::Bgra8Unorm:
-        return TEX_FORMAT_BGRA8_UNORM;
-    case Gfx::ResourceFormat::Depth24Stencil8:
-        return TEX_FORMAT_D24_UNORM_S8_UINT;
-    case Gfx::ResourceFormat::Depth32Float:
-        return TEX_FORMAT_D32_FLOAT;
-    case Gfx::ResourceFormat::Rgba16Float:
-        return TEX_FORMAT_RGBA16_FLOAT;
-    case Gfx::ResourceFormat::Rgba32Float:
-        return TEX_FORMAT_RGBA32_FLOAT;
-    case Gfx::ResourceFormat::Unknown:
-    default:
-        return TEX_FORMAT_UNKNOWN;
-    }
-}
-
-[[nodiscard]] constexpr std::uint64_t BytesPerPixel(
-    Gfx::ResourceFormat format) noexcept
-{
-    switch (format)
-    {
-    case Gfx::ResourceFormat::Rgba8Unorm:
-    case Gfx::ResourceFormat::Rgba8UnormSrgb:
-    case Gfx::ResourceFormat::Bgra8Unorm:
-    case Gfx::ResourceFormat::Depth24Stencil8:
-    case Gfx::ResourceFormat::Depth32Float:
-        return 4u;
-    case Gfx::ResourceFormat::Rgba16Float:
-        return 8u;
-    case Gfx::ResourceFormat::Rgba32Float:
-        return 16u;
-    case Gfx::ResourceFormat::Unknown:
-    default:
-        return 0u;
     }
 }
 
@@ -215,189 +167,6 @@ constexpr std::uint64_t kMaxM4NativeTextureBytes =
             static_cast<std::size_t>(initialData.sizeBytes));
     }
     return payload;
-}
-
-struct Rgba8MipLevel
-{
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    std::vector<std::uint8_t> pixels;
-};
-
-[[nodiscard]] float SrgbToLinear(std::uint8_t value) noexcept
-{
-    const float c = static_cast<float>(value) / 255.0f;
-    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
-
-[[nodiscard]] std::uint8_t LinearToSrgb(float value) noexcept
-{
-    const float c = std::clamp(value, 0.0f, 1.0f);
-    const float s = c <= 0.0031308f ? c * 12.92f
-                                    : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
-    return static_cast<std::uint8_t>(std::lround(s * 255.0f));
-}
-
-/// Box-filters level 0 down to `levelCount` levels. sRGB data is averaged in
-/// linear space so mips do not darken; alpha is always linear.
-[[nodiscard]] std::vector<Rgba8MipLevel> BuildRgba8MipChain(
-    std::vector<std::uint8_t> level0,
-    std::uint32_t width,
-    std::uint32_t height,
-    std::uint32_t levelCount,
-    bool srgb)
-{
-    std::vector<Rgba8MipLevel> levels;
-    levels.reserve(levelCount);
-    levels.push_back({width, height, std::move(level0)});
-
-    std::array<float, 256> toLinear{};
-    for (std::size_t i = 0; i < toLinear.size(); ++i)
-    {
-        toLinear[i] = srgb ? SrgbToLinear(static_cast<std::uint8_t>(i))
-                           : static_cast<float>(i) / 255.0f;
-    }
-
-    while (levels.size() < levelCount)
-    {
-        const auto& src = levels.back();
-        Rgba8MipLevel dst{};
-        dst.width = std::max(src.width / 2u, 1u);
-        dst.height = std::max(src.height / 2u, 1u);
-        dst.pixels.resize(static_cast<std::size_t>(dst.width) * dst.height * 4u);
-
-        for (std::uint32_t y = 0; y < dst.height; ++y)
-        {
-            for (std::uint32_t x = 0; x < dst.width; ++x)
-            {
-                float sum[4]{};
-                int samples = 0;
-                for (std::uint32_t dy = 0; dy < 2u; ++dy)
-                {
-                    for (std::uint32_t dx = 0; dx < 2u; ++dx)
-                    {
-                        const std::uint32_t sx = std::min(x * 2u + dx, src.width - 1u);
-                        const std::uint32_t sy = std::min(y * 2u + dy, src.height - 1u);
-                        const auto* p = &src.pixels[(static_cast<std::size_t>(sy) * src.width + sx) * 4u];
-                        sum[0] += toLinear[p[0]];
-                        sum[1] += toLinear[p[1]];
-                        sum[2] += toLinear[p[2]];
-                        sum[3] += static_cast<float>(p[3]) / 255.0f;
-                        ++samples;
-                    }
-                }
-                auto* out = &dst.pixels[(static_cast<std::size_t>(y) * dst.width + x) * 4u];
-                for (int c = 0; c < 3; ++c)
-                {
-                    const float avg = sum[c] / static_cast<float>(samples);
-                    out[c] = srgb ? LinearToSrgb(avg)
-                                  : static_cast<std::uint8_t>(std::lround(std::clamp(avg, 0.0f, 1.0f) * 255.0f));
-                }
-                out[3] = static_cast<std::uint8_t>(
-                    std::lround(std::clamp(sum[3] / static_cast<float>(samples), 0.0f, 1.0f) * 255.0f));
-            }
-        }
-        levels.push_back(std::move(dst));
-    }
-    return levels;
-}
-
-[[nodiscard]] std::vector<std::uint8_t> CopyTexturePayload(
-    const Gfx::TextureDesc& desc,
-    Gfx::GraphicsDataView initialData)
-{
-    const auto bpp = BytesPerPixel(desc.format);
-    const auto rowBytes = static_cast<std::uint64_t>(desc.width) * bpp;
-    std::vector<std::uint8_t> payload(
-        static_cast<std::size_t>(rowBytes * desc.height),
-        0u);
-
-    if (!initialData.data || initialData.sizeBytes == 0u)
-    {
-        return payload;
-    }
-
-    const auto srcRowPitch = initialData.rowPitchBytes == 0u
-                                 ? rowBytes
-                                 : initialData.rowPitchBytes;
-    const auto* src = static_cast<const std::uint8_t*>(initialData.data);
-    for (std::uint32_t y = 0; y < desc.height; ++y)
-    {
-        std::memcpy(
-            payload.data() + static_cast<std::size_t>(y * rowBytes),
-            src + static_cast<std::size_t>(y * srcRowPitch),
-            static_cast<std::size_t>(rowBytes));
-    }
-    return payload;
-}
-
-[[nodiscard]] bool IsSupportedNativeTextureDesc(
-    const Gfx::TextureDesc& desc) noexcept
-{
-    if (desc.dimension != Gfx::TextureDimension::Texture2D ||
-        desc.width == 0u || desc.height == 0u || desc.depth != 1u ||
-        desc.mipLevels == 0u ||
-        desc.mipLevels > FullMipChainLength(desc.width, desc.height) ||
-        desc.arrayLayers != 1u ||
-        desc.usage != Gfx::TextureUsageFlags::Sampled)
-    {
-        return false;
-    }
-
-    if (desc.format != Gfx::ResourceFormat::Rgba8Unorm &&
-        desc.format != Gfx::ResourceFormat::Rgba8UnormSrgb)
-    {
-        return false;
-    }
-
-    const auto bpp = BytesPerPixel(desc.format);
-    if (bpp == 0u ||
-        desc.width > std::numeric_limits<std::uint64_t>::max() / bpp)
-    {
-        return false;
-    }
-
-    const auto rowBytes = static_cast<std::uint64_t>(desc.width) * bpp;
-    if (desc.height >
-        std::numeric_limits<std::uint64_t>::max() / rowBytes)
-    {
-        return false;
-    }
-
-    return rowBytes * static_cast<std::uint64_t>(desc.height) <=
-           kMaxM4NativeTextureBytes;
-}
-
-[[nodiscard]] bool IsSupportedNativeTextureData(
-    const Gfx::TextureDesc& desc,
-    Gfx::GraphicsDataView initialData) noexcept
-{
-    if (!initialData.data || initialData.sizeBytes == 0u)
-    {
-        return false;
-    }
-
-    const auto bpp = BytesPerPixel(desc.format);
-    const auto rowBytes = static_cast<std::uint64_t>(desc.width) * bpp;
-    if (initialData.rowPitchBytes != 0u &&
-        static_cast<std::uint64_t>(initialData.rowPitchBytes) < rowBytes)
-    {
-        return false;
-    }
-
-    const auto srcRowPitch =
-        initialData.rowPitchBytes == 0u
-            ? rowBytes
-            : static_cast<std::uint64_t>(initialData.rowPitchBytes);
-    if (desc.height >
-        std::numeric_limits<std::uint64_t>::max() / srcRowPitch)
-    {
-        return false;
-    }
-
-    const auto requiredBytes =
-        srcRowPitch * static_cast<std::uint64_t>(desc.height);
-    return initialData.sizeBytes >= requiredBytes;
 }
 
 } // namespace
@@ -791,68 +560,17 @@ std::uint64_t DiligentNativeResourceOwner::CreateTextureForToken(
         return 0u;
     }
 
-    if (!IsSupportedNativeTextureDesc(desc))
+    auto native = CreateNativeTexture(
+        *m_Impl->services.Device(), desc, initialData, diagnostic);
+    if (!native.texture)
     {
-        SetDiagnostic(diagnostic, "Unsupported native Saga texture descriptor");
-        return 0u;
-    }
-
-    if (!IsSupportedNativeTextureData(desc, initialData))
-    {
-        SetDiagnostic(diagnostic, "Invalid native Saga texture initial data");
-        return 0u;
-    }
-
-    const auto format = ToTextureFormat(desc.format);
-    auto payload = CopyTexturePayload(desc, initialData);
-    const auto mips = BuildRgba8MipChain(
-        std::move(payload), desc.width, desc.height, desc.mipLevels,
-        desc.format == Gfx::ResourceFormat::Rgba8UnormSrgb);
-
-    Diligent::TextureDesc nativeDesc;
-    nativeDesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
-    nativeDesc.Type = Diligent::RESOURCE_DIM_TEX_2D;
-    nativeDesc.Width = desc.width;
-    nativeDesc.Height = desc.height;
-    nativeDesc.Format = format;
-    nativeDesc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
-    nativeDesc.Usage = Diligent::USAGE_IMMUTABLE;
-    nativeDesc.MipLevels = static_cast<Diligent::Uint32>(mips.size());
-
-    std::vector<Diligent::TextureSubResData> subResources(mips.size());
-    for (std::size_t level = 0; level < mips.size(); ++level)
-    {
-        subResources[level].pData = mips[level].pixels.data();
-        subResources[level].Stride =
-            static_cast<Diligent::Uint64>(mips[level].width) * 4u;
-    }
-
-    Diligent::TextureData data;
-    data.pSubResources = subResources.data();
-    data.NumSubresources = static_cast<Diligent::Uint32>(subResources.size());
-
-    Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
-    m_Impl->services.Device()->CreateTexture(nativeDesc, &data, &texture);
-    if (!texture)
-    {
-        SetDiagnostic(diagnostic, "Diligent texture creation failed");
-        return 0u;
-    }
-
-    Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
-    srv = texture->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
-    if (!srv)
-    {
-        SetDiagnostic(diagnostic, "Diligent texture SRV creation failed");
         return 0u;
     }
 
     const auto serial = m_Impl->nextSerial++;
     m_Impl->textures.push_back(
-        {token, {}, serial, serial, 0u, 0u,
-         static_cast<std::uint64_t>(desc.width) * desc.height *
-             BytesPerPixel(desc.format),
-         desc.debugName, true, false, {texture, srv, desc}});
+        {token, {}, serial, serial, 0u, 0u, native.bytes, desc.debugName,
+         true, false, {std::move(native.texture), std::move(native.srv), desc}});
     return serial;
 }
 
@@ -1017,8 +735,8 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
         return 0u;
     }
 
-    const auto colorFormat = ToTextureFormat(desc.colorFormat);
-    const auto depthFormat = ToTextureFormat(desc.depthFormat);
+    const auto colorFormat = ToNativeTextureFormat(desc.colorFormat);
+    const auto depthFormat = ToNativeTextureFormat(desc.depthFormat);
     if (colorFormat == Diligent::TEX_FORMAT_UNKNOWN ||
         depthFormat == Diligent::TEX_FORMAT_UNKNOWN ||
         desc.sampleCount == 0u)
@@ -1027,18 +745,15 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
         return 0u;
     }
 
-    std::vector<Diligent::LayoutElement> layout;
-    layout.reserve(desc.vertexLayout.size());
-    for (const auto& attr : desc.vertexLayout)
-    {
-        layout.push_back(ToLayoutElement(attr));
-    }
+    std::vector<Diligent::LayoutElement> layout(desc.vertexLayout.size());
+    std::transform(desc.vertexLayout.begin(), desc.vertexLayout.end(),
+                   layout.begin(), ToLayoutElement);
 
     Diligent::GraphicsPipelineStateCreateInfo ci;
     ci.PSODesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
     ci.PSODesc.PipelineType = Diligent::PIPELINE_TYPE_GRAPHICS;
-    ci.PSODesc.ResourceLayout.DefaultVariableType =
-        Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+    const auto resourceLayout = BuildPipelineResourceLayout(
+        desc.bindingCompatibilityLayout, ci.PSODesc.ResourceLayout);
     ci.pVS = vs;
     ci.pPS = ps;
     ci.GraphicsPipeline.NumRenderTargets = desc.colorTargetCount;

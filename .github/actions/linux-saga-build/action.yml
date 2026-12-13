@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Checks out nothing: run actions/checkout first. Frees disk, installs the
+# build tools, restores the ready-built libraries from the Dependencies
+# workflow, and builds Saga with the given CMake options. The build log goes
+# to test-results/<name>-build.log; the step fails if the build fails.
+name: Linux Saga build
+description: Configure and build Saga on Linux with extra CMake options
+
+inputs:
+  name:
+    description: Short name for logs, e.g. address
+    required: true
+  cmake-args:
+    description: Extra CMake options, e.g. -DSAGA_SANITIZE=thread
+    required: false
+    default: ""
+  targets:
+    description: Space-separated targets to build (empty = everything)
+    required: false
+    default: ""
+
+outputs:
+  build-dir:
+    description: The CMake build folder
+    value: ${{ steps.build.outputs.build-dir }}
+
+runs:
+  using: composite
+  steps:
+    # Instrumented builds are larger than normal ones; the runner only
+    # guarantees 14 GB.
+    - name: Free runner disk space
+      shell: bash
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+          /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
+          /usr/local/.ghcup /usr/local/share/powershell /usr/local/lib/node_modules
+        df -h /
+
+    - name: Install build tools
+      uses: ./.github/actions/linux-build-tools
+
+    - name: Restore libraries
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.conan2/p
+        key: conan-linux-ubuntu-${{ hashFiles('conanfile.py', 'Config/conan/profiles/linux-gcc') }}
+        restore-keys: conan-linux-ubuntu-
+        fail-on-cache-miss: true
+
+    - name: Set up compiler cache
+      uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+    - name: Build
+      id: build
+      shell: bash
+      env:
+        SCCACHE_GHA_ENABLED: "true"
+        SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+      run: |
+        export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
+        build="build/RelWithDebInfo-$SAGA_ENGINE_VERSION"
+        echo "build-dir=$build" >> "$GITHUB_OUTPUT"
+        conan profile detect --force
+        mkdir -p ~/.conan2/extensions/hooks test-results
+        cp Config/conan/hooks/hook_cmake_compat.py ~/.conan2/extensions/hooks/
+        targets=""
+        for t in ${{ inputs.targets }}; do targets="$targets --target $t"; done
+        {
+          conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
+            -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True &&
+          cmake --preset linux-gcc -DSAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE=OFF ${{ inputs.cmake-args }} &&
+          cmake --build --preset linux-gcc --parallel 4 $targets -- -k 0
+        } 2>&1 | tee "test-results/${{ inputs.name }}-build.log"
+        status="${PIPESTATUS[0]}"
+        df -h /
+        exit "$status"

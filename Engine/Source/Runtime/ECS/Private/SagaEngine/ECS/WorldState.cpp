@@ -27,7 +27,8 @@ uint64_t WorldState::NextWorldId() noexcept
 }
 
 WorldState::WorldState(const WorldState& other)
-    : m_alive(other.m_alive), m_versions(other.m_versions), m_freeList(other.m_freeList),
+    : m_revision(other.m_revision), m_parents(other.m_parents), m_children(other.m_children),
+      m_alive(other.m_alive), m_versions(other.m_versions), m_freeList(other.m_freeList),
       m_nextId(other.m_nextId), m_blocks(other.m_blocks)
 {
 }
@@ -42,6 +43,7 @@ WorldState& WorldState::operator=(const WorldState& other)
 WorldState::WorldState(WorldState&& other) noexcept
 {
     std::swap(m_worldId, other.m_worldId);
+    m_observers = std::move(other.m_observers);
     SwapStorage(other);
 }
 
@@ -51,6 +53,7 @@ WorldState& WorldState::operator=(WorldState&& other) noexcept
     {
         WorldState incoming(std::move(other));
         std::swap(m_worldId, incoming.m_worldId);
+        m_observers = std::move(incoming.m_observers);
         SwapStorage(incoming);
     }
     return *this;
@@ -58,6 +61,9 @@ WorldState& WorldState::operator=(WorldState&& other) noexcept
 
 void WorldState::SwapStorage(WorldState& other) noexcept
 {
+    std::swap(m_revision, other.m_revision);
+    m_parents.swap(other.m_parents);
+    m_children.swap(other.m_children);
     m_alive.swap(other.m_alive);
     m_versions.swap(other.m_versions);
     m_freeList.swap(other.m_freeList);
@@ -140,6 +146,13 @@ void WorldState::DestroyEntity(EntityId id)
         return;
     }
 
+    Unlink(id);
+    if (const auto it = m_children.find(id); it != m_children.end())
+    {
+        for (auto child : it->second)
+            m_parents.erase(child);
+        m_children.erase(it);
+    }
     StripAllComponents(id);
     m_alive.erase(id);
 
@@ -219,7 +232,7 @@ ComponentBlock* WorldState::FindMutableBlock(ComponentTypeId id) noexcept
 ///
 ///   [Header]
 ///     uint32  magic    = kMagic
-///     uint16  version  = kVersion
+///     uint16  version  = 1 (flat) or 2 (parent links after the component blocks)
 ///     uint32  entityCount
 ///     uint32  typeCount
 ///
@@ -234,6 +247,10 @@ ComponentBlock* WorldState::FindMutableBlock(ComponentTypeId id) noexcept
 ///     [instanceCount entries, sorted by EntityId]
 ///       uint32  entityId
 ///       stride  bytes of raw component data
+///
+///   [Version 2 only, sorted by child ID]
+///     uint32  linkCount
+///     linkCount pairs of uint32 childId, uint32 parentId
 
 std::vector<uint8_t> WorldState::Serialize() const
 {
@@ -261,6 +278,9 @@ std::vector<uint8_t> WorldState::Serialize() const
         size += block.entities.size() * (sizeof(uint32_t) + block.stride);
     }
 
+    if (!m_parents.empty())
+        size += sizeof(uint32_t) * (1 + 2 * m_parents.size());
+
     std::vector<uint8_t> out;
     out.reserve(size);
 
@@ -283,7 +303,7 @@ std::vector<uint8_t> WorldState::Serialize() const
 
     // Header.
     writeU32(kMagic);
-    writeU16(kVersion);
+    writeU16(m_parents.empty() ? kVersion : kHierarchyVersion);
     writeU32(static_cast<uint32_t>(sortedEntities.size()));
     writeU32(static_cast<uint32_t>(sortedTypes.size()));
 
@@ -319,6 +339,19 @@ std::vector<uint8_t> WorldState::Serialize() const
         }
     }
 
+    if (!m_parents.empty())
+    {
+        // both ends are in this save so no process local handles here
+        writeU32(static_cast<uint32_t>(m_parents.size()));
+        for (const auto child : sortedEntities)
+        {
+            if (const auto it = m_parents.find(child); it != m_parents.end())
+            {
+                writeU32(child);
+                writeU32(it->second);
+            }
+        }
+    }
     return out;
 }
 
@@ -357,7 +390,7 @@ WorldState WorldState::Deserialize(std::span<const uint8_t> bytes)
         throw std::runtime_error("WorldState::Deserialize: bad magic");
 
     const uint16_t ver = readU16();
-    if (ver != kVersion)
+    if (ver != kVersion && ver != kHierarchyVersion)
         throw std::runtime_error("WorldState::Deserialize: unsupported version");
 
     const uint32_t entityCount = readU32();
@@ -401,6 +434,34 @@ WorldState WorldState::Deserialize(std::span<const uint8_t> bytes)
         }
     }
 
+    if (ver == kHierarchyVersion)
+    {
+        const auto links = readU32();
+        if (!links || links >= entityCount)
+            throw std::runtime_error("WorldState::Deserialize: invalid hierarchy size");
+        for (uint32_t i = 0; i < links; ++i)
+        {
+            const auto child = readU32();
+            const auto parent = readU32();
+            if (!state.IsAlive(child) || !state.IsAlive(parent) ||
+                !state.m_parents.emplace(child, parent).second)
+                throw std::runtime_error("WorldState::Deserialize: invalid parent link");
+            state.m_children[parent].insert(child);
+        }
+
+        // Each node has at most one parent. A cycle cannot be reached from a root.
+        std::vector<EntityId> reachable;
+        for (auto id : state.m_alive)
+            if (!state.m_parents.contains(id)) reachable.push_back(id);
+        for (std::size_t i = 0; i < reachable.size(); ++i)
+        {
+            const auto it = state.m_children.find(reachable[i]);
+            if (it != state.m_children.end())
+                reachable.insert(reachable.end(), it->second.begin(), it->second.end());
+        }
+        if (reachable.size() != entityCount || offset != bytes.size())
+            throw std::runtime_error("WorldState::Deserialize: malformed hierarchy");
+    }
     return state;
 }
 
@@ -456,10 +517,37 @@ ComponentBlock* WorldState::GetOrCreateBlock(ComponentTypeId id, std::size_t str
     return &m_blocks.try_emplace(id, id, stride, info).first->second;
 }
 
+bool WorldState::ChangedSince(EntityHandle entity, ComponentTypeId type, ChangeCursor since) const noexcept
+{
+    if (since.world != m_worldId || !IsValid(entity)) return false;
+    const auto* block = GetBlock(type);
+    if (!block) return false;
+    const auto it = block->entityToSlot.find(entity.id);
+    return it != block->entityToSlot.end() && block->revisions[it->second] > since.revision;
+}
+
+void WorldState::RecordWrite(ComponentBlock& block, EntityId id, uint32_t slot, ComponentEvent event)
+{
+    block.revisions[slot] = ++m_revision;
+    if (m_observers.ObserverCount())
+        m_observers.Queue(Resolve(id), block.typeId, event);
+}
+
 void WorldState::StripAllComponents(EntityId id)
 {
-    for (auto& [type, block] : m_blocks)
-        RemoveFromBlock(block, id);
+    if (!m_observers.ObserverCount())
+    {
+        for (auto& [type, block] : m_blocks)
+            RemoveFromBlock(block, id);
+        return;
+    }
+
+    // unordered storage shouldnt decide which remove event runs first
+    std::vector<ComponentTypeId> types;
+    for (const auto& [type, block] : m_blocks)
+        if (block.entityToSlot.contains(id)) types.push_back(type);
+    std::sort(types.begin(), types.end());
+    for (auto type : types) RemoveComponentRaw(id, type);
 }
 
 uint8_t* WorldState::WriteComponentRaw(EntityId entity, ComponentTypeId type,
@@ -476,7 +564,9 @@ uint8_t* WorldState::WriteComponentRaw(EntityId entity, ComponentTypeId type,
     if (existing != block.entityToSlot.end())
     {
         auto* dest = block.data.data() + existing->second * block.stride;
+        if (std::memcmp(dest, bytes.data(), bytes.size()) == 0) return dest;
         std::memmove(dest, bytes.data(), bytes.size());
+        RecordWrite(block, entity, existing->second, ComponentEvent::Modified);
         return dest;
     }
 
@@ -495,14 +585,17 @@ uint8_t* WorldState::WriteComponentRaw(EntityId entity, ComponentTypeId type,
     try
     {
         block.data.insert(block.data.end(), bytes.begin(), bytes.end());
+        block.revisions.push_back(0);
         block.entityToSlot.emplace(entity, slot);
     }
     catch (...)
     {
+        block.revisions.resize(slot);
         block.data.resize(offset);
         block.entities.pop_back();
         throw;
     }
+    RecordWrite(block, entity, slot, ComponentEvent::Added);
     return block.data.data() + offset;
 }
 
@@ -524,6 +617,7 @@ void WorldState::RemoveFromBlock(ComponentBlock& block, EntityId id)
     {
         const EntityId movedEntity = block.entities[last];
         block.entities[slot] = movedEntity;
+        block.revisions[slot] = block.revisions[last];
 
         uint8_t* dst = block.data.data() + slot * block.stride;
         const uint8_t* src = block.data.data() + last * block.stride;
@@ -534,7 +628,11 @@ void WorldState::RemoveFromBlock(ComponentBlock& block, EntityId id)
 
     block.entities.pop_back();
     block.data.resize(block.data.size() - block.stride);
+    block.revisions.pop_back();
     block.entityToSlot.erase(it);
+    ++m_revision;
+    if (m_observers.ObserverCount())
+        m_observers.Queue(Resolve(id), block.typeId, ComponentEvent::Removed);
 }
 
 } // namespace SagaEngine::ECS

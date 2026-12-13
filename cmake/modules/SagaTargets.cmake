@@ -190,6 +190,11 @@ function(saga_create_engine_targets)
         SagaDotnetHost
         ${CMAKE_DL_LIBS}
     )
+    if(SAGA_ENABLE_TRACY)
+        # Only ProfileZones.cpp includes Tracy; the client is linked here
+        # because object-module deps do not reach the aggregate's link.
+        target_link_libraries(SagaEngine PRIVATE Tracy::TracyClient)
+    endif()
 
     # --- SDL Platform Implementation ----------------------------------------
     add_library(SagaPlatformSDL STATIC)
@@ -479,6 +484,15 @@ function(saga_create_engine_targets)
     saga_apply_compiler_flags(SagaSandboxLib)
     saga_link_thirdparty(SagaSandboxLib)
 
+    if(SAGA_ENABLE_JOLT)
+        # Keep Jolt's public SIMD flags and definitions off all other sources.
+        saga_get_registered_sources(SagaRigidBody RIGID_BODY_SOURCES)
+        add_library(SagaRigidBody STATIC ${RIGID_BODY_SOURCES})
+        saga_apply_compiler_flags(SagaRigidBody)
+        saga_apply_registered_usage(SagaRigidBody)
+        target_link_libraries(SagaSandboxLib PRIVATE SagaRigidBody)
+    endif()
+
     target_link_libraries(SagaSandboxLib PUBLIC
         SagaEngine
         SagaDiligentBackend
@@ -687,7 +701,7 @@ function(saga_create_engine_targets)
     set(SAGA_RUNTIME_EXECUTABLE_SOURCES)
     foreach(SAGA_RUNTIME_PROGRAM_SOURCE IN LISTS SAGA_RUNTIME_PROGRAM_SOURCES)
         if(SAGA_RUNTIME_PROGRAM_SOURCE MATCHES
-           "/Runtime(Host|LaunchSession|ArtifactSession|PhysicsSession|RenderSession|ScriptSession|EvidenceSession|FrameLoop|FrameExecution|HeadlessLoop|GraphicalLoop|PlayEvidence|ScriptContracts|GameplayResultWriter|GameplaySession|StateStore|TriggerSession|UiPromptController|UiSession)\\.(cpp|h)$")
+           "/Runtime(Host|LaunchSession|ArtifactSession|PhysicsSession|RenderSession|ScriptSession|EvidenceSession|FrameLoop|FrameExecution|HeadlessLoop|GraphicalLoop|InputProfiles|PlayEvidence|ScriptContracts|GameplayResultWriter|GameplaySession|StateStore|TriggerSession|UiPromptController|UiSession)\\.(cpp|h)$")
             list(APPEND SAGA_RUNTIME_APP_PRIVATE_SOURCES
                 "${SAGA_RUNTIME_PROGRAM_SOURCE}")
         else()
@@ -698,9 +712,9 @@ function(saga_create_engine_targets)
 
     list(LENGTH SAGA_RUNTIME_APP_PRIVATE_SOURCES
          SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT)
-    if(NOT SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT EQUAL 35)
+    if(NOT SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT EQUAL 36)
         message(FATAL_ERROR
-            "SagaRuntimeAppLib expected 35 app-private orchestration sources, "
+            "SagaRuntimeAppLib expected 36 app-private orchestration sources, "
             "but found ${SAGA_RUNTIME_APP_PRIVATE_SOURCE_COUNT}. "
             "Update the ownership filter when Runtime orchestration changes.")
     endif()

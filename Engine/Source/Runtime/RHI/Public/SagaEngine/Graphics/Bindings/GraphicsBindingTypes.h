@@ -17,6 +17,12 @@ namespace SagaEngine::Graphics
 inline constexpr std::uint32_t kInvalidGraphicsBindingSlot = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kMaxGraphicsBindingArrayCount = 1024u;
 
+/// Inline constants are written into the command list with SetConstants and
+/// read by the shader as the constant buffer named by
+/// GraphicsInlineConstantsName(slot). Their size is a multiple of 16 bytes.
+inline constexpr std::uint32_t kMaxGraphicsInlineConstantBytes = 4096u;
+inline constexpr std::uint32_t kGraphicsInlineConstantAlignment = 16u;
+
 using GraphicsShaderStageFlags = std::uint32_t;
 using GraphicsBindingStableId = std::uint64_t;
 
@@ -35,6 +41,7 @@ enum class GraphicsBindingType : std::uint8_t
     ConstantBuffer = Buffer,
     Sampler,
     StorageBuffer,
+    InlineConstants,
 };
 
 enum class GraphicsBindingFrequency : std::uint8_t
@@ -67,7 +74,23 @@ struct GraphicsBindingLayoutSlot
     std::uint32_t pairedSamplerSlot = kInvalidGraphicsBindingSlot;
     GraphicsBindingFallbackPolicy fallbackPolicy =
         GraphicsBindingFallbackPolicy::None;
+    /// Size of an InlineConstants slot; zero for every other type.
+    std::uint32_t constantBytes = 0;
 };
+
+/// Shader constant buffer name that an InlineConstants slot binds to, for
+/// example `cbuffer SagaConstants0` for slot 0.
+[[nodiscard]] inline std::string GraphicsInlineConstantsName(std::uint32_t slot)
+{
+    return "SagaConstants" + std::to_string(slot);
+}
+
+[[nodiscard]] constexpr bool IsValidGraphicsInlineConstantSize(
+    std::uint64_t byteSize) noexcept
+{
+    return byteSize != 0u && byteSize <= kMaxGraphicsInlineConstantBytes &&
+           byteSize % kGraphicsInlineConstantAlignment == 0u;
+}
 
 struct GraphicsBindingLayoutDesc
 {

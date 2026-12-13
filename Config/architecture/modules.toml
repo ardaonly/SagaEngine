@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Module boundaries, checked by Tools/Developer/CI/check_module_boundaries.py
+# on every push (Checks workflow).
+#
+# A module is a folder under Engine/Source/<Runtime|Editor|Programs>/. Its
+# dependencies are read from the #include lines of its sources: an include
+# that resolves to another module's header is a dependency on that module.
+#
+# Five kinds of rule:
+#   layers        a module may use modules in its own or a lower layer only
+#   contracts     pairs of module groups that must not depend on each other
+#                 (directly, or also through other modules with indirect)
+#   cycles        no two modules may depend on each other, at any distance
+#   capabilities  what a module's code may do (wall clock, network, Qt, ...)
+#   namespaces    SagaEngine::Render code lives in the module that owns
+#                 SagaEngine/Render headers, and nowhere else
+# Plus: no module includes another module's Private headers.
+#
+# Violations that already existed are listed in modules-baseline.json and do
+# not fail the check; any new one does. The baseline can only shrink:
+# --update-baseline rewrites it after a fix.
+
+# Lowest layer first. Within a layer modules may use each other (the cycle
+# rule still applies).
+[[layers]]
+name = "foundation"
+modules = ["Runtime/Core", "Runtime/Math"]
+
+[[layers]]
+name = "diagnostics"
+modules = ["Runtime/Diagnostics"]
+
+[[layers]]
+name = "platform and data"
+modules = ["Runtime/Input", "Runtime/Networking", "Runtime/Assets", "Runtime/Persistence", "Runtime/Audio"]
+
+[[layers]]
+name = "engine services"
+modules = ["Runtime/ECS", "Runtime/Resources", "Runtime/RHI"]
+
+[[layers]]
+name = "simulation and rendering"
+modules = ["Runtime/Simulation", "Runtime/Render"]
+
+[[layers]]
+name = "gameplay systems"
+modules = ["Runtime/Replication", "Runtime/Scripting", "Runtime/UI", "Runtime/World"]
+
+[[layers]]
+name = "runtime hosts"
+modules = ["Runtime/ServerAuthority", "Runtime/SagaRuntime"]
+
+[[layers]]
+name = "editor core"
+modules = ["Editor/EditorCore", "Editor/EditorCollaboration"]
+
+[[layers]]
+name = "editor authoring"
+modules = ["Editor/VisualBlocksEditor", "Editor/EditorAuthoring"]
+
+[[layers]]
+name = "editor framework"
+modules = ["Editor/EditorFramework", "Editor/EditorExperimental"]
+
+[[layers]]
+name = "editor Qt"
+modules = ["Editor/EditorQtRender", "Editor/EditorQt"]
+
+[[layers]]
+name = "programs"
+modules = ["Programs/SagaRuntime", "Programs/SagaSandbox", "Programs/SagaStandaloneBuild",
+           "Programs/SagaEditorLab", "Programs/SagaLauncher"]
+
+# ── contracts ────────────────────────────────────────────────────────────────
+
+[[contracts]]
+name = "The runtime never depends on the editor or on programs"
+from = ["Runtime/*"]
+to = ["Editor/*", "Programs/*"]
+indirect = true
+
+[[contracts]]
+name = "Simulation runs headless: no rendering, audio, UI or editor"
+from = ["Runtime/Math", "Runtime/ECS", "Runtime/Simulation", "Runtime/Replication",
+        "Runtime/ServerAuthority"]
+to = ["Runtime/Render", "Runtime/RHI", "Runtime/Audio", "Runtime/UI", "Editor/*"]
+
+[[contracts]]
+name = "The server does not depend on rendering, audio or UI"
+from = ["Runtime/ServerAuthority", "Runtime/Persistence", "Runtime/Networking"]
+to = ["Runtime/Render", "Runtime/RHI", "Runtime/Audio", "Runtime/UI"]
+
+[[contracts]]
+name = "Editor logic does not depend on Qt widgets"
+from = ["Editor/EditorCore", "Editor/EditorCollaboration", "Editor/EditorAuthoring",
+        "Editor/VisualBlocksEditor", "Editor/EditorFramework"]
+to = ["Editor/EditorQt", "Editor/EditorQtRender"]
+indirect = true
+
+[[contracts]]
+name = "Audio and networking stay independent of each other"
+from = ["Runtime/Audio"]
+to = ["Runtime/Networking", "Runtime/Persistence"]
+
+# ── capabilities ─────────────────────────────────────────────────────────────
+# Each capability lists the modules allowed to use it. A module not listed
+# that matches a pattern is a violation. Patterns are regular expressions
+# over source lines with comments and strings removed.
+
+[capabilities.wall-clock]
+why = "Deterministic code must not read real time: Windows and Linux would compute different results."
+patterns = ['\bstd::chrono::(system_clock|steady_clock|high_resolution_clock)\b',
+            '\b(system_clock|steady_clock|high_resolution_clock)::now\b',
+            '\btime\s*\(\s*(nullptr|NULL|0)\s*\)', '\bclock\s*\(\s*\)']
+banned_in = ["Runtime/Math", "Runtime/ECS", "Runtime/Simulation", "Runtime/Replication"]
+
+[capabilities.random]
+why = "Deterministic code takes its randomness from a seeded generator it is given."
+patterns = ['\bstd::random_device\b', '\bs?rand\s*\(']
+banned_in = ["Runtime/Math", "Runtime/ECS", "Runtime/Simulation", "Runtime/Replication",
+             "Runtime/ServerAuthority"]
+
+[capabilities.file-system]
+why = "Math, ECS and simulation work on data they are handed; loading files belongs to Assets and Resources."
+patterns = ['\bstd::filesystem\b', '#include\s*<fstream>', '\bfopen\s*\(']
+banned_in = ["Runtime/Math", "Runtime/ECS", "Runtime/Simulation", "Runtime/Replication"]
+
+[capabilities.threads]
+why = "Deterministic code must not start its own threads."
+patterns = ['\bstd::(thread|jthread|async)\b']
+banned_in = ["Runtime/Math", "Runtime/ECS", "Runtime/Simulation"]
+
+[capabilities.network]
+why = "Sockets belong to Networking; other modules go through its API."
+patterns = ['\basio::', '#include\s*<asio', '#include\s*<(winsock2?|ws2tcpip)\.h>', '#include\s*<sys/socket\.h>']
+allowed_in = ["Runtime/Networking"]
+
+[capabilities.qt]
+why = "Qt stays in the Qt editor layers and the Qt programs."
+patterns = ['#include\s*<Q[A-Z]\w*>', '#include\s*<Qt\w+/', '\bQObject\b']
+allowed_in = ["Editor/EditorQt", "Editor/EditorQtRender", "Programs/SagaLauncher",
+              "Programs/SagaEditorLab"]
+
+[capabilities.graphics-api]
+why = "Native graphics APIs stay behind RHI and Render."
+patterns = ['\bDiligent::', '#include\s*<vulkan/', '#include\s*<d3d1[12]\.h>', '#include\s*<GL/']
+allowed_in = ["Runtime/RHI", "Runtime/Render", "Editor/EditorQtRender", "Programs/SagaSandbox"]
+
+# ── namespaces ───────────────────────────────────────────────────────────────
+# Namespace roots whose second part is owned by the module(s) that publish
+# headers under <Root>/<Part>/. SagaEngine::Render belongs to Render.
+[namespaces]
+roots = ["SagaEngine", "SagaShared", "SagaEditor"]

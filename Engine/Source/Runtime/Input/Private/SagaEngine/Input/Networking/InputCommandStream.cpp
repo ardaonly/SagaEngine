@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: MPL-2.0
+#include "SagaEngine/Input/Networking/InputCommandStream.h"
+#include "SagaEngine/Input/Diagnostics/InputDebugger.h"
+#include "SagaEngine/Input/Networking/InputPacketHandler.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+namespace SagaEngine::Input
+{
+namespace
+{
+void Write32(uint8_t* out, uint32_t value) noexcept
+{
+    for (unsigned i = 0; i < 4; ++i) out[i] = static_cast<uint8_t>(value >> (8 * i));
+}
+
+template<size_t Size>
+uint8_t* Header(std::array<uint8_t, Size>& frame, Networking::PacketType type) noexcept
+{
+    static_assert(Networking::kServerPacketFrameHeaderSize == 8);
+    constexpr auto magic = Networking::kServerPacketFrameMagic;
+    frame[0] = static_cast<uint8_t>(magic);
+    frame[1] = static_cast<uint8_t>(magic >> 8);
+    frame[2] = static_cast<uint8_t>(type);
+    frame[3] = 0;
+    Write32(frame.data() + 4, static_cast<uint32_t>(Size - 8));
+    return frame.data() + 8;
+}
+}
+
+ZoneInputFrames::Command ZoneInputFrames::Encode(const InputCommand& command) noexcept
+{
+    Command frame{};
+    const auto bytes = InputCommandSerializer::Serialize(command);
+    std::copy(bytes.begin(), bytes.end(), Header(frame, Networking::PacketType::InputCommand));
+    return frame;
+}
+
+std::vector<uint8_t> ZoneInputFrames::Acknowledge(uint32_t sequence, uint32_t tick)
+{
+    return InputPacketHandler::MakeAck(sequence, tick).GetSerializedData();
+}
+
+bool InputCommandStream::Configure(const InputActionSet& actions, InputCommandLayout layout)
+{
+    if (history_.GetPendingCount() || history_.GetUnackedCount()) return false;
+    const auto validAxis = [&](const std::string& name) {
+        return name.empty() || actions.ValueType(name) == ActionValueType::Axis2D;
+    };
+    if (!validAxis(layout.move) || !validAxis(layout.look) ||
+        (layout.move.empty() && layout.look.empty() && layout.buttons.empty())) return false;
+    uint32_t used = 0;
+    for (const auto& binding : layout.buttons)
+    {
+        if (!std::has_single_bit(binding.bit) || (used & binding.bit) ||
+            actions.ValueType(binding.action) != ActionValueType::Button ||
+            (binding.trigger != CommandTrigger::Press && binding.trigger != CommandTrigger::Hold &&
+             binding.trigger != CommandTrigger::Release)) return false;
+        used |= binding.bit;
+    }
+    std::sort(layout.buttons.begin(), layout.buttons.end(),
+              [](const auto& a, const auto& b) { return a.bit < b.bit; });
+    layout_ = std::move(layout);
+    CancelInput();
+    configured_ = true;
+    return true;
+}
+
+// FNV-1a over length-prefixed semantic names and the canonical button order.
+// Physical keys and controller IDs deliberately do not participate.
+uint64_t InputCommandStream::LayoutId() const noexcept
+{
+    if (!configured_) return 0;
+    uint64_t hash = 14695981039346656037ull;
+    const auto byte = [&](uint8_t value) { hash = (hash ^ value) * 1099511628211ull; };
+    const auto word = [&](uint32_t value) {
+        for (int i = 0; i < 4; ++i) byte(static_cast<uint8_t>(value >> (8 * i)));
+    };
+    const auto name = [&](const std::string& value) {
+        word(static_cast<uint32_t>(value.size()));
+        for (auto c : value) byte(static_cast<uint8_t>(c));
+    };
+    name(layout_.move);
+    name(layout_.look);
+    for (const auto& binding : layout_.buttons)
+    {
+        word(binding.bit);
+        name(binding.action);
+        byte(static_cast<uint8_t>(binding.trigger));
+    }
+    return hash;
+}
+
+void InputCommandStream::Sample(const InputActionSet& actions)
+{
+    if (!configured_) return;
+    move_ = actions.Axis(layout_.move).value_or(AxisValue{});
+    look_ = actions.Axis(layout_.look).value_or(AxisValue{});
+    held_ = 0;
+    for (const auto& binding : layout_.buttons)
+    {
+        auto& count = pulses_[std::countr_zero(binding.bit)];
+        if (binding.trigger == CommandTrigger::Hold && actions.Held().contains(binding.action))
+            held_ |= binding.bit;
+        if (binding.trigger == CommandTrigger::Release)
+        {
+            if (actions.Released().contains(binding.action) && count < UINT16_MAX) ++count;
+        }
+        else
+        {
+            // A held action tapped between simulation ticks must still reach one tick.
+            for (const auto& press : actions.Presses())
+                if (press == binding.action && count < UINT16_MAX) ++count;
+        }
+    }
+}
+
+void InputCommandStream::CancelInput() noexcept
+{
+    move_ = look_ = {};
+    held_ = 0;
+    pulses_.fill(0);
+}
+
+void InputCommandStream::Reset() noexcept
+{
+    CancelInput();
+    history_.Reset();
+    sequence_ = lastTick_ = lastSent_ = lastAck_ = lastServerTick_ = 0;
+}
+
+QueueInputResult InputCommandStream::QueueTick(uint32_t tick, uint64_t clientTimeUs)
+{
+    return QueueLive(tick, clientTimeUs, nullptr);
+}
+
+QueueInputResult InputCommandStream::QueueLive(uint32_t tick, uint64_t clientTimeUs, InputCommand* captured)
+{
+    auto command = MakeInputCommand(sequence_ + 1, tick, clientTimeUs);
+    command.flags = kRequestInputAck;
+    const auto length = std::sqrt(move_.LengthSquared());
+    const float scale = length > 1.f ? 1.f / length : 1.f;
+    command.moveX = FixedFromFloat(move_.x * scale);
+    command.moveY = FixedFromFloat(move_.y * scale);
+    command.lookX = FixedFromFloat(look_.x);
+    command.lookY = FixedFromFloat(look_.y);
+    command.buttons = held_;
+    for (size_t bit = 0; bit < pulses_.size(); ++bit)
+        if (pulses_[bit]) command.buttons |= uint32_t{1} << bit;
+
+    const auto result = Enqueue(command);
+    if (result == QueueInputResult::Queued)
+    {
+        if (captured) *captured = command;
+        for (auto& count : pulses_) if (count) --count;
+    }
+    return result;
+}
+
+QueueInputResult InputCommandStream::Enqueue(const InputCommand& command)
+{
+    const auto report = [&](QueueInputResult result, TraceReason reason) {
+        if (auto* trace = InputTraceScope::Current()) trace->Command(reason, command);
+        return result;
+    };
+    if (!configured_) return report(QueueInputResult::Unconfigured, TraceReason::NotConfigured);
+    if (sequence_ == UINT32_MAX) return report(QueueInputResult::SequenceExhausted, TraceReason::Exhausted);
+    if (sequence_ && command.simulationTick <= lastTick_)
+        return report(QueueInputResult::StaleTick, TraceReason::Stale);
+    if (!history_.PushLocal(command)) return report(QueueInputResult::Full, TraceReason::Full);
+    ++sequence_;
+    lastTick_ = command.simulationTick;
+    return report(QueueInputResult::Queued, TraceReason::Queued);
+}
+
+size_t InputCommandStream::Flush(const std::function<bool(const InputCommand&)>& send)
+{
+    if (!send) return 0;
+    size_t count = 0;
+    for (const auto& command : history_.PeekPending())
+    {
+        const bool sent = send(command);
+        if (auto* trace = InputTraceScope::Current())
+            trace->Transport(sent ? TraceReason::Sent : TraceReason::Retry, command);
+        if (!sent) break;
+        lastSent_ = command.sequence;
+        history_.MarkSent(lastSent_);
+        ++count;
+    }
+    return count;
+}
+
+size_t InputCommandStream::FlushZone(const std::function<bool(std::span<const uint8_t>)>& send)
+{
+    if (!send) return 0;
+    return Flush([&](const auto& command) { return send(ZoneInputFrames::Encode(command)); });
+}
+
+bool InputCommandStream::Acknowledge(uint32_t sequence, uint32_t serverTick)
+{
+    const bool valid = sequence > lastAck_ && sequence <= lastSent_ && serverTick >= lastServerTick_;
+    if (auto* trace = InputTraceScope::Current())
+        trace->Transport(valid ? TraceReason::Acknowledged : TraceReason::RejectedAck,
+                         MakeInputCommand(sequence, serverTick, 0));
+    if (!valid) return false;
+    history_.AckUpTo(sequence);
+    lastAck_ = sequence;
+    lastServerTick_ = serverTick;
+    return true;
+}
+
+bool InputCommandStream::ReceiveZoneAck(std::span<const uint8_t> frame)
+{
+    if (frame.size() != Networking::PACKET_HEADER_SIZE + sizeof(InputAckPayload)) return false;
+    Networking::Packet packet;
+    return Networking::Packet::Deserialize(frame.data(), frame.size(), packet) && ReceiveAck(packet);
+}
+
+bool InputCommandStream::ReceiveAck(const Networking::Packet& packet)
+{
+    if (!packet.IsValid() || packet.GetType() != Networking::PacketType::InputAck ||
+        packet.GetPayloadSize() != sizeof(InputAckPayload)) return false;
+    InputAckPayload ack{};
+    size_t offset = 0;
+    return packet.Read(ack, offset) && Acknowledge(ack.lastProcessedSequence, ack.serverTick);
+}
+} // namespace SagaEngine::Input

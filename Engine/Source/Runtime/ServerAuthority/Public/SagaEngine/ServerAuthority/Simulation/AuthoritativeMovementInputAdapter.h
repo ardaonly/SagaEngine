@@ -21,6 +21,8 @@ struct AuthoritativeMovementInputAdapterConfig
 {
     AuthoritativeMovementCoreConfig movementCore;
     std::uint8_t expectedInputVersion{::SagaEngine::Input::InputCommand::kCurrentVersion};
+    std::uint32_t allowedButtons{0xffffffffu};
+    float maxLookDelta{32.f};
 };
 
 /// Narrow adapter between Engine's network InputCommand and AuthoritativeMovementCore.

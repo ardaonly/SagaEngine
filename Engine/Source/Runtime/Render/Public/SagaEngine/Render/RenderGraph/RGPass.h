@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "SagaEngine/Render/RenderGraph/RGPassContext.h"
 #include "SagaEngine/Render/RenderGraph/RGTypes.h"
 
 #include <cstdint>
@@ -11,17 +12,8 @@
 #include <string>
 #include <vector>
 
-namespace SagaEngine::RHI { class IRHI; }
-
 namespace SagaEngine::Render::RG
 {
-
-/// Describes one resource dependency for a pass.
-struct RGResourceUsage
-{
-    RGResourceId resource = RGResourceId::kInvalid;
-    RGAccess     access   = RGAccess::Read;
-};
 
 /// A render pass node.  During graph compilation the scheduler walks
 /// these to determine execution order, resource lifetimes, and barriers.
@@ -31,7 +23,7 @@ struct RGPass
     std::uint32_t                   order = 0;     ///< Topological order after compilation.
     std::vector<RGResourceUsage>    inputs;
     std::vector<RGResourceUsage>    outputs;
-    std::function<void(RHI::IRHI&)> execute;       ///< The actual rendering callback.
+    std::function<void(RGPassContext&)> execute;   ///< The actual rendering callback.
 
     void AddInput(RGResourceId id, RGAccess access = RGAccess::Read)
     { inputs.push_back({id, access}); }

@@ -74,8 +74,10 @@ TEST(GraphicsDiligentBackendAdapter, NativeTextureRejectsUnsupportedUsage)
     auto backend = MakeConcreteBackend(state);
     EXPECT_TRUE(backend->Initialize({}, MakeSwapchain()));
 
+    // Render targets are supported; copying out of one is not yet.
     auto desc = MakeNativeTextureDesc();
-    desc.usage = Graphics::TextureUsageFlags::RenderTarget;
+    desc.usage = Graphics::TextureUsageFlags::RenderTarget |
+                 Graphics::TextureUsageFlags::TransferSrc;
 
     EXPECT_FALSE(backend->CreateTexture(desc).IsValid());
     EXPECT_EQ(

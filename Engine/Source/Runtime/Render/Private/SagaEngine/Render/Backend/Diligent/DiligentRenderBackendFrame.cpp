@@ -2,6 +2,7 @@
 /// @file DiligentRenderBackendFrame.cpp
 /// @brief Per-frame begin/end bookkeeping for DiligentRenderBackend.
 
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
 
 namespace SagaEngine::Render::Backend
@@ -93,7 +94,10 @@ void DiligentRenderBackend::EndFrame()
     }
 
     LOG_CAT_DEBUG(Render, "EndFrame: Present…");
-    m_Impl->runtime->PresentActiveFrame();
+    {
+        SAGA_PROFILE_BLOCK("Render::Present");
+        m_Impl->runtime->PresentActiveFrame();
+    }
     ++m_Impl->currentFrameDiagnostics.presentCalls;
     {
         const auto timeline = m_Impl->runtime->Timeline().Diagnostics();
@@ -118,6 +122,9 @@ void DiligentRenderBackend::EndFrame()
                           m_Impl->runtime->Status().frameIndex + 1u));
         LOG_CAT_DEBUG(Render, buf);
     }
+
+    // One mark per presented frame; Tracy draws the frame timeline from it.
+    SAGA_PROFILE_FRAME_MARK();
 }
 
 // ─── Overlay rendering ───────────────────────────────────────────────

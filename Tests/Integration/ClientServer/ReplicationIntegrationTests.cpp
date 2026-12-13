@@ -11,7 +11,7 @@
 #include "SagaEngine/ECS/ComponentRegistry.h"
 #include "SagaEngine/Simulation/WorldState.h"
 #include "SagaEngine/Simulation/SimulationTick.h"
-#include "SagaEngine/Core/Profiling/Profiler.h"
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Core/Log/Log.h"
 #include "SagaEngine/Client/Replication/InterestManagement.h"
 #include "SagaEngine/Client/Replication/ReplicationScheduler.h"
@@ -129,7 +129,7 @@ struct SimulatedNetworkChannel
 
 static void RunServerTick(WorldState& world, uint64_t tick)
 {
-    SAGA_PROFILE_SCOPE("ServerTick");
+    SAGA_PROFILE_BLOCK("ServerTick");
 
     for (const auto& eid : world.GetAliveEntities())
     {

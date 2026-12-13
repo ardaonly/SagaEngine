@@ -88,6 +88,7 @@ struct ZoneServerConfig
     uint32_t    statsIntervalMs{5000};         ///< Periodic stats log interval
     bool        enableDetailedPacketLog{false};///< Log every packet (dev only)
     uint32_t    maxTickBudgetUs{14000};        ///< Soft budget warning threshold (µs)
+    uint32_t    allowedInputButtons{0xffffffffu};
 };
 
 // ─── ZoneServerStats ──────────────────────────────────────────────────────────
@@ -125,6 +126,8 @@ public:
     /// this callback.
     virtual void OnInboundPacketNormalized(
         const ::SagaEngine::Networking::NormalizedServerPacketView&)       {}
+    // Validated intent only. Gameplay still decides whether a requested action is legal.
+    virtual void OnPlayerInput(const Simulation::AuthoritativeMovementResult&) {}
     virtual void OnTickCompleted(uint64_t tick, uint64_t durationUs)       {}
     virtual void OnTickBudgetOverrun(uint64_t tick, uint64_t durationUs)   {}
 };

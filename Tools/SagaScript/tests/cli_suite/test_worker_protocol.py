@@ -119,6 +119,42 @@ def test_project_worker_is_deterministic_across_clean_roots() -> None:
         assert projection["packageGenerationId"] == first_manifest["packageGenerationId"]
         assert projection["diagnostics"] == []
 
+def test_worker_grants_profile_management_to_the_settings_caller() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "ArenaRush"
+        shutil.copytree(ARENA_RUSH_ROOT, project, ignore=shutil.ignore_patterns("Build"))
+        script = project / "Scripts/ArenaRushGameMode.cs"
+        source = script.read_text(encoding="utf-8")
+        anchor = 'if (Context.Input.IsPressed("Resume")) Resume();'
+        assert anchor in source
+        script.write_text(source.replace(anchor, anchor + """
+        var name = Context.Input.ActiveProfile();
+        Context.Input.SelectProfile(name);
+        Context.Input.Rebind("Move", "Keyboard", "W", "Z");
+        Context.Input.GetBinding("Move", "Keyboard", "W");
+        Context.Input.BeginRebind("Move", "Keyboard", "W");
+        Context.Input.RebindStatus();
+        Context.Input.CancelRebind();
+        Context.Input.ResetBinding("Move", "Keyboard", "W");
+        Context.Input.ResetProfile();"""), encoding="utf-8")
+        output = root / "output"
+        request, result, progress, _ = prepare_worker_request(
+            root / "work", project, output, "arena-rush-worker"
+        )
+        worker = run_cli(
+            "worker", "--request", str(request), "--result", str(result),
+            "--progress", str(progress),
+        )
+        assert worker.returncode == 0, worker.stderr + worker.stdout
+        _, artifacts = read_current_artifacts(output)
+        behaviors = json.loads(artifacts["scripts.behaviors"])["behaviors"]
+        managers = [b for b in behaviors if "Gameplay.Input.Rebind" in b["capabilities"]]
+        assert len(managers) == 1
+        assert "Gameplay.Input.Context" in managers[0]["capabilities"]
+        assert not any(a["operation"] == "Rebind" for a in managers[0]["inputAccesses"])
+
+
 def test_arena_rush_worker_aggregates_contract_only_surfaces() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -408,6 +444,49 @@ public sealed class Walker : SagaBehavior
         walker = behaviors["StarterArena.Walker"]
         assert walker["capabilities"] == ["Gameplay.State.ReadWrite", "World.Physics.ReadWrite"]
         assert walker["inputAccesses"] == []
+
+def test_worker_infers_capabilities_of_live_ecs_queries() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "StarterArena"
+        shutil.copytree(STARTER_ROOT, project)
+        (project / "Scripts" / "DoorController.cs").write_text(
+            """// SPDX-License-Identifier: MIT
+using SagaEngine.Scripting;
+namespace StarterArena;
+public sealed class DoorController : SagaBehavior
+{
+    [SagaAction("Interact")]
+    public void OnInteract() { _ = Self.Parent.WorldPosition; }
+}
+public sealed class LightCheck : SagaBehavior
+{
+    public override void OnStart() { _ = Self.Has<LocalLightComponent>(); }
+}
+public sealed class TintedObjects : SagaSystem
+{
+    public override void OnUpdate(float dt)
+    {
+        var objects = World.Query<TransformComponent, TintComponent>();
+        if (objects.Count > 0) _ = objects[0].IsValid;
+    }
+}
+""",
+            encoding="utf-8",
+        )
+        output = root / "output"
+        request = prepare_worker_request(root / "work", project, output, "live-ecs-capabilities")
+        result = run_cli("worker", "--request", str(request[0]), "--result", str(request[1]),
+                         "--progress", str(request[2]))
+        assert result.returncode == 0, result.stderr or request[1].read_text(encoding="utf-8")
+        _, artifacts = read_current_artifacts(output)
+        behaviors = {item["declaringType"]: item for item in
+                     json.loads(artifacts["scripts.behaviors"])["behaviors"]}
+        for name in ("TintedObjects", "LightCheck"):
+            assert behaviors["StarterArena." + name]["capabilities"] == [
+                "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity"]
+        assert behaviors["StarterArena.DoorController"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity", "World.Transform.ReadWrite"]
 
 def test_worker_accepts_the_editor_new_behavior_template() -> None:
     """What the inspector's "New Behavior..." makes: a class with no
@@ -832,6 +911,7 @@ def test_behavior_identity_migration_is_cancel_safe_and_idempotent() -> None:
 TESTS = (
     test_project_forms_analyze_compile_and_project_blocks,
     test_project_worker_is_deterministic_across_clean_roots,
+    test_worker_grants_profile_management_to_the_settings_caller,
     test_arena_rush_worker_aggregates_contract_only_surfaces,
     test_worker_enforces_disabled_package_symbol_visibility,
     test_worker_mid_operation_cancellation_preserves_current_manifest,

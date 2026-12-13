@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Persistence/Backends/Redis/RedisImpl.h"
 #include <SagaEngine/Core/Log/Log.h>
-#include <SagaEngine/Core/Profiling/Profiler.h>
+#include <SagaEngine/Core/Profiling/ProfilerMacros.h>
 #include <sw/redis++/redis++.h>
 #include <queue>
 #include <thread>
@@ -130,7 +130,7 @@ RedisDatabase::~RedisDatabase() {
 }
 
 bool RedisDatabase::Initialize() {
-    SAGA_PROFILE_SCOPE("Redis::Initialize");
+    SAGA_PROFILE_BLOCK("Redis::Initialize");
 
     if (IsHealthy()) return true;
     _pimpl->shutdown.store(false, std::memory_order_release);
@@ -164,7 +164,7 @@ bool RedisDatabase::Initialize() {
 }
 
 void RedisDatabase::Shutdown() {
-    SAGA_PROFILE_SCOPE("Redis::Shutdown");
+    SAGA_PROFILE_BLOCK("Redis::Shutdown");
 
     _isHealthy.store(false, std::memory_order_release);
     _pimpl->shutdown.store(true, std::memory_order_release);
@@ -181,13 +181,13 @@ void RedisDatabase::Shutdown() {
 }
 
 void RedisDatabase::WriteEntity(const EntitySnapshot& snapshot, DatabaseCallback cb) {
-    SAGA_PROFILE_SCOPE("Redis::WriteEntity");
+    SAGA_PROFILE_BLOCK("Redis::WriteEntity");
     std::string key = "entity:" + std::to_string(snapshot.entityId);
     SetCache(key, EncodeSnapshot(snapshot), std::move(cb));
 }
 
 void RedisDatabase::ReadEntity(EntityId entityId, EntityReadCallback cb) {
-    SAGA_PROFILE_SCOPE("Redis::ReadEntity");
+    SAGA_PROFILE_BLOCK("Redis::ReadEntity");
     std::string key = "entity:" + std::to_string(entityId);
     GetCache(key, [cb = std::move(cb)](DatabaseStatus status,
                                       std::optional<std::vector<uint8_t>> data) mutable {
@@ -260,7 +260,7 @@ void RedisDatabase::SetCache(const std::string& key, const std::vector<uint8_t>&
 }
 
 void RedisDatabase::GetCache(const std::string& key, DataReadCallback cb) {
-    SAGA_PROFILE_SCOPE("Redis::GetCache");
+    SAGA_PROFILE_BLOCK("Redis::GetCache");
 
     if (!IsHealthy() || !_pimpl->redis) {
         if (cb) cb(Failure(DatabaseError::NotInitialized, "Redis is not initialized"), std::nullopt);
@@ -311,7 +311,7 @@ void RedisDatabase::DeleteCache(const std::string& key, DatabaseCallback cb) {
 }
 
 void RedisDatabase::ProcessWriteQueue() {
-    SAGA_PROFILE_SCOPE("Redis::WorkerThread");
+    SAGA_PROFILE_BLOCK("Redis::WorkerThread");
     
     while (true) {
         Impl::WriteRequest request;

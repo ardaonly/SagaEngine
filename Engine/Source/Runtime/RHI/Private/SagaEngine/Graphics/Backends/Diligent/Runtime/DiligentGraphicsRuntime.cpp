@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentGraphicsRuntime.cpp
-/// @brief Private Diligent runtime frame, upload, and command vocabulary.
+/// @brief Private Diligent runtime frame and upload vocabulary.
 
 #include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
 
@@ -59,421 +59,11 @@ struct DiligentGraphicsRuntime::NativeState
     bool initialized = false;
 };
 
-DiligentFrameUploadArena::DiligentFrameUploadArena(
-    std::uint32_t frameSlotCount,
-    std::uint64_t uniformChunkBytes,
-    std::uint64_t transientChunkBytes,
-    std::uint64_t constantBufferAlignment)
-{
-    Configure(
-        frameSlotCount,
-        uniformChunkBytes,
-        transientChunkBytes,
-        constantBufferAlignment);
-}
-
-void DiligentFrameUploadArena::Configure(
-    std::uint32_t frameSlotCount,
-    std::uint64_t uniformChunkBytes,
-    std::uint64_t transientChunkBytes,
-    std::uint64_t constantBufferAlignment)
-{
-    m_slots.assign(std::max(frameSlotCount, 1u), {});
-    m_uniformChunkBytes = std::max<std::uint64_t>(uniformChunkBytes, 1u);
-    m_transientChunkBytes = std::max<std::uint64_t>(transientChunkBytes, 1u);
-    m_constantBufferAlignment =
-        std::max<std::uint64_t>(constantBufferAlignment, 1u);
-    m_activeToken = {};
-    m_diagnostics = {};
-
-    for (auto& slot : m_slots)
-    {
-        slot.uniformChunks.push_back({std::vector<std::byte>(
-            static_cast<std::size_t>(m_uniformChunkBytes)), 0u});
-        slot.transientChunks.push_back({std::vector<std::byte>(
-            static_cast<std::size_t>(m_transientChunkBytes)), 0u});
-    }
-}
-
-void DiligentFrameUploadArena::BeginFrame(FrameToken token)
-{
-    if (m_slots.empty())
-    {
-        Configure(1u, 1u, 1u, m_constantBufferAlignment);
-    }
-
-    token.frameSlot %= static_cast<std::uint32_t>(m_slots.size());
-    auto& slot = m_slots[token.frameSlot];
-    slot.generation = token.frameSlotGeneration;
-    for (auto& chunk : slot.uniformChunks)
-    {
-        chunk.cursor = 0u;
-    }
-    for (auto& chunk : slot.transientChunks)
-    {
-        chunk.cursor = 0u;
-    }
-    m_activeToken = token;
-}
-
-ConstantSlice DiligentFrameUploadArena::AllocateUniform(
-    std::uint64_t byteSize)
-{
-    if (m_slots.empty() || !m_activeToken.IsValid())
-    {
-        return {};
-    }
-
-    auto& slot = m_slots[m_activeToken.frameSlot % m_slots.size()];
-    m_diagnostics.largestUniformAllocation =
-        std::max(m_diagnostics.largestUniformAllocation, byteSize);
-    return Allocate(
-        slot.uniformChunks,
-        m_uniformChunkBytes,
-        byteSize,
-        true);
-}
-
-ConstantSlice DiligentFrameUploadArena::AllocateTransient(
-    std::uint64_t byteSize)
-{
-    if (m_slots.empty() || !m_activeToken.IsValid())
-    {
-        return {};
-    }
-
-    auto& slot = m_slots[m_activeToken.frameSlot % m_slots.size()];
-    m_diagnostics.largestTransientAllocation =
-        std::max(m_diagnostics.largestTransientAllocation, byteSize);
-    return Allocate(
-        slot.transientChunks,
-        m_transientChunkBytes,
-        byteSize,
-        false);
-}
-
-UploadArenaDiagnostics DiligentFrameUploadArena::Diagnostics()
-    const noexcept
-{
-    return m_diagnostics;
-}
-
-std::uint64_t DiligentFrameUploadArena::ConstantBufferAlignment()
-    const noexcept
-{
-    return m_constantBufferAlignment;
-}
-
-ConstantSlice DiligentFrameUploadArena::Allocate(
-    std::vector<Chunk>& chunks,
-    std::uint64_t primaryChunkBytes,
-    std::uint64_t byteSize,
-    bool uniform)
-{
-    if (byteSize == 0u)
-    {
-        return {};
-    }
-
-    for (std::uint32_t index = 0; index < chunks.size(); ++index)
-    {
-        auto& chunk = chunks[index];
-        const auto alignedOffset =
-            AlignUp(chunk.cursor, m_constantBufferAlignment);
-        if (alignedOffset + byteSize <= chunk.bytes.size())
-        {
-            chunk.cursor = alignedOffset + byteSize;
-            return {
-                m_activeToken,
-                index,
-                alignedOffset,
-                byteSize,
-                m_constantBufferAlignment,
-                chunk.bytes.data() + alignedOffset,
-            };
-        }
-    }
-
-    if (uniform)
-    {
-        ++m_diagnostics.uniformOverflowCount;
-    }
-    else
-    {
-        ++m_diagnostics.transientOverflowCount;
-    }
-    ++m_diagnostics.secondaryChunkCount;
-
-    const auto secondaryBytes = std::max(
-        AlignUp(byteSize, m_constantBufferAlignment),
-        primaryChunkBytes);
-    chunks.push_back({std::vector<std::byte>(
-        static_cast<std::size_t>(secondaryBytes)), 0u});
-
-    auto& chunk = chunks.back();
-    const auto alignedOffset = AlignUp(chunk.cursor, m_constantBufferAlignment);
-    chunk.cursor = alignedOffset + byteSize;
-    return {
-        m_activeToken,
-        static_cast<std::uint32_t>(chunks.size() - 1u),
-        alignedOffset,
-        byteSize,
-        m_constantBufferAlignment,
-        chunk.bytes.data() + alignedOffset,
-    };
-}
-
-std::uint64_t DiligentFrameUploadArena::AlignUp(
-    std::uint64_t value,
-    std::uint64_t alignment) noexcept
-{
-    if (alignment <= 1u)
-    {
-        return value;
-    }
-    const auto remainder = value % alignment;
-    return remainder == 0u ? value : value + (alignment - remainder);
-}
-
-GraphicsRenderPassEncoder::GraphicsRenderPassEncoder(
-    GraphicsCommandEncoder& encoder)
-    : m_encoder(&encoder)
-{
-}
-
-bool GraphicsRenderPassEncoder::ClearColor(
-    TextureHandle target,
-    const float rgba[4])
-{
-    return m_encoder && m_encoder->ClearColor(target, rgba);
-}
-
-bool GraphicsRenderPassEncoder::ClearDepth(TextureHandle target, float depth)
-{
-    return m_encoder && m_encoder->ClearDepth(target, depth);
-}
-
-bool GraphicsRenderPassEncoder::SetPipeline(PipelineHandle pipeline)
-{
-    return m_encoder && m_encoder->SetPipeline(pipeline);
-}
-
-bool GraphicsRenderPassEncoder::SetBindingSet(BindingSetHandle bindingSet)
-{
-    return m_encoder && m_encoder->SetBindingSet(bindingSet);
-}
-
-bool GraphicsRenderPassEncoder::SetVertexBuffer(BufferHandle buffer)
-{
-    return m_encoder && m_encoder->SetVertexBuffer(buffer);
-}
-
-bool GraphicsRenderPassEncoder::SetIndexBuffer(BufferHandle buffer)
-{
-    return m_encoder && m_encoder->SetIndexBuffer(buffer);
-}
-
-bool GraphicsRenderPassEncoder::SetViewport(GraphicsViewport viewport)
-{
-    return m_encoder && m_encoder->SetViewport(viewport);
-}
-
-bool GraphicsRenderPassEncoder::SetScissor(GraphicsScissor scissor)
-{
-    return m_encoder && m_encoder->SetScissor(scissor);
-}
-
-bool GraphicsRenderPassEncoder::Draw(std::uint32_t vertexCount)
-{
-    return m_encoder && m_encoder->Draw(vertexCount);
-}
-
-bool GraphicsRenderPassEncoder::DrawIndexed(std::uint32_t indexCount)
-{
-    return m_encoder && m_encoder->DrawIndexed(indexCount);
-}
-
-bool GraphicsRenderPassEncoder::EndRenderPass()
-{
-    return m_encoder && m_encoder->EndRenderPass();
-}
-
-GraphicsCommandEncoder::GraphicsCommandEncoder(FrameToken token)
-    : m_token(token)
-{
-}
-
-GraphicsRenderPassEncoder GraphicsCommandEncoder::BeginRenderPass()
-{
-    if (!RequireFrameOpen())
-    {
-        return GraphicsRenderPassEncoder(*this);
-    }
-    if (m_passOpen)
-    {
-        (void)Reject(GraphicsCommandError::RenderPassAlreadyOpen);
-        return GraphicsRenderPassEncoder(*this);
-    }
-
-    m_passOpen = true;
-    ++m_diagnostics.passCount;
-    return GraphicsRenderPassEncoder(*this);
-}
-
-bool GraphicsCommandEncoder::TransitionResource(GraphicsHandle)
-{
-    return RequireFrameOpen();
-}
-
-bool GraphicsCommandEncoder::ClearColor(TextureHandle, const float[4])
-{
-    return RequirePassOpen();
-}
-
-bool GraphicsCommandEncoder::ClearDepth(TextureHandle, float)
-{
-    return RequirePassOpen();
-}
-
-bool GraphicsCommandEncoder::SetPipeline(PipelineHandle)
-{
-    return RequirePassOpen();
-}
-
-bool GraphicsCommandEncoder::SetBindingSet(BindingSetHandle)
-{
-    return RequirePassOpen();
-}
-
-bool GraphicsCommandEncoder::SetVertexBuffer(BufferHandle)
-{
-    return RequirePassOpen();
-}
-
-bool GraphicsCommandEncoder::SetIndexBuffer(BufferHandle)
-{
-    return RequirePassOpen();
-}
-
-bool GraphicsCommandEncoder::SetViewport(GraphicsViewport)
-{
-    return RequirePassOpen();
-}
-
-bool GraphicsCommandEncoder::SetScissor(GraphicsScissor)
-{
-    return RequirePassOpen();
-}
-
-bool GraphicsCommandEncoder::Draw(std::uint32_t)
-{
-    if (!RequirePassOpen())
-    {
-        return false;
-    }
-    ++m_diagnostics.drawCount;
-    return true;
-}
-
-bool GraphicsCommandEncoder::DrawIndexed(std::uint32_t)
-{
-    if (!RequirePassOpen())
-    {
-        return false;
-    }
-    ++m_diagnostics.drawCount;
-    ++m_diagnostics.indexedDrawCount;
-    return true;
-}
-
-bool GraphicsCommandEncoder::EndRenderPass()
-{
-    if (!RequirePassOpen())
-    {
-        return false;
-    }
-    m_passOpen = false;
-    return true;
-}
-
-bool GraphicsCommandEncoder::Submit()
-{
-    if (!RequireFrameOpen())
-    {
-        return false;
-    }
-    if (m_passOpen)
-    {
-        return Reject(GraphicsCommandError::RenderPassAlreadyOpen);
-    }
-    m_submitted = true;
-    ++m_diagnostics.submitCount;
-    return true;
-}
-
-bool GraphicsCommandEncoder::Present()
-{
-    if (!m_submitted)
-    {
-        return Reject(GraphicsCommandError::Submitted);
-    }
-    ++m_diagnostics.presentCount;
-    return true;
-}
-
-const FrameToken& GraphicsCommandEncoder::Token() const noexcept
-{
-    return m_token;
-}
-
-GraphicsCommandDiagnostics GraphicsCommandEncoder::Diagnostics()
-    const noexcept
-{
-    return m_diagnostics;
-}
-
-bool GraphicsCommandEncoder::Reject(GraphicsCommandError error) noexcept
-{
-    m_diagnostics.lastError = error;
-    ++m_diagnostics.rejectedCommandCount;
-    return false;
-}
-
-bool GraphicsCommandEncoder::RequireFrameOpen() noexcept
-{
-    if (!m_token.IsValid())
-    {
-        return Reject(GraphicsCommandError::FrameNotOpen);
-    }
-    if (m_submitted)
-    {
-        return Reject(GraphicsCommandError::Submitted);
-    }
-    return true;
-}
-
-bool GraphicsCommandEncoder::RequirePassOpen() noexcept
-{
-    if (!RequireFrameOpen())
-    {
-        return false;
-    }
-    if (!m_passOpen)
-    {
-        return Reject(GraphicsCommandError::RenderPassNotOpen);
-    }
-    return true;
-}
-
 DiligentGraphicsRuntime::DiligentGraphicsRuntime(std::uint32_t frameSlotCount)
     : m_native(std::make_unique<NativeState>())
     , m_slotGenerations(std::max(frameSlotCount, 1u), 0u)
-    , m_uploads(
-          std::max(frameSlotCount, 1u),
-          64u * 1024u,
-          256u * 1024u,
-          256u)
 {
+    m_constants.Configure(std::max(frameSlotCount, 1u), 256u);
 }
 
 DiligentGraphicsRuntime::~DiligentGraphicsRuntime()
@@ -533,14 +123,10 @@ bool DiligentGraphicsRuntime::Initialize(
         scDesc.BufferCount == 0u ? 3u : scDesc.BufferCount;
     (void)m_native->frameSlots.Configure(frameSlotCount);
     m_slotGenerations.assign(frameSlotCount, 0u);
-    m_uploads.Configure(
+    m_constants.Configure(
         frameSlotCount,
-        64u * 1024u,
-        256u * 1024u,
-        std::max<std::uint64_t>(
-            m_native->device->GetAdapterInfo().Buffer
-                .ConstantBufferOffsetAlignment,
-            1u));
+        m_native->device->GetAdapterInfo().Buffer
+            .ConstantBufferOffsetAlignment);
     return true;
 }
 
@@ -561,6 +147,7 @@ void DiligentGraphicsRuntime::Shutdown()
     m_native->bindingCache.ForceRelease(shutdownDiagnostics);
     m_native->pendingSrbs.clear();
     ReleaseMaterialBindings();
+    m_constants.Release();
     m_native->nativeResources.ReleaseAll();
     m_native->gpuTimeline.Reset();
     m_native->frameSlots.Reset();
@@ -606,11 +193,7 @@ void DiligentGraphicsRuntime::Resize(
     }
     (void)m_native->frameSlots.Configure(newFrameSlotCount);
     m_slotGenerations.assign(newFrameSlotCount, 0u);
-    m_uploads.Configure(
-        newFrameSlotCount,
-        64u * 1024u,
-        256u * 1024u,
-        m_uploads.ConstantBufferAlignment());
+    m_constants.Configure(newFrameSlotCount, m_constants.Alignment());
 }
 
 void DiligentGraphicsRuntime::PresentActiveFrame()
@@ -676,28 +259,8 @@ GraphicsFrameContext DiligentGraphicsRuntime::BeginFrame(
     token.completedSerial = m_native->gpuTimeline.LastCompletedSerial();
     m_lastToken = token;
 
-    m_uploads.BeginFrame(token);
-    return {
-        token,
-        &m_uploads,
-        std::make_unique<GraphicsCommandEncoder>(token),
-    };
-}
-
-void DiligentGraphicsRuntime::Submit(GraphicsCommandEncoder& encoder)
-{
-    (void)encoder.Submit();
-}
-
-void DiligentGraphicsRuntime::Present(GraphicsCommandEncoder& encoder)
-{
-    if (!encoder.Present())
-    {
-        return;
-    }
-    PresentActiveFrame();
-    const auto completed = m_native->gpuTimeline.PollCompletion();
-    RetireCompleted(completed);
+    m_constants.BeginFrame(token.frameSlot);
+    return {token, &m_constants};
 }
 
 std::uint64_t DiligentGraphicsRuntime::DeferredReleaseSerial()
@@ -1018,14 +581,15 @@ std::uint32_t DiligentGraphicsRuntime::FrameSlotCount() const noexcept
         : static_cast<std::uint32_t>(m_slotGenerations.size());
 }
 
-DiligentFrameUploadArena& DiligentGraphicsRuntime::Uploads() noexcept
+DiligentConstantUploadRing& DiligentGraphicsRuntime::Constants() noexcept
 {
-    return m_uploads;
+    return m_constants;
 }
 
-const DiligentFrameUploadArena& DiligentGraphicsRuntime::Uploads() const noexcept
+const DiligentConstantUploadRing& DiligentGraphicsRuntime::Constants()
+    const noexcept
 {
-    return m_uploads;
+    return m_constants;
 }
 
 } // namespace SagaEngine::Graphics::Backends::Diligent::Runtime

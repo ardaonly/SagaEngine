@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Input/Mapping/DigitalActionMap.h"
 
+#include "SagaEngine/Input/Frames/OrderedInputEvents.h"
+
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
@@ -20,6 +22,11 @@ constexpr ControlName keys[] = {
 constexpr ControlName mouse[] = {
     {"Left", MouseButton::Left}, {"Right", MouseButton::Right}, {"Middle", MouseButton::Middle},
     {"X1", MouseButton::X1}, {"X2", MouseButton::X2}
+};
+constexpr ControlName touch[] = {
+    {"Contact", TouchButton::Contact}, {"Tap", TouchButton::Tap}, {"DoubleTap", TouchButton::DoubleTap},
+    {"LongPress", TouchButton::LongPress}, {"SwipeLeft", TouchButton::SwipeLeft},
+    {"SwipeRight", TouchButton::SwipeRight}, {"SwipeUp", TouchButton::SwipeUp}, {"SwipeDown", TouchButton::SwipeDown}
 };
 constexpr ControlName pad[] = {
     {"South", GamepadButton::South}, {"North", GamepadButton::North}, {"East", GamepadButton::East},
@@ -41,6 +48,7 @@ std::optional<DigitalControl> Lookup(const ControlName (&names)[N], std::string_
 
 std::optional<DigitalControl> ParseDigitalControl(std::string_view device, std::string_view name)
 {
+    if (device == "Touch") return Lookup(touch, name);
     if (device == "Mouse") return Lookup(mouse, name);
     if (device == "Gamepad") return Lookup(pad, name);
     if (device != "Keyboard") return std::nullopt;
@@ -51,12 +59,53 @@ std::optional<DigitalControl> ParseDigitalControl(std::string_view device, std::
     return Lookup(keys, name);
 }
 
+std::optional<std::string> CaptureDigitalControl(const RawInputFrame& raw, std::string_view device)
+{
+    using Type = RawInputFrame::DesktopEvent::Type;
+    std::optional<std::string> result;
+    auto lookup = [&](const auto& table, DigitalControl control)
+    {
+        for (const auto& entry : table)
+            if (entry.control == control) { result.emplace(entry.name); break; }
+    };
+    VisitOrderedInputEvents(raw, [&](Type type, size_t index)
+    {
+        if (result) return;
+        if (type == Type::Key)
+        {
+            const auto& key = raw.keys.at(index);
+            if (!key.pressed || key.repeat) return;
+            if (key.code == KeyCode::Escape) result = "Escape";
+            else if (device == "Keyboard")
+            {
+                if (key.code >= KeyCode::A && key.code <= KeyCode::Z)
+                    result.emplace(1, static_cast<char>('A' + int(key.code) - int(KeyCode::A)));
+                else if (key.code >= KeyCode::Num0 && key.code <= KeyCode::Num9)
+                    result.emplace(1, static_cast<char>('0' + int(key.code) - int(KeyCode::Num0)));
+                else lookup(keys, key.code);
+            }
+        }
+        else if (type == Type::MouseButton && device == "Mouse")
+        {
+            const auto& button = raw.mouseButtons.at(index);
+            if (button.pressed) lookup(mouse, button.button);
+        }
+        else if (type == Type::GamepadButton && device == "Gamepad")
+        {
+            const auto& button = raw.gamepadButtons.at(index);
+            if (button.pressed && button.deviceId != kInvalidDeviceId) lookup(pad, button.button);
+        }
+    });
+    return result;
+}
+
 static InputChord DigitalChord(DigitalControl control)
 {
     return std::visit([](auto key) -> InputChord
     {
         if constexpr (std::is_same_v<decltype(key), KeyCode>) return KeyChord{key};
         else if constexpr (std::is_same_v<decltype(key), MouseButton>) return MouseButtonChord{key};
+        else if constexpr (std::is_same_v<decltype(key), TouchButton>) return TouchButtonChord{key};
         else return GamepadButtonChord{key};
     }, control);
 }
@@ -77,7 +126,15 @@ std::optional<AxisBinding> ParseAxisBinding(ActionValueType type, std::string_vi
         else return {};
         return AxisBinding{DigitalChord(*key), component};
     }
-    if (device != "Gamepad" || !direction.empty()) return {};
+    if (!direction.empty()) return {};
+    if (device == "Touch")
+    {
+        const auto axis = control == "Drag" ? TouchAxis::Drag : control == "Pan" ? TouchAxis::Pan :
+            control == "Pinch" ? TouchAxis::Pinch : control == "Rotate" ? TouchAxis::Rotate : TouchAxis::Unknown;
+        if (axis == TouchAxis::Unknown || vector != (axis == TouchAxis::Drag || axis == TouchAxis::Pan)) return {};
+        return AxisBinding{TouchAxisChord{axis, processor}, AxisDirection::Analog};
+    }
+    if (device != "Gamepad") return {};
     using A = GamepadAxis;
     GamepadAnalogChord chord{A::Unknown, A::Unknown, processor};
     if (vector && control == "LeftStick") { chord.x = A::LeftX; chord.y = A::LeftY; }
@@ -196,6 +253,13 @@ bool InputActionSet::BindAxis(std::string action, ActionValueType type, AxisBind
             !(analog->x == GamepadAxis::LeftX && analog->y == GamepadAxis::LeftY) &&
             !(analog->x == GamepadAxis::RightX && analog->y == GamepadAxis::RightY)) return false;
     }
+    else if (const auto* gesture = std::get_if<TouchAxisChord>(&binding.chord))
+    {
+        if (binding.direction != AxisDirection::Analog || !gesture->processor.Valid() ||
+            gesture->axis == TouchAxis::Unknown || gesture->axis >= TouchAxis::COUNT ||
+            (type == ActionValueType::Axis2D) !=
+                (gesture->axis == TouchAxis::Drag || gesture->axis == TouchAxis::Pan)) return false;
+    }
     else if (binding.direction == AxisDirection::Analog || binding.direction > AxisDirection::PositiveY ||
              std::holds_alternative<GamepadAxisChord>(binding.chord) ||
              (type == ActionValueType::Axis1D && (binding.direction == AxisDirection::NegativeY ||
@@ -209,6 +273,15 @@ bool InputActionSet::BindAxis(std::string action, ActionValueType type, AxisBind
     auto& state = axes_.try_emplace(action, AxisState{type}).first->second;
     sources_.push_back({std::move(action), &state, binding.direction});
     return true;
+}
+
+std::optional<ActionValueType> InputActionSet::ValueType(std::string_view name) const
+{
+    const auto axis = axes_.find(name);
+    if (axis != axes_.end()) return axis->second.type;
+    for (const auto& source : sources_)
+        if (source.name == name) return ActionValueType::Button;
+    return std::nullopt;
 }
 
 std::optional<AxisValue> InputActionSet::Axis(std::string_view name) const
@@ -282,8 +355,49 @@ void InputActionSet::Tap(DigitalControl control)
     Publish();
 }
 
-void InputActionSet::Advance(const RawInputFrame& raw)
+bool InputActionSet::CompatibleControls(const InputActionSet& candidate) const
 {
+    if (sources_.size() != candidate.sources_.size() ||
+        contexts_.size() != candidate.contexts_.size()) return false;
+    for (size_t n = 0; n < sources_.size(); ++n)
+    {
+        const auto& a = sources_[n];
+        const auto& b = candidate.sources_[n];
+        if (a.name != b.name || a.direction != b.direction || a.derived != b.derived ||
+            bool(a.axis) != bool(b.axis) || (a.axis && a.axis->type != b.axis->type)) return false;
+    }
+    for (const auto& [name, context] : contexts_)
+    {
+        const auto it = candidate.contexts_.find(name);
+        if (it == candidate.contexts_.end()) return false;
+        const auto before = context.map->Bindings();
+        const auto after = it->second.map->Bindings();
+        if (before.size() != after.size()) return false;
+        for (size_t n = 0; n < before.size(); ++n)
+            if (before[n].id != after[n].id || before[n].consumeInput != after[n].consumeInput ||
+                before[n].chord.index() != after[n].chord.index()) return false;
+    }
+    return true;
+}
+
+bool InputActionSet::ReplaceControls(InputActionSet&& candidate)
+{
+    if (this == &candidate || !CompatibleControls(candidate)) return false;
+    for (auto& [name, context] : contexts_)
+        *context.map = std::move(*candidate.contexts_.at(name).map);
+    ++stack_.m_revision;
+    return true;
+}
+
+void InputActionSet::Advance(const RawInputFrame& raw, bool muted)
+{
+    // Keep tracking physical state while listening. Switching back suppresses
+    // captured controls until release, even if the next poll has no events.
+    if (stack_.m_muted != muted)
+    {
+        stack_.m_muted = muted;
+        ++stack_.m_revision;
+    }
     presses_.clear();
     released_.clear();
     if (!axes_.empty())

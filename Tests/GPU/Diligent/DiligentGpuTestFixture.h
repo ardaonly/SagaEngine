@@ -46,6 +46,9 @@ public:
         const SagaEngine::Render::Scene::RenderView& view);
     void EndFrame();
 
+    void SetQualitySettings(const SagaEngine::Render::Quality::RenderQualitySettings& settings);
+    [[nodiscard]] SagaEngine::Render::Quality::RenderQualityReport QualityReport() const;
+
     [[nodiscard]] SagaEngine::Render::Backend::GraphicsBackendAPI SelectedAPI() const noexcept;
     [[nodiscard]] std::uint64_t FrameIndex() const noexcept;
     [[nodiscard]] bool IsInitialized() const noexcept;

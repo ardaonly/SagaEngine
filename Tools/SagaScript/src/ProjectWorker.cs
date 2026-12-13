@@ -645,6 +645,13 @@ internal static class ProjectWorker
                         if (target.ContainingType.ToDisplayString() ==
                             "SagaEngine.Scripting.ScriptInputPort")
                         {
+                            if (target.Name is "ActiveProfile" or "SelectProfile" or "ResetProfile"
+                                or "GetBinding" or "Rebind" or "ResetBinding" or "BeginRebind"
+                                or "CancelRebind" or "RebindStatus")
+                            {
+                                entityCapabilities.Add("Gameplay.Input.Rebind");
+                                continue;
+                            }
                             var access = target.Name switch
                             {
                                 "PushContext" or "PopContext" or "IsContextActive" => (target.Name, "Bool"),
@@ -1169,7 +1176,8 @@ internal static class ProjectWorker
     /// <summary>The capability a GameObject member needs, or null when it needs none.</summary>
     private static string? EntityMemberCapability(string member) => member switch
     {
-        "Position" or "Rotation" or "Scale" or "Move" or "Rotate" or
+        "Has" or "Parent" => "Gameplay.World.FindEntity",
+        "WorldPosition" or "Position" or "Rotation" or "Scale" or "Move" or "Rotate" or
             "TryGetPosition" or "TrySetPosition" or "Positions" or "SetPositions" or
             "LookAt" or "MoveTowards" or "Forward" or "DistanceTo" or "IsNear" =>
             "World.Transform.ReadWrite",

@@ -242,7 +242,9 @@ DiligentResolvedBindingSet DiligentGraphicsBackend::ResolveNativeBindingSet(
 
     for (const auto& entry : compiledLayout.entries)
     {
+        // Inline constants come from the command list, never the set.
         if (entry.required || entry.shaderVariableName.empty() ||
+            entry.kind == DiligentCompiledBindingKind::InlineConstants ||
             HasResourceForEntry(nativeSet, entry))
         {
             continue;

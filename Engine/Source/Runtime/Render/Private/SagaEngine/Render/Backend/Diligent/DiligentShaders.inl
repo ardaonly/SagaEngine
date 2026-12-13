@@ -39,7 +39,7 @@ cbuffer FrameCB
     float4   g_AmbientColor;     // rgb, w = intensity
     float4   g_HemisphereSky;    // rgb, w = enabled
     float4   g_HemisphereGround; // rgb, w = intensity
-    float4   g_ShadowParams;     // x const bias, y normal bias, z inv resolution, w pcf radius
+    float4   g_ShadowParams;     // x depth bias, y normal offset (m), z inv res, w pcf radius
     float4   g_FogColor;         // rgb, w = enabled
     float4   g_FogParams;        // x density, y height falloff, z base height, w start distance
     float4   g_FogParams2;       // x max opacity
@@ -174,53 +174,52 @@ Texture2D    g_MRAMap;
 SamplerState g_MRAMap_sampler;
 Texture2D    g_EmissiveMap;
 SamplerState g_EmissiveMap_sampler;
-Texture2D    g_ShadowMap;
-SamplerState g_ShadowMap_sampler;
+Texture2D              g_ShadowMap;
+SamplerComparisonState g_ShadowMap_sampler;
 
-float ComputeShadowVisibility(float3 worldPos, float3 normal, float3 toLight)
+// geomNormal is the interpolated vertex normal, not the normal-mapped one:
+// the offset must follow the surface that was rendered into the map.
+float ComputeShadowVisibility(float3 worldPos, float3 geomNormal, float3 toLight)
 {
     if (g_ObjectFlags.y < 0.5)
         return 1.0;
 
-    float4 lightClip = mul(g_LightViewProj, float4(worldPos, 1.0));
+    // Normal offset: move the lookup off the surface, most at grazing light
+    // where one texel covers the longest stretch of the receiver.
+    float ndl = saturate(dot(geomNormal, toLight));
+    float3 lookupPos = worldPos + geomNormal * (g_ShadowParams.y * (1.0 - ndl));
+
+    float4 lightClip = mul(g_LightViewProj, float4(lookupPos, 1.0));
     if (abs(lightClip.w) < 0.00001)
         return 1.0;
 
     float3 ndc = lightClip.xyz / lightClip.w;
     float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    float receiverDepth = ndc.z;
+    float receiverDepth = ndc.z - g_ShadowParams.x;
 
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ||
-        receiverDepth < 0.0 || receiverDepth > 1.0)
+        ndc.z < 0.0 || ndc.z > 1.0)
     {
         return 1.0;
     }
 
-    float ndl = saturate(dot(normal, toLight));
-    float bias = g_ShadowParams.x + g_ShadowParams.y * (1.0 - ndl);
+    // Each comparison tap is bilinear, so a radius of 1 already blends a
+    // 4x4 texel footprint and the edge falls off smoothly.
     float texel = g_ShadowParams.z;
-
+    int radius = int(clamp(g_ShadowParams.w, 0.0, 3.0) + 0.5);
     float visibility = 0.0;
-    [unroll]
-    for (int y = -1; y <= 1; ++y)
+    float taps = 0.0;
+    for (int y = -radius; y <= radius; ++y)
     {
-        [unroll]
-        for (int x = -1; x <= 1; ++x)
+        for (int x = -radius; x <= radius; ++x)
         {
             float2 sampleUv = uv + float2(float(x), float(y)) * texel;
-            if (sampleUv.x < 0.0 || sampleUv.x > 1.0 ||
-                sampleUv.y < 0.0 || sampleUv.y > 1.0)
-            {
-                visibility += 1.0;
-            }
-            else
-            {
-                float shadowDepth = g_ShadowMap.SampleLevel(g_ShadowMap_sampler, sampleUv, 0).r;
-                visibility += ((receiverDepth - bias) > shadowDepth) ? 0.0 : 1.0;
-            }
+            visibility += g_ShadowMap.SampleCmpLevelZero(g_ShadowMap_sampler, sampleUv,
+                                                         receiverDepth);
+            taps += 1.0;
         }
     }
-    return visibility / 9.0;
+    return visibility / taps;
 }
 
 bool HasTexture(uint bit)
@@ -314,6 +313,7 @@ float4 main(in ScenePSInput PSIn) : SV_Target
     else
     {
         float3 N = normalize(PSIn.Normal);
+        float3 geomN = N;
         if (shadingModel > 1.5 && HasTexture(1u))
         {
             float3 T = PSIn.Tangent.xyz - N * dot(N, PSIn.Tangent.xyz);
@@ -366,7 +366,7 @@ float4 main(in ScenePSInput PSIn) : SV_Target
         {
             float3 L = normalize(-g_LightDirection.xyz);
             float  ndl = saturate(dot(N, L));
-            float  visibility = ComputeShadowVisibility(PSIn.WorldPos, N, L);
+            float  visibility = ComputeShadowVisibility(PSIn.WorldPos, geomN, L);
             float3 radiance = g_LightColor.rgb * g_LightColor.w * ndl * visibility;
             if (pbr)
             {

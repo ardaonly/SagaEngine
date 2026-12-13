@@ -10,7 +10,7 @@
 #include "SagaEngine/ECS/ComponentRegistry.h"
 #include "SagaEngine/Simulation/WorldState.h"
 #include "SagaEngine/Simulation/SimulationTick.h"
-#include "SagaEngine/Core/Profiling/Profiler.h"
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Core/Memory/ArenaAllocator.h"
 #include "SagaEngine/Core/Encoding/VarInt.h"
 #include "SagaEngine/Client/Replication/DeltaSnapshotWire.h"
@@ -124,13 +124,13 @@ struct LatencySimulator
 
 static std::vector<uint8_t> SerializeWorldSnapshot(const WorldState& world)
 {
-    SAGA_PROFILE_SCOPE("SerializeWorldSnapshot");
+    SAGA_PROFILE_BLOCK("SerializeWorldSnapshot");
     return world.Serialize();
 }
 
 static WorldState DeserializeWorldSnapshot(const std::vector<uint8_t>& data)
 {
-    SAGA_PROFILE_SCOPE("DeserializeWorldSnapshot");
+    SAGA_PROFILE_BLOCK("DeserializeWorldSnapshot");
     return WorldState::Deserialize(data);
 }
 

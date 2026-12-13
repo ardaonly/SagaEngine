@@ -66,6 +66,9 @@ enum InputCommandButtons : uint32_t
 
 // Command struct
 
+// Opt in to tick-aligned processing and cumulative InputAck on the zone connection.
+inline constexpr uint8_t kRequestInputAck = 1u << 7;
+
 #pragma pack(push, 1)
 struct InputCommand
 {

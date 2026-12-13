@@ -7,6 +7,7 @@
 #include <SagaEngine/ECS/Components/LightComponents.h>
 #include <SagaEngine/Math/Transform.h>
 #include <SagaEngine/Input/Mapping/DigitalActionMap.h>
+#include <SagaEngine/Input/Replay/InputReplay.h>
 #include <SagaEngine/Scripting/CSharpScriptHost.hpp>
 #include <SagaEngine/Scripting/ScriptLifecycleService.hpp>
 #include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
@@ -15,6 +16,11 @@
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
 #include <array>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <span>
+#include <tuple>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -36,7 +42,6 @@ struct RuntimeEntityDefinition
 {
     std::string entityId;
     std::string name;
-    std::optional<std::string> parentEntityId;
     std::optional<SagaRuntime::Play::RuntimeMeshRenderer> meshRenderer;
     std::optional<SagaRuntime::Play::RuntimeScriptBehavior> scriptBehavior;
     std::vector<SagaRuntime::Play::RuntimeScriptActionBinding> actionBindings;
@@ -97,6 +102,8 @@ public:
     [[nodiscard]] bool IsVisible(std::size_t index) const;
     /// Local transform; nullptr for a destroyed entity.
     [[nodiscard]] const SagaEngine::Math::Transform* LocalTransform(std::size_t index) const;
+    /// World transforms in definition order. Destroyed slots hold identity.
+    [[nodiscard]] std::vector<SagaEngine::Math::Transform> WorldTransforms() const;
     [[nodiscard]] std::array<float, 4> Tint(std::size_t index) const;
     [[nodiscard]] const SagaEngine::ECS::DirectionalLightComponent* DirectionalLight(
         std::size_t index) const;
@@ -116,9 +123,35 @@ public:
     using ContextPolicy = std::map<std::string, std::map<std::string, std::set<Operation>>>;
     explicit RuntimeScriptInputPort(Policy policy, ContextPolicy contexts = {})
         : policy_(std::move(policy)), contexts_(std::move(contexts)) {}
-    [[nodiscard]] bool Configure(const SagaRuntime::Play::RuntimeInputMapArtifact& input);
+    using ProfileOp = SagaEngine::Scripting::ScriptProfileOperation;
+    using ProfileResult = SagaEngine::Scripting::ScriptProfileResult;
+    using ProfileStatus = SagaEngine::Scripting::ScriptProfileStatus;
+    using InputMap = SagaRuntime::Play::RuntimeInputMapArtifact;
+    static std::filesystem::path ProfilePath(std::string_view project, std::string_view artifact);
+    [[nodiscard]] bool Configure(const InputMap& input, std::filesystem::path file = {});
+    const InputMap& EffectiveMap() const noexcept { return effective_; }
+    // Local Play stays offline until a transport supplies a synchronized target tick.
+    using SendInput = std::function<bool(std::span<const std::uint8_t>)>;
+    [[nodiscard]] bool ConnectInput(SagaEngine::Input::InputCommandLayout layout,
+                                    std::uint32_t firstServerTick, SendInput send,
+                                    std::uint32_t serverHz = 60);
+    [[nodiscard]] bool StartInputRecording(std::uint32_t maxTicks = SagaEngine::Input::InputReplay::kMaxTicks);
+    [[nodiscard]] const SagaEngine::Input::InputReplay* Recording() const noexcept
+    { return network_ ? network_->recording.get() : nullptr; }
+    [[nodiscard]] std::unique_ptr<SagaEngine::Input::InputReplay> TakeInputRecording() noexcept;
+    void DisconnectInput() noexcept { network_.reset(); }
+    void StepNetworkInput(std::uint32_t localHz);
+    [[nodiscard]] bool ReceiveInputAck(std::span<const std::uint8_t> frame);
+    [[nodiscard]] const SagaEngine::Input::InputCommandStream* CommandStream() const noexcept
+    { return network_ ? &network_->stream : nullptr; }
+    bool Capturing() const noexcept { return capture_.has_value(); }
+    std::uint64_t BindingRevision() const noexcept { return revision_; }
+    ProfileResult Profile(ProfileOp operation, const std::string& action = {},
+        const std::string& device = {}, const std::string& original = {},
+        const std::string& value = {}) override;
     const SagaEngine::Input::InputActionSet& Poll(const SagaEngine::Input::RawInputFrame& raw,
-                                                    bool cancel, std::string_view injection);
+                                                    bool cancel, std::string_view injection,
+                                                    const SagaEngine::Input::RawInputFrame* physical = nullptr);
     SagaEngine::Scripting::ScriptStateBoolResult Context(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&, Operation) override;
     void Advance(std::set<std::string> pressed, std::set<std::string> held,
@@ -138,6 +171,43 @@ public:
 private:
     [[nodiscard]] bool Allowed(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&) const;
+    // The authored control identifies a slot even after repeated edits or array reordering.
+    using Slot = std::tuple<std::string, std::string, std::string>;
+    using Overrides = std::map<Slot, std::string>;
+    struct Profiles
+    {
+        std::string active = "Default";
+        std::map<std::string, Overrides> players{{"Default", {}}};
+    };
+    struct Compiled
+    {
+        SagaEngine::Input::InputActionSet actions;
+        std::set<std::string> vectors;
+        std::map<std::string, SagaEngine::Input::DigitalControl, std::less<>> primary;
+    };
+    static bool Compile(const InputMap&, Compiled&);
+    ProfileStatus Build(const Overrides&, InputMap&, Compiled&) const;
+    bool Load(Profiles&) const;
+    bool Save(const Profiles&) const;
+    struct Connection
+    {
+        SagaEngine::Input::InputCommandStream stream;
+        std::unique_ptr<SagaEngine::Input::InputReplay> recording;
+        SendInput send;
+        std::uint32_t nextTick = 0;
+        std::uint32_t serverHz = 0;
+        std::uint64_t tickRemainder = 0;
+        std::uint64_t timestampUs = 0;
+    };
+    std::unique_ptr<Connection> network_;
+    Profiles profiles_;
+    std::filesystem::path profileFile_;
+    InputMap defaults_, effective_;
+    std::uint64_t revision_ = 0;
+    std::optional<Slot> capture_;
+    ProfileStatus status_ = ProfileStatus::Ok;
+    bool storageError_ = false;
+
     Policy policy_;
     ContextPolicy contexts_;
     SagaEngine::Input::InputActionSet actions_;

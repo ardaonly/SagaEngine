@@ -10,7 +10,7 @@
 #include "SagaEngine/ECS/ComponentRegistry.h"
 #include "SagaEngine/Simulation/WorldState.h"
 #include "SagaEngine/Simulation/SimulationTick.h"
-#include "SagaEngine/Core/Profiling/Profiler.h"
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Core/Log/Log.h"
 #include "SagaEngine/Input/Commands/InputCommand.h"
 #include "SagaEngine/Input/Networking/InputPacketHandler.h"

@@ -91,6 +91,12 @@ public:
     void BeginFrame() override;
     void EndFrame() override;
 
+    [[nodiscard]] TextureHandle GetSwapchainTexture() const noexcept override;
+    [[nodiscard]] GraphicsExtent GetSwapchainExtent() const noexcept override;
+    [[nodiscard]] bool Submit(const GraphicsCommandList& commands) override;
+    [[nodiscard]] GraphicsSubmitFailure GetLastSubmitFailure()
+        const noexcept override;
+
     [[nodiscard]] RenderBackendStatus GetStatus() const noexcept override;
     [[nodiscard]] RenderBackendCapabilities
     GetCapabilities() const noexcept override;
@@ -179,6 +185,8 @@ public:
         BindingSetHandle bindingSet) noexcept;
     [[nodiscard]] DiligentNativeBindingDiagnostics
     GetNativeBindingDiagnosticsForTesting() const noexcept;
+    [[nodiscard]] Runtime::ConstantUploadDiagnostics
+    GetConstantUploadDiagnosticsForTesting() const noexcept;
     [[nodiscard]] std::uint64_t GetNativeBindingCacheEntryCountForTesting()
         const noexcept;
     [[nodiscard]] std::uint64_t GetNativeBindingQuarantinedSrbCountForTesting()
@@ -227,6 +235,7 @@ private:
     [[nodiscard]] DiligentBindingCacheResolveResult ResolveNativeBindingSrb(
         PipelineHandle pipeline,
         BindingSetHandle bindingSet) noexcept;
+    [[nodiscard]] bool SubmitNative(const GraphicsCommandList& commands);
 
     std::unique_ptr<Runtime::DiligentGraphicsRuntime> m_OwnedRuntime;
     Runtime::DiligentGraphicsRuntime* m_Runtime = nullptr;
@@ -242,6 +251,7 @@ private:
     bool m_SurfaceMinimized = false;
     GraphicsResourceFailure m_LastResourceFailure =
         GraphicsResourceFailure::None;
+    GraphicsSubmitFailure m_LastSubmitFailure = GraphicsSubmitFailure::None;
     GraphicsResourceLeakSummary m_LastShutdownLeakSummary{};
     std::uint64_t m_PeakLiveBytes = 0;
     std::uint64_t m_FailedCreateCount = 0;

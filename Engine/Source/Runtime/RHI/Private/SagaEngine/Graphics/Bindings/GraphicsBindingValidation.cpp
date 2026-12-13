@@ -128,7 +128,8 @@ void HashAppend(std::uint64_t& hash, std::uint64_t value) noexcept
            lhs.type == rhs.type && lhs.stages == rhs.stages &&
            lhs.arrayCount == rhs.arrayCount &&
            lhs.frequency == rhs.frequency && lhs.required == rhs.required &&
-           lhs.fallbackPolicy == rhs.fallbackPolicy;
+           lhs.fallbackPolicy == rhs.fallbackPolicy &&
+           lhs.constantBytes == rhs.constantBytes;
 }
 
 [[nodiscard]] GraphicsBindingValidationResult ValidateGraphicsBindingHandle(
@@ -228,6 +229,12 @@ std::uint64_t ComputeGraphicsBindingLayoutKey(
         HashAppend(hash, static_cast<std::uint64_t>(slot.frequency));
         HashAppend(hash, slot.required ? 1u : 0u);
         HashAppend(hash, static_cast<std::uint64_t>(slot.fallbackPolicy));
+        // Only inline slots hash their size, so every older layout keeps
+        // the key it had before inline constants existed.
+        if (slot.type == GraphicsBindingType::InlineConstants)
+        {
+            HashAppend(hash, slot.constantBytes);
+        }
     }
 
     return hash == 0u ? 1u : hash;
@@ -288,6 +295,23 @@ GraphicsBindingValidationResult ValidateGraphicsBindingLayout(
         {
             return MakeGraphicsBindingValidationError(
                 GraphicsBindingValidationCode::UnsupportedBindingType,
+                slot.slot);
+        }
+
+        // Inline constants are one block of the declared size with nothing
+        // to fall back to; every other slot declares no constant size.
+        const bool inlineConstants =
+            slot.type == GraphicsBindingType::InlineConstants;
+        if (inlineConstants
+                ? !IsValidGraphicsInlineConstantSize(slot.constantBytes) ||
+                      slot.arrayCount != 1u ||
+                      slot.fallbackPolicy !=
+                          GraphicsBindingFallbackPolicy::None ||
+                      slot.pairedSamplerSlot != kInvalidGraphicsBindingSlot
+                : slot.constantBytes != 0u)
+        {
+            return MakeGraphicsBindingValidationError(
+                GraphicsBindingValidationCode::InvalidConstantsSize,
                 slot.slot);
         }
 
@@ -397,6 +421,16 @@ GraphicsBindingValidationResult ValidateGraphicsBindingSet(
                 resource.kind);
         }
 
+        // Inline constants come from the command list, never a resource.
+        if (layoutSlot->type == GraphicsBindingType::InlineConstants)
+        {
+            return MakeGraphicsBindingValidationError(
+                GraphicsBindingValidationCode::WrongResourceKind,
+                resource.slot,
+                GraphicsResourceKind::Invalid,
+                resource.kind);
+        }
+
         if (resource.arrayElement >= layoutSlot->arrayCount)
         {
             return MakeGraphicsBindingValidationError(
@@ -420,6 +454,10 @@ GraphicsBindingValidationResult ValidateGraphicsBindingSet(
 
     for (const auto& layoutSlot : layout.slots)
     {
+        if (layoutSlot.type == GraphicsBindingType::InlineConstants)
+        {
+            continue;
+        }
         const auto expectedKind = ToGraphicsResourceKind(layoutSlot.type);
         for (std::uint32_t arrayElement = 0;
              arrayElement < layoutSlot.arrayCount;

@@ -1,0 +1,507 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Slow checks that look for bugs the normal tests cannot see. They run on a
+# schedule, never on push, and can be started by hand (Actions > Deep checks
+# > Run workflow). Each job builds Saga on Linux its own way:
+#
+#   Memory errors     AddressSanitizer + UndefinedBehaviorSanitizer: reading
+#                     past a buffer, use after free, integer overflow... Then
+#                     fuzzes the network decoders for 5 minutes each.
+#   Thread races      ThreadSanitizer: two threads touching the same data
+#                     without a lock.
+#   Coverage          Which lines no test ever runs (candidates for a test, or
+#                     for deletion). Report only.
+#   Mutation testing  Changes Math, Core and ECS on purpose and checks the
+#                     tests notice. Report only.
+#   Fuzzing (nightly) The network decoders get 30 minutes of malformed input
+#                     each, under AddressSanitizer.
+#   Rendering         Every GPU test, on Mesa's software Vulkan driver under
+#                     Xvfb, including pictures compared with Tests/GPU/Golden.
+#   Editor on X11     The editor's UI tests one by one in a real X11 window
+#                     (Xvfb), which the normal test run only does offscreen.
+#   Server load       100 bots move on one zone server for 10 minutes of game
+#                     time: tick time, memory growth, refused commands.
+#   Headers           Every public runtime header compiled alone, so none
+#                     builds only because of what another file included first.
+#   Performance       SagaPerfSuite times ECS and networking hot paths and
+#   (nightly)         compares them with the night before; a metric more than
+#                     15% slower becomes a warning on the run page.
+#
+# Weekly: Saturday 02:00 UTC (05:00 in Turkey). Fuzzing: every night 01:00 UTC.
+name: Deep checks
+
+on:
+  schedule:
+    - cron: "0 2 * * 6"
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+    inputs:
+      check:
+        description: "Which check to run"
+        type: choice
+        options:
+          - all
+          - memory
+          - threads
+          - coverage
+          - mutation
+          - fuzz
+          - performance
+          - load
+          - rendering
+          - editor-ui
+          - headers
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deep-checks-${{ github.ref }}-${{ github.event.schedule || inputs.check }}
+  cancel-in-progress: false
+
+env:
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  memory:
+    name: Memory errors (ASan + UBSan)
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'memory'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build with AddressSanitizer
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: memory
+          cmake-args: -DSAGA_SANITIZE=address,undefined
+
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        env:
+          # Leak reports from Qt and the .NET host would drown real findings.
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1:strict_string_checks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: |
+          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
+            --output-on-failure --output-junit "$PWD/test-results/memory.xml" \
+            2>&1 | tee test-results/memory-ctest.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Fuzz the network decoders
+        if: ${{ !cancelled() }}
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: Tools/Developer/CI/run_fuzzers.sh "${{ steps.build.outputs.build-dir }}" 300
+
+      - name: Summarize test results
+        if: always()
+        run: python3 Tools/Developer/CI/summarize_test_results.py test-results/memory.xml --title "Memory errors"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: memory-check-results
+          path: test-results/
+          if-no-files-found: warn
+
+  threads:
+    name: Thread races (TSan)
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'threads'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build with ThreadSanitizer
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: threads
+          cmake-args: -DSAGA_SANITIZE=thread
+
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
+            --output-on-failure --output-junit "$PWD/test-results/threads.xml" \
+            2>&1 | tee test-results/threads-ctest.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Summarize test results
+        if: always()
+        run: python3 Tools/Developer/CI/summarize_test_results.py test-results/threads.xml --title "Thread races"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thread-check-results
+          path: test-results/
+          if-no-files-found: warn
+
+  coverage:
+    name: Coverage report
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'coverage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build with coverage counters
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: coverage
+          cmake-args: -DSAGA_COVERAGE=ON
+
+      # Failing tests still count: the report is about what runs at all.
+      - name: Run tests
+        if: ${{ !cancelled() }}
+        run: |
+          ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
+            --output-junit "$PWD/test-results/coverage.xml" > test-results/coverage-ctest.log 2>&1 || true
+
+      - name: Write the report
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get install -y --no-install-recommends gcovr
+          mkdir -p coverage
+          gcovr --root . --object-directory "${{ steps.build.outputs.build-dir }}" \
+            --filter 'Engine/Source/' --exclude '.*/Tests/.*' --exclude '.*/Benchmarks/.*' \
+            --html-details coverage/index.html --json-summary coverage/summary.json \
+            --txt coverage/summary.txt --print-summary
+          python3 Tools/Developer/CI/summarize_coverage.py coverage/summary.json --github
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: coverage/
+          if-no-files-found: warn
+
+  mutation:
+    name: Mutation testing (Math, Core, ECS)
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'mutation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build the module tests
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: mutation
+          targets: SagaMathModuleTests SagaCoreModuleTests SagaECSModuleTests
+
+      - name: Mutate and test
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+        run: |
+          build="${{ steps.build.outputs.build-dir }}"
+          for module in Math Core ECS; do
+            python3 Tools/Developer/CI/mutation_test.py --name "$module" \
+              --build "cmake --build $build --target Saga${module}ModuleTests" \
+              --test "$build/bin/Saga${module}ModuleTests --gtest_brief=1" \
+              --max-mutants 60 --budget-minutes 70 \
+              --json "mutation/$module.json" --github \
+              "Engine/Source/Runtime/$module/Private/**/*.cpp"
+          done
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report
+          path: mutation/
+          if-no-files-found: warn
+
+  fuzz:
+    name: Fuzzing (network decoders)
+    if: github.event.schedule == '0 1 * * *' || inputs.check == 'fuzz'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build the fuzz targets with AddressSanitizer
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: fuzz
+          cmake-args: -DSAGA_SANITIZE=address,undefined
+          targets: NetworkPacketFuzz RpcCodecFuzz SnapshotWireFuzz GameplayCommandFuzz
+
+      - name: Fuzz
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: Tools/Developer/CI/run_fuzzers.sh "${{ steps.build.outputs.build-dir }}" 1800
+
+      - name: Upload crashes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-results
+          path: test-results/fuzz/
+          if-no-files-found: ignore
+
+  performance:
+    name: Performance trend
+    if: github.event.schedule == '0 1 * * *' || inputs.check == 'all' || inputs.check == 'performance'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build the performance suite
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: performance
+          targets: SagaPerfSuite
+
+      - name: Measure
+        run: |
+          mkdir -p test-results/performance
+          "${{ steps.build.outputs.build-dir }}/bin/SagaPerfSuite" --samples 21 \
+            --out test-results/performance/perf.json
+
+      # The newest saved numbers (any earlier run); nightly runs keep the
+      # cache entry alive, so it does not expire.
+      - name: Restore the last numbers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: perf-baseline
+          key: perf-baseline-linux-${{ github.run_id }}
+          restore-keys: perf-baseline-linux-
+
+      - name: Compare
+        run: |
+          python3 Tools/Developer/CI/perf_history.py test-results/performance/perf.json \
+            --baseline perf-baseline/perf.json --github
+          mkdir -p perf-baseline
+          cp test-results/performance/perf.json perf-baseline/perf.json
+
+      # Only main's scheduled runs move the baseline, so a manual run on a
+      # branch cannot hide a slowdown.
+      - name: Save tonight's numbers
+        if: github.event_name == 'schedule'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: perf-baseline
+          key: perf-baseline-linux-${{ github.run_id }}
+
+      - name: Upload numbers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance
+          path: test-results/performance/
+          if-no-files-found: warn
+
+  load:
+    name: Server load (100 bots)
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'load'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Build the load test
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: load
+          targets: SagaZoneServerLoad
+
+      - name: 100 bots, 10 minutes of game time
+        run: |
+          mkdir -p test-results/load
+          "${{ steps.build.outputs.build-dir }}/bin/SagaZoneServerLoad" --bots 100 --minutes 10 \
+            --out test-results/load/load.json | tee test-results/load/load.log
+          status="${PIPESTATUS[0]}"
+          { echo "## Server load"; echo; echo '```'; cat test-results/load/load.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-load
+          path: test-results/load/
+          if-no-files-found: warn
+
+  # Every public runtime header compiled on its own (SagaHeaderChecks.cmake).
+  headers:
+    name: Headers stand alone
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'headers'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Compile every public header alone
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: headers
+          cmake-args: -DSAGA_CHECK_HEADERS=ON
+          targets: SagaHeaderSelfContained
+
+      - name: List the headers that do not
+        if: always()
+        run: |
+          log=test-results/headers-build.log
+          {
+            echo "## Headers that do not compile on their own"
+            echo
+            if grep -q '^FAILED: .*HeaderChecks/' "$log" 2>/dev/null; then
+              grep -o 'HeaderChecks/[A-Za-z0-9_]*\.cpp' "$log" | sort -u | sed 's|HeaderChecks/||; s|\.cpp$||; s|^|- |'
+              echo
+              echo "Each name is the header's path with / and . turned into _. The build log artifact has the errors."
+            else
+              echo "None."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: headers
+          path: test-results/headers-build.log
+          if-no-files-found: warn
+
+  rendering:
+    name: Rendering (software GPU)
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'rendering'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Install the software GPU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1 vulkan-tools xvfb
+
+      - name: Build the GPU tests
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: rendering
+          cmake-args: -DSAGA_ENABLE_GPU_TEST_EXECUTION=ON
+          targets: SagaDiligentGpuIntegrationTests
+
+      - name: Run the GPU tests
+        env:
+          SAGA_GOLDEN_OUT: ${{ github.workspace }}/test-results/golden-images
+        run: |
+          mkdir -p test-results/golden-images
+          export VK_ICD_FILENAMES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n1)"
+          xvfb-run -a -s "-screen 0 1280x1024x24" vulkaninfo --summary | head -n 30 || true
+          xvfb-run -a -s "-screen 0 1280x1024x24" \
+            "${{ steps.build.outputs.build-dir }}/bin/SagaDiligentGpuIntegrationTests" \
+            --gtest_output="xml:$PWD/test-results/rendering.xml" 2>&1 | tee test-results/rendering.log
+          status="${PIPESTATUS[0]}"
+          {
+            echo "## Rendering (software GPU)"
+            echo
+            grep -E "^\[  (PASSED|FAILED|SKIPPED) |^\[==========\]" test-results/rendering.log || true
+            echo
+            echo "New or changed reference pictures, if any, are in the golden-images artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-images
+          path: |
+            test-results/golden-images/
+            test-results/rendering.xml
+            test-results/rendering.log
+          if-no-files-found: warn
+
+  editor-ui:
+    name: Editor UI on X11
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'editor-ui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Install an X11 display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
+            libxcb-xinerama0 libxcb-xkb1 libgl1 libegl1
+
+      - name: Build the editor and its UI tests
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: editor-ui
+          targets: SagaLauncherUiTests SagaRuntime SagaManagedToolRuntimeStage
+
+      - name: Run the UI tests on X11
+        run: |
+          mkdir -p test-results
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            ctest --test-dir "${{ steps.build.outputs.build-dir }}" -L suite-product-xcb --timeout 600 \
+            --output-on-failure --output-junit "$PWD/test-results/editor-ui.xml" \
+            2>&1 | tee test-results/editor-ui.log
+          status="${PIPESTATUS[0]}"
+          { echo "## Editor UI on X11"; echo; tail -n 25 test-results/editor-ui.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: editor-ui
+          path: test-results/
+          if-no-files-found: warn

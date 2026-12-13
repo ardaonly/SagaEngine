@@ -4,7 +4,7 @@
 
 #include "SagaEngine/Simulation/Authority.h"
 #include "SagaEngine/Core/Log/Log.h"
-#include "SagaEngine/Core/Profiling/Profiler.h"
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 
 namespace SagaEngine::Simulation {
 
@@ -27,17 +27,15 @@ AuthorityTickResult Authority::Tick(
     double dt,
     std::span<const Input::ClientTickEntry> entries)
 {
-    SagaEngine::Core::Profiler::Instance().BeginSample("Authority::Tick");
-
-    for (const auto& system : m_systems)
     {
-        const char* systemName = system->Name();
-        SagaEngine::Core::Profiler::Instance().BeginSample(systemName);
-        system->Update(m_world, entries, tick, dt);
-        SagaEngine::Core::Profiler::Instance().EndSample(systemName);
-    }
+        SAGA_PROFILE_BLOCK("Authority::Tick");
 
-    SagaEngine::Core::Profiler::Instance().EndSample("Authority::Tick");
+        for (const auto& system : m_systems)
+        {
+            SAGA_PROFILE_DYNAMIC_BLOCK(system->Name());
+            system->Update(m_world, entries, tick, dt);
+        }
+    }
 
     const uint64_t hash = m_deterministic.Record(tick, m_world);
 

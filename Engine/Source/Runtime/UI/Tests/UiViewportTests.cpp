@@ -4,6 +4,21 @@
 
 namespace SagaEngine::UI
 {
+TEST(UiViewportTests, BorderBoxMustFitCompletelyInPhysicalViewport)
+{
+    const UiElementBounds exact{0.5f, 1.5f, 9.5f, 8.5f};
+    EXPECT_TRUE(exact.FitsViewport(10, 10));
+    EXPECT_FALSE(exact.FitsViewport(9, 10));
+    EXPECT_FALSE(exact.FitsViewport(10, 9));
+    EXPECT_FALSE(exact.FitsViewport(0, 0));
+    using Limits = std::numeric_limits<float>;
+    for (auto box : {UiElementBounds{-1, 0, 2, 2}, UiElementBounds{0, 0, 0, 2},
+                     UiElementBounds{0, 0, 1, -1}, UiElementBounds{Limits::quiet_NaN(), 0, 2, 2},
+                     UiElementBounds{0, 0, Limits::infinity(), 2},
+                     UiElementBounds{Limits::max(), 0, Limits::max(), 2}})
+        EXPECT_FALSE(box.FitsViewport(10, 10));
+}
+
 TEST(UiViewportTests, DensitySeparatesNativeAndReferenceScaling)
 {
     UiViewport viewport{3440, 1440, 2.0f};

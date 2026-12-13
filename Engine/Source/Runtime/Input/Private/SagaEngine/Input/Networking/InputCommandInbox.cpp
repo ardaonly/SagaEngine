@@ -70,7 +70,8 @@ InputCommandInbox::ConsumeForTick(uint32_t /*serverTick*/)
         ++m_lateCount;
         result.isLate = true;
 
-        if (m_hasLastCommand)
+        // Stream commands carry one-shot presses. A gap must not repeat them.
+        if (m_hasLastCommand && !(m_lastCommand.flags & kRequestInputAck))
         {
             result.command      = m_lastCommand;
             result.usedFallback = true;

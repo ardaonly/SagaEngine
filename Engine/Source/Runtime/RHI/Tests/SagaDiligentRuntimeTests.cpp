@@ -1,47 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentGraphicsRuntimeTests.cpp
-/// @brief Private Diligent runtime frame, upload, and command tests.
+/// @brief Private Diligent runtime frame and constant upload tests.
 
 #include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
 namespace
 {
 
 namespace Runtime = SagaEngine::Graphics::Backends::Diligent::Runtime;
-namespace Graphics = SagaEngine::Graphics;
 
-Graphics::TextureHandle Texture(std::uint32_t index = 1u) noexcept
+[[nodiscard]] std::vector<std::byte> Bytes(std::uint64_t size)
 {
-    Graphics::TextureHandle handle{};
-    handle.index = index;
-    handle.generation = 1u;
-    return handle;
-}
-
-Graphics::BufferHandle Buffer(std::uint32_t index = 1u) noexcept
-{
-    Graphics::BufferHandle handle{};
-    handle.index = index;
-    handle.generation = 1u;
-    return handle;
-}
-
-Graphics::PipelineHandle Pipeline(std::uint32_t index = 1u) noexcept
-{
-    Graphics::PipelineHandle handle{};
-    handle.index = index;
-    handle.generation = 1u;
-    return handle;
-}
-
-Graphics::BindingSetHandle BindingSet(std::uint32_t index = 1u) noexcept
-{
-    Graphics::BindingSetHandle handle{};
-    handle.index = index;
-    handle.generation = 1u;
-    return handle;
+    return std::vector<std::byte>(static_cast<std::size_t>(size), std::byte{0x5A});
 }
 
 } // namespace
@@ -57,78 +33,131 @@ TEST(DiligentGraphicsRuntime, BeginFrameRequiresInitializedNativeRuntime)
     EXPECT_EQ(frame0.token.submissionSerial, 0u);
 }
 
-TEST(DiligentGraphicsRuntime, UploadArenaAlignsSlicesAndAllocatesSecondaryChunks)
+TEST(DiligentConstantUploadRing, AlignsSlicesToTheDeviceAlignment)
 {
-    Runtime::DiligentFrameUploadArena arena(1u, 64u, 64u, 16u);
-    Runtime::FrameToken token{};
-    token.frameSlot = 0u;
-    token.frameSlotGeneration = 1u;
-    token.submissionSerial = 1u;
-    arena.BeginFrame(token);
+    Runtime::DiligentConstantUploadRing ring;
+    ring.Configure(1u, 256u);
+    ring.BeginFrame(0u);
 
-    const auto first = arena.AllocateUniform(12u);
-    const auto second = arena.AllocateUniform(12u);
-    const auto overflow = arena.AllocateUniform(80u);
+    const auto first = ring.Allocate(Bytes(16u));
+    const auto second = ring.Allocate(Bytes(48u));
 
     ASSERT_TRUE(first.IsValid());
     ASSERT_TRUE(second.IsValid());
-    ASSERT_TRUE(overflow.IsValid());
-    EXPECT_EQ(first.byteOffset % 16u, 0u);
-    EXPECT_EQ(second.byteOffset % 16u, 0u);
-    EXPECT_EQ(overflow.byteOffset % 16u, 0u);
-    EXPECT_EQ(overflow.chunkIndex, 1u);
-
-    const auto diagnostics = arena.Diagnostics();
-    EXPECT_EQ(diagnostics.uniformOverflowCount, 1u);
-    EXPECT_EQ(diagnostics.secondaryChunkCount, 1u);
-    EXPECT_EQ(diagnostics.largestUniformAllocation, 80u);
+    EXPECT_EQ(first.chunk, 0u);
+    EXPECT_EQ(first.byteOffset, 0u);
+    EXPECT_EQ(first.byteSize, 16u);
+    EXPECT_EQ(second.byteOffset, 256u);
+    EXPECT_EQ(second.byteSize, 48u);
+    EXPECT_EQ(ring.Diagnostics().frameBytes, 64u);
 }
 
-TEST(DiligentGraphicsRuntime, CommandEncoderRejectsInvalidFrameAndPassOrdering)
+TEST(DiligentConstantUploadRing, KeepsAtLeastSixteenByteAlignment)
 {
-    Runtime::GraphicsCommandEncoder invalid({});
-    EXPECT_FALSE(invalid.Draw(3u));
-    EXPECT_EQ(
-        invalid.Diagnostics().lastError,
-        Runtime::GraphicsCommandError::FrameNotOpen);
+    Runtime::DiligentConstantUploadRing ring;
+    ring.Configure(1u, 4u);
+    ring.BeginFrame(0u);
 
-    Runtime::FrameToken token{};
-    token.submissionSerial = 1u;
-    Runtime::GraphicsCommandEncoder encoder(token);
-
-    EXPECT_FALSE(encoder.Draw(3u));
-    EXPECT_EQ(
-        encoder.Diagnostics().lastError,
-        Runtime::GraphicsCommandError::RenderPassNotOpen);
-
-    auto pass = encoder.BeginRenderPass();
-    EXPECT_TRUE(pass.SetPipeline(Pipeline()));
-    EXPECT_TRUE(pass.SetBindingSet(BindingSet()));
-    EXPECT_TRUE(pass.SetVertexBuffer(Buffer()));
-    EXPECT_TRUE(pass.SetIndexBuffer(Buffer(2u)));
-    EXPECT_TRUE(pass.Draw(3u));
-    EXPECT_TRUE(pass.DrawIndexed(6u));
-    EXPECT_TRUE(pass.EndRenderPass());
-    EXPECT_TRUE(encoder.Submit());
-    EXPECT_TRUE(encoder.Present());
-
-    const auto diagnostics = encoder.Diagnostics();
-    EXPECT_EQ(diagnostics.passCount, 1u);
-    EXPECT_EQ(diagnostics.drawCount, 2u);
-    EXPECT_EQ(diagnostics.indexedDrawCount, 1u);
-    EXPECT_EQ(diagnostics.submitCount, 1u);
-    EXPECT_EQ(diagnostics.presentCount, 1u);
+    EXPECT_EQ(ring.Alignment(), 16u);
+    (void)ring.Allocate(Bytes(16u));
+    EXPECT_EQ(ring.Allocate(Bytes(16u)).byteOffset, 16u);
 }
 
-TEST(DiligentGraphicsRuntime, SubmitRejectsOpenRenderPass)
+TEST(DiligentConstantUploadRing, RejectsEmptyAndOversizedSlices)
 {
-    Runtime::FrameToken token{};
-    token.submissionSerial = 1u;
-    Runtime::GraphicsCommandEncoder encoder(token);
+    Runtime::DiligentConstantUploadRing ring;
+    ring.Configure(1u, 256u);
+    ring.BeginFrame(0u);
 
-    (void)encoder.BeginRenderPass();
-    EXPECT_FALSE(encoder.Submit());
+    EXPECT_FALSE(ring.Allocate({}).IsValid());
+    EXPECT_FALSE(
+        ring.Allocate(Bytes(Runtime::DiligentConstantUploadRing::kChunkBytes + 1u))
+            .IsValid());
+}
+
+TEST(DiligentConstantUploadRing, OpensTheNextChunkWhenOneIsFull)
+{
+    Runtime::DiligentConstantUploadRing ring;
+    ring.Configure(1u, 256u);
+    ring.BeginFrame(0u);
+    const auto block = Bytes(4096u);
+    constexpr auto perChunk =
+        Runtime::DiligentConstantUploadRing::kChunkBytes / 4096u;
+
+    for (std::uint64_t i = 0; i < perChunk; ++i)
+    {
+        ASSERT_EQ(ring.Allocate(block).chunk, 0u);
+    }
+    const auto spilled = ring.Allocate(block);
+
+    ASSERT_TRUE(spilled.IsValid());
+    EXPECT_EQ(spilled.chunk, 1u);
+    EXPECT_EQ(spilled.byteOffset, 0u);
+    EXPECT_EQ(ring.Diagnostics().secondaryChunkCount, 1u);
+    EXPECT_EQ(ring.Diagnostics().overflowCount, 0u);
+}
+
+TEST(DiligentConstantUploadRing, RefusesSlicesPastTheLastChunk)
+{
+    Runtime::DiligentConstantUploadRing ring;
+    ring.Configure(1u, 256u);
+    ring.BeginFrame(0u);
+    const auto block = Bytes(4096u);
+    constexpr auto total = Runtime::DiligentConstantUploadRing::kChunkBytes *
+                           Runtime::DiligentConstantUploadRing::kMaxChunks / 4096u;
+
+    for (std::uint64_t i = 0; i < total; ++i)
+    {
+        ASSERT_TRUE(ring.Allocate(block).IsValid()) << i;
+    }
+
+    EXPECT_FALSE(ring.Allocate(block).IsValid());
+    EXPECT_EQ(ring.Diagnostics().overflowCount, 1u);
     EXPECT_EQ(
-        encoder.Diagnostics().lastError,
-        Runtime::GraphicsCommandError::RenderPassAlreadyOpen);
+        ring.Diagnostics().secondaryChunkCount,
+        Runtime::DiligentConstantUploadRing::kMaxChunks - 1u);
+}
+
+TEST(DiligentConstantUploadRing, BeginFrameStartsTheSlotOver)
+{
+    Runtime::DiligentConstantUploadRing ring;
+    ring.Configure(2u, 256u);
+    ring.BeginFrame(0u);
+    (void)ring.Allocate(Bytes(64u));
+    (void)ring.Allocate(Bytes(64u));
+
+    ring.BeginFrame(1u);
+    EXPECT_EQ(ring.Diagnostics().frameBytes, 0u);
+    EXPECT_EQ(ring.Allocate(Bytes(64u)).byteOffset, 0u);
+
+    ring.BeginFrame(0u);
+    EXPECT_EQ(ring.Allocate(Bytes(64u)).byteOffset, 0u);
+    EXPECT_EQ(ring.Diagnostics().peakFrameBytes, 128u);
+}
+
+TEST(DiligentConstantUploadRing, RewindForgetsSlicesOfAFailedSubmit)
+{
+    Runtime::DiligentConstantUploadRing ring;
+    ring.Configure(1u, 256u);
+    ring.BeginFrame(0u);
+    (void)ring.Allocate(Bytes(64u));
+    const auto mark = ring.Position();
+
+    (void)ring.Allocate(Bytes(64u));
+    (void)ring.Allocate(Bytes(64u));
+    ring.Rewind(mark);
+
+    EXPECT_EQ(ring.Allocate(Bytes(64u)).byteOffset, 256u);
+    EXPECT_EQ(ring.Diagnostics().frameBytes, 128u);
+}
+
+TEST(DiligentConstantUploadRing, HasNoBuffersBeforeUpload)
+{
+    Runtime::DiligentConstantUploadRing ring;
+    ring.Configure(1u, 256u);
+    ring.BeginFrame(0u);
+    (void)ring.Allocate(Bytes(64u));
+
+    EXPECT_EQ(ring.Buffer(0u), nullptr);
+    EXPECT_EQ(ring.Buffer(7u), nullptr);
 }

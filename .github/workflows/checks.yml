@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # Quick repository checks on every push: leftover merge conflict markers,
-# types defined twice, source files no target builds, and copy-pasted code.
+# types defined twice, source files no target builds, copy-pasted code, and
+# module boundaries (Config/architecture/modules.toml).
 # Known findings live in Tools/Developer/CI/repository_hygiene_baseline.json,
 # so only new problems turn this red. Takes well under a minute.
 #
@@ -10,6 +11,11 @@
 # lines the push changed (clang-format) and likely bugs (cppcheck). Those
 # lists are advice: they are shown on the run's summary page and never turn
 # the run red.
+#
+# Two more guard what the repository hands out: no keys or passwords in the
+# files (gitleaks), and no Markdown link that points at a file or heading
+# that is not there (lychee). Both turn the run red; links to other sites
+# are only listed, since a site being down is not the repository's fault.
 name: Checks
 
 on:
@@ -36,6 +42,15 @@ jobs:
 
       - name: Check the repository
         run: python3 Tools/Developer/CI/check_repository_hygiene.py --github
+
+      # Modules may only use lower layers, never form cycles, never reach
+      # into each other's Private headers or namespaces, and only do what
+      # their role allows (no wall clock in deterministic code, sockets only
+      # in Networking, Qt only in the Qt layers). Rules and the reasons for
+      # them: Config/architecture/modules.toml. Known violations are in the
+      # baseline next to it; a new one turns this red.
+      - name: Check module boundaries
+        run: python3 Tools/Developer/CI/check_module_boundaries.py --github --summary
 
       - name: Test the CI tools
         run: python3 -m unittest discover -s Tools/Developer/CI/tests
@@ -171,3 +186,80 @@ jobs:
           path: static-checks/
           retention-days: 14
           if-no-files-found: ignore
+
+  secrets:
+    name: Keys and passwords
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # Update both together: the hash is the gitleaks_<version>_linux_x64
+      # line of the release's checksums.txt.
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Download gitleaks
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+
+      # The files as they are now. A value that only looks like a key (a
+      # test fixture, an example) goes in .gitleaksignore with its
+      # fingerprint from this step's output.
+      - name: Look for keys and passwords
+        run: |
+          set +e  # report first, then fail
+          "$RUNNER_TEMP/gitleaks" dir . --redact --no-banner \
+            --report-format json --report-path "$RUNNER_TEMP/gitleaks.json"
+          status=$?
+          count="$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))))" "$RUNNER_TEMP/gitleaks.json" 2>/dev/null || echo 0)"
+          echo "## Keys and passwords" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo "gitleaks ${GITLEAKS_VERSION}: ${count} finding(s) in the files." >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  links:
+    name: Documentation links
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Update both together: the hash is the release's
+      # lychee-x86_64-unknown-linux-gnu.tar.gz.sha256.
+      LYCHEE_VERSION: "0.24.2"
+      LYCHEE_SHA256: 1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Download lychee
+        run: |
+          archive="lychee-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/$archive"
+          echo "${LYCHEE_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          "$(find "$RUNNER_TEMP" -name lychee -type f | head -1)" --version
+          echo "LYCHEE=$(find "$RUNNER_TEMP" -name lychee -type f | head -1)" >> "$GITHUB_ENV"
+
+      # Links inside the repository: a file that moved, a renamed heading.
+      - name: Check links between files
+        run: |
+          set +e  # report first, then fail
+          git ls-files -z '*.md' | xargs -0 "$LYCHEE" --offline --include-fragments \
+            --no-progress --format markdown --output "$RUNNER_TEMP/internal.md"
+          status=$?
+          { echo "## Links between files"; echo; cat "$RUNNER_TEMP/internal.md"; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # Links to other sites: listed, never red.
+      - name: List broken links to other sites
+        run: |
+          git ls-files -z '*.md' | xargs -0 "$LYCHEE" --scheme https --scheme http \
+            --max-concurrency 8 --timeout 20 --max-retries 2 --accept 200..=299,403,429 \
+            --no-progress --format markdown --output "$RUNNER_TEMP/external.md" || true
+          { echo "## Links to other sites (advice)"; echo; cat "$RUNNER_TEMP/external.md"; } >> "$GITHUB_STEP_SUMMARY"

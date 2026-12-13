@@ -28,4 +28,23 @@ struct SamplerHandle final : GraphicsHandle {};
 struct BindingLayoutHandle final : GraphicsHandle {};
 struct BindingSetHandle final : GraphicsHandle {};
 
+/// Slot index reserved for the swapchain image. Registries never hand it out.
+inline constexpr std::uint32_t kSwapchainTextureIndex = 0xFFFFFFFFu;
+
+/// Stable handle that names the current swapchain image. Backends resolve it
+/// to the image that is current when a command list is submitted, so the same
+/// value stays correct across frames and resizes.
+[[nodiscard]] constexpr TextureHandle SwapchainTextureHandle() noexcept
+{
+    TextureHandle handle{};
+    handle.index = kSwapchainTextureIndex;
+    handle.generation = 1u;
+    return handle;
+}
+
+[[nodiscard]] constexpr bool IsSwapchainTexture(TextureHandle handle) noexcept
+{
+    return handle.index == kSwapchainTextureIndex;
+}
+
 } // namespace SagaEngine::Graphics

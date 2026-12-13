@@ -33,6 +33,8 @@
 #include <memory>
 #include <string_view>
 
+namespace SagaEngine::Input { class HapticMixer; }
+
 namespace SagaEngine::Platform
 {
 
@@ -77,6 +79,9 @@ public:
     /// Lock cursor to window center (raw mouse input mode for look cameras).
     /// When locked: mouseMoves report only relX/relY, absX/absY may be 0.
     virtual void SetCursorLocked(bool locked) { (void)locked; }
+
+    /// Optional local output. Borrowed until shutdown, advanced by PollRawEvents.
+    [[nodiscard]] virtual Input::HapticMixer* Haptics() noexcept { return nullptr; }
 
     // Diagnostics
 

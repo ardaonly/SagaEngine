@@ -45,20 +45,6 @@ using ::SagaEngine::Math::Vec3;
 
 } // namespace
 
-Mat4 BuildFixedShadowViewProjection(const Vec3& lightDirection,
-                                    float orthographicExtent,
-                                    float nearPlane,
-                                    float farPlane) noexcept
-{
-    const Vec3 dir = SafeLightDirection(lightDirection);
-    const Vec3 center{0.0f, 0.0f, 0.0f};
-    const Vec3 eye = center - dir * (farPlane * 0.5f);
-    const Mat4 view = Mat4::LookAtRH(eye, center, LightUp(dir));
-    const float e = orthographicExtent;
-    const Mat4 proj = Mat4::OrthoRH_ZO(-e, e, -e, e, nearPlane, farPlane);
-    return proj * view;
-}
-
 CameraFittedShadowResult BuildCameraFittedShadowViewProjection(
     const CameraFittedShadowInput& input) noexcept
 {
@@ -130,8 +116,24 @@ CameraFittedShadowResult BuildCameraFittedShadowViewProjection(
 
     result.viewProj = proj * view;
     result.radius = radius;
+    result.metrics.texelWorldSize = 2.0f * radius / resolution;
+    result.metrics.depthRange = 2.0f * radius + pullback;
     result.fitted = true;
     return result;
+}
+
+ShadowBiasParams ComputeShadowBiasParams(const ShadowProjectionMetrics& metrics,
+                                         const ShadowBiasTuning& tuning) noexcept
+{
+    ShadowBiasParams params{};
+    const float texel = metrics.texelWorldSize;
+    if (!(texel > 0.0f) || !std::isfinite(texel))
+        return params;
+
+    params.normalOffsetWorld = std::max(tuning.normalOffsetTexels, 0.0f) * texel;
+    if (metrics.depthRange > 0.0f && std::isfinite(metrics.depthRange))
+        params.depthBiasNdc = std::max(tuning.depthBiasTexels, 0.0f) * texel / metrics.depthRange;
+    return params;
 }
 
 } // namespace SagaEngine::Render::Backend
