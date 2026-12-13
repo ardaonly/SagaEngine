@@ -6,6 +6,9 @@ worse by more than --threshold (15% by default). Slowdowns become warnings on
 the run page; with --fail-on-regression they also fail the step.
 
     python3 perf_history.py perf.json --baseline perf-baseline/perf.json --github
+
+The same comparison serves any "bigger is worse" numbers, such as the
+package size: --title, --unit and --worse name them on the summary.
 """
 
 from __future__ import annotations
@@ -38,14 +41,16 @@ def compare(current: dict[str, float], baseline: dict[str, float],
     return rows
 
 
-def markdown(rows: list[dict], threshold: float, had_baseline: bool) -> str:
-    lines = ["## Performance", ""]
+def markdown(rows: list[dict], threshold: float, had_baseline: bool,
+             title: str = "Performance", unit: str = "ns", worse: str = "slower") -> str:
+    lines = [f"## {title}", ""]
     if not had_baseline:
         lines += ["No earlier numbers yet; these become the baseline for the next run.", ""]
     else:
         lines += [f"Compared with the last saved run. Changes under {threshold:.0%} are noise.", ""]
-    lines += ["| Metric | Before (ns) | Now (ns) | Change |", "|---|---:|---:|---|"]
-    marks = {"slower": " **slower**", "faster": " faster", "same": "", "new": " new"}
+    lines += [f"| Metric | Before ({unit}) | Now ({unit}) | Change |", "|---|---:|---:|---|"]
+    better = "faster" if worse == "slower" else "better"
+    marks = {"slower": f" **{worse}**", "faster": f" {better}", "same": "", "new": " new"}
     for row in rows:
         before = "-" if row["before"] is None else f"{row['before']:.2f}"
         change = "-" if row["change"] is None else f"{row['change']:+.1%}"
@@ -61,17 +66,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--threshold", type=float, default=0.15)
     parser.add_argument("--github", action="store_true")
     parser.add_argument("--fail-on-regression", action="store_true")
+    parser.add_argument("--title", default="Performance")
+    parser.add_argument("--unit", default="ns")
+    parser.add_argument("--worse", default="slower", help="word for a change past the threshold")
     args = parser.parse_args(argv)
 
     baseline = load(args.baseline)
     rows = compare(load(args.current), baseline, args.threshold)
-    text = markdown(rows, args.threshold, bool(baseline))
+    text = markdown(rows, args.threshold, bool(baseline), args.title, args.unit, args.worse)
     print(text)
     slower = [row for row in rows if row["status"] == "slower"]
     if args.github:
         for row in slower:
-            print(f"::warning::{row['metric']} is {row['change']:.0%} slower "
-                  f"({row['before']:.2f} -> {row['now']:.2f} ns)")
+            print(f"::warning::{row['metric']} is {row['change']:.0%} {args.worse} "
+                  f"({row['before']:.2f} -> {row['now']:.2f} {args.unit})")
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
                 out.write(text)

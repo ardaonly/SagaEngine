@@ -10,6 +10,10 @@
 # (Actions > Product > Run workflow). The newest build whose whole run passed
 # is always at https://nightly.link/ardaonly/SagaEngine/workflows/product/main
 # (a development build, not a release). Tests are a separate workflow.
+#
+# The Linux package is also started on bare Ubuntu and Debian containers
+# (clean-machine), and its size and start time are compared with the last
+# build of main.
 name: Product
 
 on:
@@ -156,6 +160,7 @@ jobs:
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build and package
+        id: package
         run: |
           export SAGA_ENGINE_VERSION="$(tr -d '[:space:]' < VERSION)"
           conan profile detect --force
@@ -175,8 +180,41 @@ jobs:
             *) echo "::error::Saga --version printed '$out'"; exit 1 ;;
           esac
           name="Saga-$SAGA_ENGINE_VERSION-linux-x64"
-          cmake --install "$build" --prefix "dist/$name"
+          # Only what a player and creator get, as on Windows; the static
+          # libraries and headers (SagaDevelopment) need the full build.
+          cmake --install "$build" --prefix "dist/$name" --component SagaDistribution
           tar -C dist -czf "dist/$name.tar.gz" "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      # How big the download is and how long the programs take to start,
+      # against the last build of main. Growth past 5% is a warning on the
+      # run page, never red: a bigger package can be the right change.
+      - name: Measure the package
+        run: |
+          python3 Tools/Developer/CI/package_metrics.py "dist/${{ steps.package.outputs.name }}.tar.gz" \
+            --tree "dist/${{ steps.package.outputs.name }}" --out package-metrics/now.json
+
+      - name: Restore the last package numbers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: package-baseline
+          key: package-baseline-linux-${{ github.run_id }}
+          restore-keys: package-baseline-linux-
+
+      - name: Compare with the last build
+        run: |
+          python3 Tools/Developer/CI/perf_history.py package-metrics/now.json \
+            --baseline package-baseline/package.json --threshold 0.05 \
+            --title "Package size and start time" --unit "MiB or ms" --worse bigger --github
+          mkdir -p package-baseline
+          cp package-metrics/now.json package-baseline/package.json
+
+      - name: Save this build's numbers
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: package-baseline
+          key: package-baseline-linux-${{ github.run_id }}
 
       - name: Upload the product
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -195,3 +233,52 @@ jobs:
             echo "A development build of main, not a release. This link always serves the newest one whose whole Product run passed, no GitHub sign-in needed:"
             echo "https://nightly.link/${{ github.repository }}/workflows/product/main/saga-linux.zip"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # The Linux package on machines that never saw a compiler: a bare Ubuntu
+  # 24.04 with only what a desktop install has. Older distributions are
+  # tried too and reported (not failed): they show which systems the
+  # package can claim to support.
+  clean-machine:
+    name: Linux package on clean machines
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download the Linux package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: saga-linux
+          path: package
+
+      - name: Start it on clean systems
+        run: |
+          cat > check.sh <<'SCRIPT'
+          set -u
+          export DEBIAN_FRONTEND=noninteractive
+          # What a desktop already has; no compiler, no -dev packages.
+          apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends \
+            libgl1 libegl1 libfontconfig1 libxkbcommon0 libdbus-1-3 ca-certificates >/dev/null 2>&1
+          mkdir -p /saga && tar -xzf /package/*.tar.gz -C /saga --strip-components=1
+          missing="$(ldd /saga/bin/Saga /saga/bin/SagaRuntime 2>/dev/null | grep 'not found' | sort -u | tr -s ' \t' ' ')"
+          [ -n "$missing" ] && echo "MISSING:$missing"
+          /saga/bin/Saga --version && /saga/bin/SagaRuntime --help >/dev/null
+          SCRIPT
+          {
+            echo "## Linux package on clean machines"
+            echo
+            echo "| System | Starts | Missing libraries |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          required_failed=0
+          for image in ubuntu:24.04 debian:13 ubuntu:22.04 debian:12; do
+            if output="$(docker run --rm -v "$PWD/package:/package:ro" -v "$PWD/check.sh:/check.sh:ro" \
+                  "$image" bash /check.sh 2>&1)"; then ok=yes; else ok=no; fi
+            missing="$(printf '%s\n' "$output" | sed -n 's/^MISSING://p' | head -c 300)"
+            echo "== $image: starts=$ok"; printf '%s\n' "$output" | tail -n 15
+            echo "| $image | $ok | ${missing:-none} |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$image" = "ubuntu:24.04" ] && [ "$ok" = no ]; then required_failed=1; fi
+          done
+          if [ "$required_failed" = 1 ]; then
+            echo "::error::The Linux package does not start on a clean Ubuntu 24.04"
+            exit 1
+          fi

@@ -21,6 +21,8 @@
 #                     (Xvfb), which the normal test run only does offscreen.
 #   Server load       100 bots move on one zone server for 10 minutes of game
 #                     time: tick time, memory growth, refused commands.
+#   Headers           Every public runtime header compiled alone, so none
+#                     builds only because of what another file included first.
 #   Performance       SagaPerfSuite times ECS and networking hot paths and
 #   (nightly)         compares them with the night before; a metric more than
 #                     15% slower becomes a warning on the run page.
@@ -48,6 +50,7 @@ on:
           - load
           - rendering
           - editor-ui
+          - headers
         default: all
 
 permissions:
@@ -358,6 +361,50 @@ jobs:
         with:
           name: server-load
           path: test-results/load/
+          if-no-files-found: warn
+
+  # Every public runtime header compiled on its own (SagaHeaderChecks.cmake).
+  headers:
+    name: Headers stand alone
+    if: github.event.schedule == '0 2 * * 6' || inputs.check == 'all' || inputs.check == 'headers'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+
+      - name: Compile every public header alone
+        id: build
+        uses: ./.github/actions/linux-saga-build
+        with:
+          name: headers
+          cmake-args: -DSAGA_CHECK_HEADERS=ON
+          targets: SagaHeaderSelfContained
+
+      - name: List the headers that do not
+        if: always()
+        run: |
+          log=test-results/headers-build.log
+          {
+            echo "## Headers that do not compile on their own"
+            echo
+            if grep -q '^FAILED: .*HeaderChecks/' "$log" 2>/dev/null; then
+              grep -o 'HeaderChecks/[A-Za-z0-9_]*\.cpp' "$log" | sort -u | sed 's|HeaderChecks/||; s|\.cpp$||; s|^|- |'
+              echo
+              echo "Each name is the header's path with / and . turned into _. The build log artifact has the errors."
+            else
+              echo "None."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: headers
+          path: test-results/headers-build.log
           if-no-files-found: warn
 
   rendering:
