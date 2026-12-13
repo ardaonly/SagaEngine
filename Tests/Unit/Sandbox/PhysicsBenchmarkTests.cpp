@@ -14,16 +14,19 @@ TEST(PhysicsBenchmark, PreservesPoseAndAdvancesOneFixedStep)
     body.rotation = Math::Quat::FromAxisAngle(Math::Vec3::Back(), 0.7f);
     body.velocity = {3, 0, 0};
     body.linearDamping = 0;
-    JoltBenchmarkWorld world(std::span{&body, 1u}, 0);
-    const Pose initial = world.Read(0);
-    EXPECT_EQ(initial.position, body.position);
-    EXPECT_LT(initial.rotation.Rotate(Math::Vec3::Up()).DistanceTo(
+    Physics::RigidBodyWorld world;
+    const auto id = world.AddBody(body);
+    const auto initial = world.GetBody(id);
+    ASSERT_TRUE(initial);
+    EXPECT_EQ(initial->position, body.position);
+    EXPECT_LT(initial->rotation.Rotate(Math::Vec3::Up()).DistanceTo(
                   body.rotation.Rotate(Math::Vec3::Up())), 1.e-5f);
-    world.Step(Comparison::StepSeconds);
-    const Pose moved = world.Read(0);
-    EXPECT_NEAR(moved.position.x, 2.05f, 1.e-5f);
-    EXPECT_LT(moved.position.y, 5.f);
-    EXPECT_TRUE(moved.active);
+    world.Step();
+    const auto moved = world.GetBody(id);
+    ASSERT_TRUE(moved);
+    EXPECT_NEAR(moved->position.x, 2.05f, 1.e-5f);
+    EXPECT_LT(moved->position.y, 5.f);
+    EXPECT_FALSE(moved->asleep);
 }
 
 TEST(PhysicsBenchmark, ReplaysBothWorldsWithAndWithoutWorkers)

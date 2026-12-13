@@ -70,17 +70,11 @@ saga_add_program(SagaSandbox
 if(SAGA_ENABLE_JOLT)
     saga_add_program(SagaSandbox
         MODULE_DIR Engine/Source/Programs/SagaSandbox
-        TARGET SagaSandboxJolt
-        SOURCES
-            Private/src/Scenarios/JoltBenchmarkWorld.h
-            Private/src/Scenarios/JoltBenchmarkWorld.cpp
-    )
-    saga_add_program(SagaSandbox
-        MODULE_DIR Engine/Source/Programs/SagaSandbox
         TARGET SagaSandboxLib
         SOURCES
             Private/src/Scenarios/PhysicsBenchmark.h
             Private/src/Scenarios/PhysicsBenchmark.cpp
             Private/src/Scenarios/PhysicsBenchmarkScenario.cpp
+            Private/src/Scenarios/RigidBodyLabScenario.cpp
     )
 endif()

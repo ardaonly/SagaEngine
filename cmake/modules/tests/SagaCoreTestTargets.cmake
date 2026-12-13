@@ -27,6 +27,7 @@
     if(SAGA_ENABLE_JOLT)
         target_sources(SagaSandboxUnitTests PRIVATE
             "${SAGA_ROOT}/Tests/Unit/Sandbox/PhysicsBenchmarkTests.cpp")
+        target_link_libraries(SagaSandboxUnitTests PRIVATE SagaRigidBody)
         target_include_directories(SagaSandboxUnitTests PRIVATE
             "${SAGA_ROOT}/Engine/Source/Programs/SagaSandbox/Private/src")
     endif()

@@ -81,7 +81,12 @@ void Comparison::Stop()
 
 Pose Comparison::Read(std::size_t index) const
 {
-    if (m_jolt) return m_jolt->Read(index);
+    if (m_jolt)
+    {
+        const auto body = m_jolt->GetBody(m_ids.at(index));
+        if (!body) throw std::runtime_error("Lost a Jolt body");
+        return {body->position, body->rotation, !body->asleep};
+    }
     const auto* body = m_saga->GetBody(m_ids.at(index));
     if (!body) throw std::runtime_error("Lost a Saga body");
     return {body->position, body->rotation, !body->asleep};
@@ -95,7 +100,7 @@ void Comparison::Tick()
         using Clock = std::chrono::steady_clock;
         const auto begin = Clock::now();
         if (m_saga) m_saga->Step(StepSeconds);
-        else m_jolt->Step(StepSeconds);
+        else m_jolt->Step();
         const auto elapsed = Clock::now() - begin;
         if (m_steps >= Warmup)
             m_times[m_steps - Warmup] = std::chrono::duration<double, std::milli>(elapsed).count();
@@ -135,7 +140,16 @@ void Comparison::FinishRun()
         m_saga.reset();
         m_ids.clear();
         m_steps = 0;
-        m_jolt = std::make_unique<JoltBenchmarkWorld>(m_bodies, m_settings.workers);
+        const Physics::RigidBodyWorldConfig config{
+            static_cast<std::uint32_t>(m_bodies.size()), m_settings.workers};
+        m_jolt = std::make_unique<Physics::RigidBodyWorld>(config);
+        for (const auto& desc : m_bodies)
+        {
+            const auto id = m_jolt->AddBody(desc);
+            if (id == Physics::BodyId::kInvalid) throw std::runtime_error("Jolt body creation failed");
+            m_ids.push_back(id);
+        }
+        m_jolt->OptimizeBroadPhase();
     }
     else Stop();
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
-#include "JoltBenchmarkWorld.h"
+#include <SagaEngine/Physics/RigidBodyWorld.h>
 #include <SagaEngine/Physics/PhysicsWorld.h>
 #include <array>
 #include <string>
@@ -9,6 +9,13 @@
 
 namespace SagaSandbox::Bench
 {
+struct Pose
+{
+    SagaEngine::Math::Vec3 position;
+    SagaEngine::Math::Quat rotation;
+    bool active;
+};
+
 struct Settings
 {
     int count = 100;
@@ -32,7 +39,7 @@ class Comparison
 public:
     static constexpr int Warmup = 30;
     static constexpr int Samples = 120;
-    static constexpr float StepSeconds = 1.f / 60.f;
+    static constexpr float StepSeconds = float(SagaEngine::Physics::RigidBodyWorld::FixedSeconds);
 
     void Start(Settings settings);
     void Tick();
@@ -55,7 +62,7 @@ private:
     std::vector<SagaEngine::Physics::RigidBodyDesc> m_bodies;
     std::vector<SagaEngine::Physics::BodyId> m_ids;
     std::unique_ptr<SagaEngine::Physics::PhysicsWorld> m_saga;
-    std::unique_ptr<JoltBenchmarkWorld> m_jolt;
+    std::unique_ptr<SagaEngine::Physics::RigidBodyWorld> m_jolt;
     int m_steps{};
     std::array<double, Samples> m_times{};
     std::array<Result, 2> m_results{};
