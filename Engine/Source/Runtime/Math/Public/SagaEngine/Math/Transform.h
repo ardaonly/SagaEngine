@@ -19,6 +19,7 @@
 #include "SagaEngine/Math/Vec3.h"
 #include "SagaEngine/Math/Quat.h"
 
+#include <cmath>
 #include <optional>
 #include <string>
 
@@ -26,6 +27,8 @@ namespace SagaEngine::Math
 {
 
 // ─── Transform ────────────────────────────────────────────────────────────────
+
+struct AffineTransform;
 
 /// Position, orientation, and uniform / non-uniform scale in world or local space.
 struct Transform
@@ -107,9 +110,12 @@ struct Transform
     /// Convert a displacement (including its magnitude) into local coordinates.
     [[nodiscard]] std::optional<Vec3> InverseTransformVector(Vec3 world) const noexcept
     {
-        if (scale.x == 0 || scale.y == 0 || scale.z == 0) return {};
+        if (!world.IsFinite() || !scale.IsFinite() || scale.x == 0 || scale.y == 0 ||
+            scale.z == 0 || !(std::abs(rotation.NormSq() - 1.f) <= 1.e-4f)) return {};
         const auto local = rotation.Conjugate().Rotate(world);
-        return Vec3{local.x / scale.x, local.y / scale.y, local.z / scale.z};
+        const Vec3 result{local.x / scale.x, local.y / scale.y, local.z / scale.z};
+        if (!result.IsFinite()) return {};
+        return result;
     }
 
     /// Undo TransformDirection (orientation only).
@@ -118,33 +124,12 @@ struct Transform
         return rotation.Conjugate().Rotate(world);
     }
 
-    /// Compose with a child transform (parent.CombineWith(child)).
-    /// The child is expressed in the parent's local space.
-    [[nodiscard]] Transform CombineWith(const Transform& child) const noexcept
-    {
-        Transform result;
-        result.scale    = {scale.x * child.scale.x,
-                           scale.y * child.scale.y,
-                           scale.z * child.scale.z};
-        result.rotation = rotation * child.rotation;
-        result.position = TransformPoint(child.position);
-        return result;
-    }
+    /// Nonuniform parent scale followed by child rotation can produce shear.
+    [[nodiscard]] AffineTransform CombineWith(const AffineTransform& child) const noexcept;
 
-    /// Exact for nonzero scale that commutes with rotation (e.g. uniform scale).
-    /// For general TRS, use InverseTransformPoint or InverseTransformVector:
-    /// the inverse may require a different order of rotation and scaling.
-    [[nodiscard]] Transform Inverse() const noexcept
-    {
-        Transform inv;
-        inv.rotation = rotation.Conjugate();
-        inv.scale    = {1.0f / scale.x, 1.0f / scale.y, 1.0f / scale.z};
-        inv.position = inv.rotation.Rotate(
-            {-position.x * inv.scale.x,
-             -position.y * inv.scale.y,
-             -position.z * inv.scale.z});
-        return inv;
-    }
+    /// Exact inverse including shear. Like Mat4::Inverse, returns identity on failure.
+    /// Use AffineTransform(*this).TryInverse() when failure must be distinguished.
+    [[nodiscard]] AffineTransform Inverse() const noexcept;
 
     // ── Interpolation ─────────────────────────────────────────────────────────
 
@@ -169,6 +154,30 @@ struct Transform
 
     /// Return a human-readable summary for logging.
     [[nodiscard]] std::string ToString() const;
+};
+
+/// Evaluated world transform. The columns preserve shear and reflections.
+/// rotation tracks the authored orientation for cameras, lights and gizmos only.
+/// Store local Transform values in components and on the wire.
+struct AffineTransform
+{
+    Vec3 position{};
+    Quat rotation{Quat::Identity()};
+    Vec3 xAxis{1, 0, 0}, yAxis{0, 1, 0}, zAxis{0, 0, 1};
+
+    constexpr AffineTransform() noexcept = default;
+    AffineTransform(const Transform& local) noexcept; // Lossless promotion only.
+    [[nodiscard]] constexpr bool operator==(const AffineTransform&) const noexcept = default;
+
+    [[nodiscard]] Vec3 TransformVector(Vec3 v) const noexcept
+    {
+        return xAxis * v.x + yAxis * v.y + zAxis * v.z;
+    }
+    [[nodiscard]] Vec3 TransformPoint(Vec3 p) const noexcept { return TransformVector(p) + position; }
+    [[nodiscard]] AffineTransform CombineWith(const AffineTransform& child) const noexcept;
+    [[nodiscard]] std::optional<AffineTransform> TryInverse() const noexcept;
+    /// Reject shear or a change of authored orientation when writing local TRS.
+    [[nodiscard]] std::optional<Transform> TryToTransform() const noexcept;
 };
 
 } // namespace SagaEngine::Math

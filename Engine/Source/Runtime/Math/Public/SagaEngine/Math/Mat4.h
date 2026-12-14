@@ -81,6 +81,7 @@ struct Mat4
     /// Compose T * R * S from an engine Transform.  Applied to a point as
     /// M * p: first scale, then rotate, then translate.
     [[nodiscard]] static Mat4 FromTransform(const Transform& xf) noexcept;
+    [[nodiscard]] static Mat4 FromAffine(const AffineTransform& xf) noexcept;
 
     /// Right-handed look-at view matrix — camera at `eye` looking at `center`.
     /// An unusable view direction defaults to -Z. A missing or parallel up

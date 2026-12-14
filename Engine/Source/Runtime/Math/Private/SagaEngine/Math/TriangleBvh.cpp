@@ -111,18 +111,17 @@ std::optional<MeshRayHit> TriangleBvh::Intersect(Ray3 ray, float minT, float max
 }
 
 std::optional<MeshRayHit> TriangleBvh::IntersectTransformed(Ray3 ray,
-    const Transform& localToWorld, float minT, float maxT) const noexcept
+    const AffineTransform& localToWorld, float minT, float maxT) const noexcept
 {
-    const auto origin = localToWorld.InverseTransformPoint(ray.origin);
-    const auto direction = localToWorld.InverseTransformVector(ray.direction);
-    // Keep the transformed direction unnormalized so the clip interval still applies.
-    if (origin && direction)
-        return Intersect({*origin, *direction}, minT, maxT);
-    return Trace(ray, minT, maxT, &localToWorld);
+    const auto inverse = localToWorld.TryInverse();
+    if (!inverse) return Trace(ray, minT, maxT, &localToWorld);
+    // Subtract first to retain precision near distant origins. Keep world ray units.
+    return Intersect({inverse->TransformVector(ray.origin - localToWorld.position),
+                      inverse->TransformVector(ray.direction)}, minT, maxT);
 }
 
 std::optional<MeshRayHit> TriangleBvh::Trace(Ray3 ray, float minT, float maxT,
-                                             const Transform* singular) const noexcept
+                                             const AffineTransform* singular) const noexcept
 {
     if (nodes_.empty() || !(minT <= maxT && maxT >= 0) || !ray.origin.IsFinite() ||
         !ray.direction.IsFinite() || ray.direction == Vec3{}) return {};

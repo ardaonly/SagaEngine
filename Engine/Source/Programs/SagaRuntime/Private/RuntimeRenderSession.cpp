@@ -270,7 +270,7 @@ namespace
 {
 // Spot lights shine along their local -Y, like the directional light.
 void AddLocalLight(SagaEngine::Render::Scene::RenderView& view,
-    const SagaEngine::ECS::LocalLightComponent& source, const SagaEngine::Math::Transform& transform)
+    const SagaEngine::ECS::LocalLightComponent& source, const SagaEngine::Math::AffineTransform& transform)
 {
     constexpr double degreesToRadians = 3.14159265358979323846 / 180.0;
     SagaEngine::Render::Scene::LocalLightData light;
@@ -334,7 +334,7 @@ bool RuntimeRenderSession::RenderFrame(
         item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
         item.mesh = impl_->meshes.at(entity.meshRenderer->mesh.logicalId);
         item.material = impl_->materials.at(entity.meshRenderer->material.logicalId);
-        item.model = SagaEngine::Math::Mat4::FromTransform(transforms[index]);
+        item.model = SagaEngine::Math::Mat4::FromAffine(transforms[index]);
         const auto tint = world.Tint(index);
         for (std::size_t channel = 0; channel < 4; ++channel)
             item.tint[channel] = tint[channel];

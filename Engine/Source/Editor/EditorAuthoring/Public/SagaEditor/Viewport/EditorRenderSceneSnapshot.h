@@ -16,7 +16,7 @@ class SceneDocument;
 struct EditorRenderEntitySnapshot
 {
     std::string sceneEntityId;
-    SagaEngine::Math::Transform worldTransform{};
+    SagaEngine::Math::AffineTransform worldTransform{};
     std::string meshArtifactId;
     std::string materialArtifactId;
     float boundsRadius = 1.0f;
@@ -50,6 +50,6 @@ struct EditorRenderSceneSnapshotResult
 
 /// The world transform of `entityId`: its own transform combined with its
 /// parents'. Identity for an unknown entity.
-[[nodiscard]] SagaEngine::Math::Transform SceneEntityWorldTransform(
+[[nodiscard]] SagaEngine::Math::AffineTransform SceneEntityWorldTransform(
     const SceneDocument& document, std::string_view entityId);
 } // namespace SagaEditor

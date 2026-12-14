@@ -57,6 +57,10 @@ TEST_F(HierarchyTests, KeepWorldInvertsParentAndRejectsSingularBasisWithoutChang
     const auto& local = world.GetComponent<TransformComponent>(child)->transform;
     EXPECT_NEAR(local.position.x, 2, 1e-5);
     EXPECT_NEAR(local.position.z, -1, 1e-5);
+    const auto basisPoint = world.WorldTransform(child)->TransformPoint({1,1,1});
+    EXPECT_NEAR(basisPoint.x, 11, 1.e-5);
+    EXPECT_NEAR(basisPoint.y, 5, 1.e-5);
+    EXPECT_NEAR(basisPoint.z, 4, 1.e-5);
     const auto before = world.Serialize();
     EXPECT_FALSE(world.SetParent(child, singular, ReparentMode::KeepWorld));
     EXPECT_EQ(before, world.Serialize());
@@ -65,8 +69,49 @@ TEST_F(HierarchyTests, KeepWorldInvertsParentAndRejectsSingularBasisWithoutChang
     EXPECT_NEAR(local.position.y, 4, 1e-5);
     EXPECT_NEAR(local.position.z, 3, 1e-5);
     EXPECT_NEAR(local.rotation.w, 1, 1e-5);
-    EXPECT_EQ(local.scale, Math::Vec3::One());
+    EXPECT_FLOAT_EQ(local.scale.x, 1.f);
+    EXPECT_FLOAT_EQ(local.scale.y, 1.f);
+    EXPECT_FLOAT_EQ(local.scale.z, 1.f);
     EXPECT_TRUE(world.Children(parent).empty());
+}
+
+TEST_F(HierarchyTests, ShearedChainPreservesWorldPointsAndRejectsLossyReparent)
+{
+    const auto root = world.CreateEntity();
+    const auto joint = world.CreateEntity();
+    const auto leaf = world.CreateEntity();
+    world.AddComponent<TransformComponent>(root).transform.scale = {2,1,1};
+    world.AddComponent<TransformComponent>(joint).transform.rotation =
+        Math::Quat::FromAxisAngle({0,0,1}, .78539816f);
+    world.AddComponent<TransformComponent>(leaf).transform.position = {1,0,0};
+    ASSERT_TRUE(world.SetParent(joint, root));
+    ASSERT_TRUE(world.SetParent(leaf, joint));
+    const auto all = world.WorldTransforms();
+    const auto point = all.at(leaf.id).position;
+    EXPECT_NEAR(point.x, 1.41421356f, 1.e-5f);
+    EXPECT_NEAR(point.y, .70710678f, 1.e-5f);
+    EXPECT_EQ(*world.WorldTransform(leaf), all.at(leaf.id));
+    const auto before = world.Serialize();
+    EXPECT_FALSE(world.ClearParent(joint, ReparentMode::KeepWorld));
+    EXPECT_FALSE(world.ClearParent(leaf, ReparentMode::KeepWorld));
+    EXPECT_EQ(world.Parent(joint), root);
+    EXPECT_EQ(before, world.Serialize());
+}
+
+TEST_F(HierarchyTests, KeepWorldRejectsShearedLocalBeforeChangingParents)
+{
+    const auto root = world.CreateEntity();
+    const auto joint = world.CreateEntity();
+    const auto leaf = world.CreateEntity();
+    world.AddComponent<TransformComponent>(root).transform.scale = {2,1,1};
+    world.AddComponent<TransformComponent>(joint).transform.rotation =
+        Math::Quat::FromAxisAngle({0,0,1}, .78539816f);
+    world.AddComponent<TransformComponent>(leaf).transform.position = {1,0,0};
+    ASSERT_TRUE(world.SetParent(leaf, joint));
+    const auto before = world.Serialize();
+    EXPECT_FALSE(world.SetParent(leaf, root, ReparentMode::KeepWorld));
+    EXPECT_EQ(world.Parent(leaf), joint);
+    EXPECT_EQ(before, world.Serialize());
 }
 
 TEST_F(HierarchyTests, RejectsCyclesForeignHandlesAndStaleSlots)

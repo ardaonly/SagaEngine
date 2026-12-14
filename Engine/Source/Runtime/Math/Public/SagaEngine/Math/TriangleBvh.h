@@ -33,7 +33,7 @@ public:
 
     /// World ray against a local mesh. The parameter stays in world ray units.
     [[nodiscard]] std::optional<MeshRayHit> IntersectTransformed(Ray3 ray,
-        const Transform& localToWorld, float minT = 0,
+        const AffineTransform& localToWorld, float minT = 0,
         float maxT = std::numeric_limits<float>::infinity()) const noexcept;
 
 private:
@@ -45,7 +45,7 @@ private:
 
     [[nodiscard]] Triangle3 Triangle(std::uint32_t id) const noexcept;
     [[nodiscard]] std::optional<MeshRayHit> Trace(Ray3 ray, float minT, float maxT,
-        const Transform* singular) const noexcept;
+        const AffineTransform* singular) const noexcept;
 
     std::vector<Vec3> positions_;
     std::vector<std::uint32_t> indices_;

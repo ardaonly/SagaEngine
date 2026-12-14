@@ -127,7 +127,7 @@ public:
     using Vec3 = SagaEngine::Math::Vec3;
     ViewportPickMesh(std::vector<Vec3> positions, std::vector<std::uint32_t> indices);
     [[nodiscard]] std::optional<MeshSurfaceHit> Intersect(const ViewportRay& ray,
-        const SagaEngine::Math::Transform& transform, float minDistance, float maxDistance) const noexcept;
+        const SagaEngine::Math::AffineTransform& transform, float minDistance, float maxDistance) const noexcept;
 
 private:
     SagaEngine::Math::TriangleBvh mesh_;

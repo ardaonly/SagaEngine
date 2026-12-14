@@ -5,8 +5,6 @@
 #include "SagaEngine/ECS/WorldState.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 
-#include <cmath>
-
 namespace SagaEngine::ECS {
 
 EntityHandle WorldState::Parent(EntityHandle child) const noexcept
@@ -64,24 +62,19 @@ bool WorldState::ChangeParent(EntityHandle child, EntityId parent, ReparentMode 
     {
         local = GetComponent<TransformComponent>(child);
         if (!local) return false;
-        adjusted = *WorldTransform(child);
+        auto target = *WorldTransform(child);
         if (parent != INVALID_ENTITY_ID)
         {
             const auto basis = *WorldTransform(Resolve(parent));
-            const auto position = basis.InverseTransformPoint(adjusted.position);
-            if (!position) return false;
-            adjusted.position = *position;
-            adjusted.rotation = basis.rotation.Conjugate() * adjusted.rotation;
-            adjusted.scale = {adjusted.scale.x / basis.scale.x, adjusted.scale.y / basis.scale.y,
-                              adjusted.scale.z / basis.scale.z};
+            const auto inverse = basis.TryInverse();
+            if (!inverse) return false;
+            const auto offset = target.position - basis.position;
+            target = inverse->CombineWith(target);
+            target.position = inverse->TransformVector(offset);
         }
-        const auto finite = [](const Math::Vec3& v) {
-            return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
-        };
-        const auto& q = adjusted.rotation;
-        if (!finite(adjusted.position) || !finite(adjusted.scale) || !std::isfinite(q.x) ||
-            !std::isfinite(q.y) || !std::isfinite(q.z) || !std::isfinite(q.w))
-            return false;
+        const auto trs = target.TryToTransform();
+        if (!trs) return false;
+        adjusted = *trs;
     }
 
     if (parent == INVALID_ENTITY_ID)
@@ -137,7 +130,7 @@ Math::Transform WorldState::LocalOrIdentity(EntityId id) const
     return component ? component->transform : Math::Transform::Identity();
 }
 
-std::optional<Math::Transform> WorldState::WorldTransform(EntityHandle entity) const
+std::optional<Math::AffineTransform> WorldState::WorldTransform(EntityHandle entity) const
 {
     if (!IsValid(entity)) return std::nullopt;
     if (!m_parents.contains(entity.id)) return LocalOrIdentity(entity.id);
@@ -145,16 +138,16 @@ std::optional<Math::Transform> WorldState::WorldTransform(EntityHandle entity) c
     for (auto node = entity; node.IsValid(); node = Parent(node))
         path.push_back(node.id);
 
-    auto value = LocalOrIdentity(path.back());
+    Math::AffineTransform value = LocalOrIdentity(path.back());
     for (auto it = path.rbegin() + 1; it != path.rend(); ++it)
         value = value.CombineWith(LocalOrIdentity(*it));
     return value;
 }
 
-std::unordered_map<EntityId, Math::Transform> WorldState::WorldTransforms() const
+std::unordered_map<EntityId, Math::AffineTransform> WorldState::WorldTransforms() const
 {
     // scripts can edit the local transform directly so dont keep this across frames
-    std::unordered_map<EntityId, Math::Transform> result;
+    std::unordered_map<EntityId, Math::AffineTransform> result;
     result.reserve(m_alive.size());
     std::vector<EntityId> pending;
     for (const auto id : m_alive)

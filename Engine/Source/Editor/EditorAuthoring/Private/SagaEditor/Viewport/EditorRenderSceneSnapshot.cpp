@@ -16,7 +16,8 @@ namespace SagaEditor
 namespace
 {
 using Json = nlohmann::json;
-using Transform = SagaEngine::Math::Transform;
+using SagaEngine::Math::Transform;
+using SagaEngine::Math::AffineTransform;
 
 Transform LocalTransform(const SceneEntityReadModel& entity)
 {
@@ -50,9 +51,9 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
         std::to_string(document.Snapshot().inMemoryRevision));
     std::map<std::string, const SceneEntityReadModel*> byId;
     for (const auto& entity : document.Entities()) byId.emplace(entity.entityId, &entity);
-    std::map<std::string, Transform> world;
+    std::map<std::string, AffineTransform> world;
     std::set<std::string> visiting;
-    const auto resolveWorld = [&](const auto& self, const SceneEntityReadModel& entity) -> Transform
+    const auto resolveWorld = [&](const auto& self, const SceneEntityReadModel& entity) -> AffineTransform
     {
         if (const auto found = world.find(entity.entityId); found != world.end()) return found->second;
         if (!visiting.insert(entity.entityId).second)
@@ -60,7 +61,7 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
             result.diagnostics.push_back("Scene snapshot encountered a parent cycle: " + entity.entityId);
             return {};
         }
-        auto value = LocalTransform(entity);
+        AffineTransform value = LocalTransform(entity);
         if (entity.parentEntityId)
         {
             const auto parent = byId.find(*entity.parentEntityId);
@@ -117,15 +118,18 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
     return result;
 }
 
-Transform SceneEntityWorldTransform(const SceneDocument& document, std::string_view entityId)
+AffineTransform SceneEntityWorldTransform(const SceneDocument& document, std::string_view entityId)
 {
-    Transform world;
+    std::vector<const SceneEntityReadModel*> path;
     const auto* entity = document.FindEntity(entityId);
-    for (std::size_t depth = 0; entity && depth <= document.Entities().size(); ++depth)
+    while (entity && path.size() < document.Entities().size())
     {
-        world = LocalTransform(*entity).CombineWith(world);
+        path.push_back(entity);
         entity = entity->parentEntityId ? document.FindEntity(*entity->parentEntityId) : nullptr;
     }
+    AffineTransform world;
+    for (auto it = path.rbegin(); it != path.rend(); ++it)
+        world = world.CombineWith(LocalTransform(**it));
     return world;
 }
 

@@ -120,10 +120,10 @@ const SagaEngine::Math::Transform* RuntimeWorld::LocalTransform(const std::size_
     return transform != nullptr ? &transform->transform : nullptr;
 }
 
-std::vector<SagaEngine::Math::Transform> RuntimeWorld::WorldTransforms() const
+std::vector<SagaEngine::Math::AffineTransform> RuntimeWorld::WorldTransforms() const
 {
     const auto live = state_.WorldTransforms();
-    std::vector<SagaEngine::Math::Transform> result(definitions_.size());
+    std::vector<SagaEngine::Math::AffineTransform> result(definitions_.size());
     for (std::size_t i = 0; i < definitions_.size(); ++i)
         if (const auto entity = script_.EcsEntity(HandleAt(i)))
             result[i] = live.at(entity->id);

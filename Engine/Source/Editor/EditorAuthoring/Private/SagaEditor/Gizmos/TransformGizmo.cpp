@@ -150,7 +150,7 @@ std::optional<Vec3> TransformGizmo::DragPoint(const ViewportRay& ray) const noex
     return ClosestOnAxis(ray, origin, AxisVector(axis));
 }
 
-bool TransformGizmo::BeginDrag(const ViewportRay& ray, const Transform& parentWorld,
+bool TransformGizmo::BeginDrag(const ViewportRay& ray, const SagaEngine::Math::AffineTransform& parentWorld,
                                const SceneTransformReadModel& local,
                                const GizmoHitConfig& config) noexcept
 {
@@ -231,9 +231,11 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
             if (index == axis || (normal >= 0 && index != normal))
                 world[index] = static_cast<float>(Snap(world[index], snap.translateStep));
     }
-    const auto local = m_parentWorld.InverseTransformPoint(world);
-    if (!local) return std::nullopt;
-    result.position = {local->x, local->y, local->z};
+    const auto inverse = m_parentWorld.TryInverse();
+    if (!inverse) return {};
+    const auto local = inverse->TransformVector(world - m_parentWorld.position);
+    if (!local.IsFinite()) return {};
+    result.position = {local.x, local.y, local.z};
     return result;
 }
 

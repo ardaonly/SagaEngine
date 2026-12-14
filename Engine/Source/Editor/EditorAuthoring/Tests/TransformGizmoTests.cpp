@@ -177,3 +177,21 @@ TEST(TransformGizmoTests, DrawingShowsEachModeAndHighlightsTheHotHandle)
     gizmo.SetMode(GizmoMode::Rotate);
     EXPECT_EQ(gizmo.Draw(camera, {}, config, kWidth, kHeight, GizmoHandle::None).size(), 3U * 64U);
 }
+
+TEST(TransformGizmoTests, TranslationInvertsTheEntireParentChain)
+{
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * .6f;
+    Transform root, joint;
+    root.scale = {2,1,1};
+    joint.rotation = SagaEngine::Math::Quat::FromAxisAngle({0,0,1}, .78539816f);
+    SagaEditor::TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab,0,0}), root.CombineWith(joint), Identity(), config));
+    const auto result = gizmo.UpdateDrag(RayAt(camera, {grab + 2,0,0}), {});
+    ASSERT_TRUE(result);
+    const Vec3 local{float(result->position[0]), float(result->position[1]), float(result->position[2])};
+    const auto world = root.TransformPoint(joint.TransformPoint(local));
+    EXPECT_NEAR(world.x, 2, 1.e-4f);
+    EXPECT_NEAR(world.y, 0, 1.e-4f);
+}

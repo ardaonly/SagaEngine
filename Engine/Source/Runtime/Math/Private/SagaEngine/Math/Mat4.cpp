@@ -84,6 +84,14 @@ Mat4 Mat4::FromTransform(const Transform& xf) noexcept
     return m;
 }
 
+Mat4 Mat4::FromAffine(const AffineTransform& xf) noexcept
+{
+    return {xf.xAxis.x, xf.xAxis.y, xf.xAxis.z, 0,
+            xf.yAxis.x, xf.yAxis.y, xf.yAxis.z, 0,
+            xf.zAxis.x, xf.zAxis.y, xf.zAxis.z, 0,
+            xf.position.x, xf.position.y, xf.position.z, 1};
+}
+
 Mat4 Mat4::LookAtRH(const Vec3& eye,
                     const Vec3& center,
                     const Vec3& up) noexcept
@@ -202,6 +210,19 @@ Mat4 Mat4::Transposed() const noexcept
 
 bool Mat4::InverseChecked(Mat4& out) const noexcept
 {
+    if (data[3] == 0 && data[7] == 0 && data[11] == 0 && data[15] == 1)
+    {
+        AffineTransform affine;
+        affine.xAxis = {data[0], data[1], data[2]};
+        affine.yAxis = {data[4], data[5], data[6]};
+        affine.zAxis = {data[8], data[9], data[10]};
+        affine.position = {data[12], data[13], data[14]};
+        const auto inverse = affine.TryInverse();
+        if (!inverse) return false;
+        out = FromAffine(*inverse);
+        return true;
+    }
+
     // Cofactor expansion — O(1) for a fixed 4x4 and branch-free.
     // This implementation mirrors the well-known GLM / MESA "invert 4x4"
     // formulation, written against our column-major layout.
@@ -246,12 +267,17 @@ bool Mat4::InverseChecked(Mat4& out) const noexcept
              + m[4]*m[2]*m[9]   + m[8]*m[1]*m[6]   - m[8]*m[2]*m[5];
 
     const float det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
-    if (std::fabs(det) < kEpsilon)
+    if (!std::isfinite(det) || std::fabs(det) < kEpsilon)
         return false;
 
     const float invDet = 1.0f / det;
+    Mat4 candidate;
     for (int i = 0; i < 16; ++i)
-        out.data[i] = inv[i] * invDet;
+    {
+        candidate.data[i] = inv[i] * invDet;
+        if (!std::isfinite(candidate.data[i])) return false;
+    }
+    out = candidate;
     return true;
 }
 

@@ -272,7 +272,7 @@ struct QtRenderHost::Impl
             item.mesh = entity.mesh;
             item.material = entity.source.sceneEntityId == highlighted ?
                 highlightedMaterials.at(entity.source.materialArtifactId) : entity.material;
-            item.model = SagaEngine::Math::Mat4::FromTransform(entity.source.worldTransform);
+            item.model = SagaEngine::Math::Mat4::FromAffine(entity.source.worldTransform);
             view.drawItems.push_back(item);
         }
         // The same sky, fog, ambient and tone mapping the game uses, so the

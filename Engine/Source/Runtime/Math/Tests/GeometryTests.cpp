@@ -4,9 +4,68 @@
 #include "SagaEngine/Math/GeometryBatch.h"
 #include "SagaEngine/Math/MathGLMBridge.h"
 #include <gtest/gtest.h>
+#include <limits>
 
 namespace SagaEngine::Math
 {
+TEST(Geometry, AffineCompositionMatchesNestedPointsAndModelMatrix)
+{
+    static_assert(sizeof(Transform) == 40);
+    const Vec3 p{1, -2, 3};
+    for (const auto scale : {Vec3{2,1,1}, Vec3{-2,3,1}, Vec3{0,1,4}})
+    for (const float angle : {0.f, .78539816f, 1.57079633f})
+    {
+        const Transform parent{{1,2,3}, Quat::FromAxisAngle(Vec3::Up(), .3f), scale};
+        const Transform child{{3,0,1}, Quat::FromAxisAngle({0,0,1}, angle), {1,-2,1}};
+        const auto world = parent.CombineWith(child);
+        const auto expected = parent.TransformPoint(child.TransformPoint(p));
+        EXPECT_LT((world.TransformPoint(p) - expected).Length(), 1.e-5f);
+        EXPECT_LT((Mat4::FromAffine(world).TransformPoint(p) - expected).Length(), 1.e-5f);
+        const auto inverse = world.TryInverse();
+        if (scale.x == 0) { EXPECT_FALSE(inverse); continue; }
+        ASSERT_TRUE(inverse);
+        EXPECT_LT((inverse->TransformPoint(expected) - p).Length(), 1.e-5f);
+        EXPECT_LT((parent.Inverse().TransformPoint(parent.TransformPoint(p)) - p).Length(), 1.e-5f);
+    }
+}
+
+TEST(Geometry, AffineCompositionSupportsBothGroupingOrders)
+{
+    const Transform parent{{3,2,-1}, Quat::Identity(), {2,1,1}};
+    const Transform leaf = Transform::FromPosition({1,-1,2});
+    for (int i = 0; i < 360; ++i)
+    {
+        const Transform joint{{}, Quat::FromAxisAngle({0,0,1}, DegreesToRadians(float(i))), {1,-1,2}};
+        const auto a = parent.CombineWith(joint).CombineWith(leaf);
+        const auto b = parent.CombineWith(joint.CombineWith(leaf));
+        EXPECT_LT((a.position - b.position).Length(), 1.e-5f);
+        const auto local = a.TryToTransform();
+        if (i % 90 == 0)
+        {
+            ASSERT_TRUE(local);
+            EXPECT_LT((local->TransformPoint(Vec3::One()) - a.TransformPoint(Vec3::One())).Length(), 1.e-5f);
+        }
+        else { EXPECT_FALSE(local); }
+    }
+}
+
+TEST(Geometry, CheckedInversesHandleTinyScaleAndLeaveOutputIntactOnFailure)
+{
+    Mat4 inverse;
+    ASSERT_TRUE(Mat4::FromScale({.001f, .001f, -.001f}).InverseChecked(inverse));
+    EXPECT_NEAR(inverse.At(2,2), -1000.f, .001f);
+    const auto before = inverse;
+    for (const float bad : {0.f, std::numeric_limits<float>::infinity(),
+                            std::numeric_limits<float>::quiet_NaN()})
+    {
+        Transform local;
+        local.scale.y = bad;
+        EXPECT_FALSE(local.InverseTransformVector(Vec3::One()));
+        EXPECT_FALSE(Mat4::FromTransform(local).InverseChecked(inverse));
+        for (int i = 0; i < 16; ++i) EXPECT_EQ(inverse.data[i], before.data[i]);
+    }
+}
+
 TEST(Geometry, GlmTransformUsesTheEngineMatrixConvention)
 {
     const Transform t{{1,2,3}, Quat::FromAxisAngle(Vec3::Up(), .7f), {-1,2,3}};

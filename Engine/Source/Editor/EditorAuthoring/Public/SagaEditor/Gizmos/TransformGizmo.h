@@ -59,7 +59,7 @@ public:
     /// Starts a drag when `ray` grabs a handle. `parentWorld` is the world
     /// transform of the entity's parent, identity at the top level.
     [[nodiscard]] bool BeginDrag(const ViewportRay& ray,
-                                 const SagaEngine::Math::Transform& parentWorld,
+                                 const SagaEngine::Math::AffineTransform& parentWorld,
                                  const SceneTransformReadModel& local,
                                  const GizmoHitConfig& config) noexcept;
     /// The entity's local transform for the current mouse ray.
@@ -83,8 +83,8 @@ private:
 
     GizmoMode m_mode = GizmoMode::Translate;
     GizmoHandle m_handle = GizmoHandle::None;
-    SagaEngine::Math::Transform m_parentWorld{};
-    SagaEngine::Math::Transform m_startWorld{};
+    SagaEngine::Math::AffineTransform m_parentWorld{};
+    SagaEngine::Math::AffineTransform m_startWorld{};
     SceneTransformReadModel m_startLocal{};
     SagaEngine::Math::Vec3 m_grab{};
     SagaEngine::Math::Vec3 m_viewNormal{0.0f, 0.0f, 1.0f};

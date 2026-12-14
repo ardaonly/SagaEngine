@@ -412,6 +412,21 @@ TEST(ViewportRayTest, MeshTreeIsReusedAcrossRotatedMirroredAndFlatInstances)
     EXPECT_EQ(original->distance, 7.f);
 }
 
+TEST(ViewportRayTest, PickingUsesTheRenderedShearedTriangleAndWorldRayDistance)
+{
+    const ViewportPickMesh mesh({{.9f,-.1f,0},{1.1f,-.1f,0},{1,.1f,0}}, {0,1,2});
+    SagaEngine::Math::Transform parent, child;
+    parent.scale = {2,1,1};
+    child.rotation = SagaEngine::Math::Quat::FromAxisAngle({0,0,1}, .78539816f);
+    const auto world = parent.CombineWith(child);
+    const ViewportRay ray{{1.41421356f, .70710678f, 3}, {0,0,-1}};
+    const auto hit = mesh.Intersect(ray, world, 0, 4);
+    ASSERT_TRUE(hit);
+    EXPECT_NEAR(hit->distance, 3, 1.e-5f);
+    EXPECT_FALSE(mesh.Intersect(ray, world, 0, 2));
+    EXPECT_FALSE(mesh.Intersect({{1.41421356f, 1.41421356f, 3}, {0,0,-1}}, world, 0, 4));
+}
+
 TEST(ViewportRayTest, PixelSweepAcrossDiagonalKeepsWorldPositionContinuous)
 {
     const ViewportPickMesh mesh({{-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0}}, {0,1,2, 0,2,3});

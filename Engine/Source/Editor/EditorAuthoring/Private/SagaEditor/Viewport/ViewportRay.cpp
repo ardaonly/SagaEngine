@@ -175,7 +175,7 @@ ViewportPickMesh::ViewportPickMesh(std::vector<Vec3> positions, std::vector<std:
 }
 
 std::optional<MeshSurfaceHit> ViewportPickMesh::Intersect(const ViewportRay& viewRay,
-    const SagaEngine::Math::Transform& transform, float minDistance, float maxDistance) const noexcept
+    const SagaEngine::Math::AffineTransform& transform, float minDistance, float maxDistance) const noexcept
 {
     const auto hit = mesh_.IntersectTransformed({viewRay.origin, viewRay.direction},
                                                 transform, minDistance, maxDistance);

@@ -186,9 +186,10 @@ public:
     [[nodiscard]] bool ClearParent(EntityHandle child, ReparentMode mode = ReparentMode::KeepLocal);
     [[nodiscard]] bool DestroySubtree(EntityHandle root);
 
-    /// A node without a transform acts as an identity group.
-    [[nodiscard]] std::optional<Math::Transform> WorldTransform(EntityHandle entity) const;
-    [[nodiscard]] std::unordered_map<EntityId, Math::Transform> WorldTransforms() const;
+    /// A node without a transform acts as an identity group. World axes retain shear.
+    /// KeepWorld fails without changes if local TRS cannot preserve shape and orientation.
+    [[nodiscard]] std::optional<Math::AffineTransform> WorldTransform(EntityHandle entity) const;
+    [[nodiscard]] std::unordered_map<EntityId, Math::AffineTransform> WorldTransforms() const;
 
     /// Return true if the entity exists in this state.
     [[nodiscard]] bool IsAlive(EntityId id) const noexcept;
