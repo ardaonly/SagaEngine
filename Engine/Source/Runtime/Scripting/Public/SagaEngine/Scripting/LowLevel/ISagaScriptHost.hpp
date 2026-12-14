@@ -421,6 +421,8 @@ public:
     /// False once an entity is destroyed; behavior queries skip it. A world
     /// that never destroys entities keeps the default.
     [[nodiscard]] virtual bool Exists(ScriptEntityHandle) const { return true; }
+    /// Optional client interaction channel. Offline worlds have no destination.
+    [[nodiscard]] virtual bool RequestUse(ScriptEntityHandle) { return false; }
     [[nodiscard]] virtual ScriptEntityHandle Parent(ScriptEntityHandle) const noexcept { return {}; }
     [[nodiscard]] virtual ScriptEntityPositionResult GetWorldPosition(ScriptEntityHandle entity) const
     { return GetPosition(entity); }

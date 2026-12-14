@@ -498,6 +498,10 @@ public sealed class DoorController : SagaBehavior
     [SagaAction("Interact")]
     public void OnInteract() { _ = Self.Parent.WorldPosition; }
 }
+public sealed class DoorUser : SagaBehavior
+{
+    public override void OnStart() => World.Find("Door").RequestUse();
+}
 public sealed class LightCheck : SagaBehavior
 {
     public override void OnStart() { _ = Self.Has<LocalLightComponent>(); }
@@ -521,6 +525,10 @@ public sealed class TintedObjects : SagaSystem
         _, artifacts = read_current_artifacts(output)
         behaviors = {item["declaringType"]: item for item in
                      json.loads(artifacts["scripts.behaviors"])["behaviors"]}
+        user = behaviors["StarterArena.DoorUser"]
+        assert user["entityIds"] == ["Door"]
+        assert user["capabilities"] == [
+            "Gameplay.Interaction.Request", "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity"]
         for name in ("TintedObjects", "LightCheck"):
             assert behaviors["StarterArena." + name]["capabilities"] == [
                 "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity"]

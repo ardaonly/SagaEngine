@@ -90,13 +90,38 @@ ScriptEntityHandle WorldStateScriptWorld::AddEntity(std::string stableId, std::s
     world_.AddComponent<TransformComponent>(ecs.id);
     world_.AddComponent<EntityStateComponent>(ecs.id);
     world_.AddComponent<TintComponent>(ecs.id);
+    return Bind({ecs, std::move(stableId), std::move(name)});
+}
+
+ScriptEntityHandle WorldStateScriptWorld::Bind(EntityBinding binding)
+{
     const ScriptEntityHandle handle{entities_.size() + 1};
-    auto [slot, inserted] = byStableId_.try_emplace(stableId, handle);
-    if (!inserted && !Live(slot->second))
-        slot->second = handle;
-    entities_.push_back({ecs, std::move(stableId), std::move(name)});
-    byEcsId_.insert_or_assign(ecs.id, handle);
+    auto [slot, inserted] = byStableId_.try_emplace(binding.stableId, handle);
+    if (!inserted && !Live(slot->second)) slot->second = handle;
+    byEcsId_.insert_or_assign(binding.ecs.id, handle);
+    entities_.push_back(std::move(binding));
     return handle;
+}
+
+ScriptEntityHandle WorldStateScriptWorld::BindReplica(
+    ECS::EntityHandle entity, std::string stableId, std::string name)
+{
+    if (!world_.IsValid(entity) || stableId.empty()) return {};
+    if (const auto it = byEcsId_.find(entity.id); it != byEcsId_.end())
+    {
+        if (const auto* existing = Live(it->second))
+            return existing->replica && existing->stableId == stableId ? it->second : ScriptEntityHandle{};
+    }
+    if (Find(stableId).value) return {};
+    return Bind({entity, std::move(stableId), std::move(name), true});
+}
+
+bool WorldStateScriptWorld::RequestUse(ScriptEntityHandle target)
+{
+    const auto* binding = Live(target);
+    // a local copy can have the same number as a server object
+    if (!useRequest_ || !binding || !binding->replica) return false;
+    return useRequest_({binding->ecs.id, binding->ecs.version});
 }
 
 bool WorldStateScriptWorld::SetParent(

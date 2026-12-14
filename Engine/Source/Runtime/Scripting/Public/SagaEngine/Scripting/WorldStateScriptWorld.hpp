@@ -36,6 +36,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace SagaEngine::Scripting
@@ -98,6 +99,12 @@ public:
     /// returns its handle. A new binding can replace a destroyed one.
     /// If the existing binding is live it keeps the stable ID.
     ScriptEntityHandle AddEntity(std::string stableId, std::string name);
+
+    /// Expose an existing client replica without spawning or overwriting its components.
+    [[nodiscard]] ScriptEntityHandle BindReplica(ECS::EntityHandle entity, std::string stableId, std::string name);
+    using UseRequestHandler = std::function<bool(ECS::EntityKey)>;
+    void SetUseRequestHandler(UseRequestHandler handler) { useRequest_ = std::move(handler); }
+    [[nodiscard]] bool RequestUse(ScriptEntityHandle target) override;
 
     /// Link live entities in the ECS hierarchy. Cycles are rejected.
     bool SetParent(ScriptEntityHandle child, ScriptEntityHandle parent,
@@ -218,7 +225,11 @@ private:
         ECS::EntityHandle ecs;
         std::string stableId;
         std::string name;
+        bool replica = false;
     };
+
+    ScriptEntityHandle Bind(EntityBinding binding);
+    UseRequestHandler useRequest_;
 
     /// A stable id no entity has yet, built from `base`.
     [[nodiscard]] std::string FreeStableId(std::string base) const;

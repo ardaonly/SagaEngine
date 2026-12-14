@@ -2,6 +2,7 @@
 /// @file CSharpGameplayProofTests.cpp
 /// @brief Editorless proof tests for CLI-compiled C# gameplay scripts.
 
+#include <SagaEngine/Client/Gameplay/ZoneGameplaySession.h>
 #include <SagaEngine/ECS/ComponentRegistry.h>
 #include <SagaEngine/ECS/Components/TransformComponent.h>
 #include <SagaEngine/Scripting/CSharpScriptHost.hpp>
@@ -686,6 +687,86 @@ public sealed class Doors : SagaSystem
     const auto second = service.UpdateInstances(batch, 0.1);
     ASSERT_TRUE(second.Succeeded()) << DescribeDiagnostics(second.diagnostics);
     EXPECT_TRUE(HasLog(logs, "Ecs:rebound"));
+}
+
+TEST(CSharpGameplayProofTests, ClientBehaviorRequestsUseWithoutChangingTheReplica)
+{
+    const auto root = TempProjectRoot("saga_csharp_use_proof");
+    const auto source = R"csharp(
+namespace Game;
+using SagaEngine.Scripting;
+
+[SagaScriptId("script://gameplay/use-door")]
+public sealed class UseDoor : SagaBehavior
+{
+    [BlockCallable, BlockCategory("Gameplay"), BlockName("Use door"), ClientOnly]
+    [RequiresCapability("Gameplay.World.FindEntity")]
+    [RequiresCapability("Gameplay.Interaction.Request")]
+    public void UseBlock() { }
+
+    public override void OnStart()
+    {
+        if (World.Find("door").RequestUse()) Log.Info("Door:requested");
+    }
+}
+)csharp";
+    ASSERT_TRUE(CompileProject(root, source, "ClientUseProof"));
+    WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto player = state.CreateEntity();
+    const auto old = state.CreateEntity();
+    ASSERT_TRUE(state.DestroyEntity(old));
+    const auto door = state.CreateEntity();
+    ASSERT_EQ(door.id, old.id);
+    const auto self = world.BindReplica(player, "player", "Player");
+    ASSERT_NE(world.BindReplica(door, "door", "Door").value, 0u);
+    const auto before = state.Hash();
+
+    std::vector<uint8_t> frame;
+    SagaEngine::Client::Gameplay::ZoneGameplaySession session([&](const auto& bytes) {
+        frame = bytes;
+        return true;
+    });
+    const auto grant = SagaEngine::Gameplay::GameplayBinding{{player.id, player.version}, 91}.Encode();
+    SagaEngine::Networking::Packet packet;
+    ASSERT_TRUE(SagaEngine::Networking::Packet::Deserialize(grant.data(), grant.size(), packet));
+    ASSERT_TRUE(session.ReceiveBinding(packet));
+    namespace Cmd = SagaEngine::Gameplay::Commands;
+    world.SetUseRequestHandler([&](auto key) { return session.InteractWith(key, Cmd::InteractKind::UseObject); });
+
+    std::vector<ScriptLogEvent> logs;
+    CSharpScriptHost host(HostOptions(world, logs));
+    ScriptPackageValidationOptions validation;
+    validation.expectedPackageDestination = "client";
+    ScriptLifecycleService service(host, {}, validation);
+    SetGrantedCapabilities(root, {"Gameplay.World.FindEntity"});
+    const auto denied = service.LoadPackage(MakePackageRequest(root));
+    ASSERT_FALSE(denied.Succeeded());
+    ASSERT_FALSE(denied.diagnostics.empty());
+    EXPECT_EQ(denied.diagnostics.front().diagnostic.code.value, CapabilityGrantMissing);
+    EXPECT_TRUE(frame.empty());
+
+    SetGrantedCapabilities(root, {"Gameplay.World.FindEntity", "Gameplay.Interaction.Request"});
+    const auto load = service.LoadPackage(MakePackageRequest(root));
+    ASSERT_TRUE(load.Succeeded()) << DescribeDiagnostics(load.diagnostics);
+    const auto behavior = service.CreateInstance(MakeInstanceRequest(
+        load.package, "script://gameplay/use-door", "Game.UseDoor", self));
+    ASSERT_TRUE(behavior.Succeeded()) << DescribeDiagnostics(behavior.diagnostics);
+    const auto start = service.StartInstance(behavior.instance);
+    ASSERT_TRUE(start.Succeeded()) << DescribeDiagnostics(start.diagnostics);
+    ASSERT_TRUE(HasLog(logs, "Door:requested"));
+    EXPECT_EQ(state.Hash(), before);
+    constexpr auto header = SagaEngine::Networking::kServerPacketFrameHeaderSize;
+    ASSERT_GT(frame.size(), header);
+    EXPECT_EQ(frame[2], static_cast<uint8_t>(SagaEngine::Networking::PacketType::AuthorityRequest));
+    Cmd::ByteReader reader(frame.data() + header, frame.size() - header);
+    Cmd::Interact request;
+    ASSERT_TRUE(Cmd::Interact::Decode(reader, request));
+    EXPECT_EQ(request.kind, Cmd::InteractKind::UseObject);
+    EXPECT_EQ(request.targetEntity, door.id);
+    EXPECT_EQ(request.targetGeneration, door.version);
+    EXPECT_EQ(request.sessionRevision, 91u);
+    EXPECT_EQ(request.sequence, 1u);
 }
 
 TEST(CSharpGameplayProofTests, EditorlessCompiledScriptCanCreateEntityWhenGranted)

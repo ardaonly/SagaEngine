@@ -30,7 +30,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 10;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 11;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -43,6 +43,7 @@ inline constexpr std::string_view kCapabilityEntityActive = "Gameplay.Entity.Act
 inline constexpr std::string_view kCapabilityRuntimeExit = "Runtime.Exit";
 inline constexpr std::string_view kCapabilityAppearance = "World.Appearance.ReadWrite";
 inline constexpr std::string_view kCapabilityDestroyEntity = "Gameplay.World.DestroyEntity";
+inline constexpr std::string_view kCapabilityInteraction = "Gameplay.Interaction.Request";
 inline constexpr std::string_view kCapabilityPhysics = "World.Physics.ReadWrite";
 
 /// Four-float entity properties reached through one callback pair.
@@ -182,6 +183,7 @@ struct NativeCallbackTable
     /// Entity and displacement; writes the new position and ground normal
     /// (6 floats) and flags: 1 grounded, 2 wall, 4 ceiling.
     int (*moveCharacter)(std::int64_t, std::int64_t, float, float, float, float*, int*) = nullptr;
+    int (*requestUse)(std::int64_t, std::int64_t) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -429,6 +431,7 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] NativeCallbackStatus CloneEntityFromManaged(
         std::int64_t, std::int64_t, std::int64_t*);
     [[nodiscard]] NativeCallbackStatus EntityExistsFromManaged(std::int64_t, std::int64_t, int*);
+    [[nodiscard]] NativeCallbackStatus RequestUseFromManaged(std::int64_t, std::int64_t);
     [[nodiscard]] NativeCallbackStatus MoveCharacterFromManaged(
         std::int64_t, std::int64_t, float, float, float, float*, int*);
     [[nodiscard]] NativeCallbackStatus GetEntityPositionsFromManaged(
@@ -512,6 +515,7 @@ struct CSharpScriptHost::Impl
         std::int64_t, std::int64_t, std::int64_t*, int, int*) noexcept;
     static int CloneEntityCallback(std::int64_t, std::int64_t, std::int64_t*) noexcept;
     static int EntityExistsCallback(std::int64_t, std::int64_t, int*) noexcept;
+    static int RequestUseCallback(std::int64_t, std::int64_t) noexcept;
     static int MoveCharacterCallback(
         std::int64_t, std::int64_t, float, float, float, float*, int*) noexcept;
     static int GetEntityPositionsCallback(std::int64_t, const std::int64_t*, int, float*) noexcept;

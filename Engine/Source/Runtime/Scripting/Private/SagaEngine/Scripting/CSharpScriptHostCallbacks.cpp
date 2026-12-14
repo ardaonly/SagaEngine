@@ -687,6 +687,19 @@ NativeCallbackStatus CSharpScriptHost::Impl::QueryEntitiesFromManaged(
     return NativeCallbackStatus::Ok;
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::RequestUseFromManaged(
+    const std::int64_t contextHandle, const std::int64_t entityHandle)
+{
+    auto* state = FindInstanceByContext(contextHandle);
+    if (!state || entityHandle <= 0) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityInteraction, "GameObject.RequestUse"))
+        return NativeCallbackStatus::CapabilityDenied;
+    if (!RequireWorld(*state, "GameObject.RequestUse")) return NativeCallbackStatus::WorldUnavailable;
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(entityHandle)};
+    if (!options.world->Exists(entity)) return NativeCallbackStatus::InvalidEntity;
+    return options.world->RequestUse(entity) ? NativeCallbackStatus::Ok : NativeCallbackStatus::OperationFailed;
+}
+
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::MoveCharacterFromManaged(
     const std::int64_t contextHandle, const std::int64_t entityHandle, const float x,
     const float y, const float z, float* values, int* flags)
@@ -1607,6 +1620,12 @@ int CSharpScriptHost::Impl::CloneEntityCallback(const std::int64_t contextHandle
                                                 std::int64_t* copyHandle) noexcept
 {
     SAGA_CALLBACK_BODY(impl->CloneEntityFromManaged(contextHandle, sourceHandle, copyHandle))
+}
+
+int CSharpScriptHost::Impl::RequestUseCallback(const std::int64_t contextHandle,
+                                              const std::int64_t entityHandle) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->RequestUseFromManaged(contextHandle, entityHandle))
 }
 
 int CSharpScriptHost::Impl::MoveCharacterCallback(const std::int64_t contextHandle,

@@ -1194,6 +1194,7 @@ internal static class ProjectWorker
             "IsTouching" or "Touching" or "Walk" =>
             "World.Physics.ReadWrite",
         "Active" or "TryGetActive" or "TrySetActive" => "Gameplay.Entity.Active",
+        "RequestUse" => "Gameplay.Interaction.Request",
         "Destroy" => "Gameplay.World.DestroyEntity",
         "Clone" => "Gameplay.World.CreateEntity",
         _ => null,

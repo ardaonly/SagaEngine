@@ -67,6 +67,41 @@ public:
     std::vector<ScriptEntityHandle> touching;
 };
 
+TEST(WorldStateScriptWorldTests, UseRequestsOnlyTargetTheBoundReplicaLifetime)
+{
+    Simulation::WorldState state, unrelated;
+    WorldStateScriptWorld world(state);
+    const auto local = world.AddEntity("local", "Local");
+    const auto first = state.CreateEntity();
+    const auto before = state.Hash();
+    const auto door = world.BindReplica(first, "door", "Door");
+    ASSERT_NE(door.value, 0u);
+    EXPECT_EQ(state.Hash(), before);
+    EXPECT_EQ(world.BindReplica(first, "door", "Door").value, door.value);
+    EXPECT_EQ(world.BindReplica(first, "other", "Other").value, 0u);
+    EXPECT_EQ(world.BindReplica(unrelated.CreateEntity(), "foreign", "Other").value, 0u);
+    EXPECT_EQ(world.BindReplica(*world.EcsEntity(local), "local", "Local").value, 0u);
+    EXPECT_FALSE(world.RequestUse(door));
+    std::vector<ECS::EntityKey> sent;
+    world.SetUseRequestHandler([&](ECS::EntityKey key) { sent.push_back(key); return true; });
+    EXPECT_FALSE(world.RequestUse(local));
+    ASSERT_TRUE(world.RequestUse(door));
+    ASSERT_TRUE(state.DestroyEntity(first));
+    const auto next = state.CreateEntity();
+    ASSERT_EQ(first.id, next.id);
+    EXPECT_FALSE(world.RequestUse(door));
+    EXPECT_EQ(world.BindReplica(next, "local", "Other").value, 0u);
+    const auto replacement = world.BindReplica(next, "door", "Replacement");
+    ASSERT_NE(door.value, replacement.value);
+    ASSERT_TRUE(world.RequestUse(replacement));
+    ASSERT_EQ(sent.size(), 2u);
+    EXPECT_EQ(sent[0].id, first.id);
+    EXPECT_EQ(sent[0].version, first.version);
+    EXPECT_EQ(sent[1].version, next.version);
+    world.SetUseRequestHandler({});
+    EXPECT_FALSE(world.RequestUse(replacement));
+}
+
 TEST(WorldStateScriptWorldTests, ScriptWritesReportOnlyChangesToLiveComponents)
 {
     Simulation::WorldState state;

@@ -664,6 +664,11 @@ public sealed class GameObject
     public bool TrySetActive(bool active) =>
         Host is not null && Host.TrySetEntityActive(Handle, active);
 
+    /// <summary>Requests use of a replicated object. True means sent. The server decides the outcome.</summary>
+    [SagaBlock("ask to use this object", Category = "Multiplayer",
+        Description = "Asks the server to use this object. Wait for the replicated change.")]
+    public bool RequestUse() => Handle != 0 && Host is not null && Host.RequestUse(Handle);
+
     public bool TryGetActive(out bool active)
     {
         active = false;
@@ -840,8 +845,10 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, long, int*, int> EntityExists;
     public delegate* unmanaged[Cdecl]<long, long, float, float, float, float*, int*, int> MoveCharacter;
 
+    public delegate* unmanaged[Cdecl]<long, long, int> RequestUse;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 10;
+    public const int CurrentVersion = 11;
 }
 
 /// <summary>Four-float entity properties; matches the native EntityVectorProperty.</summary>
@@ -1318,6 +1325,10 @@ internal unsafe sealed class NativeScriptHost
     public bool TryDestroyEntity(long entityHandle) =>
         Callbacks.DestroyEntity != null &&
         Callbacks.DestroyEntity(ContextHandle, entityHandle) == NativeCallbackStatus.Ok;
+
+    public bool RequestUse(long target) =>
+        Callbacks.RequestUse != null &&
+        Callbacks.RequestUse(ContextHandle, target) == NativeCallbackStatus.Ok;
 
     public bool RequestExit() =>
         Callbacks.RequestExit != null &&
