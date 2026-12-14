@@ -122,6 +122,22 @@ bool WorldState::SpawnEntity(EntityKey key)
     return EnsureEntity(key.id);
 }
 
+bool WorldState::RestoreEntity(EntityKey key)
+{
+    if (key.id == INVALID_ENTITY_ID) return false;
+    const auto current = Resolve(key.id);
+    if (current.IsValid())
+    {
+        if (current.version == key.version) return true;
+        if (current.version > key.version || !DestroyEntity(current)) return false;
+    }
+    // a client can miss a few lives of this id between snapshots
+    auto it = m_versions.find(key.id);
+    if (it != m_versions.end() && it->second > key.version) return false;
+    if (key.version != 0) m_versions[key.id] = key.version;
+    return EnsureEntity(key.id);
+}
+
 EntityHandle WorldState::Resolve(EntityId id) const noexcept
 {
     if (!IsAlive(id))
@@ -278,8 +294,14 @@ std::vector<uint8_t> WorldState::Serialize() const
         size += block.entities.size() * (sizeof(uint32_t) + block.stride);
     }
 
-    if (!m_parents.empty())
+    std::vector<EntityId> retired;
+    for (const auto& [id, version] : m_versions)
+        if (version > UINT16_MAX) retired.push_back(id);
+    std::sort(retired.begin(), retired.end());
+    const auto inactive = m_freeList.size() + retired.size();
+    if (!m_parents.empty() || inactive)
         size += sizeof(uint32_t) * (1 + 2 * m_parents.size());
+    if (inactive) size += sizeof(uint32_t) + inactive * (sizeof(uint32_t) + sizeof(uint16_t));
 
     std::vector<uint8_t> out;
     out.reserve(size);
@@ -303,7 +325,7 @@ std::vector<uint8_t> WorldState::Serialize() const
 
     // Header.
     writeU32(kMagic);
-    writeU16(m_parents.empty() ? kVersion : kHierarchyVersion);
+    writeU16(inactive ? kLifetimeVersion : (m_parents.empty() ? kVersion : kHierarchyVersion));
     writeU32(static_cast<uint32_t>(sortedEntities.size()));
     writeU32(static_cast<uint32_t>(sortedTypes.size()));
 
@@ -339,7 +361,7 @@ std::vector<uint8_t> WorldState::Serialize() const
         }
     }
 
-    if (!m_parents.empty())
+    if (!m_parents.empty() || inactive)
     {
         // both ends are in this save so no process local handles here
         writeU32(static_cast<uint32_t>(m_parents.size()));
@@ -350,6 +372,21 @@ std::vector<uint8_t> WorldState::Serialize() const
                 writeU32(child);
                 writeU32(it->second);
             }
+        }
+    }
+    if (inactive)
+    {
+        // keep the reuse order too or the next spawn can get a different id after loading
+        writeU32(static_cast<uint32_t>(inactive));
+        for (const auto id : m_freeList)
+        {
+            writeU32(id);
+            writeU16(static_cast<EntityVersion>(m_versions.at(id)));
+        }
+        for (const auto id : retired)
+        {
+            writeU32(id);
+            writeU16(0); // a dead id never has generation zero unless it ran out
         }
     }
     return out;
@@ -390,7 +427,7 @@ WorldState WorldState::Deserialize(std::span<const uint8_t> bytes)
         throw std::runtime_error("WorldState::Deserialize: bad magic");
 
     const uint16_t ver = readU16();
-    if (ver != kVersion && ver != kHierarchyVersion)
+    if (ver != kVersion && ver != kHierarchyVersion && ver != kLifetimeVersion)
         throw std::runtime_error("WorldState::Deserialize: unsupported version");
 
     const uint32_t entityCount = readU32();
@@ -434,10 +471,10 @@ WorldState WorldState::Deserialize(std::span<const uint8_t> bytes)
         }
     }
 
-    if (ver == kHierarchyVersion)
+    if (ver >= kHierarchyVersion)
     {
         const auto links = readU32();
-        if (!links || links >= entityCount)
+        if ((!links && ver == kHierarchyVersion) || (links && links >= entityCount))
             throw std::runtime_error("WorldState::Deserialize: invalid hierarchy size");
         for (uint32_t i = 0; i < links; ++i)
         {
@@ -459,9 +496,26 @@ WorldState WorldState::Deserialize(std::span<const uint8_t> bytes)
             if (it != state.m_children.end())
                 reachable.insert(reachable.end(), it->second.begin(), it->second.end());
         }
-        if (reachable.size() != entityCount || offset != bytes.size())
+        if (reachable.size() != entityCount)
             throw std::runtime_error("WorldState::Deserialize: malformed hierarchy");
     }
+    if (ver == kLifetimeVersion)
+    {
+        const auto count = readU32();
+        if (!count || count > (bytes.size() - offset) / 6)
+            throw std::runtime_error("WorldState::Deserialize: invalid inactive entity count");
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const auto id = readU32();
+            const auto next = readU16();
+            if (id == INVALID_ENTITY_ID || state.IsAlive(id) ||
+                !state.m_versions.emplace(id, next ? next : UINT16_MAX + 1u).second)
+                throw std::runtime_error("WorldState::Deserialize: invalid inactive entity");
+            if (next) state.m_freeList.push_back(id);
+        }
+    }
+    if (offset != bytes.size())
+        throw std::runtime_error("WorldState::Deserialize: unexpected trailing bytes");
     return state;
 }
 

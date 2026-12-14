@@ -4,6 +4,7 @@
 /// @file SnapshotContracts.hpp
 /// @brief Data-only replication wire contracts shared by engine and server.
 
+#include <cstddef>
 #include <cstdint>
 
 namespace SagaShared::Replication {
@@ -20,6 +21,15 @@ inline constexpr ComponentMask COMPONENT_CUSTOM_0 = 1ULL << 6;
 inline constexpr ComponentMask COMPONENT_CUSTOM_1 = 1ULL << 7;
 inline constexpr ComponentMask COMPONENT_CUSTOM_2 = 1ULL << 8;
 inline constexpr ComponentMask COMPONENT_CUSTOM_3 = 1ULL << 9;
+
+// Live records with a generation carry two more uint16 fields, generation then count.
+inline constexpr std::uint16_t kEntityImage = 0xFFFD;
+inline constexpr std::uint16_t kEntityPatch = 0xFFFC;
+inline constexpr std::uint16_t kMaxEntityComponents = 128;
+inline constexpr std::uint32_t kFullVersion = 3;
+inline constexpr std::size_t kFullHeaderBytes = 88;
+inline constexpr std::uint32_t kFullEntityLimit = 65536;
+inline constexpr std::uint32_t kFullPayloadLimit = 2 * 1024 * 1024;
 
 struct NetEntityId
 {

@@ -5,7 +5,8 @@
 #include "SagaEngine/Client/Replication/EcsSnapshotApply.h"
 #include "SagaEngine/Client/Replication/DeltaSnapshotWire.h"
 
-#include "SagaEngine/ECS/ComponentSerializerRegistry.h"
+#include "SagaEngine/Replication/EcsSnapshotCodec.h"
+#include "SagaShared/Replication/SnapshotContracts.hpp"
 #include "SagaEngine/Simulation/WorldState.h"
 
 #include "SagaEngine/Core/Log/Log.h"
@@ -22,6 +23,70 @@ namespace SagaEngine::Client::Replication {
 namespace {
 
 constexpr const char* kLogTag = "Replication";
+
+using SagaShared::Replication::kEntityImage;
+using SagaShared::Replication::kEntityPatch;
+namespace Wire = ::SagaEngine::Replication;
+
+struct ImageView
+{
+    ECS::EntityKey key;
+    bool replace = false;
+    std::vector<std::pair<ECS::ComponentTypeId, std::span<const uint8_t>>> components;
+};
+
+bool ReadImage(const uint8_t*& payload, std::size_t& remaining, ImageView& image)
+{
+    if (remaining < 4) return false;
+    uint16_t count = 0;
+    std::memcpy(&image.key.version, payload, 2);
+    std::memcpy(&count, payload + 2, 2);
+    payload += 4;
+    remaining -= 4;
+    if (count > SagaShared::Replication::kMaxEntityComponents) return false;
+    image.components.reserve(count);
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        if (remaining < 4) return false;
+        uint16_t type = 0, length = 0;
+        std::memcpy(&type, payload, 2);
+        std::memcpy(&length, payload + 2, 2);
+        payload += 4;
+        remaining -= 4;
+        if (length == 0 || length > remaining ||
+            (!image.components.empty() && image.components.back().first >= type)) return false;
+        image.components.emplace_back(type, std::span<const uint8_t>{payload, length});
+        payload += length;
+        remaining -= length;
+    }
+    return true;
+}
+
+bool ApplyImage(Simulation::WorldState& world, const AuthorityTable& authority, const ImageView& image)
+{
+    if (image.replace)
+    {
+        if (!world.RestoreEntity(image.key)) return false;
+        const auto signature = world.GetArchetype(world.Resolve(image.key.id));
+        for (auto type : signature->GetComponentTypes())
+        {
+            if (authority.Get(type) == ReplicationAuthority::ClientOnly || !Wire::HasSnapshotCodec(type))
+                continue;
+            if (std::none_of(image.components.begin(), image.components.end(),
+                    [type](const auto& field) { return field.first == type; }))
+                world.RemoveComponentRaw(image.key.id, type);
+        }
+    }
+    else
+    {
+        const auto current = world.Resolve(image.key.id);
+        if (!current.IsValid() || current.version != image.key.version) return false;
+    }
+    for (const auto& [type, bytes] : image.components)
+        if (authority.Get(type) != ReplicationAuthority::ClientOnly &&
+            !Wire::RestoreComponent(world, image.key.id, type, bytes)) return false;
+    return true;
+}
 
 } // namespace
 
@@ -82,8 +147,16 @@ FullSnapshotApplyFn MakeFullSnapshotApplyFn(const AuthorityTable& authority)
             payload += 6;
             remaining -= 6;
 
-            if (!serverEntityIds.insert(entityId).second || !world.EnsureEntity(entityId))
-                return false;
+            if (!serverEntityIds.insert(entityId).second) return false;
+            if (compCount == kEntityImage)
+            {
+                ImageView image{{entityId, 0}, true, {}};
+                if (!ReadImage(payload, remaining, image) || !ApplyImage(world, authority, image))
+                    return false;
+                continue;
+            }
+            if (compCount > SagaShared::Replication::kMaxEntityComponents ||
+                !world.RestoreEntity({entityId, 0})) return false;
 
             for (std::uint16_t c = 0; c < compCount; ++c)
             {
@@ -167,6 +240,8 @@ DeltaSnapshotApplyFn MakeDeltaSnapshotApplyFn(const AuthorityTable& authority)
         const std::uint8_t* payload = delta.payload.data();
         std::size_t remaining = delta.payload.size();
         std::size_t records = 0;
+        std::vector<ImageView> images;
+        std::unordered_set<ECS::EntityId> seen;
 
         while (remaining >= 6)  // Minimum: entityId(4) + componentCount(2).
         {
@@ -178,6 +253,13 @@ DeltaSnapshotApplyFn MakeDeltaSnapshotApplyFn(const AuthorityTable& authority)
             remaining -= 6;
 
             ++records;
+            if (!seen.insert(entityId).second) return false;
+            if (compCount == kEntityImage || compCount == kEntityPatch)
+            {
+                auto& image = images.emplace_back(ImageView{{entityId, 0}, compCount == kEntityImage, {}});
+                if (!ReadImage(payload, remaining, image)) return false;
+                continue;
+            }
             // Tombstone check.
             if (compCount == kWireTombstoneMarker || compCount == kWireVersionedTombstoneMarker)
             {
@@ -196,6 +278,8 @@ DeltaSnapshotApplyFn MakeDeltaSnapshotApplyFn(const AuthorityTable& authority)
                 continue;
             }
 
+            // old packets never carried a generation so only the first occupant can use them
+            if (compCount > kMaxComponentsPerEntity || world.Resolve(entityId).version != 0) return false;
             for (std::uint16_t c = 0; c < compCount; ++c)
             {
                 if (remaining < 4)
@@ -259,6 +343,14 @@ DeltaSnapshotApplyFn MakeDeltaSnapshotApplyFn(const AuthorityTable& authority)
         // Two-step apply: sort → validate → commit.
         if (remaining != 0 || records != delta.dirtyEntityCount)
             return false;
+        if (!images.empty())
+        {
+            return world.TryUpdate([&](Simulation::WorldState& draft) {
+                for (const auto& image : images)
+                    if (!ApplyImage(draft, authority, image)) return false;
+                return journal.Apply(draft) == ValidateResult::Ok;
+            });
+        }
         ValidateResult vr = journal.Apply(world);
         if (vr != ValidateResult::Ok)
         {

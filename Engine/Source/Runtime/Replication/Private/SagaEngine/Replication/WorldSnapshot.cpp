@@ -3,6 +3,8 @@
 /// @brief WorldSnapshotCapture and WorldSnapshotDecoder implementations.
 
 #include "SagaEngine/Replication/WorldSnapshot.h"
+#include "SagaEngine/Replication/DeltaSnapshot.h"
+#include "SagaShared/Replication/SnapshotContracts.hpp"
 #include "SagaEngine/Core/Log/Log.h"
 
 #include <cassert>
@@ -52,6 +54,30 @@ bool ReadLE(const uint8_t* data, std::size_t size, std::size_t& offset, T& out) 
 } // anonymous namespace
 
 // ─── WorldSnapshotCapture ─────────────────────────────────────────────────────
+
+std::vector<uint8_t> DeltaSnapshotBuilder::FinalizeFull() const
+{
+    // file snapshots keep their 72 byte header the client expects the extended one
+    constexpr auto headerSize = SagaShared::Replication::kFullHeaderBytes;
+    static_assert(headerSize >= sizeof(SnapshotFileHeader));
+    if (m_pendingDeltas.size() > SagaShared::Replication::kFullEntityLimit) return {};
+    std::vector<uint8_t> bytes(headerSize);
+    for (const auto& entity : m_pendingDeltas)
+    {
+        if (entity.isTombstone || !entity.isNew ||
+            entity.EstimatedWireBytes() > SagaShared::Replication::kFullPayloadLimit - (bytes.size() - headerSize))
+            return {};
+        WriteEntityDelta(bytes, entity);
+    }
+    SnapshotFileHeader header{};
+    header.version = SagaShared::Replication::kFullVersion;
+    header.serverTick = m_header.serverTick;
+    header.entityCount = static_cast<uint32_t>(m_pendingDeltas.size());
+    header.byteLength = bytes.size() - headerSize;
+    header.payloadCRC32 = ComputeCRC32(bytes.data() + headerSize, header.byteLength);
+    std::memcpy(bytes.data(), &header, sizeof(header));
+    return bytes;
+}
 
 WorldSnapshotCapture::WorldSnapshotCapture(SnapshotSerializeFn        serializeFn,
                                              SnapshotEntityEnumeratorFn enumeratorFn)

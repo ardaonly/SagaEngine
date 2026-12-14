@@ -5,6 +5,7 @@
 #include "SagaEngine/Client/Replication/DeltaSnapshotWire.h"
 
 #include "SagaEngine/Core/Log/Log.h"
+#include "SagaShared/Replication/SnapshotContracts.hpp"
 
 #include <cstring>
 
@@ -161,6 +162,20 @@ DeltaDecodeResult DecodeDeltaWire(
         }
 
         // Sanity check component count.
+        if (compCount == SagaShared::Replication::kEntityImage ||
+            compCount == SagaShared::Replication::kEntityPatch)
+        {
+            if (remaining < 4)
+            {
+                result.error = "DeltaSnapshot: truncated entity generation";
+                return result;
+            }
+            entity.isNew = compCount == SagaShared::Replication::kEntityImage;
+            entity.generation = ReadLE16(payload + bytesConsumed);
+            compCount = ReadLE16(payload + bytesConsumed + 2);
+            bytesConsumed += 4;
+            remaining -= 4;
+        }
         if (compCount > kMaxComponentsPerEntity)
         {
             LOG_WARN(kLogTag,
@@ -172,7 +187,6 @@ DeltaDecodeResult DecodeDeltaWire(
             return result;
         }
 
-        entity.isNew = false;
         entity.components.reserve(compCount);
 
         // Parse per-component records.

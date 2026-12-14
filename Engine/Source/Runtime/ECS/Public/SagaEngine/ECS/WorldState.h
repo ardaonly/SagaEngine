@@ -157,6 +157,9 @@ public:
     [[nodiscard]] bool CanSpawn(EntityKey key) const noexcept;
     [[nodiscard]] bool SpawnEntity(EntityKey key);
 
+    /// Restore an authoritative generation, allowing missed lifetimes but never rewinding.
+    [[nodiscard]] bool RestoreEntity(EntityKey key);
+
     /// Resolve the current occupant of an ID. Returns an empty handle if absent.
     [[nodiscard]] EntityHandle Resolve(EntityId id) const noexcept;
 
@@ -399,6 +402,7 @@ private:
     static constexpr uint32_t kMagic   = 0x47415357u; ///< "WSAG" little-endian.
     static constexpr uint16_t kVersion = 1u;
     static constexpr uint16_t kHierarchyVersion = 2u;
+    static constexpr uint16_t kLifetimeVersion = 3u;
 };
 
 // ─── Template implementations ─────────────────────────────────────────────────

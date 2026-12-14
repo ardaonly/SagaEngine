@@ -76,6 +76,8 @@ struct ClientSession
     ServerTick      lastSentTick      = 0;  ///< Last tick sent to this client (for delta baseline).
     uint64_t        lastSeenEventSeq  = 0;  ///< Last event sequence sent to this client.
     bool            needsFullSnapshot = true; ///< True on connect, false after first snapshot.
+    std::vector<uint8_t> snapshotBytes;        ///< Most recent complete wire packet for transport.
+    bool            snapshotIsDelta = false;
     SimCellId       currentCell{};            ///< Cell the player is currently in.
 };
 
@@ -191,8 +193,7 @@ public:
 
     // ─── Replication ──────────────────────────────────────────────────────────
 
-    /// Send a snapshot or delta to a client.
-    /// Returns true if data was sent.
+    /// Publish a new full snapshot or delta to the session when data changes.
     bool ReplicateToClient(uint64_t sessionId) noexcept;
 
     // ─── Dirty tracking ───────────────────────────────────────────────────────
@@ -203,7 +204,7 @@ public:
     /// Clear dirty state for an entity after successful replication.
     void ClearEntityDirty(EntityId id) noexcept;
 
-    /// Enumerate all entities with their active component masks for snapshot building.
+    /// Enumerate explicitly marked component masks for legacy callers.
     [[nodiscard]] std::vector<std::pair<uint32_t, ComponentMask>>
         EnumerateEntities() const noexcept;
 
@@ -247,13 +248,7 @@ private:
 
     // ─── Replication helpers ───────────────────────────────────────────────────
 
-    /// Build and send a full world snapshot to a client.
-    bool SendFullSnapshot(ClientSession* session,
-                          const std::vector<RelevanceResult>& relevant) noexcept;
-
-    /// Build and send a delta snapshot to a client.
-    bool SendDelta(ClientSession* session,
-                   const std::vector<RelevanceResult>& relevant) noexcept;
+    bool BuildSnapshot(ClientSession& session, std::vector<EntityId> entities);
 
     /// Compute squared distance between two entities (for interest filtering).
     [[nodiscard]] float GetEntityDistanceSq(EntityId a, EntityId b) const noexcept;
@@ -261,11 +256,6 @@ private:
     /// Filter relevant entities by distance threshold.
     [[nodiscard]] std::vector<uint32_t> FilterByDistance(
         EntityId source, const std::vector<RelevanceResult>& relevant) const noexcept;
-
-    /// Gather component data for one entity into the snapshot builder.
-    void SerializeEntityComponents(uint32_t entityId, ComponentMask activeMask,
-                                    uint8_t* outBuf, std::size_t capacity,
-                                    uint32_t& outDataSize) const noexcept;
 
     // ─── Cell coord packing ────────────────────────────────────────────────────
 

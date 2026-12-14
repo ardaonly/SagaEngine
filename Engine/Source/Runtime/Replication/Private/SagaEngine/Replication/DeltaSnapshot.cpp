@@ -5,6 +5,7 @@
 #include "SagaEngine/Replication/DeltaSnapshot.h"
 #include "SagaEngine/Core/Log/Log.h"
 
+#include "SagaShared/Replication/SnapshotContracts.hpp"
 #include <cassert>
 #include <cstring>
 
@@ -107,6 +108,11 @@ void DeltaSnapshotBuilder::WriteEntityDelta(std::vector<uint8_t>& buf,
         return;
     }
 
+    if (delta.HasGeneration())
+    {
+        WriteLE(buf, delta.isNew ? SagaShared::Replication::kEntityImage : SagaShared::Replication::kEntityPatch);
+        WriteLE(buf, delta.generation);
+    }
     WriteLE(buf, static_cast<uint16_t>(delta.components.size()));
 
     for (const auto& comp : delta.components)
@@ -233,6 +239,15 @@ bool DeltaSnapshotDecoder::Decode(const uint8_t* data, std::size_t size)
             continue;
         }
 
+        if (componentCount == SagaShared::Replication::kEntityImage ||
+            componentCount == SagaShared::Replication::kEntityPatch)
+        {
+            delta.isNew = componentCount == SagaShared::Replication::kEntityImage;
+            delta.versioned = true;
+            if (!ReadLE(data, size, offset, delta.generation) ||
+                !ReadLE(data, size, offset, componentCount)) return false;
+        }
+        if (componentCount > SagaShared::Replication::kMaxEntityComponents) return false;
         delta.components.reserve(componentCount);
 
         for (uint16_t c = 0; c < componentCount; ++c)

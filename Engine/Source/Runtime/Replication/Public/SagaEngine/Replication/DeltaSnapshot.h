@@ -8,7 +8,8 @@
 ///          the world from its ACKed baseline to the current server state.
 ///
 /// Wire format per entity in a DeltaSnapshot packet:
-///   [entityId:4][componentCount:2]
+///   Legacy [entityId:4][componentCount:2]
+///   ECS [entityId:4][image 0xFFFD or patch 0xFFFC:2][generation:2][componentCount:2]
 ///   For each component:
 ///     [componentTypeId:2][dataLength:2][data:N]
 ///
@@ -55,15 +56,18 @@ struct EntityDelta
 {
     EntityId                    entityId{0};
     bool                        isTombstone{false};
-    bool                        isNew{false};
+    bool                        isNew{false}; ///< Replace the replicated component set for this lifetime.
     std::vector<ComponentData>  components;
     ECS::EntityVersion          generation{0};
+    bool                        versioned{false};  ///< Explicit generation zero on a patch.
+
+    [[nodiscard]] bool HasGeneration() const noexcept { return isNew || versioned || generation != 0; }
 
     [[nodiscard]] std::size_t EstimatedWireBytes() const noexcept
     {
         if (isTombstone)
             return generation == 0 ? 6 : 8;
-        std::size_t total = 6; // entityId(4) + componentCount(2)
+        std::size_t total = HasGeneration() ? 10 : 6; // entityId(4) + componentCount(2)
         for (const auto& c : components)
             total += 4 + c.bytes.size(); // typeId(2) + len(2) + data
         return total;
@@ -115,6 +119,9 @@ public:
 
     /// Finalise and return MTU-split chunks. Each chunk carries a full header.
     [[nodiscard]] std::vector<std::vector<uint8_t>> Finalize();
+
+    /// Encode the same entity images in a complete v3 client snapshot.
+    [[nodiscard]] std::vector<uint8_t> FinalizeFull() const;
 
     void Reset();
 

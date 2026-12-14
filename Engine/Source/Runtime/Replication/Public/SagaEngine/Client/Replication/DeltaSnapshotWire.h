@@ -21,6 +21,7 @@
 
 #include "SagaEngine/Client/Replication/SnapshotApplyPipeline.h"
 
+#include "SagaShared/Replication/SnapshotContracts.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -36,7 +37,7 @@ inline constexpr std::uint32_t kDeltaWireVersion = 1;
 inline constexpr std::uint32_t kMaxDeltaEntities = 65536;
 
 /// Maximum component count per entity (sanity limit).
-inline constexpr std::uint32_t kMaxComponentsPerEntity = 128;
+inline constexpr std::uint32_t kMaxComponentsPerEntity = SagaShared::Replication::kMaxEntityComponents;
 
 /// Maximum payload bytes per delta (256 KiB).
 inline constexpr std::uint32_t kMaxDeltaPayloadBytes = 256 * 1024;

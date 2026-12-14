@@ -344,6 +344,54 @@ TEST(EcsMutationTests, SparseImportsAndRetiredGenerationsLeaveLocalIdsAvailable)
     EXPECT_EQ(world.CreateEntity().id, 4u);
 }
 
+TEST(EcsMutationTests, SavesRetiredIdsAndNextGenerationsInReuseOrder)
+{
+    ECS::WorldState world;
+    const auto a = world.CreateEntity();
+    const auto b = world.CreateEntity();
+    world.DestroyEntity(a.id);
+    world.DestroyEntity(b.id);
+    ASSERT_TRUE(world.SpawnEntity({3, UINT16_MAX}));
+    world.DestroyEntity(3);
+    auto bytes = world.Serialize();
+    auto restored = ECS::WorldState::Deserialize(bytes);
+    EXPECT_EQ(restored.Serialize(), bytes);
+    EXPECT_FALSE(restored.RestoreEntity({a.id, 0}));
+    EXPECT_FALSE(restored.RestoreEntity({3, UINT16_MAX}));
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto next = world.CreateEntity();
+        const auto loaded = restored.CreateEntity();
+        EXPECT_EQ(loaded.id, next.id);
+        EXPECT_EQ(loaded.version, next.version);
+        EXPECT_NE(loaded.id, 3u);
+    }
+    bytes.pop_back();
+    EXPECT_THROW((void)ECS::WorldState::Deserialize(bytes), std::runtime_error);
+}
+
+TEST(EcsMutationTests, OldWritesAndStaleImagesCannotTouchRecycledIds)
+{
+    RegisterHealth();
+    ECS::WorldState world;
+    const auto old = world.CreateEntity();
+    ASSERT_TRUE(world.DestroyEntity(old));
+    const auto next = world.CreateEntity();
+    world.AddComponent<Health>(next, {100});
+    AuthorityTable table;
+    table.Register(HealthId, ReplicationAuthority::ServerOwned);
+    DecodedDeltaSnapshot legacy;
+    legacy.dirtyEntityCount = 1;
+    AppendHealth(legacy.payload, old.id, 12);
+    EXPECT_FALSE(MakeDeltaSnapshotApplyFn(table)(world, legacy));
+    EXPECT_FALSE(world.RestoreEntity({next.id, old.version}));
+    EXPECT_EQ(world.GetComponent<Health>(next)->value, 100u);
+    ASSERT_TRUE(world.RestoreEntity({next.id, 402}));
+    EXPECT_FALSE(world.IsValid(next));
+    EXPECT_EQ(world.Resolve(next.id).version, 402);
+    EXPECT_FALSE(world.HasComponent<Health>(next.id));
+}
+
 TEST(EcsMutationTests, BothDeltaHeadersPreserveDespawnGenerationEndToEnd)
 {
     for (const auto schema : {0u, 1u})

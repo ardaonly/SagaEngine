@@ -21,6 +21,7 @@
 
 #include "SagaEngine/Client/Replication/SnapshotApplyPipeline.h"
 
+#include "SagaShared/Replication/SnapshotContracts.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -33,16 +34,16 @@ namespace SagaEngine::Client::Replication {
 inline constexpr std::uint32_t kSnapshotMagic = 0x53475357u;
 
 /// Snapshot wire version.
-inline constexpr std::uint32_t kSnapshotWireVersion = 3;
+inline constexpr std::uint32_t kSnapshotWireVersion = SagaShared::Replication::kFullVersion;
 
 /// Extended header size (88 bytes with schema + protocol version).
-inline constexpr std::size_t kExtendedHeaderSize = 88;
+inline constexpr std::size_t kExtendedHeaderSize = SagaShared::Replication::kFullHeaderBytes;
 
 /// Maximum entity count per snapshot (sanity limit).
-inline constexpr std::uint32_t kMaxSnapshotEntities = 65536;
+inline constexpr std::uint32_t kMaxSnapshotEntities = SagaShared::Replication::kFullEntityLimit;
 
 /// Maximum payload bytes per snapshot (2 MiB — full world state).
-inline constexpr std::uint32_t kMaxSnapshotPayloadBytes = 2 * 1024 * 1024;
+inline constexpr std::uint32_t kMaxSnapshotPayloadBytes = SagaShared::Replication::kFullPayloadLimit;
 
 // ─── Decoded snapshot entity ───────────────────────────────────────────────
 
@@ -58,6 +59,7 @@ struct SnapshotEntityRecord
         std::uint16_t   dataLen = 0;
     };
     std::vector<ComponentRef> components;
+    std::uint16_t generation = 0;
 };
 
 // ─── Decoded world snapshot ────────────────────────────────────────────────

@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file EcsSnapshotCodec.h
+/// @brief Capture and restore replicated ECS component values.
+
+#pragma once
+
+#include "SagaEngine/ECS/WorldState.h"
+#include "SagaEngine/Replication/DeltaSnapshot.h"
+
+namespace SagaEngine::Replication {
+
+/// Components without a wire representation stay local.
+[[nodiscard]] bool HasSnapshotCodec(ECS::ComponentTypeId type);
+[[nodiscard]] bool CaptureEntity(const ECS::WorldState& world, ECS::EntityHandle handle, EntityDelta& image);
+[[nodiscard]] bool RestoreComponent(ECS::WorldState& world, ECS::EntityId entity,
+                                    ECS::ComponentTypeId type, std::span<const uint8_t> bytes);
+
+} // namespace SagaEngine::Replication

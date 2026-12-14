@@ -278,7 +278,7 @@ bool EventStream::LoadFromFile() noexcept
     HANDLE h = CreateFileA(
         m_filePath,
         GENERIC_READ,
-        FILE_SHARE_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, // Open keeps the append handle alive
         nullptr,
         OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL,

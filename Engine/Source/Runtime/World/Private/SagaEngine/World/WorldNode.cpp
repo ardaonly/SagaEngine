@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file WorldNode.cpp
-/// @brief World Kernel node implementation — server process with full replication.
-///
-/// Layer  : SagaEngine / World
-/// Purpose: Local simulation implementation of WorldNode used to exercise
-///          process.  Owns SimCells, DomainScheduler, EventStream, RelevanceGraph,
-///          client sessions, and the currently evidenced replication boundaries:
-///            - Full snapshot generation for client connect / stale baseline
-///            - Incremental delta generation for dirty entities
-///            - Distance-based interest management
-///            - Bandwidth-aware snapshot delivery
-///            - Client state tracking with ACK validation
+/// @brief World simulation, relevance and per-session ECS snapshot generation.
 
 #include "SagaEngine/World/WorldNode.h"
 #include "SagaEngine/Core/Time/Time.h"
 #include "SagaEngine/Core/Log/Log.h"
 #include "SagaEngine/Math/Vec3.h"
-#include "SagaEngine/Replication/SnapshotBuilder.h"
+#include "SagaEngine/Replication/EcsSnapshotCodec.h"
+#include "SagaEngine/ECS/Components/TransformComponent.h"
 
 #include <algorithm>
+#include <map>
 #include <chrono>
 #include <cfloat>
-#include <cstring>
+#include <exception>
 
 namespace SagaEngine::World {
 
@@ -31,23 +23,13 @@ static constexpr const char* kTag = "WorldNode";
 
 // ─── Bandwidth constants ────────────────────────────────────────────────────
 
-/// Maximum bytes per snapshot payload (MTU-safe cap).
-static constexpr std::size_t kMaxSnapshotPayloadBytes = 1200;
-
-/// Maximum entities per snapshot to avoid flooding slow links.
-static constexpr uint32_t kMaxEntitiesPerSnapshot = 64;
-
 /// Distance threshold for spatial interest (world units).
 static constexpr float kSpatialInterestRadius = 128.0f;
 
 struct WorldNode::SnapshotBuildState
 {
-    explicit SnapshotBuildState(std::size_t initialPoolCapacity)
-        : builder(initialPoolCapacity)
-    {
-    }
-
-    SagaEngine::Replication::SnapshotBuilder builder;
+    using Baseline = std::map<EntityId, Replication::EntityDelta>;
+    std::unordered_map<uint64_t, Baseline> clients;
 };
 
 WorldNode::WorldNode() = default;
@@ -71,8 +53,7 @@ bool WorldNode::Init(const WorldNodeConfig& config) noexcept
     RegisterDomain(SimDomainType::Ecology,  "Ecology",   0);  // Event-driven
     RegisterDomain(SimDomainType::Narrative,"Narrative",  0);  // Event-driven
 
-    // Pre-allocate snapshot builder pool.
-    m_snapshotBuilder = std::make_unique<SnapshotBuildState>(65536);
+    m_snapshotBuilder = std::make_unique<SnapshotBuildState>();
 
     LOG_INFO(kTag, "WorldNode '%s' initialized. Tick rate: %.0f Hz, max clients: %u",
              m_config.nodeId.c_str(), m_config.worldTickHz, m_config.maxClients);
@@ -178,7 +159,11 @@ void WorldNode::RemoveCell(SimCellId id) noexcept
     if (it != m_cells.end())
     {
         for (EntityId eid : it->second.Entities())
+        {
             m_entityCells.erase(eid);
+            m_entityDirtyStates.erase(eid);
+        }
+        m_stats.entitiesTotal = m_entityCells.size();
 
         m_cells.erase(it);
         m_stats.cellsActive = m_cells.size();
@@ -219,6 +204,7 @@ void WorldNode::DespawnEntity(EntityId id) noexcept
         cell->RemoveEntity(id);
 
     m_entityCells.erase(it);
+    m_entityDirtyStates.erase(id);
     m_stats.entitiesTotal = m_entityCells.size();
 
     WorldEvent evt;
@@ -300,6 +286,7 @@ void WorldNode::RemoveClientSession(uint64_t sessionId) noexcept
             duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
         m_eventStream.Append(std::move(evt));
 
+        if (m_snapshotBuilder) m_snapshotBuilder->clients.erase(sessionId);
         m_clients.erase(it);
         m_stats.clientsConnected = m_clients.size();
     }
@@ -317,28 +304,16 @@ bool WorldNode::ReplicateToClient(uint64_t sessionId) noexcept
     if (!session)
         return false;
 
-    // Find the player entity for interest management.
-    const EntityId playerEntity = session->controlledEntity;
-    if (playerEntity == 0)
+    const auto player = session->controlledEntity;
+    if (!m_snapshotBuilder || player == ECS::INVALID_ENTITY_ID) return false;
+    try
     {
-        LOG_WARN(kTag, "Session %llu has no controlled entity, skipping replication",
-                 static_cast<unsigned long long>(sessionId));
-        return false;
+        return BuildSnapshot(*session, FilterByDistance(player, m_relevanceGraph.Query(player, 0.01f)));
     }
-
-    // Build relevance set: entities the player cares about.
-    const auto relevantEntities = m_relevanceGraph.Query(playerEntity, 0.01f);
-    if (relevantEntities.empty() && !session->needsFullSnapshot)
+    catch (const std::exception& error)
+    {
+        LOG_ERROR(kTag, "Snapshot failed: %s", error.what());
         return false;
-
-    // Decide: full snapshot or delta?
-    if (session->needsFullSnapshot)
-    {
-        return SendFullSnapshot(session, relevantEntities);
-    }
-    else
-    {
-        return SendDelta(session, relevantEntities);
     }
 }
 
@@ -495,282 +470,107 @@ void WorldNode::FlushEvents() noexcept
 
 // ─── Full snapshot generation ───────────────────────────────────────────────
 
-/// Build a complete world snapshot for a client (initial connect / stale baseline).
-///
-/// Wire format:
-///   [WorldSnapshotHeader: 32 bytes]
-///     magic | version | sequenceNumber | timestamp | entityCount | payloadSize | checksum
-///   [Per Entity:]
-///     entityId(4) | generation(4) | componentMask(8) | dataSize(4)
-///     [component data: dataSize bytes]
-///
-/// The snapshot includes all entities within the client's relevance graph,
-/// filtered by spatial distance to respect interest management.
-///
-/// @param session    Client session receiving the snapshot.
-/// @param relevant   Entities from the relevance graph query.
-/// @return true if snapshot was built and (conceptually) sent.
-bool WorldNode::SendFullSnapshot(ClientSession* session,
-                                  const std::vector<RelevanceResult>& relevant) noexcept
+bool WorldNode::BuildSnapshot(ClientSession& session, std::vector<EntityId> entities)
 {
-    if (!session)
-        return false;
+    auto& previous = m_snapshotBuilder->clients[session.sessionId];
+    SnapshotBuildState::Baseline current;
+    const auto tick = std::max(m_worldTick, session.lastSentTick + 1);
+    Replication::DeltaSnapshotBuilder builder;
+    builder.BeginSnapshot(session.sessionId, tick, tick, session.lastSentTick);
+    bool full = session.needsFullSnapshot;
+    std::sort(entities.begin(), entities.end());
+    entities.erase(std::unique(entities.begin(), entities.end()), entities.end());
 
-    // Filter entities by spatial distance.
-    const auto entityIds = FilterByDistance(session->controlledEntity, relevant);
-    if (entityIds.empty())
+    // each client saw a different last tick so one send cant clear changes for everyone
+    for (const auto id : entities)
     {
-        LOG_WARN(kTag, "Session %llu: no relevant entities within interest radius",
-                 static_cast<unsigned long long>(session->sessionId));
-        session->needsFullSnapshot = false;  // Don't retry empty snapshots.
-        return false;
+        const auto handle = m_world.Resolve(id);
+        if (!handle.IsValid() || !m_entityCells.contains(id)) continue;
+        Replication::EntityDelta image;
+        if (!Replication::CaptureEntity(m_world, handle, image)) return false;
+        const auto old = previous.find(id);
+        if (image.components.empty() && old == previous.end()) continue;
+        current.emplace(id, std::move(image));
     }
 
-    // Clamp entity count to avoid flooding slow links.
-    const uint32_t maxEntities = std::min(static_cast<uint32_t>(entityIds.size()),
-                                          kMaxEntitiesPerSnapshot);
-
-    // Begin snapshot construction.
-    const uint32_t seqNumber = static_cast<uint32_t>(m_worldTick & 0xFFFFFFFF);
-    const uint32_t timestamp = static_cast<uint32_t>(
-        duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
-
-    m_snapshotBuilder->builder.beginSnapshot(seqNumber, timestamp);
-
-    // Serialize each relevant entity.
-    std::vector<uint8_t> componentBuffer(4096);  // Reused buffer per entity.
-
-    uint32_t serializedEntities = 0;
-    for (uint32_t i = 0; i < maxEntities; ++i)
+    if (!full)
     {
-        const uint32_t entityId = entityIds[i];
-        const auto it = m_entityDirtyStates.find(entityId);
-        if (it == m_entityDirtyStates.end())
-            continue;  // Entity not in dirty tracking (may have been despawned).
-
-        const auto& dirtyState = it->second;
-        if (dirtyState.activeComponents == 0)
-            continue;  // Entity has no replicated components.
-
-        // For full snapshot, all active components are included.
-        uint32_t dataSize = 0;
-        SerializeEntityComponents(entityId, dirtyState.activeComponents,
-                                  componentBuffer.data(), componentBuffer.size(),
-                                  dataSize);
-
-        if (dataSize > 0)
+        for (const auto& [id, old] : previous)
         {
-            // Generation is derived from the entity ID's high bits (version tracking).
-            const uint32_t generation = (entityId >> 24) & 0xFF;
-            m_snapshotBuilder->builder.addEntity(entityId & 0x00FFFFFF, generation,
-                                        dirtyState.activeComponents,
-                                        componentBuffer.data(), dataSize);
-            ++serializedEntities;
+            if (current.contains(id)) continue;
+            const auto handle = m_world.Resolve(id);
+            if (!handle.IsValid() || !m_entityCells.contains(id) || handle.version != old.generation)
+                builder.AddTombstone(id, old.generation);
+            else
+            {
+                // leaving interest isnt a despawn the same id can come back
+                auto& hidden = current[id];
+                hidden.entityId = id;
+                hidden.generation = old.generation;
+                hidden.isNew = true;
+            }
+        }
+        for (const auto& [id, image] : current)
+        {
+            const auto old = previous.find(id);
+            if (old == previous.end() || old->second.generation != image.generation ||
+                !std::equal(image.components.begin(), image.components.end(),
+                            old->second.components.begin(), old->second.components.end(),
+                            [](const auto& a, const auto& b) { return a.typeId == b.typeId; }))
+            {
+                builder.AddEntity(image);
+                continue;
+            }
+            Replication::EntityDelta patch;
+            patch.entityId = id;
+            patch.generation = image.generation;
+            patch.versioned = true;
+            for (std::size_t i = 0; i < image.components.size(); ++i)
+                if (image.components[i].bytes != old->second.components[i].bytes)
+                    patch.components.push_back(image.components[i]);
+            if (!patch.components.empty()) builder.AddEntity(patch);
         }
     }
 
-    if (serializedEntities == 0)
+    std::vector<uint8_t> packet;
+    if (!full)
     {
-        LOG_WARN(kTag,
-                 "Session %llu: snapshot suppressed because no component serializer is available",
-                 static_cast<unsigned long long>(session->sessionId));
-        return false;
+        auto chunks = builder.Finalize();
+        if (chunks.empty()) return false;
+        // the apply pipeline accepts one packet per tick
+        if (chunks.size() == 1 && chunks.front().size() <= Replication::kMaxSnapshotBytes)
+            packet = std::move(chunks.front());
+        else
+            full = true;
+    }
+    if (full)
+    {
+        if (current.empty() && previous.empty()) return false;
+        builder.BeginSnapshot(session.sessionId, tick, tick, 0);
+        for (const auto& [id, image] : current) builder.AddEntity(image);
+        packet = builder.FinalizeFull();
+        if (packet.empty()) return false;
     }
 
-    // Finalize snapshot (caller would normally send this over the network).
-    uint8_t* snapshotData = m_snapshotBuilder->builder.finalize();
-    if (!snapshotData)
-    {
-        LOG_ERROR(kTag, "Session %llu: snapshot finalization failed",
-                  static_cast<unsigned long long>(session->sessionId));
-        return false;
-    }
-
-    // Update client session state.
-    session->needsFullSnapshot = false;
-    session->lastSentTick = static_cast<ServerTick>(m_worldTick);
-    session->lastSeenEventSeq = m_eventStream.LastSequence();
-    m_stats.snapshotsSent++;
-
-    // This local harness only builds the snapshot. Network delivery is outside
-    // the evidenced WorldNode contract.
-
-    LOG_DEBUG(kTag, "Session %llu: full snapshot sent (tick %llu, %u entities)",
-              static_cast<unsigned long long>(session->sessionId),
-              static_cast<unsigned long long>(m_worldTick),
-              maxEntities);
-
+    previous.swap(current);
+    session.snapshotBytes = std::move(packet);
+    session.snapshotIsDelta = !full;
+    session.needsFullSnapshot = false;
+    session.lastSentTick = tick;
+    if (full) ++m_stats.snapshotsSent;
+    else ++m_stats.deltasSent;
     return true;
 }
 
-// ─── Delta snapshot generation ──────────────────────────────────────────────
-
-/// Build an incremental delta for a client (only dirty entities since ACK).
-///
-/// Wire format:
-///   [DeltaSnapshotHeader: 32 bytes]
-///     sequenceNumber | baseSequenceNumber | entityCount | payloadSize | checksum | flags
-///   [Per Entity:]
-///     entityId(4) | generation(4) | componentMask(8) | dirtyMask(8) |
-///     dataSize(4) | deleted(1) | padding(3)
-///     [component data: dataSize bytes]
-///
-/// The delta only includes entities that have changed since the client's
-/// last acknowledged tick, filtered by relevance and spatial distance.
-///
-/// @param session    Client session receiving the delta.
-/// @param relevant   Entities from the relevance graph query.
-/// @return true if delta was built and sent, false if no dirty entities.
-bool WorldNode::SendDelta(ClientSession* session,
-                           const std::vector<RelevanceResult>& relevant) noexcept
-{
-    if (!session)
-        return false;
-
-    // Filter entities by spatial distance.
-    const auto entityIds = FilterByDistance(session->controlledEntity, relevant);
-    if (entityIds.empty())
-        return false;  // Nothing relevant to send.
-
-    // Begin delta construction.
-    const uint32_t seqNumber = static_cast<uint32_t>(m_worldTick & 0xFFFFFFFF);
-    const uint32_t baseSeqNumber = static_cast<uint32_t>(session->lastAckedTick & 0xFFFFFFFF);
-    const uint32_t timestamp = static_cast<uint32_t>(
-        duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
-
-    m_snapshotBuilder->builder.beginSnapshot(seqNumber, timestamp);
-
-    // Only include dirty entities that the client hasn't seen yet.
-    uint32_t dirtyCount = 0;
-    std::vector<uint8_t> componentBuffer(4096);
-
-    for (const uint32_t entityId : entityIds)
-    {
-        auto it = m_entityDirtyStates.find(entityId);
-        if (it == m_entityDirtyStates.end())
-            continue;
-
-        const auto& dirtyState = it->second;
-
-        // Skip if nothing has changed since client's last ACK.
-        if (dirtyState.dirtyComponents == 0 && !dirtyState.deleted)
-            continue;
-
-        // Skip if entity was last updated before client's baseline.
-        if (dirtyState.lastUpdateTick <= session->lastAckedTick && !dirtyState.deleted)
-            continue;
-
-        uint32_t dataSize = 0;
-        const ComponentMask maskToSend = dirtyState.dirtyComponents != 0
-                                             ? dirtyState.dirtyComponents
-                                             : dirtyState.activeComponents;
-
-        SerializeEntityComponents(entityId, maskToSend,
-                                  componentBuffer.data(), componentBuffer.size(),
-                                  dataSize);
-
-        if (dirtyState.deleted)
-        {
-            const uint32_t generation = (entityId >> 24) & 0xFF;
-            m_snapshotBuilder->builder.markEntityDeleted(entityId & 0x00FFFFFF, generation);
-            dirtyCount++;
-        }
-        else if (dataSize > 0)
-        {
-            const uint32_t generation = (entityId >> 24) & 0xFF;
-            m_snapshotBuilder->builder.addEntity(entityId & 0x00FFFFFF, generation,
-                                        dirtyState.activeComponents,
-                                        componentBuffer.data(), dataSize);
-            dirtyCount++;
-        }
-
-        // Bandwidth cap: stop if we've hit the per-snapshot entity limit.
-        if (dirtyCount >= kMaxEntitiesPerSnapshot)
-        {
-            LOG_WARN(kTag, "Session %llu: delta capped at %u entities (more dirty entities pending)",
-                     static_cast<unsigned long long>(session->sessionId),
-                     kMaxEntitiesPerSnapshot);
-            break;
-        }
-    }
-
-    // No dirty entities to send.
-    if (dirtyCount == 0)
-        return false;
-
-    // Build delta payload.
-    uint8_t* deltaData = m_snapshotBuilder->builder.buildDelta(baseSeqNumber);
-    if (!deltaData)
-    {
-        LOG_ERROR(kTag, "Session %llu: delta build failed (base tick %llu)",
-                  static_cast<unsigned long long>(session->sessionId),
-                  static_cast<unsigned long long>(session->lastAckedTick));
-        return false;
-    }
-
-    // Update client session state.
-    session->lastSentTick = static_cast<ServerTick>(m_worldTick);
-    session->lastSeenEventSeq = m_eventStream.LastSequence();
-    m_stats.deltasSent++;
-
-    // Clear dirty state for entities we just sent (they're no longer "dirty" for this client).
-    // NOTE: In production, this happens after client ACK, not on send.
-    // For now, we clear optimistically; production should track per-client dirty masks.
-    for (const auto& [eid, _] : m_entityDirtyStates)
-    {
-        auto it = m_entityDirtyStates.find(eid);
-        if (it != m_entityDirtyStates.end() && it->second.dirtyComponents != 0)
-        {
-            // Only clear if we included this entity in the delta.
-            // Simplified: clear all dirty states after delta send.
-            it->second.dirtyComponents = 0;
-        }
-    }
-
-    LOG_DEBUG(kTag, "Session %llu: delta sent (tick %llu, base %llu, %u dirty entities)",
-              static_cast<unsigned long long>(session->sessionId),
-              static_cast<unsigned long long>(m_worldTick),
-              static_cast<unsigned long long>(session->lastAckedTick),
-              dirtyCount);
-
-    return true;
-}
-
-// ─── Entity distance computation ────────────────────────────────────────────
-
-/// Compute squared distance between two entities using their Transform components.
-///
-/// Assumes entities have a Transform component with position (x, y, z).
-/// Returns FLT_MAX if either entity's position cannot be determined.
-///
-/// @param a  First entity ID.
-/// @param b  Second entity ID.
-/// @return Squared distance in world units, or FLT_MAX if unknown.
 float WorldNode::GetEntityDistanceSq(EntityId a, EntityId b) const noexcept
 {
-    // In production, this reads from the Transform component storage.
-    // For the vertical slice, we use the RelevanceGraph's weight as a proxy
-    // for spatial proximity (since the graph already encodes distance edges).
-    //
-    // Production implementation:
-    //   const auto* ta = m_world.GetComponent<Transform>(a);
-    //   const auto* tb = m_world.GetComponent<Transform>(b);
-    //   if (!ta || !tb) return FLT_MAX;
-    //   const float dx = ta->position.x - tb->position.x;
-    //   const float dz = ta->position.z - tb->position.z;
-    //   return dx * dx + dz * dz;
-    //
-    // For now: return the inverse of the relevance weight as a distance proxy.
-    const float weight = m_relevanceGraph.GetWeight(a, b);
-    if (weight <= 0.0f)
-        return FLT_MAX;  // Not relevant = effectively infinite distance.
-
-    // Convert weight (0–1) to squared distance: weight 1.0 = 0 distance, 0.0 = max distance.
-    const float normalizedDistSq = (1.0f - weight) * kSpatialInterestRadius * kSpatialInterestRadius;
-    return normalizedDistSq;
+    const auto from = m_world.WorldTransform(m_world.Resolve(a));
+    const auto to = m_world.WorldTransform(m_world.Resolve(b));
+    if (!from || !to || !m_world.HasComponent<ECS::TransformComponent>(a) ||
+        !m_world.HasComponent<ECS::TransformComponent>(b)) return FLT_MAX;
+    const auto offset = from->position - to->position;
+    return offset.x * offset.x + offset.z * offset.z;
 }
-
-// ─── Spatial interest filtering ─────────────────────────────────────────────
 
 /// Filter a relevance result set by distance from the source entity.
 ///
@@ -809,43 +609,7 @@ std::vector<uint32_t> WorldNode::FilterByDistance(
 
 // ─── Entity component serialization ─────────────────────────────────────────
 
-/// Serialize an entity's active components into a contiguous binary buffer.
-///
-/// Component layout in buffer:
-///   [componentTypeId(2) | dataSize(2) | data(N)] × N components
-///
-/// The buffer is consumed by the SnapshotBuilder to produce the wire format.
-///
-/// @param entityId       Entity whose components are being serialized.
-/// @param activeMask     Bitmask of active component types for this entity.
-/// @param outBuf         Output buffer to write into.
-/// @param capacity       Buffer size in bytes.
-/// @param outDataSize    Returns the total bytes written.
-void WorldNode::SerializeEntityComponents(uint32_t entityId, ComponentMask activeMask,
-                                           uint8_t* outBuf, std::size_t capacity,
-                                           uint32_t& outDataSize) const noexcept
-{
-    outDataSize = 0;
-    if (!outBuf || capacity == 0 || activeMask == 0)
-        return;
-
-    // No serializer is wired to WorldNode yet. Emitting zero-filled component
-    // payloads would create apparently valid but corrupt snapshots, so this
-    // boundary deliberately produces no data until a real serializer is supplied.
-    (void)entityId;
-}
-
-// ─── Dirty entity tracking ──────────────────────────────────────────────────
-
-/// Mark an entity's components as dirty for replication.
-///
-/// Dirty tracking is the foundation of delta snapshots.  When a component
-/// changes (via system simulation or client input), the corresponding bit
-/// in the entity's dirtyComponents mask is set.  The next replication cycle
-/// will include only those dirty components in the delta.
-///
-/// @param id     Entity ID to mark dirty.
-/// @param mask   Bitmask of component types that changed.
+// legacy mask users can still mark components here each session compares its own bytes
 void WorldNode::MarkEntityDirty(EntityId id, ComponentMask mask) noexcept
 {
     auto& dirtyState = m_entityDirtyStates[id];
@@ -855,12 +619,6 @@ void WorldNode::MarkEntityDirty(EntityId id, ComponentMask mask) noexcept
     dirtyState.deleted = false;
 }
 
-/// Clear dirty state for an entity after successful replication.
-///
-/// In production, this is called only after the client ACKs the delta.
-/// For now, it's called immediately after SendDelta (optimistic clearing).
-///
-/// @param id  Entity ID to clear.
 void WorldNode::ClearEntityDirty(EntityId id) noexcept
 {
     auto it = m_entityDirtyStates.find(id);
@@ -870,11 +628,6 @@ void WorldNode::ClearEntityDirty(EntityId id) noexcept
     }
 }
 
-/// Enumerate all entities with their active component masks for snapshot building.
-///
-/// Used by the SnapshotBuilder's EntityEnumeratorFn to iterate all replicated entities.
-///
-/// @return Vector of (entityId, activeComponentMask) pairs.
 std::vector<std::pair<uint32_t, ComponentMask>>
     WorldNode::EnumerateEntities() const noexcept
 {

@@ -5,6 +5,7 @@
 #include "SagaEngine/Client/Replication/WorldSnapshotWire.h"
 
 #include "SagaEngine/Core/Log/Log.h"
+#include "SagaShared/Replication/SnapshotContracts.hpp"
 
 #include <cstring>
 
@@ -70,7 +71,7 @@ SnapshotDecodeResult DecodeSnapshotWire(
     SnapshotDecodeResult result;
 
     // Bounds check: minimum header size.
-    if (size < kExtendedHeaderSize)
+    if (!data || size < kExtendedHeaderSize)
     {
         result.error = "WorldSnapshot: payload too small for extended header";
         return result;
@@ -172,6 +173,22 @@ SnapshotDecodeResult DecodeSnapshotWire(
 
         SnapshotEntityRecord entity;
         entity.entityId = entityId;
+        if (compCount == SagaShared::Replication::kEntityImage)
+        {
+            if (payloadSize - bytesConsumed < 4)
+            {
+                result.error = "WorldSnapshot: truncated entity generation";
+                return result;
+            }
+            entity.generation = ReadLE16(payload + bytesConsumed);
+            compCount = ReadLE16(payload + bytesConsumed + 2);
+            bytesConsumed += 4;
+        }
+        if (compCount > SagaShared::Replication::kMaxEntityComponents)
+        {
+            result.error = "WorldSnapshot: invalid component count";
+            return result;
+        }
         entity.components.reserve(compCount);
 
         for (std::uint16_t c = 0; c < compCount; ++c)
@@ -214,6 +231,11 @@ SnapshotDecodeResult DecodeSnapshotWire(
         result.decoded.entities.push_back(std::move(entity));
     }
 
+    if (bytesConsumed != payloadSize)
+    {
+        result.error = "WorldSnapshot: entity count does not match payload";
+        return result;
+    }
     result.success = true;
     return result;
 }

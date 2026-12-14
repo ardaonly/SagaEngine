@@ -30,6 +30,7 @@ saga_add_runtime_module(Replication
         Private/SagaEngine/Replication/Client/Prediction.cpp
         Private/SagaEngine/Replication/DeltaBaselineCompressor.cpp
         Private/SagaEngine/Replication/DeltaSnapshot.cpp
+        Private/SagaEngine/Replication/EcsSnapshotCodec.cpp
         Private/SagaEngine/Replication/Interest/InterestArea.cpp
         Private/SagaEngine/Replication/Interest/VisibilityGraph.cpp
         Private/SagaEngine/Replication/MovementDirtyReplicationBridge.cpp
@@ -79,6 +80,7 @@ saga_add_runtime_module(Replication
         Public/SagaEngine/Replication/Client/Prediction.h
         Public/SagaEngine/Replication/DeltaBaselineCompressor.h
         Public/SagaEngine/Replication/DeltaSnapshot.h
+        Public/SagaEngine/Replication/EcsSnapshotCodec.h
         Public/SagaEngine/Replication/ISnapshotCompressor.h
         Public/SagaEngine/Replication/Interest/InterestArea.h
         Public/SagaEngine/Replication/Interest/VisibilityGraph.h
