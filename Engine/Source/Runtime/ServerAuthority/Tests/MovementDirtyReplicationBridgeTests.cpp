@@ -11,6 +11,7 @@
 #include "SagaEngine/Client/Replication/EcsSnapshotApply.h"
 #include "SagaEngine/Client/Replication/PacketDemux.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
+#include "SagaEngine/ECS/StandardComponents.h"
 #include "SagaEngine/Simulation/WorldState.h"
 
 #include <gtest/gtest.h>
@@ -233,6 +234,27 @@ TEST(MovementDirtyReplicationBridgeTests, NonMutatingAcceptedInputDoesNotProduce
     EXPECT_EQ(report.results[0].decision, AuthoritativeMovementDecision::Accepted);
     EXPECT_FALSE(report.results[0].dirty);
     EXPECT_EQ(server.GetPendingMovementDirtyReplicationIntentCountForTesting(), 0u);
+}
+
+TEST(MovementDirtyReplicationBridgeTests, MovementCannotChangeAReplacementWithTheSameId)
+{
+    using namespace SagaEngine;
+    ECS::EnsureStandardComponentsRegistered();
+    auto config = TestConfig();
+    config.tickRateHz = 16;
+    ZoneServer server(config);
+    ASSERT_TRUE(server.Initialize());
+    auto& world = *server.GetWorldState();
+    const auto old = world.CreateEntity();
+    world.AddComponent<ECS::TransformComponent>(old);
+    ASSERT_EQ(server.RegisterControlledActor(kClient, old.id, {}), ActorOwnershipResult::Registered);
+    QueueInputFrame(server, kClient, NetworkCommand(1, 1, 0));
+    ASSERT_TRUE(world.DestroyEntity(old));
+    const auto replacement = world.CreateEntity();
+    ASSERT_EQ(old.id, replacement.id);
+    world.AddComponent<ECS::TransformComponent>(replacement).transform.position.x = 85;
+    server.ForceTick(1.0 / config.tickRateHz);
+    EXPECT_FLOAT_EQ(world.GetComponent<ECS::TransformComponent>(replacement)->transform.position.x, 85);
 }
 
 TEST(MovementDirtyReplicationBridgeTests, ObserverAppliesOnlyVisibleAuthoritativeMovement)

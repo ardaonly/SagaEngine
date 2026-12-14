@@ -151,6 +151,12 @@ public:
                                 std::vector<std::uint8_t>& outResult);
 
     /// Number of opcodes with a handler registered.
+    void ForgetClient(std::uint64_t clientId)
+    {
+        std::lock_guard lock(m_RateMutex);
+        m_ClientBuckets.erase(clientId);
+    }
+
     [[nodiscard]] std::size_t RegisteredCount() const noexcept;
 
 private:

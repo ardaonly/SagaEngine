@@ -12,6 +12,8 @@ namespace SagaEngine::Replication {
 /// Components without a wire representation stay local.
 [[nodiscard]] bool HasSnapshotCodec(ECS::ComponentTypeId type);
 [[nodiscard]] bool CaptureEntity(const ECS::WorldState& world, ECS::EntityHandle handle, EntityDelta& image);
+/// Send a complete image on a lifetime or component set change, otherwise only changed values.
+[[nodiscard]] EntityDelta CompareImage(const EntityDelta& image, const EntityDelta* previous);
 [[nodiscard]] bool RestoreComponent(ECS::WorldState& world, ECS::EntityId entity,
                                     ECS::ComponentTypeId type, std::span<const uint8_t> bytes);
 

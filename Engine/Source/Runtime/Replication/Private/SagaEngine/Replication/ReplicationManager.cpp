@@ -10,10 +10,13 @@
 
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 #include "SagaEngine/Replication/DeltaSnapshot.h"
+#include "SagaEngine/Replication/EcsSnapshotCodec.h"
+#include "SagaShared/Replication/SnapshotContracts.hpp"
 
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <tuple>
 
 namespace SagaEngine::Replication
 {
@@ -31,6 +34,16 @@ struct ReplicationManager::Impl
     Interest::InterestManager*         interestManager{nullptr};
     uint64_t                           serverTick{0};
     bool                               isShutdown{false};
+
+    struct View
+    {
+        ECS::EntityHandle observer;
+        std::unordered_map<EntityId, EntityDelta> baseline;
+    };
+    std::unordered_map<ClientId, View> views;
+    std::unordered_map<EntityId, ECS::EntityHandle> published;
+    bool SendView(ClientReplicationState& state, View& view,
+                  const std::function<bool(const uint8_t*, size_t)>& enqueue);
 
     ComponentData ReadComponent(EntityId id, ComponentTypeId type) const;
 
@@ -105,6 +118,8 @@ void ReplicationManager::Shutdown()
     std::lock_guard<std::mutex> lock(_stateMutex);
     _pimpl->isShutdown = true;
     _pimpl->clientStates.clear();
+    _pimpl->views.clear();
+    _pimpl->published.clear();
     _pimpl->dirtyComponents.clear();
     _pimpl->registeredEntities.clear();
     _pimpl->rpcRegistry.clear();
@@ -136,6 +151,7 @@ void ReplicationManager::AddClient(ClientId clientId)
 void ReplicationManager::RemoveClient(ClientId clientId)
 {
     std::lock_guard<std::mutex> lock(_stateMutex);
+    _pimpl->views.erase(clientId);
     _pimpl->clientStates.erase(clientId);
     LOG_INFO("Replication", "Client %llu removed",
              static_cast<unsigned long long>(clientId));
@@ -191,6 +207,33 @@ void ReplicationManager::RegisterEntityForReplication(EntityId entityId)
     }
 }
 
+void ReplicationManager::RegisterEcsEntity(ECS::EntityHandle entity)
+{
+    if (!entity.IsValid()) return;
+    RegisterEntityForReplication(entity.id);
+    std::lock_guard lock(_stateMutex);
+    _pimpl->published[entity.id] = entity;
+}
+
+bool ReplicationManager::BeginEcsReplication(ClientId clientId, ECS::EntityHandle actor)
+{
+    std::lock_guard lock(_stateMutex);
+    const auto client = _pimpl->clientStates.find(clientId);
+    const auto entity = _pimpl->published.find(actor.id);
+    if (client == _pimpl->clientStates.end() || entity == _pimpl->published.end() ||
+        entity->second != actor || !_pimpl->worldState || !_pimpl->worldState->IsValid(actor)) return false;
+    _pimpl->views.insert_or_assign(clientId, Impl::View{actor, {}});
+    client->second->lastSentTick = 0;
+    client->second->pendingComponents.clear();
+    return true;
+}
+
+void ReplicationManager::EndEcsReplication(ClientId clientId)
+{
+    std::lock_guard lock(_stateMutex);
+    _pimpl->views.erase(clientId);
+}
+
 void ReplicationManager::UnregisterEntity(EntityId entityId)
 {
     std::lock_guard<std::mutex> lock(_stateMutex);
@@ -198,6 +241,7 @@ void ReplicationManager::UnregisterEntity(EntityId entityId)
     auto& reg = _pimpl->registeredEntities;
     reg.erase(std::remove(reg.begin(), reg.end(), entityId), reg.end());
     _pimpl->dirtyComponents.erase(entityId);
+    _pimpl->published.erase(entityId);
 
     for (auto& [cid, statePtr] : _pimpl->clientStates)
     {
@@ -224,6 +268,20 @@ void ReplicationManager::GatherZoneUpdates(float dt, uint64_t serverTick)
     {
         std::lock_guard<std::mutex> lock(_stateMutex);
         _pimpl->serverTick = serverTick;
+        if (!_pimpl->views.empty() && _pimpl->worldState && _pimpl->interestManager)
+        {
+            const auto& world = *_pimpl->worldState;
+            for (const auto& [id, handle] : _pimpl->published)
+            {
+                if (!world.HasComponent<ECS::TransformComponent>(handle))
+                {
+                    _pimpl->interestManager->RemoveEntity(id);
+                    continue;
+                }
+                const auto position = world.WorldTransform(handle)->position;
+                _pimpl->interestManager->UpdateEntityPosition(id, {position.x, position.y, position.z});
+            }
+        }
     }
     GatherDirtyEntities(dt);
 }
@@ -347,6 +405,98 @@ ReplicationManager::CollectPendingUpdates(ClientId clientId, std::size_t budget)
     return work;
 }
 
+bool ReplicationManager::Impl::SendView(ClientReplicationState& state, View& view,
+    const std::function<bool(const uint8_t*, size_t)>& enqueue)
+{
+    using namespace Networking;
+    if (!worldState || !worldState->HasComponent<ECS::TransformComponent>(view.observer) ||
+        state.lastSentTick >= serverTick) return false;
+    const bool full = state.lastSentTick == 0;
+    auto visible = interestManager->GetVisibleEntities(state.clientId);
+    std::unordered_set<EntityId> interested(visible.begin(), visible.end());
+    for (const auto& [id, image] : view.baseline)
+        if (!interested.contains(id)) visible.push_back(id);
+
+    // the player needs their own actor first then give unsent entities the next tick
+    std::sort(visible.begin(), visible.end(), [&](EntityId a, EntityId b) {
+        const auto rank = [&](EntityId id) {
+            const auto it = state.priorities.find(id);
+            return std::tuple{full && id != view.observer.id,
+                              it == state.priorities.end() ? 0ull : it->second.lastReplicatedTick, id};
+        };
+        return rank(a) < rank(b);
+    });
+    DeltaSnapshotBuilder builder;
+    builder.BeginSnapshot(state.clientId, serverTick, serverTick, state.lastSentTick);
+    builder.SetSchemaVersion(1);
+    size_t used = PACKET_HEADER_SIZE + (full ? SagaShared::Replication::kFullHeaderBytes
+                                            : DeltaSnapshotBuilder::kVersionedHeaderSize);
+    std::vector<EntityDelta> accepted;
+    for (const auto id : visible)
+    {
+        const auto before = view.baseline.find(id);
+        const auto* old = before == view.baseline.end() ? nullptr : &before->second;
+        const auto binding = published.find(id);
+        EntityDelta image;
+        image.entityId = id;
+        if (binding == published.end() || !worldState->IsValid(binding->second))
+        {
+            if (!old) continue;
+            image.isTombstone = true;
+            image.generation = old->generation;
+        }
+        else if (!interested.contains(id))
+        {
+            if (!old || old->components.empty()) continue;
+            image.isNew = true;
+            image.generation = old->generation;
+        }
+        else if (!CaptureEntity(*worldState, binding->second, image))
+            return false;
+
+        const auto change = image.isTombstone ? image : CompareImage(image, old);
+        if (!change.isNew && !change.isTombstone && change.components.empty()) continue;
+        if (change.EstimatedWireBytes() + PACKET_HEADER_SIZE + DeltaSnapshotBuilder::kVersionedHeaderSize >
+            kMaxSnapshotBytes)
+        {
+            LOG_ERROR("Replication", "Entity %u exceeds the gameplay packet budget", id);
+            return false;
+        }
+        if (used + change.EstimatedWireBytes() > kMaxSnapshotBytes) continue;
+        used += change.EstimatedWireBytes();
+        builder.AddEntity(change);
+        accepted.push_back(std::move(image));
+    }
+    if (accepted.empty() || (full && accepted.front().entityId != view.observer.id)) return false;
+    std::vector<uint8_t> payload;
+    if (full) payload = builder.FinalizeFull();
+    else
+    {
+        auto packets = builder.Finalize();
+        if (packets.size() != 1) return false;
+        payload = std::move(packets.front());
+    }
+    Packet packet(full ? PacketType::Snapshot : PacketType::DeltaSnapshot);
+    packet.SetSequence(static_cast<uint32_t>(serverTick));
+    if (payload.empty() || !packet.WriteBytes(payload.data(), payload.size())) return false;
+    const auto frame = packet.GetSerializedData();
+    if (!enqueue(frame.data(), frame.size())) return false;
+
+    // a failed enqueue must leave the previous baseline intact
+    for (auto& image : accepted)
+    {
+        const auto id = image.entityId;
+        if (image.isTombstone) view.baseline.erase(id);
+        else view.baseline.insert_or_assign(id, std::move(image));
+        if (auto it = state.priorities.find(id); it != state.priorities.end())
+            it->second.lastReplicatedTick = serverTick;
+    }
+    state.lastSentTick = serverTick;
+    state.pendingComponents.clear();
+    state.isDirty = false;
+    return true;
+}
+
 bool ReplicationManager::SendZoneUpdates(ClientId clientId,
     const std::function<bool(const uint8_t*, size_t)>& tryEnqueue)
 {
@@ -357,6 +507,8 @@ bool ReplicationManager::SendZoneUpdates(ClientId clientId,
         client == _pimpl->clientStates.end())
         return false;
     auto& state = *client->second;
+    if (auto view = _pimpl->views.find(clientId); view != _pimpl->views.end())
+        return _pimpl->SendView(state, view->second, tryEnqueue);
     if (!state.isDirty || state.lastSentTick >= _pimpl->serverTick)
         return false;
 

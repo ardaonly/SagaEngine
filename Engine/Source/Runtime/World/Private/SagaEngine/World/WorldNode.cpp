@@ -513,22 +513,8 @@ bool WorldNode::BuildSnapshot(ClientSession& session, std::vector<EntityId> enti
         for (const auto& [id, image] : current)
         {
             const auto old = previous.find(id);
-            if (old == previous.end() || old->second.generation != image.generation ||
-                !std::equal(image.components.begin(), image.components.end(),
-                            old->second.components.begin(), old->second.components.end(),
-                            [](const auto& a, const auto& b) { return a.typeId == b.typeId; }))
-            {
-                builder.AddEntity(image);
-                continue;
-            }
-            Replication::EntityDelta patch;
-            patch.entityId = id;
-            patch.generation = image.generation;
-            patch.versioned = true;
-            for (std::size_t i = 0; i < image.components.size(); ++i)
-                if (image.components[i].bytes != old->second.components[i].bytes)
-                    patch.components.push_back(image.components[i]);
-            if (!patch.components.empty()) builder.AddEntity(patch);
+            auto patch = Replication::CompareImage(image, old == previous.end() ? nullptr : &old->second);
+            if (patch.isNew || !patch.components.empty()) builder.AddEntity(patch);
         }
     }
 

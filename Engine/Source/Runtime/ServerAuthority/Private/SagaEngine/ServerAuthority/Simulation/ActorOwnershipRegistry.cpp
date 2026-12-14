@@ -10,14 +10,15 @@ namespace SagaEngine::ServerAuthority::Simulation
 ActorOwnershipResult ActorOwnershipRegistry::RegisterOwnership(
     ClientId clientId,
     EntityId entityId,
-    Vector3  initialPosition)
+    Vector3  initialPosition,
+    ECS::EntityHandle actor)
 {
     if (clientId == 0)
     {
         return ActorOwnershipResult::InvalidClient;
     }
 
-    if (entityId == 0)
+    if (entityId == 0 || (actor.IsValid() && actor.id != entityId))
     {
         return ActorOwnershipResult::InvalidEntity;
     }
@@ -27,7 +28,7 @@ ActorOwnershipResult ActorOwnershipRegistry::RegisterOwnership(
     const auto clientIt = m_ByClient.find(clientId);
     if (clientIt != m_ByClient.end())
     {
-        if (clientIt->second.entityId == entityId)
+        if (clientIt->second.entityId == entityId && clientIt->second.actor == actor)
         {
             return ActorOwnershipResult::AlreadyRegistered;
         }
@@ -41,7 +42,7 @@ ActorOwnershipResult ActorOwnershipRegistry::RegisterOwnership(
         return ActorOwnershipResult::EntityAlreadyOwnedByDifferentClient;
     }
 
-    m_ByClient.emplace(clientId, ControlledActor{clientId, entityId, initialPosition});
+    m_ByClient.emplace(clientId, ControlledActor{clientId, entityId, initialPosition, actor});
     m_ByEntity.emplace(entityId, clientId);
     return ActorOwnershipResult::Registered;
 }

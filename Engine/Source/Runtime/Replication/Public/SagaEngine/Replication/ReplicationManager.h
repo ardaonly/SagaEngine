@@ -106,6 +106,9 @@ public:
     void Shutdown();
 
     void AddClient(ClientId clientId);
+    /// Start a fresh visible ECS baseline for an admitted gameplay session.
+    [[nodiscard]] bool BeginEcsReplication(ClientId clientId, ECS::EntityHandle actor);
+    void EndEcsReplication(ClientId clientId);
     void RemoveClient(ClientId clientId);
     [[nodiscard]] bool HasClient(ClientId clientId) const;
 
@@ -128,6 +131,8 @@ public:
                     std::size_t    size);
 
     void RegisterEntityForReplication(EntityId entityId);
+    /// Publish only this lifetime to gameplay sessions.
+    void RegisterEcsEntity(ECS::EntityHandle entity);
     void UnregisterEntity(EntityId entityId);
     void MarkComponentDirty(EntityId entityId, ComponentTypeId componentId);
 

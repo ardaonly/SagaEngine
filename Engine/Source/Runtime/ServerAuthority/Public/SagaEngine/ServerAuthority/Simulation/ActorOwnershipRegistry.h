@@ -22,6 +22,7 @@ struct ControlledActor
     ClientId clientId{0};
     EntityId entityId{0};
     Vector3  initialPosition{};
+    ECS::EntityHandle actor{}; ///< Pinned when the controlled actor lives in the ECS.
 };
 
 /// Result for ownership lifecycle operations.
@@ -49,7 +50,8 @@ public:
 
     [[nodiscard]] ActorOwnershipResult RegisterOwnership(ClientId clientId,
                                                           EntityId entityId,
-                                                          Vector3  initialPosition);
+                                                          Vector3  initialPosition,
+                                                          ECS::EntityHandle actor = {});
     [[nodiscard]] ActorOwnershipResult UnregisterClient(ClientId clientId);
     [[nodiscard]] ActorOwnershipResult UnregisterEntity(EntityId entityId);
 

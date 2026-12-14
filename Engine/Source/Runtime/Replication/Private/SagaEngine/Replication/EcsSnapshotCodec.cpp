@@ -11,6 +11,7 @@
 #include "SagaEngine/ECS/StandardComponents.h"
 #include "SagaShared/Replication/SnapshotContracts.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <type_traits>
@@ -111,6 +112,24 @@ bool CaptureEntity(const ECS::WorldState& world, ECS::EntityHandle handle, Entit
     }
     image = std::move(result);
     return true;
+}
+
+EntityDelta CompareImage(const EntityDelta& image, const EntityDelta* previous)
+{
+    if (!previous || image.entityId != previous->entityId || image.generation != previous->generation ||
+        !std::equal(image.components.begin(), image.components.end(),
+                    previous->components.begin(), previous->components.end(),
+                    [](const auto& a, const auto& b) { return a.typeId == b.typeId; }))
+        return image;
+
+    EntityDelta patch;
+    patch.entityId = image.entityId;
+    patch.generation = image.generation;
+    patch.versioned = true;
+    for (std::size_t i = 0; i < image.components.size(); ++i)
+        if (image.components[i].bytes != previous->components[i].bytes)
+            patch.components.push_back(image.components[i]);
+    return patch;
 }
 
 bool RestoreComponent(ECS::WorldState& world, ECS::EntityId entity, ECS::ComponentTypeId type,

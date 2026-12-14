@@ -12,6 +12,10 @@
 #include "SagaEngine/Diagnostics/DiagnosticSystem.hpp"
 
 #include "SagaEngine/ECS/Components/TransformComponent.h"
+#include "SagaEngine/ECS/Components/EntityStateComponent.h"
+#include "SagaEngine/ECS/ParallelSystemExecutor.h"
+#include "SagaEngine/ServerAuthority/Gameplay/GameplayCommandDispatcher.h"
+#include <map>
 
 #include <asio.hpp>
 #include <asio/steady_timer.hpp>
@@ -29,6 +33,52 @@ namespace SagaEngine::ServerAuthority
 using namespace std::chrono_literals;
 
 static constexpr const char* kTag = "ZoneServer";
+
+struct ZoneServer::InteractionState
+{
+    using Kind = ::SagaEngine::Gameplay::Commands::InteractKind;
+    struct Session
+    {
+        ECS::EntityHandle actor;
+        uint64_t revision;
+        uint64_t lastSequence{};
+    };
+    struct Rule
+    {
+        ECS::EntityHandle target;
+        double reachSquared;
+        ECS::SystemAccess access;
+        InteractionHandler handler;
+    };
+    struct Request { ClientId client; Interaction command; };
+
+    uint64_t nextRevision{1};
+    Gameplay::GameplayCommandDispatcher dispatcher;
+    std::unordered_map<ClientId, Session> sessions;
+    std::map<std::pair<ECS::EntityId, Kind>, Rule> rules;
+    std::vector<Request> pending;
+
+    InteractionState()
+    {
+        dispatcher.RegisterHandler<Interaction>([this](ClientId client, const Interaction& cmd, auto&) {
+            const auto session = sessions.find(client);
+            if (session == sessions.end() || session->second.revision != cmd.sessionRevision ||
+                !cmd.sequence || cmd.sequence <= session->second.lastSequence ||
+                cmd.targetEntity == ECS::INVALID_ENTITY_ID) return false;
+            // queued only the world can change before the tick runs
+            pending.push_back({client, cmd});
+            session->second.lastSequence = cmd.sequence;
+            return true;
+        });
+    }
+
+    void Forget(ClientId client)
+    {
+        sessions.erase(client);
+        dispatcher.ForgetClient(client);
+        std::erase_if(pending, [client](const Request& request) { return request.client == client; });
+    }
+};
 
 struct ZoneServer::NetworkRuntime
 {
@@ -68,7 +118,8 @@ static Simulation::AuthoritativeMovementCommandIntakeConfig ZoneInputConfig(cons
 }
 
 ZoneServer::ZoneServer(ZoneServerConfig config)
-    : m_config(std::move(config))
+    : m_interactions(std::make_unique<InteractionState>())
+    , m_config(std::move(config))
     , m_networkRuntime(std::make_unique<NetworkRuntime>(*this))
     , m_actorOwnershipRegistry(
           std::make_unique<SagaEngine::ServerAuthority::Simulation::ActorOwnershipRegistry>())
@@ -204,6 +255,9 @@ void ZoneServer::Destroy()
         m_networkRuntime->connectionManager.reset();
     }
 
+    m_interactions->pending.clear();
+    m_interactions->sessions.clear();
+    m_interactions->rules.clear();
     m_interestManager.reset();
     m_worldState.reset();
     m_simTick.reset();
@@ -570,6 +624,17 @@ void ZoneServer::HandleNormalizedInboundPacket(
     if (packet.packetType != Networking::PacketType::InputCommand || !m_movementCommandIntake)
         NotifyInboundPacketNormalized(packet);
 
+    if (packet.packetType == Networking::PacketType::AuthorityRequest)
+    {
+        std::lock_guard lock(m_movementAuthorityMutex);
+        const bool admitted = m_interactions->sessions.contains(packet.clientId);
+        std::vector<uint8_t> reply;
+        if (m_interactions->dispatcher.DispatchBlob(packet.clientId, admitted, packet.payload,
+                                                   packet.payloadSize, reply) != Replication::RPCStatusCode::Ok)
+            m_stats.totalPacketsRejected.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+
     if (packet.packetType != SagaEngine::Networking::PacketType::InputCommand ||
         !m_movementCommandIntake)
     {
@@ -603,12 +668,8 @@ void ZoneServer::StepSimulation(uint64_t tickIndex, double fixedDelta)
     if (!m_worldState)
         return;
 
-    // TODO: Integrate SubsystemManager or Authority::Tick to drive
-    // physics, movement authority checks, and ECS system updates.
-    // WorldState is currently a data-only container and does not support
-    // simulation stepping. This is a placeholder until the proper
-    // simulation orchestration layer is wired in.
-    (void)m_worldState; // Suppress unused warning
+    SyncMovementToWorld();
+    CommitInteractions(fixedDelta);
 }
 
 SagaEngine::ServerAuthority::Simulation::AuthoritativeMovementTickReport
@@ -678,34 +739,119 @@ ZoneServer::TickMovementAuthority(uint64_t tickIndex, double fixedDelta)
     return report;
 }
 
+uint64_t ZoneServer::BeginGameplaySession(ClientId clientId, ECS::EntityHandle actor)
+{
+    std::lock_guard lock(m_movementAuthorityMutex);
+    const auto owner = m_actorOwnershipRegistry->FindByClient(clientId);
+    if (!m_worldState || !m_replicationManager || !owner || owner->actor != actor ||
+        !m_worldState->IsValid(actor) || !m_worldState->HasComponent<ECS::TransformComponent>(actor) ||
+        !m_interactions->nextRevision || !m_replicationManager->BeginEcsReplication(clientId, actor)) return 0;
+    m_interactions->Forget(clientId);
+    const auto revision = m_interactions->nextRevision++;
+    m_interactions->sessions.emplace(clientId, InteractionState::Session{actor, revision});
+    return revision;
+}
+
+bool ZoneServer::BindInteraction(ECS::EntityHandle target, InteractionState::Kind kind, float reach,
+                                 ECS::SystemAccess access, InteractionHandler handler)
+{
+    if (!m_worldState || !m_interestManager || !m_replicationManager || !handler ||
+        !m_worldState->HasComponent<ECS::TransformComponent>(target) ||
+        !std::isfinite(reach) || reach <= 0 || kind > InteractionState::Kind::PickUp) return false;
+    const auto position = m_worldState->WorldTransform(target)->position;
+    m_interactions->rules.insert_or_assign({target.id, kind},
+        InteractionState::Rule{target, static_cast<double>(reach) * reach, std::move(access), std::move(handler)});
+    m_interestManager->UpdateEntityPosition(target.id, {position.x, position.y, position.z});
+    m_replicationManager->RegisterEcsEntity(target);
+    return true;
+}
+
+void ZoneServer::CommitInteractions(double fixedDelta)
+{
+    std::vector<InteractionState::Request> requests;
+    {
+        std::lock_guard lock(m_movementAuthorityMutex);
+        requests.swap(m_interactions->pending);
+    }
+    auto& world = *m_worldState;
+    const auto active = [&](ECS::EntityHandle entity) {
+        const auto* state = world.GetComponent<ECS::EntityStateComponent>(entity);
+        return (!state || state->active) && world.HasComponent<ECS::TransformComponent>(entity);
+    };
+    std::erase_if(m_interactions->rules, [&](const auto& entry) { return !world.IsValid(entry.second.target); });
+    for (const auto& [client, cmd] : requests)
+    {
+        const auto binding = m_interactions->rules.find({cmd.targetEntity, cmd.kind});
+        if (binding == m_interactions->rules.end()) continue;
+        const auto rule = binding->second;
+        const auto target = rule.target;
+        if (target.version != cmd.targetGeneration || !active(target)) continue;
+
+        const auto owner = m_actorOwnershipRegistry->FindByClient(client);
+        if (!owner || !active(owner->actor)) continue;
+        const auto actor = owner->actor;
+        const auto delta = world.WorldTransform(actor)->position - world.WorldTransform(target)->position;
+        const double distance = static_cast<double>(delta.x) * delta.x +
+                                static_cast<double>(delta.y) * delta.y + static_cast<double>(delta.z) * delta.z;
+        if (!std::isfinite(distance) || distance > rule.reachSquared) continue;
+
+        // the actor comes from the server never from the request
+        const auto stillOwned = [&] {
+            const auto session = m_interactions->sessions.find(client);
+            return session != m_interactions->sessions.end() && session->second.revision == cmd.sessionRevision &&
+                   session->second.actor == actor && m_actorOwnershipRegistry->Owns(client, actor.id);
+        };
+        std::unique_lock lock(m_movementAuthorityMutex);
+        if (!stillOwned()) continue;
+        lock.unlock();
+
+        ECS::ParallelSystemExecutor step(world);
+        const auto job = step.AddBuffered("Interaction", rule.access,
+            [&](ECS::SystemCommandBuffer& buffer, double) {
+                if (!rule.handler(buffer, actor, target, cmd)) return false;
+                // a disconnect during game code must cancel its buffered writes
+                lock.lock();
+                return stillOwned();
+            });
+        const bool committed = job != ECS::ParallelSystemHandle::kInvalid && step.Execute(fixedDelta);
+        if (lock.owns_lock()) lock.unlock();
+        if (committed) RecordDiagnosticCounter("server.interactions.committed");
+    }
+}
+
+void ZoneServer::SyncMovementToWorld()
+{
+    // Disconnect and reassignment may run on an I/O thread.
+    std::lock_guard lock(m_movementAuthorityMutex);
+    for (const auto& intent : m_movementDirtyReplicationBridge->ConsumeDirtyMovementIntents())
+    {
+        const auto owner = m_actorOwnershipRegistry->FindByEntity(intent.entityId);
+        if (!owner || (owner->actor.IsValid() && !m_worldState->IsValid(owner->actor))) continue;
+        const auto pos = m_movementCommandIntake->GetActorPosition(intent.entityId);
+        if (!pos) continue;
+        const Math::Vec3 current{pos->x, pos->y, pos->z};
+        if (owner->actor.IsValid() &&
+            ECS::ComponentRegistry::Instance().IsRegistered<ECS::TransformComponent>())
+        {
+            auto* transform = m_worldState->GetComponent<ECS::TransformComponent>(intent.entityId);
+            if (transform)
+            {
+                transform->transform.position = current;
+                transform->MarkPositionDirty();
+                m_worldState->MarkModified<ECS::TransformComponent>(owner->actor);
+            }
+        }
+        m_interestManager->UpdateEntityPosition(intent.entityId, {current.x, current.y, current.z});
+        m_replicationManager->MarkComponentDirty(intent.entityId, ECS::TransformComponent::kTypeId);
+    }
+}
+
 void ZoneServer::FlushReplication(uint64_t tickIndex)
 {
     if (!m_replicationManager || !m_networkRuntime->connectionManager)
         return;
 
     const float dt = static_cast<float>(m_simTick->FixedDelta());
-    {
-        // Disconnect and reassignment may run on an I/O thread.
-        std::lock_guard lock(m_movementAuthorityMutex);
-        for (const auto& intent : m_movementDirtyReplicationBridge->ConsumeDirtyMovementIntents())
-        {
-            const auto pos = m_movementCommandIntake->GetActorPosition(intent.entityId);
-            if (!pos) continue;
-            const Math::Vec3 current{pos->x, pos->y, pos->z};
-            if (m_worldState->IsAlive(intent.entityId) &&
-                ECS::ComponentRegistry::Instance().IsRegistered<ECS::TransformComponent>())
-            {
-                auto* transform = m_worldState->GetComponent<ECS::TransformComponent>(intent.entityId);
-                if (transform)
-                {
-                    transform->transform.position = current;
-                    transform->MarkPositionDirty();
-                }
-            }
-            m_interestManager->UpdateEntityPosition(intent.entityId, {current.x, current.y, current.z});
-            m_replicationManager->MarkComponentDirty(intent.entityId, ECS::TransformComponent::kTypeId);
-        }
-    }
     m_replicationManager->GatherZoneUpdates(dt, tickIndex);
 
     m_networkRuntime->connectionManager->ForEachConnectedClient(
@@ -827,9 +973,7 @@ ZoneServer::RegisterControlledActor(
 
     std::lock_guard lock(m_movementAuthorityMutex);
     const auto result = m_actorOwnershipRegistry->RegisterOwnership(
-        clientId,
-        entityId,
-        initialPosition);
+        clientId, entityId, initialPosition, m_worldState ? m_worldState->Resolve(entityId) : ECS::EntityHandle{});
 
     if (result != SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult::Registered)
         return result;
@@ -849,7 +993,9 @@ ZoneServer::RegisterControlledActor(
         m_interestManager->UpdateEntityPosition(entityId,
             {initialPosition.x, initialPosition.y, initialPosition.z});
         m_interestManager->BindObserver(clientId, entityId);
-        m_replicationManager->RegisterEntityForReplication(entityId);
+        const auto actor = m_actorOwnershipRegistry->FindByClient(clientId)->actor;
+        if (actor.IsValid()) m_replicationManager->RegisterEcsEntity(actor);
+        else m_replicationManager->RegisterEntityForReplication(entityId);
     }
     RecordEntityCreatedLifecycle(clientId, entityId);
     return result;
@@ -868,6 +1014,8 @@ ZoneServer::UnregisterControlledActor(ClientId clientId, Simulation::InputSessio
         m_movementCommandIntake->UnregisterActor(clientId, session);
     if (result == SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult::Unregistered)
     {
+        m_interactions->Forget(clientId);
+        if (m_replicationManager) m_replicationManager->EndEcsReplication(clientId);
         m_movementCommandIntake->UnregisterActor(clientId, session);
         m_networkRuntime->pendingInputBindings.erase(clientId);
         if (existingActor && m_movementDirtyReplicationBridge)

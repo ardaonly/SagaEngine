@@ -21,6 +21,8 @@
 #pragma once
 
 #include "SagaEngine/Networking/ServerPacketNormalizer.h"
+#include "SagaEngine/ECS/SystemCommandBuffer.h"
+#include "SagaEngine/Gameplay/Commands/Interact.h"
 #include "SagaEngine/Replication/MovementDirtyReplicationBridge.h"
 #include "SagaEngine/Replication/ReplicationManager.h"
 #include "SagaEngine/Replication/Interest/InterestArea.h"
@@ -207,6 +209,18 @@ public:
     [[nodiscard]] std::optional<SagaEngine::ServerAuthority::Simulation::ControlledActor>
         FindControlledActor(ClientId clientId) const;
 
+    using Interaction = ::SagaEngine::Gameplay::Commands::Interact;
+    using InteractionHandler = std::function<bool(ECS::SystemCommandBuffer&, ECS::EntityHandle actor,
+                                                   ECS::EntityHandle target, const Interaction&)>;
+
+    /// Called on the simulation thread after the host authenticates and assigns the actor.
+    /// Return the revision to include in requests, or zero if no session was opened.
+    [[nodiscard]] uint64_t BeginGameplaySession(ClientId clientId, ECS::EntityHandle actor);
+
+    /// Install a server-side action for this specific target lifetime on the simulation thread.
+    [[nodiscard]] bool BindInteraction(ECS::EntityHandle target, ::SagaEngine::Gameplay::Commands::InteractKind kind,
+                                       float reach, ECS::SystemAccess access, InteractionHandler handler);
+
     // ── Observer ──────────────────────────────────────────────────────────────
 
     void AddListener(IZoneServerListener* listener);
@@ -255,6 +269,10 @@ private:
     // ── Internal subsystem types (fwd declared to hide headers) ───────────────
 
     struct NetworkRuntime;
+    struct InteractionState;
+    std::unique_ptr<InteractionState> m_interactions;
+    void CommitInteractions(double fixedDelta);
+    void SyncMovementToWorld();
 
     // ── Init helpers ──────────────────────────────────────────────────────────
 
