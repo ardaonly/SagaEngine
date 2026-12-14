@@ -22,6 +22,7 @@
 #include "SagaEngine/Math/Transform.h"
 #include "SagaEngine/Math/Mat3.h"
 #include "SagaEngine/Math/Mat3x4.h"
+#include "SagaEngine/Math/PolarDecomposition.h"
 #include "SagaEngine/Math/Geometry2.h"
 #include "SagaEngine/Math/Geometry3.h"
 #include "SagaEngine/Math/GeometryBatch.h"
