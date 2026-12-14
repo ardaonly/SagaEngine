@@ -2,12 +2,14 @@
 #pragma once
 
 #include "SagaEngine/Math/Quat.h"
+#include "SagaEngine/Math/Vec3d.h"
 #include "SagaEngine/Math/MathConstants.h"
 #include <algorithm>
 
 namespace SagaEngine::Math
 {
 /// Exact critically damped step for a target held fixed during dt.
+/// Invalid inputs or an unrepresentable result leave both state vectors unchanged.
 inline void StepSpring(Vec3& position, Vec3& velocity, Vec3 target,
                        float angularFrequency, float dt) noexcept
 {
@@ -16,11 +18,19 @@ inline void StepSpring(Vec3& position, Vec3& velocity, Vec3 target,
     const double time = dt, omega = angularFrequency;
     const double phase = omega * time;
     const double decay = std::exp(-phase);
-    const Vec3 offset = position - target;
-    const Vec3 next = target + offset * float((1 + phase) * decay)
-                             + velocity * float(time * decay);
-    velocity = velocity * float((1 - phase) * decay) - offset * float(omega * phase * decay);
-    position = next;
+    if (!position.IsFinite() || !velocity.IsFinite() || !target.IsFinite()) return;
+    const auto p = Vec3d::From(position), v = Vec3d::From(velocity), goal = Vec3d::From(target);
+    const auto delta = goal - p;
+    // At small steps 1 - (1 + phase) * decay can round to zero. At large
+    // steps anchor the result at the goal so settling retains its low bits.
+    const auto base = phase < .5
+        ? p + delta * (-std::expm1(-phase) - phase * decay)
+        : goal - delta * ((1 + phase) * decay);
+    const auto next = (base + v * (time * decay)).ToFloat();
+    const auto speed = (v * ((1 - phase) * decay) + delta * (omega * phase * decay)).ToFloat();
+    if (!next || !speed) return;
+    position = *next;
+    velocity = *speed;
 }
 
 struct SwingTwist

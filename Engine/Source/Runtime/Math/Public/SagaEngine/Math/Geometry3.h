@@ -57,7 +57,7 @@ namespace Detail
     Ray3 ray, Aabb3 box, float limit, float parallelTolerance, int* entryAxis) noexcept
 {
     RayInterval range{0, limit};
-    if (!(limit >= 0) || !(parallelTolerance >= 0)) return {};
+    if (!(limit >= 0) || !(parallelTolerance >= 0) || !std::isfinite(parallelTolerance)) return {};
     const auto clip = [&](float origin, float direction, float lo, float hi, int axis) {
         if (!std::isfinite(origin) || !std::isfinite(direction) || !(lo <= hi)) return false;
         if (direction == 0 || std::abs(direction) < parallelTolerance)
@@ -73,7 +73,7 @@ namespace Detail
             if (entryAxis) *entryAxis = axis;
         }
         range.exit = std::min(range.exit, far);
-        return range.enter <= range.exit;
+        return std::isfinite(range.enter) && range.enter <= range.exit;
     };
     // A stationary ray is a point query, with a hit at t = 0 only.
     if (ray.direction == Vec3{}) range.exit = 0;

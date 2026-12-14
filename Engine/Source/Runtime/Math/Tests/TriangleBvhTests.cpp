@@ -20,6 +20,19 @@ struct Mesh
     }
 };
 
+TEST(TriangleBvhTests, FiniteWorldRaySurvivesLocalDirectionOverflow)
+{
+    const TriangleBvh mesh({{-1,-1,0},{1,-1,0},{0,1,0}}, {0,1,2});
+    Transform model;
+    model.position.z = 2.f;
+    model.scale.z = 1.e-30f;
+    const Ray3 ray{{},{0,0,1.e10f}};
+    const auto hit = mesh.IntersectTransformed(ray, model);
+    ASSERT_TRUE(hit);
+    EXPECT_FLOAT_EQ(hit->t, 2.e-10f);
+    EXPECT_FALSE(mesh.IntersectTransformed(ray, model, 0, 1.e-10f));
+}
+
 TEST(TriangleBvhTests, InvalidInputDoesNotRenumberSurvivingTriangles)
 {
     const Ray3 ray{{0.25f, 0.25f, 2}, Vec3::Forward()};

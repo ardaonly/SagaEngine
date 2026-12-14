@@ -25,6 +25,24 @@ TEST(RoundShapes, ThinCapsuleIncludesBothEndsInEitherOrder)
     }
 }
 
+TEST(RoundShapes, LongCapsuleKeepsSmallEndAndClipsTheCylinderInBothOrders)
+{
+    const Vec3 a{1.e20f,0,0}, b{1,0,0};
+    for (auto spine : {Segment3{a,b}, Segment3{b,a}})
+    {
+        const Capsule3 shape{spine,.25f};
+        const auto cap = IntersectCapsule({{},Vec3::Right()}, shape);
+        ASSERT_TRUE(cap);
+        EXPECT_FLOAT_EQ(cap->t, .75f);
+        EXPECT_FLOAT_EQ(cap->point.x, .75f);
+        EXPECT_EQ(cap->normal, -Vec3::Right());
+        EXPECT_FALSE(IntersectCapsule({{0,1,0},{0,-1,0}}, shape));
+        const auto side = IntersectCapsule({{2,1,0},{0,-1,0}}, shape);
+        ASSERT_TRUE(side);
+        EXPECT_EQ(side->point, Vec3(2,.25f,0));
+    }
+}
+
 TEST(RoundShapes, ReportedParameterCanBeReusedAsInclusiveLimit)
 {
     const Ray3 r{{-2,0,0},{25,0,0}};

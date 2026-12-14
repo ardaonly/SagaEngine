@@ -16,32 +16,18 @@ struct Plane3
 };
 
 /// Signed parameter; the line may meet the plane behind its origin.
-[[nodiscard]] inline std::optional<float> LinePlaneParameter(Ray3 line, Vec3 point,
-    Vec3 normal, float epsilon = 1e-6f) noexcept
-{
-    const float denominator = line.direction.Dot(normal);
-    if (denominator == 0 || std::abs(denominator) < epsilon) return {};
-    return (point - line.origin).Dot(normal) / denominator;
-}
+/// Invalid inputs, parallel lines and unrepresentable results return no value.
+[[nodiscard]] std::optional<float> LinePlaneParameter(Ray3 line, Vec3 point,
+    Vec3 normal, float epsilon = 1e-6f) noexcept;
 
 struct LineSegmentHit
 {
     float t, s, distSq;
 };
 
-[[nodiscard]] inline std::optional<LineSegmentHit> ClosestLineSegment(
-    Ray3 line, Segment3 segment, float epsilon = 1e-6f) noexcept
-{
-    const Vec3 edge = segment.end - segment.start;
-    const Vec3 offset = line.origin - segment.start;
-    const float a = line.direction.LengthSq(), b = line.direction.Dot(edge);
-    const float c = edge.LengthSq(), d = line.direction.Dot(offset);
-    const float determinant = a * c - b * b;
-    if (c < epsilon || determinant <= 0 || determinant < epsilon) return {};
-    const float s = std::clamp((a * edge.Dot(offset) - b * d) / determinant, 0.f, 1.f);
-    const float t = (s * b - d) / a;
-    return LineSegmentHit{t, s, (offset + line.direction * t - edge * s).LengthSq()};
-}
+/// t is signed, s is clamped to [0,1]. Invalid or parallel inputs return no value.
+[[nodiscard]] std::optional<LineSegmentHit> ClosestLineSegment(
+    Ray3 line, Segment3 segment, float epsilon = 1e-6f) noexcept;
 
 struct Triangle3 { Vec3 a, b, c; };
 struct TriangleHit

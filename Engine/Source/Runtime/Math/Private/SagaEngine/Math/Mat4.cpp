@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace SagaEngine::Math
 {
@@ -227,8 +228,14 @@ bool Mat4::InverseChecked(Mat4& out) const noexcept
     // This implementation mirrors the well-known GLM / MESA "invert 4x4"
     // formulation, written against our column-major layout.
 
-    const float* m = data;
-    float inv[16];
+    // Homogeneous scaling changes the determinant by the fourth power.
+    // Float cofactors can overflow or vanish for an equivalent camera.
+    double m[16], inv[16];
+    for (int i = 0; i < 16; ++i)
+    {
+        if (!std::isfinite(data[i])) return false;
+        m[i] = data[i];
+    }
 
     inv[0]  =  m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15]
              + m[9]*m[7]*m[14]  + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
@@ -266,16 +273,25 @@ bool Mat4::InverseChecked(Mat4& out) const noexcept
     inv[15] =  m[0]*m[5]*m[10]  - m[0]*m[6]*m[9]   - m[4]*m[1]*m[10]
              + m[4]*m[2]*m[9]   + m[8]*m[1]*m[6]   - m[8]*m[2]*m[5];
 
-    const float det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
-    if (!std::isfinite(det) || std::fabs(det) < kEpsilon)
-        return false;
+    const double det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+    // Bound cancellation inside each cofactor as well as in the final sum.
+    // Pairing rows of the first and last two columns counts all 24 unsigned
+    // determinant terms without penalizing a large translation on its own.
+    const auto pair = [&](int col, int a, int b) {
+        const auto* p = m + col * 4;
+        return std::abs(p[a]*p[4+b]) + std::abs(p[b]*p[4+a]);
+    };
+    const double magnitude =
+        pair(0,0,1)*pair(2,2,3) + pair(0,0,2)*pair(2,1,3) + pair(0,0,3)*pair(2,1,2) +
+        pair(0,1,2)*pair(2,0,3) + pair(0,1,3)*pair(2,0,2) + pair(0,2,3)*pair(2,0,1);
+    if (std::abs(det) <= 16 * std::numeric_limits<double>::epsilon() * magnitude) return false;
 
-    const float invDet = 1.0f / det;
     Mat4 candidate;
     for (int i = 0; i < 16; ++i)
     {
-        candidate.data[i] = inv[i] * invDet;
-        if (!std::isfinite(candidate.data[i])) return false;
+        const double entry = inv[i] / det;
+        if (!std::isfinite(entry) || std::abs(entry) > std::numeric_limits<float>::max()) return false;
+        candidate.data[i] = float(entry);
     }
     out = candidate;
     return true;
@@ -299,10 +315,15 @@ bool FrustumCornersZO(const Mat4& viewProjection, std::array<Vec3, 8>& out) noex
     {
         Vec3 ndc = corners[i % 4];
         ndc.z = i < 4 ? 0.f : 1.f;
-        const auto p = inverse.TransformPointHomogeneous(ndc);
-        if (!std::isfinite(p[3]) || std::abs(p[3]) < 1.e-8f) return false;
-        result[i] = Vec3{p[0],p[1],p[2]} / p[3];
-        if (!result[i].IsFinite()) return false;
+        const auto row = [&](int j) {
+            return double(inverse.At(j,0))*ndc.x + double(inverse.At(j,1))*ndc.y +
+                   double(inverse.At(j,2))*ndc.z + inverse.At(j,3);
+        };
+        const double w = row(3);
+        if (w == 0) return false;
+        const auto corner = Vec3d{row(0)/w, row(1)/w, row(2)/w}.ToFloat();
+        if (!corner) return false;
+        result[i] = *corner;
     }
     out = result;
     return true;

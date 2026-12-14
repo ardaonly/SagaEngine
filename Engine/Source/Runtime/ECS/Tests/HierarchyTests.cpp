@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 
 namespace SagaEngine::ECS {
@@ -114,6 +115,19 @@ TEST_F(HierarchyTests, KeepWorldRejectsShearedLocalBeforeChangingParents)
     EXPECT_EQ(before, world.Serialize());
 }
 
+TEST_F(HierarchyTests, KeepWorldRefusesUnrepresentablePositionWithoutMovingTheChild)
+{
+    const auto child = world.CreateEntity();
+    const auto parent = world.CreateEntity();
+    world.AddComponent<TransformComponent>(child).transform.position = {1,2,3};
+    world.AddComponent<TransformComponent>(parent).transform.position = {1.e8f,0,0};
+    const auto before = world.Serialize();
+    EXPECT_FALSE(world.SetParent(child, parent, ReparentMode::KeepWorld));
+    EXPECT_EQ(world.Serialize(), before);
+    EXPECT_TRUE(world.Children(parent).empty());
+    EXPECT_EQ(world.WorldTransform(child)->position, Math::Vec3(1,2,3));
+}
+
 TEST_F(HierarchyTests, RejectsCyclesForeignHandlesAndStaleSlots)
 {
     WorldState other;
@@ -190,7 +204,7 @@ TEST_F(HierarchyTests, SavesSortedLinksAndRejectsCorruptGraphs)
     bad.pop_back();
     EXPECT_THROW((void)WorldState::Deserialize(bad), std::runtime_error);
     bad = bytes;
-    std::fill_n(bad.end() - 4, 4, 0xff);
+    std::fill_n(bad.end() - 4, 4, std::uint8_t{0xff});
     EXPECT_THROW((void)WorldState::Deserialize(bad), std::runtime_error);
     bad = bytes;
     std::copy_n(bytes.end() - 16, 4, bad.end() - 8);

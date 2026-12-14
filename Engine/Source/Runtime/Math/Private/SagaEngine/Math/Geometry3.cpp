@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-#include "SagaEngine/Math/Geometry3.h"
+#include "SagaEngine/Math/SurfaceQueries.h"
 #include "VectorProducts.h"
 
 namespace SagaEngine::Math
@@ -70,8 +70,9 @@ std::optional<RaySurfaceHit> Trace(Ray3 ray, Segment3 spine, double radius, floa
     const WideVector dir{ray.direction.x, ray.direction.y, ray.direction.z};
     double best = std::numeric_limits<double>::infinity();
     WideVector radial{};
-    double s = 0;
-    const auto accept = [&](double t, WideVector r, double fraction = 0.0) {
+    const auto start = Vec3d::From(spine.start), end = Vec3d::From(spine.end);
+    WideVector centre{};
+    const auto accept = [&](double t, WideVector r, WideVector section) {
         // Clip in the public parameter type, but order the roots in double.
         if (!(t >= 0 && t <= std::numeric_limits<float>::max()) || float(t) > maxT) return;
         // At extreme distances entry and exit can round to the same t.
@@ -79,41 +80,83 @@ std::optional<RaySurfaceHit> Trace(Ray3 ray, Segment3 spine, double radius, floa
         {
             best = t;
             radial = r;
-            s = fraction;
+            centre = section;
         }
     };
 
     if (axisSq == 0)
-        BoundaryRoots(offset, dir, radius, accept);
+        BoundaryRoots(offset, dir, radius, [&](double t, WideVector r) { accept(t, r, start); });
     else
     {
         // Clip each root to its exposed part. A full endpoint sphere would
         // otherwise report hidden boundaries for rays starting inside.
+        const auto endOffset = Detail::DifferenceWide(ray.origin, spine.end);
         const double h = DotWide(offset, axis);
+        const double hEnd = DotWide(endOffset, axis);
         const double slope = DotWide(dir, axis);
         BoundaryRoots(Perpendicular(offset, axis, axisSq), Perpendicular(dir, axis, axisSq),
                       radius, [&](double t, WideVector r) {
-            const double height = h + t * slope;
-            if (height >= 0 && height <= axisSq) accept(t, r, height / axisSq);
+            // Test and reconstruct from the nearer endpoint. Subtracting a
+            // long spine from its start can erase the entire smaller cap.
+            const double fromStart = h + t * slope;
+            const double fromEnd = -hEnd - t * slope;
+            if (fromStart < 0 || fromEnd < 0) return;
+            accept(t, r, fromStart <= fromEnd ? start + axis * (fromStart / axisSq)
+                                              : end - axis * (fromEnd / axisSq));
         });
         BoundaryRoots(offset, dir, radius, [&](double t, WideVector r) {
-            if (DotWide(r, axis) <= 0) accept(t, r);
+            if (DotWide(r, axis) <= 0) accept(t, r, start);
         });
-        const auto endOffset = Detail::DifferenceWide(ray.origin, spine.end);
         BoundaryRoots(endOffset, dir, radius, [&](double t, WideVector r) {
-            if (DotWide(r, axis) >= 0) accept(t, r, 1);
+            if (DotWide(r, axis) >= 0) accept(t, r, end);
         });
     }
 
     if (best > std::numeric_limits<float>::max()) return {};
     const Vec3 normal{float(radial.x / radius), float(radial.y / radius), float(radial.z / radius)};
-    const Vec3 point{float(spine.start.x + s * axis.x + radial.x),
-                     float(spine.start.y + s * axis.y + radial.y),
-                     float(spine.start.z + s * axis.z + radial.z)};
-    if (!normal.IsFinite() || !point.IsFinite()) return {};
-    return RaySurfaceHit{float(best), point, normal};
+    const auto point = (centre + radial).ToFloat();
+    if (!normal.IsFinite() || !point) return {};
+    return RaySurfaceHit{float(best), *point, normal};
 }
 } // namespace
+
+std::optional<float> LinePlaneParameter(Ray3 line, Vec3 point, Vec3 normal, float epsilon) noexcept
+{
+    if (!line.origin.IsFinite() || !line.direction.IsFinite() || !normal.IsFinite() ||
+        !point.IsFinite() || !std::isfinite(epsilon) || epsilon < 0) return {};
+    const double denominator = Detail::DotWide(line.direction, normal);
+    if (denominator == 0 || std::abs(denominator) < epsilon) return {};
+    const double t = Detail::DotWide(Detail::DifferenceWide(point, line.origin), normal) / denominator;
+    if (std::abs(t) > std::numeric_limits<float>::max()) return {};
+    return float(t);
+}
+
+std::optional<LineSegmentHit> ClosestLineSegment(Ray3 line, Segment3 segment, float epsilon) noexcept
+{
+    using namespace Detail;
+    if (!line.origin.IsFinite() || !line.direction.IsFinite() || !segment.start.IsFinite() ||
+        !segment.end.IsFinite() || !std::isfinite(epsilon) || epsilon < 0) return {};
+    const auto edge = DifferenceWide(segment.end, segment.start);
+    const auto dir = Vec3d::From(line.direction);
+    const auto n = CrossWide(edge, dir);
+    const double determinant = DotWide(n, n);
+    if (DotWide(edge, edge) < epsilon || determinant == 0 || determinant < epsilon) return {};
+
+    // Project onto the segment in the plane perpendicular to the line.
+    const auto start = DifferenceWide(segment.start, line.origin);
+    const auto end = DifferenceWide(segment.end, line.origin);
+    const double a = -DotWide(CrossWide(start, dir), n);
+    const double b = DotWide(CrossWide(end, dir), n);
+    const double u = std::clamp(std::min(a,b) / determinant, 0., 1.);
+    const auto nearest = a <= b ? start + edge * u : end - edge * u;
+    const double lengthSq = DotWide(dir, dir);
+    const double t = DotWide(nearest, dir) / lengthSq;
+    const auto cross = CrossWide(nearest, dir);
+    const double distSq = DotWide(cross, cross) / lengthSq;
+    constexpr double limit = std::numeric_limits<float>::max();
+    if (std::abs(t) > limit || distSq > limit) return {};
+    return LineSegmentHit{float(t), float(a <= b ? u : 1. - u), float(distSq)};
+}
 
 float Sphere3::SignedDistance(Vec3 point) const noexcept
 {

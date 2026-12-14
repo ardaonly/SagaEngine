@@ -5,6 +5,9 @@
 #include "SagaEngine/ECS/WorldState.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 
+#include <cmath>
+#include <limits>
+
 namespace SagaEngine::ECS {
 
 EntityHandle WorldState::Parent(EntityHandle child) const noexcept
@@ -62,10 +65,12 @@ bool WorldState::ChangeParent(EntityHandle child, EntityId parent, ReparentMode 
     {
         local = GetComponent<TransformComponent>(child);
         if (!local) return false;
-        auto target = *WorldTransform(child);
+        const auto original = *WorldTransform(child);
+        auto target = original;
+        Math::AffineTransform basis;
         if (parent != INVALID_ENTITY_ID)
         {
-            const auto basis = *WorldTransform(Resolve(parent));
+            basis = *WorldTransform(Resolve(parent));
             const auto inverse = basis.TryInverse();
             if (!inverse) return false;
             const auto offset = target.position - basis.position;
@@ -74,6 +79,20 @@ bool WorldState::ChangeParent(EntityHandle child, EntityId parent, ReparentMode 
         }
         const auto trs = target.TryToTransform();
         if (!trs) return false;
+        // Local TRS can be finite yet lose the child's position when added
+        // back to a distant parent. Validate before touching either parent.
+        if (parent != INVALID_ENTITY_ID)
+        {
+            const auto restored = basis.CombineWith(*trs);
+            if (!restored.position.IsFinite()) return false;
+            for (int i = 0; i < 3; ++i)
+            {
+                const float expected = original.position[i];
+                constexpr float relative = 4.f * std::numeric_limits<float>::epsilon();
+                if (std::abs(restored.position[i] - expected) > 1.e-5f + relative * std::abs(expected))
+                    return false;
+            }
+        }
         adjusted = *trs;
     }
 

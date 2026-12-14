@@ -66,6 +66,82 @@ TEST(Geometry, CheckedInversesHandleTinyScaleAndLeaveOutputIntactOnFailure)
     }
 }
 
+TEST(Geometry, ProjectiveInverseAndCornersIgnoreHomogeneousScale)
+{
+    const auto camera = Mat4::PerspectiveRH_ZO(1.f, 1.5f, .25f, 32.f);
+    std::array<Vec3, 8> reference{};
+    ASSERT_TRUE(FrustumCornersZO(camera, reference));
+    for (float factor : {.001f, 1.e12f, -1.e-15f})
+    {
+        auto scaled = camera;
+        for (auto& x : scaled.data) x *= factor;
+        Mat4 inverse = scaled;
+        ASSERT_TRUE(inverse.InverseChecked(inverse)) << factor;
+        const auto identity = inverse * scaled;
+        for (int i = 0; i < 16; ++i)
+            EXPECT_NEAR(identity.data[i], Mat4{}.data[i], 2.e-5f);
+        std::array<Vec3, 8> corners{};
+        ASSERT_TRUE(FrustumCornersZO(scaled, corners)) << factor;
+        for (int i = 0; i < 8; ++i)
+            EXPECT_LT(corners[i].DistanceTo(reference[i]), .001f);
+    }
+    auto singular = camera;
+    for (int c = 0; c < 4; ++c) singular.At(1,c) = singular.At(0,c);
+    const auto before = reference;
+    EXPECT_FALSE(FrustumCornersZO(singular, reference));
+    EXPECT_EQ(reference, before);
+}
+
+TEST(Geometry, DependentRowsCannotProduceASpuriousProjectiveInverse)
+{
+    // Identical rows can leave a rounding residual inside a single cofactor.
+    Mat4 m{1,0,0,0, 0,.84442186f,.25891674f,.84442186f,
+                   0,.75795442f,.5112747f,.75795442f,
+                   0,.4205716f,.40493414f,.4205716f};
+    auto out = Mat4::FromTranslation({1,2,3});
+    const auto before = out;
+    EXPECT_FALSE(m.InverseChecked(out));
+    for (int i = 0; i < 16; ++i) EXPECT_EQ(out.data[i], before.data[i]);
+}
+
+TEST(Geometry, ViewportQueriesRejectNonFiniteAndOverflowingParameters)
+{
+    const float inf = std::numeric_limits<float>::infinity();
+    const Ray3 line{{},Vec3::Right()};
+    EXPECT_FALSE(LinePlaneParameter(line, {inf,0,0}, Vec3::Right()));
+    EXPECT_FALSE(LinePlaneParameter(line, {}, Vec3::Right(), -1));
+    EXPECT_FALSE(ClosestLineSegment(line, {{0,inf,0},{1,1,0}}));
+    EXPECT_FALSE(ClosestLineSegment(line, {{0,0,0},{0,1,0}}, NAN));
+    const Aabb3 box{{1,0,0},{2,1,1}};
+    EXPECT_FALSE(IntersectRay({{}, {1.e-39f,0,0}}, box));
+    const Ray3 fast{{}, {1.e20f,0,0}};
+    const auto hit = ClosestLineSegment(fast, {{2,-1,0},{2,1,0}});
+    ASSERT_TRUE(hit);
+    EXPECT_FLOAT_EQ(hit->s, .5f);
+    EXPECT_FLOAT_EQ(hit->t, 2.e-20f);
+    EXPECT_FLOAT_EQ(hit->distSq, 0.f);
+    const auto t = LinePlaneParameter(fast, {2,0,0}, {1.e20f,0,0});
+    ASSERT_TRUE(t);
+    EXPECT_FLOAT_EQ(*t, 2.e-20f);
+}
+
+TEST(Motion, SpringPreservesSmallStepsAndRejectsInvalidUpdatesAtomically)
+{
+    Vec3 p{}, velocity{};
+    StepSpring(p, velocity, {1.e8f,0,0}, 1.f, 1.e-4f);
+    EXPECT_NEAR(p.x, .49996667f, 1.e-5f);
+    const auto before = p, speed = velocity;
+    StepSpring(p, velocity, {NAN,1,1}, 1.f, .5f);
+    EXPECT_EQ(p, before);
+    EXPECT_EQ(velocity, speed);
+    const float large = std::numeric_limits<float>::max();
+    p = {-large,0,0};
+    velocity = {};
+    StepSpring(p, velocity, {large,0,0}, 1.f, 1000.f);
+    EXPECT_EQ(p, Vec3(large,0,0));
+    EXPECT_EQ(velocity, Vec3{});
+}
+
 TEST(Geometry, GlmTransformUsesTheEngineMatrixConvention)
 {
     const Transform t{{1,2,3}, Quat::FromAxisAngle(Vec3::Up(), .7f), {-1,2,3}};

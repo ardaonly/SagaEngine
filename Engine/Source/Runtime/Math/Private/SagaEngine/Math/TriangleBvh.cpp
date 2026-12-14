@@ -116,8 +116,12 @@ std::optional<MeshRayHit> TriangleBvh::IntersectTransformed(Ray3 ray,
     const auto inverse = localToWorld.TryInverse();
     if (!inverse) return Trace(ray, minT, maxT, &localToWorld);
     // Subtract first to retain precision near distant origins. Keep world ray units.
-    return Intersect({inverse->TransformVector(ray.origin - localToWorld.position),
-                      inverse->TransformVector(ray.direction)}, minT, maxT);
+    const Ray3 local{inverse->TransformVector(ray.origin - localToWorld.position),
+                     inverse->TransformVector(ray.direction)};
+    // An invertible instance may still have no representable local ray.
+    if (!local.origin.IsFinite() || !local.direction.IsFinite() || local.direction == Vec3{})
+        return Trace(ray, minT, maxT, &localToWorld);
+    return Intersect(local, minT, maxT);
 }
 
 std::optional<MeshRayHit> TriangleBvh::Trace(Ray3 ray, float minT, float maxT,
