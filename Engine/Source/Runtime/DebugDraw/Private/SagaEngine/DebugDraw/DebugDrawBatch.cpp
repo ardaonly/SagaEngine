@@ -252,6 +252,10 @@ struct Builder
         {
         case Shape::Line:
         case Shape::Line2D: Stroke(c.a,c.b); break;
+        case Shape::Triangle:
+            if (style.filled) Triangle(Project(c.a), Project(c.b), Project(c.third));
+            else { Stroke(c.a,c.b); Stroke(c.b,c.third); Stroke(c.third,c.a); }
+            break;
         case Shape::Box: Box(c); break;
         case Shape::Capsule: Capsule(c); break;
         case Shape::Cylinder: Axial(c.a,c.b,c.radius,false); break;
@@ -283,14 +287,18 @@ struct Builder
 } // namespace
 
 void Batches::Build(const Frame& frame, const Math::Mat4& vp,
-                    std::uint32_t width, std::uint32_t height)
+                    std::uint32_t width, std::uint32_t height, const Font* font)
 {
     tested.clear();
     hidden.clear();
     overlay.clear();
     screen.clear();
     dropped = frame.dropped;
-    if (!width || !height) return;
+    if (!width || !height)
+    {
+        text.Build(frame, vp, {}, nullptr, 0);
+        return;
+    }
     const Vec2 pixels{float(width),float(height)};
     const Vec2 canvas = frame.canvas.x > 0 && frame.canvas.y > 0 ? frame.canvas : pixels;
     std::size_t used = 0;
@@ -319,5 +327,6 @@ void Batches::Build(const Frame& frame, const Math::Mat4& vp,
             }
         }
     }
+    dropped += text.Build(frame, vp, canvas, font, kMaxVertices - used);
 }
 } // namespace SagaEngine::DebugDraw

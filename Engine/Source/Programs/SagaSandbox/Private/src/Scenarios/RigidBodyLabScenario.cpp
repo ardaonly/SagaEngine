@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaSandbox/Core/ScenarioRegistry.h"
+#include "PhysicsLabView.h"
 #include <SagaEngine/Physics/RigidBodyWorld.h>
 #include <SagaEngine/Math/HeightField.h>
 
 #include <imgui.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <optional>
 #include <string>
@@ -18,6 +20,9 @@ namespace
 {
 using namespace SagaEngine::Physics;
 using SagaEngine::Math::Vec3;
+namespace PL = PhysicsLab;
+namespace DD = SagaEngine::DebugDraw;
+namespace Scene = SagaEngine::Render::Scene;
 
 struct LabBody
 {
@@ -33,32 +38,51 @@ public:
         "Select a body to apply forces, change its shape or test a moving platform."};
 
     const ScenarioDescriptor& GetDescriptor() const noexcept override { return kDescriptor; }
+    void OnAttach(const ScenarioContext& ctx) override { m_view.metrics = ctx.metrics; }
     bool OnInit() override { Reset(); return true; }
-    void OnShutdown() override { m_world.reset(); m_items.clear(); m_ground.reset(); }
+    void OnShutdown() override
+    {
+        m_world.reset();
+        m_items.clear();
+        m_ground.reset();
+        m_contacts.clear();
+        m_draw.Clear();
+    }
 
     void OnUpdate(float dt, uint64_t) override
     {
         if (!m_world || m_paused) return;
         try
         {
-            m_world->Advance(dt, [this](float step) { Drive(step); });
+            const int steps = m_world->Advance(dt, [this](float step) { Drive(step); });
+            if (steps > 0) CaptureContacts();
         }
         catch (const std::exception& e) { Fail(e.what()); }
     }
 
+    void OnPrepareRender(Scene::Camera& camera, Scene::RenderView& view, float aspect) override
+    {
+        if (!m_view.Prepare(camera, view, aspect, {0, 4.75f, 0}, {9, 6.6f}) || !m_world) return;
+        if (!m_draw.BeginFrame(0, m_view.canvas)) return;
+        DrawScene();
+        view.debugDraw = m_draw.Seal();
+    }
+
     void OnRenderDebugUI() override
     {
-        ImGui::SetNextWindowSize({760, 660}, ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Rigid Body Lab"))
+        if (m_world)
+        {
+            m_view.Orbit();
+            if (!ImGui::GetIO().WantCaptureMouse && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                PickBody();
+        }
+        if (m_view.BeginPanel("Rigid Body Lab###RigidBody3D"))
         {
             if (ImGui::Button("Reset")) Reset();
             ImGui::SameLine();
             if (ImGui::Checkbox("Terrain (resets scene)", &m_terrain)) Reset();
-            if (!m_world)
-                ImGui::TextWrapped("%s", m_error.c_str());
-            else
+            if (m_world)
             {
-                ImGui::SameLine();
                 if (ImGui::Button(m_paused ? "Resume" : "Pause")) m_paused = !m_paused;
                 ImGui::SameLine();
                 ImGui::BeginDisabled(!m_paused);
@@ -66,24 +90,55 @@ public:
                 ImGui::EndDisabled();
                 ImGui::SameLine();
                 ImGui::Checkbox("Moving platform", &m_lift);
-                ImGui::SameLine();
-                ImGui::Text("60 Hz   /   %u bodies   /   %.2f s", m_world->BodyCount(), m_time);
-                if (step)
-                {
-                    try
-                    {
-                        Drive(float(RigidBodyWorld::FixedSeconds));
-                        m_world->Step();
-                    }
-                    catch (const std::exception& e) { Fail(e.what()); }
-                }
+                if (step) SingleStep();
                 if (m_world) Panel();
             }
+            if (!m_world) ImGui::TextWrapped("%s", m_error.c_str());
         }
         ImGui::End();
     }
 
 private:
+    void SingleStep()
+    {
+        try
+        {
+            Drive(float(m_world->StepSeconds()));
+            m_world->Step();
+            CaptureContacts();
+        }
+        catch (const std::exception& e) { Fail(e.what()); }
+    }
+
+    void Select(BodyId id)
+    {
+        m_selected = id;
+        m_force = m_torque = 0;
+        m_contacts.clear();
+    }
+
+    void PickBody()
+    {
+        Vec3 origin, ray;
+        if (!m_view.CursorRay(origin, ray)) return;
+        const auto hit = m_world->Raycast(origin, ray, ray.Length());
+        if (!hit.Hit()) return;
+        const auto state = m_world->GetBody(hit.body);
+        if (state && state->type == BodyType::Dynamic && hit.body != m_selected)
+            Select(hit.body);
+    }
+
+    void CaptureContacts()
+    {
+        // Keep the latest simulated tick across render-only frames and pauses.
+        m_contacts.clear();
+        if (m_selected == BodyId::kInvalid) return;
+        for (const auto& e : m_world->GetContactEvents())
+            if (e.step == m_tick && e.phase != ContactPhase::Exit &&
+                (e.a.id == m_selected || e.b.id == m_selected))
+                m_contacts.push_back(e);
+    }
+
     void Fail(const char* message)
     {
         m_error = message;
@@ -102,11 +157,7 @@ private:
         if (id != BodyId::kInvalid)
         {
             m_items.push_back({id, shape});
-            if (type == BodyType::Dynamic)
-            {
-                m_selected = id;
-                m_force = m_torque = 0;
-            }
+            if (type == BodyType::Dynamic) Select(id);
         }
         return id;
     }
@@ -118,8 +169,11 @@ private:
         m_paused = false;
         m_lift = true;
         m_time = m_phase = 0;
-        m_force = m_torque = 0;
-        m_selected = BodyId::kInvalid;
+        m_tick = 0;
+        Select(BodyId::kInvalid);
+        m_view.Front();
+        m_view.yaw = .28f;
+        m_view.pitch = .24f;
         try
         {
             m_world = std::make_unique<RigidBodyWorld>(RigidBodyWorldConfig{128, 2});
@@ -130,7 +184,8 @@ private:
                 for (int x = -8; x <= 8; ++x)
                     heights.push_back(.5f * std::max(0,3-std::abs(x-5)));
                 m_ground = SagaEngine::Math::HeightField::FromHeights({-8,-1,17,3},std::move(heights));
-                if (!m_ground || m_world->AddTerrain(*m_ground) == BodyId::kInvalid)
+                m_terrainId = m_ground ? m_world->AddTerrain(*m_ground) : BodyId::kInvalid;
+                if (m_terrainId == BodyId::kInvalid)
                 {
                     Fail("Could not create the terrain collider.");
                     return;
@@ -159,6 +214,7 @@ private:
 
     void Drive(float dt)
     {
+        ++m_tick;
         m_time += dt;
         if (m_lift)
         {
@@ -171,8 +227,19 @@ private:
 
     void Panel()
     {
-        ImGui::TextDisabled("Front view   /   Select a dynamic body by clicking it   /   Grid 1 m");
-        DrawScene();
+        ImGui::Text("60 Hz   /   %u bodies   /   %.2f s", m_world->BodyCount(), m_time);
+        ImGui::Checkbox("Grid 1 m", &m_grid);
+        ImGui::SameLine();
+        ImGui::Checkbox("Wire", &m_wire);
+        ImGui::SameLine();
+        ImGui::Checkbox("Contacts", &m_showContacts);
+        ImGui::Checkbox("Velocity", &m_velocity);
+        ImGui::SameLine();
+        ImGui::Checkbox("Local axes", &m_axes);
+        m_view.CameraControls();
+        ImGui::Separator();
+        ImGui::TextDisabled("Click a dynamic body to select it.");
+        ImGui::SetNextItemWidth(136);
         ImGui::Combo("Shape", &m_kind, "Box\0Sphere\0Capsule\0");
         ImGui::BeginDisabled(m_world->BodyCount() >= 128);
         if (ImGui::Button("Drop body"))
@@ -185,32 +252,34 @@ private:
         if (!state) return;
         ImGui::SameLine();
         if (ImGui::Button("Replace shape") && m_world->SetShape(m_selected, Shape(m_kind)))
+        {
             for (auto& item : m_items)
                 if (item.id == m_selected) item.shape = Shape(m_kind);
-        ImGui::SameLine();
+            m_contacts.clear();
+        }
         if (ImGui::Button("Remove") && m_world->RemoveBody(m_selected))
         {
             std::erase_if(m_items, [this](const LabBody& b) { return b.id == m_selected; });
-            m_selected = BodyId::kInvalid;
-            m_force = m_torque = 0;
+            Select(BodyId::kInvalid);
             return;
         }
         ImGui::SameLine();
         if (ImGui::Button("Reposition"))
         {
+            m_contacts.clear();
             m_world->SetTransform(m_selected, {0, 7, 0}, {});
             m_world->SetLinearVelocity(m_selected, {});
             m_world->SetAngularVelocity(m_selected, {});
         }
         ImGui::Separator();
-        ImGui::Text("Body %u   /   %s   /   Y %.2f m   /   %.2f m/s   /   spin %.2f rad/s",
-            unsigned(m_selected), state->asleep ? "Sleeping" : "Awake", state->position.y,
-            state->velocity.Length(), state->angularVelocity.z);
+        ImGui::Text("Body %u   /   %s", unsigned(m_selected), state->asleep ? "Sleeping" : "Awake");
+        ImGui::Text("Y %.2f m   /   %.2f m/s", state->position.y, state->velocity.Length());
+        ImGui::Text("Spin Z %.2f rad/s   /   Pairs %u", state->angularVelocity.z, unsigned(m_contacts.size()));
+        if (m_velocity) ImGui::TextDisabled("Blue arrow = velocity x 0.15 s");
         if (ImGui::Button("Lift impulse")) m_world->ApplyImpulse(m_selected, {0, 5, 0});
         ImGui::SameLine();
         if (ImGui::Button("Off-centre impulse"))
             m_world->ApplyImpulseAtPoint(m_selected, {0, 4, 0}, state->position + Vec3{0.36f, 0, 0});
-        ImGui::SameLine();
         if (ImGui::Button(state->asleep ? "Wake" : "Sleep"))
         {
             m_force = m_torque = 0;
@@ -219,85 +288,70 @@ private:
         }
         ImGui::SameLine();
         if (ImGui::Button("Clear forces")) m_force = m_torque = 0;
+        ImGui::SetNextItemWidth(125);
         ImGui::SliderFloat("Vertical force", &m_force, -10, 18, "%.2f N");
+        ImGui::SetNextItemWidth(125);
         ImGui::SliderFloat("Torque", &m_torque, -3, 3, "%.2f Nm");
     }
 
     void DrawScene()
     {
-        const auto pos = ImGui::GetCursorScreenPos();
-        const float w = std::max(200.f, ImGui::GetContentRegionAvail().x);
-        const float h = std::clamp(ImGui::GetContentRegionAvail().y - 206.f, 190.f, 490.f);
-        const float scale = std::min(w / 16.5f, h / 11.f);
-        const auto project = [&](Vec3 p) {
-            return ImVec2{pos.x + w * 0.5f + p.x * scale, pos.y + h - (p.y + 0.65f) * scale};
-        };
-        ImGui::InvisibleButton("##world", {w, h});
-        auto* draw = ImGui::GetWindowDrawList();
-        const ImVec2 end{pos.x + w, pos.y + h};
-        draw->PushClipRect(pos, end, true);
-        draw->AddRectFilled(pos, end, IM_COL32(14, 23, 35, 255));
-        constexpr auto grid = IM_COL32(32, 49, 66, 255);
-        for (float x = -8; x <= 8; ++x) draw->AddLine(project({x, 0, 0}), project({x, 10, 0}), grid);
-        for (float y = 0; y <= 10; ++y) draw->AddLine(project({-8, y, 0}), project({8, y, 0}), grid);
+        if (m_grid)
+        {
+            const DD::Style grid{.color = {.19f, .24f, .34f, .42f}, .width = 1,
+                                 .category = DD::Category::Physics};
+            for (float x = -8; x <= 8; ++x) m_draw.Line({x, 0, -1}, {x, 10, -1}, grid);
+            for (float y = 0; y <= 10; ++y) m_draw.Line({-8, y, -1}, {8, y, -1}, grid);
+        }
         if (m_ground)
         {
-            const auto anchor = *m_ground->Anchor().ToFloat();
-            for (std::size_t x = 1; x < m_ground->Width(); ++x)
+            if (const auto ground = m_world->GetBody(m_terrainId))
             {
-                const auto a = project(anchor + m_ground->Vertex(x-1,1));
-                const auto b = project(anchor + m_ground->Vertex(x,1));
-                const float bottom = project({0,-.4f,0}).y;
-                draw->AddQuadFilled(a,b,{b.x,bottom},{a.x,bottom},IM_COL32(38,88,77,255));
-                draw->AddLine(a,b,IM_COL32(115,223,167,255),2);
+                DrawTerrain(m_draw, *m_ground, ground->position, ground->rotation,
+                            {.color = {.08f, .42f, .31f}, .filled = !m_wire});
+                // The mesh is edge-on in front view. Trace its near rim as well.
+                const auto z = m_ground->Depth() - 1;
+                const auto rim = [&](std::size_t x) {
+                    return ground->position + ground->rotation.Rotate(m_ground->Vertex(x, z));
+                };
+                for (std::size_t x = 1; x < m_ground->Width(); ++x)
+                    m_draw.Line(rim(x-1), rim(x), {.color = PL::Sensor, .width = 2,
+                                                 .category = DD::Category::Physics});
             }
         }
-        const auto mouse = ImGui::GetMousePos();
-        float nearest = 0.8f * 0.8f * scale * scale;
         for (const auto& item : m_items)
         {
             const auto state = m_world->GetBody(item.id);
             if (!state) continue;
             const auto p = state->position;
-            const auto centre = project(p);
-            if (state->type == BodyType::Dynamic && ImGui::IsItemClicked())
-            {
-                const float dx = mouse.x - centre.x, dy = mouse.y - centre.y;
-                if (dx * dx + dy * dy < nearest)
-                {
-                    nearest = dx * dx + dy * dy;
-                    m_selected = item.id;
-                    m_force = m_torque = 0;
-                }
-            }
-            const auto colour = state->type == BodyType::Static ? IM_COL32(70, 87, 109, 255) :
-                state->type == BodyType::Kinematic ? IM_COL32(67, 205, 159, 255) :
-                state->asleep ? IM_COL32(122, 132, 167, 255) : IM_COL32(65, 163, 228, 255);
-            const Vec3 sizes = item.shape.params;
-            const Vec3 x = state->rotation.Rotate(Vec3::Right()) * sizes.x;
-            const Vec3 y = state->rotation.Rotate(Vec3::Up()) * sizes.y;
-            if (item.shape.type == ShapeType::Box)
-                draw->AddQuadFilled(project(p - x + y), project(p + x + y),
-                                    project(p + x - y), project(p - x - y), colour);
-            else
-            {
-                const float radius = sizes.x * scale;
-                if (item.shape.type == ShapeType::Capsule)
-                {
-                    draw->AddLine(project(p + y), project(p - y), colour, 2 * radius);
-                    draw->AddCircleFilled(project(p + y), radius, colour);
-                    draw->AddCircleFilled(project(p - y), radius, colour);
-                }
-                else draw->AddCircleFilled(centre, radius, colour);
-            }
-            if (state->type == BodyType::Dynamic)
-                draw->AddLine(centre, project(p + x), IM_COL32(220, 237, 250, 255), 2);
-            if (item.id == m_selected)
-                draw->AddCircle(centre, 0.76f * scale, IM_COL32(255, 190, 76, 255), 36, 2);
+            const bool selected = item.id == m_selected;
+            const auto color = selected ? PL::Gold : state->type == BodyType::Static ? PL::Solid :
+                               state->type == BodyType::Kinematic ? PL::Sensor :
+                               state->asleep ? PL::Muted : PL::Blue;
+            DrawCollider(m_draw, item.shape, p, state->rotation, {.color = color, .filled = !m_wire});
+            if (state->type != BodyType::Dynamic) continue;
+            if (!selected || !m_axes)
+                m_draw.Line(p, p + state->rotation.Rotate(Vec3::Right()) * item.shape.params.x,
+                            PL::Overlay({.78f, .85f, .96f}, 1.4f));
+            if (!selected) continue;
+            char caption[64];
+            std::snprintf(caption, sizeof(caption), "#%u  %.2f m/s", unsigned(item.id), state->velocity.Length());
+            m_draw.Text3D(p, caption, PL::Overlay({}), 16, {14, -28});
+            if (m_axes) m_draw.Axes(p, state->rotation, .85f, PL::Overlay({}));
+            if (m_velocity && state->velocity.LengthSq() > 1.e-6f)
+                m_draw.Arrow(p, p + state->velocity * .15f, PL::Overlay(PL::Blue, 2.5f));
         }
-        draw->PopClipRect();
+        if (m_showContacts)
+            for (const auto& e : m_contacts)
+                DrawContacts(m_draw, e, .65f, PL::Overlay(e.speculative ? PL::Gold : PL::Red));
     }
 
+    PL::Viewport m_view;
+    DD::Recorder m_draw{2048};
+    std::vector<CollisionEvent> m_contacts;
+    std::uint64_t m_tick{};
+    BodyId m_terrainId = BodyId::kInvalid;
+    bool m_grid = true, m_wire{}, m_showContacts = true, m_velocity = true, m_axes{};
     std::unique_ptr<RigidBodyWorld> m_world;
     std::vector<LabBody> m_items;
     std::optional<SagaEngine::Math::HeightField> m_ground;

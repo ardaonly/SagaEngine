@@ -172,6 +172,8 @@ void SandboxHost::OnUpdate()
         SagaEngine::Render::Scene::Camera     cam{};
         SagaEngine::Render::Scene::RenderView view{};
         m_scenarioManager.PrepareRender(cam, view);
+        if (view.debugDraw && !view.debugFont && m_imguiOverlayAdapter)
+            view.debugFont = m_imguiOverlayAdapter->GetDebugFont();
         m_renderBackend->Submit(cam, view);
         m_scenarioManager.RenderGameUI(m_metrics.pixelWidth, m_metrics.pixelHeight);
     }

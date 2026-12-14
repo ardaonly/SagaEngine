@@ -28,6 +28,7 @@
 #include <vector>
 
 namespace SagaEngine::DebugDraw { struct Frame; }
+namespace SagaEngine::Render::Backend { struct DebugFont; }
 
 namespace SagaEngine::Render::Scene
 {
@@ -200,12 +201,14 @@ struct RenderView
 
     /// Optional immutable diagnostics for this camera, including debug-only views.
     std::shared_ptr<const ::SagaEngine::DebugDraw::Frame> debugDraw;
+    std::shared_ptr<const ::SagaEngine::Render::Backend::DebugFont> debugFont;
 
     /// Clear draw items and counters. Call once per frame before culling.
     void Reset()
     {
         drawItems.clear();
         debugDraw.reset();
+        debugFont.reset();
         lighting = {};
         environment = {};
         visited          = 0;

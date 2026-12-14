@@ -858,17 +858,12 @@ void DiligentOverlayRenderer::Render(
                 continue;
             }
 
-            const auto texture = ResolveTexture(cmd.texture);
-            if (!texture.srv)
+            auto* srv = TextureForDraw(cmd.texture, activeFrameSerial);
+            if (!srv)
             {
                 m_lastSubmissionDiagnostic =
                     "Overlay command referenced an unavailable texture.";
                 continue;
-            }
-            if (m_nativeResources && activeFrameSerial != 0u)
-            {
-                m_nativeResources->MarkTextureUsed(
-                    texture.handle, activeFrameSerial);
             }
 
             const float clipLeft =
@@ -904,7 +899,7 @@ void DiligentOverlayRenderer::Render(
                 static_cast<Uint32>(framebufferWidth),
                 static_cast<Uint32>(framebufferHeight));
 
-            binding.textureVariable->Set(texture.srv);
+            binding.textureVariable->Set(srv);
             ctx->CommitShaderResources(
                 binding.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
@@ -954,6 +949,15 @@ bool DiligentOverlayRenderer::ReconfigureFrameSlots(
 
     m_frameBuffers.assign(frameSlotCount, {});
     return true;
+}
+
+Diligent::ITextureView* DiligentOverlayRenderer::TextureForDraw(
+    RenderOverlayTextureHandle handle, std::uint64_t frameSerial)
+{
+    const auto texture = ResolveTexture(handle);
+    if (texture.srv && m_nativeResources && frameSerial)
+        m_nativeResources->MarkTextureUsed(texture.handle, frameSerial);
+    return texture.srv;
 }
 
 DiligentOverlayRenderer::ResolvedTexture DiligentOverlayRenderer::ResolveTexture(

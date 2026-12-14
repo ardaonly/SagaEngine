@@ -17,6 +17,7 @@
 /// the HDR target relative to the back buffer.
 
 #include "SagaEngine/Core/Profiling/ProfilerMacros.h"
+#include "SagaEngine/Render/Backend/DebugFont.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
 #include "SagaEngine/Graphics/Backends/Diligent/DiligentFallbackResources.h"
@@ -972,18 +973,22 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         DrawSceneRecords(impl, ctx, list.transparent, target, shadowActive, frameSerial);
     }
 
+    Diligent::ITextureView* debugAtlas = nullptr;
     if (view.debugDraw)
     {
+        if (view.debugFont && !view.debugDraw->labels.empty())
+            debugAtlas = impl.overlayRenderer.TextureForDraw(view.debugFont->atlas, frameSerial);
         auto& pass = impl.debugPass;
-        pass.batches.Build(*view.debugDraw, camera.viewProj, scDesc.Width, scDesc.Height);
-        pass.DrawWorld(*impl.runtime->Device(), *ctx, target.colorFormat, target.depthFormat);
+        pass.batches.Build(*view.debugDraw, camera.viewProj, scDesc.Width, scDesc.Height,
+                           debugAtlas ? &view.debugFont->metrics : nullptr);
+        pass.DrawWorld(*impl.runtime->Device(), *ctx, target.colorFormat, target.depthFormat, debugAtlas);
     }
     if (target.hdr)
         RenderFrameGraph(impl, env.post);
-    if (view.debugDraw && !impl.debugPass.batches.screen.empty())
+    if (view.debugDraw && (!impl.debugPass.batches.screen.empty() || !impl.debugPass.batches.text.screen.empty()))
     {
         BindBackBuffer(impl, ctx);
-        impl.debugPass.DrawScreen(*impl.runtime->Device(), *ctx, scDesc.ColorBufferFormat, scDesc.DepthBufferFormat);
+        impl.debugPass.DrawScreen(*impl.runtime->Device(), *ctx, scDesc.ColorBufferFormat, scDesc.DepthBufferFormat, debugAtlas);
     }
 }
 

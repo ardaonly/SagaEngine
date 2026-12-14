@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaSandbox/Core/ScenarioRegistry.h"
+#include "PhysicsLabView.h"
 #include <SagaEngine/Physics/RigidBodyWorld.h>
+#include <array>
 
 #include <imgui.h>
 #include <algorithm>
@@ -14,6 +16,8 @@ namespace SagaSandbox
 namespace
 {
 using namespace SagaEngine::Physics;
+namespace PL = PhysicsLab;
+namespace Scene = SagaEngine::Render::Scene;
 
 class CollisionLabScenario final : public IScenario
 {
@@ -23,8 +27,9 @@ public:
         "Change both collision masks and watch a gate switch between sensor and solid."};
 
     const ScenarioDescriptor& GetDescriptor() const noexcept override { return kDescriptor; }
+    void OnAttach(const ScenarioContext& ctx) override { m_view.metrics = ctx.metrics; }
     bool OnInit() override { Reset(); return true; }
-    void OnShutdown() override { m_world.reset(); m_history.clear(); }
+    void OnShutdown() override { m_world.reset(); m_history.clear(); m_draw.Clear(); }
 
     void OnUpdate(float dt, uint64_t) override
     {
@@ -32,10 +37,47 @@ public:
         Tick(dt);
     }
 
+    void OnPrepareRender(Scene::Camera& camera, Scene::RenderView& view, float aspect) override
+    {
+        if (!m_view.Prepare(camera, view, aspect) || !m_world) return;
+        const auto ball = m_world->GetBody(m_ball);
+        const auto gate = m_world->GetBody(m_gate);
+        if (!ball || !gate || !m_draw.BeginFrame(0, m_view.canvas)) return;
+        for (auto id : m_walls)
+        {
+            if (const auto wall = m_world->GetBody(id))
+                DrawCollider(m_draw, m_wallShape, wall->position, wall->rotation,
+                             {.color = PL::Solid, .filled = true});
+        }
+        const bool active = ball->filter.Allows(gate->filter);
+        const auto color = !active ? PL::Muted : !gate->isTrigger ? PL::Red :
+                           m_inside ? PL::Gold : PL::Sensor;
+        DrawCollider(m_draw, m_gateShape, gate->position, gate->rotation,
+                     {.color = color, .width = 2, .filled = active && !gate->isTrigger});
+        DrawCollider(m_draw, m_ballShape, ball->position, ball->rotation,
+                     {.color = PL::Gold, .filled = true});
+        if (m_velocity && ball->velocity.LengthSq() > 0)
+            m_draw.Arrow(ball->position, ball->position + ball->velocity * .15f, PL::Overlay(PL::Blue));
+
+        // Retain the latest sample per pair for 12 physics ticks, including
+        // the last known point on exit. Pausing freezes the markers too.
+        if (m_contacts)
+        {
+            for (const auto& event : m_recent)
+            {
+                if (!event.pointCount || m_step - event.step > 12) continue;
+                const auto tint = event.phase == ContactPhase::Exit ? PL::Muted :
+                                  event.speculative ? PL::Gold : event.IsTrigger() ? PL::Sensor : PL::Red;
+                DrawContacts(m_draw, event, .9f, PL::Overlay(tint));
+            }
+        }
+        view.debugDraw = m_draw.Seal();
+    }
+
     void OnRenderDebugUI() override
     {
-        ImGui::SetNextWindowSize({740, 555}, ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Collision Lab"))
+        m_view.Orbit();
+        if (m_view.BeginPanel("Collision Lab###Collision3D"))
         {
             if (ImGui::Button("Reset")) Reset();
             if (m_world)
@@ -48,20 +90,25 @@ public:
                 ImGui::EndDisabled();
                 ImGui::SameLine();
                 if (ImGui::Button("Reverse")) Launch(-m_direction);
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(180);
+                ImGui::SetNextItemWidth(155);
                 if (ImGui::SliderFloat("Speed", &m_speed, 1.f, 16.f, "%.1f m/s")) Launch(m_direction);
 
                 if (ImGui::Checkbox("Ball accepts gate", &m_ballAccepts))
                     m_world->SetCollisionFilter(m_ball, {Ball, Wall | (m_ballAccepts ? Gate : 0u)});
-                ImGui::SameLine();
                 if (ImGui::Checkbox("Gate accepts ball", &m_gateAccepts))
                     m_world->SetCollisionFilter(m_gate, {Gate, m_gateAccepts ? Ball : 0u});
-                ImGui::SameLine();
                 if (ImGui::Checkbox("Solid gate", &m_solid)) m_world->SetTrigger(m_gate, !m_solid);
                 if (singleStep) Tick(0);
             }
-            if (m_world) { Draw(); DrawHistory(); }
+            if (m_world)
+            {
+                ImGui::Checkbox("Contacts", &m_contacts);
+                ImGui::SameLine();
+                ImGui::Checkbox("Velocity", &m_velocity);
+                m_view.CameraControls();
+                ImGui::Separator();
+                DrawHistory();
+            }
             else ImGui::TextWrapped("%s", m_error.c_str());
         }
         ImGui::End();
@@ -73,6 +120,11 @@ private:
 
     void Reset()
     {
+        m_view.Front();
+        m_view.yaw = .32f;
+        m_view.pitch = .28f;
+        m_contacts = m_velocity = true;
+        m_recent = {};
         m_history.clear();
         m_paused = m_solid = m_inside = m_showStay = false;
         m_ballAccepts = m_gateAccepts = true;
@@ -89,21 +141,22 @@ private:
             d.linearDamping = d.friction = 0;
             d.collisionLayer = d.userData = Wall;
             d.collisionMask = Ball;
-            d.shape = CollisionShape::Box(WallHalf, 1, 1);
-            for (float x : {-WallX, WallX})
+            d.shape = m_wallShape;
+            for (std::size_t i = 0; i < m_walls.size(); ++i)
             {
-                d.position.x = x;
-                if (m_world->AddBody(d) == BodyId::kInvalid) throw std::runtime_error("Wall creation failed");
+                d.position.x = i == 0 ? -WallX : WallX;
+                m_walls[i] = m_world->AddBody(d);
+                if (m_walls[i] == BodyId::kInvalid) throw std::runtime_error("Wall creation failed");
             }
             d.collisionLayer = d.userData = Gate;
             d.position.x = 0;
-            d.shape = CollisionShape::Box(GateHalf, 1, 1);
+            d.shape = m_gateShape;
             d.isTrigger = true;
             m_gate = m_world->AddBody(d);
             d.collisionLayer = d.userData = Ball;
             d.collisionMask = Gate | Wall;
             d.type = BodyType::Dynamic;
-            d.shape = CollisionShape::Sphere(Radius);
+            d.shape = m_ballShape;
             d.isTrigger = false;
             d.position.x = -4.f;
             d.velocity.x = m_speed;
@@ -138,7 +191,10 @@ private:
             if (vx != 0) m_direction = vx > 0 ? 1.f : -1.f;
             for (const auto& e : m_world->GetContactEvents())
             {
-                if (e.a.id == m_gate || e.b.id == m_gate) m_inside = e.phase != ContactPhase::Exit;
+                // Drawing stays independent of the optional Stay log.
+                const auto other = e.a.id == m_ball ? e.b.id : e.a.id;
+                m_recent[other == m_gate ? 0 : other == m_walls[0] ? 1 : 2] = e;
+                if (other == m_gate) m_inside = e.phase != ContactPhase::Exit;
                 if (e.phase == ContactPhase::Enter) ++m_enter;
                 if (e.phase == ContactPhase::Exit) ++m_exit;
                 if (e.phase == ContactPhase::Stay)
@@ -153,64 +209,39 @@ private:
         catch (const std::exception& e) { Fail(e.what()); }
     }
 
-    void Draw() const
+    void DrawHistory()
     {
         const auto ball = m_world->GetBody(m_ball).value();
         const auto gate = m_world->GetBody(m_gate).value();
         const bool active = ball.filter.Allows(gate.filter);
-        ImGui::Text("Ball mask 0x%02X    Gate mask 0x%02X    %s    v = %+.2f m/s",
-                    ball.filter.mask, gate.filter.mask, !active ? "Filtered" : m_solid ? "Solid" : "Sensor",
+        ImGui::Text("%s   v = %+.2f m/s", !active ? "Filtered" : gate.isTrigger ? "Sensor" : "Solid",
                     ball.velocity.x);
-        const auto p = ImGui::GetCursorScreenPos();
-        const float width = std::max(180.f, ImGui::GetContentRegionAvail().x);
-        const float scale = std::min(width / 13.f, 66.f);
-        const float y = p.y + 85;
-        const auto x = [&](float value) { return p.x + 0.5f * width + value * scale; };
-        auto* draw = ImGui::GetWindowDrawList();
-        draw->AddRectFilled(p, {p.x + width, p.y + 170}, IM_COL32(18, 25, 37, 255), 6);
-        const auto block = [&](float centre, float half, ImU32 color) {
-            draw->AddRectFilled({x(centre - half), y - scale}, {x(centre + half), y + scale}, color, 3);
-        };
-        for (float wall : {-WallX, WallX}) block(wall, WallHalf, IM_COL32(149, 165, 190, 255));
-        block(0, GateHalf, !active ? IM_COL32(56, 63, 76, 255) : m_solid ? IM_COL32(214, 105, 62, 255)
-                                : IM_COL32(39, 200, 165, m_inside ? 165 : 65));
-        const char* label = !active ? "OFF" : m_solid ? "SOLID" : "SENSOR";
-        draw->AddText({x(0) - ImGui::CalcTextSize(label).x / 2, p.y + 3}, IM_COL32_WHITE, label);
-        draw->AddCircleFilled({x(ball.position.x), y}, Radius * scale, IM_COL32(255, 199, 78, 255), 32);
-        if (!m_history.empty())
-        {
-            const auto& e = m_history.front();
-            if (e.pointCount && m_step - e.step <= 12)
-            {
-                const auto point = e.points[0];
-                const ImVec2 start{x(point.x), y - point.y * scale};
-                draw->AddCircleFilled(start, 4, IM_COL32_WHITE);
-                draw->AddLine(start, {start.x + e.normal.x * 32, start.y - e.normal.y * 32}, IM_COL32_WHITE, 2);
-            }
-        }
-        ImGui::Dummy({width, 170});
-        ImGui::Text("Step %llu     Enter %u     Stay %u     Exit %u",
-                    static_cast<unsigned long long>(m_step), m_enter, m_stay, m_exit);
+        ImGui::Text("Ball mask 0x%02X   Gate mask 0x%02X", ball.filter.mask, gate.filter.mask);
+        ImGui::Text("Step %llu", static_cast<unsigned long long>(m_step));
+        ImGui::Text("Enter %u   Stay %u   Exit %u", m_enter, m_stay, m_exit);
         ImGui::Separator();
-    }
-
-    void DrawHistory()
-    {
         ImGui::Checkbox("Log Stay", &m_showStay);
         ImGui::SameLine();
         if (ImGui::Button("Clear log")) m_history.clear();
-        ImGui::TextDisabled("Step     Phase   Pair          Type       Depth        Est. impulse");
         for (const auto& e : m_history)
         {
             const char* phase = e.phase == ContactPhase::Enter ? "Enter" :
                                 e.phase == ContactPhase::Exit ? "Exit" : "Stay";
-            ImGui::Text("%-8llu %-7s Ball / %-6s %-10s %7.4f m    %7.3f N s",
-                        static_cast<unsigned long long>(e.step), phase,
+            ImGui::Text("%llu  %s  %s  %s", static_cast<unsigned long long>(e.step), phase,
                         (e.a.id == m_gate || e.b.id == m_gate) ? "Gate" : "Wall",
-                        e.IsTrigger() ? "Sensor" : e.speculative ? "Predicted" : "Solid", e.depth, e.estimatedNormalImpulse);
+                        e.IsTrigger() ? "Sensor" : e.speculative ? "Predicted" : "Solid");
+            ImGui::TextDisabled("%.4f m   Est. %.3f N s", e.depth, e.estimatedNormalImpulse);
         }
     }
 
+    PL::Viewport m_view;
+    SagaEngine::DebugDraw::Recorder m_draw{64};
+    const CollisionShape m_wallShape = CollisionShape::Box(WallHalf, 1, 1);
+    const CollisionShape m_gateShape = CollisionShape::Box(GateHalf, 1, 1);
+    const CollisionShape m_ballShape = CollisionShape::Sphere(Radius);
+    std::array<BodyId, 2> m_walls{};
+    std::array<CollisionEvent, 3> m_recent{};
+    bool m_contacts{}, m_velocity{};
     std::unique_ptr<RigidBodyWorld> m_world;
     std::deque<CollisionEvent> m_history;
     std::string m_error;

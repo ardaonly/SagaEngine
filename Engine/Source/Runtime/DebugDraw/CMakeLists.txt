@@ -7,6 +7,7 @@ saga_add_runtime_module(DebugDraw
         Public/SagaEngine/DebugDraw/DebugDrawBatch.h
         Private/SagaEngine/DebugDraw/DebugDraw.cpp
         Private/SagaEngine/DebugDraw/DebugDrawBatch.cpp
+        Private/SagaEngine/DebugDraw/DebugDrawText.cpp
 )
 
 saga_register_module_tests(DebugDraw

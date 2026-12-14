@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaSandbox/Core/ScenarioRegistry.h"
+#include "PhysicsLabView.h"
 #include <SagaEngine/Physics/RigidBodyWorld.h>
 
 #include <imgui.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -31,46 +33,9 @@ struct Target
 
 Quat Turn(float radians) { return Quat::FromAxisAngle({0, 0, 1}, radians); }
 
-struct Canvas
-{
-    ImDrawList* draw;
-    ImVec2 origin;
-    float scale;
-
-    ImVec2 Project(Vec3 v) const { return {origin.x + v.x * scale, origin.y - v.y * scale}; }
-    Vec3 World(ImVec2 v) const { return {(v.x - origin.x) / scale, (origin.y - v.y) / scale, 0}; }
-
-    void Shape(CollisionShape shape, Vec3 centre, float angle, ImU32 color, bool filled) const
-    {
-        const auto q = Turn(angle);
-        const auto at = [&](float x, float y) { return Project(centre + q.Rotate({x, y, 0})); };
-        const auto r = shape.params.x, h = shape.params.y;
-        if (shape.type == ShapeType::Box)
-        {
-            const auto a = at(-r, -h), b = at(r, -h), c = at(r, h), d = at(-r, h);
-            if (filled) draw->AddQuadFilled(a, d, c, b, color);
-            else draw->AddQuad(a, b, c, d, color, 2);
-        }
-        else if (shape.type == ShapeType::Sphere)
-        {
-            if (filled) draw->AddCircleFilled(Project(centre), r * scale, color, 32);
-            else draw->AddCircle(Project(centre), r * scale, color, 32, 2);
-        }
-        else
-        {
-            constexpr float pi = 3.14159265f;
-            std::array<ImVec2, 34> outline;
-            for (int i = 0; i <= 16; ++i)
-            {
-                const float a = pi * i / 16;
-                outline[i] = at(-r * std::cos(a), h + r * std::sin(a));
-                outline[i + 17] = at(r * std::cos(a), -h - r * std::sin(a));
-            }
-            if (filled) draw->AddConvexPolyFilled(outline.data(), 34, color);
-            else draw->AddPolyline(outline.data(), 34, color, ImDrawFlags_Closed, 2);
-        }
-    }
-};
+namespace PL = PhysicsLab;
+namespace DD = SagaEngine::DebugDraw;
+namespace Scene = SagaEngine::Render::Scene;
 
 class SceneQueryLabScenario final : public IScenario
 {
@@ -79,6 +44,7 @@ public:
         "scene_query_lab", "Scene Query Lab", "Physics",
         "Drag the query endpoints to compare rays, swept shapes and overlap depths."};
     const ScenarioDescriptor& GetDescriptor() const noexcept override { return kDescriptor; }
+    void OnAttach(const ScenarioContext& ctx) override { m_view.metrics = ctx.metrics; }
     bool OnInit() override
     {
         Reset();
@@ -102,26 +68,66 @@ public:
         catch (const std::exception& e) { m_error = e.what(); m_world.reset(); }
         return true;
     }
-    void OnShutdown() override { m_world.reset(); }
+    void OnShutdown() override { m_world.reset(); m_draw.Clear(); }
     void OnUpdate(float, uint64_t) override {}
+
+    void OnPrepareRender(Scene::Camera& camera, Scene::RenderView& view, float aspect) override
+    {
+        if (!m_view.Prepare(camera, view, aspect) || !m_world) return;
+        if (!m_draw.BeginFrame(0, m_view.canvas)) return;
+        try
+        {
+            m_error.clear();
+            QueryAndDraw();
+            view.debugDraw = m_draw.Seal();
+        }
+        catch (const std::exception& e)
+        {
+            m_draw.Clear();
+            m_error = e.what();
+        }
+    }
 
     void OnRenderDebugUI() override
     {
-        ImGui::SetNextWindowSize({810, 610}, ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Scene Query Lab"))
+        if (m_world) HandleInput();
+        if (m_view.BeginPanel("Scene Query Lab###SceneQuery3D"))
         {
-            if (!m_world) ImGui::TextWrapped("%s", m_error.c_str());
-            else
+            if (m_world)
             {
                 Controls();
-                try { DrawQuery(); }
-                catch (const std::exception& e) { ImGui::TextWrapped("%s", e.what()); }
+                m_view.CameraControls();
+                ImGui::Separator();
+                if (m_error.empty()) Readout();
             }
+            if (!m_error.empty()) ImGui::TextWrapped("%s", m_error.c_str());
         }
         ImGui::End();
     }
 
 private:
+    void HandleInput()
+    {
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) m_dragging = false;
+        if (!m_dragging && ImGui::GetIO().WantCaptureMouse) return;
+        Vec3 mouse;
+        if (m_view.CursorOnPlane(mouse))
+        {
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            {
+                m_dragging = true;
+                m_dragStart = m_mode == 3 || (mouse - m_start).LengthSq() < (mouse - m_end).LengthSq();
+            }
+            if (m_dragging)
+            {
+                auto& handle = m_dragStart ? m_start : m_end;
+                handle = {std::clamp(mouse.x, -7.f, 7.f), std::clamp(mouse.y, -3.5f, 3.5f), 0};
+                return;
+            }
+        }
+        m_view.Orbit();
+    }
+
     void Reset()
     {
         m_start = {-6, 0, 0};
@@ -132,6 +138,9 @@ private:
         m_mode = 1;
         m_solids = m_sensors = true;
         m_ignore = 0;
+        m_normals = true;
+        m_wire = m_dragging = false;
+        m_view.Front();
     }
 
     CollisionShape Probe() const
@@ -145,23 +154,21 @@ private:
     {
         if (ImGui::Button("Reset")) Reset();
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(145);
+        ImGui::Checkbox("Wire", &m_wire);
+        ImGui::SameLine();
+        ImGui::Checkbox("Normals", &m_normals);
+        ImGui::PushItemWidth(142);
         ImGui::Combo("Query", &m_mode, "Raycast\0ShapeCast\0CastMotion\0Overlap\0");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(110);
+        ImGui::BeginDisabled(m_mode == 0);
         ImGui::Combo("Probe", &m_kind, "Sphere\0Box\0Capsule\0");
-        ImGui::SameLine();
+        ImGui::SliderFloat(m_kind == 1 ? "Half X" : "Radius", &m_radius, .15f, 1.2f, "%.2f m");
+        ImGui::SliderAngle("Angle", &m_angle, -90, 90);
+        ImGui::EndDisabled();
+        ImGui::Combo("Ignore", &m_ignore, "None\0Gate\0Pillar\0Ball\0Ramp\0Floor\0");
+        ImGui::PopItemWidth();
         ImGui::Checkbox("Solid", &m_solids);
         ImGui::SameLine();
         ImGui::Checkbox("Sensors", &m_sensors);
-        ImGui::SetNextItemWidth(140);
-        ImGui::SliderFloat("Radius / half X", &m_radius, .15f, 1.2f, "%.2f m");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(130);
-        ImGui::SliderAngle("Angle", &m_angle, -90, 90);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(115);
-        ImGui::Combo("Ignore", &m_ignore, "None\0Gate\0Pillar\0Ball\0Ramp\0Floor\0");
         if (ImGui::Button("Slide on floor"))
         {
             Reset();
@@ -176,8 +183,7 @@ private:
             m_start = {1.6f, 0, 0};
             m_mode = 3;
         }
-        ImGui::SameLine();
-        ImGui::TextDisabled("Drag the blue start or white end. Overlap uses the start.");
+        ImGui::TextDisabled(m_mode == 3 ? "Drag the blue probe." : "Drag blue start or white end.");
     }
 
     const char* Name(BodyId id) const
@@ -186,24 +192,8 @@ private:
         return "None";
     }
 
-    void DrawQuery()
+    void QueryAndDraw()
     {
-        const auto pos = ImGui::GetCursorScreenPos();
-        const float width = std::max(200.f, ImGui::GetContentRegionAvail().x);
-        const float scale = std::min(width / 15.f, 47.f);
-        const float height = scale * 8;
-        Canvas canvas{ImGui::GetWindowDrawList(), {pos.x + width * .5f, pos.y + height * .5f}, scale};
-        auto* draw = canvas.draw;
-        ImGui::InvisibleButton("##query", {width, height});
-        const auto mouse = canvas.World(ImGui::GetIO().MousePos);
-        if (ImGui::IsItemClicked())
-            m_dragStart = m_mode == 3 || (mouse - m_start).LengthSq() < (mouse - m_end).LengthSq();
-        if (ImGui::IsItemActive())
-        {
-            auto& handle = m_dragStart ? m_start : m_end;
-            handle = {std::clamp(mouse.x, -7.f, 7.f), std::clamp(mouse.y, -3.5f, 3.5f), 0};
-        }
-
         QueryFilter filter;
         filter.mask = (m_solids ? 1u : 0u) | (m_sensors ? 2u : 0u);
         filter.includeTriggers = m_sensors;
@@ -211,93 +201,107 @@ private:
         const Vec3 delta = m_end - m_start;
         const auto probe = Probe();
         const auto q = Turn(m_angle);
-        ShapeCastHit hit;
+        m_hit = {};
+        m_resultMode = m_mode;
+        m_distance = delta.Length();
         m_path.clear();
         m_depths.clear();
         m_overlaps.clear();
-        const bool shortRay = m_mode == 0 && delta.LengthSq() < 1.e-10f;
-        if (m_mode == 0 && !shortRay)
+        m_shortRay = m_mode == 0 && delta.LengthSq() < 1.e-10f;
+        if (m_mode == 0 && !m_shortRay)
         {
-            const auto ray = m_world->Raycast(m_start, delta, delta.Length(), filter);
-            if (ray.Hit()) hit = {ray.body, ray.distance / delta.Length(), ray.normal, ray.point, false};
+            const auto ray = m_world->Raycast(m_start, delta, m_distance, filter);
+            if (ray.Hit()) m_hit = {ray.body, ray.distance / m_distance, ray.normal, ray.point, false};
         }
         if (m_mode == 1)
         {
             m_world->ShapeCastAll(probe, m_start, q, delta, m_path, filter);
-            if (!m_path.empty()) hit = m_path.front();
+            if (!m_path.empty()) m_hit = m_path.front();
         }
-        if (m_mode == 2) hit = m_world->CastMotion(probe, m_start, q, delta, filter);
+        if (m_mode == 2) m_hit = m_world->CastMotion(probe, m_start, q, delta, filter);
         if (m_mode == 3)
         {
             m_world->Overlap(probe, m_start, q, m_overlaps, filter);
             m_world->Penetrations(probe, m_start, q, m_depths, filter);
         }
 
-        draw->AddRectFilled(pos, {pos.x + width, pos.y + height}, IM_COL32(18, 25, 37, 255), 6);
-        draw->PushClipRect(pos, {pos.x + width, pos.y + height}, true);
-        for (int x = -7; x <= 7; ++x)
-            draw->AddLine(canvas.Project({float(x), -4, 0}), canvas.Project({float(x), 4, 0}),
-                          IM_COL32(39, 52, 70, 255));
-        constexpr auto gold = IM_COL32(255, 190, 79, 255);
-        constexpr auto blue = IM_COL32(90, 180, 255, 255);
         for (const auto& t : m_targets)
         {
-            const bool selected = hit.body == t.id ||
+            const auto state = m_world->GetBody(t.id);
+            if (!state) continue;
+            const bool selected = m_hit.body == t.id ||
                 std::find(m_overlaps.begin(), m_overlaps.end(), t.id) != m_overlaps.end();
-            const bool visible = (t.layer & filter.mask) && t.id != filter.ignoreBody;
-            const auto color = selected ? gold : t.layer == 2 ? IM_COL32(45, 201, 168, 185) :
-                                                               IM_COL32(93, 115, 148, 255);
-            canvas.Shape(t.shape, t.centre, t.angle, visible ? color : IM_COL32(66, 78, 96, 255), visible);
+            const bool active = (state->filter.layer & filter.mask) && t.id != filter.ignoreBody;
+            const auto color = !active ? PL::Muted : selected ? PL::Gold :
+                               state->isTrigger ? PL::Sensor : PL::Solid;
+            DrawCollider(m_draw, t.shape, state->position, state->rotation,
+                         {.color = color, .filled = active && !state->isTrigger && !m_wire});
         }
-        const auto start = canvas.Project(m_start);
         if (m_mode != 3)
         {
-            const Vec3 stop = m_start + delta * hit.fraction;
-            draw->AddLine(start, canvas.Project(m_end), IM_COL32(150, 162, 184, 140), 1);
-            draw->AddLine(start, canvas.Project(stop), blue, 2);
-            draw->AddCircleFilled(canvas.Project(m_end), 5, IM_COL32_WHITE);
+            const Vec3 stop = m_start + delta * m_hit.fraction;
+            if (m_hit.fraction < 1) m_draw.Line(stop, m_end, PL::Overlay(PL::Muted, 1.5f));
+            if (stop != m_start) m_draw.Line(m_start, stop, PL::Overlay(PL::Blue, 2.5f));
+            if (m_mode && stop != m_start)
+                DrawCollider(m_draw, probe, stop, q, PL::Overlay({}, 1.25f));
             for (const auto& h : m_path)
-                draw->AddCircle(canvas.Project(m_start + delta * h.fraction), 5, gold, 16, 2);
-            if (m_mode) canvas.Shape(probe, stop, m_angle, IM_COL32_WHITE, false);
-            if (hit.Hit())
+                Marker(m_start + delta * h.fraction, 4, PL::Gold);
+            if (m_hit.Hit())
             {
-                draw->AddCircleFilled(canvas.Project(hit.point), 4, IM_COL32_WHITE);
-                draw->AddLine(canvas.Project(hit.point), canvas.Project(hit.point + hit.normal),
-                              IM_COL32(255, 90, 95, 255), 3);
+                DrawContactPoint(m_draw, m_hit.point, m_hit.normal, m_normals ? 1.f : 0.f, PL::Overlay(PL::Red));
+                char caption[64];
+                std::snprintf(caption, sizeof(caption), "%s  %.2f m", Name(m_hit.body), m_distance * m_hit.fraction);
+                m_draw.Text3D(m_hit.point, caption, PL::Overlay({}), 16, {12, -26});
             }
+            Marker(m_end, 6, {});
         }
-        if (m_mode) canvas.Shape(probe, m_start, m_angle, blue, false);
-        draw->AddCircleFilled(start, 6, blue);
-        for (const auto& d : m_depths)
-            draw->AddLine(start, canvas.Project(m_start + d.normal * d.depth), gold, 3);
-        draw->PopClipRect();
-        if (!m_path.empty())
-        {
-            ImGui::TextDisabled("Full sweep");
-            for (const auto& h : m_path)
-            {
-                ImGui::SameLine();
-                ImGui::Text("%s %.2f m", Name(h.body), delta.Length() * h.fraction);
-            }
-        }
-        if (m_mode == 3)
-        {
-            ImGui::Text("Overlaps %u     Positive depths %u", unsigned(m_overlaps.size()), unsigned(m_depths.size()));
+        if (m_mode) DrawCollider(m_draw, probe, m_start, q, PL::Overlay(PL::Blue, 1.5f));
+        if (m_normals)
             for (const auto& d : m_depths)
-                ImGui::Text("%s    %.4f m    normal (%+.2f, %+.2f, %+.2f)", Name(d.body),
-                            d.depth, d.normal.x, d.normal.y, d.normal.z);
+                m_draw.Arrow(m_start, m_start + d.normal * d.depth, PL::Overlay(PL::Gold));
+        Marker(m_start, 8, PL::Blue);
+    }
+
+    void Marker(Vec3 p, float radius, DD::Color color)
+    {
+        if (m_view.canvas.x <= 0) return;
+        const auto pos = m_view.Project(p);
+        m_draw.Circle2D(pos, radius, PL::Overlay({.01f, .012f, .02f}, 4));
+        m_draw.Circle2D(pos, radius, PL::Overlay(color));
+    }
+
+    void Readout() const
+    {
+        if (m_resultMode == 3)
+        {
+            ImGui::Text("Overlaps %u   Depths %u", unsigned(m_overlaps.size()), unsigned(m_depths.size()));
+            for (const auto& d : m_depths)
+            {
+                ImGui::Text("%s   %.4f m", Name(d.body), d.depth);
+                ImGui::Text("N  %+.2f  %+.2f  %+.2f", d.normal.x, d.normal.y, d.normal.z);
+            }
         }
-        else if (shortRay) ImGui::TextUnformatted("Move the end away from the origin.");
-        else if (!hit.Hit()) ImGui::TextUnformatted("No hit");
+        else if (m_shortRay) ImGui::TextWrapped("Move the end away from the origin.");
+        else if (!m_hit.Hit()) ImGui::TextUnformatted("No hit");
         else
         {
-            ImGui::Text("Hit %s     Fraction %.4f     Travel %.3f m%s", Name(hit.body),
-                        hit.fraction, delta.Length() * hit.fraction, hit.startsInside ? "     Initial contact" : "");
-            ImGui::Text("Point (%.2f, %.2f, %.2f)     Normal (%+.2f, %+.2f, %+.2f)",
-                        hit.point.x, hit.point.y, hit.point.z, hit.normal.x, hit.normal.y, hit.normal.z);
+            const auto& h = m_hit;
+            ImGui::Text("Hit %s   %.3f m", Name(h.body), m_distance * h.fraction);
+            ImGui::Text("Fraction %.4f%s", h.fraction, h.startsInside ? "  Initial contact" : "");
+            ImGui::Text("P  %+.2f  %+.2f  %+.2f", h.point.x, h.point.y, h.point.z);
+            ImGui::Text("N  %+.2f  %+.2f  %+.2f", h.normal.x, h.normal.y, h.normal.z);
+            if (!m_path.empty()) ImGui::TextDisabled("Full sweep");
+            for (const auto& entry : m_path)
+                ImGui::Text("%s  %.2f m", Name(entry.body), m_distance * entry.fraction);
         }
     }
 
+    PL::Viewport m_view;
+    DD::Recorder m_draw{96};
+    ShapeCastHit m_hit{};
+    float m_distance{};
+    int m_resultMode{};
+    bool m_shortRay{}, m_normals{}, m_wire{}, m_dragging{};
     std::array<Target, 5> m_targets{{
         {"Gate", CollisionShape::Box(.04f, 2.6f, 1), {-2.8f, 0, 0}, 0, 2},
         {"Pillar", CollisionShape::Capsule(.55f, 1.6f), {1.6f, 0, 0}, 0, 1},

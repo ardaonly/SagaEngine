@@ -9,6 +9,8 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace SagaEngine::Math { struct Mat4; }
@@ -39,7 +41,7 @@ struct Style
     bool filled = false;
 };
 
-enum class Shape : std::uint8_t { Line, Box, Capsule, Line2D, Rect2D, Circle2D, Cone, Cylinder, Arrow };
+enum class Shape : std::uint8_t { Line, Box, Capsule, Line2D, Rect2D, Circle2D, Cone, Cylinder, Arrow, Triangle };
 
 struct Command
 {
@@ -48,6 +50,19 @@ struct Command
     Vec3 a{}, b{}; // Endpoints, or centre and half extents for a box.
     float radius{};
     Math::Quat rotation = Math::Quat::Identity();
+    Vec3 third{}; // Third world-space vertex of a triangle.
+};
+
+// Positions and offsets use logical pixels from the top left. World anchors
+// are projected per camera with a constant apparent glyph size.
+struct Label
+{
+    Vec3 anchor{};
+    Vec2 offset{};
+    Style style{};
+    float height{};
+    bool world{};
+    std::string utf8;
 };
 
 // Owned by the reader. Safe to submit to multiple views after the recorder
@@ -55,6 +70,7 @@ struct Command
 struct Frame
 {
     std::vector<Command> commands;
+    std::vector<Label> labels;
     std::size_t dropped{};
     Vec2 canvas{}; // Optional logical size. Zero uses drawable pixels.
 };
@@ -73,6 +89,7 @@ public:
     void SetMask(std::uint32_t categories);
 
     bool Line(Vec3 a, Vec3 b, Style style = {});
+    bool Triangle(Vec3 a, Vec3 b, Vec3 c, Style style = {});
     bool Ray(Vec3 origin, Vec3 direction, float length, Style style = {});
     bool Box(Vec3 centre, Vec3 half, Math::Quat rotation, Style style = {});
     bool Aabb(Vec3 centre, Vec3 half, Style style = {});
@@ -92,16 +109,24 @@ public:
     /// Square grid on the local XZ plane, extending halfCells in each direction.
     bool Grid(Vec3 centre, Math::Quat rotation, float spacing, std::uint32_t halfCells, Style style = {});
 
+    // Copies at most 1024 UTF-8 bytes per call. Newlines start a new line.
+    // Text2D always draws on screen. Text3D honours depth at the anchor.
+    bool Text2D(Vec2 position, std::string_view utf8, Style style = {}, float height = 16);
+    bool Text3D(Vec3 anchor, std::string_view utf8, Style style = {}, float height = 16,
+                Vec2 offset = {});
+
     bool Line2D(Vec2 a, Vec2 b, Style style = {});
     bool Rect2D(Vec2 a, Vec2 b, Style style = {});
     bool Circle2D(Vec2 centre, float radius, Style style = {});
 
 private:
+    bool AddLabel(Label label, std::string_view utf8);
     bool Add(Command cmd);
     template<class Generate>
     bool AddGroup(std::size_t count, Category category, Generate generate);
     std::mutex m_mutex;
     std::vector<Command> m_commands;
+    std::vector<Label> m_labels;
     std::size_t m_capacity;
     std::size_t m_dropped{};
     std::uint32_t m_mask = ~0u;

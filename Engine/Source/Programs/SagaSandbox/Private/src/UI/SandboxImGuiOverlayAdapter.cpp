@@ -5,11 +5,13 @@
 #include "SagaSandbox/UI/SandboxImGuiOverlayAdapter.h"
 #include "SagaSandbox/UI/SandboxImGuiOverlayToken.h"
 
+#include <SagaEngine/Render/Backend/DebugFont.h>
 #include <imgui.h>
 
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <utility>
 
 namespace SagaSandbox
 {
@@ -79,6 +81,28 @@ bool SandboxImGuiOverlayAdapter::Initialize(RB::IRenderBackend& backend)
         return false;
     }
 
+    // Share the GPU atlas. Copy the default face's metrics once, so rendering
+    // a scene never reads ImGui state or depends on the debug HUD being open.
+    const auto& face = *io.Fonts->Fonts[0];
+    auto font = std::make_shared<RB::DebugFont>();
+    font->atlas = m_fontTexture;
+    font->metrics.lineHeight = face.FontSize;
+    font->metrics.fallback = face.FallbackChar;
+    font->metrics.glyphs.reserve(face.Glyphs.Size);
+    for (const auto& glyph : face.Glyphs)
+    {
+        SagaEngine::DebugDraw::Glyph g{};
+        g.advance = glyph.AdvanceX;
+        if (glyph.Visible)
+        {
+            g.min = {glyph.X0, glyph.Y0};
+            g.max = {glyph.X1, glyph.Y1};
+            g.uvMin = {glyph.U0, glyph.V0};
+            g.uvMax = {glyph.U1, glyph.V1};
+        }
+        font->metrics.glyphs.emplace(static_cast<char32_t>(glyph.Codepoint), g);
+    }
+    m_debugFont = std::move(font);
     m_fontToken = CreateToken(m_fontTexture);
     io.Fonts->SetTexID(TokenToImTextureID(m_fontToken));
 
@@ -89,6 +113,7 @@ bool SandboxImGuiOverlayAdapter::Initialize(RB::IRenderBackend& backend)
 void SandboxImGuiOverlayAdapter::Shutdown(RB::IRenderBackend& backend)
 {
     ImGui::GetIO().Fonts->SetTexID({});
+    m_debugFont.reset();
     DestroyToken(m_fontToken);
     m_fontToken = 0;
 

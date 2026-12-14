@@ -253,15 +253,19 @@ private:
             ring(m_pair->pointB,6,gold);
         }
         const Vec3 points[]{m_a.start, m_a.end, m_b.start, m_b.end};
+        constexpr const char* names[]{"A0", "A1", "B0", "B1"};
         for (int i = 0; i < (m_segments ? 4 : 2); ++i)
-            ring(points[i], 7, m_drag == i ? gold : DD::Color{});
+        {
+            const auto color = m_drag == i ? gold : DD::Color{};
+            ring(points[i], 7, color);
+            m_draw.Text2D(Project(points[i], size) + Vec2{11, -8}, names[i], {.color = color});
+        }
     }
 
     void HandleInput(const ImGuiViewport& vp)
     {
         const auto& io = ImGui::GetIO();
         Vec3* points[]{&m_a.start, &m_a.end, &m_b.start, &m_b.end};
-        const char* names[]{"A0", "A1", "B0", "B1"};
         float nearest = 14.f * 14.f;
         int hovered = -1;
         const int count = m_preset == kCamera ? 0 : (m_segments ? 4 : 2);
@@ -269,8 +273,6 @@ private:
         {
             const auto xy = Project(*points[i], {vp.Size.x, vp.Size.y});
             const ImVec2 p{vp.Pos.x + xy.x, vp.Pos.y + xy.y};
-            const ImVec2 label{p.x + 11, p.y - ImGui::GetFontSize() * .5f};
-            ImGui::GetBackgroundDrawList()->AddText(label, IM_COL32_WHITE, names[i]);
             const float dx = io.MousePos.x - p.x, dy = io.MousePos.y - p.y;
             const float d = dx*dx + dy*dy;
             if (d < nearest) { nearest = d; hovered = i; }

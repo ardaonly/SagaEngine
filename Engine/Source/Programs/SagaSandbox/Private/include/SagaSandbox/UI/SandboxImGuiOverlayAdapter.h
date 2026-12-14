@@ -7,9 +7,11 @@
 #include <SagaEngine/Render/Backend/RenderBackendFactory.h>
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 struct ImDrawData;
+namespace SagaEngine::Render::Backend { struct DebugFont; }
 
 namespace SagaSandbox
 {
@@ -30,6 +32,9 @@ public:
     void Render(
         SagaEngine::Render::Backend::IRenderBackend& backend,
         const ImDrawData* drawData);
+
+    [[nodiscard]] const std::shared_ptr<const SagaEngine::Render::Backend::DebugFont>&
+    GetDebugFont() const noexcept { return m_debugFont; }
 
     [[nodiscard]] bool IsReady() const noexcept { return m_ready; }
 
@@ -54,6 +59,7 @@ private:
     void DestroyToken(std::uintptr_t texture) noexcept;
     void InvalidateAllTokens() noexcept;
 
+    std::shared_ptr<const SagaEngine::Render::Backend::DebugFont> m_debugFont;
     bool m_ready = false;
     SagaEngine::Render::Backend::RenderOverlayTextureHandle m_fontTexture{};
     std::uintptr_t m_fontToken = 0;

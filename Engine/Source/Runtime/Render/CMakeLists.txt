@@ -27,6 +27,7 @@ saga_add_runtime_module(Render
         Public/SagaEngine/Render/Assets/RenderAssetManifest.h
         Public/SagaEngine/Render/Assets/CookedRenderAssetLoader.h
         Public/SagaEngine/Render/Backend/IRenderBackend.h
+        Public/SagaEngine/Render/Backend/DebugFont.h
         Public/SagaEngine/Render/Backend/RenderBackendFactory.h
         Public/SagaEngine/Render/Bridge/NetEntityBinding.h
         Public/SagaEngine/Render/Culling/CullingPipeline.h

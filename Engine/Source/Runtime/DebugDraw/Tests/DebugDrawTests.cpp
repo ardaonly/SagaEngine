@@ -235,4 +235,110 @@ TEST(DebugDraw, GridAndAxesUseLocalSpace)
     EXPECT_NEAR(frame->commands[11].b.x,-2.f,1.e-5f);
     EXPECT_NEAR(frame->commands[12].b.z,2.f,1.e-5f);
 }
+
+TEST(DebugDrawBatch, TrianglesPreserveVerticesDepthAndWireEdges)
+{
+    Recorder draw;
+    ASSERT_TRUE(draw.BeginFrame(0));
+    constexpr Vec3 a{-.6f,-.4f,.3f}, b{.5f,-.4f,.4f}, c{0,.8f,.5f};
+    EXPECT_FALSE(draw.Triangle(a, b, a));
+    EXPECT_FALSE(draw.Triangle(a, b, {0, 0, std::numeric_limits<float>::infinity()}));
+    ASSERT_TRUE(draw.Triangle(a, b, c, {.depth = Depth::XRay, .filled = true}));
+    ASSERT_TRUE(draw.Triangle(c, a, b, {.depth = Depth::Overlay}));
+    const auto frame = draw.Seal();
+    ASSERT_TRUE(frame);
+    Batches batches;
+    batches.Build(*frame, Math::Mat4::Identity(), 640, 480);
+    ASSERT_EQ(batches.tested.size(), 3u);
+    EXPECT_FLOAT_EQ(batches.tested[0].x, a.x);
+    EXPECT_FLOAT_EQ(batches.tested[1].z, b.z);
+    EXPECT_FLOAT_EQ(batches.tested[2].y, c.y);
+    EXPECT_EQ(batches.hidden.size(), 3u);
+    EXPECT_EQ(batches.overlay.size(), 18u);
+    EXPECT_EQ(batches.dropped, 2u);
+}
+
+TEST(DebugDraw, LabelsOwnUtf8AndShareCapacityFiltersAndLifetime)
+{
+    Recorder draw(2);
+    ASSERT_TRUE(draw.BeginFrame(0));
+    std::string text = "Ölçüm";
+    ASSERT_TRUE(draw.Text3D({}, text, {.category = Category::Physics, .seconds = .5f}));
+    text.clear();
+    ASSERT_TRUE(draw.Line({}, {1,0,0}));
+    EXPECT_FALSE(draw.Text2D({}, "full"));
+    const auto frame = draw.Seal();
+    ASSERT_TRUE(frame);
+    ASSERT_EQ(frame->labels.size(), 1u);
+    EXPECT_EQ(frame->dropped, 1u);
+    EXPECT_EQ(frame->labels[0].utf8, "Ölçüm");
+    ASSERT_TRUE(draw.BeginFrame(.25f));
+    ASSERT_TRUE(draw.Text2D({}, "once"));
+    EXPECT_FALSE(draw.Line({}, {}));
+    const auto next = draw.Seal();
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->labels.size(), 2u);
+    ASSERT_TRUE(draw.BeginFrame(.25f));
+    EXPECT_FALSE(draw.Seal());
+    ASSERT_TRUE(draw.BeginFrame(0));
+    EXPECT_TRUE(draw.Text2D({}, "filtered"));
+    draw.SetMask(static_cast<unsigned>(Category::Physics));
+    EXPECT_FALSE(draw.Text2D({}, "disabled"));
+    EXPECT_FALSE(draw.Seal());
+    EXPECT_EQ(frame->labels[0].utf8, "Ölçüm");
+}
+
+TEST(DebugDrawBatch, TextDecodesUtf8AndUsesLogicalPixelsWithFallback)
+{
+    Font font;
+    font.lineHeight = 16;
+    font.glyphs[U'ğ'] = {{0,0},{8,13},{.25f,0},{.5f,1},9};
+    font.glyphs[U'?'] = {{0,0},{6,13},{.5f,0},{.75f,1},7};
+    Recorder draw;
+    ASSERT_TRUE(draw.BeginFrame(0, {100,50}));
+    EXPECT_FALSE(draw.Text2D({}, ""));
+    EXPECT_FALSE(draw.Text2D({}, std::string(1025, 'a')));
+    EXPECT_FALSE(draw.Text2D({}, "bad", {}, 0));
+    ASSERT_TRUE(draw.Text2D({10,5}, "ğ🌐\r\n\xff"));
+    const auto frame = draw.Seal();
+    ASSERT_TRUE(frame);
+    Batches batches;
+    batches.Build(*frame, Math::Mat4::Identity(), 200, 100, &font);
+    const auto& v = batches.text.screen;
+    ASSERT_EQ(v.size(), 18u);
+    EXPECT_EQ(batches.dropped, 3u);
+    EXPECT_FLOAT_EQ(v[0].uv.x, .25f);
+    EXPECT_FLOAT_EQ(v[6].uv.x, .5f);
+    EXPECT_NEAR(v[6].vertex.x, -.62f, 1.e-6f);
+    EXPECT_NEAR(v[12].vertex.y, .16f, 1.e-6f);
+    batches.Build(*frame, Math::Mat4::Identity(), 200, 100);
+    EXPECT_TRUE(v.empty());
+    EXPECT_EQ(batches.dropped, 4u);
+}
+
+TEST(DebugDrawBatch, WorldTextClipsBehindCameraAndKeepsItsApparentSize)
+{
+    Font font;
+    font.lineHeight = 16;
+    font.glyphs[U'A'] = {{0,0},{8,16},{0,0},{1,1},8};
+    Recorder draw;
+    ASSERT_TRUE(draw.BeginFrame(0));
+    for (float z : {-1.f,-4.f,1.f,-.05f,-30.f})
+        ASSERT_TRUE(draw.Text3D({0,0,z}, "A", {.depth = Depth::XRay}, 16, {5,0}));
+    const auto frame = draw.Seal();
+    ASSERT_TRUE(frame);
+    const auto vp = Math::Mat4::PerspectiveRH_ZO(1, 2, .1f, 20);
+    Batches batches;
+    batches.Build(*frame, vp, 200, 100, &font);
+    const auto& v = batches.text.tested;
+    ASSERT_EQ(v.size(), 12u);
+    ASSERT_EQ(batches.text.hidden.size(), 12u);
+    EXPECT_NEAR(v[0].vertex.x, .05f, 1.e-6f);
+    EXPECT_NEAR(v[1].vertex.x, v[7].vertex.x, 1.e-6f);
+    EXPECT_LT(v[0].vertex.z, v[6].vertex.z);
+    EXPECT_FLOAT_EQ(batches.text.hidden[0].vertex.color.a, .22f);
+    EXPECT_EQ(batches.text.Build(*frame, vp, {200,100}, &font, 11), 2u);
+    EXPECT_TRUE(v.empty());
+    EXPECT_TRUE(batches.text.hidden.empty());
+}
 } // namespace SagaEngine::DebugDraw

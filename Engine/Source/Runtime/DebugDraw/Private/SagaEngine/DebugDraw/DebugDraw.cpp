@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace SagaEngine::DebugDraw
 {
@@ -26,6 +27,11 @@ bool Valid(const Command& cmd)
         !(s.width > 0 && s.width <= 4096) || s.depth > Depth::XRay) return false;
     if (cmd.shape == Shape::Capsule || cmd.shape == Shape::Circle2D)
         return std::isfinite(cmd.radius) && cmd.radius > 0;
+    if (cmd.shape == Shape::Triangle)
+    {
+        const float areaSq = (cmd.b - cmd.a).Cross(cmd.third - cmd.a).LengthSq();
+        return areaSq > 0 && std::isfinite(areaSq);
+    }
     if (cmd.shape == Shape::Box)
         return ValidRotation(cmd.rotation) && cmd.b.x >= 0 && cmd.b.y >= 0 && cmd.b.z >= 0;
     if (cmd.shape == Shape::Cone || cmd.shape == Shape::Cylinder || cmd.shape == Shape::Arrow)
@@ -51,6 +57,8 @@ bool Recorder::BeginFrame(float elapsed, Vec2 canvas)
         !((canvas.x == 0 && canvas.y == 0) || (canvas.x > 0 && canvas.y > 0))) return false;
     for (auto& cmd : m_commands) cmd.style.seconds -= elapsed;
     std::erase_if(m_commands, [](const Command& c) { return c.style.seconds <= 0; });
+    for (auto& label : m_labels) label.style.seconds -= elapsed;
+    std::erase_if(m_labels, [](const Label& l) { return l.style.seconds <= 0; });
     m_canvas = canvas;
     m_dropped = 0;
     m_open = true;
@@ -62,11 +70,12 @@ Snapshot Recorder::Seal()
     std::lock_guard lock(m_mutex);
     if (!m_open) return {};
     m_open = false;
-    if (m_commands.empty() && !m_dropped) return {};
+    if (m_commands.empty() && m_labels.empty() && !m_dropped) return {};
     auto frame = std::make_shared<Frame>();
     frame->canvas = m_canvas;
     frame->dropped = m_dropped;
     frame->commands = m_commands;
+    frame->labels = m_labels;
     return frame;
 }
 
@@ -74,6 +83,7 @@ void Recorder::Clear()
 {
     std::lock_guard lock(m_mutex);
     m_commands.clear();
+    m_labels.clear();
     m_dropped = 0;
     m_open = false;
 }
@@ -85,6 +95,7 @@ void Recorder::SetEnabled(bool enabled)
     if (!enabled)
     {
         m_commands.clear();
+        m_labels.clear();
         m_open = false;
     }
 }
@@ -93,6 +104,9 @@ void Recorder::SetMask(std::uint32_t mask)
 {
     std::lock_guard lock(m_mutex);
     m_mask = mask;
+    std::erase_if(m_labels, [mask](const Label& l) {
+        return !(mask & static_cast<std::uint32_t>(l.style.category));
+    });
     std::erase_if(m_commands, [mask](const Command& c) {
         return !(mask & static_cast<std::uint32_t>(c.style.category));
     });
@@ -104,7 +118,7 @@ bool Recorder::AddGroup(std::size_t count, Category category, Generate generate)
     std::lock_guard lock(m_mutex);
     if (!m_open || !(m_mask & static_cast<std::uint32_t>(category))) return false;
     const auto start = m_commands.size();
-    if (count > m_capacity - start)
+    if (count > m_capacity - start - m_labels.size())
     {
         m_dropped += count;
         return false;
@@ -129,7 +143,39 @@ bool Recorder::Add(Command cmd)
     return AddGroup(1, cmd.style.category, [&](std::size_t) { return cmd; });
 }
 
+bool Recorder::AddLabel(Label label, std::string_view text)
+{
+    std::lock_guard lock(m_mutex);
+    if (!m_open || !(m_mask & static_cast<std::uint32_t>(label.style.category))) return false;
+    if (text.empty() || text.size() > 1024 || !(label.height > 0 && label.height <= 512) ||
+        !std::isfinite(label.offset.x) || !std::isfinite(label.offset.y) ||
+        m_commands.size() + m_labels.size() >= m_capacity ||
+        !Valid({Shape::Line, label.style, label.anchor}))
+    {
+        ++m_dropped;
+        return false;
+    }
+    label.utf8.assign(text);
+    m_labels.push_back(std::move(label));
+    return true;
+}
+
+bool Recorder::Text2D(Vec2 p, std::string_view text, Style style, float height)
+{
+    return AddLabel({{p.x, p.y, 0}, {}, style, height, false, {}}, text);
+}
+
+bool Recorder::Text3D(Vec3 p, std::string_view text, Style style, float height, Vec2 offset)
+{
+    return AddLabel({p, offset, style, height, true, {}}, text);
+}
+
 bool Recorder::Line(Vec3 a, Vec3 b, Style s) { return Add({Shape::Line, s, a, b}); }
+bool Recorder::Triangle(Vec3 a, Vec3 b, Vec3 c, Style s)
+{
+    return Add({.shape = Shape::Triangle, .style = s, .a = a, .b = b, .third = c});
+}
+
 bool Recorder::Ray(Vec3 p, Vec3 d, float length, Style s)
 {
     const auto unit = d.TryNormalize();

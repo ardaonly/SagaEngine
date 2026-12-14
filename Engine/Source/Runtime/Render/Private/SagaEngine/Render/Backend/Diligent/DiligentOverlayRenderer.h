@@ -47,6 +47,10 @@ public:
         const std::uint8_t* rgbaPixels);
     void DestroyTexture(RenderOverlayTextureHandle texture);
 
+    // Borrow the existing shader view for this submission only.
+    [[nodiscard]] Diligent::ITextureView* TextureForDraw(
+        RenderOverlayTextureHandle texture, std::uint64_t frameSerial);
+
     void Render(
         const RenderOverlayFrame& frame,
         std::uint64_t activeFrameSerial,
