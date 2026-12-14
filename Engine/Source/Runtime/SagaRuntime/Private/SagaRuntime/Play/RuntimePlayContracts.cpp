@@ -1122,7 +1122,7 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
         ? ExactFields(payload, {"aggregateManifestHash", "documents", "fonts", "prompts",
                                 "screenId", "stylesheets", "tool"})
         : uiSchema == 2 && ExactFields(payload, {"aggregateManifestHash", "documents",
-              "fonts", "inputLabelBindings", "prompts", "schemaVersion", "screenId",
+              "fonts", "inputLabelBindings", "progressBindings", "prompts", "schemaVersion", "screenId",
               "stylesheets", "textBindings", "tool"}) &&
           payload.value("schemaVersion", -1) == 2;
     if (!fieldsValid ||
@@ -1134,6 +1134,7 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
         !payload["fonts"].is_array() || payload["fonts"].empty() ||
         !payload.contains("prompts") || !payload["prompts"].is_array() ||
         (uiSchema == 1 && payload["prompts"].empty()) ||
+        (uiSchema == 2 && payload.contains("progressBindings") && !payload["progressBindings"].is_array()) ||
         (uiSchema == 2 && (!payload.contains("textBindings") ||
             !payload["textBindings"].is_array() || payload["textBindings"].empty() ||
             !payload.contains("inputLabelBindings") ||
@@ -1300,6 +1301,32 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
                 item["documentId"].get<std::string>(),
                 item["elementId"].get<std::string>(),
                 item["format"].get<std::string>()});
+        }
+        if (payload.contains("progressBindings"))
+        {
+            std::set<std::pair<std::string, std::string>> targets;
+            for (const auto& text : ui.textBindings) targets.emplace(text.documentId, text.elementId);
+            for (const auto& label : ui.inputLabelBindings) targets.emplace(label.documentId, label.elementId);
+            for (const auto& item : payload["progressBindings"])
+            {
+                if (!ExactFields(item, {"behaviorId", "documentId", "elementId", "entityId", "stateKey"}) ||
+                    !NonEmptyString(item, "behaviorId") || !NonEmptyString(item, "documentId") ||
+                    !NonEmptyString(item, "elementId") || !NonEmptyString(item, "stateKey") ||
+                    !NonEmptyString(item, "entityId") || ui.textBindings.empty() ||
+                    item["entityId"].get_ref<const std::string&>() != ui.textBindings.front().entityId ||
+                    std::none_of(ui.documents.begin(), ui.documents.end(),
+                        [&](const auto& doc) { return doc.documentId == item["documentId"].get_ref<const std::string&>(); }) ||
+                    !targets.emplace(item["documentId"].get<std::string>(),
+                                     item["elementId"].get<std::string>()).second)
+                {
+                    result.diagnostics.push_back(Error("Runtime.UI.ProgressBindingInvalid",
+                        "Invalid progress source or conflicting target."));
+                    continue;
+                }
+                ui.progressBindings.push_back({item["behaviorId"].get<std::string>(),
+                    item["documentId"].get<std::string>(), item["elementId"].get<std::string>(),
+                    item["entityId"].get<std::string>(), item["stateKey"].get<std::string>()});
+            }
         }
     }
     if (result.diagnostics.empty()) result.value = std::move(ui);

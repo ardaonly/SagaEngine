@@ -107,9 +107,7 @@ internal static class SagaScriptCompiler
                 SourceText.From(File.ReadAllText(file), Encoding.UTF8),
                 new CSharpParseOptions(LanguageVersion.Latest),
                 path: SyntaxPath(request.ProjectRoot, file)))
-            .Append(CSharpSyntaxTree.ParseText(
-                SourceText.From(BuildAttributeShim(), Encoding.UTF8),
-                path: AttributeShimPath))
+            .Append(AttributeShimTree())
             .ToArray();
 
         var assemblyPath = Path.Combine(request.ArtifactOutputDirectory, request.AssemblyName + ".scripts.dll");
@@ -272,6 +270,9 @@ internal static class SagaScriptCompiler
         });
         File.WriteAllText(runtimeConfigPath, json + Environment.NewLine);
     }
+
+    internal static SyntaxTree AttributeShimTree() => CSharpSyntaxTree.ParseText(
+        SourceText.From(BuildAttributeShim(), Encoding.UTF8), path: AttributeShimPath);
 
     private static string BuildAttributeShim()
     {

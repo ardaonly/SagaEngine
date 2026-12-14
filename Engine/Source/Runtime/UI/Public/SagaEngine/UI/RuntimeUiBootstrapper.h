@@ -138,7 +138,7 @@ public:
     UiRuntimeContext& operator=(const UiRuntimeContext&) = delete;
 
     /// Replace the complete set. Invalid registrations leave the current bindings intact.
-    /// Pass an empty set to disconnect. Bound text targets have a single writer.
+    /// Pass an empty set to disconnect. Bound elements have a single writer.
     [[nodiscard]] bool SetBindings(UiBindingSet bindings);
     [[nodiscard]] const UiBindingReport& LastBindingReport() const noexcept;
 

@@ -35,6 +35,7 @@ public sealed class ScriptContext
 
     public ScriptWorld World { get; }
     public ScriptStatePort State { get; }
+    public ScriptScreen Screen => new(State);
     public ScriptConfigurationPort Configuration { get; }
     public ScriptInputPort Input { get; }
     public ScriptRuntimePort Runtime { get; }

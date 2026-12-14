@@ -11,7 +11,7 @@ class UiDataBindings final
 public:
     bool Configure(UiBindingSet set, const IUiScreenManager& screens);
     bool Apply(IUiScreenManager& screens, IUiBackend& backend);
-    bool OwnsText(const UiScreenId& screen, std::string_view element) const;
+    bool OwnsElement(const UiScreenId& screen, std::string_view element) const;
     UiBindingReport report;
     bool ready = true;
 
@@ -23,9 +23,13 @@ private:
         bool dirty = true;
         bool sampled = false;
     };
-    struct TextTarget
+    struct FieldTarget
     {
-        UiTextBinding binding;
+        UiScreenId screen;
+        std::string element;
+        UiDataType type;
+        // An absent format denotes normalized progress. An empty format is still text.
+        std::optional<std::string> format;
         std::size_t source;
         UiDocumentHandle document = UiDocumentHandle::kInvalid;
     };
@@ -42,7 +46,7 @@ private:
 
     decltype(UiBindingSet::read) read_;
     std::vector<Source> sources_;
-    std::vector<TextTarget> text_;
+    std::vector<FieldTarget> fields_;
     std::vector<VisibilityTarget> visibility_;
 };
 } // namespace SagaEngine::UI

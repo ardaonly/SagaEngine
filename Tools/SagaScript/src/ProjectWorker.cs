@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 using SagaProjectKit.Core;
 
 namespace SagaScript;
@@ -431,7 +432,10 @@ internal static class ProjectWorker
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Select(path => MetadataReference.CreateFromFile(path)).Cast<MetadataReference>().ToList();
         trustedAssemblies.Add(MetadataReference.CreateFromFile(runtimeBridgeAssembly));
-        var compilation = CSharpCompilation.Create("SagaScriptSemanticEvidence", sourceData.Select(item => item.tree),
+        // Use the compiler's imports so calls such as Screen.Bar(key, Math.Clamp(...))
+        // resolve to their actual method and participate in capability discovery.
+        var compilation = CSharpCompilation.Create("SagaScriptSemanticEvidence",
+            sourceData.Select(item => item.tree).Append(SagaScriptCompiler.AttributeShimTree()),
             trustedAssemblies, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         foreach (var (sourceFile, relative, text, tree) in sourceData)
         {
@@ -587,8 +591,8 @@ internal static class ProjectWorker
                         if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol target)
                             continue;
                         target = target.OriginalDefinition;
-                        if (target.ContainingType.ToDisplayString() ==
-                            "SagaEngine.Scripting.ScriptStatePort")
+                        if (target.ContainingType.ToDisplayString() is
+                            "SagaEngine.Scripting.ScriptStatePort" or "SagaEngine.Scripting.ScriptScreen")
                         {
                             var access = target.Name switch
                             {
@@ -597,24 +601,27 @@ internal static class ProjectWorker
                                 "TryGetDouble" => ("GetDouble", "Double"),
                                 "TryGetString" => ("GetString", "String"),
                                 "TryAddInt32" => ("AddInt32", "Int32"),
-                                "TrySetBool" => ("SetBool", "Bool"),
+                                "TrySetBool" or "Flag" => ("SetBool", "Bool"),
+                                "Number" when target.Parameters[1].Type.SpecialType == SpecialType.System_Int32
+                                    => ("SetInt32", "Int32"),
                                 "TrySetInt32" => ("SetInt32", "Int32"),
-                                "TrySetDouble" => ("SetDouble", "Double"),
-                                "TrySetString" => ("SetString", "String"),
+                                "TrySetDouble" or "Number" or "Bar" => ("SetDouble", "Double"),
+                                "TrySetString" or "Text" => ("SetString", "String"),
                                 _ => default,
                             };
                             if (access == default) continue;
-                            var arguments = invocation.ArgumentList.Arguments;
-                            var constant = arguments.Count > 0
-                                ? model.GetConstantValue(arguments[0].Expression) : default;
-                            if (!constant.HasValue || constant.Value is not string key ||
-                                string.IsNullOrWhiteSpace(key))
+                            // Resolve by parameter, including calls with reordered named arguments.
+                            var call = model.GetOperation(invocation) as IInvocationOperation;
+                            var key = call?.Arguments.FirstOrDefault(argument =>
+                                argument.Parameter?.Ordinal == 0)?.Value.ConstantValue;
+                            if (key is not { HasValue: true, Value: string stateKey } ||
+                                string.IsNullOrWhiteSpace(stateKey) || stateKey.Contains('\0'))
                             {
                                 diagnostics.Add(Error("Script.Worker.StateKeyNotConstant", relative,
-                                    "Reachable state-port keys must be non-empty compile-time strings."));
+                                    "State and screen keys must be non-empty compile-time strings without NUL."));
                                 continue;
                             }
-                            stateAccesses.Add((access.Item1, access.Item2, key));
+                            stateAccesses.Add((access.Item1, access.Item2, stateKey));
                             continue;
                         }
                         if (target.ContainingType.ToDisplayString() ==

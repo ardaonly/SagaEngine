@@ -343,6 +343,10 @@ def test_arena_rush_assets_inputs_and_composite_ui_compile() -> None:
         assert len(ui["payload"]["fonts"]) == 1
         assert ui["schemaVersion"] == 2
         assert len(ui["payload"]["textBindings"]) == 9
+        assert ui["payload"]["progressBindings"] == [{
+            "behaviorId": "behavior://arena-rush/game-mode", "documentId": "arena-rush.hud.document",
+            "elementId": "hud-energy", "entityId": "game-mode", "stateKey": "challenge.energy",
+        }]
         assert len(ui["payload"]["inputLabelBindings"]) == 6
         input_artifact = artifact(root / "compile-inputs-first", "arena-rush.input")
         assert [item["actionId"] for item in input_artifact["payload"]["actions"]] == [
@@ -357,6 +361,27 @@ def test_arena_rush_assets_inputs_and_composite_ui_compile() -> None:
         assert [b.get("direction") for b in move["bindings"][:4]] == [
             "NegativeX", "PositiveX", "PositiveY", "NegativeY"]
         assert move["bindings"][4]["processor"] == {"deadZone": 0.16, "saturation": 0.96, "exponent": 1.25}
+
+def test_progress_is_optional_and_cannot_steal_a_label_or_another_entity() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        project = root / "ArenaRush"
+        shutil.copytree(ARENA_RUSH, project, ignore=shutil.ignore_patterns("Build"))
+        source = project / "Content/UI/runtime.ui.json"
+        config = load(source)
+        progress = config.pop("progressBindings")[0]
+        write_json(source, config)
+        output = root / "compiled"
+        args = ("compile-ui", "--project", str(project / "ArenaRush.sagaproj"), "--out", str(output))
+        assert run_cli(*args).returncode == 0
+        assert "progressBindings" not in artifact(output, "arena-rush.ui")["payload"]
+        previous = (output / "manifests/current.json").read_bytes()
+        for invalid in (False, [progress, progress], [dict(progress, elementId="hud-phase")],
+                        [dict(progress, documentId="missing")], [dict(progress, entityId="other")]):
+            write_json(source, dict(config, progressBindings=invalid))
+            assert run_cli(*args).returncode == 1
+            assert (output / "manifests/current.json").read_bytes() == previous
+
 
 def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
     with tempfile.TemporaryDirectory() as temporary:

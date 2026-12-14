@@ -49,7 +49,7 @@ internal static class UiContentCompiler
                 schema.ValueKind == JsonValueKind.Number ? schema.GetInt32() : -1;
             RejectUnknown(root, configPath, sourceSchema == 2
                 ? ["schemaVersion", "screenId", "documents", "stylesheets", "fonts",
-                   "textBindings", "inputLabelBindings"]
+                   "textBindings", "inputLabelBindings", "progressBindings"]
                 : ["schemaVersion", "screenId", "documents", "stylesheets", "fonts", "prompts"],
                 diagnostics);
             if (sourceSchema is not (1 or 2))
@@ -72,6 +72,8 @@ internal static class UiContentCompiler
                 ? TypedBindings(root, "textBindings", configPath, diagnostics) : [];
             var inputLabelBindings = sourceSchema == 2
                 ? InputLabelBindings(root, configPath, diagnostics) : [];
+            var progressBindings = sourceSchema == 2
+                ? ProgressBindings(root, configPath, documents, textBindings, inputLabelBindings, diagnostics) : [];
             if (sourceSchema == 2)
                 DocumentVisibility(root, documents, configPath, diagnostics);
             if (documents.Count == 0 || styles.Count == 0 || fonts.Count == 0 ||
@@ -135,6 +137,8 @@ internal static class UiContentCompiler
                 payload.Remove("textBindings");
                 payload.Remove("inputLabelBindings");
             }
+            if (progressBindings.Count > 0)
+                payload["progressBindings"] = new JsonArray(progressBindings.ToArray());
             var contentHash = CanonicalJson.Hash(CanonicalJson.Serialize(payload));
             var artifact = new JsonObject
             {
@@ -246,6 +250,39 @@ internal static class UiContentCompiler
                 diagnostics.Add(Error("UI.Source.ValueTypeUnsupported", path,
                     "Typed UI binding valueType is unsupported."));
             result.Add(JsonNode.Parse(binding.GetRawText())!);
+        }
+        return result;
+    }
+
+    private static List<JsonNode> ProgressBindings(JsonElement root, string path,
+        IReadOnlyList<Resource> documents, List<JsonNode> text, List<JsonNode> labels,
+        List<ProjectDiagnostic> diagnostics)
+    {
+        const string property = "progressBindings";
+        var result = new List<JsonNode>();
+        if (!root.TryGetProperty(property, out var bindings)) return result;
+        path += "#" + property;
+        if (bindings.ValueKind != JsonValueKind.Array)
+        {
+            diagnostics.Add(Error("UI.Source.ProgressBindingsInvalid", path, "Expected an array."));
+            return result;
+        }
+        var fields = new[] {"behaviorId", "documentId", "elementId", "entityId", "stateKey"};
+        var targets = text.Concat(labels).Select(item =>
+            (item["documentId"]?.ToString(), item["elementId"]?.ToString())).ToHashSet();
+        var owner = text.FirstOrDefault()?["entityId"]?.ToString();
+        foreach (var item in bindings.EnumerateArray())
+        {
+            RejectUnknown(item, path, fields, diagnostics);
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var values = fields.ToDictionary(name => name,
+                name => RequiredString(item, name, path, diagnostics));
+            var document = values["documentId"];
+            if (!documents.Any(d => d.Record["documentId"]?.ToString() == document) ||
+                values["entityId"] != owner || !targets.Add((document, values["elementId"])))
+                diagnostics.Add(Error("UI.Source.ProgressTargetInvalid", path,
+                    "Progress requires a declared document, the UI state entity and a unique target."));
+            result.Add(JsonNode.Parse(item.GetRawText())!);
         }
         return result;
     }

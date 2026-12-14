@@ -43,6 +43,9 @@ bool ConfigureBindings(UI::UiRuntimeContext& context,
         set.text.push_back({ScreenId(ui, binding.documentId), binding.elementId,
             {binding.behaviorId, binding.stateKey}, binding.format, type});
     }
+    for (const auto& binding : ui.progressBindings)
+        set.progress.push_back({ScreenId(ui, binding.documentId), binding.elementId,
+            {binding.behaviorId, binding.stateKey}});
     for (const auto& document : ui.documents)
     {
         if (document.visibilityEqualsAny.empty()) return false;
@@ -262,6 +265,15 @@ std::optional<RuntimePlayError> RuntimeUiSession::ValidateBindings(
                 return RuntimePlayError{"Runtime.UI.StateContractMismatch",
                     "Typed UI text state is absent from the behavior contract.",
                     "UiBootstrapFailure"};
+        }
+        for (const auto& binding : ui.progressBindings)
+        {
+            const auto allowed = stateWrites.find(binding.behaviorId);
+            if (allowed == stateWrites.end() ||
+                !allowed->second.contains(binding.stateKey) ||
+                allowed->second.at(binding.stateKey) != "Double")
+                return RuntimePlayError{"Runtime.UI.StateContractMismatch",
+                    "UI progress requires a Double state write.", "UiBootstrapFailure"};
         }
         for (const auto& document : ui.documents)
         {

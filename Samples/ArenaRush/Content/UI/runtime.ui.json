@@ -45,6 +45,9 @@
     { "actionId": "Restart", "documentId": "arena-rush.results.document", "elementId": "results-restart-key", "format": "{label}: Restart" },
     { "actionId": "Exit", "documentId": "arena-rush.results.document", "elementId": "results-exit-key", "format": "{label}: Exit" }
   ],
+  "progressBindings": [
+    { "behaviorId": "behavior://arena-rush/game-mode", "documentId": "arena-rush.hud.document", "elementId": "hud-energy", "entityId": "game-mode", "stateKey": "challenge.energy" }
+  ],
   "schemaVersion": 2,
   "screenId": "arena-rush.ui",
   "stylesheets": [

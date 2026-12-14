@@ -141,6 +141,7 @@ RuntimeHostResult FinishRuntimePlay(const RuntimeGameplayResultContext& context,
     const auto staticUiBindingCount = artifacts.ui
         ? artifacts.ui->prompts.size() +
               artifacts.ui->textBindings.size() +
+              artifacts.ui->progressBindings.size() +
               artifacts.ui->inputLabelBindings.size()
         : 0U;
     const bool transitioned = proof.observedHeights.size() == 3 &&

@@ -22,6 +22,9 @@ public abstract class SagaScript : IQueryTerm
     /// <summary>Logical input actions such as "jump".</summary>
     protected ScriptInputPort Input => Context.Input;
 
+    /// <summary>Publish values for this behavior's runtime UI bindings.</summary>
+    protected ScriptScreen Screen => Context.Screen;
+
     /// <summary>Other objects in the scene.</summary>
     protected ScriptWorld World => Context.World;
 

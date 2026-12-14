@@ -33,6 +33,14 @@ struct UiTextBinding
     UiDataType type = UiDataType::Any;
 };
 
+/// Bind a normalized Double to a progress indicator.
+struct UiProgressBinding
+{
+    UiScreenId screen;
+    std::string element;
+    UiDataKey source;
+};
+
 struct UiVisibilityBinding
 {
     UiScreenId screen;
@@ -48,18 +56,21 @@ struct UiBindingSet
     std::function<std::optional<UiDataValue>(const UiDataKey&)> read;
     std::vector<UiTextBinding> text;
     std::vector<UiVisibilityBinding> visibility;
+    std::vector<UiProgressBinding> progress;
 };
 
 enum class UiBindingError : std::uint8_t
 {
     None, MissingReader, InvalidTarget, DuplicateTarget, InvalidSource,
-    MissingValue, TypeMismatch, NonFiniteValue, VisibilityFailed, TextWriteFailed
+    MissingValue, TypeMismatch, NonFiniteValue, VisibilityFailed, TextWriteFailed,
+    ProgressOutOfRange, ProgressWriteFailed
 };
 
 struct UiBindingReport
 {
     std::size_t sourceReads = 0;
     std::size_t textWrites = 0;
+    std::size_t progressWrites = 0;
     std::size_t visibilityChanges = 0;
     std::size_t deferred = 0;
     UiBindingError error = UiBindingError::None;

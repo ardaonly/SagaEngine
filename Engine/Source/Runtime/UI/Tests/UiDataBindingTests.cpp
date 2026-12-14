@@ -6,6 +6,7 @@
 
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/ElementText.h>
+#include <RmlUi/Core/Elements/ElementProgress.h>
 
 #include <filesystem>
 #include <fstream>
@@ -31,7 +32,8 @@ protected:
         for (const auto& screen : {hud, menu})
         {
             std::ofstream file(root / "UI" / (screen.value + ".rml"));
-            file << "<rml><head/><body><div id='a'></div><div id='b'>initial</div></body></rml>";
+            file << "<rml><head/><body><div id='a'></div><div id='b'>initial</div>"
+                    "<progress id='bar' max='100' value='0'></progress></body></rml>";
         }
         UiRuntimeBootstrapRequest request;
         request.backend = Backends::CreateRmlUiUiBackend();
@@ -242,6 +244,50 @@ TEST_F(UiDataBindingTests, SamplesLazyFieldsBeforeShowingTheDocument)
     EXPECT_EQ(ui->LastBindingReport().visibilityChanges, 1u);
     EXPECT_EQ(ui->LastBindingReport().textWrites, 1u);
     ExpectText("a", "Ready");
+}
+
+TEST_F(UiDataBindingTests, ProgressSharesASampleAndPreservesLastValidValue)
+{
+    double ratio = 0.25;
+    UiBindingSet bindings;
+    bindings.read = [&](const UiDataKey&) { return ratio; };
+    bindings.progress = {{hud, "bar", {"actor", "energy"}}};
+    bindings.text = {{hud, "a", {"actor", "energy"}}};
+    ASSERT_TRUE(ui->SetBindings(bindings));
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().sourceReads, 1u);
+    EXPECT_EQ(ui->LastBindingReport().progressWrites, 1u);
+    auto* context = Rml::GetContext("BindingTest");
+    ASSERT_NE(context, nullptr);
+    auto* document = context->GetDocument(0);
+    ASSERT_NE(document, nullptr);
+    auto* bar = dynamic_cast<Rml::ElementProgress*>(document->GetElementById("bar"));
+    ASSERT_NE(bar, nullptr);
+    EXPECT_FLOAT_EQ(bar->GetValue(), 25.0f);
+    EXPECT_FALSE(ui->SetElementText(hud, "bar", "override"));
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().progressWrites, 0u);
+    for (double invalid : {-0.01, 1.01})
+    {
+        ratio = invalid;
+        EXPECT_FALSE(ui->Update(0));
+        EXPECT_EQ(ui->LastBindingReport().error, UiBindingError::ProgressOutOfRange);
+        EXPECT_FLOAT_EQ(bar->GetValue(), 25.0f);
+        ExpectText("a", "0.25");
+    }
+    ratio = 1;
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_FLOAT_EQ(bar->GetValue(), 100.0f);
+    ratio = 0;
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_FLOAT_EQ(bar->GetValue(), 0.0f);
+    bindings.progress.front().element = "a";
+    EXPECT_FALSE(ui->SetBindings(bindings));
+    EXPECT_EQ(ui->LastBindingReport().error, UiBindingError::DuplicateTarget);
+    bindings.text.clear();
+    ASSERT_TRUE(ui->SetBindings(bindings));
+    EXPECT_FALSE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().error, UiBindingError::ProgressWriteFailed);
 }
 
 TEST_F(UiDataBindingTests, ReportsMissingElementAndBlocksRendering)

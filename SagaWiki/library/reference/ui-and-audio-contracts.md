@@ -111,6 +111,47 @@ SagaRuntime maps schema 2 behavior state into these bindings. Sandbox shares
 the background value between Settings and the HUD. Its Input inspector shows
 the last update's source reads, text writes and deferred fields.
 
+### Publishing HUD values from C#
+
+A `SagaBehavior` can use `Screen` or `Context.Screen` during its lifecycle and
+declared actions. The key identifies state on the current behavior instance.
+Declare the same key, behavior and entity in `runtime.ui.json`. Use a string
+literal or a compile-time constant so SagaScript can record the typed writes.
+
+```csharp
+Screen.Text("challenge.phase", "Running");
+Screen.Number("challenge.score", 42);
+Screen.Number("challenge.remaining-seconds", 18.5);
+Screen.Flag("challenge.ready", true);
+Screen.Bar("challenge.energy", 0.42);
+```
+
+These calls return whether the existing state port accepted the write. They
+also work in headless sessions. The return value says nothing about document
+visibility. Use `textBindings` for literal text, integers, doubles and booleans.
+A string key can also select a screen through its existing visibility rule.
+Use a finite fraction between zero and one for `Bar`. Out-of-range values
+return false and leave the last published value intact.
+
+Schema 2 optionally accepts a `progressBindings` array alongside `textBindings`.
+For example, ArenaRush uses this entry for the HUD.
+
+```json
+{
+  "behaviorId": "behavior://arena-rush/game-mode",
+  "entityId": "game-mode",
+  "stateKey": "challenge.energy",
+  "documentId": "arena-rush.hud.document",
+  "elementId": "hud-energy"
+}
+```
+
+Use the UI set's state entity and a unique target. The reader expects a
+`Double` state write. The RmlUi adapter maps the fraction to the declared
+maximum of a `<progress>` element. An unchanged value skips the backend write.
+Check `LastBindingReport().progressWrites` when debugging a HUD. The script
+keeps no reference to a document, widget or renderer.
+
 ## Events, input capture, and actions
 
 `IUiEventQueue` records bounded UI events in deterministic queue order. Events preserve screen, document, element, focus, and payload context where relevant. The queue does not execute gameplay or scripts by itself.

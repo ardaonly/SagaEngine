@@ -15,6 +15,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Elements/ElementProgress.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/FileInterface.h>
@@ -519,6 +520,25 @@ public:
         }
 
         document->document->Hide();
+        return true;
+    }
+
+    [[nodiscard]] bool SetDocumentProgress(SagaUI::UiDocumentHandle handle,
+        std::string_view elementId, double value) override
+    {
+        auto* document = FindDocument(handle);
+        if (!document || elementId.empty() || !std::isfinite(value) || value < 0 || value > 1)
+            return false;
+        auto* progress = dynamic_cast<Rml::ElementProgress*>(
+            document->document->GetElementById(Rml::String(elementId)));
+        if (!progress)
+        {
+            diagnostics_.Add(SagaUI::UiDiagnosticCode::ElementUpdateFailed,
+                SagaUI::UiDiagnosticSeverity::Error,
+                "Expected a progress element.", document->path, handle);
+            return false;
+        }
+        progress->SetValue(static_cast<float>(value) * progress->GetMax());
         return true;
     }
 

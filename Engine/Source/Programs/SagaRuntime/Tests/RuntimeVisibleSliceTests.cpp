@@ -197,7 +197,7 @@ TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
     const auto root = std::filesystem::path(SAGA_SOURCE_ROOT) / "Samples/ArenaRush/Content/UI";
     const auto actor = Context();
     RuntimeStateStore store(RuntimeStateStore::TypedWritePolicy{
-        {actor.behaviorId, {{"phase", "String"}}}});
+        {actor.behaviorId, {{"phase", "String"}, {"energy", "Double"}}}});
     store.OnInstanceActivated(actor);
     Play::RuntimeUiSetArtifact ui;
     ui.schemaVersion = 2;
@@ -218,6 +218,8 @@ TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
     add("results", "Results/results", "Won");
     ui.fonts.push_back({{}, root / "ThirdParty/DejaVu/DejaVuSans.ttf"});
     ui.textBindings.push_back({actor.behaviorId, "hud", "hud-phase", {}, "{value}", "phase", "String"});
+    ui.progressBindings.push_back({actor.behaviorId, "hud", "hud-energy", {}, "energy"});
+    ASSERT_TRUE(store.SetDouble(actor, "energy", 0.75).Succeeded());
     ui.inputLabelBindings.push_back({"Interact", "menu", "start-key", "{label}: Start"});
     const auto input = Input();
     UiSubmission overlay;
@@ -243,11 +245,13 @@ TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
         EXPECT_TRUE(actions.Held().empty());
         ASSERT_TRUE(session.SubmitOverlay());
         EXPECT_FALSE(session.SubmitOverlay());
-        // Three visibility rules and a text field share the same snapshot.
-        EXPECT_EQ(session.LastBindingReport().sourceReads, 1u);
+        // The phase is shared across screens. Energy adds one independent source.
+        EXPECT_EQ(session.LastBindingReport().sourceReads, 2u);
+        EXPECT_EQ(session.LastBindingReport().progressWrites, doc.documentId == "menu" ? 1u : 0u);
         EXPECT_EQ(session.LastBindingReport().textWrites, 1u);
         ASSERT_TRUE(session.PrepareLayout(800, 500, 1.5F, 0.016));
         EXPECT_EQ(session.LastBindingReport().textWrites, 0u);
+        EXPECT_EQ(session.LastBindingReport().progressWrites, 0u);
         EXPECT_EQ(session.LastBindingReport().visibilityChanges, 0u);
         ASSERT_TRUE(session.SubmitOverlay());
     }

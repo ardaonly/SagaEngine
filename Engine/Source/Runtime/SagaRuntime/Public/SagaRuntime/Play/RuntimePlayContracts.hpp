@@ -433,6 +433,14 @@ struct RuntimeUiSetArtifact
         std::string stateKey;
         std::string valueType;
     };
+    struct ProgressBinding
+    {
+        std::string behaviorId;
+        std::string documentId;
+        std::string elementId;
+        std::string entityId;
+        std::string stateKey;
+    };
     struct InputLabelBinding
     {
         std::string actionId;
@@ -442,6 +450,7 @@ struct RuntimeUiSetArtifact
     };
     std::vector<TypedTextBinding> textBindings;
     std::vector<InputLabelBinding> inputLabelBindings;
+    std::vector<ProgressBinding> progressBindings;
 };
 
 template <typename T>

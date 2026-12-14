@@ -208,7 +208,7 @@ bool UiRuntimeContext::SetElementText(const UiScreenId& screen,
 {
     if (!impl_ || !impl_->screenManager) return false;
     const auto document = impl_->screenManager->LoadedDocument(screen);
-    return IsValid(document) && !impl_->bindings.OwnsText(screen, elementId) &&
+    return IsValid(document) && !impl_->bindings.OwnsElement(screen, elementId) &&
            impl_->backend->SetDocumentElementText(document, elementId, text);
 }
 

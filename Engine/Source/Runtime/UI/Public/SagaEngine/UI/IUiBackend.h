@@ -55,6 +55,12 @@ public:
         return false;
     }
 
+    /// Set normalized progress in [0, 1] on an existing progress indicator.
+    [[nodiscard]] virtual bool SetDocumentProgress(UiDocumentHandle, std::string_view, double)
+    {
+        return false;
+    }
+
     /// Return a visible element's border box in physical framebuffer pixels.
     /// Missing, hidden, invalid, empty, non-finite, or out-of-viewport geometry
     /// returns no value.
@@ -258,6 +264,12 @@ public:
         (void)elementId;
         (void)text;
         return FindDocument(handle) != nullptr;
+    }
+
+    [[nodiscard]] bool SetDocumentProgress(UiDocumentHandle handle,
+        std::string_view elementId, double value) override
+    {
+        return !elementId.empty() && value >= 0 && value <= 1 && FindDocument(handle) != nullptr;
     }
 
     void Update(double deltaSeconds) override

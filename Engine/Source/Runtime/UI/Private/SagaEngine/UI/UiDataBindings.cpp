@@ -67,11 +67,11 @@ bool UiDataBindings::Fail(UiBindingError error, const UiDataKey& key,
     return false;
 }
 
-bool UiDataBindings::OwnsText(const UiScreenId& screen, std::string_view element) const
+bool UiDataBindings::OwnsElement(const UiScreenId& screen, std::string_view element) const
 {
-    return std::any_of(text_.begin(), text_.end(), [&](const auto& item)
+    return std::any_of(fields_.begin(), fields_.end(), [&](const auto& item)
     {
-        return item.binding.screen == screen && item.binding.element == element;
+        return item.screen == screen && item.element == element;
     });
 }
 
@@ -87,7 +87,7 @@ bool UiDataBindings::Configure(UiBindingSet set, const IUiScreenManager& screens
 {
     report = {};
     UiDataBindings next;
-    next.ready = set.text.empty() && set.visibility.empty();
+    next.ready = set.text.empty() && set.visibility.empty() && set.progress.empty();
     if (!next.ready && !set.read) return Fail(UiBindingError::MissingReader, {}, {});
     if (!next.ready) next.read_ = std::move(set.read);
     const auto snapshot = screens.Snapshot();
@@ -98,17 +98,23 @@ bool UiDataBindings::Configure(UiBindingSet set, const IUiScreenManager& screens
             return entry.screenId == screen && (!visibility || !entry.modal);
         });
     };
-    for (auto& item : set.text)
+    const auto addField = [&](auto& item, UiDataType type, std::optional<std::string> format)
     {
         if (item.element.empty() || !registered(item.screen, false))
             return Fail(UiBindingError::InvalidTarget, item.source, item.screen, item.element);
         if (item.source.name.empty())
             return Fail(UiBindingError::InvalidSource, item.source, item.screen, item.element);
-        if (next.OwnsText(item.screen, item.element))
+        if (next.OwnsElement(item.screen, item.element))
             return Fail(UiBindingError::DuplicateTarget, item.source, item.screen, item.element);
         const auto index = next.Index(item.source);
-        next.text_.push_back({std::move(item), index});
-    }
+        next.fields_.push_back({std::move(item.screen), std::move(item.element),
+                                type, std::move(format), index});
+        return true;
+    };
+    for (auto& item : set.text)
+        if (!addField(item, item.type, std::move(item.format))) return false;
+    for (auto& item : set.progress)
+        if (!addField(item, UiDataType::Double, std::nullopt)) return false;
     for (auto& item : set.visibility)
     {
         if (!registered(item.screen, true))
@@ -173,9 +179,8 @@ bool UiDataBindings::Apply(IUiScreenManager& screens, IUiBackend& backend)
         target.show = b.equalsAny.empty() ? std::get<bool>(value) :
             std::find(b.equalsAny.begin(), b.equalsAny.end(), std::get<std::string>(value)) != b.equalsAny.end();
     }
-    for (const auto& target : text_)
+    for (const auto& b : fields_)
     {
-        const auto& b = target.binding;
         if (!IsValid(screens.LoadedDocument(b.screen)) &&
             std::none_of(visibility_.begin(), visibility_.end(), [&](const auto& v)
                 { return v.binding.screen == b.screen && v.show; }))
@@ -183,8 +188,15 @@ bool UiDataBindings::Apply(IUiScreenManager& screens, IUiBackend& backend)
             ++report.deferred;
             continue;
         }
-        if (!Sample(target.source, b.type))
-            return Fail(report.error, b.source, b.screen, b.element);
+        const auto& source = sources_[b.source];
+        if (!Sample(b.source, b.type))
+            return Fail(report.error, source.key, b.screen, b.element);
+        if (!b.format)
+        {
+            const auto value = std::get<double>(*source.value);
+            if (value < 0 || value > 1)
+                return Fail(UiBindingError::ProgressOutOfRange, source.key, b.screen, b.element);
+        }
     }
     for (const auto& target : visibility_)
     {
@@ -194,15 +206,23 @@ bool UiDataBindings::Apply(IUiScreenManager& screens, IUiBackend& backend)
         if (!result.Succeeded()) return Fail(UiBindingError::VisibilityFailed, b.source, b.screen);
         ++report.visibilityChanges;
     }
-    for (auto& target : text_)
+    for (auto& target : fields_)
     {
-        const auto& b = target.binding;
-        const auto document = screens.LoadedDocument(b.screen);
+        const auto document = screens.LoadedDocument(target.screen);
         const auto& source = sources_[target.source];
         if (!IsValid(document) || (!source.dirty && target.document == document)) continue;
-        if (!backend.SetDocumentElementText(document, b.element, Format(b.format, *source.value)))
-            return Fail(UiBindingError::TextWriteFailed, b.source, b.screen, b.element);
-        ++report.textWrites;
+        if (target.format)
+        {
+            if (!backend.SetDocumentElementText(document, target.element, Format(*target.format, *source.value)))
+                return Fail(UiBindingError::TextWriteFailed, source.key, target.screen, target.element);
+            ++report.textWrites;
+        }
+        else
+        {
+            if (!backend.SetDocumentProgress(document, target.element, std::get<double>(*source.value)))
+                return Fail(UiBindingError::ProgressWriteFailed, source.key, target.screen, target.element);
+            ++report.progressWrites;
+        }
         target.document = document;
     }
     for (auto& source : sources_) source.dirty = false;

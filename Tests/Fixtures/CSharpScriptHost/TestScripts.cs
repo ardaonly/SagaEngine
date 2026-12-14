@@ -199,6 +199,18 @@ public sealed class InvalidSelfScript : SagaScript
 
 public sealed class UiNamedActionScript : SagaScript
 {
+    public bool PublishHud(UiNamedActionContext action) =>
+        Screen.Text("hud.caption", action.Text) &&
+        Context.Screen.Flag("hud.ready", true) &&
+        Screen.Number("hud.score", 42) &&
+        Screen.Number("hud.time", 1.5) &&
+        Screen.Bar("hud.energy", 0.25) &&
+        !Screen.Bar("hud.energy", -0.1) && !Screen.Bar("hud.energy", 1.1) &&
+        !Screen.Bar("hud.energy", double.NaN) &&
+        !Screen.Number("hud.time", double.PositiveInfinity) &&
+        !Screen.Text("hud.caption", "bad\0value") &&
+        !Screen.Text("hud.caption\0other", "bad");
+
     public void RecordUiAction(UiNamedActionContext action)
     {
         Context.Log.Info(

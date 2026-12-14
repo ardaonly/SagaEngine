@@ -4,5 +4,7 @@ body { width: 100%; height: 100%; margin: 0; font-family: DejaVu Sans; font-size
 .hud-top { position: absolute; top: 4%; left: 5%; right: 5%; text-align: center; }
 .stat { display: inline-block; margin: 0 24dp; padding: 10dp 20dp; font-size: 30dp; background-color: rgba(26, 26, 29, 235); border-left: 3dp #1f5eff; }
 .label { margin-right: 12dp; color: #90afff; font-size: 16dp; }
+#hud-energy { display: block; width: 48%; height: 6dp; margin: 10dp auto; background-color: #1a1a1d; }
+#hud-energy fill { background-color: #1f5eff; }
 .hud-bottom { position: absolute; bottom: 5%; left: 0; width: 100%; text-align: center; color: #ececee; }
 .hud-bottom div { display: inline-block; margin: 0 10dp; padding: 8dp 14dp; background-color: rgba(26, 26, 29, 235); }

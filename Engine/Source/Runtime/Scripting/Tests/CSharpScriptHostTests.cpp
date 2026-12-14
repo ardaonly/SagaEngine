@@ -1009,6 +1009,28 @@ TEST(CSharpScriptHostTests, MissingCapabilityBlocksWorldCreateEntity)
     EXPECT_EQ(logs.back().message, "MissingCapability:CreateEntity:False");
 }
 
+TEST(CSharpScriptHostTests, UiNamedActionPublishesTypedScreenValuesThroughState)
+{
+    const auto package = CreateValidPackage("saga_screen_state", {"Gameplay.State.ReadWrite"});
+    PerformanceStatePort state;
+    auto options = HostOptions();
+    options.statePort = &state;
+    CSharpScriptHost host(std::move(options));
+    ScriptLifecycleService service(host);
+    const auto load = service.LoadPackage(MakePackageRequest(package));
+    ASSERT_TRUE(load.Succeeded()) << DescribeDiagnostics(load.diagnostics);
+    const auto instance = service.CreateInstance(
+        MakeInstanceRequest(load.package, "Game.UiNamedActionScript", ScriptEntityHandle{7}));
+    ASSERT_TRUE(instance.Succeeded()) << DescribeDiagnostics(instance.diagnostics);
+    CSharpUiNamedActionHandler handler({host, instance.instance, "PublishHud"});
+    const auto result = handler.Invoke(MakeUiHandlerContext());
+    ASSERT_TRUE(result.Succeeded()) << result.message;
+    EXPECT_TRUE(state.GetBool("hud.ready").value);
+    EXPECT_EQ(state.GetInt32("hud.score").value, 42);
+    EXPECT_DOUBLE_EQ(state.GetDouble("hud.time").value, 1.5);
+    EXPECT_DOUBLE_EQ(state.GetDouble("hud.energy").value, 0.25);
+}
+
 TEST(CSharpScriptHostTests, UiNamedActionInvokesManagedMethodAndPreservesContext)
 {
     const auto packageRoot =

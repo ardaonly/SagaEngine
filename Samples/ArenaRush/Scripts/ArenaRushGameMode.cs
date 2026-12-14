@@ -213,11 +213,13 @@ public sealed class ArenaRushGameMode : SagaBehavior
     private void Publish()
     {
         if (!initialized) return;
-        Context.State.TrySetString("challenge.phase", challenge.Phase.ToString());
-        Context.State.TrySetInt32("challenge.score", challenge.Progress);
-        Context.State.TrySetInt32("challenge.target", challenge.Definition.TargetProgress);
-        Context.State.TrySetDouble("challenge.remaining-seconds", challenge.RemainingSeconds);
-        Context.State.TrySetString("challenge.result-title", challenge.Phase switch
+        Screen.Text("challenge.phase", challenge.Phase.ToString());
+        Screen.Number("challenge.score", challenge.Progress);
+        Screen.Bar("challenge.energy", Math.Clamp(
+            (double)challenge.Progress / challenge.Definition.TargetProgress, 0.0, 1.0));
+        Screen.Number("challenge.target", challenge.Definition.TargetProgress);
+        Screen.Number("challenge.remaining-seconds", challenge.RemainingSeconds);
+        Screen.Text("challenge.result-title", challenge.Phase switch
         {
             ChallengePhase.Won => "Arena Cleared",
             ChallengePhase.Timeout => "Time Expired",
@@ -228,8 +230,8 @@ public sealed class ArenaRushGameMode : SagaBehavior
             challenge.Phase is ChallengePhase.Armed or ChallengePhase.Running);
         Context.State.TrySetBool(
             "challenge.door-open", challenge.Phase is ChallengePhase.Armed or ChallengePhase.Running);
-        Context.State.TrySetInt32("challenge.active-cores", cores.ActiveCount);
-        Context.State.TrySetInt32(
+        Screen.Number("challenge.active-cores", cores.ActiveCount);
+        Screen.Number(
             "challenge.pending-respawns", cores.PendingRespawnCount);
         if (player is not null)
             player.TrySetActive(

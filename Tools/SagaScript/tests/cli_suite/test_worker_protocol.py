@@ -119,6 +119,45 @@ def test_project_worker_is_deterministic_across_clean_roots() -> None:
         assert projection["packageGenerationId"] == first_manifest["packageGenerationId"]
         assert projection["diagnostics"] == []
 
+def test_screen_keys_use_typed_state_and_reject_dynamic_targets() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "ArenaRush"
+        shutil.copytree(ARENA_RUSH_ROOT, project, ignore=shutil.ignore_patterns("Build"))
+        script = project / "Scripts/ArenaRushGameMode.cs"
+        source = script.read_text(encoding="utf-8")
+        anchor = 'if (Context.Input.IsPressed("Resume")) Resume();'
+        assert anchor in source
+        for name, call in (
+            ("typed", 'Context.Screen.Flag(value: true, key: "ui.ready");'),
+            ("dynamic", 'Screen.Text(value: "Ready", key: deltaTime.ToString());'),
+        ):
+            script.write_text(source.replace(anchor, anchor + "\n        " + call), encoding="utf-8")
+            output = root / name
+            request, result, progress, _ = prepare_worker_request(
+                root / "work", project, output, name)
+            worker = run_cli("worker", "--request", str(request), "--result", str(result),
+                             "--progress", str(progress))
+            if name == "dynamic":
+                assert worker.returncode != 0
+                report = json.loads(result.read_text(encoding="utf-8"))
+                assert "Script.Worker.StateKeyNotConstant" in [d["code"] for d in report["diagnostics"]]
+                assert not (output / "manifests/current.json").exists()
+                continue
+            assert worker.returncode == 0, worker.stderr + worker.stdout
+            _, artifacts = read_current_artifacts(output)
+            behaviors = json.loads(artifacts["scripts.behaviors"])["behaviors"]
+            game = next(b for b in behaviors if "Gameplay.Input.Context" in b["capabilities"])
+            writes = {(a["key"], a["operation"], a["valueType"]) for a in game["stateAccesses"]}
+            assert {
+                ("ui.ready", "SetBool", "Bool"),
+                ("challenge.phase", "SetString", "String"),
+                ("challenge.score", "SetInt32", "Int32"),
+                ("challenge.remaining-seconds", "SetDouble", "Double"),
+                ("challenge.energy", "SetDouble", "Double"),
+            } <= writes
+
+
 def test_worker_grants_profile_management_to_the_settings_caller() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
