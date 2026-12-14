@@ -18,6 +18,7 @@
 
 #include "SagaEngine/Math/Vec3.h"
 #include "SagaEngine/Math/Quat.h"
+#include "SagaEngine/Math/Mat3.h"
 
 #include <cmath>
 #include <optional>
@@ -169,9 +170,11 @@ struct AffineTransform
     AffineTransform(const Transform& local) noexcept; // Lossless promotion only.
     [[nodiscard]] constexpr bool operator==(const AffineTransform&) const noexcept = default;
 
-    [[nodiscard]] Vec3 TransformVector(Vec3 v) const noexcept
+    [[nodiscard]] constexpr Mat3 Linear() const noexcept { return {xAxis, yAxis, zAxis}; }
+    [[nodiscard]] Vec3 TransformVector(Vec3 v) const noexcept { return Linear().TransformVector(v); }
+    [[nodiscard]] std::optional<Vec3> TryTransformNormal(Vec3 n) const noexcept
     {
-        return xAxis * v.x + yAxis * v.y + zAxis * v.z;
+        return Linear().TryTransformNormal(n);
     }
     [[nodiscard]] Vec3 TransformPoint(Vec3 p) const noexcept { return TransformVector(p) + position; }
     [[nodiscard]] AffineTransform CombineWith(const AffineTransform& child) const noexcept;

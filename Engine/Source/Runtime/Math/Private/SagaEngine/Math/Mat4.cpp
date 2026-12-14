@@ -8,6 +8,7 @@
 /// compiler is free to vectorise but the source remains readable.
 
 #include "SagaEngine/Math/Mat4.h"
+#include "SagaEngine/Math/Mat3x4.h"
 #include "SagaEngine/Math/MathConstants.h"
 
 #include "VectorProducts.h"
@@ -32,32 +33,7 @@ Mat4 Mat4::FromTranslation(const Vec3& t) noexcept
 
 Mat4 Mat4::FromQuat(const Quat& q) noexcept
 {
-    // Standard quaternion-to-matrix conversion.  Assumes a unit quaternion;
-    // the caller is responsible for normalisation.
-    const float xx = q.x * q.x;
-    const float yy = q.y * q.y;
-    const float zz = q.z * q.z;
-    const float xy = q.x * q.y;
-    const float xz = q.x * q.z;
-    const float yz = q.y * q.z;
-    const float wx = q.w * q.x;
-    const float wy = q.w * q.y;
-    const float wz = q.w * q.z;
-
-    Mat4 m;
-    m.At(0, 0) = 1.0f - 2.0f * (yy + zz);
-    m.At(1, 0) = 2.0f * (xy + wz);
-    m.At(2, 0) = 2.0f * (xz - wy);
-
-    m.At(0, 1) = 2.0f * (xy - wz);
-    m.At(1, 1) = 1.0f - 2.0f * (xx + zz);
-    m.At(2, 1) = 2.0f * (yz + wx);
-
-    m.At(0, 2) = 2.0f * (xz + wy);
-    m.At(1, 2) = 2.0f * (yz - wx);
-    m.At(2, 2) = 1.0f - 2.0f * (xx + yy);
-
-    return m;
+    return Mat3x4{Mat3::FromQuat(q), {}}.ToMat4();
 }
 
 Mat4 Mat4::FromScale(const Vec3& s) noexcept
@@ -71,26 +47,12 @@ Mat4 Mat4::FromScale(const Vec3& s) noexcept
 
 Mat4 Mat4::FromTransform(const Transform& xf) noexcept
 {
-    // Build R * S first, then inject translation into the last column —
-    // avoids a full 4x4 multiply for the common TRS case.
-    Mat4 m = FromQuat(xf.rotation);
-
-    m.At(0, 0) *= xf.scale.x; m.At(1, 0) *= xf.scale.x; m.At(2, 0) *= xf.scale.x;
-    m.At(0, 1) *= xf.scale.y; m.At(1, 1) *= xf.scale.y; m.At(2, 1) *= xf.scale.y;
-    m.At(0, 2) *= xf.scale.z; m.At(1, 2) *= xf.scale.z; m.At(2, 2) *= xf.scale.z;
-
-    m.At(0, 3) = xf.position.x;
-    m.At(1, 3) = xf.position.y;
-    m.At(2, 3) = xf.position.z;
-    return m;
+    return Mat3x4::FromTransform(xf).ToMat4();
 }
 
 Mat4 Mat4::FromAffine(const AffineTransform& xf) noexcept
 {
-    return {xf.xAxis.x, xf.xAxis.y, xf.xAxis.z, 0,
-            xf.yAxis.x, xf.yAxis.y, xf.yAxis.z, 0,
-            xf.zAxis.x, xf.zAxis.y, xf.zAxis.z, 0,
-            xf.position.x, xf.position.y, xf.position.z, 1};
+    return Mat3x4::FromAffine(xf).ToMat4();
 }
 
 Mat4 Mat4::LookAtRH(const Vec3& eye,
@@ -211,16 +173,11 @@ Mat4 Mat4::Transposed() const noexcept
 
 bool Mat4::InverseChecked(Mat4& out) const noexcept
 {
-    if (data[3] == 0 && data[7] == 0 && data[11] == 0 && data[15] == 1)
+    if (const auto compact = Mat3x4::TryFromMat4(*this))
     {
-        AffineTransform affine;
-        affine.xAxis = {data[0], data[1], data[2]};
-        affine.yAxis = {data[4], data[5], data[6]};
-        affine.zAxis = {data[8], data[9], data[10]};
-        affine.position = {data[12], data[13], data[14]};
-        const auto inverse = affine.TryInverse();
+        const auto inverse = compact->TryInverse();
         if (!inverse) return false;
-        out = FromAffine(*inverse);
+        out = inverse->ToMat4();
         return true;
     }
 

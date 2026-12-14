@@ -9,6 +9,7 @@ saga_add_runtime_module(Math
         Private/SagaEngine/Math/BatchKernels.h
         Private/SagaEngine/Math/GeometryBatch.cpp
         Private/SagaEngine/Math/GeometryBatchAvx2.cpp
+        Private/SagaEngine/Math/Mat3.cpp
         Private/SagaEngine/Math/Mat4.cpp
         Private/SagaEngine/Math/Noise.cpp
         Private/SagaEngine/Math/HeightField.cpp
@@ -27,6 +28,8 @@ saga_add_runtime_module(Math
         Public/SagaEngine/Math/DeterministicMath.h
         Public/SagaEngine/Math/DeterministicVectors.h
         Public/SagaEngine/Math/Fixed32.h
+        Public/SagaEngine/Math/Mat3.h
+        Public/SagaEngine/Math/Mat3x4.h
         Public/SagaEngine/Math/Mat4.h
         Public/SagaEngine/Math/Segment.h
         Public/SagaEngine/Math/Geometry2.h
@@ -64,6 +67,7 @@ saga_register_module_tests(Math
         Tests/FixedPointTests.cpp
         Tests/FromToRotationTests.cpp
         Tests/GeometryTests.cpp
+        Tests/CompactMatrixTests.cpp
         Tests/GeometryBatchTests.cpp
         Tests/NoiseTests.cpp
         Tests/HeightFieldTests.cpp
