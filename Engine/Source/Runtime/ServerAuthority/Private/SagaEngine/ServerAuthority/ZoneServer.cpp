@@ -3,6 +3,7 @@
 /// @brief ZoneServer — local-only authoritative simulation harness.
 
 #include "SagaEngine/ServerAuthority/ZoneServer.h"
+#include "SagaEngine/Gameplay/GameplayBinding.h"
 #include "SagaEngine/Input/Networking/InputCommandStream.h"
 #include "SagaEngine/ServerAuthority/ConnectionManager.h"
 #include "SagaEngine/Networking/NetworkTypes.h"
@@ -57,6 +58,8 @@ struct ZoneServer::InteractionState
     std::unordered_map<ClientId, Session> sessions;
     std::map<std::pair<ECS::EntityId, Kind>, Rule> rules;
     std::vector<Request> pending;
+    // only the tick thread queues and drains these ids
+    std::unordered_set<ClientId> pendingBindings;
 
     InteractionState()
     {
@@ -257,6 +260,7 @@ void ZoneServer::Destroy()
 
     m_interactions->pending.clear();
     m_interactions->sessions.clear();
+    m_interactions->pendingBindings.clear();
     m_interactions->rules.clear();
     m_interestManager.reset();
     m_worldState.reset();
@@ -749,6 +753,8 @@ uint64_t ZoneServer::BeginGameplaySession(ClientId clientId, ECS::EntityHandle a
     m_interactions->Forget(clientId);
     const auto revision = m_interactions->nextRevision++;
     m_interactions->sessions.emplace(clientId, InteractionState::Session{actor, revision});
+    if (m_networkRuntime->connectionManager && m_networkRuntime->connectionManager->HasClient(clientId))
+        m_interactions->pendingBindings.insert(clientId);
     return revision;
 }
 
@@ -854,10 +860,32 @@ void ZoneServer::FlushReplication(uint64_t tickIndex)
     const float dt = static_cast<float>(m_simTick->FixedDelta());
     m_replicationManager->GatherZoneUpdates(dt, tickIndex);
 
+    auto& pending = m_interactions->pendingBindings;
+    if (!pending.empty())
+    {
+        std::lock_guard lock(m_movementAuthorityMutex);
+        std::erase_if(pending, [&](ClientId client) {
+            const auto it = m_interactions->sessions.find(client);
+            if (it == m_interactions->sessions.end()) return true;
+            const auto& session = it->second;
+            if (!m_worldState->IsValid(session.actor)) return true;
+            const ::SagaEngine::Gameplay::GameplayBinding binding{
+                {session.actor.id, session.actor.version}, session.revision};
+            const auto bytes = binding.Encode();
+            if (bytes.empty() || !m_networkRuntime->connectionManager->SendToClient(client, bytes.data(), bytes.size()))
+                return false;
+            m_stats.totalPacketsSent.fetch_add(1, std::memory_order_relaxed);
+            m_stats.totalBytesSent.fetch_add(bytes.size(), std::memory_order_relaxed);
+            return true;
+        });
+    }
+
     m_networkRuntime->connectionManager->ForEachConnectedClient(
         [this](ClientId clientId,
                ConnectionSendFn sendFn)
         {
+            // the first snapshot must wait if the binding did not fit in the queue
+            if (m_interactions->pendingBindings.contains(clientId)) return;
             m_replicationManager->SendZoneUpdates(clientId,
                 [this, &sendFn](const uint8_t* data, std::size_t size)
                 {

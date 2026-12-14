@@ -3,16 +3,21 @@
 /// @brief Authoritative interaction, lifetime and late-join integration tests.
 
 #include "SagaEngine/ServerAuthority/ZoneServer.h"
-#include "SagaEngine/Client/Gameplay/GameplayCommandClient.h"
+#include "SagaEngine/Client/Gameplay/ZoneGameplaySession.h"
 #include "SagaEngine/Client/Replication/EcsSnapshotApply.h"
 #include "SagaEngine/Client/Replication/PacketDemux.h"
 #include "SagaEngine/ECS/Components/EntityStateComponent.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 #include "SagaEngine/ECS/StandardComponents.h"
 
+#include "ZoneTestSocket.h"
+
 #include <gtest/gtest.h>
 
+#include <array>
+#include <chrono>
 #include <cstring>
+#include <thread>
 
 namespace {
 using namespace SagaEngine;
@@ -23,7 +28,44 @@ using Transform = ECS::TransformComponent;
 using Server = ServerAuthority::ZoneServer;
 namespace Net = Client::Replication;
 
-class GameplayAuthorityTests : public testing::Test
+struct ZoneReplica
+{
+    ECS::WorldState replica;
+    Net::AuthorityTable table;
+    Net::SnapshotApplyPipeline pipeline;
+    std::unique_ptr<Net::PacketDemux> demux;
+
+    ZoneReplica()
+    {
+        table.Register(State::kTypeId, Net::ReplicationAuthority::ServerOwned);
+        table.Register(Transform::kTypeId, Net::ReplicationAuthority::ServerOwned);
+    }
+
+    void ResetReceiver()
+    {
+        replica = ECS::WorldState{};
+        ASSERT_TRUE(pipeline.Configure(&replica, Net::MakeFullSnapshotApplyFn(table), Net::MakeDeltaSnapshotApplyFn(table)));
+        demux = std::make_unique<Net::PacketDemux>();
+        demux->SetCallbacks([&](Net::DecodedWorldSnapshot&& full) {
+            EXPECT_EQ(pipeline.SubmitFull(std::move(full)), Net::ApplyOutcome::Ok);
+        }, [&](Net::DecodedDeltaSnapshot&& delta) {
+            EXPECT_EQ(pipeline.SubmitDelta(std::move(delta)), Net::ApplyOutcome::Ok);
+        }, [](const char* reason) { ADD_FAILURE() << reason; });
+    }
+
+    void Receive(const std::vector<uint8_t>& bytes, Networking::PacketType expected)
+    {
+        ASSERT_LE(bytes.size(), 1200u);
+        Networking::Packet packet;
+        ASSERT_TRUE(Networking::Packet::Deserialize(bytes.data(), bytes.size(), packet));
+        ASSERT_EQ(packet.GetType(), expected);
+        ASSERT_TRUE(demux->Enqueue(static_cast<uint16_t>(expected), packet.GetSequence(),
+            bytes.data() + Networking::PACKET_HEADER_SIZE, packet.GetPayloadSize(), packet.GetSequence()));
+        demux->ProcessQueue(packet.GetSequence());
+    }
+};
+
+class GameplayAuthorityTests : public testing::Test, protected ZoneReplica
 {
 protected:
     Server server{[] {
@@ -37,11 +79,6 @@ protected:
     ECS::EntityHandle actor, door;
     uint64_t revision{};
     unsigned calls{};
-    ECS::WorldState replica;
-    Net::AuthorityTable table;
-    Net::SnapshotApplyPipeline pipeline;
-    std::unique_ptr<Net::PacketDemux> demux;
-
     ECS::EntityHandle Create(float x)
     {
         const auto entity = world->CreateEntity();
@@ -63,21 +100,7 @@ protected:
         revision = server.BeginGameplaySession(71, actor);
         ASSERT_NE(revision, 0u);
         BindDoor();
-        table.Register(State::kTypeId, Net::ReplicationAuthority::ServerOwned);
-        table.Register(Transform::kTypeId, Net::ReplicationAuthority::ServerOwned);
         ResetReceiver();
-    }
-
-    void ResetReceiver()
-    {
-        replica = ECS::WorldState{};
-        ASSERT_TRUE(pipeline.Configure(&replica, Net::MakeFullSnapshotApplyFn(table), Net::MakeDeltaSnapshotApplyFn(table)));
-        demux = std::make_unique<Net::PacketDemux>();
-        demux->SetCallbacks([&](Net::DecodedWorldSnapshot&& full) {
-            EXPECT_EQ(pipeline.SubmitFull(std::move(full)), Net::ApplyOutcome::Ok);
-        }, [&](Net::DecodedDeltaSnapshot&& delta) {
-            EXPECT_EQ(pipeline.SubmitDelta(std::move(delta)), Net::ApplyOutcome::Ok);
-        }, [](const char* reason) { ADD_FAILURE() << reason; });
     }
 
     void BindDoor()
@@ -122,17 +145,6 @@ protected:
                 Networking::ServerPacketNormalizationStatus::Success;
         });
         ASSERT_TRUE(sender.SendInteract(cmd));
-    }
-
-    void Receive(const std::vector<uint8_t>& bytes, Networking::PacketType expected)
-    {
-        ASSERT_LE(bytes.size(), 1200u);
-        Networking::Packet packet;
-        ASSERT_TRUE(Networking::Packet::Deserialize(bytes.data(), bytes.size(), packet));
-        ASSERT_EQ(packet.GetType(), expected);
-        ASSERT_TRUE(demux->Enqueue(static_cast<uint16_t>(expected), packet.GetSequence(),
-            bytes.data() + Networking::PACKET_HEADER_SIZE, packet.GetPayloadSize(), packet.GetSequence()));
-        demux->ProcessQueue(packet.GetSequence());
     }
 
     void Tick() { server.ForceTick(1.0 / 16); }
@@ -350,6 +362,202 @@ TEST_F(GameplayAuthorityTests, ConcurrentLateJoinersConvergeAfterBackpressureAnd
         EXPECT_FALSE(replica.GetComponent<State>(door.id)->visible);
         EXPECT_EQ(replica.Hash(), world->Hash());
     }
+}
+
+TEST(ZoneGameplayTests, BindingChangesResetOnlyTheNewInteractionStream)
+{
+    std::vector<Server::Interaction> commands;
+    Client::Gameplay::ZoneGameplaySession session([&](const auto& frame) {
+        const auto request = Networking::NormalizeServerPacketFrame(1, frame.data(), frame.size());
+        if (!request.Succeeded() || request.packet.packetType != Networking::PacketType::AuthorityRequest)
+            return false;
+        Gameplay::Commands::ByteReader reader(request.packet.payload, request.packet.payloadSize);
+        Server::Interaction command;
+        if (!Server::Interaction::Decode(reader, command)) return false;
+        commands.push_back(command);
+        return true;
+    });
+    const auto grant = [&](uint64_t revision, ECS::EntityKey actor) {
+        const auto bytes = Gameplay::GameplayBinding{actor, revision}.Encode();
+        Networking::Packet packet;
+        return !bytes.empty() && Networking::Packet::Deserialize(bytes.data(), bytes.size(), packet)
+               && session.ReceiveBinding(packet);
+    };
+    const ECS::EntityKey target{11, 3};
+    EXPECT_FALSE(session.InteractWith(target));
+    ASSERT_TRUE(grant(8, {7, 0}));
+    EXPECT_FALSE(session.InteractWith({}));
+    ASSERT_TRUE(session.InteractWith(target, Kind::DialogueReply, 19, 2));
+    EXPECT_FALSE(grant(8, {7, 0}));
+    EXPECT_FALSE(grant(7, {9, 1}));
+    EXPECT_FALSE(grant(9, {}));
+    EXPECT_FALSE(grant(0, {8, 1}));
+    EXPECT_FALSE(session.ReceiveBinding(Networking::Packet(Networking::PacketType::InputBinding)));
+    Networking::Packet malformed(Networking::PacketType::AuthorityTransfer);
+    std::array<uint8_t, Gameplay::GameplayBinding::kSize> payload{};
+    payload[0] = 2;
+    payload[8] = 9;
+    ASSERT_TRUE(malformed.WriteBytes(payload.data(), payload.size()));
+    EXPECT_FALSE(session.ReceiveBinding(malformed));
+    EXPECT_EQ(session.Actor().id, 7u);
+    ASSERT_TRUE(session.InteractWith(target));
+    ASSERT_TRUE(grant(9, {7, 1}));
+    EXPECT_EQ(session.Actor().version, 1u);
+    ASSERT_TRUE(session.InteractWith(target));
+    ASSERT_EQ(commands.size(), 3u);
+    EXPECT_EQ(commands[0].targetGeneration, target.version);
+    EXPECT_EQ(commands[0].kind, Kind::DialogueReply);
+    EXPECT_EQ(commands[0].contextId, 19u);
+    EXPECT_EQ(commands[0].optionIndex, 2u);
+    EXPECT_EQ(commands[0].sequence, 1u);
+    EXPECT_EQ(commands[1].sessionRevision, 8u);
+    EXPECT_EQ(commands[1].sequence, 2u);
+    EXPECT_EQ(commands[2].sessionRevision, 9u);
+    EXPECT_EQ(commands[2].sequence, 1u);
+}
+
+// Admission is a host decision. These two local connections are the only players in this match.
+struct LocalMatch final : ServerAuthority::IZoneServerListener
+{
+    explicit LocalMatch(Server& owner) : server(owner) {}
+    Server& server;
+    std::vector<Networking::ClientId> arrivals;
+
+    void OnClientConnected(Networking::ClientId client, uint32_t) override
+    {
+        arrivals.push_back(client);
+    }
+
+    void OnTickCompleted(uint64_t, uint64_t) override
+    {
+        for (auto client : arrivals)
+        {
+            auto& world = *server.GetWorldState();
+            const auto player = world.CreateEntity();
+            world.AddComponent<Transform>(player);
+            world.AddComponent<State>(player);
+            ASSERT_EQ(server.RegisterControlledActor(client, player.id, {}), Owned::Registered);
+            ASSERT_NE(server.BeginGameplaySession(client, player), 0u);
+        }
+        arrivals.clear();
+    }
+};
+
+struct LocalPlayer : ZoneReplica
+{
+    using Type = Networking::PacketType;
+    asio::io_context io;
+    asio::ip::tcp::socket socket{io};
+    Client::Gameplay::ZoneGameplaySession session{[this](const auto& frame) {
+        return asio::write(socket, asio::buffer(frame)) == frame.size();
+    }};
+
+    void Join(uint16_t port)
+    {
+        using namespace std::chrono_literals;
+        ResetReceiver();
+        socket.connect({asio::ip::address_v4::loopback(), port});
+        std::vector<uint8_t> bytes;
+        ASSERT_TRUE(ServerAuthority::Test::ReceiveFrame(socket, bytes, std::chrono::steady_clock::now() + 5s));
+        Networking::Packet challenge;
+        ASSERT_TRUE(Networking::Packet::Deserialize(bytes.data(), bytes.size(), challenge));
+        ASSERT_EQ(challenge.GetType(), Type::HandshakeRequest);
+        uint32_t version = 0;
+        size_t offset = 0;
+        ASSERT_TRUE(challenge.Read(version, offset));
+        std::vector<uint8_t> body(sizeof(version));
+        std::memcpy(body.data(), &version, sizeof(version));
+        const auto response = ServerAuthority::Test::MakeFrame(Type::HandshakeResponse, body);
+        asio::write(socket, asio::buffer(response));
+        NextSnapshot(Type::Snapshot);
+        const auto own = session.Actor();
+        ASSERT_NE(own.id, ECS::INVALID_ENTITY_ID);
+        ASSERT_TRUE(replica.IsAlive(own.id));
+        EXPECT_EQ(replica.Resolve(own.id).version, own.version);
+    }
+
+    void NextSnapshot(Type expected = Type::DeltaSnapshot)
+    {
+        using namespace std::chrono_literals;
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        std::vector<uint8_t> bytes;
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            ASSERT_TRUE(ServerAuthority::Test::ReceiveFrame(socket, bytes, deadline));
+            Networking::Packet packet;
+            ASSERT_TRUE(Networking::Packet::Deserialize(bytes.data(), bytes.size(), packet));
+            if (packet.GetType() == Type::AuthorityTransfer)
+            {
+                ASSERT_TRUE(session.ReceiveBinding(packet));
+                continue;
+            }
+            if (packet.GetType() == Type::InputBinding || packet.GetType() == Type::KeepAlive) continue;
+            ASSERT_NE(session.Actor().id, ECS::INVALID_ENTITY_ID);
+            Receive(bytes, expected);
+            return;
+        }
+        FAIL() << "No world update from local zone";
+    }
+
+    bool Use(ECS::EntityId id)
+    {
+        const auto target = replica.Resolve(id);
+        return session.InteractWith({target.id, target.version}, Kind::UseObject);
+    }
+};
+
+TEST(ZoneGameplayTests, TwoTcpPlayersShareADoorAcrossLateJoin)
+{
+    ECS::EnsureStandardComponentsRegistered();
+    ServerAuthority::ZoneServerConfig config;
+    config.bindAddress = "127.0.0.1";
+    config.port = 0;
+    config.ioThreadCount = 1;
+    config.replicationRateHz = config.tickRateHz = 32;
+    Server server(config);
+    ASSERT_TRUE(server.Initialize());
+    auto& world = *server.GetWorldState();
+    const auto door = world.CreateEntity();
+    world.AddComponent<Transform>(door).transform.position.x = 2;
+    world.AddComponent<State>(door);
+    ASSERT_TRUE(server.BindInteraction(door, Kind::UseObject, 3, ECS::SystemAccess{}.Writes<State>(),
+        [](ECS::SystemCommandBuffer& commands, auto, auto target, const auto&) {
+            auto state = *commands.Get<State>(target);
+            state.visible = !state.visible;
+            commands.Set(target, state);
+            return true;
+        }));
+
+    LocalMatch match(server);
+    LocalPlayer first, second;
+    server.AddListener(&match);
+    std::thread worker([&] { server.Run(); });
+    struct Stop
+    {
+        Server& server;
+        std::thread& worker;
+        LocalMatch& match;
+        ~Stop() { server.RequestShutdown(); worker.join(); server.RemoveListener(&match); }
+    } stop{server, worker, match};
+
+    ASSERT_NO_FATAL_FAILURE(first.Join(server.GetBoundPort()));
+    ASSERT_TRUE(first.replica.HasComponent<State>(door.id));
+    EXPECT_TRUE(first.replica.GetComponent<State>(door.id)->visible);
+    ASSERT_TRUE(first.Use(door.id));
+    ASSERT_NO_FATAL_FAILURE(first.NextSnapshot());
+    EXPECT_FALSE(first.replica.GetComponent<State>(door.id)->visible);
+
+    ASSERT_NO_FATAL_FAILURE(second.Join(server.GetBoundPort()));
+    ASSERT_NE(first.session.Actor().id, second.session.Actor().id);
+    ASSERT_TRUE(second.replica.HasComponent<State>(door.id));
+    EXPECT_FALSE(second.replica.GetComponent<State>(door.id)->visible);
+    ASSERT_NO_FATAL_FAILURE(first.NextSnapshot());
+    EXPECT_EQ(first.replica.Hash(), second.replica.Hash());
+    ASSERT_TRUE(second.Use(door.id));
+    ASSERT_NO_FATAL_FAILURE(second.NextSnapshot());
+    ASSERT_NO_FATAL_FAILURE(first.NextSnapshot());
+    EXPECT_TRUE(first.replica.GetComponent<State>(door.id)->visible);
+    EXPECT_EQ(first.replica.Hash(), second.replica.Hash());
 }
 
 } // namespace

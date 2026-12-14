@@ -9,6 +9,8 @@
 
 #include "SagaEngine/Input/Replay/InputReplay.h"
 
+#include "ZoneTestSocket.h"
+
 #include <gtest/gtest.h>
 #include <asio.hpp>
 #include <chrono>
@@ -41,31 +43,7 @@ using SagaEngine::ServerAuthority::ZoneServerConfig;
 constexpr ClientId kClient = 31;
 constexpr EntityId kEntity = 7001;
 
-std::vector<std::uint8_t> MakeFrame(PacketType packetType,
-                                    const std::vector<std::uint8_t>& payload)
-{
-    std::vector<std::uint8_t> frame(
-        SagaEngine::Networking::kServerPacketFrameHeaderSize + payload.size());
-
-    const std::uint16_t magic =
-        SagaEngine::Networking::kServerPacketFrameMagic;
-    const std::uint32_t bodyLength =
-        static_cast<std::uint32_t>(payload.size());
-
-    std::memcpy(frame.data(), &magic, sizeof(magic));
-    frame[2] = static_cast<std::uint8_t>(packetType);
-    frame[3] = 0;
-    std::memcpy(frame.data() + 4, &bodyLength, sizeof(bodyLength));
-    if (!payload.empty())
-    {
-        std::memcpy(
-            frame.data() + SagaEngine::Networking::kServerPacketFrameHeaderSize,
-            payload.data(),
-            payload.size());
-    }
-
-    return frame;
-}
+using SagaEngine::ServerAuthority::Test::MakeFrame;
 
 ZoneServerConfig TestConfig()
 {
@@ -472,21 +450,7 @@ static void ExerciseZoneInputConnection(bool bound, bool motion = false)
     client.connect({asio::ip::address_v4::loopback(), server.GetBoundPort()});
     const auto deadline = std::chrono::steady_clock::now() + 5s;
     auto receive = [&](std::vector<uint8_t>& bytes) {
-        const auto read = [&](size_t offset, size_t length) {
-            while (client.available() < length)
-            {
-                if (std::chrono::steady_clock::now() >= deadline) return false;
-                std::this_thread::sleep_for(1ms);
-            }
-            return asio::read(client, asio::buffer(bytes.data() + offset, length)) == length;
-        };
-        bytes.resize(PACKET_HEADER_SIZE);
-        if (!read(0, PACKET_HEADER_SIZE)) return false;
-        constexpr auto field = offsetof(PacketHeader, payloadSize);
-        const size_t size = (size_t(bytes[field]) << 8) | bytes[field + 1];
-        if (size > MAX_PAYLOAD_SIZE) return false;
-        bytes.resize(PACKET_HEADER_SIZE + size);
-        return read(PACKET_HEADER_SIZE, size);
+        return SagaEngine::ServerAuthority::Test::ReceiveFrame(client, bytes, deadline);
     };
     std::vector<uint8_t> bytes;
     ASSERT_TRUE(receive(bytes));

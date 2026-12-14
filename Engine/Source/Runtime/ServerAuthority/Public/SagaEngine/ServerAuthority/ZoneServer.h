@@ -214,7 +214,8 @@ public:
                                                    ECS::EntityHandle target, const Interaction&)>;
 
     /// Called on the simulation thread after the host authenticates and assigns the actor.
-    /// Return the revision to include in requests, or zero if no session was opened.
+    /// TCP clients receive the binding before the first snapshot. In-process hosts can use
+    /// the returned revision directly. Zero means no session was opened.
     [[nodiscard]] uint64_t BeginGameplaySession(ClientId clientId, ECS::EntityHandle actor);
 
     /// Install a server-side action for this specific target lifetime on the simulation thread.

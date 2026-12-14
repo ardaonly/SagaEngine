@@ -42,6 +42,7 @@ saga_add_runtime_module(Replication
         Private/SagaEngine/Replication/WorldSnapshot.cpp
         Private/SagaEngine/Replication/WorldSnapshotWire.cpp
         Public/SagaEngine/Client/Gameplay/GameplayCommandClient.h
+        Public/SagaEngine/Client/Gameplay/ZoneGameplaySession.h
         Public/SagaEngine/Client/Interpolation/InterpolationBuffer.h
         Public/SagaEngine/Client/Prediction/ReconciliationBuffer.h
         Public/SagaEngine/Client/Replication/AdaptiveInterestManager.h
@@ -69,6 +70,7 @@ saga_add_runtime_module(Replication
         Public/SagaEngine/Gameplay/Commands/CastSpell.h
         Public/SagaEngine/Gameplay/Commands/ChatMessage.h
         Public/SagaEngine/Gameplay/Commands/CommandCodec.h
+        Public/SagaEngine/Gameplay/GameplayBinding.h
         Public/SagaEngine/Gameplay/Commands/CommandTraits.h
         Public/SagaEngine/Gameplay/Commands/Equip.h
         Public/SagaEngine/Gameplay/Commands/Interact.h
