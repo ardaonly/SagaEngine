@@ -28,6 +28,7 @@
 #include "SagaEngine/Math/Quat.h"
 #include "SagaEngine/Math/Transform.h"
 
+#include <array>
 #include <cstddef>
 #include <string>
 
@@ -123,6 +124,15 @@ struct Mat4
     /// when transforming column vectors).
     [[nodiscard]] Mat4 operator*(const Mat4& other) const noexcept;
 
+    /// Multiply (p, 1) without a perspective divide. Preserve w for clipping.
+    [[nodiscard]] constexpr std::array<float, 4> TransformPointHomogeneous(const Vec3& p) const noexcept
+    {
+        const auto row = [&](int i) {
+            return At(i,0)*p.x + At(i,1)*p.y + At(i,2)*p.z + At(i,3);
+        };
+        return {row(0), row(1), row(2), row(3)};
+    }
+
     /// Transform a point (implicit w = 1).  Result is also a point.
     [[nodiscard]] Vec3 TransformPoint(const Vec3& p) const noexcept;
 
@@ -147,6 +157,12 @@ struct Mat4
     /// Return a human-readable four-line representation for log messages.
     [[nodiscard]] std::string ToString() const;
 };
+
+/// Finite world corners for a view-projection with depth in [0,1].
+/// Each four-point loop starts at bottom left and runs counterclockwise.
+/// Near plane first. A singular transform or a point at infinity leaves out unchanged.
+[[nodiscard]] bool FrustumCornersZO(const Mat4& viewProjection,
+                                    std::array<Vec3, 8>& out) noexcept;
 
 // ─── Size guarantees ─────────────────────────────────────────────────────────
 

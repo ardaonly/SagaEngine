@@ -4,12 +4,13 @@
 #include "SagaEngine/DebugDraw/DebugDraw.h"
 #include "SagaEngine/Math/Mat4.h"
 
-namespace SagaEngine::Render::Debug
+namespace SagaEngine::DebugDraw
 {
+/// Clip-space position and straight-alpha colour for the renderer.
 struct Vertex
 {
     float x, y, z, w;
-    DebugDraw::Color color;
+    Color color;
 };
 using Vertices = std::vector<Vertex>;
 
@@ -18,7 +19,7 @@ struct Batches
 {
     Vertices tested, hidden, overlay, screen;
     std::size_t dropped{};
-    void Build(const DebugDraw::Frame& frame, const Math::Mat4& vp,
+    void Build(const Frame& frame, const Math::Mat4& vp,
                std::uint32_t width, std::uint32_t height);
 };
-} // namespace SagaEngine::Render::Debug
+} // namespace SagaEngine::DebugDraw

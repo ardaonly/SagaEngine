@@ -263,6 +263,25 @@ Mat4 Mat4::Inverse() const noexcept
     return r;
 }
 
+bool FrustumCornersZO(const Mat4& viewProjection, std::array<Vec3, 8>& out) noexcept
+{
+    Mat4 inverse;
+    if (!viewProjection.InverseChecked(inverse)) return false;
+    constexpr Vec3 corners[] = {{-1,-1,0}, {1,-1,0}, {1,1,0}, {-1,1,0}};
+    std::array<Vec3, 8> result{};
+    for (std::size_t i = 0; i < result.size(); ++i)
+    {
+        Vec3 ndc = corners[i % 4];
+        ndc.z = i < 4 ? 0.f : 1.f;
+        const auto p = inverse.TransformPointHomogeneous(ndc);
+        if (!std::isfinite(p[3]) || std::abs(p[3]) < 1.e-8f) return false;
+        result[i] = Vec3{p[0],p[1],p[2]} / p[3];
+        if (!result[i].IsFinite()) return false;
+    }
+    out = result;
+    return true;
+}
+
 // ─── Diagnostics ─────────────────────────────────────────────────────────────
 
 std::string Mat4::ToString() const

@@ -87,14 +87,14 @@ Diligent::IPipelineState* DebugDrawPass::GetPipeline(Diligent::IRenderDevice& de
 
 void DebugDrawPass::Draw(Diligent::IRenderDevice& device, Diligent::IDeviceContext& ctx,
     Diligent::TEXTURE_FORMAT color, Diligent::TEXTURE_FORMAT depth,
-    Mode mode, const Debug::Vertices& vertices)
+    Mode mode, const DebugDraw::Vertices& vertices)
 {
     using namespace Diligent;
     if (vertices.empty() || (mode == Mode::Hidden && depth == TEX_FORMAT_UNKNOWN)) return;
     auto* pso = GetPipeline(device, color, depth, mode);
     if (!pso) return;
-    static_assert(sizeof(Debug::Vertex) == sizeof(float)*8);
-    const auto bytes = vertices.size() * sizeof(Debug::Vertex);
+    static_assert(sizeof(DebugDraw::Vertex) == sizeof(float)*8);
+    const auto bytes = vertices.size() * sizeof(DebugDraw::Vertex);
     if (!buffer || buffer->GetDesc().Size < bytes)
     {
         BufferDesc desc;
@@ -108,9 +108,9 @@ void DebugDrawPass::Draw(Diligent::IRenderDevice& device, Diligent::IDeviceConte
         if (!buffer) return;
     }
     {
-        MapHelper<Debug::Vertex> data(&ctx, buffer, MAP_WRITE, MAP_FLAG_DISCARD);
+        MapHelper<DebugDraw::Vertex> data(&ctx, buffer, MAP_WRITE, MAP_FLAG_DISCARD);
         if (!data) return;
-        std::memcpy(static_cast<Debug::Vertex*>(data), vertices.data(), bytes);
+        std::memcpy(static_cast<DebugDraw::Vertex*>(data), vertices.data(), bytes);
     }
     IBuffer* vb = buffer;
     Uint64 offset = 0;

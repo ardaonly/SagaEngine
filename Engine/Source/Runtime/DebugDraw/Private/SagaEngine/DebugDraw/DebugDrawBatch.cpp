@@ -1,25 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
-#include "SagaEngine/Render/Debug/DebugDrawBatch.h"
+#include "SagaEngine/DebugDraw/DebugDrawBatch.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
 
-namespace SagaEngine::Render::Debug
+namespace SagaEngine::DebugDraw
 {
 namespace
 {
-using namespace DebugDraw;
 constexpr unsigned kSides = 24;
 constexpr unsigned kRings = 6;
 constexpr std::size_t kMaxVertices = 524288;
-
-Vec3 Unit(Vec3 d)
-{
-    const float length = d.Length();
-    return length > 0 ? d / length : Vec3::Up();
-}
 
 const auto& Circle()
 {
@@ -55,10 +48,8 @@ struct Builder
         c.g *= shade;
         c.b *= shade;
         if (screen) return {2*p.x/size.x - 1, 1 - 2*p.y/size.y, 0, 1, c};
-        const auto component = [&](int row) {
-            return vp.At(row,0)*p.x + vp.At(row,1)*p.y + vp.At(row,2)*p.z + vp.At(row,3);
-        };
-        return {component(0), component(1), component(2), component(3), c};
+        const auto clip = vp.TransformPointHomogeneous(p);
+        return {clip[0], clip[1], clip[2], clip[3], c};
     }
 
     void Triangle(Vertex a, Vertex b, Vertex c)
@@ -115,7 +106,7 @@ struct Builder
                 const Vec3 p = cmd.a + z*sign;
                 if (style.filled)
                 {
-                    const float light = Unit(z).Dot({-.45f,.8f,.38f}) * sign;
+                    const float light = z.TryNormalize().value_or(Vec3::Up()).Dot({-.45f,.8f,.38f}) * sign;
                     Quad(p-x-y,p+x-y,p+x+y,p-x+y,.42f + .58f * std::max(0.f,light));
                 }
                 else
@@ -132,14 +123,20 @@ struct Builder
 
     void Capsule(const Command& cmd)
     {
-        const Vec3 axis = Unit(cmd.b - cmd.a);
-        const Vec3 u = Unit(axis.Cross(std::abs(axis.y) < .9f ? Vec3::Up() : Vec3::Right()));
-        const Vec3 v = axis.Cross(u);
+        // Coincident endpoints describe a sphere. Preserve a right-handed
+        // frame even when there is no axis to normalize.
+        const Vec3 delta = cmd.b - cmd.a;
+        if (!delta.IsFinite()) return;
+        const bool sphere = delta.x == 0 && delta.y == 0 && delta.z == 0;
+        const auto basis = Math::OrthonormalBasis(delta).value_or(
+            Math::Basis3{Vec3::Right(), Vec3::Forward(), Vec3::Up()});
+        const auto& axis = basis.normal;
+        const auto& u = basis.tangent;
+        const auto& v = basis.bitangent;
         const auto radial = [&](unsigned i) {
             const Vec2 p = Circle()[i % kSides];
             return u*p.x + v*p.y;
         };
-        const bool sphere = (cmd.b-cmd.a).Dot(cmd.b-cmd.a) == 0;
         if (!style.filled)
         {
             for (unsigned i = 0; i < kSides; ++i)
@@ -195,6 +192,60 @@ struct Builder
         }
     }
 
+    // Cylinder and cone share the same radial samples and cap winding.
+    // A cone has a single tip, so no top ring or degenerate quads are emitted.
+    void Axial(Vec3 base, Vec3 end, float radius, bool cone)
+    {
+        const Vec3 axis = end-base;
+        const auto basis = Math::OrthonormalBasis(axis);
+        if (!basis) return;
+        const auto radial = [&](unsigned i) {
+            const auto p = Circle()[i % kSides];
+            return basis->tangent*p.x + basis->bitangent*p.y;
+        };
+        const auto shade = [](Vec3 n) {
+            return .42f + .58f * std::max(0.f, n.Dot({-.45f,.8f,.38f}));
+        };
+        const float length = axis.Length();
+        const float bottom = shade(-basis->normal), top = shade(basis->normal);
+        for (unsigned i = 0; i < kSides; ++i)
+        {
+            const Vec3 u = radial(i), v = radial(i+1);
+            const Vec3 a = base+u*radius, b = base+v*radius;
+            const Vec3 c = end+v*radius, d = end+u*radius;
+            if (!style.filled)
+            {
+                Stroke(a,b);
+                if (!cone) Stroke(d,c);
+                if (i % (kSides/4) == 0) Stroke(a,cone ? end : d);
+                continue;
+            }
+            Triangle(Project(base,bottom),Project(b,bottom),Project(a,bottom));
+            const auto side = [&](Vec3 n) {
+                return shade(cone ? (n*length + basis->normal*radius).NormalizedOrZero(0.f) : n);
+            };
+            const float s = side(u), t = side(v);
+            if (cone)
+                Triangle(Project(a,s),Project(b,t),Project(end,(s+t)*.5f));
+            else
+            {
+                Triangle(Project(a,s),Project(b,t),Project(c,t));
+                Triangle(Project(a,s),Project(c,t),Project(d,s));
+                Triangle(Project(end,top),Project(d,top),Project(c,top));
+            }
+        }
+    }
+
+    void Arrow(Vec3 start, Vec3 tip)
+    {
+        const Vec3 delta = tip-start;
+        const float length = delta.Length();
+        const Vec3 neck = start + delta*.76f;
+        if (style.filled) Axial(start,neck,length*.023f,false);
+        else Stroke(start,neck);
+        Axial(neck,tip,length*.085f,true);
+    }
+
     void Append(const Command& c)
     {
         switch (c.shape)
@@ -203,6 +254,9 @@ struct Builder
         case Shape::Line2D: Stroke(c.a,c.b); break;
         case Shape::Box: Box(c); break;
         case Shape::Capsule: Capsule(c); break;
+        case Shape::Cylinder: Axial(c.a,c.b,c.radius,false); break;
+        case Shape::Cone: Axial(c.a,c.b,c.radius,true); break;
+        case Shape::Arrow: Arrow(c.a,c.b); break;
         case Shape::Rect2D:
         {
             const Vec3 u{c.b.x,c.a.y,0}, v{c.a.x,c.b.y,0};
@@ -228,7 +282,7 @@ struct Builder
 };
 } // namespace
 
-void Batches::Build(const DebugDraw::Frame& frame, const Math::Mat4& vp,
+void Batches::Build(const Frame& frame, const Math::Mat4& vp,
                     std::uint32_t width, std::uint32_t height)
 {
     tested.clear();
@@ -266,4 +320,4 @@ void Batches::Build(const DebugDraw::Frame& frame, const Math::Mat4& vp,
         }
     }
 }
-} // namespace SagaEngine::Render::Debug
+} // namespace SagaEngine::DebugDraw

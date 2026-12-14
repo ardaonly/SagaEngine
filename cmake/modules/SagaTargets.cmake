@@ -236,6 +236,7 @@ function(saga_create_engine_targets)
         PUBLIC
             SagaGraphicsCore
         PRIVATE
+            SagaEngine
             SagaCoreLog
     )
     saga_link_diligent_backend(SagaDiligentRuntime)

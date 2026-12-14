@@ -29,20 +29,6 @@ using ::SagaEngine::Math::Vec3;
     return std::fabs(direction.Dot(Vec3::Up())) > 0.95f ? Vec3::Back() : Vec3::Up();
 }
 
-[[nodiscard]] bool Unproject(const Mat4& invViewProj, float x, float y, float z,
-                             Vec3& out) noexcept
-{
-    const float* m = invViewProj.Data();
-    const float wx = m[0] * x + m[4] * y + m[8]  * z + m[12];
-    const float wy = m[1] * x + m[5] * y + m[9]  * z + m[13];
-    const float wz = m[2] * x + m[6] * y + m[10] * z + m[14];
-    const float ww = m[3] * x + m[7] * y + m[11] * z + m[15];
-    if (std::fabs(ww) < 1.0e-8f || !std::isfinite(ww))
-        return false;
-    out = {wx / ww, wy / ww, wz / ww};
-    return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
-}
-
 } // namespace
 
 CameraFittedShadowResult BuildCameraFittedShadowViewProjection(
@@ -50,20 +36,9 @@ CameraFittedShadowResult BuildCameraFittedShadowViewProjection(
 {
     CameraFittedShadowResult result{};
 
-    Mat4 invViewProj;
-    if (!input.cameraViewProj.InverseChecked(invViewProj))
-        return result;
-
     std::array<Vec3, 8> corners{};
-    constexpr float kNdc[4][2] = {{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}};
-    for (int i = 0; i < 4; ++i)
-    {
-        if (!Unproject(invViewProj, kNdc[i][0], kNdc[i][1], 0.0f, corners[i]) ||
-            !Unproject(invViewProj, kNdc[i][0], kNdc[i][1], 1.0f, corners[i + 4]))
-        {
-            return result;
-        }
-    }
+    if (!::SagaEngine::Math::FrustumCornersZO(input.cameraViewProj, corners))
+        return result;
 
     // View depth along the camera's forward axis decides how far each
     // corner ray is cut, so the slice ends at maxDistance everywhere.

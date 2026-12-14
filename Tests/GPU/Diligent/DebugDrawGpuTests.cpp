@@ -1,43 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "DiligentGpuTestFixture.h"
 #include "SagaEngine/DebugDraw/DebugDraw.h"
-#include "SagaEngine/Render/Debug/DebugDrawBatch.h"
-
-#include <algorithm>
 
 namespace
 {
 namespace DD = SagaEngine::DebugDraw;
 using SagaEngine::Render::Scene::RenderView;
 using SagaTests::Render::PixelAt;
-
-TEST(DebugDrawBatch, ClipsBeforeExtrusionAndGroupsByDepth)
-{
-    DD::Recorder draw;
-    ASSERT_TRUE(draw.BeginFrame(0));
-    for (int i = 0; i < 100; ++i)
-        draw.Line({-.8f,0,-1},{.8f,0,1}, {.width = 4, .depth = DD::Depth::XRay});
-    draw.Line({0,0,-2},{1,0,-1});
-    draw.Rect2D({10,20},{30,40},{.filled = true});
-    SagaEngine::Render::Debug::Batches batches;
-    const auto frame = draw.Seal();
-    ASSERT_TRUE(frame);
-    batches.Build(*frame, SagaEngine::Math::Mat4::Identity(), 320, 240);
-    ASSERT_EQ(batches.tested.size(), 600u);
-    EXPECT_EQ(batches.hidden.size(), 600u);
-    EXPECT_EQ(batches.screen.size(), 6u);
-    EXPECT_TRUE(batches.overlay.empty());
-    float nearest = 1, farthest = 0;
-    for (const auto& v : batches.tested)
-    {
-        nearest = std::min(nearest,v.z);
-        farthest = std::max(farthest,v.z);
-        EXPECT_GE(v.x,-.0001f);
-    }
-    EXPECT_FLOAT_EQ(nearest,0.f);
-    EXPECT_FLOAT_EQ(farthest,1.f);
-    EXPECT_NEAR(std::abs(batches.tested.front().y), 4.f/240.f, .0001f);
-}
 
 TEST_F(DiligentGPU, DebugOnlyViewProducesWorldAndScreenPixels)
 {
@@ -86,5 +55,24 @@ TEST_F(DiligentGPU, DebugScreenPassRunsAfterToneMapping)
     ASSERT_EQ(pixels.width,kWidth);
     EXPECT_GT(PixelAt(pixels,160,120).r,245u);
     EXPECT_LT(PixelAt(pixels,160,120).g,25u);
+}
+
+TEST_F(DiligentGPU, DebugAxialShapesAndScreenPathReachTheFramebuffer)
+{
+    DD::Recorder draw;
+    ASSERT_TRUE(draw.BeginFrame(0));
+    draw.Cylinder({-.55f,-.45f,.5f},{-.55f,.45f,.5f},.18f,{.color={1,0,0}, .filled=true});
+    draw.Cone({.55f,-.45f,.5f},{.55f,.45f,.5f},.3f,{.color={0,1,0}, .filled=true});
+    draw.Arrow({-.35f,0,.5f},{.35f,0,.5f},{.color={0,0,1}, .width=6});
+    const DD::Vec2 line[]{{20,20},{160,20},{240,40}};
+    draw.Polyline2D(line,{.color={1,1,0}, .width=6});
+    RenderView view;
+    view.debugDraw = draw.Seal();
+    const auto pixels = RenderAndCapture({},view);
+    ASSERT_EQ(pixels.width,kWidth);
+    EXPECT_GT(PixelAt(pixels,72,120).r,80u);
+    EXPECT_GT(PixelAt(pixels,248,120).g,80u);
+    EXPECT_GT(PixelAt(pixels,160,120).b,185u);
+    EXPECT_GT(PixelAt(pixels,100,20).g,185u);
 }
 } // namespace

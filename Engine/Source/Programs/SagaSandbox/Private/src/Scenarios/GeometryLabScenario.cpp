@@ -4,6 +4,7 @@
 #include <SagaEngine/Platform/IWindow.h>
 #include "SagaSandbox/UI/SwissTechnical.h"
 #include <SagaEngine/Math/ClosestPoints.h>
+#include <SagaEngine/Math/MathConstants.h>
 
 #include <algorithm>
 #include <cmath>
@@ -57,15 +58,21 @@ public:
         m_ready = m_projection.InverseChecked(m_inverse);
 
         view.environment = {};
-        const auto rotation = Quat::FromAxisAngle(Vec3::Back(), m_angle * .01745329252f);
+        const Vec2 canvas = m_metrics && m_metrics->Drawable()
+            ? Vec2{float(m_metrics->width), float(m_metrics->height)} : Vec2{};
+        if (!m_draw.BeginFrame(0, canvas)) return;
+        if (m_preset == kCamera)
+        {
+            DrawCamera();
+            view.debugDraw = m_draw.Seal();
+            return;
+        }
+        const auto rotation = Quat::FromAxisAngle(Vec3::Back(), SagaEngine::Math::DegreesToRadians(m_angle));
         const Obb3 box{{}, {2, .5f, 1},
                        {rotation.Rotate(Vec3::Right()), rotation.Rotate(Vec3::Up()), Vec3::Back()}};
         m_drawnRadius = m_radius;
         m_pair = m_segments ? ClosestPoints(m_a, m_b) : ClosestPoints(m_a, box);
 
-        const Vec2 canvas = m_metrics && m_metrics->Drawable()
-            ? Vec2{float(m_metrics->width), float(m_metrics->height)} : Vec2{};
-        if (!m_draw.BeginFrame(0, canvas)) return;
         if (m_segments)
             m_draw.Capsule(m_b.start, m_b.end, .035f, {.color = {.74f,.78f,.84f}, .filled = true});
         else
@@ -92,53 +99,104 @@ public:
         ImGui::SetNextWindowPos({vp->Pos.x + 16, vp->Pos.y + Swiss::BarHeight() + 16}, ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Geometry Lab###GeometryLab3D", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         {
-            const char* presets[]{"Edge graze", "Flat face", "Skew segments"};
+            const char* presets[]{"Edge graze", "Flat face", "Skew segments", "Camera frustum"};
             ImGui::SetNextItemWidth(162);
             if (ImGui::Combo("##preset", &m_preset, presets, IM_ARRAYSIZE(presets))) Load(m_preset);
             ImGui::SameLine();
             if (ImGui::Button("Reset")) Load(m_preset);
-            ImGui::PushItemWidth(156);
-            ImGui::SliderFloat("Radius", &m_radius, 0.f, .8f, "%.3f m", ImGuiSliderFlags_AlwaysClamp);
-            if (m_segments)
-            {
-                if (ImGui::SliderFloat("B depth", &m_b.start.z, -2.f, 2.f, "%.3f m", ImGuiSliderFlags_AlwaysClamp))
-                    m_b.end.z = m_b.start.z;
-            }
-            else
-                ImGui::SliderFloat("Angle", &m_angle, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::PopItemWidth();
-            if (ImGui::Button("3D view")) ResetView();
-            ImGui::SameLine();
-            if (ImGui::Button("Front (XY)")) { m_yaw = m_pitch = 0; m_zoom = 1; }
-            ImGui::SameLine();
-            ImGui::Checkbox("Grid", &m_grid);
-            ImGui::Separator();
-            if (m_pair)
-            {
-                const double distance = std::sqrt(m_pair->distanceSquared);
-                ImGui::Text("Axis distance   %.4f m", distance);
-                ImGui::Text("Gap   %+.4f m   %s", distance - m_drawnRadius,
-                            distance <= m_drawnRadius ? "Contact" : "Separated");
-                if (ImGui::TreeNode("Closest points"))
-                {
-                    const auto& a = m_pair->pointA;
-                    const auto& b = m_pair->pointB;
-                    ImGui::Text("A    % .3f  % .3f  % .3f", a.x, a.y, a.z);
-                    ImGui::Text("B    % .3f  % .3f  % .3f", b.x, b.y, b.z);
-                    ImGui::TreePop();
-                }
-            }
-            else ImGui::TextDisabled("No measurement");
-            ImGui::TextDisabled("Drag endpoints   /   RMB orbit");
-            ImGui::TextDisabled("Wheel zoom   /   Grid 1 m");
+            if (m_preset == kCamera) CameraControls();
+            else QueryControls();
         }
         ImGui::End();
     }
 
 private:
+    static constexpr int kCamera = 3;
+
+    void CameraControls()
+    {
+        ImGui::PushItemWidth(156);
+        ImGui::SliderFloat("FOV", &m_fov, 18.f, 55.f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloat("Range", &m_range, 1.f, 6.f, "%.1f m", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderFloat("Yaw", &m_angle, -30.f, 30.f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::PopItemWidth();
+        ImGui::Checkbox("Solid", &m_solid);
+        ImGui::SameLine();
+        ImGui::Checkbox("X-ray", &m_xray);
+        ImGui::SameLine();
+        ImGui::Checkbox("Grid", &m_cameraGrid);
+        if (ImGui::Button("Reset view")) ResetView();
+        ImGui::TextDisabled("RMB orbit   /   Wheel zoom");
+    }
+
+    void DrawCamera()
+    {
+        const auto identity = Quat::Identity();
+        const auto yaw = Quat::FromAxisAngle(Vec3::Up(), SagaEngine::Math::DegreesToRadians(m_angle));
+        const Vec3 eye{-3.f, .35f, 0};
+        const Vec3 forward = yaw.Rotate(Vec3::Right());
+        const auto camera = Mat4::LookAtRH(eye,eye+forward,Vec3::Up());
+        const auto lens = Mat4::PerspectiveRH_ZO(
+            SagaEngine::Math::DegreesToRadians(m_fov), 4.f/3.f, .45f, m_range);
+        const DD::Style body{.color = {.025f,.14f,.94f}, .filled = m_solid};
+        const DD::Style target{.color = {.68f,.74f,.82f}, .filled = m_solid};
+        const auto mode = m_xray ? DD::Depth::XRay : DD::Depth::Tested;
+
+        if (m_cameraGrid)
+            m_draw.Grid({0,-1.25f,0},identity,1.f,4,{.color = {.28f,.32f,.38f,.52f}, .width = 1});
+        m_draw.Box(eye-forward*.34f,{.34f,.32f,.44f},yaw,body);
+        m_draw.Cylinder(eye,eye+forward*.29f,.22f,body);
+        m_draw.Cylinder({.55f,-1.25f,.6f},{.55f,.82f,.6f},.45f,target);
+        m_draw.Cone({1.9f,-1.25f,-.95f},{1.9f,1.55f,-.95f},.79f,target);
+        const Vec3 outline[]{{-.2f,-1.23f,-2},{3,-1.23f,-2},{3,-1.23f,1.5f},{-.2f,-1.23f,1.5f}};
+        m_draw.Polyline(outline,{.color = {.14f,.36f,.85f}, .width = 2},true);
+        m_draw.Axes(eye-forward*.68f,yaw,.93f,{.depth = mode, .filled = true});
+        m_draw.Arrow(eye+forward*.32f,eye+forward*m_range,
+                     {.color = {1,.54f,.055f}, .width = 2, .depth = mode});
+        m_draw.Frustum(lens*camera,{.color = {1,.74f,.22f}, .width = 1.75f, .depth = mode});
+    }
+
+    void QueryControls()
+    {
+        ImGui::PushItemWidth(156);
+        ImGui::SliderFloat("Radius", &m_radius, 0.f, .8f, "%.3f m", ImGuiSliderFlags_AlwaysClamp);
+        if (m_segments)
+        {
+            if (ImGui::SliderFloat("B depth", &m_b.start.z, -2.f, 2.f, "%.3f m", ImGuiSliderFlags_AlwaysClamp))
+                m_b.end.z = m_b.start.z;
+        }
+        else
+            ImGui::SliderFloat("Angle", &m_angle, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::PopItemWidth();
+        if (ImGui::Button("3D view")) ResetView();
+        ImGui::SameLine();
+        if (ImGui::Button("Front (XY)")) { m_yaw = m_pitch = 0; m_zoom = 1; }
+        ImGui::SameLine();
+        ImGui::Checkbox("Grid", &m_grid);
+        ImGui::Separator();
+        if (m_pair)
+        {
+            const double distance = std::sqrt(m_pair->distanceSquared);
+            ImGui::Text("Axis distance   %.4f m", distance);
+            ImGui::Text("Gap   %+.4f m   %s", distance - m_drawnRadius,
+                        distance <= m_drawnRadius ? "Contact" : "Separated");
+            if (ImGui::TreeNode("Closest points"))
+            {
+                const auto& a = m_pair->pointA;
+                const auto& b = m_pair->pointB;
+                ImGui::Text("A    % .3f  % .3f  % .3f", a.x, a.y, a.z);
+                ImGui::Text("B    % .3f  % .3f  % .3f", b.x, b.y, b.z);
+                ImGui::TreePop();
+            }
+        }
+        else ImGui::TextDisabled("No measurement");
+        ImGui::TextDisabled("Drag endpoints   /   RMB orbit");
+        ImGui::TextDisabled("Wheel zoom   /   Grid 1 m");
+    }
+
     void ResetView()
     {
-        m_yaw = m_segments ? .83f : .47f;
+        m_yaw = m_preset == kCamera ? .58f : (m_segments ? .83f : .47f);
         m_pitch = .32f;
         m_zoom = 1.f;
     }
@@ -147,6 +205,13 @@ private:
     {
         m_preset = preset;
         m_segments = preset == 2;
+        if (preset == kCamera)
+        {
+            m_pair.reset();
+            m_fov = 36;
+            m_range = 5.4f;
+            m_solid = m_xray = m_cameraGrid = true;
+        }
         m_radius = .25f;
         m_angle = 0;
         m_drag = -1;
@@ -199,7 +264,8 @@ private:
         const char* names[]{"A0", "A1", "B0", "B1"};
         float nearest = 14.f * 14.f;
         int hovered = -1;
-        for (int i = 0; i < (m_segments ? 4 : 2); ++i)
+        const int count = m_preset == kCamera ? 0 : (m_segments ? 4 : 2);
+        for (int i = 0; i < count; ++i)
         {
             const auto xy = Project(*points[i], {vp.Size.x, vp.Size.y});
             const ImVec2 p{vp.Pos.x + xy.x, vp.Pos.y + xy.y};
@@ -245,6 +311,8 @@ private:
     float m_radius{}, m_drawnRadius{}, m_angle{}, m_yaw{}, m_pitch{}, m_zoom{};
     int m_preset{}, m_drag = -1;
     bool m_segments{}, m_ready{}, m_grid{};
+    float m_fov{}, m_range{};
+    bool m_solid{}, m_xray{}, m_cameraGrid{};
 };
 } // namespace
 

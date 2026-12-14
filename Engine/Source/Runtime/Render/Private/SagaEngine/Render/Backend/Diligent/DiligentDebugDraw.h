@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
-#include "SagaEngine/Render/Debug/DebugDrawBatch.h"
+#include "SagaEngine/DebugDraw/DebugDrawBatch.h"
 #include "RefCntAutoPtr.hpp"
 #include "Buffer.h"
 #include "DeviceContext.h"
@@ -13,7 +13,7 @@ namespace SagaEngine::Render::Backend
 {
 struct DebugDrawPass
 {
-    Debug::Batches batches;
+    DebugDraw::Batches batches;
     void DrawWorld(Diligent::IRenderDevice&, Diligent::IDeviceContext&,
                    Diligent::TEXTURE_FORMAT color, Diligent::TEXTURE_FORMAT depth);
     void DrawScreen(Diligent::IRenderDevice&, Diligent::IDeviceContext&,
@@ -34,6 +34,6 @@ private:
     Diligent::IPipelineState* GetPipeline(Diligent::IRenderDevice&, Diligent::TEXTURE_FORMAT,
                                           Diligent::TEXTURE_FORMAT, Mode);
     void Draw(Diligent::IRenderDevice&, Diligent::IDeviceContext&, Diligent::TEXTURE_FORMAT,
-              Diligent::TEXTURE_FORMAT, Mode, const Debug::Vertices&);
+              Diligent::TEXTURE_FORMAT, Mode, const DebugDraw::Vertices&);
 };
 } // namespace SagaEngine::Render::Backend

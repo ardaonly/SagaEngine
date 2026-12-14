@@ -8,7 +8,10 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <vector>
+
+namespace SagaEngine::Math { struct Mat4; }
 
 namespace SagaEngine::DebugDraw
 {
@@ -36,7 +39,7 @@ struct Style
     bool filled = false;
 };
 
-enum class Shape : std::uint8_t { Line, Box, Capsule, Line2D, Rect2D, Circle2D };
+enum class Shape : std::uint8_t { Line, Box, Capsule, Line2D, Rect2D, Circle2D, Cone, Cylinder, Arrow };
 
 struct Command
 {
@@ -75,12 +78,28 @@ public:
     bool Aabb(Vec3 centre, Vec3 half, Style style = {});
     bool Sphere(Vec3 centre, float radius, Style style = {});
     bool Capsule(Vec3 a, Vec3 b, float radius, Style style = {});
+    // Axial shapes use world units. Cone points from the base centre towards the tip.
+    bool Cone(Vec3 base, Vec3 tip, float radius, Style style = {});
+    bool Cylinder(Vec3 a, Vec3 b, float radius, Style style = {});
+    bool Arrow(Vec3 start, Vec3 tip, Style style = {});
+
+    // Composite calls are all-or-nothing at recorder capacity. Coordinates
+    // are copied during the call. Axes use red X, green Y and blue Z.
+    bool Axes(Vec3 origin, Math::Quat rotation, float length, Style style = {});
+    bool Frustum(const Math::Mat4& viewProjection, Style style = {});
+    bool Polyline(std::span<const Vec3> points, Style style = {}, bool closed = false);
+    bool Polyline2D(std::span<const Vec2> points, Style style = {}, bool closed = false);
+    /// Square grid on the local XZ plane, extending halfCells in each direction.
+    bool Grid(Vec3 centre, Math::Quat rotation, float spacing, std::uint32_t halfCells, Style style = {});
+
     bool Line2D(Vec2 a, Vec2 b, Style style = {});
     bool Rect2D(Vec2 a, Vec2 b, Style style = {});
     bool Circle2D(Vec2 centre, float radius, Style style = {});
 
 private:
     bool Add(Command cmd);
+    template<class Generate>
+    bool AddGroup(std::size_t count, Category category, Generate generate);
     std::mutex m_mutex;
     std::vector<Command> m_commands;
     std::size_t m_capacity;
