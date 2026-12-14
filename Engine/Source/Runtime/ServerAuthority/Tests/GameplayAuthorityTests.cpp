@@ -65,6 +65,12 @@ protected:
         BindDoor();
         table.Register(State::kTypeId, Net::ReplicationAuthority::ServerOwned);
         table.Register(Transform::kTypeId, Net::ReplicationAuthority::ServerOwned);
+        ResetReceiver();
+    }
+
+    void ResetReceiver()
+    {
+        replica = ECS::WorldState{};
         ASSERT_TRUE(pipeline.Configure(&replica, Net::MakeFullSnapshotApplyFn(table), Net::MakeDeltaSnapshotApplyFn(table)));
         demux = std::make_unique<Net::PacketDemux>();
         demux->SetCallbacks([&](Net::DecodedWorldSnapshot&& full) {
@@ -293,6 +299,57 @@ TEST_F(GameplayAuthorityTests, LateJoinReceivesVisibleStateThenOnlyChangesOnSucc
     Tick();
     Receive(Take(72), Networking::PacketType::DeltaSnapshot);
     EXPECT_FALSE(replica.IsAlive(door.id));
+}
+
+TEST_F(GameplayAuthorityTests, ConcurrentLateJoinersConvergeAfterBackpressureAndLiveChanges)
+{
+    constexpr unsigned clients = 32;
+    auto* replication = server.GetReplicationManager();
+    for (unsigned i = 0; i < clients; ++i)
+    {
+        const auto observer = Create(1);
+        replication->AddClient(100 + i);
+        ASSERT_EQ(server.RegisterControlledActor(100 + i, observer.id, {1, 0, 0}), Owned::Registered);
+        ASSERT_NE(server.BeginGameplaySession(100 + i, observer), 0u);
+    }
+    for (unsigned i = 0; i < 222; ++i) replication->RegisterEcsEntity(Create(2));
+    ASSERT_EQ(world->EntityCount(), 256u);
+
+    using Frame = std::vector<uint8_t>;
+    std::vector<std::vector<Frame>> streams(clients);
+    for (unsigned tick = 0; tick < 48; ++tick)
+    {
+        if (tick == 3) Send(Use(1));
+        Tick();
+        bool sent = false;
+        for (unsigned i = 0; i < clients; ++i)
+        {
+            if ((i + tick) % 5 == 0)
+            {
+                EXPECT_FALSE(replication->SendZoneUpdates(100 + i, [](const uint8_t*, size_t) { return false; }));
+                continue;
+            }
+            auto frame = Take(100 + i);
+            if (frame.empty()) continue;
+            streams[i].push_back(std::move(frame));
+            sent = true;
+        }
+        if (!sent && tick > 5) break;
+    }
+
+    ASSERT_EQ(calls, 1u);
+    for (unsigned i = 0; i < clients; ++i)
+    {
+        SCOPED_TRACE(i);
+        ResetReceiver();
+        ASSERT_GT(streams[i].size(), 1u);
+        for (std::size_t j = 0; j < streams[i].size(); ++j)
+            Receive(streams[i][j], j ? Networking::PacketType::DeltaSnapshot : Networking::PacketType::Snapshot);
+        ASSERT_EQ(replica.EntityCount(), world->EntityCount());
+        ASSERT_TRUE(replica.HasComponent<State>(door.id));
+        EXPECT_FALSE(replica.GetComponent<State>(door.id)->visible);
+        EXPECT_EQ(replica.Hash(), world->Hash());
+    }
 }
 
 } // namespace

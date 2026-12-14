@@ -32,6 +32,91 @@ protected:
     }
 };
 
+TEST_F(TypedQueryTests, ReusesResultsAndScansOnlyTheSmallestBlock)
+{
+    std::vector<EntityHandle> expected;
+    for (int i = 0; i < 256; ++i)
+    {
+        const auto entity = world.CreateEntity();
+        world.AddComponent<QueryPosition>(entity, {float(i)});
+        if (i % 8 == 0)
+        {
+            ASSERT_TRUE(world.AddTag<EnemyTag>(entity));
+            expected.push_back(entity);
+        }
+    }
+    const auto cursor = world.Changes();
+    Query active(&world);
+    active.WithComponent<QueryPosition>().WithTag<EnemyTag>().WithoutTag<SleepingTag>();
+    std::vector<EntityHandle> rows;
+    const auto stats = active.Collect(rows);
+    EXPECT_EQ(stats.candidates, 32u);
+    EXPECT_EQ(stats.matched, expected.size());
+    EXPECT_EQ(rows, expected);
+    const auto capacity = rows.capacity();
+    ASSERT_TRUE(world.RemoveTag<EnemyTag>(expected.front()));
+    expected.erase(expected.begin());
+    ASSERT_TRUE(world.AddTag<SleepingTag>(expected.back()));
+    expected.pop_back();
+    active.Collect(rows);
+    EXPECT_EQ(rows, expected);
+    EXPECT_EQ(rows.capacity(), capacity);
+    active.ChangedSince<QueryPosition>(cursor);
+    EXPECT_EQ(active.Collect(rows).matched, 0u);
+    EXPECT_TRUE(rows.empty());
+    ASSERT_TRUE(world.MarkModified<QueryPosition>(expected.back()));
+    EXPECT_EQ(active.Execute(), std::vector<EntityId>{expected.back().id});
+    EXPECT_EQ((world.Query<QueryPosition, EnemyTag, EnemyTag>()),
+              Query(&world).WithTag<EnemyTag>().WithComponent<QueryPosition>().Handles());
+    EXPECT_EQ(world.Query<>(), Query(&world).Handles());
+    EXPECT_EQ(active.Handles(), std::vector<EntityHandle>{expected.back()});
+    EXPECT_EQ(Query(nullptr).Collect(rows).matched, 0u);
+    EXPECT_TRUE(rows.empty());
+}
+
+TEST_F(TypedQueryTests, WideQueryAndContradictoryTermsRespectSwapRemoval)
+{
+    Query query(&world);
+    for (unsigned i = 0; i < 12; ++i) query.WithoutComponent(0x71930000 + i);
+    const auto a = world.CreateEntity();
+    const auto b = world.CreateEntity();
+    const auto c = world.CreateEntity();
+    for (auto entity : {a, b, c}) ASSERT_TRUE(world.AddTag<EnemyTag>(entity));
+    ASSERT_TRUE(world.RemoveTag<EnemyTag>(a));
+    query.WithTag<EnemyTag>();
+    EXPECT_EQ(query.Execute(), (std::vector<EntityId>{b.id, c.id}));
+    query.WithoutTag<EnemyTag>();
+    EXPECT_TRUE(query.Handles().empty());
+}
+
+TEST_F(TypedQueryTests, CachedOutputTracksReplacementsAndMultipleCursors)
+{
+    const auto start = world.Changes();
+    const auto a = world.CreateEntity();
+    const auto b = world.CreateEntity();
+    world.AddComponent<QueryPosition>(a, {1});
+    world.AddComponent<QueryPosition>(b, {2});
+    const auto mid = world.Changes();
+    Query query(&world);
+    query.ChangedSince<QueryPosition>(mid).ChangedSince<QueryPosition>(start).WithoutTag<SleepingTag>();
+    std::vector<EntityHandle> rows;
+    ASSERT_TRUE(world.MarkModified<QueryPosition>(a));
+    ASSERT_EQ(query.Collect(rows).matched, 1u);
+    EXPECT_EQ(rows.front(), a);
+    ASSERT_TRUE(world.TryUpdate([&](WorldState& draft) {
+        draft.DestroyEntity(a.id);
+        const auto replacement = draft.CreateEntity();
+        draft.AddComponent<QueryPosition>(replacement, {3});
+        return draft.MarkModified<QueryPosition>(draft.Resolve(b.id));
+    }));
+    query.Collect(rows);
+    const auto replacement = world.Resolve(a.id);
+    EXPECT_NE(replacement, a);
+    EXPECT_EQ(rows, (std::vector<EntityHandle>{replacement, b}));
+    const auto reference = query.WithFilter([](EntityId) { return true; }).Handles();
+    EXPECT_EQ(rows, reference);
+}
+
 TEST_F(TypedQueryTests, TagsShareComponentLifetimeAndPersistInTheWorld)
 {
     const auto a = world.CreateEntity();

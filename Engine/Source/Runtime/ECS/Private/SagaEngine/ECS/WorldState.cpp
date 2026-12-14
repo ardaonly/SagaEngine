@@ -3,6 +3,7 @@
 /// @brief WorldState method implementations.
 
 #include "SagaEngine/ECS/WorldState.h"
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Core/Log/Log.h"
 
 #include <algorithm>
@@ -191,6 +192,7 @@ bool WorldState::IsValid(EntityHandle handle) const noexcept
 
 std::vector<EntityId> WorldState::Query(const std::vector<ComponentTypeId>& required) const
 {
+    SAGA_PROFILE_BLOCK("ECS.World.Query");
     if (required.empty())
     {
         std::vector<EntityId> all(m_alive.begin(), m_alive.end());
@@ -226,7 +228,8 @@ std::vector<EntityId> WorldState::Query(const std::vector<ComponentTypeId>& requ
             result.push_back(candidate);
     }
 
-    std::sort(result.begin(), result.end());
+    if (!std::is_sorted(result.begin(), result.end()))
+        std::sort(result.begin(), result.end());
     return result;
 }
 
@@ -539,6 +542,19 @@ uint64_t WorldState::Hash() const noexcept
 }
 
 // ─── Diagnostics ───────────────────────────────────────────────────────────────
+
+DenseStorageStats WorldState::DenseStorage() const noexcept
+{
+    DenseStorageStats stats;
+    for (const auto& [_, block] : m_blocks)
+    {
+        stats.payloadBytes += block.data.size();
+        stats.metadataBytes += block.entities.size() * sizeof(EntityId) + block.revisions.size() * sizeof(uint64_t);
+        stats.reservedBytes += block.data.capacity() + block.entities.capacity() * sizeof(EntityId)
+                             + block.revisions.capacity() * sizeof(uint64_t);
+    }
+    return stats;
+}
 
 uint32_t WorldState::TotalComponents() const noexcept
 {

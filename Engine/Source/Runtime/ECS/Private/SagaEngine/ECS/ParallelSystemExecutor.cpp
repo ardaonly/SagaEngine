@@ -3,12 +3,14 @@
 /// @brief Stable dependency ordering, access checks and simulation-thread command playback.
 
 #include "SagaEngine/ECS/ParallelSystemExecutor.h"
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Core/Log/Log.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <queue>
+#include <span>
 #include <utility>
 
 namespace SagaEngine::ECS {
@@ -116,16 +118,25 @@ bool ParallelSystemExecutor::BuildPlan()
 
 bool ParallelSystemExecutor::RunBatch(const Batch& batch, double dt)
 {
+    ++stats_.batches;
     const auto& first = entries_[batch.front()];
-    if (first.serial) return first.serial(dt);
-
-    struct Result
+    if (first.serial)
     {
-        std::vector<SystemCommandBuffer::Command> commands;
-        bool accepted{};
-    };
-    std::vector<Result> results(batch.size());
+        SAGA_PROFILE_BLOCK("ECS.Systems.Serial");
+        return first.serial(dt);
+    }
+
+    if (recordings_.size() < batch.size()) recordings_.resize(batch.size());
+    auto results = std::span(recordings_).first(batch.size());
+    // keep capacity between ticks but release captured values even on failure
+    struct Cleanup
+    {
+        std::span<Recording> results;
+        ~Cleanup() { for (auto& result : results) result.commands.clear(); }
+    } cleanup{results};
+
     const auto record = [&](std::size_t slot) {
+        SAGA_PROFILE_BLOCK("ECS.Systems.Record");
         const auto& entry = entries_[batch[slot]];
         auto& result = results[slot];
         SystemCommandBuffer buffer(*world_, entry.access, result.commands);
@@ -153,6 +164,7 @@ bool ParallelSystemExecutor::RunBatch(const Batch& batch, double dt)
             const auto node = graph_->AddNode(entries_[batch[i]].name, [&, i] { record(i); });
             if (node == Core::TaskGraph::NodeHandle::kInvalid) return false;
         }
+        ++stats_.workerBatches;
         if (!graph_->Execute()) return false;
     }
     else
@@ -160,7 +172,7 @@ bool ParallelSystemExecutor::RunBatch(const Batch& batch, double dt)
         for (std::size_t i = 0; i < batch.size(); ++i) record(i);
     }
 
-    bool pending = false;
+    std::size_t pending = 0;
     for (std::size_t i = 0; i < results.size(); ++i)
     {
         if (!results[i].accepted)
@@ -168,21 +180,28 @@ bool ParallelSystemExecutor::RunBatch(const Batch& batch, double dt)
             LOG_ERROR("ECS", "System '%s' rejected its batch", entries_[batch[i]].name.c_str());
             return false;
         }
-        pending |= !results[i].commands.empty();
+        pending += results[i].commands.size();
     }
 
     // jobs can finish in any order but the world shouldnt see that
-    return !pending || world_->TryUpdate([&](WorldState& draft) {
+    if (!pending) return true;
+    SAGA_PROFILE_BLOCK("ECS.Systems.Publish");
+    const bool published = world_->TryUpdate([&](WorldState& draft) {
         for (const auto& result : results)
             for (const auto& command : result.commands)
                 if (!command(draft)) return false;
         return true;
     });
+    if (published) stats_.publishedCommands += pending;
+    return published;
 }
 
 bool ParallelSystemExecutor::Execute(double dt)
 {
-    if (running_ || !std::isfinite(dt) || dt < 0) return false;
+    if (running_) return false;
+    SAGA_PROFILE_BLOCK("ECS.Systems.Execute");
+    stats_ = {};
+    if (!std::isfinite(dt) || dt < 0) return false;
     if (dirty_ && !BuildPlan()) return false;
     struct RunGuard
     {
@@ -199,6 +218,8 @@ void ParallelSystemExecutor::Reset()
 {
     if (running_) return;
     entries_.clear();
+    recordings_.clear();
+    stats_ = {};
     plan_.clear();
     dirty_ = true;
 }

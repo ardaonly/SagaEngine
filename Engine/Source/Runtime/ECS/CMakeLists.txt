@@ -50,3 +50,8 @@ saga_register_module_tests(ECS
         Tests/SystemSchedulingTests.cpp
     LABELS unit runtime ecs
 )
+
+add_executable(SagaEcsBench EXCLUDE_FROM_ALL
+    "${CMAKE_CURRENT_LIST_DIR}/Benchmarks/EcsBench.cpp")
+target_compile_features(SagaEcsBench PRIVATE cxx_std_20)
+target_link_libraries(SagaEcsBench PRIVATE SagaEngine)

@@ -13,6 +13,12 @@
 namespace SagaEngine::ECS
 {
 
+struct QueryStats
+{
+    std::size_t candidates{};
+    std::size_t matched{};
+};
+
 class Query
 {
 public:
@@ -61,6 +67,9 @@ public:
     [[nodiscard]] std::vector<EntityId> Execute() const;
     [[nodiscard]] std::vector<EntityHandle> Handles() const;
 
+    /// Reuse the caller's capacity across frames. No block pointers survive this call.
+    QueryStats Collect(std::vector<EntityHandle>& result) const;
+
     /// Snapshot membership first. Copy the current row so callbacks can edit the world.
     template<typename... Ts, typename Visit>
     void Each(Visit&& visit) const
@@ -75,6 +84,8 @@ public:
     }
 
 private:
+    template<typename Row>
+    QueryStats Scan(std::vector<Row>& result) const;
     [[nodiscard]] bool Matches(EntityHandle entity) const;
 
     const WorldState* m_world;

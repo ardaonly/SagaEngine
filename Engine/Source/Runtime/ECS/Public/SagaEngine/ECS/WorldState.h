@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <new>
 #include <optional>
@@ -108,6 +109,14 @@ struct ComponentBlock
     std::vector<uint64_t> revisions; ///< Last write per slot, local to this world.
     std::vector<EntityId>    entities;      ///< Parallel owner entity per slot.
     std::unordered_map<EntityId, uint32_t>  entityToSlot; ///< EntityId → slot index.
+};
+
+/// Contiguous storage only. Hash tables and allocator overhead are not included.
+struct DenseStorageStats
+{
+    std::size_t payloadBytes{};
+    std::size_t metadataBytes{};
+    std::size_t reservedBytes{};
 };
 
 struct ChangeCursor
@@ -276,12 +285,7 @@ public:
     template<typename... Ts>
     [[nodiscard]] std::vector<EntityHandle> Query() const
     {
-        const auto ids = Query({ComponentRegistry::Instance().GetId<Ts>()...});
-        std::vector<EntityHandle> result;
-        result.reserve(ids.size());
-        for (auto id : ids)
-            if ((HasComponent<Ts>(id) && ...)) result.push_back(Resolve(id));
-        return result;
+        return QueryRegistered({ComponentRegistry::Instance().GetId<Ts>()...});
     }
 
     [[nodiscard]] ChangeCursor Changes() const noexcept { return {m_worldId, m_revision}; }
@@ -357,10 +361,12 @@ public:
 
     /// Count of total component instances across all types.
     [[nodiscard]] uint32_t TotalComponents() const noexcept;
+    [[nodiscard]] DenseStorageStats DenseStorage() const noexcept;
 
 private:
     // ─── Entity storage ────────────────────────────────────────────────────────
 
+    [[nodiscard]] std::vector<EntityHandle> QueryRegistered(std::initializer_list<ComponentTypeId> types) const;
     bool ChangeParent(EntityHandle child, EntityId parent, ReparentMode mode);
     void Unlink(EntityId child);
     Math::Transform LocalOrIdentity(EntityId id) const;

@@ -52,6 +52,39 @@ protected:
     ArchetypeMigrator migrator{world};
 };
 
+TEST_F(ArchetypeMigrationTests, DeferredValuesSurviveGrowthClearAndReentrantEnqueue)
+{
+    struct Large { uint32_t data[128] = {123}; };
+    auto& types = ComponentRegistry::Instance();
+    if (!types.IsRegistered<Large>()) types.Register<Large>(0x71720004, "MigrationLarge");
+    const auto next = world.CreateEntity();
+    migrator.EnqueueAdd<Large>(next, Large{});
+    migrator.ClearDeferred();
+    std::vector<EntityHandle> entities;
+    for (uint32_t i = 0; i < 256; ++i)
+    {
+        entities.push_back(world.CreateEntity());
+        migrator.EnqueueAdd<Health>(entities.back(), Health{i});
+        migrator.EnqueueAdd<Large>(entities.back(), Large{{i + 1}});
+    }
+    migrator.SetOnMigration([&](auto id, const auto&, const auto& after) {
+        if (id == entities.front().id && !after.HasComponent(GetComponentTypeId<Large>()))
+            migrator.EnqueueAdd<Health>(next, Health{42});
+    });
+    ASSERT_EQ(migrator.FlushDeferred(), 512u);
+    ASSERT_EQ(migrator.DeferredCount(), 1u);
+    EXPECT_FALSE(world.HasComponent<Health>(next));
+    ASSERT_EQ(migrator.FlushDeferred(), 1u);
+    EXPECT_EQ(world.GetComponent<Health>(next)->value, 42u);
+    for (std::size_t i = 0; i < entities.size(); ++i)
+    {
+        EXPECT_EQ(world.GetComponent<Health>(entities[i])->value, i);
+        EXPECT_EQ(world.GetComponent<Large>(entities[i])->data[0], i + 1);
+    }
+    ASSERT_EQ(migrator.AddComponent(next, GetComponentTypeId<Large>()), MigrationResult::Success);
+    EXPECT_EQ(world.GetComponent<Large>(next)->data[0], 123u);
+}
+
 TEST_F(ArchetypeMigrationTests, ImmediateMigrationMovesEntityAndNotifiesObserver)
 {
     const auto entity = world.CreateEntity();

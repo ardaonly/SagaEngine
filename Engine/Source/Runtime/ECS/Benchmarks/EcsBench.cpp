@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file EcsBench.cpp
+/// @brief Reproducible query and deferred migration workloads.
+
+#include "SagaEngine/ECS/ArchetypeMigration.h"
+#include "SagaEngine/ECS/Query.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <vector>
+
+namespace {
+using namespace SagaEngine::ECS;
+struct Position { float x, y, z; };
+struct Player {};
+struct Hidden {};
+struct Score { uint32_t value = 1; };
+
+bool Measure(const char* name, size_t expected, const auto& run)
+{
+    using Clock = std::chrono::steady_clock;
+    if (run() != expected) return false;
+    std::array<double, 15> times{};
+    for (auto& time : times)
+    {
+        const auto start = Clock::now();
+        const auto count = run();
+        time = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        if (count != expected) return false;
+    }
+    std::sort(times.begin(), times.end());
+    std::printf("%-20s median %9.2f us  rows %zu\n", name, times[times.size() / 2], expected);
+    return true;
+}
+
+bool Run(unsigned count)
+{
+    WorldState world;
+    std::vector<EntityHandle> actors;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        const auto actor = world.CreateEntity();
+        actors.push_back(actor);
+        world.AddComponent<Position>(actor, {float(i), 0, 0});
+        if (i % 4 == 0) world.AddComponent<Player>(actor);
+        if (i % 16 == 0) world.AddComponent<Hidden>(actor);
+    }
+    const auto cursor = world.Changes();
+    for (unsigned i = 0; i < count; i += 64)
+        if (!world.MarkModified<Position>(actors[i])) return false;
+
+    std::printf("%u entities\n", count);
+    const auto storage = world.DenseStorage();
+    std::printf("dense arrays: %zu payload + %zu metadata / %zu reserved bytes\n",
+                storage.payloadBytes, storage.metadataBytes, storage.reservedBytes);
+    Query dense(&world), active(&world), changed(&world);
+    dense.WithComponent<Position>();
+    active.WithComponent<Position>().WithTag<Player>().WithoutTag<Hidden>();
+    changed.ChangedSince<Position>(cursor);
+    if (!Measure("all positions", count, [&] { return dense.Handles().size(); }) ||
+        !Measure("visible players", count * 3 / 16, [&] { return active.Handles().size(); }) ||
+        !Measure("dirty positions", count / 64, [&] { return changed.Handles().size(); }))
+        return false;
+
+    std::vector<EntityHandle> rows;
+    if (!Measure("reused output", count * 3 / 16, [&] { return active.Collect(rows).matched; }) ||
+        !Measure("typed world query", count / 4, [&] { return world.Query<Player, Position>().size(); }))
+        return false;
+    if (active.Collect(rows).candidates != count / 4 || rows != active.Handles()) return false;
+    const auto score = GetComponentTypeId<Score>();
+    ArchetypeMigrator migrator(world);
+    world.AddComponent<Score>(actors.front());
+    world.RemoveComponent<Score>(actors.front());
+    const auto hash = world.Hash();
+    const auto roundTrip = [&](bool useDefault) {
+        for (const auto actor : actors)
+        {
+            if (useDefault) migrator.EnqueueAdd(actor, score);
+            else migrator.EnqueueAdd<Score>(actor, Score{actor.id});
+            migrator.EnqueueRemove(actor, score);
+        }
+        return migrator.FlushDeferred();
+    };
+    return Measure("add/remove default", count * 2, [&] { return roundTrip(true); }) &&
+           Measure("add/remove typed", count * 2, [&] { return roundTrip(false); }) &&
+           world.Hash() == hash;
+}
+} // namespace
+
+int main()
+{
+    auto& types = SagaEngine::ECS::ComponentRegistry::Instance();
+    types.Register<Position>(0x71910001, "BenchPosition");
+    types.Register<Player>(0x71910002, "BenchPlayer");
+    types.Register<Hidden>(0x71910003, "BenchHidden");
+    types.Register<Score>(0x71910004, "BenchScore");
+    return Run(1024) && Run(16384) ? 0 : 1;
+}

@@ -64,14 +64,12 @@ public:
     template<typename T>
     void EnqueueAdd(EntityHandle entity, const std::type_identity_t<T>& value)
     {
-        const auto bytes = Bytes(value);
-        m_deferred.push_back({entity, ComponentRegistry::Instance().TryGetId<T>(),
-                              Operation::Add, {bytes.begin(), bytes.end()}});
+        Enqueue(entity, ComponentRegistry::Instance().TryGetId<T>(), Bytes(value));
     }
 
     /// Apply the current batch in submission order. Observer requests wait for the next flush.
     [[nodiscard]] uint32_t FlushDeferred();
-    void ClearDeferred() noexcept { m_deferred.clear(); }
+    void ClearDeferred() noexcept { m_deferred.clear(); m_values.clear(); }
     [[nodiscard]] std::size_t DeferredCount() const noexcept { return m_deferred.size(); }
     void SetOnMigration(OnMigrationFn fn) { m_onMigration = std::move(fn); }
 
@@ -82,7 +80,8 @@ private:
         EntityHandle entity;
         ComponentTypeId type;
         Operation operation;
-        std::vector<uint8_t> value;
+        std::size_t offset{};
+        std::size_t size{};
     };
 
     template<typename T>
@@ -92,11 +91,13 @@ private:
         return {reinterpret_cast<const uint8_t*>(&value), sizeof(T)};
     }
 
+    void Enqueue(EntityHandle entity, ComponentTypeId type, std::span<const uint8_t> value);
     MigrationResult Apply(EntityHandle entity, ComponentTypeId type, Operation op,
                           std::span<const uint8_t> value = {});
 
     WorldState& m_world;
     std::vector<Request> m_deferred;
+    std::vector<uint8_t> m_values;
     OnMigrationFn m_onMigration;
 };
 

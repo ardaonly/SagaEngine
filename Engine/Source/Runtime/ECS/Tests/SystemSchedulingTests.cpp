@@ -155,6 +155,41 @@ TEST_F(SystemSchedulingTests, WorkersRecordIndependentlyButPublishInRegistration
     EXPECT_EQ(world.Hash(), reference.Hash());
 }
 
+TEST_F(SystemSchedulingTests, RepeatedParallelBatchesMatchSerialStateAfterRejectedTick)
+{
+    Core::JobSystem jobs(2);
+    Core::TaskGraph graph(jobs);
+    ParallelSystemExecutor parallel(world, &graph);
+    WorldState reference;
+    const auto actor = world.CreateEntity();
+    const auto other = reference.CreateEntity();
+    int tick = 0;
+    ASSERT_NE(parallel.AddBuffered("points", SystemAccess{}.Writes<Points>(),
+        [&](SystemCommandBuffer& commands, double) {
+            if (tick % 2 == 0) commands.Set(actor, Points{tick});
+            return tick != 8;
+        }), ParallelSystemHandle::kInvalid);
+    ASSERT_NE(parallel.AddBuffered("lives", SystemAccess{}.Writes<Lives>(),
+        [&](SystemCommandBuffer& commands, double) {
+            if (tick % 3 == 0) commands.Set(actor, Lives{tick});
+            return true;
+        }), ParallelSystemHandle::kInvalid);
+    for (; tick < 64; ++tick)
+    {
+        ASSERT_EQ(parallel.Execute(1.0 / 60), tick != 8);
+        const auto stats = parallel.LastExecution();
+        EXPECT_EQ(stats.workerBatches, 1u);
+        EXPECT_EQ(stats.batches, 1u);
+        std::size_t writes = 0;
+        if (tick != 8 && tick % 2 == 0) { reference.AddComponent<Points>(other, {tick}); ++writes; }
+        if (tick % 3 == 0) { reference.AddComponent<Lives>(other, {tick}); ++writes; }
+        EXPECT_EQ(stats.publishedCommands, writes);
+        EXPECT_EQ(world.Hash(), reference.Hash()) << tick;
+    }
+    parallel.Reset();
+    EXPECT_EQ(parallel.LastExecution().batches, 0u);
+}
+
 TEST_F(SystemSchedulingTests, FailedWorkerDiscardsPeersAndSkipsSuccessors)
 {
     Core::JobSystem jobs(2);

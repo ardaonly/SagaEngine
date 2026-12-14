@@ -32,6 +32,22 @@ protected:
     }
 };
 
+TEST_F(ComponentStorageTests, DenseBytesDistinguishLiveRowsFromRetainedCapacity)
+{
+    WorldState world;
+    const auto entity = world.CreateEntity();
+    world.AddComponent<Batch>(entity);
+    world.AddComponent<Count>(entity);
+    const auto stats = world.DenseStorage();
+    EXPECT_EQ(stats.payloadBytes, sizeof(Batch) + sizeof(Count));
+    EXPECT_EQ(stats.metadataBytes, 2 * (sizeof(EntityId) + sizeof(uint64_t)));
+    EXPECT_GE(stats.reservedBytes, stats.payloadBytes + stats.metadataBytes);
+    ASSERT_TRUE(world.DestroyEntity(entity));
+    EXPECT_EQ(world.DenseStorage().payloadBytes, 0u);
+    EXPECT_EQ(world.DenseStorage().metadataBytes, 0u);
+    EXPECT_EQ(world.DenseStorage().reservedBytes, stats.reservedBytes);
+}
+
 TEST_F(ComponentStorageTests, LegacyArraysUseTheSameIdsAndReplaceDuplicateEntries)
 {
     TypedComponentArray<Count> array;

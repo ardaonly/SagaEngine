@@ -17,6 +17,13 @@ namespace SagaEngine::ECS {
 
 enum class ParallelSystemHandle : uint64_t { kInvalid = 0 };
 
+struct SystemExecutionStats
+{
+    std::size_t batches{};
+    std::size_t workerBatches{};
+    std::size_t publishedCommands{};
+};
+
 /// The caller owns system lifetimes and dispatches component events at a safe tick boundary.
 /// Use a dedicated empty graph for parallel recording. Without it the same batches run inline.
 class ParallelSystemExecutor final
@@ -42,6 +49,7 @@ public:
     /// Cycles fail before any update. A failed buffered batch discards all its commands.
     [[nodiscard]] bool Execute(double dt);
     void Reset();
+    [[nodiscard]] SystemExecutionStats LastExecution() const noexcept { return stats_; }
     [[nodiscard]] std::size_t SystemCount() const noexcept { return entries_.size(); }
 
 private:
@@ -65,6 +73,13 @@ private:
     Core::TaskGraph* graph_{};
     std::vector<Entry> entries_;
     std::vector<Batch> plan_;
+    struct Recording
+    {
+        std::vector<SystemCommandBuffer::Command> commands;
+        bool accepted{};
+    };
+    std::vector<Recording> recordings_;
+    SystemExecutionStats stats_;
     bool dirty_{true};
     bool running_{false};
 };
