@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #include <SagaEngine/Physics/RigidBodyWorld.h>
+#include <SagaEngine/Math/HeightField.h>
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -245,6 +247,119 @@ TEST(RigidBodyQueries, QueriesDoNotWakeSleepingBodiesOrReplaceEvents)
     EXPECT_TRUE(world.GetBody(id)->asleep);
     ASSERT_EQ(world.GetContactEvents().size(), 1u);
     EXPECT_EQ(world.GetContactEvents()[0].phase, ContactPhase::Enter);
+}
+
+TEST(RigidBodyTerrain, RectangularTileMatchesBothFacesAfterRebasing)
+{
+    RigidBodyWorld world;
+    const Math::WorldOrigin origin{{1024000000.,2.,-1024000000.}};
+    const auto field = Math::HeightField::FromHeights(
+        {1024000001,-1024000000,3,2},{2,3,2,3,6,1});
+    ASSERT_TRUE(field);
+    EXPECT_EQ(world.AddTerrain(*field),BodyId::kInvalid); // Collapsed float grid.
+    EXPECT_EQ(world.AddTerrain(*field,{{NAN,0,0}}),BodyId::kInvalid);
+    EXPECT_EQ(world.BodyCount(),0u);
+    const auto tile = world.AddTerrain(*field,origin,{4,1},73);
+    ASSERT_NE(tile,BodyId::kInvalid);
+    const auto state = world.GetBody(tile);
+    ASSERT_TRUE(state);
+    EXPECT_EQ(state->type,BodyType::Static);
+    EXPECT_EQ(state->userData,73u);
+    EXPECT_EQ(state->filter.layer,4u);
+    EXPECT_EQ(state->filter.mask,1u);
+    for (float x : {1.2f,1.8f,2.2f,2.8f})
+    for (float z : {.15f,.85f})
+    {
+        const auto sample = field->Sample(origin.position.x+x,origin.position.z+z);
+        ASSERT_TRUE(sample);
+        const Vec3 start{x,10,z};
+        const auto hit = world.Raycast(start,{0,-1,0},20,{.mask=4});
+        ASSERT_EQ(hit.body,tile);
+        EXPECT_NEAR(hit.point.y,sample->height-2,.0001f);
+        EXPECT_GT(hit.normal.Dot(sample->normal),.9999f);
+        EXPECT_FALSE(world.Raycast(start,{0,-1,0},20,{.mask=1}).Hit());
+        EXPECT_FALSE(world.Raycast(start,{0,-1,0},20,{.ignoreBody=tile}).Hit());
+    }
+    ASSERT_TRUE(world.RemoveBody(tile));
+    EXPECT_FALSE(world.Raycast({1.5f,10,.5f},{0,-1,0},20).Hit());
+    EXPECT_EQ(world.BodyCount(),0u);
+}
+
+TEST(RigidBodyTerrain, CapsuleRadiusStopsBeforeTheCentreReachesTheRidge)
+{
+    RigidBodyWorld world;
+    const auto field = Math::HeightField::FromHeights(
+        {-2,-1,5,3},{0,0,0,6,6, 0,0,0,6,6, 0,0,0,6,6});
+    ASSERT_TRUE(field);
+    const auto tile = world.AddTerrain(*field);
+    ASSERT_NE(tile,BodyId::kInvalid);
+    const Vec3 start{-1.5f,.91f,0}, delta{30,0,0};
+    const auto shape = CollisionShape::Capsule(.4f,.5f);
+    const auto hit = world.CastMotion(shape,start,identity,delta);
+    ASSERT_EQ(hit.body,tile);
+    EXPECT_LT(hit.normal.x,-.9f);
+    EXPECT_NEAR(start.x+hit.fraction*delta.x,(.41f-.4f*std::sqrt(37.f))/6.f,.003f);
+    EXPECT_FALSE(world.CastMotion(shape,start,identity,delta,{},tile).Hit());
+    EXPECT_FALSE(world.CastMotion(shape,{-1.5f,8,0},identity,delta).Hit());
+}
+
+TEST(RigidBodyTerrain, MultipleTrianglesYieldOneHitPerBodyAndKeepThePrefix)
+{
+    RigidBodyWorld world;
+    const auto field = Math::HeightField::FromHeights({-2,-2,5,5},std::vector<float>(25));
+    ASSERT_TRUE(field);
+    const auto tile = world.AddTerrain(*field);
+    ASSERT_NE(tile,BodyId::kInvalid);
+    const auto lower = Place(world,{0,-2,0});
+    std::vector<ShapeCastHit> hits(1);
+    hits.front().body = tile;
+    ASSERT_EQ(world.ShapeCastAll(capsule,{0,3,0},identity,{0,-10,0},hits),2u);
+    ASSERT_EQ(hits.size(),3u);
+    EXPECT_EQ(hits[0].body,tile);
+    EXPECT_EQ(hits[1].body,tile);
+    EXPECT_NEAR(hits[1].fraction,.175f,.0002f);
+    EXPECT_EQ(hits[2].body,lower);
+    std::vector<Penetration> overlaps;
+    ASSERT_EQ(world.Penetrations(ball,{0,.4f,0},identity,overlaps),1u);
+    EXPECT_EQ(overlaps.front().body,tile);
+    EXPECT_NEAR(overlaps.front().depth,.1f,.002f);
+    EXPECT_GT(overlaps.front().normal.y,.99f);
+}
+
+TEST(RigidBodyTerrain, OwnsCookedTileAndSupportsFallingBodiesAcrossASeam)
+{
+    RigidBodyWorld world({.capacity=3});
+    for (int x : {-2,0})
+    {
+        const auto field = Math::HeightField::FromHeights({x,-1,3,3},std::vector<float>(9));
+        ASSERT_TRUE(field);
+        ASSERT_NE(world.AddTerrain(*field),BodyId::kInvalid);
+    }
+    RigidBodyDesc actor;
+    actor.shape = CollisionShape::Capsule(.4f,.5f);
+    actor.fixedRotation = true;
+    actor.restitution = 0;
+    actor.position = {0,3,0};
+    const auto id = world.AddBody(actor);
+    ASSERT_NE(id,BodyId::kInvalid);
+    const auto extra = Math::HeightField::FromHeights({2,0,2,2},{0,0,0,0});
+    ASSERT_TRUE(extra);
+    EXPECT_EQ(world.AddTerrain(*extra),BodyId::kInvalid);
+    world.OptimizeBroadPhase();
+    for (int i = 0; i < 180; ++i) world.Step();
+    const auto state = world.GetBody(id);
+    ASSERT_TRUE(state);
+    EXPECT_NEAR(state->position.y,.9f,.025f);
+    EXPECT_NEAR(state->velocity.y,0,.02f);
+}
+
+TEST(RigidBodyTerrain, TerrainTagAloneCannotCreateAProbeOrABody)
+{
+    RigidBodyWorld world;
+    RigidBodyDesc desc;
+    desc.shape.type = ShapeType::Terrain;
+    EXPECT_EQ(world.AddBody(desc),BodyId::kInvalid);
+    EXPECT_THROW((void)world.ShapeCast(desc.shape,{},identity,{0,-1,0}),std::invalid_argument);
 }
 } // namespace
 } // namespace SagaEngine::Physics

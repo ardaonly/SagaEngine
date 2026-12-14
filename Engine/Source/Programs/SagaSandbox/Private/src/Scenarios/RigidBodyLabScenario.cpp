@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 #include <SagaEngine/Physics/RigidBodyWorld.h>
+#include <SagaEngine/Math/HeightField.h>
 
 #include <imgui.h>
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace SagaSandbox
@@ -31,7 +34,7 @@ public:
 
     const ScenarioDescriptor& GetDescriptor() const noexcept override { return kDescriptor; }
     bool OnInit() override { Reset(); return true; }
-    void OnShutdown() override { m_world.reset(); m_items.clear(); }
+    void OnShutdown() override { m_world.reset(); m_items.clear(); m_ground.reset(); }
 
     void OnUpdate(float dt, uint64_t) override
     {
@@ -49,6 +52,8 @@ public:
         if (ImGui::Begin("Rigid Body Lab"))
         {
             if (ImGui::Button("Reset")) Reset();
+            ImGui::SameLine();
+            if (ImGui::Checkbox("Terrain (resets scene)", &m_terrain)) Reset();
             if (!m_world)
                 ImGui::TextWrapped("%s", m_error.c_str());
             else
@@ -118,7 +123,20 @@ private:
         try
         {
             m_world = std::make_unique<RigidBodyWorld>(RigidBodyWorldConfig{128, 2});
-            Add(BodyType::Static, CollisionShape::Box(8, 0.25f, 1), {0, -0.25f, 0});
+            if (m_terrain)
+            {
+                std::vector<float> heights;
+                for (int z = -1; z <= 1; ++z)
+                for (int x = -8; x <= 8; ++x)
+                    heights.push_back(.5f * std::max(0,3-std::abs(x-5)));
+                m_ground = SagaEngine::Math::HeightField::FromHeights({-8,-1,17,3},std::move(heights));
+                if (!m_ground || m_world->AddTerrain(*m_ground) == BodyId::kInvalid)
+                {
+                    Fail("Could not create the terrain collider.");
+                    return;
+                }
+            }
+            else Add(BodyType::Static, CollisionShape::Box(8, 0.25f, 1), {0, -0.25f, 0});
             for (float x : {-7.75f, 7.75f})
                 Add(BodyType::Static, CollisionShape::Box(0.25f, 5, 1), {x, 5, 0});
             m_platform = Add(BodyType::Kinematic, CollisionShape::Box(1.8f, 0.16f, 1), {-4, 0.4f, 0});
@@ -222,6 +240,18 @@ private:
         constexpr auto grid = IM_COL32(32, 49, 66, 255);
         for (float x = -8; x <= 8; ++x) draw->AddLine(project({x, 0, 0}), project({x, 10, 0}), grid);
         for (float y = 0; y <= 10; ++y) draw->AddLine(project({-8, y, 0}), project({8, y, 0}), grid);
+        if (m_ground)
+        {
+            const auto anchor = *m_ground->Anchor().ToFloat();
+            for (std::size_t x = 1; x < m_ground->Width(); ++x)
+            {
+                const auto a = project(anchor + m_ground->Vertex(x-1,1));
+                const auto b = project(anchor + m_ground->Vertex(x,1));
+                const float bottom = project({0,-.4f,0}).y;
+                draw->AddQuadFilled(a,b,{b.x,bottom},{a.x,bottom},IM_COL32(38,88,77,255));
+                draw->AddLine(a,b,IM_COL32(115,223,167,255),2);
+            }
+        }
         const auto mouse = ImGui::GetMousePos();
         float nearest = 0.8f * 0.8f * scale * scale;
         for (const auto& item : m_items)
@@ -270,6 +300,8 @@ private:
 
     std::unique_ptr<RigidBodyWorld> m_world;
     std::vector<LabBody> m_items;
+    std::optional<SagaEngine::Math::HeightField> m_ground;
+    bool m_terrain = false;
     std::string m_error;
     BodyId m_platform{}, m_selected{};
     float m_time{}, m_phase{}, m_force{}, m_torque{};

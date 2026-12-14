@@ -2,11 +2,14 @@
 #pragma once
 
 #include "SagaEngine/Physics/CollisionEvent.h"
+#include "SagaEngine/Math/WorldCoordinates.h"
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <vector>
+
+namespace SagaEngine::Math { class HeightField; }
 
 namespace SagaEngine::Physics
 {
@@ -49,6 +52,11 @@ public:
     /// Returns kInvalid for invalid input or exhausted capacity.
     /// Handles never alias a replacement, even across worlds.
     [[nodiscard]] BodyId AddBody(const RigidBodyDesc& desc);
+    /// Cook a static, upward-facing tile using the render grid's triangles.
+    /// The world owns the mesh after creation. Use the same origin for all
+    /// local positions and queries. RemoveBody releases the tile.
+    [[nodiscard]] BodyId AddTerrain(const Math::HeightField& field,
+        const Math::WorldOrigin& origin = {}, CollisionFilter filter = {}, std::uint32_t userData = 0);
     bool RemoveBody(BodyId id);
     [[nodiscard]] std::optional<BodyState> GetBody(BodyId id) const;
     [[nodiscard]] std::uint32_t BodyCount() const;
@@ -123,6 +131,7 @@ public:
     int Advance(double seconds, const std::function<void(float)>& beforeStep = {});
 
 private:
+    BodyId AddCollider(const RigidBodyDesc& desc, const Math::HeightField* field);
     void Simulate();
     struct Impl;
     std::unique_ptr<Impl> m_impl;

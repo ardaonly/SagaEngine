@@ -48,6 +48,7 @@ enum class ShapeType : std::uint8_t
     Sphere  = 0,
     Box     = 1,   ///< Box defined by half-extents, rotated with the body.
     Capsule = 2,   ///< Capsule along the body's local Y axis.
+    Terrain = 3,   ///< Static mesh created only by RigidBodyWorld::AddTerrain. Never a probe.
 };
 
 /// A collision shape attached to a rigid body.  Always defined in the

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Physics/RigidBodyWorld.h"
+#include "SagaEngine/Math/HeightField.h"
 #include "RigidBodyContacts.h"
 #include "RigidBodyQueries.h"
 
@@ -16,6 +17,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -123,6 +125,41 @@ JPH::RefConst<JPH::Shape> MakeShape(const CollisionShape& shape)
     if (shape.offset != Vec3{})
         result = new JPH::RotatedTranslatedShape(ToJolt(shape.offset), JPH::Quat::sIdentity(), result.GetPtr());
     return result;
+}
+
+// Keep rectangular grids and the exact diagonal used by HeightField::Sample.
+// A single indexed mesh lets Jolt suppress internal edges on smooth ground.
+JPH::RefConst<JPH::Shape> TerrainShape(const Math::HeightField& field, Vec3 offset)
+{
+    const auto width = field.Width(), depth = field.Depth();
+    if (width < 2 || depth < 2 || field.Heights().size() != width*depth) return nullptr;
+    JPH::VertexList vertices;
+    vertices.reserve(width*depth);
+    for (std::size_t z = 0; z < depth; ++z)
+    for (std::size_t x = 0; x < width; ++x)
+    {
+        const auto p = field.Vertex(x,z);
+        const auto local = offset+p;
+        // Reject a missing rebase if adjacent grid lines collapse in float.
+        if (!local.IsFinite() ||
+            (x && local.x <= offset.x + field.Vertex(x-1,z).x) ||
+            (z && local.z <= offset.z + field.Vertex(x,z-1).z)) return nullptr;
+        vertices.emplace_back(p.x,p.y,p.z);
+    }
+    JPH::IndexedTriangleList triangles;
+    triangles.reserve(2*(width-1)*(depth-1));
+    for (std::size_t z = 0; z+1 < depth; ++z)
+    for (std::size_t x = 0; x+1 < width; ++x)
+    {
+        const auto indices = field.CellIndices(x,z);
+        for (int i : {0,3})
+            triangles.emplace_back(indices[i],indices[i+1],indices[i+2],0);
+    }
+    JPH::MeshShapeSettings settings(std::move(vertices),std::move(triangles));
+    if (settings.mIndexedTriangles.size() != 2*(width-1)*(depth-1)) return nullptr;
+    const auto mesh = settings.Create();
+    if (mesh.HasError()) return nullptr;
+    return mesh.Get();
 }
 
 // Jolt may reuse body slots and wrap its sequence number. Keep Saga handles
@@ -239,8 +276,29 @@ RigidBodyWorld::~RigidBodyWorld() = default;
 
 BodyId RigidBodyWorld::AddBody(const RigidBodyDesc& desc)
 {
+    return AddCollider(desc,nullptr);
+}
+
+BodyId RigidBodyWorld::AddTerrain(const Math::HeightField& field,
+    const Math::WorldOrigin& origin, CollisionFilter filter, std::uint32_t userData)
+{
+    const auto anchor = origin.ToLocal(field.Anchor());
+    if (!anchor) return BodyId::kInvalid;
+    RigidBodyDesc desc;
+    desc.type = BodyType::Static;
+    desc.position = *anchor;
+    desc.shape.type = ShapeType::Terrain;
+    desc.collisionLayer = filter.layer;
+    desc.collisionMask = filter.mask;
+    desc.userData = userData;
+    desc.restitution = 0;
+    return AddCollider(desc,&field);
+}
+
+BodyId RigidBodyWorld::AddCollider(const RigidBodyDesc& desc, const Math::HeightField* field)
+{
     if (!Valid(desc) || m_impl->entries.size() >= m_impl->capacity) return BodyId::kInvalid;
-    const auto shape = MakeShape(desc.shape);
+    const auto shape = field ? TerrainShape(*field,desc.position) : MakeShape(desc.shape);
     if (!shape) return BodyId::kInvalid;
     const BodyId id = NextHandle();
     if (id == BodyId::kInvalid) return id;

@@ -241,7 +241,15 @@ std::uint32_t SweepAll(const JPH::NarrowPhaseQuery& query, const JPH::Shape& pro
     const auto start = out.size();
     AllProbes results{out};
     RunSweep(query, probe, position, rotation, displacement, Bodies(filter), results);
-    // The supported primitives each yield one cast result per body.
+    // A mesh may report many triangles. Keep the closest hit on each
+    // body without touching any hits the caller had already appended.
+    const auto first = out.begin() + start;
+    std::sort(first, out.end(), [](const auto& a, const auto& b) {
+        return a.body == b.body ? a.fraction < b.fraction : a.body < b.body;
+    });
+    out.erase(std::unique(first, out.end(), [](const auto& a, const auto& b) {
+        return a.body == b.body;
+    }), out.end());
     std::sort(out.begin() + start, out.end(), [](const auto& a, const auto& b) {
         return a.fraction == b.fraction ? a.body < b.body : a.fraction < b.fraction;
     });

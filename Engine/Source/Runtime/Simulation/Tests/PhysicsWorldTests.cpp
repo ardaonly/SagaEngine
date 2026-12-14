@@ -634,3 +634,15 @@ TEST(PhysicsWorldScale, TumblingPileSettlesWithoutExploding)
     }
     EXPECT_GT(resting, static_cast<std::uint32_t>(bodies.size() * 9 / 10));
 }
+
+TEST(PhysicsWorldTests, TerrainTagWithoutCookedDataIsNotAPrimitive)
+{
+    PhysicsWorld world;
+    RigidBodyDesc desc;
+    desc.shape.type = ShapeType::Terrain;
+    EXPECT_EQ(world.AddBody(desc),BodyId::kInvalid);
+    AddGround(world);
+    EXPECT_FALSE(world.ShapeCast(desc.shape,{0,1,0},Quat::Identity(),{0,-2,0}).Hit());
+    std::vector<Penetration> overlaps;
+    EXPECT_EQ(world.Penetrations(desc.shape,{},Quat::Identity(),overlaps),0u);
+}
