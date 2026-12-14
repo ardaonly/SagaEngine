@@ -4,6 +4,12 @@
 
 #include "SagaEngine/Render/RenderSubsystem.h"
 #include "SagaEngine/Math/HeightField.h"
+#include "SagaEngine/Render/Materials/TerrainTileCache.h"
+#include <algorithm>
+#include <chrono>
+#include <future>
+#include <stdexcept>
+#include <thread>
 #include "SagaSandbox/Render/PlayableRenderSlice.h"
 #include "SagaSandbox/Core/ScenarioRegistry.h"
 
@@ -31,6 +37,7 @@ public:
 
     World::MeshId CreateMesh(const Render::MeshAsset& asset) override
     {
+        EXPECT_EQ(std::this_thread::get_id(),owner);
         ++createMeshCalls;
         lastMeshVertexCount = asset.lods[0].vertexCountHint;
         lastMeshIndexCount = asset.lods[0].indexCountHint;
@@ -91,6 +98,7 @@ public:
 
     void EndFrame() override { ++endFrameCalls; }
 
+    const std::thread::id owner = std::this_thread::get_id();
     std::uint32_t failMeshAt = 0;
     bool failMeshCreate = false;
     bool failMaterialCreate = false;
@@ -257,6 +265,21 @@ TEST(PlayableRenderSlice, MaterialUploadFailureCleansAcceptedResources)
     EXPECT_EQ(backend.destroyMaterialCalls, 0u);
 }
 
+// Poll with zero simulation time. Background progress must not move the actor.
+static bool WaitForUploads(SagaSandbox::ScenarioManager& manager,
+                           PlayableSliceBackend& backend, std::uint32_t target)
+{
+    const auto end = std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while (backend.createMeshCalls < target && std::chrono::steady_clock::now() < end)
+    {
+        const auto before = backend.createMeshCalls;
+        manager.Update(0,0);
+        EXPECT_LE(backend.createMeshCalls-before,2u);
+        std::this_thread::yield();
+    }
+    return backend.createMeshCalls >= target;
+}
+
 TEST(TerrainLab, FixedTicksStreamOnlyNewTilesAndKeepTheCameraRelativeToTheActor)
 {
     PlayableSliceBackend backend;
@@ -273,7 +296,13 @@ TEST(TerrainLab, FixedTicksStreamOnlyNewTilesAndKeepTheCameraRelativeToTheActor)
     int shifts = 0;
     for (int frame = 0; frame < 2048; ++frame)
     {
+        const auto before = backend.createMeshCalls;
         manager.Update(1.f/64,frame);
+        EXPECT_LE(backend.createMeshCalls-before,2u);
+        if ((frame+1)%256 == 128)
+        {
+            ASSERT_TRUE(WaitForUploads(manager,backend,before+3));
+        }
         Scene::Camera camera;
         Scene::RenderView view;
         manager.PrepareRender(camera,view);
@@ -317,6 +346,7 @@ TEST(TerrainLab, FailedUploadReleasesPendingMeshesAndPreservesThePreviousWindow)
         if (initialized)
         {
             for (int frame = 0; frame < 256; ++frame) manager.Update(1.f/64,frame);
+            ASSERT_TRUE(WaitForUploads(manager,backend,failure));
             EXPECT_EQ(backend.destroyMeshCalls,1u);
             Scene::Camera camera;
             Scene::RenderView view;
@@ -374,4 +404,99 @@ TEST(TerrainLab, FallingAndLandingUseFixedTicksEvenWhenFramesAreBatched)
         EXPECT_GT(contacts,0);
         manager.Shutdown();
     }
+}
+
+TEST(TerrainTileCache, DeduplicatesPendingJobsAndRejectsStaleGenerations)
+{
+    using Cache = Render::TerrainTileCache;
+    SagaEngine::Core::JobSystem jobs(1);
+    Cache cache(jobs,3,1);
+    const Math::TerrainGrid layout{0,0,5,5,1,0,4};
+    cache.Reset({123},layout);
+    // Hold the worker so pending requests cannot complete during reset.
+    std::promise<void> gate;
+    const auto release = gate.get_future().share();
+    jobs.Schedule([release] { (void)release.wait_for(std::chrono::seconds(5)); });
+    EXPECT_EQ(cache.Request(0,0).status,Cache::Status::Pending);
+    EXPECT_EQ(cache.Request(0,0).status,Cache::Status::Pending);
+    EXPECT_EQ(cache.Request(4,0).status,Cache::Status::Pending);
+    EXPECT_EQ(cache.InFlight(),1u);
+    EXPECT_EQ(cache.Scheduled(),1u);
+    cache.Reset({321},layout);
+    EXPECT_EQ(cache.Size(),0u);
+    EXPECT_EQ(cache.Request(0,0).status,Cache::Status::Pending);
+    EXPECT_EQ(cache.Scheduled(),1u);
+    gate.set_value();
+    jobs.WaitForAll();
+    const auto ready = cache.Request(0,0,true);
+    ASSERT_TRUE(ready.mesh);
+    EXPECT_EQ(cache.Scheduled(),2u);
+    const auto expected = Math::HeightField::Generate({321},layout);
+    ASSERT_TRUE(expected);
+    EXPECT_TRUE(std::equal(expected->Heights().begin(),expected->Heights().end(),
+                           ready.mesh->Surface().Heights().begin()));
+}
+
+TEST(TerrainTileCache, ReusesMeshesAndEvictsLeastRecentlyUsedWithoutInvalidatingOwners)
+{
+    using Cache = Render::TerrainTileCache;
+    SagaEngine::Core::JobSystem jobs(1);
+    Cache cache(jobs,2);
+    cache.Reset({1},{0,0,3,3});
+    const auto a = cache.Request(0,0,true).mesh;
+    const auto b = cache.Request(2,0,true).mesh;
+    ASSERT_TRUE(a && b);
+    EXPECT_EQ(cache.Request(0,0).mesh,a);
+    ASSERT_TRUE(cache.Request(4,0,true).mesh);
+    EXPECT_EQ(cache.Size(),2u);
+    EXPECT_EQ(cache.Request(0,0).mesh,a);
+    EXPECT_EQ(cache.Scheduled(),3u);
+    const auto rebuilt = cache.Request(2,0,true).mesh;
+    ASSERT_TRUE(rebuilt);
+    EXPECT_NE(rebuilt,b);
+    EXPECT_EQ(rebuilt->HeightAt(3,1),b->HeightAt(3,1));
+    EXPECT_EQ(cache.Scheduled(),4u);
+    cache.Reset({1},{0,0,3,3,0});
+    EXPECT_EQ(cache.Request(0,0,true).status,Cache::Status::Failed);
+}
+
+TEST(TerrainLab, BatchedTicksShareOneUploadBudgetAndShutdownReleasesPendingMeshes)
+{
+    PlayableSliceBackend backend;
+    SagaSandbox::ScenarioManager manager;
+    SagaSandbox::ScenarioRegistry::RegisterAll(manager);
+    SagaSandbox::ScenarioContext context{};
+    context.renderBackend = &backend;
+    manager.SetContext(context);
+    ASSERT_TRUE(manager.Init("terrain_lab"));
+    for (int i = 0; i < 16; ++i)
+    {
+        const auto before = backend.createMeshCalls;
+        manager.Update(8.f/64,i);
+        EXPECT_LE(backend.createMeshCalls-before,2u);
+    }
+    ASSERT_TRUE(WaitForUploads(manager,backend,11));
+    EXPECT_GT(backend.createMeshCalls,10u);
+    EXPECT_LT(backend.createMeshCalls,13u);
+    EXPECT_EQ(backend.destroyMeshCalls,0u);
+    manager.Shutdown();
+    EXPECT_EQ(backend.createMeshCalls,backend.destroyMeshCalls);
+}
+
+TEST(TerrainTileCache, QueuedBuildCanOutliveTheCache)
+{
+    using Cache = Render::TerrainTileCache;
+    SagaEngine::Core::JobSystem jobs(1);
+    EXPECT_THROW((void)Cache(jobs,0),std::invalid_argument);
+    std::promise<void> gate;
+    const auto release = gate.get_future().share();
+    jobs.Schedule([release] { (void)release.wait_for(std::chrono::seconds(5)); });
+    {
+        Cache cache(jobs);
+        cache.Reset({42},{0,0,9,9});
+        EXPECT_EQ(cache.Request(-8,-8).status,Cache::Status::Pending);
+    }
+    gate.set_value();
+    jobs.WaitForAll();
+    EXPECT_EQ(jobs.GetPendingJobCount(),0u);
 }

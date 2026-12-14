@@ -3,7 +3,7 @@
 
 #include "SagaSandbox/Core/IScenario.h"
 #include "SagaSandbox/Render/PlayableRenderSlice.h"
-#include "SagaEngine/Render/Materials/TerrainMesh.h"
+#include "SagaEngine/Render/Materials/TerrainTileCache.h"
 #include "SagaEngine/Simulation/SimulationTick.h"
 #include "SagaEngine/Simulation/TerrainMotion.h"
 #include "SagaEngine/Simulation/WorldPartitionSystem.h"
@@ -28,9 +28,10 @@ class TerrainLabScenario final : public IScenario
     using MeshId = SagaEngine::Render::World::MeshId;
     using MaterialId = SagaEngine::Render::World::MaterialId;
     using TileKey = std::pair<std::int64_t,std::int64_t>;
+    using Cache = SagaEngine::Render::TerrainTileCache;
     struct Tile
     {
-        SagaEngine::Render::TerrainMesh terrain;
+        Cache::Mesh terrain;
         MeshId mesh;
     };
     using Tiles = std::map<TileKey, Tile>;
@@ -54,7 +55,8 @@ public:
         ground.materialId = 2;
         ground.baseColor = ground.vectors[0] = {.28f,.63f,.36f,1.f};
         ground_ = backend_->CreateMaterial(ground);
-        if (ground_ == MaterialId::kInvalid || !Restart())
+        BeginRestart();
+        if (ground_ == MaterialId::kInvalid || !Refresh(true) || rebuilding_)
         {
             OnShutdown();
             return false;
@@ -65,12 +67,14 @@ public:
     void OnUpdate(float dt, std::uint64_t) override
     {
         using namespace SagaEngine::Math::Deterministic;
-        if (restart_)
+        uploadedThisFrame_ = 0;
+        if (restart_) BeginRestart();
+        if (failed_) return;
+        if (rebuilding_ || paused_ || !std::isfinite(dt))
         {
-            restart_ = false;
-            failed_ = !Restart();
+            failed_ = !Refresh(false);
+            return;
         }
-        if (failed_ || paused_ || !std::isfinite(dt)) return;
         const auto ticks = clock_.Advance(dt);
         const FixedVec3 direction{dx_*kFixed16Scale,0,dz_*kFixed16Scale};
         for (std::uint32_t i = 0; i < ticks; ++i)
@@ -78,12 +82,21 @@ public:
             std::array<const SagaEngine::Math::HeightField*,9> surfaces{};
             if (tiles_.size() != surfaces.size()) { failed_ = true; return; }
             std::size_t n = 0;
-            for (const auto& entry : tiles_) surfaces[n++] = &entry.second.terrain.Surface();
+            for (const auto& entry : tiles_) surfaces[n++] = &entry.second.terrain->Surface();
             auto next = motion_;
             auto feet = vertical_;
             const auto move = feet.Move(next,surfaces,direction,speed_*kFixed16Scale,
                                         clock_.TickRate(),jump_,config_);
-            if (!move || !partition_.UpdateFixedPosition(actor,next.position))
+            // Move is transactional. If the worker is behind, keep the
+            // actor at the old boundary until the pending window is ready.
+            if (!move)
+            {
+                const auto zone = partition_.GetEntityZone(actor);
+                if (zone && TileKey{zone->worldX,zone->worldZ} != centre_) break;
+                failed_ = true;
+                return;
+            }
+            if (!partition_.UpdateFixedPosition(actor,next.position))
             {
                 failed_ = true;
                 return;
@@ -92,11 +105,14 @@ public:
             vertical_ = feet;
             blocked_ = move->blocked;
             jump_ = false;
-            if (!Refresh()) { failed_ = true; return; }
+            const auto p = motion_.position.ToWorld();
+            display_ = {p.x,vertical_.footY+.5,p.z};
 #if defined(SAGA_SANDBOX_JOLT)
             physics_->Tick(display_);
 #endif
         }
+        // One upload budget per rendered frame, even during tick catch-up.
+        failed_ = !Refresh(false);
     }
 
     // Support both sandbox hosts while drawable aspect is being introduced.
@@ -124,8 +140,8 @@ public:
         for (const auto& entry : tiles_)
         {
             const auto& tile = entry.second;
-            const auto anchor = tile.terrain.Anchor();
-            const auto& box = tile.terrain.Asset().rootBounds;
+            const auto anchor = tile.terrain->Anchor();
+            const auto& box = tile.terrain->Asset().rootBounds;
             const Vec3d c = anchor + Vec3d{box.centre.x,box.centre.y,box.centre.z};
             const Vec3d h{box.halfExtents.x,box.halfExtents.y,box.halfExtents.z};
             const auto bounds = WorldAabb{c-h,c+h}.ToLocal(origin_);
@@ -162,7 +178,7 @@ public:
 
     void OnRenderDebugUI() override
     {
-        ImGui::SetNextWindowSize({390,455}, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize({405,510}, ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Terrain Lab"))
         {
             if (failed_) ImGui::TextUnformatted("Update failed. Restart to retry.");
@@ -194,6 +210,10 @@ public:
             ImGui::Text("Tick %llu   Origin %llu", static_cast<unsigned long long>(clock_.CurrentTick()),
                         static_cast<unsigned long long>(origin_.generation));
             ImGui::Text("Tiles %d   Uploads %u", int(tiles_.size()),uploads_);
+            ImGui::SliderInt("Uploads per frame",&budget_,1,3);
+            ImGui::Text("CPU cache %d   Jobs %d   Builds %llu", int(cache_.Size()),
+                        int(cache_.InFlight()), static_cast<unsigned long long>(cache_.Scheduled()));
+            ImGui::Text("Staged %d   Uploaded this frame %d", int(pending_.size()),uploadedThisFrame_);
 #if defined(SAGA_SANDBOX_JOLT)
             if (physics_)
             {
@@ -212,7 +232,9 @@ public:
 #if defined(SAGA_SANDBOX_JOLT)
         physics_.reset();
 #endif
+        Release(pending_);
         Release(tiles_);
+        cache_.Reset({},{});
         if (ground_ != MaterialId::kInvalid) backend_->DestroyMaterial(ground_);
         ground_ = MaterialId::kInvalid;
         Render::DestroyPlayableRenderSliceResources(*backend_, marker_);
@@ -286,7 +308,7 @@ private:
         {
             const auto it = pending.find({x,z});
             const auto& tile = it != pending.end() ? it->second : tiles_.at({x,z});
-            window[n++] = {&tile.terrain.Surface(),field_.seed};
+            window[n++] = {&tile.terrain->Surface(),field_.seed};
         }
         // Camera rebases every 32 m. Keep a separate, less frequent physics
         // rebase to avoid rebuilding unchanged strips on camera movement.
@@ -309,18 +331,17 @@ private:
     }
 #endif
 
-    bool Restart()
+    void BeginRestart()
     {
         using SagaEngine::Math::Deterministic::Fixed32;
+        Release(pending_);
+        restart_ = failed_ = false;
+        rebuilding_ = true;
         const int base = distant_ ? 1024000000 : 0;
-        partition_.UnregisterEntity(actor);
-        motion_ = {};
-        motion_.position = {Fixed32::FromInt(base+16),{},Fixed32::FromInt(16-base)};
-        clock_.Reset();
-        origin_ = {};
+        start_ = {Fixed32::FromInt(base+16),{},Fixed32::FromInt(16-base)};
         field_.seed = static_cast<std::uint32_t>(seed_);
         field_.frequency = .018;
-        return partition_.RegisterFixedEntity(actor,motion_.position) && Refresh(true);
+        cache_.Reset(field_,{0,0,side+1,side+1,1,0,6});
     }
 
     void Release(Tiles& tiles)
@@ -329,52 +350,87 @@ private:
         tiles.clear();
     }
 
-    bool Refresh(bool rebuild = false)
+    void Prefetch()
     {
-        const auto zone = partition_.GetEntityZone(actor);
-        if (!zone) return false;
-        const TileKey centre{zone->worldX,zone->worldZ};
-        if (rebuild || centre != centre_ || tiles_.empty())
+        if (paused_ || !speed_) return;
+        // Predict the three tiles on the leading edge, CPU only.
+        const auto [x,z] = centre_;
+        for (int i = -1; i <= 1; ++i)
         {
-            // Stage only the missing strips. A failed upload leaves the old
-            // window drawable and releases every newly created handle.
-            Tiles pending;
-            const auto [cx,cz] = centre;
-            for (auto z = cz-1; z <= cz+1; ++z)
-            for (auto x = cx-1; x <= cx+1; ++x)
+            const auto a = x + (dx_ ? 2*dx_ : i);
+            const auto b = z + (dz_ ? 2*dz_ : i);
+            (void)cache_.Request(a*side,b*side);
+        }
+    }
+
+    bool Refresh(bool initial)
+    {
+        const auto cell = partition_.TryFixedToGlobalCell(rebuilding_ ? start_ : motion_.position);
+        if (!cell) return false;
+        const TileKey centre{cell->zone.worldX,cell->zone.worldZ};
+        if (centre != target_)
+        {
+            Release(pending_);
+            target_ = centre;
+        }
+        if (!rebuilding_ && centre == centre_)
+        {
+            Prefetch();
+            return true;
+        }
+
+        const auto [cx,cz] = centre;
+        bool ready = true;
+        for (auto z = cz-1; z <= cz+1; ++z)
+        for (auto x = cx-1; x <= cx+1; ++x)
+        {
+            const TileKey key{x,z};
+            if (pending_.contains(key) || (!rebuilding_ && tiles_.contains(key))) continue;
+            const auto result = cache_.Request(x*side,z*side,initial);
+            if (result.status == Cache::Status::Failed) { Release(pending_); return false; }
+            if (!result.mesh || (!initial && uploadedThisFrame_ >= budget_))
             {
-                const TileKey key{x,z};
-                if (!rebuild && tiles_.contains(key)) continue;
-                auto tile = SagaEngine::Render::TerrainMesh::Build(
-                    field_,{x*side,z*side,side+1,side+1,1,0,6},nextMesh_++);
-                if (!tile) { Release(pending); return false; }
-                const auto handle = backend_->CreateMesh(tile->Asset());
-                if (handle == MeshId::kInvalid) { Release(pending); return false; }
-                ++uploads_;
-                pending.emplace(key,Tile{std::move(*tile),handle});
+                ready = false;
+                continue;
             }
+            const auto handle = backend_->CreateMesh(result.mesh->Asset());
+            if (handle == MeshId::kInvalid) { Release(pending_); return false; }
+            ++uploads_;
+            if (!initial) ++uploadedThisFrame_;
+            pending_.emplace(key,Tile{result.mesh,handle});
+        }
+        if (!ready) return true;
+
+        // Keep rendering the last complete window until every new handle
+        // exists and physics has accepted the same set of surfaces.
 #if defined(SAGA_SANDBOX_JOLT)
-            if (!SyncPhysics(pending,centre,rebuild)) { Release(pending); return false; }
+        if (!SyncPhysics(pending_,centre,rebuilding_)) { Release(pending_); return false; }
 #endif
-            for (auto it = tiles_.begin(); it != tiles_.end(); )
-            {
-                const auto [x,z] = it->first;
-                if (!rebuild && std::abs(x-cx) <= 1 && std::abs(z-cz) <= 1) { ++it; continue; }
-                backend_->DestroyMesh(it->second.mesh);
-                it = tiles_.erase(it);
-            }
-            tiles_.merge(pending);
-            centre_ = centre;
-        }
-        const auto p = motion_.position.ToWorld();
-        if (rebuild)
+        for (auto it = tiles_.begin(); it != tiles_.end(); )
         {
-            const auto ground = tiles_.at(centre).terrain.Surface().Sample(p.x,p.z);
-            if (!ground) return false;
-            vertical_ = {ground->height+2.,0,false};
-            jump_ = blocked_ = false;
+            const auto [x,z] = it->first;
+            if (!rebuilding_ && std::abs(x-cx) <= 1 && std::abs(z-cz) <= 1) { ++it; continue; }
+            backend_->DestroyMesh(it->second.mesh);
+            it = tiles_.erase(it);
         }
-        display_ = {p.x,vertical_.footY+.5,p.z};
+        tiles_.merge(pending_);
+        centre_ = centre;
+        if (rebuilding_)
+        {
+            const auto p = start_.ToWorld();
+            const auto ground = tiles_.at(centre).terrain->Surface().Sample(p.x,p.z);
+            if (!ground) return false;
+            partition_.UnregisterEntity(actor);
+            if (!partition_.RegisterFixedEntity(actor,start_)) return false;
+            motion_ = {};
+            motion_.position = start_;
+            clock_.Reset();
+            origin_ = {};
+            vertical_ = {ground->height+2.,0,false};
+            display_ = {p.x,vertical_.footY+.5,p.z};
+            jump_ = blocked_ = rebuilding_ = false;
+        }
+        Prefetch();
         return true;
     }
 
@@ -390,9 +446,13 @@ private:
     SagaEngine::Math::FractalNoise field_{};
     SagaEngine::Math::WorldOrigin origin_{};
     SagaEngine::Math::Vec3d display_{};
-    Tiles tiles_;
-    TileKey centre_{};
-    std::uint64_t nextMesh_ = 2;
+    SagaEngine::Core::JobSystem jobs_{1};
+    Cache cache_{jobs_,24,3,2}; // Mesh 1 is the actor marker.
+    Tiles tiles_, pending_;
+    TileKey centre_{}, target_{};
+    SagaEngine::Math::Deterministic::FixedPosition3 start_{};
+    int budget_ = 2, uploadedThisFrame_ = 0;
+    bool rebuilding_ = false;
     unsigned uploads_ = 0;
     int dx_ = 1, dz_ = 0, speed_ = 8, seed_ = 871;
     bool paused_ = false, distant_ = true, restart_ = false, failed_ = false;

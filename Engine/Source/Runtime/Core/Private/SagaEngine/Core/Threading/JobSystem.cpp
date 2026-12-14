@@ -27,7 +27,12 @@ JobSystem::JobSystem(size_t threadCount) {
 }
 
 JobSystem::~JobSystem() {
-    _shutdown.store(true, std::memory_order_release);
+    // Change the wait predicate under the same lock as WorkerThread.
+    // Otherwise shutdown can notify between the predicate check and sleep.
+    {
+        std::lock_guard lock(_queueMutex);
+        _shutdown.store(true, std::memory_order_release);
+    }
     _condition.notify_all();
     for (auto& worker : _workers) {
         if (worker.joinable()) {

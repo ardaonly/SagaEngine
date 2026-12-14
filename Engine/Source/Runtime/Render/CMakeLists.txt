@@ -11,6 +11,7 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Materials/MaterialGraphContract.cpp
         Private/SagaEngine/Render/Materials/MaterialRuntimeContract.cpp
         Private/SagaEngine/Render/Materials/TerrainMesh.cpp
+        Private/SagaEngine/Render/Materials/TerrainTileCache.cpp
         Private/SagaEngine/Render/RenderGraph/RGCompilation.cpp
         Private/SagaEngine/Render/RenderGraph/RGCompilation.h
         Private/SagaEngine/Render/RenderGraph/RenderGraph.cpp
@@ -35,6 +36,7 @@ saga_add_runtime_module(Render
         Public/SagaEngine/Render/Materials/MaterialRuntimeContract.h
         Public/SagaEngine/Render/Materials/MeshAsset.h
         Public/SagaEngine/Render/Materials/TerrainMesh.h
+        Public/SagaEngine/Render/Materials/TerrainTileCache.h
         Public/SagaEngine/Render/RenderCore.h
         Public/SagaEngine/Render/Quality/RenderQualitySettings.h
         Public/SagaEngine/Render/RenderGraph/RGPass.h
