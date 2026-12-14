@@ -7,6 +7,7 @@
 #include "SagaEngine/Render/Backend/RenderBackendFactory.h"
 #include "SagaEngine/UI/UiTypes.h"
 
+#include <RmlUi/Core/FileInterface.h>
 #include <RmlUi/Core/RenderInterface.h>
 
 #include <unordered_map>
@@ -17,7 +18,8 @@ class RmlUiRenderInterface final : public Rml::RenderInterface
 {
 public:
     void Configure(Render::Backend::IRenderOverlaySubmission* submission,
-                   UiViewport viewport) noexcept;
+                   UiViewport viewport, Rml::FileInterface* files = nullptr,
+                   std::vector<UiDiagnostic>* diagnostics = nullptr) noexcept;
     [[nodiscard]] bool Initialize();
     void Shutdown() noexcept;
     void SetViewport(UiViewport viewport) noexcept;
@@ -61,6 +63,9 @@ private:
     std::vector<Render::Backend::RenderOverlayTextureHandle> retiredTextures_;
     bool recording_ = false;
     void ReleaseRetiredTextures() noexcept;
+    // Borrowed from the owning backend for the lifetime of the context.
+    Rml::FileInterface* files_ = nullptr;
+    std::vector<UiDiagnostic>* diagnostics_ = nullptr;
     UiViewport viewport_;
     Rml::CompiledGeometryHandle nextGeometryHandle_ = 1;
     Rml::TextureHandle nextTextureHandle_ = 1;

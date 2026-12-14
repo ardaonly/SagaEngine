@@ -30,13 +30,13 @@
 @media (max-width: 1120dp) {
     .panel { width: 48%; right: 6%; padding: 28dp; }
     h1 { font-size: 52dp; }
-    .pause { top: 15dp; height: 36dp; }
+    .pause { top: 15dp; height: 36dp; width: 30dp; }
 }
 @media (max-width: 820dp) {
     .panel { width: 50%; right: 5%; padding: 22dp; }
     .settings .panel { top: 19%; max-height: 76%; }
     h1 { font-size: 42dp; }
-    .pause { top: 11dp; height: 30dp; border-left-width: 9dp; border-right-width: 9dp; width: 8dp; }
+    .pause { top: 11dp; height: 30dp; width: 26dp; }
 }
 @media (max-width: 420dp) {
     .pause { display: none; }
@@ -55,7 +55,7 @@
     .panel, .settings .panel { top: 22%; max-height: 75%; padding: 16dp; }
     h1, .settings h1 { font-size: 30dp; margin: 0 0 12dp; }
     .heading { margin: 8dp 0 20dp; }
-    .pause { top: 5dp; height: 26dp; }
+    .pause { top: 5dp; height: 26dp; width: 22dp; }
     .settings .eyebrow { display: none; }
     .binding { padding: 5dp 0; }
     .shortcut { width: 64dp; }

@@ -37,6 +37,7 @@
   "fonts": [
     { "family": "DejaVu Sans", "path": "ThirdParty/DejaVu/DejaVuSans.ttf" }
   ],
+  "images": [ { "path": "HUD/energy.png" } ],
   "inputLabelBindings": [
     { "actionId": "StartChallenge", "documentId": "arena-rush.main-menu.document", "elementId": "start-key", "format": "{label}: Start Challenge" },
     { "actionId": "Exit", "documentId": "arena-rush.main-menu.document", "elementId": "menu-exit-key", "format": "{label}: Exit" },

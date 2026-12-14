@@ -7,8 +7,10 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
+import zlib
 from pathlib import Path
 
 
@@ -342,6 +344,14 @@ def test_arena_rush_assets_inputs_and_composite_ui_compile() -> None:
         assert len(ui["payload"]["stylesheets"]) == 3
         assert len(ui["payload"]["fonts"]) == 1
         assert ui["schemaVersion"] == 2
+        image, = ui["payload"]["images"]
+        assert image["sourceId"] == "arena-rush.hud.energy"
+        assert image["path"].endswith("/Content/UI/HUD/energy.dds")
+        cooked = (root / "compile-ui-first" / image["path"]).read_bytes()
+        assert image["hash"] == "sha256:" + hashlib.sha256(cooked).hexdigest()
+        assert cooked[:4] == b"DDS " and len(cooked) == 128 + 64 * 64 * 4
+        assert struct.unpack_from("<II", cooked, 12) == (64, 64)
+        assert cooked[131] == 0 and cooked[128 + (32 * 64 + 32) * 4:][:4] == b"\xff" * 4
         assert len(ui["payload"]["textBindings"]) == 9
         assert ui["payload"]["progressBindings"] == [{
             "behaviorId": "behavior://arena-rush/game-mode", "documentId": "arena-rush.hud.document",
@@ -361,6 +371,51 @@ def test_arena_rush_assets_inputs_and_composite_ui_compile() -> None:
         assert [b.get("direction") for b in move["bindings"][:4]] == [
             "NegativeX", "PositiveX", "PositiveY", "NegativeY"]
         assert move["bindings"][4]["processor"] == {"deadZone": 0.16, "saturation": 0.96, "exponent": 1.25}
+
+def test_ui_image_cook_filters_and_invalid_input_preserve_last_generation() -> None:
+    def chunk(name: bytes, payload: bytes) -> bytes:
+        return (struct.pack(">I", len(payload)) + name + payload +
+                struct.pack(">I", zlib.crc32(name + payload)))
+
+    def png(rows: bytes, width: int = 2, color: int = 2) -> bytes:
+        header = struct.pack(">IIBBBBB", width, 5, 8, color, 0, 0, 0)
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) +
+                chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        project = root / "ArenaRush"
+        shutil.copytree(ARENA_RUSH, project, ignore=shutil.ignore_patterns("Build"))
+        image = project / "Content/UI/HUD/energy.png"
+        output = root / "output"
+        args = ("compile-ui", "--project", str(project / "ArenaRush.sagaproj"), "--out", str(output))
+        # All five RGB row filters reconstruct two pixels of intensity 10 and 20.
+        rows = bytes([0, 10, 10, 10, 20, 20, 20,
+                      1, 10, 10, 10, 10, 10, 10,
+                      2, 0, 0, 0, 0, 0, 0,
+                      3, 5, 5, 5, 5, 5, 5,
+                      4, 0, 0, 0, 0, 0, 0])
+        image.write_bytes(png(rows))
+        assert run_cli(*args).returncode == 0
+        record, = artifact(output, "arena-rush.ui")["payload"]["images"]
+        assert (output / record["path"]).read_bytes()[128:] == bytes([10, 10, 10, 255, 20, 20, 20, 255]) * 5
+        manifest = output / "manifests/current.json"
+        selector = output / "ui/current.json"
+        previous = manifest.read_bytes(), selector.read_bytes()
+        for invalid in (b"bad", png(rows)[:-1], png(rows, width=4097), png(rows, color=3),
+                        png(rows[:-1]), png(rows + b"\0"), png(b"\5" + rows[1:]),
+                        png(rows)[:-4] + bytes(4)):
+            image.write_bytes(invalid)
+            assert run_cli(*args).returncode == 1
+            assert "UI.Source.ImageInvalid" in [d["code"] for d in load(output / "compile-result.json")["diagnostics"]]
+            assert (manifest.read_bytes(), selector.read_bytes()) == previous
+        image.write_bytes(png(rows))
+        hud = project / "Content/UI/HUD/hud.rml"
+        hud.write_text(hud.read_text(encoding="utf-8").replace("energy.dds", "unknown.dds"), encoding="utf-8")
+        assert run_cli(*args).returncode == 1
+        assert "UI.Source.ImageUndeclared" in [d["code"] for d in load(output / "compile-result.json")["diagnostics"]]
+        assert (manifest.read_bytes(), selector.read_bytes()) == previous
+
 
 def test_progress_is_optional_and_cannot_steal_a_label_or_another_entity() -> None:
     with tempfile.TemporaryDirectory() as temporary:

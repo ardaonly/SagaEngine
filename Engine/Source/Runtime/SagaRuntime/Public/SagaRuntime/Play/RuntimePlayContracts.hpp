@@ -422,6 +422,7 @@ struct RuntimeUiSetArtifact
     std::vector<RuntimeUiResource> documents;
     std::vector<RuntimeUiResource> stylesheets;
     std::vector<RuntimeUiResource> fonts;
+    std::vector<RuntimeUiResource> images;
     std::vector<RuntimeUiPromptBinding> prompts;
     struct TypedTextBinding
     {

@@ -197,7 +197,7 @@ std::uint64_t TextureImporter::ComputeMipByteSize(TextureFormat format,
 // ─── Parse DDS ──────────────────────────────────────────────────────────────
 
 bool TextureImporter::ParseDds(const std::vector<std::uint8_t>& bytes,
-                               TextureAsset& out)
+                               TextureAsset& out, bool flatRgba)
 {
     // Check magic.
     if (bytes.size() < 4)
@@ -224,50 +224,42 @@ bool TextureImporter::ParseDds(const std::vector<std::uint8_t>& bytes,
     view.depth                   = ReadLe32(hdr + 20);
     view.mipMapCount             = ReadLe32(hdr + 24);
 
-    view.pfSize                  = ReadLe32(hdr + 76);
-    view.pfFlags                 = ReadLe32(hdr + 80);
-    view.pfFourCc                = ReadLe32(hdr + 84);
-    view.pfRgbBitCount           = ReadLe32(hdr + 88);
-    view.pfRBitMask              = ReadLe32(hdr + 92);
-    view.pfGBitMask              = ReadLe32(hdr + 96);
-    view.pfBBitMask              = ReadLe32(hdr + 100);
-    view.pfABitMask              = ReadLe32(hdr + 104);
+    // Offsets here are relative to DDS_HEADER, after the four-byte magic.
+    view.pfSize                  = ReadLe32(hdr + 72);
+    view.pfFlags                 = ReadLe32(hdr + 76);
+    view.pfFourCc                = ReadLe32(hdr + 80);
+    view.pfRgbBitCount           = ReadLe32(hdr + 84);
+    view.pfRBitMask              = ReadLe32(hdr + 88);
+    view.pfGBitMask              = ReadLe32(hdr + 92);
+    view.pfBBitMask              = ReadLe32(hdr + 96);
+    view.pfABitMask              = ReadLe32(hdr + 100);
 
-    view.caps1                   = ReadLe32(hdr + 108);
-    view.caps2                   = ReadLe32(hdr + 112);
+    view.caps1                   = ReadLe32(hdr + 104);
+    view.caps2                   = ReadLe32(hdr + 108);
 
     // Validate header.
     if (view.size != kDdsHeaderSize)
         return false;
 
-    if (view.width == 0 || view.height == 0)
+    if (view.pfSize != kDdsPixelFormatSize || view.width == 0 || view.height == 0)
         return false;
 
-    // Determine format.
     TextureFormat format = TextureFormat::Unknown;
-
     if (view.pfFlags & kDdsPfFlagFourcc)
-    {
         format = DdsFourCcToFormat(view.pfFourCc);
-    }
-    else if (view.pfFlags & kDdsPfFlagRgba)
-    {
+    else if ((view.pfFlags & kDdsPfFlagRgb) && view.pfRgbBitCount == 32 &&
+             view.pfRBitMask == 0x000000FF && view.pfGBitMask == 0x0000FF00 &&
+             view.pfBBitMask == 0x00FF0000 &&
+             (view.pfABitMask == 0xFF000000 || view.pfABitMask == 0))
         format = TextureFormat::R8G8B8A8_Unorm;
-    }
-    else if (view.pfFlags & kDdsPfFlagRgb)
-    {
-        // Check bit masks to determine format.
-        if (view.pfRBitMask == 0x000000FF && view.pfGBitMask == 0x0000FF00 &&
-            view.pfBBitMask == 0x00FF0000 && view.pfABitMask == 0xFF000000)
-        {
-            format = TextureFormat::R8G8B8A8_Unorm;
-        }
-        else if (view.pfRBitMask == 0x000000FF && view.pfGBitMask == 0x0000FF00 &&
-                 view.pfBBitMask == 0x00FF0000 && view.pfABitMask == 0x00000000)
-        {
-            format = TextureFormat::R8G8B8A8_Unorm; // Treat as RGBA with alpha=1.
-        }
-    }
+
+    if (flatRgba && (format != TextureFormat::R8G8B8A8_Unorm ||
+        view.pfFlags != kDdsPfFlagRgba || view.pfABitMask != 0xFF000000 ||
+        view.width > 4096 || view.height > 4096 || view.depth > 1 ||
+        view.caps2 != 0 || view.mipMapCount > 1 ||
+        (view.pitchOrLinearSize && view.pitchOrLinearSize != view.width * 4u) ||
+        bytes.size() != 4 + kDdsHeaderSize + std::size_t(view.width) * view.height * 4u))
+        return false;
 
     if (format == TextureFormat::Unknown)
     {
@@ -288,6 +280,7 @@ bool TextureImporter::ParseDds(const std::vector<std::uint8_t>& bytes,
 
     // Extract mip data.
     std::size_t dataOffset = 4 + kDdsHeaderSize;
+    if (out.mipLevels > 32) return false;
     out.mipData.resize(out.mipLevels);
 
     for (std::uint32_t i = 0; i < out.mipLevels; ++i)
@@ -297,7 +290,7 @@ bool TextureImporter::ParseDds(const std::vector<std::uint8_t>& bytes,
 
         std::uint64_t mipSize = ComputeMipByteSize(format, mipW, mipH, out.depth, out.arraySize);
 
-        if (dataOffset + static_cast<std::size_t>(mipSize) > bytes.size())
+        if (mipSize > bytes.size() - dataOffset)
         {
             LOG_WARN(kLogTag,
                      "TextureImporter: DDS truncated at mip level %u (need %llu bytes, have %zu)",
@@ -449,6 +442,16 @@ bool TextureImporter::ParseKtx2(const std::vector<std::uint8_t>& bytes,
 }
 
 // ─── ImportFromBytes ───────────────────────────────────────────────────────
+
+TextureImportResult TextureImporter::ImportRgba8Dds(
+    const std::vector<std::uint8_t>& bytes, const std::string& sourcePath)
+{
+    TextureAsset asset;
+    if (!ParseDds(bytes, asset, true))
+        return {false, {}, "Expected a single tightly packed RGBA8 DDS up to 4096 x 4096."};
+    asset.debugName = asset.sourcePath = sourcePath;
+    return {true, std::move(asset), {}};
+}
 
 TextureImportResult TextureImporter::ImportFromBytes(
     const std::vector<std::uint8_t>& bytes,

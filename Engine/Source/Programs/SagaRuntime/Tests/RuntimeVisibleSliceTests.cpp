@@ -6,6 +6,7 @@
 #include "RuntimeScriptSession.h"
 
 #include <gtest/gtest.h>
+#include <chrono>
 
 namespace
 {
@@ -126,8 +127,12 @@ public:
     Render::RenderOverlaySubmissionResult InitializeOverlay() override
     { return {Render::RenderOverlaySubmissionStatus::Success, {}}; }
     Render::RenderOverlayTextureHandle CreateOverlayTextureResource(
-        const Render::RenderOverlayTextureDesc&, const std::uint8_t*) override
-    { return {nextTexture_++, 1}; }
+        const Render::RenderOverlayTextureDesc& desc, const std::uint8_t*) override
+    {
+        if (desc.width == 2 && desc.height == 1) ++iconUploads;
+        return {nextTexture_++, 1};
+    }
+    std::size_t iconUploads = 0;
     void DestroyOverlayTextureResource(Render::RenderOverlayTextureHandle) override {}
     Render::RenderOverlaySubmissionResult SubmitOverlayFrame(
         const Render::RenderOverlayFrame&) override
@@ -195,6 +200,20 @@ TEST(RuntimeUiSessionTests, StarterArenaBindsPromptAndCleansUpOnFailedRestart)
 TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
 {
     const auto root = std::filesystem::path(SAGA_SOURCE_ROOT) / "Samples/ArenaRush/Content/UI";
+    // This test builds an artifact directly. Stage a cooked texture beside the HUD
+    // without invoking the packager or writing generated files to the sample.
+    const auto hud = std::filesystem::temp_directory_path() /
+        ("SagaHud-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(std::filesystem::create_directory(hud));
+    struct Cleanup
+    {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code error; std::filesystem::remove_all(path, error); }
+    } cleanup{hud};
+    for (const auto* name : {"hud.rml", "hud.rcss"})
+        std::filesystem::copy_file(root / "HUD" / name, hud / name);
+    std::filesystem::copy_file(std::filesystem::path(SAGA_SOURCE_ROOT) /
+        "Tests/Fixtures/RuntimeUi/two-pixels.dds", hud / "energy.dds");
     const auto actor = Context();
     RuntimeStateStore store(RuntimeStateStore::TypedWritePolicy{
         {actor.behaviorId, {{"phase", "String"}, {"energy", "Double"}}}});
@@ -215,6 +234,9 @@ TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
     };
     add("menu", "MainMenu/main-menu", "PreStart");
     add("hud", "HUD/hud", "Running");
+    ui.documents.back().path = hud / "hud.rml";
+    ui.stylesheets.back().path = hud / "hud.rcss";
+    ui.images.push_back({{}, hud / "energy.dds"});
     add("results", "Results/results", "Won");
     ui.fonts.push_back({{}, root / "ThirdParty/DejaVu/DejaVuSans.ttf"});
     ui.textBindings.push_back({actor.behaviorId, "hud", "hud-phase", {}, "{value}", "phase", "String"});
@@ -255,6 +277,7 @@ TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
         EXPECT_EQ(session.LastBindingReport().visibilityChanges, 0u);
         ASSERT_TRUE(session.SubmitOverlay());
     }
+    EXPECT_EQ(overlay.iconUploads, 1u);
     store.OnInstanceDeactivated(actor);
     EXPECT_FALSE(session.PrepareLayout(800, 500, 1.5F, 0.016));
     EXPECT_EQ(session.LastBindingReport().error, SagaEngine::UI::UiBindingError::MissingValue);

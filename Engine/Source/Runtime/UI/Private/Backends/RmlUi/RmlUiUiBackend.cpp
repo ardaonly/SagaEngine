@@ -140,22 +140,28 @@ public:
         const std::vector<std::filesystem::path>& verified, DiagnosticCollector& diagnostics)
         : root_(std::move(root)), diagnostics_(diagnostics)
     {
-        for (const auto& path : verified) verified_.insert(
-            std::filesystem::weakly_canonical(path));
+        restrictFiles_ = !verified.empty();
+        for (const auto& path : verified)
+        {
+            std::error_code error;
+            const auto canonical = std::filesystem::weakly_canonical(path, error);
+            if (!error) verified_.insert(canonical);
+        }
     }
 
     [[nodiscard]] Rml::FileHandle Open(const Rml::String& path) override
     {
         const std::filesystem::path resolved = ResolvePath(root_, path);
-        if (!verified_.empty() && !verified_.contains(
-                std::filesystem::weakly_canonical(resolved)))
+        std::error_code error;
+        const auto canonical = restrictFiles_ ? std::filesystem::weakly_canonical(resolved, error) : resolved;
+        if (restrictFiles_ && (error || !verified_.contains(canonical)))
         {
             diagnostics_.Add(SagaUI::UiDiagnosticCode::ResourceReadFailed,
                 SagaUI::UiDiagnosticSeverity::Error, "UI resource is outside the file allowlist.", resolved);
             return {};
         }
         std::FILE* file = std::fopen(resolved.string().c_str(), "rb");
-        if (!file && !verified_.empty())
+        if (!file && restrictFiles_)
             diagnostics_.Add(SagaUI::UiDiagnosticCode::ResourceReadFailed,
                 SagaUI::UiDiagnosticSeverity::Error, "Could not open verified UI resource.", resolved);
         return reinterpret_cast<Rml::FileHandle>(file);
@@ -203,6 +209,7 @@ public:
 private:
     std::filesystem::path root_;
     std::set<std::filesystem::path> verified_;
+    bool restrictFiles_ = false;
     DiagnosticCollector& diagnostics_;
 };
 
@@ -236,12 +243,13 @@ public:
         }
 
         config_ = config;
-        renderInterface_.Configure(config_.overlaySubmission, config_.viewport);
         if (config_.virtualFileSystem)
             fileInterface_ = std::make_unique<RmlUiVirtualFileInterface>(config_, diagnosticStorage_);
         else
             fileInterface_ = std::make_unique<RmlUiFileInterface>(
                 config_.assetRoot, config_.verifiedResourcePaths, diagnostics_);
+        renderInterface_.Configure(config_.overlaySubmission, config_.viewport,
+                                   fileInterface_.get(), &diagnosticStorage_);
         systemInterface_ =
             std::make_unique<RmlUiSystemInterface>(diagnostics_);
 
@@ -419,7 +427,8 @@ public:
         Rml::ElementDocument* document =
             context_->LoadDocument(resolved.generic_string().c_str());
         if (std::any_of(diagnosticStorage_.begin() + firstDiagnostic, diagnosticStorage_.end(),
-            [](const auto& entry) { return entry.code == SagaUI::UiDiagnosticCode::ResourceReadFailed; }))
+            [](const auto& entry) { return entry.code == SagaUI::UiDiagnosticCode::ResourceReadFailed ||
+                                           entry.code == SagaUI::UiDiagnosticCode::TextureLoadFailed; }))
         {
             if (document) document->Close();
             return SagaUI::UiDocumentHandle::kInvalid;

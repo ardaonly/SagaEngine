@@ -13,8 +13,8 @@ body {
 .heading { display: block; position: relative; margin: 12dp 0 32dp; }
 h1 { display: block; margin: 0; font-size: 64dp; font-weight: bold; }
 .pause {
-    position: absolute; right: 0; top: 19dp; width: 11dp; height: 42dp;
-    border-left: 12dp #1f5eff; border-right: 12dp #1f5eff; pointer-events: none;
+    position: absolute; right: 0; top: 19dp; width: 35dp; height: 42dp;
+    pointer-events: none;
 }
 button, input {
     display: block; box-sizing: border-box; width: 100%; margin: 10dp 0 0;

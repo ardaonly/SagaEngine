@@ -1119,10 +1119,10 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
     const auto& payload = root["payload"];
     const auto uiSchema = root.value("schemaVersion", -1);
     const bool fieldsValid = uiSchema == 1
-        ? ExactFields(payload, {"aggregateManifestHash", "documents", "fonts", "prompts",
+        ? ExactFields(payload, {"aggregateManifestHash", "documents", "fonts", "images", "prompts",
                                 "screenId", "stylesheets", "tool"})
         : uiSchema == 2 && ExactFields(payload, {"aggregateManifestHash", "documents",
-              "fonts", "inputLabelBindings", "progressBindings", "prompts", "schemaVersion", "screenId",
+              "fonts", "images", "inputLabelBindings", "progressBindings", "prompts", "schemaVersion", "screenId",
               "stylesheets", "textBindings", "tool"}) &&
           payload.value("schemaVersion", -1) == 2;
     if (!fieldsValid ||
@@ -1133,6 +1133,7 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
         payload["stylesheets"].empty() || !payload.contains("fonts") ||
         !payload["fonts"].is_array() || payload["fonts"].empty() ||
         !payload.contains("prompts") || !payload["prompts"].is_array() ||
+        (payload.contains("images") && !payload["images"].is_array()) ||
         (uiSchema == 1 && payload["prompts"].empty()) ||
         (uiSchema == 2 && payload.contains("progressBindings") && !payload["progressBindings"].is_array()) ||
         (uiSchema == 2 && (!payload.contains("textBindings") ||
@@ -1179,8 +1180,16 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
                 continue;
             }
             const auto resolved = contentRoot / item["path"].get<std::string>();
+            if (!Contained(contentRoot, resolved) ||
+                (field == "images" && resolved.extension() != ".dds"))
+            {
+                result.diagnostics.push_back(Error("Runtime.UI.ResourceInvalid",
+                    "UI resource path is outside the package or has an invalid image extension.",
+                    resolved.generic_string()));
+                continue;
+            }
             const auto resourceBytes = ReadFile(resolved, error);
-            if (!Contained(contentRoot, resolved) || error ||
+            if (error ||
                 Sha256Bytes(resourceBytes) != item["hash"].get<std::string>())
             {
                 result.diagnostics.push_back(Error("Runtime.UI.ResourceHashMismatch",
@@ -1231,6 +1240,7 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
     loadResources("documents", true, false, ui.documents);
     loadResources("stylesheets", false, false, ui.stylesheets);
     loadResources("fonts", false, true, ui.fonts);
+    if (payload.contains("images")) loadResources("images", false, false, ui.images);
     std::set<std::string> promptIdentities;
     for (const auto& item : payload["prompts"])
     {

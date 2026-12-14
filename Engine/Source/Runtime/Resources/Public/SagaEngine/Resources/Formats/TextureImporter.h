@@ -160,13 +160,18 @@ public:
         const std::string& filePath,
         std::uint64_t      textureId);
 
+    /// Strict, single-surface DDS for consumers that upload tightly packed RGBA8.
+    /// Rejects other containers, mip chains, padding and unsupported channel layouts.
+    [[nodiscard]] static TextureImportResult ImportRgba8Dds(
+        const std::vector<std::uint8_t>& bytes, const std::string& sourcePath);
+
 private:
     // ─── DDS parsing ──────────────────────────────────────────────────────
 
     /// Parse a DDS file.  Returns false if the magic header is wrong
     /// or the pixel format is unsupported.
     [[nodiscard]] static bool ParseDds(const std::vector<std::uint8_t>& bytes,
-                                       TextureAsset& out);
+                                       TextureAsset& out, bool flatRgba = false);
 
     // ─── KTX2 parsing ─────────────────────────────────────────────────────
 

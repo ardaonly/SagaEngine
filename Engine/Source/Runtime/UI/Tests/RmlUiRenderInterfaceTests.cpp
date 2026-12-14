@@ -2,7 +2,16 @@
 
 #include "Backends/RmlUi/RmlUiRenderInterface.h"
 
+#include "Backends/RmlUi/RmlUiVirtualFileInterface.h"
+#include "SagaEngine/Resources/VirtualFileSystem.h"
+#include "SagaEngine/UI/RuntimeUiBootstrapper.h"
+#include "SagaEngine/UI/UiBackendFactory.h"
+
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
 
 namespace
 {
@@ -18,6 +27,11 @@ public:
         const Render::RenderOverlayTextureDesc& desc, const std::uint8_t* pixels) override
     {
         lastTexture = desc;
+        if (pixels && desc.width == 2 && desc.height == 1)
+        {
+            ++imageUploads;
+            lastPixels.assign(pixels, pixels + 8);
+        }
         return pixels && textureSucceeds ? Render::RenderOverlayTextureHandle{nextTexture++, 3} :
             Render::RenderOverlayTextureHandle{};
     }
@@ -33,6 +47,8 @@ public:
     Render::RenderOverlaySubmissionStatus submitStatus =
         Render::RenderOverlaySubmissionStatus::Success;
     bool textureSucceeds = true;
+    int imageUploads = 0;
+    std::vector<std::uint8_t> lastPixels;
     int initializeCalls = 0;
     int submitCalls = 0;
     int shutdownCalls = 0;
@@ -41,6 +57,112 @@ public:
     std::vector<Render::RenderOverlayTextureHandle> destroyed;
     std::uint32_t nextTexture = 7;
 };
+
+std::vector<std::uint8_t> TwoPixels()
+{
+    std::ifstream file(std::filesystem::path(SAGA_SOURCE_ROOT) /
+        "Tests/Fixtures/RuntimeUi/two-pixels.dds", std::ios::binary);
+    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
+    if (bytes.size() != 136) throw std::runtime_error("Missing RGBA8 DDS fixture");
+    return bytes;
+}
+
+TEST(RmlUiRenderInterfaceTests, VerifiedImageSharesOneUploadAndReleasesExactlyOnce)
+{
+    using namespace SagaEngine;
+    auto memory = std::make_shared<Resources::MemoryVirtualFileSystemBackend>();
+    auto files = std::make_shared<Resources::VirtualFileSystem>();
+    ASSERT_TRUE(files->Mount("/ui", memory).Succeeded());
+    const std::string rml = "<rml><head/><body><img id='icon' src='icon.dds'/>"
+                            "<img src='icon.dds'/></body></rml>";
+    ASSERT_TRUE(memory->SetFile("hud.rml", {rml.begin(), rml.end()}).Succeeded());
+    ASSERT_TRUE(memory->SetFile("icon.dds", TwoPixels()).Succeeded());
+    RecordingOverlay overlay;
+    UI::UiRuntimeBootstrapRequest request;
+    request.backend = UI::Backends::CreateRmlUiUiBackend();
+    request.overlaySubmission = &overlay;
+    request.viewport = {640, 480, 1.f};
+    request.startupScreenId = UI::UiScreenId::FromString("hud");
+    request.startupDocumentId = UI::UiDocumentId::FromContent("hud");
+    request.virtualFileSystem = files;
+    request.verifiedDocuments.emplace("hud", "/ui/hud.rml");
+    request.verifiedResourcePaths = {"/ui/hud.rml", "/ui/icon.dds"};
+    auto ui = UI::BootstrapRuntimeUi(std::move(request)).context;
+    ASSERT_TRUE(ui);
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        ASSERT_TRUE(ui->Update(0.016));
+        ASSERT_TRUE(ui->Render());
+    }
+    EXPECT_EQ(overlay.imageUploads, 1);
+    EXPECT_EQ(overlay.lastPixels, (std::vector<std::uint8_t>{255, 0, 32, 128, 9, 8, 7, 0}));
+    const auto bounds = ui->ElementBounds(UI::UiScreenId::FromString("hud"), "icon");
+    ASSERT_TRUE(bounds);
+    EXPECT_FLOAT_EQ(bounds->width, 2);
+    EXPECT_FLOAT_EQ(bounds->height, 1);
+    ui.reset();
+    EXPECT_EQ(std::count(overlay.destroyed.begin(), overlay.destroyed.end(),
+        Render::RenderOverlayTextureHandle{8, 3}), 1);
+}
+
+TEST(RmlUiRenderInterfaceTests, RejectsInvalidImagesBeforeUploadAndResetsOutputs)
+{
+    using namespace SagaEngine;
+    RecordingOverlay overlay;
+    RmlUiRenderInterface adapter;
+    auto memory = std::make_shared<Resources::MemoryVirtualFileSystemBackend>();
+    auto vfs = std::make_shared<Resources::VirtualFileSystem>();
+    ASSERT_TRUE(vfs->Mount("/ui", memory).Succeeded());
+    UI::UiBackendConfig config;
+    config.virtualFileSystem = vfs;
+    config.verifiedResourcePaths = {"/ui/icon.dds"};
+    std::vector<UI::UiDiagnostic> diagnostics;
+    UI::Backends::RmlUiVirtualFileInterface files(config, diagnostics);
+    adapter.Configure(&overlay, {640, 480, 1.f}, &files, &diagnostics);
+    ASSERT_TRUE(adapter.Initialize());
+    const auto reject = [&](const char* name)
+    {
+        Rml::TextureHandle texture = 77;
+        Rml::Vector2i size(7, 8);
+        EXPECT_FALSE(adapter.LoadTexture(texture, size, name));
+        EXPECT_EQ(texture, 0u);
+        EXPECT_EQ(size.x, 0);
+        EXPECT_EQ(size.y, 0);
+        ASSERT_FALSE(diagnostics.empty());
+        EXPECT_EQ(diagnostics.back().code, UI::UiDiagnosticCode::TextureLoadFailed);
+    };
+    ASSERT_TRUE(memory->SetFile("outside.dds", TwoPixels()).Succeeded());
+    reject("/ui/outside.dds");
+    reject("/ui/icon.dds");
+    for (const auto offset : {0, 17, 20, 28, 76, 80, 92, 107, 112})
+    {
+        auto damaged = TwoPixels();
+        damaged[offset] ^= 0xff;
+        ASSERT_TRUE(memory->SetFile("icon.dds", damaged).Succeeded());
+        reject("/ui/icon.dds");
+    }
+    auto partial = TwoPixels();
+    partial.pop_back();
+    ASSERT_TRUE(memory->SetFile("icon.dds", partial).Succeeded());
+    reject("/ui/icon.dds");
+    EXPECT_EQ(overlay.imageUploads, 0);
+    ASSERT_TRUE(memory->SetFile("icon.dds", TwoPixels()).Succeeded());
+    overlay.textureSucceeds = false;
+    reject("/ui/icon.dds");
+    overlay.textureSucceeds = true;
+    Rml::TextureHandle texture{};
+    Rml::Vector2i size;
+    adapter.BeginFrame();
+    ASSERT_TRUE(adapter.LoadTexture(texture, size, "/ui/icon.dds"));
+    EXPECT_EQ(overlay.lastTexture.rowPitchBytes, 8u);
+    adapter.ReleaseTexture(texture);
+    EXPECT_TRUE(overlay.destroyed.empty());
+    UI::UiRenderStats stats;
+    ASSERT_TRUE(adapter.EndFrame(stats));
+    EXPECT_EQ(overlay.destroyed.size(), 1u);
+    adapter.Shutdown();
+    EXPECT_EQ(overlay.destroyed.size(), 2u);
+}
 
 TEST(RmlUiRenderInterfaceTests, ConvertsGeometryTextureTranslationAndScissor)
 {

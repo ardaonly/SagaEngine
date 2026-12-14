@@ -40,7 +40,7 @@ A host can supply an existing `Resources::IVirtualFileSystem` in
 | Virtual files | The verified tables and `virtualFileSystem` | `/pack/view/inventory.rml` on the supplied mount |
 
 Virtual paths start with a slash and use the UI resource naming rules for the remaining
-segments. List each document, stylesheet and font explicitly. A relative stylesheet
+segments. List each document, stylesheet, image and font explicitly. A relative stylesheet
 such as `theme.rcss` resolves beside its referring document. Opening an unlisted or
 missing linked stylesheet fails the verified screen load, even when the backend
 returns a partially styled document. Startup diagnostics report the failing path.
@@ -54,6 +54,30 @@ content in Resources before presenting a screen.
 The Sandbox `rml_ui` scenario mounts development directories at `/ui` and `/fonts`.
 These mounts exercise the read boundary without creating a package. SagaRuntime
 continues to use the launch artifact's verified native file table.
+
+### Images in runtime screens
+
+ArenaRush uses a PNG source for the energy icon. To add an icon beside a HUD
+document, follow the same three steps.
+
+1. Add `{"id":"arena-rush.hud.energy","kind":"image","path":"Content/UI/HUD/energy.png"}`
+   to the project's `uiDocuments` array.
+2. Include `"images": [{"path":"HUD/energy.png"}]` in `Content/UI/runtime.ui.json`.
+   Both schema versions accept this optional list.
+3. Use `<img class="energy-icon" src="energy.dds"/>` in `HUD/hud.rml`. The path
+   is relative to the document. Set the display size in its external stylesheet
+   or let the image supply its intrinsic dimensions.
+
+`sagapack compile-ui` accepts static, non-interlaced RGB8 and RGBA8 PNG files
+up to 80 MiB and 4096 pixels per side. Use RGBA8 for transparency. The compiler
+writes a single uncompressed RGBA8 DDS surface per image and hashes the cooked
+bytes in the UI artifact. A missing or undeclared image reference stops publication.
+
+SagaRuntime verifies the cooked resources and registers their paths with the
+same file interface used for documents and styles. For a direct VFS mount,
+provide the cooked file, as the Sandbox does with `/ui/pause.dds`. The Resources
+importer checks the layout and byte count before upload. Repeated references to
+one resolved source share a texture. The overlay releases it after pending draws.
 
 ### Modal navigation and passive overlays
 
@@ -190,7 +214,7 @@ The interaction prompt is data-bound rather than sample text embedded in engine 
 
 The UI backend may translate logical documents and input to the vendor. Render owns graphics submission and native graphics lifecycle. Input owns device collection. Scripting owns managed invocation. UI coordinates those ports without taking over their implementations.
 
-The private RmlUi filesystem, system, and render adapters translate vendor geometry, textures, scissor rectangles, and compiled handles into Render-owned overlay submissions. Font-atlas textures and compiled geometry use generation-safe handles. Resize, minimized frames, partial initialization failure, document failure, and repeated shutdown are bounded and diagnosable. The overlay is submitted after world rendering and before presentation.
+The private RmlUi filesystem, system, and render adapters translate vendor geometry, textures, scissor rectangles, and compiled handles into Render-owned overlay submissions. Image textures, font atlases and compiled geometry use generation-safe handles. Resize, minimized frames, partial initialization failure, document failure, and repeated shutdown are bounded and diagnosable. The overlay is submitted after world rendering and before presentation.
 
 ## Runtime UI coordinates and scaling
 

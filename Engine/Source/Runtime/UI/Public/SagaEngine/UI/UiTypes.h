@@ -164,6 +164,7 @@ enum class UiDiagnosticCode : std::uint8_t
     ElementUpdateFailed,
     BackendMessage,
     ResourceReadFailed,
+    TextureLoadFailed,
 };
 
 /// A structured UI diagnostic emitted by the active backend.

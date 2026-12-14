@@ -12,7 +12,7 @@ internal static class UiContentCompiler
 {
     private const string ToolVersion = "0.0.11";
     private static readonly HashSet<string> SupportedKinds =
-        ["ui-config", "rml", "rcss", "font"];
+        ["ui-config", "rml", "rcss", "font", "image"];
 
     public static JsonObject? Compile(ProjectLoadResult load, string outputRoot,
         List<ProjectDiagnostic> diagnostics)
@@ -48,9 +48,9 @@ internal static class UiContentCompiler
             var sourceSchema = root.TryGetProperty("schemaVersion", out var schema) &&
                 schema.ValueKind == JsonValueKind.Number ? schema.GetInt32() : -1;
             RejectUnknown(root, configPath, sourceSchema == 2
-                ? ["schemaVersion", "screenId", "documents", "stylesheets", "fonts",
+                ? ["schemaVersion", "screenId", "documents", "stylesheets", "fonts", "images",
                    "textBindings", "inputLabelBindings", "progressBindings"]
-                : ["schemaVersion", "screenId", "documents", "stylesheets", "fonts", "prompts"],
+                : ["schemaVersion", "screenId", "documents", "stylesheets", "fonts", "images", "prompts"],
                 diagnostics);
             if (sourceSchema is not (1 or 2))
                 diagnostics.Add(Error("UI.Source.SchemaVersionUnsupported", configs[0].Path,
@@ -67,6 +67,9 @@ internal static class UiContentCompiler
                 configPath, load.ProjectRoot, manifest.UiDocuments, diagnostics);
             var fonts = Resources(root, "fonts", ["family", "path"],
                 configPath, load.ProjectRoot, manifest.UiDocuments, diagnostics);
+            var images = root.TryGetProperty("images", out _)
+                ? Resources(root, "images", ["path"], configPath, load.ProjectRoot, manifest.UiDocuments, diagnostics)
+                : [];
             var prompts = sourceSchema == 1 ? Prompts(root, configPath, diagnostics) : [];
             var textBindings = sourceSchema == 2
                 ? TypedBindings(root, "textBindings", configPath, diagnostics) : [];
@@ -82,7 +85,7 @@ internal static class UiContentCompiler
                                        inputLabelBindings.Count == 0)))
                 diagnostics.Add(Error("UI.Source.RequiredCollectionEmpty", configs[0].Path,
                     "runtime.ui-set requires documents, stylesheets, fonts, and declared bindings."));
-            ValidateStylesheetAuthority(documents, styles, diagnostics);
+            ValidateResourceAuthority(documents, styles, images, diagnostics);
             if (diagnostics.Any(item => item.Severity == "Error" &&
                     (item.Code.StartsWith("UI.", StringComparison.Ordinal) ||
                      item.Code == "Project.Reference.Missing"))) return null;
@@ -113,8 +116,9 @@ internal static class UiContentCompiler
             AddPublishedPaths(documents, generationId);
             AddPublishedPaths(styles, generationId);
             AddPublishedPaths(fonts, generationId);
+            AddPublishedPaths(images, generationId);
             if (!PublishGeneration(outputRoot, generationId,
-                    documents.Concat(styles).Concat(fonts).ToArray(), diagnostics)) return null;
+                    documents.Concat(styles).Concat(fonts).Concat(images).ToArray(), diagnostics)) return null;
 
             var payload = new JsonObject
             {
@@ -137,6 +141,8 @@ internal static class UiContentCompiler
                 payload.Remove("textBindings");
                 payload.Remove("inputLabelBindings");
             }
+            if (images.Count > 0)
+                payload["images"] = new JsonArray(images.Select(item => (JsonNode)item.Record).ToArray());
             if (progressBindings.Count > 0)
                 payload["progressBindings"] = new JsonArray(progressBindings.ToArray());
             var contentHash = CanonicalJson.Hash(CanonicalJson.Serialize(payload));
@@ -158,7 +164,7 @@ internal static class UiContentCompiler
     }
 
     private sealed record Resource(JsonObject Record, string SourcePath,
-        string ProjectRelativePath, string Extension, string Hash);
+        string ProjectRelativePath, string Extension, string Hash, byte[]? Cooked = null);
 
     private static List<Resource> Resources(JsonElement root, string property,
         IReadOnlyList<string> allowed, string configPath, string projectRoot,
@@ -195,7 +201,30 @@ internal static class UiContentCompiler
                     "Every runtime UI resource must be named by uiDocuments."));
                 continue;
             }
-            var hash = CanonicalJson.HashFile(sourcePath);
+            byte[]? cooked = null;
+            if (property == "images")
+            {
+                if (matchingReference.Kind != "image" ||
+                    !sourcePath.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                {
+                    diagnostics.Add(Error("UI.Source.ImageInvalid", relative, "Declare an image reference to a PNG."));
+                    continue;
+                }
+                projectRelative = Path.ChangeExtension(projectRelative, ".dds");
+                if (result.Any(other => string.Equals(other.ProjectRelativePath, projectRelative,
+                                                      StringComparison.OrdinalIgnoreCase)))
+                {
+                    diagnostics.Add(Error("UI.Source.ImageDuplicate", relative, "Duplicate cooked UI image path."));
+                    continue;
+                }
+                try { cooked = UiImageCooker.Cook(sourcePath); }
+                catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+                {
+                    diagnostics.Add(Error("UI.Source.ImageInvalid", relative, ex.Message));
+                    continue;
+                }
+            }
+            var hash = cooked is null ? CanonicalJson.HashFile(sourcePath) : CanonicalJson.Hash(cooked);
             var record = new JsonObject
             {
                 ["hash"] = hash,
@@ -204,7 +233,7 @@ internal static class UiContentCompiler
             foreach (var name in allowed.Where(name => name != "path"))
                 record[name] = RequiredString(item, name, configPath + "#" + property, diagnostics);
             result.Add(new Resource(record, sourcePath, projectRelative,
-                Path.GetExtension(sourcePath).ToLowerInvariant(), hash));
+                Path.GetExtension(projectRelative).ToLowerInvariant(), hash, cooked));
         }
         return result;
     }
@@ -370,7 +399,8 @@ internal static class UiContentCompiler
                 var published = Path.Combine(staging, "resources",
                     resource.ProjectRelativePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(published)!);
-                File.Copy(resource.SourcePath, published);
+                if (resource.Cooked is { } cooked) File.WriteAllBytes(published, cooked);
+                else File.Copy(resource.SourcePath, published);
             }
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             Directory.Move(staging, destination);
@@ -387,9 +417,11 @@ internal static class UiContentCompiler
         }
     }
 
-    private static void ValidateStylesheetAuthority(IReadOnlyList<Resource> documents,
-        IReadOnlyList<Resource> styles, List<ProjectDiagnostic> diagnostics)
+    private static void ValidateResourceAuthority(IReadOnlyList<Resource> documents,
+        IReadOnlyList<Resource> styles, IReadOnlyList<Resource> images, List<ProjectDiagnostic> diagnostics)
     {
+        var textures = images.Select(image => Path.ChangeExtension(image.SourcePath, ".dds"))
+            .ToHashSet(StringComparer.Ordinal);
         var declared = styles.ToDictionary(
             item => Path.GetFullPath(item.SourcePath), item => item, StringComparer.Ordinal);
         var referenced = new HashSet<string>(StringComparer.Ordinal);
@@ -403,6 +435,14 @@ internal static class UiContentCompiler
                     diagnostics.Add(Error("UI.Source.InlineStyleForbidden",
                         document.ProjectRelativePath,
                         "Runtime RML must use verified external RCSS resources."));
+                foreach (var img in rml.Descendants().Where(item => item.Name.LocalName == "img"))
+                {
+                    var src = (string?)img.Attribute("src") ?? "";
+                    if (string.IsNullOrWhiteSpace(src) || Path.IsPathRooted(src) ||
+                        !textures.Contains(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(document.SourcePath)!, src))))
+                        diagnostics.Add(Error("UI.Source.ImageUndeclared", document.ProjectRelativePath,
+                            "An image source must point to a declared image's relative .dds path."));
+                }
                 foreach (var link in rml.Descendants()
                              .Where(item => item.Name.LocalName == "link" &&
                                  (string?)item.Attribute("type") == "text/rcss"))

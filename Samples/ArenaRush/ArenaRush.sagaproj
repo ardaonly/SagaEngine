@@ -61,6 +61,7 @@
     { "id": "arena-rush.main-menu.document", "kind": "rml", "path": "Content/UI/MainMenu/main-menu.rml" },
     { "id": "arena-rush.main-menu.styles", "kind": "rcss", "path": "Content/UI/MainMenu/main-menu.rcss" },
     { "id": "arena-rush.hud.document", "kind": "rml", "path": "Content/UI/HUD/hud.rml" },
+    { "id": "arena-rush.hud.energy", "kind": "image", "path": "Content/UI/HUD/energy.png" },
     { "id": "arena-rush.hud.styles", "kind": "rcss", "path": "Content/UI/HUD/hud.rcss" },
     { "id": "arena-rush.results.document", "kind": "rml", "path": "Content/UI/Results/results.rml" },
     { "id": "arena-rush.results.styles", "kind": "rcss", "path": "Content/UI/Results/results.rcss" },

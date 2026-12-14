@@ -118,6 +118,7 @@ public:
         request.verifiedResourcePaths = request.fontPaths;
         request.verifiedResourcePaths.emplace_back("/ui/swiss.rcss");
         request.verifiedResourcePaths.emplace_back("/ui/probe.rcss");
+        request.verifiedResourcePaths.emplace_back("/ui/pause.dds");
         if (!metrics_->Drawable()) return false;
         preview_.Refresh(*metrics_);
         request.viewport = preview_.viewport;

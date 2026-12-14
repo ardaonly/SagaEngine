@@ -2,6 +2,9 @@
 /// @file RmlUiRenderInterface.cpp
 
 #include "RmlUiRenderInterface.h"
+#include "SagaEngine/Resources/Formats/TextureImporter.h"
+
+#include <cstdio>
 
 #include <algorithm>
 #include <cstdint>
@@ -11,8 +14,10 @@ namespace SagaEngine::UI::Backends
 namespace SagaRender = ::SagaEngine::Render::Backend;
 
 void RmlUiRenderInterface::Configure(SagaRender::IRenderOverlaySubmission* submission,
-    UiViewport viewport) noexcept
+    UiViewport viewport, Rml::FileInterface* files, std::vector<UiDiagnostic>* diagnostics) noexcept
 {
+    files_ = files;
+    diagnostics_ = diagnostics;
     submission_ = submission;
     viewport_ = viewport;
 }
@@ -132,10 +137,41 @@ void RmlUiRenderInterface::ReleaseCompiledGeometry(Rml::CompiledGeometryHandle g
 bool RmlUiRenderInterface::LoadTexture(Rml::TextureHandle& textureHandle,
     Rml::Vector2i& textureDimensions, const Rml::String& source)
 {
-    (void)source;
     textureHandle = 0;
     textureDimensions = {0, 0};
-    return false;
+    if (!initialized_ || !submission_ || !files_ || source.empty()) return false;
+    const auto fail = [&](std::string message)
+    {
+        if (diagnostics_)
+            diagnostics_->push_back({UiDiagnosticCode::TextureLoadFailed,
+                UiDiagnosticSeverity::Error, std::move(message), source});
+        return false;
+    };
+
+    // RmlUi caches each resolved source. Use the same verified file interface as
+    // documents and styles, including virtual mounts and their independent cursors.
+    const auto handle = files_->Open(source);
+    if (!handle) return fail("Could not open UI texture.");
+    struct CloseFile
+    {
+        Rml::FileInterface& files;
+        Rml::FileHandle handle;
+        ~CloseFile() { files.Close(handle); }
+    } close{*files_, handle};
+    if (!files_->Seek(handle, 0, SEEK_END)) return fail("Could not seek UI texture.");
+    const auto size = files_->Tell(handle);
+    if (!size || size > 128u + 4096u * 4096u * 4u || !files_->Seek(handle, 0, SEEK_SET))
+        return fail("Invalid UI texture length.");
+    std::vector<std::uint8_t> bytes(size);
+    if (files_->Read(bytes.data(), size, handle) != size) return fail("Incomplete UI texture read.");
+    const auto imported = Resources::TextureImporter::ImportRgba8Dds(bytes, source);
+    if (!imported.success) return fail(imported.diagnostic);
+    const auto& image = imported.texture;
+    const Rml::Vector2i dimensions(static_cast<int>(image.width), static_cast<int>(image.height));
+    if (!GenerateTexture(textureHandle, image.mipData.front().data(), dimensions))
+        return fail("Could not upload UI texture.");
+    textureDimensions = dimensions;
+    return true;
 }
 
 bool RmlUiRenderInterface::GenerateTexture(Rml::TextureHandle& textureHandle,

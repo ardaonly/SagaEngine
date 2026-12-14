@@ -102,6 +102,8 @@ bool RuntimeUiSession::Initialize(
     }
     for (const auto& stylesheet : ui.stylesheets)
         request.verifiedResourcePaths.push_back(stylesheet.path);
+    for (const auto& image : ui.images)
+        request.verifiedResourcePaths.push_back(image.path);
     for (const auto& font : ui.fonts)
     {
         request.fontPaths.push_back(font.path);
