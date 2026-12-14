@@ -127,8 +127,11 @@ AffineTransform SceneEntityWorldTransform(const SceneDocument& document, std::st
         path.push_back(entity);
         entity = entity->parentEntityId ? document.FindEntity(*entity->parentEntityId) : nullptr;
     }
-    AffineTransform world;
-    for (auto it = path.rbegin(); it != path.rend(); ++it)
+    if (path.empty()) return {};
+    // Start at the root as the snapshot and ECS do. Composing it with identity
+    // can renormalize a rounded rotation only on this lookup path.
+    AffineTransform world = LocalTransform(*path.back());
+    for (auto it = path.rbegin() + 1; it != path.rend(); ++it)
         world = world.CombineWith(LocalTransform(**it));
     return world;
 }

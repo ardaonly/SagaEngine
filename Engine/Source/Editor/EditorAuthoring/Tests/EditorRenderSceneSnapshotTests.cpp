@@ -44,3 +44,17 @@ TEST(EditorRenderSceneSnapshotTests, ViewportAndSnapshotAgreeOnShear)
     EXPECT_NEAR(world.position.y, .70710678f, 1.e-5f);
     EXPECT_NEAR(world.TransformPoint({1,0,0}).y, 1.41421356f, 1.e-5f);
 }
+
+TEST(EditorRenderSceneSnapshotTests, RootLightLookupMatchesSnapshotWithRoundedRotation)
+{
+    SagaEditor::SceneDocument scene(TestSourceRoot() /
+        "Samples/EmptyProject/Scenes/Main.sagascene");
+    ASSERT_TRUE(scene.Load());
+    const auto snapshot = SagaEditor::BuildEditorRenderSceneSnapshot(scene);
+    ASSERT_TRUE(snapshot.Succeeded());
+    ASSERT_TRUE(snapshot.snapshot.directionalLight);
+    const auto light = SagaEditor::SceneEntityWorldTransform(scene, "sun");
+    EXPECT_EQ(light.rotation.Rotate({0,-1,0}), snapshot.snapshot.directionalLight->direction);
+    EXPECT_EQ(SagaEditor::SceneEntityWorldTransform(scene, "missing"),
+              SagaEngine::Math::AffineTransform{});
+}
