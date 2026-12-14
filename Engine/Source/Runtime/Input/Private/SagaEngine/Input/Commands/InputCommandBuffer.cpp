@@ -115,6 +115,15 @@ bool InputCommandBuffer::IsFull() const
     return (m_pending.size() + m_unacked.size()) >= kMaxUnackedCommands;
 }
 
+size_t InputCommandBuffer::CopyOutstanding(std::span<InputCommand, kMaxUnackedCommands> out) const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    size_t count = 0;
+    for (const auto& cmd : m_unacked) out[count++] = cmd;
+    for (const auto& cmd : m_pending) out[count++] = cmd;
+    return count;
+}
+
 void InputCommandBuffer::Reset()
 {
     std::lock_guard<std::mutex> lock(m_mutex);

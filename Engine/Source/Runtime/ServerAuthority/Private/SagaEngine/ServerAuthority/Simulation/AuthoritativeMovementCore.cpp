@@ -204,7 +204,8 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
 
             const Vector3 previous = actorIt->second.position;
             Vector3 nextVelocity{};
-            const Vector3 proposed = ComputeProposedPosition(actorIt->second, command, step, nextVelocity);
+            const Vector3 proposed = ProposeMovement(
+                m_Config, previous, actorIt->second.velocity, command, step, nextVelocity);
 
             AuthoritativeMovementResult result;
             result.clientId = clientId;
@@ -253,6 +254,7 @@ AuthoritativeMovementTickReport AuthoritativeMovementCore::Tick(std::uint64_t se
                     MarkDirtyLocked(entityId, report);
             }
 
+            result.finalVelocity = actorIt->second.velocity;
             report.results.push_back(result);
         }
     }
@@ -338,17 +340,18 @@ bool AuthoritativeMovementCore::IsInputWithinMagnitude(const InputCommand& comma
         magnitudeSquared <= maxMagnitude * maxMagnitude + (maxMagnitude == 1.f ? roundoff : 0.f);
 }
 
-Vector3 AuthoritativeMovementCore::ComputeProposedPosition(
-    const ActorState& actor, const InputCommand& command, float step, Vector3& nextVelocity) const noexcept
+Vector3 ProposeMovement(const AuthoritativeMovementCoreConfig& config,
+                        const Vector3& current, const Vector3& velocity,
+                        const InputCommand& command, float step, Vector3& nextVelocity) noexcept
 {
-    const auto& current = actor.position;
+    nextVelocity = {};
     if (!(step > 0.f) || !std::isfinite(step)) return current;
 
     const float squared = InputMagnitudeSquared(command);
     const float scale = squared <= 0.000001f ? 0.f : (squared > 1.f ? 1.f / std::sqrt(squared) : 1.f);
-    const float speed = m_Config.movementUnitsPerSecond;
+    const float speed = config.movementUnitsPerSecond;
     const float distance = speed * step;
-    if (m_Config.response == MovementResponse::Immediate)
+    if (config.response == MovementResponse::Immediate)
     {
         // Keep the original operation order for existing replay hashes.
         return {current.x + command.moveX * scale * distance,
@@ -358,18 +361,18 @@ Vector3 AuthoritativeMovementCore::ComputeProposedPosition(
 
     // Limit the vector change, not the two axes independently. A diagonal
     // start, turn or reversal consumes the same acceleration budget.
-    const float acceleration = m_Config.movementValidator.maxAcceleration;
+    const float acceleration = config.movementValidator.maxAcceleration;
     const float budget = std::isfinite(acceleration) && acceleration > 0.f ? acceleration * step : 0.f;
     const float targetX = command.moveX * scale * speed;
     const float targetZ = command.moveZ * scale * speed;
-    const float dx = targetX - actor.velocity.x;
-    const float dz = targetZ - actor.velocity.z;
+    const float dx = targetX - velocity.x;
+    const float dz = targetZ - velocity.z;
     const float delta = std::hypot(dx, dz);
     if (delta > budget)
     {
         const float fraction = budget / delta;
-        nextVelocity.x = actor.velocity.x + dx * fraction;
-        nextVelocity.z = actor.velocity.z + dz * fraction;
+        nextVelocity.x = velocity.x + dx * fraction;
+        nextVelocity.z = velocity.z + dz * fraction;
     }
     else
     {

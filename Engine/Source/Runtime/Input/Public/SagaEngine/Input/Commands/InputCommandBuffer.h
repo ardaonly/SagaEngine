@@ -88,6 +88,8 @@ public:
     [[nodiscard]] bool   IsFull()           const;
 
     /// Clear everything. Call on disconnect/reconnect.
+    // Sent but unconfirmed commands followed by unsent commands, under one lock.
+    [[nodiscard]] size_t CopyOutstanding(std::span<InputCommand, kMaxUnackedCommands> out) const;
     void Reset();
 
 private:

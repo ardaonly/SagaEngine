@@ -37,6 +37,14 @@ struct InputCommandLayout
     std::optional<DigitalMoveBinding> digitalMove = std::nullopt;
 };
 
+// Transport state after a validated step. The sequence identifies the local
+// command even if a delayed packet ran on a different server tick.
+struct ZoneMotionState
+{
+    std::array<float, 3> position{};
+    std::array<float, 3> velocity{};
+};
+
 // ZoneServer reads a length-prefixed frame. Replies share the same Packet
 // envelope as the handshake and replication updates on the return stream.
 struct ZoneInputFrames
@@ -49,6 +57,8 @@ struct ZoneInputFrames
                                             InputCommandSerializer::kWireSize + sizeof(uint64_t)>;
     static BoundCommand EncodeBound(const InputCommand& command, uint64_t generation) noexcept;
     static bool Decode(std::span<const uint8_t> payload, InputCommand& command, uint64_t& generation) noexcept;
+    static std::vector<uint8_t> AcknowledgeMotion(uint32_t sequence, uint32_t tick,
+                                                  uint64_t generation, const ZoneMotionState& state);
     static std::vector<uint8_t> Binding(uint64_t generation);
     static std::vector<uint8_t> Acknowledge(uint32_t sequence, uint32_t tick, uint64_t generation = 0);
 };
@@ -73,6 +83,7 @@ public:
     [[nodiscard]] bool ReceiveZoneBinding(const Networking::Packet& packet);
     [[nodiscard]] uint64_t ZoneGeneration() const noexcept { return generation_; }
     [[nodiscard]] bool ReceiveZoneAck(std::span<const uint8_t> frame);
+    [[nodiscard]] std::optional<ZoneMotionState> ReceiveMotionAck(const Networking::Packet& packet);
     [[nodiscard]] bool ReceiveAck(const Networking::Packet& packet);
     [[nodiscard]] const InputCommandBuffer& History() const noexcept { return history_; }
     [[nodiscard]] uint32_t LastAck() const noexcept { return lastAck_; }

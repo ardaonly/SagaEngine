@@ -653,8 +653,14 @@ ZoneServer::TickMovementAuthority(uint64_t tickIndex, double fixedDelta)
     {
         if (result.requestAck && m_networkRuntime->connectionManager)
         {
-            const auto ack = Input::ZoneInputFrames::Acknowledge(
-                static_cast<uint32_t>(result.inputSequence), static_cast<uint32_t>(tickIndex), result.inputGeneration);
+            const auto sequence = static_cast<uint32_t>(result.inputSequence);
+            const auto tick = static_cast<uint32_t>(tickIndex);
+            const auto& pos = result.finalPosition;
+            const auto& vel = result.finalVelocity;
+            const auto ack = m_config.sendMovementState && result.inputGeneration
+                ? Input::ZoneInputFrames::AcknowledgeMotion(sequence, tick, result.inputGeneration,
+                    {{pos.x, pos.y, pos.z}, {vel.x, vel.y, vel.z}})
+                : Input::ZoneInputFrames::Acknowledge(sequence, tick, result.inputGeneration);
             if (m_networkRuntime->connectionManager->SendToClient(result.clientId, ack.data(), ack.size()))
             {
                 m_stats.totalPacketsSent.fetch_add(1, std::memory_order_relaxed);

@@ -4,6 +4,7 @@
 #include "RuntimeScriptSession.h"
 
 #include <SagaEngine/ServerAuthority/ZoneServer.h>
+#include <SagaEngine/ServerAuthority/Simulation/MovementPrediction.h>
 #include <SagaEngine/Networking/Packet.h>
 #include <asio.hpp>
 #include <algorithm>
@@ -35,6 +36,7 @@ Authority::ZoneServerConfig LocalConfig()
     config.ioThreadCount = 1;
     config.maxClients = 1;
     config.tickRateHz = 60;
+    config.sendMovementState = true;
     return config;
 }
 
@@ -162,6 +164,13 @@ struct RuntimeZoneInput::Session
 {
     OutcomeTrace trace;
     Authority::ZoneServer server{LocalConfig()};
+    Authority::Simulation::MovementPrediction prediction{
+        [this] {
+            Authority::Simulation::AuthoritativeMovementCoreConfig config;
+            config.response = server.GetConfig().movementResponse;
+            config.movementValidator.maxAcceleration = server.GetConfig().movementAcceleration;
+            return config;
+        }(), 1.f / server.GetConfig().tickRateHz};
     asio::io_context io;
     Tcp::socket socket{io};
     std::thread worker;
@@ -316,6 +325,7 @@ bool RuntimeZoneInput::Prepare()
     }
     error_.clear();
     acknowledged_ = 0;
+    prediction_ = {};
     report_ = {};
     auto layout = Layout(input_.EffectiveMap());
     if (layout.move.empty() && !layout.digitalMove && layout.look.empty() && layout.buttons.empty())
@@ -396,6 +406,7 @@ bool RuntimeZoneInput::Replay(const std::filesystem::path& file, std::string exp
                     (offset != tape.Cursor() && !tape.Seek(offset)) ||
                     !input_.QueueReplayTick(tape, static_cast<std::uint32_t>(base + offset)))
                     return Fail("Could not queue replay command.");
+                Predict();
                 input_.FlushNetworkInput();
                 break;
             }
@@ -419,6 +430,15 @@ bool RuntimeZoneInput::Replay(const std::filesystem::path& file, std::string exp
     return true;
 }
 
+void RuntimeZoneInput::Predict()
+{
+    auto& prediction = session_->prediction;
+    prediction.Predict(*input_.CommandStream());
+    const auto& pos = prediction.Current().position;
+    prediction_ = {prediction.Sequence(), prediction.Confirmed(), prediction.Corrections(),
+                   prediction.Replayed(), pos.x, pos.y, pos.z};
+}
+
 bool RuntimeZoneInput::Pump()
 {
     if (!session_ || !input_.CommandStream()) return Fail("Local zone input disconnected.");
@@ -437,11 +457,12 @@ bool RuntimeZoneInput::Pump()
         }
         if (packet.GetType() != Net::PacketType::InputAck) continue;
         if (!input_.CommandStream()->History().GetUnackedCount() ||
-            !input_.ReceiveInputAck(packet.GetSerializedData()) ||
+            !input_.ReconcileMovement(session_->prediction, packet) ||
             input_.CommandStream()->LastAck() != acknowledged_ + 1)
             return Fail("Local zone input acknowledgement mismatch.");
         ++acknowledged_;
     }
+    if (prediction_.confirmed != acknowledged_) Predict();
     if (session_->failed) return Fail("Local zone transport failed.");
     return true;
 }
@@ -455,6 +476,7 @@ bool RuntimeZoneInput::Step(std::uint32_t localHz)
         return Fail("Local zone input clock or queue exhausted.");
     input_.StepNetworkInput(localHz, static_cast<std::uint32_t>(tick + 1));
     if (!input_.CommandStream() || session_->failed) return Fail("Local zone command submission failed.");
+    Predict();
     return true;
 }
 
@@ -470,6 +492,8 @@ bool RuntimeZoneInput::Drain()
         if (Clock::now() >= deadline) return Fail("Timed out waiting for local zone input.");
         std::this_thread::sleep_for(1ms);
     }
+    if (prediction_.confirmed != prediction_.sequence || prediction_.confirmed != acknowledged_)
+        return Fail("Local prediction did not converge on the last acknowledged command.");
     session_->Stop();
     return true;
 }

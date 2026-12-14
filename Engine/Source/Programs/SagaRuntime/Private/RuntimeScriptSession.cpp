@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "RuntimeScriptSession.h"
+#include <SagaEngine/ServerAuthority/Simulation/MovementPrediction.h>
 
 #include "RuntimeArtifactSession.h"
 #include "RuntimeScriptContracts.h"
@@ -253,6 +254,13 @@ bool RuntimeScriptInputPort::QueueReplayTick(SagaEngine::Input::InputReplay& rep
 void RuntimeScriptInputPort::FlushNetworkInput()
 {
     if (network_) network_->stream.FlushZone(network_->send);
+}
+
+bool RuntimeScriptInputPort::ReconcileMovement(
+    SagaEngine::ServerAuthority::Simulation::MovementPrediction& prediction,
+    const SagaEngine::Networking::Packet& packet)
+{
+    return network_ && prediction.Reconcile(network_->stream, packet);
 }
 
 bool RuntimeScriptInputPort::ReceiveInputAck(std::span<const std::uint8_t> frame)

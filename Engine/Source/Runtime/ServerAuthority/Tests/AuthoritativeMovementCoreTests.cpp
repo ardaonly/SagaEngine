@@ -3,6 +3,7 @@
 /// @brief Unit tests for the server-owned authoritative movement core.
 
 #include "SagaEngine/ServerAuthority/Simulation/AuthoritativeMovementCore.h"
+#include "SagaEngine/ServerAuthority/Simulation/MovementPrediction.h"
 
 #include <gtest/gtest.h>
 
@@ -511,4 +512,146 @@ TEST(AuthoritativeMovementCoreTests, RegistrationRetriesAndConflictsPreserveMoti
     const auto switched = core.Tick(3, .25f);
     ASSERT_EQ(switched.results.size(), 1u);
     ExpectPosition(switched.results[0].finalPosition, .25f, 0, 0);
+}
+
+namespace
+{
+namespace NetInput = SagaEngine::Input;
+using SagaEngine::Networking::Packet;
+using SagaEngine::ServerAuthority::Simulation::MovementPrediction;
+
+class MovementPredictionTests : public testing::Test
+{
+protected:
+    NetInput::InputActionSet actions;
+    NetInput::InputCommandStream stream;
+    static constexpr uint64_t generation = 0x123456789abcdef0ULL;
+
+    static Packet Decode(const std::vector<uint8_t>& bytes)
+    {
+        Packet packet;
+        EXPECT_TRUE(Packet::Deserialize(bytes.data(), bytes.size(), packet));
+        return packet;
+    }
+
+    void SetUp() override
+    {
+        using namespace NetInput;
+        ASSERT_TRUE(actions.BindAxis("Move", ActionValueType::Axis2D,
+            *ParseAxisBinding(ActionValueType::Axis2D, "Keyboard", "D", "PositiveX")));
+        ASSERT_TRUE(stream.Configure(actions, {"Move", "", {}}));
+        ASSERT_TRUE(stream.ReceiveZoneBinding(Decode(ZoneInputFrames::Binding(generation))));
+        RawInputFrame raw;
+        raw.keys = {{KeyCode::D, true}};
+        actions.Advance(raw);
+        stream.Sample(actions);
+    }
+
+    void Queue(uint32_t tick)
+    {
+        ASSERT_EQ(stream.QueueTick(tick, tick * 100), NetInput::QueueInputResult::Queued);
+    }
+    static Packet Ack(uint32_t sequence, uint32_t serverTick, float x, float vx = 0,
+                      uint64_t binding = generation)
+    {
+        return Decode(NetInput::ZoneInputFrames::AcknowledgeMotion(
+            sequence, serverTick, binding, {{x, 0, 0}, {vx, 0, 0}}));
+    }
+};
+}
+
+TEST_F(MovementPredictionTests, DelayedCorrectionReplaysSentAndBlockedCommandsOnlyOnce)
+{
+    MovementPrediction prediction(DefaultConfig(), .25f);
+    Queue(10);
+    Queue(11);
+    Queue(12);
+    unsigned sent = 0;
+    ASSERT_EQ(stream.FlushZone([&](auto) { return ++sent < 3; }), 2u);
+    prediction.Predict(stream);
+    prediction.Predict(stream);
+    EXPECT_EQ(prediction.Sequence(), 3u);
+    ExpectPosition(prediction.Current().position, 4.5f, 0, 0);
+    const auto first = Ack(1, 40, 5);
+    ASSERT_TRUE(prediction.Reconcile(stream, first));
+    ExpectPosition(prediction.Current().position, 8, 0, 0);
+    EXPECT_EQ(prediction.Current().tick, 12u);
+    EXPECT_EQ(prediction.Corrections(), 1u);
+    EXPECT_EQ(prediction.Replayed(), 2u);
+    EXPECT_EQ(stream.History().GetUnackedCount(), 1u);
+    EXPECT_EQ(stream.History().GetPendingCount(), 1u);
+    EXPECT_FALSE(prediction.Reconcile(stream, first));
+    EXPECT_FALSE(prediction.Reconcile(stream, Ack(2, 39, 100)));
+    ASSERT_TRUE(prediction.Reconcile(stream, Ack(2, 41, 6.5f)));
+    EXPECT_EQ(prediction.Corrections(), 1u);
+    ExpectPosition(prediction.Current().position, 8, 0, 0);
+    ASSERT_EQ(stream.FlushZone([](auto) { return true; }), 1u);
+    ASSERT_TRUE(prediction.Reconcile(stream, Ack(3, 42, 8)));
+    EXPECT_EQ(prediction.Confirmed(), 3u);
+    EXPECT_EQ(prediction.Replayed(), 2u);
+}
+
+TEST_F(MovementPredictionTests, VelocityAloneCanInvalidateFutureMotionAndAGapStopsAcceleration)
+{
+    auto config = DefaultConfig();
+    config.response = MovementResponse::AccelerationLimited;
+    config.movementValidator.maxAcceleration = 4.f;
+    MovementPrediction prediction(config, .25f);
+    Queue(1);
+    Queue(2);
+    ASSERT_EQ(stream.FlushZone([](auto) { return true; }), 2u);
+    prediction.Predict(stream);
+    ExpectPosition(prediction.Current().position, .75f, 0, 0);
+    ASSERT_TRUE(prediction.Reconcile(stream, Ack(1, 7, .25f, 0)));
+    ExpectPosition(prediction.Current().position, .5f, 0, 0);
+    EXPECT_EQ(prediction.Replayed(), 1u);
+    Queue(5);
+    prediction.Predict(stream);
+    ExpectPosition(prediction.Current().position, .75f, 0, 0);
+    EXPECT_FLOAT_EQ(prediction.Current().velocity.x, 1.f);
+}
+
+TEST_F(MovementPredictionTests, InvalidFramesDoNotRetireCommandsOrContaminateTheNextActor)
+{
+    using NetInput::ZoneInputFrames;
+    MovementPrediction prediction(DefaultConfig(), .25f);
+    Queue(1);
+    ASSERT_EQ(stream.FlushZone([](auto) { return true; }), 1u);
+    prediction.Predict(stream);
+    EXPECT_FALSE(prediction.Reconcile(stream, Ack(1, 1, std::numeric_limits<float>::quiet_NaN())));
+    EXPECT_FALSE(prediction.Reconcile(stream, Ack(1, 1, 0, std::numeric_limits<float>::infinity())));
+    EXPECT_FALSE(prediction.Reconcile(stream, Ack(1, 1, 0, 0, generation - 1)));
+    EXPECT_FALSE(prediction.Reconcile(stream, Ack(2, 1, 0)));
+    EXPECT_FALSE(prediction.Reconcile(stream, Decode(ZoneInputFrames::Acknowledge(1, 1, generation))));
+    auto extra = Ack(1, 1, 0);
+    ASSERT_TRUE(extra.Write(uint8_t{1}));
+    EXPECT_FALSE(prediction.Reconcile(stream, extra));
+    EXPECT_EQ(stream.LastAck(), 0u);
+    EXPECT_EQ(stream.History().GetUnackedCount(), 1u);
+    ExpectPosition(prediction.Current().position, 1.5f, 0, 0);
+
+    ASSERT_TRUE(stream.ReceiveZoneBinding(Decode(ZoneInputFrames::Binding(generation + 1))));
+    Queue(2);
+    ASSERT_EQ(stream.FlushZone([](auto) { return true; }), 1u);
+    prediction.Predict(stream);
+    EXPECT_FALSE(prediction.Reconcile(stream, Ack(1, 2, 99)));
+    ExpectPosition(prediction.Current().position, 0, 0, 0);
+    ASSERT_TRUE(prediction.Reconcile(stream, Ack(2, 3, 7, 0, generation + 1)));
+    ExpectPosition(prediction.Current().position, 7, 0, 0);
+    EXPECT_EQ(prediction.Replayed(), 0u);
+}
+
+TEST_F(MovementPredictionTests, FullHistoryCumulativeAckWithSparseTicksKeepsTheEntireSuffix)
+{
+    MovementPrediction prediction(DefaultConfig(), .25f);
+    for (uint32_t n = 1; n <= NetInput::kMaxUnackedCommands; ++n) Queue(256 * n);
+    ASSERT_TRUE(stream.History().IsFull());
+    ASSERT_EQ(stream.FlushZone([](auto) { return true; }), NetInput::kMaxUnackedCommands);
+    prediction.Predict(stream);
+    ASSERT_TRUE(prediction.Reconcile(stream, Ack(200, 70000, 300.5f)));
+    EXPECT_EQ(prediction.Replayed(), 56u);
+    ExpectPosition(prediction.Current().position, 384.5f, 0, 0);
+    ASSERT_TRUE(prediction.Reconcile(stream, Ack(256, 70100, 384.5f)));
+    EXPECT_EQ(prediction.Corrections(), 1u);
+    EXPECT_EQ(stream.History().GetUnackedCount(), 0u);
 }

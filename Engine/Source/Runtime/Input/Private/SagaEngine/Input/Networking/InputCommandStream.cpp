@@ -98,6 +98,61 @@ std::vector<uint8_t> ZoneInputFrames::Acknowledge(uint32_t sequence, uint32_t ti
     return packet.GetSerializedData();
 }
 
+namespace
+{
+// Six little-endian IEEE-754 words appended to a generation-bound ACK.
+using MotionBytes = std::array<uint8_t, 24>;
+static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+}
+
+std::vector<uint8_t> ZoneInputFrames::AcknowledgeMotion(
+    uint32_t sequence, uint32_t tick, uint64_t generation, const ZoneMotionState& state)
+{
+    if (!generation) return {};
+    auto packet = InputPacketHandler::MakeAck(sequence, tick);
+    MotionBytes bytes{};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        Write32(bytes.data() + 4 * i, std::bit_cast<uint32_t>(state.position[i]));
+        Write32(bytes.data() + 12 + 4 * i, std::bit_cast<uint32_t>(state.velocity[i]));
+    }
+    packet.Write(EncodeGeneration(generation));
+    packet.Write(bytes);
+    return packet.GetSerializedData();
+}
+
+std::optional<ZoneMotionState> InputCommandStream::ReceiveMotionAck(const Networking::Packet& packet)
+{
+    if (!generation_ || !packet.IsValid() || packet.GetType() != Networking::PacketType::InputAck ||
+        packet.GetPayloadSize() != sizeof(InputAckPayload) + sizeof(GenerationBytes) + sizeof(MotionBytes))
+        return std::nullopt;
+
+    InputAckPayload ack{};
+    GenerationBytes binding{};
+    MotionBytes bytes{};
+    size_t offset = 0;
+    if (!packet.Read(ack, offset) || !packet.Read(binding, offset) ||
+        DecodeGeneration(binding.data()) != generation_ || !packet.Read(bytes, offset))
+        return std::nullopt;
+
+    const auto readFloat = [&](size_t index) {
+        uint32_t word = 0;
+        for (unsigned i = 0; i < 4; ++i)
+            word |= uint32_t{bytes[index + i]} << (8 * i);
+        return std::bit_cast<float>(word);
+    };
+    ZoneMotionState state;
+    for (size_t i = 0; i < 3; ++i)
+    {
+        state.position[i] = readFloat(4 * i);
+        state.velocity[i] = readFloat(12 + 4 * i);
+        if (!std::isfinite(state.position[i]) || !std::isfinite(state.velocity[i])) return std::nullopt;
+    }
+    // Never retire history until the entire authoritative sample is valid.
+    if (!Acknowledge(ack.lastProcessedSequence, ack.serverTick)) return std::nullopt;
+    return state;
+}
+
 bool InputCommandStream::Configure(const InputActionSet& actions, InputCommandLayout layout)
 {
     if (history_.GetPendingCount() || history_.GetUnackedCount()) return false;

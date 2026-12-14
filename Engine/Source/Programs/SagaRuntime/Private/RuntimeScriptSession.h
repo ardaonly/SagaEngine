@@ -31,6 +31,7 @@
 #include <vector>
 
 namespace SagaEngine::Scripting { class CSharpBehaviorBackend; }
+namespace SagaEngine::ServerAuthority::Simulation { class MovementPrediction; }
 
 namespace SagaRuntimeApp
 {
@@ -145,6 +146,8 @@ public:
     void FlushNetworkInput();
     [[nodiscard]] bool ReceiveInputBinding(const SagaEngine::Networking::Packet& packet)
     { return network_ && network_->stream.ReceiveZoneBinding(packet); }
+    [[nodiscard]] bool ReconcileMovement(SagaEngine::ServerAuthority::Simulation::MovementPrediction& prediction,
+                                         const SagaEngine::Networking::Packet& packet);
     [[nodiscard]] bool ReceiveInputAck(std::span<const std::uint8_t> frame);
     [[nodiscard]] const SagaEngine::Input::InputCommandStream* CommandStream() const noexcept
     { return network_ ? &network_->stream : nullptr; }

@@ -92,6 +92,7 @@ struct ZoneServerConfig
     Simulation::MovementResponse movementResponse{Simulation::MovementResponse::Immediate};
     float movementAcceleration{40.0f}; ///< Horizontal units/s^2 for acceleration-limited movement.
     bool requireInputBinding{true}; ///< Disable only for peers using the legacy command and ACK format.
+    bool sendMovementState{false}; ///< Include authoritative motion in bound input ACKs.
 };
 
 // ─── ZoneServerStats ──────────────────────────────────────────────────────────

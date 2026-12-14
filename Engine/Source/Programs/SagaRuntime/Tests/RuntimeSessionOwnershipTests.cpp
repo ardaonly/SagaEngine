@@ -1038,12 +1038,22 @@ TEST(RuntimeInputProfileTests, LocalZoneReplaysFourDirectionMapsWithoutAnAxisAct
     raw.keys = {{KeyCode::W, true}, {KeyCode::D, true}};
     port.Poll(raw, false, "");
     ASSERT_TRUE(zone.Step(60));
+    EXPECT_EQ(zone.Acknowledged(), 0u);
+    EXPECT_EQ(zone.Prediction().sequence, 1u);
+    EXPECT_NEAR(zone.Prediction().x, .07071f, .00001f);
+    EXPECT_NEAR(zone.Prediction().z, .07071f, .00001f);
     port.Poll({}, true, "");
     ASSERT_TRUE(zone.Step(60));
     ASSERT_TRUE(zone.Finish()) << zone.Error();
     EXPECT_NEAR(zone.Report().x, 0.07071f, 0.00001f);
     EXPECT_NEAR(zone.Report().z, 0.07071f, 0.00001f);
+    EXPECT_EQ(zone.Prediction().confirmed, 2u);
+    EXPECT_FLOAT_EQ(zone.Prediction().x, zone.Report().x);
+    EXPECT_FLOAT_EQ(zone.Prediction().z, zone.Report().z);
     ASSERT_TRUE(zone.Replay(file, zone.Report().hash)) << zone.Error();
+    EXPECT_EQ(zone.Prediction().confirmed, 2u);
+    EXPECT_EQ(zone.Prediction().corrections, 0u);
+    EXPECT_FLOAT_EQ(zone.Prediction().x, zone.Report().x);
     EXPECT_EQ(zone.Acknowledged(), 2u);
 }
 

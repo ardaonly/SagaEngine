@@ -36,6 +36,11 @@ struct AuthoritativeMovementCoreConfig
     MovementResponse          response{MovementResponse::Immediate};
 };
 
+/// Shared intent integration. Only the authority may validate or commit this proposal.
+[[nodiscard]] Vector3 ProposeMovement(const AuthoritativeMovementCoreConfig& config,
+                                      const Vector3& position, const Vector3& velocity,
+                                      const InputCommand& command, float step, Vector3& nextVelocity) noexcept;
+
 /// High-level decision emitted by AuthoritativeMovementCore.
 enum class AuthoritativeMovementDecision : std::uint8_t
 {
@@ -69,6 +74,7 @@ struct AuthoritativeMovementResult
     float                         lookPitch{0.f};
     bool                          requestAck{false};
     std::uint64_t                 inputGeneration{0};
+    Vector3                       finalVelocity{};
 };
 
 /// Per-tick output in the exact order commands were evaluated.
@@ -137,8 +143,6 @@ private:
 
     [[nodiscard]] bool IsInputFinite(const InputCommand& command) const noexcept;
     [[nodiscard]] bool IsInputWithinMagnitude(const InputCommand& command) const noexcept;
-    [[nodiscard]] Vector3 ComputeProposedPosition(const ActorState& actor, const InputCommand& command,
-                                                   float step, Vector3& nextVelocity) const noexcept;
     void MarkDirtyLocked(EntityId entityId, AuthoritativeMovementTickReport& report);
 
     AuthoritativeMovementCoreConfig m_Config;

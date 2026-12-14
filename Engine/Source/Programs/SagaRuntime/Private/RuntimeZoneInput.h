@@ -22,6 +22,15 @@ struct ZoneInputDifference
     double actual = 0;
 };
 
+struct ZonePredictionReport
+{
+    std::uint32_t sequence = 0;
+    std::uint32_t confirmed = 0;
+    std::uint32_t corrections = 0;
+    std::uint64_t replayed = 0;
+    float x = 0, y = 0, z = 0;
+};
+
 struct ZoneInputReport
 {
     std::uint32_t commands = 0;
@@ -43,6 +52,7 @@ public:
     [[nodiscard]] bool Replay(const std::filesystem::path& file, std::string expected = {},
                               const InputBaselineOptions& baseline = {});
     [[nodiscard]] const ZoneInputReport& Report() const noexcept { return report_; }
+    [[nodiscard]] const ZonePredictionReport& Prediction() const noexcept { return prediction_; }
     [[nodiscard]] bool Step(std::uint32_t localHz);
     [[nodiscard]] bool Finish();
     [[nodiscard]] const std::string& Error() const noexcept { return error_; }
@@ -55,6 +65,8 @@ private:
     bool Open();
     bool Drain();
     bool Pump();
+    void Predict();
+    ZonePredictionReport prediction_;
     ZoneInputReport report_;
     RuntimeScriptInputPort& input_;
     std::unique_ptr<Session> session_;

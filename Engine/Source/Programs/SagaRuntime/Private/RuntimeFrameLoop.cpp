@@ -19,12 +19,14 @@ namespace Play = SagaRuntime::Play;
 
 namespace
 {
-void PrintZoneReport(const ZoneInputReport& report, bool matched)
+void PrintZoneReport(const ZoneInputReport& report, const ZonePredictionReport& prediction, bool matched)
 {
     nlohmann::json result = {
         {"type", "zone-input"}, {"hash", report.hash}, {"ok", matched},
         {"commands", report.commands}, {"ticks", report.ticks}, {"clamped", report.clamped},
-        {"position", {report.x, report.y, report.z}}
+        {"position", {report.x, report.y, report.z}},
+        {"prediction", {{"confirmed", prediction.confirmed}, {"corrections", prediction.corrections},
+                        {"replayed", prediction.replayed}, {"position", {prediction.x, prediction.y, prediction.z}}}}
     };
     if (report.difference)
     {
@@ -42,7 +44,7 @@ RuntimeHostResult VerifyInput(const Play::RuntimeInputMapArtifact& map, const Ru
         return {false, 1, "Runtime.Input.BindingInvalid", "Cannot configure replay bindings."};
     RuntimeZoneInput zone(port);
     const bool matched = zone.Replay(options.replay, options.expectedHash, options.baseline);
-    if (!zone.Report().hash.empty() || zone.Report().difference) PrintZoneReport(zone.Report(), matched);
+    if (!zone.Report().hash.empty() || zone.Report().difference) PrintZoneReport(zone.Report(), zone.Prediction(), matched);
     if (!matched) return {false, 1, "Runtime.Input.ReplayFailed", zone.Error()};
     return {true, 0, {}, {}};
 }
@@ -162,7 +164,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     if (failure) return fail(*failure);
     if (inputOptions.localZone && !zone.Finish())
         return fail({"Runtime.Input.ZoneFinishFailed", zone.Error(), "InputFailure"});
-    if (!inputOptions.recording.empty()) PrintZoneReport(zone.Report(), true);
+    if (!inputOptions.recording.empty()) PrintZoneReport(zone.Report(), zone.Prediction(), true);
     if (auto error = scripts.Stop()) return fail(*error);
 
     return FinishRuntimePlay(result, diagnostics, artifacts, proof,

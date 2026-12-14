@@ -104,6 +104,7 @@ public:
     /// Call this after building the InputCommand, before sending to network.
     void ApplyLocalCommand(const InputCommand& cmd, const WorldState& stateBefore)
     {
+        if (m_confirmed && cmd.simulationTick <= *m_confirmed) return;
         const WorldState stateAfter = m_config.simulate(stateBefore, cmd);
 
         auto& slot = SnapshotSlot(cmd.simulationTick);
@@ -122,11 +123,12 @@ public:
     {
         bool      corrected = false;          ///< true if a divergence was found
         uint32_t  divergedAtTick = 0;
-        WorldState correctedState;
+        WorldState correctedState{};
+        std::size_t replayed = 0;
     };
 
     /// Called when server sends authoritative state for a confirmed tick.
-    /// @param serverTick       The tick the server has simulated through
+    /// @param serverTick       Confirmed tick in the command timeline, not packet arrival time.
     /// @param authState        Server-authoritative world state at serverTick
     /// @param unackedCommands  Commands after serverTick still to re-apply
     ReconcileResult Reconcile(
@@ -135,38 +137,34 @@ public:
         std::span<const InputCommand> unackedCommands)
     {
         ReconcileResult result;
-        result.correctedState = authState;
+        result.correctedState = m_currentPredictedState;
+        // A confirmation stays retired even when a sparse tick reuses its slot.
+        if (m_confirmed && serverTick <= *m_confirmed) return result;
 
-        // Check divergence
-        const auto& snapshot = SnapshotSlot(serverTick);
-        if (snapshot.valid && snapshot.tick == serverTick)
-        {
-            if (m_config.statesEqual(snapshot.state, authState))
-            {
-                // No divergence — prediction was correct
-                return result;
-            }
-        }
+        auto& anchor = SnapshotSlot(serverTick);
+        const bool known = anchor.valid && anchor.tick == serverTick;
+        const bool matched = known && m_config.statesEqual(anchor.state, authState);
+        if (!known) anchor.command = {};
+        anchor.tick = serverTick;
+        anchor.state = authState;
+        anchor.valid = true;
+        m_confirmed = serverTick;
+        if (matched) return result;
 
-        // Diverged: replay from server tick forward
-        result.corrected      = true;
+        result.corrected = true;
         result.divergedAtTick = serverTick;
-
-        WorldState state = authState;
+        // Only the supplied outstanding commands may rebuild the discarded future.
+        for (auto& slot : m_snapshots)
+            if (slot.valid && slot.tick > serverTick) slot.valid = false;
+        m_currentPredictedState = authState;
+        m_latestPredictedTick = serverTick;
         for (const auto& cmd : unackedCommands)
         {
-            if (cmd.simulationTick <= serverTick) continue;
-            state = m_config.simulate(state, cmd);
-
-            auto& slot = SnapshotSlot(cmd.simulationTick);
-            slot.tick    = cmd.simulationTick;
-            slot.valid   = true;
-            slot.state   = state;
-            slot.command = cmd;
+            if (cmd.simulationTick <= m_latestPredictedTick) continue;
+            ApplyLocalCommand(cmd, m_currentPredictedState);
+            ++result.replayed;
         }
-
-        m_currentPredictedState = state;
-        result.correctedState   = state;
+        result.correctedState = m_currentPredictedState;
         return result;
     }
 
@@ -193,6 +191,8 @@ public:
     {
         for (auto& s : m_snapshots) s.valid = false;
         m_latestPredictedTick = 0;
+        m_confirmed.reset();
+        m_currentPredictedState = WorldState{};
     }
 
 private:
@@ -211,6 +211,7 @@ private:
     Config          m_config;
     SnapshotArray   m_snapshots{};
     WorldState      m_currentPredictedState{};
+    std::optional<uint32_t> m_confirmed;
     uint32_t        m_latestPredictedTick = 0;
 };
 

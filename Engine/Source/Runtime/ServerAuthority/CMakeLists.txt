@@ -31,6 +31,7 @@ saga_add_runtime_module(ServerAuthority
         Public/SagaEngine/ServerAuthority/Simulation/AuthoritativeMovementCore.h
         Public/SagaEngine/ServerAuthority/Simulation/AuthoritativeMovementInputAdapter.h
         Public/SagaEngine/ServerAuthority/Simulation/InputCommandQueue.h
+        Public/SagaEngine/ServerAuthority/Simulation/MovementPrediction.h
         Public/SagaEngine/ServerAuthority/Simulation/MovementValidator.h
         Public/SagaEngine/ServerAuthority/ZoneServer.h
         Public/SagaEngine/ServerAuthority/ZoneTransferProtocol.h

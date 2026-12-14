@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Input/Networking/InputCommandStream.h"
+#include "SagaEngine/Input/Networking/ClientPrediction.h"
 #include "SagaEngine/Input/Networking/InputPacketHandler.h"
 #include "SagaEngine/Networking/ReliableChannel.h"
 
@@ -378,5 +379,50 @@ TEST_F(InputCommandStreamTests, NewBindingDuringSendCannotRetagTheRestOfTheBatch
     ASSERT_EQ(stream.QueueTick(3, 30), QueueInputResult::Queued);
     ASSERT_EQ(stream.FlushZone([](auto) { return true; }), 1u);
     EXPECT_TRUE(stream.ReceiveZoneAck(ZoneInputFrames::Acknowledge(3, 3, 2)));
+}
+
+TEST(ClientPredictionTests, CorrectionReplacesAnchorAndReplaysEachLaterCommandOnce)
+{
+    int simulated = 0;
+    ClientPrediction<int> client({[&](int x, const InputCommand&) { ++simulated; return x + 1; },
+                                  std::equal_to<int>{}});
+    const auto a = MakeInputCommand(1, 10, 100);
+    const auto b = MakeInputCommand(2, 11, 110);
+    client.ApplyLocalCommand(a, 0);
+    client.ApplyLocalCommand(b, 1);
+    const std::array pending{b};
+    EXPECT_TRUE(client.Reconcile(10, 5, pending).corrected);
+    EXPECT_EQ(client.GetSnapshotAt(10), 5);
+    EXPECT_EQ(client.GetSnapshotAt(11), 6);
+    EXPECT_EQ(client.GetPredictedState(), 6);
+    EXPECT_FALSE(client.Reconcile(10, 5, pending).corrected);
+    EXPECT_EQ(simulated, 3);
+    EXPECT_EQ(client.GetLatestPredictedTick(), 11u);
+    EXPECT_TRUE(client.Reconcile(11, 7, {}).corrected);
+    EXPECT_FALSE(client.Reconcile(10, 5, pending).corrected);
+    EXPECT_EQ(client.GetPredictedState(), 7);
+    EXPECT_EQ(simulated, 3);
+    client.Reset();
+    EXPECT_EQ(client.GetLatestPredictedTick(), 0u);
+    EXPECT_EQ(client.GetPredictedState(), 0);
+    EXPECT_FALSE(client.GetSnapshotAt(11));
+}
+
+TEST(ClientPredictionTests, SparseTicksAndRingReuseCannotReviveRetiredHistory)
+{
+    ClientPrediction<int> client({[](int x, const InputCommand&) { return x + 1; },
+                                  std::equal_to<int>{}});
+    const auto a = MakeInputCommand(1, 100, 1);
+    const auto b = MakeInputCommand(2, 356, 2);
+    client.ApplyLocalCommand(a, 0);
+    client.ApplyLocalCommand(b, 1);
+    const std::array pending{b};
+    EXPECT_TRUE(client.Reconcile(100, 5, pending).corrected);
+    EXPECT_EQ(client.GetSnapshotAt(356), 6);
+    EXPECT_FALSE(client.Reconcile(100, 5, pending).corrected);
+    EXPECT_TRUE(client.Reconcile(400, 8, {}).corrected);
+    EXPECT_EQ(client.GetLatestPredictedTick(), 400u);
+    EXPECT_EQ(client.GetSnapshotAt(400), 8);
+    EXPECT_EQ(client.GetPredictedState(), 8);
 }
 } // namespace

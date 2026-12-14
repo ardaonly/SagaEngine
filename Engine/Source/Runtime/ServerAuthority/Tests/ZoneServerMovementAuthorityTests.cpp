@@ -3,6 +3,7 @@
 /// @brief Tests for ZoneServer authoritative movement intake wiring.
 
 #include "SagaEngine/ServerAuthority/ZoneServer.h"
+#include "SagaEngine/ServerAuthority/Simulation/MovementPrediction.h"
 
 #include "SagaEngine/Input/Commands/InputCommandSerializer.h"
 
@@ -446,7 +447,7 @@ TEST(ZoneServerMovementAuthorityTests, BurstCannotMultiplyDistanceInOneStep)
     ExpectPosition(report.results.front().finalPosition, 6.f, 0.f, 0.f);
 }
 
-static void ExerciseZoneInputConnection(bool bound)
+static void ExerciseZoneInputConnection(bool bound, bool motion = false)
 {
     using namespace SagaEngine::Input;
     using namespace SagaEngine::Networking;
@@ -454,6 +455,7 @@ static void ExerciseZoneInputConnection(bool bound)
     auto config = TestConfig();
     config.ioThreadCount = 1;
     config.requireInputBinding = bound;
+    config.sendMovementState = motion;
     ZoneServer server(config);
     ASSERT_TRUE(server.Initialize());
     asio::io_context context;
@@ -523,6 +525,38 @@ static void ExerciseZoneInputConnection(bool bound)
     stream.Sample(actions);
     const auto target = static_cast<uint32_t>(server.GetStats().totalTicksProcessed.load() + 2);
     ASSERT_EQ(stream.QueueTick(target, 100), QueueInputResult::Queued);
+    if (motion)
+    {
+        // A bad spawn estimate and a second command already in flight. The
+        // first TCP correction must preserve that command without resending it.
+        SagaEngine::ServerAuthority::Simulation::MovementPrediction prediction({}, 1.f / config.tickRateHz);
+        prediction.Reset(stream.ZoneGeneration(), {10, 0, 0});
+        ASSERT_EQ(stream.QueueTick(target + 1, 200), QueueInputResult::Queued);
+        prediction.Predict(stream);
+        EXPECT_NEAR(prediction.Current().position.x, 10.f + 12.f / config.tickRateHz, 1e-5f);
+        ASSERT_EQ(stream.FlushZone([&](auto frame) {
+            return asio::write(client, asio::buffer(frame.data(), frame.size())) == frame.size();
+        }), 2u);
+        for (uint32_t n = 1; n <= 2; ++n)
+        {
+            Packet packet;
+            do
+            {
+                ASSERT_TRUE(receive(bytes));
+                ASSERT_TRUE(Packet::Deserialize(bytes.data(), bytes.size(), packet));
+            } while (packet.GetType() != PacketType::InputAck);
+            ASSERT_TRUE(prediction.Reconcile(stream, packet));
+            EXPECT_EQ(prediction.Confirmed(), n);
+            EXPECT_EQ(prediction.Corrections(), 1u);
+            EXPECT_EQ(prediction.Replayed(), 1u);
+            EXPECT_NEAR(prediction.Current().position.x, 12.f / config.tickRateHz, 1e-5f);
+        }
+        const auto actual = server.GetControlledActorPositionForTesting(kEntity);
+        ASSERT_TRUE(actual);
+        EXPECT_FLOAT_EQ(actual->x, prediction.Current().position.x);
+        EXPECT_EQ(stream.History().GetUnackedCount(), 0u);
+        return;
+    }
     ASSERT_EQ(stream.FlushZone([&](auto frame) {
         return asio::write(client, asio::buffer(frame.data(), frame.size())) == frame.size();
     }), 1u);
@@ -570,6 +604,11 @@ static void ExerciseZoneInputConnection(bool bound)
 TEST(ZoneServerMovementAuthorityTests, TcpLoopbackAcknowledgesProcessedInputOnTheOwningConnection)
 {
     ExerciseZoneInputConnection(false);
+}
+
+TEST(ZoneServerMovementAuthorityTests, TcpMotionAckCorrectsSpawnAndReplaysOutstandingMovement)
+{
+    ExerciseZoneInputConnection(true, true);
 }
 
 TEST(ZoneServerMovementAuthorityTests, TcpHandoffRejectsDelayedAndUntaggedInputBeforeValidCommand)
