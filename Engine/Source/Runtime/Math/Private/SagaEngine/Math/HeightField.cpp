@@ -32,6 +32,37 @@ std::size_t Cell(const std::vector<float>& axis, double p) noexcept
     const auto it = std::upper_bound(axis.begin()+1,axis.end()-1,p);
     return std::size_t(it-axis.begin()-1);
 }
+
+// Both ray and foot sweeps walk only crossed cells, in travel order.
+template<class Visitor>
+void VisitCells(const std::vector<float>& xs, const std::vector<float>& zs,
+                Vec3d o, Vec3d d, double entry, double exit, Visitor visit) noexcept
+{
+    auto i = Cell(xs,o.x+entry*d.x), j = Cell(zs,o.z+entry*d.z);
+    // Recompute boundary times from the original ray to avoid accumulated
+    // drift and account for non-uniform rounding of local float vertices.
+    const auto next = [](const auto& axis, std::size_t k, double p, double dir) {
+        return dir == 0 ? std::numeric_limits<double>::infinity() : (axis[k+(dir>0)]-p)/dir;
+    };
+    for (;;)
+    {
+        const double tx = next(xs,i,o.x,d.x), tz = next(zs,j,o.z,d.z);
+        const double crossing = std::min(tx,tz);
+        if (visit(i,j,entry,std::min(crossing,exit))) break;
+        entry = std::max(entry,crossing);
+        if (!std::isfinite(crossing) || crossing > exit) break;
+        if (tx <= tz)
+        {
+            if (d.x > 0 ? i+2 == xs.size() : i == 0) break;
+            if (d.x > 0) ++i; else --i;
+        }
+        if (tz <= tx)
+        {
+            if (d.z > 0 ? j+2 == zs.size() : j == 0) break;
+            if (d.z > 0) ++j; else --j;
+        }
+    }
+}
 } // namespace
 
 std::optional<HeightField> HeightField::FromHeights(const TerrainGrid& grid,
@@ -83,17 +114,73 @@ TerrainSample HeightField::Face(std::size_t x, std::size_t z, bool second,
     return {float(height),{float(nx/len),float(1/len),float(nz/len)},2*(z*(Width()-1)+x)+second};
 }
 
-std::optional<TerrainSample> HeightField::Sample(double worldX, double worldZ) const noexcept
+std::optional<Vec3d> HeightField::LocalXZ(double worldX, double worldZ) const noexcept
 {
     if (heights_.empty() || !(worldX >= anchor_.x && worldX <= endX_ &&
                               worldZ >= anchor_.z && worldZ <= endZ_)) return {};
     // An absolute shared edge may round in either direction on the GPU.
     const double x = worldX == endX_ ? x_.back() : std::min(worldX-anchor_.x,double(x_.back()));
     const double z = worldZ == endZ_ ? z_.back() : std::min(worldZ-anchor_.z,double(z_.back()));
+    return Vec3d{x,0,z};
+}
+
+std::optional<TerrainSample> HeightField::Sample(double worldX, double worldZ) const noexcept
+{
+    const auto local = LocalXZ(worldX,worldZ);
+    if (!local) return {};
+    const double x = local->x, z = local->z;
     const auto i = Cell(x_,x), j = Cell(z_,z);
     const double u = (x-x_[i])/(double(x_[i+1])-x_[i]);
     const double v = (z-z_[j])/(double(z_[j+1])-z_[j]);
     return Face(i,j,u+v > 1,u,v);
+}
+
+std::optional<TerrainSlopeHit> HeightField::SweepUphill(Vec3d from, Vec3d to, float minUp) const noexcept
+{
+    const auto a = LocalXZ(from.x,from.z), b = LocalXZ(to.x,to.z);
+    if (!a || !b || !std::isfinite(from.y) || !std::isfinite(to.y) ||
+        !(minUp >= 0 && minUp <= 1) || *a == *b) return {};
+    const Vec3d d = *b - *a;
+    std::optional<TerrainSlopeHit> result;
+    VisitCells(x_,z_,*a,d,0,1,[&](std::size_t i, std::size_t j, double lo, double hi) {
+        if (hi <= lo) return false;
+        const double dx = double(x_[i+1])-x_[i], dz = double(z_[j+1])-z_[j];
+        const auto u = [&](double t) { return (a->x-x_[i]+d.x*t)/dx; };
+        const auto v = [&](double t) { return (a->z-z_[j]+d.z*t)/dz; };
+        const auto test = [&](double start, double end, bool second) {
+            const auto face = Face(i,j,second,u(start),v(start));
+            if (face.normal.y >= minUp) return false;
+            const double x = d.x*face.normal.x, z = d.z*face.normal.z;
+            if (x+z >= 0) return false;
+            // A contour slide cancels the two contributions. Account for
+            // float normals and the precision of the absolute endpoints.
+            // Never discard a small uphill step solely because it is short.
+            if (x*z < 0)
+            {
+                const double error = std::numeric_limits<float>::epsilon() * (std::abs(x)+std::abs(z))
+                    + std::numeric_limits<double>::epsilon() *
+                      (std::abs(from.x*face.normal.x)+std::abs(from.z*face.normal.z));
+                if (-(x+z) <= error) return false;
+            }
+            const double ground = Face(i,j,second,u(end),v(end)).height;
+            const double above = ground - std::lerp(from.y,to.y,end);
+            if (above <= 0) return false;
+            // Both paths are linear within a face. A foot already in contact
+            // stops at entry, an airborne foot may clear part or all of it.
+            const double gap = std::lerp(from.y,to.y,start) - face.height;
+            const double time = gap > 0 ? std::lerp(start,end,gap/(gap+above)) : start;
+            result = TerrainSlopeHit{time,face.normal,face.triangleIndex};
+            return true;
+        };
+        const double left = u(lo)+v(lo)-1, right = u(hi)+v(hi)-1;
+        if ((left < 0 && right > 0) || (left > 0 && right < 0))
+        {
+            const double mid = std::lerp(lo,hi,left/(left-right));
+            return test(lo,mid,left > 0) || test(mid,hi,right > 0);
+        }
+        return test(lo,hi,left+right > 0);
+    });
+    return result;
 }
 
 std::optional<TerrainRayHit> HeightField::RaycastLocal(Ray3 ray, float maxT) const noexcept
@@ -114,14 +201,9 @@ std::optional<TerrainRayHit> HeightField::RaycastLocal(Ray3 ray, float maxT) con
     // the caller reuses that t as the inclusive upper limit.
     exit = std::min(exit,double(std::nextafter(maxT,std::numeric_limits<float>::infinity())));
     if (entry > exit) return {};
-    auto i = Cell(x_,o.x+entry*d.x), j = Cell(z_,o.z+entry*d.z);
-    // Recompute boundary times from the original ray to avoid accumulated
-    // drift and account for non-uniform rounding of local float vertices.
-    const auto next = [](const auto& axis, std::size_t k, double p, double dir) {
-        return dir == 0 ? std::numeric_limits<double>::infinity() : (axis[k+(dir>0)]-p)/dir;
-    };
-    for (;;)
-    {
+    std::optional<TerrainRayHit> result;
+    VisitCells(x_,z_,Vec3d::From(o),Vec3d::From(d),entry,exit,
+               [&](std::size_t i, std::size_t j, double, double) {
         const auto a = Vertex(i,j), b = Vertex(i,j+1), c = Vertex(i+1,j), e = Vertex(i+1,j+1);
         const auto first = IntersectTriangle(ray,{a,b,c});
         const auto last = IntersectTriangle(ray,{c,b,e});
@@ -131,22 +213,11 @@ std::optional<TerrainRayHit> HeightField::RaycastLocal(Ray3 ray, float maxT) con
         {
             // Both faces meet at (u,v) = (1,0) and have constant normals.
             const auto face = Face(i,j,second,1,0);
-            return TerrainRayHit{hit->t,face.normal,face.triangleIndex};
+            result = TerrainRayHit{hit->t,face.normal,face.triangleIndex};
+            return true;
         }
-        const double tx = next(x_,i,o.x,d.x), tz = next(z_,j,o.z,d.z);
-        const double crossing = std::min(tx,tz);
-        if (!std::isfinite(crossing) || crossing > exit) break;
-        if (tx <= tz)
-        {
-            if (d.x > 0 ? i+2 == Width() : i == 0) break;
-            if (d.x > 0) ++i; else --i;
-        }
-        if (tz <= tx)
-        {
-            if (d.z > 0 ? j+2 == Depth() : j == 0) break;
-            if (d.z > 0) ++j; else --j;
-        }
-    }
-    return {};
+        return false;
+    });
+    return result;
 }
 } // namespace SagaEngine::Math

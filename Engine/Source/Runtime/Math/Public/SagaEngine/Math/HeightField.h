@@ -21,6 +21,13 @@ struct TerrainSample
     std::size_t triangleIndex;
 };
 
+struct TerrainSlopeHit
+{
+    double fraction; // First blocked point along the requested segment.
+    Vec3 normal;
+    std::size_t triangleIndex;
+};
+
 struct TerrainRayHit
 {
     float t;
@@ -49,6 +56,8 @@ public:
 
     [[nodiscard]] std::span<const float> Heights() const noexcept { return heights_; }
     [[nodiscard]] Vec3d Anchor() const noexcept { return anchor_; }
+    /// Inclusive far corner in world XZ. Adjacent tiles share this boundary.
+    [[nodiscard]] Vec3d End() const noexcept { return {endX_,0,endZ_}; }
     [[nodiscard]] std::size_t Width() const noexcept { return x_.size(); }
     [[nodiscard]] std::size_t Depth() const noexcept { return z_.size(); }
 
@@ -59,6 +68,12 @@ public:
     /// Absolute XZ in metres, outer edges included. On the diagonal use face 0.
     [[nodiscard]] std::optional<TerrainSample> Sample(double worldX, double worldZ) const noexcept;
 
+    /// First uphill face steeper than minUp (cosine of the slope limit)
+    /// that rises above the linear foot trajectory. Both endpoints must be
+    /// on this tile. No hit for downhill, contour travel or invalid inputs.
+    [[nodiscard]] std::optional<TerrainSlopeHit> SweepUphill(
+        Vec3d from, Vec3d to, float minUp) const noexcept;
+
     /// Two-sided local ray, non-unit direction allowed. Tests only cells crossed
     /// by the ray in XZ. Returns the nearest forward hit in [0,maxT].
     [[nodiscard]] std::optional<TerrainRayHit> RaycastLocal(
@@ -66,6 +81,7 @@ public:
 
 private:
     HeightField() = default;
+    [[nodiscard]] std::optional<Vec3d> LocalXZ(double x, double z) const noexcept;
     [[nodiscard]] TerrainSample Face(std::size_t x, std::size_t z, bool second,
                                      double u, double v) const noexcept;
     Vec3d anchor_{};

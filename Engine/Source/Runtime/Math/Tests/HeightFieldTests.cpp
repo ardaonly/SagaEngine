@@ -117,4 +117,40 @@ TEST(HeightField, TraversalMatchesExhaustiveTriangleSearch)
     }
     EXPECT_GT(hits,300);
 }
+
+TEST(HeightField, SweepChecksBothFacesAndStopsAtAnInteriorRidge)
+{
+    const auto f = HeightField::FromHeights({0,0,2,2},{0,0,0,4});
+    ASSERT_TRUE(f);
+    const auto hit = f->SweepUphill({0,0,0},{1,0,1},.7f);
+    ASSERT_TRUE(hit);
+    EXPECT_EQ(hit->fraction,.5);
+    EXPECT_EQ(hit->triangleIndex,1u);
+    EXPECT_FALSE(f->SweepUphill({1,4,1},{0,0,0},.7f));
+    EXPECT_FALSE(f->SweepUphill({1,0,0},{0,0,1},.7f));
+    EXPECT_FALSE(f->SweepUphill({0,5,0},{1,5,1},.7f));
+    EXPECT_FALSE(f->SweepUphill({0,0,0},{1,0,1},NAN));
+    EXPECT_FALSE(f->SweepUphill({0,0,0},{2,0,1},.7f));
+    const auto mid = f->SweepUphill({0,2,0},{1,2,1},.7f);
+    ASSERT_TRUE(mid);
+    EXPECT_EQ(mid->fraction,.75);
+}
+
+TEST(HeightField, SweepUsesTheApproachSideAtGridEdgesAndDistantOrigins)
+{
+    const auto f = HeightField::FromHeights({1024000000,-12,5,2},{0,0,4,0,0,0,0,4,0,0});
+    ASSERT_TRUE(f);
+    const Vec3d a{1024000000.,0,-11.5}, b{1024000004.,0,-11.5};
+    const auto east = f->SweepUphill(a,b,.7f);
+    const auto west = f->SweepUphill(b,a,.7f);
+    ASSERT_TRUE(east && west);
+    EXPECT_EQ(east->fraction,.25);
+    EXPECT_EQ(west->fraction,.25);
+    EXPECT_LT(east->normal.x,0);
+    EXPECT_GT(west->normal.x,0);
+    EXPECT_FALSE(f->SweepUphill(a,{a.x+1,0,a.z},.7f));
+    const auto atEdge = f->SweepUphill({a.x+1,0,a.z},b,.7f);
+    ASSERT_TRUE(atEdge);
+    EXPECT_EQ(atEdge->fraction,0);
+}
 } // namespace

@@ -9,6 +9,7 @@
 #include "SagaEngine/Simulation/WorldPartitionSystem.h"
 
 #include <imgui.h>
+#include <array>
 #include <cmath>
 #include <map>
 #include <utility>
@@ -16,7 +17,7 @@
 namespace SagaSandbox
 {
 /// A roaming fixed-tick actor, with one 32 m terrain tile per partition zone.
-/// XZ uses fixed-point movement. A separate vertical controller resolves foot contact.
+/// Sweep fixed-tick XZ before committing the resolved position to the partition.
 class TerrainLabScenario final : public IScenario
 {
     using MeshId = SagaEngine::Render::World::MeshId;
@@ -69,12 +70,24 @@ public:
         const FixedVec3 direction{dx_*kFixed16Scale,0,dz_*kFixed16Scale};
         for (std::uint32_t i = 0; i < ticks; ++i)
         {
-            if (!partition_.StepFixedMotion(actor,motion_,direction,speed_*kFixed16Scale,clock_.TickRate()) ||
-                !Refresh())
+            std::array<const SagaEngine::Math::HeightField*,9> surfaces{};
+            if (tiles_.size() != surfaces.size()) { failed_ = true; return; }
+            std::size_t n = 0;
+            for (const auto& entry : tiles_) surfaces[n++] = &entry.second.terrain.Surface();
+            auto next = motion_;
+            auto feet = vertical_;
+            const auto move = feet.Move(next,surfaces,direction,speed_*kFixed16Scale,
+                                        clock_.TickRate(),jump_,config_);
+            if (!move || !partition_.UpdateFixedPosition(actor,next.position))
             {
                 failed_ = true;
                 return;
             }
+            motion_ = next;
+            vertical_ = feet;
+            blocked_ = move->blocked;
+            jump_ = false;
+            if (!Refresh()) { failed_ = true; return; }
         }
     }
 
@@ -128,7 +141,7 @@ public:
 
     void OnRenderDebugUI() override
     {
-        ImGui::SetNextWindowSize({355,355}, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize({370,410}, ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Terrain Lab"))
         {
             if (failed_) ImGui::TextUnformatted("Update failed. Restart to retry.");
@@ -140,6 +153,8 @@ public:
             ImGui::Text("%s   Foot Y %.2f   VY %.2f", vertical_.grounded ? "Grounded" : "Airborne",
                         vertical_.footY,vertical_.velocityY);
             ImGui::SliderInt("Speed (m/s)", &speed_,0,24);
+            ImGui::SliderFloat("Slope limit", &config_.maxSlopeDegrees,0.f,89.f,"%.1f deg");
+            if (blocked_) ImGui::TextUnformatted("Steep slope blocking movement");
             if (ImGui::Button("West"))  { dx_ = -1; dz_ = 0; }
             ImGui::SameLine();
             if (ImGui::Button("East"))  { dx_ = 1; dz_ = 0; }
@@ -229,15 +244,13 @@ private:
             centre_ = centre;
         }
         const auto p = motion_.position.ToWorld();
-        const auto& terrain = tiles_.at(centre).terrain.Surface();
         if (rebuild)
         {
-            const auto ground = terrain.Sample(p.x,p.z);
+            const auto ground = tiles_.at(centre).terrain.Surface().Sample(p.x,p.z);
             if (!ground) return false;
             vertical_ = {ground->height+2.,0,false};
+            jump_ = blocked_ = false;
         }
-        else if (!vertical_.Step(terrain,p.x,p.z,clock_.TickRate(),jump_)) return false;
-        jump_ = false;
         display_ = {p.x,vertical_.footY+.5,p.z};
         return true;
     }
@@ -249,7 +262,8 @@ private:
     SagaEngine::Simulation::WorldPartitionSystem partition_;
     SagaEngine::Simulation::FixedMotion motion_{};
     SagaEngine::Simulation::TerrainMotion vertical_{};
-    bool jump_ = false;
+    SagaEngine::Simulation::TerrainMotionConfig config_{};
+    bool jump_ = false, blocked_ = false;
     SagaEngine::Math::FractalNoise field_{};
     SagaEngine::Math::WorldOrigin origin_{};
     SagaEngine::Math::Vec3d display_{};

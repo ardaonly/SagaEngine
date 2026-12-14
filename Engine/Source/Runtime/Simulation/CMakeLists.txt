@@ -13,6 +13,7 @@ saga_add_runtime_module(Simulation
         Private/SagaEngine/Simulation/Authority.cpp
         Private/SagaEngine/Simulation/Deterministic.cpp
         Private/SagaEngine/Simulation/SimulationTick.cpp
+        Private/SagaEngine/Simulation/TerrainMotion.cpp
         Private/SagaEngine/Simulation/WorldPartitionSystem.cpp
         Public/SagaEngine/Animation/AnimationClip.h
         Public/SagaEngine/Animation/PoseEvaluator.h
