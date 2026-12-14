@@ -8,6 +8,11 @@
 #include "SagaEngine/Simulation/TerrainMotion.h"
 #include "SagaEngine/Simulation/WorldPartitionSystem.h"
 
+#if defined(SAGA_SANDBOX_JOLT)
+#include "SagaEngine/Physics/TerrainColliderStream.h"
+#include <optional>
+#endif
+
 #include <imgui.h>
 #include <array>
 #include <cmath>
@@ -88,6 +93,9 @@ public:
             blocked_ = move->blocked;
             jump_ = false;
             if (!Refresh()) { failed_ = true; return; }
+#if defined(SAGA_SANDBOX_JOLT)
+            physics_->Tick(display_);
+#endif
         }
     }
 
@@ -129,6 +137,19 @@ public:
             item.model = Mat4::FromTranslation(*local);
             view.drawItems.push_back(item);
         }
+#if defined(SAGA_SANDBOX_JOLT)
+        if (physics_)
+        {
+            if (const auto model = physics_->CubeModel(origin_))
+            {
+                DrawItem item{};
+                item.mesh = marker_.mesh;
+                item.material = marker_.material;
+                item.model = *model;
+                view.drawItems.push_back(item);
+            }
+        }
+#endif
         if (const auto local = origin_.ToLocal(display_))
         {
             DrawItem item{};
@@ -141,7 +162,7 @@ public:
 
     void OnRenderDebugUI() override
     {
-        ImGui::SetNextWindowSize({370,410}, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize({390,455}, ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Terrain Lab"))
         {
             if (failed_) ImGui::TextUnformatted("Update failed. Restart to retry.");
@@ -173,6 +194,14 @@ public:
             ImGui::Text("Tick %llu   Origin %llu", static_cast<unsigned long long>(clock_.CurrentTick()),
                         static_cast<unsigned long long>(origin_.generation));
             ImGui::Text("Tiles %d   Uploads %u", int(tiles_.size()),uploads_);
+#if defined(SAGA_SANDBOX_JOLT)
+            if (physics_)
+            {
+                ImGui::Text("Jolt tiles %d   Added %d   Reused %d",
+                    int(physics_->stream.Size()),int(physics_->last.added),int(physics_->last.retained));
+                if (ImGui::Button("Drop cube")) physics_->Drop(display_);
+            }
+#endif
         }
         ImGui::End();
     }
@@ -180,6 +209,9 @@ public:
     void OnShutdown() override
     {
         if (!backend_) return;
+#if defined(SAGA_SANDBOX_JOLT)
+        physics_.reset();
+#endif
         Release(tiles_);
         if (ground_ != MaterialId::kInvalid) backend_->DestroyMaterial(ground_);
         ground_ = MaterialId::kInvalid;
@@ -189,6 +221,94 @@ public:
     }
 
 private:
+#if defined(SAGA_SANDBOX_JOLT)
+    struct PhysicsPreview
+    {
+        // A complete window swap needs room for nine old and nine new
+        // colliders, plus the dynamic cube. Destruction releases terrain first.
+        SagaEngine::Physics::RigidBodyWorld world{
+            {.capacity=19, .collectContactEvents=false, .tickRateHz=64}};
+        SagaEngine::Physics::TerrainColliderStream stream{world};
+        SagaEngine::Physics::TerrainColliderUpdate last{};
+        SagaEngine::Physics::BodyId cube{};
+
+        std::optional<SagaEngine::Math::Mat4> CubeModel(const SagaEngine::Math::WorldOrigin& camera) const
+        {
+            const auto body = world.GetBody(cube);
+            if (!body) return {};
+            const auto absolute = stream.Origin().ToWorld(body->position);
+            if (!absolute) return {};
+            const auto p = camera.ToLocal(*absolute);
+            if (!p) return {};
+            return SagaEngine::Math::Mat4::FromTransform({*p,body->rotation,{.7f,.7f,.7f}});
+        }
+
+        void RemoveCube()
+        {
+            if (cube != SagaEngine::Physics::BodyId::kInvalid) world.RemoveBody(cube);
+            cube = SagaEngine::Physics::BodyId::kInvalid;
+        }
+
+        void Drop(SagaEngine::Math::Vec3d actorPosition)
+        {
+            using namespace SagaEngine::Physics;
+            const auto p = stream.Origin().ToLocal(actorPosition);
+            if (!p) return;
+            RemoveCube();
+            RigidBodyDesc desc;
+            desc.shape = CollisionShape::Box(.35f,.35f,.35f);
+            desc.position = *p + SagaEngine::Math::Vec3{2,5,0};
+            desc.restitution = .15f;
+            cube = world.AddBody(desc);
+        }
+
+        void Tick(SagaEngine::Math::Vec3d actorPosition)
+        {
+            if (cube == SagaEngine::Physics::BodyId::kInvalid) return;
+            const auto p = stream.Origin().ToLocal(actorPosition);
+            const auto body = world.GetBody(cube);
+            if (!p || !body || (body->position-*p).LengthSq() > side*side) RemoveCube();
+            else world.Step();
+        }
+    };
+    std::optional<PhysicsPreview> physics_;
+
+    bool SyncPhysics(const Tiles& pending, TileKey centre, bool rebuild)
+    {
+        using namespace SagaEngine::Math;
+        if (!physics_) physics_.emplace();
+        auto& preview = *physics_;
+        const auto [cx,cz] = centre;
+        std::array<SagaEngine::Physics::TerrainColliderTile,9> window{};
+        std::size_t n = 0;
+        for (auto z = cz-1; z <= cz+1; ++z)
+        for (auto x = cx-1; x <= cx+1; ++x)
+        {
+            const auto it = pending.find({x,z});
+            const auto& tile = it != pending.end() ? it->second : tiles_.at({x,z});
+            window[n++] = {&tile.terrain.Surface(),field_.seed};
+        }
+        // Camera rebases every 32 m. Keep a separate, less frequent physics
+        // rebase to avoid rebuilding unchanged strips on camera movement.
+        auto frame = preview.stream.Origin();
+        const auto shift = RebaseNear(frame,{double(cx*side),0,double(cz*side)},1024.);
+        const auto update = preview.stream.Sync(window,frame);
+        if (!update) return false;
+        preview.last = *update;
+        if (rebuild) preview.RemoveCube();
+        else if (shift)
+        {
+            if (const auto body = preview.world.GetBody(preview.cube))
+            {
+                const auto p = shift->Rebase(body->position);
+                if (!p || !preview.world.SetTransform(preview.cube,*p,body->rotation))
+                    preview.RemoveCube();
+            }
+        }
+        return true;
+    }
+#endif
+
     bool Restart()
     {
         using SagaEngine::Math::Deterministic::Fixed32;
@@ -233,6 +353,9 @@ private:
                 ++uploads_;
                 pending.emplace(key,Tile{std::move(*tile),handle});
             }
+#if defined(SAGA_SANDBOX_JOLT)
+            if (!SyncPhysics(pending,centre,rebuild)) { Release(pending); return false; }
+#endif
             for (auto it = tiles_.begin(); it != tiles_.end(); )
             {
                 const auto [x,z] = it->first;

@@ -495,6 +495,7 @@ function(saga_create_engine_targets)
         saga_apply_compiler_flags(SagaPhysicsAuthority)
         saga_apply_registered_usage(SagaPhysicsAuthority)
         target_link_libraries(SagaSandboxLib PRIVATE SagaRigidBody SagaPhysicsAuthority)
+        target_compile_definitions(SagaSandboxLib PRIVATE SAGA_SANDBOX_JOLT=1)
     endif()
 
     target_link_libraries(SagaSandboxLib PUBLIC

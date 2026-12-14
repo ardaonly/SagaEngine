@@ -39,6 +39,8 @@ if(SAGA_ENABLE_JOLT)
         PUBLIC_DEPS SagaEngine
         SOURCES
             Public/SagaEngine/Physics/RigidBodyWorld.h
+            Public/SagaEngine/Physics/TerrainColliderStream.h
+            Private/SagaEngine/Physics/TerrainColliderStream.cpp
             Public/SagaEngine/Physics/CollisionEvent.h
             Private/SagaEngine/Physics/RigidBodyContacts.h
             Private/SagaEngine/Physics/RigidBodyContacts.cpp
@@ -54,6 +56,7 @@ if(SAGA_ENABLE_JOLT)
             Tests/RigidBodyWorldTests.cpp
             Tests/CollisionEventTests.cpp
             Tests/RigidBodyQueryTests.cpp
+            Tests/TerrainColliderStreamTests.cpp
     )
 endif()
 
