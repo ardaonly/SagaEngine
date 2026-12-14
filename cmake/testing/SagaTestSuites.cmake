@@ -236,7 +236,7 @@ function(saga_register_local_test_suites)
         ENVIRONMENT "local-no-display-no-gpu"
         TIMEOUT 600
         TESTS
-            CoreModuleTests MathModuleTests DiagnosticsModuleTests ECSModuleTests
+            CoreModuleTests MathModuleTests DebugDrawModuleTests DiagnosticsModuleTests ECSModuleTests
             AssetsModuleTests ResourcesModuleTests InputModuleTests AudioModuleTests
             ScriptingModuleTests NetworkingModuleTests ReplicationModuleTests
             PersistenceModuleTests SimulationModuleTests WorldModuleTests
@@ -246,7 +246,7 @@ function(saga_register_local_test_suites)
             EditorExperimentalModuleTests SagaRuntimeHostUnitTests
             SagaAssetIdentityGeneratorTests
         TARGETS
-            SagaCoreModuleTests SagaMathModuleTests SagaDiagnosticsModuleTests
+            SagaCoreModuleTests SagaMathModuleTests SagaDebugDrawModuleTests SagaDiagnosticsModuleTests
             SagaECSModuleTests SagaAssetsModuleTests SagaResourcesModuleTests
             SagaInputModuleTests SagaAudioModuleTests SagaScriptingModuleTests
             SagaNetworkingModuleTests SagaReplicationModuleTests

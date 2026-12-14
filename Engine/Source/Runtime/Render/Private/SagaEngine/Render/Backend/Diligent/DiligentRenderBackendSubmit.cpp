@@ -866,7 +866,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     const auto frameSerial = impl.runtime->FrameSlots().ActiveFrameSerial();
     const auto& env = view.environment;
 
-    if (view.drawItems.empty() && !env.sky.enabled)
+    if (view.drawItems.empty() && !env.sky.enabled && !view.debugDraw)
         return;
 
     Scene::RenderLightingData lighting = view.lighting;
@@ -876,7 +876,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
 
     // Only one shadow-casting view per frame owns the shadow map.
     const auto& quality = impl.quality.applied;
-    const bool shadowRequested = lighting.directionalEnabled && lighting.shadowsEnabled &&
+    const bool shadowRequested = !view.drawItems.empty() && lighting.directionalEnabled && lighting.shadowsEnabled &&
                                  quality.shadows.enabled;
     if (shadowRequested && impl.shadowSubmitAcceptedThisFrame)
     {
@@ -972,8 +972,19 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         DrawSceneRecords(impl, ctx, list.transparent, target, shadowActive, frameSerial);
     }
 
+    if (view.debugDraw)
+    {
+        auto& pass = impl.debugPass;
+        pass.batches.Build(*view.debugDraw, camera.viewProj, scDesc.Width, scDesc.Height);
+        pass.DrawWorld(*impl.runtime->Device(), *ctx, target.colorFormat, target.depthFormat);
+    }
     if (target.hdr)
         RenderFrameGraph(impl, env.post);
+    if (view.debugDraw && !impl.debugPass.batches.screen.empty())
+    {
+        BindBackBuffer(impl, ctx);
+        impl.debugPass.DrawScreen(*impl.runtime->Device(), *ctx, scDesc.ColorBufferFormat, scDesc.DepthBufferFormat);
+    }
 }
 
 } // namespace SagaEngine::Render::Backend

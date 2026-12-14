@@ -7,6 +7,7 @@
 #include "SagaEngine/Core/Log/LogCategories.h"
 #include "SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackend.h"
 #include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameCapture.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameSlotTracker.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentGpuTimeline.h"
@@ -262,6 +263,7 @@ struct DiligentBackendState
     RG::RenderGraph frameGraph;
     RG::RenderGraphFrameExecutor graphExecutor;
     ToneMapResources toneMap{};
+    DebugDrawPass debugPass;
 
     Diligent::RefCntAutoPtr<Diligent::IBuffer> frameCB;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> objectCB;

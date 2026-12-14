@@ -395,6 +395,7 @@ function(saga_register_source_modules)
     set(_module_files
         Engine/Source/Runtime/Core/CMakeLists.txt
         Engine/Source/Runtime/Math/CMakeLists.txt
+        Engine/Source/Runtime/DebugDraw/CMakeLists.txt
         Engine/Source/Runtime/Diagnostics/CMakeLists.txt
         Engine/Source/Runtime/ECS/CMakeLists.txt
         Engine/Source/Runtime/Assets/CMakeLists.txt

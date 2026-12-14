@@ -24,7 +24,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
+
+namespace SagaEngine::DebugDraw { struct Frame; }
 
 namespace SagaEngine::Render::Scene
 {
@@ -195,10 +198,14 @@ struct RenderView
     std::uint32_t culledVisibility= 0;   ///< Rejected by visibility mask.
     std::uint32_t culledHidden    = 0;   ///< RenderEntity::visible == false.
 
+    /// Optional immutable diagnostics for this camera, including debug-only views.
+    std::shared_ptr<const ::SagaEngine::DebugDraw::Frame> debugDraw;
+
     /// Clear draw items and counters. Call once per frame before culling.
     void Reset()
     {
         drawItems.clear();
+        debugDraw.reset();
         lighting = {};
         environment = {};
         visited          = 0;

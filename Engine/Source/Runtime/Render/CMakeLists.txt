@@ -67,6 +67,10 @@ saga_add_runtime_module(Render
     MODULE_DIR Engine/Source/Runtime/Render
     TARGET SagaDiligentRuntime
     SOURCES
+        Private/SagaEngine/Render/Debug/DebugDrawBatch.h
+        Private/SagaEngine/Render/Debug/DebugDrawBatch.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentDeviceServices.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentFrameCapture.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentFrameCapture.h

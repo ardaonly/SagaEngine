@@ -195,6 +195,7 @@ void DiligentRenderBackend::Shutdown()
     m_Impl->materialCache.clear();
     m_Impl->scenePipelines.clear();
     m_Impl->skyPipelines.clear();
+    m_Impl->debugPass = {};
     m_Impl->textureCache.clear();
     m_Impl->frameCapture.Reset();
     m_Impl->shadow = {};
