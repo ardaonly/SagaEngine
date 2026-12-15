@@ -116,6 +116,10 @@ public:
     void SetSemantic(std::vector<std::tuple<int, int, QString>> spans)
     { semantic_ = std::move(spans); semanticCurrent_ = true; rehighlight(); }
     void ClearSemantic() { semantic_.clear(); semanticCurrent_ = false; rehighlight(); }
+    /// After a keystroke the old spans no longer line up with the text.
+    /// The edited lines lose them as Qt repaints those lines; the rest of
+    /// the script keeps its colors until the next semantic pass.
+    void ForgetSemantic() { semantic_.clear(); semanticCurrent_ = false; }
 protected:
     void highlightBlock(const QString& text) override
     {
@@ -236,6 +240,13 @@ struct CodeBoxPanel::Impl
     CSharpSourceDocument::ChangeSubscription documentSubscription =
         CSharpSourceDocument::InvalidChangeSubscription;
     bool synchronizing = false;
+    /// True while a key press in the editor is being written to the
+    /// document: the editor already shows that text.
+    bool editorTyping = false;
+    /// The scripts the selector lists, to tell a real change of the list
+    /// from a change inside one script.
+    std::vector<const CSharpSourceDocument*> listedScripts;
+    const CSharpSourceDocument* listedDocument = nullptr;
     bool projectionRefreshPending = false;
     ScriptSourceMutationPort defaultMutationPort;
     IScriptSourceMutationPort* mutationPort = &defaultMutationPort;
@@ -341,8 +352,10 @@ struct CodeBoxPanel::Impl
         QObject::connect(editor, &QPlainTextEdit::textChanged, [this]
         {
             if (synchronizing || !document || !journal || !mutationPort) return;
+            editorTyping = true;
             (void)mutationPort->ReplaceText(
                 *document, *journal, editor->toPlainText().toStdString());
+            editorTyping = false;
         });
         editor->completionRequested = [this] { StartLanguageRequest("completion", true); };
         const auto makeAction = [this](const char* objectName, const QString& text,
@@ -682,10 +695,21 @@ struct CodeBoxPanel::Impl
                 else
                     projectionTimer->start();
             }
-            highlighter->ClearSemantic();
-            const auto cursor = editor->textCursor();
-            editor->setPlainText(QString::fromStdString(document->Text()));
-            editor->setTextCursor(cursor);
+            // Reloading the whole script repaints every line and loses the
+            // editor's own undo, so it happens only when the text changed
+            // somewhere else, such as Undo, the blocks or another file.
+            const auto text = QString::fromStdString(document->Text());
+            if (editorTyping || editor->toPlainText() == text)
+            {
+                highlighter->ForgetSemantic();
+            }
+            else
+            {
+                highlighter->ClearSemantic();
+                const auto cursor = editor->textCursor();
+                editor->setPlainText(text);
+                editor->setTextCursor(cursor);
+            }
             editor->setEnabled(true);
             ScheduleAnalysis();
         }
@@ -750,6 +774,17 @@ struct CodeBoxPanel::Impl
 
     void RefreshWorkspace()
     {
+        std::vector<const CSharpSourceDocument*> scripts;
+        if (workspace)
+            for (const auto& script : workspace->Scripts()) scripts.push_back(script.get());
+        if (document && document == listedDocument && scripts == listedScripts)
+        {
+            // Only something inside a script changed. The open script tells
+            // the Code Box itself, so a key press is not handled twice.
+            if (!editorTyping) RefreshText();
+            return;
+        }
+        listedScripts = std::move(scripts);
         const auto prior = document ? document->Snapshot().documentId : std::string{};
         DetachDocument(); synchronizing = true; documentSelector->clear();
         int selected = 0;
@@ -765,6 +800,7 @@ struct CodeBoxPanel::Impl
             if (!workspace->Scripts().empty()) AttachDocument(workspace->Scripts()[selected].get());
         }
         documentSelector->setCurrentIndex(selected); synchronizing = false;
+        listedDocument = document;
         RefreshText();
     }
 
@@ -913,6 +949,8 @@ struct CodeBoxPanel::Impl
             workspace->UnsubscribeChanges(workspaceSubscription);
         workspaceSubscription = EditorDocumentWorkspace::InvalidChangeSubscription;
         workspace = nullptr;
+        listedScripts.clear();
+        listedDocument = nullptr;
     }
 
     void AttachProjectionSession(ScriptProjectionSession* session)
@@ -986,6 +1024,15 @@ struct CodeBoxPanel::Impl
     void Cancel()
     {
         if (cancellation) cancellation->store(true, std::memory_order_relaxed);
+    }
+
+    /// The panel's screen, its timers and every handler that reaches back
+    /// into this panel go together. A screen left behind in a dock would
+    /// keep its timers ticking into a panel that no longer exists.
+    ~Impl()
+    {
+        StopAndWait();
+        if (QPointer<QWidget> screen = widget) delete screen.data();
     }
 
     void StopAndWait()

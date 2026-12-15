@@ -39,7 +39,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QKeyEvent>
 #include <QMouseEvent>
+#include <QElapsedTimer>
+#include <QPointer>
+#include <QTextDocument>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QPlainTextEdit>
@@ -605,6 +609,76 @@ TEST(QtAuthoringPanelsTests, CodeBoxMutationUsesTransactionAndDoesNotWriteDisk)
     EXPECT_EQ(std::string(std::istreambuf_iterator<char>(disk),
                           std::istreambuf_iterator<char>()), "public class Door {}\n");
     panel.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, TypingInTheCodeBoxDoesNotReloadTheWholeScript)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::CodeBoxPanel panel;
+    panel.SetDocumentWorkspace(&fixture.workspace);
+    panel.SetUndoRedoStack(&journal);
+    panel.OnInit();
+    auto* editor = panel.Widget()->findChild<QPlainTextEdit*>(QStringLiteral("CodeBoxCSharpEditor"));
+    ASSERT_NE(editor, nullptr);
+    auto* selector = panel.Widget()->findChild<QComboBox*>();
+    ASSERT_NE(selector, nullptr);
+    ASSERT_EQ(editor->toPlainText(), QStringLiteral("public class Door {}\n"));
+
+    // Count every edit Qt applies to the editor's text. A key press is one
+    // small edit; putting the whole script back after each key is what made
+    // typing in a long script slow.
+    int wholeReloads = 0;
+    int selectorResets = 0;
+    QObject::connect(editor->document(), &QTextDocument::contentsChange,
+        [&](int, int removed, int added) { if (removed > 1 || added > 1) ++wholeReloads; });
+    QObject::connect(selector, &QComboBox::currentIndexChanged, [&](int) { ++selectorResets; });
+    editor->moveCursor(QTextCursor::End);
+    for (const char* key : {"/", "/", " ", "h", "i"})
+    {
+        QKeyEvent press(QEvent::KeyPress, 0, Qt::NoModifier, QString::fromLatin1(key));
+        QApplication::sendEvent(editor, &press);
+    }
+    QApplication::processEvents();
+
+    EXPECT_EQ(fixture.workspace.Scripts().front()->Text(), "public class Door {}\n// hi");
+    EXPECT_TRUE(fixture.workspace.Scripts().front()->Snapshot().dirty);
+    EXPECT_EQ(editor->toPlainText(), QStringLiteral("public class Door {}\n// hi"));
+    EXPECT_EQ(wholeReloads, 0) << "the Code Box keeps the text it is editing";
+    EXPECT_EQ(selectorResets, 0) << "the script list is left alone while typing";
+    EXPECT_TRUE(journal.CanUndo()) << "each key is still one Saga undo step";
+    EXPECT_EQ(editor->textCursor().position(), editor->toPlainText().size());
+
+    // A change from elsewhere, such as Undo, still reaches the editor.
+    journal.Undo();
+    QApplication::processEvents();
+    EXPECT_EQ(editor->toPlainText(),
+        QString::fromStdString(fixture.workspace.Scripts().front()->Text()));
+    panel.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, ClosingTheCodeBoxTakesItsTimersAlong)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::UndoRedoStack journal;
+    QPointer<QWidget> view;
+    {
+        SagaEditor::CodeBoxPanel panel;
+        panel.SetDocumentWorkspace(&fixture.workspace);
+        panel.SetUndoRedoStack(&journal);
+        panel.OnInit();
+        view = panel.Widget();
+        panel.OnShutdown();
+    }
+    // The Code Box checks the language service four times a second. Once
+    // the panel is gone, nothing of it may keep running, or the next tick
+    // reaches a panel that no longer exists.
+    EXPECT_TRUE(view.isNull()) << "the Code Box's screen goes with the panel";
+    QElapsedTimer wait;
+    wait.start();
+    while (wait.elapsed() < 400) QApplication::processEvents();
 }
 
 TEST(QtAuthoringPanelsTests, CodeBoxSelectsEachCanonicalSourceDocument)
