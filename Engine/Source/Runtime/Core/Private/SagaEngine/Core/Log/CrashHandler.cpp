@@ -16,6 +16,7 @@
 
 #include "SagaEngine/Core/Log/CrashHandler.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <ctime>
@@ -37,6 +38,10 @@
     #include <csignal>
     #include <fcntl.h>
     #include <unistd.h>
+    #if __has_include(<execinfo.h>)
+        #include <execinfo.h>
+        #define SAGA_CRASH_HAS_BACKTRACE 1
+    #endif
 #endif
 
 namespace SagaEngine::Core::Log {
@@ -57,6 +62,7 @@ struct ResolvedConfig
 {
     char dumpDirectory[256]{};
     char fileStem[64]{};
+    char logFile[512]{};
     bool reRaiseAfterDump = true;
     std::uint32_t maxDumpBytes = 8 * 1024;
 };
@@ -137,6 +143,118 @@ unsigned long long CurrentEpochSeconds() noexcept
     return (ticks.QuadPart - 116444736000000000ULL) / 10000000ULL;
 }
 
+/// Text of the stack walk. Static so a crash on a nearly full stack
+/// does not need another 16 KiB of it.
+char g_stackText[16384];
+alignas(SYMBOL_INFO) char g_symbolStorage[sizeof(SYMBOL_INFO) + 512];
+
+/// Name of the module that holds `address` (file name only, UTF-8) and
+/// its load address.
+DWORD64 ModuleOf(DWORD64 address, char* name, std::size_t nameSize) noexcept
+{
+    SafeCopyString(name, nameSize, "?");
+    HMODULE module = nullptr;
+    if (!::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                  GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                              reinterpret_cast<LPCWSTR>(address), &module))
+        return 0;
+    wchar_t path[MAX_PATH]{};
+    const DWORD length = ::GetModuleFileNameW(module, path, MAX_PATH);
+    if (length > 0)
+    {
+        const wchar_t* file = path;
+        for (const wchar_t* at = path; *at != L'\0'; ++at)
+            if (*at == L'\\' || *at == L'/') file = at + 1;
+        if (::WideCharToMultiByte(CP_UTF8, 0, file, -1, name, static_cast<int>(nameSize),
+                                  nullptr, nullptr) == 0)
+            SafeCopyString(name, nameSize, "?");
+    }
+    return reinterpret_cast<DWORD64>(module);
+}
+
+/// Walks the crashing thread's stack from `source` and returns the text,
+/// one frame per line: module+offset, then the function and source line
+/// when Saga's .pdb files are next to the program or where it was built.
+/// Module+offset alone is enough to find the line later with the .pdb.
+int DescribeWindowsStack(const CONTEXT* source, DWORD exceptionCode) noexcept
+{
+    int length = 0;
+    const auto append = [&length](const char* format, auto... values) noexcept {
+        if (length < 0 || length >= static_cast<int>(sizeof(g_stackText))) return;
+        const int added = std::snprintf(g_stackText + length,
+                                        sizeof(g_stackText) - static_cast<std::size_t>(length),
+                                        format, values...);
+        if (added > 0)
+            length = std::min(length + added, static_cast<int>(sizeof(g_stackText)) - 1);
+    };
+    append("%s", "stack:\r\n");
+    // A stack overflow leaves no room to walk; the minidump still has it.
+    if (source == nullptr || exceptionCode == EXCEPTION_STACK_OVERFLOW)
+    {
+        append("%s", "  (not walked; see the .dmp file)\r\n");
+        return length;
+    }
+
+    const HANDLE process = ::GetCurrentProcess();
+    const HANDLE thread = ::GetCurrentThread();
+    ::SymSetOptions(SYMOPT_DEFERRED_LOADS | SYMOPT_UNDNAME | SYMOPT_LOAD_LINES |
+                    SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_NO_PROMPTS);
+    // Fails harmlessly when a profiler already initialised DbgHelp.
+    (void)::SymInitialize(process, nullptr, TRUE);
+    (void)::SymRefreshModuleList(process);
+
+    CONTEXT context = *source; // StackWalk64 changes it as it goes.
+    STACKFRAME64 frame{};
+    DWORD machine = 0;
+#if defined(_M_X64) || defined(__x86_64__)
+    machine = IMAGE_FILE_MACHINE_AMD64;
+    frame.AddrPC.Offset = context.Rip;
+    frame.AddrStack.Offset = context.Rsp;
+    frame.AddrFrame.Offset = context.Rbp;
+#elif defined(_M_ARM64) || defined(__aarch64__)
+    machine = IMAGE_FILE_MACHINE_ARM64;
+    frame.AddrPC.Offset = context.Pc;
+    frame.AddrStack.Offset = context.Sp;
+    frame.AddrFrame.Offset = context.Fp;
+#else
+    append("%s", "  (not walked on this processor)\r\n");
+    return length;
+#endif
+    frame.AddrPC.Mode = AddrModeFlat;
+    frame.AddrStack.Mode = AddrModeFlat;
+    frame.AddrFrame.Mode = AddrModeFlat;
+
+    for (int index = 0; index < 64; ++index)
+    {
+        if (!::StackWalk64(machine, process, thread, &frame, &context, nullptr,
+                           ::SymFunctionTableAccess64, ::SymGetModuleBase64, nullptr))
+            break;
+        const DWORD64 pc = frame.AddrPC.Offset;
+        if (pc == 0) break;
+
+        char module[160];
+        const DWORD64 base = ModuleOf(pc, module, sizeof(module));
+        append("  #%02d %s+0x%llx", index, module,
+               static_cast<unsigned long long>(base != 0 ? pc - base : pc));
+
+        auto* symbol = reinterpret_cast<SYMBOL_INFO*>(g_symbolStorage);
+        std::memset(g_symbolStorage, 0, sizeof(g_symbolStorage));
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+        symbol->MaxNameLen = 511;
+        DWORD64 symbolOffset = 0;
+        if (::SymFromAddr(process, pc, &symbolOffset, symbol))
+            append(" %s+0x%llx", symbol->Name, static_cast<unsigned long long>(symbolOffset));
+
+        IMAGEHLP_LINE64 line{};
+        line.SizeOfStruct = sizeof(line);
+        DWORD lineOffset = 0;
+        if (::SymGetLineFromAddr64(process, pc, &lineOffset, &line) && line.FileName != nullptr)
+            append(" (%s:%lu)", line.FileName, static_cast<unsigned long>(line.LineNumber));
+        append("%s", "\r\n");
+    }
+    return length;
+}
+
 /// Writes the text summary and a minidump for `info`. Runs once per process.
 void WriteWindowsCrash(EXCEPTION_POINTERS* info, const char* reason) noexcept
 {
@@ -157,13 +275,15 @@ void WriteWindowsCrash(EXCEPTION_POINTERS* info, const char* reason) noexcept
         "address=0x%p\r\n"
         "thread=%lu\r\n"
         "tick=%llu\r\n"
-        "subsystem=%s\r\n",
+        "subsystem=%s\r\n"
+        "log=%s\r\n",
         reason,
         record != nullptr ? static_cast<unsigned long>(record->ExceptionCode) : 0UL,
         record != nullptr ? record->ExceptionAddress : nullptr,
         static_cast<unsigned long>(::GetCurrentThreadId()),
         static_cast<unsigned long long>(g_frameTagProbe.CurrentTick()),
-        subsystem != nullptr ? subsystem : "none");
+        subsystem != nullptr ? subsystem : "none",
+        g_config.logFile[0] != '\0' ? g_config.logFile : "none");
 
     wchar_t path[1200];
     ComposeWindowsDumpPath(path, sizeof(path) / sizeof(path[0]), epochSeconds, L".dmp");
@@ -183,7 +303,8 @@ void WriteWindowsCrash(EXCEPTION_POINTERS* info, const char* reason) noexcept
     }
 
     // The text file is written last: its presence tells the next launch
-    // that a complete report is on disk.
+    // that a report is on disk. The summary goes in before the stack walk,
+    // so a walk that fails still leaves the summary behind.
     ComposeWindowsDumpPath(path, sizeof(path) / sizeof(path[0]), epochSeconds, L".txt");
     HANDLE summary = ::CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                    FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -191,7 +312,15 @@ void WriteWindowsCrash(EXCEPTION_POINTERS* info, const char* reason) noexcept
     {
         DWORD written = 0;
         if (textLength > 0)
-            ::WriteFile(summary, text, static_cast<DWORD>(textLength), &written, nullptr);
+            ::WriteFile(summary, text,
+                        static_cast<DWORD>(std::min(textLength, static_cast<int>(sizeof(text)) - 1)),
+                        &written, nullptr);
+        ::FlushFileBuffers(summary);
+        const int stackLength = DescribeWindowsStack(
+            info != nullptr ? info->ContextRecord : nullptr,
+            record != nullptr ? record->ExceptionCode : 0);
+        if (stackLength > 0)
+            ::WriteFile(summary, g_stackText, static_cast<DWORD>(stackLength), &written, nullptr);
         ::CloseHandle(summary);
     }
 }
@@ -283,6 +412,13 @@ void HandleWindowsInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t
         len = AppendLiteral(buf, sizeof(buf), len, "\n");
     }
 
+    if (g_config.logFile[0] != '\0')
+    {
+        len = AppendLiteral(buf, sizeof(buf), len, "log=");
+        len = AppendLiteral(buf, sizeof(buf), len, g_config.logFile);
+        len = AppendLiteral(buf, sizeof(buf), len, "\n");
+    }
+
     // Compose the dump file path in a second static buffer.  Opening
     // the file is the one syscall sequence we cannot elide, and it is
     // on the POSIX async-signal-safe list.
@@ -310,6 +446,15 @@ void HandleWindowsInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t
                 break;
             written += n;
         }
+#if defined(SAGA_CRASH_HAS_BACKTRACE)
+        // backtrace() was warmed up in Install, so it no longer loads
+        // libgcc here; backtrace_symbols_fd writes straight to the file.
+        void* frames[64];
+        const int frameCount = ::backtrace(frames, 64);
+        static const char stackTitle[] = "stack:\n";
+        if (::write(fd, stackTitle, sizeof(stackTitle) - 1) > 0 && frameCount > 0)
+            ::backtrace_symbols_fd(frames, frameCount, fd);
+#endif
         ::close(fd);
     }
 
@@ -341,6 +486,9 @@ bool InstallCrashHandler(const CrashHandlerConfig& config)
     SafeCopyString(g_config.fileStem,
                    sizeof(g_config.fileStem),
                    config.fileStem.c_str());
+    SafeCopyString(g_config.logFile,
+                   sizeof(g_config.logFile),
+                   config.logFile.c_str());
     g_config.reRaiseAfterDump = config.reRaiseAfterDump;
     g_config.maxDumpBytes     = config.maxDumpBytes;
 
@@ -362,6 +510,14 @@ bool InstallCrashHandler(const CrashHandlerConfig& config)
     g_installed.store(true, std::memory_order_release);
     return true;
 #else
+#if defined(SAGA_CRASH_HAS_BACKTRACE)
+    {
+        // The first backtrace() call may load libgcc and allocate; do
+        // that now, not inside the signal handler.
+        void* warmUp[2];
+        (void)::backtrace(warmUp, 2);
+    }
+#endif
     struct sigaction action{};
     action.sa_sigaction = &HandlePosixCrash;
     action.sa_flags     = SA_SIGINFO | SA_RESETHAND | SA_ONSTACK;

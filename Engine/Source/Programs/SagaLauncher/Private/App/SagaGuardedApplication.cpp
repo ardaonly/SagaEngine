@@ -3,6 +3,8 @@
 
 #include "App/SagaGuardedApplication.h"
 
+#include "SagaEngine/Core/Log/Log.h"
+
 #include <QMessageBox>
 #include <QPointer>
 #include <QTimer>
@@ -91,6 +93,9 @@ void SagaGuardedApplication::Report(const std::string& reason) noexcept
 {
     try
     {
+        SagaEngine::Core::Log::Logf(SagaEngine::Core::Log::Level::Error, "saga",
+                                    "Stopped an action because of an internal error and kept "
+                                    "running: %s", reason.c_str());
         SagaInternalErrorReporter reporter;
         {
             std::lock_guard lock(ReporterMutex());

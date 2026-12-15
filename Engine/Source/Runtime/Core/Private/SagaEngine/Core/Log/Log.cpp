@@ -12,7 +12,10 @@
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <system_error>
 
 namespace SagaEngine {
 namespace Core {
@@ -25,6 +28,9 @@ static std::ofstream g_file;
 static Level         g_level       = Level::Info;
 static bool          g_initialized = false;
 static LogSinkFn     g_sink;           ///< Optional external sink (e.g. EventLogPanel)
+static std::filesystem::path g_filePath; ///< Set by OpenLogFile; empty for Init.
+static std::uintmax_t g_fileBytes   = 0;
+constexpr std::uintmax_t kMaxLogFileBytes = 32ull * 1024 * 1024;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -54,6 +60,19 @@ void Init(const std::string& filename)
     g_initialized = true;
 }
 
+void OpenLogFile(const std::filesystem::path& file)
+{
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_file.is_open()) g_file.close();
+    g_file.clear();
+    g_file.open(file, std::ios::out | std::ios::app);
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(file, error);
+    g_fileBytes = error ? 0 : size;
+    g_filePath = g_file.is_open() ? file : std::filesystem::path();
+    g_initialized = true;
+}
+
 void Shutdown()
 {
     std::lock_guard<std::mutex> lk(g_mutex);
@@ -63,6 +82,8 @@ void Shutdown()
         g_file.flush();
         g_file.close();
     }
+    g_filePath.clear();
+    g_fileBytes = 0;
     g_initialized = false;
 }
 
@@ -137,8 +158,22 @@ void Logf(Level level, const char* tag, const char* fmt, ...)
     // File
     if (g_file.is_open())
     {
+        if (!g_filePath.empty() && g_fileBytes + line.size() > kMaxLogFileBytes)
+        {
+            // Keep the previous 32 MiB next to the new file instead of
+            // growing without end.
+            g_file.close();
+            std::filesystem::path old = g_filePath;
+            old.replace_extension(".old.log");
+            std::error_code error;
+            std::filesystem::rename(g_filePath, old, error);
+            g_file.clear();
+            g_file.open(g_filePath, std::ios::out | std::ios::trunc);
+            g_fileBytes = 0;
+        }
         g_file << line;
         g_file.flush();
+        g_fileBytes += line.size();
     }
 
     // External sink (e.g. EventLogPanel) — called without holding mutex to

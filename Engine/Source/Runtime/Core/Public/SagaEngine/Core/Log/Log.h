@@ -3,6 +3,7 @@
 /// @brief Log System.
 
 #pragma once
+#include <filesystem>
 #include <string>
 #include <functional>
 
@@ -34,6 +35,13 @@ void SetSink(LogSinkFn fn);
 // ─── Core functions ───────────────────────────────────────────────────────────
 
 void Init(const std::string& filename = "");
+
+/// Also write every line from now on to `file`, appending. A file that
+/// passes 32 MiB is renamed to `<name>.old.log` (replacing an older one)
+/// and a fresh file is started, so a long session cannot fill the disk.
+/// Takes a path, not a string, so a Windows user folder with letters
+/// outside the ANSI code page still works. Counts as `Init`.
+void OpenLogFile(const std::filesystem::path& file);
 void Shutdown();
 void SetLevel(Level level);
 Level GetLevel();

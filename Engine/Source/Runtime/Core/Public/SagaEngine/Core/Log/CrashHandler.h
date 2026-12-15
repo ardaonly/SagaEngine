@@ -78,6 +78,11 @@ struct CrashHandlerConfig
     /// truncate stack traces in the wild.  8 KiB holds ~60 frames of
     /// symbolised backtrace which is more than enough for postmortem.
     std::uint32_t maxDumpBytes = 8 * 1024;
+
+    /// Log file this process writes, in UTF-8. When set, the report
+    /// names it on a `log=` line so the next launch can attach its last
+    /// lines (see `AttachLogTailToCrashReport`).
+    std::string logFile;
 };
 
 // ─── Frame tagging ──────────────────────────────────────────────────────────

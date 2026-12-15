@@ -13,10 +13,13 @@
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/Processes/ManagedToolRuntime.h"
 #include "SagaEditorQt/EditorStyle.h"
+#include "SagaEngine/Core/Log/Log.h"
 #include "SagaEngine/Core/Platform/ProductProcess.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QGuiApplication>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QUrl>
@@ -109,29 +112,71 @@ void ConfigureBundledRuntimeEnvironment(const SagaAppConfig& config)
 }
 
 /// Tells the person, once, that Saga or a game it played closed
-/// unexpectedly last time, and where the report is.
+/// unexpectedly last time. The newest report, with the last lines of the
+/// log it names, can be copied in one click and sent as it is.
 void ShowUnseenCrashReports(QWidget* parent)
 {
     const std::filesystem::path directory = SagaEngine::Core::CrashReportDirectory();
     const std::vector<std::filesystem::path> reports =
         SagaEngine::Core::UnseenCrashReports(directory);
     if (reports.empty()) return;
+    // Logs are kept for ten runs only, so copy the lines into every report now.
+    std::string newest;
+    for (std::size_t index = 0; index < reports.size(); ++index)
+    {
+        std::string text = SagaEngine::Core::AttachLogTailToCrashReport(reports[index]);
+        if (index == 0) newest = std::move(text);
+    }
     SagaEngine::Core::MarkCrashReportsSeen(directory);
 
     const QString folder = QString::fromStdWString(directory.wstring());
+    const QString reportText = QString::fromUtf8(newest.data(), static_cast<qsizetype>(newest.size()));
     QMessageBox box(QMessageBox::Warning, QStringLiteral("Saga closed unexpectedly"),
         reports.size() == 1
-            ? QStringLiteral("Saga or a game you played closed unexpectedly last time. "
-                             "A crash report was saved.")
-            : QStringLiteral("Saga or a game you played closed unexpectedly %1 times. "
-                             "Crash reports were saved.").arg(reports.size()),
+            ? QStringLiteral("Saga or a game you played closed unexpectedly last time.")
+            : QStringLiteral("Saga or a game you played closed unexpectedly %1 times since "
+                             "you last saw this.").arg(reports.size()),
         QMessageBox::Ok, parent);
-    box.setInformativeText(QStringLiteral("Reports are in %1. Sending the newest one helps "
-                                          "fix the problem.").arg(folder));
+    box.setInformativeText(QStringLiteral(
+        "Saga saved a report of what it was doing. Copy it and add it to your bug report; "
+        "it holds no project files. Reports are in %1.").arg(folder));
+    if (!reportText.isEmpty()) box.setDetailedText(reportText);
+
+    QPushButton* copy = nullptr;
+    if (!reportText.isEmpty())
+    {
+        copy = box.addButton(QStringLiteral("Copy report"), QMessageBox::ActionRole);
+        copy->setObjectName(QStringLiteral("SagaCopyCrashReport"));
+        // Copying keeps the message open, so "Open folder" is still a click away.
+        copy->disconnect();
+        QObject::connect(copy, &QPushButton::clicked, copy, [copy, reportText] {
+            QGuiApplication::clipboard()->setText(reportText);
+            copy->setText(QStringLiteral("Copied"));
+        });
+    }
     QPushButton* open = box.addButton(QStringLiteral("Open folder"), QMessageBox::ActionRole);
+    box.setDefaultButton(QMessageBox::Ok);
     box.exec();
     if (box.clickedButton() == open)
         QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+}
+
+/// Qt's own warnings (a missing font, a broken style sheet, a failed
+/// OpenGL context) go to Saga's log file, where a crash report finds them.
+void ForwardQtMessageToLog(QtMsgType type, const QMessageLogContext&, const QString& message)
+{
+    using SagaEngine::Core::Log::Level;
+    Level level = Level::Info;
+    switch (type)
+    {
+    case QtDebugMsg: return;
+    case QtInfoMsg: level = Level::Info; break;
+    case QtWarningMsg: level = Level::Warn; break;
+    case QtCriticalMsg: level = Level::Error; break;
+    case QtFatalMsg: level = Level::Fatal; break;
+    }
+    const QByteArray text = message.toUtf8();
+    SagaEngine::Core::Log::Logf(level, "qt", "%s", text.constData());
 }
 
 void WriteProductDiagnostic(std::ostream& output,
@@ -172,6 +217,7 @@ int SagaApp::Run(int argc,
     }
 
     ConfigureBundledRuntimeEnvironment(config);
+    qInstallMessageHandler(&ForwardQtMessageToLog);
 
     // Saga's application catches errors thrown from event handlers, so one
     // failing click or background result does not close the editor.
