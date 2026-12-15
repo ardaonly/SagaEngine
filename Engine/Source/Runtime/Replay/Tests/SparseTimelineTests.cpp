@@ -19,6 +19,7 @@ TEST(SparseTimelineTests, EmptyTrackHasNoSeekTarget)
     const Track empty{{}};
     EXPECT_EQ(empty.Duration(), 0u);
     EXPECT_FALSE(empty.LowerBound(0));
+    EXPECT_FALSE(empty.AtOrBefore(0));
     EXPECT_EQ(empty.CheckAppend(32, 0), AppendStatus::LimitReached);
     EXPECT_EQ(empty.CheckAppend(32, 1), AppendStatus::Ok);
 }
@@ -47,8 +48,11 @@ TEST(SparseTimelineTests, EverySeekMatchesLinearSearchNearTickOverflow)
         std::size_t expected = 0;
         while (samples[expected].tick < samples[0].tick + offset) ++expected;
         EXPECT_EQ(track.LowerBound(offset), expected) << offset;
+        const auto floor = samples[expected].tick == samples[0].tick + offset ? expected : expected - 1;
+        EXPECT_EQ(track.AtOrBefore(offset), floor) << offset;
     }
     EXPECT_FALSE(track.LowerBound(201));
+    EXPECT_FALSE(track.AtOrBefore(201));
     EXPECT_FALSE(track.LowerBound(end));
     EXPECT_EQ(track.CheckAppend(0, 500), AppendStatus::OutOfOrder);
 }

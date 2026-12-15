@@ -4,9 +4,11 @@ saga_add_runtime_module(Replay
     TARGET SagaEngine
     SOURCES
         Private/SagaEngine/Replay/RecordingIO.cpp
+        Private/SagaEngine/Replay/WorldPlayback.cpp
         Private/SagaEngine/Replay/WorldRecording.cpp
         Public/SagaEngine/Replay/Detail/RecordingIO.h
         Public/SagaEngine/Replay/SparseTimeline.h
+        Public/SagaEngine/Replay/WorldPlayback.h
         Public/SagaEngine/Replay/WorldRecording.h
 )
 
@@ -15,6 +17,7 @@ saga_register_module_tests(Replay
     LINK_TARGET SagaEngine
     SOURCES
         Tests/SparseTimelineTests.cpp
+        Tests/WorldPlaybackTests.cpp
         Tests/WorldRecordingTests.cpp
     LABELS unit runtime replay
 )

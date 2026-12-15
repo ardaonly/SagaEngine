@@ -75,6 +75,34 @@ Each restore produces an independent ECS world. Resolve entity IDs again to get 
 
 The versioned `SAGAWREC` envelope stores the tick rate, frame count, tick and byte length per frame, and a CRC-32 for accidental corruption. Loading validates every frame before replacing the previous recording. Input commands use the separate `SAGAINPT` format described in [Input and platform contracts](input-and-platform-contracts.md).
 
+### Playing a world recording
+
+`WorldPlayback` owns a recording and exposes a read-only ECS world. Open a recording by value or move it in to avoid copying snapshot bytes. Each full snapshot serves as a checkpoint, so existing `.sagaworld` files need no conversion.
+
+```cpp
+#include "SagaEngine/Replay/WorldPlayback.h"
+#include <utility>
+
+bool Preview(SagaEngine::Replay::WorldRecording recording)
+{
+    using namespace SagaEngine::Replay;
+    WorldPlayback player;
+    if (player.Open(std::move(recording)) != PlaybackResult::Ok) return false;
+    if (player.SeekCheckpoint(0) != PlaybackResult::Ok) return false;
+    if (player.Play() != PlaybackResult::Ok) return false;
+    if (player.Mode() == PlaybackMode::Playing &&
+        player.Advance(std::chrono::milliseconds{50}) != PlaybackResult::Ok) return false;
+    player.Pause();
+    return player.World() != nullptr;
+}
+```
+
+- `Seek(tick)` takes an absolute tick. `SeekCheckpoint(index)` takes a zero-based frame index. Both reject positions outside the recording. `Step(delta)` moves by signed ticks and pauses playback.
+- `AdvanceTicks(count)` and `Advance(elapsed)` run while playing and stop at the last tick. Pausing preserves fractional time. Seeking resets it. `Stop()` returns to the first checkpoint. Playing again after completion restarts the recording.
+- With checkpoints at 120 and 123, seeking to 122 displays the state from 120. `Tick()` reports 122 and `CheckpointTick()` reports 120. `WorldRecording::Restore(122)` still requires an exact snapshot.
+- To fill gaps, pass a deterministic simulation callback to `Open`. For the seek above it receives a draft world and ticks 121 and 122 in order. Forward progress within one interval can reuse the current state. A jump to another checkpoint loads its stored state directly. Reacquire entity handles from the current world after each move.
+- The optional third argument to `Open` limits simulation steps per move (default 4096). A failed callback or an exceeded limit leaves the displayed world, clock and cursor unchanged. Keep effects inside the draft. Replay cannot undo external writes or reconstruct inputs the caller never supplied.
+
 ## World cells and partitioning
 
 Private world implementation may map positions/entities to cells, maintain neighbor relationships, evaluate active/loaded sets, and publish transitions. Cell identity is stable within its declared world/project domain. Coordinate-to-cell conversion follows the engine coordinate convention and deterministic boundary rules.

@@ -62,11 +62,22 @@ WorldRecordResult WorldRecording::Capture(std::uint32_t tick, const ECS::WorldSt
 
 std::optional<ECS::WorldState> WorldRecording::Restore(std::uint32_t tick) const
 {
+    const auto index = CheckpointAtOrBefore(tick);
+    if (!index || frames_[*index].tick != tick) return std::nullopt;
+    return RestoreCheckpoint(*index);
+}
+
+std::optional<std::size_t> WorldRecording::CheckpointAtOrBefore(std::uint32_t tick) const noexcept
+{
     if (frames_.empty() || tick < frames_.front().tick) return std::nullopt;
     const SparseTimeline<Frame, &Frame::tick> track{frames_};
-    const auto index = track.LowerBound(tick - frames_.front().tick);
-    if (!index || frames_[*index].tick != tick) return std::nullopt;
-    return ReadWorld(frames_[*index].bytes);
+    return track.AtOrBefore(tick - frames_.front().tick);
+}
+
+std::optional<ECS::WorldState> WorldRecording::RestoreCheckpoint(std::size_t index) const
+{
+    if (index >= frames_.size()) return std::nullopt;
+    return ReadWorld(frames_[index].bytes);
 }
 
 std::optional<std::uint32_t> WorldRecording::TickAt(std::size_t index) const noexcept

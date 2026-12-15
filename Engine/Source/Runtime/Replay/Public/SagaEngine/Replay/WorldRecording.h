@@ -33,6 +33,9 @@ public:
     // Restore an exact absolute tick into a new world. Resolve IDs again in
     // that world. No live handles, observers or external systems are rewound.
     [[nodiscard]] std::optional<ECS::WorldState> Restore(std::uint32_t tick) const;
+    // Every full snapshot is a checkpoint. Ticks outside the recording have no index.
+    [[nodiscard]] std::optional<std::size_t> CheckpointAtOrBefore(std::uint32_t tick) const noexcept;
+    [[nodiscard]] std::optional<ECS::WorldState> RestoreCheckpoint(std::size_t index) const;
     [[nodiscard]] std::uint32_t Rate() const noexcept { return rate_; }
     [[nodiscard]] std::size_t FrameCount() const noexcept { return frames_.size(); }
     [[nodiscard]] std::optional<std::uint32_t> TickAt(std::size_t index) const noexcept;

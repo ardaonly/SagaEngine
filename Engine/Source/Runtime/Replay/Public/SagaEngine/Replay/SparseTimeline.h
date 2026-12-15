@@ -49,6 +49,15 @@ public:
         return static_cast<std::size_t>(it - records_.begin());
     }
 
+    // Inclusive floor within the recorded interval. Never expose a future sample.
+    [[nodiscard]] constexpr std::optional<std::size_t> AtOrBefore(std::uint32_t offset) const noexcept
+    {
+        const auto index = LowerBound(offset);
+        if (!index) return std::nullopt;
+        // The first sample is always at offset zero.
+        return OffsetAt(*index) == offset ? *index : *index - 1;
+    }
+
 private:
     std::span<const Record> records_;
 };
