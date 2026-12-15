@@ -8,6 +8,7 @@
 #include "SagaEditor/Panels/CodeBoxPanel.h"
 #include "SagaEditor/Panels/PackagesPanel.h"
 #include "SagaEditor/Panels/PerformanceTransitionPanel.h"
+#include "SagaEditor/Panels/ProblemsPanel.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Packages/PackageAuthoring.h"
@@ -853,4 +854,80 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
 
     shell.Shutdown();
     host.Shutdown();
+}
+
+TEST(QtAuthoringPanelsTests, ProblemsSayWhatIsWrongWithoutEngineCodes)
+{
+    using SagaEditor::DescribeProblemRow;
+    using SagaEditor::EditorDiagnostic;
+    using SagaEditor::EditorDiagnosticSeverity;
+
+    EditorDiagnostic packages;
+    packages.severity = EditorDiagnosticSeverity::Error;
+    packages.source = "editor.packages";
+    packages.code = "editor.packages.generation-refresh-failed";
+    packages.message =
+        "Script.Analysis.PackageVerifyFailed: Error Package.Generation.CurrentMissing: "
+        "Selected package generation current.json is missing. [/home/me/Game/Build/current.json]\n"
+        "Error Package.Lock.GraphMismatch: Locked package graph does not match.";
+    const auto packageRow = DescribeProblemRow(packages);
+    EXPECT_EQ(packageRow.part, "Packages");
+    EXPECT_EQ(packageRow.message, "Selected package generation current.json is missing.");
+    EXPECT_TRUE(packageRow.place.empty());
+    // Nothing the tool wrote is lost: the tooltip keeps all of it.
+    EXPECT_NE(packageRow.details.find("Package.Lock.GraphMismatch"), std::string::npos);
+    EXPECT_NE(packageRow.details.find("Code: editor.packages.generation-refresh-failed"),
+              std::string::npos);
+
+    EditorDiagnostic code;
+    code.severity = EditorDiagnosticSeverity::Error;
+    code.source = "editor.language-service";
+    code.code = "CS0246";
+    code.message = "CS0246: The type or namespace name 'Door' could not be found";
+    code.location.resource = "/home/me/Game/Scripts/DoorController.cs";
+    code.location.line = 12;
+    code.location.column = 5;
+    const auto codeRow = DescribeProblemRow(code);
+    EXPECT_EQ(codeRow.part, "Code");
+    EXPECT_EQ(codeRow.message, "The type or namespace name 'Door' could not be found");
+    EXPECT_EQ(codeRow.place, "DoorController.cs line 12");
+    EXPECT_NE(codeRow.details.find("/home/me/Game/Scripts/DoorController.cs:12:5"),
+              std::string::npos);
+
+    code.location.resource = "script:Scripts/DoorController.cs";
+    EXPECT_EQ(DescribeProblemRow(code).place, "DoorController.cs line 12");
+    code.location.resource = "C:/Game/Scripts/DoorController.cs";
+    EXPECT_EQ(DescribeProblemRow(code).place, "DoorController.cs line 12");
+    code.location.resource = "/home/me/Game/Scripts/DoorController.cs";
+
+    // Ordinary words before a colon stay; only codes are taken off.
+    EditorDiagnostic note;
+    note.source = "asset-import";
+    note.message = "Note: the texture is larger than 4096 pixels.";
+    EXPECT_EQ(DescribeProblemRow(note).message, note.message);
+    EXPECT_EQ(DescribeProblemRow(note).part, "Assets");
+
+    SagaEditor::ProblemsPanel panel;
+    panel.SetDiagnostics({packages, code});
+    auto* tree = panel.Widget()->findChild<QTreeWidget*>(QStringLiteral("SagaProblemsList"));
+    ASSERT_NE(tree, nullptr);
+    ASSERT_EQ(tree->topLevelItemCount(), 2);
+    EXPECT_EQ(tree->headerItem()->text(1), QStringLiteral("Problem"));
+    EXPECT_EQ(tree->topLevelItem(1)->text(1),
+              QStringLiteral("The type or namespace name 'Door' could not be found"));
+    EXPECT_EQ(tree->topLevelItem(1)->text(3), QStringLiteral("DoorController.cs line 12"));
+    auto* summary = panel.Widget()->findChild<QLabel*>();
+    ASSERT_NE(summary, nullptr);
+    EXPECT_EQ(summary->text(), QStringLiteral("2 errors"));
+
+    // The code column is for Full Control only.
+    EXPECT_TRUE(tree->isColumnHidden(4));
+    panel.SetTechnicalDetails(true);
+    EXPECT_FALSE(tree->isColumnHidden(4));
+    EXPECT_EQ(tree->topLevelItem(1)->text(4), QStringLiteral("CS0246"));
+    panel.SetTechnicalDetails(false);
+    EXPECT_TRUE(tree->isColumnHidden(4));
+
+    panel.SetDiagnostics({});
+    EXPECT_EQ(summary->text(), QStringLiteral("No problems"));
 }

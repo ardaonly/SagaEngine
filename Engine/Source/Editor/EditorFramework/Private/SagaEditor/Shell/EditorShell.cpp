@@ -942,6 +942,8 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
                                          presentation.technicalDetails);
         codeBox->SetBlockLook(presentation.blockLook);
     }
+    if (auto* problems = dynamic_cast<ProblemsPanel*>(FindPanel("saga.panel.problems")))
+        problems->SetTechnicalDetails(presentation.technicalDetails);
     if (m_compositionOwnsToolbar)
         return;
     std::vector<MenuItemDescriptor> toolbar;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/SceneEditing/SceneDocument.h"
+#include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 
 #include "SagaEngine/Math/MathConstants.h"
 #include "SagaEngine/Math/Quat.h"
@@ -65,6 +66,18 @@ bool StringArray(const Json& value)
     return true;
 }
 
+/// "DoorRoot: " for an object that has a readable name, so a broken scene
+/// file says which object to look at.
+std::string ObjectLabel(const Json& entity)
+{
+    if (entity.is_object() && NonEmptyString(entity, "name"))
+        return "\"" + entity["name"].get<std::string>() + "\": ";
+    return "An object: ";
+}
+
+// The scene file is written by the editor, so these only show when it was
+// edited by hand or saved halfway. They say what is wrong in the words the
+// Inspector uses; the code keeps the exact rule.
 std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
 {
     std::vector<DocumentDiagnostic> diagnostics;
@@ -72,7 +85,8 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
     try { root = Json::parse(text); }
     catch (const Json::exception& error)
     {
-        return {{"Scene.JsonInvalid", error.what()}};
+        return {{"Scene.JsonInvalid",
+            std::string("The scene file is damaged and cannot be read. ") + error.what()}};
     }
     const auto schemaVersion = root.is_object()
         ? root.value("schemaVersion", -1)
@@ -82,7 +96,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
         !root.contains("sceneId") || !root["sceneId"].is_string() ||
         root["sceneId"].get<std::string>().empty() ||
         !root.contains("entities") || !root["entities"].is_array())
-        return {{"Scene.SchemaInvalid", "Scene source must use schema version 1 or 2 with sceneId and entities."}};
+        return {{"Scene.SchemaInvalid", "The scene file is not in a format this version of Saga can open."}};
 
     std::set<std::string> ids;
     std::set<std::string> attachmentIds;
@@ -94,31 +108,31 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
             !ContainsOnly(entity, {"entityId", "name", "parentEntityId", "components"}) ||
             !NonEmptyString(entity, "entityId") || !NonEmptyString(entity, "name") ||
             !entity.contains("components") || !entity["components"].is_array())
-            return {{"Scene.EntityInvalid", "Every entity requires entityId, name, and components."}};
+            return {{"Scene.EntityInvalid", "An object in the scene file is missing its id, name or components."}};
         const auto id = entity["entityId"].get<std::string>();
         if (id.empty() || !ids.insert(id).second)
-            return {{"Scene.EntityIdDuplicate", "Entity ids must be non-empty and unique."}};
+            return {{"Scene.EntityIdDuplicate", ObjectLabel(entity) + "another object in the scene has the same id."}};
         if (entity.contains("parentEntityId"))
         {
             if (!entity["parentEntityId"].is_string())
-                return {{"Scene.ParentInvalid", "parentEntityId must be a string."}};
+                return {{"Scene.ParentInvalid", ObjectLabel(entity) + "its parent is written wrongly."}};
             parents[id] = entity["parentEntityId"].get<std::string>();
         }
         std::set<std::string> componentTypes;
         for (const auto& component : entity["components"])
         {
             if (!component.is_object() || !component.contains("type") || !component["type"].is_string())
-                return {{"Scene.ComponentInvalid", "Every component requires a type."}};
+                return {{"Scene.ComponentInvalid", ObjectLabel(entity) + "a component has no type."}};
             const auto type = component["type"].get<std::string>();
             if (!componentTypes.insert(type).second)
-                return {{"Scene.ComponentDuplicate", "Singular component types may occur only once per entity."}};
+                return {{"Scene.ComponentDuplicate", ObjectLabel(entity) + "has " + ComponentDisplayName(type) + " twice."}};
             if (type == "Transform")
             {
                 if (!ContainsOnly(component, {"type", "position", "rotation", "scale"}) ||
                     !FiniteArray(component.value("position", Json{}), 3) ||
                     !FiniteArray(component.value("rotation", Json{}), 4) ||
                     !FiniteArray(component.value("scale", Json{}), 3))
-                    return {{"Scene.TransformInvalid", "Transform vectors must be finite and correctly sized."}};
+                    return {{"Scene.TransformInvalid", ObjectLabel(entity) + "Transform position, rotation or scale has a value that is not a number."}};
             }
             else if (type == "Camera")
             {
@@ -128,13 +142,13 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                     !component.contains("verticalFovDegrees") || !component["verticalFovDegrees"].is_number() ||
                     !component.contains("nearClip") || !component["nearClip"].is_number() ||
                     !component.contains("farClip") || !component["farClip"].is_number())
-                    return {{"Scene.CameraInvalid", "Camera values are invalid."}};
+                    return {{"Scene.CameraInvalid", ObjectLabel(entity) + "Camera settings are out of range. Field of view must be between 0 and 180, and far must be beyond near."}};
                 const auto fov = component["verticalFovDegrees"].get<double>();
                 const auto nearClip = component["nearClip"].get<double>();
                 const auto farClip = component["farClip"].get<double>();
                 if (!std::isfinite(fov) || !std::isfinite(nearClip) || !std::isfinite(farClip) ||
                     fov <= 0 || fov >= 180 || nearClip <= 0 || farClip <= nearClip)
-                    return {{"Scene.CameraInvalid", "Camera values are invalid."}};
+                    return {{"Scene.CameraInvalid", ObjectLabel(entity) + "Camera settings are out of range. Field of view must be between 0 and 180, and far must be beyond near."}};
             }
             else if (type == "DirectionalLight")
             {
@@ -144,17 +158,17 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                     !std::isfinite(component["intensity"].get<double>()) ||
                     component["intensity"].get<double>() < 0 ||
                     !component.contains("castsShadows") || !component["castsShadows"].is_boolean())
-                    return {{"Scene.DirectionalLightInvalid", "DirectionalLight values are invalid."}};
+                    return {{"Scene.DirectionalLightInvalid", ObjectLabel(entity) + "Light color, brightness or shadow setting is missing or out of range."}};
                 for (const auto& channel : component["color"])
                     if (channel.get<double>() < 0)
-                        return {{"Scene.DirectionalLightInvalid", "DirectionalLight color cannot be negative."}};
+                        return {{"Scene.DirectionalLightInvalid", ObjectLabel(entity) + "Light color cannot be below zero."}};
             }
             else if (type == "MeshRenderer")
             {
                 if (!ContainsOnly(component, {"type", "meshAssetId", "materialAssetId"}) ||
                     !NonEmptyString(component, "meshAssetId") ||
                     !NonEmptyString(component, "materialAssetId"))
-                    return {{"Scene.MeshRendererInvalid", "MeshRenderer asset identities are required."}};
+                    return {{"Scene.MeshRendererInvalid", ObjectLabel(entity) + "Shape needs a shape and a material."}};
             }
             else if (type == "ScriptBehavior")
             {
@@ -163,7 +177,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                     !NonEmptyString(component, "authoringSource") ||
                     !component.contains("instanceConfiguration") || !component["instanceConfiguration"].is_object() ||
                     !component.contains("requiredCapabilities") || !StringArray(component["requiredCapabilities"]))
-                    return {{"Scene.ScriptBehaviorInvalid", "ScriptBehavior values are invalid."}};
+                    return {{"Scene.ScriptBehaviorInvalid", ObjectLabel(entity) + "Behavior is missing its script or settings."}};
             }
             else if (type == "BehaviorAttachment")
             {
@@ -178,10 +192,10 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                     !StringArray(component["requiredCapabilities"]) ||
                     !component.contains("enabled") || !component["enabled"].is_boolean())
                     return {{"Scene.BehaviorAttachmentInvalid",
-                        "BehaviorAttachment stable identities and values are invalid."}};
+                        ObjectLabel(entity) + "Behavior is missing its script, name or settings."}};
                 if (!attachmentIds.insert(component["attachmentId"].get<std::string>()).second)
                     return {{"Scene.BehaviorAttachmentDuplicate",
-                        "BehaviorAttachment attachmentId values must be unique in a scene."}};
+                        ObjectLabel(entity) + "another Behavior in the scene has the same behavior name."}};
             }
             else if (type == "ScriptActionBinding")
             {
@@ -195,7 +209,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                         NonEmptyString(component, "behaviorModuleId") &&
                         NonEmptyString(component, "targetAttachmentId")) ||
                     !NonEmptyString(component, "namedActionId"))
-                    return {{"Scene.ScriptActionBindingInvalid", "ScriptActionBinding identities are required."}};
+                    return {{"Scene.ScriptActionBindingInvalid", ObjectLabel(entity) + "Input action needs an input, a behavior and an action to run."}};
             }
             else if (type == "TriggerParticipant" && schemaVersion == 2)
             {
@@ -203,7 +217,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                     !PositiveFiniteArray(component.value("bounds", Json{}), 3) ||
                     !NonEmptyString(component, "category"))
                     return {{"Scene.TriggerParticipantInvalid",
-                        "TriggerParticipant requires positive finite box bounds and a category."}};
+                        ObjectLabel(entity) + "Trigger body needs a size above zero and a category."}};
             }
             else if (type == "TriggerVolume" && schemaVersion == 2)
             {
@@ -214,7 +228,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                     !component["enabled"].is_boolean() ||
                     !NonEmptyString(component, "acceptedCategory"))
                     return {{"Scene.TriggerVolumeInvalid",
-                        "TriggerVolume requires positive finite box bounds, enabled, and an accepted category."}};
+                        ObjectLabel(entity) + "Trigger zone needs a size above zero, on or off, and what it lets in."}};
             }
             else if (type == "ScriptEventBinding" && schemaVersion == 2)
             {
@@ -232,30 +246,31 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                         NonEmptyString(component, "targetAttachmentId")) ||
                     !NonEmptyString(component, "namedActionId"))
                     return {{"Scene.ScriptEventBindingInvalid",
-                        "ScriptEventBinding identities are required."}};
+                        ObjectLabel(entity) + "Trigger action needs a zone, an object, a behavior and an action to run."}};
                 const auto eventType = component["eventType"].get<std::string>();
                 if (eventType != "TriggerEnter" &&
                     eventType != "TriggerExit" && eventType != "FocusLost")
                     return {{"Scene.ScriptEventBindingInvalid",
-                        "ScriptEventBinding eventType must be TriggerEnter, TriggerExit, or FocusLost."}};
+                        ObjectLabel(entity) + "Trigger action can only run on enter, exit or focus lost."}};
                 const auto source = component["sourceEntityId"].get<std::string>();
                 if (source != id)
                     return {{"Scene.ScriptEventBindingInvalid",
-                        "ScriptEventBinding sourceEntityId must identify its owning entity."}};
+                        ObjectLabel(entity) + "Trigger action must belong to the trigger zone it listens to."}};
                 eventReferences.emplace_back(source,
                     component["targetEntityId"].get<std::string>());
             }
             else
-                return {{"Scene.ComponentUnknown", "Unknown scene component: " + type}};
+                return {{"Scene.ComponentUnknown", ObjectLabel(entity) + "Saga does not know the component \"" + type +
+                    "\". It may come from a package that is not turned on."}};
         }
     }
     for (const auto& [id, parent] : parents)
         if (!ids.contains(parent))
-            return {{"Scene.ParentMissing", "Every parentEntityId must identify an entity in the scene."}};
+            return {{"Scene.ParentMissing", "An object's parent is not in the scene."}};
     for (const auto& [source, target] : eventReferences)
         if (!ids.contains(source) || !ids.contains(target))
             return {{"Scene.ScriptEventBindingReferenceMissing",
-                "ScriptEventBinding source and target entities must exist in the scene."}};
+                "A Trigger action points to an object that is not in the scene."}};
     for (const auto& [id, parent] : parents)
     {
         std::set<std::string> visited{id};
@@ -263,7 +278,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
         while (parents.contains(current))
         {
             if (!visited.insert(current).second)
-                return {{"Scene.ParentCycle", "Entity parenting must be acyclic."}};
+                return {{"Scene.ParentCycle", "Some objects are parented to each other in a loop."}};
             current = parents.at(current);
         }
     }
