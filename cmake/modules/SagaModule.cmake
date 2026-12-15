@@ -400,6 +400,7 @@ function(saga_register_source_modules)
         Engine/Source/Runtime/ECS/CMakeLists.txt
         Engine/Source/Runtime/Assets/CMakeLists.txt
         Engine/Source/Runtime/Resources/CMakeLists.txt
+        Engine/Source/Runtime/Replay/CMakeLists.txt
         Engine/Source/Runtime/Input/CMakeLists.txt
         Engine/Source/Runtime/Audio/CMakeLists.txt
         Engine/Source/Runtime/Render/CMakeLists.txt

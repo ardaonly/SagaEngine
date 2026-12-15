@@ -237,7 +237,7 @@ function(saga_register_local_test_suites)
         TIMEOUT 600
         TESTS
             CoreModuleTests MathModuleTests DebugDrawModuleTests DiagnosticsModuleTests ECSModuleTests
-            AssetsModuleTests ResourcesModuleTests InputModuleTests AudioModuleTests
+            AssetsModuleTests ResourcesModuleTests ReplayModuleTests InputModuleTests AudioModuleTests
             ScriptingModuleTests NetworkingModuleTests ReplicationModuleTests
             PersistenceModuleTests SimulationModuleTests WorldModuleTests
             ServerAuthorityModuleTests SagaRuntimeModuleTests EditorCoreModuleTests
@@ -248,7 +248,7 @@ function(saga_register_local_test_suites)
         TARGETS
             SagaCoreModuleTests SagaMathModuleTests SagaDebugDrawModuleTests SagaDiagnosticsModuleTests
             SagaECSModuleTests SagaAssetsModuleTests SagaResourcesModuleTests
-            SagaInputModuleTests SagaAudioModuleTests SagaScriptingModuleTests
+            SagaReplayModuleTests SagaInputModuleTests SagaAudioModuleTests SagaScriptingModuleTests
             SagaNetworkingModuleTests SagaReplicationModuleTests
             SagaPersistenceModuleTests SagaSimulationModuleTests SagaWorldModuleTests
             SagaServerAuthorityModuleTests SagaSagaRuntimeModuleTests

@@ -228,6 +228,28 @@ TEST_F(InputReplayTests, PlaybackKeepsFreshSequenceAndMutesLiveInputUntilStopped
     }
 }
 
+TEST_F(InputReplayTests, SparseCaptureAtTickLimitKeepsGapsAndOriginalWireTicks)
+{
+    constexpr auto end = UINT32_MAX;
+    ASSERT_EQ(tape.Record(stream, 60, 4), ReplayResult::Ok);
+    ASSERT_EQ(tape.QueueTick(stream, end - 3, 10, 60), QueueInputResult::Queued);
+    ASSERT_EQ(tape.QueueTick(stream, end, 20, 60), QueueInputResult::Queued);
+    ASSERT_EQ(tape.CaptureStatus(), ReplayResult::LimitReached);
+    InputReplay loaded;
+    ASSERT_EQ(loaded.Decode(tape.Encode(), stream, 60), ReplayResult::Ok);
+    EXPECT_EQ(loaded.Duration(), 4u);
+    ASSERT_EQ(loaded.Play(stream, 60), ReplayResult::Ok);
+    ASSERT_TRUE(loaded.Seek(2));
+    EXPECT_FALSE(loaded.Next());
+    const auto last = loaded.Next();
+    ASSERT_TRUE(last);
+    EXPECT_EQ(last->simulationTick, end);
+    EXPECT_EQ(loaded.Mode(), ReplayMode::Finished);
+    EXPECT_FALSE(loaded.Seek(4));
+    EXPECT_EQ(loaded.Cursor(), 4u);
+    EXPECT_EQ(loaded.Encode(), tape.Encode());
+}
+
 TEST_F(InputReplayTests, PendingStepSurvivesBackpressureWithoutRepeatingButton)
 {
     Capture();

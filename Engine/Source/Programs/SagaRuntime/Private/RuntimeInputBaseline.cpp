@@ -100,6 +100,7 @@ std::string RuntimeInputBaseline::Prepare(const InputBaselineOptions& options, c
     if (options.write.empty() && options.check.empty()) return {};
     if (!options.write.empty() && !options.check.empty()) return "Conflicting input baseline options.";
     const auto commands = tape.Commands();
+    const auto timeline = tape.Timeline();
     if (commands.empty() || commands.size() > InputReplay::kMaxTicks) return "Invalid baseline input.";
     const auto size = static_cast<std::uint32_t>(commands.size());
     output_ = options.write;
@@ -141,7 +142,7 @@ std::string RuntimeInputBaseline::Prepare(const InputBaselineOptions& options, c
         {
             const auto first = std::min(count_, size);
             const auto tick = count_ > size ? Read(bytes_, Header + first * Stride)
-                : commands[first].simulationTick - commands.front().simulationTick;
+                : timeline.OffsetAt(first);
             difference_ = ZoneInputDifference{first + 1, tick, "input.present",
                 count_ > size ? 1.0 : 0.0, count_ > size ? 0.0 : 1.0};
         }
@@ -149,7 +150,7 @@ std::string RuntimeInputBaseline::Prepare(const InputBaselineOptions& options, c
     for (std::uint32_t i = 0; i < std::min(count_, size); ++i)
     {
         const auto& cmd = commands[i];
-        Field(i, Tick, cmd.simulationTick - commands.front().simulationTick);
+        Field(i, Tick, timeline.OffsetAt(i));
         Field(i, Buttons, cmd.buttons);
         Field(i, MoveX, static_cast<std::uint32_t>(cmd.moveX));
         Field(i, MoveY, static_cast<std::uint32_t>(cmd.moveY));

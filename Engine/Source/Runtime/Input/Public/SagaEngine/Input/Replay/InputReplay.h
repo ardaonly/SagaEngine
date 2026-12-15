@@ -2,6 +2,7 @@
 #pragma once
 
 #include "SagaEngine/Input/Networking/InputCommandStream.h"
+#include "SagaEngine/Replay/SparseTimeline.h"
 
 #include <filesystem>
 #include <optional>
@@ -22,6 +23,7 @@ enum class ReplayResult
 class InputReplay
 {
 public:
+    using CommandTimeline = Replay::SparseTimeline<InputCommand, &InputCommand::simulationTick>;
     static constexpr uint32_t kMaxTicks = 1'000'000;
     [[nodiscard]] ReplayResult Record(const InputCommandStream& stream, uint32_t hz,
                                       uint32_t maxTicks = kMaxTicks);
@@ -52,10 +54,13 @@ public:
     [[nodiscard]] uint32_t Rate() const noexcept { return hz_; }
     [[nodiscard]] uint32_t Cursor() const noexcept { return cursor_; }
     [[nodiscard]] uint32_t Duration() const noexcept;
+    [[nodiscard]] CommandTimeline Timeline() const & noexcept { return CommandTimeline{Commands()}; }
+    CommandTimeline Timeline() const && = delete;
     [[nodiscard]] std::span<const InputCommand> Commands() const noexcept { return commands_; }
 
 private:
     [[nodiscard]] ReplayResult Compatible(const InputCommandStream&, uint32_t hz) const noexcept;
+    [[nodiscard]] ReplayResult CheckAppend(const InputCommand& command) const noexcept;
     [[nodiscard]] bool Active() const noexcept;
     [[nodiscard]] const InputCommand* Current() const noexcept;
     void Advance() noexcept;

@@ -110,6 +110,7 @@ public:
     bool Complete(const Input::InputReplay& tape, std::uint32_t acks, ZoneInputReport& output)
     {
         if (!acks || tape.Commands().size() != acks) return false;
+        const auto timeline = tape.Timeline();
         summary.ticks = tape.Duration();
         if (invalid || summary.commands != acks)
         {
@@ -118,17 +119,18 @@ public:
             output = summary;
             if (summary.commands < acks)
             {
-                const auto commands = tape.Commands();
-                const auto offset = commands[summary.commands].simulationTick - commands.front().simulationTick;
+                const auto offset = timeline.OffsetAt(summary.commands);
                 output.difference = ZoneInputDifference{summary.commands + 1, offset, "zone.accepted", 1, 0};
             }
             return false;
         }
         Mix(tape.Rate());
         Mix(summary.commands);
-        for (const auto& cmd : tape.Commands())
+        const auto commands = tape.Commands();
+        for (std::size_t i = 0; i < commands.size(); ++i)
         {
-            Mix(cmd.simulationTick - tape.Commands().front().simulationTick);
+            const auto& cmd = commands[i];
+            Mix(timeline.OffsetAt(i));
             Mix(cmd.buttons);
             Mix(static_cast<std::uint32_t>(cmd.moveX));
             Mix(static_cast<std::uint32_t>(cmd.moveY));
@@ -378,14 +380,14 @@ bool RuntimeZoneInput::Replay(const std::filesystem::path& file, std::string exp
 
     // Preserve sparse captures. A missing tick costs time but sends no command.
     // Keep the queue short even when the file is larger than the history ring.
-    const auto origin = tape.Commands().front().simulationTick;
+    const auto timeline = tape.Timeline();
     auto base = session_->Tick() + 1;
     auto progress = Clock::now();
     auto lastTick = session_->Tick();
     auto lastAck = acknowledged_;
-    for (const auto& source : tape.Commands())
+    for (std::size_t i = 0; i < tape.Commands().size(); ++i)
     {
-        const auto offset = source.simulationTick - origin;
+        const auto offset = timeline.OffsetAt(i);
         for (;;)
         {
             if (!Pump()) return false;

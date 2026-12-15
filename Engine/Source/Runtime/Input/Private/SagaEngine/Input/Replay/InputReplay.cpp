@@ -87,16 +87,16 @@ void InputReplay::Resume() noexcept
 
 uint32_t InputReplay::Duration() const noexcept
 {
-    return commands_.empty() ? 0 : commands_.back().simulationTick - commands_.front().simulationTick + 1;
+    // Both capture and decode bound the duration to kMaxTicks.
+    return static_cast<uint32_t>(Timeline().Duration());
 }
 
 bool InputReplay::Seek(uint32_t offset) noexcept
 {
-    if (offset >= Duration() || mode_ == ReplayMode::Recording || mode_ == ReplayMode::Idle) return false;
-    const auto tick = commands_.front().simulationTick + offset;
-    const auto it = std::lower_bound(commands_.begin(), commands_.end(), tick,
-        [](const InputCommand& command, uint32_t target) { return command.simulationTick < target; });
-    index_ = static_cast<size_t>(it - commands_.begin());
+    if (mode_ == ReplayMode::Recording || mode_ == ReplayMode::Idle) return false;
+    const auto index = Timeline().LowerBound(offset);
+    if (!index) return false;
+    index_ = *index;
     cursor_ = offset;
     step_ = false;
     if (mode_ == ReplayMode::Finished) mode_ = ReplayMode::Paused;
@@ -119,7 +119,7 @@ const InputCommand* InputReplay::Current() const noexcept
 {
     if (!Active() || index_ >= commands_.size()) return nullptr;
     const auto& command = commands_[index_];
-    return command.simulationTick == commands_.front().simulationTick + cursor_ ? &command : nullptr;
+    return Timeline().OffsetAt(index_) == cursor_ ? &command : nullptr;
 }
 
 void InputReplay::Advance() noexcept
@@ -144,6 +144,16 @@ std::optional<InputCommand> InputReplay::Next() noexcept
     return result;
 }
 
+ReplayResult InputReplay::CheckAppend(const InputCommand& command) const noexcept
+{
+    if (!commands_.empty() && command.sequence != commands_.back().sequence + 1)
+        return ReplayResult::InvalidCommand;
+    const auto status = Timeline().CheckAppend(command.simulationTick, limit_);
+    if (status == Replay::AppendStatus::OutOfOrder) return ReplayResult::InvalidCommand;
+    if (status == Replay::AppendStatus::LimitReached) return ReplayResult::LimitReached;
+    return ReplayResult::Ok;
+}
+
 QueueInputResult InputReplay::QueueTick(InputCommandStream& stream, uint32_t tick,
                                         uint64_t timeUs, uint32_t hz)
 {
@@ -155,13 +165,8 @@ QueueInputResult InputReplay::QueueTick(InputCommandStream& stream, uint32_t tic
         InputCommand command{};
         const auto result = stream.QueueLive(tick, timeUs, &command);
         if (result != QueueInputResult::Queued) return result;
-        if (status != ReplayResult::Ok) captureStatus_ = status;
-        else if (!commands_.empty() && (tick <= commands_.back().simulationTick ||
-                 command.sequence != commands_.back().sequence + 1))
-            captureStatus_ = ReplayResult::InvalidCommand;
-        else if (!commands_.empty() && tick - commands_.front().simulationTick >= limit_)
-            captureStatus_ = ReplayResult::LimitReached;
-        else
+        captureStatus_ = status == ReplayResult::Ok ? CheckAppend(command) : status;
+        if (captureStatus_ == ReplayResult::Ok)
         {
             commands_.push_back(command);
             if (Duration() == limit_) captureStatus_ = ReplayResult::LimitReached;
@@ -294,10 +299,8 @@ ReplayResult InputReplay::Decode(std::span<const uint8_t> bytes, const InputComm
         if (InputCommandSerializer::Deserialize(wire, cmd) != InputCommandSerializer::DeserializeResult::Ok ||
             wire[kStride - 2] || wire[kStride - 1] || !ValidPayload(cmd, stream.layout_, mask))
             return ReplayResult::InvalidCommand;
-        if (i && (cmd.sequence != records.back().sequence + 1 ||
-                  cmd.simulationTick <= records.back().simulationTick)) return ReplayResult::InvalidCommand;
-        if (i && cmd.simulationTick - records.front().simulationTick >= kMaxTicks)
-            return ReplayResult::LimitReached;
+        const auto append = candidate.CheckAppend(cmd);
+        if (append != ReplayResult::Ok) return append;
         records.push_back(cmd);
     }
     candidate.loop_ = loop_;

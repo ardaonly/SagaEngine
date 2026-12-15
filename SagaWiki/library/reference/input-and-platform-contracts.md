@@ -38,6 +38,20 @@ The serialized command is an input request, not proof that the requested action 
 
 `InputCommandInbox`, `InputPacketHandler`, and `ServerInputProcessor` currently connect input to networking/authority workflows. They belong to Input because they process the command vocabulary, but transport connection ownership belongs to Networking and server decisions belong to ServerAuthority/Simulation. This is a boundary to review if those types begin to absorb connection or world ownership.
 
+## Replay timing and ownership
+
+`Runtime/Replay` provides a borrowed `SparseTimeline` over records with strictly increasing 32-bit ticks. The track starts at offset zero. Samples at ticks 100 and 103 span four ticks. Seeking to offset 1 leaves two empty ticks before the second command. Gaps count toward the capture limit. A counter wrap requires a new recording.
+
+`InputReplay` owns commands, layout checks, sequence validation, playback state and the existing `SAGAINPT` file format. Capture and decode use the same append rules. The local zone uses the same offsets for scheduling, outcome hashes and `SAGAZON1` comparisons. A seek changes the input cursor only.
+
+The following boundaries matter when interpreting a recording.
+
+- The ECS component serializer registry maps types to codecs. Replication captures wire-visible component values and caches network baselines. Those images can omit local state, script fields and physics state.
+- Persistence's event log has no replay reader in its current database contract. Input playback works independently of a database.
+- A local zone verification replays one input stream. The runtime rejects combining input capture or playback with `--net-server` or `--net-join`.
+
+The `ReplayModuleTests` and `InputModuleTests` CTest targets exercise sparse timing, ordering, stream compatibility and playback.
+
 ## Prediction
 
 `ClientPrediction` can apply local intent before an authoritative result arrives. Prediction is derived client state. It needs sequence/tick identity, retained commands, reconciliation, and a bounded correction policy. Prediction must not mutate server truth or suppress a detected mismatch.
