@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Input/Replay/InputReplay.h"
 #include "SagaEngine/Input/Diagnostics/InputDebugger.h"
+#include "SagaEngine/Replay/Detail/RecordingIO.h"
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <limits>
 #include <utility>
 
@@ -40,7 +40,7 @@ ReplayResult InputReplay::Record(const InputCommandStream& stream, uint32_t hz, 
 {
     if (mode_ != ReplayMode::Idle) return ReplayResult::Busy;
     if (!stream.configured_) return ReplayResult::LayoutMismatch;
-    if (!hz || hz > 1000) return ReplayResult::InvalidRate;
+    if (!Replay::Detail::ValidRate(hz)) return ReplayResult::InvalidRate;
     if (!maxTicks || maxTicks > kMaxTicks) return ReplayResult::LimitReached;
     commands_.clear();
     commands_.reserve(std::min(maxTicks, 4096u));
@@ -208,35 +208,9 @@ constexpr size_t kHeader = 32, kTrailer = 4;
 constexpr size_t kStride = InputCommandSerializer::kWireSize;
 constexpr size_t kMaxBytes = kHeader + InputReplay::kMaxTicks * kStride + kTrailer;
 
-void Put32(std::span<uint8_t> out, size_t offset, uint32_t value)
-{
-    for (unsigned i = 0; i < 4; ++i) out[offset + i] = static_cast<uint8_t>(value >> (8 * i));
-}
-
-uint32_t Get32(std::span<const uint8_t> in, size_t offset)
-{
-    uint32_t value = 0;
-    for (unsigned i = 0; i < 4; ++i) value |= uint32_t{in[offset + i]} << (8 * i);
-    return value;
-}
-
-uint32_t Checksum(std::span<const uint8_t> bytes)
-{
-    static constexpr auto table = [] {
-        std::array<uint32_t, 256> entries{};
-        for (uint32_t i = 0; i < entries.size(); ++i)
-        {
-            auto crc = i;
-            for (unsigned j = 0; j < 8; ++j)
-                crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
-            entries[i] = crc;
-        }
-        return entries;
-    }();
-    uint32_t crc = UINT32_MAX;
-    for (auto byte : bytes) crc = table[(crc ^ byte) & 255u] ^ (crc >> 8);
-    return ~crc;
-}
+using Replay::Detail::Checksum;
+using Replay::Detail::Get32;
+using Replay::Detail::Put32;
 
 bool ValidPayload(const InputCommand& cmd, const InputCommandLayout& layout, uint32_t mask)
 {
@@ -284,7 +258,7 @@ ReplayResult InputReplay::Decode(std::span<const uint8_t> bytes, const InputComm
 
     InputReplay candidate;
     candidate.hz_ = Get32(bytes, 16);
-    if (!candidate.hz_ || candidate.hz_ > 1000) return ReplayResult::InvalidRate;
+    if (!Replay::Detail::ValidRate(candidate.hz_)) return ReplayResult::InvalidRate;
     candidate.layout_ = Get32(bytes, 24) | (uint64_t{Get32(bytes, 28)} << 32);
     const auto status = candidate.Compatible(stream, hz);
     if (status != ReplayResult::Ok) return status;
@@ -310,38 +284,17 @@ ReplayResult InputReplay::Decode(std::span<const uint8_t> bytes, const InputComm
 
 ReplayResult InputReplay::Save(const std::filesystem::path& file) const
 {
-    namespace fs = std::filesystem;
     if (commands_.empty()) return ReplayResult::Empty;
-    if (file.filename().empty()) return ReplayResult::IoError;
-    const auto bytes = Encode();
-    std::error_code error;
-    auto staging = file;
-    staging += ".writing";
-    if (!fs::create_directory(staging, error)) return ReplayResult::IoError;
-    const auto temp = staging / "capture.tmp";
-    std::ofstream out(temp, std::ios::binary);
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    out.close();
-    if (out) fs::rename(temp, file, error);
-    const bool saved = out && !error;
-    if (!saved) fs::remove(temp, error);
-    fs::remove(staging, error);
-    return saved ? ReplayResult::Ok : ReplayResult::IoError;
+    return Replay::Detail::WriteRecording(file, Encode()) ? ReplayResult::Ok : ReplayResult::IoError;
 }
 
 ReplayResult InputReplay::Load(const std::filesystem::path& file, const InputCommandStream& stream, uint32_t hz)
 {
     if (mode_ != ReplayMode::Idle) return ReplayResult::Busy;
-    std::ifstream in(file, std::ios::binary | std::ios::ate);
-    if (!in) return ReplayResult::IoError;
-    const auto length = static_cast<std::streamoff>(in.tellg());
-    if (length < 0) return ReplayResult::IoError;
-    if (length < static_cast<std::streamoff>(kHeader + kTrailer)) return ReplayResult::InvalidFormat;
-    if (length > static_cast<std::streamoff>(kMaxBytes)) return ReplayResult::LimitReached;
-    std::vector<uint8_t> bytes(static_cast<size_t>(length));
-    in.seekg(0);
-    if (!in.read(reinterpret_cast<char*>(bytes.data()), length) || in.peek() != std::char_traits<char>::eof())
-        return ReplayResult::IoError;
+    std::vector<uint8_t> bytes;
+    const auto read = Replay::Detail::ReadRecording(file, kMaxBytes, bytes);
+    if (read == Replay::Detail::ReadResult::TooLarge) return ReplayResult::LimitReached;
+    if (read != Replay::Detail::ReadResult::Ok) return ReplayResult::IoError;
     return Decode(bytes, stream, hz);
 }
 } // namespace SagaEngine::Input

@@ -49,6 +49,32 @@ Fixed-step simulation should advance with a declared tick duration and bounded c
 
 Systems execute in a deterministic declared order where behavior depends on order. Cross-thread mutation occurs through queues/snapshots or an explicit scheduler contract, not through unsynchronized component references.
 
+### Recording ECS worlds
+
+`SagaEngine::Replay::WorldRecording` stores full `WorldState::Serialize()` images at selected absolute simulation ticks. Capture after writers have finished for the tick. Register the same component types before loading. Snapshot bytes use the current ECS memory layout and belong to trusted, compatible builds.
+
+```cpp
+#include "SagaEngine/Replay/WorldRecording.h"
+
+bool RecordTick(const SagaEngine::ECS::WorldState& world)
+{
+    using namespace SagaEngine::Replay;
+    WorldRecording recording{60};
+    if (recording.Capture(120, world) != WorldRecordResult::Ok) return false;
+    if (recording.Save("session.sagaworld") != WorldRecordResult::Ok) return false;
+    WorldRecording loaded;
+    if (loaded.Load("session.sagaworld") != WorldRecordResult::Ok) return false;
+    auto restored = loaded.Restore(120);
+    return restored && restored->Serialize() == world.Serialize();
+}
+```
+
+Each capture tick must exceed the previous one. The clock accepts 1 to 1000 ticks per second. A recording holds up to 4096 full snapshots and its encoded size is capped at 64 MiB. Choose a capture interval for the scene size. A rejected capture leaves earlier frames available. `Duration()` includes gaps. With snapshots at 120 and 123 it returns four ticks, and `Restore(121)` returns an empty optional.
+
+Each restore produces an independent ECS world. Resolve entity IDs again to get handles for that world. The ECS image preserves hierarchy, component bytes, entity generations and the reuse order of freed IDs. Script fields outside ECS, physics solver state, queued events, change cursors, observers and network connections remain outside the recording.
+
+The versioned `SAGAWREC` envelope stores the tick rate, frame count, tick and byte length per frame, and a CRC-32 for accidental corruption. Loading validates every frame before replacing the previous recording. Input commands use the separate `SAGAINPT` format described in [Input and platform contracts](input-and-platform-contracts.md).
+
 ## World cells and partitioning
 
 Private world implementation may map positions/entities to cells, maintain neighbor relationships, evaluate active/loaded sets, and publish transitions. Cell identity is stable within its declared world/project domain. Coordinate-to-cell conversion follows the engine coordinate convention and deterministic boundary rules.

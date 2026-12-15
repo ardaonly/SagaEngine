@@ -20,7 +20,7 @@ class SparseTimeline
 public:
     explicit constexpr SparseTimeline(std::span<const Record> records) noexcept : records_(records) {}
 
-    [[nodiscard]] constexpr AppendStatus CheckAppend(std::uint32_t tick, std::uint32_t maxTicks) const noexcept
+    [[nodiscard]] constexpr AppendStatus CheckAppend(std::uint32_t tick, std::uint64_t maxTicks) const noexcept
     {
         if (records_.empty()) return maxTicks ? AppendStatus::Ok : AppendStatus::LimitReached;
         if (tick <= records_.back().*Tick) return AppendStatus::OutOfOrder;
