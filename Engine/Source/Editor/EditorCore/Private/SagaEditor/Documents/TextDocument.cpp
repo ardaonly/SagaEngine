@@ -83,6 +83,12 @@ TextDocument::TextDocument(std::string documentId,
     recovery_.projectIdentity = ProjectIdentity(projectRoot);
 }
 
+TextDocument::~TextDocument()
+{
+    try { FlushRecovery(); }
+    catch (...) {}
+}
+
 const DocumentSnapshot& TextDocument::Snapshot() const noexcept { return snapshot_; }
 const std::vector<DocumentDiagnostic>& TextDocument::Diagnostics() const noexcept { return diagnostics_; }
 const std::string& TextDocument::Text() const noexcept { return text_; }
@@ -98,6 +104,7 @@ bool TextDocument::Validate(const std::string& text)
 
 bool TextDocument::Load()
 {
+    FlushRecovery();
     std::error_code error;
     auto bytes = ReadDocumentBytes(snapshot_.canonicalSourcePath, error);
     if (error)
@@ -201,6 +208,7 @@ DocumentSaveStatus TextDocument::Save()
     if (publication.error)
         diagnostics_.push_back({"Document.PostRenameDurabilityWarning", SagaEngine::Core::ErrorText(publication.error),
             snapshot_.canonicalSourcePath});
+    recoveryPending_ = false;
     std::error_code cleanupError;
     if (!persistence_->Remove(snapshot_.recoveryReference, cleanupError) && cleanupError)
         diagnostics_.push_back({"Document.RecoveryCleanupDeferred", SagaEngine::Core::ErrorText(cleanupError),
@@ -253,14 +261,38 @@ bool TextDocument::Redo()
     return true;
 }
 
+void TextDocument::FlushRecovery()
+{
+    if (recoveryPending_)
+        WriteRecovery();
+}
+
+bool TextDocument::HasPendingRecovery() const noexcept { return recoveryPending_; }
+
 void TextDocument::PublishRecovery()
 {
+    // Writing the journal is an atomic, flushed disk write. Doing it on every
+    // key made long scripts stutter, so keys that follow a recent write wait
+    // for the next write or FlushRecovery.
+    if (snapshot_.dirty &&
+        std::chrono::steady_clock::now() - lastRecoveryWrite_ < RecoveryWriteInterval)
+    {
+        recoveryPending_ = true;
+        return;
+    }
+    WriteRecovery();
+}
+
+void TextDocument::WriteRecovery()
+{
+    recoveryPending_ = false;
     if (!snapshot_.dirty)
     {
         std::error_code ignored;
         (void)persistence_->Remove(snapshot_.recoveryReference, ignored);
         return;
     }
+    lastRecoveryWrite_ = std::chrono::steady_clock::now();
     const nlohmann::json journal = {
         {"baseDiskHash", snapshot_.baseDiskHash},
         {"candidateHash", HashDocumentBytes(text_)},
@@ -291,6 +323,7 @@ void TextDocument::PublishRecovery()
 
 DocumentRecoveryStatus TextDocument::InspectRecovery()
 {
+    FlushRecovery();
     const auto projectIdentity = recovery_.projectIdentity;
     recovery_ = {};
     recovery_.projectIdentity = projectIdentity;
@@ -363,6 +396,7 @@ bool TextDocument::RecoverAsDirtyBuffer()
 
 bool TextDocument::DiscardRecovery()
 {
+    recoveryPending_ = false;
     std::error_code error;
     const auto removed = persistence_->Remove(snapshot_.recoveryReference, error);
     if (!removed && error)

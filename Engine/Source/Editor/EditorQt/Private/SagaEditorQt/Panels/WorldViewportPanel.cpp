@@ -129,6 +129,13 @@ public:
             host.Resize(PhysicalWidth(), PhysicalHeight(), static_cast<float>(devicePixelRatioF()));
             RequestFrame();
         });
+        // Every workspace change (each key typed in a script, each step of a
+        // drag) used to hash the project's asset folders on disk right away.
+        // Changes in a burst now start one content build when they settle;
+        // scene edits still redraw at once through the scene subscription.
+        contentBuildTimer.setSingleShot(true);
+        contentBuildTimer.setInterval(200);
+        QObject::connect(&contentBuildTimer, &QTimer::timeout, this, [this] { StartContentBuild(); });
         QObject::connect(contentWatcher, &QFutureWatcher<ViewportContentBuildResult>::finished,
             this, [this]
         {
@@ -206,7 +213,7 @@ public:
         if (workspace)
         {
             workspaceSubscription = workspace->SubscribeChanges([this]
-            { SyncViewStateRoot(); BindScene(); StartContentBuild(); });
+            { SyncViewStateRoot(); BindScene(); contentBuildTimer.start(); });
         }
         SyncViewStateRoot(); BindScene(); StartContentBuild();
     }
@@ -453,6 +460,7 @@ private:
         constexpr qint64 kShutdownDeadlineMilliseconds = 4500;
         if (shuttingDown) return;
         shuttingDown = true;
+        contentBuildTimer.stop();
         contentBuilds.Cancel();
         if (contentCancellation) contentCancellation->store(true, std::memory_order_release);
         if (!contentWatcher || !contentWatcher->isRunning()) return;
@@ -587,6 +595,7 @@ private:
         if (workspace && workspaceSubscription != EditorDocumentWorkspace::InvalidChangeSubscription)
             workspace->UnsubscribeChanges(workspaceSubscription);
         workspace = nullptr; workspaceSubscription = EditorDocumentWorkspace::InvalidChangeSubscription;
+        contentBuildTimer.stop();
     }
     void DetachSelection()
     {
@@ -600,6 +609,7 @@ private:
     CameraController controller;
     ViewportInputState input;
     QTimer resizeTimer;
+    QTimer contentBuildTimer;
     QFutureWatcher<ViewportContentBuildResult>* contentWatcher;
     ViewportContentBuildCoordinator contentBuilds;
     std::shared_ptr<std::atomic_bool> contentCancellation;

@@ -155,6 +155,7 @@ bool CSharpSourceDocument::Undo() { const auto result = text_->Undo(); if (resul
 bool CSharpSourceDocument::Redo() { const auto result = text_->Redo(); if (result) NotifyChanged(); return result; }
 bool CSharpSourceDocument::RecoverAsDirtyBuffer()
 { const auto result = text_->RecoverAsDirtyBuffer(); if (result) NotifyChanged(); return result; }
+void CSharpSourceDocument::FlushRecovery() { text_->FlushRecovery(); }
 bool CSharpSourceDocument::DiscardRecovery()
 { const auto result = text_->DiscardRecovery(); if (result) NotifyChanged(); return result; }
 CSharpSourceDocument::ChangeSubscription CSharpSourceDocument::SubscribeChanges(ChangeCallback callback)

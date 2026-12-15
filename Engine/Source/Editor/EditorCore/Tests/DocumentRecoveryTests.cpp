@@ -191,3 +191,58 @@ TEST(DocumentRecoveryTests, SameDocumentIdAtDifferentPathsUsesDistinctJournals)
     EXPECT_TRUE(fs::is_regular_file(second.Snapshot().recoveryReference));
     fs::remove_all(root);
 }
+
+TEST(DocumentRecoveryTests, FastTypingWritesTheJournalOnceAndAPauseCatchesUp)
+{
+    const auto root = Root("typing");
+    fs::path journal;
+    {
+        SagaEditor::TextDocument document("door", SagaEditor::DocumentKind::CSharpSource,
+            root / "Scripts/Door.cs", 1, true);
+        ASSERT_TRUE(document.Load());
+        journal = document.Snapshot().recoveryReference;
+        ASSERT_TRUE(document.ReplaceText("a\n"));
+        ASSERT_TRUE(fs::is_regular_file(journal));
+        EXPECT_FALSE(document.HasPendingRecovery());
+        const auto firstWrite = Read(journal);
+        ASSERT_TRUE(document.ReplaceText("ab\n"));
+        ASSERT_TRUE(document.ReplaceText("abc\n"));
+        EXPECT_TRUE(document.HasPendingRecovery());
+        EXPECT_EQ(Read(journal), firstWrite);
+        document.FlushRecovery();
+        EXPECT_FALSE(document.HasPendingRecovery());
+        EXPECT_NE(Read(journal).find("abc"), std::string::npos);
+        ASSERT_TRUE(document.ReplaceText("abcd\n"));
+        EXPECT_TRUE(document.HasPendingRecovery());
+    }
+    SagaEditor::TextDocument restarted("door", SagaEditor::DocumentKind::CSharpSource,
+        root / "Scripts/Door.cs", 1, true);
+    ASSERT_TRUE(restarted.Load());
+    ASSERT_EQ(restarted.Recovery().status, SagaEditor::DocumentRecoveryStatus::Recoverable);
+    EXPECT_EQ(restarted.Recovery().recoverableText, "abcd\n");
+    fs::remove_all(root);
+}
+
+TEST(DocumentRecoveryTests, UndoToCleanAndSaveDropTheJournalEvenWhileTyping)
+{
+    const auto root = Root("typing-clean");
+    SagaEditor::TextDocument document("door", SagaEditor::DocumentKind::CSharpSource,
+        root / "Scripts/Door.cs", 1, true);
+    ASSERT_TRUE(document.Load());
+    const auto journal = document.Snapshot().recoveryReference;
+    ASSERT_TRUE(document.ReplaceText("x\n"));
+    ASSERT_TRUE(fs::exists(journal));
+    ASSERT_TRUE(document.Undo());
+    EXPECT_FALSE(document.Snapshot().dirty);
+    EXPECT_FALSE(fs::exists(journal));
+    EXPECT_FALSE(document.HasPendingRecovery());
+    ASSERT_TRUE(document.ReplaceText("y\n"));
+    ASSERT_TRUE(document.ReplaceText("yz\n"));
+    EXPECT_TRUE(document.HasPendingRecovery());
+    ASSERT_EQ(document.Save(), SagaEditor::DocumentSaveStatus::Saved);
+    EXPECT_FALSE(document.HasPendingRecovery());
+    EXPECT_FALSE(fs::exists(journal));
+    document.FlushRecovery();
+    EXPECT_FALSE(fs::exists(journal));
+    fs::remove_all(root);
+}

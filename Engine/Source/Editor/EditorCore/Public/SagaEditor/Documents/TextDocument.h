@@ -5,6 +5,7 @@
 #include "SagaEditor/Documents/Document.h"
 #include "SagaEditor/Documents/DocumentPersistence.h"
 
+#include <chrono>
 #include <functional>
 
 namespace SagaEditor
@@ -46,6 +47,7 @@ public:
                  bool canSave,
                  TextDocumentValidator validator = {},
                  std::shared_ptr<IDocumentPersistence> persistence = {});
+    ~TextDocument() override;
 
     [[nodiscard]] const DocumentSnapshot& Snapshot() const noexcept override;
     [[nodiscard]] const std::vector<DocumentDiagnostic>& Diagnostics() const noexcept override;
@@ -67,11 +69,19 @@ public:
     [[nodiscard]] DocumentRecoveryStatus InspectRecovery();
     [[nodiscard]] bool RecoverAsDirtyBuffer();
     [[nodiscard]] bool DiscardRecovery();
+    // Writes the recovery journal now if typing left it behind the buffer.
+    // Edits write it at most once per RecoveryWriteInterval, so a pause, a
+    // save, a reload or closing the document is what catches the last keys.
+    void FlushRecovery();
+    [[nodiscard]] bool HasPendingRecovery() const noexcept;
+
+    static constexpr std::chrono::milliseconds RecoveryWriteInterval{1000};
 
 private:
     [[nodiscard]] bool Validate(const std::string& text);
     void Commit(std::string text, bool recordUndo);
     void PublishRecovery();
+    void WriteRecovery();
 
     DocumentSnapshot snapshot_;
     TextDocumentValidator validator_;
@@ -81,6 +91,8 @@ private:
     std::string text_;
     std::vector<std::string> history_;
     std::size_t historyCursor_ = 0;
+    bool recoveryPending_ = false;
+    std::chrono::steady_clock::time_point lastRecoveryWrite_{};
 };
 
 } // namespace SagaEditor

@@ -204,6 +204,7 @@ struct CodeBoxPanel::Impl
     QAction* symbolsAction = nullptr;
     /// Runs the full check once a saved source has settled.
     QTimer* analysisTimer = nullptr;
+    QTimer* recoveryTimer = nullptr;
     std::string analyzedKey;
     bool technical = true;
     QPushButton* recover = nullptr;
@@ -356,6 +357,7 @@ struct CodeBoxPanel::Impl
             (void)mutationPort->ReplaceText(
                 *document, *journal, editor->toPlainText().toStdString());
             editorTyping = false;
+            if (recoveryTimer) recoveryTimer->start();
         });
         editor->completionRequested = [this] { StartLanguageRequest("completion", true); };
         const auto makeAction = [this](const char* objectName, const QString& text,
@@ -403,6 +405,12 @@ struct CodeBoxPanel::Impl
         analysisTimer->setSingleShot(true);
         analysisTimer->setInterval(600);
         QObject::connect(analysisTimer, &QTimer::timeout, widget, [this] { AnalyzeIfSettled(); });
+        // Typing writes the recovery journal at most once a second; a short
+        // pause writes the last keys too, so a crash loses at most that pause.
+        recoveryTimer = new QTimer(widget);
+        recoveryTimer->setSingleShot(true);
+        recoveryTimer->setInterval(TextDocument::RecoveryWriteInterval);
+        QObject::connect(recoveryTimer, &QTimer::timeout, widget, [this] { FlushRecovery(); });
         auto* restartShortcut = new QShortcut(
             QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R), widget);
         restartShortcut->setContext(Qt::WidgetWithChildrenShortcut);
@@ -942,8 +950,17 @@ struct CodeBoxPanel::Impl
         RefreshControlledController();
     }
 
+    void FlushRecovery()
+    {
+        if (recoveryTimer) recoveryTimer->stop();
+        if (!workspace) return;
+        for (const auto& script : workspace->Scripts())
+            if (script) script->FlushRecovery();
+    }
+
     void DetachWorkspace()
     {
+        FlushRecovery();
         DetachDocument();
         if (workspace && workspaceSubscription != EditorDocumentWorkspace::InvalidChangeSubscription)
             workspace->UnsubscribeChanges(workspaceSubscription);

@@ -63,6 +63,8 @@ public:
     [[nodiscard]] bool ReplaceText(std::string text);
     [[nodiscard]] bool ReplaceTextProvisional(
         std::string text, const std::function<bool(const CSharpSourceDocument&)>& validateCandidate);
+    // Catches the recovery journal up with the buffer; see TextDocument.
+    void FlushRecovery();
     [[nodiscard]] bool Load() override;
     [[nodiscard]] DocumentSaveStatus Save() override;
     [[nodiscard]] bool Reload() override;
