@@ -34,6 +34,41 @@ public abstract class SagaScript : IQueryTerm
     /// <summary>Numbers every behavior in the game can read and change, such as a score.</summary>
     protected SharedValues Shared => Session.Values;
 
+    /// <summary>The players and which machine this is (com.saga.net high level).</summary>
+    protected ScriptGame Game => ScriptGame.Instance;
+
+    /// <summary>Raw messages and ownership (com.saga.net low level).</summary>
+    protected ScriptNet Net => net ??= new ScriptNet(this);
+
+    /// <summary>
+    /// True when this machine moves this object: the owning player's machine, or the
+    /// server for objects no player owns. Always true offline.
+    /// </summary>
+    protected bool IsOwner
+    {
+        get
+        {
+            var hub = NetHub.Instance;
+            return hub.Role == NetRole.Offline || hub.OwnerOf(Self.EntityHandle) == hub.LocalPlayerId;
+        }
+    }
+
+    /// <summary>The player who owns this object, or null when the server does.</summary>
+    protected Player? Owner => Game.OwnerOf(Self);
+
+    /// <summary>
+    /// Hands the object named <paramref name="character"/> to the player, who then
+    /// moves it from their own machine. Only the server and single player do this.
+    /// </summary>
+    [SagaBlock("give {player} the character {character}", Category = "Game",
+        Description = "The player moves this object from now on.")]
+    protected void GiveCharacter(Player player, string character)
+    {
+        if (!Game.IsServer) return;
+        var target = World.Find(character);
+        if (target.IsValid) player.Character = target;
+    }
+
     /// <summary>
     /// True once every <paramref name="seconds"/> of game time, counted from the
     /// first time this line runs. Use it as the condition of an if inside
@@ -187,12 +222,42 @@ public abstract class SagaScript : IQueryTerm
     /// </summary>
     internal void RunUpdate(float deltaTime)
     {
+        var hub = NetHub.Instance;
+        hub.Pump(Context.Host);
+        // In a multiplayer game a behavior runs on one machine; the others only see its results.
+        if (!hub.ShouldRun(this)) return;
+        EnsureStarted();
         Time.Advance(deltaTime);
         messagesFrom = messagesTo;
         messagesTo = Session.Messages.End;
         if (HandlesTouches(GetType())) DispatchTouches();
         OnUpdate(deltaTime);
+        hub.AfterUpdate(this);
     }
+
+    /// <summary>
+    /// Runs OnStart, or, in a multiplayer game, keeps it for the first frame the
+    /// behavior runs on this machine.
+    /// </summary>
+    internal void RunStart()
+    {
+        if (!NetHub.Instance.ShouldRun(this))
+        {
+            startPending = true;
+            return;
+        }
+        startPending = false;
+        OnStart();
+    }
+
+    internal void EnsureStarted()
+    {
+        if (!startPending) return;
+        startPending = false;
+        OnStart();
+    }
+
+    internal float ElapsedSeconds => Time.Elapsed;
 
     /// <summary>Compares what this object touches now with the last frame.</summary>
     private void DispatchTouches()
@@ -236,6 +301,8 @@ public abstract class SagaScript : IQueryTerm
     private long[] touching = [];
     private CharacterMove walk;
     private float verticalSpeed;
+    private bool startPending;
+    private ScriptNet? net;
     private static readonly ConcurrentDictionary<Type, bool> touchTypes = new();
 
     public virtual void OnCreate()
@@ -264,6 +331,19 @@ public abstract class SagaScript : IQueryTerm
 
     /// <summary>Called when this object stops touching <paramref name="other"/>.</summary>
     public virtual void OnTouchEnd(GameObject other)
+    {
+    }
+
+    /// <summary>
+    /// Called when someone joins, on the machines where this behavior runs. Offline it
+    /// is called once, for the local player, so a game can give out characters here.
+    /// </summary>
+    public virtual void OnPlayerJoined(Player player)
+    {
+    }
+
+    /// <summary>Called when someone leaves; the server takes their character back.</summary>
+    public virtual void OnPlayerLeft(Player player)
     {
     }
 }

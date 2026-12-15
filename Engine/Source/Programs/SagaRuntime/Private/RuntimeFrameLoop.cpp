@@ -7,11 +7,14 @@
 #include "RuntimeFrameExecution.h"
 #include "RuntimeGameplayResultWriter.h"
 #include "RuntimeLaunchSession.h"
+#include "RuntimeNetSession.h"
 #include "RuntimePhysicsSession.h"
 #include "RuntimePlayEvidence.h"
 #include "RuntimeScriptContracts.h"
 
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 namespace SagaRuntimeApp
 {
@@ -51,11 +54,16 @@ RuntimeHostResult VerifyInput(const Play::RuntimeInputMapArtifact& map, const Ru
 } // namespace
 
 RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
-    bool headless, bool smokeInteractions, bool legacyGenericMode, const RuntimeInputOptions& inputOptions)
+    bool headless, bool smokeInteractions, bool legacyGenericMode, const RuntimeInputOptions& inputOptions,
+    const RuntimeNetOptions& netOptions)
 {
     if (const auto error = inputOptions.Validate(smokeInteractions); !error.empty())
         return {false, 2, "Runtime.Input.InvalidOptions", error};
     const bool verifying = !inputOptions.replay.empty();
+    if (netOptions.role != RuntimeNetRole::Offline &&
+        (smokeInteractions || verifying || !inputOptions.replayMap.empty() || inputOptions.localZone))
+        return {false, 2, "Runtime.Net.InvalidOptions",
+            "--net-server and --net-join cannot be combined with input recording, replay or smoke runs."};
     if (legacyGenericMode)
         return {false, 2, RuntimeHostDiagnostics::GenericProjectModeUnsupported,
             "Generic project execution is unsupported; use a verified Play envelope."};
@@ -112,7 +120,32 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         return fail({"Runtime.Input.BindingInvalid", "Could not configure input contexts.",
                      "ArtifactFailure", false});
     RuntimeExitPort exitPort;
-    RuntimeScriptSession scripts(envelope, artifacts, world, stateStore, inputPort, exitPort);
+
+    // Multiplayer: the server runs the rules and each player runs their own
+    // character. A player joins and receives the world before any behavior
+    // starts, so its first frame already shows the server's game.
+    RuntimeNetSession net(netOptions, world.Script(), world.EntityCount(), stateStore,
+        envelope.canonicalManifestHash);
+    if (auto error = net.Start())
+        return fail({"Runtime.Net.StartFailed", *error, "NetworkFailure", false});
+    const auto netClock = std::chrono::steady_clock::now();
+    const auto netNow = [netClock]
+    {
+        return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - netClock).count());
+    };
+    while (!net.Ready() && !net.Ended())
+    {
+        net.BeginFrame(netNow());
+        net.EndFrame(netNow(), 0.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (!net.Ready())
+        return fail({"Runtime.Net.JoinRefused", *net.Ended(), "NetworkFailure", false});
+
+    // Behaviors read the session to decide where they run (com.saga.net).
+    RuntimeScriptSession scripts(envelope, artifacts, world, stateStore, inputPort, exitPort,
+        net.Role() == RuntimeNetRole::Offline ? nullptr : &net);
     if (auto error = scripts.Start(envelope, artifacts, world, contracts)) return fail(*error);
 
     auto target = scripts.MakeActionTarget(contracts);
@@ -143,7 +176,16 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         return fail({"Runtime.Input.ZoneStartFailed", zone.Error(), "InputFailure"});
 
     RuntimeGameplaySession gameplay(world, inputPort, triggers,
-        [&](double fixedDelta) { return scripts.Update(fixedDelta); },
+        [&](double fixedDelta)
+        {
+            if (net.Role() == RuntimeNetRole::Offline) return scripts.Update(fixedDelta);
+            net.BeginFrame(netNow());
+            const bool updated = scripts.Update(fixedDelta);
+            net.EndFrame(netNow(), fixedDelta);
+            // The server went away: end this player's game the way a script would.
+            if (net.Ended() && !exitPort.Requested()) (void)exitPort.RequestExit({});
+            return updated;
+        },
         [&]
         {
             return RuntimeGameplayOwnershipCounters{
@@ -159,6 +201,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     const auto failure = headless
         ? execution.RunHeadless()
         : execution.RunGraphical(diagnostics, inputPort, exitPort, eventDispatcher);
+    net.Stop();
     if (!zone.Error().empty())
         return fail({"Runtime.Input.ZoneFailed", zone.Error(), "InputFailure"});
     if (failure) return fail(*failure);

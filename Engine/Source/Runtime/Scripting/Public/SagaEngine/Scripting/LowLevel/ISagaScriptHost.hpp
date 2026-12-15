@@ -519,6 +519,63 @@ public:
         const ScriptStateContext&) = 0;
 };
 
+/// How this process takes part in a multiplayer game.
+enum class ScriptNetRole : int
+{
+    Offline = 0, ///< Single player; every behavior runs here.
+    Server = 1,  ///< Runs the rules and the objects no player owns.
+    Client = 2,  ///< One player; runs the objects that player owns.
+};
+
+/// Player id 0 is the server, or nobody when it owns an object.
+inline constexpr std::uint32_t kScriptServerPlayer = 0;
+/// Send to every player at once.
+inline constexpr std::uint32_t kScriptEveryPlayer = 0xFFFFFFFEu;
+
+enum class ScriptNetEventKind : int
+{
+    PlayerJoined = 1,
+    PlayerLeft = 2,
+    Message = 3,
+};
+
+/// One thing that happened on the network since the scripts last asked.
+struct ScriptNetEvent
+{
+    ScriptNetEventKind kind = ScriptNetEventKind::Message;
+    std::uint32_t player = 0;   ///< Who joined or left, or who sent the message.
+    std::uint16_t channel = 0;  ///< Message only.
+    bool reliable = true;       ///< Message only.
+    std::vector<std::uint8_t> bytes; ///< Message only.
+};
+
+/// Optional multiplayer port supplied by the runtime. Offline Play passes
+/// none, and scripts see a single player game. Messages are bytes on a
+/// channel; the managed side builds remote calls and synced values on them.
+class ISagaScriptNetPort
+{
+public:
+    virtual ~ISagaScriptNetPort() = default;
+    [[nodiscard]] virtual ScriptNetRole NetRole() const noexcept = 0;
+    /// This process's player id; 0 on the server and before joining.
+    [[nodiscard]] virtual std::uint32_t LocalPlayerId() const noexcept = 0;
+    [[nodiscard]] virtual std::vector<std::uint32_t> PlayerIds() const = 0;
+    /// Empty when no such player is in the game.
+    [[nodiscard]] virtual std::string PlayerName(std::uint32_t player) const = 0;
+    [[nodiscard]] virtual std::uint32_t OwnerOf(ScriptEntityHandle entity) const = 0;
+    /// Server only. Hands an object to a player (0 takes it back). Fails on
+    /// players and for objects made while playing.
+    [[nodiscard]] virtual bool SetOwner(ScriptEntityHandle entity, std::uint32_t player) = 0;
+    /// A player can send only to the server (0); the server to one player or
+    /// kScriptEveryPlayer.
+    [[nodiscard]] virtual bool SendBytes(std::uint32_t to, std::uint16_t channel,
+        std::span<const std::uint8_t> bytes, bool reliable) = 0;
+    /// Takes the oldest event; false when there is none.
+    [[nodiscard]] virtual bool NextEvent(ScriptNetEvent& event) = 0;
+    /// Round trip to the server in milliseconds, or to a player on the server.
+    [[nodiscard]] virtual float RoundTripMs(std::uint32_t player) const = 0;
+};
+
 /// Optional typed state port supplied by a host application. Implementations
 /// remain responsible for whitelisting keys and operations.
 class ISagaScriptStatePort

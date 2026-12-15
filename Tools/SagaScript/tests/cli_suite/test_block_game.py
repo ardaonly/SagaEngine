@@ -277,7 +277,7 @@ def test_touch_events_and_blocks() -> None:
         by_id = {item["requestId"]: item for item in responses}
 
         player = by_id[4]["payload"]["behaviors"][0]
-        assert player["missingEvents"] == ["OnCreate", "OnStart", "OnDestroy", "OnTouchEnd"]
+        assert player["missingEvents"] == ["OnCreate", "OnStart", "OnDestroy", "OnTouchEnd", "OnPlayerJoined", "OnPlayerLeft"]
         events = {item["event"]: item for item in player["events"]}
         assert events["OnTouch"]["label"] == "When touching something"
         (touched,) = events["OnTouch"]["blocks"]

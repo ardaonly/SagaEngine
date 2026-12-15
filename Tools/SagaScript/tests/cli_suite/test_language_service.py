@@ -884,7 +884,7 @@ def test_blocks_project_and_edit_behavior_csharp() -> None:
         projection = by_id[4]["payload"]
         door = projection["behaviors"][0]
         assert door["type"] == "Door"
-        assert door["missingEvents"] == ["OnCreate", "OnDestroy", "OnTouch", "OnTouchEnd"]
+        assert door["missingEvents"] == ["OnCreate", "OnDestroy", "OnTouch", "OnTouchEnd", "OnPlayerJoined", "OnPlayerLeft"]
         update = next(item for item in door["events"] if item["event"] == "OnUpdate")
         assert update["id"] == "Door/OnUpdate" and update["label"] == "Every frame"
         rotate, code_block, jump = update["blocks"]

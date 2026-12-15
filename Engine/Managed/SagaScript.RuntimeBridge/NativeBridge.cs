@@ -162,6 +162,7 @@ public static unsafe class NativeBridge
                     new NativeScriptHost(contextHandle, *callbacks),
                     selfEntityHandle);
             instance.Session = package.Session;
+            NetHub.Instance.Register(instance);
 
             lock (Sync)
             {
@@ -206,13 +207,21 @@ public static unsafe class NativeBridge
                 instance.OnCreate();
                 break;
             case 1:
-                instance.OnStart();
+                instance.RunStart();
                 break;
             case 2:
+                NetHub.Instance.BeginBatch();
                 instance.RunUpdate(deltaTime);
                 break;
             case 3:
-                instance.OnDestroy();
+                try
+                {
+                    instance.OnDestroy();
+                }
+                finally
+                {
+                    NetHub.Instance.Unregister(instance);
+                }
                 break;
             default:
                 WriteError(errorBuffer, errorBufferLength, "Lifecycle method token is invalid.");
@@ -253,6 +262,7 @@ public static unsafe class NativeBridge
         *failedIndex = -1;
         lock (Sync)
         {
+            NetHub.Instance.BeginBatch();
             for (var index = 0; index < count; ++index)
             {
                 if (!Instances.TryGetValue(instanceHandles[index], out var instance))
@@ -380,6 +390,8 @@ public static unsafe class NativeBridge
                 return binding.Status;
             }
 
+            // Another machine runs this object's behaviors, so the action is done there.
+            if (!NetHub.Instance.ShouldRun(instance)) return BridgeStatus.Ok;
             binding.Invoke(instance);
             return BridgeStatus.Ok;
         }
@@ -449,7 +461,8 @@ public static unsafe class NativeBridge
     {
         lock (Sync)
         {
-            Packages.Remove(packageHandle);
+            if (Packages.Remove(packageHandle, out var package))
+                NetHub.Instance.ForgetSession(package.Session);
         }
 
         return BridgeStatus.Ok;

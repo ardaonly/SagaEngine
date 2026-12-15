@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "RuntimeStateStore.h"
 
+#include <algorithm>
 #include <tuple>
 #include <cmath>
 #include <limits>
@@ -205,6 +206,27 @@ void RuntimeStateStore::OnInstanceDeactivated(const Context& context)
             item->first.instance.behavior == identity.behavior)
             item = values_.erase(item);
         else ++item;
+}
+
+std::vector<RuntimeReplicatedStateValue> RuntimeStateStore::ChangedSince(
+    const std::uint64_t revision) const
+{
+    std::vector<RuntimeReplicatedStateValue> changed;
+    for (const auto& [identity, snapshot] : values_)
+        if (snapshot.revision > revision)
+            changed.push_back({identity.instance.entity, identity.instance.behavior,
+                               identity.key, snapshot.value, snapshot.revision});
+    std::sort(changed.begin(), changed.end(), [](const auto& a, const auto& b)
+    { return a.revision < b.revision; });
+    return changed;
+}
+
+void RuntimeStateStore::ApplyReplicated(const RuntimeReplicatedStateValue& item)
+{
+    const InstanceIdentity instance{item.entity, item.behavior};
+    const auto active = active_.find(instance);
+    values_[{instance, item.key}] = {item.value, nextRevision_++,
+        active == active_.end() ? 0 : active->second};
 }
 
 } // namespace SagaRuntimeApp

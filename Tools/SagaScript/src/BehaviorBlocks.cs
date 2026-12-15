@@ -185,6 +185,9 @@ internal static partial class BehaviorBlocks
         ("OnDestroy", "When removed", "public override void OnDestroy()"),
         ("OnTouch", "When touching something", "public override void OnTouch(GameObject other)"),
         ("OnTouchEnd", "When no longer touching", "public override void OnTouchEnd(GameObject other)"),
+        // Qualified, because games often have a behavior called Player.
+        ("OnPlayerJoined", "When a player joins", "public override void OnPlayerJoined(SagaEngine.Scripting.Player player)"),
+        ("OnPlayerLeft", "When a player leaves", "public override void OnPlayerLeft(SagaEngine.Scripting.Player player)"),
     ];
 
     private const string FieldsSegment = "@fields";

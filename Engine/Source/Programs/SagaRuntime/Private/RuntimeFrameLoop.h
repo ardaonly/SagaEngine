@@ -3,6 +3,7 @@
 #pragma once
 
 #include "RuntimeHost.h"
+#include "RuntimeNetOptions.h"
 
 #include <filesystem>
 
@@ -12,5 +13,6 @@ namespace SagaRuntimeApp
     const std::filesystem::path& playEnvelope,
     bool headless,
     bool smokeInteractions,
-    bool legacyGenericMode, const RuntimeInputOptions& inputOptions = {});
+    bool legacyGenericMode, const RuntimeInputOptions& inputOptions = {},
+    const RuntimeNetOptions& net = {});
 } // namespace SagaRuntimeApp

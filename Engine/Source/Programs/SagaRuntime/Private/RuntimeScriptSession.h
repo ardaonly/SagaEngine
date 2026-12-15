@@ -265,7 +265,8 @@ class RuntimeScriptSession final
 public:
     RuntimeScriptSession(const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,
-        RuntimeStateStore& stateStore, RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort);
+        RuntimeStateStore& stateStore, RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort,
+        SagaEngine::Scripting::ISagaScriptNetPort* netPort = nullptr);
     [[nodiscard]] std::optional<RuntimePlayError> Start(
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,

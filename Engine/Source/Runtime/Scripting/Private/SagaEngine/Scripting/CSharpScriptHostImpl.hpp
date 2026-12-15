@@ -30,7 +30,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 11;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 12;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -184,6 +184,25 @@ struct NativeCallbackTable
     /// (6 floats) and flags: 1 grounded, 2 wall, 4 ceiling.
     int (*moveCharacter)(std::int64_t, std::int64_t, float, float, float, float*, int*) = nullptr;
     int (*requestUse)(std::int64_t, std::int64_t) = nullptr;
+
+    // ── Multiplayer (version 12). Without a net port: offline, no players. ──
+    /// Writes the role (ScriptNetRole) and this process's player id.
+    int (*netInfo)(std::int64_t, int*, std::uint32_t*) = nullptr;
+    /// Writes up to capacity player ids and how many players there are.
+    int (*netPlayers)(std::int64_t, std::uint32_t*, int, int*) = nullptr;
+    /// Player id, then a buffer for the player's name.
+    int (*netPlayerName)(std::int64_t, std::uint32_t, char*, int) = nullptr;
+    /// Entity; writes the player who owns it (0: the server).
+    int (*netOwner)(std::int64_t, std::int64_t, std::uint32_t*) = nullptr;
+    /// Server only: entity, then the player to own it (0 takes it back).
+    int (*netSetOwner)(std::int64_t, std::int64_t, std::uint32_t) = nullptr;
+    /// To (0 the server, 0xFFFFFFFE everyone), channel, bytes, length, reliable.
+    int (*netSend)(std::int64_t, std::uint32_t, int, const std::uint8_t*, int, int) = nullptr;
+    /// Takes the next event: kind (0 none, ScriptNetEventKind), player,
+    /// channel, reliable, then a buffer and its capacity; writes the length.
+    int (*netNextEvent)(std::int64_t, int*, std::uint32_t*, int*, int*, std::uint8_t*, int, int*) = nullptr;
+    /// Player (0: the server); writes the round trip in milliseconds.
+    int (*netRoundTrip)(std::int64_t, std::uint32_t, float*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -432,6 +451,16 @@ struct CSharpScriptHost::Impl
         std::int64_t, std::int64_t, std::int64_t*);
     [[nodiscard]] NativeCallbackStatus EntityExistsFromManaged(std::int64_t, std::int64_t, int*);
     [[nodiscard]] NativeCallbackStatus RequestUseFromManaged(std::int64_t, std::int64_t);
+    [[nodiscard]] NativeCallbackStatus NetInfoFromManaged(std::int64_t, int*, std::uint32_t*);
+    [[nodiscard]] NativeCallbackStatus NetPlayersFromManaged(std::int64_t, std::uint32_t*, int, int*);
+    [[nodiscard]] NativeCallbackStatus NetPlayerNameFromManaged(std::int64_t, std::uint32_t, char*, int);
+    [[nodiscard]] NativeCallbackStatus NetOwnerFromManaged(std::int64_t, std::int64_t, std::uint32_t*);
+    [[nodiscard]] NativeCallbackStatus NetSetOwnerFromManaged(std::int64_t, std::int64_t, std::uint32_t);
+    [[nodiscard]] NativeCallbackStatus NetSendFromManaged(
+        std::int64_t, std::uint32_t, int, const std::uint8_t*, int, int);
+    [[nodiscard]] NativeCallbackStatus NetNextEventFromManaged(
+        std::int64_t, int*, std::uint32_t*, int*, int*, std::uint8_t*, int, int*);
+    [[nodiscard]] NativeCallbackStatus NetRoundTripFromManaged(std::int64_t, std::uint32_t, float*);
     [[nodiscard]] NativeCallbackStatus MoveCharacterFromManaged(
         std::int64_t, std::int64_t, float, float, float, float*, int*);
     [[nodiscard]] NativeCallbackStatus GetEntityPositionsFromManaged(
@@ -516,6 +545,16 @@ struct CSharpScriptHost::Impl
     static int CloneEntityCallback(std::int64_t, std::int64_t, std::int64_t*) noexcept;
     static int EntityExistsCallback(std::int64_t, std::int64_t, int*) noexcept;
     static int RequestUseCallback(std::int64_t, std::int64_t) noexcept;
+    static int NetInfoCallback(std::int64_t, int*, std::uint32_t*) noexcept;
+    static int NetPlayersCallback(std::int64_t, std::uint32_t*, int, int*) noexcept;
+    static int NetPlayerNameCallback(std::int64_t, std::uint32_t, char*, int) noexcept;
+    static int NetOwnerCallback(std::int64_t, std::int64_t, std::uint32_t*) noexcept;
+    static int NetSetOwnerCallback(std::int64_t, std::int64_t, std::uint32_t) noexcept;
+    static int NetSendCallback(
+        std::int64_t, std::uint32_t, int, const std::uint8_t*, int, int) noexcept;
+    static int NetNextEventCallback(
+        std::int64_t, int*, std::uint32_t*, int*, int*, std::uint8_t*, int, int*) noexcept;
+    static int NetRoundTripCallback(std::int64_t, std::uint32_t, float*) noexcept;
     static int MoveCharacterCallback(
         std::int64_t, std::int64_t, float, float, float, float*, int*) noexcept;
     static int GetEntityPositionsCallback(std::int64_t, const std::int64_t*, int, float*) noexcept;
@@ -566,6 +605,8 @@ struct CSharpScriptHost::Impl
     /// Raised by RecordDiagnostic while an update batch runs, so the managed
     /// side stops after the instance whose engine call failed.
     int updateBatchAbort = 0;
+    /// A network event a script's buffer was too small for, kept for its next call.
+    std::optional<ScriptNetEvent> pendingNetEvent;
     bool updateBatchActive = false;
     std::vector<std::int64_t> updateBatchHandles;
     std::vector<InstanceState*> updateBatchStates;

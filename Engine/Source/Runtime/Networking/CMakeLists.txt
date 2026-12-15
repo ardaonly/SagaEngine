@@ -7,6 +7,7 @@ saga_add_runtime_module(Networking
         Private/SagaEngine/Networking/BackpressureSignal.cpp
         Private/SagaEngine/Networking/BandwidthThrottle.cpp
         Private/SagaEngine/Networking/FragmentAssembler.cpp
+        Private/SagaEngine/Networking/GameSession.cpp
         Private/SagaEngine/Networking/NetworkChaosLayer.cpp
         Private/SagaEngine/Networking/NetworkTransport.cpp
         Private/SagaEngine/Networking/NetworkTypes.cpp
@@ -18,6 +19,7 @@ saga_add_runtime_module(Networking
         Public/SagaEngine/Networking/BackpressureSignal.h
         Public/SagaEngine/Networking/BandwidthThrottle.h
         Public/SagaEngine/Networking/FragmentAssembler.h
+        Public/SagaEngine/Networking/GameSession.h
         Public/SagaEngine/Networking/NetworkChaosLayer.h
         Public/SagaEngine/Networking/NetworkTransport.h
         Public/SagaEngine/Networking/NetworkTypes.h
@@ -36,6 +38,7 @@ saga_register_module_tests(Networking
     LABELS "unit;runtime;networking"
     SOURCES
         Tests/FragmentAssemblerTests.cpp
+        Tests/GameSessionTests.cpp
         Tests/NetworkChaosLayerTests.cpp
         Tests/ReliableChannelLossyLinkTests.cpp
         Tests/ReliableChannelTests.cpp

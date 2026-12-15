@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace SagaRuntimeApp
 {
@@ -27,6 +28,16 @@ struct RuntimeTypedStateSnapshot
     RuntimeStateValue value;
     std::uint64_t revision = 0;
     std::uint64_t activeInstanceToken = 0;
+};
+
+/// One state value as it travels from the server to players.
+struct RuntimeReplicatedStateValue
+{
+    std::uint64_t entity = 0;
+    std::string behavior;
+    std::string key;
+    RuntimeStateValue value;
+    std::uint64_t revision = 0;
 };
 
 /// Runtime-owned, identity-scoped state published by verified script instances.
@@ -53,6 +64,14 @@ public:
         const std::string& behaviorId, const std::string& key) const;
     [[nodiscard]] std::size_t KeyCount() const noexcept
     { return values_.size(); }
+
+    // ── Multiplayer ────────────────────────────────────────────────────
+    /// Every value written after revision, oldest first. Pass 0 for all.
+    [[nodiscard]] std::vector<RuntimeReplicatedStateValue> ChangedSince(
+        std::uint64_t revision) const;
+    /// Stores a value the server sent. It bypasses the script write rules:
+    /// on a player, the server is the one who decides the score.
+    void ApplyReplicated(const RuntimeReplicatedStateValue& item);
 
     [[nodiscard]] SagaEngine::Scripting::ScriptStateBoolResult GetBool(
         const std::string& key) const override;

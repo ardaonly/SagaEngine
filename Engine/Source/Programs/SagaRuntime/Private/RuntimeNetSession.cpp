@@ -1,0 +1,915 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file RuntimeNetSession.cpp
+/// @brief Server and player sides of keeping one game world in step.
+///
+/// Engine channels on the GameSession:
+///   1 Players  server -> player, reliable: who is playing.
+///   2 World    server -> player, reliable: what changed in the world.
+///   3 State    server -> player, reliable: shared state values (the score).
+///   4 Owner    server -> player, reliable: who moves an entity.
+///   5 Moves    player -> server, unreliable: where its character went.
+/// Game messages use channel kGameChannelBase + the game's channel.
+
+#include "RuntimeNetSession.h"
+
+#include <SagaEngine/Core/Log/Log.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <type_traits>
+#include <utility>
+
+namespace SagaRuntimeApp
+{
+namespace Net = SagaEngine::Networking;
+namespace Scripting = SagaEngine::Scripting;
+
+namespace
+{
+constexpr const char* kTag = "SagaRuntime.Net";
+
+constexpr std::uint16_t kPlayersChannel = 1;
+constexpr std::uint16_t kWorldChannel = 2;
+constexpr std::uint16_t kStateChannel = 3;
+constexpr std::uint16_t kOwnerChannel = 4;
+constexpr std::uint16_t kMovesChannel = 5;
+constexpr std::uint16_t kGameChannelBase = 64;
+
+constexpr std::size_t kMessageBudget = 1100;
+constexpr std::size_t kMaxEntities = 0xFFFF;
+
+enum EntityField : std::uint8_t
+{
+    kFieldFlags = 1 << 0,
+    kFieldPosition = 1 << 1,
+    kFieldRotation = 1 << 2,
+    kFieldScale = 1 << 3,
+    kFieldColor = 1 << 4,
+    kFieldDestroyed = 1 << 5,
+};
+
+enum PlayersOp : std::uint8_t { kPlayerJoined = 1, kPlayerLeft = 2, kYouAre = 3 };
+
+constexpr float kEpsilon = 1e-4F;
+constexpr float kSnapDistance = 4.0F;   ///< Further than this, an object jumps instead of gliding.
+constexpr float kGlideRate = 15.0F;     ///< How quickly objects catch up, per second.
+constexpr std::uint32_t kMoveRefreshMs = 250; ///< Resend an unchanged position this often.
+
+// ─── Byte writer / reader ───────────────────────────────────────────────────
+// Values are written in the machine's byte order. Every platform Saga runs on
+// is little-endian.
+
+class Writer
+{
+public:
+    template <typename T> void Put(const T& value)
+    {
+        static_assert(std::is_trivially_copyable_v<T>);
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(&value);
+        data_.insert(data_.end(), bytes, bytes + sizeof(T));
+    }
+    template <typename T, std::size_t N> void Put(const std::array<T, N>& values)
+    {
+        for (const auto& value : values) Put(value);
+    }
+    void PutString(std::string_view text)
+    {
+        const auto size = static_cast<std::uint16_t>(std::min<std::size_t>(text.size(), 0xFFFF));
+        Put(size);
+        data_.insert(data_.end(), text.begin(), text.begin() + size);
+    }
+    [[nodiscard]] std::size_t Size() const noexcept { return data_.size(); }
+    [[nodiscard]] bool Empty() const noexcept { return data_.empty(); }
+    [[nodiscard]] const std::vector<std::uint8_t>& Bytes() const noexcept { return data_; }
+    void Clear() { data_.clear(); }
+
+private:
+    std::vector<std::uint8_t> data_;
+};
+
+class Reader
+{
+public:
+    explicit Reader(std::span<const std::uint8_t> bytes) : bytes_(bytes) {}
+    template <typename T> bool Get(T& value)
+    {
+        static_assert(std::is_trivially_copyable_v<T>);
+        if (offset_ + sizeof(T) > bytes_.size()) return false;
+        std::memcpy(&value, bytes_.data() + offset_, sizeof(T));
+        offset_ += sizeof(T);
+        return true;
+    }
+    template <typename T, std::size_t N> bool Get(std::array<T, N>& values)
+    {
+        for (auto& value : values)
+            if (!Get(value)) return false;
+        return true;
+    }
+    bool GetString(std::string& text)
+    {
+        std::uint16_t size = 0;
+        if (!Get(size) || offset_ + size > bytes_.size()) return false;
+        text.assign(reinterpret_cast<const char*>(bytes_.data() + offset_), size);
+        offset_ += size;
+        return true;
+    }
+    [[nodiscard]] bool AtEnd() const noexcept { return offset_ >= bytes_.size(); }
+
+private:
+    std::span<const std::uint8_t> bytes_;
+    std::size_t offset_ = 0;
+};
+
+template <std::size_t N>
+bool Near(const std::array<float, N>& a, const std::array<float, N>& b, float epsilon = kEpsilon)
+{
+    for (std::size_t i = 0; i < N; ++i)
+        if (std::fabs(a[i] - b[i]) > epsilon) return false;
+    return true;
+}
+
+std::array<float, 3> V(const Scripting::ScriptVector3& v) { return {v.x, v.y, v.z}; }
+Scripting::ScriptVector3 V(const std::array<float, 3>& v) { return {v[0], v[1], v[2]}; }
+std::array<float, 4> Q(const Scripting::ScriptQuaternion& q) { return {q.x, q.y, q.z, q.w}; }
+Scripting::ScriptQuaternion Q(const std::array<float, 4>& q) { return {q[0], q[1], q[2], q[3]}; }
+
+float Distance(const std::array<float, 3>& a, const std::array<float, 3>& b)
+{
+    const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+    return std::sqrt(x * x + y * y + z * z);
+}
+
+/// Shortest-path normalized blend of two rotations.
+std::array<float, 4> Blend(const std::array<float, 4>& from, std::array<float, 4> to, float t)
+{
+    const float dot = from[0] * to[0] + from[1] * to[1] + from[2] * to[2] + from[3] * to[3];
+    if (dot < 0.0F)
+        for (auto& c : to) c = -c;
+    std::array<float, 4> out{};
+    float length = 0.0F;
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+        out[i] = from[i] + (to[i] - from[i]) * t;
+        length += out[i] * out[i];
+    }
+    length = std::sqrt(length);
+    if (length < 1e-6F) return to;
+    for (auto& c : out) c /= length;
+    return out;
+}
+
+/// Same rotation, allowing for q and -q.
+bool SameRotation(const std::array<float, 4>& a, const std::array<float, 4>& b)
+{
+    if (Near(a, b)) return true;
+    return Near(a, std::array<float, 4>{-b[0], -b[1], -b[2], -b[3]});
+}
+
+enum StateType : std::uint8_t { kBool = 0, kInt32 = 1, kDouble = 2, kString = 3 };
+
+} // namespace
+
+RuntimeNetSession::RuntimeNetSession(RuntimeNetOptions options, Scripting::ISagaScriptWorld& world,
+                                     std::size_t sceneEntityCount, RuntimeStateStore& state,
+                                     std::string gameIdentity)
+    : options_(std::move(options))
+    , world_(world)
+    , entityCount_(std::min(sceneEntityCount, kMaxEntities))
+    , state_(state)
+    , gameIdentity_(std::move(gameIdentity))
+    , owners_(entityCount_, 0)
+    , owned_(entityCount_)
+    , glides_(entityCount_)
+{
+}
+
+RuntimeNetSession::~RuntimeNetSession() { Stop(); }
+
+std::optional<std::string> RuntimeNetSession::Start(std::unique_ptr<Net::IDatagramSocket> socket)
+{
+    if (options_.role == RuntimeNetRole::Offline) return std::nullopt;
+    Net::GameSessionConfig config;
+    config.maxPlayers = std::max<std::uint32_t>(1, options_.maxPlayers);
+    config.gameIdentity = gameIdentity_;
+    session_ = std::make_unique<Net::GameSession>(config);
+
+    if (options_.role == RuntimeNetRole::Server)
+    {
+        std::string error;
+        if (!socket) socket = Net::OpenUdpSocket(options_.port, &error);
+        if (!socket)
+            return "Could not open UDP port " + std::to_string(options_.port) + ": " + error;
+        const auto port = socket->LocalPort();
+        if (!session_->Host(std::move(socket))) return std::string("Could not start the server.");
+        LOG_INFO(kTag, "Server is open for up to %u players on UDP port %u.",
+                 config.maxPlayers, static_cast<unsigned>(port));
+        return std::nullopt;
+    }
+
+    // Client: a fresh local port, then the server's address.
+    std::string error;
+    if (!socket) socket = Net::OpenUdpSocket(0, &error);
+    if (!socket) return "Could not open a UDP port: " + error;
+    std::string host = options_.host.empty() ? std::string("127.0.0.1") : options_.host;
+    if (host == "localhost") host = "127.0.0.1";
+    const auto name = options_.playerName.empty() ? std::string("Player") : options_.playerName;
+    if (!session_->Join(std::move(socket), Net::NetworkAddress(host, options_.port), name))
+        return std::string("Could not start joining the server.");
+    LOG_INFO(kTag, "Joining %s:%u as %s.", host.c_str(), static_cast<unsigned>(options_.port),
+             name.c_str());
+    return std::nullopt;
+}
+
+void RuntimeNetSession::Stop()
+{
+    if (session_) session_->Close();
+}
+
+bool RuntimeNetSession::Ready() const noexcept
+{
+    return options_.role != RuntimeNetRole::Client || (localPlayer_ != 0 && receivedWorld_);
+}
+
+std::optional<std::size_t> RuntimeNetSession::IndexOf(Scripting::ScriptEntityHandle entity) const noexcept
+{
+    if (!entity.IsValid() || entity.value > entityCount_) return std::nullopt;
+    return static_cast<std::size_t>(entity.value - 1);
+}
+
+bool RuntimeNetSession::RunsBehaviorsOn(Scripting::ScriptEntityHandle entity) const
+{
+    if (options_.role == RuntimeNetRole::Offline) return true;
+    if (options_.role == RuntimeNetRole::Client && localPlayer_ == 0) return false;
+    return OwnerOf(entity) == (options_.role == RuntimeNetRole::Server ? 0 : localPlayer_);
+}
+
+bool RuntimeNetSession::RunsBehaviorsOn(std::string_view entityId) const
+{
+    if (options_.role == RuntimeNetRole::Offline) return true;
+    const auto found = world_.FindEntity(std::string(entityId));
+    return found.Succeeded() && RunsBehaviorsOn(found.entity);
+}
+
+NetPeerId RuntimeNetSession::OwnerOf(Scripting::ScriptEntityHandle entity) const
+{
+    const auto index = IndexOf(entity);
+    if (index) return owners_[*index];
+    // Objects made while playing are not shared yet: each process owns the
+    // copies it made itself.
+    return entity.value != 0 && options_.role == RuntimeNetRole::Client ? localPlayer_ : 0;
+}
+
+std::vector<RuntimeNetPlayerEvent> RuntimeNetSession::TakePlayerEvents()
+{
+    return std::exchange(playerEvents_, {});
+}
+
+std::vector<RuntimeNetMessage> RuntimeNetSession::TakeMessages()
+{
+    return std::exchange(messages_, {});
+}
+
+Scripting::ScriptNetRole RuntimeNetSession::NetRole() const noexcept
+{
+    switch (options_.role)
+    {
+        case RuntimeNetRole::Server: return Scripting::ScriptNetRole::Server;
+        case RuntimeNetRole::Client: return Scripting::ScriptNetRole::Client;
+        case RuntimeNetRole::Offline: break;
+    }
+    return Scripting::ScriptNetRole::Offline;
+}
+
+std::vector<std::uint32_t> RuntimeNetSession::PlayerIds() const
+{
+    std::vector<std::uint32_t> ids;
+    ids.reserve(players_.size());
+    for (const auto& player : players_) ids.push_back(player.id);
+    return ids;
+}
+
+std::string RuntimeNetSession::PlayerName(std::uint32_t player) const
+{
+    for (const auto& known : players_)
+        if (known.id == player) return known.name;
+    return {};
+}
+
+bool RuntimeNetSession::SendBytes(std::uint32_t to, std::uint16_t channel,
+    std::span<const std::uint8_t> bytes, bool reliable)
+{
+    return SendMessage(to, channel, bytes, reliable);
+}
+
+bool RuntimeNetSession::NextEvent(Scripting::ScriptNetEvent& event)
+{
+    // Joins and leaves first, so a player is known before their messages.
+    if (!playerEvents_.empty())
+    {
+        const auto next = std::move(playerEvents_.front());
+        playerEvents_.erase(playerEvents_.begin());
+        event = {};
+        event.kind = next.joined ? Scripting::ScriptNetEventKind::PlayerJoined
+                                 : Scripting::ScriptNetEventKind::PlayerLeft;
+        event.player = next.player.id;
+        return true;
+    }
+    if (messages_.empty()) return false;
+    auto next = std::move(messages_.front());
+    messages_.erase(messages_.begin());
+    event.kind = Scripting::ScriptNetEventKind::Message;
+    event.player = next.from;
+    event.channel = next.channel;
+    event.reliable = next.reliable;
+    event.bytes = std::move(next.bytes);
+    return true;
+}
+
+float RuntimeNetSession::RoundTripMs(NetPeerId peer) const
+{
+    if (!session_) return 0.0F;
+    const auto stats = session_->Stats(peer);
+    return stats ? stats->rttMs : 0.0F;
+}
+
+RuntimeNetSession::EntityRecord RuntimeNetSession::Read(std::size_t index) const
+{
+    EntityRecord record;
+    record.known = true;
+    const auto entity = HandleAt(index);
+    const auto position = world_.GetPosition(entity);
+    record.exists = world_.Exists(entity) && position.Succeeded();
+    if (!record.exists) return record;
+    record.position = V(position.position);
+    if (const auto rotation = world_.GetRotation(entity); rotation.Succeeded())
+        record.rotation = Q(rotation.rotation);
+    if (const auto scale = world_.GetScale(entity); scale.Succeeded()) record.scale = V(scale.value);
+    if (const auto color = world_.GetColor(entity); color.Succeeded())
+        record.color = {color.color.r, color.color.g, color.color.b, color.color.a};
+    record.active = world_.GetActive(entity).value;
+    record.visible = world_.GetVisible(entity).value;
+    return record;
+}
+
+// ─── Frame ──────────────────────────────────────────────────────────────────
+
+void RuntimeNetSession::BeginFrame(std::uint32_t nowMs)
+{
+    nowMs_ = nowMs;
+    if (!session_ || ended_) return;
+    events_.clear();
+    session_->Poll(nowMs, events_);
+    for (auto& event : events_) HandleSessionEvent(event);
+}
+
+void RuntimeNetSession::EndFrame(std::uint32_t nowMs, double frameSeconds)
+{
+    nowMs_ = nowMs;
+    if (!session_ || ended_) return;
+    if (IsServer())
+    {
+        ServerCheckOwnedMoves();
+        const auto interval = 1000U / std::max<std::uint32_t>(1, options_.sendRateHz);
+        if (nowMs - lastSendMs_ >= interval)
+        {
+            lastSendMs_ = nowMs;
+            for (auto& peer : peers_)
+            {
+                ServerSendWorld(peer);
+                ServerSendState(peer);
+            }
+        }
+    }
+    else
+    {
+        ClientGlide(frameSeconds);
+        ClientSendMoves(nowMs);
+    }
+    // Send now rather than on the next frame's poll.
+    events_.clear();
+    session_->Poll(nowMs, events_);
+    for (auto& event : events_) HandleSessionEvent(event);
+}
+
+void RuntimeNetSession::HandleSessionEvent(Net::GameSessionEvent& event)
+{
+    using Kind = Net::GameSessionEventKind;
+    if (IsServer())
+    {
+        switch (event.kind)
+        {
+            case Kind::Joined: ServerPeerJoined(event.peer, event.name); break;
+            case Kind::Left: ServerPeerLeft(event.peer, event.name); break;
+            case Kind::Message:
+                if (event.channel == kMovesChannel) ServerReceiveMoves(event.peer, event.bytes);
+                else if (event.channel >= kGameChannelBase)
+                    messages_.push_back({event.peer,
+                        static_cast<std::uint16_t>(event.channel - kGameChannelBase),
+                        event.reliable, std::move(event.bytes)});
+                break;
+            case Kind::Rejected: break;
+        }
+        return;
+    }
+
+    switch (event.kind)
+    {
+        case Kind::Joined:
+            localPlayer_ = event.peer;
+            everJoined_ = true;
+            LOG_INFO(kTag, "Joined the server as player %u.", static_cast<unsigned>(event.peer));
+            break;
+        case Kind::Rejected:
+            ended_ = std::string("Could not join the server: ") + Net::RejectReasonText(event.reason) + ".";
+            LOG_ERROR(kTag, "%s", ended_->c_str());
+            break;
+        case Kind::Left:
+            ended_ = std::string("Disconnected: ") + Net::RejectReasonText(event.reason) + ".";
+            LOG_WARN(kTag, "%s", ended_->c_str());
+            break;
+        case Kind::Message:
+            switch (event.channel)
+            {
+                case kPlayersChannel: ClientReceivePlayers(event.bytes); break;
+                case kWorldChannel: ClientReceiveWorld(event.bytes); break;
+                case kStateChannel: ClientReceiveState(event.bytes); break;
+                case kOwnerChannel: ClientReceiveOwner(event.bytes); break;
+                default:
+                    if (event.channel >= kGameChannelBase)
+                        messages_.push_back({0,
+                            static_cast<std::uint16_t>(event.channel - kGameChannelBase),
+                            event.reliable, std::move(event.bytes)});
+                    break;
+            }
+            break;
+    }
+}
+
+// ─── Game messages ──────────────────────────────────────────────────────────
+
+bool RuntimeNetSession::SendMessage(NetPeerId to, std::uint16_t channel,
+                                    std::span<const std::uint8_t> bytes, bool reliable)
+{
+    if (!session_ || ended_ || channel >= kUserChannels || bytes.size() > kMessageBudget)
+        return false;
+    const auto wire = static_cast<std::uint16_t>(kGameChannelBase + channel);
+    if (IsServer())
+    {
+        if (to == kNetEveryone)
+        {
+            session_->Broadcast(wire, bytes, reliable);
+            return true;
+        }
+        return session_->Send(to, wire, bytes, reliable);
+    }
+    return to == 0 && session_->Send(Net::kServerPeer, wire, bytes, reliable);
+}
+
+// ─── Server ─────────────────────────────────────────────────────────────────
+
+void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
+{
+    LOG_INFO(kTag, "%s joined as player %u.", name.c_str(), static_cast<unsigned>(id));
+    // Tell the newcomer who it is and who is already here, then tell everyone.
+    Writer you;
+    you.Put(kYouAre);
+    you.Put(id);
+    you.PutString(name);
+    session_->Send(id, kPlayersChannel, you.Bytes(), true);
+    for (const auto& player : players_)
+    {
+        Writer existing;
+        existing.Put(kPlayerJoined);
+        existing.Put(player.id);
+        existing.PutString(player.name);
+        session_->Send(id, kPlayersChannel, existing.Bytes(), true);
+    }
+    players_.push_back({id, name});
+    Writer joined;
+    joined.Put(kPlayerJoined);
+    joined.Put(id);
+    joined.PutString(name);
+    session_->Broadcast(kPlayersChannel, joined.Bytes(), true);
+
+    PeerState peer;
+    peer.id = id;
+    peer.sent.resize(entityCount_);
+    peers_.push_back(std::move(peer));
+    // The full world and every owner, before anything else changes.
+    ServerSendWorld(peers_.back());
+    ServerSendState(peers_.back());
+    for (std::size_t index = 0; index < entityCount_; ++index)
+        if (owners_[index] != 0) ServerSendOwner(index, id);
+    playerEvents_.push_back({true, {id, name}});
+}
+
+void RuntimeNetSession::ServerPeerLeft(NetPeerId id, const std::string& name)
+{
+    LOG_INFO(kTag, "%s (player %u) left.", name.c_str(), static_cast<unsigned>(id));
+    peers_.erase(std::remove_if(peers_.begin(), peers_.end(),
+        [id](const PeerState& peer) { return peer.id == id; }), peers_.end());
+    players_.erase(std::remove_if(players_.begin(), players_.end(),
+        [id](const RuntimeNetPlayer& player) { return player.id == id; }), players_.end());
+    // What they moved goes back to the server.
+    for (std::size_t index = 0; index < entityCount_; ++index)
+        if (owners_[index] == id)
+        {
+            owners_[index] = 0;
+            owned_[index] = {};
+            ServerSendOwner(index);
+        }
+    Writer left;
+    left.Put(kPlayerLeft);
+    left.Put(id);
+    left.PutString(name);
+    session_->Broadcast(kPlayersChannel, left.Bytes(), true);
+    playerEvents_.push_back({false, {id, name}});
+}
+
+bool RuntimeNetSession::SetOwner(Scripting::ScriptEntityHandle entity, NetPeerId owner)
+{
+    if (!IsServer()) return false;
+    const auto index = IndexOf(entity);
+    if (!index) return false;
+    if (owner != 0 && std::none_of(players_.begin(), players_.end(),
+            [owner](const RuntimeNetPlayer& player) { return player.id == owner; }))
+        return false;
+    if (owners_[*index] == owner) return true;
+    owners_[*index] = owner;
+    auto& owned = owned_[*index];
+    owned = {};
+    owned.epoch = 1;
+    const auto record = Read(*index);
+    owned.position = record.position;
+    owned.rotation = record.rotation;
+    owned.acceptedMs = nowMs_;
+    ServerSendOwner(*index);
+    return true;
+}
+
+void RuntimeNetSession::ServerSendOwner(std::size_t index, NetPeerId to)
+{
+    Writer writer;
+    writer.Put(static_cast<std::uint16_t>(index));
+    writer.Put(owners_[index]);
+    writer.Put(owned_[index].epoch);
+    if (to == kNetEveryone) session_->Broadcast(kOwnerChannel, writer.Bytes(), true);
+    else session_->Send(to, kOwnerChannel, writer.Bytes(), true);
+}
+
+void RuntimeNetSession::ServerSendWorld(PeerState& peer)
+{
+    Writer writer;
+    const auto flush = [&]
+    {
+        if (writer.Empty()) return;
+        session_->Send(peer.id, kWorldChannel, writer.Bytes(), true);
+        writer.Clear();
+    };
+    for (std::size_t index = 0; index < entityCount_; ++index)
+    {
+        const auto now = Read(index);
+        auto& sent = peer.sent[index];
+        std::uint8_t fields = 0;
+        if (!now.exists)
+        {
+            if (sent.known && !sent.exists) continue;
+            fields = kFieldDestroyed;
+        }
+        else
+        {
+            const bool fresh = !sent.known || !sent.exists;
+            if (fresh || sent.active != now.active || sent.visible != now.visible) fields |= kFieldFlags;
+            if (fresh || !Near(sent.position, now.position)) fields |= kFieldPosition;
+            if (fresh || !SameRotation(sent.rotation, now.rotation)) fields |= kFieldRotation;
+            if (fresh || !Near(sent.scale, now.scale)) fields |= kFieldScale;
+            if (fresh || !Near(sent.color, now.color)) fields |= kFieldColor;
+            if (fields == 0) continue;
+        }
+        if (writer.Size() + 64 > kMessageBudget) flush();
+        writer.Put(static_cast<std::uint16_t>(index));
+        writer.Put(fields);
+        if (fields & kFieldFlags)
+            writer.Put(static_cast<std::uint8_t>((now.active ? 1 : 0) | (now.visible ? 2 : 0)));
+        if (fields & kFieldPosition) writer.Put(now.position);
+        if (fields & kFieldRotation) writer.Put(now.rotation);
+        if (fields & kFieldScale) writer.Put(now.scale);
+        if (fields & kFieldColor) writer.Put(now.color);
+        sent = now;
+    }
+    flush();
+}
+
+void RuntimeNetSession::ServerSendState(PeerState& peer)
+{
+    const auto changed = state_.ChangedSince(peer.stateRevision);
+    if (changed.empty()) return;
+    Writer writer;
+    const auto flush = [&]
+    {
+        if (writer.Empty()) return;
+        session_->Send(peer.id, kStateChannel, writer.Bytes(), true);
+        writer.Clear();
+    };
+    for (const auto& item : changed)
+    {
+        std::size_t size = 8 + 2 + item.behavior.size() + 2 + item.key.size() + 1 + 8;
+        if (const auto* text = std::get_if<std::string>(&item.value)) size += 2 + text->size();
+        if (size > kMessageBudget) continue; // A value too large for one message stays local.
+        if (writer.Size() + size > kMessageBudget) flush();
+        writer.Put(item.entity);
+        writer.PutString(item.behavior);
+        writer.PutString(item.key);
+        std::visit([&](const auto& value)
+        {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, bool>) { writer.Put(kBool); writer.Put<std::uint8_t>(value ? 1 : 0); }
+            else if constexpr (std::is_same_v<T, std::int32_t>) { writer.Put(kInt32); writer.Put(value); }
+            else if constexpr (std::is_same_v<T, double>) { writer.Put(kDouble); writer.Put(value); }
+            else { writer.Put(kString); writer.PutString(value); }
+        }, item.value);
+        peer.stateRevision = std::max(peer.stateRevision, item.revision);
+    }
+    flush();
+}
+
+void RuntimeNetSession::ServerReceiveMoves(NetPeerId from, std::span<const std::uint8_t> bytes)
+{
+    Reader reader(bytes);
+    std::uint32_t sequence = 0;
+    std::uint16_t count = 0;
+    if (!reader.Get(sequence) || !reader.Get(count)) return;
+    for (std::uint16_t item = 0; item < count; ++item)
+    {
+        std::uint16_t index = 0;
+        std::uint8_t epoch = 0;
+        std::array<float, 3> position{};
+        std::array<float, 4> rotation{};
+        if (!reader.Get(index) || !reader.Get(epoch) || !reader.Get(position) || !reader.Get(rotation))
+            return;
+        if (index >= entityCount_ || owners_[index] != from) continue;
+        auto& owned = owned_[index];
+        // Old news: a move from before the server last moved it, or out of order.
+        if (epoch != owned.epoch || (owned.hasReport && sequence <= owned.lastSequence)) continue;
+        if (!std::isfinite(position[0]) || !std::isfinite(position[1]) || !std::isfinite(position[2]))
+            continue;
+        owned.lastSequence = sequence;
+        owned.hasReport = true;
+
+        const auto entity = HandleAt(index);
+        const float seconds = std::max(0.05F, static_cast<float>(nowMs_ - owned.acceptedMs) / 1000.0F);
+        const float allowed = options_.maxPlayerSpeed * seconds + 0.5F;
+        if (Distance(position, owned.position) > allowed)
+        {
+            // Too far, too fast. Keep it where it was; ServerCheckOwnedMoves
+            // sends the owner back there.
+            ++owned.epoch;
+            ServerSendOwner(index, from);
+            for (auto& peer : peers_)
+                if (peer.id == from) peer.sent[index].position = position;
+            LOG_WARN(kTag, "Player %u moved entity %u too fast; moved it back.",
+                     static_cast<unsigned>(from), static_cast<unsigned>(index));
+            continue;
+        }
+        float length = 0.0F;
+        for (const float c : rotation) length += c * c;
+        if (length > 1e-6F && std::isfinite(length))
+        {
+            length = std::sqrt(length);
+            for (auto& c : rotation) c /= length;
+            (void)world_.SetRotation(entity, Q(rotation));
+            owned.rotation = rotation;
+        }
+        (void)world_.SetPosition(entity, V(position));
+        owned.position = position;
+        owned.acceptedMs = nowMs_;
+        // The owner already has this; do not echo it back.
+        for (auto& peer : peers_)
+            if (peer.id == from)
+            {
+                peer.sent[index].position = position;
+                peer.sent[index].rotation = owned.rotation;
+            }
+    }
+}
+
+void RuntimeNetSession::ServerCheckOwnedMoves()
+{
+    // When server rules moved an owned character (a respawn, a push), the
+    // owner must follow. A new epoch makes the server ignore the owner's
+    // moves from before it heard.
+    for (std::size_t index = 0; index < entityCount_; ++index)
+    {
+        if (owners_[index] == 0) continue;
+        auto& owned = owned_[index];
+        const auto now = Read(index);
+        if (!now.exists) continue;
+        if (Near(now.position, owned.position, 1e-3F) && SameRotation(now.rotation, owned.rotation))
+            continue;
+        owned.position = now.position;
+        owned.rotation = now.rotation;
+        owned.acceptedMs = nowMs_;
+        ++owned.epoch;
+        // Make sure the owner gets the transform with this epoch.
+        for (auto& peer : peers_)
+            if (peer.id == owners_[index]) peer.sent[index].known = false;
+        ServerSendOwner(index, owners_[index]);
+        lastSendMs_ = 0; // Send the world this frame.
+    }
+}
+
+// ─── Client ─────────────────────────────────────────────────────────────────
+
+void RuntimeNetSession::ClientReceivePlayers(std::span<const std::uint8_t> bytes)
+{
+    Reader reader(bytes);
+    std::uint8_t op = 0;
+    RuntimeNetPlayer player;
+    if (!reader.Get(op) || !reader.Get(player.id) || !reader.GetString(player.name)) return;
+    if (op == kYouAre)
+    {
+        localPlayer_ = player.id;
+        return;
+    }
+    const auto existing = std::find_if(players_.begin(), players_.end(),
+        [&](const RuntimeNetPlayer& known) { return known.id == player.id; });
+    if (op == kPlayerJoined)
+    {
+        if (existing != players_.end()) return;
+        players_.push_back(player);
+        playerEvents_.push_back({true, player});
+    }
+    else if (op == kPlayerLeft && existing != players_.end())
+    {
+        players_.erase(existing);
+        playerEvents_.push_back({false, player});
+    }
+}
+
+void RuntimeNetSession::ClientReceiveWorld(std::span<const std::uint8_t> bytes)
+{
+    Reader reader(bytes);
+    while (!reader.AtEnd())
+    {
+        std::uint16_t index = 0;
+        std::uint8_t fields = 0;
+        if (!reader.Get(index) || !reader.Get(fields)) return;
+        std::uint8_t flags = 0;
+        std::array<float, 3> position{}, scale{};
+        std::array<float, 4> rotation{}, color{};
+        if ((fields & kFieldFlags) && !reader.Get(flags)) return;
+        if ((fields & kFieldPosition) && !reader.Get(position)) return;
+        if ((fields & kFieldRotation) && !reader.Get(rotation)) return;
+        if ((fields & kFieldScale) && !reader.Get(scale)) return;
+        if ((fields & kFieldColor) && !reader.Get(color)) return;
+        if (index >= entityCount_) continue;
+        const auto entity = HandleAt(index);
+        if (fields & kFieldDestroyed)
+        {
+            (void)world_.DestroyEntity(entity);
+            glides_[index].active = false;
+            continue;
+        }
+        if (fields & kFieldFlags)
+        {
+            (void)world_.SetActive(entity, (flags & 1) != 0);
+            (void)world_.SetVisible(entity, (flags & 2) != 0);
+        }
+        if (fields & kFieldScale) (void)world_.SetScale(entity, V(scale));
+        if (fields & kFieldColor)
+            (void)world_.SetColor(entity, Scripting::ScriptColor{color[0], color[1], color[2], color[3]});
+
+        const bool mine = owners_[index] != 0 && owners_[index] == localPlayer_;
+        auto& glide = glides_[index];
+        // The first picture of the world, the player's own character and
+        // long jumps land at once; everything else glides there.
+        const auto current = world_.GetPosition(entity);
+        const bool far = (fields & kFieldPosition) && current.Succeeded() &&
+            Distance(V(current.position), position) > kSnapDistance;
+        if (!receivedWorld_ || mine || far)
+        {
+            if (fields & kFieldPosition) (void)world_.SetPosition(entity, V(position));
+            if (fields & kFieldRotation) (void)world_.SetRotation(entity, Q(rotation));
+            if (fields & kFieldPosition) glide.position = position;
+            if (fields & kFieldRotation) glide.rotation = rotation;
+            glide.active = false;
+            continue;
+        }
+        if (!glide.active)
+        {
+            if (current.Succeeded()) glide.position = V(current.position);
+            if (const auto r = world_.GetRotation(entity); r.Succeeded()) glide.rotation = Q(r.rotation);
+        }
+        if (fields & kFieldPosition) glide.position = position;
+        if (fields & kFieldRotation) glide.rotation = rotation;
+        glide.active = true;
+    }
+    receivedWorld_ = true;
+}
+
+void RuntimeNetSession::ClientReceiveState(std::span<const std::uint8_t> bytes)
+{
+    Reader reader(bytes);
+    while (!reader.AtEnd())
+    {
+        RuntimeReplicatedStateValue item;
+        std::uint8_t type = 0;
+        if (!reader.Get(item.entity) || !reader.GetString(item.behavior) ||
+            !reader.GetString(item.key) || !reader.Get(type))
+            return;
+        switch (type)
+        {
+            case kBool: { std::uint8_t v = 0; if (!reader.Get(v)) return; item.value = v != 0; break; }
+            case kInt32: { std::int32_t v = 0; if (!reader.Get(v)) return; item.value = v; break; }
+            case kDouble: { double v = 0; if (!reader.Get(v)) return; item.value = v; break; }
+            case kString: { std::string v; if (!reader.GetString(v)) return; item.value = std::move(v); break; }
+            default: return;
+        }
+        state_.ApplyReplicated(item);
+    }
+}
+
+void RuntimeNetSession::ClientReceiveOwner(std::span<const std::uint8_t> bytes)
+{
+    Reader reader(bytes);
+    std::uint16_t index = 0;
+    NetPeerId owner = 0;
+    std::uint8_t epoch = 0;
+    if (!reader.Get(index) || !reader.Get(owner) || !reader.Get(epoch) || index >= entityCount_)
+        return;
+    const bool wasMine = owners_[index] != 0 && owners_[index] == localPlayer_;
+    owners_[index] = owner;
+    owned_[index].epoch = epoch;
+    owned_[index].hasReport = false;
+    if (owner == localPlayer_ && !wasMine)
+    {
+        glides_[index].active = false;
+        LOG_INFO(kTag, "This player now controls entity %u.", static_cast<unsigned>(index));
+    }
+}
+
+void RuntimeNetSession::ClientSendMoves(std::uint32_t nowMs)
+{
+    if (localPlayer_ == 0) return;
+    const auto interval = 1000U / std::max<std::uint32_t>(1, options_.sendRateHz);
+    if (nowMs - lastMoveSendMs_ < interval) return;
+    const bool refresh = nowMs - lastMoveSendMs_ >= kMoveRefreshMs;
+
+    Writer body;
+    std::uint16_t count = 0;
+    for (std::size_t index = 0; index < entityCount_; ++index)
+    {
+        if (owners_[index] != localPlayer_) continue;
+        const auto entity = HandleAt(index);
+        const auto position = world_.GetPosition(entity);
+        const auto rotation = world_.GetRotation(entity);
+        if (!position.Succeeded() || !rotation.Succeeded()) continue;
+        auto& owned = owned_[index];
+        const auto p = V(position.position);
+        const auto r = Q(rotation.rotation);
+        if (!refresh && owned.hasReport && Near(p, owned.position) && SameRotation(r, owned.rotation))
+            continue;
+        owned.position = p;
+        owned.rotation = r;
+        owned.hasReport = true;
+        body.Put(static_cast<std::uint16_t>(index));
+        body.Put(owned.epoch);
+        body.Put(p);
+        body.Put(r);
+        if (++count == 30) break; // well inside one message
+    }
+    if (count == 0) return;
+    Writer writer;
+    writer.Put(++moveSequence_);
+    writer.Put(count);
+    std::vector<std::uint8_t> bytes = writer.Bytes();
+    bytes.insert(bytes.end(), body.Bytes().begin(), body.Bytes().end());
+    session_->Send(Net::kServerPeer, kMovesChannel, bytes, false);
+    lastMoveSendMs_ = nowMs;
+}
+
+void RuntimeNetSession::ClientGlide(double frameSeconds)
+{
+    const float t = 1.0F - std::exp(-kGlideRate * static_cast<float>(std::max(0.0, frameSeconds)));
+    for (std::size_t index = 0; index < entityCount_; ++index)
+    {
+        auto& glide = glides_[index];
+        if (!glide.active) continue;
+        const auto entity = HandleAt(index);
+        const auto position = world_.GetPosition(entity);
+        const auto rotation = world_.GetRotation(entity);
+        if (!position.Succeeded() || !rotation.Succeeded()) { glide.active = false; continue; }
+        const auto from = V(position.position);
+        std::array<float, 3> next{};
+        for (std::size_t i = 0; i < 3; ++i) next[i] = from[i] + (glide.position[i] - from[i]) * t;
+        const auto turned = Blend(Q(rotation.rotation), glide.rotation, t);
+        const bool arrived = Distance(next, glide.position) < 1e-3F &&
+            SameRotation(turned, glide.rotation);
+        (void)world_.SetPosition(entity, V(arrived ? glide.position : next));
+        (void)world_.SetRotation(entity, Q(arrived ? glide.rotation : turned));
+        if (arrived) glide.active = false;
+    }
+}
+
+} // namespace SagaRuntimeApp

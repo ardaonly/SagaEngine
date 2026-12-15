@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file RuntimeNetSession.h
+/// @brief Keeps the worlds of a server and its players in step.
+///
+/// The server is the authority. It runs the game's rules, owns the shared
+/// state (the score) and sends every player what changed in the world:
+/// which objects are active and visible, where they are, their size and
+/// color. Players see the server's world; between updates, objects glide
+/// to where the server last put them.
+///
+/// Each player owns its own character. The owner moves it locally, so it
+/// answers the keys without waiting for the server, and reports where it
+/// went. The server checks the move (no faster than maxPlayerSpeed) and
+/// takes it, or puts the character back. When the server moves a
+/// character itself, for example to respawn it, the owner is told and
+/// follows.
+///
+/// Which behaviors run where follows from that:
+///  - Offline: every behavior.
+///  - Server: every behavior except those on characters players own.
+///  - Client: only behaviors on the character this player owns.
+///
+/// Both sides must run the same build of the game: entities are matched by
+/// their place in the scene. Entities scripts create at run time are not
+/// sent over the network.
+
+#pragma once
+
+#include "RuntimeNetOptions.h"
+#include "RuntimeStateStore.h"
+
+#include <SagaEngine/Networking/GameSession.h>
+#include <SagaEngine/Scripting/LowLevel/ISagaScriptHost.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace SagaRuntimeApp
+{
+
+using NetPeerId = SagaEngine::Networking::PeerId;
+/// Sends to every player (server only).
+inline constexpr NetPeerId kNetEveryone = SagaEngine::Networking::kNoPeer - 1;
+
+struct RuntimeNetPlayer
+{
+    NetPeerId id = 0;
+    std::string name;
+};
+
+struct RuntimeNetPlayerEvent
+{
+    bool joined = true;
+    RuntimeNetPlayer player;
+};
+
+struct RuntimeNetMessage
+{
+    NetPeerId from = 0;
+    std::uint16_t channel = 0;
+    bool reliable = false;
+    std::vector<std::uint8_t> bytes;
+};
+
+class RuntimeNetSession final : public SagaEngine::Scripting::ISagaScriptNetPort
+{
+public:
+    /// Channels a game can use for its own messages.
+    static constexpr std::uint16_t kUserChannels = 1024;
+
+    /// sceneEntityCount entities, at handles 1..count (RuntimeWorld's
+    /// index + 1), are kept in step. gameIdentity must match between server
+    /// and players; use the game's content hash.
+    RuntimeNetSession(RuntimeNetOptions options, SagaEngine::Scripting::ISagaScriptWorld& world,
+                      std::size_t sceneEntityCount, RuntimeStateStore& state,
+                      std::string gameIdentity);
+    ~RuntimeNetSession();
+    RuntimeNetSession(const RuntimeNetSession&) = delete;
+    RuntimeNetSession& operator=(const RuntimeNetSession&) = delete;
+
+    /// Opens the network for Server and Client; nothing to do Offline.
+    /// Pass a socket to use instead of a UDP port (tests). Returns the
+    /// reason when it cannot start.
+    [[nodiscard]] std::optional<std::string> Start(
+        std::unique_ptr<SagaEngine::Networking::IDatagramSocket> socket = {});
+
+    /// Before the frame's simulation: takes in what arrived.
+    void BeginFrame(std::uint32_t nowMs);
+    /// After the frame's simulation: sends what changed and, on a player,
+    /// glides other objects toward where the server put them.
+    void EndFrame(std::uint32_t nowMs, double frameSeconds);
+    /// Says goodbye to the other side.
+    void Stop();
+
+    [[nodiscard]] RuntimeNetRole Role() const noexcept { return options_.role; }
+    [[nodiscard]] bool IsServer() const noexcept { return options_.role == RuntimeNetRole::Server; }
+    [[nodiscard]] bool IsClient() const noexcept { return options_.role == RuntimeNetRole::Client; }
+    /// Client: joined and received the world. Server and Offline: always.
+    [[nodiscard]] bool Ready() const noexcept;
+    /// Client: its own player id once joined; 0 otherwise.
+    [[nodiscard]] NetPeerId LocalPlayer() const noexcept { return localPlayer_; }
+    /// Set when the session can no longer go on, with the reason.
+    [[nodiscard]] const std::optional<std::string>& Ended() const noexcept { return ended_; }
+    /// True when it ended before the player ever joined (refused or no server).
+    [[nodiscard]] bool EndedBeforeJoining() const noexcept { return ended_ && !everJoined_; }
+
+    /// Whether this process runs behaviors on the entity (see the file comment).
+    [[nodiscard]] bool RunsBehaviorsOn(SagaEngine::Scripting::ScriptEntityHandle entity) const;
+    /// Same, by the entity's stable id.
+    [[nodiscard]] bool RunsBehaviorsOn(std::string_view entityId) const;
+
+    // ── Players and ownership ───────────────────────────────────────────
+
+    [[nodiscard]] const std::vector<RuntimeNetPlayer>& Players() const noexcept { return players_; }
+    [[nodiscard]] std::vector<RuntimeNetPlayerEvent> TakePlayerEvents();
+
+    // ── Game messages ───────────────────────────────────────────────────
+
+    /// Server: to one player or kNetEveryone. Client: to the server only (0).
+    /// channel < kUserChannels; at most 1100 bytes.
+    bool SendMessage(NetPeerId to, std::uint16_t channel, std::span<const std::uint8_t> bytes,
+                     bool reliable);
+    [[nodiscard]] std::vector<RuntimeNetMessage> TakeMessages();
+
+    /// Round trip to the server (client) or to a player (server), in ms.
+    [[nodiscard]] float RoundTripMs(NetPeerId peer = 0) const override;
+
+    // ── What scripts see (ISagaScriptNetPort) ──────────────────────────
+    // Scripts take player events and messages through NextEvent; a host
+    // that hands this session to scripts does not also call the Take
+    // functions above.
+
+    [[nodiscard]] SagaEngine::Scripting::ScriptNetRole NetRole() const noexcept override;
+    [[nodiscard]] std::uint32_t LocalPlayerId() const noexcept override { return localPlayer_; }
+    [[nodiscard]] std::vector<std::uint32_t> PlayerIds() const override;
+    [[nodiscard]] std::string PlayerName(std::uint32_t player) const override;
+    /// The player who owns the entity; 0 when the server does. Objects made
+    /// while playing belong to the process that made them.
+    [[nodiscard]] std::uint32_t OwnerOf(SagaEngine::Scripting::ScriptEntityHandle entity) const override;
+    /// Server only: gives an entity to a player to move, or back to the
+    /// server with owner 0. Players are told. False for a client, an entity
+    /// that is not in the scene, or an unknown player.
+    [[nodiscard]] bool SetOwner(SagaEngine::Scripting::ScriptEntityHandle entity,
+                                std::uint32_t player) override;
+    [[nodiscard]] bool SendBytes(std::uint32_t to, std::uint16_t channel,
+        std::span<const std::uint8_t> bytes, bool reliable) override;
+    [[nodiscard]] bool NextEvent(SagaEngine::Scripting::ScriptNetEvent& event) override;
+
+private:
+    struct EntityRecord
+    {
+        bool known = false;
+        bool exists = false;
+        bool active = false;
+        bool visible = false;
+        std::array<float, 3> position{};
+        std::array<float, 4> rotation{0.0F, 0.0F, 0.0F, 1.0F};
+        std::array<float, 3> scale{1.0F, 1.0F, 1.0F};
+        std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
+    };
+    struct PeerState
+    {
+        NetPeerId id = 0;
+        std::vector<EntityRecord> sent; ///< What this player last got, per entity.
+        std::uint64_t stateRevision = 0;
+    };
+    struct OwnedEntity
+    {
+        std::uint8_t epoch = 0;
+        std::array<float, 3> position{};
+        std::array<float, 4> rotation{0.0F, 0.0F, 0.0F, 1.0F};
+        std::uint32_t acceptedMs = 0;
+        std::uint32_t lastSequence = 0;
+        bool hasReport = false;
+    };
+    struct Glide
+    {
+        bool active = false;
+        std::array<float, 3> position{};
+        std::array<float, 4> rotation{0.0F, 0.0F, 0.0F, 1.0F};
+    };
+
+    [[nodiscard]] SagaEngine::Scripting::ScriptEntityHandle HandleAt(std::size_t index) const noexcept
+    { return SagaEngine::Scripting::ScriptEntityHandle{index + 1}; }
+    [[nodiscard]] std::optional<std::size_t> IndexOf(
+        SagaEngine::Scripting::ScriptEntityHandle entity) const noexcept;
+    [[nodiscard]] EntityRecord Read(std::size_t index) const;
+    void HandleSessionEvent(SagaEngine::Networking::GameSessionEvent& event);
+
+    // Server
+    void ServerPeerJoined(NetPeerId id, const std::string& name);
+    void ServerPeerLeft(NetPeerId id, const std::string& name);
+    void ServerSendWorld(PeerState& peer);
+    void ServerSendState(PeerState& peer);
+    void ServerSendOwner(std::size_t index, NetPeerId to = kNetEveryone);
+    void ServerReceiveMoves(NetPeerId from, std::span<const std::uint8_t> bytes);
+    void ServerCheckOwnedMoves();
+
+    // Client
+    void ClientReceiveWorld(std::span<const std::uint8_t> bytes);
+    void ClientReceiveState(std::span<const std::uint8_t> bytes);
+    void ClientReceiveOwner(std::span<const std::uint8_t> bytes);
+    void ClientReceivePlayers(std::span<const std::uint8_t> bytes);
+    void ClientSendMoves(std::uint32_t nowMs);
+    void ClientGlide(double frameSeconds);
+
+    RuntimeNetOptions options_;
+    SagaEngine::Scripting::ISagaScriptWorld& world_;
+    std::size_t entityCount_;
+    RuntimeStateStore& state_;
+    std::string gameIdentity_;
+    std::unique_ptr<SagaEngine::Networking::GameSession> session_;
+    std::vector<SagaEngine::Networking::GameSessionEvent> events_;
+
+    std::vector<NetPeerId> owners_;
+    std::vector<OwnedEntity> owned_;
+    std::vector<RuntimeNetPlayer> players_;
+    std::vector<RuntimeNetPlayerEvent> playerEvents_;
+    std::vector<RuntimeNetMessage> messages_;
+    std::vector<PeerState> peers_;
+    std::vector<Glide> glides_;
+    std::optional<std::string> ended_;
+    NetPeerId localPlayer_ = 0;
+    bool everJoined_ = false;
+    bool receivedWorld_ = false;
+    std::uint32_t nowMs_ = 0;
+    std::uint32_t lastSendMs_ = 0;
+    std::uint32_t lastMoveSendMs_ = 0;
+    std::uint32_t moveSequence_ = 0;
+};
+
+} // namespace SagaRuntimeApp

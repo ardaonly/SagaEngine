@@ -1,0 +1,26 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.net.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "net.highlevel",
+      "path": "Packages/com.saga.net/0.0.11/api/net.highlevel.surface.json"
+    },
+    {
+      "artifactId": "com.saga.net.lowlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "net.lowlevel",
+      "path": "Packages/com.saga.net/0.0.11/api/net.lowlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "net.highlevel",
+    "net.lowlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.net",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

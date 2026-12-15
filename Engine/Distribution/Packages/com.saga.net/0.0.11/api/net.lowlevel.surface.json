@@ -1,0 +1,148 @@
+{
+  "apis": [
+    {
+      "apiId": "NetRole",
+      "documentationId": "T:SagaEngine.Scripting.NetRole",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "INetSerializable",
+      "documentationId": "T:SagaEngine.Scripting.INetSerializable",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "NetWriter",
+      "documentationId": "T:SagaEngine.Scripting.NetWriter",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "NetReader",
+      "documentationId": "T:SagaEngine.Scripting.NetReader",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet",
+      "documentationId": "T:SagaEngine.Scripting.ScriptNet",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.Role",
+      "documentationId": "P:SagaEngine.Scripting.ScriptNet.Role",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.LocalPlayer",
+      "documentationId": "P:SagaEngine.Scripting.ScriptNet.LocalPlayer",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.Tick",
+      "documentationId": "P:SagaEngine.Scripting.ScriptNet.Tick",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.Players",
+      "documentationId": "P:SagaEngine.Scripting.ScriptNet.Players",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.PlayerName",
+      "documentationId": "M:SagaEngine.Scripting.ScriptNet.PlayerName(System.UInt32)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.OwnerOf",
+      "documentationId": "M:SagaEngine.Scripting.ScriptNet.OwnerOf(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.SetOwner",
+      "documentationId": "M:SagaEngine.Scripting.ScriptNet.SetOwner(SagaEngine.Scripting.GameObject,System.UInt32)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.Send",
+      "documentationId": "M:SagaEngine.Scripting.ScriptNet.Send(System.UInt32,System.Int32,System.ReadOnlySpan{System.Byte},System.Boolean)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.SendWriter",
+      "documentationId": "M:SagaEngine.Scripting.ScriptNet.Send(System.UInt32,System.Int32,SagaEngine.Scripting.NetWriter,System.Boolean)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.Listen",
+      "documentationId": "M:SagaEngine.Scripting.ScriptNet.Listen(System.Int32,System.Action{SagaEngine.Scripting.NetReader})",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptNet.RoundTripMs",
+      "documentationId": "M:SagaEngine.Scripting.ScriptNet.RoundTripMs(System.UInt32)",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Net",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Net",
+      "blockProjection": "Unsupported",
+      "capability": "Gameplay.State.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "net.lowlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptNet",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.net/net.lowlevel"
+}

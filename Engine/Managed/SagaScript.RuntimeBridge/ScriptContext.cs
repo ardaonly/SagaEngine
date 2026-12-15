@@ -356,6 +356,12 @@ public sealed class GameObject
     public bool Has<T>() where T : struct, IScriptComponent =>
         Handle != 0 && Host?.MatchesEntity(Handle, ComponentFilter.Mask(typeof(T))) == true;
 
+    /// <summary>
+    /// The behavior of type <typeparamref name="T"/> on this object, or null. Use it to
+    /// read another behavior's values, such as a game mode's [Sync] timer.
+    /// </summary>
+    public T? Behavior<T>() where T : SagaScript => NetHub.Instance.Find(Handle, typeof(T)) as T;
+
     /// <summary>Live parent or an invalid object for a root.</summary>
     public GameObject Parent => Host is not null && Host.TryGetParent(Handle, out var parent)
         ? new GameObject(Host, parent) : Invalid;
@@ -846,9 +852,19 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, long, float, float, float, float*, int*, int> MoveCharacter;
 
     public delegate* unmanaged[Cdecl]<long, long, int> RequestUse;
+    // Multiplayer. Without a network session the game is single player:
+    // offline role, no players, nothing sent and no events.
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, int*, uint*, int> NetInfo;
+    public delegate* unmanaged[Cdecl]<long, uint*, int, int*, int> NetPlayers;
+    public delegate* unmanaged[Cdecl]<long, uint, byte*, int, int> NetPlayerName;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, uint*, int> NetOwner;
+    public delegate* unmanaged[Cdecl]<long, long, uint, int> NetSetOwner;
+    public delegate* unmanaged[Cdecl]<long, uint, int, byte*, int, int, int> NetSend;
+    public delegate* unmanaged[Cdecl]<long, int*, uint*, int*, int*, byte*, int, int*, int> NetNextEvent;
+    public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, uint, float*, int> NetRoundTrip;
 
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 11;
+    public const int CurrentVersion = 12;
 }
 
 /// <summary>Four-float entity properties; matches the native EntityVectorProperty.</summary>
@@ -1414,6 +1430,113 @@ internal unsafe sealed class NativeScriptHost
         {
             System.Buffers.ArrayPool<byte>.Shared.Return(valueBuffer);
         }
+    }
+
+    // ─── Multiplayer ────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Role and local player id; offline with player 0 when the host has no network.
+    /// Returns false when the host could not answer yet.
+    /// </summary>
+    public bool NetInfo(out int role, out uint localPlayer)
+    {
+        role = 0;
+        localPlayer = 0;
+        if (Callbacks.NetInfo == null) return true;
+        var r = 0;
+        var local = 0u;
+        if (Callbacks.NetInfo(ContextHandle, &r, &local) != NativeCallbackStatus.Ok) return false;
+        role = r;
+        localPlayer = local;
+        return true;
+    }
+
+    /// <summary>Writes the ids of everyone playing into <paramref name="ids"/>; returns how many there are.</summary>
+    public int NetPlayers(Span<uint> ids)
+    {
+        if (Callbacks.NetPlayers == null) return 0;
+        var count = 0;
+        fixed (uint* buffer = ids)
+        {
+            return Callbacks.NetPlayers(ContextHandle, buffer, ids.Length, &count) == NativeCallbackStatus.Ok
+                ? count : 0;
+        }
+    }
+
+    public string NetPlayerName(uint player)
+    {
+        if (Callbacks.NetPlayerName == null) return string.Empty;
+        Span<byte> buffer = stackalloc byte[128];
+        fixed (byte* pointer = buffer)
+        {
+            if (Callbacks.NetPlayerName(ContextHandle, player, pointer, buffer.Length) != NativeCallbackStatus.Ok)
+                return string.Empty;
+        }
+        var length = buffer.IndexOf((byte)0);
+        return Encoding.UTF8.GetString(length < 0 ? buffer : buffer[..length]);
+    }
+
+    public uint NetOwner(long entityHandle)
+    {
+        if (Callbacks.NetOwner == null) return 0;
+        var owner = 0u;
+        return Callbacks.NetOwner(ContextHandle, entityHandle, &owner) == NativeCallbackStatus.Ok ? owner : 0;
+    }
+
+    public bool NetSetOwner(long entityHandle, uint player) =>
+        Callbacks.NetSetOwner != null &&
+        Callbacks.NetSetOwner(ContextHandle, entityHandle, player) == NativeCallbackStatus.Ok;
+
+    public bool NetSend(uint to, int channel, ReadOnlySpan<byte> bytes, bool reliable)
+    {
+        if (Callbacks.NetSend == null) return false;
+        fixed (byte* pointer = bytes)
+        {
+            return Callbacks.NetSend(ContextHandle, to, channel, pointer, bytes.Length, reliable ? 1 : 0) ==
+                NativeCallbackStatus.Ok;
+        }
+    }
+
+    /// <summary>
+    /// Takes the next join, leave or message. Returns false when there is none.
+    /// A message that does not fit <paramref name="buffer"/> waits; <paramref name="length"/>
+    /// then says how big it is and the call returns false with <paramref name="tooSmall"/> set.
+    /// </summary>
+    public bool NetNextEvent(Span<byte> buffer, out int kind, out uint player, out int channel,
+        out bool reliable, out int length, out bool tooSmall)
+    {
+        kind = 0;
+        player = 0;
+        channel = 0;
+        reliable = false;
+        length = 0;
+        tooSmall = false;
+        if (Callbacks.NetNextEvent == null) return false;
+        int k = 0, c = 0, r = 0, n = 0;
+        uint p = 0;
+        int status;
+        fixed (byte* pointer = buffer)
+        {
+            status = Callbacks.NetNextEvent(ContextHandle, &k, &p, &c, &r, pointer, buffer.Length, &n);
+        }
+        length = n;
+        if (status != NativeCallbackStatus.Ok)
+        {
+            tooSmall = n > buffer.Length;
+            return false;
+        }
+        kind = k;
+        player = p;
+        channel = c;
+        reliable = r != 0;
+        return k != 0;
+    }
+
+    public float NetRoundTrip(uint player)
+    {
+        if (Callbacks.NetRoundTrip == null) return 0f;
+        var ms = 0f;
+        return Callbacks.NetRoundTrip(ContextHandle, player, &ms) == NativeCallbackStatus.Ok ? ms : 0f;
     }
 
     // Fields, not auto-properties: a property getter would copy the whole

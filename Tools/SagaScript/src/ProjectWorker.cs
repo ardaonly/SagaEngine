@@ -512,6 +512,15 @@ internal static class ProjectWorker
                         item.Symbol.Name is "OnTouch" or "OnTouchEnd")
                     .Select(item => item.Symbol)
                     .ToArray();
+                // So are player joins and leaves, and RPCs another machine calls.
+                var networkMethods = declaredMethods
+                    .Where(item => (item.Symbol.IsOverride &&
+                            item.Symbol.Name is "OnPlayerJoined" or "OnPlayerLeft") ||
+                        item.Symbol.GetAttributes().Any(attribute =>
+                            attribute.AttributeClass?.ContainingType?.ToDisplayString() ==
+                                "SagaEngine.Scripting.Rpc"))
+                    .Select(item => item.Symbol)
+                    .ToArray();
                 var actions = new List<WorkerAction>();
                 var actionRoots = new List<IMethodSymbol>();
                 foreach (var (method, methodSymbol) in declaredMethods)
@@ -560,7 +569,7 @@ internal static class ProjectWorker
                 foreach (var item in declaredMethods)
                     methodNodes[item.Symbol.OriginalDefinition] = item.Syntax;
                 var roots = lifecycleMethods.Select(item => item.Symbol).Concat(touchMethods)
-                    .Concat(actionRoots)
+                    .Concat(networkMethods).Concat(actionRoots)
                     .OrderBy(item => item.Locations.FirstOrDefault()?.SourceSpan.Start ?? int.MaxValue)
                     .ThenBy(item => item.ToDisplayString(), StringComparer.Ordinal)
                     .ToArray();

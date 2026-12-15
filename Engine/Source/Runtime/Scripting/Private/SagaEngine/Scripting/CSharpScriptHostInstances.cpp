@@ -134,6 +134,14 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
         &CSharpScriptHost::Impl::EntityExistsCallback,
         &CSharpScriptHost::Impl::MoveCharacterCallback,
         &CSharpScriptHost::Impl::RequestUseCallback,
+        &CSharpScriptHost::Impl::NetInfoCallback,
+        &CSharpScriptHost::Impl::NetPlayersCallback,
+        &CSharpScriptHost::Impl::NetPlayerNameCallback,
+        &CSharpScriptHost::Impl::NetOwnerCallback,
+        &CSharpScriptHost::Impl::NetSetOwnerCallback,
+        &CSharpScriptHost::Impl::NetSendCallback,
+        &CSharpScriptHost::Impl::NetNextEventCallback,
+        &CSharpScriptHost::Impl::NetRoundTripCallback,
     };
 
     for (const auto& managedPackage : packageIterator->second.managedPackages)

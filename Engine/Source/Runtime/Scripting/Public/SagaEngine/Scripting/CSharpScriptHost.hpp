@@ -32,6 +32,7 @@ struct CSharpScriptHostOptions
     ScriptLogSink logSink;                       ///< Optional managed script log sink.
     ISagaScriptInputPort* inputPort = nullptr;   ///< Optional verified logical input snapshot.
     ISagaScriptRuntimePort* runtimePort = nullptr; ///< Optional generic runtime requests.
+    ISagaScriptNetPort* netPort = nullptr;       ///< Optional multiplayer session.
 };
 
 /// Explicit native request for one public instance int Method(int, int) call.

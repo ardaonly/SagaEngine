@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "RuntimeNetOptions.h"
+
 #include <filesystem>
 #include <string>
 
@@ -53,7 +55,8 @@ class RuntimeHost
 public:
     RuntimeHost() = default;
     RuntimeHost(std::filesystem::path playEnvelope, bool headless,
-                bool smokeInteractions, RuntimeInputOptions input = {});
+                bool smokeInteractions, RuntimeInputOptions input = {},
+                RuntimeNetOptions net = {});
     [[nodiscard]] RuntimeHostResult Run() const;
 
 private:
@@ -62,6 +65,7 @@ private:
     bool smokeInteractions_ = false;
     bool legacyGenericMode_ = true;
     RuntimeInputOptions input_;
+    RuntimeNetOptions net_;
 };
 
 struct RuntimePlayError

@@ -7,6 +7,8 @@
 #include <SagaRuntime/RuntimeStartupSession.hpp>
 
 #include "RuntimeHost.h"
+#include "RuntimeNetOptions.h"
+
 #include <filesystem>
 
 namespace SagaRuntimeApp
@@ -19,6 +21,7 @@ struct RuntimeCommandLine
     RuntimeInputOptions input;
     bool smokeInteractions = false;
     bool showHelp = false;
+    RuntimeNetOptions net; ///< Offline unless --net-server or --net-join is given.
 };
 
 } // namespace SagaRuntimeApp

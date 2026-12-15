@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file RuntimeNetSessionTests.cpp
+/// @brief A server and two players keeping one arena in step.
+///
+/// Three worlds, as three SagaRuntime processes would have them, talk over
+/// a simulated network. The arena has a floor, a coin and two characters.
+
+#include "RuntimeNetSession.h"
+#include "RuntimeStateStore.h"
+
+#include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
+#include <SagaEngine/Simulation/WorldState.h>
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <deque>
+#include <map>
+#include <memory>
+#include <string>
+
+namespace
+{
+using namespace SagaRuntimeApp;
+namespace Net = SagaEngine::Networking;
+namespace Scripting = SagaEngine::Scripting;
+
+class SimNetwork
+{
+public:
+    void Deliver(const Net::NetworkAddress& from, const Net::NetworkAddress& to,
+                 std::span<const std::uint8_t> bytes)
+    {
+        inboxes[to.ToString()].push_back({from, {bytes.begin(), bytes.end()}});
+    }
+    bool Take(const Net::NetworkAddress& self, Net::NetworkAddress& from, std::vector<std::uint8_t>& bytes)
+    {
+        auto& inbox = inboxes[self.ToString()];
+        if (inbox.empty()) return false;
+        from = inbox.front().first;
+        bytes = std::move(inbox.front().second);
+        inbox.pop_front();
+        return true;
+    }
+    std::map<std::string, std::deque<std::pair<Net::NetworkAddress, std::vector<std::uint8_t>>>> inboxes;
+};
+
+class SimSocket final : public Net::IDatagramSocket
+{
+public:
+    SimSocket(SimNetwork& network, Net::NetworkAddress self) : network_(network), self_(std::move(self)) {}
+    bool SendTo(const Net::NetworkAddress& to, std::span<const std::uint8_t> bytes) override
+    { network_.Deliver(self_, to, bytes); return true; }
+    bool ReceiveFrom(Net::NetworkAddress& from, std::vector<std::uint8_t>& bytes) override
+    { return network_.Take(self_, from, bytes); }
+    std::uint16_t LocalPort() const override { return self_.port; }
+private:
+    SimNetwork& network_;
+    Net::NetworkAddress self_;
+};
+
+constexpr std::size_t kFloor = 0, kCoin = 1, kAda = 2, kBora = 3;
+const std::string kBehavior = "CoinRush.Rules";
+
+/// One process: its world, its state and its network session.
+struct Process
+{
+    Process(RuntimeNetOptions options, SimNetwork& network, const std::string& address)
+        : script(state)
+        , store(RuntimeStateStore::TypedWritePolicy{{kBehavior, {{"score", "Int32"}}}})
+    {
+        for (const auto* id : {"floor", "coin", "ada", "bora"}) script.AddEntity(id, id);
+        (void)script.SetPosition(Handle(kCoin), {0.0F, 1.0F, 5.0F});
+        (void)script.SetPosition(Handle(kAda), {-3.0F, 0.0F, 0.0F});
+        (void)script.SetPosition(Handle(kBora), {3.0F, 0.0F, 0.0F});
+        context.instance.value = 1;
+        context.entity = Handle(kFloor);
+        context.behaviorId = kBehavior;
+        context.activeInstanceToken = 77;
+        store.OnInstanceActivated(context);
+        net = std::make_unique<RuntimeNetSession>(options, script, 4, store, "coin-rush-1");
+        const auto port = options.role == RuntimeNetRole::Server ? options.port : std::uint16_t{50000};
+        const auto error = net->Start(std::make_unique<SimSocket>(network, Net::NetworkAddress(address, port)));
+        EXPECT_FALSE(error.has_value()) << error.value_or("");
+    }
+
+    static Scripting::ScriptEntityHandle Handle(std::size_t index) { return {index + 1}; }
+    std::array<float, 3> Position(std::size_t index) const
+    {
+        const auto p = script.GetPosition(Handle(index)).position;
+        return {p.x, p.y, p.z};
+    }
+    int Score() const
+    {
+        const auto value = store.SnapshotValue(Handle(kFloor), kBehavior, "score");
+        return value ? std::get<std::int32_t>(value->value) : -1;
+    }
+
+    SagaEngine::Simulation::WorldState state;
+    Scripting::WorldStateScriptWorld script;
+    RuntimeStateStore store;
+    Scripting::ScriptStateContext context;
+    std::unique_ptr<RuntimeNetSession> net;
+};
+
+RuntimeNetOptions Server()
+{
+    RuntimeNetOptions options;
+    options.role = RuntimeNetRole::Server;
+    options.port = 27015;
+    return options;
+}
+
+RuntimeNetOptions Client(const std::string& name)
+{
+    RuntimeNetOptions options;
+    options.role = RuntimeNetRole::Client;
+    options.host = "10.0.0.1";
+    options.port = 27015;
+    options.playerName = name;
+    return options;
+}
+
+/// Scripts reach the session only through its script port.
+void ISagaScriptNetPortCheck(Scripting::ISagaScriptNetPort& port) { (void)port; }
+
+bool Near(const std::array<float, 3>& a, const std::array<float, 3>& b, float tolerance = 1e-3F)
+{
+    return std::fabs(a[0] - b[0]) < tolerance && std::fabs(a[1] - b[1]) < tolerance &&
+           std::fabs(a[2] - b[2]) < tolerance;
+}
+
+struct Arena
+{
+    Arena()
+        : server(Server(), network, "10.0.0.1")
+        , ada(Client("Ada"), network, "10.0.0.11")
+        , bora(Client("Bora"), network, "10.0.0.12")
+    {
+        Run(10);
+    }
+
+    /// Frames of 16 ms on all three, server last as a real server would be
+    /// a separate process anyway.
+    void Run(int frames)
+    {
+        for (int frame = 0; frame < frames; ++frame)
+        {
+            now += 16;
+            for (Process* process : {&ada, &bora, &server})
+            {
+                process->net->BeginFrame(now);
+                process->net->EndFrame(now, 0.016);
+            }
+        }
+    }
+
+    SimNetwork network;
+    Process server;
+    Process ada;
+    Process bora;
+    std::uint32_t now = 1000;
+};
+
+TEST(RuntimeNetSession, PlayersJoinAndEveryoneKnowsWhoIsPlaying)
+{
+    Arena arena;
+    ASSERT_TRUE(arena.ada.net->Ready());
+    ASSERT_TRUE(arena.bora.net->Ready());
+    EXPECT_NE(arena.ada.net->LocalPlayer(), 0U);
+    EXPECT_NE(arena.ada.net->LocalPlayer(), arena.bora.net->LocalPlayer());
+
+    ASSERT_EQ(arena.server.net->Players().size(), 2U);
+    EXPECT_EQ(arena.server.net->Players()[0].name, "Ada");
+    EXPECT_EQ(arena.server.net->Players()[1].name, "Bora");
+    const auto serverEvents = arena.server.net->TakePlayerEvents();
+    ASSERT_EQ(serverEvents.size(), 2U);
+    EXPECT_TRUE(serverEvents[0].joined);
+
+    // Ada was first, so she hears about Bora joining after her.
+    ASSERT_EQ(arena.ada.net->Players().size(), 2U);
+    ASSERT_EQ(arena.bora.net->Players().size(), 2U);
+    EXPECT_EQ(arena.bora.net->Players()[0].name, "Ada");
+}
+
+TEST(RuntimeNetSession, ServerChangesReachEveryPlayer)
+{
+    Arena arena;
+    (void)arena.server.script.SetVisible(Process::Handle(kCoin), false);
+    (void)arena.server.script.SetColor(Process::Handle(kCoin), {1.0F, 0.8F, 0.1F, 1.0F});
+    (void)arena.server.script.SetPosition(Process::Handle(kCoin), {2.0F, 1.0F, -4.0F});
+    arena.Run(40);
+
+    for (Process* player : {&arena.ada, &arena.bora})
+    {
+        EXPECT_FALSE(player->script.GetVisible(Process::Handle(kCoin)).value);
+        EXPECT_NEAR(player->script.GetColor(Process::Handle(kCoin)).color.g, 0.8F, 1e-5F);
+        EXPECT_TRUE(Near(player->Position(kCoin), {2.0F, 1.0F, -4.0F}));
+    }
+}
+
+TEST(RuntimeNetSession, TheScoreIsTheServers)
+{
+    Arena arena;
+    ASSERT_TRUE(arena.server.store.SetInt32(arena.server.context, "score", 3).Succeeded());
+    arena.Run(5);
+    EXPECT_EQ(arena.ada.Score(), 3);
+    EXPECT_EQ(arena.bora.Score(), 3);
+
+    ASSERT_TRUE(arena.server.store.SetInt32(arena.server.context, "score", 5).Succeeded());
+    arena.Run(5);
+    EXPECT_EQ(arena.ada.Score(), 5);
+    EXPECT_EQ(arena.bora.Score(), 5);
+}
+
+TEST(RuntimeNetSession, EachPlayerMovesTheirOwnCharacter)
+{
+    Arena arena;
+    const auto adaId = arena.ada.net->LocalPlayer();
+    const auto boraId = arena.bora.net->LocalPlayer();
+    ASSERT_TRUE(arena.server.net->SetOwner(Process::Handle(kAda), adaId));
+    ASSERT_TRUE(arena.server.net->SetOwner(Process::Handle(kBora), boraId));
+    arena.Run(5);
+
+    // Who runs which behaviors.
+    EXPECT_TRUE(arena.ada.net->RunsBehaviorsOn(Process::Handle(kAda)));
+    EXPECT_FALSE(arena.ada.net->RunsBehaviorsOn(Process::Handle(kBora)));
+    EXPECT_FALSE(arena.ada.net->RunsBehaviorsOn(Process::Handle(kCoin)));
+    EXPECT_TRUE(arena.server.net->RunsBehaviorsOn(Process::Handle(kCoin)));
+    EXPECT_FALSE(arena.server.net->RunsBehaviorsOn(Process::Handle(kAda)));
+    EXPECT_TRUE(arena.server.net->RunsBehaviorsOn("coin"));
+    EXPECT_FALSE(arena.server.net->RunsBehaviorsOn("ada"));
+    // A copy made while playing belongs to the process that made it.
+    const Scripting::ScriptEntityHandle copy{Process::Handle(kBora).value + 1};
+    EXPECT_EQ(arena.ada.net->OwnerOf(copy), adaId);
+    EXPECT_TRUE(arena.ada.net->RunsBehaviorsOn(copy));
+    EXPECT_EQ(arena.server.net->OwnerOf(copy), 0U);
+    EXPECT_TRUE(arena.server.net->RunsBehaviorsOn(copy));
+    EXPECT_EQ(arena.ada.net->OwnerOf(Scripting::ScriptEntityHandle{}), 0U);
+
+    // Ada walks 3 m over half a second, as her own behaviors would move her.
+    for (int step = 1; step <= 30; ++step)
+    {
+        (void)arena.ada.script.SetPosition(Process::Handle(kAda),
+            {-3.0F + 0.1F * static_cast<float>(step), 0.0F, 0.0F});
+        arena.Run(1);
+    }
+    arena.Run(60);
+    EXPECT_TRUE(Near(arena.ada.Position(kAda), {0.0F, 0.0F, 0.0F}));
+    EXPECT_TRUE(Near(arena.server.Position(kAda), {0.0F, 0.0F, 0.0F}));
+    EXPECT_TRUE(Near(arena.bora.Position(kAda), {0.0F, 0.0F, 0.0F}, 1e-2F));
+    // Bora's character did not move.
+    EXPECT_TRUE(Near(arena.server.Position(kBora), {3.0F, 0.0F, 0.0F}));
+}
+
+TEST(RuntimeNetSession, OtherPlayersGlideInsteadOfJumping)
+{
+    Arena arena;
+    ASSERT_TRUE(arena.server.net->SetOwner(Process::Handle(kAda), arena.ada.net->LocalPlayer()));
+    arena.Run(5);
+    (void)arena.ada.script.SetPosition(Process::Handle(kAda), {-1.0F, 0.0F, 0.0F});
+    // A few frames in, Bora sees Ada between where she was and where she went.
+    arena.Run(5);
+    const auto midway = arena.bora.Position(kAda)[0];
+    EXPECT_GT(midway, -3.0F);
+    EXPECT_LT(midway, -1.0F);
+    arena.Run(60);
+    EXPECT_TRUE(Near(arena.bora.Position(kAda), {-1.0F, 0.0F, 0.0F}, 1e-2F));
+}
+
+TEST(RuntimeNetSession, TooFastIsUndone)
+{
+    Arena arena;
+    ASSERT_TRUE(arena.server.net->SetOwner(Process::Handle(kAda), arena.ada.net->LocalPlayer()));
+    arena.Run(5);
+    // 100 m in one frame is far beyond 25 m/s.
+    (void)arena.ada.script.SetPosition(Process::Handle(kAda), {97.0F, 0.0F, 0.0F});
+    arena.Run(30);
+    EXPECT_TRUE(Near(arena.server.Position(kAda), {-3.0F, 0.0F, 0.0F}));
+    EXPECT_TRUE(Near(arena.ada.Position(kAda), {-3.0F, 0.0F, 0.0F}));
+    EXPECT_TRUE(Near(arena.bora.Position(kAda), {-3.0F, 0.0F, 0.0F}, 1e-2F));
+}
+
+TEST(RuntimeNetSession, ServerRespawnWinsOverTheOwnersOldMoves)
+{
+    Arena arena;
+    ASSERT_TRUE(arena.server.net->SetOwner(Process::Handle(kAda), arena.ada.net->LocalPlayer()));
+    arena.Run(5);
+    (void)arena.ada.script.SetPosition(Process::Handle(kAda), {-2.0F, 0.0F, 0.0F});
+    arena.Run(1);
+    // The server respawns her while her move may still be on its way.
+    (void)arena.server.script.SetPosition(Process::Handle(kAda), {0.0F, 5.0F, 0.0F});
+    arena.Run(30);
+    EXPECT_TRUE(Near(arena.server.Position(kAda), {0.0F, 5.0F, 0.0F}));
+    EXPECT_TRUE(Near(arena.ada.Position(kAda), {0.0F, 5.0F, 0.0F}));
+
+    // And she can walk on from there.
+    (void)arena.ada.script.SetPosition(Process::Handle(kAda), {0.5F, 5.0F, 0.0F});
+    arena.Run(30);
+    EXPECT_TRUE(Near(arena.server.Position(kAda), {0.5F, 5.0F, 0.0F}));
+}
+
+TEST(RuntimeNetSession, PlayerMessagesGoThroughTheServer)
+{
+    Arena arena;
+    const std::vector<std::uint8_t> jump{'j', 'u', 'm', 'p'};
+    EXPECT_TRUE(arena.ada.net->SendMessage(0, 7, jump, true));
+    // A player cannot address another player directly.
+    EXPECT_FALSE(arena.ada.net->SendMessage(arena.bora.net->LocalPlayer(), 7, jump, true));
+    arena.Run(3);
+    auto messages = arena.server.net->TakeMessages();
+    ASSERT_EQ(messages.size(), 1U);
+    EXPECT_EQ(messages[0].from, arena.ada.net->LocalPlayer());
+    EXPECT_EQ(messages[0].channel, 7);
+    EXPECT_EQ(messages[0].bytes, jump);
+
+    const std::vector<std::uint8_t> boom{'b', 'o', 'o', 'm'};
+    EXPECT_TRUE(arena.server.net->SendMessage(kNetEveryone, 2, boom, false));
+    arena.Run(2);
+    for (Process* player : {&arena.ada, &arena.bora})
+    {
+        messages = player->net->TakeMessages();
+        ASSERT_EQ(messages.size(), 1U);
+        EXPECT_EQ(messages[0].bytes, boom);
+        EXPECT_FALSE(messages[0].reliable);
+    }
+}
+
+TEST(RuntimeNetSession, LeavingPlayerHandsTheirCharacterBack)
+{
+    Arena arena;
+    const auto boraId = arena.bora.net->LocalPlayer();
+    ASSERT_TRUE(arena.server.net->SetOwner(Process::Handle(kBora), boraId));
+    arena.Run(5);
+    (void)arena.server.net->TakePlayerEvents();
+
+    arena.bora.net->Stop();
+    arena.Run(5);
+
+    EXPECT_EQ(arena.server.net->Players().size(), 1U);
+    EXPECT_EQ(arena.server.net->OwnerOf(Process::Handle(kBora)), 0U);
+    EXPECT_TRUE(arena.server.net->RunsBehaviorsOn(Process::Handle(kBora)));
+    const auto events = arena.server.net->TakePlayerEvents();
+    ASSERT_EQ(events.size(), 1U);
+    EXPECT_FALSE(events[0].joined);
+    EXPECT_EQ(events[0].player.name, "Bora");
+    EXPECT_EQ(arena.ada.net->Players().size(), 1U);
+}
+
+TEST(RuntimeNetSession, ClosingServerEndsThePlayersGame)
+{
+    Arena arena;
+    arena.server.net->Stop();
+    arena.Run(3);
+    ASSERT_TRUE(arena.ada.net->Ended().has_value());
+    EXPECT_FALSE(arena.ada.net->EndedBeforeJoining());
+}
+
+TEST(RuntimeNetSession, ScriptsSeePlayersBeforeTheirMessages)
+{
+    Arena arena;
+    const auto ada = arena.ada.net->LocalPlayer();
+    ISagaScriptNetPortCheck(*arena.server.net);
+    const std::vector<std::uint8_t> hello{'h', 'i'};
+    EXPECT_TRUE(arena.ada.net->SendBytes(0, 3, hello, true));
+    arena.Run(3);
+
+    Scripting::ScriptNetEvent event;
+    ASSERT_TRUE(arena.server.net->NextEvent(event));
+    EXPECT_EQ(event.kind, Scripting::ScriptNetEventKind::PlayerJoined);
+    EXPECT_EQ(event.player, ada);
+    EXPECT_EQ(arena.server.net->PlayerName(event.player), "Ada");
+    ASSERT_TRUE(arena.server.net->NextEvent(event));
+    EXPECT_EQ(event.kind, Scripting::ScriptNetEventKind::PlayerJoined);
+    ASSERT_TRUE(arena.server.net->NextEvent(event));
+    EXPECT_EQ(event.kind, Scripting::ScriptNetEventKind::Message);
+    EXPECT_EQ(event.player, ada);
+    EXPECT_EQ(event.channel, 3);
+    EXPECT_EQ(event.bytes, hello);
+    EXPECT_FALSE(arena.server.net->NextEvent(event));
+
+    EXPECT_EQ(arena.server.net->NetRole(), Scripting::ScriptNetRole::Server);
+    EXPECT_EQ(arena.ada.net->NetRole(), Scripting::ScriptNetRole::Client);
+    EXPECT_EQ(arena.server.net->PlayerIds().size(), 2U);
+    EXPECT_TRUE(arena.server.net->PlayerName(999).empty());
+}
+
+TEST(RuntimeNetSession, OfflineRunsEverythingAndSendsNothing)
+{
+    SimNetwork network;
+    RuntimeNetOptions offline;
+    Process single(offline, network, "10.0.0.1");
+    EXPECT_TRUE(single.net->Ready());
+    EXPECT_TRUE(single.net->RunsBehaviorsOn(Process::Handle(kAda)));
+    EXPECT_TRUE(single.net->RunsBehaviorsOn("coin"));
+    single.net->BeginFrame(1000);
+    single.net->EndFrame(1016, 0.016);
+    EXPECT_TRUE(network.inboxes.empty());
+}
+
+} // namespace

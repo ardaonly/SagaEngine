@@ -85,6 +85,8 @@ internal static class ApiSurfaceAggregation
                                 "SagaEngine.Scripting.Gameplay.CollectiblesHighLevel",
                             "collectibles.instrumentation" =>
                                 "SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics.CollectibleInstrumentation",
+                            "net.highlevel" => "SagaEngine.Scripting.ScriptGame",
+                            "net.lowlevel" => "SagaEngine.Scripting.ScriptNet",
                             _ => "",
                         };
                         if (!lockedManagedReferences.Contains(owner) ||

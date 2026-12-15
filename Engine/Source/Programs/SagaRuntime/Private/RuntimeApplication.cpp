@@ -14,8 +14,10 @@
 #include <SagaRuntime/RuntimeStartupSession.hpp>
 
 #include <cstdio>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 
 namespace
@@ -135,6 +137,41 @@ bool BootstrapRuntimeAssets(
     return false;
 }
 
+/// A whole number from `low` to `high`; anything else is a usage error.
+unsigned long ParseWholeNumber(const std::string& text, const char* option,
+                               unsigned long low, unsigned long high)
+{
+    std::size_t used = 0;
+    unsigned long value = 0;
+    try
+    {
+        value = std::stoul(text, &used);
+    }
+    catch (const std::exception&)
+    {
+        used = 0;
+    }
+    if (used == 0 || used != text.size() || value < low || value > high)
+        throw std::invalid_argument(std::string(option) + " needs a number from " +
+            std::to_string(low) + " to " + std::to_string(high) + ", not '" + text + "'.");
+    return value;
+}
+
+std::uint16_t ParseNetPort(const std::string& text, const char* option)
+{
+    return static_cast<std::uint16_t>(ParseWholeNumber(text, option, 1, 65535));
+}
+
+/// `host` or `host:port`, as typed after --net-join.
+void ParseNetAddress(const std::string& text, SagaRuntimeApp::RuntimeNetOptions& net)
+{
+    const auto colon = text.rfind(':');
+    net.host = colon == std::string::npos ? text : text.substr(0, colon);
+    if (colon != std::string::npos) net.port = ParseNetPort(text.substr(colon + 1), "--net-join");
+    if (net.host.empty())
+        throw std::invalid_argument("--net-join needs the server's address, like 192.168.1.20:27015.");
+}
+
 SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
 {
     SagaRuntimeApp::RuntimeCommandLine commandLine;
@@ -195,6 +232,31 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
         {
             commandLine.smokeInteractions = true;
         }
+        else if (arg == "--net-server" && i + 1 < argc)
+        {
+            if (commandLine.net.role == SagaRuntimeApp::RuntimeNetRole::Client)
+                throw std::invalid_argument("Choose --net-server or --net-join, not both.");
+            commandLine.net.role = SagaRuntimeApp::RuntimeNetRole::Server;
+            commandLine.net.port = ParseNetPort(argv[++i], "--net-server");
+        }
+        else if (arg == "--net-join" && i + 1 < argc)
+        {
+            if (commandLine.net.role == SagaRuntimeApp::RuntimeNetRole::Server)
+                throw std::invalid_argument("Choose --net-server or --net-join, not both.");
+            commandLine.net.role = SagaRuntimeApp::RuntimeNetRole::Client;
+            ParseNetAddress(argv[++i], commandLine.net);
+        }
+        else if (arg == "--player-name" && i + 1 < argc)
+        {
+            commandLine.net.playerName = argv[++i];
+            if (commandLine.net.playerName.size() > 32)
+                throw std::invalid_argument("--player-name can be at most 32 characters.");
+        }
+        else if (arg == "--net-max-players" && i + 1 < argc)
+        {
+            commandLine.net.maxPlayers = static_cast<std::uint32_t>(
+                ParseWholeNumber(argv[++i], "--net-max-players", 1, 64));
+        }
         else if (arg == "--help" || arg == "--?")
         {
             std::printf("Usage: SagaRuntime [options]\n"
@@ -213,6 +275,11 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                         "  --check-input-baseline <path> Report the first differing command and field\n"
                         "  --expect-input-hash <hex> Fail if the replay result differs from this hash\n"
                         "  --smoke-interactions  Inject the configured logical action twice for headless proof\n"
+                        "  --net-server <port>   Host a multiplayer game on this UDP port (usually with --headless)\n"
+                        "  --net-join <host[:port]>\n"
+                        "                         Join a multiplayer game; the port defaults to 27015\n"
+                        "  --player-name <name>  Name shown to other players when joining\n"
+                        "  --net-max-players <n> Players a server lets in, 1 to 64 (default 8)\n"
                         "  --help, --?           Show this help\n");
             commandLine.showHelp = true;
         }
@@ -227,7 +294,9 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
            argument == "--package-base-directory" ||
            argument == "--write-input-baseline" || argument == "--check-input-baseline" ||
            argument == "--replay-input" || argument == "--replay-map" || argument == "--expect-input-hash" ||
-           argument == "--record-input" || argument == "--play-envelope";
+           argument == "--record-input" || argument == "--play-envelope" ||
+           argument == "--net-server" || argument == "--net-join" ||
+           argument == "--player-name" || argument == "--net-max-players";
 }
 
 [[nodiscard]] bool IsFlagOption(const std::string& argument) noexcept
@@ -326,7 +395,7 @@ int RunRuntimeApplication(int argc, char* argv[])
     const SagaRuntimeApp::RuntimeHostResult hostResult =
         SagaRuntimeApp::RuntimeHost(commandLine.playEnvelope,
             commandLine.launchOptions.headless,
-            commandLine.smokeInteractions, commandLine.input).Run();
+            commandLine.smokeInteractions, commandLine.input, commandLine.net).Run();
     if (!hostResult.ok)
     {
         LOG_ERROR(kLogTag,

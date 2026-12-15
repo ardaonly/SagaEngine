@@ -430,7 +430,8 @@ namespace
 Scripting::CSharpScriptHostOptions MakeHostOptions(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
     RuntimeWorld& world, RuntimeStateStore& stateStore,
-    RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort)
+    RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort,
+    Scripting::ISagaScriptNetPort* netPort)
 {
     const auto& launch = artifacts.launch;
     const auto& nativeScriptLibrary = artifacts.nativeScriptLibrary;
@@ -444,6 +445,7 @@ Scripting::CSharpScriptHostOptions MakeHostOptions(
     hostOptions.grantStatePortAccess = true;
     hostOptions.inputPort = &inputPort;
     hostOptions.runtimePort = &exitPort;
+    hostOptions.netPort = netPort;
     // What behaviors say (Log.Info and the Say block) goes to standard output,
     // which Play keeps as SagaRuntime.log. A game that says something every
     // frame is cut off after a while so the log stays readable.
@@ -483,8 +485,9 @@ std::string DescribeHostFailure(std::string detail, const Scripting::ScriptHostO
 RuntimeScriptSession::RuntimeScriptSession(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
     RuntimeWorld& world, RuntimeStateStore& stateStore,
-    RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort)
-    : host(MakeHostOptions(envelope, artifacts, world, stateStore, inputPort, exitPort)),
+    RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort,
+    Scripting::ISagaScriptNetPort* netPort)
+    : host(MakeHostOptions(envelope, artifacts, world, stateStore, inputPort, exitPort, netPort)),
       lifecycle(host)
 {
 }
