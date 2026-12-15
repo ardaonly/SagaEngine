@@ -215,8 +215,10 @@ const Input::InputActionSet& RuntimeRenderSession::PollLogicalActions(
 
     SagaEngine::UI::UiInputFrameOptions options;
     options.focused = !inactive && metrics.Drawable();
-    // The settings listener owns desktop presses for the whole capture frame.
-    options.hostKeyboard = options.hostMouse = port.Capturing();
+    // The settings listener owns input for the whole capture frame.
+    options.hostKeyboard = options.hostMouse = options.hostGamepad = port.Capturing();
+    options.gamepadNavigation = true;
+    options.navigateBackOnEscape = true;
     options.mapping = SagaEngine::UI::UiViewportMapping::Fit(
         {metrics.pixelWidth, metrics.pixelHeight}, metrics.width, metrics.height,
         metrics.pixelWidth, metrics.pixelHeight);

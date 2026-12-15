@@ -182,14 +182,27 @@ public:
         options.hostMouse = input_->mouseCaptured;
         options.hostKeyboard = input_->keyboardCaptured;
         options.navigateBackOnEscape = true;
+        options.gamepadNavigation = true;
+        options.gamepadShortcut = [this](Input::GamepadButton button)
+        {
+            const auto stack = ui_->Screens().MenuStack();
+            if (button == Input::GamepadButton::North && !stack.empty())
+            {
+                ToggleControls();
+                return true;
+            }
+            if (button != Input::GamepadButton::Start) return false;
+            if (stack.empty()) (void)ui_->Screens().ShowScreen(UI::UiScreenId::FromString("menu"));
+            else (void)ui_->NavigateBack();
+            return true;
+        };
         options.shortcut = [this](Input::KeyCode key)
         {
             if (key == Input::KeyCode::F1) return true; // Host HUD toggle.
             const auto stack = ui_->Screens().MenuStack();
             if (key == Input::KeyCode::F3 && !stack.empty())
             {
-                if (stack.back().value == "controls") (void)ui_->NavigateBack();
-                else (void)ui_->Screens().ShowScreen(UI::UiScreenId::FromString("controls"));
+                ToggleControls();
                 return true;
             }
             if (key == Input::KeyCode::Escape && !stack.empty()) return false;
@@ -198,6 +211,7 @@ public:
             return true;
         };
         const auto& routed = ui_->RouteInputFrame(input_->frame, options);
+        gamepad_ = routed.gamepadActive;
         input_->runtimeText = routed.wantsTextInput;
         if (routed.dispatchFailures)
             LOG_WARN("RmlUiScenario", "%zu input dispatch failures.", routed.dispatchFailures);
@@ -219,24 +233,11 @@ public:
             if (action.actionId.value == "text") text_ = action.sourceEvent.text;
         }
         for (const auto& key : routed.gameplay.keys)
-        {
             if (key.code == Input::KeyCode::Space && key.pressed && !key.repeat)
-            {
-                ++gameplayPresses_;
-                if (contrast_) SetBackground("contrast", contrast_);
-                else if (solid_)
-                {
-                    if (!backdrop_) backdrop_ = std::make_unique<Render::ContourBackdrop>(*overlay_);
-                    SetBackground("stage", solid_);
-                }
-                else if (!alternate_) SetBackground("alternate", alternate_);
-                else
-                {
-                    SetBackground("alternate", alternate_);
-                    SetBackground("stage", solid_);
-                }
-            }
-        }
+                CycleBackground();
+        for (const auto& button : routed.gameplay.gamepadButtons)
+            if (button.button == Input::GamepadButton::South && button.pressed)
+                CycleBackground();
         delta_ = dt;
     }
 
@@ -280,6 +281,7 @@ public:
                 preview_.ShowInput(*ui_);
                 Swiss::Metric("Keyboard", "%s", keyboard_);
                 Swiss::Metric("Mouse", "%s", mouse_);
+                Swiss::Metric("Hints", "%s", gamepad_ ? "Gamepad" : "Keyboard");
                 Swiss::Section("Data bindings");
                 const auto& report = ui_->LastBindingReport();
                 Swiss::Metric("Sources read", "%zu", report.sourceReads);
@@ -287,7 +289,7 @@ public:
                 Swiss::Metric("Deferred fields", "%zu", report.deferred);
                 Swiss::Section("Input events");
                 Swiss::Metric("Contrast changes", "%u", activations_);
-                Swiss::Metric("Gameplay key presses", "%u", gameplayPresses_);
+                Swiss::Metric("Background changes", "%u", gameplayPresses_);
                 ImGui::TextDisabled("Session note");
                 ImGui::TextWrapped("%s", text_.empty() ? "-" : text_.c_str());
             }
@@ -297,7 +299,7 @@ public:
                 Swiss::Metric("Screen", "%s", menu.empty() ? "HUD" :
                               menu == "input" ? "Settings" : menu == "controls" ? "Controls" : "Pause");
                 preview_.ShowViewport(*metrics_);
-                if (!menu.empty()) ImGui::TextDisabled("F3   Controls");
+                if (!menu.empty()) ImGui::TextDisabled(gamepad_ ? "Y   Controls" : "F3   Controls");
             }
             preview_.ShowGuides(*ui_, menu);
         }
@@ -328,6 +330,29 @@ private:
         return ui_->RegisterActionBinding(binding).Succeeded();
     }
 
+    void ToggleControls()
+    {
+        if (ui_->Screens().MenuStack().back().value == "controls") (void)ui_->NavigateBack();
+        else (void)ui_->Screens().ShowScreen(UI::UiScreenId::FromString("controls"));
+    }
+
+    void CycleBackground()
+    {
+        ++gameplayPresses_;
+        if (contrast_) SetBackground("contrast", contrast_);
+        else if (solid_)
+        {
+            if (!backdrop_) backdrop_ = std::make_unique<Render::ContourBackdrop>(*overlay_);
+            SetBackground("stage", solid_);
+        }
+        else if (!alternate_) SetBackground("alternate", alternate_);
+        else
+        {
+            SetBackground("alternate", alternate_);
+            SetBackground("stage", solid_);
+        }
+    }
+
     void SetDark(bool dark)
     {
         if (!ui_->SetColorScheme(dark ? UI::UiColorScheme::Dark : UI::UiColorScheme::Light))
@@ -341,16 +366,34 @@ private:
         UI::UiBindingSet bindings;
         bindings.read = [this](const UI::UiDataKey& key) -> std::optional<UI::UiDataValue>
         {
+            if (key.name == "backKey") return std::string(gamepad_ ? "B" : "ESC");
+            if (key.name == "pauseKey") return std::string(gamepad_ ? "START" : "ESC");
+            if (key.name == "controlsKey") return std::string(gamepad_ ? "Y" : "F3");
+            if (key.name == "cycleKey") return std::string(gamepad_ ? "A" : "SPACE");
+            if (key.name == "moveKey") return std::string(gamepad_ ? "D-PAD" : "ARROWS");
+            if (key.name == "confirmKey") return std::string(gamepad_ ? "A" : "ENTER");
             if (key.name == "scheme") return std::string(dark_ ? "Dark" : "Light");
             if (key.name == "surface")
                 return std::string(contrast_ ? "Black" : alternate_ ? "Slate" : solid_ ? "Solid" : "Terrain");
             return std::nullopt;
         };
         const auto settings = UI::UiScreenId::FromString("input");
+        const auto controls = UI::UiScreenId::FromString("controls");
+        const auto hud = UI::UiScreenId::FromString("hud");
         bindings.text = {
+            {UI::UiScreenId::FromString("menu"), "back-key", {"preview", "backKey"}},
+            {settings, "back-key", {"preview", "backKey"}},
+            {controls, "back-key", {"preview", "backKey"}},
+            {controls, "move-key", {"preview", "moveKey"}},
+            {controls, "confirm-key", {"preview", "confirmKey"}},
+            {controls, "pause-key", {"preview", "pauseKey"}},
+            {controls, "controls-key", {"preview", "controlsKey"}},
+            {controls, "cycle-key", {"preview", "cycleKey"}},
+            {hud, "pause-key", {"preview", "pauseKey"}},
+            {hud, "cycle-key", {"preview", "cycleKey"}},
             {settings, "scheme", {"preview", "scheme"}},
             {settings, "surface", {"preview", "surface"}},
-            {UI::UiScreenId::FromString("hud"), "surface", {"preview", "surface"}}
+            {hud, "surface", {"preview", "surface"}}
         };
         return ui_->SetBindings(std::move(bindings));
     }
@@ -378,6 +421,7 @@ private:
     bool solid_ = true;
     float delta_ = 0;
     const bool* focused_ = nullptr;
+    bool gamepad_ = false;
     const char* keyboard_ = "-";
     const char* mouse_ = "-";
     bool rendered_ = true;

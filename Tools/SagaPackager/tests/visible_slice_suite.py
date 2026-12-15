@@ -366,7 +366,13 @@ def test_arena_rush_assets_inputs_and_composite_ui_compile() -> None:
             {"actionId": "Dash", "type": "Tap", "inputs": ["Mobility"], "durationMs": 220},
             {"actionId": "Sprint", "type": "Hold", "inputs": ["Mobility"], "durationMs": 220},
         ]
-        move = input_artifact["payload"]["actions"][2]
+        actions = {item["actionId"]: item for item in input_artifact["payload"]["actions"]}
+        for action_id, control in {"StartChallenge": "Start", "Resume": "South",
+                                   "Restart": "West", "Exit": "Select"}.items():
+            bindings = actions[action_id]["bindings"]
+            assert [item["device"] for item in bindings] == ["Keyboard", "Gamepad"]
+            assert bindings[1]["displayLabel"] == control
+        move = actions["Move"]
         assert move["valueType"] == "Axis2D"
         assert [b.get("direction") for b in move["bindings"][:4]] == [
             "NegativeX", "PositiveX", "PositiveY", "NegativeY"]

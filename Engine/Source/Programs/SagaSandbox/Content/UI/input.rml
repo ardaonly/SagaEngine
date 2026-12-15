@@ -13,7 +13,7 @@
         <div class="label">Appearance</div>
         <button class="option" id="theme">Theme<span class="value" id="scheme">Light</span><span class="chevron">›</span></button>
         <button class="option" id="contrast">Background<span class="value" id="surface">Solid</span><span class="chevron">›</span></button>
-        <button class="primary" id="back">Back<span class="keycap">ESC</span></button>
+        <button class="primary" id="back">Back<span class="keycap" id="back-key">ESC</span></button>
     </div>
 </body>
 </rml>

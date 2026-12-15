@@ -431,7 +431,7 @@ struct InputActionResolver::Poll
             if (trace) trace->Route(0, TraceReason::Shared, {});
             return;
         }
-        Set(code, button.pressed);
+        Set(code, button.pressed, button.cancelled);
     }
 
     void MergePads()
@@ -555,12 +555,13 @@ struct InputActionResolver::Poll
                 Pad(axis.deviceId).SetAxis(axis.axis, std::isfinite(axis.value) ? axis.value : 0.f);
                 MergePads();
                 // Visit intermediate neutral samples to rearm within a single poll.
-                if (stream.state_.gamepad.deviceId == axis.deviceId) Resolve(Slot(axis.axis));
+                if (axis.cancelled) Resolve(slotCount, false, false, true);
+                else if (stream.state_.gamepad.deviceId == axis.deviceId) Resolve(Slot(axis.axis));
                 else if (trace) trace->Route(0, TraceReason::Shared, {});
                 break;
             }
             case Type::GamepadButton:
-                Time(raw.gamepadButtons.at(index).timestampUs);
+                if (!raw.gamepadButtons.at(index).cancelled) Time(raw.gamepadButtons.at(index).timestampUs);
                 PadButton(raw.gamepadButtons.at(index));
                 break;
             case Type::GamepadConnection: {

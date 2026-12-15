@@ -400,6 +400,209 @@ TEST_F(RuntimeMenuTests, TextCompositionTracksEditableFocusInsteadOfModalVisibil
     EXPECT_FALSE(ui->RouteInputFrame(raw).wantsTextInput);
 }
 
+namespace
+{
+using PadButton = Device::GamepadButton;
+using PadAxis = Device::GamepadAxis;
+
+void PressPad(Frame& raw, PadButton button, Device::DeviceId id = 1)
+{
+    if (!raw.desktopOrder) raw.desktopOrder.emplace();
+    for (bool down : {true, false})
+    {
+        raw.desktopOrder->push_back({Type::GamepadButton, raw.gamepadButtons.size()});
+        raw.gamepadButtons.push_back({id, button, down, 10});
+    }
+}
+
+SagaUI::UiInputFrameOptions WithPad()
+{
+    SagaUI::UiInputFrameOptions options;
+    options.gamepadNavigation = true;
+    return options;
+}
+}
+
+TEST_F(RuntimeMenuTests, DirectionalFocusUsesLayoutAndSkipsDisabledHiddenAndNonTabStops)
+{
+    std::ofstream(root / "UI/pause.rml") <<
+        "<rml><head/><body style='width:100%;height:100%'>"
+        "<button id='start' autofocus='autofocus' style='position:absolute;left:0;top:0;width:60px;height:30px;tab-index:auto'/>"
+        "<button id='next' style='position:absolute;left:0;top:90px;width:60px;height:30px;tab-index:auto'/>"
+        "<button id='disabled' disabled='disabled' style='position:absolute;top:40px;width:60px;height:30px;tab-index:auto'/>"
+        "<button id='hidden' style='display:none;tab-index:auto'/>"
+        "<button id='inert' style='position:absolute;top:45px;width:60px;height:30px;tab-index:none'/>"
+        "<button id='right' style='position:absolute;left:110px;top:0;width:60px;height:30px;tab-index:auto'/>"
+        "</body></rml>";
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ui->Update(0);
+    ASSERT_EQ(ui->Interaction().focusedId, "start");
+    Frame raw;
+    PressPad(raw, PadButton::DPadRight);
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gamepadActive);
+    EXPECT_EQ(ui->Interaction().focusedId, "right");
+    raw.Clear();
+    KeyEvent(raw, Key::Left, true);
+    KeyEvent(raw, Key::Left, false);
+    EXPECT_FALSE(ui->RouteInputFrame(raw, WithPad()).gamepadActive);
+    EXPECT_EQ(ui->Interaction().focusedId, "start");
+    raw.Clear();
+    KeyEvent(raw, Key::Down, true);
+    KeyEvent(raw, Key::Down, false);
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gameplay.IsEmpty());
+    EXPECT_EQ(ui->Interaction().focusedId, "next");
+    raw.Clear();
+    PressPad(raw, PadButton::DPadUp);
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gameplay.IsEmpty());
+    EXPECT_EQ(ui->Interaction().focusedId, "start");
+}
+
+TEST_F(RuntimeMenuTests, ConfirmBackAndGameplayRespectSamePollOrder)
+{
+    std::ofstream(root / "UI/pause.rml") <<
+        "<rml><head/><body><button id='next' autofocus='autofocus' "
+        "style='width:80px;height:40px;display:block;tab-index:auto'/></body></rml>";
+    Bind("pause", SagaUI::UiActionType::OpenScreen, "settings");
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ui->Update(0);
+    Frame raw;
+    PressPad(raw, PadButton::South);
+    const auto& first = ui->RouteInputFrame(raw, WithPad());
+    EXPECT_EQ(first.dispatchFailures, 0u);
+    EXPECT_TRUE(first.gameplay.IsEmpty());
+    ASSERT_EQ(ui->Screens().MenuStack().size(), 2u);
+    raw.Clear();
+    PressPad(raw, PadButton::East);
+    KeyEvent(raw, Key::Enter, true);
+    KeyEvent(raw, Key::Enter, false);
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gameplay.IsEmpty());
+    EXPECT_EQ(ui->Screens().MenuStack().size(), 2u);
+    raw.Clear();
+    PressPad(raw, PadButton::East);
+    PressPad(raw, PadButton::East);
+    PressPad(raw, PadButton::South);
+    const auto& game = ui->RouteInputFrame(raw, WithPad()).gameplay;
+    EXPECT_TRUE(ui->Screens().MenuStack().empty());
+    ASSERT_EQ(game.gamepadButtons.size(), 2u);
+    EXPECT_EQ(game.gamepadButtons.front().button, PadButton::South);
+    EXPECT_TRUE(game.gamepadButtons.front().pressed);
+    EXPECT_FALSE(game.gamepadButtons.back().pressed);
+}
+
+TEST_F(RuntimeMenuTests, ModalRevokesEachPadWithoutCompletingTapOrHold)
+{
+    Device::InputActionSet actions;
+    ASSERT_TRUE(actions.Bind("Use", PadButton::South));
+    ASSERT_TRUE(actions.BindInteraction("Tap", Device::InteractionType::Tap, {"Use"}, 200));
+    ASSERT_TRUE(actions.BindInteraction("Hold", Device::InteractionType::Hold, {"Use"}, 200));
+    Frame raw;
+    raw.gamepadButtons = {{1, PadButton::South, true, 10}, {2, PadButton::South, true, 10}};
+    raw.gamepadAxes = {{1, PadAxis::LeftX, 0.9f, 11}};
+    raw.frameTimestampUs = 12;
+    actions.Advance(ui->RouteInputFrame(raw, WithPad()).gameplay);
+    ASSERT_TRUE(actions.Held().contains("Use"));
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    raw.Clear();
+    raw.frameTimestampUs = 300000;
+    const auto& canceled = ui->RouteInputFrame(raw, WithPad()).gameplay;
+    ASSERT_EQ(canceled.gamepadButtons.size(), 2u);
+    EXPECT_TRUE(canceled.gamepadButtons.front().cancelled);
+    EXPECT_TRUE(canceled.gamepadButtons.back().cancelled);
+    ASSERT_EQ(canceled.gamepadAxes.size(), 1u);
+    EXPECT_FLOAT_EQ(canceled.gamepadAxes.front().value, 0.f);
+    actions.Advance(canceled);
+    EXPECT_TRUE(actions.Held().empty());
+    EXPECT_TRUE(actions.Released().contains("Use"));
+    EXPECT_TRUE(actions.ReleaseEdges().empty());
+    EXPECT_TRUE(actions.Presses().empty());
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gameplay.IsEmpty());
+    ASSERT_TRUE(ui->NavigateBack());
+    raw.gamepadButtons = {{1, PadButton::South, false, 300001}, {2, PadButton::South, false, 300002}};
+    raw.gamepadAxes = {{1, PadAxis::LeftX, .95f, 300002}, {1, PadAxis::LeftX, 0.f, 300003}};
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gameplay.IsEmpty());
+    raw.Clear();
+    PressPad(raw, PadButton::South);
+    EXPECT_EQ(ui->RouteInputFrame(raw, WithPad()).gameplay.gamepadButtons.size(), 2u);
+}
+
+TEST_F(RuntimeMenuTests, StickNeedsNeutralAndHoldsDoNotFollowFocus)
+{
+    std::ofstream(root / "UI/pause.rml") <<
+        "<rml><head/><body>"
+        "<button id='one' autofocus='autofocus' style='display:block;width:60px;height:30px;tab-index:auto'/>"
+        "<button id='two' style='display:block;width:60px;height:30px;tab-index:auto'/>"
+        "<button id='three' style='display:block;width:60px;height:30px;tab-index:auto'/>"
+        "</body></rml>";
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ui->Update(0);
+    Frame raw;
+    raw.gamepadAxes = {{1, PadAxis::LeftY, .08f, 1}};
+    EXPECT_FALSE(ui->RouteInputFrame(raw, WithPad()).gamepadActive);
+    raw.gamepadAxes = {{1, PadAxis::LeftY, .7f, 2}, {1, PadAxis::LeftY, .45f, 3},
+                       {1, PadAxis::LeftY, .9f, 4}};
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gamepadActive);
+    EXPECT_EQ(ui->Interaction().focusedId, "two");
+    raw.gamepadAxes = {{1, PadAxis::LeftY, .1f, 5}, {1, PadAxis::LeftY, .8f, 6}};
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gameplay.IsEmpty());
+    EXPECT_EQ(ui->Interaction().focusedId, "three");
+    raw.Clear();
+    raw.gamepadConnections = {{1, false, 7}};
+    const auto& unplug = ui->RouteInputFrame(raw, WithPad());
+    EXPECT_FALSE(unplug.gamepadActive);
+    ASSERT_EQ(unplug.gameplay.gamepadConnections.size(), 1u);
+    raw.Clear();
+    raw.gamepadAxes = {{1, PadAxis::LeftY, -.7f, 8}};
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gamepadActive);
+    EXPECT_EQ(ui->Interaction().focusedId, "two");
+}
+
+TEST_F(RuntimeMenuTests, ReleaseWhileInactiveRearmsPadWithoutTriggeringShortcut)
+{
+    auto options = WithPad();
+    Frame raw;
+    raw.gamepadButtons = {{1, PadButton::South, true, 1}};
+    raw.gamepadAxes = {{1, PadAxis::LeftY, .05f, 1}};
+    ASSERT_EQ(ui->RouteInputFrame(raw, options).gameplay.gamepadButtons.size(), 1u);
+    options.focused = false;
+    int shortcuts = 0;
+    options.gamepadShortcut = [&](PadButton) { ++shortcuts; return false; };
+    raw.Clear();
+    raw.gamepadButtons = {{1, PadButton::South, false, 2}, {1, PadButton::Start, true, 2}};
+    const auto& lost = ui->RouteInputFrame(raw, options);
+    EXPECT_EQ(shortcuts, 0);
+    ASSERT_EQ(lost.gameplay.gamepadButtons.size(), 1u);
+    EXPECT_TRUE(lost.gameplay.gamepadButtons.front().cancelled);
+    options.focused = true;
+    raw.Clear();
+    raw.gamepadButtons = {{1, PadButton::South, true, 4}, {1, PadButton::Start, false, 4}};
+    raw.gamepadAxes = {{1, PadAxis::LeftY, .9f, 4}};
+    const auto& resumed = ui->RouteInputFrame(raw, options);
+    EXPECT_EQ(shortcuts, 1);
+    EXPECT_EQ(resumed.gameplay.gamepadButtons.size(), 1u);
+    EXPECT_EQ(resumed.gameplay.gamepadAxes.size(), 1u);
+}
+
+TEST_F(RuntimeMenuTests, HostCaptureHasPriorityAndShortcutNeverLeaksItsRelease)
+{
+    auto options = WithPad();
+    int calls = 0;
+    options.gamepadShortcut = [&](PadButton button) {
+        if (button != PadButton::Start) return false;
+        ++calls;
+        return ui->Screens().ShowScreen(Id("pause")).Succeeded();
+    };
+    Frame raw;
+    PressPad(raw, PadButton::Start);
+    options.hostGamepad = true;
+    EXPECT_TRUE(ui->RouteInputFrame(raw, options).gameplay.IsEmpty());
+    EXPECT_EQ(calls, 0);
+    options.hostGamepad = false;
+    PressPad(raw, PadButton::East);
+    EXPECT_TRUE(ui->RouteInputFrame(raw, options).gameplay.IsEmpty());
+    EXPECT_TRUE(ui->Screens().MenuStack().empty());
+    EXPECT_EQ(calls, 1);
+}
+
 TEST_F(RuntimeMenuTests, PartialOrderKeepsControllerEventsAndOriginalGameplayCoordinates)
 {
     Frame raw;

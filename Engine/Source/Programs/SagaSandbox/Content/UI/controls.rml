@@ -8,11 +8,12 @@
     <div class="panel">
         <div class="eyebrow">SAGA <span class="slash">/</span> GAME SESSION</div>
         <h1>Controls</h1>
-        <div class="binding"><span class="shortcut">ESC</span>Back or pause</div>
-        <div class="binding"><span class="shortcut">F1</span>Toggle debug HUD</div>
-        <div class="binding"><span class="shortcut">F3</span>Toggle controls in menus</div>
-        <div class="binding"><span class="shortcut">SPACE</span>Cycle background in game</div>
-        <button class="primary" id="back" autofocus="autofocus">Back<span class="keycap">ESC</span></button>
+        <div class="binding"><span class="shortcut" id="pause-key">ESC</span>Back or pause</div>
+        <div class="binding"><span class="shortcut" id="move-key">ARROWS</span>Move focus</div>
+        <div class="binding"><span class="shortcut" id="confirm-key">ENTER</span>Activate selection</div>
+        <div class="binding"><span class="shortcut" id="controls-key">F3</span>Toggle controls in menus</div>
+        <div class="binding"><span class="shortcut" id="cycle-key">SPACE</span>Cycle background in game</div>
+        <button class="primary" id="back" autofocus="autofocus">Back<span class="keycap" id="back-key">ESC</span></button>
         <button id="pause">Return to pause menu<span class="arrow">→</span></button>
     </div>
 </body>

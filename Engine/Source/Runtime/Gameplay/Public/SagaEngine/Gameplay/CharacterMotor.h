@@ -29,6 +29,7 @@
 namespace SagaEngine::Physics
 {
 class PhysicsWorld;
+class RigidBodyWorld;
 } // namespace SagaEngine::Physics
 
 namespace SagaEngine::Gameplay
@@ -42,6 +43,8 @@ struct CharacterSupport
     Math::Vec3 characterPosition{};
     Math::Vec3 platformPosition{};
     Math::Quat platformRotation = Math::Quat::Identity();
+    /// Unfinished carry into a blocker while pinned. Cleared on release.
+    Math::Vec3 blockedTravel{};
 };
 
 struct CharacterMoveSettings
@@ -74,6 +77,10 @@ struct CharacterMoveResult
     bool steppedUp = false;
     Physics::BodyId groundBody = Physics::BodyId::kInvalid;
     CharacterSupport support{};
+    Math::Vec3 supportTravel{}; ///< Actual swept carry before applying input.
+    /// A solid blocked recovery from an overlap. The world may still squeeze
+    /// the actor. Stop the mover or handle damage in game code, then retry.
+    bool crushed = false;
 };
 
 /// Moves `shape` (any collision shape, usually a capsule) from `position`
@@ -81,6 +88,13 @@ struct CharacterMoveResult
 /// feed the returned support into the next move, including idle ticks.
 /// Rotation carries the position along a swept chord, keeping the actor upright.
 [[nodiscard]] CharacterMoveResult MoveCharacter(const Physics::PhysicsWorld& world,
+                                                const Physics::CollisionShape& shape,
+                                                const Math::Vec3& position,
+                                                const Math::Vec3& displacement,
+                                                const CharacterMoveSettings& settings = {});
+
+/// Same movement rules over the Jolt query world. Link SagaRigidBody.
+[[nodiscard]] CharacterMoveResult MoveCharacter(const Physics::RigidBodyWorld& world,
                                                 const Physics::CollisionShape& shape,
                                                 const Math::Vec3& position,
                                                 const Math::Vec3& displacement,

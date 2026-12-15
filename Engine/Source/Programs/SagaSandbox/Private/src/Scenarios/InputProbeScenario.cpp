@@ -126,7 +126,7 @@ void InputProbeScenario::SampleInput(uint64_t tick)
     if (full) return;
     ++m_sequenceCounter;
 
-    m_commandBuffer.PushLocal(cmd);
+    (void)m_commandBuffer.PushLocal(cmd);
 }
 
 void InputProbeScenario::OnShutdown()

@@ -1264,7 +1264,8 @@ internal unsafe sealed class NativeScriptHost
                 values, &flags) != NativeCallbackStatus.Ok)
             return false;
         move = new CharacterMove(new Vector3(values[0], values[1], values[2]), (flags & 1) != 0,
-            new Vector3(values[3], values[4], values[5]), (flags & 2) != 0, (flags & 4) != 0);
+            new Vector3(values[3], values[4], values[5]), (flags & 2) != 0, (flags & 4) != 0)
+            { Crushed = (flags & 8) != 0 };
         return true;
     }
 

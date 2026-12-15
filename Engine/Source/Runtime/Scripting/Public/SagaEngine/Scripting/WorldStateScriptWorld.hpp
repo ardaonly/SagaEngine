@@ -78,6 +78,7 @@ public:
         bool grounded = false;
         bool hitWall = false;
         bool hitCeiling = false;
+        bool crushed = false;
     };
     /// Moves `entity`, standing at `position`, by `displacement` without
     /// passing through solid colliders. Nothing when physics cannot move it,

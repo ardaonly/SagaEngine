@@ -168,6 +168,7 @@ std::optional<Scripting::ISagaScriptPhysicsPort::CharacterMove> RuntimePhysicsSe
     move.grounded = result.grounded;
     move.hitWall = result.hitWall;
     move.hitCeiling = result.hitCeiling;
+    move.crushed = result.crushed;
     return move;
 }
 

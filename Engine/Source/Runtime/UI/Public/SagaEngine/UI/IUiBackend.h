@@ -17,6 +17,8 @@
 namespace SagaEngine::UI
 {
 
+enum class UiNavigation : std::uint8_t { Up, Down, Left, Right, Activate };
+
 /// Abstract runtime UI backend seam used by runtime-facing code.
 class IUiBackend
 {
@@ -105,6 +107,9 @@ public:
 
     /// Show a document with exclusive focus. Unsupported backends fail closed.
     [[nodiscard]] virtual bool ShowModalDocument(UiDocumentHandle) { return false; }
+
+    /// Focus or activate a control in the specified modal only.
+    virtual bool Navigate(UiDocumentHandle, UiNavigation) { return false; }
 
     /// Re-establish the input owner after a nested modal closes. Backends
     /// with automatic focus restoration need no additional work.

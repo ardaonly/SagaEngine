@@ -2,11 +2,13 @@
 #pragma once
 
 #include "SagaEngine/ECS/WorldState.h"
+#include "SagaEngine/Gameplay/CharacterMotor.h"
 #include "SagaEngine/Physics/RigidBodyWorld.h"
 #include "SagaEngine/ServerAuthority/Simulation/ActorOwnershipRegistry.h"
 #include "SagaEngine/ServerAuthority/Simulation/AuthoritativeMovementCore.h"
 
 #include <map>
+#include <memory>
 #include <span>
 #include <unordered_map>
 
@@ -26,6 +28,25 @@ struct PhysicsBinding
     ECS::EntityHandle entity{};
     std::uint64_t generation{};
     bool operator==(const PhysicsBinding&) const = default;
+};
+
+/// Upright capsule centred on the root transform. Dimensions in metres.
+struct CharacterConfig
+{
+    float radius = .4f, halfHeight = .5f;
+    float maxStepHeight = .3f, maxSlopeDegrees = 50.f;
+    float jumpSpeed = 5.f, maxFallSpeed = 45.f;
+    float skin = .01f, groundProbe = .05f;
+    Physics::CollisionFilter filter{};
+};
+
+struct CharacterState
+{
+    Gameplay::CharacterMoveResult move;
+    Math::Vec3 velocity{}; // Actual displacement per second, including carry.
+    Math::Vec3 inheritedVelocity{}; // Horizontal carry retained until landing.
+    std::uint64_t lastInputSequence{};
+    bool jumped{};
 };
 
 struct AuthorityContact
@@ -50,6 +71,11 @@ public:
     /// Existing root transform supplies the initial pose. Owner 0 means server only.
     [[nodiscard]] std::optional<PhysicsBinding> Attach(ECS::EntityHandle entity,
         Physics::RigidBodyDesc desc, ClientId owner = 0);
+    /// A server-driven character accepts the owner's planar intent and jump button.
+    /// Its collision body is kinematic. Only the motor moves it between teleports.
+    [[nodiscard]] std::optional<PhysicsBinding> AttachCharacter(ECS::EntityHandle entity,
+        ClientId owner, CharacterConfig config = {});
+    [[nodiscard]] std::optional<CharacterState> Character(PhysicsBinding target) const;
     bool Detach(PhysicsBinding binding);
     /// Only planar movement from the authenticated owner. No client-supplied poses.
     bool QueueMove(ClientId sender, PhysicsBinding target, InputCommand input);
@@ -75,6 +101,13 @@ public:
     [[nodiscard]] std::optional<Vector3> ValidatedPosition(PhysicsBinding target) const;
 
 private:
+    struct Rider
+    {
+        CharacterConfig config;
+        CharacterState state;
+        float vertical{};
+        bool firstMove{true}, jumpHeld{}, jumpRequested{};
+    };
     struct Entry
     {
         PhysicsBinding binding;
@@ -85,11 +118,16 @@ private:
         std::uint32_t teleportSerial{};
         Math::Vec3 requested{};
         std::uint64_t lastSequence{}, queuedTick{};
+        std::unique_ptr<Rider> rider{};
     };
+    std::optional<PhysicsBinding> AttachBody(ECS::EntityHandle entity, Physics::RigidBodyDesc desc,
+        ClientId owner, std::unique_ptr<Rider> rider);
+    void MoveRider(Entry& entry, float dt);
     const Entry* Find(PhysicsBinding binding) const;
     void Publish(const Entry& entry);
     ECS::WorldState& m_world;
     Physics::RigidBodyWorld m_physics;
+    float m_gravity;
     ActorOwnershipRegistry m_owners;
     AuthoritativeMovementCore m_movement;
     std::map<EntityId, Entry> m_bodies;

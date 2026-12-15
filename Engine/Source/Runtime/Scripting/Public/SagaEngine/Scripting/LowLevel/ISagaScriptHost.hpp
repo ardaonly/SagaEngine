@@ -292,6 +292,7 @@ struct ScriptCharacterMoveResult : ScriptHostOperationResult
     bool grounded = false;
     bool hitWall = false;
     bool hitCeiling = false;
+    bool crushed = false;
 };
 
 /// Entities an entity touches now, by handle.

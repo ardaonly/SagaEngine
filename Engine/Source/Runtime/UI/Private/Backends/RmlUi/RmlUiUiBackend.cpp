@@ -12,6 +12,7 @@
 #include "SagaEngine/UI/UiTypes.h"
 
 #include <RmlUi/Core.h>
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
@@ -506,6 +507,64 @@ public:
         if (!state) return false;
         state->document->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Auto);
         state->document->PullToFront();
+        return true;
+    }
+
+    bool Navigate(SagaUI::UiDocumentHandle handle, SagaUI::UiNavigation command) override
+    {
+        using Nav = SagaUI::UiNavigation;
+        auto* state = FindDocument(handle);
+        if (!state || !state->document->IsVisible()) return false;
+        auto* focused = context_->GetFocusElement();
+        const auto center = [](Rml::Element& element) {
+            return element.GetAbsoluteOffset(Rml::Box::BORDER) +
+                   element.GetBox().GetSize(Rml::Box::BORDER) * 0.5f;
+        };
+        // Use live layout, including scrolling and scaling. Never keep element
+        // pointers across an action, which can immediately unload this menu.
+        Rml::ElementList controls;
+        const auto visit = [&](auto&& self, Rml::Element& parent) -> void {
+            for (int i = 0; i < parent.GetNumChildren(); ++i)
+            {
+                auto* item = parent.GetChild(i);
+                if (!item->IsVisible() || item->HasAttribute("disabled") ||
+                    item->IsPseudoClassSet("disabled")) continue;
+                const auto& style = item->GetComputedValues();
+                const auto size = item->GetBox().GetSize(Rml::Box::BORDER);
+                if (style.focus() == Rml::Style::Focus::Auto &&
+                    style.tab_index() == Rml::Style::TabIndex::Auto &&
+                    size.x > 0 && size.y > 0) controls.push_back(item);
+                self(self, *item);
+            }
+        };
+        visit(visit, *state->document);
+        if (controls.empty()) return false;
+        if (std::find(controls.begin(), controls.end(), focused) == controls.end())
+            return controls.front()->Focus();
+        if (command == Nav::Activate)
+        {
+            if (WantsTextInput(handle)) return false;
+            focused->Click();
+            return true;
+        }
+
+        const auto origin = center(*focused);
+        const bool vertical = command == Nav::Up || command == Nav::Down;
+        const float sign = command == Nav::Up || command == Nav::Left ? -1.f : 1.f;
+        Rml::Element* target = nullptr;
+        float best = 0;
+        for (auto* item : controls)
+        {
+            const auto delta = center(*item) - origin;
+            const float forward = sign * (vertical ? delta.y : delta.x);
+            if (forward <= 0.5f) continue;
+            const float sideways = vertical ? delta.x : delta.y;
+            // Prefer the current row or column. DOM order breaks equal scores.
+            const float score = forward * forward + 4.f * sideways * sideways;
+            if (!target || score < best) { target = item; best = score; }
+        }
+        if (target && target->Focus())
+            target->ScrollIntoView(command == Nav::Up || command == Nav::Left);
         return true;
     }
 

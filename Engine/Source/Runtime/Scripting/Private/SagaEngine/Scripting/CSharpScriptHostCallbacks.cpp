@@ -727,7 +727,8 @@ NativeCallbackStatus CSharpScriptHost::Impl::QueryEntitiesFromManaged(
     const float written[6] = {result.position.x, result.position.y, result.position.z,
         result.groundNormal.x, result.groundNormal.y, result.groundNormal.z};
     std::copy(written, written + 6, values);
-    *flags = (result.grounded ? 1 : 0) | (result.hitWall ? 2 : 0) | (result.hitCeiling ? 4 : 0);
+    *flags = (result.grounded ? 1 : 0) | (result.hitWall ? 2 : 0) |
+             (result.hitCeiling ? 4 : 0) | (result.crushed ? 8 : 0);
     return NativeCallbackStatus::Ok;
 }
 

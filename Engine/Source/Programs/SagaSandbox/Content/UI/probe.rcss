@@ -16,6 +16,7 @@
 .settings .panel { top: 19%; max-height: 76%; }
 .settings h1 { margin: 8dp 0 22dp; font-size: 40dp; }
 .settings button, .settings input { padding: 12dp 16dp; margin-top: 6dp; }
+.settings button:focus { padding-left: 12dp; }
 .settings button.primary { margin-top: 24dp; }
 .settings .keycap { top: 9dp; }
 .hint {
@@ -58,9 +59,10 @@
     .pause { top: 5dp; height: 26dp; width: 22dp; }
     .settings .eyebrow { display: none; }
     .binding { padding: 5dp 0; }
-    .shortcut { width: 64dp; }
+    .shortcut { width: 78dp; }
     .label { margin-bottom: 4dp; }
     button, input, .settings button, .settings input { padding: 8dp 12dp; }
+    button:focus, .settings button:focus { padding-left: 8dp; }
     input { margin-bottom: 12dp; }
     .settings button.primary { margin-top: 12dp; }
     .arrow { top: 3dp; }

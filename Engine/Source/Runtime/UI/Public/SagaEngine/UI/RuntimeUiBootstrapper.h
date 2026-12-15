@@ -44,6 +44,11 @@ struct UiInputFrameOptions
     std::function<bool(Input::KeyCode)> shortcut;
     /// After host shortcuts, consume an initial Escape while a menu is active.
     bool navigateBackOnEscape = false;
+    /// Modal menus exclusively own controllers. Passive screens leave them with gameplay.
+    bool gamepadNavigation = false;
+    bool hostGamepad = false;
+    /// Called once per physical button press, before modal navigation.
+    std::function<bool(Input::GamepadButton)> gamepadShortcut;
 };
 
 /// Reused by the context. Gameplay coordinates stay in window units.
@@ -59,6 +64,8 @@ struct UiInputFrameResult
     std::size_t uiEvents = 0;
     std::size_t hostEvents = 0;
     std::size_t dispatchFailures = 0;
+    /// Last deliberate UI input. Separate from the gameplay action map's preferred device.
+    bool gamepadActive = false;
 };
 
 /// Package UI mount supplied by runtime/product composition.

@@ -190,6 +190,7 @@ struct Entry
     float mass;
     bool fixedRotation;
     bool allowSleep;
+    ShapeType shapeType;
     bool targeted = false;
     std::uint64_t changedAt = 0;
 };
@@ -335,7 +336,7 @@ BodyId RigidBodyWorld::AddCollider(const RigidBodyDesc& desc, const Math::Height
     }
 
     auto& entry = m_impl->entries.emplace(id, Entry{JPH::BodyID{}, desc.type, desc.mass,
-                                                    desc.fixedRotation, desc.allowSleep}).first->second;
+                                                    desc.fixedRotation, desc.allowSleep, desc.shape.type}).first->second;
     entry.native = m_impl->bodies.CreateAndAddBody(body,
         moving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
     if (entry.native.IsInvalid())
@@ -368,7 +369,7 @@ std::optional<BodyState> RigidBodyWorld::GetBody(BodyId id) const
     return BodyState{e->type, FromJolt(b.GetPosition()), {q.GetX(), q.GetY(), q.GetZ(), q.GetW()},
                      FromJolt(b.GetLinearVelocity()), FromJolt(b.GetAngularVelocity()),
                      b.IsDynamic() && !b.IsActive(), std::uint32_t(b.GetUserData() >> 32),
-                     Detail::LayerFilter::Read(b.GetCollisionGroup()), b.IsSensor()};
+                     Detail::LayerFilter::Read(b.GetCollisionGroup()), b.IsSensor(), e->shapeType};
 }
 
 std::uint32_t RigidBodyWorld::BodyCount() const { return std::uint32_t(m_impl->entries.size()); }
@@ -506,6 +507,7 @@ bool RigidBodyWorld::SetShape(BodyId id, const CollisionShape& shape)
     m_impl->StopTarget(*e);
     m_impl->WakeNeighbours(*e);
     m_impl->bodies.SetShape(e->native, native.GetPtr(), false, JPH::EActivation::DontActivate);
+    e->shapeType = shape.type;
     if (e->type == BodyType::Dynamic)
     {
         // Recompute inertia without replacing the requested mass with shape density.

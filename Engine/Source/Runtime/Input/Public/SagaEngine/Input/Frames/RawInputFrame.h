@@ -66,6 +66,7 @@ struct RawGamepadButtonEvent
     GamepadButton button;
     bool          pressed;
     uint64_t      timestampUs;
+    bool          cancelled = false; ///< Synthetic neutral on ownership loss. Never completes a gesture.
 };
 
 struct RawGamepadAxisEvent
@@ -74,6 +75,7 @@ struct RawGamepadAxisEvent
     GamepadAxis axis;
     float       value;          ///< Normalized: [-1.0, 1.0] sticks; [0.0, 1.0] triggers
     uint64_t    timestampUs;
+    bool        cancelled = false; ///< Synthetic neutral on ownership loss. Never completes a gesture.
 };
 
 struct RawGamepadConnectionEvent

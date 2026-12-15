@@ -530,6 +530,7 @@ ScriptCharacterMoveResult WorldStateScriptWorld::MoveCharacter(
         result.grounded = move->grounded;
         result.hitWall = move->hitWall;
         result.hitCeiling = move->hitCeiling;
+        result.crushed = move->crushed;
     }
     else
         result.position = {start.x + displacement.x, start.y + displacement.y,

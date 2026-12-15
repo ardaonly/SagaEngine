@@ -38,6 +38,7 @@ input { background-color: #ffffff; margin-bottom: 22dp; }
 button:hover { background-color: #e7ebf2; border-color: #697386; }
 button:active { background-color: #d0d5dd; }
 button:focus, input:focus { border-color: #1f5eff; }
+button:focus { border-left-width: 5dp; padding-left: 14dp; background-color: #e4ecff; }
 .saga-dark { color: #e6e6e3; }
 .stage.saga-dark { background-color: #15171b; }
 .saga-dark .panel { background-color: #222328; border-color: #383a40; }
@@ -49,7 +50,8 @@ button:focus, input:focus { border-color: #1f5eff; }
 .saga-dark input { background-color: #17181b; }
 .saga-dark button:hover { background-color: #383a40; border-color: #96999f; }
 .saga-dark button:active { background-color: #17181b; }
-.saga-dark button:focus, .saga-dark input:focus { border-color: #477aff; }
+.saga-dark button:focus, .saga-dark input:focus { border-color: #82a6ff; }
+.saga-dark button:focus, .saga-dark button.option:focus { background-color: #273654; }
 button.primary, .saga-dark button.primary {
     background-color: #1f5eff; border-color: #1f5eff; color: #ffffff;
 }

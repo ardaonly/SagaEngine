@@ -21,6 +21,7 @@
 #include <SagaEngine/Core/Time/Time.h>
 #include <SagaEngine/Render/Backend/RenderBackendFactory.h>
 #include <SagaEngine/Render/Scene/Camera.h>
+#include <SagaEngine/Render/Scene/RenderEnvironmentPresets.h>
 #include <SagaEngine/Render/Scene/RenderView.h>
 
 #include <imgui.h>
@@ -161,6 +162,8 @@ void SandboxHost::OnUpdate()
         }
         if (!active) m_input.keyboardCaptured = m_input.mouseCaptured = true;
     }
+    if (debugFrame)
+        PollQualityKeys();
     m_scenarioManager.Update(dt, m_tickCounter);
     if (m_input.platform)
         m_input.platform->SetTextInputEnabled(m_inputFocused && drawable &&
@@ -171,7 +174,11 @@ void SandboxHost::OnUpdate()
     {
         SagaEngine::Render::Scene::Camera     cam{};
         SagaEngine::Render::Scene::RenderView view{};
+        // Scenarios start from the game's look and may override any of it.
+        view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
         m_scenarioManager.PrepareRender(cam, view);
+        // A scenario without a sun still shows its shapes, as in the editor.
+        SagaEngine::Render::Scene::ApplyPreviewSunIfUnlit(view.lighting);
         if (view.debugDraw && !view.debugFont && m_imguiOverlayAdapter)
             view.debugFont = m_imguiOverlayAdapter->GetDebugFont();
         m_renderBackend->Submit(cam, view);
@@ -310,10 +317,11 @@ void SandboxHost::UpdateFPSTitle(float dt)
         {
             const auto status = RB::GetRenderBackendStatus(*m_renderBackend);
             std::snprintf(title, sizeof(title),
-                          "%s | %.1f FPS (%.2f ms) | %s | frame %llu",
+                          "%s | %.1f FPS (%.2f ms) | %s | %s quality (1-4) | frame %llu",
                           m_config.windowTitle.c_str(),
                           avgFps, avgDt * 1000.0f,
                           std::string(RB::ToString(status.selectedAPI)).c_str(),
+                          QualityName(m_renderBackend->QualityReport().applied.preset),
                           static_cast<unsigned long long>(status.frameIndex));
         }
         else
@@ -328,6 +336,41 @@ void SandboxHost::UpdateFPSTitle(float dt)
 
         m_fpsAccumulator = 0.0f;
         m_fpsFrameCount  = 0;
+    }
+}
+
+// ─── Render quality ───────────────────────────────────────────────────────────
+
+const char* SandboxHost::QualityName(SagaEngine::Render::Quality::RenderQualityPreset preset) noexcept
+{
+    using Preset = SagaEngine::Render::Quality::RenderQualityPreset;
+    switch (preset)
+    {
+    case Preset::Low:    return "Low";
+    case Preset::Medium: return "Medium";
+    case Preset::High:   return "High";
+    case Preset::Ultra:  return "Ultra";
+    }
+    return "Unknown";
+}
+
+void SandboxHost::PollQualityKeys()
+{
+    // Keys 1 to 4 pick Low, Medium, High and Ultra. They arrive through the
+    // debug frame, so they follow Sandbox input focus, and a text field that
+    // has the keyboard keeps them.
+    if (ImGui::GetIO().WantCaptureKeyboard) return;
+    using Preset = SagaEngine::Render::Quality::RenderQualityPreset;
+    static constexpr ImGuiKey kKeys[] = {ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4};
+    static constexpr Preset kPresets[] = {Preset::Low, Preset::Medium, Preset::High, Preset::Ultra};
+    for (std::size_t index = 0; index < 4; ++index)
+    {
+        if (!ImGui::IsKeyPressed(kKeys[index], /*repeat=*/false))
+            continue;
+        m_renderBackend->SetQualitySettings(
+            SagaEngine::Render::Quality::MakeRenderQualitySettings(kPresets[index]));
+        LOG_INFO(kTag, "Render quality: %s", QualityName(kPresets[index]));
+        return;
     }
 }
 

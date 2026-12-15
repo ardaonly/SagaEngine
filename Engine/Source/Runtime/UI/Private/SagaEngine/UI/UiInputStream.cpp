@@ -15,13 +15,6 @@ using Frame = Input::RawInputFrame;
 using Event = Frame::DesktopEvent;
 using Type = Event::Type;
 
-template<class T>
-void Append(Frame& frame, Type type, std::vector<T>& stream, const T& sample)
-{
-    frame.desktopOrder->push_back({type, stream.size()});
-    stream.push_back(sample);
-}
-
 bool Translate(const Frame& raw, Event sample, UiInputEvent& event, std::uint64_t& time)
 {
     const auto i = sample.index;
@@ -119,6 +112,7 @@ void UiInputStream::RouteTouch(UiRuntimeContext& ui, IUiBackend& backend,
     {
         if (it != touches_.end()) return;
         if (options.hostMouse) { ++result_.hostEvents; return; }
+        result_.gamepadActive = false;
         // The UI backend has one pointer. Never promote a secondary finger after a release.
         if (capture.mouseCaptured && std::any_of(touches_.begin(), touches_.end(),
             [](const auto& t) { return t.press.owner == Owner::Ui; })) return;
@@ -170,18 +164,18 @@ void UiInputStream::RouteTouch(UiRuntimeContext& ui, IUiBackend& backend,
         (void)ui.SubmitInput(pointer);
     }
     ++result_.uiEvents;
-    Dispatch(ui);
-    ui.Update(0);
-    Reconcile(backend, ui.InputRouter().CaptureState(), options, e.timestampUs);
+    FinishNavigation(ui, backend, options, e.timestampUs);
 }
 
 // End the original press once. No owner inherits a hold or an auto-repeat.
-void UiInputStream::Reconcile(IUiBackend& backend, const UiInputCaptureState& capture,
+void UiInputStream::Reconcile(UiRuntimeContext& ui, IUiBackend& backend, const UiInputCaptureState& capture,
     const UiInputFrameOptions& options, std::uint64_t time)
 {
     const bool active = options.focused && options.mapping.fit > 0;
     auto& game = result_.gameplay;
     const auto doc = capture.focusedSurface.document;
+    ReconcilePads(!active || options.hostGamepad ||
+        (options.gamepadNavigation && !ui.Screens().MenuStack().empty()), time);
     if (gameplayTouch_ && (!active || options.hostMouse || capture.mouseCaptured))
     {
         Append(game, Type::Touch, game.touches, {0, 0, Input::TouchPhase::CancelAll, 0, 0, 0, time});
@@ -247,11 +241,23 @@ const UiInputFrameResult& UiInputStream::Route(UiRuntimeContext& ui, IUiBackend&
     const bool active = options.focused && options.mapping.fit > 0;
     auto& router = ui.InputRouter();
     if (!active) router.ResetFrameCapture();
-    Reconcile(backend, router.CaptureState(), options, raw.frameTimestampUs);
+    Reconcile(ui, backend, router.CaptureState(), options, raw.frameTimestampUs);
     if (!active)
     {
         keys_ = {};
         buttons_ = {};
+        // A release or unplug can arrive while the window is inactive. Observe
+        // those edges without dispatching controls or inheriting a held press.
+        UiInputFrameOptions inactive;
+        inactive.hostGamepad = true;
+        Input::VisitOrderedInputEvents(raw, [&](Type type, std::size_t i)
+        {
+            if (type == Type::GamepadButton || type == Type::GamepadAxis ||
+                type == Type::GamepadConnection)
+                RoutePad(ui, backend, raw, {type, i}, inactive);
+        });
+        lastPad_ = Input::kInvalidDeviceId;
+        result_.gamepadActive = false;
         Dispatch(ui);
         return result_;
     }
@@ -264,11 +270,9 @@ const UiInputFrameResult& UiInputStream::Route(UiRuntimeContext& ui, IUiBackend&
         case Type::Touch:
             return RouteTouch(ui, backend, raw.touches[i], options);
         case Type::GamepadButton:
-            return Append(game, sample.type, game.gamepadButtons, raw.gamepadButtons[i]);
         case Type::GamepadConnection:
-            return Append(game, sample.type, game.gamepadConnections, raw.gamepadConnections[i]);
         case Type::GamepadAxis:
-            return Append(game, sample.type, game.gamepadAxes, raw.gamepadAxes[i]);
+            return RoutePad(ui, backend, raw, sample, options);
         default: break;
         }
 
@@ -282,6 +286,12 @@ const UiInputFrameResult& UiInputStream::Route(UiRuntimeContext& ui, IUiBackend&
             ? options.hostKeyboard : options.hostMouse;
         const bool initialKey = event.type == UiInputEventType::Key && !host &&
                                 event.pressed && !event.repeat;
+        if (!host && (initialKey || event.type == UiInputEventType::Text ||
+            event.type == UiInputEventType::MouseWheel ||
+            (event.type == UiInputEventType::MouseButton && event.pressed) ||
+            (sample.type == Type::MouseMove &&
+                (raw.mouseMoves[i].relX || raw.mouseMoves[i].relY))))
+            result_.gamepadActive = false;
         const bool shortcut = initialKey && options.shortcut && options.shortcut(event.key);
         const bool back = initialKey && !shortcut && options.navigateBackOnEscape &&
                           event.key == Input::KeyCode::Escape && !ui.Screens().MenuStack().empty();
@@ -295,10 +305,32 @@ const UiInputFrameResult& UiInputStream::Route(UiRuntimeContext& ui, IUiBackend&
                 ++result_.uiEvents;
             }
             else ++result_.hostEvents;
-            Dispatch(ui);
-            ui.Update(0);
-            Reconcile(backend, router.CaptureState(), options, time);
+            FinishNavigation(ui, backend, options, time);
             return;
+        }
+        // Leave cursor movement and submission to native text controls.
+        if (initialKey && !ui.Screens().MenuStack().empty() &&
+            !router.CaptureState().textInputActive && event.modifiers == Input::ModifierFlags::None)
+        {
+            using Key = Input::KeyCode;
+            std::optional<UiNavigation> move;
+            switch (event.key)
+            {
+            case Key::Up: move = UiNavigation::Up; break;
+            case Key::Down: move = UiNavigation::Down; break;
+            case Key::Left: move = UiNavigation::Left; break;
+            case Key::Right: move = UiNavigation::Right; break;
+            case Key::Enter:
+            case Key::NumPadEnter: move = UiNavigation::Activate; break;
+            default: break;
+            }
+            if (move && backend.Navigate(ui.Screens().ActiveMenuDocument(), *move))
+            {
+                press->owner = Owner::Suppressed;
+                ++result_.uiEvents;
+                FinishNavigation(ui, backend, options, time);
+                return;
+            }
         }
         if (press && (!event.pressed || event.repeat))
         {
@@ -339,7 +371,7 @@ const UiInputFrameResult& UiInputStream::Route(UiRuntimeContext& ui, IUiBackend&
             if (changed ||
                 now.keyboardCaptured != before.keyboardCaptured || now.mouseCaptured != before.mouseCaptured ||
                 now.textInputActive != before.textInputActive)
-                Reconcile(backend, router.CaptureState(), options, time);
+                Reconcile(ui, backend, router.CaptureState(), options, time);
             return;
         }
         switch (sample.type)

@@ -35,6 +35,7 @@ struct BodyState
     std::uint32_t userData;
     CollisionFilter filter{};
     bool isTrigger{};
+    ShapeType shapeType{};
 };
 
 /// Single-owner rigid body simulation. Link SagaRigidBody with SAGA_ENABLE_JOLT.

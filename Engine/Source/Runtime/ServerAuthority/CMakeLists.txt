@@ -64,6 +64,7 @@ if(SAGA_ENABLE_JOLT)
             Tests/PhysicsAuthorityTests.cpp
             Tests/PhysicsReplicationTests.cpp
             Tests/PhysicsPresentationTests.cpp
+            Tests/PhysicsCharacterTests.cpp
     )
 endif()
 

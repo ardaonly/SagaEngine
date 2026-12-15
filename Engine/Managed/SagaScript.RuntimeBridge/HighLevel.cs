@@ -54,7 +54,11 @@ public readonly record struct RaycastHit(GameObject Object, Vector3 Point, Vecto
 
 /// <summary>Where a walk took an object and what it bumped into on the way.</summary>
 public readonly record struct CharacterMove(Vector3 Position, bool Grounded, Vector3 GroundNormal,
-    bool HitWall, bool HitCeiling);
+    bool HitWall, bool HitCeiling)
+{
+    /// <summary>A solid prevented the character from escaping an overlap on this move.</summary>
+    public bool Crushed { get; init; }
+}
 
 /// <summary>A color with red, green, blue and alpha from 0 to 1.</summary>
 public readonly record struct Color(float R, float G, float B, float A = 1f)

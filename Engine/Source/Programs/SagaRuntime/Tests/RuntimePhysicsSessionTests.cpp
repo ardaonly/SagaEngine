@@ -235,3 +235,40 @@ TEST(RuntimePhysicsSessionTests, ScriptRiderWithoutColliderFollowsPlatformOnceAn
     physics.Tick(kStep);
     EXPECT_NEAR(world.Script().MoveCharacter(handle,{}).position.x,1,0.001);
 }
+
+TEST(RuntimePhysicsSessionTests, ScriptReportsCrushOnlyWhileLiftPinsTheRider)
+{
+    auto platform = Floor();
+    platform.rigidBody.emplace().bodyType = "Kinematic";
+    auto roof = Floor();
+    roof.entityId = "roof";
+    roof.transform.position = {0,2.30,0};
+    roof.collider->size = {4,0.10,4};
+    Play::RuntimeSceneEntity rider;
+    rider.entityId = "rider";
+    rider.transform.position = {0,0.91,0};
+    Play::RuntimeSceneArtifact scene;
+    scene.entities = {platform,roof,rider};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    const auto handle = world.Handle("rider");
+    const auto floor = world.Handle("floor");
+    physics.Tick(kStep);
+    ASSERT_TRUE(world.Script().MoveCharacter(handle,{}).grounded);
+    ASSERT_TRUE(world.Script().SetPosition(floor,{0,0.50F,0}).Succeeded());
+    physics.Tick(kStep);
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto pinned = world.Script().MoveCharacter(handle,{0,-0.01F,0});
+        ASSERT_TRUE(pinned.Succeeded());
+        EXPECT_TRUE(pinned.crushed);
+        EXPECT_TRUE(pinned.hitCeiling);
+        EXPECT_NEAR(Height(world,"rider"),1.34,0.011);
+    }
+    ASSERT_TRUE(world.Script().SetPosition(floor,{0,-0.50F,0}).Succeeded());
+    physics.Tick(kStep);
+    const auto released = world.Script().MoveCharacter(handle,{});
+    EXPECT_FALSE(released.crushed);
+    EXPECT_TRUE(released.grounded);
+    EXPECT_NEAR(released.position.y,0.91,0.011);
+}

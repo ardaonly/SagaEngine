@@ -92,6 +92,11 @@ private:
     /// Update the window title with FPS / frame-time stats.
     void UpdateFPSTitle(float dt);
 
+    /// Keys 1 to 4 switch the render quality preset from Low to Ultra.
+    void PollQualityKeys();
+    [[nodiscard]] static const char* QualityName(
+        SagaEngine::Render::Quality::RenderQualityPreset preset) noexcept;
+
     // ── State ─────────────────────────────────────────────────────────────────
 
     SandboxConfig              m_config;

@@ -44,6 +44,7 @@ saga_add_runtime_module(UI
         Private/SagaEngine/UI/UiEventQueue.cpp
         Private/SagaEngine/UI/UiInputRouter.cpp
         Private/SagaEngine/UI/UiInputStream.cpp
+        Private/SagaEngine/UI/UiMenuNavigation.cpp
         Private/SagaEngine/UI/UiInputStream.h
         Private/SagaEngine/UI/UiNamedActionHandlerRegistry.cpp
         Private/SagaEngine/UI/UiScreenManager.cpp

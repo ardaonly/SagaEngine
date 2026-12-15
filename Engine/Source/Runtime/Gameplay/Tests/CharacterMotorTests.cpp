@@ -3,6 +3,7 @@
 /// @brief A character stands on ground, slides along walls, walks up gentle
 ///        slopes, stops at steep ones and ignores triggers and itself.
 
+#include "CharacterCrushCases.h"
 #include "SagaEngine/Gameplay/CharacterMotor.h"
 
 #include "SagaEngine/Physics/PhysicsWorld.h"
@@ -292,6 +293,7 @@ TEST(CharacterMotorTests, CarryStopsAtWallAndLosesRemovedOrTeleportedSupport)
     world.SetTransform(lift,{2,-0.5F,0},Quat::Identity());
     const auto move = MoveCharacter(world,Capsule(),p,{},settings);
     EXPECT_TRUE(move.hitWall);
+    EXPECT_FALSE(move.crushed);
     EXPECT_NEAR(move.position.x,1,0.02F);
     EXPECT_EQ(MoveCharacter(world,Capsule(),{10,2,0},{},settings).position.x,10);
     world.RemoveBody(lift);
@@ -382,6 +384,20 @@ TEST(CharacterMotorTests, CarryHonoursSelfTriggersAndCollisionLayers)
     const auto detached = MoveCharacter(world,Capsule(),p,{},settings);
     EXPECT_EQ(detached.position,p);
     EXPECT_FALSE(detached.grounded);
+}
+
+TEST(CharacterMotorTests, PinnedRiderStaysBelowRoofAndRecoversOnDescent)
+{
+    using SagaEngine::Gameplay::Tests::LiftCrush;
+    LiftCrush<PhysicsWorld>(0.50F,0.01F,200);
+    LiftCrush<PhysicsWorld>(0.10F,0.01F,200);
+    LiftCrush<PhysicsWorld>(0.10F,0.00F,200);
+    LiftCrush<PhysicsWorld>(0.10F,0.01F,1);
+}
+
+TEST(CharacterMotorTests, RecoverySweepsAgainstOtherSolids)
+{
+    SagaEngine::Gameplay::Tests::BlockedCorrection<PhysicsWorld>();
 }
 
 } // namespace
