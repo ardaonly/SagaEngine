@@ -239,17 +239,18 @@ TEST(AuthoringModeTests, FullControlTabsItsExtraPanelsInsteadOfStackingThem)
     {
         if (group.area == "bottom" || group.area == "bottom_strip")
             ++bottomZones;
-        if (group.area == "bottom_strip")
+        // Problems and Console are tabs beside the code, not a strip under it.
+        if (group.area == "bottom")
         {
             EXPECT_EQ(group.panels, (std::vector<std::string>{
-                "saga.panel.problems", "saga.panel.console"}));
+                "saga.panel.code_box", "saga.panel.problems", "saga.panel.console"}));
         }
         if (group.area == "right")
         {
             EXPECT_EQ(group.panels, (std::vector<std::string>{"saga.panel.inspector"}));
         }
     }
-    EXPECT_EQ(bottomZones, 2);
+    EXPECT_EQ(bottomZones, 1);
 }
 
 TEST(AuthoringModeTests, DescribesWhatAModeSwitchOpenedAndClosed)

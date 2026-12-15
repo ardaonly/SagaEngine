@@ -105,7 +105,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     full.tagline =
         "Code first, every setting visible. Blocks are there when you want them.";
     full.highlights = {"C# editor first, low-level blocks one tab away",
-                       "Problems and Console under the code",
+                       "Problems and Console one tab beside the code",
                        "Packages and Performance open in their own window"};
     // Only panels a game maker reads every day are open; the wide tool
     // pages wait in View and open beside the editor, not inside it.
@@ -124,8 +124,9 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
                             "saga.command.view.problems"};
     full.layout.groups = {{"left", {kHierarchy, kAssets}, 260},
                           {"right", {kInspector}, 300},
-                          {"bottom", {kCodeBox}, 320},
-                          {"bottom_strip", {kProblems, kConsole}, 160}};
+                          // One zone under the scene: Problems and Console are
+                          // tabs beside the code, so the code keeps the room.
+                          {"bottom", {kCodeBox, kProblems, kConsole}, 340}};
     full.layout.ownWindowPanels = {kPackages, kPerformance};
 
     return {std::move(quick), std::move(balanced), std::move(full)};
