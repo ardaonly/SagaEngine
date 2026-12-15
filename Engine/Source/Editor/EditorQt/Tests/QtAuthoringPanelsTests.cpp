@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+#include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 #include "SagaEditor/Commands/CommandDispatcher.h"
 #include "SagaEditor/Commands/CommandRegistry.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
@@ -40,10 +41,13 @@
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QKeyEvent>
+#include <QListWidget>
 #include <QMouseEvent>
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QTextDocument>
+#include <QTextBlock>
+#include <QTextLayout>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QPlainTextEdit>
@@ -309,7 +313,7 @@ TEST(QtAuthoringPanelsTests, InspectorAddsEditsAndRemovesComponents)
 
     intensity->setValue(3.0);
     QApplication::processEvents();
-    EXPECT_EQ(journal.GetUndoLabel(), "Edit DirectionalLight");
+    EXPECT_EQ(journal.GetUndoLabel(), "Edit Light") << "Edit menu speaks the creator's words";
     EXPECT_EQ(widget->findChild<QDoubleSpinBox*>("SagaInspectorDirectionalLight.intensity"), intensity)
         << "a value edit keeps the editors in place";
     shadows->setChecked(false);
@@ -334,6 +338,55 @@ TEST(QtAuthoringPanelsTests, InspectorAddsEditsAndRemovesComponents)
     QApplication::processEvents();
     EXPECT_FALSE(hasLight());
     EXPECT_EQ(widget->findChild<QDoubleSpinBox*>("SagaInspectorDirectionalLight.intensity"), nullptr);
+    inspector.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, InspectorNamesComponentsInGameWords)
+{
+    (void)Application();
+    EXPECT_EQ(SagaEditor::ComponentDisplayName("DirectionalLight"), "Light");
+    EXPECT_EQ(SagaEditor::ComponentDisplayName("MeshRenderer"), "Shape");
+    EXPECT_EQ(SagaEditor::ComponentDisplayName("BehaviorAttachment"), "Behavior");
+    EXPECT_EQ(SagaEditor::ComponentDisplayName("ScriptActionBinding"), "Input action");
+    EXPECT_EQ(SagaEditor::ComponentDisplayName("SwingDoor"), "Swing door");
+    EXPECT_EQ(SagaEditor::ComponentFieldDisplayName("Camera", "nearClip"), "Near clip");
+    EXPECT_EQ(SagaEditor::ComponentFieldDisplayName("Pickup", "spawnPointId"), "Spawn point");
+
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    auto* widget = inspector.Widget();
+    widget->findChild<QToolButton*>("SagaInspectorAddComponent")->menu()
+        ->findChild<QAction*>("saga.inspector.add.DirectionalLight")->trigger();
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    QApplication::processEvents();
+
+    auto* light = widget->findChild<QLabel*>("SagaInspectorTitleDirectionalLight");
+    ASSERT_NE(light, nullptr);
+    EXPECT_EQ(light->text(), QStringLiteral("Light")) << "same word as the Add Component menu";
+    EXPECT_TRUE(light->toolTip().contains(QStringLiteral("DirectionalLight")))
+        << "the engine type is one hover away for script writers";
+    auto* behavior = widget->findChild<QLabel*>("SagaInspectorTitleBehaviorAttachment");
+    ASSERT_NE(behavior, nullptr);
+    EXPECT_EQ(behavior->text(), QStringLiteral("Behavior"));
+    auto* brightness = widget->findChild<QLabel*>("SagaInspectorDirectionalLight.intensityLabel");
+    ASSERT_NE(brightness, nullptr);
+    EXPECT_EQ(brightness->text(), QStringLiteral("Brightness"));
+    EXPECT_EQ(brightness->toolTip(), QStringLiteral("intensity"));
+    auto* shadows = widget->findChild<QLabel*>("SagaInspectorDirectionalLight.castsShadowsLabel");
+    ASSERT_NE(shadows, nullptr);
+    EXPECT_EQ(shadows->text(), QStringLiteral("Casts shadows"));
+    for (auto* label : widget->findChildren<QLabel*>())
+        EXPECT_FALSE(label->text() == QStringLiteral("BehaviorAttachment") ||
+                     label->text() == QStringLiteral("DirectionalLight") ||
+                     label->text() == QStringLiteral("castsShadows"))
+            << label->text().toStdString() << " is engine wording";
     inspector.OnShutdown();
 }
 
@@ -574,6 +627,80 @@ TEST(QtAuthoringPanelsTests, OpeningBlocksGivesAShortDockedCodeBoxRoom)
     tabs->setCurrentIndex(1);
     QApplication::processEvents();
     EXPECT_EQ(dock->height(), floating);
+}
+
+TEST(QtAuthoringPanelsTests, CodeBoxColorsAreReadableOnLightAndDarkThemes)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::CodeBoxPanel panel;
+    panel.SetDocumentWorkspace(&fixture.workspace);
+    panel.SetUndoRedoStack(&journal);
+    panel.OnInit();
+    auto* editor = panel.Widget()->findChild<QPlainTextEdit*>("CodeBoxCSharpEditor");
+    ASSERT_NE(editor, nullptr);
+    const auto luminance = [](const QColor& color)
+    {
+        const auto channel = [](double value)
+        { return value <= 0.03928 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4); };
+        return 0.2126 * channel(color.redF()) + 0.7152 * channel(color.greenF()) +
+               0.0722 * channel(color.blueF());
+    };
+    const auto contrast = [&](const QColor& a, const QColor& b)
+    {
+        const auto first = luminance(a), second = luminance(b);
+        return (std::max(first, second) + 0.05) / (std::min(first, second) + 0.05);
+    };
+    const auto keywordColor = [&]
+    {
+        for (const auto& range : editor->document()->firstBlock().layout()->formats())
+            if (range.start == 0) return range.format.foreground().color();
+        return QColor();
+    };
+    for (const auto* background : {"#ffffff", "#1e1e1e"})
+    {
+        QPalette palette = editor->palette();
+        palette.setColor(QPalette::Base, QColor(background));
+        editor->setPalette(palette);
+        QApplication::processEvents();
+        ASSERT_TRUE(editor->document()->firstBlock().text().startsWith(QStringLiteral("public")));
+        const auto keyword = keywordColor();
+        ASSERT_TRUE(keyword.isValid()) << background;
+        EXPECT_GE(contrast(keyword, QColor(background)), 4.5)
+            << "keywords on " << background << " are " << keyword.name().toStdString();
+    }
+}
+
+TEST(QtAuthoringPanelsTests, CodeBoxProblemListLeavesTheCodeMostOfTheRoom)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::CodeBoxPanel panel;
+    panel.SetDocumentWorkspace(&fixture.workspace);
+    panel.SetUndoRedoStack(&journal);
+    panel.OnInit();
+    QListWidget* problems = nullptr;
+    for (auto* list : panel.Widget()->findChildren<QListWidget*>())
+        if (list->accessibleName() == QStringLiteral("SagaScript diagnostics")) problems = list;
+    ASSERT_NE(problems, nullptr);
+    auto* editor = panel.Widget()->findChild<QPlainTextEdit*>("CodeBoxCSharpEditor");
+    ASSERT_NE(editor, nullptr);
+    for (int index = 0; index < 12; ++index)
+        problems->addItem(QStringLiteral("CS0246: a long compiler message number %1").arg(index));
+    problems->setVisible(true);
+    // However tall the Code Box is, the list stays a few lines high.
+    panel.Widget()->resize(900, 700);
+    panel.Widget()->show();
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        QApplication::sendPostedEvents();
+        QApplication::processEvents();
+    }
+    EXPECT_GE(editor->height(), 4 * problems->height())
+        << "code " << editor->height() << "px, problems " << problems->height() << "px";
+    panel.Widget()->hide();
 }
 
 TEST(QtAuthoringPanelsTests, CodeBoxMutationUsesTransactionAndDoesNotWriteDisk)

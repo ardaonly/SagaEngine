@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
 
@@ -128,7 +129,7 @@ bool SceneDocumentTransaction::RemoveComponent(std::string entityId, std::string
 bool SceneDocumentTransaction::SetComponentProperty(std::string entityId, std::string type,
                                                     std::string property, std::string valueJson)
 {
-    return PushMutation(journal_, document_, "Edit " + type,
+    return PushMutation(journal_, document_, "Edit " + ComponentDisplayName(type),
         [this, entityId, type, property, valueJson]
         { return document_.SetComponentProperty(entityId, type, property, valueJson); });
 }

@@ -267,11 +267,14 @@ struct InspectorPanel::Impl
         auto* header = new QWidget(sceneGroup);
         auto* headerLayout = new QHBoxLayout(header);
         headerLayout->setContentsMargins(0, 8, 0, 0);
-        auto* title = new QLabel(QString::fromStdString(type), header);
+        // The creator sees the game name ("Light"); the engine type
+        // ("DirectionalLight") that scripts and files use is in the tooltip.
+        auto* title = new QLabel(QString::fromStdString(ComponentDisplayName(type)), header);
+        title->setObjectName(QString::fromStdString("SagaInspectorTitle" + type));
         title->setStyleSheet(QStringLiteral("font-weight: 600;"));
         // A long name gives way to the buttons beside it instead of pushing
         // them out of the panel; the whole name stays in the tooltip.
-        title->setToolTip(title->text());
+        title->setToolTip(QStringLiteral("%1 (%2)").arg(title->text(), QString::fromStdString(type)));
         title->setMinimumWidth(0);
         title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         headerLayout->addWidget(title, 1);
@@ -377,7 +380,11 @@ struct InspectorPanel::Impl
                 label->setTextInteractionFlags(Qt::TextSelectableByMouse);
                 editor = label;
             }
-            sceneForm->addRow(it.key(), editor);
+            auto* label = new QLabel(QString::fromStdString(
+                ComponentFieldDisplayName(type, key)), sceneGroup);
+            label->setObjectName(name + QStringLiteral("Label"));
+            label->setToolTip(it.key());
+            sceneForm->addRow(label, editor);
             componentFields.push_back(std::move(field));
         }
     }

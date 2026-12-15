@@ -5,6 +5,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SagaEditor
@@ -34,5 +35,15 @@ struct SceneComponentPreset
 
 /// Engine components a creator can add, in menu order.
 [[nodiscard]] const std::vector<SceneComponentPreset>& BuiltinComponentPresets();
+
+/// The name a creator sees for a component type, such as "Light" for
+/// "DirectionalLight" or "Behavior" for "BehaviorAttachment". Types the
+/// editor does not know get their words split: "SwingDoor" reads "Swing door".
+[[nodiscard]] std::string ComponentDisplayName(std::string_view type);
+
+/// The label a creator sees for one value of a component, such as
+/// "Brightness" for a light's "intensity". Unknown keys get their words
+/// split and a trailing "Id" dropped: "spawnPointId" reads "Spawn point".
+[[nodiscard]] std::string ComponentFieldDisplayName(std::string_view type, std::string_view key);
 
 } // namespace SagaEditor

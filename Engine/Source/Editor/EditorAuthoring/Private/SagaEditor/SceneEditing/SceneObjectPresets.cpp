@@ -4,6 +4,9 @@
 
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 
+#include <cctype>
+#include <utility>
+
 namespace SagaEditor
 {
 namespace
@@ -53,6 +56,76 @@ const std::vector<SceneComponentPreset>& BuiltinComponentPresets()
         {"DirectionalLight", "Light", kLight},
     };
     return presets;
+}
+
+namespace
+{
+// "castsShadows" -> "Casts shadows", "SwingDoor" -> "Swing door".
+std::string SplitWords(std::string_view name)
+{
+    std::string words;
+    for (std::size_t index = 0; index < name.size(); ++index)
+    {
+        const auto character = static_cast<unsigned char>(name[index]);
+        const bool upper = std::isupper(character) != 0;
+        const bool afterLower = index > 0 && std::islower(static_cast<unsigned char>(name[index - 1])) != 0;
+        if (upper && afterLower) words.push_back(' ');
+        if (character == '_' || character == '-') { words.push_back(' '); continue; }
+        words.push_back(static_cast<char>(words.empty() ? std::toupper(character) : std::tolower(character)));
+    }
+    return words;
+}
+}
+
+std::string ComponentDisplayName(std::string_view type)
+{
+    for (const auto& preset : BuiltinComponentPresets())
+        if (preset.type == type) return preset.displayName;
+    static const std::pair<std::string_view, std::string_view> names[] = {
+        {"Transform", "Transform"},
+        {"BehaviorAttachment", "Behavior"},
+        {"ScriptBehavior", "Behavior"},
+        {"ScriptActionBinding", "Input action"},
+        {"ScriptEventBinding", "Trigger action"},
+        {"TriggerVolume", "Trigger zone"},
+        {"TriggerParticipant", "Trigger body"},
+        {"RigidBody", "Physics body"},
+        {"ReplicatedBody", "Networked body"},
+    };
+    for (const auto& [engineName, shownName] : names)
+        if (engineName == type) return std::string(shownName);
+    return SplitWords(type);
+}
+
+std::string ComponentFieldDisplayName(std::string_view type, std::string_view key)
+{
+    if (type == "DirectionalLight" && key == "intensity") return "Brightness";
+    if (type == "TriggerVolume" && key == "acceptedCategory") return "Lets in";
+    static const std::pair<std::string_view, std::string_view> names[] = {
+        {"castsShadows", "Casts shadows"},
+        {"meshAssetId", "Shape"},
+        {"materialAssetId", "Material"},
+        {"primary", "Main camera"},
+        {"verticalFovDegrees", "Field of view"},
+        {"behaviorModuleId", "Script"},
+        {"behaviorTypeId", "Script"},
+        {"attachmentId", "Behavior name"},
+        {"targetAttachmentId", "Behavior"},
+        {"instanceConfiguration", "Settings"},
+        {"requiredCapabilities", "Uses"},
+        {"inputActionId", "When input"},
+        {"namedActionId", "Runs"},
+        {"eventType", "When"},
+        {"sourceEntityId", "Zone"},
+        {"targetEntityId", "Object"},
+        {"bounds", "Size"},
+    };
+    for (const auto& [engineName, shownName] : names)
+        if (engineName == key) return std::string(shownName);
+    auto trimmed = key;
+    if (trimmed.size() > 2 && trimmed.substr(trimmed.size() - 2) == "Id")
+        trimmed.remove_suffix(2);
+    return SplitWords(trimmed);
 }
 
 const SceneObjectPreset* FindSceneObjectPreset(const std::string& id)

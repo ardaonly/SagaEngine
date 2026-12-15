@@ -193,6 +193,10 @@ TEST(AuthoringModeTests, ModesGoFromSimpleToDeep)
         EXPECT_EQ(mode.highlights.size(), 3u) << mode.id;
         ASSERT_FALSE(mode.toolbarCommands.empty()) << mode.id;
         EXPECT_EQ(mode.toolbarCommands.front(), "saga.command.world.play") << mode.id;
+        // Without this a Quick maker had no way to reach their blocks
+        // unless an object already had a behavior to Edit.
+        EXPECT_NE(std::find(mode.toolbarCommands.begin(), mode.toolbarCommands.end(),
+            "saga.command.view.code_box"), mode.toolbarCommands.end()) << mode.id;
     }
     EXPECT_EQ(modes[2].tagline.rfind("Code first", 0), 0u);
 }

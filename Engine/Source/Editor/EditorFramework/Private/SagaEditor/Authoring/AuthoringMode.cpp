@@ -64,9 +64,10 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     quick.codeBoxView = "blocks";
     quick.blockDepth = "high";
     quick.technicalDetails = false;
-    quick.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo};
-    // The Code Box stays closed in Quick; when a behaviour opens it, it
-    // appears as a small strip under the scene.
+    // The Code Box starts closed in Quick, so the scene has the room. Its
+    // toolbar button, or a behaviour's Edit, opens it under the scene as blocks.
+    quick.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo,
+                             "saga.command.view.code_box"};
     quick.layout.groups = {{"left", {kHierarchy}, 240},
                            {"right", {kInspector}, 280},
                            {"bottom", {kCodeBox}, 260}};

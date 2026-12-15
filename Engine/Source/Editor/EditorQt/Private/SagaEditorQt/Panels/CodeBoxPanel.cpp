@@ -73,6 +73,7 @@ public:
             });
     }
     std::function<void()> completionRequested;
+    std::function<void()> paletteChanged;
     void ShowCompletions(const QStringList& values)
     {
         completionModel_->setStringList(values);
@@ -91,6 +92,11 @@ public:
         completer_->complete(rectangle);
     }
 protected:
+    void changeEvent(QEvent* event) override
+    {
+        QPlainTextEdit::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange && paletteChanged) paletteChanged();
+    }
     void keyPressEvent(QKeyEvent* event) override
     {
         const bool explicitRequest = event->key() == Qt::Key_Space &&
@@ -104,15 +110,30 @@ private:
     QCompleter* completer_ = nullptr;
 };
 
+/// Code colors for the editor's own background. The dark set was the only
+/// one, and on Saga's white editor its pale blue names and yellow methods
+/// were close to invisible. Each light color reads at 4.5:1 or better.
+struct CodeColors
+{
+    QColor keyword, comment, string, type, method, name;
+};
+
+CodeColors CodeColorsFor(const QWidget* editor)
+{
+    const bool dark = editor && editor->palette().color(QPalette::Base).lightness() < 128;
+    if (dark)
+        return {QColor("#569cd6"), QColor("#6a9955"), QColor("#ce9178"),
+                QColor("#4ec9b0"), QColor("#dcdcaa"), QColor("#9cdcfe")};
+    // Plain names keep the theme's text color on a light background.
+    return {QColor("#1f5fbf"), QColor("#3d7a3d"), QColor("#a8311e"),
+            QColor("#1d7a8c"), QColor("#7a5a12"), QColor()};
+}
+
 class CSharpHighlighter final : public QSyntaxHighlighter
 {
 public:
-    explicit CSharpHighlighter(QTextDocument* document) : QSyntaxHighlighter(document)
-    {
-        keyword_.setForeground(QColor("#569cd6"));
-        comment_.setForeground(QColor("#6a9955"));
-        string_.setForeground(QColor("#ce9178"));
-    }
+    CSharpHighlighter(QTextDocument* document, const QWidget* editor)
+        : QSyntaxHighlighter(document), editor_(editor) {}
     void SetSemantic(std::vector<std::tuple<int, int, QString>> spans)
     { semantic_ = std::move(spans); semanticCurrent_ = true; rehighlight(); }
     void ClearSemantic() { semantic_.clear(); semanticCurrent_ = false; rehighlight(); }
@@ -123,6 +144,7 @@ public:
 protected:
     void highlightBlock(const QString& text) override
     {
+        const auto colors = CodeColorsFor(editor_);
         if (semanticCurrent_)
         {
             const auto blockStart = currentBlock().position();
@@ -132,12 +154,13 @@ protected:
                 const auto end = start + length;
                 if (end <= blockStart || start >= blockEnd) continue;
                 QTextCharFormat format;
-                if (kind.contains(QStringLiteral("comment"))) format.setForeground(QColor("#6a9955"));
-                else if (kind.contains(QStringLiteral("string"))) format.setForeground(QColor("#ce9178"));
-                else if (kind.contains(QStringLiteral("keyword"))) format.setForeground(QColor("#569cd6"));
-                else if (kind.contains(QStringLiteral("class")) || kind.contains(QStringLiteral("struct"))) format.setForeground(QColor("#4ec9b0"));
-                else if (kind.contains(QStringLiteral("method"))) format.setForeground(QColor("#dcdcaa"));
-                else format.setForeground(QColor("#9cdcfe"));
+                if (kind.contains(QStringLiteral("comment"))) format.setForeground(colors.comment);
+                else if (kind.contains(QStringLiteral("string"))) format.setForeground(colors.string);
+                else if (kind.contains(QStringLiteral("keyword"))) format.setForeground(colors.keyword);
+                else if (kind.contains(QStringLiteral("class")) || kind.contains(QStringLiteral("struct"))) format.setForeground(colors.type);
+                else if (kind.contains(QStringLiteral("method"))) format.setForeground(colors.method);
+                else if (colors.name.isValid()) format.setForeground(colors.name);
+                else continue;
                 const auto clippedStart = std::max<qsizetype>(start, blockStart);
                 const auto clippedEnd = std::min<qsizetype>(end, blockEnd);
                 setFormat(static_cast<int>(clippedStart - blockStart),
@@ -151,22 +174,20 @@ protected:
         while (matches.hasNext())
         {
             const auto match = matches.next();
-            setFormat(match.capturedStart(), match.capturedLength(), keyword_);
+            setFormat(match.capturedStart(), match.capturedLength(), colors.keyword);
         }
         const auto comment = text.indexOf(QStringLiteral("//"));
-        if (comment >= 0) setFormat(comment, text.size() - comment, comment_);
+        if (comment >= 0) setFormat(comment, text.size() - comment, colors.comment);
         static const QRegularExpression strings(QStringLiteral("\"(?:\\\\.|[^\"\\\\])*\""));
         matches = strings.globalMatch(text);
         while (matches.hasNext())
         {
             const auto match = matches.next();
-            setFormat(match.capturedStart(), match.capturedLength(), string_);
+            setFormat(match.capturedStart(), match.capturedLength(), colors.string);
         }
     }
 private:
-    QTextCharFormat keyword_;
-    QTextCharFormat comment_;
-    QTextCharFormat string_;
+    const QWidget* editor_ = nullptr;
     std::vector<std::tuple<int, int, QString>> semantic_;
     bool semanticCurrent_ = false;
 };
@@ -291,13 +312,18 @@ struct CodeBoxPanel::Impl
         editor->setAccessibleName(QStringLiteral("Code Box C# editor"));
         editor->setUndoRedoEnabled(false);
         editor->setLineWrapMode(QPlainTextEdit::NoWrap);
-        highlighter = new CSharpHighlighter(editor->document());
+        highlighter = new CSharpHighlighter(editor->document(), editor);
+        editor->paletteChanged = [this] { if (highlighter) highlighter->rehighlight(); };
         scriptingLayout->addWidget(editor, 3);
-        // Problems and results take room only when there is something in them.
+        // Problems and results take room only when there is something in them,
+        // and never more than about three lines: under a short scene the code
+        // was left five lines tall. The full list is in Problems.
         diagnostics = new QListWidget(scriptingTab);
         diagnostics->setAccessibleName("SagaScript diagnostics");
         diagnostics->setVisible(false);
-        scriptingLayout->addWidget(diagnostics, 1);
+        diagnostics->setMaximumHeight(3 * (diagnostics->fontMetrics().height() + 8) +
+                                      2 * diagnostics->frameWidth());
+        scriptingLayout->addWidget(diagnostics, 0);
         languageResultTitle = new QLabel(QStringLiteral("Language results"), scriptingTab);
         languageResultTitle->setAccessibleName(QStringLiteral("Code Box result type"));
         languageResultTitle->setVisible(false);
@@ -754,13 +780,14 @@ struct CodeBoxPanel::Impl
 
     QString stateText;
 
-    /// Full Control reads the engine's own words; the other modes read what
-    /// they mean for the creator.
+    /// Every mode reads what a state means for the creator; Full Control
+    /// keeps the engine's own words one hover away in the tooltip, where a
+    /// developer looking into the tools can find them.
     void SetState(const QString& text)
     {
         stateText = text;
-        state->setToolTip(text);
-        if (technical || text.isEmpty() || text == QLatin1String("Saved") ||
+        state->setToolTip(technical ? text : QString());
+        if (text.isEmpty() || text == QLatin1String("Saved") ||
             text == QLatin1String("Modified"))
         {
             state->setText(text);
@@ -771,6 +798,9 @@ struct CodeBoxPanel::Impl
         else if (text.contains(QLatin1String("recovery"))) state->setText(text);
         else if (text == QLatin1String("Language service unavailable"))
             state->setText(QStringLiteral("Code help is off"));
+        else if (text == QLatin1String("Language service starting") ||
+                 text == QLatin1String("Language service recovering"))
+            state->setText(QStringLiteral("Starting code help…"));
         else if (text == QLatin1String("Language service ready") ||
                  text == QLatin1String("Analysis cancelled") ||
                  text == QLatin1String("Stale result rejected"))
