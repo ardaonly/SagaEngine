@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <mutex>
@@ -27,6 +28,13 @@ struct RuntimeProcessLaunchRequest
     std::filesystem::path runtimeExecutable;
     bool headless = false;
     bool smokeInteractions = false;
+    /// 0 plays alone in one window. Above 0, Play starts the game as a
+    /// headless server on this computer, then opens this many player windows
+    /// that join it, so the game is tested the way players will see it.
+    /// At most 8; smoke runs stay single player.
+    std::uint32_t networkPlayers = 0;
+    /// The server's UDP port. 0 picks one from 27100 to 27999 by session.
+    std::uint16_t networkPort = 0;
     std::chrono::milliseconds startupTimeout{30000};
     std::chrono::milliseconds runtimeTimeout{300000};
     std::chrono::milliseconds gracefulStopTimeout{5000};
@@ -46,6 +54,10 @@ struct RuntimeProcessSnapshot
     std::filesystem::path resultPath;
     std::filesystem::path startupReadyPath;
     int exitCode = -1;
+    /// The port the local server listens on, or 0 when playing alone.
+    std::uint16_t networkPort = 0;
+    /// Player windows opened so far for a server Play.
+    std::uint32_t playersJoined = 0;
     ToolProcessShutdownClassification shutdownClassification =
         ToolProcessShutdownClassification::None;
     std::optional<SagaRuntime::Play::RuntimeResultV1> runtimeResult;

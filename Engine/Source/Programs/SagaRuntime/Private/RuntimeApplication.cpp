@@ -13,6 +13,8 @@
 #include <SagaRuntime/RuntimeStartupDiagnostics.hpp>
 #include <SagaRuntime/RuntimeStartupSession.hpp>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdint>
 #include <exception>
@@ -257,6 +259,17 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
             commandLine.net.maxPlayers = static_cast<std::uint32_t>(
                 ParseWholeNumber(argv[++i], "--net-max-players", 1, 64));
         }
+        else if (arg == "--net-output-tag" && i + 1 < argc)
+        {
+            const std::string tag = argv[++i];
+            const bool valid = !tag.empty() && tag.size() <= 32 &&
+                std::all_of(tag.begin(), tag.end(), [](unsigned char c)
+                    { return std::isalnum(c) != 0 || c == '-'; });
+            if (!valid)
+                throw std::invalid_argument(
+                    "--net-output-tag takes 1 to 32 letters, digits or dashes, like player-2.");
+            commandLine.net.outputTag = tag;
+        }
         else if (arg == "--help" || arg == "--?")
         {
             std::printf("Usage: SagaRuntime [options]\n"
@@ -280,6 +293,7 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                         "                         Join a multiplayer game; the port defaults to 27015\n"
                         "  --player-name <name>  Name shown to other players when joining\n"
                         "  --net-max-players <n> Players a server lets in, 1 to 64 (default 8)\n"
+                        "  --net-output-tag <tag> Name this player's result and log files, like player-2\n"
                         "  --help, --?           Show this help\n");
             commandLine.showHelp = true;
         }
@@ -296,7 +310,8 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
            argument == "--replay-input" || argument == "--replay-map" || argument == "--expect-input-hash" ||
            argument == "--record-input" || argument == "--play-envelope" ||
            argument == "--net-server" || argument == "--net-join" ||
-           argument == "--player-name" || argument == "--net-max-players";
+           argument == "--player-name" || argument == "--net-max-players" ||
+           argument == "--net-output-tag";
 }
 
 [[nodiscard]] bool IsFlagOption(const std::string& argument) noexcept

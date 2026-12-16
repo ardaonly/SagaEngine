@@ -58,6 +58,8 @@ constexpr const char* kCompositionShellDiagnosticSource =
     "editor.composition.shell";
 constexpr const char* kWorkModeLayoutSettingPrefix = "Editor/WorkModeLayout/";
 constexpr const char* kWorkModeLayoutVersion = "3";
+/// Player windows a server Play opens on this computer.
+constexpr std::uint32_t kLocalTestPlayers = 2;
 std::optional<std::vector<std::uint8_t>> DecodeHex(const std::string& text)
 {
     if (text.size() % 2 != 0) return std::nullopt;
@@ -179,11 +181,31 @@ bool EditorShell::Init(EditorHost&                    host,
             RuntimeProcessLaunchRequest request;
             request.playSessionId = "editor-play-" + std::to_string(ticks);
             request.runtimeExecutable = runtimeExecutable;
+            if (m_playWithPlayers) request.networkPlayers = kLocalTestPlayers;
             const bool started = m_runtimeProcessController->Start(
                 host.GetDocumentWorkspace(), std::move(request));
-            m_window->SetStatusMessage(started ? "Compiling and starting the game..." :
-                "Play is already running.");
+            m_window->SetStatusMessage(!started ? "Play is already running." :
+                m_playWithPlayers
+                    ? "Compiling the game, then starting a server and 2 player windows..."
+                    : "Compiling and starting the game...");
             if (!started) ReportPlayFailure();
+        }});
+    // A multiplayer game is tested the way players get it: the server runs
+    // the rules and each window is one player who joined it.
+    host.GetCommandRegistry().Register({"saga.command.world.play_single",
+        "Single Player", "World", [this]
+        {
+            m_playWithPlayers = false;
+            SyncPlayChoice();
+            m_window->SetStatusMessage("Play opens one game window.");
+        }});
+    host.GetCommandRegistry().Register({"saga.command.world.play_server",
+        "Server + 2 Players", "World", [this]
+        {
+            m_playWithPlayers = true;
+            SyncPlayChoice();
+            m_window->SetStatusMessage(
+                "Play starts a server on this computer and opens 2 player windows that join it.");
         }});
     host.GetCommandRegistry().Register({"saga.command.world.stop", "Stop", "World",
         [this]
@@ -696,6 +718,10 @@ void EditorShell::SyncWorkflowCommandState()
             FindPanel("saga.panel.viewport")))
         m_window->SetCommandChecked("saga.command.viewport.preview_sun",
                                     viewport->PreviewSunEnabled());
+    // The choice applies to the next Play, so it waits while a game runs.
+    setEnabled("saga.command.world.play_single", !playActive);
+    setEnabled("saga.command.world.play_server", !playActive);
+    SyncPlayChoice();
     setEnabled("saga.command.world.stop",
         runtimeState == RuntimePlayState::Preparing ||
         runtimeState == RuntimePlayState::Starting ||
@@ -716,6 +742,13 @@ void EditorShell::SyncWorkflowCommandState()
     if (auto* packagePanel = dynamic_cast<PackagesPanel*>(
             FindPanel("saga.panel.packages")))
         packagePanel->Refresh();
+}
+
+void EditorShell::SyncPlayChoice()
+{
+    if (!m_window) return;
+    m_window->SetCommandChecked("saga.command.world.play_single", !m_playWithPlayers);
+    m_window->SetCommandChecked("saga.command.world.play_server", m_playWithPlayers);
 }
 
 void EditorShell::ReportPlayFailure()
@@ -1249,6 +1282,15 @@ void EditorShell::BuildDefaultLayout()
         { "", "", "", true },
         { "Customize Editor…", "saga.command.editor.customize", "Ctrl+,",       false },
     };
+    // ── Play menu ─────────────────────────────────────────────────────────────
+    MenuDescriptor play;
+    play.title = "Play";
+    play.items = {
+        { "Play",               "saga.command.world.play",        "",           false },
+        { "", "", "", true },
+        { "Single Player",      "saga.command.world.play_single", "",           false },
+        { "Server + 2 Players", "saga.command.world.play_server", "",           false },
+    };
     MenuDescriptor authoring;
     authoring.title = "Authoring";
     authoring.items = {
@@ -1260,7 +1302,7 @@ void EditorShell::BuildDefaultLayout()
         { "Reset Current Workspace", "saga.command.workspace.reset_current", "", false },
         { "Reset Mode Defaults", "saga.command.workspace.reset_mode", "", false },
     };
-    m_layout.menus = { file, edit, view, authoring };
+    m_layout.menus = { file, edit, view, play, authoring };
     m_layout.mainToolbarItems = {
         { "Play", "saga.command.world.play", "", false },
     };

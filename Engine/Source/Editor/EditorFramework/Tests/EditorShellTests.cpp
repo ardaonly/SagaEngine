@@ -835,6 +835,39 @@ TEST(EditorAuthoringModeShellTest, MountedWindowInitUsesInjectedWindowWithoutSho
     host.Shutdown();
 }
 
+TEST(EditorCommandStateShellTest, PlayMenuChoosesSinglePlayerOrServerWithTwoPlayers)
+{
+    EditorHost host;
+    ASSERT_TRUE(host.Init(std::make_unique<MemoryEditorSettingsStore>()));
+
+    auto window = std::make_unique<FakeMainWindow>();
+    FakeMainWindow* windowRaw = window.get();
+    EditorShell shell;
+    EditorShellConfig cfg;
+    cfg.registerDefaultPanels = false;
+    cfg.showOnInit = false;
+    ASSERT_TRUE(shell.Init(host, std::move(window), cfg));
+
+    std::vector<std::string> playMenu;
+    for (const MenuDescriptor& menu : shell.GetShellLayout().menus)
+        if (menu.title == "Play")
+            for (const MenuItemDescriptor& item : menu.items)
+                if (!item.separator) playMenu.push_back(item.commandId);
+    EXPECT_EQ(playMenu, (std::vector<std::string>{"saga.command.world.play",
+        "saga.command.world.play_single", "saga.command.world.play_server"}));
+
+    // Single player is the default; the choice is shown as a tick.
+    ASSERT_TRUE(host.GetCommandDispatcher().Dispatch("saga.command.world.play_server"));
+    EXPECT_TRUE(windowRaw->commandChecked["saga.command.world.play_server"]);
+    EXPECT_FALSE(windowRaw->commandChecked["saga.command.world.play_single"]);
+    ASSERT_TRUE(host.GetCommandDispatcher().Dispatch("saga.command.world.play_single"));
+    EXPECT_TRUE(windowRaw->commandChecked["saga.command.world.play_single"]);
+    EXPECT_FALSE(windowRaw->commandChecked["saga.command.world.play_server"]);
+
+    shell.Shutdown();
+    host.Shutdown();
+}
+
 TEST(EditorCommandStateShellTest, NoProjectAndUndoRedoPresentationStayTruthful)
 {
     EditorHost host;

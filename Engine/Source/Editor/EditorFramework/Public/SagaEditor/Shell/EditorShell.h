@@ -126,6 +126,8 @@ private:
     void SyncWorkflowCommandState();
     /// Shows why the last Play failed, once per Play session.
     void ReportPlayFailure();
+    /// Ticks Single Player or Server + 2 Players in the Play menu.
+    void SyncPlayChoice();
     /// Starts Export Game in the background; one export at a time.
     void StartGameExport();
     /// Finishes a background export once it is done: open the folder or show why not.
@@ -160,6 +162,8 @@ private:
     std::function<void(bool)> m_dirtyChanged;
     bool m_lastDirty = false;
     std::string m_reportedPlayFailure; ///< Play session whose failure is already shown.
+    /// Play runs a server on this computer and opens player windows that join it.
+    bool m_playWithPlayers = false;
     CodeBoxPanel* m_codeBoxPanel = nullptr; ///< Owned by the panel registry.
     std::filesystem::path m_runtimeExecutable;
     std::future<StandaloneBuildResult> m_gameExport; ///< Valid while an export runs.

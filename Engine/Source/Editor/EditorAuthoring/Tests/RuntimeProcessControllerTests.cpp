@@ -146,6 +146,28 @@ publish_ready() {
     exit-before-ready)
         exit 0
         ;;
+    net-*)
+        # A server Play: record how each process was started, then behave
+        # like a server (wait for Stop) or a player (wait, or leave early).
+        here=$(dirname "$0")
+        stop=$(json_value stopPath)
+        role=server
+        previous=
+        for argument in "$@"; do
+            if [ "$previous" = "--net-output-tag" ]; then role="$argument"; fi
+            previous="$argument"
+        done
+        printf '%s\n' "$@" > "$here/$mode.$role.args"
+        if [ "$role" = server ]; then
+            publish_ready
+            while [ ! -f "$stop" ]; do sleep 0.05; done
+            : > "$here/$mode.server.stopped"
+            exit 0
+        fi
+        if [ "$mode" = net-leave ]; then sleep 0.3; exit 0; fi
+        while [ ! -f "$stop" ]; do sleep 0.05; done
+        exit 0
+        ;;
 esac
 )";
     output.close();
@@ -1147,5 +1169,91 @@ TEST(RuntimeProcessControllerTests, StopWhileStartingIsBoundedForcedStop)
     controller.Shutdown();
     EXPECT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Completed);
     EXPECT_EQ(snapshot.diagnosticCode, "Play.Runtime.ForcedStop");
+}
+#endif
+
+#ifndef _WIN32
+namespace
+{
+std::vector<std::string> RecordedArguments(const std::filesystem::path& path)
+{
+    std::vector<std::string> lines;
+    std::ifstream input(path);
+    for (std::string line; std::getline(input, line);) lines.push_back(line);
+    return lines;
+}
+
+bool HasPair(const std::vector<std::string>& arguments, std::string_view name,
+             std::string_view value)
+{
+    for (std::size_t index = 0; index + 1 < arguments.size(); ++index)
+        if (arguments[index] == name && arguments[index + 1] == value) return true;
+    return false;
+}
+
+bool WaitForFile(const std::filesystem::path& path)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (!std::filesystem::exists(path) && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    return std::filesystem::exists(path);
+}
+} // namespace
+
+TEST(RuntimeProcessControllerTests, ServerPlayOpensTwoPlayerWindowsThatJoinIt)
+{
+    SagaEditor::EditorDocumentWorkspace workspace;
+    ASSERT_TRUE(workspace.OpenProject(StarterArenaProject()));
+    const auto root = RuntimeTestHelper("net-record").parent_path();
+    for (const char* role : {"server", "player-1", "player-2"})
+        std::filesystem::remove(root / (std::string("net-record.") + role + ".args"));
+    SagaEditor::RuntimeProcessController controller;
+    auto request = HelperRequest("server-two-players", "net-record");
+    request.networkPlayers = 2;
+    request.networkPort = 27123;
+    request.gracefulStopTimeout = std::chrono::seconds(2);
+    ASSERT_TRUE(controller.Start(workspace, request));
+    ASSERT_TRUE(WaitForState(controller, SagaEditor::RuntimePlayState::Running));
+    ASSERT_TRUE(WaitForFile(root / "net-record.player-2.args"));
+    const auto running = controller.Snapshot();
+    controller.Stop();
+    (void)WaitForTerminal(controller);
+    controller.Shutdown();
+
+    EXPECT_EQ(running.networkPort, 27123);
+    EXPECT_EQ(running.playersJoined, 2U);
+    const auto server = RecordedArguments(root / "net-record.server.args");
+    EXPECT_NE(std::find(server.begin(), server.end(), "--headless"), server.end());
+    EXPECT_TRUE(HasPair(server, "--net-server", "27123"));
+    EXPECT_TRUE(HasPair(server, "--net-max-players", "2"));
+    for (const std::string index : {"1", "2"})
+    {
+        const auto player = RecordedArguments(root / ("net-record.player-" + index + ".args"));
+        EXPECT_TRUE(HasPair(player, "--net-join", "127.0.0.1:27123")) << index;
+        EXPECT_TRUE(HasPair(player, "--player-name", "Player " + index)) << index;
+        EXPECT_TRUE(HasPair(player, "--net-output-tag", "player-" + index)) << index;
+        EXPECT_EQ(std::find(player.begin(), player.end(), "--headless"), player.end()) << index;
+    }
+}
+
+TEST(RuntimeProcessControllerTests, ServerStopsWhenEveryPlayerWindowCloses)
+{
+    SagaEditor::EditorDocumentWorkspace workspace;
+    ASSERT_TRUE(workspace.OpenProject(StarterArenaProject()));
+    const auto root = RuntimeTestHelper("net-leave").parent_path();
+    std::filesystem::remove(root / "net-leave.server.stopped");
+    SagaEditor::RuntimeProcessController controller;
+    auto request = HelperRequest("players-leave", "net-leave");
+    request.networkPlayers = 2;
+    request.gracefulStopTimeout = std::chrono::seconds(2);
+    ASSERT_TRUE(controller.Start(workspace, request));
+    const auto snapshot = WaitForTerminal(controller);
+    controller.Shutdown();
+
+    // The server saw the normal Stop marker; nobody pressed Stop.
+    EXPECT_TRUE(std::filesystem::exists(root / "net-leave.server.stopped"));
+    EXPECT_EQ(snapshot.playersJoined, 2U);
+    EXPECT_GE(snapshot.networkPort, 27100);
+    EXPECT_LE(snapshot.networkPort, 27999);
 }
 #endif

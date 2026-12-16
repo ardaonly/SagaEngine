@@ -11,9 +11,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <memory>
 #include <sstream>
 
 namespace SagaEditor
@@ -47,6 +49,54 @@ std::string ReadBytes(const std::filesystem::path& path)
     if (input) bytes << input.rdbuf();
     return bytes.str();
 }
+
+/// Each player window writes its own runtime files next to the server's:
+/// result-v1.json becomes result-v1.player-2.json for player 2.
+std::filesystem::path TaggedPath(const std::filesystem::path& path, const std::string& tag)
+{
+    return path.parent_path() /
+        (path.stem().string() + "." + tag + path.extension().string());
+}
+
+std::uint16_t ChooseNetworkPort(const RuntimeProcessLaunchRequest& request)
+{
+    if (request.networkPort != 0) return request.networkPort;
+    // The same session always gets the same port, and two editors playing at
+    // once rarely collide.
+    std::uint32_t hash = 2166136261U;
+    for (const char character : request.playSessionId)
+    {
+        hash ^= static_cast<std::uint8_t>(character);
+        hash *= 16777619U;
+    }
+    return static_cast<std::uint16_t>(27100U + hash % 900U);
+}
+
+/// One player window of a server Play. Its thread owns the process; the Play
+/// worker reads the result only after joining it.
+struct PlayerWindow
+{
+    std::string tag;
+    std::thread thread;
+    std::atomic_bool started{false};
+    std::atomic_bool finished{false};
+    ToolProcessResult result;
+};
+
+/// Ends every player window before Run leaves, even when it throws, because
+/// a std::thread still running at destruction closes the editor.
+struct PlayerWindowsGuard
+{
+    std::vector<std::unique_ptr<PlayerWindow>>& windows;
+    std::atomic_bool& serverDone;
+    void JoinAll()
+    {
+        serverDone = true;
+        for (auto& window : windows)
+            if (window->thread.joinable()) window->thread.join();
+    }
+    ~PlayerWindowsGuard() { JoinAll(); }
+};
 }
 
 RuntimeProcessController::~RuntimeProcessController() { Shutdown(); }
@@ -182,7 +232,17 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
         return std::filesystem::remove(path, fileError) && !fileError;
     };
     const auto startupReadyPath = prepared.buildRoot / "startup-ready-v1.json";
-    if (!removeStale(prepared.resultPath) || !removeStale(prepared.stopPath) ||
+    const std::uint32_t playerCount = std::min<std::uint32_t>(request.networkPlayers, 8U);
+    const bool networked = playerCount > 0;
+    bool stalePlayerFiles = false;
+    for (std::uint32_t index = 1; index <= playerCount; ++index)
+    {
+        const auto tag = "player-" + std::to_string(index);
+        stalePlayerFiles = stalePlayerFiles ||
+            !removeStale(TaggedPath(prepared.resultPath, tag)) ||
+            !removeStale(TaggedPath(startupReadyPath, tag));
+    }
+    if (stalePlayerFiles || !removeStale(prepared.resultPath) || !removeStale(prepared.stopPath) ||
         !removeStale(startupReadyPath) || !removeStale(startupReadyPath.string() + ".tmp"))
     {
         SetState(RuntimePlayState::Failed, "Play.Runtime.StaleTransportRemoveFailed",
@@ -201,6 +261,12 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
         snapshot_.startupReadyPath = startupReadyPath;
         snapshot_.state = RuntimePlayState::Starting;
     }
+    const std::uint16_t port = networked ? ChooseNetworkPort(request) : 0;
+    if (networked)
+    {
+        std::scoped_lock lock(mutex_);
+        snapshot_.networkPort = port;
+    }
     const auto launchedAt = std::chrono::steady_clock::now();
     auto readyAt = launchedAt;
     std::atomic_bool internalCancellation{false};
@@ -213,8 +279,19 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
     ToolProcessRequest process;
     process.executable = request.runtimeExecutable;
     process.arguments = {"--play-envelope", prepared.localEnvelopePath.string()};
-    if (request.headless) process.arguments.emplace_back("--headless");
-    if (request.smokeInteractions) process.arguments.emplace_back("--smoke-interactions");
+    if (networked)
+    {
+        // The server runs the rules and keeps the score. It needs no window;
+        // the players open their own.
+        process.arguments.insert(process.arguments.end(),
+            {"--headless", "--net-server", std::to_string(port),
+             "--net-max-players", std::to_string(playerCount)});
+    }
+    else
+    {
+        if (request.headless) process.arguments.emplace_back("--headless");
+        if (request.smokeInteractions) process.arguments.emplace_back("--smoke-interactions");
+    }
     process.workingDirectory = prepared.buildRoot;
     process.inheritEnvironment = false;
     process.environment = ReadEnvelopeEnvironment(prepared.localEnvelopePath);
@@ -231,6 +308,57 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
     process.cancellationGrace = request.gracefulStopTimeout;
     process.terminationGrace = request.sigtermGrace;
     process.forceKillGrace = request.sigkillGrace;
+
+    std::atomic_bool serverDone{false};
+    bool playersLeft = false;
+    std::vector<std::unique_ptr<PlayerWindow>> players;
+    PlayerWindowsGuard playersGuard{players, serverDone};
+    const auto openPlayerWindow = [&, this](std::uint32_t index)
+    {
+        auto window = std::make_unique<PlayerWindow>();
+        window->tag = "player-" + std::to_string(index);
+        ToolProcessRequest client;
+        client.executable = request.runtimeExecutable;
+        client.arguments = {"--play-envelope", prepared.localEnvelopePath.string(),
+            "--net-join", "127.0.0.1:" + std::to_string(port),
+            "--player-name", "Player " + std::to_string(index),
+            "--net-output-tag", window->tag};
+        client.workingDirectory = prepared.buildRoot;
+        client.inheritEnvironment = false;
+        client.environment = process.environment;
+        client.timeout = request.runtimeTimeout + request.gracefulStopTimeout +
+            request.sigtermGrace + request.sigkillGrace + std::chrono::seconds(1);
+        client.cancellationRequested = [this, &serverDone]
+        { return stopRequested_.load() || serverDone.load(); };
+        // The Stop marker, or the server saying goodbye, closes the window by
+        // itself; give it the graceful time before forcing it.
+        client.requestCancellation = [] {};
+        client.cancellationGrace = request.gracefulStopTimeout;
+        client.terminationGrace = request.sigtermGrace;
+        client.forceKillGrace = request.sigkillGrace;
+        PlayerWindow& slot = *window;
+        client.onPoll = [&slot] { slot.started = true; };
+        const auto logPath = prepared.buildRoot / ("SagaRuntime." + window->tag + ".log");
+        slot.thread = std::thread([&slot, client = std::move(client), logPath]
+        {
+            try { slot.result = ToolProcessRunner{}.Run(client); }
+            catch (const std::exception& error)
+            {
+                slot.result.classification = ToolProcessExitClassification::NotStarted;
+                slot.result.diagnosticMessage = error.what();
+            }
+            catch (...) { slot.result.classification = ToolProcessExitClassification::NotStarted; }
+            std::ofstream log(logPath, std::ios::binary | std::ios::trunc);
+            log << slot.result.standardOutput;
+            if (!slot.result.standardError.empty())
+                log << "\n[stderr]\n" << slot.result.standardError;
+            slot.finished = true;
+        });
+        players.push_back(std::move(window));
+        std::scoped_lock lock(mutex_);
+        snapshot_.playersJoined = static_cast<std::uint32_t>(players.size());
+    };
+
     process.onPoll = [&, this]
     {
         const auto now = std::chrono::steady_clock::now();
@@ -270,8 +398,54 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
             runtimeTimedOut = true;
             internalCancellation = true;
         }
+        if (!networked || !startupReady || stopRequested_.load() || playersLeft) return;
+        // Open the player windows one at a time: each starts only once the
+        // one before it is running, so no window holds another's output pipe.
+        if (players.size() < playerCount)
+        {
+            if (players.empty() || players.back()->started.load())
+                openPlayerWindow(static_cast<std::uint32_t>(players.size()) + 1);
+            return;
+        }
+        // Every player closed their window: the game is over, so stop the
+        // server the normal way and keep its result.
+        if (std::all_of(players.begin(), players.end(),
+                [](const auto& window) { return window->finished.load(); }))
+        {
+            playersLeft = true;
+            Stop();
+        }
     };
     const auto result = ToolProcessRunner{}.Run(process);
+    playersGuard.JoinAll();
+    std::string playerProblem;
+    for (const auto& window : players)
+    {
+        const auto& ended = window->result;
+        if (ended.classification == ToolProcessExitClassification::Cancelled ||
+            ended.Succeeded() ||
+            ended.shutdownClassification == ToolProcessShutdownClassification::Graceful)
+            continue;
+        std::string reason = ended.diagnosticMessage;
+        const auto playerResult = TaggedPath(prepared.resultPath, window->tag);
+        if (std::filesystem::is_regular_file(playerResult))
+        {
+            const auto parsed = SagaRuntime::Play::ParseRuntimeResultV1(
+                ReadBytes(playerResult), request.playSessionId,
+                prepared.canonicalManifestHash);
+            if (parsed.Valid())
+            {
+                const auto& reported = !parsed.result->runtimeDiagnostics.empty()
+                    ? parsed.result->runtimeDiagnostics : parsed.result->startupDiagnostics;
+                if (!reported.empty()) reason = reported.front().message;
+            }
+        }
+        while (!reason.empty() && (reason.back() == '.' || reason.back() == '\n')) reason.pop_back();
+        playerProblem = "Player window " + window->tag.substr(7) +
+            " stopped with an error" + (reason.empty() ? std::string{} : ": " + reason) +
+            ". Its log is SagaRuntime." + window->tag + ".log.";
+        break;
+    }
     {
         std::ofstream log(prepared.buildRoot / "SagaRuntime.log",
                           std::ios::binary | std::ios::trunc);
@@ -352,6 +526,17 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
         SetState(RuntimePlayState::Failed, reported.empty()
                      ? std::string("Play.Runtime.ReportedFailure") : reported.front().code,
                  message);
+        return;
+    }
+    if (!playerProblem.empty())
+    {
+        SetState(RuntimePlayState::Failed, "Play.Network.PlayerFailed", playerProblem);
+        return;
+    }
+    if (playersLeft && parsed.result->shutdownClassification == "GracefulStop")
+    {
+        SetState(RuntimePlayState::Completed, "Play.Network.PlayersLeft",
+                 "Every player closed their window, so the server stopped.");
         return;
     }
     if (userStopRequested && parsed.result->shutdownClassification == "GracefulStop")

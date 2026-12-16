@@ -40,6 +40,10 @@ struct RuntimeNetOptions
     float maxPlayerSpeed = 25.0F;
     /// How many times a second the world goes over the network.
     std::uint32_t sendRateHz = 30;
+    /// Several players on one computer: each writes its result, startup
+    /// record and log under its own name (result-v1.player-2.json) so they
+    /// do not overwrite the server's. Empty uses the envelope's names.
+    std::string outputTag;
 };
 
 } // namespace SagaRuntimeApp
