@@ -111,6 +111,11 @@ private:
         const std::string& ownerId, const std::vector<BehaviorBlockSlot>& inputs, int category, bool hat,
         bool editable);
     void ShowSelection();
+    /// Marks the C# lines of the chosen block, and lightly those of the block under the pointer.
+    void ShowCodeLines();
+    /// The first and last C# line (1-based) of a block, event or variable; {0, 0} if none.
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> LinesOf(const std::string& id) const;
+    void Hover(QWidget* frame, bool entered);
     /// Where a new block goes: after the selected block, inside a selected
     /// container or event, or at the end of the first event.
     [[nodiscard]] std::pair<std::string, std::optional<int>> InsertionPoint() const;
@@ -128,6 +133,7 @@ private:
     QString paletteFilter_;
     QLineEdit* paletteSearch_ = nullptr;
     std::string selected_;
+    std::string hovered_;
     QString sourceName_;
     QComboBox* themeSelector_ = nullptr;
     QLabel* status_ = nullptr;

@@ -7,12 +7,14 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QEnterEvent>
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSplitter>
+#include <QTextBlock>
 #include <QToolButton>
 
 #include <vector>
@@ -135,7 +137,7 @@ TEST(BehaviorBlocksCanvasTests, ShowsBlocksAndTurnsGesturesIntoCSharpOperations)
     EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Console.Beep();"))) << "C# with no block still shows";
     EXPECT_TRUE(HasLabel(canvas, QStringLiteral("else")));
     EXPECT_EQ(Find<QLabel>(canvas, QStringLiteral("SagaBlocksFooterTitle"))->text(),
-        QStringLiteral("THESE BLOCKS = Door.cs"));
+        QStringLiteral("The C# your blocks write \u00B7 Door.cs"));
     EXPECT_EQ(Find<QPlainTextEdit>(canvas, QStringLiteral("SagaBlocksCode"))->toPlainText(),
         QString::fromLatin1(kSource));
 
@@ -212,7 +214,6 @@ TEST(BehaviorBlocksCanvasTests, ShowsBlocksAndTurnsGesturesIntoCSharpOperations)
     QCoreApplication::processEvents();
     EXPECT_EQ(Frames(canvas, "SagaBlock").size(), 4u);
     EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Rotate")));
-    EXPECT_EQ(Find<QLabel>(canvas, QStringLiteral("SagaBlocksFooterNote"))->text(), QStringLiteral("SAGA NIGHT"));
     canvas.SetTheme(SagaEditor::BlockTheme::SoftPuzzle);
     QCoreApplication::processEvents();
     EXPECT_EQ(Frames(canvas, "SagaBlock").size(), 4u);
@@ -228,6 +229,61 @@ TEST(BehaviorBlocksCanvasTests, ShowsBlocksAndTurnsGesturesIntoCSharpOperations)
     emit soft->editingFinished();
     QCoreApplication::processEvents();
     EXPECT_EQ(soft->text(), QStringLiteral("0"));
+}
+
+TEST(BehaviorBlocksCanvasTests, ABlockShowsTheCSharpLinesItWrites)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetSource(QStringLiteral("Door.cs"), QString::fromLatin1(kSource));
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.resize(900, 600);
+    canvas.show();
+    QApplication::processEvents();
+
+    auto* code = Find<QPlainTextEdit>(canvas, QStringLiteral("SagaBlocksCode"));
+    auto* note = Find<QLabel>(canvas, QStringLiteral("SagaBlocksFooterNote"));
+    ASSERT_NE(code, nullptr);
+    ASSERT_NE(note, nullptr);
+    EXPECT_TRUE(code->extraSelections().isEmpty());
+    EXPECT_FALSE(note->isVisible()) << "nothing chosen, nothing to say";
+
+    // Choosing the if/else marks every line it writes and says which they are.
+    canvas.Select("Door/OnUpdate/2");
+    QApplication::processEvents();
+    ASSERT_EQ(code->extraSelections().size(), 8);
+    EXPECT_EQ(code->extraSelections().front().cursor.blockNumber(), 8) << "line 9";
+    EXPECT_EQ(code->textCursor().blockNumber(), 8) << "the C# moves to the chosen block";
+    EXPECT_TRUE(note->isVisible());
+    EXPECT_EQ(note->text(), QStringLiteral("Lines 9 to 16 come from this block"));
+    const auto chosen = code->extraSelections().front().format.background().color().alpha();
+
+    // Pointing at another block previews its line, lighter, without losing the choice.
+    QFrame* rotate = nullptr;
+    for (auto* frame : Frames(canvas, "SagaBlock"))
+        if (frame->property("blockId").toString() == QStringLiteral("Door/OnUpdate/0")) rotate = frame;
+    ASSERT_NE(rotate, nullptr);
+    QEnterEvent enter(QPointF(4, 4), QPointF(4, 4), QPointF(4, 4));
+    QApplication::sendEvent(rotate, &enter);
+    ASSERT_EQ(code->extraSelections().size(), 9);
+    EXPECT_EQ(code->extraSelections().front().cursor.blockNumber(), 6) << "line 7";
+    EXPECT_LT(code->extraSelections().front().format.background().color().alpha(), chosen);
+    EXPECT_EQ(note->text(), QStringLiteral("Lines 9 to 16 come from this block")) << "the note stays on the choice";
+    EXPECT_EQ(canvas.Selected(), "Door/OnUpdate/2");
+    EXPECT_EQ(code->textCursor().blockNumber(), 8) << "pointing does not move the C#";
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(rotate, &leave);
+    EXPECT_EQ(code->extraSelections().size(), 8);
+    EXPECT_EQ(note->text(), QStringLiteral("Lines 9 to 16 come from this block"));
+
+    // And a C# line finds its block.
+    code->setTextCursor(QTextCursor(code->document()->findBlockByNumber(10)));
+    EXPECT_EQ(canvas.Selected(), "Door/OnUpdate/2/0");
+    EXPECT_EQ(note->text(), QStringLiteral("Line 11 comes from this block"));
+
+    canvas.Select({});
+    EXPECT_TRUE(code->extraSelections().isEmpty());
+    EXPECT_FALSE(note->isVisible());
 }
 
 TEST(BehaviorBlocksCanvasTests, WorkModeDepthAndCodePlacementShapeTheCanvas)
@@ -278,6 +334,8 @@ TEST(BehaviorBlocksCanvasTests, WorkModeDepthAndCodePlacementShapeTheCanvas)
     QApplication::processEvents();
     EXPECT_TRUE(footer->isVisible());
     EXPECT_EQ(split->orientation(), Qt::Horizontal);
+    ASSERT_EQ(split->sizes().size(), 2);
+    EXPECT_GE(split->sizes()[1] * 5, split->width() * 2 - 10) << "the C# beside the blocks gets two parts in five";
     canvas.SetCodePlacement(SagaEditor::BlockCodePlacement::Below);
     EXPECT_EQ(split->orientation(), Qt::Vertical);
     EXPECT_EQ(canvas.CodePlacement(), SagaEditor::BlockCodePlacement::Below);

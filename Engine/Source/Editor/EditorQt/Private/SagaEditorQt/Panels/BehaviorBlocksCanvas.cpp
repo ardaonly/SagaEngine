@@ -412,6 +412,13 @@ private:
 
 /// A block on the canvas: drawn in its look, dragged to move it, and a
 /// place to drop a block before it (or inside it, for a container).
+/// The words over the C# that the blocks write.
+QString FooterTitle(const QString& fileName)
+{
+    return fileName.isEmpty() ? QStringLiteral("The C# your blocks write")
+                              : QStringLiteral("The C# your blocks write \u00B7 %1").arg(fileName);
+}
+
 class BlockFrame final : public QFrame
 {
 public:
@@ -430,9 +437,21 @@ public:
 
     std::function<void()> clicked;
     std::function<void()> doubleClicked;
+    /// Told when the pointer comes onto the block (true) or leaves it.
+    std::function<void(bool)> hovered;
 
 protected:
     void paintEvent(QPaintEvent*) override { PaintBlock(*this, look_, accent_); }
+    void enterEvent(QEnterEvent* event) override
+    {
+        if (hovered) hovered(true);
+        QFrame::enterEvent(event);
+    }
+    void leaveEvent(QEvent* event) override
+    {
+        if (hovered) hovered(false);
+        QFrame::leaveEvent(event);
+    }
     void mousePressEvent(QMouseEvent* event) override
     {
         if (event->button() == Qt::LeftButton)
@@ -885,11 +904,14 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     footerTitle_->setObjectName(QStringLiteral("SagaBlocksFooterTitle"));
     footerNote_ = new QLabel(footer_);
     footerNote_->setObjectName(QStringLiteral("SagaBlocksFooterNote"));
+    // Long names give way to the code rather than squeezing the blocks.
+    footerTitle_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    footerNote_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     footerTitles->addWidget(footerTitle_, 1);
-    // The theme's name is said in Customize Editor, not over the code.
-    footerNote_->setVisible(false);
-    footerTitles->addWidget(footerNote_);
     footerLayout->addLayout(footerTitles);
+    // Under the title, the note says which lines the chosen block wrote.
+    footerNote_->setVisible(false);
+    footerLayout->addWidget(footerNote_);
     code_ = new QPlainTextEdit(footer_);
     code_->setObjectName(QStringLiteral("SagaBlocksCode"));
     code_->setAccessibleName(QStringLiteral("The C# these blocks are"));
@@ -897,7 +919,8 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     code_->setLineWrapMode(QPlainTextEdit::NoWrap);
     code_->setFrameShape(QFrame::NoFrame);
     code_->setFont(MonoFont(12));
-    code_->setToolTip(QStringLiteral("Click a line to find its block. Edit the C# in the C# tab."));
+    code_->setToolTip(QStringLiteral("Click a block to see the lines it writes, or click a line to find its block. "
+                                     "Edit the C# in the C# tab."));
     highlighter_ = new BlockCodeHighlighter(code_->document());
     footerLayout->addWidget(code_, 1);
     QObject::connect(code_, &QPlainTextEdit::cursorPositionChanged, this, [this]
@@ -966,7 +989,8 @@ void BehaviorBlocksCanvas::Present(BehaviorBlocksProjection projection)
 void BehaviorBlocksCanvas::SetSource(const QString& fileName, const QString& text)
 {
     sourceName_ = fileName;
-    footerTitle_->setText(QStringLiteral("THESE BLOCKS = %1").arg(fileName.isEmpty() ? QStringLiteral("C#") : fileName));
+    footerTitle_->setText(FooterTitle(fileName));
+    footerTitle_->setToolTip(footerTitle_->text());
     if (code_->toPlainText() != text)
     {
         movingCodeCursor_ = true;
@@ -1024,8 +1048,47 @@ void BehaviorBlocksCanvas::SetPaletteCategory(const std::string& category)
 
 void BehaviorBlocksCanvas::Select(const std::string& blockId)
 {
+    const bool changed = selected_ != blockId;
     selected_ = blockId;
     ShowSelection();
+    if (!changed || selected_.empty())
+        return;
+    // A line clicked in the C# finds its block even when it is scrolled away.
+    QTimer::singleShot(0, this, [this, id = QString::fromStdString(selected_)]
+    {
+        if (selected_ != id.toStdString()) return;
+        for (auto* frame : events_->findChildren<QFrame*>())
+            if (frame->property("blockId").toString() == id && frame->isVisible())
+            {
+                // Only up or down: the blocks keep their left edge in view.
+                auto* bar = eventsScroll_->verticalScrollBar();
+                const int top = frame->mapTo(events_, QPoint(0, 0)).y();
+                const int room = eventsScroll_->viewport()->height();
+                if (top < bar->value()) bar->setValue(top - 24);
+                else if (top + frame->height() > bar->value() + room)
+                    bar->setValue(std::min(top - 24, top + frame->height() - room + 24));
+                return;
+            }
+    });
+}
+
+void BehaviorBlocksCanvas::Hover(QWidget* frame, bool entered)
+{
+    std::string id = entered ? frame->property("blockId").toString().toStdString() : std::string{};
+    if (!entered)
+    {
+        // Leaving an inner block goes back to the block around it.
+        if (frame->property("blockId").toString().toStdString() != hovered_) return;
+        for (auto* outer = frame->parentWidget(); outer && outer != events_; outer = outer->parentWidget())
+            if (outer->property("blockId").isValid() && outer->underMouse())
+            {
+                id = outer->property("blockId").toString().toStdString();
+                break;
+            }
+    }
+    if (id == hovered_) return;
+    hovered_ = std::move(id);
+    ShowCodeLines();
 }
 
 bool BehaviorBlocksCanvas::Apply(const BehaviorBlockOperation& operation)
@@ -1215,9 +1278,8 @@ void BehaviorBlocksCanvas::ApplyChrome()
         rule->setStyleSheet(QStringLiteral("background: %1; border: none;").arg(border));
     static_cast<DotCanvas*>(events_)->SetColors(chrome.canvas, chrome.dots);
     footerTitle_->setFont(SansFont(11, 600));
-    footerTitle_->setText(QStringLiteral("THESE BLOCKS = %1").arg(sourceName_.isEmpty() ? QStringLiteral("C#") : sourceName_));
-    footerNote_->setFont(SansFont(11, 600));
-    footerNote_->setText(chrome.dark ? QStringLiteral("SAGA NIGHT") : QStringLiteral("SAGA DAY"));
+    footerTitle_->setText(FooterTitle(sourceName_));
+    footerNote_->setFont(SansFont(11, 400));
     highlighter_->SetDark(chrome.dark);
     status_->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
 }
@@ -1685,10 +1747,17 @@ void BehaviorBlocksCanvas::SetCodePlacement(BlockCodePlacement placement)
     if (placement == BlockCodePlacement::Beside)
     {
         split_->setOrientation(Qt::Horizontal);
-        split_->setStretchFactor(0, 1);
-        split_->setStretchFactor(1, 1);
-        const int half = std::max(1, split_->width() / 2);
-        split_->setSizes({half, half});
+        split_->setStretchFactor(0, 3);
+        split_->setStretchFactor(1, 2);
+        // Blocks get three parts and their C# two, once the split has its width.
+        const auto share = [split = QPointer<QSplitter>(split_)]
+        {
+            if (!split || split->orientation() != Qt::Horizontal) return;
+            const int whole = std::max(5, split->width() - split->handleWidth());
+            split->setSizes({whole * 3 / 5, whole - whole * 3 / 5});
+        };
+        share();
+        QTimer::singleShot(0, this, share);
     }
     else if (placement == BlockCodePlacement::Below)
     {
@@ -1752,6 +1821,7 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QVBoxL
         }
         AddTokens(row, frame, tokens, variable.id, variable.inputs, kVariables, false, true);
         frame->clicked = [this, id = variable.id] { Select(id); };
+        frame->hovered = [this, frame](bool entered) { Hover(frame, entered); };
         frame->doubleClicked = [this, line = variable.startLine] { if (lineActivated_) lineActivated_(line); };
         frame->setContextMenuPolicy(Qt::CustomContextMenu);
         QObject::connect(frame, &QWidget::customContextMenuRequested, frame,
@@ -1891,6 +1961,7 @@ void BehaviorBlocksCanvas::Rebuild()
         }
         if (!known) selected_.clear();
     }
+    hovered_.clear();
     ShowSelection();
     QTimer::singleShot(0, this, [this, scroll] { eventsScroll_->verticalScrollBar()->setValue(scroll); });
 }
@@ -1925,6 +1996,7 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
     }
     AddTokens(row, hat, {{event.kind == "function" ? "fn" : "w", event.label, -1}}, event.id, {}, kEvents, true, false);
     hat->clicked = [this, id = event.id] { Select(id); };
+    hat->hovered = [this, hat](bool entered) { Hover(hat, entered); };
     hat->doubleClicked = [this, line = event.startLine] { if (lineActivated_) lineActivated_(line); };
     hat->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(hat, &QWidget::customContextMenuRequested, hat,
@@ -2008,6 +2080,7 @@ QWidget* BehaviorBlocksCanvas::BuildBlock(const BehaviorBlock& block)
     AddTokens(row, frame, theme_ == BlockTheme::CodeLine ? block.tokens : block.words, block.id, block.inputs,
         category, false, true);
     frame->clicked = [this, id = block.id] { Select(id); };
+    frame->hovered = [this, frame](bool entered) { Hover(frame, entered); };
     frame->doubleClicked = [this, line = block.startLine] { if (lineActivated_) lineActivated_(line); };
     frame->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(frame, &QWidget::customContextMenuRequested, frame,
@@ -2125,45 +2198,69 @@ void BehaviorBlocksCanvas::ShowSelection()
         frame->setProperty("sagaSelected", selected);
         frame->update();
     }
-    std::uint32_t first = 0;
-    std::uint32_t last = 0;
-    if (const auto* block = FindBehaviorBlock(projection_, selected_))
+    ShowCodeLines();
+    const auto first = LinesOf(selected_).first;
+    if (first > 0 && static_cast<int>(first) <= code_->blockCount() && !code_->hasFocus())
     {
-        first = block->startLine;
-        last = block->endLine;
+        movingCodeCursor_ = true;
+        code_->setTextCursor(QTextCursor(code_->document()->findBlockByNumber(static_cast<int>(first) - 1)));
+        code_->centerCursor();
+        code_->horizontalScrollBar()->setValue(0);
+        movingCodeCursor_ = false;
     }
-    else
+}
+
+std::pair<std::uint32_t, std::uint32_t> BehaviorBlocksCanvas::LinesOf(const std::string& id) const
+{
+    if (id.empty()) return {0, 0};
+    if (const auto* block = FindBehaviorBlock(projection_, id))
+        return {block->startLine, std::max(block->startLine, block->endLine)};
+    for (const auto& type : projection_.behaviors)
     {
-        for (const auto& type : projection_.behaviors)
-        {
-            for (const auto& event : type.events)
-                if (event.id == selected_) first = last = event.startLine;
-            for (const auto& variable : type.variables)
-                if (variable.id == selected_) { first = variable.startLine; last = variable.endLine; }
-        }
+        for (const auto& event : type.events)
+            if (event.id == id) return {event.startLine, event.startLine};
+        for (const auto& variable : type.variables)
+            if (variable.id == id) return {variable.startLine, std::max(variable.startLine, variable.endLine)};
     }
+    return {0, 0};
+}
+
+void BehaviorBlocksCanvas::ShowCodeLines()
+{
+    const auto chrome = ChromeFor(theme_);
     QList<QTextEdit::ExtraSelection> selections;
-    if (first > 0 && static_cast<int>(first) <= code_->blockCount())
+    const auto mark = [&](std::pair<std::uint32_t, std::uint32_t> lines, int alpha)
     {
-        auto highlight = ChromeFor(theme_).accent;
-        highlight.setAlpha(ChromeFor(theme_).dark ? 60 : 36);
-        for (auto line = first; line <= std::max(first, last) && static_cast<int>(line) <= code_->blockCount(); ++line)
+        if (lines.first == 0) return;
+        auto color = chrome.accent;
+        color.setAlpha(alpha);
+        for (auto line = lines.first; line <= lines.second && static_cast<int>(line) <= code_->blockCount(); ++line)
         {
             QTextEdit::ExtraSelection selection;
             selection.cursor = QTextCursor(code_->document()->findBlockByNumber(static_cast<int>(line) - 1));
-            selection.format.setBackground(highlight);
+            selection.format.setBackground(color);
             selection.format.setProperty(QTextFormat::FullWidthSelection, true);
             selections.push_back(selection);
         }
-        if (!code_->hasFocus())
-        {
-            movingCodeCursor_ = true;
-            code_->setTextCursor(QTextCursor(code_->document()->findBlockByNumber(static_cast<int>(first) - 1)));
-            code_->centerCursor();
-            movingCodeCursor_ = false;
-        }
-    }
+    };
+    const auto chosen = LinesOf(selected_);
+    const auto pointed = hovered_ == selected_ ? std::pair<std::uint32_t, std::uint32_t>{0, 0} : LinesOf(hovered_);
+    // The pointed-at block is a lighter preview; the chosen one is plain to see.
+    mark(pointed, chrome.dark ? 50 : 34);
+    mark(chosen, chrome.dark ? 110 : 78);
     code_->setExtraSelections(selections);
+
+    if (chosen.first == 0 || static_cast<int>(chosen.first) > code_->blockCount())
+    {
+        footerNote_->clear();
+        footerNote_->setVisible(false);
+        return;
+    }
+    footerNote_->setText(chosen.first == chosen.second
+        ? QStringLiteral("Line %1 comes from this block").arg(chosen.first)
+        : QStringLiteral("Lines %1 to %2 come from this block").arg(chosen.first).arg(chosen.second));
+    footerNote_->setToolTip(footerNote_->text());
+    footerNote_->setVisible(true);
 }
 
 void BehaviorBlocksCanvas::SelectAtLine(int line)

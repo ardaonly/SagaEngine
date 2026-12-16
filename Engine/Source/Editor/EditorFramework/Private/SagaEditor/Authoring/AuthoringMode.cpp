@@ -95,7 +95,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
                                 "saga.command.view.code_box"};
     balanced.layout.groups = {{"left", {kHierarchy, kAssets}, 260},
                               {"right", {kInspector}, 280},
-                              {"bottom", {kCodeBox, kProblems}, 300}};
+                              {"bottom", {kCodeBox, kProblems}, 380}};
     balanced.layout.ownWindowPanels = {kPackages, kPerformance};
 
     EditorWorkMode full;
