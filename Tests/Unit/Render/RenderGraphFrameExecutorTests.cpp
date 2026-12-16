@@ -12,6 +12,7 @@
 #include "SagaEngine/Graphics/Backend/GraphicsBackend.h"
 
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace
@@ -267,10 +268,56 @@ TEST(RenderGraphValidation, PassesRecordIntoOneFrameListThatIsSubmittedOnce)
     EXPECT_FALSE(Graphics::IsSwapchainTexture(seenColor));
     EXPECT_TRUE(Graphics::IsSwapchainTexture(seenSwapchain));
     EXPECT_EQ(backend.submitCalls, 1u);
-    EXPECT_EQ(backend.submittedCommandCount, 8u);
+    // Four commands per pass, plus a timing scope around each pass.
+    EXPECT_EQ(backend.submittedCommandCount, 12u);
     EXPECT_EQ(backend.submittedDrawCount, 2u);
     EXPECT_EQ(executor.LastCommands().RenderPasses().size(), 2u);
     EXPECT_TRUE(executor.LastCommands().IsClosed());
+}
+
+TEST(RenderGraphValidation, EveryNamedPassIsAGpuTimingScope)
+{
+    RG::RenderGraph graph;
+    RG::RenderGraphFrameExecutor executor;
+    RecordingGraphicsBackend backend;
+    const auto color = graph.AddTexture(TextureDesc());
+    const auto swapchain = graph.ImportSwapchain();
+    const auto drawInto = [](RG::RGResourceId target) {
+        return [target](RG::RGPassContext& context) {
+            auto& commands = context.Commands();
+            ASSERT_TRUE(commands.BeginRenderPass(ClearColorPass(context.Texture(target))));
+            ASSERT_TRUE(commands.SetPipeline(FakePipeline()));
+            ASSERT_TRUE(commands.Draw({3u}));
+            ASSERT_TRUE(commands.EndRenderPass());
+        };
+    };
+    graph.AddPass("Scene", {}, {Write(color)}, drawInto(color));
+    graph.AddPass("ToneMap", {Read(color)}, {Write(swapchain)}, drawInto(swapchain));
+
+    ASSERT_TRUE(graph.Compile());
+    const auto result = executor.Execute(graph, backend);
+    ASSERT_TRUE(result.submitted);
+
+    const auto& commands = executor.LastCommands();
+    std::vector<std::string> opened;
+    int depth = 0;
+    for (const auto& command : commands.Commands())
+    {
+        if (const auto* begin = std::get_if<Graphics::BeginTimingScopeCommand>(&command))
+        {
+            EXPECT_EQ(depth, 0);
+            ++depth;
+            opened.emplace_back(commands.TimingScopeName(*begin));
+        }
+        else if (std::holds_alternative<Graphics::EndTimingScopeCommand>(command))
+        {
+            EXPECT_EQ(depth, 1);
+            --depth;
+        }
+    }
+    EXPECT_EQ(depth, 0);
+    EXPECT_EQ(opened, (std::vector<std::string>{"Scene", "ToneMap"}));
+    EXPECT_EQ(commands.Diagnostics().timingScopeCount, 2u);
 }
 
 TEST(RenderGraphValidation, FrameIsNotSubmittedWhenAPassLeavesARenderPassOpen)

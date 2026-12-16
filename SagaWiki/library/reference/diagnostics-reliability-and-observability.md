@@ -102,7 +102,9 @@ Scoped timing goes through one macro set in `SagaEngine/Core/Profiling/ProfilerM
 
 Where zones go is a build choice made in `ProfileZones.cpp`. A default build sends them to the in-house `Profiler`, which the Sandbox profiler panel reads. A build configured with the Conan option `with_tracy=True` (CMake `SAGA_ENABLE_TRACY`) sends them to Tracy 0.15 instead and nothing to `Profiler`, so the Sandbox panel stays empty there. Tracy runs on demand: nothing is recorded until a Tracy 0.15 viewer connects. The macros compile to nothing in builds with `NDEBUG` unless `SAGA_ENABLE_PROFILING` or `SAGA_ENABLE_TRACY` is on.
 
-The renderer marks the frame at the end of `EndFrame`, after present, and opens zones for submit, draw-list building, frame constants, the shadow, opaque, sky, transparent and tone-map passes, present, and RenderGraph execution with one zone per pass. These are CPU times for recording work; GPU timings are not measured yet.
+The renderer marks the frame at the end of `EndFrame`, after present, and opens zones for submit, draw-list building, frame constants, the shadow, opaque, sky, transparent and tone-map passes, present, and RenderGraph execution with one zone per pass. These are CPU times for recording work.
+
+GPU time is measured with timestamp queries in the Diligent backend, around the frame and around every timing scope (see Rendering contracts). It is always on, never makes the CPU wait for the GPU, and comes back two or three frames late. In a Tracy build the scopes also appear on a GPU row named "Saga GPU", one zone per scope, calibrated once at start-up against the CPU clock. The editor's GPU Timings panel (View menu) shows the same numbers averaged over half a second. A device without timestamp queries reports timings as unsupported and the panel says so.
 
 ## Logging and cardinality
 

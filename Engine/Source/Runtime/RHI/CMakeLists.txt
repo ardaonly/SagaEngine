@@ -5,7 +5,9 @@ saga_add_runtime_module(RHI
     SOURCES
         Private/SagaEngine/Graphics/Backend/GraphicsRenderBackendMapping.h
         Private/SagaEngine/Graphics/Frame/FrameResourceAllocator.h
+        Private/SagaEngine/Graphics/Frame/GpuTimingAccumulator.h
         Public/SagaEngine/Graphics/Backend/GraphicsBackend.h
+        Public/SagaEngine/Graphics/Backend/GraphicsGpuTiming.h
         Public/SagaEngine/Graphics/Bindings/GraphicsBindingTypes.h
         Public/SagaEngine/Graphics/Bindings/GraphicsBindingValidation.h
         Public/SagaEngine/Graphics/Commands/GraphicsCommandList.h
@@ -24,6 +26,7 @@ saga_add_runtime_module(RHI
         Private/SagaEngine/Graphics/Backend/NullGraphicsBackendCommands.cpp
         Private/SagaEngine/Graphics/Bindings/GraphicsBindingValidation.cpp
         Private/SagaEngine/Graphics/Commands/GraphicsCommandList.cpp
+        Private/SagaEngine/Graphics/Frame/GpuTimingAccumulator.cpp
 )
 
 saga_add_runtime_module(RHI
@@ -52,6 +55,8 @@ saga_add_runtime_module(RHI
         Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentConstantUploadRing.h
         Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentDeviceFactory.cpp
         Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentDeviceFactory.h
+        Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGpuScopeTimer.cpp
+        Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGpuScopeTimer.h
         Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.cpp
         Private/SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h
 )

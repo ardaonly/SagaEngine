@@ -418,6 +418,11 @@ std::optional<std::string> QtRenderHost::Pick(float x, float y, const ViewportCa
 void QtRenderHost::SetHighlightedEntity(std::string id) { impl_->highlighted = std::move(id); }
 void QtRenderHost::SetPreviewSunEnabled(bool enabled) noexcept { impl_->previewSun = enabled; }
 bool QtRenderHost::PreviewSunEnabled() const noexcept { return impl_->previewSun; }
+SagaEngine::Graphics::GraphicsGpuTimingReport QtRenderHost::GpuTimings() const
+{
+    return impl_->backend ? impl_->backend->GpuPassTimings()
+                          : SagaEngine::Graphics::GraphicsGpuTimingReport{};
+}
 void QtRenderHost::SetOverlayLines(std::vector<TransformGizmoLine> lines)
 { impl_->overlayLines = std::move(lines); }
 void QtRenderHost::DeviceLost()

@@ -77,6 +77,7 @@ saga_add_editor_module(EditorFramework
         Public/SagaEditor/Panels/AssetBrowserPanel.h
         Public/SagaEditor/Panels/ConsolePanel.h
         Public/SagaEditor/Panels/CustomizeWorkspacePanel.h
+        Public/SagaEditor/Panels/GpuTimingsPanel.h
         Public/SagaEditor/Panels/HierarchyPanel.h
         Public/SagaEditor/Panels/IPanel.h
         Public/SagaEditor/Panels/InspectorPanel.h

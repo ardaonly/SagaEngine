@@ -612,6 +612,7 @@ void RenderShadowPass(Impl& impl,
                       std::uint64_t frameSerial)
 {
     SAGA_PROFILE_BLOCK("Render::ShadowPass");
+    const GpuPassTiming timing(impl, "Shadow");
     using namespace Diligent;
     auto& shadow = impl.shadow;
     auto& diag = impl.currentFrameDiagnostics;
@@ -803,6 +804,7 @@ void DrawSceneRecords(Impl& impl,
 void RenderSky(Impl& impl, Diligent::IDeviceContext* ctx, const SceneTarget& target)
 {
     SAGA_PROFILE_BLOCK("Render::SkyPass");
+    const GpuPassTiming timing(impl, "Sky");
     const FullscreenConstantBinding constants[] = {{"FrameCB", impl.frameCB.RawPtr()}};
     FullscreenPipelineDesc desc{};
     desc.name          = "SkyPSO";
@@ -856,8 +858,8 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
                                    const Scene::RenderView& view)
 {
     SAGA_PROFILE_BLOCK("Render::Submit");
-    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Context() ||
-        !m_Impl->frameCB || !m_Impl->runtime->SwapChain())
+    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Context() || !m_Impl->frameCB ||
+        !m_Impl->runtime->SwapChain() || !m_Impl->graphics)
     {
         return;
     }
@@ -964,12 +966,14 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
 
     {
         SAGA_PROFILE_BLOCK("Render::OpaquePass");
+        const GpuPassTiming timing(impl, "Opaque");
         DrawSceneRecords(impl, ctx, list.opaque, target, shadowActive, frameSerial);
     }
     if (env.sky.enabled)
         RenderSky(impl, ctx, target);
     {
         SAGA_PROFILE_BLOCK("Render::TransparentPass");
+        const GpuPassTiming timing(impl, "Transparent");
         DrawSceneRecords(impl, ctx, list.transparent, target, shadowActive, frameSerial);
     }
 

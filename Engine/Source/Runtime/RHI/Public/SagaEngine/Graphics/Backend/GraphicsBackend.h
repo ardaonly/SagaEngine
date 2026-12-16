@@ -4,9 +4,10 @@
 
 #pragma once
 
-#include "SagaEngine/Graphics/Core/GraphicsTypes.h"
+#include "SagaEngine/Graphics/Backend/GraphicsGpuTiming.h"
 #include "SagaEngine/Graphics/Bindings/GraphicsBindingTypes.h"
 #include "SagaEngine/Graphics/Commands/GraphicsCommandList.h"
+#include "SagaEngine/Graphics/Core/GraphicsTypes.h"
 #include "SagaEngine/Graphics/Descs/ResourceDescs.h"
 #include "SagaEngine/Graphics/Handles/GraphicsHandle.h"
 
@@ -14,6 +15,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace SagaEngine::Graphics
 {
@@ -301,6 +304,16 @@ public:
     [[nodiscard]] virtual bool Submit(const GraphicsCommandList& commands) = 0;
     [[nodiscard]] virtual GraphicsSubmitFailure
     GetLastSubmitFailure() const noexcept = 0;
+
+    /// Times GPU work issued straight to the backend rather than through a
+    /// command list, under the same rules as GraphicsCommandList's scopes:
+    /// inside the open frame, outside render passes, not nested. Calls that
+    /// break a rule are ignored.
+    virtual void BeginTimingScope(std::string_view) {}
+    virtual void EndTimingScope() {}
+    /// GPU time per scope and per frame. `supported == false` when the
+    /// backend measures nothing.
+    [[nodiscard]] virtual GraphicsGpuTimingReport GpuTimings() const { return {}; }
 
     [[nodiscard]] virtual RenderBackendStatus GetStatus() const noexcept = 0;
     [[nodiscard]] virtual RenderBackendCapabilities

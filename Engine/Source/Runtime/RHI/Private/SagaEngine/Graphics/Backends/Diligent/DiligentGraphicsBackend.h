@@ -97,6 +97,9 @@ public:
     [[nodiscard]] bool Submit(const GraphicsCommandList& commands) override;
     [[nodiscard]] GraphicsSubmitFailure GetLastSubmitFailure()
         const noexcept override;
+    void BeginTimingScope(std::string_view name) override;
+    void EndTimingScope() override;
+    [[nodiscard]] GraphicsGpuTimingReport GpuTimings() const override;
 
     [[nodiscard]] RenderBackendStatus GetStatus() const noexcept override;
     [[nodiscard]] RenderBackendCapabilities

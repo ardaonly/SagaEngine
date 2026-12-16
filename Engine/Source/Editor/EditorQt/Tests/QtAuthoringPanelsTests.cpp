@@ -7,6 +7,7 @@
 #include "SagaEditor/Panels/HierarchyPanel.h"
 #include "SagaEditor/Panels/InspectorPanel.h"
 #include "SagaEditor/Panels/CodeBoxPanel.h"
+#include "SagaEditor/Panels/GpuTimingsPanel.h"
 #include "SagaEditor/Panels/PackagesPanel.h"
 #include "SagaEditor/Panels/PerformanceTransitionPanel.h"
 #include "SagaEditor/Panels/ProblemsPanel.h"
@@ -877,6 +878,43 @@ TEST(QtAuthoringPanelsTests, PackagesPanelRendersVerifiedPermanentCatalogState)
     readiness.SetMutating(true);
     panel.Refresh();
     EXPECT_FALSE((*enable)->isEnabled());
+    panel.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, GpuTimingsPanelShowsEachPassAndTheFrame)
+{
+    (void)Application();
+    SagaEditor::GpuTimingsPanel panel;
+    EXPECT_EQ(panel.GetPanelId(), "saga.panel.gpu_timings");
+    EXPECT_EQ(panel.GetTitle(), "GPU Timings");
+    auto* summary = panel.Widget()->findChild<QLabel*>("GpuTimingsSummary");
+    auto* table = panel.Widget()->findChild<QTreeWidget*>("GpuTimingsTable");
+    ASSERT_NE(summary, nullptr);
+    ASSERT_NE(table, nullptr);
+    EXPECT_EQ(panel.SummaryText(), "Open a scene in the viewport to measure GPU time.");
+
+    SagaEditor::GpuTimingsSnapshot unsupported;
+    panel.SetSource([&unsupported] { return unsupported; });
+    EXPECT_EQ(panel.SummaryText(),
+              "This GPU cannot time its own work, so there are no timings.");
+    EXPECT_EQ(table->topLevelItemCount(), 0);
+
+    SagaEditor::GpuTimingsSnapshot measured;
+    measured.supported = true;
+    measured.sampledFrames = 30;
+    measured.frameMilliseconds = 4.0;
+    measured.passes = {{"Shadow", 1.0}, {"Opaque", 2.0}, {"ToneMap", 0.5}};
+    panel.SetSource([&measured] { return measured; });
+    EXPECT_EQ(panel.SummaryText(), "Frame 4.00 ms over 30 frames");
+    ASSERT_EQ(table->topLevelItemCount(), 3);
+    EXPECT_EQ(table->topLevelItem(0)->text(0).toStdString(), "Shadow");
+    EXPECT_EQ(table->topLevelItem(1)->text(1).toStdString(), "2.00 ms");
+    EXPECT_EQ(table->topLevelItem(1)->text(2).toStdString(), "50%");
+
+    measured.passes.pop_back();
+    panel.Refresh();
+    EXPECT_EQ(table->topLevelItemCount(), 2);
+    EXPECT_EQ(panel.Shown().passes.size(), 2u);
     panel.OnShutdown();
 }
 

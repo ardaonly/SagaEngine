@@ -5,6 +5,7 @@
 #include "SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackend.h"
 
 #include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentBindingCache.h"
+#include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGpuScopeTimer.h"
 #include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameSlotTracker.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h"
@@ -19,6 +20,7 @@
 
 #include <array>
 #include <optional>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -194,16 +196,26 @@ struct NativeDrawIndexed
     ::Diligent::VALUE_TYPE indexType = ::Diligent::VT_UINT32;
 };
 
-using NativeOp = std::variant<
-    NativeBeginPass,
-    NativeSetPipeline,
-    NativeCommitBindings,
-    NativeSetVertexBuffer,
-    NativeSetIndexBuffer,
-    SetViewportCommand,
-    SetScissorCommand,
-    DrawCommand,
-    NativeDrawIndexed>;
+/// The name points into the submitted list, which outlives the replay.
+struct NativeBeginTiming
+{
+    std::string_view name;
+};
+
+struct NativeEndTiming
+{};
+
+using NativeOp = std::variant<NativeBeginPass,
+                              NativeSetPipeline,
+                              NativeCommitBindings,
+                              NativeSetVertexBuffer,
+                              NativeSetIndexBuffer,
+                              SetViewportCommand,
+                              SetScissorCommand,
+                              DrawCommand,
+                              NativeDrawIndexed,
+                              NativeBeginTiming,
+                              NativeEndTiming>;
 
 [[nodiscard]] ::Diligent::VALUE_TYPE ToNativeIndexType(
     GraphicsIndexFormat format) noexcept
@@ -447,6 +459,14 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                     flushBindings();
                     ops.emplace_back(cmd);
                 }
+                else if constexpr (std::is_same_v<T, BeginTimingScopeCommand>)
+                {
+                    ops.emplace_back(NativeBeginTiming{commands.TimingScopeName(cmd)});
+                }
+                else if constexpr (std::is_same_v<T, EndTimingScopeCommand>)
+                {
+                    ops.emplace_back(NativeEndTiming{});
+                }
                 else
                 {
                     ops.emplace_back(cmd);
@@ -578,6 +598,14 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                         static_cast<::Diligent::Uint32>(native.args.baseVertex);
                     attribs.FirstInstanceLocation = native.args.firstInstance;
                     ctx->DrawIndexed(attribs);
+                }
+                else if constexpr (std::is_same_v<T, NativeBeginTiming>)
+                {
+                    m_Runtime->GpuScopeTimer().BeginScope(native.name);
+                }
+                else if constexpr (std::is_same_v<T, NativeEndTiming>)
+                {
+                    m_Runtime->GpuScopeTimer().EndScope();
                 }
             },
             op);

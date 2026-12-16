@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <type_traits>
+#include <variant>
 
 namespace SagaEngine::Graphics
 {
@@ -18,9 +19,11 @@ void GraphicsCommandList::Reset() noexcept
     m_commands.clear();
     m_passes.clear();
     m_constantBytes.clear();
+    m_timingScopeNames.clear();
     m_diagnostics = {};
     m_closed = false;
     m_passOpen = false;
+    m_timingScopeOpen = false;
     m_pipelineSet = false;
     m_indexBufferSet = false;
 }
@@ -240,6 +243,59 @@ bool GraphicsCommandList::DrawIndexed(const GraphicsDrawIndexedArgs& args)
     return true;
 }
 
+bool GraphicsCommandList::BeginTimingScope(std::string_view name)
+{
+    if (!RequireOpen())
+    {
+        return false;
+    }
+    if (m_passOpen)
+    {
+        return Reject(GraphicsCommandError::TimingScopeInRenderPass);
+    }
+    if (m_timingScopeOpen)
+    {
+        return Reject(GraphicsCommandError::TimingScopeAlreadyOpen);
+    }
+    if (name.empty())
+    {
+        return Reject(GraphicsCommandError::InvalidTimingScope);
+    }
+    const auto nameIndex = static_cast<std::uint32_t>(m_timingScopeNames.size());
+    m_timingScopeNames.emplace_back(name);
+    m_commands.emplace_back(BeginTimingScopeCommand{nameIndex});
+    m_timingScopeOpen = true;
+    ++m_diagnostics.timingScopeCount;
+    return true;
+}
+
+bool GraphicsCommandList::EndTimingScope()
+{
+    if (!RequireOpen())
+    {
+        return false;
+    }
+    if (m_passOpen)
+    {
+        return Reject(GraphicsCommandError::TimingScopeInRenderPass);
+    }
+    if (!m_timingScopeOpen)
+    {
+        return Reject(GraphicsCommandError::TimingScopeNotOpen);
+    }
+    m_timingScopeOpen = false;
+    // A scope with nothing in it has nothing to time, so it leaves no trace.
+    if (!m_commands.empty() && std::holds_alternative<BeginTimingScopeCommand>(m_commands.back()))
+    {
+        m_commands.pop_back();
+        m_timingScopeNames.pop_back();
+        --m_diagnostics.timingScopeCount;
+        return true;
+    }
+    m_commands.emplace_back(EndTimingScopeCommand{});
+    return true;
+}
+
 bool GraphicsCommandList::Close()
 {
     if (!RequireOpen())
@@ -249,6 +305,10 @@ bool GraphicsCommandList::Close()
     if (m_passOpen)
     {
         return Reject(GraphicsCommandError::RenderPassStillOpen);
+    }
+    if (m_timingScopeOpen)
+    {
+        return Reject(GraphicsCommandError::TimingScopeStillOpen);
     }
     m_closed = true;
     return true;
@@ -264,6 +324,11 @@ bool GraphicsCommandList::IsRenderPassOpen() const noexcept
     return m_passOpen;
 }
 
+bool GraphicsCommandList::IsTimingScopeOpen() const noexcept
+{
+    return m_timingScopeOpen;
+}
+
 std::span<const GraphicsCommand> GraphicsCommandList::Commands()
     const noexcept
 {
@@ -274,6 +339,16 @@ std::span<const GraphicsRenderPassDesc> GraphicsCommandList::RenderPasses()
     const noexcept
 {
     return m_passes;
+}
+
+std::string_view GraphicsCommandList::TimingScopeName(
+    const BeginTimingScopeCommand& command) const noexcept
+{
+    if (command.nameIndex >= m_timingScopeNames.size())
+    {
+        return {};
+    }
+    return m_timingScopeNames[command.nameIndex];
 }
 
 std::span<const std::byte> GraphicsCommandList::ConstantBytes(

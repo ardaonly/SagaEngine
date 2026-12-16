@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include "SagaEngine/Graphics/Backend/GraphicsGpuTiming.h"
 #include "SagaEngine/Render/Quality/RenderQualitySettings.h"
 #include "SagaEngine/Render/Scene/Camera.h"
 #include "SagaEngine/Render/Scene/RenderView.h"
@@ -144,6 +145,16 @@ public:
     /// Requested and applied settings. `supported == false` means this
     /// backend ignores quality settings.
     [[nodiscard]] virtual Quality::RenderQualityReport QualityReport() const { return {}; }
+
+    // ── GPU timings ──────────────────────────────────────────────
+
+    /// GPU milliseconds per pass and per frame, averaged over about half a
+    /// second and a few frames behind. `supported == false` means this
+    /// backend measures nothing.
+    [[nodiscard]] virtual ::SagaEngine::Graphics::GraphicsGpuTimingReport GpuPassTimings() const
+    {
+        return {};
+    }
 
     // ── Per-frame submission ─────────────────────────────────────
 

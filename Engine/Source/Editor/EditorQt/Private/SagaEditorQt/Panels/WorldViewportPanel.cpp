@@ -206,6 +206,8 @@ public:
         RequestFrame();
     }
     bool PreviewSun() const noexcept { return host.PreviewSunEnabled(); }
+    SagaEngine::Graphics::GraphicsGpuTimingReport GpuTimings() const
+    { return host.GpuTimings(); }
 
     void BindWorkspace(EditorDocumentWorkspace* value)
     {
@@ -654,4 +656,16 @@ void WorldViewportPanel::SetPreviewSunEnabled(bool enabled)
 { m_impl->surface->SetPreviewSun(enabled); }
 bool WorldViewportPanel::PreviewSunEnabled() const noexcept
 { return m_impl->surface->PreviewSun(); }
+GpuTimingsSnapshot WorldViewportPanel::GpuTimings() const
+{
+    const auto report = m_impl->surface->GpuTimings();
+    GpuTimingsSnapshot snapshot;
+    snapshot.supported = report.supported;
+    snapshot.sampledFrames = report.sampledFrames;
+    snapshot.frameMilliseconds = report.frameMilliseconds;
+    snapshot.passes.reserve(report.scopes.size());
+    for (const auto& scope : report.scopes)
+        snapshot.passes.push_back({scope.name, scope.milliseconds});
+    return snapshot;
+}
 } // namespace SagaEditor

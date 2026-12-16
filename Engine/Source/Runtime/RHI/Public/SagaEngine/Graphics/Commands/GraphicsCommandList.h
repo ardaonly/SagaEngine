@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 #include <vector>
@@ -161,18 +163,29 @@ struct DrawIndexedCommand
     GraphicsDrawIndexedArgs args{};
 };
 
-using GraphicsCommand = std::variant<
-    BeginRenderPassCommand,
-    EndRenderPassCommand,
-    SetPipelineCommand,
-    SetBindingSetCommand,
-    SetConstantsCommand,
-    SetVertexBufferCommand,
-    SetIndexBufferCommand,
-    SetViewportCommand,
-    SetScissorCommand,
-    DrawCommand,
-    DrawIndexedCommand>;
+/// Starts a timed scope. The name lives in the list; read it with
+/// GraphicsCommandList::TimingScopeName.
+struct BeginTimingScopeCommand
+{
+    std::uint32_t nameIndex = 0;
+};
+
+struct EndTimingScopeCommand
+{};
+
+using GraphicsCommand = std::variant<BeginRenderPassCommand,
+                                     EndRenderPassCommand,
+                                     SetPipelineCommand,
+                                     SetBindingSetCommand,
+                                     SetConstantsCommand,
+                                     SetVertexBufferCommand,
+                                     SetIndexBufferCommand,
+                                     SetViewportCommand,
+                                     SetScissorCommand,
+                                     DrawCommand,
+                                     DrawIndexedCommand,
+                                     BeginTimingScopeCommand,
+                                     EndTimingScopeCommand>;
 
 enum class GraphicsCommandError : std::uint8_t
 {
@@ -188,6 +201,11 @@ enum class GraphicsCommandError : std::uint8_t
     VertexSlotOutOfRange,
     EmptyDraw,
     InvalidConstants,
+    TimingScopeInRenderPass,
+    TimingScopeAlreadyOpen,
+    TimingScopeNotOpen,
+    TimingScopeStillOpen,
+    InvalidTimingScope,
 };
 
 struct GraphicsCommandListDiagnostics
@@ -199,6 +217,7 @@ struct GraphicsCommandListDiagnostics
     std::uint32_t indexedDrawCount = 0;
     std::uint32_t constantUpdateCount = 0;
     std::uint64_t constantBytes = 0;
+    std::uint32_t timingScopeCount = 0;
 };
 
 /// Records draw work for one frame without touching a GPU. A backend replays a
@@ -250,16 +269,28 @@ public:
     [[nodiscard]] bool Draw(const GraphicsDrawArgs& args);
     [[nodiscard]] bool DrawIndexed(const GraphicsDrawIndexedArgs& args);
 
-    /// Ends recording. Fails while a render pass is still open.
+    /// Opens a timed scope: the backend measures the GPU time of everything
+    /// recorded until EndTimingScope and reports it under `name`. Scopes sit
+    /// outside render passes and do not nest. The name must not be empty.
+    /// A scope closed with nothing recorded in it is dropped.
+    [[nodiscard]] bool BeginTimingScope(std::string_view name);
+    [[nodiscard]] bool EndTimingScope();
+
+    /// Ends recording. Fails while a render pass or a timed scope is still
+    /// open.
     [[nodiscard]] bool Close();
 
     [[nodiscard]] bool IsClosed() const noexcept;
     [[nodiscard]] bool IsRenderPassOpen() const noexcept;
+    [[nodiscard]] bool IsTimingScopeOpen() const noexcept;
     [[nodiscard]] std::span<const GraphicsCommand> Commands() const noexcept;
     [[nodiscard]] std::span<const GraphicsRenderPassDesc> RenderPasses()
         const noexcept;
     [[nodiscard]] std::span<const std::byte> ConstantBytes(
         const SetConstantsCommand& command) const noexcept;
+    /// Empty for a command that did not come from this list.
+    [[nodiscard]] std::string_view TimingScopeName(
+        const BeginTimingScopeCommand& command) const noexcept;
     [[nodiscard]] GraphicsCommandListDiagnostics Diagnostics() const noexcept;
 
 private:
@@ -270,9 +301,11 @@ private:
     std::vector<GraphicsCommand> m_commands;
     std::vector<GraphicsRenderPassDesc> m_passes;
     std::vector<std::byte> m_constantBytes;
+    std::vector<std::string> m_timingScopeNames;
     GraphicsCommandListDiagnostics m_diagnostics{};
     bool m_closed = false;
     bool m_passOpen = false;
+    bool m_timingScopeOpen = false;
     bool m_pipelineSet = false;
     bool m_indexBufferSet = false;
 };

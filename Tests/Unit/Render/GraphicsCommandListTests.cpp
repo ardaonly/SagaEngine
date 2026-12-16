@@ -197,6 +197,87 @@ TEST(GraphicsCommandList, CloseNeedsEveryPassEndedAndLocksTheList)
     EXPECT_EQ(list.Diagnostics().rejectedCommandCount, 0u);
 }
 
+TEST(GraphicsCommandList, TimingScopesWrapPassesAndKeepTheirNames)
+{
+    Graphics::GraphicsCommandList list;
+    ASSERT_TRUE(list.BeginTimingScope("Opaque"));
+    EXPECT_TRUE(list.IsTimingScopeOpen());
+    ASSERT_TRUE(list.BeginRenderPass(ColorPass(Graphics::SwapchainTextureHandle())));
+    ASSERT_TRUE(list.EndRenderPass());
+    ASSERT_TRUE(list.EndTimingScope());
+    EXPECT_FALSE(list.IsTimingScopeOpen());
+    ASSERT_TRUE(list.Close());
+
+    const auto commands = list.Commands();
+    ASSERT_EQ(commands.size(), 4u);
+    const auto* begin = std::get_if<Graphics::BeginTimingScopeCommand>(&commands.front());
+    ASSERT_NE(begin, nullptr);
+    EXPECT_EQ(list.TimingScopeName(*begin), "Opaque");
+    EXPECT_TRUE(std::holds_alternative<Graphics::EndTimingScopeCommand>(commands.back()));
+    EXPECT_EQ(list.Diagnostics().timingScopeCount, 1u);
+    EXPECT_EQ(list.Diagnostics().rejectedCommandCount, 0u);
+
+    Graphics::BeginTimingScopeCommand foreign{99u};
+    EXPECT_TRUE(list.TimingScopeName(foreign).empty());
+}
+
+TEST(GraphicsCommandList, TimingScopesStayOutsidePassesAndDoNotNest)
+{
+    Graphics::GraphicsCommandList list;
+    EXPECT_FALSE(list.EndTimingScope());
+    EXPECT_EQ(list.Diagnostics().lastError, Graphics::GraphicsCommandError::TimingScopeNotOpen);
+    EXPECT_FALSE(list.BeginTimingScope(""));
+    EXPECT_EQ(list.Diagnostics().lastError, Graphics::GraphicsCommandError::InvalidTimingScope);
+
+    ASSERT_TRUE(list.BeginRenderPass(ColorPass(Graphics::SwapchainTextureHandle())));
+    EXPECT_FALSE(list.BeginTimingScope("Inside"));
+    EXPECT_EQ(list.Diagnostics().lastError,
+              Graphics::GraphicsCommandError::TimingScopeInRenderPass);
+    ASSERT_TRUE(list.EndRenderPass());
+
+    ASSERT_TRUE(list.BeginTimingScope("Outer"));
+    EXPECT_FALSE(list.BeginTimingScope("Inner"));
+    EXPECT_EQ(list.Diagnostics().lastError, Graphics::GraphicsCommandError::TimingScopeAlreadyOpen);
+    ASSERT_TRUE(list.BeginRenderPass(ColorPass(Graphics::SwapchainTextureHandle())));
+    EXPECT_FALSE(list.EndTimingScope());
+    ASSERT_TRUE(list.EndRenderPass());
+
+    EXPECT_FALSE(list.Close());
+    EXPECT_EQ(list.Diagnostics().lastError, Graphics::GraphicsCommandError::TimingScopeStillOpen);
+    ASSERT_TRUE(list.EndTimingScope());
+    EXPECT_TRUE(list.Close());
+
+    list.Reset();
+    EXPECT_FALSE(list.IsTimingScopeOpen());
+    EXPECT_EQ(list.Diagnostics().timingScopeCount, 0u);
+}
+
+TEST(GraphicsCommandList, AnEmptyTimingScopeLeavesNoCommands)
+{
+    Graphics::GraphicsCommandList list;
+    ASSERT_TRUE(list.BeginTimingScope("Nothing"));
+    ASSERT_TRUE(list.EndTimingScope());
+    EXPECT_TRUE(list.Commands().empty());
+    EXPECT_EQ(list.Diagnostics().timingScopeCount, 0u);
+    EXPECT_TRUE(list.Close());
+}
+
+TEST(GraphicsCommandList, NullBackendAcceptsTimedListsAndMeasuresNothing)
+{
+    auto backend = InitializedNullBackend();
+    Graphics::GraphicsCommandList list;
+    ASSERT_TRUE(list.BeginTimingScope("Frame"));
+    ASSERT_TRUE(list.BeginRenderPass(ColorPass(Graphics::SwapchainTextureHandle())));
+    ASSERT_TRUE(list.EndRenderPass());
+    ASSERT_TRUE(list.EndTimingScope());
+    ASSERT_TRUE(list.Close());
+
+    backend.BeginFrame();
+    EXPECT_TRUE(backend.Submit(list));
+    backend.EndFrame();
+    EXPECT_FALSE(backend.GpuTimings().supported);
+}
+
 TEST(GraphicsCommandList, SwapchainHandleNeverCollidesWithRegistryHandles)
 {
     const auto swapchain = Graphics::SwapchainTextureHandle();

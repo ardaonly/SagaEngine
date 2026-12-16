@@ -138,6 +138,9 @@ public:
     void SetQualitySettings(const Quality::RenderQualitySettings& settings) override;
     [[nodiscard]] Quality::RenderQualityReport QualityReport() const override;
 
+    // ── IRenderBackend: GPU timings ─────────────────────────────
+    [[nodiscard]] ::SagaEngine::Graphics::GraphicsGpuTimingReport GpuPassTimings() const override;
+
     // ── Overlay rendering ──────────────────────────────────────
 
     [[nodiscard]] bool InitOverlayRendering();

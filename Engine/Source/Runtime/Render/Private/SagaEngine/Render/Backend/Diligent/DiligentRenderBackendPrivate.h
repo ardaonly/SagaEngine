@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -307,6 +308,24 @@ struct DiligentBackendState
 
 struct DiligentRenderBackend::Impl : DiligentBackendState
 {
+};
+
+/// Times one pass recorded straight on Diligent for as long as it lives, as a
+/// GPU timing scope named `name`. Render graph passes are timed by the graph.
+class GpuPassTiming final
+{
+public:
+    GpuPassTiming(DiligentBackendState& impl, std::string_view name) : m_Graphics(*impl.graphics)
+    {
+        m_Graphics.BeginTimingScope(name);
+    }
+    ~GpuPassTiming() { m_Graphics.EndTimingScope(); }
+
+    GpuPassTiming(const GpuPassTiming&) = delete;
+    GpuPassTiming& operator=(const GpuPassTiming&) = delete;
+
+private:
+    GfxDiligent::DiligentGraphicsBackend& m_Graphics;
 };
 
 // ─── Shared helpers (DiligentSceneShaders.cpp) ─────────────────────────

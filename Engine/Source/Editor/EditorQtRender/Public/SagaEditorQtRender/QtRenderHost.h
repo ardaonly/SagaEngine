@@ -95,6 +95,9 @@ public:
     /// On by default.
     void SetPreviewSunEnabled(bool enabled) noexcept;
     [[nodiscard]] bool PreviewSunEnabled() const noexcept;
+    /// GPU milliseconds per pass and per frame from the render backend, a
+    /// few frames behind. Empty and unsupported without a backend.
+    [[nodiscard]] SagaEngine::Graphics::GraphicsGpuTimingReport GpuTimings() const;
     /// Lines drawn over the scene on every frame, in surface pixels, such as
     /// the transform gizmo. An empty list draws nothing.
     void SetOverlayLines(std::vector<TransformGizmoLine> lines);

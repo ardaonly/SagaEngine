@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file ProfileZones.cpp
-/// @brief Where SAGA_PROFILE_* zones go: Tracy when built with it, else Profiler.
+/// @brief Where SAGA_PROFILE_* zones and GPU spans go: Tracy when built with
+///        it, else Profiler (zones) and nowhere (GPU spans).
 
+#include "SagaEngine/Core/Profiling/GpuProfileTimeline.h"
 #include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 
@@ -71,6 +74,72 @@ void MarkProfileFrame() noexcept
 
 } // namespace Detail
 
+namespace
+{
+
+// Tracy numbers GPU contexts with one byte.
+std::atomic<std::uint32_t> g_nextGpuContext{0};
+
+} // namespace
+
+void GpuProfileTimeline::Calibrate(std::string_view name,
+                                   std::uint64_t gpuTicks,
+                                   std::uint64_t ticksPerSecond) noexcept
+{
+    if (m_calibrated || ticksPerSecond == 0u)
+        return;
+    const auto context = g_nextGpuContext.fetch_add(1, std::memory_order_relaxed);
+    if (context > 0xFFu)
+        return;
+    m_context = static_cast<std::uint8_t>(context);
+
+    // Tracy pairs this GPU time with the CPU time of the call. With
+    // TRACY_ON_DEMAND it replays both when a viewer connects.
+    ___tracy_gpu_new_context_data data{};
+    data.gpuTime = static_cast<int64_t>(gpuTicks);
+    data.period = static_cast<float>(1.0e9 / static_cast<double>(ticksPerSecond));
+    data.context = m_context;
+    data.flags = 0;
+    data.type = 7; // GpuContextType::Custom
+    ___tracy_emit_gpu_new_context(data);
+    if (!name.empty())
+        ___tracy_emit_gpu_context_name(
+            {m_context, name.data(), static_cast<uint16_t>(name.size())});
+    m_calibrated = true;
+}
+
+void GpuProfileTimeline::Publish(std::span<const GpuProfileSpan> spans) noexcept
+{
+    if (!m_calibrated)
+        return;
+#ifdef TRACY_ON_DEMAND
+    if (!___tracy_connected())
+        return;
+#endif
+    // Each span is sent whole: its begin and end with both GPU times. The
+    // query ids only pair a zone with its times inside this burst.
+    for (const auto& span : spans)
+    {
+        if (span.endTicks < span.beginTicks)
+            continue;
+        static constexpr char kFile[] = "GPU";
+        const uint64_t location = ___tracy_alloc_srcloc_name(0,
+                                                             kFile,
+                                                             sizeof(kFile) - 1,
+                                                             kFile,
+                                                             sizeof(kFile) - 1,
+                                                             span.name.data(),
+                                                             span.name.size(),
+                                                             0);
+        const uint16_t beginQuery = m_nextQuery++;
+        const uint16_t endQuery = m_nextQuery++;
+        ___tracy_emit_gpu_zone_begin_alloc({location, beginQuery, m_context});
+        ___tracy_emit_gpu_time({static_cast<int64_t>(span.beginTicks), beginQuery, m_context});
+        ___tracy_emit_gpu_zone_end({endQuery, m_context});
+        ___tracy_emit_gpu_time({static_cast<int64_t>(span.endTicks), endQuery, m_context});
+    }
+}
+
 #else // in-house Profiler
 
 bool ProfileZonesUseTracy() noexcept
@@ -100,6 +169,12 @@ void MarkProfileFrame() noexcept
 }
 
 } // namespace Detail
+
+// The in-house Profiler has no GPU view; GPU time still reaches the editor
+// through the graphics backend's own report.
+void GpuProfileTimeline::Calibrate(std::string_view, std::uint64_t, std::uint64_t) noexcept {}
+
+void GpuProfileTimeline::Publish(std::span<const GpuProfileSpan>) noexcept {}
 
 #endif // TRACY_ENABLE
 

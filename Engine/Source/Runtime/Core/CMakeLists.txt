@@ -35,6 +35,7 @@ saga_add_runtime_module(Core
         Public/SagaEngine/Core/Platform/ErrorText.h
         Public/SagaEngine/Core/Platform/ProcessPaths.h
         Public/SagaEngine/Core/Platform/ProductProcess.h
+        Public/SagaEngine/Core/Profiling/GpuProfileTimeline.h
         Public/SagaEngine/Core/Profiling/Profiler.h
         Public/SagaEngine/Core/Profiling/ProfilerMacros.h
         Public/SagaEngine/Core/Subsystem/ISubsystem.h

@@ -41,6 +41,7 @@
 #include "SagaEditor/Panels/PerformanceTransitionPanel.h"
 #include "SagaEditor/Panels/CodeBoxPanel.h"
 #include "SagaEditor/Panels/ConsolePanel.h"
+#include "SagaEditor/Panels/GpuTimingsPanel.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 
@@ -462,6 +463,7 @@ void EditorShell::RegisterPanel(std::unique_ptr<IPanel> panel, UIDockArea area)
         if (id == "saga.panel.performance_transition")
             return "saga.command.view.performance_transition";
         if (id == "saga.panel.console") return "saga.command.view.console";
+        if (id == "saga.panel.gpu_timings") return "saga.command.view.gpu_timings";
         if (id == "saga.panel.customize_workspace")
             return "saga.command.view.customize_workspace";
         return {};
@@ -564,6 +566,7 @@ void EditorShell::RegisterDefaultPanels()
     viewport->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     viewport->SetSelectionManager(&m_host->GetSelectionManager());
     viewport->SetUndoRedoStack(&m_host->GetUndoRedoStack());
+    auto* viewportPanel = viewport.get();
     RegisterPanel(std::move(viewport), UIDockArea::Center);
     auto inspector = std::make_unique<InspectorPanel>();
     inspector->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
@@ -623,6 +626,11 @@ void EditorShell::RegisterDefaultPanels()
     auto console = std::make_unique<ConsolePanel>();
     auto* consolePanel = console.get();
     RegisterPanel(std::move(console), UIDockArea::Bottom);
+    // The viewport outlives the panel: both are owned here and the viewport
+    // was registered first.
+    auto gpuTimings = std::make_unique<GpuTimingsPanel>();
+    gpuTimings->SetSource([viewportPanel] { return viewportPanel->GpuTimings(); });
+    RegisterPanel(std::move(gpuTimings), UIDockArea::Bottom);
     // The console keeps a running record of what the status bar only shows
     // for a moment: every editor notification, oldest first.
     for (const EditorNotification& past : m_host->GetEditorNotificationCenter().Recent())
@@ -1281,6 +1289,7 @@ void EditorShell::BuildDefaultLayout()
         { "Packages",        "saga.command.view.packages",      "",             false },
         { "Gameplay Performance", "saga.command.view.performance_transition", "", false },
         { "Console",         "saga.command.view.console",       "",             false },
+        { "GPU Timings",     "saga.command.view.gpu_timings",   "",             false },
         { "", "", "", true },
         { "Preview Sun",     "saga.command.viewport.preview_sun", "",           false },
         { "", "", "", true },

@@ -5,6 +5,8 @@
 #include "SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackend.h"
 
 #include "SagaEngine/Graphics/Backend/GraphicsRenderBackendMapping.h"
+#include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGpuScopeTimer.h"
+#include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
 
 namespace SagaEngine::Graphics::Backends::Diligent
 {
@@ -46,6 +48,31 @@ void DiligentGraphicsBackend::EndFrame()
         m_Runtime->PresentActiveFrame();
         m_LastStatus = GetStatus();
     }
+}
+
+void DiligentGraphicsBackend::BeginTimingScope(std::string_view name)
+{
+    if (!m_Headless && m_Runtime)
+    {
+        m_Runtime->GpuScopeTimer().BeginScope(name);
+    }
+}
+
+void DiligentGraphicsBackend::EndTimingScope()
+{
+    if (!m_Headless && m_Runtime)
+    {
+        m_Runtime->GpuScopeTimer().EndScope();
+    }
+}
+
+GraphicsGpuTimingReport DiligentGraphicsBackend::GpuTimings() const
+{
+    if (m_Headless || !m_Runtime)
+    {
+        return {};
+    }
+    return m_Runtime->GpuScopeTimer().Report();
 }
 
 RenderBackendStatus DiligentGraphicsBackend::GetStatus() const noexcept

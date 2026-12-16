@@ -81,6 +81,15 @@ Diligent::SwapChainDesc MakeSwapChainDesc(const SwapchainDesc& desc)
     return out;
 }
 
+// ─── Optional device features ────────────────────────────────────────
+
+/// Asks for what Saga uses when the device has it and runs without it when
+/// not: GPU timestamps for the per-pass GPU timings.
+void RequestOptionalFeatures(Diligent::EngineCreateInfo& ci)
+{
+    ci.Features.TimestampQueries = Diligent::DEVICE_FEATURE_STATE_OPTIONAL;
+}
+
 #if PLATFORM_WIN32 || defined(_WIN32)
 Diligent::Win32NativeWindow AsWin32NativeWindow(void* nativeWindow)
 {
@@ -146,6 +155,7 @@ bool InitD3D12(
     if (!factory) return false;
     Diligent::EngineD3D12CreateInfo ci;
     ci.EnableValidation = cfg.enableValidation;
+    RequestOptionalFeatures(ci);
     factory->CreateDeviceAndContextsD3D12(ci, &outDevice, &outContext);
     if (!outDevice || !outContext) return false;
     const auto scDesc = MakeSwapChainDesc(desc);
@@ -180,6 +190,7 @@ bool InitVulkan(
     if (!factory) return false;
     Diligent::EngineVkCreateInfo ci;
     ci.EnableValidation = cfg.enableValidation;
+    RequestOptionalFeatures(ci);
     factory->CreateDeviceAndContextsVk(ci, &outDevice, &outContext);
     if (!outDevice || !outContext) return false;
     const auto scDesc = MakeSwapChainDesc(desc);
@@ -223,6 +234,7 @@ bool InitD3D11(
     if (!factory) return false;
     Diligent::EngineD3D11CreateInfo ci;
     ci.EnableValidation = cfg.enableValidation;
+    RequestOptionalFeatures(ci);
     factory->CreateDeviceAndContextsD3D11(ci, &outDevice, &outContext);
     if (!outDevice || !outContext) return false;
     const auto scDesc = MakeSwapChainDesc(desc);
@@ -257,6 +269,7 @@ bool InitOpenGL(
     if (!factory) return false;
     const auto scDesc = MakeSwapChainDesc(desc);
     Diligent::EngineGLCreateInfo ci;
+    RequestOptionalFeatures(ci);
 #   if PLATFORM_WIN32 || defined(_WIN32)
     ci.Window = AsWin32NativeWindow(desc.nativeWindow);
 #   elif defined(__linux__)

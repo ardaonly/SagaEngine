@@ -258,6 +258,12 @@ Quality::RenderQualityReport DiligentRenderBackend::QualityReport() const
     return m_Impl->quality;
 }
 
+::SagaEngine::Graphics::GraphicsGpuTimingReport DiligentRenderBackend::GpuPassTimings() const
+{
+    return m_Impl && m_Impl->graphics ? m_Impl->graphics->GpuTimings()
+                                      : ::SagaEngine::Graphics::GraphicsGpuTimingReport{};
+}
+
 // ─── Resource upload ─────────────────────────────────────────────────
 
 GraphicsBackendAPI DiligentRenderBackend::SelectedAPI() const noexcept

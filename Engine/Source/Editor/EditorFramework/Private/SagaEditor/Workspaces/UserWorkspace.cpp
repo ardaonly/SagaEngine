@@ -123,7 +123,8 @@ const std::vector<std::string>& ProductPanelIds()
         "saga.panel.hierarchy", "saga.panel.viewport", "saga.panel.inspector",
         "saga.panel.assetbrowser", "saga.panel.code_box", "saga.panel.problems",
         "saga.panel.packages", "saga.panel.performance_transition",
-        "saga.panel.console", "saga.panel.customize_workspace"};
+        "saga.panel.console", "saga.panel.gpu_timings",
+        "saga.panel.customize_workspace"};
     return ids;
 }
 } // namespace

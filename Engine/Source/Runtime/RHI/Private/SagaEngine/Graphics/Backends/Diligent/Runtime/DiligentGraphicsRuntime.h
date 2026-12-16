@@ -47,6 +47,8 @@ class DiligentNativeResourceOwner;
 namespace SagaEngine::Graphics::Backends::Diligent::Runtime
 {
 
+class DiligentGpuScopeTimer;
+
 namespace RenderBackend = ::SagaEngine::Render::Backend;
 
 struct FrameToken
@@ -146,6 +148,9 @@ public:
         noexcept;
     [[nodiscard]] const RenderBackend::DiligentFrameSlotTracker& FrameSlots()
         const noexcept;
+    /// GPU timestamps around frames and timing scopes.
+    [[nodiscard]] DiligentGpuScopeTimer& GpuScopeTimer() noexcept;
+    [[nodiscard]] const DiligentGpuScopeTimer& GpuScopeTimer() const noexcept;
     [[nodiscard]] DiligentBindingCache& BindingCache() noexcept;
     [[nodiscard]] const DiligentBindingCache& BindingCache() const noexcept;
     [[nodiscard]] DiligentFallbackResources& FallbackResources() noexcept;

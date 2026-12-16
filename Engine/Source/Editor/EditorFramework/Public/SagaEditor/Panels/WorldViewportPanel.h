@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "SagaEditor/Panels/GpuTimingsPanel.h"
 #include "SagaEditor/Panels/IPanel.h"
 #include <cstdint>
 #include <memory>
@@ -56,6 +57,10 @@ public:
     /// It is never saved into the scene. On by default.
     void SetPreviewSunEnabled(bool enabled);
     [[nodiscard]] bool PreviewSunEnabled() const noexcept;
+
+    // ─── GPU timings ──────────────────────────────────────────────────────────
+    /// What the viewport's renderer measured on the GPU, a few frames behind.
+    [[nodiscard]] GpuTimingsSnapshot GpuTimings() const;
 
 private:
     struct Impl;

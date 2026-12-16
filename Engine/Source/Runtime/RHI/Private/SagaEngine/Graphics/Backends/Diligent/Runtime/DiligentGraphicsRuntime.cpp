@@ -6,6 +6,7 @@
 
 #include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentBindingCache.h"
 #include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentDeviceFactory.h"
+#include "SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGpuScopeTimer.h"
 #include "SagaEngine/Graphics/Backends/Diligent/DiligentFallbackResources.h"
 #include "SagaEngine/Core/Log/LogCategories.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentFrameSlotTracker.h"
@@ -49,6 +50,7 @@ struct DiligentGraphicsRuntime::NativeState
     RenderBackend::DiligentNativeResourceOwner nativeResources;
     RenderBackend::DiligentGpuTimeline gpuTimeline;
     RenderBackend::DiligentFrameSlotTracker frameSlots;
+    DiligentGpuScopeTimer gpuScopeTimer;
     ::SagaEngine::Graphics::Backends::Diligent::DiligentBindingCache
         bindingCache;
     ::SagaEngine::Graphics::Backends::Diligent::DiligentFallbackResources
@@ -127,6 +129,10 @@ bool DiligentGraphicsRuntime::Initialize(
         frameSlotCount,
         m_native->device->GetAdapterInfo().Buffer
             .ConstantBufferOffsetAlignment);
+    if (!m_native->gpuScopeTimer.Initialize(m_native->device.RawPtr(), m_native->context.RawPtr()))
+    {
+        LOG_CAT_INFO(Render, "GPU timestamps unavailable; GPU timings are off");
+    }
     return true;
 }
 
@@ -139,6 +145,7 @@ void DiligentGraphicsRuntime::Shutdown()
 
     m_native->gpuTimeline.ShutdownAndDrain();
     RetireCompleted(m_native->gpuTimeline.LastCompletedSerial());
+    m_native->gpuScopeTimer.Shutdown();
     ::SagaEngine::Graphics::Backends::Diligent::DiligentNativeBindingDiagnostics
         shutdownDiagnostics{};
     m_native->fallbackResources.Release(
@@ -204,6 +211,9 @@ void DiligentGraphicsRuntime::PresentActiveFrame()
         return;
     }
 
+    // The frame's last timestamp goes in before the fence, so the fence
+    // also tells when the frame's timings can be read.
+    m_native->gpuScopeTimer.EndFrame();
     const auto activeFrameSerial = m_native->frameSlots.ActiveFrameSerial();
     if (activeFrameSerial != 0u)
     {
@@ -260,6 +270,7 @@ GraphicsFrameContext DiligentGraphicsRuntime::BeginFrame(
     m_lastToken = token;
 
     m_constants.BeginFrame(token.frameSlot);
+    m_native->gpuScopeTimer.BeginFrame();
     return {token, &m_constants};
 }
 
@@ -379,6 +390,16 @@ const RenderBackend::DiligentFrameSlotTracker&
 DiligentGraphicsRuntime::FrameSlots() const noexcept
 {
     return m_native->frameSlots;
+}
+
+DiligentGpuScopeTimer& DiligentGraphicsRuntime::GpuScopeTimer() noexcept
+{
+    return m_native->gpuScopeTimer;
+}
+
+const DiligentGpuScopeTimer& DiligentGraphicsRuntime::GpuScopeTimer() const noexcept
+{
+    return m_native->gpuScopeTimer;
 }
 
 ::SagaEngine::Graphics::Backends::Diligent::DiligentBindingCache&

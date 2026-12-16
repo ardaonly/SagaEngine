@@ -213,6 +213,11 @@ void RenderGraph::Execute(Graphics::GraphicsCommandList& commands,
         if (pass->execute)
         {
             SAGA_PROFILE_DYNAMIC_BLOCK(pass->debugName.c_str());
+            // Every named pass is a GPU timing scope, so a pass shows up in
+            // the GPU timings by being in the graph.
+            const bool timed = !pass->debugName.empty() && !commands.IsRenderPassOpen() &&
+                               !commands.IsTimingScopeOpen() &&
+                               commands.BeginTimingScope(pass->debugName);
             RGPassContext context(
                 pass->debugName,
                 m_lastExecutionSnapshot.executedPassCount,
@@ -222,6 +227,12 @@ void RenderGraph::Execute(Graphics::GraphicsCommandList& commands,
                 resources,
                 m_lastExecutionSnapshot.rejectedResourceAccessCount);
             pass->execute(context);
+            // A pass that left its render pass open has already broken the
+            // frame; its scope stays open and Close reports the real error.
+            if (timed && !commands.IsRenderPassOpen())
+            {
+                (void)commands.EndTimingScope();
+            }
         }
         m_lastExecutionSnapshot.passOrder.push_back(pass->debugName);
         ++m_lastExecutionSnapshot.executedPassCount;
