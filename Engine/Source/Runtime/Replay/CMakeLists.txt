@@ -3,10 +3,13 @@ saga_add_runtime_module(Replay
     MODULE_DIR Engine/Source/Runtime/Replay
     TARGET SagaEngine
     SOURCES
+        Private/SagaEngine/Replay/Ghost.cpp
+        Private/SagaEngine/Replay/PlaybackTime.h
         Private/SagaEngine/Replay/RecordingIO.cpp
         Private/SagaEngine/Replay/WorldPlayback.cpp
         Private/SagaEngine/Replay/WorldRecording.cpp
         Public/SagaEngine/Replay/Detail/RecordingIO.h
+        Public/SagaEngine/Replay/Ghost.h
         Public/SagaEngine/Replay/SparseTimeline.h
         Public/SagaEngine/Replay/WorldPlayback.h
         Public/SagaEngine/Replay/WorldRecording.h
@@ -16,6 +19,7 @@ saga_register_module_tests(Replay
     MODULE_DIR Engine/Source/Runtime/Replay
     LINK_TARGET SagaEngine
     SOURCES
+        Tests/GhostTests.cpp
         Tests/SparseTimelineTests.cpp
         Tests/WorldPlaybackTests.cpp
         Tests/WorldRecordingTests.cpp

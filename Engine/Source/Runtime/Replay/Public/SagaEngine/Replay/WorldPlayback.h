@@ -46,6 +46,8 @@ public:
     [[nodiscard]] const ECS::WorldState* World() const noexcept { return world_ ? &*world_ : nullptr; }
     [[nodiscard]] const WorldRecording& Recording() const noexcept { return recording_; }
     [[nodiscard]] std::optional<std::uint32_t> Tick() const noexcept;
+    // Fraction of the current tick for presentation between simulation updates.
+    [[nodiscard]] double TickFraction() const noexcept;
     [[nodiscard]] std::optional<std::uint32_t> CheckpointTick() const noexcept;
 
 private:

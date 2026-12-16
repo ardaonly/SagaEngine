@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Replay/WorldPlayback.h"
 
+#include "PlaybackTime.h"
+
 #include <algorithm>
 #include <limits>
 #include <utility>
@@ -30,6 +32,11 @@ std::optional<std::uint32_t> WorldPlayback::Tick() const noexcept
 {
     if (!world_) return std::nullopt;
     return tick_;
+}
+
+double WorldPlayback::TickFraction() const noexcept
+{
+    return static_cast<double>(fraction_) / Detail::TickPrecision;
 }
 
 std::optional<std::uint32_t> WorldPlayback::CheckpointTick() const noexcept
@@ -128,13 +135,9 @@ PlaybackResult WorldPlayback::AdvanceTicks(std::uint64_t ticks)
 PlaybackResult WorldPlayback::Advance(std::chrono::nanoseconds elapsed)
 {
     if (elapsed.count() < 0) return PlaybackResult::InvalidDelta;
-    // Split first so even the largest duration at 1000 Hz fits in uint64_t.
-    constexpr std::uint64_t billion = 1'000'000'000;
-    const auto ns = static_cast<std::uint64_t>(elapsed.count());
-    const auto partial = (ns % billion) * recording_.Rate() + fraction_;
-    const auto ticks = (ns / billion) * recording_.Rate() + partial / billion;
-    const auto status = AdvanceTicks(ticks);
-    if (status == PlaybackResult::Ok && mode_ == PlaybackMode::Playing) fraction_ = partial % billion;
+    const auto time = Detail::ToTicks(elapsed, recording_.Rate(), fraction_);
+    const auto status = AdvanceTicks(time.whole);
+    if (status == PlaybackResult::Ok && mode_ == PlaybackMode::Playing) fraction_ = time.fraction;
     return status;
 }
 } // namespace SagaEngine::Replay

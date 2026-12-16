@@ -103,6 +103,33 @@ bool Preview(SagaEngine::Replay::WorldRecording recording)
 - To fill gaps, pass a deterministic simulation callback to `Open`. For the seek above it receives a draft world and ticks 121 and 122 in order. Forward progress within one interval can reuse the current state. A jump to another checkpoint loads its stored state directly. Reacquire entity handles from the current world after each move.
 - The optional third argument to `Open` limits simulation steps per move (default 4096). A failed callback or an exceeded limit leaves the displayed world, clock and cursor unchanged. Keep effects inside the draft. Replay cannot undo external writes or reconstruct inputs the caller never supplied.
 
+### Racing against a recorded ghost
+
+Use `SagaEngine/Replay/Ghost.h` to follow one recorded entity in a separate presentation world. Keep this world out of live simulation and replication. The caller supplies the visual asset and submits it for rendering. The actor starts hidden with only a transform, entity state and a translucent cyan tint. No recorded physics or scripts are copied.
+
+```cpp
+using namespace SagaEngine::Replay;
+
+// Once before the race. car is the recorded entity, including its generation.
+GhostTrack track;
+if (track.Extract(run, {car.id, car.version}, 8.f) != GhostResult::Ok)
+    return;
+const auto ghost = GhostActor::Spawn(presentation);
+// Attach the car visual to ghost.Handle() in presentation.
+
+// Each frame. elapsed is time since the race started.
+const bool updated = ghost.Present(presentation, track.SampleElapsed(elapsed));
+
+// At teardown.
+const bool removed = ghost.Despawn(presentation);
+```
+
+Extraction restores each checkpoint once and retains only the selected poses and timing. A failed extraction preserves the previous track. World transforms containing shear cannot be represented by the actor and cause `InvalidTransform`.
+
+- `SampleElapsed` starts at the first checkpoint. `Sample(tick)` accepts fractional absolute ticks. `Sample(player)` follows pauses, seeks and sub-tick time on the same timeline. The caller must match the recording origin. A rate mismatch produces no pose.
+- Position, rotation and scale interpolate between visible samples. The example holds the previous pose until the next checkpoint for jumps over eight world units. By default the distance is unlimited.
+- A missing, inactive or hidden source yields no pose at that checkpoint. Reusing the same entity ID with a different generation does not resume the track. Passing an empty pose to `Present` hides the actor, including outside the recorded interval.
+
 ## World cells and partitioning
 
 Private world implementation may map positions/entities to cells, maintain neighbor relationships, evaluate active/loaded sets, and publish transitions. Cell identity is stable within its declared world/project domain. Coordinate-to-cell conversion follows the engine coordinate convention and deterministic boundary rules.
