@@ -8,8 +8,9 @@
     <div class="panel">
         <div class="eyebrow">SAGA <span class="slash">/</span> GAME SESSION</div>
         <div class="heading"><h1>Paused</h1><img class="pause" src="pause.dds"/></div>
-        <button class="primary" id="close" autofocus="autofocus">Resume game<span class="keycap" id="back-key">ESC</span></button>
-        <button id="open">Settings<span class="arrow">→</span></button>
+        <button id="close" autofocus="autofocus"><span class="index">01</span>Resume game<span class="keycap" id="back-key">ESC</span></button>
+        <button id="open"><span class="index">02</span>Settings<span class="arrow">→</span></button>
+        <button id="help"><span class="index">03</span>Controls<span class="keycap" id="help-key">F3</span></button>
     </div>
 </body>
 </rml>

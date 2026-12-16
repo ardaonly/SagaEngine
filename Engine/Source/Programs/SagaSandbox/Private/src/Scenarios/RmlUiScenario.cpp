@@ -153,6 +153,7 @@ public:
         using Action = UI::UiActionType;
         using Event = UI::UiEventType;
         if (!Bind("menu", "open", Event::Click, Action::OpenScreen, "input") ||
+            !Bind("menu", "help", Event::Click, Action::OpenScreen, "controls") ||
             !Bind("menu", "close", Event::Click, Action::NavigateBack, "") ||
             !Bind("input", "back", Event::Click, Action::NavigateBack, "") ||
             !Bind("controls", "back", Event::Click, Action::NavigateBack, "") ||
@@ -301,9 +302,9 @@ public:
                 preview_.ShowViewport(*metrics_);
                 if (!menu.empty()) ImGui::TextDisabled(gamepad_ ? "Y   Controls" : "F3   Controls");
             }
-            preview_.ShowGuides(*ui_, menu);
         }
         preview_.End();
+        preview_.ShowGuides(*ui_, menu);
     }
 
     void OnShutdown() override
@@ -382,6 +383,7 @@ private:
         const auto hud = UI::UiScreenId::FromString("hud");
         bindings.text = {
             {UI::UiScreenId::FromString("menu"), "back-key", {"preview", "backKey"}},
+            {UI::UiScreenId::FromString("menu"), "help-key", {"preview", "controlsKey"}},
             {settings, "back-key", {"preview", "backKey"}},
             {controls, "back-key", {"preview", "backKey"}},
             {controls, "move-key", {"preview", "moveKey"}},

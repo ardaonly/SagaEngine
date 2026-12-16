@@ -158,6 +158,8 @@ TEST_F(SandboxSwissThemeTests, ApplyingStyleTwiceDoesNotRescaleOrRebuildFonts)
     EXPECT_EQ(style.WindowRounding, 0);
     EXPECT_EQ(ImGui::ColorConvertFloat4ToU32(style.Colors[ImGuiCol_ButtonActive]),
               IM_COL32(31, 94, 255, 255));
+    EXPECT_EQ(ImGui::ColorConvertFloat4ToU32(style.Colors[ImGuiCol_PlotLines]),
+              IM_COL32(199, 204, 214, 255));
     EXPECT_EQ(ImGui::GetIO().Fonts, atlas);
     EXPECT_TRUE(atlas->IsBuilt());
 }

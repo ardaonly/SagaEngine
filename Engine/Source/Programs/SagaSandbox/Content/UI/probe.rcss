@@ -3,17 +3,19 @@
 .hud { z-index: 3; pointer-events: none; }
 .menu { z-index: 4; }
 .settings { z-index: 5; }
-.controls.settings { z-index: 6; background-color: #e7e8ea; }
-.controls.saga-dark { background-color: #15171b; }
+.controls.settings { z-index: 6; background-color: #efefeb; }
+.controls.saga-dark { background-color: #161922; }
 .binding { display: block; padding: 9dp 0; border-bottom: 1dp #d0d2d6; }
 .saga-dark .binding { border-bottom-color: #383a40; }
 .shortcut { display: inline-block; width: 80dp; font-weight: bold; color: #194fdc; }
 .saga-dark .shortcut { color: #97b6ff; }
 .panel {
-    box-sizing: border-box; position: absolute; top: 27%; right: 16%;
-    width: 42%; max-width: 512dp; max-height: 65%; overflow: auto;
+    box-sizing: border-box; position: absolute; top: 22%; left: 0; right: 0;
+    margin-left: auto; margin-right: auto;
+    width: 56%; max-width: 680dp; max-height: 68%; overflow: auto;
 }
-.settings .panel { top: 19%; max-height: 76%; }
+/* Cover the full pause panel while preserving the background preview at the edges. */
+.settings .panel { top: 14%; height: 76%; max-height: 76%; }
 .settings h1 { margin: 8dp 0 22dp; font-size: 40dp; }
 .settings button, .settings input { padding: 12dp 16dp; margin-top: 6dp; }
 .settings button:focus { padding-left: 12dp; }
@@ -25,35 +27,48 @@
 }
 .hint .key { color: #ffffff; margin-right: 8dp; }
 .hint .next { margin-left: 16dp; }
-@media (min-width: 1500dp) {
-    .panel { right: 23%; }
+/* Runtime menus retain the same center with the debug tools hidden. */
+.menu .panel, .settings .panel { border-width: 0; background-color: #efefeb; }
+.menu.saga-dark .panel, .settings.saga-dark .panel { background-color: #161922; }
+.menu button {
+    margin-top: 0; font-size: 21dp; padding: 19dp 16dp;
+    border-width: 0 0 1dp; border-bottom-color: #bec1c2; background-color: transparent;
 }
+.menu.saga-dark button { background-color: transparent; border-bottom-color: #464c58; }
+.menu .index {
+    display: inline-block; width: 48dp; font-size: 14dp; color: #555d68;
+    pointer-events: none;
+}
+.menu .keycap { top: 18dp; color: #555d68; border-color: #999fa8; }
+.menu .arrow { top: 15dp; font-size: 26dp; }
+.menu.saga-dark .index, .menu.saga-dark .keycap { color: #bdc7d9; }
+.menu button:hover { background-color: #dce4f7; }
+.menu.saga-dark button:hover { background-color: #273654; }
+.menu button:focus, .menu.saga-dark button:focus {
+    color: #ffffff; background-color: #1f5eff; border-bottom-color: #1f5eff;
+}
+.menu button:focus .index, .menu button:focus .keycap { color: #ffffff; border-color: #b8ccff; }
+.menu button:active, .menu.saga-dark button:active { background-color: #1746bf; color: #ffffff; }
 @media (max-width: 1120dp) {
-    .panel { width: 48%; right: 6%; padding: 28dp; }
+    .panel { width: 68%; padding: 28dp; }
     h1 { font-size: 52dp; }
     .pause { top: 15dp; height: 36dp; width: 30dp; }
 }
 @media (max-width: 820dp) {
-    .panel { width: 50%; right: 5%; padding: 22dp; }
-    .settings .panel { top: 19%; max-height: 76%; }
+    .panel { width: 84%; padding: 22dp; }
     h1 { font-size: 42dp; }
     .pause { top: 11dp; height: 30dp; width: 26dp; }
 }
 @media (max-width: 420dp) {
     .pause { display: none; }
-    .panel { padding: 16dp; }
+    .panel { padding: 12dp; width: 96%; }
+    .menu .index { display: none; }
+    .menu button { font-size: 16dp; }
     .eyebrow { font-size: 10dp; }
     h1, .settings h1 { font-size: 30dp; }
 }
-/* Zoom changes dp. Keep the inspector lane clear until the canvas itself is narrow. */
-@media (max-width: 819px) {
-    .panel { width: 84%; max-width: 84%; right: 8%; }
-}
-@media (max-width: 420px) {
-    .panel { width: 92%; max-width: 92%; right: 4%; }
-}
 @media (max-height: 620dp) {
-    .panel, .settings .panel { top: 22%; max-height: 75%; padding: 16dp; }
+    .panel, .settings .panel { top: 12%; max-height: 76%; padding: 16dp; }
     h1, .settings h1 { font-size: 30dp; margin: 0 0 12dp; }
     .heading { margin: 8dp 0 20dp; }
     .pause { top: 5dp; height: 26dp; width: 22dp; }
@@ -65,6 +80,9 @@
     button:focus, .settings button:focus { padding-left: 8dp; }
     input { margin-bottom: 12dp; }
     .settings button.primary { margin-top: 12dp; }
+    .menu button, .menu button:focus { font-size: 16dp; padding: 12dp; }
+    .menu .keycap { top: 9dp; }
+    .menu .arrow { top: 4dp; }
     .arrow { top: 3dp; }
     .keycap, .settings .keycap { top: 5dp; }
     .value { top: 8dp; }

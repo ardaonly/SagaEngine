@@ -68,7 +68,7 @@ void DebugHud::Render(float dt, uint64_t tick)
     }
 
     ImGui::PushFont(Swiss::Font(Swiss::Face::Strong));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12, 13));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, Swiss::BarPadding));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(16, 6));
     RenderMainMenuBar(dt);
     ImGui::PopStyleVar(2);
@@ -181,7 +181,7 @@ void DebugHud::RenderMainMenuBar(float dt)
                 const auto index = (m_nextSample + m_frameMs.size() - 1 - i) % m_frameMs.size();
                 points[i] = {edge + 79 - i, y + 9 - 18 * m_frameMs[index] / peak};
             }
-            draw->AddPolyline(points.data(), m_sampleCount, ImGui::GetColorU32(ImGuiCol_CheckMark),
+            draw->AddPolyline(points.data(), m_sampleCount, ImGui::GetColorU32(ImGuiCol_PlotLines),
                               ImDrawFlags_None, 1.5f);
         }
         edge -= 20;

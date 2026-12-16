@@ -61,7 +61,8 @@ inline void Apply()
     c[ImGuiCol_TabSelectedOverline] = c[ImGuiCol_SeparatorActive] = blue;
     c[ImGuiCol_SeparatorHovered] = c[ImGuiCol_SliderGrab] = blue;
     c[ImGuiCol_SliderGrabActive] = c[ImGuiCol_CheckMark] = Rgb(0x82abff);
-    c[ImGuiCol_PlotLines] = c[ImGuiCol_PlotHistogram] = blue;
+    c[ImGuiCol_PlotLines] = Rgb(0xc7ccd6);
+    c[ImGuiCol_PlotHistogram] = blue;
     c[ImGuiCol_PlotLinesHovered] = c[ImGuiCol_PlotHistogramHovered] = Rgb(0x90afff);
     c[ImGuiCol_TableHeaderBg] = field;
     c[ImGuiCol_TableBorderLight] = c[ImGuiCol_TableBorderStrong] = line;
@@ -83,7 +84,8 @@ inline ImFont* Font(Face face)
 }
 
 inline ImFont* MetricFont() { return Font(Face::Number); }
-inline float BarHeight() { return Font(Face::Strong)->FontSize + 26.f; }
+inline constexpr float BarPadding = 6.f;
+inline float BarHeight() { return Font(Face::Strong)->FontSize + 2 * BarPadding; }
 
 // Geometry from Engine/Content/Editor/Brand/saga-logo-dark.svg (24 x 24).
 // The HUD can draw the mark without an SVG loader or an editor dependency.

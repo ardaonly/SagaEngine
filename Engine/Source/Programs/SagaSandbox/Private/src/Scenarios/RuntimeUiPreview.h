@@ -40,62 +40,92 @@ public:
     bool Begin(const SagaEngine::UI::UiRuntimeContext& ui, bool rendered)
     {
         const auto& vp = *ImGui::GetMainViewport();
-        const float top = Swiss::BarHeight();
-        const float height = (std::max)(vp.Size.y - top, 120.f);
-        const bool narrow = vp.Size.x < 820;
-        if (compact_ != narrow)
+        constexpr float rail = 38.f;
+        constexpr auto flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing;
+        ImGui::PushFont(Swiss::Font(Swiss::Face::Data));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {10, 5});
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {9, 4});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {6, 4});
+        ImGui::SetNextWindowPos({vp.Pos.x, vp.Pos.y + vp.Size.y - rail});
+        ImGui::SetNextWindowSize({vp.Size.x, rail});
+        if (ImGui::Begin("Runtime tools###SagaRuntimeRail", nullptr, flags |
+                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
         {
-            compact_ = narrow;
-            collapsed_ = narrow;
-        }
-        ImGui::SetNextWindowPos({vp.Pos.x, vp.Pos.y + top}, ImGuiCond_FirstUseEver);
-        ImGui::SetNextWindowSize({352, height}, ImGuiCond_FirstUseEver);
-        const float minWidth = (std::min)(300.f, vp.Size.x);
-        const float panelHeight = collapsed_ ? 54.f : height;
-        ImGui::SetNextWindowSizeConstraints({minWidth, panelHeight}, {vp.Size.x, panelHeight});
-        ImGui::PushFont(Swiss::Font(Swiss::Face::Label));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {20, 12});
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {10, 7});
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8, 8});
-        const auto flags = ImGuiWindowFlags_NoTitleBar |
-            (collapsed_ ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0);
-        if (!ImGui::Begin("Runtime UI###SagaRuntimeInspector", nullptr, flags)) return false;
-        ImGui::PushFont(Swiss::Font(Swiss::Face::Heading));
-        ImGui::TextUnformatted("Runtime UI");
-        ImGui::PopFont();
-        ImGui::SameLine();
-        const float buttonX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - 32.f;
-        if (rendered && ImGui::GetContentRegionAvail().x >= 116.f)
-        {
-            ImGui::SetCursorPosX(buttonX - 62);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("Live");
-            const auto pos = ImGui::GetItemRectMin();
-            const float centerY = pos.y + ImGui::GetItemRectSize().y * 0.5f;
-            ImGui::GetWindowDrawList()->AddRectFilled({pos.x - 14, centerY - 3.5f},
-                {pos.x - 7, centerY + 3.5f}, ImGui::GetColorU32(ImGuiCol_CheckMark));
+            if (vp.Size.x >= 480)
+            {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("> SAGA.DBG");
+                ImGui::SameLine(0, 16);
+            }
+            ToolButton("Frame", Tool::Frame);
             ImGui::SameLine();
+            ToolButton("Input", Tool::Input);
+            ImGui::SameLine();
+            ToolButton("View", Tool::View);
+            if (!rendered)
+            {
+                ImGui::SameLine();
+                ImGui::TextUnformatted("Overlay unavailable");
+            }
+            else
+            {
+                const auto& stats = ui.LastRenderStats();
+                if (vp.Size.x >= 720)
+                {
+                    ImGui::SameLine(0, 18);
+                    ImGui::TextDisabled("Draw %zu   Tex %zu   Geo %zu",
+                        static_cast<std::size_t>(stats.drawCallCount),
+                        static_cast<std::size_t>(stats.textureCount),
+                        static_cast<std::size_t>(stats.compiledGeometryCount));
+                }
+                if (vp.Size.x >= 970)
+                {
+                    const auto state = ui.Interaction();
+                    ImGui::SameLine(0, 18);
+                    ImGui::Text("Focus  %s", state.focusedId.empty() ? "-" : state.focusedId.c_str());
+                }
+                if (vp.Size.x >= 580)
+                {
+                    ImGui::SameLine();
+                    ImGui::SetCursorPosX(vp.Size.x - 135);
+                    ImGui::TextDisabled("%u x %u", viewport.width, viewport.height);
+                }
+            }
         }
-        ImGui::SetCursorPosX(buttonX);
-        if (ImGui::Button(collapsed_ ? "+##expand" : "-##collapse", {32, 28})) collapsed_ = !collapsed_;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip(collapsed_ ? "Expand inspector" : "Collapse inspector");
-        if (collapsed_) return false;
-        ImGui::Spacing();
-        ShowCounters(ui.LastRenderStats());
-        ImGui::Spacing();
-        ShowTabs();
-        if (!rendered) ImGui::TextUnformatted("Overlay unavailable");
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+        ImGui::PopFont();
+
+        if (tool_ == Tool::None) return false;
+        const float space = (std::max)(vp.Size.y - Swiss::BarHeight() - rail - 8, 32.f);
+        const float height = (std::min)(space, tool_ == Tool::Frame ? 128.f : 460.f);
+        ImGui::SetNextWindowPos({vp.Pos.x, vp.Pos.y + vp.Size.y - rail - height});
+        ImGui::SetNextWindowSize({(std::min)(vp.Size.x, 320.f), height});
+        ImGui::PushFont(Swiss::Font(Swiss::Face::Data));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {14, 10});
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {8, 5});
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {6, 5});
+        if (!ImGui::Begin("Runtime UI###SagaRuntimeInspector", nullptr, flags)) return false;
+        if (tool_ == Tool::Frame)
+        {
+            ImGui::TextDisabled("RUNTIME UI / FRAME");
+            ShowCounters(ui.LastRenderStats());
+            return false;
+        }
         return true;
     }
 
     void End() const
     {
+        if (tool_ == Tool::None) return;
         ImGui::End();
         ImGui::PopStyleVar(3);
         ImGui::PopFont();
     }
 
-    bool InspectingInput() const { return inspect_; }
+    bool InspectingInput() const { return tool_ == Tool::Input; }
 
     bool ChooseDarkTheme(bool dark) const
     {
@@ -158,7 +188,7 @@ public:
         if (bounds_ && !menu.empty())
         {
             const auto screen = SagaEngine::UI::UiScreenId::FromString(std::string(menu));
-            for (const char* id : {"open", "close", "text", "theme", "contrast", "back", "pause"})
+            for (const char* id : {"open", "close", "help", "text", "theme", "contrast", "back", "pause"})
                 if (const auto rect = ui.ElementBounds(screen, id))
                     Outline(*rect, IM_COL32(106, 155, 255, 240));
         }
@@ -186,28 +216,20 @@ private:
         ImGui::EndTable();
     }
 
-    void ShowTabs()
-    {
-        ImGui::PushFont(Swiss::Font(Swiss::Face::Strong));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        const float width = ImGui::GetContentRegionAvail().x * .5f;
-        const auto line = ImGui::GetCursorScreenPos();
-        for (int i = 0; i < 2; ++i)
-        {
-            if (i) ImGui::SameLine(0, 0);
-            if (ImGui::Button(i ? "Input" : "Preview", {width, 36})) inspect_ = i == 1;
-        }
-        auto* draw = ImGui::GetWindowDrawList();
-        const float y = ImGui::GetItemRectMax().y;
-        const float x = line.x + (inspect_ ? width : 0.f);
-        draw->AddRectFilled({line.x, y - 1}, {line.x + width * 2, y}, ImGui::GetColorU32(ImGuiCol_Separator));
-        draw->AddRectFilled({x, y - 3}, {x + width, y}, ImGui::GetColorU32(ImGuiCol_ButtonActive));
-        ImGui::PopStyleColor();
-        ImGui::PopFont();
-        ImGui::Spacing();
-    }
+    enum class Tool { None, Frame, Input, View };
+    Tool tool_ = Tool::None;
 
-    bool inspect_ = false, compact_ = false, collapsed_ = false;
+    void ToolButton(const char* label, Tool tool)
+    {
+        if (ImGui::Button(label)) tool_ = tool_ == tool ? Tool::None : tool;
+        if (tool_ == tool)
+        {
+            const auto lo = ImGui::GetItemRectMin();
+            const auto hi = ImGui::GetItemRectMax();
+            ImGui::GetWindowDrawList()->AddRectFilled({lo.x, hi.y - 2.f}, hi,
+                ImGui::GetColorU32(ImGuiCol_ButtonActive));
+        }
+    }
 
     void Outline(SagaEngine::UI::UiElementBounds r, ImU32 color) const
     {
