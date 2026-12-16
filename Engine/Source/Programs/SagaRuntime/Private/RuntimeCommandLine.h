@@ -10,6 +10,7 @@
 #include "RuntimeNetOptions.h"
 
 #include <filesystem>
+#include <optional>
 
 namespace SagaRuntimeApp
 {
@@ -21,6 +22,8 @@ struct RuntimeCommandLine
     RuntimeInputOptions input;
     bool smokeInteractions = false;
     bool showHelp = false;
+    std::filesystem::path netReplay;
+    std::optional<std::uint32_t> netTick;
     RuntimeNetOptions net; ///< Offline unless --net-server or --net-join is given.
 };
 

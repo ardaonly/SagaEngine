@@ -59,6 +59,14 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
 {
     if (const auto error = inputOptions.Validate(smokeInteractions); !error.empty())
         return {false, 2, "Runtime.Input.InvalidOptions", error};
+    if (!netOptions.recording.empty())
+    {
+        if (netOptions.role == RuntimeNetRole::Offline || !inputOptions.recording.empty())
+            return {false, 2, "Runtime.Net.InvalidOptions", "--record-net requires --net-server or --net-join alone."};
+        std::error_code error;
+        if (std::filesystem::exists(netOptions.recording, error) || error)
+            return {false, 2, "Runtime.Net.InvalidPath", "--record-net needs a new writable file."};
+    }
     const bool verifying = !inputOptions.replay.empty();
     if (netOptions.role != RuntimeNetRole::Offline &&
         (smokeInteractions || verifying || !inputOptions.replayMap.empty() || inputOptions.localZone))
@@ -140,6 +148,9 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     // starts, so its first frame already shows the server's game.
     RuntimeNetSession net(netOptions, world.Script(), world.EntityCount(), stateStore,
         envelope.canonicalManifestHash);
+    const bool recordingNet = !netOptions.recording.empty();
+    if (recordingNet && !net.BeginRecording(RuntimeGameplaySession::TickRate))
+        return fail({"Runtime.Net.RecordStart", "Cannot start multiplayer recording.", "NetworkFailure", false});
     if (auto error = net.Start())
         return fail({"Runtime.Net.StartFailed", *error, "NetworkFailure", false});
     const auto netClock = std::chrono::steady_clock::now();
@@ -206,6 +217,11 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
                 world.EntityCount(), scripts.InstanceCount(), eventDispatcher.BindingCount(),
                 0, stateStore.KeyCount(), proof.PendingRespawns(stateStore, binding.entity)};
         }, &physics, inputOptions.localZone ? &zone : nullptr);
+    if (recordingNet)
+    {
+        net.RecordTick(world.Script());
+        gameplay.SetTickObserver([&] { net.RecordTick(world.Script()); });
+    }
     proof.liveOwnershipBaseline = gameplay.LiveOwnershipCounters();
     proof.liveOwnershipFinal = proof.liveOwnershipBaseline;
     proof.Record(world, stateStore, binding, artifacts.input);
@@ -216,6 +232,18 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         ? execution.RunHeadless()
         : execution.RunGraphical(diagnostics, inputPort, exitPort, eventDispatcher);
     net.Stop();
+    if (recordingNet)
+    {
+        using SagaEngine::Replay::WorldRecordResult;
+        const auto status = net.FinishRecording(world.Script());
+        if (status == WorldRecordResult::LimitReached && net.Recording()->Worlds().FrameCount())
+            std::fprintf(stderr, "Multiplayer recording limit reached. Saving completed checkpoints only.\n");
+        else if (status != WorldRecordResult::Ok)
+            return fail({"Runtime.Net.RecordFailed", "Cannot capture multiplayer checkpoint.",
+                "NetworkFailure", false});
+        if (net.Recording()->Save(netOptions.recording) != WorldRecordResult::Ok)
+            return fail({"Runtime.Net.RecordWrite", "Cannot save multiplayer recording.", "NetworkFailure", false});
+    }
     if (!zone.Error().empty())
         return fail({"Runtime.Input.ZoneFailed", zone.Error(), "InputFailure"});
     if (failure) return fail(*failure);

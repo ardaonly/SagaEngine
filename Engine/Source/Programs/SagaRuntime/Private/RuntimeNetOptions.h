@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 namespace SagaRuntimeApp
@@ -44,6 +45,8 @@ struct RuntimeNetOptions
     /// record and log under its own name (result-v1.player-2.json) so they
     /// do not overwrite the server's. Empty uses the envelope's names.
     std::string outputTag;
+    /// Optional local recording for this process only.
+    std::filesystem::path recording;
 };
 
 } // namespace SagaRuntimeApp

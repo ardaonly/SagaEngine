@@ -13,6 +13,7 @@
 #include "RuntimeNetSession.h"
 
 #include <SagaEngine/Core/Log/Log.h>
+#include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,9 @@
 namespace SagaRuntimeApp
 {
 namespace Net = SagaEngine::Networking;
+namespace Replay = SagaEngine::Replay;
+using Replay::NetEventKind;
+using Replay::WorldRecordResult;
 namespace Scripting = SagaEngine::Scripting;
 
 namespace
@@ -221,6 +225,75 @@ std::optional<std::string> RuntimeNetSession::Start(std::unique_ptr<Net::IDatagr
     return std::nullopt;
 }
 
+bool RuntimeNetSession::BeginRecording(std::uint32_t tickRate)
+{
+    if (recording_ || Role() == RuntimeNetRole::Offline || tickRate == 0 || tickRate > 1000 ||
+        gameIdentity_.empty()) return false;
+    recording_ = std::make_unique<Replay::MultiplayerRecording>(gameIdentity_, tickRate);
+    interval_ = std::max(1u, tickRate / 10);
+    recordingActive_ = true;
+    return true;
+}
+
+void RuntimeNetSession::Observe(Replay::NetEvent event)
+{
+    if (!recordingActive_) return;
+    if (pending_.size() >= Replay::MultiplayerRecording::kMaxEvents)
+    {
+        recordStatus_ = WorldRecordResult::LimitReached;
+        recordingActive_ = false;
+        return;
+    }
+    event.tick = nextTick_;
+    pending_.push_back(event);
+}
+
+void RuntimeNetSession::CaptureCheckpoint(const Scripting::WorldStateScriptWorld& world, std::uint32_t tick)
+{
+    Replay::NetCheckpoint frame;
+    frame.localPlayer = localPlayer_;
+    frame.players = PlayerIds();
+    for (std::size_t i = 0; i < entityCount_; ++i)
+    {
+        if (!owners_[i]) continue;
+        const auto entity = HandleAt(i);
+        if (const auto key = world.EcsEntity(entity))
+            frame.owners.push_back({entity.value, {key->id, key->version}, owners_[i]});
+    }
+    for (auto& item : state_.ChangedSince(0))
+        frame.state.push_back({item.entity, std::move(item.behavior), std::move(item.key), std::move(item.value)});
+    recordStatus_ = recording_->Capture(tick, world.State(), std::move(frame), pending_);
+    pending_.clear();
+    if (recordStatus_ != WorldRecordResult::Ok) recordingActive_ = false;
+}
+
+void RuntimeNetSession::RecordTick(const Scripting::WorldStateScriptWorld& world)
+{
+    if (!recordingActive_ || !Ready()) return;
+    if (&world != &world_)
+    {
+        recordStatus_ = WorldRecordResult::InvalidWorld;
+        recordingActive_ = false;
+        return;
+    }
+    if (nextTick_ % interval_ == 0) CaptureCheckpoint(world, nextTick_);
+    ++nextTick_;
+}
+
+WorldRecordResult RuntimeNetSession::FinishRecording(const Scripting::WorldStateScriptWorld& world)
+{
+    if (!recording_) return WorldRecordResult::Empty;
+    if (recordingActive_ && &world != &world_) return WorldRecordResult::InvalidWorld;
+    if (recordingActive_ && Ready())
+    {
+        if (!nextTick_ || (!pending_.empty() && pending_.back().tick == nextTick_))
+            CaptureCheckpoint(world, nextTick_);
+        else if ((nextTick_ - 1) % interval_ != 0) CaptureCheckpoint(world, nextTick_ - 1);
+    }
+    recordingActive_ = false;
+    return recordStatus_;
+}
+
 void RuntimeNetSession::Stop()
 {
     if (session_) session_->Close();
@@ -395,6 +468,11 @@ void RuntimeNetSession::EndFrame(std::uint32_t nowMs, double frameSeconds)
 void RuntimeNetSession::HandleSessionEvent(Net::GameSessionEvent& event)
 {
     using Kind = Net::GameSessionEventKind;
+    if (recordingActive_ && event.kind == Kind::Message && event.channel >= kGameChannelBase &&
+        event.channel < kGameChannelBase + kUserChannels && event.bytes.size() <= kMessageBudget)
+        Observe({0, NetEventKind::Received, IsServer() ? event.peer : 0u, 0,
+                 static_cast<std::uint32_t>(event.channel - kGameChannelBase),
+                 static_cast<std::uint32_t>(event.bytes.size()), event.reliable});
     if (IsServer())
     {
         switch (event.kind)
@@ -425,6 +503,7 @@ void RuntimeNetSession::HandleSessionEvent(Net::GameSessionEvent& event)
             LOG_ERROR(kTag, "%s", ended_->c_str());
             break;
         case Kind::Left:
+            Observe({0, NetEventKind::Disconnected, localPlayer_});
             ended_ = std::string("Disconnected: ") + Net::RejectReasonText(event.reason) + ".";
             LOG_WARN(kTag, "%s", ended_->c_str());
             break;
@@ -454,16 +533,17 @@ bool RuntimeNetSession::SendMessage(NetPeerId to, std::uint16_t channel,
     if (!session_ || ended_ || channel >= kUserChannels || bytes.size() > kMessageBudget)
         return false;
     const auto wire = static_cast<std::uint16_t>(kGameChannelBase + channel);
-    if (IsServer())
+    bool sent = false;
+    if (IsServer() && to == kNetEveryone)
     {
-        if (to == kNetEveryone)
-        {
-            session_->Broadcast(wire, bytes, reliable);
-            return true;
-        }
-        return session_->Send(to, wire, bytes, reliable);
+        session_->Broadcast(wire, bytes, reliable);
+        sent = true;
     }
-    return to == 0 && session_->Send(Net::kServerPeer, wire, bytes, reliable);
+    else if (IsServer()) sent = session_->Send(to, wire, bytes, reliable);
+    else if (to == 0) sent = session_->Send(Net::kServerPeer, wire, bytes, reliable);
+    if (sent && recordingActive_)
+        Observe({0, NetEventKind::Sent, to, 0, channel, static_cast<std::uint32_t>(bytes.size()), reliable});
+    return sent;
 }
 
 // ─── Server ─────────────────────────────────────────────────────────────────
@@ -502,6 +582,7 @@ void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
     for (std::size_t index = 0; index < entityCount_; ++index)
         if (owners_[index] != 0) ServerSendOwner(index, id);
     playerEvents_.push_back({true, {id, name}});
+    Observe({0, NetEventKind::Joined, id});
 }
 
 void RuntimeNetSession::ServerPeerLeft(NetPeerId id, const std::string& name)
@@ -516,6 +597,7 @@ void RuntimeNetSession::ServerPeerLeft(NetPeerId id, const std::string& name)
         if (owners_[index] == id)
         {
             owners_[index] = 0;
+            Observe({0, NetEventKind::OwnerChanged, 0, HandleAt(index).value});
             owned_[index] = {};
             ServerSendOwner(index);
         }
@@ -525,6 +607,7 @@ void RuntimeNetSession::ServerPeerLeft(NetPeerId id, const std::string& name)
     left.PutString(name);
     session_->Broadcast(kPlayersChannel, left.Bytes(), true);
     playerEvents_.push_back({false, {id, name}});
+    Observe({0, NetEventKind::Left, id});
 }
 
 bool RuntimeNetSession::SetOwner(Scripting::ScriptEntityHandle entity, NetPeerId owner)
@@ -537,6 +620,7 @@ bool RuntimeNetSession::SetOwner(Scripting::ScriptEntityHandle entity, NetPeerId
         return false;
     if (owners_[*index] == owner) return true;
     owners_[*index] = owner;
+    Observe({0, NetEventKind::OwnerChanged, owner, entity.value});
     auto& owned = owned_[*index];
     owned = {};
     owned.epoch = 1;
@@ -739,11 +823,13 @@ void RuntimeNetSession::ClientReceivePlayers(std::span<const std::uint8_t> bytes
         if (existing != players_.end()) return;
         players_.push_back(player);
         playerEvents_.push_back({true, player});
+        Observe({0, NetEventKind::Joined, player.id});
     }
     else if (op == kPlayerLeft && existing != players_.end())
     {
         players_.erase(existing);
         playerEvents_.push_back({false, player});
+        Observe({0, NetEventKind::Left, player.id});
     }
 }
 
@@ -839,6 +925,8 @@ void RuntimeNetSession::ClientReceiveOwner(std::span<const std::uint8_t> bytes)
     if (!reader.Get(index) || !reader.Get(owner) || !reader.Get(epoch) || index >= entityCount_)
         return;
     const bool wasMine = owners_[index] != 0 && owners_[index] == localPlayer_;
+    if (owners_[index] != owner)
+        Observe({0, NetEventKind::OwnerChanged, owner, HandleAt(index).value});
     owners_[index] = owner;
     owned_[index].epoch = epoch;
     owned_[index].hasReport = false;

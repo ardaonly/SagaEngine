@@ -30,6 +30,7 @@
 #include "RuntimeStateStore.h"
 
 #include <SagaEngine/Networking/GameSession.h>
+#include <SagaEngine/Replay/MultiplayerRecording.h>
 #include <SagaEngine/Scripting/LowLevel/ISagaScriptHost.hpp>
 
 #include <array>
@@ -40,6 +41,8 @@
 #include <span>
 #include <string>
 #include <vector>
+
+namespace SagaEngine::Scripting { class WorldStateScriptWorld; }
 
 namespace SagaRuntimeApp
 {
@@ -95,6 +98,15 @@ public:
     /// After the frame's simulation: sends what changed and, on a player,
     /// glides other objects toward where the server put them.
     void EndFrame(std::uint32_t nowMs, double frameSeconds);
+    // Enable before joining. Record tick zero once ready, then after each full
+    // simulation tick. Finish flushes a partial checkpoint interval.
+    [[nodiscard]] bool BeginRecording(std::uint32_t tickRate);
+    void RecordTick(const SagaEngine::Scripting::WorldStateScriptWorld& world);
+    [[nodiscard]] SagaEngine::Replay::WorldRecordResult FinishRecording(
+        const SagaEngine::Scripting::WorldStateScriptWorld& world);
+    [[nodiscard]] const SagaEngine::Replay::MultiplayerRecording* Recording() const noexcept
+    { return recording_.get(); }
+
     /// Says goodbye to the other side.
     void Stop();
 
@@ -209,6 +221,15 @@ private:
     void ClientReceivePlayers(std::span<const std::uint8_t> bytes);
     void ClientSendMoves(std::uint32_t nowMs);
     void ClientGlide(double frameSeconds);
+
+    void Observe(SagaEngine::Replay::NetEvent event);
+    void CaptureCheckpoint(const SagaEngine::Scripting::WorldStateScriptWorld& world, std::uint32_t tick);
+    std::unique_ptr<SagaEngine::Replay::MultiplayerRecording> recording_;
+    std::vector<SagaEngine::Replay::NetEvent> pending_;
+    SagaEngine::Replay::WorldRecordResult recordStatus_ = SagaEngine::Replay::WorldRecordResult::Ok;
+    std::uint32_t nextTick_ = 0;
+    std::uint32_t interval_ = 1;
+    bool recordingActive_ = false;
 
     RuntimeNetOptions options_;
     SagaEngine::Scripting::ISagaScriptWorld& world_;

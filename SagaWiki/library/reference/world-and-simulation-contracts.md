@@ -130,6 +130,24 @@ Extraction restores each checkpoint once and retains only the selected poses and
 - Position, rotation and scale interpolate between visible samples. The example holds the previous pose until the next checkpoint for jumps over eight world units. By default the distance is unlimited.
 - A missing, inactive or hidden source yields no pose at that checkpoint. Reusing the same entity ID with a different generation does not resume the track. Passing an empty pose to `Present` hides the actor, including outside the recorded interval.
 
+### Multiplayer recordings
+
+Add `--record-net server.saganet` to a normal `--play-envelope ... --net-server 27015` launch, or `--record-net client.saganet` to a `--play-envelope ... --net-join 127.0.0.1:27015` launch. Use a different new file per process on a local filesystem supporting hard links. The runtime publishes the capture when the session finishes. Forced termination before shutdown loses the in-memory recording.
+
+Each process records its own view. Tick zero is the ready world after script startup. It includes join events observed during connection. Subsequent ticks run at 60 Hz. The recorder snapshots the world after every sixth completed simulation tick and flushes the last partial interval. Player IDs, live player-owned scene handles and their ECS keys, and typed shared state accompany each checkpoint. Player zero identifies the server. Two recordings can have different tick origins. Always compare the game identities and align observations before comparing ticks.
+
+```powershell
+SagaRuntime.exe --replay-net server.saganet --net-tick 125
+SagaRuntime.exe --replay-net client.saganet
+```
+
+Offline inspection opens an independent world and reports the selected tick, checkpoint, role and counts. Omitting `--net-tick` selects the last tick. Between checkpoints the world and session values hold the preceding sample. Network events retain their individual fixed ticks. Event counts in the report are cumulative. Inspection opens no sockets and runs no gameplay callbacks.
+
+In C++, load a `SagaEngine::Replay::MultiplayerRecording` from `SagaEngine/Replay/MultiplayerRecording.h`. On success, pass `Worlds()` to `WorldPlayback::Open`, seek, then use `At(tick)` for the matching session state and `Events(first, last)` for an inclusive range. For a race ghost, pass the selected owner's `key` and `Worlds()` to `GhostTrack::Extract`. Reacquire borrowed views after capture or load.
+
+- The event log tracks joins, departures, ownership changes, client disconnection and game message direction, peer, channel, reliability and byte count. A sent event means a send request was accepted. It does not confirm delivery. Message bodies and network addresses are omitted. The world and script state can still contain sensitive game data.
+- Only load trusted, compatible local recordings. Version 1 embeds a world recording and uses a checksum for corruption detection. It inherits the 4,096-checkpoint and 64 MiB world limits and allows up to 16 MiB of metadata and 262,144 events. On exhaustion the runtime stops recording and reports the shortened capture when saving completed checkpoints. At ten checkpoints per second the frame limit is about 409 seconds. Large worlds can reach the byte limit sooner.
+
 ## World cells and partitioning
 
 Private world implementation may map positions/entities to cells, maintain neighbor relationships, evaluate active/loaded sets, and publish transitions. Cell identity is stable within its declared world/project domain. Coordinate-to-cell conversion follows the engine coordinate convention and deterministic boundary rules.

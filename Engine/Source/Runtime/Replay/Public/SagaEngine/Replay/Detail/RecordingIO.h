@@ -19,5 +19,6 @@ void Put32(std::span<std::uint8_t> out, std::size_t offset, std::uint32_t value)
 enum class ReadResult { Ok, TooLarge, IoError };
 [[nodiscard]] ReadResult ReadRecording(const std::filesystem::path& file, std::size_t maxBytes,
                                        std::vector<std::uint8_t>& bytes);
-[[nodiscard]] bool WriteRecording(const std::filesystem::path& file, std::span<const std::uint8_t> bytes);
+[[nodiscard]] bool WriteRecording(const std::filesystem::path& file, std::span<const std::uint8_t> bytes,
+                                  bool replace = true);
 } // namespace SagaEngine::Replay::Detail

@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <deque>
 #include <map>
@@ -132,11 +133,16 @@ bool Near(const std::array<float, 3>& a, const std::array<float, 3>& b, float to
 
 struct Arena
 {
-    Arena()
+    explicit Arena(bool record = false)
         : server(Server(), network, "10.0.0.1")
         , ada(Client("Ada"), network, "10.0.0.11")
         , bora(Client("Bora"), network, "10.0.0.12")
     {
+        if (record)
+        {
+            EXPECT_TRUE(server.net->BeginRecording(60));
+            EXPECT_TRUE(ada.net->BeginRecording(60));
+        }
         Run(10);
     }
 
@@ -151,6 +157,7 @@ struct Arena
             {
                 process->net->BeginFrame(now);
                 process->net->EndFrame(now, 0.016);
+                if (process->net->Recording()) process->net->RecordTick(process->script);
             }
         }
     }
@@ -396,6 +403,106 @@ TEST(RuntimeNetSession, OfflineRunsEverythingAndSendsNothing)
     single.net->BeginFrame(1000);
     single.net->EndFrame(1016, 0.016);
     EXPECT_TRUE(network.inboxes.empty());
+}
+
+TEST(RuntimeNetSession, ServerAndClientRecordTheirOwnWorldAndPlayerState)
+{
+    using namespace SagaEngine::Replay;
+    Arena arena(true);
+    EXPECT_EQ(arena.bora.net->Recording(), nullptr);
+    const auto ada = arena.ada.net->LocalPlayer();
+    ASSERT_TRUE(arena.server.net->SetOwner(Process::Handle(kAda), ada));
+    ASSERT_TRUE(arena.server.store.SetInt32(arena.server.context, "score", 42).Succeeded());
+    arena.Run(10);
+    for (auto* process : {&arena.server, &arena.ada})
+    {
+        ASSERT_EQ(process->net->FinishRecording(process->script), WorldRecordResult::Ok);
+        MultiplayerRecording tape;
+        ASSERT_EQ(tape.Decode(process->net->Recording()->Encode()), WorldRecordResult::Ok);
+        EXPECT_EQ(tape.GameIdentity(), "coin-rush-1");
+        const auto last = *tape.Worlds().TickAt(tape.Worlds().FrameCount() - 1);
+        const auto* frame = tape.At(last);
+        ASSERT_NE(frame, nullptr);
+        EXPECT_EQ(frame->localPlayer, process == &arena.server ? 0u : ada);
+        EXPECT_EQ(frame->players.size(), 2u);
+        ASSERT_EQ(frame->owners.size(), 1u);
+        EXPECT_EQ(frame->owners[0].player, ada);
+        EXPECT_EQ(frame->owners[0].entity, Process::Handle(kAda).value);
+        ASSERT_EQ(frame->state.size(), 1u);
+        EXPECT_EQ(std::get<std::int32_t>(frame->state[0].value), 42);
+        const auto restored = tape.Worlds().Restore(last);
+        ASSERT_TRUE(restored);
+        EXPECT_EQ(restored->Serialize(), process->state.Serialize());
+    }
+    EXPECT_TRUE(arena.server.net->Recording()->At(6)->owners.empty());
+    EXPECT_EQ(arena.server.net->Recording()->Worlds().TickAt(4), 19u);
+}
+
+TEST(RuntimeNetSession, RecordsMetadataEvenAfterScriptsConsumeMessagesAndPlayerEvents)
+{
+    using namespace SagaEngine::Replay;
+    Arena arena(true);
+    const auto ada = arena.ada.net->LocalPlayer();
+    const auto bora = arena.bora.net->LocalPlayer();
+    EXPECT_EQ(arena.server.net->TakePlayerEvents().size(), 2u);
+    const std::string secret = "not-part-of-the-capture";
+    const std::vector<std::uint8_t> payload(secret.begin(), secret.end());
+    ASSERT_TRUE(arena.ada.net->SendMessage(0, 8, payload, true));
+    arena.Run(3);
+    auto messages = arena.server.net->TakeMessages();
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].bytes, payload);
+    arena.bora.net->Stop();
+    arena.Run(5);
+    ASSERT_EQ(arena.server.net->FinishRecording(arena.server.script), WorldRecordResult::Ok);
+    const auto& tape = *arena.server.net->Recording();
+    const auto events = tape.Events(0, 17);
+    ASSERT_EQ(events.size(), 4u);
+    EXPECT_EQ(events[0].kind, NetEventKind::Joined);
+    EXPECT_EQ(events[1].kind, NetEventKind::Joined);
+    EXPECT_EQ(events[2].kind, NetEventKind::Received);
+    EXPECT_EQ(events[2].peer, ada);
+    EXPECT_EQ(events[2].channel, 8u);
+    EXPECT_EQ(events[2].bytes, payload.size());
+    EXPECT_TRUE(events[2].reliable);
+    EXPECT_EQ(events[3].kind, NetEventKind::Left);
+    EXPECT_EQ(events[3].peer, bora);
+    const auto encoded = tape.Encode();
+    EXPECT_EQ(std::search(encoded.begin(), encoded.end(), payload.begin(), payload.end()), encoded.end());
+    ASSERT_EQ(arena.ada.net->FinishRecording(arena.ada.script), WorldRecordResult::Ok);
+    const auto sent = arena.ada.net->Recording()->Events(0, UINT32_MAX);
+    EXPECT_TRUE(std::any_of(sent.begin(), sent.end(), [](const auto& e) {
+        return e.kind == NetEventKind::Sent && e.channel == 8 && e.peer == 0;
+    }));
+}
+
+TEST(RuntimeNetSession, RecordingLimitKeepsTheLastCompleteSnapshot)
+{
+    using namespace SagaEngine::Replay;
+    Arena arena;
+    auto& server = arena.server;
+    ASSERT_TRUE(server.net->BeginRecording(10));
+    for (std::size_t i = 0; i <= WorldRecording::kMaxFrames; ++i)
+        server.net->RecordTick(server.script);
+    EXPECT_EQ(server.net->FinishRecording(server.script), WorldRecordResult::LimitReached);
+    const auto& worlds = server.net->Recording()->Worlds();
+    EXPECT_EQ(worlds.FrameCount(), WorldRecording::kMaxFrames);
+    ASSERT_TRUE(worlds.RestoreCheckpoint(worlds.FrameCount() - 1));
+    EXPECT_TRUE(server.net->Ready());
+}
+
+TEST(RuntimeNetSession, RejectsWrongWorldAndOfflineRecording)
+{
+    using namespace SagaEngine::Replay;
+    Arena arena;
+    Process single({}, arena.network, "10.0.0.20");
+    EXPECT_FALSE(single.net->BeginRecording(60));
+    EXPECT_FALSE(arena.ada.net->BeginRecording(0));
+    ASSERT_TRUE(arena.ada.net->BeginRecording(60));
+    EXPECT_FALSE(arena.ada.net->BeginRecording(60));
+    arena.ada.net->RecordTick(arena.server.script);
+    EXPECT_EQ(arena.ada.net->FinishRecording(arena.ada.script), WorldRecordResult::InvalidWorld);
+    EXPECT_EQ(arena.ada.net->Recording()->Worlds().FrameCount(), 0u);
 }
 
 } // namespace

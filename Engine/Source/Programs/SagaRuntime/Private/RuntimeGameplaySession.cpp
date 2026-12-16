@@ -68,7 +68,8 @@ bool RuntimeGameplaySession::RunTicks(const double deltaSeconds)
         if (!schedule_.Execute(FixedDelta)) return false;
         accumulator_ -= FixedDelta;
         ++tickCount_;
-        constexpr auto hz = static_cast<std::uint32_t>(1.0 / FixedDelta + 0.5);
+        if (tickObserver_) tickObserver_();
+        constexpr auto hz = TickRate;
         if (zone_)
         {
             if (!zone_->Step(hz)) return false;

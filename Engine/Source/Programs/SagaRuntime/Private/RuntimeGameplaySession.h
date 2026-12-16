@@ -14,6 +14,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <utility>
 
 namespace SagaRuntimeApp
 {
@@ -37,6 +38,7 @@ struct RuntimeGameplayOwnershipCounters
 class RuntimeGameplaySession final
 {
 public:
+    static constexpr std::uint32_t TickRate = 60;
     using FixedUpdate = std::function<bool(double)>;
     using LiveOwnershipQuery =
         std::function<RuntimeGameplayOwnershipCounters()>;
@@ -55,12 +57,15 @@ public:
                      std::set<std::string> released);
     [[nodiscard]] bool AdvanceFrame();
     void Reset() noexcept;
+    /// Called once after all systems have completed a fixed tick.
+    void SetTickObserver(std::function<void()> observer) { tickObserver_ = std::move(observer); }
     [[nodiscard]] RuntimeGameplayOwnershipCounters
         LiveOwnershipCounters() const;
     [[nodiscard]] std::uint64_t TickCount() const noexcept { return tickCount_; }
 
 private:
-    static constexpr double FixedDelta = 1.0 / 60.0;
+    std::function<void()> tickObserver_;
+    static constexpr double FixedDelta = 1.0 / TickRate;
     static constexpr double MaximumCatchUp = 0.25;
     RuntimeScriptInputPort& input_;
     RuntimeZoneInput* zone_;

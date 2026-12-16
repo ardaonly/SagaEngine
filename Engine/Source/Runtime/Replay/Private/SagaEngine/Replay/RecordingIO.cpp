@@ -36,7 +36,7 @@ uint32_t Checksum(std::span<const uint8_t> bytes)
     return ~crc;
 }
 
-bool WriteRecording(const std::filesystem::path& file, std::span<const uint8_t> bytes)
+bool WriteRecording(const std::filesystem::path& file, std::span<const uint8_t> bytes, bool replace)
 {
     namespace fs = std::filesystem;
     if (file.filename().empty() || bytes.empty()) return false;
@@ -48,9 +48,13 @@ bool WriteRecording(const std::filesystem::path& file, std::span<const uint8_t> 
     std::ofstream out(temp, std::ios::binary);
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     out.close();
-    if (out) fs::rename(temp, file, error);
+    if (out)
+    {
+        if (replace) fs::rename(temp, file, error);
+        else fs::create_hard_link(temp, file, error); // publish only if the name is still free
+    }
     const bool saved = out && !error;
-    if (!saved) fs::remove(temp, error);
+    if (!saved || !replace) fs::remove(temp, error);
     fs::remove(staging, error);
     return saved;
 }

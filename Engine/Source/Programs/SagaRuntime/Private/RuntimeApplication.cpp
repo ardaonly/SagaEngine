@@ -8,6 +8,9 @@
 #include "RuntimeHost.h"
 
 #include <SagaEngine/Core/Log/Log.h>
+#include <SagaEngine/ECS/StandardComponents.h>
+#include <SagaEngine/Replay/MultiplayerRecording.h>
+#include <SagaEngine/Replay/WorldPlayback.h>
 #include <SagaEngine/Resources/AssetRegistry.h>
 
 #include <SagaRuntime/RuntimeStartupDiagnostics.hpp>
@@ -259,6 +262,12 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
             commandLine.net.maxPlayers = static_cast<std::uint32_t>(
                 ParseWholeNumber(argv[++i], "--net-max-players", 1, 64));
         }
+        else if (arg == "--record-net" && i + 1 < argc)
+            commandLine.net.recording = argv[++i];
+        else if (arg == "--replay-net" && i + 1 < argc)
+            commandLine.netReplay = argv[++i];
+        else if (arg == "--net-tick" && i + 1 < argc)
+            commandLine.netTick = static_cast<std::uint32_t>(ParseWholeNumber(argv[++i], "--net-tick", 0, UINT32_MAX));
         else if (arg == "--net-output-tag" && i + 1 < argc)
         {
             const std::string tag = argv[++i];
@@ -293,12 +302,22 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                         "                         Join a multiplayer game; the port defaults to 27015\n"
                         "  --player-name <name>  Name shown to other players when joining\n"
                         "  --net-max-players <n> Players a server lets in, 1 to 64 (default 8)\n"
+                        "  --record-net <path>   Capture this server or client to a new file\n"
+                        "  --replay-net <path>   Inspect a trusted local multiplayer recording offline\n"
+                        "  --net-tick <tick>     Seek a multiplayer recording (default last tick)\n"
                         "  --net-output-tag <tag> Name this player's result and log files, like player-2\n"
                         "  --help, --?           Show this help\n");
             commandLine.showHelp = true;
         }
     }
 
+    if (commandLine.netTick && commandLine.netReplay.empty())
+        throw std::invalid_argument("--net-tick requires --replay-net.");
+    if (!commandLine.netReplay.empty() && (!commandLine.playEnvelope.empty() ||
+        commandLine.net.role != SagaRuntimeApp::RuntimeNetRole::Offline || !commandLine.net.recording.empty() ||
+        !commandLine.input.replay.empty() || !commandLine.input.recording.empty() ||
+        commandLine.input.localZone || commandLine.smokeInteractions))
+        throw std::invalid_argument("--replay-net is a standalone offline mode.");
     return commandLine;
 }
 
@@ -311,7 +330,8 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
            argument == "--record-input" || argument == "--play-envelope" ||
            argument == "--net-server" || argument == "--net-join" ||
            argument == "--player-name" || argument == "--net-max-players" ||
-           argument == "--net-output-tag";
+           argument == "--record-net" || argument == "--replay-net" ||
+           argument == "--net-tick" || argument == "--net-output-tag";
 }
 
 [[nodiscard]] bool IsFlagOption(const std::string& argument) noexcept
@@ -390,6 +410,35 @@ int RunRuntimeApplication(int argc, char* argv[])
         LOG_ERROR(kLogTag, "%s", error.c_str());
         SagaEngine::Core::Log::Shutdown();
         return 2;
+    }
+    if (!commandLine.netReplay.empty())
+    {
+        using namespace SagaEngine::Replay;
+        SagaEngine::ECS::EnsureStandardComponentsRegistered();
+        MultiplayerRecording tape;
+        WorldPlayback playback;
+        if (tape.Load(commandLine.netReplay) != WorldRecordResult::Ok ||
+            playback.Open(tape.Worlds()) != PlaybackResult::Ok)
+        {
+            LOG_ERROR(kLogTag, "Cannot load multiplayer recording.");
+            SagaEngine::Core::Log::Shutdown();
+            return 1;
+        }
+        const auto tick = commandLine.netTick.value_or(*tape.Worlds().TickAt(tape.Worlds().FrameCount() - 1));
+        const auto* frame = tape.At(tick);
+        if (!frame || playback.Seek(tick) != PlaybackResult::Ok)
+        {
+            LOG_ERROR(kLogTag, "Cannot seek to multiplayer tick %u.", tick);
+            SagaEngine::Core::Log::Shutdown();
+            return 1;
+        }
+        std::printf("role=%s local=%u tick=%u checkpoint=%u hz=%u entities=%u "
+                    "players=%zu owners=%zu state=%zu events=%zu\n",
+                    frame->localPlayer ? "client" : "server", frame->localPlayer, tick,
+                    *playback.CheckpointTick(), tape.Worlds().Rate(), playback.World()->EntityCount(),
+                    frame->players.size(), frame->owners.size(), frame->state.size(), tape.Events(0, tick).size());
+        SagaEngine::Core::Log::Shutdown();
+        return 0;
     }
     auto startupReport = PrepareRuntimeStartup(commandLine.launchOptions);
     if (!startupReport.Succeeded())
