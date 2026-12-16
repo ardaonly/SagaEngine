@@ -20,6 +20,7 @@ from licensing_policy import PolicyResolver, load_policy_context  # noqa: E402
 FONT_ROOTS = (
     Path("Samples/StarterArena/Content/UI/ThirdParty/DejaVu"),
     Path("Samples/ArenaRush/Content/UI/ThirdParty/DejaVu"),
+    Path("Samples/CoinRushArena/Content/UI/ThirdParty/DejaVu"),
 )
 FONT_SHA256 = "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
 LICENSE_SHA256 = "f88d5294af5a772f9114eb385009e3478d62b21f3e5bbc34d159d328047c8867"

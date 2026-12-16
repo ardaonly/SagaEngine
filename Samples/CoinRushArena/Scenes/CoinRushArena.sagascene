@@ -1,0 +1,746 @@
+{
+  "entities": [
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "attachmentId": "attachment://coin-rush-arena/coin-rush-game",
+          "behaviorModuleId": "behavior://project/coin-rush-arena.coin-rush-game",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [
+            "Gameplay.Entity.Active",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Transform.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "game",
+      "name": "Coin Rush Game"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "attachmentId": "attachment://coin-rush-arena/coin-rush-hud",
+          "behaviorModuleId": "behavior://project/coin-rush-arena.coin-rush-hud",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [
+            "Gameplay.Input.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "Runtime.Exit"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "hud",
+      "name": "Coin Rush HUD"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.ground.material",
+          "meshAssetId": "coin-rush.ground.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            -0.2,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            20,
+            0.4,
+            20
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "ground",
+      "name": "Ground"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0.8,
+            -10.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.wall-x.material",
+          "meshAssetId": "coin-rush.wall-x.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            20.8,
+            1.6,
+            0.4
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-north",
+      "name": "North Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0.8,
+            10.2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.wall-x.material",
+          "meshAssetId": "coin-rush.wall-x.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            20.8,
+            1.6,
+            0.4
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-south",
+      "name": "South Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -10.2,
+            0.8,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.wall-z.material",
+          "meshAssetId": "coin-rush.wall-z.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            0.4,
+            1.6,
+            20
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-west",
+      "name": "West Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            10.2,
+            0.8,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.wall-z.material",
+          "meshAssetId": "coin-rush.wall-z.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "center": [
+            0,
+            0,
+            0
+          ],
+          "friction": 0.6,
+          "isTrigger": false,
+          "layer": 0,
+          "restitution": 0,
+          "shape": "Box",
+          "size": [
+            0.4,
+            1.6,
+            20
+          ],
+          "type": "Collider"
+        }
+      ],
+      "entityId": "wall-east",
+      "name": "East Wall"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6,
+            0.95,
+            -6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.runner-red.material",
+          "meshAssetId": "coin-rush.runner-red.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "attachmentId": "attachment://coin-rush-arena/runner-red",
+          "behaviorModuleId": "behavior://project/coin-rush-arena.runner",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [
+            "Gameplay.Entity.Active",
+            "Gameplay.Input.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Physics.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "runner-red",
+      "name": "Red Runner"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6,
+            0.95,
+            -6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.runner-blue.material",
+          "meshAssetId": "coin-rush.runner-blue.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "attachmentId": "attachment://coin-rush-arena/runner-blue",
+          "behaviorModuleId": "behavior://project/coin-rush-arena.runner",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [
+            "Gameplay.Entity.Active",
+            "Gameplay.Input.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Physics.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "runner-blue",
+      "name": "Blue Runner"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -6,
+            0.95,
+            6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.runner-green.material",
+          "meshAssetId": "coin-rush.runner-green.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "attachmentId": "attachment://coin-rush-arena/runner-green",
+          "behaviorModuleId": "behavior://project/coin-rush-arena.runner",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [
+            "Gameplay.Entity.Active",
+            "Gameplay.Input.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Physics.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "runner-green",
+      "name": "Green Runner"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            6,
+            0.95,
+            6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.runner-yellow.material",
+          "meshAssetId": "coin-rush.runner-yellow.mesh",
+          "type": "MeshRenderer"
+        },
+        {
+          "attachmentId": "attachment://coin-rush-arena/runner-yellow",
+          "behaviorModuleId": "behavior://project/coin-rush-arena.runner",
+          "enabled": true,
+          "instanceConfiguration": {},
+          "requiredCapabilities": [
+            "Gameplay.Entity.Active",
+            "Gameplay.Input.Read",
+            "Gameplay.State.ReadWrite",
+            "Gameplay.World.FindEntity",
+            "World.Physics.ReadWrite"
+          ],
+          "type": "BehaviorAttachment"
+        }
+      ],
+      "entityId": "runner-yellow",
+      "name": "Yellow Runner"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -3,
+            0.6,
+            -2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.coin.material",
+          "meshAssetId": "coin-rush.coin.mesh",
+          "type": "MeshRenderer"
+        }
+      ],
+      "entityId": "coin-1",
+      "name": "Coin 1"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            3,
+            0.6,
+            -2
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.coin.material",
+          "meshAssetId": "coin-rush.coin.mesh",
+          "type": "MeshRenderer"
+        }
+      ],
+      "entityId": "coin-2",
+      "name": "Coin 2"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0.6,
+            3
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.coin.material",
+          "meshAssetId": "coin-rush.coin.mesh",
+          "type": "MeshRenderer"
+        }
+      ],
+      "entityId": "coin-3",
+      "name": "Coin 3"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            -5,
+            0.6,
+            4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.coin.material",
+          "meshAssetId": "coin-rush.coin.mesh",
+          "type": "MeshRenderer"
+        }
+      ],
+      "entityId": "coin-4",
+      "name": "Coin 4"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            5,
+            0.6,
+            4
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.coin.material",
+          "meshAssetId": "coin-rush.coin.mesh",
+          "type": "MeshRenderer"
+        }
+      ],
+      "entityId": "coin-5",
+      "name": "Coin 5"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            0.6,
+            -6
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "materialAssetId": "coin-rush.coin.material",
+          "meshAssetId": "coin-rush.coin.mesh",
+          "type": "MeshRenderer"
+        }
+      ],
+      "entityId": "coin-6",
+      "name": "Coin 6"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            17,
+            14
+          ],
+          "rotation": [
+            -0.422618,
+            0,
+            0,
+            0.906308
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "farClip": 200,
+          "nearClip": 0.1,
+          "primary": true,
+          "projection": "Perspective",
+          "type": "Camera",
+          "verticalFovDegrees": 60
+        }
+      ],
+      "entityId": "main-camera",
+      "name": "Main Camera"
+    },
+    {
+      "components": [
+        {
+          "position": [
+            0,
+            8,
+            0
+          ],
+          "rotation": [
+            -0.382683,
+            0.353553,
+            0.146447,
+            0.840896
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "type": "Transform"
+        },
+        {
+          "castsShadows": true,
+          "color": [
+            0.82,
+            0.92,
+            1
+          ],
+          "intensity": 3.5,
+          "type": "DirectionalLight"
+        }
+      ],
+      "entityId": "directional-light",
+      "name": "Directional Light"
+    }
+  ],
+  "sceneId": "coin-rush-arena.scene",
+  "schemaVersion": 2
+}

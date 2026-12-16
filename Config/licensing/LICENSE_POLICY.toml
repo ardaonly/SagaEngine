@@ -439,6 +439,11 @@ paths = [
   "Samples/ArenaRush/Content/UI/ThirdParty/DejaVu/PROVENANCE.json",
   "Samples/ArenaRush/Content/UI/ThirdParty/DejaVu/PROVENANCE.md",
   "Samples/ArenaRush/Content/UI/ThirdParty/DejaVu/SHA256SUMS",
+  "Samples/CoinRushArena/Content/UI/ThirdParty/DejaVu/DejaVuSans.ttf",
+  "Samples/CoinRushArena/Content/UI/ThirdParty/DejaVu/LICENSE",
+  "Samples/CoinRushArena/Content/UI/ThirdParty/DejaVu/PROVENANCE.json",
+  "Samples/CoinRushArena/Content/UI/ThirdParty/DejaVu/PROVENANCE.md",
+  "Samples/CoinRushArena/Content/UI/ThirdParty/DejaVu/SHA256SUMS",
 ]
 required = true
 domain_owner = "upstream"

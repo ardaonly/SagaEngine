@@ -1,0 +1,12 @@
+{
+  "assetId": "coin-rush.runner-yellow",
+  "geometry": { "dimensions": [0.7, 1.8, 0.7], "shape": "box" },
+  "kind": "primitive",
+  "material": { "baseColor": [1, 0.88, 0.2, 1], "shaderDependency": "renderer.solid" },
+  "provenance": {
+    "author": "SagaEngine contributors",
+    "license": "MIT",
+    "origin": "SagaEngine CoinRushArena sample"
+  },
+  "schemaVersion": 1
+}

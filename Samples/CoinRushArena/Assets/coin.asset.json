@@ -1,0 +1,12 @@
+{
+  "assetId": "coin-rush.coin",
+  "geometry": { "dimensions": [0.6, 0.6, 0.15], "shape": "box" },
+  "kind": "primitive",
+  "material": { "baseColor": [1, 0.78, 0.15, 1], "shaderDependency": "renderer.solid" },
+  "provenance": {
+    "author": "SagaEngine contributors",
+    "license": "MIT",
+    "origin": "SagaEngine CoinRushArena sample"
+  },
+  "schemaVersion": 1
+}

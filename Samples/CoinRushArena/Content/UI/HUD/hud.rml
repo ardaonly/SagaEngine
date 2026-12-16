@@ -1,0 +1,20 @@
+<!--
+SPDX-License-Identifier: MIT
+-->
+<rml>
+<head>
+  <title>Coin Rush Arena HUD</title>
+  <link type="text/rcss" href="hud.rcss"/>
+</head>
+<body>
+  <div class="hud-top">
+    <div class="stat"><span class="label">TIME</span><span id="hud-time"></span></div>
+    <div class="stat"><span class="label">COINS</span><span id="hud-scores"></span></div>
+  </div>
+  <div id="hud-message"></div>
+  <div class="hud-bottom">
+    <div id="hud-you"></div>
+    <div id="leave-key"></div>
+  </div>
+</body>
+</rml>

@@ -1,0 +1,48 @@
+{
+  "contexts": [
+    { "contextId": "Global", "priority": 200, "enabled": true, "exclusive": false }
+  ],
+  "actions": [
+    {
+      "actionId": "Exit",
+      "context": "Global",
+      "bindings": [{ "control": "Escape", "device": "Keyboard", "displayName": "Keyboard Escape" }],
+      "displayName": "Leave",
+      "runtimeRole": "Gameplay"
+    },
+    {
+      "actionId": "Move",
+      "valueType": "Axis2D",
+      "bindings": [
+        { "control": "W", "device": "Keyboard", "displayName": "Keyboard W", "direction": "PositiveY" },
+        { "control": "S", "device": "Keyboard", "displayName": "Keyboard S", "direction": "NegativeY" },
+        { "control": "A", "device": "Keyboard", "displayName": "Keyboard A", "direction": "NegativeX" },
+        { "control": "D", "device": "Keyboard", "displayName": "Keyboard D", "direction": "PositiveX" },
+        { "control": "Up", "device": "Keyboard", "displayName": "Keyboard Up", "direction": "PositiveY" },
+        { "control": "Down", "device": "Keyboard", "displayName": "Keyboard Down", "direction": "NegativeY" },
+        { "control": "Left", "device": "Keyboard", "displayName": "Keyboard Left", "direction": "NegativeX" },
+        { "control": "Right", "device": "Keyboard", "displayName": "Keyboard Right", "direction": "PositiveX" },
+        {
+          "control": "LeftStick",
+          "device": "Gamepad",
+          "displayName": "Gamepad LeftStick",
+          "processor": { "deadZone": 0.16, "saturation": 0.96, "exponent": 1.25 }
+        }
+      ],
+      "displayName": "Move",
+      "runtimeRole": "Gameplay"
+    },
+    {
+      "actionId": "Start",
+      "context": "Global",
+      "bindings": [
+        { "control": "Space", "device": "Keyboard", "displayName": "Keyboard Space" },
+        { "control": "South", "device": "Gamepad", "displayName": "Gamepad South" }
+      ],
+      "displayName": "Start round",
+      "runtimeRole": "Gameplay"
+    }
+  ],
+  "inputMapId": "coin-rush-arena.input",
+  "schemaVersion": 1
+}

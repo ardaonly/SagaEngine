@@ -1,0 +1,32 @@
+{
+  "documents": [
+    {
+      "documentId": "coin-rush-arena.hud.document",
+      "path": "HUD/hud.rml",
+      "visibility": {
+        "behaviorId": "behavior://project/coin-rush-arena.coin-rush-game",
+        "entityId": "game",
+        "equalsAny": ["Waiting", "Countdown", "Running", "Finished"],
+        "stateKey": "coin-rush.round",
+        "valueType": "String"
+      }
+    }
+  ],
+  "fonts": [
+    { "family": "DejaVu Sans", "path": "ThirdParty/DejaVu/DejaVuSans.ttf" }
+  ],
+  "inputLabelBindings": [
+    { "actionId": "Exit", "documentId": "coin-rush-arena.hud.document", "elementId": "leave-key", "format": "{label}: Leave" }
+  ],
+  "schemaVersion": 2,
+  "screenId": "coin-rush-arena.ui",
+  "stylesheets": [
+    { "path": "HUD/hud.rcss" }
+  ],
+  "textBindings": [
+    { "behaviorId": "behavior://project/coin-rush-arena.coin-rush-game", "documentId": "coin-rush-arena.hud.document", "elementId": "hud-time", "entityId": "game", "format": "{value}", "stateKey": "coin-rush.time", "valueType": "String" },
+    { "behaviorId": "behavior://project/coin-rush-arena.coin-rush-game", "documentId": "coin-rush-arena.hud.document", "elementId": "hud-scores", "entityId": "game", "format": "{value}", "stateKey": "coin-rush.scores", "valueType": "String" },
+    { "behaviorId": "behavior://project/coin-rush-arena.coin-rush-game", "documentId": "coin-rush-arena.hud.document", "elementId": "hud-message", "entityId": "game", "format": "{value}", "stateKey": "coin-rush.message", "valueType": "String" },
+    { "behaviorId": "behavior://project/coin-rush-arena.coin-rush-hud", "documentId": "coin-rush-arena.hud.document", "elementId": "hud-you", "entityId": "hud", "format": "{value}", "stateKey": "coin-rush.you", "valueType": "String" }
+  ]
+}
