@@ -818,7 +818,9 @@ void EditorShell::FinishGameExport()
     const bool opened = m_window->RevealFolder(result.outputDirectory);
     m_window->SetStatusMessage("Your game is exported" +
         (opened ? std::string{} : " to " + result.outputDirectory.string()) +
-        ". Double-click " + StandaloneLauncherFileName().string() + " to play it." +
+        ". Double-click " + StandaloneLauncherFileName().string() + " to play it, or " +
+        StandaloneServerLauncherPath().make_preferred().string() +
+        " to host it for other players." +
         (result.nativeGameCode ? std::string{} :
             " Its code is not compiled to machine code, so it is easier to read: " +
             result.nativeGameCodeNotice));

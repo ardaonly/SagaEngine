@@ -172,6 +172,29 @@ TEST_F(StandaloneBuildCoordinatorTests, CapturesMaterializesAndPublishesOneImmut
     EXPECT_NE(launcherText.find("$root/bin/SagaRuntime"), std::string::npos);
 #endif
     EXPECT_EQ(launcherText.find(request.outputDirectory.string()), std::string::npos);
+    // Every game can be hosted by its players: a server launcher, its settings
+    // and a Join launcher, all with folder-relative paths.
+    const auto server = request.outputDirectory / StandaloneServerLauncherPath();
+    const auto join = request.outputDirectory / StandaloneJoinFileName();
+    ASSERT_TRUE(fs::is_regular_file(server));
+    ASSERT_TRUE(fs::is_regular_file(join));
+    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory / "Server/server-settings.txt"));
+    EXPECT_TRUE(fs::is_regular_file(request.outputDirectory / "Server/README.txt"));
+    const auto serverText = Read(server);
+    const auto joinText = Read(join);
+    EXPECT_NE(serverText.find("--headless --net-server"), std::string::npos);
+#ifdef _WIN32
+    EXPECT_NE(serverText.find("standalone-test\\stop-request-v1.json"), std::string::npos);
+#else
+    EXPECT_NE(serverText.find("standalone-test/stop-request-v1.json"), std::string::npos);
+#endif
+    EXPECT_NE(joinText.find("--net-join"), std::string::npos);
+    EXPECT_EQ(serverText.find(request.outputDirectory.string()), std::string::npos);
+    EXPECT_EQ(joinText.find(request.outputDirectory.string()), std::string::npos);
+#ifndef _WIN32
+    EXPECT_NE(fs::status(server).permissions() & fs::perms::owner_exec, fs::perms::none);
+    EXPECT_NE(fs::status(join).permissions() & fs::perms::owner_exec, fs::perms::none);
+#endif
     EXPECT_EQ(progress.back().state, StandaloneBuildState::Succeeded);
     EXPECT_EQ(StandaloneBuildCoordinator::CompareReproducibility(result, result).Name(),
               "byte-reproducible");

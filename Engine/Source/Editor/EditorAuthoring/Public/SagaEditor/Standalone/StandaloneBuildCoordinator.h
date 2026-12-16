@@ -180,6 +180,12 @@ using StandaloneBuildExecutor = std::function<StandaloneBuildExecution(
 [[nodiscard]] std::filesystem::path StandaloneRuntimeFileName();
 /// File name of the one launcher a published build offers its player.
 [[nodiscard]] std::filesystem::path StandaloneLauncherFileName();
+/// File name of the launcher that joins someone's game server
+/// ("Join.cmd <address>").
+[[nodiscard]] std::filesystem::path StandaloneJoinFileName();
+/// The server launcher inside a published build, relative to its folder:
+/// Server/start-server.cmd. Every Saga game can be hosted by its own players.
+[[nodiscard]] std::filesystem::path StandaloneServerLauncherPath();
 
 /// Shared snapshot, staging, verification, and publication authority used by
 /// the Editor and the command-line entry point. Compilation remains delegated

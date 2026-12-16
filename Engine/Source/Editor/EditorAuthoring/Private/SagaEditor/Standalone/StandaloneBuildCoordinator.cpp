@@ -15,6 +15,7 @@
 #include <chrono>
 #include <exception>
 #include <fstream>
+#include <initializer_list>
 #include <set>
 
 namespace SagaEditor
@@ -460,6 +461,175 @@ StandaloneBuildExecution DefaultExecute(const PlaySourceSnapshot& source,
         prepared.canonicalManifestPath, prepared.localEnvelopePath,
         prepared.canonicalHashes, prepared.diagnostics};
 }
+
+/// Text for a published build's Server folder and its Join launcher. The
+/// server runs the rules and keeps the score; players join it with their own
+/// copy of the game. Every path is relative, so the folder can be copied to
+/// any computer, including a rented one.
+struct ServerFolderFile
+{
+    std::filesystem::path path;
+    std::string text;
+    bool executable = false;
+};
+
+std::vector<ServerFolderFile> ServerFolderFiles(const std::string& envelopeFromRoot,
+                                                const std::string& stopFromRoot,
+                                                const std::filesystem::path& runtimeName)
+{
+    std::vector<ServerFolderFile> files;
+#ifdef _WIN32
+    const auto windows = [](std::string path)
+    {
+        std::replace(path.begin(), path.end(), '/', '\\');
+        return path;
+    };
+    const auto lines = [](std::initializer_list<std::string_view> list)
+    {
+        std::string text;
+        for (const auto line : list) { text += line; text += "\r\n"; }
+        return text;
+    };
+    const std::string runtime = "\"%root%\\bin\\" + runtimeName.string() + "\"";
+    const std::string envelope = "\"%root%\\" + windows(envelopeFromRoot) + "\"";
+    const std::string stop = "\"%root%\\" + windows(stopFromRoot) + "\"";
+    files.push_back({"Server/start-server.cmd", lines({
+        "@echo off",
+        "rem Hosts this game on this computer. Players join with Join.cmd and its address.",
+        "rem The port and the player limit are in server-settings.txt.",
+        "setlocal",
+        "set \"root=%~dp0..\"",
+        "set \"port=27015\"",
+        "set \"players=8\"",
+        "for /f \"usebackq eol=# tokens=1,* delims==\" %%a in (\"%~dp0server-settings.txt\") do (",
+        "    if /i \"%%a\"==\"port\" set \"port=%%b\"",
+        "    if /i \"%%a\"==\"max-players\" set \"players=%%b\"",
+        ")",
+        "if exist " + stop + " del " + stop,
+        "echo Server running on UDP port %port% for up to %players% players.",
+        "echo Close this window, or run stop-server.cmd, to stop it.",
+        runtime + " --play-envelope " + envelope +
+            " --headless --net-server %port% --net-max-players %players% --net-output-tag server %*",
+        "set \"code=%errorlevel%\"",
+        "if exist " + stop + " del " + stop,
+        "rem Keep the window open when the server could not start, so its message can be read.",
+        "if not \"%code%\"==\"0\" pause",
+        "exit /b %code%"})});
+    files.push_back({"Server/stop-server.cmd", lines({
+        "@echo off",
+        "rem Asks the running server to finish its frame and stop.",
+        "setlocal",
+        "set \"root=%~dp0..\"",
+        "echo {\"operation\":\"Stop\",\"schemaVersion\":1}> " + stop,
+        "echo Stop requested."})});
+    files.push_back({"Join.cmd", lines({
+        "@echo off",
+        "rem Joins a game server. Usage: Join.cmd <address>[:port] [your name]",
+        "setlocal",
+        "set \"root=%~dp0.\"",
+        "set \"address=%~1\"",
+        "if \"%address%\"==\"\" set /p \"address=Server address (like 192.168.1.20 or 192.168.1.20:27015): \"",
+        "if \"%address%\"==\"\" exit /b 1",
+        "set \"name=%~2\"",
+        "if \"%name%\"==\"\" set \"name=%USERNAME%\"",
+        "start \"\" " + runtime + " --play-envelope " + envelope +
+            " --net-join %address% --player-name \"%name:~0,32%\" --net-output-tag player-%RANDOM%"})});
+    files.push_back({"Server/server-settings.txt", lines({
+        "# Server settings for this game. Change a value, then start the server again.",
+        "# The UDP port players connect to. Forward it on your router to host over the internet.",
+        "port=27015",
+        "# How many players may join at once (1 to 64).",
+        "max-players=8"})});
+    files.push_back({"Server/README.txt", lines({
+        "Host this game yourself",
+        "",
+        "Saga games are made to be played together, on servers their own players run.",
+        "This folder is the server. It needs no account, no subscription and no company's servers.",
+        "",
+        "1. Double-click start-server.cmd on the computer that hosts the game.",
+        "2. Each player double-clicks Join.cmd in their own copy of the game and types",
+        "   the host's address. On the same network that is the host's local IP,",
+        "   like 192.168.1.20. Over the internet, forward the UDP port on the host's",
+        "   router and use its public address.",
+        "3. Close the server window, or run stop-server.cmd, to stop the game.",
+        "",
+        "The server runs the rules and keeps the score, so a player cannot change them.",
+        "Windows may ask whether the game may use the network the first time; allow it.",
+        "The port and the player limit are in server-settings.txt."})});
+#else
+    const std::string locate =
+        "case \"$0\" in */*) here=\"${0%/*}\" ;; *) here=. ;; esac\n"
+        "here=\"$(cd \"$here\" && pwd)\"\n";
+    files.push_back({"Server/start-server.sh",
+        "#!/bin/sh\n"
+        "# Hosts this game on this computer. Players join with ./join and its address.\n"
+        "# The port and the player limit are in server-settings.txt.\n" + locate +
+        "root=\"$(dirname \"$here\")\"\n"
+        "port=27015\n"
+        "players=8\n"
+        "if [ -f \"$here/server-settings.txt\" ]; then\n"
+        "    while IFS='=' read -r key value || [ -n \"$key\" ]; do\n"
+        "        value=$(printf '%s' \"$value\" | tr -d '\\r ')\n"
+        "        case \"$key\" in\n"
+        "            port) port=\"$value\" ;;\n"
+        "            max-players) players=\"$value\" ;;\n"
+        "        esac\n"
+        "    done < \"$here/server-settings.txt\"\n"
+        "fi\n"
+        "stop=\"$root/" + stopFromRoot + "\"\n"
+        "rm -f \"$stop\"\n"
+        "echo \"Server running on UDP port $port for up to $players players.\"\n"
+        "echo \"Press Ctrl+C, or run stop-server.sh, to stop it.\"\n"
+        "\"$root/bin/" + runtimeName.string() + "\" --play-envelope \"$root/" + envelopeFromRoot +
+            "\" --headless --net-server \"$port\" --net-max-players \"$players\""
+            " --net-output-tag server \"$@\"\n"
+        "code=$?\n"
+        "rm -f \"$stop\"\n"
+        "exit $code\n", true});
+    files.push_back({"Server/stop-server.sh",
+        "#!/bin/sh\n"
+        "# Asks the running server to finish its frame and stop.\n" + locate +
+        "printf '%s\\n' '{\"operation\":\"Stop\",\"schemaVersion\":1}' > \"$(dirname \"$here\")/" +
+            stopFromRoot + "\"\n"
+        "echo \"Stop requested.\"\n", true});
+    files.push_back({"join",
+        "#!/bin/sh\n"
+        "# Joins a game server. Usage: ./join <address>[:port] [your name]\n" + locate +
+        "address=\"$1\"\n"
+        "if [ -z \"$address\" ]; then\n"
+        "    printf 'Server address (like 192.168.1.20 or 192.168.1.20:27015): '\n"
+        "    read -r address\n"
+        "fi\n"
+        "[ -n \"$address\" ] || exit 1\n"
+        "name=\"${2:-${USER:-Player}}\"\n"
+        "name=$(printf '%s' \"$name\" | cut -c1-32)\n"
+        "exec \"$here/bin/" + runtimeName.string() + "\" --play-envelope \"$here/" + envelopeFromRoot +
+            "\" --net-join \"$address\" --player-name \"$name\" --net-output-tag \"player-$$\"\n", true});
+    files.push_back({"Server/server-settings.txt",
+        "# Server settings for this game. Change a value, then start the server again.\n"
+        "# The UDP port players connect to. Forward it on your router to host over the internet.\n"
+        "port=27015\n"
+        "# How many players may join at once (1 to 64).\n"
+        "max-players=8\n"});
+    files.push_back({"Server/README.txt",
+        "Host this game yourself\n"
+        "\n"
+        "Saga games are made to be played together, on servers their own players run.\n"
+        "This folder is the server. It needs no account, no subscription and no company's servers.\n"
+        "\n"
+        "1. Run ./start-server.sh on the computer that hosts the game. It also runs\n"
+        "   on a rented Linux server built for the same system as this copy.\n"
+        "2. Each player runs ./join in their own copy of the game with the host's\n"
+        "   address. On the same network that is the host's local IP, like\n"
+        "   192.168.1.20. Over the internet, forward the UDP port on the host's\n"
+        "   router and use its public address.\n"
+        "3. Press Ctrl+C, or run ./stop-server.sh, to stop the game.\n"
+        "\n"
+        "The server runs the rules and keeps the score, so a player cannot change them.\n"
+        "The port and the player limit are in server-settings.txt.\n"});
+#endif
+    return files;
+}
 } // namespace
 
 std::filesystem::path StandaloneRuntimeFileName()
@@ -477,6 +647,24 @@ std::filesystem::path StandaloneLauncherFileName()
     return "Play.cmd";
 #else
     return "run";
+#endif
+}
+
+std::filesystem::path StandaloneJoinFileName()
+{
+#ifdef _WIN32
+    return "Join.cmd";
+#else
+    return "join";
+#endif
+}
+
+std::filesystem::path StandaloneServerLauncherPath()
+{
+#ifdef _WIN32
+    return std::filesystem::path("Server") / "start-server.cmd";
+#else
+    return std::filesystem::path("Server") / "start-server.sh";
 #endif
 }
 
@@ -1129,6 +1317,32 @@ StandaloneBuildResult StandaloneBuildCoordinator::BuildUnguarded(
         cleanup(); return result;
     }
 #endif
+    // Every Saga game can be hosted by its players: a Server folder and a
+    // Join launcher sit beside Play.
+    for (const auto& file : ServerFolderFiles(envelopeFromRoot,
+             "Project/Build/Editor/Play/" + source.playSessionId + "/stop-request-v1.json",
+             runtimeName))
+    {
+        const auto path = candidate / file.path;
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (error || !AtomicWriteDocument(path, file.text, result.snapshot.snapshotId, error))
+        {
+            result.diagnostics.push_back(Diagnostic("Build.Stage.ServerFolderFailed",
+                error ? SagaEngine::Core::ErrorText(error) :
+                        std::string("The server launcher could not be written."), path));
+            cleanup(); return result;
+        }
+        if (!file.executable) continue;
+        std::filesystem::permissions(path,
+            std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec |
+            std::filesystem::perms::others_exec, std::filesystem::perm_options::add, error);
+        if (error)
+        {
+            result.diagnostics.push_back(Diagnostic(
+                "Build.Stage.LauncherPermissionsFailed", SagaEngine::Core::ErrorText(error), path));
+            cleanup(); return result;
+        }
+    }
 
     if (request.beforePublish) request.beforePublish();
     if (request.cancellationRequested && request.cancellationRequested())

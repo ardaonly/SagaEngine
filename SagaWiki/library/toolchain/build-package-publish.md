@@ -40,6 +40,15 @@ first C# line (or block) that needs fixing, like a failed Play. The exports
 folder sits in the home folder and not inside the project because the build
 stages the whole project under it, and Windows paths stop at 260 characters.
 
+Every export also ships a `Server` folder, so the person who owns the game can
+host it on their own computer without an account or a company server.
+`Server/start-server.cmd` (or `start-server.sh`) runs the same runtime headless
+as the server, which owns the rules and the score; `stop-server.cmd` (or
+`stop-server.sh`) asks it to stop cleanly. `server-settings.txt` holds the port
+(27015 by default) and the player limit. Players double-click `Join.cmd` (or
+`join`) next to `Play.cmd` and type the host's address. Players outside the
+host's network need that port forwarded on the host's router.
+
 ### Native game code
 
 On Windows the export compiles the game's C# and the script bridge ahead of
