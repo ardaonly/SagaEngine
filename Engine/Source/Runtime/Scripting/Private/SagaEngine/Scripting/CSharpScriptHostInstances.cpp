@@ -142,6 +142,12 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
         &CSharpScriptHost::Impl::NetSendCallback,
         &CSharpScriptHost::Impl::NetNextEventCallback,
         &CSharpScriptHost::Impl::NetRoundTripCallback,
+        &CSharpScriptHost::Impl::PhysicsApplyBatchCallback,
+        &CSharpScriptHost::Impl::PhysicsReadBatchCallback,
+        &CSharpScriptHost::Impl::PhysicsBodySettingCallback,
+        &CSharpScriptHost::Impl::PhysicsForceAtPointCallback,
+        &CSharpScriptHost::Impl::PhysicsOverlapSphereCallback,
+        &CSharpScriptHost::Impl::PhysicsRaycastBatchCallback,
     };
 
     for (const auto& managedPackage : packageIterator->second.managedPackages)

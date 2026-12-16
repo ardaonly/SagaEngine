@@ -81,6 +81,7 @@ void RuntimePhysicsSession::Reset() noexcept
 {
     physics_.reset();
     proxies_.clear();
+    overrides_.clear();
     riders_.clear();
     contacts_.Reset();
     contactsWanted_ = false;
@@ -203,10 +204,13 @@ void RuntimePhysicsSession::Sync(const double fixedDelta)
         }
 
         const auto& transform = *live;
-        // A changed collider, body settings or scale rebuilds the body.
+        const BodyOverrides* overrides = i < overrides_.size() ? &overrides_[i] : nullptr;
+        const bool frozen = overrides != nullptr && overrides->frozen &&
+            TypeOf(entity->rigidBody) == Physics::BodyType::Dynamic;
+        // A changed collider, body settings, scale or freeze rebuilds the body.
         if (proxy.body != BodyId::kInvalid &&
             (proxy.collider != entity->collider || proxy.rigidBody != entity->rigidBody ||
-             proxy.scale != transform.scale))
+             proxy.scale != transform.scale || proxy.frozen != frozen))
             drop();
 
         if (proxy.body == BodyId::kInvalid)
@@ -230,7 +234,16 @@ void RuntimePhysicsSession::Sync(const double fixedDelta)
                 desc.gravityScale = static_cast<float>(entity->rigidBody->gravityScale);
                 desc.fixedRotation = entity->rigidBody->fixedRotation;
             }
+            // What scripts changed outlives the rebuild.
+            if (frozen) desc.type = Physics::BodyType::Kinematic;
+            if (overrides != nullptr)
+            {
+                if (overrides->gravityScale) desc.gravityScale = *overrides->gravityScale;
+                if (overrides->layers) desc.collisionLayer = *overrides->layers;
+                if (overrides->collidesWith) desc.collisionMask = *overrides->collidesWith;
+            }
             proxy.body = physics.AddBody(desc);
+            proxy.frozen = frozen;
             proxy.collider = entity->collider;
             proxy.rigidBody = entity->rigidBody;
             proxy.scale = transform.scale;
@@ -379,37 +392,238 @@ std::string_view RuntimePhysicsSession::IdOf(const Scripting::ScriptEntityHandle
     return index ? std::string_view(world_.Definitions()[*index].entityId) : std::string_view{};
 }
 
+RuntimePhysicsSession::BodyId RuntimePhysicsSession::BodyAt(const Scripting::ScriptEntityHandle entity)
+{
+    auto& physics = Physics();
+    const auto index = world_.IndexOf(entity);
+    if (!index) return BodyId::kInvalid;
+    if (*index >= proxies_.size()) Sync(1.0 / 60.0);
+    if (*index >= proxies_.size()) return BodyId::kInvalid;
+    return physics.GetBody(proxies_[*index].body) ? proxies_[*index].body : BodyId::kInvalid;
+}
+
+RuntimePhysicsSession::BodyId RuntimePhysicsSession::DynamicBodyAt(const Scripting::ScriptEntityHandle entity)
+{
+    const BodyId id = BodyAt(entity);
+    if (id == BodyId::kInvalid) return id;
+    return physics_->GetBody(id)->type == Physics::BodyType::Dynamic ? id : BodyId::kInvalid;
+}
+
 bool RuntimePhysicsSession::SetVector(const Scripting::ScriptEntityHandle entity,
     const Scripting::ScriptPhysicsVector kind, const Scripting::ScriptVector3 value)
 {
+    const BodyId id = DynamicBodyAt(entity);
+    if (id == BodyId::kInvalid) return false;
     const Vec3 vector{value.x, value.y, value.z};
-    const auto id = IdOf(entity);
-    return kind == Scripting::ScriptPhysicsVector::Velocity
-        ? SetVelocity(id, vector) : SetAngularVelocity(id, vector);
+    if (kind == Scripting::ScriptPhysicsVector::Velocity) physics_->SetLinearVelocity(id, vector);
+    else physics_->SetAngularVelocity(id, vector);
+    return true;
 }
 
 std::optional<Scripting::ScriptVector3> RuntimePhysicsSession::GetVector(
     const Scripting::ScriptEntityHandle entity, const Scripting::ScriptPhysicsVector kind)
 {
-    const auto id = IdOf(entity);
-    const auto value = kind == Scripting::ScriptPhysicsVector::Velocity
-        ? GetVelocity(id) : GetAngularVelocity(id);
-    if (!value) return std::nullopt;
-    return Scripting::ScriptVector3{value->x, value->y, value->z};
+    const BodyId id = BodyAt(entity);
+    if (id == BodyId::kInvalid) return std::nullopt;
+    const auto* body = physics_->GetBody(id);
+    const Vec3& value = kind == Scripting::ScriptPhysicsVector::Velocity ? body->velocity : body->angularVelocity;
+    return Scripting::ScriptVector3{value.x, value.y, value.z};
 }
 
 bool RuntimePhysicsSession::ApplyForce(const Scripting::ScriptEntityHandle entity,
     const Scripting::ScriptForceMode mode, const Scripting::ScriptVector3 value)
 {
+    const BodyId id = DynamicBodyAt(entity);
+    if (id == BodyId::kInvalid) return false;
     const Vec3 vector{value.x, value.y, value.z};
-    const auto id = IdOf(entity);
     switch (mode)
     {
-    case Scripting::ScriptForceMode::Force: return AddForce(id, vector);
-    case Scripting::ScriptForceMode::Impulse: return AddImpulse(id, vector);
-    case Scripting::ScriptForceMode::Torque: return AddTorque(id, vector);
+    case Scripting::ScriptForceMode::Force: physics_->ApplyForce(id, vector); return true;
+    case Scripting::ScriptForceMode::Impulse: physics_->ApplyImpulse(id, vector); return true;
+    case Scripting::ScriptForceMode::Torque: physics_->ApplyTorque(id, vector); return true;
     }
     return false;
+}
+
+bool RuntimePhysicsSession::ApplyForceAtPoint(const Scripting::ScriptEntityHandle entity,
+    const Scripting::ScriptForceMode mode, const Scripting::ScriptVector3 value,
+    const Scripting::ScriptVector3 point)
+{
+    const BodyId id = DynamicBodyAt(entity);
+    if (id == BodyId::kInvalid) return false;
+    const Vec3 vector{value.x, value.y, value.z};
+    const Vec3 at{point.x, point.y, point.z};
+    switch (mode)
+    {
+    case Scripting::ScriptForceMode::Force: physics_->ApplyForceAtPoint(id, vector, at); return true;
+    case Scripting::ScriptForceMode::Impulse: physics_->ApplyImpulseAtPoint(id, vector, at); return true;
+    case Scripting::ScriptForceMode::Torque: break;
+    }
+    return false;
+}
+
+namespace
+{
+// A layer mask arrives as a double; only a whole number that fits 32 bits is one.
+bool IsLayerMask(const double value)
+{
+    return value >= 0.0 && value <= 4294967295.0 && value == std::floor(value);
+}
+} // namespace
+
+bool RuntimePhysicsSession::SetBodySetting(const Scripting::ScriptEntityHandle entity,
+    const Scripting::ScriptBodySetting setting, const double value)
+{
+    const auto index = world_.IndexOf(entity);
+    const BodyId id = BodyAt(entity);
+    if (!index || id == BodyId::kInvalid || !std::isfinite(value)) return false;
+    auto* body = physics_->GetBody(id);
+    if (body->type == Physics::BodyType::Static) return false;
+    if (overrides_.size() <= *index) overrides_.resize(*index + 1);
+    auto& overrides = overrides_[*index];
+    switch (setting)
+    {
+    case Scripting::ScriptBodySetting::GravityScale:
+        overrides.gravityScale = static_cast<float>(value);
+        body->gravityScale = *overrides.gravityScale;
+        physics_->WakeBody(id);
+        return true;
+    case Scripting::ScriptBodySetting::Frozen:
+    {
+        const bool frozen = value != 0.0;
+        // Only a dynamic body can be frozen; a kinematic one already holds still.
+        if (frozen && !overrides.frozen && body->type != Physics::BodyType::Dynamic) return false;
+        overrides.frozen = frozen;
+        // It stops now; the next tick rebuilds it kinematic or dynamic.
+        if (frozen && body->type == Physics::BodyType::Dynamic)
+        {
+            physics_->SetLinearVelocity(id, {});
+            physics_->SetAngularVelocity(id, {});
+        }
+        return true;
+    }
+    case Scripting::ScriptBodySetting::Asleep:
+        if (body->type != Physics::BodyType::Dynamic || (value != 0.0 && value != 1.0)) return false;
+        if (value != 0.0)
+        {
+            body->asleep = true;
+            body->sleepTimer = 0.0f;
+            body->velocity = {};
+            body->angularVelocity = {};
+        }
+        else
+            physics_->WakeBody(id);
+        return true;
+    case Scripting::ScriptBodySetting::Layers:
+        if (!IsLayerMask(value)) return false;
+        overrides.layers = static_cast<std::uint32_t>(value);
+        body->collisionLayer = *overrides.layers;
+        physics_->WakeBody(id);
+        return true;
+    case Scripting::ScriptBodySetting::CollidesWith:
+        if (!IsLayerMask(value)) return false;
+        overrides.collidesWith = static_cast<std::uint32_t>(value);
+        body->collisionMask = *overrides.collidesWith;
+        physics_->WakeBody(id);
+        return true;
+    case Scripting::ScriptBodySetting::Mass:
+    case Scripting::ScriptBodySetting::Grounded:
+        break;
+    }
+    return false;
+}
+
+std::optional<double> RuntimePhysicsSession::GetBodySetting(const Scripting::ScriptEntityHandle entity,
+    const Scripting::ScriptBodySetting setting)
+{
+    const auto index = world_.IndexOf(entity);
+    const BodyId id = BodyAt(entity);
+    if (!index || id == BodyId::kInvalid) return std::nullopt;
+    const auto* body = physics_->GetBody(id);
+    const BodyOverrides* overrides = *index < overrides_.size() ? &overrides_[*index] : nullptr;
+    switch (setting)
+    {
+    case Scripting::ScriptBodySetting::GravityScale: return body->gravityScale;
+    case Scripting::ScriptBodySetting::Frozen: return overrides != nullptr && overrides->frozen ? 1.0 : 0.0;
+    case Scripting::ScriptBodySetting::Asleep: return body->asleep ? 1.0 : 0.0;
+    case Scripting::ScriptBodySetting::Layers: return static_cast<double>(body->collisionLayer);
+    case Scripting::ScriptBodySetting::CollidesWith: return static_cast<double>(body->collisionMask);
+    case Scripting::ScriptBodySetting::Mass:
+    {
+        // A frozen body is kinematic for now, so its mass comes from its settings.
+        if (body->invMass > 0.0f) return 1.0 / static_cast<double>(body->invMass);
+        const auto& rigidBody = proxies_[*index].rigidBody;
+        return rigidBody && TypeOf(rigidBody) == Physics::BodyType::Dynamic ? rigidBody->mass : 0.0;
+    }
+    case Scripting::ScriptBodySetting::Grounded: return Grounded(*index, id) ? 1.0 : 0.0;
+    }
+    return std::nullopt;
+}
+
+bool RuntimePhysicsSession::Grounded(const std::size_t index, const BodyId id)
+{
+    // How far below the body to look for ground; a resting body sinks a
+    // millimeter or two into what it stands on.
+    constexpr float kProbe = 0.05f;
+    const Proxy& proxy = proxies_[index];
+    const auto* body = physics_->GetBody(id);
+    if (body == nullptr || !proxy.collider || proxy.collider->isTrigger) return false;
+    Physics::QueryFilter filter;
+    filter.includeTriggers = false;
+    filter.ignoreBody = id;
+    filter.mask = body->collisionMask;
+    std::vector<Physics::Penetration> touching;
+    physics_->Penetrations(MakeShape(*proxy.collider, proxy.scale),
+        body->position - Vec3{0.0f, kProbe, 0.0f}, body->rotation, touching, filter);
+    return std::any_of(touching.begin(), touching.end(),
+        [](const Physics::Penetration& contact) { return contact.normal.y > 0.5f; });
+}
+
+std::optional<std::vector<Scripting::ScriptEntityHandle>> RuntimePhysicsSession::OverlapSphere(
+    const Scripting::ScriptVector3 centre, const float radius, const std::uint32_t layers,
+    const Scripting::ScriptEntityHandle ignore)
+{
+    auto& physics = Physics();
+    if (proxies_.size() < world_.EntityCount()) Sync(1.0 / 60.0);
+    Physics::QueryFilter filter;
+    filter.mask = layers;
+    filter.includeTriggers = false;
+    if (ignore.IsValid()) filter.ignoreBody = BodyAt(ignore);
+    std::vector<BodyId> bodies;
+    physics.OverlapSphere(Vec3{centre.x, centre.y, centre.z}, radius, bodies, filter);
+    std::vector<Scripting::ScriptEntityHandle> handles;
+    handles.reserve(bodies.size());
+    const auto count = world_.EntityCount();
+    for (const BodyId id : bodies)
+        if (const auto* body = physics.GetBody(id); body != nullptr && body->userData < count)
+            handles.push_back(RuntimeWorld::HandleAt(body->userData));
+    return handles;
+}
+
+std::optional<Scripting::ISagaScriptPhysicsPort::RayHit> RuntimePhysicsSession::CastRay(const Vec3& origin,
+    const Vec3& direction, const float maxDistance, const BodyId ignore, const std::uint32_t layers)
+{
+    auto& physics = Physics();
+    if (proxies_.size() < world_.EntityCount()) Sync(1.0 / 60.0);
+    Physics::QueryFilter filter;
+    filter.includeTriggers = false;
+    filter.ignoreBody = ignore;
+    filter.mask = layers;
+    const auto hit = physics.Raycast(origin, direction, maxDistance, filter);
+    if (!hit.Hit()) return std::nullopt;
+    const auto* body = physics.GetBody(hit.body);
+    if (body == nullptr || body->userData >= world_.EntityCount()) return std::nullopt;
+    return Scripting::ISagaScriptPhysicsPort::RayHit{RuntimeWorld::HandleAt(body->userData),
+        {hit.point.x, hit.point.y, hit.point.z}, {hit.normal.x, hit.normal.y, hit.normal.z}, hit.distance};
+}
+
+std::optional<Scripting::ISagaScriptPhysicsPort::RayHit> RuntimePhysicsSession::RaycastLayers(
+    const Scripting::ScriptVector3 origin, const Scripting::ScriptVector3 direction, const float maxDistance,
+    const Scripting::ScriptEntityHandle ignore, const std::uint32_t layers)
+{
+    const BodyId skipped = ignore.IsValid() ? BodyAt(ignore) : BodyId::kInvalid;
+    return CastRay(Vec3{origin.x, origin.y, origin.z}, Vec3{direction.x, direction.y, direction.z},
+        maxDistance, skipped, layers);
 }
 
 std::optional<Scripting::ISagaScriptPhysicsPort::RayHit> RuntimePhysicsSession::Raycast(

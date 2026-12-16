@@ -1,0 +1,26 @@
+{
+  "artifacts": [
+    {
+      "artifactId": "com.saga.physics.highlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "physics.highlevel",
+      "path": "Packages/com.saga.physics/0.0.11/api/physics.highlevel.surface.json"
+    },
+    {
+      "artifactId": "com.saga.physics.lowlevel-api-surface",
+      "kind": "apiSurface",
+      "module": "physics.lowlevel",
+      "path": "Packages/com.saga.physics/0.0.11/api/physics.lowlevel.surface.json"
+    }
+  ],
+  "license": "MPL-2.0",
+  "modules": [
+    "physics.highlevel",
+    "physics.lowlevel"
+  ],
+  "origin": "SagaEngine 0.0.11 built-in distribution",
+  "packageId": "com.saga.physics",
+  "schemaVersion": 1,
+  "trust": "TrustedEngineDistribution",
+  "version": "0.0.11"
+}

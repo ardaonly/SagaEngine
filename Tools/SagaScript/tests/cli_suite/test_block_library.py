@@ -270,5 +270,76 @@ def test_runtime_bridge_blocks_come_from_the_package_reference() -> None:
         assert "    {\n        Context.Runtime.RequestExit();\n        Self.LookAt" in candidate(7)
 
 
+def test_physics_package_blocks_read_in_both_levels() -> None:
+    """com.saga.physics: everyday blocks, the low level under them, and questions as if blocks."""
+    with tempfile.TemporaryDirectory(prefix="sagascript-physics-") as temporary:
+        root = Path(temporary).resolve()
+        payload, _ = _package_snapshot(root)
+        document = root / "Crate.cs"
+        source = (
+            "using SagaEngine.Scripting;\n"
+            "public sealed class Crate : SagaBehavior\n"
+            "{\n"
+            "    private readonly BodyList near = new(128);\n"
+            "    public override void OnUpdate(float deltaTime)\n"
+            "    {\n"
+            "        if (Physics.IsOnGround())\n"
+            "        {\n"
+            "            Physics.Jump(2);\n"
+            "        }\n"
+            "        Bodies.FindNear(5, near);\n"
+            "        Bodies.AddImpulse(near, new Vector3(0, 1, 0));\n"
+            "    }\n"
+            "}\n"
+        )
+        identity = {"documentId": "crate", "documentVersion": 1}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        prefix = "api:M:SagaEngine.Scripting."
+        jump = prefix + "ScriptPhysics.Jump(System.Single)"
+        ground = prefix + "ScriptPhysics.IsOnGround"
+        near = prefix + "ScriptBodies.FindNear(System.Single,SagaEngine.Scripting.BodyList)"
+        impulse = prefix + "ScriptBodies.AddImpulse(SagaEngine.Scripting.BodyList,SagaEngine.Scripting.Vector3)"
+        explode = prefix + "ScriptPhysics.Explode(System.Single,System.Single)"
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root, payload=payload),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(document), "text": source}),
+            _request(4, "blocks/projection", root, **identity, payload=exact),
+            _request(5, "blocks/plan", root, **identity, payload={**exact, "operation": {
+                "kind": "insert", "parentId": "Crate/OnUpdate", "templateId": ground}}),
+            _request(6, "shutdown", root),
+        ]
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        by_id = {item["requestId"]: item for item in responses
+                 if item["messageType"] != "notification"}
+        projection = by_id[4]["payload"]
+        assert projection["libraryDiagnostics"] == []
+        palette = {item["templateId"]: item for item in projection["palette"]}
+        for template in (jump, ground, near, impulse, explode):
+            assert palette[template]["category"] == "Physics", (template, palette[template])
+        assert palette[jump]["label"] == "jump {meters} meters high" and palette[jump]["level"] == "High"
+        assert palette[jump]["code"] == "Physics.Jump({0});"
+        # Everyday blocks name their low-level version; the editor shows it outside Quick.
+        assert palette[jump]["faster"] == "Bodies.SetVelocity"
+        assert "faster" not in palette[near]
+        assert palette[near]["level"] == "Low" and palette[impulse]["level"] == "Low"
+        # A question is an if block with a body.
+        assert palette[ground]["container"] is True
+        assert palette[ground]["code"] == "if (Physics.IsOnGround())\n{\n}"
+        # The categories keep their order, with Physics after Variables.
+        categories = [item["category"] for item in projection["palette"]]
+        order = ["Events", "Control", "Motion", "Looks", "Game", "Variables", "Physics", "Code"]
+        assert categories == sorted(categories, key=order.index)
+        blocks = projection["behaviors"][0]["events"][0]["blocks"]
+        assert [block["templateId"] for block in blocks] == [ground, near, impulse]
+        assert blocks[0]["bodies"][0]["blocks"][0]["templateId"] == jump
+        candidate = by_id[5]["payload"]
+        assert candidate["accepted"] is True, candidate["diagnostics"]
+        assert "        if (Physics.IsOnGround())\n        {\n        }\n" in candidate["candidateText"]
+
+
 TESTS = (test_blocks_from_libraries_functions_and_structure_edits,
-         test_runtime_bridge_blocks_come_from_the_package_reference)
+         test_runtime_bridge_blocks_come_from_the_package_reference,
+         test_physics_package_blocks_read_in_both_levels)

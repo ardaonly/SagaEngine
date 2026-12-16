@@ -7,7 +7,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace
 {
@@ -45,6 +47,13 @@ double Height(const RuntimeWorld& world, std::string_view id)
 void Simulate(RuntimePhysicsSession& physics, double seconds)
 {
     for (double time = 0.0; time < seconds; time += kStep) physics.Tick(kStep);
+}
+
+bool Contains(const std::vector<SagaEngine::Scripting::ScriptEntityHandle>& handles,
+    SagaEngine::Scripting::ScriptEntityHandle wanted)
+{
+    return std::any_of(handles.begin(), handles.end(),
+        [wanted](const auto& handle) { return handle.value == wanted.value; });
 }
 } // namespace
 
@@ -271,4 +280,110 @@ TEST(RuntimePhysicsSessionTests, ScriptReportsCrushOnlyWhileLiftPinsTheRider)
     EXPECT_FALSE(released.crushed);
     EXPECT_TRUE(released.grounded);
     EXPECT_NEAR(released.position.y,0.91,0.011);
+}
+
+// ── com.saga.physics: body settings, overlap, force at a point ────────────
+
+TEST(RuntimePhysicsSessionTests, BodySettingsFloatFreezeAndGround)
+{
+    namespace Scripting = SagaEngine::Scripting;
+    Play::RuntimeSceneArtifact scene;
+    scene.entities = {Floor(), Crate("crate", 3.0), Crate("still", 6.0)};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    physics.Tick(kStep);
+    const auto crate = world.Handle("crate");
+    const auto still = world.Handle("still");
+    const double crate_start = Height(world, "crate");
+    const double still_start = Height(world, "still");
+
+    // Off, gravity holds the crate where it is; the static floor takes no settings.
+    ASSERT_TRUE(physics.SetVector(crate, Scripting::ScriptPhysicsVector::Velocity, {}));
+    ASSERT_TRUE(physics.SetBodySetting(crate, Scripting::ScriptBodySetting::GravityScale, 0.0));
+    EXPECT_FALSE(physics.SetBodySetting(world.Handle("floor"), Scripting::ScriptBodySetting::GravityScale, 0.0));
+    EXPECT_FALSE(physics.SetBodySetting(crate, Scripting::ScriptBodySetting::Mass, 3.0));
+    ASSERT_TRUE(physics.SetBodySetting(still, Scripting::ScriptBodySetting::Frozen, 1.0));
+    Simulate(physics, 1.0);
+    EXPECT_NEAR(Height(world, "crate"), crate_start, 1e-3);
+    EXPECT_NEAR(Height(world, "still"), still_start, 1e-3);
+    EXPECT_EQ(physics.GetBodySetting(still, Scripting::ScriptBodySetting::Frozen), 1.0);
+    EXPECT_GT(physics.GetBodySetting(still, Scripting::ScriptBodySetting::Mass).value_or(0.0), 0.0);
+    EXPECT_EQ(physics.GetBodySetting(crate, Scripting::ScriptBodySetting::Grounded), 0.0);
+
+    // Settings survive the body being rebuilt by the freeze.
+    ASSERT_TRUE(physics.SetBodySetting(crate, Scripting::ScriptBodySetting::GravityScale, 1.0));
+    ASSERT_TRUE(physics.SetBodySetting(still, Scripting::ScriptBodySetting::Frozen, 0.0));
+    Simulate(physics, 3.0);
+    EXPECT_NEAR(Height(world, "crate"), 0.5, 0.05);
+    EXPECT_GT(Height(world, "still"), 1.0);
+    EXPECT_LT(Height(world, "still"), 6.0);
+    EXPECT_EQ(physics.GetBodySetting(crate, Scripting::ScriptBodySetting::Grounded), 1.0);
+
+    // Asleep stops the body until it is woken.
+    ASSERT_TRUE(physics.SetBodySetting(crate, Scripting::ScriptBodySetting::Asleep, 1.0));
+    EXPECT_EQ(physics.GetBodySetting(crate, Scripting::ScriptBodySetting::Asleep), 1.0);
+    ASSERT_TRUE(physics.SetBodySetting(crate, Scripting::ScriptBodySetting::Asleep, 0.0));
+    EXPECT_EQ(physics.GetBodySetting(crate, Scripting::ScriptBodySetting::Asleep), 0.0);
+    EXPECT_FALSE(physics.SetBodySetting(crate, Scripting::ScriptBodySetting::Asleep, 0.5));
+}
+
+TEST(RuntimePhysicsSessionTests, LayersDecideWhatCollidesAndWhatQueriesSee)
+{
+    namespace Scripting = SagaEngine::Scripting;
+    Play::RuntimeSceneArtifact scene;
+    scene.entities = {Floor(), Crate("ghost", 3.0)};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    physics.Tick(kStep);
+    const auto ghost = world.Handle("ghost");
+    ASSERT_TRUE(physics.SetBodySetting(ghost, Scripting::ScriptBodySetting::Layers, 4.0));
+    ASSERT_TRUE(physics.SetBodySetting(ghost, Scripting::ScriptBodySetting::CollidesWith, 0.0));
+    EXPECT_FALSE(physics.SetBodySetting(ghost, Scripting::ScriptBodySetting::Layers, -1.0));
+    EXPECT_EQ(physics.GetBodySetting(ghost, Scripting::ScriptBodySetting::Layers), 4.0);
+
+    const auto seen = physics.RaycastLayers({0.0F, 5.0F, 0.0F}, {0.0F, -1.0F, 0.0F}, 10.0F, {}, 4U);
+    ASSERT_TRUE(seen.has_value());
+    EXPECT_EQ(seen->entity.value, ghost.value);
+    const auto passed = physics.RaycastLayers({0.0F, 5.0F, 0.0F}, {0.0F, -1.0F, 0.0F}, 10.0F, {}, ~4U);
+    ASSERT_TRUE(passed.has_value());
+    EXPECT_EQ(passed->entity.value, world.Handle("floor").value);
+
+    // Colliding with no layer, it falls through the floor.
+    Simulate(physics, 2.0);
+    EXPECT_LT(Height(world, "ghost"), -1.0);
+}
+
+TEST(RuntimePhysicsSessionTests, OverlapSphereAndForceAtAPoint)
+{
+    namespace Scripting = SagaEngine::Scripting;
+    Play::RuntimeSceneArtifact scene;
+    auto left = Crate("left", 0.5);
+    left.transform.position = {-1.5, 0.5, 0.0};
+    auto right = Crate("right", 0.5);
+    right.transform.position = {1.5, 0.5, 0.0};
+    auto far = Crate("far", 0.5);
+    far.transform.position = {20.0, 0.5, 0.0};
+    scene.entities = {Floor(), left, right, far};
+    RuntimeWorld world(scene);
+    RuntimePhysicsSession physics(world);
+    physics.Tick(kStep);
+
+    const auto found = physics.OverlapSphere({0.0F, 0.5F, 0.0F}, 2.5F, ~0U, world.Handle("left"));
+    ASSERT_TRUE(found.has_value());
+    // The floor is in reach too; the ignored left crate and the far one are not.
+    EXPECT_TRUE(Contains(*found, world.Handle("right")));
+    EXPECT_TRUE(Contains(*found, world.Handle("floor")));
+    EXPECT_FALSE(Contains(*found, world.Handle("left")));
+    EXPECT_FALSE(Contains(*found, world.Handle("far")));
+
+    // Pushed sideways at its top, a crate turns as well as moves.
+    const auto right_handle = world.Handle("right");
+    ASSERT_TRUE(physics.ApplyForceAtPoint(right_handle, Scripting::ScriptForceMode::Impulse,
+        {2.0F, 0.0F, 0.0F}, {1.5F, 0.95F, 0.0F}));
+    EXPECT_FALSE(physics.ApplyForceAtPoint(right_handle, Scripting::ScriptForceMode::Torque,
+        {2.0F, 0.0F, 0.0F}, {1.5F, 0.95F, 0.0F}));
+    physics.Tick(kStep);
+    const auto spin = physics.GetVector(right_handle, Scripting::ScriptPhysicsVector::AngularVelocity);
+    ASSERT_TRUE(spin.has_value());
+    EXPECT_GT(std::abs(spin->z), 0.1F);
 }

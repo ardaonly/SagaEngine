@@ -86,6 +86,31 @@ public:
     [[nodiscard]] virtual std::optional<CharacterMove> MoveCharacter(ScriptEntityHandle /*entity*/,
         ScriptVector3 /*position*/, ScriptVector3 /*displacement*/)
     { return std::nullopt; }
+
+    // Settings, forces at a point and layer queries. Without them the
+    // physics package's settings and overlap calls fail.
+
+    /// False without a body, for a value the body cannot take, and for the
+    /// read-only settings.
+    [[nodiscard]] virtual bool SetBodySetting(
+        ScriptEntityHandle /*entity*/, ScriptBodySetting /*setting*/, double /*value*/)
+    { return false; }
+    [[nodiscard]] virtual std::optional<double> GetBodySetting(
+        ScriptEntityHandle /*entity*/, ScriptBodySetting /*setting*/)
+    { return std::nullopt; }
+    /// `mode` is Force or Impulse.
+    [[nodiscard]] virtual bool ApplyForceAtPoint(ScriptEntityHandle /*entity*/,
+        ScriptForceMode /*mode*/, ScriptVector3 /*value*/, ScriptVector3 /*point*/)
+    { return false; }
+    /// Nothing when the port cannot answer; an empty list when nothing overlaps.
+    [[nodiscard]] virtual std::optional<std::vector<ScriptEntityHandle>> OverlapSphere(
+        ScriptVector3 /*centre*/, float /*radius*/, std::uint32_t /*layers*/,
+        ScriptEntityHandle /*ignore*/)
+    { return std::nullopt; }
+    /// Like Raycast, seeing only colliders on the layers in `layers`.
+    [[nodiscard]] virtual std::optional<RayHit> RaycastLayers(ScriptVector3 origin,
+        ScriptVector3 direction, float maxDistance, ScriptEntityHandle ignore, std::uint32_t layers)
+    { return layers == ~0U ? Raycast(origin, direction, maxDistance, ignore) : std::nullopt; }
 };
 
 class WorldStateScriptWorld final : public ISagaScriptWorld
@@ -215,6 +240,16 @@ public:
     [[nodiscard]] ScriptEntityListResult Touching(ScriptEntityHandle entity) const override;
     [[nodiscard]] ScriptCharacterMoveResult MoveCharacter(ScriptEntityHandle entity,
         ScriptVector3 displacement) override;
+    [[nodiscard]] ScriptHostOperationResult SetBodySetting(
+        ScriptEntityHandle entity, ScriptBodySetting setting, double value) override;
+    [[nodiscard]] ScriptBodySettingResult GetBodySetting(
+        ScriptEntityHandle entity, ScriptBodySetting setting) const override;
+    [[nodiscard]] ScriptHostOperationResult ApplyForceAtPoint(ScriptEntityHandle entity,
+        ScriptForceMode mode, ScriptVector3 value, ScriptVector3 point) override;
+    [[nodiscard]] ScriptEntityListResult OverlapSphere(ScriptVector3 centre, float radius,
+        std::uint32_t layers, ScriptEntityHandle ignore) const override;
+    [[nodiscard]] ScriptRaycastResult RaycastLayers(ScriptVector3 origin, ScriptVector3 direction,
+        float maxDistance, ScriptEntityHandle ignore, std::uint32_t layers) const override;
 
     [[nodiscard]] ScriptHostOperationResult SetLight(
         ScriptEntityHandle entity, const ScriptLight& light) override;

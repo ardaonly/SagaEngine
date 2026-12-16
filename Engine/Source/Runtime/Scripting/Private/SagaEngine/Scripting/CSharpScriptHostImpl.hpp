@@ -30,7 +30,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 12;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 13;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -203,6 +203,31 @@ struct NativeCallbackTable
     int (*netNextEvent)(std::int64_t, int*, std::uint32_t*, int*, int*, std::uint8_t*, int, int*) = nullptr;
     /// Player (0: the server); writes the round trip in milliseconds.
     int (*netRoundTrip)(std::int64_t, std::uint32_t, float*) = nullptr;
+
+    // ── Physics package (version 13). One call serves many bodies. ──
+    /// Entities and their count, what to do (PhysicsBatchKind), then three
+    /// floats per entity or, with uniform 1, three for all of them; writes
+    /// how many entities took it. Entities without a body are skipped.
+    int (*physicsApplyBatch)(std::int64_t, const std::int64_t*, int, int, const float*, int, int*) = nullptr;
+    /// Entities and their count, what to read (0 velocity, 1 angular
+    /// velocity); writes three floats per entity, zeros for an entity without
+    /// a body, and how many had one.
+    int (*physicsReadBatch)(std::int64_t, const std::int64_t*, int, int, float*, int*) = nullptr;
+    /// Entity, ScriptBodySetting, 1 to write or 0 to read, and the value in or out.
+    int (*physicsBodySetting)(std::int64_t, std::int64_t, int, int, double*) = nullptr;
+    /// Entity, 0 for a force or 1 for an impulse, then the vector and the
+    /// world point (six floats).
+    int (*physicsForceAtPoint)(std::int64_t, std::int64_t, int, const float*) = nullptr;
+    /// Centre and radius (four floats), layer bits and an entity to skip;
+    /// writes up to capacity entities and how many overlap.
+    int (*physicsOverlapSphere)(
+        std::int64_t, const float*, std::uint32_t, std::int64_t, std::int64_t*, int, int*) = nullptr;
+    /// Rays (origin and direction, six floats each) and their count, the
+    /// longest distance, layer bits and an entity to skip; writes per ray the
+    /// entity hit (0 for a miss) and seven floats (point, normal, distance),
+    /// and how many rays hit.
+    int (*physicsRaycastBatch)(std::int64_t, const float*, int, float, std::uint32_t, std::int64_t,
+        std::int64_t*, float*, int*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -461,6 +486,18 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] NativeCallbackStatus NetNextEventFromManaged(
         std::int64_t, int*, std::uint32_t*, int*, int*, std::uint8_t*, int, int*);
     [[nodiscard]] NativeCallbackStatus NetRoundTripFromManaged(std::int64_t, std::uint32_t, float*);
+    [[nodiscard]] NativeCallbackStatus PhysicsApplyBatchFromManaged(
+        std::int64_t, const std::int64_t*, int, int, const float*, int, int*);
+    [[nodiscard]] NativeCallbackStatus PhysicsReadBatchFromManaged(
+        std::int64_t, const std::int64_t*, int, int, float*, int*);
+    [[nodiscard]] NativeCallbackStatus PhysicsBodySettingFromManaged(
+        std::int64_t, std::int64_t, int, int, double*);
+    [[nodiscard]] NativeCallbackStatus PhysicsForceAtPointFromManaged(
+        std::int64_t, std::int64_t, int, const float*);
+    [[nodiscard]] NativeCallbackStatus PhysicsOverlapSphereFromManaged(
+        std::int64_t, const float*, std::uint32_t, std::int64_t, std::int64_t*, int, int*);
+    [[nodiscard]] NativeCallbackStatus PhysicsRaycastBatchFromManaged(std::int64_t, const float*, int,
+        float, std::uint32_t, std::int64_t, std::int64_t*, float*, int*);
     [[nodiscard]] NativeCallbackStatus MoveCharacterFromManaged(
         std::int64_t, std::int64_t, float, float, float, float*, int*);
     [[nodiscard]] NativeCallbackStatus GetEntityPositionsFromManaged(
@@ -555,6 +592,15 @@ struct CSharpScriptHost::Impl
     static int NetNextEventCallback(
         std::int64_t, int*, std::uint32_t*, int*, int*, std::uint8_t*, int, int*) noexcept;
     static int NetRoundTripCallback(std::int64_t, std::uint32_t, float*) noexcept;
+    static int PhysicsApplyBatchCallback(
+        std::int64_t, const std::int64_t*, int, int, const float*, int, int*) noexcept;
+    static int PhysicsReadBatchCallback(std::int64_t, const std::int64_t*, int, int, float*, int*) noexcept;
+    static int PhysicsBodySettingCallback(std::int64_t, std::int64_t, int, int, double*) noexcept;
+    static int PhysicsForceAtPointCallback(std::int64_t, std::int64_t, int, const float*) noexcept;
+    static int PhysicsOverlapSphereCallback(
+        std::int64_t, const float*, std::uint32_t, std::int64_t, std::int64_t*, int, int*) noexcept;
+    static int PhysicsRaycastBatchCallback(std::int64_t, const float*, int, float, std::uint32_t,
+        std::int64_t, std::int64_t*, float*, int*) noexcept;
     static int MoveCharacterCallback(
         std::int64_t, std::int64_t, float, float, float, float*, int*) noexcept;
     static int GetEntityPositionsCallback(std::int64_t, const std::int64_t*, int, float*) noexcept;

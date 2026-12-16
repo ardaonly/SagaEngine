@@ -40,6 +40,12 @@ public abstract class SagaScript : IQueryTerm
     /// <summary>Raw messages and ownership (com.saga.net low level).</summary>
     protected ScriptNet Net => net ??= new ScriptNet(this);
 
+    /// <summary>Jump, push, explode, gravity and freeze in plain words (com.saga.physics high level).</summary>
+    protected ScriptPhysics Physics => physics ??= new ScriptPhysics(this);
+
+    /// <summary>Many bodies in one engine call, layers and sleep (com.saga.physics low level).</summary>
+    protected ScriptBodies Bodies => bodies ??= new ScriptBodies(this);
+
     /// <summary>
     /// True when this machine moves this object: the owning player's machine, or the
     /// server for objects no player owns. Always true offline.
@@ -216,6 +222,22 @@ public abstract class SagaScript : IQueryTerm
         if (walk.Grounded && verticalSpeed < 0f) verticalSpeed = 0f;
     }
 
+    // ─── com.saga.physics reaches the walking character through these ─────
+
+    internal bool WalkGrounded => walk.Grounded;
+
+    internal float WalkGravity
+    {
+        get => Gravity;
+        set => Gravity = value;
+    }
+
+    /// <summary>Starts a jump of <paramref name="meters"/> that the next Walk carries out.</summary>
+    internal void JumpWalk(float meters)
+    {
+        if (walk.Grounded && Gravity > 0f) verticalSpeed = MathF.Sqrt(2f * Gravity * meters);
+    }
+
     /// <summary>
     /// Called by the runtime once per frame: advances Time, calls OnTouch and
     /// OnTouchEnd for touches that began or ended, then runs OnUpdate.
@@ -303,6 +325,8 @@ public abstract class SagaScript : IQueryTerm
     private float verticalSpeed;
     private bool startPending;
     private ScriptNet? net;
+    private ScriptPhysics? physics;
+    private ScriptBodies? bodies;
     private static readonly ConcurrentDictionary<Type, bool> touchTypes = new();
 
     public virtual void OnCreate()

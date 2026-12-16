@@ -979,6 +979,8 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
     }
     if (auto* problems = dynamic_cast<ProblemsPanel*>(FindPanel("saga.panel.problems")))
         problems->SetTechnicalDetails(presentation.technicalDetails);
+    if (auto* packages = dynamic_cast<PackagesPanel*>(FindPanel("saga.panel.packages")))
+        packages->SetTechnicalDetails(presentation.technicalDetails);
     if (m_compositionOwnsToolbar)
         return;
     std::vector<MenuItemDescriptor> toolbar;

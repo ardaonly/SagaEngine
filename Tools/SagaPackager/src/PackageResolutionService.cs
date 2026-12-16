@@ -720,6 +720,8 @@ internal static class PackageResolutionService
                                 "SagaEngine.Scripting.Gameplay.DevelopmentDiagnostics.CollectibleInstrumentation",
                             "net.highlevel" => "SagaEngine.Scripting.ScriptGame",
                             "net.lowlevel" => "SagaEngine.Scripting.ScriptNet",
+                            "physics.highlevel" => "SagaEngine.Scripting.ScriptPhysics",
+                            "physics.lowlevel" => "SagaEngine.Scripting.ScriptBodies",
                             _ => "",
                         };
                         if (owner !=

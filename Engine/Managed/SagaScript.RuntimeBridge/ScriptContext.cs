@@ -751,7 +751,7 @@ public sealed class GameObject
 
     internal long EntityHandle => Handle;
 
-    private NativeScriptHost? Host { get; }
+    internal NativeScriptHost? Host { get; }
     private long Handle { get; }
 }
 
@@ -863,8 +863,39 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, int*, uint*, int*, int*, byte*, int, int*, int> NetNextEvent;
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, uint, float*, int> NetRoundTrip;
 
+    // Physics package (com.saga.physics). One call serves many bodies, so
+    // these keep the full transition: their native side loops.
+    public delegate* unmanaged[Cdecl]<long, long*, int, int, float*, int, int*, int> PhysicsApplyBatch;
+    public delegate* unmanaged[Cdecl]<long, long*, int, int, float*, int*, int> PhysicsReadBatch;
+    public delegate* unmanaged[Cdecl]<long, long, int, int, double*, int> PhysicsBodySetting;
+    public delegate* unmanaged[Cdecl]<long, long, int, float*, int> PhysicsForceAtPoint;
+    public delegate* unmanaged[Cdecl]<long, float*, uint, long, long*, int, int*, int> PhysicsOverlapSphere;
+    public delegate* unmanaged[Cdecl]<long, float*, int, float, uint, long, long*, float*, int*, int> PhysicsRaycastBatch;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 12;
+    public const int CurrentVersion = 13;
+}
+
+/// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
+internal enum PhysicsBatchKind
+{
+    SetVelocity = 0,
+    SetAngularVelocity = 1,
+    Force = 2,
+    Impulse = 3,
+    Torque = 4,
+}
+
+/// <summary>Body settings; matches the native ScriptBodySetting.</summary>
+internal enum BodySetting
+{
+    GravityScale = 0,
+    Frozen = 1,
+    Asleep = 2,
+    Layers = 3,
+    CollidesWith = 4,
+    Mass = 5,
+    Grounded = 6,
 }
 
 /// <summary>Four-float entity properties; matches the native EntityVectorProperty.</summary>
@@ -1537,6 +1568,115 @@ internal unsafe sealed class NativeScriptHost
         if (Callbacks.NetRoundTrip == null) return 0f;
         var ms = 0f;
         return Callbacks.NetRoundTrip(ContextHandle, player, &ms) == NativeCallbackStatus.Ok ? ms : 0f;
+    }
+
+    // ── Physics package ────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Applies one vector to each body, or <paramref name="vectors"/>[i] to
+    /// body i; how many bodies took it, -1 when the call failed.
+    /// </summary>
+    public int PhysicsApply(ReadOnlySpan<long> entities, PhysicsBatchKind kind, ReadOnlySpan<Vector3> vectors,
+        bool uniform)
+    {
+        if (Callbacks.PhysicsApplyBatch == null || vectors.Length < (uniform ? 1 : entities.Length)) return -1;
+        var applied = 0;
+        fixed (long* handles = entities)
+        fixed (Vector3* values = vectors)
+        {
+            return Callbacks.PhysicsApplyBatch(ContextHandle, handles, entities.Length, (int)kind, (float*)values,
+                uniform ? 1 : 0, &applied) == NativeCallbackStatus.Ok ? applied : -1;
+        }
+    }
+
+    /// <summary>Velocities (angular: radians per second) of the bodies; how many had a body, -1 on failure.</summary>
+    public int PhysicsRead(ReadOnlySpan<long> entities, bool angular, Span<Vector3> values)
+    {
+        if (Callbacks.PhysicsReadBatch == null || values.Length < entities.Length) return -1;
+        var found = 0;
+        fixed (long* handles = entities)
+        fixed (Vector3* output = values)
+        {
+            return Callbacks.PhysicsReadBatch(ContextHandle, handles, entities.Length, angular ? 1 : 0,
+                (float*)output, &found) == NativeCallbackStatus.Ok ? found : -1;
+        }
+    }
+
+    public bool TryGetBodySetting(long entity, BodySetting setting, out double value)
+    {
+        value = 0;
+        if (Callbacks.PhysicsBodySetting == null) return false;
+        var result = 0.0;
+        var ok = Callbacks.PhysicsBodySetting(ContextHandle, entity, (int)setting, 0, &result) ==
+            NativeCallbackStatus.Ok;
+        value = result;
+        return ok;
+    }
+
+    public bool TrySetBodySetting(long entity, BodySetting setting, double value) =>
+        Callbacks.PhysicsBodySetting != null &&
+        Callbacks.PhysicsBodySetting(ContextHandle, entity, (int)setting, 1, &value) == NativeCallbackStatus.Ok;
+
+    public bool TryApplyAtPoint(long entity, bool impulse, Vector3 vector, Vector3 point)
+    {
+        if (Callbacks.PhysicsForceAtPoint == null) return false;
+        var values = stackalloc float[6] { vector.X, vector.Y, vector.Z, point.X, point.Y, point.Z };
+        return Callbacks.PhysicsForceAtPoint(ContextHandle, entity, impulse ? 1 : 0, values) ==
+            NativeCallbackStatus.Ok;
+    }
+
+    /// <summary>Bodies overlapping the sphere, written up to the span's length; how many there are, -1 on failure.</summary>
+    public int OverlapSphere(Vector3 centre, float radius, uint layers, long ignore, Span<long> entities)
+    {
+        if (Callbacks.PhysicsOverlapSphere == null) return -1;
+        var sphere = stackalloc float[4] { centre.X, centre.Y, centre.Z, radius };
+        var total = 0;
+        fixed (long* output = entities)
+        {
+            return Callbacks.PhysicsOverlapSphere(ContextHandle, sphere, layers, ignore, output, entities.Length,
+                &total) == NativeCallbackStatus.Ok ? total : -1;
+        }
+    }
+
+    /// <summary>
+    /// One ray per origin; writes per ray the entity hit (0 for a miss) and
+    /// seven floats (point, normal, distance). How many hit, -1 on failure.
+    /// </summary>
+    public int RaycastBatch(ReadOnlySpan<Vector3> origins, ReadOnlySpan<Vector3> directions, float maxDistance,
+        uint layers, long ignore, Span<long> hitEntities, Span<float> hitValues)
+    {
+        var count = origins.Length;
+        if (Callbacks.PhysicsRaycastBatch == null || directions.Length < count || hitEntities.Length < count ||
+            hitValues.Length < 7 * count)
+            return -1;
+        var rented = count <= 64 ? null : System.Buffers.ArrayPool<float>.Shared.Rent(6 * count);
+        var rays = rented is null ? stackalloc float[6 * count] : rented.AsSpan(0, 6 * count);
+        try
+        {
+            for (var index = 0; index < count; ++index)
+            {
+                var o = origins[index];
+                var d = directions[index];
+                rays[6 * index] = o.X;
+                rays[6 * index + 1] = o.Y;
+                rays[6 * index + 2] = o.Z;
+                rays[6 * index + 3] = d.X;
+                rays[6 * index + 4] = d.Y;
+                rays[6 * index + 5] = d.Z;
+            }
+            var hits = 0;
+            fixed (float* input = rays)
+            fixed (long* entities = hitEntities)
+            fixed (float* values = hitValues)
+            {
+                return Callbacks.PhysicsRaycastBatch(ContextHandle, input, count, maxDistance, layers, ignore,
+                    entities, values, &hits) == NativeCallbackStatus.Ok ? hits : -1;
+            }
+        }
+        finally
+        {
+            if (rented is not null) System.Buffers.ArrayPool<float>.Shared.Return(rented);
+        }
     }
 
     // Fields, not auto-properties: a property getter would copy the whole

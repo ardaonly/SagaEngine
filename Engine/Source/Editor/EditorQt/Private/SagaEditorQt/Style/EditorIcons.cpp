@@ -80,6 +80,7 @@ IconEntry Entry(EditorIcon icon) noexcept
     case EditorIcon::Material: return {IconKind::Object, "material"};
     case EditorIcon::Model: return {IconKind::Object, "model"};
     case EditorIcon::Package: return {IconKind::Object, "package"};
+    case EditorIcon::PackagePhysics: return {IconKind::Object, "package-physics"};
     case EditorIcon::Part: return {IconKind::Object, "part"};
     case EditorIcon::Particles: return {IconKind::Object, "particles"};
     case EditorIcon::Player: return {IconKind::Object, "player"};

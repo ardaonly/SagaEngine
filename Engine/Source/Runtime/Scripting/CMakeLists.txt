@@ -14,6 +14,7 @@ saga_add_runtime_module(Scripting
         Private/SagaEngine/Scripting/CSharpScriptHost.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostCallbacks.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostNetCallbacks.cpp
+        Private/SagaEngine/Scripting/CSharpScriptHostPhysicsCallbacks.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostCoreClr.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostInstances.cpp
         Private/SagaEngine/Scripting/CSharpScriptHostInvocation.cpp

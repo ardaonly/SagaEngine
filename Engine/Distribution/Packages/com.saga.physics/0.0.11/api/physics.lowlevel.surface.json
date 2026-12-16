@@ -1,0 +1,428 @@
+{
+  "apis": [
+    {
+      "apiId": "PhysicsLayers",
+      "documentationId": "T:SagaEngine.Scripting.PhysicsLayers",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "PhysicsLayers.All",
+      "documentationId": "F:SagaEngine.Scripting.PhysicsLayers.All",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "PhysicsLayers.None",
+      "documentationId": "F:SagaEngine.Scripting.PhysicsLayers.None",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "PhysicsLayers.Layer",
+      "documentationId": "M:SagaEngine.Scripting.PhysicsLayers.Layer(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "BodyList",
+      "documentationId": "T:SagaEngine.Scripting.BodyList",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "BodyList.New",
+      "documentationId": "M:SagaEngine.Scripting.BodyList.#ctor(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "BodyList.Clear",
+      "documentationId": "M:SagaEngine.Scripting.BodyList.Clear",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "BodyList.Add",
+      "documentationId": "M:SagaEngine.Scripting.BodyList.Add(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "BodyList.AddAll",
+      "documentationId": "M:SagaEngine.Scripting.BodyList.AddAll(SagaEngine.Scripting.EntityQuery)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "BodyList.Count",
+      "documentationId": "P:SagaEngine.Scripting.BodyList.Count",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "BodyList.Capacity",
+      "documentationId": "P:SagaEngine.Scripting.BodyList.Capacity",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "BodyList.Item",
+      "documentationId": "P:SagaEngine.Scripting.BodyList.Item(System.Int32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RayResult",
+      "documentationId": "T:SagaEngine.Scripting.RayResult",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RayResult.Hit",
+      "documentationId": "P:SagaEngine.Scripting.RayResult.Hit",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RayResult.Point",
+      "documentationId": "P:SagaEngine.Scripting.RayResult.Point",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RayResult.Normal",
+      "documentationId": "P:SagaEngine.Scripting.RayResult.Normal",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "RayResult.Distance",
+      "documentationId": "P:SagaEngine.Scripting.RayResult.Distance",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies",
+      "documentationId": "T:SagaEngine.Scripting.ScriptBodies",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.AddForce",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddForce(SagaEngine.Scripting.BodyList,SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.AddForceEach",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddForce(SagaEngine.Scripting.BodyList,System.ReadOnlySpan{SagaEngine.Scripting.Vector3})",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.AddImpulse",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddImpulse(SagaEngine.Scripting.BodyList,SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.AddImpulseEach",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddImpulse(SagaEngine.Scripting.BodyList,System.ReadOnlySpan{SagaEngine.Scripting.Vector3})",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.AddTorque",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddTorque(SagaEngine.Scripting.BodyList,SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.AddTorqueEach",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddTorque(SagaEngine.Scripting.BodyList,System.ReadOnlySpan{SagaEngine.Scripting.Vector3})",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.SetVelocity",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.SetVelocity(SagaEngine.Scripting.BodyList,SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.SetVelocityEach",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.SetVelocity(SagaEngine.Scripting.BodyList,System.ReadOnlySpan{SagaEngine.Scripting.Vector3})",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.SetAngularVelocity",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.SetAngularVelocity(SagaEngine.Scripting.BodyList,System.ReadOnlySpan{SagaEngine.Scripting.Vector3})",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.ReadVelocities",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.ReadVelocities(SagaEngine.Scripting.BodyList,System.Span{SagaEngine.Scripting.Vector3})",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.ReadAngularVelocities",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.ReadAngularVelocities(SagaEngine.Scripting.BodyList,System.Span{SagaEngine.Scripting.Vector3})",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.Raycast",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.Raycast(System.ReadOnlySpan{SagaEngine.Scripting.Vector3},System.ReadOnlySpan{SagaEngine.Scripting.Vector3},System.Single,System.Span{SagaEngine.Scripting.RayResult},SagaEngine.Scripting.BodyList,System.UInt32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.OverlapSphere",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.OverlapSphere(SagaEngine.Scripting.Vector3,System.Single,SagaEngine.Scripting.BodyList,System.UInt32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.FindNear",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.FindNear(System.Single,SagaEngine.Scripting.BodyList)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.AddForceAtPoint",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddForceAtPoint(SagaEngine.Scripting.Vector3,SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.AddForceAtPointBody",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddForceAtPoint(SagaEngine.Scripting.GameObject,SagaEngine.Scripting.Vector3,SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.AddImpulseAtPoint",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddImpulseAtPoint(SagaEngine.Scripting.Vector3,SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.AddImpulseAtPointBody",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.AddImpulseAtPoint(SagaEngine.Scripting.GameObject,SagaEngine.Scripting.Vector3,SagaEngine.Scripting.Vector3)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.GetLayers",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.GetLayers(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.SetLayers",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.SetLayers(System.UInt32)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.SetLayersBody",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.SetLayers(SagaEngine.Scripting.GameObject,System.UInt32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.GetCollidesWith",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.GetCollidesWith(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.SetCollidesWith",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.SetCollidesWith(System.UInt32)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.SetCollidesWithBody",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.SetCollidesWith(SagaEngine.Scripting.GameObject,System.UInt32)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.Sleep",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.Sleep",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.SleepBody",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.Sleep(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.Wake",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.Wake",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.WakeBody",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.Wake(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.IsAsleep",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.IsAsleep(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.GetGravityScale",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.GetGravityScale(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.SetGravityScale",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.SetGravityScale(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.SetGravityScaleBody",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.SetGravityScale(SagaEngine.Scripting.GameObject,System.Single)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptBodies.GetMass",
+      "documentationId": "M:SagaEngine.Scripting.ScriptBodies.GetMass(SagaEngine.Scripting.GameObject)",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/PhysicsLowLevel.cs",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Bodies",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Bodies",
+      "blockProjection": "Unsupported",
+      "capability": "World.Physics.ReadWrite",
+      "sourcePath": "Engine/Managed/SagaScript.RuntimeBridge/SagaScript.cs",
+      "visibility": "Public"
+    }
+  ],
+  "module": "physics.lowlevel",
+  "runtimeImplementation": {
+    "implementationType": "SagaEngine.Scripting.ScriptBodies",
+    "managedReferenceArtifactId": "com.saga.gameplay.foundation.managed-reference"
+  },
+  "runtimeReadiness": "RuntimeBacked",
+  "schemaVersion": 1,
+  "surfaceId": "com.saga.physics/physics.lowlevel"
+}

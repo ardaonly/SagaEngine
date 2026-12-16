@@ -11,6 +11,7 @@
 #include <SagaEngine/Scripting/WorldStateScriptWorld.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,6 +39,12 @@ class RuntimeWorld;
 ///
 /// Once a script first asks what an entity touches, every tick also records
 /// which colliders touch, triggers and resting bodies included.
+///
+/// Scripts can also change a body's settings (the physics package): its
+/// gravity, whether it is frozen, its collision layers and whether it rests.
+/// Those settings outlive a body rebuilt for a changed collider. A frozen
+/// dynamic body is rebuilt as a kinematic one on the next tick, so it holds
+/// still and moves only with its transform; unfreezing rebuilds it dynamic.
 class RuntimePhysicsSession final : public SagaEngine::Scripting::ISagaScriptPhysicsPort
 {
 public:
@@ -102,6 +109,19 @@ public:
         SagaEngine::Scripting::ScriptEntityHandle entity,
         SagaEngine::Scripting::ScriptVector3 position,
         SagaEngine::Scripting::ScriptVector3 displacement) override;
+    [[nodiscard]] bool SetBodySetting(SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptBodySetting setting, double value) override;
+    [[nodiscard]] std::optional<double> GetBodySetting(SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptBodySetting setting) override;
+    [[nodiscard]] bool ApplyForceAtPoint(SagaEngine::Scripting::ScriptEntityHandle entity,
+        SagaEngine::Scripting::ScriptForceMode mode, SagaEngine::Scripting::ScriptVector3 value,
+        SagaEngine::Scripting::ScriptVector3 point) override;
+    [[nodiscard]] std::optional<std::vector<SagaEngine::Scripting::ScriptEntityHandle>> OverlapSphere(
+        SagaEngine::Scripting::ScriptVector3 centre, float radius, std::uint32_t layers,
+        SagaEngine::Scripting::ScriptEntityHandle ignore) override;
+    [[nodiscard]] std::optional<SagaEngine::Scripting::ISagaScriptPhysicsPort::RayHit> RaycastLayers(
+        SagaEngine::Scripting::ScriptVector3 origin, SagaEngine::Scripting::ScriptVector3 direction,
+        float maxDistance, SagaEngine::Scripting::ScriptEntityHandle ignore, std::uint32_t layers) override;
 
 private:
     using BodyId = SagaEngine::Physics::BodyId;
@@ -116,6 +136,16 @@ private:
         SagaEngine::Math::Vec3 scale = SagaEngine::Math::Vec3::One();
         std::optional<SagaRuntime::Play::RuntimeCollider> collider;
         std::optional<SagaRuntime::Play::RuntimeRigidBody> rigidBody;
+        bool frozen = false;  ///< Built kinematic because a script froze it.
+    };
+
+    /// Settings a script changed, kept per entity index across rebuilds.
+    struct BodyOverrides
+    {
+        std::optional<float> gravityScale;
+        std::optional<std::uint32_t> layers;
+        std::optional<std::uint32_t> collidesWith;
+        bool frozen = false;
     };
 
     void Sync(double fixedDelta);
@@ -124,6 +154,13 @@ private:
     void UpdateContacts();
     [[nodiscard]] BodyId BodyOf(std::string_view entityId);
     [[nodiscard]] BodyId DynamicBodyOf(std::string_view entityId);
+    /// The body of a script handle, without the detour through its string id.
+    [[nodiscard]] BodyId BodyAt(SagaEngine::Scripting::ScriptEntityHandle entity);
+    [[nodiscard]] BodyId DynamicBodyAt(SagaEngine::Scripting::ScriptEntityHandle entity);
+    [[nodiscard]] std::optional<SagaEngine::Scripting::ISagaScriptPhysicsPort::RayHit> CastRay(
+        const Vec3& origin, const Vec3& direction, float maxDistance, BodyId ignore, std::uint32_t layers);
+    /// Whether something solid is just below the body of entity `index`.
+    [[nodiscard]] bool Grounded(std::size_t index, BodyId id);
     [[nodiscard]] SagaEngine::Physics::PhysicsWorld& Physics();
 
     /// Entity id of a handle, or empty.
@@ -132,6 +169,7 @@ private:
     RuntimeWorld& world_;
     std::optional<SagaEngine::Physics::PhysicsWorld> physics_;
     std::vector<Proxy> proxies_;  ///< Per world entity index.
+    std::vector<BodyOverrides> overrides_;  ///< Per world entity index, grown on demand.
     SagaEngine::Gameplay::ContactTracker contacts_;
     // Characters without colliders have no persistent physics proxy.
     std::unordered_map<std::size_t, SagaEngine::Gameplay::CharacterSupport> riders_;

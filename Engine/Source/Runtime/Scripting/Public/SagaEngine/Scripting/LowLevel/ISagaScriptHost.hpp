@@ -284,6 +284,24 @@ struct ScriptRaycastResult : ScriptHostOperationResult
     float distance = 0.0F;
 };
 
+/// Settings of a simulated body that a script can read and change. Each is
+/// a number: 0 or 1 for the yes-or-no ones, layer bits for the layer ones.
+enum class ScriptBodySetting : std::uint8_t
+{
+    GravityScale = 0, ///< 1 for normal gravity, 0 for none, 2 for double.
+    Frozen = 1,       ///< 1: the body holds still and moves only with its transform.
+    Asleep = 2,       ///< 1: the body rests until something touches or pushes it.
+    Layers = 3,       ///< Collision layer bits the body is on.
+    CollidesWith = 4, ///< Collision layer bits the body collides with.
+    Mass = 5,         ///< Kilograms; read only.
+    Grounded = 6,     ///< 1 when something solid is just below the body; read only.
+};
+
+struct ScriptBodySettingResult : ScriptHostOperationResult
+{
+    double value = 0.0;
+};
+
 /// Where a walking character ended up and what it bumped into.
 struct ScriptCharacterMoveResult : ScriptHostOperationResult
 {
@@ -447,6 +465,25 @@ public:
     /// gentle slopes and stops at the rest, then takes the new position.
     [[nodiscard]] virtual ScriptCharacterMoveResult MoveCharacter(
         ScriptEntityHandle, ScriptVector3 /*displacement*/) { return {}; }
+    /// A setting of the entity's body. Fails without a body, for a value out
+    /// of range and for the read-only settings.
+    [[nodiscard]] virtual ScriptHostOperationResult SetBodySetting(
+        ScriptEntityHandle, ScriptBodySetting, double /*value*/) { return {}; }
+    [[nodiscard]] virtual ScriptBodySettingResult GetBodySetting(
+        ScriptEntityHandle, ScriptBodySetting) const { return {}; }
+    /// A force or an impulse at a world point, so the body also turns. Torque
+    /// is not a mode here.
+    [[nodiscard]] virtual ScriptHostOperationResult ApplyForceAtPoint(ScriptEntityHandle,
+        ScriptForceMode, ScriptVector3 /*value*/, ScriptVector3 /*point*/) { return {}; }
+    /// Entities whose collider overlaps the sphere, on any of the layers in
+    /// `layers`, triggers left out. `ignore` may be invalid.
+    [[nodiscard]] virtual ScriptEntityListResult OverlapSphere(ScriptVector3 /*centre*/,
+        float /*radius*/, std::uint32_t /*layers*/, ScriptEntityHandle /*ignore*/) const { return {}; }
+    /// Raycast that sees only colliders on the layers in `layers`.
+    [[nodiscard]] virtual ScriptRaycastResult RaycastLayers(ScriptVector3 origin,
+        ScriptVector3 direction, float maxDistance, ScriptEntityHandle ignore,
+        std::uint32_t layers) const
+    { return layers == ~0U ? Raycast(origin, direction, maxDistance, ignore) : ScriptRaycastResult{}; }
 
     // Lights. Each fails for an entity without a light.
     [[nodiscard]] virtual ScriptHostOperationResult SetLight(

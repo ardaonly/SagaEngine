@@ -132,7 +132,8 @@ BehaviorBlocksProjection ParseBehaviorBlocksProjection(const std::string& payloa
                 entry.value("container", false), ParseSlots(entry.value("slots", Json::array()), "default"),
                 ParseTokens(entry.value("words", Json::array())), ParseTokens(entry.value("tokens", Json::array())),
                 entry.value("bodies", 0), entry.value("library", std::string{}), entry.value("level", std::string{}),
-                entry.value("description", std::string{}), entry.value("ownerType", std::string{})});
+                entry.value("description", std::string{}), entry.value("ownerType", std::string{}),
+                entry.value("faster", std::string{})});
         for (const auto& diagnostic : payload.value("libraryDiagnostics", Json::array()))
             result.libraryDiagnostics.push_back(diagnostic.value("message", std::string{}));
     }

@@ -55,19 +55,21 @@ constexpr const char* kBlockMime = "application/x-saga-block-id";
 
 // The categories and their colors in each look. "Code" is C# that has no
 // block of its own, such as a call to one of the behavior's functions.
-enum Category : int { kEvents, kControl, kMotion, kLooks, kGame, kVariables, kCode, kCategoryCount };
+// "Physics" belongs to the com.saga.physics package and shows only when the
+// package gives the palette blocks.
+enum Category : int { kEvents, kControl, kMotion, kLooks, kGame, kVariables, kPhysics, kCode, kCategoryCount };
 constexpr const char* kCategoryIds[kCategoryCount] = {
-    "Events", "Control", "Motion", "Looks", "Game", "Variables", "Code"};
+    "Events", "Control", "Motion", "Looks", "Game", "Variables", "Physics", "Code"};
 constexpr const char* kCategoryNames[kCategoryCount] = {
-    "Events", "Control", "Motion", "Sound and looks", "Game", "Variables", "C#"};
+    "Events", "Control", "Motion", "Sound and looks", "Game", "Variables", "Physics", "C#"};
 constexpr const char* kSwissColor[kCategoryCount] = {
-    "#D9930D", "#9333C4", "#1F63D6", "#C23A4B", "#3E8A2E", "#B45B0A", "#77776F"};
+    "#D9930D", "#9333C4", "#1F63D6", "#C23A4B", "#3E8A2E", "#B45B0A", "#0E8C8C", "#77776F"};
 constexpr const char* kSoftFill[kCategoryCount] = {
-    "#FCEBC7", "#EEDDFA", "#DCE7FD", "#FADADF", "#DDF0D6", "#FBE2CC", "#ECECE8"};
+    "#FCEBC7", "#EEDDFA", "#DCE7FD", "#FADADF", "#DDF0D6", "#FBE2CC", "#D3F1EF", "#ECECE8"};
 constexpr const char* kSoftText[kCategoryCount] = {
-    "#6B4700", "#5B1E85", "#123F8F", "#7E1F2C", "#23561A", "#6E3405", "#3D3D3A"};
+    "#6B4700", "#5B1E85", "#123F8F", "#7E1F2C", "#23561A", "#6E3405", "#0B5454", "#3D3D3A"};
 constexpr const char* kCodeColor[kCategoryCount] = {
-    "#E2BE7A", "#C58AE5", "#67AEF5", "#E07F88", "#9BC57E", "#D9A066", "#8A91A0"};
+    "#E2BE7A", "#C58AE5", "#67AEF5", "#E07F88", "#9BC57E", "#D9A066", "#5FC7C2", "#8A91A0"};
 constexpr const char* kGlyphs[kCategoryCount] = {
     "M13 2L4 14H11L10 22L20 9H13Z",
     "M6 3V21M6 8H12A6 6 0 0 1 18 14V21",
@@ -75,6 +77,7 @@ constexpr const char* kGlyphs[kCategoryCount] = {
     "M4 9H8L13 5V19L8 15H4ZM16.5 9A4 4 0 0 1 16.5 15",
     "M12 3L14.6 9.2L21 9.6L16 13.8L17.6 20L12 16.6L6.4 20L8 13.8L3 9.6L9.4 9.2Z",
     "M8 4C5 4 5 8 5 10S3 12 3 12S5 12 5 14S5 20 8 20M16 4C19 4 19 8 19 10S21 12 21 12S19 12 19 14S19 20 16 20",
+    "M4 18C6 9 10 5 13 5M16 7A3 3 0 1 0 16 13A3 3 0 1 0 16 7M3 21H21",
     "M8 7L3 12L8 17M16 7L21 12L16 17"};
 constexpr const char* kColorNames[] = {
     "White", "Black", "Gray", "Red", "Orange", "Yellow", "Gold", "Green", "Blue", "Purple", "Pink", "Clear"};
@@ -1287,8 +1290,13 @@ void BehaviorBlocksCanvas::ApplyChrome()
 void BehaviorBlocksCanvas::BuildChips()
 {
     ClearLayout(chipsLayout_);
-    for (int category = 0; category < kVariables + 1; ++category)
+    // A package's category gets a chip only once the package gives the palette blocks.
+    bool physics = false;
+    for (const auto& entry : projection_.palette)
+        if (CategoryOf(entry.category) == kPhysics) { physics = true; break; }
+    for (int category = 0; category < kCode; ++category)
     {
+        if (category == kPhysics && !physics) continue;
         auto* chip = new QToolButton(chips_);
         chip->setObjectName(QStringLiteral("saga.blocks.chip.%1").arg(QString::fromLatin1(kCategoryIds[category])));
         chip->setProperty("category", QString::fromLatin1(kCategoryIds[category]));
@@ -1558,11 +1566,15 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
 namespace
 {
 /// What a palette block does, then the C# it writes; low-level blocks say so.
-QString PaletteToolTip(const BehaviorBlockTemplate& entry)
+/// @param faster Names the block's low-level version, which Quick leaves out.
+QString PaletteToolTip(const BehaviorBlockTemplate& entry, bool faster)
 {
     QStringList lines;
     if (!entry.description.empty()) lines << QString::fromStdString(entry.description);
     if (entry.level == "Low") lines << QStringLiteral("Low-level block: the exact engine call.");
+    if (faster && !entry.faster.empty())
+        lines << QStringLiteral("This has a low-level version for many objects at once: %1")
+                     .arg(QString::fromStdString(entry.faster));
     if (!entry.ownerType.empty())
         lines << QStringLiteral("Runs a function of %1.").arg(QString::fromStdString(entry.ownerType));
     lines << QString::fromStdString(entry.code);
@@ -1673,7 +1685,7 @@ void BehaviorBlocksCanvas::BuildPalette()
         const auto look = LookFor(theme_, entryCategory, entry.container ? Part::Container : Part::Block);
         auto* button = new PaletteBlock(palette_, look, QString::fromStdString(entry.templateId));
         button->setObjectName(QString::fromStdString("saga.blocks.palette." + entry.templateId));
-        button->setToolTip(PaletteToolTip(entry));
+        button->setToolTip(PaletteToolTip(entry, depth_ != BlockDepth::High));
         auto* row = new QHBoxLayout(button);
         row->setContentsMargins(look.padLeft, 0, look.padRight, look.notch ? 6 : 0);
         row->setSpacing(0);

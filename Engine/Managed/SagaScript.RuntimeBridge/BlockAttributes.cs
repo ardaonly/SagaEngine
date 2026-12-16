@@ -56,6 +56,14 @@ public sealed class SagaBlockAttribute : Attribute
     /// <summary>One line shown when someone hovers the block in the palette.</summary>
     public string Description { get; init; } = "";
 
+    /// <summary>
+    /// For an everyday block, the low-level call that does the same work for
+    /// many objects in one go, such as <c>"Bodies.SetVelocity"</c>. The editor
+    /// names it in Balanced and Full Control, where people look for speed;
+    /// Quick keeps the palette simple.
+    /// </summary>
+    public string Faster { get; init; } = "";
+
     /// <summary>Keeps the method out of the palette; calls of it still show as their C#.</summary>
     public bool Hidden { get; init; }
 }

@@ -63,6 +63,9 @@ internal sealed record BlockTemplate(
 
     /// <summary>The behavior whose function this block calls; it only works inside that behavior.</summary>
     public string OwnerType { get; init; } = "";
+
+    /// <summary>The low-level call that does this block's work for many objects at once, if any.</summary>
+    public string Faster { get; init; } = "";
 }
 
 internal enum BlockTemplateShape { Call, Assign, AssignVector, AssignColor, IfCall, Generic }
@@ -73,7 +76,7 @@ internal static partial class BehaviorBlocks
         ["White", "Black", "Gray", "Red", "Orange", "Yellow", "Gold", "Green", "Blue", "Purple", "Pink", "Clear"];
 
     public const string Events = "Events", Control = "Control", Motion = "Motion", Looks = "Looks",
-        Game = "Game", Variables = "Variables", Code = "Code";
+        Game = "Game", Variables = "Variables", Physics = "Physics", Code = "Code";
 
     private static BlockSlotTemplate Number(string name, string value) => new(name, BlockSlotKind.Number, value);
     private static BlockSlotTemplate Rate(string name, string value) => new(name, BlockSlotKind.Rate, value);
@@ -609,7 +612,7 @@ internal static partial class BehaviorBlocks
             template.Target.Length > 0)
         .Select(template => template.Target).ToHashSet(StringComparer.Ordinal);
 
-    private static readonly string[] CategoryOrder = [Events, Control, Motion, Looks, Game, Variables, Code];
+    private static readonly string[] CategoryOrder = [Events, Control, Motion, Looks, Game, Variables, Physics, Code];
 
     private static string CallCategory(string callee)
     {
@@ -624,6 +627,9 @@ internal static partial class BehaviorBlocks
             root.StartsWith("Audio.", StringComparison.Ordinal))
             return Looks;
         if (root.StartsWith("Input.", StringComparison.Ordinal)) return Control;
+        // com.saga.physics: the high level (Physics.Jump) and the low level (Bodies.AddForce).
+        if (root.StartsWith("Physics.", StringComparison.Ordinal) || root.StartsWith("Bodies.", StringComparison.Ordinal))
+            return Physics;
         return Game;
     }
 
@@ -804,6 +810,7 @@ internal static partial class BehaviorBlocks
                 ["description"] = template.Description,
                 ["ownerType"] = template.OwnerType,
             });
+            if (template.Faster.Length > 0) ((JsonObject)palette[^1]!)["faster"] = template.Faster;
         }
         return palette;
     }

@@ -12,7 +12,8 @@
 // [SagaBlock] is optional. It changes the words, category, level or
 // description, gives the exact statement with Code, offers a method that
 // would not be found on its own (one that returns a value, say), or hides a
-// method with Hidden = true.
+// method with Hidden = true. A [SagaBlock] method that returns bool and has
+// no Code is a question, so its block is an "if" with a body: "if on the ground".
 //
 // Nothing here runs project code: methods are read through Roslyn symbols.
 
@@ -34,7 +35,7 @@ internal static class BehaviorBlockLibrary
     private static readonly string[] KnownCategories =
     [
         BehaviorBlocks.Events, BehaviorBlocks.Control, BehaviorBlocks.Motion, BehaviorBlocks.Looks,
-        BehaviorBlocks.Game, BehaviorBlocks.Variables, BehaviorBlocks.Code,
+        BehaviorBlocks.Game, BehaviorBlocks.Variables, BehaviorBlocks.Physics, BehaviorBlocks.Code,
     ];
 
     /// <summary>
@@ -117,7 +118,7 @@ internal static class BehaviorBlockLibrary
 
     /// <summary>What a block's words and C# come from: the attribute, or the method itself.</summary>
     private sealed record Options(string Label, string Category, string Level, string Code, string Description,
-        bool Reported)
+        bool Reported, string Faster = "")
     {
         public static Options From(AttributeData attribute, IMethodSymbol method)
         {
@@ -126,7 +127,8 @@ internal static class BehaviorBlockLibrary
             return new Options(string.IsNullOrWhiteSpace(label) ? AutomaticLabel(method) : label,
                 Named(attribute, "Category"),
                 attribute.NamedArguments.FirstOrDefault(item => item.Key == "Level").Value.Value is 1 ? "Low" : "High",
-                Named(attribute, "Code"), description.Length > 0 ? description : Summary(method), true);
+                Named(attribute, "Code"), description.Length > 0 ? description : Summary(method), true,
+                Named(attribute, "Faster"));
         }
 
         public static Options Automatic(IMethodSymbol method) =>
@@ -351,16 +353,34 @@ internal static class BehaviorBlockLibrary
             code = target + "(" + arguments + ");";
         }
 
+        // A question such as Physics.IsOnGround() reads as "if on the ground" with
+        // a body: the C# is a plain if, so the block and the code stay one thing.
+        // With Code the block is the statement written there, as before.
+        var question = options.Reported && authored.Length == 0 &&
+            method.ReturnType.SpecialType == SpecialType.System_Boolean;
+        if (question)
+        {
+            if (order.Where((rank, index) => rank != index).Any())
+            {
+                Refuse("Blocks.Library.InvalidLabel",
+                    "A block that asks a question shows its values in parameter order.");
+                return null;
+            }
+            code = "if (" + code.TrimEnd(';') + ")\n{{\n}}";
+        }
+
         var category = options.Category;
         if (!KnownCategories.Contains(category)) category = BehaviorBlocks.CategoryForCall(target);
         var level = options.Level;
-        return new BlockTemplate(ApiPrefix + docId, category, label, target, BlockTemplateShape.Call, code, slots)
+        return new BlockTemplate(ApiPrefix + docId, category, label, target,
+            question ? BlockTemplateShape.IfCall : BlockTemplateShape.Call, code, slots)
         {
             ArgumentOrder = order,
             Library = method.ContainingAssembly is ISourceAssemblySymbol ? "project" : method.ContainingAssembly?.Name ?? "",
             Level = level,
             Description = options.Description,
             DocumentationId = docId,
+            Faster = options.Faster,
         };
     }
 

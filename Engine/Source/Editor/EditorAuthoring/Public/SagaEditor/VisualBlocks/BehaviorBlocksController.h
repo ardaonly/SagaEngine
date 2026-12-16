@@ -138,6 +138,9 @@ struct BehaviorBlockTemplate final
     std::string description;
     /// Set for a behavior's own function: the one behavior it can go in.
     std::string ownerType;
+    /// For an everyday block, the low-level call that does its work for many
+    /// objects at once; the palette names it outside Quick.
+    std::string faster;
 };
 
 struct BehaviorBlocksProjection final

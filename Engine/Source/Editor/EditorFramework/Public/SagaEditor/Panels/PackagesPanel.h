@@ -37,6 +37,9 @@ public:
     void Undo();
     void Redo();
     void Refresh();
+    /// Full Control shows the module list and its transaction buttons under
+    /// the package gallery; the other modes show only the gallery.
+    void SetTechnicalDetails(bool technicalDetails);
 
 private:
     struct Impl;

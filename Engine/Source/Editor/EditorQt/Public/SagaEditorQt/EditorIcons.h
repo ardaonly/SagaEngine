@@ -57,6 +57,7 @@ enum class EditorIcon
     Material,
     Model,
     Package,
+    PackagePhysics,
     Part,
     Particles,
     Player,

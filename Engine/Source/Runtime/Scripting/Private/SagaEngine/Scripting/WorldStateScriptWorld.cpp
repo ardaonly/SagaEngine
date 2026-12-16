@@ -482,6 +482,13 @@ ScriptHostOperationResult WorldStateScriptWorld::ApplyForce(
 ScriptRaycastResult WorldStateScriptWorld::Raycast(const ScriptVector3 origin,
     const ScriptVector3 direction, const float maxDistance, const ScriptEntityHandle ignore) const
 {
+    return RaycastLayers(origin, direction, maxDistance, ignore, ~0U);
+}
+
+ScriptRaycastResult WorldStateScriptWorld::RaycastLayers(const ScriptVector3 origin,
+    const ScriptVector3 direction, const float maxDistance, const ScriptEntityHandle ignore,
+    const std::uint32_t layers) const
+{
     ScriptRaycastResult result;
     if (physics_ == nullptr || !Finite(origin) || !Finite(direction) ||
         !(maxDistance > 0.0F) || direction.x * direction.x + direction.y * direction.y +
@@ -489,13 +496,76 @@ ScriptRaycastResult WorldStateScriptWorld::Raycast(const ScriptVector3 origin,
     // A destroyed or unknown entity to ignore means nothing is skipped.
     const auto skipped = Live(ignore) != nullptr ? ignore : ScriptEntityHandle{};
     result.succeeded = true;
-    const auto hit = physics_->Raycast(origin, direction, maxDistance, skipped);
+    const auto hit = layers == ~0U
+        ? physics_->Raycast(origin, direction, maxDistance, skipped)
+        : physics_->RaycastLayers(origin, direction, maxDistance, skipped, layers);
     if (!hit) return result;
     result.hit = true;
     result.entity = hit->entity;
     result.point = hit->point;
     result.normal = hit->normal;
     result.distance = hit->distance;
+    return result;
+}
+
+ScriptHostOperationResult WorldStateScriptWorld::SetBodySetting(
+    const ScriptEntityHandle entity, const ScriptBodySetting setting, const double value)
+{
+    if (Live(entity) == nullptr) return InvalidEntity(entity, "SetBodySetting");
+    if (physics_ == nullptr || !std::isfinite(value)) return {};
+    switch (setting)
+    {
+    case ScriptBodySetting::GravityScale:
+        break;
+    case ScriptBodySetting::Frozen:
+    case ScriptBodySetting::Asleep:
+        if (value != 0.0 && value != 1.0) return {};
+        break;
+    case ScriptBodySetting::Layers:
+    case ScriptBodySetting::CollidesWith:
+        if (value < 0.0 || value > 4294967295.0 || value != std::floor(value)) return {};
+        break;
+    default:
+        return {};  // Mass and Grounded are read only.
+    }
+    return Succeeded(physics_->SetBodySetting(entity, setting, value));
+}
+
+ScriptBodySettingResult WorldStateScriptWorld::GetBodySetting(
+    const ScriptEntityHandle entity, const ScriptBodySetting setting) const
+{
+    if (Live(entity) == nullptr)
+        return InvalidEntity<ScriptBodySettingResult>(entity, "GetBodySetting");
+    ScriptBodySettingResult result;
+    if (physics_ == nullptr) return result;
+    const auto value = physics_->GetBodySetting(entity, setting);
+    if (!value || !std::isfinite(*value)) return result;
+    result.value = *value;
+    result.succeeded = true;
+    return result;
+}
+
+ScriptHostOperationResult WorldStateScriptWorld::ApplyForceAtPoint(const ScriptEntityHandle entity,
+    const ScriptForceMode mode, const ScriptVector3 value, const ScriptVector3 point)
+{
+    if (Live(entity) == nullptr) return InvalidEntity(entity, "ApplyForceAtPoint");
+    if (physics_ == nullptr || mode == ScriptForceMode::Torque || !Finite(value) || !Finite(point))
+        return {};
+    return Succeeded(physics_->ApplyForceAtPoint(entity, mode, value, point));
+}
+
+ScriptEntityListResult WorldStateScriptWorld::OverlapSphere(const ScriptVector3 centre,
+    const float radius, const std::uint32_t layers, const ScriptEntityHandle ignore) const
+{
+    ScriptEntityListResult result;
+    if (physics_ == nullptr || !Finite(centre) || !std::isfinite(radius) || !(radius > 0.0F))
+        return result;
+    const auto skipped = Live(ignore) != nullptr ? ignore : ScriptEntityHandle{};
+    auto found = physics_->OverlapSphere(centre, radius, layers, skipped);
+    if (!found) return result;
+    result.succeeded = true;
+    for (const auto other : *found)
+        if (other.value != skipped.value && Live(other) != nullptr) result.entities.push_back(other);
     return result;
 }
 

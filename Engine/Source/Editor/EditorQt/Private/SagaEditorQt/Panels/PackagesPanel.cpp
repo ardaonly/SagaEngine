@@ -6,24 +6,123 @@
 #include "SagaEditor/Packages/PackageAuthoring.h"
 #include "SagaEditor/Packages/PackageWorkflowController.h"
 #include "SagaEditor/Packages/PackagesPanelViewModel.h"
+#include "SagaEditorQt/EditorIcons.h"
 
 #include <QtConcurrent/QtConcurrentRun>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFrame>
 #include <QFutureWatcher>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPointer>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QScrollArea>
 #include <QTextEdit>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <algorithm>
+#include <functional>
+#include <map>
+
 namespace SagaEditor
 {
 namespace
 {
+/// How the gallery shows a package: a name and a line anyone can read,
+/// and its icon. Packages Saga does not know yet get a name from their id.
+struct PackageLook final
+{
+    QString name;
+    QString description;
+    EditorIcon icon = EditorIcon::Package;
+};
+
+PackageLook LookOf(const std::string& packageId)
+{
+    if (packageId == "com.saga.physics")
+        return {QStringLiteral("Physics"),
+            QStringLiteral("Jump, push, explode and freeze things. Low-level "
+                           "blocks move many bodies at once."),
+            EditorIcon::PackagePhysics};
+    if (packageId == "com.saga.net")
+        return {QStringLiteral("Multiplayer"),
+            QStringLiteral("Players, owners and messages between the server "
+                           "and everyone playing."),
+            EditorIcon::Client};
+    if (packageId == "com.saga.gameplay.challenge")
+        return {QStringLiteral("Challenges"),
+            QStringLiteral("Collectibles and goals to finish a level."),
+            EditorIcon::Package};
+    if (packageId == "com.saga.gameplay.foundation")
+        return {QStringLiteral("Game basics"),
+            QStringLiteral("The blocks every game starts with."),
+            EditorIcon::Package};
+    // com.example.tools → "Tools".
+    const auto dot = packageId.find_last_of('.');
+    auto name = QString::fromStdString(
+        dot == std::string::npos ? packageId : packageId.substr(dot + 1));
+    if (!name.isEmpty()) name[0] = name[0].toUpper();
+    return {name, QString::fromStdString(packageId), EditorIcon::Package};
+}
+
+/// The cards of the gallery, laid out in as many columns as fit.
+class PackageGallery final : public QWidget
+{
+public:
+    explicit PackageGallery(QWidget* parent) : QWidget(parent)
+    {
+        grid_ = new QGridLayout(this);
+        grid_->setContentsMargins(0, 0, 0, 0);
+        grid_->setSpacing(12);
+    }
+
+    void SetCards(std::vector<QWidget*> cards)
+    {
+        for (auto* card : cards_) card->deleteLater();
+        cards_ = std::move(cards);
+        columns_ = 0;
+        Relayout();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QWidget::resizeEvent(event);
+        Relayout();
+    }
+
+private:
+    void Relayout()
+    {
+        constexpr int kCardWidth = 220;
+        const int columns = std::max(1, (width() + grid_->spacing()) /
+            (kCardWidth + grid_->spacing()));
+        if (columns == columns_ && grid_->count() == static_cast<int>(cards_.size()))
+            return;
+        columns_ = columns;
+        while (grid_->count() > 0) delete grid_->takeAt(0);
+        for (int index = 0; index < static_cast<int>(cards_.size()); ++index)
+        {
+            cards_[static_cast<std::size_t>(index)]->setParent(this);
+            grid_->addWidget(cards_[static_cast<std::size_t>(index)],
+                index / columns, index % columns, Qt::AlignTop);
+            cards_[static_cast<std::size_t>(index)]->show();
+        }
+        grid_->setRowStretch(grid_->rowCount(), 1);
+        for (int column = 0; column < columns; ++column)
+            grid_->setColumnStretch(column, 1);
+    }
+
+    QGridLayout* grid_ = nullptr;
+    std::vector<QWidget*> cards_;
+    int columns_ = 0;
+};
+
 QString OperationName(PackageModuleOperation operation)
 {
     return operation == PackageModuleOperation::Enable
@@ -152,6 +251,10 @@ struct PackagesPanel::Impl
 {
     QWidget* widget = nullptr;
     QLabel* status = nullptr;
+    PackageGallery* gallery = nullptr;
+    QWidget* technical = nullptr;
+    bool technicalDetails = false;
+    std::string adding;
     QTreeWidget* rows = nullptr;
     QPushButton* enable = nullptr;
     QPushButton* disable = nullptr;
@@ -177,22 +280,41 @@ struct PackagesPanel::Impl
         auto* layout = new QVBoxLayout(widget);
         status = new QLabel(QStringLiteral("Package state unavailable"), widget);
         status->setAccessibleName(QStringLiteral("Package workflow status"));
+        auto* title = new QLabel(QStringLiteral("Add a package"), widget);
+        title->setAccessibleName(QStringLiteral("Package gallery title"));
+        auto titleFont = title->font();
+        titleFont.setPointSizeF(titleFont.pointSizeF() * 1.3);
+        titleFont.setBold(true);
+        title->setFont(titleFont);
+        layout->addWidget(title);
+        auto* scroll = new QScrollArea(widget);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        gallery = new PackageGallery(scroll);
+        gallery->setAccessibleName(QStringLiteral("Package gallery"));
+        scroll->setWidget(gallery);
+        layout->addWidget(scroll, 1);
         layout->addWidget(status);
-        rows = new QTreeWidget(widget);
+        technical = new QWidget(widget);
+        auto* technicalLayout = new QVBoxLayout(technical);
+        technicalLayout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(technical, 1);
+        technical->setVisible(technicalDetails);
+        rows = new QTreeWidget(technical);
         rows->setAccessibleName(QStringLiteral("Packages"));
         rows->setHeaderLabels({"Package", "Version", "Module", "State",
             "Runtime", "Capabilities", "License", "Trust"});
-        layout->addWidget(rows);
+        technicalLayout->addWidget(rows);
         auto* actions = new QHBoxLayout();
-        enable = new QPushButton("Enable module…", widget);
-        disable = new QPushButton("Disable module…", widget);
-        retry = new QPushButton("Retry Package Refresh", widget);
-        recover = new QPushButton("Recover Transaction…", widget);
-        undo = new QPushButton("Package Undo…", widget);
-        redo = new QPushButton("Package Redo…", widget);
+        enable = new QPushButton("Enable module…", technical);
+        disable = new QPushButton("Disable module…", technical);
+        retry = new QPushButton("Retry Package Refresh", technical);
+        recover = new QPushButton("Recover Transaction…", technical);
+        undo = new QPushButton("Package Undo…", technical);
+        redo = new QPushButton("Package Redo…", technical);
         for (auto* action : {enable, disable, retry, recover, undo, redo})
             actions->addWidget(action);
-        layout->addLayout(actions);
+        technicalLayout->addLayout(actions);
         const auto dispatch = [this](const char* id)
         { if (dispatcher) (void)dispatcher->Dispatch(id); };
         QObject::connect(enable, &QPushButton::clicked,
@@ -226,6 +348,7 @@ struct PackagesPanel::Impl
             widget, [this]
             {
                 const auto result = watcher->result();
+                adding.clear();
                 Refresh();
                 if (result.status == PackageWorkflowStatus::Prepared &&
                     result.review && controller)
@@ -242,8 +365,8 @@ struct PackagesPanel::Impl
     void Start(std::function<PackageWorkflowResult()> operation)
     {
         if (!controller || watcher->isRunning()) return;
-        SyncActions();
         watcher->setFuture(QtConcurrent::run(std::move(operation)));
+        SyncActions();
     }
 
     void ShowReview(const PackageTransactionReview& review)
@@ -298,6 +421,16 @@ struct PackagesPanel::Impl
         undo->setEnabled(!watcher->isRunning() && snapshot.canUndo);
         redo->setEnabled(!watcher->isRunning() && snapshot.canRedo);
         rows->setEnabled(idle);
+        for (auto* button : gallery->findChildren<QPushButton*>(
+                 QStringLiteral("PackageAddButton")))
+        {
+            const bool added = button->property("added").toBool();
+            const auto packageId = button->property("packageId").toString().toStdString();
+            button->setEnabled(idle && !added && !model.BusyOrUnavailable());
+            button->setText(added ? QStringLiteral("Added")
+                : packageId == adding ? QStringLiteral("Adding…")
+                                      : QStringLiteral("Add"));
+        }
         status->setText(snapshot.progress.empty()
             ? QString::fromStdString(snapshot.message.empty()
                 ? "Ready" : snapshot.message)
@@ -326,7 +459,97 @@ struct PackagesPanel::Impl
             if (row.packageId == selected.packageId && row.module == selected.module)
                 item->setSelected(true);
         }
+        RebuildGallery();
         SyncActions();
+    }
+
+    /// One card for each package; it counts as added once every one of its
+    /// modules is enabled.
+    void RebuildGallery()
+    {
+        std::map<std::string, bool> packages;
+        for (const auto& row : model.Rows())
+        {
+            const bool enabled = row.state == "Enabled";
+            const auto found = packages.find(row.packageId);
+            if (found == packages.end()) packages.emplace(row.packageId, enabled);
+            else found->second = found->second && enabled;
+        }
+        std::vector<QWidget*> cards;
+        for (const auto& [packageId, added] : packages)
+            cards.push_back(MakeCard(packageId, added));
+        gallery->SetCards(std::move(cards));
+    }
+
+    QWidget* MakeCard(const std::string& packageId, bool added)
+    {
+        const auto look = LookOf(packageId);
+        auto* card = new QFrame();
+        card->setObjectName(QStringLiteral("PackageCard"));
+        card->setAccessibleName(look.name + QStringLiteral(" package"));
+        card->setFrameShape(QFrame::StyledPanel);
+        card->setMinimumWidth(200);
+        card->setToolTip(QString::fromStdString(packageId));
+        auto* layout = new QVBoxLayout(card);
+        layout->setSpacing(6);
+        auto* icon = new QLabel(card);
+        icon->setPixmap(MakeEditorIcon(look.icon, EditorIconSurface::Theme,
+            EditorIconColor::Category, 48).pixmap(48, 48));
+        layout->addWidget(icon);
+        auto* name = new QLabel(look.name, card);
+        auto nameFont = name->font();
+        nameFont.setBold(true);
+        name->setFont(nameFont);
+        layout->addWidget(name);
+        auto* description = new QLabel(look.description, card);
+        description->setWordWrap(true);
+        layout->addWidget(description, 1);
+        auto* add = new QPushButton(card);
+        add->setObjectName(QStringLiteral("PackageAddButton"));
+        add->setAccessibleName(QStringLiteral("Add ") + look.name);
+        add->setProperty("packageId", QString::fromStdString(packageId));
+        add->setProperty("added", added);
+        QObject::connect(add, &QPushButton::clicked, card,
+            [this, packageId] { Add(packageId); });
+        layout->addWidget(add);
+        return card;
+    }
+
+    /// Adds a package by enabling each of its modules. Outside Full Control
+    /// a change that passes its own checks is applied without the review
+    /// dialog; a blocked one still opens it. Full Control reviews each module.
+    void Add(const std::string& packageId)
+    {
+        if (!controller || watcher->isRunning()) return;
+        std::vector<std::string> modules;
+        for (const auto& row : model.Rows())
+            if (row.packageId == packageId && row.canEnable)
+                modules.push_back(row.module);
+        if (modules.empty()) return;
+        adding = packageId;
+        if (technicalDetails)
+        {
+            controller->Select({packageId, modules.front()});
+            Start([controller = controller]
+                { return controller->PrepareSelected(PackageModuleOperation::Enable); });
+            return;
+        }
+        Start([controller = controller, packageId, modules]
+        {
+            PackageWorkflowResult result;
+            result.status = PackageWorkflowStatus::NoChanges;
+            for (const auto& module : modules)
+            {
+                controller->Select({packageId, module});
+                result = controller->PrepareSelected(PackageModuleOperation::Enable);
+                if (result.status != PackageWorkflowStatus::Prepared) return result;
+                if (!result.review || result.review->blocked || result.review->stale)
+                    return result;  // the review dialog explains what stops it
+                result = controller->Apply();
+                if (result.status != PackageWorkflowStatus::Applied) return result;
+            }
+            return result;
+        });
     }
 
     void AttachController(PackageWorkflowController* next)
@@ -397,4 +620,9 @@ void PackagesPanel::Redo()
 { impl_->Start([controller = impl_->controller]
     { return controller->PrepareRedo(); }); }
 void PackagesPanel::Refresh() { impl_->Refresh(); }
+void PackagesPanel::SetTechnicalDetails(bool technicalDetails)
+{
+    impl_->technicalDetails = technicalDetails;
+    impl_->technical->setVisible(technicalDetails);
+}
 }

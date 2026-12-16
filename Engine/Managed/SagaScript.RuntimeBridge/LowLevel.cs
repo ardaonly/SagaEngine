@@ -80,6 +80,11 @@ public sealed class EntityQuery
         if (count > 0) host?.TrySetEntityPositions(entities.AsSpan(0, count), values[..count]);
     }
 
+    /// <summary>The found objects' handles, for calls that take many objects at once.</summary>
+    internal ReadOnlySpan<long> Handles => entities.AsSpan(0, Count);
+
+    internal NativeScriptHost? Host => host;
+
     internal void Refresh()
     {
         if (host is null)
