@@ -19,7 +19,7 @@
 ///   4. ReplicationManager::Broadcast() calls worldState.Serialize() for delta
 ///   5. EventLog appends the serialized bytes for persistence / replay
 ///
-/// Thread safety: NOT thread-safe. All access must be from the simulation thread.
+/// The simulation thread owns all mutations. Worker reads must finish before the next write.
 
 #pragma once
 
@@ -43,6 +43,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+namespace SagaEngine::Core { class JobSystem; }
 
 namespace SagaEngine::ECS {
 
@@ -100,6 +102,15 @@ struct ComponentBlock
     {
         // same size doesnt mean its the same component
         return info ? type == info->type && stride == info->size : type == typeid(void);
+    }
+
+    template<typename T>
+    [[nodiscard]] const T* Find(EntityId id) const noexcept
+    {
+        if (type != typeid(T) || stride != sizeof(T)) return nullptr;
+        const auto it = entityToSlot.find(id);
+        if (it == entityToSlot.end()) return nullptr;
+        return reinterpret_cast<const T*>(data.data() + it->second * sizeof(T));
     }
 
     ComponentTypeId typeId;
@@ -190,6 +201,12 @@ public:
     /// KeepWorld fails without changes if local TRS cannot preserve shape and orientation.
     [[nodiscard]] std::optional<Math::AffineTransform> WorldTransform(EntityHandle entity) const;
     [[nodiscard]] std::unordered_map<EntityId, Math::AffineTransform> WorldTransforms() const;
+
+    /// Project live transforms in caller order. Invalid handles retain identity.
+    /// Call from the simulation thread with an optional dedicated worker pool.
+    static constexpr std::size_t kParallelTransformThreshold = 2048;
+    [[nodiscard]] std::vector<Math::AffineTransform> WorldTransforms(
+        std::span<const EntityHandle> order, Core::JobSystem* jobs = nullptr) const;
 
     /// Return true if the entity exists in this state.
     [[nodiscard]] bool IsAlive(EntityId id) const noexcept;
@@ -453,11 +470,7 @@ const T* WorldState::GetComponent(EntityId id) const noexcept
     const auto typeId = ComponentRegistry::Instance().TryGetId<T>();
     if (typeId == INVALID_COMPONENT_TYPE) return nullptr;
     const auto* block = GetBlock(typeId);
-    if (!block || block->type != typeid(T) || block->stride != sizeof(T)) return nullptr;
-
-    const auto it = block->entityToSlot.find(id);
-    if (it == block->entityToSlot.end()) return nullptr;
-    return reinterpret_cast<const T*>(block->data.data() + it->second * sizeof(T));
+    return block ? block->Find<T>(id) : nullptr;
 }
 
 template<typename T>

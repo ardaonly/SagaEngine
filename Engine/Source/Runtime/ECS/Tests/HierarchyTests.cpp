@@ -4,6 +4,7 @@
 
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 #include "SagaEngine/ECS/StandardComponents.h"
+#include "SagaEngine/Core/Threading/JobSystem.h"
 #include "SagaEngine/ECS/WorldState.h"
 
 #include <gtest/gtest.h>
@@ -217,6 +218,45 @@ TEST_F(HierarchyTests, SavesSortedLinksAndRejectsCorruptGraphs)
     EXPECT_EQ(world.Serialize(), flat);
 }
 
+TEST_F(HierarchyTests, OrderedTransformsKeepScriptSlotsAndReadLiveParents)
+{
+    Core::JobSystem worker(1);
+    const auto old = world.CreateEntity();
+    ASSERT_TRUE(world.DestroyEntity(old));
+    const auto leaf = world.CreateEntity();
+    ASSERT_EQ(old.id, leaf.id);
+    const auto group = world.CreateEntity();
+    const auto root = world.CreateEntity();
+    world.AddComponent<TransformComponent>(leaf).transform.position.x = 4;
+    auto& basis = world.AddComponent<TransformComponent>(root).transform;
+    basis.scale = {2, 3, 1};
+    basis.rotation = Math::Quat::FromAxisAngle({0, 0, 1}, 0.5f);
+    ASSERT_TRUE(world.SetParent(group, root));
+    ASSERT_TRUE(world.SetParent(leaf, group));
+    WorldState other;
+    const auto foreign = other.CreateEntity();
+    std::vector<EntityHandle> order{leaf, old, foreign, {}, group, leaf};
+    const auto verify = [&] {
+        const auto live = world.WorldTransforms();
+        const auto serial = world.WorldTransforms(order);
+        const auto parallel = world.WorldTransforms(order, &worker);
+        ASSERT_EQ(parallel.size(), order.size());
+        ASSERT_EQ(serial, parallel);
+        for (std::size_t i = 0; i < order.size(); ++i)
+            EXPECT_EQ(parallel[i], world.IsValid(order[i]) ? live.at(order[i].id) : Math::AffineTransform{});
+    };
+    verify();
+    order.resize(WorldState::kParallelTransformThreshold + 1, leaf);
+    order.back() = root;
+    verify();
+    basis.position = {2, 3, 7};
+    verify();
+    ASSERT_TRUE(world.ClearParent(group));
+    verify();
+    ASSERT_TRUE(world.DestroySubtree(group));
+    verify();
+}
+
 TEST_F(HierarchyTests, TraversesAndDestroysDeepTreesWithoutRecursion)
 {
     const auto root = world.CreateEntity();
@@ -229,6 +269,9 @@ TEST_F(HierarchyTests, TraversesAndDestroysDeepTreesWithoutRecursion)
     }
     EXPECT_EQ(world.WorldTransforms().size(), 4097u);
     EXPECT_EQ(*world.WorldTransform(last), Math::Transform::Identity());
+    world.AddComponent<TransformComponent>(root).transform.position.x = 42;
+    const EntityHandle order[]{last, root};
+    EXPECT_EQ(world.WorldTransforms(order)[0].position.x, 42);
     ASSERT_TRUE(world.DestroySubtree(root));
     EXPECT_EQ(world.EntityCount(), 0u);
 }

@@ -3,10 +3,12 @@
 /// @brief World-owned parent links and local-to-world transform composition.
 
 #include "SagaEngine/ECS/WorldState.h"
+#include "SagaEngine/Core/Threading/JobSystem.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace SagaEngine::ECS {
 
@@ -186,6 +188,74 @@ std::unordered_map<EntityId, Math::AffineTransform> WorldState::WorldTransforms(
             if (m_children.contains(child)) pending.push_back(child);
         }
     }
+    return result;
+}
+
+std::vector<Math::AffineTransform> WorldState::WorldTransforms(
+    std::span<const EntityHandle> order, Core::JobSystem* jobs) const
+{
+    std::vector<Math::AffineTransform> result(order.size());
+    if (order.empty()) return result;
+
+    const auto* block = GetBlock(ComponentRegistry::Instance().TryGetId<TransformComponent>());
+    if (!block) return result;
+    const auto local = [block](EntityId id) noexcept {
+        const auto* value = block->Find<TransformComponent>(id);
+        return value ? value->transform : Math::Transform::Identity();
+    };
+
+    // only parents need a shared result and they can be outside the requested list
+    std::unordered_map<EntityId, Math::AffineTransform> bases;
+    bases.reserve(m_children.size());
+    std::vector<EntityId> path;
+    for (const auto& [parent, children] : m_children)
+    {
+        auto id = parent;
+        while (!bases.contains(id))
+        {
+            const auto up = m_parents.find(id);
+            if (up == m_parents.end())
+            {
+                bases.emplace(id, local(id));
+                break;
+            }
+            path.push_back(id);
+            id = up->second;
+        }
+        while (!path.empty())
+        {
+            const auto child = path.back();
+            path.pop_back();
+            bases.emplace(child, bases.at(id).CombineWith(local(child)));
+            id = child;
+        }
+    }
+
+    // no world writes while the two halves are reading the same frame
+    const auto& ready = std::as_const(bases);
+    const auto project = [&](std::size_t begin, std::size_t end) noexcept {
+        for (auto i = begin; i < end; ++i)
+        {
+            const auto entity = order[i];
+            if (!IsValid(entity)) continue;
+            if (ready.empty())
+                result[i] = local(entity.id);
+            else if (const auto own = ready.find(entity.id); own != ready.end())
+                result[i] = own->second;
+            else if (const auto up = m_parents.find(entity.id); up != m_parents.end())
+                result[i] = ready.find(up->second)->second.CombineWith(local(entity.id));
+            else
+                result[i] = local(entity.id);
+        }
+    };
+    if (jobs && order.size() >= kParallelTransformThreshold)
+    {
+        const auto mid = order.size() / 2;
+        auto worker = jobs->Schedule([&] { project(0, mid); });
+        project(mid, order.size());
+        worker.Wait();
+    }
+    else project(0, order.size());
     return result;
 }
 

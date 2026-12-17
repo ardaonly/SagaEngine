@@ -4,6 +4,7 @@
 
 #include "RuntimeHost.h"
 
+#include <SagaEngine/Core/Threading/JobSystem.h>
 #include <SagaEngine/ECS/Components/LightComponents.h>
 #include <SagaEngine/Math/Transform.h>
 #include <SagaEngine/Input/Mapping/DigitalActionMap.h>
@@ -114,6 +115,8 @@ private:
     SagaEngine::Simulation::WorldState state_;
     SagaEngine::Scripting::WorldStateScriptWorld script_{state_};
     std::vector<RuntimeEntityDefinition> definitions_;
+    mutable std::unique_ptr<SagaEngine::Core::JobSystem> transformJobs_;
+    mutable std::vector<SagaEngine::ECS::EntityHandle> transformOrder_;
 };
 
 class RuntimeScriptInputPort final : public SagaEngine::Scripting::ISagaScriptInputPort

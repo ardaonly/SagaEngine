@@ -5,6 +5,9 @@
 #include "SagaEngine/ECS/ArchetypeMigration.h"
 #include "SagaEngine/ECS/ParallelSystemExecutor.h"
 #include "SagaEngine/ECS/Query.h"
+#include "SagaEngine/ECS/Components/TransformComponent.h"
+#include "SagaEngine/ECS/StandardComponents.h"
+#include "SagaEngine/Core/Threading/JobSystem.h"
 
 #include <algorithm>
 #include <array>
@@ -36,6 +39,26 @@ bool Measure(const char* name, size_t expected, const auto& run)
     return true;
 }
 
+bool MeasureTransforms(unsigned count)
+{
+    WorldState world;
+    std::vector<EntityHandle> order;
+    for (unsigned i = 0; i < count; ++i)
+    {
+        const auto entity = world.CreateEntity();
+        order.push_back(entity);
+        world.AddComponent<TransformComponent>(entity).transform.position.x = float(i);
+        if (i % 32 && !world.SetParent(entity, order[i - i % 32])) return false;
+    }
+    SagaEngine::Core::JobSystem worker(1);
+    const auto reference = world.WorldTransforms();
+    std::vector<SagaEngine::Math::AffineTransform> rows;
+    for (auto entity : order) rows.push_back(reference.at(entity.id));
+    if (world.WorldTransforms(order, &worker) != rows || world.WorldTransforms(order) != rows) return false;
+    return Measure("ordered serial", count, [&] { return world.WorldTransforms(order).size(); }) &&
+           Measure("ordered runtime", count, [&] { return world.WorldTransforms(order, &worker).size(); });
+}
+
 bool Run(unsigned count)
 {
     WorldState world;
@@ -53,6 +76,7 @@ bool Run(unsigned count)
         if (!world.MarkModified<Position>(actors[i])) return false;
 
     std::printf("%u entities\n", count);
+    if (!MeasureTransforms(count)) return false;
     const auto storage = world.DenseStorage();
     std::printf("dense arrays: %zu payload + %zu metadata / %zu reserved bytes\n",
                 storage.payloadBytes, storage.metadataBytes, storage.reservedBytes);
@@ -109,6 +133,7 @@ bool Run(unsigned count)
 
 int main()
 {
+    SagaEngine::ECS::EnsureStandardComponentsRegistered();
     auto& types = SagaEngine::ECS::ComponentRegistry::Instance();
     types.Register<Position>(0x71910001, "BenchPosition");
     types.Register<Player>(0x71910002, "BenchPlayer");

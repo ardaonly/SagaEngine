@@ -122,12 +122,12 @@ const SagaEngine::Math::Transform* RuntimeWorld::LocalTransform(const std::size_
 
 std::vector<SagaEngine::Math::AffineTransform> RuntimeWorld::WorldTransforms() const
 {
-    const auto live = state_.WorldTransforms();
-    std::vector<SagaEngine::Math::AffineTransform> result(definitions_.size());
+    transformOrder_.resize(definitions_.size());
     for (std::size_t i = 0; i < definitions_.size(); ++i)
-        if (const auto entity = script_.EcsEntity(HandleAt(i)))
-            result[i] = live.at(entity->id);
-    return result;
+        transformOrder_[i] = script_.EcsEntity(HandleAt(i)).value_or(SagaEngine::ECS::EntityHandle{});
+    if (!transformJobs_ && transformOrder_.size() >= SagaEngine::ECS::WorldState::kParallelTransformThreshold)
+        transformJobs_ = std::make_unique<SagaEngine::Core::JobSystem>(1);
+    return state_.WorldTransforms(transformOrder_, transformJobs_.get());
 }
 
 std::array<float, 4> RuntimeWorld::Tint(const std::size_t index) const

@@ -301,6 +301,30 @@ TEST(RuntimeScriptSessionTests, CreatedAndDestroyedEntitiesKeepTheirIndex)
     EXPECT_EQ(world.EntityCount(), 2U);
 }
 
+TEST(RuntimeScriptSessionTests, LargeSceneTransformsFollowScriptSlotsAcrossDestroyAndSpawn)
+{
+    Play::RuntimeSceneArtifact scene;
+    scene.entities.resize(SagaEngine::ECS::WorldState::kParallelTransformThreshold);
+    for (std::size_t i = 0; i < scene.entities.size(); ++i)
+        scene.entities[i].entityId = "part-" + std::to_string(i);
+    scene.entities.front().parentEntityId = scene.entities.back().entityId;
+    scene.entities.front().transform.position[0] = 2;
+    scene.entities.back().transform.position[0] = 10;
+    RuntimeWorld world(scene);
+    const auto initial = world.WorldTransforms();
+    ASSERT_EQ(initial.size(), scene.entities.size());
+    EXPECT_FLOAT_EQ(initial.front().position.x, 12);
+    auto& script = world.Script();
+    ASSERT_TRUE(script.DestroyEntity(world.Handle("part-0")).Succeeded());
+    const auto created = script.CreateEntity("new part");
+    ASSERT_TRUE(created.Succeeded());
+    ASSERT_TRUE(script.SetPosition(created.entity, {7, 0, 0}).Succeeded());
+    const auto current = world.WorldTransforms();
+    ASSERT_EQ(current.size(), initial.size() + 1);
+    EXPECT_EQ(current.front(), SagaEngine::Math::AffineTransform{});
+    EXPECT_FLOAT_EQ(current.back().position.x, 7);
+}
+
 TEST(RuntimeScriptSessionTests, DestroyingAParentDestroysItsChildren)
 {
     Play::RuntimeSceneArtifact scene;
