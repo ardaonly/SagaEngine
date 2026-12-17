@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file EcsBench.cpp
-/// @brief Reproducible query, buffered write and deferred migration workloads.
+/// @brief Reproducible ECS workloads and opt-in large-world stress checks.
 
 #include "SagaEngine/ECS/ArchetypeMigration.h"
 #include "SagaEngine/ECS/ParallelSystemExecutor.h"
 #include "SagaEngine/ECS/Query.h"
+#include "SagaEngine/ECS/Components/EntityStateComponent.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 #include "SagaEngine/ECS/StandardComponents.h"
 #include "SagaEngine/Core/Threading/JobSystem.h"
@@ -13,6 +14,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -22,11 +24,12 @@ struct Player {};
 struct Hidden {};
 struct Score { uint32_t value = 1; };
 
+template<std::size_t Samples = 15>
 bool Measure(const char* name, size_t expected, const auto& run)
 {
     using Clock = std::chrono::steady_clock;
     if (run() != expected) return false;
-    std::array<double, 15> times{};
+    std::array<double, Samples> times{};
     for (auto& time : times)
     {
         const auto start = Clock::now();
@@ -57,6 +60,98 @@ bool MeasureTransforms(unsigned count)
     if (world.WorldTransforms(order, &worker) != rows || world.WorldTransforms(order) != rows) return false;
     return Measure("ordered serial", count, [&] { return world.WorldTransforms(order).size(); }) &&
            Measure("ordered runtime", count, [&] { return world.WorldTransforms(order, &worker).size(); });
+}
+
+bool Stress(unsigned count)
+{
+    using Clock = std::chrono::steady_clock;
+    WorldState world;
+    std::vector<EntityHandle> actors(count);
+    const auto spawn = [&](unsigned i) {
+        const auto actor = world.CreateEntity();
+        world.AddComponent<TransformComponent>(actor).transform.position.x = float(i);
+        world.AddComponent<EntityStateComponent>(actor);
+        if (i % 4 == 0) world.AddComponent<Player>(actor);
+        if (i % 16 == 0) world.AddComponent<Hidden>(actor);
+        actors[i] = actor;
+    };
+
+    std::printf("stress %u entities, 1 warmup + 5 timed runs\n", count);
+    const auto start = Clock::now();
+    for (unsigned i = 0; i < count; ++i) spawn(i);
+    const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start);
+    const auto storage = world.DenseStorage();
+    const auto components = world.TotalComponents();
+    std::printf("spawn %.2f ms, %u components\n", elapsed.count(), components);
+    std::printf("dense arrays only: %zu payload + %zu metadata / %zu reserved bytes\n",
+                storage.payloadBytes, storage.metadataBytes, storage.reservedBytes);
+    if (world.EntityCount() != count || components != 2 * count + count / 4 + count / 16) return false;
+
+    Query all(&world), active(&world);
+    all.WithComponent<TransformComponent>();
+    active.WithComponent<TransformComponent>().WithTag<Player>().WithoutTag<Hidden>();
+    std::vector<EntityHandle> rows;
+    const auto visible = count * 3 / 16;
+    if (!Measure<5>("all transforms", count, [&] { return all.Collect(rows).matched; }) ||
+        !Measure<5>("filtered players", visible, [&] { return active.Collect(rows).matched; }))
+        return false;
+    QueryCache cache;
+    if (active.Collect(cache).cacheHit || !std::ranges::equal(rows, cache.Rows())) return false;
+    if (!Measure<5>("cache hits x1000", 1000, [&] {
+        for (unsigned i = 0; i < 1000; ++i)
+            if (!active.Collect(cache).cacheHit) return 0u;
+        return 1000u;
+    })) return false;
+
+    // check both sides of the recent write window with the same world
+    const auto changes = [&](const char* name, unsigned writes) {
+        const auto cursor = world.Changes();
+        for (unsigned i = 0; i < writes; ++i)
+        {
+            const auto entity = actors[i * (count / writes)];
+            world.GetComponent<TransformComponent>(entity)->transform.position.y += 1;
+            if (!world.MarkModified<TransformComponent>(entity)) return false;
+        }
+        Query changed(&world);
+        changed.ChangedSince<TransformComponent>(cursor);
+        QueryStats stats;
+        if (!Measure<5>(name, writes, [&] {
+            stats = changed.Collect(rows);
+            return stats.matched;
+        })) return false;
+        std::printf("  candidates %zu\n", stats.candidates);
+        for (unsigned i = 0; i < writes; ++i)
+            if (rows[i] != actors[i * (count / writes)]) return false;
+        return true;
+    };
+    if (!changes("changed 256", 256) || !changes("changed 512", 512) ||
+        !changes("changed 513", 513) || !changes("changed 1 percent", count / 100)) return false;
+
+    const auto batch = count / 100;
+    if (!Measure<5>("add/remove score", batch * 2, [&] {
+        const auto before = world.Changes();
+        for (unsigned i = 0; i < batch; ++i) world.AddComponent<Score>(actors[i * 100], {i});
+        for (unsigned i = 0; i < batch; ++i) world.RemoveComponent<Score>(actors[i * 100]);
+        return world.Changes().revision - before.revision;
+    }) || !active.Collect(cache).cacheHit) return false;
+
+    if (!Measure<5>("destroy/respawn", batch, [&] {
+        for (unsigned i = 0; i < count; i += 100)
+        {
+            const auto old = actors[i];
+            if (!world.DestroyEntity(old)) return 0u;
+            spawn(i);
+            if (world.IsValid(old) || !world.IsValid(actors[i])) return 0u;
+        }
+        return batch;
+    })) return false;
+    if (active.Collect(cache).cacheHit || cache.Rows().size() != visible ||
+        world.EntityCount() != count || world.TotalComponents() != components) return false;
+    std::size_t row = 0;
+    for (unsigned i = 0; i < count; i += 4)
+        if (i % 16 && cache.Rows()[row++] != actors[i]) return false;
+    return Measure<5>("after recycling", count, [&] { return all.Collect(rows).matched; }) &&
+           std::ranges::equal(rows, actors);
 }
 
 bool Run(unsigned count)
@@ -136,7 +231,7 @@ bool Run(unsigned count)
 }
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     SagaEngine::ECS::EnsureStandardComponentsRegistered();
     auto& types = SagaEngine::ECS::ComponentRegistry::Instance();
@@ -144,5 +239,18 @@ int main()
     types.Register<Player>(0x71910002, "BenchPlayer");
     types.Register<Hidden>(0x71910003, "BenchHidden");
     types.Register<Score>(0x71910004, "BenchScore");
-    return Run(1024) && Run(16384) ? 0 : 1;
+    if (argc == 1) return Run(1024) && Run(16384) ? 0 : 1;
+    if (std::string_view(argv[1]) == "--stress")
+    {
+        const auto check = [](unsigned count) {
+            if (Stress(count)) return true;
+            std::fprintf(stderr, "ECS stress check failed at %u entities\n", count);
+            return false;
+        };
+        if (argc == 2) return check(100000) && check(1000000) ? 0 : 1;
+        if (argc == 3 && std::string_view(argv[2]) == "100000") return check(100000) ? 0 : 1;
+        if (argc == 3 && std::string_view(argv[2]) == "1000000") return check(1000000) ? 0 : 1;
+    }
+    std::fprintf(stderr, "Usage: SagaEcsBench [--stress [100000|1000000]]\n");
+    return 2;
 }
