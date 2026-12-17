@@ -130,6 +130,49 @@ Extraction restores each checkpoint once and retains only the selected poses and
 - Position, rotation and scale interpolate between visible samples. The example holds the previous pose until the next checkpoint for jumps over eight world units. By default the distance is unlimited.
 - A missing, inactive or hidden source yields no pose at that checkpoint. Reusing the same entity ID with a different generation does not resume the track. Passing an empty pose to `Present` hides the actor, including outside the recorded interval.
 
+### Motion replay from C# and Visual Blocks
+
+A `SagaBehavior` can keep one motion recording in memory. Create a hidden visual object with the stable scene ID `Ghost` under the same parent as the runner. Leave physics, triggers and behaviors off the ghost. Give each recording its own target. The target stays in the scene and its transform changes are visible to normal scene systems.
+
+```csharp
+using SagaEngine.Scripting;
+
+public sealed class Lap : SagaBehavior
+{
+    public override void OnStart() => Replay.StartRecording();
+
+    public override void OnUpdate(float deltaTime)
+    {
+        if (Replay.IsRecording && Replay.Duration >= 3f)
+        {
+            Replay.StopRecording();
+            Replay.Play("Ghost");
+        }
+        else if (Replay.AtEnd())
+        {
+            Replay.Stop();
+        }
+    }
+}
+```
+
+The **Game** palette exposes eight commands. The **Control** palette adds an `if replay has ended` block. Each block round-trips to a call on the same `Replay` object.
+
+| Call | Effect |
+| --- | --- |
+| `StartRecording()` | Replace the previous take with the current local position, quaternion and scale. |
+| `StopRecording()` | Keep the take and stop appending samples. |
+| `Play("Ghost")` | Start at time zero. Use a constant scene ID. The target must be distinct from the source and have no player owner. |
+| `Pause()`, `Resume()` | Hold the displayed pose or continue from it. |
+| `Seek(seconds)` | Show a fractional time between zero and `Duration`. A backward seek from the end pauses the ghost. |
+| `AtEnd()` | Stay true while holding the final pose. |
+| `Stop()` | Restore the target's previous pose and visibility if still available. Retain the take. |
+| `Clear()` | Stop and discard the take. |
+
+Read `Time` and `Duration` in seconds. `HasRecording`, `IsRecording`, `IsPlaying` and `IsPaused` report the current state. The native ghost track samples after updates at millisecond precision and stores up to 18,000 poses. A full track or a change of source parent ends capture. Scene playback runs offline or on the server. A client cannot drive another object through this API.
+
+The runtime bridge and native host must both use callback table version 14. Rebuild the managed bridge, editor and runtime together and regenerate older Play artifacts. This API records transforms only. It does not load multiplayer files, run a second simulation or rewind live game state.
+
 ### Multiplayer recordings
 
 Add `--record-net server.saganet` to a normal `--play-envelope ... --net-server 27015` launch, or `--record-net client.saganet` to a `--play-envelope ... --net-join 127.0.0.1:27015` launch. Use a different new file per process on a local filesystem supporting hard links. The runtime publishes the capture when the session finishes. Forced termination before shutdown loses the in-memory recording.

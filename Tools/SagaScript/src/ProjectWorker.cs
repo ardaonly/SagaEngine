@@ -708,6 +708,26 @@ internal static class ProjectWorker
                             if (target.Name == "Clone") entityCapabilities.Add("Gameplay.World.CreateEntity");
                             continue;
                         }
+                        // Replay uses the same entity operations as hand-written
+                        // position, rotation, scale and visibility changes.
+                        if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.ScriptReplay")
+                        {
+                            if (target.Name is "StartRecording" or "Play")
+                            {
+                                entityCapabilities.Add("World.Transform.ReadWrite");
+                                entityCapabilities.Add("Gameplay.World.FindEntity");
+                            }
+                            if (target.Name == "Play")
+                            {
+                                entityCapabilities.Add("World.Appearance.ReadWrite");
+                                var ghost = ArgumentConstant(model, invocation, target, "ghost");
+                                if (string.IsNullOrWhiteSpace(ghost))
+                                    diagnostics.Add(Error("Script.Worker.EntityIdNotConstant", relative,
+                                        "Replay.Play requires a constant ghost scene id."));
+                                else entityIds.Add(ghost);
+                            }
+                            continue;
+                        }
                         // Walking moves the object through physics; walking with
                         // input also reads a move vector and a jump press.
                         if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.SagaScript" &&

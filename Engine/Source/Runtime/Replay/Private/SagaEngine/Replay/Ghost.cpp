@@ -48,19 +48,33 @@ GhostResult GhostTrack::Extract(const WorldRecording& recording, ECS::EntityKey 
                 if (!worldPose) return GhostResult::InvalidTransform;
                 key.pose = worldPose->TryToTransform();
                 if (!key.pose) return GhostResult::InvalidTransform;
-                if (!keys.empty() && keys.back().pose)
-                {
-                    const auto distance = keys.back().pose->position.DistanceTo(key.pose->position);
-                    key.blendFromPrevious = std::isfinite(distance) && distance <= maxBlendDistance;
-                }
             }
         }
-        keys.push_back(key);
+        AppendKey(keys, key, maxBlendDistance);
     }
     if (!found) return GhostResult::MissingSource;
     keys_ = std::move(keys);
     rate_ = recording.Rate();
     return GhostResult::Ok;
+}
+
+void GhostTrack::AppendKey(std::vector<Key>& keys, Key key, float maxBlendDistance)
+{
+    if (key.pose && !keys.empty() && keys.back().pose)
+    {
+        const auto distance = keys.back().pose->position.DistanceTo(key.pose->position);
+        key.blendFromPrevious = std::isfinite(distance) && distance <= maxBlendDistance;
+    }
+    keys.push_back(key);
+}
+
+bool GhostTrack::AppendMilliseconds(std::uint32_t time, const Math::Transform& pose)
+{
+    if (!ValidPose(pose) || keys_.size() >= kMaxMotionKeys ||
+        (!keys_.empty() && (rate_ != 1000 || time <= keys_.back().tick))) return false;
+    AppendKey(keys_, {time, pose}, std::numeric_limits<float>::infinity());
+    rate_ = 1000;
+    return true;
 }
 
 std::uint64_t GhostTrack::Duration() const noexcept

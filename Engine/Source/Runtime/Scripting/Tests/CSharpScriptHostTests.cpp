@@ -166,7 +166,7 @@ struct VerifiedGenerationFixture
     request.packageGraphHash = "sha256:packages";
     request.packageGenerationId = "generation-fixture"; request.packageGenerationHash = "sha256:generation-fixture";
     request.runtimeBridgeLogicalReferenceId = "runtime-bridge"; request.runtimeBridgeHash = "sha256:" + Sha256Hex(RuntimeBridgeAssembly());
-    request.runtimeBridgeAbi = "NativeCallbackTable.v13+NamedAction.v1";
+    request.runtimeBridgeAbi = "NativeCallbackTable.v14+NamedAction.v1";
     request.targetFramework = "net10.0";
     request.runtimeCompatibility = "0.0.11";
     request.trust = "TrustedEngineDistribution";
@@ -950,6 +950,62 @@ TEST(CSharpScriptHostTests, ScriptContextSelfEntityCanMutatePosition)
     EXPECT_FLOAT_EQ(position.x, 4.5F);
     EXPECT_FLOAT_EQ(position.y, 5.0F);
     EXPECT_FLOAT_EQ(position.z, 6.0F);
+}
+
+TEST(CSharpScriptHostTests, ReplayPresentsOnlyOnTheGhostAndRestoresItsOriginalState)
+{
+    const auto root = CreateValidPackage("saga_script_replay",
+        {kTransformReadWriteCapability, "Gameplay.World.FindEntity", "World.Appearance.ReadWrite"});
+    TestScriptWorld world;
+    const auto self = world.CreateEntity("Runner").entity;
+    const auto ghost = world.CreateEntity("Ghost").entity;
+    ASSERT_TRUE(world.SetPosition(ghost, {-10, 0, 0}).Succeeded());
+    ASSERT_TRUE(world.SetVisible(ghost, false).Succeeded());
+    CSharpScriptHost host(HostOptions(&world));
+    ScriptLifecycleService service(host);
+    const auto package = service.LoadPackage(MakePackageRequest(root));
+    ASSERT_TRUE(package.Succeeded()) << DescribeDiagnostics(package.diagnostics);
+    const auto script = service.CreateInstance(MakeInstanceRequest(package.package, "Game.ReplayProbe", self));
+    ASSERT_TRUE(script.Succeeded()) << DescribeDiagnostics(script.diagnostics);
+    const auto start = service.StartInstance(script.instance);
+    ASSERT_TRUE(start.Succeeded()) << DescribeDiagnostics(start.diagnostics);
+    const float expected[] = {-10, 0, 4, 4, 8, -10};
+    for (int frame = 0; frame < 6; ++frame)
+    {
+        const auto step = service.UpdateInstance(script.instance, frame == 0 ? 0.5 : 0.25);
+        ASSERT_TRUE(step.Succeeded()) << frame << DescribeDiagnostics(step.diagnostics);
+        EXPECT_FLOAT_EQ(world.Position(self).x, 8.f);
+        EXPECT_FLOAT_EQ(world.Position(ghost).x, expected[frame]) << frame;
+        EXPECT_EQ(world.Visible(ghost), frame != 0 && frame != 5);
+        if (frame == 2)
+        {
+            EXPECT_FLOAT_EQ(world.Scale(ghost).x, 2.f);
+            EXPECT_NEAR(std::abs(world.GetRotation(ghost).rotation.y), 0.3826834f, 1.e-4f);
+        }
+    }
+    EXPECT_FLOAT_EQ(world.Scale(ghost).x, 1.f);
+}
+
+TEST(CSharpScriptHostTests, DestroyingReplayBehaviorRestoresTheGhost)
+{
+    const auto root = CreateValidPackage("saga_script_replay_destroy",
+        {kTransformReadWriteCapability, "Gameplay.World.FindEntity", "World.Appearance.ReadWrite"});
+    TestScriptWorld world;
+    const auto self = world.CreateEntity("Runner").entity;
+    const auto ghost = world.CreateEntity("Ghost").entity;
+    ASSERT_TRUE(world.SetPosition(ghost, {19, 0, 0}).Succeeded());
+    CSharpScriptHost host(HostOptions(&world));
+    ScriptLifecycleService service(host);
+    const auto package = service.LoadPackage(MakePackageRequest(root));
+    ASSERT_TRUE(package.Succeeded());
+    const auto script = service.CreateInstance(MakeInstanceRequest(package.package, "Game.ReplayProbe", self));
+    ASSERT_TRUE(script.Succeeded());
+    ASSERT_TRUE(service.StartInstance(script.instance).Succeeded());
+    ASSERT_TRUE(service.UpdateInstance(script.instance, 0.5).Succeeded());
+    ASSERT_TRUE(service.UpdateInstance(script.instance, 0.25).Succeeded());
+    EXPECT_FLOAT_EQ(world.Position(ghost).x, 0.f);
+    ASSERT_TRUE(service.DestroyInstance(script.instance).Succeeded());
+    EXPECT_FLOAT_EQ(world.Position(ghost).x, 19.f);
 }
 
 TEST(CSharpScriptHostTests, InvalidScriptEntityHandleProducesDiagnostic)

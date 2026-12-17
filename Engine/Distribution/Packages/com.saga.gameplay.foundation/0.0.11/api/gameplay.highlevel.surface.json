@@ -347,6 +347,125 @@
       "visibility": "Public"
     },
     {
+      "apiId": "ScriptReplay",
+      "documentationId": "T:SagaEngine.Scripting.ScriptReplay",
+      "blockProjection": "Filtered",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "SagaScript.Replay",
+      "documentationId": "P:SagaEngine.Scripting.SagaScript.Replay",
+      "blockProjection": "Filtered",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.StartRecording",
+      "documentationId": "M:SagaEngine.Scripting.ScriptReplay.StartRecording",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.StopRecording",
+      "documentationId": "M:SagaEngine.Scripting.ScriptReplay.StopRecording",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.Play",
+      "documentationId": "M:SagaEngine.Scripting.ScriptReplay.Play(System.String)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.Pause",
+      "documentationId": "M:SagaEngine.Scripting.ScriptReplay.Pause",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.Resume",
+      "documentationId": "M:SagaEngine.Scripting.ScriptReplay.Resume",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.Seek",
+      "documentationId": "M:SagaEngine.Scripting.ScriptReplay.Seek(System.Single)",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.Stop",
+      "documentationId": "M:SagaEngine.Scripting.ScriptReplay.Stop",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.Clear",
+      "documentationId": "M:SagaEngine.Scripting.ScriptReplay.Clear",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.AtEnd",
+      "documentationId": "M:SagaEngine.Scripting.ScriptReplay.AtEnd",
+      "blockProjection": "Supported",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.HasRecording",
+      "documentationId": "P:SagaEngine.Scripting.ScriptReplay.HasRecording",
+      "blockProjection": "Filtered",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.IsRecording",
+      "documentationId": "P:SagaEngine.Scripting.ScriptReplay.IsRecording",
+      "blockProjection": "Filtered",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.IsPlaying",
+      "documentationId": "P:SagaEngine.Scripting.ScriptReplay.IsPlaying",
+      "blockProjection": "Filtered",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.IsPaused",
+      "documentationId": "P:SagaEngine.Scripting.ScriptReplay.IsPaused",
+      "blockProjection": "Filtered",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.Time",
+      "documentationId": "P:SagaEngine.Scripting.ScriptReplay.Time",
+      "blockProjection": "Filtered",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
+      "apiId": "ScriptReplay.Duration",
+      "documentationId": "P:SagaEngine.Scripting.ScriptReplay.Duration",
+      "blockProjection": "Filtered",
+      "capability": "World.Transform.ReadWrite",
+      "visibility": "Public"
+    },
+    {
       "apiId": "NativeBridge",
       "documentationId": "T:SagaEngine.Scripting.RuntimeBridge.NativeBridge",
       "blockProjection": "Filtered",

@@ -220,7 +220,8 @@ public static unsafe class NativeBridge
                 }
                 finally
                 {
-                    NetHub.Instance.Unregister(instance);
+                    try { instance.ReleaseReplay(); }
+                    finally { NetHub.Instance.Unregister(instance); }
                 }
                 break;
             default:

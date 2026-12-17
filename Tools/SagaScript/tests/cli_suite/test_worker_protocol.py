@@ -119,6 +119,37 @@ def test_project_worker_is_deterministic_across_clean_roots() -> None:
         assert projection["packageGenerationId"] == first_manifest["packageGenerationId"]
         assert projection["diagnostics"] == []
 
+def test_replay_worker_declares_ghost_and_rejects_dynamic_targets() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "ArenaRush"
+        shutil.copytree(ARENA_RUSH_ROOT, project, ignore=shutil.ignore_patterns("Build"))
+        script = project / "Scripts/ArenaRushGameMode.cs"
+        source = script.read_text(encoding="utf-8")
+        anchor = 'if (Context.Input.IsPressed("Resume")) Resume();'
+        assert anchor in source
+        for name, target in (("static", '"Ghost"'), ("dynamic", "deltaTime.ToString()")):
+            call = ("if (!Replay.HasRecording) Replay.StartRecording(); "
+                    "if (Replay.IsRecording && Replay.Duration >= 2) "
+                    "{ Replay.StopRecording(); Replay.Play(" + target + "); }")
+            script.write_text(source.replace(anchor, anchor + "\n        " + call), encoding="utf-8")
+            output = root / name
+            request, result, progress, _ = prepare_worker_request(root / "work", project, output, name)
+            worker = run_cli("worker", "--request", str(request), "--result", str(result),
+                             "--progress", str(progress))
+            report = json.loads(result.read_text(encoding="utf-8"))
+            if name == "dynamic":
+                assert worker.returncode != 0
+                assert "Script.Worker.EntityIdNotConstant" in [d["code"] for d in report["diagnostics"]]
+                continue
+            assert worker.returncode == 0, report["diagnostics"]
+            _, artifacts = read_current_artifacts(output)
+            behaviors = json.loads(artifacts["scripts.behaviors"])["behaviors"]
+            replay = next(item for item in behaviors if "Ghost" in item["entityIds"])
+            assert {"Gameplay.World.FindEntity", "World.Transform.ReadWrite",
+                    "World.Appearance.ReadWrite"} <= set(replay["capabilities"])
+
+
 def test_screen_keys_use_typed_state_and_reject_dynamic_targets() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -956,6 +987,7 @@ def test_behavior_identity_migration_is_cancel_safe_and_idempotent() -> None:
         assert migrated_run.returncode == 0, migrated_run.stderr + migrated_run.stdout
 
 TESTS = (
+    test_replay_worker_declares_ghost_and_rejects_dynamic_targets,
     test_project_forms_analyze_compile_and_project_blocks,
     test_project_worker_is_deterministic_across_clean_roots,
     test_worker_grants_profile_management_to_the_settings_caller,

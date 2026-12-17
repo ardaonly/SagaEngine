@@ -43,6 +43,31 @@ protected:
     GhostTrack track;
 };
 
+TEST_F(GhostTests, LiveSamplesRejectInvalidAndDuplicateTimesAndUseTheSameInterpolation)
+{
+    Math::Transform pose;
+    ASSERT_TRUE(track.AppendMilliseconds(0, pose));
+    pose.position.x = 5;
+    ASSERT_TRUE(track.AppendMilliseconds(50, pose));
+    EXPECT_FALSE(track.AppendMilliseconds(50, pose));
+    EXPECT_FALSE(track.AppendMilliseconds(49, pose));
+    pose.rotation = {0, 0, 0, 0};
+    EXPECT_FALSE(track.AppendMilliseconds(100, pose));
+    EXPECT_EQ(track.Rate(), 1000u);
+    ASSERT_TRUE(track.SampleElapsed(25ms));
+    EXPECT_FLOAT_EQ(track.SampleElapsed(25ms)->position.x, 2.5f);
+    EXPECT_EQ(track.Duration(), 51u);
+}
+
+TEST_F(GhostTests, LiveTrackLimitPreservesTheLastKey)
+{
+    Math::Transform pose;
+    for (std::uint32_t i = 0; i < GhostTrack::kMaxMotionKeys; ++i)
+        ASSERT_TRUE(track.AppendMilliseconds(i, pose));
+    EXPECT_FALSE(track.AppendMilliseconds(20'000, pose));
+    EXPECT_EQ(track.Duration(), GhostTrack::kMaxMotionKeys);
+}
+
 TEST_F(GhostTests, UsesRecordedWorldSpaceAndInterpolatesRotationScaleAndPosition)
 {
     const auto parent = live.CreateEntity();

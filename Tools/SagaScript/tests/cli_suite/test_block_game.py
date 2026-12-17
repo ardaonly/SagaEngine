@@ -301,4 +301,52 @@ def test_touch_events_and_blocks() -> None:
         assert by_id[14]["payload"]["accepted"] is False
 
 
-TESTS = (test_game_blocks_read_and_insert, test_touch_events_and_blocks)
+def test_replay_round_trips_through_the_game_palette() -> None:
+    calls = {
+        "replay.record": "Replay.StartRecording();",
+        "replay.finish": "Replay.StopRecording();",
+        "replay.play": 'Replay.Play("Ghost");',
+        "replay.pause": "Replay.Pause();",
+        "replay.seek": "Replay.Seek(0);",
+        "replay.resume": "Replay.Resume();",
+        "replay.stop": "Replay.Stop();",
+        "replay.clear": "Replay.Clear();",
+        "replay.at-end": "if (Replay.AtEnd())",
+    }
+    stubs = BLOCK_STUBS.replace("public virtual void OnStart() { }",
+        "protected ScriptReplay Replay => new(); public virtual void OnStart() { }") + (
+        "public sealed class ScriptReplay { public bool StartRecording() => true; "
+        "public bool StopRecording() => true; public bool Play(string ghost) => true; "
+        "public bool Pause() => true; public bool Seek(float seconds) => true; "
+        "public bool Resume() => true; public void Stop() { } public void Clear() { } "
+        "public bool AtEnd() => true; }")
+    source = ("public sealed class Run : SagaBehavior\n{\n    public override void OnStart()\n    {\n        " +
+              "\n        ".join(calls.values()) + " { }\n    }\n}\n" + stubs)
+    with tempfile.TemporaryDirectory(prefix="saga-replay-") as temporary:
+        root = Path(temporary).absolute()
+        identity = {"documentId": "run", "documentVersion": 1}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(root / "Run.cs"), "text": source}),
+            _request(4, "blocks/projection", root, **identity, payload=exact),
+        ]
+        for index, template in enumerate(calls, 10):
+            messages.append(_request(index, "blocks/plan", root, **identity, payload={
+                **exact, "operation": {"kind": "insert", "parentId": "Run/OnStart", "templateId": template}}))
+        messages.append(_request(30, "shutdown", root))
+        responses, stderr, code = _run(messages)
+        assert code == 0, stderr
+        payloads = {item["requestId"]: item["payload"] for item in responses}
+        behavior = next(item for item in payloads[4]["behaviors"] if item["type"] == "Run")
+        blocks = next(event for event in behavior["events"] if event["event"] == "OnStart")["blocks"]
+        assert [block["templateId"] for block in blocks] == list(calls)
+        for index, code_text in enumerate(calls.values(), 10):
+            assert payloads[index]["accepted"], payloads[index]["diagnostics"]
+            assert payloads[index]["candidateText"].count(code_text) == 2
+
+
+TESTS = (test_game_blocks_read_and_insert, test_touch_events_and_blocks,
+         test_replay_round_trips_through_the_game_palette)

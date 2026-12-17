@@ -523,3 +523,41 @@ public sealed class PhysicsAndLightScript : SagaBehavior
             $"range:{lamp.LightRange:F0} angle:{lamp.SpotAngle:F0} intensity:{lamp.LightIntensity:F0}"));
     }
 }
+
+public sealed class ReplayProbe : SagaBehavior
+{
+    private int frame;
+
+    public override void OnStart()
+    {
+        if (!Replay.StartRecording()) throw new InvalidOperationException("Cannot start the take");
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        switch (++frame)
+        {
+        case 1:
+            Self.Position = new Vector3(8, 0, 0);
+            Self.Scale = new Vector3(3, 1, 1);
+            Self.Rotation = new Vector3(0, 90, 0);
+            break;
+        case 2:
+            if (!Replay.StopRecording() || Replay.Play("Runner") || !Replay.Play("Ghost"))
+                throw new InvalidOperationException("Invalid target handling");
+            break;
+        case 3:
+            if (!Replay.Pause() || !Replay.Seek(0.25f) || Replay.Seek(2) || !Replay.IsPaused)
+                throw new InvalidOperationException("Invalid seek");
+            break;
+        case 4:
+            if (!Replay.Resume()) throw new InvalidOperationException("Cannot resume");
+            break;
+        case 6:
+            if (!Replay.AtEnd()) throw new InvalidOperationException("Expected last pose");
+            Replay.Clear();
+            if (Replay.HasRecording || Replay.Play("Ghost")) throw new InvalidOperationException("Stale take");
+            break;
+        }
+    }
+}

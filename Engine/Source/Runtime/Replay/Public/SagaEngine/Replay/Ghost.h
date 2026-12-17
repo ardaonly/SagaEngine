@@ -22,6 +22,11 @@ public:
     [[nodiscard]] GhostResult Extract(const WorldRecording& recording, ECS::EntityKey source,
                                       float maxBlendDistance = std::numeric_limits<float>::infinity());
 
+    // Append one local or world pose on a millisecond clock. Keep the same
+    // coordinate space for the whole track. This path needs no ECS snapshots.
+    static constexpr std::size_t kMaxMotionKeys = 18'000;
+    [[nodiscard]] bool AppendMilliseconds(std::uint32_t time, const Math::Transform& pose);
+
     // A missing pose hides the ghost. Tick coordinates are absolute and may be
     // fractional. Elapsed time is relative to the recording's first checkpoint.
     [[nodiscard]] std::optional<Math::Transform> Sample(double tick) const noexcept;
@@ -39,6 +44,7 @@ private:
         bool blendFromPrevious = false;
     };
 
+    static void AppendKey(std::vector<Key>& keys, Key key, float maxBlendDistance);
     [[nodiscard]] std::optional<Math::Transform> SampleOffset(std::uint32_t offset, double fraction) const noexcept;
 
     std::vector<Key> keys_;

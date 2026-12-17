@@ -872,8 +872,10 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, float*, uint, long, long*, int, int*, int> PhysicsOverlapSphere;
     public delegate* unmanaged[Cdecl]<long, float*, int, float, uint, long, long*, float*, int*, int> PhysicsRaycastBatch;
 
+    public delegate* unmanaged[Cdecl]<long, int, double, float*, int, int> ReplayPose;
+
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 13;
+    public const int CurrentVersion = 14;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1273,13 +1275,16 @@ internal unsafe sealed class NativeScriptHost
         Callbacks.MatchesEntity != null &&
         Callbacks.MatchesEntity(ContextHandle, entity, mask) == NativeCallbackStatus.Ok;
 
-    public bool TryGetParent(long entity, out long parent)
+    public bool TryGetParent(long entity, out long parent) =>
+        TryReadParent(entity, out parent) && parent != 0;
+
+    internal bool TryReadParent(long entity, out long parent)
     {
         long handle = 0;
         var ok = Callbacks.GetParent != null &&
             Callbacks.GetParent(ContextHandle, entity, &handle) == NativeCallbackStatus.Ok;
         parent = handle;
-        return ok && handle != 0;
+        return ok;
     }
 
     public bool TryGetWorldPosition(long entity, out Vector3 position)
@@ -1461,6 +1466,14 @@ internal unsafe sealed class NativeScriptHost
         {
             System.Buffers.ArrayPool<byte>.Shared.Return(valueBuffer);
         }
+    }
+
+    internal bool ReplayPose(ReplayOperation operation, double milliseconds, Span<float> pose)
+    {
+        if (Callbacks.ReplayPose == null) return false;
+        fixed (float* data = pose)
+            return Callbacks.ReplayPose(ContextHandle, (int)operation, milliseconds, data, pose.Length)
+                == NativeCallbackStatus.Ok;
     }
 
     // ─── Multiplayer ────────────────────────────────────────────────────────

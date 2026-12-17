@@ -148,6 +148,7 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
         &CSharpScriptHost::Impl::PhysicsForceAtPointCallback,
         &CSharpScriptHost::Impl::PhysicsOverlapSphereCallback,
         &CSharpScriptHost::Impl::PhysicsRaycastBatchCallback,
+        &CSharpScriptHost::Impl::ReplayPoseCallback,
     };
 
     for (const auto& managedPackage : packageIterator->second.managedPackages)

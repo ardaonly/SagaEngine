@@ -45,6 +45,9 @@ public abstract class SagaScript : IQueryTerm
 
     /// <summary>Many bodies in one engine call, layers and sleep (com.saga.physics low level).</summary>
     protected ScriptBodies Bodies => bodies ??= new ScriptBodies(this);
+    /// <summary>Record this object's motion and present it on a separate scene object.</summary>
+    protected ScriptReplay Replay => replay ??= new ScriptReplay(Context);
+    internal void ReleaseReplay() => replay?.Stop();
 
     /// <summary>
     /// True when this machine moves this object: the owning player's machine, or the
@@ -252,8 +255,11 @@ public abstract class SagaScript : IQueryTerm
         Time.Advance(deltaTime);
         messagesFrom = messagesTo;
         messagesTo = Session.Messages.End;
+        var replayVersion = replay?.Version;
         if (HandlesTouches(GetType())) DispatchTouches();
         OnUpdate(deltaTime);
+        // A command issued this update already placed its initial pose.
+        if (replay is not null && replay.Version == replayVersion) replay.Advance(deltaTime);
         hub.AfterUpdate(this);
     }
 
@@ -327,6 +333,7 @@ public abstract class SagaScript : IQueryTerm
     private ScriptNet? net;
     private ScriptPhysics? physics;
     private ScriptBodies? bodies;
+    private ScriptReplay? replay;
     private static readonly ConcurrentDictionary<Type, bool> touchTypes = new();
 
     public virtual void OnCreate()

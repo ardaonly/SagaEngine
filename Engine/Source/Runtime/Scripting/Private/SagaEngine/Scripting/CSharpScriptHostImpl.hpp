@@ -5,6 +5,7 @@
 #pragma once
 
 #include <SagaEngine/Scripting/CSharpScriptHost.hpp>
+#include <SagaEngine/Replay/Ghost.h>
 #include <SagaEngine/Scripting/OperationAdmission.hpp>
 #include <array>
 #include <coreclr_delegates.h>
@@ -30,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 13;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 14;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -228,6 +229,8 @@ struct NativeCallbackTable
     /// and how many rays hit.
     int (*physicsRaycastBatch)(std::int64_t, const float*, int, float, std::uint32_t, std::int64_t,
         std::int64_t*, float*, int*) = nullptr;
+    // Local motion only. xyz, quaternion xyzw, scale xyz, ten floats.
+    int (*replayPose)(std::int64_t, int, double, float*, int) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -338,6 +341,7 @@ struct CSharpScriptHost::Impl
         std::shared_ptr<const nlohmann::json> instanceConfiguration;
         /// Built once at creation and handed to the state and input ports.
         ScriptStateContext stateContext;
+        Replay::GhostTrack replayTrack;
         /// Capability names already found granted. Grants are fixed for the
         /// instance's lifetime, so a hit never has to be looked up again.
         std::vector<std::string_view> grantedCapabilityHits;
@@ -591,6 +595,7 @@ struct CSharpScriptHost::Impl
         std::int64_t, std::uint32_t, int, const std::uint8_t*, int, int) noexcept;
     static int NetNextEventCallback(
         std::int64_t, int*, std::uint32_t*, int*, int*, std::uint8_t*, int, int*) noexcept;
+    static int ReplayPoseCallback(std::int64_t, int, double, float*, int) noexcept;
     static int NetRoundTripCallback(std::int64_t, std::uint32_t, float*) noexcept;
     static int PhysicsApplyBatchCallback(
         std::int64_t, const std::int64_t*, int, int, const float*, int, int*) noexcept;
