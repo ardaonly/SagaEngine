@@ -372,6 +372,19 @@ private:
     void Unlink(EntityId child);
     Math::Transform LocalOrIdentity(EntityId id) const;
 
+    friend class SystemCommandBuffer;
+    friend class ParallelSystemExecutor;
+
+    struct Replacement
+    {
+        ComponentBlock* block;
+        uint32_t slot;
+        std::span<const uint8_t> bytes;
+    };
+    bool PrepareReplacement(EntityHandle entity, ComponentTypeId type, std::span<const uint8_t> bytes,
+                            std::vector<Replacement>& writes);
+    void PublishReplacements(std::span<const Replacement> writes);
+
     static uint64_t NextWorldId() noexcept;
     void SwapStorage(WorldState& other) noexcept;
 
@@ -398,6 +411,7 @@ private:
 
     ComponentBlock* FindMutableBlock(ComponentTypeId id) noexcept;
 
+    uint8_t* ReplaceValue(ComponentBlock& block, uint32_t slot, std::span<const uint8_t> bytes);
     void RecordWrite(ComponentBlock& block, EntityId id, uint32_t slot, ComponentEvent event);
     void RemoveFromBlock(ComponentBlock& block, EntityId entity);
 

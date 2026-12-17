@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace SagaEngine::ECS {
@@ -72,7 +74,13 @@ public:
     {
         Require<T>(true);
         Check(entity);
-        commands_.push_back([entity, value](WorldState& draft) {
+        commands_.emplace_back([entity, value](WorldState& draft, Replacements* writes) {
+            if (writes)
+            {
+                if constexpr (std::is_empty_v<T>) return draft.HasTag<T>(entity);
+                return draft.PrepareReplacement(entity, GetComponentTypeId<T>(),
+                    {reinterpret_cast<const uint8_t*>(std::addressof(value)), sizeof(T)}, *writes);
+            }
             const auto target = Resolve(draft, entity);
             if (!target.IsValid()) return false;
             Put(draft, target, value);
@@ -85,7 +93,7 @@ public:
     {
         Require<T>(true);
         Check(entity);
-        commands_.push_back([entity](WorldState& draft) {
+        QueueEdit([entity](WorldState& draft) {
             const auto target = Resolve(draft, entity);
             if (!draft.HasComponent<T>(target)) return false;
             draft.RemoveComponent<T>(target);
@@ -97,7 +105,7 @@ public:
     void Create(Ts... components)
     {
         RequireStructural();
-        commands_.push_back([components...](WorldState& draft) {
+        QueueEdit([components...](WorldState& draft) {
             const auto entity = draft.CreateEntity();
             (Put(draft, entity, components), ...);
             return true;
@@ -111,7 +119,18 @@ public:
 
 private:
     friend class ParallelSystemExecutor;
-    using Command = std::function<bool(WorldState&)>;
+    // a non-null list only collects spans into the recorded commands
+    // the executor keeps those commands alive until the batch is published
+    using Replacements = std::vector<WorldState::Replacement>;
+    using Command = std::function<bool(WorldState&, Replacements*)>;
+
+    template<typename Edit>
+    void QueueEdit(Edit edit)
+    {
+        commands_.emplace_back([edit = std::move(edit)](WorldState& draft, Replacements* writes) {
+            return !writes && edit(draft);
+        });
+    }
 
     SystemCommandBuffer(const WorldState& world, const SystemAccess& access, std::vector<Command>& commands)
         : world_(world), access_(access), commands_(commands) {}

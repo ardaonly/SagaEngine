@@ -132,8 +132,13 @@ bool ParallelSystemExecutor::RunBatch(const Batch& batch, double dt)
     struct Cleanup
     {
         std::span<Recording> results;
-        ~Cleanup() { for (auto& result : results) result.commands.clear(); }
-    } cleanup{results};
+        SystemCommandBuffer::Replacements& writes;
+        ~Cleanup()
+        {
+            writes.clear();
+            for (auto& result : results) result.commands.clear();
+        }
+    } cleanup{results, replacements_};
 
     const auto record = [&](std::size_t slot) {
         SAGA_PROFILE_BLOCK("ECS.Systems.Record");
@@ -186,12 +191,22 @@ bool ParallelSystemExecutor::RunBatch(const Batch& batch, double dt)
     // jobs can finish in any order but the world shouldnt see that
     if (!pending) return true;
     SAGA_PROFILE_BLOCK("ECS.Systems.Publish");
-    const bool published = world_->TryUpdate([&](WorldState& draft) {
+    // one door changing shouldnt copy the whole zone
+    // if any command needs a new slot keep the whole batch on the draft - arda
+    const auto replay = [&](WorldState& target, SystemCommandBuffer::Replacements* writes) {
         for (const auto& result : results)
             for (const auto& command : result.commands)
-                if (!command(draft)) return false;
+                if (!command(target, writes)) return false;
         return true;
-    });
+    };
+    if (replay(*world_, &replacements_))
+    {
+        world_->PublishReplacements(replacements_);
+        ++stats_.inPlaceBatches;
+        stats_.publishedCommands += pending;
+        return true;
+    }
+    const bool published = world_->TryUpdate([&](WorldState& draft) { return replay(draft, nullptr); });
     if (published) stats_.publishedCommands += pending;
     return published;
 }
@@ -219,6 +234,7 @@ void ParallelSystemExecutor::Reset()
     if (running_) return;
     entries_.clear();
     recordings_.clear();
+    replacements_.clear();
     stats_ = {};
     plan_.clear();
     dirty_ = true;

@@ -184,6 +184,7 @@ TEST_F(SystemSchedulingTests, RepeatedParallelBatchesMatchSerialStateAfterReject
         if (tick != 8 && tick % 2 == 0) { reference.AddComponent<Points>(other, {tick}); ++writes; }
         if (tick % 3 == 0) { reference.AddComponent<Lives>(other, {tick}); ++writes; }
         EXPECT_EQ(stats.publishedCommands, writes);
+        EXPECT_EQ(stats.inPlaceBatches, tick > 0 && writes ? 1u : 0u);
         EXPECT_EQ(world.Hash(), reference.Hash()) << tick;
     }
     parallel.Reset();
@@ -252,6 +253,78 @@ TEST_F(SystemSchedulingTests, StructuralChangesAreDeferredWhileIterating)
     EXPECT_TRUE(schedule.Execute(0));
     EXPECT_FALSE(world.IsValid(child));
     EXPECT_EQ(world.EntityCount(), 1u);
+}
+
+TEST_F(SystemSchedulingTests, ExistingValuesPublishInOrderWithoutMovingStorage)
+{
+    const auto actor = world.CreateEntity();
+    world.AddComponent<Points>(actor, {1});
+    world.AddComponent<Lives>(actor, {2});
+    ASSERT_TRUE(world.AddTag<Winner>(actor));
+    const auto* storage = world.GetComponent<Points>(actor);
+    std::vector<ComponentTypeId> events;
+    ASSERT_NE(world.Observers().RegisterGlobal(ComponentEvent::Modified, [&](auto id, auto type, auto) {
+        EXPECT_EQ(id, actor.id);
+        events.push_back(type);
+    }), 0u);
+    const auto before = world.Changes();
+    ASSERT_NE(schedule.AddBuffered("score", SystemAccess{}.Writes<Points, Lives, Winner>(),
+        [&](SystemCommandBuffer& commands, double) {
+            commands.Set(actor, Points{5});
+            commands.Set(actor, Winner{});
+            commands.Set(actor, Points{5});
+            commands.Set(actor, Lives{3});
+            commands.Set(actor, Points{7});
+            return commands.Get<Points>(actor)->value == 1;
+        }), ParallelSystemHandle::kInvalid);
+    ASSERT_TRUE(schedule.Execute(0));
+    EXPECT_EQ(schedule.LastExecution().inPlaceBatches, 1u);
+    EXPECT_EQ(schedule.LastExecution().publishedCommands, 5u);
+    ASSERT_EQ(world.GetComponent<Points>(actor), storage);
+    EXPECT_EQ(storage->value, 7);
+    EXPECT_EQ(world.GetComponent<Lives>(actor)->value, 3);
+    EXPECT_EQ(world.Changes().revision, before.revision + 3);
+    EXPECT_TRUE(world.ChangedSince(actor, GetComponentTypeId<Points>(), before));
+    EXPECT_FALSE(world.ChangedSince(actor, GetComponentTypeId<Winner>(), before));
+    EXPECT_TRUE(events.empty());
+    world.DispatchComponentEvents();
+    EXPECT_EQ(events, (std::vector<ComponentTypeId>{
+        GetComponentTypeId<Points>(), GetComponentTypeId<Lives>(), GetComponentTypeId<Points>()}));
+}
+
+TEST_F(SystemSchedulingTests, MixedBatchNeverPublishesAnOverwriteBeforeTheDraftSucceeds)
+{
+    const auto actor = world.CreateEntity();
+    world.AddComponent<Points>(actor, {1});
+    const auto before = world.Changes();
+    int modified = 0;
+    ASSERT_NE(world.Observers().Observe<Points>(ComponentEvent::Modified,
+        [&](EntityHandle h) { EXPECT_EQ(h, actor); ++modified; }), 0u);
+    bool reject = true;
+    ASSERT_NE(schedule.AddBuffered("award", SystemAccess{}.Writes<Points, Lives, Winner>(),
+        [&](SystemCommandBuffer& commands, double) {
+            commands.Set(actor, Points{9});
+            commands.Set(actor, Lives{2});
+            if (reject) commands.Remove<Winner>(actor);
+            return true;
+        }), ParallelSystemHandle::kInvalid);
+    EXPECT_FALSE(schedule.Execute(0));
+    EXPECT_EQ(world.Changes().revision, before.revision);
+    EXPECT_EQ(world.GetComponent<Points>(actor)->value, 1);
+    EXPECT_FALSE(world.HasComponent<Lives>(actor));
+    world.DispatchComponentEvents();
+    EXPECT_EQ(modified, 0);
+    reject = false;
+    ASSERT_TRUE(schedule.Execute(0));
+    EXPECT_EQ(schedule.LastExecution().inPlaceBatches, 0u);
+    EXPECT_EQ(world.Changes().revision, before.revision + 2);
+    world.DispatchComponentEvents();
+    EXPECT_EQ(modified, 1);
+    ASSERT_TRUE(schedule.Execute(0));
+    EXPECT_EQ(schedule.LastExecution().inPlaceBatches, 1u);
+    EXPECT_EQ(world.Changes().revision, before.revision + 2);
+    world.DispatchComponentEvents();
+    EXPECT_EQ(modified, 1);
 }
 
 TEST_F(SystemSchedulingTests, RecycledTargetRollsBackTheWholeBatchAndObserverEvents)

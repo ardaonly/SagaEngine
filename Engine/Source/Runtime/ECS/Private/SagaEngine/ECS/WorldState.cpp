@@ -596,11 +596,54 @@ bool WorldState::ChangedSince(EntityHandle entity, ComponentTypeId type, ChangeC
     return it != block->entityToSlot.end() && block->revisions[it->second] > since.revision;
 }
 
+uint8_t* WorldState::ReplaceValue(ComponentBlock& block, uint32_t slot, std::span<const uint8_t> bytes)
+{
+    auto* dest = block.data.data() + slot * block.stride;
+    if (std::memcmp(dest, bytes.data(), bytes.size()) == 0) return dest;
+    std::memmove(dest, bytes.data(), bytes.size());
+    RecordWrite(block, block.entities[slot], slot, ComponentEvent::Modified);
+    return dest;
+}
+
 void WorldState::RecordWrite(ComponentBlock& block, EntityId id, uint32_t slot, ComponentEvent event)
 {
     block.revisions[slot] = ++m_revision;
     if (m_observers.ObserverCount())
         m_observers.Queue(Resolve(id), block.typeId, event);
+}
+
+bool WorldState::PrepareReplacement(EntityHandle entity, ComponentTypeId type,
+                                    std::span<const uint8_t> bytes, std::vector<Replacement>& writes)
+{
+    if (!IsValid(entity)) return false;
+    auto* block = FindMutableBlock(type);
+    if (!block || block->stride != bytes.size() || !block->Matches(ComponentRegistry::Instance().Find(type)))
+        return false;
+    const auto it = block->entityToSlot.find(entity.id);
+    if (it == block->entityToSlot.end()) return false;
+    writes.push_back({block, it->second, bytes});
+    return true;
+}
+
+void WorldState::PublishReplacements(std::span<const Replacement> writes)
+{
+    // even the last event needs room before we touch the first value
+    if (m_observers.ObserverCount())
+    {
+        auto& pending = m_observers.m_pending;
+        auto required = pending.size();
+        for (const auto& write : writes)
+            for (const auto& observer : m_observers.m_observers)
+                if (observer->Matches(write.block->typeId, ComponentEvent::Modified))
+                {
+                    if (required == pending.max_size()) throw std::length_error("Too many component events");
+                    ++required;
+                }
+        if (required > pending.capacity())
+            pending.reserve(std::max(required, pending.capacity() + pending.capacity() / 2));
+    }
+    for (const auto& write : writes)
+        ReplaceValue(*write.block, write.slot, write.bytes);
 }
 
 void WorldState::StripAllComponents(EntityId id)
@@ -632,13 +675,7 @@ uint8_t* WorldState::WriteComponentRaw(EntityId entity, ComponentTypeId type,
 
     const auto existing = block.entityToSlot.find(entity);
     if (existing != block.entityToSlot.end())
-    {
-        auto* dest = block.data.data() + existing->second * block.stride;
-        if (std::memcmp(dest, bytes.data(), bytes.size()) == 0) return dest;
-        std::memmove(dest, bytes.data(), bytes.size());
-        RecordWrite(block, entity, existing->second, ComponentEvent::Modified);
-        return dest;
-    }
+        return ReplaceValue(block, existing->second, bytes);
 
     // The caller may be copying a component from another entity in this block.
     std::vector<uint8_t> copy;

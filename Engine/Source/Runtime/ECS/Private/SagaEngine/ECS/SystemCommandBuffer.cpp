@@ -43,7 +43,7 @@ void SystemCommandBuffer::Destroy(EntityHandle entity)
 {
     RequireStructural();
     Check(entity);
-    commands_.push_back([entity](WorldState& draft) {
+    QueueEdit([entity](WorldState& draft) {
         return draft.DestroyEntity(Resolve(draft, entity));
     });
 }
@@ -52,7 +52,7 @@ void SystemCommandBuffer::DestroySubtree(EntityHandle root)
 {
     RequireStructural();
     Check(root);
-    commands_.push_back([root](WorldState& draft) {
+    QueueEdit([root](WorldState& draft) {
         return draft.DestroySubtree(Resolve(draft, root));
     });
 }
@@ -62,7 +62,7 @@ void SystemCommandBuffer::SetParent(EntityHandle child, EntityHandle parent, Rep
     RequireStructural();
     Check(child);
     Check(parent);
-    commands_.push_back([=](WorldState& draft) {
+    QueueEdit([=](WorldState& draft) {
         return draft.SetParent(Resolve(draft, child), Resolve(draft, parent), mode);
     });
 }
@@ -71,7 +71,7 @@ void SystemCommandBuffer::ClearParent(EntityHandle child, ReparentMode mode)
 {
     RequireStructural();
     Check(child);
-    commands_.push_back([=](WorldState& draft) {
+    QueueEdit([=](WorldState& draft) {
         return draft.ClearParent(Resolve(draft, child), mode);
     });
 }

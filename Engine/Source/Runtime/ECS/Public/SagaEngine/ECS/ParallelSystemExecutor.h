@@ -22,6 +22,7 @@ struct SystemExecutionStats
     std::size_t batches{};
     std::size_t workerBatches{};
     std::size_t publishedCommands{};
+    std::size_t inPlaceBatches{};
 };
 
 /// The caller owns system lifetimes and dispatches component events at a safe tick boundary.
@@ -79,6 +80,7 @@ private:
         bool accepted{};
     };
     std::vector<Recording> recordings_;
+    SystemCommandBuffer::Replacements replacements_;
     SystemExecutionStats stats_;
     bool dirty_{true};
     bool running_{false};

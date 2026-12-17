@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file EcsBench.cpp
-/// @brief Reproducible query and deferred migration workloads.
+/// @brief Reproducible query, buffered write and deferred migration workloads.
 
 #include "SagaEngine/ECS/ArchetypeMigration.h"
+#include "SagaEngine/ECS/ParallelSystemExecutor.h"
 #include "SagaEngine/ECS/Query.h"
 
 #include <algorithm>
@@ -69,6 +70,23 @@ bool Run(unsigned count)
         !Measure("typed world query", count / 4, [&] { return world.Query<Player, Position>().size(); }))
         return false;
     if (active.Collect(rows).candidates != count / 4 || rows != active.Handles()) return false;
+    ParallelSystemExecutor schedule(world);
+    const auto move = schedule.AddBuffered("move one", SystemAccess{}.Writes<Position>(),
+        [&](SystemCommandBuffer& commands, double) {
+            auto position = *commands.Get<Position>(actors.front());
+            position.x += 1;
+            commands.Set(actors.front(), position);
+            return true;
+        });
+    constexpr unsigned moves = 32;
+    if (move == ParallelSystemHandle::kInvalid ||
+        !Measure("buffered move x32", moves, [&] {
+            const auto revision = world.Changes().revision;
+            for (unsigned i = 0; i < moves; ++i)
+                if (!schedule.Execute(1.0 / 60)) return uint64_t{0};
+            return world.Changes().revision - revision;
+        })) return false;
+
     const auto score = GetComponentTypeId<Score>();
     ArchetypeMigrator migrator(world);
     world.AddComponent<Score>(actors.front());
