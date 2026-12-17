@@ -286,6 +286,42 @@ TEST(BehaviorBlocksCanvasTests, ABlockShowsTheCSharpLinesItWrites)
     EXPECT_FALSE(note->isVisible());
 }
 
+TEST(BehaviorBlocksCanvasTests, BlocksReadNamesAsWordsAndFullControlKeepsTheCSharpName)
+{
+    (void)Application();
+    std::string projection = kProjection;
+    const std::string speed = R"("name": "speed")";
+    const auto at = projection.find(speed);
+    ASSERT_NE(at, std::string::npos);
+    projection.replace(at, speed.size(), R"("name": "_maxHP2Value")");
+
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetSource(QStringLiteral("Door.cs"), QString::fromLatin1(kSource));
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(projection));
+    const auto nameBox = [&]() -> QFrame*
+    {
+        for (auto* variable : Frames(canvas, "SagaVariable"))
+            for (auto* box : variable->findChildren<QFrame*>(QStringLiteral("SagaSlotBox")))
+                if (!box->toolTip().isEmpty() || HasLabel(*box, QStringLiteral("_maxHP2Value"))) return box;
+        return nullptr;
+    };
+
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Max HP 2 Value")));
+    EXPECT_FALSE(HasLabel(canvas, QStringLiteral("_maxHP2Value")));
+    ASSERT_NE(nameBox(), nullptr);
+    EXPECT_EQ(nameBox()->toolTip(), QStringLiteral("In C#: _maxHP2Value")) << "the C# name is one hover away";
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("Door"))) << "a one-word behavior keeps its name";
+
+    canvas.SetDepth(SagaEditor::BlockDepth::Low);
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("_maxHP2Value"))) << "Full Control shows the C# name";
+    EXPECT_FALSE(HasLabel(canvas, QStringLiteral("Max HP 2 Value")));
+
+    canvas.SetDepth(SagaEditor::BlockDepth::Mixed);
+    canvas.SetTheme(SagaEditor::BlockTheme::CodeLine);
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(HasLabel(canvas, QStringLiteral("_maxHP2Value"))) << "Code line reads as C#";
+}
+
 TEST(BehaviorBlocksCanvasTests, WorkModeDepthAndCodePlacementShapeTheCanvas)
 {
     (void)Application();

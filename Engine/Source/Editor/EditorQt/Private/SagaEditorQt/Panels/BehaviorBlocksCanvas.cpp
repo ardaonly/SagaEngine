@@ -706,6 +706,41 @@ QString ReadableType(const std::string& type)
     return QString::fromStdString(type);
 }
 
+/// A C# name as a game maker reads it: _targetHeight is Target Height,
+/// maxHP2 is Max HP 2. A dotted path such as Self.Position stays as written.
+QString ReadableName(const std::string& name)
+{
+    auto text = QString::fromStdString(name);
+    if (text.contains(QLatin1Char('.')) || text.isEmpty()) return text;
+    if (text.startsWith(QStringLiteral("m_"))) text.remove(0, 2);
+    QStringList words;
+    QString word;
+    const auto flush = [&]
+    {
+        if (!word.isEmpty()) words << word;
+        word.clear();
+    };
+    for (qsizetype at = 0; at < text.size(); ++at)
+    {
+        const QChar c = text[at];
+        if (c == QLatin1Char('_')) { flush(); continue; }
+        if (!word.isEmpty())
+        {
+            const QChar before = word.back();
+            const bool next = at + 1 < text.size() && text[at + 1].isLower();
+            if ((c.isUpper() && (before.isLower() || before.isDigit())) ||
+                (c.isUpper() && before.isUpper() && next) ||
+                (c.isDigit() != before.isDigit()))
+                flush();
+        }
+        word += c;
+    }
+    flush();
+    if (words.isEmpty()) return text;
+    for (auto& part : words) part[0] = part[0].toUpper();
+    return words.join(QLatin1Char(' '));
+}
+
 /// The C# color of a token or value kind in the dark code look.
 QColor CodeTokenColor(const std::string& kind)
 {
@@ -1385,9 +1420,12 @@ void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std
         {
             // A name or value the block shows but does not edit, in a value box.
             const auto kind = piece.kind == "var" ? "Variable" : piece.kind == "num" ? "Number" : "Text";
-            auto* box = BuildSlot(ownerId, {.name = {}, .kind = kind, .value = piece.text, .editable = false}, -1,
+            // Blocks read names as words; Full Control (low depth) keeps the C# name.
+            const auto shown = piece.kind == "var" && depth_ != BlockDepth::Low
+                ? ReadableName(piece.text).toStdString() : piece.text;
+            auto* box = BuildSlot(ownerId, {.name = {}, .kind = kind, .value = shown, .editable = false}, -1,
                 category, owner);
-            box->setToolTip({});
+            box->setToolTip(shown == piece.text ? QString() : QStringLiteral("In C#: %1").arg(text));
             if (auto* label = box->findChild<QLabel*>()) label->setObjectName({});
             row->addWidget(box, 0, Qt::AlignVCenter);
             continue;
@@ -1785,7 +1823,8 @@ void BehaviorBlocksCanvas::SetDepth(BlockDepth depth)
     if (depth == depth_)
         return;
     depth_ = depth;
-    BuildPalette();
+    // Names read as words except at low depth, so the blocks are drawn again.
+    Rebuild();
 }
 
 void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QVBoxLayout* layout)
@@ -1915,7 +1954,10 @@ void BehaviorBlocksCanvas::Rebuild()
     const auto chrome = ChromeFor(theme_);
     for (const auto& type : projection_.behaviors)
     {
-        auto* title = new QLabel(QString::fromStdString(type.type), events_);
+        const bool words = theme_ != BlockTheme::CodeLine && depth_ != BlockDepth::Low;
+        auto* title = new QLabel(words ? ReadableName(type.type) : QString::fromStdString(type.type), events_);
+        if (title->text() != QString::fromStdString(type.type))
+            title->setToolTip(QStringLiteral("In C#: %1").arg(QString::fromStdString(type.type)));
         title->setFont(SansFont(18, 700));
         eventsLayout_->addWidget(title);
         BuildVariables(type, eventsLayout_);
