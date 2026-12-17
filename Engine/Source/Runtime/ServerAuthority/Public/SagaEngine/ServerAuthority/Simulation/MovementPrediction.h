@@ -13,17 +13,23 @@
 namespace SagaEngine::ServerAuthority::Simulation
 {
 
+// Predicted position of the local player. It lives outside MovementPrediction
+// because GCC does not treat a nested struct with member initializers as
+// default constructible until the enclosing class is complete, and
+// ClientPrediction requires T{} where the member is declared.
+struct MovementPredictionState
+{
+    Vector3 position{};
+    Vector3 velocity{};
+    std::uint32_t tick{};
+};
+
 // Local presentation state for one zone connection. The server still owns
 // validation, action dispatch, physics and every replicated transform.
 class MovementPrediction final
 {
 public:
-    struct State
-    {
-        Vector3 position{};
-        Vector3 velocity{};
-        std::uint32_t tick{};
-    };
+    using State = MovementPredictionState;
 
     MovementPrediction(const AuthoritativeMovementCoreConfig& config, float fixedStep)
         : m_Prediction({[config, fixedStep](const State& from, const Input::InputCommand& command) {

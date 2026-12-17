@@ -492,7 +492,7 @@ float4 main(in FullscreenOutput In) : SV_Target
 static constexpr char kToneMapPS[] = R"(
 cbuffer SagaConstants2
 {
-    float4 g_Post; // x exposure, y tone mapper (1 ACES, 2 AgX)
+    float4 g_Post; // x exposure, y tone mapper (1 ACES, 2 AgX), z premultiply
 };
 
 Texture2D    SagaTexture0;
@@ -560,6 +560,9 @@ float4 main(in FullscreenOutput In) : SV_Target
         color = ToneMapAgx(color);
     else if (g_Post.y > 0.5)
         color = ToneMapAces(color);
+    // SMAA's input is premultiplied, so edge pixels blend without fringes.
+    if (g_Post.z > 0.5)
+        color *= saturate(hdr.a);
     return float4(color, hdr.a);
 }
 )";

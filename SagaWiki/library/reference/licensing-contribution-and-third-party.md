@@ -103,6 +103,8 @@ A permissive copyright license does not resolve patents, codec royalties, export
 
 `Vendor/Diligent` is a pinned upstream submodule graph and retains upstream terms. Its embedded third-party directories retain their own notices. Saga-owned wrapper/adapter files follow the Saga domain only where provenance and path policy say so.
 
+`Vendor/SMAA` holds unmodified files from the SMAA reference implementation (MIT, pinned upstream commit recorded in `.reuse/dep5` and `LICENSES/THIRD_PARTY_NOTICES.md`). The renderer embeds its shader text and lookup tables at build time; local changes go in Saga's own shader prelude, never in those files.
+
 Imported/sample/content assets can carry creator, source URL, license, modification, and attribution requirements different from engine code. A source asset and a cooked derivative both need traceable rights. Do not assume an output loses the input license.
 
 Experimental Forge and package/dependency metadata are classified according to current policy. Tooling that downloads dependencies does not transfer rights to redistribute them.

@@ -737,9 +737,9 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
 
     const auto colorFormat = ToNativeTextureFormat(desc.colorFormat);
     const auto depthFormat = ToNativeTextureFormat(desc.depthFormat);
-    if (colorFormat == Diligent::TEX_FORMAT_UNKNOWN ||
-        depthFormat == Diligent::TEX_FORMAT_UNKNOWN ||
-        desc.sampleCount == 0u)
+    if (colorFormat == Diligent::TEX_FORMAT_UNKNOWN || desc.sampleCount == 0u ||
+        (depthFormat == Diligent::TEX_FORMAT_UNKNOWN &&
+         (desc.depthFormat != Gfx::ResourceFormat::Unknown || !Gfx::IsValidPipelineDepth(desc))))
     {
         SetDiagnostic(diagnostic, "Unsupported native pipeline format/sample state");
         return 0u;

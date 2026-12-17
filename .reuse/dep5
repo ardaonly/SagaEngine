@@ -7,3 +7,8 @@ License: 0BSD
 Files: .reuse/dep5
 Copyright: 2026 Arda Koyuncu
 License: 0BSD
+
+Files: Vendor/SMAA/*
+Copyright: 2013 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego Gutierrez
+License: MIT
+Comment: Unmodified files from https://github.com/iryoku/smaa at commit 71c806a838bdd7d517df19192a20f0c61b3ca29d.

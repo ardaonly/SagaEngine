@@ -50,6 +50,19 @@ function(saga_setup_diligent_vendor)
         endif()
     endforeach()
 
+    # Diligent compiles its release builds with /GL (whole program
+    # optimization). Only Microsoft's link.exe can read those objects, so
+    # with SAGA_FAST_LINK's lld-link the link fails with "is not a native
+    # COFF file". Keep Diligent's other release option (AVX2) and drop /GL.
+    if(MSVC AND CMAKE_LINKER_TYPE STREQUAL "LLD")
+        set(_saga_diligent_release_options "")
+        if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64|amd64)$")
+            set(_saga_diligent_release_options /arch:AVX2)
+        endif()
+        set(DILIGENT_MSVC_RELEASE_COMPILE_OPTIONS "${_saga_diligent_release_options}" CACHE STRING
+            "Diligent release options without /GL, because lld-link cannot read /GL objects" FORCE)
+    endif()
+
     add_subdirectory("${_saga_diligent_root}" "${CMAKE_BINARY_DIR}/Vendor/Diligent")
 
     add_library(VendorDiligent INTERFACE)

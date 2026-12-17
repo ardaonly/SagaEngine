@@ -82,6 +82,17 @@ license material under `Licenses/ThirdParty/Vendor/Diligent/`.
 This installed payload supplements, rather than replaces, license files
 retained in the vendor tree.
 
+## Rendering source
+
+| Component | Reviewed version | Reported license | Integration |
+|---|---:|---|---|
+| SMAA (Subpixel Morphological Antialiasing) | upstream commit `71c806a8` | MIT | Shader source and lookup tables under `Vendor/SMAA/`, compiled into the renderer |
+
+`Vendor/SMAA/` holds unmodified upstream files from
+<https://github.com/iryoku/smaa>, with the upstream `LICENSE.txt` beside them.
+The upstream license states that the notice need not be included in binary
+distributions.
+
 ## Editor dependencies
 
 | Component | Reviewed version | Reported license | Integration |

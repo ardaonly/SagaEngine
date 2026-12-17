@@ -195,14 +195,16 @@ Shadow bias is tuned in shadow-map texels and converted to world size from the p
 
 How much a frame costs is a quality setting, not part of the scene. `RenderView` carries what is in the scene; `IRenderBackend::SetQualitySettings` takes a `Render::Quality::RenderQualitySettings` that applies from the next `Submit`. `MakeRenderQualitySettings` builds one of four presets, and any field can be changed after that:
 
-| Preset | Shadows | Shadow map | Shadow reach | Filter | Render scale |
-| --- | --- | --- | --- | --- | --- |
-| Low | off | — | — | — | 0.75 |
-| Medium | on | 1024 | 30 m | 3x3 | 1 |
-| High (default) | on | 2048 | 45 m | 3x3 | 1 |
-| Ultra | on | 4096 | 60 m | 5x5 | 1 |
+| Preset | Shadows | Shadow map | Shadow reach | Filter | Render scale | Anti-aliasing |
+| --- | --- | --- | --- | --- | --- | --- |
+| Low | off | — | — | — | 0.75 | off |
+| Medium | on | 1024 | 30 m | 3x3 | 1 | SMAA Medium |
+| High (default) | on | 2048 | 45 m | 3x3 | 1 | SMAA High |
+| Ultra | on | 4096 | 60 m | 5x5 | 1 | SMAA Ultra |
 
-HDR rendering and tone mapping stay on at every level. Render scale sizes the HDR target relative to the back buffer, and the tone-map pass scales it back up, so it only applies when a tone mapper is set. Groups for textures, ambient occlusion, reflections, bloom and anti-aliasing are added with their features.
+HDR rendering and tone mapping stay on at every level. Render scale sizes the HDR target relative to the back buffer, and the tone-map pass scales it back up, so it only applies when a tone mapper is set. Groups for textures, ambient occlusion, reflections and bloom are added with their features.
+
+Anti-aliasing is `RenderQualitySettings::antiAliasing`: a mode (`Off` or `Smaa`) and an SMAA preset (`Low` to `Ultra`, the thresholds and search lengths of the SMAA reference code). A game or the editor turns it off by setting the mode to `Off`, whatever the preset. SMAA 1x runs after tone mapping, on the graph, as three passes named `SmaaEdges`, `SmaaWeights` and `SmaaBlend`: the tone-map pass writes into an SMAA input target instead of the back buffer, edges are found on luma, blend weights come from SMAA's area and search tables, and the blend pass writes the back buffer with the same alpha blend the tone-map pass uses. Like render scale, it only applies when a tone mapper is set. The shader is the unmodified SMAA reference HLSL in `Vendor/SMAA` (MIT), embedded at configure time; its two lookup tables are uploaded once as textures. Turning it off frees its targets, and a frame that cannot set SMAA up is tone mapped as before. Temporal anti-aliasing needs motion vectors and is not part of this. A pipeline that draws without depth names `ResourceFormat::Unknown` as its depth format and may then neither test nor write depth (`IsValidPipelineDepth`).
 
 The directional shadow always follows the camera: its box covers the view out to the shadow reach. The earlier fixed box around the origin is gone.
 
@@ -242,7 +244,7 @@ Textures come from a pool owned by the executor. A color texture that a pass rea
 
 ### Scene passes on the graph
 
-The scene is moving onto the graph one pass at a time, starting from the end of the frame. Tone mapping is the first: the Diligent render backend builds its own `DiligentGraphicsBackend` over the runtime it already owns, opens the frame itself and runs a graph with one `ToneMap` pass in open-frame mode. The HDR scene color and depth are created through Graphics and imported into the graph; shadow, opaque, sky and transparent work still draws into them natively until each moves over. Those four native passes are timed through the backend's own timing scopes as `Shadow`, `Opaque`, `Sky` and `Transparent`, next to the graph's `ToneMap`. Both graphics backends on one runtime draw resource creation serials from the runtime, so their shared binding cache cannot mistake one backend's resource for the other's.
+The scene is moving onto the graph one pass at a time, starting from the end of the frame. Tone mapping is the first: the Diligent render backend builds its own `DiligentGraphicsBackend` over the runtime it already owns, opens the frame itself and runs a graph with one `ToneMap` pass in open-frame mode. The HDR scene color and depth are created through Graphics and imported into the graph; shadow, opaque, sky and transparent work still draws into them natively until each moves over. Those four native passes are timed through the backend's own timing scopes as `Shadow`, `Opaque`, `Sky` and `Transparent`, next to the graph's `ToneMap` and, when anti-aliasing is on, its three SMAA passes. Both graphics backends on one runtime draw resource creation serials from the runtime, so their shared binding cache cannot mistake one backend's resource for the other's.
 
 `ResourceFormat::Bgra8UnormSrgb` names the BGRA sRGB back buffer that many swapchains use, so a pipeline drawing to the swapchain can match it. `IsKnownFormat` and `BytesPerPixel` live next to the format enum and are the one place a new format is added.
 
@@ -288,7 +290,7 @@ Pixel tests should compare robust properties: non-clear coverage, relative lumin
 
 ### Current GPU evidence map
 
-The current Diligent tests contain focused evidence for lifecycle/reinitialize/resize, native buffers/textures/samplers/shaders/pipelines, constant/texture/sampler bindings, inline constants per draw (two draws in one pass, a spilled chunk, frame reset and frame overflow) and cache invalidation, stale/destroyed handle rejection, coordinate/depth/winding/UV behavior, overlay draw/scissor/alpha/order/lifetime/thread rejection, directional lighting, shadow behavior, and shadow quality (contact at a caster's base, a thin caster near the ground in a deep camera-fitted box, edge falloff on a coarse map, and no self-shadowing on a flat receiver at grazing light), tone mapping as a graph pass (each tone mapper's output matches the same curve worked out on the CPU), quality presets (each preset's shadow pass, map size and scene target size, switching presets at run time, clamping to the device and keeping the framing at a lower render scale), and GPU timings (every pass of a game frame timed in order, passes that do not run left out, and timings that keep coming over many frames without a stall). StarterArena graphical evidence is environment-bound and must record the backend, GPU, display, capture hashes, and pixel statistics; an unexecuted graphical record is not a pixel pass.
+The current Diligent tests contain focused evidence for lifecycle/reinitialize/resize, native buffers/textures/samplers/shaders/pipelines, constant/texture/sampler bindings, inline constants per draw (two draws in one pass, a spilled chunk, frame reset and frame overflow) and cache invalidation, stale/destroyed handle rejection, coordinate/depth/winding/UV behavior, overlay draw/scissor/alpha/order/lifetime/thread rejection, directional lighting, shadow behavior, and shadow quality (contact at a caster's base, a thin caster near the ground in a deep camera-fitted box, edge falloff on a coarse map, and no self-shadowing on a flat receiver at grazing light), tone mapping as a graph pass (each tone mapper's output matches the same curve worked out on the CPU), SMAA (it runs on every preset but Low, softens a tilted edge, leaves flat areas alone, can be switched off and back on to the same frame, and is skipped without tone mapping), quality presets (each preset's shadow pass, map size and scene target size, switching presets at run time, clamping to the device and keeping the framing at a lower render scale), and GPU timings (every pass of a game frame timed in order, passes that do not run left out, and timings that keep coming over many frames without a stall). StarterArena graphical evidence is environment-bound and must record the backend, GPU, display, capture hashes, and pixel statistics; an unexecuted graphical record is not a pixel pass.
 
 Render also owns vendor-neutral schema-version-1 cooked mesh and material
 loaders. They populate the existing `MeshAsset` and `MaterialRuntime` values,

@@ -106,6 +106,18 @@ struct PipelineDesc
     GraphicsBindingLayoutDesc bindingCompatibilityLayout{};
 };
 
+/// Checks the depth state of a pipeline. A pipeline that draws without a depth
+/// attachment names ResourceFormat::Unknown as its depth format and then may
+/// neither test nor write depth. Any other depth format must be a known one.
+[[nodiscard]] constexpr bool IsValidPipelineDepth(const PipelineDesc& desc) noexcept
+{
+    if (desc.depthFormat == ResourceFormat::Unknown)
+    {
+        return !desc.depthTest && !desc.depthWrite;
+    }
+    return IsKnownFormat(desc.depthFormat);
+}
+
 struct SamplerDesc
 {
     std::string debugName;

@@ -816,7 +816,7 @@ private:
         return desc.colorTargetCount != 0u && desc.colorTargetCount <= 8u &&
                IsValidTopology(desc.topology) &&
                IsKnownFormat(desc.colorFormat) &&
-               IsKnownFormat(desc.depthFormat);
+               IsValidPipelineDepth(desc);
     }
 
     [[nodiscard]] static constexpr bool IsValidFilterMode(

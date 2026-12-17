@@ -96,7 +96,14 @@ TEST_F(DiligentGpuTimingGPU, EveryPassOfAGameFrameIsTimedInOrder)
     ASSERT_GT(report.sampledFrames, 0u);
     EXPECT_GT(report.frameMilliseconds, 0.0);
     EXPECT_EQ(ScopeNames(report),
-              (std::vector<std::string>{"Shadow", "Opaque", "Sky", "Transparent", "ToneMap"}));
+              (std::vector<std::string>{"Shadow",
+                                        "Opaque",
+                                        "Sky",
+                                        "Transparent",
+                                        "ToneMap",
+                                        "SmaaEdges",
+                                        "SmaaWeights",
+                                        "SmaaBlend"}));
 
     double passes = 0.0;
     for (const auto& scope : report.scopes)
@@ -145,5 +152,11 @@ TEST_F(DiligentGpuTimingGPU, TimingsKeepComingWhileFramesKeepComing)
     EXPECT_TRUE(later.supported);
     EXPECT_GT(later.sampledFrames, 0u);
     EXPECT_EQ(ScopeNames(later),
-              (std::vector<std::string>{"Shadow", "Opaque", "Transparent", "ToneMap"}));
+              (std::vector<std::string>{"Shadow",
+                                        "Opaque",
+                                        "Transparent",
+                                        "ToneMap",
+                                        "SmaaEdges",
+                                        "SmaaWeights",
+                                        "SmaaBlend"}));
 }

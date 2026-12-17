@@ -71,6 +71,8 @@ struct RenderFrameDiagnostics
     std::uint32_t localLightsDropped    = 0;
     std::uint32_t skyPassExecuted       = 0;
     std::uint32_t toneMapPassExecuted   = 0;
+    /// SMAA passes that ran after tone mapping this frame.
+    std::uint32_t smaaPassExecuted      = 0;
     std::uint32_t shadowCameraFitted    = 0;
     /// Offscreen scene size; 0 when the scene is drawn to the back buffer.
     std::uint32_t sceneTargetWidth      = 0;

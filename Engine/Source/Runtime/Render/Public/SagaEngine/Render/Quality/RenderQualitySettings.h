@@ -48,11 +48,36 @@ struct ResolutionQuality
     float renderScale = 1.0f;
 };
 
+/// Edge smoothing applied to the tone-mapped image. Only the tone-mapped
+/// path smooths edges; a view without a tone mapper is drawn as is.
+enum class AntiAliasingMode : std::uint8_t
+{
+    Off = 0,
+    Smaa, ///< SMAA 1x: morphological, one frame, no motion vectors.
+};
+
+/// SMAA's own levels. Higher ones search farther along an edge, follow
+/// diagonals and keep corners sharp, and cost more.
+enum class SmaaPreset : std::uint8_t
+{
+    Low = 0,
+    Medium,
+    High,
+    Ultra,
+};
+
+struct AntiAliasingQuality
+{
+    AntiAliasingMode mode = AntiAliasingMode::Smaa;
+    SmaaPreset smaa = SmaaPreset::High;
+};
+
 struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
     ShadowQuality shadows{};
     ResolutionQuality resolution{};
+    AntiAliasingQuality antiAliasing{};
 };
 
 /// Hard ranges. Values outside them are clamped, never rejected.
@@ -78,10 +103,12 @@ inline constexpr float kMaxRenderScale = 1.0f;
         settings.shadows.resolution = 1024;
         settings.shadows.maxDistance = 30.0f;
         settings.resolution.renderScale = 0.75f;
+        settings.antiAliasing.mode = AntiAliasingMode::Off;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
         settings.shadows.maxDistance = 30.0f;
+        settings.antiAliasing.smaa = SmaaPreset::Medium;
         break;
     case RenderQualityPreset::High:
         break;
@@ -89,6 +116,7 @@ inline constexpr float kMaxRenderScale = 1.0f;
         settings.shadows.resolution = 4096;
         settings.shadows.maxDistance = 60.0f;
         settings.shadows.filterRadius = 2;
+        settings.antiAliasing.smaa = SmaaPreset::Ultra;
         break;
     }
     return settings;
@@ -134,6 +162,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kShadowFilterClamped = 1u << 2,
     kRenderScaleClamped = 1u << 3,
     kShadowResolutionAboveDeviceMax = 1u << 4,
+    kAntiAliasingClamped = 1u << 5,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -189,6 +218,19 @@ struct RenderQualityReport
     if (clampedScale != scale)
         adjustments |= kRenderScaleClamped;
     scale = clampedScale;
+
+    // A value no enumerator names falls back to the nearest known one.
+    auto& aa = out.antiAliasing;
+    if (aa.mode > AntiAliasingMode::Smaa)
+    {
+        aa.mode = AntiAliasingMode::Off;
+        adjustments |= kAntiAliasingClamped;
+    }
+    if (aa.smaa > SmaaPreset::Ultra)
+    {
+        aa.smaa = SmaaPreset::Ultra;
+        adjustments |= kAntiAliasingClamped;
+    }
     return out;
 }
 

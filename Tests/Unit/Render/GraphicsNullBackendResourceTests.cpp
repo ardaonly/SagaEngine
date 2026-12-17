@@ -196,6 +196,30 @@ TEST(GraphicsNullBackendResources, RejectsDescriptorRangeAndEnumEdges)
     EXPECT_EQ(report.totalLiveBytes, 0u);
 }
 
+TEST(GraphicsNullBackendResources, PipelinesWithoutDepthMustNotTestOrWriteIt)
+{
+    Graphics::NullGraphicsBackend backend;
+    EXPECT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+
+    auto pipeline = Graphics::PipelineDesc{};
+    pipeline.depthFormat = Graphics::ResourceFormat::Unknown;
+    pipeline.depthTest = false;
+    pipeline.depthWrite = true;
+    EXPECT_FALSE(backend.CreatePipeline(pipeline).IsValid());
+
+    pipeline.depthTest = true;
+    pipeline.depthWrite = false;
+    EXPECT_FALSE(backend.CreatePipeline(pipeline).IsValid());
+
+    pipeline.depthTest = false;
+    pipeline.depthWrite = false;
+    EXPECT_TRUE(backend.CreatePipeline(pipeline).IsValid());
+
+    EXPECT_TRUE(Graphics::IsValidPipelineDepth(pipeline));
+    pipeline.depthFormat = static_cast<Graphics::ResourceFormat>(255);
+    EXPECT_FALSE(Graphics::IsValidPipelineDepth(pipeline));
+}
+
 TEST(GraphicsNullBackendResources, TracksLiveAndPeakMemory)
 {
     Graphics::NullGraphicsBackend backend;

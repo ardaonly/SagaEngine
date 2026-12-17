@@ -833,7 +833,7 @@ void RenderFrameGraph(Impl& impl, const Scene::PostProcessData& post)
 {
     auto& graph = impl.frameGraph;
     graph.Clear();
-    if (!AddToneMapPass(impl, post))
+    if (!AddPostProcessPasses(impl, post))
         return;
     if (!graph.Compile())
     {

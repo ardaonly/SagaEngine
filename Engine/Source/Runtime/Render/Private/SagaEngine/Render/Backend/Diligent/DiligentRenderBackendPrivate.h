@@ -195,13 +195,15 @@ struct HdrSceneTarget
 };
 
 /// Graphics adapter objects of the tone map pass. The pipelines follow the
-/// back buffer formats; the binding set follows the HDR scene texture.
+/// formats they write, the back buffer's or SMAA's; the binding set follows
+/// the HDR scene texture.
 struct ToneMapResources
 {
     struct Pipeline
     {
         Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
         Gfx::ResourceFormat depthFormat = Gfx::ResourceFormat::Unknown;
+        bool composite = true; ///< Blends over the back buffer; false writes SMAA's input.
         Gfx::PipelineHandle handle{};
     };
 
@@ -212,6 +214,69 @@ struct ToneMapResources
     std::vector<Pipeline> pipelines;
     Gfx::BindingSetHandle bindingSet{};
     Gfx::TextureHandle boundScene{};
+};
+
+/// Graphics adapter objects of SMAA edge smoothing. Everything is made the
+/// first time SMAA runs and released when the quality turns it off.
+inline constexpr std::size_t kSmaaPresetCount = 4u;
+
+struct SmaaResources
+{
+    /// Edge and weight stages of one SMAA preset.
+    struct PresetPipelines
+    {
+        Gfx::ShaderHandle edgeVS{};
+        Gfx::ShaderHandle edgePS{};
+        Gfx::ShaderHandle weightVS{};
+        Gfx::ShaderHandle weightPS{};
+        Gfx::PipelineHandle edgePipeline{};
+        Gfx::PipelineHandle weightPipeline{};
+        bool ready = false;
+        bool failed = false;
+    };
+
+    struct BlendPipeline
+    {
+        Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
+        Gfx::PipelineHandle handle{};
+    };
+
+    Gfx::ShaderHandle blendVS{};
+    Gfx::ShaderHandle blendPS{};
+    Gfx::BindingLayoutHandle edgeLayout{};
+    Gfx::BindingLayoutHandle weightLayout{};
+    Gfx::BindingLayoutHandle blendLayout{};
+    Gfx::SamplerHandle linearSampler{};
+    Gfx::SamplerHandle pointSampler{};
+    Gfx::TextureHandle areaTexture{};
+    Gfx::TextureHandle searchTexture{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+    std::array<PresetPipelines, kSmaaPresetCount> presets{};
+    std::vector<BlendPipeline> blendPipelines;
+
+    /// Back buffer sized targets and the binding sets that read them.
+    Gfx::TextureHandle color{};
+    Gfx::TextureHandle edges{};
+    Gfx::TextureHandle weights{};
+    Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    Gfx::BindingSetHandle edgeInputs{};
+    Gfx::BindingSetHandle weightInputs{};
+    Gfx::BindingSetHandle blendInputs{};
+};
+
+/// What one frame's SMAA passes use, filled by PrepareSmaa.
+struct SmaaFrame
+{
+    Gfx::TextureHandle color{}; ///< The tone map writes here instead of the back buffer.
+    Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
+    Gfx::PipelineHandle edgePipeline{};
+    Gfx::PipelineHandle weightPipeline{};
+    Gfx::PipelineHandle blendPipeline{};
+    Gfx::GraphicsExtent extent{};
+    bool linearColor = true;
 };
 
 /// Compiled shader objects owned by the backend.
@@ -264,6 +329,7 @@ struct DiligentBackendState
     RG::RenderGraph frameGraph;
     RG::RenderGraphFrameExecutor graphExecutor;
     ToneMapResources toneMap{};
+    SmaaResources smaa{};
     DebugDrawPass debugPass;
 
     Diligent::RefCntAutoPtr<Diligent::IBuffer> frameCB;
@@ -367,10 +433,32 @@ void DestroyToneMapResources(DiligentBackendState& impl) noexcept;
 /// that texture is destroyed.
 void ForgetToneMapInput(DiligentBackendState& impl) noexcept;
 
-/// Adds the tone map pass to `impl.frameGraph`: the HDR scene texture in,
-/// the back buffer out, composited over what the back buffer holds.
-/// Returns false when the pass cannot be set up this frame.
-[[nodiscard]] bool AddToneMapPass(DiligentBackendState& impl,
-                                  const Scene::PostProcessData& post);
+/// Adds tone mapping and, when the quality asks for it, SMAA to
+/// `impl.frameGraph`: the HDR scene texture in, the back buffer out,
+/// composited over what the back buffer holds. When SMAA cannot run this
+/// frame the image is tone mapped without it. Returns false when nothing
+/// could be set up.
+[[nodiscard]] bool AddPostProcessPasses(DiligentBackendState& impl,
+                                        const Scene::PostProcessData& post);
+
+// ─── Render graph passes (DiligentSmaaPass.cpp) ────────────────────────
+
+/// Format of the texture the tone map writes for SMAA: sRGB 8-bit for an
+/// sRGB back buffer, half float for a float one, plain 8-bit otherwise.
+[[nodiscard]] Gfx::ResourceFormat SmaaColorFormatFor(Gfx::ResourceFormat backBuffer) noexcept;
+
+/// Makes whatever SMAA still lacks for `preset` and a back buffer of this
+/// format and size, and fills `frame`. Returns false when SMAA cannot run.
+[[nodiscard]] bool PrepareSmaa(DiligentBackendState& impl,
+                               Quality::SmaaPreset preset,
+                               Gfx::ResourceFormat backBufferFormat,
+                               Gfx::GraphicsExtent extent,
+                               SmaaFrame& frame);
+
+/// Adds the three SMAA passes after a tone map pass that wrote `frame.color`.
+void AddSmaaPasses(DiligentBackendState& impl, const SmaaFrame& frame);
+
+/// Destroys every SMAA object on the graphics adapter.
+void DestroySmaaResources(DiligentBackendState& impl) noexcept;
 
 } // namespace SagaEngine::Render::Backend

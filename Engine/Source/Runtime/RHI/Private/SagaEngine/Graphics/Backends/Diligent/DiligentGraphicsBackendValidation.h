@@ -83,7 +83,7 @@ namespace SagaEngine::Graphics::Backends::Diligent
 
     return desc.colorTargetCount != 0u && desc.colorTargetCount <= 8u &&
            IsValidTopology(desc.topology) && IsKnownFormat(desc.colorFormat) &&
-           IsKnownFormat(desc.depthFormat);
+           IsValidPipelineDepth(desc);
 }
 
 [[nodiscard]] constexpr bool IsValidFilterMode(FilterMode mode) noexcept

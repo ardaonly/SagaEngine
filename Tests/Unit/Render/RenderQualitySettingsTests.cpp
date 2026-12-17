@@ -127,6 +127,41 @@ TEST(RenderQualitySettings, DeviceTextureLimitCapsTheShadowMap)
     EXPECT_EQ(applied.preset, RenderQualityPreset::Ultra);
 }
 
+TEST(RenderQualitySettings, AntiAliasingIsOffOnLowAndGrowsWithThePreset)
+{
+    using Quality::AntiAliasingMode;
+    using Quality::SmaaPreset;
+    const auto low = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    const auto medium = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    EXPECT_EQ(low.antiAliasing.mode, AntiAliasingMode::Off);
+    EXPECT_EQ(medium.antiAliasing.mode, AntiAliasingMode::Smaa);
+    EXPECT_EQ(high.antiAliasing.mode, AntiAliasingMode::Smaa);
+    EXPECT_EQ(ultra.antiAliasing.mode, AntiAliasingMode::Smaa);
+    EXPECT_EQ(medium.antiAliasing.smaa, SmaaPreset::Medium);
+    EXPECT_EQ(high.antiAliasing.smaa, SmaaPreset::High);
+    EXPECT_EQ(ultra.antiAliasing.smaa, SmaaPreset::Ultra);
+
+    // A default-built settings value is the High look.
+    const Quality::RenderQualitySettings defaults{};
+    EXPECT_EQ(defaults.antiAliasing.mode, AntiAliasingMode::Smaa);
+    EXPECT_EQ(defaults.antiAliasing.smaa, SmaaPreset::High);
+}
+
+TEST(RenderQualitySettings, UnknownAntiAliasingValuesAreClampedAndNamed)
+{
+    Quality::RenderQualitySettings wild{};
+    wild.antiAliasing.mode = static_cast<Quality::AntiAliasingMode>(7);
+    wild.antiAliasing.smaa = static_cast<Quality::SmaaPreset>(9);
+
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    const auto clamped = Quality::ClampRenderQualitySettings(wild, {}, adjustments);
+    EXPECT_EQ(clamped.antiAliasing.mode, Quality::AntiAliasingMode::Off);
+    EXPECT_EQ(clamped.antiAliasing.smaa, Quality::SmaaPreset::Ultra);
+    EXPECT_EQ(adjustments, Quality::kAntiAliasingClamped);
+}
+
 TEST(RenderQualitySettings, NullBackendReportsWhatItWasGiven)
 {
     SagaEngine::Render::Backend::NullRenderBackend backend;

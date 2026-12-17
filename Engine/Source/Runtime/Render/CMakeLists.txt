@@ -66,9 +66,20 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentBackendTargetAnchor.cpp
 )
 
+# SMAA's upstream shader is embedded from Vendor/SMAA as is; its lookup
+# tables are upstream C headers included straight from there.
+saga_embed_text(
+    INPUT "${SAGA_ROOT}/Vendor/SMAA/SMAA.hlsl"
+    OUTPUT "${CMAKE_BINARY_DIR}/Generated/Render/SagaEngine/Render/Smaa/SmaaShaderText.inl"
+    SYMBOL kSmaaShaderText
+)
+
 saga_add_runtime_module(Render
     MODULE_DIR Engine/Source/Runtime/Render
     TARGET SagaDiligentRuntime
+    PRIVATE_INCLUDES
+        "${CMAKE_BINARY_DIR}/Generated/Render"
+        "${SAGA_ROOT}/Vendor/SMAA"
     SOURCES
         Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.h
@@ -101,5 +112,6 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentSceneShaders.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentSmaaPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentToneMapPass.cpp
 )
