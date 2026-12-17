@@ -273,6 +273,7 @@ std::string EditorPreferencesService::ToolbarCommandLabel(const std::string& com
         {"saga.command.edit.redo", "Redo"},
         {"saga.command.view.code_box", "Code Box"},
         {"saga.command.view.problems", "Problems"},
+        {"saga.command.view.replay_timeline", "Replay Timeline"},
         {"saga.command.view.packages", "Packages"},
     };
     for (const auto& [id, label] : labels)

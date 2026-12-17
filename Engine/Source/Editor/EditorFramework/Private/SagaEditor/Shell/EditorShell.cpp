@@ -43,6 +43,7 @@
 #include "SagaEditor/Panels/CodeBoxPanel.h"
 #include "SagaEditor/Panels/ConsolePanel.h"
 #include "SagaEditor/Panels/GpuTimingsPanel.h"
+#include "SagaEditor/Panels/ReplayTimelinePanel.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 
@@ -465,6 +466,7 @@ void EditorShell::RegisterPanel(std::unique_ptr<IPanel> panel, UIDockArea area)
             return "saga.command.view.performance_transition";
         if (id == "saga.panel.console") return "saga.command.view.console";
         if (id == "saga.panel.gpu_timings") return "saga.command.view.gpu_timings";
+        if (id == "saga.panel.replay_timeline") return "saga.command.view.replay_timeline";
         if (id == "saga.panel.customize_workspace")
             return "saga.command.view.customize_workspace";
         return {};
@@ -643,6 +645,7 @@ void EditorShell::RegisterDefaultPanels()
     auto gpuTimings = std::make_unique<GpuTimingsPanel>();
     gpuTimings->SetSource([viewportPanel] { return viewportPanel->GpuTimings(); });
     RegisterPanel(std::move(gpuTimings), UIDockArea::Bottom);
+    RegisterPanel(std::make_unique<ReplayTimelinePanel>(), UIDockArea::Bottom);
     // The console keeps a running record of what the status bar only shows
     // for a moment: every editor notification, oldest first.
     for (const EditorNotification& past : m_host->GetEditorNotificationCenter().Recent())
@@ -1305,6 +1308,7 @@ void EditorShell::BuildDefaultLayout()
         { "Gameplay Performance", "saga.command.view.performance_transition", "", false },
         { "Console",         "saga.command.view.console",       "",             false },
         { "GPU Timings",     "saga.command.view.gpu_timings",   "",             false },
+        { "Replay Timeline", "saga.command.view.replay_timeline", "",           false },
         { "", "", "", true },
         { "Preview Sun",     "saga.command.viewport.preview_sun", "",           false },
         { "", "", "", true },

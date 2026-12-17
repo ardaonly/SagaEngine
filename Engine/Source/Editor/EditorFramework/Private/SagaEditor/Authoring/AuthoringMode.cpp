@@ -38,6 +38,7 @@ constexpr const char* kPackages = "saga.panel.packages";
 constexpr const char* kPerformance = "saga.panel.performance_transition";
 constexpr const char* kConsole = "saga.panel.console";
 constexpr const char* kGpuTimings = "saga.panel.gpu_timings";
+constexpr const char* kReplay = "saga.panel.replay_timeline";
 
 constexpr const char* kPlay = "saga.command.world.play";
 constexpr const char* kStop = "saga.command.world.stop";
@@ -71,7 +72,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
                              "saga.command.view.code_box"};
     quick.layout.groups = {{"left", {kHierarchy}, 240},
                            {"right", {kInspector}, 280},
-                           {"bottom", {kCodeBox, kGpuTimings}, 260}};
+                           {"bottom", {kCodeBox, kGpuTimings, kReplay}, 260}};
     quick.layout.ownWindowPanels = {kPackages, kPerformance};
 
     EditorWorkMode balanced;
@@ -96,7 +97,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
                                 "saga.command.view.code_box"};
     balanced.layout.groups = {{"left", {kHierarchy, kAssets}, 260},
                               {"right", {kInspector}, 280},
-                              {"bottom", {kCodeBox, kProblems, kGpuTimings}, 380}};
+                              {"bottom", {kCodeBox, kProblems, kGpuTimings, kReplay}, 380}};
     balanced.layout.ownWindowPanels = {kPackages, kPerformance};
 
     EditorWorkMode full;
@@ -128,7 +129,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
                           {"right", {kInspector}, 300},
                           // One zone under the scene: Problems, Console and GPU
                           // Timings are tabs beside the code, so it keeps the room.
-                          {"bottom", {kCodeBox, kProblems, kConsole, kGpuTimings}, 340}};
+                          {"bottom", {kCodeBox, kProblems, kConsole, kGpuTimings, kReplay}, 340}};
     full.layout.ownWindowPanels = {kPackages, kPerformance};
 
     return {std::move(quick), std::move(balanced), std::move(full)};
@@ -282,6 +283,7 @@ std::string WorkModePanelDisplayName(const std::string& panelId)
         {kAssets, "Assets"}, {kProblems, "Problems"},
         {kPackages, "Packages"}, {kPerformance, "Performance"},
         {kConsole, "Console"}, {kGpuTimings, "GPU Timings"},
+        {kReplay, "Replay Timeline"},
         {"saga.panel.customize_workspace", "Customize Workspace"}};
     for (const auto& [id, name] : names)
         if (panelId == id) return name;

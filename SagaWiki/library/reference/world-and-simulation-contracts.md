@@ -200,6 +200,15 @@ Launch `SagaSandbox replay_lab` or select **Replay Lab** in the scenario picker.
 - Click a dot or an **Actors** row to trace a single entity lifetime. Switch between XZ and XY. The plot shows up to 512 visible transforms and the selected track. Blue dots have a recorded player owner. The cyan ring interpolates the selected ghost between snapshots. Hidden intervals break the trail.
 - This is an offline spatial inspection tool. It holds world state between checkpoints, renders no game assets and never dispatches captured messages or runs game scripts. Opening files and building a selected track run synchronously.
 
+## Replay Timeline in Saga Editor
+
+Open **View → Replay Timeline** and choose **Open recording**. Use only trusted `.sagaworld` or `.saganet` files from a compatible build. The panel and the sandbox share `SagaEngine::Replay::ReplayPreview`. They use an isolated world without editing the active scene, running scripts or sending messages.
+
+- The top lane marks network events in amber. The lower lane marks snapshots. Drag to seek or focus the ruler and use Left, Right, Home and End. Enter an absolute tick for exact jumps in a long recording.
+- Use **−1** and **+1** for single ticks, or **<<** and **>>** for neighboring snapshots. The playhead can be between snapshots. The summary shows the tick of the last complete world state separately.
+- Choose **Network events** or **Snapshots** and select a row to pause at its tick. Simultaneous events retain their capture order. Dense timeline markers may overlap but each event remains in the table.
+- Playback runs at 0.25x to 4x. Hiding the dock pauses playback. If a file fails to open, the previous recording stays available. Use Replay Lab for spatial tracks.
+
 ## World cells and partitioning
 
 Private world implementation may map positions/entities to cells, maintain neighbor relationships, evaluate active/loaded sets, and publish transitions. Cell identity is stable within its declared world/project domain. Coordinate-to-cell conversion follows the engine coordinate convention and deterministic boundary rules.

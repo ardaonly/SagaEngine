@@ -248,7 +248,7 @@ TEST(AuthoringModeTests, FullControlTabsItsExtraPanelsInsteadOfStackingThem)
         {
             EXPECT_EQ(group.panels, (std::vector<std::string>{
                 "saga.panel.code_box", "saga.panel.problems", "saga.panel.console",
-                "saga.panel.gpu_timings"}));
+                "saga.panel.gpu_timings", "saga.panel.replay_timeline"}));
         }
         if (group.area == "right")
         {

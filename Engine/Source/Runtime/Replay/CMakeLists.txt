@@ -7,12 +7,14 @@ saga_add_runtime_module(Replay
         Private/SagaEngine/Replay/MultiplayerRecording.cpp
         Private/SagaEngine/Replay/PlaybackTime.h
         Private/SagaEngine/Replay/RecordingIO.cpp
+        Private/SagaEngine/Replay/ReplayPreview.cpp
         Private/SagaEngine/Replay/WorldPlayback.cpp
         Private/SagaEngine/Replay/WorldRecording.cpp
         Public/SagaEngine/Replay/Detail/RecordingIO.h
         Public/SagaEngine/Replay/Ghost.h
         Public/SagaEngine/Replay/MultiplayerRecording.h
         Public/SagaEngine/Replay/SparseTimeline.h
+        Public/SagaEngine/Replay/ReplayPreview.h
         Public/SagaEngine/Replay/WorldPlayback.h
         Public/SagaEngine/Replay/WorldRecording.h
 )

@@ -15,6 +15,7 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/CustomizeEditorDialog.cpp
         Private/SagaEditorQt/Panels/CustomizeWorkspacePanel.cpp
         Private/SagaEditorQt/Panels/GpuTimingsPanel.cpp
+        Private/SagaEditorQt/Panels/ReplayTimelinePanel.cpp
         Private/SagaEditorQt/Panels/HierarchyPanel.cpp
         Private/SagaEditorQt/Panels/InspectorPanel.cpp
         Private/SagaEditorQt/Panels/ProblemsPanel.cpp
@@ -52,6 +53,7 @@ saga_register_module_tests(EditorQt
         Tests/EditorIconsTests.cpp
         Tests/EditorProjectInspectionTests.cpp
         Tests/QtAuthoringPanelsTests.cpp
+        Tests/ReplayTimelinePanelTests.cpp
         Tests/QtReadOnlyBlocksWorkflowTests.cpp
         Tests/QtSettingsStoreTests.cpp
     LABELS unit editor qt
