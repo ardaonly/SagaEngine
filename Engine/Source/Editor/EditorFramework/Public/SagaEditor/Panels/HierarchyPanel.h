@@ -7,8 +7,12 @@
 #pragma once
 
 #include "SagaEditor/Panels/IPanel.h"
+#include "SagaEditor/Play/NetworkCost.h"
+#include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace SagaEditor
 {
@@ -16,6 +20,14 @@ namespace SagaEditor
 class SelectionManager;
 class EditorDocumentWorkspace;
 class UndoRedoStack;
+
+/// Where the panel reads, while a server Play runs, what each object sends.
+struct HierarchyNetworkCostSource
+{
+    bool playing = false;
+    std::string playSessionId;
+    std::vector<std::filesystem::path> reports; ///< net-cost*.json of that Play.
+};
 
 // ─── Hierarchy Panel ──────────────────────────────────────────────────────────
 
@@ -41,6 +53,16 @@ public:
     /// Create, delete, duplicate and re-parent go through this journal, so
     /// each is one undoable step. Without it the tree is read-only.
     void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
+
+    // ─── Network cost ─────────────────────────────────────────────────────────
+    /// Once a second during Play the panel reads what each object really
+    /// sent and shows it beside the object, with a warning where it is
+    /// expensive and, under the tree, the list behind it.
+    void SetNetworkCostSource(std::function<HierarchyNetworkCostSource()> source);
+    /// Off hides it, Expensive shows only warnings, Always every sender.
+    void SetNetworkCostVisibility(NetworkCostVisibility visibility);
+    /// Shows a measurement now; playing says whether it is from a running game.
+    void ShowNetworkCost(const NetworkCostView& view, bool playing);
 
 private:
     struct Impl;                    ///< Qt widgets live here — header stays clean.

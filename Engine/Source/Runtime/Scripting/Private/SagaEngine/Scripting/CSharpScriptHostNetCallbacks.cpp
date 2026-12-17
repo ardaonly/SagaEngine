@@ -86,9 +86,12 @@ NativeCallbackStatus CSharpScriptHost::Impl::NetSendFromManaged(const std::int64
     if (channel < 0 || channel > std::numeric_limits<std::uint16_t>::max() || length < 0 ||
         (length > 0 && bytes == nullptr))
         return NativeCallbackStatus::InvalidArgument;
-    if (FindInstanceByContext(contextHandle) == nullptr) return NativeCallbackStatus::InvalidArgument;
+    const auto* instance = FindInstanceByContext(contextHandle);
+    if (instance == nullptr) return NativeCallbackStatus::InvalidArgument;
     if (options.netPort == nullptr) return NativeCallbackStatus::OperationFailed;
-    return options.netPort->SendBytes(to, static_cast<std::uint16_t>(channel),
+    // The calling behavior is named so the runtime can say what it costs.
+    const ScriptNetSender sender{instance->selfEntity, instance->classId};
+    return options.netPort->SendBytesFrom(sender, to, static_cast<std::uint16_t>(channel),
                {bytes, static_cast<std::size_t>(length)}, reliable != 0)
         ? NativeCallbackStatus::Ok : NativeCallbackStatus::OperationFailed;
 }

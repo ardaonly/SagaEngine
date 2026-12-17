@@ -116,6 +116,9 @@ WorkModePreferences EditorPreferencesService::ForMode(const std::string& modeId)
     const std::string toolbar = settings_->GetString(Key(modeId, "Toolbar"), kMissing);
     if (toolbar != kMissing)
         result.toolbarCommands = KnownCommandsInOrder(SplitCommands(toolbar));
+    const std::string networkCost = settings_->GetString(Key(modeId, "NetworkCost"), {});
+    if (IsNetworkCost(networkCost))
+        result.networkCost = networkCost;
     return result;
 }
 
@@ -168,11 +171,22 @@ bool EditorPreferencesService::SetToolbarCommands(const std::string& modeId,
     return true;
 }
 
+bool EditorPreferencesService::SetNetworkCost(const std::string& modeId, const std::string& when)
+{
+    if (!settings_ || !IsModeId(modeId) || (!when.empty() && !IsNetworkCost(when)))
+        return false;
+    if (when.empty()) settings_->Remove(Key(modeId, "NetworkCost"));
+    else settings_->SetString(Key(modeId, "NetworkCost"), when);
+    settings_->Flush();
+    Notify();
+    return true;
+}
+
 void EditorPreferencesService::ResetMode(const std::string& modeId)
 {
     if (!settings_ || !IsModeId(modeId))
         return;
-    for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar"})
+    for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar", "NetworkCost"})
         settings_->Remove(Key(modeId, name));
     settings_->Flush();
     Notify();
@@ -183,7 +197,7 @@ void EditorPreferencesService::ResetAll(const std::vector<EditorWorkMode>& modes
     if (!settings_)
         return;
     for (const auto& mode : modes)
-        for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar"})
+        for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar", "NetworkCost"})
             settings_->Remove(Key(mode.id, name));
     settings_->Remove(TextScaleSettingKey);
     settings_->Remove(BlockLookSettingKey);
@@ -202,6 +216,8 @@ EffectiveWorkModePresentation EditorPreferencesService::Effective(
     result.technicalDetails = own.technicalDetails.value_or(mode.technicalDetails);
     result.toolbarCommands = own.toolbarCommands.value_or(mode.toolbarCommands);
     result.blockLook = BlockLook();
+    result.networkCost = !own.networkCost.empty() ? own.networkCost
+        : (result.technicalDetails ? "always" : "expensive");
     return result;
 }
 
@@ -223,6 +239,11 @@ const std::vector<std::string>& EditorPreferencesService::ToolbarCandidates()
 bool EditorPreferencesService::IsCodeBoxView(const std::string& view)
 {
     return view == "blocks" || view == "split" || view == "code";
+}
+
+bool EditorPreferencesService::IsNetworkCost(const std::string& when)
+{
+    return when == "off" || when == "expensive" || when == "always";
 }
 
 void EditorPreferencesService::SetOnChanged(Changed changed) { changed_ = std::move(changed); }

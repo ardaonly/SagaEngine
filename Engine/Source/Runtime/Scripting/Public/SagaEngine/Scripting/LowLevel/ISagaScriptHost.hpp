@@ -586,6 +586,14 @@ struct ScriptNetEvent
     std::vector<std::uint8_t> bytes; ///< Message only.
 };
 
+/// The behavior a message comes from, so the host can say what each part of
+/// a game costs to send. Both are empty when the sender is not known.
+struct ScriptNetSender
+{
+    ScriptEntityHandle entity;  ///< The behavior's object.
+    std::string_view behavior;  ///< The behavior's class id.
+};
+
 /// Optional multiplayer port supplied by the runtime. Offline Play passes
 /// none, and scripts see a single player game. Messages are bytes on a
 /// channel; the managed side builds remote calls and synced values on them.
@@ -607,6 +615,15 @@ public:
     /// kScriptEveryPlayer.
     [[nodiscard]] virtual bool SendBytes(std::uint32_t to, std::uint16_t channel,
         std::span<const std::uint8_t> bytes, bool reliable) = 0;
+    /// SendBytes, naming the behavior that sends it. A host that measures
+    /// what each behavior sends overrides this; by default the sender is
+    /// not used.
+    [[nodiscard]] virtual bool SendBytesFrom(const ScriptNetSender& sender, std::uint32_t to,
+        std::uint16_t channel, std::span<const std::uint8_t> bytes, bool reliable)
+    {
+        (void)sender;
+        return SendBytes(to, channel, bytes, reliable);
+    }
     /// Takes the oldest event; false when there is none.
     [[nodiscard]] virtual bool NextEvent(ScriptNetEvent& event) = 0;
     /// Round trip to the server in milliseconds, or to a player on the server.

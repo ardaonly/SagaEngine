@@ -116,7 +116,7 @@ struct GameSessionPeerStats
 {
     float rttMs = 0.0F;
     float lossRate = 0.0F;
-    std::uint64_t bytesSent = 0;
+    std::uint64_t bytesSent = 0; ///< Everything sent to the peer on the wire, unreliable and resends included.
     std::uint64_t bytesReceived = 0;
 };
 

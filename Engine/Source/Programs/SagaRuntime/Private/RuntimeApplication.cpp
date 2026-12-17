@@ -237,6 +237,10 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
         {
             commandLine.smokeInteractions = true;
         }
+        else if (arg == "--net-cost")
+        {
+            commandLine.net.measureCost = true;
+        }
         else if (arg == "--net-server" && i + 1 < argc)
         {
             if (commandLine.net.role == SagaRuntimeApp::RuntimeNetRole::Client)
@@ -306,6 +310,8 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                         "  --replay-net <path>   Inspect a trusted local multiplayer recording offline\n"
                         "  --net-tick <tick>     Seek a multiplayer recording (default last tick)\n"
                         "  --net-output-tag <tag> Name this player's result and log files, like player-2\n"
+                        "  --net-cost            Write what each object and behavior sends, once a second,\n"
+                        "                         beside the result as net-cost.json (for the editor)\n"
                         "  --help, --?           Show this help\n");
             commandLine.showHelp = true;
         }
@@ -338,7 +344,7 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
 {
     return argument == "--headless" || argument == "-h" ||
            argument == "--local-zone" || argument == "--smoke-interactions" ||
-           argument == "--help" || argument == "--?";
+           argument == "--net-cost" || argument == "--help" || argument == "--?";
 }
 
 [[nodiscard]] bool ValidateArguments(int argc,

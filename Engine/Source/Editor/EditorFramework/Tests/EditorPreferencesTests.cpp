@@ -119,4 +119,36 @@ TEST(EditorPreferencesTests, BlockLookIsOneChoiceForEveryMode)
     reloaded.ResetAll(fixture.modes.Modes());
     EXPECT_EQ(reloaded.BlockLook(), "");
 }
+TEST(EditorPreferencesTests, NetworkCostFollowsTechnicalDetailsUntilChosen)
+{
+    Fixture fixture;
+    const auto& modes = fixture.modes.Modes();
+    // Quick and Balanced warn only where it is expensive; Full Control shows it all.
+    EXPECT_EQ(fixture.preferences.Effective(modes[0]).networkCost, "expensive");
+    EXPECT_EQ(fixture.preferences.Effective(modes[1]).networkCost, "expensive");
+    EXPECT_EQ(fixture.preferences.Effective(modes[2]).networkCost, "always");
+    // Turning technical details on brings the full cost with it.
+    ASSERT_TRUE(fixture.preferences.SetTechnicalDetails("balanced", true));
+    EXPECT_EQ(fixture.preferences.Effective(modes[1]).networkCost, "always");
+
+    EXPECT_FALSE(fixture.preferences.SetNetworkCost("balanced", "sometimes"));
+    EXPECT_FALSE(fixture.preferences.SetNetworkCost("level4", "off"));
+    ASSERT_TRUE(fixture.preferences.SetNetworkCost("quick-production", "off"));
+    ASSERT_TRUE(fixture.preferences.SetNetworkCost("full-control", "expensive"));
+    EditorPreferencesService reloaded;
+    reloaded.Init(fixture.settings);
+    EXPECT_EQ(reloaded.ForMode("quick-production").networkCost, "off");
+    EXPECT_EQ(reloaded.Effective(modes[0]).networkCost, "off");
+    EXPECT_EQ(reloaded.Effective(modes[2]).networkCost, "expensive");
+
+    ASSERT_TRUE(reloaded.SetNetworkCost("full-control", ""));
+    EXPECT_EQ(reloaded.Effective(modes[2]).networkCost, "always");
+    reloaded.ResetMode("quick-production");
+    EXPECT_EQ(reloaded.Effective(modes[0]).networkCost, "expensive");
+
+    fixture.settings.SetString("Editor/Preferences/Mode/balanced/NetworkCost", "loud");
+    EditorPreferencesService guarded;
+    guarded.Init(fixture.settings);
+    EXPECT_EQ(guarded.ForMode("balanced").networkCost, "");
+}
 } // namespace SagaEditor

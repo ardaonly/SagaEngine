@@ -1061,6 +1061,12 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
         auto* details = dialog.findChild<QCheckBox*>(QStringLiteral("SagaCustomizeTechnicalDetails"));
         ASSERT_NE(details, nullptr);
         EXPECT_TRUE(details->isChecked()) << "Full Control shows technical details";
+        auto* networkCost = dialog.findChild<QComboBox*>(QStringLiteral("SagaCustomizeNetworkCost"));
+        ASSERT_NE(networkCost, nullptr);
+        EXPECT_EQ(networkCost->currentData().toString(), QStringLiteral("always"))
+            << "Full Control shows what every object sends in Play";
+        networkCost->setCurrentIndex(networkCost->findData(QStringLiteral("expensive")));
+        EXPECT_EQ(host.GetEditorPreferences().Effective(modes.Active()).networkCost, "expensive");
         auto* codeView = dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeCodeBoxView.code"));
         ASSERT_NE(codeView, nullptr);
         EXPECT_TRUE(codeView->isChecked());
@@ -1169,4 +1175,104 @@ TEST(QtAuthoringPanelsTests, ProblemsSayWhatIsWrongWithoutEngineCodes)
 
     panel.SetDiagnostics({});
     EXPECT_EQ(summary->text(), QStringLiteral("No problems"));
+}
+
+TEST(QtAuthoringPanelsTests, HierarchyShowsWhatEachObjectReallySendsInPlay)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.OnInit();
+    auto* tree = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyTree");
+    auto* box = hierarchy.Widget()->findChild<QWidget*>("SagaHierarchyNetwork");
+    auto* summary = hierarchy.Widget()->findChild<QLabel*>("SagaHierarchyNetworkSummary");
+    auto* more = hierarchy.Widget()->findChild<QToolButton*>("SagaHierarchyNetworkMore");
+    auto* list = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyNetworkList");
+    ASSERT_TRUE(tree && box && summary && more && list);
+    const auto row = [&](const char* name)
+    {
+        const auto items = tree->findItems(name, Qt::MatchExactly | Qt::MatchRecursive);
+        return items.size() == 1 ? items.front() : nullptr;
+    };
+    EXPECT_TRUE(tree->isColumnHidden(1)) << "nothing is shown before a server Play";
+    EXPECT_FALSE(box->isVisibleTo(hierarchy.Widget()));
+
+    // The door's behavior calls an RPC every frame for both players; the root
+    // moves twice a second.
+    SagaEditor::NetworkCostReport report;
+    report.role = "server";
+    report.players = 2;
+    report.sendRateHz = 30;
+    report.wireBytesPerSecond = 2048.0;
+    SagaEditor::NetworkCostLine door;
+    door.kind = "rpc";
+    door.entityId = "door";
+    door.name = "Door";
+    door.behavior = "Door";
+    door.bytesPerSecond = 1536.0;
+    door.sendsPerSecond = 60.0;
+    door.recipients = 2;
+    SagaEditor::NetworkCostLine root;
+    root.kind = "world";
+    root.entityId = "root";
+    root.name = "Root";
+    root.detail = "position";
+    root.bytesPerSecond = 200.0;
+    root.sendsPerSecond = 2.0;
+    root.recipients = 2;
+    report.lines = {door, root};
+    hierarchy.ShowNetworkCost(SagaEditor::DescribeNetworkCost({report}), true);
+
+    // Quick and Balanced: only the expensive one is marked.
+    ASSERT_NE(row("Door"), nullptr);
+    EXPECT_FALSE(tree->isColumnHidden(1));
+    EXPECT_EQ(row("Door")->text(1), QStringLiteral("1.5 KB/s"));
+    EXPECT_TRUE(row("Door")->toolTip(1).contains(QStringLiteral("every player")));
+    EXPECT_TRUE(row("Root")->text(1).isEmpty());
+    EXPECT_TRUE(box->isVisibleTo(hierarchy.Widget()));
+    EXPECT_TRUE(summary->text().startsWith(QStringLiteral("Network now: 2.0 KB/s")));
+    EXPECT_TRUE(summary->text().contains(QStringLiteral("1 thing to look at")));
+    EXPECT_FALSE(list->isVisibleTo(hierarchy.Widget())) << "the detail waits behind Show more";
+    more->click();
+    EXPECT_TRUE(list->isVisibleTo(hierarchy.Widget()));
+    ASSERT_EQ(list->topLevelItemCount(), 1);
+    const auto* warning = list->topLevelItem(0);
+    EXPECT_TRUE(warning->text(0).startsWith(QStringLiteral("Door")));
+    EXPECT_EQ(warning->text(1), QStringLiteral("1.5 KB/s to 2 players"));
+    ASSERT_EQ(warning->childCount(), 3) << "why, then the two ways out";
+    EXPECT_TRUE(warning->child(1)->text(0).contains(QStringLiteral("less often")));
+    EXPECT_TRUE(warning->child(2)->text(0).contains(QStringLiteral("low level")));
+
+    // Full Control: every sender, with its cost.
+    hierarchy.SetNetworkCostVisibility(SagaEditor::NetworkCostVisibility::Always);
+    EXPECT_EQ(row("Root")->text(1), QStringLiteral("200 B/s"));
+    EXPECT_EQ(list->topLevelItemCount(), 2);
+
+    // Never: nothing at all.
+    hierarchy.SetNetworkCostVisibility(SagaEditor::NetworkCostVisibility::Off);
+    EXPECT_TRUE(tree->isColumnHidden(1));
+    EXPECT_FALSE(box->isVisibleTo(hierarchy.Widget()));
+
+    // During Play the panel reads the game's own report by itself.
+    hierarchy.SetNetworkCostVisibility(SagaEditor::NetworkCostVisibility::Expensive);
+    const auto reportPath = fixture.root / "play" / "net-cost.json";
+    Write(reportPath, R"({"format":"saga.net-cost/1","role":"server","players":2,"sendRateHz":30,
+"wireBytesPerSecond":5000.0,"lines":[{"kind":"world","entity":"root","name":"Root","behavior":"",
+"detail":"rotation","bytesPerSecond":1300.0,"sendsPerSecond":21.0,"recipients":2}]})");
+    hierarchy.SetNetworkCostSource([&]
+    {
+        SagaEditor::HierarchyNetworkCostSource source;
+        source.playing = true;
+        source.playSessionId = "second-play";
+        source.reports = {reportPath};
+        return source;
+    });
+    QElapsedTimer waited;
+    waited.start();
+    while (row("Root")->text(1).isEmpty() && waited.elapsed() < 5000)
+        QApplication::processEvents(QEventLoop::AllEvents, 50);
+    EXPECT_EQ(row("Root")->text(1), QStringLiteral("1.3 KB/s"));
+    EXPECT_TRUE(row("Door")->text(1).isEmpty()) << "a new Play starts from its own numbers";
+    hierarchy.OnShutdown();
 }

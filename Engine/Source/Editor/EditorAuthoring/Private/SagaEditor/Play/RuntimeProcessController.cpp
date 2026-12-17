@@ -242,6 +242,18 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
             !removeStale(TaggedPath(prepared.resultPath, tag)) ||
             !removeStale(TaggedPath(startupReadyPath, tag));
     }
+    // What each object sends is measured by the game itself, one report per
+    // process, next to its result.
+    std::vector<std::filesystem::path> networkCostPaths;
+    if (networked)
+    {
+        networkCostPaths.push_back(prepared.resultPath.parent_path() / "net-cost.json");
+        for (std::uint32_t index = 1; index <= playerCount; ++index)
+            networkCostPaths.push_back(prepared.resultPath.parent_path() /
+                ("net-cost.player-" + std::to_string(index) + ".json"));
+    }
+    for (const auto& path : networkCostPaths)
+        stalePlayerFiles = stalePlayerFiles || !removeStale(path);
     if (stalePlayerFiles || !removeStale(prepared.resultPath) || !removeStale(prepared.stopPath) ||
         !removeStale(startupReadyPath) || !removeStale(startupReadyPath.string() + ".tmp"))
     {
@@ -259,6 +271,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
         stopPath_ = prepared.stopPath;
         snapshot_.resultPath = prepared.resultPath;
         snapshot_.startupReadyPath = startupReadyPath;
+        snapshot_.networkCostPaths = networkCostPaths;
         snapshot_.state = RuntimePlayState::Starting;
     }
     const std::uint16_t port = networked ? ChooseNetworkPort(request) : 0;
@@ -285,7 +298,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
         // the players open their own.
         process.arguments.insert(process.arguments.end(),
             {"--headless", "--net-server", std::to_string(port),
-             "--net-max-players", std::to_string(playerCount)});
+             "--net-max-players", std::to_string(playerCount), "--net-cost"});
     }
     else
     {
@@ -322,7 +335,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
         client.arguments = {"--play-envelope", prepared.localEnvelopePath.string(),
             "--net-join", "127.0.0.1:" + std::to_string(port),
             "--player-name", "Player " + std::to_string(index),
-            "--net-output-tag", window->tag};
+            "--net-output-tag", window->tag, "--net-cost"};
         client.workingDirectory = prepared.buildRoot;
         client.inheritEnvironment = false;
         client.environment = process.environment;

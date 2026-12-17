@@ -16,9 +16,12 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -506,3 +509,94 @@ TEST(RuntimeNetSession, RejectsWrongWorldAndOfflineRecording)
 }
 
 } // namespace
+
+// ─── What it costs ──────────────────────────────────────────────────────────
+
+const RuntimeNetCostLine* FindCost(const RuntimeNetCostReport& report, RuntimeNetCostKind kind,
+                                   const std::string& entityId)
+{
+    for (const auto& line : report.lines)
+        if (line.kind == kind && line.entityId == entityId) return &line;
+    return nullptr;
+}
+
+TEST(RuntimeNetSession, CostNamesTheObjectAndBehaviorThatSend)
+{
+    Arena arena;
+    const std::vector<std::pair<std::string, std::string>> names{
+        {"floor", "Floor"}, {"coin", "Coin"}, {"ada", "Ada"}, {"bora", "Bora"}};
+    const auto lookup = [&names](std::size_t index) -> std::pair<std::string, std::string>
+    { return index < names.size() ? names[index] : std::pair<std::string, std::string>{}; };
+    arena.server.net->MeasureCost({}, lookup);
+    arena.ada.net->MeasureCost({}, lookup);
+
+    // The coin spins every frame and the rules tell everyone the time left;
+    // the floor never changes.
+    std::vector<std::uint8_t> timeLeft(12, 7);
+    const Scripting::ScriptNetSender rules{Process::Handle(kFloor), kBehavior};
+    for (int frame = 0; frame < 140; ++frame)
+    {
+        const float x = static_cast<float>(frame) * 0.1F;
+        (void)arena.server.script.SetPosition(Process::Handle(kCoin), {x, 1.0F, 5.0F});
+        EXPECT_TRUE(arena.server.net->SendBytesFrom(rules, Scripting::kScriptEveryPlayer, 0,
+                                                    timeLeft, true));
+        arena.Run(1);
+    }
+
+    const auto& report = arena.server.net->Cost()->Latest();
+    EXPECT_EQ(report.role, "server");
+    EXPECT_EQ(report.players, 2U);
+    EXPECT_GT(report.wireBytesPerSecond, report.partsBytesPerSecond * 0.5);
+
+    // The world goes out at most 30 times a second; with 16 ms frames that
+    // is every third frame. Each time the coin costs both players an index,
+    // the field bits and a position: 15 bytes.
+    const auto* coin = FindCost(report, RuntimeNetCostKind::World, "coin");
+    ASSERT_NE(coin, nullptr);
+    EXPECT_EQ(coin->entityName, "Coin");
+    EXPECT_EQ(coin->detail, "position");
+    EXPECT_FALSE(coin->playerOwned); // nobody moves the coin but the server
+    EXPECT_EQ(coin->recipients, 2U);
+    EXPECT_NEAR(coin->sendsPerSecond, 1000.0 / 48.0, 2.0);
+    EXPECT_NEAR(coin->bytesPerSecond, coin->sendsPerSecond * 2 * 15, 1.0);
+    EXPECT_EQ(FindCost(report, RuntimeNetCostKind::World, "floor"), nullptr);
+
+    // The rules' RPC goes out every frame (62 a second) to both players.
+    const auto* rpc = FindCost(report, RuntimeNetCostKind::Rpc, "floor");
+    ASSERT_NE(rpc, nullptr);
+    EXPECT_EQ(rpc->behavior, kBehavior);
+    EXPECT_EQ(rpc->recipients, 2U);
+    EXPECT_NEAR(rpc->sendsPerSecond, 62.5, 3.0);
+    EXPECT_NEAR(rpc->bytesPerSecond, rpc->sendsPerSecond * 2 * 12, 1.0);
+    // Most expensive first.
+    EXPECT_EQ(&report.lines.front(), rpc);
+
+    // A player measures what it sends to the server: its own character.
+    EXPECT_EQ(arena.ada.net->Cost()->Latest().role, "player");
+}
+
+TEST(RuntimeNetCost, ReportIsJsonBesideTheResult)
+{
+    EXPECT_EQ(RuntimeNetCostMeter::ReportPathFor("/b/play/result-v1.player-2.json", "player-2"),
+              std::filesystem::path("/b/play/net-cost.player-2.json"));
+    EXPECT_EQ(RuntimeNetCostMeter::ReportPathFor("/b/play/result-v1.json", ""),
+              std::filesystem::path("/b/play/net-cost.json"));
+
+    RuntimeNetCostMeter meter({}, "server", 30);
+    meter.SetEntityLookup([](std::size_t) -> std::pair<std::string, std::string>
+    { return {"score_board", "Score \"Board\""}; });
+    (void)meter.Tick(0, 2, 0);
+    meter.Count(RuntimeNetCostKind::Shared, 0, "Game.Rules", "Screen.Text", 40, 1, 0, 1);
+    meter.Count(RuntimeNetCostKind::Shared, 0, "Game.Rules", "Screen.Text", 40, 1, 0, 1);
+    EXPECT_FALSE(meter.Tick(999, 2, 500));
+    EXPECT_TRUE(meter.Tick(1000, 2, 1000));
+    const auto& line = meter.Latest().lines.at(0);
+    EXPECT_EQ(line.recipients, 2U);       // one pass to two players
+    EXPECT_DOUBLE_EQ(line.sendsPerSecond, 1.0);
+    EXPECT_DOUBLE_EQ(line.bytesPerSecond, 80.0);
+    EXPECT_DOUBLE_EQ(meter.Latest().wireBytesPerSecond, 1000.0);
+    const auto json = RuntimeNetCostMeter::ToJson(meter.Latest());
+    EXPECT_NE(json.find("\"format\":\"saga.net-cost/1\""), std::string::npos);
+    EXPECT_NE(json.find("\"name\":\"Score \\\"Board\\\"\""), std::string::npos);
+    EXPECT_NE(json.find("\"kind\":\"shared\""), std::string::npos);
+}

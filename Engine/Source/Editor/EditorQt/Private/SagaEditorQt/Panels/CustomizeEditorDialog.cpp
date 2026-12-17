@@ -139,6 +139,7 @@ struct CustomizeEditorDialog::Impl
     QButtonGroup* codeBoxViews = nullptr;
     QLabel* codeBoxDefault = nullptr;
     QCheckBox* technicalDetails = nullptr;
+    QComboBox* networkCost = nullptr;
     std::map<std::string, QCheckBox*> toolbarChecks;
 
     // Panels
@@ -248,6 +249,11 @@ struct CustomizeEditorDialog::Impl
         {
             const QSignalBlocker block(technicalDetails);
             technicalDetails->setChecked(effective.technicalDetails);
+        }
+        {
+            const QSignalBlocker block(networkCost);
+            const int index = networkCost->findData(QString::fromStdString(effective.networkCost));
+            networkCost->setCurrentIndex(index < 0 ? 0 : index);
         }
         for (const auto& [command, check] : toolbarChecks)
         {
@@ -456,6 +462,24 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
         column->addWidget(d.technicalDetails);
         column->addSpacing(12);
 
+        // Real numbers from the running game, never a guess, so a creator
+        // can see when the simple way costs too much.
+        column->addWidget(MakeKickerLabel(QStringLiteral("Network cost in Play"), page));
+        d.networkCost = new QComboBox(page);
+        d.networkCost->setObjectName(QStringLiteral("SagaCustomizeNetworkCost"));
+        d.networkCost->setAccessibleName(QStringLiteral("When to show network cost"));
+        d.networkCost->addItem(QStringLiteral("Only where it is expensive"),
+                               QStringLiteral("expensive"));
+        d.networkCost->addItem(QStringLiteral("For every object that sends"),
+                               QStringLiteral("always"));
+        d.networkCost->addItem(QStringLiteral("Never"), QStringLiteral("off"));
+        column->addWidget(d.networkCost, 0, Qt::AlignLeft);
+        column->addWidget(Note(QStringLiteral(
+            "When you play with players, the Hierarchy shows what each object really sends "
+            "each second, and warns when something goes to every player every frame."),
+            "faint", page));
+        column->addSpacing(12);
+
         column->addWidget(MakeKickerLabel(QStringLiteral("Toolbar"), page));
         for (const std::string& command : EditorPreferencesService::ToolbarCandidates())
         {
@@ -496,7 +520,14 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
             {
                 (void)m_impl->host.GetEditorPreferences().SetTechnicalDetails(
                     m_impl->editedMode, visible);
+                // Network cost follows technical details until chosen.
+                m_impl->RefreshWorkMode();
             });
+        QObject::connect(d.networkCost, &QComboBox::currentIndexChanged, this, [this](int)
+        {
+            (void)m_impl->host.GetEditorPreferences().SetNetworkCost(
+                m_impl->editedMode, m_impl->networkCost->currentData().toString().toStdString());
+        });
         QObject::connect(resetMode, &QPushButton::clicked, this, [this]
         {
             m_impl->host.GetEditorPreferences().ResetMode(m_impl->editedMode);

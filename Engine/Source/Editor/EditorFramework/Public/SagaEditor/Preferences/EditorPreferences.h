@@ -25,6 +25,9 @@ struct WorkModePreferences
     std::string codeBoxView;                ///< "", "blocks", "split" or "code".
     std::optional<bool> technicalDetails;   ///< Show advanced tool buttons.
     std::optional<std::vector<std::string>> toolbarCommands;
+    /// When Play shows what each object sends over the network: "", "off",
+    /// "expensive" (only where it is expensive) or "always".
+    std::string networkCost;
 };
 
 /// A mode's presentation after personal preferences are applied.
@@ -37,6 +40,10 @@ struct EffectiveWorkModePresentation
     /// How behavior blocks are drawn: "" follows the editor theme, or
     /// "swiss", "code" or "puzzle". The same in every mode.
     std::string blockLook;
+    /// "off", "expensive" or "always". Follows technical details unless the
+    /// person chose: with them every sending object shows its cost, without
+    /// them only the expensive ones do.
+    std::string networkCost;
 };
 
 class EditorPreferencesService
@@ -68,6 +75,8 @@ public:
                                            std::optional<bool> visible);
     [[nodiscard]] bool SetToolbarCommands(const std::string& modeId,
         std::optional<std::vector<std::string>> commands);
+    /// "" follows the mode; otherwise "off", "expensive" or "always".
+    [[nodiscard]] bool SetNetworkCost(const std::string& modeId, const std::string& when);
     void ResetMode(const std::string& modeId);
     void ResetAll(const std::vector<EditorWorkMode>& modes);
 
@@ -78,6 +87,7 @@ public:
     /// The name a toolbar command shows; the id itself when it has none.
     [[nodiscard]] static std::string ToolbarCommandLabel(const std::string& commandId);
     [[nodiscard]] static bool IsCodeBoxView(const std::string& view);
+    [[nodiscard]] static bool IsNetworkCost(const std::string& when);
 
     void SetOnChanged(Changed changed);
 

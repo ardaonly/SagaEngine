@@ -375,6 +375,12 @@ bool RuntimeNetSession::SendBytes(std::uint32_t to, std::uint16_t channel,
     return SendMessage(to, channel, bytes, reliable);
 }
 
+bool RuntimeNetSession::SendBytesFrom(const Scripting::ScriptNetSender& sender, std::uint32_t to,
+    std::uint16_t channel, std::span<const std::uint8_t> bytes, bool reliable)
+{
+    return SendMessage(to, channel, bytes, reliable, sender);
+}
+
 bool RuntimeNetSession::NextEvent(Scripting::ScriptNetEvent& event)
 {
     // Joins and leaves first, so a player is known before their messages.
@@ -447,6 +453,7 @@ void RuntimeNetSession::EndFrame(std::uint32_t nowMs, double frameSeconds)
         if (nowMs - lastSendMs_ >= interval)
         {
             lastSendMs_ = nowMs;
+            ++costRound_;
             for (auto& peer : peers_)
             {
                 ServerSendWorld(peer);
@@ -463,6 +470,7 @@ void RuntimeNetSession::EndFrame(std::uint32_t nowMs, double frameSeconds)
     events_.clear();
     session_->Poll(nowMs, events_);
     for (auto& event : events_) HandleSessionEvent(event);
+    if (cost_) cost_->Tick(nowMs, PlayerCount(), WireBytesSent());
 }
 
 void RuntimeNetSession::HandleSessionEvent(Net::GameSessionEvent& event)
@@ -528,22 +536,74 @@ void RuntimeNetSession::HandleSessionEvent(Net::GameSessionEvent& event)
 // ─── Game messages ──────────────────────────────────────────────────────────
 
 bool RuntimeNetSession::SendMessage(NetPeerId to, std::uint16_t channel,
-                                    std::span<const std::uint8_t> bytes, bool reliable)
+                                    std::span<const std::uint8_t> bytes, bool reliable,
+                                    const Scripting::ScriptNetSender& sender)
 {
     if (!session_ || ended_ || channel >= kUserChannels || bytes.size() > kMessageBudget)
         return false;
     const auto wire = static_cast<std::uint16_t>(kGameChannelBase + channel);
+    // Channels 0 and 1 carry com.saga.net's RPCs and [Sync] values.
+    const auto count = [&](std::uint32_t recipients)
+    {
+        if (!cost_) return;
+        const auto kind = channel == 0 ? RuntimeNetCostKind::Rpc
+            : channel == 1 ? RuntimeNetCostKind::Sync : RuntimeNetCostKind::Message;
+        const std::string detail = kind == RuntimeNetCostKind::Message
+            ? "channel " + std::to_string(channel) : std::string();
+        CountCost(kind, IndexOf(sender.entity), sender.behavior, detail, bytes.size(), recipients);
+    };
     bool sent = false;
     if (IsServer() && to == kNetEveryone)
     {
         session_->Broadcast(wire, bytes, reliable);
         sent = true;
+        count(PlayerCount());
     }
-    else if (IsServer()) sent = session_->Send(to, wire, bytes, reliable);
-    else if (to == 0) sent = session_->Send(Net::kServerPeer, wire, bytes, reliable);
+    else
+    {
+        if (IsServer()) sent = session_->Send(to, wire, bytes, reliable);
+        else if (to == 0) sent = session_->Send(Net::kServerPeer, wire, bytes, reliable);
+        if (sent) count(1);
+    }
     if (sent && recordingActive_)
         Observe({0, NetEventKind::Sent, to, 0, channel, static_cast<std::uint32_t>(bytes.size()), reliable});
     return sent;
+}
+
+// ─── Cost ───────────────────────────────────────────────────────────────────
+
+void RuntimeNetSession::MeasureCost(std::filesystem::path reportPath,
+                                    RuntimeNetCostMeter::EntityLookup entities)
+{
+    if (options_.role == RuntimeNetRole::Offline) return;
+    cost_ = std::make_unique<RuntimeNetCostMeter>(std::move(reportPath),
+        IsServer() ? "server" : "player", options_.sendRateHz);
+    cost_->SetEntityLookup(std::move(entities));
+    if (IsClient()) cost_->SetPlayerName(options_.playerName);
+}
+
+void RuntimeNetSession::CountCost(RuntimeNetCostKind kind, std::optional<std::size_t> entity,
+                                  std::string_view behavior, std::string_view detail,
+                                  std::size_t bytes, std::uint32_t recipients,
+                                  std::uint8_t fields, std::uint64_t round)
+{
+    if (cost_) cost_->Count(kind, entity, behavior, detail, bytes, recipients, fields, round);
+}
+
+std::uint64_t RuntimeNetSession::WireBytesSent() const
+{
+    if (!session_) return 0;
+    std::uint64_t total = 0;
+    if (IsServer())
+    {
+        for (const auto peer : session_->Peers())
+            if (const auto stats = session_->Stats(peer)) total += stats->bytesSent;
+    }
+    else if (const auto stats = session_->Stats(Net::kServerPeer))
+    {
+        total = stats->bytesSent;
+    }
+    return total;
 }
 
 // ─── Server ─────────────────────────────────────────────────────────────────
@@ -557,6 +617,7 @@ void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
     you.Put(id);
     you.PutString(name);
     session_->Send(id, kPlayersChannel, you.Bytes(), true);
+    CountCost(RuntimeNetCostKind::Players, std::nullopt, {}, {}, you.Size(), 1);
     for (const auto& player : players_)
     {
         Writer existing;
@@ -564,6 +625,7 @@ void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
         existing.Put(player.id);
         existing.PutString(player.name);
         session_->Send(id, kPlayersChannel, existing.Bytes(), true);
+        CountCost(RuntimeNetCostKind::Players, std::nullopt, {}, {}, existing.Size(), 1);
     }
     players_.push_back({id, name});
     Writer joined;
@@ -571,12 +633,14 @@ void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
     joined.Put(id);
     joined.PutString(name);
     session_->Broadcast(kPlayersChannel, joined.Bytes(), true);
+    CountCost(RuntimeNetCostKind::Players, std::nullopt, {}, {}, joined.Size(), PlayerCount());
 
     PeerState peer;
     peer.id = id;
     peer.sent.resize(entityCount_);
     peers_.push_back(std::move(peer));
     // The full world and every owner, before anything else changes.
+    ++costRound_;
     ServerSendWorld(peers_.back());
     ServerSendState(peers_.back());
     for (std::size_t index = 0; index < entityCount_; ++index)
@@ -606,6 +670,7 @@ void RuntimeNetSession::ServerPeerLeft(NetPeerId id, const std::string& name)
     left.Put(id);
     left.PutString(name);
     session_->Broadcast(kPlayersChannel, left.Bytes(), true);
+    CountCost(RuntimeNetCostKind::Players, std::nullopt, {}, {}, left.Size(), PlayerCount());
     playerEvents_.push_back({false, {id, name}});
     Observe({0, NetEventKind::Left, id});
 }
@@ -640,6 +705,8 @@ void RuntimeNetSession::ServerSendOwner(std::size_t index, NetPeerId to)
     writer.Put(owned_[index].epoch);
     if (to == kNetEveryone) session_->Broadcast(kOwnerChannel, writer.Bytes(), true);
     else session_->Send(to, kOwnerChannel, writer.Bytes(), true);
+    CountCost(RuntimeNetCostKind::Owner, index, {}, {}, writer.Size(),
+              to == kNetEveryone ? PlayerCount() : 1);
 }
 
 void RuntimeNetSession::ServerSendWorld(PeerState& peer)
@@ -672,6 +739,7 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
             if (fields == 0) continue;
         }
         if (writer.Size() + 64 > kMessageBudget) flush();
+        const auto before = writer.Size();
         writer.Put(static_cast<std::uint16_t>(index));
         writer.Put(fields);
         if (fields & kFieldFlags)
@@ -680,6 +748,9 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
         if (fields & kFieldRotation) writer.Put(now.rotation);
         if (fields & kFieldScale) writer.Put(now.scale);
         if (fields & kFieldColor) writer.Put(now.color);
+        CountCost(RuntimeNetCostKind::World, index, {},
+                  owners_[index] != 0 ? kNetCostPlayerOwned : std::string_view{},
+                  writer.Size() - before, 1, fields, costRound_);
         sent = now;
     }
     flush();
@@ -702,6 +773,7 @@ void RuntimeNetSession::ServerSendState(PeerState& peer)
         if (const auto* text = std::get_if<std::string>(&item.value)) size += 2 + text->size();
         if (size > kMessageBudget) continue; // A value too large for one message stays local.
         if (writer.Size() + size > kMessageBudget) flush();
+        const auto before = writer.Size();
         writer.Put(item.entity);
         writer.PutString(item.behavior);
         writer.PutString(item.key);
@@ -713,6 +785,9 @@ void RuntimeNetSession::ServerSendState(PeerState& peer)
             else if constexpr (std::is_same_v<T, double>) { writer.Put(kDouble); writer.Put(value); }
             else { writer.Put(kString); writer.PutString(value); }
         }, item.value);
+        CountCost(RuntimeNetCostKind::Shared,
+                  IndexOf(Scripting::ScriptEntityHandle{item.entity}), item.behavior, item.key,
+                  writer.Size() - before, 1, 0, costRound_);
         peer.stateRevision = std::max(peer.stateRevision, item.revision);
     }
     flush();
@@ -974,6 +1049,7 @@ void RuntimeNetSession::ClientSendMoves(std::uint32_t nowMs)
     std::vector<std::uint8_t> bytes = writer.Bytes();
     bytes.insert(bytes.end(), body.Bytes().begin(), body.Bytes().end());
     session_->Send(Net::kServerPeer, kMovesChannel, bytes, false);
+    CountCost(RuntimeNetCostKind::Moves, std::nullopt, {}, "your character", bytes.size(), 1);
     lastMoveSendMs_ = nowMs;
 }
 

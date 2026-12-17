@@ -47,6 +47,10 @@ struct RuntimeNetOptions
     std::string outputTag;
     /// Optional local recording for this process only.
     std::filesystem::path recording;
+    /// Measure what each object and behavior sends and write it, once a
+    /// second, beside the result as net-cost.json (net-cost.<tag>.json for a
+    /// player) for the editor to show. Off for a shipped game.
+    bool measureCost = false;
 };
 
 } // namespace SagaRuntimeApp

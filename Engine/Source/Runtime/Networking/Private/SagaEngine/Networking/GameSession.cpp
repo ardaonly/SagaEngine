@@ -170,6 +170,7 @@ struct GameSession::Impl
         std::deque<Packet> waiting; ///< Reliable messages the send window had no room for.
         std::uint32_t lastHeardMs = 0;
         std::uint32_t lastSentMs = 0;
+        std::uint64_t wireBytes = 0; ///< Every datagram byte sent to this peer, resends included.
         bool lost = false;
     };
 
@@ -217,6 +218,14 @@ struct GameSession::Impl
         socket->SendTo(to, bytes);
     }
 
+    void RawToPeer(Peer& peer, const Packet& packet)
+    {
+        const auto bytes = packet.GetSerializedData();
+        socket->SendTo(peer.address, bytes);
+        peer.wireBytes += bytes.size();
+        peer.lastSentMs = nowMs;
+    }
+
     void Emit(GameSessionEvent event)
     {
         if (events) events->push_back(std::move(event));
@@ -228,15 +237,9 @@ struct GameSession::Impl
             peer.waiting.pop_front();
         peer.channel->Update(nowMs);
         for (const auto& packet : peer.channel->GetPacketsToSend())
-        {
-            Raw(peer.address, packet);
-            peer.lastSentMs = nowMs;
-        }
+            RawToPeer(peer, packet);
         if (nowMs - peer.lastSentMs >= config.keepAliveMs)
-        {
-            Raw(peer.address, Packet(PacketType::KeepAlive));
-            peer.lastSentMs = nowMs;
-        }
+            RawToPeer(peer, Packet(PacketType::KeepAlive));
     }
 
     bool SendTo(Peer& peer, std::uint16_t channel, std::span<const std::uint8_t> bytes,
@@ -249,8 +252,7 @@ struct GameSession::Impl
                 peer.waiting.push_back(std::move(packet));
             return true;
         }
-        Raw(peer.address, MessagePacket(PacketType::Custom, channel, bytes));
-        peer.lastSentMs = nowMs;
+        RawToPeer(peer, MessagePacket(PacketType::Custom, channel, bytes));
         return true;
     }
 
@@ -618,7 +620,7 @@ std::optional<GameSessionPeerStats> GameSession::Stats(PeerId peer) const
     else if (const auto it = m_Impl->peers.find(peer); it != m_Impl->peers.end()) found = &it->second;
     if (!found || !found->channel) return std::nullopt;
     const auto stats = found->channel->GetStatistics();
-    return GameSessionPeerStats{stats.currentRttMs, stats.packetLossRate, stats.bytesSent,
+    return GameSessionPeerStats{stats.currentRttMs, stats.packetLossRate, found->wireBytes,
                                 stats.bytesReceived};
 }
 

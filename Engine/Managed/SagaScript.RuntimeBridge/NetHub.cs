@@ -157,12 +157,16 @@ internal sealed class NetHub
         return Role == NetRole.Server && host is not null && host.NetSetOwner(entity, player);
     }
 
-    public bool Send(uint to, int channel, ReadOnlySpan<byte> bytes, bool reliable)
+    /// <summary>
+    /// Sends through the sending behavior's own context when it is known, so the
+    /// runtime can count the bytes against that behavior (the editor's network cost).
+    /// </summary>
+    public bool Send(uint to, int channel, ReadOnlySpan<byte> bytes, bool reliable, SagaScript? from = null)
     {
         EnsureInfo();
         if (Role == NetRole.Offline || host is null || bytes.Length > ScriptNet.MaxMessageBytes) return false;
         if (Role == NetRole.Client && to != ScriptNet.Server) return false;
-        return host.NetSend(to, channel, bytes, reliable);
+        return (from?.Context.Host ?? host).NetSend(to, channel, bytes, reliable);
     }
 
     public void Listen(SagaScript script, int channel, Action<NetReader> handler)
@@ -260,7 +264,8 @@ internal sealed class NetHub
         if (state.LastSent is not null && payload.SequenceEqual(new ReadOnlySpan<byte>(state.LastSent))) return;
         state.LastSent = payload.ToArray();
         state.SentAt = now;
-        Send(Role == NetRole.Server ? ScriptNet.Everyone : ScriptNet.Server, SyncChannel, writer.Bytes, true);
+        Send(Role == NetRole.Server ? ScriptNet.Everyone : ScriptNet.Server, SyncChannel, writer.Bytes, true,
+            script);
     }
 
     private void EnsureInfo()
@@ -410,7 +415,7 @@ internal sealed class NetHub
         writer.Write(caller);
         for (var index = 0; index < args.Length; ++index)
             NetValues.Write(writer, info.Parameters[index], args[index]);
-        if (!Send(to, RpcChannel, writer.Bytes, info.Reliable))
+        if (!Send(to, RpcChannel, writer.Bytes, info.Reliable, behavior))
             Log(ScriptLogLevel.Warn, $"{behavior.GetType().Name}.{info.Name} could not be sent.");
     }
 
@@ -460,17 +465,18 @@ internal sealed class NetHub
         case RpcTarget.Owner:
             var owner = OwnerOf(entity);
             if (owner == 0) Invoke(script, info, args, callerPlayer);
-            else Forward(owner, info, entity, typeName, from, bytes.AsSpan(argumentsStart));
+            else Forward(script, owner, info, entity, typeName, from, bytes.AsSpan(argumentsStart));
             break;
         default:
             Invoke(script, info, args, callerPlayer);
             foreach (var player in players)
-                if (player.Id != from) Forward(player.Id, info, entity, typeName, from, bytes.AsSpan(argumentsStart));
+                if (player.Id != from)
+                    Forward(script, player.Id, info, entity, typeName, from, bytes.AsSpan(argumentsStart));
             break;
         }
     }
 
-    private void Forward(uint to, RpcMethod info, long entity, string typeName, uint caller,
+    private void Forward(SagaScript script, uint to, RpcMethod info, long entity, string typeName, uint caller,
         ReadOnlySpan<byte> arguments)
     {
         writer.Clear();
@@ -480,7 +486,7 @@ internal sealed class NetHub
         writer.Write(info.Name);
         writer.Write(caller);
         writer.WriteRaw(arguments);
-        Send(to, RpcChannel, writer.Bytes, info.Reliable);
+        Send(to, RpcChannel, writer.Bytes, info.Reliable, script);
     }
 
     private void Invoke(SagaScript script, RpcMethod info, object?[] args, Player? caller)
@@ -523,7 +529,7 @@ internal sealed class NetHub
             ApplySync(script, reader);
             relayedSync[(entity, typeName)] = bytes;
             foreach (var player in players)
-                if (player.Id != from) Send(player.Id, SyncChannel, bytes, true);
+                if (player.Id != from) Send(player.Id, SyncChannel, bytes, true, script);
             return;
         }
         if (IsAuthority(script)) return;
@@ -555,9 +561,10 @@ internal sealed class NetHub
             writer.Clear();
             WriteSyncHeader(writer, script);
             writer.WriteRaw(state.LastSent);
-            Send(player, SyncChannel, writer.Bytes, true);
+            Send(player, SyncChannel, writer.Bytes, true, script);
         }
-        foreach (var bytes in relayedSync.Values) Send(player, SyncChannel, bytes, true);
+        foreach (var (key, bytes) in relayedSync)
+            Send(player, SyncChannel, bytes, true, byEntityType.GetValueOrDefault(key));
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────────

@@ -1226,12 +1226,19 @@ TEST(RuntimeProcessControllerTests, ServerPlayOpensTwoPlayerWindowsThatJoinIt)
     EXPECT_NE(std::find(server.begin(), server.end(), "--headless"), server.end());
     EXPECT_TRUE(HasPair(server, "--net-server", "27123"));
     EXPECT_TRUE(HasPair(server, "--net-max-players", "2"));
+    // Every process measures what it sends, for the editor to show.
+    EXPECT_NE(std::find(server.begin(), server.end(), "--net-cost"), server.end());
+    ASSERT_EQ(running.networkCostPaths.size(), 3U);
+    EXPECT_EQ(running.networkCostPaths[0].filename(), "net-cost.json");
+    EXPECT_EQ(running.networkCostPaths[2].filename(), "net-cost.player-2.json");
+    EXPECT_EQ(running.networkCostPaths[0].parent_path(), running.resultPath.parent_path());
     for (const std::string index : {"1", "2"})
     {
         const auto player = RecordedArguments(root / ("net-record.player-" + index + ".args"));
         EXPECT_TRUE(HasPair(player, "--net-join", "127.0.0.1:27123")) << index;
         EXPECT_TRUE(HasPair(player, "--player-name", "Player " + index)) << index;
         EXPECT_TRUE(HasPair(player, "--net-output-tag", "player-" + index)) << index;
+        EXPECT_NE(std::find(player.begin(), player.end(), "--net-cost"), player.end()) << index;
         EXPECT_EQ(std::find(player.begin(), player.end(), "--headless"), player.end()) << index;
     }
 }

@@ -26,6 +26,7 @@
 
 #pragma once
 
+#include "RuntimeNetCost.h"
 #include "RuntimeNetOptions.h"
 #include "RuntimeStateStore.h"
 
@@ -36,10 +37,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace SagaEngine::Scripting { class WorldStateScriptWorld; }
@@ -137,8 +140,18 @@ public:
     /// Server: to one player or kNetEveryone. Client: to the server only (0).
     /// channel < kUserChannels; at most 1100 bytes.
     bool SendMessage(NetPeerId to, std::uint16_t channel, std::span<const std::uint8_t> bytes,
-                     bool reliable);
+                     bool reliable, const SagaEngine::Scripting::ScriptNetSender& sender = {});
     [[nodiscard]] std::vector<RuntimeNetMessage> TakeMessages();
+
+    // ── What it costs ───────────────────────────────────────────────────
+
+    /// Measures what each object, shared value and behavior sends and, once
+    /// a second, writes the report to reportPath (see RuntimeNetCost.h).
+    /// entities names each entity by index. An empty path measures without
+    /// writing. Does nothing Offline.
+    void MeasureCost(std::filesystem::path reportPath, RuntimeNetCostMeter::EntityLookup entities);
+    /// The meter, or null when cost is not measured.
+    [[nodiscard]] const RuntimeNetCostMeter* Cost() const noexcept { return cost_.get(); }
 
     /// Round trip to the server (client) or to a player (server), in ms.
     [[nodiscard]] float RoundTripMs(NetPeerId peer = 0) const override;
@@ -162,6 +175,10 @@ public:
                                 std::uint32_t player) override;
     [[nodiscard]] bool SendBytes(std::uint32_t to, std::uint16_t channel,
         std::span<const std::uint8_t> bytes, bool reliable) override;
+    /// Same, counted against the behavior that sent it.
+    [[nodiscard]] bool SendBytesFrom(const SagaEngine::Scripting::ScriptNetSender& sender,
+        std::uint32_t to, std::uint16_t channel, std::span<const std::uint8_t> bytes,
+        bool reliable) override;
     [[nodiscard]] bool NextEvent(SagaEngine::Scripting::ScriptNetEvent& event) override;
 
 private:
@@ -231,6 +248,15 @@ private:
     std::uint32_t interval_ = 1;
     bool recordingActive_ = false;
 
+    // Cost
+    void CountCost(RuntimeNetCostKind kind, std::optional<std::size_t> entity,
+                   std::string_view behavior, std::string_view detail, std::size_t bytes,
+                   std::uint32_t recipients, std::uint8_t fields = 0, std::uint64_t round = 0);
+    [[nodiscard]] std::uint32_t PlayerCount() const noexcept
+    { return static_cast<std::uint32_t>(players_.size()); }
+    /// Bytes the socket sent so far, headers and resends included.
+    [[nodiscard]] std::uint64_t WireBytesSent() const;
+
     RuntimeNetOptions options_;
     SagaEngine::Scripting::ISagaScriptWorld& world_;
     std::size_t entityCount_;
@@ -254,6 +280,8 @@ private:
     std::uint32_t lastSendMs_ = 0;
     std::uint32_t lastMoveSendMs_ = 0;
     std::uint32_t moveSequence_ = 0;
+    std::unique_ptr<RuntimeNetCostMeter> cost_;
+    std::uint64_t costRound_ = 0; ///< One pass of sending the world to every player.
 };
 
 } // namespace SagaRuntimeApp

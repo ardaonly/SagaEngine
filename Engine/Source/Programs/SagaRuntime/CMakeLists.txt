@@ -16,6 +16,8 @@ saga_add_program(SagaRuntime
         Private/RuntimeHost.h
         Private/RuntimeLaunchSession.cpp
         Private/RuntimeLaunchSession.h
+        Private/RuntimeNetCost.cpp
+        Private/RuntimeNetCost.h
         Private/RuntimeNetOptions.h
         Private/RuntimeNetSession.cpp
         Private/RuntimeNetSession.h

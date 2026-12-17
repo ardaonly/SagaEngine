@@ -7,6 +7,7 @@
 
 #include "SagaEditor/Panels/HierarchyPanel.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/Play/NetworkCost.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
@@ -18,6 +19,7 @@
 
 #include <QAction>
 #include <QDropEvent>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QHBoxLayout>
@@ -36,12 +38,17 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 namespace SagaEditor
 {
 namespace
 {
 constexpr int kIconRole = Qt::UserRole + 2;
+/// The network list keeps the scene id of the object a row is about.
+constexpr int kCostEntityRole = Qt::UserRole + 3;
+/// At most this many senders are listed under the tree; the rest are small.
+constexpr int kMaxCostRows = 40;
 
 /// The Saga 16 object icon for an entity: its most telling component, so
 /// a creator sees a camera, a light or a script at a glance.
@@ -123,6 +130,18 @@ struct HierarchyPanel::Impl
     SceneDocument::ChangeSubscription sceneSubscription = SceneDocument::InvalidChangeSubscription;
     bool synchronizing = false;
 
+    // What each object sends while a server Play runs, measured by the game.
+    QWidget* networkBox = nullptr;
+    QLabel* networkSummary = nullptr;
+    QToolButton* networkMore = nullptr;
+    QTreeWidget* networkList = nullptr;
+    QTimer* networkTimer = nullptr;
+    std::function<HierarchyNetworkCostSource()> networkSource;
+    NetworkCostVisibility networkVisibility = NetworkCostVisibility::Expensive;
+    std::optional<NetworkCostView> networkCost;
+    bool networkPlaying = false;
+    std::string networkSession;
+
     Impl()
     {
         widget = new QWidget();
@@ -150,6 +169,12 @@ struct HierarchyPanel::Impl
         tree = new EntityTree(widget);
         tree->setObjectName("SagaHierarchyTree");
         tree->setHeaderHidden(true);
+        // The second column is the network cost during Play, hidden otherwise.
+        tree->setColumnCount(2);
+        tree->header()->setStretchLastSection(false);
+        tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        tree->setColumnHidden(1, true);
         tree->setUniformRowHeights(true);
         tree->setIconSize(QSize(16, 16));
         tree->setDragDropMode(QAbstractItemView::InternalMove);
@@ -170,6 +195,7 @@ struct HierarchyPanel::Impl
         notice->setWordWrap(true);
         notice->setVisible(false);
         layout->addWidget(notice);
+        BuildNetworkBox(layout);
 
         // Shortcuts work while the tree has focus, so they never fight text fields.
         const auto addAction = [this](const char* name, const char* text, QKeySequence key)
@@ -229,7 +255,8 @@ struct HierarchyPanel::Impl
             menu.exec(tree->viewport()->mapToGlobal(at));
         });
         // Category colors differ between the light and dark theme.
-        BindThemedIcon(tree, [this](const QIcon&) { RefreshIcons(); }, EditorIcon::Part);
+        BindThemedIcon(tree, [this](const QIcon&) { RefreshIcons(); ApplyNetworkCost(); },
+                       EditorIcon::Part);
 
         QObject::connect(searchBox, &QLineEdit::textChanged,
             [this](const QString& text)
@@ -345,6 +372,163 @@ struct HierarchyPanel::Impl
         }
         tree->expandAll();
         RefreshIcons();
+        ApplyNetworkCost();
+    }
+
+    // ── Network cost ────────────────────────────────────────────────────────
+
+    /// A line under the tree with the total and the warnings, and behind
+    /// "Show more" every sender with what it sends and what to do about it.
+    void BuildNetworkBox(QVBoxLayout* layout)
+    {
+        networkBox = new QWidget(widget);
+        networkBox->setObjectName(QStringLiteral("SagaHierarchyNetwork"));
+        auto* column = new QVBoxLayout(networkBox);
+        column->setContentsMargins(0, 4, 0, 0);
+        column->setSpacing(4);
+        auto* row = new QHBoxLayout();
+        row->setContentsMargins(0, 0, 0, 0);
+        networkSummary = new QLabel(networkBox);
+        networkSummary->setObjectName(QStringLiteral("SagaHierarchyNetworkSummary"));
+        networkSummary->setWordWrap(true);
+        SetStyleRole(networkSummary, "muted");
+        row->addWidget(networkSummary, 1);
+        networkMore = new QToolButton(networkBox);
+        networkMore->setObjectName(QStringLiteral("SagaHierarchyNetworkMore"));
+        networkMore->setCheckable(true);
+        networkMore->setText(QStringLiteral("Show more"));
+        networkMore->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        row->addWidget(networkMore, 0, Qt::AlignTop);
+        column->addLayout(row);
+        networkList = new QTreeWidget(networkBox);
+        networkList->setObjectName(QStringLiteral("SagaHierarchyNetworkList"));
+        networkList->setColumnCount(2);
+        networkList->setHeaderHidden(true);
+        networkList->setRootIsDecorated(true);
+        networkList->setWordWrap(true);
+        networkList->header()->setStretchLastSection(false);
+        networkList->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        networkList->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        networkList->setVisible(false);
+        column->addWidget(networkList);
+        networkBox->setVisible(false);
+        layout->addWidget(networkBox);
+
+        QObject::connect(networkMore, &QToolButton::toggled, [this](bool open)
+        {
+            networkMore->setText(open ? QStringLiteral("Show less") : QStringLiteral("Show more"));
+            networkList->setVisible(open);
+        });
+        // A row about an object selects it in the tree.
+        QObject::connect(networkList, &QTreeWidget::itemClicked, [this](QTreeWidgetItem* item, int)
+        {
+            while (item && !item->data(0, kCostEntityRole).isValid()) item = item->parent();
+            if (!item) return;
+            const auto id = item->data(0, kCostEntityRole).toString().toStdString();
+            if (!id.empty()) Select(id);
+        });
+
+        networkTimer = new QTimer(widget);
+        networkTimer->setInterval(1000);
+        QObject::connect(networkTimer, &QTimer::timeout, [this] { ReadNetworkCostNow(); });
+        networkTimer->start();
+    }
+
+    void ReadNetworkCostNow()
+    {
+        if (!networkSource || networkVisibility == NetworkCostVisibility::Off) return;
+        const HierarchyNetworkCostSource source = networkSource();
+        if (source.playSessionId != networkSession)
+        {
+            // A new Play starts with nothing measured yet.
+            networkSession = source.playSessionId;
+            networkCost.reset();
+        }
+        bool changed = networkPlaying != source.playing;
+        networkPlaying = source.playing;
+        if (source.playing && !source.reports.empty())
+        {
+            auto view = ReadNetworkCost(source.reports);
+            if (view.measured)
+            {
+                networkCost = std::move(view);
+                changed = true;
+            }
+        }
+        if (changed) ApplyNetworkCost();
+    }
+
+    /// Writes the cost beside each object and fills the list under the tree.
+    void ApplyNetworkCost()
+    {
+        if (!tree || !networkBox) return;
+        const bool show = networkCost && networkCost->measured &&
+            networkVisibility != NetworkCostVisibility::Off;
+        const bool everySender = networkVisibility == NetworkCostVisibility::Always;
+        const QIcon warning = show ? MakeEditorIcon(EditorIcon::Warning) : QIcon();
+        bool anyCost = false;
+        const auto items = tree->findItems("*", Qt::MatchWildcard | Qt::MatchRecursive);
+        for (auto* item : items)
+        {
+            item->setText(1, {});
+            item->setIcon(1, {});
+            item->setToolTip(0, {});
+            item->setToolTip(1, {});
+            if (!show) continue;
+            const auto found = networkCost->byEntity.find(
+                item->data(0, Qt::UserRole + 1).toString().toStdString());
+            if (found == networkCost->byEntity.end()) continue;
+            const NetworkCostEntity& cost = found->second;
+            if (!everySender && !cost.expensive) continue;
+            anyCost = true;
+            item->setText(1, QString::fromStdString(cost.summary));
+            const QString tip = cost.expensive
+                ? QString::fromStdString(cost.warning)
+                : QStringLiteral("Sends %1 over the network.").arg(QString::fromStdString(cost.summary));
+            item->setToolTip(0, tip);
+            item->setToolTip(1, tip);
+            if (cost.expensive) item->setIcon(1, warning);
+        }
+        tree->setColumnHidden(1, !anyCost);
+
+        const bool boxVisible = show && (everySender || networkCost->warnings > 0);
+        networkBox->setVisible(boxVisible);
+        networkList->clear();
+        if (!boxVisible) return;
+
+        QString summary = QStringLiteral("%1: %2 in all")
+            .arg(networkPlaying ? QStringLiteral("Network now")
+                                : QStringLiteral("Network in the last Play"),
+                 QString::fromStdString(FormatBytesPerSecond(networkCost->totalBytesPerSecond)));
+        if (networkCost->warnings == 1) summary += QStringLiteral(", 1 thing to look at");
+        else if (networkCost->warnings > 1)
+            summary += QStringLiteral(", %1 things to look at").arg(networkCost->warnings);
+        summary += QStringLiteral(".");
+        networkSummary->setText(summary);
+
+        int rows = 0;
+        for (const NetworkCostItem& cost : networkCost->items)
+        {
+            if (!everySender && !cost.expensive) continue;
+            if (rows++ >= kMaxCostRows) break;
+            const QString name = QString::fromStdString(cost.name.empty() ? cost.sender : cost.name);
+            auto* row = new QTreeWidgetItem(QStringList{
+                QStringLiteral("%1 \u00b7 %2").arg(name, QString::fromStdString(cost.what)),
+                QString::fromStdString(cost.summary)});
+            row->setData(0, kCostEntityRole, QString::fromStdString(cost.entityId));
+            row->setToolTip(0, QStringLiteral("Sent by %1").arg(QString::fromStdString(cost.sender)));
+            if (cost.expensive)
+            {
+                row->setIcon(0, warning);
+                auto* why = new QTreeWidgetItem(QStringList{QString::fromStdString(cost.warning)});
+                row->addChild(why);
+                for (const std::string& suggestion : cost.suggestions)
+                    row->addChild(new QTreeWidgetItem(QStringList{
+                        QStringLiteral("Try: %1").arg(QString::fromStdString(suggestion))}));
+            }
+            networkList->addTopLevelItem(row);
+            if (cost.expensive) row->setExpanded(true);
+        }
     }
 
     void RefreshIcons()
@@ -420,14 +604,26 @@ HierarchyPanel::HierarchyPanel()
     : m_impl(std::make_unique<Impl>())
 {}
 
-HierarchyPanel::~HierarchyPanel() { m_impl->DetachSelection(); m_impl->DetachWorkspace(); }
+HierarchyPanel::~HierarchyPanel()
+{
+    m_impl->networkTimer->stop();
+    m_impl->networkSource = {};
+    m_impl->DetachSelection();
+    m_impl->DetachWorkspace();
+}
 
 PanelId     HierarchyPanel::GetPanelId()      const { return "saga.panel.hierarchy"; }
 std::string HierarchyPanel::GetTitle()        const { return "Hierarchy"; }
 QWidget*    HierarchyPanel::Widget() const noexcept { return m_impl->widget; }
 
 void HierarchyPanel::OnInit()     { m_impl->Populate(); }
-void HierarchyPanel::OnShutdown() { m_impl->DetachSelection(); m_impl->DetachWorkspace(); }
+void HierarchyPanel::OnShutdown()
+{
+    m_impl->DetachSelection();
+    m_impl->DetachWorkspace();
+    m_impl->networkTimer->stop();
+    m_impl->networkSource = {};
+}
 
 void HierarchyPanel::SetSelectionManager(SelectionManager* mgr)
 {
@@ -456,6 +652,25 @@ void HierarchyPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace)
             [impl = m_impl.get()] { impl->RefreshWorkspace(); });
     }
     m_impl->RefreshWorkspace();
+}
+
+void HierarchyPanel::SetNetworkCostSource(std::function<HierarchyNetworkCostSource()> source)
+{
+    m_impl->networkSource = std::move(source);
+}
+
+void HierarchyPanel::SetNetworkCostVisibility(NetworkCostVisibility visibility)
+{
+    if (m_impl->networkVisibility == visibility) return;
+    m_impl->networkVisibility = visibility;
+    m_impl->ApplyNetworkCost();
+}
+
+void HierarchyPanel::ShowNetworkCost(const NetworkCostView& view, bool playing)
+{
+    m_impl->networkCost = view;
+    m_impl->networkPlaying = playing;
+    m_impl->ApplyNetworkCost();
 }
 
 } // namespace SagaEditor

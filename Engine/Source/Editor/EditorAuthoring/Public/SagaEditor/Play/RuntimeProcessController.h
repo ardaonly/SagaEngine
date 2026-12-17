@@ -58,6 +58,10 @@ struct RuntimeProcessSnapshot
     std::uint16_t networkPort = 0;
     /// Player windows opened so far for a server Play.
     std::uint32_t playersJoined = 0;
+    /// For a server Play: where the server and each player window write,
+    /// once a second, what each object and behavior sends (net-cost*.json).
+    /// A file appears after the first second of play.
+    std::vector<std::filesystem::path> networkCostPaths;
     ToolProcessShutdownClassification shutdownClassification =
         ToolProcessShutdownClassification::None;
     std::optional<SagaRuntime::Play::RuntimeResultV1> runtimeResult;

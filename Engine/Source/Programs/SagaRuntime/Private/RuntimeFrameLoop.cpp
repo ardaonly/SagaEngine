@@ -167,6 +167,18 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     }
     if (!net.Ready())
         return fail({"Runtime.Net.JoinRefused", *net.Ended(), "NetworkFailure", false});
+    if (netOptions.measureCost)
+    {
+        // The editor shows what each object and behavior sends while it plays.
+        // Objects the game spawns are added to the definitions as they appear.
+        net.MeasureCost(RuntimeNetCostMeter::ReportPathFor(envelope.resultPath, netOptions.outputTag),
+            [&world](std::size_t index) -> std::pair<std::string, std::string>
+            {
+                const auto& definitions = world.Definitions();
+                if (index >= definitions.size()) return {};
+                return {definitions[index].entityId, definitions[index].name};
+            });
+    }
 
     // Behaviors read the session to decide where they run (com.saga.net).
     RuntimeScriptSession scripts(envelope, artifacts, world, stateStore, inputPort, exitPort,

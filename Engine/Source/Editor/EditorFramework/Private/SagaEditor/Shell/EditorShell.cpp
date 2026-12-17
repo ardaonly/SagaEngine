@@ -21,6 +21,7 @@
 #include "SagaEditor/Workspaces/UserWorkspace.h"
 #include "SagaEditor/Preferences/EditorPreferences.h"
 #include "SagaEditor/Play/PlayProblemReport.h"
+#include "SagaEditor/Play/NetworkCost.h"
 #include "SagaEditor/Play/RuntimeProcessController.h"
 #include "SagaEditor/Standalone/GameExport.h"
 #include "SagaEditor/Standalone/NativeAotCompiler.h"
@@ -561,6 +562,17 @@ void EditorShell::RegisterDefaultPanels()
     hierarchy->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     hierarchy->SetUndoRedoStack(&m_host->GetUndoRedoStack());
     hierarchy->SetSelectionManager(&m_host->GetSelectionManager());
+    // During a server Play the game measures what each object sends.
+    hierarchy->SetNetworkCostSource([this]
+    {
+        HierarchyNetworkCostSource source;
+        if (!m_runtimeProcessController) return source;
+        const auto snapshot = m_runtimeProcessController->Snapshot();
+        source.playing = snapshot.state == RuntimePlayState::Running;
+        source.playSessionId = snapshot.playSessionId;
+        source.reports = snapshot.networkCostPaths;
+        return source;
+    });
     RegisterPanel(std::move(hierarchy), UIDockArea::Left);
     auto viewport = std::make_unique<WorldViewportPanel>();
     viewport->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
@@ -978,6 +990,9 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
         return;
     const EffectiveWorkModePresentation presentation =
         m_host->GetEditorPreferences().Effective(mode);
+    if (auto* hierarchy = dynamic_cast<HierarchyPanel*>(FindPanel("saga.panel.hierarchy")))
+        hierarchy->SetNetworkCostVisibility(ParseNetworkCostVisibility(presentation.networkCost)
+            .value_or(NetworkCostVisibility::Expensive));
     if (auto* codeBox = dynamic_cast<CodeBoxPanel*>(FindPanel("saga.panel.code_box")))
     {
         codeBox->SetWorkModePresentation(presentation.codeBoxView,

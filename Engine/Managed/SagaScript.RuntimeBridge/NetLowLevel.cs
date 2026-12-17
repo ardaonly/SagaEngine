@@ -299,7 +299,7 @@ public sealed class ScriptNet
     public bool Send(uint to, int channel, ReadOnlySpan<byte> bytes, bool reliable = true)
     {
         CheckChannel(channel);
-        return Hub.Send(to, channel, bytes, reliable);
+        return Hub.Send(to, channel, bytes, reliable, owner);
     }
 
     public bool Send(uint to, int channel, NetWriter message, bool reliable = true) =>
