@@ -39,6 +39,9 @@ if(SAGA_ENABLE_JOLT)
         PUBLIC_DEPS SagaEngine
         SOURCES
             Public/SagaEngine/Physics/RigidBodyWorld.h
+            Public/SagaEngine/Physics/ColliderAsset.h
+            Private/SagaEngine/Physics/ColliderAssetInternal.h
+            Private/SagaEngine/Physics/ColliderAsset.cpp
             Public/SagaEngine/Physics/PhysicsDebugDraw.h
             Private/SagaEngine/Physics/PhysicsDebugDraw.cpp
             Public/SagaEngine/Physics/TerrainColliderStream.h
@@ -47,6 +50,9 @@ if(SAGA_ENABLE_JOLT)
             Private/SagaEngine/Physics/RigidBodyContacts.h
             Private/SagaEngine/Physics/RigidBodyContacts.cpp
             Private/SagaEngine/Physics/RigidBodyWorld.cpp
+            Public/SagaEngine/Physics/PhysicsJoint.h
+            Private/SagaEngine/Physics/RigidBodyJoints.h
+            Private/SagaEngine/Physics/RigidBodyJoints.cpp
             Private/SagaEngine/Physics/RigidBodyQueries.h
             Private/SagaEngine/Physics/RigidBodyQueries.cpp
     )
@@ -56,6 +62,8 @@ if(SAGA_ENABLE_JOLT)
         LABELS "unit;runtime;physics"
         SOURCES
             Tests/RigidBodyWorldTests.cpp
+            Tests/ColliderAssetTests.cpp
+            Tests/PhysicsJointTests.cpp
             Tests/CollisionEventTests.cpp
             Tests/RigidBodyQueryTests.cpp
             Tests/PhysicsDebugDrawTests.cpp

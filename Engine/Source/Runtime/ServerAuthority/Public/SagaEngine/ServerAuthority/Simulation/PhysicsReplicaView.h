@@ -36,6 +36,8 @@ public:
     {
         return m_presentation.Sample(id, serverTick);
     }
+    /// Hidden until both expected generations are present in this view.
+    [[nodiscard]] std::optional<ReplicatedJoint> Joint(ECS::EntityId child) const;
     [[nodiscard]] const ECS::WorldState& World() const noexcept { return m_world; }
     [[nodiscard]] std::uint64_t LastTick() const noexcept { return m_pipeline.LastAppliedTick(); }
 

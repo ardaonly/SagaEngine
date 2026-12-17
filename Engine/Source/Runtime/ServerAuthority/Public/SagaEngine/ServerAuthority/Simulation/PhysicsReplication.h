@@ -3,6 +3,8 @@
 
 #include "SagaEngine/Physics/CollisionEvent.h"
 #include "SagaEngine/ECS/Component.h"
+#include "SagaEngine/ECS/Entity.h"
+#include "SagaEngine/Physics/PhysicsJoint.h"
 
 namespace SagaEngine::ServerAuthority::Simulation
 {
@@ -26,6 +28,21 @@ struct ReplicatedMotion
     std::uint32_t teleportSerial{}; // Persistent across skipped updates.
     bool asleep{};
     bool operator==(const ReplicatedMotion&) const = default;
+};
+
+/// Optional incoming link on the child. Persistent broken state survives
+/// skipped snapshots. Neither solver handles nor process-local world IDs travel.
+struct ReplicatedJoint
+{
+    static constexpr ECS::ComponentTypeId kTypeId = 8;
+    ECS::EntityId parent{ECS::INVALID_ENTITY_ID};
+    ECS::EntityVersion parentVersion{};
+    std::uint64_t parentGeneration{}, childGeneration{};
+    Physics::JointKind kind{};
+    bool broken{};
+    float value{}, minimum{}, maximum{};
+    Physics::HingeMotor motor{};
+    bool operator==(const ReplicatedJoint&) const = default;
 };
 
 /// Register on both endpoints before constructing worlds. Does not publish

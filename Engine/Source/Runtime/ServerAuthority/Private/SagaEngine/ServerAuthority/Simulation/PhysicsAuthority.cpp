@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <type_traits>
 #include <stdexcept>
 
 namespace SagaEngine::ServerAuthority::Simulation
@@ -20,7 +21,9 @@ bool Upright(Math::Quat q)
            q.x * q.x + q.z * q.z <= 1e-10f * lengthSq;
 }
 
-bool ValidCharacter(const CharacterConfig& c)
+} // namespace
+
+bool PhysicsAuthority::ValidCharacter(const CharacterConfig& c)
 {
     return std::isfinite(c.radius) && c.radius > 0 &&
            std::isfinite(c.halfHeight) && c.halfHeight >= 0 &&
@@ -32,7 +35,7 @@ bool ValidCharacter(const CharacterConfig& c)
            std::isfinite(c.groundProbe) && c.groundProbe >= 0 && c.filter.layer != 0;
 }
 
-AuthoritativeMovementCoreConfig MovementConfig()
+AuthoritativeMovementCoreConfig PhysicsAuthority::MovementConfig()
 {
     AuthoritativeMovementCoreConfig config;
     config.inputQueue.rejectOutOfOrder = true;
@@ -40,7 +43,6 @@ AuthoritativeMovementCoreConfig MovementConfig()
     config.maxCommandsPerClientPerTick = 1;
     return config;
 }
-} // namespace
 
 PhysicsAuthority::PhysicsAuthority(ECS::WorldState& world, Physics::RigidBodyWorldConfig config,
                                    std::uint64_t completedTick)
@@ -75,6 +77,14 @@ std::optional<PhysicsBinding> PhysicsAuthority::Attach(ECS::EntityHandle entity,
     return AttachBody(entity, desc, owner, nullptr);
 }
 
+std::optional<PhysicsBinding> PhysicsAuthority::AttachAsset(ECS::EntityHandle entity,
+    Physics::RigidBodyDesc desc, const Physics::ColliderAsset& asset, Physics::ColliderVersion expected)
+{
+    if (!asset || asset.Version() != expected) return {};
+    desc.shape.type = expected.type;
+    return AttachBody(entity, desc, 0, nullptr, &asset);
+}
+
 std::optional<PhysicsBinding> PhysicsAuthority::AttachCharacter(
     ECS::EntityHandle entity, ClientId owner, CharacterConfig config)
 {
@@ -97,7 +107,8 @@ std::optional<CharacterState> PhysicsAuthority::Character(PhysicsBinding target)
 }
 
 std::optional<PhysicsBinding> PhysicsAuthority::AttachBody(ECS::EntityHandle entity,
-    Physics::RigidBodyDesc desc, ClientId owner, std::unique_ptr<Rider> rider)
+    Physics::RigidBodyDesc desc, ClientId owner, std::unique_ptr<Rider> rider,
+    const Physics::ColliderAsset* asset)
 {
     if (!m_world.IsValid(entity) || m_world.Parent(entity).IsValid() ||
         m_world.HasComponent<PhysicsMotion>(entity) || m_bodies.contains(entity.id)) return {};
@@ -105,7 +116,7 @@ std::optional<PhysicsBinding> PhysicsAuthority::AttachBody(ECS::EntityHandle ent
     if (!transform || (rider && !Upright(transform->transform.rotation))) return {};
     desc.position = transform->transform.position;
     desc.rotation = transform->transform.rotation;
-    const auto id = m_physics.AddBody(desc);
+    const auto id = asset ? m_physics.AddAsset(desc, *asset, asset->Version()) : m_physics.AddBody(desc);
     if (id == Physics::BodyId::kInvalid) return {};
     if (owner)
     {
@@ -135,11 +146,108 @@ std::optional<PhysicsBinding> PhysicsAuthority::AttachBody(ECS::EntityHandle ent
     return binding;
 }
 
+template<class Desc>
+bool PhysicsAuthority::ConnectImpl(PhysicsBinding parent, PhysicsBinding child, const Desc& desc)
+{
+    const auto* a = Find(parent);
+    const auto* b = Find(child);
+    if (!a || !b || a->rider || b->rider || b->connection ||
+        m_world.HasComponent<ReplicatedJoint>(child.entity)) return false;
+    Physics::JointId id;
+    if constexpr (std::is_same_v<Desc, Physics::DistanceJoint>)
+        id = m_physics.AddDistanceJoint(a->id, b->id, desc);
+    else
+        id = m_physics.AddHingeJoint(a->id, b->id, desc);
+    if (id == Physics::JointId::Invalid) return false;
+    auto& entry = m_bodies.at(child.entity.id);
+    m_bodies.at(parent.entity.id).children.push_back(child);
+    entry.connection = Connection{parent, id, {parent.entity.id, parent.entity.version,
+        parent.generation, child.generation}};
+    PublishJoint(entry);
+    return true;
+}
+
+bool PhysicsAuthority::Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::DistanceJoint& d)
+{
+    return ConnectImpl(parent, child, d);
+}
+
+bool PhysicsAuthority::Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::HingeJoint& d)
+{
+    return ConnectImpl(parent, child, d);
+}
+
+bool PhysicsAuthority::SetHingeMotor(PhysicsBinding child, Physics::HingeMotor motor)
+{
+    const auto* entry = Find(child);
+    return entry && entry->connection && m_physics.SetHingeMotor(entry->connection->id, motor);
+}
+
+std::optional<ReplicatedJoint> PhysicsAuthority::Joint(PhysicsBinding child) const
+{
+    const auto* entry = Find(child);
+    if (!entry || !entry->connection || !Find(entry->connection->parent)) return {};
+    return entry->connection->image;
+}
+
+bool PhysicsAuthority::Disconnect(PhysicsBinding child)
+{
+    const auto it = m_bodies.find(child.entity.id);
+    if (it == m_bodies.end() || it->second.binding != child || !it->second.connection) return false;
+    auto& link = it->second.connection;
+    std::erase(m_bodies.at(link->parent.entity.id).children, child);
+    m_physics.RemoveJoint(link->id);
+    if (m_world.HasComponent<ReplicatedJoint>(child.entity))
+        m_world.RemoveComponent<ReplicatedJoint>(child.entity);
+    link.reset();
+    return true;
+}
+
+void PhysicsAuthority::PublishJoint(Entry& child)
+{
+    auto& link = *child.connection;
+    auto& image = link.image;
+    if (!image.broken)
+    {
+        auto state = m_physics.GetJoint(link.id);
+        if (!state)
+        {
+            for (const auto& event : m_physics.JointBreaks())
+                if (event.id == link.id) { state = event.state; break; }
+            image.broken = true;
+        }
+        if (state)
+        {
+            image.kind = state->kind;
+            image.value = state->value;
+            image.minimum = state->minimum;
+            image.maximum = state->maximum;
+            image.motor = state->motor;
+        }
+    }
+    const auto entity = child.binding.entity;
+    auto* current = m_world.GetComponent<ReplicatedJoint>(entity);
+    const auto* parent = Find(link.parent);
+    if (!child.replicated || !parent || !parent->replicated)
+    {
+        if (current) m_world.RemoveComponent<ReplicatedJoint>(entity);
+        return;
+    }
+    if (!current) m_world.AddComponent<ReplicatedJoint>(entity) = image;
+    else if (*current != image)
+    {
+        *current = image;
+        m_world.MarkModified<ReplicatedJoint>(entity);
+    }
+}
+
 bool PhysicsAuthority::Detach(PhysicsBinding binding)
 {
     const auto it = m_bodies.find(binding.entity.id);
     if (it == m_bodies.end() || it->second.binding != binding) return false;
     const auto& entry = it->second;
+    if (entry.connection) Disconnect(binding);
+    while (!entry.children.empty()) Disconnect(entry.children.back());
     if (entry.owner)
     {
         m_movement.UnregisterActor(entry.owner);
@@ -183,6 +291,7 @@ bool PhysicsAuthority::SetReplicated(PhysicsBinding target, bool enabled)
 {
     if (!Find(target)) return false;
     auto& entry = m_bodies.at(target.entity.id);
+    if (enabled && !Physics::IsPrimitive(entry.shape.type)) return false;
     if (entry.replicated == enabled) return true;
     const auto entity = target.entity;
     if (enabled)
@@ -203,6 +312,8 @@ bool PhysicsAuthority::SetReplicated(PhysicsBinding target, bool enabled)
         m_world.RemoveComponent<ReplicatedBody>(entity);
     }
     entry.replicated = enabled;
+    if (entry.connection) PublishJoint(entry);
+    for (auto child : entry.children) PublishJoint(m_bodies.at(child.entity.id));
     return true;
 }
 
@@ -328,14 +439,28 @@ void PhysicsAuthority::Publish(const Entry& entry)
     }
 }
 
-void PhysicsAuthority::MoveRider(Entry& entry, float dt)
+std::optional<CharacterCheckpoint> PhysicsAuthority::Checkpoint(PhysicsBinding target) const
 {
-    auto& rider = *entry.rider;
+    const auto* entry = Find(target);
+    if (!entry || !entry->rider) return {};
+    const auto& rider = *entry->rider;
+    const auto& state = rider.state;
+    const auto& move = state.move;
+    const auto support = move.grounded ? m_physics.GetBody(move.groundBody) : std::nullopt;
+    return CharacterCheckpoint{target, m_tick, state.lastInputSequence, entry->teleportSerial,
+        move.position, state.velocity, state.inheritedVelocity, rider.vertical,
+        support.has_value(), rider.jumpHeld, rider.firstMove,
+        support && support->type != Physics::BodyType::Static};
+}
+
+void PhysicsAuthority::IntegrateRider(Rider& rider, const Physics::RigidBodyWorld& world,
+    Physics::BodyId self, const Physics::CollisionShape& shape, Math::Vec3 position,
+    Math::Vec3 requested, bool supported, float gravity, float dt)
+{
     const auto& c = rider.config;
     auto& state = rider.state;
-    const auto body = m_physics.GetBody(entry.id).value();
     Gameplay::CharacterMoveSettings settings;
-    settings.self = entry.id;
+    settings.self = self;
     settings.mask = c.filter.mask;
     settings.maxSlopeDegrees = c.maxSlopeDegrees;
     settings.maxStepHeight = c.maxStepHeight;
@@ -343,22 +468,19 @@ void PhysicsAuthority::MoveRider(Entry& entry, float dt)
     settings.groundProbe = c.groundProbe;
     settings.support = state.move.support;
 
-    const bool supported = state.move.grounded &&
-        m_physics.GetBody(state.move.groundBody).has_value();
     // Probe on spawn/teleport as well, so a first-tick jump can be accepted.
     const bool canJump = supported || (rider.jumpRequested && rider.firstMove &&
-        Gameplay::MoveCharacter(m_physics, entry.shape, body.position, {}, settings).grounded);
+        Gameplay::MoveCharacter(world, shape, position, {}, settings).grounded);
     rider.firstMove = false;
     state.jumped = rider.jumpRequested && canJump && c.jumpSpeed > 0;
     rider.jumpRequested = false;
     if (state.jumped) rider.vertical = c.jumpSpeed;
     else if (supported) rider.vertical = 0;
-    else rider.vertical = std::max(-c.maxFallSpeed, rider.vertical + m_gravity * dt);
+    else rider.vertical = std::max(-c.maxFallSpeed, rider.vertical + gravity * dt);
 
-    auto velocity = entry.requested + state.inheritedVelocity;
+    auto velocity = requested + state.inheritedVelocity;
     velocity.y = rider.vertical;
-    entry.requested = {};
-    state.move = Gameplay::MoveCharacter(m_physics, entry.shape, body.position, velocity * dt, settings);
+    state.move = Gameplay::MoveCharacter(world, shape, position, velocity * dt, settings);
     if (state.move.grounded)
     {
         rider.vertical = 0;
@@ -373,7 +495,19 @@ void PhysicsAuthority::MoveRider(Entry& entry, float dt)
         rider.vertical += carry.y;
     }
     if (state.move.hitCeiling && rider.vertical > 0) rider.vertical = 0;
-    state.velocity = (state.move.position - body.position) / dt;
+    state.velocity = (state.move.position - position) / dt;
+}
+
+void PhysicsAuthority::MoveRider(Entry& entry, float dt)
+{
+    auto& rider = *entry.rider;
+    auto& state = rider.state;
+    const auto body = m_physics.GetBody(entry.id).value();
+    const bool supported = state.move.grounded &&
+        m_physics.GetBody(state.move.groundBody).has_value();
+    IntegrateRider(rider, m_physics, entry.id, entry.shape, body.position,
+                   entry.requested, supported, m_gravity, dt);
+    entry.requested = {};
     if (state.move.position != body.position &&
         !m_physics.SetTransform(entry.id, state.move.position, body.rotation))
         throw std::logic_error("Invalid character pose");
@@ -426,7 +560,11 @@ PhysicsTickResult PhysicsAuthority::Step(std::uint64_t tick, double fixedDelta)
     for (auto& [id, entry] : m_bodies)
         if (entry.rider) MoveRider(entry, float(fixedDelta));
     m_tick = tick;
-    for (const auto& [id, entry] : m_bodies) Publish(entry);
+    for (auto& [id, entry] : m_bodies)
+    {
+        Publish(entry);
+        if (entry.connection) PublishJoint(entry);
+    }
     (void)m_movement.ConsumeDirtyEntities();
 
     m_events.clear();

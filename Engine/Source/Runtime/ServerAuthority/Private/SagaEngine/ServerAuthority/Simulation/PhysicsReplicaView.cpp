@@ -20,6 +20,7 @@ void RegisterPhysicsAuthority(Client::Replication::AuthorityTable& table)
     table.Register(ECS::TransformComponent::kTypeId, ReplicationAuthority::ServerOwned);
     table.Register(ReplicatedBody::kTypeId, ReplicationAuthority::ServerOwned);
     table.Register(ReplicatedMotion::kTypeId, ReplicationAuthority::ServerOwned);
+    table.Register(ReplicatedJoint::kTypeId, ReplicationAuthority::ServerOwned);
 }
 
 PhysicsReplicaView::PhysicsReplicaView() : PhysicsReplicaView(PresentationConfig{}) {}
@@ -32,6 +33,20 @@ PhysicsReplicaView::PhysicsReplicaView(PresentationConfig config)
     if (!m_pipeline.Configure(&m_world, MakeFullSnapshotApplyFn(m_authority),
                               MakeDeltaSnapshotApplyFn(m_authority)))
         throw std::logic_error("Cannot configure the physics replica");
+}
+
+std::optional<ReplicatedJoint> PhysicsReplicaView::Joint(ECS::EntityId child) const
+{
+    const auto entity = m_world.Resolve(child);
+    if (!entity.IsValid()) return {};
+    const auto* link = m_world.GetComponent<ReplicatedJoint>(entity);
+    const auto* b = m_world.GetComponent<ReplicatedBody>(entity);
+    if (!link || !b || b->generation != link->childGeneration || link->parent == child) return {};
+    const auto parent = m_world.Resolve(link->parent);
+    if (!parent.IsValid() || parent.version != link->parentVersion) return {};
+    const auto* a = m_world.GetComponent<ReplicatedBody>(parent);
+    if (!a || a->generation != link->parentGeneration) return {};
+    return *link;
 }
 
 void PhysicsReplicaView::Capture(ECS::EntityId id)

@@ -376,6 +376,9 @@ Aabb ComputeAabb(const WorldShape& s) noexcept
     Vec3 half{};
     switch (s.type)
     {
+        case ShapeType::Mesh:
+        case ShapeType::ConvexHull:
+        case ShapeType::Compound:
         case ShapeType::Terrain: return {};
         case ShapeType::Sphere:
             half = {s.params.x, s.params.x, s.params.x};
@@ -412,7 +415,7 @@ std::optional<bool> OverlapsHull(Math::ConvexHull3 hull, const WorldShape& s) no
 bool Collide(const WorldShape& a, const WorldShape& b, ContactResult& out) noexcept
 {
     out = ContactResult{};
-    if (a.type == ShapeType::Terrain || b.type == ShapeType::Terrain) return false;
+    if (!IsPrimitive(a.type) || !IsPrimitive(b.type)) return false;
     const bool boxA = a.type == ShapeType::Box;
     const bool boxB = b.type == ShapeType::Box;
     if (boxA && boxB)
@@ -435,6 +438,9 @@ bool RayCast(const WorldShape& s, const Vec3& origin, const Vec3& dir, float max
     std::optional<Math::RaySurfaceHit> boundary;
     switch (s.type)
     {
+        case ShapeType::Mesh:
+        case ShapeType::ConvexHull:
+        case ShapeType::Compound:
         case ShapeType::Terrain: return false;
         case ShapeType::Sphere:
             boundary = Math::IntersectSphere({origin, dir}, {s.centre, s.params.x}, maxDistance);
@@ -461,6 +467,9 @@ Vec3 UnitInertia(const CollisionShape& shape) noexcept
     const Vec3& p = shape.params;
     switch (shape.type)
     {
+        case ShapeType::Mesh:
+        case ShapeType::ConvexHull:
+        case ShapeType::Compound:
         case ShapeType::Terrain: return {};
         case ShapeType::Sphere:
         {

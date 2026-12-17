@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Physics/RigidBodyWorld.h"
 #include "SagaEngine/Math/HeightField.h"
+#include "ColliderAssetInternal.h"
 #include "RigidBodyContacts.h"
 #include "RigidBodyQueries.h"
+#include "RigidBodyJoints.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
@@ -17,7 +19,6 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
-#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -31,6 +32,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <utility>
+#include <type_traits>
 #include <vector>
 
 namespace SagaEngine::Physics
@@ -127,41 +129,6 @@ JPH::RefConst<JPH::Shape> MakeShape(const CollisionShape& shape)
     return result;
 }
 
-// Keep rectangular grids and the exact diagonal used by HeightField::Sample.
-// A single indexed mesh lets Jolt suppress internal edges on smooth ground.
-JPH::RefConst<JPH::Shape> TerrainShape(const Math::HeightField& field, Vec3 offset)
-{
-    const auto width = field.Width(), depth = field.Depth();
-    if (width < 2 || depth < 2 || field.Heights().size() != width*depth) return nullptr;
-    JPH::VertexList vertices;
-    vertices.reserve(width*depth);
-    for (std::size_t z = 0; z < depth; ++z)
-    for (std::size_t x = 0; x < width; ++x)
-    {
-        const auto p = field.Vertex(x,z);
-        const auto local = offset+p;
-        // Reject a missing rebase if adjacent grid lines collapse in float.
-        if (!local.IsFinite() ||
-            (x && local.x <= offset.x + field.Vertex(x-1,z).x) ||
-            (z && local.z <= offset.z + field.Vertex(x,z-1).z)) return nullptr;
-        vertices.emplace_back(p.x,p.y,p.z);
-    }
-    JPH::IndexedTriangleList triangles;
-    triangles.reserve(2*(width-1)*(depth-1));
-    for (std::size_t z = 0; z+1 < depth; ++z)
-    for (std::size_t x = 0; x+1 < width; ++x)
-    {
-        const auto indices = field.CellIndices(x,z);
-        for (int i : {0,3})
-            triangles.emplace_back(indices[i],indices[i+1],indices[i+2],0);
-    }
-    JPH::MeshShapeSettings settings(std::move(vertices),std::move(triangles));
-    if (settings.mIndexedTriangles.size() != 2*(width-1)*(depth-1)) return nullptr;
-    const auto mesh = settings.Create();
-    if (mesh.HasError()) return nullptr;
-    return mesh.Get();
-}
-
 // Jolt may reuse body slots and wrap its sequence number. Keep Saga handles
 // independent of that storage and reserve zero permanently, including on wrap.
 BodyId NextHandle()
@@ -196,6 +163,16 @@ struct Entry
 };
 } // namespace
 
+void Detail::EnsureJolt()
+{
+    static Runtime runtime;
+}
+
+JPH::RefConst<JPH::Shape> Detail::MakePrimitive(const CollisionShape& shape)
+{
+    return MakeShape(shape);
+}
+
 struct RigidBodyWorld::Impl
 {
     JPH::BroadPhaseLayerInterfaceTable layers{2, 2};
@@ -210,6 +187,7 @@ struct RigidBodyWorld::Impl
     bool running = false;
     std::uint64_t tick = 0;
     JPH::PhysicsSystem world;
+    Detail::RigidBodyJoints joints{world};
     JPH::BodyInterface& bodies = world.GetBodyInterface();
     std::unordered_map<BodyId, Entry> entries;
     std::vector<BodyId> targets;
@@ -243,6 +221,20 @@ struct RigidBodyWorld::Impl
         return it == entries.end() ? nullptr : &it->second;
     }
 
+    template<class Desc>
+    JointId Connect(BodyId a, BodyId b, const Desc& desc)
+    {
+        const auto* first = Find(a);
+        const auto* second = Find(b);
+        if (a == b || !first || !second ||
+            (first->type != BodyType::Dynamic && second->type != BodyType::Dynamic))
+            return JointId::Invalid;
+        if constexpr (std::is_same_v<Desc, HingeJoint>)
+            if ((first->type == BodyType::Dynamic && first->fixedRotation) ||
+                (second->type == BodyType::Dynamic && second->fixedRotation)) return JointId::Invalid;
+        return joints.Add({a, b}, first->native, second->native, desc);
+    }
+
     Entry* Dynamic(BodyId id)
     {
         auto* entry = Find(id);
@@ -269,7 +261,7 @@ RigidBodyWorld::RigidBodyWorld(RigidBodyWorldConfig config)
     if (!config.tickRateHz || !config.capacity || config.capacity > 65536 || config.workers < 0 ||
         config.workers > 32 || !std::isfinite(config.gravity))
         throw std::invalid_argument("Invalid rigid body tick rate, capacity, worker count or gravity");
-    static Runtime runtime;
+    Detail::EnsureJolt();
     m_impl = std::make_unique<Impl>(config);
 }
 
@@ -277,7 +269,7 @@ RigidBodyWorld::~RigidBodyWorld() = default;
 
 BodyId RigidBodyWorld::AddBody(const RigidBodyDesc& desc)
 {
-    return AddCollider(desc,nullptr);
+    return AddCollider(desc, nullptr);
 }
 
 BodyId RigidBodyWorld::AddTerrain(const Math::HeightField& field,
@@ -288,18 +280,28 @@ BodyId RigidBodyWorld::AddTerrain(const Math::HeightField& field,
     RigidBodyDesc desc;
     desc.type = BodyType::Static;
     desc.position = *anchor;
-    desc.shape.type = ShapeType::Terrain;
     desc.collisionLayer = filter.layer;
     desc.collisionMask = filter.mask;
     desc.userData = userData;
     desc.restitution = 0;
-    return AddCollider(desc,&field);
+    if (m_impl->entries.size() >= m_impl->capacity) return BodyId::kInvalid;
+    const auto asset = ColliderAsset::HeightField(field);
+    return AddAsset(desc, asset, asset.Version());
 }
 
-BodyId RigidBodyWorld::AddCollider(const RigidBodyDesc& desc, const Math::HeightField* field)
+BodyId RigidBodyWorld::AddAsset(RigidBodyDesc desc, const ColliderAsset& asset,
+                               ColliderVersion expected)
+{
+    if (!asset || asset.Version() != expected || !asset.Supports(desc.type) ||
+        !asset.m_data->Fits(desc.position)) return BodyId::kInvalid;
+    desc.shape.type = expected.type;
+    return AddCollider(desc, &asset);
+}
+
+BodyId RigidBodyWorld::AddCollider(const RigidBodyDesc& desc, const ColliderAsset* asset)
 {
     if (!Valid(desc) || m_impl->entries.size() >= m_impl->capacity) return BodyId::kInvalid;
-    const auto shape = field ? TerrainShape(*field,desc.position) : MakeShape(desc.shape);
+    const auto shape = asset ? asset->m_data->shape : MakeShape(desc.shape);
     if (!shape) return BodyId::kInvalid;
     const BodyId id = NextHandle();
     if (id == BodyId::kInvalid) return id;
@@ -347,11 +349,42 @@ BodyId RigidBodyWorld::AddCollider(const RigidBodyDesc& desc, const Math::Height
     return id;
 }
 
+JointId RigidBodyWorld::AddDistanceJoint(BodyId a, BodyId b, const DistanceJoint& desc)
+{
+    return m_impl->Connect(a, b, desc);
+}
+
+JointId RigidBodyWorld::AddHingeJoint(BodyId a, BodyId b, const HingeJoint& desc)
+{
+    return m_impl->Connect(a, b, desc);
+}
+
+bool RigidBodyWorld::SetHingeMotor(JointId id, HingeMotor motor)
+{
+    return m_impl->joints.Motor(id, motor);
+}
+
+std::optional<JointState> RigidBodyWorld::GetJoint(JointId id) const
+{
+    return m_impl->joints.Read(id);
+}
+
+bool RigidBodyWorld::RemoveJoint(JointId id)
+{
+    return m_impl->joints.Remove(id);
+}
+
+std::span<const JointBreak> RigidBodyWorld::JointBreaks() const noexcept
+{
+    return m_impl->joints.breaks;
+}
+
 bool RigidBodyWorld::RemoveBody(BodyId id)
 {
     const auto* e = m_impl->Find(id);
     if (!e) return false;
     m_impl->WakeNeighbours(*e);
+    m_impl->joints.Detach(id);
     m_impl->bodies.RemoveBody(e->native);
     m_impl->bodies.DestroyBody(e->native);
     m_impl->entries.erase(id);
@@ -493,6 +526,7 @@ bool RigidBodyWorld::SetTransform(BodyId id, Vec3 position, Quat rotation)
     m_impl->bodies.SetPositionAndRotation(e->native, JPH::RVec3(ToJolt(position)),
         ToJolt(rotation.Normalized()), e->type == BodyType::Static
             ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+    m_impl->joints.Moved(id);
     m_impl->WakeNeighbours(*e);
     return true;
 }
@@ -500,7 +534,7 @@ bool RigidBodyWorld::SetTransform(BodyId id, Vec3 position, Quat rotation)
 bool RigidBodyWorld::SetShape(BodyId id, const CollisionShape& shape)
 {
     auto* e = m_impl->Find(id);
-    if (!e) return false;
+    if (!e || m_impl->joints.Connected(id)) return false;
     const auto native = MakeShape(shape);
     if (!native) return false;
     e->changedAt = m_impl->tick + 1;
@@ -602,22 +636,13 @@ bool RigidBodyWorld::ApplyAngularImpulse(BodyId id, Vec3 impulse)
 bool RigidBodyWorld::WakeBody(BodyId id)
 {
     const auto* e = m_impl->Dynamic(id);
-    if (!e) return false;
-    m_impl->bodies.ActivateBody(e->native);
-    return true;
+    return e && m_impl->joints.SetAwake(id, e->native, true);
 }
 
 bool RigidBodyWorld::SleepBody(BodyId id)
 {
     const auto* e = m_impl->Dynamic(id);
-    if (!e || !e->allowSleep) return false;
-    {
-        JPH::BodyLockWrite lock(m_impl->world.GetBodyLockInterface(), e->native);
-        lock.GetBody().ResetForce();
-        lock.GetBody().ResetTorque();
-    }
-    m_impl->bodies.DeactivateBody(e->native);
-    return true;
+    return e && e->allowSleep && m_impl->joints.SetAwake(id, e->native, false);
 }
 
 double RigidBodyWorld::StepSeconds() const noexcept { return m_impl->seconds; }
@@ -626,6 +651,7 @@ void RigidBodyWorld::Step()
 {
     StepGuard guard(m_impl->running);
     m_impl->events.clear();
+    m_impl->joints.breaks.clear();
     Simulate();
 }
 
@@ -641,6 +667,7 @@ void RigidBodyWorld::Simulate()
         if (m_impl->contacts) m_impl->contacts->Discard();
         throw std::runtime_error("Rigid body update exceeded pair or contact capacity");
     }
+    m_impl->joints.Finish(m_impl->tick, float(m_impl->seconds));
     if (!m_impl->contacts) return;
     const auto begin = m_impl->events.size();
     m_impl->contacts->Finish(m_impl->tick, [this](BodyId id) {
@@ -658,6 +685,7 @@ int RigidBodyWorld::Advance(double seconds, const std::function<void(float)>& be
 {
     StepGuard guard(m_impl->running);
     m_impl->events.clear();
+    m_impl->joints.breaks.clear();
     if (!std::isfinite(seconds) || seconds <= 0) return 0;
     m_impl->accumulator += std::min(seconds, 15 * m_impl->seconds);
     int count = 0;

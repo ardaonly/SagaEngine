@@ -135,7 +135,7 @@ void PhysicsWorld::ComputeInertia(std::uint32_t slot) noexcept
 
 BodyId PhysicsWorld::AddBody(const RigidBodyDesc& desc)
 {
-    if (desc.shape.type == ShapeType::Terrain) return BodyId::kInvalid;
+    if (!IsPrimitive(desc.shape.type)) return BodyId::kInvalid;
     if (m_nextId == 0)
         throw std::overflow_error("Physics body ID space exhausted");
     RigidBody body{};

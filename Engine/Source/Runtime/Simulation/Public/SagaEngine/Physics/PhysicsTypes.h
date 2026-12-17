@@ -48,8 +48,17 @@ enum class ShapeType : std::uint8_t
     Sphere  = 0,
     Box     = 1,   ///< Box defined by half-extents, rotated with the body.
     Capsule = 2,   ///< Capsule along the body's local Y axis.
-    Terrain = 3,   ///< Static mesh created only by RigidBodyWorld::AddTerrain. Never a probe.
+    // Cooked body types. They cannot be used as primitive query probes.
+    Terrain = 3,
+    Mesh = 4,
+    ConvexHull = 5,
+    Compound = 6,
 };
+
+[[nodiscard]] constexpr bool IsPrimitive(ShapeType type) noexcept
+{
+    return type == ShapeType::Sphere || type == ShapeType::Box || type == ShapeType::Capsule;
+}
 
 /// A collision shape attached to a rigid body.  Always defined in the
 /// body's local space — the world transform is applied at query time.

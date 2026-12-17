@@ -81,6 +81,8 @@ if(SAGA_ENABLE_JOLT)
             Private/src/Scenarios/PhysicsBenchmark.cpp
             Private/src/Scenarios/PhysicsBenchmarkScenario.cpp
             Private/src/Scenarios/RigidBodyLabScenario.cpp
+            Private/src/Scenarios/ColliderLabScenario.cpp
+            Private/src/Scenarios/JointLabScenario.cpp
             Private/src/Scenarios/PhysicsLabView.h
             Private/src/Scenarios/CollisionLabScenario.cpp
             Private/src/Scenarios/PhysicsAuthorityLabScenario.cpp
@@ -88,5 +90,6 @@ if(SAGA_ENABLE_JOLT)
             Private/src/Scenarios/PhysicsReplicationLabScenario.cpp
             Private/src/Scenarios/PhysicsNetworkLabScenario.cpp
             Private/src/Scenarios/CharacterLabScenario.cpp
+            Private/src/Scenarios/PhysicsPredictionLabScenario.cpp
     )
 endif()

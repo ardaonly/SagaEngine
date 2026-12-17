@@ -188,9 +188,27 @@ SagaRuntime and the Sandbox `rml_ui` scenario call `UiRuntimeContext::RouteInput
 - The host reports mouse and keyboard capture independently. The host gets priority over shortcuts, the top modal menu and gameplay. Only the UI copy of an absolute pointer position is mapped to viewport pixels.
 - A menu blocks gameplay keys even when a button has focus. OS text input follows an editable field. Switching focus to the debug UI, losing window focus or minimizing the surface suspends game text input.
 - The context dispatches screen changes between samples in a poll. A release or auto-repeat cannot start an action in the next screen. When capture interrupts a held gameplay control, the filtered frame marks the release as cancelled. A cancelled release ends the action without completing a tap or firing a pending hold. Losing window focus cancels a drag and discards the poll, including a same-poll regain.
-- Controller events retain their original input path. State-driven ArenaRush prompts and the StarterArena HUD retain gameplay bindings. Their visibility alone does not request capture.
+- Set `UiInputFrameOptions::gamepadNavigation` to let the top modal own controllers. SagaRuntime and Sandbox enable it. State-driven ArenaRush prompts and the StarterArena HUD retain gameplay bindings. Their visibility alone does not request capture.
+- `hostGamepad` takes precedence over `gamepadShortcut` and menu navigation. Controller connections still reach Input. A held button must be released after capture changes. A displaced stick must return to neutral. Disconnecting a controller clears only that device's state.
 
-In Sandbox, check **Keyboard / mouse** in the Runtime UI panel. Open Settings and focus the text field, then click a button. Keyboard ownership should change from Text to Menu. Escape returns to the previous menu. Close the menu and press Space to increment the gameplay counter. F2 reopens the menu.
+### Directional focus and controller hints
+
+A modal's arrow keys, D-pad and left stick move focus according to the controls' positions. Set `tab-index: auto` on focusable elements and use `autofocus` for the initial selection. Navigation skips hidden, disabled and zero-size controls. Enter or the south button activates the selection. Keyboard editing stays with a focused text field. Tab leaves the field. The east button uses the top screen's back policy.
+
+A stick direction engages at 0.60 and rearms at 0.25. Holding a direction does not repeat it. `UiInputFrameResult::gamepadActive` drives menu hints. Connecting a controller or drifting near the centre does not change them. Gameplay prompts continue to use the action map's preferred device and verified display labels.
+
+| Sandbox action | Keyboard | Controller |
+| --- | --- | --- |
+| Move focus | Arrows or Tab | D-pad or left stick |
+| Activate | Enter | South (A) |
+| Back | Escape | East (B) |
+| Open pause menu from gameplay | Escape or F2 | Start |
+| Toggle controls in a menu | F3 | North (Y) |
+| Cycle background during gameplay | Space | South (A) |
+
+ArenaRush uses its own action map. Start begins the challenge, West restarts, Select exits and South resumes in the pause context. During gameplay South retains its dash and sprint bindings.
+
+In Sandbox, select **Input** in the Runtime UI panel to inspect ownership and hints. Open Settings and focus the text field, then click a button. Keyboard ownership should change from Text to Menu. Escape returns to the previous menu. Close the menu and press Space to increment the gameplay counter. F2 reopens the menu.
 
 `IUiActionDispatcher` maps UI events to actions such as showing, hiding, or toggling a screen and emitting a named action. `IUiNamedActionHandler` resolves that semantic name to native behavior; `CSharpUiNamedActionHandler` is the controlled adapter into Runtime Scripting. Missing bindings and handlers produce deterministic diagnostics instead of accidentally invoking a similarly named method.
 

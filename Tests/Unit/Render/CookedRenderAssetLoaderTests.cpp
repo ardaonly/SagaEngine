@@ -191,11 +191,16 @@ TEST(CookedRenderAssetLoader, LoadsSagaPackagerProducedArtifact)
 {
     const auto root = std::filesystem::temp_directory_path() / "saga-render-producer-consumer";
     std::filesystem::remove_all(root);
-    const auto tool = std::filesystem::path(SAGA_SOURCE_ROOT) / "Tools/SagaPackager/sagapack";
+    auto tool = std::filesystem::path(SAGA_SOURCE_ROOT) / "Tools/SagaPackager/sagapack";
     const auto project = std::filesystem::path(SAGA_SOURCE_ROOT) / "Samples/StarterArena/StarterArena.sagaproj";
     std::ostringstream command;
-    command << std::quoted(tool.string()) << " compile-assets --project " << std::quoted(project.string())
-            << " --out " << std::quoted(root.string());
+#if defined(_WIN32)
+    // cmd strips an opening quote from a command starting with a quoted executable.
+    tool += ".cmd";
+    command << "call ";
+#endif
+    command << std::quoted(tool.generic_string()) << " compile-assets --project " << std::quoted(project.generic_string())
+            << " --out " << std::quoted(root.generic_string());
     ASSERT_EQ(std::system(command.str().c_str()), 0);
     const auto manifest = nlohmann::json::parse(std::ifstream(root / "manifests/current.json"));
     const auto iterator = std::find_if(manifest["artifacts"].begin(), manifest["artifacts"].end(),

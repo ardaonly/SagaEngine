@@ -2,6 +2,8 @@
 #pragma once
 
 #include "SagaEngine/Physics/CollisionEvent.h"
+#include "SagaEngine/Physics/PhysicsJoint.h"
+#include "SagaEngine/Physics/ColliderAsset.h"
 #include "SagaEngine/Math/WorldCoordinates.h"
 #include <functional>
 #include <memory>
@@ -53,11 +55,23 @@ public:
     /// Returns kInvalid for invalid input or exhausted capacity.
     /// Handles never alias a replacement, even across worlds.
     [[nodiscard]] BodyId AddBody(const RigidBodyDesc& desc);
+    /// The asset replaces desc.shape. Reject a mismatched manifest before creation.
+    [[nodiscard]] BodyId AddAsset(RigidBodyDesc desc, const ColliderAsset& asset,
+                                  ColliderVersion expected);
     /// Cook a static, upward-facing tile using the render grid's triangles.
     /// The world owns the mesh after creation. Use the same origin for all
     /// local positions and queries. RemoveBody releases the tile.
     [[nodiscard]] BodyId AddTerrain(const Math::HeightField& field,
         const Math::WorldOrigin& origin = {}, CollisionFilter filter = {}, std::uint32_t userData = 0);
+    /// Endpoints must be distinct live bodies, at least one dynamic. Detach
+    /// before changing either shape. Removing a body removes its joints.
+    [[nodiscard]] JointId AddDistanceJoint(BodyId a, BodyId b, const DistanceJoint& desc);
+    [[nodiscard]] JointId AddHingeJoint(BodyId a, BodyId b, const HingeJoint& desc);
+    bool SetHingeMotor(JointId id, HingeMotor motor);
+    [[nodiscard]] std::optional<JointState> GetJoint(JointId id) const;
+    bool RemoveJoint(JointId id);
+    /// Breaks across all fixed ticks in the latest Step or Advance.
+    [[nodiscard]] std::span<const JointBreak> JointBreaks() const noexcept;
     bool RemoveBody(BodyId id);
     [[nodiscard]] std::optional<BodyState> GetBody(BodyId id) const;
     [[nodiscard]] std::uint32_t BodyCount() const;
@@ -123,8 +137,9 @@ public:
     bool ApplyImpulse(BodyId id, Math::Vec3 impulse);
     bool ApplyImpulseAtPoint(BodyId id, Math::Vec3 impulse, Math::Vec3 point);
     bool ApplyAngularImpulse(BodyId id, Math::Vec3 impulse);
+    /// Manual wake and sleep follow connected dynamic bodies, stopping at anchors.
     bool WakeBody(BodyId id);
-    /// Stops motion and clears pending forces. Requires a sleep-enabled dynamic body.
+    /// Rejects driven islands and groups containing a sleep-disabled body.
     bool SleepBody(BodyId id);
 
     void Step();
@@ -132,7 +147,7 @@ public:
     int Advance(double seconds, const std::function<void(float)>& beforeStep = {});
 
 private:
-    BodyId AddCollider(const RigidBodyDesc& desc, const Math::HeightField* field);
+    BodyId AddCollider(const RigidBodyDesc& desc, const ColliderAsset* asset);
     void Simulate();
     struct Impl;
     std::unique_ptr<Impl> m_impl;

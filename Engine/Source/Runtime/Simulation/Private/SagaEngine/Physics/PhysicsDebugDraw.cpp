@@ -30,6 +30,9 @@ bool DrawCollider(DebugDraw::Recorder& draw, const CollisionShape& shape,
             const auto axis = rotation.Rotate({0, p.y, 0});
             return draw.Capsule(centre - axis, centre + axis, p.x, style);
         }
+        case ShapeType::Mesh:
+        case ShapeType::ConvexHull:
+        case ShapeType::Compound:
         case ShapeType::Terrain:
             return false;
     }

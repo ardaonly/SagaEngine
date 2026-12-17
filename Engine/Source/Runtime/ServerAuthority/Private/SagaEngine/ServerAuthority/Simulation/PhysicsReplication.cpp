@@ -7,6 +7,8 @@
 #include <bit>
 #include <cstring>
 #include <mutex>
+#include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <type_traits>
 
@@ -126,6 +128,68 @@ std::size_t ReadMotion(ReplicatedMotion& out, const void* buffer, std::size_t si
     return kMotionBytes;
 }
 
+constexpr std::size_t kJointBytes = 46; // 4 header, 22 identity, 5 floats
+
+bool Valid(const ReplicatedJoint& j)
+{
+    using namespace Physics;
+    if (j.parent == ECS::INVALID_ENTITY_ID || !j.parentGeneration || !j.childGeneration ||
+        j.parentGeneration == j.childGeneration || !std::isfinite(j.value) ||
+        !std::isfinite(j.minimum) || !std::isfinite(j.maximum) ||
+        !std::isfinite(j.motor.target) || !std::isfinite(j.motor.maxTorque)) return false;
+    if (j.kind == JointKind::Distance)
+        return j.minimum >= 0 && j.maximum >= j.minimum && j.value >= 0 && j.motor == HingeMotor{};
+    constexpr float pi = std::numbers::pi_v<float>;
+    if (j.kind != JointKind::Hinge || j.minimum < -pi || j.minimum > 0 ||
+        j.maximum < 0 || j.maximum > pi || j.motor.maxTorque < 0) return false;
+    if (j.motor.mode == MotorMode::Off) return true;
+    return j.motor.maxTorque > 0 && (j.motor.mode == MotorMode::Velocity ||
+        (j.motor.mode == MotorMode::Position && j.motor.target >= j.minimum && j.motor.target <= j.maximum));
+}
+
+std::size_t WriteJoint(const ReplicatedJoint& j, void* buffer, std::size_t capacity)
+{
+    if (!buffer || capacity < kJointBytes || !Valid(j)) return 0;
+    auto* dst = static_cast<std::uint8_t*>(buffer);
+    *dst++ = kVersion;
+    *dst++ = static_cast<std::uint8_t>(j.kind);
+    *dst++ = static_cast<std::uint8_t>(j.broken);
+    *dst++ = static_cast<std::uint8_t>(j.motor.mode);
+    Put(dst, j.parent);
+    Put(dst, j.parentVersion);
+    Put(dst, j.parentGeneration);
+    Put(dst, j.childGeneration);
+    Put(dst, j.value);
+    Put(dst, j.minimum);
+    Put(dst, j.maximum);
+    Put(dst, j.motor.target);
+    Put(dst, j.motor.maxTorque);
+    return kJointBytes;
+}
+
+std::size_t ReadJoint(ReplicatedJoint& out, const void* buffer, std::size_t size)
+{
+    auto* src = static_cast<const std::uint8_t*>(buffer);
+    if (!src || size != kJointBytes || src[0] != kVersion || src[2] > 1) return 0;
+    ReplicatedJoint j;
+    j.kind = static_cast<Physics::JointKind>(src[1]);
+    j.broken = src[2] != 0;
+    j.motor.mode = static_cast<Physics::MotorMode>(src[3]);
+    src += 4;
+    Get(src, j.parent);
+    Get(src, j.parentVersion);
+    Get(src, j.parentGeneration);
+    Get(src, j.childGeneration);
+    Get(src, j.value);
+    Get(src, j.minimum);
+    Get(src, j.maximum);
+    Get(src, j.motor.target);
+    Get(src, j.motor.maxTorque);
+    if (!Valid(j)) return 0;
+    out = j;
+    return kJointBytes;
+}
+
 template<class T, std::size_t Bytes, class Write, class Read>
 void Register(const char* name, Write write, Read read)
 {
@@ -148,6 +212,7 @@ void RegisterPhysicsReplication()
     auto& types = ECS::ComponentRegistry::Instance();
     if (!types.IsRegistered<PhysicsMotion>()) types.Register<PhysicsMotion>(4101, "PhysicsMotion");
     Register<ReplicatedBody, kBodyBytes>("ReplicatedBody", WriteBody, ReadBody);
+    Register<ReplicatedJoint, kJointBytes>("ReplicatedJoint", WriteJoint, ReadJoint);
     Register<ReplicatedMotion, kMotionBytes>("ReplicatedMotion", WriteMotion, ReadMotion);
 }
 } // namespace SagaEngine::ServerAuthority::Simulation

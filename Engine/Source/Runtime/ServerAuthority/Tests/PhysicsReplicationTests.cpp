@@ -191,6 +191,111 @@ struct Peer
     }
 };
 
+TEST(PhysicsReplication, JointCodecRejectsInvalidImagesWithoutMutation)
+{
+    RegisterPhysicsReplication();
+    const auto* codec = ECS::ComponentSerializerRegistry::Instance().GetSerializer(ReplicatedJoint::kTypeId);
+    ASSERT_NE(codec, nullptr);
+    ReplicatedJoint input{12, 3, 4, 5, JointKind::Hinge, false, .25f, -1, 1,
+                          {MotorMode::Position, .5f, 12}};
+    std::array<std::uint8_t, 46> bytes{};
+    ASSERT_EQ(codec->Serialize(&input, bytes.data(), bytes.size()), bytes.size());
+    ReplicatedJoint out{};
+    ASSERT_EQ(codec->Deserialize(&out, bytes.data(), bytes.size()), bytes.size());
+    EXPECT_EQ(input, out);
+    for (std::size_t n = 0; n < bytes.size(); ++n)
+        EXPECT_EQ(codec->Deserialize(&out, bytes.data(), n), 0u);
+    for (int i = 0; i < 4; ++i)
+    {
+        auto bad = bytes;
+        bad[i] = 255;
+        EXPECT_EQ(codec->Deserialize(&out, bad.data(), bad.size()), 0u);
+    }
+    EXPECT_EQ(input, out);
+    input.value = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(codec->Serialize(&input, bytes.data(), bytes.size()), 0u);
+}
+
+TEST(PhysicsReplication, TwoPeersObserveDoorChainBreakAndParentRemoval)
+{
+    RegisterPhysicsReplication();
+    ECS::WorldState world;
+    PhysicsAuthority sim(world, {.capacity = 8, .gravity = 0, .tickRateHz = 64});
+    Replication::Interest::InterestManager interest({.viewRadius = 12, .cullRadius = 16});
+    Replication::ReplicationManager manager;
+    manager.Initialize(2);
+    manager.SetWorldState(&world);
+    manager.SetInterestManager(&interest);
+    manager.SetReplicationFrequency(64);
+    const auto spawn = [&](Math::Vec3 pos, BodyType type, CollisionShape shape) {
+        const auto entity = world.CreateEntity();
+        world.AddComponent<ECS::TransformComponent>(entity).transform.position = pos;
+        manager.RegisterEcsEntity(entity);
+        RigidBodyDesc d;
+        d.type = type;
+        d.shape = shape;
+        const auto binding = sim.Attach(entity, d).value();
+        EXPECT_TRUE(sim.SetReplicated(binding, true));
+        return binding;
+    };
+    const auto peg = CollisionShape::Sphere(.12f);
+    auto root = spawn({}, BodyType::Static, peg);
+    auto door = spawn({2, 0, 0}, BodyType::Dynamic, CollisionShape::Box(.9f, 1, .1f));
+    auto mid = spawn({0, -1, 0}, BodyType::Dynamic, peg);
+    auto end = spawn({0, -2, 0}, BodyType::Dynamic, peg);
+    ASSERT_TRUE(sim.Connect(root, door, HingeJoint{{1, 0, 0}, {0, 1, 0}, -1, 1}));
+    ASSERT_TRUE(sim.Connect(root, mid, DistanceJoint{{}, {0, -1, 0}, 1, 1}));
+    ASSERT_TRUE(sim.Connect(mid, end, DistanceJoint{{0, -1, 0}, {0, -2, 0}, 1, 1, 50}));
+    EXPECT_FALSE(sim.Connect(root, end, DistanceJoint{}));
+    asio::io_context io;
+    Udp::socket server(io, loopback);
+    Peer a(io), b(io);
+    for (ClientId id : {1, 2})
+    {
+        manager.AddClient(id);
+        interest.BindObserver(id, root.entity.id);
+        ASSERT_TRUE(manager.BeginEcsReplication(id, root.entity));
+    }
+    auto step = [&] {
+        const auto tick = sim.LastTick() + 1;
+        ASSERT_EQ(sim.Step(tick, 1. / 64), PhysicsTickResult::Advanced);
+        manager.GatherZoneUpdates(1.f / 64, tick);
+        a.Deliver(manager, 1, server);
+        b.Deliver(manager, 2, server);
+    };
+    step();
+    ASSERT_TRUE(a.view.Joint(end.entity.id));
+    ASSERT_TRUE(b.view.Joint(door.entity.id));
+    const Frame initial = a.last;
+    ASSERT_TRUE(sim.SetHingeMotor(door, {MotorMode::Velocity, 1, 10}));
+    for (int i = 0; i < 12; ++i) step();
+    ASSERT_GT(sim.Joint(door)->value, .05f);
+    ASSERT_TRUE(sim.Impulse(end, {0, -8, 0}));
+    step();
+    ASSERT_TRUE(sim.Joint(end)->broken);
+    ASSERT_TRUE(manager.BeginEcsReplication(2, root.entity));
+    step();
+    for (auto binding : {door, mid, end})
+    {
+        const auto image = sim.Joint(binding);
+        ASSERT_TRUE(image);
+        EXPECT_EQ(a.view.Joint(binding.entity.id), image);
+        EXPECT_EQ(b.view.Joint(binding.entity.id), image);
+    }
+    EXPECT_EQ(a.view.Receive(initial), ApplyOutcome::DroppedOld);
+    EXPECT_TRUE(a.view.Joint(end.entity.id)->broken);
+    ASSERT_TRUE(sim.Detach(mid));
+    step();
+    EXPECT_FALSE(sim.Joint(end));
+    EXPECT_FALSE(a.view.Joint(end.entity.id));
+    EXPECT_FALSE(b.view.Joint(mid.entity.id));
+    EXPECT_TRUE(b.view.Joint(door.entity.id));
+    ASSERT_TRUE(sim.Disconnect(door));
+    step();
+    EXPECT_FALSE(a.view.Joint(door.entity.id));
+    EXPECT_FALSE(b.view.Joint(door.entity.id));
+}
+
 TEST(PhysicsReplication, TwoLoopbackClientsObservePushSleepVisibilityAndDeletion)
 {
     RegisterPhysicsReplication();

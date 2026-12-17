@@ -1,0 +1,2571 @@
+diff --git a/Engine/Managed/SagaScript.RuntimeBridge/NetHub.cs b/Engine/Managed/SagaScript.RuntimeBridge/NetHub.cs
+index d6c0e9e..c1cd5e3 100644
+--- a/Engine/Managed/SagaScript.RuntimeBridge/NetHub.cs
++++ b/Engine/Managed/SagaScript.RuntimeBridge/NetHub.cs
+@@ -157,12 +157,16 @@ internal sealed class NetHub
+         return Role == NetRole.Server && host is not null && host.NetSetOwner(entity, player);
+     }
+ 
+-    public bool Send(uint to, int channel, ReadOnlySpan<byte> bytes, bool reliable)
++    /// <summary>
++    /// Sends through the sending behavior's own context when it is known, so the
++    /// runtime can count the bytes against that behavior (the editor's network cost).
++    /// </summary>
++    public bool Send(uint to, int channel, ReadOnlySpan<byte> bytes, bool reliable, SagaScript? from = null)
+     {
+         EnsureInfo();
+         if (Role == NetRole.Offline || host is null || bytes.Length > ScriptNet.MaxMessageBytes) return false;
+         if (Role == NetRole.Client && to != ScriptNet.Server) return false;
+-        return host.NetSend(to, channel, bytes, reliable);
++        return (from?.Context.Host ?? host).NetSend(to, channel, bytes, reliable);
+     }
+ 
+     public void Listen(SagaScript script, int channel, Action<NetReader> handler)
+@@ -260,7 +264,8 @@ internal sealed class NetHub
+         if (state.LastSent is not null && payload.SequenceEqual(new ReadOnlySpan<byte>(state.LastSent))) return;
+         state.LastSent = payload.ToArray();
+         state.SentAt = now;
+-        Send(Role == NetRole.Server ? ScriptNet.Everyone : ScriptNet.Server, SyncChannel, writer.Bytes, true);
++        Send(Role == NetRole.Server ? ScriptNet.Everyone : ScriptNet.Server, SyncChannel, writer.Bytes, true,
++            script);
+     }
+ 
+     private void EnsureInfo()
+@@ -410,7 +415,7 @@ internal sealed class NetHub
+         writer.Write(caller);
+         for (var index = 0; index < args.Length; ++index)
+             NetValues.Write(writer, info.Parameters[index], args[index]);
+-        if (!Send(to, RpcChannel, writer.Bytes, info.Reliable))
++        if (!Send(to, RpcChannel, writer.Bytes, info.Reliable, behavior))
+             Log(ScriptLogLevel.Warn, $"{behavior.GetType().Name}.{info.Name} could not be sent.");
+     }
+ 
+@@ -460,17 +465,18 @@ internal sealed class NetHub
+         case RpcTarget.Owner:
+             var owner = OwnerOf(entity);
+             if (owner == 0) Invoke(script, info, args, callerPlayer);
+-            else Forward(owner, info, entity, typeName, from, bytes.AsSpan(argumentsStart));
++            else Forward(script, owner, info, entity, typeName, from, bytes.AsSpan(argumentsStart));
+             break;
+         default:
+             Invoke(script, info, args, callerPlayer);
+             foreach (var player in players)
+-                if (player.Id != from) Forward(player.Id, info, entity, typeName, from, bytes.AsSpan(argumentsStart));
++                if (player.Id != from)
++                    Forward(script, player.Id, info, entity, typeName, from, bytes.AsSpan(argumentsStart));
+             break;
+         }
+     }
+ 
+-    private void Forward(uint to, RpcMethod info, long entity, string typeName, uint caller,
++    private void Forward(SagaScript script, uint to, RpcMethod info, long entity, string typeName, uint caller,
+         ReadOnlySpan<byte> arguments)
+     {
+         writer.Clear();
+@@ -480,7 +486,7 @@ internal sealed class NetHub
+         writer.Write(info.Name);
+         writer.Write(caller);
+         writer.WriteRaw(arguments);
+-        Send(to, RpcChannel, writer.Bytes, info.Reliable);
++        Send(to, RpcChannel, writer.Bytes, info.Reliable, script);
+     }
+ 
+     private void Invoke(SagaScript script, RpcMethod info, object?[] args, Player? caller)
+@@ -523,7 +529,7 @@ internal sealed class NetHub
+             ApplySync(script, reader);
+             relayedSync[(entity, typeName)] = bytes;
+             foreach (var player in players)
+-                if (player.Id != from) Send(player.Id, SyncChannel, bytes, true);
++                if (player.Id != from) Send(player.Id, SyncChannel, bytes, true, script);
+             return;
+         }
+         if (IsAuthority(script)) return;
+@@ -555,9 +561,10 @@ internal sealed class NetHub
+             writer.Clear();
+             WriteSyncHeader(writer, script);
+             writer.WriteRaw(state.LastSent);
+-            Send(player, SyncChannel, writer.Bytes, true);
++            Send(player, SyncChannel, writer.Bytes, true, script);
+         }
+-        foreach (var bytes in relayedSync.Values) Send(player, SyncChannel, bytes, true);
++        foreach (var (key, bytes) in relayedSync)
++            Send(player, SyncChannel, bytes, true, byEntityType.GetValueOrDefault(key));
+     }
+ 
+     // ─── Helpers ────────────────────────────────────────────────────────────
+diff --git a/Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs b/Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs
+index 6b77210..62112e4 100644
+--- a/Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs
++++ b/Engine/Managed/SagaScript.RuntimeBridge/NetLowLevel.cs
+@@ -299,7 +299,7 @@ public sealed class ScriptNet
+     public bool Send(uint to, int channel, ReadOnlySpan<byte> bytes, bool reliable = true)
+     {
+         CheckChannel(channel);
+-        return Hub.Send(to, channel, bytes, reliable);
++        return Hub.Send(to, channel, bytes, reliable, owner);
+     }
+ 
+     public bool Send(uint to, int channel, NetWriter message, bool reliable = true) =>
+diff --git a/Engine/Source/Editor/EditorAuthoring/CMakeLists.txt b/Engine/Source/Editor/EditorAuthoring/CMakeLists.txt
+index bd1e799..8e0db5e 100644
+--- a/Engine/Source/Editor/EditorAuthoring/CMakeLists.txt
++++ b/Engine/Source/Editor/EditorAuthoring/CMakeLists.txt
+@@ -25,6 +25,7 @@ saga_add_editor_module(EditorAuthoring
+         Private/SagaEditor/Standalone/NativeAotCompiler.cpp
+         Private/SagaEditor/Standalone/StandaloneBuildCoordinator.cpp
+         Private/SagaEditor/Standalone/StandalonePublicationTransaction.cpp
++        Private/SagaEditor/Play/NetworkCost.cpp
+         Private/SagaEditor/Play/PlayPreparationPipeline.cpp
+         Private/SagaEditor/Play/PlayProblemReport.cpp
+         Private/SagaEditor/Play/PlaySourceSnapshot.cpp
+@@ -78,6 +79,7 @@ saga_add_editor_module(EditorAuthoring
+         Public/SagaEditor/Standalone/GameExport.h
+         Public/SagaEditor/Standalone/NativeAotCompiler.h
+         Public/SagaEditor/Standalone/StandaloneBuildCoordinator.h
++        Public/SagaEditor/Play/NetworkCost.h
+         Public/SagaEditor/Play/PlayPreparationPipeline.h
+         Public/SagaEditor/Play/PlayProblemReport.h
+         Public/SagaEditor/Play/PlaySourceSnapshot.h
+@@ -128,6 +130,7 @@ saga_register_module_tests(EditorAuthoring
+         Tests/StandaloneBuildCoordinatorTests.cpp
+         Tests/PlayPreparationPipelineTests.cpp
+         Tests/PlayProblemReportTests.cpp
++        Tests/NetworkCostTests.cpp
+         Tests/PackageAuthoringTests.cpp
+         Tests/PackageWorkflowControllerTests.cpp
+         Tests/CollectibleConversionControllerTests.cpp
+diff --git a/Engine/Source/Editor/EditorAuthoring/Private/SagaEditor/Play/NetworkCost.cpp b/Engine/Source/Editor/EditorAuthoring/Private/SagaEditor/Play/NetworkCost.cpp
+new file mode 100644
+index 0000000..7fb1948
+--- /dev/null
++++ b/Engine/Source/Editor/EditorAuthoring/Private/SagaEditor/Play/NetworkCost.cpp
+@@ -0,0 +1,259 @@
++// SPDX-License-Identifier: MPL-2.0
++/// @file NetworkCost.cpp
++/// @brief Reads the game's own network cost reports and says them for a person.
++
++#include "SagaEditor/Play/NetworkCost.h"
++
++#include <nlohmann/json.hpp>
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <fstream>
++#include <sstream>
++
++namespace SagaEditor
++{
++namespace
++{
++std::string Text(const nlohmann::json& object, const char* key)
++{
++    const auto found = object.find(key);
++    return found != object.end() && found->is_string() ? found->get<std::string>() : std::string{};
++}
++
++double Number(const nlohmann::json& object, const char* key)
++{
++    const auto found = object.find(key);
++    if (found == object.end() || !found->is_number()) return 0.0;
++    const double value = found->get<double>();
++    return std::isfinite(value) && value > 0.0 ? value : 0.0;
++}
++
++std::uint32_t Count(const nlohmann::json& object, const char* key)
++{
++    const double value = Number(object, key);
++    return value >= 4294967295.0 ? 4294967295U : static_cast<std::uint32_t>(value);
++}
++
++/// What carried the bytes, in the editor's words.
++std::string WhatItIs(const NetworkCostLine& line)
++{
++    if (line.kind == "world")
++    {
++        if (line.detail == "removed") return "Removal";
++        const std::string what = line.playerOwned ? "Character movement" : "Keeping it in step";
++        return line.detail.empty() ? what : what + " (" + line.detail + ")";
++    }
++    if (line.kind == "shared") return "Shared value " + line.detail;
++    if (line.kind == "rpc") return "RPC calls";
++    if (line.kind == "sync") return "[Sync] values";
++    if (line.kind == "message")
++    {
++        // The game writes "channel N" for a behavior's own low level channel.
++        const std::string channel = line.detail.rfind("channel ", 0) == 0
++            ? line.detail.substr(8) : line.detail;
++        return channel.empty() ? "Own channel" : "Own channel " + channel;
++    }
++    if (line.kind == "players") return "Player list";
++    if (line.kind == "owner") return "Who moves what";
++    if (line.kind == "moves") return "Player's own movement";
++    return line.kind;
++}
++
++std::string Recipients(const NetworkCostReport& report, const NetworkCostLine& line)
++{
++    if (report.role == "player") return "to the server";
++    if (line.recipients <= 1) return "to 1 player";
++    return "to " + std::to_string(line.recipients) + " players";
++}
++
++/// The two usual ways out, worded for what was sent.
++std::vector<std::string> Suggestions(const NetworkCostLine& line)
++{
++    const std::string lowLevel =
++        "Write this part with low level networking (ScriptNet.Send), so you choose "
++        "exactly what goes out and to whom.";
++    if (line.kind == "world")
++        return {"Change it less often, or only when it matters to the game.",
++                "If it only has to look right, move it on each player's screen with low "
++                "level code and send just the start (ScriptNet.Send)."};
++    if (line.kind == "shared")
++        return {"Update this value less often, for example once a second for a timer.",
++                lowLevel};
++    if (line.kind == "sync")
++        return {"Change this [Sync] value less often, or round it so tiny changes are not sent.",
++                lowLevel};
++    if (line.kind == "message")
++        return {"Send less often: only when something changes, or a few times a second.",
++                "Send it to the players who need it instead of everyone."};
++    return {"Send less often: only when something changes, or a few times a second.",
++            lowLevel};
++}
++
++void Judge(const NetworkCostReport& report, const NetworkCostLine& line, NetworkCostItem& item)
++{
++    // Bookkeeping the engine does for every game is shown, never flagged.
++    if (line.kind == "players" || line.kind == "owner" || line.kind == "moves") return;
++    const std::uint32_t everyone = std::max<std::uint32_t>(2, report.players);
++    const bool toEveryone = report.role != "player" && line.recipients >= everyone;
++    // The world goes out at most at the send rate, so "every frame" there
++    // means close to that rate.
++    const double everyFrame = line.kind == "world" && report.sendRateHz > 0
++        ? std::min(kNetworkCostEveryFrameSends, 0.6 * report.sendRateHz)
++        : kNetworkCostEveryFrameSends;
++    const bool frequent = line.sendsPerSecond >= everyFrame;
++    const bool heavy = line.bytesPerSecond >= kNetworkCostHeavyBytesPerSecond;
++    // A character has to move for everyone; only its size can be a problem.
++    const bool frameRateProblem = frequent && toEveryone && !line.playerOwned;
++    if (!frameRateProblem && !heavy) return;
++
++    item.expensive = true;
++    const std::string who = item.name.empty() ? std::string("This") : item.name;
++    const std::string rate = std::to_string(std::lround(line.sendsPerSecond));
++    if (frameRateProblem)
++        item.warning = who + " sends " + rate + " times a second to every player (" +
++            FormatBytesPerSecond(line.bytesPerSecond) + ").";
++    else
++        item.warning = who + " sends " + FormatBytesPerSecond(line.bytesPerSecond) + " " +
++            Recipients(report, line) + ".";
++    item.suggestions = Suggestions(line);
++}
++} // namespace
++
++std::optional<NetworkCostReport> ParseNetworkCostReport(std::string_view json)
++{
++    const auto document = nlohmann::json::parse(json, nullptr, false);
++    if (document.is_discarded() || !document.is_object() ||
++        Text(document, "format") != "saga.net-cost/1")
++        return std::nullopt;
++    NetworkCostReport report;
++    report.role = Text(document, "role");
++    report.playerName = Text(document, "playerName");
++    report.players = Count(document, "players");
++    report.sendRateHz = Count(document, "sendRateHz");
++    report.wireBytesPerSecond = Number(document, "wireBytesPerSecond");
++    const auto lines = document.find("lines");
++    if (lines != document.end() && lines->is_array())
++    {
++        for (const auto& entry : *lines)
++        {
++            if (!entry.is_object()) continue;
++            NetworkCostLine line;
++            line.kind = Text(entry, "kind");
++            line.entityId = Text(entry, "entity");
++            line.name = Text(entry, "name");
++            line.behavior = Text(entry, "behavior");
++            line.detail = Text(entry, "detail");
++            line.bytesPerSecond = Number(entry, "bytesPerSecond");
++            line.sendsPerSecond = Number(entry, "sendsPerSecond");
++            line.recipients = Count(entry, "recipients");
++            const auto owned = entry.find("playerOwned");
++            line.playerOwned = owned != entry.end() && owned->is_boolean() && owned->get<bool>();
++            report.lines.push_back(std::move(line));
++        }
++    }
++    return report;
++}
++
++std::optional<NetworkCostReport> ReadNetworkCostReport(const std::filesystem::path& path)
++{
++    std::ifstream in(path, std::ios::binary);
++    if (!in) return std::nullopt;
++    std::ostringstream text;
++    text << in.rdbuf();
++    return ParseNetworkCostReport(text.str());
++}
++
++NetworkCostView DescribeNetworkCost(const std::vector<NetworkCostReport>& reports)
++{
++    NetworkCostView view;
++    for (const auto& report : reports)
++    {
++        view.measured = true;
++        view.players = std::max(view.players, report.players);
++        view.totalBytesPerSecond += report.wireBytesPerSecond;
++        const std::string sender = report.role == "player"
++            ? (report.playerName.empty() ? std::string("A player") : report.playerName)
++            : std::string("Server");
++        for (const auto& line : report.lines)
++        {
++            if (line.bytesPerSecond <= 0.0) continue;
++            NetworkCostItem item;
++            item.entityId = line.entityId;
++            item.name = !line.name.empty() ? line.name : line.behavior;
++            item.behavior = line.behavior;
++            item.what = WhatItIs(line);
++            item.sender = sender;
++            item.bytesPerSecond = line.bytesPerSecond;
++            item.sendsPerSecond = line.sendsPerSecond;
++            item.recipients = line.recipients;
++            item.summary = FormatBytesPerSecond(line.bytesPerSecond) + " " + Recipients(report, line);
++            Judge(report, line, item);
++            view.items.push_back(std::move(item));
++        }
++    }
++    std::stable_sort(view.items.begin(), view.items.end(),
++        [](const NetworkCostItem& a, const NetworkCostItem& b)
++        {
++            if (a.expensive != b.expensive) return a.expensive;
++            return a.bytesPerSecond > b.bytesPerSecond;
++        });
++    for (const auto& item : view.items)
++    {
++        if (item.expensive) ++view.warnings;
++        if (item.entityId.empty()) continue;
++        auto& entity = view.byEntity[item.entityId];
++        entity.bytesPerSecond += item.bytesPerSecond;
++        if (item.expensive && !entity.expensive)
++        {
++            entity.expensive = true;
++            entity.warning = item.warning;
++        }
++    }
++    for (auto& [id, entity] : view.byEntity)
++        entity.summary = FormatBytesPerSecond(entity.bytesPerSecond);
++    return view;
++}
++
++NetworkCostView ReadNetworkCost(const std::vector<std::filesystem::path>& paths)
++{
++    std::vector<NetworkCostReport> reports;
++    for (const auto& path : paths)
++        if (auto report = ReadNetworkCostReport(path)) reports.push_back(std::move(*report));
++    return DescribeNetworkCost(reports);
++}
++
++std::string FormatBytesPerSecond(double bytesPerSecond)
++{
++    char text[32];
++    if (!std::isfinite(bytesPerSecond) || bytesPerSecond < 0.0) bytesPerSecond = 0.0;
++    if (bytesPerSecond < 1024.0)
++        std::snprintf(text, sizeof(text), "%.0f B/s", bytesPerSecond);
++    else if (bytesPerSecond < 1024.0 * 1024.0)
++        std::snprintf(text, sizeof(text), "%.1f KB/s", bytesPerSecond / 1024.0);
++    else
++        std::snprintf(text, sizeof(text), "%.1f MB/s", bytesPerSecond / (1024.0 * 1024.0));
++    return text;
++}
++
++std::optional<NetworkCostVisibility> ParseNetworkCostVisibility(std::string_view text)
++{
++    if (text == "off") return NetworkCostVisibility::Off;
++    if (text == "expensive") return NetworkCostVisibility::Expensive;
++    if (text == "always") return NetworkCostVisibility::Always;
++    return std::nullopt;
++}
++
++std::string_view NetworkCostVisibilityName(NetworkCostVisibility visibility) noexcept
++{
++    switch (visibility)
++    {
++        case NetworkCostVisibility::Off: return "off";
++        case NetworkCostVisibility::Expensive: return "expensive";
++        case NetworkCostVisibility::Always: return "always";
++    }
++    return "expensive";
++}
++
++} // namespace SagaEditor
+diff --git a/Engine/Source/Editor/EditorAuthoring/Private/SagaEditor/Play/RuntimeProcessController.cpp b/Engine/Source/Editor/EditorAuthoring/Private/SagaEditor/Play/RuntimeProcessController.cpp
+index c77e4fd..71f0ae7 100644
+--- a/Engine/Source/Editor/EditorAuthoring/Private/SagaEditor/Play/RuntimeProcessController.cpp
++++ b/Engine/Source/Editor/EditorAuthoring/Private/SagaEditor/Play/RuntimeProcessController.cpp
+@@ -242,6 +242,18 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
+             !removeStale(TaggedPath(prepared.resultPath, tag)) ||
+             !removeStale(TaggedPath(startupReadyPath, tag));
+     }
++    // What each object sends is measured by the game itself, one report per
++    // process, next to its result.
++    std::vector<std::filesystem::path> networkCostPaths;
++    if (networked)
++    {
++        networkCostPaths.push_back(prepared.resultPath.parent_path() / "net-cost.json");
++        for (std::uint32_t index = 1; index <= playerCount; ++index)
++            networkCostPaths.push_back(prepared.resultPath.parent_path() /
++                ("net-cost.player-" + std::to_string(index) + ".json"));
++    }
++    for (const auto& path : networkCostPaths)
++        stalePlayerFiles = stalePlayerFiles || !removeStale(path);
+     if (stalePlayerFiles || !removeStale(prepared.resultPath) || !removeStale(prepared.stopPath) ||
+         !removeStale(startupReadyPath) || !removeStale(startupReadyPath.string() + ".tmp"))
+     {
+@@ -259,6 +271,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
+         stopPath_ = prepared.stopPath;
+         snapshot_.resultPath = prepared.resultPath;
+         snapshot_.startupReadyPath = startupReadyPath;
++        snapshot_.networkCostPaths = networkCostPaths;
+         snapshot_.state = RuntimePlayState::Starting;
+     }
+     const std::uint16_t port = networked ? ChooseNetworkPort(request) : 0;
+@@ -285,7 +298,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
+         // the players open their own.
+         process.arguments.insert(process.arguments.end(),
+             {"--headless", "--net-server", std::to_string(port),
+-             "--net-max-players", std::to_string(playerCount)});
++             "--net-max-players", std::to_string(playerCount), "--net-cost"});
+     }
+     else
+     {
+@@ -322,7 +335,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
+         client.arguments = {"--play-envelope", prepared.localEnvelopePath.string(),
+             "--net-join", "127.0.0.1:" + std::to_string(port),
+             "--player-name", "Player " + std::to_string(index),
+-            "--net-output-tag", window->tag};
++            "--net-output-tag", window->tag, "--net-cost"};
+         client.workingDirectory = prepared.buildRoot;
+         client.inheritEnvironment = false;
+         client.environment = process.environment;
+diff --git a/Engine/Source/Editor/EditorAuthoring/Public/SagaEditor/Play/NetworkCost.h b/Engine/Source/Editor/EditorAuthoring/Public/SagaEditor/Play/NetworkCost.h
+new file mode 100644
+index 0000000..f0cf0c6
+--- /dev/null
++++ b/Engine/Source/Editor/EditorAuthoring/Public/SagaEditor/Play/NetworkCost.h
+@@ -0,0 +1,111 @@
++// SPDX-License-Identifier: MPL-2.0
++/// @file NetworkCost.h
++/// @brief What each object and behavior really sends while a server Play
++///        runs, said for a person, with a warning where it is expensive.
++///
++/// The game measures this itself (SagaRuntime --net-cost): once a second
++/// the server and every player window write net-cost*.json beside their
++/// Play result. Nothing here estimates; it reads those reports, names each
++/// source, and flags the few that send at full rate to every player, with
++/// the two usual ways out: send less often, or write that part with low
++/// level networking.
++
++#pragma once
++
++#include <cstdint>
++#include <filesystem>
++#include <map>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace SagaEditor
++{
++
++/// One source from one report, as the game wrote it.
++struct NetworkCostLine
++{
++    std::string kind;       ///< world, shared, rpc, sync, message, players, owner or moves.
++    std::string entityId;   ///< Scene id; empty for the game itself.
++    std::string name;       ///< Object name in the scene.
++    std::string behavior;   ///< Behavior class that sent it; empty when none.
++    std::string detail;     ///< Fields, shared key or channel.
++    double bytesPerSecond = 0.0;
++    double sendsPerSecond = 0.0;
++    std::uint32_t recipients = 0;
++    bool playerOwned = false; ///< A player moves this object (its character).
++};
++
++/// One process's report (format saga.net-cost/1).
++struct NetworkCostReport
++{
++    std::string role;        ///< "server" or "player".
++    std::string playerName;
++    std::uint32_t players = 0;
++    std::uint32_t sendRateHz = 0;
++    double wireBytesPerSecond = 0.0;  ///< What its socket sent, headers included.
++    std::vector<NetworkCostLine> lines;
++};
++
++[[nodiscard]] std::optional<NetworkCostReport> ParseNetworkCostReport(std::string_view json);
++[[nodiscard]] std::optional<NetworkCostReport> ReadNetworkCostReport(
++    const std::filesystem::path& path);
++
++/// One thing the editor shows: a source, its cost and what to do about it.
++struct NetworkCostItem
++{
++    std::string entityId;
++    std::string name;      ///< Object name, or the behavior when it has none.
++    std::string behavior;
++    std::string what;      ///< "Movement (position, rotation)", "RPC calls", ...
++    std::string sender;    ///< "Server" or the player window's name.
++    double bytesPerSecond = 0.0;
++    double sendsPerSecond = 0.0;
++    std::uint32_t recipients = 0;
++    std::string summary;   ///< "3.1 KB/s to 2 players".
++    bool expensive = false;
++    std::string warning;   ///< Why it is expensive; empty when it is not.
++    std::vector<std::string> suggestions; ///< Send less often; write it with low level.
++};
++
++/// Everything one object sends, added up.
++struct NetworkCostEntity
++{
++    double bytesPerSecond = 0.0;
++    bool expensive = false;
++    std::string summary;   ///< "3.1 KB/s"
++    std::string warning;   ///< The first warning, when there is one.
++};
++
++struct NetworkCostView
++{
++    bool measured = false;          ///< At least one report was read.
++    std::uint32_t players = 0;
++    double totalBytesPerSecond = 0.0; ///< Server and players, headers included.
++    std::vector<NetworkCostItem> items; ///< Most expensive first.
++    std::map<std::string, NetworkCostEntity> byEntity;
++    std::size_t warnings = 0;
++};
++
++/// Sends a second at or above this, to every player, count as every frame.
++inline constexpr double kNetworkCostEveryFrameSends = 15.0;
++/// One source sending at least this much is expensive whatever its rate.
++inline constexpr double kNetworkCostHeavyBytesPerSecond = 8.0 * 1024.0;
++
++/// Builds the view from the reports of one Play (server first).
++[[nodiscard]] NetworkCostView DescribeNetworkCost(const std::vector<NetworkCostReport>& reports);
++/// Reads whichever of the paths exist and describes them.
++[[nodiscard]] NetworkCostView ReadNetworkCost(const std::vector<std::filesystem::path>& paths);
++
++/// "640 B/s", "3.1 KB/s" or "1.2 MB/s".
++[[nodiscard]] std::string FormatBytesPerSecond(double bytesPerSecond);
++
++/// When the editor shows network cost: never, only where it is expensive,
++/// or for every object that sends.
++enum class NetworkCostVisibility { Off, Expensive, Always };
++
++[[nodiscard]] std::optional<NetworkCostVisibility> ParseNetworkCostVisibility(std::string_view text);
++[[nodiscard]] std::string_view NetworkCostVisibilityName(NetworkCostVisibility visibility) noexcept;
++
++} // namespace SagaEditor
+diff --git a/Engine/Source/Editor/EditorAuthoring/Public/SagaEditor/Play/RuntimeProcessController.h b/Engine/Source/Editor/EditorAuthoring/Public/SagaEditor/Play/RuntimeProcessController.h
+index a20b328..051bccf 100644
+--- a/Engine/Source/Editor/EditorAuthoring/Public/SagaEditor/Play/RuntimeProcessController.h
++++ b/Engine/Source/Editor/EditorAuthoring/Public/SagaEditor/Play/RuntimeProcessController.h
+@@ -58,6 +58,10 @@ struct RuntimeProcessSnapshot
+     std::uint16_t networkPort = 0;
+     /// Player windows opened so far for a server Play.
+     std::uint32_t playersJoined = 0;
++    /// For a server Play: where the server and each player window write,
++    /// once a second, what each object and behavior sends (net-cost*.json).
++    /// A file appears after the first second of play.
++    std::vector<std::filesystem::path> networkCostPaths;
+     ToolProcessShutdownClassification shutdownClassification =
+         ToolProcessShutdownClassification::None;
+     std::optional<SagaRuntime::Play::RuntimeResultV1> runtimeResult;
+diff --git a/Engine/Source/Editor/EditorAuthoring/Tests/NetworkCostTests.cpp b/Engine/Source/Editor/EditorAuthoring/Tests/NetworkCostTests.cpp
+new file mode 100644
+index 0000000..2a9c104
+--- /dev/null
++++ b/Engine/Source/Editor/EditorAuthoring/Tests/NetworkCostTests.cpp
+@@ -0,0 +1,170 @@
++// SPDX-License-Identifier: MPL-2.0
++/// @file NetworkCostTests.cpp
++/// @brief The editor reads what the game measured and flags what is expensive.
++
++#include "SagaEditor/Play/NetworkCost.h"
++
++#include <gtest/gtest.h>
++
++#include <filesystem>
++#include <fstream>
++
++namespace
++{
++using namespace SagaEditor;
++
++// What SagaRuntime --net-cost writes on a server with two players: a coin
++// that spins every frame, the rules telling everyone the time with an RPC,
++// a score shown once a second and the two characters.
++constexpr const char* kServerReport = R"({"format":"saga.net-cost/1","role":"server",
++"playerName":"","players":2,"sendRateHz":30,"seconds":1.0,
++"wireBytesPerSecond":4096.0,"partsBytesPerSecond":3500.0,"lines":[
++{"kind":"rpc","entity":"rules","name":"Rules","behavior":"Game.Rules","detail":"channel 0",
++ "bytesPerSecond":1500.0,"sendsPerSecond":62.5,"recipients":2},
++{"kind":"world","entity":"coin","name":"Coin","behavior":"","detail":"rotation",
++ "bytesPerSecond":1250.0,"sendsPerSecond":20.8,"recipients":2},
++{"kind":"world","entity":"ada","name":"Ada","behavior":"","detail":"position, rotation",
++ "bytesPerSecond":1800.0,"sendsPerSecond":30.0,"recipients":2,"playerOwned":true},
++{"kind":"shared","entity":"score","name":"Score","behavior":"Game.Score","detail":"Screen.Text",
++ "bytesPerSecond":80.0,"sendsPerSecond":1.0,"recipients":2},
++{"kind":"players","entity":"","name":"","behavior":"","detail":"",
++ "bytesPerSecond":0.0,"sendsPerSecond":0.0,"recipients":2}]})";
++
++constexpr const char* kPlayerReport = R"({"format":"saga.net-cost/1","role":"player",
++"playerName":"Player 1","players":2,"sendRateHz":30,"seconds":1.0,
++"wireBytesPerSecond":900.0,"partsBytesPerSecond":600.0,"lines":[
++{"kind":"moves","entity":"ada","name":"Ada","behavior":"","detail":"your character",
++ "bytesPerSecond":600.0,"sendsPerSecond":30.0,"recipients":1}]})";
++
++const NetworkCostItem* Find(const NetworkCostView& view, const std::string& entity,
++                            const std::string& sender = "Server")
++{
++    for (const auto& item : view.items)
++        if (item.entityId == entity && item.sender == sender) return &item;
++    return nullptr;
++}
++} // namespace
++
++TEST(NetworkCost, ReadsWhatTheGameMeasured)
++{
++    const auto report = ParseNetworkCostReport(kServerReport);
++    ASSERT_TRUE(report.has_value());
++    EXPECT_EQ(report->role, "server");
++    EXPECT_EQ(report->players, 2U);
++    EXPECT_EQ(report->sendRateHz, 30U);
++    ASSERT_EQ(report->lines.size(), 5U);
++    EXPECT_EQ(report->lines[1].name, "Coin");
++    EXPECT_TRUE(report->lines[2].playerOwned);
++    EXPECT_FALSE(report->lines[1].playerOwned);
++
++    EXPECT_FALSE(ParseNetworkCostReport("{}").has_value());
++    EXPECT_FALSE(ParseNetworkCostReport("not json").has_value());
++    EXPECT_FALSE(ParseNetworkCostReport(R"({"format":"saga.net-cost/9"})").has_value());
++}
++
++TEST(NetworkCost, FlagsWhatSendsEveryFrameToEveryone)
++{
++    const auto view = DescribeNetworkCost({*ParseNetworkCostReport(kServerReport),
++                                           *ParseNetworkCostReport(kPlayerReport)});
++    ASSERT_TRUE(view.measured);
++    EXPECT_DOUBLE_EQ(view.totalBytesPerSecond, 4096.0 + 900.0);
++    EXPECT_EQ(view.warnings, 2U);
++
++    // The rules' RPC every frame to both players is the first thing to fix.
++    ASSERT_FALSE(view.items.empty());
++    const auto& rules = view.items.front();
++    EXPECT_EQ(rules.entityId, "rules");
++    EXPECT_EQ(rules.what, "RPC calls");
++    EXPECT_TRUE(rules.expensive);
++    EXPECT_EQ(rules.summary, "1.5 KB/s to 2 players");
++    EXPECT_NE(rules.warning.find("63 times a second to every player"), std::string::npos)
++        << rules.warning;
++    ASSERT_EQ(rules.suggestions.size(), 2U);
++    EXPECT_NE(rules.suggestions[0].find("less often"), std::string::npos);
++    EXPECT_NE(rules.suggestions[1].find("ScriptNet.Send"), std::string::npos);
++
++    // A spinning coin is flagged too; it only has to look right.
++    const auto* coin = Find(view, "coin");
++    ASSERT_NE(coin, nullptr);
++    EXPECT_TRUE(coin->expensive);
++    EXPECT_EQ(coin->what, "Keeping it in step (rotation)");
++
++    // A character has to move for everyone, so it is shown, not flagged.
++    const auto* ada = Find(view, "ada");
++    ASSERT_NE(ada, nullptr);
++    EXPECT_FALSE(ada->expensive);
++    EXPECT_EQ(ada->what, "Character movement (position, rotation)");
++    const auto* moves = Find(view, "ada", "Player 1");
++    ASSERT_NE(moves, nullptr);
++    EXPECT_EQ(moves->summary, "600 B/s to the server");
++    EXPECT_FALSE(moves->expensive);
++
++    // A score once a second is cheap.
++    const auto* score = Find(view, "score");
++    ASSERT_NE(score, nullptr);
++    EXPECT_FALSE(score->expensive);
++    EXPECT_EQ(score->what, "Shared value Screen.Text");
++
++    // Nothing that sent no bytes is listed.
++    for (const auto& item : view.items) EXPECT_GT(item.bytesPerSecond, 0.0);
++
++    // Each object adds up everything it sends.
++    ASSERT_TRUE(view.byEntity.contains("ada"));
++    EXPECT_DOUBLE_EQ(view.byEntity.at("ada").bytesPerSecond, 2400.0);
++    EXPECT_EQ(view.byEntity.at("ada").summary, "2.3 KB/s");
++    EXPECT_FALSE(view.byEntity.at("ada").expensive);
++    EXPECT_TRUE(view.byEntity.at("coin").expensive);
++    EXPECT_FALSE(view.byEntity.at("coin").warning.empty());
++}
++
++TEST(NetworkCost, HeavySourcesAreExpensiveAtAnyRate)
++{
++    NetworkCostReport report;
++    report.role = "server";
++    report.players = 4;
++    report.sendRateHz = 30;
++    NetworkCostLine map;
++    map.kind = "message";
++    map.entityId = "map";
++    map.name = "Map";
++    map.behavior = "Game.MapSender";
++    map.detail = "channel 3";
++    map.bytesPerSecond = 20000.0;
++    map.sendsPerSecond = 2.0;
++    map.recipients = 1;
++    report.lines.push_back(map);
++    const auto view = DescribeNetworkCost({report});
++    ASSERT_EQ(view.items.size(), 1U);
++    EXPECT_TRUE(view.items[0].expensive);
++    EXPECT_EQ(view.items[0].what, "Own channel 3");
++    EXPECT_NE(view.items[0].warning.find("19.5 KB/s to 1 player"), std::string::npos)
++        << view.items[0].warning;
++    // Already low level, so the advice is about how often and to whom.
++    EXPECT_NE(view.items[0].suggestions[1].find("players who need it"), std::string::npos);
++}
++
++TEST(NetworkCost, ReadsTheFilesThatExist)
++{
++    const auto root = std::filesystem::temp_directory_path() / "saga-network-cost-test";
++    std::filesystem::create_directories(root);
++    {
++        std::ofstream(root / "net-cost.json") << kServerReport;
++    }
++    std::filesystem::remove(root / "net-cost.player-1.json");
++    const auto view = ReadNetworkCost({root / "net-cost.json", root / "net-cost.player-1.json"});
++    EXPECT_TRUE(view.measured);
++    EXPECT_EQ(view.players, 2U);
++    EXPECT_FALSE(ReadNetworkCost({root / "net-cost.player-1.json"}).measured);
++    std::filesystem::remove_all(root);
++}
++
++TEST(NetworkCost, SaysRatesPlainly)
++{
++    EXPECT_EQ(FormatBytesPerSecond(640.0), "640 B/s");
++    EXPECT_EQ(FormatBytesPerSecond(3174.4), "3.1 KB/s");
++    EXPECT_EQ(FormatBytesPerSecond(1.5 * 1024 * 1024), "1.5 MB/s");
++    EXPECT_EQ(FormatBytesPerSecond(-1.0), "0 B/s");
++    EXPECT_EQ(ParseNetworkCostVisibility("always"), NetworkCostVisibility::Always);
++    EXPECT_FALSE(ParseNetworkCostVisibility("sometimes").has_value());
++    EXPECT_EQ(NetworkCostVisibilityName(NetworkCostVisibility::Off), "off");
++}
+diff --git a/Engine/Source/Editor/EditorAuthoring/Tests/RuntimeProcessControllerTests.cpp b/Engine/Source/Editor/EditorAuthoring/Tests/RuntimeProcessControllerTests.cpp
+index fed5c2a..4b89600 100644
+--- a/Engine/Source/Editor/EditorAuthoring/Tests/RuntimeProcessControllerTests.cpp
++++ b/Engine/Source/Editor/EditorAuthoring/Tests/RuntimeProcessControllerTests.cpp
+@@ -1226,12 +1226,19 @@ TEST(RuntimeProcessControllerTests, ServerPlayOpensTwoPlayerWindowsThatJoinIt)
+     EXPECT_NE(std::find(server.begin(), server.end(), "--headless"), server.end());
+     EXPECT_TRUE(HasPair(server, "--net-server", "27123"));
+     EXPECT_TRUE(HasPair(server, "--net-max-players", "2"));
++    // Every process measures what it sends, for the editor to show.
++    EXPECT_NE(std::find(server.begin(), server.end(), "--net-cost"), server.end());
++    ASSERT_EQ(running.networkCostPaths.size(), 3U);
++    EXPECT_EQ(running.networkCostPaths[0].filename(), "net-cost.json");
++    EXPECT_EQ(running.networkCostPaths[2].filename(), "net-cost.player-2.json");
++    EXPECT_EQ(running.networkCostPaths[0].parent_path(), running.resultPath.parent_path());
+     for (const std::string index : {"1", "2"})
+     {
+         const auto player = RecordedArguments(root / ("net-record.player-" + index + ".args"));
+         EXPECT_TRUE(HasPair(player, "--net-join", "127.0.0.1:27123")) << index;
+         EXPECT_TRUE(HasPair(player, "--player-name", "Player " + index)) << index;
+         EXPECT_TRUE(HasPair(player, "--net-output-tag", "player-" + index)) << index;
++        EXPECT_NE(std::find(player.begin(), player.end(), "--net-cost"), player.end()) << index;
+         EXPECT_EQ(std::find(player.begin(), player.end(), "--headless"), player.end()) << index;
+     }
+ }
+diff --git a/Engine/Source/Editor/EditorFramework/Private/SagaEditor/Preferences/EditorPreferences.cpp b/Engine/Source/Editor/EditorFramework/Private/SagaEditor/Preferences/EditorPreferences.cpp
+index b43d83b..4bc257c 100644
+--- a/Engine/Source/Editor/EditorFramework/Private/SagaEditor/Preferences/EditorPreferences.cpp
++++ b/Engine/Source/Editor/EditorFramework/Private/SagaEditor/Preferences/EditorPreferences.cpp
+@@ -116,6 +116,9 @@ WorkModePreferences EditorPreferencesService::ForMode(const std::string& modeId)
+     const std::string toolbar = settings_->GetString(Key(modeId, "Toolbar"), kMissing);
+     if (toolbar != kMissing)
+         result.toolbarCommands = KnownCommandsInOrder(SplitCommands(toolbar));
++    const std::string networkCost = settings_->GetString(Key(modeId, "NetworkCost"), {});
++    if (IsNetworkCost(networkCost))
++        result.networkCost = networkCost;
+     return result;
+ }
+ 
+@@ -168,11 +171,22 @@ bool EditorPreferencesService::SetToolbarCommands(const std::string& modeId,
+     return true;
+ }
+ 
++bool EditorPreferencesService::SetNetworkCost(const std::string& modeId, const std::string& when)
++{
++    if (!settings_ || !IsModeId(modeId) || (!when.empty() && !IsNetworkCost(when)))
++        return false;
++    if (when.empty()) settings_->Remove(Key(modeId, "NetworkCost"));
++    else settings_->SetString(Key(modeId, "NetworkCost"), when);
++    settings_->Flush();
++    Notify();
++    return true;
++}
++
+ void EditorPreferencesService::ResetMode(const std::string& modeId)
+ {
+     if (!settings_ || !IsModeId(modeId))
+         return;
+-    for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar"})
++    for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar", "NetworkCost"})
+         settings_->Remove(Key(modeId, name));
+     settings_->Flush();
+     Notify();
+@@ -183,7 +197,7 @@ void EditorPreferencesService::ResetAll(const std::vector<EditorWorkMode>& modes
+     if (!settings_)
+         return;
+     for (const auto& mode : modes)
+-        for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar"})
++        for (const char* name : {"CodeBoxView", "TechnicalDetails", "Toolbar", "NetworkCost"})
+             settings_->Remove(Key(mode.id, name));
+     settings_->Remove(TextScaleSettingKey);
+     settings_->Remove(BlockLookSettingKey);
+@@ -202,6 +216,8 @@ EffectiveWorkModePresentation EditorPreferencesService::Effective(
+     result.technicalDetails = own.technicalDetails.value_or(mode.technicalDetails);
+     result.toolbarCommands = own.toolbarCommands.value_or(mode.toolbarCommands);
+     result.blockLook = BlockLook();
++    result.networkCost = !own.networkCost.empty() ? own.networkCost
++        : (result.technicalDetails ? "always" : "expensive");
+     return result;
+ }
+ 
+@@ -225,6 +241,11 @@ bool EditorPreferencesService::IsCodeBoxView(const std::string& view)
+     return view == "blocks" || view == "split" || view == "code";
+ }
+ 
++bool EditorPreferencesService::IsNetworkCost(const std::string& when)
++{
++    return when == "off" || when == "expensive" || when == "always";
++}
++
+ void EditorPreferencesService::SetOnChanged(Changed changed) { changed_ = std::move(changed); }
+ 
+ bool EditorPreferencesService::IsModeId(const std::string& modeId)
+diff --git a/Engine/Source/Editor/EditorFramework/Private/SagaEditor/Shell/EditorShell.cpp b/Engine/Source/Editor/EditorFramework/Private/SagaEditor/Shell/EditorShell.cpp
+index 5fb09e9..4fe52e4 100644
+--- a/Engine/Source/Editor/EditorFramework/Private/SagaEditor/Shell/EditorShell.cpp
++++ b/Engine/Source/Editor/EditorFramework/Private/SagaEditor/Shell/EditorShell.cpp
+@@ -21,6 +21,7 @@
+ #include "SagaEditor/Workspaces/UserWorkspace.h"
+ #include "SagaEditor/Preferences/EditorPreferences.h"
+ #include "SagaEditor/Play/PlayProblemReport.h"
++#include "SagaEditor/Play/NetworkCost.h"
+ #include "SagaEditor/Play/RuntimeProcessController.h"
+ #include "SagaEditor/Standalone/GameExport.h"
+ #include "SagaEditor/Standalone/NativeAotCompiler.h"
+@@ -559,6 +560,17 @@ void EditorShell::RegisterDefaultPanels()
+     hierarchy->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
+     hierarchy->SetUndoRedoStack(&m_host->GetUndoRedoStack());
+     hierarchy->SetSelectionManager(&m_host->GetSelectionManager());
++    // During a server Play the game measures what each object sends.
++    hierarchy->SetNetworkCostSource([this]
++    {
++        HierarchyNetworkCostSource source;
++        if (!m_runtimeProcessController) return source;
++        const auto snapshot = m_runtimeProcessController->Snapshot();
++        source.playing = snapshot.state == RuntimePlayState::Running;
++        source.playSessionId = snapshot.playSessionId;
++        source.reports = snapshot.networkCostPaths;
++        return source;
++    });
+     RegisterPanel(std::move(hierarchy), UIDockArea::Left);
+     auto viewport = std::make_unique<WorldViewportPanel>();
+     viewport->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
+@@ -970,6 +982,9 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
+         return;
+     const EffectiveWorkModePresentation presentation =
+         m_host->GetEditorPreferences().Effective(mode);
++    if (auto* hierarchy = dynamic_cast<HierarchyPanel*>(FindPanel("saga.panel.hierarchy")))
++        hierarchy->SetNetworkCostVisibility(ParseNetworkCostVisibility(presentation.networkCost)
++            .value_or(NetworkCostVisibility::Expensive));
+     if (auto* codeBox = dynamic_cast<CodeBoxPanel*>(FindPanel("saga.panel.code_box")))
+     {
+         codeBox->SetWorkModePresentation(presentation.codeBoxView,
+diff --git a/Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/HierarchyPanel.h b/Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/HierarchyPanel.h
+index 8c562ed..29bf849 100644
+--- a/Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/HierarchyPanel.h
++++ b/Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/HierarchyPanel.h
+@@ -7,8 +7,12 @@
+ #pragma once
+ 
+ #include "SagaEditor/Panels/IPanel.h"
++#include "SagaEditor/Play/NetworkCost.h"
++#include <filesystem>
++#include <functional>
+ #include <memory>
+ #include <string>
++#include <vector>
+ 
+ namespace SagaEditor
+ {
+@@ -17,6 +21,14 @@ class SelectionManager;
+ class EditorDocumentWorkspace;
+ class UndoRedoStack;
+ 
++/// Where the panel reads, while a server Play runs, what each object sends.
++struct HierarchyNetworkCostSource
++{
++    bool playing = false;
++    std::string playSessionId;
++    std::vector<std::filesystem::path> reports; ///< net-cost*.json of that Play.
++};
++
+ // ─── Hierarchy Panel ──────────────────────────────────────────────────────────
+ 
+ /// Displays the ECS entity tree for the open scene or world zone.
+@@ -42,6 +54,16 @@ public:
+     /// each is one undoable step. Without it the tree is read-only.
+     void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
+ 
++    // ─── Network cost ─────────────────────────────────────────────────────────
++    /// Once a second during Play the panel reads what each object really
++    /// sent and shows it beside the object, with a warning where it is
++    /// expensive and, under the tree, the list behind it.
++    void SetNetworkCostSource(std::function<HierarchyNetworkCostSource()> source);
++    /// Off hides it, Expensive shows only warnings, Always every sender.
++    void SetNetworkCostVisibility(NetworkCostVisibility visibility);
++    /// Shows a measurement now; playing says whether it is from a running game.
++    void ShowNetworkCost(const NetworkCostView& view, bool playing);
++
+ private:
+     struct Impl;                    ///< Qt widgets live here — header stays clean.
+     std::unique_ptr<Impl> m_impl;
+diff --git a/Engine/Source/Editor/EditorFramework/Public/SagaEditor/Preferences/EditorPreferences.h b/Engine/Source/Editor/EditorFramework/Public/SagaEditor/Preferences/EditorPreferences.h
+index 81c9a88..4a8954d 100644
+--- a/Engine/Source/Editor/EditorFramework/Public/SagaEditor/Preferences/EditorPreferences.h
++++ b/Engine/Source/Editor/EditorFramework/Public/SagaEditor/Preferences/EditorPreferences.h
+@@ -25,6 +25,9 @@ struct WorkModePreferences
+     std::string codeBoxView;                ///< "", "blocks", "split" or "code".
+     std::optional<bool> technicalDetails;   ///< Show advanced tool buttons.
+     std::optional<std::vector<std::string>> toolbarCommands;
++    /// When Play shows what each object sends over the network: "", "off",
++    /// "expensive" (only where it is expensive) or "always".
++    std::string networkCost;
+ };
+ 
+ /// A mode's presentation after personal preferences are applied.
+@@ -37,6 +40,10 @@ struct EffectiveWorkModePresentation
+     /// How behavior blocks are drawn: "" follows the editor theme, or
+     /// "swiss", "code" or "puzzle". The same in every mode.
+     std::string blockLook;
++    /// "off", "expensive" or "always". Follows technical details unless the
++    /// person chose: with them every sending object shows its cost, without
++    /// them only the expensive ones do.
++    std::string networkCost;
+ };
+ 
+ class EditorPreferencesService
+@@ -68,6 +75,8 @@ public:
+                                            std::optional<bool> visible);
+     [[nodiscard]] bool SetToolbarCommands(const std::string& modeId,
+         std::optional<std::vector<std::string>> commands);
++    /// "" follows the mode; otherwise "off", "expensive" or "always".
++    [[nodiscard]] bool SetNetworkCost(const std::string& modeId, const std::string& when);
+     void ResetMode(const std::string& modeId);
+     void ResetAll(const std::vector<EditorWorkMode>& modes);
+ 
+@@ -78,6 +87,7 @@ public:
+     /// The name a toolbar command shows; the id itself when it has none.
+     [[nodiscard]] static std::string ToolbarCommandLabel(const std::string& commandId);
+     [[nodiscard]] static bool IsCodeBoxView(const std::string& view);
++    [[nodiscard]] static bool IsNetworkCost(const std::string& when);
+ 
+     void SetOnChanged(Changed changed);
+ 
+diff --git a/Engine/Source/Editor/EditorFramework/Tests/EditorPreferencesTests.cpp b/Engine/Source/Editor/EditorFramework/Tests/EditorPreferencesTests.cpp
+index 23a6f23..bbdd996 100644
+--- a/Engine/Source/Editor/EditorFramework/Tests/EditorPreferencesTests.cpp
++++ b/Engine/Source/Editor/EditorFramework/Tests/EditorPreferencesTests.cpp
+@@ -119,4 +119,36 @@ TEST(EditorPreferencesTests, BlockLookIsOneChoiceForEveryMode)
+     reloaded.ResetAll(fixture.modes.Modes());
+     EXPECT_EQ(reloaded.BlockLook(), "");
+ }
++TEST(EditorPreferencesTests, NetworkCostFollowsTechnicalDetailsUntilChosen)
++{
++    Fixture fixture;
++    const auto& modes = fixture.modes.Modes();
++    // Quick and Balanced warn only where it is expensive; Full Control shows it all.
++    EXPECT_EQ(fixture.preferences.Effective(modes[0]).networkCost, "expensive");
++    EXPECT_EQ(fixture.preferences.Effective(modes[1]).networkCost, "expensive");
++    EXPECT_EQ(fixture.preferences.Effective(modes[2]).networkCost, "always");
++    // Turning technical details on brings the full cost with it.
++    ASSERT_TRUE(fixture.preferences.SetTechnicalDetails("balanced", true));
++    EXPECT_EQ(fixture.preferences.Effective(modes[1]).networkCost, "always");
++
++    EXPECT_FALSE(fixture.preferences.SetNetworkCost("balanced", "sometimes"));
++    EXPECT_FALSE(fixture.preferences.SetNetworkCost("level4", "off"));
++    ASSERT_TRUE(fixture.preferences.SetNetworkCost("quick-production", "off"));
++    ASSERT_TRUE(fixture.preferences.SetNetworkCost("full-control", "expensive"));
++    EditorPreferencesService reloaded;
++    reloaded.Init(fixture.settings);
++    EXPECT_EQ(reloaded.ForMode("quick-production").networkCost, "off");
++    EXPECT_EQ(reloaded.Effective(modes[0]).networkCost, "off");
++    EXPECT_EQ(reloaded.Effective(modes[2]).networkCost, "expensive");
++
++    ASSERT_TRUE(reloaded.SetNetworkCost("full-control", ""));
++    EXPECT_EQ(reloaded.Effective(modes[2]).networkCost, "always");
++    reloaded.ResetMode("quick-production");
++    EXPECT_EQ(reloaded.Effective(modes[0]).networkCost, "expensive");
++
++    fixture.settings.SetString("Editor/Preferences/Mode/balanced/NetworkCost", "loud");
++    EditorPreferencesService guarded;
++    guarded.Init(fixture.settings);
++    EXPECT_EQ(guarded.ForMode("balanced").networkCost, "");
++}
+ } // namespace SagaEditor
+diff --git a/Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/CustomizeEditorDialog.cpp b/Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/CustomizeEditorDialog.cpp
+index ba9fdd8..59b9341 100644
+--- a/Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/CustomizeEditorDialog.cpp
++++ b/Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/CustomizeEditorDialog.cpp
+@@ -139,6 +139,7 @@ struct CustomizeEditorDialog::Impl
+     QButtonGroup* codeBoxViews = nullptr;
+     QLabel* codeBoxDefault = nullptr;
+     QCheckBox* technicalDetails = nullptr;
++    QComboBox* networkCost = nullptr;
+     std::map<std::string, QCheckBox*> toolbarChecks;
+ 
+     // Panels
+@@ -249,6 +250,11 @@ struct CustomizeEditorDialog::Impl
+             const QSignalBlocker block(technicalDetails);
+             technicalDetails->setChecked(effective.technicalDetails);
+         }
++        {
++            const QSignalBlocker block(networkCost);
++            const int index = networkCost->findData(QString::fromStdString(effective.networkCost));
++            networkCost->setCurrentIndex(index < 0 ? 0 : index);
++        }
+         for (const auto& [command, check] : toolbarChecks)
+         {
+             const QSignalBlocker block(check);
+@@ -456,6 +462,24 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
+         column->addWidget(d.technicalDetails);
+         column->addSpacing(12);
+ 
++        // Real numbers from the running game, never a guess, so a creator
++        // can see when the simple way costs too much.
++        column->addWidget(MakeKickerLabel(QStringLiteral("Network cost in Play"), page));
++        d.networkCost = new QComboBox(page);
++        d.networkCost->setObjectName(QStringLiteral("SagaCustomizeNetworkCost"));
++        d.networkCost->setAccessibleName(QStringLiteral("When to show network cost"));
++        d.networkCost->addItem(QStringLiteral("Only where it is expensive"),
++                               QStringLiteral("expensive"));
++        d.networkCost->addItem(QStringLiteral("For every object that sends"),
++                               QStringLiteral("always"));
++        d.networkCost->addItem(QStringLiteral("Never"), QStringLiteral("off"));
++        column->addWidget(d.networkCost, 0, Qt::AlignLeft);
++        column->addWidget(Note(QStringLiteral(
++            "When you play with players, the Hierarchy shows what each object really sends "
++            "each second, and warns when something goes to every player every frame."),
++            "faint", page));
++        column->addSpacing(12);
++
+         column->addWidget(MakeKickerLabel(QStringLiteral("Toolbar"), page));
+         for (const std::string& command : EditorPreferencesService::ToolbarCandidates())
+         {
+@@ -496,7 +520,14 @@ CustomizeEditorDialog::CustomizeEditorDialog(EditorHost& host, QWidget* parent)
+             {
+                 (void)m_impl->host.GetEditorPreferences().SetTechnicalDetails(
+                     m_impl->editedMode, visible);
++                // Network cost follows technical details until chosen.
++                m_impl->RefreshWorkMode();
+             });
++        QObject::connect(d.networkCost, &QComboBox::currentIndexChanged, this, [this](int)
++        {
++            (void)m_impl->host.GetEditorPreferences().SetNetworkCost(
++                m_impl->editedMode, m_impl->networkCost->currentData().toString().toStdString());
++        });
+         QObject::connect(resetMode, &QPushButton::clicked, this, [this]
+         {
+             m_impl->host.GetEditorPreferences().ResetMode(m_impl->editedMode);
+diff --git a/Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/HierarchyPanel.cpp b/Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/HierarchyPanel.cpp
+index 2056512..984d86f 100644
+--- a/Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/HierarchyPanel.cpp
++++ b/Engine/Source/Editor/EditorQt/Private/SagaEditorQt/Panels/HierarchyPanel.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "SagaEditor/Panels/HierarchyPanel.h"
+ #include "SagaEditor/Commands/UndoRedoStack.h"
++#include "SagaEditor/Play/NetworkCost.h"
+ #include "SagaEditor/SceneEditing/SceneDocument.h"
+ #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+ #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
+@@ -18,6 +19,7 @@
+ 
+ #include <QAction>
+ #include <QDropEvent>
++#include <QHeaderView>
+ #include <QLabel>
+ #include <QLineEdit>
+ #include <QHBoxLayout>
+@@ -36,12 +38,17 @@
+ #include <string>
+ #include <string_view>
+ #include <unordered_map>
++#include <utility>
+ 
+ namespace SagaEditor
+ {
+ namespace
+ {
+ constexpr int kIconRole = Qt::UserRole + 2;
++/// The network list keeps the scene id of the object a row is about.
++constexpr int kCostEntityRole = Qt::UserRole + 3;
++/// At most this many senders are listed under the tree; the rest are small.
++constexpr int kMaxCostRows = 40;
+ 
+ /// The Saga 16 object icon for an entity: its most telling component, so
+ /// a creator sees a camera, a light or a script at a glance.
+@@ -123,6 +130,18 @@ struct HierarchyPanel::Impl
+     SceneDocument::ChangeSubscription sceneSubscription = SceneDocument::InvalidChangeSubscription;
+     bool synchronizing = false;
+ 
++    // What each object sends while a server Play runs, measured by the game.
++    QWidget* networkBox = nullptr;
++    QLabel* networkSummary = nullptr;
++    QToolButton* networkMore = nullptr;
++    QTreeWidget* networkList = nullptr;
++    QTimer* networkTimer = nullptr;
++    std::function<HierarchyNetworkCostSource()> networkSource;
++    NetworkCostVisibility networkVisibility = NetworkCostVisibility::Expensive;
++    std::optional<NetworkCostView> networkCost;
++    bool networkPlaying = false;
++    std::string networkSession;
++
+     Impl()
+     {
+         widget = new QWidget();
+@@ -150,6 +169,12 @@ struct HierarchyPanel::Impl
+         tree = new EntityTree(widget);
+         tree->setObjectName("SagaHierarchyTree");
+         tree->setHeaderHidden(true);
++        // The second column is the network cost during Play, hidden otherwise.
++        tree->setColumnCount(2);
++        tree->header()->setStretchLastSection(false);
++        tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
++        tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
++        tree->setColumnHidden(1, true);
+         tree->setUniformRowHeights(true);
+         tree->setIconSize(QSize(16, 16));
+         tree->setDragDropMode(QAbstractItemView::InternalMove);
+@@ -170,6 +195,7 @@ struct HierarchyPanel::Impl
+         notice->setWordWrap(true);
+         notice->setVisible(false);
+         layout->addWidget(notice);
++        BuildNetworkBox(layout);
+ 
+         // Shortcuts work while the tree has focus, so they never fight text fields.
+         const auto addAction = [this](const char* name, const char* text, QKeySequence key)
+@@ -229,7 +255,8 @@ struct HierarchyPanel::Impl
+             menu.exec(tree->viewport()->mapToGlobal(at));
+         });
+         // Category colors differ between the light and dark theme.
+-        BindThemedIcon(tree, [this](const QIcon&) { RefreshIcons(); }, EditorIcon::Part);
++        BindThemedIcon(tree, [this](const QIcon&) { RefreshIcons(); ApplyNetworkCost(); },
++                       EditorIcon::Part);
+ 
+         QObject::connect(searchBox, &QLineEdit::textChanged,
+             [this](const QString& text)
+@@ -345,6 +372,163 @@ struct HierarchyPanel::Impl
+         }
+         tree->expandAll();
+         RefreshIcons();
++        ApplyNetworkCost();
++    }
++
++    // ── Network cost ────────────────────────────────────────────────────────
++
++    /// A line under the tree with the total and the warnings, and behind
++    /// "Show more" every sender with what it sends and what to do about it.
++    void BuildNetworkBox(QVBoxLayout* layout)
++    {
++        networkBox = new QWidget(widget);
++        networkBox->setObjectName(QStringLiteral("SagaHierarchyNetwork"));
++        auto* column = new QVBoxLayout(networkBox);
++        column->setContentsMargins(0, 4, 0, 0);
++        column->setSpacing(4);
++        auto* row = new QHBoxLayout();
++        row->setContentsMargins(0, 0, 0, 0);
++        networkSummary = new QLabel(networkBox);
++        networkSummary->setObjectName(QStringLiteral("SagaHierarchyNetworkSummary"));
++        networkSummary->setWordWrap(true);
++        SetStyleRole(networkSummary, "muted");
++        row->addWidget(networkSummary, 1);
++        networkMore = new QToolButton(networkBox);
++        networkMore->setObjectName(QStringLiteral("SagaHierarchyNetworkMore"));
++        networkMore->setCheckable(true);
++        networkMore->setText(QStringLiteral("Show more"));
++        networkMore->setToolButtonStyle(Qt::ToolButtonTextOnly);
++        row->addWidget(networkMore, 0, Qt::AlignTop);
++        column->addLayout(row);
++        networkList = new QTreeWidget(networkBox);
++        networkList->setObjectName(QStringLiteral("SagaHierarchyNetworkList"));
++        networkList->setColumnCount(2);
++        networkList->setHeaderHidden(true);
++        networkList->setRootIsDecorated(true);
++        networkList->setWordWrap(true);
++        networkList->header()->setStretchLastSection(false);
++        networkList->header()->setSectionResizeMode(0, QHeaderView::Stretch);
++        networkList->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
++        networkList->setVisible(false);
++        column->addWidget(networkList);
++        networkBox->setVisible(false);
++        layout->addWidget(networkBox);
++
++        QObject::connect(networkMore, &QToolButton::toggled, [this](bool open)
++        {
++            networkMore->setText(open ? QStringLiteral("Show less") : QStringLiteral("Show more"));
++            networkList->setVisible(open);
++        });
++        // A row about an object selects it in the tree.
++        QObject::connect(networkList, &QTreeWidget::itemClicked, [this](QTreeWidgetItem* item, int)
++        {
++            while (item && !item->data(0, kCostEntityRole).isValid()) item = item->parent();
++            if (!item) return;
++            const auto id = item->data(0, kCostEntityRole).toString().toStdString();
++            if (!id.empty()) Select(id);
++        });
++
++        networkTimer = new QTimer(widget);
++        networkTimer->setInterval(1000);
++        QObject::connect(networkTimer, &QTimer::timeout, [this] { ReadNetworkCostNow(); });
++        networkTimer->start();
++    }
++
++    void ReadNetworkCostNow()
++    {
++        if (!networkSource || networkVisibility == NetworkCostVisibility::Off) return;
++        const HierarchyNetworkCostSource source = networkSource();
++        if (source.playSessionId != networkSession)
++        {
++            // A new Play starts with nothing measured yet.
++            networkSession = source.playSessionId;
++            networkCost.reset();
++        }
++        bool changed = networkPlaying != source.playing;
++        networkPlaying = source.playing;
++        if (source.playing && !source.reports.empty())
++        {
++            auto view = ReadNetworkCost(source.reports);
++            if (view.measured)
++            {
++                networkCost = std::move(view);
++                changed = true;
++            }
++        }
++        if (changed) ApplyNetworkCost();
++    }
++
++    /// Writes the cost beside each object and fills the list under the tree.
++    void ApplyNetworkCost()
++    {
++        if (!tree || !networkBox) return;
++        const bool show = networkCost && networkCost->measured &&
++            networkVisibility != NetworkCostVisibility::Off;
++        const bool everySender = networkVisibility == NetworkCostVisibility::Always;
++        const QIcon warning = show ? MakeEditorIcon(EditorIcon::Warning) : QIcon();
++        bool anyCost = false;
++        const auto items = tree->findItems("*", Qt::MatchWildcard | Qt::MatchRecursive);
++        for (auto* item : items)
++        {
++            item->setText(1, {});
++            item->setIcon(1, {});
++            item->setToolTip(0, {});
++            item->setToolTip(1, {});
++            if (!show) continue;
++            const auto found = networkCost->byEntity.find(
++                item->data(0, Qt::UserRole + 1).toString().toStdString());
++            if (found == networkCost->byEntity.end()) continue;
++            const NetworkCostEntity& cost = found->second;
++            if (!everySender && !cost.expensive) continue;
++            anyCost = true;
++            item->setText(1, QString::fromStdString(cost.summary));
++            const QString tip = cost.expensive
++                ? QString::fromStdString(cost.warning)
++                : QStringLiteral("Sends %1 over the network.").arg(QString::fromStdString(cost.summary));
++            item->setToolTip(0, tip);
++            item->setToolTip(1, tip);
++            if (cost.expensive) item->setIcon(1, warning);
++        }
++        tree->setColumnHidden(1, !anyCost);
++
++        const bool boxVisible = show && (everySender || networkCost->warnings > 0);
++        networkBox->setVisible(boxVisible);
++        networkList->clear();
++        if (!boxVisible) return;
++
++        QString summary = QStringLiteral("%1: %2 in all")
++            .arg(networkPlaying ? QStringLiteral("Network now")
++                                : QStringLiteral("Network in the last Play"),
++                 QString::fromStdString(FormatBytesPerSecond(networkCost->totalBytesPerSecond)));
++        if (networkCost->warnings == 1) summary += QStringLiteral(", 1 thing to look at");
++        else if (networkCost->warnings > 1)
++            summary += QStringLiteral(", %1 things to look at").arg(networkCost->warnings);
++        summary += QStringLiteral(".");
++        networkSummary->setText(summary);
++
++        int rows = 0;
++        for (const NetworkCostItem& cost : networkCost->items)
++        {
++            if (!everySender && !cost.expensive) continue;
++            if (rows++ >= kMaxCostRows) break;
++            const QString name = QString::fromStdString(cost.name.empty() ? cost.sender : cost.name);
++            auto* row = new QTreeWidgetItem(QStringList{
++                QStringLiteral("%1 \u00b7 %2").arg(name, QString::fromStdString(cost.what)),
++                QString::fromStdString(cost.summary)});
++            row->setData(0, kCostEntityRole, QString::fromStdString(cost.entityId));
++            row->setToolTip(0, QStringLiteral("Sent by %1").arg(QString::fromStdString(cost.sender)));
++            if (cost.expensive)
++            {
++                row->setIcon(0, warning);
++                auto* why = new QTreeWidgetItem(QStringList{QString::fromStdString(cost.warning)});
++                row->addChild(why);
++                for (const std::string& suggestion : cost.suggestions)
++                    row->addChild(new QTreeWidgetItem(QStringList{
++                        QStringLiteral("Try: %1").arg(QString::fromStdString(suggestion))}));
++            }
++            networkList->addTopLevelItem(row);
++            if (cost.expensive) row->setExpanded(true);
++        }
+     }
+ 
+     void RefreshIcons()
+@@ -420,14 +604,26 @@ HierarchyPanel::HierarchyPanel()
+     : m_impl(std::make_unique<Impl>())
+ {}
+ 
+-HierarchyPanel::~HierarchyPanel() { m_impl->DetachSelection(); m_impl->DetachWorkspace(); }
++HierarchyPanel::~HierarchyPanel()
++{
++    m_impl->networkTimer->stop();
++    m_impl->networkSource = {};
++    m_impl->DetachSelection();
++    m_impl->DetachWorkspace();
++}
+ 
+ PanelId     HierarchyPanel::GetPanelId()      const { return "saga.panel.hierarchy"; }
+ std::string HierarchyPanel::GetTitle()        const { return "Hierarchy"; }
+ QWidget*    HierarchyPanel::Widget() const noexcept { return m_impl->widget; }
+ 
+ void HierarchyPanel::OnInit()     { m_impl->Populate(); }
+-void HierarchyPanel::OnShutdown() { m_impl->DetachSelection(); m_impl->DetachWorkspace(); }
++void HierarchyPanel::OnShutdown()
++{
++    m_impl->DetachSelection();
++    m_impl->DetachWorkspace();
++    m_impl->networkTimer->stop();
++    m_impl->networkSource = {};
++}
+ 
+ void HierarchyPanel::SetSelectionManager(SelectionManager* mgr)
+ {
+@@ -458,4 +654,23 @@ void HierarchyPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace)
+     m_impl->RefreshWorkspace();
+ }
+ 
++void HierarchyPanel::SetNetworkCostSource(std::function<HierarchyNetworkCostSource()> source)
++{
++    m_impl->networkSource = std::move(source);
++}
++
++void HierarchyPanel::SetNetworkCostVisibility(NetworkCostVisibility visibility)
++{
++    if (m_impl->networkVisibility == visibility) return;
++    m_impl->networkVisibility = visibility;
++    m_impl->ApplyNetworkCost();
++}
++
++void HierarchyPanel::ShowNetworkCost(const NetworkCostView& view, bool playing)
++{
++    m_impl->networkCost = view;
++    m_impl->networkPlaying = playing;
++    m_impl->ApplyNetworkCost();
++}
++
+ } // namespace SagaEditor
+diff --git a/Engine/Source/Editor/EditorQt/Tests/QtAuthoringPanelsTests.cpp b/Engine/Source/Editor/EditorQt/Tests/QtAuthoringPanelsTests.cpp
+index 7425d51..e49bb64 100644
+--- a/Engine/Source/Editor/EditorQt/Tests/QtAuthoringPanelsTests.cpp
++++ b/Engine/Source/Editor/EditorQt/Tests/QtAuthoringPanelsTests.cpp
+@@ -1023,6 +1023,12 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
+         auto* details = dialog.findChild<QCheckBox*>(QStringLiteral("SagaCustomizeTechnicalDetails"));
+         ASSERT_NE(details, nullptr);
+         EXPECT_TRUE(details->isChecked()) << "Full Control shows technical details";
++        auto* networkCost = dialog.findChild<QComboBox*>(QStringLiteral("SagaCustomizeNetworkCost"));
++        ASSERT_NE(networkCost, nullptr);
++        EXPECT_EQ(networkCost->currentData().toString(), QStringLiteral("always"))
++            << "Full Control shows what every object sends in Play";
++        networkCost->setCurrentIndex(networkCost->findData(QStringLiteral("expensive")));
++        EXPECT_EQ(host.GetEditorPreferences().Effective(modes.Active()).networkCost, "expensive");
+         auto* codeView = dialog.findChild<QRadioButton*>(QStringLiteral("SagaCustomizeCodeBoxView.code"));
+         ASSERT_NE(codeView, nullptr);
+         EXPECT_TRUE(codeView->isChecked());
+@@ -1132,3 +1138,103 @@ TEST(QtAuthoringPanelsTests, ProblemsSayWhatIsWrongWithoutEngineCodes)
+     panel.SetDiagnostics({});
+     EXPECT_EQ(summary->text(), QStringLiteral("No problems"));
+ }
++
++TEST(QtAuthoringPanelsTests, HierarchyShowsWhatEachObjectReallySendsInPlay)
++{
++    (void)Application();
++    Fixture fixture;
++    SagaEditor::HierarchyPanel hierarchy;
++    hierarchy.SetDocumentWorkspace(&fixture.workspace);
++    hierarchy.OnInit();
++    auto* tree = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyTree");
++    auto* box = hierarchy.Widget()->findChild<QWidget*>("SagaHierarchyNetwork");
++    auto* summary = hierarchy.Widget()->findChild<QLabel*>("SagaHierarchyNetworkSummary");
++    auto* more = hierarchy.Widget()->findChild<QToolButton*>("SagaHierarchyNetworkMore");
++    auto* list = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyNetworkList");
++    ASSERT_TRUE(tree && box && summary && more && list);
++    const auto row = [&](const char* name)
++    {
++        const auto items = tree->findItems(name, Qt::MatchExactly | Qt::MatchRecursive);
++        return items.size() == 1 ? items.front() : nullptr;
++    };
++    EXPECT_TRUE(tree->isColumnHidden(1)) << "nothing is shown before a server Play";
++    EXPECT_FALSE(box->isVisibleTo(hierarchy.Widget()));
++
++    // The door's behavior calls an RPC every frame for both players; the root
++    // moves twice a second.
++    SagaEditor::NetworkCostReport report;
++    report.role = "server";
++    report.players = 2;
++    report.sendRateHz = 30;
++    report.wireBytesPerSecond = 2048.0;
++    SagaEditor::NetworkCostLine door;
++    door.kind = "rpc";
++    door.entityId = "door";
++    door.name = "Door";
++    door.behavior = "Door";
++    door.bytesPerSecond = 1536.0;
++    door.sendsPerSecond = 60.0;
++    door.recipients = 2;
++    SagaEditor::NetworkCostLine root;
++    root.kind = "world";
++    root.entityId = "root";
++    root.name = "Root";
++    root.detail = "position";
++    root.bytesPerSecond = 200.0;
++    root.sendsPerSecond = 2.0;
++    root.recipients = 2;
++    report.lines = {door, root};
++    hierarchy.ShowNetworkCost(SagaEditor::DescribeNetworkCost({report}), true);
++
++    // Quick and Balanced: only the expensive one is marked.
++    ASSERT_NE(row("Door"), nullptr);
++    EXPECT_FALSE(tree->isColumnHidden(1));
++    EXPECT_EQ(row("Door")->text(1), QStringLiteral("1.5 KB/s"));
++    EXPECT_TRUE(row("Door")->toolTip(1).contains(QStringLiteral("every player")));
++    EXPECT_TRUE(row("Root")->text(1).isEmpty());
++    EXPECT_TRUE(box->isVisibleTo(hierarchy.Widget()));
++    EXPECT_TRUE(summary->text().startsWith(QStringLiteral("Network now: 2.0 KB/s")));
++    EXPECT_TRUE(summary->text().contains(QStringLiteral("1 thing to look at")));
++    EXPECT_FALSE(list->isVisibleTo(hierarchy.Widget())) << "the detail waits behind Show more";
++    more->click();
++    EXPECT_TRUE(list->isVisibleTo(hierarchy.Widget()));
++    ASSERT_EQ(list->topLevelItemCount(), 1);
++    const auto* warning = list->topLevelItem(0);
++    EXPECT_TRUE(warning->text(0).startsWith(QStringLiteral("Door")));
++    EXPECT_EQ(warning->text(1), QStringLiteral("1.5 KB/s to 2 players"));
++    ASSERT_EQ(warning->childCount(), 3) << "why, then the two ways out";
++    EXPECT_TRUE(warning->child(1)->text(0).contains(QStringLiteral("less often")));
++    EXPECT_TRUE(warning->child(2)->text(0).contains(QStringLiteral("low level")));
++
++    // Full Control: every sender, with its cost.
++    hierarchy.SetNetworkCostVisibility(SagaEditor::NetworkCostVisibility::Always);
++    EXPECT_EQ(row("Root")->text(1), QStringLiteral("200 B/s"));
++    EXPECT_EQ(list->topLevelItemCount(), 2);
++
++    // Never: nothing at all.
++    hierarchy.SetNetworkCostVisibility(SagaEditor::NetworkCostVisibility::Off);
++    EXPECT_TRUE(tree->isColumnHidden(1));
++    EXPECT_FALSE(box->isVisibleTo(hierarchy.Widget()));
++
++    // During Play the panel reads the game's own report by itself.
++    hierarchy.SetNetworkCostVisibility(SagaEditor::NetworkCostVisibility::Expensive);
++    const auto reportPath = fixture.root / "play" / "net-cost.json";
++    Write(reportPath, R"({"format":"saga.net-cost/1","role":"server","players":2,"sendRateHz":30,
++"wireBytesPerSecond":5000.0,"lines":[{"kind":"world","entity":"root","name":"Root","behavior":"",
++"detail":"rotation","bytesPerSecond":1300.0,"sendsPerSecond":21.0,"recipients":2}]})");
++    hierarchy.SetNetworkCostSource([&]
++    {
++        SagaEditor::HierarchyNetworkCostSource source;
++        source.playing = true;
++        source.playSessionId = "second-play";
++        source.reports = {reportPath};
++        return source;
++    });
++    QElapsedTimer waited;
++    waited.start();
++    while (row("Root")->text(1).isEmpty() && waited.elapsed() < 5000)
++        QApplication::processEvents(QEventLoop::AllEvents, 50);
++    EXPECT_EQ(row("Root")->text(1), QStringLiteral("1.3 KB/s"));
++    EXPECT_TRUE(row("Door")->text(1).isEmpty()) << "a new Play starts from its own numbers";
++    hierarchy.OnShutdown();
++}
+diff --git a/Engine/Source/Programs/SagaRuntime/CMakeLists.txt b/Engine/Source/Programs/SagaRuntime/CMakeLists.txt
+index b6ba936..9bb8c40 100644
+--- a/Engine/Source/Programs/SagaRuntime/CMakeLists.txt
++++ b/Engine/Source/Programs/SagaRuntime/CMakeLists.txt
+@@ -16,6 +16,8 @@ saga_add_program(SagaRuntime
+         Private/RuntimeHost.h
+         Private/RuntimeLaunchSession.cpp
+         Private/RuntimeLaunchSession.h
++        Private/RuntimeNetCost.cpp
++        Private/RuntimeNetCost.h
+         Private/RuntimeNetOptions.h
+         Private/RuntimeNetSession.cpp
+         Private/RuntimeNetSession.h
+diff --git a/Engine/Source/Programs/SagaRuntime/Private/RuntimeApplication.cpp b/Engine/Source/Programs/SagaRuntime/Private/RuntimeApplication.cpp
+index 8efc03f..63e4f0e 100644
+--- a/Engine/Source/Programs/SagaRuntime/Private/RuntimeApplication.cpp
++++ b/Engine/Source/Programs/SagaRuntime/Private/RuntimeApplication.cpp
+@@ -234,6 +234,10 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
+         {
+             commandLine.smokeInteractions = true;
+         }
++        else if (arg == "--net-cost")
++        {
++            commandLine.net.measureCost = true;
++        }
+         else if (arg == "--net-server" && i + 1 < argc)
+         {
+             if (commandLine.net.role == SagaRuntimeApp::RuntimeNetRole::Client)
+@@ -294,6 +298,8 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
+                         "  --player-name <name>  Name shown to other players when joining\n"
+                         "  --net-max-players <n> Players a server lets in, 1 to 64 (default 8)\n"
+                         "  --net-output-tag <tag> Name this player's result and log files, like player-2\n"
++                        "  --net-cost            Write what each object and behavior sends, once a second,\n"
++                        "                         beside the result as net-cost.json (for the editor)\n"
+                         "  --help, --?           Show this help\n");
+             commandLine.showHelp = true;
+         }
+@@ -318,7 +324,7 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
+ {
+     return argument == "--headless" || argument == "-h" ||
+            argument == "--local-zone" || argument == "--smoke-interactions" ||
+-           argument == "--help" || argument == "--?";
++           argument == "--net-cost" || argument == "--help" || argument == "--?";
+ }
+ 
+ [[nodiscard]] bool ValidateArguments(int argc,
+diff --git a/Engine/Source/Programs/SagaRuntime/Private/RuntimeFrameLoop.cpp b/Engine/Source/Programs/SagaRuntime/Private/RuntimeFrameLoop.cpp
+index 77f485a..0465647 100644
+--- a/Engine/Source/Programs/SagaRuntime/Private/RuntimeFrameLoop.cpp
++++ b/Engine/Source/Programs/SagaRuntime/Private/RuntimeFrameLoop.cpp
+@@ -156,6 +156,18 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
+     }
+     if (!net.Ready())
+         return fail({"Runtime.Net.JoinRefused", *net.Ended(), "NetworkFailure", false});
++    if (netOptions.measureCost)
++    {
++        // The editor shows what each object and behavior sends while it plays.
++        // Objects the game spawns are added to the definitions as they appear.
++        net.MeasureCost(RuntimeNetCostMeter::ReportPathFor(envelope.resultPath, netOptions.outputTag),
++            [&world](std::size_t index) -> std::pair<std::string, std::string>
++            {
++                const auto& definitions = world.Definitions();
++                if (index >= definitions.size()) return {};
++                return {definitions[index].entityId, definitions[index].name};
++            });
++    }
+ 
+     // Behaviors read the session to decide where they run (com.saga.net).
+     RuntimeScriptSession scripts(envelope, artifacts, world, stateStore, inputPort, exitPort,
+diff --git a/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetCost.cpp b/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetCost.cpp
+new file mode 100644
+index 0000000..61d3166
+--- /dev/null
++++ b/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetCost.cpp
+@@ -0,0 +1,269 @@
++// SPDX-License-Identifier: MPL-2.0
++/// @file RuntimeNetCost.cpp
++/// @brief Counts what each part of a multiplayer game sends, a second at a time.
++
++#include "RuntimeNetCost.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <fstream>
++#include <limits>
++#include <system_error>
++
++namespace SagaRuntimeApp
++{
++namespace
++{
++constexpr std::uint32_t kWindowMs = 1000;
++constexpr std::size_t kNoEntity = std::numeric_limits<std::size_t>::max();
++/// The report keeps the most expensive sources; the rest is one line.
++constexpr std::size_t kMaxLines = 200;
++
++std::string FieldNames(std::uint8_t fields)
++{
++    if (fields & kCostFieldDestroyed) return "removed";
++    std::string text;
++    const auto add = [&](std::uint8_t bit, const char* name)
++    {
++        if (!(fields & bit)) return;
++        if (!text.empty()) text += ", ";
++        text += name;
++    };
++    add(kCostFieldPosition, "position");
++    add(kCostFieldRotation, "rotation");
++    add(kCostFieldScale, "scale");
++    add(kCostFieldColor, "color");
++    add(kCostFieldFlags, "visibility");
++    return text;
++}
++
++void AppendJsonString(std::string& out, std::string_view text)
++{
++    out += '"';
++    for (const char c : text)
++    {
++        switch (c)
++        {
++            case '"': out += "\\\""; break;
++            case '\\': out += "\\\\"; break;
++            case '\n': out += "\\n"; break;
++            case '\r': out += "\\r"; break;
++            case '\t': out += "\\t"; break;
++            default:
++                if (static_cast<unsigned char>(c) < 0x20)
++                {
++                    char escaped[8];
++                    std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(c));
++                    out += escaped;
++                }
++                else
++                {
++                    out += c;
++                }
++        }
++    }
++    out += '"';
++}
++
++void AppendNumber(std::string& out, double value)
++{
++    char text[32];
++    std::snprintf(text, sizeof(text), "%.1f", value);
++    out += text;
++}
++} // namespace
++
++std::string_view RuntimeNetCostKindName(RuntimeNetCostKind kind) noexcept
++{
++    switch (kind)
++    {
++        case RuntimeNetCostKind::World: return "world";
++        case RuntimeNetCostKind::Shared: return "shared";
++        case RuntimeNetCostKind::Rpc: return "rpc";
++        case RuntimeNetCostKind::Sync: return "sync";
++        case RuntimeNetCostKind::Message: return "message";
++        case RuntimeNetCostKind::Players: return "players";
++        case RuntimeNetCostKind::Owner: return "owner";
++        case RuntimeNetCostKind::Moves: return "moves";
++    }
++    return "world";
++}
++
++RuntimeNetCostMeter::RuntimeNetCostMeter(std::filesystem::path reportPath, std::string role,
++                                         std::uint32_t sendRateHz)
++    : path_(std::move(reportPath)), role_(std::move(role)), sendRateHz_(sendRateHz)
++{
++    latest_.role = role_;
++    latest_.sendRateHz = sendRateHz_;
++}
++
++void RuntimeNetCostMeter::Count(RuntimeNetCostKind kind, std::optional<std::size_t> entityIndex,
++                                std::string_view behavior, std::string_view detail,
++                                std::size_t bytes, std::uint32_t recipients,
++                                std::uint8_t worldFields, std::uint64_t round)
++{
++    if (recipients == 0) return;
++    Key key{kind, entityIndex.value_or(kNoEntity), std::string(behavior), std::string(detail)};
++    auto [found, added] = window_.try_emplace(std::move(key));
++    auto& tally = found->second;
++    if (added && found->first.entity != kNoEntity && lookup_)
++        std::tie(tally.entityId, tally.entityName) = lookup_(found->first.entity);
++    tally.bytes += static_cast<std::uint64_t>(bytes) * recipients;
++    tally.fields |= worldFields;
++    if (round == 0)
++    {
++        ++tally.sends;
++        tally.recipients = std::max(tally.recipients, recipients);
++        return;
++    }
++    if (tally.lastRound != round)
++    {
++        ++tally.sends;
++        tally.lastRound = round;
++        tally.roundRecipients = 0;
++    }
++    tally.roundRecipients += recipients;
++    tally.recipients = std::max(tally.recipients, tally.roundRecipients);
++}
++
++bool RuntimeNetCostMeter::Tick(std::uint32_t nowMs, std::uint32_t players,
++                               std::uint64_t wireBytesSent)
++{
++    if (!windowStartMs_)
++    {
++        windowStartMs_ = nowMs;
++        wireAtStart_ = wireBytesSent;
++        return false;
++    }
++    const auto elapsed = nowMs - *windowStartMs_;
++    if (elapsed < kWindowMs) return false;
++
++    const double seconds = static_cast<double>(elapsed) / 1000.0;
++    RuntimeNetCostReport report;
++    report.role = role_;
++    report.playerName = playerName_;
++    report.players = players;
++    report.sendRateHz = sendRateHz_;
++    report.seconds = seconds;
++    report.wireBytesPerSecond = wireBytesSent >= wireAtStart_
++        ? static_cast<double>(wireBytesSent - wireAtStart_) / seconds : 0.0;
++    for (const auto& [key, tally] : window_)
++    {
++        RuntimeNetCostLine line;
++        line.kind = key.kind;
++        line.entityId = tally.entityId;
++        line.entityName = tally.entityName;
++        line.behavior = key.behavior;
++        line.detail = key.kind == RuntimeNetCostKind::World ? FieldNames(tally.fields) : key.detail;
++        line.playerOwned = key.kind == RuntimeNetCostKind::World && key.detail == kNetCostPlayerOwned;
++        line.bytesPerSecond = static_cast<double>(tally.bytes) / seconds;
++        line.sendsPerSecond = static_cast<double>(tally.sends) / seconds;
++        line.recipients = tally.recipients;
++        report.partsBytesPerSecond += line.bytesPerSecond;
++        report.lines.push_back(std::move(line));
++    }
++    std::stable_sort(report.lines.begin(), report.lines.end(),
++        [](const RuntimeNetCostLine& a, const RuntimeNetCostLine& b)
++        { return a.bytesPerSecond > b.bytesPerSecond; });
++    if (report.lines.size() > kMaxLines)
++    {
++        RuntimeNetCostLine rest;
++        rest.kind = RuntimeNetCostKind::World;
++        rest.detail = "other objects";
++        for (auto it = report.lines.begin() + kMaxLines; it != report.lines.end(); ++it)
++        {
++            rest.bytesPerSecond += it->bytesPerSecond;
++            rest.sendsPerSecond += it->sendsPerSecond;
++            rest.recipients = std::max(rest.recipients, it->recipients);
++        }
++        report.lines.resize(kMaxLines);
++        report.lines.push_back(std::move(rest));
++    }
++
++    latest_ = std::move(report);
++    window_.clear();
++    windowStartMs_ = nowMs;
++    wireAtStart_ = wireBytesSent;
++    Write();
++    return true;
++}
++
++std::string RuntimeNetCostMeter::ToJson(const RuntimeNetCostReport& report)
++{
++    std::string out;
++    out.reserve(256 + report.lines.size() * 160);
++    out += "{\"format\":\"saga.net-cost/1\",\"role\":";
++    AppendJsonString(out, report.role);
++    out += ",\"playerName\":";
++    AppendJsonString(out, report.playerName);
++    out += ",\"players\":" + std::to_string(report.players);
++    out += ",\"sendRateHz\":" + std::to_string(report.sendRateHz);
++    out += ",\"seconds\":";
++    AppendNumber(out, report.seconds);
++    out += ",\"wireBytesPerSecond\":";
++    AppendNumber(out, report.wireBytesPerSecond);
++    out += ",\"partsBytesPerSecond\":";
++    AppendNumber(out, report.partsBytesPerSecond);
++    out += ",\"lines\":[";
++    bool first = true;
++    for (const auto& line : report.lines)
++    {
++        if (!first) out += ',';
++        first = false;
++        out += "\n{\"kind\":";
++        AppendJsonString(out, RuntimeNetCostKindName(line.kind));
++        out += ",\"entity\":";
++        AppendJsonString(out, line.entityId);
++        out += ",\"name\":";
++        AppendJsonString(out, line.entityName);
++        out += ",\"behavior\":";
++        AppendJsonString(out, line.behavior);
++        out += ",\"detail\":";
++        AppendJsonString(out, line.detail);
++        out += ",\"bytesPerSecond\":";
++        AppendNumber(out, line.bytesPerSecond);
++        out += ",\"sendsPerSecond\":";
++        AppendNumber(out, line.sendsPerSecond);
++        out += ",\"recipients\":" + std::to_string(line.recipients);
++        if (line.playerOwned) out += ",\"playerOwned\":true";
++        out += '}';
++    }
++    out += "]}\n";
++    return out;
++}
++
++std::filesystem::path RuntimeNetCostMeter::ReportPathFor(const std::filesystem::path& resultPath,
++                                                         std::string_view outputTag)
++{
++    if (resultPath.empty()) return {};
++    std::string name = "net-cost";
++    if (!outputTag.empty())
++    {
++        name += '.';
++        name += outputTag;
++    }
++    return resultPath.parent_path() / (name + ".json");
++}
++
++void RuntimeNetCostMeter::Write() const
++{
++    if (path_.empty()) return;
++    // Write beside it, then swap, so the editor never reads half a report.
++    auto temp = path_;
++    temp += ".tmp";
++    {
++        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
++        if (!file) return;
++        file << ToJson(latest_);
++        if (!file) return;
++    }
++    std::error_code error;
++    std::filesystem::rename(temp, path_, error);
++    if (error)
++    {
++        // Windows refuses to replace a file another process has open; try again next second.
++        std::filesystem::remove(temp, error);
++    }
++}
++
++} // namespace SagaRuntimeApp
+diff --git a/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetCost.h b/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetCost.h
+new file mode 100644
+index 0000000..1454c13
+--- /dev/null
++++ b/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetCost.h
+@@ -0,0 +1,167 @@
++// SPDX-License-Identifier: MPL-2.0
++/// @file RuntimeNetCost.h
++/// @brief Measures what each part of a multiplayer game sends, so the editor
++///        can show the cost next to the object or behavior that causes it.
++///
++/// Every message the game hands to the network is counted here once, with
++/// the bytes it carries, how many players get it and who sent it: an object
++/// the server keeps in step, a shared value such as the score text, or a
++/// behavior's RPC, [Sync] values or own channel. Nothing is estimated: a
++/// message to every player counts its bytes once per player.
++///
++/// Once a second the meter rolls its window and writes a small JSON report
++/// next to the Play result (net-cost.json on the server, net-cost.player-1.json
++/// on a player). The report also carries the bytes the socket really sent in
++/// that second, packet headers, acknowledgements and resends included, so the
++/// parts can be compared with the whole.
++
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <filesystem>
++#include <functional>
++#include <map>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <tuple>
++#include <utility>
++#include <vector>
++
++namespace SagaRuntimeApp
++{
++
++/// What carried the bytes.
++enum class RuntimeNetCostKind : std::uint8_t
++{
++    World,   ///< An object's position, rotation, scale, colour or visibility.
++    Shared,  ///< A shared value such as Screen.Text or a score.
++    Rpc,     ///< A behavior's [Rpc.*] call.
++    Sync,    ///< A behavior's [Sync] values.
++    Message, ///< A behavior's own channel (low level ScriptNet.Send).
++    Players, ///< Who joined and left.
++    Owner,   ///< Who moves which object.
++    Moves,   ///< A player's own character, sent to the server.
++};
++
++/// Detail of a World send for an object a player moves (its character).
++inline constexpr std::string_view kNetCostPlayerOwned = "player";
++
++[[nodiscard]] std::string_view RuntimeNetCostKindName(RuntimeNetCostKind kind) noexcept;
++
++/// Fields of an object that went out (World only); same bits as the wire.
++enum RuntimeNetCostField : std::uint8_t
++{
++    kCostFieldFlags = 1 << 0,
++    kCostFieldPosition = 1 << 1,
++    kCostFieldRotation = 1 << 2,
++    kCostFieldScale = 1 << 3,
++    kCostFieldColor = 1 << 4,
++    kCostFieldDestroyed = 1 << 5,
++};
++
++/// One line of the report: one source, over the last window.
++struct RuntimeNetCostLine
++{
++    RuntimeNetCostKind kind = RuntimeNetCostKind::World;
++    std::string entityId;      ///< Scene id of the object; empty when none.
++    std::string entityName;    ///< Its name in the scene.
++    std::string behavior;      ///< Behavior class; empty when none.
++    std::string detail;        ///< Fields, shared key or channel.
++    double bytesPerSecond = 0.0;
++    double sendsPerSecond = 0.0;  ///< Times it was sent, whatever the recipients.
++    std::uint32_t recipients = 0; ///< Most players one send reached.
++    bool playerOwned = false;     ///< World only: a player moves it (a character).
++};
++
++struct RuntimeNetCostReport
++{
++    std::string role;             ///< "server" or "player".
++    std::string playerName;       ///< On a player: its name.
++    std::uint32_t players = 0;    ///< Players in the game.
++    std::uint32_t sendRateHz = 0; ///< How often the server sends the world.
++    double seconds = 0.0;         ///< Length of the measured window.
++    double wireBytesPerSecond = 0.0; ///< What the socket sent, headers included.
++    double partsBytesPerSecond = 0.0; ///< Sum of the lines.
++    std::vector<RuntimeNetCostLine> lines; ///< Most expensive first.
++};
++
++class RuntimeNetCostMeter
++{
++public:
++    /// reportPath empty: measure only (tests), write nothing.
++    RuntimeNetCostMeter(std::filesystem::path reportPath, std::string role,
++                        std::uint32_t sendRateHz);
++
++    /// Scene id and name of an entity by index (script handle - 1); empty
++    /// when there is none. Asked once per source and window, so objects
++    /// the game spawns while it plays are named too.
++    using EntityLookup = std::function<std::pair<std::string, std::string>(std::size_t)>;
++    void SetEntityLookup(EntityLookup lookup) { lookup_ = std::move(lookup); }
++    void SetPlayerName(std::string name) { playerName_ = std::move(name); }
++
++    /// Counts one send: bytes is what one recipient gets. A message sent to
++    /// players one at a time in the same pass (the world, shared values)
++    /// passes the same round for each, so it counts as one send to several.
++    void Count(RuntimeNetCostKind kind, std::optional<std::size_t> entityIndex,
++               std::string_view behavior, std::string_view detail, std::size_t bytes,
++               std::uint32_t recipients, std::uint8_t worldFields = 0, std::uint64_t round = 0);
++
++    /// Call once a frame. When a second has passed since the window began,
++    /// closes it, keeps it as the latest report and writes the report file.
++    /// wireBytesSent is the socket's running total of bytes sent.
++    /// Returns true when a window closed.
++    bool Tick(std::uint32_t nowMs, std::uint32_t players, std::uint64_t wireBytesSent);
++
++    /// The last closed window; empty lines before the first second.
++    [[nodiscard]] const RuntimeNetCostReport& Latest() const noexcept { return latest_; }
++    [[nodiscard]] const std::filesystem::path& ReportPath() const noexcept { return path_; }
++
++    /// The report as JSON (format saga.net-cost/1).
++    [[nodiscard]] static std::string ToJson(const RuntimeNetCostReport& report);
++
++    /// Where a Play process writes its report: next to its result file, as
++    /// net-cost.json, or net-cost.<tag>.json for a player window.
++    [[nodiscard]] static std::filesystem::path ReportPathFor(
++        const std::filesystem::path& resultPath, std::string_view outputTag);
++
++private:
++    struct Key
++    {
++        RuntimeNetCostKind kind;
++        std::size_t entity; ///< SIZE_MAX when none.
++        std::string behavior;
++        std::string detail;
++        bool operator<(const Key& other) const
++        {
++            return std::tie(kind, entity, behavior, detail) <
++                std::tie(other.kind, other.entity, other.behavior, other.detail);
++        }
++    };
++    struct Tally
++    {
++        std::uint64_t bytes = 0;
++        std::uint64_t sends = 0;
++        std::uint32_t recipients = 0;
++        std::uint8_t fields = 0;
++        std::uint64_t lastRound = 0;
++        std::uint32_t roundRecipients = 0;
++        std::string entityId;
++        std::string entityName;
++    };
++
++    void Write() const;
++
++    std::filesystem::path path_;
++    std::string role_;
++    std::string playerName_;
++    std::uint32_t sendRateHz_ = 0;
++    EntityLookup lookup_;
++    std::map<Key, Tally> window_;
++    std::optional<std::uint32_t> windowStartMs_;
++    std::uint64_t wireAtStart_ = 0;
++    RuntimeNetCostReport latest_;
++};
++
++} // namespace SagaRuntimeApp
+diff --git a/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetOptions.h b/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetOptions.h
+index f6deff4..9e4c778 100644
+--- a/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetOptions.h
++++ b/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetOptions.h
+@@ -44,6 +44,10 @@ struct RuntimeNetOptions
+     /// record and log under its own name (result-v1.player-2.json) so they
+     /// do not overwrite the server's. Empty uses the envelope's names.
+     std::string outputTag;
++    /// Measure what each object and behavior sends and write it, once a
++    /// second, beside the result as net-cost.json (net-cost.<tag>.json for a
++    /// player) for the editor to show. Off for a shipped game.
++    bool measureCost = false;
+ };
+ 
+ } // namespace SagaRuntimeApp
+diff --git a/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetSession.cpp b/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetSession.cpp
+index 8d00f3f..c74925d 100644
+--- a/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetSession.cpp
++++ b/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetSession.cpp
+@@ -302,6 +302,12 @@ bool RuntimeNetSession::SendBytes(std::uint32_t to, std::uint16_t channel,
+     return SendMessage(to, channel, bytes, reliable);
+ }
+ 
++bool RuntimeNetSession::SendBytesFrom(const Scripting::ScriptNetSender& sender, std::uint32_t to,
++    std::uint16_t channel, std::span<const std::uint8_t> bytes, bool reliable)
++{
++    return SendMessage(to, channel, bytes, reliable, sender);
++}
++
+ bool RuntimeNetSession::NextEvent(Scripting::ScriptNetEvent& event)
+ {
+     // Joins and leaves first, so a player is known before their messages.
+@@ -374,6 +380,7 @@ void RuntimeNetSession::EndFrame(std::uint32_t nowMs, double frameSeconds)
+         if (nowMs - lastSendMs_ >= interval)
+         {
+             lastSendMs_ = nowMs;
++            ++costRound_;
+             for (auto& peer : peers_)
+             {
+                 ServerSendWorld(peer);
+@@ -390,6 +397,7 @@ void RuntimeNetSession::EndFrame(std::uint32_t nowMs, double frameSeconds)
+     events_.clear();
+     session_->Poll(nowMs, events_);
+     for (auto& event : events_) HandleSessionEvent(event);
++    if (cost_) cost_->Tick(nowMs, PlayerCount(), WireBytesSent());
+ }
+ 
+ void RuntimeNetSession::HandleSessionEvent(Net::GameSessionEvent& event)
+@@ -449,21 +457,73 @@ void RuntimeNetSession::HandleSessionEvent(Net::GameSessionEvent& event)
+ // ─── Game messages ──────────────────────────────────────────────────────────
+ 
+ bool RuntimeNetSession::SendMessage(NetPeerId to, std::uint16_t channel,
+-                                    std::span<const std::uint8_t> bytes, bool reliable)
++                                    std::span<const std::uint8_t> bytes, bool reliable,
++                                    const Scripting::ScriptNetSender& sender)
+ {
+     if (!session_ || ended_ || channel >= kUserChannels || bytes.size() > kMessageBudget)
+         return false;
+     const auto wire = static_cast<std::uint16_t>(kGameChannelBase + channel);
++    // Channels 0 and 1 carry com.saga.net's RPCs and [Sync] values.
++    const auto count = [&](std::uint32_t recipients)
++    {
++        if (!cost_) return;
++        const auto kind = channel == 0 ? RuntimeNetCostKind::Rpc
++            : channel == 1 ? RuntimeNetCostKind::Sync : RuntimeNetCostKind::Message;
++        const std::string detail = kind == RuntimeNetCostKind::Message
++            ? "channel " + std::to_string(channel) : std::string();
++        CountCost(kind, IndexOf(sender.entity), sender.behavior, detail, bytes.size(), recipients);
++    };
+     if (IsServer())
+     {
+         if (to == kNetEveryone)
+         {
+             session_->Broadcast(wire, bytes, reliable);
++            count(PlayerCount());
+             return true;
+         }
+-        return session_->Send(to, wire, bytes, reliable);
++        const bool sent = session_->Send(to, wire, bytes, reliable);
++        if (sent) count(1);
++        return sent;
++    }
++    const bool sent = to == 0 && session_->Send(Net::kServerPeer, wire, bytes, reliable);
++    if (sent) count(1);
++    return sent;
++}
++
++// ─── Cost ───────────────────────────────────────────────────────────────────
++
++void RuntimeNetSession::MeasureCost(std::filesystem::path reportPath,
++                                    RuntimeNetCostMeter::EntityLookup entities)
++{
++    if (options_.role == RuntimeNetRole::Offline) return;
++    cost_ = std::make_unique<RuntimeNetCostMeter>(std::move(reportPath),
++        IsServer() ? "server" : "player", options_.sendRateHz);
++    cost_->SetEntityLookup(std::move(entities));
++    if (IsClient()) cost_->SetPlayerName(options_.playerName);
++}
++
++void RuntimeNetSession::CountCost(RuntimeNetCostKind kind, std::optional<std::size_t> entity,
++                                  std::string_view behavior, std::string_view detail,
++                                  std::size_t bytes, std::uint32_t recipients,
++                                  std::uint8_t fields, std::uint64_t round)
++{
++    if (cost_) cost_->Count(kind, entity, behavior, detail, bytes, recipients, fields, round);
++}
++
++std::uint64_t RuntimeNetSession::WireBytesSent() const
++{
++    if (!session_) return 0;
++    std::uint64_t total = 0;
++    if (IsServer())
++    {
++        for (const auto peer : session_->Peers())
++            if (const auto stats = session_->Stats(peer)) total += stats->bytesSent;
++    }
++    else if (const auto stats = session_->Stats(Net::kServerPeer))
++    {
++        total = stats->bytesSent;
+     }
+-    return to == 0 && session_->Send(Net::kServerPeer, wire, bytes, reliable);
++    return total;
+ }
+ 
+ // ─── Server ─────────────────────────────────────────────────────────────────
+@@ -477,6 +537,7 @@ void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
+     you.Put(id);
+     you.PutString(name);
+     session_->Send(id, kPlayersChannel, you.Bytes(), true);
++    CountCost(RuntimeNetCostKind::Players, std::nullopt, {}, {}, you.Size(), 1);
+     for (const auto& player : players_)
+     {
+         Writer existing;
+@@ -484,6 +545,7 @@ void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
+         existing.Put(player.id);
+         existing.PutString(player.name);
+         session_->Send(id, kPlayersChannel, existing.Bytes(), true);
++        CountCost(RuntimeNetCostKind::Players, std::nullopt, {}, {}, existing.Size(), 1);
+     }
+     players_.push_back({id, name});
+     Writer joined;
+@@ -491,12 +553,14 @@ void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
+     joined.Put(id);
+     joined.PutString(name);
+     session_->Broadcast(kPlayersChannel, joined.Bytes(), true);
++    CountCost(RuntimeNetCostKind::Players, std::nullopt, {}, {}, joined.Size(), PlayerCount());
+ 
+     PeerState peer;
+     peer.id = id;
+     peer.sent.resize(entityCount_);
+     peers_.push_back(std::move(peer));
+     // The full world and every owner, before anything else changes.
++    ++costRound_;
+     ServerSendWorld(peers_.back());
+     ServerSendState(peers_.back());
+     for (std::size_t index = 0; index < entityCount_; ++index)
+@@ -524,6 +588,7 @@ void RuntimeNetSession::ServerPeerLeft(NetPeerId id, const std::string& name)
+     left.Put(id);
+     left.PutString(name);
+     session_->Broadcast(kPlayersChannel, left.Bytes(), true);
++    CountCost(RuntimeNetCostKind::Players, std::nullopt, {}, {}, left.Size(), PlayerCount());
+     playerEvents_.push_back({false, {id, name}});
+ }
+ 
+@@ -556,6 +621,8 @@ void RuntimeNetSession::ServerSendOwner(std::size_t index, NetPeerId to)
+     writer.Put(owned_[index].epoch);
+     if (to == kNetEveryone) session_->Broadcast(kOwnerChannel, writer.Bytes(), true);
+     else session_->Send(to, kOwnerChannel, writer.Bytes(), true);
++    CountCost(RuntimeNetCostKind::Owner, index, {}, {}, writer.Size(),
++              to == kNetEveryone ? PlayerCount() : 1);
+ }
+ 
+ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
+@@ -588,6 +655,7 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
+             if (fields == 0) continue;
+         }
+         if (writer.Size() + 64 > kMessageBudget) flush();
++        const auto before = writer.Size();
+         writer.Put(static_cast<std::uint16_t>(index));
+         writer.Put(fields);
+         if (fields & kFieldFlags)
+@@ -596,6 +664,9 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
+         if (fields & kFieldRotation) writer.Put(now.rotation);
+         if (fields & kFieldScale) writer.Put(now.scale);
+         if (fields & kFieldColor) writer.Put(now.color);
++        CountCost(RuntimeNetCostKind::World, index, {},
++                  owners_[index] != 0 ? kNetCostPlayerOwned : std::string_view{},
++                  writer.Size() - before, 1, fields, costRound_);
+         sent = now;
+     }
+     flush();
+@@ -618,6 +689,7 @@ void RuntimeNetSession::ServerSendState(PeerState& peer)
+         if (const auto* text = std::get_if<std::string>(&item.value)) size += 2 + text->size();
+         if (size > kMessageBudget) continue; // A value too large for one message stays local.
+         if (writer.Size() + size > kMessageBudget) flush();
++        const auto before = writer.Size();
+         writer.Put(item.entity);
+         writer.PutString(item.behavior);
+         writer.PutString(item.key);
+@@ -629,6 +701,9 @@ void RuntimeNetSession::ServerSendState(PeerState& peer)
+             else if constexpr (std::is_same_v<T, double>) { writer.Put(kDouble); writer.Put(value); }
+             else { writer.Put(kString); writer.PutString(value); }
+         }, item.value);
++        CountCost(RuntimeNetCostKind::Shared,
++                  IndexOf(Scripting::ScriptEntityHandle{item.entity}), item.behavior, item.key,
++                  writer.Size() - before, 1, 0, costRound_);
+         peer.stateRevision = std::max(peer.stateRevision, item.revision);
+     }
+     flush();
+@@ -886,6 +961,7 @@ void RuntimeNetSession::ClientSendMoves(std::uint32_t nowMs)
+     std::vector<std::uint8_t> bytes = writer.Bytes();
+     bytes.insert(bytes.end(), body.Bytes().begin(), body.Bytes().end());
+     session_->Send(Net::kServerPeer, kMovesChannel, bytes, false);
++    CountCost(RuntimeNetCostKind::Moves, std::nullopt, {}, "your character", bytes.size(), 1);
+     lastMoveSendMs_ = nowMs;
+ }
+ 
+diff --git a/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetSession.h b/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetSession.h
+index cc79baa..d3d22f6 100644
+--- a/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetSession.h
++++ b/Engine/Source/Programs/SagaRuntime/Private/RuntimeNetSession.h
+@@ -26,6 +26,7 @@
+ 
+ #pragma once
+ 
++#include "RuntimeNetCost.h"
+ #include "RuntimeNetOptions.h"
+ #include "RuntimeStateStore.h"
+ 
+@@ -35,10 +36,12 @@
+ #include <array>
+ #include <cstddef>
+ #include <cstdint>
++#include <filesystem>
+ #include <memory>
+ #include <optional>
+ #include <span>
+ #include <string>
++#include <utility>
+ #include <vector>
+ 
+ namespace SagaRuntimeApp
+@@ -125,9 +128,19 @@ public:
+     /// Server: to one player or kNetEveryone. Client: to the server only (0).
+     /// channel < kUserChannels; at most 1100 bytes.
+     bool SendMessage(NetPeerId to, std::uint16_t channel, std::span<const std::uint8_t> bytes,
+-                     bool reliable);
++                     bool reliable, const SagaEngine::Scripting::ScriptNetSender& sender = {});
+     [[nodiscard]] std::vector<RuntimeNetMessage> TakeMessages();
+ 
++    // ── What it costs ───────────────────────────────────────────────────
++
++    /// Measures what each object, shared value and behavior sends and, once
++    /// a second, writes the report to reportPath (see RuntimeNetCost.h).
++    /// entities names each entity by index. An empty path measures without
++    /// writing. Does nothing Offline.
++    void MeasureCost(std::filesystem::path reportPath, RuntimeNetCostMeter::EntityLookup entities);
++    /// The meter, or null when cost is not measured.
++    [[nodiscard]] const RuntimeNetCostMeter* Cost() const noexcept { return cost_.get(); }
++
+     /// Round trip to the server (client) or to a player (server), in ms.
+     [[nodiscard]] float RoundTripMs(NetPeerId peer = 0) const override;
+ 
+@@ -150,6 +163,10 @@ public:
+                                 std::uint32_t player) override;
+     [[nodiscard]] bool SendBytes(std::uint32_t to, std::uint16_t channel,
+         std::span<const std::uint8_t> bytes, bool reliable) override;
++    /// Same, counted against the behavior that sent it.
++    [[nodiscard]] bool SendBytesFrom(const SagaEngine::Scripting::ScriptNetSender& sender,
++        std::uint32_t to, std::uint16_t channel, std::span<const std::uint8_t> bytes,
++        bool reliable) override;
+     [[nodiscard]] bool NextEvent(SagaEngine::Scripting::ScriptNetEvent& event) override;
+ 
+ private:
+@@ -210,6 +227,15 @@ private:
+     void ClientSendMoves(std::uint32_t nowMs);
+     void ClientGlide(double frameSeconds);
+ 
++    // Cost
++    void CountCost(RuntimeNetCostKind kind, std::optional<std::size_t> entity,
++                   std::string_view behavior, std::string_view detail, std::size_t bytes,
++                   std::uint32_t recipients, std::uint8_t fields = 0, std::uint64_t round = 0);
++    [[nodiscard]] std::uint32_t PlayerCount() const noexcept
++    { return static_cast<std::uint32_t>(players_.size()); }
++    /// Bytes the socket sent so far, headers and resends included.
++    [[nodiscard]] std::uint64_t WireBytesSent() const;
++
+     RuntimeNetOptions options_;
+     SagaEngine::Scripting::ISagaScriptWorld& world_;
+     std::size_t entityCount_;
+@@ -233,6 +259,8 @@ private:
+     std::uint32_t lastSendMs_ = 0;
+     std::uint32_t lastMoveSendMs_ = 0;
+     std::uint32_t moveSequence_ = 0;
++    std::unique_ptr<RuntimeNetCostMeter> cost_;
++    std::uint64_t costRound_ = 0; ///< One pass of sending the world to every player.
+ };
+ 
+ } // namespace SagaRuntimeApp
+diff --git a/Engine/Source/Programs/SagaRuntime/Tests/RuntimeNetSessionTests.cpp b/Engine/Source/Programs/SagaRuntime/Tests/RuntimeNetSessionTests.cpp
+index 3e54468..f961899 100644
+--- a/Engine/Source/Programs/SagaRuntime/Tests/RuntimeNetSessionTests.cpp
++++ b/Engine/Source/Programs/SagaRuntime/Tests/RuntimeNetSessionTests.cpp
+@@ -15,9 +15,12 @@
+ 
+ #include <cmath>
+ #include <deque>
++#include <filesystem>
+ #include <map>
+ #include <memory>
+ #include <string>
++#include <utility>
++#include <vector>
+ 
+ namespace
+ {
+@@ -399,3 +402,94 @@ TEST(RuntimeNetSession, OfflineRunsEverythingAndSendsNothing)
+ }
+ 
+ } // namespace
++
++// ─── What it costs ──────────────────────────────────────────────────────────
++
++const RuntimeNetCostLine* FindCost(const RuntimeNetCostReport& report, RuntimeNetCostKind kind,
++                                   const std::string& entityId)
++{
++    for (const auto& line : report.lines)
++        if (line.kind == kind && line.entityId == entityId) return &line;
++    return nullptr;
++}
++
++TEST(RuntimeNetSession, CostNamesTheObjectAndBehaviorThatSend)
++{
++    Arena arena;
++    const std::vector<std::pair<std::string, std::string>> names{
++        {"floor", "Floor"}, {"coin", "Coin"}, {"ada", "Ada"}, {"bora", "Bora"}};
++    const auto lookup = [&names](std::size_t index) -> std::pair<std::string, std::string>
++    { return index < names.size() ? names[index] : std::pair<std::string, std::string>{}; };
++    arena.server.net->MeasureCost({}, lookup);
++    arena.ada.net->MeasureCost({}, lookup);
++
++    // The coin spins every frame and the rules tell everyone the time left;
++    // the floor never changes.
++    std::vector<std::uint8_t> timeLeft(12, 7);
++    const Scripting::ScriptNetSender rules{Process::Handle(kFloor), kBehavior};
++    for (int frame = 0; frame < 140; ++frame)
++    {
++        const float x = static_cast<float>(frame) * 0.1F;
++        (void)arena.server.script.SetPosition(Process::Handle(kCoin), {x, 1.0F, 5.0F});
++        EXPECT_TRUE(arena.server.net->SendBytesFrom(rules, Scripting::kScriptEveryPlayer, 0,
++                                                    timeLeft, true));
++        arena.Run(1);
++    }
++
++    const auto& report = arena.server.net->Cost()->Latest();
++    EXPECT_EQ(report.role, "server");
++    EXPECT_EQ(report.players, 2U);
++    EXPECT_GT(report.wireBytesPerSecond, report.partsBytesPerSecond * 0.5);
++
++    // The world goes out at most 30 times a second; with 16 ms frames that
++    // is every third frame. Each time the coin costs both players an index,
++    // the field bits and a position: 15 bytes.
++    const auto* coin = FindCost(report, RuntimeNetCostKind::World, "coin");
++    ASSERT_NE(coin, nullptr);
++    EXPECT_EQ(coin->entityName, "Coin");
++    EXPECT_EQ(coin->detail, "position");
++    EXPECT_FALSE(coin->playerOwned); // nobody moves the coin but the server
++    EXPECT_EQ(coin->recipients, 2U);
++    EXPECT_NEAR(coin->sendsPerSecond, 1000.0 / 48.0, 2.0);
++    EXPECT_NEAR(coin->bytesPerSecond, coin->sendsPerSecond * 2 * 15, 1.0);
++    EXPECT_EQ(FindCost(report, RuntimeNetCostKind::World, "floor"), nullptr);
++
++    // The rules' RPC goes out every frame (62 a second) to both players.
++    const auto* rpc = FindCost(report, RuntimeNetCostKind::Rpc, "floor");
++    ASSERT_NE(rpc, nullptr);
++    EXPECT_EQ(rpc->behavior, kBehavior);
++    EXPECT_EQ(rpc->recipients, 2U);
++    EXPECT_NEAR(rpc->sendsPerSecond, 62.5, 3.0);
++    EXPECT_NEAR(rpc->bytesPerSecond, rpc->sendsPerSecond * 2 * 12, 1.0);
++    // Most expensive first.
++    EXPECT_EQ(&report.lines.front(), rpc);
++
++    // A player measures what it sends to the server: its own character.
++    EXPECT_EQ(arena.ada.net->Cost()->Latest().role, "player");
++}
++
++TEST(RuntimeNetCost, ReportIsJsonBesideTheResult)
++{
++    EXPECT_EQ(RuntimeNetCostMeter::ReportPathFor("/b/play/result-v1.player-2.json", "player-2"),
++              std::filesystem::path("/b/play/net-cost.player-2.json"));
++    EXPECT_EQ(RuntimeNetCostMeter::ReportPathFor("/b/play/result-v1.json", ""),
++              std::filesystem::path("/b/play/net-cost.json"));
++
++    RuntimeNetCostMeter meter({}, "server", 30);
++    meter.SetEntityLookup([](std::size_t) -> std::pair<std::string, std::string>
++    { return {"score_board", "Score \"Board\""}; });
++    (void)meter.Tick(0, 2, 0);
++    meter.Count(RuntimeNetCostKind::Shared, 0, "Game.Rules", "Screen.Text", 40, 1, 0, 1);
++    meter.Count(RuntimeNetCostKind::Shared, 0, "Game.Rules", "Screen.Text", 40, 1, 0, 1);
++    EXPECT_FALSE(meter.Tick(999, 2, 500));
++    EXPECT_TRUE(meter.Tick(1000, 2, 1000));
++    const auto& line = meter.Latest().lines.at(0);
++    EXPECT_EQ(line.recipients, 2U);       // one pass to two players
++    EXPECT_DOUBLE_EQ(line.sendsPerSecond, 1.0);
++    EXPECT_DOUBLE_EQ(line.bytesPerSecond, 80.0);
++    EXPECT_DOUBLE_EQ(meter.Latest().wireBytesPerSecond, 1000.0);
++    const auto json = RuntimeNetCostMeter::ToJson(meter.Latest());
++    EXPECT_NE(json.find("\"format\":\"saga.net-cost/1\""), std::string::npos);
++    EXPECT_NE(json.find("\"name\":\"Score \\\"Board\\\"\""), std::string::npos);
++    EXPECT_NE(json.find("\"kind\":\"shared\""), std::string::npos);
++}
+diff --git a/Engine/Source/Runtime/Networking/Private/SagaEngine/Networking/GameSession.cpp b/Engine/Source/Runtime/Networking/Private/SagaEngine/Networking/GameSession.cpp
+index 5e396f4..2f161f0 100644
+--- a/Engine/Source/Runtime/Networking/Private/SagaEngine/Networking/GameSession.cpp
++++ b/Engine/Source/Runtime/Networking/Private/SagaEngine/Networking/GameSession.cpp
+@@ -170,6 +170,7 @@ struct GameSession::Impl
+         std::deque<Packet> waiting; ///< Reliable messages the send window had no room for.
+         std::uint32_t lastHeardMs = 0;
+         std::uint32_t lastSentMs = 0;
++        std::uint64_t wireBytes = 0; ///< Every datagram byte sent to this peer, resends included.
+         bool lost = false;
+     };
+ 
+@@ -217,6 +218,14 @@ struct GameSession::Impl
+         socket->SendTo(to, bytes);
+     }
+ 
++    void RawToPeer(Peer& peer, const Packet& packet)
++    {
++        const auto bytes = packet.GetSerializedData();
++        socket->SendTo(peer.address, bytes);
++        peer.wireBytes += bytes.size();
++        peer.lastSentMs = nowMs;
++    }
++
+     void Emit(GameSessionEvent event)
+     {
+         if (events) events->push_back(std::move(event));
+@@ -228,15 +237,9 @@ struct GameSession::Impl
+             peer.waiting.pop_front();
+         peer.channel->Update(nowMs);
+         for (const auto& packet : peer.channel->GetPacketsToSend())
+-        {
+-            Raw(peer.address, packet);
+-            peer.lastSentMs = nowMs;
+-        }
++            RawToPeer(peer, packet);
+         if (nowMs - peer.lastSentMs >= config.keepAliveMs)
+-        {
+-            Raw(peer.address, Packet(PacketType::KeepAlive));
+-            peer.lastSentMs = nowMs;
+-        }
++            RawToPeer(peer, Packet(PacketType::KeepAlive));
+     }
+ 
+     bool SendTo(Peer& peer, std::uint16_t channel, std::span<const std::uint8_t> bytes,
+@@ -249,8 +252,7 @@ struct GameSession::Impl
+                 peer.waiting.push_back(std::move(packet));
+             return true;
+         }
+-        Raw(peer.address, MessagePacket(PacketType::Custom, channel, bytes));
+-        peer.lastSentMs = nowMs;
++        RawToPeer(peer, MessagePacket(PacketType::Custom, channel, bytes));
+         return true;
+     }
+ 
+@@ -618,7 +620,7 @@ std::optional<GameSessionPeerStats> GameSession::Stats(PeerId peer) const
+     else if (const auto it = m_Impl->peers.find(peer); it != m_Impl->peers.end()) found = &it->second;
+     if (!found || !found->channel) return std::nullopt;
+     const auto stats = found->channel->GetStatistics();
+-    return GameSessionPeerStats{stats.currentRttMs, stats.packetLossRate, stats.bytesSent,
++    return GameSessionPeerStats{stats.currentRttMs, stats.packetLossRate, found->wireBytes,
+                                 stats.bytesReceived};
+ }
+ 
+diff --git a/Engine/Source/Runtime/Networking/Public/SagaEngine/Networking/GameSession.h b/Engine/Source/Runtime/Networking/Public/SagaEngine/Networking/GameSession.h
+index 0858ce9..77e21f6 100644
+--- a/Engine/Source/Runtime/Networking/Public/SagaEngine/Networking/GameSession.h
++++ b/Engine/Source/Runtime/Networking/Public/SagaEngine/Networking/GameSession.h
+@@ -116,7 +116,7 @@ struct GameSessionPeerStats
+ {
+     float rttMs = 0.0F;
+     float lossRate = 0.0F;
+-    std::uint64_t bytesSent = 0;
++    std::uint64_t bytesSent = 0; ///< Everything sent to the peer on the wire, unreliable and resends included.
+     std::uint64_t bytesReceived = 0;
+ };
+ 
+diff --git a/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostNetCallbacks.cpp b/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostNetCallbacks.cpp
+index 619937f..b5e1ce2 100644
+--- a/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostNetCallbacks.cpp
++++ b/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostNetCallbacks.cpp
+@@ -86,9 +86,12 @@ NativeCallbackStatus CSharpScriptHost::Impl::NetSendFromManaged(const std::int64
+     if (channel < 0 || channel > std::numeric_limits<std::uint16_t>::max() || length < 0 ||
+         (length > 0 && bytes == nullptr))
+         return NativeCallbackStatus::InvalidArgument;
+-    if (FindInstanceByContext(contextHandle) == nullptr) return NativeCallbackStatus::InvalidArgument;
++    const auto* instance = FindInstanceByContext(contextHandle);
++    if (instance == nullptr) return NativeCallbackStatus::InvalidArgument;
+     if (options.netPort == nullptr) return NativeCallbackStatus::OperationFailed;
+-    return options.netPort->SendBytes(to, static_cast<std::uint16_t>(channel),
++    // The calling behavior is named so the runtime can say what it costs.
++    const ScriptNetSender sender{instance->selfEntity, instance->classId};
++    return options.netPort->SendBytesFrom(sender, to, static_cast<std::uint16_t>(channel),
+                {bytes, static_cast<std::size_t>(length)}, reliable != 0)
+         ? NativeCallbackStatus::Ok : NativeCallbackStatus::OperationFailed;
+ }
+diff --git a/Engine/Source/Runtime/Scripting/Public/SagaEngine/Scripting/LowLevel/ISagaScriptHost.hpp b/Engine/Source/Runtime/Scripting/Public/SagaEngine/Scripting/LowLevel/ISagaScriptHost.hpp
+index d0e6479..e222112 100644
+--- a/Engine/Source/Runtime/Scripting/Public/SagaEngine/Scripting/LowLevel/ISagaScriptHost.hpp
++++ b/Engine/Source/Runtime/Scripting/Public/SagaEngine/Scripting/LowLevel/ISagaScriptHost.hpp
+@@ -549,6 +549,14 @@ struct ScriptNetEvent
+     std::vector<std::uint8_t> bytes; ///< Message only.
+ };
+ 
++/// The behavior a message comes from, so the host can say what each part of
++/// a game costs to send. Both are empty when the sender is not known.
++struct ScriptNetSender
++{
++    ScriptEntityHandle entity;  ///< The behavior's object.
++    std::string_view behavior;  ///< The behavior's class id.
++};
++
+ /// Optional multiplayer port supplied by the runtime. Offline Play passes
+ /// none, and scripts see a single player game. Messages are bytes on a
+ /// channel; the managed side builds remote calls and synced values on them.
+@@ -570,6 +578,15 @@ public:
+     /// kScriptEveryPlayer.
+     [[nodiscard]] virtual bool SendBytes(std::uint32_t to, std::uint16_t channel,
+         std::span<const std::uint8_t> bytes, bool reliable) = 0;
++    /// SendBytes, naming the behavior that sends it. A host that measures
++    /// what each behavior sends overrides this; by default the sender is
++    /// not used.
++    [[nodiscard]] virtual bool SendBytesFrom(const ScriptNetSender& sender, std::uint32_t to,
++        std::uint16_t channel, std::span<const std::uint8_t> bytes, bool reliable)
++    {
++        (void)sender;
++        return SendBytes(to, channel, bytes, reliable);
++    }
+     /// Takes the oldest event; false when there is none.
+     [[nodiscard]] virtual bool NextEvent(ScriptNetEvent& event) = 0;
+     /// Round trip to the server in milliseconds, or to a player on the server.
