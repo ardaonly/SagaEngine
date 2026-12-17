@@ -86,10 +86,10 @@ retained in the vendor tree.
 
 | Component | Reviewed version | Reported license | Integration |
 |---|---:|---|---|
-| SMAA (Subpixel Morphological Antialiasing) | upstream commit `71c806a8` | MIT | Shader source and lookup tables under `Vendor/SMAA/`, compiled into the renderer |
+| SMAA (Subpixel Morphological Antialiasing) | upstream commit `71c806a8` | MIT | Shader source and lookup tables from the `Vendor/SMAA/` submodule, compiled into the renderer |
 
-`Vendor/SMAA/` holds unmodified upstream files from
-<https://github.com/iryoku/smaa>, with the upstream `LICENSE.txt` beside them.
+`Vendor/SMAA/` is a submodule pinned to <https://github.com/iryoku/smaa>,
+with the upstream `LICENSE.txt` at its root.
 The upstream license states that the notice need not be included in binary
 distributions.
 

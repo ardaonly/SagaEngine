@@ -1,3 +1,6 @@
 [submodule "Vendor/Diligent"]
 	path = Vendor/Diligent
 	url = https://github.com/ardaonly/DiligentCore.git
+[submodule "Vendor/SMAA"]
+	path = Vendor/SMAA
+	url = https://github.com/iryoku/smaa.git

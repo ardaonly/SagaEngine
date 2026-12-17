@@ -68,6 +68,11 @@ saga_add_runtime_module(Render
 
 # SMAA's upstream shader is embedded from Vendor/SMAA as is; its lookup
 # tables are upstream C headers included straight from there.
+if(NOT EXISTS "${SAGA_ROOT}/Vendor/SMAA/SMAA.hlsl")
+    message(FATAL_ERROR
+        "The SMAA submodule is missing. Initialize it with:\n"
+        "  git submodule update --init Vendor/SMAA")
+endif()
 saga_embed_text(
     INPUT "${SAGA_ROOT}/Vendor/SMAA/SMAA.hlsl"
     OUTPUT "${CMAKE_BINARY_DIR}/Generated/Render/SagaEngine/Render/Smaa/SmaaShaderText.inl"
