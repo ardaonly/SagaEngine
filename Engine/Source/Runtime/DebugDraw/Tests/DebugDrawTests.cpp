@@ -262,7 +262,9 @@ TEST(DebugDraw, LabelsOwnUtf8AndShareCapacityFiltersAndLifetime)
 {
     Recorder draw(2);
     ASSERT_TRUE(draw.BeginFrame(0));
-    std::string text = "Ölçüm";
+    // Spell out the UTF-8 bytes so the test is independent of the compiler's code page.
+    constexpr char label[] = "\xc3\x96l\xc3\xa7\xc3\xbcm";
+    std::string text = label;
     ASSERT_TRUE(draw.Text3D({}, text, {.category = Category::Physics, .seconds = .5f}));
     text.clear();
     ASSERT_TRUE(draw.Line({}, {1,0,0}));
@@ -271,7 +273,7 @@ TEST(DebugDraw, LabelsOwnUtf8AndShareCapacityFiltersAndLifetime)
     ASSERT_TRUE(frame);
     ASSERT_EQ(frame->labels.size(), 1u);
     EXPECT_EQ(frame->dropped, 1u);
-    EXPECT_EQ(frame->labels[0].utf8, "Ölçüm");
+    EXPECT_EQ(frame->labels[0].utf8, label);
     ASSERT_TRUE(draw.BeginFrame(.25f));
     ASSERT_TRUE(draw.Text2D({}, "once"));
     EXPECT_FALSE(draw.Line({}, {}));
@@ -285,21 +287,22 @@ TEST(DebugDraw, LabelsOwnUtf8AndShareCapacityFiltersAndLifetime)
     draw.SetMask(static_cast<unsigned>(Category::Physics));
     EXPECT_FALSE(draw.Text2D({}, "disabled"));
     EXPECT_FALSE(draw.Seal());
-    EXPECT_EQ(frame->labels[0].utf8, "Ölçüm");
+    EXPECT_EQ(frame->labels[0].utf8, label);
 }
 
 TEST(DebugDrawBatch, TextDecodesUtf8AndUsesLogicalPixelsWithFallback)
 {
     Font font;
     font.lineHeight = 16;
-    font.glyphs[U'ğ'] = {{0,0},{8,13},{.25f,0},{.5f,1},9};
+    font.glyphs[U'\u011f'] = {{0,0},{8,13},{.25f,0},{.5f,1},9};
     font.glyphs[U'?'] = {{0,0},{6,13},{.5f,0},{.75f,1},7};
     Recorder draw;
     ASSERT_TRUE(draw.BeginFrame(0, {100,50}));
     EXPECT_FALSE(draw.Text2D({}, ""));
     EXPECT_FALSE(draw.Text2D({}, std::string(1025, 'a')));
     EXPECT_FALSE(draw.Text2D({}, "bad", {}, 0));
-    ASSERT_TRUE(draw.Text2D({10,5}, "ğ🌐\r\n\xff"));
+    // U+011F, U+1F310 (missing glyph), CRLF, then an invalid UTF-8 byte.
+    ASSERT_TRUE(draw.Text2D({10,5}, "\xc4\x9f\xf0\x9f\x8c\x90\r\n\xff"));
     const auto frame = draw.Seal();
     ASSERT_TRUE(frame);
     Batches batches;
