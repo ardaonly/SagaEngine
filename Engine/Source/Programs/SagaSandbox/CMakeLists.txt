@@ -43,6 +43,9 @@ saga_add_program(SagaSandbox
         Private/src/Core/ScenarioManager.cpp
         Private/src/Core/ScenarioRegistry.cpp
         Private/src/Scenarios/GeometryLabScenario.cpp
+        Private/include/SagaSandbox/ReplayLabSession.h
+        Private/src/Scenarios/ReplayLabSession.cpp
+        Private/src/Scenarios/ReplayLabScenario.cpp
         Private/src/Scenarios/AudioTestScenario.cpp
         Private/src/Scenarios/AudioTestScenario.h
         Private/src/Scenarios/AudioLabBank.h

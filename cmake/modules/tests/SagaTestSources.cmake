@@ -194,6 +194,7 @@
         "${SAGA_ROOT}/Tests/Unit/Render/ShaderMaterialContractTests.cpp"
     )
     set(SAGA_SANDBOX_UNIT_TEST_SOURCES
+        "${SAGA_ROOT}/Tests/Unit/Sandbox/ReplayLabTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxDiagnosticMigrationTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxDeviceLifecycleTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Sandbox/SandboxImGuiOverlayTokenTests.cpp"

@@ -191,6 +191,15 @@ In C++, load a `SagaEngine::Replay::MultiplayerRecording` from `SagaEngine/Repla
 - The event log tracks joins, departures, ownership changes, client disconnection and game message direction, peer, channel, reliability and byte count. A sent event means a send request was accepted. It does not confirm delivery. Message bodies and network addresses are omitted. The world and script state can still contain sensitive game data.
 - Only load trusted, compatible local recordings. Version 1 embeds a world recording and uses a checksum for corruption detection. It inherits the 4,096-checkpoint and 64 MiB world limits and allows up to 16 MiB of metadata and 262,144 events. On exhaustion the runtime stops recording and reports the shortened capture when saving completed checkpoints. At ten checkpoints per second the frame limit is about 409 seconds. Large worlds can reach the byte limit sooner.
 
+## Replay Lab in SagaSandbox
+
+Launch `SagaSandbox replay_lab` or select **Replay Lab** in the scenario picker. Use **F1** to cycle back to the expanded HUD. The demo is a ten-second, 60 Hz recording with two actors. Select the receive event at tick 178. The cursor moves to 178 while the last complete snapshot remains at 174. At tick 420 the first actor changes owner.
+
+- Enter a trusted, same-build `.sagaworld` or `.saganet` path and press **Open**. A failed load leaves the previous session available. **Demo** loads the example again.
+- Drag the timeline, step one tick, jump to neighboring snapshots or play at 0.25x to 4x. Amber ticks mark network activity. **Events** preserves the original ordering, including simultaneous messages. **State** shows player IDs, ownership and shared values at the last snapshot.
+- Click a dot or an **Actors** row to trace a single entity lifetime. Switch between XZ and XY. The plot shows up to 512 visible transforms and the selected track. Blue dots have a recorded player owner. The cyan ring interpolates the selected ghost between snapshots. Hidden intervals break the trail.
+- This is an offline spatial inspection tool. It holds world state between checkpoints, renders no game assets and never dispatches captured messages or runs game scripts. Opening files and building a selected track run synchronously.
+
 ## World cells and partitioning
 
 Private world implementation may map positions/entities to cells, maintain neighbor relationships, evaluate active/loaded sets, and publish transitions. Cell identity is stable within its declared world/project domain. Coordinate-to-cell conversion follows the engine coordinate convention and deterministic boundary rules.
