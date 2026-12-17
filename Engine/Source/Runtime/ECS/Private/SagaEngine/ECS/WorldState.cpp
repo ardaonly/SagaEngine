@@ -28,7 +28,8 @@ uint64_t WorldState::NextWorldId() noexcept
 }
 
 WorldState::WorldState(const WorldState& other)
-    : m_revision(other.m_revision), m_parents(other.m_parents), m_children(other.m_children),
+    : m_revision(other.m_revision), m_recentWrites(other.m_recentWrites),
+      m_parents(other.m_parents), m_children(other.m_children),
       m_alive(other.m_alive), m_versions(other.m_versions), m_freeList(other.m_freeList),
       m_nextId(other.m_nextId), m_blocks(other.m_blocks)
 {
@@ -63,6 +64,7 @@ WorldState& WorldState::operator=(WorldState&& other) noexcept
 void WorldState::SwapStorage(WorldState& other) noexcept
 {
     std::swap(m_revision, other.m_revision);
+    m_recentWrites.swap(other.m_recentWrites);
     m_parents.swap(other.m_parents);
     m_children.swap(other.m_children);
     m_alive.swap(other.m_alive);
@@ -608,6 +610,8 @@ uint8_t* WorldState::ReplaceValue(ComponentBlock& block, uint32_t slot, std::spa
 void WorldState::RecordWrite(ComponentBlock& block, EntityId id, uint32_t slot, ComponentEvent event)
 {
     block.revisions[slot] = ++m_revision;
+    m_recentWrites[m_revision % m_recentWrites.size()] = id;
+    if (event == ComponentEvent::Added) block.membershipRevision = m_revision;
     if (m_observers.ObserverCount())
         m_observers.Queue(Resolve(id), block.typeId, event);
 }
@@ -737,7 +741,8 @@ void WorldState::RemoveFromBlock(ComponentBlock& block, EntityId id)
     block.data.resize(block.data.size() - block.stride);
     block.revisions.pop_back();
     block.entityToSlot.erase(it);
-    ++m_revision;
+    block.membershipRevision = ++m_revision;
+    m_recentWrites[m_revision % m_recentWrites.size()] = INVALID_ENTITY_ID;
     if (m_observers.ObserverCount())
         m_observers.Queue(Resolve(id), block.typeId, ComponentEvent::Removed);
 }

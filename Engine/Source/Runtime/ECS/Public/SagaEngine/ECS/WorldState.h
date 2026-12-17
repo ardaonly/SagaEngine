@@ -30,6 +30,7 @@
 #include "SagaEngine/Math/Transform.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -117,6 +118,7 @@ struct ComponentBlock
     std::size_t stride;
     std::type_index type;
     std::vector<uint8_t, detail::ComponentAllocator<uint8_t>> data;
+    uint64_t membershipRevision{}; ///< Last add or remove, independent of value edits.
     std::vector<uint64_t> revisions; ///< Last write per slot, local to this world.
     std::vector<EntityId>    entities;      ///< Parallel owner entity per slot.
     std::unordered_map<EntityId, uint32_t>  entityToSlot; ///< EntityId → slot index.
@@ -408,7 +410,10 @@ private:
     // two worlds can have the same door with the same id
     // keep this local so both still get the same save and hash - arda
     uint64_t m_worldId{NextWorldId()};
+    friend class Query;
     uint64_t m_revision{};
+    // a revision points to one write even if the entity moved to another slot
+    std::array<EntityId, 512> m_recentWrites{};
     ComponentObserverRegistry m_observers;
     std::unordered_map<EntityId, EntityId> m_parents;
     std::unordered_map<EntityId, std::set<EntityId>> m_children;

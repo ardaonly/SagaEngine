@@ -27,11 +27,13 @@
 #include "SagaEngine/Scripting/ISagaScriptHost.hpp"
 
 #include "SagaEngine/ECS/Entity.h"
+#include "SagaEngine/ECS/Query.h"
 #include "SagaEngine/Simulation/WorldState.h"
 
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -278,6 +280,9 @@ private:
     [[nodiscard]] const EntityBinding* Live(ScriptEntityHandle entity) const noexcept;
 
     Simulation::WorldState& world_;
+    mutable std::mutex queryMutex_;
+    mutable ECS::QueryCache queryCache_;
+    mutable std::optional<std::vector<ScriptEntityHandle>> queryResult_;
     std::vector<EntityBinding> entities_;  ///< Index is handle value - 1.
     std::unordered_map<ECS::EntityId, ScriptEntityHandle> byEcsId_;
     std::map<std::string, ScriptEntityHandle, std::less<>> byStableId_;

@@ -152,6 +152,33 @@ TEST(WorldStateScriptWorldTests, ComponentFiltersFollowNativeChangesAndHandleOrd
     EXPECT_TRUE(world.QueryComponents(ScriptAllComponents + 1).empty());
 }
 
+TEST(WorldStateScriptWorldTests, CachedFilterPicksUpLateReplicaBindingsAndRecycledIds)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto entity = state.CreateEntity();
+    state.AddComponent<ECS::TransformComponent>(entity);
+    EXPECT_TRUE(world.QueryComponents(ScriptTransform).empty());
+    EXPECT_TRUE(world.QueryComponents(ScriptTransform).empty());
+    const auto replica = world.BindReplica(entity, "door", "Door");
+    ASSERT_TRUE(replica.IsValid());
+    const auto check = [&](ScriptEntityHandle expected) {
+        const auto matches = world.QueryComponents(ScriptTransform);
+        ASSERT_EQ(matches.size(), 1u);
+        EXPECT_EQ(matches[0].value, expected.value);
+    };
+    check(replica);
+    check(replica);
+    ASSERT_TRUE(state.DestroyEntity(entity));
+    const auto next = world.AddEntity("crate", "Crate");
+    ASSERT_EQ(world.EcsEntity(next)->id, entity.id);
+    check(next);
+    state.RemoveComponent<ECS::TransformComponent>(*world.EcsEntity(next));
+    EXPECT_TRUE(world.QueryComponents(ScriptTransform).empty());
+    EXPECT_EQ(world.QueryComponents(ScriptTint).size(), 1u);
+    EXPECT_TRUE(world.QueryComponents(ScriptTransform).empty());
+}
+
 TEST(WorldStateScriptWorldTests, ParentAndDestructionFollowLiveEcsLinks)
 {
     Simulation::WorldState state;

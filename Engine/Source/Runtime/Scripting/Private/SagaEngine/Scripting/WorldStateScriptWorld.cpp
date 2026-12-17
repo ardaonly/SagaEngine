@@ -98,6 +98,8 @@ ScriptEntityHandle WorldStateScriptWorld::Bind(EntityBinding binding)
     const ScriptEntityHandle handle{entities_.size() + 1};
     auto [slot, inserted] = byStableId_.try_emplace(binding.stableId, handle);
     if (!inserted && !Live(slot->second)) slot->second = handle;
+    // a replica can get its script handle after all the components already arrived
+    queryResult_.reset();
     byEcsId_.insert_or_assign(binding.ecs.id, handle);
     entities_.push_back(std::move(binding));
     return handle;
@@ -218,22 +220,27 @@ bool WorldStateScriptWorld::HasComponents(ScriptEntityHandle entity, int mask) c
 std::vector<ScriptEntityHandle> WorldStateScriptWorld::QueryComponents(int mask) const
 {
     if (!mask || (mask & ~ScriptAllComponents)) return {};
-    std::vector<ECS::ComponentTypeId> required;
-    if (mask & ScriptTransform) required.push_back(TransformComponent::kTypeId);
-    if (mask & ScriptEntityState) required.push_back(EntityStateComponent::kTypeId);
-    if (mask & ScriptTint) required.push_back(TintComponent::kTypeId);
-    if (mask & ScriptDirectionalLight) required.push_back(DirectionalLightComponent::kTypeId);
-    if (mask & ScriptLocalLight) required.push_back(LocalLightComponent::kTypeId);
+    ECS::Query query(&world_);
+    if (mask & ScriptTransform) query.WithComponent(TransformComponent::kTypeId);
+    if (mask & ScriptEntityState) query.WithComponent(EntityStateComponent::kTypeId);
+    if (mask & ScriptTint) query.WithComponent(TintComponent::kTypeId);
+    if (mask & ScriptDirectionalLight) query.WithComponent(DirectionalLightComponent::kTypeId);
+    if (mask & ScriptLocalLight) query.WithComponent(LocalLightComponent::kTypeId);
 
+    std::lock_guard lock(queryMutex_);
+    if (query.Collect(queryCache_).cacheHit && queryResult_) return *queryResult_;
+    queryResult_.reset();
     std::vector<ScriptEntityHandle> result;
-    for (auto id : world_.Query(required))
+    result.reserve(queryCache_.Rows().size());
+    for (const auto entity : queryCache_.Rows())
     {
-        const auto it = byEcsId_.find(id);
-        if (it != byEcsId_.end() && Live(it->second)) result.push_back(it->second);
+        const auto it = byEcsId_.find(entity.id);
+        if (it != byEcsId_.end() && EcsEntity(it->second) == entity) result.push_back(it->second);
     }
     // native ids can be recycled but script handles stay in creation order
     std::sort(result.begin(), result.end(), [](auto a, auto b) { return a.value < b.value; });
-    return result;
+    queryResult_ = std::move(result);
+    return *queryResult_;
 }
 
 ScriptEntityCreateResult WorldStateScriptWorld::CreateEntity(const std::string& name)

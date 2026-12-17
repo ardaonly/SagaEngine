@@ -94,6 +94,11 @@ bool Run(unsigned count)
         !Measure("typed world query", count / 4, [&] { return world.Query<Player, Position>().size(); }))
         return false;
     if (active.Collect(rows).candidates != count / 4 || rows != active.Handles()) return false;
+    QueryCache cache;
+    if (active.Collect(cache).cacheHit || !active.Collect(cache).cacheHit ||
+        !std::ranges::equal(rows, cache.Rows())) return false;
+    if (!Measure("cached membership", count * 3 / 16, [&] { return active.Collect(cache).matched; }))
+        return false;
     ParallelSystemExecutor schedule(world);
     const auto move = schedule.AddBuffered("move one", SystemAccess{}.Writes<Position>(),
         [&](SystemCommandBuffer& commands, double) {

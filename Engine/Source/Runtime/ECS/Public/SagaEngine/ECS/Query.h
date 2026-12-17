@@ -17,6 +17,27 @@ struct QueryStats
 {
     std::size_t candidates{};
     std::size_t matched{};
+    bool cacheHit{};
+};
+
+/// Caller-owned storage for one repeated query. Use a separate cache per worker.
+class QueryCache
+{
+public:
+    [[nodiscard]] std::span<const EntityHandle> Rows() const noexcept { return rows_; }
+
+private:
+    friend class Query;
+    struct Stamp
+    {
+        ComponentTypeId type;
+        uint64_t membership;
+        bool excluded;
+        bool operator==(const Stamp&) const = default;
+    };
+    uint64_t world_{};
+    std::vector<Stamp> terms_;
+    std::vector<EntityHandle> rows_;
 };
 
 class Query
@@ -70,6 +91,9 @@ public:
     /// Reuse the caller's capacity across frames. No block pointers survive this call.
     QueryStats Collect(std::vector<EntityHandle>& result) const;
 
+    /// Reuse membership across value edits. Dynamic filters always run again.
+    QueryStats Collect(QueryCache& cache) const;
+
     /// Snapshot membership first. Copy the current row so callbacks can edit the world.
     template<typename... Ts, typename Visit>
     void Each(Visit&& visit) const
@@ -85,7 +109,7 @@ public:
 
 private:
     template<typename Row>
-    QueryStats Scan(std::vector<Row>& result) const;
+    QueryStats Scan(std::vector<Row>& result, QueryCache* cache = nullptr) const;
     [[nodiscard]] bool Matches(EntityHandle entity) const;
 
     const WorldState* m_world;

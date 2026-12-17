@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <span>
+#include <utility>
 
 namespace SagaEngine::ECS
 {
@@ -56,11 +57,15 @@ bool Query::Matches(EntityHandle entity) const
 }
 
 template<typename Row>
-QueryStats Query::Scan(std::vector<Row>& result) const
+QueryStats Query::Scan(std::vector<Row>& result, QueryCache* cache) const
 {
     SAGA_PROFILE_BLOCK("ECS.Query.Scan");
-    result.clear();
-    if (!m_world) return {};
+    const auto previousWorld = cache ? std::exchange(cache->world_, 0) : 0;
+    const auto empty = [&] {
+        result.clear();
+        return QueryStats{};
+    };
+    if (!m_world) return empty();
 
     struct Term
     {
@@ -78,19 +83,26 @@ QueryStats Query::Scan(std::vector<Row>& result) const
     std::size_t used = 0;
     const ComponentBlock* driver = nullptr;
     const auto cursor = m_world->Changes();
+    const ComponentBlock* changedBlock = nullptr;
+    uint64_t sinceRevision = 0;
     for (auto type : m_required)
     {
         const auto* block = m_world->GetBlock(type);
         if (!block || block->entities.empty() || !block->Matches(ComponentRegistry::Instance().Find(type)))
-            return {};
+            return empty();
         auto& term = terms[used++];
         term = {block, false, false, 0};
         for (const auto& [changed, since] : m_changes)
         {
             if (changed != type) continue;
-            if (since.world != cursor.world || since.revision >= cursor.revision) return {};
+            if (since.world != cursor.world || since.revision >= cursor.revision) return empty();
             term.changed = true;
             term.revision = std::max(term.revision, since.revision);
+            if (!changedBlock || since.revision > sinceRevision)
+            {
+                changedBlock = block;
+                sinceRevision = since.revision;
+            }
         }
         if (!driver || block->entities.size() < driver->entities.size()) driver = block;
     }
@@ -101,7 +113,33 @@ QueryStats Query::Scan(std::vector<Row>& result) const
             terms[used++] = {block, true, false, 0};
     }
 
-    const auto candidates = driver ? driver->entities.size() : m_world->EntityCount();
+    if (cache)
+    {
+        const auto stamp = [](const Term& term) {
+            return QueryCache::Stamp{term.block->typeId, term.block->membershipRevision, term.exclude};
+        };
+        const auto resolved = std::span(terms, used);
+        if (previousWorld == cursor.world && cache->terms_.size() == used &&
+            std::equal(resolved.begin(), resolved.end(), cache->terms_.begin(),
+                       [&](const Term& term, auto key) { return stamp(term) == key; }))
+        {
+            cache->world_ = cursor.world;
+            return {0, result.size(), true};
+        }
+        cache->terms_.clear();
+        for (const auto& term : resolved) cache->terms_.push_back(stamp(term));
+    }
+
+    result.clear();
+    auto candidates = driver ? driver->entities.size() : m_world->EntityCount();
+    const auto& recent = m_world->m_recentWrites;
+    const auto distance = cursor.revision - sinceRevision;
+    const bool sparse = changedBlock && distance <= recent.size() && distance <= candidates / 4;
+    if (sparse)
+    {
+        driver = changedBlock;
+        candidates = static_cast<std::size_t>(distance);
+    }
     if (m_changes.empty()) result.reserve(candidates);
     const auto consider = [&](EntityId id, std::size_t slot) {
         for (const auto& term : std::span(terms, used))
@@ -119,7 +157,20 @@ QueryStats Query::Scan(std::vector<Row>& result) const
         if constexpr (std::is_same_v<Row, EntityId>) result.push_back(id);
         else result.push_back(m_world->Resolve(id));
     };
-    if (driver)
+    if (sparse)
+    {
+        // only the last write to this live slot counts so no duplicates after recycling
+        for (std::size_t i = 0; i < candidates; ++i)
+        {
+            const auto revision = sinceRevision + i + 1;
+            const auto id = recent[revision % recent.size()];
+            if (id == INVALID_ENTITY_ID) continue;
+            const auto it = driver->entityToSlot.find(id);
+            if (it != driver->entityToSlot.end() && driver->revisions[it->second] == revision)
+                consider(id, it->second);
+        }
+    }
+    else if (driver)
     {
         for (std::size_t slot = 0; slot < candidates; ++slot) consider(driver->entities[slot], slot);
     }
@@ -133,7 +184,18 @@ QueryStats Query::Scan(std::vector<Row>& result) const
     };
     if (!std::is_sorted(result.begin(), result.end(), less))
         std::sort(result.begin(), result.end(), less);
+    if (cache) cache->world_ = cursor.world;
     return {candidates, result.size()};
+}
+
+QueryStats Query::Collect(QueryCache& cache) const
+{
+    if (m_filter || !m_changes.empty() || m_required.empty())
+    {
+        cache.world_ = 0;
+        return Collect(cache.rows_);
+    }
+    return Scan(cache.rows_, &cache);
 }
 
 QueryStats Query::Collect(std::vector<EntityHandle>& result) const

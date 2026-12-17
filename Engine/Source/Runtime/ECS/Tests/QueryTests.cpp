@@ -74,6 +74,131 @@ TEST_F(TypedQueryTests, ReusesResultsAndScansOnlyTheSmallestBlock)
     EXPECT_TRUE(rows.empty());
 }
 
+TEST_F(TypedQueryTests, CachedMembershipTracksOnlyTheRelevantStructure)
+{
+    const auto a = world.CreateEntity();
+    world.AddComponent<QueryPosition>(a, {1});
+    Query query(&world);
+    query.WithComponent<QueryPosition>().WithoutTag<SleepingTag>();
+    QueryCache cache;
+    EXPECT_FALSE(query.Collect(cache).cacheHit);
+    ASSERT_EQ(cache.Rows().size(), 1u);
+    EXPECT_EQ(cache.Rows().front(), a);
+    world.AddComponent<QueryPosition>(a, {2});
+    ASSERT_TRUE(world.AddTag<EnemyTag>(a));
+    const auto hit = query.Collect(cache);
+    EXPECT_TRUE(hit.cacheHit);
+    EXPECT_EQ(hit.candidates, 0u);
+    EXPECT_EQ(hit.matched, 1u);
+    ASSERT_TRUE(world.AddTag<SleepingTag>(a));
+    EXPECT_FALSE(query.Collect(cache).cacheHit);
+    EXPECT_TRUE(cache.Rows().empty());
+    EXPECT_TRUE(query.Collect(cache).cacheHit);
+    ASSERT_TRUE(world.RemoveTag<SleepingTag>(a));
+    EXPECT_EQ(query.Collect(cache).matched, 1u);
+    ASSERT_TRUE(world.DestroyEntity(a));
+    const auto next = world.CreateEntity();
+    world.AddComponent<QueryPosition>(next, {3});
+    ASSERT_FALSE(query.Collect(cache).cacheHit);
+    ASSERT_EQ(cache.Rows().size(), 1u);
+    EXPECT_EQ(cache.Rows().front(), next);
+    WorldState copy(world);
+    EXPECT_FALSE(Query(&copy).WithComponent<QueryPosition>().WithoutTag<SleepingTag>().Collect(cache).cacheHit);
+    EXPECT_EQ(cache.Rows().front(), copy.Resolve(next.id));
+    EXPECT_EQ(Query(&world).WithTag<EnemyTag>().Collect(cache).matched, 0u);
+    EXPECT_TRUE(cache.Rows().empty());
+    EXPECT_EQ(query.Collect(cache).matched, 1u);
+    EXPECT_EQ(cache.Rows().front(), next);
+}
+
+TEST_F(TypedQueryTests, CacheKeepsRejectedDraftAndNeverMemoizesCallbacks)
+{
+    const auto entity = world.CreateEntity();
+    world.AddComponent<QueryPosition>(entity, {1});
+    QueryCache cache;
+    Query query(&world);
+    query.WithComponent<QueryPosition>();
+    ASSERT_EQ(query.Collect(cache).matched, 1u);
+    const auto remove = [&](WorldState& draft) { draft.RemoveComponent<QueryPosition>(entity.id); };
+    EXPECT_FALSE(world.TryUpdate([&](WorldState& draft) { remove(draft); return false; }));
+    EXPECT_TRUE(query.Collect(cache).cacheHit);
+    bool show = false;
+    Query filtered = query;
+    filtered.WithFilter([&](EntityId) { return show; });
+    EXPECT_EQ(filtered.Collect(cache).matched, 0u);
+    show = true;
+    EXPECT_EQ(filtered.Collect(cache).matched, 1u);
+    EXPECT_FALSE(query.Collect(cache).cacheHit);
+    ASSERT_TRUE(world.TryUpdate([&](WorldState& draft) { remove(draft); return true; }));
+    EXPECT_EQ(query.Collect(cache).matched, 0u);
+    EXPECT_TRUE(cache.Rows().empty());
+}
+
+TEST_F(TypedQueryTests, RecentWritesMatchDenseScanAcrossSwapRemovalAndDrafts)
+{
+    std::vector<EntityHandle> actors;
+    for (int i = 0; i < 256; ++i)
+    {
+        const auto h = world.CreateEntity();
+        actors.push_back(h);
+        world.AddComponent<QueryPosition>(h, {float(i)});
+    }
+    const auto cursor = world.Changes();
+    ASSERT_TRUE(world.MarkModified<QueryPosition>(actors.back()));
+    ASSERT_TRUE(world.MarkModified<QueryPosition>(actors[1]));
+    ASSERT_TRUE(world.DestroyEntity(actors[1]));
+    const auto replacement = world.CreateEntity();
+    world.AddComponent<QueryPosition>(replacement, {4});
+    ASSERT_TRUE(world.MarkModified<QueryPosition>(replacement));
+    ASSERT_TRUE(world.AddTag<SleepingTag>(actors[5]));
+    ASSERT_TRUE(world.MarkModified<QueryPosition>(actors[5]));
+    Query changed(&world);
+    changed.ChangedSince<QueryPosition>(cursor).WithoutTag<SleepingTag>();
+    QueryCache cache;
+    const auto stats = changed.Collect(cache);
+    EXPECT_LT(stats.candidates, 10u);
+    EXPECT_FALSE(stats.cacheHit);
+    EXPECT_EQ(changed.Handles(), (std::vector<EntityHandle>{replacement, actors.back()}));
+    EXPECT_FALSE(world.TryUpdate([&](WorldState& draft) {
+        draft.AddComponent<QueryPosition>(actors[3].id, {9});
+        return false;
+    }));
+    EXPECT_EQ(changed.Collect(cache).matched, 2u);
+    ASSERT_TRUE(world.TryUpdate([&](WorldState& draft) {
+        draft.AddComponent<QueryPosition>(actors[3].id, {8});
+        return true;
+    }));
+    EXPECT_EQ(changed.Execute(), (std::vector<EntityId>{replacement.id, actors[3].id, actors.back().id}));
+    const auto reference = Query(&world).ChangedSince<QueryPosition>(cursor).WithoutTag<SleepingTag>()
+        .WithFilter([](EntityId) { return true; }).Handles();
+    EXPECT_EQ(changed.Handles(), reference);
+}
+
+TEST_F(TypedQueryTests, OldCursorsFallBackAndRecentCursorsSurviveHistoryWrap)
+{
+    std::vector<EntityHandle> actors;
+    for (int i = 0; i < 4096; ++i)
+    {
+        const auto actor = world.CreateEntity();
+        world.AddComponent<QueryPosition>(actor);
+        actors.push_back(actor);
+    }
+    const auto old = world.Changes();
+    for (int i = 0; i < 720; ++i)
+        ASSERT_TRUE(world.MarkModified<QueryPosition>(actors[i]));
+    const auto last = world.Changes();
+    ASSERT_TRUE(world.MarkModified<QueryPosition>(actors[42]));
+    QueryCache cache;
+    const auto full = Query(&world).ChangedSince<QueryPosition>(old).Collect(cache);
+    EXPECT_EQ(full.candidates, actors.size());
+    EXPECT_EQ(full.matched, 720u);
+    const auto sparse = Query(&world).ChangedSince<QueryPosition>(old)
+        .ChangedSince<QueryPosition>(last).Collect(cache);
+    EXPECT_EQ(sparse.candidates, 1u);
+    ASSERT_EQ(sparse.matched, 1u);
+    EXPECT_EQ(cache.Rows().front(), actors[42]);
+}
+
 TEST_F(TypedQueryTests, WideQueryAndContradictoryTermsRespectSwapRemoval)
 {
     Query query(&world);
