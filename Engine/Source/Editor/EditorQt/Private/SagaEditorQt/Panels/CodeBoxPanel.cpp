@@ -20,13 +20,13 @@
 #include <QFutureWatcher>
 #include <QCompleter>
 #include <QAction>
-#include <QComboBox>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QMenu>
 #include <QTabBar>
+#include <QToolButton>
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QHBoxLayout>
@@ -43,6 +43,7 @@
 #include <QStringListModel>
 #include <QTextCharFormat>
 #include <QApplication>
+#include <QButtonGroup>
 #include <QTextBlock>
 #include <QTabWidget>
 #include <QTimer>
@@ -281,7 +282,20 @@ struct CodeBoxPanel::Impl
     QWidget* widget = nullptr;
     QLabel* identity = nullptr;
     QLabel* state = nullptr;
-    QComboBox* documentSelector = nullptr;
+    /// One tab per C# script of the project; a dot on the tab marks unsaved changes.
+    QTabBar* scriptTabs = nullptr;
+    /// Blocks | Split | Code on the right of the strip.
+    QWidget* viewSwitch = nullptr;
+    QButtonGroup* viewButtons = nullptr;
+    /// The view the creator picked last, or the work mode's when it changed.
+    std::string chosenView = "code";
+    /// Check, Definition, References and Symbols as buttons: Full Control only.
+    QWidget* technicalTools = nullptr;
+    /// Everything else (and the same tools in the simpler modes) under "⋯".
+    QToolButton* moreButton = nullptr;
+    QAction* valuesAction = nullptr;
+    QAction* saveAction = nullptr;
+    QAction* restartAction = nullptr;
     LanguageCodeEditor* editor = nullptr;
     CSharpHighlighter* highlighter = nullptr;
     QListWidget* diagnostics = nullptr;
@@ -351,15 +365,25 @@ struct CodeBoxPanel::Impl
     {
         widget = new QWidget();
         auto* layout = new QVBoxLayout(widget);
-        auto* toolbar = new QHBoxLayout();
-        // The file list names the open source, so no second label repeats it.
+        layout->setSpacing(0);
+        // One thin strip: the scripts as tabs, the state, then the view switch
+        // and the "⋯" menu on the right.
+        auto* strip = new QWidget(widget);
+        strip->setObjectName(QStringLiteral("CodeBoxStrip"));
+        auto* toolbar = new QHBoxLayout(strip);
+        toolbar->setContentsMargins(0, 0, 4, 0);
+        toolbar->setSpacing(6);
+        // The tabs name the open source, so no second label repeats it.
         identity = new QLabel("No C# source open", widget);
         identity->hide();
-        documentSelector = new QComboBox(widget);
-        documentSelector->setObjectName(QStringLiteral("CodeBoxDocumentSelector"));
-        documentSelector->setAccessibleName(QStringLiteral("C# source document"));
-        documentSelector->setPlaceholderText(QStringLiteral("No C# source open"));
-        documentSelector->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        scriptTabs = new QTabBar(strip);
+        scriptTabs->setObjectName(QStringLiteral("CodeBoxScriptTabs"));
+        scriptTabs->setAccessibleName(QStringLiteral("C# source document"));
+        scriptTabs->setDocumentMode(true);
+        scriptTabs->setDrawBase(false);
+        scriptTabs->setExpanding(false);
+        scriptTabs->setUsesScrollButtons(true);
+        scriptTabs->setElideMode(Qt::ElideNone);
         state = new QLabel(widget);
         state->setObjectName(QStringLiteral("CodeBoxState"));
         save = new QPushButton("Save", widget);
@@ -371,13 +395,52 @@ struct CodeBoxPanel::Impl
         discardRecovery = new QPushButton("Discard recovery", widget);
         recover->setVisible(false);
         discardRecovery->setVisible(false);
-        toolbar->addWidget(documentSelector); toolbar->addWidget(state);
+        technicalTools = new QWidget(strip);
+        technicalTools->setObjectName(QStringLiteral("CodeBoxTechnicalTools"));
+        auto* technicalLayout = new QHBoxLayout(technicalTools);
+        technicalLayout->setContentsMargins(0, 0, 0, 0);
+        technicalLayout->setSpacing(2);
+        technicalTools->setVisible(false);
+        viewSwitch = new QWidget(strip);
+        viewSwitch->setObjectName(QStringLiteral("CodeBoxViewSwitch"));
+        viewSwitch->setAccessibleName(QStringLiteral("Code Box view"));
+        auto* switchLayout = new QHBoxLayout(viewSwitch);
+        switchLayout->setContentsMargins(0, 0, 0, 0);
+        switchLayout->setSpacing(0);
+        viewButtons = new QButtonGroup(viewSwitch);
+        viewButtons->setExclusive(true);
+        for (const auto& [name, label] : {std::pair{"blocks", "Blocks"}, std::pair{"split", "Split"},
+                 std::pair{"code", "Code"}})
+        {
+            auto* button = new QToolButton(viewSwitch);
+            button->setObjectName(QStringLiteral("CodeBoxView.%1").arg(QString::fromLatin1(name)));
+            button->setProperty("view", QString::fromLatin1(name));
+            button->setText(QString::fromLatin1(label));
+            button->setCheckable(true);
+            button->setAutoRaise(true);
+            viewButtons->addButton(button);
+            switchLayout->addWidget(button);
+        }
+        moreButton = new QToolButton(strip);
+        moreButton->setObjectName(QStringLiteral("CodeBoxMoreButton"));
+        moreButton->setAccessibleName(QStringLiteral("More code tools"));
+        moreButton->setToolTip(QStringLiteral("More code tools"));
+        moreButton->setText(QStringLiteral("\u22EF"));
+        moreButton->setAutoRaise(true);
+        moreButton->setPopupMode(QToolButton::InstantPopup);
+        moreButton->setStyleSheet(QStringLiteral("QToolButton::menu-indicator { image: none; }"));
+        toolbar->addWidget(scriptTabs); toolbar->addWidget(state);
         toolbar->addStretch(1);
         toolbar->addWidget(recover); toolbar->addWidget(discardRecovery);
-        toolbar->addWidget(restartService); toolbar->addWidget(save);
-        layout->addLayout(toolbar);
+        toolbar->addWidget(restartService); toolbar->addWidget(technicalTools); toolbar->addWidget(save);
+        toolbar->addWidget(viewSwitch); toolbar->addWidget(moreButton);
+        layout->addWidget(strip);
         tabs = new QTabWidget(widget);
         tabs->setAccessibleName(QStringLiteral("Code Box"));
+        // The strip's view switch picks the page; the pages keep their names
+        // (C#, Blocks, Values) for tests and screen readers.
+        tabs->tabBar()->hide();
+        tabs->setDocumentMode(true);
         scriptingTab = new QWidget(tabs);
         auto* scriptingLayout = new QVBoxLayout(scriptingTab);
         scriptingLayout->setContentsMargins(0, 0, 0, 0);
@@ -433,6 +496,7 @@ struct CodeBoxPanel::Impl
         QObject::connect(tabs, &QTabWidget::currentChanged, widget, [this](int)
         {
             FitTabsToCurrent();
+            CheckViewButton();
             if (tabs->currentWidget() == blockCanvas) GiveBlocksRoom();
         });
         FitTabsToCurrent();
@@ -486,6 +550,40 @@ struct CodeBoxPanel::Impl
             QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O), "saga.command.script.symbols");
         analyzeAction = makeAction("CodeBoxAnalyzeAction", QStringLiteral("Check Code Now"),
             QKeySequence(), "saga.command.script.analyze");
+        for (auto* action : {analyzeAction, definitionAction, referencesAction, symbolsAction})
+        {
+            auto* button = new QToolButton(technicalTools);
+            button->setDefaultAction(action);
+            button->setAutoRaise(true);
+            technicalTools->layout()->addWidget(button);
+        }
+        valuesAction = new QAction(QStringLiteral("Show Values"), widget);
+        valuesAction->setObjectName(QStringLiteral("CodeBoxValuesAction"));
+        QObject::connect(valuesAction, &QAction::triggered, widget, [this] { tabs->setCurrentWidget(blocks); });
+        saveAction = new QAction(QStringLiteral("Save"), widget);
+        saveAction->setObjectName(QStringLiteral("CodeBoxSaveAction"));
+        QObject::connect(saveAction, &QAction::triggered, widget, [this]
+        { if (dispatcher) (void)dispatcher->Dispatch("saga.command.file.save"); });
+        restartAction = new QAction(QStringLiteral("Restart Code Help"), widget);
+        restartAction->setObjectName(QStringLiteral("CodeBoxRestartAction"));
+        QObject::connect(restartAction, &QAction::triggered, widget, [this]
+        { if (dispatcher) (void)dispatcher->Dispatch("saga.command.script.restart_language_service"); });
+        auto* more = new QMenu(moreButton);
+        more->addAction(analyzeAction);
+        more->addAction(definitionAction);
+        more->addAction(referencesAction);
+        more->addAction(symbolsAction);
+        more->addSeparator();
+        more->addAction(valuesAction);
+        more->addSeparator();
+        more->addAction(saveAction);
+        more->addAction(restartAction);
+        moreButton->setMenu(more);
+        QObject::connect(viewButtons, &QButtonGroup::buttonClicked, widget, [this](QAbstractButton* button)
+        {
+            chosenView = button->property("view").toString().toStdString();
+            ShowView(chosenView);
+        });
         editor->setContextMenuPolicy(Qt::CustomContextMenu);
         QObject::connect(editor, &QWidget::customContextMenuRequested, editor,
             [this](const QPoint& at)
@@ -551,7 +649,7 @@ struct CodeBoxPanel::Impl
         projectionTimer->setInterval(100);
         QObject::connect(projectionTimer, &QTimer::timeout, [this]
         { StartControlledProjection(); });
-        QObject::connect(documentSelector, &QComboBox::currentIndexChanged, [this](int index)
+        QObject::connect(scriptTabs, &QTabBar::currentChanged, [this](int index)
         {
             if (synchronizing || !workspace || index < 0 ||
                 static_cast<std::size_t>(index) >= workspace->Scripts().size()) return;
@@ -661,22 +759,54 @@ struct CodeBoxPanel::Impl
         const bool blocksOnly = view == "blocks" && !technicalDetails;
         tabs->setTabVisible(tabs->indexOf(scriptingTab), !blocksOnly);
         tabs->setTabVisible(tabs->indexOf(blocks), !blocksOnly);
-        tabs->tabBar()->setVisible(!blocksOnly);
-        if (blocksOnly && tabs->currentWidget() != blockCanvas)
-            tabs->setCurrentWidget(blockCanvas);
+        viewSwitch->setVisible(!blocksOnly);
+        valuesAction->setVisible(!blocksOnly);
+        // Full Control keeps the code tools on the strip; the simpler modes
+        // find them under "⋯" and in the editor's right-click menu.
+        technicalTools->setVisible(technicalDetails);
+        saveAction->setVisible(!technicalDetails);
         if (!stateText.isEmpty()) SetState(stateText);
         blockCanvas->SetDepth(blockDepth == "high"  ? BlockDepth::High
                               : blockDepth == "low" ? BlockDepth::Low
                                                     : BlockDepth::Mixed);
-        blockCanvas->SetCodePlacement(view == "blocks"  ? BlockCodePlacement::Hidden
-                                      : view == "split" ? BlockCodePlacement::Beside
-                                                        : BlockCodePlacement::Below);
-        // The tab follows a new view only, so a tab the creator picked stays.
-        if (view == presentedView)
-            return;
-        presentedView = view;
-        tabs->setCurrentWidget(view == "code" ? scriptingTab
-                                              : static_cast<QWidget*>(blockCanvas));
+        // The view follows a new work mode only, so a view the creator picked stays.
+        if (view != presentedView)
+        {
+            presentedView = view;
+            chosenView = view == "blocks" || view == "split" ? view : std::string("code");
+        }
+        ShowView(blocksOnly ? std::string("blocks") : chosenView);
+    }
+
+    /// Blocks: the blocks alone. Split: the blocks with their C# beside them.
+    /// Code: the C# editor.
+    void ShowView(const std::string& view)
+    {
+        if (view == "code")
+        {
+            tabs->setCurrentWidget(scriptingTab);
+        }
+        else
+        {
+            blockCanvas->SetCodePlacement(view == "split" ? BlockCodePlacement::Beside : BlockCodePlacement::Hidden);
+            tabs->setCurrentWidget(blockCanvas);
+        }
+        CheckViewButton();
+    }
+
+    /// Keeps the switch on the page that shows, also when a page opens some
+    /// other way (a block's "Show in C#", the Values item).
+    void CheckViewButton()
+    {
+        if (!viewButtons) return;
+        QString view;
+        if (tabs->currentWidget() == scriptingTab) view = QStringLiteral("code");
+        else if (tabs->currentWidget() == blockCanvas)
+            view = QString::fromStdString(chosenView == "split" ? chosenView : std::string("blocks"));
+        const QSignalBlocker blocker(viewButtons);
+        viewButtons->setExclusive(false);
+        for (auto* button : viewButtons->buttons()) button->setChecked(button->property("view").toString() == view);
+        viewButtons->setExclusive(true);
     }
 
     /// Only the open tab sets how small the Code Box may get, so the C#
@@ -783,6 +913,7 @@ struct CodeBoxPanel::Impl
         {
             identity->setText(QString::fromStdString(document->Snapshot().canonicalSourcePath.filename().string()));
             SetState(document->Snapshot().dirty ? QStringLiteral("Modified") : QStringLiteral("Saved"));
+            MarkUnsavedTabs();
             const auto recovery = document->Recovery().status;
             const auto canRecover = recovery == DocumentRecoveryStatus::Recoverable &&
                 !document->Snapshot().dirty;
@@ -894,6 +1025,33 @@ struct CodeBoxPanel::Impl
         else state->setText(QStringLiteral("Checking…"));
     }
 
+    /// A dot after a script's name while it has unsaved changes. It sits
+    /// beside the name, so the tab's text stays the file name.
+    void MarkUnsavedTabs()
+    {
+        if (!workspace) return;
+        const auto& scripts = workspace->Scripts();
+        for (int tab = 0; tab < scriptTabs->count() && static_cast<std::size_t>(tab) < scripts.size(); ++tab)
+        {
+            const bool dirty = scripts[static_cast<std::size_t>(tab)]->Snapshot().dirty;
+            auto* dot = qobject_cast<QLabel*>(scriptTabs->tabButton(tab, QTabBar::RightSide));
+            if (!dirty)
+            {
+                if (dot) dot->hide();
+                continue;
+            }
+            if (!dot)
+            {
+                dot = new QLabel(QStringLiteral("\u2022"), scriptTabs);
+                dot->setObjectName(QStringLiteral("CodeBoxUnsavedDot"));
+                dot->setAccessibleName(QStringLiteral("Unsaved changes"));
+                dot->setToolTip(QStringLiteral("Unsaved changes. Ctrl+S saves."));
+                scriptTabs->setTabButton(tab, QTabBar::RightSide, dot);
+            }
+            dot->show();
+        }
+    }
+
     void RefreshWorkspace()
     {
         std::vector<const CSharpSourceDocument*> scripts;
@@ -908,20 +1066,24 @@ struct CodeBoxPanel::Impl
         }
         listedScripts = std::move(scripts);
         const auto prior = document ? document->Snapshot().documentId : std::string{};
-        DetachDocument(); synchronizing = true; documentSelector->clear();
+        DetachDocument(); synchronizing = true;
+        while (scriptTabs->count() > 0) scriptTabs->removeTab(0);
         int selected = 0;
         if (workspace)
         {
             for (std::size_t index = 0; index < workspace->Scripts().size(); ++index)
             {
                 const auto& script = workspace->Scripts()[index];
-                documentSelector->addItem(QString::fromStdString(
+                const int tab = scriptTabs->addTab(QString::fromStdString(
                     script->Snapshot().canonicalSourcePath.filename().string()));
+                scriptTabs->setTabToolTip(tab, QString::fromStdString(
+                    script->Snapshot().canonicalSourcePath.generic_string()));
                 if (script->Snapshot().documentId == prior) selected = static_cast<int>(index);
             }
             if (!workspace->Scripts().empty()) AttachDocument(workspace->Scripts()[selected].get());
         }
-        documentSelector->setCurrentIndex(selected); synchronizing = false;
+        scriptTabs->setCurrentIndex(selected); synchronizing = false;
+        scriptTabs->setVisible(scriptTabs->count() > 0);
         listedDocument = document;
         RefreshText();
     }

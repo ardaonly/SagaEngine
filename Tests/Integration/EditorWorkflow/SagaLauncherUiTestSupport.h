@@ -36,6 +36,7 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -73,6 +74,14 @@ protected:
     void closeEvent(QCloseEvent* event) override
     { ++closeEventCount; event->ignore(); }
 };
+
+/// The Code Box tab of the script with this file name, or -1.
+[[maybe_unused]] int ScriptTab(const QTabBar& tabs, const QString& fileName)
+{
+    for (int tab = 0; tab < tabs.count(); ++tab)
+        if (tabs.tabText(tab) == fileName) return tab;
+    return -1;
+}
 
 std::filesystem::path TestSourceRoot()
 {

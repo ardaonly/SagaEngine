@@ -57,6 +57,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QStackedWidget>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTreeWidget>
 
@@ -576,9 +577,9 @@ TEST(QtAuthoringPanelsTests, InspectorNewBehaviorWritesAttachesAndOpensTheScript
     EXPECT_NE(attachment->canonicalProperties.find("attachment://door/door-opener"), std::string::npos);
     EXPECT_EQ(journal.GetUndoLabel(), "Add Component");
     EXPECT_EQ(opened, 1);
-    auto* selector = codeBox.Widget()->findChild<QComboBox*>();
+    auto* selector = codeBox.Widget()->findChild<QTabBar*>(QStringLiteral("CodeBoxScriptTabs"));
     ASSERT_NE(selector, nullptr);
-    EXPECT_EQ(selector->currentText(), QStringLiteral("DoorOpener.cs"));
+    EXPECT_EQ(selector->tabText(selector->currentIndex()), QStringLiteral("DoorOpener.cs"));
 
     // One behavior per object: the entry turns off, and asking again changes nothing.
     add = inspector.Widget()->findChild<QToolButton*>("SagaInspectorAddComponent");
@@ -935,7 +936,7 @@ TEST(QtAuthoringPanelsTests, TypingInTheCodeBoxDoesNotReloadTheWholeScript)
     panel.OnInit();
     auto* editor = panel.Widget()->findChild<QPlainTextEdit*>(QStringLiteral("CodeBoxCSharpEditor"));
     ASSERT_NE(editor, nullptr);
-    auto* selector = panel.Widget()->findChild<QComboBox*>();
+    auto* selector = panel.Widget()->findChild<QTabBar*>(QStringLiteral("CodeBoxScriptTabs"));
     ASSERT_NE(selector, nullptr);
     ASSERT_EQ(editor->toPlainText(), QStringLiteral("public class Door {}\n"));
 
@@ -946,7 +947,7 @@ TEST(QtAuthoringPanelsTests, TypingInTheCodeBoxDoesNotReloadTheWholeScript)
     int selectorResets = 0;
     QObject::connect(editor->document(), &QTextDocument::contentsChange,
         [&](int, int removed, int added) { if (removed > 1 || added > 1) ++wholeReloads; });
-    QObject::connect(selector, &QComboBox::currentIndexChanged, [&](int) { ++selectorResets; });
+    QObject::connect(selector, &QTabBar::currentChanged, [&](int) { ++selectorResets; });
     editor->moveCursor(QTextCursor::End);
     for (const char* key : {"/", "/", " ", "h", "i"})
     {
@@ -960,6 +961,11 @@ TEST(QtAuthoringPanelsTests, TypingInTheCodeBoxDoesNotReloadTheWholeScript)
     EXPECT_EQ(editor->toPlainText(), QStringLiteral("public class Door {}\n// hi"));
     EXPECT_EQ(wholeReloads, 0) << "the Code Box keeps the text it is editing";
     EXPECT_EQ(selectorResets, 0) << "the script list is left alone while typing";
+    auto* unsaved = selector->tabButton(selector->currentIndex(), QTabBar::RightSide);
+    ASSERT_NE(unsaved, nullptr) << "the tab of a changed script carries a dot";
+    EXPECT_FALSE(unsaved->isHidden());
+    EXPECT_EQ(selector->tabText(selector->currentIndex()), QStringLiteral("Door.cs"))
+        << "the dot sits beside the name, which stays the file name";
     EXPECT_TRUE(journal.CanUndo()) << "each key is still one Saga undo step";
     EXPECT_EQ(editor->textCursor().position(), editor->toPlainText().size());
 
@@ -1008,7 +1014,7 @@ TEST(QtAuthoringPanelsTests, CodeBoxSelectsEachCanonicalSourceDocument)
     panel.SetUndoRedoStack(&journal);
     panel.SetDocumentWorkspace(&fixture.workspace);
     panel.OnInit();
-    auto* selector = panel.Widget()->findChild<QComboBox*>();
+    auto* selector = panel.Widget()->findChild<QTabBar*>(QStringLiteral("CodeBoxScriptTabs"));
     auto* editor = panel.Widget()->findChild<QPlainTextEdit*>(QStringLiteral("CodeBoxCSharpEditor"));
     ASSERT_NE(selector, nullptr);
     ASSERT_NE(editor, nullptr);
@@ -1230,6 +1236,25 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
     EXPECT_TRUE(save->isVisibleTo(codeDock)) << "Full Control keeps an explicit Save";
     EXPECT_NE(codeDock->findChild<QAction*>(QStringLiteral("CodeBoxDefinitionAction")), nullptr)
         << "code navigation lives in the right-click menu and F12";
+    auto* technicalTools = codeDock->findChild<QWidget*>(QStringLiteral("CodeBoxTechnicalTools"));
+    ASSERT_NE(technicalTools, nullptr);
+    EXPECT_TRUE(technicalTools->isVisibleTo(codeDock)) << "Full Control keeps the code tools on the strip";
+    EXPECT_FALSE(tabs->tabBar()->isVisibleTo(codeDock)) << "the strip's view switch replaces the page tabs";
+    auto* codeButton = codeDock->findChild<QToolButton*>(QStringLiteral("CodeBoxView.code"));
+    auto* splitButton = codeDock->findChild<QToolButton*>(QStringLiteral("CodeBoxView.split"));
+    ASSERT_NE(codeButton, nullptr);
+    ASSERT_NE(splitButton, nullptr);
+    EXPECT_TRUE(codeButton->isChecked());
+    splitButton->click();
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("Blocks")) << "Split shows the blocks";
+    EXPECT_TRUE(splitButton->isChecked());
+    codeButton->click();
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), QStringLiteral("C#"));
+    auto* more = codeDock->findChild<QToolButton*>(QStringLiteral("CodeBoxMoreButton"));
+    ASSERT_NE(more, nullptr);
+    ASSERT_NE(more->menu(), nullptr);
+    EXPECT_TRUE(more->menu()->actions().contains(
+        codeDock->findChild<QAction*>(QStringLiteral("CodeBoxAnalyzeAction"))));
     for (const char* tool : {"saga.panel.packages", "saga.panel.performance_transition"})
         if (auto* dock = owner.findChild<QDockWidget*>(QString::fromLatin1(tool)))
         {
@@ -1281,6 +1306,9 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
     EXPECT_FALSE(codeDock->isVisible()) << "Quick keeps the Code Box closed";
     EXPECT_FALSE(tabs->isTabVisible(0)) << "Quick shows blocks without the C# tab";
     EXPECT_FALSE(save->isVisibleTo(codeDock)) << "Quick saves without a Save button";
+    EXPECT_FALSE(technicalTools->isVisibleTo(codeDock)) << "Quick finds the code tools under the more menu";
+    EXPECT_FALSE(codeDock->findChild<QWidget*>(QStringLiteral("CodeBoxViewSwitch"))->isVisibleTo(codeDock))
+        << "Quick shows only blocks, so there is no view to switch to";
 
     shell.Shutdown();
     host.Shutdown();

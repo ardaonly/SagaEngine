@@ -57,9 +57,9 @@ TEST(SagaHomeUiTest, XcbPackagesWorkflowRendersProductionPanelReviewAndRecovery)
         auto* codeDock = window.findChild<QDockWidget*>("saga.panel.code_box");
         ASSERT_NE(codeDock, nullptr);
         codeDock->show();
-        auto* selector = codeDock->findChild<QComboBox*>();
+        auto* selector = codeDock->findChild<QTabBar*>(QStringLiteral("CodeBoxScriptTabs"));
         ASSERT_NE(selector, nullptr);
-        const auto gameModeIndex = selector->findText(
+        const auto gameModeIndex = ScriptTab(*selector,
             QStringLiteral("ArenaRushGameMode.cs"));
         ASSERT_GE(gameModeIndex, 0);
         selector->setCurrentIndex(gameModeIndex);
