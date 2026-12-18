@@ -58,16 +58,38 @@ PhysicsAuthority::~PhysicsAuthority()
     while (!m_bodies.empty()) Detach(m_bodies.begin()->second.binding);
 }
 
+// Resolve component types once per pass on the simulation thread. No row
+// pointers survive an ECS structural change or escape to the next tick.
+struct PhysicsAuthority::Columns
+{
+    const ECS::ComponentBlock *poses, *motions, *bodies, *replicas;
+
+    explicit Columns(const ECS::WorldState& world)
+    {
+        const auto& registry = ECS::ComponentRegistry::Instance();
+        poses = world.GetBlock(registry.TryGetId<ECS::TransformComponent>());
+        motions = world.GetBlock(registry.TryGetId<PhysicsMotion>());
+        bodies = world.GetBlock(registry.TryGetId<ReplicatedBody>());
+        replicas = world.GetBlock(registry.TryGetId<ReplicatedMotion>());
+    }
+
+    bool Matches(const ECS::WorldState& world, const Entry& entry) const
+    {
+        const auto entity = entry.binding.entity;
+        return world.IsValid(entity) && !world.Parent(entity).IsValid() &&
+               poses && poses->Find<ECS::TransformComponent>(entity.id) &&
+               motions && motions->Find<PhysicsMotion>(entity.id) &&
+               (!entry.replicated ||
+                (bodies && bodies->Find<ReplicatedBody>(entity.id) &&
+                 replicas && replicas->Find<ReplicatedMotion>(entity.id)));
+    }
+};
+
 const PhysicsAuthority::Entry* PhysicsAuthority::Find(PhysicsBinding binding) const
 {
-    auto it = m_bodies.find(binding.entity.id);
-    if (it == m_bodies.end() || it->second.binding != binding ||
-        !m_world.HasComponent<ECS::TransformComponent>(binding.entity) ||
-        (it->second.replicated && (!m_world.HasComponent<ReplicatedBody>(binding.entity) ||
-                                   !m_world.HasComponent<ReplicatedMotion>(binding.entity))) ||
-        !m_world.HasComponent<PhysicsMotion>(binding.entity) ||
-        m_world.Parent(binding.entity).IsValid()) return nullptr;
-    return &it->second;
+    const auto it = m_bodies.find(binding.entity.id);
+    if (it == m_bodies.end() || it->second.binding != binding) return nullptr;
+    return Columns(m_world).Matches(m_world, it->second) ? &it->second : nullptr;
 }
 
 std::optional<PhysicsBinding> PhysicsAuthority::Attach(ECS::EntityHandle entity,
@@ -142,7 +164,7 @@ std::optional<PhysicsBinding> PhysicsAuthority::AttachBody(ECS::EntityHandle ent
         it->second.rider = std::move(rider);
     }
     m_world.AddComponent<PhysicsMotion>(entity);
-    Publish(it->second);
+    Publish(it->second, Columns(m_world));
     return binding;
 }
 
@@ -156,8 +178,10 @@ bool PhysicsAuthority::ConnectImpl(PhysicsBinding parent, PhysicsBinding child, 
     Physics::JointId id;
     if constexpr (std::is_same_v<Desc, Physics::DistanceJoint>)
         id = m_physics.AddDistanceJoint(a->id, b->id, desc);
-    else
+    else if constexpr (std::is_same_v<Desc, Physics::HingeJoint>)
         id = m_physics.AddHingeJoint(a->id, b->id, desc);
+    else
+        id = m_physics.AddSwingTwistJoint(a->id, b->id, desc);
     if (id == Physics::JointId::Invalid) return false;
     auto& entry = m_bodies.at(child.entity.id);
     m_bodies.at(parent.entity.id).children.push_back(child);
@@ -173,6 +197,11 @@ bool PhysicsAuthority::Connect(PhysicsBinding parent, PhysicsBinding child, cons
 }
 
 bool PhysicsAuthority::Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::HingeJoint& d)
+{
+    return ConnectImpl(parent, child, d);
+}
+
+bool PhysicsAuthority::Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::SwingTwistJoint& d)
 {
     return ConnectImpl(parent, child, d);
 }
@@ -333,6 +362,7 @@ bool PhysicsAuthority::Teleport(PhysicsBinding target, Math::Vec3 position, Math
         rider.jumpHeld = rider.jumpRequested = false;
         rider.firstMove = true;
     }
+    if (entry->seat) entry->seat->pending.reset();
     // A platform warp must never turn into a launch velocity.
     for (auto& [id, other] : m_bodies)
     {
@@ -343,7 +373,9 @@ bool PhysicsAuthority::Teleport(PhysicsBinding target, Math::Vec3 position, Math
             other.rider->state.move.groundBody = Physics::BodyId::kInvalid;
         }
     }
-    ++m_bodies.at(target.entity.id).teleportSerial;
+    auto& warped = m_bodies.at(target.entity.id);
+    ++warped.teleportSerial;
+    warped.lastWarpTick = m_tick;
     return true;
 }
 
@@ -370,6 +402,13 @@ bool PhysicsAuthority::Impulse(PhysicsBinding target, Math::Vec3 impulse)
 {
     const auto* entry = Find(target);
     return entry && m_physics.ApplyImpulse(entry->id, impulse);
+}
+
+std::optional<Physics::CollisionShape> PhysicsAuthority::PrimitiveShape(PhysicsBinding target) const
+{
+    const auto* entry = Find(target);
+    if (!entry || !Physics::IsPrimitive(entry->shape.type)) return {};
+    return entry->shape;
 }
 
 std::optional<Physics::BodyState> PhysicsAuthority::State(PhysicsBinding target) const
@@ -403,7 +442,7 @@ std::optional<Vector3> PhysicsAuthority::ValidatedPosition(PhysicsBinding target
     return {};
 }
 
-void PhysicsAuthority::Publish(const Entry& entry)
+void PhysicsAuthority::Publish(const Entry& entry, const Columns& columns)
 {
     const auto entity = entry.binding.entity;
     auto state = m_physics.GetBody(entry.id).value();
@@ -414,26 +453,28 @@ void PhysicsAuthority::Publish(const Entry& entry)
         if (!m_movement.CommitPhysicsPosition(entry.owner, entity.id, {p.x, p.y, p.z}, m_tick))
             throw std::logic_error("Physics owner changed during a tick");
     }
-    auto& pose = *m_world.GetComponent<ECS::TransformComponent>(entity);
-    const bool moved = pose.transform.position != state.position;
-    const bool rotated = pose.transform.rotation != state.rotation;
-    if (moved) { pose.transform.position = state.position; pose.MarkPositionDirty(); }
-    if (rotated) { pose.transform.rotation = state.rotation; pose.MarkRotationDirty(); }
-    if (moved || rotated) m_world.MarkModified<ECS::TransformComponent>(entity);
-    const PhysicsMotion next{state.velocity, state.angularVelocity, state.asleep ? 1u : 0u};
-    auto& motion = *m_world.GetComponent<PhysicsMotion>(entity);
-    if (motion != next)
+    const auto& current = columns.poses->Find<ECS::TransformComponent>(entity.id)->transform;
+    const bool moved = current.position != state.position;
+    const bool rotated = current.rotation != state.rotation;
+    if (moved || rotated)
     {
-        motion = next;
+        auto& pose = *m_world.GetComponent<ECS::TransformComponent>(entity);
+        if (moved) { pose.transform.position = state.position; pose.MarkPositionDirty(); }
+        if (rotated) { pose.transform.rotation = state.rotation; pose.MarkRotationDirty(); }
+        m_world.MarkModified<ECS::TransformComponent>(entity);
+    }
+    const PhysicsMotion next{state.velocity, state.angularVelocity, state.asleep ? 1u : 0u};
+    if (*columns.motions->Find<PhysicsMotion>(entity.id) != next)
+    {
+        *m_world.GetComponent<PhysicsMotion>(entity) = next;
         m_world.MarkModified<PhysicsMotion>(entity);
     }
     if (entry.replicated)
     {
         const ReplicatedMotion update{state.velocity, state.angularVelocity, entry.teleportSerial, state.asleep};
-        auto& replica = *m_world.GetComponent<ReplicatedMotion>(entity);
-        if (replica != update)
+        if (*columns.replicas->Find<ReplicatedMotion>(entity.id) != update)
         {
-            replica = update;
+            *m_world.GetComponent<ReplicatedMotion>(entity) = update;
             m_world.MarkModified<ReplicatedMotion>(entity);
         }
     }
@@ -513,6 +554,47 @@ void PhysicsAuthority::MoveRider(Entry& entry, float dt)
         throw std::logic_error("Invalid character pose");
 }
 
+bool PhysicsAuthority::ConfigureRayHistory(std::uint32_t frames, std::uint32_t maxBodies)
+{
+    if ((frames == 0) != (maxBodies == 0) || frames > 64 || maxBodies > Physics::kMaxBodies ||
+        std::uint64_t(frames) * maxBodies > 262144) return false;
+    m_history = std::vector<RayRecord>(frames);
+    m_frameLimit = maxBodies;
+    return true;
+}
+
+HistoricalRayResult PhysicsAuthority::RaycastAt(ClientId sender, PhysicsBinding source,
+    std::uint64_t tick, Math::Vec3 direction, float range, std::uint32_t mask) const
+{
+    using Status = HistoricalRayStatus;
+    if (m_history.empty()) return {Status::Disabled};
+    const auto* actor = Find(source);
+    if (!sender || !actor || !m_owners.Owns(sender, source.entity.id))
+        return {Status::Unauthorized};
+    if (!tick || tick > m_tick || m_tick - tick >= m_history.size())
+        return {Status::OutOfWindow};
+    const auto& record = m_history[tick % m_history.size()];
+    if (record.tick != tick || !record.frame) return {Status::IncompleteFrame};
+    if (tick <= actor->lastWarpTick) return {Status::MissingSource};
+    const auto origin = record.frame->Origin(actor->id);
+    if (!origin) return {Status::MissingSource};
+
+    Physics::RaycastHit hit;
+    try
+    {
+        hit = record.frame->Raycast(*origin, direction, range,
+            {.mask = mask, .includeTriggers = false, .ignoreBody = actor->id});
+    }
+    catch (const std::invalid_argument&) { return {Status::InvalidRay}; }
+    if (!hit.Hit()) return {Status::Miss, {}, *origin, {}, {}, range};
+
+    // A despawned wall must still stop the shot. Never retarget a recycled
+    // entity or continue through it to a body that was behind it.
+    const auto target = ResolveHit(hit.body);
+    return {target ? Status::Hit : Status::RetiredBlocker, target.value_or(PhysicsBinding{}),
+            *origin, hit.point, hit.normal, hit.distance};
+}
+
 PhysicsTickResult PhysicsAuthority::Step(std::uint64_t tick, double fixedDelta)
 {
     if (tick <= m_tick) return PhysicsTickResult::Duplicate;
@@ -520,10 +602,19 @@ PhysicsTickResult PhysicsAuthority::Step(std::uint64_t tick, double fixedDelta)
     if (!std::isfinite(fixedDelta) || std::abs(fixedDelta - m_physics.StepSeconds()) > 1.e-9)
         return PhysicsTickResult::WrongDelta;
 
+    Columns columns(m_world);
+    bool hasDrivers = false, hasRiders = false;
     for (auto it = m_bodies.begin(); it != m_bodies.end();)
     {
-        const auto binding = (it++)->second.binding;
-        if (!Find(binding)) Detach(binding);
+        const auto& entry = (it++)->second;
+        if (!columns.Matches(m_world, entry))
+        {
+            Detach(entry.binding);
+            columns = Columns(m_world);
+            continue;
+        }
+        hasDrivers |= entry.seat || (entry.owner && !entry.rider);
+        hasRiders |= bool(entry.rider);
     }
     const auto report = m_movement.Tick(tick, float(fixedDelta));
     for (const auto& result : report.results)
@@ -544,25 +635,39 @@ PhysicsTickResult PhysicsAuthority::Step(std::uint64_t tick, double fixedDelta)
         const auto q = result.finalPosition;
         entry.requested = Math::Vec3{q.x - p.x, 0, q.z - p.z} / float(fixedDelta);
     }
-    // The actor motor controls horizontal velocity. The solver retains vertical
-    // motion, resolves contacts and pushes unowned dynamic props normally.
-    for (auto& [id, entry] : m_bodies)
+    if (hasDrivers)
     {
-        if (!entry.owner || entry.rider) continue;
-        const auto v = m_physics.GetBody(entry.id)->velocity;
-        if (v.x != entry.requested.x || v.z != entry.requested.z)
-            m_physics.SetLinearVelocity(entry.id, {entry.requested.x, v.y, entry.requested.z});
-        entry.requested = {};
+        // The actor motor controls horizontal velocity. The solver retains vertical
+        // motion, resolves contacts and pushes unowned dynamic props normally.
+        for (auto& [id, entry] : m_bodies)
+        {
+            if (entry.seat)
+            {
+                auto& seat = *entry.seat;
+                const Physics::VehicleInput idle{.brake = seat.driver ? 0.f : 1.f};
+                m_physics.Drive(entry.id, seat.pending.value_or(idle));
+                seat.pending.reset();
+                continue;
+            }
+            if (!entry.owner || entry.rider) continue;
+            const auto v = m_physics.GetBody(entry.id)->velocity;
+            if (v.x != entry.requested.x || v.z != entry.requested.z)
+                m_physics.SetLinearVelocity(entry.id, {entry.requested.x, v.y, entry.requested.z});
+            entry.requested = {};
+        }
     }
     m_physics.Step();
-    // Query the completed platform poses. The kinematic proxy is placed once
-    // and never integrates its published velocity a second time.
-    for (auto& [id, entry] : m_bodies)
-        if (entry.rider) MoveRider(entry, float(fixedDelta));
+    if (hasRiders)
+    {
+        // Query the completed platform poses. The kinematic proxy is placed once
+        // and never integrates its published velocity a second time.
+        for (auto& [id, entry] : m_bodies)
+            if (entry.rider) MoveRider(entry, float(fixedDelta));
+    }
     m_tick = tick;
     for (auto& [id, entry] : m_bodies)
     {
-        Publish(entry);
+        Publish(entry, columns);
         if (entry.connection) PublishJoint(entry);
     }
     (void)m_movement.ConsumeDirtyEntities();
@@ -575,6 +680,8 @@ PhysicsTickResult PhysicsAuthority::Step(std::uint64_t tick, double fixedDelta)
     }
     for (auto id : m_retired) m_bindings.erase(id);
     m_retired.clear();
+    if (!m_history.empty())
+        m_history[tick % m_history.size()] = {tick, m_physics.CaptureRayFrame(m_frameLimit)};
     return PhysicsTickResult::Advanced;
 }
 } // namespace SagaEngine::ServerAuthority::Simulation

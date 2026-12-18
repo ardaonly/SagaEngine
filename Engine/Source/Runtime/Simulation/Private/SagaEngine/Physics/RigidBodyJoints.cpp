@@ -6,6 +6,9 @@
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
+
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <numbers>
@@ -116,6 +119,24 @@ JointId RigidBodyJoints::Add(JointState state, JPH::BodyID a, JPH::BodyID b, con
     return Insert({hinge, state, d.breakForce, d.breakTorque});
 }
 
+JointId RigidBodyJoints::Add(JointState state, JPH::BodyID a, JPH::BodyID b, const SwingTwistJoint& d)
+{
+    const auto frame = Math::OrthonormalBasis(d.axis);
+    constexpr float pi = std::numbers::pi_v<float>;
+    if (!frame || !d.pivot.IsFinite() || !(d.swing > 0 && d.swing < pi && d.twist >= 0 && d.twist < pi))
+        return JointId::Invalid;
+    JPH::SwingTwistConstraintSettings settings;
+    settings.mPosition1 = settings.mPosition2 = JPH::RVec3(Native(d.pivot));
+    settings.mTwistAxis1 = settings.mTwistAxis2 = Native(frame->normal);
+    settings.mPlaneAxis1 = settings.mPlaneAxis2 = Native(frame->tangent);
+    settings.mNormalHalfConeAngle = settings.mPlaneHalfConeAngle = d.swing;
+    settings.mTwistMinAngle = -d.twist;
+    settings.mTwistMaxAngle = d.twist;
+    state.kind = JointKind::SwingTwist;
+    state.maximum = d.swing;
+    return Insert({world.GetBodyInterface().CreateConstraint(&settings, a, b), state});
+}
+
 bool RigidBodyJoints::Motor(JointId id, HingeMotor motor)
 {
     const auto it = links.find(id);
@@ -137,9 +158,14 @@ JointState RigidBodyJoints::Sample(const Link& link)
     const auto& c = *link.native;
     state.pointA = Position(c.GetBody1()->GetCenterOfMassTransform() * c.GetConstraintToBody1Matrix().GetTranslation());
     state.pointB = Position(c.GetBody2()->GetCenterOfMassTransform() * c.GetConstraintToBody2Matrix().GetTranslation());
-    state.value = state.kind == JointKind::Hinge
-        ? static_cast<const JPH::HingeConstraint&>(c).GetCurrentAngle()
-        : (state.pointB - state.pointA).Length();
+    if (state.kind == JointKind::SwingTwist)
+    {
+        const auto q = static_cast<const JPH::SwingTwistConstraint&>(c).GetRotationInConstraintSpace();
+        state.value = std::acos(std::clamp((q * JPH::Vec3::sAxisX()).GetX(), -1.f, 1.f));
+    }
+    else if (state.kind == JointKind::Hinge)
+        state.value = static_cast<const JPH::HingeConstraint&>(c).GetCurrentAngle();
+    else state.value = (state.pointB - state.pointA).Length();
     return state;
 }
 

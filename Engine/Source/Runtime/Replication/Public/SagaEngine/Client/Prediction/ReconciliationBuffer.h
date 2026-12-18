@@ -44,6 +44,7 @@
 #include "SagaEngine/Math/Quat.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -93,6 +94,14 @@ public:
                                          float        dtSeconds,
                                          PredictedState& stateOut)>;
 
+    struct Result
+    {
+        PredictedState state{};
+        bool accepted = false;
+        bool rewound = false;
+        std::size_t replayed = 0;
+    };
+
     ReconciliationBuffer() = default;
 
     // ── Prediction side ───────────────────────────────────────────────────
@@ -118,6 +127,7 @@ public:
     {
         size_ = 0;
         head_ = 0;
+        lastAck_.reset();
     }
 
     /// Lookup the record for a given `inputSeq`, if still in the ring.
@@ -153,7 +163,24 @@ public:
         float                     positionErrorThresholdSq,
         const ReplayFn&           replay)
     {
+        return Reconcile(ack, fixedDtSeconds, positionErrorThresholdSq, replay).state;
+    }
+
+    /// One monotonically numbered input stream per binding. Clear on handoff.
+    /// World ticks may continue advancing while the same input is acknowledged.
+    [[nodiscard]] Result Reconcile(const AuthoritativeState& ack,
+                                   float fixedDtSeconds,
+                                   float positionErrorThresholdSq,
+                                   const ReplayFn& replay)
+    {
+        if (lastAck_ && ack.ackedInputSeq <= lastAck_->inputSeq)
+        {
+            const auto newest = (head_ + Capacity - 1) % Capacity;
+            return {size_ ? buffer_[newest] : *lastAck_, false, false, 0};
+        }
+
         const auto predictedAtAck = Find(ack.ackedInputSeq);
+        lastAck_ = PredictedState{ack.ackedInputSeq, ack.position, ack.rotation, ack.velocity};
 
         // ── Step 1: prune acked history. ──────────────────────────────────
         while (size_ > 0)
@@ -164,60 +191,37 @@ public:
             --size_;
         }
 
-        // If the ring is now empty the client has no pending predictions;
-        // snapshot-applied state is authoritative and there's nothing to
-        // reconcile against.
         if (size_ == 0)
+            return {*lastAck_, true, false, 0};
+
+        // Missing history requires a new base even for a large threshold.
+        if (predictedAtAck &&
+            predictedAtAck->position.DistanceSqTo(ack.position) <= positionErrorThresholdSq)
         {
-            PredictedState s;
-            s.inputSeq = ack.ackedInputSeq;
-            s.position = ack.position;
-            s.rotation = ack.rotation;
-            s.velocity = ack.velocity;
-            return s;
+            const auto newest = (head_ + Capacity - 1) % Capacity;
+            return {buffer_[newest], true, false, 0};
         }
 
-        // ── Step 2: find the predicted state *at* the ack moment. ────────
-        const float errorSq = [&]() noexcept {
-            if (!predictedAtAck)
-                return positionErrorThresholdSq + 1.0f;
-
-            return predictedAtAck->position.DistanceSqTo(ack.position);
-        }();
-
-        const bool needsRewind = errorSq > positionErrorThresholdSq;
-
-        if (!needsRewind)
-        {
-            // Our prediction was close enough — keep the latest state.
-            const auto newestIdx = (head_ + Capacity - 1) % Capacity;
-            return buffer_[newestIdx];
-        }
-
-        // ── Step 3: rewind + replay. ─────────────────────────────────────
-        // Start from the authoritative state and walk every pending
-        // input again, letting the caller integrate movement.  We mutate
-        // the ring in place so future Find() queries see the corrected
-        // predictions, not the stale ones.
-        PredictedState cur;
-        cur.inputSeq = ack.ackedInputSeq;
-        cur.position = ack.position;
-        cur.rotation = ack.rotation;
-        cur.velocity = ack.velocity;
-
+        // Rebuild each slot so the next ack compares against corrected history.
+        // An observer without an integrator holds the authoritative pose.
+        Result result{*lastAck_, true, true, 0};
         for (std::size_t i = 0; i < size_; ++i)
         {
             const auto idx = (head_ + Capacity - size_ + i) % Capacity;
             const auto seq = buffer_[idx].inputSeq;
-            replay(seq, fixedDtSeconds, cur);
-            cur.inputSeq  = seq;
-            buffer_[idx]  = cur;
+            if (replay)
+            {
+                replay(seq, fixedDtSeconds, result.state);
+                ++result.replayed;
+            }
+            result.state.inputSeq = seq;
+            buffer_[idx] = result.state;
         }
-
-        return cur;
+        return result;
     }
 
 private:
+    std::optional<PredictedState> lastAck_;
     std::array<PredictedState, Capacity> buffer_{};
     std::size_t                          head_ = 0;   ///< Insertion point (next Record writes here).
     std::size_t                          size_ = 0;   ///< Live entry count, ≤ Capacity.

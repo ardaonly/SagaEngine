@@ -86,12 +86,16 @@ if(SAGA_ENABLE_JOLT)
             Private/src/Scenarios/RigidBodyLabScenario.cpp
             Private/src/Scenarios/ColliderLabScenario.cpp
             Private/src/Scenarios/JointLabScenario.cpp
+            Private/src/Scenarios/PhysicsActorLab.h
+            Private/src/Scenarios/VehicleLabScenario.cpp
+            Private/src/Scenarios/RagdollLabScenario.cpp
             Private/src/Scenarios/PhysicsLabView.h
             Private/src/Scenarios/CollisionLabScenario.cpp
             Private/src/Scenarios/PhysicsAuthorityLabScenario.cpp
             Private/src/Scenarios/SceneQueryLabScenario.cpp
             Private/src/Scenarios/PhysicsReplicationLabScenario.cpp
             Private/src/Scenarios/PhysicsNetworkLabScenario.cpp
+            Private/src/Scenarios/PhysicsRewindLabScenario.cpp
             Private/src/Scenarios/CharacterLabScenario.cpp
             Private/src/Scenarios/PhysicsPredictionLabScenario.cpp
     )

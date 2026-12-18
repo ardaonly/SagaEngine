@@ -3,6 +3,7 @@
 
 #include "SagaEngine/Physics/CollisionEvent.h"
 #include "SagaEngine/Physics/PhysicsJoint.h"
+#include "SagaEngine/Physics/Vehicle.h"
 #include "SagaEngine/Physics/ColliderAsset.h"
 #include "SagaEngine/Math/WorldCoordinates.h"
 #include <functional>
@@ -22,6 +23,9 @@ struct RigidBodyWorldConfig
     float gravity = kDefaultGravity;
     bool collectContactEvents = true;
     std::uint32_t tickRateHz = 60; // Constant for the lifetime of this world.
+    /// 1..16 collision intervals per fixed tick. Improves angular sampling at
+    /// extra solver cost. Contacts remain aggregated by pair and outer tick.
+    int collisionSteps = 1;
 };
 
 /// A snapshot, never a pointer into the solver. Positions refer to the body
@@ -38,6 +42,22 @@ struct BodyState
     CollisionFilter filter{};
     bool isTrigger{};
     ShapeType shapeType{};
+};
+
+/// Immutable collision poses for one instant. Owns references to the original
+/// Jolt shapes, never to bodies. A removed body can still occlude a ray.
+class RaycastFrame
+{
+public:
+    [[nodiscard]] std::optional<Math::Vec3> Origin(BodyId id) const;
+    [[nodiscard]] RaycastHit Raycast(Math::Vec3 origin, Math::Vec3 direction,
+        float distance, const QueryFilter& filter = {}) const;
+
+private:
+    friend class RigidBodyWorld;
+    struct Impl;
+    explicit RaycastFrame(const std::shared_ptr<Impl>& data) : m_data(data) {}
+    std::shared_ptr<const Impl> m_data;
 };
 
 /// Single-owner rigid body simulation. Link SagaRigidBody with SAGA_ENABLE_JOLT.
@@ -67,14 +87,22 @@ public:
     /// before changing either shape. Removing a body removes its joints.
     [[nodiscard]] JointId AddDistanceJoint(BodyId a, BodyId b, const DistanceJoint& desc);
     [[nodiscard]] JointId AddHingeJoint(BodyId a, BodyId b, const HingeJoint& desc);
+    [[nodiscard]] JointId AddSwingTwistJoint(BodyId a, BodyId b, const SwingTwistJoint& desc);
     bool SetHingeMotor(JointId id, HingeMotor motor);
     [[nodiscard]] std::optional<JointState> GetJoint(JointId id) const;
     bool RemoveJoint(JointId id);
     /// Breaks across all fixed ticks in the latest Step or Advance.
     [[nodiscard]] std::span<const JointBreak> JointBreaks() const noexcept;
+    /// Attach four simulated wheels to a dynamic box chassis. Removing the
+    /// chassis unregisters the constraints and the physics step listener.
+    bool InstallVehicle(BodyId chassis, const VehicleConfig& config = {});
+    bool Drive(BodyId chassis, VehicleInput input);
+    [[nodiscard]] std::optional<VehicleState> Vehicle(BodyId chassis) const;
     bool RemoveBody(BodyId id);
     [[nodiscard]] std::optional<BodyState> GetBody(BodyId id) const;
     [[nodiscard]] std::uint32_t BodyCount() const;
+    /// Includes active dynamic and kinematic bodies, excludes static bodies.
+    [[nodiscard]] std::uint32_t ActiveBodyCount() const;
     void OptimizeBroadPhase();
 
     /// Mutations take effect on the next fixed step. Sensors are sampled at
@@ -84,6 +112,8 @@ public:
 
     /// Read-only, on the owning thread. Queries see edits immediately. Invalid
     /// geometry or non-finite inputs throw std::invalid_argument, never a miss.
+    /// All bodies or no frame. Capture on the simulation thread after Step.
+    [[nodiscard]] std::optional<RaycastFrame> CaptureRayFrame(std::uint32_t maxBodies) const;
     /// Directions need not be unit length. The ray excludes its far endpoint.
     /// From inside spheres/capsules it hits the exit, inside boxes it hits at 0.
     [[nodiscard]] RaycastHit Raycast(const Math::Vec3& origin, const Math::Vec3& direction,

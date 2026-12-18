@@ -110,5 +110,6 @@ saga_register_module_tests(Replication
         Tests/DeltaWireFuzzTests.cpp
         Tests/InterestTests.cpp
         Tests/EcsMutationTests.cpp
+        Tests/LocalReconciliationTests.cpp
         Tests/ReplicationTests.cpp
 )

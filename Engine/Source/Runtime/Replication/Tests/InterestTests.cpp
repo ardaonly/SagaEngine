@@ -3,12 +3,87 @@
 #include "SagaEngine/Replication/ReplicationManager.h"
 #include "SagaEngine/Client/Replication/InterestManagement.h"
 #include "SagaEngine/Replication/Interest/VisibilityGraph.h"
+#include <algorithm>
+#include <limits>
+#include <array>
 #include <cmath>
 #include <gtest/gtest.h>
 #include <thread>
 #include <chrono>
 
 using namespace SagaEngine::Replication::Interest;
+
+TEST(InterestIndex, MatchesRadiusScanThroughMovesAndReconfiguration) {
+    using Update = InterestManager::PositionUpdate;
+    InterestManager scan, grid;
+    constexpr auto inf = std::numeric_limits<float>::infinity();
+    const std::array initial{
+        Update{1, Vector3{-.0000001f, 0, 0}}, Update{2, Vector3{4, 0, 0}},
+        Update{3, Vector3{-4, 0, 0}}, Update{4, Vector3{0, 4.01f, 0}},
+        Update{5, Vector3{3, 0, 3}}, Update{6, Vector3{0, 0, -4}},
+        Update{7, Vector3{inf, 0, 0}}, Update{8, Vector3{NAN, 0, 0}}};
+    for (auto* manager : {&scan, &grid}) {
+        manager->BindObserver(9, 1);
+        manager->UpdateEntityPositions(initial);
+    }
+    const auto compare = [&] {
+        auto expected = scan.GetVisibleEntities(9);
+        auto actual = grid.GetVisibleEntities(9);
+        std::sort(expected.begin(), expected.end());
+        std::sort(actual.begin(), actual.end());
+        EXPECT_EQ(actual, expected);
+    };
+    for (float radius : {4.f, 0.f, -1.f, inf, 1.e-32f, 20.f, 2.f}) {
+        scan.SetConfig({.cullRadius = radius});
+        grid.SetConfig({.cullRadius = radius, .useSpatialIndex = true});
+        compare();
+    }
+    const std::array changes{
+        Update{1, Vector3{-10, 0, -8}}, Update{7, Vector3{-10, 0, -9}},
+        Update{2, std::nullopt}, Update{2, Vector3{-12, 0, -8}},
+        Update{4, Vector3{-10, 0, -8}}, Update{4, std::nullopt}};
+    for (auto* manager : {&scan, &grid}) manager->UpdateEntityPositions(changes);
+    compare();
+    for (auto* manager : {&scan, &grid}) manager->UpdateEntityPosition(2, {-12, 8, -8});
+    compare();
+    grid.RemoveEntity(7);
+    scan.RemoveEntity(7);
+    compare();
+    grid.SetConfig(scan.GetConfig());
+    compare();
+    grid.RemoveEntity(1);
+    EXPECT_TRUE(grid.GetVisibleEntities(9).empty());
+}
+
+TEST(InterestIndex, ExplicitSubscriptionStillRestrictsNearbyEntities) {
+    InterestManager manager({.cullRadius = 10, .useSpatialIndex = true});
+    manager.BindObserver(20, 1);
+    const auto area = manager.CreateArea({5, 0, 0}, 1);
+    manager.UpdateEntityPosition(1, {});
+    manager.UpdateEntityPosition(2, {5, 0, 0});
+    manager.SubscribeClientToArea(20, area);
+    EXPECT_EQ(manager.GetVisibleEntities(20), std::vector<EntityId>{2});
+    manager.UnsubscribeClientFromArea(20, area);
+    EXPECT_EQ(manager.GetVisibleEntities(20).size(), 2u);
+    manager.RemoveEntity(1);
+    EXPECT_TRUE(manager.GetVisibleEntities(20).empty());
+}
+
+TEST(InterestIndex, MovingAcrossEmptyCellsDoesNotGrowGraph) {
+    VisibilityGraph graph({.cellSize = 1});
+    using Update = InterestManager::PositionUpdate;
+    const std::array moves{Update{10, Vector3{-1, 0, 0}}, Update{10, Vector3{1, 0, 0}},
+                           Update{10, Vector3{1, 0, 0}}, Update{11, Vector3{0, 0, 0}},
+                           Update{11, std::nullopt}};
+    graph.UpdateEntities(moves);
+    EXPECT_EQ(graph.GetStatistics().totalCells, 1u);
+    EXPECT_EQ(graph.QueryEntitiesInRadius({}, 1), std::vector<EntityId>{10});
+    graph.UpdateClient(9, {1, 0, 0}, 0);
+    graph.RemoveEntity(10);
+    EXPECT_EQ(graph.GetStatistics().totalCells, 1u);
+    graph.UpdateEntity(12, {1, 0, 0});
+    EXPECT_EQ(graph.QueryObserversOf(12), std::vector<ClientId>{9});
+}
 
 class InterestTest : public ::testing::Test {
 protected:
@@ -22,6 +97,32 @@ protected:
         _interest = std::make_unique<InterestManager>(config);
     }
 };
+
+TEST_F(InterestTest, BatchedPositionsPreserveOrderAndAreaTransitions) {
+    using Update = InterestManager::PositionUpdate;
+    const std::array positions{Update{1, Vector3{}}, Update{2, Vector3{2, 0, 0}},
+                               Update{3, Vector3{60, 0, 0}}};
+    _interest->BindObserver(7, 1);
+    _interest->UpdateEntityPositions(positions);
+    EXPECT_EQ(_interest->GetVisibleEntities(7).size(), 3u);
+    const auto left = _interest->CreateArea({}, 10);
+    const auto right = _interest->CreateArea({60, 0, 0}, 10);
+    _interest->UpdateEntityPositions(positions);
+    EXPECT_EQ(_interest->GetEntityArea(2), left);
+    EXPECT_EQ(_interest->GetEntityArea(3), right);
+    const std::array changes{Update{2, Vector3{50, 0, 0}}, Update{3, std::nullopt},
+                             Update{2, std::nullopt}, Update{2, Vector3{61, 0, 0}}};
+    _interest->UpdateEntityPositions(changes);
+    EXPECT_EQ(_interest->GetEntityArea(1), left);
+    EXPECT_EQ(_interest->GetEntityArea(2), right);
+    EXPECT_EQ(_interest->GetEntitiesInArea(right), std::vector<EntityId>{2});
+    Vector3 position;
+    EXPECT_FALSE(_interest->GetEntityPosition(3, position));
+    ASSERT_TRUE(_interest->GetEntityPosition(2, position));
+    EXPECT_EQ(position, Vector3(61, 0, 0));
+    _interest->RemoveEntity(2);
+    EXPECT_TRUE(_interest->GetEntitiesInArea(right).empty());
+}
 
 TEST_F(InterestTest, CreateArea) {
     Vector3 center(0.0f, 0.0f, 0.0f);

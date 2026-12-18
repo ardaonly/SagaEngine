@@ -5,6 +5,7 @@
 #include "RigidBodyContacts.h"
 #include "RigidBodyQueries.h"
 #include "RigidBodyJoints.h"
+#include "RigidBodyVehicle.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
@@ -160,6 +161,7 @@ struct Entry
     ShapeType shapeType;
     bool targeted = false;
     std::uint64_t changedAt = 0;
+    std::unique_ptr<Detail::RigidBodyVehicle> vehicle{};
 };
 } // namespace
 
@@ -193,11 +195,12 @@ struct RigidBodyWorld::Impl
     std::vector<BodyId> targets;
     std::uint32_t capacity;
     const double seconds;
+    const int collisionSteps;
     double accumulator = 0;
 
     explicit Impl(RigidBodyWorldConfig config)
         : jobs(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, config.workers), capacity(config.capacity),
-          seconds(1.0 / config.tickRateHz)
+          seconds(1.0 / config.tickRateHz), collisionSteps(config.collisionSteps)
     {
         layers.MapObjectToBroadPhaseLayer(StaticLayer, JPH::BroadPhaseLayer(0));
         layers.MapObjectToBroadPhaseLayer(MovingLayer, JPH::BroadPhaseLayer(1));
@@ -209,7 +212,7 @@ struct RigidBodyWorld::Impl
         world.SetGravity({0, config.gravity, 0});
         if (config.collectContactEvents)
         {
-            contacts = std::make_unique<Detail::RigidBodyContacts>(float(seconds));
+            contacts = std::make_unique<Detail::RigidBodyContacts>(float(seconds) / float(collisionSteps));
             world.SetContactListener(contacts.get());
         }
         entries.reserve(capacity);
@@ -229,7 +232,7 @@ struct RigidBodyWorld::Impl
         if (a == b || !first || !second ||
             (first->type != BodyType::Dynamic && second->type != BodyType::Dynamic))
             return JointId::Invalid;
-        if constexpr (std::is_same_v<Desc, HingeJoint>)
+        if constexpr (!std::is_same_v<Desc, DistanceJoint>)
             if ((first->type == BodyType::Dynamic && first->fixedRotation) ||
                 (second->type == BodyType::Dynamic && second->fixedRotation)) return JointId::Invalid;
         return joints.Add({a, b}, first->native, second->native, desc);
@@ -259,8 +262,8 @@ struct RigidBodyWorld::Impl
 RigidBodyWorld::RigidBodyWorld(RigidBodyWorldConfig config)
 {
     if (!config.tickRateHz || !config.capacity || config.capacity > 65536 || config.workers < 0 ||
-        config.workers > 32 || !std::isfinite(config.gravity))
-        throw std::invalid_argument("Invalid rigid body tick rate, capacity, worker count or gravity");
+        config.workers > 32 || config.collisionSteps < 1 || config.collisionSteps > 16 || !std::isfinite(config.gravity))
+        throw std::invalid_argument("Invalid rigid body tick rate, collision steps, capacity, worker count or gravity");
     Detail::EnsureJolt();
     m_impl = std::make_unique<Impl>(config);
 }
@@ -359,6 +362,11 @@ JointId RigidBodyWorld::AddHingeJoint(BodyId a, BodyId b, const HingeJoint& desc
     return m_impl->Connect(a, b, desc);
 }
 
+JointId RigidBodyWorld::AddSwingTwistJoint(BodyId a, BodyId b, const SwingTwistJoint& desc)
+{
+    return m_impl->Connect(a, b, desc);
+}
+
 bool RigidBodyWorld::SetHingeMotor(JointId id, HingeMotor motor)
 {
     return m_impl->joints.Motor(id, motor);
@@ -379,10 +387,37 @@ std::span<const JointBreak> RigidBodyWorld::JointBreaks() const noexcept
     return m_impl->joints.breaks;
 }
 
+bool RigidBodyWorld::InstallVehicle(BodyId chassis, const VehicleConfig& config)
+{
+    auto* entry = m_impl->Dynamic(chassis);
+    if (!entry || entry->vehicle || entry->fixedRotation || entry->shapeType != ShapeType::Box ||
+        m_impl->bodies.IsSensor(entry->native) || !config.Valid()) return false;
+    entry->vehicle = std::make_unique<Detail::RigidBodyVehicle>(
+        m_impl->world, entry->native, MovingLayer, config);
+    m_impl->bodies.ActivateBody(entry->native);
+    return true;
+}
+
+bool RigidBodyWorld::Drive(BodyId chassis, VehicleInput input)
+{
+    auto* e = m_impl->Find(chassis);
+    if (!e || !e->vehicle || !input.Valid()) return false;
+    if (e->vehicle->Drive(input)) m_impl->bodies.ActivateBody(e->native);
+    return true;
+}
+
+std::optional<VehicleState> RigidBodyWorld::Vehicle(BodyId chassis) const
+{
+    const auto* e = m_impl->Find(chassis);
+    if (!e || !e->vehicle) return {};
+    return e->vehicle->Read();
+}
+
 bool RigidBodyWorld::RemoveBody(BodyId id)
 {
-    const auto* e = m_impl->Find(id);
+    auto* e = m_impl->Find(id);
     if (!e) return false;
+    e->vehicle.reset();
     m_impl->WakeNeighbours(*e);
     m_impl->joints.Detach(id);
     m_impl->bodies.RemoveBody(e->native);
@@ -406,6 +441,11 @@ std::optional<BodyState> RigidBodyWorld::GetBody(BodyId id) const
 }
 
 std::uint32_t RigidBodyWorld::BodyCount() const { return std::uint32_t(m_impl->entries.size()); }
+std::uint32_t RigidBodyWorld::ActiveBodyCount() const
+{
+    return m_impl->world.GetNumActiveBodies(JPH::EBodyType::RigidBody);
+}
+
 void RigidBodyWorld::OptimizeBroadPhase() { m_impl->world.OptimizeBroadPhase(); }
 
 bool RigidBodyWorld::SetCollisionFilter(BodyId id, CollisionFilter filter)
@@ -425,6 +465,7 @@ bool RigidBodyWorld::SetTrigger(BodyId id, bool enabled)
 {
     auto* entry = m_impl->Find(id);
     if (!entry) return false;
+    if (enabled && entry->vehicle) return false;
     if (m_impl->bodies.IsSensor(entry->native) == enabled) return true;
     {
         JPH::BodyLockWrite lock(m_impl->world.GetBodyLockInterface(), entry->native);
@@ -448,6 +489,40 @@ JPH::RefConst<JPH::Shape> QueryProbe(const CollisionShape& shape, Vec3 position,
     return probe;
 }
 } // namespace
+
+struct RaycastFrame::Impl
+{
+    std::vector<Detail::RayBody> bodies;
+};
+
+std::optional<RaycastFrame> RigidBodyWorld::CaptureRayFrame(std::uint32_t maxBodies) const
+{
+    if (m_impl->entries.size() > maxBodies) return {};
+    auto frame = std::make_shared<RaycastFrame::Impl>();
+    frame->bodies.reserve(m_impl->entries.size());
+    for (const auto& [id, entry] : m_impl->entries)
+    {
+        JPH::BodyLockRead lock(m_impl->world.GetBodyLockInterface(), entry.native);
+        if (!lock.Succeeded()) return {};
+        const auto& body = lock.GetBody();
+        frame->bodies.push_back({body.GetTransformedShape(), id,
+            Detail::LayerFilter::Read(body.GetCollisionGroup()).layer, body.IsSensor()});
+    }
+    return RaycastFrame(frame);
+}
+
+std::optional<Vec3> RaycastFrame::Origin(BodyId id) const
+{
+    for (const auto& body : m_data->bodies)
+        if (body.id == id) return FromJolt(body.shape.GetWorldTransform().GetTranslation());
+    return {};
+}
+
+RaycastHit RaycastFrame::Raycast(Vec3 origin, Vec3 direction, float distance,
+                                 const QueryFilter& filter) const
+{
+    return Detail::CastRay(m_data->bodies, origin, direction, distance, filter);
+}
 
 RaycastHit RigidBodyWorld::Raycast(const Vec3& origin, const Vec3& direction, float maxDistance,
                                    const QueryFilter& filter) const
@@ -534,7 +609,7 @@ bool RigidBodyWorld::SetTransform(BodyId id, Vec3 position, Quat rotation)
 bool RigidBodyWorld::SetShape(BodyId id, const CollisionShape& shape)
 {
     auto* e = m_impl->Find(id);
-    if (!e || m_impl->joints.Connected(id)) return false;
+    if (!e || e->vehicle || m_impl->joints.Connected(id)) return false;
     const auto native = MakeShape(shape);
     if (!native) return false;
     e->changedAt = m_impl->tick + 1;
@@ -658,7 +733,8 @@ void RigidBodyWorld::Step()
 void RigidBodyWorld::Simulate()
 {
     ++m_impl->tick;
-    const auto error = m_impl->world.Update(float(m_impl->seconds), 1, &m_impl->scratch, &m_impl->jobs);
+    const auto error = m_impl->world.Update(float(m_impl->seconds), m_impl->collisionSteps,
+                                            &m_impl->scratch, &m_impl->jobs);
     for (BodyId id : m_impl->targets)
         if (auto* e = m_impl->Find(id)) m_impl->StopTarget(*e);
     m_impl->targets.clear();
@@ -667,7 +743,8 @@ void RigidBodyWorld::Simulate()
         if (m_impl->contacts) m_impl->contacts->Discard();
         throw std::runtime_error("Rigid body update exceeded pair or contact capacity");
     }
-    m_impl->joints.Finish(m_impl->tick, float(m_impl->seconds));
+    // Jolt exposes the accumulated impulse for the final solver interval.
+    m_impl->joints.Finish(m_impl->tick, float(m_impl->seconds) / float(m_impl->collisionSteps));
     if (!m_impl->contacts) return;
     const auto begin = m_impl->events.size();
     m_impl->contacts->Finish(m_impl->tick, [this](BodyId id) {

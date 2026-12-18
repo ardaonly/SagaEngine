@@ -22,11 +22,12 @@ struct Settings
     int workers = 0;
     bool mixed = false;
     bool sleep = true;
+    int collisionSteps = 1;
 };
 
 struct Result
 {
-    double medianMs{}, p95Ms{}, peakMs{};
+    double medianMs{}, p95Ms{}, p99Ms{}, peakMs{};
     float lowestCentre{};
     int active{};
     bool complete{};

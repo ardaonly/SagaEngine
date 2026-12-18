@@ -132,6 +132,7 @@ void ReplicationApplyBridge::Reset()
     stats_                   = ReplicationApplyBridgeStats{};
     lastReconciledState_     = SagaEngine::Client::Prediction::PredictedState{};
     lastFrameHadLocalPlayer_ = false;
+    lastFrameReconciled_ = false;
 
     if (reconciliation_ != nullptr)
         reconciliation_->Clear();
@@ -146,6 +147,9 @@ bool ReplicationApplyBridge::OnFullApply(
     SagaEngine::Simulation::WorldState& world,
     const DecodedWorldSnapshot&         snapshot)
 {
+    lastFrameHadLocalPlayer_ = false;
+    lastFrameReconciled_ = false;
+
     // 1. ECS write path — decode snapshot wire format into WorldState.
     if (applyFullEcs_)
     {
@@ -190,6 +194,9 @@ bool ReplicationApplyBridge::OnDeltaApply(
     SagaEngine::Simulation::WorldState& world,
     const DecodedDeltaSnapshot&         delta)
 {
+    lastFrameHadLocalPlayer_ = false;
+    lastFrameReconciled_ = false;
+
     // 1. ECS write path — apply delta patches to WorldState.
     if (applyDeltaEcs_)
     {
@@ -261,12 +268,10 @@ void ReplicationApplyBridge::RouteRemoteEntities(
 
 void ReplicationApplyBridge::RouteLocalPlayer(const DecodedSnapshotFrame& frame)
 {
-    lastFrameHadLocalPlayer_ = false;
-
     if (reconciliation_ == nullptr || config_.localPlayerId == 0)
         return;
 
-    if (!frame.hasLocalPlayer)
+    if (!frame.hasLocalPlayer || (frame.localPlayerId != 0 && frame.localPlayerId != config_.localPlayerId))
         return;
 
     // Locate the local player's record in the decoded frame.  Linear
@@ -287,8 +292,6 @@ void ReplicationApplyBridge::RouteLocalPlayer(const DecodedSnapshotFrame& frame)
         return;
 
     lastFrameHadLocalPlayer_ = true;
-    ++stats_.localPlayerAcks;
-    stats_.lastAckedInputSeq = frame.ackedInputSeq;
 
     // Build the authoritative state the reconciliation buffer consumes.
     // Translation → position, rotation → rotation; velocity lives
@@ -300,36 +303,28 @@ void ReplicationApplyBridge::RouteLocalPlayer(const DecodedSnapshotFrame& frame)
     ack.rotation      = playerState->transform.rotation;
     ack.velocity      = playerState->velocity;
 
-    // Capture the pre-reconcile ring size so we can tell whether a
-    // rewind happened this tick.  The buffer does not expose a
-    // "did I replay" flag, so we compare positions before and after
-    // — if the caller's replay functor actually ran, the returned
-    // state will differ from the authoritative state in the
-    // `inputSeq` field (replay walks every pending input).
-    // If the caller never installed a replay functor we still need to
-    // hand the buffer *something* — the reconciler calls the functor
-    // unconditionally inside its replay loop.  A no-op is safe: the
-    // buffer's own book-keeping will copy the authoritative state into
-    // each pending slot, which is exactly the "observer client"
-    // behaviour we want.
-    static const SagaEngine::Client::Prediction::ReconciliationBuffer<>::ReplayFn
-        kNoopReplay = [](std::uint32_t,
-                         float,
-                         SagaEngine::Client::Prediction::PredictedState&) {};
+    lastFrameReconciled_ = ApplyMotionAck(playerState->entityId, ack);
+}
 
-    const auto  preSize = reconciliation_->Size();
-    const auto  result  = reconciliation_->AcknowledgeAndReconcile(
-        ack,
-        config_.fixedDtSeconds,
-        config_.positionErrorThresholdSq,
-        replayFn_ ? replayFn_ : kNoopReplay);
+bool ReplicationApplyBridge::ApplyMotionAck(
+    SagaEngine::ECS::EntityId player,
+    const SagaEngine::Client::Prediction::AuthoritativeState& ack)
+{
+    if (!pipeline_ || !reconciliation_ || !player || player != config_.localPlayerId)
+        return false;
 
-    lastReconciledState_ = result;
+    const auto result = reconciliation_->Reconcile(
+        ack, config_.fixedDtSeconds, config_.positionErrorThresholdSq, replayFn_);
+    if (!result.accepted)
+        return false;
 
-    // Count a rewind when the buffer still had pending inputs and the
-    // returned state advanced past the ack (i.e. replay ran).
-    if (preSize > 0 && result.inputSeq > ack.ackedInputSeq)
+    lastReconciledState_ = result.state;
+    ++stats_.localPlayerAcks;
+    stats_.lastAckedInputSeq = ack.ackedInputSeq;
+    stats_.replayedInputs += result.replayed;
+    if (result.rewound)
         ++stats_.reconcileRewinds;
+    return true;
 }
 
 // ─── TickToSeconds ────────────────────────────────────────────────────────

@@ -6,7 +6,7 @@
 namespace SagaEngine::Physics
 {
 enum class JointId : std::uint64_t { Invalid = 0 };
-enum class JointKind : std::uint8_t { Distance, Hinge };
+enum class JointKind : std::uint8_t { Distance, Hinge, SwingTwist };
 enum class MotorMode : std::uint8_t { Off, Velocity, Position };
 
 struct HingeMotor
@@ -32,6 +32,13 @@ struct HingeJoint
     float minimum{-3.14159265f}, maximum{3.14159265f}; // radians, must include zero.
     HingeMotor motor{};
     float breakForce{}, breakTorque{}; // N and N m
+};
+
+/// Circular swing cone and symmetric twist around the world-space rest axis.
+struct SwingTwistJoint
+{
+    Math::Vec3 pivot{}, axis{0, 1, 0};
+    float swing{.7f}, twist{.4f};
 };
 
 struct JointState

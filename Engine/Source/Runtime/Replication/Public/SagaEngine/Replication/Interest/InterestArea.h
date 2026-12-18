@@ -8,6 +8,8 @@
 #include <mutex>
 #include <memory>
 #include <cmath>
+#include <optional>
+#include <span>
 
 namespace SagaEngine::Replication::Interest {
 
@@ -42,6 +44,7 @@ struct InterestConfig {
     float priorityDistanceWeight{1.0f};
     float priorityImportanceWeight{2.0f};
     float updateFrequency{20.0f};
+    bool useSpatialIndex{false}; ///< Accelerate radius-only queries in sparse worlds.
 };
 
 class InterestArea {
@@ -75,17 +78,27 @@ private:
     mutable std::mutex _mutex;
 };
 
+class VisibilityGraph;
+
 class InterestManager {
 public:
     explicit InterestManager(InterestConfig config = {});
-    ~InterestManager() = default;
+    ~InterestManager();
     
-    void SetConfig(const InterestConfig& config) { _config = config; }
-    const InterestConfig& GetConfig() const { return _config; }
+    void SetConfig(const InterestConfig& config);
+    InterestConfig GetConfig() const;
     
     AreaId CreateArea(const Vector3& center, float radius);
     void DestroyArea(AreaId areaId);
     
+    struct PositionUpdate
+    {
+        EntityId entity;
+        std::optional<Vector3> position; // Empty removes the entity from the index.
+    };
+
+    /// Apply a simulation tick in input order under one lock. Omitted entities stay put.
+    void UpdateEntityPositions(std::span<const PositionUpdate> updates);
     void UpdateEntityPosition(EntityId entity, const Vector3& position);
     void BindObserver(ClientId client, EntityId entity);
     void UnbindObserver(ClientId client);
@@ -111,6 +124,8 @@ public:
     
 private:
     InterestConfig _config;
+    std::unique_ptr<VisibilityGraph> _grid;
+    std::vector<PositionUpdate> _gridChanges;
     mutable std::mutex _mutex;
     
     std::unordered_map<AreaId, std::unique_ptr<InterestArea>> _areas;
@@ -124,6 +139,7 @@ private:
     
     AreaId FindBestArea(const Vector3& position) const;
     float CalculatePriority(ClientId client, EntityId entity) const;
+    void RemoveEntityLocked(EntityId entity);
     void UpdateEntityArea(EntityId entity);
 };
 

@@ -216,6 +216,81 @@ TEST(PhysicsReplication, JointCodecRejectsInvalidImagesWithoutMutation)
     EXPECT_EQ(codec->Serialize(&input, bytes.data(), bytes.size()), 0u);
 }
 
+TEST(PhysicsReplication, TwoPeersMatchChassisAndRagdollAcrossDriverTransfer)
+{
+    RegisterPhysicsReplication();
+    ECS::WorldState world;
+    PhysicsAuthority sim(world, {.capacity = 20, .tickRateHz = 64});
+    Replication::Interest::InterestManager interest({.viewRadius = 100, .cullRadius = 120});
+    Replication::ReplicationManager manager;
+    manager.Initialize(2);
+    manager.SetWorldState(&world);
+    manager.SetInterestManager(&interest);
+    manager.SetReplicationFrequency(64);
+    const auto entity = [&](Math::Vec3 position) {
+        auto e = world.CreateEntity();
+        world.AddComponent<ECS::TransformComponent>(e).transform.position = position;
+        return e;
+    };
+    RigidBodyDesc d;
+    d.type = BodyType::Static;
+    d.shape = CollisionShape::Box(50, .25f, 50);
+    ASSERT_TRUE(sim.Attach(entity({0, -.25f, 0}), d));
+    d.type = BodyType::Dynamic;
+    d.mass = 1200;
+    d.shape = CollisionShape::Box(.85f, .25f, 1.8f);
+    const auto car = sim.AttachVehicle(entity({0, 1, 0}), d).value();
+    const auto doll = sim.SpawnRagdoll({4, 1.5f, 0}).value();
+    const auto pelvis = doll[DollPart::Pelvis];
+    const auto chest = doll[DollPart::Chest];
+    for (auto body : {car, pelvis, chest})
+    {
+        ASSERT_TRUE(sim.SetReplicated(body, true));
+        manager.RegisterEcsEntity(body.entity);
+    }
+    asio::io_context io;
+    Udp::socket server(io, loopback);
+    Peer a(io), b(io);
+    for (ClientId id : {1, 2})
+    {
+        manager.AddClient(id);
+        interest.BindObserver(id, car.entity.id);
+        ASSERT_TRUE(manager.BeginEcsReplication(id, car.entity));
+    }
+    ClientId driver = 1;
+    auto epoch = sim.SetDriver(car, driver);
+    for (std::uint64_t tick = 1; tick <= 144; ++tick)
+    {
+        if (tick == 85)
+        {
+            ASSERT_TRUE(sim.QueueDrive(1, car, {epoch, tick, tick, {.brake = 1}}));
+            driver = 2;
+            const auto old = epoch;
+            epoch = sim.SetDriver(car, driver);
+            ASSERT_FALSE(sim.QueueDrive(1, car, {old, tick, tick + 1, {.brake = 1}}));
+            ASSERT_TRUE(sim.Impulse(chest, {28, 0, 0}));
+        }
+        ASSERT_TRUE(sim.QueueDrive(driver, car, {epoch, tick, tick, {.throttle = .75f}}));
+        ASSERT_EQ(sim.Step(tick, 1. / 64), PhysicsTickResult::Advanced);
+        manager.GatherZoneUpdates(1.f / 64, tick);
+        a.Deliver(manager, 1, server);
+        b.Deliver(manager, 2, server);
+        for (const auto* peer : {&a, &b})
+        {
+            const auto& view = peer->view;
+            for (auto body : {car, pelvis, chest})
+            {
+                auto* pose = view.World().GetComponent<ECS::TransformComponent>(body.entity.id);
+                ASSERT_TRUE(pose);
+                ASSERT_EQ(pose->transform.position, sim.State(body)->position) << tick;
+            }
+            ASSERT_EQ(view.Joint(chest.entity.id), sim.Joint(chest));
+        }
+    }
+    EXPECT_GT(sim.State(car)->position.z, 1.f);
+    EXPECT_EQ(sim.Joint(chest)->kind, JointKind::SwingTwist);
+}
+
 TEST(PhysicsReplication, TwoPeersObserveDoorChainBreakAndParentRemoval)
 {
     RegisterPhysicsReplication();

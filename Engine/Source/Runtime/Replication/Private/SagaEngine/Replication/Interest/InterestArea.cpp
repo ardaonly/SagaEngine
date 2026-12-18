@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Replication/Interest/InterestArea.h"
 #include "SagaEngine/Core/Log/Log.h"
+#include "SagaEngine/Replication/Interest/VisibilityGraph.h"
 #include <algorithm>
 #include <limits>
 
@@ -51,10 +52,36 @@ bool InterestArea::IsSubscribed(ClientId client) const {
 }
 
 InterestManager::InterestManager(InterestConfig config)
-    : _config(config)
 {
+    SetConfig(config);
     LOG_INFO("InterestManager", "Initialized (viewRadius=%.2f, updateFrequency=%.2fHz)",
              _config.viewRadius, _config.updateFrequency);
+}
+
+InterestManager::~InterestManager() = default;
+
+InterestConfig InterestManager::GetConfig() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _config;
+}
+
+void InterestManager::SetConfig(const InterestConfig& config) {
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (config.useSpatialIndex != _config.useSpatialIndex || config.cullRadius != _config.cullRadius) {
+        std::unique_ptr<VisibilityGraph> grid;
+        // Pad the cell slightly so rounding in DistanceTo at an exact boundary
+        // cannot put a visible pair two cells apart. Scan for degenerate radii.
+        const float size = config.cullRadius * 1.001f;
+        if (config.useSpatialIndex && size >= std::sqrt(std::numeric_limits<float>::min())
+            && std::isfinite(size)) {
+            grid = std::make_unique<VisibilityGraph>(VisibilityGraphConfig{.cellSize = size});
+            for (const auto& [entity, position] : _entityPositions)
+                grid->UpdateEntity(entity, position);
+        }
+        _grid = std::move(grid);
+        if (!_grid) std::vector<PositionUpdate>().swap(_gridChanges);
+    }
+    _config = config;
 }
 
 AreaId InterestManager::CreateArea(const Vector3& center, float radius) {
@@ -84,15 +111,41 @@ void InterestManager::DestroyArea(AreaId areaId) {
     }
 }
 
-void InterestManager::UpdateEntityPosition(EntityId entity, const Vector3& position) {
+void InterestManager::UpdateEntityPositions(std::span<const PositionUpdate> updates) {
     std::lock_guard<std::mutex> lock(_mutex);
-    _entityPositions[entity] = position;
-    UpdateEntityArea(entity);
+    _gridChanges.clear();
+    for (const auto& update : updates) {
+        if (!update.position) {
+            if (_grid) _gridChanges.push_back(update);
+            RemoveEntityLocked(update.entity);
+            continue;
+        }
+        const auto& next = *update.position;
+        auto [it, added] = _entityPositions.try_emplace(update.entity, next);
+        // Gather submits sleeping bodies too. A vertical-only move changes
+        // the exact distance but cannot change the XZ grid membership.
+        if (_grid && (added || it->second.x != next.x || it->second.z != next.z))
+            _gridChanges.push_back(update);
+        if (!added) it->second = next;
+        // A radius-only observer needs no area membership. If areas exist,
+        // even stationary entities may need to join a newly created area.
+        if (!_areas.empty()) UpdateEntityArea(update.entity);
+    }
+    if (!_gridChanges.empty()) _grid->UpdateEntities(_gridChanges);
+}
+
+void InterestManager::UpdateEntityPosition(EntityId entity, const Vector3& position) {
+    const PositionUpdate update{entity, position};
+    UpdateEntityPositions({&update, 1});
 }
 
 void InterestManager::RemoveEntity(EntityId entity) {
     std::lock_guard<std::mutex> lock(_mutex);
-    
+    if (_grid) _grid->RemoveEntity(entity);
+    RemoveEntityLocked(entity);
+}
+
+void InterestManager::RemoveEntityLocked(EntityId entity) {
     auto areaIt = _entityAreas.find(entity);
     if (areaIt != _entityAreas.end()) {
         auto area = _areas.find(areaIt->second);
@@ -241,6 +294,13 @@ std::vector<EntityId> InterestManager::GetVisibleEntities(ClientId client) const
         if (observer == _observerEntities.end()) return {};
         auto origin = _entityPositions.find(observer->second);
         if (origin == _entityPositions.end()) return {};
+        if (_grid) {
+            auto candidates = _grid->QueryEntitiesInRadius(origin->second, 1);
+            std::erase_if(candidates, [&](EntityId id) {
+                return !(origin->second.DistanceTo(_entityPositions.at(id)) <= _config.cullRadius);
+            });
+            return candidates;
+        }
         std::vector<EntityId> nearby;
         for (const auto& [entity, position] : _entityPositions) {
             if (origin->second.DistanceTo(position) <= _config.cullRadius)
@@ -295,6 +355,7 @@ float InterestManager::CalculatePriority(ClientId client, EntityId entity) const
 }
 
 void InterestManager::Update(float dt) {
+    std::lock_guard<std::mutex> lock(_mutex);
     _updateAccumulator += dt;
     float updateInterval = 1.0f / _config.updateFrequency;
     
@@ -302,8 +363,6 @@ void InterestManager::Update(float dt) {
         return;
     }
     _updateAccumulator = 0.0f;
-    
-    std::lock_guard<std::mutex> lock(_mutex);
     
     for (auto& [entity, position] : _entityPositions) {
         UpdateEntityArea(entity);

@@ -110,7 +110,7 @@ struct ReplicationApplyBridgeConfig
     SagaEngine::ECS::EntityId localPlayerId = 0;
 
     /// Client fixed time step (seconds).  Forwarded verbatim to
-    /// `ReconciliationBuffer::AcknowledgeAndReconcile` every time an
+    /// `ReconciliationBuffer::Reconcile` every time an
     /// ack lands.  Must match the step the prediction loop uses.
     float fixedDtSeconds = 1.0f / 60.0f;
 
@@ -137,10 +137,11 @@ struct ReplicationApplyBridgeStats
     std::uint64_t deltaSnapshotsRouted   = 0; ///< Successful delta-snapshot decodes.
     std::uint64_t fullDecodeFailures     = 0; ///< Decoder returned false on a full snapshot.
     std::uint64_t deltaDecodeFailures    = 0; ///< Decoder returned false on a delta.
-    std::uint64_t localPlayerAcks        = 0; ///< Frames that carried a local player state.
+    std::uint64_t localPlayerAcks        = 0; ///< Distinct local input acknowledgements accepted.
     std::uint64_t remoteEntitySnapshots  = 0; ///< Total remote transforms pushed to interpolation.
-    std::uint64_t reconcileRewinds       = 0; ///< Reconciles that triggered a replay (errorSq > threshold).
+    std::uint64_t reconcileRewinds       = 0; ///< Pending histories rebuilt from authority.
     std::uint32_t lastAckedInputSeq      = 0; ///< Most recent input seq the server confirmed.
+    std::uint64_t replayedInputs         = 0; ///< Calls to the installed input integrator.
 };
 
 // ─── Bridge ───────────────────────────────────────────────────────────────
@@ -189,12 +190,19 @@ public:
         DeltaSnapshotApplyFn                                        applyDelta = {});
 
     /// Install the replay callback forwarded into
-    /// `ReconciliationBuffer::AcknowledgeAndReconcile`.  Optional — if
+    /// `ReconciliationBuffer::Reconcile`.  Optional — if
     /// the caller never sets a replay function the reconcile path still
     /// runs the ack-prune step but skips the replay, which is fine for
     /// observer / replay-mode clients.
     void SetReplayFn(
         SagaEngine::Client::Prediction::ReconciliationBuffer<>::ReplayFn fn);
+
+    /// Accept a decoded motion ack for the current binding. The caller validates
+    /// connection and generation before dispatch. Use this bridge as the sole
+    /// prediction owner when consuming both motion acks and snapshots.
+    [[nodiscard]] bool ApplyMotionAck(
+        SagaEngine::ECS::EntityId player,
+        const SagaEngine::Client::Prediction::AuthoritativeState& ack);
 
     /// Clear all routing state.  Called on reconnect / zone transfer
     /// to drop any stale buffered snapshots or prediction history.
@@ -208,13 +216,18 @@ public:
     }
 
     /// Most recent reconciled state returned by the reconciliation
-    /// buffer.  The client prediction loop reads this after every
-    /// `SubmitFull` / `SubmitDelta` to snap its local player transform
-    /// to the authoritative value.
+    /// buffer. Adopt only after ApplyMotionAck returns true or a successful
+    /// snapshot submission reports LastFrameReconciled().
     [[nodiscard]] const SagaEngine::Client::Prediction::PredictedState&
         LastReconciledState() const noexcept
     {
         return lastReconciledState_;
+    }
+
+    /// A frame can contain the local player but repeat an earlier input ack.
+    [[nodiscard]] bool LastFrameReconciled() const noexcept
+    {
+        return lastFrameReconciled_;
     }
 
     /// True if the bridge saw the local player in the most recent frame.
@@ -276,6 +289,7 @@ private:
 
     SagaEngine::Client::Prediction::PredictedState lastReconciledState_{};
     bool                                           lastFrameHadLocalPlayer_ = false;
+    bool                                           lastFrameReconciled_ = false;
 };
 
 } // namespace SagaEngine::Client::Replication

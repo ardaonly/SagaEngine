@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <type_traits>
 
@@ -130,6 +131,37 @@ EntityDelta CompareImage(const EntityDelta& image, const EntityDelta* previous)
         if (image.components[i].bytes != previous->components[i].bytes)
             patch.components.push_back(image.components[i]);
     return patch;
+}
+
+bool IsSmallTranslation(const EntityDelta& change, const EntityDelta& previous,
+                        ECS::ComponentTypeId requiredType, float distance)
+{
+    if (change.isNew || change.isTombstone || change.entityId != previous.entityId ||
+        change.generation != previous.generation || change.components.size() != 1 ||
+        change.components.front().typeId != ECS::TransformComponent::kTypeId ||
+        !std::isfinite(distance) || distance <= 0) return false;
+
+    const ComponentData* pose = nullptr;
+    bool eligible = false;
+    for (const auto& component : previous.components)
+    {
+        if (component.typeId == ECS::TransformComponent::kTypeId) pose = &component;
+        if (component.typeId == requiredType) eligible = true;
+    }
+    if (!pose || !eligible) return false;
+
+    const auto* codec = Codec(ECS::TransformComponent::kTypeId);
+    ECS::TransformComponent before{}, after{};
+    const auto read = [codec](const ComponentData& data, ECS::TransformComponent& value) {
+        const auto& bytes = data.bytes;
+        return codec && !bytes.empty() &&
+               codec->Deserialize(&value, bytes.data(), bytes.size()) == bytes.size();
+    };
+    if (!read(*pose, before) || !read(change.components.front(), after)) return false;
+    const auto& a = before.transform;
+    const auto& b = after.transform;
+    return a.rotation == b.rotation && a.scale == b.scale &&
+           (a.position - b.position).Length() <= distance;
 }
 
 bool RestoreComponent(ECS::WorldState& world, ECS::EntityId entity, ECS::ComponentTypeId type,

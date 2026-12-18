@@ -8,6 +8,7 @@
 #include "SagaEngine/ServerAuthority/Simulation/AuthoritativeMovementCore.h"
 #include "SagaEngine/ServerAuthority/Simulation/PhysicsReplication.h"
 
+#include <array>
 #include <map>
 #include <memory>
 #include <span>
@@ -64,10 +65,42 @@ struct CharacterCheckpoint
     bool operator==(const CharacterCheckpoint&) const = default;
 };
 
+struct DriveCommand
+{
+    std::uint64_t epoch{}, tick{}, sequence{};
+    Physics::VehicleInput input{};
+};
+
+enum class DollPart : std::size_t
+{
+    Pelvis, Chest, Head, LeftArm, LeftForearm, RightArm, RightForearm,
+    LeftThigh, LeftShin, RightThigh, RightShin, Count
+};
+
+struct PhysicsRagdoll
+{
+    std::array<PhysicsBinding, static_cast<std::size_t>(DollPart::Count)> parts{};
+    PhysicsBinding operator[](DollPart part) const { return parts.at(static_cast<std::size_t>(part)); }
+};
+
 struct AuthorityContact
 {
     PhysicsBinding a, b;
     Physics::CollisionEvent contact; // Local diagnostics only. Use a/b for gameplay.
+};
+
+enum class HistoricalRayStatus
+{
+    Disabled, Unauthorized, OutOfWindow, IncompleteFrame, MissingSource,
+    InvalidRay, Miss, RetiredBlocker, Hit
+};
+
+struct HistoricalRayResult
+{
+    HistoricalRayStatus status{};
+    PhysicsBinding target{}; // Usable only on Hit. Never exposes a solver ID.
+    Math::Vec3 origin{}, point{}, normal{};
+    float distance{};
 };
 
 enum class PhysicsTickResult { Advanced, Duplicate, Gap, WrongDelta };
@@ -102,10 +135,26 @@ public:
     /// Server only. Both bodies must opt into replication to publish the link.
     bool Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::DistanceJoint& joint);
     bool Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::HingeJoint& joint);
+    bool Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::SwingTwistJoint& joint);
     bool SetHingeMotor(PhysicsBinding child, Physics::HingeMotor motor);
     /// Also clears a broken joint before attaching its replacement.
     bool Disconnect(PhysicsBinding child);
     [[nodiscard]] std::optional<ReplicatedJoint> Joint(PhysicsBinding child) const;
+    /// The server always simulates the chassis. Pass zero to release the seat.
+    /// A new nonzero epoch invalidates all previous commands, even on re-entry.
+    [[nodiscard]] std::optional<PhysicsBinding> AttachVehicle(ECS::EntityHandle entity,
+        Physics::RigidBodyDesc chassis, const Physics::VehicleConfig& config = {});
+    [[nodiscard]] std::uint64_t SetDriver(PhysicsBinding car, ClientId driver);
+    void ReleaseDriver(ClientId driver);
+    bool QueueDrive(ClientId sender, PhysicsBinding car, const DriveCommand& command);
+    [[nodiscard]] std::optional<Physics::VehicleState> Vehicle(PhysicsBinding car) const;
+
+    /// Creates root entities, unreplicated by default. Use a separate local
+    /// session for cosmetic dolls. The default filter excludes other layer-2 bodies.
+    [[nodiscard]] std::optional<PhysicsRagdoll> SpawnRagdoll(Math::Vec3 pelvis,
+        Math::Quat rotation = Math::Quat::Identity(), Physics::CollisionFilter filter = {2, ~2u});
+    void DestroyRagdoll(const PhysicsRagdoll& doll);
+
     /// Only planar movement from the authenticated owner. No client-supplied poses.
     bool QueueMove(ClientId sender, PhysicsBinding target, InputCommand input);
     /// Server-side operations. They are not network commands.
@@ -118,9 +167,20 @@ public:
     bool SetShape(PhysicsBinding target, const Physics::CollisionShape& shape);
     bool Sleep(PhysicsBinding target);
     bool Impulse(PhysicsBinding target, Math::Vec3 impulse);
+    /// Opt in to recording completed ticks, newest included. (0, 0) releases history.
+    /// At most 64 frames and 262144 body poses. Reconfiguration clears the window.
+    /// If a frame exceeds maxBodies it is unavailable, never partially recorded.
+    bool ConfigureRayHistory(std::uint32_t frames, std::uint32_t maxBodies);
+    /// Host supplies authenticated sender, validated tick, range and layers. The
+    /// origin is the owned body's historical root. Excludes self and sensors.
+    /// No interpolation, live fallback, damage, or mutation of the running world.
+    [[nodiscard]] HistoricalRayResult RaycastAt(ClientId sender, PhysicsBinding source,
+        std::uint64_t tick, Math::Vec3 direction, float range, std::uint32_t mask = ~0u) const;
+
     [[nodiscard]] PhysicsTickResult Step(std::uint64_t tick, double fixedDelta);
     [[nodiscard]] std::uint64_t LastTick() const noexcept { return m_tick; }
     [[nodiscard]] std::span<const AuthorityContact> Contacts() const noexcept { return m_events; }
+    [[nodiscard]] std::optional<Physics::CollisionShape> PrimitiveShape(PhysicsBinding target) const;
     [[nodiscard]] std::optional<Physics::BodyState> State(PhysicsBinding target) const;
     /// Authoritative scene inspection on the simulation thread. Resolve hits
     /// before using them for gameplay. Never send a solver handle over the wire.
@@ -149,6 +209,12 @@ private:
         Physics::JointId id;
         ReplicatedJoint image;
     };
+    struct DriverSeat
+    {
+        ClientId driver{};
+        std::uint64_t epoch{}, lastSequence{};
+        std::optional<Physics::VehicleInput> pending;
+    };
     struct Entry
     {
         PhysicsBinding binding;
@@ -157,9 +223,11 @@ private:
         Physics::CollisionShape shape{};
         bool replicated{};
         std::uint32_t teleportSerial{};
+        std::uint64_t lastWarpTick{};
         Math::Vec3 requested{};
         std::uint64_t lastSequence{}, queuedTick{};
         std::unique_ptr<Rider> rider{};
+        std::unique_ptr<DriverSeat> seat{};
         std::optional<Connection> connection{};
         std::vector<PhysicsBinding> children{};
     };
@@ -169,7 +237,8 @@ private:
     void PublishJoint(Entry& child);
     void MoveRider(Entry& entry, float dt);
     const Entry* Find(PhysicsBinding binding) const;
-    void Publish(const Entry& entry);
+    struct Columns;
+    void Publish(const Entry& entry, const Columns& columns);
     ECS::WorldState& m_world;
     Physics::RigidBodyWorld m_physics;
     float m_gravity;
@@ -179,6 +248,13 @@ private:
     std::unordered_map<Physics::BodyId, PhysicsBinding> m_bindings;
     std::vector<Physics::BodyId> m_retired;
     std::vector<AuthorityContact> m_events;
+    struct RayRecord
+    {
+        std::uint64_t tick{};
+        std::optional<Physics::RaycastFrame> frame;
+    };
+    std::vector<RayRecord> m_history;
+    std::uint32_t m_frameLimit{};
     std::uint64_t m_tick, m_generation{};
 };
 } // namespace SagaEngine::ServerAuthority::Simulation

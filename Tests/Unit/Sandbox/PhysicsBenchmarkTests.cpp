@@ -35,7 +35,7 @@ TEST(PhysicsBenchmark, ReplaysBothWorldsWithAndWithoutWorkers)
     Comparison run;
     for (int workers : {0, 2})
     {
-        run.Start({16, workers, workers != 0, false});
+        run.Start({16, workers, workers != 0, false, workers ? 2 : 1});
         for (int i = 0; i < steps; ++i) run.Tick();
         ASSERT_TRUE(run.InJolt()) << run.Error();
         EXPECT_TRUE(run.Saga().complete);
@@ -51,7 +51,8 @@ TEST(PhysicsBenchmark, ReplaysBothWorldsWithAndWithoutWorkers)
             EXPECT_GT(result.lowestCentre, 0.f);
             EXPECT_LT(result.lowestCentre, 0.6f);
             EXPECT_LE(result.medianMs, result.p95Ms);
-            EXPECT_LE(result.p95Ms, result.peakMs);
+            EXPECT_LE(result.p95Ms, result.p99Ms);
+            EXPECT_LE(result.p99Ms, result.peakMs);
         }
     }
 }
@@ -64,6 +65,8 @@ TEST(PhysicsBenchmark, CancelsDuringJoltAndRecoversFromInvalidSettings)
     ASSERT_TRUE(run.InJolt()) << run.Error();
     run.Stop();
     EXPECT_FALSE(run.Running());
+    run.Start({.collisionSteps = 17});
+    EXPECT_FALSE(run.Error().empty());
     run.Start({10001});
     EXPECT_FALSE(run.Error().empty());
     EXPECT_FALSE(run.Running());

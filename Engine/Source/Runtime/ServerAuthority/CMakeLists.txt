@@ -48,6 +48,9 @@ if(SAGA_ENABLE_JOLT)
         SOURCES
             Public/SagaEngine/ServerAuthority/Simulation/PhysicsAuthority.h
             Private/SagaEngine/ServerAuthority/Simulation/PhysicsAuthority.cpp
+            Private/SagaEngine/ServerAuthority/Simulation/PhysicsActors.cpp
+            Public/SagaEngine/ServerAuthority/Simulation/PhysicsFireControl.h
+            Private/SagaEngine/ServerAuthority/Simulation/PhysicsFireControl.cpp
             Public/SagaEngine/ServerAuthority/Simulation/CharacterPrediction.h
             Private/SagaEngine/ServerAuthority/Simulation/CharacterPrediction.cpp
             Public/SagaEngine/ServerAuthority/Simulation/PhysicsReplication.h
@@ -68,6 +71,11 @@ if(SAGA_ENABLE_JOLT)
             Tests/PhysicsPresentationTests.cpp
             Tests/PhysicsCharacterTests.cpp
             Tests/CharacterPredictionTests.cpp
+            Tests/PhysicsActorTests.cpp
+            Tests/PhysicsBudgetTests.cpp
+            Tests/PhysicsRewindTests.cpp
+            Tests/PhysicsFireTests.cpp
+            Tests/PhysicsReplayBenchmark.cpp
     )
 endif()
 

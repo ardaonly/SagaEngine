@@ -108,6 +108,12 @@ public:
     void AddClient(ClientId clientId);
     /// Start a fresh visible ECS baseline for an admitted gameplay session.
     [[nodiscard]] bool BeginEcsReplication(ClientId clientId, ECS::EntityHandle actor);
+    /// Opt in after BeginEcsReplication. Only defer position-only changes
+    /// on remote entities carrying requiredType. A fresh baseline resets it.
+    /// Zero distance disables the policy. A positive distance requires a
+    /// finite tick limit. The regular packet budget still applies.
+    [[nodiscard]] bool SetPositionTolerance(ClientId clientId, ComponentTypeId requiredType,
+                                            float distance, uint32_t maxTicks);
     void EndEcsReplication(ClientId clientId);
     void RemoveClient(ClientId clientId);
     [[nodiscard]] bool HasClient(ClientId clientId) const;

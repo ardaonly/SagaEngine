@@ -3,6 +3,7 @@
 #include "RigidBodyContacts.h"
 
 #include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
@@ -58,12 +59,12 @@ private:
 
 // Match PhysicsWorld's exit-surface convention for round shapes. The current
 // offset wrapper translates the centre of mass without rotating the primitive.
-bool InsideRoundShape(const JPH::Body& b, JPH::RVec3Arg origin)
+bool InsideRoundShape(const JPH::Shape* shape, JPH::RVec3Arg center, JPH::QuatArg rotation,
+                      JPH::RVec3Arg origin)
 {
-    const auto* shape = b.GetShape();
     if (shape->GetSubType() == JPH::EShapeSubType::RotatedTranslated)
         shape = static_cast<const JPH::RotatedTranslatedShape*>(shape)->GetInnerShape();
-    auto p = JPH::Vec3(origin - b.GetCenterOfMassPosition());
+    auto p = JPH::Vec3(origin - center);
     if (shape->GetSubType() == JPH::EShapeSubType::Sphere)
     {
         const float radius = static_cast<const JPH::SphereShape*>(shape)->GetRadius();
@@ -72,7 +73,7 @@ bool InsideRoundShape(const JPH::Body& b, JPH::RVec3Arg origin)
     if (shape->GetSubType() != JPH::EShapeSubType::Capsule) return false;
     const auto* capsule = static_cast<const JPH::CapsuleShape*>(shape);
     const float h = capsule->GetHalfHeightOfCylinder();
-    p = b.GetRotation().Conjugated() * p;
+    p = rotation.Conjugated() * p;
     p.SetY(p.GetY() - std::clamp(p.GetY(), -h, h));
     return p.LengthSq() < capsule->GetRadius() * capsule->GetRadius();
 }
@@ -88,7 +89,16 @@ public:
     void OnBody(const JPH::Body& b) override
     {
         m_id = Id(b);
-        m_insideRound = InsideRoundShape(b, m_ray.mOrigin);
+        m_insideRound = InsideRoundShape(b.GetShape(), b.GetCenterOfMassPosition(),
+                                         b.GetRotation(), m_ray.mOrigin);
+    }
+
+    void Select(const RayBody& body)
+    {
+        m_id = body.id;
+        SetContext(&body.shape);
+        m_insideRound = InsideRoundShape(body.shape.mShape, body.shape.mShapePositionCOM,
+                                         body.shape.mShapeRotation, m_ray.mOrigin);
     }
 
     void AddHit(const JPH::RayCastResult& hit) override
@@ -185,8 +195,7 @@ void AtPose(const JPH::NarrowPhaseQuery& query, const JPH::Shape& probe,
 }
 } // namespace
 
-RaycastHit CastRay(const JPH::NarrowPhaseQuery& query, Vec3 origin, Vec3 direction,
-                   float distance, const QueryFilter& filter)
+static RaycastHit Trace(Vec3 origin, Vec3 direction, float distance, auto&& cast)
 {
     const auto unit = direction.TryNormalize(1.e-8f);
     if (!unit || !origin.IsFinite() || !(distance > 0) || !std::isfinite(distance) ||
@@ -196,8 +205,34 @@ RaycastHit CastRay(const JPH::NarrowPhaseQuery& query, Vec3 origin, Vec3 directi
     NearestRay nearest(ray, distance);
     JPH::RayCastSettings settings;
     settings.mBackFaceModeConvex = JPH::EBackFaceMode::CollideWithBackFaces;
-    query.CastRay(ray, settings, nearest, {}, {}, Bodies(filter));
+    cast(ray, settings, nearest);
     return nearest.result;
+}
+
+RaycastHit CastRay(const JPH::NarrowPhaseQuery& query, Vec3 origin, Vec3 direction,
+                   float distance, const QueryFilter& filter)
+{
+    return Trace(origin, direction, distance, [&](const auto& ray, const auto& settings, auto& nearest) {
+        query.CastRay(ray, settings, nearest, {}, {}, Bodies(filter));
+    });
+}
+
+RaycastHit CastRay(std::span<const RayBody> bodies, Vec3 origin, Vec3 direction,
+                   float distance, const QueryFilter& filter)
+{
+    return Trace(origin, direction, distance, [&](const auto& ray, const auto& settings, auto& nearest) {
+        const JPH::RayInvDirection inverse(ray.mDirection);
+        for (const auto& body : bodies)
+        {
+            if (body.id == filter.ignoreBody || !(body.layer & filter.mask) ||
+                (body.trigger && !filter.includeTriggers)) continue;
+            const auto bounds = body.shape.GetWorldSpaceBounds();
+            if (JPH::RayAABox(JPH::Vec3(ray.mOrigin), inverse, bounds.mMin, bounds.mMax) > 1.f)
+                continue;
+            nearest.Select(body);
+            body.shape.CastRay(ray, settings, nearest);
+        }
+    });
 }
 
 static void RunSweep(const JPH::NarrowPhaseQuery& query, const JPH::Shape& probe,

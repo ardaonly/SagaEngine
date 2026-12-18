@@ -62,10 +62,24 @@ VisibilityCell& VisibilityGraph::TouchCell(const CellCoord& coord)
 
 void VisibilityGraph::UpdateEntity(EntityId entity, const Vector3& position)
 {
-    const CellCoord target = CellFromPosition(position);
-
     std::unique_lock<std::shared_mutex> lock(m_Mutex);
+    UpdateEntityLocked(entity, CellFromPosition(position));
+}
 
+void VisibilityGraph::UpdateEntities(std::span<const InterestManager::PositionUpdate> updates)
+{
+    std::unique_lock<std::shared_mutex> lock(m_Mutex);
+    for (const auto& update : updates)
+    {
+        if (update.position)
+            UpdateEntityLocked(update.entity, CellFromPosition(*update.position));
+        else
+            DetachEntityLocked(update.entity);
+    }
+}
+
+void VisibilityGraph::UpdateEntityLocked(EntityId entity, CellCoord target)
+{
     auto indexIt = m_EntityIndex.find(entity);
 
     if (indexIt != m_EntityIndex.end())
@@ -78,6 +92,7 @@ void VisibilityGraph::UpdateEntity(EntityId entity, const Vector3& position)
         {
             cellIt->second.entities.erase(entity);
             cellIt->second.lastUpdateTick = m_CurrentTick;
+            if (cellIt->second.IsEmpty()) m_Cells.erase(cellIt);
         }
         indexIt->second = target;
     }
@@ -108,6 +123,7 @@ void VisibilityGraph::DetachEntityLocked(EntityId entity)
     {
         cellIt->second.entities.erase(entity);
         cellIt->second.lastUpdateTick = m_CurrentTick;
+        if (cellIt->second.IsEmpty()) m_Cells.erase(cellIt);
     }
 
     m_EntityIndex.erase(indexIt);
@@ -253,14 +269,13 @@ std::vector<EntityId> VisibilityGraph::QueryEntitiesInRadius(const Vector3& posi
     std::shared_lock<std::shared_mutex> lock(m_Mutex);
 
     std::vector<EntityId> out;
-    std::unordered_set<EntityId> seen;
-
+    // Each entity belongs to one cell and each cell is visited once.
     Math::VisitGridSquare32(centre.x, centre.z, static_cast<uint32_t>(viewRadius),
         [&](int32_t x, int32_t z) {
             auto it = m_Cells.find(CellCoord{x, z});
             if (it == m_Cells.end()) return;
-            for (EntityId e : it->second.entities)
-                if (seen.insert(e).second) out.push_back(e);
+            const auto& entities = it->second.entities;
+            out.insert(out.end(), entities.begin(), entities.end());
         });
 
     return out;

@@ -128,6 +128,9 @@ public:
     /// Insert or move an entity to the cell corresponding to `position`.
     void UpdateEntity(EntityId entity, const Vector3& position);
 
+    /// Apply moves and removals in simulation order under a single write lock.
+    void UpdateEntities(std::span<const InterestManager::PositionUpdate> updates);
+
     /// Remove an entity from any cell it occupies.
     void RemoveEntity(EntityId entity);
 
@@ -192,6 +195,7 @@ private:
 
     /// Detach an entity from the cell referenced by its last known coord.
     /// Requires exclusive lock.
+    void UpdateEntityLocked(EntityId entity, CellCoord target);
     void DetachEntityLocked(EntityId entity);
 
     /// Compute the visible set for a client without re-acquiring the lock.

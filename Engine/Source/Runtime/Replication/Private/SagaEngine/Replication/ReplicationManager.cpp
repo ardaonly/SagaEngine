@@ -14,6 +14,7 @@
 #include "SagaShared/Replication/SnapshotContracts.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <tuple>
@@ -39,9 +40,13 @@ struct ReplicationManager::Impl
     {
         ECS::EntityHandle observer;
         std::unordered_map<EntityId, EntityDelta> baseline;
+        ComponentTypeId requiredType{};
+        float tolerance{};
+        uint32_t maxTicks{};
     };
     std::unordered_map<ClientId, View> views;
     std::unordered_map<EntityId, ECS::EntityHandle> published;
+    std::vector<Interest::InterestManager::PositionUpdate> positions;
     bool SendView(ClientReplicationState& state, View& view,
                   const std::function<bool(const uint8_t*, size_t)>& enqueue);
 
@@ -228,6 +233,19 @@ bool ReplicationManager::BeginEcsReplication(ClientId clientId, ECS::EntityHandl
     return true;
 }
 
+bool ReplicationManager::SetPositionTolerance(ClientId clientId, ComponentTypeId requiredType,
+                                             float distance, uint32_t maxTicks)
+{
+    if (!std::isfinite(distance) || distance < 0 || (distance > 0 && !maxTicks)) return false;
+    std::lock_guard lock(_stateMutex);
+    const auto it = _pimpl->views.find(clientId);
+    if (it == _pimpl->views.end()) return false;
+    it->second.requiredType = requiredType;
+    it->second.tolerance = distance;
+    it->second.maxTicks = maxTicks;
+    return true;
+}
+
 void ReplicationManager::EndEcsReplication(ClientId clientId)
 {
     std::lock_guard lock(_stateMutex);
@@ -271,16 +289,27 @@ void ReplicationManager::GatherZoneUpdates(float dt, uint64_t serverTick)
         if (!_pimpl->views.empty() && _pimpl->worldState && _pimpl->interestManager)
         {
             const auto& world = *_pimpl->worldState;
+            auto& positions = _pimpl->positions;
+            positions.clear();
+            positions.reserve(_pimpl->published.size());
+            const auto* transforms = world.GetBlock(
+                ECS::ComponentRegistry::Instance().TryGetId<ECS::TransformComponent>());
             for (const auto& [id, handle] : _pimpl->published)
             {
-                if (!world.HasComponent<ECS::TransformComponent>(handle))
+                const auto* pose = transforms && world.IsValid(handle)
+                    ? transforms->Find<ECS::TransformComponent>(id) : nullptr;
+                if (!pose)
                 {
-                    _pimpl->interestManager->RemoveEntity(id);
+                    positions.push_back({id, std::nullopt});
                     continue;
                 }
-                const auto position = world.WorldTransform(handle)->position;
-                _pimpl->interestManager->UpdateEntityPosition(id, {position.x, position.y, position.z});
+                // Root physics poses are already in world space. For children
+                // always resolve ancestry, including motion of a parent alone.
+                const auto position = world.Parent(handle).IsValid()
+                    ? world.WorldTransform(handle)->position : pose->transform.position;
+                positions.push_back({id, Interest::Vector3{position.x, position.y, position.z}});
             }
+            _pimpl->interestManager->UpdateEntityPositions(positions);
         }
     }
     GatherDirtyEntities(dt);
@@ -456,6 +485,16 @@ bool ReplicationManager::Impl::SendView(ClientReplicationState& state, View& vie
 
         const auto change = image.isTombstone ? image : CompareImage(image, old);
         if (!change.isNew && !change.isTombstone && change.components.empty()) continue;
+        // Compare against the last enqueued image, never the last simulation
+        // tick. Slow motion must accumulate. Sleep, teleports, rotation and
+        // lifetime changes bypass the tolerance via their component deltas.
+        if (old && view.tolerance > 0 && id != view.observer.id)
+        {
+            const auto it = state.priorities.find(id);
+            if (it != state.priorities.end() &&
+                serverTick - it->second.lastReplicatedTick < view.maxTicks &&
+                IsSmallTranslation(change, *old, view.requiredType, view.tolerance)) continue;
+        }
         if (change.EstimatedWireBytes() + PACKET_HEADER_SIZE + DeltaSnapshotBuilder::kVersionedHeaderSize >
             kMaxSnapshotBytes)
         {

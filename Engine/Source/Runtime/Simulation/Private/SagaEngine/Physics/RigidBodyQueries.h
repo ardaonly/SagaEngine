@@ -4,10 +4,22 @@
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
+#include <Jolt/Physics/Collision/TransformedShape.h>
 #include <vector>
+#include <span>
 
 namespace SagaEngine::Physics::Detail
 {
+struct RayBody
+{
+    JPH::TransformedShape shape;
+    BodyId id;
+    std::uint32_t layer;
+    bool trigger;
+};
+
+RaycastHit CastRay(std::span<const RayBody>, Math::Vec3 origin, Math::Vec3 direction,
+                   float distance, const QueryFilter&);
 RaycastHit CastRay(const JPH::NarrowPhaseQuery&, Math::Vec3 origin, Math::Vec3 direction,
                    float distance, const QueryFilter&);
 ShapeCastHit SweepProbe(const JPH::NarrowPhaseQuery&, const JPH::Shape&, Math::Vec3 position,

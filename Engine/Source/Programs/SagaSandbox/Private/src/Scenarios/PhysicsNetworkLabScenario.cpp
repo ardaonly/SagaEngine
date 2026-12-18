@@ -9,6 +9,7 @@
 
 #include <imgui.h>
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <memory>
 #include <stdexcept>
@@ -51,6 +52,8 @@ struct Link
     std::deque<std::pair<Tick, std::vector<std::uint8_t>>> queue;
     Tick sent{}, advertised{}, blockUntil{}, repairDue{}, converged{};
     unsigned lost{}, requests{};
+    std::array<std::size_t, 64> recentBytes{};
+    std::size_t totalBytes{}, bytesPerSecond{}, packets{};
     float error{}, peak{}, correction{}, peakCorrection{};
     std::optional<PresentedPose> crate, door;
 };
@@ -68,7 +71,11 @@ struct NetworkRun
     unsigned opens{};
     bool disrupted{true}, manual{};
 
-    NetworkRun()
+    bool budgetB{};
+
+    NetworkRun(bool budget, bool nearby)
+        : interest({.cullRadius = nearby ? 5.f : 150.f, .useSpatialIndex = nearby}),
+          budgetB(budget)
     {
         manager.Initialize(2);
         manager.SetWorldState(&world);
@@ -113,6 +120,10 @@ struct NetworkRun
     {
         if (!manager.BeginEcsReplication(link.id, gate.entity))
             throw std::logic_error("Could not start client view");
+        // A new baseline resets the per-client policy, including on repair.
+        if (budgetB && link.id == b.id &&
+            !manager.SetPositionTolerance(link.id, ReplicatedMotion::kTypeId, .10f, 4))
+            throw std::logic_error("Could not set B position tolerance");
     }
 
     void Pump(Link& link, Tick now)
@@ -125,7 +136,15 @@ struct NetworkRun
         const bool outage = disrupted && link.id == 2 &&
             ((now >= 36 && now < 44) || (now >= 102 && now < kRestore));
         const bool drop = outage || now < link.blockUntil;
+        // Count serialized snapshots before simulated loss, including retries.
+        auto& slot = link.recentBytes[now % link.recentBytes.size()];
+        link.bytesPerSecond -= slot;
+        slot = 0;
         manager.SendZoneUpdates(link.id, [&](const std::uint8_t* bytes, std::size_t n) {
+            slot += n;
+            link.bytesPerSecond += n;
+            link.totalBytes += n;
+            ++link.packets;
             link.sent = now;
             if (drop) ++link.lost;
             else
@@ -216,6 +235,7 @@ struct NetworkRun
             ImGui::Text("tick %llu   %s   |   error %.3f m   peak %.3f m   |   correction %.3f m",
                 static_cast<unsigned long long>(link->view.LastTick()), Mode(link->crate->mode),
                 link->error, link->peak, link->correction);
+        else if (link->door) ImGui::TextDisabled("Door received   |   no crate in this snapshot");
         else ImGui::TextDisabled("Waiting for first snapshot");
 
         const float w = std::max(1.f, ImGui::GetContentRegionAvail().x);
@@ -228,22 +248,25 @@ struct NetworkRun
         draw->AddLine({p.x, base}, {p.x + w, base}, IM_COL32(98, 119, 149, 255));
         draw->AddRectFilled({x(kSensorX) - 3, base - 36}, {x(kSensorX) + 3, base},
                             IM_COL32(102, 223, 178, 160));
-        const auto bodies = [&](Vec3 crate, Vec3 door, bool ghost) {
+        const auto bodies = [&](const Vec3* crate, Vec3 door, bool ghost) {
             const auto rect = [&](float left, float bottom, float width, float height, ImU32 color) {
                 const ImVec2 lo{left - width, bottom - height}, hi{left + width, bottom};
                 if (ghost) draw->AddRect(lo, hi, IM_COL32(203, 217, 237, 200), 2, 0, 2);
                 else draw->AddRectFilled(lo, hi, color, 2);
             };
-            rect(x(crate.x), base, 12, 24, IM_COL32(244, 173, 66, 255));
+            if (crate) rect(x(crate->x), base, 12, 24, IM_COL32(244, 173, 66, 255));
             rect(x(door.x), base - door.y * 18, 7, 34, IM_COL32(91, 168, 244, 255));
         };
-        if (ready && link)
-            bodies(link->crate->transform.position, link->door->transform.position, false);
-        bodies(serverBox, serverDoor, link != nullptr);
+        if (link && link->door)
+            bodies(link->crate ? &link->crate->transform.position : nullptr,
+                   link->door->transform.position, false);
+        bodies(&serverBox, serverDoor, link != nullptr);
         draw->PopClipRect();
         ImGui::Dummy({w, 94});
         if (link)
         {
+            ImGui::Text("Last 64 ticks %zu B   |   sent %zu B in %zu snapshots",
+                        link->bytesPerSecond, link->totalBytes, link->packets);
             ImGui::TextDisabled("Lost %u   |   resync requests %u   |   peak correction %.3f m",
                                 link->lost, link->requests, link->peakCorrection);
             if (!manual && link->converged)
@@ -273,7 +296,7 @@ public:
         try
         {
             RegisterPhysicsReplication();
-            m_run = std::make_unique<NetworkRun>();
+            m_run = std::make_unique<NetworkRun>(m_budgetB, m_nearby);
             m_run->disrupted = m_loss;
         }
         catch (const std::exception& e) { m_error = e.what(); }
@@ -288,7 +311,7 @@ public:
 
     void OnRenderDebugUI() override
     {
-        ImGui::SetNextWindowSize({864, 615}, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize({880, 700}, ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Physics Network Lab"))
         {
             if (ImGui::Button("Replay")) Reset();
@@ -296,6 +319,9 @@ public:
             if (ImGui::Button(m_paused ? "Resume" : "Pause")) m_paused = !m_paused;
             ImGui::SameLine();
             if (ImGui::Checkbox("Packet loss on B", &m_loss)) Reset();
+            if (ImGui::Checkbox("5 m around door", &m_nearby)) Reset();
+            ImGui::SameLine();
+            if (ImGui::Checkbox("B position tolerance (10 cm, up to 4 ticks)", &m_budgetB)) Reset();
             if (m_run) Draw(*m_run);
             else ImGui::TextWrapped("%s", m_error.c_str());
         }
@@ -310,7 +336,7 @@ private:
         ImGui::Text("64 Hz   |   tick %llu   |   %s", static_cast<unsigned long long>(tick),
             run.disrupted && ((tick >= 36 && tick < 44) || (tick >= 102 && tick < kRestore))
                 ? "B offline" : "Connected");
-        ImGui::TextDisabled("In-process packets    /    Outline: server    /    Green: sensor    /    Blue: door");
+        ImGui::TextDisabled("Snapshot bytes before loss    /    Outline: server    /    Green: sensor    /    Blue: door");
         run.Lane("Server", nullptr);
         run.Lane("A", &run.a);
         run.Lane("B", &run.b);
@@ -345,7 +371,7 @@ private:
         }
     }
     std::unique_ptr<NetworkRun> m_run;
-    bool m_paused{}, m_loss{true};
+    bool m_paused{}, m_loss{true}, m_budgetB{}, m_nearby{};
     std::string m_error;
 };
 } // namespace

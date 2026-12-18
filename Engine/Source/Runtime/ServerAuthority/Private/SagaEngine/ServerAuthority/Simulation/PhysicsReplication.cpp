@@ -140,6 +140,9 @@ bool Valid(const ReplicatedJoint& j)
     if (j.kind == JointKind::Distance)
         return j.minimum >= 0 && j.maximum >= j.minimum && j.value >= 0 && j.motor == HingeMotor{};
     constexpr float pi = std::numbers::pi_v<float>;
+    if (j.kind == JointKind::SwingTwist)
+        return j.minimum == 0 && j.maximum > 0 && j.maximum < pi &&
+               j.value >= 0 && j.value <= pi && j.motor == HingeMotor{};
     if (j.kind != JointKind::Hinge || j.minimum < -pi || j.minimum > 0 ||
         j.maximum < 0 || j.maximum > pi || j.motor.maxTorque < 0) return false;
     if (j.motor.mode == MotorMode::Off) return true;

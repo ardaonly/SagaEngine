@@ -20,8 +20,9 @@ void Comparison::Start(Settings settings)
     m_steps = 0;
     try
     {
-        if (settings.count < 1 || settings.count > 10000 || settings.workers < 0 || settings.workers > 4)
-            throw std::invalid_argument("Invalid benchmark size or worker count");
+        if (settings.count < 1 || settings.count > 10000 || settings.workers < 0 || settings.workers > 4 ||
+            settings.collisionSteps < 1 || settings.collisionSteps > 16)
+            throw std::invalid_argument("Invalid benchmark size, worker count or collision steps");
 
         const int height = settings.mixed ? 4 : 10;
         const int side = int(std::ceil(std::sqrt(double(settings.count) / height)));
@@ -132,6 +133,7 @@ void Comparison::FinishRun()
     std::sort(m_times.begin(), m_times.end());
     result.medianMs = (m_times[Samples / 2 - 1] + m_times[Samples / 2]) * 0.5;
     result.p95Ms = m_times[(95 * Samples + 99) / 100 - 1];
+    result.p99Ms = m_times[(99 * Samples + 99) / 100 - 1];
     result.peakMs = m_times.back();
     result.complete = true;
     m_results[InJolt() ? 1 : 0] = result;
@@ -143,7 +145,8 @@ void Comparison::FinishRun()
         const Physics::RigidBodyWorldConfig config{
             .capacity = static_cast<std::uint32_t>(m_bodies.size()),
             .workers = m_settings.workers,
-            .collectContactEvents = false}; // Keep the solver comparison independent of telemetry.
+            .collectContactEvents = false,
+            .collisionSteps = m_settings.collisionSteps};
         m_jolt = std::make_unique<Physics::RigidBodyWorld>(config);
         for (const auto& desc : m_bodies)
         {

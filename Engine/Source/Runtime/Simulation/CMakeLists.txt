@@ -51,6 +51,9 @@ if(SAGA_ENABLE_JOLT)
             Private/SagaEngine/Physics/RigidBodyContacts.cpp
             Private/SagaEngine/Physics/RigidBodyWorld.cpp
             Public/SagaEngine/Physics/PhysicsJoint.h
+            Public/SagaEngine/Physics/Vehicle.h
+            Private/SagaEngine/Physics/RigidBodyVehicle.h
+            Private/SagaEngine/Physics/RigidBodyVehicle.cpp
             Private/SagaEngine/Physics/RigidBodyJoints.h
             Private/SagaEngine/Physics/RigidBodyJoints.cpp
             Private/SagaEngine/Physics/RigidBodyQueries.h
@@ -64,6 +67,7 @@ if(SAGA_ENABLE_JOLT)
             Tests/RigidBodyWorldTests.cpp
             Tests/ColliderAssetTests.cpp
             Tests/PhysicsJointTests.cpp
+            Tests/VehicleTests.cpp
             Tests/CollisionEventTests.cpp
             Tests/RigidBodyQueryTests.cpp
             Tests/PhysicsDebugDrawTests.cpp
