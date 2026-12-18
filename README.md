@@ -5,7 +5,7 @@
 
 SagaEngine is an active open-source game-engine and authoring-toolchain codebase focused on explicit module ownership, authoritative simulation, project/package contracts, C# source authoring, rendering foundations, editor infrastructure, and evidence-bounded development.
 
-It is not a finished game-engine product, public SDK, production networking stack, or end-to-end editor workflow. See [SagaWiki](SagaWiki/index.html) for the canonical human-facing documentation and [capability boundaries](SagaWiki/index.html#non-claims) before interpreting repository foundations as product completion.
+It is not a finished game-engine product, public SDK, production networking stack, or end-to-end editor workflow. See [SagaWiki](SagaWiki/index.html) for the canonical human-facing documentation and [capability boundaries](SagaWiki/library/governance/non-claims.md) before interpreting repository foundations as product completion.
 
 Test results for Windows and Linux, updated every week, are on the [test status page](https://ardaonly.github.io/SagaEngine/status.html).
 
@@ -35,7 +35,7 @@ Each build reports `X.Y.Z-dev+<commit>` from `Saga --version`.
 - `LICENSES` — SPDX license texts and authoritative third-party notices.
 - `LICENSING.md` — mixed-license scope and exceptions guide.
 
-The legacy top-level source roots are retired. The current map is in [Repository map](SagaWiki/index.html#repository-map), and dependency rules are in [Ownership and dependency direction](SagaWiki/index.html#ownership-dependencies).
+The legacy top-level source roots are retired. The current map is in [Repository map](SagaWiki/library/start/repository-map.md), and dependency rules are in [Ownership and dependency direction](SagaWiki/library/architecture/ownership-and-dependencies.md).
 
 ## Build
 
