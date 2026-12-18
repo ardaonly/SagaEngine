@@ -23,6 +23,7 @@ struct RuntimeCommandLine
     bool smokeInteractions = false;
     bool showHelp = false;
     std::filesystem::path netReplay;
+    std::filesystem::path replayTest;
     std::optional<std::uint32_t> netTick;
     RuntimeNetOptions net; ///< Offline unless --net-server or --net-join is given.
 };

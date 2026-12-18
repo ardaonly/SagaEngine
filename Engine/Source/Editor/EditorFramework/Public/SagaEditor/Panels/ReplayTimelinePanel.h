@@ -3,6 +3,7 @@
 
 #include "SagaEditor/Panels/IPanel.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 
@@ -22,6 +23,14 @@ public:
 
     // Only trusted recordings from a compatible build. Failure keeps the old timeline.
     [[nodiscard]] bool OpenRecording(const std::filesystem::path& path);
+
+    // The supplied ticks represent the same instant on the two local clocks.
+    [[nodiscard]] bool CompareRecording(const std::filesystem::path& other, std::uint32_t currentTick,
+                                        std::uint32_t otherTick, double tolerance = 0.0001);
+
+    // Export uses the last successful comparison. Checking requires a client recording.
+    [[nodiscard]] bool SaveTest(const std::filesystem::path& path, bool currentTickOnly = false);
+    [[nodiscard]] bool CheckTest(const std::filesystem::path& path);
 
 private:
     struct Impl;

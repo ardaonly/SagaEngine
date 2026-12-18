@@ -209,6 +209,36 @@ Open **View → Replay Timeline** and choose **Open recording**. Use only truste
 - Choose **Network events** or **Snapshots** and select a row to pause at its tick. Simultaneous events retain their capture order. Dense timeline markers may overlap but each event remains in the table.
 - Playback runs at 0.25x to 4x. Hiding the dock pauses playback. If a file fails to open, the previous recording stays available. Use Replay Lab for spatial tracks.
 
+### Compare server and client snapshots
+
+In **View → Replay Timeline**, open a trusted `.saganet` as A and choose **Compare** to load B. Pick one server and one client from the same play session. Check the session yourself. The format identifies the game, not a unique match. Game identity and tick rate must agree. Either recording can be A.
+
+Enter the ticks of the same known moment on the two clocks. For example, A 120 and B 30 pair A 126 with B 36. The comparison scans the full overlap in both directions from that alignment. It pairs exact checkpoints only. It never substitutes the previous snapshot in a gap. An unavailable alignment and zero observed differences are separate results.
+
+- The **Differences** table shows both ticks, the scene handle and field, and both recorded values. The cursor jumps to the first listed difference in A. Select any row to revisit it, or switch back to events and snapshots to inspect the surrounding activity. Red marks identify listed differences.
+- Each paired snapshot compares roster membership, scene ownership and typed shared values by scene handle, behavior and key. For actors mapped by ownership on both sides, it also compares local position, rotation, scale, active and visible flags. Each ECS key is resolved inside its own world. Quaternion sign is immaterial. The transform tolerance is absolute per component. Shared values retain their type and use exact equality.
+- The report counts every differing field at each paired snapshot and retains the first 1,024 rows. It ignores unowned transforms, process-local IDs and directional traffic. A difference may reflect normal replication delay, client prediction or clock misalignment. The first observed difference bounds the investigation to a snapshot, not an exact cause or intervening simulation tick.
+
+The same comparison is available in C++ through `SagaEngine/Replay/ReplayComparison.h`. Call `CompareRecordings(a, b, {120, 30})` with loaded multiplayer recordings and check `status == ComparisonStatus::Ok` before reading `paired`, `skippedA`, `skippedB`, `differences` and `details`.
+
+### Turn a multiplayer comparison into a regression test
+
+Use **View → Replay Timeline** to compare a trusted server and client capture from a reproducible scenario. Check the alignment, game identity and expected replication delay first. Either file can be A. Confirm that the server shows the behavior you want to keep.
+
+1. Choose **Tests → Export current pair** at a shared snapshot to isolate a particular regression. A tick between snapshots is rejected. **Export all paired snapshots** checks every exact pair in the comparison, including pairs beyond the displayed difference limit.
+2. Save to a new `.sagatest` file. The test freezes the server values, client tick mapping, game identity, rate and transform tolerance. It excludes event traffic and unrelated ECS components. Treat it as a trusted, same-build file containing potentially sensitive game state.
+3. Reproduce the same scenario after the change, record a fresh client `.saganet` using the same clock origin and choose **Tests → Check client against test** with that recording open. A mismatch moves the cursor to the first failing client tick. Checking the original faulty client is useful for confirming that the test catches the original problem.
+4. For automation use the offline runtime command below. It checks the recorded observations without starting a game, connecting to a server or replaying input. The caller supplies a fresh capture.
+
+```powershell
+& .\SagaRuntime.exe --replay-net .\client.saganet --check-replay-test .\race.sagatest
+exit $LASTEXITCODE
+```
+
+Read the line beginning with `REPLAY_TEST ` as JSON. Exit 0 means every required snapshot matched. Exit 1 reports a mismatch with the first server and client ticks, entity, field, expected value and actual value. Exit 2 indicates invalid arguments, an unusable test or recording, or a missing required client checkpoint. Extra client ticks are ignored. Do not combine this mode with `--net-tick`. Avoid publishing reports containing private values.
+
+The C++ API is in `SagaEngine/Replay/ReplayTest.h`. Register the standard components before loading recordings. `ExportReplayTest` accepts the aligned pair and an optional exact tick on A. `CheckReplayTest` returns the coverage and the comparison with the server on side A.
+
 ## World cells and partitioning
 
 Private world implementation may map positions/entities to cells, maintain neighbor relationships, evaluate active/loaded sets, and publish transitions. Cell identity is stable within its declared world/project domain. Coordinate-to-cell conversion follows the engine coordinate convention and deterministic boundary rules.

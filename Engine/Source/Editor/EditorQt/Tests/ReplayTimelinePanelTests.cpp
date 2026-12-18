@@ -188,6 +188,121 @@ TEST_F(ReplayTimelineTests, ElapsedTimeAdvancesAndHiddenDockPauses)
     EXPECT_EQ(play->text(), QStringLiteral("Play"));
 }
 
+TEST_F(ReplayTimelineTests, ComparisonSeeksFirstDifferenceAndKeepsPrimaryClock)
+{
+    EXPECT_FALSE(Button("ReplayCompare")->isEnabled());
+    MakeNet();
+    EXPECT_TRUE(Button("ReplayCompare")->isEnabled());
+    MultiplayerRecording other{"match", 30};
+    NetCheckpoint frame;
+    frame.players = {7};
+    ASSERT_EQ(other.Capture(50, world, frame), WorldRecordResult::Ok);
+    frame.state = {{15, "Race", "score", 8}};
+    ASSERT_EQ(other.Capture(60, world, frame), WorldRecordResult::Ok);
+    const auto path = root / "server.saganet";
+    ASSERT_EQ(other.Save(path), WorldRecordResult::Ok);
+    ASSERT_TRUE(panel->CompareRecording(path, 100, 50));
+    EXPECT_EQ(tick->text().toUInt(), 110u);
+    auto* model = table->model();
+    ASSERT_EQ(model->rowCount(), 1);
+    ASSERT_EQ(model->columnCount(), 5);
+    EXPECT_EQ(model->index(0, 0).data().toUInt(), 110u);
+    EXPECT_EQ(model->index(0, 1).data().toUInt(), 60u);
+    EXPECT_TRUE(model->index(0, 2).data().toString().contains("#15   Race.score"));
+    EXPECT_EQ(model->index(0, 3).data().toString(), QStringLiteral("<missing>"));
+    EXPECT_EQ(model->index(0, 4).data().toString(), QStringLiteral("int 8"));
+    EXPECT_TRUE(model->headerData(3, Qt::Horizontal).toString().contains("Client"));
+    EXPECT_TRUE(model->headerData(4, Qt::Horizontal).toString().contains("Server"));
+    auto* lane = widget->findChild<QComboBox*>("ReplayLane");
+    lane->setCurrentIndex(1);
+    table->clicked(model->index(0, 0));
+    EXPECT_EQ(tick->text().toUInt(), 105u);
+    lane->setCurrentIndex(2);
+    table->clicked(model->index(0, 0));
+    EXPECT_EQ(tick->text().toUInt(), 110u);
+    EXPECT_TRUE(widget->findChild<QLabel*>("ReplayComparison")->text().contains("2 paired"));
+    ASSERT_TRUE(panel->OpenRecording(path));
+    EXPECT_EQ(lane->count(), 2);
+    EXPECT_FALSE(widget->findChild<QLabel*>("ReplayComparison")->isVisible());
+    EXPECT_EQ(model->columnCount(), 4);
+}
+
+TEST_F(ReplayTimelineTests, NoDifferencesAndNoComparablePairsHaveDistinctResults)
+{
+    MakeNet();
+    MultiplayerRecording other{"match", 30};
+    NetCheckpoint frame;
+    frame.players = {7};
+    ASSERT_EQ(other.Capture(0, world, frame), WorldRecordResult::Ok);
+    ASSERT_EQ(other.Capture(10, world, frame), WorldRecordResult::Ok);
+    const auto path = root / "server.saganet";
+    ASSERT_EQ(other.Save(path), WorldRecordResult::Ok);
+    Button("ReplayForward")->click();
+    ASSERT_TRUE(panel->CompareRecording(path, 100, 0));
+    EXPECT_EQ(tick->text().toUInt(), 101u);
+    EXPECT_TRUE(widget->findChild<QLabel*>("ReplayComparison")->text().contains("0 differences"));
+    EXPECT_EQ(table->model()->rowCount(), 0);
+    EXPECT_FALSE(panel->CompareRecording(path, 101, 0));
+    EXPECT_TRUE(widget->findChild<QLabel*>("ReplayStatus")->text().contains("No exact snapshot pairs"));
+    EXPECT_FALSE(widget->findChild<QLabel*>("ReplayComparison")->isVisible());
+    EXPECT_EQ(table->model()->rowCount(), 2);
+    EXPECT_EQ(tick->text().toUInt(), 101u);
+    EXPECT_FALSE(panel->CompareRecording(root / "client.saganet", 100, 100));
+    EXPECT_TRUE(widget->findChild<QLabel*>("ReplayStatus")->text().contains("one server"));
+    EXPECT_FALSE(panel->CompareRecording(root / "unavailable.saganet", 100, 100));
+    EXPECT_EQ(tick->text().toUInt(), 101u);
+}
+
+TEST_F(ReplayTimelineTests, ExportsThenChecksAgainstTheServerAndSeeksTheClientMismatch)
+{
+    MakeNet();
+    const auto test = root / "score.sagatest";
+    EXPECT_FALSE(panel->SaveTest(test));
+    MultiplayerRecording other{"match", 30};
+    NetCheckpoint frame;
+    frame.players = {7};
+    ASSERT_EQ(other.Capture(0, world, frame), WorldRecordResult::Ok);
+    frame.state = {{91, "Race", "score", 3}};
+    ASSERT_EQ(other.Capture(10, world, frame), WorldRecordResult::Ok);
+    const auto path = root / "server.saganet";
+    ASSERT_EQ(other.Save(path), WorldRecordResult::Ok);
+    ASSERT_TRUE(panel->CompareRecording(path, 100, 0));
+    ASSERT_TRUE(panel->SaveTest(test));
+    EXPECT_FALSE(panel->SaveTest(test));
+    ASSERT_TRUE(panel->OpenRecording(root / "client.saganet"));
+    EXPECT_FALSE(panel->SaveTest(root / "stale.sagatest"));
+    EXPECT_FALSE(panel->CheckTest(test));
+    EXPECT_EQ(tick->text().toUInt(), 110u);
+    auto* message = widget->findChild<QLabel*>("ReplayTestResult");
+    ASSERT_NE(message, nullptr);
+    EXPECT_TRUE(message->text().contains("Race.score"));
+    EXPECT_TRUE(message->text().contains("int 3"));
+    EXPECT_TRUE(message->text().contains("<missing>"));
+    ASSERT_TRUE(panel->OpenRecording(path));
+    EXPECT_FALSE(Button("ReplayTests")->isEnabled());
+    EXPECT_FALSE(panel->CheckTest(test));
+}
+
+TEST_F(ReplayTimelineTests, SingleSnapshotExportRejectsGapsAndPassesMatchingClient)
+{
+    MakeNet();
+    MultiplayerRecording other{"match", 30};
+    NetCheckpoint frame;
+    frame.players = {7};
+    ASSERT_EQ(other.Capture(0, world, frame), WorldRecordResult::Ok);
+    ASSERT_EQ(other.Capture(10, world, frame), WorldRecordResult::Ok);
+    ASSERT_EQ(other.Save(root / "server.saganet"), WorldRecordResult::Ok);
+    ASSERT_TRUE(panel->CompareRecording(root / "server.saganet", 100, 0));
+    const auto test = root / "tick.sagatest";
+    Button("ReplayForward")->click();
+    EXPECT_FALSE(panel->SaveTest(test, true));
+    EXPECT_FALSE(std::filesystem::exists(test));
+    Button("ReplayNext")->click();
+    ASSERT_TRUE(panel->SaveTest(test, true));
+    EXPECT_TRUE(panel->CheckTest(test));
+    EXPECT_TRUE(widget->findChild<QLabel*>("ReplayTestResult")->text().contains("PASS"));
+}
+
 TEST_F(ReplayTimelineTests, DockCanBeDestroyedBeforeThePanel)
 {
     MakeNet();

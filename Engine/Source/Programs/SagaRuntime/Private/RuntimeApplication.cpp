@@ -11,6 +11,8 @@
 #include <SagaEngine/ECS/StandardComponents.h>
 #include <SagaEngine/Replay/MultiplayerRecording.h>
 #include <SagaEngine/Replay/WorldPlayback.h>
+#include <SagaEngine/Replay/ReplayTest.h>
+#include <nlohmann/json.hpp>
 #include <SagaEngine/Resources/AssetRegistry.h>
 
 #include <SagaRuntime/RuntimeStartupDiagnostics.hpp>
@@ -270,6 +272,8 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
             commandLine.net.recording = argv[++i];
         else if (arg == "--replay-net" && i + 1 < argc)
             commandLine.netReplay = argv[++i];
+        else if (arg == "--check-replay-test" && i + 1 < argc)
+            commandLine.replayTest = argv[++i];
         else if (arg == "--net-tick" && i + 1 < argc)
             commandLine.netTick = static_cast<std::uint32_t>(ParseWholeNumber(argv[++i], "--net-tick", 0, UINT32_MAX));
         else if (arg == "--net-output-tag" && i + 1 < argc)
@@ -308,6 +312,7 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
                         "  --net-max-players <n> Players a server lets in, 1 to 64 (default 8)\n"
                         "  --record-net <path>   Capture this server or client to a new file\n"
                         "  --replay-net <path>   Inspect a trusted local multiplayer recording offline\n"
+                        "  --check-replay-test <case.sagatest>  Check --replay-net <client.saganet> offline\n"
                         "  --net-tick <tick>     Seek a multiplayer recording (default last tick)\n"
                         "  --net-output-tag <tag> Name this player's result and log files, like player-2\n"
                         "  --net-cost            Write what each object and behavior sends, once a second,\n"
@@ -317,6 +322,8 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
         }
     }
 
+    if (!commandLine.replayTest.empty() && (commandLine.netReplay.empty() || commandLine.netTick))
+        throw std::invalid_argument("--check-replay-test requires --replay-net and cannot use --net-tick.");
     if (commandLine.netTick && commandLine.netReplay.empty())
         throw std::invalid_argument("--net-tick requires --replay-net.");
     if (!commandLine.netReplay.empty() && (!commandLine.playEnvelope.empty() ||
@@ -337,7 +344,7 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
            argument == "--net-server" || argument == "--net-join" ||
            argument == "--player-name" || argument == "--net-max-players" ||
            argument == "--record-net" || argument == "--replay-net" ||
-           argument == "--net-tick" || argument == "--net-output-tag";
+           argument == "--check-replay-test" || argument == "--net-tick" || argument == "--net-output-tag";
 }
 
 [[nodiscard]] bool IsFlagOption(const std::string& argument) noexcept
@@ -376,6 +383,46 @@ SagaRuntimeApp::RuntimeCommandLine ParseArgs(int argc, char* argv[])
         }
     }
     return true;
+}
+
+// One machine-readable line alongside normal startup diagnostics.
+// CI can distinguish a failed assertion (1) from unusable evidence (2).
+int RunReplayTest(const std::filesystem::path& file, const std::filesystem::path& candidate)
+{
+    using namespace SagaEngine::Replay;
+    MultiplayerRecording client;
+    ReplayTestResult result;
+    if (client.Load(candidate) != WorldRecordResult::Ok)
+        result.status = ReplayTestStatus::InvalidClient;
+    else
+        result = CheckReplayTest(file, client);
+
+    const auto& report = result.comparison;
+    nlohmann::json output = {{"required", result.required}, {"paired", report.paired},
+                             {"differences", report.differences}};
+    int exitCode = 2;
+    switch (result.status)
+    {
+    case ReplayTestStatus::Passed: output["status"] = "passed"; exitCode = 0; break;
+    case ReplayTestStatus::Mismatch: output["status"] = "mismatch"; exitCode = 1; break;
+    case ReplayTestStatus::MissingCheckpoint:
+        output["status"] = "missing_checkpoint";
+        output["clientTick"] = *result.missingClientTick;
+        break;
+    case ReplayTestStatus::InvalidClient: output["status"] = "invalid_client"; break;
+    case ReplayTestStatus::InvalidTest: output["status"] = "invalid_test"; break;
+    }
+    if (!report.details.empty())
+    {
+        const auto& diff = report.details.front();
+        output["first"] = {{"serverTick", diff.tickA}, {"clientTick", diff.tickB},
+                           {"entity", diff.entity}, {"field", DifferenceFieldName(diff.field)},
+                           {"behavior", diff.behavior}, {"key", diff.key},
+                           {"expected", diff.valueA}, {"actual", diff.valueB}};
+    }
+    const auto json = output.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    std::printf("REPLAY_TEST %s\n", json.c_str());
+    return exitCode;
 }
 
 } // namespace
@@ -421,6 +468,12 @@ int RunRuntimeApplication(int argc, char* argv[])
     {
         using namespace SagaEngine::Replay;
         SagaEngine::ECS::EnsureStandardComponentsRegistered();
+        if (!commandLine.replayTest.empty())
+        {
+            const auto exitCode = RunReplayTest(commandLine.replayTest, commandLine.netReplay);
+            SagaEngine::Core::Log::Shutdown();
+            return exitCode;
+        }
         MultiplayerRecording tape;
         WorldPlayback playback;
         if (tape.Load(commandLine.netReplay) != WorldRecordResult::Ok ||

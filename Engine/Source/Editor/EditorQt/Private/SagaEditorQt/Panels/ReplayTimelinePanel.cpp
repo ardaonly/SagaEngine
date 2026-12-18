@@ -1,16 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Panels/ReplayTimelinePanel.h"
 #include "SagaEngine/Replay/ReplayPreview.h"
+#include "SagaEngine/Replay/ReplayComparison.h"
+#include "SagaEngine/Replay/ReplayTest.h"
 
 #include <QAbstractTableModel>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
+#include <QFormLayout>
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
@@ -29,6 +36,89 @@ namespace SagaEditor
 namespace
 {
 using namespace SagaEngine::Replay;
+
+std::filesystem::path FilePath(const QString& name)
+{
+#ifdef _WIN32
+    return std::filesystem::path(name.toStdWString());
+#else
+    return std::filesystem::path(name.toStdString());
+#endif
+}
+
+QString FileName(const std::filesystem::path& path)
+{
+    const auto name = path.filename().u8string();
+    return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
+}
+
+QString ComparisonError(ComparisonStatus status)
+{
+    switch (status)
+    {
+    case ComparisonStatus::Ok: return {};
+    case ComparisonStatus::DifferentGame: return QStringLiteral("Game identities differ.");
+    case ComparisonStatus::DifferentRate: return QStringLiteral("Tick rates differ.");
+    case ComparisonStatus::SameRole: return QStringLiteral("Choose one server and one client recording.");
+    case ComparisonStatus::InvalidAlignment: return QStringLiteral("Check the anchor ticks and tolerance.");
+    case ComparisonStatus::NoCommonSnapshots: return QStringLiteral("No exact snapshot pairs. Check the anchors.");
+    case ComparisonStatus::AmbiguousKey: return QStringLiteral("Duplicate ownership or shared state key.");
+    case ComparisonStatus::InvalidWorld: return QStringLiteral("Could not restore a recorded actor.");
+    default: return QStringLiteral("Two multiplayer recordings are required.");
+    }
+}
+
+QString DifferenceName(const ReplayDifference& diff)
+{
+    const auto prefix = QStringLiteral("#%1   ").arg(diff.entity);
+    if (diff.field == DifferenceField::Player)
+        return QStringLiteral("Player %1").arg(QString::fromStdString(diff.key));
+    if (diff.field == DifferenceField::SharedValue)
+        return prefix + QString::fromStdString(diff.behavior) + "." + QString::fromStdString(diff.key);
+    return prefix + QString::fromLatin1(DifferenceFieldName(diff.field));
+}
+
+std::optional<ReplayAlignment> ChooseAlignment(QWidget* parent, const WorldRecording& a, const WorldRecording& b)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QStringLiteral("Align replay clocks"));
+    auto* form = new QFormLayout(&dialog);
+    form->addRow(new QLabel(QStringLiteral(
+        "Enter the ticks of the same moment in both recordings.\n"
+        "Only exact snapshot pairs will be compared. Network delay can cause differences."), &dialog));
+    const auto addAnchor = [&](const QString& name, const WorldRecording& tape)
+    {
+        const auto first = *tape.TickAt(0);
+        auto* edit = new QLineEdit(QString::number(first), &dialog);
+        edit->setMaxLength(10);
+        form->addRow(QStringLiteral("%1   [%2 – %3]").arg(name).arg(first).arg(*tape.TickAt(tape.FrameCount() - 1)), edit);
+        return edit;
+    };
+    auto* first = addAnchor(QStringLiteral("A  Current"), a);
+    auto* second = addAnchor(QStringLiteral("B  Comparison"), b);
+    auto* tolerance = new QDoubleSpinBox(&dialog);
+    tolerance->setDecimals(7);
+    tolerance->setRange(0, 1000);
+    tolerance->setSingleStep(0.0001);
+    tolerance->setValue(0.0001);
+    form->addRow(QStringLiteral("Transform tolerance per component"), tolerance);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Compare"));
+    form->addRow(buttons);
+    const auto validate = [&]
+    {
+        bool okA = false, okB = false;
+        const auto x = first->text().toUInt(&okA), y = second->text().toUInt(&okB);
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(
+            okA && okB && a.CheckpointAtOrBefore(x) && b.CheckpointAtOrBefore(y));
+    };
+    QObject::connect(first, &QLineEdit::textChanged, &dialog, validate);
+    QObject::connect(second, &QLineEdit::textChanged, &dialog, validate);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return std::nullopt;
+    return ReplayAlignment{first->text().toUInt(), second->text().toUInt(), tolerance->value()};
+}
 
 QString EventName(NetEventKind kind)
 {
@@ -50,10 +140,19 @@ class TimelineRows final : public QAbstractTableModel
 public:
     explicit TimelineRows(ReplayPreview& preview) : preview_(preview) {}
 
-    void Reset(bool events)
+    enum Lane { Snapshots, Events, Differences };
+
+    void Reset(int lane)
     {
         beginResetModel();
-        events_ = events;
+        lane_ = lane;
+        endResetModel();
+    }
+
+    void SetReport(ReplayComparison report)
+    {
+        beginResetModel();
+        report_ = std::move(report);
         endResetModel();
     }
 
@@ -61,30 +160,51 @@ public:
     {
         if (row < 0 || row >= rowCount()) return false;
         const auto index = static_cast<std::size_t>(row);
-        if (events_) return preview_.SeekEvent(index);
+        if (lane_ == Differences)
+            return preview_.Player().Seek(report_.details[index].tickA) == PlaybackResult::Ok;
+        if (lane_ == Events) return preview_.SeekEvent(index);
         return preview_.Player().SeekCheckpoint(index) == PlaybackResult::Ok;
     }
 
     int rowCount(const QModelIndex& parent = {}) const override
     {
         if (parent.isValid()) return 0;
-        return static_cast<int>(events_ ? preview_.Events().size() : preview_.Player().Recording().FrameCount());
+        if (lane_ == Differences) return static_cast<int>(report_.details.size());
+        return static_cast<int>(lane_ == Events ? preview_.Events().size() : preview_.Player().Recording().FrameCount());
     }
-    int columnCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : 4; }
+    int columnCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : (lane_ == Differences ? 5 : 4); }
 
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override
     {
-        if (role != Qt::DisplayRole || orientation != Qt::Horizontal || section < 0 || section >= 4) return {};
+        if (role != Qt::DisplayRole || orientation != Qt::Horizontal || section < 0 || section >= columnCount()) return {};
+        if (lane_ == Differences)
+        {
+            if (section < 3) return QString::fromLatin1(section == 0 ? "Tick A" : section == 1 ? "Tick B" : "Object / field");
+            const bool serverA = preview_.Frame() && preview_.Frame()->localPlayer == 0;
+            if (section == 3) return serverA ? QStringLiteral("A   Server") : QStringLiteral("A   Client");
+            return serverA ? QStringLiteral("B   Client") : QStringLiteral("B   Server");
+        }
         static const char* const titles[] = {"Tick", "Time", "Entry", "Details"};
         return QString::fromLatin1(titles[section]);
     }
 
     QVariant data(const QModelIndex& index, int role) const override
     {
-        if (!index.isValid() || role != Qt::DisplayRole || index.row() >= rowCount()) return {};
+        if (!index.isValid() || index.row() >= rowCount()) return {};
         const auto row = static_cast<std::size_t>(index.row());
+        if (lane_ == Differences && (role == Qt::DisplayRole || role == Qt::ToolTipRole))
+        {
+            const auto& diff = report_.details[row];
+            if (index.column() == 0) return diff.tickA;
+            if (index.column() == 1) return diff.tickB;
+            const auto text = index.column() == 2 ? DifferenceName(diff)
+                : QString::fromStdString(index.column() == 3 ? diff.valueA : diff.valueB);
+            if (role == Qt::ToolTipRole) return QStringLiteral("<pre>") + text.toHtmlEscaped() + "</pre>";
+            return text;
+        }
+        if (role != Qt::DisplayRole) return {};
         const auto& tape = preview_.Player().Recording();
-        const auto* event = events_ ? &preview_.Events()[row] : nullptr;
+        const auto* event = lane_ == Events ? &preview_.Events()[row] : nullptr;
         const auto tick = event ? event->tick : *tape.TickAt(row);
         switch (index.column())
         {
@@ -116,7 +236,8 @@ public:
 
 private:
     ReplayPreview& preview_;
-    bool events_ = false;
+    int lane_ = Snapshots;
+    ReplayComparison report_;
 };
 
 // Absolute uint32 ticks include values above the signed QSlider range.
@@ -144,12 +265,19 @@ public:
         for (const auto& event : preview.Events()) Mark(events_, event.tick);
     }
 
+    void SetDifferences(const ReplayComparison& report)
+    {
+        differences_.clear();
+        for (const auto& diff : report.details) Mark(differences_, diff.tickA);
+        update();
+    }
+
     void SetTick(std::uint32_t tick) { tick_ = tick; update(); }
     std::function<void(std::uint32_t)> seek;
 
 private:
     std::uint32_t first_ = 0, last_ = 0, tick_ = 0;
-    std::vector<double> snapshots_, events_;
+    std::vector<double> snapshots_, events_, differences_;
     static constexpr int margin = 8;
     int Span() const { return std::max(1, width() - margin * 2); }
     double Position(std::uint32_t tick) const
@@ -209,6 +337,8 @@ private:
             const int x = margin + qRound(Span() * u);
             paint.drawLine(x, mid - 10, x, mid - 4);
         }
+        for (double u : differences_)
+            paint.fillRect(margin + qRound(Span() * u) - 3, mid + 12, 7, 5, QColor(232, 84, 81));
         paint.fillRect(cursor - 1, 2, 3, height() - 4, accent);
         paint.fillRect(cursor - 4, 2, 9, 5, accent);
         if (hasFocus()) { paint.setPen(accent); paint.drawRect(rect().adjusted(0, 0, -1, -1)); }
@@ -239,11 +369,47 @@ public:
             const auto name = QFileDialog::getOpenFileName(this, QStringLiteral("Open trusted recording"), {},
                 QStringLiteral("Saga recordings (*.sagaworld *.saganet)"));
             if (name.isEmpty()) return;
-#ifdef _WIN32
-            Open(std::filesystem::path(name.toStdWString()));
-#else
-            Open(std::filesystem::path(name.toStdString()));
-#endif
+            Open(FilePath(name));
+        });
+        compare_->setObjectName(QStringLiteral("ReplayCompare"));
+        compare_->setToolTip(QStringLiteral("Compare a trusted server and client recording of the same session"));
+        compare_->setEnabled(false);
+        header->insertWidget(1, compare_);
+        comparison_->setObjectName(QStringLiteral("ReplayComparison"));
+        comparison_->setTextFormat(Qt::PlainText);
+        comparison_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        comparison_->hide();
+        layout->addWidget(comparison_);
+        testMessage_->setObjectName(QStringLiteral("ReplayTestResult"));
+        testMessage_->setTextFormat(Qt::PlainText);
+        testMessage_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        testMessage_->hide();
+        layout->addWidget(testMessage_);
+        tests_->setObjectName(QStringLiteral("ReplayTests"));
+        tests_->setToolTip(QStringLiteral("Export server expectations after Compare, or check a client recording"));
+        header->insertWidget(2, tests_);
+        auto* menu = new QMenu(tests_);
+        tests_->setMenu(menu);
+        all_ = menu->addAction(QStringLiteral("Export all paired snapshots…"));
+        single_ = menu->addAction(QStringLiteral("Export current pair…"));
+        menu->addSeparator();
+        check_ = menu->addAction(QStringLiteral("Check client against test…"));
+        connect(menu, &QMenu::aboutToShow, this, [this] { Pause(); });
+        connect(all_, &QAction::triggered, this, [this] { ChooseTestFile(false); });
+        connect(single_, &QAction::triggered, this, [this] { ChooseTestFile(true); });
+        connect(check_, &QAction::triggered, this, [this]
+        {
+            const auto name = QFileDialog::getOpenFileName(this, QStringLiteral("Check trusted replay test"), {},
+                QStringLiteral("Saga replay tests (*.sagatest)"));
+            if (!name.isEmpty()) CheckTest(FilePath(name));
+        });
+        UpdateTests();
+        connect(compare_, &QPushButton::clicked, this, [this]
+        {
+            Pause();
+            const auto name = QFileDialog::getOpenFileName(this, QStringLiteral("Compare trusted recording"), {},
+                QStringLiteral("Multiplayer recordings (*.saganet)"));
+            if (!name.isEmpty()) Compare(FilePath(name), std::nullopt);
         });
 
         layout->addWidget(controls_);
@@ -313,7 +479,7 @@ public:
         header->addWidget(lane_);
         lane_->setObjectName(QStringLiteral("ReplayLane"));
         lane_->addItems({QStringLiteral("Snapshots"), QStringLiteral("Network events")});
-        connect(lane_, &QComboBox::currentIndexChanged, this, [this](int i) { rows_.Reset(i == 1); });
+        connect(lane_, &QComboBox::currentIndexChanged, this, [this](int i) { SelectLane(i); });
         controls_->setEnabled(false);
         ruler_->setEnabled(false);
         lane_->setEnabled(false);
@@ -342,8 +508,7 @@ public:
             status_->setText(preview_.Player().Tick() ? reason + QStringLiteral(". Still viewing ") + source_ : reason);
             return false;
         }
-        const auto file = path.filename().u8string();
-        source_ = QString::fromUtf8(file.data(), static_cast<qsizetype>(file.size()));
+        source_ = FileName(path);
         if (const auto* frame = preview_.Frame())
             source_ += frame->localPlayer ? QStringLiteral("   /   Client %1").arg(frame->localPlayer)
                                           : QStringLiteral("   /   Server");
@@ -356,14 +521,116 @@ public:
         ruler_->setEnabled(true);
         controls_->setEnabled(true);
         speed_->setCurrentIndex(2);
-        const bool events = !preview_.Events().empty();
-        lane_->setEnabled(events);
-        const QSignalBlocker block(lane_);
-        lane_->setCurrentIndex(events ? 1 : 0);
-        rows_.Reset(events);
-        table_->scrollToTop();
+        compare_->setEnabled(preview_.Network() != nullptr);
+        ClearComparison();
         Refresh();
         return true;
+    }
+
+    bool Compare(const std::filesystem::path& path, std::optional<ReplayAlignment> alignment)
+    {
+        Pause();
+        const auto* current = preview_.Network();
+        if (!current) return false;
+        MultiplayerRecording other;
+        if (other.Load(path) != WorldRecordResult::Ok)
+        {
+            ClearComparison();
+            status_->setText(QStringLiteral("Cannot read comparison file. Still viewing ") + source_);
+            return false;
+        }
+        if (!alignment) alignment = ChooseAlignment(this, current->Worlds(), other.Worlds());
+        if (!alignment) return false;
+
+        auto report = CompareRecordings(*current, other, *alignment);
+        if (report.status != ComparisonStatus::Ok)
+        {
+            ClearComparison();
+            status_->setText(ComparisonError(report.status) + QStringLiteral("   /   ") + source_);
+            return false;
+        }
+
+        const auto count = report.details.size();
+        const auto first = count ? report.details.front().tickA : *preview_.Player().Tick();
+        auto line = QStringLiteral("%1 paired    |    skipped A %2, B %3    |    %4 differences")
+            .arg(report.paired).arg(report.skippedA).arg(report.skippedB).arg(report.differences);
+        if (count) line += QStringLiteral("    |    first at A %1, B %2").arg(first).arg(report.details.front().tickB);
+        line += QStringLiteral("    |    B  ") + FileName(path);
+        if (count < report.differences) line += QStringLiteral("    |    showing first %1").arg(count);
+        comparison_->setText(line);
+        comparison_->setToolTip(QStringLiteral("<pre>") + line.toHtmlEscaped() +
+            QStringLiteral("\n%4 differing snapshots. Anchors A %1, B %2. Transform tolerance %3.\n"
+                           "A difference may reflect latency or misalignment. Red marks indicate listed differences.</pre>")
+                .arg(alignment->tickA).arg(alignment->tickB).arg(alignment->transformTolerance)
+                .arg(report.differingSnapshots));
+        other_ = std::move(other);
+        alignment_ = *alignment;
+        testMessage_->hide();
+        UpdateTests();
+        comparison_->show();
+        status_->setText(source_);
+        ruler_->SetDifferences(report);
+        rows_.SetReport(std::move(report));
+        const QSignalBlocker block(lane_);
+        if (lane_->count() == TimelineRows::Differences) lane_->addItem(QStringLiteral("Differences"));
+        lane_->setEnabled(true);
+        lane_->setCurrentIndex(TimelineRows::Differences);
+        SelectLane(TimelineRows::Differences);
+        if (count)
+        {
+            table_->selectRow(0);
+            Seek(first);
+        }
+        return true;
+    }
+
+    bool SaveTest(const std::filesystem::path& path, bool currentTickOnly)
+    {
+        Pause();
+        if (!other_) return false;
+        const auto tick = currentTickOnly ? preview_.Player().Tick() : std::nullopt;
+        const auto result = ExportReplayTest(path, *preview_.Network(), *other_, alignment_, tick);
+        if (result == WorldRecordResult::Ok)
+            TestMessage(QStringLiteral("Saved server expectations to %1").arg(FileName(path)));
+        else if (result == WorldRecordResult::Empty)
+            TestMessage(QStringLiteral("Choose an exact snapshot shared by both recordings."));
+        else
+            TestMessage(QStringLiteral("Could not save the test. Choose a new writable file. Existing files are preserved."));
+        return result == WorldRecordResult::Ok;
+    }
+
+    bool CheckTest(const std::filesystem::path& path)
+    {
+        Pause();
+        if (!preview_.Frame() || !preview_.Frame()->localPlayer) return false;
+        const auto result = CheckReplayTest(path, *preview_.Network());
+        const auto name = FileName(path);
+        switch (result.status)
+        {
+        case ReplayTestStatus::Passed:
+            TestMessage(QStringLiteral("PASS    %1 snapshots    /    ").arg(result.required) + name);
+            return true;
+        case ReplayTestStatus::Mismatch:
+        {
+            const auto& diff = result.comparison.details.front();
+            Seek(diff.tickB);
+            TestMessage(QStringLiteral("FAIL    %1 differences    /    client tick %2    /    ")
+                .arg(result.comparison.differences).arg(diff.tickB) + DifferenceName(diff)
+                + QStringLiteral("    /    expected ") + QString::fromStdString(diff.valueA)
+                + QStringLiteral("    /    actual ") + QString::fromStdString(diff.valueB));
+            break;
+        }
+        case ReplayTestStatus::MissingCheckpoint:
+            TestMessage(QStringLiteral("INCOMPLETE    Missing client snapshot %1").arg(*result.missingClientTick));
+            break;
+        case ReplayTestStatus::InvalidClient:
+            TestMessage(QStringLiteral("Incompatible client. Check game, tick rate and recording data."));
+            break;
+        case ReplayTestStatus::InvalidTest:
+            TestMessage(QStringLiteral("Cannot read this replay test. Check the file and engine version."));
+            break;
+        }
+        return false;
     }
 
     void Pause()
@@ -383,7 +650,14 @@ protected:
 private:
     ReplayPreview preview_;
     TimelineRows rows_{preview_};
+    std::optional<MultiplayerRecording> other_;
+    ReplayAlignment alignment_{};
+    QPushButton* tests_ = new QPushButton(QStringLiteral("Tests"), this);
+    QAction *all_, *single_, *check_;
+    QLabel* testMessage_ = new QLabel(this);
     QLabel* status_ = new QLabel(this);
+    QPushButton* compare_ = new QPushButton(QStringLiteral("Compare…"), this);
+    QLabel* comparison_ = new QLabel(this);
     QWidget* controls_ = new QWidget(this);
     QComboBox* speed_ = new QComboBox(controls_);
     QLineEdit* tick_ = new QLineEdit(controls_);
@@ -395,6 +669,58 @@ private:
     QString source_;
     QTimer timer_;
     QElapsedTimer clock_;
+
+    void TestMessage(const QString& text)
+    {
+        testMessage_->setText(text);
+        testMessage_->setToolTip(QStringLiteral("<pre>") + text.toHtmlEscaped() + "</pre>");
+        testMessage_->show();
+    }
+
+    void ChooseTestFile(bool currentTickOnly)
+    {
+        auto name = QFileDialog::getSaveFileName(this, QStringLiteral("Save new replay test"), {},
+            QStringLiteral("Saga replay tests (*.sagatest)"), nullptr, QFileDialog::DontConfirmOverwrite);
+        if (name.isEmpty()) return;
+        if (!name.endsWith(QStringLiteral(".sagatest"), Qt::CaseInsensitive)) name += QStringLiteral(".sagatest");
+        SaveTest(FilePath(name), currentTickOnly);
+    }
+
+    void UpdateTests()
+    {
+        const auto* frame = preview_.Frame();
+        all_->setEnabled(other_.has_value());
+        single_->setEnabled(other_.has_value());
+        check_->setEnabled(frame && frame->localPlayer);
+        tests_->setEnabled(all_->isEnabled() || check_->isEnabled());
+    }
+
+    void SelectLane(int lane)
+    {
+        rows_.Reset(lane);
+        const bool diff = lane == TimelineRows::Differences;
+        table_->setColumnWidth(0, 100);
+        table_->setColumnWidth(1, 100);
+        table_->setColumnWidth(2, diff ? 215 : 145);
+        if (diff) table_->setColumnWidth(3, 180);
+        table_->scrollToTop();
+    }
+
+    void ClearComparison()
+    {
+        other_.reset();
+        testMessage_->hide();
+        UpdateTests();
+        const QSignalBlocker block(lane_);
+        const bool events = !preview_.Events().empty();
+        lane_->setEnabled(events);
+        lane_->setCurrentIndex(events ? TimelineRows::Events : TimelineRows::Snapshots);
+        SelectLane(lane_->currentIndex());
+        if (lane_->count() > TimelineRows::Differences) lane_->removeItem(TimelineRows::Differences);
+        rows_.SetReport({});
+        ruler_->SetDifferences({});
+        comparison_->hide();
+    }
 
     void FailedSeek()
     {
@@ -476,5 +802,21 @@ void ReplayTimelinePanel::OnShutdown() { if (impl_->widget) impl_->widget->Pause
 bool ReplayTimelinePanel::OpenRecording(const std::filesystem::path& path)
 {
     return impl_->widget && impl_->widget->Open(path);
+}
+
+bool ReplayTimelinePanel::CompareRecording(const std::filesystem::path& other, std::uint32_t currentTick,
+                                           std::uint32_t otherTick, double tolerance)
+{
+    return impl_->widget && impl_->widget->Compare(other, ReplayAlignment{currentTick, otherTick, tolerance});
+}
+
+bool ReplayTimelinePanel::SaveTest(const std::filesystem::path& path, bool currentTickOnly)
+{
+    return impl_->widget && impl_->widget->SaveTest(path, currentTickOnly);
+}
+
+bool ReplayTimelinePanel::CheckTest(const std::filesystem::path& path)
+{
+    return impl_->widget && impl_->widget->CheckTest(path);
 }
 } // namespace SagaEditor
