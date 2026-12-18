@@ -21,6 +21,10 @@
 #include <QCompleter>
 #include <QAction>
 #include <QComboBox>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 #include <QMenu>
 #include <QTabBar>
 #include <QDockWidget>
@@ -47,6 +51,9 @@
 #include <QWidget>
 
 #include <atomic>
+#include <filesystem>
+#include <map>
+#include <system_error>
 
 namespace SagaEditor
 {
@@ -202,6 +209,71 @@ public:
         return transaction.ReplaceText(std::move(text));
     }
 };
+
+[[nodiscard]] QString PathText(const std::filesystem::path& path)
+{
+    return QString::fromStdU16String(path.u16string());
+}
+
+/// Where the places of a script's block stacks are kept:
+/// .saga/shared/blocks/<script path in the project>.layout.json, shared with
+/// everyone who opens the project. Empty for a script outside the project.
+[[nodiscard]] std::filesystem::path BlocksLayoutPath(
+    const EditorDocumentWorkspace* workspace, const std::filesystem::path& script)
+{
+    if (!workspace || !workspace->Project() || workspace->Project()->rootPath.empty() || script.empty())
+        return {};
+    const std::filesystem::path root(workspace->Project()->rootPath);
+    std::error_code error;
+    const auto relative = std::filesystem::relative(script, root, error);
+    if (error || relative.empty() || *relative.begin() == "..") return {};
+    auto path = root / ".saga" / "shared" / "blocks" / relative;
+    path += ".layout.json";
+    return path;
+}
+
+[[nodiscard]] std::map<std::string, QPoint> LoadStackPositions(const std::filesystem::path& path)
+{
+    std::map<std::string, QPoint> positions;
+    if (path.empty()) return positions;
+    QFile file(PathText(path));
+    if (!file.open(QIODevice::ReadOnly)) return positions;
+    const auto document = QJsonDocument::fromJson(file.readAll());
+    const auto root = document.object();
+    if (root.value(QStringLiteral("schemaVersion")).toInt() != 1) return positions;
+    const auto stacks = root.value(QStringLiteral("stacks")).toObject();
+    for (auto stack = stacks.begin(); stack != stacks.end(); ++stack)
+    {
+        const auto place = stack.value().toObject();
+        if (!place.value(QStringLiteral("x")).isDouble() || !place.value(QStringLiteral("y")).isDouble()) continue;
+        positions[stack.key().toStdString()] = QPoint(
+            std::max(0, place.value(QStringLiteral("x")).toInt()), std::max(0, place.value(QStringLiteral("y")).toInt()));
+    }
+    return positions;
+}
+
+void SaveStackPositions(const std::filesystem::path& path, const std::map<std::string, QPoint>& positions)
+{
+    if (path.empty()) return;
+    std::error_code error;
+    if (positions.empty())
+    {
+        // Tidied up: nothing is pinned, so the file is not needed.
+        std::filesystem::remove(path, error);
+        return;
+    }
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error) return;
+    QJsonObject stacks;
+    for (const auto& [id, place] : positions)
+        stacks.insert(QString::fromStdString(id),
+            QJsonObject{{QStringLiteral("x"), place.x()}, {QStringLiteral("y"), place.y()}});
+    const QJsonObject root{{QStringLiteral("schemaVersion"), 1}, {QStringLiteral("stacks"), stacks}};
+    QSaveFile file(PathText(path));
+    if (!file.open(QIODevice::WriteOnly)) return;
+    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    (void)file.commit();
+}
 }
 
 struct CodeBoxPanel::Impl
@@ -235,6 +307,8 @@ struct CodeBoxPanel::Impl
     std::string presentedView;
     ReadOnlyBlocksWidget* blocks = nullptr;
     BehaviorBlocksCanvas* blockCanvas = nullptr;
+    /// The file that keeps where this script's block stacks sit on the canvas.
+    std::filesystem::path blocksLayoutPath;
     std::uint32_t pendingBlockLine = 0;
     std::unique_ptr<BehaviorBlocksController> blocksController;
     QFutureWatcher<BehaviorBlocksProjection>* blocksWatcher = nullptr;
@@ -345,6 +419,8 @@ struct CodeBoxPanel::Impl
             QApplication::restoreOverrideCursor();
             return failure;
         });
+        blockCanvas->SetStackPositionsChanged([this](const std::map<std::string, QPoint>& positions)
+        { SaveStackPositions(blocksLayoutPath, positions); });
         blockCanvas->SetLineActivated([this](std::uint32_t line)
         {
             if (line == 0) return;
@@ -501,6 +577,14 @@ struct CodeBoxPanel::Impl
                 (!result.Succeeded() || result.sourceHash == HashDocumentBytes(document->Text()));
             if (current)
             {
+                const auto layoutPath =
+                    BlocksLayoutPath(workspace, document->Snapshot().canonicalSourcePath);
+                if (layoutPath != blocksLayoutPath)
+                {
+                    // Another script: its stacks go back where they were left.
+                    blocksLayoutPath = layoutPath;
+                    blockCanvas->SetStackPositions(LoadStackPositions(layoutPath));
+                }
                 blockCanvas->SetSource(QString::fromStdString(
                     document->Snapshot().canonicalSourcePath.filename().generic_string()),
                     QString::fromStdString(document->Text()));

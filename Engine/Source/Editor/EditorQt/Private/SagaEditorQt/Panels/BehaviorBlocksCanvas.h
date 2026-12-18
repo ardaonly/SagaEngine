@@ -4,16 +4,19 @@
 
 #include "SagaEditor/VisualBlocks/BehaviorBlocksController.h"
 
+#include <QPoint>
 #include <QWidget>
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
 
 class QComboBox;
 class QHBoxLayout;
+class QLayout;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -96,12 +99,22 @@ public:
     /// Shows only palette blocks whose words, description or C# contain `text`.
     void SetPaletteFilter(const QString& text);
 
+    /// Where the creator dragged each event's stack of blocks on the canvas,
+    /// by event id. Events without a place stay in the column on the left.
+    /// The next Present shows them; call it before Present when a file opens.
+    void SetStackPositions(std::map<std::string, QPoint> positions);
+    [[nodiscard]] const std::map<std::string, QPoint>& StackPositions() const noexcept { return positions_; }
+    /// Called after the creator drags a stack to a new place or tidies the canvas.
+    void SetStackPositionsChanged(std::function<void(const std::map<std::string, QPoint>&)> callback);
+    /// Puts every stack back in the column on the left.
+    void TidyUp();
+
 private:
     void Rebuild();
     void ApplyChrome();
     void BuildChips();
     void BuildPalette();
-    void BuildVariables(const BehaviorBlocksType& type, QVBoxLayout* layout);
+    void BuildVariables(const BehaviorBlocksType& type, QLayout* layout);
     QWidget* BuildEvent(const BehaviorBlockEvent& event);
     QWidget* BuildBlock(const BehaviorBlock& block);
     QWidget* BuildBody(const BehaviorBlock& block, const BehaviorBlockBody& body, QWidget* parent);
@@ -144,7 +157,9 @@ private:
     QVBoxLayout* paletteLayout_ = nullptr;
     QScrollArea* eventsScroll_ = nullptr;
     QWidget* events_ = nullptr;
-    QVBoxLayout* eventsLayout_ = nullptr;
+    QLayout* eventsLayout_ = nullptr;
+    std::map<std::string, QPoint> positions_;
+    std::function<void(const std::map<std::string, QPoint>&)> positionsChanged_;
     QWidget* footer_ = nullptr;
     QSplitter* split_ = nullptr;
     QLabel* footerTitle_ = nullptr;

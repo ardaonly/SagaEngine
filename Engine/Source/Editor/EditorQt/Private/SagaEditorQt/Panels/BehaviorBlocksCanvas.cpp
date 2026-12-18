@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QCompleter>
 #include <QDrag>
 #include <QDragEnterEvent>
@@ -16,6 +17,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -45,6 +47,7 @@
 #include <memory>
 #include <optional>
 #include <tuple>
+#include <vector>
 
 namespace SagaEditor
 {
@@ -443,6 +446,16 @@ public:
     /// Told when the pointer comes onto the block (true) or leaves it.
     std::function<void(bool)> hovered;
 
+    /// Lets the creator drag this block to move what it heads around the
+    /// canvas: `moved` gets how far the pointer went since the last call,
+    /// `finished` is called once the button is let go.
+    void EnableMoving(std::function<void(QPoint)> moved, std::function<void()> finished)
+    {
+        moved_ = std::move(moved);
+        moveFinished_ = std::move(finished);
+        setCursor(Qt::OpenHandCursor);
+    }
+
 protected:
     void paintEvent(QPaintEvent*) override { PaintBlock(*this, look_, accent_); }
     void enterEvent(QEnterEvent* event) override
@@ -460,12 +473,28 @@ protected:
         if (event->button() == Qt::LeftButton)
         {
             pressed_ = event->position().toPoint();
+            lastGlobal_ = event->globalPosition().toPoint();
             dragged_ = false;
         }
         QFrame::mousePressEvent(event);
     }
     void mouseMoveEvent(QMouseEvent* event) override
     {
+        if (dragId_.isEmpty() && moved_ && (event->buttons() & Qt::LeftButton) &&
+            (moving_ ||
+                (event->position().toPoint() - pressed_).manhattanLength() >= QApplication::startDragDistance()))
+        {
+            // Global positions: the block moves with the pointer, so its own
+            // coordinates would shift under it.
+            if (!moving_) setCursor(Qt::ClosedHandCursor);
+            moving_ = true;
+            dragged_ = true;
+            const auto global = event->globalPosition().toPoint();
+            const auto delta = global - lastGlobal_;
+            lastGlobal_ = global;
+            if (!delta.isNull()) moved_(delta);
+            return;
+        }
         if (dragId_.isEmpty() || !(event->buttons() & Qt::LeftButton) ||
             (event->position().toPoint() - pressed_).manhattanLength() < QApplication::startDragDistance())
             return QFrame::mouseMoveEvent(event);
@@ -474,6 +503,12 @@ protected:
     }
     void mouseReleaseEvent(QMouseEvent* event) override
     {
+        if (event->button() == Qt::LeftButton && moving_)
+        {
+            moving_ = false;
+            setCursor(Qt::OpenHandCursor);
+            if (moveFinished_) moveFinished_();
+        }
         if (event->button() == Qt::LeftButton && !dragged_ && clicked) clicked();
         QFrame::mouseReleaseEvent(event);
     }
@@ -507,7 +542,11 @@ private:
     QString dragId_;
     DropHandler drop_;
     QPoint pressed_;
+    QPoint lastGlobal_;
     bool dragged_ = false;
+    bool moving_ = false;
+    std::function<void(QPoint)> moved_;
+    std::function<void()> moveFinished_;
 };
 
 /// A palette block: click to add it, or drag it onto the canvas.
@@ -618,8 +657,18 @@ public:
         update();
     }
     std::function<void()> clicked;
+    /// Puts every stack back in the column; offered on a right-click.
+    std::function<void()> tidyUp;
 
 protected:
+    void contextMenuEvent(QContextMenuEvent* event) override
+    {
+        if (!tidyUp) return;
+        QMenu menu(this);
+        auto* tidy = menu.addAction(QStringLiteral("Tidy up blocks"));
+        tidy->setObjectName(QStringLiteral("saga.blocks.tidy-up"));
+        if (menu.exec(event->globalPos()) == tidy) QTimer::singleShot(0, this, tidyUp);
+    }
     void paintEvent(QPaintEvent* event) override
     {
         QPainter painter(this);
@@ -642,6 +691,81 @@ protected:
 private:
     QColor fill_ = Qt::white;
     QColor dots_;
+};
+
+/// The property that pins a stack to a place on the canvas (a QPoint in
+/// canvas coordinates). A widget without it flows down the left column.
+constexpr const char* kFreePosition = "sagaFreePos";
+
+/// Lays the canvas out the way Scratch does: a stack the creator dragged
+/// stays where it was let go, and everything else flows down the column on
+/// the left, one under the other.
+class FreeStackLayout final : public QLayout
+{
+public:
+    explicit FreeStackLayout(QWidget* parent) : QLayout(parent) {}
+    ~FreeStackLayout() override
+    {
+        while (auto* item = FreeStackLayout::takeAt(0)) delete item;
+    }
+
+    void addItem(QLayoutItem* item) override { items_.push_back(item); }
+    [[nodiscard]] int count() const override { return static_cast<int>(items_.size()); }
+    [[nodiscard]] QLayoutItem* itemAt(int index) const override
+    {
+        return index >= 0 && index < count() ? items_[static_cast<std::size_t>(index)] : nullptr;
+    }
+    QLayoutItem* takeAt(int index) override
+    {
+        if (index < 0 || index >= count()) return nullptr;
+        auto* item = items_[static_cast<std::size_t>(index)];
+        items_.erase(items_.begin() + index);
+        return item;
+    }
+    [[nodiscard]] Qt::Orientations expandingDirections() const override { return {}; }
+    [[nodiscard]] QSize sizeHint() const override { return Arrange(QPoint(0, 0), false); }
+    [[nodiscard]] QSize minimumSize() const override { return sizeHint(); }
+    void setGeometry(const QRect& rect) override
+    {
+        QLayout::setGeometry(rect);
+        (void)Arrange(rect.topLeft(), true);
+    }
+
+private:
+    /// Places the items (when `apply`) and returns the size that holds them all.
+    QSize Arrange(QPoint origin, bool apply) const
+    {
+        const auto margins = contentsMargins();
+        int y = margins.top();
+        int right = 0;
+        int bottom = 0;
+        bool first = true;
+        for (auto* item : items_)
+        {
+            if (item->isEmpty()) continue;
+            const auto size = item->sizeHint();
+            QPoint place;
+            const auto* widget = item->widget();
+            const auto pinned = widget ? widget->property(kFreePosition) : QVariant();
+            if (pinned.isValid())
+            {
+                place = pinned.toPoint();
+            }
+            else
+            {
+                if (!first) y += spacing();
+                first = false;
+                place = QPoint(margins.left(), y);
+                y += size.height();
+            }
+            if (apply) item->setGeometry(QRect(origin + place, size));
+            right = std::max(right, place.x() + size.width());
+            bottom = std::max(bottom, place.y() + size.height());
+        }
+        return {right + margins.right(), bottom + margins.bottom()};
+    }
+
+    std::vector<QLayoutItem*> items_;
 };
 
 void ClearLayout(QLayout* layout)
@@ -919,12 +1043,12 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     eventsScroll_->setFrameShape(QFrame::NoFrame);
     auto* canvas = new DotCanvas(eventsScroll_);
     canvas->clicked = [this] { Select({}); };
+    canvas->tidyUp = [this] { TidyUp(); };
     events_ = canvas;
     events_->setObjectName(QStringLiteral("SagaBlocksEvents"));
-    eventsLayout_ = new QVBoxLayout(events_);
+    eventsLayout_ = new FreeStackLayout(events_);
     eventsLayout_->setContentsMargins(22, 22, 22, 22);
     eventsLayout_->setSpacing(18);
-    eventsLayout_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     eventsScroll_->setWidget(events_);
     paletteColumnLayout->addWidget(paletteScroll_, 1);
     bodyLayout->addWidget(paletteColumn);
@@ -1098,13 +1222,19 @@ void BehaviorBlocksCanvas::Select(const std::string& blockId)
         for (auto* frame : events_->findChildren<QFrame*>())
             if (frame->property("blockId").toString() == id && frame->isVisible())
             {
-                // Only up or down: the blocks keep their left edge in view.
+                const auto corner = frame->mapTo(events_, QPoint(0, 0));
                 auto* bar = eventsScroll_->verticalScrollBar();
-                const int top = frame->mapTo(events_, QPoint(0, 0)).y();
+                const int top = corner.y();
                 const int room = eventsScroll_->viewport()->height();
                 if (top < bar->value()) bar->setValue(top - 24);
                 else if (top + frame->height() > bar->value() + room)
                     bar->setValue(std::min(top - 24, top + frame->height() - room + 24));
+                // Sideways only for a stack dragged out of view; its left edge comes first.
+                auto* across = eventsScroll_->horizontalScrollBar();
+                const int left = corner.x();
+                const int width = eventsScroll_->viewport()->width();
+                if (left < across->value() || left + 120 > across->value() + width)
+                    across->setValue(std::max(0, left - 24));
                 return;
             }
     });
@@ -1257,6 +1387,26 @@ void BehaviorBlocksCanvas::EditNote(const std::string& blockId, const std::strin
     if (!accepted || text.toStdString() == current) return;
     QTimer::singleShot(0, this, [this, blockId, value = text.toStdString()]
     { (void)Apply({.kind = "setNote", .blockId = blockId, .value = value}); });
+}
+
+void BehaviorBlocksCanvas::SetStackPositions(std::map<std::string, QPoint> positions)
+{
+    // Shown by the next Present, which rebuilds the canvas anyway.
+    positions_ = std::move(positions);
+}
+
+void BehaviorBlocksCanvas::SetStackPositionsChanged(
+    std::function<void(const std::map<std::string, QPoint>&)> callback)
+{
+    positionsChanged_ = std::move(callback);
+}
+
+void BehaviorBlocksCanvas::TidyUp()
+{
+    if (positions_.empty()) return;
+    positions_.clear();
+    Rebuild();
+    if (positionsChanged_) positionsChanged_(positions_);
 }
 
 void BehaviorBlocksCanvas::SetPaletteFilter(const QString& text)
@@ -1827,7 +1977,7 @@ void BehaviorBlocksCanvas::SetDepth(BlockDepth depth)
     Rebuild();
 }
 
-void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QVBoxLayout* layout)
+void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QLayout* layout)
 {
     const auto chrome = ChromeFor(theme_);
     auto* section = new QWidget(events_);
@@ -1941,12 +2091,13 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QVBoxL
     QObject::connect(name, &QLineEdit::returnPressed, this, submit);
     sectionLayout->addWidget(make, 0, Qt::AlignLeft);
     sectionLayout->addWidget(form, 0, Qt::AlignLeft);
-    layout->addWidget(section, 0, Qt::AlignLeft);
+    layout->addWidget(section);
 }
 
 void BehaviorBlocksCanvas::Rebuild()
 {
     const int scroll = eventsScroll_->verticalScrollBar()->value();
+    const int across = eventsScroll_->horizontalScrollBar()->value();
     ApplyChrome();
     BuildChips();
     BuildPalette();
@@ -1961,7 +2112,7 @@ void BehaviorBlocksCanvas::Rebuild()
         title->setFont(SansFont(18, 700));
         eventsLayout_->addWidget(title);
         BuildVariables(type, eventsLayout_);
-        for (const auto& event : type.events) eventsLayout_->addWidget(BuildEvent(event), 0, Qt::AlignLeft);
+        for (const auto& event : type.events) eventsLayout_->addWidget(BuildEvent(event));
         if (!type.missingEvents.empty())
         {
             auto* add = new QToolButton(events_);
@@ -1984,7 +2135,7 @@ void BehaviorBlocksCanvas::Rebuild()
                 });
             }
             add->setMenu(menu);
-            eventsLayout_->addWidget(add, 0, Qt::AlignLeft);
+            eventsLayout_->addWidget(add);
         }
         auto* function = new QToolButton(events_);
         function->setObjectName(QStringLiteral("SagaBlocksTextButton"));
@@ -2002,7 +2153,7 @@ void BehaviorBlocksCanvas::Rebuild()
             QTimer::singleShot(0, this, [this, name, text]
             { (void)Apply({.kind = "addFunction", .typeName = name, .name = text.toStdString()}); });
         });
-        eventsLayout_->addWidget(function, 0, Qt::AlignLeft);
+        eventsLayout_->addWidget(function);
     }
     (void)chrome;
     if (!selected_.empty() && !FindBehaviorBlock(projection_, selected_))
@@ -2017,7 +2168,11 @@ void BehaviorBlocksCanvas::Rebuild()
     }
     hovered_.clear();
     ShowSelection();
-    QTimer::singleShot(0, this, [this, scroll] { eventsScroll_->verticalScrollBar()->setValue(scroll); });
+    QTimer::singleShot(0, this, [this, scroll, across]
+    {
+        eventsScroll_->verticalScrollBar()->setValue(scroll);
+        eventsScroll_->horizontalScrollBar()->setValue(across);
+    });
 }
 
 QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
@@ -2025,6 +2180,8 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
     const auto chrome = ChromeFor(theme_);
     auto* section = new QWidget(events_);
     section->setObjectName(QString::fromStdString("saga.blocks.event." + event.id));
+    if (const auto place = positions_.find(event.id); place != positions_.end())
+        section->setProperty(kFreePosition, place->second);
     auto* layout = new QVBoxLayout(section);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(chrome.gap);
@@ -2051,6 +2208,22 @@ QWidget* BehaviorBlocksCanvas::BuildEvent(const BehaviorBlockEvent& event)
     AddTokens(row, hat, {{event.kind == "function" ? "fn" : "w", event.label, -1}}, event.id, {}, kEvents, true, false);
     hat->clicked = [this, id = event.id] { Select(id); };
     hat->hovered = [this, hat](bool entered) { Hover(hat, entered); };
+    // Dragging the hat moves the whole stack, as in Scratch.
+    hat->EnableMoving(
+        [section](QPoint delta)
+        {
+            const QPoint place(std::max(0, section->x() + delta.x()), std::max(0, section->y() + delta.y()));
+            section->setProperty(kFreePosition, place);
+            section->move(place);
+            section->raise();
+        },
+        [this, section, id = event.id]
+        {
+            positions_[id] = section->pos();
+            section->setProperty(kFreePosition, section->pos());
+            eventsLayout_->invalidate();
+            if (positionsChanged_) positionsChanged_(positions_);
+        });
     hat->doubleClicked = [this, line = event.startLine] { if (lineActivated_) lineActivated_(line); };
     hat->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(hat, &QWidget::customContextMenuRequested, hat,
