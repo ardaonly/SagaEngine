@@ -659,6 +659,96 @@ TEST(QtAuthoringPanelsTests, HierarchyEditsAreUndoableSceneSteps)
     hierarchy.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, HierarchyGamePiecesComeWithTheirBehavior)
+{
+    (void)Application();
+    Fixture fixture;
+    // A second project with controls, for the player.
+    const auto controlled = fixture.root / "Controlled";
+    Write(controlled / "Project.sagaproj", "{}\n");
+    Write(controlled / "Scene.sagascene", R"({"schemaVersion":1,"sceneId":"main","entities":[]})");
+    Write(controlled / "Input/Input.saga.json",
+        R"({"actions":[{"actionId":"Interact","bindings":[{"control":"E","device":"Keyboard","displayName":"Keyboard E"}],"displayName":"Interact","runtimeRole":"Gameplay"}],"inputMapId":"controlled.input","schemaVersion":1})");
+    fs::create_directories(controlled / "Scripts");
+    auto client = std::make_shared<FakeClient>();
+    client->result = fixture.client->result;
+    client->result.project.projectRoot = controlled;
+    client->result.project.manifestPath = controlled / "Project.sagaproj";
+    client->result.project.sources = {
+        {"scene", "main", "scene", "Scene.sagascene", controlled / "Scene.sagascene"},
+        {"inputMap", "input", "input-map", "Input/Input.saga.json", controlled / "Input/Input.saga.json"},
+        {"scriptFolder", "scripts", "csharp", "Scripts", controlled / "Scripts"}};
+    SagaEditor::EditorDocumentWorkspace withControls{client};
+    ASSERT_TRUE(withControls.OpenProject(controlled));
+
+    for (auto* workspace : {&fixture.workspace, &withControls})
+    {
+        SagaEditor::SelectionManager selection;
+        SagaEditor::UndoRedoStack journal;
+        SagaEditor::HierarchyPanel hierarchy;
+        hierarchy.SetDocumentWorkspace(workspace);
+        hierarchy.SetSelectionManager(&selection);
+        hierarchy.SetUndoRedoStack(&journal);
+        hierarchy.OnInit();
+        auto* tree = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyTree");
+        auto* add = hierarchy.Widget()->findChild<QToolButton*>("SagaHierarchyAddButton");
+        auto* notice = hierarchy.Widget()->findChild<QLabel*>("SagaHierarchyNotice");
+        ASSERT_NE(tree, nullptr);
+        ASSERT_NE(add, nullptr);
+        ASSERT_NE(notice, nullptr);
+        // The pieces come first in + Add, each saying what it does.
+        const auto menuActions = add->menu()->actions();
+        ASSERT_FALSE(menuActions.empty());
+        EXPECT_TRUE(menuActions.front()->isSeparator()) << "a \"Game pieces\" heading";
+        EXPECT_EQ(menuActions.front()->text(), QStringLiteral("Game pieces"));
+        auto* coin = tree->findChild<QAction*>("saga.hierarchy.create-piece.coin");
+        auto* player = tree->findChild<QAction*>("saga.hierarchy.create-piece.player");
+        ASSERT_NE(coin, nullptr);
+        ASSERT_NE(player, nullptr);
+        EXPECT_TRUE(menuActions.contains(coin));
+        EXPECT_FALSE(coin->toolTip().isEmpty());
+
+        tree->clearSelection();
+        coin->trigger();
+        tree->clearSelection();
+        coin->trigger();
+        auto& scene = *workspace->ActiveScene();
+        ASSERT_NE(scene.FindEntity("coin"), nullptr);
+        ASSERT_NE(scene.FindEntity("coin-2"), nullptr);
+        EXPECT_EQ(journal.GetUndoLabel(), "Create Entity");
+        for (const char* id : {"coin", "coin-2"})
+        {
+            const auto& components = scene.FindEntity(id)->components;
+            const auto behavior = std::find_if(components.begin(), components.end(),
+                [](const auto& component) { return component.type == "BehaviorAttachment"; });
+            ASSERT_NE(behavior, components.end()) << id;
+            EXPECT_NE(behavior->canonicalProperties.find("behavior://project/collectible-coin"), std::string::npos);
+        }
+        // Both coins share one script, which is in the project to change.
+        const auto coinScripts = std::count_if(workspace->Scripts().begin(), workspace->Scripts().end(),
+            [](const auto& script) { return script->Snapshot().canonicalSourcePath.filename() == "CollectibleCoin.cs"; });
+        EXPECT_EQ(coinScripts, 1);
+        EXPECT_TRUE(notice->isVisibleTo(hierarchy.Widget()));
+        EXPECT_TRUE(notice->text().startsWith(QStringLiteral("Coin: "))) << notice->text().toStdString();
+
+        tree->clearSelection();
+        player->trigger();
+        ASSERT_NE(scene.FindEntity("player"), nullptr) << "coins and doors look for this id";
+        if (workspace == &fixture.workspace)
+            EXPECT_TRUE(notice->text().contains(QStringLiteral("no controls file"))) << notice->text().toStdString();
+        else
+        {
+            const auto& map = workspace->InputMaps().front()->Text();
+            EXPECT_NE(map.find("\"Move\""), std::string::npos) << map;
+            EXPECT_NE(map.find("\"Interact\""), std::string::npos);
+            EXPECT_TRUE(notice->text().contains(QStringLiteral("W A S D"))) << notice->text().toStdString();
+            player->trigger();
+            EXPECT_EQ(workspace->InputMaps().front()->Text(), map) << "Move is added once";
+        }
+        hierarchy.OnShutdown();
+    }
+}
+
 TEST(QtAuthoringPanelsTests, RestoredFloatingDockIsClampedToReachableScreen)
 {
     (void)Application();

@@ -10,6 +10,7 @@
 #include "SagaEditor/Play/NetworkCost.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/GameplayPieces.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
@@ -120,6 +121,7 @@ struct HierarchyPanel::Impl
     QAction*     createAction = nullptr;
     QAction*     unparentAction = nullptr;
     std::vector<QAction*> presetActions;
+    std::vector<QAction*> pieceActions; ///< Ready-made game pieces, with their behavior.
     UndoRedoStack* journal = nullptr;
     SelectionManager* selection = nullptr;
     EditorDocumentWorkspace* workspace = nullptr;
@@ -220,10 +222,27 @@ struct HierarchyPanel::Impl
             QObject::connect(action, &QAction::triggered, [this, id = preset.id] { CreatePreset(id); });
             presetActions.push_back(action);
         }
+        for (const auto& piece : BuiltinGameplayPieces())
+        {
+            auto* action = addAction(("saga.hierarchy.create-piece." + piece.id).c_str(),
+                                     piece.displayName.c_str(), QKeySequence());
+            action->setToolTip(QString::fromStdString(piece.description));
+            action->setStatusTip(QString::fromStdString(piece.description));
+            QObject::connect(action, &QAction::triggered, [this, id = piece.id] { CreatePiece(id); });
+            pieceActions.push_back(action);
+        }
+        // Game pieces come first: each one works as soon as Play starts.
+        const auto addPieces = [this](QMenu* menu)
+        {
+            menu->setToolTipsVisible(true);
+            menu->addSection(QStringLiteral("Game pieces"));
+            for (auto* action : pieceActions) menu->addAction(action);
+            menu->addSection(QStringLiteral("Objects"));
+        };
         auto* addMenu = new QMenu(addButton);
         addMenu->setObjectName(QStringLiteral("SagaHierarchyAddButtonMenu"));
+        addPieces(addMenu);
         addMenu->addAction(createAction);
-        addMenu->addSeparator();
         for (auto* action : presetActions) addMenu->addAction(action);
         addButton->setMenu(addMenu);
         QObject::connect(duplicateAction, &QAction::triggered, [this] { DuplicateSelected(); });
@@ -235,7 +254,7 @@ struct HierarchyPanel::Impl
             Edit([&](SceneDocumentTransaction& edit) { return edit.SetParent(id, std::nullopt); }, nullptr);
             Select(id);
         });
-        QObject::connect(tree, &QWidget::customContextMenuRequested, [this](const QPoint& at)
+        QObject::connect(tree, &QWidget::customContextMenuRequested, [this, addPieces](const QPoint& at)
         {
             if (auto* item = tree->itemAt(at)) tree->setCurrentItem(item);
             else tree->clearSelection();
@@ -243,6 +262,7 @@ struct HierarchyPanel::Impl
             menu.addAction(createAction);
             auto* add = menu.addMenu(QStringLiteral("Add"));
             add->setObjectName(QStringLiteral("SagaHierarchyAddMenu"));
+            addPieces(add);
             for (auto* action : presetActions) add->addAction(action);
             if (!SelectedId().empty())
             {
@@ -323,6 +343,49 @@ struct HierarchyPanel::Impl
             return created.has_value();
         }, "Could not add an object here.");
         if (created) Select(*created);
+    }
+
+    /// Adds a ready-made game piece: the object, its C# file (made once and
+    /// then shared by every copy) and, for the player, the Move controls.
+    /// The note under the tree says what the piece does in Play.
+    void CreatePiece(const std::string& pieceId)
+    {
+        const auto* piece = FindGameplayPiece(pieceId);
+        if (!piece || !workspace || !workspace->ActiveScene() || !journal) return;
+        if (!workspace->CreateOrOpenScript(piece->scriptFileName, piece->scriptSource))
+        {
+            ShowNotice("Couldn't make " + piece->scriptFileName +
+                       " in the project's script folder, so nothing was added.");
+            return;
+        }
+        const auto parent = SelectedId();
+        std::optional<std::string> created;
+        if (!Edit([&](SceneDocumentTransaction& edit)
+            {
+                created = edit.CreateEntity(piece->displayName, parent.empty() ? std::nullopt
+                    : std::optional<std::string>(parent), piece->componentsJson);
+                return created.has_value();
+            }, "Could not add an object here.") || !created) return;
+        auto note = piece->displayName + ": " + piece->description;
+        if (piece->steeredWithMove)
+        {
+            const auto& maps = workspace->InputMaps();
+            if (maps.empty())
+                note += " This project has no controls file yet, so it can't be steered.";
+            else if (const auto withMove = InputMapWithMoveAction(maps.front()->Text()))
+            {
+                if (maps.front()->ReplaceText(*withMove))
+                    note += " W A S D and the arrow keys were added to the project's controls.";
+            }
+        }
+        Select(*created);
+        ShowNotice(note);
+    }
+
+    void ShowNotice(const std::string& text)
+    {
+        notice->setText(QString::fromStdString(text));
+        notice->setVisible(true);
     }
 
     void DuplicateSelected()

@@ -4,7 +4,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <initializer_list>
 #include <set>
+#include <string_view>
+#include <tuple>
 
 namespace SagaEditor
 {
@@ -20,23 +24,44 @@ std::vector<DocumentDiagnostic> ValidateCSharp(const std::string& text)
 std::vector<DocumentDiagnostic> ValidateInputMap(const std::string& text)
 {
     using Json = nlohmann::json;
+    // The fields the game reads (RuntimePlayContracts.cpp). Contexts, axes
+    // and stick settings are part of a valid map, as in Coin Rush Arena;
+    // whether a key fits its axis is the game's own check.
+    const auto onlyKnown = [](const Json& object, std::initializer_list<std::string_view> known)
+    {
+        for (const auto& [key, value] : object.items())
+            if (std::find(known.begin(), known.end(), key) == known.end()) return false;
+        return true;
+    };
+    const auto filled = [](const Json& object, const char* key)
+    {
+        return object.contains(key) && object[key].is_string() &&
+            !object[key].get_ref<const std::string&>().empty();
+    };
     Json root;
     try { root = Json::parse(text); }
     catch (const Json::exception& error) { return {{"Input.JsonInvalid", error.what()}}; }
     if (!root.is_object() || root.value("schemaVersion", -1) != 1 ||
-        !root.contains("inputMapId") || !root["inputMapId"].is_string() ||
-        root["inputMapId"].get_ref<const std::string&>().empty() ||
-        !root.contains("actions") || !root["actions"].is_array() || root.size() != 3)
+        !filled(root, "inputMapId") ||
+        !root.contains("actions") || !root["actions"].is_array() ||
+        !onlyKnown(root, {"schemaVersion", "inputMapId", "actions", "contexts", "interactions"}) ||
+        (root.contains("contexts") && !root["contexts"].is_array()) ||
+        (root.contains("interactions") && !root["interactions"].is_array()))
         return {{"Input.SchemaInvalid", "Input source must use schema version 1 with inputMapId and actions."}};
     std::set<std::string> actionIds;
-    std::set<std::pair<std::string, std::string>> physicalBindings;
+    std::set<std::tuple<std::string, std::string, std::string>> physicalBindings;
     for (const auto& action : root["actions"])
     {
-        if (!action.is_object() || action.size() != 4 ||
+        if (!action.is_object() ||
+            !onlyKnown(action, {"actionId", "displayName", "runtimeRole", "bindings",
+                                "context", "consumeInput", "valueType"}) ||
             !action.contains("actionId") || !action["actionId"].is_string() ||
             !action.contains("displayName") || !action["displayName"].is_string() ||
             !action.contains("runtimeRole") || !action["runtimeRole"].is_string() ||
-            !action.contains("bindings") || !action["bindings"].is_array())
+            !action.contains("bindings") || !action["bindings"].is_array() ||
+            (action.contains("context") && !filled(action, "context")) ||
+            (action.contains("valueType") && !filled(action, "valueType")) ||
+            (action.contains("consumeInput") && !action["consumeInput"].is_boolean()))
             return {{"Input.ActionInvalid", "Input actions require actionId, displayName, runtimeRole, and bindings."}};
         const auto actionId = action["actionId"].get<std::string>();
         if (actionId.empty() || !actionIds.insert(actionId).second)
@@ -44,19 +69,25 @@ std::vector<DocumentDiagnostic> ValidateInputMap(const std::string& text)
         if (action["displayName"].get_ref<const std::string&>().empty() ||
             action["runtimeRole"].get_ref<const std::string&>().empty())
             return {{"Input.ActionInvalid", "Input action display name and runtime role are required."}};
+        const auto context = action.value("context", std::string{});
         for (const auto& binding : action["bindings"])
         {
-            if (!binding.is_object() || binding.size() != 3 ||
+            if (!binding.is_object() ||
+                !onlyKnown(binding, {"device", "control", "displayName", "displayLabel",
+                                     "direction", "processor"}) ||
                 !binding.contains("device") || !binding["device"].is_string() ||
                 !binding.contains("control") || !binding["control"].is_string() ||
-                !binding.contains("displayName") || !binding["displayName"].is_string())
+                !binding.contains("displayName") || !binding["displayName"].is_string() ||
+                (binding.contains("direction") && !filled(binding, "direction")) ||
+                (binding.contains("processor") && !binding["processor"].is_object()))
                 return {{"Input.BindingInvalid", "Physical bindings require device, control, and displayName."}};
             const auto device = binding["device"].get<std::string>();
             const auto control = binding["control"].get<std::string>();
             if (device.empty() || control.empty() ||
                 binding["displayName"].get_ref<const std::string&>().empty())
                 return {{"Input.BindingInvalid", "Physical binding values cannot be empty."}};
-            if (!physicalBindings.emplace(device, control).second)
+            // One key may serve two actions only when they sit in different contexts.
+            if (!physicalBindings.emplace(context, device, control).second)
                 return {{"Input.BindingDuplicate", "A physical binding cannot map ambiguously to multiple actions."}};
         }
     }

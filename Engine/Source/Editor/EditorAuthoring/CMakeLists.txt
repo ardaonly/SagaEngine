@@ -38,6 +38,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/SceneEditing/SceneEditor.cpp
         Private/SagaEditor/SceneEditing/SceneDocument.cpp
         Private/SagaEditor/SceneEditing/SceneDocumentTransaction.cpp
+        Private/SagaEditor/SceneEditing/GameplayPieces.cpp
         Private/SagaEditor/SceneEditing/SceneObjectPresets.cpp
         Private/SagaEditor/SceneEditing/SceneSelectionIdentity.cpp
         Private/SagaEditor/Scripting/NewBehavior.cpp
@@ -90,6 +91,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Performance/CollectibleConversionController.h
         Public/SagaEditor/Performance/CollectibleConversionHistory.h
         Public/SagaEditor/PrefabEditing/PrefabOverrideResolver.h
+        Public/SagaEditor/SceneEditing/GameplayPieces.h
         Public/SagaEditor/SceneEditing/SceneObjectPresets.h
         Public/SagaEditor/SceneEditing/SceneEditor.h
         Public/SagaEditor/SceneEditing/SceneDocument.h

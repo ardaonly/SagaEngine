@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/SceneEditing/GameplayPieces.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 
 #include <gtest/gtest.h>
@@ -251,6 +253,70 @@ TEST(SceneDocumentTransactionTests, EveryReadyMadeObjectIsAValidSceneEntity)
     EXPECT_NE(SagaEditor::FindSceneObjectPreset("camera"), nullptr);
     EXPECT_EQ(SagaEditor::FindSceneObjectPreset("nope"), nullptr);
     std::filesystem::remove(path);
+}
+
+TEST(SceneDocumentTransactionTests, EveryGamePieceComesWithItsOwnBehavior)
+{
+    const auto path = std::filesystem::temp_directory_path() /
+        ("saga-scene-pieces-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    std::ofstream(path) << R"({"schemaVersion":1,"sceneId":"main","entities":[]})";
+    SagaEditor::SceneDocument document(path);
+    ASSERT_TRUE(document.Load());
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::SceneDocumentTransaction transaction(document, journal);
+    ASSERT_FALSE(SagaEditor::BuiltinGameplayPieces().empty());
+    for (const auto& piece : SagaEditor::BuiltinGameplayPieces())
+    {
+        // The script's class is the behavior the object runs.
+        const auto declared = SagaEditor::BehaviorIdsDeclaredIn(piece.scriptSource);
+        ASSERT_EQ(declared.size(), 1u) << piece.id;
+        EXPECT_EQ(SagaEditor::BehaviorIdFromClassName(
+            std::filesystem::path(piece.scriptFileName).stem().string()), declared.front()) << piece.id;
+        EXPECT_FALSE(piece.description.empty()) << piece.id;
+
+        // Two of the same piece: each object gets its own attachment, and
+        // the placeholder never reaches the scene.
+        for (int copy = 0; copy < 2; ++copy)
+        {
+            const auto created = transaction.CreateEntity(piece.displayName, std::nullopt, piece.componentsJson);
+            ASSERT_TRUE(created.has_value()) << piece.id;
+            EXPECT_EQ(journal.GetUndoLabel(), "Create Entity") << "one step to undo";
+            const auto* entity = document.FindEntity(*created);
+            ASSERT_NE(entity, nullptr);
+            EXPECT_TRUE(entity->transform.has_value()) << piece.id;
+            const auto behavior = std::find_if(entity->components.begin(), entity->components.end(),
+                [](const auto& component) { return component.type == "BehaviorAttachment"; });
+            ASSERT_NE(behavior, entity->components.end()) << piece.id;
+            EXPECT_NE(behavior->canonicalProperties.find(declared.front()), std::string::npos) << piece.id;
+            EXPECT_NE(behavior->canonicalProperties.find("attachment://" + *created + "/"), std::string::npos)
+                << behavior->canonicalProperties;
+            EXPECT_EQ(behavior->canonicalProperties.find("{entity}"), std::string::npos);
+        }
+    }
+    // Coins and doors look for "player": the first Player gets that id.
+    EXPECT_NE(document.FindEntity("player"), nullptr);
+    EXPECT_NE(SagaEditor::FindGameplayPiece("coin"), nullptr);
+    EXPECT_EQ(SagaEditor::FindGameplayPiece("nope"), nullptr);
+    std::filesystem::remove(path);
+}
+
+TEST(SceneDocumentTransactionTests, ThePlayerAddsMoveControlsOnlyOnce)
+{
+    const std::string map = R"({"actions":[{"actionId":"Interact","bindings":[{"control":"E","device":"Keyboard","displayName":"Keyboard E"}],"displayName":"Interact","runtimeRole":"Gameplay"}],"inputMapId":"game.input","schemaVersion":1})";
+    const auto withMove = SagaEditor::InputMapWithMoveAction(map);
+    ASSERT_TRUE(withMove.has_value());
+    EXPECT_NE(withMove->find("\"Interact\""), std::string::npos) << "the old action stays";
+    EXPECT_NE(withMove->find("\"Move\""), std::string::npos);
+    EXPECT_NE(withMove->find("\"Axis2D\""), std::string::npos);
+    EXPECT_FALSE(SagaEditor::InputMapWithMoveAction(*withMove).has_value()) << "added once";
+    EXPECT_FALSE(SagaEditor::InputMapWithMoveAction("not json").has_value());
+    // A key the game already uses for something else stays with it.
+    const auto taken = SagaEditor::InputMapWithMoveAction(
+        R"({"actions":[{"actionId":"Jump","bindings":[{"control":"W","device":"Keyboard","displayName":"Keyboard W"}],"displayName":"Jump","runtimeRole":"Gameplay"}],"inputMapId":"game.input","schemaVersion":1})");
+    ASSERT_TRUE(taken.has_value());
+    EXPECT_EQ(std::count(taken->begin(), taken->end(), 'W'), 2) << "only Jump's W and \"Keyboard W\" remain";
+    EXPECT_FALSE(SagaEditor::InputMapWithMoveAction("{}").has_value());
 }
 
 TEST(SceneDocumentTransactionTests, ComponentsAreAddedEditedAndRemovedAsUndoableSteps)

@@ -64,7 +64,8 @@ public:
     [[nodiscard]] bool SetTransform(std::string_view entityId,
                                     const SceneTransformReadModel& transform);
     /// Adds an entity. componentsJson is a JSON array of components. Returns
-    /// the new entity id, made unique from the name.
+    /// the new entity id, made unique from the name. "{entity}" in a
+    /// behavior's attachmentId becomes that id.
     [[nodiscard]] std::optional<std::string> CreateEntity(
         std::string name, std::optional<std::string> parentEntityId,
         std::string_view componentsJson);

@@ -508,6 +508,25 @@ std::optional<std::string> SceneDocument::CreateEntity(
     if (!components.is_array()) return std::nullopt;
     auto next = impl_->root;
     const auto id = UniqueValue(SlugFromName(name), EntityIds(next));
+    // A ready-made piece names its behavior attachment "attachment://{entity}/coin":
+    // the placeholder becomes the new id, kept unique like a duplicate's.
+    std::set<std::string> takenAttachments;
+    for (const auto& entity : next["entities"])
+        for (const auto& component : entity["components"])
+            if (component.contains("attachmentId"))
+                takenAttachments.insert(component.value("attachmentId", std::string{}));
+    for (auto& component : components)
+    {
+        if (!component.is_object() || !component.contains("attachmentId") ||
+            !component["attachmentId"].is_string()) continue;
+        auto attachment = component["attachmentId"].get<std::string>();
+        constexpr std::string_view placeholder = "{entity}";
+        if (const auto at = attachment.find(placeholder); at != std::string::npos)
+            attachment.replace(at, placeholder.size(), id);
+        attachment = UniqueValue(attachment, takenAttachments);
+        takenAttachments.insert(attachment);
+        component["attachmentId"] = attachment;
+    }
     Json entity = {{"entityId", id}, {"name", std::move(name)},
                    {"components", std::move(components)}};
     if (parentEntityId) entity["parentEntityId"] = *parentEntityId;
