@@ -14,6 +14,7 @@
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Packages/PackageAuthoring.h"
+#include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -33,6 +34,7 @@
 #include <QComboBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QGroupBox>
 #include <QToolButton>
 #include <QMenu>
 #include <QCheckBox>
@@ -270,7 +272,58 @@ TEST(QtAuthoringPanelsTests, InspectorDetailFollowsTheWorkMode)
     EXPECT_NE(widget->findChild<QDoubleSpinBox*>("SagaInspectorPositionX"), nullptr)
         << "the transform stays editable at every depth";
     inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
+    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr) << "Balanced hides identifiers too";
+    inspector.SetDetail(SagaEditor::InspectorDetail::Complete);
     EXPECT_NE(widget->findChild<QLabel*>("SagaInspectorEntityId"), nullptr);
+    inspector.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, InspectorReadsAddressesAsWordsInBalanced)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    ASSERT_TRUE(journal.CanUndo());
+    {
+        SagaEditor::SceneDocumentTransaction transaction(*fixture.workspace.ActiveScene(), journal);
+        ASSERT_TRUE(transaction.SetComponentProperty("door", "BehaviorAttachment", "requiredCapabilities",
+            R"(["Gameplay.State.ReadWrite","World.Transform.ReadWrite","Gameplay.Input.Read"])"));
+    }
+    QApplication::processEvents();
+    auto* widget = inspector.Widget();
+
+    inspector.SetDetail(SagaEditor::InspectorDetail::Standard);
+    auto* group = widget->findChild<QGroupBox*>();
+    ASSERT_NE(group, nullptr);
+    EXPECT_EQ(group->title(), QStringLiteral("Object"));
+    auto* script = widget->findChild<QLabel*>("SagaInspectorBehaviorAttachment.behaviorModuleId");
+    ASSERT_NE(script, nullptr);
+    EXPECT_EQ(script->text(), QStringLiteral("Door Opener"));
+    EXPECT_EQ(script->toolTip(), QStringLiteral("behavior://project/door-opener"))
+        << "the address stays one hover away";
+    auto* uses = widget->findChild<QLabel*>("SagaInspectorBehaviorAttachment.requiredCapabilities");
+    ASSERT_NE(uses, nullptr);
+    EXPECT_EQ(uses->text(), QStringLiteral("Changes game state and object positions; reads player input"));
+    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorBehaviorAttachment.instanceConfigurationLabel"), nullptr)
+        << "empty settings show nothing";
+    for (auto* label : widget->findChildren<QLabel*>())
+        EXPECT_FALSE(label->text().contains(QStringLiteral("://")) || label->text().startsWith(QLatin1Char('[')))
+            << label->text().toStdString() << " is engine wording";
+
+    inspector.SetDetail(SagaEditor::InspectorDetail::Complete);
+    group = widget->findChild<QGroupBox*>();
+    EXPECT_EQ(group->title(), QStringLiteral("Scene Entity"));
+    auto* address = widget->findChild<QLineEdit*>("SagaInspectorBehaviorAttachment.behaviorModuleId");
+    ASSERT_NE(address, nullptr) << "Full Control edits the address itself";
+    EXPECT_EQ(address->text(), QStringLiteral("behavior://project/door-opener"));
     inspector.OnShutdown();
 }
 

@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <utility>
 
 namespace SagaEditor
@@ -69,6 +70,83 @@ bool IsNumberVector(const QJsonValue& value)
 QJsonObject ParseComponent(const SceneComponentReadModel& component)
 {
     return QJsonDocument::fromJson(QByteArray::fromStdString(component.canonicalProperties)).object();
+}
+
+/// "behavior://project/starter-arena.door-controller" reads "Door Controller":
+/// the last part of the address, in words.
+QString ReadableReference(const QString& id)
+{
+    QString name = id.section(QStringLiteral("://"), 1).section(QLatin1Char('/'), -1)
+                       .section(QLatin1Char('.'), -1);
+    name.replace(QLatin1Char('-'), QLatin1Char(' ')).replace(QLatin1Char('_'), QLatin1Char(' '));
+    QStringList words = name.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    for (auto& word : words) word[0] = word[0].toUpper();
+    return words.isEmpty() ? id : words.join(QLatin1Char(' '));
+}
+
+/// What a behavior may touch, such as "Changes game state and object positions".
+QString ReadableCapabilities(const QJsonArray& capabilities)
+{
+    static const std::pair<QLatin1String, QLatin1String> areas[] = {
+        {QLatin1String("Gameplay.State"), QLatin1String("game state")},
+        {QLatin1String("World.Transform"), QLatin1String("object positions")},
+        {QLatin1String("Gameplay.Transform"), QLatin1String("object positions")},
+        {QLatin1String("World.Physics"), QLatin1String("physics")},
+        {QLatin1String("World.Appearance"), QLatin1String("how things look")},
+        {QLatin1String("Gameplay.Input"), QLatin1String("player input")},
+        {QLatin1String("Gameplay.Inventory"), QLatin1String("the inventory")},
+        {QLatin1String("Gameplay.Configuration"), QLatin1String("settings")},
+        {QLatin1String("Gameplay.Quest"), QLatin1String("quests")},
+    };
+    QStringList changes;
+    QStringList reads;
+    for (const auto& item : capabilities)
+    {
+        const auto id = item.toString();
+        const auto area = id.section(QLatin1Char('.'), 0, 1);
+        QString what = area.section(QLatin1Char('.'), 1).toLower();
+        for (const auto& [engineName, shownName] : areas)
+            if (area == engineName) what = shownName;
+        if (what.isEmpty()) continue;
+        auto& list = id.section(QLatin1Char('.'), 2) == QLatin1String("Read") ? reads : changes;
+        if (!list.contains(what)) list << what;
+    }
+    const auto joined = [](const QStringList& list)
+    {
+        if (list.size() < 2) return list.join(QString());
+        return list.mid(0, list.size() - 1).join(QStringLiteral(", ")) + QStringLiteral(" and ") + list.last();
+    };
+    QStringList parts;
+    if (!changes.isEmpty()) parts << QStringLiteral("Changes ") + joined(changes);
+    if (!reads.isEmpty())
+        parts << (parts.isEmpty() ? QStringLiteral("Reads ") : QStringLiteral("reads ")) + joined(reads);
+    return parts.join(QStringLiteral("; "));
+}
+
+/// Balanced shows a value that only the engine reads in words: a reference by
+/// its name, permissions as what they allow, and a group of settings by its
+/// size. Empty text means there is nothing to show, such as empty settings.
+/// Other values have no such reading and keep their usual editor.
+std::optional<QString> ReadableValue(const std::string& key, const QJsonValue& value)
+{
+    if (value.isString() && value.toString().contains(QStringLiteral("://")))
+        return ReadableReference(value.toString());
+    if (key == "requiredCapabilities" && value.isArray())
+        return ReadableCapabilities(value.toArray());
+    if (value.isObject())
+    {
+        const auto count = value.toObject().size();
+        if (count == 0) return QString();
+        return count == 1 ? QStringLiteral("1 setting") : QStringLiteral("%1 settings").arg(count);
+    }
+    return std::nullopt;
+}
+
+/// The stored value as it is, for the tooltip beside its words.
+QString RawValueText(const QJsonValue& value)
+{
+    if (value.isString()) return value.toString();
+    return QString::fromUtf8(QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact)).mid(1).chopped(1);
 }
 }
 
@@ -110,6 +188,7 @@ struct InspectorPanel::Impl
         std::vector<QDoubleSpinBox*> numbers; ///< One for a number, several for a vector.
         QCheckBox* toggle = nullptr;
         QLineEdit* text = nullptr;
+        QLabel* readable = nullptr; ///< A value shown in words, in Balanced.
     };
     std::vector<ComponentField> componentFields;
 
@@ -223,6 +302,12 @@ struct InspectorPanel::Impl
             const auto value = ParseComponent(*found).value(QString::fromStdString(field.key));
             if (field.toggle) { const QSignalBlocker blocker(field.toggle); field.toggle->setChecked(value.toBool()); }
             if (field.text && !field.text->hasFocus()) field.text->setText(value.toString());
+            if (field.readable)
+                if (const auto words = ReadableValue(field.key, value))
+                {
+                    field.readable->setText(*words);
+                    field.readable->setToolTip(RawValueText(value));
+                }
             if (value.isDouble() && field.numbers.size() == 1)
             { const QSignalBlocker blocker(field.numbers[0]); field.numbers[0]->setValue(value.toDouble()); }
             if (value.isArray())
@@ -363,6 +448,17 @@ struct InspectorPanel::Impl
             }
             else if (detail == InspectorDetail::Essential)
                 continue; // Names, ids and nested settings are technical.
+            else if (const auto words = detail == InspectorDetail::Standard ?
+                         ReadableValue(key, value) : std::nullopt)
+            {
+                if (words->isEmpty()) continue;
+                // Read-only here: the address itself is edited in Full Control.
+                field.readable = new QLabel(*words, sceneGroup);
+                field.readable->setObjectName(name);
+                field.readable->setWordWrap(true);
+                field.readable->setToolTip(RawValueText(value));
+                editor = field.readable;
+            }
             else if (value.isString())
             {
                 field.text = new QLineEdit(sceneGroup);
@@ -586,7 +682,10 @@ struct InspectorPanel::Impl
         componentSignature = ComponentSignature(*entity);
         sceneGroup->setVisible(true);
         placeholder->setVisible(false);
-        if (detail != InspectorDetail::Essential)
+        // Quick and Balanced speak of objects; the id is for Full Control.
+        sceneGroup->setTitle(detail == InspectorDetail::Complete ? QStringLiteral("Scene Entity")
+                                                                 : QStringLiteral("Object"));
+        if (detail == InspectorDetail::Complete)
         {
             auto* identity = new QLabel(QString::fromStdString(entity->entityId), sceneGroup);
             identity->setObjectName(QStringLiteral("SagaInspectorEntityId"));
