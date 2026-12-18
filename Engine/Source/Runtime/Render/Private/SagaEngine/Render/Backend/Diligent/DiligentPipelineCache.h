@@ -23,21 +23,15 @@ struct IBuffer;
 struct IPipelineState;
 struct IRenderDevice;
 struct IShader;
-struct IShaderResourceBinding;
 } // namespace Diligent
 
 namespace SagaEngine::Render::Backend
 {
 
-enum class ScenePass : std::uint8_t
-{
-    Main        = 0,  ///< Colour + depth into the view target.
-    ShadowDepth = 1,  ///< Depth only into the directional shadow map.
-};
-
+/// Colour and depth into the view target. The shadow pass has its own
+/// pipelines on the graphics adapter (DiligentShadowPass.cpp).
 struct ScenePipelineKey
 {
-    ScenePass                pass        = ScenePass::Main;
     bool                     skinned     = false;
     std::uint8_t             cullMode    = 0;  ///< MaterialCullMode
     std::uint8_t             renderQueue = 0;  ///< MaterialRenderQueue
@@ -52,8 +46,7 @@ struct ScenePipelineKeyHash
 {
     std::size_t operator()(const ScenePipelineKey& key) const noexcept
     {
-        std::size_t h = static_cast<std::size_t>(key.pass);
-        h = h * 31u + static_cast<std::size_t>(key.skinned);
+        std::size_t h = static_cast<std::size_t>(key.skinned);
         h = h * 31u + key.cullMode;
         h = h * 31u + key.renderQueue;
         h = h * 31u + static_cast<std::size_t>(key.writesDepth);
@@ -63,15 +56,12 @@ struct ScenePipelineKeyHash
     }
 };
 
-/// Compiled scene shaders. Depth variants project with the light matrix.
+/// Compiled scene shaders.
 struct SceneShaderSet
 {
-    Diligent::IShader* staticVS       = nullptr;
-    Diligent::IShader* skinnedVS      = nullptr;
-    Diligent::IShader* scenePS        = nullptr;
-    Diligent::IShader* depthVS        = nullptr;
-    Diligent::IShader* skinnedDepthVS = nullptr;
-    Diligent::IShader* shadowAlphaPS  = nullptr;
+    Diligent::IShader* staticVS  = nullptr;
+    Diligent::IShader* skinnedVS = nullptr;
+    Diligent::IShader* scenePS   = nullptr;
 };
 
 struct SceneConstantBuffers
@@ -81,12 +71,10 @@ struct SceneConstantBuffers
     Diligent::IBuffer* bones  = nullptr;
 };
 
-/// A cached pipeline plus one binding for passes that do not use
-/// per-material bindings (shadow depth).
+/// A cached pipeline. Each material makes its own binding from it.
 struct ScenePipeline
 {
-    Diligent::RefCntAutoPtr<Diligent::IPipelineState>         pso;
-    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> sharedSrb;
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso;
 };
 
 using ScenePipelineCache =

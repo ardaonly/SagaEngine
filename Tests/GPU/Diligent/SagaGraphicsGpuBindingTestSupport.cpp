@@ -211,7 +211,7 @@ SagaEngine::Graphics::PipelineHandle SagaGraphicsGPU::CreateNativeAlbedoPipeline
         : SagaEngine::Graphics::ResourceFormat::Depth24Stencil8;
     desc.depthTest = false;
     desc.depthWrite = false;
-    desc.cullBackFaces = false;
+    desc.cullMode = SagaEngine::Graphics::CullMode::None;
     desc.vertexLayout.push_back({
         0u,
         0u,

@@ -68,6 +68,15 @@ enum class AddressMode : std::uint8_t
     MirrorRepeat,
 };
 
+/// Which triangle faces a pipeline discards. The front face is set apart by
+/// PipelineDesc::frontCounterClockwise.
+enum class CullMode : std::uint8_t
+{
+    None = 0,
+    Back,
+    Front,
+};
+
 enum class BufferUsage : std::uint8_t
 {
     Vertex = 0,

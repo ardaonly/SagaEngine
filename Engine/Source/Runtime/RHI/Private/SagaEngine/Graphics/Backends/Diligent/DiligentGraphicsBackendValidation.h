@@ -34,7 +34,11 @@ namespace SagaEngine::Graphics::Backends::Diligent
                (static_cast<std::uint16_t>(desc.usage) &
                 ~static_cast<std::uint16_t>(kAllowed)) == 0u;
     }
-    return desc.depth == 1u && desc.mipLevels == 1u && desc.arrayLayers == 1u &&
+    // A sampled texture may ask for a mip chain; the levels below 0 are
+    // built from the uploaded pixels.
+    return desc.depth == 1u && desc.mipLevels >= 1u &&
+           desc.mipLevels <= FullMipChainLength(desc.width, desc.height) &&
+           desc.arrayLayers == 1u &&
            desc.dimension == TextureDimension::Texture2D &&
            (desc.format == ResourceFormat::Rgba8Unorm ||
             desc.format == ResourceFormat::Rgba8UnormSrgb) &&
@@ -72,7 +76,11 @@ namespace SagaEngine::Graphics::Backends::Diligent
 [[nodiscard]] constexpr bool IsValidPipelineDesc(
     const PipelineDesc& desc) noexcept
 {
-    if (!desc.fragmentShader.IsValid() && desc.vertexShader.IsValid())
+    // A depth-only pipeline may run its vertex shader alone; any pipeline
+    // that writes color needs both stages.
+    const bool depthOnly = desc.colorTargetCount == 0u;
+    if (!desc.fragmentShader.IsValid() && desc.vertexShader.IsValid() &&
+        !depthOnly)
     {
         return false;
     }
@@ -82,8 +90,8 @@ namespace SagaEngine::Graphics::Backends::Diligent
         return false;
     }
 
-    return desc.colorTargetCount != 0u && desc.colorTargetCount <= 8u &&
-           IsValidTopology(desc.topology) && IsKnownFormat(desc.colorFormat) &&
+    return IsValidPipelineTargets(desc) && IsValidTopology(desc.topology) &&
+           IsValidCullMode(desc.cullMode) && desc.slopeScaledDepthBias >= 0.0f &&
            IsValidPipelineDepth(desc);
 }
 
@@ -105,7 +113,8 @@ namespace SagaEngine::Graphics::Backends::Diligent
            IsValidFilterMode(desc.magFilter) &&
            IsValidAddressMode(desc.addressU) &&
            IsValidAddressMode(desc.addressV) &&
-           IsValidAddressMode(desc.addressW);
+           IsValidAddressMode(desc.addressW) &&
+           desc.maxAnisotropy >= 1u && desc.maxAnisotropy <= 16u;
 }
 
 [[nodiscard]] constexpr std::uint64_t EstimateTextureBytes(

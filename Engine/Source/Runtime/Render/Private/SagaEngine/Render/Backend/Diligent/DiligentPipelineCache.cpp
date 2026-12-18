@@ -37,8 +37,6 @@ constexpr std::array<LayoutElement, 8> kMeshVertexLayout{{
     {7, 0, 4, VT_FLOAT32, False},  // BoneWeights
 }};
 
-constexpr float kShadowSlopeScaledDepthBias = 1.5f;
-
 constexpr const char* kSceneTextures[] = {
     "g_Albedo", "g_NormalMap", "g_MRAMap", "g_EmissiveMap",
 };
@@ -100,13 +98,12 @@ CULL_MODE ToCullMode(std::uint8_t cullMode)
     return CULL_MODE_BACK;
 }
 
-void BindStaticBuffer(IPipelineState& pso, const char* name, IBuffer* buffer, bool hasPixelShader = true)
+void BindStaticBuffer(IPipelineState& pso, const char* name, IBuffer* buffer)
 {
     if (!buffer)
         return;
     for (const auto stage : {SHADER_TYPE_VERTEX, SHADER_TYPE_PIXEL})
     {
-        if (stage == SHADER_TYPE_PIXEL && !hasPixelShader) continue;
         if (auto* var = pso.GetStaticVariableByName(stage, name))
             var->Set(buffer);
     }
@@ -114,7 +111,7 @@ void BindStaticBuffer(IPipelineState& pso, const char* name, IBuffer* buffer, bo
 
 std::string PipelineName(const ScenePipelineKey& key)
 {
-    std::string name = key.pass == ScenePass::ShadowDepth ? "SceneShadow" : "Scene";
+    std::string name = "Scene";
     name += key.skinned ? "Skinned" : "Static";
     name += "_q" + std::to_string(key.renderQueue);
     name += "_c" + std::to_string(key.cullMode);
@@ -133,9 +130,7 @@ const ScenePipeline* FindOrCreateScenePipeline(
     if (auto it = cache.find(key); it != cache.end())
         return it->second.pso ? &it->second : nullptr;
 
-    const bool shadow = key.pass == ScenePass::ShadowDepth;
     const auto queue = static_cast<MaterialRenderQueue>(key.renderQueue);
-    const bool alphaTest = queue == MaterialRenderQueue::AlphaTest;
     const bool transparent = queue == MaterialRenderQueue::Transparent ||
                              queue == MaterialRenderQueue::Overlay;
 
@@ -144,38 +139,23 @@ const ScenePipeline* FindOrCreateScenePipeline(
     psoCI.PSODesc.Name         = name.c_str();
     psoCI.PSODesc.PipelineType = PIPELINE_TYPE_GRAPHICS;
 
-    if (shadow)
-    {
-        psoCI.pVS = key.skinned ? shaders.skinnedDepthVS : shaders.depthVS;
-        psoCI.pPS = alphaTest ? shaders.shadowAlphaPS : nullptr;
-        psoCI.GraphicsPipeline.NumRenderTargets = 0;
-    }
-    else
-    {
-        psoCI.pVS = key.skinned ? shaders.skinnedVS : shaders.staticVS;
-        psoCI.pPS = shaders.scenePS;
-        psoCI.GraphicsPipeline.NumRenderTargets = 1;
-        psoCI.GraphicsPipeline.RTVFormats[0] = key.colorFormat;
-    }
+    psoCI.pVS = key.skinned ? shaders.skinnedVS : shaders.staticVS;
+    psoCI.pPS = shaders.scenePS;
+    psoCI.GraphicsPipeline.NumRenderTargets = 1;
+    psoCI.GraphicsPipeline.RTVFormats[0] = key.colorFormat;
     psoCI.GraphicsPipeline.DSVFormat         = key.depthFormat;
     psoCI.GraphicsPipeline.PrimitiveTopology = PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
     auto& depth = psoCI.GraphicsPipeline.DepthStencilDesc;
     depth.DepthEnable      = True;
-    depth.DepthWriteEnable = (shadow || (key.writesDepth && !transparent)) ? True : False;
+    depth.DepthWriteEnable = (key.writesDepth && !transparent) ? True : False;
     depth.DepthFunc        = COMPARISON_FUNC_LESS;
 
     // CCW front face (standard 3D convention; matches glTF, OBJ, FBX).
     psoCI.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise = True;
     psoCI.GraphicsPipeline.RasterizerDesc.CullMode = ToCullMode(key.cullMode);
-    if (shadow)
-    {
-        // Steep receivers need more depth bias than flat ones; the constant
-        // part stays in the shader where it is converted from texels.
-        psoCI.GraphicsPipeline.RasterizerDesc.SlopeScaledDepthBias = kShadowSlopeScaledDepthBias;
-    }
 
-    if (!shadow && transparent)
+    if (transparent)
     {
         auto& rt = psoCI.GraphicsPipeline.BlendDesc.RenderTargets[0];
         rt.BlendEnable    = True;
@@ -196,33 +176,23 @@ const ScenePipeline* FindOrCreateScenePipeline(
     Uint32 varCount = 0;
     const SamplerDesc materialSampler = MaterialSampler();
     const SamplerDesc shadowSampler = ShadowComparisonSampler();
-    if (!shadow)
+    for (const char* texture : kSceneTextures)
     {
-        for (const char* texture : kSceneTextures)
-        {
-            vars[varCount] = {SHADER_TYPE_PIXEL, texture,
-                              SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC};
-            samplers[varCount] = {SHADER_TYPE_PIXEL, texture, materialSampler};
-            ++varCount;
-        }
-        vars[varCount] = {SHADER_TYPE_PIXEL, "g_ShadowMap",
+        vars[varCount] = {SHADER_TYPE_PIXEL, texture,
                           SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC};
-        samplers[varCount] = {SHADER_TYPE_PIXEL, "g_ShadowMap", shadowSampler};
+        samplers[varCount] = {SHADER_TYPE_PIXEL, texture, materialSampler};
         ++varCount;
-        for (const char* environment :
-             {"g_EnvSpecular", "g_EnvIrradiance", "g_ProbeSpecular", "g_ProbeIrradiance"})
-        {
-            vars[varCount] = {SHADER_TYPE_PIXEL, environment,
-                              SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC};
-            samplers[varCount] = {SHADER_TYPE_PIXEL, environment, LinearClampSampler()};
-            ++varCount;
-        }
     }
-    else if (alphaTest)
+    vars[varCount] = {SHADER_TYPE_PIXEL, "g_ShadowMap",
+                      SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC};
+    samplers[varCount] = {SHADER_TYPE_PIXEL, "g_ShadowMap", shadowSampler};
+    ++varCount;
+    for (const char* environment :
+         {"g_EnvSpecular", "g_EnvIrradiance", "g_ProbeSpecular", "g_ProbeIrradiance"})
     {
-        vars[varCount] = {SHADER_TYPE_PIXEL, "g_Albedo",
+        vars[varCount] = {SHADER_TYPE_PIXEL, environment,
                           SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC};
-        samplers[varCount] = {SHADER_TYPE_PIXEL, "g_Albedo", materialSampler};
+        samplers[varCount] = {SHADER_TYPE_PIXEL, environment, LinearClampSampler()};
         ++varCount;
     }
     psoCI.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
@@ -240,21 +210,10 @@ const ScenePipeline* FindOrCreateScenePipeline(
         return nullptr;
     }
 
-    BindStaticBuffer(*entry.pso, "FrameCB", buffers.frame, psoCI.pPS != nullptr);
-    BindStaticBuffer(*entry.pso, "ObjectCB", buffers.object, psoCI.pPS != nullptr);
+    BindStaticBuffer(*entry.pso, "FrameCB", buffers.frame);
+    BindStaticBuffer(*entry.pso, "ObjectCB", buffers.object);
     if (key.skinned)
-        BindStaticBuffer(*entry.pso, "BoneCB", buffers.bones, psoCI.pPS != nullptr);
-
-    if (shadow)
-    {
-        entry.pso->CreateShaderResourceBinding(&entry.sharedSrb, true);
-        if (!entry.sharedSrb)
-        {
-            LOG_CAT_ERROR(Render, ("Failed to create SRB for " + name).c_str());
-            cache.emplace(key, ScenePipeline{});
-            return nullptr;
-        }
-    }
+        BindStaticBuffer(*entry.pso, "BoneCB", buffers.bones);
 
     auto [it, inserted] = cache.emplace(key, std::move(entry));
     (void)inserted;

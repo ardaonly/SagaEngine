@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentScenePasses.h
 /// @brief The native scene passes of the Diligent render backend: the draw
-///        list, the frame constants, the shadow pass, opaque and transparent
-///        draws and the sky. Submit() runs them for the camera.
+///        list, the frame constants, opaque and transparent draws and the
+///        sky, and the shadow pass on the render graph. Submit() runs them for the camera.
 ///
 /// Migration debt (RENDER-FIRST slice F): these passes draw with the device
-/// context directly until each one records into the render graph.
+/// context directly until each one records into the render graph. The
+/// shadow pass already does.
 
 #pragma once
 
@@ -90,11 +91,12 @@ bool EnsureHdrTarget(DiligentBackendState& impl, std::uint32_t width, std::uint3
 /// Binds the swapchain's color and depth with full-size viewport and scissor.
 void BindBackBuffer(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
 
-/// Draws the shadow casters of `list` into the shadow map.
-void RenderShadowPass(DiligentBackendState& impl,
-                      Diligent::IDeviceContext* ctx,
-                      const DrawList& list,
-                      std::uint64_t frameSerial);
+/// Draws the shadow casters of `list` into the shadow map as a render graph
+/// of its own, run before the scene passes (DiligentShadowPass.cpp).
+/// Returns false when the graph could not run.
+[[nodiscard]] bool RenderShadowGraph(DiligentBackendState& impl,
+                                     const DrawList& list,
+                                     const ::SagaEngine::Math::Mat4& lightViewProj);
 
 /// Draws `records` into the bound target with the frame constants as they
 /// stand.

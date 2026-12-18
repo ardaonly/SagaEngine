@@ -65,8 +65,11 @@ struct TextureDesc
                        desc.arrayLayers == 1u;
     if (depth)
     {
+        // Only a 32-bit float depth target may also be sampled (a shadow
+        // map, for example); a packed depth-stencil format may not.
         return plain && desc.mipLevels == 1u && IsDepthFormat(desc.format) &&
-               !HasFlag(desc.usage, TextureUsageFlags::Sampled);
+               (!HasFlag(desc.usage, TextureUsageFlags::Sampled) ||
+                desc.format == ResourceFormat::Depth32Float);
     }
     const bool cube = desc.dimension == TextureDimension::Cube &&
                       desc.arrayLayers == 6u && desc.width == desc.height;
@@ -131,9 +134,12 @@ struct PipelineDesc
     std::uint64_t     bindingCompatibilityKey = 0;
     bool              depthTest        = true;
     bool              depthWrite       = true;
-    bool              cullBackFaces    = true;
+    CullMode          cullMode         = CullMode::Back;
     bool              frontCounterClockwise = true;
     bool              alphaBlend       = false;
+    /// Depth bias that grows with the triangle's depth slope, applied by the
+    /// rasterizer. Shadow casters use it; every other pipeline leaves it 0.
+    float             slopeScaledDepthBias = 0.0f;
     BindingLayoutHandle bindingLayout{};
     GraphicsBindingLayoutDesc bindingCompatibilityLayout{};
 };
@@ -150,6 +156,25 @@ struct PipelineDesc
     return IsKnownFormat(desc.depthFormat);
 }
 
+/// Checks the attachments a pipeline draws into. A depth-only pipeline names
+/// no color target: its count is 0, its color format Unknown, and it must
+/// have a depth format. Any other pipeline has 1 to 8 known color targets.
+[[nodiscard]] constexpr bool IsValidPipelineTargets(const PipelineDesc& desc) noexcept
+{
+    if (desc.colorTargetCount == 0u)
+    {
+        return desc.colorFormat == ResourceFormat::Unknown &&
+               desc.depthFormat != ResourceFormat::Unknown;
+    }
+    return desc.colorTargetCount <= 8u && IsKnownFormat(desc.colorFormat);
+}
+
+[[nodiscard]] constexpr bool IsValidCullMode(CullMode mode) noexcept
+{
+    return mode == CullMode::None || mode == CullMode::Back ||
+           mode == CullMode::Front;
+}
+
 struct SamplerDesc
 {
     std::string debugName;
@@ -159,6 +184,8 @@ struct SamplerDesc
     AddressMode addressV = AddressMode::ClampToEdge;
     AddressMode addressW = AddressMode::ClampToEdge;
     float mipLodBias     = 0.0f;
+    /// 1 turns anisotropic filtering off; 2 to 16 sets its sample count.
+    std::uint8_t maxAnisotropy = 1;
 };
 
 } // namespace SagaEngine::Graphics

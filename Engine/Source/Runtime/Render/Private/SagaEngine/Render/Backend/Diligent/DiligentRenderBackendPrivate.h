@@ -169,16 +169,51 @@ struct ShadowFallbackResources
     Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
 };
 
+/// The directional shadow map, a Depth32Float texture on the graphics
+/// adapter that the shadow pass writes and the scene passes sample.
 struct ShadowResources
 {
-    Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
-    Diligent::RefCntAutoPtr<Diligent::ITextureView> dsv;
-    Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
-    Diligent::TEXTURE_FORMAT format = Diligent::TEX_FORMAT_D32_FLOAT;
+    Gfx::TextureHandle texture{};
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::uint32_t creationCount = 0;
     std::uint32_t recreationCount = 0;
+};
+
+/// Graphics adapter objects of the shadow pass. There are four variants:
+/// static or skinned casters, each opaque or alpha tested. Everything is
+/// made the first time the pass runs.
+inline constexpr std::size_t kShadowVariantCount = 4u;
+
+struct ShadowPassResources
+{
+    struct Pipeline
+    {
+        std::size_t variant = 0;
+        Gfx::CullMode cullMode = Gfx::CullMode::Back;
+        Gfx::PipelineHandle handle{};
+    };
+
+    /// Binding set of an alpha tested variant for one albedo texture.
+    struct AlbedoSet
+    {
+        std::size_t variant = 0;
+        Gfx::TextureHandle albedo{};
+        Gfx::BindingSetHandle set{};
+    };
+
+    Gfx::ShaderHandle staticVS{};
+    Gfx::ShaderHandle skinnedVS{};
+    Gfx::ShaderHandle alphaPS{};
+    Gfx::SamplerHandle albedoSampler{};
+    std::array<Gfx::BindingLayoutHandle, kShadowVariantCount> layouts{};
+    /// One set per variant with no albedo; alpha tested casters without an
+    /// albedo texture read the white fallback through it.
+    std::array<Gfx::BindingSetHandle, kShadowVariantCount> plainSets{};
+    std::vector<AlbedoSet> albedoSets;
+    std::vector<Pipeline> pipelines;
+    bool ready = false;
+    bool failed = false;
 };
 
 /// Floating-point scene target used while a tone mapper is active. The
@@ -367,16 +402,12 @@ struct SceneShaders
     Diligent::RefCntAutoPtr<Diligent::IShader> staticVS;
     Diligent::RefCntAutoPtr<Diligent::IShader> skinnedVS;
     Diligent::RefCntAutoPtr<Diligent::IShader> scenePS;
-    Diligent::RefCntAutoPtr<Diligent::IShader> depthVS;
-    Diligent::RefCntAutoPtr<Diligent::IShader> skinnedDepthVS;
-    Diligent::RefCntAutoPtr<Diligent::IShader> shadowAlphaPS;
     Diligent::RefCntAutoPtr<Diligent::IShader> fullscreenVS;
     Diligent::RefCntAutoPtr<Diligent::IShader> skyPS;
 
     [[nodiscard]] SceneShaderSet View() const noexcept
     {
-        return {staticVS.RawPtr(), skinnedVS.RawPtr(), scenePS.RawPtr(),
-                depthVS.RawPtr(), skinnedDepthVS.RawPtr(), shadowAlphaPS.RawPtr()};
+        return {staticVS.RawPtr(), skinnedVS.RawPtr(), scenePS.RawPtr()};
     }
 };
 
@@ -446,6 +477,7 @@ struct DiligentBackendState
     /// Requested and clamped quality. Starts at the High preset.
     Quality::RenderQualityReport quality = MakeInitialQualityReport();
     ShadowResources           shadow{};
+    ShadowPassResources       shadowPass{};
     ShadowFallbackResources shadowFallback{};
     HdrSceneTarget            hdrTarget{};
 
@@ -499,6 +531,9 @@ private:
 /// one of another size.
 [[nodiscard]] bool EnsureShadowMap(DiligentBackendState& impl, std::uint32_t resolution);
 
+/// Destroys the shadow map on the graphics adapter and forgets its counts.
+void DestroyShadowMap(DiligentBackendState& impl) noexcept;
+
 /// Creates the 1x1 depth map, cleared to the far plane, that stands in for
 /// the shadow map when none exists. Safe to call every frame.
 [[nodiscard]] bool EnsureShadowFallback(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
@@ -547,6 +582,18 @@ void AddSmaaPasses(DiligentBackendState& impl, const SmaaFrame& frame);
 
 /// Destroys every SMAA object on the graphics adapter.
 void DestroySmaaResources(DiligentBackendState& impl) noexcept;
+
+// ─── Render graph passes (DiligentShadowPass.cpp) ──────────────────────
+
+// RenderShadowGraph is declared in DiligentScenePasses.h, next to the draw
+// list it reads.
+
+/// Drops the shadow binding sets that read `texture`. Called before that
+/// texture is destroyed.
+void ForgetShadowAlbedo(DiligentBackendState& impl, Gfx::TextureHandle texture) noexcept;
+
+/// Destroys every shadow pass object on the graphics adapter.
+void DestroyShadowPassResources(DiligentBackendState& impl) noexcept;
 
 // ─── Sky environment maps (DiligentEnvironmentMap.cpp) ─────────────────
 

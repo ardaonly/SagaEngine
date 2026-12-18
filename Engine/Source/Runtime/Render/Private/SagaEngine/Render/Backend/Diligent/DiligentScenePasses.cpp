@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentScenePasses.cpp
 /// @brief The native scene passes: draw list, frame constants, per-draw
-///        uploads, shadow pass, scene draws and the sky.
+///        uploads, scene draws and the sky.
 
 #include "SagaEngine/Render/Backend/Diligent/DiligentScenePasses.h"
 
@@ -389,20 +389,17 @@ void WriteBonePalette(Impl& impl, Diligent::IDeviceContext* ctx,
                             std::uint64_t frameSerial,
                             bool& indexed)
 {
-    auto& resources = impl.runtime->NativeResources();
-    auto* vb = resources.ResolveBuffer(mesh.vertexBuffer);
+    auto* vb = impl.graphics->ResolveNativeBufferForDraw(mesh.vertexBuffer, frameSerial);
     if (!vb)
         return false;
-    resources.MarkBufferUsed(mesh.vertexBuffer, frameSerial);
 
     Diligent::IBuffer* ib = nullptr;
     indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
     if (indexed)
     {
-        ib = resources.ResolveBuffer(mesh.indexBuffer);
+        ib = impl.graphics->ResolveNativeBufferForDraw(mesh.indexBuffer, frameSerial);
         if (!ib)
             return false;
-        resources.MarkBufferUsed(mesh.indexBuffer, frameSerial);
     }
 
     Diligent::Uint64 offsets[] = {0};
@@ -439,11 +436,7 @@ void WriteBonePalette(Impl& impl, Diligent::IDeviceContext* ctx,
     auto it = impl.textureCache.find(handle);
     if (it == impl.textureCache.end())
         return nullptr;
-    auto& resources = impl.runtime->NativeResources();
-    auto* srv = resources.ResolveTextureSrv(it->second.texture);
-    if (srv)
-        resources.MarkTextureUsed(it->second.texture, frameSerial);
-    return srv;
+    return impl.graphics->ResolveNativeTextureSrvForDraw(it->second.texture, frameSerial);
 }
 
 [[nodiscard]] Diligent::ITextureView* WhiteTexture(Impl& impl, std::uint64_t frameSerial)
@@ -539,74 +532,6 @@ void BindBackBuffer(Impl& impl, Diligent::IDeviceContext* ctx)
 
 // ─── Passes ──────────────────────────────────────────────────────────
 
-void RenderShadowPass(Impl& impl,
-                      Diligent::IDeviceContext* ctx,
-                      const DrawList& list,
-                      std::uint64_t frameSerial)
-{
-    SAGA_PROFILE_BLOCK("Render::ShadowPass");
-    const GpuPassTiming timing(impl, "Shadow");
-    using namespace Diligent;
-    auto& shadow = impl.shadow;
-    auto& diag = impl.currentFrameDiagnostics;
-
-    ctx->SetRenderTargets(0, nullptr, shadow.dsv, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    Viewport vp{0.0f, 0.0f, static_cast<float>(shadow.width),
-                static_cast<float>(shadow.height), 0.0f, 1.0f};
-    ctx->SetViewports(1, &vp, shadow.width, shadow.height);
-    Rect scissor{0, 0, static_cast<Int32>(shadow.width), static_cast<Int32>(shadow.height)};
-    ctx->SetScissorRects(1, &scissor, shadow.width, shadow.height);
-    ctx->ClearDepthStencil(shadow.dsv, CLEAR_DEPTH_FLAG, 1.0f, 0,
-                           RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-
-    const ScenePipeline* lastPipeline = nullptr;
-    for (const auto& record : list.opaque)
-    {
-        const MaterialGPU& mat = *record.material;
-        if (!mat.castsShadows)
-            continue;
-
-        ScenePipelineKey key{};
-        key.pass        = ScenePass::ShadowDepth;
-        key.skinned     = record.skinned;
-        key.cullMode    = static_cast<std::uint8_t>(
-            mat.cullMode == MaterialCullMode::None ? MaterialCullMode::None
-                                                   : MaterialCullMode::Back);
-        key.renderQueue = static_cast<std::uint8_t>(mat.renderQueue);
-        key.depthFormat = shadow.format;
-        const ScenePipeline* pipeline = FindOrCreateScenePipeline(
-            impl.scenePipelines, *impl.runtime->Device(), impl.shaders.View(),
-            impl.ConstantBuffers(), key);
-        if (!pipeline)
-            continue;
-
-        WriteObjectConstants(impl, ctx, record, false);
-        if (record.skinned)
-            WriteBonePalette(impl, ctx, *record.item);
-
-        const bool alphaTest = mat.renderQueue == MaterialRenderQueue::AlphaTest;
-        if (alphaTest)
-        {
-            if (auto* var = pipeline->sharedSrb->GetVariableByName(SHADER_TYPE_PIXEL, "g_Albedo"))
-            {
-                auto* albedo = ResolveTexture(impl, mat.albedoTex, frameSerial);
-                var->Set(albedo ? albedo : WhiteTexture(impl, frameSerial));
-            }
-        }
-        if (pipeline != lastPipeline)
-            ctx->SetPipelineState(pipeline->pso);
-        if (pipeline != lastPipeline || alphaTest)
-            ctx->CommitShaderResources(pipeline->sharedSrb,
-                                       RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        lastPipeline = pipeline;
-
-        bool indexed = false;
-        if (DrawMesh(impl, ctx, *record.mesh, frameSerial, indexed))
-            ++diag.shadowPassDrawCalls;
-    }
-    ++diag.shadowPassExecuted;
-}
-
 namespace
 {
 
@@ -666,7 +591,6 @@ void DrawSceneRecords(Impl& impl,
         ++diag.submittedDrawItems;
 
         ScenePipelineKey key{};
-        key.pass        = ScenePass::Main;
         key.skinned     = record.skinned;
         key.cullMode    = static_cast<std::uint8_t>(
             target.mirrored ? MirroredCullMode(mat.cullMode) : mat.cullMode);
@@ -692,7 +616,7 @@ void DrawSceneRecords(Impl& impl,
         }
 
         const bool sampleShadows = shadowActive && IsLit(mat.shadingModel) &&
-                                   mat.receivesShadows && impl.shadow.srv;
+                                   mat.receivesShadows && impl.shadow.texture.IsValid();
         if (sampleShadows)
             ++diag.shadowSamplingEnabled;
         WriteObjectConstants(impl, ctx, record, sampleShadows);
@@ -713,8 +637,10 @@ void DrawSceneRecords(Impl& impl,
         bind(vars->emissive, mat.emissiveTex);
         if (vars->shadow)
         {
-            ITextureView* shadowView = impl.shadow.srv ? impl.shadow.srv.RawPtr()
-                                                       : impl.shadowFallback.srv.RawPtr();
+            ITextureView* shadowView =
+                impl.shadow.texture.IsValid()
+                    ? impl.graphics->ResolveNativeTextureSrvForDraw(impl.shadow.texture, frameSerial)
+                    : impl.shadowFallback.srv.RawPtr();
             vars->shadow->Set(shadowView ? shadowView : white);
         }
         BindEnvironment(impl, *vars);

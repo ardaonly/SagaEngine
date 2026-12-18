@@ -222,7 +222,7 @@ float4 main(in FullscreenOutput In) : SV_Target
         desc.depthFormat = Graphics::ResourceFormat::Unknown;
         desc.depthTest = false;
         desc.depthWrite = false;
-        desc.cullBackFaces = false;
+        desc.cullMode = Graphics::CullMode::None;
         const auto pipeline = m_gfx->CreatePipeline(desc);
         ASSERT_TRUE(pipeline.IsValid());
 
@@ -343,7 +343,7 @@ float4 main() : SV_Target
         desc.depthFormat = Graphics::ResourceFormat::Unknown;
         desc.depthTest = false;
         desc.depthWrite = false;
-        desc.cullBackFaces = false;
+        desc.cullMode = Graphics::CullMode::None;
         desc.vertexLayout.push_back(
             {0u,
              0u,

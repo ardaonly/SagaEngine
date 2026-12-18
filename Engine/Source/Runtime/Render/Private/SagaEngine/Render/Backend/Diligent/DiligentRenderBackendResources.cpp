@@ -10,7 +10,8 @@ namespace SagaEngine::Render::Backend
 
 World::MeshId DiligentRenderBackend::CreateMesh(const MeshAsset& asset)
 {
-    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Device()) return World::MeshId::kInvalid;
+    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Device() || !m_Impl->graphics)
+        return World::MeshId::kInvalid;
     if (asset.lodCount == 0) return World::MeshId::kInvalid;
 
     const auto& lod = asset.lods[0];
@@ -35,8 +36,7 @@ World::MeshId DiligentRenderBackend::CreateMesh(const MeshAsset& asset)
             0u,
         };
 
-        gpu.vertexBuffer =
-            m_Impl->runtime->NativeResources().CreateStandaloneBuffer(vbDesc, vbData);
+        gpu.vertexBuffer = m_Impl->graphics->CreateBuffer(vbDesc, vbData);
         if (!gpu.vertexBuffer.IsValid())
         {
             LOG_CAT_ERROR(Render, "CreateMesh: VB creation failed");
@@ -62,12 +62,11 @@ World::MeshId DiligentRenderBackend::CreateMesh(const MeshAsset& asset)
             0u,
         };
 
-        gpu.indexBuffer =
-            m_Impl->runtime->NativeResources().CreateStandaloneBuffer(ibDesc, ibData);
+        gpu.indexBuffer = m_Impl->graphics->CreateBuffer(ibDesc, ibData);
         if (!gpu.indexBuffer.IsValid())
         {
             LOG_CAT_ERROR(Render, "CreateMesh: IB creation failed");
-            m_Impl->runtime->NativeResources().DestroyBuffer(gpu.vertexBuffer);
+            m_Impl->graphics->DestroyBuffer(gpu.vertexBuffer);
             return World::MeshId::kInvalid;
         }
     }
@@ -90,7 +89,6 @@ World::MaterialId DiligentRenderBackend::CreateMaterial(const MaterialRuntime& r
     // layout, so the binding stays compatible with all of them.
     const auto& scDesc = m_Impl->runtime->SwapChain()->GetDesc();
     ScenePipelineKey key{};
-    key.pass        = ScenePass::Main;
     key.skinned     = false;
     key.cullMode    = static_cast<std::uint8_t>(runtime.cullMode);
     key.renderQueue = static_cast<std::uint8_t>(runtime.renderQueue);
@@ -145,8 +143,12 @@ void DiligentRenderBackend::DestroyMesh(World::MeshId id)
     auto it = m_Impl->meshCache.find(id);
     if (it != m_Impl->meshCache.end())
     {
-        m_Impl->runtime->NativeResources().DestroyBuffer(it->second.vertexBuffer);
-        m_Impl->runtime->NativeResources().DestroyBuffer(it->second.indexBuffer);
+        if (m_Impl->graphics)
+        {
+            m_Impl->graphics->DestroyBuffer(it->second.vertexBuffer);
+            if (it->second.indexBuffer.IsValid())
+                m_Impl->graphics->DestroyBuffer(it->second.indexBuffer);
+        }
         m_Impl->meshCache.erase(it);
     }
 }
@@ -180,7 +182,8 @@ TextureHandle DiligentRenderBackend::CreateTexture(uint32_t width, uint32_t heig
 
 TextureHandle DiligentRenderBackend::UploadTexture(const TextureUploadDesc& desc)
 {
-    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Device() || !desc.rgba)
+    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Device() ||
+        !m_Impl->graphics || !desc.rgba)
         return TextureHandle::kInvalid;
     if (desc.width == 0 || desc.height == 0)
         return TextureHandle::kInvalid;
@@ -205,8 +208,7 @@ TextureHandle DiligentRenderBackend::UploadTexture(const TextureUploadDesc& desc
     };
 
     TextureGPU gpu{};
-    gpu.texture =
-        m_Impl->runtime->NativeResources().CreateStandaloneTexture(texDesc, texData);
+    gpu.texture = m_Impl->graphics->CreateTexture(texDesc, texData);
     if (!gpu.texture.IsValid())
     {
         LOG_CAT_ERROR(Render, "CreateTexture: texture creation failed");
@@ -223,7 +225,9 @@ void DiligentRenderBackend::DestroyTexture(TextureHandle tex)
     auto it = m_Impl->textureCache.find(tex);
     if (it != m_Impl->textureCache.end())
     {
-        m_Impl->runtime->NativeResources().DestroyTexture(it->second.texture);
+        ForgetShadowAlbedo(*m_Impl, it->second.texture);
+        if (m_Impl->graphics)
+            m_Impl->graphics->DestroyTexture(it->second.texture);
         m_Impl->textureCache.erase(it);
     }
 }
@@ -232,53 +236,50 @@ void DiligentRenderBackend::DestroyTexture(TextureHandle tex)
 
 bool EnsureShadowMap(DiligentBackendState& impl, std::uint32_t resolution)
 {
-    using namespace Diligent;
     auto& shadow = impl.shadow;
-    if (shadow.texture && shadow.width == resolution && shadow.height == resolution)
+    if (shadow.texture.IsValid() && shadow.width == resolution && shadow.height == resolution)
         return true;
+    if (!impl.graphics)
+        return false;
 
     auto& diag = impl.currentFrameDiagnostics;
-    if (shadow.texture)
+    if (shadow.texture.IsValid())
     {
         ++shadow.recreationCount;
         ++diag.shadowResourceRecreationCount;
-        shadow.dsv.Release();
-        shadow.srv.Release();
-        shadow.texture.Release();
+        impl.graphics->DestroyTexture(shadow.texture);
+        shadow.texture = {};
+        shadow.width = 0;
+        shadow.height = 0;
     }
 
-    TextureDesc texDesc;
-    texDesc.Name      = "DirectionalShadowMap";
-    texDesc.Type      = RESOURCE_DIM_TEX_2D;
-    texDesc.Width     = resolution;
-    texDesc.Height    = resolution;
-    texDesc.MipLevels = 1;
-    // A typed depth format: Vulkan barriers derive the image aspect from it.
-    texDesc.Format    = TEX_FORMAT_D32_FLOAT;
-    texDesc.BindFlags = BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE;
-    texDesc.Usage     = USAGE_DEFAULT;
-    impl.runtime->Device()->CreateTexture(texDesc, nullptr, &shadow.texture);
-    if (!shadow.texture)
+    // Made on the graphics adapter: the shadow pass writes it as a render
+    // graph pass, and the scene passes sample it.
+    Gfx::TextureDesc desc;
+    desc.debugName = "DirectionalShadowMap";
+    desc.width = resolution;
+    desc.height = resolution;
+    desc.format = Gfx::ResourceFormat::Depth32Float;
+    desc.usage = Gfx::TextureUsageFlags::DepthStencil | Gfx::TextureUsageFlags::Sampled;
+    shadow.texture = impl.graphics->CreateTexture(desc);
+    if (!shadow.texture.IsValid())
     {
         LOG_CAT_ERROR(Render, "Render: failed to create directional shadow map");
         return false;
     }
 
-    shadow.dsv = shadow.texture->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
-    shadow.srv = shadow.texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
-    if (!shadow.dsv || !shadow.srv)
-    {
-        LOG_CAT_ERROR(Render, "Render: failed to create directional shadow views");
-        shadow = {};
-        return false;
-    }
-
     shadow.width  = resolution;
     shadow.height = resolution;
-    shadow.format = TEX_FORMAT_D32_FLOAT;
     ++shadow.creationCount;
     ++diag.shadowResourceCreationCount;
     return true;
+}
+
+void DestroyShadowMap(DiligentBackendState& impl) noexcept
+{
+    if (impl.graphics && impl.shadow.texture.IsValid())
+        impl.graphics->DestroyTexture(impl.shadow.texture);
+    impl.shadow = {};
 }
 
 // ─── Shadow fallback ─────────────────────────────────────────────────

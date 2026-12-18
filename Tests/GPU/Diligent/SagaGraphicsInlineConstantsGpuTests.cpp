@@ -201,7 +201,7 @@ float4 main() : SV_Target
                                : Graphics::ResourceFormat::Depth24Stencil8;
         desc.depthTest = false;
         desc.depthWrite = false;
-        desc.cullBackFaces = false;
+        desc.cullMode = Graphics::CullMode::None;
         desc.vertexLayout.push_back({
             0u,
             0u,
@@ -259,7 +259,7 @@ TEST_F(InlineConstantsGPU, ConstantsStaySetForLaterDrawsOfThePass)
 
 TEST_F(InlineConstantsGPU, AFullChunkSpillsIntoTheNextOneWithCorrectPixels)
 {
-    constexpr std::size_t kFloat4s = 256u; // 4 KB, the largest slot
+    constexpr std::size_t kFloat4s = 512u; // 8 KB, the largest slot
     CreateScene<kFloat4s>();
     const auto perChunk =
         Runtime::DiligentConstantUploadRing::kChunkBytes / (kFloat4s * 16u);

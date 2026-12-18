@@ -816,9 +816,10 @@ private:
     [[nodiscard]] static constexpr bool IsValidPipelineDesc(
         const PipelineDesc& desc) noexcept
     {
-        return desc.colorTargetCount != 0u && desc.colorTargetCount <= 8u &&
+        return IsValidPipelineTargets(desc) &&
                IsValidTopology(desc.topology) &&
-               IsKnownFormat(desc.colorFormat) &&
+               IsValidCullMode(desc.cullMode) &&
+               desc.slopeScaledDepthBias >= 0.0f &&
                IsValidPipelineDepth(desc);
     }
 
@@ -843,7 +844,8 @@ private:
                IsValidFilterMode(desc.magFilter) &&
                IsValidAddressMode(desc.addressU) &&
                IsValidAddressMode(desc.addressV) &&
-               IsValidAddressMode(desc.addressW);
+               IsValidAddressMode(desc.addressW) &&
+               desc.maxAnisotropy >= 1u && desc.maxAnisotropy <= 16u;
     }
 
     [[nodiscard]] static constexpr std::uint64_t EstimateTextureBytes(

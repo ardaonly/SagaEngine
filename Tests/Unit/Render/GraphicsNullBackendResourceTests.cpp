@@ -220,6 +220,63 @@ TEST(GraphicsNullBackendResources, PipelinesWithoutDepthMustNotTestOrWriteIt)
     EXPECT_FALSE(Graphics::IsValidPipelineDepth(pipeline));
 }
 
+TEST(GraphicsNullBackendResources, DepthOnlyPipelinesNameNoColorTarget)
+{
+    Graphics::NullGraphicsBackend backend;
+    EXPECT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+
+    auto pipeline = Graphics::PipelineDesc{};
+    pipeline.colorTargetCount = 0u;
+    pipeline.colorFormat = Graphics::ResourceFormat::Unknown;
+    pipeline.depthFormat = Graphics::ResourceFormat::Depth32Float;
+    pipeline.cullMode = Graphics::CullMode::Front;
+    pipeline.slopeScaledDepthBias = 1.5f;
+    EXPECT_TRUE(Graphics::IsValidPipelineTargets(pipeline));
+    EXPECT_TRUE(backend.CreatePipeline(pipeline).IsValid());
+
+    // A depth-only pipeline still needs a depth attachment to write.
+    pipeline.depthFormat = Graphics::ResourceFormat::Unknown;
+    pipeline.depthTest = false;
+    pipeline.depthWrite = false;
+    EXPECT_FALSE(Graphics::IsValidPipelineTargets(pipeline));
+    EXPECT_FALSE(backend.CreatePipeline(pipeline).IsValid());
+
+    pipeline = Graphics::PipelineDesc{};
+    pipeline.colorTargetCount = 0u;
+    pipeline.colorFormat = Graphics::ResourceFormat::Unknown;
+    pipeline.cullMode = static_cast<Graphics::CullMode>(255);
+    EXPECT_FALSE(backend.CreatePipeline(pipeline).IsValid());
+
+    pipeline.cullMode = Graphics::CullMode::Back;
+    pipeline.slopeScaledDepthBias = -1.0f;
+    EXPECT_FALSE(backend.CreatePipeline(pipeline).IsValid());
+
+    // A color pipeline cannot name Unknown as its color format.
+    pipeline = Graphics::PipelineDesc{};
+    pipeline.colorFormat = Graphics::ResourceFormat::Unknown;
+    EXPECT_FALSE(Graphics::IsValidPipelineTargets(pipeline));
+    EXPECT_FALSE(backend.CreatePipeline(pipeline).IsValid());
+}
+
+TEST(GraphicsNullBackendResources, SamplerAnisotropyStaysInRange)
+{
+    Graphics::NullGraphicsBackend backend;
+    EXPECT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+
+    Graphics::SamplerDesc sampler{};
+    sampler.maxAnisotropy = 8u;
+    EXPECT_TRUE(backend.CreateSampler(sampler).IsValid());
+
+    sampler.maxAnisotropy = 0u;
+    EXPECT_FALSE(backend.CreateSampler(sampler).IsValid());
+
+    sampler.maxAnisotropy = 17u;
+    EXPECT_FALSE(backend.CreateSampler(sampler).IsValid());
+    EXPECT_EQ(
+        backend.GetLastResourceFailure(),
+        Graphics::GraphicsResourceFailure::InvalidSamplerDesc);
+}
+
 TEST(GraphicsNullBackendResources, TracksLiveAndPeakMemory)
 {
     Graphics::NullGraphicsBackend backend;
@@ -751,10 +808,14 @@ TEST(GraphicsNullBackendResources, RejectsRenderTargetsThatDoNotFit)
                  Graphics::TextureUsageFlags::DepthStencil;
     EXPECT_FALSE(backend.CreateTexture(both).IsValid());
 
+    // A float depth target may be sampled, as a shadow map is; a packed
+    // depth-stencil one may not.
     auto sampledDepth = MakeTextureDesc();
     sampledDepth.format = Graphics::ResourceFormat::Depth32Float;
     sampledDepth.usage = Graphics::TextureUsageFlags::DepthStencil |
                          Graphics::TextureUsageFlags::Sampled;
+    EXPECT_TRUE(backend.CreateTexture(sampledDepth).IsValid());
+    sampledDepth.format = Graphics::ResourceFormat::Depth24Stencil8;
     EXPECT_FALSE(backend.CreateTexture(sampledDepth).IsValid());
 
     // A 4x4 image has three mips: 4, 2 and 1.

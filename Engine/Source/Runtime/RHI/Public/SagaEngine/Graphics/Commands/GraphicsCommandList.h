@@ -254,7 +254,7 @@ public:
     [[nodiscard]] bool SetPipeline(PipelineHandle pipeline);
     [[nodiscard]] bool SetBindingSet(BindingSetHandle bindingSet);
     /// Copies `data` into the list for the InlineConstants slot `slot`. The
-    /// size must be a nonzero multiple of 16 bytes and at most 4 KB, and must
+    /// size must be a nonzero multiple of 16 bytes and at most 8 KB, and must
     /// match the slot's declared size when the list is submitted.
     [[nodiscard]] bool SetConstants(
         std::uint32_t slot,

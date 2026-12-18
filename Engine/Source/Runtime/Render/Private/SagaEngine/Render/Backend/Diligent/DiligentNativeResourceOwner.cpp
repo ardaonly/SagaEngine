@@ -96,6 +96,20 @@ constexpr std::uint64_t kMaxB3NativeBufferBytes =
     }
 }
 
+[[nodiscard]] Diligent::CULL_MODE ToCullMode(Gfx::CullMode mode) noexcept
+{
+    switch (mode)
+    {
+    case Gfx::CullMode::Back:
+        return Diligent::CULL_MODE_BACK;
+    case Gfx::CullMode::Front:
+        return Diligent::CULL_MODE_FRONT;
+    case Gfx::CullMode::None:
+    default:
+        return Diligent::CULL_MODE_NONE;
+    }
+}
+
 [[nodiscard]] Diligent::SHADER_TYPE ToShaderType(
     Gfx::ShaderStage stage) noexcept
 {
@@ -617,9 +631,19 @@ std::uint64_t DiligentNativeResourceOwner::CreateSamplerForToken(
 
     Diligent::SamplerDesc nativeDesc;
     nativeDesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
-    nativeDesc.MinFilter = ToFilter(desc.minFilter);
-    nativeDesc.MagFilter = ToFilter(desc.magFilter);
-    nativeDesc.MipFilter = ToFilter(desc.minFilter);
+    if (desc.maxAnisotropy > 1u)
+    {
+        nativeDesc.MinFilter = Diligent::FILTER_TYPE_ANISOTROPIC;
+        nativeDesc.MagFilter = Diligent::FILTER_TYPE_ANISOTROPIC;
+        nativeDesc.MipFilter = Diligent::FILTER_TYPE_ANISOTROPIC;
+        nativeDesc.MaxAnisotropy = desc.maxAnisotropy;
+    }
+    else
+    {
+        nativeDesc.MinFilter = ToFilter(desc.minFilter);
+        nativeDesc.MagFilter = ToFilter(desc.magFilter);
+        nativeDesc.MipFilter = ToFilter(desc.minFilter);
+    }
     nativeDesc.AddressU = ToAddress(desc.addressU);
     nativeDesc.AddressV = ToAddress(desc.addressV);
     nativeDesc.AddressW = ToAddress(desc.addressW);
@@ -729,9 +753,11 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
     const auto* psSlot = m_Impl->Find(m_Impl->shaders, fragmentShader);
     auto* vs = vsSlot ? vsSlot->payload.shader.RawPtr() : nullptr;
     auto* ps = psSlot ? psSlot->payload.shader.RawPtr() : nullptr;
-    if (!vs || !ps ||
+    // A depth-only pipeline (no color target) may leave the PS out.
+    const bool depthOnly = desc.colorTargetCount == 0u;
+    if (!vs || (!ps && !depthOnly) ||
         vsSlot->payload.desc.stage != Gfx::ShaderStage::Vertex ||
-        psSlot->payload.desc.stage != Gfx::ShaderStage::Fragment)
+        (ps && psSlot->payload.desc.stage != Gfx::ShaderStage::Fragment))
     {
         SetDiagnostic(diagnostic, "Native pipeline requires native VS and PS handles");
         return 0u;
@@ -739,7 +765,8 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
 
     const auto colorFormat = ToNativeTextureFormat(desc.colorFormat);
     const auto depthFormat = ToNativeTextureFormat(desc.depthFormat);
-    if (colorFormat == Diligent::TEX_FORMAT_UNKNOWN || desc.sampleCount == 0u ||
+    if ((colorFormat == Diligent::TEX_FORMAT_UNKNOWN) != depthOnly ||
+        desc.sampleCount == 0u || (depthOnly && depthFormat == Diligent::TEX_FORMAT_UNKNOWN) ||
         (depthFormat == Diligent::TEX_FORMAT_UNKNOWN &&
          (desc.depthFormat != Gfx::ResourceFormat::Unknown || !Gfx::IsValidPipelineDepth(desc))))
     {
@@ -759,7 +786,10 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
     ci.pVS = vs;
     ci.pPS = ps;
     ci.GraphicsPipeline.NumRenderTargets = desc.colorTargetCount;
-    ci.GraphicsPipeline.RTVFormats[0] = colorFormat;
+    if (!depthOnly)
+    {
+        ci.GraphicsPipeline.RTVFormats[0] = colorFormat;
+    }
     ci.GraphicsPipeline.DSVFormat = depthFormat;
     ci.GraphicsPipeline.PrimitiveTopology = ToTopology(desc.topology);
     ci.GraphicsPipeline.SmplDesc.Count = desc.sampleCount;
@@ -769,9 +799,9 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
         desc.depthWrite ? Diligent::True : Diligent::False;
     ci.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise =
         desc.frontCounterClockwise ? Diligent::True : Diligent::False;
-    ci.GraphicsPipeline.RasterizerDesc.CullMode =
-        desc.cullBackFaces ? Diligent::CULL_MODE_BACK
-                           : Diligent::CULL_MODE_NONE;
+    ci.GraphicsPipeline.RasterizerDesc.CullMode = ToCullMode(desc.cullMode);
+    ci.GraphicsPipeline.RasterizerDesc.SlopeScaledDepthBias =
+        desc.slopeScaledDepthBias;
     if (!layout.empty())
     {
         ci.GraphicsPipeline.InputLayout.LayoutElements = layout.data();

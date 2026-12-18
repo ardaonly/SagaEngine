@@ -139,6 +139,32 @@ TEST(GraphicsDiligentBackendAdapter, ResourceValidationRejectsRangeAndEnumEdges)
     EXPECT_EQ(state.textureCreateCalls, 0u);
 }
 
+TEST(GraphicsDiligentBackendAdapter, ResourceValidationAcceptsMipChainsAndDepthOnlyPipelines)
+{
+    FakeRenderState state;
+    auto backend = MakeBackend(state);
+    EXPECT_TRUE(backend->Initialize({}, MakeSwapchain()));
+
+    // A sampled texture may carry a mip chain, but no level past 1x1.
+    auto texture = MakeNativeTextureDesc();
+    texture.width = 4u;
+    texture.height = 4u;
+    texture.mipLevels = 3u;
+    EXPECT_TRUE(backend->CreateTexture(texture).IsValid());
+    texture.mipLevels = 4u;
+    EXPECT_FALSE(backend->CreateTexture(texture).IsValid());
+
+    // A depth-only pipeline names no color target.
+    auto depthOnly = Graphics::PipelineDesc{};
+    depthOnly.colorTargetCount = 0u;
+    depthOnly.colorFormat = Graphics::ResourceFormat::Unknown;
+    depthOnly.depthFormat = Graphics::ResourceFormat::Depth32Float;
+    depthOnly.cullMode = Graphics::CullMode::Front;
+    EXPECT_TRUE(backend->CreatePipeline(depthOnly).IsValid());
+    depthOnly.cullMode = static_cast<Graphics::CullMode>(255);
+    EXPECT_FALSE(backend->CreatePipeline(depthOnly).IsValid());
+}
+
 TEST(GraphicsDiligentBackendAdapter, FailedCreateUpdatesLastFailure)
 {
     FakeRenderState state;

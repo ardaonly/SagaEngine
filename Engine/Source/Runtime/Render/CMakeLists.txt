@@ -122,6 +122,7 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentSceneShaders.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentShadowPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentSmaaPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentToneMapPass.cpp
 )

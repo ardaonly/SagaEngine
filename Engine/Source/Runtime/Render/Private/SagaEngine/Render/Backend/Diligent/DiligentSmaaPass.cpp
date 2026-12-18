@@ -178,7 +178,7 @@ void AddTextureRefs(Gfx::GraphicsBindingSetDesc& desc,
     desc.depthFormat = Gfx::ResourceFormat::Unknown;
     desc.depthTest = false;
     desc.depthWrite = false;
-    desc.cullBackFaces = false;
+    desc.cullMode = Gfx::CullMode::None;
     desc.alphaBlend = composite;
     desc.bindingLayout = layout;
     return gfx.CreatePipeline(desc);

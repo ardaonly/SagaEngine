@@ -20,7 +20,9 @@ inline constexpr std::uint32_t kMaxGraphicsBindingArrayCount = 1024u;
 /// Inline constants are written into the command list with SetConstants and
 /// read by the shader as the constant buffer named by
 /// GraphicsInlineConstantsName(slot). Their size is a multiple of 16 bytes.
-inline constexpr std::uint32_t kMaxGraphicsInlineConstantBytes = 4096u;
+/// 8 KB holds a palette of 128 bone matrices and stays well inside the
+/// 16 KB uniform range every Vulkan device offers.
+inline constexpr std::uint32_t kMaxGraphicsInlineConstantBytes = 8192u;
 inline constexpr std::uint32_t kGraphicsInlineConstantAlignment = 16u;
 
 using GraphicsShaderStageFlags = std::uint32_t;

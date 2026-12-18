@@ -87,7 +87,7 @@ struct ToneMapConstants
     desc.depthFormat = depthFormat;
     desc.depthTest = false;
     desc.depthWrite = false;
-    desc.cullBackFaces = false;
+    desc.cullMode = Gfx::CullMode::None;
     // The scene target is cleared to transparent black, so its alpha is the
     // coverage of what was drawn. Compositing over the back buffer keeps
     // whatever an earlier view left there; with SMAA its last pass does that.

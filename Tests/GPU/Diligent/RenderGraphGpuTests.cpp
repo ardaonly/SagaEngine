@@ -251,7 +251,7 @@ protected:
         desc.depthFormat = Graphics::ResourceFormat::Depth32Float;
         desc.depthTest = depthTest;
         desc.depthWrite = depthTest;
-        desc.cullBackFaces = false;
+        desc.cullMode = Graphics::CullMode::None;
         desc.vertexLayout.push_back({
             0u, 0u,
             static_cast<std::uint32_t>(offsetof(NativeTexturedVertex, position)),

@@ -7,7 +7,7 @@
 ///
 /// Variants come from macros instead of copied sources:
 ///   SAGA_SKINNED    — vertex shader applies the bone palette.
-///   SAGA_DEPTH_ONLY — vertex shader projects with the light matrix.
+/// The shadow pass has its own shaders in DiligentShadowShaders.inl.
 ///
 /// MeshVertex layout (76 bytes):
 ///   pos(3f) normal(3f) tangent(3f) handedness(1f) uv0(2f) uv1(2f)
@@ -174,11 +174,7 @@ void main(in SceneVSInput VSIn, out ScenePSInput PSIn)
 
     // Column-major matrices: mul(matrix, vector) is the standard M * v.
     float4 worldPos = mul(g_Model, localPos);
-#ifdef SAGA_DEPTH_ONLY
-    PSIn.Pos = mul(g_LightViewProj, worldPos);
-#else
     PSIn.Pos = mul(g_ViewProj, worldPos);
-#endif
     PSIn.WorldPos = worldPos.xyz;
     PSIn.Normal = float3(
         dot(g_NormalRow0.xyz, localNormal),
@@ -521,19 +517,6 @@ float4 main(in ScenePSInput PSIn) : SV_Target
     if (g_PostParams.z > 0.5 && queue < 1.5)
         alpha = 1.0;
     return float4(color, alpha);
-}
-)";
-
-// ─── Shadow depth pixel shader (alpha-tested casters only) ─────────
-
-static constexpr char kShadowAlphaPSBody[] = R"(
-Texture2D    g_Albedo;
-SamplerState g_Albedo_sampler;
-
-void main(in ScenePSInput PSIn)
-{
-    float alpha = g_Albedo.Sample(g_Albedo_sampler, PSIn.UV).a * g_BaseColor.a;
-    clip(alpha - g_Material.w);
 }
 )";
 

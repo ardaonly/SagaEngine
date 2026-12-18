@@ -41,7 +41,7 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
     report.applied = Quality::ClampRenderQualitySettings(requested, limits, report.adjustments);
 
     if (!report.applied.shadows.enabled)
-        impl.shadow = {};
+        DestroyShadowMap(impl);
     if (report.applied.antiAliasing.mode == Quality::AntiAliasingMode::Off)
         DestroySmaaResources(impl);
     if (report.applied.reflections.environmentSize == 0u)
@@ -195,6 +195,25 @@ void DiligentRenderBackend::Shutdown()
         m_Impl->runtime->DestroyMaterialBinding(material.binding);
         m_Impl->runtime->DestroyMaterialBinding(material.skinnedBinding);
     }
+    // Meshes and textures are adapter resources; they go back to it before
+    // it shuts down, after the shadow binding sets that read textures.
+    if (m_Impl->graphics)
+    {
+        DestroyShadowPassResources(*m_Impl);
+        DestroyShadowMap(*m_Impl);
+        for (auto& [id, mesh] : m_Impl->meshCache)
+        {
+            (void)id;
+            m_Impl->graphics->DestroyBuffer(mesh.vertexBuffer);
+            if (mesh.indexBuffer.IsValid())
+                m_Impl->graphics->DestroyBuffer(mesh.indexBuffer);
+        }
+        for (auto& [handle, texture] : m_Impl->textureCache)
+        {
+            (void)handle;
+            m_Impl->graphics->DestroyTexture(texture.texture);
+        }
+    }
     m_Impl->meshCache.clear();
     m_Impl->materialCache.clear();
     m_Impl->scenePipelines.clear();
@@ -202,7 +221,6 @@ void DiligentRenderBackend::Shutdown()
     m_Impl->debugPass = {};
     m_Impl->textureCache.clear();
     m_Impl->frameCapture.Reset();
-    m_Impl->shadow = {};
     m_Impl->shadowFallback = {};
     m_Impl->boneCB.Release();
     m_Impl->frameCB.Release();

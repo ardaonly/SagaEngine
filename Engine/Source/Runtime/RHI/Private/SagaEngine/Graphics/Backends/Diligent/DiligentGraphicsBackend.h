@@ -125,6 +125,18 @@ public:
         TextureHandle handle,
         std::uint32_t mipLevel,
         std::uint32_t arrayLayer) const noexcept;
+    /// Native buffer behind @p handle for a draw the scene passes record
+    /// themselves, marked used by the frame @p frameSerial so that its
+    /// destruction waits for that frame. Same migration debt as
+    /// ResolveNativeTexture: the main scene passes still draw the meshes.
+    [[nodiscard]] ::Diligent::IBuffer* ResolveNativeBufferForDraw(
+        BufferHandle handle,
+        std::uint64_t frameSerial) noexcept;
+    /// Shader resource view behind @p handle for such a draw, marked used
+    /// the same way.
+    [[nodiscard]] ::Diligent::ITextureView* ResolveNativeTextureSrvForDraw(
+        TextureHandle handle,
+        std::uint64_t frameSerial) noexcept;
     [[nodiscard]] GraphicsResourceQueryResult QueryResource(
         GraphicsResourceKind kind,
         GraphicsHandle handle) const override;

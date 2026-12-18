@@ -44,7 +44,10 @@ TextureHandle DiligentGraphicsBackend::CreateTexture(
     auto handle = m_Textures.Create(
         desc,
         EstimateTextureBytes(desc),
-        CopyShadowPayload(initialData),
+        // A native resource holds its bytes on the GPU; only a registered
+        // resource keeps a CPU copy of them.
+        createNative ? std::vector<std::uint8_t>{}
+                     : CopyShadowPayload(initialData),
         backing,
         createNative ? NativeResourceOwnership{}
                      : MakeNativeResourceOwnership(initialData.sizeBytes != 0u),
@@ -107,7 +110,10 @@ BufferHandle DiligentGraphicsBackend::CreateBuffer(
     auto handle = m_Buffers.Create(
         desc,
         EstimateBufferBytes(desc),
-        CopyShadowPayload(initialData),
+        // A native resource holds its bytes on the GPU; only a registered
+        // resource keeps a CPU copy of them.
+        createNative ? std::vector<std::uint8_t>{}
+                     : CopyShadowPayload(initialData),
         backing,
         createNative ? NativeResourceOwnership{}
                      : MakeNativeResourceOwnership(initialData.sizeBytes != 0u),
@@ -482,6 +488,42 @@ HandleT DiligentGraphicsBackend::RecordSuccessfulCreate(HandleT handle) noexcept
         return nullptr;
     }
     return m_NativeOwner->ResolveTexture(m_Textures.NativeToken(handle));
+}
+
+::Diligent::IBuffer* DiligentGraphicsBackend::ResolveNativeBufferForDraw(
+    BufferHandle handle,
+    std::uint64_t frameSerial) noexcept
+{
+    const auto query = m_Buffers.Query(handle, GraphicsResourceKind::Buffer);
+    if (!query.valid || !query.nativeBacked || !m_NativeOwner)
+    {
+        return nullptr;
+    }
+    const auto token = m_Buffers.NativeToken(handle);
+    auto* buffer = m_NativeOwner->ResolveBuffer(token);
+    if (buffer)
+    {
+        m_NativeOwner->MarkBufferUsed(token, frameSerial);
+    }
+    return buffer;
+}
+
+::Diligent::ITextureView* DiligentGraphicsBackend::ResolveNativeTextureSrvForDraw(
+    TextureHandle handle,
+    std::uint64_t frameSerial) noexcept
+{
+    const auto query = m_Textures.Query(handle, GraphicsResourceKind::Texture);
+    if (!query.valid || !query.nativeBacked || !m_NativeOwner)
+    {
+        return nullptr;
+    }
+    const auto token = m_Textures.NativeToken(handle);
+    auto* srv = m_NativeOwner->ResolveTextureSrv(token);
+    if (srv)
+    {
+        m_NativeOwner->MarkTextureUsed(token, frameSerial);
+    }
+    return srv;
 }
 
 ::Diligent::ITextureView* DiligentGraphicsBackend::ResolveNativeTextureTarget(

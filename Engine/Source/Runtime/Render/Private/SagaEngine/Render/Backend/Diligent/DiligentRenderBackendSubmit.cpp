@@ -7,7 +7,8 @@
 /// one loop:
 ///   1. BuildDrawList       — resolve handles, reject invalid items, order draws.
 ///   2. WriteFrameConstants — camera, lights, environment (once per Submit).
-///   3. RenderShadowPass    — directional shadow map, fitted to the camera.
+///   3. RenderShadowGraph   — directional shadow map, fitted to the camera,
+///                            as a render graph of its own.
 ///   4. RenderScenePass     — opaque, sky, transparent into the view target.
 ///   5. RenderFrameGraph    — the render graph: tone mapping from the HDR
 ///                            target to the back buffer (only when HDR is on).
@@ -152,13 +153,14 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     if (environmentDrawn || probeDrawn || !target.hdr)
         BindBackBuffer(impl, ctx);
     WriteFrameConstants(impl, ctx, camera, lighting, env, setup);
-    if (!impl.shadow.srv)
+    if (!impl.shadow.texture.IsValid())
         (void)EnsureShadowFallback(impl, ctx);
 
     // ── Passes ──────────────────────────────────────────────────────
     if (shadowActive)
     {
-        RenderShadowPass(impl, ctx, list, frameSerial);
+        // A map that could not be drawn would hold stale depth.
+        shadowActive = RenderShadowGraph(impl, list, setup.lightViewProj);
         BindBackBuffer(impl, ctx);
     }
 
