@@ -247,3 +247,39 @@ TEST(Culling, ResetClearsPreviousFrameOutput)
     EXPECT_EQ(view.visited,      0u);
     EXPECT_EQ(view.culledHidden, 0u);
 }
+
+// ─── Reflection probe ─────────────────────────────────────────────────
+
+TEST(Culling, TheProbeSeesBehindTheCameraButNotHiddenOrMaskedObjects)
+{
+    World::RenderWorld w;
+    (void)w.Create(Entity(Vec3{0, 0, -5}, 1.0f));
+    (void)w.Create(Entity(Vec3{4, 2, 6}, 2.0f));
+    const auto hidden = w.Create(Entity(Vec3{50, 0, 0}));
+    w.SetVisible(hidden, false);
+    (void)w.Create(Entity(Vec3{-50, 0, 0}, 1.0f, 0b10u));
+
+    std::vector<Scene::DrawItem> items;
+    const auto bounds = Culling::CollectProbeDrawItems(w, 0b01u, items);
+    ASSERT_EQ(items.size(), 2u);
+    EXPECT_EQ(items[0].lod, 0u);
+    ASSERT_FALSE(bounds.empty);
+    EXPECT_EQ(bounds.min, (Vec3{-1, -1, -6}));
+    EXPECT_EQ(bounds.max, (Vec3{6, 4, 8}));
+
+    const auto probe = Culling::FitReflectionProbe(bounds);
+    EXPECT_TRUE(probe.enabled);
+    EXPECT_EQ(probe.position, (Vec3{2.5f, 1.5f, 1.0f}));
+    EXPECT_EQ(probe.boxMin, bounds.min);
+    EXPECT_EQ(probe.boxMax, bounds.max);
+}
+
+TEST(Culling, AnEmptySceneFitsNoProbe)
+{
+    World::RenderWorld w;
+    std::vector<Scene::DrawItem> items;
+    const auto bounds = Culling::CollectProbeDrawItems(w, World::kVisibilityAll, items);
+    EXPECT_TRUE(items.empty());
+    EXPECT_TRUE(bounds.empty);
+    EXPECT_FALSE(Culling::FitReflectionProbe(bounds).enabled);
+}

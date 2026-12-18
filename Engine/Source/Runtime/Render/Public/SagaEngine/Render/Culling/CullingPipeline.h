@@ -29,6 +29,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <vector>
 
 namespace SagaEngine::Render::Culling
 {
@@ -82,5 +83,26 @@ public:
 private:
     LodThresholdLookupFn m_LodLookup;
 };
+
+// ─── Reflection probe ─────────────────────────────────────────────────
+
+/// The box around the bounding spheres of the objects a probe sees.
+struct ProbeBounds
+{
+    ::SagaEngine::Math::Vec3 min{0.0f, 0.0f, 0.0f};
+    ::SagaEngine::Math::Vec3 max{0.0f, 0.0f, 0.0f};
+    bool empty = true;
+};
+
+/// What a reflection probe sees: every visible object in `filter` with a
+/// mesh and a material, at its most detailed LOD and with no camera tests,
+/// appended to `outItems`. Returns the box around them.
+ProbeBounds CollectProbeDrawItems(const World::RenderWorld& world,
+                                  World::VisibilityMask filter,
+                                  std::vector<Scene::DrawItem>& outItems);
+
+/// A probe in the middle of `bounds` whose box is `bounds`, for scenes
+/// that do not place their own. Disabled when `bounds` is empty.
+[[nodiscard]] Scene::ReflectionProbeData FitReflectionProbe(const ProbeBounds& bounds) noexcept;
 
 } // namespace SagaEngine::Render::Culling

@@ -76,6 +76,10 @@ struct RenderFrameDiagnostics
     /// Times the sky environment maps were drawn this frame. They are drawn
     /// only when the sky, the sun, the fog or their size changed.
     std::uint32_t environmentMapUpdates = 0;
+    /// Times the reflection probe was drawn this frame, and its draw calls.
+    /// They are not counted with the camera's draws above.
+    std::uint32_t reflectionProbeUpdates = 0;
+    std::uint32_t reflectionProbeDrawCalls = 0;
     std::uint32_t shadowCameraFitted    = 0;
     /// Offscreen scene size; 0 when the scene is drawn to the back buffer.
     std::uint32_t sceneTargetWidth      = 0;

@@ -77,9 +77,11 @@ struct AntiAliasingQuality
 /// `environmentSize` texels per face and filtered on the GPU; every lit
 /// surface then reads its ambient light and its reflections from it. Zero
 /// turns this off and surfaces fall back to the flat sky and ground ambient.
+/// The reflection probe, when a view has one, uses the same size.
 struct ReflectionQuality
 {
     std::uint32_t environmentSize = 256; ///< Texels per cube face, a power of two.
+    bool probe = true;                   ///< Draw the view's reflection probe.
 };
 
 struct RenderQualitySettings
@@ -118,6 +120,7 @@ inline constexpr std::uint32_t kMaxEnvironmentSize = 1024;
         settings.resolution.renderScale = 0.75f;
         settings.antiAliasing.mode = AntiAliasingMode::Off;
         settings.reflections.environmentSize = 64;
+        settings.reflections.probe = false;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;

@@ -5,6 +5,8 @@
 
 #include "SagaEngine/Render/Culling/CullingPipeline.h"
 
+#include <algorithm>
+
 namespace SagaEngine::Render::Culling
 {
 
@@ -105,6 +107,62 @@ void CullingPipeline::Run(const World::RenderWorld& world,
         item.distanceSq = distSq;
         outView.drawItems.push_back(item);
     }
+}
+
+// ─── Reflection probe ─────────────────────────────────────────────────
+
+ProbeBounds CollectProbeDrawItems(const World::RenderWorld& world,
+                                  World::VisibilityMask filter,
+                                  std::vector<Scene::DrawItem>& outItems)
+{
+    using ::SagaEngine::Math::Vec3;
+    ProbeBounds bounds;
+    const auto& entities = world.EntitiesView();
+    const auto& alive = world.AliveSlotsView();
+    for (std::size_t i = 0; i < entities.size(); ++i)
+    {
+        const World::RenderEntity& e = entities[i];
+        if (!alive[i] || !e.visible || (e.visibilityMask & filter) == 0u ||
+            e.mesh == World::MeshId::kInvalid || e.material == World::MaterialId::kInvalid)
+            continue;
+
+        Scene::DrawItem item;
+        item.entity = static_cast<World::RenderEntityId>(i);
+        item.mesh = e.mesh;
+        item.material = e.material;
+        item.model = ::SagaEngine::Math::Mat4::FromTransform(e.transform);
+        outItems.push_back(item);
+
+        const Vec3 extent{e.boundsRadius, e.boundsRadius, e.boundsRadius};
+        const Vec3 low = e.transform.position - extent;
+        const Vec3 high = e.transform.position + extent;
+        if (bounds.empty)
+        {
+            bounds.min = low;
+            bounds.max = high;
+            bounds.empty = false;
+            continue;
+        }
+        bounds.min = {std::min(bounds.min.x, low.x),
+                      std::min(bounds.min.y, low.y),
+                      std::min(bounds.min.z, low.z)};
+        bounds.max = {std::max(bounds.max.x, high.x),
+                      std::max(bounds.max.y, high.y),
+                      std::max(bounds.max.z, high.z)};
+    }
+    return bounds;
+}
+
+Scene::ReflectionProbeData FitReflectionProbe(const ProbeBounds& bounds) noexcept
+{
+    Scene::ReflectionProbeData probe;
+    if (bounds.empty)
+        return probe;
+    probe.enabled = true;
+    probe.boxMin = bounds.min;
+    probe.boxMax = bounds.max;
+    probe.position = (bounds.min + bounds.max) * 0.5f;
+    return probe;
 }
 
 } // namespace SagaEngine::Render::Culling

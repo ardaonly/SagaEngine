@@ -65,7 +65,10 @@ struct GpuFrameConstants
     GpuFloat4   skyHorizon;       ///< rgb, w sun disk cos
     GpuFloat4   skyGround;        ///< rgb, w sun disk intensity
     GpuFloat4   postParams;       ///< x exposure, y tone mapper, z hdr target active
-    GpuFloat4   lightCounts;      ///< x local light count
+    GpuFloat4   lightCounts;      ///< x local light count, y environment mips
+    GpuFloat4   probeBoxMin;      ///< xyz, w probe on
+    GpuFloat4   probeBoxMax;      ///< xyz, w probe specular mips
+    GpuFloat4   probePosition;    ///< xyz, w blend distance past the box
     GpuLocalLight localLights[kSceneMaxLocalLights];
 };
 
@@ -98,7 +101,7 @@ struct GpuBoneConstants
 
 static_assert(sizeof(GpuLocalLight) == 64);
 static_assert(sizeof(GpuFrameConstants) ==
-              3 * 64 + 15 * 16 + kSceneMaxLocalLights * sizeof(GpuLocalLight));
+              3 * 64 + 18 * 16 + kSceneMaxLocalLights * sizeof(GpuLocalLight));
 static_assert(sizeof(GpuObjectConstants) == 64 + 7 * 16);
 static_assert(sizeof(GpuBoneConstants) == kSceneMaxBones * 64);
 

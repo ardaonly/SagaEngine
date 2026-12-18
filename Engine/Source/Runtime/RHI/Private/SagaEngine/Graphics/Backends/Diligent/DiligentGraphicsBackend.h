@@ -118,6 +118,13 @@ public:
     /// pass records into the render graph.
     [[nodiscard]] ::Diligent::ITexture* ResolveNativeTexture(
         TextureHandle handle) const noexcept;
+    /// Render target view of one mip of one layer of a color target behind
+    /// @p handle, or null. Same migration debt as ResolveNativeTexture: a
+    /// reflection probe draws the native scene passes into a cube face.
+    [[nodiscard]] ::Diligent::ITextureView* ResolveNativeTextureTarget(
+        TextureHandle handle,
+        std::uint32_t mipLevel,
+        std::uint32_t arrayLayer) const noexcept;
     [[nodiscard]] GraphicsResourceQueryResult QueryResource(
         GraphicsResourceKind kind,
         GraphicsHandle handle) const override;

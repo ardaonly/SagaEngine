@@ -173,6 +173,16 @@ TEST(RenderQualitySettings, SkyReflectionsGrowWithThePreset)
     EXPECT_EQ(Quality::RenderQualitySettings{}.reflections.environmentSize, 256u);
 }
 
+TEST(RenderQualitySettings, TheReflectionProbeIsOffOnlyOnLow)
+{
+    const auto probeOf = [](RenderQualityPreset preset)
+    { return Quality::MakeRenderQualitySettings(preset).reflections.probe; };
+    EXPECT_FALSE(probeOf(RenderQualityPreset::Low));
+    EXPECT_TRUE(probeOf(RenderQualityPreset::Medium));
+    EXPECT_TRUE(probeOf(RenderQualityPreset::High));
+    EXPECT_TRUE(probeOf(RenderQualityPreset::Ultra));
+}
+
 TEST(RenderQualitySettings, ReflectionSizesBecomePowersOfTwoTheDeviceHolds)
 {
     const auto clamp = [](std::uint32_t size, std::uint32_t deviceMax, std::uint32_t& adjustments)

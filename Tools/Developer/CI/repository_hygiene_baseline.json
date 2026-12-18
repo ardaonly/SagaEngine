@@ -81,7 +81,7 @@
     "Engine/Source/Runtime/RHI/Private/SagaEngine/Graphics/Backend/NullGraphicsBackend.cpp | Engine/Source/Runtime/RHI/Private/SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsResourceRegistry.h",
     "Engine/Source/Runtime/RHI/Private/SagaEngine/Graphics/Backends/Diligent/DiligentGraphicsBackend.h | Engine/Source/Runtime/RHI/Public/SagaEngine/Graphics/Backend/GraphicsBackend.h",
     "Engine/Source/Runtime/Render/Private/SagaEngine/Render/Assets/RenderAssetManifest.cpp | Engine/Source/Runtime/Render/Private/SagaEngine/Render/Materials/MaterialGraphContract.cpp | Engine/Source/Runtime/Render/Private/SagaEngine/Render/Materials/MaterialRuntimeContract.cpp | Engine/Source/Runtime/Render/Private/SagaEngine/Render/Shaders/ShaderPipelineContract.cpp | Engine/Source/Runtime/Render/Private/SagaEngine/Render/Shaders/ShaderVariantBudget.cpp",
-    "Engine/Source/Runtime/Render/Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendSubmit.cpp | Tests/Unit/Render/LightingContractTests.cpp",
+    "Engine/Source/Runtime/Render/Private/SagaEngine/Render/Backend/Diligent/DiligentScenePasses.cpp | Tests/Unit/Render/LightingContractTests.cpp",
     "Engine/Source/Runtime/Replication/Private/SagaEngine/Client/Replication/DeltaSnapshotWire.cpp | Engine/Source/Runtime/Replication/Private/SagaEngine/Client/Replication/WorldSnapshotWire.cpp",
     "Engine/Source/Runtime/Replication/Private/SagaEngine/Client/Replication/EcsSnapshotApply.cpp",
     "Engine/Source/Runtime/Replication/Private/SagaEngine/Client/Replication/WorldSnapshotWire.cpp | Engine/Source/Runtime/Replication/Private/SagaEngine/Replication/SnapshotBuilder.cpp",

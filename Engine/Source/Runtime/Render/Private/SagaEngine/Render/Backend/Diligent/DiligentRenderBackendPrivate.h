@@ -110,6 +110,8 @@ struct SceneBindingVariables
     Diligent::IShaderResourceVariable* shadow   = nullptr;
     Diligent::IShaderResourceVariable* envSpecular   = nullptr;
     Diligent::IShaderResourceVariable* envIrradiance = nullptr;
+    Diligent::IShaderResourceVariable* probeSpecular   = nullptr;
+    Diligent::IShaderResourceVariable* probeIrradiance = nullptr;
 };
 
 struct MaterialGPU
@@ -230,10 +232,42 @@ struct EnvironmentConstants
     GpuFloat4 pass{};  ///< face, roughness, source size, source mips
 };
 
+/// A cube drawn from some source and the two maps filtered from it: GGX
+/// prefiltered light, one roughness per mip, and irradiance.
+struct FilteredEnvironment
+{
+    /// Drawn first, with a full mip chain the filters read from.
+    Gfx::TextureHandle source{};
+    Gfx::TextureHandle specular{};
+    Gfx::TextureHandle irradiance{};
+    Gfx::BindingSetHandle filterInputs{};
+    Diligent::ITextureView* specularSrv = nullptr;
+    Diligent::ITextureView* irradianceSrv = nullptr;
+    std::uint32_t size = 0;
+    std::uint32_t specularMips = 0;
+};
+
+/// The reflection probe's maps, the depth target it is drawn with, and
+/// what it was last drawn from.
+struct ReflectionProbeResources
+{
+    FilteredEnvironment maps{};
+    Gfx::TextureHandle depth{};
+    Diligent::ITextureView* dsv = nullptr;
+    std::uint32_t depthSize = 0;
+
+    /// What the probe sees, kept until the view gives a new list.
+    std::vector<Scene::DrawItem> items;
+    Scene::ReflectionProbeData drawn{};
+    EnvironmentConstants drawnSky{};
+    bool filled = false;
+    /// True when this frame's scene reads the probe.
+    bool active = false;
+};
+
 /// The sky as cube maps for image based lighting, made on the graphics
-/// adapter: `sky` as drawn, `specular` filtered for one roughness per mip
-/// and `irradiance` for diffuse light. They are made again only when the
-/// sky, the sun, the fog or the size changes.
+/// adapter, and the reflection probe drawn from the scene. The sky maps are
+/// made again only when the sky, the sun, the fog or the size changes.
 struct EnvironmentResources
 {
     Gfx::ShaderHandle vertexShader{};
@@ -250,19 +284,14 @@ struct EnvironmentResources
     bool sharedReady = false;
     bool sharedFailed = false;
 
-    Gfx::TextureHandle sky{};
-    Gfx::TextureHandle specular{};
-    Gfx::TextureHandle irradiance{};
-    Gfx::BindingSetHandle filterInputs{};
-    Diligent::ITextureView* specularSrv = nullptr;
-    Diligent::ITextureView* irradianceSrv = nullptr;
-    std::uint32_t size = 0;
-    std::uint32_t specularMips = 0;
+    FilteredEnvironment sky{};
     /// The sky the maps hold; `filled` is false until they hold one.
     EnvironmentConstants source{};
     bool filled = false;
     /// True when this frame's scene reads the maps.
     bool active = false;
+
+    ReflectionProbeResources probe{};
 
     /// Black 1x1 cube bound in place of both maps when there are none.
     Gfx::TextureHandle fallback{};
@@ -532,9 +561,28 @@ bool PrepareEnvironment(DiligentBackendState& impl,
 /// Mip count of the specular map the scene reads this frame, 0 for none.
 [[nodiscard]] float EnvironmentMipCount(const DiligentBackendState& impl) noexcept;
 
-/// Points a scene binding's environment variables at the maps, or at the
-/// black fallback when there are none.
+/// Points a scene binding's environment variables at the sky's and the
+/// probe's maps, or at the black fallback for those there are none of.
 void BindEnvironment(const DiligentBackendState& impl, const SceneBindingVariables& vars);
+
+/// Cubes of `size` texels a face in `maps`, made again on a new size, and
+/// the shared filter pipelines. Returns false when they cannot be made.
+[[nodiscard]] bool EnsureFilteredEnvironment(DiligentBackendState& impl,
+                                             FilteredEnvironment& maps,
+                                             std::uint32_t size,
+                                             const char* name);
+
+/// Makes the source's mips and filters both maps from it; the source must
+/// already hold its first mip on every face.
+[[nodiscard]] bool FilterEnvironment(DiligentBackendState& impl, const FilteredEnvironment& maps);
+
+/// The sky, sun and fog as the environment passes read them; the maps
+/// that hold them are drawn again when this changes.
+[[nodiscard]] EnvironmentConstants DescribeSky(const Scene::RenderEnvironmentData& env,
+                                               const Scene::RenderLightingData& lighting);
+
+/// Destroys the cubes of `maps` and leaves it empty.
+void DestroyFilteredEnvironment(DiligentBackendState& impl, FilteredEnvironment& maps) noexcept;
 
 /// Destroys the maps; with `everything`, the shaders and pipelines too.
 void DestroyEnvironmentResources(DiligentBackendState& impl, bool everything) noexcept;

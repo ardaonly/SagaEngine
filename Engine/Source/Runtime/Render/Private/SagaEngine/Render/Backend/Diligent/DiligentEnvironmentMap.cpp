@@ -14,6 +14,7 @@
 
 #include <bit>
 #include <cstring>
+#include <string>
 
 #include "DiligentEnvironmentShaders.inl"
 
@@ -40,9 +41,10 @@ constexpr auto kCubeFormat = Gfx::ResourceFormat::Rgba16Float;
     return {v.x, v.y, v.z, w};
 }
 
-/// What the sky pass would draw this frame, in the passes' constants.
-[[nodiscard]] EnvironmentConstants SkyConstants(const Scene::RenderEnvironmentData& env,
-                                                const Scene::RenderLightingData& lighting)
+} // namespace
+
+EnvironmentConstants DescribeSky(const Scene::RenderEnvironmentData& env,
+                                 const Scene::RenderLightingData& lighting)
 {
     EnvironmentConstants constants{};
     constants.zenith = F4(env.sky.zenithColor, 0.0f);
@@ -58,6 +60,9 @@ constexpr auto kCubeFormat = Gfx::ResourceFormat::Rgba16Float;
         constants.fog = F4(env.fog.color, std::clamp(env.fog.maxOpacity, 0.0f, 1.0f));
     return constants;
 }
+
+namespace
+{
 
 [[nodiscard]] Gfx::ShaderHandle CompileShader(Gfx::IGraphicsBackend& gfx,
                                               const char* name,
@@ -219,74 +224,88 @@ constexpr auto kCubeFormat = Gfx::ResourceFormat::Rgba16Float;
     return native ? native->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
 }
 
-void DestroyMaps(DiligentBackendState& impl) noexcept
+} // namespace
+
+void DestroyFilteredEnvironment(DiligentBackendState& impl, FilteredEnvironment& maps) noexcept
 {
-    auto& environment = impl.environment;
     if (impl.graphics)
     {
-        if (environment.filterInputs.IsValid())
-            impl.graphics->DestroyBindingSet(environment.filterInputs);
-        for (auto texture : {environment.sky, environment.specular, environment.irradiance})
+        if (maps.filterInputs.IsValid())
+            impl.graphics->DestroyBindingSet(maps.filterInputs);
+        for (auto texture : {maps.source, maps.specular, maps.irradiance})
         {
             if (texture.IsValid())
                 impl.graphics->DestroyTexture(texture);
         }
     }
-    environment.filterInputs = {};
-    environment.sky = {};
-    environment.specular = {};
-    environment.irradiance = {};
-    environment.specularSrv = nullptr;
-    environment.irradianceSrv = nullptr;
-    environment.size = 0;
-    environment.specularMips = 0;
+    maps = {};
+}
+
+namespace
+{
+
+void DestroyMaps(DiligentBackendState& impl) noexcept
+{
+    auto& environment = impl.environment;
+    DestroyFilteredEnvironment(impl, environment.sky);
+    DestroyFilteredEnvironment(impl, environment.probe.maps);
+    if (impl.graphics && environment.probe.depth.IsValid())
+        impl.graphics->DestroyTexture(environment.probe.depth);
+    // What the probe sees is the scene's, not the GPU's; it stays for when
+    // the probe is drawn again.
+    auto items = std::move(environment.probe.items);
+    environment.probe = {};
+    environment.probe.items = std::move(items);
     environment.filled = false;
 }
 
-/// Cubes of `size` texels a face and the binding set that reads the sky.
-[[nodiscard]] bool EnsureMaps(DiligentBackendState& impl, std::uint32_t size)
+/// Cubes of `size` texels a face and the binding set that reads the source.
+[[nodiscard]] bool EnsureFiltered(DiligentBackendState& impl,
+                                  FilteredEnvironment& maps,
+                                  std::uint32_t size,
+                                  const char* name)
 {
-    auto& environment = impl.environment;
-    if (environment.size == size && environment.filterInputs.IsValid())
+    if (maps.size == size && maps.filterInputs.IsValid())
         return true;
-    DestroyMaps(impl);
+    DestroyFilteredEnvironment(impl, maps);
 
     auto& gfx = *impl.graphics;
+    const std::string prefix = name;
     const auto specularMips = static_cast<std::uint32_t>(
         std::bit_width(size / kSmallestSpecularSize));
-    environment.sky = CreateCube(gfx, "EnvironmentSky", size, Gfx::FullMipChainLength(size, size));
-    environment.specular = CreateCube(gfx, "EnvironmentSpecular", size, specularMips);
-    environment.irradiance = CreateCube(gfx, "EnvironmentIrradiance", kIrradianceSize, 1u);
+    maps.source = CreateCube(
+        gfx, (prefix + "Source").c_str(), size, Gfx::FullMipChainLength(size, size));
+    maps.specular = CreateCube(gfx, (prefix + "Specular").c_str(), size, specularMips);
+    maps.irradiance = CreateCube(gfx, (prefix + "Irradiance").c_str(), kIrradianceSize, 1u);
 
     Gfx::GraphicsBindingSetDesc inputs{};
-    inputs.debugName = "EnvironmentFilterInputs";
-    inputs.layout = environment.filterLayout;
+    inputs.debugName = prefix + "FilterInputs";
+    inputs.layout = impl.environment.filterLayout;
     Gfx::GraphicsBindingResourceRef texture{};
     texture.slot = kSourceSlot;
     texture.stableId = 1u;
     texture.kind = Gfx::GraphicsResourceKind::Texture;
-    texture.handle = environment.sky;
+    texture.handle = maps.source;
     inputs.resources.push_back(texture);
     Gfx::GraphicsBindingResourceRef sampler{};
     sampler.slot = kSourceSamplerSlot;
     sampler.stableId = 2u;
     sampler.kind = Gfx::GraphicsResourceKind::Sampler;
-    sampler.handle = environment.sampler;
+    sampler.handle = impl.environment.sampler;
     inputs.resources.push_back(sampler);
-    if (environment.sky.IsValid())
-        environment.filterInputs = gfx.CreateBindingSet(inputs);
+    if (maps.source.IsValid())
+        maps.filterInputs = gfx.CreateBindingSet(inputs);
 
-    environment.specularSrv = ShaderView(impl, environment.specular);
-    environment.irradianceSrv = ShaderView(impl, environment.irradiance);
-    if (!environment.filterInputs.IsValid() || !environment.specularSrv ||
-        !environment.irradianceSrv)
+    maps.specularSrv = ShaderView(impl, maps.specular);
+    maps.irradianceSrv = ShaderView(impl, maps.irradiance);
+    if (!maps.filterInputs.IsValid() || !maps.specularSrv || !maps.irradianceSrv)
     {
         LOG_CAT_ERROR(Render, "Environment: failed to create the cube maps");
-        DestroyMaps(impl);
+        DestroyFilteredEnvironment(impl, maps);
         return false;
     }
-    environment.size = size;
-    environment.specularMips = specularMips;
+    maps.size = size;
+    maps.specularMips = specularMips;
     return true;
 }
 
@@ -316,32 +335,20 @@ void DestroyMaps(DiligentBackendState& impl) noexcept
            list.Draw({3u, 1u, 0u, 0u}) && list.EndRenderPass();
 }
 
-/// Draws the sky into every face, makes its mips, then filters both maps
-/// from it.
-[[nodiscard]] bool RecordMaps(const EnvironmentResources& environment,
-                              const EnvironmentConstants& sky,
-                              Gfx::GraphicsCommandList& list)
+/// Makes the source's mips and filters both maps from it. The source must
+/// already hold its first mip on every face.
+[[nodiscard]] bool RecordFilters(const EnvironmentResources& shared,
+                                 const FilteredEnvironment& maps,
+                                 Gfx::GraphicsCommandList& list)
 {
-    const auto size = environment.size;
-    EnvironmentConstants constants = sky;
-    constants.pass.z = static_cast<float>(size);
-    constants.pass.w = static_cast<float>(Gfx::FullMipChainLength(size, size));
-    for (std::uint16_t face = 0; face < kFaces; ++face)
-    {
-        if (!DrawFace(list,
-                      environment.sky,
-                      face,
-                      0u,
-                      size,
-                      environment.skyPipeline,
-                      environment.skyInputs,
-                      constants))
-            return false;
-    }
-    if (!list.GenerateMips(environment.sky))
+    if (!list.GenerateMips(maps.source))
         return false;
 
-    const auto mips = environment.specularMips;
+    const auto size = maps.size;
+    EnvironmentConstants constants{};
+    constants.pass.z = static_cast<float>(size);
+    constants.pass.w = static_cast<float>(Gfx::FullMipChainLength(size, size));
+    const auto mips = maps.specularMips;
     for (std::uint16_t mip = 0; mip < mips; ++mip)
     {
         constants.pass.y = mips > 1u ? static_cast<float>(mip) / static_cast<float>(mips - 1u)
@@ -349,12 +356,12 @@ void DestroyMaps(DiligentBackendState& impl) noexcept
         for (std::uint16_t face = 0; face < kFaces; ++face)
         {
             if (!DrawFace(list,
-                          environment.specular,
+                          maps.specular,
                           face,
                           mip,
                           size,
-                          environment.prefilterPipeline,
-                          environment.filterInputs,
+                          shared.prefilterPipeline,
+                          maps.filterInputs,
                           constants))
                 return false;
         }
@@ -362,16 +369,38 @@ void DestroyMaps(DiligentBackendState& impl) noexcept
     for (std::uint16_t face = 0; face < kFaces; ++face)
     {
         if (!DrawFace(list,
-                      environment.irradiance,
+                      maps.irradiance,
                       face,
                       0u,
                       kIrradianceSize,
-                      environment.irradiancePipeline,
-                      environment.filterInputs,
+                      shared.irradiancePipeline,
+                      maps.filterInputs,
                       constants))
             return false;
     }
-    return list.Close();
+    return true;
+}
+
+/// Draws the sky into every face of the sky source, then filters both maps
+/// from it.
+[[nodiscard]] bool RecordSkyMaps(const EnvironmentResources& environment,
+                                 const EnvironmentConstants& sky,
+                                 Gfx::GraphicsCommandList& list)
+{
+    const auto& maps = environment.sky;
+    for (std::uint16_t face = 0; face < kFaces; ++face)
+    {
+        if (!DrawFace(list,
+                      maps.source,
+                      face,
+                      0u,
+                      maps.size,
+                      environment.skyPipeline,
+                      environment.skyInputs,
+                      sky))
+            return false;
+    }
+    return RecordFilters(environment, maps, list) && list.Close();
 }
 
 /// A 1x1 black cube, so lit draws always have something bound.
@@ -416,10 +445,14 @@ bool PrepareEnvironment(DiligentBackendState& impl,
     (void)EnsureFallback(impl);
 
     const auto size = impl.quality.applied.reflections.environmentSize;
-    if (!env.sky.enabled || size == 0u || !EnsureShared(impl) || !EnsureMaps(impl, size))
+    // New cubes start empty, so a new size draws them again.
+    if (environment.sky.size != size)
+        environment.filled = false;
+    if (!env.sky.enabled || size == 0u ||
+        !EnsureFilteredEnvironment(impl, environment.sky, size, "EnvironmentSky"))
         return false;
 
-    const EnvironmentConstants sky = SkyConstants(env, lighting);
+    const EnvironmentConstants sky = DescribeSky(env, lighting);
     if (environment.filled && std::memcmp(&sky, &environment.source, sizeof(sky)) == 0)
     {
         environment.active = true;
@@ -428,7 +461,7 @@ bool PrepareEnvironment(DiligentBackendState& impl,
 
     SAGA_PROFILE_BLOCK("Render::EnvironmentMaps");
     Gfx::GraphicsCommandList list;
-    if (!RecordMaps(environment, sky, list) || !impl.graphics->Submit(list))
+    if (!RecordSkyMaps(environment, sky, list) || !impl.graphics->Submit(list))
     {
         LOG_CAT_ERROR(Render, "Environment: drawing the cube maps failed");
         environment.filled = false;
@@ -441,21 +474,44 @@ bool PrepareEnvironment(DiligentBackendState& impl,
     return true;
 }
 
+bool EnsureFilteredEnvironment(DiligentBackendState& impl,
+                               FilteredEnvironment& maps,
+                               std::uint32_t size,
+                               const char* name)
+{
+    return impl.graphics && EnsureShared(impl) && EnsureFiltered(impl, maps, size, name);
+}
+
+bool FilterEnvironment(DiligentBackendState& impl, const FilteredEnvironment& maps)
+{
+    Gfx::GraphicsCommandList list;
+    return RecordFilters(impl.environment, maps, list) && list.Close() &&
+           impl.graphics->Submit(list);
+}
+
 float EnvironmentMipCount(const DiligentBackendState& impl) noexcept
 {
     const auto& environment = impl.environment;
-    return environment.active ? static_cast<float>(environment.specularMips) : 0.0f;
+    return environment.active ? static_cast<float>(environment.sky.specularMips) : 0.0f;
 }
 
 void BindEnvironment(const DiligentBackendState& impl, const SceneBindingVariables& vars)
 {
     const auto& environment = impl.environment;
-    auto* specular = environment.active ? environment.specularSrv : environment.fallbackSrv;
-    auto* irradiance = environment.active ? environment.irradianceSrv : environment.fallbackSrv;
+    auto* specular = environment.active ? environment.sky.specularSrv : environment.fallbackSrv;
+    auto* irradiance = environment.active ? environment.sky.irradianceSrv : environment.fallbackSrv;
     if (vars.envSpecular && specular)
         vars.envSpecular->Set(specular);
     if (vars.envIrradiance && irradiance)
         vars.envIrradiance->Set(irradiance);
+
+    const auto& probe = environment.probe;
+    auto* probeSpecular = probe.active ? probe.maps.specularSrv : environment.fallbackSrv;
+    auto* probeIrradiance = probe.active ? probe.maps.irradianceSrv : environment.fallbackSrv;
+    if (vars.probeSpecular && probeSpecular)
+        vars.probeSpecular->Set(probeSpecular);
+    if (vars.probeIrradiance && probeIrradiance)
+        vars.probeIrradiance->Set(probeIrradiance);
 }
 
 void DestroyEnvironmentResources(DiligentBackendState& impl, bool everything) noexcept

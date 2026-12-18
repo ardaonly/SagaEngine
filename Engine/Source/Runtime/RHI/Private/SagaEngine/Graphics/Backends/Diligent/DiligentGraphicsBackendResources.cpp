@@ -484,6 +484,21 @@ HandleT DiligentGraphicsBackend::RecordSuccessfulCreate(HandleT handle) noexcept
     return m_NativeOwner->ResolveTexture(m_Textures.NativeToken(handle));
 }
 
+::Diligent::ITextureView* DiligentGraphicsBackend::ResolveNativeTextureTarget(
+    TextureHandle handle,
+    std::uint32_t mipLevel,
+    std::uint32_t arrayLayer) const noexcept
+{
+    const auto query = m_Textures.Query(handle, GraphicsResourceKind::Texture);
+    if (!query.valid || !query.nativeBacked || !m_NativeOwner ||
+        mipLevel >= query.textureMipLevels || arrayLayer >= query.textureArrayLayers)
+    {
+        return nullptr;
+    }
+    return m_NativeOwner->ResolveTextureTarget(
+        m_Textures.NativeToken(handle), mipLevel, arrayLayer);
+}
+
 void DiligentGraphicsBackend::ReleaseResources() noexcept
 {
     if (m_Runtime)

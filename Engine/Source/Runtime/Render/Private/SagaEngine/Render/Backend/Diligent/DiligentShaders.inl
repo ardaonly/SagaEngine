@@ -75,6 +75,9 @@ cbuffer FrameCB
     float4   g_SkyGround;        // rgb, w = sun disk intensity
     float4   g_PostParams;       // x exposure, y tone mapper, z hdr target active
     float4   g_LightCounts;      // x local light count, y environment mips
+    float4   g_ProbeBoxMin;      // xyz, w = probe on
+    float4   g_ProbeBoxMax;      // xyz, w = probe specular mips
+    float4   g_ProbePosition;    // xyz, w = blend distance past the box
     LocalLight g_LocalLights[SAGA_MAX_LOCAL_LIGHTS];
 };
 
@@ -206,6 +209,12 @@ TextureCube            g_EnvSpecular;
 SamplerState           g_EnvSpecular_sampler;
 TextureCube            g_EnvIrradiance;
 SamplerState           g_EnvIrradiance_sampler;
+// The reflection probe's maps, the same pair drawn from the scene. Read
+// only when g_ProbeBoxMin.w is set.
+TextureCube            g_ProbeSpecular;
+SamplerState           g_ProbeSpecular_sampler;
+TextureCube            g_ProbeIrradiance;
+SamplerState           g_ProbeIrradiance_sampler;
 
 // geomNormal is the interpolated vertex normal, not the normal-mapped one:
 // the offset must follow the surface that was rendered into the map.
@@ -262,7 +271,7 @@ bool HasEnvironment()
     return g_LightCounts.y > 0.5;
 }
 
-float3 AmbientIrradiance(float3 dir)
+float3 SkyIrradiance(float3 dir)
 {
     if (HasEnvironment())
         return g_EnvIrradiance.SampleLevel(g_EnvIrradiance_sampler, dir, 0.0).rgb;
@@ -277,17 +286,63 @@ float3 AmbientIrradiance(float3 dir)
 // Light arriving along `dir` for ambient reflections: the filtered sky when
 // there is one. Otherwise the sky when it is drawn, blurred toward the
 // ambient irradiance as the surface gets rougher.
-float3 AmbientReflection(float3 dir, float roughness)
+float3 SkyReflection(float3 dir, float roughness)
 {
     if (HasEnvironment())
     {
         float mip = roughness * (g_LightCounts.y - 1.0);
         return g_EnvSpecular.SampleLevel(g_EnvSpecular_sampler, dir, mip).rgb;
     }
-    float3 irradiance = AmbientIrradiance(dir);
+    float3 irradiance = SkyIrradiance(dir);
     if (g_SkyZenith.w < 0.5)
         return irradiance;
     return lerp(SkyGradient(dir), irradiance, roughness * roughness);
+}
+
+// How much a point takes from the probe: all of it inside the box, fading
+// to none at the blend distance past it.
+float ProbeWeight(float3 worldPos)
+{
+    if (g_ProbeBoxMin.w < 0.5)
+        return 0.0;
+    float3 outside = max(max(g_ProbeBoxMin.xyz - worldPos, worldPos - g_ProbeBoxMax.xyz), 0.0);
+    return 1.0 - saturate(length(outside) / max(g_ProbePosition.w, 0.0001));
+}
+
+// The probe's direction for light reflected along `dir` from `worldPos`:
+// toward where the ray leaves the box, so near walls show in place
+// instead of as if they were infinitely far.
+float3 BoxProjectedDirection(float3 worldPos, float3 dir)
+{
+    float3 p = clamp(worldPos, g_ProbeBoxMin.xyz, g_ProbeBoxMax.xyz);
+    float3 safeDir = abs(dir) < 0.00001 ? float3(0.00001, 0.00001, 0.00001) : dir;
+    float3 toMax = (g_ProbeBoxMax.xyz - p) / safeDir;
+    float3 toMin = (g_ProbeBoxMin.xyz - p) / safeDir;
+    float3 exits = max(toMax, toMin);
+    float distance = max(min(exits.x, min(exits.y, exits.z)), 0.0);
+    return p + dir * distance - g_ProbePosition.xyz;
+}
+
+float3 AmbientIrradiance(float3 worldPos, float3 dir)
+{
+    float3 sky = SkyIrradiance(dir);
+    float weight = ProbeWeight(worldPos);
+    if (weight <= 0.0)
+        return sky;
+    float3 probe = g_ProbeIrradiance.SampleLevel(g_ProbeIrradiance_sampler, dir, 0.0).rgb;
+    return lerp(sky, probe, weight);
+}
+
+float3 AmbientReflection(float3 worldPos, float3 dir, float roughness)
+{
+    float3 sky = SkyReflection(dir, roughness);
+    float weight = ProbeWeight(worldPos);
+    if (weight <= 0.0)
+        return sky;
+    float mip = roughness * (g_ProbeBoxMax.w - 1.0);
+    float3 probe = g_ProbeSpecular.SampleLevel(g_ProbeSpecular_sampler,
+                                               BoxProjectedDirection(worldPos, dir), mip).rgb;
+    return lerp(sky, probe, weight);
 }
 
 // Karis' analytic fit of the split-sum BRDF term ("Physically Based Shading
@@ -408,13 +463,13 @@ float4 main(in ScenePSInput PSIn) : SV_Target
         float3 diffuseColor = pbr ? albedo * (1.0 - metallic) : albedo;
         float3 F0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
 
-        color = diffuseColor * AmbientIrradiance(N) * occlusion;
+        color = diffuseColor * AmbientIrradiance(PSIn.WorldPos, N) * occlusion;
         if (pbr)
         {
             float NdotV = saturate(dot(N, V));
             float3 R = reflect(-V, N);
-            color += EnvBRDFApprox(F0, roughness, NdotV) * AmbientReflection(R, roughness) *
-                     occlusion;
+            color += EnvBRDFApprox(F0, roughness, NdotV) *
+                     AmbientReflection(PSIn.WorldPos, R, roughness) * occlusion;
         }
 
         if (g_LightDirection.w > 0.5)

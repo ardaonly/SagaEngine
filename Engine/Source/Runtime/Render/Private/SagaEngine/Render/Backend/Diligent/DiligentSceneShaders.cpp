@@ -125,6 +125,8 @@ SceneBindingVariables LookupSceneBindingVariables(
     vars.shadow   = srb->GetVariableByName(stage, "g_ShadowMap");
     vars.envSpecular   = srb->GetVariableByName(stage, "g_EnvSpecular");
     vars.envIrradiance = srb->GetVariableByName(stage, "g_EnvIrradiance");
+    vars.probeSpecular   = srb->GetVariableByName(stage, "g_ProbeSpecular");
+    vars.probeIrradiance = srb->GetVariableByName(stage, "g_ProbeIrradiance");
     return vars;
 }
 

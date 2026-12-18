@@ -133,12 +133,33 @@ struct PostProcessData
     float      exposure   = 1.0f;
 };
 
+/// The scene seen from one point, drawn into a cube and used for the
+/// reflections and ambient light of everything inside `boxMin`..`boxMax`.
+/// Reflections are corrected to the box, so its walls should follow the
+/// room or area around the probe. Past the box the sky's light is used,
+/// faded in over `blendDistance` metres.
+///
+/// The probe is drawn again only when `revision`, its position or box, the
+/// sky, the sun, the fog or the quality's size changes. Raise `revision`
+/// after the objects it sees moved, and give them in
+/// RenderView::probeDrawItems on that frame.
+struct ReflectionProbeData
+{
+    bool enabled = false;
+    ::SagaEngine::Math::Vec3 position{0.0f, 0.0f, 0.0f};
+    ::SagaEngine::Math::Vec3 boxMin{-10.0f, -10.0f, -10.0f};
+    ::SagaEngine::Math::Vec3 boxMax{10.0f, 10.0f, 10.0f};
+    float blendDistance = 1.0f;
+    std::uint32_t revision = 0;
+};
+
 struct RenderEnvironmentData
 {
     SkyData               sky{};
     FogData               fog{};
     HemisphereAmbientData hemisphere{};
     PostProcessData       post{};
+    ReflectionProbeData   probe{};
 };
 
 /// Bone palette limit of the skinned shaders. Extra bones are ignored.
@@ -191,6 +212,12 @@ struct RenderView
     RenderLightingData lighting{};
     RenderEnvironmentData environment{};
 
+    /// What the reflection probe sees, not culled to the camera; see
+    /// Culling::CollectProbeDrawItems. Given on the frames that raise the
+    /// probe's revision and kept by the backend until the next one.
+    /// Skinned items are left out of the probe.
+    std::vector<DrawItem> probeDrawItems;
+
     // ── Per-frame counters (diagnostic) ──────────────────────────
 
     std::uint32_t visited         = 0;   ///< Entities the culler walked.
@@ -207,6 +234,7 @@ struct RenderView
     void Reset()
     {
         drawItems.clear();
+        probeDrawItems.clear();
         debugDraw.reset();
         debugFont.reset();
         lighting = {};

@@ -107,6 +107,8 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentPipelineCache.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentPipelineCache.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentPipelineResourceLayout.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentReflectionProbe.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentReflectionProbe.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendFrame.cpp
@@ -115,6 +117,8 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendResources.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentRenderBackendSubmit.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentSceneConstants.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentScenePasses.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentScenePasses.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentSceneShaders.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h

@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file DiligentScenePasses.h
+/// @brief The native scene passes of the Diligent render backend: the draw
+///        list, the frame constants, the shadow pass, opaque and transparent
+///        draws and the sky. Submit() runs them for the camera.
+///
+/// Migration debt (RENDER-FIRST slice F): these passes draw with the device
+/// context directly until each one records into the render graph.
+
+#pragma once
+
+#include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
+
+#include <cstdint>
+#include <vector>
+
+namespace SagaEngine::Render::Backend
+{
+
+/// Rows of the inverse-transpose of a model's upper 3x3, padded for the GPU.
+struct NormalMatrixRows
+{
+    GpuFloat4 rows[3]{
+        {1.0f, 0.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f, 0.0f},
+    };
+};
+
+/// One draw item with its mesh and material resolved.
+struct DrawRecord
+{
+    const Scene::DrawItem* item = nullptr;
+    const MeshGPU* mesh = nullptr;
+    MaterialGPU* material = nullptr;
+    NormalMatrixRows normalRows{};
+    float viewDistanceSq = 0.0f;
+    bool skinned = false;
+};
+
+/// The frame's draws, split by queue and ordered for drawing.
+struct DrawList
+{
+    std::vector<DrawRecord> opaque;      ///< Opaque + alpha-tested, submission order.
+    std::vector<DrawRecord> transparent; ///< Back to front.
+};
+
+/// What the frame constants need besides the camera, lights and environment.
+struct FrameSetup
+{
+    ::SagaEngine::Math::Mat4 lightViewProj = ::SagaEngine::Math::Mat4::Identity();
+    ShadowProjectionMetrics shadowMetrics{};
+    bool hdr = false;
+};
+
+/// Formats of the target the scene passes draw into.
+struct SceneTarget
+{
+    Diligent::TEXTURE_FORMAT colorFormat = Diligent::TEX_FORMAT_UNKNOWN;
+    Diligent::TEXTURE_FORMAT depthFormat = Diligent::TEX_FORMAT_UNKNOWN;
+    bool hdr = false;
+    /// The view is mirrored, as a cube face is, so the culled face swaps.
+    bool mirrored = false;
+};
+
+/// Normalizes the directional light, turning it and its shadows off when it
+/// has no direction. Returns whether a directional light is on.
+[[nodiscard]] bool NormalizeDirectionalLight(Scene::RenderLightingData& lighting) noexcept;
+
+/// Resolves draw items seen from `camera`; items with a missing mesh or
+/// material, or a model that cannot transform normals, are counted and left
+/// out. The records point into `items`.
+DrawList BuildDrawList(DiligentBackendState& impl,
+                       const Scene::Camera& camera,
+                       const std::vector<Scene::DrawItem>& items);
+
+/// Fills the frame constant buffer: camera, lights, shadow, fog, sky and
+/// post settings.
+void WriteFrameConstants(DiligentBackendState& impl,
+                         Diligent::IDeviceContext* ctx,
+                         const Scene::Camera& camera,
+                         const Scene::RenderLightingData& lighting,
+                         const Scene::RenderEnvironmentData& env,
+                         const FrameSetup& setup);
+
+/// HDR scene color and depth at the given size, made again on a resize.
+bool EnsureHdrTarget(DiligentBackendState& impl, std::uint32_t width, std::uint32_t height);
+
+/// Binds the swapchain's color and depth with full-size viewport and scissor.
+void BindBackBuffer(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
+
+/// Draws the shadow casters of `list` into the shadow map.
+void RenderShadowPass(DiligentBackendState& impl,
+                      Diligent::IDeviceContext* ctx,
+                      const DrawList& list,
+                      std::uint64_t frameSerial);
+
+/// Draws `records` into the bound target with the frame constants as they
+/// stand.
+void DrawSceneRecords(DiligentBackendState& impl,
+                      Diligent::IDeviceContext* ctx,
+                      std::vector<DrawRecord>& records,
+                      const SceneTarget& target,
+                      bool shadowActive,
+                      std::uint64_t frameSerial);
+
+/// Draws the sky behind everything already in the bound target.
+void RenderSky(DiligentBackendState& impl,
+               Diligent::IDeviceContext* ctx,
+               const SceneTarget& target);
+
+} // namespace SagaEngine::Render::Backend
