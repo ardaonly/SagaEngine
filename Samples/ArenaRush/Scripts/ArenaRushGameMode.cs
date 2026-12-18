@@ -70,11 +70,11 @@ public sealed class ArenaRushGameMode : SagaBehavior
     {
         if (!initialized || !float.IsFinite(deltaTime) || deltaTime < 0) return;
 
-        if (Context.Input.IsPressed("Resume")) Resume();
         if (challenge.Phase == ChallengePhase.Running)
         {
             MovePlayer(deltaTime);
             challenge = ChallengeHighLevel.AdvanceTime(challenge, deltaTime);
+            if (challenge.Phase == ChallengePhase.Timeout) Context.Input.PushContext("Results");
             AdvanceRespawns(deltaTime);
         }
         Publish();
@@ -83,8 +83,9 @@ public sealed class ArenaRushGameMode : SagaBehavior
     [SagaAction("StartChallenge")]
     public void StartChallenge()
     {
-        if (!initialized) return;
+        if (!initialized || challenge.Phase != ChallengePhase.PreStart) return;
         challenge = ChallengeHighLevel.Arm(challenge);
+        Context.Input.PopContext("Menu");
         if (challenge.Phase == ChallengePhase.Armed && door is not null)
             door.TrySetActive(false);
         Publish();
@@ -101,7 +102,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
     [SagaAction("FocusLost")]
     public void FocusLost()
     {
-        if (!initialized) return;
+        if (!initialized || challenge.Phase == ChallengePhase.Suspended) return;
         challenge = ChallengeHighLevel.Suspend(challenge);
         if (challenge.Phase == ChallengePhase.Suspended) Context.Input.PushContext("Pause");
         Publish();
@@ -110,7 +111,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
     [SagaAction("Resume")]
     public void Resume()
     {
-        if (!initialized) return;
+        if (!initialized || challenge.Phase != ChallengePhase.Suspended) return;
         challenge = ChallengeHighLevel.Resume(challenge);
         Context.Input.PopContext("Pause");
         Publish();
@@ -121,6 +122,8 @@ public sealed class ArenaRushGameMode : SagaBehavior
     {
         if (!initialized) return;
         challenge = ChallengeHighLevel.Restart(challenge);
+        Context.Input.PopContext("Results");
+        Context.Input.PushContext("Menu");
         Context.Input.PopContext("Pause");
         spawnOrdinal = 0;
         cores.Reset();
@@ -165,6 +168,7 @@ public sealed class ArenaRushGameMode : SagaBehavior
             index < 0 || index >= cores.Count || !cores.TryCollect(index)) return;
         if (index < coreEntities.Length) coreEntities[index].TrySetActive(false);
         challenge = ChallengeHighLevel.AddProgress(challenge, coreScore);
+        if (challenge.Phase == ChallengePhase.Won) Context.Input.PushContext("Results");
         Publish();
     }
 

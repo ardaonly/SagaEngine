@@ -1,12 +1,23 @@
 {
   "documents": [
     {
+      "documentId": "arena-rush.pause.document",
+      "path": "MainMenu/pause.rml",
+      "visibility": {
+        "behaviorId": "behavior://arena-rush/game-mode",
+        "entityId": "game-mode",
+        "equalsAny": ["Suspended"],
+        "stateKey": "challenge.phase",
+        "valueType": "String"
+      }
+    },
+    {
       "documentId": "arena-rush.hud.document",
       "path": "HUD/hud.rml",
       "visibility": {
         "behaviorId": "behavior://arena-rush/game-mode",
         "entityId": "game-mode",
-        "equalsAny": ["Armed", "Running", "Suspended"],
+        "equalsAny": ["Armed", "Running"],
         "stateKey": "challenge.phase",
         "valueType": "String"
       }
@@ -39,19 +50,43 @@
   ],
   "images": [ { "path": "HUD/energy.png" } ],
   "inputLabelBindings": [
-    { "actionId": "StartChallenge", "documentId": "arena-rush.main-menu.document", "elementId": "start-key", "format": "{label}: Start Challenge" },
-    { "actionId": "Exit", "documentId": "arena-rush.main-menu.document", "elementId": "menu-exit-key", "format": "{label}: Exit" },
-    { "actionId": "Resume", "documentId": "arena-rush.hud.document", "elementId": "resume-key", "format": "{label}: Resume" },
-    { "actionId": "Restart", "documentId": "arena-rush.hud.document", "elementId": "hud-restart-key", "format": "{label}: Restart" },
-    { "actionId": "Restart", "documentId": "arena-rush.results.document", "elementId": "results-restart-key", "format": "{label}: Restart" },
-    { "actionId": "Exit", "documentId": "arena-rush.results.document", "elementId": "results-exit-key", "format": "{label}: Exit" }
+    { "activateOnClick": true, "actionId": "StartChallenge", "documentId": "arena-rush.main-menu.document", "elementId": "start-key", "format": "{label}: Start Challenge" },
+    { "activateOnClick": true, "actionId": "Exit", "documentId": "arena-rush.main-menu.document", "elementId": "menu-exit-key", "format": "{label}: Exit" },
+    { "activateOnClick": true, "actionId": "Resume", "documentId": "arena-rush.pause.document", "elementId": "resume-key", "format": "{label}: Resume" },
+    { "activateOnClick": true, "actionId": "Restart", "documentId": "arena-rush.pause.document", "elementId": "pause-restart-key", "format": "{label}: Restart" },
+    { "activateOnClick": true, "actionId": "Restart", "documentId": "arena-rush.results.document", "elementId": "results-restart-key", "format": "{label}: Restart" },
+    { "activateOnClick": true, "actionId": "Exit", "documentId": "arena-rush.results.document", "elementId": "results-exit-key", "format": "{label}: Exit" }
   ],
+  "localization": {
+    "defaultLanguage": "en",
+    "messages": {
+      "arena-rush.main-menu.document/challenge-title": {"en": "Energy Core Challenge", "tr": "Enerji Çekirdeği Yarışı"},
+      "arena-rush.main-menu.document/challenge-description": {"en": "Collect energy cores before the challenge time expires.", "tr": "Süre dolmadan enerji çekirdeklerini topla."},
+      "arena-rush.main-menu.document/start-key": {"en": "{label}: Start Challenge", "tr": "{label}: Başlat"},
+      "arena-rush.main-menu.document/menu-exit-key": {"en": "{label}: Exit", "tr": "{label}: Çıkış"},
+      "arena-rush.hud.document/phase-title": {"en": "PHASE", "tr": "AŞAMA"},
+      "arena-rush.hud.document/time-title": {"en": "TIME", "tr": "SÜRE"},
+      "arena-rush.hud.document/energy-title": {"en": "ENERGY", "tr": "ENERJİ"},
+      "arena-rush.hud.document/hud-time": {"en": "{value:duration}", "tr": "{value:duration}"},
+      "arena-rush.hud.document/hud-active": {"en": "{value} active {value:core|cores}", "tr": "Etkin çekirdek: {value}"},
+      "arena-rush.hud.document/hud-pending": {"en": "Pending respawns: {value}", "tr": "Bekleyen: {value}"},
+      "arena-rush.pause.document/pause-title": {"en": "Paused", "tr": "Duraklatıldı"},
+      "arena-rush.pause.document/resume-key": {"en": "{label}: Resume", "tr": "{label}: Devam et"},
+      "arena-rush.pause.document/pause-restart-key": {"en": "{label}: Restart", "tr": "{label}: Yeniden başlat"},
+      "arena-rush.results.document/energy-collected": {"en": "Energy collected:", "tr": "Toplanan enerji:"},
+      "arena-rush.results.document/results-restart-key": {"en": "{label}: Restart", "tr": "{label}: Yeniden başlat"},
+      "arena-rush.results.document/results-exit-key": {"en": "{label}: Exit", "tr": "{label}: Çıkış"}
+    }
+  },
   "progressBindings": [
     { "behaviorId": "behavior://arena-rush/game-mode", "documentId": "arena-rush.hud.document", "elementId": "hud-energy", "entityId": "game-mode", "stateKey": "challenge.energy" }
   ],
   "schemaVersion": 2,
   "screenId": "arena-rush.ui",
+  "templates": [ { "path": "@saga/mark.rml" } ],
   "stylesheets": [
+    { "path": "theme.rcss" },
+    { "path": "@saga/rows.rcss" },
     { "path": "HUD/hud.rcss" },
     { "path": "MainMenu/main-menu.rcss" },
     { "path": "Results/results.rcss" }

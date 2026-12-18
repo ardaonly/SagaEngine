@@ -340,8 +340,15 @@ def test_arena_rush_assets_inputs_and_composite_ui_compile() -> None:
                 second / "manifests/current.json"
             ).read_bytes()
         ui = artifact(root / "compile-ui-first", "arena-rush.ui")
-        assert len(ui["payload"]["documents"]) == 3
-        assert len(ui["payload"]["stylesheets"]) == 3
+        documents = {doc["documentId"]: doc["visibility"]["equalsAny"] for doc in ui["payload"]["documents"]}
+        assert documents == {
+            "arena-rush.main-menu.document": ["PreStart"],
+            "arena-rush.hud.document": ["Armed", "Running"],
+            "arena-rush.pause.document": ["Suspended"],
+            "arena-rush.results.document": ["Won", "Timeout"],
+        }
+        assert len(ui["payload"]["stylesheets"]) == 5
+        assert len(ui["payload"]["templates"]) == 1
         assert len(ui["payload"]["fonts"]) == 1
         assert ui["schemaVersion"] == 2
         image, = ui["payload"]["images"]
@@ -357,7 +364,8 @@ def test_arena_rush_assets_inputs_and_composite_ui_compile() -> None:
             "behaviorId": "behavior://arena-rush/game-mode", "documentId": "arena-rush.hud.document",
             "elementId": "hud-energy", "entityId": "game-mode", "stateKey": "challenge.energy",
         }]
-        assert len(ui["payload"]["inputLabelBindings"]) == 6
+        labels = ui["payload"]["inputLabelBindings"]
+        assert len(labels) == 6 and all(label["activateOnClick"] for label in labels)
         input_artifact = artifact(root / "compile-inputs-first", "arena-rush.input")
         assert [item["actionId"] for item in input_artifact["payload"]["actions"]] == [
             "Exit", "Mobility", "Move", "Restart", "Resume", "StartChallenge",
@@ -550,6 +558,126 @@ def test_arena_rush_multi_surface_package_generation_is_exact() -> None:
         ]
 
 
+def test_ui_localization_preserves_fallback_and_rejects_invalid_targets_and_formats() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        project = root / "ArenaRush"
+        shutil.copytree(ARENA_RUSH, project, ignore=shutil.ignore_patterns("Build"))
+        source = project / "Content/UI/runtime.ui.json"
+        config = load(source)
+        messages = config["localization"]["messages"]
+        title = "arena-rush.main-menu.document/challenge-title"
+        del messages[title]["tr"]
+        output = root / "compiled"
+        args = ("compile-ui", "--project", str(project / "ArenaRush.sagaproj"), "--out", str(output))
+        write_json(source, config)
+        assert run_cli(*args).returncode == 0
+        payload = artifact(output, "arena-rush.ui")["payload"]
+        assert payload["localization"] == config["localization"]
+        before = (output / "manifests/current.json").read_bytes()
+        for key, invalid in [(title, {"tr": "Eksik"}), ("missing/label", {"en": "missing"}),
+                             ("arena-rush.hud.document/hud-time", {"en": "{value:minutes}"}),
+                             ("arena-rush.hud.document/hud-active", {"en": "{value:core|}"}),
+                             ("arena-rush.main-menu.document/start-key", {"en": "{value}"})]:
+            write_json(source, dict(config, localization={
+                "defaultLanguage": "en", "messages": {key: invalid}}))
+            result = run_cli(*args)
+            assert result.returncode == 1, result.stdout + result.stderr
+            assert (output / "manifests/current.json").read_bytes() == before
+
+
+def test_click_requires_an_explicit_unique_button() -> None:
+    with tempfile.TemporaryDirectory() as folder:
+        project = Path(folder) / "ArenaRush"
+        shutil.copytree(ARENA_RUSH, project, ignore=shutil.ignore_patterns("Build"))
+        config = project / "Content/UI/runtime.ui.json"
+        source = load(config)
+        args = ("compile-ui", "--project", str(project / "ArenaRush.sagaproj"),
+                "--out", str(Path(folder) / "cooked"))
+        label = source["inputLabelBindings"][0]
+        for field, value in (("activateOnClick", "true"), ("elementId", "challenge-title"),
+                             ("elementId", "menu-exit-key"), ("elementId", "missing")):
+            original = label[field]
+            label[field] = value
+            write_json(config, source)
+            assert run_cli(*args).returncode != 0
+            label[field] = original
+        del label["activateOnClick"]
+        write_json(config, source)
+        assert run_cli(*args).returncode == 0
+
+
+def test_projects_share_rows_but_own_their_palette() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        hashes = []
+        for name, screen in (("ArenaRush", "arena-rush.ui"), ("CoinRushArena", "coin-rush-arena.ui")):
+            project = root / name
+            shutil.copytree(REPO_ROOT / "Samples" / name, project, ignore=shutil.ignore_patterns("Build"))
+            out = root / (name + "-cooked")
+            args = ("compile-ui", "--project", str(project / (name + ".sagaproj")), "--out", str(out))
+            result = run_cli(*args)
+            assert result.returncode == 0, result.stdout + result.stderr
+            payload = artifact(out, screen)["payload"]
+            resources = {Path(item["path"]).name: item for group in ("templates", "stylesheets", "documents")
+                         for item in payload[group]}
+            for key in ("mark.rml", "rows.rcss", "theme.rcss"):
+                item = resources[key]
+                assert item["hash"] == "sha256:" + hashlib.sha256((out / item["path"]).read_bytes()).hexdigest()
+            hashes.append(tuple(resources[key]["hash"] for key in ("mark.rml", "rows.rcss", "theme.rcss")))
+            theme = project / "Content/UI/theme.rcss"
+            theme.write_text(theme.read_text(encoding="utf-8") + "\nbody { --row-gap: 7dp; }\n", encoding="utf-8")
+            assert run_cli(*args).returncode == 0
+            updated = artifact(out, screen)["payload"]
+            assert updated["aggregateManifestHash"] != payload["aggregateManifestHash"]
+            assert [d["hash"] for d in updated["documents"]] == [d["hash"] for d in payload["documents"]]
+        assert hashes[0][:2] == hashes[1][:2] and hashes[0][2] != hashes[1][2]
+
+
+def test_template_dependencies_are_verified_per_document() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "ArenaRush"
+        shutil.copytree(ARENA_RUSH, project, ignore=shutil.ignore_patterns("Build"))
+        manifest = project / "ArenaRush.sagaproj"
+        ui = project / "Content/UI"
+        config = ui / "runtime.ui.json"
+        template = ui / "panel.rml"
+        meta, data = load(manifest), load(config)
+        meta["uiDocuments"].append({"id": "arena-rush.panel", "kind": "rml", "path": "Content/UI/panel.rml"})
+        data["templates"].append({"path": "panel.rml"})
+        write_json(manifest, meta)
+        write_json(config, data)
+        hud = ui / "HUD/hud.rml"
+        hud.write_text(hud.read_text(encoding="utf-8").replace(
+            "../@saga/mark.rml", "../panel.rml").replace('src="saga-mark"', 'src="panel"'), encoding="utf-8")
+        source = ('<template name="panel"><head><link type="text/template" href="@saga/mark.rml"/>'
+                  '</head><body><template src="saga-mark"/></body></template>')
+        template.write_text(source, encoding="utf-8")
+        out = root / "cooked"
+        args = ("compile-ui", "--project", str(manifest), "--out", str(out))
+        assert run_cli(*args).returncode == 0
+        before = (out / "manifests/current.json").read_bytes()
+        theme = ui / "theme.rcss"
+        for change, code in (
+            (source.replace("@saga/mark.rml", "missing.rml"), "TemplateUndeclared"),
+            (source.replace("@saga/mark.rml", "panel.rml"), "TemplateCycle"),
+            (source.replace("@saga/mark.rml", "../../../outside.rml"), "PathInvalid"),
+            (source.replace('src="saga-mark"', 'src="missing"'), "TemplateMissing"),
+            (source.replace("<body>", '<body><div id="duplicate"/>'), "DuplicateTarget"),
+            (source.replace("<body>", '<body><img src="unknown.dds"/>'), "ImageUndeclared"),
+            (source, "ThemeValueMissing"),
+        ):
+            template.write_text(change, encoding="utf-8")
+            if code == "ThemeValueMissing":
+                theme.write_text(theme.read_text(encoding="utf-8").replace("--row-accent", "--other"),
+                                 encoding="utf-8")
+            assert run_cli(*args).returncode == 1
+            errors = load(out / "compile-result.json")["diagnostics"]
+            assert any(item["code"] == "UI.Source." + code and ":" in item["path"] for item in errors), errors
+            assert (out / "manifests/current.json").read_bytes() == before
+
+
 TESTS = (test_input_rebind_changes_only_input_artifact,
          test_input_contexts_scope_conflicts_and_preserve_priority,
          test_touch_controls_require_matching_value_types,
@@ -560,4 +688,8 @@ TESTS = (test_input_rebind_changes_only_input_artifact,
          test_runtime_ui_stylesheet_is_external_authority,
          test_runtime_ui_failure_preserves_valid_selectors,
          test_arena_rush_assets_inputs_and_composite_ui_compile,
-         test_arena_rush_multi_surface_package_generation_is_exact)
+         test_arena_rush_multi_surface_package_generation_is_exact,
+         test_ui_localization_preserves_fallback_and_rejects_invalid_targets_and_formats,
+         test_click_requires_an_explicit_unique_button,
+         test_projects_share_rows_but_own_their_palette,
+         test_template_dependencies_are_verified_per_document)

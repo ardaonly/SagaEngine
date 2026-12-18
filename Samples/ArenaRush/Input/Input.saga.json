@@ -1,6 +1,8 @@
 {
   "contexts": [
     { "contextId": "Global", "priority": 200, "enabled": true, "exclusive": false },
+    { "contextId": "Menu", "priority": 110, "enabled": true, "exclusive": true },
+    { "contextId": "Results", "priority": 120, "enabled": false, "exclusive": true },
     { "contextId": "Pause", "priority": 100, "enabled": false, "exclusive": true }
   ],
   "interactions": [
@@ -67,6 +69,7 @@
     },
     {
       "actionId": "StartChallenge",
+      "context": "Menu",
       "bindings": [
         { "control": "Enter", "device": "Keyboard", "displayName": "Keyboard Enter" },
         { "control": "Start", "device": "Gamepad", "displayName": "Gamepad Start" }

@@ -183,6 +183,8 @@ public:
         const UiScreenId& screen, std::string_view elementId) const;
     /// Applies to current and future screens. Keeps focus, input and bindings intact.
     [[nodiscard]] bool SetColorScheme(UiColorScheme scheme);
+    /// Notify current and future screens without resizing the canvas or rebuilding UI.
+    [[nodiscard]] bool SetAccessibility(UiAccessibilityPreferences preferences);
     [[nodiscard]] UiInteractionSnapshot Interaction() const;
     [[nodiscard]] UiRenderStats LastRenderStats() const noexcept;
 

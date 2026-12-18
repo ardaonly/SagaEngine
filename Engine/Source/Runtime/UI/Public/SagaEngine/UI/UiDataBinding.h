@@ -18,6 +18,8 @@ struct UiDataKey
 {
     std::string scope;
     std::string name;
+    // Identical field names on separate instances have independent snapshots.
+    std::string instance{};
     bool operator==(const UiDataKey&) const = default;
 };
 

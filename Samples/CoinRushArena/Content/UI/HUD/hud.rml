@@ -4,12 +4,14 @@ SPDX-License-Identifier: MIT
 <rml>
 <head>
   <title>Coin Rush Arena HUD</title>
+  <link type="text/template" href="../@saga/mark.rml"/>
+  <link type="text/rcss" href="../theme.rcss"/>
   <link type="text/rcss" href="hud.rcss"/>
 </head>
 <body>
   <div class="hud-top">
-    <div class="stat"><span class="label">TIME</span><span id="hud-time"></span></div>
-    <div class="stat"><span class="label">COINS</span><span id="hud-scores"></span></div>
+    <div class="saga-stat"><template src="saga-mark"/><span class="label">TIME</span><span id="hud-time"></span></div>
+    <div class="saga-stat"><template src="saga-mark"/><span class="label">COINS</span><span id="hud-scores"></span></div>
   </div>
   <div id="hud-message"></div>
   <div class="hud-bottom">

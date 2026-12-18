@@ -216,7 +216,7 @@ TEST(CMakeTargetBoundaryTests, RuntimeVendorDependenciesMatchHeaderVisibility)
         ContainsCMakeToken(
             persistenceBackendLinks, "redis++::redis++_static"));
     EXPECT_FALSE(
-        ContainsCMakeToken(persistenceBackendLinks, "rmlui::rmlui"));
+        ContainsCMakeToken(persistenceBackendLinks, "RmlUi::Core"));
     EXPECT_NE(targets.find("saga_link_rmlui(SagaUiBackend)"),
               std::string::npos);
     EXPECT_EQ(targets.find("add_library(SagaBackend "), std::string::npos);
@@ -245,12 +245,13 @@ TEST(CMakeTargetBoundaryTests, ConfiguredBackendOwnershipStaysSeparated)
     const auto persistence = lineFor("SagaPersistenceBackend");
     ASSERT_FALSE(ui.empty());
     ASSERT_FALSE(persistence.empty());
-    EXPECT_NE(ui.find("rmlui"), std::string::npos);
+    EXPECT_NE(ui.find("RmlUi::Core"), std::string::npos);
+    EXPECT_EQ(ui.find("RmlUi::Debugger"), std::string::npos);
     EXPECT_EQ(ui.find("pqxx"), std::string::npos);
     EXPECT_EQ(ui.find("redis"), std::string::npos);
     EXPECT_NE(persistence.find("pqxx"), std::string::npos);
     EXPECT_NE(persistence.find("redis"), std::string::npos);
-    EXPECT_EQ(persistence.find("rmlui"), std::string::npos);
+    EXPECT_EQ(persistence.find("RmlUi::"), std::string::npos);
 
     for (const auto* target : {
              "SagaRuntimeAppLib", "SagaRuntime", "SagaSandboxLib",
@@ -260,6 +261,7 @@ TEST(CMakeTargetBoundaryTests, ConfiguredBackendOwnershipStaysSeparated)
         ASSERT_FALSE(links.empty()) << target;
         EXPECT_EQ(links.find("SagaPersistenceBackend"), std::string::npos)
             << target;
+        EXPECT_EQ(links.find("RmlUi::"), std::string::npos) << target;
         EXPECT_EQ(links.find("pqxx"), std::string::npos) << target;
         EXPECT_EQ(links.find("redis"), std::string::npos) << target;
     }
@@ -735,6 +737,9 @@ TEST(CMakeTargetBoundaryTests, CSharpHostOwnersStayCompleteAcrossFocusedTargets)
     for (const auto* source : {
              "CSharpScriptHost.cpp",
              "CSharpScriptHostCallbacks.cpp",
+             "CSharpScriptHostNetCallbacks.cpp",
+             "CSharpScriptHostPhysicsCallbacks.cpp",
+             "CSharpScriptHostReplay.cpp",
              "CSharpScriptHostCoreClr.cpp",
              "CSharpScriptHostInstances.cpp",
              "CSharpScriptHostInvocation.cpp",
@@ -743,9 +748,15 @@ TEST(CMakeTargetBoundaryTests, CSharpHostOwnersStayCompleteAcrossFocusedTargets)
          })
     {
         EXPECT_NE(module.find(source), std::string::npos) << source;
-        const auto first = tests.find(source);
-        ASSERT_NE(first, std::string::npos) << source;
-        EXPECT_NE(tests.find(source, first + 1), std::string::npos) << source;
+    }
+
+    for (const auto* target : {"CSharpScriptHostTests", "CSharpGameplayProofTests"})
+    {
+        const auto links = ExtractTargetCalls(tests, "target_link_libraries", target);
+        EXPECT_TRUE(ContainsCMakeToken(links, "SagaEngine")) << target;
+        const auto sources = ExtractTargetCalls(tests, "add_executable", target) +
+                             ExtractTargetCalls(tests, "target_sources", target);
+        EXPECT_EQ(sources.find("/Private/"), std::string::npos) << target;
     }
 }
 

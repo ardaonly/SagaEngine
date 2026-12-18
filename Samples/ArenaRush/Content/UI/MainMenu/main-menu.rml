@@ -4,15 +4,17 @@ SPDX-License-Identifier: MIT
 <rml>
 <head>
   <title>Arena Rush Main Menu</title>
+  <link type="text/rcss" href="../@saga/rows.rcss"/>
+  <link type="text/rcss" href="../theme.rcss"/>
   <link type="text/rcss" href="main-menu.rcss"/>
 </head>
 <body>
   <div class="menu-card">
     <h1>Arena Rush</h1>
-    <h2>Energy Core Challenge</h2>
-    <p>Collect energy cores before the challenge time expires.</p>
-    <div id="start-key" class="key-line"></div>
-    <div id="menu-exit-key" class="key-line"></div>
+    <h2 id="challenge-title">Energy Core Challenge</h2>
+    <p id="challenge-description">Collect energy cores before the challenge time expires.</p>
+    <button class="saga-action" id="start-key"></button>
+    <button class="saga-action" id="menu-exit-key"></button>
   </div>
 </body>
 </rml>

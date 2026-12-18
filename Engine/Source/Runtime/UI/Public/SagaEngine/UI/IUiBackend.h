@@ -115,6 +115,10 @@ public:
     /// with automatic focus restoration need no additional work.
     virtual void RestoreModalFocus(UiDocumentHandle) {}
 
+    /// Unsupported backends accept only the default preferences.
+    [[nodiscard]] virtual bool SetAccessibility(UiAccessibilityPreferences preferences)
+    { return preferences == UiAccessibilityPreferences{}; }
+
 protected:
     IUiBackend() = default;
     IUiBackend(const IUiBackend&) = delete;

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "UiDataBindings.h"
+#include "SagaEngine/UI/UiTextCatalog.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 
 namespace SagaEngine::UI
@@ -23,37 +22,6 @@ bool Matches(UiDataType type, const UiDataValue& value)
     case UiDataType::String: return std::holds_alternative<std::string>(value);
     }
     return false;
-}
-
-std::string ValueText(const UiDataValue& value)
-{
-    return std::visit([](const auto& item) -> std::string
-    {
-        using T = std::decay_t<decltype(item)>;
-        if constexpr (std::is_same_v<T, bool>) return item ? "true" : "false";
-        else if constexpr (std::is_same_v<T, std::string>) return item;
-        else if constexpr (std::is_same_v<T, double>)
-        {
-            // Preserve the runtime's six fractional digits without locale-dependent separators.
-            char buffer[330];
-            auto end = std::to_chars(buffer, buffer + sizeof(buffer), item,
-                                     std::chars_format::fixed, 6).ptr;
-            while (end > buffer && end[-1] == '0') --end;
-            if (end > buffer && end[-1] == '.') --end;
-            return std::string(buffer, end);
-        }
-        else return std::to_string(item);
-    }, value);
-}
-
-std::string Format(std::string pattern, const UiDataValue& value)
-{
-    constexpr std::string_view token = "{value}";
-    const auto text = ValueText(value);
-    for (auto pos = pattern.find(token); pos != std::string::npos;
-         pos = pattern.find(token, pos + text.size()))
-        pattern.replace(pos, token.size(), text);
-    return pattern;
 }
 } // namespace
 
@@ -213,7 +181,7 @@ bool UiDataBindings::Apply(IUiScreenManager& screens, IUiBackend& backend)
         if (!IsValid(document) || (!source.dirty && target.document == document)) continue;
         if (target.format)
         {
-            if (!backend.SetDocumentElementText(document, target.element, Format(*target.format, *source.value)))
+            if (!backend.SetDocumentElementText(document, target.element, FormatUiText(*target.format, *source.value)))
                 return Fail(UiBindingError::TextWriteFailed, source.key, target.screen, target.element);
             ++report.textWrites;
         }

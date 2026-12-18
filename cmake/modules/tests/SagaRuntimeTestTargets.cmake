@@ -325,6 +325,8 @@
     endif()
 
     # --- C# script host bridge tests ---------------------------------------
+    # Both C# suites exercise the production host through SagaEngine. Listing
+    # private sources here would duplicate its callback and replay dependencies.
     if(EXISTS "${SAGA_CSHARP_SCRIPT_HOST_TEST_SOURCE}" AND
        TARGET SagaScriptRuntimeBridge)
         set(SAGA_CSHARP_SCRIPT_FIXTURE_PROJECT
@@ -369,23 +371,13 @@
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostHighLevelTests.hpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostLowLevelTests.hpp
             ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Tests/CSharpScriptHostPhysicsTests.hpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHost.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCallbacks.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCoreClr.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostInstances.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostInvocation.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostSupport.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Core/Private/SagaEngine/Core/Platform/ProcessPaths.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostVerifiedGeneration.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/OperationAdmission.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptLifecycleService.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptPackageValidator.cpp
         )
         add_dependencies(CSharpScriptHostTests
             SagaScriptRuntimeBridge
             CSharpScriptHostFixture
         )
         target_link_libraries(CSharpScriptHostTests PRIVATE
+            SagaEngine
             SagaShared
             GTest::gtest
             GTest::gmock
@@ -396,7 +388,6 @@
             ${CMAKE_DL_LIBS}
         )
         target_include_directories(CSharpScriptHostTests PRIVATE
-            ${SAGA_MODULE_PUBLIC_INCLUDE_DIRS}
             ${SAGA_MODULE_PUBLIC_INCLUDE_DIRS}
             ${SAGA_OPENSSL_INCLUDE_DIRS}
             ${SAGA_DOTNET_HOST_INCLUDE_DIR}
@@ -416,25 +407,6 @@
        TARGET SagaScriptRuntimeBridge)
         add_executable(CSharpGameplayProofTests
             ${SAGA_CSHARP_GAMEPLAY_PROOF_TEST_SOURCE}
-            ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/ComponentObserver.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/ComponentRegistration.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/ComponentRegistry.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/WorldState.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/ECS/Private/SagaEngine/ECS/Hierarchy.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Math/Private/SagaEngine/Math/Quat.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Math/Private/SagaEngine/Math/Vec3.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHost.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCallbacks.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostCoreClr.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostInstances.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostInvocation.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostSupport.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Core/Private/SagaEngine/Core/Platform/ProcessPaths.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/CSharpScriptHostVerifiedGeneration.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/OperationAdmission.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptLifecycleService.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/ScriptPackageValidator.cpp
-            ${SAGA_ROOT}/Engine/Source/Runtime/Scripting/Private/SagaEngine/Scripting/WorldStateScriptWorld.cpp
         )
         add_dependencies(CSharpGameplayProofTests
             SagaScriptRuntimeBridge
@@ -446,7 +418,7 @@
                 SAGA_MANAGED_TOOL_STAGE="${SAGA_MANAGED_TOOL_RUNTIME_STAGE}")
         endif()
         target_link_libraries(CSharpGameplayProofTests PRIVATE
-            SagaCoreLog
+            SagaEngine
             SagaShared
             GTest::gtest
             GTest::gmock
@@ -457,7 +429,6 @@
             ${CMAKE_DL_LIBS}
         )
         target_include_directories(CSharpGameplayProofTests PRIVATE
-            ${SAGA_MODULE_PUBLIC_INCLUDE_DIRS}
             ${SAGA_MODULE_PUBLIC_INCLUDE_DIRS}
             ${SAGA_OPENSSL_INCLUDE_DIRS}
             ${SAGA_DOTNET_HOST_INCLUDE_DIR}

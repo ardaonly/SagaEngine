@@ -47,6 +47,17 @@ enum class UiDocumentHandle : std::uint32_t
 /// A presentation preference. Documents supply their own style rules.
 enum class UiColorScheme : std::uint8_t { Light, Dark };
 
+/// Reading preferences are independent of the viewport, pointer mapping and theme.
+enum class UiTextScale : std::uint8_t { Normal, Large, ExtraLarge };
+
+struct UiAccessibilityPreferences
+{
+    UiTextScale textScale = UiTextScale::Normal;
+    bool highContrast = false;
+    bool reducedMotion = false;
+    bool operator==(const UiAccessibilityPreferences&) const = default;
+};
+
 /// Optional inspection of the currently hovered and focused named elements.
 struct UiInteractionSnapshot
 {

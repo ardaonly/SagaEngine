@@ -20,7 +20,10 @@
   ],
   "schemaVersion": 2,
   "screenId": "coin-rush-arena.ui",
+  "templates": [ { "path": "@saga/mark.rml" } ],
   "stylesheets": [
+    { "path": "theme.rcss" },
+    { "path": "@saga/rows.rcss" },
     { "path": "HUD/hud.rcss" }
   ],
   "textBindings": [

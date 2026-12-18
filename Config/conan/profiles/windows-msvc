@@ -31,6 +31,6 @@ libpqxx/*: cmake/3.28.1
 CC=cl
 CXX=cl
 # CMake 4.x refuses cmake_minimum_required(VERSION < 3.5), which some
-# ConanCenter sources (rmlui 4.4, ...) still declare. CMake 4 reads this
+# ConanCenter sources still declare. CMake 4 reads this
 # variable from the environment as the oldest policy level to accept.
 CMAKE_POLICY_VERSION_MINIMUM=3.5

@@ -221,6 +221,11 @@ std::optional<UiElementBounds> UiRuntimeContext::ElementBounds(
     return impl_->backend->GetDocumentElementBounds(document, elementId);
 }
 
+bool UiRuntimeContext::SetAccessibility(UiAccessibilityPreferences preferences)
+{
+    return impl_ && !impl_->shutdown && impl_->backend && impl_->backend->SetAccessibility(preferences);
+}
+
 bool UiRuntimeContext::SetColorScheme(UiColorScheme scheme)
 {
     return impl_ && impl_->backend && impl_->backend->SetColorScheme(scheme);

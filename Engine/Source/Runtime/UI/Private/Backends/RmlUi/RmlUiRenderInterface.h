@@ -9,12 +9,16 @@
 
 #include <RmlUi/Core/FileInterface.h>
 #include <RmlUi/Core/RenderInterface.h>
+#include <RmlUi/Core/Vertex.h>
+#include <RmlUi/Core/RenderInterfaceCompatibility.h>
 
 #include <unordered_map>
 
 namespace SagaEngine::UI::Backends
 {
-class RmlUiRenderInterface final : public Rml::RenderInterface
+// The compatibility adapter preserves the existing overlay's straight-alpha
+// contract and texture-at-compile callbacks on the RmlUi 6 render API.
+class RmlUiRenderInterface final : public Rml::RenderInterfaceCompatibility
 {
 public:
     void Configure(Render::Backend::IRenderOverlaySubmission* submission,

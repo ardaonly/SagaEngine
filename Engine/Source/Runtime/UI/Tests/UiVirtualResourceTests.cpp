@@ -205,6 +205,44 @@ TEST_F(UiVirtualResourceTests, VerifiedNativeFilesAlsoRejectUnlistedLinkedStyles
     std::filesystem::remove(dir / "theme.rcss");
 }
 
+TEST_F(UiVirtualResourceTests, RepeatedTemplatesKeepTheOwnersFocusAndInheritTheProjectTheme)
+{
+    Write("view/inventory.rml", R"(<rml><head>
+        <link type="text/template" href="mark.rml"/>
+        <link type="text/rcss" href="theme.rcss"/></head><body>
+        <button id="left"><template src="mark"/></button>
+        <button id="right"><template src="mark"/></button></body></rml>)");
+    Write("view/mark.rml", R"(<template name="mark"><head>
+        <link type="text/rcss" href="row.rcss"/></head>
+        <body><span class="mark"></span></body></template>)");
+    Write("view/row.rcss", R"(button { display: block; width: var(--row-width); height: 36px; }
+        .mark { display: block; width: 100%; height: 100%; pointer-events: none; })");
+    Write("view/theme.rcss", "body { --row-width: 112px; } #right { --row-width: 165px; }");
+    auto request = Request();
+    request.verifiedResourcePaths.push_back("/pack/view/mark.rml");
+    request.verifiedResourcePaths.push_back("/pack/view/row.rcss");
+    auto package = BootstrapRuntimeUi(std::move(request));
+    ASSERT_TRUE(package.context);
+    auto& context = *package.context;
+    ASSERT_TRUE(context.Update(0.016));
+    UiInputCaptureState capture;
+    capture.mouseCaptured = true;
+    capture.focusedSurface.screenId = screen;
+    context.InputRouter().SetCaptureState(capture);
+    for (const std::string id : {"left", "right"})
+    {
+        const auto box = context.ElementBounds(screen, id);
+        ASSERT_TRUE(box);
+        EXPECT_FLOAT_EQ(box->width, id == "left" ? 112.f : 165.f);
+        Input::RawInputFrame click;
+        const int x = static_cast<int>(box->x + 8), y = static_cast<int>(box->y + 8);
+        click.mouseButtons = {{Input::MouseButton::Left, true, x, y, 1, 1},
+                              {Input::MouseButton::Left, false, x, y, 1, 2}};
+        (void)context.RouteInputFrame(click, {});
+        EXPECT_EQ(context.Interaction().focusedId, id);
+    }
+}
+
 TEST_F(UiVirtualResourceTests, CursorReadsAreIndependentBoundedAndBinarySafe)
 {
     UiBackendConfig config;

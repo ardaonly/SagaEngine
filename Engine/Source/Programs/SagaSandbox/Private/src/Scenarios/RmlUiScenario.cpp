@@ -9,6 +9,8 @@
 #include <SagaEngine/Resources/VirtualFileSystem.h>
 #include <SagaEngine/UI/RuntimeUiBootstrapper.h>
 #include <SagaEngine/UI/UiBackendFactory.h>
+#include <SagaEngine/UI/UiTextCatalog.h>
+#include <nlohmann/json.hpp>
 #include "SagaSandbox/Core/SandboxInput.h"
 #include <imgui.h>
 
@@ -112,17 +114,32 @@ public:
             return result.Succeeded();
         };
         if (!mount("/ui", "Engine/Source/Programs/SagaSandbox/Content/UI") ||
+            !mount("/rows", "Engine/Content/Runtime/UI/Components") ||
             !mount("/fonts", "Engine/Content/Editor/Fonts/Inter")) return false;
+        const auto catalog = files->ReadFile("/ui/messages.json");
+        if (!catalog.Succeeded()) return false;
+        try
+        {
+            messages_ = nlohmann::json::parse(catalog.bytes).get<UI::UiMessages>();
+        }
+        catch (const nlohmann::json::exception& error)
+        {
+            LOG_ERROR("RmlUiScenario", "Invalid UI catalog: %s", error.what());
+            return false;
+        }
         request.virtualFileSystem = std::move(files);
         request.fontPaths = {"/fonts/Inter-Regular.ttf", "/fonts/Inter-Bold.ttf"};
         request.verifiedResourcePaths = request.fontPaths;
+        request.verifiedResourcePaths.emplace_back("/rows/mark.rml");
+        request.verifiedResourcePaths.emplace_back("/rows/rows.rcss");
+        request.verifiedResourcePaths.emplace_back("/ui/components.rcss");
         request.verifiedResourcePaths.emplace_back("/ui/swiss.rcss");
         request.verifiedResourcePaths.emplace_back("/ui/probe.rcss");
         request.verifiedResourcePaths.emplace_back("/ui/pause.dds");
         if (!metrics_->Drawable()) return false;
         preview_.Refresh(*metrics_);
         request.viewport = preview_.viewport;
-        for (const char* id : {"stage", "hud", "menu", "input", "controls", "contrast", "alternate"})
+        for (const char* id : {"stage", "hud", "menu", "input", "controls", "components", "contrast", "alternate"})
         {
             const auto path = std::filesystem::path("/ui") / (std::string(id) + ".rml");
             request.verifiedDocuments.emplace(id, path);
@@ -131,7 +148,7 @@ public:
             screen.screenId = UI::UiScreenId::FromString(id);
             screen.documentId = UI::UiDocumentId::FromContent(id);
             const auto& name = screen.screenId.value;
-            screen.modal = name == "menu" || name == "input" || name == "controls";
+            screen.modal = name == "menu" || name == "input" || name == "controls" || name == "components";
             if (!screen.modal)
                 screen.overlay = name == "hud" ? UI::UiOverlayPolicy::GameplayOnly
                                                : UI::UiOverlayPolicy::Persistent;
@@ -150,6 +167,7 @@ public:
             return false;
         }
         ui_ = std::move(result.context);
+        if (!ui_->SetAccessibility(accessibility_)) return false;
         using Action = UI::UiActionType;
         using Event = UI::UiEventType;
         if (!Bind("menu", "open", Event::Click, Action::OpenScreen, "input") ||
@@ -158,6 +176,8 @@ public:
             !Bind("input", "back", Event::Click, Action::NavigateBack, "") ||
             !Bind("controls", "back", Event::Click, Action::NavigateBack, "") ||
             !Bind("controls", "pause", Event::Click, Action::ReturnToMenu, "menu") ||
+            !Bind("components", "back", Event::Click, Action::NavigateBack, "") ||
+            !Bind("components", "theme", Event::Click, Action::EmitNamedAction, "") ||
             !Bind("input", "theme", Event::Click, Action::EmitNamedAction, "") ||
             !Bind("input", "contrast", Event::Click, Action::EmitNamedAction, "") ||
             !Bind("input", "text", Event::TextChanged, Action::EmitNamedAction, ""))
@@ -199,8 +219,19 @@ public:
         };
         options.shortcut = [this](Input::KeyCode key)
         {
+            if (key == Input::KeyCode::F4)
+            {
+                turkish_ = !turkish_;
+                return true;
+            }
             if (key == Input::KeyCode::F1) return true; // Host HUD toggle.
             const auto stack = ui_->Screens().MenuStack();
+            if (key == Input::KeyCode::F6)
+            {
+                if (!stack.empty() && stack.back().value == "components") (void)ui_->NavigateBack();
+                else (void)ui_->Screens().ShowScreen(UI::UiScreenId::FromString("components"));
+                return true;
+            }
             if (key == Input::KeyCode::F3 && !stack.empty())
             {
                 ToggleControls();
@@ -297,8 +328,20 @@ public:
             else
             {
                 if (preview_.ChooseDarkTheme(dark_)) SetDark(!dark_);
+                if (ImGui::Button(turkish_ ? "Language   TR   [F4]" : "Language   EN   [F4]"))
+                    turkish_ = !turkish_;
+                auto next = accessibility_;
+                int scale = static_cast<int>(next.textScale);
+                Swiss::Choice("Text size", scale, {"100%", "125%", "150%"});
+                next.textScale = static_cast<UI::UiTextScale>(scale);
+                Swiss::Toggle("High contrast", next.highContrast);
+                Swiss::Toggle("Reduce motion", next.reducedMotion);
+                if (next != accessibility_ && ui_->SetAccessibility(next))
+                    accessibility_ = next;
                 Swiss::Metric("Screen", "%s", menu.empty() ? "HUD" :
-                              menu == "input" ? "Settings" : menu == "controls" ? "Controls" : "Pause");
+                              menu == "components" ? "Components" : menu == "input" ? "Settings" :
+                              menu == "controls" ? "Controls" : "Pause");
+                ImGui::TextDisabled("F6   Components");
                 preview_.ShowViewport(*metrics_);
                 if (!menu.empty()) ImGui::TextDisabled(gamepad_ ? "Y   Controls" : "F3   Controls");
             }
@@ -362,20 +405,29 @@ private:
         ui_->Update(0);
     }
 
+    std::string Translate(const std::string& key) const
+    {
+        const UI::UiTextCatalogView catalog{messages_, "en"};
+        const auto result = catalog.Resolve(key, turkish_ ? "tr" : "en");
+        return result.status == UI::UiTextStatus::Missing ? key : std::string(result.text);
+    }
+
     bool BindPreview()
     {
         UI::UiBindingSet bindings;
         bindings.read = [this](const UI::UiDataKey& key) -> std::optional<UI::UiDataValue>
         {
+            if (key.scope == "text") return Translate(key.name);
             if (key.name == "backKey") return std::string(gamepad_ ? "B" : "ESC");
             if (key.name == "pauseKey") return std::string(gamepad_ ? "START" : "ESC");
             if (key.name == "controlsKey") return std::string(gamepad_ ? "Y" : "F3");
-            if (key.name == "cycleKey") return std::string(gamepad_ ? "A" : "SPACE");
-            if (key.name == "moveKey") return std::string(gamepad_ ? "D-PAD" : "ARROWS");
+            if (key.name == "cycleKey") return gamepad_ ? std::string("A") : Translate("choice/SPACE");
+            if (key.name == "moveKey") return gamepad_ ? std::string("D-PAD") : Translate("choice/ARROWS");
             if (key.name == "confirmKey") return std::string(gamepad_ ? "A" : "ENTER");
-            if (key.name == "scheme") return std::string(dark_ ? "Dark" : "Light");
+            if (key.name == "scheme") return Translate(dark_ ? "choice/Dark" : "choice/Light");
             if (key.name == "surface")
-                return std::string(contrast_ ? "Black" : alternate_ ? "Slate" : solid_ ? "Solid" : "Terrain");
+                return Translate(contrast_ ? "choice/Black" : alternate_ ? "choice/Slate" :
+                                 solid_ ? "choice/Solid" : "choice/Terrain");
             return std::nullopt;
         };
         const auto settings = UI::UiScreenId::FromString("input");
@@ -397,6 +449,18 @@ private:
             {settings, "surface", {"preview", "surface"}},
             {hud, "surface", {"preview", "surface"}}
         };
+        for (const auto& [key, translations] : messages_)
+        {
+            const auto slash = key.find('/');
+            if (slash == key.npos || !translations.contains("en"))
+            {
+                LOG_ERROR("RmlUiScenario", "Invalid or untranslated UI key: %s", key.c_str());
+                return false;
+            }
+            if (key.starts_with("choice/")) continue;
+            bindings.text.push_back({UI::UiScreenId::FromString(key.substr(0, slash)),
+                                     key.substr(slash + 1), {"text", key}});
+        }
         return ui_->SetBindings(std::move(bindings));
     }
 
@@ -417,6 +481,9 @@ private:
     std::string text_;
     unsigned activations_ = 0;
     unsigned gameplayPresses_ = 0;
+    UI::UiMessages messages_;
+    UI::UiAccessibilityPreferences accessibility_;
+    bool turkish_ = false;
     bool dark_ = false;
     bool contrast_ = false;
     bool alternate_ = false;

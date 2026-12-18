@@ -69,6 +69,9 @@ public:
     void Cancel();
     // Append a synthetic tap without releasing a physical source already held.
     void Tap(DigitalControl control);
+    // Append one logical button pulse after Advance. Respect active contexts without
+    // replaying a physical key that may also be bound to another action.
+    bool TriggerButton(const std::string& action);
     std::string_view PreferredDevice() const noexcept { return resolver_.PreferredDevice(); }
 
     // Preserve press order (including two complete taps in one poll) for dispatch.

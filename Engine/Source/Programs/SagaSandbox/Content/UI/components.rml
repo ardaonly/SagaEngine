@@ -1,0 +1,38 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<rml>
+<head>
+  <title>Runtime components</title>
+  <link type="text/template" href="../rows/mark.rml"/>
+  <link type="text/rcss" href="components.rcss"/>
+</head>
+<body>
+  <div class="sheet">
+    <div class="title"><template src="saga-mark"/>Runtime components</div>
+    <div class="sample">
+      <div class="caption">NORMAL</div>
+      <button class="saga-action" id="back" autofocus="autofocus">Back</button>
+      <button class="saga-setting" id="theme">Switch theme</button>
+      <progress class="saga-progress" id="level" max="100" value="72"></progress>
+    </div>
+    <div class="sample reference">
+      <div class="caption">HOVER</div>
+      <div class="saga-action saga-hover">Back</div>
+      <div class="saga-setting saga-hover">Switch theme</div>
+      <progress class="saga-progress saga-hover" max="100" value="72"></progress>
+    </div>
+    <div class="sample reference">
+      <div class="caption">FOCUS</div>
+      <div class="saga-action saga-focus">Back</div>
+      <div class="saga-setting saga-focus">Switch theme</div>
+      <progress class="saga-progress saga-focus" max="100" value="72"></progress>
+    </div>
+    <div class="sample">
+      <div class="caption">DISABLED</div>
+      <button class="saga-action" disabled="disabled">Back</button>
+      <button class="saga-setting" disabled="disabled">Switch theme</button>
+      <progress class="saga-progress saga-disabled" max="100" value="72"></progress>
+    </div>
+    <div class="note">Try the first column   /   F6 or Esc to return</div>
+  </div>
+</body>
+</rml>

@@ -1,5 +1,4 @@
 /* SPDX-License-Identifier: MIT */
-@font-face { font-family: DejaVu Sans; src: url(../ThirdParty/DejaVu/DejaVuSans.ttf); }
 p { display: block; margin: 10dp 0; }
 body {
   width: 100%;
@@ -10,9 +9,23 @@ body {
   background-color: rgba(17, 17, 19, 220);
   pointer-events: none;
 }
-.menu-card { display: block; width: 62%; margin: 8% auto; padding: 36dp; text-align: left; background-color: #1a1a1d; border-top: 4dp #1f5eff; }
-h1 { display: block; font-size: 48dp; color: #ffffff; margin: 0; }
-h2 { display: block; font-size: 28dp; color: #bbccff; }
-.key-line { display: inline-block; margin: 10dp; padding: 12dp 18dp; background-color: #26262c; border: 1dp #3d3d42; }
-.foundation-note { color: #babac2; font-size: 16dp; }
-#start-key { background-color: #1f5eff; color: #ffffff; }
+.menu-card { display: block; width: 62%; margin: 8% auto; padding: 36dp; text-align: left; background-color: #1a1a1d; border-top: 4dp var(--row-accent); }
+h1 { display: block; font-size: 3em; color: #ffffff; margin: 0; }
+h2 { display: block; font-size: 1.75em; color: #bbccff; }
+.foundation-note { color: #babac2; font-size: 1em; }
+#start-key, #resume-key { background-color: var(--row-accent); color: #ffffff; }
+
+body.saga-text-125 { font-size: 20dp; }
+body.saga-text-150 { font-size: 24dp; }
+
+.saga-high-contrast .menu-card, .saga-high-contrast .saga-action {
+  background-color: #000000; color: #ffffff; border-color: #ffffff;
+}
+.saga-high-contrast h2 { color: #ffffff; }
+.saga-high-contrast #start-key, .saga-high-contrast #resume-key { background-color: #ffffff; color: #000000; }
+@media (max-height: 650dp) {
+  .menu-card { box-sizing: border-box; width: 94%; margin: 3% auto; padding: 12dp; }
+  h1 { font-size: 1.5em; margin: 0; }
+  h2 { font-size: 1.125em; margin: 6dp 0; }
+  .saga-action { margin: 4dp; padding: 6dp 10dp; }
+}

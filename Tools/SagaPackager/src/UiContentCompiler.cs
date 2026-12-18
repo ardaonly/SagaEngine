@@ -2,13 +2,12 @@
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Xml.Linq;
 using SagaProjectKit.Core;
 
 namespace SagaPackager;
 
 /// <summary>Validates and atomically publishes the vendor-neutral runtime UI set.</summary>
-internal static class UiContentCompiler
+internal static partial class UiContentCompiler
 {
     private const string ToolVersion = "0.0.11";
     private static readonly HashSet<string> SupportedKinds =
@@ -49,7 +48,7 @@ internal static class UiContentCompiler
                 schema.ValueKind == JsonValueKind.Number ? schema.GetInt32() : -1;
             RejectUnknown(root, configPath, sourceSchema == 2
                 ? ["schemaVersion", "screenId", "documents", "stylesheets", "fonts", "images",
-                   "textBindings", "inputLabelBindings", "progressBindings"]
+                   "textBindings", "inputLabelBindings", "progressBindings", "localization", "templates"]
                 : ["schemaVersion", "screenId", "documents", "stylesheets", "fonts", "images", "prompts"],
                 diagnostics);
             if (sourceSchema is not (1 or 2))
@@ -63,6 +62,9 @@ internal static class UiContentCompiler
             var documents = Resources(root, "documents", ["documentId", "path"],
                 configPath, load.ProjectRoot, manifest.UiDocuments, diagnostics,
                 allowVisibility: sourceSchema == 2);
+            var templates = sourceSchema == 2 && root.TryGetProperty("templates", out _)
+                ? Resources(root, "templates", ["path"], configPath, load.ProjectRoot, manifest.UiDocuments, diagnostics)
+                : [];
             var styles = Resources(root, "stylesheets", ["path"],
                 configPath, load.ProjectRoot, manifest.UiDocuments, diagnostics);
             var fonts = Resources(root, "fonts", ["family", "path"],
@@ -85,7 +87,11 @@ internal static class UiContentCompiler
                                        inputLabelBindings.Count == 0)))
                 diagnostics.Add(Error("UI.Source.RequiredCollectionEmpty", configs[0].Path,
                     "runtime.ui-set requires documents, stylesheets, fonts, and declared bindings."));
-            ValidateResourceAuthority(documents, styles, images, diagnostics);
+            var targets = new HashSet<string>(StringComparer.Ordinal);
+            ValidateResourceAuthority(documents, templates, styles, images, targets, textBindings,
+                inputLabelBindings, load.ProjectRoot, diagnostics);
+            var localization = sourceSchema == 2
+                ? Localization(root, configPath, targets, textBindings, inputLabelBindings, diagnostics) : null;
             if (diagnostics.Any(item => item.Severity == "Error" &&
                     (item.Code.StartsWith("UI.", StringComparison.Ordinal) ||
                      item.Code == "Project.Reference.Missing"))) return null;
@@ -110,15 +116,22 @@ internal static class UiContentCompiler
                 ["tool"] = "sagapack",
                 ["toolVersion"] = ToolVersion,
             };
+            var shared = templates.Concat(styles).Where(item => item.Cooked != null).ToArray();
+            if (shared.Length != 0)
+                aggregateDescriptor["components"] = new JsonArray(shared.Select(item => (JsonNode)new JsonObject
+                {
+                    ["path"] = item.ProjectRelativePath, ["hash"] = item.Hash,
+                }).ToArray());
             var aggregateHash = CanonicalJson.Hash(CanonicalJson.Serialize(aggregateDescriptor));
             var generationId = aggregateHash[7..];
 
             AddPublishedPaths(documents, generationId);
+            AddPublishedPaths(templates, generationId);
             AddPublishedPaths(styles, generationId);
             AddPublishedPaths(fonts, generationId);
             AddPublishedPaths(images, generationId);
             if (!PublishGeneration(outputRoot, generationId,
-                    documents.Concat(styles).Concat(fonts).Concat(images).ToArray(), diagnostics)) return null;
+                    documents.Concat(templates).Concat(styles).Concat(fonts).Concat(images).ToArray(), diagnostics)) return null;
 
             var payload = new JsonObject
             {
@@ -141,8 +154,11 @@ internal static class UiContentCompiler
                 payload.Remove("textBindings");
                 payload.Remove("inputLabelBindings");
             }
+            if (templates.Count > 0)
+                payload["templates"] = new JsonArray(templates.Select(item => (JsonNode)item.Record).ToArray());
             if (images.Count > 0)
                 payload["images"] = new JsonArray(images.Select(item => (JsonNode)item.Record).ToArray());
+            if (localization is not null) payload["localization"] = localization;
             if (progressBindings.Count > 0)
                 payload["progressBindings"] = new JsonArray(progressBindings.ToArray());
             var contentHash = CanonicalJson.Hash(CanonicalJson.Serialize(payload));
@@ -186,6 +202,24 @@ internal static class UiContentCompiler
             RejectUnknown(item, configPath + "#" + property, accepted, diagnostics);
             var relative = RequiredString(item, "path", configPath + "#" + property, diagnostics);
             var sourcePath = Path.GetFullPath(Path.Combine(configDirectory, relative));
+            if (relative.StartsWith("@saga/", StringComparison.Ordinal))
+            {
+                if ((property, relative) is not (("templates", "@saga/mark.rml") or ("stylesheets", "@saga/rows.rcss")))
+                {
+                    diagnostics.Add(Error("UI.Source.ComponentUnknown", relative, "Unknown shared UI component."));
+                    continue;
+                }
+                var name = Path.GetFileName(relative);
+                using var stream = typeof(UiContentCompiler).Assembly.GetManifestResourceStream("Saga.UI." + name)!;
+                using var buffer = new MemoryStream();
+                stream.CopyTo(buffer);
+                var bytes = buffer.ToArray();
+                var componentHash = CanonicalJson.Hash(bytes);
+                result.Add(new Resource(new JsonObject { ["sourceId"] = "saga." + name, ["hash"] = componentHash },
+                    sourcePath, Path.GetRelativePath(projectRoot, sourcePath).Replace('\\', '/'),
+                    Path.GetExtension(name), componentHash, bytes));
+                continue;
+            }
             if (!IsContained(projectRoot, sourcePath) || !File.Exists(sourcePath))
             {
                 diagnostics.Add(Error("UI.Source.ResourceMissing", relative,
@@ -199,6 +233,12 @@ internal static class UiContentCompiler
             {
                 diagnostics.Add(Error("UI.Source.ResourceUnreferenced", projectRelative,
                     "Every runtime UI resource must be named by uiDocuments."));
+                continue;
+            }
+            if (property == "templates" && (matchingReference.Kind != "rml" ||
+                Path.GetExtension(relative) != ".rml"))
+            {
+                diagnostics.Add(Error("UI.Source.TemplateInvalid", relative, "Declare templates as RML resources."));
                 continue;
             }
             byte[]? cooked = null;
@@ -325,7 +365,14 @@ internal static class UiContentCompiler
             bindings.ValueKind != JsonValueKind.Array) return result;
         foreach (var binding in bindings.EnumerateArray())
         {
-            RejectUnknown(binding, path + "#inputLabelBindings", fields, diagnostics);
+            RejectUnknown(binding, path + "#inputLabelBindings", [.. fields, "activateOnClick"], diagnostics);
+            if (binding.ValueKind != JsonValueKind.Object) continue;
+            if (binding.TryGetProperty("activateOnClick", out var click) &&
+                click.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                diagnostics.Add(Error("UI.Source.ClickInvalid", path, "activateOnClick must be boolean."));
+                continue;
+            }
             foreach (var field in fields)
                 RequiredString(binding, field, path + "#inputLabelBindings", diagnostics);
             result.Add(JsonNode.Parse(binding.GetRawText())!);
@@ -415,63 +462,6 @@ internal static class UiContentCompiler
         {
             if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         }
-    }
-
-    private static void ValidateResourceAuthority(IReadOnlyList<Resource> documents,
-        IReadOnlyList<Resource> styles, IReadOnlyList<Resource> images, List<ProjectDiagnostic> diagnostics)
-    {
-        var textures = images.Select(image => Path.ChangeExtension(image.SourcePath, ".dds"))
-            .ToHashSet(StringComparer.Ordinal);
-        var declared = styles.ToDictionary(
-            item => Path.GetFullPath(item.SourcePath), item => item, StringComparer.Ordinal);
-        var referenced = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var document in documents.OrderBy(item => item.ProjectRelativePath,
-                     StringComparer.Ordinal))
-        {
-            try
-            {
-                var rml = XDocument.Load(document.SourcePath, LoadOptions.None);
-                if (rml.Descendants().Any(item => item.Name.LocalName == "style"))
-                    diagnostics.Add(Error("UI.Source.InlineStyleForbidden",
-                        document.ProjectRelativePath,
-                        "Runtime RML must use verified external RCSS resources."));
-                foreach (var img in rml.Descendants().Where(item => item.Name.LocalName == "img"))
-                {
-                    var src = (string?)img.Attribute("src") ?? "";
-                    if (string.IsNullOrWhiteSpace(src) || Path.IsPathRooted(src) ||
-                        !textures.Contains(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(document.SourcePath)!, src))))
-                        diagnostics.Add(Error("UI.Source.ImageUndeclared", document.ProjectRelativePath,
-                            "An image source must point to a declared image's relative .dds path."));
-                }
-                foreach (var link in rml.Descendants()
-                             .Where(item => item.Name.LocalName == "link" &&
-                                 (string?)item.Attribute("type") == "text/rcss"))
-                {
-                    var href = (string?)link.Attribute("href") ?? "";
-                    var resolved = Path.GetFullPath(Path.Combine(
-                        Path.GetDirectoryName(document.SourcePath)!, href));
-                    if (string.IsNullOrWhiteSpace(href) || !declared.ContainsKey(resolved))
-                    {
-                        diagnostics.Add(Error("UI.Source.StylesheetUndeclared",
-                            document.ProjectRelativePath,
-                            "Every RML stylesheet link must resolve to a declared RCSS resource."));
-                        continue;
-                    }
-                    referenced.Add(resolved);
-                }
-            }
-            catch (Exception exception) when (exception is IOException or
-                                               System.Xml.XmlException)
-            {
-                diagnostics.Add(Error("UI.Source.DocumentInvalid",
-                    document.ProjectRelativePath, exception.Message));
-            }
-        }
-        foreach (var style in declared)
-            if (!referenced.Contains(style.Key))
-                diagnostics.Add(Error("UI.Source.StylesheetUnreferenced",
-                    style.Value.ProjectRelativePath,
-                    "Every declared RCSS resource must be referenced by runtime RML."));
     }
 
     private static void PublishSelector(string outputRoot, string generationId,

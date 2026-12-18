@@ -9,7 +9,7 @@ find_dependency(nlohmann_json CONFIG REQUIRED)
 find_dependency(libpqxx CONFIG REQUIRED)
 find_dependency(hiredis CONFIG REQUIRED)
 find_dependency(redis++ CONFIG REQUIRED)
-find_dependency(rmlui CONFIG REQUIRED)
+find_dependency(RmlUi 6.3 EXACT CONFIG REQUIRED)
 
 find_program(_saga_dotnet_executable dotnet REQUIRED)
 get_filename_component(_saga_dotnet_executable_real

@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: MIT -->
+<template name="saga-mark">
+<head>
+  <link type="text/rcss" href="rows.rcss"/>
+</head>
+<body>
+  <span class="saga-mark"><span class="saga-mark-core"></span></span>
+</body>
+</template>

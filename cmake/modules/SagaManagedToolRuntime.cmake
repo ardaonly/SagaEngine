@@ -60,6 +60,8 @@ function(saga_setup_managed_tool_runtime)
             "${SAGA_ROOT}/Tools/SagaProjectKit/SagaProjectKit.csproj"
             "${SAGA_ROOT}/Tools/SagaScript/SagaScript.csproj"
             "${SAGA_ROOT}/Tools/SagaPackager/SagaPackager.csproj"
+            "${SAGA_ROOT}/Engine/Content/Runtime/UI/Components/mark.rml"
+            "${SAGA_ROOT}/Engine/Content/Runtime/UI/Components/rows.rcss"
             ${_managed_tool_sources}
         COMMENT "Publishing Saga managed tools and staging .NET ${SAGA_MANAGED_RUNTIME_VERSION}"
         VERBATIM)

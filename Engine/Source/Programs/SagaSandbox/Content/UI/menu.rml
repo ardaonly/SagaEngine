@@ -6,11 +6,11 @@
 </head>
 <body class="menu">
     <div class="panel">
-        <div class="eyebrow">SAGA <span class="slash">/</span> GAME SESSION</div>
-        <div class="heading"><h1>Paused</h1><img class="pause" src="pause.dds"/></div>
-        <button id="close" autofocus="autofocus"><span class="index">01</span>Resume game<span class="keycap" id="back-key">ESC</span></button>
-        <button id="open"><span class="index">02</span>Settings<span class="arrow">→</span></button>
-        <button id="help"><span class="index">03</span>Controls<span class="keycap" id="help-key">F3</span></button>
+        <div class="eyebrow">SAGA <span class="slash">/</span> <span id="session-label">GAME SESSION</span></div>
+        <div class="heading"><h1 id="title">Paused</h1><img class="pause" src="pause.dds"/></div>
+        <button id="close" autofocus="autofocus"><span class="index">01</span><span class="caption" id="resume-label">Resume game</span><span class="keycap" id="back-key">ESC</span></button>
+        <button id="open"><span class="index">02</span><span class="caption" id="settings-label">Settings</span><span class="arrow">→</span></button>
+        <button id="help"><span class="index">03</span><span class="caption" id="controls-label">Controls</span><span class="keycap" id="help-key">F3</span></button>
     </div>
 </body>
 </rml>

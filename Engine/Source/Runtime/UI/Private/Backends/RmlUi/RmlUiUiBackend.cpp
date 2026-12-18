@@ -97,7 +97,7 @@ public:
     {
     }
 
-    void ActivateKeyboard() override { editing = true; }
+    void ActivateKeyboard(Rml::Vector2f, float) override { editing = true; }
     void DeactivateKeyboard() override { editing = false; }
     bool editing = false;
 
@@ -255,7 +255,7 @@ public:
             std::make_unique<RmlUiSystemInterface>(diagnostics_);
 
         Rml::SetFileInterface(fileInterface_.get());
-        Rml::SetRenderInterface(&renderInterface_);
+        Rml::SetRenderInterface(renderInterface_.GetAdaptedInterface());
         Rml::SetSystemInterface(systemInterface_.get());
 
         if (!Rml::Initialise())
@@ -334,10 +334,12 @@ public:
         }
         documents_.clear();
         darkScheme_ = false;
+        accessibility_ = {};
         context_ = nullptr;
-        renderInterface_.Shutdown();
-
+        // RmlUi releases cached textures and geometry during shutdown. Keep
+        // the Saga overlay alive until the last release callback has run.
         Rml::Shutdown();
+        renderInterface_.Shutdown();
         Rml::SetFileInterface(nullptr);
         Rml::SetRenderInterface(nullptr);
         Rml::SetSystemInterface(nullptr);
@@ -349,6 +351,16 @@ public:
         initialized_ = false;
         nextHandle_ = 1;
         lastRenderStats_ = SagaUI::UiRenderStats{};
+    }
+
+    [[nodiscard]] bool SetAccessibility(SagaUI::UiAccessibilityPreferences preferences) override
+    {
+        if (!context_ || preferences.textScale > SagaUI::UiTextScale::ExtraLarge) return false;
+        if (preferences == accessibility_) return true;
+        accessibility_ = preferences;
+        for (auto& [_, state] : documents_)
+            ApplyAccessibility(*state.document);
+        return true;
     }
 
     [[nodiscard]] bool SetColorScheme(SagaUI::UiColorScheme scheme) override
@@ -447,6 +459,7 @@ public:
         const SagaUI::UiDocumentHandle handle =
             static_cast<SagaUI::UiDocumentHandle>(nextHandle_++);
         if (darkScheme_) document->SetClass("saga-dark", true);
+        ApplyAccessibility(*document);
         DocumentState loadedDocument;
         loadedDocument.document = document;
         loadedDocument.path = resolved;
@@ -517,8 +530,8 @@ public:
         if (!state || !state->document->IsVisible()) return false;
         auto* focused = context_->GetFocusElement();
         const auto center = [](Rml::Element& element) {
-            return element.GetAbsoluteOffset(Rml::Box::BORDER) +
-                   element.GetBox().GetSize(Rml::Box::BORDER) * 0.5f;
+            return element.GetAbsoluteOffset(Rml::BoxArea::Border) +
+                   element.GetBox().GetSize(Rml::BoxArea::Border) * 0.5f;
         };
         // Use live layout, including scrolling and scaling. Never keep element
         // pointers across an action, which can immediately unload this menu.
@@ -530,7 +543,7 @@ public:
                 if (!item->IsVisible() || item->HasAttribute("disabled") ||
                     item->IsPseudoClassSet("disabled")) continue;
                 const auto& style = item->GetComputedValues();
-                const auto size = item->GetBox().GetSize(Rml::Box::BORDER);
+                const auto size = item->GetBox().GetSize(Rml::BoxArea::Border);
                 if (style.focus() == Rml::Style::Focus::Auto &&
                     style.tab_index() == Rml::Style::TabIndex::Auto &&
                     size.x > 0 && size.y > 0) controls.push_back(item);
@@ -655,8 +668,8 @@ public:
         Rml::Element* element = found->second.document->GetElementById(
             Rml::String(elementId));
         if (!element) return std::nullopt;
-        const auto offset = element->GetAbsoluteOffset(Rml::Box::BORDER);
-        const auto size = element->GetBox().GetSize(Rml::Box::BORDER);
+        const auto offset = element->GetAbsoluteOffset(Rml::BoxArea::Border);
+        const auto size = element->GetBox().GetSize(Rml::BoxArea::Border);
         SagaUI::UiElementBounds bounds{
             offset.x, offset.y, size.x, size.y};
         if (!bounds.FitsViewport(config_.viewport.width, config_.viewport.height))
@@ -712,7 +725,7 @@ public:
         case SagaUI::UiInputEventType::MouseButton:
             return SubmitMouseButton(event, modifiers);
         case SagaUI::UiInputEventType::MouseWheel:
-            return context_->ProcessMouseWheel(event.wheelY, modifiers);
+            return context_->ProcessMouseWheel(Rml::Vector2f(event.wheelX, event.wheelY), modifiers);
         default:
             diagnostics_.Add(
                 SagaUI::UiDiagnosticCode::UnsupportedInput,
@@ -1046,6 +1059,14 @@ private:
         return context_->ProcessMouseButtonUp(button, modifiers);
     }
 
+    void ApplyAccessibility(Rml::ElementDocument& document) const
+    {
+        document.SetClass("saga-text-125", accessibility_.textScale == SagaUI::UiTextScale::Large);
+        document.SetClass("saga-text-150", accessibility_.textScale == SagaUI::UiTextScale::ExtraLarge);
+        document.SetClass("saga-high-contrast", accessibility_.highContrast);
+        document.SetClass("saga-reduced-motion", accessibility_.reducedMotion);
+    }
+
     std::vector<SagaUI::UiDiagnostic> diagnosticStorage_;
     DiagnosticCollector diagnostics_{diagnosticStorage_};
     SagaUI::UiBackendConfig config_;
@@ -1057,6 +1078,7 @@ private:
     std::unique_ptr<EventBridgeListener> focusGainedListener_;
     std::unique_ptr<EventBridgeListener> focusLostListener_;
     RmlUiRenderInterface renderInterface_;
+    SagaUI::UiAccessibilityPreferences accessibility_;
     bool darkScheme_ = false;
     Rml::Context* context_ = nullptr;
     std::unordered_map<SagaUI::UiDocumentHandle, DocumentState> documents_;

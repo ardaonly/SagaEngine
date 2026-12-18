@@ -1,0 +1,16 @@
+<!-- SPDX-License-Identifier: MIT -->
+<rml>
+<head>
+  <title>Arena Rush Pause</title>
+  <link type="text/rcss" href="../@saga/rows.rcss"/>
+  <link type="text/rcss" href="../theme.rcss"/>
+  <link type="text/rcss" href="main-menu.rcss"/>
+</head>
+<body>
+  <div class="menu-card">
+    <h1 id="pause-title">Paused</h1>
+    <button class="saga-action" id="resume-key"></button>
+    <button class="saga-action" id="pause-restart-key"></button>
+  </div>
+</body>
+</rml>

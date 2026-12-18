@@ -6,15 +6,15 @@
 </head>
 <body class="controls settings">
     <div class="panel">
-        <div class="eyebrow">SAGA <span class="slash">/</span> GAME SESSION</div>
-        <h1>Controls</h1>
-        <div class="binding"><span class="shortcut" id="pause-key">ESC</span>Back or pause</div>
-        <div class="binding"><span class="shortcut" id="move-key">ARROWS</span>Move focus</div>
-        <div class="binding"><span class="shortcut" id="confirm-key">ENTER</span>Activate selection</div>
-        <div class="binding"><span class="shortcut" id="controls-key">F3</span>Toggle controls in menus</div>
-        <div class="binding"><span class="shortcut" id="cycle-key">SPACE</span>Cycle background in game</div>
-        <button class="primary" id="back" autofocus="autofocus">Back<span class="keycap" id="back-key">ESC</span></button>
-        <button id="pause">Return to pause menu<span class="arrow">→</span></button>
+        <div class="eyebrow">SAGA <span class="slash">/</span> <span id="session-label">GAME SESSION</span></div>
+        <h1 id="title">Controls</h1>
+        <div class="binding"><span class="shortcut" id="pause-key">ESC</span><span class="caption" id="pause-label">Back or pause</span></div>
+        <div class="binding"><span class="shortcut" id="move-key">ARROWS</span><span class="caption" id="move-label">Move focus</span></div>
+        <div class="binding"><span class="shortcut" id="confirm-key">ENTER</span><span class="caption" id="select-label">Activate selection</span></div>
+        <div class="binding"><span class="shortcut" id="controls-key">F3</span><span class="caption" id="help-label">Toggle controls in menus</span></div>
+        <div class="binding"><span class="shortcut" id="cycle-key">SPACE</span><span class="caption" id="cycle-label">Cycle background in game</span></div>
+        <button class="primary" id="back" autofocus="autofocus"><span class="caption" id="back-label">Back</span><span class="keycap" id="back-key">ESC</span></button>
+        <button id="pause"><span class="caption" id="return-label">Return to pause menu</span><span class="arrow">→</span></button>
     </div>
 </body>
 </rml>

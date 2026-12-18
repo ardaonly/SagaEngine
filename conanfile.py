@@ -33,11 +33,7 @@ class SagaEngineConan(ConanFile):
         self.requires("sdl/2.30.2")
         self.requires("miniaudio/0.11.25", options={"header_only": False, "shared": False})
         self.requires("imgui/1.91.5-docking")
-        self.requires("rmlui/4.4")
-        # RmlUi's Conan recipe pins older transitive versions; keep it aligned
-        # with the existing Qt graph instead of forking the graph.
-        self.requires("freetype/2.13.2", override=True)
-        self.requires("robin-hood-hashing/3.11.5", override=True)
+        self.requires("rmlui/6.3")
         self.requires("rapidcheck/cci.20231215")
         self.requires("glm/0.9.9.8")
         if self.options.with_jolt:

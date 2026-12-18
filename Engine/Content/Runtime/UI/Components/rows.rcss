@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: MIT */
+.saga-mark {
+  display: inline-block; vertical-align: middle; pointer-events: none;
+  width: 8dp; height: 8dp; margin-right: var(--row-gap);
+  border: 1dp var(--row-accent); padding: 2dp;
+}
+.saga-mark-core { display: block; width: 100%; height: 100%; background-color: var(--row-accent); }
+.saga-stat, .saga-action, .saga-setting {
+  display: inline-block; padding: var(--row-padding);
+  background-color: var(--row-surface); color: var(--row-text);
+  font-size: var(--row-size);
+}
+.saga-stat { margin: 0 var(--row-gap); }
+.saga-action, .saga-setting {
+  pointer-events: auto; cursor: pointer; margin: var(--row-gap);
+  border: 1dp var(--row-outline);
+}
+.saga-setting { display: block; text-align: left; }
+.saga-progress {
+  display: block; height: 6dp; margin: var(--row-gap) auto;
+  background-color: var(--row-surface);
+}
+.saga-progress fill { background-color: var(--row-accent); }
+.saga-action:hover, .saga-setting:hover, .saga-progress:hover, .saga-hover {
+  background-color: var(--row-hover);
+}
+.saga-action:focus, .saga-setting:focus, .saga-progress:focus, .saga-focus {
+  border-color: var(--row-accent);
+}
+.saga-action:active, .saga-setting:active { border-color: var(--row-text); }
+.saga-action:disabled, .saga-setting:disabled, .saga-progress:disabled, .saga-disabled {
+  opacity: 0.45; cursor: default; pointer-events: none;
+}
+.saga-high-contrast .saga-setting, .saga-high-contrast .saga-action, .saga-high-contrast .saga-stat {
+  color: #ffffff; background-color: #000000; border-color: #ffffff;
+}

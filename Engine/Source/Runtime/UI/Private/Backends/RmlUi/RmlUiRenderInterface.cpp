@@ -60,6 +60,7 @@ void RmlUiRenderInterface::Shutdown() noexcept
     textures_.clear();
     geometry_.clear();
     frame_ = {};
+    scissorEnabled_ = false;
     fallbackTexture_ = {};
     initialized_ = false;
     nextGeometryHandle_ = 1;

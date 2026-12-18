@@ -16,14 +16,14 @@
 }
 /* Cover the full pause panel while preserving the background preview at the edges. */
 .settings .panel { top: 14%; height: 76%; max-height: 76%; }
-.settings h1 { margin: 8dp 0 22dp; font-size: 40dp; }
+.settings h1 { margin: 8dp 0 22dp; font-size: 2.5em; }
 .settings button, .settings input { padding: 12dp 16dp; margin-top: 6dp; }
 .settings button:focus { padding-left: 12dp; }
 .settings button.primary { margin-top: 24dp; }
 .settings .keycap { top: 9dp; }
 .hint {
     position: absolute; right: 5%; bottom: 5%; padding: 12dp 16dp; white-space: nowrap;
-    color: #e6e6e3; background-color: #17181b; font-size: 13dp;
+    color: #e6e6e3; background-color: #17181b; font-size: 0.8125em;
 }
 .hint .key { color: #ffffff; margin-right: 8dp; }
 .hint .next { margin-left: 16dp; }
@@ -31,16 +31,17 @@
 .menu .panel, .settings .panel { border-width: 0; background-color: #efefeb; }
 .menu.saga-dark .panel, .settings.saga-dark .panel { background-color: #161922; }
 .menu button {
-    margin-top: 0; font-size: 21dp; padding: 19dp 16dp;
+    margin-top: 0; font-size: 1.3125em; padding: 19dp 16dp;
     border-width: 0 0 1dp; border-bottom-color: #bec1c2; background-color: transparent;
 }
 .menu.saga-dark button { background-color: transparent; border-bottom-color: #464c58; }
+.caption { pointer-events: none; }
 .menu .index {
-    display: inline-block; width: 48dp; font-size: 14dp; color: #555d68;
+    display: inline-block; width: 48dp; font-size: 0.67em; color: #555d68;
     pointer-events: none;
 }
-.menu .keycap { top: 18dp; color: #555d68; border-color: #999fa8; }
-.menu .arrow { top: 15dp; font-size: 26dp; }
+.menu .keycap { top: 18dp; font-size: 0.57em; color: #555d68; border-color: #999fa8; }
+.menu .arrow { top: 15dp; font-size: 1.24em; }
 .menu.saga-dark .index, .menu.saga-dark .keycap { color: #bdc7d9; }
 .menu button:hover { background-color: #dce4f7; }
 .menu.saga-dark button:hover { background-color: #273654; }
@@ -51,25 +52,25 @@
 .menu button:active, .menu.saga-dark button:active { background-color: #1746bf; color: #ffffff; }
 @media (max-width: 1120dp) {
     .panel { width: 68%; padding: 28dp; }
-    h1 { font-size: 52dp; }
+    h1 { font-size: 3.25em; }
     .pause { top: 15dp; height: 36dp; width: 30dp; }
 }
 @media (max-width: 820dp) {
     .panel { width: 84%; padding: 22dp; }
-    h1 { font-size: 42dp; }
+    h1 { font-size: 2.625em; }
     .pause { top: 11dp; height: 30dp; width: 26dp; }
 }
 @media (max-width: 420dp) {
     .pause { display: none; }
     .panel { padding: 12dp; width: 96%; }
     .menu .index { display: none; }
-    .menu button { font-size: 16dp; }
-    .eyebrow { font-size: 10dp; }
-    h1, .settings h1 { font-size: 30dp; }
+    .menu button { font-size: 1em; }
+    .eyebrow { font-size: 0.625em; }
+    h1, .settings h1 { font-size: 1.875em; }
 }
 @media (max-height: 620dp) {
     .panel, .settings .panel { top: 12%; max-height: 76%; padding: 16dp; }
-    h1, .settings h1 { font-size: 30dp; margin: 0 0 12dp; }
+    h1, .settings h1 { font-size: 1.875em; margin: 0 0 12dp; }
     .heading { margin: 8dp 0 20dp; }
     .pause { top: 5dp; height: 26dp; width: 22dp; }
     .settings .eyebrow { display: none; }
@@ -80,11 +81,42 @@
     button:focus, .settings button:focus { padding-left: 8dp; }
     input { margin-bottom: 12dp; }
     .settings button.primary { margin-top: 12dp; }
-    .menu button, .menu button:focus { font-size: 16dp; padding: 12dp; }
-    .menu .keycap { top: 9dp; }
+    .menu button, .menu button:focus { font-size: 1em; padding: 12dp; }
+    .menu .keycap { top: 9dp; font-size: 0.75em; }
     .menu .arrow { top: 4dp; }
     .arrow { top: 3dp; }
     .keycap, .settings .keycap { top: 5dp; }
     .value { top: 8dp; }
     .chevron { top: 2dp; }
 }
+
+body.saga-text-125 { font-size: 20dp; }
+body.saga-text-150 { font-size: 24dp; }
+
+.saga-text-125 .shortcut, .saga-text-150 .shortcut { width: 5em; }
+.saga-text-125 .panel, .saga-text-150 .panel { max-width: 820dp; }
+.saga-text-150 .heading h1 { font-size: 2.5em; }
+.saga-text-150 .heading .pause { display: none; }
+@media (max-height: 820dp) {
+    .saga-text-125 .panel, .saga-text-150 .panel {
+        top: 4%; height: auto; max-height: 92%; width: 94%; padding: 12dp;
+    }
+    .saga-text-125 .binding, .saga-text-150 .binding { padding: 3dp 0; }
+    .saga-text-150 .heading h1 { font-size: 1.875em; }
+    .settings.saga-text-150 h1 { margin: 0 0 10dp; font-size: 1.875em; }
+    .settings.saga-text-150 .eyebrow { display: none; }
+    .settings.saga-text-150 button.primary { margin-top: 10dp; }
+    .saga-text-125 .option, .saga-text-150 .option { margin-top: 4dp; }
+}
+.saga-high-contrast .panel, .saga-high-contrast .hint,
+.saga-high-contrast .panel button, .saga-high-contrast .panel input {
+    background-color: #000000; color: #ffffff; border-color: #ffffff;
+}
+.saga-high-contrast .panel .label, .saga-high-contrast .panel .keycap,
+.saga-high-contrast .panel .value, .saga-high-contrast .panel .eyebrow,
+.saga-high-contrast .panel .shortcut, .saga-high-contrast .panel .index { color: #ffffff; }
+.saga-high-contrast .panel button:focus, .saga-high-contrast .panel input:focus {
+    background-color: #ffffff; color: #000000; border-color: #1f5eff;
+}
+.saga-high-contrast .panel button:focus .keycap, .saga-high-contrast .panel button:focus .index,
+.saga-high-contrast .panel button:focus .value { color: #000000; border-color: #000000; }

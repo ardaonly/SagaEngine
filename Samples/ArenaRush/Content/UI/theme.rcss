@@ -1,0 +1,11 @@
+/* SPDX-License-Identifier: MIT */
+body {
+  --row-accent: #1f5eff;
+  --row-outline: #43434c;
+  --row-surface: rgba(26, 26, 29, 235);
+  --row-hover: #30364b;
+  --row-text: #ececee;
+  --row-gap: 10dp;
+  --row-padding: 10dp 18dp;
+  --row-size: 16dp;
+}

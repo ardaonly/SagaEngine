@@ -357,6 +357,25 @@ void InputActionSet::Tap(DigitalControl control)
     Publish();
 }
 
+bool InputActionSet::TriggerButton(const std::string& action)
+{
+    if (stack_.m_muted || axes_.contains(action) || held_.contains(action) ||
+        std::find(presses_.begin(), presses_.end(), action) != presses_.end()) return false;
+    for (auto it = stack_.m_stack.rbegin(); it != stack_.m_stack.rend(); ++it)
+    {
+        for (const auto& binding : it->map->Bindings())
+        {
+            if (ActionName(binding.id) != action) continue;
+            presses_.push_back(action);
+            released_.insert(action);
+            releaseEdges_.push_back(action);
+            return true;
+        }
+        if (it->exclusive) break;
+    }
+    return false;
+}
+
 bool InputActionSet::CompatibleControls(const InputActionSet& candidate) const
 {
     if (sources_.size() != candidate.sources_.size() ||

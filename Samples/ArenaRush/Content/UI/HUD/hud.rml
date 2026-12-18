@@ -4,20 +4,18 @@ SPDX-License-Identifier: MIT
 <rml>
 <head>
   <title>Arena Rush HUD</title>
+  <link type="text/template" href="../@saga/mark.rml"/>
+  <link type="text/rcss" href="../theme.rcss"/>
   <link type="text/rcss" href="hud.rcss"/>
 </head>
 <body>
   <div class="hud-top">
-    <div class="stat"><span class="label">PHASE</span><span id="hud-phase"></span></div>
-    <div class="stat"><span class="label">TIME</span><span id="hud-time"></span></div>
-    <div class="stat"><img class="energy-icon" src="energy.dds"/><span class="label">ENERGY</span><span id="hud-score"></span> / <span id="hud-target"></span></div>
-    <progress id="hud-energy" max="1" value="0"></progress>
+    <div class="saga-stat"><template src="saga-mark"/><span class="label" id="phase-title">PHASE</span><span id="hud-phase"></span></div>
+    <div class="saga-stat"><template src="saga-mark"/><span class="label" id="time-title">TIME</span><span id="hud-time"></span></div>
+    <div class="saga-stat"><template src="saga-mark"/><img class="energy-icon" src="energy.dds"/><span class="label" id="energy-title">ENERGY</span><span id="hud-score"></span> / <span id="hud-target"></span></div>
+    <progress class="saga-progress" id="hud-energy" max="1" value="0"></progress>
     <div id="hud-active"></div>
     <div id="hud-pending"></div>
-  </div>
-  <div class="hud-bottom">
-    <div id="resume-key"></div>
-    <div id="hud-restart-key"></div>
   </div>
 </body>
 </rml>

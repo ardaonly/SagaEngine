@@ -61,6 +61,7 @@
     { "classification": "SharedWorkspaceState", "path": ".saga/shared", "tracked": false }
   ],
   "uiDocuments": [
+    { "id": "coin-rush-arena.theme", "kind": "rcss", "path": "Content/UI/theme.rcss" },
     { "id": "coin-rush-arena.ui", "kind": "ui-config", "path": "Content/UI/runtime.ui.json" },
     { "id": "coin-rush-arena.hud.document", "kind": "rml", "path": "Content/UI/HUD/hud.rml" },
     { "id": "coin-rush-arena.hud.styles", "kind": "rcss", "path": "Content/UI/HUD/hud.rcss" },

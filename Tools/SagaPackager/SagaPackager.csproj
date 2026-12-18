@@ -10,5 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../SagaProjectKit/SagaProjectKit.Core.csproj" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/mark.rml" LogicalName="Saga.UI.mark.rml" />
+    <EmbeddedResource Include="../../Engine/Content/Runtime/UI/Components/rows.rcss" LogicalName="Saga.UI.rows.rcss" />
   </ItemGroup>
 </Project>

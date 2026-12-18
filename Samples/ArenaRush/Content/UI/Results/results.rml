@@ -4,14 +4,16 @@ SPDX-License-Identifier: MIT
 <rml>
 <head>
   <title>Arena Rush Results</title>
+  <link type="text/rcss" href="../@saga/rows.rcss"/>
+  <link type="text/rcss" href="../theme.rcss"/>
   <link type="text/rcss" href="results.rcss"/>
 </head>
 <body>
   <div class="results-card">
     <h1 id="result-title"></h1>
-    <p class="result-value">Energy collected: <span id="result-score"></span> / <span id="result-target"></span></p>
-    <div id="results-restart-key"></div>
-    <div id="results-exit-key"></div>
+    <p class="result-value"><span id="energy-collected">Energy collected:</span> <span id="result-score"></span> / <span id="result-target"></span></p>
+    <button class="saga-action" id="results-restart-key"></button>
+    <button class="saga-action" id="results-exit-key"></button>
   </div>
 </body>
 </rml>

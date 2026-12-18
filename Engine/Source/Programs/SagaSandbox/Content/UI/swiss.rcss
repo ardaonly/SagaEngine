@@ -6,12 +6,12 @@ body {
 }
 .stage { background-color: #efefeb; }
 .panel { display: block; background-color: #ffffff; padding: 36dp; border: 1dp #d0d2d6; }
-.eyebrow, .label, .hint { display: block; color: #575c65; font-size: 12dp; }
+.eyebrow, .label, .hint { display: block; color: #575c65; font-size: 0.75em; }
 .eyebrow, .label, .key, .keycap { font-weight: bold; }
 .slash { color: #1f5eff; margin: 0 8dp; }
-.label { font-size: 14dp; margin-bottom: 8dp; color: #343740; }
+.label { font-size: 0.875em; margin-bottom: 8dp; color: #343740; }
 .heading { display: block; position: relative; margin: 12dp 0 32dp; }
-h1 { display: block; margin: 0; font-size: 64dp; font-weight: bold; }
+h1 { display: block; margin: 0; font-size: 4em; font-weight: bold; }
 .pause {
     position: absolute; right: 0; top: 19dp; width: 35dp; height: 42dp;
     pointer-events: none;
@@ -23,13 +23,13 @@ button, input {
 }
 button { position: relative; cursor: pointer; font-weight: bold; }
 .arrow, .keycap, .value, .chevron { position: absolute; pointer-events: none; }
-.arrow { right: 20dp; font-size: 22dp; top: 11dp; }
+.arrow { right: 20dp; font-size: 1.375em; top: 11dp; }
 .keycap {
     top: 13dp; right: 16dp; padding: 4dp 7dp; border: 1dp #98b4ff;
-    font-size: 12dp; color: #ffffff;
+    font-size: 0.75em; color: #ffffff;
 }
 .value { right: 40dp; top: 12dp; color: #194fdc; font-weight: bold; }
-.chevron { right: 16dp; top: 6dp; font-size: 24dp; }
+.chevron { right: 16dp; top: 6dp; font-size: 1.5em; }
 .saga-dark .value, .saga-dark .slash { color: #97b6ff; }
 .option { background-color: #ffffff; font-weight: normal; }
 .saga-dark button.option { background-color: #222328; }

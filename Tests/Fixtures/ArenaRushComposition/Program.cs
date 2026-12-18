@@ -37,6 +37,17 @@ Require(running.Phase == ChallengePhase.Running, "start-volume entry starts an a
 mode.EnterChallengeStartVolume();
 Require(State(mode) == running, "repeated start-volume entry is idempotent");
 
+mode.FocusLost();
+var paused = State(mode);
+Require(paused.Phase == ChallengePhase.Suspended, "focus loss pauses the challenge");
+mode.FocusLost();
+mode.OnUpdate(10);
+Require(State(mode) == paused, "focus changes and updates cannot resume the timer");
+mode.Resume();
+Require(State(mode) == running, "explicit resume restores game state");
+mode.Resume();
+Require(State(mode) == running, "a stale resume event has no effect");
+
 var unarmedMode = new ArenaRushGameMode();
 unarmedMode.InitializeForTests(60, 100, 10, 5, 2);
 unarmedMode.EnterChallengeStartVolume();

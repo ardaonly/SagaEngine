@@ -7,6 +7,7 @@
 #include "SagaEngine/UI/RuntimeUiBootstrapper.h"
 #include "SagaEngine/UI/UiBackendFactory.h"
 
+#include <RmlUi/Core/Core.h>
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <fstream>
@@ -65,6 +66,88 @@ std::vector<std::uint8_t> TwoPixels()
     std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
     if (bytes.size() != 136) throw std::runtime_error("Missing RGBA8 DDS fixture");
     return bytes;
+}
+
+TEST(RmlUiRenderInterfaceTests, LinkedCoreMatchesSelectedBackend)
+{
+    const auto version = Rml::GetVersion();
+    EXPECT_EQ(version.find("6.3"), 0u) << version;
+}
+
+TEST(RmlUiRenderInterfaceTests, DocumentColorsReachTheOverlayWithStraightAlpha)
+{
+    using namespace SagaEngine;
+    auto memory = std::make_shared<Resources::MemoryVirtualFileSystemBackend>();
+    auto files = std::make_shared<Resources::VirtualFileSystem>();
+    ASSERT_TRUE(files->Mount("/ui", memory).Succeeded());
+    const std::string rml =
+        "<rml><head><link type='text/rcss' href='color.rcss'/></head>"
+        "<body><div id='swatch'/></body></rml>";
+    const std::string style =
+        "#swatch { display: block; width: 40px; height: 32px; "
+        "--accent: #ff000080; background-color: var(--accent); }";
+    ASSERT_TRUE(memory->SetFile("color.rml", {rml.begin(), rml.end()}).Succeeded());
+    ASSERT_TRUE(memory->SetFile("color.rcss", {style.begin(), style.end()}).Succeeded());
+    RecordingOverlay overlay;
+    const auto firstTexture = overlay.nextTexture;
+    for (int session = 0; session < 2; ++session)
+    {
+        UI::UiRuntimeBootstrapRequest request;
+        request.backend = UI::Backends::CreateRmlUiUiBackend();
+        request.overlaySubmission = &overlay;
+        request.viewport = {320, 240, 1.f};
+        request.startupScreenId = UI::UiScreenId::FromString("screen");
+        request.startupDocumentId = UI::UiDocumentId::FromContent("color");
+        request.virtualFileSystem = files;
+        request.verifiedDocuments.emplace("color", "/ui/color.rml");
+        request.verifiedResourcePaths = {"/ui/color.rml", "/ui/color.rcss"};
+        auto ui = UI::BootstrapRuntimeUi(std::move(request)).context;
+        ASSERT_TRUE(ui);
+        ASSERT_TRUE(ui->Update(0.016));
+        ASSERT_TRUE(ui->Render());
+        ASSERT_EQ(overlay.submitCalls, session + 1);
+        bool found = false;
+        for (const auto& list : overlay.lastFrame.drawLists)
+            for (const auto& vertex : list.vertices)
+                if (vertex.colorRgba8 == 0x800000ffu) found = true;
+        EXPECT_TRUE(found) << "Half-transparent red must not be multiplied by alpha twice";
+        ui.reset();
+        EXPECT_EQ(overlay.shutdownCalls, session + 1);
+        EXPECT_EQ(overlay.destroyed.size(), overlay.nextTexture - firstTexture);
+    }
+}
+
+TEST(RmlUiRenderInterfaceTests, ReinitializationDropsThePreviousViewportClip)
+{
+    RecordingOverlay overlay;
+    RmlUiRenderInterface adapter;
+    adapter.Configure(&overlay, {320, 200, 1.f});
+    ASSERT_TRUE(adapter.Initialize());
+    adapter.EnableScissorRegion(true);
+    adapter.SetScissorRegion(7, 10, 20, 30);
+    adapter.Shutdown();
+
+    adapter.Configure(&overlay, {640, 480, 1.f});
+    ASSERT_TRUE(adapter.Initialize());
+    adapter.BeginFrame();
+    Rml::Vertex vertices[3];
+    for (auto& vertex : vertices)
+    {
+        vertex.position = {0, 0};
+        vertex.tex_coord = {0, 0};
+        vertex.colour = {255, 255, 255, 255};
+    }
+    int indices[] = {0, 1, 2};
+    adapter.RenderGeometry(vertices, 3, indices, 3, 0, {0, 0});
+    SagaEngine::UI::UiRenderStats stats;
+    ASSERT_TRUE(adapter.EndFrame(stats));
+    ASSERT_EQ(overlay.lastFrame.drawLists.size(), 1u);
+    const auto& clip = overlay.lastFrame.drawLists.front().commands.front().clipRect;
+    EXPECT_FLOAT_EQ(clip.left, 0.f);
+    EXPECT_FLOAT_EQ(clip.top, 0.f);
+    EXPECT_FLOAT_EQ(clip.right, 640.f);
+    EXPECT_FLOAT_EQ(clip.bottom, 480.f);
+    adapter.Shutdown();
 }
 
 TEST(RmlUiRenderInterfaceTests, VerifiedImageSharesOneUploadAndReleasesExactlyOnce)

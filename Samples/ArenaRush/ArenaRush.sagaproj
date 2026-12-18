@@ -57,9 +57,11 @@
     { "classification": "SharedWorkspaceState", "path": ".saga/shared", "tracked": false }
   ],
   "uiDocuments": [
+    { "id": "arena-rush.theme", "kind": "rcss", "path": "Content/UI/theme.rcss" },
     { "id": "arena-rush.ui", "kind": "ui-config", "path": "Content/UI/runtime.ui.json" },
     { "id": "arena-rush.main-menu.document", "kind": "rml", "path": "Content/UI/MainMenu/main-menu.rml" },
     { "id": "arena-rush.main-menu.styles", "kind": "rcss", "path": "Content/UI/MainMenu/main-menu.rcss" },
+    { "id": "arena-rush.pause.document", "kind": "rml", "path": "Content/UI/MainMenu/pause.rml" },
     { "id": "arena-rush.hud.document", "kind": "rml", "path": "Content/UI/HUD/hud.rml" },
     { "id": "arena-rush.hud.energy", "kind": "image", "path": "Content/UI/HUD/energy.png" },
     { "id": "arena-rush.hud.styles", "kind": "rcss", "path": "Content/UI/HUD/hud.rcss" },

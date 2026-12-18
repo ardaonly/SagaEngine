@@ -3,6 +3,8 @@
 
 #include "SagaEngine/UI/RuntimeUiBootstrapper.h"
 #include "SagaEngine/UI/UiBackendFactory.h"
+#include "SagaEngine/UI/UiTextCatalog.h"
+#include <RmlUi/Core/Elements/ElementFormControl.h>
 
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/ElementText.h>
@@ -40,6 +42,8 @@ protected:
         request.viewport = {640, 360, 1.0f};
         request.contentRoot = root;
         request.contextName = "BindingTest";
+        request.fontPaths = {std::filesystem::path(SAGA_SOURCE_ROOT) /
+            "Samples/StarterArena/Content/UI/ThirdParty/DejaVu/DejaVuSans.ttf"};
         request.screens = {
             {hud, UiDocumentId::FromContent("hud"), UiScreenLoadPolicy::Preload, true,
                 false, UiOverlayPolicy::GameplayOnly},
@@ -70,6 +74,108 @@ protected:
         EXPECT_EQ(node->GetText(), expected);
     }
 };
+
+TEST_F(UiDataBindingTests, RepeatedRowsKeepDistinctSourcesWithTheSameFieldName)
+{
+    int right = 14;
+    UiBindingSet set;
+    set.read = [&](const UiDataKey& key) { return key.instance == "left" ? 7 : right; };
+    set.text = {{hud, "a", {"actor", "score", "left"}},
+                {hud, "b", {"actor", "score", "right"}}};
+    ASSERT_TRUE(ui->SetBindings(std::move(set)));
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().sourceReads, 2u);
+    ExpectText("a", "7");
+    ExpectText("b", "14");
+    right = 15;
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_EQ(ui->LastBindingReport().textWrites, 1u);
+    ExpectText("a", "7");
+    ExpectText("b", "15");
+}
+
+TEST_F(UiDataBindingTests, ReadingPreferencesApplyToNewAndLoadedScreensAndResetIndependently)
+{
+    std::ofstream(root / "UI/menu.rml") <<
+        "<rml><head/><body><button id='play' autofocus='autofocus' style='tab-index:auto;display:block;width:80px;height:30px'>Play</button></body></rml>";
+    ASSERT_TRUE(ui->SetColorScheme(UiColorScheme::Dark));
+    ASSERT_TRUE(ui->SetAccessibility({UiTextScale::Large, true, true}));
+    ASSERT_TRUE(ui->Screens().ShowScreen(menu).Succeeded());
+    ASSERT_TRUE(ui->Update(0));
+    const auto handle = ui->Screens().LoadedDocument(menu);
+    auto* context = Rml::GetContext("BindingTest");
+    ASSERT_NE(context, nullptr);
+    auto* document = context->GetDocument(1);
+    ASSERT_NE(document, nullptr);
+    ASSERT_EQ(ui->Interaction().focusedId, "play");
+    ASSERT_TRUE(document->IsClassSet("saga-text-125"));
+    EXPECT_TRUE(document->IsClassSet("saga-high-contrast"));
+    EXPECT_TRUE(document->IsClassSet("saga-reduced-motion"));
+    ASSERT_TRUE(ui->SetAccessibility({UiTextScale::ExtraLarge, false, true}));
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_FALSE(document->IsClassSet("saga-text-125"));
+    EXPECT_TRUE(document->IsClassSet("saga-text-150"));
+    EXPECT_FALSE(document->IsClassSet("saga-high-contrast"));
+    EXPECT_TRUE(document->IsClassSet("saga-reduced-motion"));
+    EXPECT_FALSE(ui->SetAccessibility({static_cast<UiTextScale>(255)}));
+    EXPECT_TRUE(document->IsClassSet("saga-text-150"));
+    ASSERT_TRUE(ui->SetAccessibility({}));
+    ASSERT_TRUE(ui->Update(0));
+    EXPECT_FALSE(document->IsClassSet("saga-text-150"));
+    EXPECT_FALSE(document->IsClassSet("saga-reduced-motion"));
+    EXPECT_TRUE(document->IsClassSet("saga-dark"));
+    EXPECT_EQ(ui->Screens().LoadedDocument(menu), handle);
+    EXPECT_EQ(ui->Interaction().focusedId, "play");
+    EXPECT_EQ(context->GetDimensions(), Rml::Vector2i(640, 360));
+}
+
+TEST_F(UiDataBindingTests, SwitchingLanguagePreservesTheActiveTextFieldAndUtf8Input)
+{
+    std::ofstream(root / "UI/menu.rml") <<
+        "<rml><head/><body><div id='title'>Settings</div>"
+        "<input id='note' type='text' style='font-family:DejaVu Sans; width:300px' autofocus='autofocus'/></body></rml>";
+    const UiMessages messages{{"menu/title", {{"en", "Settings"}, {"tr", "Ayarlar"}}}};
+    const UiTextCatalogView catalog{messages, "en"};
+    bool turkish = false;
+    UiBindingSet set;
+    set.text = {{menu, "title", {"text", "menu/title"}}};
+    set.read = [&](const UiDataKey& key) -> std::optional<UiDataValue> {
+        return std::string(catalog.Resolve(key.name, turkish ? "tr" : "en").text);
+    };
+    ASSERT_TRUE(ui->SetBindings(std::move(set)));
+    ASSERT_TRUE(ui->Screens().ShowScreen(menu).Succeeded());
+    ASSERT_TRUE(ui->Update(0));
+    const auto handle = ui->Screens().LoadedDocument(menu);
+    auto* context = Rml::GetContext("BindingTest");
+    ASSERT_NE(context, nullptr);
+    auto* field = dynamic_cast<Rml::ElementFormControl*>(context->GetFocusElement());
+    ASSERT_NE(field, nullptr);
+    const std::string note = "\xc4\xb0\xc4\xb1\xc4\x9e\xc4\x9f\xc5\x9e\xc5\x9f"
+                             "\xc3\x96\xc3\xb6\xc3\x9c\xc3\xbc\xc3\x87\xc3\xa7";
+    SagaEngine::Input::RawInputFrame raw;
+    // The input backend emits one Unicode scalar per event. Each test letter is two bytes.
+    for (std::size_t i = 0; i < note.size(); i += 2)
+        raw.text.push_back({{note[i], note[i + 1], 0}, i + 1});
+    EXPECT_TRUE(ui->RouteInputFrame(raw).gameplay.text.empty());
+    ASSERT_TRUE(ui->Update(0));
+    ASSERT_EQ(field->GetValue(), note);
+    for (const auto next : {true, false})
+    {
+        turkish = next;
+        ASSERT_TRUE(ui->Update(0));
+        EXPECT_EQ(ui->LastBindingReport().textWrites, 1u);
+        ASSERT_EQ(ui->Screens().LoadedDocument(menu), handle);
+        ASSERT_EQ(context->GetFocusElement(), field);
+        EXPECT_EQ(field->GetValue(), note);
+        auto* title = field->GetOwnerDocument()->GetElementById("title");
+        ASSERT_NE(title, nullptr);
+        auto* caption = dynamic_cast<Rml::ElementText*>(title->GetFirstChild());
+        ASSERT_NE(caption, nullptr);
+        EXPECT_EQ(caption->GetText(), turkish ? "Ayarlar" : "Settings");
+        ASSERT_TRUE(ui->Update(0));
+        EXPECT_EQ(ui->LastBindingReport().textWrites, 0u);
+    }
+}
 
 TEST_F(UiDataBindingTests, SharesOneSampleAndOnlyWritesChangedFields)
 {

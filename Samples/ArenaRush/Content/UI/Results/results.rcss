@@ -1,9 +1,22 @@
 /* SPDX-License-Identifier: MIT */
-@font-face { font-family: DejaVu Sans; src: url(../ThirdParty/DejaVu/DejaVuSans.ttf); }
 p { display: block; margin: 10dp 0; }
 body { width: 100%; height: 100%; margin: 0; font-family: DejaVu Sans; font-size: 16dp; color: #ececee; background-color: rgba(17, 17, 19, 225); pointer-events: none; }
-.results-card { display: block; width: 58%; margin: 9% auto; padding: 32dp; text-align: left; background-color: #1a1a1d; border-top: 4dp #1f5eff; }
-h1 { display: block; color: #ffffff; font-size: 44dp; }
-.result-value { color: #bbccff; font-size: 30dp; }
-.results-card div { display: inline-block; margin: 12dp; padding: 10dp 16dp; background-color: #26262c; }
-#results-restart-key { background-color: #1f5eff; color: #ffffff; }
+.results-card { display: block; width: 58%; margin: 9% auto; padding: 32dp; text-align: left; background-color: #1a1a1d; border-top: 4dp var(--row-accent); }
+h1 { display: block; color: #ffffff; font-size: 2.75em; }
+.result-value { color: #bbccff; font-size: 1.875em; }
+#results-restart-key { background-color: var(--row-accent); color: #ffffff; }
+
+body.saga-text-125 { font-size: 20dp; }
+body.saga-text-150 { font-size: 24dp; }
+
+.saga-high-contrast .results-card, .saga-high-contrast .results-card button {
+  background-color: #000000; color: #ffffff; border-color: #ffffff;
+}
+.saga-high-contrast .result-value { color: #ffffff; }
+.saga-high-contrast #results-restart-key { background-color: #ffffff; color: #000000; }
+@media (max-height: 650dp) {
+  .results-card { box-sizing: border-box; width: 94%; margin: 3% auto; padding: 12dp; }
+  h1 { font-size: 1.5em; margin: 0; }
+  .result-value { font-size: 1.125em; margin: 6dp 0; }
+  .results-card button { margin: 4dp; padding: 6dp 10dp; }
+}

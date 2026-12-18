@@ -423,6 +423,31 @@ SagaUI::UiInputFrameOptions WithPad()
 }
 }
 
+TEST_F(RuntimeMenuTests, OneDirectionPressMovesOnlyOneRowEvenWithBackendNavigation)
+{
+    std::ofstream(root / "UI/pause.rml") <<
+        "<rml><head/><body style='width:100%;height:100%'>"
+        "<button id='start' autofocus='autofocus' style='display:block;width:60px;height:30px;tab-index:auto'/>"
+        "<button id='next' style='display:block;width:60px;height:30px;tab-index:auto'/>"
+        "<button id='last' style='display:block;width:60px;height:30px;tab-index:auto'/>"
+        "</body></rml>";
+    ASSERT_TRUE(ui->Screens().ShowScreen(Id("pause")).Succeeded());
+    ui->Update(0);
+    ASSERT_EQ(ui->Interaction().focusedId, "start");
+    Frame raw;
+    KeyEvent(raw, Key::Down, true);
+    KeyEvent(raw, Key::Down, true, true);
+    KeyEvent(raw, Key::Down, false);
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gameplay.IsEmpty());
+    ui->Update(0);
+    EXPECT_EQ(ui->Interaction().focusedId, "next");
+    raw.Clear();
+    PressPad(raw, PadButton::DPadDown);
+    EXPECT_TRUE(ui->RouteInputFrame(raw, WithPad()).gameplay.IsEmpty());
+    ui->Update(0);
+    EXPECT_EQ(ui->Interaction().focusedId, "last");
+}
+
 TEST_F(RuntimeMenuTests, DirectionalFocusUsesLayoutAndSkipsDisabledHiddenAndNonTabStops)
 {
     std::ofstream(root / "UI/pause.rml") <<

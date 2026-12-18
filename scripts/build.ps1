@@ -36,13 +36,21 @@ function Invoke-Step([string]$Exe, [string[]]$Arguments) {
 
 Push-Location $Root
 try {
-    $RefreshDeps = $Deps -or $DepsOnly -or $Jolt -or -not (Test-Path $Toolchain)
+    # A pre-6.3 toolchain only generated rmlui-config.cmake. Refresh it once,
+    # keeping the active physics option on an automatic dependency migration.
+    $Generators = Split-Path -Parent $Toolchain
+    $RefreshDeps = $Deps -or $DepsOnly -or $Jolt -or -not (Test-Path -LiteralPath $Toolchain)
+    $EnableJolt = $Jolt.IsPresent
+    if (-not $RefreshDeps -and -not (Test-Path -LiteralPath (Join-Path $Generators 'RmlUiConfig.cmake'))) {
+        $RefreshDeps = $true
+        $EnableJolt = Select-String -LiteralPath $Toolchain -Quiet -Pattern '^set\(SAGA_ENABLE_JOLT "(True|ON|1)"'
+    }
     if ($RefreshDeps) {
         # Third-party packages build as Release (runtime_type=Release matches
         # the RelWithDebInfo consumer); only Saga itself is RelWithDebInfo.
         Invoke-Step 'conan' @('install', '.', '-pr:a', 'Config/conan/profiles/windows-msvc',
             '-s:a', 'build_type=Release', '-s', '&:build_type=RelWithDebInfo',
-            '-o', "&:with_jolt=$($Jolt.IsPresent)",
+            '-o', "&:with_jolt=$EnableJolt",
             '-c', "tools.build:jobs=$Jobs", '--build=missing', '-of', $OutputFolder)
     }
 
@@ -52,7 +60,7 @@ try {
     $Vcvars = Join-Path $OutputFolder "build\RelWithDebInfo-$($env:SAGA_ENGINE_VERSION)\generators\conanvcvars.bat"
     $Configure = "cmake --preset $Preset"
     # A previous configure may already have cached the opposite value.
-    if ($RefreshDeps) { $Configure += " -DSAGA_ENABLE_JOLT=$($Jolt.IsPresent)" }
+    if ($RefreshDeps) { $Configure += " -DSAGA_ENABLE_JOLT=$EnableJolt" }
     $Build = "cmake --build --preset $Preset --parallel $Jobs $($BuildArgs -join ' ')"
     # vcvarsall.bat calls vswhere.exe, which the VS installer does not put on
     # PATH; without it vcvars still initialises but returns a non-zero code.
