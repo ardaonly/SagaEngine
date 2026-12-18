@@ -278,6 +278,48 @@ TEST(QtAuthoringPanelsTests, InspectorDetailFollowsTheWorkMode)
     inspector.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    auto* widget = inspector.Widget();
+    widget->findChild<QToolButton*>("SagaInspectorAddComponent")->menu()
+        ->findChild<QAction*>("saga.inspector.add.MeshRenderer")->trigger();
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    QApplication::processEvents();
+
+    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
+    auto* script = widget->findChild<QLabel*>("SagaInspectorBehaviorAttachment.behaviorModuleId");
+    ASSERT_NE(script, nullptr);
+    EXPECT_EQ(script->text(), QStringLiteral("Door Opener"));
+    auto* shape = widget->findChild<QLabel*>("SagaInspectorMeshRenderer.meshAssetId");
+    ASSERT_NE(shape, nullptr);
+    EXPECT_EQ(shape->text(), QStringLiteral("Cube"));
+    EXPECT_EQ(shape->toolTip(), QStringLiteral("saga.primitive.cube.mesh"));
+    EXPECT_EQ(widget->findChild<QLineEdit*>("SagaInspectorMeshRenderer.meshAssetId"), nullptr)
+        << "Quick does not ask for an asset id";
+    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorBehaviorAttachment.attachmentId"), nullptr)
+        << "the script is named once";
+    for (auto* label : widget->findChildren<QLabel*>())
+        EXPECT_FALSE(label->text().contains(QStringLiteral("://")) || label->text().startsWith(QLatin1Char('[')) ||
+                     label->text().startsWith(QLatin1Char('{')))
+            << label->text().toStdString() << " is engine wording";
+    EXPECT_EQ(widget->findChild<QToolButton*>("SagaInspectorAddComponent")->text(), QStringLiteral("Add to Object"));
+
+    inspector.SetDetail(SagaEditor::InspectorDetail::Complete);
+    EXPECT_EQ(widget->findChild<QToolButton*>("SagaInspectorAddComponent")->text(), QStringLiteral("Add Component"));
+    EXPECT_NE(widget->findChild<QLineEdit*>("SagaInspectorBehaviorAttachment.behaviorModuleId"), nullptr);
+    inspector.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, InspectorReadsAddressesAsWordsInBalanced)
 {
     (void)Application();

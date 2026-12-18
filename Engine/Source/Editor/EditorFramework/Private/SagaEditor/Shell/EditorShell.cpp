@@ -29,6 +29,8 @@
 #include "SagaEditor/Shell/ShellCommands.h"
 #include "SagaEditor/Panels/IPanel.h"
 
+#include <algorithm>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -78,6 +80,52 @@ std::optional<std::vector<std::uint8_t>> DecodeHex(const std::string& text)
         result.push_back(static_cast<std::uint8_t>(value));
     }
     return result;
+}
+
+/// The View menu of a work mode. Quick lists what a game maker opens there,
+/// Problems and Packages included, since messages point to them; Balanced
+/// adds the project's files and performance; Full Control
+/// lists every panel, the engine's console and GPU timings included.
+std::vector<MenuItemDescriptor> ViewMenuItems(std::string_view modeId)
+{
+    std::vector<MenuItemDescriptor> items{
+        { "Hierarchy",       "saga.command.view.hierarchy",     "",             false },
+        { "Inspector",       "saga.command.view.inspector",     "",             false },
+        { "Project Sources", "saga.command.view.project_sources","",            false },
+        { "Code Box",        "saga.command.view.code_box",      "",             false },
+        { "Problems",        "saga.command.view.problems",      "",             false },
+        { "Packages",        "saga.command.view.packages",      "",             false },
+        { "Gameplay Performance", "saga.command.view.performance_transition", "", false },
+        { "Console",         "saga.command.view.console",       "",             false },
+        { "GPU Timings",     "saga.command.view.gpu_timings",   "",             false },
+        { "Replay Timeline", "saga.command.view.replay_timeline", "",           false },
+        { "", "", "", true },
+        { "Preview Sun",     "saga.command.viewport.preview_sun", "",           false },
+        { "", "", "", true },
+        { "Customize Editor…", "saga.command.editor.customize", "Ctrl+,",       false },
+    };
+    std::vector<std::string_view> hidden;
+    if (modeId == "quick-production")
+        hidden = {"saga.command.view.project_sources",
+                  "saga.command.view.performance_transition", "saga.command.view.console",
+                  "saga.command.view.gpu_timings"};
+    else if (modeId == "balanced")
+        hidden = {"saga.command.view.console", "saga.command.view.gpu_timings"};
+    std::erase_if(items, [&hidden](const MenuItemDescriptor& item)
+    { return std::find(hidden.begin(), hidden.end(), item.commandId) != hidden.end(); });
+    return items;
+}
+
+/// One line for the status bar that says how a mode is used.
+std::string WorkModeHint(const EditorWorkMode& mode)
+{
+    if (mode.id == "quick-production")
+        return "Quick: add objects with + Add, change them on the right, then press Play to try your game.";
+    if (mode.id == "balanced")
+        return "Balanced: build with blocks and read the C# they write beside them in the Code Box.";
+    if (mode.id == "full-control")
+        return "Full Control: write C#; Problems and Console sit beside the code.";
+    return "Work mode: " + mode.displayName;
 }
 
 [[nodiscard]] bool SameDiagnosticIdentity(const EditorDiagnostic& lhs,
@@ -163,12 +211,12 @@ bool EditorShell::Init(EditorHost&                    host,
             if (!host.GetProjectReadinessSession().CanPlayOrBuild())
             {
                 m_window->SetStatusMessage(
-                    "Play is blocked by current project readiness.");
+                    "Play can't start until the project's packages are ready. Open View > Packages to see what is missing.");
                 return;
             }
             if (runtimeExecutable.empty() || !std::filesystem::exists(runtimeExecutable))
             {
-                m_window->SetStatusMessage("SagaRuntime executable is unavailable for Play.");
+                m_window->SetStatusMessage("Play can't start: the game player (SagaRuntime) is missing from this engine build.");
                 return;
             }
             // Play runs what is on screen: like saving on run in other
@@ -214,7 +262,7 @@ bool EditorShell::Init(EditorHost&                    host,
         [this]
         {
             m_runtimeProcessController->Stop();
-            m_window->SetStatusMessage("Stop requested for the active SagaRuntime session.");
+            m_window->SetStatusMessage("Stopping the game...");
         }});
     host.GetCommandRegistry().Register({"saga.command.file.save", "Save All", "File",
         [this, &host]
@@ -233,7 +281,7 @@ bool EditorShell::Init(EditorHost&                    host,
                 m_projectWorkflowController->OpenProjectPrompted();
             if (outcome == ProjectWorkflowOutcome::Completed)
             {
-                m_window->SetStatusMessage("Opened canonical Saga project.");
+                m_window->SetStatusMessage("Project opened.");
                 if (auto* panel = dynamic_cast<PackagesPanel*>(
                         FindPanel("saga.panel.packages")))
                     panel->OpenOrRefresh();
@@ -243,7 +291,7 @@ bool EditorShell::Init(EditorHost&                    host,
             }
             else if (outcome == ProjectWorkflowOutcome::Failed)
                 m_window->SetStatusMessage(
-                    "Project open failed validation; the previous workspace is unchanged.");
+                    "Couldn't open that project, so the one you had is still open.");
         }});
     host.GetCommandRegistry().Register({"saga.command.file.new_project", "New Project", "File",
         [this]
@@ -262,7 +310,7 @@ bool EditorShell::Init(EditorHost&                    host,
             }
             else if (outcome == ProjectWorkflowOutcome::Failed)
                 m_window->SetStatusMessage(
-                    "Project creation failed transactionally; destination was not opened.");
+                    "Couldn't create the project, so nothing was made.");
         }});
     host.GetCommandRegistry().Register({"saga.command.file.exit", "Exit", "File",
         [this] { m_window->Close(); }});
@@ -272,7 +320,7 @@ bool EditorShell::Init(EditorHost&                    host,
             auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
             if (viewport == nullptr)
             {
-                m_window->SetStatusMessage("The world viewport is not open.");
+                m_window->SetStatusMessage("Open the scene first.");
                 return;
             }
             viewport->SetPreviewSunEnabled(!viewport->PreviewSunEnabled());
@@ -982,7 +1030,7 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
         m_window->SetCommandChecked("saga.command.authoring." + candidate.id,
                                     candidate.id == mode.id);
     m_window->SetWorkModes(m_host->GetEditorWorkModeService().Modes(), mode.id);
-    m_window->SetStatusMessage("Work mode: " + mode.displayName);
+    m_window->SetStatusMessage(WorkModeHint(mode));
     if (!change.empty())
         m_window->ShowToast(change);
 }
@@ -1009,6 +1057,17 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
         packages->SetTechnicalDetails(presentation.technicalDetails);
     if (m_compositionOwnsToolbar)
         return;
+    bool menusChanged = false;
+    for (MenuDescriptor& menu : m_layout.menus)
+    {
+        if (menu.title != "View") continue;
+        auto items = ViewMenuItems(mode.id);
+        const bool same = items.size() == menu.items.size() &&
+            std::equal(items.begin(), items.end(), menu.items.begin(),
+                [](const MenuItemDescriptor& lhs, const MenuItemDescriptor& rhs)
+                { return lhs.commandId == rhs.commandId && lhs.separator == rhs.separator; });
+        if (!same) { menu.items = std::move(items); menusChanged = true; }
+    }
     std::vector<MenuItemDescriptor> toolbar;
     for (const std::string& command : presentation.toolbarCommands)
         toolbar.push_back({EditorPreferencesService::ToolbarCommandLabel(command),
@@ -1023,7 +1082,7 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
                 return false;
         return true;
     };
-    if (sameToolbar(m_layout.mainToolbarItems))
+    if (sameToolbar(m_layout.mainToolbarItems) && !menusChanged)
         return;
     m_layout.mainToolbarItems = std::move(toolbar);
     m_activeToolbarCommands = presentation.toolbarCommands;
@@ -1298,22 +1357,7 @@ void EditorShell::BuildDefaultLayout()
     // ── View menu ─────────────────────────────────────────────────────────────
     MenuDescriptor view;
     view.title = "View";
-    view.items = {
-        { "Hierarchy",       "saga.command.view.hierarchy",     "",             false },
-        { "Inspector",       "saga.command.view.inspector",     "",             false },
-        { "Project Sources", "saga.command.view.project_sources","",            false },
-        { "Code Box",        "saga.command.view.code_box",      "",             false },
-        { "Problems",        "saga.command.view.problems",      "",             false },
-        { "Packages",        "saga.command.view.packages",      "",             false },
-        { "Gameplay Performance", "saga.command.view.performance_transition", "", false },
-        { "Console",         "saga.command.view.console",       "",             false },
-        { "GPU Timings",     "saga.command.view.gpu_timings",   "",             false },
-        { "Replay Timeline", "saga.command.view.replay_timeline", "",           false },
-        { "", "", "", true },
-        { "Preview Sun",     "saga.command.viewport.preview_sun", "",           false },
-        { "", "", "", true },
-        { "Customize Editor…", "saga.command.editor.customize", "Ctrl+,",       false },
-    };
+    view.items = ViewMenuItems("full-control");
     // ── Play menu ─────────────────────────────────────────────────────────────
     MenuDescriptor play;
     play.title = "Play";
@@ -1324,7 +1368,7 @@ void EditorShell::BuildDefaultLayout()
         { "Server + 2 Players", "saga.command.world.play_server", "",           false },
     };
     MenuDescriptor authoring;
-    authoring.title = "Authoring";
+    authoring.title = "Mode";
     authoring.items = {
         { "Quick Production", "saga.command.authoring.quick-production", "", false },
         { "Balanced", "saga.command.authoring.balanced", "", false },

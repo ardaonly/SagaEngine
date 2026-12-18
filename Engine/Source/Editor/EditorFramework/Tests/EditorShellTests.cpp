@@ -754,7 +754,22 @@ TEST(EditorAuthoringModeShellTest, RuntimeModeSwitchChangesPresentationOnly)
 
     EXPECT_EQ(host.GetEditorWorkModeService().Active().id, "quick-production");
     EXPECT_EQ(window.title, "Saga");
-    EXPECT_TRUE(window.status.find("Quick Production") != std::string::npos);
+    EXPECT_EQ(window.status.rfind("Quick: ", 0), 0u) << "the status bar says how Quick is used";
+    const auto viewMenu = [&window]
+    {
+        std::vector<std::string> ids;
+        for (const MenuDescriptor& menu : window.layout.menus)
+            if (menu.title == "View")
+                for (const MenuItemDescriptor& item : menu.items)
+                    if (!item.separator) ids.push_back(item.commandId);
+        return ids;
+    };
+    const auto lists = [](const std::vector<std::string>& ids, const char* id)
+    { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+    EXPECT_FALSE(lists(viewMenu(), "saga.command.view.console")) << "Quick's View menu has no engine tools";
+    EXPECT_FALSE(lists(viewMenu(), "saga.command.view.gpu_timings"));
+    EXPECT_TRUE(lists(viewMenu(), "saga.command.view.problems")) << "messages point to Problems";
+    EXPECT_TRUE(lists(viewMenu(), "saga.command.view.packages"));
     EXPECT_FALSE(window.visiblePanels["saga.panel.assetbrowser"]);
     EXPECT_FALSE(window.visiblePanels["saga.panel.code_box"]);
     EXPECT_FALSE(window.visiblePanels["saga.panel.console"]);
@@ -768,6 +783,8 @@ TEST(EditorAuthoringModeShellTest, RuntimeModeSwitchChangesPresentationOnly)
     EXPECT_TRUE(window.visiblePanels["saga.panel.code_box"]);
     EXPECT_TRUE(window.visiblePanels["saga.panel.problems"]);
     EXPECT_TRUE(window.visiblePanels["saga.panel.console"]);
+    EXPECT_TRUE(lists(viewMenu(), "saga.command.view.console")) << "Full Control lists every panel";
+    EXPECT_TRUE(lists(viewMenu(), "saga.command.view.gpu_timings"));
     EXPECT_EQ(selectionBefore, &host.GetSelectionManager());
     EXPECT_EQ(commandRegistryBefore, &host.GetCommandRegistry());
     EXPECT_EQ(window.toasts.back(),
@@ -977,7 +994,8 @@ TEST(EditorAuthoringModeShellTest, ToolbarFollowsModeAndPersonalChoice)
     EXPECT_EQ(commands(), (std::vector<std::string>{
         "saga.command.world.play", "saga.command.world.stop",
         "saga.command.file.save", "saga.command.edit.undo",
-        "saga.command.edit.redo", "saga.command.editor.customize"}));
+        "saga.command.edit.redo", "saga.command.view.code_box",
+        "saga.command.editor.customize"}));
 
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch(
         "saga.command.authoring.full-control"));

@@ -123,20 +123,45 @@ QString ReadableCapabilities(const QJsonArray& capabilities)
     return parts.join(QStringLiteral("; "));
 }
 
-/// Balanced shows a value that only the engine reads in words: a reference by
-/// its name, permissions as what they allow, and a group of settings by its
-/// size. Empty text means there is nothing to show, such as empty settings.
-/// Other values have no such reading and keep their usual editor.
-std::optional<QString> ReadableValue(const std::string& key, const QJsonValue& value)
+/// "starter-arena.door-frame.material" reads "Door Frame": the asset's own
+/// part of its id, in words.
+QString ReadableAsset(const QString& id)
 {
-    if (value.isString() && value.toString().contains(QStringLiteral("://")))
-        return ReadableReference(value.toString());
+    return ReadableReference(QStringLiteral("asset://") + id.section(QLatin1Char('.'), -2, -2));
+}
+
+/// A word the creator typed or picked, such as Interact or Player.
+bool IsPlainWord(const QString& text)
+{
+    if (text.isEmpty() || !text[0].isLetter()) return false;
+    return std::all_of(text.begin(), text.end(),
+        [](QChar character) { return character.isLetterOrNumber() || character == QLatin1Char(' '); });
+}
+
+/// Quick and Balanced show a value that only the engine reads in words: a
+/// shape or material by its name, a reference by its name, permissions as
+/// what they allow, and a group of settings by its size. Quick names only
+/// the script, shows plain words, such as the input that runs an action,
+/// and leaves out what it has no words for. Empty text means there is nothing to show, such as
+/// empty settings. Without a reading the value keeps its usual editor in
+/// Balanced, and Quick leaves it out.
+std::optional<QString> ReadableValue(const std::string& key, const QJsonValue& value,
+                                     InspectorDetail detail)
+{
+    const bool quick = detail == InspectorDetail::Essential;
+    const auto text = value.toString();
+    if (value.isString() && text.contains(QStringLiteral("://")))
+        // Quick names the script once; the other addresses repeat it.
+        return quick && key != "behaviorModuleId" ? QString() : ReadableReference(text);
+    if (value.isString() && key.size() > 7 && key.ends_with("AssetId") && text.count(QLatin1Char('.')) >= 2)
+        return ReadableAsset(text);
+    if (quick && value.isString() && IsPlainWord(text)) return text;
     if (key == "requiredCapabilities" && value.isArray())
-        return ReadableCapabilities(value.toArray());
+        return quick ? QString() : ReadableCapabilities(value.toArray());
     if (value.isObject())
     {
         const auto count = value.toObject().size();
-        if (count == 0) return QString();
+        if (quick || count == 0) return QString();
         return count == 1 ? QStringLiteral("1 setting") : QStringLiteral("%1 settings").arg(count);
     }
     return std::nullopt;
@@ -303,7 +328,7 @@ struct InspectorPanel::Impl
             if (field.toggle) { const QSignalBlocker blocker(field.toggle); field.toggle->setChecked(value.toBool()); }
             if (field.text && !field.text->hasFocus()) field.text->setText(value.toString());
             if (field.readable)
-                if (const auto words = ReadableValue(field.key, value))
+                if (const auto words = ReadableValue(field.key, value, detail))
                 {
                     field.readable->setText(*words);
                     field.readable->setToolTip(RawValueText(value));
@@ -446,19 +471,19 @@ struct InspectorPanel::Impl
                     });
                 editor = host;
             }
-            else if (detail == InspectorDetail::Essential)
-                continue; // Names, ids and nested settings are technical.
-            else if (const auto words = detail == InspectorDetail::Standard ?
-                         ReadableValue(key, value) : std::nullopt)
+            else if (const auto words = detail == InspectorDetail::Complete ?
+                         std::nullopt : ReadableValue(key, value, detail))
             {
                 if (words->isEmpty()) continue;
-                // Read-only here: the address itself is edited in Full Control.
+                // Read-only here: the id itself is edited in Full Control.
                 field.readable = new QLabel(*words, sceneGroup);
                 field.readable->setObjectName(name);
                 field.readable->setWordWrap(true);
                 field.readable->setToolTip(RawValueText(value));
                 editor = field.readable;
             }
+            else if (detail == InspectorDetail::Essential)
+                continue; // Other names, ids and nested settings are technical.
             else if (value.isString())
             {
                 field.text = new QLineEdit(sceneGroup);
@@ -490,7 +515,8 @@ struct InspectorPanel::Impl
         if (!journal) return;
         auto* add = new QToolButton(sceneGroup);
         add->setObjectName(QStringLiteral("SagaInspectorAddComponent"));
-        add->setText(QStringLiteral("Add Component"));
+        add->setText(detail == InspectorDetail::Complete ? QStringLiteral("Add Component")
+                                                         : QStringLiteral("Add to Object"));
         add->setPopupMode(QToolButton::InstantPopup);
         auto* menu = new QMenu(add);
         for (const auto& preset : BuiltinComponentPresets())
