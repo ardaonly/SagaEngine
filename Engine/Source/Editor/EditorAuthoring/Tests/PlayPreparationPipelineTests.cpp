@@ -3,6 +3,7 @@
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
 #include "SagaEditor/Project/GenerationPaths.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
+#include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaRuntime/Play/RuntimePlayContracts.hpp"
 #include "TestSourceRoot.h"
@@ -426,4 +427,33 @@ TEST(PlayPreparationPipelineTests, InputDisplayLabelChangeLeavesUnrelatedArtifac
     EXPECT_EQ(eInput.at("payload").at("actions").at(0).at("bindings").at(0).at("displayLabel"), "E");
     EXPECT_EQ(fInputArtifact.at("payload").at("actions").at(0).at("bindings").at(0).at("displayLabel"), "F");
     std::filesystem::remove_all(parent);
+}
+
+// A sample whose scripts do not compile breaks Play and Export for every
+// project made from it, so each shipped sample with a package lock must
+// compile.
+TEST(PlayPreparationPipelineTests, EverySampleWithAPackageLockCompilesItsScripts)
+{
+    const auto toolchain = SagaEditor::DiscoverScriptAnalysisToolchain();
+    std::size_t checked = 0;
+    for (const auto& sample : std::filesystem::directory_iterator(TestSourceRoot() / "Samples"))
+    {
+        if (!sample.is_directory()) continue;
+        if (!std::filesystem::is_regular_file(sample.path() / "SagaPackage.lock")) continue;
+        std::filesystem::path manifest;
+        for (const auto& entry : std::filesystem::directory_iterator(sample.path()))
+            if (entry.path().extension() == ".sagaproj") manifest = entry.path();
+        if (manifest.empty()) continue;
+
+        SagaEditor::EditorDocumentWorkspace workspace;
+        ASSERT_TRUE(workspace.OpenProject(manifest)) << manifest;
+        if (workspace.Scripts().empty()) continue;
+        const auto result = SagaEditor::ScriptAnalysisCoordinator(toolchain).Analyze(workspace);
+        std::string problems;
+        for (const auto& diagnostic : result.diagnostics)
+            problems += "\n  " + diagnostic.code + ": " + diagnostic.message;
+        EXPECT_TRUE(result.passed) << sample.path().filename().string() << problems;
+        ++checked;
+    }
+    EXPECT_GE(checked, 1U);
 }
