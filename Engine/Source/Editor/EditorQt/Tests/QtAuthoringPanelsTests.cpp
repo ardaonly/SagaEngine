@@ -616,6 +616,63 @@ TEST(QtAuthoringPanelsTests, InspectorNewBehaviorWritesAttachesAndOpensTheScript
     codeBox.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, HierarchyCardsShowEveryObjectAndFollowTheSelection)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    hierarchy.SetUndoRedoStack(&journal);
+    hierarchy.OnInit();
+    auto* cards = hierarchy.Widget()->findChild<QListWidget*>("SagaHierarchyCards");
+    auto* tree = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyTree");
+    ASSERT_NE(cards, nullptr);
+    ASSERT_NE(tree, nullptr);
+    EXPECT_FALSE(hierarchy.CardView()) << "the tree is the default";
+    EXPECT_FALSE(cards->isVisibleTo(hierarchy.Widget()));
+
+    hierarchy.SetCardView(true);
+    EXPECT_TRUE(cards->isVisibleTo(hierarchy.Widget()));
+    EXPECT_FALSE(tree->isVisibleTo(hierarchy.Widget()));
+    ASSERT_EQ(cards->count(), 2) << "nested objects are cards too";
+    const auto door = cards->findItems(QStringLiteral("Door"), Qt::MatchExactly);
+    ASSERT_EQ(door.size(), 1);
+    EXPECT_FALSE(door.front()->icon().isNull());
+    EXPECT_TRUE(door.front()->toolTip().contains(QStringLiteral("inside Root")));
+
+    // A click on a card selects the object everywhere, and back.
+    cards->setCurrentItem(door.front());
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door"));
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "root"));
+    ASSERT_EQ(cards->selectedItems().size(), 1);
+    EXPECT_EQ(cards->selectedItems().front()->text(), QStringLiteral("Root"));
+
+    // The same Duplicate works on the selected card, and the new card appears.
+    auto* duplicate = cards->findChild<QAction*>("saga.hierarchy.duplicate");
+    if (!duplicate) duplicate = tree->findChild<QAction*>("saga.hierarchy.duplicate");
+    ASSERT_NE(duplicate, nullptr);
+    EXPECT_TRUE(cards->actions().contains(duplicate)) << "shortcuts work while the cards have focus";
+    cards->setCurrentItem(cards->findItems(QStringLiteral("Door"), Qt::MatchExactly).front());
+    duplicate->trigger();
+    EXPECT_EQ(cards->count(), 3);
+    EXPECT_EQ(cards->findItems(QStringLiteral("Door (1)"), Qt::MatchExactly).size(), 1);
+
+    auto* search = hierarchy.Widget()->findChild<QLineEdit*>();
+    ASSERT_NE(search, nullptr);
+    search->setText(QStringLiteral("root"));
+    EXPECT_FALSE(cards->findItems(QStringLiteral("Root"), Qt::MatchExactly).front()->isHidden());
+    EXPECT_TRUE(cards->findItems(QStringLiteral("Door"), Qt::MatchExactly).front()->isHidden());
+    search->clear();
+
+    hierarchy.SetCardView(false);
+    EXPECT_TRUE(tree->isVisibleTo(hierarchy.Widget()));
+    EXPECT_FALSE(cards->isVisibleTo(hierarchy.Widget()));
+    hierarchy.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, HierarchyEditsAreUndoableSceneSteps)
 {
     (void)Application();
@@ -1239,6 +1296,16 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
     ASSERT_NE(full, nullptr);
     EXPECT_TRUE(quick->isChecked());
     EXPECT_EQ(full->text(), QStringLiteral("Full Control"));
+    auto* objectsDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.hierarchy"));
+    ASSERT_NE(objectsDock, nullptr);
+    auto* cards = objectsDock->findChild<QListWidget*>(QStringLiteral("SagaHierarchyCards"));
+    auto* objectTree = objectsDock->findChild<QTreeWidget*>(QStringLiteral("SagaHierarchyTree"));
+    ASSERT_NE(cards, nullptr);
+    ASSERT_NE(objectTree, nullptr);
+    EXPECT_EQ(owner.dockWidgetArea(objectsDock), Qt::BottomDockWidgetArea)
+        << "Quick shows the objects in a strip under the scene";
+    EXPECT_TRUE(cards->isVisibleTo(objectsDock)) << "as cards";
+    EXPECT_FALSE(objectTree->isVisibleTo(objectsDock));
 
     full->click();
     QApplication::processEvents();
@@ -1289,6 +1356,9 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
         }
     EXPECT_EQ(owner.tabPosition(Qt::LeftDockWidgetArea), QTabWidget::North)
         << "panels that share a side are named by tabs on top";
+    EXPECT_EQ(owner.dockWidgetArea(objectsDock), Qt::LeftDockWidgetArea) << "Full Control keeps the tree on the left";
+    EXPECT_TRUE(objectTree->isVisibleTo(objectsDock));
+    EXPECT_FALSE(cards->isVisibleTo(objectsDock));
     EXPECT_NE(owner.findChild<QToolButton*>(QStringLiteral("SagaHierarchyAddButton")), nullptr);
 
     {

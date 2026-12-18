@@ -1023,6 +1023,9 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
     for (const auto& panel : m_panels)
         if (auto* inspector = dynamic_cast<InspectorPanel*>(panel.get()))
             inspector->SetDetail(InspectorDetailForWorkMode(mode.id));
+    // Quick shows the objects as cards under the scene; the other modes as a tree.
+    if (auto* hierarchy = dynamic_cast<HierarchyPanel*>(FindPanel("saga.panel.hierarchy")))
+        hierarchy->SetCardView(mode.id == "quick-production");
     (void)m_host->GetUserWorkspaceService().ActivateMode(mode);
     ApplyUserWorkspace(restoreLayout);
     ApplyModePresentation(mode);

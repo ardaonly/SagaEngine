@@ -232,6 +232,36 @@ TEST(AuthoringModeTests, EveryVisiblePanelHasOnePlaceAndNoModeHasMoreThanFourZon
     }
 }
 
+TEST(AuthoringModeTests, QuickPutsTheObjectCardsInAStripUnderTheScene)
+{
+    MemoryEditorSettingsStore settings;
+    EditorWorkModeService service;
+    ASSERT_TRUE(service.Init(settings));
+    const auto& quick = service.Modes()[0];
+    bool strip = false;
+    for (const auto& group : quick.layout.groups)
+    {
+        EXPECT_NE(group.area, "left") << "the scene runs to the window edge";
+        if (group.area == "bottom_strip")
+        {
+            strip = true;
+            EXPECT_EQ(group.panels, (std::vector<std::string>{"saga.panel.hierarchy"}));
+            EXPECT_GT(group.size, 0);
+        }
+    }
+    EXPECT_TRUE(strip);
+    // Balanced and Full Control keep the tree on the left.
+    for (std::size_t index = 1; index < service.Modes().size(); ++index)
+    {
+        const auto& groups = service.Modes()[index].layout.groups;
+        EXPECT_TRUE(std::any_of(groups.begin(), groups.end(), [](const auto& group)
+        {
+            return group.area == "left" && !group.panels.empty() &&
+                group.panels.front() == "saga.panel.hierarchy";
+        })) << service.Modes()[index].id;
+    }
+}
+
 TEST(AuthoringModeTests, FullControlTabsItsExtraPanelsInsteadOfStackingThem)
 {
     MemoryEditorSettingsStore settings;

@@ -12,6 +12,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Quick shows your objects as cards in a strip under the scene: a big icon
+  and the name, click to select, right-click to add, duplicate or delete.
+  Balanced and Full Control keep the Hierarchy tree on the left.
 - One object can run several C# scripts. Inspector > Add Component >
   New Behavior... stays available after the first one, each script gets its
   own section titled with its name, and Remove takes away only that script.

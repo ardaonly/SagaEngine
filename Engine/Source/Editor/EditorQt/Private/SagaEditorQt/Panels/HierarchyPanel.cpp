@@ -23,6 +23,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QToolButton>
@@ -115,6 +116,10 @@ struct HierarchyPanel::Impl
     QLineEdit*   searchBox = nullptr;
     QToolButton* addButton = nullptr;
     EntityTree*  tree      = nullptr;
+    /// Quick shows the objects as cards in a strip under the scene, like
+    /// the sprite list in Scratch; the tree stays behind it, in step.
+    QListWidget* cards     = nullptr;
+    bool         cardView  = false;
     QLabel*      notice    = nullptr;
     QAction*     deleteAction = nullptr;
     QAction*     duplicateAction = nullptr;
@@ -192,6 +197,7 @@ struct HierarchyPanel::Impl
             Select(id);
         };
         layout->addWidget(tree);
+        BuildCards(layout);
         notice = new QLabel(widget);
         notice->setObjectName("SagaHierarchyNotice");
         notice->setWordWrap(true);
@@ -207,6 +213,7 @@ struct HierarchyPanel::Impl
             if (!key.isEmpty()) action->setShortcut(key);
             action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
             tree->addAction(action);
+            cards->addAction(action);
             return action;
         };
         createAction = addAction("saga.hierarchy.create-empty", "Create Empty", QKeySequence(QStringLiteral("Ctrl+Shift+N")));
@@ -254,6 +261,25 @@ struct HierarchyPanel::Impl
             Edit([&](SceneDocumentTransaction& edit) { return edit.SetParent(id, std::nullopt); }, nullptr);
             Select(id);
         });
+        QObject::connect(cards, &QWidget::customContextMenuRequested, [this, addPieces](const QPoint& at)
+        {
+            if (auto* card = cards->itemAt(at)) cards->setCurrentItem(card);
+            else cards->clearSelection();
+            QMenu menu(cards);
+            menu.addAction(createAction);
+            auto* add = menu.addMenu(QStringLiteral("Add"));
+            add->setObjectName(QStringLiteral("SagaHierarchyCardsAddMenu"));
+            addPieces(add);
+            for (auto* action : presetActions) add->addAction(action);
+            if (!SelectedId().empty())
+            {
+                menu.addSeparator();
+                menu.addAction(duplicateAction);
+                menu.addSeparator();
+                menu.addAction(deleteAction);
+            }
+            menu.exec(cards->viewport()->mapToGlobal(at));
+        });
         QObject::connect(tree, &QWidget::customContextMenuRequested, [this, addPieces](const QPoint& at)
         {
             if (auto* item = tree->itemAt(at)) tree->setCurrentItem(item);
@@ -278,19 +304,7 @@ struct HierarchyPanel::Impl
         BindThemedIcon(tree, [this](const QIcon&) { RefreshIcons(); ApplyNetworkCost(); },
                        EditorIcon::Part);
 
-        QObject::connect(searchBox, &QLineEdit::textChanged,
-            [this](const QString& text)
-            {
-                const auto visit = [&text](QTreeWidgetItem* item, const auto& self) -> bool
-                {
-                    bool visible = text.isEmpty() || item->text(0).contains(text, Qt::CaseInsensitive);
-                    for (int child = 0; child < item->childCount(); ++child)
-                        visible = self(item->child(child), self) || visible;
-                    item->setHidden(!visible);
-                    return visible;
-                };
-                for (int i = 0; i < tree->topLevelItemCount(); ++i) visit(tree->topLevelItem(i), visit);
-            });
+        QObject::connect(searchBox, &QLineEdit::textChanged, [this](const QString& text) { ApplySearch(text); });
         QObject::connect(tree, &QTreeWidget::itemSelectionChanged, [this]
         {
             if (synchronizing || !selection) return;
@@ -298,10 +312,73 @@ struct HierarchyPanel::Impl
             if (selected.empty()) selection->ClearSelection();
             else selection->SetSelection(selected.front()->data(0, Qt::UserRole).toULongLong());
         });
+        QObject::connect(cards, &QListWidget::itemSelectionChanged, [this]
+        {
+            if (synchronizing || !selection) return;
+            const auto selected = cards->selectedItems();
+            if (selected.empty()) selection->ClearSelection();
+            else selection->SetSelection(selected.front()->data(Qt::UserRole).toULongLong());
+        });
+    }
+
+    /// Hides the rows and cards whose name does not hold the text. A row
+    /// stays while one of its children matches.
+    void ApplySearch(const QString& text)
+    {
+        const auto visit = [&text](QTreeWidgetItem* item, const auto& self) -> bool
+        {
+            bool visible = text.isEmpty() || item->text(0).contains(text, Qt::CaseInsensitive);
+            for (int child = 0; child < item->childCount(); ++child)
+                visible = self(item->child(child), self) || visible;
+            item->setHidden(!visible);
+            return visible;
+        };
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) visit(tree->topLevelItem(i), visit);
+        for (int i = 0; i < cards->count(); ++i)
+            cards->item(i)->setHidden(!text.isEmpty() &&
+                !cards->item(i)->text().contains(text, Qt::CaseInsensitive));
+    }
+
+    /// A card is a big object icon with the name under it. Cards wrap into
+    /// rows, so a short strip under the scene holds many objects.
+    void BuildCards(QVBoxLayout* layout)
+    {
+        cards = new QListWidget(widget);
+        cards->setObjectName(QStringLiteral("SagaHierarchyCards"));
+        cards->setViewMode(QListView::IconMode);
+        cards->setFlow(QListView::LeftToRight);
+        cards->setWrapping(true);
+        cards->setResizeMode(QListView::Adjust);
+        cards->setMovement(QListView::Static);
+        cards->setUniformItemSizes(true);
+        cards->setWordWrap(true);
+        cards->setTextElideMode(Qt::ElideRight);
+        cards->setIconSize(QSize(32, 32));
+        cards->setGridSize(QSize(84, 68));
+        cards->setSpacing(4);
+        cards->setSelectionMode(QAbstractItemView::SingleSelection);
+        cards->setContextMenuPolicy(Qt::CustomContextMenu);
+        cards->setVisible(false);
+        layout->addWidget(cards);
+    }
+
+    void ShowCards(bool on)
+    {
+        cardView = on;
+        cards->setVisible(on);
+        tree->setVisible(!on);
+        // The network list explains rows of the tree; cards show no costs.
+        ApplyNetworkCost();
     }
 
     [[nodiscard]] std::string SelectedId() const
     {
+        if (cardView)
+        {
+            const auto chosen = cards->selectedItems();
+            return chosen.empty() ? std::string{}
+                : chosen.front()->data(Qt::UserRole + 1).toString().toStdString();
+        }
         const auto selected = tree->selectedItems();
         return selected.empty() ? std::string{}
             : selected.front()->data(0, Qt::UserRole + 1).toString().toStdString();
@@ -414,9 +491,26 @@ struct HierarchyPanel::Impl
     void Populate()
     {
         tree->clear();
+        cards->clear();
         if (!workspace || !workspace->ActiveScene()) return;
         const auto& scene = *workspace->ActiveScene();
         std::unordered_map<std::string, QTreeWidgetItem*> items;
+        std::unordered_map<std::string, std::string> names;
+        for (const auto& entity : scene.Entities()) names.emplace(entity.entityId, entity.name);
+        for (const auto& entity : scene.Entities())
+        {
+            // Every object is a card, nested ones too; the tooltip says where it sits.
+            auto* card = new QListWidgetItem(QString::fromStdString(entity.name), cards);
+            card->setData(Qt::UserRole,
+                QVariant::fromValue<qulonglong>(SceneSelectionId(scene.SceneId(), entity.entityId)));
+            card->setData(Qt::UserRole + 1, QString::fromStdString(entity.entityId));
+            card->setData(kIconRole, static_cast<int>(IconForEntity(entity)));
+            card->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
+            const auto parent = entity.parentEntityId ? names.find(*entity.parentEntityId) : names.end();
+            card->setToolTip(parent == names.end() ? QString::fromStdString(entity.name)
+                : QStringLiteral("%1 (inside %2)").arg(QString::fromStdString(entity.name),
+                                                      QString::fromStdString(parent->second)));
+        }
         for (const auto& entity : scene.Entities())
         {
             auto* item = new QTreeWidgetItem(QStringList{QString::fromStdString(entity.name)});
@@ -436,6 +530,7 @@ struct HierarchyPanel::Impl
         tree->expandAll();
         RefreshIcons();
         ApplyNetworkCost();
+        if (!searchBox->text().isEmpty()) ApplySearch(searchBox->text());
     }
 
     // ── Network cost ────────────────────────────────────────────────────────
@@ -525,7 +620,7 @@ struct HierarchyPanel::Impl
     void ApplyNetworkCost()
     {
         if (!tree || !networkBox) return;
-        const bool show = networkCost && networkCost->measured &&
+        const bool show = networkCost && networkCost->measured && !cardView &&
             networkVisibility != NetworkCostVisibility::Off;
         const bool everySender = networkVisibility == NetworkCostVisibility::Always;
         const QIcon warning = show ? MakeEditorIcon(EditorIcon::Warning) : QIcon();
@@ -607,6 +702,15 @@ struct HierarchyPanel::Impl
             if (inserted) it->second = MakeEditorIcon(static_cast<EditorIcon>(icon.toInt()));
             item->setIcon(0, it->second);
         }
+        for (int row = 0; row < cards->count(); ++row)
+        {
+            auto* card = cards->item(row);
+            const QVariant icon = card->data(kIconRole);
+            if (!icon.isValid()) continue;
+            auto [it, inserted] = drawn.try_emplace(icon.toInt());
+            if (inserted) it->second = MakeEditorIcon(static_cast<EditorIcon>(icon.toInt()));
+            card->setIcon(it->second);
+        }
     }
 
     void SyncSelection(const std::vector<SelectableId>& selected)
@@ -620,6 +724,15 @@ struct HierarchyPanel::Impl
                 if (item->data(0, Qt::UserRole).toULongLong() == selected.front())
                 { item->setSelected(true); tree->scrollToItem(item); break; }
         }
+        cards->clearSelection();
+        if (!selected.empty())
+            for (int row = 0; row < cards->count(); ++row)
+                if (cards->item(row)->data(Qt::UserRole).toULongLong() == selected.front())
+                {
+                    cards->item(row)->setSelected(true);
+                    cards->scrollToItem(cards->item(row));
+                    break;
+                }
         synchronizing = false;
     }
 
@@ -721,6 +834,14 @@ void HierarchyPanel::SetNetworkCostSource(std::function<HierarchyNetworkCostSour
 {
     m_impl->networkSource = std::move(source);
 }
+
+void HierarchyPanel::SetCardView(bool cards)
+{
+    if (m_impl->cardView == cards) return;
+    m_impl->ShowCards(cards);
+}
+
+bool HierarchyPanel::CardView() const noexcept { return m_impl->cardView; }
 
 void HierarchyPanel::SetNetworkCostVisibility(NetworkCostVisibility visibility)
 {

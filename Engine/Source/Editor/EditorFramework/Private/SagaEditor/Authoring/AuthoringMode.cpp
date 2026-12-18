@@ -55,7 +55,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     quick.iconRole = "quick";
     quick.tagline =
         "Blocks and ready-made objects. Technical settings stay out of the way.";
-    quick.highlights = {"Scene, Hierarchy and a simple Inspector",
+    quick.highlights = {"Scene, object cards and a simple Inspector",
                         "Add ready-made objects with + Add",
                         "Blocks you snap together, no code in the way"};
     quick.defaultVisiblePanels = {kHierarchy, kViewport, kInspector};
@@ -70,9 +70,12 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     // toolbar button, or a behaviour's Edit, opens it under the scene as blocks.
     quick.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo,
                              "saga.command.view.code_box"};
-    quick.layout.groups = {{"left", {kHierarchy}, 240},
-                           {"right", {kInspector}, 280},
-                           {"bottom", {kCodeBox, kGpuTimings, kReplay}, 260}};
+    // The objects are cards in a strip under the scene, as in Scratch, so
+    // the scene keeps the whole width between the window edge and the
+    // Inspector. An opened Code Box sits between the scene and the cards.
+    quick.layout.groups = {{"right", {kInspector}, 280},
+                           {"bottom", {kCodeBox, kGpuTimings, kReplay}, 260},
+                           {"bottom_strip", {kHierarchy}, 150}};
     quick.layout.ownWindowPanels = {kPackages, kPerformance};
 
     EditorWorkMode balanced;

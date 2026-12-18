@@ -54,6 +54,12 @@ public:
     /// each is one undoable step. Without it the tree is read-only.
     void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
 
+    // ─── Presentation ─────────────────────────────────────────────────────────
+    /// Cards show every object as a big icon with its name, in rows that
+    /// fit a short strip under the scene (Quick). Off shows the tree.
+    void SetCardView(bool cards);
+    [[nodiscard]] bool CardView() const noexcept;
+
     // ─── Network cost ─────────────────────────────────────────────────────────
     /// Once a second during Play the panel reads what each object really
     /// sent and shows it beside the object, with a warning where it is
