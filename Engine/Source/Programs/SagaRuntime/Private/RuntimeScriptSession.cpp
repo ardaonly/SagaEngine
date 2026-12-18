@@ -34,7 +34,7 @@ namespace
 [[nodiscard]] RuntimeEntityDefinition DefinitionOf(const Play::RuntimeSceneEntity& entity)
 {
     return {entity.entityId, entity.name, entity.meshRenderer,
-            entity.scriptBehavior, entity.actionBindings, entity.triggerParticipant,
+            entity.scriptBehaviors, entity.actionBindings, entity.triggerParticipant,
             entity.triggerVolume, entity.eventBindings, entity.rigidBody, entity.collider,
             entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip};
 }
@@ -270,7 +270,7 @@ bool RuntimeScriptInputPort::ReceiveInputAck(std::span<const std::uint8_t> frame
 
 const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
     const SagaEngine::Input::RawInputFrame& raw, bool cancel, std::string_view injection,
-    const SagaEngine::Input::RawInputFrame* physical)
+    const SagaEngine::Input::RawInputFrame* physical, std::span<const std::string> buttons)
 {
     sampled_ = !cancel;
     if (network_) network_->timestampUs = raw.frameTimestampUs;
@@ -295,6 +295,7 @@ const SagaEngine::Input::InputActionSet& RuntimeScriptInputPort::Poll(
         return actions_;
     }
     actions_.Advance(raw);
+    for (const auto& button : buttons) actions_.TriggerButton(button);
     if (network_) network_->stream.Sample(actions_);
     if (const auto it = primary_.find(injection); it != primary_.end()) actions_.Tap(it->second);
     return actions_;
@@ -587,27 +588,36 @@ std::optional<RuntimePlayError> RuntimeScriptSession::StartEntity(const std::siz
     if (world.IsDestroyed(index)) return std::nullopt;
     // Copied: starting the behavior may add entities and move the definitions.
     const auto entity = world.Definitions()[index];
-    if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) return std::nullopt;
-    const auto key = std::make_pair(entity.entityId, entity.scriptBehavior->behaviorModuleId);
+    // Each behavior on the entity is its own instance, started in scene order.
+    for (const auto& behavior : entity.scriptBehaviors)
+        if (behavior.enabled)
+            if (auto error = StartBehavior(index, entity, behavior)) return error;
+    return std::nullopt;
+}
+
+std::optional<RuntimePlayError> RuntimeScriptSession::StartBehavior(const std::size_t index,
+    const RuntimeEntityDefinition& entity, const Play::RuntimeScriptBehavior& behavior)
+{
+    const auto key = std::make_pair(entity.entityId, behavior.behaviorModuleId);
     if (instances.contains(key))
         return RuntimePlayError{"Runtime.Script.InstanceIdentityDuplicate",
             "Script instance identity must be unique by entity and behavior type.",
             "ScriptLifecycleFailure"};
-    const auto module = behaviorModules_.find(entity.scriptBehavior->behaviorModuleId);
-    if (module == behaviorModules_.end() && !entity.scriptBehavior->legacyCSharpTypeIdentity)
+    const auto module = behaviorModules_.find(behavior.behaviorModuleId);
+    if (module == behaviorModules_.end() && !behavior.legacyCSharpTypeIdentity)
         return RuntimePlayError{"Runtime.Script.ModuleCatalogMismatch",
             "Scene attachment has no canonical behavior module descriptor.",
             "ScriptLifecycleFailure"};
     Scripting::ScriptInstanceCreateResult created;
-    if (entity.scriptBehavior->legacyCSharpTypeIdentity)
+    if (behavior.legacyCSharpTypeIdentity)
     {
         Scripting::ScriptInstanceCreateRequest legacy;
         legacy.package = package_;
-        legacy.classId.value = entity.scriptBehavior->behaviorModuleId;
-        legacy.scriptId = entity.scriptBehavior->behaviorModuleId;
+        legacy.classId.value = behavior.behaviorModuleId;
+        legacy.scriptId = behavior.behaviorModuleId;
         legacy.selfEntity = RuntimeWorld::HandleAt(index);
         legacy.instanceConfigurationCanonicalJson =
-            entity.scriptBehavior->instanceConfigurationCanonicalJson;
+            behavior.instanceConfigurationCanonicalJson;
         created = lifecycle.CreateInstance(legacy);
     }
     else
@@ -615,16 +625,16 @@ std::optional<RuntimePlayError> RuntimeScriptSession::StartEntity(const std::siz
         Scripting::CSharpBehaviorInstanceCreateRequest create;
         create.package = package_;
         create.module = module->second;
-        create.attachment.attachmentId = entity.scriptBehavior->attachmentId;
-        create.attachment.behaviorModuleId.value = entity.scriptBehavior->behaviorModuleId;
+        create.attachment.attachmentId = behavior.attachmentId;
+        create.attachment.behaviorModuleId.value = behavior.behaviorModuleId;
         create.attachment.instanceConfigurationCanonicalJson =
-            entity.scriptBehavior->instanceConfigurationCanonicalJson;
-        create.attachment.requiredCapabilities = entity.scriptBehavior->requiredCapabilities;
-        create.attachment.enabled = entity.scriptBehavior->enabled;
+            behavior.instanceConfigurationCanonicalJson;
+        create.attachment.requiredCapabilities = behavior.requiredCapabilities;
+        create.attachment.enabled = behavior.enabled;
         // A copy shares its original's attachment, so its instance also
         // names the entity.
         create.instanceIdentity.value = "behavior-instance://" + playSessionId_ + "/" +
-            entity.scriptBehavior->attachmentId + (playing_ ? "/" + entity.entityId : "");
+            behavior.attachmentId + (playing_ ? "/" + entity.entityId : "");
         create.instanceIdentity.behaviorModuleId = create.attachment.behaviorModuleId;
         create.instanceIdentity.attachmentId = create.attachment.attachmentId;
         create.instanceIdentity.worldGenerationId = playSessionId_;

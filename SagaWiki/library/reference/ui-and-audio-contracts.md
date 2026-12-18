@@ -135,6 +135,133 @@ SagaRuntime maps schema 2 behavior state into these bindings. Sandbox shares
 the background value between Settings and the HUD. Its Input inspector shows
 the last update's source reads, text writes and deferred fields.
 
+### Connecting runtime buttons
+
+A schema 2 input label can opt into clicks with \`"activateOnClick": true\`.
+The target must be a leaf \`<button>\` with a unique ID in its document. Enable
+\`pointer-events: auto\` on the button when the body disables pointer events.
+Its action must be a button in the input map. Labels without the flag stay passive.
+
+A visible button screen owns the pointer. Keyboard and controller bindings
+continue through the active input contexts. A click contributes a press and
+release for that action without simulating its current physical key. A physical
+press and click on the same action in one poll produce a single activation.
+
+ArenaRush uses exclusive Menu, Pause and Results contexts below Global.
+The HUD has no clickable bindings. Losing focus during play suspends the timer
+until Resume. Restart returns to the start menu.
+
+### Reusable rows and project themes
+
+In the Sandbox runtime UI scenario press F6 to open the component examples.
+The first column has working Back and Switch theme buttons. The remaining
+columns show hover, focus and disabled states. Escape or F6 returns to the
+previous screen.
+
+For a schema 2 project, list the shared resources in the UI configuration.
+
+```json
+{
+  "templates": [{ "path": "@saga/mark.rml" }],
+  "stylesheets": [{ "path": "@saga/rows.rcss" }, { "path": "theme.rcss" }]
+}
+```
+
+Declare the project's theme in the project manifest as an RCSS file. The two
+optional `@saga` files ship inside sagapack. They are hashed and copied only
+when explicitly requested. The shared mark imports the row styles. A document
+in the HUD subdirectory can use it like this.
+
+```xml
+<rml>
+<head>
+  <link type="text/template" href="../@saga/mark.rml"/>
+  <link type="text/rcss" href="../theme.rcss"/>
+</head>
+<body>
+  <div class="saga-stat"><template src="saga-mark"/><span id="score"></span></div>
+  <div class="saga-stat"><template src="saga-mark"/><span id="time"></span></div>
+</body>
+</rml>
+```
+
+Use `saga-action` for an action button, `saga-setting` for a full row and
+`saga-progress` for a progress element. When using only these classes,
+link the stylesheet directly and omit the template. ArenaRush and
+CoinRushArena supply separate theme files. Each defines the accent, text,
+outline, surface, hover, gap, padding and type size with `--row-*` properties.
+Repackage a project after changing its theme. Rebuild the managed tool stage
+after editing the shared component files.
+
+Custom templates are ordinary project RML files. Declare each as an `rml`
+reference in the project and add its relative path to `templates`. Link every
+template with `text/template` and every style with `text/rcss`. Paths in links
+are relative to the file containing them. Repeated fragments should keep IDs
+on their callers. A content slot with a fixed ID may appear once per document.
+The packager checks required variable names across the document's linked
+styles. Selector matching and computed values remain RmlUi's responsibility.
+
+### Localizing runtime screens
+
+A schema 2 UI set may include a `localization` object in its existing configuration.
+The packager includes the catalog in the hashed UI payload. No extra file lookup
+is required in the game. Each key names a text leaf as `documentId/elementId`.
+
+```json
+{
+  "defaultLanguage": "en",
+  "messages": {
+    "arena-rush.main-menu.document/start-key": {
+      "en": "{label}: Start Challenge",
+      "tr": "{label}: Başlat"
+    },
+    "arena-rush.hud.document/hud-active": {
+      "en": "{value} active {value:core|cores}",
+      "tr": "Etkin çekirdek: {value}"
+    }
+  }
+}
+```
+
+Use `{label}` for the current input binding and `{value}` for game state.
+Numeric values also support `{value:duration}` for a countdown in minutes and
+seconds, rounded up and clamped at zero. The two-form selector uses the first
+form for an absolute value of one and the second otherwise. Languages such as
+Turkish can keep a single noun form. Parameters stay literal even when they
+contain markup or another placeholder. Use a child span for the caption of a
+button that also contains a key hint.
+
+Every key needs a translation in the default language. Missing variants use
+that default. The packager rejects missing elements, compound targets and
+invalid parameters. Runtime projects without a catalog keep their declared
+formats. Language tags match exactly. Set `SAGA_UI_LANGUAGE=tr` in the
+graphical runtime's environment before launch to try the Turkish ArenaRush
+labels. Clear it for the project default.
+
+In the Sandbox `rml_ui` scenario, press F4 or use Language in the View panel.
+The scenario reads `Content/UI/messages.json` through its virtual mount and
+uses the same `UiTextCatalogView` as the game. Changing language preserves
+the menu stack, focused element and session note. This only affects game UI.
+
+### Reading preferences
+
+Use `UiRuntimeContext::SetAccessibility` to set text size, contrast and
+reduced motion independently of `UiViewport` and `SetColorScheme`. Settings
+apply to open documents and to documents loaded later. Passing the default
+preferences restores the authored style. The Sandbox View panel exposes
+the same three settings. Its UI scale control still scales the entire canvas.
+
+| Graphical runtime environment | Project style hook |
+|---|---|
+| `SAGA_UI_TEXT_SCALE=125` or `150` | `saga-text-125` or `saga-text-150` on the body. Other values use the normal size. |
+| `SAGA_UI_HIGH_CONTRAST=1` | `saga-high-contrast` |
+| `SAGA_UI_REDUCED_MOTION=1` | `saga-reduced-motion` |
+
+Use relative units for text in child elements and allow controls to wrap or
+scroll. Style the focused state for both light and dark schemes. The motion
+flag lets a project remove nonessential transitions. The engine does not
+pause game simulation or automatically cancel project animations.
+
 ### Publishing HUD values from C#
 
 A `SagaBehavior` can use `Screen` or `Context.Screen` during its lifecycle and

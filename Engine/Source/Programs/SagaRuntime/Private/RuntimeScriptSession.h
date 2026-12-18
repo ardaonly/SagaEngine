@@ -45,7 +45,7 @@ struct RuntimeEntityDefinition
     std::string entityId;
     std::string name;
     std::optional<SagaRuntime::Play::RuntimeMeshRenderer> meshRenderer;
-    std::optional<SagaRuntime::Play::RuntimeScriptBehavior> scriptBehavior;
+    std::vector<SagaRuntime::Play::RuntimeScriptBehavior> scriptBehaviors;
     std::vector<SagaRuntime::Play::RuntimeScriptActionBinding> actionBindings;
     std::optional<SagaRuntime::Play::RuntimeTriggerParticipant> triggerParticipant;
     std::optional<SagaRuntime::Play::RuntimeTriggerVolume> triggerVolume;
@@ -161,7 +161,8 @@ public:
         const std::string& value = {}) override;
     const SagaEngine::Input::InputActionSet& Poll(const SagaEngine::Input::RawInputFrame& raw,
                                                     bool cancel, std::string_view injection,
-                                                    const SagaEngine::Input::RawInputFrame* physical = nullptr);
+                                                    const SagaEngine::Input::RawInputFrame* physical = nullptr,
+                                                    std::span<const std::string> buttons = {});
     SagaEngine::Scripting::ScriptStateBoolResult Context(
         const SagaEngine::Scripting::ScriptStateContext&, const std::string&, Operation) override;
     void Advance(std::set<std::string> pressed, std::set<std::string> held,
@@ -289,6 +290,9 @@ private:
         std::shared_ptr<SagaEngine::Scripting::CSharpBehaviorBackend> backend);
     /// Creates and starts the behavior of the entity at `index`, if it has one.
     [[nodiscard]] std::optional<RuntimePlayError> StartEntity(std::size_t index);
+    [[nodiscard]] std::optional<RuntimePlayError> StartBehavior(
+        std::size_t index, const RuntimeEntityDefinition& entity,
+        const SagaRuntime::Play::RuntimeScriptBehavior& behavior);
     void RetireRemovedEntities();
 
     SagaEngine::Scripting::CSharpScriptHost host;

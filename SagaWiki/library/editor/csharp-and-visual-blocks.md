@@ -41,8 +41,11 @@ Inspector > Add Component > New Behavior... asks for a name, turns it into a
 class name (`door opener` becomes `DoorOpener`; accented letters lose their
 accent), writes `Scripts/<Name>.cs` from a short high-level template, attaches it to the
 selected object with an empty capability list and opens it in the Code box. A
-file that already exists is reused, never overwritten. An object holds one
-behavior attachment. The editor computes the identity with the same rule as the
+file that already exists is reused, never overwritten. An object can run
+several behaviors, each with its own attachment and section in the Inspector;
+the same script twice on one object is refused (the editor, the packager and
+the runtime all check this, because the runtime keeps one instance per object
+and script). The editor computes the identity with the same rule as the
 script tool (`NewBehavior.h` mirrors `BehaviorIdentity.cs` for ASCII names).
 
 Play saves unsaved documents, then analyzes and compiles the project. When that

@@ -517,6 +517,14 @@ std::vector<RuntimeDiagnostic> ValidateLocalEnvelope(
     return diagnostics;
 }
 
+const RuntimeScriptBehavior* FindScriptBehavior(
+    const std::vector<RuntimeScriptBehavior>& behaviors, std::string_view behaviorModuleId) noexcept
+{
+    for (const auto& behavior : behaviors)
+        if (behavior.behaviorModuleId == behaviorModuleId) return &behavior;
+    return nullptr;
+}
+
 ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
     const std::filesystem::path& path)
 {
@@ -584,8 +592,8 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
             if (!NonEmptyString(component, "type"))
             { result.diagnostics.push_back(Error("Runtime.Scene.ComponentInvalid", "Component type is required.", entity.entityId)); continue; }
             const auto type = component["type"].get<std::string>();
-            const bool repeatable =
-                type == "ScriptActionBinding" || type == "ScriptEventBinding";
+            const bool repeatable = type == "ScriptActionBinding" ||
+                type == "ScriptEventBinding" || type == "BehaviorAttachment";
             if (!repeatable && !componentTypes.insert(type).second)
             { result.diagnostics.push_back(Error("Runtime.Scene.ComponentDuplicate", "Singular component type is duplicated.", entity.entityId + "#" + type)); continue; }
             if (type == "Transform")
@@ -637,7 +645,11 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                         if (capability.is_string() && !capability.get_ref<const std::string&>().empty())
                             behavior.requiredCapabilities.push_back(capability.get<std::string>());
                         else result.diagnostics.push_back(Error("Runtime.Scene.CapabilityInvalid", "Script capability is invalid.", entity.entityId));
-                    entity.scriptBehavior = std::move(behavior);
+                    // Instances are keyed by entity and module: one of each per entity.
+                    if (FindScriptBehavior(entity.scriptBehaviors, behavior.behaviorModuleId))
+                        result.diagnostics.push_back(Error("Runtime.Scene.BehaviorAttachmentModuleDuplicate",
+                            "An entity holds each behavior module at most once.", entity.entityId));
+                    entity.scriptBehaviors.push_back(std::move(behavior));
                 }
             }
             else if (type == "ScriptBehavior")
@@ -670,7 +682,10 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
                             behavior.requiredCapabilities.push_back(capability.get<std::string>());
                         else result.diagnostics.push_back(Error("Runtime.Scene.CapabilityInvalid",
                             "Script capability is invalid.", entity.entityId));
-                    entity.scriptBehavior = std::move(behavior);
+                    if (FindScriptBehavior(entity.scriptBehaviors, behavior.behaviorModuleId))
+                        result.diagnostics.push_back(Error("Runtime.Scene.BehaviorAttachmentModuleDuplicate",
+                            "An entity holds each behavior module at most once.", entity.entityId));
+                    entity.scriptBehaviors.push_back(std::move(behavior));
                 }
             }
             else if (type == "ScriptActionBinding")
@@ -1122,8 +1137,9 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
         ? ExactFields(payload, {"aggregateManifestHash", "documents", "fonts", "images", "prompts",
                                 "screenId", "stylesheets", "tool"})
         : uiSchema == 2 && ExactFields(payload, {"aggregateManifestHash", "documents",
-              "fonts", "images", "inputLabelBindings", "progressBindings", "prompts", "schemaVersion", "screenId",
-              "stylesheets", "textBindings", "tool"}) &&
+              "fonts", "images", "inputLabelBindings", "localization", "progressBindings", "prompts", "schemaVersion", "screenId",
+              "stylesheets", "templates", "textBindings", "tool"}) &&
+          (!payload.contains("templates") || payload["templates"].is_array()) &&
           payload.value("schemaVersion", -1) == 2;
     if (!fieldsValid ||
         !IsSha256(payload.value("aggregateManifestHash", std::string{})) ||
@@ -1181,10 +1197,11 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
             }
             const auto resolved = contentRoot / item["path"].get<std::string>();
             if (!Contained(contentRoot, resolved) ||
+                (field == "templates" && resolved.extension() != ".rml") ||
                 (field == "images" && resolved.extension() != ".dds"))
             {
                 result.diagnostics.push_back(Error("Runtime.UI.ResourceInvalid",
-                    "UI resource path is outside the package or has an invalid image extension.",
+                    "UI resource path is outside the package or has an invalid extension.",
                     resolved.generic_string()));
                 continue;
             }
@@ -1239,6 +1256,7 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
     };
     loadResources("documents", true, false, ui.documents);
     loadResources("stylesheets", false, false, ui.stylesheets);
+    if (payload.contains("templates")) loadResources("templates", false, false, ui.templates);
     loadResources("fonts", false, true, ui.fonts);
     if (payload.contains("images")) loadResources("images", false, false, ui.images);
     std::set<std::string> promptIdentities;
@@ -1268,6 +1286,40 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
     }
     if (uiSchema == 2)
     {
+        if (payload.contains("localization"))
+        {
+            const auto& catalog = payload["localization"];
+            const auto invalid = [&](const std::string& key) {
+                result.diagnostics.push_back(Error("Runtime.UI.LocalizationInvalid",
+                    "Invalid language, translation target or missing default translation.", key));
+            };
+            if (!ExactFields(catalog, {"defaultLanguage", "messages"}) ||
+                !NonEmptyString(catalog, "defaultLanguage") || !catalog.contains("messages") ||
+                !catalog["messages"].is_object() || catalog["messages"].empty())
+            {
+                invalid(ui.screenId);
+                return result;
+            }
+            ui.defaultLanguage = catalog["defaultLanguage"].get<std::string>();
+            for (const auto& [key, variants] : catalog["messages"].items())
+            {
+                const auto split = key.find('/');
+                if (split == key.npos || split + 1 == key.size() || !variants.is_object() ||
+                    !NonEmptyString(variants, ui.defaultLanguage) ||
+                    std::none_of(ui.documents.begin(), ui.documents.end(),
+                        [&](const auto& doc) { return doc.documentId == key.substr(0, split); }))
+                {
+                    invalid(key);
+                    continue;
+                }
+                for (const auto& [language, text] : variants.items())
+                {
+                    if (language.empty() || !text.is_string() || text.get_ref<const std::string&>().empty())
+                        invalid(key);
+                    else ui.localizedText[key].emplace(language, text.get<std::string>());
+                }
+            }
+        }
         for (const auto& item : payload["textBindings"])
         {
             if (!ExactFields(item, {"behaviorId", "documentId", "elementId",
@@ -1295,13 +1347,20 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
                 item["stateKey"].get<std::string>(),
                 item["valueType"].get<std::string>()});
         }
+        std::set<std::pair<std::string, std::string>> targets;
+        for (const auto& text : ui.textBindings) targets.emplace(text.documentId, text.elementId);
         for (const auto& item : payload["inputLabelBindings"])
         {
-            if (!ExactFields(item, {"actionId", "documentId", "elementId", "format"}) ||
+            if (!ExactFields(item, {"actionId", "documentId", "elementId", "format", "activateOnClick"}) ||
+                (item.contains("activateOnClick") && !item["activateOnClick"].is_boolean()) ||
                 !NonEmptyString(item, "actionId") ||
                 !NonEmptyString(item, "documentId") ||
                 !NonEmptyString(item, "elementId") ||
-                !NonEmptyString(item, "format"))
+                !NonEmptyString(item, "format") ||
+                std::none_of(ui.documents.begin(), ui.documents.end(),
+                    [&](const auto& doc) { return doc.documentId == item["documentId"].get_ref<const std::string&>(); }) ||
+                !targets.emplace(item["documentId"].get<std::string>(),
+                                 item["elementId"].get<std::string>()).second)
             {
                 result.diagnostics.push_back(Error("Runtime.UI.InputBindingInvalid",
                     "Input display-label binding is malformed."));
@@ -1310,13 +1369,10 @@ ArtifactLoadResult<RuntimeUiSetArtifact> LoadRuntimeUiSetArtifact(
             ui.inputLabelBindings.push_back({item["actionId"].get<std::string>(),
                 item["documentId"].get<std::string>(),
                 item["elementId"].get<std::string>(),
-                item["format"].get<std::string>()});
+                item["format"].get<std::string>(), item.value("activateOnClick", false)});
         }
         if (payload.contains("progressBindings"))
         {
-            std::set<std::pair<std::string, std::string>> targets;
-            for (const auto& text : ui.textBindings) targets.emplace(text.documentId, text.elementId);
-            for (const auto& label : ui.inputLabelBindings) targets.emplace(label.documentId, label.elementId);
             for (const auto& item : payload["progressBindings"])
             {
                 if (!ExactFields(item, {"behaviorId", "documentId", "elementId", "entityId", "stateKey"}) ||
@@ -1350,12 +1406,12 @@ std::vector<RuntimeDiagnostic> ScriptActionBindingDispatcher::Build(
     std::vector<RuntimeDiagnostic> diagnostics;
     std::set<std::string> identities;
     std::map<std::string, const RuntimeSceneEntity*> byId;
-    std::map<std::string, const RuntimeSceneEntity*> byAttachment;
+    std::map<std::string, std::pair<const RuntimeSceneEntity*, const RuntimeScriptBehavior*>> byAttachment;
     for (const auto& entity : scene.entities)
     {
         byId.emplace(entity.entityId, &entity);
-        if (entity.scriptBehavior && entity.scriptBehavior->enabled)
-            byAttachment.emplace(entity.scriptBehavior->attachmentId, &entity);
+        for (const auto& behavior : entity.scriptBehaviors)
+            if (behavior.enabled) byAttachment.emplace(behavior.attachmentId, std::pair{&entity, &behavior});
     }
     for (const auto& entity : scene.entities)
         for (const auto& binding : entity.actionBindings)
@@ -1363,20 +1419,22 @@ std::vector<RuntimeDiagnostic> ScriptActionBindingDispatcher::Build(
             const RuntimeSceneEntity* targetEntity = nullptr;
             if (!binding.targetAttachmentId.empty())
             {
+                // The attachment named must itself be of the declared module.
                 const auto found = byAttachment.find(binding.targetAttachmentId);
-                if (found != byAttachment.end()) targetEntity = found->second;
+                if (found != byAttachment.end() &&
+                    found->second.second->behaviorModuleId == binding.behaviorModuleId)
+                    targetEntity = found->second.first;
             }
             else
             {
                 targetEntity = &entity;
-                while ((!targetEntity->scriptBehavior ||
-                        targetEntity->scriptBehavior->behaviorModuleId != binding.behaviorModuleId) &&
+                while (!FindScriptBehavior(targetEntity->scriptBehaviors, binding.behaviorModuleId) &&
                        targetEntity->parentEntityId &&
                        byId.contains(*targetEntity->parentEntityId))
                     targetEntity = byId.at(*targetEntity->parentEntityId);
             }
-            if (targetEntity == nullptr || !targetEntity->scriptBehavior ||
-                targetEntity->scriptBehavior->behaviorModuleId != binding.behaviorModuleId)
+            if (targetEntity == nullptr ||
+                !FindScriptBehavior(targetEntity->scriptBehaviors, binding.behaviorModuleId))
             { diagnostics.push_back(Error("Runtime.Binding.BehaviorMissing", "Binding target attachment does not own the declared behavior module.", entity.entityId)); continue; }
             const auto identity = binding.inputActionId + "\x1f" + targetEntity->entityId + "\x1f" +
                 binding.behaviorModuleId + "\x1f" + binding.namedActionId;
@@ -1401,10 +1459,10 @@ std::vector<RuntimeDiagnostic> ScriptEventBindingDispatcher::Build(
         for (const auto& binding : owner.eventBindings)
         {
             const auto target = byId.find(binding.targetEntityId);
-            if (target == byId.end() || !target->second->scriptBehavior ||
-                (!binding.targetAttachmentId.empty() &&
-                 target->second->scriptBehavior->attachmentId != binding.targetAttachmentId) ||
-                target->second->scriptBehavior->behaviorModuleId != binding.behaviorModuleId)
+            const auto* behavior = target == byId.end() ? nullptr
+                : FindScriptBehavior(target->second->scriptBehaviors, binding.behaviorModuleId);
+            if (behavior == nullptr ||
+                (!binding.targetAttachmentId.empty() && behavior->attachmentId != binding.targetAttachmentId))
             {
                 diagnostics.push_back(Error("Runtime.EventBinding.BehaviorMissing",
                     "Event target does not own the declared behavior.",

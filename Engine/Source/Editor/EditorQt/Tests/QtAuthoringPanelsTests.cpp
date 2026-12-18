@@ -471,7 +471,7 @@ TEST(QtAuthoringPanelsTests, InspectorNamesComponentsInGameWords)
         << "the engine type is one hover away for script writers";
     auto* behavior = widget->findChild<QLabel*>("SagaInspectorTitleBehaviorAttachment");
     ASSERT_NE(behavior, nullptr);
-    EXPECT_EQ(behavior->text(), QStringLiteral("Behavior"));
+    EXPECT_EQ(behavior->text(), QStringLiteral("Door Opener")) << "titled with the script it runs";
     auto* brightness = widget->findChild<QLabel*>("SagaInspectorDirectionalLight.intensityLabel");
     ASSERT_NE(brightness, nullptr);
     EXPECT_EQ(brightness->text(), QStringLiteral("Brightness"));
@@ -581,11 +581,37 @@ TEST(QtAuthoringPanelsTests, InspectorNewBehaviorWritesAttachesAndOpensTheScript
     ASSERT_NE(selector, nullptr);
     EXPECT_EQ(selector->tabText(selector->currentIndex()), QStringLiteral("DoorOpener.cs"));
 
-    // One behavior per object: the entry turns off, and asking again changes nothing.
+    // An object runs several behaviors: the entry stays on, the same script
+    // twice is refused, and a second script gets its own section.
     add = inspector.Widget()->findChild<QToolButton*>("SagaInspectorAddComponent");
-    EXPECT_FALSE(add->menu()->findChild<QAction*>("saga.inspector.add.behavior")->isEnabled());
+    EXPECT_TRUE(add->menu()->findChild<QAction*>("saga.inspector.add.behavior")->isEnabled());
     EXPECT_FALSE(inspector.AddBehavior("door opener").empty());
     EXPECT_FALSE(inspector.AddBehavior("??").empty());
+    EXPECT_EQ(inspector.AddBehavior("key holder"), "");
+    QApplication::processEvents();
+    const auto behaviorCount = [&]
+    {
+        const auto& now = fixture.workspace.ActiveScene()->FindEntity("door")->components;
+        return std::count_if(now.begin(), now.end(),
+            [](const auto& component) { return component.type == "BehaviorAttachment"; });
+    };
+    EXPECT_EQ(behaviorCount(), 2);
+    const auto titles = inspector.Widget()->findChildren<QLabel*>("SagaInspectorTitleBehaviorAttachment");
+    ASSERT_EQ(titles.size(), 2);
+    EXPECT_EQ(titles[0]->text(), QStringLiteral("Door Opener"));
+    EXPECT_EQ(titles[1]->text(), QStringLiteral("Key Holder"));
+
+    // Remove takes away that one script and leaves the other.
+    const auto removes = inspector.Widget()->findChildren<QToolButton*>("SagaInspectorRemoveBehaviorAttachment");
+    ASSERT_EQ(removes.size(), 2);
+    removes[1]->click();
+    QApplication::processEvents();
+    EXPECT_EQ(behaviorCount(), 1);
+    const auto& left = fixture.workspace.ActiveScene()->FindEntity("door")->components;
+    const auto kept = std::find_if(left.begin(), left.end(),
+        [](const auto& component) { return component.type == "BehaviorAttachment"; });
+    ASSERT_NE(kept, left.end());
+    EXPECT_NE(kept->canonicalProperties.find("attachment://door/door-opener"), std::string::npos);
     inspector.OnShutdown();
     codeBox.OnShutdown();
 }

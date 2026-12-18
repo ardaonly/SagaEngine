@@ -305,18 +305,19 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::Validate(
     }
 
     for (const auto& entity : world.Definitions())
-    {
-        if (!entity.scriptBehavior || !entity.scriptBehavior->enabled) continue;
-        const auto grants = behaviorCapabilities.find(entity.scriptBehavior->behaviorModuleId);
-        if (grants == behaviorCapabilities.end())
-            return RuntimePlayError{"Runtime.Script.BehaviorManifestMismatch",
-                "Scene behavior is absent from the verified behavior manifest.", "ScriptLoadFailure"};
-        for (const auto& capability : entity.scriptBehavior->requiredCapabilities)
-            if (!grantedCapabilities.contains(capability) || !grants->second.contains(capability))
-                return RuntimePlayError{"Runtime.Script.CapabilityNotGranted",
-                    "Scene behavior requests a capability absent from its verified grant.",
-                    "ScriptLoadFailure"};
-    }
+        for (const auto& behavior : entity.scriptBehaviors)
+        {
+            if (!behavior.enabled) continue;
+            const auto grants = behaviorCapabilities.find(behavior.behaviorModuleId);
+            if (grants == behaviorCapabilities.end())
+                return RuntimePlayError{"Runtime.Script.BehaviorManifestMismatch",
+                    "Scene behavior is absent from the verified behavior manifest.", "ScriptLoadFailure"};
+            for (const auto& capability : behavior.requiredCapabilities)
+                if (!grantedCapabilities.contains(capability) || !grants->second.contains(capability))
+                    return RuntimePlayError{"Runtime.Script.CapabilityNotGranted",
+                        "Scene behavior requests a capability absent from its verified grant.",
+                        "ScriptLoadFailure"};
+        }
     if (artifacts.ui) return RuntimeUiSession::ValidateBindings(*artifacts.ui, stateWrites);
     return std::nullopt;
 }

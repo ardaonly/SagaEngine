@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <iterator>
 #include <set>
 
@@ -21,6 +22,19 @@ namespace SagaRuntimeApp
 {
 namespace
 {
+SagaEngine::UI::UiAccessibilityPreferences ReadingPreferences()
+{
+    using namespace SagaEngine::UI;
+    const auto option = [](const char* name) -> std::string_view {
+        if (const auto* value = std::getenv(name)) return value;
+        return {};
+    };
+    const auto size = option("SAGA_UI_TEXT_SCALE");
+    const auto scale = size == "150" ? UiTextScale::ExtraLarge :
+                       size == "125" ? UiTextScale::Large : UiTextScale::Normal;
+    return {scale, option("SAGA_UI_HIGH_CONTRAST") == "1", option("SAGA_UI_REDUCED_MOTION") == "1"};
+}
+
 std::string_view InjectedAction(bool challenge, std::uint64_t frame)
 {
     if (frame != 30 && frame != 190) return {};
@@ -112,9 +126,12 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
     // the UI context first on every return, including failed startup and dispatch.
     RuntimeUiSession ui;
     auto* overlay = render.OverlaySubmission();
+    const auto* requested = std::getenv("SAGA_UI_LANGUAGE");
+    const std::string language = requested ? requested : "";
     if (artifacts.ui && (overlay == nullptr ||
         !ui.Initialize(*artifacts.ui, inputPort.EffectiveMap(), stateStore,
-            binding.entity, *overlay, render.Width(), render.Height(), render.PixelRatio())))
+            binding.entity, *overlay, render.Width(), render.Height(), render.PixelRatio(), {}, binding.entities) ||
+        (!language.empty() && !ui.SetLanguage(language)) || !ui.SetAccessibility(ReadingPreferences())))
     {
         return RuntimePlayError{"Runtime.UI.BootstrapFailed",
             "Verified runtime UI context, font, document, or prompt failed to initialize.",

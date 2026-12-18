@@ -224,7 +224,7 @@ const Input::InputActionSet& RuntimeRenderSession::PollLogicalActions(
         metrics.pixelWidth, metrics.pixelHeight);
     const auto& routed = ui->RouteInput(impl_->raw, options);
     impl_->input->SetTextInputEnabled(routed.wantsTextInput);
-    return port.Poll(routed.gameplay, !options.focused, injectedAction, &impl_->raw);
+    return port.Poll(routed.gameplay, !options.focused, injectedAction, &impl_->raw, ui->ButtonActions());
 }
 
 bool RuntimeRenderSession::ConsumeFocusLost() noexcept

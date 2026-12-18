@@ -367,3 +367,52 @@ TEST(SceneDocumentTransactionTests, ComponentsAreAddedEditedAndRemovedAsUndoable
     EXPECT_EQ(restored->canonicalProperties.find("2.5"), std::string::npos);
     std::filesystem::remove(path);
 }
+
+TEST(SceneDocumentTransactionTests, AnObjectRunsSeveralBehaviorsEachEditedAndRemovedAlone)
+{
+    const auto path = std::filesystem::temp_directory_path() /
+        ("saga-scene-behaviors-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    std::ofstream(path) << R"({"schemaVersion":1,"sceneId":"main","entities":[]})";
+    SagaEditor::SceneDocument document(path);
+    ASSERT_TRUE(document.Load());
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::SceneDocumentTransaction transaction(document, journal);
+    const auto id = transaction.CreateEntity("Door", std::nullopt, "[]");
+    ASSERT_TRUE(id.has_value());
+    const auto opener = SagaEditor::PlanNewBehavior("door opener", *id);
+    const auto sound = SagaEditor::PlanNewBehavior("door sound", *id);
+    const auto behaviors = [&]
+    {
+        std::vector<std::string> found;
+        for (const auto& component : document.FindEntity(*id)->components)
+            if (component.type == "BehaviorAttachment") found.push_back(component.canonicalProperties);
+        return found;
+    };
+
+    ASSERT_TRUE(transaction.AddComponent(*id, SagaEditor::NewBehaviorAttachmentJson(opener)));
+    ASSERT_TRUE(transaction.AddComponent(*id, SagaEditor::NewBehaviorAttachmentJson(sound)));
+    ASSERT_EQ(behaviors().size(), 2u);
+    // The same script twice on one object is refused.
+    EXPECT_FALSE(transaction.AddComponent(*id, SagaEditor::NewBehaviorAttachmentJson(opener)));
+    auto twin = opener;
+    twin.attachmentId += "-again";
+    EXPECT_FALSE(transaction.AddComponent(*id, SagaEditor::NewBehaviorAttachmentJson(twin)));
+    EXPECT_EQ(behaviors().size(), 2u);
+
+    // An edit names its behavior and leaves the other one as it was.
+    ASSERT_TRUE(transaction.SetComponentProperty(*id, "BehaviorAttachment", "enabled", "false",
+                                                 sound.attachmentId));
+    auto now = behaviors();
+    EXPECT_NE(now[0].find("\"enabled\":true"), std::string::npos) << now[0];
+    EXPECT_NE(now[1].find("\"enabled\":false"), std::string::npos) << now[1];
+
+    ASSERT_TRUE(transaction.RemoveComponent(*id, "BehaviorAttachment", opener.attachmentId));
+    now = behaviors();
+    ASSERT_EQ(now.size(), 1u);
+    EXPECT_NE(now[0].find(sound.attachmentId), std::string::npos);
+    EXPECT_FALSE(transaction.RemoveComponent(*id, "BehaviorAttachment", opener.attachmentId));
+    journal.Undo();
+    EXPECT_EQ(behaviors().size(), 2u);
+    std::filesystem::remove(path);
+}

@@ -80,14 +80,19 @@ public:
     [[nodiscard]] bool SetParent(std::string_view entityId,
                                  std::optional<std::string> parentEntityId);
     /// Adds a component, given as a JSON object with its type. An entity holds
-    /// one component of each type.
+    /// one component of each type, except behaviors: it may hold several, each
+    /// running a different script.
     [[nodiscard]] bool AddComponent(std::string_view entityId, std::string_view componentJson);
-    /// Removes the component of `type`. The Transform stays.
-    [[nodiscard]] bool RemoveComponent(std::string_view entityId, std::string_view type);
+    /// Removes the component of `type`. The Transform stays. For a behavior,
+    /// `attachmentId` names which one; left empty, every behavior goes.
+    [[nodiscard]] bool RemoveComponent(std::string_view entityId, std::string_view type,
+                                       std::string_view attachmentId = {});
     /// Sets one property of a component to a JSON value. The scene refuses a
-    /// value its schema does not allow.
+    /// value its schema does not allow. For a behavior, `attachmentId` names
+    /// which one; left empty, the first.
     [[nodiscard]] bool SetComponentProperty(std::string_view entityId, std::string_view type,
-                                            std::string_view property, std::string_view valueJson);
+                                            std::string_view property, std::string_view valueJson,
+                                            std::string_view attachmentId = {});
     [[nodiscard]] DocumentSaveStatus Save() override;
     [[nodiscard]] bool Reload() override;
     [[nodiscard]] DocumentExternalChangeState CheckExternalChange() override;

@@ -378,7 +378,8 @@ TEST(RuntimeSceneArtifactLoaderTests, ValidatesHashAndBuildsGenericActionBinding
     const auto loaded = LoadRuntimeSceneArtifact(scenePath);
     ASSERT_TRUE(loaded.Succeeded());
     ASSERT_EQ(loaded.value->entities.size(), 1U);
-    EXPECT_EQ(loaded.value->entities[0].scriptBehavior->scriptArtifactLogicalId,
+    ASSERT_EQ(loaded.value->entities[0].scriptBehaviors.size(), 1U);
+    EXPECT_EQ(loaded.value->entities[0].scriptBehaviors[0].scriptArtifactLogicalId,
               "scripts.assembly");
 
     Target target;
@@ -420,6 +421,61 @@ TEST(ScriptActionBindingDispatcherTests, SameBehaviorTypeOnMultipleEntitiesKeeps
     EXPECT_EQ(target.invocations, (std::vector<std::string>{
         "Game.Door:Interact:door", "Game.Door:Interact:door-two"}));
     EXPECT_EQ(dispatcher.DispatchCount(), 2U);
+    std::filesystem::remove_all(root);
+}
+
+Json Attachment(std::string attachmentId, std::string moduleId)
+{
+    return {
+        {"attachmentId", std::move(attachmentId)},
+        {"behaviorModuleId", std::move(moduleId)},
+        {"enabled", true},
+        {"instanceConfiguration", Json::object()},
+        {"requiredCapabilities", {"World.Transform.ReadWrite"}},
+        {"scriptArtifactLogicalId", "scripts.assembly"},
+        {"type", "BehaviorAttachment"},
+    };
+}
+
+TEST(ScriptActionBindingDispatcherTests, OneEntityRunsSeveralBehaviorsAndBindsEachByAttachment)
+{
+    auto payload = ScenePayload();
+    auto& components = payload["entities"][0]["components"];
+    components[1] = Attachment("attachment://game/door/opener", "behavior://game/door");
+    components[2] = {
+        {"behaviorModuleId", "behavior://game/sound"},
+        {"inputActionId", "Interact"},
+        {"namedActionId", "Play"},
+        {"targetAttachmentId", "attachment://game/door/sound"},
+        {"type", "ScriptActionBinding"},
+    };
+    components.push_back(Attachment("attachment://game/door/sound", "behavior://game/sound"));
+    const auto root = Temporary("several-behaviors");
+    const auto path = root / "scene.json";
+    Write(path, ArtifactBytes("game.scene", "runtime.scene", payload));
+    const auto loaded = LoadRuntimeSceneArtifact(path);
+    ASSERT_TRUE(loaded.Succeeded());
+    const auto& behaviors = loaded.value->entities[0].scriptBehaviors;
+    ASSERT_EQ(behaviors.size(), 2U) << "both behaviors stay on the one door";
+    EXPECT_EQ(behaviors[0].behaviorModuleId, "behavior://game/door");
+    EXPECT_EQ(behaviors[1].behaviorModuleId, "behavior://game/sound");
+    Target target;
+    ScriptActionBindingDispatcher dispatcher(target);
+    ASSERT_TRUE(dispatcher.Build(*loaded.value).empty());
+    EXPECT_TRUE(dispatcher.Dispatch("Interact").empty());
+    EXPECT_EQ(target.invoked, "behavior://game/sound:Play:door");
+
+    // A binding may not name an attachment of another module.
+    components[2]["targetAttachmentId"] = "attachment://game/door/opener";
+    Write(path, ArtifactBytes("game.scene", "runtime.scene", payload));
+    const auto mismatched = LoadRuntimeSceneArtifact(path);
+    ASSERT_TRUE(mismatched.Succeeded());
+    EXPECT_FALSE(dispatcher.Build(*mismatched.value).empty());
+
+    // The same module twice on one entity would share one instance identity.
+    components[2] = Attachment("attachment://game/door/opener-two", "behavior://game/door");
+    Write(path, ArtifactBytes("game.scene", "runtime.scene", payload));
+    EXPECT_FALSE(LoadRuntimeSceneArtifact(path).Succeeded());
     std::filesystem::remove_all(root);
 }
 

@@ -322,6 +322,7 @@ internal static class ContentCompiler
             if (parentId.Length > 0) parents[entityId] = parentId;
             var components = new List<JsonObject>();
             var componentTypes = new HashSet<string>(StringComparer.Ordinal);
+            var entityBehaviorModules = new HashSet<string>(StringComparer.Ordinal);
             if (!entity.TryGetProperty("components", out var componentArray) || componentArray.ValueKind != JsonValueKind.Array)
             {
                 diagnostics.Add(Error("Scene.Source.ComponentsMissing", entityId, "Entity components must be an array."));
@@ -330,7 +331,8 @@ internal static class ContentCompiler
             foreach (var component in componentArray.EnumerateArray())
             {
                 var type = String(component, "type", entityId, diagnostics);
-                var repeatable = type is "ScriptActionBinding" or "ScriptEventBinding";
+                // An entity may run several behaviors, each of a different module.
+                var repeatable = type is "ScriptActionBinding" or "ScriptEventBinding" or "BehaviorAttachment";
                 if (!repeatable && !componentTypes.Add(type))
                 {
                     diagnostics.Add(Error("Scene.Component.DuplicateType", entityId + "#" + type,
@@ -442,6 +444,9 @@ internal static class ContentCompiler
                         if (!attachmentIds.TryAdd(attachmentId, behaviorModuleId))
                             diagnostics.Add(Error("Scene.BehaviorAttachment.DuplicateId", attachmentId,
                                 "Behavior attachment identities must be unique in a scene."));
+                        if (!entityBehaviorModules.Add(behaviorModuleId))
+                            diagnostics.Add(Error("Scene.BehaviorAttachment.DuplicateModule", entityId + "#" + behaviorModuleId,
+                                "An entity may hold each behavior module only once."));
                         if (!semantic.TryGetValue(behaviorModuleId, out var behavior) ||
                             behavior.BehaviorModuleId.Length == 0)
                             diagnostics.Add(Error("Scene.Script.SemanticEvidenceMismatch", behaviorModuleId,

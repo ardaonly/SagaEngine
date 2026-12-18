@@ -223,6 +223,10 @@ struct RuntimeScriptBehavior
     bool legacyCSharpTypeIdentity = false;
 };
 
+/// The behavior of `behaviorModuleId` among an entity's behaviors, or null.
+[[nodiscard]] const RuntimeScriptBehavior* FindScriptBehavior(
+    const std::vector<RuntimeScriptBehavior>& behaviors, std::string_view behaviorModuleId) noexcept;
+
 struct RuntimeScriptActionBinding
 {
     std::string inputActionId;
@@ -301,7 +305,9 @@ struct RuntimeSceneEntity
     std::optional<std::string> parentEntityId;
     RuntimeTransform transform;
     std::optional<RuntimeMeshRenderer> meshRenderer;
-    std::optional<RuntimeScriptBehavior> scriptBehavior;
+    /// Every behavior attached to the entity, in scene order. One entity holds
+    /// each behavior module at most once.
+    std::vector<RuntimeScriptBehavior> scriptBehaviors;
     std::vector<RuntimeScriptActionBinding> actionBindings;
     std::optional<RuntimeTriggerParticipant> triggerParticipant;
     std::optional<RuntimeTriggerVolume> triggerVolume;
@@ -421,6 +427,7 @@ struct RuntimeUiSetArtifact
     std::string screenId;
     std::vector<RuntimeUiResource> documents;
     std::vector<RuntimeUiResource> stylesheets;
+    std::vector<RuntimeUiResource> templates;
     std::vector<RuntimeUiResource> fonts;
     std::vector<RuntimeUiResource> images;
     std::vector<RuntimeUiPromptBinding> prompts;
@@ -448,10 +455,13 @@ struct RuntimeUiSetArtifact
         std::string documentId;
         std::string elementId;
         std::string format;
+        bool activateOnClick = false;
     };
     std::vector<TypedTextBinding> textBindings;
     std::vector<InputLabelBinding> inputLabelBindings;
     std::vector<ProgressBinding> progressBindings;
+    std::string defaultLanguage;
+    std::map<std::string, std::map<std::string, std::string>> localizedText;
 };
 
 template <typename T>

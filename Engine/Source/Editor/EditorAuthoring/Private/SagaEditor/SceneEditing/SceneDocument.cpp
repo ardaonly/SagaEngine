@@ -119,12 +119,14 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
             parents[id] = entity["parentEntityId"].get<std::string>();
         }
         std::set<std::string> componentTypes;
+        std::set<std::string> behaviorModules;
         for (const auto& component : entity["components"])
         {
             if (!component.is_object() || !component.contains("type") || !component["type"].is_string())
                 return {{"Scene.ComponentInvalid", ObjectLabel(entity) + "a component has no type."}};
             const auto type = component["type"].get<std::string>();
-            if (!componentTypes.insert(type).second)
+            // An object may run several behaviors; each is its own component.
+            if (type != "BehaviorAttachment" && !componentTypes.insert(type).second)
                 return {{"Scene.ComponentDuplicate", ObjectLabel(entity) + "has " + ComponentDisplayName(type) + " twice."}};
             if (type == "Transform")
             {
@@ -196,6 +198,9 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                 if (!attachmentIds.insert(component["attachmentId"].get<std::string>()).second)
                     return {{"Scene.BehaviorAttachmentDuplicate",
                         ObjectLabel(entity) + "another Behavior in the scene has the same behavior name."}};
+                if (!behaviorModules.insert(component["behaviorModuleId"].get<std::string>()).second)
+                    return {{"Scene.BehaviorAttachmentSameScript",
+                        ObjectLabel(entity) + "runs the same script twice."}};
             }
             else if (type == "ScriptActionBinding")
             {
@@ -656,7 +661,8 @@ bool SceneDocument::AddComponent(std::string_view entityId, std::string_view com
     return RefreshReadModel();
 }
 
-bool SceneDocument::RemoveComponent(std::string_view entityId, std::string_view type)
+bool SceneDocument::RemoveComponent(std::string_view entityId, std::string_view type,
+                                    std::string_view attachmentId)
 {
     if (type == "Transform") return false;
     auto next = impl_->root;
@@ -664,15 +670,20 @@ bool SceneDocument::RemoveComponent(std::string_view entityId, std::string_view 
     if (!entity) return false;
     auto& components = (*entity)["components"];
     const auto before = components.size();
-    components.erase(std::remove_if(components.begin(), components.end(), [type](const Json& component)
-        { return component.value("type", std::string{}) == type; }), components.end());
+    components.erase(std::remove_if(components.begin(), components.end(),
+        [type, attachmentId](const Json& component)
+        {
+            return component.value("type", std::string{}) == type &&
+                (attachmentId.empty() || component.value("attachmentId", std::string{}) == attachmentId);
+        }), components.end());
     if (components.size() == before) return false;
     if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
     return RefreshReadModel();
 }
 
 bool SceneDocument::SetComponentProperty(std::string_view entityId, std::string_view type,
-                                         std::string_view property, std::string_view valueJson)
+                                         std::string_view property, std::string_view valueJson,
+                                         std::string_view attachmentId)
 {
     if (property.empty() || property == "type") return false;
     Json value;
@@ -684,6 +695,7 @@ bool SceneDocument::SetComponentProperty(std::string_view entityId, std::string_
     for (auto& component : (*entity)["components"])
     {
         if (component.value("type", std::string{}) != type) continue;
+        if (!attachmentId.empty() && component.value("attachmentId", std::string{}) != attachmentId) continue;
         if (component.contains(property) && component[std::string(property)] == value) return false;
         component[std::string(property)] = std::move(value);
         if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;

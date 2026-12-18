@@ -392,7 +392,7 @@ TEST(RuntimeTriggerSessionTests, DispatchesEnterAndExitOnceAcrossTicksAndReset)
     Play::RuntimeSceneEntity zone;
     zone.entityId = "zone";
     zone.triggerVolume.emplace().acceptedCategory = "player";
-    zone.scriptBehavior.emplace().behaviorModuleId = "game";
+    zone.scriptBehaviors.emplace_back().behaviorModuleId = "game";
     for (const auto event : {"TriggerEnter", "TriggerExit"})
         zone.eventBindings.push_back({event, "zone", "zone", "game", "", event});
     scene.entities.push_back(zone);
@@ -1651,8 +1651,8 @@ TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInter
     RuntimePlayArtifacts artifacts;
     Play::RuntimeSceneEntity door;
     door.entityId = "door";
-    door.scriptBehavior.emplace().behaviorModuleId = "game";
-    door.scriptBehavior->enabled = true;
+    door.scriptBehaviors.emplace_back().behaviorModuleId = "game";
+    door.scriptBehaviors.back().enabled = true;
     door.actionBindings.push_back({"Interact", "game", "", "Toggle"});
     artifacts.scene.entities.push_back(door);
     RuntimeWorld world(artifacts.scene);

@@ -197,21 +197,48 @@ TEST(RuntimeUiSessionTests, StarterArenaBindsPromptAndCleansUpOnFailedRestart)
     EXPECT_EQ(overlay.shutdowns, afterShutdown + 1U);
 }
 
+TEST(RuntimeUiSessionTests, ButtonPulsesRespectContextsAndNeverReplaySharedKeys)
+{
+    using Port = SagaRuntimeApp::RuntimeScriptInputPort;
+    using Op = Port::Operation;
+    const auto actor = Context();
+    Port port({}, {{actor.behaviorId, {{"Pause", {Op::Push, Op::Pop}}}}});
+    auto input = Input();
+    input.contexts.push_back({"Pause", 100, false, true});
+    input.actions.push_back({"Resume", "Resume", "Gameplay", input.actions.front().bindings, "Pause"});
+    ASSERT_TRUE(port.Configure(input));
+    const std::vector<std::string> buttons{"Resume", "Resume", "Unknown"};
+    EXPECT_TRUE(port.Poll({}, false, {}, nullptr, buttons).Presses().empty());
+    ASSERT_TRUE(port.Context(actor, "Pause", Op::Push).value);
+    const std::vector<std::string> hidden{"Interact"};
+    EXPECT_TRUE(port.Poll({}, false, {}, nullptr, hidden).Presses().empty());
+    const auto& pulse = port.Poll({}, false, {}, nullptr, buttons);
+    EXPECT_EQ(pulse.Presses(), std::vector<std::string>{"Resume"});
+    EXPECT_EQ(pulse.ReleaseEdges(), std::vector<std::string>{"Resume"});
+    EXPECT_TRUE(port.Poll({}, true, {}, nullptr, buttons).Presses().empty());
+    ASSERT_TRUE(port.Context(actor, "Pause", Op::Pop).value);
+    EXPECT_TRUE(port.Poll({}, false, {}, nullptr, buttons).Presses().empty());
+}
+
 TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
 {
-    const auto root = std::filesystem::path(SAGA_SOURCE_ROOT) / "Samples/ArenaRush/Content/UI";
+    const auto source = std::filesystem::path(SAGA_SOURCE_ROOT) / "Samples/ArenaRush/Content/UI";
     // This test builds an artifact directly. Stage a cooked texture beside the HUD
     // without invoking the packager or writing generated files to the sample.
-    const auto hud = std::filesystem::temp_directory_path() /
+    const auto root = std::filesystem::temp_directory_path() /
         ("SagaHud-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    ASSERT_TRUE(std::filesystem::create_directory(hud));
+    const auto hud = root / "HUD";
+    ASSERT_TRUE(std::filesystem::create_directories(hud));
     struct Cleanup
     {
         std::filesystem::path path;
         ~Cleanup() { std::error_code error; std::filesystem::remove_all(path, error); }
-    } cleanup{hud};
-    for (const auto* name : {"hud.rml", "hud.rcss"})
-        std::filesystem::copy_file(root / "HUD" / name, hud / name);
+    } cleanup{root};
+    for (const auto* folder : {"HUD", "MainMenu", "Results"})
+        std::filesystem::copy(source / folder, root / folder, std::filesystem::copy_options::recursive);
+    std::filesystem::copy_file(source / "theme.rcss", root / "theme.rcss");
+    const auto components = std::filesystem::path(SAGA_SOURCE_ROOT) / "Engine/Content/Runtime/UI/Components";
+    std::filesystem::copy(components, root / "@saga", std::filesystem::copy_options::recursive);
     std::filesystem::copy_file(std::filesystem::path(SAGA_SOURCE_ROOT) /
         "Tests/Fixtures/RuntimeUi/two-pixels.dds", hud / "energy.dds");
     const auto actor = Context();
@@ -234,21 +261,27 @@ TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
     };
     add("menu", "MainMenu/main-menu", "PreStart");
     add("hud", "HUD/hud", "Running");
-    ui.documents.back().path = hud / "hud.rml";
-    ui.stylesheets.back().path = hud / "hud.rcss";
+    ui.templates.push_back({{}, root / "@saga/mark.rml"});
+    ui.stylesheets.push_back({{}, root / "@saga/rows.rcss"});
+    ui.stylesheets.push_back({{}, root / "theme.rcss"});
     ui.images.push_back({{}, hud / "energy.dds"});
     add("results", "Results/results", "Won");
-    ui.fonts.push_back({{}, root / "ThirdParty/DejaVu/DejaVuSans.ttf"});
+    ui.fonts.push_back({{}, source / "ThirdParty/DejaVu/DejaVuSans.ttf"});
     ui.textBindings.push_back({actor.behaviorId, "hud", "hud-phase", {}, "{value}", "phase", "String"});
     ui.progressBindings.push_back({actor.behaviorId, "hud", "hud-energy", {}, "energy"});
     ASSERT_TRUE(store.SetDouble(actor, "energy", 0.75).Succeeded());
-    ui.inputLabelBindings.push_back({"Interact", "menu", "start-key", "{label}: Start"});
-    const auto input = Input();
+    ui.inputLabelBindings.push_back({"Interact", "menu", "start-key", "{label}: Start", true});
+    ui.defaultLanguage = "en";
+    ui.localizedText["menu/start-key"] = {{"en", "{label}: Start"}, {"tr", "{label}: Ba\xc5\x9flat"}};
+    ui.localizedText["menu/challenge-title"] = {{"en", "Challenge"}};
+    ui.localizedText["hud/hud-phase"] = {{"en", "{value}"}, {"tr", "Durum: {value}"}};
+    auto input = Input();
+    input.actions.front().bindings.push_back({"Gamepad", "South", "South", "Gamepad South"});
     UiSubmission overlay;
     SagaRuntimeApp::RuntimeUiSession session;
-    ASSERT_TRUE(session.Initialize(ui, input, store, actor.entity, overlay, 640, 360));
     SagaRuntimeApp::RuntimeScriptInputPort port({});
     ASSERT_TRUE(port.Configure(input));
+    ASSERT_TRUE(session.Initialize(ui, port.EffectiveMap(), store, actor.entity, overlay, 640, 360));
     for (const auto& doc : ui.documents)
     {
         ASSERT_TRUE(store.SetString(actor, "phase", doc.visibilityEqualsAny.front()).Succeeded());
@@ -277,6 +310,71 @@ TEST(RuntimeUiSessionTests, ArenaRushSwitchesOnlyTheStateSelectedScreen)
         EXPECT_EQ(session.LastBindingReport().visibilityChanges, 0u);
         ASSERT_TRUE(session.SubmitOverlay());
     }
+    using namespace SagaEngine::Input;
+    ASSERT_TRUE(store.SetString(actor, "phase", "PreStart").Succeeded());
+    ASSERT_TRUE(session.Render(800, 500, 0.016));
+    const auto button = session.ElementBounds("menu", "start-key");
+    ASSERT_TRUE(button);
+    ASSERT_TRUE(button->FitsViewport(800, 500));
+    const auto x = static_cast<int>(button->x + button->width / 2);
+    const auto y = static_cast<int>(button->y + button->height / 2);
+    RawInputFrame click;
+    click.mouseButtons = {{MouseButton::Left, true, x, y, 1, 3},
+                          {MouseButton::Left, false, x, y, 1, 4}};
+    const auto& pointer = session.RouteInput(click, {});
+    EXPECT_TRUE(pointer.gameplay.mouseButtons.empty());
+    EXPECT_EQ(session.ButtonActions(), std::vector<std::string>{"Interact"});
+    const auto& clicked = port.Poll(pointer.gameplay, false, {}, &click, session.ButtonActions());
+    EXPECT_EQ(clicked.Presses(), std::vector<std::string>{"Interact"});
+    EXPECT_EQ(clicked.ReleaseEdges(), std::vector<std::string>{"Interact"});
+    EXPECT_TRUE(clicked.Held().empty());
+    (void)session.RouteInput({}, {});
+    EXPECT_TRUE(session.ButtonActions().empty());
+
+    auto both = click;
+    both.keys = {{KeyCode::E, true, false, {}, 1}, {KeyCode::E, false, false, {}, 2}};
+    const auto& routed = session.RouteInput(both, {});
+    ASSERT_EQ(session.ButtonActions().size(), 1u);
+    const auto& merged = port.Poll(routed.gameplay, false, {}, &both, session.ButtonActions());
+    EXPECT_EQ(merged.Presses(), std::vector<std::string>{"Interact"});
+    EXPECT_EQ(merged.ReleaseEdges(), std::vector<std::string>{"Interact"});
+
+    RawInputFrame pad;
+    pad.gamepadButtons = {{1, GamepadButton::South, true, 5}, {1, GamepadButton::South, false, 6}};
+    SagaEngine::UI::UiInputFrameOptions controls;
+    controls.gamepadNavigation = true;
+    const auto& controller = session.RouteInput(pad, controls);
+    const auto& pressed = port.Poll(controller.gameplay, false, {}, &pad, session.ButtonActions());
+    EXPECT_EQ(pressed.Presses(), std::vector<std::string>{"Interact"});
+    EXPECT_EQ(pressed.ReleaseEdges(), std::vector<std::string>{"Interact"});
+
+    RawInputFrame down, up;
+    down.mouseButtons.push_back(click.mouseButtons.front());
+    up.mouseButtons.push_back(click.mouseButtons.back());
+    (void)session.RouteInput(down, {});
+    SagaEngine::UI::UiInputFrameOptions lost;
+    lost.focused = false;
+    (void)session.RouteInput({}, lost);
+    ASSERT_TRUE(session.Render(800, 500, 0.016));
+    (void)session.RouteInput(up, {});
+    EXPECT_TRUE(session.ButtonActions().empty());
+    (void)session.RouteInput(down, {});
+    ASSERT_TRUE(store.SetString(actor, "phase", "Running").Succeeded());
+    ASSERT_TRUE(session.Render(800, 500, 0.016));
+    (void)session.RouteInput(up, {});
+    EXPECT_TRUE(session.ButtonActions().empty());
+    EXPECT_EQ(session.RouteInput(click, {}).gameplay.mouseButtons.size(), 2u);
+
+    const auto visible = session.VisibleDocuments();
+    ASSERT_TRUE(session.SetLanguage("tr"));
+    ASSERT_TRUE(session.PrepareLayout(800, 500, 1.5F, 0.016));
+    EXPECT_EQ(session.VisibleDocuments(), visible);
+    EXPECT_EQ(session.LastBindingReport().visibilityChanges, 0u);
+    ASSERT_TRUE(session.SubmitOverlay());
+    ASSERT_TRUE(session.SetLanguage("tr"));
+    ASSERT_TRUE(session.PrepareLayout(800, 500, 1.5F, 0.016));
+    EXPECT_EQ(session.LastBindingReport().textWrites, 0u);
+    ASSERT_TRUE(session.SubmitOverlay());
     EXPECT_EQ(overlay.iconUploads, 1u);
     store.OnInstanceDeactivated(actor);
     EXPECT_FALSE(session.PrepareLayout(800, 500, 1.5F, 0.016));

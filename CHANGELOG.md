@@ -12,6 +12,10 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- One object can run several C# scripts. Inspector > Add Component >
+  New Behavior... stays available after the first one, each script gets its
+  own section titled with its name, and Remove takes away only that script.
+
 - When Saga or a game you played closes unexpectedly, it saves a crash
   report and tells you about it the next time Saga opens, with a button
   that opens the reports folder (`%LOCALAPPDATA%\Saga\Crashes` on Windows).

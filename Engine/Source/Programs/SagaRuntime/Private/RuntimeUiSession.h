@@ -8,6 +8,7 @@
 #include <SagaEngine/UI/RuntimeUiBootstrapper.h>
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +24,8 @@ struct RuntimeUiBinding
 {
     const SagaRuntime::Play::RuntimeUiPromptBinding* prompt = nullptr;
     SagaEngine::Scripting::ScriptEntityHandle entity;
+    using Entities = std::map<std::string, SagaEngine::Scripting::ScriptEntityHandle>;
+    Entities entities;
 };
 
 /// Owns the graphical runtime UI context below the verified UI artifact.
@@ -44,10 +47,18 @@ public:
         SagaEngine::Scripting::ScriptEntityHandle promptEntity,
         SagaEngine::Render::Backend::IRenderOverlaySubmission& submission,
         std::uint32_t width, std::uint32_t height, float pixelRatio = 1.0F,
-        SagaEngine::UI::UiScalePolicy scaling = {});
+        SagaEngine::UI::UiScalePolicy scaling = {},
+        RuntimeUiBinding::Entities entities = {});
     /// Consume one window poll before action resolution. The result is borrowed until the next poll.
     [[nodiscard]] const SagaEngine::UI::UiInputFrameResult& RouteInput(
         const SagaEngine::Input::RawInputFrame& raw, const SagaEngine::UI::UiInputFrameOptions& options);
+    [[nodiscard]] const std::vector<std::string>& ButtonActions() const noexcept { return buttonActions_; }
+    [[nodiscard]] std::optional<SagaEngine::UI::UiElementBounds> ElementBounds(
+        const std::string& document, std::string_view element) const;
+    /// Reapply labels without reopening documents or changing the gameplay state.
+    [[nodiscard]] bool SetLanguage(std::string_view language);
+    [[nodiscard]] bool SetAccessibility(SagaEngine::UI::UiAccessibilityPreferences preferences)
+    { return context_ && context_->SetAccessibility(preferences); }
     [[nodiscard]] bool SetInputDevice(std::string_view device, std::uint64_t revision = 0);
     [[nodiscard]] bool Render(std::uint32_t width, std::uint32_t height,
                               double deltaSeconds);
@@ -72,11 +83,14 @@ private:
     const SagaRuntime::Play::RuntimeUiPromptBinding* prompt_ = nullptr;
     const SagaRuntime::Play::RuntimeInputMapArtifact* input_ = nullptr;
     RuntimeStateStore* state_ = nullptr;
+    RuntimeUiBinding::Entities entities_;
     SagaEngine::Scripting::ScriptEntityHandle promptEntity_;
+    std::string language_;
     std::string inputDevice_;
     std::uint64_t bindingRevision_ = 0;
     std::string promptText_;
     std::vector<std::string> visibleDocuments_;
+    std::vector<std::string> buttonActions_;
     SagaEngine::UI::UiScalePolicy scaling_;
     float pixelRatio_ = 1.0F;
     bool layoutPrepared_ = false;

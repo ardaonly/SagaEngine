@@ -52,14 +52,13 @@ RuntimePlayEvidence::RuntimePlayEvidence(
             break;
         }
     for (const auto& entity : world.Definitions())
-        if (entity.scriptBehavior &&
-            entity.scriptBehavior->behaviorModuleId == challengeBehaviorId)
+        if (const auto* challenge = SagaRuntime::Play::FindScriptBehavior(
+                entity.scriptBehaviors, challengeBehaviorId))
         {
             try
             {
                 authoredChallengeConfiguration = Json::parse(
-                    entity.scriptBehavior
-                        ->instanceConfigurationCanonicalJson);
+                    challenge->instanceConfigurationCanonicalJson);
             }
             catch (const Json::exception&) {}
             break;

@@ -209,6 +209,7 @@ struct InspectorPanel::Impl
     struct ComponentField
     {
         std::string type;
+        std::string attachment; ///< Which behavior, when the object has several.
         std::string key;
         std::vector<QDoubleSpinBox*> numbers; ///< One for a number, several for a vector.
         QCheckBox* toggle = nullptr;
@@ -305,11 +306,19 @@ struct InspectorPanel::Impl
         return signature;
     }
 
-    void CommitComponentProperty(const std::string& type, const std::string& key, const QJsonValue& value)
+    /// The behavior a component section stands for; empty for other types.
+    static std::string AttachmentOf(const SceneComponentReadModel& component)
+    {
+        if (component.type != "BehaviorAttachment") return {};
+        return ParseComponent(component).value(QStringLiteral("attachmentId")).toString().toStdString();
+    }
+
+    void CommitComponentProperty(const std::string& type, const std::string& attachment,
+                                 const std::string& key, const QJsonValue& value)
     {
         if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty()) return;
         SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
-        if (!transaction.SetComponentProperty(selectedEntityId, type, key, ToJsonText(value)))
+        if (!transaction.SetComponentProperty(selectedEntityId, type, key, ToJsonText(value), attachment))
             // Refused or unchanged: show the stored value again.
             QTimer::singleShot(0, widget, [this] { ShowComponentValues(); });
     }
@@ -322,7 +331,8 @@ struct InspectorPanel::Impl
         for (const auto& field : componentFields)
         {
             const auto found = std::find_if(entity->components.begin(), entity->components.end(),
-                [&](const auto& component) { return component.type == field.type; });
+                [&](const auto& component)
+                { return component.type == field.type && AttachmentOf(component) == field.attachment; });
             if (found == entity->components.end()) continue;
             const auto value = ParseComponent(*found).value(QString::fromStdString(field.key));
             if (field.toggle) { const QSignalBlocker blocker(field.toggle); field.toggle->setChecked(value.toBool()); }
@@ -374,6 +384,7 @@ struct InspectorPanel::Impl
     void AddComponentFields(const SceneComponentReadModel& component)
     {
         const auto type = component.type;
+        const auto attachment = AttachmentOf(component);
         auto* header = new QWidget(sceneGroup);
         auto* headerLayout = new QHBoxLayout(header);
         headerLayout->setContentsMargins(0, 8, 0, 0);
@@ -381,6 +392,13 @@ struct InspectorPanel::Impl
         // ("DirectionalLight") that scripts and files use is in the tooltip.
         auto* title = new QLabel(QString::fromStdString(ComponentDisplayName(type)), header);
         title->setObjectName(QString::fromStdString("SagaInspectorTitle" + type));
+        // An object can run several behaviors, so each one is titled with
+        // the script it runs (Door Opener) instead of the word Behavior.
+        if (type == "BehaviorAttachment")
+        {
+            const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId")).toString();
+            if (!moduleId.isEmpty()) title->setText(ReadableReference(moduleId));
+        }
         title->setStyleSheet(QStringLiteral("font-weight: 600;"));
         // A long name gives way to the buttons beside it instead of pushing
         // them out of the panel; the whole name stays in the tooltip.
@@ -414,11 +432,11 @@ struct InspectorPanel::Impl
             remove->setText(QStringLiteral("Remove"));
             remove->setAutoRaise(true);
             headerLayout->addWidget(remove);
-            QObject::connect(remove, &QToolButton::clicked, [this, type]
+            QObject::connect(remove, &QToolButton::clicked, [this, type, attachment]
             {
                 if (!workspace || !workspace->ActiveScene() || !journal) return;
                 SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
-                (void)transaction.RemoveComponent(selectedEntityId, type);
+                (void)transaction.RemoveComponent(selectedEntityId, type, attachment);
             });
         }
         sceneForm->addRow(header);
@@ -430,21 +448,21 @@ struct InspectorPanel::Impl
             if (key == "type") continue;
             const auto value = it.value();
             const auto name = QString::fromStdString("SagaInspector" + type + "." + key);
-            ComponentField field{type, key};
+            ComponentField field{type, attachment, key};
             QWidget* editor = nullptr;
             if (value.isBool())
             {
                 field.toggle = new QCheckBox(sceneGroup);
                 field.toggle->setObjectName(name);
-                QObject::connect(field.toggle, &QCheckBox::toggled, [this, type, key](bool checked)
-                { CommitComponentProperty(type, key, checked); });
+                QObject::connect(field.toggle, &QCheckBox::toggled, [this, type, attachment, key](bool checked)
+                { CommitComponentProperty(type, attachment, key, checked); });
                 editor = field.toggle;
             }
             else if (value.isDouble())
             {
                 auto* number = NumberEditor(sceneGroup, name);
                 QObject::connect(number, qOverload<double>(&QDoubleSpinBox::valueChanged),
-                    [this, type, key](double changed) { CommitComponentProperty(type, key, changed); });
+                    [this, type, attachment, key](double changed) { CommitComponentProperty(type, attachment, key, changed); });
                 field.numbers.push_back(number);
                 editor = number;
             }
@@ -463,11 +481,11 @@ struct InspectorPanel::Impl
                 }
                 for (auto* number : field.numbers)
                     QObject::connect(number, qOverload<double>(&QDoubleSpinBox::valueChanged),
-                        [this, type, key, numbers = field.numbers](double)
+                        [this, type, attachment, key, numbers = field.numbers](double)
                     {
                         QJsonArray array;
                         for (auto* part : numbers) array.append(part->value());
-                        CommitComponentProperty(type, key, array);
+                        CommitComponentProperty(type, attachment, key, array);
                     });
                 editor = host;
             }
@@ -488,8 +506,8 @@ struct InspectorPanel::Impl
             {
                 field.text = new QLineEdit(sceneGroup);
                 field.text->setObjectName(name);
-                QObject::connect(field.text, &QLineEdit::editingFinished, [this, type, key, line = field.text]
-                { CommitComponentProperty(type, key, line->text()); });
+                QObject::connect(field.text, &QLineEdit::editingFinished, [this, type, attachment, key, line = field.text]
+                { CommitComponentProperty(type, attachment, key, line->text()); });
                 editor = field.text;
             }
             else
@@ -534,11 +552,10 @@ struct InspectorPanel::Impl
             });
         }
         menu->addSeparator();
-        const bool hasBehavior = std::any_of(entity.components.begin(), entity.components.end(),
-            [](const auto& component) { return component.type == "BehaviorAttachment"; });
+        // An object may run several behaviors, so this stays on.
         auto* behavior = menu->addAction(QStringLiteral("New Behavior..."));
         behavior->setObjectName(QStringLiteral("saga.inspector.add.behavior"));
-        behavior->setEnabled(!hasBehavior && workspace && workspace->IsOpen());
+        behavior->setEnabled(workspace && workspace->IsOpen());
         QObject::connect(behavior, &QAction::triggered, [this]
         {
             bool accepted = false;
@@ -590,7 +607,7 @@ struct InspectorPanel::Impl
         if (!script) return "Could not create " + plan.fileName + " in the project's script folder.";
         SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
         if (!transaction.AddComponent(selectedEntityId, NewBehaviorAttachmentJson(plan)))
-            return "This object already has a behavior.";
+            return "This object already runs " + plan.className + ".";
         if (openScript) openScript(*script);
         return {};
     }

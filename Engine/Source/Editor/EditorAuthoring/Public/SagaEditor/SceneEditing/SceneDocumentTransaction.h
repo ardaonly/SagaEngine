@@ -25,9 +25,12 @@ public:
     [[nodiscard]] std::optional<std::string> DuplicateEntity(std::string entityId);
     [[nodiscard]] bool SetParent(std::string entityId, std::optional<std::string> parentEntityId);
     [[nodiscard]] bool AddComponent(std::string entityId, std::string componentJson);
-    [[nodiscard]] bool RemoveComponent(std::string entityId, std::string type);
+    /// `attachmentId` picks one behavior of several, as in SceneDocument.
+    [[nodiscard]] bool RemoveComponent(std::string entityId, std::string type,
+                                       std::string attachmentId = {});
     [[nodiscard]] bool SetComponentProperty(std::string entityId, std::string type,
-                                            std::string property, std::string valueJson);
+                                            std::string property, std::string valueJson,
+                                            std::string attachmentId = {});
 
 private:
     SceneDocument& document_;
