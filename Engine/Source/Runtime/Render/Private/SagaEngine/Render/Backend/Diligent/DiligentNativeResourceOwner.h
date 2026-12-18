@@ -25,20 +25,7 @@ struct IPipelineState;
 namespace SagaEngine::Render::Backend
 {
 
-/// Number of levels in a full mip chain for a width x height texture.
-[[nodiscard]] constexpr std::uint32_t FullMipChainLength(
-    std::uint32_t width, std::uint32_t height) noexcept
-{
-    std::uint32_t size = width > height ? width : height;
-    std::uint32_t levels = 1u;
-    while (size > 1u)
-    {
-        size >>= 1u;
-        ++levels;
-    }
-    return levels;
-}
-
+using ::SagaEngine::Graphics::FullMipChainLength;
 
 class DiligentNativeResourceOwner final
 {
@@ -178,6 +165,11 @@ public:
         DiligentNativeTextureToken token) const noexcept;
     [[nodiscard]] Diligent::ITextureView* ResolveTextureSrv(
         DiligentNativeTextureToken token) const noexcept;
+    /// Render target view of one mip of one layer of a color target.
+    [[nodiscard]] Diligent::ITextureView* ResolveTextureTarget(
+        DiligentNativeTextureToken token,
+        std::uint32_t mip,
+        std::uint32_t layer) const noexcept;
     [[nodiscard]] Diligent::ISampler* ResolveSampler(
         DiligentNativeSamplerToken token) const noexcept;
     [[nodiscard]] Diligent::IShader* ResolveShader(

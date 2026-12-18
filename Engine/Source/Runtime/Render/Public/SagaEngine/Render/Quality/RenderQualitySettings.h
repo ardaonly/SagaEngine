@@ -23,6 +23,7 @@
 #include "SagaEngine/Graphics/Backend/GraphicsBackend.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <limits>
 
@@ -72,12 +73,22 @@ struct AntiAliasingQuality
     SmaaPreset smaa = SmaaPreset::High;
 };
 
+/// Light from the sky on lit surfaces. The sky is drawn into a cube map of
+/// `environmentSize` texels per face and filtered on the GPU; every lit
+/// surface then reads its ambient light and its reflections from it. Zero
+/// turns this off and surfaces fall back to the flat sky and ground ambient.
+struct ReflectionQuality
+{
+    std::uint32_t environmentSize = 256; ///< Texels per cube face, a power of two.
+};
+
 struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
     ShadowQuality shadows{};
     ResolutionQuality resolution{};
     AntiAliasingQuality antiAliasing{};
+    ReflectionQuality reflections{};
 };
 
 /// Hard ranges. Values outside them are clamped, never rejected.
@@ -88,6 +99,8 @@ inline constexpr float kMaxShadowDistance = 1000.0f;
 inline constexpr std::uint32_t kMaxShadowFilterRadius = 3;
 inline constexpr float kMinRenderScale = 0.5f;
 inline constexpr float kMaxRenderScale = 1.0f;
+inline constexpr std::uint32_t kMinEnvironmentSize = 32;
+inline constexpr std::uint32_t kMaxEnvironmentSize = 1024;
 
 /// Fills every group for one level. High matches the game defaults that
 /// shipped before presets existed.
@@ -104,11 +117,13 @@ inline constexpr float kMaxRenderScale = 1.0f;
         settings.shadows.maxDistance = 30.0f;
         settings.resolution.renderScale = 0.75f;
         settings.antiAliasing.mode = AntiAliasingMode::Off;
+        settings.reflections.environmentSize = 64;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
         settings.shadows.maxDistance = 30.0f;
         settings.antiAliasing.smaa = SmaaPreset::Medium;
+        settings.reflections.environmentSize = 128;
         break;
     case RenderQualityPreset::High:
         break;
@@ -117,6 +132,7 @@ inline constexpr float kMaxRenderScale = 1.0f;
         settings.shadows.maxDistance = 60.0f;
         settings.shadows.filterRadius = 2;
         settings.antiAliasing.smaa = SmaaPreset::Ultra;
+        settings.reflections.environmentSize = 512;
         break;
     }
     return settings;
@@ -163,6 +179,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kRenderScaleClamped = 1u << 3,
     kShadowResolutionAboveDeviceMax = 1u << 4,
     kAntiAliasingClamped = 1u << 5,
+    kReflectionClamped = 1u << 6,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -230,6 +247,21 @@ struct RenderQualityReport
     {
         aa.smaa = SmaaPreset::Ultra;
         adjustments |= kAntiAliasingClamped;
+    }
+
+    // Zero stays off. Any other size becomes a power of two in range that
+    // the device can hold, rounding down.
+    auto& size = out.reflections.environmentSize;
+    if (size != 0u)
+    {
+        const std::uint32_t deviceMax =
+            std::bit_floor(std::max(limits.maxTexture2DSize, kMinEnvironmentSize));
+        const std::uint32_t clampedSize = std::min(
+            std::bit_floor(std::clamp(size, kMinEnvironmentSize, kMaxEnvironmentSize)),
+            deviceMax);
+        if (clampedSize != size)
+            adjustments |= kReflectionClamped;
+        size = clampedSize;
     }
     return out;
 }

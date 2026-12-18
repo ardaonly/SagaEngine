@@ -67,7 +67,7 @@ bool CompileSceneShaders(Diligent::IRenderDevice& device, SceneShaders& shaders)
     using Diligent::SHADER_TYPE_PIXEL;
     using Diligent::SHADER_TYPE_VERTEX;
 
-    const std::string common = kSceneCommonHLSL;
+    const std::string common = std::string(kSkyFunctionsHLSL) + kSceneCommonHLSL;
     const std::string sceneVS = common + kSceneVSBody;
 
     struct Target
@@ -101,6 +101,11 @@ const char* FullscreenVertexShaderSource() noexcept
     return kFullscreenVS;
 }
 
+const char* SkyFunctionsShaderSource() noexcept
+{
+    return kSkyFunctionsHLSL;
+}
+
 const char* ToneMapPixelShaderSource() noexcept
 {
     return kToneMapPS;
@@ -118,6 +123,8 @@ SceneBindingVariables LookupSceneBindingVariables(
     vars.mra      = srb->GetVariableByName(stage, "g_MRAMap");
     vars.emissive = srb->GetVariableByName(stage, "g_EmissiveMap");
     vars.shadow   = srb->GetVariableByName(stage, "g_ShadowMap");
+    vars.envSpecular   = srb->GetVariableByName(stage, "g_EnvSpecular");
+    vars.envIrradiance = srb->GetVariableByName(stage, "g_EnvIrradiance");
     return vars;
 }
 

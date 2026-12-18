@@ -157,7 +157,7 @@ private:
                 return {};
             }
 
-            return {
+            GraphicsResourceQueryResult result{
                 true,
                 true,
                 kind,
@@ -173,6 +173,9 @@ private:
                 slot.lastUseSerial,
                 slot.desc.debugName,
             };
+
+            DescribeQueriedTexture(result, slot.desc);
+            return result;
         }
 
         [[nodiscard]] const DescT* ResolveDesc(HandleT handle) const noexcept

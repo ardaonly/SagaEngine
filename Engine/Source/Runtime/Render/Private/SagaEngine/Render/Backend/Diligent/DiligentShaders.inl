@@ -13,6 +13,33 @@
 ///   pos(3f) normal(3f) tangent(3f) handedness(1f) uv0(2f) uv1(2f)
 ///   boneIndices(4u8) boneWeights(4f)
 
+// ─── Sky functions ──────────────────────────────────────────────────
+
+// The sky as plain functions of their inputs. The scene shaders feed them
+// FrameCB values; the environment map passes feed them inline constants, so
+// reflections show the same sky the player sees.
+static constexpr char kSkyFunctionsHLSL[] = R"(
+// Sky colour seen along `dir`, without the sun.
+float3 SkyGradientOf(float3 dir, float3 zenith, float3 horizon, float3 ground)
+{
+    if (dir.y >= 0.0)
+        return lerp(horizon, zenith, pow(saturate(dir.y), 0.45));
+    return lerp(horizon, ground, pow(saturate(-dir.y * 3.0), 0.6));
+}
+
+// Soft glow around the sun, without its disk. Zero below the horizon.
+float3 SunGlow(float3 dir, float3 toSun, float3 sun)
+{
+    return sun * pow(saturate(dot(dir, toSun)), 48.0) * 0.35 * step(-0.02, dir.y);
+}
+
+// How much the horizon fog hides the sky along `dir`.
+float HorizonFogAmount(float3 dir, float maxOpacity)
+{
+    return pow(1.0 - saturate(abs(dir.y) * 2.5), 3.0) * maxOpacity;
+}
+)";
+
 // ─── Shared declarations ────────────────────────────────────────────
 
 static constexpr char kSceneCommonHLSL[] = R"(
@@ -47,7 +74,7 @@ cbuffer FrameCB
     float4   g_SkyHorizon;       // rgb, w = sun disk cos
     float4   g_SkyGround;        // rgb, w = sun disk intensity
     float4   g_PostParams;       // x exposure, y tone mapper, z hdr target active
-    float4   g_LightCounts;      // x local light count
+    float4   g_LightCounts;      // x local light count, y environment mips
     LocalLight g_LocalLights[SAGA_MAX_LOCAL_LIGHTS];
 };
 
@@ -107,13 +134,10 @@ float3 ApplyHeightFog(float3 color, float3 worldPos)
     return lerp(color, g_FogColor.rgb, amount);
 }
 
-// Sky colour seen along `dir`, without the sun. Shared by the sky pass and
-// by PBR reflections, so metals reflect the same sky the player sees.
+// Sky colour seen along `dir`, without the sun.
 float3 SkyGradient(float3 dir)
 {
-    if (dir.y >= 0.0)
-        return lerp(g_SkyHorizon.rgb, g_SkyZenith.rgb, pow(saturate(dir.y), 0.45));
-    return lerp(g_SkyHorizon.rgb, g_SkyGround.rgb, pow(saturate(-dir.y * 3.0), 0.6));
+    return SkyGradientOf(dir, g_SkyZenith.rgb, g_SkyHorizon.rgb, g_SkyGround.rgb);
 }
 )";
 
@@ -176,6 +200,12 @@ Texture2D    g_EmissiveMap;
 SamplerState g_EmissiveMap_sampler;
 Texture2D              g_ShadowMap;
 SamplerComparisonState g_ShadowMap_sampler;
+// The sky filtered for rough reflections (one roughness step per mip) and
+// for diffuse light. Read only when g_LightCounts.y holds their mip count.
+TextureCube            g_EnvSpecular;
+SamplerState           g_EnvSpecular_sampler;
+TextureCube            g_EnvIrradiance;
+SamplerState           g_EnvIrradiance_sampler;
 
 // geomNormal is the interpolated vertex normal, not the normal-mapped one:
 // the offset must follow the surface that was rendered into the map.
@@ -227,8 +257,15 @@ bool HasTexture(uint bit)
     return (uint(g_ObjectFlags.w + 0.5) & bit) != 0u;
 }
 
+bool HasEnvironment()
+{
+    return g_LightCounts.y > 0.5;
+}
+
 float3 AmbientIrradiance(float3 dir)
 {
+    if (HasEnvironment())
+        return g_EnvIrradiance.SampleLevel(g_EnvIrradiance_sampler, dir, 0.0).rgb;
     if (g_HemisphereSky.w > 0.5)
     {
         float t = saturate(dir.y * 0.5 + 0.5);
@@ -237,14 +274,33 @@ float3 AmbientIrradiance(float3 dir)
     return g_AmbientColor.rgb * g_AmbientColor.w;
 }
 
-// Light arriving along `dir` for ambient reflections: the sky when it is
-// drawn, blurred toward the ambient irradiance as the surface gets rougher.
+// Light arriving along `dir` for ambient reflections: the filtered sky when
+// there is one. Otherwise the sky when it is drawn, blurred toward the
+// ambient irradiance as the surface gets rougher.
 float3 AmbientReflection(float3 dir, float roughness)
 {
+    if (HasEnvironment())
+    {
+        float mip = roughness * (g_LightCounts.y - 1.0);
+        return g_EnvSpecular.SampleLevel(g_EnvSpecular_sampler, dir, mip).rgb;
+    }
     float3 irradiance = AmbientIrradiance(dir);
     if (g_SkyZenith.w < 0.5)
         return irradiance;
     return lerp(SkyGradient(dir), irradiance, roughness * roughness);
+}
+
+// Karis' analytic fit of the split-sum BRDF term ("Physically Based Shading
+// on Mobile", 2014): how much of the prefiltered light a surface reflects,
+// without a lookup texture.
+float3 EnvBRDFApprox(float3 F0, float roughness, float NdotV)
+{
+    const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
+    const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
+    float4 r = roughness * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+    float2 AB = float2(-1.04, 1.04) * a004 + r.zw;
+    return F0 * AB.x + AB.y;
 }
 
 float LocalLightAttenuation(LocalLight light, float3 worldPos, out float3 toLight)
@@ -356,10 +412,9 @@ float4 main(in ScenePSInput PSIn) : SV_Target
         if (pbr)
         {
             float NdotV = saturate(dot(N, V));
-            float3 Fr = F0 + (max(float3(1.0 - roughness, 1.0 - roughness, 1.0 - roughness), F0) - F0) *
-                pow(1.0 - NdotV, 5.0);
             float3 R = reflect(-V, N);
-            color += Fr * AmbientReflection(R, roughness) * occlusion * (1.0 - 0.7 * roughness);
+            color += EnvBRDFApprox(F0, roughness, NdotV) * AmbientReflection(R, roughness) *
+                     occlusion;
         }
 
         if (g_LightDirection.w > 0.5)
@@ -470,16 +525,12 @@ float4 main(in FullscreenOutput In) : SV_Target
         float  diskCos = g_SkyHorizon.w;
         float  edge = (1.0 - diskCos) * 0.25;
         float  disk = smoothstep(diskCos - edge, diskCos + edge, cosAngle);
-        float  glow = pow(saturate(cosAngle), 48.0) * 0.35;
         float3 sun = g_LightColor.rgb * g_LightColor.w;
-        color += sun * (disk * g_SkyGround.w + glow) * step(-0.02, dir.y);
+        color += sun * disk * g_SkyGround.w * step(-0.02, dir.y) + SunGlow(dir, toSun, sun);
     }
 
     if (g_FogColor.w > 0.5)
-    {
-        float horizonFog = pow(1.0 - saturate(abs(dir.y) * 2.5), 3.0) * g_FogParams2.x;
-        color = lerp(color, g_FogColor.rgb, horizonFog);
-    }
+        color = lerp(color, g_FogColor.rgb, HorizonFogAmount(dir, g_FogParams2.x));
 
     return float4(color, 1.0);
 }

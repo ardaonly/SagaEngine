@@ -89,6 +89,7 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentDeviceServices.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentEnvironmentMap.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentFrameCapture.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentFrameCapture.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentFrameSlotTracker.cpp

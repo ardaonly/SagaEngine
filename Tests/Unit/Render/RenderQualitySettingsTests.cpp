@@ -162,6 +162,44 @@ TEST(RenderQualitySettings, UnknownAntiAliasingValuesAreClampedAndNamed)
     EXPECT_EQ(adjustments, Quality::kAntiAliasingClamped);
 }
 
+TEST(RenderQualitySettings, SkyReflectionsGrowWithThePreset)
+{
+    const auto sizeOf = [](RenderQualityPreset preset)
+    { return Quality::MakeRenderQualitySettings(preset).reflections.environmentSize; };
+    EXPECT_EQ(sizeOf(RenderQualityPreset::Low), 64u);
+    EXPECT_EQ(sizeOf(RenderQualityPreset::Medium), 128u);
+    EXPECT_EQ(sizeOf(RenderQualityPreset::High), 256u);
+    EXPECT_EQ(sizeOf(RenderQualityPreset::Ultra), 512u);
+    EXPECT_EQ(Quality::RenderQualitySettings{}.reflections.environmentSize, 256u);
+}
+
+TEST(RenderQualitySettings, ReflectionSizesBecomePowersOfTwoTheDeviceHolds)
+{
+    const auto clamp = [](std::uint32_t size, std::uint32_t deviceMax, std::uint32_t& adjustments)
+    {
+        Quality::RenderQualitySettings settings{};
+        settings.reflections.environmentSize = size;
+        Quality::RenderQualityLimits limits{};
+        limits.maxTexture2DSize = deviceMax;
+        adjustments = Quality::kRenderQualityUnchanged;
+        return Quality::ClampRenderQualitySettings(settings, limits, adjustments)
+            .reflections.environmentSize;
+    };
+    std::uint32_t adjustments = 0;
+    EXPECT_EQ(clamp(0u, 16384u, adjustments), 0u) << "zero stays off";
+    EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
+    EXPECT_EQ(clamp(256u, 16384u, adjustments), 256u);
+    EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
+    EXPECT_EQ(clamp(300u, 16384u, adjustments), 256u);
+    EXPECT_EQ(adjustments, Quality::kReflectionClamped);
+    EXPECT_EQ(clamp(5u, 16384u, adjustments), Quality::kMinEnvironmentSize);
+    EXPECT_EQ(adjustments, Quality::kReflectionClamped);
+    EXPECT_EQ(clamp(9000u, 16384u, adjustments), Quality::kMaxEnvironmentSize);
+    EXPECT_EQ(adjustments, Quality::kReflectionClamped);
+    EXPECT_EQ(clamp(512u, 200u, adjustments), 128u);
+    EXPECT_NE(adjustments & Quality::kReflectionClamped, 0u);
+}
+
 TEST(RenderQualitySettings, NullBackendReportsWhatItWasGiven)
 {
     SagaEngine::Render::Backend::NullRenderBackend backend;

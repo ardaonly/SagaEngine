@@ -205,6 +205,12 @@ struct NativeBeginTiming
 struct NativeEndTiming
 {};
 
+/// Mip generation reads the texture through its shader view.
+struct NativeGenerateMips
+{
+    ::Diligent::ITextureView* srv = nullptr;
+};
+
 using NativeOp = std::variant<NativeBeginPass,
                               NativeSetPipeline,
                               NativeCommitBindings,
@@ -215,7 +221,8 @@ using NativeOp = std::variant<NativeBeginPass,
                               DrawCommand,
                               NativeDrawIndexed,
                               NativeBeginTiming,
-                              NativeEndTiming>;
+                              NativeEndTiming,
+                              NativeGenerateMips>;
 
 [[nodiscard]] ::Diligent::VALUE_TYPE ToNativeIndexType(
     GraphicsIndexFormat format) noexcept
@@ -286,17 +293,14 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
 {
     auto* swapChain = m_Runtime->SwapChain();
     const auto resolveColorTarget =
-        [&](TextureHandle target) -> ::Diligent::ITextureView*
+        [&](const GraphicsColorAttachment& color) -> ::Diligent::ITextureView*
     {
-        if (IsSwapchainTexture(target))
+        if (IsSwapchainTexture(color.target))
         {
             return swapChain ? swapChain->GetCurrentBackBufferRTV() : nullptr;
         }
-        auto* texture = m_NativeOwner->ResolveTexture(
-            m_Textures.NativeToken(target));
-        return texture ? texture->GetDefaultView(
-                             ::Diligent::TEXTURE_VIEW_RENDER_TARGET)
-                       : nullptr;
+        return m_NativeOwner->ResolveTextureTarget(
+            m_Textures.NativeToken(color.target), color.mipLevel, color.arrayLayer);
     };
     const auto resolveDepthTarget =
         [&](TextureHandle target) -> ::Diligent::ITextureView*
@@ -351,7 +355,7 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                     for (std::uint32_t i = 0; i < desc.colorCount; ++i)
                     {
                         const auto& color = desc.colors[i];
-                        pass.rtvs[i] = resolveColorTarget(color.target);
+                        pass.rtvs[i] = resolveColorTarget(color);
                         pass.clearColor[i] =
                             color.load == GraphicsLoadOp::Clear;
                         pass.clearValues[i] = color.clearColor;
@@ -466,6 +470,17 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                 else if constexpr (std::is_same_v<T, EndTimingScopeCommand>)
                 {
                     ops.emplace_back(NativeEndTiming{});
+                }
+                else if constexpr (std::is_same_v<T, GenerateMipsCommand>)
+                {
+                    auto* srv = m_NativeOwner->ResolveTextureSrv(
+                        m_Textures.NativeToken(cmd.texture));
+                    if (!srv)
+                    {
+                        failure = GraphicsSubmitFailure::CannotGenerateMips;
+                        return;
+                    }
+                    ops.emplace_back(NativeGenerateMips{srv});
                 }
                 else
                 {
@@ -606,6 +621,13 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                 else if constexpr (std::is_same_v<T, NativeEndTiming>)
                 {
                     m_Runtime->GpuScopeTimer().EndScope();
+                }
+                else if constexpr (std::is_same_v<T, NativeGenerateMips>)
+                {
+                    // The last pass may still have this texture bound as a
+                    // target, so let go of the targets first.
+                    ctx->SetRenderTargets(0u, nullptr, nullptr, kTransition);
+                    ctx->GenerateMips(native.srv);
                 }
             },
             op);

@@ -219,6 +219,18 @@ struct Rgba8MipLevel
     return initialData.sizeBytes >= requiredBytes;
 }
 
+[[nodiscard]] std::uint64_t AttachmentBytes(const Gfx::TextureDesc& desc) noexcept
+{
+    std::uint64_t bytes = 0;
+    for (std::uint32_t mip = 0; mip < desc.mipLevels; ++mip)
+    {
+        const std::uint64_t width = std::max(desc.width >> mip, 1u);
+        const std::uint64_t height = std::max(desc.height >> mip, 1u);
+        bytes += width * height * desc.arrayLayers * BytesPerPixel(desc.format);
+    }
+    return bytes;
+}
+
 [[nodiscard]] bool IsSupportedAttachmentDesc(const Gfx::TextureDesc& desc) noexcept
 {
     if (!Gfx::IsAttachmentUsage(desc.usage) || !Gfx::IsValidTextureUsage(desc) ||
@@ -226,9 +238,39 @@ struct Rgba8MipLevel
     {
         return false;
     }
-    const auto bytes = static_cast<std::uint64_t>(desc.width) * desc.height *
-                       BytesPerPixel(desc.format);
+    const auto bytes = AttachmentBytes(desc);
     return bytes != 0u && bytes <= kMaxM4NativeTextureBytes;
+}
+
+/// One render target view per mip of each layer, so a pass can draw into a
+/// single cube face or mip.
+[[nodiscard]] bool CreateTargetViews(
+    DiligentNativeTexture& result,
+    const Gfx::TextureDesc& desc)
+{
+    const bool cube = desc.dimension == Gfx::TextureDimension::Cube;
+    for (std::uint32_t layer = 0; layer < desc.arrayLayers; ++layer)
+    {
+        for (std::uint32_t mip = 0; mip < desc.mipLevels; ++mip)
+        {
+            Diligent::TextureViewDesc view;
+            view.ViewType = Diligent::TEXTURE_VIEW_RENDER_TARGET;
+            view.TextureDim = cube ? Diligent::RESOURCE_DIM_TEX_2D_ARRAY
+                                   : Diligent::RESOURCE_DIM_TEX_2D;
+            view.MostDetailedMip = mip;
+            view.NumMipLevels = 1u;
+            view.FirstArraySlice = layer;
+            view.NumArraySlices = 1u;
+            Diligent::RefCntAutoPtr<Diligent::ITextureView> target;
+            result.texture->CreateView(view, &target);
+            if (!target)
+            {
+                return false;
+            }
+            result.targets.push_back(std::move(target));
+        }
+    }
+    return true;
 }
 
 [[nodiscard]] DiligentNativeTexture CreateAttachment(
@@ -238,20 +280,27 @@ struct Rgba8MipLevel
 {
     const bool depth = Gfx::HasFlag(desc.usage, Gfx::TextureUsageFlags::DepthStencil);
     const bool sampled = Gfx::HasFlag(desc.usage, Gfx::TextureUsageFlags::Sampled);
+    const bool cube = desc.dimension == Gfx::TextureDimension::Cube;
 
     Diligent::TextureDesc nativeDesc;
     nativeDesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
-    nativeDesc.Type = Diligent::RESOURCE_DIM_TEX_2D;
+    nativeDesc.Type = cube ? Diligent::RESOURCE_DIM_TEX_CUBE
+                           : Diligent::RESOURCE_DIM_TEX_2D;
     nativeDesc.Width = desc.width;
     nativeDesc.Height = desc.height;
+    nativeDesc.ArraySize = desc.arrayLayers;
     nativeDesc.Format = ToNativeTextureFormat(desc.format);
     nativeDesc.Usage = Diligent::USAGE_DEFAULT;
-    nativeDesc.MipLevels = 1u;
+    nativeDesc.MipLevels = desc.mipLevels;
     nativeDesc.BindFlags = depth ? Diligent::BIND_DEPTH_STENCIL
                                  : Diligent::BIND_RENDER_TARGET;
     if (sampled)
     {
         nativeDesc.BindFlags |= Diligent::BIND_SHADER_RESOURCE;
+        if (desc.mipLevels > 1u)
+        {
+            nativeDesc.MiscFlags = Diligent::MISC_TEXTURE_FLAG_GENERATE_MIPS;
+        }
     }
 
     DiligentNativeTexture result;
@@ -271,12 +320,31 @@ struct Rgba8MipLevel
             return {};
         }
     }
-    result.bytes = static_cast<std::uint64_t>(desc.width) * desc.height *
-                   BytesPerPixel(desc.format);
+    if (!depth && !CreateTargetViews(result, desc))
+    {
+        SetDiagnostic(diagnostic, "Diligent render target view creation failed");
+        return {};
+    }
+    result.bytes = AttachmentBytes(desc);
     return result;
 }
 
 } // namespace
+
+Diligent::ITextureView* DiligentNativeTexture::TargetView(
+    std::uint32_t mip, std::uint32_t layer) const noexcept
+{
+    if (!texture || targets.empty())
+    {
+        return nullptr;
+    }
+    const auto& native = texture->GetDesc();
+    if (mip >= native.MipLevels || layer >= native.ArraySize)
+    {
+        return nullptr;
+    }
+    return targets[static_cast<std::size_t>(layer) * native.MipLevels + mip].RawPtr();
+}
 
 Diligent::TEXTURE_FORMAT ToNativeTextureFormat(
     Gfx::ResourceFormat format) noexcept

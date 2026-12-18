@@ -228,6 +228,59 @@ void DiligentRenderBackend::DestroyTexture(TextureHandle tex)
     }
 }
 
+// ─── Shadow map ──────────────────────────────────────────────────────
+
+bool EnsureShadowMap(DiligentBackendState& impl, std::uint32_t resolution)
+{
+    using namespace Diligent;
+    auto& shadow = impl.shadow;
+    if (shadow.texture && shadow.width == resolution && shadow.height == resolution)
+        return true;
+
+    auto& diag = impl.currentFrameDiagnostics;
+    if (shadow.texture)
+    {
+        ++shadow.recreationCount;
+        ++diag.shadowResourceRecreationCount;
+        shadow.dsv.Release();
+        shadow.srv.Release();
+        shadow.texture.Release();
+    }
+
+    TextureDesc texDesc;
+    texDesc.Name      = "DirectionalShadowMap";
+    texDesc.Type      = RESOURCE_DIM_TEX_2D;
+    texDesc.Width     = resolution;
+    texDesc.Height    = resolution;
+    texDesc.MipLevels = 1;
+    // A typed depth format: Vulkan barriers derive the image aspect from it.
+    texDesc.Format    = TEX_FORMAT_D32_FLOAT;
+    texDesc.BindFlags = BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE;
+    texDesc.Usage     = USAGE_DEFAULT;
+    impl.runtime->Device()->CreateTexture(texDesc, nullptr, &shadow.texture);
+    if (!shadow.texture)
+    {
+        LOG_CAT_ERROR(Render, "Render: failed to create directional shadow map");
+        return false;
+    }
+
+    shadow.dsv = shadow.texture->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+    shadow.srv = shadow.texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    if (!shadow.dsv || !shadow.srv)
+    {
+        LOG_CAT_ERROR(Render, "Render: failed to create directional shadow views");
+        shadow = {};
+        return false;
+    }
+
+    shadow.width  = resolution;
+    shadow.height = resolution;
+    shadow.format = TEX_FORMAT_D32_FLOAT;
+    ++shadow.creationCount;
+    ++diag.shadowResourceCreationCount;
+    return true;
+}
+
 // ─── Shadow fallback ─────────────────────────────────────────────────
 
 bool EnsureShadowFallback(DiligentBackendState& impl, Diligent::IDeviceContext* ctx)

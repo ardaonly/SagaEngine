@@ -278,6 +278,46 @@ TEST(GraphicsCommandList, NullBackendAcceptsTimedListsAndMeasuresNothing)
     EXPECT_FALSE(backend.GpuTimings().supported);
 }
 
+TEST(GraphicsCommandList, MipGenerationStaysOutsidePasses)
+{
+    Graphics::GraphicsCommandList list;
+    const auto texture = FakeHandle<Graphics::TextureHandle>();
+
+    EXPECT_FALSE(list.GenerateMips({}));
+    EXPECT_FALSE(list.GenerateMips(Graphics::SwapchainTextureHandle()));
+    EXPECT_EQ(list.Diagnostics().lastError, Graphics::GraphicsCommandError::InvalidHandle);
+
+    ASSERT_TRUE(list.BeginRenderPass(ColorPass(texture)));
+    EXPECT_FALSE(list.GenerateMips(texture));
+    EXPECT_EQ(list.Diagnostics().lastError,
+              Graphics::GraphicsCommandError::MipGenerationInRenderPass);
+    ASSERT_TRUE(list.EndRenderPass());
+
+    ASSERT_TRUE(list.GenerateMips(texture));
+    ASSERT_TRUE(list.Close());
+    const auto* command = std::get_if<Graphics::GenerateMipsCommand>(&list.Commands().back());
+    ASSERT_NE(command, nullptr);
+    EXPECT_EQ(command->texture.index, texture.index);
+}
+
+TEST(GraphicsCommandList, TheSwapchainHasOnlyItsFirstMipAndLayer)
+{
+    Graphics::GraphicsCommandList list;
+    auto pass = ColorPass(Graphics::SwapchainTextureHandle());
+    pass.colors[0].mipLevel = 1u;
+    EXPECT_FALSE(list.BeginRenderPass(pass));
+    pass.colors[0].mipLevel = 0u;
+    pass.colors[0].arrayLayer = 1u;
+    EXPECT_FALSE(list.BeginRenderPass(pass));
+    EXPECT_EQ(list.Diagnostics().lastError, Graphics::GraphicsCommandError::InvalidRenderPass);
+
+    // Any other texture is checked against its shape when the list is submitted.
+    auto face = ColorPass(FakeHandle<Graphics::TextureHandle>());
+    face.colors[0].mipLevel = 2u;
+    face.colors[0].arrayLayer = 5u;
+    EXPECT_TRUE(list.BeginRenderPass(face));
+}
+
 TEST(GraphicsCommandList, SwapchainHandleNeverCollidesWithRegistryHandles)
 {
     const auto swapchain = Graphics::SwapchainTextureHandle();
@@ -348,6 +388,78 @@ TEST(GraphicsNullBackendSubmit, HeadlessBackendHasNoSwapchainToTarget)
     ASSERT_TRUE(list.Close());
 
     EXPECT_FALSE(backend.Submit(list));
+    EXPECT_EQ(backend.GetLastSubmitFailure(),
+              Graphics::GraphicsSubmitFailure::UnknownResource);
+}
+
+TEST(GraphicsNullBackendSubmit, PassesDrawIntoMipsAndLayersTheTargetHas)
+{
+    auto backend = InitializedNullBackend();
+    Graphics::TextureDesc desc{};
+    desc.width = 8u;
+    desc.height = 8u;
+    desc.mipLevels = 4u;
+    desc.arrayLayers = 6u;
+    desc.dimension = Graphics::TextureDimension::Cube;
+    desc.format = Graphics::ResourceFormat::Rgba16Float;
+    desc.usage = Graphics::TextureUsageFlags::RenderTarget;
+    const auto cube = backend.CreateTexture(desc);
+    ASSERT_TRUE(cube.IsValid());
+
+    const auto submitPass = [&](std::uint16_t mip, std::uint16_t layer)
+    {
+        auto pass = ColorPass(cube);
+        pass.colors[0].mipLevel = mip;
+        pass.colors[0].arrayLayer = layer;
+        Graphics::GraphicsCommandList list;
+        EXPECT_TRUE(list.BeginRenderPass(pass));
+        EXPECT_TRUE(list.EndRenderPass());
+        EXPECT_TRUE(list.Close());
+        return backend.Submit(list);
+    };
+    EXPECT_TRUE(submitPass(3u, 5u));
+    EXPECT_FALSE(submitPass(4u, 0u));
+    EXPECT_EQ(backend.GetLastSubmitFailure(),
+              Graphics::GraphicsSubmitFailure::InvalidRenderTarget);
+    EXPECT_FALSE(submitPass(0u, 6u));
+    EXPECT_EQ(backend.GetLastSubmitFailure(),
+              Graphics::GraphicsSubmitFailure::InvalidRenderTarget);
+}
+
+TEST(GraphicsNullBackendSubmit, MipsAreMadeOnlyForSampledTargetsWithMips)
+{
+    auto backend = InitializedNullBackend();
+    Graphics::TextureDesc desc{};
+    desc.width = 8u;
+    desc.height = 8u;
+    desc.mipLevels = 4u;
+    desc.format = Graphics::ResourceFormat::Rgba16Float;
+    desc.usage = Graphics::TextureUsageFlags::RenderTarget |
+                 Graphics::TextureUsageFlags::Sampled;
+    const auto mipped = backend.CreateTexture(desc);
+    desc.mipLevels = 1u;
+    const auto single = backend.CreateTexture(desc);
+    desc.mipLevels = 4u;
+    desc.usage = Graphics::TextureUsageFlags::RenderTarget;
+    const auto unsampled = backend.CreateTexture(desc);
+    ASSERT_TRUE(mipped.IsValid() && single.IsValid() && unsampled.IsValid());
+
+    const auto submitMips = [&](Graphics::TextureHandle texture)
+    {
+        Graphics::GraphicsCommandList list;
+        EXPECT_TRUE(list.GenerateMips(texture));
+        EXPECT_TRUE(list.Close());
+        return backend.Submit(list);
+    };
+    EXPECT_TRUE(submitMips(mipped));
+    EXPECT_FALSE(submitMips(single));
+    EXPECT_EQ(backend.GetLastSubmitFailure(),
+              Graphics::GraphicsSubmitFailure::CannotGenerateMips);
+    EXPECT_FALSE(submitMips(unsampled));
+    EXPECT_EQ(backend.GetLastSubmitFailure(),
+              Graphics::GraphicsSubmitFailure::CannotGenerateMips);
+    backend.DestroyTexture(mipped);
+    EXPECT_FALSE(submitMips(mipped));
     EXPECT_EQ(backend.GetLastSubmitFailure(),
               Graphics::GraphicsSubmitFailure::UnknownResource);
 }

@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace Diligent
 {
@@ -25,9 +26,18 @@ namespace SagaEngine::Render::Backend
 struct DiligentNativeTexture
 {
     Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
-    /// Shader view, empty for a texture that is never sampled.
+    /// Shader view, empty for a texture that is never sampled. A cube is
+    /// sampled as a TextureCube with all its mips.
     Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
+    /// Render target views of a color target, one per mip of each layer,
+    /// layer by layer. Empty for any other texture.
+    std::vector<Diligent::RefCntAutoPtr<Diligent::ITextureView>> targets;
     std::uint64_t bytes = 0;
+
+    /// The render target view of one mip of one layer, or null when the
+    /// texture has no such target.
+    [[nodiscard]] Diligent::ITextureView* TargetView(
+        std::uint32_t mip, std::uint32_t layer) const noexcept;
 };
 
 [[nodiscard]] Diligent::TEXTURE_FORMAT ToNativeTextureFormat(

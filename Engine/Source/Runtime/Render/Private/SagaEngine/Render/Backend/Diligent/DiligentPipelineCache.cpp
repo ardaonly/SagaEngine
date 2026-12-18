@@ -191,8 +191,8 @@ const ScenePipeline* FindOrCreateScenePipeline(
         static_cast<Uint32>(kMeshVertexLayout.size());
     psoCI.GraphicsPipeline.InputLayout.LayoutElements = kMeshVertexLayout.data();
 
-    std::array<ShaderResourceVariableDesc, 5> vars{};
-    std::array<ImmutableSamplerDesc, 5> samplers{};
+    std::array<ShaderResourceVariableDesc, 7> vars{};
+    std::array<ImmutableSamplerDesc, 7> samplers{};
     Uint32 varCount = 0;
     const SamplerDesc materialSampler = MaterialSampler();
     const SamplerDesc shadowSampler = ShadowComparisonSampler();
@@ -209,6 +209,13 @@ const ScenePipeline* FindOrCreateScenePipeline(
                           SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC};
         samplers[varCount] = {SHADER_TYPE_PIXEL, "g_ShadowMap", shadowSampler};
         ++varCount;
+        for (const char* environment : {"g_EnvSpecular", "g_EnvIrradiance"})
+        {
+            vars[varCount] = {SHADER_TYPE_PIXEL, environment,
+                              SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC};
+            samplers[varCount] = {SHADER_TYPE_PIXEL, environment, LinearClampSampler()};
+            ++varCount;
+        }
     }
     else if (alphaTest)
     {

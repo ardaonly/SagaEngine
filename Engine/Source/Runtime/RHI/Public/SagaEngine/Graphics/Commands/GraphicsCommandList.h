@@ -40,12 +40,17 @@ enum class GraphicsIndexFormat : std::uint8_t
     Uint16,
 };
 
+/// One color target of a pass: one mip of one layer of the texture. A cube
+/// face is a layer, in the order +X, -X, +Y, -Y, +Z, -Z. The swapchain has
+/// only mip 0 of layer 0.
 struct GraphicsColorAttachment
 {
     TextureHandle target{};
     GraphicsLoadOp load = GraphicsLoadOp::Load;
     GraphicsStoreOp store = GraphicsStoreOp::Store;
     std::array<float, 4> clearColor{0.0f, 0.0f, 0.0f, 1.0f};
+    std::uint16_t mipLevel = 0;
+    std::uint16_t arrayLayer = 0;
 };
 
 struct GraphicsDepthAttachment
@@ -173,6 +178,12 @@ struct BeginTimingScopeCommand
 struct EndTimingScopeCommand
 {};
 
+/// Fills mips 1 and up of a texture by filtering down from mip 0.
+struct GenerateMipsCommand
+{
+    TextureHandle texture{};
+};
+
 using GraphicsCommand = std::variant<BeginRenderPassCommand,
                                      EndRenderPassCommand,
                                      SetPipelineCommand,
@@ -185,7 +196,8 @@ using GraphicsCommand = std::variant<BeginRenderPassCommand,
                                      DrawCommand,
                                      DrawIndexedCommand,
                                      BeginTimingScopeCommand,
-                                     EndTimingScopeCommand>;
+                                     EndTimingScopeCommand,
+                                     GenerateMipsCommand>;
 
 enum class GraphicsCommandError : std::uint8_t
 {
@@ -206,6 +218,7 @@ enum class GraphicsCommandError : std::uint8_t
     TimingScopeNotOpen,
     TimingScopeStillOpen,
     InvalidTimingScope,
+    MipGenerationInRenderPass,
 };
 
 struct GraphicsCommandListDiagnostics
@@ -275,6 +288,11 @@ public:
     /// A scope closed with nothing recorded in it is dropped.
     [[nodiscard]] bool BeginTimingScope(std::string_view name);
     [[nodiscard]] bool EndTimingScope();
+
+    /// Fills mips 1 and up of `texture` from mip 0, outside render passes.
+    /// The texture must be a sampled render target with more than one mip;
+    /// the submit checks that.
+    [[nodiscard]] bool GenerateMips(TextureHandle texture);
 
     /// Ends recording. Fails while a render pass or a timed scope is still
     /// open.

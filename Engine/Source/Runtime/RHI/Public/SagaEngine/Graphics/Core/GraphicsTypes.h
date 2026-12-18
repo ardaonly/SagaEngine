@@ -139,6 +139,11 @@ struct GraphicsResourceQueryResult
     std::uint64_t creationSerial = 0;
     std::uint64_t lastUseSerial = 0;
     std::string debugName;
+    /// Texture shape, for checking pass targets and mip generation; zero and
+    /// empty for other kinds.
+    std::uint16_t textureMipLevels = 0;
+    std::uint16_t textureArrayLayers = 0;
+    TextureUsageFlags textureUsage{};
 };
 
 [[nodiscard]] constexpr TextureUsageFlags operator|(

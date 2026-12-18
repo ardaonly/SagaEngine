@@ -85,6 +85,9 @@ enum class GraphicsSubmitFailure : std::uint8_t
     ConstantUploadOverflow,
     /// The backend could not get GPU memory for the frame's constants.
     ConstantUploadFailed,
+    /// Mips were asked of a texture that is not a sampled render target with
+    /// more than one mip.
+    CannotGenerateMips,
 };
 
 /// Upper bound of inline constant memory in one frame. Each SetConstants call

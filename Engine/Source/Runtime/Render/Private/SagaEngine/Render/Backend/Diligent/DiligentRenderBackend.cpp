@@ -44,6 +44,8 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
         impl.shadow = {};
     if (report.applied.antiAliasing.mode == Quality::AntiAliasingMode::Off)
         DestroySmaaResources(impl);
+    if (report.applied.reflections.environmentSize == 0u)
+        DestroyEnvironmentResources(impl, false);
 }
 
 } // namespace
@@ -215,6 +217,7 @@ void DiligentRenderBackend::Shutdown()
         m_Impl->graphExecutor.ReleasePooledTextures(*m_Impl->graphics);
         ReleaseHdrTarget(*m_Impl);
         DestroySmaaResources(*m_Impl);
+        DestroyEnvironmentResources(*m_Impl, true);
         DestroyToneMapResources(*m_Impl);
         m_Impl->graphics->Shutdown();
         m_Impl->graphics.reset();

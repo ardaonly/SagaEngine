@@ -28,10 +28,27 @@ struct TextureDesc
     TextureUsageFlags  usage       = TextureUsageFlags::Sampled;
 };
 
-/// Checks that the usage flags fit the texture. A render pass target is one
-/// plain 2D image: one mip, one layer. A color target needs a color format and
-/// a depth target a depth format, a texture is never both, and a depth target
-/// cannot be sampled yet. Textures that are only sampled are not limited here.
+/// Number of levels in a full mip chain for a width x height texture.
+[[nodiscard]] constexpr std::uint32_t FullMipChainLength(
+    std::uint32_t width, std::uint32_t height) noexcept
+{
+    std::uint32_t size = width > height ? width : height;
+    std::uint32_t levels = 1u;
+    while (size > 1u)
+    {
+        size >>= 1u;
+        ++levels;
+    }
+    return levels;
+}
+
+/// Checks that the usage flags fit the texture. A color target is a 2D image
+/// or a square cube (six layers in the order +X, -X, +Y, -Y, +Z, -Z), with up
+/// to a full mip chain; a render pass draws into one mip of one layer. A depth
+/// target is one plain 2D image (one mip, one layer) and cannot be sampled
+/// yet. A color target needs a color format and a depth target a depth
+/// format, and a texture is never both. Textures that are only sampled are
+/// not limited here.
 [[nodiscard]] constexpr bool IsValidTextureUsage(const TextureDesc& desc) noexcept
 {
     const bool color = HasFlag(desc.usage, TextureUsageFlags::RenderTarget);
@@ -40,21 +57,36 @@ struct TextureDesc
     {
         return true;
     }
-    if (color && depth)
+    if ((color && depth) || desc.depth != 1u || desc.mipLevels == 0u)
     {
         return false;
     }
-    if (desc.dimension != TextureDimension::Texture2D || desc.depth != 1u ||
-        desc.mipLevels != 1u || desc.arrayLayers != 1u)
-    {
-        return false;
-    }
+    const bool plain = desc.dimension == TextureDimension::Texture2D &&
+                       desc.arrayLayers == 1u;
     if (depth)
     {
-        return IsDepthFormat(desc.format) &&
+        return plain && desc.mipLevels == 1u && IsDepthFormat(desc.format) &&
                !HasFlag(desc.usage, TextureUsageFlags::Sampled);
     }
-    return IsColorFormat(desc.format);
+    const bool cube = desc.dimension == TextureDimension::Cube &&
+                      desc.arrayLayers == 6u && desc.width == desc.height;
+    return (plain || cube) && IsColorFormat(desc.format) &&
+           desc.mipLevels <= FullMipChainLength(desc.width, desc.height);
+}
+
+/// Copies the shape of a texture into a resource query result. Other kinds of
+/// resource leave those fields at zero, so this overload does nothing for them.
+constexpr void DescribeQueriedTexture(GraphicsResourceQueryResult& result,
+                                      const TextureDesc& desc) noexcept
+{
+    result.textureMipLevels = desc.mipLevels;
+    result.textureArrayLayers = desc.arrayLayers;
+    result.textureUsage = desc.usage;
+}
+
+template <typename DescT>
+constexpr void DescribeQueriedTexture(GraphicsResourceQueryResult&, const DescT&) noexcept
+{
 }
 
 struct BufferDesc

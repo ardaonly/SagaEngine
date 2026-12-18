@@ -347,6 +347,7 @@ void WriteFrameConstants(Impl& impl,
                            setup.hdr ? 1.0f : 0.0f, 0.0f);
 
     WriteLocalLights(*frame, lighting, camera.position, impl.currentFrameDiagnostics);
+    frame->lightCounts.y = EnvironmentMipCount(impl);
 
     Diligent::MapHelper<GpuFrameConstants> mapped(
         ctx, impl.frameCB, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD);
@@ -480,57 +481,6 @@ void WriteBonePalette(Impl& impl, Diligent::IDeviceContext* ctx,
 }
 
 // ─── Render targets ──────────────────────────────────────────────────
-
-bool EnsureShadowMap(Impl& impl, std::uint32_t resolution)
-{
-    using namespace Diligent;
-    auto& shadow = impl.shadow;
-    if (shadow.texture && shadow.width == resolution && shadow.height == resolution)
-        return true;
-
-    auto& diag = impl.currentFrameDiagnostics;
-    if (shadow.texture)
-    {
-        ++shadow.recreationCount;
-        ++diag.shadowResourceRecreationCount;
-        shadow.dsv.Release();
-        shadow.srv.Release();
-        shadow.texture.Release();
-    }
-
-    TextureDesc texDesc;
-    texDesc.Name      = "DirectionalShadowMap";
-    texDesc.Type      = RESOURCE_DIM_TEX_2D;
-    texDesc.Width     = resolution;
-    texDesc.Height    = resolution;
-    texDesc.MipLevels = 1;
-    // A typed depth format: Vulkan barriers derive the image aspect from it.
-    texDesc.Format    = TEX_FORMAT_D32_FLOAT;
-    texDesc.BindFlags = BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE;
-    texDesc.Usage     = USAGE_DEFAULT;
-    impl.runtime->Device()->CreateTexture(texDesc, nullptr, &shadow.texture);
-    if (!shadow.texture)
-    {
-        LOG_CAT_ERROR(Render, "Submit: failed to create directional shadow map");
-        return false;
-    }
-
-    shadow.dsv = shadow.texture->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
-    shadow.srv = shadow.texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
-    if (!shadow.dsv || !shadow.srv)
-    {
-        LOG_CAT_ERROR(Render, "Submit: failed to create directional shadow views");
-        shadow = {};
-        return false;
-    }
-
-    shadow.width  = resolution;
-    shadow.height = resolution;
-    shadow.format = TEX_FORMAT_D32_FLOAT;
-    ++shadow.creationCount;
-    ++diag.shadowResourceCreationCount;
-    return true;
-}
 
 bool EnsureHdrTarget(Impl& impl, std::uint32_t width, std::uint32_t height)
 {
@@ -772,6 +722,7 @@ void DrawSceneRecords(Impl& impl,
                                                        : impl.shadowFallback.srv.RawPtr();
             vars->shadow->Set(shadowView ? shadowView : white);
         }
+        BindEnvironment(impl, *vars);
 
         if (pipeline->pso.RawPtr() != lastPso)
         {
@@ -939,6 +890,9 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         }
     }
 
+    // Drawn first: the cube passes leave no render target bound.
+    if (PrepareEnvironment(impl, env, lighting) || !target.hdr)
+        BindBackBuffer(impl, ctx);
     WriteFrameConstants(impl, ctx, camera, lighting, env, setup);
     if (!impl.shadow.srv)
         (void)EnsureShadowFallback(impl, ctx);

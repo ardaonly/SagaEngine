@@ -17,12 +17,11 @@ namespace SagaEngine::Graphics::Backends::Diligent
 
 /// Native textures are either sampled RGBA8 images with data, or render pass
 /// targets (color, optionally sampled, or depth) that start without data.
+/// IsValidTextureUsage sets the shapes a target may have.
 [[nodiscard]] constexpr bool IsValidTextureDesc(
     const TextureDesc& desc) noexcept
 {
-    if (desc.width == 0u || desc.height == 0u || desc.depth != 1u ||
-        desc.mipLevels != 1u || desc.arrayLayers != 1u ||
-        desc.dimension != TextureDimension::Texture2D)
+    if (desc.width == 0u || desc.height == 0u)
     {
         return false;
     }
@@ -35,7 +34,9 @@ namespace SagaEngine::Graphics::Backends::Diligent
                (static_cast<std::uint16_t>(desc.usage) &
                 ~static_cast<std::uint16_t>(kAllowed)) == 0u;
     }
-    return (desc.format == ResourceFormat::Rgba8Unorm ||
+    return desc.depth == 1u && desc.mipLevels == 1u && desc.arrayLayers == 1u &&
+           desc.dimension == TextureDimension::Texture2D &&
+           (desc.format == ResourceFormat::Rgba8Unorm ||
             desc.format == ResourceFormat::Rgba8UnormSrgb) &&
            desc.usage == TextureUsageFlags::Sampled;
 }

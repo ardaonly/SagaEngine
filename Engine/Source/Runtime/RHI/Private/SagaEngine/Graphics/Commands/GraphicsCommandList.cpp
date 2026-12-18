@@ -44,7 +44,10 @@ bool GraphicsCommandList::BeginRenderPass(const GraphicsRenderPassDesc& desc)
     }
     for (std::uint32_t i = 0; i < desc.colorCount; ++i)
     {
-        if (!desc.colors[i].target.IsValid())
+        const auto& color = desc.colors[i];
+        if (!color.target.IsValid() ||
+            (IsSwapchainTexture(color.target) &&
+             (color.mipLevel != 0u || color.arrayLayer != 0u)))
         {
             return Reject(GraphicsCommandError::InvalidRenderPass);
         }
@@ -296,6 +299,24 @@ bool GraphicsCommandList::EndTimingScope()
     return true;
 }
 
+bool GraphicsCommandList::GenerateMips(TextureHandle texture)
+{
+    if (!RequireOpen())
+    {
+        return false;
+    }
+    if (m_passOpen)
+    {
+        return Reject(GraphicsCommandError::MipGenerationInRenderPass);
+    }
+    if (!texture.IsValid() || IsSwapchainTexture(texture))
+    {
+        return Reject(GraphicsCommandError::InvalidHandle);
+    }
+    m_commands.emplace_back(GenerateMipsCommand{texture});
+    return true;
+}
+
 bool GraphicsCommandList::Close()
 {
     if (!RequireOpen())
@@ -414,6 +435,32 @@ namespace
     return IsLiveResource(backend, GraphicsResourceKind::Texture, target);
 }
 
+[[nodiscard]] bool HasSubresource(
+    const IGraphicsBackend& backend,
+    const GraphicsColorAttachment& color)
+{
+    const auto query =
+        backend.QueryResource(GraphicsResourceKind::Texture, color.target);
+    return color.mipLevel < query.textureMipLevels &&
+           color.arrayLayer < query.textureArrayLayers;
+}
+
+[[nodiscard]] GraphicsSubmitFailure CheckMipGeneration(
+    const IGraphicsBackend& backend,
+    TextureHandle texture)
+{
+    const auto query = backend.QueryResource(GraphicsResourceKind::Texture, texture);
+    if (!query.valid || !query.live)
+    {
+        return GraphicsSubmitFailure::UnknownResource;
+    }
+    const bool filled = HasFlag(query.textureUsage, TextureUsageFlags::RenderTarget) &&
+                        HasFlag(query.textureUsage, TextureUsageFlags::Sampled);
+    return filled && query.textureMipLevels > 1u
+               ? GraphicsSubmitFailure::None
+               : GraphicsSubmitFailure::CannotGenerateMips;
+}
+
 /// Follows which inline constants are set and which the bound binding set's
 /// layout declares, so each draw can be checked against its layout.
 class InlineConstantTracker
@@ -514,9 +561,15 @@ GraphicsSubmitFailure ValidateCommandListResources(
     {
         for (std::uint32_t i = 0; i < pass.colorCount; ++i)
         {
-            if (!IsLiveTarget(backend, pass.colors[i].target))
+            const auto& color = pass.colors[i];
+            if (!IsLiveTarget(backend, color.target))
             {
                 return GraphicsSubmitFailure::UnknownResource;
+            }
+            if (!IsSwapchainTexture(color.target) &&
+                !HasSubresource(backend, color))
+            {
+                return GraphicsSubmitFailure::InvalidRenderTarget;
             }
         }
         if (pass.depth.target.IsValid() &&
@@ -579,6 +632,10 @@ GraphicsSubmitFailure ValidateCommandListResources(
                     {
                         failure = GraphicsSubmitFailure::ConstantsMismatch;
                     }
+                }
+                else if constexpr (std::is_same_v<T, GenerateMipsCommand>)
+                {
+                    failure = CheckMipGeneration(backend, cmd.texture);
                 }
             },
             command);

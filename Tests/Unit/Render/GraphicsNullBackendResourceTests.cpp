@@ -757,12 +757,66 @@ TEST(GraphicsNullBackendResources, RejectsRenderTargetsThatDoNotFit)
                          Graphics::TextureUsageFlags::Sampled;
     EXPECT_FALSE(backend.CreateTexture(sampledDepth).IsValid());
 
-    auto mippedTarget = MakeTextureDesc();
-    mippedTarget.mipLevels = 2u;
-    mippedTarget.usage = Graphics::TextureUsageFlags::RenderTarget;
-    EXPECT_FALSE(backend.CreateTexture(mippedTarget).IsValid());
+    // A 4x4 image has three mips: 4, 2 and 1.
+    auto pastTheMipChain = MakeTextureDesc();
+    pastTheMipChain.mipLevels = 4u;
+    pastTheMipChain.usage = Graphics::TextureUsageFlags::RenderTarget;
+    EXPECT_FALSE(backend.CreateTexture(pastTheMipChain).IsValid());
     EXPECT_EQ(backend.GetLastResourceFailure(),
               Graphics::GraphicsResourceFailure::InvalidTextureDesc);
+
+    auto mippedDepth = MakeTextureDesc();
+    mippedDepth.format = Graphics::ResourceFormat::Depth32Float;
+    mippedDepth.mipLevels = 2u;
+    mippedDepth.usage = Graphics::TextureUsageFlags::DepthStencil;
+    EXPECT_FALSE(backend.CreateTexture(mippedDepth).IsValid());
+
+    auto layeredImage = MakeTextureDesc();
+    layeredImage.arrayLayers = 2u;
+    layeredImage.usage = Graphics::TextureUsageFlags::RenderTarget;
+    EXPECT_FALSE(backend.CreateTexture(layeredImage).IsValid());
+
+    auto cube = MakeTextureDesc();
+    cube.dimension = Graphics::TextureDimension::Cube;
+    cube.arrayLayers = 6u;
+    cube.usage = Graphics::TextureUsageFlags::RenderTarget;
+    auto flatCube = cube;
+    flatCube.height = 2u;
+    EXPECT_FALSE(backend.CreateTexture(flatCube).IsValid());
+    auto fourFaces = cube;
+    fourFaces.arrayLayers = 4u;
+    EXPECT_FALSE(backend.CreateTexture(fourFaces).IsValid());
+    auto depthCube = cube;
+    depthCube.format = Graphics::ResourceFormat::Depth32Float;
+    depthCube.usage = Graphics::TextureUsageFlags::DepthStencil;
+    EXPECT_FALSE(backend.CreateTexture(depthCube).IsValid());
+}
+
+TEST(GraphicsNullBackendResources, ColorTargetsCanBeCubesWithMips)
+{
+    Graphics::NullGraphicsBackend backend;
+    ASSERT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+
+    auto mipped = MakeTextureDesc();
+    mipped.mipLevels = 3u;
+    mipped.usage = Graphics::TextureUsageFlags::RenderTarget |
+                   Graphics::TextureUsageFlags::Sampled;
+    const auto image = backend.CreateTexture(mipped);
+    ASSERT_TRUE(image.IsValid());
+    // 16 + 4 + 1 pixels of four bytes.
+    EXPECT_EQ(backend.GetResourceMemoryReport().totalLiveBytes, 84u);
+
+    auto cubeDesc = mipped;
+    cubeDesc.dimension = Graphics::TextureDimension::Cube;
+    cubeDesc.arrayLayers = 6u;
+    const auto cube = backend.CreateTexture(cubeDesc);
+    ASSERT_TRUE(cube.IsValid());
+    EXPECT_EQ(backend.GetResourceMemoryReport().totalLiveBytes, 84u * 7u);
+
+    const auto query = backend.QueryResource(Graphics::GraphicsResourceKind::Texture, cube);
+    EXPECT_EQ(query.textureMipLevels, 3u);
+    EXPECT_EQ(query.textureArrayLayers, 6u);
+    EXPECT_EQ(query.textureUsage, cubeDesc.usage);
 }
 
 TEST(GraphicsNullBackendResources, RenderTargetsStartWithoutData)

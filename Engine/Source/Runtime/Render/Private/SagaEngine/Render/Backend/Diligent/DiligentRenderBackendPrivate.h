@@ -108,6 +108,8 @@ struct SceneBindingVariables
     Diligent::IShaderResourceVariable* mra      = nullptr;
     Diligent::IShaderResourceVariable* emissive = nullptr;
     Diligent::IShaderResourceVariable* shadow   = nullptr;
+    Diligent::IShaderResourceVariable* envSpecular   = nullptr;
+    Diligent::IShaderResourceVariable* envIrradiance = nullptr;
 };
 
 struct MaterialGPU
@@ -214,6 +216,57 @@ struct ToneMapResources
     std::vector<Pipeline> pipelines;
     Gfx::BindingSetHandle bindingSet{};
     Gfx::TextureHandle boundScene{};
+};
+
+/// Mirrors cbuffer SagaConstants2 of the environment map passes.
+struct EnvironmentConstants
+{
+    GpuFloat4 zenith{};
+    GpuFloat4 horizon{};
+    GpuFloat4 ground{};
+    GpuFloat4 toSun{}; ///< w: 1 when there is a sun
+    GpuFloat4 sun{};   ///< colour times intensity
+    GpuFloat4 fog{};   ///< w: strength of the horizon fog
+    GpuFloat4 pass{};  ///< face, roughness, source size, source mips
+};
+
+/// The sky as cube maps for image based lighting, made on the graphics
+/// adapter: `sky` as drawn, `specular` filtered for one roughness per mip
+/// and `irradiance` for diffuse light. They are made again only when the
+/// sky, the sun, the fog or the size changes.
+struct EnvironmentResources
+{
+    Gfx::ShaderHandle vertexShader{};
+    Gfx::ShaderHandle skyShader{};
+    Gfx::ShaderHandle prefilterShader{};
+    Gfx::ShaderHandle irradianceShader{};
+    Gfx::BindingLayoutHandle skyLayout{};
+    Gfx::BindingLayoutHandle filterLayout{};
+    Gfx::PipelineHandle skyPipeline{};
+    Gfx::PipelineHandle prefilterPipeline{};
+    Gfx::PipelineHandle irradiancePipeline{};
+    Gfx::SamplerHandle sampler{};
+    Gfx::BindingSetHandle skyInputs{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    Gfx::TextureHandle sky{};
+    Gfx::TextureHandle specular{};
+    Gfx::TextureHandle irradiance{};
+    Gfx::BindingSetHandle filterInputs{};
+    Diligent::ITextureView* specularSrv = nullptr;
+    Diligent::ITextureView* irradianceSrv = nullptr;
+    std::uint32_t size = 0;
+    std::uint32_t specularMips = 0;
+    /// The sky the maps hold; `filled` is false until they hold one.
+    EnvironmentConstants source{};
+    bool filled = false;
+    /// True when this frame's scene reads the maps.
+    bool active = false;
+
+    /// Black 1x1 cube bound in place of both maps when there are none.
+    Gfx::TextureHandle fallback{};
+    Diligent::ITextureView* fallbackSrv = nullptr;
 };
 
 /// Graphics adapter objects of SMAA edge smoothing. Everything is made the
@@ -330,6 +383,7 @@ struct DiligentBackendState
     RG::RenderGraphFrameExecutor graphExecutor;
     ToneMapResources toneMap{};
     SmaaResources smaa{};
+    EnvironmentResources environment{};
     DebugDrawPass debugPass;
 
     Diligent::RefCntAutoPtr<Diligent::IBuffer> frameCB;
@@ -412,6 +466,10 @@ private:
 
 // ─── Shared helpers (DiligentRenderBackendResources.cpp) ───────────────
 
+/// Makes the directional shadow map `resolution` texels square, replacing
+/// one of another size.
+[[nodiscard]] bool EnsureShadowMap(DiligentBackendState& impl, std::uint32_t resolution);
+
 /// Creates the 1x1 depth map, cleared to the far plane, that stands in for
 /// the shadow map when none exists. Safe to call every frame.
 [[nodiscard]] bool EnsureShadowFallback(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
@@ -460,5 +518,28 @@ void AddSmaaPasses(DiligentBackendState& impl, const SmaaFrame& frame);
 
 /// Destroys every SMAA object on the graphics adapter.
 void DestroySmaaResources(DiligentBackendState& impl) noexcept;
+
+// ─── Sky environment maps (DiligentEnvironmentMap.cpp) ─────────────────
+
+/// Makes the environment maps match this view's sky, when the view draws a
+/// sky and the quality has reflections on; draws them again only after a
+/// change. Leaves the context's render targets unbound. Returns whether the
+/// scene reads the maps this frame.
+bool PrepareEnvironment(DiligentBackendState& impl,
+                        const Scene::RenderEnvironmentData& env,
+                        const Scene::RenderLightingData& lighting);
+
+/// Mip count of the specular map the scene reads this frame, 0 for none.
+[[nodiscard]] float EnvironmentMipCount(const DiligentBackendState& impl) noexcept;
+
+/// Points a scene binding's environment variables at the maps, or at the
+/// black fallback when there are none.
+void BindEnvironment(const DiligentBackendState& impl, const SceneBindingVariables& vars);
+
+/// Destroys the maps; with `everything`, the shaders and pipelines too.
+void DestroyEnvironmentResources(DiligentBackendState& impl, bool everything) noexcept;
+
+/// HLSL of the sky functions the scene and environment shaders share.
+[[nodiscard]] const char* SkyFunctionsShaderSource() noexcept;
 
 } // namespace SagaEngine::Render::Backend

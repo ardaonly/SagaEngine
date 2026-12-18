@@ -194,12 +194,7 @@ struct DiligentNativeResourceOwner::Impl
         Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
     };
 
-    struct TexturePayload
-    {
-        Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
-        Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
-        Gfx::TextureDesc desc{};
-    };
+    using TexturePayload = DiligentNativeTexture;
 
     struct SamplerPayload
     {
@@ -351,6 +346,13 @@ struct DiligentNativeResourceOwner::Impl
             }
         }
         return nullptr;
+    }
+
+    [[nodiscard]] const TexturePayload& TextureFor(DiligentNativeTextureToken token) const noexcept
+    {
+        static const TexturePayload kNone{};
+        const auto* slot = FindAny(textures, token);
+        return slot && token.kind == DiligentNativeResourceKind::Texture ? slot->payload : kNone;
     }
 
     template <typename SlotT, typename HandleT>
@@ -570,7 +572,7 @@ std::uint64_t DiligentNativeResourceOwner::CreateTextureForToken(
     const auto serial = m_Impl->nextSerial++;
     m_Impl->textures.push_back(
         {token, {}, serial, serial, 0u, 0u, native.bytes, desc.debugName,
-         true, false, {std::move(native.texture), std::move(native.srv), desc}});
+         true, false, std::move(native)});
     return serial;
 }
 
@@ -1169,23 +1171,19 @@ Diligent::IBuffer* DiligentNativeResourceOwner::ResolveBuffer(
 Diligent::ITexture* DiligentNativeResourceOwner::ResolveTexture(
     DiligentNativeTextureToken token) const noexcept
 {
-    if (token.kind != DiligentNativeResourceKind::Texture)
-    {
-        return nullptr;
-    }
-    const auto* slot = m_Impl->FindAny(m_Impl->textures, token);
-    return slot ? slot->payload.texture.RawPtr() : nullptr;
+    return m_Impl->TextureFor(token).texture.RawPtr();
 }
 
 Diligent::ITextureView* DiligentNativeResourceOwner::ResolveTextureSrv(
     DiligentNativeTextureToken token) const noexcept
 {
-    if (token.kind != DiligentNativeResourceKind::Texture)
-    {
-        return nullptr;
-    }
-    const auto* slot = m_Impl->FindAny(m_Impl->textures, token);
-    return slot ? slot->payload.srv.RawPtr() : nullptr;
+    return m_Impl->TextureFor(token).srv.RawPtr();
+}
+
+Diligent::ITextureView* DiligentNativeResourceOwner::ResolveTextureTarget(
+    DiligentNativeTextureToken token, std::uint32_t mip, std::uint32_t layer) const noexcept
+{
+    return m_Impl->TextureFor(token).TargetView(mip, layer);
 }
 
 Diligent::ISampler* DiligentNativeResourceOwner::ResolveSampler(
