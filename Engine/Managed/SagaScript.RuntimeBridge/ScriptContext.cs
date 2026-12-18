@@ -353,6 +353,50 @@ public sealed class GameObject
 
     public bool IsValid => Handle != 0 && Host?.MatchesEntity(Handle, 0) == true;
 
+    private Dictionary<(Type, Type?, HierarchyQueryFlags), EntityQuery>? hierarchyQueries;
+
+    /// <summary>Searches all descendants. Set includeSelf to also check this object.</summary>
+    public EntityQuery QueryInChildren<T>(bool includeSelf = false) where T : IQueryTerm =>
+        RefreshHierarchy(typeof(T), null, includeSelf, HierarchyQueryFlags.None);
+
+    /// <summary>Searches the same hierarchy for objects matching both terms.</summary>
+    public EntityQuery QueryInChildren<T, TComponent>(bool includeSelf = false)
+        where T : IQueryTerm where TComponent : struct, IScriptComponent =>
+        RefreshHierarchy(typeof(T), typeof(TComponent), includeSelf, HierarchyQueryFlags.None);
+
+    /// <summary>Matching ancestors from the closest parent to the root. Optionally start with this object.</summary>
+    public EntityQuery QueryInParents<T>(bool includeSelf = false) where T : IQueryTerm =>
+        RefreshHierarchy(typeof(T), null, includeSelf, HierarchyQueryFlags.Parents);
+
+    /// <summary>Ancestors matching both terms, nearest first.</summary>
+    public EntityQuery QueryInParents<T, TComponent>(bool includeSelf = false)
+        where T : IQueryTerm where TComponent : struct, IScriptComponent =>
+        RefreshHierarchy(typeof(T), typeof(TComponent), includeSelf, HierarchyQueryFlags.Parents);
+
+    /// <summary>The nearest matching ancestor, or an invalid object when none matches.</summary>
+    public GameObject FindInParents<T>(bool includeSelf = false) where T : IQueryTerm =>
+        QueryInParents<T>(includeSelf).FirstOrInvalid;
+
+    /// <summary>The nearest ancestor matching both terms, or an invalid object.</summary>
+    public GameObject FindInParents<T, TComponent>(bool includeSelf = false)
+        where T : IQueryTerm where TComponent : struct, IScriptComponent =>
+        QueryInParents<T, TComponent>(includeSelf).FirstOrInvalid;
+
+    private EntityQuery RefreshHierarchy(Type first, Type? second, bool includeSelf, HierarchyQueryFlags flags)
+    {
+        if (Host is null || Handle <= 0) return new EntityQuery(null, first, second);
+        if (includeSelf) flags |= HierarchyQueryFlags.IncludeSelf;
+        hierarchyQueries ??= new();
+        var key = (first, second, flags);
+        if (!hierarchyQueries.TryGetValue(key, out var query))
+        {
+            query = new EntityQuery(Host, first, second);
+            hierarchyQueries.Add(key, query);
+        }
+        query.Refresh(Handle, flags);
+        return query;
+    }
+
     public bool Has<T>() where T : struct, IScriptComponent =>
         Handle != 0 && Host?.MatchesEntity(Handle, ComponentFilter.Mask(typeof(T))) == true;
 
@@ -833,7 +877,7 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, int, int> SetEntityVisible;
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, long, int*, int> GetEntityVisible;
     public delegate* unmanaged[Cdecl]<long, long, int> DestroyEntity;
-    public delegate* unmanaged[Cdecl]<long, byte*, int, long*, int, int*, int> QueryEntities;
+    public delegate* unmanaged[Cdecl]<long, byte*, int, long, int, long*, int, int*, int> QueryEntities;
     public delegate* unmanaged[Cdecl]<long, long*, int, float*, int> GetEntityPositions;
     public delegate* unmanaged[Cdecl]<long, long*, int, float*, int> SetEntityPositions;
     public delegate* unmanaged[Cdecl, SuppressGCTransition]<long, float*, float, long, long*, float*, int> Raycast;
@@ -875,7 +919,7 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, int, double, float*, int, int> ReplayPose;
 
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 14;
+    public const int CurrentVersion = 16;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1341,14 +1385,15 @@ internal unsafe sealed class NativeScriptHost
         }
     }
 
-    public int QueryEntities(byte[]? classNameUtf8, int mask, Span<long> entities)
+    public int QueryEntities(byte[]? classNameUtf8, int mask, long root, HierarchyQueryFlags flags, Span<long> entities)
     {
         if (Callbacks.QueryEntities == null) return -1;
         var total = 0;
         fixed (byte* name = classNameUtf8)
         fixed (long* buffer = entities)
         {
-            return Callbacks.QueryEntities(ContextHandle, name, mask, buffer, entities.Length, &total) ==
+            return Callbacks.QueryEntities(ContextHandle, name, mask, root, (int)flags,
+                buffer, entities.Length, &total) ==
                 NativeCallbackStatus.Ok ? total : -1;
         }
     }

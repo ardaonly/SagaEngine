@@ -144,6 +144,10 @@ public:
     [[nodiscard]] ScriptEntityPositionResult GetWorldPosition(ScriptEntityHandle entity) const override;
     [[nodiscard]] bool HasComponents(ScriptEntityHandle entity, int mask) const override;
     [[nodiscard]] std::vector<ScriptEntityHandle> QueryComponents(int mask) const override;
+    [[nodiscard]] std::vector<ScriptEntityHandle> QueryInChildren(
+        ScriptEntityHandle root, int mask, bool includeSelf) const override;
+    [[nodiscard]] std::vector<ScriptEntityHandle> QueryInParents(
+        ScriptEntityHandle origin, int mask, bool includeSelf) const override;
 
     /// Called after each entity a script creates, with its handle.
     void SetEntityCreatedListener(std::function<void(ScriptEntityHandle)> listener)
@@ -258,6 +262,10 @@ public:
     [[nodiscard]] ScriptLightResult GetLight(ScriptEntityHandle entity) const override;
 
 private:
+    [[nodiscard]] std::vector<ScriptEntityHandle> CollectScriptQuery(
+        const ECS::Query& query, bool nearestFirst = false) const;
+    [[nodiscard]] std::vector<ScriptEntityHandle> ScriptHandles(
+        std::span<const ECS::EntityHandle> rows, bool nearestFirst = false) const;
     struct EntityBinding
     {
         ECS::EntityHandle ecs;

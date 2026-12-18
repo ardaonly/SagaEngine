@@ -447,6 +447,10 @@ public:
     { return GetPosition(entity); }
     [[nodiscard]] virtual bool HasComponents(ScriptEntityHandle, int) const { return false; }
     [[nodiscard]] virtual std::vector<ScriptEntityHandle> QueryComponents(int) const { return {}; }
+    [[nodiscard]] virtual std::vector<ScriptEntityHandle> QueryInChildren(
+        ScriptEntityHandle, int, bool) const { return {}; }
+    [[nodiscard]] virtual std::vector<ScriptEntityHandle> QueryInParents(
+        ScriptEntityHandle, int, bool) const { return {}; }
 
     // Physics. Each fails for an entity without a simulated body.
     [[nodiscard]] virtual ScriptHostOperationResult SetPhysicsVector(

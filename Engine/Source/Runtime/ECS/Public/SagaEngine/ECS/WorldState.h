@@ -387,6 +387,7 @@ private:
     // ─── Entity storage ────────────────────────────────────────────────────────
 
     [[nodiscard]] std::vector<EntityHandle> QueryRegistered(std::initializer_list<ComponentTypeId> types) const;
+    [[nodiscard]] std::vector<EntityId> SubtreeIds(EntityHandle root, bool includeSelf) const;
     bool ChangeParent(EntityHandle child, EntityId parent, ReparentMode mode);
     void Unlink(EntityId child);
     Math::Transform LocalOrIdentity(EntityId id) const;
@@ -426,6 +427,7 @@ private:
     // ─── Component storage ─────────────────────────────────────────────────────
 
     std::unordered_map<ComponentTypeId, ComponentBlock> m_blocks; ///< One block per type.
+    uint64_t m_hierarchyRevision{};
 
     // ─── Helpers ───────────────────────────────────────────────────────────────
 
@@ -475,7 +477,7 @@ const T* WorldState::GetComponent(EntityId id) const noexcept
     const auto typeId = ComponentRegistry::Instance().TryGetId<T>();
     if (typeId == INVALID_COMPONENT_TYPE) return nullptr;
     const auto* block = GetBlock(typeId);
-    return block ? block->Find<T>(id) : nullptr;
+    return block ? block->template Find<T>(id) : nullptr;
 }
 
 template<typename T>

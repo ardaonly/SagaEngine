@@ -194,8 +194,9 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
                                   state.scriptId, state.activeInstanceToken};
             auto [inserted, _] = instances.emplace(instanceHandle, std::move(state));
             contextToInstance.emplace(contextHandle, instanceHandle);
-            instancesByClass[inserted->second.classId].push_back(
-                {instanceHandle, inserted->second.selfEntity});
+            auto& members = instancesByClass[inserted->second.classId];
+            members.ordered.push_back({instanceHandle, inserted->second.selfEntity});
+            ++members.countByEntity[inserted->second.selfEntity.value];
             activeIdentities.emplace(identity);
             if (options.statePort != nullptr)
                 options.statePort->OnInstanceActivated(StateContext(inserted->second));

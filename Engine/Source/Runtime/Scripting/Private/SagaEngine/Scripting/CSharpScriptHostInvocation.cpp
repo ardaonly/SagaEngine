@@ -46,9 +46,13 @@ namespace SagaEngine::Scripting
             if (auto byClass = instancesByClass.find(instanceIterator->second.classId);
                 byClass != instancesByClass.end())
             {
-                std::erase_if(byClass->second, [&](const ClassMember& member)
+                auto& members = byClass->second;
+                std::erase_if(members.ordered, [&](const ClassMember& member)
                               { return member.instance == instanceIterator->first; });
-                if (byClass->second.empty()) instancesByClass.erase(byClass);
+                auto count = members.countByEntity.find(instanceIterator->second.selfEntity.value);
+                if (count != members.countByEntity.end() && --count->second == 0)
+                    members.countByEntity.erase(count);
+                if (members.ordered.empty()) instancesByClass.erase(byClass);
             }
             instances.erase(instanceIterator);
         }

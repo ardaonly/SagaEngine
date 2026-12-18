@@ -5,6 +5,8 @@ from .support.environment import *
 from .support.blocks import *
 from .support.worker import *
 
+ARENA_UPDATE_GUARD = "if (!initialized || !float.IsFinite(deltaTime) || deltaTime < 0) return;"
+
 def test_project_forms_analyze_compile_and_project_blocks() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -126,7 +128,7 @@ def test_replay_worker_declares_ghost_and_rejects_dynamic_targets() -> None:
         shutil.copytree(ARENA_RUSH_ROOT, project, ignore=shutil.ignore_patterns("Build"))
         script = project / "Scripts/ArenaRushGameMode.cs"
         source = script.read_text(encoding="utf-8")
-        anchor = 'if (Context.Input.IsPressed("Resume")) Resume();'
+        anchor = ARENA_UPDATE_GUARD
         assert anchor in source
         for name, target in (("static", '"Ghost"'), ("dynamic", "deltaTime.ToString()")):
             call = ("if (!Replay.HasRecording) Replay.StartRecording(); "
@@ -157,7 +159,7 @@ def test_screen_keys_use_typed_state_and_reject_dynamic_targets() -> None:
         shutil.copytree(ARENA_RUSH_ROOT, project, ignore=shutil.ignore_patterns("Build"))
         script = project / "Scripts/ArenaRushGameMode.cs"
         source = script.read_text(encoding="utf-8")
-        anchor = 'if (Context.Input.IsPressed("Resume")) Resume();'
+        anchor = ARENA_UPDATE_GUARD
         assert anchor in source
         for name, call in (
             ("typed", 'Context.Screen.Flag(value: true, key: "ui.ready");'),
@@ -196,7 +198,7 @@ def test_worker_grants_profile_management_to_the_settings_caller() -> None:
         shutil.copytree(ARENA_RUSH_ROOT, project, ignore=shutil.ignore_patterns("Build"))
         script = project / "Scripts/ArenaRushGameMode.cs"
         source = script.read_text(encoding="utf-8")
-        anchor = 'if (Context.Input.IsPressed("Resume")) Resume();'
+        anchor = ARENA_UPDATE_GUARD
         assert anchor in source
         script.write_text(source.replace(anchor, anchor + """
         var name = Context.Input.ActiveProfile();
@@ -248,7 +250,9 @@ def test_arena_rush_worker_aggregates_contract_only_surfaces() -> None:
         assert {"operation": "Held", "valueType": "Bool", "key": "Sprint"} in game["inputAccesses"]
         assert {(access["operation"], access["key"]) for access in game["inputAccesses"]
                 if access["operation"].endswith("Context")} == {
-            ("PushContext", "Pause"), ("PopContext", "Pause")}
+            (operation, key) for operation in ("PushContext", "PopContext")
+            for key in ("Menu", "Pause", "Results")}
+        assert not any(access["key"] == "Resume" for access in game["inputAccesses"])
         projection = json.loads(artifacts["scripts.block-projection"])
         assert projection["schemaVersion"] == 2
         assert projection["controlledEdits"] is True
@@ -533,6 +537,18 @@ public sealed class DoorUser : SagaBehavior
 {
     public override void OnStart() => World.Find("Door").RequestUse();
 }
+public sealed class ParentDoor : SagaBehavior
+{
+    public override void OnStart() { _ = Self.FindInParents<DoorController>(); }
+}
+public sealed class ParentLights : SagaBehavior
+{
+    public override void OnStart() { _ = Self.QueryInParents<TransformComponent, LocalLightComponent>(); }
+}
+public sealed class ChildDoors : SagaBehavior
+{
+    public override void OnStart() { _ = Self.QueryInChildren<DoorController, TransformComponent>(); }
+}
 public sealed class LightCheck : SagaBehavior
 {
     public override void OnStart() { _ = Self.Has<LocalLightComponent>(); }
@@ -560,7 +576,7 @@ public sealed class TintedObjects : SagaSystem
         assert user["entityIds"] == ["Door"]
         assert user["capabilities"] == [
             "Gameplay.Interaction.Request", "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity"]
-        for name in ("TintedObjects", "LightCheck"):
+        for name in ("TintedObjects", "LightCheck", "ChildDoors", "ParentDoor", "ParentLights"):
             assert behaviors["StarterArena." + name]["capabilities"] == [
                 "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity"]
         assert behaviors["StarterArena.DoorController"]["capabilities"] == [

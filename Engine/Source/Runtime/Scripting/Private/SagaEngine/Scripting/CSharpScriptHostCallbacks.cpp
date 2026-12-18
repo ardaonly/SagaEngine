@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <unordered_set>
 #include <nlohmann/json.hpp>
 
 namespace SagaEngine::Scripting
@@ -620,36 +621,64 @@ NativeCallbackStatus CSharpScriptHost::Impl::GetParentFromManaged(
 }
 
 NativeCallbackStatus CSharpScriptHost::Impl::QueryEntitiesFromManaged(
-    std::int64_t contextHandle, const char* classId, int mask, std::int64_t* entities,
-    int capacity, int* total)
+    std::int64_t contextHandle, const char* classId, int mask, std::int64_t root, int flags,
+    std::int64_t* entities, int capacity, int* total)
 {
-    if ((!classId && !mask) || (mask & ~ScriptAllComponents) || !total || capacity < 0 ||
+    // Matches HierarchyQueryFlags in LowLevel.cs.
+    constexpr int includeSelf = 1;
+    constexpr int parents = 2;
+    if (root < 0 || (flags & ~(includeSelf | parents)) || (!root && flags) ||
+        (!classId && !mask) || (mask & ~ScriptAllComponents) || !total || capacity < 0 ||
         (!entities && capacity > 0))
         return NativeCallbackStatus::InvalidArgument;
     *total = 0;
     auto* state = FindInstanceByContext(contextHandle);
     if (!state) return NativeCallbackStatus::InvalidArgument;
-    if (!RequireCapability(*state, kCapabilityEntityLookup, "World.Query"))
+    const auto* operation = !root ? "World.Query" :
+        (flags & parents) ? "GameObject.QueryInParents" : "GameObject.QueryInChildren";
+    if (!RequireCapability(*state, kCapabilityEntityLookup, operation))
         return NativeCallbackStatus::CapabilityDenied;
-    if (!RequireWorld(*state, "World.Query")) return NativeCallbackStatus::WorldUnavailable;
+    if (!RequireWorld(*state, operation)) return NativeCallbackStatus::WorldUnavailable;
 
     const auto emit = [&](ScriptEntityHandle entity) {
         if (*total < capacity) entities[*total] = static_cast<std::int64_t>(entity.value);
         ++*total;
     };
-    if (!classId)
+    const auto byClass = classId ? instancesByClass.find(classId) : instancesByClass.end();
+    if (classId && byClass == instancesByClass.end()) return NativeCallbackStatus::Ok;
+
+    std::unordered_set<std::uint64_t> scoped;
+    if (root)
+    {
+        const ScriptEntityHandle origin{static_cast<std::uint64_t>(root)};
+        if (flags & parents)
+        {
+            for (const auto entity : options.world->QueryInParents(origin, mask, (flags & includeSelf) != 0))
+                if (!classId || byClass->second.countByEntity.contains(entity.value)) emit(entity);
+            return NativeCallbackStatus::Ok;
+        }
+        const auto rows = options.world->QueryInChildren(origin, mask, (flags & includeSelf) != 0);
+        if (!classId)
+        {
+            for (const auto entity : rows) emit(entity);
+            return NativeCallbackStatus::Ok;
+        }
+        if (rows.empty()) return NativeCallbackStatus::Ok;
+        scoped.reserve(rows.size());
+        for (const auto entity : rows) scoped.insert(entity.value);
+    }
+    else if (!classId)
     {
         for (const auto entity : options.world->QueryComponents(mask)) emit(entity);
         return NativeCallbackStatus::Ok;
     }
 
-    const auto byClass = instancesByClass.find(classId);
-    if (byClass == instancesByClass.end()) return NativeCallbackStatus::Ok;
-    for (const auto& member : byClass->second)
+    for (const auto& member : byClass->second.ordered)
     {
         const auto entity = member.entity;
+        if (root && !scoped.contains(entity.value)) continue;
         if (!entity.value || !options.world->Exists(entity)) continue;
-        if (!mask || options.world->HasComponents(entity, mask)) emit(entity);
+        if (root || !mask || options.world->HasComponents(entity, mask)) emit(entity);
     }
     return NativeCallbackStatus::Ok;
 }
@@ -1601,9 +1630,11 @@ int CSharpScriptHost::Impl::GetWorldPositionCallback(
 }
 
 int CSharpScriptHost::Impl::QueryEntitiesCallback(std::int64_t contextHandle,
-    const char* classId, int mask, std::int64_t* entities, int capacity, int* total) noexcept
+    const char* classId, int mask, std::int64_t root, int flags,
+    std::int64_t* entities, int capacity, int* total) noexcept
 {
-    SAGA_CALLBACK_BODY(impl->QueryEntitiesFromManaged(contextHandle, classId, mask, entities, capacity, total))
+    SAGA_CALLBACK_BODY(impl->QueryEntitiesFromManaged(contextHandle, classId, mask, root, flags,
+                                                      entities, capacity, total))
 }
 
 int CSharpScriptHost::Impl::GetTouchingCallback(const std::int64_t contextHandle,

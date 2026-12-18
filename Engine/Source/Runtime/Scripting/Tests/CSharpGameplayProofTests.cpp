@@ -625,10 +625,19 @@ public sealed class Doors : SagaSystem
     {
         var door = World.Find("door");
         var attached = World.Query<Door, TransformComponent>();
+        var house = World.Find("house");
+        var inside = house.QueryInChildren<Door, TransformComponent>();
         if (Time.Frame == 1)
         {
             previous = door;
-            if (World.Query<Door>().Count != 1 || attached.Count != 1 ||
+            if (inside.Count != 1 || !inside[0].Is(door) ||
+                house.QueryInChildren<TransformComponent>().Count != 18 ||
+                house.QueryInChildren<TransformComponent>(includeSelf: true).Count != 19 ||
+                house.QueryInChildren<Door, LocalLightComponent>().Count != 0 ||
+                door.QueryInChildren<Door>(includeSelf: true).Count != 1 ||
+                World.Find("extra17").QueryInChildren<Door>(includeSelf: true).Count != 0 ||
+                World.Find("missing").QueryInChildren<TransformComponent>(true).Count != 0 ||
+                World.Query<Door>().Count != 1 || attached.Count != 1 ||
                 World.Query<TransformComponent, TintComponent>().Count != 20 ||
                 !door.Has<TransformComponent>() || door.Has<LocalLightComponent>() ||
                 !door.Parent.IsValid || door.Parent.Position.X != 10 ||
@@ -639,6 +648,8 @@ public sealed class Doors : SagaSystem
             if (door.WorldPosition.X == 14) Log.Info("Ecs:shared");
         }
         else if (!previous.IsValid && door.IsValid && !door.Parent.IsValid &&
+                 inside.Count == 0 && previous.QueryInChildren<TransformComponent>(true).Count == 0 &&
+                 house.QueryInChildren<TransformComponent>().Count == 17 &&
                  attached.Count == 0 && World.Query<Door>().Count == 0 &&
                  World.Query<TransformComponent>().Count == 20 && door.Position.X == 7)
         {
@@ -658,7 +669,11 @@ public sealed class Doors : SagaSystem
     const auto door = world.AddEntity("door", "Door");
     ASSERT_TRUE(world.SetParent(door, parent));
     ASSERT_TRUE(world.SetPosition(parent, {10, 0, 0}).Succeeded());
-    for (int i = 0; i < 18; ++i) world.AddEntity("extra" + std::to_string(i), "Extra");
+    for (int i = 0; i < 18; ++i)
+    {
+        const auto extra = world.AddEntity("extra" + std::to_string(i), "Extra");
+        if (i < 17) ASSERT_TRUE(world.SetParent(extra, parent));
+    }
     std::vector<ScriptLogEvent> logs;
     CSharpScriptHost host(HostOptions(world, logs));
     ScriptPackageValidationOptions validation;
@@ -687,6 +702,98 @@ public sealed class Doors : SagaSystem
     const auto second = service.UpdateInstances(batch, 0.1);
     ASSERT_TRUE(second.Succeeded()) << DescribeDiagnostics(second.diagnostics);
     EXPECT_TRUE(HasLog(logs, "Ecs:rebound"));
+}
+
+TEST(CSharpGameplayProofTests, AncestorQueriesKeepProximityAcrossBehaviorRemovalAndReparenting)
+{
+    const auto root = TempProjectRoot("saga_csharp_gameplay_parents_proof");
+    const auto source = R"csharp(
+namespace Game;
+using SagaEngine.Scripting;
+
+[SagaScriptId("script://gameplay/vehicle")]
+public sealed class Vehicle : SagaBehavior
+{
+    [BlockCallable, BlockCategory("Gameplay"), BlockName("Vehicle"), ServerOnly]
+    public void VehicleBlock() { }
+}
+
+[SagaScriptId("script://gameplay/seat")]
+public sealed class Seat : SagaBehavior
+{
+    [BlockCallable, BlockCategory("Gameplay"), BlockName("Seat"), ServerOnly]
+    [RequiresCapability("Gameplay.World.FindEntity")]
+    public void SeatBlock() { }
+
+    public override void OnUpdate(float dt)
+    {
+        var owner = Self.FindInParents<Vehicle, TransformComponent>();
+        var vehicles = Self.QueryInParents<Vehicle>();
+        var chain = Self.QueryInParents<TransformComponent>();
+        if (Self.FindInParents<Seat>().IsValid || !Self.FindInParents<Seat>(true).Is(Self)) return;
+        if (Time.Frame == 1 && chain.Count == 19 && vehicles.Count == 2 &&
+            owner.Is(World.Find("inner")) && owner.Behavior<Vehicle>() != null &&
+            vehicles[0].Is(owner) && vehicles[1].Is(World.Find("outer")) &&
+            chain[0].Is(owner) && chain[18].Is(vehicles[1]) &&
+            !Self.FindInParents<Vehicle, LocalLightComponent>().IsValid &&
+            !vehicles[1].FindInParents<TransformComponent>().IsValid &&
+            Self.QueryInChildren<TransformComponent>().Count == 0)
+            Log.Info("Parents:nearest");
+        if (Time.Frame == 2 && chain.Count == 19 && vehicles.Count == 1 &&
+            owner.Is(World.Find("outer")) && vehicles[0].Is(owner))
+            Log.Info("Parents:removed");
+        if (Time.Frame == 3 && chain.Count == 1 && vehicles.Count == 0 && !owner.IsValid)
+            Log.Info("Parents:moved");
+    }
+}
+)csharp";
+    ASSERT_TRUE(CompileProject(root, source, "ParentQueryGameplayProof"));
+    SetGrantedCapabilities(root, {"Gameplay.World.FindEntity"}, "script://gameplay/seat");
+    WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto outer = world.AddEntity("outer", "Outer");
+    auto parent = outer;
+    for (int i = 0; i < 17; ++i)
+    {
+        const auto part = world.AddEntity("part" + std::to_string(i), "Part");
+        ASSERT_TRUE(world.SetParent(part, parent));
+        parent = part;
+    }
+    const auto inner = world.AddEntity("inner", "Inner");
+    const auto seat = world.AddEntity("seat", "Seat");
+    ASSERT_TRUE(world.SetParent(inner, parent));
+    ASSERT_TRUE(world.SetParent(seat, inner));
+
+    std::vector<ScriptLogEvent> logs;
+    CSharpScriptHost host(HostOptions(world, logs));
+    ScriptPackageValidationOptions validation;
+    validation.expectedPackageDestination = "server";
+    ScriptLifecycleService service(host, {}, validation);
+    const auto load = service.LoadPackage(MakePackageRequest(root));
+    ASSERT_TRUE(load.Succeeded()) << DescribeDiagnostics(load.diagnostics);
+    const auto vehicle = [&](ScriptEntityHandle entity) {
+        return service.CreateInstance(MakeInstanceRequest(
+            load.package, "script://gameplay/vehicle", "Game.Vehicle", entity));
+    };
+    const auto first = vehicle(outer);
+    const auto second = vehicle(inner);
+    const auto observer = service.CreateInstance(MakeInstanceRequest(
+        load.package, "script://gameplay/seat", "Game.Seat", seat));
+    for (const auto* instance : {&first, &second, &observer})
+    {
+        ASSERT_TRUE(instance->Succeeded()) << DescribeDiagnostics(instance->diagnostics);
+        ASSERT_TRUE(service.StartInstance(instance->instance).Succeeded());
+    }
+    const std::vector<ScriptInstanceHandle> batch{observer.instance};
+    ASSERT_TRUE(service.UpdateInstances(batch, 0.1).Succeeded());
+    EXPECT_TRUE(HasLog(logs, "Parents:nearest"));
+    ASSERT_TRUE(service.DestroyInstance(second.instance).Succeeded());
+    ASSERT_TRUE(service.UpdateInstances(batch, 0.1).Succeeded());
+    EXPECT_TRUE(HasLog(logs, "Parents:removed"));
+    const auto other = world.AddEntity("other", "Other");
+    ASSERT_TRUE(world.SetParent(seat, other));
+    ASSERT_TRUE(service.UpdateInstances(batch, 0.1).Succeeded());
+    EXPECT_TRUE(HasLog(logs, "Parents:moved"));
 }
 
 TEST(CSharpGameplayProofTests, ClientBehaviorRequestsUseWithoutChangingTheReplica)

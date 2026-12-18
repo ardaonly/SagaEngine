@@ -7,6 +7,7 @@
 #include "SagaEngine/ECS/WorldState.h"
 
 #include <functional>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -36,6 +37,10 @@ private:
         bool operator==(const Stamp&) const = default;
     };
     uint64_t world_{};
+    uint64_t hierarchyRevision_{};
+    std::optional<EntityHandle> root_;
+    bool includeSelf_{};
+    bool parents_{};
     std::vector<Stamp> terms_;
     std::vector<EntityHandle> rows_;
 };
@@ -48,6 +53,10 @@ public:
     explicit Query(const WorldState* world);
     Query& WithComponent(ComponentTypeId type);
     Query& WithoutComponent(ComponentTypeId type);
+    /// Search all descendants. An invalid root always gives an empty result.
+    Query& InChildren(EntityHandle root, bool includeSelf = false);
+    /// Search up the live parent chain in nearest-first order.
+    Query& InParents(EntityHandle origin, bool includeSelf = false);
     Query& WithFilter(FilterFunc filter);
 
     template<typename T>
@@ -110,6 +119,7 @@ public:
 private:
     template<typename Row>
     QueryStats Scan(std::vector<Row>& result, QueryCache* cache = nullptr) const;
+    [[nodiscard]] std::vector<EntityId> HierarchyIds() const;
     [[nodiscard]] bool Matches(EntityHandle entity) const;
 
     const WorldState* m_world;
@@ -117,6 +127,9 @@ private:
     std::vector<ComponentTypeId> m_excluded;
     std::vector<std::pair<ComponentTypeId, ChangeCursor>> m_changes;
     FilterFunc m_filter;
+    std::optional<EntityHandle> m_root;
+    bool m_includeSelf{};
+    bool m_parents{};
 };
 
 } // namespace SagaEngine::ECS

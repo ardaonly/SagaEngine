@@ -30,7 +30,16 @@ internal static class ComponentFilter
     }
 }
 
-/// <summary>Live matches refreshed by World.Query. Position buffers are reused.</summary>
+// Matches QueryEntitiesFromManaged in the native host.
+[Flags]
+internal enum HierarchyQueryFlags
+{
+    None = 0,
+    IncludeSelf = 1,
+    Parents = 2
+}
+
+/// <summary>Live matches refreshed by world and hierarchy queries. Position buffers are reused.</summary>
 public sealed class EntityQuery
 {
     private const int InitialCapacity = 16;
@@ -85,19 +94,21 @@ public sealed class EntityQuery
 
     internal NativeScriptHost? Host => host;
 
-    internal void Refresh()
+    internal GameObject FirstOrInvalid => Count > 0 ? this[0] : GameObject.Invalid;
+
+    internal void Refresh(long? root = null, HierarchyQueryFlags flags = HierarchyQueryFlags.None)
     {
-        if (host is null)
+        if (host is null || root is <= 0)
         {
             Count = 0;
             return;
         }
 
-        var total = host.QueryEntities(behaviorClassUtf8, mask, entities);
+        var total = host.QueryEntities(behaviorClassUtf8, mask, root ?? 0, flags, entities);
         if (total > entities.Length)
         {
             entities = new long[Math.Max(total, entities.Length * 2)];
-            total = host.QueryEntities(behaviorClassUtf8, mask, entities);
+            total = host.QueryEntities(behaviorClassUtf8, mask, root ?? 0, flags, entities);
         }
 
         Count = Math.Clamp(total, 0, entities.Length);

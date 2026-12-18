@@ -217,30 +217,64 @@ bool WorldStateScriptWorld::HasComponents(ScriptEntityHandle entity, int mask) c
            (!(mask & ScriptLocalLight) || world_.HasComponent<LocalLightComponent>(*ecs));
 }
 
-std::vector<ScriptEntityHandle> WorldStateScriptWorld::QueryComponents(int mask) const
+static ECS::Query ComponentQuery(const ECS::WorldState& world, int mask)
 {
-    if (!mask || (mask & ~ScriptAllComponents)) return {};
-    ECS::Query query(&world_);
+    ECS::Query query(&world);
     if (mask & ScriptTransform) query.WithComponent(TransformComponent::kTypeId);
     if (mask & ScriptEntityState) query.WithComponent(EntityStateComponent::kTypeId);
     if (mask & ScriptTint) query.WithComponent(TintComponent::kTypeId);
     if (mask & ScriptDirectionalLight) query.WithComponent(DirectionalLightComponent::kTypeId);
     if (mask & ScriptLocalLight) query.WithComponent(LocalLightComponent::kTypeId);
 
+    return query;
+}
+
+std::vector<ScriptEntityHandle> WorldStateScriptWorld::QueryInChildren(
+    ScriptEntityHandle root, int mask, bool includeSelf) const
+{
+    const auto entity = EcsEntity(root);
+    if (!entity || (mask & ~ScriptAllComponents)) return {};
+    return CollectScriptQuery(ComponentQuery(world_, mask).InChildren(*entity, includeSelf));
+}
+
+std::vector<ScriptEntityHandle> WorldStateScriptWorld::QueryInParents(
+    ScriptEntityHandle origin, int mask, bool includeSelf) const
+{
+    const auto entity = EcsEntity(origin);
+    if (!entity || (mask & ~ScriptAllComponents)) return {};
+    return CollectScriptQuery(ComponentQuery(world_, mask).InParents(*entity, includeSelf), true);
+}
+
+std::vector<ScriptEntityHandle> WorldStateScriptWorld::QueryComponents(int mask) const
+{
+    if (!mask || (mask & ~ScriptAllComponents)) return {};
+    return CollectScriptQuery(ComponentQuery(world_, mask));
+}
+
+std::vector<ScriptEntityHandle> WorldStateScriptWorld::CollectScriptQuery(
+    const ECS::Query& query, bool nearestFirst) const
+{
     std::lock_guard lock(queryMutex_);
     if (query.Collect(queryCache_).cacheHit && queryResult_) return *queryResult_;
     queryResult_.reset();
+    queryResult_ = ScriptHandles(queryCache_.Rows(), nearestFirst);
+    return *queryResult_;
+}
+
+std::vector<ScriptEntityHandle> WorldStateScriptWorld::ScriptHandles(
+    std::span<const ECS::EntityHandle> rows, bool nearestFirst) const
+{
     std::vector<ScriptEntityHandle> result;
-    result.reserve(queryCache_.Rows().size());
-    for (const auto entity : queryCache_.Rows())
+    result.reserve(rows.size());
+    for (const auto entity : rows)
     {
         const auto it = byEcsId_.find(entity.id);
         if (it != byEcsId_.end() && EcsEntity(it->second) == entity) result.push_back(it->second);
     }
-    // native ids can be recycled but script handles stay in creation order
-    std::sort(result.begin(), result.end(), [](auto a, auto b) { return a.value < b.value; });
-    queryResult_ = std::move(result);
-    return *queryResult_;
+    // nearest parent can be created after the one above it
+    if (!nearestFirst)
+        std::sort(result.begin(), result.end(), [](auto a, auto b) { return a.value < b.value; });
+    return result;
 }
 
 ScriptEntityCreateResult WorldStateScriptWorld::CreateEntity(const std::string& name)
@@ -264,20 +298,25 @@ std::string WorldStateScriptWorld::FreeStableId(std::string base) const
 ScriptEntityCreateResult WorldStateScriptWorld::CloneEntity(const ScriptEntityHandle source)
 {
     if (Live(source) == nullptr) return InvalidEntity<ScriptEntityCreateResult>(source, "CloneEntity");
-    // The entity and its live descendants, each after its parent.
-    std::vector<ScriptEntityHandle> originals{source};
+    // keep the parent index so we don't search the whole scene for every copy
+    struct Source
+    {
+        ScriptEntityHandle entity;
+        std::size_t parentIndex;
+    };
+    std::vector<Source> originals{{source, 0}};
     for (std::size_t next = 0; next < originals.size(); ++next)
-        for (std::size_t index = 0; index < entities_.size(); ++index)
-        {
-            const ScriptEntityHandle child{index + 1};
-            if (Live(child) != nullptr && Parent(child).value == originals[next].value)
-                originals.push_back(child);
-        }
+    {
+        const auto ecs = entities_[originals[next].entity.value - 1].ecs;
+        for (const auto child : ScriptHandles(world_.Children(ecs)))
+            originals.push_back({child, next});
+    }
 
     std::vector<ScriptEntityHandle> copies;
     copies.reserve(originals.size());
-    for (const auto original : originals)
+    for (const auto& item : originals)
     {
+        const auto original = item.entity;
         const auto& binding = entities_[original.value - 1];
         auto id = FreeStableId(binding.stableId + "-copy-" + std::to_string(entities_.size() + 1));
         auto name = binding.name;  // AddEntity may move the bindings.
@@ -292,15 +331,12 @@ ScriptEntityCreateResult WorldStateScriptWorld::CloneEntity(const ScriptEntityHa
     // The copy sits next to the original; the children keep their places.
     for (std::size_t index = 0; index < copies.size(); ++index)
     {
-        auto parent = Parent(originals[index]);
-        if (index > 0)
-            for (std::size_t other = 0; other < index; ++other)
-                if (originals[other].value == parent.value) parent = copies[other];
+        const auto parent = index == 0 ? Parent(source) : copies[originals[index].parentIndex];
         if (parent.IsValid()) (void)SetParent(copies[index], parent);
     }
     if (entityCloned_)
         for (std::size_t index = 0; index < copies.size(); ++index)
-            entityCloned_(originals[index], copies[index]);
+            entityCloned_(originals[index].entity, copies[index]);
 
     ScriptEntityCreateResult result;
     result.entity = copies.front();

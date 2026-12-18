@@ -32,6 +32,146 @@ protected:
     }
 };
 
+TEST_F(TypedQueryTests, ScopesQueriesToLiveDescendantsWithoutReusingGlobalMembership)
+{
+    const auto house = world.CreateEntity();
+    const auto other = world.CreateEntity();
+    const auto door = world.CreateEntity();
+    const auto room = world.CreateEntity();
+    for (auto entity : {house, other, door, room}) ASSERT_TRUE(world.AddTag<EnemyTag>(entity));
+    ASSERT_TRUE(world.SetParent(door, room));
+    ASSERT_TRUE(world.SetParent(room, house));
+    Query doors(&world);
+    doors.WithTag<EnemyTag>();
+    QueryCache cache;
+    EXPECT_EQ(doors.Collect(cache).matched, 4u);
+    doors.InChildren(house);
+    EXPECT_EQ(doors.Collect(cache).candidates, 2u);
+    EXPECT_TRUE(doors.Collect(cache).cacheHit);
+    EXPECT_EQ(doors.InChildren(house, true).Collect(cache).matched, 3u);
+    EXPECT_EQ(doors.InChildren(other).Collect(cache).matched, 0u);
+    EXPECT_EQ(doors.InChildren(house).Collect(cache).matched, 2u);
+    EXPECT_EQ(doors.Handles(), (std::vector<EntityHandle>{door, room}));
+    ASSERT_TRUE(world.SetParent(room, other));
+    EXPECT_EQ(doors.Collect(cache).matched, 0u);
+    EXPECT_EQ(doors.InChildren(house, true).Execute(), std::vector<EntityId>{house.id});
+    WorldState foreign;
+    EXPECT_TRUE(doors.InChildren(foreign.CreateEntity(), true).Handles().empty());
+    world.DestroyEntity(house.id);
+    const auto replacement = world.CreateEntity();
+    ASSERT_TRUE(world.SetParent(room, replacement));
+    EXPECT_TRUE(doors.InChildren(house, true).Handles().empty());
+    EXPECT_TRUE(Query(&world).InChildren({}).Handles().empty());
+}
+
+TEST_F(TypedQueryTests, CachedBranchTracksPublishedHierarchyAndComponentChanges)
+{
+    const auto house = world.CreateEntity();
+    const auto door = world.CreateEntity();
+    ASSERT_TRUE(world.SetParent(door, house));
+    world.AddComponent<QueryPosition>(door, {1});
+    QueryCache cache;
+    Query query(&world);
+    query.InChildren(house).WithComponent<QueryPosition>().WithoutTag<SleepingTag>();
+    EXPECT_EQ(query.Collect(cache).matched, 1u);
+    const auto since = world.Changes();
+    ASSERT_TRUE(world.MarkModified<QueryPosition>(door));
+    EXPECT_TRUE(query.Collect(cache).cacheHit);
+    EXPECT_EQ(Query(&world).InChildren(house).ChangedSince<QueryPosition>(since).Collect(cache).matched, 1u);
+    ASSERT_TRUE(world.AddTag<SleepingTag>(door));
+    EXPECT_EQ(query.Collect(cache).matched, 0u);
+    ASSERT_TRUE(world.RemoveTag<SleepingTag>(door));
+    EXPECT_EQ(query.Collect(cache).matched, 1u);
+    const auto detach = [&](WorldState& draft) { return draft.ClearParent(draft.Resolve(door.id)); };
+    EXPECT_FALSE(world.TryUpdate([&](WorldState& draft) { EXPECT_TRUE(detach(draft)); return false; }));
+    EXPECT_TRUE(query.Collect(cache).cacheHit);
+    ASSERT_TRUE(world.TryUpdate(detach));
+    EXPECT_EQ(query.Collect(cache).matched, 0u);
+    ASSERT_TRUE(world.SetParent(door, house));
+    Query all(&world);
+    all.InChildren(house, true);
+    EXPECT_EQ(all.Collect(cache).matched, 2u);
+    EXPECT_TRUE(all.Collect(cache).cacheHit);
+    ASSERT_TRUE(world.DestroyEntity(door));
+    EXPECT_EQ(all.Collect(cache).matched, 1u);
+    ASSERT_TRUE(world.DestroyEntity(house));
+    EXPECT_EQ(all.Collect(cache).matched, 0u);
+}
+
+TEST_F(TypedQueryTests, ParentQueryIsNearestFirstAndSharesNoCachedChildren)
+{
+    const auto root = world.CreateEntity();
+    const auto middle = world.CreateEntity();
+    const auto seat = world.CreateEntity();
+    const auto child = world.CreateEntity();
+    ASSERT_TRUE(world.SetParent(middle, root));
+    ASSERT_TRUE(world.SetParent(seat, middle));
+    ASSERT_TRUE(world.SetParent(child, seat));
+    for (auto entity : {root, middle, seat, child}) ASSERT_TRUE(world.AddTag<EnemyTag>(entity));
+
+    Query query(&world);
+    QueryCache cache;
+    query.WithTag<EnemyTag>().InChildren(seat);
+    ASSERT_EQ(query.Collect(cache).matched, 1u);
+    EXPECT_EQ(cache.Rows()[0], child);
+    query.InParents(seat);
+    const auto stats = query.Collect(cache);
+    EXPECT_EQ(stats.candidates, 2u);
+    EXPECT_EQ(query.Handles(), (std::vector<EntityHandle>{middle, root}));
+    EXPECT_TRUE(query.Collect(cache).cacheHit);
+    EXPECT_EQ(query.InParents(seat, true).Collect(cache).matched, 3u);
+    EXPECT_EQ(query.Execute(), (std::vector<EntityId>{seat.id, middle.id, root.id}));
+    EXPECT_EQ(query.InChildren(seat, true).Collect(cache).matched, 2u);
+    query.InParents(seat).WithoutTag<SleepingTag>();
+    ASSERT_TRUE(world.AddTag<SleepingTag>(middle));
+    EXPECT_EQ(query.Handles(), std::vector<EntityHandle>{root});
+    ASSERT_TRUE(world.SetParent(seat, root));
+    EXPECT_EQ(query.Collect(cache).candidates, 1u);
+    ASSERT_TRUE(world.ClearParent(seat));
+    EXPECT_EQ(query.Collect(cache).matched, 0u);
+    ASSERT_TRUE(world.DestroyEntity(seat));
+    const auto reused = world.CreateEntity();
+    ASSERT_TRUE(world.SetParent(reused, root));
+    EXPECT_TRUE(query.InParents(seat, true).Handles().empty());
+    WorldState other;
+    EXPECT_TRUE(query.InParents(other.CreateEntity(), true).Handles().empty());
+    EXPECT_TRUE(query.InParents({}).Handles().empty());
+}
+
+TEST_F(TypedQueryTests, ParentFilterRechecksTheChainAfterReparenting)
+{
+    const auto outer = world.CreateEntity();
+    const auto inner = world.CreateEntity();
+    const auto seat = world.CreateEntity();
+    ASSERT_TRUE(world.SetParent(inner, outer));
+    ASSERT_TRUE(world.SetParent(seat, inner));
+    std::vector<EntityId> visited;
+    const auto rows = Query(&world).InParents(seat).WithFilter([&](EntityId id) {
+        visited.push_back(id);
+        EXPECT_TRUE(world.ClearParent(inner));
+        return true;
+    }).Handles();
+    EXPECT_EQ(visited, std::vector<EntityId>{inner.id});
+    EXPECT_EQ(rows, std::vector<EntityHandle>{inner});
+}
+
+TEST_F(TypedQueryTests, RechecksHierarchyWhenFilterMovesAnotherRow)
+{
+    const auto root = world.CreateEntity();
+    const auto first = world.CreateEntity();
+    const auto second = world.CreateEntity();
+    ASSERT_TRUE(world.SetParent(first, root));
+    ASSERT_TRUE(world.SetParent(second, root));
+    int calls = 0;
+    const auto rows = Query(&world).InChildren(root).WithFilter([&](EntityId) {
+        ++calls;
+        EXPECT_TRUE(world.ClearParent(second));
+        return true;
+    }).Handles();
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(rows, std::vector<EntityHandle>{first});
+}
+
 TEST_F(TypedQueryTests, ReusesResultsAndScansOnlyTheSmallestBlock)
 {
     std::vector<EntityHandle> expected;

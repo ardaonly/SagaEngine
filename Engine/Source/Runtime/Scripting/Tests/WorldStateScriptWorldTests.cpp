@@ -179,6 +179,56 @@ TEST(WorldStateScriptWorldTests, CachedFilterPicksUpLateReplicaBindingsAndRecycl
     EXPECT_TRUE(world.QueryComponents(ScriptTransform).empty());
 }
 
+TEST(WorldStateScriptWorldTests, ScopedQueriesOnlyExposeBoundLiveDescendants)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto root = world.AddEntity("root", "Root");
+    const auto door = world.AddEntity("door", "Door");
+    const auto room = state.CreateEntity();
+    ASSERT_TRUE(state.SetParent(room, *world.EcsEntity(root)));
+    ASSERT_TRUE(state.SetParent(*world.EcsEntity(door), room));
+    const auto rows = world.QueryInChildren(root, ScriptTransform, false);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows.front().value, door.value);
+    EXPECT_EQ(world.QueryInChildren(root, 0, true).size(), 2u);
+    ASSERT_TRUE(world.BindReplica(room, "room", "Room").IsValid());
+    EXPECT_EQ(world.QueryInChildren(root, 0, true).size(), 3u);
+    ASSERT_TRUE(world.SetActive(door, false).Succeeded());
+    EXPECT_EQ(world.QueryInChildren(root, ScriptTransform, false).size(), 1u);
+    EXPECT_TRUE(world.QueryInChildren(root, ScriptAllComponents + 1, true).empty());
+    ASSERT_TRUE(world.DestroyEntity(root).Succeeded());
+    EXPECT_TRUE(world.QueryInChildren(root, 0, true).empty());
+}
+
+TEST(WorldStateScriptWorldTests, ParentQueriesCrossUnboundNodesAndRefreshLateBindings)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto ship = world.AddEntity("ship", "Ship");
+    const auto deck = state.CreateEntity();
+    const auto chair = world.AddEntity("chair", "Chair");
+    const auto seat = world.AddEntity("seat", "Seat");
+    ASSERT_TRUE(state.SetParent(deck, *world.EcsEntity(ship)));
+    ASSERT_TRUE(state.SetParent(*world.EcsEntity(chair), deck));
+    ASSERT_TRUE(world.SetParent(seat, chair));
+    const auto first = world.QueryInParents(seat, 0, false);
+    ASSERT_EQ(first.size(), 2u);
+    EXPECT_EQ(first[0].value, chair.value);
+    EXPECT_EQ(first[1].value, ship.value);
+    const auto bound = world.BindReplica(deck, "deck", "Deck");
+    ASSERT_TRUE(bound.IsValid());
+    const auto rebound = world.QueryInParents(seat, 0, false);
+    ASSERT_EQ(rebound.size(), 3u);
+    EXPECT_EQ(rebound[1].value, bound.value);
+    EXPECT_EQ(world.QueryInParents(seat, ScriptTransform, true).size(), 3u);
+    EXPECT_TRUE(world.QueryInParents(seat, ScriptAllComponents + 1, true).empty());
+    ASSERT_TRUE(world.SetParent(seat, ship));
+    EXPECT_EQ(world.QueryInParents(seat, 0, false).size(), 1u);
+    ASSERT_TRUE(world.DestroyEntity(ship).Succeeded());
+    EXPECT_TRUE(world.QueryInParents(seat, 0, true).empty());
+}
+
 TEST(WorldStateScriptWorldTests, ParentAndDestructionFollowLiveEcsLinks)
 {
     Simulation::WorldState state;
@@ -390,6 +440,31 @@ TEST(WorldStateScriptWorldTests, PhysicsGoesThroughThePortOnlyForLiveEntities)
     EXPECT_TRUE(ray.hit);
     EXPECT_FALSE(physics.ignored.IsValid());  // a destroyed entity is not skipped
     EXPECT_FALSE(world.Raycast({}, {}, 10.0F, {}).Succeeded());  // zero direction
+}
+
+TEST(WorldStateScriptWorldTests, CloneKeepsScriptOrderAndRemapsNestedParentsAfterIdReuse)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto root = world.AddEntity("root", "Root");
+    const auto gone = world.AddEntity("gone", "Gone");
+    const auto first = world.AddEntity("first", "First");
+    ASSERT_TRUE(world.DestroyEntity(gone).Succeeded());
+    const auto second = world.AddEntity("second", "Second");
+    ASSERT_LT(world.EcsEntity(second)->id, world.EcsEntity(first)->id);
+    const auto nested = world.AddEntity("nested", "Nested");
+    ASSERT_TRUE(world.SetParent(first, root));
+    ASSERT_TRUE(world.SetParent(second, root));
+    ASSERT_TRUE(world.SetParent(nested, second));
+    const auto copy = world.CloneEntity(root);
+    ASSERT_TRUE(copy.Succeeded());
+    const auto rows = world.QueryInChildren(copy.entity, 0, false);
+    ASSERT_EQ(rows.size(), 3u);
+    EXPECT_EQ(world.Name(rows[0]), "First");
+    EXPECT_EQ(world.Name(rows[1]), "Second");
+    EXPECT_EQ(world.Name(rows[2]), "Nested");
+    EXPECT_EQ(world.Parent(rows[2]).value, rows[1].value);
+    EXPECT_EQ(world.Parent(nested).value, second.value);
 }
 
 TEST(WorldStateScriptWorldTests, CloneCopiesTheEntityItsChildrenAndTheirState)

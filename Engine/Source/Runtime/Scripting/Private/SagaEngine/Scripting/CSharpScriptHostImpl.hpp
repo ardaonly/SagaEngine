@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 14;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 16;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -124,7 +124,7 @@ using NativeGetEntityVectorCallbackFn = int (*)(std::int64_t, std::int64_t, int,
 using NativeDestroyEntityCallbackFn = int (*)(std::int64_t, std::int64_t);
 /// Writes up to capacity entity handles and the total count of matching objects.
 using NativeQueryEntitiesCallbackFn =
-    int (*)(std::int64_t, const char*, int, std::int64_t*, int, int*);
+    int (*)(std::int64_t, const char*, int, std::int64_t, int, std::int64_t*, int, int*);
 /// Reads or writes x, y, z for count entities in one call.
 using NativeGetEntityPositionsCallbackFn = int (*)(std::int64_t, const std::int64_t*, int, float*);
 using NativeSetEntityPositionsCallbackFn =
@@ -471,7 +471,7 @@ struct CSharpScriptHost::Impl
         const float* ray, float maxDistance, std::int64_t ignoreEntity,
         std::int64_t* hitEntity, float* hitValues);
     [[nodiscard]] NativeCallbackStatus QueryEntitiesFromManaged(
-        std::int64_t, const char*, int, std::int64_t*, int, int*);
+        std::int64_t, const char*, int, std::int64_t, int, std::int64_t*, int, int*);
     [[nodiscard]] NativeCallbackStatus QueryBehaviorEntitiesFromManaged(
         std::int64_t, const char*, std::int64_t*, int, int*);
     [[nodiscard]] NativeCallbackStatus GetTouchingFromManaged(
@@ -578,7 +578,7 @@ struct CSharpScriptHost::Impl
     static int GetParentCallback(std::int64_t, std::int64_t, std::int64_t*) noexcept;
     static int GetWorldPositionCallback(std::int64_t, std::int64_t, float*, float*, float*) noexcept;
     static int QueryEntitiesCallback(
-        std::int64_t, const char*, int, std::int64_t*, int, int*) noexcept;
+        std::int64_t, const char*, int, std::int64_t, int, std::int64_t*, int, int*) noexcept;
     static int QueryBehaviorEntitiesCallback(
         std::int64_t, const char*, std::int64_t*, int, int*) noexcept;
     static int GetTouchingCallback(
@@ -649,9 +649,13 @@ struct CSharpScriptHost::Impl
         std::uint64_t instance = 0;
         ScriptEntityHandle entity;
     };
-    /// Live instances per managed class with their objects, in creation order,
-    /// so a behavior query lists objects in the same order on every run.
-    std::unordered_map<std::string, std::vector<ClassMember>> instancesByClass;
+    struct ClassInstances
+    {
+        // world queries follow creation order but a parent lookup only needs the chain
+        std::vector<ClassMember> ordered;
+        std::unordered_map<std::uint64_t, std::size_t> countByEntity;
+    };
+    std::unordered_map<std::string, ClassInstances> instancesByClass;
     std::unordered_set<InstanceIdentity, InstanceIdentityHash> activeIdentities;
     /// Raised by RecordDiagnostic while an update batch runs, so the managed
     /// side stops after the instance whose engine call failed.

@@ -31,7 +31,8 @@ WorldState::WorldState(const WorldState& other)
     : m_revision(other.m_revision), m_recentWrites(other.m_recentWrites),
       m_parents(other.m_parents), m_children(other.m_children),
       m_alive(other.m_alive), m_versions(other.m_versions), m_freeList(other.m_freeList),
-      m_nextId(other.m_nextId), m_blocks(other.m_blocks)
+      m_nextId(other.m_nextId), m_blocks(other.m_blocks),
+      m_hierarchyRevision(other.m_hierarchyRevision)
 {
 }
 
@@ -72,6 +73,7 @@ void WorldState::SwapStorage(WorldState& other) noexcept
     m_freeList.swap(other.m_freeList);
     std::swap(m_nextId, other.m_nextId);
     m_blocks.swap(other.m_blocks);
+    std::swap(m_hierarchyRevision, other.m_hierarchyRevision);
 }
 
 EntityHandle WorldState::CreateEntity()
@@ -171,6 +173,7 @@ void WorldState::DestroyEntity(EntityId id)
         for (auto child : it->second)
             m_parents.erase(child);
         m_children.erase(it);
+        ++m_hierarchyRevision;
     }
     StripAllComponents(id);
     m_alive.erase(id);

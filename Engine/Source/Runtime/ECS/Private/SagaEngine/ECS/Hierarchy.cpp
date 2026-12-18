@@ -40,6 +40,7 @@ void WorldState::Unlink(EntityId child)
     siblings->second.erase(child);
     if (siblings->second.empty()) m_children.erase(siblings);
     m_parents.erase(it);
+    ++m_hierarchyRevision;
 }
 
 bool WorldState::SetParent(EntityHandle child, EntityHandle parent, ReparentMode mode)
@@ -120,6 +121,7 @@ bool WorldState::ChangeParent(EntityHandle child, EntityId parent, ReparentMode 
             old.erase(child.id);
             if (old.empty()) m_children.erase(previous);
         }
+        ++m_hierarchyRevision;
     }
     if (local)
     {
@@ -130,16 +132,25 @@ bool WorldState::ChangeParent(EntityHandle child, EntityId parent, ReparentMode 
     return true;
 }
 
-bool WorldState::DestroySubtree(EntityHandle root)
+std::vector<EntityId> WorldState::SubtreeIds(EntityHandle root, bool includeSelf) const
 {
-    if (!IsValid(root)) return false;
-    std::vector<EntityId> ids{root.id};
-    for (std::size_t i = 0; i < ids.size(); ++i)
-    {
-        const auto it = m_children.find(ids[i]);
+    if (!IsValid(root)) return {};
+    std::vector<EntityId> ids;
+    const auto appendChildren = [&](EntityId parent) {
+        const auto it = m_children.find(parent);
         if (it != m_children.end())
             ids.insert(ids.end(), it->second.begin(), it->second.end());
-    }
+    };
+    if (includeSelf) ids.push_back(root.id);
+    else appendChildren(root.id);
+    for (std::size_t i = 0; i < ids.size(); ++i) appendChildren(ids[i]);
+    return ids;
+}
+
+bool WorldState::DestroySubtree(EntityHandle root)
+{
+    const auto ids = SubtreeIds(root, true);
+    if (ids.empty()) return false;
     for (auto it = ids.rbegin(); it != ids.rend(); ++it)
         DestroyEntity(*it);
     return true;

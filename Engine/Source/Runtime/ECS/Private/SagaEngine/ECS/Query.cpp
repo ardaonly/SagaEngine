@@ -35,6 +35,33 @@ Query& Query::WithoutComponent(ComponentTypeId type)
     return *this;
 }
 
+Query& Query::InChildren(EntityHandle root, bool includeSelf)
+{
+    m_root = root;
+    m_includeSelf = includeSelf;
+    m_parents = false;
+    return *this;
+}
+
+Query& Query::InParents(EntityHandle origin, bool includeSelf)
+{
+    m_root = origin;
+    m_includeSelf = includeSelf;
+    m_parents = true;
+    return *this;
+}
+
+std::vector<EntityId> Query::HierarchyIds() const
+{
+    if (!m_parents) return m_world->SubtreeIds(*m_root, m_includeSelf);
+    if (!m_world->IsValid(*m_root)) return {};
+
+    std::vector<EntityId> ids;
+    auto current = m_includeSelf ? *m_root : m_world->Parent(*m_root);
+    for (; current.IsValid(); current = m_world->Parent(current)) ids.push_back(current.id);
+    return ids;
+}
+
 Query& Query::WithFilter(FilterFunc filter)
 {
     m_filter = std::move(filter);
@@ -44,6 +71,15 @@ Query& Query::WithFilter(FilterFunc filter)
 bool Query::Matches(EntityHandle entity) const
 {
     if (!m_world->IsValid(entity)) return false;
+    if (m_root)
+    {
+        // previous callback can move this one outside the branch
+        const auto target = m_parents ? entity : *m_root;
+        auto current = m_parents ? *m_root : entity;
+        if (!m_includeSelf) current = m_world->Parent(current);
+        while (current.IsValid() && current != target) current = m_world->Parent(current);
+        if (!current.IsValid()) return false;
+    }
     const auto has = [&](ComponentTypeId type) {
         const auto* block = m_world->GetBlock(type);
         return block && block->entityToSlot.contains(entity.id) &&
@@ -65,7 +101,7 @@ QueryStats Query::Scan(std::vector<Row>& result, QueryCache* cache) const
         result.clear();
         return QueryStats{};
     };
-    if (!m_world) return empty();
+    if (!m_world || (m_root && !m_world->IsValid(*m_root))) return empty();
 
     struct Term
     {
@@ -119,13 +155,21 @@ QueryStats Query::Scan(std::vector<Row>& result, QueryCache* cache) const
             return QueryCache::Stamp{term.block->typeId, term.block->membershipRevision, term.exclude};
         };
         const auto resolved = std::span(terms, used);
-        if (previousWorld == cursor.world && cache->terms_.size() == used &&
+        // moving a child doesn't change component membership
+        const bool sameScope = cache->root_ == m_root && (!m_root ||
+            (cache->parents_ == m_parents && cache->includeSelf_ == m_includeSelf &&
+             cache->hierarchyRevision_ == m_world->m_hierarchyRevision));
+        if (previousWorld == cursor.world && sameScope && cache->terms_.size() == used &&
             std::equal(resolved.begin(), resolved.end(), cache->terms_.begin(),
                        [&](const Term& term, auto key) { return stamp(term) == key; }))
         {
             cache->world_ = cursor.world;
             return {0, result.size(), true};
         }
+        cache->root_ = m_root;
+        cache->includeSelf_ = m_includeSelf;
+        cache->parents_ = m_parents;
+        cache->hierarchyRevision_ = m_world->m_hierarchyRevision;
         cache->terms_.clear();
         for (const auto& term : resolved) cache->terms_.push_back(stamp(term));
     }
@@ -134,13 +178,13 @@ QueryStats Query::Scan(std::vector<Row>& result, QueryCache* cache) const
     auto candidates = driver ? driver->entities.size() : m_world->EntityCount();
     const auto& recent = m_world->m_recentWrites;
     const auto distance = cursor.revision - sinceRevision;
-    const bool sparse = changedBlock && distance <= recent.size() && distance <= candidates / 4;
+    const bool sparse = !m_root && changedBlock && distance <= recent.size() && distance <= candidates / 4;
     if (sparse)
     {
         driver = changedBlock;
         candidates = static_cast<std::size_t>(distance);
     }
-    if (m_changes.empty()) result.reserve(candidates);
+    if (!m_root && m_changes.empty()) result.reserve(candidates);
     const auto consider = [&](EntityId id, std::size_t slot) {
         for (const auto& term : std::span(terms, used))
         {
@@ -157,7 +201,14 @@ QueryStats Query::Scan(std::vector<Row>& result, QueryCache* cache) const
         if constexpr (std::is_same_v<Row, EntityId>) result.push_back(id);
         else result.push_back(m_world->Resolve(id));
     };
-    if (sparse)
+    if (m_root)
+    {
+        const auto ids = HierarchyIds();
+        candidates = ids.size();
+        driver = nullptr;
+        for (auto id : ids) consider(id, 0);
+    }
+    else if (sparse)
     {
         // only the last write to this live slot counts so no duplicates after recycling
         for (std::size_t i = 0; i < candidates; ++i)
@@ -182,7 +233,7 @@ QueryStats Query::Scan(std::vector<Row>& result, QueryCache* cache) const
         if constexpr (std::is_same_v<Row, EntityId>) return a < b;
         else return a.id < b.id;
     };
-    if (!std::is_sorted(result.begin(), result.end(), less))
+    if (!m_parents && !std::is_sorted(result.begin(), result.end(), less))
         std::sort(result.begin(), result.end(), less);
     if (cache) cache->world_ = cursor.world;
     return {candidates, result.size()};
@@ -190,7 +241,7 @@ QueryStats Query::Scan(std::vector<Row>& result, QueryCache* cache) const
 
 QueryStats Query::Collect(QueryCache& cache) const
 {
-    if (m_filter || !m_changes.empty() || m_required.empty())
+    if (m_filter || !m_changes.empty() || (!m_root && m_required.empty()))
     {
         cache.world_ = 0;
         return Collect(cache.rows_);
@@ -203,7 +254,8 @@ QueryStats Query::Collect(std::vector<EntityHandle>& result) const
     if (!m_filter || !m_world) return Scan(result);
     SAGA_PROFILE_BLOCK("ECS.Query.Filter");
     // filters can change a later row so snapshot only the required ids first
-    const auto ids = m_world->Query(m_required);
+    auto ids = m_root ? HierarchyIds() : m_world->Query(m_required);
+    if (m_root && !m_parents) std::sort(ids.begin(), ids.end());
     result.clear();
     result.reserve(ids.size());
     for (auto id : ids) result.push_back(m_world->Resolve(id));

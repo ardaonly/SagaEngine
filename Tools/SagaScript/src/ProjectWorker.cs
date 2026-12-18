@@ -1212,7 +1212,8 @@ internal static class ProjectWorker
     /// <summary>The capability a GameObject member needs, or null when it needs none.</summary>
     private static string? EntityMemberCapability(string member) => member switch
     {
-        "Has" or "Parent" => "Gameplay.World.FindEntity",
+        "Has" or "Parent" or "QueryInChildren" or "QueryInParents" or "FindInParents" =>
+            "Gameplay.World.FindEntity",
         "WorldPosition" or "Position" or "Rotation" or "Scale" or "Move" or "Rotate" or
             "TryGetPosition" or "TrySetPosition" or "Positions" or "SetPositions" or
             "LookAt" or "MoveTowards" or "Forward" or "DistanceTo" or "IsNear" =>
