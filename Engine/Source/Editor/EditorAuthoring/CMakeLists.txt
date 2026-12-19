@@ -43,6 +43,9 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/SceneEditing/SceneEditor.cpp
         Private/SagaEditor/SceneEditing/SceneDocument.cpp
         Private/SagaEditor/SceneEditing/SceneDocumentTransaction.cpp
+        Private/SagaEditor/SceneEditing/PathPlacement.cpp
+        Private/SagaEditor/SceneEditing/PropPlacement.cpp
+        Private/SagaEditor/SceneEditing/ScatterPlacement.cpp
         Private/SagaEditor/SceneEditing/GameplayPieces.cpp
         Private/SagaEditor/SceneEditing/SceneObjectPresets.cpp
         Private/SagaEditor/SceneEditing/SceneSelectionIdentity.cpp
@@ -105,6 +108,9 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/SceneEditing/SceneEditor.h
         Public/SagaEditor/SceneEditing/SceneDocument.h
         Public/SagaEditor/SceneEditing/SceneDocumentTransaction.h
+        Public/SagaEditor/SceneEditing/PathPlacement.h
+        Public/SagaEditor/SceneEditing/PropPlacement.h
+        Public/SagaEditor/SceneEditing/ScatterPlacement.h
         Public/SagaEditor/SceneEditing/SceneSelectionIdentity.h
         Public/SagaEditor/Scripting/NewBehavior.h
         Public/SagaEditor/Scripting/ScriptAnalysisCoordinator.h
@@ -150,6 +156,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/EditorDocumentWorkspaceTests.cpp
         Tests/ProjectViewStateTests.cpp
         Tests/SceneDocumentTransactionTests.cpp
+        Tests/PathPlacementTests.cpp
         Tests/SceneSelectionIdentityTests.cpp
         Tests/NewBehaviorTests.cpp
         Tests/SagaAssetsTests.cpp

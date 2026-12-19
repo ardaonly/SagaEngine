@@ -17,6 +17,10 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/GpuTimingsPanel.cpp
         Private/SagaEditorQt/Panels/ReplayTimelinePanel.cpp
         Private/SagaEditorQt/Panels/HierarchyPanel.cpp
+        Private/SagaEditorQt/Panels/PathPlacementDialog.cpp
+        Private/SagaEditorQt/Panels/PathPlacementDialog.h
+        Private/SagaEditorQt/Panels/ScatterDialog.cpp
+        Private/SagaEditorQt/Panels/ScatterDialog.h
         Private/SagaEditorQt/Panels/InspectorPanel.cpp
         Private/SagaEditorQt/Panels/KitPanel.cpp
         Private/SagaEditorQt/Panels/ProblemsPanel.cpp
@@ -54,6 +58,7 @@ saga_register_module_tests(EditorQt
         Tests/EditorIconsTests.cpp
         Tests/EditorProjectInspectionTests.cpp
         Tests/QtAuthoringPanelsTests.cpp
+        Tests/PathPlacementPanelTests.cpp
         Tests/ReplayTimelinePanelTests.cpp
         Tests/QtReadOnlyBlocksWorkflowTests.cpp
         Tests/QtSettingsStoreTests.cpp

@@ -6,6 +6,8 @@
 ///        need to use Qt for something new, add a sibling here.
 
 #include "SagaEditor/Panels/HierarchyPanel.h"
+#include "PathPlacementDialog.h"
+#include "ScatterDialog.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Play/NetworkCost.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
@@ -123,6 +125,8 @@ struct HierarchyPanel::Impl
     QLabel*      notice    = nullptr;
     QAction*     deleteAction = nullptr;
     QAction*     duplicateAction = nullptr;
+    QAction*     repeatAction = nullptr;
+    QAction*     scatterAction = nullptr;
     QAction*     createAction = nullptr;
     QAction*     unparentAction = nullptr;
     std::vector<QAction*> presetActions;
@@ -218,6 +222,8 @@ struct HierarchyPanel::Impl
         };
         createAction = addAction("saga.hierarchy.create-empty", "Create Empty", QKeySequence(QStringLiteral("Ctrl+Shift+N")));
         duplicateAction = addAction("saga.hierarchy.duplicate", "Duplicate", QKeySequence(QStringLiteral("Ctrl+D")));
+        repeatAction = addAction("saga.hierarchy.repeat-path", "Repeat Along Path...", QKeySequence());
+        scatterAction = addAction("saga.hierarchy.scatter", "Scatter Objects...", QKeySequence());
         deleteAction = addAction("saga.hierarchy.delete", "Delete", QKeySequence(QKeySequence::Delete));
         unparentAction = addAction("saga.hierarchy.unparent", "Move to Top Level", QKeySequence());
         QObject::connect(createAction, &QAction::triggered, [this] { CreatePreset("empty"); });
@@ -253,6 +259,10 @@ struct HierarchyPanel::Impl
         for (auto* action : presetActions) addMenu->addAction(action);
         addButton->setMenu(addMenu);
         QObject::connect(duplicateAction, &QAction::triggered, [this] { DuplicateSelected(); });
+        QObject::connect(repeatAction, &QAction::triggered, [this]
+        { PlaceSelected<PathPlacement>(AskPathPlacement); });
+        QObject::connect(scatterAction, &QAction::triggered, [this]
+        { PlaceSelected<ScatterPlacement>(AskScatterPlacement); });
         QObject::connect(deleteAction, &QAction::triggered, [this] { DeleteSelected(); });
         QObject::connect(unparentAction, &QAction::triggered, [this]
         {
@@ -275,6 +285,8 @@ struct HierarchyPanel::Impl
             {
                 menu.addSeparator();
                 menu.addAction(duplicateAction);
+                menu.addAction(repeatAction);
+                menu.addAction(scatterAction);
                 menu.addSeparator();
                 menu.addAction(deleteAction);
             }
@@ -294,6 +306,8 @@ struct HierarchyPanel::Impl
             {
                 menu.addSeparator();
                 menu.addAction(duplicateAction);
+                menu.addAction(repeatAction);
+                menu.addAction(scatterAction);
                 if (tree->selectedItems().front()->parent()) menu.addAction(unparentAction);
                 menu.addSeparator();
                 menu.addAction(deleteAction);
@@ -463,6 +477,30 @@ struct HierarchyPanel::Impl
     {
         notice->setText(QString::fromStdString(text));
         notice->setVisible(true);
+    }
+
+    template<class Placement, class Ask>
+    void PlaceSelected(Ask ask)
+    {
+        const auto id = SelectedId();
+        auto* scene = workspace ? workspace->ActiveScene() : nullptr;
+        if (id.empty() || !scene || !journal) return;
+        const Placement placement(*scene, id);
+        if (!placement.Error().empty()) { ShowNotice(placement.Error()); return; }
+        const auto settings = ask(widget, placement, *scene, id);
+        if (!settings) return;
+        if (!workspace || workspace->ActiveScene() != scene || !journal)
+        {
+            ShowNotice("The active scene changed. Reopen the placement tool.");
+            return;
+        }
+        std::string error;
+        if (const auto group = placement.Commit(*scene, *journal, *settings, error))
+        {
+            notice->setVisible(false);
+            Select(*group);
+        }
+        else ShowNotice(error);
     }
 
     void DuplicateSelected()
