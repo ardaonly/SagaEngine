@@ -17,7 +17,7 @@ namespace SagaEngine::Render::Scene
 {
 
 /// Daylight look: gradient sky with sun disk, light height fog,
-/// hemisphere ambient and ACES tone mapping.
+/// hemisphere ambient, a light bloom and ACES tone mapping.
 [[nodiscard]] inline RenderEnvironmentData MakeOutdoorEnvironment() noexcept
 {
     RenderEnvironmentData env{};
@@ -31,6 +31,7 @@ namespace SagaEngine::Render::Scene
     env.hemisphere.enabled = true;
     env.post.toneMapper = ToneMapper::Aces;
     env.post.exposure = 1.0f;
+    env.post.bloomIntensity = 0.04f;
     return env;
 }
 

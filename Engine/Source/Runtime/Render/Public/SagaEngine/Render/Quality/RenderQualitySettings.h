@@ -108,6 +108,16 @@ struct AmbientOcclusionQuality
     float radius = 0.5f;             ///< Metres around each pixel that can block light.
 };
 
+/// Light that spills from bright areas into their surroundings. The scene is
+/// halved `levels` times and blurred back up; how strongly it shows is the
+/// view's PostProcessData::bloomIntensity. Like anti-aliasing it applies
+/// only when a tone mapper is set.
+struct BloomQuality
+{
+    bool enabled = true;
+    std::uint32_t levels = 6; ///< Halvings, from half the scene's size down; 1 to 8.
+};
+
 struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
@@ -116,6 +126,7 @@ struct RenderQualitySettings
     AntiAliasingQuality antiAliasing{};
     ReflectionQuality reflections{};
     AmbientOcclusionQuality ambientOcclusion{};
+    BloomQuality bloom{};
 };
 
 /// Hard ranges. Values outside them are clamped, never rejected.
@@ -138,6 +149,8 @@ inline constexpr std::uint32_t kMinAmbientOcclusionDenoisePasses = 1;
 inline constexpr std::uint32_t kMaxAmbientOcclusionDenoisePasses = 3;
 inline constexpr float kMinAmbientOcclusionRadius = 0.05f;
 inline constexpr float kMaxAmbientOcclusionRadius = 5.0f;
+inline constexpr std::uint32_t kMinBloomLevels = 1;
+inline constexpr std::uint32_t kMaxBloomLevels = 8;
 
 /// Fills every group for one level. High matches the game defaults that
 /// shipped before presets existed.
@@ -160,6 +173,8 @@ inline constexpr float kMaxAmbientOcclusionRadius = 5.0f;
         settings.ambientOcclusion.enabled = false;
         settings.ambientOcclusion.halfResolution = true;
         settings.ambientOcclusion.level = AmbientOcclusionLevel::Low;
+        settings.bloom.enabled = false;
+        settings.bloom.levels = 4;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
@@ -169,6 +184,7 @@ inline constexpr float kMaxAmbientOcclusionRadius = 5.0f;
         settings.reflections.environmentSize = 128;
         settings.ambientOcclusion.halfResolution = true;
         settings.ambientOcclusion.level = AmbientOcclusionLevel::Low;
+        settings.bloom.levels = 4;
         break;
     case RenderQualityPreset::High:
         break;
@@ -230,6 +246,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kShadowCascadesClamped = 1u << 7,
     kShadowMemoryBudgetClamped = 1u << 8,
     kAmbientOcclusionClamped = 1u << 9,
+    kBloomClamped = 1u << 10,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -358,6 +375,12 @@ struct RenderQualityReport
         adjustments |= kAmbientOcclusionClamped;
     ao.denoisePasses = passes;
     ao.radius = radius;
+
+    auto& levels = out.bloom.levels;
+    const std::uint32_t clampedLevels = std::clamp(levels, kMinBloomLevels, kMaxBloomLevels);
+    if (clampedLevels != levels)
+        adjustments |= kBloomClamped;
+    levels = clampedLevels;
     return out;
 }
 

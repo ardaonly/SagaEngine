@@ -99,26 +99,6 @@ enum class SmaaStage : std::uint8_t
     return gfx.CreateShader(desc);
 }
 
-void AddTextureSlot(Gfx::GraphicsBindingLayoutDesc& layout, std::uint32_t slot)
-{
-    Gfx::GraphicsBindingLayoutSlot texture{};
-    texture.slot = slot;
-    texture.stableId = slot + 1u;
-    texture.type = Gfx::GraphicsBindingType::SampledTexture;
-    texture.stages = Gfx::kGraphicsShaderStageFragment;
-    texture.frequency = Gfx::GraphicsBindingFrequency::Pass;
-    texture.pairedSamplerSlot = slot + 1u;
-    layout.slots.push_back(texture);
-
-    Gfx::GraphicsBindingLayoutSlot sampler{};
-    sampler.slot = slot + 1u;
-    sampler.stableId = slot + 2u;
-    sampler.type = Gfx::GraphicsBindingType::Sampler;
-    sampler.stages = Gfx::kGraphicsShaderStageFragment;
-    sampler.frequency = Gfx::GraphicsBindingFrequency::Pass;
-    layout.slots.push_back(sampler);
-}
-
 /// Layout with `textureCount` texture and sampler pairs from slot 0, and the
 /// constants both stages read.
 [[nodiscard]] Gfx::GraphicsBindingLayoutDesc MakeLayout(const char* name,
@@ -127,7 +107,7 @@ void AddTextureSlot(Gfx::GraphicsBindingLayoutDesc& layout, std::uint32_t slot)
     Gfx::GraphicsBindingLayoutDesc layout{};
     layout.debugName = name;
     for (std::uint32_t index = 0; index < textureCount; ++index)
-        AddTextureSlot(layout, index * 2u);
+        AddFragmentTextureSlot(layout, index * 2u);
 
     Gfx::GraphicsBindingLayoutSlot constants{};
     constants.slot = kConstantsSlot;
@@ -138,26 +118,6 @@ void AddTextureSlot(Gfx::GraphicsBindingLayoutDesc& layout, std::uint32_t slot)
     constants.constantBytes = sizeof(SmaaConstants);
     layout.slots.push_back(constants);
     return layout;
-}
-
-void AddTextureRefs(Gfx::GraphicsBindingSetDesc& desc,
-                    std::uint32_t slot,
-                    Gfx::TextureHandle texture,
-                    Gfx::SamplerHandle sampler)
-{
-    Gfx::GraphicsBindingResourceRef textureRef{};
-    textureRef.slot = slot;
-    textureRef.stableId = slot + 1u;
-    textureRef.kind = Gfx::GraphicsResourceKind::Texture;
-    textureRef.handle = texture;
-    desc.resources.push_back(textureRef);
-
-    Gfx::GraphicsBindingResourceRef samplerRef{};
-    samplerRef.slot = slot + 1u;
-    samplerRef.stableId = slot + 2u;
-    samplerRef.kind = Gfx::GraphicsResourceKind::Sampler;
-    samplerRef.handle = sampler;
-    desc.resources.push_back(samplerRef);
 }
 
 /// Pipeline for one fullscreen SMAA pass. Without a depth format it draws
@@ -414,7 +374,7 @@ void ReleaseTargets(DiligentBackendState& impl) noexcept
     std::uint32_t slot = kFirstTextureSlot;
     for (const auto& [texture, sampler] : inputs)
     {
-        AddTextureRefs(desc, slot, texture, sampler);
+        AddFragmentTextureRefs(desc, slot, texture, sampler);
         slot += 2u;
     }
     return gfx.CreateBindingSet(desc);

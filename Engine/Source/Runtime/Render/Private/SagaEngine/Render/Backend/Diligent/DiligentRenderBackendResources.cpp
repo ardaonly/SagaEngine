@@ -288,8 +288,9 @@ void ReleaseHdrTarget(DiligentBackendState& impl) noexcept
 {
     auto& target = impl.hdrTarget;
     ForgetToneMapInput(impl);
-    // GTAO follows the scene's size and reads its depth.
+    // GTAO and bloom follow the scene's size and read it.
     DestroyAmbientOcclusionResources(impl, false);
+    DestroyBloomResources(impl, false);
     if (impl.graphics)
     {
         if (target.color.IsValid())

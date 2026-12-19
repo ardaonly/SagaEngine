@@ -77,6 +77,10 @@ struct RenderFrameDiagnostics
     std::uint32_t toneMapPassExecuted   = 0;
     /// SMAA passes that ran after tone mapping this frame.
     std::uint32_t smaaPassExecuted      = 0;
+    /// Bloom passes that ran before tone mapping this frame, and the levels
+    /// they halved the scene into.
+    std::uint32_t bloomPassExecuted     = 0;
+    std::uint32_t bloomLevels           = 0;
     /// GTAO passes that ran before the opaque draws this frame, and the size
     /// they searched at; 0 when ambient occlusion did not run.
     std::uint32_t ambientOcclusionPassExecuted = 0;

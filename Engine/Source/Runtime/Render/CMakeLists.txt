@@ -107,6 +107,7 @@ saga_add_runtime_module(Render
         "${SAGA_ROOT}/Vendor/XeGTAO"
     SOURCES
         Private/SagaEngine/Render/Backend/Diligent/DiligentAmbientOcclusionPass.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentBloomPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDepthPrepass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.h

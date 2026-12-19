@@ -131,6 +131,9 @@ struct PostProcessData
 {
     ToneMapper toneMapper = ToneMapper::None;
     float      exposure   = 1.0f;
+    /// Share of the blurred scene mixed into the frame before exposure, 0 to
+    /// 1; 0 turns bloom off. The quality's bloom group sets its cost.
+    float      bloomIntensity = 0.0f;
 };
 
 /// The scene seen from one point, drawn into a cube and used for the

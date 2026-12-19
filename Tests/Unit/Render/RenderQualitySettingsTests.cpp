@@ -55,6 +55,8 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_LE(higher.ambientOcclusion.halfResolution, lower.ambientOcclusion.halfResolution);
         EXPECT_GE(higher.ambientOcclusion.level, lower.ambientOcclusion.level);
         EXPECT_GE(higher.ambientOcclusion.denoisePasses, lower.ambientOcclusion.denoisePasses);
+        EXPECT_GE(higher.bloom.enabled, lower.bloom.enabled);
+        EXPECT_GE(higher.bloom.levels, lower.bloom.levels);
     }
 }
 
@@ -341,6 +343,39 @@ TEST(RenderQualitySettings, OutOfRangeAmbientOcclusionValuesAreClampedAndNamed)
     ao = {};
     ao.enabled = false;
     EXPECT_FALSE(clamp(ao, adjustments).enabled);
+    EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
+}
+
+TEST(RenderQualitySettings, BloomIsOffOnLowAndReachesFartherWithThePreset)
+{
+    const auto bloomOf = [](RenderQualityPreset preset)
+    { return Quality::MakeRenderQualitySettings(preset).bloom; };
+    EXPECT_FALSE(bloomOf(RenderQualityPreset::Low).enabled);
+    EXPECT_TRUE(bloomOf(RenderQualityPreset::Medium).enabled);
+    EXPECT_EQ(bloomOf(RenderQualityPreset::Medium).levels, 4u);
+    EXPECT_EQ(bloomOf(RenderQualityPreset::High).levels, 6u);
+    EXPECT_EQ(bloomOf(RenderQualityPreset::Ultra).levels, 6u);
+
+    const Quality::RenderQualitySettings defaults{};
+    EXPECT_TRUE(defaults.bloom.enabled);
+    EXPECT_EQ(defaults.bloom.levels, 6u);
+}
+
+TEST(RenderQualitySettings, BloomLevelsAreClampedAndNamed)
+{
+    const auto clamp = [](std::uint32_t levels, std::uint32_t& adjustments)
+    {
+        Quality::RenderQualitySettings settings{};
+        settings.bloom.levels = levels;
+        adjustments = Quality::kRenderQualityUnchanged;
+        return Quality::ClampRenderQualitySettings(settings, {}, adjustments).bloom.levels;
+    };
+    std::uint32_t adjustments = 0;
+    EXPECT_EQ(clamp(0u, adjustments), Quality::kMinBloomLevels);
+    EXPECT_EQ(adjustments, Quality::kBloomClamped);
+    EXPECT_EQ(clamp(20u, adjustments), Quality::kMaxBloomLevels);
+    EXPECT_EQ(adjustments, Quality::kBloomClamped);
+    EXPECT_EQ(clamp(5u, adjustments), 5u);
     EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
 }
 

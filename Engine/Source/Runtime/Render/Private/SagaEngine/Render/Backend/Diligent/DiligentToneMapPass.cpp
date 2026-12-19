@@ -10,6 +10,7 @@
 #include "SagaEngine/Render/Backend/Diligent/DiligentNativeTextureFactory.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace SagaEngine::Render::Backend
 {
@@ -18,16 +19,17 @@ namespace
 {
 
 // Binding slots of the tone map layout. The shader reads them by their
-// graphics names: SagaTexture0, its sampler SagaTexture0_sampler, and the
-// inline constants SagaConstants2.
+// graphics names: SagaTexture0 and SagaTexture3 with their samplers in the
+// next slot, and the inline constants SagaConstants2.
 constexpr std::uint32_t kSceneTextureSlot = 0u;
-constexpr std::uint32_t kSceneSamplerSlot = 1u;
 constexpr std::uint32_t kPostConstantsSlot = 2u;
+constexpr std::uint32_t kBloomTextureSlot = 3u;
 
 /// Mirrors cbuffer SagaConstants2 of the tone map shader.
 struct ToneMapConstants
 {
-    GpuFloat4 post{}; ///< x exposure, y tone mapper (1 ACES, 2 AgX), z premultiply
+    GpuFloat4 post{};  ///< x exposure, y tone mapper (1 ACES, 2 AgX), z premultiply
+    GpuFloat4 bloom{}; ///< x intensity (0 off), y 1 / levels summed into the bloom
 };
 
 [[nodiscard]] Gfx::GraphicsBindingLayoutDesc MakeToneMapLayout()
@@ -35,22 +37,8 @@ struct ToneMapConstants
     Gfx::GraphicsBindingLayoutDesc layout{};
     layout.debugName = "ToneMapLayout";
 
-    Gfx::GraphicsBindingLayoutSlot texture{};
-    texture.slot = kSceneTextureSlot;
-    texture.stableId = 1u;
-    texture.type = Gfx::GraphicsBindingType::SampledTexture;
-    texture.stages = Gfx::kGraphicsShaderStageFragment;
-    texture.frequency = Gfx::GraphicsBindingFrequency::Pass;
-    texture.pairedSamplerSlot = kSceneSamplerSlot;
-    layout.slots.push_back(texture);
-
-    Gfx::GraphicsBindingLayoutSlot sampler{};
-    sampler.slot = kSceneSamplerSlot;
-    sampler.stableId = 2u;
-    sampler.type = Gfx::GraphicsBindingType::Sampler;
-    sampler.stages = Gfx::kGraphicsShaderStageFragment;
-    sampler.frequency = Gfx::GraphicsBindingFrequency::Pass;
-    layout.slots.push_back(sampler);
+    AddFragmentTextureSlot(layout, kSceneTextureSlot);
+    AddFragmentTextureSlot(layout, kBloomTextureSlot);
 
     Gfx::GraphicsBindingLayoutSlot constants{};
     constants.slot = kPostConstantsSlot;
@@ -101,13 +89,22 @@ struct ToneMapConstants
     return pipeline;
 }
 
-/// Binding set that reads the current HDR scene texture.
-[[nodiscard]] Gfx::BindingSetHandle BindingSetForScene(DiligentBackendState& impl)
+[[nodiscard]] bool Same(const Gfx::GraphicsHandle& a, const Gfx::GraphicsHandle& b) noexcept
+{
+    return a.index == b.index && a.generation == b.generation;
+}
+
+/// Binding set that reads the current HDR scene texture and `bloom`, or the
+/// black fallback when bloom does not run.
+[[nodiscard]] Gfx::BindingSetHandle BindingSetFor(DiligentBackendState& impl,
+                                                  Gfx::TextureHandle bloom)
 {
     auto& toneMap = impl.toneMap;
     const auto scene = impl.hdrTarget.color;
-    if (toneMap.bindingSet.IsValid() && toneMap.boundScene.index == scene.index &&
-        toneMap.boundScene.generation == scene.generation)
+    if (!bloom.IsValid())
+        bloom = toneMap.bloomFallback;
+    if (toneMap.bindingSet.IsValid() && Same(toneMap.boundScene, scene) &&
+        Same(toneMap.boundBloom, bloom))
     {
         return toneMap.bindingSet;
     }
@@ -116,26 +113,59 @@ struct ToneMapConstants
     Gfx::GraphicsBindingSetDesc desc{};
     desc.debugName = "ToneMapInputs";
     desc.layout = toneMap.layout;
-    Gfx::GraphicsBindingResourceRef texture{};
-    texture.slot = kSceneTextureSlot;
-    texture.stableId = 1u;
-    texture.kind = Gfx::GraphicsResourceKind::Texture;
-    texture.handle = scene;
-    desc.resources.push_back(texture);
-    Gfx::GraphicsBindingResourceRef sampler{};
-    sampler.slot = kSceneSamplerSlot;
-    sampler.stableId = 2u;
-    sampler.kind = Gfx::GraphicsResourceKind::Sampler;
-    sampler.handle = toneMap.sampler;
-    desc.resources.push_back(sampler);
+    AddFragmentTextureRefs(desc, kSceneTextureSlot, scene, toneMap.sampler);
+    AddFragmentTextureRefs(desc, kBloomTextureSlot, bloom, toneMap.sampler);
 
     toneMap.bindingSet = impl.graphics->CreateBindingSet(desc);
     if (toneMap.bindingSet.IsValid())
+    {
         toneMap.boundScene = scene;
+        toneMap.boundBloom = bloom;
+    }
     return toneMap.bindingSet;
 }
 
 } // namespace
+
+void AddFragmentTextureSlot(Gfx::GraphicsBindingLayoutDesc& layout, std::uint32_t slot)
+{
+    Gfx::GraphicsBindingLayoutSlot texture{};
+    texture.slot = slot;
+    texture.stableId = slot + 1u;
+    texture.type = Gfx::GraphicsBindingType::SampledTexture;
+    texture.stages = Gfx::kGraphicsShaderStageFragment;
+    texture.frequency = Gfx::GraphicsBindingFrequency::Pass;
+    texture.pairedSamplerSlot = slot + 1u;
+    layout.slots.push_back(texture);
+
+    Gfx::GraphicsBindingLayoutSlot sampler{};
+    sampler.slot = slot + 1u;
+    sampler.stableId = slot + 2u;
+    sampler.type = Gfx::GraphicsBindingType::Sampler;
+    sampler.stages = Gfx::kGraphicsShaderStageFragment;
+    sampler.frequency = Gfx::GraphicsBindingFrequency::Pass;
+    layout.slots.push_back(sampler);
+}
+
+void AddFragmentTextureRefs(Gfx::GraphicsBindingSetDesc& desc,
+                            std::uint32_t slot,
+                            Gfx::TextureHandle texture,
+                            Gfx::SamplerHandle sampler)
+{
+    Gfx::GraphicsBindingResourceRef textureRef{};
+    textureRef.slot = slot;
+    textureRef.stableId = slot + 1u;
+    textureRef.kind = Gfx::GraphicsResourceKind::Texture;
+    textureRef.handle = texture;
+    desc.resources.push_back(textureRef);
+
+    Gfx::GraphicsBindingResourceRef samplerRef{};
+    samplerRef.slot = slot + 1u;
+    samplerRef.stableId = slot + 2u;
+    samplerRef.kind = Gfx::GraphicsResourceKind::Sampler;
+    samplerRef.handle = sampler;
+    desc.resources.push_back(samplerRef);
+}
 
 bool CreateToneMapResources(DiligentBackendState& impl)
 {
@@ -164,8 +194,17 @@ bool CreateToneMapResources(DiligentBackendState& impl)
 
     toneMap.layout = gfx.CreateBindingLayout(MakeToneMapLayout());
 
+    Gfx::TextureDesc black{};
+    black.debugName = "BloomFallback";
+    const std::uint8_t blackTexel[4] = {0u, 0u, 0u, 0u};
+    Gfx::GraphicsDataView blackData{};
+    blackData.data = blackTexel;
+    blackData.sizeBytes = sizeof(blackTexel);
+    toneMap.bloomFallback = gfx.CreateTexture(black, blackData);
+
     if (!toneMap.vertexShader.IsValid() || !toneMap.pixelShader.IsValid() ||
-        !toneMap.sampler.IsValid() || !toneMap.layout.IsValid())
+        !toneMap.sampler.IsValid() || !toneMap.layout.IsValid() ||
+        !toneMap.bloomFallback.IsValid())
     {
         LOG_CAT_ERROR(Render, "Tone map: failed to create shaders, sampler or layout");
         DestroyToneMapResources(impl);
@@ -181,6 +220,7 @@ void ForgetToneMapInput(DiligentBackendState& impl) noexcept
         impl.graphics->DestroyBindingSet(toneMap.bindingSet);
     toneMap.bindingSet = {};
     toneMap.boundScene = {};
+    toneMap.boundBloom = {};
 }
 
 void DestroyToneMapResources(DiligentBackendState& impl) noexcept
@@ -199,6 +239,8 @@ void DestroyToneMapResources(DiligentBackendState& impl) noexcept
             gfx.DestroyBindingLayout(toneMap.layout);
         if (toneMap.sampler.IsValid())
             gfx.DestroySampler(toneMap.sampler);
+        if (toneMap.bloomFallback.IsValid())
+            gfx.DestroyTexture(toneMap.bloomFallback);
         if (toneMap.pixelShader.IsValid())
             gfx.DestroyShader(toneMap.pixelShader);
         if (toneMap.vertexShader.IsValid())
@@ -211,10 +253,12 @@ namespace
 {
 
 /// Adds the tone map pass. With `smaa` it writes SMAA's input, premultiplied
-/// so SMAA blends coverage edges cleanly; without it, the back buffer.
+/// so SMAA blends coverage edges cleanly; without it, the back buffer. A
+/// valid `bloom` is mixed in before exposure.
 [[nodiscard]] bool AddToneMapPass(DiligentBackendState& impl,
                                   const Scene::PostProcessData& post,
-                                  const SmaaFrame* smaa)
+                                  const SmaaFrame* smaa,
+                                  const BloomFrame& bloom)
 {
     if (!impl.graphics || !impl.toneMap.layout.IsValid() || !impl.hdrTarget.color.IsValid())
         return false;
@@ -226,7 +270,7 @@ namespace
                                     FromNativeTextureFormat(scDesc.ColorBufferFormat),
                                     FromNativeTextureFormat(scDesc.DepthBufferFormat),
                                     true);
-    const auto bindingSet = BindingSetForScene(impl);
+    const auto bindingSet = BindingSetFor(impl, bloom.texture);
     if (!pipeline.IsValid() || !bindingSet.IsValid())
         return false;
 
@@ -235,15 +279,23 @@ namespace
                       static_cast<float>(post.toneMapper),
                       smaa ? 1.0f : 0.0f,
                       0.0f};
+    if (bloom.texture.IsValid())
+        constants.bloom = {std::min(post.bloomIntensity, 1.0f),
+                           1.0f / static_cast<float>(bloom.levels),
+                           0.0f,
+                           0.0f};
     const auto extent = impl.graphics->GetSwapchainExtent();
 
     auto& graph = impl.frameGraph;
     const auto scene = graph.ImportTexture("HdrSceneColor", impl.hdrTarget.color);
+    std::vector<RG::RGResourceUsage> inputs{{scene, RG::RGAccess::Read}};
+    if (bloom.texture.IsValid())
+        inputs.push_back({graph.ImportTexture("Bloom", bloom.texture), RG::RGAccess::Read});
     const auto output = smaa ? graph.ImportTexture("SmaaColor", smaa->color)
                              : graph.ImportSwapchain();
     const bool toBackBuffer = smaa == nullptr;
     graph.AddPass("ToneMap",
-                  {{scene, RG::RGAccess::Read}},
+                  inputs,
                   {{output, RG::RGAccess::Write}},
                   [=](RG::RGPassContext& context) {
                       SAGA_PROFILE_BLOCK("Render::ToneMapPass");
@@ -281,6 +333,8 @@ bool AddPostProcessPasses(DiligentBackendState& impl, const Scene::PostProcessDa
     if (!impl.graphics || !impl.runtime || !impl.runtime->SwapChain())
         return false;
 
+    // Bloom reads the scene before it is tone mapped.
+    const auto bloom = AddBloomPass(impl, post);
     const auto& aa = impl.quality.applied.antiAliasing;
     if (aa.mode == Quality::AntiAliasingMode::Smaa)
     {
@@ -291,14 +345,14 @@ bool AddPostProcessPasses(DiligentBackendState& impl, const Scene::PostProcessDa
                         FromNativeTextureFormat(scDesc.ColorBufferFormat),
                         impl.graphics->GetSwapchainExtent(),
                         frame) &&
-            AddToneMapPass(impl, post, &frame))
+            AddToneMapPass(impl, post, &frame, bloom))
         {
             AddSmaaPasses(impl, frame);
             return true;
         }
         // Nothing was added yet, so the frame is tone mapped as without SMAA.
     }
-    return AddToneMapPass(impl, post, nullptr);
+    return AddToneMapPass(impl, post, nullptr, bloom);
 }
 
 } // namespace SagaEngine::Render::Backend

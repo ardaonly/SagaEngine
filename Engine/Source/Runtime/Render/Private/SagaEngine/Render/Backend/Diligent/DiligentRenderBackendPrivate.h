@@ -276,6 +276,37 @@ struct ToneMapResources
     std::vector<Pipeline> pipelines;
     Gfx::BindingSetHandle bindingSet{};
     Gfx::TextureHandle boundScene{};
+    Gfx::TextureHandle boundBloom{};
+    /// 1x1 black texture read in place of the bloom when it does not run.
+    Gfx::TextureHandle bloomFallback{};
+};
+
+/// Graphics adapter objects of bloom. The shaders, layouts and pipelines
+/// are made the first time it runs; the levels follow the scene's size and
+/// the quality's level count, and are released when the quality turns
+/// bloom off.
+struct BloomResources
+{
+    Gfx::ShaderHandle downsamplePS{};
+    Gfx::ShaderHandle upsamplePS{};
+    Gfx::BindingLayoutHandle downsampleLayout{};
+    Gfx::BindingLayoutHandle upsampleLayout{};
+    Gfx::PipelineHandle downsample{};
+    Gfx::PipelineHandle upsample{};
+    Gfx::SamplerHandle sampler{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    /// Level i is half of level i - 1, level 0 half of the scene. `down`
+    /// holds each halving, `up` each level with everything below it added.
+    std::vector<Gfx::TextureHandle> down;
+    std::vector<Gfx::TextureHandle> up;
+    std::vector<Gfx::GraphicsExtent> extents;
+    std::vector<Gfx::BindingSetHandle> downsampleInputs;
+    std::vector<Gfx::BindingSetHandle> upsampleInputs;
+    Gfx::TextureHandle sceneColor{};
+    std::uint32_t sceneWidth = 0;
+    std::uint32_t sceneHeight = 0;
 };
 
 /// Mirrors cbuffer SagaConstants2 of the environment map passes.
@@ -543,6 +574,7 @@ struct DiligentBackendState
     RG::RenderGraphFrameExecutor graphExecutor;
     ToneMapResources toneMap{};
     SmaaResources smaa{};
+    BloomResources bloom{};
     AmbientOcclusionResources ambientOcclusion{};
     EnvironmentResources environment{};
     DebugDrawPass debugPass;
@@ -613,6 +645,17 @@ void ReleaseHdrTarget(DiligentBackendState& impl) noexcept;
 /// graphics adapter. Pipelines and the binding set come when first needed.
 [[nodiscard]] bool CreateToneMapResources(DiligentBackendState& impl);
 
+/// Adds a fragment texture at `slot` and its sampler at `slot + 1`, with
+/// the stable ids `slot + 1` and `slot + 2`, read once per pass. The
+/// fullscreen passes share it.
+void AddFragmentTextureSlot(Gfx::GraphicsBindingLayoutDesc& layout, std::uint32_t slot);
+
+/// Binds `texture` and `sampler` to the slots `AddFragmentTextureSlot` made.
+void AddFragmentTextureRefs(Gfx::GraphicsBindingSetDesc& desc,
+                            std::uint32_t slot,
+                            Gfx::TextureHandle texture,
+                            Gfx::SamplerHandle sampler);
+
 /// Destroys every tone map object on the graphics adapter.
 void DestroyToneMapResources(DiligentBackendState& impl) noexcept;
 
@@ -647,6 +690,24 @@ void AddSmaaPasses(DiligentBackendState& impl, const SmaaFrame& frame);
 
 /// Destroys every SMAA object on the graphics adapter.
 void DestroySmaaResources(DiligentBackendState& impl) noexcept;
+
+// ─── Render graph passes (DiligentBloomPass.cpp) ───────────────────────
+
+/// Adds the bloom pass to `impl.frameGraph`, reading the HDR scene, when
+/// the quality and `post` ask for it. Returns the texture the tone map
+/// mixes in and the number of levels summed into it, or an invalid texture
+/// when bloom does not run this frame.
+struct BloomFrame
+{
+    Gfx::TextureHandle texture{};
+    std::uint32_t levels = 0;
+};
+[[nodiscard]] BloomFrame AddBloomPass(DiligentBackendState& impl,
+                                      const Scene::PostProcessData& post);
+
+/// Destroys bloom's levels and the sets that read them or the scene; with
+/// `everything`, the shaders, layouts and pipelines too.
+void DestroyBloomResources(DiligentBackendState& impl, bool everything) noexcept;
 
 // ─── Render graph passes (DiligentAmbientOcclusionPass.cpp) ────────────
 

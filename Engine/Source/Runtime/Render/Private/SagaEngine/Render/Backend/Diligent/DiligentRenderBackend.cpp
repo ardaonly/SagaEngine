@@ -48,6 +48,8 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
         DestroyEnvironmentResources(impl, false);
     if (!report.applied.ambientOcclusion.enabled)
         DestroyAmbientOcclusionResources(impl, true);
+    if (!report.applied.bloom.enabled)
+        DestroyBloomResources(impl, true);
 }
 
 } // namespace
@@ -192,6 +194,7 @@ void DiligentRenderBackend::Shutdown()
         m_Impl->graphExecutor.ReleasePooledTextures(*m_Impl->graphics);
         ReleaseHdrTarget(*m_Impl);
         DestroyAmbientOcclusionResources(*m_Impl, true);
+        DestroyBloomResources(*m_Impl, true);
         DestroySmaaResources(*m_Impl);
         DestroyEnvironmentResources(*m_Impl, true);
         DestroyToneMapResources(*m_Impl);

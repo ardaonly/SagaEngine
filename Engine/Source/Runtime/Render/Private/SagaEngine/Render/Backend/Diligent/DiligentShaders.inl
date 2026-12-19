@@ -670,11 +670,16 @@ float4 main(in FullscreenOutput In) : SV_Target
 static constexpr char kToneMapPS[] = R"(
 cbuffer SagaConstants2
 {
-    float4 g_Post; // x exposure, y tone mapper (1 ACES, 2 AgX), z premultiply
+    float4 g_Post;  // x exposure, y tone mapper (1 ACES, 2 AgX), z premultiply
+    float4 g_Bloom; // x intensity (0 off), y 1 / levels summed into the bloom
 };
 
 Texture2D    SagaTexture0;
 SamplerState SagaTexture0_sampler;
+// The bloom, the sum of every level; dividing by their count keeps an even
+// image as bright as it was.
+Texture2D    SagaTexture3;
+SamplerState SagaTexture3_sampler;
 
 struct FullscreenOutput
 {
@@ -733,7 +738,13 @@ float3 ToneMapAgx(float3 color)
 float4 main(in FullscreenOutput In) : SV_Target
 {
     float4 hdr = SagaTexture0.SampleLevel(SagaTexture0_sampler, In.UV, 0);
-    float3 color = max(hdr.rgb, 0.0) * g_Post.x;
+    float3 light = max(hdr.rgb, 0.0);
+    if (g_Bloom.x > 0.0)
+    {
+        float3 bloom = SagaTexture3.SampleLevel(SagaTexture3_sampler, In.UV, 0).rgb * g_Bloom.y;
+        light = lerp(light, bloom, g_Bloom.x);
+    }
+    float3 color = light * g_Post.x;
     if (g_Post.y > 1.5)
         color = ToneMapAgx(color);
     else if (g_Post.y > 0.5)
