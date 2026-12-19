@@ -790,6 +790,15 @@ bool RenderSceneGraph(Impl& impl,
             (void)context.Commands().EndRenderPass();
         });
     }
+    // Reflections of what is on screen replace those of the sky and the
+    // probe, before transparent draws cover them.
+    if (target.reflectionInputs)
+    {
+        (void)AddScreenSpaceReflectionPass(
+            impl,
+            camera,
+            {color, depth, reflectionInputs[0], reflectionInputs[1], reflectionInputs[2]});
+    }
     graph.AddPass("Transparent", drawnOver, {}, [&](RG::RGPassContext& context) {
         SAGA_PROFILE_BLOCK("Render::TransparentPass");
         if (!beginPass(context, false, false))

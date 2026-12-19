@@ -51,7 +51,10 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
     if (!report.applied.bloom.enabled)
         DestroyBloomResources(impl, true);
     if (!report.applied.screenSpaceReflections.enabled)
+    {
+        DestroyScreenSpaceReflectionResources(impl, true);
         ReleaseReflectionInputs(impl);
+    }
 }
 
 } // namespace
@@ -198,6 +201,7 @@ void DiligentRenderBackend::Shutdown()
         DestroyAmbientOcclusionResources(*m_Impl, true);
         DestroyBloomResources(*m_Impl, true);
         DestroyAutoExposureResources(*m_Impl, true);
+        DestroyScreenSpaceReflectionResources(*m_Impl, true);
         DestroySmaaResources(*m_Impl);
         DestroyEnvironmentResources(*m_Impl, true);
         DestroyToneMapResources(*m_Impl);

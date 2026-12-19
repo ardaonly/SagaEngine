@@ -293,6 +293,7 @@ void ReleaseHdrTarget(DiligentBackendState& impl) noexcept
     DestroyAmbientOcclusionResources(impl, false);
     DestroyBloomResources(impl, false);
     DestroyAutoExposureResources(impl, false);
+    DestroyScreenSpaceReflectionResources(impl, false);
     ReleaseReflectionInputs(impl);
     if (impl.graphics)
     {

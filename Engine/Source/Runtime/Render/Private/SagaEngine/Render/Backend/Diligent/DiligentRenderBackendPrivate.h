@@ -350,6 +350,49 @@ struct AutoExposureResources
     Gfx::BindingSetHandle adaptInputs{};
 };
 
+/// Graphics adapter objects of screen-space reflections. The shaders,
+/// layouts and pipelines are made the first time they run; the depth
+/// pyramid, the scene copy and the trace follow the scene's size.
+struct ScreenSpaceReflectionResources
+{
+    Gfx::ShaderHandle pyramidCopyCS{};
+    Gfx::ShaderHandle pyramidDownCS{};
+    Gfx::ShaderHandle copyPS{};
+    Gfx::ShaderHandle tracePS{};
+    Gfx::ShaderHandle compositePS{};
+    Gfx::BindingLayoutHandle pyramidCopyLayout{};
+    Gfx::BindingLayoutHandle pyramidDownLayout{};
+    Gfx::BindingLayoutHandle copyLayout{};
+    Gfx::BindingLayoutHandle traceLayout{};
+    Gfx::BindingLayoutHandle compositeLayout{};
+    Gfx::PipelineHandle pyramidCopy{};
+    Gfx::PipelineHandle pyramidDown{};
+    Gfx::PipelineHandle copy{};
+    Gfx::PipelineHandle trace{};
+    Gfx::PipelineHandle composite{};
+    Gfx::SamplerHandle sampler{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    /// Nearest depth in R32Float mips, the lit scene copied with its mips,
+    /// and the traced reflection, premultiplied by how far it is trusted.
+    Gfx::TextureHandle pyramid{};
+    Gfx::TextureHandle sceneCopy{};
+    Gfx::TextureHandle traced{};
+    std::vector<Gfx::GraphicsExtent> pyramidExtents;
+    std::uint32_t sceneMips = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t traceWidth = 0;
+    std::uint32_t traceHeight = 0;
+    Gfx::TextureHandle sceneColor{};
+    Gfx::BindingSetHandle pyramidCopyInputs{};
+    std::vector<Gfx::BindingSetHandle> pyramidDownInputs;
+    Gfx::BindingSetHandle copyInputs{};
+    Gfx::BindingSetHandle traceInputs{};
+    Gfx::BindingSetHandle compositeInputs{};
+};
+
 /// Mirrors cbuffer SagaConstants2 of the environment map passes.
 struct EnvironmentConstants
 {
@@ -622,6 +665,7 @@ struct DiligentBackendState
     SmaaResources smaa{};
     BloomResources bloom{};
     AutoExposureResources autoExposure{};
+    ScreenSpaceReflectionResources screenSpaceReflections{};
     AmbientOcclusionResources ambientOcclusion{};
     EnvironmentResources environment{};
     DebugDrawPass debugPass;
@@ -783,6 +827,30 @@ void DestroyBloomResources(DiligentBackendState& impl, bool everything) noexcept
 /// `everything`, the shaders, layouts, pipelines and the stored brightness
 /// too.
 void DestroyAutoExposureResources(DiligentBackendState& impl, bool everything) noexcept;
+
+// ─── Render graph passes (DiligentScreenSpaceReflectionPass.cpp) ───────
+
+/// The scene graph's resources the reflections read and write.
+struct ScreenSpaceReflectionInputs
+{
+    RG::RGResourceId color{};
+    RG::RGResourceId depth{};
+    RG::RGResourceId normalRoughness{};
+    RG::RGResourceId reflectionWeight{};
+    RG::RGResourceId ambientReflection{};
+};
+
+/// Adds the screen-space reflection pass to `impl.frameGraph` after the
+/// sky, when the quality turns them on and the opaque draws wrote their
+/// inputs: depth pyramid, scene copy, trace and composite. Returns false
+/// when nothing was added.
+[[nodiscard]] bool AddScreenSpaceReflectionPass(DiligentBackendState& impl,
+                                                const Scene::Camera& camera,
+                                                const ScreenSpaceReflectionInputs& inputs);
+
+/// Destroys the pyramid, the scene copy, the trace and their sets; with
+/// `everything`, the shaders, layouts, pipelines and sampler too.
+void DestroyScreenSpaceReflectionResources(DiligentBackendState& impl, bool everything) noexcept;
 
 // ─── Render graph passes (DiligentAmbientOcclusionPass.cpp) ────────────
 

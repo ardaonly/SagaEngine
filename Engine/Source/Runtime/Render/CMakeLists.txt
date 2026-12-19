@@ -143,6 +143,7 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentScenePasses.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentScenePasses.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentSceneShaders.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentScreenSpaceReflectionPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentShadowPass.cpp
