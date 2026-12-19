@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -158,6 +159,39 @@ TEST(EditorDiagnosticsServiceTest, HostExposesSharedDiagnosticsService)
                                     "snapshot is available."));
 
     host.Shutdown();
+}
+
+TEST(EditorDiagnosticsServiceTest, ReportsFromAnotherThreadDoNotCorruptTheList)
+{
+    // The C# language service reports from its reader thread while the
+    // editor clears and reads on its own; opening a project does both at once.
+    SagaEditor::EditorDiagnosticsService service;
+    std::size_t largest = 0;
+    const auto subscription = service.Subscribe(
+        [&largest](const std::vector<SagaEditor::EditorDiagnostic>& snapshot)
+        { largest = std::max(largest, snapshot.size()); });
+    std::thread reader([&service]
+    {
+        for (int round = 0; round < 2000; ++round)
+        {
+            std::vector<SagaEditor::EditorDiagnostic> batch(3);
+            for (auto& diagnostic : batch) diagnostic.message = "from the reader";
+            service.ReplaceSource("editor.language-service", std::move(batch));
+        }
+    });
+    for (int round = 0; round < 2000; ++round)
+    {
+        SagaEditor::EditorDiagnostic own;
+        own.source = "editor.customization";
+        own.message = "from the editor";
+        service.ReplaceSource("editor.customization", {own});
+        (void)service.ClearSource("editor.customization");
+        (void)service.GetBySeverity(SagaEditor::EditorDiagnosticSeverity::Error);
+    }
+    reader.join();
+    EXPECT_EQ(service.GetAll().size(), 3u);
+    EXPECT_LE(largest, 4u);
+    EXPECT_TRUE(service.Unsubscribe(subscription));
 }
 
 } // namespace

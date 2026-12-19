@@ -6,6 +6,7 @@
 
 #include "SagaEditor/Diagnostics/IEditorDiagnosticsService.h"
 
+#include <mutex>
 #include <unordered_map>
 
 namespace SagaEditor
@@ -41,6 +42,10 @@ private:
     EditorDiagnosticId AssignId(EditorDiagnostic& diagnostic);
     void NotifySubscribers();
 
+    /// Guards everything below. Diagnostics arrive from the C# language
+    /// service's reader thread as well as the editor's own; recursive so a
+    /// subscriber may read the service while it is being told of a change.
+    mutable std::recursive_mutex m_mutex;
     std::vector<EditorDiagnostic> m_diagnostics; ///< Current diagnostics snapshot.
     std::unordered_map<EditorDiagnosticsSubscription,
                        EditorDiagnosticsChangedCallback> m_callbacks;

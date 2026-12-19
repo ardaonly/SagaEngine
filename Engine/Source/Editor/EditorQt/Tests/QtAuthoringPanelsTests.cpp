@@ -13,6 +13,7 @@
 #include "SagaEditor/Panels/PackagesPanel.h"
 #include "SagaEditor/Panels/PerformanceTransitionPanel.h"
 #include "SagaEditor/Panels/ProblemsPanel.h"
+#include "SagaEditor/Diagnostics/EditorDiagnosticsService.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Packages/PackageAuthoring.h"
@@ -70,6 +71,8 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <thread>
+#include <vector>
 
 namespace
 {
@@ -1666,4 +1669,32 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
 
     kit.OnShutdown();
     fs::remove_all(backpack);
+}
+
+TEST(QtAuthoringPanelsTests, ProblemsReportedFromAnotherThreadReachTheListOnItsOwnThread)
+{
+    // The C# language service reports from its own thread. Rows built there
+    // corrupted the list, and Saga crashed while opening a new project.
+    (void)Application();
+    SagaEditor::EditorDiagnosticsService service;
+    SagaEditor::ProblemsPanel problems;
+    problems.SetDiagnosticsService(&service);
+    problems.OnInit();
+    auto* tree = problems.Widget()->findChild<QTreeWidget*>();
+    ASSERT_NE(tree, nullptr);
+    std::thread reader([&service]
+    {
+        for (int round = 0; round < 200; ++round)
+        {
+            std::vector<SagaEditor::EditorDiagnostic> batch(2);
+            for (auto& diagnostic : batch) diagnostic.message = "Missing ;";
+            service.ReplaceSource("editor.language-service", std::move(batch));
+        }
+    });
+    reader.join();
+    EXPECT_EQ(tree->topLevelItemCount(), 0) << "nothing changed off the panel's thread";
+    QCoreApplication::processEvents();
+    EXPECT_EQ(tree->topLevelItemCount(), 2);
+    EXPECT_EQ(problems.GetDiagnosticCount(), 2u);
+    problems.OnShutdown();
 }

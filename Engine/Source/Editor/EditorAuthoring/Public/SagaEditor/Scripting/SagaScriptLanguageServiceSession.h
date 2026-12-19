@@ -48,6 +48,7 @@ public:
 
 private:
     void Publish(LanguageServiceResponse publication);
+    void RememberPublishedIdentity();
     [[nodiscard]] LanguageServiceDocumentIdentity Identity(
         const CSharpSourceDocument& document) const;
     [[nodiscard]] LanguageServiceDocumentIdentity Identity(
@@ -59,6 +60,10 @@ private:
     EditorDocumentWorkspace::ChangeSubscription workspaceSubscription_ =
         EditorDocumentWorkspace::InvalidChangeSubscription;
     LanguageServiceProjectSnapshot snapshot_;
+    /// snapshot_'s two ids, guarded by mutex_: the reader thread checks a
+    /// publication against these while opening a project replaces snapshot_.
+    std::string publishedSessionId_;
+    std::string publishedIdentity_;
     std::map<std::string, std::uint64_t> synchronizedVersions_;
     std::map<PublicationSubscription, PublicationCallback> callbacks_;
     PublicationSubscription nextSubscription_ = 1;

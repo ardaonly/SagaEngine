@@ -10,8 +10,10 @@
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPointer>
 #include <QPushButton>
 #include <QString>
+#include <QThread>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
@@ -19,6 +21,7 @@
 
 #include <cctype>
 #include <filesystem>
+#include <memory>
 #include <string_view>
 #include <utility>
 
@@ -204,6 +207,9 @@ struct ProblemsPanel::Impl
     std::vector<EditorDiagnostic> diagnostics;
     std::function<void(const EditorDiagnosticLocation&)> locationActivated;
     bool technicalDetails = false;
+    // Cleared when the panel goes away, so a change still on its way to
+    // the screen does not reach a panel that no longer exists.
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     Impl()
     {
@@ -265,6 +271,7 @@ struct ProblemsPanel::Impl
 
     ~Impl()
     {
+        *alive = false;
         Disconnect();
     }
 
@@ -278,10 +285,23 @@ struct ProblemsPanel::Impl
             return;
         }
 
+        // The C# language service reports from its own thread. Qt widgets
+        // may only change on the thread that owns them: rows rebuilt from
+        // another thread corrupt the list and crash Saga a moment later.
+        QPointer<QWidget> target = widget;
         subscription = service->Subscribe(
-            [this](const std::vector<EditorDiagnostic>& snapshot)
+            [this, target, flag = alive](const std::vector<EditorDiagnostic>& snapshot)
             {
-                SetDiagnostics(snapshot);
+                if (!target || !*flag) return;
+                if (QThread::currentThread() == target->thread())
+                {
+                    SetDiagnostics(snapshot);
+                    return;
+                }
+                QMetaObject::invokeMethod(target, [this, target, flag, snapshot]
+                {
+                    if (target && *flag) SetDiagnostics(snapshot);
+                }, Qt::QueuedConnection);
             });
     }
 

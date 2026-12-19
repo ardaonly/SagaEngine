@@ -14,6 +14,7 @@ namespace SagaEditor
 
 EditorDiagnosticId EditorDiagnosticsService::Add(EditorDiagnostic diagnostic)
 {
+    std::lock_guard lock(m_mutex);
     const EditorDiagnosticId id = AssignId(diagnostic);
     m_diagnostics.push_back(std::move(diagnostic));
     NotifySubscribers();
@@ -22,6 +23,7 @@ EditorDiagnosticId EditorDiagnosticsService::Add(EditorDiagnostic diagnostic)
 
 EditorDiagnosticId EditorDiagnosticsService::Upsert(EditorDiagnostic diagnostic)
 {
+    std::lock_guard lock(m_mutex);
     const EditorDiagnosticId id = AssignId(diagnostic);
     auto it = std::find_if(m_diagnostics.begin(),
                            m_diagnostics.end(),
@@ -41,6 +43,7 @@ EditorDiagnosticId EditorDiagnosticsService::Upsert(EditorDiagnostic diagnostic)
 
 bool EditorDiagnosticsService::Remove(EditorDiagnosticId id)
 {
+    std::lock_guard lock(m_mutex);
     const auto before = m_diagnostics.size();
     m_diagnostics.erase(
         std::remove_if(m_diagnostics.begin(),
@@ -60,6 +63,7 @@ bool EditorDiagnosticsService::Remove(EditorDiagnosticId id)
 
 std::size_t EditorDiagnosticsService::Clear()
 {
+    std::lock_guard lock(m_mutex);
     const std::size_t removed = m_diagnostics.size();
     if (removed == 0)
         return 0;
@@ -71,6 +75,7 @@ std::size_t EditorDiagnosticsService::Clear()
 
 std::size_t EditorDiagnosticsService::ClearSource(const std::string& source)
 {
+    std::lock_guard lock(m_mutex);
     const auto before = m_diagnostics.size();
     m_diagnostics.erase(
         std::remove_if(m_diagnostics.begin(),
@@ -92,6 +97,7 @@ std::size_t EditorDiagnosticsService::ReplaceSource(
     const std::string& source,
     std::vector<EditorDiagnostic> diagnostics)
 {
+    std::lock_guard lock(m_mutex);
     const auto before = m_diagnostics.size();
     m_diagnostics.erase(
         std::remove_if(m_diagnostics.begin(),
@@ -122,12 +128,14 @@ std::size_t EditorDiagnosticsService::ReplaceSource(
 const std::vector<EditorDiagnostic>&
 EditorDiagnosticsService::GetAll() const noexcept
 {
+    std::lock_guard lock(m_mutex);
     return m_diagnostics;
 }
 
 std::vector<EditorDiagnostic> EditorDiagnosticsService::GetBySeverity(
     EditorDiagnosticSeverity severity) const
 {
+    std::lock_guard lock(m_mutex);
     std::vector<EditorDiagnostic> result;
     for (const EditorDiagnostic& diagnostic : m_diagnostics)
     {
@@ -142,6 +150,7 @@ std::vector<EditorDiagnostic> EditorDiagnosticsService::GetBySeverity(
 EditorDiagnosticsSubscription EditorDiagnosticsService::Subscribe(
     EditorDiagnosticsChangedCallback callback)
 {
+    std::lock_guard lock(m_mutex);
     if (!callback)
         return kInvalidEditorDiagnosticsSubscription;
 
@@ -163,6 +172,7 @@ EditorDiagnosticsSubscription EditorDiagnosticsService::Subscribe(
 bool EditorDiagnosticsService::Unsubscribe(
     EditorDiagnosticsSubscription subscription)
 {
+    std::lock_guard lock(m_mutex);
     return m_callbacks.erase(subscription) > 0;
 }
 
@@ -185,6 +195,7 @@ EditorDiagnosticId EditorDiagnosticsService::AssignId(
 
 void EditorDiagnosticsService::NotifySubscribers()
 {
+    std::lock_guard lock(m_mutex);
     const std::vector<EditorDiagnostic> snapshot = m_diagnostics;
     std::vector<EditorDiagnosticsChangedCallback> callbacks;
     callbacks.reserve(m_callbacks.size());

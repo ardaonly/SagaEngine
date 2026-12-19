@@ -161,6 +161,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Fixed
 
+- Saga no longer crashes a few seconds after opening or creating a project.
+  Code problems reported while your scripts were being checked could change
+  the Problems list from the wrong thread and corrupt it.
 - Error messages from Windows, dotnet and the C# compiler are in English on
   every Windows display language. Before, a Turkish Windows showed them in
   Turkish, often with broken letters.

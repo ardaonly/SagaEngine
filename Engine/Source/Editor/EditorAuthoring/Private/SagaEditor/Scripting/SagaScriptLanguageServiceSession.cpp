@@ -140,6 +140,7 @@ void SagaScriptLanguageServiceSession::Refresh()
         snapshot_.projectSessionId != project.projectId)
     {
         snapshot_ = std::move(nextSnapshot);
+        RememberPublishedIdentity();
         synchronizedVersions_.clear();
         if (!client_.Start(snapshot_))
         {
@@ -158,6 +159,7 @@ void SagaScriptLanguageServiceSession::Refresh()
         if (!client_.Reconfigure(nextSnapshot))
         { refreshing_ = false; return; }
         snapshot_ = std::move(nextSnapshot);
+        RememberPublishedIdentity();
         synchronizedVersions_.clear();
     }
     for (const auto& script : workspace_.Scripts())
@@ -229,12 +231,22 @@ SagaScriptLanguageServiceSession::Subscribe(PublicationCallback callback)
 void SagaScriptLanguageServiceSession::Unsubscribe(PublicationSubscription subscription)
 { std::scoped_lock lock(mutex_); callbacks_.erase(subscription); }
 
+void SagaScriptLanguageServiceSession::RememberPublishedIdentity()
+{
+    std::scoped_lock lock(mutex_);
+    publishedSessionId_ = snapshot_.projectSessionId;
+    publishedIdentity_ = snapshot_.projectSnapshotIdentity;
+}
+
 void SagaScriptLanguageServiceSession::Publish(LanguageServiceResponse publication)
 {
-    if (publication.projectSessionId != snapshot_.projectSessionId ||
-        publication.projectSnapshotIdentity != snapshot_.projectSnapshotIdentity) return;
     std::vector<PublicationCallback> callbacks;
-    { std::scoped_lock lock(mutex_); for (const auto& [id, callback] : callbacks_) { (void)id; callbacks.push_back(callback); } }
+    {
+        std::scoped_lock lock(mutex_);
+        if (publication.projectSessionId != publishedSessionId_ ||
+            publication.projectSnapshotIdentity != publishedIdentity_) return;
+        for (const auto& [id, callback] : callbacks_) { (void)id; callbacks.push_back(callback); }
+    }
     for (const auto& callback : callbacks) callback(publication);
 
     if (publication.method != "analysis/publish" || !publication.documentId ||
