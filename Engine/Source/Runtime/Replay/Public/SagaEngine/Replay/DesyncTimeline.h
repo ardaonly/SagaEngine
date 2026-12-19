@@ -133,4 +133,19 @@ inline std::optional<DesyncTimeline> DesyncTimeline::FromComparison(const Replay
     return timeline;
 }
 
+// The timeline uses recording A's clock. Only unpaired observations inside
+// the shared recording window count as missing. No tick is interpolated.
+// On failure the timeline is empty. Check comparison.status before using it.
+struct ReplayTimelineReport
+{
+    ReplayComparison comparison;
+    DesyncTimeline timeline;
+};
+
+// Collect outcomes in the same pass as the comparison, even after kMaxDetails.
+// maxTickStep affects episode grouping only, never snapshot pairing.
+[[nodiscard]] ReplayTimelineReport CompareRecordingsWithTimeline(
+    const MultiplayerRecording& a, const MultiplayerRecording& b,
+    ReplayAlignment alignment, std::uint64_t maxTickStep = 1);
+
 } // namespace SagaEngine::Replay

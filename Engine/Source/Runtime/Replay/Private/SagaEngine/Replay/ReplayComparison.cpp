@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Replay/ReplayComparison.h"
+#include "SagaEngine/Replay/DesyncTimeline.h"
 
 #include "SagaEngine/ECS/Components/EntityStateComponent.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
@@ -187,8 +188,10 @@ const char* DifferenceFieldName(DifferenceField field) noexcept
     return "Unknown";
 }
 
-ReplayComparison CompareRecordings(const MultiplayerRecording& a, const MultiplayerRecording& b,
-                                   ReplayAlignment alignment)
+namespace
+{
+ReplayComparison CompareImpl(const MultiplayerRecording& a, const MultiplayerRecording& b,
+                             ReplayAlignment alignment, DesyncTimeline* timeline)
 {
     const auto& x = a.Worlds();
     const auto& y = b.Worlds();
@@ -208,14 +211,36 @@ ReplayComparison CompareRecordings(const MultiplayerRecording& a, const Multipla
     {
         const auto tickA = *x.TickAt(i), tickB = *y.TickAt(j);
         const auto target = std::int64_t{tickA} + offset;
-        if (target < tickB) { ++i; continue; }
-        if (target > tickB) { ++j; continue; }
+        // Both cursors are still in range. Until the opposite cursor has
+        // advanced once, an unmatched frame precedes the shared window.
+        if (target < tickB)
+        {
+            if (timeline && j != 0 && !timeline->Record(tickA, ReplayTickOutcome::MissingSample))
+                return {Status::InvalidWorld};
+            ++i;
+            continue;
+        }
+        if (target > tickB)
+        {
+            // With a previous A frame, the mapped tick is strictly between
+            // that frame and tickA. Keep the offset signed until conversion.
+            if (timeline && i != 0 &&
+                !timeline->Record(static_cast<std::uint64_t>(std::int64_t{tickB} - offset),
+                                  ReplayTickOutcome::MissingSample))
+                return {Status::InvalidWorld};
+            ++j;
+            continue;
+        }
 
         const auto before = report.differences;
         const PairReport pair{report, tickA, tickB, alignment.transformTolerance};
         const auto status = pair.Compare(a, b);
         if (status != Status::Ok) return {status};
-        if (before != report.differences) ++report.differingSnapshots;
+        const bool diverged = before != report.differences;
+        if (diverged) ++report.differingSnapshots;
+        if (timeline && !timeline->Record(tickA, diverged ? ReplayTickOutcome::Diverged
+                                                         : ReplayTickOutcome::Match))
+            return {Status::InvalidWorld};
         ++report.paired;
         ++i;
         ++j;
@@ -224,5 +249,23 @@ ReplayComparison CompareRecordings(const MultiplayerRecording& a, const Multipla
     report.skippedB = y.FrameCount() - report.paired;
     report.status = report.paired ? Status::Ok : Status::NoCommonSnapshots;
     return report;
+}
+} // namespace
+
+ReplayComparison CompareRecordings(const MultiplayerRecording& a, const MultiplayerRecording& b,
+                                   ReplayAlignment alignment)
+{
+    return CompareImpl(a, b, alignment, nullptr);
+}
+
+ReplayTimelineReport CompareRecordingsWithTimeline(const MultiplayerRecording& a,
+                                                   const MultiplayerRecording& b,
+                                                   ReplayAlignment alignment,
+                                                   std::uint64_t maxTickStep)
+{
+    DesyncTimeline timeline(maxTickStep);
+    auto comparison = CompareImpl(a, b, alignment, &timeline);
+    if (comparison.status != Status::Ok) timeline.Reset();
+    return {std::move(comparison), std::move(timeline)};
 }
 } // namespace SagaEngine::Replay

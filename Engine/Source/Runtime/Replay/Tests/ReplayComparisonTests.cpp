@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEngine/Replay/ReplayComparison.h"
+#include "SagaEngine/Replay/DesyncTimeline.h"
 #include "SagaEngine/ECS/Components/EntityStateComponent.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 #include "SagaEngine/ECS/StandardComponents.h"
 
 #include <gtest/gtest.h>
 #include <limits>
+#include <string>
 
 namespace SagaEngine::Replay
 {
@@ -47,6 +49,110 @@ protected:
     NetCheckpoint left, right;
     MultiplayerRecording first{"race"}, second{"race"};
 };
+
+TEST_F(ReplayComparisonTests, TimelineTracksBothClocksAndConfirmedRecovery)
+{
+    Capture(100, 20);
+    right.state[1].value = 4;
+    right.state[0].value = false;
+    Capture(101, 21);
+    ASSERT_EQ(first.Capture(102, server, left), WorldRecordResult::Ok);
+    ASSERT_EQ(second.Capture(23, client, right), WorldRecordResult::Ok);
+    right.state[1].value = 3;
+    right.state[0].value = true;
+    Capture(104, 24);
+
+    const auto analysis = CompareRecordingsWithTimeline(first, second, {100, 20});
+    const auto& report = analysis.comparison;
+    ASSERT_EQ(report.status, Status::Ok);
+    EXPECT_EQ(report.paired, 3u);
+    EXPECT_EQ(report.skippedA, 1u);
+    EXPECT_EQ(report.skippedB, 1u);
+    EXPECT_EQ(report.differences, 2u);
+    EXPECT_EQ(report.differingSnapshots, 1u);
+    const auto episodes = analysis.timeline.Episodes();
+    ASSERT_EQ(episodes.size(), 1u);
+    EXPECT_EQ(episodes[0].firstTick, 101u);
+    EXPECT_EQ(episodes[0].lastTick, 103u);
+    EXPECT_EQ(episodes[0].divergentTicks, 1u);
+    EXPECT_EQ(episodes[0].missingSamples, 2u);
+    EXPECT_EQ(episodes[0].recoveredAt, 104u);
+    EXPECT_FALSE(analysis.timeline.HasOpenEpisode());
+
+    const auto reverse = CompareRecordingsWithTimeline(second, first, {20, 100});
+    ASSERT_EQ(reverse.comparison.status, Status::Ok);
+    const auto reversed = reverse.timeline.Episodes();
+    ASSERT_EQ(reversed.size(), 1u);
+    EXPECT_EQ(reversed[0].firstTick, 21u);
+    EXPECT_EQ(reversed[0].lastTick, 23u);
+    EXPECT_EQ(reversed[0].missingSamples, 2u);
+    EXPECT_EQ(reversed[0].recoveredAt, 24u);
+}
+
+TEST_F(ReplayComparisonTests, TimelineIgnoresUnsharedRecordingEdges)
+{
+    ASSERT_EQ(second.Capture(2, client, right), WorldRecordResult::Ok);
+    Capture(10, 100);
+    Capture(11, 101);
+    ASSERT_EQ(first.Capture(12, server, left), WorldRecordResult::Ok);
+
+    const auto analysis = CompareRecordingsWithTimeline(first, second, {10, 100});
+    ASSERT_EQ(analysis.comparison.status, Status::Ok);
+    EXPECT_EQ(analysis.comparison.skippedA, 1u);
+    EXPECT_EQ(analysis.comparison.skippedB, 1u);
+    EXPECT_TRUE(analysis.timeline.Episodes().empty());
+    const auto reverse = CompareRecordingsWithTimeline(second, first, {100, 10});
+    ASSERT_EQ(reverse.comparison.status, Status::Ok);
+    EXPECT_TRUE(reverse.timeline.Episodes().empty());
+}
+
+TEST_F(ReplayComparisonTests, TimelineSpacingNeverChangesPairing)
+{
+    right.state[1].value = 9;
+    Capture(100, 20);
+    right.state[1].value = 3;
+    Capture(105, 25);
+    const auto exact = CompareRecordingsWithTimeline(first, second, {100, 20});
+    const auto sparse = CompareRecordingsWithTimeline(first, second, {100, 20}, 5);
+    ASSERT_EQ(exact.comparison.paired, 2u);
+    ASSERT_EQ(sparse.comparison.paired, 2u);
+    ASSERT_EQ(exact.timeline.Episodes().size(), 1u);
+    ASSERT_EQ(sparse.timeline.Episodes().size(), 1u);
+    EXPECT_FALSE(exact.timeline.Episodes()[0].recoveredAt.has_value());
+    EXPECT_EQ(sparse.timeline.Episodes()[0].recoveredAt, 105u);
+    EXPECT_EQ(sparse.timeline.Episodes()[0].missingSamples, 0u);
+}
+
+TEST_F(ReplayComparisonTests, FailedComparisonDiscardsPartialTimeline)
+{
+    Capture(100, 20);
+    Capture(102, 22);
+    const auto analysis = CompareRecordingsWithTimeline(first, second, {100, 21});
+    EXPECT_EQ(analysis.comparison.status, Status::NoCommonSnapshots);
+    EXPECT_TRUE(analysis.timeline.Episodes().empty());
+    EXPECT_FALSE(analysis.timeline.HasOpenEpisode());
+}
+
+TEST_F(ReplayComparisonTests, TimelineKeepsTrackingAfterDetailLimit)
+{
+    for (int n = 0; n < 32; ++n)
+        left.state.push_back({91, "Race", "extra" + std::to_string(n), n});
+    constexpr auto frames = static_cast<std::uint32_t>(ReplayComparison::kMaxDetails / 32 + 1);
+    for (std::uint32_t tick = 1; tick <= frames; ++tick)
+        Capture(tick, tick);
+    left.state = {right.state[1], right.state[0]};
+    Capture(frames + 1, frames + 1);
+
+    const auto analysis = CompareRecordingsWithTimeline(first, second, {1, 1});
+    ASSERT_EQ(analysis.comparison.status, Status::Ok);
+    EXPECT_EQ(analysis.comparison.details.size(), ReplayComparison::kMaxDetails);
+    EXPECT_GT(analysis.comparison.differences, ReplayComparison::kMaxDetails);
+    const auto episodes = analysis.timeline.Episodes();
+    ASSERT_EQ(episodes.size(), 1u);
+    EXPECT_EQ(episodes[0].divergentTicks, frames);
+    EXPECT_EQ(episodes[0].lastTick, frames);
+    EXPECT_EQ(episodes[0].recoveredAt, frames + 1);
+}
 
 TEST_F(ReplayComparisonTests, OrderLocalIdsTrafficAndQuaternionSignDoNotCauseDrift)
 {
