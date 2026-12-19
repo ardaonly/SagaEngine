@@ -22,6 +22,25 @@ FAKE_GAME = textwrap.dedent("""
     here = envelope_path.parent
     (here / envelope["startupReadyPath"]).write_text("{}")
     mode = sys.argv[2:]
+    def option(name):
+        return mode[mode.index(name) + 1] if name in mode else ""
+    def say(text):
+        print(text, flush=True)
+    tag = option("--net-output-tag")
+    if tag:
+        envelope["resultPath"] = envelope["resultPath"].replace(".json", f".{tag}.json")
+    port = int(option("--net-server") or option("--net-join").rpartition(":")[2] or 0)
+    hall = here / f"{port}.players"
+    if "--net-server" in mode:
+        say("Server is open for up to 8 players")
+    elif "--net-join" in mode:
+        if envelope.get("refusePlayer") == option("--player-name"):
+            sys.exit(1)
+        with hall.open("a") as file:
+            file.write(option("--player-name") + "\\n")
+        say("Joined the server as player 1.")
+        say("This player now controls entity 4.")
+    seen = set()
     frames = 0
     if "--smoke-interactions" in mode:
         frames = 240
@@ -31,6 +50,10 @@ FAKE_GAME = textwrap.dedent("""
     else:
         while not (here / envelope["stopPath"]).exists():
             frames += 1
+            for name in hall.read_text().split() if "--net-server" in mode and hall.exists() else []:
+                if name not in seen:
+                    seen.add(name)
+                    say(f"{name} joined as player {len(seen)}.")
             time.sleep(0.001)
         status, shutdown = "Succeeded", "GracefulStop"
     (here / envelope["resultPath"]).write_text(json.dumps({
@@ -39,7 +62,7 @@ FAKE_GAME = textwrap.dedent("""
 """)
 
 
-class PlayTests(unittest.TestCase):
+class GameTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -57,6 +80,8 @@ class PlayTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
+
+class PlayTests(GameTest):
     def play(self, extra: list[str], stop_after: float | None = None) -> dict:
         return smoke.play(self.command, extra, self.envelope, self.envelope_dir, self.root,
                           stop_after=stop_after, timeout=60)
@@ -84,6 +109,31 @@ class PlayTests(unittest.TestCase):
         (self.envelope_dir / "result.json").write_text('{"status": "Succeeded"}')
         outcome = self.play(["--crash"])
         self.assertIsNone(outcome["result"])
+
+
+class MatchTests(GameTest):
+    def match(self) -> dict:
+        envelope_path = self.envelope_dir / "envelope.json"
+        envelope_path.write_text(json.dumps(self.envelope), encoding="utf-8")
+        return smoke.play_match(self.command, self.envelope, self.envelope_dir, self.root, self.root,
+                                seconds=0.2, timeout=60)
+
+    def test_a_match_runs_a_server_and_two_players_and_stops_them(self) -> None:
+        match = self.match()
+        self.assertIsNone(match["problem"])
+        self.assertEqual(sorted(match["runs"]), ["player-1", "player-2", "server"])
+        report = smoke.Report("Game")
+        smoke.check_match(report, match)
+        self.assertTrue(report.passed)
+        self.assertEqual(len(report.checks), 2)
+
+    def test_a_player_that_is_turned_away_fails_the_match(self) -> None:
+        self.envelope["refusePlayer"] = "Grace"
+        match = self.match()
+        self.assertIn("player-2 ended", match["problem"])
+        report = smoke.Report("Game")
+        smoke.check_match(report, match)
+        self.assertFalse(report.passed)
 
 
 class LaunchAndReportTests(unittest.TestCase):
@@ -119,6 +169,18 @@ class LaunchAndReportTests(unittest.TestCase):
         self.assertFalse(report.passed)
         self.assertEqual([c["passed"] for c in report.to_json()["checks"]], [True, False])
         self.assertFalse(smoke.Report("empty").passed)
+
+    def test_going_over_a_budget_warns_but_passes(self) -> None:
+        report = smoke.Report("StarterArena")
+        report.check("plays", True, "fine")
+        report.budget("startup time", False, "31 s (budget 30 s)")
+        self.assertTrue(report.passed)
+        self.assertEqual([c["warning"] for c in report.to_json()["checks"]], [False, True])
+
+    def test_a_long_log_keeps_the_error_before_the_usage_text(self) -> None:
+        text = "Unknown argument: --lock\n" + "usage\n" * 100
+        self.assertTrue(smoke.tail(text).startswith("Unknown argument: --lock"))
+        self.assertLess(len(smoke.tail(text).splitlines()), 40)
 
 
 if __name__ == "__main__":

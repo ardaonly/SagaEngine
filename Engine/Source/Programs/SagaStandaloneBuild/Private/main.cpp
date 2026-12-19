@@ -61,8 +61,11 @@ int main(int argc, char* argv[])
     if (!workspace.OpenProject(arguments.project))
     {
         std::cerr << "Standalone.Build.ProjectOpenFailed: '" << arguments.project.string()
-                  << "' is not a valid Saga project manifest. Run `sagaproject validate "
-                     "--project <file> --out <report>` for the exact field.\n";
+                  << "' could not be opened.\n";
+        for (const auto& diagnostic : workspace.LastOpenDiagnostics())
+            std::cerr << diagnostic.code << ": " << diagnostic.message
+                      << (diagnostic.path.empty() ? "" : " [" + diagnostic.path.string() + "]")
+                      << '\n';
         return 3;
     }
     const std::filesystem::path root = workspace.Project()->rootPath;

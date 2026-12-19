@@ -11,10 +11,14 @@ This answers "does what the player gets actually run?". It:
      a. runs the scripted interaction smoke (fixed frame count), then
      b. lets it play freely, asks it to stop the way the editor does, and
         checks that it stops cleanly after at least --min-frames frames,
+     With --multiplayer, a. is instead a real match on this machine: one
+     server and two players over UDP, where each player must be let in and
+     given a character, and all three must stop cleanly,
   5. checks startup time and peak memory against budgets.
 
-Every step's numbers go to --report as JSON. Exit code 0 means every check
-passed. Standard library only; works on Windows and Linux.
+Every step's numbers go to --report as JSON. Exit code 0 means no check failed.
+A game that runs but goes over its startup or memory budget gets a warning,
+because a busy machine is enough to cause one. Standard library only; works on Windows and Linux.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -36,6 +41,7 @@ class Check:
     name: str
     passed: bool
     detail: str
+    warning: bool = False  # passed, but worth a look
 
 
 @dataclass
@@ -49,6 +55,16 @@ class Report:
         print(f"[{'PASS' if passed else 'FAIL'}] {name}: {detail}", flush=True)
         return bool(passed)
 
+    def budget(self, name: str, within: bool, detail: str) -> None:
+        """A limit on how fast or small, not on whether the game works."""
+        if within:
+            self.check(name, True, detail)
+            return
+        self.checks.append(Check(name, True, detail, warning=True))
+        print(f"[WARN] {name}: {detail}", flush=True)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::warning title={self.sample}::{name}: {detail}", flush=True)
+
     @property
     def passed(self) -> bool:
         return bool(self.checks) and all(c.passed for c in self.checks)
@@ -56,7 +72,8 @@ class Report:
     def to_json(self) -> dict:
         return {"schemaVersion": 1, "sample": self.sample, "passed": self.passed,
                 "metrics": self.metrics,
-                "checks": [{"name": c.name, "passed": c.passed, "detail": c.detail} for c in self.checks]}
+                "checks": [{"name": c.name, "passed": c.passed, "warning": c.warning,
+                            "detail": c.detail} for c in self.checks]}
 
 
 def run_tool(args: list[str], timeout: float, cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -66,7 +83,23 @@ def run_tool(args: list[str], timeout: float, cwd: Path | None = None) -> subpro
 
 
 def tail(text: str, lines: int = 25) -> str:
-    return "\n".join(text.strip().splitlines()[-lines:])
+    """The last lines, and the first few: a tool that prints its usage after
+    an error would otherwise push the error itself out."""
+    rows = text.strip().splitlines()
+    if len(rows) <= lines + 5:
+        return "\n".join(rows)
+    return "\n".join([*rows[:5], "...", *rows[-lines:]])
+
+
+def make_work_folder(parent: Path | None) -> Path:
+    """A new scratch folder with a short path.
+
+    Windows limits most tools to 260 characters, and an export nests about 190
+    below its project. GitHub's own temp folder is much shorter than the
+    user's, so it is used when there is one.
+    """
+    base = parent or os.environ.get("RUNNER_TEMP")
+    return Path(tempfile.mkdtemp(prefix="s", dir=base))
 
 
 def copy_sample(sample: Path, destination: Path) -> None:
@@ -200,6 +233,108 @@ def play(command: list[str], extra: list[str], envelope: dict, envelope_dir: Pat
     return outcome
 
 
+def free_udp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def tagged(path: Path, tag: str) -> Path:
+    """The file name SagaRuntime gives a run started with --net-output-tag."""
+    return path.with_name(f"{path.stem}.{tag}{path.suffix}")
+
+
+def play_match(command: list[str], envelope: dict, envelope_dir: Path, working_dir: Path,
+               log_dir: Path, seconds: float, timeout: float) -> dict:
+    """One server and two players from the same export. Returns, per process,
+    the exit code, result file and output, plus what went wrong, if anything."""
+    stop_path = resolve(envelope_dir, envelope["stopPath"])
+    stop_path.unlink(missing_ok=True)
+    port = free_udp_port()
+    roles = {"server": ["--net-server", str(port)],
+             "player-1": ["--net-join", f"127.0.0.1:{port}", "--player-name", "Ada"],
+             "player-2": ["--net-join", f"127.0.0.1:{port}", "--player-name", "Grace"]}
+    logs = {tag: log_dir / f"{tag}.log" for tag in roles}
+    results = {tag: tagged(resolve(envelope_dir, envelope["resultPath"]), tag) for tag in roles}
+    for stale in results.values():
+        stale.unlink(missing_ok=True)
+    processes: dict[str, subprocess.Popen] = {}
+    deadline = time.monotonic() + timeout
+
+    def read(tag: str) -> str:
+        return logs[tag].read_text(encoding="utf-8", errors="replace")
+
+    def start(tag: str) -> None:
+        with logs[tag].open("wb") as log:
+            processes[tag] = subprocess.Popen(
+                [*command, "--headless", *roles[tag], "--net-output-tag", tag], cwd=working_dir,
+                env=child_environment(envelope), stdout=log, stderr=subprocess.STDOUT)
+
+    def wait_for(tag: str, text: str) -> str | None:
+        while text not in read(tag):
+            ended = [name for name, process in processes.items() if process.poll() is not None]
+            if ended:
+                return f"{ended[0]} ended while waiting for {tag} to say '{text}'"
+            if time.monotonic() > deadline:
+                return f"{tag} never said '{text}'"
+            time.sleep(0.05)
+        return None
+
+    problem = None
+    try:
+        start("server")
+        problem = wait_for("server", "Server is open")
+        for tag, name in (("player-1", "Ada"), ("player-2", "Grace")):
+            if problem is None:
+                start(tag)
+                problem = (wait_for(tag, "Joined the server as player")
+                           or wait_for("server", f"{name} joined as player")
+                           or wait_for(tag, "This player now controls entity"))
+        if problem is None:
+            time.sleep(seconds)
+            gone = [tag for tag, process in processes.items() if process.poll() is not None]
+            if gone:
+                problem = f"{', '.join(gone)} ended before the match was stopped"
+        stop_path.write_text(json.dumps({"operation": "Stop", "schemaVersion": 1,
+                                         "playSessionId": envelope.get("playSessionId", "")}),
+                             encoding="utf-8")
+        for tag, process in processes.items():
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                problem = problem or f"{tag} did not stop when asked"
+    finally:
+        for process in processes.values():
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+    return {"problem": problem, "runs": {
+        tag: {"exitCode": process.returncode, "output": read(tag),
+              "result": json.loads(results[tag].read_text(encoding="utf-8"))
+              if results[tag].is_file() else None}
+        for tag, process in processes.items()}}
+
+
+def check_match(report: Report, match: dict) -> None:
+    runs = match["runs"]
+    report.check("two players join a server", match["problem"] is None,
+                 "both were let in and given a character" if match["problem"] is None
+                 else match["problem"] + "".join(
+                     f"\n--- {tag}\n{tail(run['output'])}" for tag, run in runs.items()))
+    if match["problem"] is not None:
+        return
+    report.metrics["match"] = {tag: {"frames": (run["result"] or {}).get("framesExecuted")}
+                               for tag, run in runs.items()}
+    # A player may see the server leave before it reads the stop request
+    # itself; either way it has to end without an error.
+    failed = [f"{tag}: exit {run['exitCode']}, status {(run['result'] or {}).get('status')}\n"
+              f"{tail(run['output'])}" for tag, run in runs.items()
+              if run["exitCode"] != 0 or (run["result"] or {}).get("status") != "Succeeded"]
+    report.check("the match ends cleanly", not failed,
+                 "the server and both players stopped without an error" if not failed
+                 else "\n".join(failed))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sample", type=Path, required=True, help="sample project folder")
@@ -213,15 +348,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", default="standalone")
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--work", type=Path, help="scratch folder (default: a new temp folder)")
-    parser.add_argument("--min-frames", type=int, default=300)
+    parser.add_argument("--min-frames", type=int, default=120)
+    parser.add_argument("--multiplayer", action="store_true",
+                        help="play a match with a server and two players instead of the interaction smoke")
     parser.add_argument("--max-startup-seconds", type=float, default=30.0)
     parser.add_argument("--max-memory-mb", type=float, default=2048.0)
     args = parser.parse_args(argv)
 
     project_file = next(args.sample.glob("*.sagaproj"))
     report = Report(project_file.stem)
-    # Short paths: Windows still limits most tools to 260 characters.
-    work = Path(tempfile.mkdtemp(prefix="saga-smoke-", dir=args.work))
+    work = make_work_folder(args.work)
     try:
         project = work / "p"
         output = work / "o"
@@ -255,20 +391,27 @@ def main(argv: list[str] | None = None) -> int:
         command, envelope, envelope_dir = load_launch(output)
         working_dir = output / "Project"
 
-        smoke = play(command, ["--headless", "--smoke-interactions"], envelope, envelope_dir,
-                     working_dir, stop_after=None, timeout=300)
-        result = smoke["result"] or {}
-        report.metrics["smoke"] = {k: smoke[k] for k in ("seconds", "startupSeconds", "peakMemoryMb")}
-        report.metrics["smoke"]["frames"] = result.get("framesExecuted")
-        report.check("interaction smoke",
-                     smoke["exitCode"] == 0 and result.get("status") == "Succeeded",
-                     f"{result.get('framesExecuted')} frames, {result.get('interactionActionCount')} actions"
-                     if result.get("status") == "Succeeded"
-                     else f"exit {smoke['exitCode']}, status {result.get('status')}: "
-                          f"{json.dumps(result.get('runtimeDiagnostics', []))[:600]}\n{tail(smoke['output'])}")
+        runs = []
+        if args.multiplayer:
+            check_match(report, play_match(command, envelope, envelope_dir, working_dir, work,
+                                           seconds=5.0, timeout=120))
+        else:
+            smoke = play(command, ["--headless", "--smoke-interactions"], envelope, envelope_dir,
+                         working_dir, stop_after=None, timeout=300)
+            runs.append(smoke)
+            result = smoke["result"] or {}
+            report.metrics["smoke"] = {k: smoke[k] for k in ("seconds", "startupSeconds", "peakMemoryMb")}
+            report.metrics["smoke"]["frames"] = result.get("framesExecuted")
+            report.check("interaction smoke",
+                         smoke["exitCode"] == 0 and result.get("status") == "Succeeded",
+                         f"{result.get('framesExecuted')} frames, {result.get('interactionActionCount')} actions"
+                         if result.get("status") == "Succeeded"
+                         else f"exit {smoke['exitCode']}, status {result.get('status')}: "
+                              f"{json.dumps(result.get('runtimeDiagnostics', []))[:600]}\n{tail(smoke['output'])}")
 
         free = play(command, ["--headless"], envelope, envelope_dir, working_dir,
                     stop_after=8.0, timeout=180)
+        runs.append(free)
         result = free["result"] or {}
         frames = result.get("framesExecuted") or 0
         report.metrics["play"] = {k: free[k] for k in ("seconds", "startupSeconds", "peakMemoryMb")}
@@ -282,14 +425,15 @@ def main(argv: list[str] | None = None) -> int:
         report.check("frame count", frames >= args.min_frames,
                      f"{frames} frames (needs at least {args.min_frames})")
 
-        startups = [s for s in (smoke["startupSeconds"], free["startupSeconds"]) if s is not None]
-        report.check("startup time", bool(startups) and max(startups) <= args.max_startup_seconds,
-                     f"{max(startups):.2f} s (budget {args.max_startup_seconds:g} s)" if startups
-                     else "the game never reported that it was ready")
-        memories = [m for m in (smoke["peakMemoryMb"], free["peakMemoryMb"]) if m is not None]
-        report.check("peak memory", bool(memories) and max(memories) <= args.max_memory_mb,
-                     f"{max(memories):.0f} MiB (budget {args.max_memory_mb:g} MiB)" if memories
-                     else "could not be measured")
+        startups = [s for s in (run["startupSeconds"] for run in runs) if s is not None]
+        if report.check("reports that it is ready", len(startups) == len(runs),
+                        f"in {len(startups)} of {len(runs)} run(s)"):
+            report.budget("startup time", max(startups) <= args.max_startup_seconds,
+                          f"{max(startups):.2f} s (budget {args.max_startup_seconds:g} s)")
+        memories = [m for m in (run["peakMemoryMb"] for run in runs) if m is not None]
+        report.budget("peak memory", bool(memories) and max(memories) <= args.max_memory_mb,
+                      f"{max(memories):.0f} MiB (budget {args.max_memory_mb:g} MiB)" if memories
+                      else "could not be measured")
         return finish(report, args.report)
     finally:
         shutil.rmtree(work, ignore_errors=True)

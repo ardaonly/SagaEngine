@@ -178,27 +178,34 @@ function(saga_register_local_test_suites)
             TIMEOUT 120)
     endforeach()
 
-    # Export StarterArena the way a creator does and play the exported game
-    # headless: interaction smoke, free play until asked to stop, startup time
-    # and peak memory budgets. Report: reports/export-smoke/StarterArena.json.
+    # Export a sample the way a creator does and play the exported game
+    # headless. StarterArena runs the interaction smoke; CoinRushArena plays a
+    # match with a server and two players. Both then play freely until asked
+    # to stop. Reports: reports/export-smoke/<sample>.json.
     if(TARGET SagaStandaloneBuild AND TARGET SagaRuntime)
-        add_test(NAME SagaStarterArenaExportSmoke
-            COMMAND "${SAGA_SUITE_PYTHON}"
-                "${SAGA_ROOT}/Tools/Developer/CI/standalone_smoke.py"
-                --sample "${SAGA_ROOT}/Samples/StarterArena"
-                --engine-root "${SAGA_ROOT}"
-                --dotnet "${SAGA_DOTNET_EXECUTABLE}"
-                --packager "${SAGA_MANAGED_TOOL_RUNTIME_STAGE}/tools/${SAGA_MANAGED_PACKAGER_DIRECTORY}/${SAGA_MANAGED_PACKAGER_ASSEMBLY}.dll"
-                --runtime-bridge "${SAGA_SCRIPT_RUNTIME_BRIDGE_ASSEMBLY}"
-                --standalone-build "$<TARGET_FILE:SagaStandaloneBuild>"
-                --runtime "$<TARGET_FILE:SagaRuntime>"
-                --rid "${SAGA_DOTNET_HOST_RID}"
-                --report "${CMAKE_BINARY_DIR}/reports/export-smoke/StarterArena.json")
-        set_tests_properties(SagaStarterArenaExportSmoke PROPERTIES
-            LABELS "standalone;smoke;sample;export"
-            ENVIRONMENT "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
-            RESOURCE_LOCK "saga-standalone-publication"
-            TIMEOUT 2400)
+        foreach(_sample IN ITEMS StarterArena CoinRushArena)
+            set(_mode "")
+            if(_sample STREQUAL "CoinRushArena")
+                set(_mode --multiplayer)
+            endif()
+            add_test(NAME "Saga${_sample}ExportSmoke"
+                COMMAND "${SAGA_SUITE_PYTHON}"
+                    "${SAGA_ROOT}/Tools/Developer/CI/standalone_smoke.py"
+                    --sample "${SAGA_ROOT}/Samples/${_sample}" ${_mode}
+                    --engine-root "${SAGA_ROOT}"
+                    --dotnet "${SAGA_DOTNET_EXECUTABLE}"
+                    --packager "${SAGA_MANAGED_TOOL_RUNTIME_STAGE}/tools/${SAGA_MANAGED_PACKAGER_DIRECTORY}/${SAGA_MANAGED_PACKAGER_ASSEMBLY}.dll"
+                    --runtime-bridge "${SAGA_SCRIPT_RUNTIME_BRIDGE_ASSEMBLY}"
+                    --standalone-build "$<TARGET_FILE:SagaStandaloneBuild>"
+                    --runtime "$<TARGET_FILE:SagaRuntime>"
+                    --rid "${SAGA_DOTNET_HOST_RID}"
+                    --report "${CMAKE_BINARY_DIR}/reports/export-smoke/${_sample}.json")
+            set_tests_properties("Saga${_sample}ExportSmoke" PROPERTIES
+                LABELS "standalone;smoke;sample;export"
+                ENVIRONMENT "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1"
+                RESOURCE_LOCK "saga-standalone-publication"
+                TIMEOUT 2400)
+        endforeach()
     endif()
 
     if(TARGET SagaEditorAuthoringModuleTests)
@@ -312,7 +319,8 @@ function(saga_register_local_test_suites)
         set(_standalone_targets SagaEditorAuthoringModuleTests SagaStandaloneBuild
             SagaManagedToolRuntimeStage)
         if(TEST SagaStarterArenaExportSmoke)
-            list(APPEND _standalone_tests SagaStarterArenaExportSmoke)
+            list(APPEND _standalone_tests SagaStarterArenaExportSmoke
+                SagaCoinRushArenaExportSmoke)
             list(APPEND _standalone_targets SagaRuntime)
         endif()
         saga_define_test_suite(
