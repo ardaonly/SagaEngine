@@ -150,6 +150,12 @@ struct Rgba8MipLevel
     return payload;
 }
 
+[[nodiscard]] constexpr bool IsRgba8(Gfx::ResourceFormat format) noexcept
+{
+    return format == Gfx::ResourceFormat::Rgba8Unorm ||
+           format == Gfx::ResourceFormat::Rgba8UnormSrgb;
+}
+
 [[nodiscard]] bool IsSupportedNativeTextureDesc(
     const Gfx::TextureDesc& desc) noexcept
 {
@@ -163,8 +169,9 @@ struct Rgba8MipLevel
         return false;
     }
 
-    if (desc.format != Gfx::ResourceFormat::Rgba8Unorm &&
-        desc.format != Gfx::ResourceFormat::Rgba8UnormSrgb)
+    // RGBA8 gets its mips built here. A single-channel texture holds only
+    // the level it is given.
+    if (!IsRgba8(desc.format) && !(Gfx::IsSingleChannelFormat(desc.format) && desc.mipLevels == 1u))
     {
         return false;
     }
@@ -530,9 +537,12 @@ DiligentNativeTexture CreateNativeTexture(
     }
 
     auto payload = CopyTexturePayload(desc, initialData);
-    const auto mips = BuildRgba8MipChain(
-        std::move(payload), desc.width, desc.height, desc.mipLevels,
-        desc.format == Gfx::ResourceFormat::Rgba8UnormSrgb);
+    const auto mips = IsRgba8(desc.format) ? BuildRgba8MipChain(std::move(payload),
+                                                 desc.width,
+                                                 desc.height,
+                                                 desc.mipLevels,
+                                                 desc.format == Gfx::ResourceFormat::Rgba8UnormSrgb)
+                            : std::vector<Rgba8MipLevel>{{desc.width, desc.height, std::move(payload)}};
 
     Diligent::TextureDesc nativeDesc;
     nativeDesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
@@ -549,7 +559,7 @@ DiligentNativeTexture CreateNativeTexture(
     {
         subResources[level].pData = mips[level].pixels.data();
         subResources[level].Stride =
-            static_cast<Diligent::Uint64>(mips[level].width) * 4u;
+            static_cast<Diligent::Uint64>(mips[level].width) * BytesPerPixel(desc.format);
     }
 
     Diligent::TextureData data;

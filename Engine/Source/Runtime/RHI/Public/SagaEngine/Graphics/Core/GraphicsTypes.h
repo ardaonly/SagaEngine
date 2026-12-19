@@ -288,6 +288,13 @@ struct GraphicsResourceQueryResult
     }
 }
 
+/// True for the formats with one channel.
+[[nodiscard]] constexpr bool IsSingleChannelFormat(ResourceFormat format) noexcept
+{
+    return format == ResourceFormat::R8Unorm || format == ResourceFormat::R8Uint ||
+           format == ResourceFormat::R32Float || format == ResourceFormat::R32Uint;
+}
+
 /// True for the formats a shader reads as unsigned integers with Load; they
 /// cannot be filtered.
 [[nodiscard]] constexpr bool IsIntegerFormat(ResourceFormat format) noexcept

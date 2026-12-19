@@ -15,9 +15,10 @@
 namespace SagaEngine::Graphics::Backends::Diligent
 {
 
-/// Native textures are either sampled RGBA8 images with data, render pass
-/// targets (color, optionally sampled, or depth) or storage textures that a
-/// compute shader writes; the last two start without data.
+/// Native textures are either sampled images with data (RGBA8, or one mip of
+/// a single-channel format), render pass targets (color, optionally sampled,
+/// or depth) or storage textures that a compute shader writes; the last two
+/// start without data.
 /// IsValidTextureUsage sets the shapes a target or storage texture may have.
 [[nodiscard]] constexpr bool IsValidTextureDesc(
     const TextureDesc& desc) noexcept
@@ -42,14 +43,16 @@ namespace SagaEngine::Graphics::Backends::Diligent
                (static_cast<std::uint16_t>(desc.usage) &
                 ~static_cast<std::uint16_t>(kAllowed)) == 0u;
     }
-    // A sampled texture may ask for a mip chain; the levels below 0 are
-    // built from the uploaded pixels.
+    // An RGBA8 sampled texture may ask for a mip chain; the levels below 0
+    // are built from the uploaded pixels. A single-channel one holds only
+    // the level it is given.
+    const bool rgba8 = desc.format == ResourceFormat::Rgba8Unorm ||
+                       desc.format == ResourceFormat::Rgba8UnormSrgb;
     return desc.depth == 1u && desc.mipLevels >= 1u &&
            desc.mipLevels <= FullMipChainLength(desc.width, desc.height) &&
            desc.arrayLayers == 1u &&
            desc.dimension == TextureDimension::Texture2D &&
-           (desc.format == ResourceFormat::Rgba8Unorm ||
-            desc.format == ResourceFormat::Rgba8UnormSrgb) &&
+           (rgba8 || (IsSingleChannelFormat(desc.format) && desc.mipLevels == 1u)) &&
            desc.usage == TextureUsageFlags::Sampled;
 }
 

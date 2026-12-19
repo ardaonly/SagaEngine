@@ -102,9 +102,10 @@ struct TextureHandleHash
 };
 
 /// What the scene shaders read through a material's binding set, in slot
-/// order: the material's four textures, the shadow map and the four
-/// environment cubes (DiligentSceneDraws.cpp names the slots).
-inline constexpr std::size_t kSceneTextureCount = 9u;
+/// order: the material's four textures, the shadow map, the four
+/// environment cubes and the ambient occlusion visibility
+/// (DiligentSceneDraws.cpp names the slots).
+inline constexpr std::size_t kSceneTextureCount = 10u;
 using SceneTextureInputs = std::array<Gfx::TextureHandle, kSceneTextureCount>;
 
 /// A material's binding set for one vertex shader and the textures it was
@@ -202,6 +203,36 @@ struct ShadowPassResources
     /// One set per variant with no albedo; alpha tested casters without an
     /// albedo texture read the white fallback through it.
     std::array<Gfx::BindingSetHandle, kShadowVariantCount> plainSets{};
+    std::vector<AlbedoSet> albedoSets;
+    std::vector<Pipeline> pipelines;
+    bool ready = false;
+    bool failed = false;
+};
+
+/// Graphics adapter objects of the depth prepass. Its draws use the scene's
+/// vertex shaders; the four variants are static or skinned, each opaque or
+/// alpha tested, as in the shadow pass. Made the first time it runs.
+inline constexpr std::size_t kDepthPrepassVariantCount = 4u;
+
+struct DepthPrepassResources
+{
+    struct Pipeline
+    {
+        std::size_t variant = 0;
+        Gfx::CullMode cullMode = Gfx::CullMode::Back;
+        Gfx::PipelineHandle handle{};
+    };
+
+    struct AlbedoSet
+    {
+        std::size_t variant = 0;
+        Gfx::TextureHandle albedo{};
+        Gfx::BindingSetHandle set{};
+    };
+
+    Gfx::ShaderHandle alphaPS{};
+    std::array<Gfx::BindingLayoutHandle, kDepthPrepassVariantCount> layouts{};
+    std::array<Gfx::BindingSetHandle, kDepthPrepassVariantCount> plainSets{};
     std::vector<AlbedoSet> albedoSets;
     std::vector<Pipeline> pipelines;
     bool ready = false;
@@ -385,6 +416,60 @@ struct SmaaFrame
     bool linearColor = true;
 };
 
+/// Graphics adapter objects of GTAO ambient occlusion, from the upstream
+/// XeGTAO shader under Vendor/XeGTAO (MIT). The shaders and layouts are made
+/// the first time it runs, the textures follow the scene size, and all of it
+/// is released when the quality turns ambient occlusion off. The 1x1
+/// fallback, which holds full visibility, stays with the scene draws.
+inline constexpr std::size_t kAmbientOcclusionLevelCount = 4u;
+
+struct AmbientOcclusionResources
+{
+    Gfx::ShaderHandle prefilterCS{};
+    Gfx::ShaderHandle denoiseCS{};
+    Gfx::ShaderHandle denoiseLastCS{};
+    std::array<Gfx::ShaderHandle, kAmbientOcclusionLevelCount> mainCS{};
+    Gfx::PipelineHandle prefilter{};
+    Gfx::PipelineHandle denoise{};
+    Gfx::PipelineHandle denoiseLast{};
+    std::array<Gfx::PipelineHandle, kAmbientOcclusionLevelCount> main{};
+    std::array<bool, kAmbientOcclusionLevelCount> mainFailed{};
+    Gfx::BindingLayoutHandle prefilterLayout{};
+    Gfx::BindingLayoutHandle mainLayout{};
+    Gfx::BindingLayoutHandle denoiseLayout{};
+    Gfx::SamplerHandle pointSampler{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    /// View-space depth with its mips, the raw occlusion term and its depth
+    /// edges, a second term for blurs past the first, and the visibility the
+    /// scene reads. All at the size GTAO searches at.
+    Gfx::TextureHandle depthMips{};
+    Gfx::TextureHandle term{};
+    Gfx::TextureHandle edges{};
+    Gfx::TextureHandle scratch{};
+    Gfx::TextureHandle visibility{};
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t denoisePasses = 0;
+    /// The scene depth the prefilter's set reads.
+    Gfx::TextureHandle sceneDepth{};
+    Gfx::BindingSetHandle prefilterInputs{};
+    Gfx::BindingSetHandle mainInputs{};
+    /// One set per blur, in the order they run.
+    std::vector<Gfx::BindingSetHandle> denoiseInputs;
+};
+
+/// What one frame's GTAO passes use, filled by PrepareAmbientOcclusion.
+struct AmbientOcclusionFrame
+{
+    bool active = false;
+    Gfx::PipelineHandle main{};
+    Gfx::GraphicsExtent extent{}; ///< Size GTAO searches at.
+    float scale = 0.0f;           ///< That size over the scene's.
+    Quality::AmbientOcclusionQuality quality{};
+};
+
 /// Graphics adapter objects of the scene passes: opaque, transparent and sky
 /// draws into the scene target, the probe's faces or the back buffer.
 /// The shaders, layouts and samplers are made when the backend starts; the
@@ -397,6 +482,7 @@ struct SceneDrawResources
         bool skinned = false;
         bool transparent = false;
         bool writesDepth = true;
+        bool depthPrepassed = false;
         Gfx::CullMode cullMode = Gfx::CullMode::Back;
         Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
         Gfx::ResourceFormat depthFormat = Gfx::ResourceFormat::Unknown;
@@ -427,6 +513,9 @@ struct SceneDrawResources
     /// bound. Draws sample shadows only from a real map.
     Gfx::TextureHandle shadowFallback{};
     bool shadowFallbackCleared = false;
+    /// 1x1 R8Uint holding 255, bound in place of the ambient occlusion
+    /// visibility when GTAO does not run.
+    Gfx::TextureHandle ambientOcclusionFallback{};
     std::vector<Pipeline> pipelines;
 };
 
@@ -454,6 +543,7 @@ struct DiligentBackendState
     RG::RenderGraphFrameExecutor graphExecutor;
     ToneMapResources toneMap{};
     SmaaResources smaa{};
+    AmbientOcclusionResources ambientOcclusion{};
     EnvironmentResources environment{};
     DebugDrawPass debugPass;
 
@@ -483,6 +573,7 @@ struct DiligentBackendState
     Quality::RenderQualityReport quality = MakeInitialQualityReport();
     ShadowResources           shadow{};
     ShadowPassResources       shadowPass{};
+    DepthPrepassResources     depthPrepass{};
     HdrSceneTarget            hdrTarget{};
 };
 
@@ -557,6 +648,32 @@ void AddSmaaPasses(DiligentBackendState& impl, const SmaaFrame& frame);
 /// Destroys every SMAA object on the graphics adapter.
 void DestroySmaaResources(DiligentBackendState& impl) noexcept;
 
+// ─── Render graph passes (DiligentAmbientOcclusionPass.cpp) ────────────
+
+/// Makes whatever GTAO still lacks for `quality` and a scene of this size,
+/// and fills `frame`. Returns false, with `frame` inactive, when ambient
+/// occlusion is off or cannot run.
+[[nodiscard]] bool PrepareAmbientOcclusion(DiligentBackendState& impl,
+                                           const Quality::AmbientOcclusionQuality& quality,
+                                           Gfx::GraphicsExtent sceneExtent,
+                                           AmbientOcclusionFrame& frame);
+
+/// Adds the GTAO pass to `impl.frameGraph`: the scene depth in, the
+/// visibility the opaque draws read out. `projection` is the camera's.
+void AddAmbientOcclusionPass(DiligentBackendState& impl,
+                             const AmbientOcclusionFrame& frame,
+                             RG::RGResourceId sceneDepth,
+                             const ::SagaEngine::Math::Mat4& projection);
+
+/// The visibility the scene draws bind: GTAO's while it has one, otherwise
+/// the fallback. Draws read it only when the frame constants say GTAO ran.
+[[nodiscard]] Gfx::TextureHandle AmbientOcclusionInput(const DiligentBackendState& impl) noexcept;
+
+/// Destroys GTAO's textures and the binding sets that read them or the
+/// scene depth; with `everything`, the shaders, layouts and pipelines too.
+/// The fallback stays with the scene draws.
+void DestroyAmbientOcclusionResources(DiligentBackendState& impl, bool everything) noexcept;
+
 // ─── Render graph passes (DiligentShadowPass.cpp) ──────────────────────
 
 // RenderShadowGraph is declared in DiligentScenePasses.h, next to the draw
@@ -565,6 +682,12 @@ void DestroySmaaResources(DiligentBackendState& impl) noexcept;
 /// Drops the shadow binding sets that read `texture`. Called before that
 /// texture is destroyed.
 void ForgetShadowAlbedo(DiligentBackendState& impl, Gfx::TextureHandle texture) noexcept;
+
+/// Drops the depth prepass sets that read `texture`, as for the shadow pass.
+void ForgetDepthPrepassAlbedo(DiligentBackendState& impl, Gfx::TextureHandle texture) noexcept;
+
+/// Destroys every depth prepass object on the graphics adapter.
+void DestroyDepthPrepassResources(DiligentBackendState& impl) noexcept;
 
 /// Destroys every shadow pass object on the graphics adapter.
 void DestroyShadowPassResources(DiligentBackendState& impl) noexcept;
@@ -628,5 +751,9 @@ void DestroyEnvironmentResources(DiligentBackendState& impl, bool everything) no
 
 /// HLSL of the sky functions the scene and environment shaders share.
 [[nodiscard]] const char* SkyFunctionsShaderSource() noexcept;
+
+/// HLSL every scene shader starts with: the sky functions, the constants and
+/// the vertex and pixel inputs (DiligentSceneShaders.cpp).
+[[nodiscard]] std::string SceneCommonShaderSource();
 
 } // namespace SagaEngine::Render::Backend

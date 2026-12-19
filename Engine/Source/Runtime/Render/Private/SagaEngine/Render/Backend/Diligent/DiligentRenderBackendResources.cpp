@@ -220,6 +220,7 @@ void DiligentRenderBackend::DestroyTexture(TextureHandle tex)
     if (it != m_Impl->textureCache.end())
     {
         ForgetShadowAlbedo(*m_Impl, it->second.texture);
+        ForgetDepthPrepassAlbedo(*m_Impl, it->second.texture);
         if (m_Impl->graphics)
             m_Impl->graphics->DestroyTexture(it->second.texture);
         m_Impl->textureCache.erase(it);
@@ -287,6 +288,8 @@ void ReleaseHdrTarget(DiligentBackendState& impl) noexcept
 {
     auto& target = impl.hdrTarget;
     ForgetToneMapInput(impl);
+    // GTAO follows the scene's size and reads its depth.
+    DestroyAmbientOcclusionResources(impl, false);
     if (impl.graphics)
     {
         if (target.color.IsValid())

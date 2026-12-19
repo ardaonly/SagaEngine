@@ -58,6 +58,9 @@ struct RenderFrameDiagnostics
     std::uint32_t presentCalls          = 0;
     std::uint32_t shadowPassDrawCalls   = 0;
     std::uint32_t mainPassDrawCalls     = 0;
+    /// Depth-only draws before the opaque pass; they run with ambient
+    /// occlusion only.
+    std::uint32_t depthPrepassDrawCalls = 0;
     std::uint32_t shadowResourceCreationCount   = 0;
     std::uint32_t shadowResourceRecreationCount = 0;
     std::uint32_t shadowMapWidth        = 0;
@@ -74,6 +77,11 @@ struct RenderFrameDiagnostics
     std::uint32_t toneMapPassExecuted   = 0;
     /// SMAA passes that ran after tone mapping this frame.
     std::uint32_t smaaPassExecuted      = 0;
+    /// GTAO passes that ran before the opaque draws this frame, and the size
+    /// they searched at; 0 when ambient occlusion did not run.
+    std::uint32_t ambientOcclusionPassExecuted = 0;
+    std::uint32_t ambientOcclusionWidth  = 0;
+    std::uint32_t ambientOcclusionHeight = 0;
     /// Times the sky environment maps were drawn this frame. They are drawn
     /// only when the sky, the sun, the fog or their size changed.
     std::uint32_t environmentMapUpdates = 0;

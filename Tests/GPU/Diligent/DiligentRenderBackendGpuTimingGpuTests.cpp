@@ -97,6 +97,8 @@ TEST_F(DiligentGpuTimingGPU, EveryPassOfAGameFrameIsTimedInOrder)
     EXPECT_GT(report.frameMilliseconds, 0.0);
     EXPECT_EQ(ScopeNames(report),
               (std::vector<std::string>{"Shadow",
+                                        "DepthPrepass",
+                                        "AmbientOcclusion",
                                         "Opaque",
                                         "Sky",
                                         "Transparent",
@@ -153,6 +155,8 @@ TEST_F(DiligentGpuTimingGPU, TimingsKeepComingWhileFramesKeepComing)
     EXPECT_GT(later.sampledFrames, 0u);
     EXPECT_EQ(ScopeNames(later),
               (std::vector<std::string>{"Shadow",
+                                        "DepthPrepass",
+                                        "AmbientOcclusion",
                                         "Opaque",
                                         "Transparent",
                                         "ToneMap",

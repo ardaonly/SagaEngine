@@ -80,7 +80,7 @@ cbuffer SagaConstants0 // frame
     float4   g_SkyHorizon;       // rgb, w = sun disk cos
     float4   g_SkyGround;        // rgb, w = sun disk intensity
     float4   g_PostParams;       // x exposure, y tone mapper, z hdr target active
-    float4   g_LightCounts;      // x local light count, y environment mips
+    float4   g_LightCounts;      // x local light count, y environment mips, z ambient occlusion scale
     float4   g_ProbeBoxMin;      // xyz, w = probe on
     float4   g_ProbeBoxMax;      // xyz, w = probe specular mips
     float4   g_ProbePosition;    // xyz, w = blend distance past the box
@@ -218,6 +218,7 @@ static constexpr char kScenePSBody[] = R"(
 #define g_ProbeSpecular_sampler   SagaTexture17_sampler
 #define g_ProbeIrradiance         SagaTexture19
 #define g_ProbeIrradiance_sampler SagaTexture19_sampler
+#define g_AmbientOcclusion        SagaTexture21
 
 Texture2D    g_Albedo;
 SamplerState g_Albedo_sampler;
@@ -241,6 +242,29 @@ TextureCube            g_ProbeSpecular;
 SamplerState           g_ProbeSpecular_sampler;
 TextureCube            g_ProbeIrradiance;
 SamplerState           g_ProbeIrradiance_sampler;
+// GTAO's visibility from 0 to 255, at g_LightCounts.z times the target's
+// size. Read only when that scale is set, which is only for opaque draws
+// of the camera.
+Texture2D<uint>        g_AmbientOcclusion;
+
+// How much of the sky reaches the opaque surface at `pixel`.
+float AmbientVisibility(float2 pixel, float queue)
+{
+    if (g_LightCounts.z <= 0.0 || queue > 1.5)
+        return 1.0;
+    int2 texel = int2(pixel * g_LightCounts.z);
+    return float(g_AmbientOcclusion.Load(int3(texel, 0))) / 255.0;
+}
+
+// The share of the visibility that reaches the reflection, which narrows
+// as the surface gets smoother (Lagarde and de Rousiers, "Moving Frostbite
+// to Physically Based Rendering", 2014). Full visibility stays exactly 1.
+float SpecularOcclusion(float NdotV, float visibility, float roughness)
+{
+    if (visibility >= 1.0)
+        return 1.0;
+    return saturate(pow(NdotV + visibility, exp2(-16.0 * roughness - 1.0)) - 1.0 + visibility);
+}
 
 // The visibility of `worldPos` in cascade `cascade` of the shadow map, 1
 // where the cascade's square does not reach. geomNormal is the interpolated
@@ -520,13 +544,17 @@ float4 main(in ScenePSInput PSIn) : SV_Target
         float3 diffuseColor = pbr ? albedo * (1.0 - metallic) : albedo;
         float3 F0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
 
-        color = diffuseColor * AmbientIrradiance(PSIn.WorldPos, N) * occlusion;
+        // Ambient occlusion darkens only the light from the sky, never
+        // the sun or the local lights.
+        float ambientVisibility = AmbientVisibility(PSIn.Pos.xy, queue);
+        color = diffuseColor * AmbientIrradiance(PSIn.WorldPos, N) * (occlusion * ambientVisibility);
         if (pbr)
         {
             float NdotV = saturate(dot(N, V));
             float3 R = reflect(-V, N);
+            float specularVisibility = SpecularOcclusion(NdotV, ambientVisibility, roughness);
             color += EnvBRDFApprox(F0, roughness, NdotV) *
-                     AmbientReflection(PSIn.WorldPos, R, roughness) * occlusion;
+                     AmbientReflection(PSIn.WorldPos, R, roughness) * (occlusion * specularVisibility);
         }
 
         if (g_LightDirection.w > 0.5)

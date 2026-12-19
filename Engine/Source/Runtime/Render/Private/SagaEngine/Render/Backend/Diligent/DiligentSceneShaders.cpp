@@ -42,7 +42,7 @@ bool CreateSceneShaders(DiligentBackendState& impl)
         return false;
     auto& gfx = *impl.graphics;
     auto& draws = impl.sceneDraws;
-    const std::string common = std::string(kSkyFunctionsHLSL) + kSceneCommonHLSL;
+    const std::string common = SceneCommonShaderSource();
     const std::string sceneVS = common + kSceneVSBody;
 
     draws.staticVS = Compile(
@@ -78,6 +78,11 @@ bool CreateSceneShaders(DiligentBackendState& impl)
 const char* FullscreenVertexShaderSource() noexcept
 {
     return kFullscreenVS;
+}
+
+std::string SceneCommonShaderSource()
+{
+    return std::string(kSkyFunctionsHLSL) + kSceneCommonHLSL;
 }
 
 const char* SkyFunctionsShaderSource() noexcept

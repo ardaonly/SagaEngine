@@ -100,6 +100,9 @@ struct SceneTarget
     bool hdr = false;
     /// The view is mirrored, as a cube face is, so the culled face swaps.
     bool mirrored = false;
+    /// The depth prepass already wrote the opaque depth: opaque draws test
+    /// it with LessEqual and leave it as it is.
+    bool depthPrepassed = false;
 };
 
 /// Normalizes the directional light, turning it and its shadows off when it
@@ -146,6 +149,19 @@ void BindBackBuffer(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
 
 // ─── Scene draws (DiligentSceneDraws.cpp) ───────────────────────────
 
+/// The 76-byte mesh vertex as the scene's vertex shaders read it.
+[[nodiscard]] std::vector<Gfx::VertexAttributeDesc> SceneVertexLayout();
+
+/// The face a scene draw culls, swapped for a mirrored view.
+[[nodiscard]] Gfx::CullMode SceneCullMode(MaterialCullMode mode, bool mirrored) noexcept;
+
+/// The object constants of one scene draw.
+[[nodiscard]] GpuObjectConstants SceneObjectConstants(const DrawRecord& record,
+                                                      bool sampleShadows) noexcept;
+
+/// The skinned draw's palette; bones past its count are zero.
+void FillSceneBones(GpuBoneConstants& bones, const Scene::DrawItem& item) noexcept;
+
 /// The back buffer as a scene target, in its own formats.
 [[nodiscard]] SceneTarget BackBufferSceneTarget(const DiligentBackendState& impl);
 
@@ -172,12 +188,30 @@ void RecordSky(DiligentBackendState& impl,
 
 /// Draws the opaque records, the sky and the transparent records into the
 /// HDR target, or into the back buffer when `target` is not HDR, as a render
-/// graph of its own. Returns false when the graph could not run.
+/// graph of its own. When `ambientOcclusion` is active the opaque depth is
+/// drawn first and GTAO reads it from `camera`'s projection before the
+/// opaque draws. Returns false when the graph could not run.
 [[nodiscard]] bool RenderSceneGraph(DiligentBackendState& impl,
                                     const DrawList& list,
                                     const SceneTarget& target,
                                     const GpuFrameConstants& frame,
                                     bool shadowActive,
-                                    bool drawSky);
+                                    bool drawSky,
+                                    const AmbientOcclusionFrame& ambientOcclusion,
+                                    const Scene::Camera& camera);
+
+// ─── Depth prepass (DiligentDepthPrepass.cpp) ───────────────────────
+
+/// Makes what the depth prepass draws with the first time it runs. Returns
+/// false when it cannot run.
+[[nodiscard]] bool PrepareDepthPrepass(DiligentBackendState& impl);
+
+/// Records the depth of `records` that write depth into the open render
+/// pass of `commands`, with the scene's vertex shaders.
+void RecordDepthPrepass(DiligentBackendState& impl,
+                        Gfx::GraphicsCommandList& commands,
+                        const std::vector<DrawRecord>& records,
+                        const SceneTarget& target,
+                        const GpuFrameConstants& frame);
 
 } // namespace SagaEngine::Render::Backend

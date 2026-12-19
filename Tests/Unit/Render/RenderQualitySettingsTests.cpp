@@ -51,6 +51,10 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_GE(higher.shadows.filterRadius, lower.shadows.filterRadius);
         EXPECT_GE(higher.shadows.cascades, lower.shadows.cascades);
         EXPECT_GE(higher.resolution.renderScale, lower.resolution.renderScale);
+        EXPECT_GE(higher.ambientOcclusion.enabled, lower.ambientOcclusion.enabled);
+        EXPECT_LE(higher.ambientOcclusion.halfResolution, lower.ambientOcclusion.halfResolution);
+        EXPECT_GE(higher.ambientOcclusion.level, lower.ambientOcclusion.level);
+        EXPECT_GE(higher.ambientOcclusion.denoisePasses, lower.ambientOcclusion.denoisePasses);
     }
 }
 
@@ -265,6 +269,79 @@ TEST(RenderQualitySettings, ReflectionSizesBecomePowersOfTwoTheDeviceHolds)
     EXPECT_EQ(adjustments, Quality::kReflectionClamped);
     EXPECT_EQ(clamp(512u, 200u, adjustments), 128u);
     EXPECT_NE(adjustments & Quality::kReflectionClamped, 0u);
+}
+
+TEST(RenderQualitySettings, AmbientOcclusionIsOffOnLowAndSharpensWithThePreset)
+{
+    using Quality::AmbientOcclusionLevel;
+    const auto aoOf = [](RenderQualityPreset preset)
+    { return Quality::MakeRenderQualitySettings(preset).ambientOcclusion; };
+    const auto low = aoOf(RenderQualityPreset::Low);
+    const auto medium = aoOf(RenderQualityPreset::Medium);
+    const auto high = aoOf(RenderQualityPreset::High);
+    const auto ultra = aoOf(RenderQualityPreset::Ultra);
+    EXPECT_FALSE(low.enabled);
+    EXPECT_TRUE(medium.enabled);
+    EXPECT_TRUE(high.enabled);
+    EXPECT_TRUE(ultra.enabled);
+
+    EXPECT_TRUE(medium.halfResolution);
+    EXPECT_EQ(medium.level, AmbientOcclusionLevel::Low);
+    EXPECT_EQ(medium.denoisePasses, 2u);
+    EXPECT_FALSE(high.halfResolution);
+    EXPECT_EQ(high.level, AmbientOcclusionLevel::Medium);
+    EXPECT_EQ(high.denoisePasses, 2u);
+    EXPECT_FALSE(ultra.halfResolution);
+    EXPECT_EQ(ultra.level, AmbientOcclusionLevel::High);
+    EXPECT_EQ(ultra.denoisePasses, 3u);
+    for (const auto& ao : {low, medium, high, ultra})
+        EXPECT_FLOAT_EQ(ao.radius, 0.5f);
+
+    // A default-built settings value is the High look.
+    const Quality::RenderQualitySettings defaults{};
+    EXPECT_TRUE(defaults.ambientOcclusion.enabled);
+    EXPECT_FALSE(defaults.ambientOcclusion.halfResolution);
+    EXPECT_EQ(defaults.ambientOcclusion.level, AmbientOcclusionLevel::Medium);
+    EXPECT_EQ(defaults.ambientOcclusion.denoisePasses, 2u);
+}
+
+TEST(RenderQualitySettings, OutOfRangeAmbientOcclusionValuesAreClampedAndNamed)
+{
+    const auto clamp = [](const Quality::AmbientOcclusionQuality& ao, std::uint32_t& adjustments)
+    {
+        Quality::RenderQualitySettings settings{};
+        settings.ambientOcclusion = ao;
+        adjustments = Quality::kRenderQualityUnchanged;
+        return Quality::ClampRenderQualitySettings(settings, {}, adjustments).ambientOcclusion;
+    };
+    std::uint32_t adjustments = 0;
+
+    Quality::AmbientOcclusionQuality ao{};
+    ao.level = static_cast<Quality::AmbientOcclusionLevel>(8);
+    EXPECT_EQ(clamp(ao, adjustments).level, Quality::AmbientOcclusionLevel::Ultra);
+    EXPECT_EQ(adjustments, Quality::kAmbientOcclusionClamped);
+
+    ao = {};
+    ao.denoisePasses = 0u;
+    EXPECT_EQ(clamp(ao, adjustments).denoisePasses, Quality::kMinAmbientOcclusionDenoisePasses);
+    EXPECT_EQ(adjustments, Quality::kAmbientOcclusionClamped);
+    ao.denoisePasses = 7u;
+    EXPECT_EQ(clamp(ao, adjustments).denoisePasses, Quality::kMaxAmbientOcclusionDenoisePasses);
+    EXPECT_EQ(adjustments, Quality::kAmbientOcclusionClamped);
+
+    ao = {};
+    ao.radius = 40.0f;
+    EXPECT_FLOAT_EQ(clamp(ao, adjustments).radius, Quality::kMaxAmbientOcclusionRadius);
+    EXPECT_EQ(adjustments, Quality::kAmbientOcclusionClamped);
+    ao.radius = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FLOAT_EQ(clamp(ao, adjustments).radius, Quality::kMinAmbientOcclusionRadius);
+    EXPECT_EQ(adjustments, Quality::kAmbientOcclusionClamped);
+
+    // Off is a choice, not a value out of range.
+    ao = {};
+    ao.enabled = false;
+    EXPECT_FALSE(clamp(ao, adjustments).enabled);
+    EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
 }
 
 TEST(RenderQualitySettings, NullBackendReportsWhatItWasGiven)

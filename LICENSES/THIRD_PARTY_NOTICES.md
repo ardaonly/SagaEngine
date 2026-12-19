@@ -87,11 +87,18 @@ retained in the vendor tree.
 | Component | Reviewed version | Reported license | Integration |
 |---|---:|---|---|
 | SMAA (Subpixel Morphological Antialiasing) | upstream commit `71c806a8` | MIT | Shader source and lookup tables from the `Vendor/SMAA/` submodule, compiled into the renderer |
+| XeGTAO (ground truth ambient occlusion) | upstream commit `a5b1686c` | MIT | `XeGTAO.h` and `XeGTAO.hlsli` copied into `Vendor/XeGTAO/`, compiled into the renderer |
 
 `Vendor/SMAA/` is a submodule pinned to <https://github.com/iryoku/smaa>,
 with the upstream `LICENSE.txt` at its root.
 The upstream license states that the notice need not be included in binary
 distributions.
+
+`Vendor/XeGTAO/` holds two unmodified files from
+<https://github.com/GameTechDev/XeGTAO> (`Source/Rendering/Shaders/`), with
+the upstream `LICENSE` beside them and the commit they came from in
+`UPSTREAM_COMMIT.txt`. Only the shader code is used; the rest of the upstream
+repository is not part of SagaEngine.
 
 ## Editor dependencies
 

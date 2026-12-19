@@ -46,6 +46,8 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
         DestroySmaaResources(impl);
     if (report.applied.reflections.environmentSize == 0u)
         DestroyEnvironmentResources(impl, false);
+    if (!report.applied.ambientOcclusion.enabled)
+        DestroyAmbientOcclusionResources(impl, true);
 }
 
 } // namespace
@@ -159,6 +161,7 @@ void DiligentRenderBackend::Shutdown()
     // it shuts down, after the binding sets that read textures.
     if (m_Impl->graphics)
     {
+        DestroyDepthPrepassResources(*m_Impl);
         DestroySceneDrawResources(*m_Impl);
         DestroyShadowPassResources(*m_Impl);
         DestroyShadowMap(*m_Impl);
@@ -188,6 +191,7 @@ void DiligentRenderBackend::Shutdown()
     {
         m_Impl->graphExecutor.ReleasePooledTextures(*m_Impl->graphics);
         ReleaseHdrTarget(*m_Impl);
+        DestroyAmbientOcclusionResources(*m_Impl, true);
         DestroySmaaResources(*m_Impl);
         DestroyEnvironmentResources(*m_Impl, true);
         DestroyToneMapResources(*m_Impl);

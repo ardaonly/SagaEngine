@@ -10,15 +10,16 @@
 ///   3. RenderShadowGraph   — directional shadow map, fitted to the camera,
 ///                            as a render graph of its own.
 ///   4. RenderSceneGraph    — opaque, sky, transparent into the view target,
-///                            as the next render graph.
+///                            as the next render graph; with ambient
+///                            occlusion, the opaque depth and GTAO first.
 ///   5. RenderFrameGraph    — the last render graph: tone mapping from the
 ///                            HDR target to the back buffer (only when HDR
 ///                            is on).
 /// World debug draws still use the device context, between 4 and 5.
 ///
 /// The quality settings (impl.quality.applied) decide whether the shadow
-/// pass runs, the map size, its reach, the filter width and the size of
-/// the HDR target relative to the back buffer.
+/// pass runs, the map size, its reach, the filter width, the size of the
+/// HDR target relative to the back buffer and whether GTAO runs.
 
 #include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Render/Backend/DebugFont.h"
@@ -153,13 +154,24 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     // probe is lit by the sky's maps, so it comes after them.
     (void)PrepareEnvironment(impl, env, lighting);
     (void)PrepareReflectionProbe(impl, view, lighting);
-    const GpuFrameConstants frame = BuildFrameConstants(impl, camera, lighting, env, setup);
+    GpuFrameConstants frame = BuildFrameConstants(impl, camera, lighting, env, setup);
+
+    // Ambient occlusion needs the offscreen depth; the opaque draws read it
+    // at its scale of the scene's size.
+    AmbientOcclusionFrame ambientOcclusion{};
+    if (target.hdr &&
+        PrepareAmbientOcclusion(impl,
+                                quality.ambientOcclusion,
+                                {impl.hdrTarget.width, impl.hdrTarget.height},
+                                ambientOcclusion))
+        frame.lightCounts.z = ambientOcclusion.scale;
 
     // ── Passes ──────────────────────────────────────────────────────
     // A map that could not be drawn would hold stale depth.
     if (shadowActive)
         shadowActive = RenderShadowGraph(impl, list, setup.cascades);
-    (void)RenderSceneGraph(impl, list, target, frame, shadowActive, env.sky.enabled);
+    (void)RenderSceneGraph(
+        impl, list, target, frame, shadowActive, env.sky.enabled, ambientOcclusion, camera);
 
     Diligent::ITextureView* debugAtlas = nullptr;
     if (view.debugDraw)

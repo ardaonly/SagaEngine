@@ -79,14 +79,36 @@ saga_embed_text(
     SYMBOL kSmaaShaderText
 )
 
+# XeGTAO's shader and its shared header are copied verbatim into
+# Vendor/XeGTAO; both are embedded, and the header is also included from
+# C++ to fill the shader's constants.
+foreach(_xegtao_file XeGTAO.h XeGTAO.hlsli)
+    if(NOT EXISTS "${SAGA_ROOT}/Vendor/XeGTAO/${_xegtao_file}")
+        message(FATAL_ERROR "Vendor/XeGTAO/${_xegtao_file} is missing")
+    endif()
+endforeach()
+saga_embed_text(
+    INPUT "${SAGA_ROOT}/Vendor/XeGTAO/XeGTAO.h"
+    OUTPUT "${CMAKE_BINARY_DIR}/Generated/Render/SagaEngine/Render/Gtao/XeGtaoHeaderText.inl"
+    SYMBOL kXeGtaoHeaderText
+)
+saga_embed_text(
+    INPUT "${SAGA_ROOT}/Vendor/XeGTAO/XeGTAO.hlsli"
+    OUTPUT "${CMAKE_BINARY_DIR}/Generated/Render/SagaEngine/Render/Gtao/XeGtaoShaderText.inl"
+    SYMBOL kXeGtaoShaderText
+)
+
 saga_add_runtime_module(Render
     MODULE_DIR Engine/Source/Runtime/Render
     TARGET SagaDiligentRuntime
     PRIVATE_INCLUDES
         "${CMAKE_BINARY_DIR}/Generated/Render"
         "${SAGA_ROOT}/Vendor/SMAA"
+        "${SAGA_ROOT}/Vendor/XeGTAO"
     SOURCES
+        Private/SagaEngine/Render/Backend/Diligent/DiligentAmbientOcclusionPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentDepthPrepass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentDebugDraw.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentDeviceServices.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentEnvironmentMap.cpp

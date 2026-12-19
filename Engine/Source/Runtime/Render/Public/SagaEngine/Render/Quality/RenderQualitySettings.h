@@ -86,6 +86,28 @@ struct ReflectionQuality
     bool probe = true;                   ///< Draw the view's reflection probe.
 };
 
+/// XeGTAO's own levels: how many directions and steps each pixel searches.
+enum class AmbientOcclusionLevel : std::uint8_t
+{
+    Low = 0,
+    Medium,
+    High,
+    Ultra,
+};
+
+/// Ambient light that nearby geometry blocks. GTAO reads the scene depth
+/// and finds how much of the sky above each pixel lies behind surfaces
+/// within `radius` metres. It darkens only the light from the sky and the
+/// reflections; the sun and local lights keep their full strength.
+struct AmbientOcclusionQuality
+{
+    bool enabled = true;
+    bool halfResolution = false; ///< Search at half the scene's size in each direction.
+    AmbientOcclusionLevel level = AmbientOcclusionLevel::Medium;
+    std::uint32_t denoisePasses = 2; ///< Edge-aware blurs after the search, 1 to 3.
+    float radius = 0.5f;             ///< Metres around each pixel that can block light.
+};
+
 struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
@@ -93,6 +115,7 @@ struct RenderQualitySettings
     ResolutionQuality resolution{};
     AntiAliasingQuality antiAliasing{};
     ReflectionQuality reflections{};
+    AmbientOcclusionQuality ambientOcclusion{};
 };
 
 /// Hard ranges. Values outside them are clamped, never rejected.
@@ -111,6 +134,10 @@ inline constexpr float kMinRenderScale = 0.5f;
 inline constexpr float kMaxRenderScale = 1.0f;
 inline constexpr std::uint32_t kMinEnvironmentSize = 32;
 inline constexpr std::uint32_t kMaxEnvironmentSize = 1024;
+inline constexpr std::uint32_t kMinAmbientOcclusionDenoisePasses = 1;
+inline constexpr std::uint32_t kMaxAmbientOcclusionDenoisePasses = 3;
+inline constexpr float kMinAmbientOcclusionRadius = 0.05f;
+inline constexpr float kMaxAmbientOcclusionRadius = 5.0f;
 
 /// Fills every group for one level. High matches the game defaults that
 /// shipped before presets existed.
@@ -130,6 +157,9 @@ inline constexpr std::uint32_t kMaxEnvironmentSize = 1024;
         settings.antiAliasing.mode = AntiAliasingMode::Off;
         settings.reflections.environmentSize = 64;
         settings.reflections.probe = false;
+        settings.ambientOcclusion.enabled = false;
+        settings.ambientOcclusion.halfResolution = true;
+        settings.ambientOcclusion.level = AmbientOcclusionLevel::Low;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
@@ -137,6 +167,8 @@ inline constexpr std::uint32_t kMaxEnvironmentSize = 1024;
         settings.shadows.cascades = 2;
         settings.antiAliasing.smaa = SmaaPreset::Medium;
         settings.reflections.environmentSize = 128;
+        settings.ambientOcclusion.halfResolution = true;
+        settings.ambientOcclusion.level = AmbientOcclusionLevel::Low;
         break;
     case RenderQualityPreset::High:
         break;
@@ -146,6 +178,8 @@ inline constexpr std::uint32_t kMaxEnvironmentSize = 1024;
         settings.shadows.cascades = 4;
         settings.antiAliasing.smaa = SmaaPreset::Ultra;
         settings.reflections.environmentSize = 512;
+        settings.ambientOcclusion.level = AmbientOcclusionLevel::High;
+        settings.ambientOcclusion.denoisePasses = 3;
         break;
     }
     return settings;
@@ -195,6 +229,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kReflectionClamped = 1u << 6,
     kShadowCascadesClamped = 1u << 7,
     kShadowMemoryBudgetClamped = 1u << 8,
+    kAmbientOcclusionClamped = 1u << 9,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -307,6 +342,22 @@ struct RenderQualityReport
             adjustments |= kReflectionClamped;
         size = clampedSize;
     }
+
+    auto& ao = out.ambientOcclusion;
+    if (ao.level > AmbientOcclusionLevel::Ultra)
+    {
+        ao.level = AmbientOcclusionLevel::Ultra;
+        adjustments |= kAmbientOcclusionClamped;
+    }
+    const std::uint32_t passes = std::clamp(
+        ao.denoisePasses, kMinAmbientOcclusionDenoisePasses, kMaxAmbientOcclusionDenoisePasses);
+    const float radius = ao.radius >= kMinAmbientOcclusionRadius
+                             ? std::min(ao.radius, kMaxAmbientOcclusionRadius)
+                             : kMinAmbientOcclusionRadius;
+    if (passes != ao.denoisePasses || radius != ao.radius)
+        adjustments |= kAmbientOcclusionClamped;
+    ao.denoisePasses = passes;
+    ao.radius = radius;
     return out;
 }
 

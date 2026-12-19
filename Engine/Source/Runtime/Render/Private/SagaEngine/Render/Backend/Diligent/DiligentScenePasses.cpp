@@ -375,7 +375,8 @@ bool EnsureHdrTarget(Impl& impl, std::uint32_t width, std::uint32_t height)
     Gfx::TextureDesc depthDesc = colorDesc;
     depthDesc.debugName = "HdrSceneDepth";
     depthDesc.format = Gfx::ResourceFormat::Depth32Float;
-    depthDesc.usage = Gfx::TextureUsageFlags::DepthStencil;
+    // GTAO reads the depth the opaque draws leave.
+    depthDesc.usage = Gfx::TextureUsageFlags::DepthStencil | Gfx::TextureUsageFlags::Sampled;
     target.depth = impl.graphics->CreateTexture(depthDesc);
 
     auto* color = impl.graphics->ResolveNativeTexture(target.color);
