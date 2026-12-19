@@ -461,6 +461,10 @@ public sealed class Runner : SagaBehavior
 {
     public override void OnUpdate(float dt) => WalkWithInput(6, jumpAction: "Hop");
 }
+public sealed class Stroller : SagaBehavior
+{
+    public override void OnUpdate(float dt) => WalkWithInput(6f, 0f);
+}
 public sealed class Walker : SagaBehavior
 {
     public override void OnUpdate(float dt)
@@ -515,6 +519,9 @@ public sealed class Walker : SagaBehavior
         assert runner["inputAccesses"] == [
             {"key": "Move", "operation": "GetVector", "valueType": "Vector2"},
             {"key": "Hop", "operation": "Pressed", "valueType": "Bool"}]
+        # A walk that never jumps reads no jump action, so a game without one starts.
+        assert behaviors["StarterArena.Stroller"]["inputAccesses"] == [
+            {"key": "Move", "operation": "GetVector", "valueType": "Vector2"}]
         walker = behaviors["StarterArena.Walker"]
         assert walker["capabilities"] == ["Gameplay.State.ReadWrite", "World.Physics.ReadWrite"]
         assert walker["inputAccesses"] == []

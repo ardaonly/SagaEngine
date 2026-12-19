@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.CodeAnalysis;
@@ -729,7 +730,10 @@ internal static class ProjectWorker
                             continue;
                         }
                         // Walking moves the object through physics; walking with
-                        // input also reads a move vector and a jump press.
+                        // input also reads a move vector and, unless the jump is
+                        // always zero high, a jump press. A game without jumping
+                        // has no jump action in its input map, and the runtime
+                        // refuses to start a behavior that reads a missing one.
                         if (target.ContainingType.ToDisplayString() == "SagaEngine.Scripting.SagaScript" &&
                             target.Name is "Walk" or "WalkWithInput")
                         {
@@ -739,6 +743,10 @@ internal static class ProjectWorker
                                 foreach (var (parameter, kind, type) in new[]
                                          { ("moveAction", "GetVector", "Vector2"), ("jumpAction", "Pressed", "Bool") })
                                 {
+                                    if (parameter == "jumpAction" &&
+                                        ArgumentConstantValue(model, invocation, target, "jumpHeight") is { } height &&
+                                        Convert.ToSingle(height, CultureInfo.InvariantCulture) <= 0f)
+                                        continue;
                                     var key = ArgumentConstant(model, invocation, target, parameter);
                                     if (string.IsNullOrWhiteSpace(key))
                                         diagnostics.Add(Error("Script.Worker.InputActionNotConstant", relative,
@@ -1194,6 +1202,10 @@ internal static class ProjectWorker
     /// position, or its default when left out; null when it is not a constant.
     /// </summary>
     private static string? ArgumentConstant(SemanticModel model, InvocationExpressionSyntax invocation,
+        IMethodSymbol method, string parameter) =>
+        ArgumentConstantValue(model, invocation, method, parameter) as string;
+
+    private static object? ArgumentConstantValue(SemanticModel model, InvocationExpressionSyntax invocation,
         IMethodSymbol method, string parameter)
     {
         var index = method.Parameters.IndexOf(method.Parameters.FirstOrDefault(p => p.Name == parameter)!);
@@ -1204,9 +1216,9 @@ internal static class ProjectWorker
             argument = arguments[index];
         if (argument is null)
             return method.Parameters[index].HasExplicitDefaultValue
-                ? method.Parameters[index].ExplicitDefaultValue as string : null;
+                ? method.Parameters[index].ExplicitDefaultValue : null;
         var constant = model.GetConstantValue(argument.Expression);
-        return constant.HasValue ? constant.Value as string : null;
+        return constant.HasValue ? constant.Value : null;
     }
 
     /// <summary>The capability a GameObject member needs, or null when it needs none.</summary>
