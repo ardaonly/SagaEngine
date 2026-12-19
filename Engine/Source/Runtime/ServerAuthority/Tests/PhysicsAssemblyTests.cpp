@@ -2,6 +2,10 @@
 #include "SagaEngine/ServerAuthority/Simulation/PhysicsAuthority.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 
+#if __has_include("SagaEngine/Replication/EcsSnapshotCodec.h")
+#include "SagaEngine/Replication/ReplicationManager.h"
+#include "SagaEngine/ServerAuthority/Simulation/PhysicsReplicaView.h"
+#endif
 #include <gtest/gtest.h>
 #include <array>
 #include <limits>
@@ -207,5 +211,167 @@ TEST_F(PhysicsAssemblyTest, RemovingTheAnchorReleasesEachBranchSeparately)
     EXPECT_TRUE(world.IsValid(anchor.entity));
     EXPECT_EQ(sim.Queries().BodyCount(), 0u);
 }
+
+#if __has_include("SagaEngine/Replication/EcsSnapshotCodec.h")
+using Client::Replication::ApplyOutcome;
+
+struct PhysicsAssemblyReplicaTest : PhysicsAssemblyTest
+{
+    Replication::Interest::InterestManager interest;
+    Replication::ReplicationManager manager;
+    PhysicsReplicaView client;
+    std::vector<std::uint8_t> frame;
+    PhysicsBinding support{}, beam{}, tip{};
+
+    void Start(bool publishBeam = true)
+    {
+        support = Anchor();
+        ASSERT_TRUE(sim.SetReplicated(support, true));
+        const auto parts = Branch();
+        const auto assembly = sim.SpawnAssembly(support, parts, true).value();
+        beam = assembly.Parts()[0];
+        tip = assembly.Parts()[1];
+        manager.Initialize(1);
+        manager.SetWorldState(&world);
+        manager.SetInterestManager(&interest);
+        manager.SetReplicationFrequency(64);
+        manager.RegisterEcsEntity(support.entity);
+        if (publishBeam) manager.RegisterEcsEntity(beam.entity);
+        manager.RegisterEcsEntity(tip.entity);
+        manager.AddClient(1);
+        interest.BindObserver(1, support.entity.id);
+        ASSERT_TRUE(manager.BeginEcsReplication(1, support.entity));
+        Send();
+        ASSERT_EQ(client.Receive(frame), ApplyOutcome::Ok);
+        ASSERT_TRUE(client.JointBreaks().empty());
+    }
+
+    void Send()
+    {
+        Step();
+        manager.GatherZoneUpdates(1.f / 64, sim.LastTick());
+        frame.clear();
+        ASSERT_TRUE(manager.SendZoneUpdates(1, [&](const std::uint8_t* bytes, std::size_t n) {
+            frame.assign(bytes, bytes + n);
+            return true;
+        }));
+    }
+};
+
+TEST_F(PhysicsAssemblyReplicaTest, OneTransitionMovesIntactDescendantsToTheBrokenRoot)
+{
+    ASSERT_NO_FATAL_FAILURE(Start());
+    const auto initial = frame;
+    const auto root = client.FixedRoot(tip.entity.id);
+    ASSERT_TRUE(root);
+    EXPECT_TRUE(root->supported);
+    EXPECT_EQ(root->generation, support.generation);
+    ASSERT_TRUE(sim.Impulse(beam, {6, 0, 0}));
+    ASSERT_NO_FATAL_FAILURE(Send());
+    ASSERT_EQ(client.Receive(frame), ApplyOutcome::Ok);
+    ASSERT_EQ(client.JointBreaks().size(), 1u);
+    const auto event = client.JointBreaks().front();
+    EXPECT_EQ(event.child.id, beam.entity.id);
+    EXPECT_EQ(event.child.version, beam.entity.version);
+    EXPECT_EQ(event.joint.childGeneration, beam.generation);
+    EXPECT_EQ(event.joint.parentGeneration, support.generation);
+    EXPECT_TRUE(event.joint.broken);
+    EXPECT_EQ(event.observedTick, sim.LastTick());
+    const auto released = client.FixedRoot(tip.entity.id);
+    ASSERT_TRUE(released);
+    EXPECT_FALSE(released->supported);
+    EXPECT_EQ(released->entity.id, beam.entity.id);
+    EXPECT_EQ(released->generation, beam.generation);
+    EXPECT_EQ(client.Receive(frame), ApplyOutcome::DroppedDuplicate);
+    EXPECT_TRUE(client.JointBreaks().empty());
+    EXPECT_EQ(client.Receive(initial), ApplyOutcome::DroppedOld);
+    EXPECT_TRUE(client.JointBreaks().empty());
+    EXPECT_EQ(client.Receive({}), ApplyOutcome::InternalError);
+    EXPECT_TRUE(client.JointBreaks().empty());
+    ASSERT_TRUE(client.FixedRoot(tip.entity.id));
+    EXPECT_EQ(client.FixedRoot(tip.entity.id)->generation, beam.generation);
+}
+
+TEST_F(PhysicsAssemblyReplicaTest, LostBreakRepairsStateSilentlyForExistingAndNewViewers)
+{
+    ASSERT_NO_FATAL_FAILURE(Start());
+    ASSERT_TRUE(sim.Impulse(beam, {6, 0, 0}));
+    ASSERT_NO_FATAL_FAILURE(Send());
+    const auto lost = frame;
+    ASSERT_TRUE(sim.Joint(beam)->broken);
+    ASSERT_TRUE(sim.Impulse(beam, {1, 0, 0}));
+    ASSERT_NO_FATAL_FAILURE(Send());
+    EXPECT_EQ(client.Receive(frame), ApplyOutcome::MissingBaseline);
+    EXPECT_TRUE(client.JointBreaks().empty());
+    ASSERT_TRUE(client.FixedRoot(tip.entity.id));
+    ASSERT_TRUE(client.FixedRoot(tip.entity.id)->supported);
+    ASSERT_TRUE(client.PollResync(sim.LastTick(), sim.LastTick()));
+    ASSERT_TRUE(manager.BeginEcsReplication(1, support.entity));
+    ASSERT_NO_FATAL_FAILURE(Send());
+    PhysicsReplicaView newcomer;
+    for (auto* viewer : {&client, &newcomer})
+    {
+        ASSERT_EQ(viewer->Receive(frame), ApplyOutcome::Ok);
+        EXPECT_TRUE(viewer->JointBreaks().empty());
+        const auto root = viewer->FixedRoot(tip.entity.id);
+        ASSERT_TRUE(root);
+        EXPECT_EQ(root->generation, beam.generation);
+        EXPECT_FALSE(root->supported);
+        EXPECT_EQ(viewer->Receive(lost), ApplyOutcome::DroppedOld);
+        EXPECT_TRUE(viewer->JointBreaks().empty());
+    }
+}
+
+TEST_F(PhysicsAssemblyReplicaTest, MissingParentDoesNotLookLikeAReleasedBranch)
+{
+    ASSERT_NO_FATAL_FAILURE(Start(false));
+    ASSERT_TRUE(client.World().HasComponent<ReplicatedBody>(tip.entity.id));
+    EXPECT_FALSE(client.FixedRoot(tip.entity.id));
+    EXPECT_FALSE(client.FixedRoot(beam.entity.id));
+    manager.RegisterEcsEntity(beam.entity);
+    ASSERT_NO_FATAL_FAILURE(Send());
+    ASSERT_EQ(client.Receive(frame), ApplyOutcome::Ok);
+    ASSERT_TRUE(client.FixedRoot(tip.entity.id));
+    EXPECT_EQ(client.FixedRoot(tip.entity.id)->generation, support.generation);
+    EXPECT_TRUE(client.JointBreaks().empty());
+}
+
+TEST_F(PhysicsAssemblyReplicaTest, ASecondDeltaOnAnAlreadyBrokenBranchIsSilent)
+{
+    ASSERT_NO_FATAL_FAILURE(Start());
+    ASSERT_TRUE(sim.Impulse(beam, {6, 0, 0}));
+    ASSERT_NO_FATAL_FAILURE(Send());
+    ASSERT_EQ(client.Receive(frame), ApplyOutcome::Ok);
+    ASSERT_EQ(client.JointBreaks().size(), 1u);
+    ASSERT_TRUE(sim.Impulse(beam, {1, 0, 0}));
+    ASSERT_NO_FATAL_FAILURE(Send());
+    ASSERT_EQ(client.Receive(frame), ApplyOutcome::Ok);
+    EXPECT_TRUE(client.JointBreaks().empty());
+    const auto root = client.FixedRoot(tip.entity.id);
+    ASSERT_TRUE(root);
+    EXPECT_EQ(root->generation, beam.generation);
+    EXPECT_FALSE(root->supported);
+}
+
+TEST_F(PhysicsAssemblyReplicaTest, ReplacedBindingCannotInheritAPreviousBreakTransition)
+{
+    ASSERT_NO_FATAL_FAILURE(Start());
+    ASSERT_TRUE(sim.Detach(beam));
+    RigidBodyDesc d;
+    d.shape = CollisionShape::Box(.3f, .25f, .25f);
+    const auto next = sim.Attach(beam.entity, d).value();
+    ASSERT_NE(next.generation, beam.generation);
+    ASSERT_TRUE(sim.SetReplicated(next, true));
+    ASSERT_TRUE(sim.Connect(support, next, FixedJoint{{.5f, 0, 0}, 5}));
+    ASSERT_TRUE(sim.Impulse(next, {6, 0, 0}));
+    ASSERT_NO_FATAL_FAILURE(Send());
+    ASSERT_EQ(client.Receive(frame), ApplyOutcome::Ok);
+    ASSERT_TRUE(client.Joint(next.entity.id));
+    EXPECT_TRUE(client.Joint(next.entity.id)->broken);
+    EXPECT_TRUE(client.JointBreaks().empty());
+    ASSERT_TRUE(client.FixedRoot(next.entity.id));
+    EXPECT_EQ(client.FixedRoot(next.entity.id)->generation, next.generation);
+}
+#endif
 } // namespace
 } // namespace SagaEngine::ServerAuthority::Simulation

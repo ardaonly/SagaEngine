@@ -9,12 +9,29 @@
 #include "SagaEngine/ECS/WorldState.h"
 
 #include <span>
+#include <vector>
 
 namespace SagaEngine::ServerAuthority::Simulation
 {
 /// For a host with an existing snapshot pipeline, apply this only to a
 /// server-authoritative view. Do not overwrite local prediction policies.
 void RegisterPhysicsAuthority(Client::Replication::AuthorityTable& table);
+
+/// Observed on an accepted delta. The tick is the snapshot time, not the
+/// solver's failure time. Load measurements remain on the server.
+struct ReplicaJointBreak
+{
+    ECS::EntityKey child{};
+    ReplicatedJoint joint{};
+    std::uint64_t observedTick{};
+};
+
+struct ReplicaAssemblyRoot
+{
+    ECS::EntityKey entity{};
+    std::uint64_t generation{};
+    bool supported{}; // An uninterrupted fixed path to a static body.
+};
 
 /// Read-only client mirror for standalone viewers. One per connection.
 /// Never advances a local solver. Pass only authenticated server datagrams.
@@ -38,11 +55,18 @@ public:
     }
     /// Hidden until both expected generations are present in this view.
     [[nodiscard]] std::optional<ReplicatedJoint> Joint(ECS::EntityId child) const;
+    /// Resolve using the latest snapshot. Missing ancestors, stale links and
+    /// cycles return nullopt. A broken weld starts a new independent group.
+    [[nodiscard]] std::optional<ReplicaAssemblyRoot> FixedRoot(ECS::EntityId id) const;
+    /// Consume immediately after Receive. The next packet clears this span,
+    /// including invalid or duplicate input. Full snapshots seed state silently.
+    [[nodiscard]] std::span<const ReplicaJointBreak> JointBreaks() const noexcept { return m_breaks; }
     [[nodiscard]] const ECS::WorldState& World() const noexcept { return m_world; }
     [[nodiscard]] std::uint64_t LastTick() const noexcept { return m_pipeline.LastAppliedTick(); }
 
 private:
     void Capture(ECS::EntityId id);
+    std::vector<ReplicaJointBreak> m_breaks;
     PhysicsPresentation m_presentation;
     std::uint64_t m_missingThrough{}, m_advertised{}, m_lastProgress{};
     std::optional<std::uint64_t> m_waitSince, m_lastRequest;
