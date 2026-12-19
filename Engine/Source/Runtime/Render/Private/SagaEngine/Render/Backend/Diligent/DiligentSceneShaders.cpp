@@ -34,6 +34,14 @@ namespace
     return shader;
 }
 
+/// The fog grid's reads, for a shader that binds the grid at `slot`.
+[[nodiscard]] std::string FogVolumeSource(std::uint32_t slot)
+{
+    const std::string name = "SagaTexture" + std::to_string(slot);
+    return "#define g_FogVolume " + name + "\n#define g_FogVolume_sampler " + name + "_sampler\n" +
+           kFogVolumeHLSL;
+}
+
 } // namespace
 
 bool CreateSceneShaders(DiligentBackendState& impl)
@@ -44,6 +52,8 @@ bool CreateSceneShaders(DiligentBackendState& impl)
     auto& draws = impl.sceneDraws;
     const std::string common = SceneCommonShaderSource();
     const std::string sceneVS = common + kSceneVSBody;
+    // The scene reads the fog's grid at slot 25, the sky at slot 1.
+    const std::string sceneFog = FogVolumeSource(25u);
 
     draws.staticVS = Compile(
         gfx, "Scene VS", "SagaEngine/Render/Scene.vs", Gfx::ShaderStage::Vertex, false, sceneVS);
@@ -58,7 +68,7 @@ bool CreateSceneShaders(DiligentBackendState& impl)
                             "SagaEngine/Render/Scene.ps",
                             Gfx::ShaderStage::Fragment,
                             false,
-                            common + kScenePSBody);
+                            common + sceneFog + kScenePSBody);
     draws.fullscreenVS = Compile(gfx,
                                  "Sky VS",
                                  "SagaEngine/Render/Sky.vs",
@@ -70,7 +80,7 @@ bool CreateSceneShaders(DiligentBackendState& impl)
                           "SagaEngine/Render/Sky.ps",
                           Gfx::ShaderStage::Fragment,
                           false,
-                          common + kSkyPSBody);
+                          common + FogVolumeSource(1u) + kSkyPSBody);
     return draws.staticVS.IsValid() && draws.skinnedVS.IsValid() && draws.scenePS.IsValid() &&
            draws.fullscreenVS.IsValid() && draws.skyPS.IsValid();
 }
@@ -84,7 +94,8 @@ Gfx::ShaderHandle CreateSceneReflectionInputsShader(DiligentBackendState& impl)
                    "SagaEngine/Render/SceneReflectionInputs.ps",
                    Gfx::ShaderStage::Fragment,
                    false,
-                   "#define SAGA_REFLECTION_INPUTS 1\n" + SceneCommonShaderSource() + kScenePSBody);
+                   "#define SAGA_REFLECTION_INPUTS 1\n" + SceneCommonShaderSource() +
+                       FogVolumeSource(25u) + kScenePSBody);
 }
 
 const char* FullscreenVertexShaderSource() noexcept

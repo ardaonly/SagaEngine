@@ -141,6 +141,19 @@ struct ContactShadowQuality
     std::uint32_t steps = 16;    ///< Steps along each ray; 4 to 64.
 };
 
+/// Fog lit in a grid of cells that follows the view out to 100 m, so the
+/// sun's shadow carves shafts of light through it and glass is fogged like
+/// everything else. The view's FogData sets how thick it is. Without it, or
+/// on Low, the fog is the height fog worked out per pixel. Like ambient
+/// occlusion it applies only when a tone mapper is set.
+struct VolumetricFogQuality
+{
+    bool enabled = true;
+    std::uint32_t width = 160; ///< Cells across the view; 16 to 256.
+    std::uint32_t height = 90; ///< Cells up the view; 9 to 256.
+    std::uint32_t slices = 64; ///< Cells into the view; 16 to 256.
+};
+
 struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
@@ -152,6 +165,7 @@ struct RenderQualitySettings
     BloomQuality bloom{};
     ScreenSpaceReflectionQuality screenSpaceReflections{};
     ContactShadowQuality contactShadows{};
+    VolumetricFogQuality volumetricFog{};
 };
 
 /// Hard ranges. Values outside them are clamped, never rejected.
@@ -180,6 +194,10 @@ inline constexpr std::uint32_t kMinScreenSpaceReflectionSteps = 8;
 inline constexpr std::uint32_t kMaxScreenSpaceReflectionSteps = 128;
 inline constexpr std::uint32_t kMinContactShadowSteps = 4;
 inline constexpr std::uint32_t kMaxContactShadowSteps = 64;
+inline constexpr std::uint32_t kMinVolumetricFogWidth = 16;
+inline constexpr std::uint32_t kMinVolumetricFogHeight = 9;
+inline constexpr std::uint32_t kMinVolumetricFogSlices = 16;
+inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
 
 /// Fills every group for one level. High matches the game defaults that
 /// shipped before presets existed.
@@ -210,6 +228,10 @@ inline constexpr std::uint32_t kMaxContactShadowSteps = 64;
         settings.contactShadows.enabled = false;
         settings.contactShadows.halfResolution = true;
         settings.contactShadows.steps = 8;
+        settings.volumetricFog.enabled = false;
+        settings.volumetricFog.width = 80;
+        settings.volumetricFog.height = 45;
+        settings.volumetricFog.slices = 32;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
@@ -224,6 +246,9 @@ inline constexpr std::uint32_t kMaxContactShadowSteps = 64;
         settings.screenSpaceReflections.steps = 32;
         settings.contactShadows.halfResolution = true;
         settings.contactShadows.steps = 8;
+        settings.volumetricFog.width = 80;
+        settings.volumetricFog.height = 45;
+        settings.volumetricFog.slices = 32;
         break;
     case RenderQualityPreset::High:
         break;
@@ -237,6 +262,7 @@ inline constexpr std::uint32_t kMaxContactShadowSteps = 64;
         settings.ambientOcclusion.denoisePasses = 3;
         settings.screenSpaceReflections.steps = 64;
         settings.contactShadows.steps = 24;
+        settings.volumetricFog.slices = 128;
         break;
     }
     return settings;
@@ -290,6 +316,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kBloomClamped = 1u << 10,
     kScreenSpaceReflectionClamped = 1u << 11,
     kContactShadowClamped = 1u << 12,
+    kVolumetricFogClamped = 1u << 13,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -439,6 +466,17 @@ struct RenderQualityReport
     if (clampedContactSteps != contactSteps)
         adjustments |= kContactShadowClamped;
     contactSteps = clampedContactSteps;
+
+    auto& fog = out.volumetricFog;
+    const auto cells = [&](std::uint32_t& value, std::uint32_t lowest) {
+        const std::uint32_t clamped = std::clamp(value, lowest, kMaxVolumetricFogCells);
+        if (clamped != value)
+            adjustments |= kVolumetricFogClamped;
+        value = clamped;
+    };
+    cells(fog.width, kMinVolumetricFogWidth);
+    cells(fog.height, kMinVolumetricFogHeight);
+    cells(fog.slices, kMinVolumetricFogSlices);
     return out;
 }
 

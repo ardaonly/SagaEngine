@@ -106,6 +106,10 @@ struct FogData
     float baseHeight    = 0.0f;
     float startDistance = 0.0f;
     float maxOpacity    = 1.0f;
+    /// How much more light volumetric fog sends on along the sun's way than
+    /// back, from 0 (as much every way) to 0.9; looking towards the sun the
+    /// fog glows. The height fog worked out per pixel ignores it.
+    float anisotropy = 0.6f;
 };
 
 /// Sky/ground ambient: surfaces facing up receive skyColor, down groundColor.

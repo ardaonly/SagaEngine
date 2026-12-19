@@ -75,7 +75,7 @@ cbuffer SagaConstants0 // frame
     float4   g_ShadowParams;     // x cascade blend band, z inv res, w pcf radius
     float4   g_FogColor;         // rgb, w = enabled
     float4   g_FogParams;        // x density, y height falloff, z base height, w start distance
-    float4   g_FogParams2;       // x max opacity
+    float4   g_FogParams2;       // x max opacity, y volumetric fog range (0 off), z its slices
     float4   g_SkyZenith;        // rgb, w = enabled
     float4   g_SkyHorizon;       // rgb, w = sun disk cos
     float4   g_SkyGround;        // rgb, w = sun disk intensity
@@ -124,8 +124,8 @@ struct ScenePSInput
     float2 UV        : TEXCOORD0;
 };
 
-// How much of the colour at `worldPos` the height fog replaces, 0 to 1.
-float HeightFogAmount(float3 worldPos)
+// The height fog's optical depth from the camera to `worldPos`.
+float HeightFogDepth(float3 worldPos)
 {
     if (g_FogColor.w < 0.5)
         return 0.0;
@@ -143,7 +143,16 @@ float HeightFogAmount(float3 worldPos)
     float integral = abs(heightTerm) > 0.0001
         ? (1.0 - exp(-heightTerm)) / heightTerm
         : 1.0;
-    float amount = 1.0 - exp(-densityAtEye * integral * travelled);
+    return densityAtEye * integral * travelled;
+}
+
+// How much of the colour at `worldPos` the height fog replaces, 0 to 1.
+float HeightFogAmount(float3 worldPos)
+{
+    float depth = HeightFogDepth(worldPos);
+    if (depth <= 0.0)
+        return 0.0;
+    float amount = 1.0 - exp(-depth);
     return clamp(amount, 0.0, g_FogParams2.x);
 }
 
@@ -199,6 +208,72 @@ void main(in SceneVSInput VSIn, out ScenePSInput PSIn)
     float3 worldTangent = mul(g_Model, float4(localTangent, 0.0)).xyz;
     PSIn.Tangent = float4(worldTangent, VSIn.Handedness < 0.0 ? -1.0 : 1.0);
     PSIn.UV = VSIn.UV0;
+}
+)";
+
+// ─── Volumetric fog ─────────────────────────────────────────────────
+
+// Reads the volumetric fog's grid (DiligentVolumetricFogShaders.inl) for
+// the scene and the sky. Each source names the grid's slot first, as
+// g_FogVolume and g_FogVolume_sampler. The grid is read only when
+// g_FogParams2.y holds its range; otherwise the height fog applies.
+static constexpr char kFogVolumeHLSL[] = R"(
+Texture3D    g_FogVolume;
+SamplerState g_FogVolume_sampler;
+
+bool VolumetricFogOn()
+{
+    return g_FogParams2.y > 0.0;
+}
+
+// The fog between the camera and `worldPos`, at most the grid's range of
+// view depth away: rgb the light it adds, a the share of the colour behind
+// it that still shows, with the fog's opacity held to its most.
+float4 VolumetricFogAt(float3 worldPos)
+{
+    float4 clip = mul(g_ViewProj, float4(worldPos, 1.0));
+    float2 uv = saturate(float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5));
+    float depth = dot(worldPos - g_CameraPosition.xyz, g_CameraForward.xyz);
+    float w = sqrt(saturate(depth / g_FogParams2.y));
+    // Slice z holds the fog up to its far boundary, (z + 1) / slices.
+    float4 fog = g_FogVolume.SampleLevel(g_FogVolume_sampler,
+                                         float3(uv, w - 0.5 / g_FogParams2.z),
+                                         0.0);
+    float opacity = 1.0 - fog.a;
+    if (opacity > g_FogParams2.x)
+    {
+        fog.rgb *= g_FogParams2.x / opacity;
+        fog.a = 1.0 - g_FogParams2.x;
+    }
+    return fog;
+}
+
+// The height fog's share of the colour still seen past the grid's range.
+float FogBeyondTheGrid(float3 worldPos)
+{
+    float3 toPoint = worldPos - g_CameraPosition.xyz;
+    float depth = dot(toPoint, g_CameraForward.xyz);
+    if (depth <= g_FogParams2.y)
+        return 1.0;
+    float3 edge = g_CameraPosition.xyz + toPoint * (g_FogParams2.y / depth);
+    return exp(-max(HeightFogDepth(worldPos) - HeightFogDepth(edge), 0.0));
+}
+
+float3 ApplyFog(float3 color, float3 worldPos)
+{
+    if (!VolumetricFogOn())
+        return ApplyHeightFog(color, worldPos);
+    color = lerp(g_FogColor.rgb, color, FogBeyondTheGrid(worldPos));
+    float4 fog = VolumetricFogAt(worldPos);
+    return color * fog.a + fog.rgb;
+}
+
+// The share of the colour at `worldPos` that the fog lets through.
+float FogVisibility(float3 worldPos)
+{
+    if (!VolumetricFogOn())
+        return 1.0 - HeightFogAmount(worldPos);
+    return VolumetricFogAt(worldPos).a * FogBeyondTheGrid(worldPos);
 }
 )";
 
@@ -605,7 +680,7 @@ float4 main(in ScenePSInput PSIn) : SV_Target
             Out.NormalRoughness = float4(N, roughness);
             Out.ReflectionWeight.rgb = EnvBRDFApprox(F0, roughness, NdotV) *
                                        (occlusion * specularVisibility) *
-                                       (1.0 - HeightFogAmount(PSIn.WorldPos));
+                                       FogVisibility(PSIn.WorldPos);
             Out.AmbientReflection.rgb = AmbientReflection(PSIn.WorldPos, R, roughness);
 #endif
         }
@@ -661,7 +736,7 @@ float4 main(in ScenePSInput PSIn) : SV_Target
         color += emissive;
     }
 
-    color = ApplyHeightFog(color, PSIn.WorldPos);
+    color = ApplyFog(color, PSIn.WorldPos);
 
     float alpha = texColor.a;
     if (g_PostParams.z > 0.5 && queue < 1.5)
@@ -724,6 +799,13 @@ float4 main(in FullscreenOutput In) : SV_Target
 
     if (g_FogColor.w > 0.5)
         color = lerp(color, g_FogColor.rgb, HorizonFogAmount(dir, g_FogParams2.x));
+    // The volumetric fog's grid lies in front of the sky.
+    if (VolumetricFogOn())
+    {
+        float4 fog = VolumetricFogAt(g_CameraPosition.xyz +
+                                     dir * (g_FogParams2.y / max(dot(dir, g_CameraForward.xyz), 0.001)));
+        color = color * fog.a + fog.rgb;
+    }
 
     return float4(color, 1.0);
 }

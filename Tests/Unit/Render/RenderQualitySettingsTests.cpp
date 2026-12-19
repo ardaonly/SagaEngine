@@ -64,6 +64,10 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_GE(higher.contactShadows.enabled, lower.contactShadows.enabled);
         EXPECT_LE(higher.contactShadows.halfResolution, lower.contactShadows.halfResolution);
         EXPECT_GE(higher.contactShadows.steps, lower.contactShadows.steps);
+        EXPECT_GE(higher.volumetricFog.enabled, lower.volumetricFog.enabled);
+        EXPECT_GE(higher.volumetricFog.width, lower.volumetricFog.width);
+        EXPECT_GE(higher.volumetricFog.height, lower.volumetricFog.height);
+        EXPECT_GE(higher.volumetricFog.slices, lower.volumetricFog.slices);
     }
 }
 
@@ -459,6 +463,41 @@ TEST(RenderQualitySettings, ContactShadowStepsAreClampedAndNamed)
     EXPECT_EQ(clamp(500u, adjustments), Quality::kMaxContactShadowSteps);
     EXPECT_EQ(adjustments, Quality::kContactShadowClamped);
     EXPECT_EQ(clamp(12u, adjustments), 12u);
+    EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
+}
+
+TEST(RenderQualitySettings, VolumetricFogIsOffOnLowAndHasMoreCellsWithThePreset)
+{
+    const auto low = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    const auto medium = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    EXPECT_FALSE(low.volumetricFog.enabled);
+    EXPECT_TRUE(medium.volumetricFog.enabled);
+    const auto grid = [](const Quality::VolumetricFogQuality& fog) {
+        return std::array<std::uint32_t, 3>{fog.width, fog.height, fog.slices};
+    };
+    EXPECT_EQ(grid(medium.volumetricFog), (std::array<std::uint32_t, 3>{80u, 45u, 32u}));
+    EXPECT_EQ(grid(high.volumetricFog), (std::array<std::uint32_t, 3>{160u, 90u, 64u}));
+    EXPECT_EQ(grid(ultra.volumetricFog), (std::array<std::uint32_t, 3>{160u, 90u, 128u}));
+    EXPECT_EQ(grid(Quality::RenderQualitySettings{}.volumetricFog), grid(high.volumetricFog));
+}
+
+TEST(RenderQualitySettings, VolumetricFogCellsAreClampedAndNamed)
+{
+    Quality::RenderQualitySettings settings{};
+    settings.volumetricFog.width = 4u;
+    settings.volumetricFog.height = 1000u;
+    settings.volumetricFog.slices = 0u;
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    const auto fog = Quality::ClampRenderQualitySettings(settings, {}, adjustments).volumetricFog;
+    EXPECT_EQ(fog.width, Quality::kMinVolumetricFogWidth);
+    EXPECT_EQ(fog.height, Quality::kMaxVolumetricFogCells);
+    EXPECT_EQ(fog.slices, Quality::kMinVolumetricFogSlices);
+    EXPECT_EQ(adjustments, Quality::kVolumetricFogClamped);
+
+    adjustments = Quality::kRenderQualityUnchanged;
+    (void)Quality::ClampRenderQualitySettings(Quality::RenderQualitySettings{}, {}, adjustments);
     EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
 }
 

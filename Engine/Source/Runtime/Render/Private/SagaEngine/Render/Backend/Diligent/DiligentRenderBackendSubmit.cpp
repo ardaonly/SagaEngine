@@ -174,6 +174,16 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         PrepareContactShadows(
             impl, quality.contactShadows, camera, lighting.directional.direction, contactShadows))
         frame.lightCounts.w = contactShadows.scale;
+    // Volumetric fog lights its grid with the shadow map, so the scene and
+    // the sky read the fog from it in place of the height fog.
+    VolumetricFogFrame volumetricFog{};
+    if (target.hdr &&
+        PrepareVolumetricFog(
+            impl, quality.volumetricFog, env.fog, lighting.directionalEnabled, volumetricFog))
+    {
+        frame.fogParams2.y = volumetricFog.range;
+        frame.fogParams2.z = static_cast<float>(volumetricFog.cells[2]);
+    }
 
     // ── Passes ──────────────────────────────────────────────────────
     // A map that could not be drawn would hold stale depth.
@@ -185,7 +195,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
                            frame,
                            shadowActive,
                            env.sky.enabled,
-                           {ambientOcclusion, contactShadows},
+                           {ambientOcclusion, contactShadows, volumetricFog},
                            camera);
 
     Diligent::ITextureView* debugAtlas = nullptr;

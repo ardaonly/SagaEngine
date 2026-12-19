@@ -103,9 +103,10 @@ struct TextureHandleHash
 
 /// What the scene shaders read through a material's binding set, in slot
 /// order: the material's four textures, the shadow map, the four
-/// environment cubes, the ambient occlusion visibility and the contact
-/// shadow visibility (DiligentSceneDraws.cpp names the slots).
-inline constexpr std::size_t kSceneTextureCount = 11u;
+/// environment cubes, the ambient occlusion visibility, the contact shadow
+/// visibility and the volumetric fog's grid (DiligentSceneDraws.cpp names
+/// the slots).
+inline constexpr std::size_t kSceneTextureCount = 12u;
 using SceneTextureInputs = std::array<Gfx::TextureHandle, kSceneTextureCount>;
 
 /// A material's binding set for one vertex shader and the textures it was
@@ -423,6 +424,42 @@ struct ContactShadowFrame
     GpuFloat4 towardsSun{}; ///< Unit direction to the sun in view space.
 };
 
+/// Volumetric fog: the compute shaders that light the cells of a grid
+/// following the view and gather them along each column, and the grids.
+struct VolumetricFogResources
+{
+    Gfx::ShaderHandle injectCS{};
+    Gfx::ShaderHandle integrateCS{};
+    Gfx::BindingLayoutHandle injectLayout{};
+    Gfx::BindingLayoutHandle integrateLayout{};
+    Gfx::PipelineHandle inject{};
+    Gfx::PipelineHandle integrate{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    /// Each cell's light and extinction, and the light gathered with the
+    /// transmittance up to each slice, both Rgba16Float volumes; the sets
+    /// read `shadowMap` and the cells.
+    Gfx::TextureHandle cells{};
+    Gfx::TextureHandle integrated{};
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t slices = 0;
+    Gfx::TextureHandle shadowMap{};
+    Gfx::BindingSetHandle injectInputs{};
+    Gfx::BindingSetHandle integrateInputs{};
+};
+
+/// What one frame's volumetric fog uses, filled by PrepareVolumetricFog.
+struct VolumetricFogFrame
+{
+    bool active = false;
+    std::array<std::uint32_t, 3> cells{}; ///< Across, up and into the view.
+    float range = 0.0f;                   ///< Metres of view depth the grid reaches.
+    GpuFloat4 grid{};                     ///< xyz cells, w range.
+    GpuFloat4 light{};                    ///< x anisotropy, y the sun's share.
+};
+
 /// Mirrors cbuffer SagaConstants2 of the environment map passes.
 struct EnvironmentConstants
 {
@@ -669,6 +706,11 @@ struct SceneDrawResources
     /// 1x1 R8Unorm holding 1, bound in place of the contact shadow
     /// visibility when contact shadows do not run.
     Gfx::TextureHandle contactShadowFallback{};
+    /// 1x1x1 volume bound in place of the volumetric fog's grid when the fog
+    /// does not run; nothing reads it then.
+    Gfx::TextureHandle volumetricFogFallback{};
+    /// The grid the sky's set binds.
+    Gfx::TextureHandle skyFogVolume{};
     std::vector<Pipeline> pipelines;
 };
 
@@ -701,6 +743,7 @@ struct DiligentBackendState
     ScreenSpaceReflectionResources screenSpaceReflections{};
     AmbientOcclusionResources ambientOcclusion{};
     ContactShadowResources contactShadows{};
+    VolumetricFogResources volumetricFog{};
     EnvironmentResources environment{};
     DebugDrawPass debugPass;
 
@@ -939,6 +982,34 @@ void AddContactShadowPass(DiligentBackendState& impl,
 /// Destroys the visibility and its set; with `everything`, the shader,
 /// layout and pipeline too. The fallback stays with the scene draws.
 void DestroyContactShadowResources(DiligentBackendState& impl, bool everything) noexcept;
+
+// ─── Render graph passes (DiligentVolumetricFogPass.cpp) ───────────────
+
+/// Makes whatever volumetric fog still lacks for `quality`, reading the
+/// shadow map as it stands, and fills `frame` from `fogData`; `sun` says
+/// whether a directional light shines. Returns false, with `frame`
+/// inactive, when the fog is off or cannot run.
+[[nodiscard]] bool PrepareVolumetricFog(DiligentBackendState& impl,
+                                        const Quality::VolumetricFogQuality& quality,
+                                        const Scene::FogData& fogData,
+                                        bool sun,
+                                        VolumetricFogFrame& frame);
+
+/// Adds the volumetric fog pass to `impl.frameGraph`, lit with
+/// `frameConstants`, and returns the gathered grid the scene and the sky
+/// read.
+[[nodiscard]] RG::RGResourceId AddVolumetricFogPass(DiligentBackendState& impl,
+                                                    const VolumetricFogFrame& frame,
+                                                    const GpuFrameConstants& frameConstants);
+
+/// The grid the scene draws and the sky bind: the gathered one while the
+/// fog has one, otherwise the fallback. They read it only when the frame
+/// constants say the fog ran.
+[[nodiscard]] Gfx::TextureHandle VolumetricFogInput(const DiligentBackendState& impl) noexcept;
+
+/// Destroys the grids and their sets; with `everything`, the shaders,
+/// layouts and pipelines too. The fallback stays with the scene draws.
+void DestroyVolumetricFogResources(DiligentBackendState& impl, bool everything) noexcept;
 
 // ─── Render graph passes (DiligentShadowPass.cpp) ──────────────────────
 

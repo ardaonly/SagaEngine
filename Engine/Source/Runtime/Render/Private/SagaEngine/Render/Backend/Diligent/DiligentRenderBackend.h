@@ -100,6 +100,12 @@ struct RenderFrameDiagnostics
     std::uint32_t contactShadowPassExecuted = 0;
     std::uint32_t contactShadowWidth = 0;
     std::uint32_t contactShadowHeight = 0;
+    /// Volumetric fog passes this frame, and the cells of their grid; 0
+    /// when the fog did not run.
+    std::uint32_t volumetricFogPassExecuted = 0;
+    std::uint32_t volumetricFogWidth = 0;
+    std::uint32_t volumetricFogHeight = 0;
+    std::uint32_t volumetricFogSlices = 0;
     /// Times the sky environment maps were drawn this frame. They are drawn
     /// only when the sky, the sun, the fog or their size changed.
     std::uint32_t environmentMapUpdates = 0;

@@ -32,18 +32,24 @@ constexpr std::uint32_t kFirstTextureSlot = 3u;
 
 /// The material's own textures come first and may be missing: the adapter
 /// binds its white texture in their place. The shadow map, the environment
-/// cubes and the two visibilities are always bound, as real maps or
-/// fallbacks. The visibilities are read texel by texel, without a sampler.
+/// cubes, the two visibilities and the fog's grid are always bound, as
+/// real maps or fallbacks. The visibilities are read texel by texel,
+/// without a sampler.
 constexpr std::size_t kMaterialTextureCount = 4u;
 constexpr std::size_t kShadowInput = 4u;
 constexpr std::size_t kAmbientOcclusionInput = 9u;
 constexpr std::size_t kContactShadowInput = 10u;
-static_assert(kContactShadowInput + 1u == kSceneTextureCount);
+constexpr std::size_t kVolumetricFogInput = 11u;
+static_assert(kVolumetricFogInput + 1u == kSceneTextureCount);
 
 [[nodiscard]] constexpr bool ReadWithoutSampler(std::size_t input) noexcept
 {
-    return input >= kAmbientOcclusionInput;
+    return input == kAmbientOcclusionInput || input == kContactShadowInput;
 }
+
+// The sky reads the fog's grid in slot 1 with its sampler in slot 2.
+constexpr std::uint32_t kSkyFogSlot = 1u;
+constexpr std::uint32_t kSkyFogSamplerSlot = 2u;
 
 [[nodiscard]] constexpr std::uint32_t TextureSlot(std::size_t input) noexcept
 {
@@ -211,6 +217,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     std::copy(environment.begin(), environment.end(), inputs.begin() + kShadowInput + 1u);
     inputs[kAmbientOcclusionInput] = AmbientOcclusionInput(impl);
     inputs[kContactShadowInput] = ContactShadowInput(impl);
+    inputs[kVolumetricFogInput] = VolumetricFogInput(impl);
     return std::all_of(inputs.begin() + kShadowInput,
                        inputs.end(),
                        [](const Gfx::TextureHandle& t) { return t.IsValid(); });
@@ -435,14 +442,21 @@ bool CreateSceneDrawResources(Impl& impl)
                                             Gfx::kGraphicsShaderStageFragment,
                                             Gfx::GraphicsBindingFrequency::Pass,
                                             sizeof(GpuFrameConstants)));
+    Gfx::GraphicsBindingLayoutSlot skyFog{};
+    skyFog.slot = kSkyFogSlot;
+    skyFog.stableId = StableId(kSkyFogSlot);
+    skyFog.type = Gfx::GraphicsBindingType::SampledTexture;
+    skyFog.stages = Gfx::kGraphicsShaderStageFragment;
+    skyFog.frequency = Gfx::GraphicsBindingFrequency::Pass;
+    skyFog.pairedSamplerSlot = kSkyFogSamplerSlot;
+    skyLayout.slots.push_back(skyFog);
+    Gfx::GraphicsBindingLayoutSlot skyFogSampler = skyFog;
+    skyFogSampler.slot = kSkyFogSamplerSlot;
+    skyFogSampler.stableId = StableId(kSkyFogSamplerSlot);
+    skyFogSampler.type = Gfx::GraphicsBindingType::Sampler;
+    skyFogSampler.pairedSamplerSlot = Gfx::kInvalidGraphicsBindingSlot;
+    skyLayout.slots.push_back(skyFogSampler);
     draws.skyLayout = gfx.CreateBindingLayout(skyLayout);
-    if (draws.skyLayout.IsValid())
-    {
-        Gfx::GraphicsBindingSetDesc skySet{};
-        skySet.debugName = "SkyInputs";
-        skySet.layout = draws.skyLayout;
-        draws.skySet = gfx.CreateBindingSet(skySet);
-    }
 
     draws.materialSampler = CreateSampler(gfx,
                                           "SceneMaterialSampler",
@@ -487,11 +501,19 @@ bool CreateSceneDrawResources(Impl& impl)
     visible.format = Gfx::ResourceFormat::R8Unorm;
     draws.contactShadowFallback = gfx.CreateTexture(visible, visibleData);
 
+    // Only storage textures may be volumes; this one is never written.
+    Gfx::TextureDesc noFog{};
+    noFog.debugName = "VolumetricFogFallback";
+    noFog.dimension = Gfx::TextureDimension::Texture3D;
+    noFog.format = Gfx::ResourceFormat::Rgba16Float;
+    noFog.usage = Gfx::TextureUsageFlags::Storage | Gfx::TextureUsageFlags::Sampled;
+    draws.volumetricFogFallback = gfx.CreateTexture(noFog);
+
     const bool ok = draws.layouts[0].IsValid() && draws.layouts[1].IsValid() &&
-                    draws.skySet.IsValid() && draws.materialSampler.IsValid() &&
+                    draws.skyLayout.IsValid() && draws.materialSampler.IsValid() &&
                     draws.shadowSampler.IsValid() && draws.environmentSampler.IsValid() &&
                     draws.shadowFallback.IsValid() && draws.ambientOcclusionFallback.IsValid() &&
-                    draws.contactShadowFallback.IsValid();
+                    draws.contactShadowFallback.IsValid() && draws.volumetricFogFallback.IsValid();
     if (!ok)
     {
         LOG_CAT_ERROR(Render, "Scene draws: failed to create layouts, samplers or fallbacks");
@@ -539,8 +561,10 @@ void DestroySceneDrawResources(Impl& impl) noexcept
             if (sampler.IsValid())
                 gfx.DestroySampler(sampler);
         }
-        for (const auto texture :
-             {draws.shadowFallback, draws.ambientOcclusionFallback, draws.contactShadowFallback})
+        for (const auto texture : {draws.shadowFallback,
+                                   draws.ambientOcclusionFallback,
+                                   draws.contactShadowFallback,
+                                   draws.volumetricFogFallback})
         {
             if (texture.IsValid())
                 gfx.DestroyTexture(texture);
@@ -658,7 +682,33 @@ void RecordSky(Impl& impl,
     const auto pipeline = FindOrCreatePipeline(impl, key);
     if (!pipeline.IsValid())
         return;
-    if (commands.SetPipeline(pipeline) && commands.SetBindingSet(impl.sceneDraws.skySet) &&
+    // The sky's set binds the fog's grid, so it is made again when the grid
+    // changes.
+    auto& draws = impl.sceneDraws;
+    const auto fog = VolumetricFogInput(impl);
+    if (!draws.skySet.IsValid() || !Same(draws.skyFogVolume, fog))
+    {
+        if (draws.skySet.IsValid())
+            impl.graphics->DestroyBindingSet(draws.skySet);
+        Gfx::GraphicsBindingSetDesc skySet{};
+        skySet.debugName = "SkyInputs";
+        skySet.layout = draws.skyLayout;
+        Gfx::GraphicsBindingResourceRef grid{};
+        grid.slot = kSkyFogSlot;
+        grid.stableId = StableId(kSkyFogSlot);
+        grid.kind = Gfx::GraphicsResourceKind::Texture;
+        grid.handle = fog;
+        skySet.resources.push_back(grid);
+        Gfx::GraphicsBindingResourceRef sampler{};
+        sampler.slot = kSkyFogSamplerSlot;
+        sampler.stableId = StableId(kSkyFogSamplerSlot);
+        sampler.kind = Gfx::GraphicsResourceKind::Sampler;
+        sampler.handle = draws.environmentSampler;
+        skySet.resources.push_back(sampler);
+        draws.skySet = impl.graphics->CreateBindingSet(skySet);
+        draws.skyFogVolume = fog;
+    }
+    if (commands.SetPipeline(pipeline) && commands.SetBindingSet(draws.skySet) &&
         commands.SetConstants(kFrameSlot, frame) && commands.Draw({3u, 1u, 0u, 0u}))
     {
         ++impl.currentFrameDiagnostics.skyPassExecuted;
@@ -677,7 +727,7 @@ bool RenderSceneGraph(Impl& impl,
                       const GpuFrameConstants& frame,
                       bool shadowActive,
                       bool drawSky,
-                      const DepthPrepassReaders& readers,
+                      const ScenePrepasses& prepasses,
                       const Scene::Camera& camera)
 {
     if (!PrepareSceneDraws(impl))
@@ -708,8 +758,8 @@ bool RenderSceneGraph(Impl& impl,
     // Ambient occlusion and contact shadows read the opaque depth before
     // anything is lit, so the depth is drawn on its own first. Without them
     // the graph is the one that ran before GTAO existed.
-    const auto& ambientOcclusion = readers.ambientOcclusion;
-    const auto& contactShadows = readers.contactShadows;
+    const auto& ambientOcclusion = prepasses.ambientOcclusion;
+    const auto& contactShadows = prepasses.contactShadows;
     const bool prepass = target.hdr && (ambientOcclusion.active || contactShadows.active) &&
                          PrepareDepthPrepass(impl);
     SceneTarget opaqueTarget = target;
@@ -764,6 +814,14 @@ bool RenderSceneGraph(Impl& impl,
     }
 
     std::vector<RG::RGResourceUsage> opaqueInputs;
+    // The fog's grid needs only the shadow map, and every draw after it
+    // reads it.
+    if (prepasses.volumetricFog.active)
+    {
+        const auto fog = AddVolumetricFogPass(impl, prepasses.volumetricFog, frame);
+        opaqueInputs.push_back({fog, RG::RGAccess::Read});
+        drawnOver.push_back({fog, RG::RGAccess::Read});
+    }
     if (prepass)
     {
         graph.AddPass(
@@ -775,7 +833,7 @@ bool RenderSceneGraph(Impl& impl,
                 (void)context.Commands().EndRenderPass();
             });
         written = {{color, RG::RGAccess::Write}};
-        opaqueInputs = {{depth, RG::RGAccess::Read}};
+        opaqueInputs.push_back({depth, RG::RGAccess::Read});
         if (ambientOcclusion.active)
         {
             AddAmbientOcclusionPass(impl, ambientOcclusion, depth, camera.projection);
