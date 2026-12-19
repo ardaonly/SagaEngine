@@ -54,6 +54,11 @@ jobs:
       - name: Check module boundaries
         run: python3 Tools/Developer/CI/check_module_boundaries.py --github --summary
 
+      # Hand-written files over 1000 lines, or longer than when they were last
+      # reviewed. Warnings only.
+      - name: Check file sizes
+        run: python3 Tools/Developer/RepoAudit/maintainability_audit.py --check --github
+
       - name: Test the CI tools
         run: python3 -m unittest discover -s Tools/Developer/CI/tests
 

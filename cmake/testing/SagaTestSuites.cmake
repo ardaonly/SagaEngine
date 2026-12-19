@@ -92,14 +92,23 @@ function(saga_register_local_test_suites)
         SCRIPT "${SAGA_ROOT}/Tools/Developer/CI/check_github_workflows.py"
         ARGS --repo-root "${SAGA_ROOT}"
         TIMEOUT 60)
-    add_test(NAME SagaBoundaryPolicy
-        COMMAND "${SAGA_ROOT}/Tools/Developer/BoundaryCheck/verify")
-    set_tests_properties(SagaBoundaryPolicy PROPERTIES
-        WORKING_DIRECTORY "${SAGA_ROOT}" TIMEOUT 180)
-    add_test(NAME SagaWikiPolicy
-        COMMAND "${SAGA_ROOT}/scripts/wiki" verify)
-    set_tests_properties(SagaWikiPolicy PROPERTIES
-        WORKING_DIRECTORY "${SAGA_ROOT}" TIMEOUT 120)
+    # The whole set is a bash script, which Windows cannot start. It only reads
+    # the sources, so there one of its checks is enough.
+    if(WIN32)
+        _saga_add_python_test(SagaBoundaryPolicy
+            SCRIPT "${SAGA_ROOT}/Tools/Developer/BoundaryCheck/check_public_private_boundary.py"
+            ARGS --repo-root "${SAGA_ROOT}"
+            TIMEOUT 180)
+    else()
+        add_test(NAME SagaBoundaryPolicy
+            COMMAND "${SAGA_ROOT}/Tools/Developer/BoundaryCheck/verify")
+        set_tests_properties(SagaBoundaryPolicy PROPERTIES
+            WORKING_DIRECTORY "${SAGA_ROOT}" TIMEOUT 180)
+    endif()
+    _saga_add_python_test(SagaWikiPolicy
+        SCRIPT "${SAGA_ROOT}/scripts/wiki"
+        ARGS verify
+        TIMEOUT 120)
     add_test(NAME SagaCiToolTests
         COMMAND "${SAGA_SUITE_PYTHON}" -m unittest discover
             -s "${SAGA_ROOT}/Tools/Developer/CI/tests" -p "test_*.py")

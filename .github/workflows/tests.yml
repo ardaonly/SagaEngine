@@ -70,6 +70,8 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           submodules: recursive
+          # The licence and Wiki checks compare with older commits.
+          fetch-depth: 0
 
       # MSVC 14.38, .NET SDK, Ninja and Conan; downloaded once a month at
       # most, then taken from GitHub's cache.
@@ -172,6 +174,8 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           submodules: recursive
+          # The licence and Wiki checks compare with older commits.
+          fetch-depth: 0
 
       # The runner is plain Ubuntu, so the build uses Ubuntu's own compiler
       # and system libraries. Mixing in Nix's compiler made Qt pick up

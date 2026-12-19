@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "maintainability_audit.py"
@@ -76,6 +78,18 @@ class MaintainabilityBaselineTests(unittest.TestCase):
             AUDIT.evaluate_baseline([record("Tools/Roadmap.md", 1600, "Markdown")], baseline),
             [],
         )
+
+    def test_a_long_file_fails_only_when_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = Path(directory) / "baseline.json"
+            baseline.write_text('{"schemaVersion": 1, "entries": []}', encoding="utf-8")
+            arguments = ["--repo-root", directory, "--baseline", str(baseline), "--check"]
+            with mock.patch.object(AUDIT, "inventory", return_value=[record("Tools/New.py", 1001)]), \
+                    mock.patch("builtins.print"):
+                self.assertEqual(AUDIT.main(arguments), 0)
+                self.assertEqual(AUDIT.main([*arguments, "--strict"]), 1)
+                baseline.write_text("{", encoding="utf-8")
+                self.assertEqual(AUDIT.main(arguments), 1)
 
 
 if __name__ == "__main__":
