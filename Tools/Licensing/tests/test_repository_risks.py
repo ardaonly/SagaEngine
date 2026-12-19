@@ -127,6 +127,24 @@ class RepositoryRiskTests(unittest.TestCase):
             f"{'1' * 40}..HEAD",
         )
 
+    def test_only_a_reviewed_folder_move_may_change_domain(self) -> None:
+        domains = [
+            validator.Domain({}, "engine", 100, ["Engine/**"], True),
+            validator.Domain({}, "tools", 100, ["Tools/**"], True),
+        ]
+        value = policy()
+        value["reviewed_moves"] = [{"from": "Engine/Kit", "to": "Tools/Kit"}]
+        renames = subprocess.CompletedProcess(
+            ["git"], 0,
+            "R100\tEngine/Kit/a.py\tTools/Kit/a.py\n"
+            "R100\tEngine/Kit/b.py\tTools/Other/b.py\n", "")
+        empty = subprocess.CompletedProcess(["git"], 0, "", "")
+        report = validator.Report()
+        with mock.patch.object(validator, "run", side_effect=[empty, empty, renames]):
+            validator.validate_renames(Path("."), "1" * 40, domains, value, report)
+        self.assertEqual(len(report.errors), 1)
+        self.assertIn("Tools/Other/b.py", report.errors[0].message)
+
     def test_reviewed_baseline_does_not_reuse_event_base(self) -> None:
         report = validator.Report()
         domains = [

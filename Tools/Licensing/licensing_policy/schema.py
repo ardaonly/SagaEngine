@@ -102,7 +102,7 @@ TOP_LEVEL_REQUIRED = {
 }
 
 
-TOP_LEVEL_KEYS = set(TOP_LEVEL_REQUIRED)
+TOP_LEVEL_KEYS = TOP_LEVEL_REQUIRED | {"reviewed_moves"}
 
 
 VALIDATION_KEYS = {
@@ -391,6 +391,21 @@ def validate_policy_tables(policy: dict[str, Any], report: Report) -> None:
     for path in review_record_paths:
         if not safe_relative_path(path):
             report.add("ERROR", "REVIEW_RECORD_PATH_UNSAFE", path)
+
+    moves = policy.get("reviewed_moves", [])
+    if not isinstance(moves, list):
+        report.add("ERROR", "REVIEWED_MOVES", "must be an array of { from, to } folders")
+        moves = []
+    for index, move in enumerate(moves):
+        if (
+            not isinstance(move, dict)
+            or set(move) != {"from", "to"}
+            or not all(
+                isinstance(folder, str) and safe_relative_path(folder)
+                for folder in move.values()
+            )
+        ):
+            report.add("ERROR", "REVIEWED_MOVES", f"entry {index}: {move!r}")
 
     precedence = validate_string_array(
         report,

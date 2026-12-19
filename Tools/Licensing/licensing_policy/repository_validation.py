@@ -360,6 +360,15 @@ def validate_lfs(
             )
 
 
+def is_reviewed_move(policy: dict[str, Any], old: str, new: str) -> bool:
+    """Whether the file moved with a folder listed in policy.reviewed_moves."""
+    for move in policy.get("reviewed_moves", []):
+        source, target = f"{move['from']}/", f"{move['to']}/"
+        if old.startswith(source) and new == target + old.removeprefix(source):
+            return True
+    return False
+
+
 def validate_renames(
     root: Path,
     reviewed_commit: str | None,
@@ -420,7 +429,7 @@ def validate_renames(
             )
             old_id = old_domain.id if old_domain else "UNCLASSIFIED"
             new_id = new_domain.id if new_domain else "UNCLASSIFIED"
-            if old_id != new_id:
+            if old_id != new_id and not is_reviewed_move(policy, old, new_path):
                 emit_action(
                     report,
                     validation,

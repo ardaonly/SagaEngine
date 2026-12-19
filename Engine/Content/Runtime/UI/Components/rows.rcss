@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: MPL-2.0 */
 .saga-mark {
   display: inline-block; vertical-align: middle; pointer-events: none;
   width: 8dp; height: 8dp; margin-right: var(--row-gap);

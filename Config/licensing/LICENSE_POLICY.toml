@@ -29,6 +29,11 @@ review_record_paths = [
   "Tools/Developer/BoundaryCheck/Policies/path_rules.json",
   "SagaWiki/pages/licensing.html",
 ]
+# Folders whose move to another licensing domain was reviewed. Forge has been
+# Apache-2.0 since before its move.
+reviewed_moves = [
+  { from = "Tools/Forge", to = "Tools/Experimental/Forge" },
+]
 decision_record = "LIC-DEC-0001"
 effective_from_commit = "8a39e5fbfc3fa9c687dde14a033d6c795763946b"
 approved_by = ["Arda Koyuncu"]
