@@ -114,6 +114,11 @@ public:
     /// geometry or non-finite inputs throw std::invalid_argument, never a miss.
     /// All bodies or no frame. Capture on the simulation thread after Step.
     [[nodiscard]] std::optional<RaycastFrame> CaptureRayFrame(std::uint32_t maxBodies) const;
+    /// Map a world point on a captured collider to the same point on its live pose.
+    /// Use a frame from this world. Removed or replaced colliders have no mapping.
+    [[nodiscard]] std::optional<Math::Vec3> ReprojectPoint(const RaycastFrame& frame,
+        BodyId id, Math::Vec3 point) const;
+
     /// Directions need not be unit length. The ray excludes its far endpoint.
     /// From inside spheres/capsules it hits the exit, inside boxes it hits at 0.
     [[nodiscard]] RaycastHit Raycast(const Math::Vec3& origin, const Math::Vec3& direction,

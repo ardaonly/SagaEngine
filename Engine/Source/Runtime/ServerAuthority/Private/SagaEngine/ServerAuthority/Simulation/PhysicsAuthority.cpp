@@ -595,6 +595,19 @@ HistoricalRayResult PhysicsAuthority::RaycastAt(ClientId sender, PhysicsBinding 
             *origin, hit.point, hit.normal, hit.distance};
 }
 
+std::optional<Math::Vec3> PhysicsAuthority::ApplyImpact(PhysicsBinding target, std::uint64_t tick,
+    Math::Vec3 point, Math::Vec3 impulse)
+{
+    const auto* entry = Find(target);
+    // Owner movement is driven separately. Never push across a teleport.
+    if (!entry || entry->owner || tick <= entry->lastWarpTick || m_history.empty()) return {};
+    const auto& record = m_history[tick % m_history.size()];
+    if (record.tick != tick || !record.frame) return {};
+    const auto mapped = m_physics.ReprojectPoint(*record.frame, entry->id, point);
+    if (!mapped || !m_physics.ApplyImpulseAtPoint(entry->id, impulse, *mapped)) return {};
+    return mapped;
+}
+
 PhysicsTickResult PhysicsAuthority::Step(std::uint64_t tick, double fixedDelta)
 {
     if (tick <= m_tick) return PhysicsTickResult::Duplicate;

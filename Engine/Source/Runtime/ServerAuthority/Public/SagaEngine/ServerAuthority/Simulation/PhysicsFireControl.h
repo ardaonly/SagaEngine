@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace SagaEngine::ServerAuthority::Simulation
 {
@@ -28,6 +29,8 @@ struct FireResult
     FireDecision decision{};
     std::uint64_t viewTick{};
     HistoricalRayResult ray{};
+    /// Live world point only when an impulse was applied. ray.point stays historical.
+    std::optional<Math::Vec3> impactPoint{};
     /// A miss and a retired blocker consume the same cooldown as a hit.
     [[nodiscard]] bool Fired() const noexcept { return decision == FireDecision::Fired; }
 };
@@ -40,6 +43,10 @@ class PhysicsFireControl final
 public:
     PhysicsFireControl(const PhysicsAuthority& authority, ClientId owner,
                        PhysicsBinding actor, FirePolicy policy = {});
+    /// Opt in to impulses on server-controlled dynamic bodies. Magnitude in N s
+    /// comes from the host, direction from the recorded aim at the viewed tick.
+    PhysicsFireControl(PhysicsAuthority& authority, ClientId owner,
+                       PhysicsBinding actor, FirePolicy policy, float impulse);
     PhysicsFireControl(const PhysicsFireControl&) = delete;
     PhysicsFireControl& operator=(const PhysicsFireControl&) = delete;
 
@@ -54,6 +61,8 @@ public:
 private:
     struct Aim { std::uint64_t tick{}; Math::Vec3 direction{}; };
     const PhysicsAuthority& m_server;
+    PhysicsAuthority* m_impacts{};
+    float m_impulse{};
     const ClientId m_owner;
     const PhysicsBinding m_actor;
     const FirePolicy m_policy;

@@ -27,17 +27,19 @@ namespace Scene = SagaEngine::Render::Scene;
 struct RewindRun
 {
     static constexpr unsigned Window = 33;
-    struct Pose { Vec3 target, cover; };
+    struct Pose { Vec3 target, cover; Quat rotation = Quat::Identity(); };
     SagaEngine::ECS::WorldState world;
     PhysicsAuthority server{world, {.capacity = 8, .gravity = 0, .tickRateHz = 64}};
     SagaEngine::Simulation::SimulationTick clock{64};
     const CollisionShape muzzle = CollisionShape::Box(.18f, .18f, .18f);
-    const CollisionShape sphere = CollisionShape::Sphere(.32f);
+    const CollisionShape targetShape;
     const CollisionShape shutter = CollisionShape::Box(.14f, .58f, .45f);
     const Vec3 start{-3.7f, 0, 0};
     PhysicsBinding player, target, cover;
     std::array<Pose, Window> poses{}; // Drawing only. The server owns collision history.
-    bool withCover;
+    bool withCover, hinged;
+    float aimHeight;
+    std::uint32_t impacts{};
     int delay = 12;
     HistoricalRayResult live, past;
     std::unique_ptr<PhysicsFireControl> fire;
@@ -46,28 +48,47 @@ struct RewindRun
     std::uint32_t sequence{}, fired{}, blocked{}, cooldown{}, duplicates{};
     bool automatic{}, retry{};
 
-    explicit RewindRun(bool enabled) : withCover(enabled)
+    RewindRun(bool enabled, bool spin, bool centre)
+        : targetShape(spin ? CollisionShape::Box(.4f, .58f, .16f) : CollisionShape::Sphere(.32f)),
+          withCover(enabled), hinged(spin), aimHeight(spin && !centre ? .29f : 0.f)
     {
         if (!server.ConfigureRayHistory(Window, 8)) throw std::logic_error("History unavailable");
         player = Spawn(start, muzzle, 7);
-        fire = std::make_unique<PhysicsFireControl>(server, 7, player,
-            FirePolicy{.range = 9, .intervalTicks = 8, .maxRewindTicks = Window - 1,
-                       .maxInputAgeTicks = Window - 1});
-        target = Spawn({3.7f, 0, 0}, sphere);
+        const FirePolicy policy{.range = 9, .intervalTicks = 8, .maxRewindTicks = Window - 1,
+                                .maxInputAgeTicks = Window - 1};
+        if (hinged)
+        {
+            fire = std::make_unique<PhysicsFireControl>(server, 7, player, policy, .65f);
+            const Vec3 pivot{3.7f, 0, 0};
+            target = Spawn(pivot, targetShape, 0, BodyType::Dynamic);
+            const auto pin = Spawn(pivot + Vec3{0, 0, .8f}, CollisionShape::Sphere(.06f),
+                                   0, BodyType::Static);
+            if (!server.Connect(pin, target, HingeJoint{.pivot = pivot, .axis = {0, 0, 1}}))
+                throw std::logic_error("Target hinge unavailable");
+        }
+        else
+        {
+            fire = std::make_unique<PhysicsFireControl>(server, 7, player, policy);
+            target = Spawn({3.7f, 0, 0}, targetShape);
+        }
         if (withCover) cover = Spawn({}, shutter);
         for (unsigned i = 0; i < Window; ++i) Step();
         Compare();
     }
 
-    PhysicsBinding Spawn(Vec3 position, CollisionShape shape, ClientId owner = 0)
+    PhysicsBinding Spawn(Vec3 position, CollisionShape shape, ClientId owner = 0,
+                         BodyType type = BodyType::Kinematic)
     {
         const auto entity = world.CreateEntity();
         world.AddComponent<SagaEngine::ECS::TransformComponent>(entity).transform.position = position;
         RigidBodyDesc desc;
-        desc.type = owner ? BodyType::Dynamic : BodyType::Kinematic;
+        desc.type = owner ? BodyType::Dynamic : type;
+        if (!owner && type == BodyType::Dynamic) desc.angularDamping = .85f;
         desc.shape = shape;
         return server.Attach(entity, desc, owner).value();
     }
+
+    Vec3 Aim(const Pose& pose) const { return pose.target + Vec3{0, aimHeight, 0} - start; }
 
     void Step()
     {
@@ -75,15 +96,17 @@ struct RewindRun
         const auto q = Quat::Identity();
         const float t = float(tick % 256) / 64.f;
         const float phase = SagaEngine::Math::kPi * t;
-        if (!server.SetTarget(target, {3.7f, 1.45f * SagaEngine::Math::Deterministic::Sin(phase), 0}, q) ||
+        if ((!hinged && !server.SetTarget(target, {3.7f, 1.45f * SagaEngine::Math::Deterministic::Sin(phase), 0}, q)) ||
             (withCover && !server.SetTarget(cover, {0, 1.35f * SagaEngine::Math::Deterministic::Cos(1.5f * phase), 0}, q)) ||
             server.Step(tick, 1. / 64) != PhysicsTickResult::Advanced)
             throw std::logic_error("Rewind step failed");
         auto& pose = poses[tick % Window];
-        pose.target = server.State(target).value().position;
+        const auto state = server.State(target).value();
+        pose.target = state.position;
+        pose.rotation = state.rotation;
         if (withCover) pose.cover = server.State(cover).value().position;
         // The lab uses a tracking sight. The input packet only carries a trigger.
-        if (!fire->RecordAim(pose.target - start)) throw std::logic_error("Aim sample rejected");
+        if (!fire->RecordAim(Aim(pose))) throw std::logic_error("Aim sample rejected");
         if (automatic) Shoot();
     }
 
@@ -99,6 +122,7 @@ struct RewindRun
         if (result.Fired())
         {
             ++fired;
+            if (result.impactPoint) ++impacts;
             if (withCover && result.ray.target == cover) ++blocked;
             lastShot = result;
         }
@@ -120,7 +144,7 @@ struct RewindRun
 
     void Compare()
     {
-        const auto aim = poses[Seen() % Window].target - start;
+        const auto aim = Aim(poses[Seen() % Window]);
         past = server.RaycastAt(7, player, Seen(), aim, 9);
         live = server.RaycastAt(7, player, server.LastTick(), aim, 9);
     }
@@ -167,6 +191,8 @@ public:
             ImGui::SameLine();
             if (ImGui::Button("Step") && m_run) { m_paused = true; Advance(1); }
             if (ImGui::Checkbox("Moving cover", &m_cover)) Reset();
+            if (ImGui::Checkbox("Hinged target", &m_hinged)) Reset();
+            if (m_hinged && ImGui::Checkbox("Centre aim", &m_centre)) Reset();
             if (m_run)
             {
                 auto& r = *m_run;
@@ -185,6 +211,11 @@ public:
                 ImGui::TextDisabled("8 tick cooldown / 8 shots per s");
                 ImGui::Text("Fired %u   Cover %u", r.fired, r.blocked);
                 ImGui::Text("Cooldown %u   Duplicates %u", r.cooldown, r.duplicates);
+                if (r.hinged)
+                {
+                    const auto state = r.server.State(r.target);
+                    if (state) ImGui::Text("Impacts %u   Spin %.2f rad/s", r.impacts, state->angularVelocity.z);
+                }
                 if (r.lastShot.Fired())
                     ImGui::Text("Last shot %llu   %s",
                         static_cast<unsigned long long>(r.lastShot.viewTick), r.Label(r.lastShot.ray));
@@ -205,12 +236,18 @@ private:
         const auto q = Quat::Identity();
         const Vec3 offset{0, y, 0};
         DrawCollider(m_draw, r.muzzle, r.start + offset, q, {.color = PL::Blue, .filled = true});
-        DrawCollider(m_draw, r.sphere, pose.target + offset, q, {.color = PL::Gold, .filled = true});
+        DrawCollider(m_draw, r.targetShape, pose.target + offset, pose.rotation,
+                     {.color = PL::Gold, .filled = true});
+        if (r.hinged)
+        {
+            const auto centre = pose.target + offset + Vec3{0, 0, .17f};
+            m_draw.Line(centre, centre + pose.rotation.Rotate({0, .51f, 0}), PL::Overlay(PL::Blue, 3));
+        }
         if (r.withCover)
             DrawCollider(m_draw, r.shutter, pose.cover + offset, q, {.color = PL::Solid, .filled = true});
         const auto color = hit.status == HistoricalRayStatus::Hit && hit.target == r.target
             ? PL::Sensor : PL::Red;
-        const auto aim = r.poses[r.Seen() % RewindRun::Window].target - r.start;
+        const auto aim = r.Aim(r.poses[r.Seen() % RewindRun::Window]);
         const auto end = hit.status == HistoricalRayStatus::Hit ? hit.point :
             r.start + aim.TryNormalize().value() * 9.f;
         m_draw.Line(r.start + offset, end + offset, PL::Overlay(color, 2));
@@ -228,7 +265,7 @@ private:
         try
         {
             RegisterPhysicsReplication();
-            m_run = std::make_unique<RewindRun>(m_cover);
+            m_run = std::make_unique<RewindRun>(m_cover, m_hinged, m_centre);
         }
         catch (const std::exception& e) { m_error = e.what(); }
     }
@@ -246,7 +283,7 @@ private:
     PL::DD::Recorder m_draw{512};
     std::unique_ptr<RewindRun> m_run;
     std::string m_error;
-    bool m_paused{}, m_cover{true};
+    bool m_paused{}, m_cover{true}, m_hinged{}, m_centre{};
 };
 } // namespace
 SAGA_SANDBOX_REGISTER_SCENARIO(PhysicsRewindLabScenario);

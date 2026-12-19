@@ -518,6 +518,28 @@ std::optional<Vec3> RaycastFrame::Origin(BodyId id) const
     return {};
 }
 
+std::optional<Vec3> RigidBodyWorld::ReprojectPoint(const RaycastFrame& frame, BodyId id,
+                                                    Vec3 point) const
+{
+    const auto* entry = m_impl->Find(id);
+    if (!entry || !frame.m_data || !point.IsFinite()) return {};
+    for (const auto& body : frame.m_data->bodies)
+    {
+        if (body.id != id) continue;
+        const auto& past = body.shape;
+        const auto now = m_impl->bodies.GetTransformedShape(entry->native);
+        if (past.mShape.GetPtr() != now.mShape.GetPtr()) return {};
+
+        // Use the same centre-of-mass space on both sides, including offset shapes.
+        const JPH::Vec3 delta(JPH::RVec3(ToJolt(point)) - past.mShapePositionCOM);
+        const auto local = past.mShapeRotation.Conjugated() * delta;
+        const auto mapped = FromJolt(now.mShapePositionCOM + now.mShapeRotation * local);
+        if (mapped.IsFinite()) return mapped;
+        return {};
+    }
+    return {};
+}
+
 RaycastHit RaycastFrame::Raycast(Vec3 origin, Vec3 direction, float distance,
                                  const QueryFilter& filter) const
 {

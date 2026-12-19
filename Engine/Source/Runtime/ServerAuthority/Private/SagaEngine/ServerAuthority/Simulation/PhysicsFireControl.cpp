@@ -17,6 +17,16 @@ PhysicsFireControl::PhysicsFireControl(const PhysicsAuthority& authority, Client
         throw std::invalid_argument("Invalid fire binding or policy");
 }
 
+PhysicsFireControl::PhysicsFireControl(PhysicsAuthority& authority, ClientId owner,
+                                       PhysicsBinding actor, FirePolicy policy, float impulse)
+    : PhysicsFireControl(authority, owner, actor, policy)
+{
+    if (!(impulse > 0.f) || !std::isfinite(impulse))
+        throw std::invalid_argument("Invalid fire impulse");
+    m_impacts = &authority;
+    m_impulse = impulse;
+}
+
 bool PhysicsFireControl::RecordAim(Math::Vec3 direction)
 {
     const auto tick = m_server.LastTick();
@@ -71,6 +81,10 @@ FireResult PhysicsFireControl::Submit(ClientId sender, const Input::InputCommand
     m_lastInputTick = now - age;
     m_lastFire = now;
     m_lastView = tick;
-    return {Decision::Fired, tick, ray};
+    FireResult result{Decision::Fired, tick, ray};
+    if (m_impacts && ray.status == Status::Hit)
+        result.impactPoint = m_impacts->ApplyImpact(ray.target, tick, ray.point,
+                                                    aim.direction * m_impulse);
+    return result;
 }
 } // namespace SagaEngine::ServerAuthority::Simulation

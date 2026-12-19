@@ -31,6 +31,17 @@ struct FireTest : testing::Test
         d.shape = CollisionShape::Box(.5f, .5f, .5f);
         return sim.Attach(entity, d, owner).value();
     }
+    PhysicsBinding Box(Vec3 velocity = {}, ClientId owner = 0)
+    {
+        const auto entity = world.CreateEntity();
+        world.AddComponent<ECS::TransformComponent>(entity).transform.position = {3, 0, 0};
+        RigidBodyDesc d;
+        d.type = BodyType::Dynamic;
+        d.shape = CollisionShape::Box(.5f, .5f, .5f);
+        d.velocity = velocity;
+        d.linearDamping = 0;
+        return sim.Attach(entity, d, owner).value();
+    }
     PhysicsBinding shooter = Spawn(0, 7);
     PhysicsBinding target = Spawn(5);
     PhysicsFireControl control{sim, 7, shooter, {.range = 10, .intervalTicks = 2,
@@ -50,6 +61,121 @@ struct FireTest : testing::Test
         return cmd;
     }
 };
+
+TEST_F(FireTest, DelayedImpactUsesTheRecordedAimOnceAndPublishesNextTick)
+{
+    const auto box = Box({0, 8, 0});
+    ASSERT_TRUE(sim.SetReplicated(box, true));
+    PhysicsFireControl fire(sim, 7, shooter, {}, 2.f);
+    Step();
+    ASSERT_TRUE(fire.RecordAim({4, 0, 0}));
+    const auto cmd = Press(1);
+    Step();
+    Step();
+    ASSERT_TRUE(fire.RecordAim({0, 1, 0}));
+    EXPECT_EQ(fire.Submit(9, cmd, 2).decision, Decision::WrongSender);
+    const auto shot = fire.Submit(7, cmd, 2);
+    ASSERT_EQ(shot.ray.target, box);
+    ASSERT_TRUE(shot.impactPoint);
+    EXPECT_NEAR(shot.ray.point.y, 0.f, .0001f);
+    EXPECT_NEAR(shot.impactPoint->y, .25f, .0001f);
+    EXPECT_EQ(fire.Submit(7, cmd, 2).decision, Decision::StaleSequence);
+    EXPECT_EQ(fire.Submit(7, Press(2), 0).decision, Decision::Cooldown);
+    const auto state = sim.State(box).value();
+    EXPECT_NEAR(state.velocity.x, 2.f, .0001f);
+    EXPECT_NEAR(state.velocity.y, 8.f, .0001f);
+    EXPECT_GT(state.angularVelocity.z, 0.f);
+    EXPECT_FLOAT_EQ(world.GetComponent<ReplicatedMotion>(box.entity)->linear.x, 0.f);
+    Step();
+    const auto* motion = world.GetComponent<ReplicatedMotion>(box.entity);
+    ASSERT_NE(motion, nullptr);
+    EXPECT_NEAR(motion->linear.x, 2.f, .0001f);
+    EXPECT_GT(motion->angular.z, 0.f);
+}
+
+TEST_F(FireTest, CentreHitWakesWithoutSpinAndQueryOnlyFirePreservesSleep)
+{
+    const auto box = Box();
+    PhysicsFireControl fire(sim, 7, shooter, {}, 1.f);
+    Step();
+    ASSERT_TRUE(sim.Sleep(box));
+    ASSERT_TRUE(fire.RecordAim(Right));
+    const auto query = control.Submit(7, Press(1), 0);
+    ASSERT_EQ(query.ray.target, box);
+    EXPECT_FALSE(query.impactPoint);
+    EXPECT_TRUE(sim.State(box)->asleep);
+    ASSERT_TRUE(fire.Submit(7, Press(1), 0).impactPoint);
+    const auto state = sim.State(box).value();
+    EXPECT_FALSE(state.asleep);
+    EXPECT_NEAR(state.velocity.x, 1.f, .0001f);
+    EXPECT_NEAR(state.angularVelocity.z, 0.f, .0001f);
+}
+
+TEST_F(FireTest, WarpOrShapeReplacementPreservesOcclusionButCancelsImpulse)
+{
+    const auto box = Box();
+    PhysicsFireControl fire(sim, 7, shooter, {.intervalTicks = 1}, 2.f);
+    Step();
+    ASSERT_TRUE(fire.RecordAim(Right));
+    ASSERT_TRUE(sim.Teleport(box, {3, .2f, 0}, Math::Quat::Identity()));
+    const auto warped = fire.Submit(7, Press(1), 0);
+    EXPECT_EQ(warped.ray.target, box);
+    EXPECT_FALSE(warped.impactPoint);
+    Step();
+    ASSERT_TRUE(fire.RecordAim(Right));
+    ASSERT_TRUE(sim.SetShape(box, CollisionShape::Sphere(.4f)));
+    const auto resized = fire.Submit(7, Press(2), 0);
+    EXPECT_EQ(resized.ray.target, box);
+    EXPECT_FALSE(resized.impactPoint);
+    EXPECT_FLOAT_EQ(sim.State(box)->velocity.x, 0.f);
+}
+
+TEST_F(FireTest, OnlyServerDynamicsCanReceiveAnImpact)
+{
+    EXPECT_THROW((PhysicsFireControl(sim, 7, shooter, {}, 0.f)), std::invalid_argument);
+    EXPECT_THROW((PhysicsFireControl(sim, 7, shooter, {}, std::numeric_limits<float>::infinity())),
+                 std::invalid_argument);
+    PhysicsFireControl fire(sim, 7, shooter, {.intervalTicks = 1}, 2.f);
+    Step();
+    ASSERT_TRUE(fire.RecordAim(Right));
+    const auto kinematic = fire.Submit(7, Press(1), 0);
+    EXPECT_EQ(kinematic.ray.target, target);
+    EXPECT_FALSE(kinematic.impactPoint);
+    const auto owned = Box({}, 8);
+    Step();
+    ASSERT_TRUE(fire.RecordAim(Right));
+    const auto player = fire.Submit(7, Press(2), 0);
+    EXPECT_EQ(player.ray.target, owned);
+    EXPECT_FALSE(player.impactPoint);
+    EXPECT_FLOAT_EQ(sim.State(owned)->velocity.x, 0.f);
+}
+
+TEST(ImpactPoseTest, PreservesLocalPointAcrossRotationAndOffset)
+{
+    RigidBodyWorld physics({.capacity = 4, .gravity = 0});
+    RigidBodyDesc d;
+    d.shape = CollisionShape::Box(.5f, .5f, .5f);
+    d.shape.offset = {0, .25f, 0};
+    d.position = {3, 1, 0};
+    d.rotation = Math::Quat::FromAxisAngle({0, 0, 1}, .4f);
+    const auto id = physics.AddBody(d);
+    ASSERT_NE(id, BodyId::kInvalid);
+    const auto frame = physics.CaptureRayFrame(4);
+    ASSERT_TRUE(frame);
+    const Vec3 local{-.5f, .25f, 0};
+    const auto old = d.position + d.rotation.Rotate(local);
+    const Vec3 position{4, 2, 1};
+    const auto rotation = Math::Quat::FromAxisAngle({0, 1, 0}, 1.2f);
+    ASSERT_TRUE(physics.SetTransform(id, position, rotation));
+    const auto point = physics.ReprojectPoint(*frame, id, old);
+    ASSERT_TRUE(point);
+    const auto expected = position + rotation.Rotate(local);
+    EXPECT_NEAR(point->x, expected.x, .0001f);
+    EXPECT_NEAR(point->y, expected.y, .0001f);
+    EXPECT_NEAR(point->z, expected.z, .0001f);
+    ASSERT_TRUE(physics.RemoveBody(id));
+    EXPECT_FALSE(physics.ReprojectPoint(*frame, id, old));
+}
 
 TEST_F(FireTest, WireCommandCannotChooseHistoryOriginAimOrRange)
 {

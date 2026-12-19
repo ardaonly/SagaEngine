@@ -198,6 +198,9 @@ private:
         bool firstMove{true}, jumpHeld{}, jumpRequested{};
     };
     friend class CharacterPrediction;
+    friend class PhysicsFireControl;
+    std::optional<Math::Vec3> ApplyImpact(PhysicsBinding target, std::uint64_t tick,
+        Math::Vec3 point, Math::Vec3 impulse);
     static bool ValidCharacter(const CharacterConfig& config);
     static AuthoritativeMovementCoreConfig MovementConfig();
     static void IntegrateRider(Rider& rider, const Physics::RigidBodyWorld& world,
