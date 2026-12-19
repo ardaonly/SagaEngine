@@ -1,0 +1,717 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file DiligentSceneDraws.cpp
+/// @brief The scene's opaque, transparent and sky draws on the graphics
+///        adapter: their pipelines and binding sets, recording them into a
+///        command list, and the render graph that draws them for the camera.
+
+#include "SagaEngine/Core/Profiling/ProfilerMacros.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentNativeTextureFactory.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentScenePasses.h"
+
+#include <algorithm>
+#include <cstring>
+#include <memory>
+#include <string>
+
+namespace SagaEngine::Render::Backend
+{
+
+namespace
+{
+
+using Impl = DiligentBackendState;
+
+// Binding slots. The shaders read the constants as SagaConstants0 to 2 and
+// texture i of SceneTextureInputs as SagaTexture(3 + 2i), with its sampler
+// in the next slot (DiligentShaders.inl).
+constexpr std::uint32_t kFrameSlot = 0u;
+constexpr std::uint32_t kObjectSlot = 1u;
+constexpr std::uint32_t kBonesSlot = 2u;
+constexpr std::uint32_t kFirstTextureSlot = 3u;
+
+/// The material's own textures come first and may be missing: the adapter
+/// binds its white texture in their place. The shadow map and the
+/// environment cubes are always bound, as real maps or fallbacks.
+constexpr std::size_t kMaterialTextureCount = 4u;
+constexpr std::size_t kShadowInput = 4u;
+
+[[nodiscard]] constexpr std::uint32_t TextureSlot(std::size_t input) noexcept
+{
+    return kFirstTextureSlot + 2u * static_cast<std::uint32_t>(input);
+}
+
+[[nodiscard]] constexpr std::uint32_t SamplerSlot(std::size_t input) noexcept
+{
+    return TextureSlot(input) + 1u;
+}
+
+// Stable ids follow the slots, so a set and its layout agree by either.
+[[nodiscard]] constexpr Gfx::GraphicsBindingStableId StableId(std::uint32_t slot) noexcept
+{
+    return slot + 1u;
+}
+
+static_assert(sizeof(GpuFrameConstants) <= Gfx::kMaxGraphicsInlineConstantBytes);
+static_assert(sizeof(GpuBoneConstants) <= Gfx::kMaxGraphicsInlineConstantBytes);
+static_assert(sizeof(GpuFrameConstants) % 16u == 0u && sizeof(GpuObjectConstants) % 16u == 0u);
+
+[[nodiscard]] bool Same(const Gfx::GraphicsHandle& a, const Gfx::GraphicsHandle& b) noexcept
+{
+    return a.index == b.index && a.generation == b.generation;
+}
+
+void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
+{
+    std::memcpy(dst.m, src.Data(), sizeof(dst.m));
+}
+
+[[nodiscard]] GpuFloat4 F4(float x, float y, float z, float w) noexcept
+{
+    return {x, y, z, w};
+}
+
+[[nodiscard]] Gfx::GraphicsBindingLayoutSlot ConstantsSlot(std::uint32_t slot,
+                                                           Gfx::GraphicsShaderStageFlags stages,
+                                                           Gfx::GraphicsBindingFrequency frequency,
+                                                           std::uint32_t bytes)
+{
+    Gfx::GraphicsBindingLayoutSlot constants{};
+    constants.slot = slot;
+    constants.stableId = StableId(slot);
+    constants.type = Gfx::GraphicsBindingType::InlineConstants;
+    constants.stages = stages;
+    constants.frequency = frequency;
+    constants.constantBytes = bytes;
+    return constants;
+}
+
+/// The frame and object constants, the bones for skinned draws, and every
+/// texture with its sampler.
+[[nodiscard]] Gfx::GraphicsBindingLayoutDesc MakeSceneLayout(bool skinned)
+{
+    constexpr auto kBothStages = Gfx::kGraphicsShaderStageVertex |
+                                 Gfx::kGraphicsShaderStageFragment;
+    Gfx::GraphicsBindingLayoutDesc layout{};
+    layout.debugName = skinned ? "SceneSkinnedLayout" : "SceneLayout";
+    layout.slots.push_back(ConstantsSlot(
+        kFrameSlot, kBothStages, Gfx::GraphicsBindingFrequency::Pass, sizeof(GpuFrameConstants)));
+    layout.slots.push_back(ConstantsSlot(
+        kObjectSlot, kBothStages, Gfx::GraphicsBindingFrequency::Draw, sizeof(GpuObjectConstants)));
+    if (skinned)
+    {
+        layout.slots.push_back(ConstantsSlot(kBonesSlot,
+                                             Gfx::kGraphicsShaderStageVertex,
+                                             Gfx::GraphicsBindingFrequency::Draw,
+                                             sizeof(GpuBoneConstants)));
+    }
+    for (std::size_t input = 0; input < kSceneTextureCount; ++input)
+    {
+        Gfx::GraphicsBindingLayoutSlot texture{};
+        texture.slot = TextureSlot(input);
+        texture.stableId = StableId(texture.slot);
+        texture.type = Gfx::GraphicsBindingType::SampledTexture;
+        texture.stages = Gfx::kGraphicsShaderStageFragment;
+        texture.frequency = Gfx::GraphicsBindingFrequency::Material;
+        texture.pairedSamplerSlot = SamplerSlot(input);
+        if (input < kMaterialTextureCount)
+        {
+            texture.required = false;
+            texture.fallbackPolicy = Gfx::GraphicsBindingFallbackPolicy::OptionalSampledTexture;
+        }
+        layout.slots.push_back(texture);
+
+        Gfx::GraphicsBindingLayoutSlot sampler{};
+        sampler.slot = SamplerSlot(input);
+        sampler.stableId = StableId(sampler.slot);
+        sampler.type = Gfx::GraphicsBindingType::Sampler;
+        sampler.stages = Gfx::kGraphicsShaderStageFragment;
+        sampler.frequency = Gfx::GraphicsBindingFrequency::Material;
+        layout.slots.push_back(sampler);
+    }
+    return layout;
+}
+
+[[nodiscard]] Gfx::SamplerHandle SamplerFor(const SceneDrawResources& draws,
+                                            std::size_t input) noexcept
+{
+    if (input < kMaterialTextureCount)
+        return draws.materialSampler;
+    return input == kShadowInput ? draws.shadowSampler : draws.environmentSampler;
+}
+
+[[nodiscard]] Gfx::BindingSetHandle MakeMaterialSet(Impl& impl,
+                                                    bool skinned,
+                                                    const SceneTextureInputs& inputs)
+{
+    const auto& draws = impl.sceneDraws;
+    Gfx::GraphicsBindingSetDesc desc{};
+    desc.debugName = skinned ? "SceneSkinnedMaterial" : "SceneMaterial";
+    desc.layout = draws.layouts[skinned ? 1u : 0u];
+    for (std::size_t input = 0; input < kSceneTextureCount; ++input)
+    {
+        if (inputs[input].IsValid())
+        {
+            Gfx::GraphicsBindingResourceRef texture{};
+            texture.slot = TextureSlot(input);
+            texture.stableId = StableId(texture.slot);
+            texture.kind = Gfx::GraphicsResourceKind::Texture;
+            texture.handle = inputs[input];
+            desc.resources.push_back(texture);
+        }
+        Gfx::GraphicsBindingResourceRef sampler{};
+        sampler.slot = SamplerSlot(input);
+        sampler.stableId = StableId(sampler.slot);
+        sampler.kind = Gfx::GraphicsResourceKind::Sampler;
+        sampler.handle = SamplerFor(draws, input);
+        desc.resources.push_back(sampler);
+    }
+    return impl.graphics->CreateBindingSet(desc);
+}
+
+/// The adapter texture behind one of a material's textures, invalid when it
+/// has none or the texture is gone.
+[[nodiscard]] Gfx::TextureHandle AdapterTexture(const Impl& impl, TextureHandle handle) noexcept
+{
+    if (handle == TextureHandle::kInvalid)
+        return {};
+    const auto it = impl.textureCache.find(handle);
+    return it != impl.textureCache.end() ? it->second.texture : Gfx::TextureHandle{};
+}
+
+/// What `material` reads this frame, or false when a map that is always
+/// bound has neither a real texture nor a fallback.
+[[nodiscard]] bool InputsFor(const Impl& impl,
+                             const MaterialGPU& material,
+                             SceneTextureInputs& inputs) noexcept
+{
+    inputs[0] = AdapterTexture(impl, material.albedoTex);
+    inputs[1] = AdapterTexture(impl, material.normalTex);
+    inputs[2] = AdapterTexture(impl, material.mraTex);
+    inputs[3] = AdapterTexture(impl, material.emissiveTex);
+    inputs[kShadowInput] = impl.shadow.texture.IsValid() ? impl.shadow.texture
+                                                         : impl.sceneDraws.shadowFallback;
+    const auto environment = EnvironmentTextures(impl);
+    std::copy(environment.begin(), environment.end(), inputs.begin() + kShadowInput + 1u);
+    return std::all_of(inputs.begin() + kShadowInput,
+                       inputs.end(),
+                       [](const Gfx::TextureHandle& t) { return t.IsValid(); });
+}
+
+/// The material's set for this kind of draw, made again when what it reads
+/// changed since it was made.
+[[nodiscard]] Gfx::BindingSetHandle MaterialSetFor(Impl& impl, MaterialGPU& material, bool skinned)
+{
+    SceneTextureInputs inputs{};
+    if (!InputsFor(impl, material, inputs))
+        return {};
+    auto& entry = material.sceneSets[skinned ? 1u : 0u];
+    const bool current = entry.set.IsValid() &&
+                         std::equal(inputs.begin(),
+                                    inputs.end(),
+                                    entry.inputs.begin(),
+                                    [](const auto& a, const auto& b) { return Same(a, b); });
+    if (current)
+        return entry.set;
+    if (entry.set.IsValid())
+        impl.graphics->DestroyBindingSet(entry.set);
+    entry.set = MakeMaterialSet(impl, skinned, inputs);
+    entry.inputs = inputs;
+    return entry.set;
+}
+
+[[nodiscard]] Gfx::CullMode ToCullMode(MaterialCullMode mode, bool mirrored) noexcept
+{
+    switch (mode)
+    {
+    case MaterialCullMode::None:
+        return Gfx::CullMode::None;
+    case MaterialCullMode::Front:
+        return mirrored ? Gfx::CullMode::Back : Gfx::CullMode::Front;
+    case MaterialCullMode::Back:
+        break;
+    }
+    // A mirrored view turns its triangles' winding around, so the culled
+    // face swaps too.
+    return mirrored ? Gfx::CullMode::Front : Gfx::CullMode::Back;
+}
+
+[[nodiscard]] std::string PipelineName(const SceneDrawResources::PipelineKey& key)
+{
+    if (key.sky)
+        return "Sky";
+    std::string name = key.skinned ? "SceneSkinned" : "SceneStatic";
+    name += key.transparent ? "_blend" : "";
+    name += "_c" + std::to_string(static_cast<int>(key.cullMode));
+    return name;
+}
+
+[[nodiscard]] Gfx::PipelineHandle FindOrCreatePipeline(Impl& impl,
+                                                       const SceneDrawResources::PipelineKey& key)
+{
+    auto& draws = impl.sceneDraws;
+    for (const auto& entry : draws.pipelines)
+    {
+        if (entry.key == key)
+            return entry.handle;
+    }
+
+    const bool hasDepth = key.depthFormat != Gfx::ResourceFormat::Unknown;
+    Gfx::PipelineDesc desc{};
+    desc.debugName = PipelineName(key);
+    desc.colorFormat = key.colorFormat;
+    desc.depthFormat = key.depthFormat;
+    desc.frontCounterClockwise = true;
+    if (key.sky)
+    {
+        // A full-screen triangle on the far plane that fills only what no
+        // geometry covered.
+        desc.vertexShader = draws.fullscreenVS;
+        desc.fragmentShader = draws.skyPS;
+        desc.cullMode = Gfx::CullMode::None;
+        desc.depthTest = hasDepth;
+        desc.depthWrite = false;
+        desc.depthCompare = Gfx::DepthCompare::LessEqual;
+        desc.bindingLayout = draws.skyLayout;
+    }
+    else
+    {
+        desc.vertexShader = key.skinned ? draws.skinnedVS : draws.staticVS;
+        desc.fragmentShader = draws.scenePS;
+        // The 76-byte mesh vertex.
+        desc.vertexLayout = {
+            {0u, 0u, 0u, Gfx::VertexElementFormat::Float32x3},  // position
+            {1u, 0u, 12u, Gfx::VertexElementFormat::Float32x3}, // normal
+            {2u, 0u, 24u, Gfx::VertexElementFormat::Float32x3}, // tangent
+            {3u, 0u, 36u, Gfx::VertexElementFormat::Float32},   // tangent handedness
+            {4u, 0u, 40u, Gfx::VertexElementFormat::Float32x2}, // first UV
+            {5u, 0u, 48u, Gfx::VertexElementFormat::Float32x2}, // second UV
+            {6u, 0u, 56u, Gfx::VertexElementFormat::Uint8x4},   // bone indices
+            {7u, 0u, 60u, Gfx::VertexElementFormat::Float32x4}, // bone weights
+        };
+        desc.cullMode = key.cullMode;
+        desc.depthTest = hasDepth;
+        desc.depthWrite = hasDepth && key.writesDepth && !key.transparent;
+        desc.alphaBlend = key.transparent;
+        desc.bindingLayout = draws.layouts[key.skinned ? 1u : 0u];
+    }
+    const auto pipeline = impl.graphics->CreatePipeline(desc);
+    // A failed state is remembered too, so it is not retried each frame.
+    draws.pipelines.push_back({key, pipeline});
+    if (!pipeline.IsValid())
+        LOG_CAT_ERROR(Render, ("Failed to create scene pipeline " + desc.debugName).c_str());
+    return pipeline;
+}
+
+[[nodiscard]] std::uint32_t TextureBits(const MaterialGPU& material) noexcept
+{
+    std::uint32_t bits = 0;
+    if (material.normalTex != TextureHandle::kInvalid)
+        bits |= kObjectHasNormalMap;
+    if (material.mraTex != TextureHandle::kInvalid)
+        bits |= kObjectHasMRAMap;
+    if (material.emissiveTex != TextureHandle::kInvalid)
+        bits |= kObjectHasEmissiveMap;
+    return bits;
+}
+
+[[nodiscard]] GpuObjectConstants ObjectConstants(const DrawRecord& record,
+                                                 bool sampleShadows) noexcept
+{
+    const MaterialGPU& mat = *record.material;
+    const auto& tint = record.item->tint;
+    const float emissiveScale = std::max(mat.emissive.w, 0.0f);
+
+    GpuObjectConstants object{};
+    Store(object.model, record.item->model);
+    object.normalRow0 = record.normalRows.rows[0];
+    object.normalRow1 = record.normalRows.rows[1];
+    object.normalRow2 = record.normalRows.rows[2];
+    object.baseColor = F4(mat.baseColor.x * tint[0],
+                          mat.baseColor.y * tint[1],
+                          mat.baseColor.z * tint[2],
+                          mat.baseColor.w * tint[3]);
+    object.emissive = F4(mat.emissive.x * emissiveScale,
+                         mat.emissive.y * emissiveScale,
+                         mat.emissive.z * emissiveScale,
+                         0.0f);
+    object.material = F4(mat.metallic, mat.roughness, mat.normalScale, mat.alphaCutoff);
+    object.flags = F4(ShadingModelId(mat.shadingModel),
+                      sampleShadows ? 1.0f : 0.0f,
+                      static_cast<float>(mat.renderQueue),
+                      static_cast<float>(TextureBits(mat)));
+    return object;
+}
+
+/// The skinned draw's palette; bones past its count are zero.
+void FillBones(GpuBoneConstants& bones, const Scene::DrawItem& item) noexcept
+{
+    // boneCount is a uint8 (up to 255); the palette holds kSceneMaxBones.
+    const std::uint32_t count = std::min<std::uint32_t>(item.boneCount, kSceneMaxBones);
+    std::memcpy(bones.bones, item.boneMatrices, count * sizeof(GpuFloat4x4));
+    std::memset(&bones.bones[count], 0, (kSceneMaxBones - count) * sizeof(GpuFloat4x4));
+}
+
+[[nodiscard]] Gfx::SamplerHandle CreateSampler(Gfx::IGraphicsBackend& gfx,
+                                               const char* name,
+                                               Gfx::FilterMode filter,
+                                               Gfx::AddressMode address,
+                                               std::uint8_t anisotropy,
+                                               Gfx::SamplerCompare compare)
+{
+    Gfx::SamplerDesc desc{};
+    desc.debugName = name;
+    desc.minFilter = filter;
+    desc.magFilter = filter;
+    desc.addressU = address;
+    desc.addressV = address;
+    desc.addressW = address;
+    desc.maxAnisotropy = anisotropy;
+    desc.compare = compare;
+    return gfx.CreateSampler(desc);
+}
+
+/// The 1x1 shadow fallback holds the far plane. It is cleared once, the
+/// first frame it is bound.
+[[nodiscard]] bool EnsureShadowFallbackCleared(Impl& impl)
+{
+    auto& draws = impl.sceneDraws;
+    if (draws.shadowFallbackCleared)
+        return true;
+    Gfx::GraphicsRenderPassDesc pass{};
+    pass.depth.target = draws.shadowFallback;
+    pass.depth.load = Gfx::GraphicsLoadOp::Clear;
+    pass.depth.clearDepth = 1.0f;
+    Gfx::GraphicsCommandList list;
+    draws.shadowFallbackCleared = list.BeginRenderPass(pass) && list.EndRenderPass() &&
+                                  list.Close() && impl.graphics->Submit(list);
+    return draws.shadowFallbackCleared;
+}
+
+} // namespace
+
+bool CreateSceneDrawResources(Impl& impl)
+{
+    if (!impl.graphics || !CreateSceneShaders(impl))
+        return false;
+    auto& gfx = *impl.graphics;
+    auto& draws = impl.sceneDraws;
+
+    draws.layouts[0] = gfx.CreateBindingLayout(MakeSceneLayout(false));
+    draws.layouts[1] = gfx.CreateBindingLayout(MakeSceneLayout(true));
+
+    Gfx::GraphicsBindingLayoutDesc skyLayout{};
+    skyLayout.debugName = "SkyLayout";
+    skyLayout.slots.push_back(ConstantsSlot(kFrameSlot,
+                                            Gfx::kGraphicsShaderStageFragment,
+                                            Gfx::GraphicsBindingFrequency::Pass,
+                                            sizeof(GpuFrameConstants)));
+    draws.skyLayout = gfx.CreateBindingLayout(skyLayout);
+    if (draws.skyLayout.IsValid())
+    {
+        Gfx::GraphicsBindingSetDesc skySet{};
+        skySet.debugName = "SkyInputs";
+        skySet.layout = draws.skyLayout;
+        draws.skySet = gfx.CreateBindingSet(skySet);
+    }
+
+    draws.materialSampler = CreateSampler(gfx,
+                                          "SceneMaterialSampler",
+                                          Gfx::FilterMode::Linear,
+                                          Gfx::AddressMode::Repeat,
+                                          8u,
+                                          Gfx::SamplerCompare::None);
+    // Hardware depth comparison with bilinear filtering: each tap returns
+    // the lit share of a 2x2 texel footprint instead of a hard 0 or 1.
+    draws.shadowSampler = CreateSampler(gfx,
+                                        "SceneShadowSampler",
+                                        Gfx::FilterMode::Linear,
+                                        Gfx::AddressMode::ClampToEdge,
+                                        1u,
+                                        Gfx::SamplerCompare::LessEqual);
+    draws.environmentSampler = CreateSampler(gfx,
+                                             "SceneEnvironmentSampler",
+                                             Gfx::FilterMode::Linear,
+                                             Gfx::AddressMode::ClampToEdge,
+                                             1u,
+                                             Gfx::SamplerCompare::None);
+
+    Gfx::TextureDesc fallback{};
+    fallback.debugName = "DirectionalShadowFallback";
+    fallback.width = 1u;
+    fallback.height = 1u;
+    fallback.format = Gfx::ResourceFormat::Depth32Float;
+    fallback.usage = Gfx::TextureUsageFlags::DepthStencil | Gfx::TextureUsageFlags::Sampled;
+    draws.shadowFallback = gfx.CreateTexture(fallback);
+
+    const bool ok = draws.layouts[0].IsValid() && draws.layouts[1].IsValid() &&
+                    draws.skySet.IsValid() && draws.materialSampler.IsValid() &&
+                    draws.shadowSampler.IsValid() && draws.environmentSampler.IsValid() &&
+                    draws.shadowFallback.IsValid();
+    if (!ok)
+    {
+        LOG_CAT_ERROR(Render,
+                      "Scene draws: failed to create layouts, samplers or the shadow fallback");
+        DestroySceneDrawResources(impl);
+    }
+    return ok;
+}
+
+void ForgetSceneMaterial(Impl& impl, MaterialGPU& material) noexcept
+{
+    for (auto& entry : material.sceneSets)
+    {
+        if (impl.graphics && entry.set.IsValid())
+            impl.graphics->DestroyBindingSet(entry.set);
+        entry = {};
+    }
+}
+
+void DestroySceneDrawResources(Impl& impl) noexcept
+{
+    for (auto& [id, material] : impl.materialCache)
+    {
+        (void)id;
+        ForgetSceneMaterial(impl, material);
+    }
+    auto& draws = impl.sceneDraws;
+    if (impl.graphics)
+    {
+        auto& gfx = *impl.graphics;
+        for (const auto& entry : draws.pipelines)
+        {
+            if (entry.handle.IsValid())
+                gfx.DestroyPipeline(entry.handle);
+        }
+        if (draws.skySet.IsValid())
+            gfx.DestroyBindingSet(draws.skySet);
+        for (const auto layout : {draws.layouts[0], draws.layouts[1], draws.skyLayout})
+        {
+            if (layout.IsValid())
+                gfx.DestroyBindingLayout(layout);
+        }
+        for (const auto sampler :
+             {draws.materialSampler, draws.shadowSampler, draws.environmentSampler})
+        {
+            if (sampler.IsValid())
+                gfx.DestroySampler(sampler);
+        }
+        if (draws.shadowFallback.IsValid())
+            gfx.DestroyTexture(draws.shadowFallback);
+        for (const auto shader :
+             {draws.skyPS, draws.fullscreenVS, draws.scenePS, draws.skinnedVS, draws.staticVS})
+        {
+            if (shader.IsValid())
+                gfx.DestroyShader(shader);
+        }
+    }
+    draws = {};
+}
+
+void RecordSceneDraws(Impl& impl,
+                      Gfx::GraphicsCommandList& commands,
+                      const std::vector<DrawRecord>& records,
+                      const SceneTarget& target,
+                      const GpuFrameConstants& frame,
+                      bool shadowActive)
+{
+    auto& diag = impl.currentFrameDiagnostics;
+    auto bones = std::make_unique<GpuBoneConstants>();
+    Gfx::PipelineHandle lastPipeline{};
+    Gfx::BindingSetHandle lastSet{};
+
+    for (const auto& record : records)
+    {
+        MaterialGPU& mat = *record.material;
+        ++diag.submittedDrawItems;
+
+        SceneDrawResources::PipelineKey key{};
+        key.skinned = record.skinned;
+        key.transparent = IsTransparentQueue(mat.renderQueue);
+        key.writesDepth = mat.writesDepth;
+        key.cullMode = ToCullMode(mat.cullMode, target.mirrored);
+        key.colorFormat = target.colorFormat;
+        key.depthFormat = target.depthFormat;
+        const auto pipeline = FindOrCreatePipeline(impl, key);
+        const auto set = pipeline.IsValid() ? MaterialSetFor(impl, mat, record.skinned)
+                                            : Gfx::BindingSetHandle{};
+        if (!set.IsValid())
+        {
+            ++diag.rejectedDrawItems;
+            continue;
+        }
+
+        const bool sampleShadows = shadowActive && IsLit(mat.shadingModel) && mat.receivesShadows &&
+                                   impl.shadow.texture.IsValid();
+        if (sampleShadows)
+            ++diag.shadowSamplingEnabled;
+
+        const bool newPipeline = !Same(pipeline, lastPipeline);
+        const bool newSet = newPipeline || !Same(set, lastSet);
+        bool ok = !newPipeline || commands.SetPipeline(pipeline);
+        // A new binding set starts its constants afresh.
+        if (ok && newSet)
+            ok = commands.SetBindingSet(set) && commands.SetConstants(kFrameSlot, frame);
+        ok = ok && commands.SetConstants(kObjectSlot, ObjectConstants(record, sampleShadows));
+        if (ok && record.skinned)
+        {
+            FillBones(*bones, *record.item);
+            ok = commands.SetConstants(kBonesSlot, *bones);
+        }
+        if (!ok)
+        {
+            ++diag.rejectedDrawItems;
+            break;
+        }
+        lastPipeline = pipeline;
+        lastSet = set;
+
+        const auto& mesh = *record.mesh;
+        const bool indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
+        ok = commands.SetVertexBuffer(mesh.vertexBuffer) &&
+             (indexed ? commands.SetIndexBuffer(mesh.indexBuffer) &&
+                            commands.DrawIndexed({mesh.indexCount, 1u, 0u, 0, 0u})
+                      : commands.Draw({mesh.vertexCount, 1u, 0u, 0u}));
+        if (!ok)
+        {
+            ++diag.rejectedDrawItems;
+            break;
+        }
+        if (indexed)
+        {
+            ++diag.indexedDrawCalls;
+            diag.lastIndexedIndexCount = mesh.indexCount;
+        }
+        else
+        {
+            ++diag.nonIndexedDrawCalls;
+        }
+        ++diag.mainPassDrawCalls;
+        if (key.transparent)
+            ++diag.transparentDrawCalls;
+    }
+}
+
+void RecordSky(Impl& impl,
+               Gfx::GraphicsCommandList& commands,
+               const SceneTarget& target,
+               const GpuFrameConstants& frame)
+{
+    SceneDrawResources::PipelineKey key{};
+    key.sky = true;
+    key.colorFormat = target.colorFormat;
+    key.depthFormat = target.depthFormat;
+    const auto pipeline = FindOrCreatePipeline(impl, key);
+    if (!pipeline.IsValid())
+        return;
+    if (commands.SetPipeline(pipeline) && commands.SetBindingSet(impl.sceneDraws.skySet) &&
+        commands.SetConstants(kFrameSlot, frame) && commands.Draw({3u, 1u, 0u, 0u}))
+    {
+        ++impl.currentFrameDiagnostics.skyPassExecuted;
+    }
+}
+
+bool PrepareSceneDraws(Impl& impl)
+{
+    return impl.graphics && impl.sceneDraws.layouts[0].IsValid() &&
+           (impl.shadow.texture.IsValid() || EnsureShadowFallbackCleared(impl));
+}
+
+bool RenderSceneGraph(Impl& impl,
+                      const DrawList& list,
+                      const SceneTarget& target,
+                      const GpuFrameConstants& frame,
+                      bool shadowActive,
+                      bool drawSky)
+{
+    if (!PrepareSceneDraws(impl))
+        return false;
+
+    auto& graph = impl.frameGraph;
+    graph.Clear();
+    // The HDR target is cleared here; the back buffer was cleared when the
+    // frame began, and its depth comes with it.
+    const auto color = target.hdr ? graph.ImportTexture("HdrSceneColor", impl.hdrTarget.color)
+                                  : graph.ImportSwapchain();
+    const auto depth = target.hdr ? graph.ImportTexture("HdrSceneDepth", impl.hdrTarget.depth)
+                                  : color;
+    const bool hasDepth = target.depthFormat != Gfx::ResourceFormat::Unknown;
+    const auto extent = target.hdr
+                            ? Gfx::GraphicsExtent{impl.hdrTarget.width, impl.hdrTarget.height}
+                            : impl.graphics->GetSwapchainExtent();
+
+    const auto beginPass = [=](RG::RGPassContext& context, bool clear) {
+        Gfx::GraphicsRenderPassDesc pass{};
+        pass.colorCount = 1u;
+        pass.colors[0].target = context.Texture(color);
+        pass.colors[0].load = clear ? Gfx::GraphicsLoadOp::Clear : Gfx::GraphicsLoadOp::Load;
+        pass.colors[0].clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+        if (hasDepth)
+        {
+            pass.depth.target = context.Texture(depth);
+            pass.depth.load = clear ? Gfx::GraphicsLoadOp::Clear : Gfx::GraphicsLoadOp::Load;
+            pass.depth.clearDepth = 1.0f;
+        }
+        Gfx::GraphicsViewport viewport{};
+        viewport.width = static_cast<float>(extent.width);
+        viewport.height = static_cast<float>(extent.height);
+        auto& commands = context.Commands();
+        return commands.BeginRenderPass(pass) && commands.SetViewport(viewport);
+    };
+
+    std::vector<RG::RGResourceUsage> written{{color, RG::RGAccess::Write}};
+    std::vector<RG::RGResourceUsage> drawnOver{{color, RG::RGAccess::ReadWrite}};
+    if (target.hdr)
+    {
+        written.push_back({depth, RG::RGAccess::Write});
+        drawnOver.push_back({depth, RG::RGAccess::Read});
+    }
+
+    graph.AddPass("Opaque", {}, written, [&](RG::RGPassContext& context) {
+        SAGA_PROFILE_BLOCK("Render::OpaquePass");
+        if (!beginPass(context, target.hdr))
+            return;
+        RecordSceneDraws(impl, context.Commands(), list.opaque, target, frame, shadowActive);
+        (void)context.Commands().EndRenderPass();
+    });
+    if (drawSky)
+    {
+        graph.AddPass("Sky", drawnOver, {}, [&](RG::RGPassContext& context) {
+            SAGA_PROFILE_BLOCK("Render::SkyPass");
+            if (!beginPass(context, false))
+                return;
+            RecordSky(impl, context.Commands(), target, frame);
+            (void)context.Commands().EndRenderPass();
+        });
+    }
+    graph.AddPass("Transparent", drawnOver, {}, [&](RG::RGPassContext& context) {
+        SAGA_PROFILE_BLOCK("Render::TransparentPass");
+        if (!beginPass(context, false))
+            return;
+        RecordSceneDraws(impl, context.Commands(), list.transparent, target, frame, shadowActive);
+        (void)context.Commands().EndRenderPass();
+    });
+
+    bool submitted = false;
+    if (graph.Compile())
+    {
+        RG::RGFrameExecutionDesc desc{};
+        desc.frameAlreadyOpen = true;
+        submitted = impl.graphExecutor.Execute(graph, *impl.graphics, desc).submitted;
+    }
+    // The passes read this function's locals; nothing may run them later.
+    graph.Clear();
+    if (!submitted)
+        LOG_CAT_ERROR(Render, "Submit: scene graph was not submitted");
+    return submitted;
+}
+
+SceneTarget BackBufferSceneTarget(const Impl& impl)
+{
+    const auto& scDesc = impl.runtime->SwapChain()->GetDesc();
+    return {FromNativeTextureFormat(scDesc.ColorBufferFormat),
+            FromNativeTextureFormat(scDesc.DepthBufferFormat),
+            false,
+            false};
+}
+
+} // namespace SagaEngine::Render::Backend

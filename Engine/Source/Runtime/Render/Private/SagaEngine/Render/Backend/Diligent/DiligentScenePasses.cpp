@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentScenePasses.cpp
-/// @brief The native scene passes: draw list, frame constants, per-draw
-///        uploads, scene draws and the sky.
+/// @brief The draw list, the frame constants and the scene targets of the
+///        scene passes.
 
 #include "SagaEngine/Render/Backend/Diligent/DiligentScenePasses.h"
 
 #include "SagaEngine/Core/Profiling/ProfilerMacros.h"
-#include "SagaEngine/Graphics/Backends/Diligent/DiligentFallbackResources.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,14 +37,6 @@ namespace
 void Store(GpuFloat4x4& dst, const Mat4& src) noexcept
 {
     std::memcpy(dst.m, src.Data(), sizeof(dst.m));
-}
-
-/// Material base color multiplied by the draw's tint.
-[[nodiscard]] MaterialVec4 Tinted(const MaterialVec4& baseColor,
-                                  const Scene::DrawItem& item) noexcept
-{
-    return {baseColor.x * item.tint[0], baseColor.y * item.tint[1],
-            baseColor.z * item.tint[2], baseColor.w * item.tint[3]};
 }
 
 /// Rows of the inverse-transpose of the model's upper 3x3.
@@ -104,28 +95,6 @@ bool ComputeNormalMatrixRows(const Mat4& model, NormalMatrixRows& outRows) noexc
 
 namespace
 {
-
-[[nodiscard]] float ShadingModelId(OpaqueShadingModel model) noexcept
-{
-    switch (model)
-    {
-        case OpaqueShadingModel::LitDiffuse: return kShaderModelLitDiffuse;
-        case OpaqueShadingModel::LitPBR:     return kShaderModelLitPBR;
-        case OpaqueShadingModel::Unlit:      break;
-    }
-    return kShaderModelUnlit;
-}
-
-[[nodiscard]] bool IsLit(OpaqueShadingModel model) noexcept
-{
-    return model != OpaqueShadingModel::Unlit;
-}
-
-[[nodiscard]] bool IsTransparentQueue(MaterialRenderQueue queue) noexcept
-{
-    return queue == MaterialRenderQueue::Transparent ||
-           queue == MaterialRenderQueue::Overlay;
-}
 
 // ─── Draw list ───────────────────────────────────────────────────────
 
@@ -259,14 +228,13 @@ void WriteLocalLights(GpuFrameConstants& frame,
 
 } // namespace
 
-void WriteFrameConstants(Impl& impl,
-                         Diligent::IDeviceContext* ctx,
-                         const Scene::Camera& camera,
-                         const Scene::RenderLightingData& lighting,
-                         const Scene::RenderEnvironmentData& env,
-                         const FrameSetup& setup)
+GpuFrameConstants BuildFrameConstants(Impl& impl,
+                                      const Scene::Camera& camera,
+                                      const Scene::RenderLightingData& lighting,
+                                      const Scene::RenderEnvironmentData& env,
+                                      const FrameSetup& setup)
 {
-    SAGA_PROFILE_BLOCK("Render::WriteFrameConstants");
+    SAGA_PROFILE_BLOCK("Render::BuildFrameConstants");
     auto frame = std::make_unique<GpuFrameConstants>();
     Store(frame->viewProj, camera.viewProj);
     Mat4 invViewProj;
@@ -321,137 +289,10 @@ void WriteFrameConstants(Impl& impl,
                                 static_cast<float>(probe.maps.specularMips));
         frame->probePosition = F4(probe.drawn.position, std::max(probe.drawn.blendDistance, 0.0f));
     }
-
-    Diligent::MapHelper<GpuFrameConstants> mapped(
-        ctx, impl.frameCB, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD);
-    *mapped = *frame;
-}
-
-// ─── Per-draw uploads ────────────────────────────────────────────────
-
-namespace
-{
-
-[[nodiscard]] std::uint32_t TextureBits(const MaterialGPU& material) noexcept
-{
-    std::uint32_t bits = 0;
-    if (material.normalTex != TextureHandle::kInvalid)   bits |= kObjectHasNormalMap;
-    if (material.mraTex != TextureHandle::kInvalid)      bits |= kObjectHasMRAMap;
-    if (material.emissiveTex != TextureHandle::kInvalid) bits |= kObjectHasEmissiveMap;
-    return bits;
-}
-
-void WriteObjectConstants(Impl& impl,
-                          Diligent::IDeviceContext* ctx,
-                          const DrawRecord& record,
-                          bool sampleShadows)
-{
-    const MaterialGPU& mat = *record.material;
-    const MaterialVec4 base = Tinted(mat.baseColor, *record.item);
-    const float emissiveScale = std::max(mat.emissive.w, 0.0f);
-
-    Diligent::MapHelper<GpuObjectConstants> object(
-        ctx, impl.objectCB, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD);
-    Store(object->model, record.item->model);
-    object->normalRow0 = record.normalRows.rows[0];
-    object->normalRow1 = record.normalRows.rows[1];
-    object->normalRow2 = record.normalRows.rows[2];
-    object->baseColor = F4(base.x, base.y, base.z, base.w);
-    object->emissive = F4(mat.emissive.x * emissiveScale, mat.emissive.y * emissiveScale,
-                          mat.emissive.z * emissiveScale, 0.0f);
-    object->material = F4(mat.metallic, mat.roughness, mat.normalScale, mat.alphaCutoff);
-    object->flags = F4(ShadingModelId(mat.shadingModel),
-                       sampleShadows ? 1.0f : 0.0f,
-                       static_cast<float>(mat.renderQueue),
-                       static_cast<float>(TextureBits(mat)));
-}
-
-void WriteBonePalette(Impl& impl, Diligent::IDeviceContext* ctx,
-                      const Scene::DrawItem& item)
-{
-    // boneCount is a uint8 (up to 255); the palette holds kSceneMaxBones.
-    const std::uint32_t count = std::min<std::uint32_t>(item.boneCount, kSceneMaxBones);
-    Diligent::MapHelper<GpuBoneConstants> bones(
-        ctx, impl.boneCB, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD);
-    std::memcpy(bones->bones, item.boneMatrices, count * sizeof(GpuFloat4x4));
-    if (count < kSceneMaxBones)
-    {
-        std::memset(&bones->bones[count], 0,
-                    (kSceneMaxBones - count) * sizeof(GpuFloat4x4));
-    }
-}
-
-/// Binds vertex/index buffers and issues the draw. Returns false when a
-/// buffer could not be resolved (nothing is drawn then).
-[[nodiscard]] bool DrawMesh(Impl& impl,
-                            Diligent::IDeviceContext* ctx,
-                            const MeshGPU& mesh,
-                            std::uint64_t frameSerial,
-                            bool& indexed)
-{
-    auto* vb = impl.graphics->ResolveNativeBufferForDraw(mesh.vertexBuffer, frameSerial);
-    if (!vb)
-        return false;
-
-    Diligent::IBuffer* ib = nullptr;
-    indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
-    if (indexed)
-    {
-        ib = impl.graphics->ResolveNativeBufferForDraw(mesh.indexBuffer, frameSerial);
-        if (!ib)
-            return false;
-    }
-
-    Diligent::Uint64 offsets[] = {0};
-    ctx->SetVertexBuffers(0, 1, &vb, offsets,
-                          Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
-                          Diligent::SET_VERTEX_BUFFERS_FLAG_RESET);
-    const auto flags = impl.gpuValidation ? Diligent::DRAW_FLAG_VERIFY_ALL
-                                          : Diligent::DRAW_FLAG_NONE;
-    if (indexed)
-    {
-        ctx->SetIndexBuffer(ib, 0, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        Diligent::DrawIndexedAttribs draw;
-        draw.NumIndices = mesh.indexCount;
-        draw.IndexType  = Diligent::VT_UINT32;
-        draw.Flags      = flags;
-        ctx->DrawIndexed(draw);
-    }
-    else
-    {
-        Diligent::DrawAttribs draw;
-        draw.NumVertices = mesh.vertexCount;
-        draw.Flags       = flags;
-        ctx->Draw(draw);
-    }
-    return true;
-}
-
-[[nodiscard]] Diligent::ITextureView* ResolveTexture(Impl& impl,
-                                                     TextureHandle handle,
-                                                     std::uint64_t frameSerial)
-{
-    if (handle == TextureHandle::kInvalid)
-        return nullptr;
-    auto it = impl.textureCache.find(handle);
-    if (it == impl.textureCache.end())
-        return nullptr;
-    return impl.graphics->ResolveNativeTextureSrvForDraw(it->second.texture, frameSerial);
-}
-
-[[nodiscard]] Diligent::ITextureView* WhiteTexture(Impl& impl, std::uint64_t frameSerial)
-{
-    Gfx::Backends::Diligent::DiligentNativeBindingDiagnostics diagnostics{};
-    const auto fallback = impl.runtime->FallbackResources().ResolveWhiteTexture(
-        impl.runtime->NativeResources(), diagnostics);
-    if (fallback.nativeToken.IsValid())
-        impl.runtime->NativeResources().MarkTextureUsed(fallback.nativeToken, frameSerial);
-    return fallback.textureView;
+    return *frame;
 }
 
 // ─── Render targets ──────────────────────────────────────────────────
-
-} // namespace
 
 bool EnsureHdrTarget(Impl& impl, std::uint32_t width, std::uint32_t height)
 {
@@ -492,34 +333,6 @@ bool EnsureHdrTarget(Impl& impl, std::uint32_t width, std::uint32_t height)
     return true;
 }
 
-namespace
-{
-
-const FullscreenPipelineEntry* FindOrCreateFullscreen(
-    std::vector<FullscreenPipelineEntry>& entries,
-    Diligent::IRenderDevice& device,
-    const FullscreenPipelineDesc& desc)
-{
-    for (const auto& entry : entries)
-    {
-        if (entry.colorFormat == desc.colorFormat && entry.depthFormat == desc.depthFormat)
-            return entry.pso ? &entry : nullptr;
-    }
-
-    FullscreenPipelineEntry entry{};
-    entry.colorFormat = desc.colorFormat;
-    entry.depthFormat = desc.depthFormat;
-    entry.pso = CreateFullscreenPipeline(device, desc);
-    if (entry.pso)
-        entry.pso->CreateShaderResourceBinding(&entry.srb, true);
-    if (!entry.srb)
-        entry.pso.Release();
-    entries.push_back(std::move(entry));
-    return entries.back().pso ? &entries.back() : nullptr;
-}
-
-} // namespace
-
 void BindBackBuffer(Impl& impl, Diligent::IDeviceContext* ctx)
 {
     auto* rtv = impl.runtime->SwapChain()->GetCurrentBackBufferRTV();
@@ -528,174 +341,6 @@ void BindBackBuffer(Impl& impl, Diligent::IDeviceContext* ctx)
                           Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     ctx->SetViewports(1, nullptr, 0, 0);
     ctx->SetScissorRects(0, nullptr, 0, 0);
-}
-
-// ─── Passes ──────────────────────────────────────────────────────────
-
-namespace
-{
-
-/// A mirrored view turns its triangles' winding around, so the face that
-/// is culled swaps too.
-[[nodiscard]] MaterialCullMode MirroredCullMode(MaterialCullMode mode) noexcept
-{
-    switch (mode)
-    {
-        case MaterialCullMode::Back:  return MaterialCullMode::Front;
-        case MaterialCullMode::Front: return MaterialCullMode::Back;
-        case MaterialCullMode::None:  break;
-    }
-    return MaterialCullMode::None;
-}
-
-/// Resolves the binding of `record`'s variant, creating the skinned one on
-/// first use. Returns an invalid view when the draw cannot be bound.
-DiligentRuntime::NativeShaderBindingView ResolveBinding(
-    Impl& impl,
-    DrawRecord& record,
-    const ScenePipeline& pipeline,
-    SceneBindingVariables*& vars)
-{
-    MaterialGPU& mat = *record.material;
-    if (record.skinned)
-    {
-        if (!mat.skinnedBinding.IsValid())
-        {
-            mat.skinnedBinding = impl.runtime->CreateMaterialBinding(*pipeline.pso);
-            mat.skinnedBindingVars = LookupSceneBindingVariables(
-                impl.runtime->ResolveMaterialBinding(mat.skinnedBinding).srb);
-        }
-        vars = &mat.skinnedBindingVars;
-        return impl.runtime->ResolveMaterialBinding(mat.skinnedBinding);
-    }
-    vars = &mat.bindingVars;
-    return impl.runtime->ResolveMaterialBinding(mat.binding);
-}
-
-} // namespace
-
-void DrawSceneRecords(Impl& impl,
-                      Diligent::IDeviceContext* ctx,
-                      std::vector<DrawRecord>& records,
-                      const SceneTarget& target,
-                      bool shadowActive,
-                      std::uint64_t frameSerial)
-{
-    using namespace Diligent;
-    auto& diag = impl.currentFrameDiagnostics;
-    IPipelineState* lastPso = nullptr;
-
-    for (auto& record : records)
-    {
-        MaterialGPU& mat = *record.material;
-        ++diag.submittedDrawItems;
-
-        ScenePipelineKey key{};
-        key.skinned     = record.skinned;
-        key.cullMode    = static_cast<std::uint8_t>(
-            target.mirrored ? MirroredCullMode(mat.cullMode) : mat.cullMode);
-        key.renderQueue = static_cast<std::uint8_t>(mat.renderQueue);
-        key.writesDepth = mat.writesDepth;
-        key.colorFormat = target.colorFormat;
-        key.depthFormat = target.depthFormat;
-        const ScenePipeline* pipeline = FindOrCreateScenePipeline(
-            impl.scenePipelines, *impl.runtime->Device(), impl.shaders.View(),
-            impl.ConstantBuffers(), key);
-        if (!pipeline)
-        {
-            ++diag.rejectedDrawItems;
-            continue;
-        }
-
-        SceneBindingVariables* vars = nullptr;
-        const auto binding = ResolveBinding(impl, record, *pipeline, vars);
-        if (!binding.IsValid())
-        {
-            ++diag.rejectedDrawItems;
-            continue;
-        }
-
-        const bool sampleShadows = shadowActive && IsLit(mat.shadingModel) &&
-                                   mat.receivesShadows && impl.shadow.texture.IsValid();
-        if (sampleShadows)
-            ++diag.shadowSamplingEnabled;
-        WriteObjectConstants(impl, ctx, record, sampleShadows);
-        if (record.skinned)
-            WriteBonePalette(impl, ctx, *record.item);
-
-        ITextureView* white = WhiteTexture(impl, frameSerial);
-        auto bind = [&](IShaderResourceVariable* var, TextureHandle handle)
-        {
-            if (!var)
-                return;
-            ITextureView* view = ResolveTexture(impl, handle, frameSerial);
-            var->Set(view ? view : white);
-        };
-        bind(vars->albedo, mat.albedoTex);
-        bind(vars->normal, mat.normalTex);
-        bind(vars->mra, mat.mraTex);
-        bind(vars->emissive, mat.emissiveTex);
-        if (vars->shadow)
-        {
-            ITextureView* shadowView =
-                impl.shadow.texture.IsValid()
-                    ? impl.graphics->ResolveNativeTextureSrvForDraw(impl.shadow.texture, frameSerial)
-                    : impl.shadowFallback.srv.RawPtr();
-            vars->shadow->Set(shadowView ? shadowView : white);
-        }
-        BindEnvironment(impl, *vars);
-
-        if (pipeline->pso.RawPtr() != lastPso)
-        {
-            ctx->SetPipelineState(pipeline->pso);
-            lastPso = pipeline->pso.RawPtr();
-        }
-        ctx->CommitShaderResources(binding.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-
-        bool indexed = false;
-        if (!DrawMesh(impl, ctx, *record.mesh, frameSerial, indexed))
-        {
-            ++diag.rejectedDrawItems;
-            continue;
-        }
-        if (indexed)
-        {
-            ++diag.indexedDrawCalls;
-            diag.lastIndexedIndexCount = record.mesh->indexCount;
-        }
-        else
-        {
-            ++diag.nonIndexedDrawCalls;
-        }
-        ++diag.mainPassDrawCalls;
-        if (IsTransparentQueue(mat.renderQueue))
-            ++diag.transparentDrawCalls;
-    }
-}
-
-void RenderSky(Impl& impl, Diligent::IDeviceContext* ctx, const SceneTarget& target)
-{
-    SAGA_PROFILE_BLOCK("Render::SkyPass");
-    const FullscreenConstantBinding constants[] = {{"FrameCB", impl.frameCB.RawPtr()}};
-    FullscreenPipelineDesc desc{};
-    desc.name          = "SkyPSO";
-    desc.vs            = impl.shaders.fullscreenVS;
-    desc.ps            = impl.shaders.skyPS;
-    desc.colorFormat   = target.colorFormat;
-    desc.depthFormat   = target.depthFormat;
-    desc.depthTest     = true;
-    desc.constants     = constants;
-    desc.constantCount = 1;
-    const auto* entry = FindOrCreateFullscreen(
-        impl.skyPipelines, *impl.runtime->Device(), desc);
-    if (!entry)
-        return;
-
-    ctx->SetPipelineState(entry->pso);
-    ctx->CommitShaderResources(entry->srb, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    Diligent::DrawAttribs draw{3, Diligent::DRAW_FLAG_NONE};
-    ctx->Draw(draw);
-    ++impl.currentFrameDiagnostics.skyPassExecuted;
 }
 
 } // namespace SagaEngine::Render::Backend

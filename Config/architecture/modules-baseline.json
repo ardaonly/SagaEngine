@@ -55,7 +55,6 @@
     "private|Runtime/RHI|SagaEngine/Render/Backend/Diligent/DiligentGpuTimeline.h",
     "private|Runtime/RHI|SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h",
     "private|Runtime/RHI|SagaEngine/Render/Backend/Diligent/DiligentNativeResourceToken.h",
-    "private|Runtime/Render|SagaEngine/Graphics/Backends/Diligent/DiligentFallbackResources.h",
     "private|Runtime/Render|SagaEngine/Graphics/Backends/Diligent/Runtime/DiligentGraphicsRuntime.h"
   ]
 }

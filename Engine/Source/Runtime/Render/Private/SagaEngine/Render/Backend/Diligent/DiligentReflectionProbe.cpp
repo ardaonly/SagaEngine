@@ -46,11 +46,10 @@ constexpr std::array<FaceBasis, kFaces> kFaceBases{{
 [[nodiscard]] bool EnsureProbeDepth(DiligentBackendState& impl, std::uint32_t size)
 {
     auto& probe = impl.environment.probe;
-    if (probe.dsv && probe.depthSize == size)
+    if (probe.depth.IsValid() && probe.depthSize == size)
         return true;
     if (probe.depth.IsValid())
         impl.graphics->DestroyTexture(probe.depth);
-    probe.dsv = nullptr;
 
     Gfx::TextureDesc desc{};
     desc.debugName = "ReflectionProbeDepth";
@@ -59,45 +58,8 @@ constexpr std::array<FaceBasis, kFaces> kFaceBases{{
     desc.format = Gfx::ResourceFormat::Depth32Float;
     desc.usage = Gfx::TextureUsageFlags::DepthStencil;
     probe.depth = impl.graphics->CreateTexture(desc);
-    auto* depth = impl.graphics->ResolveNativeTexture(probe.depth);
-    probe.dsv = depth ? depth->GetDefaultView(Diligent::TEXTURE_VIEW_DEPTH_STENCIL) : nullptr;
-    probe.depthSize = probe.dsv ? size : 0u;
-    return probe.dsv != nullptr;
-}
-
-/// Draws one face of the source cube.
-void DrawFace(DiligentBackendState& impl,
-              Diligent::IDeviceContext* ctx,
-              std::vector<DrawRecord>& records,
-              const ProbeCaptureView& view,
-              const Scene::RenderLightingData& lighting,
-              const Scene::RenderEnvironmentData& env,
-              std::uint64_t frameSerial,
-              std::uint16_t face)
-{
-    auto& probe = impl.environment.probe;
-    auto* rtv = impl.graphics->ResolveNativeTextureTarget(probe.maps.source, 0u, face);
-    if (!rtv)
-        return;
-    ctx->SetRenderTargets(1, &rtv, probe.dsv, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    constexpr float kBlack[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-    ctx->ClearRenderTarget(rtv, kBlack, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    ctx->ClearDepthStencil(probe.dsv,
-                           Diligent::CLEAR_DEPTH_FLAG,
-                           1.0f,
-                           0,
-                           Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    ctx->SetViewports(1, nullptr, 0, 0);
-    ctx->SetScissorRects(0, nullptr, 0, 0);
-
-    FrameSetup setup{};
-    setup.hdr = true;
-    WriteFrameConstants(impl, ctx, ProbeFaceCamera(view, face), lighting, env, setup);
-
-    const SceneTarget target{impl.hdrTarget.colorFormat, impl.hdrTarget.depthFormat, true, true};
-    DrawSceneRecords(impl, ctx, records, target, false, frameSerial);
-    if (env.sky.enabled)
-        RenderSky(impl, ctx, target);
+    probe.depthSize = probe.depth.IsValid() ? size : 0u;
+    return probe.depth.IsValid();
 }
 
 } // namespace
@@ -123,26 +85,77 @@ namespace
 {
 
 /// Draws `records` and the sky into every face of the probe's source
-/// cube, lit by the sky's maps and without shadows, then filters the
-/// probe's maps from it.
+/// cube, lit by the sky's maps and without shadows, as a render graph of its
+/// own, then filters the probe's maps from it.
 [[nodiscard]] bool CaptureReflectionProbe(DiligentBackendState& impl,
-                                          Diligent::IDeviceContext* ctx,
-                                          std::vector<DrawRecord>& records,
+                                          const std::vector<DrawRecord>& records,
                                           const ProbeCaptureView& view,
                                           const Scene::RenderLightingData& lighting,
-                                          const Scene::RenderEnvironmentData& env,
-                                          std::uint64_t frameSerial)
+                                          const Scene::RenderEnvironmentData& env)
 {
     SAGA_PROFILE_BLOCK("Render::ReflectionProbe");
-    if (!EnsureProbeDepth(impl, impl.environment.probe.maps.size))
+    auto& probe = impl.environment.probe;
+    if (!EnsureProbeDepth(impl, probe.maps.size) || !PrepareSceneDraws(impl))
         return false;
+
+    FrameSetup setup{};
+    setup.hdr = true;
+    std::array<GpuFrameConstants, kFaces> frames{};
+    for (std::uint16_t face = 0; face < kFaces; ++face)
+        frames[face] =
+            BuildFrameConstants(impl, ProbeFaceCamera(view, face), lighting, env, setup);
+
+    const SceneTarget target{
+        Gfx::ResourceFormat::Rgba16Float, Gfx::ResourceFormat::Depth32Float, true, true};
+    const auto size = probe.maps.size;
+    auto& graph = impl.frameGraph;
+    graph.Clear();
+    const auto source = graph.ImportTexture("ReflectionProbeSource", probe.maps.source);
+    const auto depth = graph.ImportTexture("ReflectionProbeDepth", probe.depth);
+    graph.AddPass("ReflectionProbe",
+                  {},
+                  {{source, RG::RGAccess::Write}, {depth, RG::RGAccess::Write}},
+                  [&](RG::RGPassContext& context) {
+                      auto& commands = context.Commands();
+                      Gfx::GraphicsViewport viewport{};
+                      viewport.width = static_cast<float>(size);
+                      viewport.height = static_cast<float>(size);
+                      for (std::uint16_t face = 0; face < kFaces; ++face)
+                      {
+                          Gfx::GraphicsRenderPassDesc pass{};
+                          pass.colorCount = 1u;
+                          pass.colors[0].target = context.Texture(source);
+                          pass.colors[0].load = Gfx::GraphicsLoadOp::Clear;
+                          pass.colors[0].clearColor = {0.0f, 0.0f, 0.0f, 1.0f};
+                          pass.colors[0].arrayLayer = face;
+                          pass.depth.target = context.Texture(depth);
+                          pass.depth.load = Gfx::GraphicsLoadOp::Clear;
+                          pass.depth.clearDepth = 1.0f;
+                          if (!commands.BeginRenderPass(pass) || !commands.SetViewport(viewport))
+                              return;
+                          RecordSceneDraws(impl, commands, records, target, frames[face], false);
+                          if (env.sky.enabled)
+                              RecordSky(impl, commands, target, frames[face]);
+                          if (!commands.EndRenderPass())
+                              return;
+                      }
+                  });
+
+    bool submitted = false;
+    if (graph.Compile())
     {
-        const GpuPassTiming timing(impl, "ReflectionProbe");
-        for (std::uint16_t face = 0; face < kFaces; ++face)
-            DrawFace(impl, ctx, records, view, lighting, env, frameSerial, face);
+        RG::RGFrameExecutionDesc desc{};
+        desc.frameAlreadyOpen = true;
+        submitted = impl.graphExecutor.Execute(graph, *impl.graphics, desc).submitted;
     }
-    ctx->SetRenderTargets(0, nullptr, nullptr, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    if (!FilterEnvironment(impl, impl.environment.probe.maps))
+    // The pass reads this function's locals; nothing may run it later.
+    graph.Clear();
+    if (!submitted)
+    {
+        LOG_CAT_ERROR(Render, "ReflectionProbe: the probe's graph was not submitted");
+        return false;
+    }
+    if (!FilterEnvironment(impl, probe.maps))
     {
         LOG_CAT_ERROR(Render, "ReflectionProbe: filtering the probe's cube failed");
         return false;
@@ -153,10 +166,8 @@ namespace
 } // namespace
 
 bool PrepareReflectionProbe(DiligentBackendState& impl,
-                            Diligent::IDeviceContext* ctx,
                             const Scene::RenderView& view,
-                            const Scene::RenderLightingData& lighting,
-                            std::uint64_t frameSerial)
+                            const Scene::RenderLightingData& lighting)
 {
     auto& probe = impl.environment.probe;
     probe.active = false;
@@ -194,8 +205,8 @@ bool PrepareReflectionProbe(DiligentBackendState& impl,
         const RenderFrameDiagnostics before = impl.currentFrameDiagnostics;
         const ProbeCaptureView capture{data.position};
         DrawList list = BuildDrawList(impl, ProbeFaceCamera(capture, 0u), probe.items);
-        const bool drew = CaptureReflectionProbe(
-            impl, ctx, list.opaque, capture, lighting, view.environment, frameSerial);
+        const bool drew =
+            CaptureReflectionProbe(impl, list.opaque, capture, lighting, view.environment);
         const auto calls = impl.currentFrameDiagnostics.mainPassDrawCalls -
                            before.mainPassDrawCalls;
         impl.currentFrameDiagnostics = before;

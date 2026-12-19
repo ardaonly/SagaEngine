@@ -79,6 +79,12 @@ constexpr std::uint64_t kMaxB3NativeBufferBytes =
                                             : Diligent::FILTER_TYPE_LINEAR;
 }
 
+[[nodiscard]] Diligent::FILTER_TYPE ToComparisonFilter(Gfx::FilterMode mode) noexcept
+{
+    return mode == Gfx::FilterMode::Nearest ? Diligent::FILTER_TYPE_COMPARISON_POINT
+                                            : Diligent::FILTER_TYPE_COMPARISON_LINEAR;
+}
+
 [[nodiscard]] Diligent::TEXTURE_ADDRESS_MODE ToAddress(
     Gfx::AddressMode mode) noexcept
 {
@@ -147,6 +153,9 @@ constexpr std::uint64_t kMaxB3NativeBufferBytes =
     using namespace Diligent;
     switch (attr.format)
     {
+    case Gfx::VertexElementFormat::Float32:
+        return {attr.semanticIndex, attr.bufferSlot, 1u, VT_FLOAT32, False,
+                attr.offsetBytes};
     case Gfx::VertexElementFormat::Float32x2:
         return {attr.semanticIndex, attr.bufferSlot, 2u, VT_FLOAT32, False,
                 attr.offsetBytes};
@@ -638,6 +647,15 @@ std::uint64_t DiligentNativeResourceOwner::CreateSamplerForToken(
         nativeDesc.MipFilter = Diligent::FILTER_TYPE_ANISOTROPIC;
         nativeDesc.MaxAnisotropy = desc.maxAnisotropy;
     }
+    else if (desc.compare != Gfx::SamplerCompare::None)
+    {
+        nativeDesc.MinFilter = ToComparisonFilter(desc.minFilter);
+        nativeDesc.MagFilter = ToComparisonFilter(desc.magFilter);
+        nativeDesc.MipFilter = Diligent::FILTER_TYPE_COMPARISON_POINT;
+        nativeDesc.ComparisonFunc = desc.compare == Gfx::SamplerCompare::LessEqual
+                                        ? Diligent::COMPARISON_FUNC_LESS_EQUAL
+                                        : Diligent::COMPARISON_FUNC_GREATER_EQUAL;
+    }
     else
     {
         nativeDesc.MinFilter = ToFilter(desc.minFilter);
@@ -797,6 +815,9 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
         desc.depthTest ? Diligent::True : Diligent::False;
     ci.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable =
         desc.depthWrite ? Diligent::True : Diligent::False;
+    ci.GraphicsPipeline.DepthStencilDesc.DepthFunc =
+        desc.depthCompare == Gfx::DepthCompare::LessEqual ? Diligent::COMPARISON_FUNC_LESS_EQUAL
+                                                         : Diligent::COMPARISON_FUNC_LESS;
     ci.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise =
         desc.frontCounterClockwise ? Diligent::True : Diligent::False;
     ci.GraphicsPipeline.RasterizerDesc.CullMode = ToCullMode(desc.cullMode);

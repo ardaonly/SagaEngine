@@ -134,6 +134,7 @@ struct PipelineDesc
     std::uint64_t     bindingCompatibilityKey = 0;
     bool              depthTest        = true;
     bool              depthWrite       = true;
+    DepthCompare      depthCompare     = DepthCompare::Less;
     CullMode          cullMode         = CullMode::Back;
     bool              frontCounterClockwise = true;
     bool              alphaBlend       = false;
@@ -146,9 +147,14 @@ struct PipelineDesc
 
 /// Checks the depth state of a pipeline. A pipeline that draws without a depth
 /// attachment names ResourceFormat::Unknown as its depth format and then may
-/// neither test nor write depth. Any other depth format must be a known one.
+/// neither test nor write depth. Any other depth format must be a known one,
+/// and the depth test a known comparison.
 [[nodiscard]] constexpr bool IsValidPipelineDepth(const PipelineDesc& desc) noexcept
 {
+    if (desc.depthCompare != DepthCompare::Less && desc.depthCompare != DepthCompare::LessEqual)
+    {
+        return false;
+    }
     if (desc.depthFormat == ResourceFormat::Unknown)
     {
         return !desc.depthTest && !desc.depthWrite;
@@ -175,6 +181,12 @@ struct PipelineDesc
            mode == CullMode::Front;
 }
 
+[[nodiscard]] constexpr bool IsValidSamplerCompare(SamplerCompare compare) noexcept
+{
+    return compare == SamplerCompare::None || compare == SamplerCompare::LessEqual ||
+           compare == SamplerCompare::GreaterEqual;
+}
+
 struct SamplerDesc
 {
     std::string debugName;
@@ -186,6 +198,20 @@ struct SamplerDesc
     float mipLodBias     = 0.0f;
     /// 1 turns anisotropic filtering off; 2 to 16 sets its sample count.
     std::uint8_t maxAnisotropy = 1;
+    /// A comparison sampler returns the share of taps that pass the test
+    /// against a depth reference, filtered as minFilter and magFilter say.
+    /// It cannot be anisotropic.
+    SamplerCompare compare = SamplerCompare::None;
 };
+
+/// The comparison and anisotropy fields of a sampler that every backend
+/// accepts: a known comparison, 1 to 16 taps, and no anisotropy on a
+/// comparison sampler.
+[[nodiscard]] constexpr bool IsValidSamplerFiltering(const SamplerDesc& desc) noexcept
+{
+    return IsValidSamplerCompare(desc.compare) && desc.maxAnisotropy >= 1u &&
+           desc.maxAnisotropy <= 16u &&
+           (desc.compare == SamplerCompare::None || desc.maxAnisotropy == 1u);
+}
 
 } // namespace SagaEngine::Graphics

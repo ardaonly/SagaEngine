@@ -184,3 +184,52 @@ TEST_F(DiligentGPU, SkinnedCasterCastsWhereItsBonesPutIt)
     m_Backend.DestroyMesh(receiverMesh);
     m_Backend.DestroyMesh(casterMesh);
 }
+
+TEST_F(DiligentGPU, SkinnedDrawBeforeAStaticOneKeepsBothPasses)
+{
+    const auto receiverMesh = m_Backend.CreateMesh(
+        SagaTests::Render::BuildQuadMeshAsset(1.9f, 0.0f, "MixedShadowReceiver"));
+    // Every vertex follows bone 0 in full.
+    auto casterAsset = SagaTests::Render::BuildIndexedCubeMeshAsset("MixedShadowCaster");
+    for (auto& vertex : casterAsset.lods[0].vertices)
+        vertex.boneWeights[0] = 1.0f;
+    const auto casterMesh = m_Backend.CreateMesh(casterAsset);
+    ASSERT_NE(receiverMesh, EngineRender::World::MeshId::kInvalid);
+    ASSERT_NE(casterMesh, EngineRender::World::MeshId::kInvalid);
+
+    EngineRender::TextureHandle tex = EngineRender::TextureHandle::kInvalid;
+    const auto material = CreateSolidMaterial(
+        490u, {215u, 215u, 215u, 255u}, &tex, EngineRender::OpaqueShadingModel::LitDiffuse);
+    ASSERT_NE(material, EngineRender::World::MaterialId::kInvalid);
+
+    // An identity palette, so the skinned cube stays where its model puts it.
+    const auto identity = Mat4::Identity();
+    std::array<float, 16> bones{};
+    std::copy(identity.Data(), identity.Data() + 16, bones.begin());
+
+    // The skinned caster comes first, so the static receiver is bound after
+    // a layout with bones in both the shadow pass and the opaque pass.
+    const auto makeView = [&](bool shadows) {
+        auto view = MakeCasterView(receiverMesh, material, casterMesh, material, shadows);
+        std::swap(view.drawItems[0], view.drawItems[1]);
+        view.drawItems[0].boneMatrices = bones.data();
+        view.drawItems[0].boneCount = 1u;
+        return view;
+    };
+
+    const auto camera = SagaTests::Render::MakeCamera();
+    const auto lit = RenderAndCapture(camera, makeView(false));
+    const auto shadowed = RenderAndCapture(camera, makeView(true));
+    const auto diagnostics = m_Backend.LastFrameDiagnostics();
+    const auto darker = SagaTests::Render::FindDarkerPixelCentroid(lit, shadowed, 18.0f);
+    EXPECT_EQ(diagnostics.shadowPassExecuted, 1u);
+    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u);
+    EXPECT_EQ(diagnostics.mainPassDrawCalls, 2u);
+    EXPECT_EQ(diagnostics.rejectedDrawItems, 0u);
+    EXPECT_GT(darker.count, 50u);
+
+    m_Backend.DestroyMaterial(material);
+    m_Backend.DestroyTexture(tex);
+    m_Backend.DestroyMesh(receiverMesh);
+    m_Backend.DestroyMesh(casterMesh);
+}

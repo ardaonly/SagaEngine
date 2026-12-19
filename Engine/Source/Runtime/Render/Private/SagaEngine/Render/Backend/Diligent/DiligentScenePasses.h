@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentScenePasses.h
-/// @brief The native scene passes of the Diligent render backend: the draw
-///        list, the frame constants, opaque and transparent draws and the
-///        sky, and the shadow pass on the render graph. Submit() runs them for the camera.
-///
-/// Migration debt (RENDER-FIRST slice F): these passes draw with the device
-/// context directly until each one records into the render graph. The
-/// shadow pass already does.
+/// @brief The scene passes of the Diligent render backend: the draw list,
+///        the frame constants, and the shadow, opaque, sky and transparent
+///        passes on the render graph. Submit() runs them for the camera.
 
 #pragma once
 
@@ -28,6 +24,28 @@ struct NormalMatrixRows
         {0.0f, 0.0f, 1.0f, 0.0f},
     };
 };
+
+[[nodiscard]] inline float ShadingModelId(OpaqueShadingModel model) noexcept
+{
+    switch (model)
+    {
+        case OpaqueShadingModel::LitDiffuse: return kShaderModelLitDiffuse;
+        case OpaqueShadingModel::LitPBR:     return kShaderModelLitPBR;
+        case OpaqueShadingModel::Unlit:      break;
+    }
+    return kShaderModelUnlit;
+}
+
+[[nodiscard]] inline bool IsLit(OpaqueShadingModel model) noexcept
+{
+    return model != OpaqueShadingModel::Unlit;
+}
+
+/// Transparent and overlay draws blend over the scene, back to front.
+[[nodiscard]] inline bool IsTransparentQueue(MaterialRenderQueue queue) noexcept
+{
+    return queue == MaterialRenderQueue::Transparent || queue == MaterialRenderQueue::Overlay;
+}
 
 /// One draw item with its mesh and material resolved.
 struct DrawRecord
@@ -55,11 +73,12 @@ struct FrameSetup
     bool hdr = false;
 };
 
-/// Formats of the target the scene passes draw into.
+/// Formats of the target the scene passes draw into. Unknown depth means
+/// the target has none.
 struct SceneTarget
 {
-    Diligent::TEXTURE_FORMAT colorFormat = Diligent::TEX_FORMAT_UNKNOWN;
-    Diligent::TEXTURE_FORMAT depthFormat = Diligent::TEX_FORMAT_UNKNOWN;
+    Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
+    Gfx::ResourceFormat depthFormat = Gfx::ResourceFormat::Unknown;
     bool hdr = false;
     /// The view is mirrored, as a cube face is, so the culled face swaps.
     bool mirrored = false;
@@ -76,19 +95,18 @@ DrawList BuildDrawList(DiligentBackendState& impl,
                        const Scene::Camera& camera,
                        const std::vector<Scene::DrawItem>& items);
 
-/// Fills the frame constant buffer: camera, lights, shadow, fog, sky and
-/// post settings.
-void WriteFrameConstants(DiligentBackendState& impl,
-                         Diligent::IDeviceContext* ctx,
-                         const Scene::Camera& camera,
-                         const Scene::RenderLightingData& lighting,
-                         const Scene::RenderEnvironmentData& env,
-                         const FrameSetup& setup);
+/// The frame constants: camera, lights, shadow, fog, sky and post settings.
+[[nodiscard]] GpuFrameConstants BuildFrameConstants(DiligentBackendState& impl,
+                                                    const Scene::Camera& camera,
+                                                    const Scene::RenderLightingData& lighting,
+                                                    const Scene::RenderEnvironmentData& env,
+                                                    const FrameSetup& setup);
 
 /// HDR scene color and depth at the given size, made again on a resize.
 bool EnsureHdrTarget(DiligentBackendState& impl, std::uint32_t width, std::uint32_t height);
 
-/// Binds the swapchain's color and depth with full-size viewport and scissor.
+/// Binds the swapchain's color and depth with full-size viewport and scissor,
+/// for the debug draws that still use the device context.
 void BindBackBuffer(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
 
 /// Draws the shadow casters of `list` into the shadow map as a render graph
@@ -98,18 +116,40 @@ void BindBackBuffer(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
                                      const DrawList& list,
                                      const ::SagaEngine::Math::Mat4& lightViewProj);
 
-/// Draws `records` into the bound target with the frame constants as they
-/// stand.
-void DrawSceneRecords(DiligentBackendState& impl,
-                      Diligent::IDeviceContext* ctx,
-                      std::vector<DrawRecord>& records,
-                      const SceneTarget& target,
-                      bool shadowActive,
-                      std::uint64_t frameSerial);
+// ─── Scene draws (DiligentSceneDraws.cpp) ───────────────────────────
 
-/// Draws the sky behind everything already in the bound target.
-void RenderSky(DiligentBackendState& impl,
-               Diligent::IDeviceContext* ctx,
-               const SceneTarget& target);
+/// The back buffer as a scene target, in its own formats.
+[[nodiscard]] SceneTarget BackBufferSceneTarget(const DiligentBackendState& impl);
+
+/// Readies what every scene draw binds this frame: the shadow fallback is
+/// cleared the first time it is needed. Returns false when the scene cannot
+/// be drawn.
+[[nodiscard]] bool PrepareSceneDraws(DiligentBackendState& impl);
+
+/// Records `records` into the open render pass of `commands`, which draws
+/// into `target`. Draws that cannot be bound are counted and left out.
+void RecordSceneDraws(DiligentBackendState& impl,
+                      Gfx::GraphicsCommandList& commands,
+                      const std::vector<DrawRecord>& records,
+                      const SceneTarget& target,
+                      const GpuFrameConstants& frame,
+                      bool shadowActive);
+
+/// Records the sky into the open render pass of `commands`, behind what the
+/// target already holds.
+void RecordSky(DiligentBackendState& impl,
+               Gfx::GraphicsCommandList& commands,
+               const SceneTarget& target,
+               const GpuFrameConstants& frame);
+
+/// Draws the opaque records, the sky and the transparent records into the
+/// HDR target, or into the back buffer when `target` is not HDR, as a render
+/// graph of its own. Returns false when the graph could not run.
+[[nodiscard]] bool RenderSceneGraph(DiligentBackendState& impl,
+                                    const DrawList& list,
+                                    const SceneTarget& target,
+                                    const GpuFrameConstants& frame,
+                                    bool shadowActive,
+                                    bool drawSky);
 
 } // namespace SagaEngine::Render::Backend

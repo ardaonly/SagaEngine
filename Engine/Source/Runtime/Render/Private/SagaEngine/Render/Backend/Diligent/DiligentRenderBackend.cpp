@@ -113,50 +113,16 @@ bool DiligentRenderBackend::Initialize(const SwapchainDesc& desc)
     msg += ")";
     LOG_CAT_INFO(Render, msg.c_str());
 
-    // ── Constant buffers ─────────────────────────────────────────────
-    {
-        using namespace Diligent;
-        auto createCB = [&](const char* name, Uint64 size,
-                            RefCntAutoPtr<IBuffer>& out) -> bool
-        {
-            BufferDesc cbDesc;
-            cbDesc.Name           = name;
-            cbDesc.Size           = size;
-            cbDesc.Usage          = USAGE_DYNAMIC;
-            cbDesc.BindFlags      = BIND_UNIFORM_BUFFER;
-            cbDesc.CPUAccessFlags = CPU_ACCESS_WRITE;
-            m_Impl->runtime->Device()->CreateBuffer(cbDesc, nullptr, &out);
-            if (!out)
-            {
-                LOG_CAT_ERROR(Render, (std::string("Failed to create ") + name).c_str());
-                return false;
-            }
-            return true;
-        };
-        if (!createCB("FrameCB", sizeof(GpuFrameConstants), m_Impl->frameCB) ||
-            !createCB("ObjectCB", sizeof(GpuObjectConstants), m_Impl->objectCB) ||
-            !createCB("BoneCB", sizeof(GpuBoneConstants), m_Impl->boneCB))
-        {
-            return rollback();
-        }
-    }
-
-    // ── Shaders ──────────────────────────────────────────────────────
-    if (!CompileSceneShaders(*m_Impl->runtime->Device(), m_Impl->shaders))
-    {
-        return rollback();
-    }
-
     // ── Graphics adapter ─────────────────────────────────────────────
-    // The one adapter over this runtime. The scene targets and every pass
-    // that already moved into the render graph live on it.
+    // The one adapter over this runtime. The scene targets and every render
+    // graph pass live on it.
     m_Impl->graphics = std::make_unique<GfxDiligent::DiligentGraphicsBackend>(*m_Impl->runtime);
     if (!m_Impl->graphics->Initialize(Gfx::RenderBackendDesc{}, Gfx::SwapchainDesc{}))
     {
         LOG_CAT_ERROR(Render, "Graphics adapter over the render runtime failed to start");
         return rollback();
     }
-    if (!CreateToneMapResources(*m_Impl))
+    if (!CreateToneMapResources(*m_Impl) || !CreateSceneDrawResources(*m_Impl))
     {
         return rollback();
     }
@@ -189,16 +155,11 @@ void DiligentRenderBackend::Shutdown()
 
     ShutdownOverlayRendering();
 
-    for (auto& [id, material] : m_Impl->materialCache)
-    {
-        (void)id;
-        m_Impl->runtime->DestroyMaterialBinding(material.binding);
-        m_Impl->runtime->DestroyMaterialBinding(material.skinnedBinding);
-    }
     // Meshes and textures are adapter resources; they go back to it before
-    // it shuts down, after the shadow binding sets that read textures.
+    // it shuts down, after the binding sets that read textures.
     if (m_Impl->graphics)
     {
+        DestroySceneDrawResources(*m_Impl);
         DestroyShadowPassResources(*m_Impl);
         DestroyShadowMap(*m_Impl);
         for (auto& [id, mesh] : m_Impl->meshCache)
@@ -216,16 +177,9 @@ void DiligentRenderBackend::Shutdown()
     }
     m_Impl->meshCache.clear();
     m_Impl->materialCache.clear();
-    m_Impl->scenePipelines.clear();
-    m_Impl->skyPipelines.clear();
     m_Impl->debugPass = {};
     m_Impl->textureCache.clear();
     m_Impl->frameCapture.Reset();
-    m_Impl->shadowFallback = {};
-    m_Impl->boneCB.Release();
-    m_Impl->frameCB.Release();
-    m_Impl->objectCB.Release();
-    m_Impl->shaders = {};
 
     // The adapter's objects go before the adapter, the adapter before the
     // runtime it sits on.

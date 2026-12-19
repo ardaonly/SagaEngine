@@ -7,6 +7,7 @@
 #include "SagaEngine/Graphics/Backend/GraphicsBackend.h"
 #include "SagaEngine/Graphics/Bindings/GraphicsBindingTypes.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <type_traits>
 #include <variant>
@@ -472,6 +473,8 @@ public:
         m_declared.clear();
     }
 
+    /// A new binding set keeps the values of the slots its layout declares
+    /// with the same size, and drops the rest.
     void BindLayout(const GraphicsBindingLayoutQueryResult& layout)
     {
         m_declared.clear();
@@ -482,6 +485,11 @@ public:
                 m_declared.push_back({slot.slot, slot.constantBytes});
             }
         }
+        std::erase_if(m_set, [this](const SlotBytes& entry) {
+            return std::none_of(m_declared.begin(), m_declared.end(), [&](const SlotBytes& declared) {
+                return declared.slot == entry.slot && declared.bytes == entry.bytes;
+            });
+        });
     }
 
     [[nodiscard]] GraphicsSubmitFailure Set(const SetConstantsCommand& command)

@@ -845,7 +845,7 @@ private:
                IsValidAddressMode(desc.addressU) &&
                IsValidAddressMode(desc.addressV) &&
                IsValidAddressMode(desc.addressW) &&
-               desc.maxAnisotropy >= 1u && desc.maxAnisotropy <= 16u;
+               IsValidSamplerFiltering(desc);
     }
 
     [[nodiscard]] static constexpr std::uint64_t EstimateTextureBytes(

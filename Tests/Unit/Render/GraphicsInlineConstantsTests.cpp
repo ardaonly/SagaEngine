@@ -321,6 +321,46 @@ TEST(InlineConstantsSubmit, ConstantsDoNotCarryIntoTheNextPass)
     EXPECT_EQ(fixture.Submit(list), Graphics::GraphicsSubmitFailure::ConstantsMismatch);
 }
 
+TEST(InlineConstantsSubmit, ANewBindingSetKeepsOnlyTheSlotsItDeclares)
+{
+    ConstantsFixture fixture;
+    auto wideLayout = MakeConstantsLayout();
+    wideLayout.debugName = "WideConstantsLayout";
+    wideLayout.slots.push_back(MakeConstantsSlot(1u));
+    Graphics::GraphicsBindingSetDesc wideDesc{};
+    wideDesc.debugName = "wide";
+    wideDesc.layout = fixture.backend.CreateBindingLayout(wideLayout);
+    const auto wide = fixture.backend.CreateBindingSet(wideDesc);
+    ASSERT_TRUE(wide.IsValid());
+
+    // Slot 0 is shared, so the narrow set draws with it; slot 1 is not.
+    {
+        Graphics::GraphicsCommandList list;
+        fixture.Begin(list, false);
+        ASSERT_TRUE(list.SetBindingSet(wide));
+        ASSERT_TRUE(list.SetConstants(0u, Tint{}));
+        ASSERT_TRUE(list.SetConstants(1u, Tint{}));
+        ASSERT_TRUE(list.Draw({3u}));
+        ASSERT_TRUE(list.SetBindingSet(fixture.bindingSet));
+        ASSERT_TRUE(list.Draw({3u}));
+        EXPECT_EQ(fixture.Submit(list), Graphics::GraphicsSubmitFailure::None);
+    }
+    // The dropped slot must be set again once a set declares it again.
+    {
+        Graphics::GraphicsCommandList list;
+        fixture.Begin(list, false);
+        ASSERT_TRUE(list.SetBindingSet(wide));
+        ASSERT_TRUE(list.SetConstants(0u, Tint{}));
+        ASSERT_TRUE(list.SetConstants(1u, Tint{}));
+        ASSERT_TRUE(list.Draw({3u}));
+        ASSERT_TRUE(list.SetBindingSet(fixture.bindingSet));
+        ASSERT_TRUE(list.Draw({3u}));
+        ASSERT_TRUE(list.SetBindingSet(wide));
+        ASSERT_TRUE(list.Draw({3u}));
+        EXPECT_EQ(fixture.Submit(list), Graphics::GraphicsSubmitFailure::ConstantsMismatch);
+    }
+}
+
 TEST(InlineConstantsSubmit, RejectsAListOverTheFrameBudget)
 {
     ConstantsFixture fixture(Graphics::kMaxGraphicsInlineConstantBytes);

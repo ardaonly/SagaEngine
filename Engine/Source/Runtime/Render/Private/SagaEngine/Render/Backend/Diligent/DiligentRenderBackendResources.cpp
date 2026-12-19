@@ -79,28 +79,13 @@ World::MeshId DiligentRenderBackend::CreateMesh(const MeshAsset& asset)
 World::MaterialId DiligentRenderBackend::CreateMaterial(const MaterialRuntime& runtime)
 {
     if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Device() ||
-        !m_Impl->runtime->SwapChain())
+        !m_Impl->runtime->SwapChain() || !m_Impl->graphics)
     {
         return World::MaterialId::kInvalid;
     }
 
-    // The binding is created from the back-buffer variant; every other
-    // variant (HDR target, other cull modes) shares the same resource
-    // layout, so the binding stays compatible with all of them.
-    const auto& scDesc = m_Impl->runtime->SwapChain()->GetDesc();
-    ScenePipelineKey key{};
-    key.skinned     = false;
-    key.cullMode    = static_cast<std::uint8_t>(runtime.cullMode);
-    key.renderQueue = static_cast<std::uint8_t>(runtime.renderQueue);
-    key.writesDepth = runtime.writesDepth;
-    key.colorFormat = scDesc.ColorBufferFormat;
-    key.depthFormat = scDesc.DepthBufferFormat;
-
-    const ScenePipeline* pipeline = FindOrCreateScenePipeline(
-        m_Impl->scenePipelines, *m_Impl->runtime->Device(),
-        m_Impl->shaders.View(), m_Impl->ConstantBuffers(), key);
-    if (!pipeline) return World::MaterialId::kInvalid;
-
+    // The binding sets come on first draw, when the textures the material
+    // reads are known.
     auto texture = [&](MaterialTextureSlot slot)
     {
         return runtime.textures[static_cast<std::size_t>(slot)];
@@ -123,15 +108,6 @@ World::MaterialId DiligentRenderBackend::CreateMaterial(const MaterialRuntime& r
     gpu.metallic        = runtime.metallic;
     gpu.roughness       = runtime.roughness;
     gpu.normalScale     = runtime.normalScale;
-
-    gpu.binding = m_Impl->runtime->CreateMaterialBinding(*pipeline->pso);
-    if (!gpu.binding.IsValid())
-    {
-        LOG_CAT_ERROR(Render, "CreateMaterial: SRB creation failed");
-        return World::MaterialId::kInvalid;
-    }
-    gpu.bindingVars = LookupSceneBindingVariables(
-        m_Impl->runtime->ResolveMaterialBinding(gpu.binding).srb);
 
     auto id = static_cast<World::MaterialId>(m_Impl->nextMaterialId++);
     m_Impl->materialCache[id] = std::move(gpu);
@@ -161,8 +137,7 @@ void DiligentRenderBackend::DestroyMaterial(World::MaterialId id)
         return;
     }
 
-    m_Impl->runtime->DestroyMaterialBinding(it->second.binding);
-    m_Impl->runtime->DestroyMaterialBinding(it->second.skinnedBinding);
+    ForgetSceneMaterial(*m_Impl, it->second);
     m_Impl->materialCache.erase(it);
 }
 
@@ -280,46 +255,6 @@ void DestroyShadowMap(DiligentBackendState& impl) noexcept
     if (impl.graphics && impl.shadow.texture.IsValid())
         impl.graphics->DestroyTexture(impl.shadow.texture);
     impl.shadow = {};
-}
-
-// ─── Shadow fallback ─────────────────────────────────────────────────
-
-bool EnsureShadowFallback(DiligentBackendState& impl, Diligent::IDeviceContext* ctx)
-{
-    using namespace Diligent;
-    auto& fallback = impl.shadowFallback;
-    if (fallback.srv)
-        return true;
-
-    TextureDesc texDesc;
-    texDesc.Name = "DirectionalShadowFallback";
-    texDesc.Type = RESOURCE_DIM_TEX_2D;
-    texDesc.Width = 1;
-    texDesc.Height = 1;
-    texDesc.MipLevels = 1;
-    texDesc.Format = TEX_FORMAT_D32_FLOAT;
-    texDesc.BindFlags = BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE;
-    texDesc.Usage = USAGE_DEFAULT;
-    impl.runtime->Device()->CreateTexture(texDesc, nullptr, &fallback.texture);
-    if (!fallback.texture)
-    {
-        LOG_CAT_ERROR(Render, "Render: failed to create shadow fallback depth map");
-        return false;
-    }
-
-    ITextureView* dsv = fallback.texture->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
-    ITextureView* srv = fallback.texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
-    if (!dsv || !srv)
-    {
-        LOG_CAT_ERROR(Render, "Render: failed to create shadow fallback views");
-        fallback = {};
-        return false;
-    }
-    // Far plane everywhere: any comparison against it reads as lit.
-    ctx->ClearDepthStencil(
-        dsv, CLEAR_DEPTH_FLAG, 1.0f, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    fallback.srv = srv;
-    return true;
 }
 
 // ─── Frame lifecycle ─────────────────────────────────────────────────

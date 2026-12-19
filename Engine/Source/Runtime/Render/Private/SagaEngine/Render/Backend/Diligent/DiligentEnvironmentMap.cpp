@@ -217,13 +217,6 @@ namespace
     return gfx.CreateTexture(desc);
 }
 
-[[nodiscard]] Diligent::ITextureView* ShaderView(DiligentBackendState& impl,
-                                                 Gfx::TextureHandle texture) noexcept
-{
-    auto* native = impl.graphics->ResolveNativeTexture(texture);
-    return native ? native->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE) : nullptr;
-}
-
 } // namespace
 
 void DestroyFilteredEnvironment(DiligentBackendState& impl, FilteredEnvironment& maps) noexcept
@@ -296,9 +289,7 @@ void DestroyMaps(DiligentBackendState& impl) noexcept
     if (maps.source.IsValid())
         maps.filterInputs = gfx.CreateBindingSet(inputs);
 
-    maps.specularSrv = ShaderView(impl, maps.specular);
-    maps.irradianceSrv = ShaderView(impl, maps.irradiance);
-    if (!maps.filterInputs.IsValid() || !maps.specularSrv || !maps.irradianceSrv)
+    if (!maps.filterInputs.IsValid() || !maps.specular.IsValid() || !maps.irradiance.IsValid())
     {
         LOG_CAT_ERROR(Render, "Environment: failed to create the cube maps");
         DestroyFilteredEnvironment(impl, maps);
@@ -407,7 +398,7 @@ void DestroyMaps(DiligentBackendState& impl) noexcept
 [[nodiscard]] bool EnsureFallback(DiligentBackendState& impl)
 {
     auto& environment = impl.environment;
-    if (environment.fallbackSrv)
+    if (environment.fallbackCleared)
         return true;
     auto& gfx = *impl.graphics;
     if (!environment.fallback.IsValid())
@@ -428,8 +419,8 @@ void DestroyMaps(DiligentBackendState& impl) noexcept
     }
     if (!recorded || !list.Close() || !gfx.Submit(list))
         return false;
-    environment.fallbackSrv = ShaderView(impl, environment.fallback);
-    return environment.fallbackSrv != nullptr;
+    environment.fallbackCleared = true;
+    return true;
 }
 
 } // namespace
@@ -495,23 +486,15 @@ float EnvironmentMipCount(const DiligentBackendState& impl) noexcept
     return environment.active ? static_cast<float>(environment.sky.specularMips) : 0.0f;
 }
 
-void BindEnvironment(const DiligentBackendState& impl, const SceneBindingVariables& vars)
+std::array<Gfx::TextureHandle, 4> EnvironmentTextures(const DiligentBackendState& impl) noexcept
 {
     const auto& environment = impl.environment;
-    auto* specular = environment.active ? environment.sky.specularSrv : environment.fallbackSrv;
-    auto* irradiance = environment.active ? environment.sky.irradianceSrv : environment.fallbackSrv;
-    if (vars.envSpecular && specular)
-        vars.envSpecular->Set(specular);
-    if (vars.envIrradiance && irradiance)
-        vars.envIrradiance->Set(irradiance);
-
     const auto& probe = environment.probe;
-    auto* probeSpecular = probe.active ? probe.maps.specularSrv : environment.fallbackSrv;
-    auto* probeIrradiance = probe.active ? probe.maps.irradianceSrv : environment.fallbackSrv;
-    if (vars.probeSpecular && probeSpecular)
-        vars.probeSpecular->Set(probeSpecular);
-    if (vars.probeIrradiance && probeIrradiance)
-        vars.probeIrradiance->Set(probeIrradiance);
+    const auto fallback = environment.fallbackCleared ? environment.fallback : Gfx::TextureHandle{};
+    return {environment.active ? environment.sky.specular : fallback,
+            environment.active ? environment.sky.irradiance : fallback,
+            probe.active ? probe.maps.specular : fallback,
+            probe.active ? probe.maps.irradiance : fallback};
 }
 
 void DestroyEnvironmentResources(DiligentBackendState& impl, bool everything) noexcept

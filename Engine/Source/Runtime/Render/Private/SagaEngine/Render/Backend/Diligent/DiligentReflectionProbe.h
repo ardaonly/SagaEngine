@@ -30,13 +30,9 @@ struct ProbeCaptureView
 /// Makes the probe match this view's ReflectionProbeData: keeps the view's
 /// probeDrawItems when it gives them, and draws the probe again when its
 /// revision, place, the sky or the size changed. Afterwards the scene reads
-/// the probe when it is on and drawn. Returns whether it drew, which leaves
-/// the context's render targets unbound and the frame constants holding a
-/// face's camera, so the caller writes its own afterwards.
+/// the probe when it is on and drawn. Returns whether it drew.
 bool PrepareReflectionProbe(DiligentBackendState& impl,
-                            Diligent::IDeviceContext* ctx,
                             const Scene::RenderView& view,
-                            const Scene::RenderLightingData& lighting,
-                            std::uint64_t frameSerial);
+                            const Scene::RenderLightingData& lighting);
 
 } // namespace SagaEngine::Render::Backend

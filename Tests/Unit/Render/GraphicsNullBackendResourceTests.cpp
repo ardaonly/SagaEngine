@@ -220,6 +220,21 @@ TEST(GraphicsNullBackendResources, PipelinesWithoutDepthMustNotTestOrWriteIt)
     EXPECT_FALSE(Graphics::IsValidPipelineDepth(pipeline));
 }
 
+TEST(GraphicsNullBackendResources, DepthCompareIsLessOrLessEqual)
+{
+    Graphics::NullGraphicsBackend backend;
+    EXPECT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+
+    auto pipeline = Graphics::PipelineDesc{};
+    EXPECT_EQ(pipeline.depthCompare, Graphics::DepthCompare::Less);
+    pipeline.depthCompare = Graphics::DepthCompare::LessEqual;
+    EXPECT_TRUE(backend.CreatePipeline(pipeline).IsValid());
+
+    pipeline.depthCompare = static_cast<Graphics::DepthCompare>(7);
+    EXPECT_FALSE(Graphics::IsValidPipelineDepth(pipeline));
+    EXPECT_FALSE(backend.CreatePipeline(pipeline).IsValid());
+}
+
 TEST(GraphicsNullBackendResources, DepthOnlyPipelinesNameNoColorTarget)
 {
     Graphics::NullGraphicsBackend backend;
@@ -271,6 +286,28 @@ TEST(GraphicsNullBackendResources, SamplerAnisotropyStaysInRange)
     EXPECT_FALSE(backend.CreateSampler(sampler).IsValid());
 
     sampler.maxAnisotropy = 17u;
+    EXPECT_FALSE(backend.CreateSampler(sampler).IsValid());
+    EXPECT_EQ(
+        backend.GetLastResourceFailure(),
+        Graphics::GraphicsResourceFailure::InvalidSamplerDesc);
+}
+
+TEST(GraphicsNullBackendResources, ComparisonSamplersTakeNoAnisotropy)
+{
+    Graphics::NullGraphicsBackend backend;
+    EXPECT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+
+    Graphics::SamplerDesc sampler{};
+    sampler.compare = Graphics::SamplerCompare::LessEqual;
+    EXPECT_TRUE(backend.CreateSampler(sampler).IsValid());
+    sampler.compare = Graphics::SamplerCompare::GreaterEqual;
+    EXPECT_TRUE(backend.CreateSampler(sampler).IsValid());
+
+    sampler.maxAnisotropy = 4u;
+    EXPECT_FALSE(backend.CreateSampler(sampler).IsValid());
+
+    sampler.maxAnisotropy = 1u;
+    sampler.compare = static_cast<Graphics::SamplerCompare>(9);
     EXPECT_FALSE(backend.CreateSampler(sampler).IsValid());
     EXPECT_EQ(
         backend.GetLastResourceFailure(),

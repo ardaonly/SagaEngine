@@ -6,12 +6,15 @@
 /// pass (bloom, FXAA, cascades) is added as one more step, not by growing
 /// one loop:
 ///   1. BuildDrawList       — resolve handles, reject invalid items, order draws.
-///   2. WriteFrameConstants — camera, lights, environment (once per Submit).
+///   2. BuildFrameConstants — camera, lights, environment (once per Submit).
 ///   3. RenderShadowGraph   — directional shadow map, fitted to the camera,
 ///                            as a render graph of its own.
-///   4. RenderScenePass     — opaque, sky, transparent into the view target.
-///   5. RenderFrameGraph    — the render graph: tone mapping from the HDR
-///                            target to the back buffer (only when HDR is on).
+///   4. RenderSceneGraph    — opaque, sky, transparent into the view target,
+///                            as the next render graph.
+///   5. RenderFrameGraph    — the last render graph: tone mapping from the
+///                            HDR target to the back buffer (only when HDR
+///                            is on).
+/// World debug draws still use the device context, between 4 and 5.
 ///
 /// The quality settings (impl.quality.applied) decide whether the shadow
 /// pass runs, the map size, its reach, the filter width and the size of
@@ -34,8 +37,8 @@ namespace
 
 using Impl = DiligentBackendState;
 
-/// Runs the passes that already moved into the render graph, after the
-/// native passes have drawn the scene.
+/// Runs tone mapping and SMAA on the render graph, after the scene graph and
+/// the world debug draws.
 void RenderFrameGraph(Impl& impl, const Scene::PostProcessData& post)
 {
     auto& graph = impl.frameGraph;
@@ -65,7 +68,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
                                    const Scene::RenderView& view)
 {
     SAGA_PROFILE_BLOCK("Render::Submit");
-    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Context() || !m_Impl->frameCB ||
+    if (!m_Impl->runtime->IsInitialized() || !m_Impl->runtime->Context() ||
         !m_Impl->runtime->SwapChain() || !m_Impl->graphics)
     {
         return;
@@ -104,7 +107,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     // it to the back buffer. Without tone mapping there is no offscreen
     // target, so the scene is drawn at full size.
     const auto& scDesc = impl.runtime->SwapChain()->GetDesc();
-    SceneTarget target{scDesc.ColorBufferFormat, scDesc.DepthBufferFormat, false};
+    SceneTarget target = BackBufferSceneTarget(impl);
     if (env.post.toneMapper != Scene::ToneMapper::None)
     {
         const float scale = quality.resolution.renderScale;
@@ -113,7 +116,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         };
         if (EnsureHdrTarget(impl, scaled(scDesc.Width), scaled(scDesc.Height)))
         {
-            target = {impl.hdrTarget.colorFormat, impl.hdrTarget.depthFormat, true};
+            target = {Gfx::ResourceFormat::Rgba16Float, Gfx::ResourceFormat::Depth32Float, true};
             impl.currentFrameDiagnostics.sceneTargetWidth = impl.hdrTarget.width;
             impl.currentFrameDiagnostics.sceneTargetHeight = impl.hdrTarget.height;
         }
@@ -146,53 +149,17 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         }
     }
 
-    // Drawn first: the cube passes leave no render target bound. The probe
-    // is lit by the sky's maps, so it comes after them.
-    const bool environmentDrawn = PrepareEnvironment(impl, env, lighting);
-    const bool probeDrawn = PrepareReflectionProbe(impl, ctx, view, lighting, frameSerial);
-    if (environmentDrawn || probeDrawn || !target.hdr)
-        BindBackBuffer(impl, ctx);
-    WriteFrameConstants(impl, ctx, camera, lighting, env, setup);
-    if (!impl.shadow.texture.IsValid())
-        (void)EnsureShadowFallback(impl, ctx);
+    // Drawn first: the scene reads the sky's maps and the probe's. The
+    // probe is lit by the sky's maps, so it comes after them.
+    (void)PrepareEnvironment(impl, env, lighting);
+    (void)PrepareReflectionProbe(impl, view, lighting);
+    const GpuFrameConstants frame = BuildFrameConstants(impl, camera, lighting, env, setup);
 
     // ── Passes ──────────────────────────────────────────────────────
+    // A map that could not be drawn would hold stale depth.
     if (shadowActive)
-    {
-        // A map that could not be drawn would hold stale depth.
         shadowActive = RenderShadowGraph(impl, list, setup.lightViewProj);
-        BindBackBuffer(impl, ctx);
-    }
-
-    if (target.hdr)
-    {
-        auto* rtv = impl.hdrTarget.rtv;
-        ctx->SetRenderTargets(1, &rtv, impl.hdrTarget.dsv,
-                              Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        constexpr float kTransparent[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        ctx->ClearRenderTarget(rtv, kTransparent,
-                               Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        ctx->ClearDepthStencil(impl.hdrTarget.dsv, Diligent::CLEAR_DEPTH_FLAG, 1.0f, 0,
-                               Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        ctx->SetViewports(1, nullptr, 0, 0);
-        ctx->SetScissorRects(0, nullptr, 0, 0);
-    }
-
-    {
-        SAGA_PROFILE_BLOCK("Render::OpaquePass");
-        const GpuPassTiming timing(impl, "Opaque");
-        DrawSceneRecords(impl, ctx, list.opaque, target, shadowActive, frameSerial);
-    }
-    if (env.sky.enabled)
-    {
-        const GpuPassTiming timing(impl, "Sky");
-        RenderSky(impl, ctx, target);
-    }
-    {
-        SAGA_PROFILE_BLOCK("Render::TransparentPass");
-        const GpuPassTiming timing(impl, "Transparent");
-        DrawSceneRecords(impl, ctx, list.transparent, target, shadowActive, frameSerial);
-    }
+    (void)RenderSceneGraph(impl, list, target, frame, shadowActive, env.sky.enabled);
 
     Diligent::ITextureView* debugAtlas = nullptr;
     if (view.debugDraw)
@@ -202,7 +169,23 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         auto& pass = impl.debugPass;
         pass.batches.Build(*view.debugDraw, camera.viewProj, scDesc.Width, scDesc.Height,
                            debugAtlas ? &view.debugFont->metrics : nullptr);
-        pass.DrawWorld(*impl.runtime->Device(), *ctx, target.colorFormat, target.depthFormat, debugAtlas);
+        if (target.hdr)
+        {
+            auto* rtv = impl.hdrTarget.rtv;
+            ctx->SetRenderTargets(1, &rtv, impl.hdrTarget.dsv,
+                                  Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            ctx->SetViewports(1, nullptr, 0, 0);
+            ctx->SetScissorRects(0, nullptr, 0, 0);
+        }
+        else
+        {
+            BindBackBuffer(impl, ctx);
+        }
+        pass.DrawWorld(*impl.runtime->Device(),
+                       *ctx,
+                       target.hdr ? impl.hdrTarget.colorFormat : scDesc.ColorBufferFormat,
+                       target.hdr ? impl.hdrTarget.depthFormat : scDesc.DepthBufferFormat,
+                       debugAtlas);
     }
     if (target.hdr)
         RenderFrameGraph(impl, env.post);

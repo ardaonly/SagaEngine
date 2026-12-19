@@ -13,7 +13,6 @@
 #include "SagaEngine/Render/Backend/Diligent/DiligentGpuTimeline.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentOverlayRenderer.h"
-#include "SagaEngine/Render/Backend/Diligent/DiligentPipelineCache.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackend.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentSceneConstants.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
@@ -99,27 +98,24 @@ struct TextureHandleHash
     { return std::hash<std::uint32_t>{}(static_cast<std::uint32_t>(id)); }
 };
 
-/// Shader variables of one material binding, looked up once when the
-/// binding is created. Pointers stay valid while the binding is live.
-struct SceneBindingVariables
+/// What the scene shaders read through a material's binding set, in slot
+/// order: the material's four textures, the shadow map and the four
+/// environment cubes (DiligentSceneDraws.cpp names the slots).
+inline constexpr std::size_t kSceneTextureCount = 9u;
+using SceneTextureInputs = std::array<Gfx::TextureHandle, kSceneTextureCount>;
+
+/// A material's binding set for one vertex shader and the textures it was
+/// made with. It is made again when any of them changes.
+struct SceneMaterialSet
 {
-    Diligent::IShaderResourceVariable* albedo   = nullptr;
-    Diligent::IShaderResourceVariable* normal   = nullptr;
-    Diligent::IShaderResourceVariable* mra      = nullptr;
-    Diligent::IShaderResourceVariable* emissive = nullptr;
-    Diligent::IShaderResourceVariable* shadow   = nullptr;
-    Diligent::IShaderResourceVariable* envSpecular   = nullptr;
-    Diligent::IShaderResourceVariable* envIrradiance = nullptr;
-    Diligent::IShaderResourceVariable* probeSpecular   = nullptr;
-    Diligent::IShaderResourceVariable* probeIrradiance = nullptr;
+    Gfx::BindingSetHandle set{};
+    SceneTextureInputs inputs{};
 };
 
 struct MaterialGPU
 {
-    DiligentRuntime::NativeShaderBindingHandle binding;
-    SceneBindingVariables                      bindingVars{};
-    DiligentRuntime::NativeShaderBindingHandle skinnedBinding;
-    SceneBindingVariables                      skinnedBindingVars{};
+    /// Binding sets for static and skinned draws, made on first use.
+    std::array<SceneMaterialSet, 2> sceneSets{};
     MaterialRenderQueue renderQueue = MaterialRenderQueue::Opaque;
     MaterialCullMode    cullMode   = MaterialCullMode::Back;
     OpaqueShadingModel  shadingModel = OpaqueShadingModel::Unlit;
@@ -158,15 +154,6 @@ struct DirectionalShadowSettings
     /// Biases are in texel widths, so they keep their world size when the
     /// box grows or shrinks (see ComputeShadowBiasParams).
     ShadowBiasTuning bias{};
-};
-
-/// 1x1 depth map cleared to the far plane. Bound in place of the shadow map
-/// when none exists, because the comparison sampler is not defined on the
-/// colour fallback textures.
-struct ShadowFallbackResources
-{
-    Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
-    Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
 };
 
 /// The directional shadow map, a Depth32Float texture on the graphics
@@ -276,8 +263,6 @@ struct FilteredEnvironment
     Gfx::TextureHandle specular{};
     Gfx::TextureHandle irradiance{};
     Gfx::BindingSetHandle filterInputs{};
-    Diligent::ITextureView* specularSrv = nullptr;
-    Diligent::ITextureView* irradianceSrv = nullptr;
     std::uint32_t size = 0;
     std::uint32_t specularMips = 0;
 };
@@ -288,7 +273,6 @@ struct ReflectionProbeResources
 {
     FilteredEnvironment maps{};
     Gfx::TextureHandle depth{};
-    Diligent::ITextureView* dsv = nullptr;
     std::uint32_t depthSize = 0;
 
     /// What the probe sees, kept until the view gives a new list.
@@ -330,7 +314,7 @@ struct EnvironmentResources
 
     /// Black 1x1 cube bound in place of both maps when there are none.
     Gfx::TextureHandle fallback{};
-    Diligent::ITextureView* fallbackSrv = nullptr;
+    bool fallbackCleared = false;
 };
 
 /// Graphics adapter objects of SMAA edge smoothing. Everything is made the
@@ -396,27 +380,49 @@ struct SmaaFrame
     bool linearColor = true;
 };
 
-/// Compiled shader objects owned by the backend.
-struct SceneShaders
+/// Graphics adapter objects of the scene passes: opaque, transparent and sky
+/// draws into the scene target, the probe's faces or the back buffer.
+/// The shaders, layouts and samplers are made when the backend starts; the
+/// pipelines on first use for each state and target format.
+struct SceneDrawResources
 {
-    Diligent::RefCntAutoPtr<Diligent::IShader> staticVS;
-    Diligent::RefCntAutoPtr<Diligent::IShader> skinnedVS;
-    Diligent::RefCntAutoPtr<Diligent::IShader> scenePS;
-    Diligent::RefCntAutoPtr<Diligent::IShader> fullscreenVS;
-    Diligent::RefCntAutoPtr<Diligent::IShader> skyPS;
-
-    [[nodiscard]] SceneShaderSet View() const noexcept
+    struct PipelineKey
     {
-        return {staticVS.RawPtr(), skinnedVS.RawPtr(), scenePS.RawPtr()};
-    }
-};
+        bool sky = false;
+        bool skinned = false;
+        bool transparent = false;
+        bool writesDepth = true;
+        Gfx::CullMode cullMode = Gfx::CullMode::Back;
+        Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
+        Gfx::ResourceFormat depthFormat = Gfx::ResourceFormat::Unknown;
 
-struct FullscreenPipelineEntry
-{
-    Diligent::TEXTURE_FORMAT colorFormat = Diligent::TEX_FORMAT_UNKNOWN;
-    Diligent::TEXTURE_FORMAT depthFormat = Diligent::TEX_FORMAT_UNKNOWN;
-    Diligent::RefCntAutoPtr<Diligent::IPipelineState>         pso;
-    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
+        bool operator==(const PipelineKey&) const = default;
+    };
+
+    struct Pipeline
+    {
+        PipelineKey key{};
+        Gfx::PipelineHandle handle{};
+    };
+
+    Gfx::ShaderHandle staticVS{};
+    Gfx::ShaderHandle skinnedVS{};
+    Gfx::ShaderHandle scenePS{};
+    Gfx::ShaderHandle fullscreenVS{};
+    Gfx::ShaderHandle skyPS{};
+    /// Static and skinned scene layouts; only the skinned one has bones.
+    std::array<Gfx::BindingLayoutHandle, 2> layouts{};
+    Gfx::BindingLayoutHandle skyLayout{};
+    Gfx::BindingSetHandle skySet{};
+    Gfx::SamplerHandle materialSampler{};
+    Gfx::SamplerHandle shadowSampler{};
+    Gfx::SamplerHandle environmentSampler{};
+    /// 1x1 depth texture bound in place of the shadow map when there is
+    /// none, cleared to the far plane the first frame it is bound. Draws
+    /// sample shadows only from a real map.
+    Gfx::TextureHandle shadowFallback{};
+    bool shadowFallbackCleared = false;
+    std::vector<Pipeline> pipelines;
 };
 
 /// Everything the backend owns. Kept at namespace scope (rather than inside
@@ -446,13 +452,7 @@ struct DiligentBackendState
     EnvironmentResources environment{};
     DebugDrawPass debugPass;
 
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> frameCB;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> objectCB;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> boneCB;
-
-    SceneShaders       shaders;
-    ScenePipelineCache scenePipelines;
-    std::vector<FullscreenPipelineEntry> skyPipelines;
+    SceneDrawResources sceneDraws{};
 
     std::unordered_map<World::MeshId, MeshGPU, MeshIdHash>             meshCache;
     std::unordered_map<World::MaterialId, MaterialGPU, MaterialIdHash> materialCache;
@@ -478,52 +478,23 @@ struct DiligentBackendState
     Quality::RenderQualityReport quality = MakeInitialQualityReport();
     ShadowResources           shadow{};
     ShadowPassResources       shadowPass{};
-    ShadowFallbackResources shadowFallback{};
     HdrSceneTarget            hdrTarget{};
-
-    [[nodiscard]] SceneConstantBuffers ConstantBuffers() const noexcept
-    {
-        return {frameCB.RawPtr(), objectCB.RawPtr(), boneCB.RawPtr()};
-    }
 };
 
 struct DiligentRenderBackend::Impl : DiligentBackendState
 {
 };
 
-/// Times one pass recorded straight on Diligent for as long as it lives, as a
-/// GPU timing scope named `name`. Render graph passes are timed by the graph.
-class GpuPassTiming final
-{
-public:
-    GpuPassTiming(DiligentBackendState& impl, std::string_view name) : m_Graphics(*impl.graphics)
-    {
-        m_Graphics.BeginTimingScope(name);
-    }
-    ~GpuPassTiming() { m_Graphics.EndTimingScope(); }
-
-    GpuPassTiming(const GpuPassTiming&) = delete;
-    GpuPassTiming& operator=(const GpuPassTiming&) = delete;
-
-private:
-    GfxDiligent::DiligentGraphicsBackend& m_Graphics;
-};
-
 // ─── Shared helpers (DiligentSceneShaders.cpp) ─────────────────────────
 
-/// Compiles every scene/post shader into `shaders`. Returns false and logs
-/// on the first failure.
-[[nodiscard]] bool CompileSceneShaders(Diligent::IRenderDevice& device,
-                                       SceneShaders& shaders);
+/// Compiles the scene and sky shaders on the graphics adapter into
+/// `impl.sceneDraws`. Returns false and logs each shader that fails.
+[[nodiscard]] bool CreateSceneShaders(DiligentBackendState& impl);
 
 /// HLSL of the fullscreen triangle and of the tone map, for the shaders the
 /// graphics adapter compiles.
 [[nodiscard]] const char* FullscreenVertexShaderSource() noexcept;
 [[nodiscard]] const char* ToneMapPixelShaderSource() noexcept;
-
-/// Looks up the scene texture variables of a freshly created binding.
-[[nodiscard]] SceneBindingVariables LookupSceneBindingVariables(
-    Diligent::IShaderResourceBinding* srb) noexcept;
 
 // ─── Shared helpers (DiligentRenderBackendResources.cpp) ───────────────
 
@@ -533,10 +504,6 @@ private:
 
 /// Destroys the shadow map on the graphics adapter and forgets its counts.
 void DestroyShadowMap(DiligentBackendState& impl) noexcept;
-
-/// Creates the 1x1 depth map, cleared to the far plane, that stands in for
-/// the shadow map when none exists. Safe to call every frame.
-[[nodiscard]] bool EnsureShadowFallback(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
 
 /// Destroys the HDR scene target on the graphics adapter, and the tone map
 /// binding set that reads it.
@@ -595,6 +562,22 @@ void ForgetShadowAlbedo(DiligentBackendState& impl, Gfx::TextureHandle texture) 
 /// Destroys every shadow pass object on the graphics adapter.
 void DestroyShadowPassResources(DiligentBackendState& impl) noexcept;
 
+// ─── Scene draws (DiligentSceneDraws.cpp) ──────────────────────────────
+
+// The recording functions are declared in DiligentScenePasses.h, next to the
+// draw list they read.
+
+/// Creates the scene's shaders, layouts, samplers and the shadow fallback on
+/// the graphics adapter. Pipelines and binding sets come when first needed.
+[[nodiscard]] bool CreateSceneDrawResources(DiligentBackendState& impl);
+
+/// Destroys the binding sets of `material`. Called before it is forgotten.
+void ForgetSceneMaterial(DiligentBackendState& impl, MaterialGPU& material) noexcept;
+
+/// Destroys every scene draw object on the graphics adapter, the binding
+/// sets of every material included.
+void DestroySceneDrawResources(DiligentBackendState& impl) noexcept;
+
 // ─── Sky environment maps (DiligentEnvironmentMap.cpp) ─────────────────
 
 /// Makes the environment maps match this view's sky, when the view draws a
@@ -608,9 +591,11 @@ bool PrepareEnvironment(DiligentBackendState& impl,
 /// Mip count of the specular map the scene reads this frame, 0 for none.
 [[nodiscard]] float EnvironmentMipCount(const DiligentBackendState& impl) noexcept;
 
-/// Points a scene binding's environment variables at the sky's and the
-/// probe's maps, or at the black fallback for those there are none of.
-void BindEnvironment(const DiligentBackendState& impl, const SceneBindingVariables& vars);
+/// The cubes the scene reads this frame, in slot order: the sky's specular
+/// and irradiance maps, then the probe's, each the black fallback when
+/// there is none. Invalid when not even the fallback exists.
+[[nodiscard]] std::array<Gfx::TextureHandle, 4> EnvironmentTextures(
+    const DiligentBackendState& impl) noexcept;
 
 /// Cubes of `size` texels a face in `maps`, made again on a new size, and
 /// the shared filter pipelines. Returns false when they cannot be made.

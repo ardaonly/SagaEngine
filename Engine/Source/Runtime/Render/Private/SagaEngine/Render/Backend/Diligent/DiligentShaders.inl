@@ -2,8 +2,13 @@
 /// @brief Embedded HLSL for the scene renderer, included from DiligentSceneShaders.cpp.
 ///
 /// Every scene shader is built as kSceneCommonHLSL + one body, so the
-/// constant buffer declarations exist exactly once. Their CPU mirrors are in
+/// constant declarations exist exactly once. Their CPU mirrors are in
 /// DiligentSceneConstants.h; keep both in step.
+///
+/// The scene draws on the graphics adapter, so its bindings follow
+/// SagaGraphics names: inline constants as SagaConstants0 (frame), 1
+/// (object) and 2 (bones), and each texture as SagaTextureN with its sampler
+/// SagaTextureN_sampler. The slots are listed in DiligentSceneDraws.cpp.
 ///
 /// Variants come from macros instead of copied sources:
 ///   SAGA_SKINNED    — vertex shader applies the bone palette.
@@ -16,7 +21,7 @@
 // ─── Sky functions ──────────────────────────────────────────────────
 
 // The sky as plain functions of their inputs. The scene shaders feed them
-// FrameCB values; the environment map passes feed them inline constants, so
+// frame constants; the environment map passes feed them their own, so
 // reflections show the same sky the player sees.
 static constexpr char kSkyFunctionsHLSL[] = R"(
 // Sky colour seen along `dir`, without the sun.
@@ -55,7 +60,7 @@ struct LocalLight
     float4 Cone;
 };
 
-cbuffer FrameCB
+cbuffer SagaConstants0 // frame
 {
     float4x4 g_ViewProj;
     float4x4 g_InvViewProj;
@@ -81,7 +86,7 @@ cbuffer FrameCB
     LocalLight g_LocalLights[SAGA_MAX_LOCAL_LIGHTS];
 };
 
-cbuffer ObjectCB
+cbuffer SagaConstants1 // object
 {
     float4x4 g_Model;
     float4   g_NormalRow0;
@@ -148,7 +153,7 @@ float3 SkyGradient(float3 dir)
 
 static constexpr char kSceneVSBody[] = R"(
 #ifdef SAGA_SKINNED
-cbuffer BoneCB
+cbuffer SagaConstants2 // bones
 {
     float4x4 g_BonePalette[SAGA_MAX_BONES];
 };
@@ -189,6 +194,26 @@ void main(in SceneVSInput VSIn, out ScenePSInput PSIn)
 // ─── Scene pixel shader ─────────────────────────────────────────────
 
 static constexpr char kScenePSBody[] = R"(
+// Readable names for the graphics texture slots.
+#define g_Albedo                  SagaTexture3
+#define g_Albedo_sampler          SagaTexture3_sampler
+#define g_NormalMap               SagaTexture5
+#define g_NormalMap_sampler       SagaTexture5_sampler
+#define g_MRAMap                  SagaTexture7
+#define g_MRAMap_sampler          SagaTexture7_sampler
+#define g_EmissiveMap             SagaTexture9
+#define g_EmissiveMap_sampler     SagaTexture9_sampler
+#define g_ShadowMap               SagaTexture11
+#define g_ShadowMap_sampler       SagaTexture11_sampler
+#define g_EnvSpecular             SagaTexture13
+#define g_EnvSpecular_sampler     SagaTexture13_sampler
+#define g_EnvIrradiance           SagaTexture15
+#define g_EnvIrradiance_sampler   SagaTexture15_sampler
+#define g_ProbeSpecular           SagaTexture17
+#define g_ProbeSpecular_sampler   SagaTexture17_sampler
+#define g_ProbeIrradiance         SagaTexture19
+#define g_ProbeIrradiance_sampler SagaTexture19_sampler
+
 Texture2D    g_Albedo;
 SamplerState g_Albedo_sampler;
 Texture2D    g_NormalMap;
@@ -534,7 +559,7 @@ void main(in uint vertexId : SV_VertexID, out FullscreenOutput Out)
     float2 uv = float2((vertexId << 1) & 2, vertexId & 2);
     Out.UV  = uv;
     // z = 1 puts the triangle on the far plane, so the sky only fills
-    // pixels no geometry wrote (depth test LESS_EQUAL).
+    // pixels no geometry wrote (depth test LessEqual).
     Out.Pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0, 1.0);
 }
 )";

@@ -68,6 +68,24 @@ enum class AddressMode : std::uint8_t
     MirrorRepeat,
 };
 
+/// When a fragment passes the depth test against the depth already in the
+/// target. LessEqual lets something drawn at the far plane pass a target
+/// cleared to it, as the sky is.
+enum class DepthCompare : std::uint8_t
+{
+    Less = 0,
+    LessEqual,
+};
+
+/// How a comparison sampler tests each tap against the reference depth.
+/// None makes an ordinary sampler.
+enum class SamplerCompare : std::uint8_t
+{
+    None = 0,
+    LessEqual,
+    GreaterEqual,
+};
+
 /// Which triangle faces a pipeline discards. The front face is set apart by
 /// PipelineDesc::frontCounterClockwise.
 enum class CullMode : std::uint8_t
@@ -92,6 +110,8 @@ enum class VertexElementFormat : std::uint8_t
     Float32x4,
     Uint8x4,
     Uint8x4Norm,
+    /// One float. Appended so the formats above keep their numbers.
+    Float32,
 };
 
 enum class TextureUsageFlags : std::uint16_t
