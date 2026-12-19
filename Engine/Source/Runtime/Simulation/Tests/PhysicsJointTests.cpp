@@ -47,6 +47,68 @@ TEST(PhysicsJoints, RejectsInvalidEndpointsRangesAndNonFiniteMotors)
     EXPECT_TRUE(world.SetShape(b, CollisionShape::Sphere(.2f)));
 }
 
+TEST(PhysicsJoints, FixedRejectsInvalidLoadsAndHasNoMotor)
+{
+    RigidBodyWorld world({.capacity = 4});
+    const auto post = Particle(world, {}, BodyType::Static);
+    const auto panel = Particle(world, {1, 0, 0});
+    constexpr float bad = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(world.AddFixedJoint(post, panel, {.pivot = {0, bad, 0}}), JointId::Invalid);
+    EXPECT_EQ(world.AddFixedJoint(post, panel, {.breakTorque = -1}), JointId::Invalid);
+    EXPECT_EQ(world.AddFixedJoint(post, panel, {.breakForce = bad}), JointId::Invalid);
+    EXPECT_EQ(world.AddFixedJoint(panel, panel, {}), JointId::Invalid);
+    const auto joint = world.AddFixedJoint(post, panel, {{.5f, 0, 0}});
+    ASSERT_NE(joint, JointId::Invalid);
+    EXPECT_FALSE(world.SetHingeMotor(joint, {MotorMode::Velocity, 1, 5}));
+    EXPECT_TRUE(world.RemoveBody(post));
+    EXPECT_FALSE(world.GetJoint(joint));
+    EXPECT_TRUE(world.SetShape(panel, CollisionShape::Box(.2f, .2f, .2f)));
+}
+
+TEST(PhysicsJoints, FixedPreservesTheInitialPoseUnderLinearAndAngularLoad)
+{
+    RigidBodyWorld world({.capacity = 4, .tickRateHz = 64});
+    const auto post = Particle(world, {}, BodyType::Static);
+    RigidBodyDesc d;
+    d.position = {1, 0, 0};
+    d.rotation = Quat::FromAxisAngle({0, 0, 1}, .65f);
+    d.shape = CollisionShape::Box(.3f, .2f, .2f);
+    const auto panel = world.AddBody(d);
+    const auto joint = world.AddFixedJoint(post, panel, {{.5f, 0, 0}});
+    ASSERT_NE(joint, JointId::Invalid);
+    ASSERT_TRUE(world.ApplyImpulse(panel, {0, 2, 0}));
+    ASSERT_TRUE(world.ApplyAngularImpulse(panel, {0, 0, .2f}));
+    for (int i = 0; i < 128; ++i) world.Step();
+    const auto body = world.GetBody(panel).value();
+    const auto link = world.GetJoint(joint).value();
+    EXPECT_EQ(link.kind, JointKind::Fixed);
+    EXPECT_LT((link.pointA - link.pointB).Length(), .005f);
+    EXPECT_LT((body.position - d.position).Length(), .005f);
+    const Vec3 axis{1, 0, 0};
+    EXPECT_LT((body.rotation.Rotate(axis) - d.rotation.Rotate(axis)).Length(), .005f);
+}
+
+TEST(PhysicsJoints, FixedTorqueFailureReleasesRotationAndFiresOnce)
+{
+    RigidBodyWorld world({.capacity = 4, .gravity = 0, .tickRateHz = 64});
+    const auto post = Particle(world, {}, BodyType::Static);
+    const auto panel = Particle(world, {1, 0, 0});
+    const auto joint = world.AddFixedJoint(post, panel, {{1, 0, 0}, 0, 2});
+    ASSERT_NE(joint, JointId::Invalid);
+    ASSERT_TRUE(world.ApplyAngularImpulse(panel, {0, 0, .1f}));
+    world.Step();
+    ASSERT_EQ(world.JointBreaks().size(), 1u);
+    const auto event = world.JointBreaks().front();
+    EXPECT_EQ(event.id, joint);
+    EXPECT_EQ(event.state.kind, JointKind::Fixed);
+    EXPECT_GT(event.torque, 2.f);
+    EXPECT_FALSE(world.GetJoint(joint));
+    ASSERT_TRUE(world.ApplyAngularImpulse(panel, {0, 0, .1f}));
+    world.Step();
+    EXPECT_TRUE(world.JointBreaks().empty());
+    EXPECT_GT(world.GetBody(panel)->angularVelocity.z, 0.f);
+}
+
 TEST(PhysicsJoints, DoorRespectsLimitsAndTracksPositionTarget)
 {
     RigidBodyWorld world({.capacity = 4, .gravity = 0, .tickRateHz = 64});

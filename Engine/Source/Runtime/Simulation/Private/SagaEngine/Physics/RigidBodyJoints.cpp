@@ -4,8 +4,8 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
+#include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
-
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 
 #include <algorithm>
@@ -137,6 +137,21 @@ JointId RigidBodyJoints::Add(JointState state, JPH::BodyID a, JPH::BodyID b, con
     return Insert({world.GetBodyInterface().CreateConstraint(&settings, a, b), state});
 }
 
+JointId RigidBodyJoints::Add(JointState state, JPH::BodyID a, JPH::BodyID b, const FixedJoint& d)
+{
+    if (!d.pivot.IsFinite() || !Nonnegative(d.breakForce) || !Nonnegative(d.breakTorque))
+        return JointId::Invalid;
+    JPH::FixedConstraintSettings settings;
+    settings.mAutoDetectPoint = false;
+    settings.mPoint1 = settings.mPoint2 = JPH::RVec3(Native(d.pivot));
+    // Off-centre loads couple the position and rotation solves.
+    settings.mNumVelocityStepsOverride = 24;
+    settings.mNumPositionStepsOverride = 8;
+    state.kind = JointKind::Fixed;
+    return Insert({world.GetBodyInterface().CreateConstraint(&settings, a, b),
+                   state, d.breakForce, d.breakTorque});
+}
+
 bool RigidBodyJoints::Motor(JointId id, HingeMotor motor)
 {
     const auto it = links.find(id);
@@ -165,7 +180,9 @@ JointState RigidBodyJoints::Sample(const Link& link)
     }
     else if (state.kind == JointKind::Hinge)
         state.value = static_cast<const JPH::HingeConstraint&>(c).GetCurrentAngle();
-    else state.value = (state.pointB - state.pointA).Length();
+    else if (state.kind == JointKind::Distance)
+        state.value = (state.pointB - state.pointA).Length();
+    // A fixed link has no scalar degree of freedom. Keep the wire value zero.
     return state;
 }
 
@@ -269,7 +286,13 @@ void RigidBodyJoints::Finish(std::uint64_t step, float dt)
             torque = std::hypot(h.GetTotalLambdaRotation().Length(),
                 h.GetTotalLambdaRotationLimits() + h.GetTotalLambdaMotor()) / dt;
         }
-        else
+        else if (link.state.kind == JointKind::Fixed)
+        {
+            const auto& fixed = static_cast<const JPH::FixedConstraint&>(*link.native);
+            force = fixed.GetTotalLambdaPosition().Length() / dt;
+            torque = fixed.GetTotalLambdaRotation().Length() / dt;
+        }
+        else if (link.state.kind == JointKind::Distance)
         {
             const auto& d = static_cast<const JPH::DistanceConstraint&>(*link.native);
             force = std::abs(d.GetTotalLambdaPosition()) / dt;

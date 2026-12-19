@@ -32,6 +32,18 @@ struct JointRun
     float target = .85f, torque = 32;
     bool powered = true;
     JointBreak last{};
+    struct Panel
+    {
+        float x{}, limit{};
+        BodyId body{};
+        JointId weld{};
+        JointBreak failure{};
+    };
+    const CollisionShape rail = CollisionShape::Box(1.48f, .11f, .18f);
+    const CollisionShape strip = CollisionShape::Box(.42f, 1.48f, .09f);
+    BodyId support{};
+    std::array<Panel, 3> panels{{{-1.33f, 60}, {-.38f, 120}, {.57f, 210}}};
+    float strike = 1.5f;
 
     BodyId Body(Vec3 p, CollisionShape shape, BodyType type)
     {
@@ -65,6 +77,38 @@ struct JointRun
             if (rods[i] == JointId::Invalid) throw std::runtime_error("Cannot attach chain");
         }
         Swing();
+        support = Body({-.38f, 5.03f, 0}, rail, BodyType::Static);
+        for (auto& panel : panels)
+        {
+            panel.body = Body({panel.x, 3.33f, 0}, strip, BodyType::Dynamic);
+            AttachPanel(panel);
+        }
+    }
+
+    void AttachPanel(Panel& panel)
+    {
+        panel.weld = world.AddFixedJoint(support, panel.body,
+            {.pivot = {panel.x, 4.88f, 0}, .breakTorque = panel.limit});
+        if (panel.weld == JointId::Invalid) throw std::runtime_error("Cannot weld panel");
+        panel.failure = {};
+    }
+
+    void Strike()
+    {
+        for (const auto& panel : panels)
+            if (!panel.failure.step) world.ApplyImpulse(panel.body, {0, 0, -strike});
+    }
+
+    void Repair()
+    {
+        for (auto& panel : panels)
+        {
+            if (!panel.failure.step) continue;
+            if (!world.SetTransform(panel.body, {panel.x, 3.33f, 0}, Quat::Identity()) ||
+                !world.SetLinearVelocity(panel.body, {}) || !world.SetAngularVelocity(panel.body, {}))
+                throw std::runtime_error("Cannot restore panel pose");
+            AttachPanel(panel);
+        }
     }
 
     void Drive()
@@ -81,7 +125,12 @@ struct JointRun
     void Advance(double seconds)
     {
         tick += world.Advance(seconds);
-        for (const auto& event : world.JointBreaks()) last = event;
+        for (const auto& event : world.JointBreaks())
+        {
+            if (event.id == rods.back()) last = event;
+            for (auto& panel : panels)
+                if (panel.weld == event.id) panel.failure = event;
+        }
     }
 
     void Draw(PL::DD::Recorder& draw) const
@@ -89,9 +138,21 @@ struct JointRun
         const auto solid = [](PL::DD::Color c) {
             return PL::DD::Style{.color = c, .category = PL::DD::Category::Physics, .filled = true};
         };
-        const auto panel = world.GetBody(door).value();
+        const auto doorPose = world.GetBody(door).value();
         DrawCollider(draw, floor, world.GetBody(ground)->position, Quat::Identity(), solid(PL::Muted));
-        DrawCollider(draw, slab, panel.position, panel.rotation, solid(PL::Blue));
+        DrawCollider(draw, slab, doorPose.position, doorPose.rotation, solid(PL::Blue));
+        DrawCollider(draw, rail, world.GetBody(support)->position, Quat::Identity(), solid(PL::Solid));
+        for (const auto& panel : panels)
+        {
+            const auto pose = world.GetBody(panel.body).value();
+            const bool broken = panel.failure.step != 0;
+            DrawCollider(draw, strip, pose.position, pose.rotation, solid(broken ? PL::Red : PL::Gold));
+            draw.Line({panel.x - .32f, 4.88f, .12f}, {panel.x + .32f, 4.88f, .12f},
+                      PL::Overlay(broken ? PL::Red : PL::Sensor, 4));
+            draw.Text3D({panel.x - .2f, 5.42f, 0}, std::to_string(int(panel.limit)),
+                        PL::Overlay({}), 14);
+        }
+        draw.Text3D({-1.52f, 5.86f, 0}, "WELDS / Nm", PL::Overlay({}), 15);
         draw.Box(pivot, {.09f, 2.4f, .09f}, Quat::Identity(), solid(PL::Solid));
         draw.Line(pivot - Vec3{0, 2.3f, 0}, pivot + Vec3{0, 2.3f, 0}, PL::Overlay(PL::Gold, 3));
         const Vec3 base = pivot - Vec3{0, 2.35f, 0};
@@ -120,7 +181,7 @@ class JointLabScenario final : public IScenario
 public:
     static constexpr ScenarioDescriptor kDescriptor{
         "joint_lab", "Joint Lab", "Physics",
-        "Drive a limited door hinge and pull a breakable chain. Inspect sleep and failure loads."};
+        "Strike three welded panels, drive a door hinge and pull a breakable chain."};
     const ScenarioDescriptor& GetDescriptor() const noexcept override { return kDescriptor; }
     void OnAttach(const ScenarioContext& ctx) override { m_view.metrics = ctx.metrics; }
     bool OnInit() override { m_view.pitch = .3f; Reset(); return true; }
@@ -173,6 +234,19 @@ private:
         changed |= ImGui::SliderFloat("Target", &run.target, -1.25f, 1.25f, "%.2f rad", ImGuiSliderFlags_AlwaysClamp);
         changed |= ImGui::SliderFloat("Torque", &run.torque, 1, 80, "%.1f Nm", ImGuiSliderFlags_AlwaysClamp);
         if (changed) run.Drive();
+        ImGui::Separator();
+        ImGui::TextUnformatted("Fixed joints");
+        ImGui::SliderFloat("Impact", &run.strike, .25f, 3.f, "%.2f N s", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::Button("Strike panels")) run.Strike();
+        ImGui::SameLine();
+        if (ImGui::Button("Repair")) run.Repair();
+        for (const auto& panel : run.panels)
+        {
+            if (panel.failure.step)
+                ImGui::Text("%.0f Nm   broke at %.1f Nm", panel.limit, panel.failure.torque);
+            else
+                ImGui::Text("%.0f Nm   attached", panel.limit);
+        }
         ImGui::Separator();
         ImGui::Text("Chain   %s", run.world.GetBody(run.beads[1])->asleep ? "Sleeping" : "Awake");
         if (ImGui::Button("Sleep")) run.world.SleepBody(run.beads[1]);

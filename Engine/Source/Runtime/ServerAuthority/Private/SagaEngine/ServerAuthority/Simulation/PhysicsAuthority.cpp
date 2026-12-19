@@ -180,6 +180,8 @@ bool PhysicsAuthority::ConnectImpl(PhysicsBinding parent, PhysicsBinding child, 
         id = m_physics.AddDistanceJoint(a->id, b->id, desc);
     else if constexpr (std::is_same_v<Desc, Physics::HingeJoint>)
         id = m_physics.AddHingeJoint(a->id, b->id, desc);
+    else if constexpr (std::is_same_v<Desc, Physics::FixedJoint>)
+        id = m_physics.AddFixedJoint(a->id, b->id, desc);
     else
         id = m_physics.AddSwingTwistJoint(a->id, b->id, desc);
     if (id == Physics::JointId::Invalid) return false;
@@ -202,6 +204,11 @@ bool PhysicsAuthority::Connect(PhysicsBinding parent, PhysicsBinding child, cons
 }
 
 bool PhysicsAuthority::Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::SwingTwistJoint& d)
+{
+    return ConnectImpl(parent, child, d);
+}
+
+bool PhysicsAuthority::Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::FixedJoint& d)
 {
     return ConnectImpl(parent, child, d);
 }
@@ -232,27 +239,46 @@ bool PhysicsAuthority::Disconnect(PhysicsBinding child)
     return true;
 }
 
+static void CopyJointSample(ReplicatedJoint& image, const Physics::JointState& state)
+{
+    image.kind = state.kind;
+    image.value = state.value;
+    image.minimum = state.minimum;
+    image.maximum = state.maximum;
+    image.motor = state.motor;
+}
+
+void PhysicsAuthority::CollectJointBreaks()
+{
+    m_breaks.clear();
+    // Each child has one incoming link. Resolve each failure once even when
+    // an entire assembly breaks during the same solver step.
+    for (const auto& event : m_physics.JointBreaks())
+    {
+        const auto& state = event.state;
+        const auto child = m_bindings.find(state.b);
+        if (child == m_bindings.end()) continue;
+        const auto entry = m_bodies.find(child->second.entity.id);
+        if (entry == m_bodies.end() || entry->second.binding != child->second) continue;
+        auto& link = entry->second.connection;
+        if (!link || link->id != event.id || link->image.broken) continue;
+        CopyJointSample(link->image, state);
+        link->image.broken = true;
+        m_breaks.push_back({link->parent, entry->second.binding, m_tick, state.kind,
+                            state.pointA, state.pointB, event.force, event.torque});
+    }
+}
+
 void PhysicsAuthority::PublishJoint(Entry& child)
 {
     auto& link = *child.connection;
     auto& image = link.image;
     if (!image.broken)
     {
-        auto state = m_physics.GetJoint(link.id);
-        if (!state)
-        {
-            for (const auto& event : m_physics.JointBreaks())
-                if (event.id == link.id) { state = event.state; break; }
+        if (const auto state = m_physics.GetJoint(link.id))
+            CopyJointSample(image, *state);
+        else
             image.broken = true;
-        }
-        if (state)
-        {
-            image.kind = state->kind;
-            image.value = state->value;
-            image.minimum = state->minimum;
-            image.maximum = state->maximum;
-            image.motor = state->motor;
-        }
     }
     const auto entity = child.binding.entity;
     auto* current = m_world.GetComponent<ReplicatedJoint>(entity);
@@ -729,6 +755,7 @@ PhysicsTickResult PhysicsAuthority::Step(std::uint64_t tick, double fixedDelta)
             if (entry.rider) MoveRider(entry, float(fixedDelta));
     }
     m_tick = tick;
+    CollectJointBreaks();
     for (auto& [id, entry] : m_bodies)
     {
         Publish(entry, columns);

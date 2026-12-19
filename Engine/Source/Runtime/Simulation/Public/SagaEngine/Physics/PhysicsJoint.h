@@ -6,7 +6,8 @@
 namespace SagaEngine::Physics
 {
 enum class JointId : std::uint64_t { Invalid = 0 };
-enum class JointKind : std::uint8_t { Distance, Hinge, SwingTwist };
+// Values are part of the replicated joint image. Append new kinds at the end.
+enum class JointKind : std::uint8_t { Distance = 0, Hinge = 1, SwingTwist = 2, Fixed = 3 };
 enum class MotorMode : std::uint8_t { Off, Velocity, Position };
 
 struct HingeMotor
@@ -39,6 +40,14 @@ struct SwingTwistJoint
 {
     Math::Vec3 pivot{}, axis{0, 1, 0};
     float swing{.7f}, twist{.4f};
+};
+
+/// Lock the relative pose at creation. The world-space pivot determines the
+/// lever arm for failure loads. A zero threshold disables that failure mode.
+struct FixedJoint
+{
+    Math::Vec3 pivot{};
+    float breakForce{}, breakTorque{}; // N and N m
 };
 
 struct JointState

@@ -106,6 +106,16 @@ struct AuthorityContact
     Physics::CollisionEvent contact; // Local diagnostics only. Use a/b for gameplay.
 };
 
+/// Server-local failure loads. Binding generations survive entity slot reuse.
+struct AuthorityJointBreak
+{
+    PhysicsBinding parent, child;
+    std::uint64_t tick{};
+    Physics::JointKind kind{};
+    Math::Vec3 pointA{}, pointB{};
+    float force{}, torque{};
+};
+
 enum class HistoricalRayStatus
 {
     Disabled, Unauthorized, OutOfWindow, IncompleteFrame, MissingSource,
@@ -153,6 +163,7 @@ public:
     bool Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::DistanceJoint& joint);
     bool Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::HingeJoint& joint);
     bool Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::SwingTwistJoint& joint);
+    bool Connect(PhysicsBinding parent, PhysicsBinding child, const Physics::FixedJoint& joint);
     bool SetHingeMotor(PhysicsBinding child, Physics::HingeMotor motor);
     /// Also clears a broken joint before attaching its replacement.
     bool Disconnect(PhysicsBinding child);
@@ -202,6 +213,8 @@ public:
     [[nodiscard]] PhysicsTickResult Step(std::uint64_t tick, double fixedDelta);
     [[nodiscard]] std::uint64_t LastTick() const noexcept { return m_tick; }
     [[nodiscard]] std::span<const AuthorityContact> Contacts() const noexcept { return m_events; }
+    /// Valid until the next successful Step. ReplicatedJoint retains the broken state.
+    [[nodiscard]] std::span<const AuthorityJointBreak> JointBreaks() const noexcept { return m_breaks; }
     [[nodiscard]] std::optional<Physics::CollisionShape> PrimitiveShape(PhysicsBinding target) const;
     [[nodiscard]] std::optional<Physics::BodyState> State(PhysicsBinding target) const;
     /// Authoritative scene inspection on the simulation thread. Resolve hits
@@ -259,6 +272,7 @@ private:
     std::optional<PhysicsBinding> AttachBody(ECS::EntityHandle entity, Physics::RigidBodyDesc desc,
         ClientId owner, std::unique_ptr<Rider> rider, const Physics::ColliderAsset* asset = nullptr);
     template<class Desc> bool ConnectImpl(PhysicsBinding parent, PhysicsBinding child, const Desc& desc);
+    void CollectJointBreaks();
     void PublishJoint(Entry& child);
     void MoveRider(Entry& entry, float dt);
     const Entry* Find(PhysicsBinding binding) const;
@@ -273,6 +287,7 @@ private:
     std::unordered_map<Physics::BodyId, PhysicsBinding> m_bindings;
     std::vector<Physics::BodyId> m_retired;
     std::vector<AuthorityContact> m_events;
+    std::vector<AuthorityJointBreak> m_breaks;
     struct RayRecord
     {
         std::uint64_t tick{};

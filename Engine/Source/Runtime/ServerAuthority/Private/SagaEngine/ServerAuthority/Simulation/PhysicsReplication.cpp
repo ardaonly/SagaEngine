@@ -137,6 +137,8 @@ bool Valid(const ReplicatedJoint& j)
         j.parentGeneration == j.childGeneration || !std::isfinite(j.value) ||
         !std::isfinite(j.minimum) || !std::isfinite(j.maximum) ||
         !std::isfinite(j.motor.target) || !std::isfinite(j.motor.maxTorque)) return false;
+    if (j.kind == JointKind::Fixed)
+        return j.value == 0 && j.minimum == 0 && j.maximum == 0 && j.motor == HingeMotor{};
     if (j.kind == JointKind::Distance)
         return j.minimum >= 0 && j.maximum >= j.minimum && j.value >= 0 && j.motor == HingeMotor{};
     constexpr float pi = std::numbers::pi_v<float>;

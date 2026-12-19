@@ -367,6 +367,11 @@ JointId RigidBodyWorld::AddSwingTwistJoint(BodyId a, BodyId b, const SwingTwistJ
     return m_impl->Connect(a, b, desc);
 }
 
+JointId RigidBodyWorld::AddFixedJoint(BodyId a, BodyId b, const FixedJoint& desc)
+{
+    return m_impl->Connect(a, b, desc);
+}
+
 bool RigidBodyWorld::SetHingeMotor(JointId id, HingeMotor motor)
 {
     return m_impl->joints.Motor(id, motor);

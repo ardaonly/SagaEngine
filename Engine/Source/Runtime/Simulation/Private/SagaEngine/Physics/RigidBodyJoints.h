@@ -20,6 +20,7 @@ public:
     JointId Add(JointState state, JPH::BodyID a, JPH::BodyID b, const DistanceJoint& desc);
     JointId Add(JointState state, JPH::BodyID a, JPH::BodyID b, const HingeJoint& desc);
     JointId Add(JointState state, JPH::BodyID a, JPH::BodyID b, const SwingTwistJoint& desc);
+    JointId Add(JointState state, JPH::BodyID a, JPH::BodyID b, const FixedJoint& desc);
     bool Motor(JointId id, HingeMotor motor);
     std::optional<JointState> Read(JointId id) const;
     bool Remove(JointId id);

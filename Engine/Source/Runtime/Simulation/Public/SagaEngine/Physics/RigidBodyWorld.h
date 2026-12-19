@@ -88,6 +88,7 @@ public:
     [[nodiscard]] JointId AddDistanceJoint(BodyId a, BodyId b, const DistanceJoint& desc);
     [[nodiscard]] JointId AddHingeJoint(BodyId a, BodyId b, const HingeJoint& desc);
     [[nodiscard]] JointId AddSwingTwistJoint(BodyId a, BodyId b, const SwingTwistJoint& desc);
+    [[nodiscard]] JointId AddFixedJoint(BodyId a, BodyId b, const FixedJoint& desc);
     bool SetHingeMotor(JointId id, HingeMotor motor);
     [[nodiscard]] std::optional<JointState> GetJoint(JointId id) const;
     bool RemoveJoint(JointId id);

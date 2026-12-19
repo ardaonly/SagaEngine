@@ -68,6 +68,73 @@ TEST(PhysicsReplication, StableFieldCodecsRejectInvalidDataWithoutPartialWrites)
     EXPECT_EQ(motion->Serialize(&m, bytes.data(), 30), 0u);
 }
 
+TEST(PhysicsReplication, FixedJointCodecPreservesTheWireLayoutAndRejectsMotorData)
+{
+    RegisterPhysicsReplication();
+    const auto* codec = ECS::ComponentSerializerRegistry::Instance().GetSerializer(ReplicatedJoint::kTypeId);
+    ASSERT_NE(codec, nullptr);
+    ReplicatedJoint image{12, 3, 4, 5, JointKind::Fixed, true};
+    std::array<std::uint8_t, 46> bytes{};
+    ASSERT_EQ(codec->Serialize(&image, bytes.data(), bytes.size()), bytes.size());
+    EXPECT_EQ(bytes[1], 3u);
+    ReplicatedJoint decoded{};
+    ASSERT_EQ(codec->Deserialize(&decoded, bytes.data(), bytes.size()), bytes.size());
+    EXPECT_EQ(decoded, image);
+    bytes[3] = static_cast<std::uint8_t>(MotorMode::Velocity);
+    EXPECT_EQ(codec->Deserialize(&decoded, bytes.data(), bytes.size()), 0u);
+    EXPECT_EQ(decoded, image);
+    image.maximum = 1;
+    EXPECT_EQ(codec->Serialize(&image, bytes.data(), bytes.size()), 0u);
+}
+
+TEST(PhysicsReplication, FixedBreaksUseSessionTicksAndRetainStateUntilReconnected)
+{
+    RegisterPhysicsReplication();
+    ECS::WorldState world;
+    PhysicsAuthority sim(world, {.capacity = 8, .gravity = 0, .tickRateHz = 64}, 40);
+    const auto spawn = [&](float x, BodyType type) {
+        const auto entity = world.CreateEntity();
+        world.AddComponent<ECS::TransformComponent>(entity).transform.position.x = x;
+        RigidBodyDesc d;
+        d.type = type;
+        d.shape = CollisionShape::Sphere(.2f);
+        const auto binding = sim.Attach(entity, d).value();
+        EXPECT_TRUE(sim.SetReplicated(binding, true));
+        return binding;
+    };
+    const auto root = spawn(0, BodyType::Static);
+    const auto left = spawn(-1, BodyType::Dynamic);
+    const auto right = spawn(1, BodyType::Dynamic);
+    ASSERT_TRUE(sim.Connect(root, left, FixedJoint{{-1, 0, 0}, 20}));
+    ASSERT_TRUE(sim.Connect(root, right, FixedJoint{{1, 0, 0}, 20}));
+    ASSERT_TRUE(sim.Impulse(left, {-2, 0, 0}));
+    ASSERT_TRUE(sim.Impulse(right, {2, 0, 0}));
+    ASSERT_EQ(sim.Step(41, 1. / 64), PhysicsTickResult::Advanced);
+    ASSERT_EQ(sim.JointBreaks().size(), 2u);
+    EXPECT_NE(sim.JointBreaks()[0].child, sim.JointBreaks()[1].child);
+    for (const auto& event : sim.JointBreaks())
+    {
+        EXPECT_EQ(event.tick, 41u);
+        EXPECT_EQ(event.parent, root);
+        EXPECT_TRUE(event.child == left || event.child == right);
+        EXPECT_EQ(event.kind, JointKind::Fixed);
+        EXPECT_GT(event.force, 20.f);
+        ASSERT_TRUE(sim.Joint(event.child));
+        EXPECT_TRUE(sim.Joint(event.child)->broken);
+    }
+    EXPECT_EQ(sim.Step(41, 1. / 64), PhysicsTickResult::Duplicate);
+    EXPECT_EQ(sim.JointBreaks().size(), 2u);
+    ASSERT_EQ(sim.Step(42, 1. / 64), PhysicsTickResult::Advanced);
+    EXPECT_TRUE(sim.JointBreaks().empty());
+    ASSERT_TRUE(world.HasComponent<ReplicatedJoint>(left.entity));
+    EXPECT_TRUE(world.GetComponent<ReplicatedJoint>(left.entity)->broken);
+    EXPECT_FALSE(sim.Connect(root, left, FixedJoint{}));
+    ASSERT_TRUE(sim.Disconnect(left));
+    ASSERT_TRUE(sim.Connect(root, left, FixedJoint{{-1, 0, 0}}));
+    EXPECT_FALSE(sim.Joint(left)->broken);
+    EXPECT_TRUE(sim.Joint(right)->broken);
+}
+
 TEST(PhysicsReplication, OptInAndDetachFollowTheBindingLifetime)
 {
     RegisterPhysicsReplication();
@@ -318,6 +385,8 @@ TEST(PhysicsReplication, TwoPeersObserveDoorChainBreakAndParentRemoval)
     auto door = spawn({2, 0, 0}, BodyType::Dynamic, CollisionShape::Box(.9f, 1, .1f));
     auto mid = spawn({0, -1, 0}, BodyType::Dynamic, peg);
     auto end = spawn({0, -2, 0}, BodyType::Dynamic, peg);
+    auto plate = spawn({-2, 0, 0}, BodyType::Dynamic, peg);
+    ASSERT_TRUE(sim.Connect(root, plate, FixedJoint{{-2, 0, 0}, 25}));
     ASSERT_TRUE(sim.Connect(root, door, HingeJoint{{1, 0, 0}, {0, 1, 0}, -1, 1}));
     ASSERT_TRUE(sim.Connect(root, mid, DistanceJoint{{}, {0, -1, 0}, 1, 1}));
     ASSERT_TRUE(sim.Connect(mid, end, DistanceJoint{{0, -1, 0}, {0, -2, 0}, 1, 1, 50}));
@@ -341,16 +410,22 @@ TEST(PhysicsReplication, TwoPeersObserveDoorChainBreakAndParentRemoval)
     step();
     ASSERT_TRUE(a.view.Joint(end.entity.id));
     ASSERT_TRUE(b.view.Joint(door.entity.id));
+    ASSERT_TRUE(b.view.Joint(plate.entity.id));
+    EXPECT_EQ(b.view.Joint(plate.entity.id)->kind, JointKind::Fixed);
+    EXPECT_FALSE(b.view.Joint(plate.entity.id)->broken);
     const Frame initial = a.last;
     ASSERT_TRUE(sim.SetHingeMotor(door, {MotorMode::Velocity, 1, 10}));
     for (int i = 0; i < 12; ++i) step();
     ASSERT_GT(sim.Joint(door)->value, .05f);
     ASSERT_TRUE(sim.Impulse(end, {0, -8, 0}));
+    ASSERT_TRUE(sim.Impulse(plate, {-2, 0, 0}));
     step();
     ASSERT_TRUE(sim.Joint(end)->broken);
+    ASSERT_TRUE(sim.Joint(plate)->broken);
+    EXPECT_EQ(sim.JointBreaks().size(), 2u);
     ASSERT_TRUE(manager.BeginEcsReplication(2, root.entity));
     step();
-    for (auto binding : {door, mid, end})
+    for (auto binding : {door, mid, end, plate})
     {
         const auto image = sim.Joint(binding);
         ASSERT_TRUE(image);
