@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from licensing_policy.inventory import embedded_spdx
 from licensing_policy import (
     Domain,
     LoadedPolicyContext,
@@ -100,6 +101,8 @@ class ResolverTests(unittest.TestCase):
             root = Path(directory)
             (root / "embedded.py").write_text(
                 "# SPDX-License-Identifier: MPL-2.0\n", encoding="utf-8")
+            (root / "page.py").write_text(
+                "<!-- SPDX-License-Identifier: MPL-2.0 -->\n", encoding="utf-8")
             (root / "sidecar.json").write_text("{}\n", encoding="utf-8")
             (root / "sidecar.json.license").write_text(
                 "SPDX-License-Identifier: MPL-2.0\n", encoding="utf-8")
@@ -111,6 +114,8 @@ class ResolverTests(unittest.TestCase):
             resolver = PolicyResolver(context(root))
 
             self.assertEqual(resolver.decide("embedded.py").resolution.source, "embedded-spdx")
+            self.assertEqual(resolver.decide("page.py").resolution.source, "embedded-spdx")
+            self.assertEqual(embedded_spdx(root / "page.py"), "MPL-2.0")
             sidecar = resolver.decide("sidecar.json")
             self.assertEqual(sidecar.resolution.source, "sidecar")
             self.assertFalse(sidecar.modification_allowed)

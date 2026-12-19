@@ -163,7 +163,8 @@ def embedded_spdx(path: Path) -> str:
     if text is None:
         return ""
     match = SPDX_LINE_RE.search(text)
-    return match.group(1).strip() if match else ""
+    # In an XML, HTML or Markdown header the comment can end on the same line.
+    return match.group(1).strip().removesuffix("--").strip() if match else ""
 
 
 def sidecar_spdx(path: Path) -> str:
