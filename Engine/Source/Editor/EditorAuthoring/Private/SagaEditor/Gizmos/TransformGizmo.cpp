@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace SagaEditor
 {
@@ -79,9 +80,14 @@ std::optional<Vec3> OnPlane(const ViewportRay& ray, const Vec3& origin, const Ve
     return ray.PointAt(*t);
 }
 
+bool ValidStep(double step) noexcept
+{
+    return step > 0.0 && std::isfinite(step);
+}
+
 double Snap(double value, double step) noexcept
 {
-    return step > 0.0 ? std::round(value / step) * step : value;
+    return std::round(value / step) * step;
 }
 
 std::uint32_t Rgba(std::uint32_t r, std::uint32_t g, std::uint32_t b, std::uint32_t a = 255) noexcept
@@ -96,6 +102,53 @@ std::uint32_t AxisColor(int axis, bool hot) noexcept
     if (axis == 1) return Rgba(112, 204, 80);
     return Rgba(72, 132, 240);
 }
+}
+
+std::optional<Vec3> TransformGizmoSnap::SnapTranslation(
+    Vec3 start, Vec3 delta, std::array<bool, 3> movable) const noexcept
+{
+    if (!start.IsFinite() || !delta.IsFinite()) return std::nullopt;
+    for (int i = 0; i < 3; ++i)
+        if (!movable[i]) delta[i] = 0.0f;
+
+    Vec3 world = start + delta;
+    if (!world.IsFinite()) return std::nullopt;
+    if (!enabled) return world;
+
+    if (translationTarget)
+    {
+        const auto& target = *translationTarget;
+        if (target.position.IsFinite() && std::isfinite(target.radius) && target.radius > 0.0f)
+        {
+            // Test in 3D before projecting the target onto the active handle.
+            // A distant point on a locked axis must not attract this drag.
+            const double x = double(target.position.x) - world.x;
+            const double y = double(target.position.y) - world.y;
+            const double z = double(target.position.z) - world.z;
+            if (x * x + y * y + z * z <= double(target.radius) * target.radius)
+            {
+                Vec3 projected = target.position;
+                for (int i = 0; i < 3; ++i)
+                    if (!movable[i]) projected[i] = start[i];
+                return projected;
+            }
+        }
+    }
+
+    if (!ValidStep(translateStep)) return world;
+    const bool relative = translationMode == GizmoTranslationSnap::DragIncrement;
+    Vec3 base = relative ? start : gridOrigin;
+    if (!base.IsFinite()) return std::nullopt;
+    for (int i = 0; i < 3; ++i)
+    {
+        if (!movable[i]) continue;
+        const double offset = relative ? double(delta[i]) : double(world[i]) - base[i];
+        const double value = base[i] + Snap(offset, translateStep);
+        if (!std::isfinite(value) || std::fabs(value) > (std::numeric_limits<float>::max)())
+            return std::nullopt;
+        world[i] = static_cast<float>(value);
+    }
+    return world;
 }
 
 void TransformGizmo::SetMode(GizmoMode mode) noexcept
@@ -183,7 +236,7 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
         if (from.LengthSq() < kEpsilon || to.LengthSq() < kEpsilon) return std::nullopt;
         const Vec3 normal = AxisVector(axis);
         float angle = from.SignedAngle(to, normal);
-        if (snap.enabled)
+        if (snap.enabled && ValidStep(snap.rotateDegrees))
         {
             const double degrees = Snap(SagaEngine::Math::RadiansToDegrees(angle), snap.rotateDegrees);
             angle = SagaEngine::Math::DegreesToRadians(static_cast<float>(degrees));
@@ -214,26 +267,25 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
         for (int index = 0; index < 3; ++index)
         {
             if (m_handle != GizmoHandle::ScaleUniform && index != HandleAxis(m_handle)) continue;
-            double value = m_startLocal.scale[index] * ratio;
-            if (snap.enabled) value = Snap(value, snap.scaleStep);
-            if (std::fabs(value) < 0.001) value = value < 0.0 ? -0.001 : 0.001;
+            const double raw = m_startLocal.scale[index] * ratio;
+            double value = snap.enabled && ValidStep(snap.scaleStep) ? Snap(raw, snap.scaleStep) : raw;
+            if (!std::isfinite(value)) return std::nullopt;
+            if (std::fabs(value) < 0.001) value = std::copysign(0.001, raw);
             result.scale[index] = value;
         }
         return result;
     }
 
-    Vec3 world = origin + (*point - m_grab);
-    if (snap.enabled)
-    {
-        const int axis = HandleAxis(m_handle);
-        const int normal = PlaneNormalAxis(m_handle);
-        for (int index = 0; index < 3; ++index)
-            if (index == axis || (normal >= 0 && index != normal))
-                world[index] = static_cast<float>(Snap(world[index], snap.translateStep));
-    }
+    const int axis = HandleAxis(m_handle);
+    const int normal = PlaneNormalAxis(m_handle);
+    std::array<bool, 3> movable{};
+    for (int i = 0; i < 3; ++i)
+        movable[i] = i == axis || (normal >= 0 && i != normal);
+    const auto world = snap.SnapTranslation(origin, *point - m_grab, movable);
+    if (!world) return std::nullopt;
     const auto inverse = m_parentWorld.TryInverse();
     if (!inverse) return {};
-    const auto local = inverse->TransformVector(world - m_parentWorld.position);
+    const auto local = inverse->TransformVector(*world - m_parentWorld.position);
     if (!local.IsFinite()) return {};
     result.position = {local.x, local.y, local.z};
     return result;

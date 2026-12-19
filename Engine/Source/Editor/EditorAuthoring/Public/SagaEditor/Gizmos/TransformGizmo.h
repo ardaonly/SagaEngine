@@ -19,6 +19,21 @@
 namespace SagaEditor
 {
 
+/// Translation steps are measured along world axes in both modes.
+enum class GizmoTranslationSnap : std::uint8_t
+{
+    WorldGrid,     ///< Snap to multiples of translateStep from gridOrigin.
+    DragIncrement  ///< Snap the displacement from the original drag position.
+};
+
+/// One world-space point supplied by the caller, e.g. a picked mesh vertex.
+/// The radius is measured in world units from the unsnapped, constrained pivot.
+struct GizmoSnapTarget
+{
+    SagaEngine::Math::Vec3 position{};
+    float radius = 0.0f;
+};
+
 /// Step sizes used while snapping is on.
 struct TransformGizmoSnap
 {
@@ -26,6 +41,16 @@ struct TransformGizmoSnap
     float translateStep = 0.5f;
     float rotateDegrees = 15.0f;
     float scaleStep = 0.1f;
+    GizmoTranslationSnap translationMode = GizmoTranslationSnap::WorldGrid;
+    SagaEngine::Math::Vec3 gridOrigin{};
+    std::optional<GizmoSnapTarget> translationTarget{};
+
+    /// Use the total world delta since drag start, never the previous preview.
+    /// Locked coordinates stay at start. An in-range target wins over the grid
+    /// on movable axes only. A non-positive step allows target-only snapping.
+    [[nodiscard]] std::optional<SagaEngine::Math::Vec3> SnapTranslation(
+        SagaEngine::Math::Vec3 start, SagaEngine::Math::Vec3 delta,
+        std::array<bool, 3> movable = {true, true, true}) const noexcept;
 };
 
 /// A coloured line in viewport pixels, top-left origin. The colour is packed

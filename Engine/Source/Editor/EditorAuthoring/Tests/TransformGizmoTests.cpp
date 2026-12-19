@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 
 namespace
 {
@@ -72,6 +73,118 @@ TEST(TransformGizmoTests, MoveHandleFollowsTheMouseAndSnapsToTheGrid)
     EXPECT_DOUBLE_EQ(moved->position[0], 2.0);
     gizmo.EndDrag();
     EXPECT_FALSE(gizmo.IsDragging());
+}
+
+TEST(TransformGizmoTests, OffsetGridSnapsOnlyTheMovablePlane)
+{
+    SagaEditor::TransformGizmoSnap snap;
+    snap.enabled = true;
+    snap.translateStep = 0.5f;
+    snap.gridOrigin = {0.125f, 0.0f, -0.125f};
+    const auto result = snap.SnapTranslation({0, 2.125f, 0}, {0.9f, 8, -0.9f}, {true, false, true});
+    ASSERT_TRUE(result);
+    EXPECT_FLOAT_EQ(result->x, 1.125f);
+    EXPECT_FLOAT_EQ(result->y, 2.125f);
+    EXPECT_FLOAT_EQ(result->z, -1.125f);
+}
+
+TEST(TransformGizmoTests, DragIncrementsKeepTheOriginalOffsetWithoutAccumulating)
+{
+    const auto camera = Camera();
+    Transform parent;
+    parent.position = {0.125f, 0, 0};
+    parent.scale = {-2, 1, 1};
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, parent.position, kHeight);
+    const float grab = parent.position.x + config.axisLength * 0.7f;
+    SagaEditor::TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), parent, Identity(), config));
+    ASSERT_EQ(gizmo.ActiveHandle(), GizmoHandle::AxisX);
+    SagaEditor::TransformGizmoSnap snap;
+    snap.enabled = true;
+    snap.translationMode = SagaEditor::GizmoTranslationSnap::DragIncrement;
+    for (const float dx : {0.31f, 0.42f, 0.31f})
+    {
+        const auto moved = gizmo.UpdateDrag(RayAt(camera, {grab + dx, 0, 0}), snap);
+        ASSERT_TRUE(moved);
+        EXPECT_NEAR(moved->position[0], -0.25, 1.e-5);
+    }
+    const auto back = gizmo.UpdateDrag(RayAt(camera, {grab, 0, 0}), snap);
+    ASSERT_TRUE(back);
+    EXPECT_NEAR(back->position[0], 0.0, 1.e-5);
+}
+
+TEST(TransformGizmoTests, TargetWinsAtRadiusBoundaryAndRespectsLockedAxes)
+{
+    SagaEditor::TransformGizmoSnap snap;
+    snap.enabled = true;
+    snap.translationTarget = SagaEditor::GizmoSnapTarget{{0.375f, 3.125f, 0}, 0.125f};
+    const Vec3 start{0, 3, 0};
+    const auto hit = snap.SnapTranslation(start, {0.375f, 0, 0}, {true, false, false});
+    ASSERT_TRUE(hit);
+    EXPECT_FLOAT_EQ(hit->x, 0.375f);
+    EXPECT_FLOAT_EQ(hit->y, 3.f);
+    snap.translationTarget->position.y = 8.f;
+    const auto miss = snap.SnapTranslation(start, {0.375f, 0, 0}, {true, false, false});
+    ASSERT_TRUE(miss);
+    EXPECT_FLOAT_EQ(miss->x, 0.5f);
+}
+
+TEST(TransformGizmoTests, MovingTargetDoesNotLatchOrChangeTheDragOrigin)
+{
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    SagaEditor::TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), Transform{}, Identity(), config));
+    ASSERT_EQ(gizmo.ActiveHandle(), GizmoHandle::AxisX);
+    SagaEditor::TransformGizmoSnap snap;
+    snap.enabled = true;
+    snap.translateStep = 0.f;
+    snap.translationTarget = SagaEditor::GizmoSnapTarget{{0.625f, 0, 0}, 0.1f};
+    const auto ray = RayAt(camera, {grab + 0.6f, 0, 0});
+    const auto hit = gizmo.UpdateDrag(ray, snap);
+    ASSERT_TRUE(hit);
+    EXPECT_NEAR(hit->position[0], 0.625, 1.e-5);
+    snap.translationTarget.reset();
+    const auto unsnapped = gizmo.UpdateDrag(ray, snap);
+    ASSERT_TRUE(unsnapped);
+    EXPECT_NEAR(unsnapped->position[0], 0.6, 1.e-3);
+}
+
+TEST(TransformGizmoTests, DisabledSnapAndInvalidSettingsCannotInjectNonFiniteValues)
+{
+    const float inf = std::numeric_limits<float>::infinity();
+    SagaEditor::TransformGizmoSnap snap;
+    snap.translationTarget = SagaEditor::GizmoSnapTarget{{1, 0, 0}, 1.f};
+    const auto unsnapped = snap.SnapTranslation({}, {0.75f, 0, 0});
+    ASSERT_TRUE(unsnapped);
+    EXPECT_FLOAT_EQ(unsnapped->x, 0.75f);
+    snap.enabled = true;
+    snap.translationTarget->radius = inf;
+    snap.translateStep = inf;
+    const auto skipped = snap.SnapTranslation({}, {0.75f, 0, 0});
+    ASSERT_TRUE(skipped);
+    EXPECT_FLOAT_EQ(skipped->x, 0.75f);
+    snap.translateStep = 0.5f;
+    snap.gridOrigin.x = inf;
+    EXPECT_FALSE(snap.SnapTranslation({}, {0.75f, 0, 0}));
+    EXPECT_FALSE(snap.SnapTranslation({}, {inf, 0, 0}));
+}
+
+TEST(TransformGizmoTests, ScaleSnapPreservesTheSignNearZero)
+{
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.6f;
+    SagaEditor::TransformGizmo gizmo;
+    gizmo.SetMode(GizmoMode::Scale);
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), Transform{}, Identity(), config));
+    ASSERT_EQ(gizmo.ActiveHandle(), GizmoHandle::AxisX);
+    SagaEditor::TransformGizmoSnap snap;
+    snap.enabled = true;
+    const auto moved = gizmo.UpdateDrag(RayAt(camera, {-0.02f * grab, 0, 0}), snap);
+    ASSERT_TRUE(moved);
+    EXPECT_NEAR(moved->scale[0], -0.001, 1.e-7);
 }
 
 TEST(TransformGizmoTests, MovingAChildWritesItsLocalPosition)
