@@ -266,7 +266,7 @@ internal static partial class BehaviorBlocks
         new("looks.light-color", Looks, "set light color to {color}", "Self.LightColor",
             BlockTemplateShape.AssignColor, "Self.LightColor = Color.{0};", [ColorName("color", "Yellow")]),
         new("looks.light-range", Looks, "set light reach to {meters} meters", "Self.LightRange",
-            BlockTemplateShape.Assign, "Self.LightRange = {0};", [Number("meters", "10")]) { Level = "Low" },
+            BlockTemplateShape.Assign, "Self.LightRange = {0};", [Number("meters", "10")]),
 
         // Detect: what is around the object, the keys and the clock.
         Pattern("detect.if-exists", Detect, "if {target} is in the game", "if (World.Find({0}).Exists)\n{{\n}}",
@@ -287,8 +287,7 @@ internal static partial class BehaviorBlocks
         Pattern("detect.input-value", Detect, "set {variable} to how far {action} is pushed",
             "{0} = Input.Value({1});", [Variable(), Text("action", "Throttle")],
             description: "0 when the key or stick is let go, 1 when it is all the way."),
-        Pattern("detect.frame", Detect, "set {variable} to the frame number", "{0} = Time.Frame;", [Variable()],
-            level: "Low"),
+        Pattern("detect.frame", Detect, "set {variable} to the frame number", "{0} = Time.Frame;", [Variable()]),
 
         // Math: each block works a value out and keeps it in a variable.
         Pattern("math.random", MathCategory, "set {variable} to a random number from {min} to {max}",
@@ -354,10 +353,6 @@ internal static partial class BehaviorBlocks
             description: "Works for a list and for a text."),
         new("control.for-each", Control, "for each item in {list}", "", BlockTemplateShape.Generic,
             "foreach (var item in {0})\n{{\n}}", [List()]) { Description = "Runs its blocks once for each item of a list." },
-        Pattern("list.item-at-index", Lists, "set {variable} to {list} at index {index}", "{0} = {1}[{2}];",
-            [Variable(), List(), Number("index", "0")], level: "Low", description: "Counted from 0, as C# counts."),
-        Pattern("list.remove-index", Lists, "remove index {index} of {list}", "{1}.RemoveAt({0});",
-            [Number("index", "0"), List()], level: "Low", description: "Counted from 0, as C# counts."),
 
         // Game: another object by its scene id, and copies of this one.
         Pattern("game.object-active", Game, "set {target} active {active}", "World.Find({0}).Active = {1};",

@@ -267,11 +267,15 @@ speed, put x at, face a direction, grow, set size to a percent, opacity, light
 brightness and color, if not / and / or, if a is more than b, and blocks that
 change another object by its scene id (show, color, put, remove).
 
-Lists count from 1 in their everyday blocks (item 1 is the first), like the
-letters of a text. Their low-level blocks, "set score to items at index 0" and
-"remove index 0 of items", count from 0 as C# does. Add a list with Make a
-variable > list of numbers or list of texts; it is a `List<float>` or
-`List<string>` field.
+List blocks count from 1 (item 1 is the first), like the letters of a text;
+in C# the same list counts from 0, so the block writes `items[1 - 1]`. Add a
+list with Make a variable > list of numbers or list of texts; it is a
+`List<float>` or `List<string>` field.
+
+A block is low level only when it gives something its everyday block cannot:
+one call for many objects at once (the "faster" version named in a block's
+tip) or information the everyday block hides, such as what "if something is
+ahead" hit and how far away it is (`hit.Object`, `hit.Distance`).
 
 ## Block and node classification
 

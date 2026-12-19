@@ -22,8 +22,7 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - About 75 new blocks in three new categories, Detect, Math and Lists, and
   in Motion, Looks, Control and Game: step forward, slide to a point, face a
   direction, grow, opacity, light color, if not / and / or, comparisons,
-  random numbers, rounding, text, list variables and more. Everyday blocks
-  have low-level versions under More control. Each block is one line of C#,
+  random numbers, rounding, text, list variables and more. Each block is one line of C#,
   and C# written by hand in the same shape shows as the same block.
 - Six more ready-made parts, so a small game needs no code: Checkpoint,
   Goal Flag, Lava, Chaser, Jump Pad and Speed Pad. Lava and the Chaser send

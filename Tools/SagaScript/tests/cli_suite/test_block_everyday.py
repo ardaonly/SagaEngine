@@ -91,8 +91,6 @@ EXPECTED = {
     "list.position": "score = items.IndexOf(1) + 1;",
     "list.count": "score = items.Count;",
     "list.if-has": "if (items.Contains(1))",
-    "list.item-at-index": "score = items[0];",
-    "list.remove-index": "items.RemoveAt(0);",
     "control.for-each": "foreach (var item in items)",
     "game.object-active": "World.Find(\"Door\").Active = true;",
     "game.object-shown": "World.Find(\"Door\").Visible = true;",
