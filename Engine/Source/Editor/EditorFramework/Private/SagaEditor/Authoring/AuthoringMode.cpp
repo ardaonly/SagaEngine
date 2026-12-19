@@ -31,6 +31,7 @@ std::string ThemeForLegacyPersona(const std::string& value)
 constexpr const char* kHierarchy = "saga.panel.hierarchy";
 constexpr const char* kViewport = "saga.panel.viewport";
 constexpr const char* kInspector = "saga.panel.inspector";
+constexpr const char* kKit = "saga.panel.kit";
 constexpr const char* kCodeBox = "saga.panel.code_box";
 constexpr const char* kAssets = "saga.panel.assetbrowser";
 constexpr const char* kProblems = "saga.panel.problems";
@@ -56,9 +57,9 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     quick.tagline =
         "Blocks and ready-made objects. Technical settings stay out of the way.";
     quick.highlights = {"Scene, object cards and a simple Inspector",
-                        "Add ready-made objects with + Add",
+                        "Ready-made parts and art in the Kit",
                         "Blocks you snap together, no code in the way"};
-    quick.defaultVisiblePanels = {kHierarchy, kViewport, kInspector};
+    quick.defaultVisiblePanels = {kHierarchy, kKit, kViewport, kInspector};
     quick.defaultCommands = {kPlay, kSave};
     quick.densityPolicy = "comfortable";
     quick.diagnosticPolicy = "essential";
@@ -72,10 +73,12 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
                              "saga.command.view.code_box"};
     // The objects are cards in a strip under the scene, as in Scratch, so
     // the scene keeps the whole width between the window edge and the
-    // Inspector. An opened Code Box sits between the scene and the cards.
+    // Inspector. The Kit is the tab beside them, as Scratch keeps its
+    // library next to the sprites. An opened Code Box sits between the
+    // scene and the cards.
     quick.layout.groups = {{"right", {kInspector}, 280},
                            {"bottom", {kCodeBox, kGpuTimings, kReplay}, 260},
-                           {"bottom_strip", {kHierarchy}, 150}};
+                           {"bottom_strip", {kHierarchy, kKit}, 170}};
     quick.layout.ownWindowPanels = {kPackages, kPerformance};
 
     EditorWorkMode balanced;
@@ -87,7 +90,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     balanced.highlights = {"Blocks and C# side by side in the Code Box",
                            "The C# your blocks write, right beside them",
                            "Assets and Problems one tab away"};
-    balanced.defaultVisiblePanels = {kHierarchy, kViewport, kInspector,
+    balanced.defaultVisiblePanels = {kHierarchy, kKit, kViewport, kInspector,
                                      kCodeBox, kAssets, kProblems};
     balanced.defaultCommands = {kPlay, kSave, "saga.command.view.code_box"};
     balanced.densityPolicy = "standard";
@@ -98,7 +101,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     balanced.technicalDetails = false;
     balanced.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo,
                                 "saga.command.view.code_box"};
-    balanced.layout.groups = {{"left", {kHierarchy, kAssets}, 260},
+    balanced.layout.groups = {{"left", {kHierarchy, kKit, kAssets}, 260},
                               {"right", {kInspector}, 280},
                               {"bottom", {kCodeBox, kProblems, kGpuTimings, kReplay}, 380}};
     balanced.layout.ownWindowPanels = {kPackages, kPerformance};
@@ -115,7 +118,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
                        "Packages and Performance open in their own window"};
     // Only panels a game maker reads every day are open; the wide tool
     // pages wait in View and open beside the editor, not inside it.
-    full.defaultVisiblePanels = {kHierarchy, kViewport, kInspector, kCodeBox,
+    full.defaultVisiblePanels = {kHierarchy, kKit, kViewport, kInspector, kCodeBox,
                                  kAssets, kProblems, kConsole};
     full.defaultCommands = {kPlay, kSave, "saga.command.view.code_box",
                             "saga.command.view.problems"};
@@ -128,7 +131,7 @@ std::vector<EditorWorkMode> BuiltinWorkModes()
     full.toolbarCommands = {kPlay, kStop, kSave, kUndo, kRedo,
                             "saga.command.view.code_box",
                             "saga.command.view.problems"};
-    full.layout.groups = {{"left", {kHierarchy, kAssets}, 260},
+    full.layout.groups = {{"left", {kHierarchy, kAssets, kKit}, 260},
                           {"right", {kInspector}, 300},
                           // One zone under the scene: Problems, Console and GPU
                           // Timings are tabs beside the code, so it keeps the room.
@@ -282,7 +285,7 @@ std::string WorkModePanelDisplayName(const std::string& panelId)
 {
     static const std::pair<const char*, const char*> names[] = {
         {kHierarchy, "Hierarchy"}, {kViewport, "Scene"},
-        {kInspector, "Inspector"}, {kCodeBox, "Code Box"},
+        {kInspector, "Inspector"}, {kKit, "Kit"}, {kCodeBox, "Code Box"},
         {kAssets, "Assets"}, {kProblems, "Problems"},
         {kPackages, "Packages"}, {kPerformance, "Performance"},
         {kConsole, "Console"}, {kGpuTimings, "GPU Timings"},

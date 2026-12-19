@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file SagaAssets.cpp
+/// @brief Reading the Saga Assets catalog and copying assets into a project.
+
+#include "SagaEditor/Kit/SagaAssets.h"
+
+#include <nlohmann/json.hpp>
+#include <openssl/sha.h>
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <system_error>
+
+namespace SagaEditor
+{
+namespace
+{
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+
+constexpr const char* kSchema = "saga-assets";
+constexpr const char* kImportSchema = "saga-asset-copy";
+
+std::string Text(const Json& object, const char* key)
+{
+    const auto found = object.find(key);
+    return found != object.end() && found->is_string() ? found->get<std::string>() : std::string{};
+}
+
+std::string Lower(std::string_view text)
+{
+    std::string lower(text);
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower;
+}
+
+std::optional<std::string> ReadBytes(const fs::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return std::nullopt;
+    std::ostringstream bytes;
+    bytes << file.rdbuf();
+    return bytes.str();
+}
+
+std::string Sha256Hex(std::string_view bytes)
+{
+    std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
+    SHA256(reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(), digest.data());
+    std::ostringstream hex;
+    for (const auto byte : digest)
+        hex << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(byte);
+    return hex.str();
+}
+
+/// A catalog path stays inside the catalog folder: relative, no "..".
+bool SafeRelative(const std::string& path)
+{
+    if (path.empty()) return false;
+    const fs::path relative(path);
+    if (relative.is_absolute() || relative.has_root_name()) return false;
+    return std::none_of(relative.begin(), relative.end(),
+        [](const fs::path& part) { return part == ".."; });
+}
+
+/// An asset id becomes a folder name, so it may only hold letters,
+/// digits, '.', '-' and '_' and may not start with a dot.
+bool SafeId(const std::string& id)
+{
+    if (id.empty() || id.front() == '.') return false;
+    return std::all_of(id.begin(), id.end(), [](unsigned char c)
+    {
+        return std::isalnum(c) || c == '.' || c == '-' || c == '_';
+    });
+}
+
+std::optional<SagaAssetItem> ReadItem(const Json& raw, std::string& problem)
+{
+    SagaAssetItem item;
+    item.id = Text(raw, "id");
+    item.title = Text(raw, "title");
+    item.category = Text(raw, "category");
+    item.collection = Text(raw, "collection");
+    item.source = Text(raw, "source");
+    if (!SafeId(item.id) || item.title.empty())
+    {
+        problem = "An item has no usable id or title.";
+        return std::nullopt;
+    }
+    if (const auto keywords = raw.find("keywords"); keywords != raw.end() && keywords->is_array())
+        for (const auto& word : *keywords)
+            if (word.is_string()) item.keywords.push_back(word.get<std::string>());
+    if (const auto costumes = raw.find("costumes"); costumes != raw.end() && costumes->is_array())
+        for (const auto& entry : *costumes)
+        {
+            SagaAssetCostume costume{Text(entry, "id"), Text(entry, "name"), Text(entry, "file"),
+                entry.value("width", 0), entry.value("height", 0), Text(entry, "sha256")};
+            if (!SafeRelative(costume.file))
+            {
+                problem = item.id + " has a costume outside the catalog folder.";
+                return std::nullopt;
+            }
+            item.costumes.push_back(std::move(costume));
+        }
+    if (const auto models = raw.find("models"); models != raw.end() && models->is_array())
+        for (const auto& entry : *models)
+        {
+            SagaAssetModel model{Text(entry, "id"), Text(entry, "name"), Text(entry, "file"),
+                Text(entry, "preview"), entry.value("triangles", 0u), {}, Text(entry, "sha256")};
+            if (const auto size = entry.find("dimensions");
+                size != entry.end() && size->is_array() && size->size() == 3)
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                    if ((*size)[axis].is_number()) model.dimensions[axis] = (*size)[axis].get<double>();
+            if (!SafeRelative(model.file) || (!model.preview.empty() && !SafeRelative(model.preview)))
+            {
+                problem = item.id + " has a model outside the catalog folder.";
+                return std::nullopt;
+            }
+            item.models.push_back(std::move(model));
+        }
+    if (const auto clips = raw.find("clips"); clips != raw.end() && clips->is_array())
+        for (const auto& entry : *clips)
+        {
+            SagaAssetClip clip{Text(entry, "title"), entry.value("loop", false), {}};
+            if (const auto steps = entry.find("steps"); steps != entry.end() && steps->is_array())
+                for (const auto& step : *steps)
+                    if (step.is_array() && step.size() == 2 && step[0].is_number_unsigned() &&
+                        step[1].is_number_unsigned() && step[0].get<std::size_t>() < item.costumes.size())
+                        clip.steps.emplace_back(step[0].get<std::size_t>(), step[1].get<std::uint32_t>());
+            if (!clip.steps.empty()) item.clips.push_back(std::move(clip));
+        }
+    if (item.costumes.empty() && item.models.empty())
+    {
+        problem = item.id + " has neither a costume nor a model.";
+        return std::nullopt;
+    }
+    return item;
+}
+
+std::vector<SagaAssetGroup> ReadGroups(const Json& root, const char* key)
+{
+    std::vector<SagaAssetGroup> groups;
+    if (const auto list = root.find(key); list != root.end() && list->is_array())
+        for (const auto& entry : *list)
+            if (entry.is_object()) groups.push_back({Text(entry, "id"), Text(entry, "title")});
+    return groups;
+}
+} // namespace
+
+const SagaAssetItem* SagaAssetCatalog::Find(std::string_view id) const noexcept
+{
+    for (const auto& item : items)
+        if (item.id == id) return &item;
+    return nullptr;
+}
+
+const SagaAssetSource* SagaAssetCatalog::Source(std::string_view id) const noexcept
+{
+    for (const auto& source : sources)
+        if (source.id == id) return &source;
+    return nullptr;
+}
+
+std::string SagaAssetCatalog::CategoryTitle(std::string_view id) const
+{
+    for (const auto& category : categories)
+        if (category.id == id) return category.title;
+    return std::string(id);
+}
+
+fs::path SagaAssetCatalog::CardPicture(const SagaAssetItem& item, bool preferModel) const
+{
+    const bool model = !item.models.empty() && !item.models.front().preview.empty();
+    if (model && (preferModel || item.costumes.empty())) return root / item.models.front().preview;
+    if (!item.costumes.empty()) return root / item.costumes.front().file;
+    return model ? root / item.models.front().preview : fs::path{};
+}
+
+std::optional<SagaAssetCatalog> LoadSagaAssetCatalog(const fs::path& root, std::string* problem)
+{
+    const auto fail = [problem](std::string why) -> std::optional<SagaAssetCatalog>
+    {
+        if (problem) *problem = std::move(why);
+        return std::nullopt;
+    };
+    const auto bytes = ReadBytes(root / "catalog.json");
+    if (!bytes) return fail("Saga Assets were not found in " + root.generic_string() + ".");
+    const Json raw = Json::parse(*bytes, nullptr, false);
+    if (raw.is_discarded() || !raw.is_object() || Text(raw, "schema") != kSchema ||
+        raw.value("schemaVersion", 0) != 1)
+        return fail("catalog.json is not a Saga Assets catalog this editor can read.");
+
+    SagaAssetCatalog catalog;
+    catalog.root = root;
+    if (const auto sources = raw.find("sources"); sources != raw.end() && sources->is_array())
+        for (const auto& entry : *sources)
+            if (entry.is_object())
+                catalog.sources.push_back({Text(entry, "id"), Text(entry, "title"), Text(entry, "license"),
+                    Text(entry, "attribution"), Text(entry, "url")});
+    catalog.categories = ReadGroups(raw, "categories");
+    catalog.collections = ReadGroups(raw, "collections");
+    if (const auto items = raw.find("items"); items != raw.end() && items->is_array())
+        for (const auto& entry : *items)
+        {
+            std::string why;
+            auto item = entry.is_object() ? ReadItem(entry, why) : std::nullopt;
+            if (!item) return fail(why.empty() ? "catalog.json holds an item that is not an object." : why);
+            if (catalog.Find(item->id)) return fail(item->id + " is listed twice.");
+            if (!catalog.Source(item->source)) return fail(item->id + " names an unknown source.");
+            catalog.items.push_back(std::move(*item));
+        }
+    return catalog;
+}
+
+std::vector<const SagaAssetItem*> SearchSagaAssets(const SagaAssetCatalog& catalog, std::string_view text,
+                                                    std::string_view category)
+{
+    std::vector<std::string> words;
+    std::istringstream stream{Lower(text)};
+    for (std::string word; stream >> word;) words.push_back(word);
+
+    std::vector<const SagaAssetItem*> found;
+    for (const auto& item : catalog.items)
+    {
+        if (!category.empty() && item.category != category) continue;
+        std::string haystack = Lower(item.title) + ' ' + Lower(catalog.CategoryTitle(item.category)) + ' ' +
+            Lower(item.collection) + ' ' + Lower(item.id);
+        for (const auto& keyword : item.keywords) haystack += ' ' + Lower(keyword);
+        if (std::all_of(words.begin(), words.end(),
+                [&](const std::string& word) { return haystack.find(word) != std::string::npos; }))
+            found.push_back(&item);
+    }
+    return found;
+}
+
+fs::path SagaAssetProjectFolder(const SagaAssetItem& item)
+{
+    return fs::path("Content") / "SagaAssets" / item.id;
+}
+
+bool ProjectHasSagaAsset(const fs::path& projectRoot, const SagaAssetItem& item)
+{
+    std::error_code error;
+    return fs::is_regular_file(projectRoot / SagaAssetProjectFolder(item) / "asset.json", error);
+}
+
+SagaAssetImport ImportSagaAsset(const SagaAssetCatalog& catalog, const SagaAssetItem& item,
+                                const fs::path& projectRoot, SagaAssetParts parts)
+{
+    SagaAssetImport result;
+    const auto* source = catalog.Source(item.source);
+    if (!source)
+    {
+        result.failure = item.title + " names an unknown source.";
+        return result;
+    }
+    result.credit = source->attribution;
+
+    struct Copy { std::string from; std::string hash; };
+    std::vector<Copy> copies;
+    if (parts != SagaAssetParts::Models)
+        for (const auto& costume : item.costumes) copies.push_back({costume.file, costume.sha256});
+    if (parts != SagaAssetParts::Costumes)
+        for (const auto& model : item.models)
+        {
+            copies.push_back({model.file, model.sha256});
+            if (!model.preview.empty()) copies.push_back({model.preview, {}});
+        }
+    if (copies.empty())
+    {
+        result.failure = parts == SagaAssetParts::Models ? item.title + " has no 3D model."
+                                                         : item.title + " has no 2D costume.";
+        return result;
+    }
+
+    // Read and check every file before anything is written.
+    std::vector<std::pair<std::string, std::string>> payload; // file name, bytes
+    Json files = Json::array();
+    for (const auto& copy : copies)
+    {
+        auto bytes = ReadBytes(catalog.root / copy.from);
+        if (!bytes)
+        {
+            result.failure = "Saga could not read " + copy.from + ".";
+            return result;
+        }
+        const std::string hash = Sha256Hex(*bytes);
+        if (!copy.hash.empty() && hash != copy.hash)
+        {
+            result.failure = copy.from + " is damaged: its contents do not match the catalog.";
+            return result;
+        }
+        const std::string name = fs::path(copy.from).filename().string();
+        files.push_back({{"file", name}, {"sha256", hash}});
+        payload.emplace_back(name, std::move(*bytes));
+    }
+
+    Json record = {
+        {"schema", kImportSchema}, {"schemaVersion", 1},
+        {"id", item.id}, {"title", item.title}, {"category", item.category},
+        {"source", source->title}, {"license", source->license}, {"credit", source->attribution},
+        {"files", files},
+    };
+    if (!source->url.empty()) record["url"] = source->url;
+    if (parts != SagaAssetParts::Models && !item.clips.empty())
+    {
+        Json clips = Json::array();
+        for (const auto& clip : item.clips)
+        {
+            Json steps = Json::array();
+            for (const auto& [costume, ms] : clip.steps)
+                steps.push_back({fs::path(item.costumes[costume].file).filename().string(), ms});
+            clips.push_back({{"title", clip.title}, {"loop", clip.loop}, {"steps", steps}});
+        }
+        record["clips"] = clips;
+    }
+    payload.emplace_back("asset.json", record.dump(2) + "\n");
+
+    result.folder = SagaAssetProjectFolder(item);
+    const fs::path target = projectRoot / result.folder;
+    fs::path staging = target;
+    staging += ".copying";
+    std::error_code error;
+    fs::remove_all(staging, error);
+    fs::create_directories(staging, error);
+    if (error)
+    {
+        result.failure = "Saga could not make the folder " + result.folder.generic_string() + ".";
+        return result;
+    }
+    for (const auto& [name, bytes] : payload)
+    {
+        std::ofstream file(staging / name, std::ios::binary | std::ios::trunc);
+        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!file)
+        {
+            fs::remove_all(staging, error);
+            result.failure = "Saga could not write " + name + " into the project.";
+            return result;
+        }
+    }
+    fs::remove_all(target, error);
+    error.clear();
+    fs::rename(staging, target, error);
+    if (error)
+    {
+        fs::remove_all(staging, error);
+        result.failure = "Saga could not finish copying into " + result.folder.generic_string() + ".";
+        return result;
+    }
+    for (const auto& [name, bytes] : payload) result.files.push_back(result.folder / name);
+    return result;
+}
+
+} // namespace SagaEditor

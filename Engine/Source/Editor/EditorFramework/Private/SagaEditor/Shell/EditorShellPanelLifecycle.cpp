@@ -27,6 +27,7 @@ bool EditorShell::UnregisterPanel(const std::string& panelId)
     const std::pair<const char*, const char*> panelCommands[] = {
         {"saga.panel.hierarchy", "saga.command.view.hierarchy"},
         {"saga.panel.inspector", "saga.command.view.inspector"},
+        {"saga.panel.kit", "saga.command.view.kit"},
         {"saga.panel.assetbrowser", "saga.command.view.project_sources"},
         {"saga.panel.code_box", "saga.command.view.code_box"},
         {"saga.panel.problems", "saga.command.view.problems"},

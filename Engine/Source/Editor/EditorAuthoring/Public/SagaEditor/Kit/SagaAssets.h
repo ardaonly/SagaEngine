@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file SagaAssets.h
+/// @brief Saga Assets: the ready-made characters, props, models and
+///        backdrops that come with Saga (content/editor/sagaassets), and
+///        copying the ones a creator picks into their project.
+
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace SagaEditor
+{
+
+/// A 2D look of an asset (a PNG). The first one is the default.
+struct SagaAssetCostume
+{
+    std::string id;     ///< "saga.pearl.blink".
+    std::string name;   ///< "Blink".
+    std::string file;   ///< Relative to the catalog folder.
+    int width = 0;
+    int height = 0;
+    std::string sha256;
+};
+
+/// A 3D model of an asset (a GLB) with its preview picture.
+struct SagaAssetModel
+{
+    std::string id;
+    std::string name;
+    std::string file;    ///< Relative to the catalog folder.
+    std::string preview; ///< A small PNG, relative to the catalog folder.
+    std::uint32_t triangles = 0;
+    std::array<double, 3> dimensions{}; ///< Width, height, depth in meters.
+    std::string sha256;
+};
+
+/// A short animation made of costumes: (costume index, milliseconds).
+struct SagaAssetClip
+{
+    std::string title;
+    bool loop = false;
+    std::vector<std::pair<std::size_t, std::uint32_t>> steps;
+};
+
+struct SagaAssetSource
+{
+    std::string id;          ///< "saga", "kenney", "kaykit".
+    std::string title;
+    std::string license;     ///< SPDX id: "CC-BY-4.0", "CC0-1.0".
+    std::string attribution; ///< The credit line to keep with the files.
+    std::string url;
+};
+
+struct SagaAssetItem
+{
+    std::string id;         ///< "saga.pearl".
+    std::string title;      ///< "Pearl".
+    std::string category;   ///< "characters".
+    std::string collection; ///< "lighthouse-bay".
+    std::string source;     ///< A SagaAssetSource id.
+    std::vector<std::string> keywords;
+    std::vector<SagaAssetCostume> costumes;
+    std::vector<SagaAssetModel> models;
+    std::vector<SagaAssetClip> clips;
+};
+
+/// A category or a collection: an id and the name people read.
+struct SagaAssetGroup
+{
+    std::string id;
+    std::string title;
+};
+
+struct SagaAssetCatalog
+{
+    std::filesystem::path root; ///< The folder that holds catalog.json.
+    std::vector<SagaAssetSource> sources;
+    std::vector<SagaAssetGroup> categories;
+    std::vector<SagaAssetGroup> collections;
+    std::vector<SagaAssetItem> items;
+
+    [[nodiscard]] const SagaAssetItem* Find(std::string_view id) const noexcept;
+    [[nodiscard]] const SagaAssetSource* Source(std::string_view id) const noexcept;
+    [[nodiscard]] std::string CategoryTitle(std::string_view id) const;
+    /// The picture a card shows: the model preview in a 3D project when
+    /// there is one, otherwise the first costume. Empty when there is none.
+    [[nodiscard]] std::filesystem::path CardPicture(const SagaAssetItem& item,
+                                                    bool preferModel = true) const;
+};
+
+/// Reads `root`/catalog.json. Empty, with the reason in `problem` if
+/// given, when the file is missing or is not a Saga Assets catalog.
+[[nodiscard]] std::optional<SagaAssetCatalog> LoadSagaAssetCatalog(
+    const std::filesystem::path& root, std::string* problem = nullptr);
+
+/// The items whose title, keywords, category or collection contain every
+/// word of `text` (any letter case), in catalog order. `category`, when
+/// not empty, keeps only that category.
+[[nodiscard]] std::vector<const SagaAssetItem*> SearchSagaAssets(
+    const SagaAssetCatalog& catalog, std::string_view text, std::string_view category = {});
+
+/// Which files of an asset to copy.
+enum class SagaAssetParts
+{
+    All,      ///< Costumes and models.
+    Costumes, ///< Only the 2D looks.
+    Models,   ///< Only the 3D models and their previews.
+};
+
+/// What copying an asset into a project did.
+struct SagaAssetImport
+{
+    std::filesystem::path folder;              ///< Relative to the project.
+    std::vector<std::filesystem::path> files;  ///< Written, relative to the project.
+    std::string credit;  ///< The attribution line, for the creator to keep.
+    std::string failure; ///< Why nothing was copied.
+};
+
+/// The folder in a project that holds an asset: Content/SagaAssets/<id>.
+[[nodiscard]] std::filesystem::path SagaAssetProjectFolder(const SagaAssetItem& item);
+
+/// Copies the chosen files of `item` into `projectRoot`/Content/SagaAssets/
+/// <id>/, checking each file's SHA-256, with an asset.json that records the
+/// title, the source, the license, the credit line, the clips and each
+/// file's hash. Copying again replaces the earlier copy. Nothing is
+/// written when a file is missing or does not match its hash.
+[[nodiscard]] SagaAssetImport ImportSagaAsset(const SagaAssetCatalog& catalog,
+                                              const SagaAssetItem& item,
+                                              const std::filesystem::path& projectRoot,
+                                              SagaAssetParts parts = SagaAssetParts::All);
+
+/// True when the project already holds a copy of `item`.
+[[nodiscard]] bool ProjectHasSagaAsset(const std::filesystem::path& projectRoot,
+                                       const SagaAssetItem& item);
+
+} // namespace SagaEditor

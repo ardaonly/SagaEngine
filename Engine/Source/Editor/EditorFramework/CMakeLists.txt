@@ -82,6 +82,7 @@ saga_add_editor_module(EditorFramework
         Public/SagaEditor/Panels/HierarchyPanel.h
         Public/SagaEditor/Panels/IPanel.h
         Public/SagaEditor/Panels/InspectorPanel.h
+        Public/SagaEditor/Panels/KitPanel.h
         Public/SagaEditor/Panels/ProblemsPanel.h
         Public/SagaEditor/Panels/PackagesPanel.h
         Public/SagaEditor/Panels/PerformanceTransitionPanel.h

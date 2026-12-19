@@ -6,6 +6,8 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Panels/HierarchyPanel.h"
 #include "SagaEditor/Panels/InspectorPanel.h"
+#include "SagaEditor/Panels/KitPanel.h"
+#include "SagaEditor/Kit/KitItems.h"
 #include "SagaEditor/Panels/CodeBoxPanel.h"
 #include "SagaEditor/Panels/GpuTimingsPanel.h"
 #include "SagaEditor/Panels/PackagesPanel.h"
@@ -1584,4 +1586,84 @@ TEST(QtAuthoringPanelsTests, HierarchyShowsWhatEachObjectReallySendsInPlay)
     EXPECT_EQ(row("Root")->text(1), QStringLiteral("1.3 KB/s"));
     EXPECT_TRUE(row("Door")->text(1).isEmpty()) << "a new Play starts from its own numbers";
     hierarchy.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
+{
+    (void)Application();
+    Fixture fixture;
+    const fs::path backpack = fixture.root.string() + "-kit";
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&fixture.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(backpack);
+    kit.SetSagaAssetsFolder(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor" / "SagaAssets");
+    kit.OnInit();
+    EXPECT_EQ(kit.GetTitle(), "Kit");
+    auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
+    auto* sections = kit.Widget()->findChild<QTabBar*>("SagaKitSections");
+    auto* search = kit.Widget()->findChild<QLineEdit*>("SagaKitSearch");
+    auto* save = kit.Widget()->findChild<QToolButton*>("SagaKitSave");
+    auto* notice = kit.Widget()->findChild<QLabel*>("SagaKitNotice");
+    ASSERT_NE(cards, nullptr);
+    ASSERT_NE(sections, nullptr);
+    ASSERT_NE(search, nullptr);
+    ASSERT_NE(save, nullptr);
+    ASSERT_NE(notice, nullptr);
+    ASSERT_EQ(sections->count(), 3);
+    EXPECT_EQ(sections->tabText(0), QStringLiteral("Saga"));
+    EXPECT_EQ(sections->tabText(1), QStringLiteral("Assets"));
+    EXPECT_EQ(sections->tabText(2), QStringLiteral("My Kit"));
+
+    // Saga: a double-click on a card adds the part as one undoable step
+    // and selects it.
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    const auto count = scene->Entities().size();
+    const auto coin = cards->findItems(QStringLiteral("Coin"), Qt::MatchExactly);
+    ASSERT_EQ(coin.size(), 1);
+    EXPECT_FALSE(coin.front()->icon().isNull());
+    emit cards->itemActivated(coin.front());
+    ASSERT_EQ(scene->Entities().size(), count + 1);
+    const auto& added = scene->Entities().back();
+    EXPECT_EQ(added.name, "Coin");
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", added.entityId));
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), count);
+
+    // The search box narrows the cards.
+    search->setText(QStringLiteral("coin"));
+    EXPECT_EQ(cards->findItems(QStringLiteral("Coin"), Qt::MatchExactly).size(), 1);
+    EXPECT_LT(cards->count(), static_cast<int>(SagaEditor::SagaKitItems().size()));
+    search->clear();
+
+    // Assets: a double-click copies the art into the project with its credit.
+    sections->setCurrentIndex(1);
+    EXPECT_FALSE(save->isVisibleTo(kit.Widget())) << "assets are copied, not saved";
+    search->setText(QStringLiteral("pearl"));
+    const auto pearl = cards->findItems(QStringLiteral("Pearl"), Qt::MatchExactly);
+    ASSERT_EQ(pearl.size(), 1);
+    emit cards->itemActivated(pearl.front());
+    EXPECT_TRUE(fs::exists(fixture.root / "Content" / "SagaAssets" / "saga.pearl" / "asset.json"))
+        << notice->text().toStdString();
+    EXPECT_TRUE(notice->text().contains(QStringLiteral("CC BY 4.0")));
+    search->clear();
+
+    // My Kit: the selected object is saved and listed in every project.
+    sections->setCurrentIndex(2);
+    EXPECT_FALSE(save->isEnabled()) << "nothing is selected";
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    EXPECT_TRUE(save->isEnabled());
+    save->click();
+    EXPECT_EQ(sections->currentIndex(), 2);
+    EXPECT_EQ(cards->findItems(QStringLiteral("Door"), Qt::MatchExactly).size(), 1);
+    save->click();
+    EXPECT_EQ(cards->findItems(QStringLiteral("Door 2"), Qt::MatchExactly).size(), 1)
+        << "a second save keeps the first";
+
+    kit.OnShutdown();
+    fs::remove_all(backpack);
 }

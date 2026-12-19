@@ -19,6 +19,8 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Authoring/ProjectReadinessView.cpp
         Private/SagaEditor/Authoring/ViewNavigationWorkflowState.cpp
         Private/SagaEditor/Gizmos/TransformGizmo.cpp
+        Private/SagaEditor/Kit/KitItems.cpp
+        Private/SagaEditor/Kit/SagaAssets.cpp
         Private/SagaEditor/InspectorEditing/ComponentEditorRegistry.cpp
         Private/SagaEditor/InspectorEditing/InspectorBinder.cpp
         Private/SagaEditor/Standalone/GameExport.cpp
@@ -92,6 +94,8 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Performance/CollectibleConversionHistory.h
         Public/SagaEditor/PrefabEditing/PrefabOverrideResolver.h
         Public/SagaEditor/SceneEditing/GameplayPieces.h
+        Public/SagaEditor/Kit/KitItems.h
+        Public/SagaEditor/Kit/SagaAssets.h
         Public/SagaEditor/SceneEditing/SceneObjectPresets.h
         Public/SagaEditor/SceneEditing/SceneEditor.h
         Public/SagaEditor/SceneEditing/SceneDocument.h
@@ -143,6 +147,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/SceneDocumentTransactionTests.cpp
         Tests/SceneSelectionIdentityTests.cpp
         Tests/NewBehaviorTests.cpp
+        Tests/SagaAssetsTests.cpp
         Tests/ScriptAnalysisCoordinatorTests.cpp
         Tests/ScriptProjectionSessionTests.cpp
         Tests/ControlledBlockEditControllerTests.cpp

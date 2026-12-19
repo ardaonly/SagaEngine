@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file KitItems.cpp
+/// @brief Kit parts: the built-in ones, the saved ones and adding them.
+
+#include "SagaEditor/Kit/KitItems.h"
+
+#include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/SceneEditing/GameplayPieces.h"
+#include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/SceneObjectPresets.h"
+#include "SagaEditor/Scripting/NewBehavior.h"
+#include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <system_error>
+
+namespace SagaEditor
+{
+namespace
+{
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+
+constexpr const char* kItemFile = "item.json";
+constexpr const char* kScriptFolder = "scripts";
+constexpr const char* kItemExtension = ".sagaitem";
+
+/// What a plain object is for, in the Kit's words.
+std::string PresetDescription(const std::string& id)
+{
+    if (id == "cube") return "A block to build with. It rests on the ground.";
+    if (id == "plane") return "A flat floor.";
+    if (id == "camera") return "What the player sees through.";
+    if (id == "light") return "Sunlight for the whole scene.";
+    return {};
+}
+
+/// A folder name a part can keep on every system: letters, digits,
+/// spaces, - and _; anything else becomes _.
+std::string FolderName(const std::string& name)
+{
+    std::string folder;
+    for (const unsigned char c : name)
+        folder += (std::isalnum(c) || c == ' ' || c == '-' || c == '_' || c >= 0x80)
+            ? static_cast<char>(c) : '_';
+    while (!folder.empty() && (folder.back() == ' ' || folder.back() == '.')) folder.pop_back();
+    return folder;
+}
+
+std::optional<std::string> ReadText(const fs::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return std::nullopt;
+    std::ostringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+bool WriteText(const fs::path& path, const std::string& text)
+{
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+    return static_cast<bool>(file);
+}
+
+std::optional<KitItem> ReadSavedItem(const fs::path& folder, std::string& problem)
+{
+    const auto text = ReadText(folder / kItemFile);
+    if (!text) { problem = folder.filename().string() + ": item.json is missing."; return std::nullopt; }
+    Json json;
+    try { json = Json::parse(*text); }
+    catch (const Json::exception&) { problem = folder.filename().string() + ": item.json is not valid JSON."; return std::nullopt; }
+    if (!json.is_object() || json.value("schemaVersion", 0) != 1 || !json.contains("objects") ||
+        !json["objects"].is_array() || json["objects"].empty())
+    {
+        problem = folder.filename().string() + ": item.json is not a Saga part.";
+        return std::nullopt;
+    }
+    KitItem item;
+    item.section = KitSection::Mine;
+    item.folder = folder;
+    item.key = "mine/" + folder.stem().string();
+    item.displayName = json.value("name", folder.stem().string());
+    item.description = json.value("description", std::string{});
+    for (const auto& object : json["objects"])
+    {
+        if (!object.is_object() || !object.contains("components") || !object["components"].is_array())
+        {
+            problem = folder.filename().string() + ": an object has no components.";
+            return std::nullopt;
+        }
+        KitObject entry{object.value("name", item.displayName), object["components"].dump(), std::nullopt};
+        if (object.contains("parent") && object["parent"].is_number_unsigned())
+            entry.parent = object["parent"].get<std::size_t>();
+        item.objects.push_back(std::move(entry));
+    }
+    if (json.contains("scripts") && json["scripts"].is_array())
+        for (const auto& name : json["scripts"])
+        {
+            if (!name.is_string()) continue;
+            const auto fileName = fs::path(name.get<std::string>()).filename().string();
+            const auto source = ReadText(folder / kScriptFolder / fileName);
+            if (!source)
+            {
+                problem = folder.filename().string() + ": " + fileName + " is missing.";
+                return std::nullopt;
+            }
+            item.scripts.push_back({fileName, *source});
+        }
+    return item;
+}
+} // namespace
+
+std::vector<KitItem> SagaKitItems()
+{
+    std::vector<KitItem> items;
+    for (const auto& piece : BuiltinGameplayPieces())
+    {
+        KitItem item;
+        item.key = "saga/" + piece.id;
+        item.displayName = piece.displayName;
+        item.description = piece.description;
+        item.iconRole = piece.id;
+        item.objects.push_back({piece.displayName, piece.componentsJson, std::nullopt});
+        item.scripts.push_back({piece.scriptFileName, piece.scriptSource});
+        item.steeredWithMove = piece.steeredWithMove;
+        items.push_back(std::move(item));
+    }
+    for (const auto& preset : BuiltinSceneObjectPresets())
+    {
+        if (preset.id == "empty") continue;
+        KitItem item;
+        item.key = "saga/object." + preset.id;
+        item.displayName = preset.displayName;
+        item.description = PresetDescription(preset.id);
+        item.iconRole = preset.id;
+        item.objects.push_back({preset.displayName, preset.componentsJson, std::nullopt});
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+
+fs::path DefaultBackpackFolder()
+{
+#ifdef _WIN32
+    if (const char* local = std::getenv("LOCALAPPDATA"); local && *local)
+        return fs::path(local) / "Saga" / "Backpack";
+#endif
+    if (const char* data = std::getenv("XDG_DATA_HOME"); data && *data)
+        return fs::path(data) / "Saga" / "Backpack";
+    if (const char* home = std::getenv("HOME"); home && *home)
+        return fs::path(home) / ".local" / "share" / "Saga" / "Backpack";
+    return fs::temp_directory_path() / "Saga" / "Backpack";
+}
+
+std::vector<KitItem> LoadBackpack(const fs::path& folder, std::vector<std::string>* problems)
+{
+    std::vector<KitItem> items;
+    std::error_code error;
+    if (!fs::is_directory(folder, error)) return items;
+    for (const auto& entry : fs::directory_iterator(folder, error))
+    {
+        if (!entry.is_directory(error) || entry.path().extension() != kItemExtension) continue;
+        std::string problem;
+        if (auto item = ReadSavedItem(entry.path(), problem)) items.push_back(std::move(*item));
+        else if (problems) problems->push_back(problem);
+    }
+    std::sort(items.begin(), items.end(), [](const KitItem& a, const KitItem& b)
+        { return a.displayName < b.displayName; });
+    return items;
+}
+
+const CSharpSourceDocument* FindBehaviorSource(const EditorDocumentWorkspace& workspace,
+                                               const std::string& behaviorModuleId)
+{
+    if (behaviorModuleId.empty()) return nullptr;
+    const std::string marker = "SagaBehaviorModule(\"" + behaviorModuleId + "\")";
+    for (const auto& script : workspace.Scripts())
+        if (script->Text().find(marker) != std::string::npos) return script.get();
+    for (const auto& script : workspace.Scripts())
+    {
+        const auto ids = BehaviorIdsDeclaredIn(script->Text());
+        if (std::find(ids.begin(), ids.end(), behaviorModuleId) != ids.end()) return script.get();
+    }
+    for (const auto& script : workspace.Scripts())
+        if (BehaviorIdFromClassName(script->Snapshot().canonicalSourcePath.stem().string()) == behaviorModuleId)
+            return script.get();
+    return nullptr;
+}
+
+KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                          const KitItem& item, std::optional<std::string> parent)
+{
+    KitPlacement placement;
+    auto* scene = workspace.ActiveScene();
+    if (!scene) { placement.failure = "Open a scene first."; return placement; }
+    if (item.objects.empty()) { placement.failure = item.displayName + " has no objects."; return placement; }
+    if (parent && !scene->FindEntity(*parent)) parent.reset();
+    for (const auto& script : item.scripts)
+        if (!workspace.CreateOrOpenScript(script.fileName, script.source))
+        {
+            placement.failure = "Couldn't make " + script.fileName +
+                " in the project's script folder, so nothing was added.";
+            return placement;
+        }
+    Json tree = Json::array();
+    for (const auto& object : item.objects)
+    {
+        Json entry = {{"name", object.name}};
+        try { entry["components"] = Json::parse(object.componentsJson); }
+        catch (const Json::exception&) { placement.failure = item.displayName + " is damaged."; return placement; }
+        if (object.parent) entry["parent"] = *object.parent;
+        tree.push_back(std::move(entry));
+    }
+    SceneDocumentTransaction edit(*scene, journal);
+    placement.entityId = edit.CreateEntityTree(parent, tree.dump());
+    if (!placement.entityId)
+    {
+        placement.failure = "Couldn't add " + item.displayName +
+            " here. It may refer to objects this scene does not have.";
+        return placement;
+    }
+    placement.note = item.description.empty() ? item.displayName + " added."
+                                              : item.displayName + ": " + item.description;
+    if (item.steeredWithMove)
+    {
+        const auto& maps = workspace.InputMaps();
+        if (maps.empty())
+            placement.note += " This project has no controls file yet, so it can't be steered.";
+        else if (const auto withMove = InputMapWithMoveAction(maps.front()->Text()))
+        {
+            if (maps.front()->ReplaceText(*withMove))
+                placement.note += " W A S D and the arrow keys were added to the project's controls.";
+        }
+    }
+    return placement;
+}
+
+std::string SaveToBackpack(const EditorDocumentWorkspace& workspace, const std::string& entityId,
+                           const std::string& name, const fs::path& folder)
+{
+    const auto* scene = workspace.ActiveScene();
+    if (!scene || !scene->FindEntity(entityId)) return "Select an object in the scene first.";
+    const auto folderName = FolderName(name);
+    if (folderName.empty()) return "The name needs at least one letter.";
+
+    // The object first, then its children, each after its parent.
+    std::vector<const SceneEntityReadModel*> order{scene->FindEntity(entityId)};
+    std::map<std::string, std::size_t> place{{entityId, 0}};
+    for (std::size_t next = 0; next < order.size(); ++next)
+        for (const auto& entity : scene->Entities())
+            if (entity.parentEntityId == order[next]->entityId && !place.contains(entity.entityId))
+            {
+                place.emplace(entity.entityId, order.size());
+                order.push_back(&entity);
+            }
+
+    Json objects = Json::array();
+    std::map<std::string, const CSharpSourceDocument*> scripts;
+    for (std::size_t index = 0; index < order.size(); ++index)
+    {
+        const auto& entity = *order[index];
+        Json components = Json::array();
+        for (const auto& component : entity.components)
+        {
+            Json value;
+            try { value = Json::parse(component.canonicalProperties); }
+            catch (const Json::exception&) { return entity.name + " has a component Saga can't read."; }
+            if (component.type == "BehaviorAttachment")
+            {
+                // The behavior's name is kept; the object part becomes a
+                // placeholder, so every copy gets its own attachment.
+                auto attachment = value.value("attachmentId", std::string{});
+                const auto own = "attachment://" + entity.entityId + "/";
+                if (attachment.rfind(own, 0) == 0)
+                    value["attachmentId"] = "attachment://{entity}/" + attachment.substr(own.size());
+                const auto module = value.value("behaviorModuleId", std::string{});
+                if (const auto* source = FindBehaviorSource(workspace, module))
+                    scripts.emplace(source->Snapshot().canonicalSourcePath.filename().string(), source);
+            }
+            components.push_back(std::move(value));
+        }
+        Json object = {{"name", entity.name}, {"components", std::move(components)}};
+        if (index > 0) object["parent"] = place.at(*entity.parentEntityId);
+        objects.push_back(std::move(object));
+    }
+
+    Json item = {{"schemaVersion", 1}, {"name", name}, {"description", std::string{}},
+                 {"objects", std::move(objects)}, {"scripts", Json::array()}};
+    for (const auto& [fileName, source] : scripts) item["scripts"].push_back(fileName);
+
+    const auto target = folder / (folderName + kItemExtension);
+    std::error_code error;
+    fs::remove_all(target, error);
+    fs::create_directories(target / kScriptFolder, error);
+    if (error) return "Couldn't make the folder " + target.string() + ".";
+    for (const auto& [fileName, source] : scripts)
+        if (!WriteText(target / kScriptFolder / fileName, source->Text()))
+            return "Couldn't write " + fileName + " into " + target.string() + ".";
+    if (!WriteText(target / kItemFile, item.dump(2) + "\n"))
+        return "Couldn't write " + (target / kItemFile).string() + ".";
+    return {};
+}
+
+} // namespace SagaEditor

@@ -69,6 +69,13 @@ public:
     [[nodiscard]] std::optional<std::string> CreateEntity(
         std::string name, std::optional<std::string> parentEntityId,
         std::string_view componentsJson);
+    /// Adds several objects in one change, such as a ready-made part with
+    /// children. `treeJson` is an array of {"name", "components", "parent"},
+    /// where "parent" is the place of an earlier item, or absent for one
+    /// under `parentEntityId`. "{entity}" in an attachmentId becomes that
+    /// object's new id. Returns the first object's id.
+    [[nodiscard]] std::optional<std::string> CreateEntityTree(
+        std::optional<std::string> parentEntityId, std::string_view treeJson);
     /// Removes the entities and everything parented under them. Fails, and
     /// changes nothing, while another entity still refers to one of them.
     [[nodiscard]] bool DeleteEntities(const std::vector<std::string>& entityIds);

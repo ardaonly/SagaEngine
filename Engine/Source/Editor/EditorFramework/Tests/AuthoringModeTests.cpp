@@ -245,7 +245,10 @@ TEST(AuthoringModeTests, QuickPutsTheObjectCardsInAStripUnderTheScene)
         if (group.area == "bottom_strip")
         {
             strip = true;
-            EXPECT_EQ(group.panels, (std::vector<std::string>{"saga.panel.hierarchy"}));
+            // The Kit is a tab beside the cards, so ready-made parts and
+            // art are one click away without taking room from the scene.
+            EXPECT_EQ(group.panels, (std::vector<std::string>{
+                "saga.panel.hierarchy", "saga.panel.kit"}));
             EXPECT_GT(group.size, 0);
         }
     }
@@ -259,6 +262,19 @@ TEST(AuthoringModeTests, QuickPutsTheObjectCardsInAStripUnderTheScene)
             return group.area == "left" && !group.panels.empty() &&
                 group.panels.front() == "saga.panel.hierarchy";
         })) << service.Modes()[index].id;
+    }
+}
+
+TEST(AuthoringModeTests, EveryModeOpensTheKit)
+{
+    MemoryEditorSettingsStore settings;
+    EditorWorkModeService service;
+    ASSERT_TRUE(service.Init(settings));
+    for (const auto& mode : service.Modes())
+    {
+        EXPECT_EQ(std::count(mode.defaultVisiblePanels.begin(),
+                      mode.defaultVisiblePanels.end(), std::string("saga.panel.kit")), 1)
+            << mode.id;
     }
 }
 

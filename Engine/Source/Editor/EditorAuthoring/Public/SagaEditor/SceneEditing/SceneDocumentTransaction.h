@@ -21,6 +21,9 @@ public:
     /// Each of these is one undoable step. Create and Duplicate return the new id.
     [[nodiscard]] std::optional<std::string> CreateEntity(
         std::string name, std::optional<std::string> parentEntityId, std::string componentsJson);
+    /// Several objects as one step, as SceneDocument::CreateEntityTree.
+    [[nodiscard]] std::optional<std::string> CreateEntityTree(
+        std::optional<std::string> parentEntityId, std::string treeJson);
     [[nodiscard]] bool DeleteEntities(std::vector<std::string> entityIds);
     [[nodiscard]] std::optional<std::string> DuplicateEntity(std::string entityId);
     [[nodiscard]] bool SetParent(std::string entityId, std::optional<std::string> parentEntityId);

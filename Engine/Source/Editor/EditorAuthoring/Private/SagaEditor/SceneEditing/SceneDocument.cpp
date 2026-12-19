@@ -541,6 +541,63 @@ std::optional<std::string> SceneDocument::CreateEntity(
     return id;
 }
 
+std::optional<std::string> SceneDocument::CreateEntityTree(
+    std::optional<std::string> parentEntityId, std::string_view treeJson)
+{
+    if (impl_->root.is_null()) return std::nullopt;
+    if (parentEntityId && !FindEntity(*parentEntityId)) return std::nullopt;
+    Json tree;
+    try { tree = Json::parse(treeJson); }
+    catch (const Json::exception&) { return std::nullopt; }
+    if (!tree.is_array() || tree.empty()) return std::nullopt;
+    auto next = impl_->root;
+    auto takenIds = EntityIds(next);
+    std::set<std::string> takenAttachments;
+    for (const auto& entity : next["entities"])
+        for (const auto& component : entity["components"])
+            if (component.contains("attachmentId"))
+                takenAttachments.insert(component.value("attachmentId", std::string{}));
+    std::vector<std::string> ids;
+    for (std::size_t index = 0; index < tree.size(); ++index)
+    {
+        const auto& item = tree[index];
+        if (!item.is_object() || !item.contains("name") || !item["name"].is_string() ||
+            item["name"].get<std::string>().empty() || !item.contains("components") ||
+            !item["components"].is_array()) return std::nullopt;
+        // An object lists its parent by its place in the tree, before it.
+        std::optional<std::string> parent = parentEntityId;
+        if (item.contains("parent") && !item["parent"].is_null())
+        {
+            if (!item["parent"].is_number_unsigned() || item["parent"].get<std::size_t>() >= index)
+                return std::nullopt;
+            parent = ids[item["parent"].get<std::size_t>()];
+        }
+        const auto name = item["name"].get<std::string>();
+        const auto id = UniqueValue(SlugFromName(name), takenIds);
+        takenIds.insert(id);
+        auto components = item["components"];
+        for (auto& component : components)
+        {
+            if (!component.is_object() || !component.contains("attachmentId") ||
+                !component["attachmentId"].is_string()) continue;
+            auto attachment = component["attachmentId"].get<std::string>();
+            constexpr std::string_view placeholder = "{entity}";
+            if (const auto at = attachment.find(placeholder); at != std::string::npos)
+                attachment.replace(at, placeholder.size(), id);
+            attachment = UniqueValue(attachment, takenAttachments);
+            takenAttachments.insert(attachment);
+            component["attachmentId"] = attachment;
+        }
+        Json entity = {{"entityId", id}, {"name", name}, {"components", std::move(components)}};
+        if (parent) entity["parentEntityId"] = *parent;
+        next["entities"].push_back(std::move(entity));
+        ids.push_back(id);
+    }
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n") || !RefreshReadModel())
+        return std::nullopt;
+    return ids.front();
+}
+
 bool SceneDocument::DeleteEntities(const std::vector<std::string>& entityIds)
 {
     if (entityIds.empty() || impl_->root.is_null()) return false;

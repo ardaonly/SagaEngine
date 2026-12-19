@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file KitPanel.h
+/// @brief The Kit: ready-made parts to drop into the scene (Saga), ready-made
+///        art to copy into the project (Saga Assets) and the creator's own
+///        saved parts (My Kit), as cards with a search box.
+///
+/// Qt-free header. All widget internals live in the Impl (KitPanel.cpp).
+
+#pragma once
+
+#include "SagaEditor/Panels/IPanel.h"
+
+#include <filesystem>
+#include <memory>
+#include <string>
+
+namespace SagaEditor
+{
+
+class EditorDocumentWorkspace;
+class SelectionManager;
+class UndoRedoStack;
+
+class KitPanel final : public IPanel
+{
+public:
+    KitPanel();
+    ~KitPanel() override;
+
+    [[nodiscard]] PanelId GetPanelId() const override;
+    [[nodiscard]] std::string GetTitle() const override;
+    [[nodiscard]] QWidget* Widget() const noexcept override;
+
+    void OnInit() override;
+    void OnShutdown() override;
+
+    /// Parts are added to this workspace's open scene, and assets copied
+    /// into its project folder.
+    void SetDocumentWorkspace(EditorDocumentWorkspace* workspace);
+    /// Each added part is one undoable step in this journal.
+    void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
+    /// The selected object is what "Save to My Kit" saves; an added part
+    /// becomes the selection.
+    void SetSelectionManager(SelectionManager* selection);
+
+    /// Where My Kit keeps saved parts. Defaults to DefaultBackpackFolder().
+    void SetBackpackFolder(const std::filesystem::path& folder);
+    /// Where the Saga Assets catalog is. Defaults to the editor's content
+    /// folder (content/editor/sagaassets).
+    void SetSagaAssetsFolder(const std::filesystem::path& folder);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+};
+
+} // namespace SagaEditor
