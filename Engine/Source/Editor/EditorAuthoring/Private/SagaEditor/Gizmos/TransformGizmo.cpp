@@ -102,11 +102,63 @@ std::uint32_t AxisColor(int axis, bool hot) noexcept
     if (axis == 1) return Rgba(112, 204, 80);
     return Rgba(72, 132, 240);
 }
+
+// Distances are measured before projection, so points far off the active
+// axis cannot attract the drag. Cast first to avoid overflow with large worlds.
+double TargetDistanceSq(const Vec3& world, const GizmoSnapTarget& target) noexcept
+{
+    const double x = double(target.position.x) - world.x;
+    const double y = double(target.position.y) - world.y;
+    const double z = double(target.position.z) - world.z;
+    return x * x + y * y + z * z;
+}
+
+const GizmoSnapCandidate* PickCandidate(const Vec3& world,
+    std::span<const GizmoSnapCandidate> candidates,
+    std::optional<std::uint64_t> previous, float hysteresis) noexcept
+{
+    const double margin = std::isfinite(hysteresis) ? std::clamp(double(hysteresis), 0.0, 1.0) : 0.0;
+    const GizmoSnapCandidate* best = nullptr;
+    const GizmoSnapCandidate* held = nullptr;
+    double bestSq = 0.0;
+    double heldSq = 0.0;
+    for (const auto& candidate : candidates)
+    {
+        const auto& target = candidate.target;
+        if (!target.position.IsFinite() || !ValidStep(target.radius)) continue;
+        const double distanceSq = TargetDistanceSq(world, target);
+        const double radius = target.radius;
+        if (previous && *previous == candidate.id && margin > 0.0)
+        {
+            const double release = radius * (1.0 + margin);
+            if (distanceSq <= release * release)
+            {
+                held = &candidate;
+                heldSq = distanceSq;
+            }
+        }
+        if (distanceSq > radius * radius) continue;
+        if (!best || distanceSq < bestSq || (distanceSq == bestSq && candidate.id < best->id))
+        {
+            best = &candidate;
+            bestSq = distanceSq;
+        }
+    }
+
+    // A challenger must improve on the held distance by more than the margin.
+    if (held && (!best || best == held ||
+        std::sqrt(heldSq) - std::sqrt(bestSq) <= margin * held->target.radius))
+        return held;
+    return best;
+}
 }
 
 std::optional<Vec3> TransformGizmoSnap::SnapTranslation(
-    Vec3 start, Vec3 delta, std::array<bool, 3> movable) const noexcept
+    Vec3 start, Vec3 delta, std::array<bool, 3> movable,
+    std::span<const GizmoSnapCandidate> candidates, std::optional<std::uint64_t>* activeId) const noexcept
 {
+    const auto previous = activeId ? *activeId : std::optional<std::uint64_t>{};
+    if (activeId) activeId->reset();
     if (!start.IsFinite() || !delta.IsFinite()) return std::nullopt;
     for (int i = 0; i < 3; ++i)
         if (!movable[i]) delta[i] = 0.0f;
@@ -115,24 +167,26 @@ std::optional<Vec3> TransformGizmoSnap::SnapTranslation(
     if (!world.IsFinite()) return std::nullopt;
     if (!enabled) return world;
 
-    if (translationTarget)
+    const auto* winner = PickCandidate(world, candidates, previous, hysteresis);
+    const GizmoSnapTarget* target = nullptr;
+    if (winner)
     {
-        const auto& target = *translationTarget;
-        if (target.position.IsFinite() && std::isfinite(target.radius) && target.radius > 0.0f)
-        {
-            // Test in 3D before projecting the target onto the active handle.
-            // A distant point on a locked axis must not attract this drag.
-            const double x = double(target.position.x) - world.x;
-            const double y = double(target.position.y) - world.y;
-            const double z = double(target.position.z) - world.z;
-            if (x * x + y * y + z * z <= double(target.radius) * target.radius)
-            {
-                Vec3 projected = target.position;
-                for (int i = 0; i < 3; ++i)
-                    if (!movable[i]) projected[i] = start[i];
-                return projected;
-            }
-        }
+        target = &winner->target;
+        if (activeId) *activeId = winner->id;
+    }
+    else if (translationTarget && translationTarget->position.IsFinite() &&
+             ValidStep(translationTarget->radius) &&
+             TargetDistanceSq(world, *translationTarget) <=
+                 double(translationTarget->radius) * translationTarget->radius)
+    {
+        target = &*translationTarget;
+    }
+    if (target)
+    {
+        Vec3 projected = target->position;
+        for (int i = 0; i < 3; ++i)
+            if (!movable[i]) projected[i] = start[i];
+        return projected;
     }
 
     if (!ValidStep(translateStep)) return world;
@@ -207,6 +261,7 @@ bool TransformGizmo::BeginDrag(const ViewportRay& ray, const SagaEngine::Math::A
                                const SceneTransformReadModel& local,
                                const GizmoHitConfig& config) noexcept
 {
+    m_snapId.reset();
     m_parentWorld = parentWorld;
     m_startLocal = local;
     m_startWorld = parentWorld.CombineWith(ToTransform(local));
@@ -221,6 +276,26 @@ bool TransformGizmo::BeginDrag(const ViewportRay& ray, const SagaEngine::Math::A
 
 std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
     const ViewportRay& ray, const TransformGizmoSnap& snap) const noexcept
+{
+    return UpdateDragImpl(ray, snap, {}, nullptr);
+}
+
+std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
+    const ViewportRay& ray, const TransformGizmoSnap& snap,
+    std::span<const GizmoSnapCandidate> candidates) noexcept
+{
+    auto id = m_snapId;
+    const auto result = UpdateDragImpl(ray, snap, candidates, &id);
+    if (result && (m_mode == GizmoMode::Translate || m_mode == GizmoMode::Universal))
+        m_snapId = id;
+    else
+        m_snapId.reset();
+    return result;
+}
+
+std::optional<SceneTransformReadModel> TransformGizmo::UpdateDragImpl(
+    const ViewportRay& ray, const TransformGizmoSnap& snap,
+    std::span<const GizmoSnapCandidate> candidates, std::optional<std::uint64_t>* activeId) const noexcept
 {
     if (!IsDragging()) return std::nullopt;
     const auto point = DragPoint(ray);
@@ -281,7 +356,7 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
     std::array<bool, 3> movable{};
     for (int i = 0; i < 3; ++i)
         movable[i] = i == axis || (normal >= 0 && i != normal);
-    const auto world = snap.SnapTranslation(origin, *point - m_grab, movable);
+    const auto world = snap.SnapTranslation(origin, *point - m_grab, movable, candidates, activeId);
     if (!world) return std::nullopt;
     const auto inverse = m_parentWorld.TryInverse();
     if (!inverse) return {};
@@ -291,7 +366,11 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
     return result;
 }
 
-void TransformGizmo::EndDrag() noexcept { m_handle = GizmoHandle::None; }
+void TransformGizmo::EndDrag() noexcept
+{
+    m_snapId.reset();
+    m_handle = GizmoHandle::None;
+}
 bool TransformGizmo::IsDragging() const noexcept { return m_handle != GizmoHandle::None; }
 GizmoHandle TransformGizmo::ActiveHandle() const noexcept { return m_handle; }
 

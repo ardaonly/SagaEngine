@@ -187,6 +187,157 @@ TEST(TransformGizmoTests, ScaleSnapPreservesTheSignNearZero)
     EXPECT_NEAR(moved->scale[0], -0.001, 1.e-7);
 }
 
+namespace
+{
+using Candidate = SagaEditor::GizmoSnapCandidate;
+
+Candidate Point(std::uint64_t id, float x, float radius = 1.f)
+{
+    return {id, {{x, 0.f, 0.f}, radius}};
+}
+
+SagaEditor::TransformGizmoSnap MagneticSnap()
+{
+    SagaEditor::TransformGizmoSnap snap;
+    snap.enabled = true;
+    snap.translateStep = 0.f;
+    snap.hysteresis = 0.25f;
+    return snap;
+}
+
+constexpr std::array<bool, 3> kMoveX{true, false, false};
+}
+
+TEST(TransformGizmoTests, CandidateDistanceWinsAndEqualDistancesUseStableIds)
+{
+    auto snap = MagneticSnap();
+    std::optional<std::uint64_t> id;
+    const Candidate first[] = {Point(9, -0.5f), Point(0, 0.5f)};
+    const Candidate reversed[] = {first[1], first[0]};
+    const auto a = snap.SnapTranslation({}, {}, kMoveX, first, &id);
+    ASSERT_TRUE(a);
+    EXPECT_FLOAT_EQ(a->x, 0.5f);
+    EXPECT_EQ(id, 0u);
+    id.reset();
+    const auto b = snap.SnapTranslation({}, {}, kMoveX, reversed, &id);
+    ASSERT_TRUE(b);
+    EXPECT_FLOAT_EQ(b->x, 0.5f);
+    EXPECT_EQ(id, 0u);
+    snap.hysteresis = 0.f;
+    const auto closer = snap.SnapTranslation({}, {-0.01f, 0, 0}, kMoveX, reversed, &id);
+    ASSERT_TRUE(closer);
+    EXPECT_FLOAT_EQ(closer->x, -0.5f);
+    EXPECT_EQ(id, 9u);
+}
+
+TEST(TransformGizmoTests, HysteresisSuppressesJitterAndAllowsDeliberateSwitches)
+{
+    const auto snap = MagneticSnap();
+    std::optional<std::uint64_t> id;
+    const Candidate a[] = {Point(8, 0), Point(1, 1)};
+    const Candidate b[] = {a[1], a[0]};
+    ASSERT_TRUE(snap.SnapTranslation({}, {0.3f, 0, 0}, kMoveX, a, &id));
+    EXPECT_EQ(id, 8u);
+    for (float x : {0.51f, 0.49f, 0.55f, 0.625f})
+    {
+        const auto position = snap.SnapTranslation({}, {x, 0, 0}, kMoveX, b, &id);
+        ASSERT_TRUE(position);
+        EXPECT_FLOAT_EQ(position->x, 0.f);
+        EXPECT_EQ(id, 8u);
+    }
+    ASSERT_TRUE(snap.SnapTranslation({}, {0.7f, 0, 0}, kMoveX, a, &id));
+    EXPECT_EQ(id, 1u);
+}
+
+TEST(TransformGizmoTests, ExtendedRadiusOnlyAppliesAfterAcquisition)
+{
+    const auto snap = MagneticSnap();
+    std::optional<std::uint64_t> id;
+    const Candidate points[] = {Point(3, 0)};
+    ASSERT_TRUE(snap.SnapTranslation({}, {1.125f, 0, 0}, kMoveX, points, &id));
+    EXPECT_FALSE(id);
+    ASSERT_TRUE(snap.SnapTranslation({}, {1, 0, 0}, kMoveX, points, &id));
+    EXPECT_EQ(id, 3u);
+    const auto held = snap.SnapTranslation({}, {1.25f, 0, 0}, kMoveX, points, &id);
+    ASSERT_TRUE(held);
+    EXPECT_FLOAT_EQ(held->x, 0.f);
+    const auto freeMove = snap.SnapTranslation({}, {1.26f, 0, 0}, kMoveX, points, &id);
+    ASSERT_TRUE(freeMove);
+    EXPECT_FLOAT_EQ(freeMove->x, 1.26f);
+    EXPECT_FALSE(id);
+}
+
+TEST(TransformGizmoTests, MissingCandidateFallsBackToLegacyTargetThenGrid)
+{
+    auto snap = MagneticSnap();
+    snap.translateStep = 0.5f;
+    snap.translationTarget = SagaEditor::GizmoSnapTarget{{0.375f, 0, 0}, 1.f};
+    std::optional<std::uint64_t> id;
+    const Candidate points[] = {Point(4, 0.25f)};
+    const Vec3 delta{0.4f, 0, 0};
+    const auto first = snap.SnapTranslation({}, delta, kMoveX, points, &id);
+    ASSERT_TRUE(first);
+    EXPECT_FLOAT_EQ(first->x, 0.25f);
+    EXPECT_EQ(id, 4u);
+    const auto single = snap.SnapTranslation({}, delta, kMoveX, {}, &id);
+    ASSERT_TRUE(single);
+    EXPECT_FLOAT_EQ(single->x, 0.375f);
+    EXPECT_FALSE(id);
+    snap.translationTarget.reset();
+    const auto grid = snap.SnapTranslation({}, delta, kMoveX, {}, &id);
+    ASSERT_TRUE(grid);
+    EXPECT_FLOAT_EQ(grid->x, 0.5f);
+}
+
+TEST(TransformGizmoTests, InvalidTargetsAreIgnoredAndLockedAxesStayFixed)
+{
+    const auto snap = MagneticSnap();
+    const float inf = std::numeric_limits<float>::infinity();
+    const Candidate points[] = {Point(1, 0, inf), Point(2, inf), Point(3, 0, -1),
+                                {4, {{0, 5, 0}, 1}}, {5, {{0.25f, 0.125f, 0}, 1}}};
+    std::optional<std::uint64_t> id = 1;
+    const auto result = snap.SnapTranslation({}, {0, 5, 0}, kMoveX, points, &id);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(id, 5u);
+    EXPECT_FLOAT_EQ(result->x, 0.25f);
+    EXPECT_FLOAT_EQ(result->y, 0.f);
+    EXPECT_FALSE(snap.SnapTranslation({}, {inf, 0, 0}, kMoveX, points, &id));
+    EXPECT_FALSE(id);
+}
+
+TEST(TransformGizmoTests, DragTracksCurrentPositionAndClearsOnDisableOrEnd)
+{
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    SagaEditor::TransformGizmo gizmo;
+    const auto start = RayAt(camera, {grab, 0, 0});
+    ASSERT_TRUE(gizmo.BeginDrag(start, Transform{}, Identity(), config));
+    ASSERT_EQ(gizmo.ActiveHandle(), GizmoHandle::AxisX);
+    const auto ray = RayAt(camera, {grab + 0.4f, 0, 0});
+    auto snap = MagneticSnap();
+    Candidate points[] = {Point(17, 0.25f)};
+    ASSERT_TRUE(gizmo.UpdateDrag(ray, snap, points));
+    EXPECT_EQ(gizmo.ActiveSnapId(), 17u);
+    points[0] = Point(17, 0.5f);
+    const auto moved = gizmo.UpdateDrag(ray, snap, points);
+    ASSERT_TRUE(moved);
+    EXPECT_NEAR(moved->position[0], 0.5, 1.e-5);
+    snap.enabled = false;
+    ASSERT_TRUE(gizmo.UpdateDrag(ray, snap, points));
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+    snap.enabled = true;
+    ASSERT_TRUE(gizmo.UpdateDrag(ray, snap, points));
+    ASSERT_TRUE(gizmo.ActiveSnapId());
+    ASSERT_TRUE(gizmo.UpdateDrag(ray, snap));
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+    ASSERT_TRUE(gizmo.UpdateDrag(ray, snap, points));
+    gizmo.EndDrag();
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+    ASSERT_TRUE(gizmo.BeginDrag(start, Transform{}, Identity(), config));
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+}
+
 TEST(TransformGizmoTests, MovingAChildWritesItsLocalPosition)
 {
     const auto camera = Camera();

@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace SagaEditor
@@ -34,6 +35,14 @@ struct GizmoSnapTarget
     float radius = 0.0f;
 };
 
+/// A feature supplied by scene picking. IDs must be unique per query and
+/// stable across one drag, including when the candidate order changes.
+struct GizmoSnapCandidate
+{
+    std::uint64_t id{};
+    GizmoSnapTarget target{};
+};
+
 /// Step sizes used while snapping is on.
 struct TransformGizmoSnap
 {
@@ -44,13 +53,20 @@ struct TransformGizmoSnap
     GizmoTranslationSnap translationMode = GizmoTranslationSnap::WorldGrid;
     SagaEngine::Math::Vec3 gridOrigin{};
     std::optional<GizmoSnapTarget> translationTarget{};
+    /// Extra capture distance as a fraction of the held radius, clamped
+    /// to [0, 1]. Zero always selects the nearest in-range candidate.
+    float hysteresis = 0.2f;
 
     /// Use the total world delta since drag start, never the previous preview.
     /// Locked coordinates stay at start. An in-range target wins over the grid
     /// on movable axes only. A non-positive step allows target-only snapping.
+    /// Candidates precede translationTarget and the grid. Pass one optional
+    /// ID per drag for hysteresis. Reset it when starting a different drag.
     [[nodiscard]] std::optional<SagaEngine::Math::Vec3> SnapTranslation(
         SagaEngine::Math::Vec3 start, SagaEngine::Math::Vec3 delta,
-        std::array<bool, 3> movable = {true, true, true}) const noexcept;
+        std::array<bool, 3> movable = {true, true, true},
+        std::span<const GizmoSnapCandidate> candidates = {},
+        std::optional<std::uint64_t>* activeId = nullptr) const noexcept;
 };
 
 /// A coloured line in viewport pixels, top-left origin. The colour is packed
@@ -90,6 +106,12 @@ public:
     /// The entity's local transform for the current mouse ray.
     [[nodiscard]] std::optional<SceneTransformReadModel> UpdateDrag(
         const ViewportRay& ray, const TransformGizmoSnap& snap) const noexcept;
+    /// A mutable gizmo remembers only the active ID, never the candidate span.
+    /// Include the held feature out to radius * (1 + hysteresis) if still visible.
+    [[nodiscard]] std::optional<SceneTransformReadModel> UpdateDrag(
+        const ViewportRay& ray, const TransformGizmoSnap& snap,
+        std::span<const GizmoSnapCandidate> candidates = {}) noexcept;
+    [[nodiscard]] std::optional<std::uint64_t> ActiveSnapId() const noexcept { return m_snapId; }
     void EndDrag() noexcept;
     [[nodiscard]] bool IsDragging() const noexcept;
     [[nodiscard]] GizmoHandle ActiveHandle() const noexcept;
@@ -105,6 +127,11 @@ public:
 private:
     [[nodiscard]] std::optional<SagaEngine::Math::Vec3> DragPoint(
         const ViewportRay& ray) const noexcept;
+    [[nodiscard]] std::optional<SceneTransformReadModel> UpdateDragImpl(
+        const ViewportRay& ray, const TransformGizmoSnap& snap,
+        std::span<const GizmoSnapCandidate> candidates,
+        std::optional<std::uint64_t>* activeId) const noexcept;
+    std::optional<std::uint64_t> m_snapId{};
 
     GizmoMode m_mode = GizmoMode::Translate;
     GizmoHandle m_handle = GizmoHandle::None;
