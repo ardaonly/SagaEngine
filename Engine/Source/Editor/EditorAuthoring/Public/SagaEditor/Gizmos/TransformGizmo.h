@@ -43,6 +43,8 @@ struct GizmoSnapCandidate
     GizmoSnapTarget target{};
 };
 
+enum class GizmoEdgeMode : std::uint8_t { Nearest, Midpoint };
+
 /// Non-owning view of the indexed triangle list used for a viewport pick.
 /// Keep the original vertex and triangle order, not the BVH traversal order.
 /// Assign a unique 32-bit token per mesh instance for the duration of a drag.
@@ -57,6 +59,13 @@ struct GizmoVertexSource
     /// Only the three corners of this visible hit, in world units.
     [[nodiscard]] std::optional<std::array<GizmoSnapCandidate, 3>> Candidates(
         const MeshSurfaceHit& hit, float radius) const noexcept;
+
+    /// Edges of the picked triangle, including internal triangulation edges.
+    /// IDs pack the ordered pair of vertex indices and are local to this instance.
+    /// A collapsed edge is disabled with a zero radius.
+    [[nodiscard]] std::optional<std::array<GizmoSnapCandidate, 3>> EdgeCandidates(
+        const MeshSurfaceHit& hit, float radius, SagaEngine::Math::Vec3 pivot,
+        GizmoEdgeMode mode) const noexcept;
 };
 
 /// Step sizes used while snapping is on.
@@ -133,6 +142,16 @@ public:
         const ViewportRay& ray, const TransformGizmoSnap& snap,
         const GizmoVertexSource& source, const std::optional<MeshSurfaceHit>& hit,
         float radius) noexcept;
+    /// Radius is measured in world space from the constrained, unsnapped pivot.
+    [[nodiscard]] std::optional<SceneTransformReadModel> UpdateEdgeDrag(
+        const ViewportRay& ray, const TransformGizmoSnap& snap,
+        const GizmoVertexSource& source, const std::optional<MeshSurfaceHit>& hit,
+        float radius, GizmoEdgeMode mode = GizmoEdgeMode::Nearest) noexcept;
+    /// For edge drags, interpret ActiveSnapId within this instance only.
+    [[nodiscard]] std::optional<std::uint32_t> ActiveEdgeInstance() const noexcept
+    {
+        return m_edgeInstance;
+    }
     [[nodiscard]] std::optional<std::uint64_t> ActiveSnapId() const noexcept { return m_snapId; }
     void EndDrag() noexcept;
     [[nodiscard]] bool IsDragging() const noexcept;
@@ -153,6 +172,12 @@ private:
         const ViewportRay& ray, const TransformGizmoSnap& snap,
         std::span<const GizmoSnapCandidate> candidates,
         std::optional<std::uint64_t>* activeId) const noexcept;
+    [[nodiscard]] std::optional<SceneTransformReadModel> TranslateDrag(
+        SagaEngine::Math::Vec3 delta, const TransformGizmoSnap& snap,
+        std::span<const GizmoSnapCandidate> candidates,
+        std::optional<std::uint64_t>* activeId) const noexcept;
+    std::optional<std::uint32_t> m_edgeInstance{};
+    GizmoEdgeMode m_edgeMode = GizmoEdgeMode::Nearest;
     std::optional<std::uint64_t> m_snapId{};
 
     GizmoMode m_mode = GizmoMode::Translate;

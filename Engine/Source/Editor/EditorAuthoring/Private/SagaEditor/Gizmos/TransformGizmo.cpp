@@ -151,6 +151,23 @@ const GizmoSnapCandidate* PickCandidate(const Vec3& world,
         return held;
     return best;
 }
+
+std::array<bool, 3> MovableAxes(GizmoHandle handle) noexcept
+{
+    const int axis = HandleAxis(handle);
+    const int normal = PlaneNormalAxis(handle);
+    std::array<bool, 3> movable{};
+    for (int i = 0; i < 3; ++i)
+        movable[i] = i == axis || (normal >= 0 && i != normal);
+    return movable;
+}
+
+Vec3 ConstrainDelta(Vec3 delta, const std::array<bool, 3>& movable) noexcept
+{
+    for (int i = 0; i < 3; ++i)
+        if (!movable[i]) delta[i] = 0.0f;
+    return delta;
+}
 }
 
 std::optional<std::array<GizmoSnapCandidate, 3>> GizmoVertexSource::Candidates(
@@ -175,6 +192,51 @@ std::optional<std::array<GizmoSnapCandidate, 3>> GizmoVertexSource::Candidates(
     return result;
 }
 
+std::optional<std::array<GizmoSnapCandidate, 3>> GizmoVertexSource::EdgeCandidates(
+    const MeshSurfaceHit& hit, float radius, Vec3 pivot, GizmoEdgeMode mode) const noexcept
+{
+    if (!pivot.IsFinite()) return std::nullopt;
+    const auto corners = Candidates(hit, radius);
+    if (!corners) return std::nullopt;
+
+    std::array<GizmoSnapCandidate, 3> edges{};
+    bool any = false;
+    for (std::size_t i = 0; i < edges.size(); ++i)
+    {
+        const auto& left = (*corners)[i];
+        const auto& right = (*corners)[(i + 1) % edges.size()];
+        // Canonical order keeps the ID and the arithmetic stable across faces.
+        const auto& first = left.id < right.id ? left : right;
+        const auto& last = left.id < right.id ? right : left;
+        const auto& a = first.target.position;
+        const auto& b = last.target.position;
+        // Project in world space. Subtract in double before squaring so even
+        // opposite finite float endpoints cannot overflow the denominator.
+        const double x = double(b.x) - a.x;
+        const double y = double(b.y) - a.y;
+        const double z = double(b.z) - a.z;
+        const double lengthSq = x * x + y * y + z * z;
+        if (lengthSq == 0.0) continue;
+        double t = 0.5;
+        if (mode == GizmoEdgeMode::Nearest)
+        {
+            const double dot = (double(pivot.x) - a.x) * x + (double(pivot.y) - a.y) * y +
+                               (double(pivot.z) - a.z) * z;
+            t = std::clamp(dot / lengthSq, 0.0, 1.0);
+        }
+        const auto mix = [t](float u, float v)
+        {
+            return static_cast<float>(std::lerp(double(u), double(v), t));
+        };
+        const Vec3 point{mix(a.x, b.x), mix(a.y, b.y), mix(a.z, b.z)};
+        const auto key = (first.id << 32) | static_cast<std::uint32_t>(last.id);
+        edges[i] = {key, {point, radius}};
+        any = true;
+    }
+    if (!any) return std::nullopt;
+    return edges;
+}
+
 std::optional<Vec3> TransformGizmoSnap::SnapTranslation(
     Vec3 start, Vec3 delta, std::array<bool, 3> movable,
     std::span<const GizmoSnapCandidate> candidates, std::optional<std::uint64_t>* activeId) const noexcept
@@ -182,8 +244,7 @@ std::optional<Vec3> TransformGizmoSnap::SnapTranslation(
     const auto previous = activeId ? *activeId : std::optional<std::uint64_t>{};
     if (activeId) activeId->reset();
     if (!start.IsFinite() || !delta.IsFinite()) return std::nullopt;
-    for (int i = 0; i < 3; ++i)
-        if (!movable[i]) delta[i] = 0.0f;
+    delta = ConstrainDelta(delta, movable);
 
     Vec3 world = start + delta;
     if (!world.IsFinite()) return std::nullopt;
@@ -283,6 +344,7 @@ bool TransformGizmo::BeginDrag(const ViewportRay& ray, const SagaEngine::Math::A
                                const SceneTransformReadModel& local,
                                const GizmoHitConfig& config) noexcept
 {
+    m_edgeInstance.reset();
     m_snapId.reset();
     m_parentWorld = parentWorld;
     m_startLocal = local;
@@ -306,6 +368,11 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
     const ViewportRay& ray, const TransformGizmoSnap& snap,
     std::span<const GizmoSnapCandidate> candidates) noexcept
 {
+    if (m_edgeInstance)
+    {
+        m_edgeInstance.reset();
+        m_snapId.reset();
+    }
     auto id = m_snapId;
     const auto result = UpdateDragImpl(ray, snap, candidates, &id);
     if (result && (m_mode == GizmoMode::Translate || m_mode == GizmoMode::Universal))
@@ -327,6 +394,37 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateVertexDrag(
             return UpdateDrag(ray, snap, *vertices);
     }
     return UpdateDrag(ray, snap, {});
+}
+
+std::optional<SceneTransformReadModel> TransformGizmo::UpdateEdgeDrag(
+    const ViewportRay& ray, const TransformGizmoSnap& snap,
+    const GizmoVertexSource& source, const std::optional<MeshSurfaceHit>& hit,
+    float radius, GizmoEdgeMode mode) noexcept
+{
+    if (!hit || !snap.enabled || !IsDragging() ||
+        (m_mode != GizmoMode::Translate && m_mode != GizmoMode::Universal))
+        return UpdateDrag(ray, snap, {});
+
+    // A vertex, another mesh or a different mode must not inherit this latch.
+    auto id = m_edgeInstance == source.instance && m_edgeMode == mode
+        ? m_snapId : std::optional<std::uint64_t>{};
+    m_snapId.reset();
+    m_edgeInstance.reset();
+    const auto point = DragPoint(ray);
+    if (!point) return std::nullopt;
+    const auto delta = *point - m_grab;
+    const auto pivot = m_startWorld.position + ConstrainDelta(delta, MovableAxes(m_handle));
+    const auto edges = source.EdgeCandidates(*hit, radius, pivot, mode);
+    if (!edges) return TranslateDrag(delta, snap, {}, nullptr);
+
+    const auto result = TranslateDrag(delta, snap, *edges, &id);
+    if (result && id)
+    {
+        m_snapId = id;
+        m_edgeInstance = source.instance;
+        m_edgeMode = mode;
+    }
+    return result;
 }
 
 std::optional<SceneTransformReadModel> TransformGizmo::UpdateDragImpl(
@@ -387,12 +485,15 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDragImpl(
         return result;
     }
 
-    const int axis = HandleAxis(m_handle);
-    const int normal = PlaneNormalAxis(m_handle);
-    std::array<bool, 3> movable{};
-    for (int i = 0; i < 3; ++i)
-        movable[i] = i == axis || (normal >= 0 && i != normal);
-    const auto world = snap.SnapTranslation(origin, *point - m_grab, movable, candidates, activeId);
+    return TranslateDrag(*point - m_grab, snap, candidates, activeId);
+}
+
+std::optional<SceneTransformReadModel> TransformGizmo::TranslateDrag(
+    Vec3 delta, const TransformGizmoSnap& snap, std::span<const GizmoSnapCandidate> candidates,
+    std::optional<std::uint64_t>* activeId) const noexcept
+{
+    const auto world = snap.SnapTranslation(m_startWorld.position, delta, MovableAxes(m_handle),
+                                            candidates, activeId);
     if (!world) return std::nullopt;
     const auto inverse = m_parentWorld.TryInverse();
     if (!inverse) return {};
@@ -404,6 +505,7 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDragImpl(
 
 void TransformGizmo::EndDrag() noexcept
 {
+    m_edgeInstance.reset();
     m_snapId.reset();
     m_handle = GizmoHandle::None;
 }

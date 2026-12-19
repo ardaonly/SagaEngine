@@ -505,6 +505,152 @@ TEST(TransformGizmoTests, MeshHitResolvesOriginalIndicesAfterBvhPartitioning)
     }
 }
 
+namespace
+{
+using SagaEditor::GizmoEdgeMode;
+using SagaEditor::GizmoVertexSource;
+using SagaEditor::MeshSurfaceHit;
+}
+
+TEST(TransformGizmoTests, NearestEdgePointClampsAtBothEndsAndMidpointStaysFixed)
+{
+    const GizmoVertexSource source{kCorners, kFaces, Transform{}, kInstance};
+    const MeshSurfaceHit hit{};
+    for (float x : {-1.f, 0.375f, 3.f})
+    {
+        const Vec3 pivot{x, 0.125f, 0};
+        const auto nearest = source.EdgeCandidates(hit, 1.f, pivot, GizmoEdgeMode::Nearest);
+        const auto middle = source.EdgeCandidates(hit, 1.f, pivot, GizmoEdgeMode::Midpoint);
+        ASSERT_TRUE(nearest);
+        ASSERT_TRUE(middle);
+        const float expected = x < 0.f ? 0.f : (x > 2.f ? 2.f : x);
+        EXPECT_FLOAT_EQ((*nearest)[0].target.position.x, expected);
+        EXPECT_FLOAT_EQ((*nearest)[0].target.position.y, 0.f);
+        EXPECT_FLOAT_EQ((*middle)[0].target.position.x, 1.f);
+        EXPECT_EQ((*middle)[0].id, (*nearest)[0].id);
+    }
+}
+
+TEST(TransformGizmoTests, OppositeWindingsAgreeOnSharedEdgeAndRetainIt)
+{
+    const GizmoVertexSource source{kCorners, kFaces, Transform{}, kInstance};
+    MeshSurfaceHit left{}, right{};
+    right.triangleIndex = 1;
+    const auto a = source.EdgeCandidates(left, 0.25f, {1, 1, 0}, GizmoEdgeMode::Nearest);
+    const auto b = source.EdgeCandidates(right, 0.25f, {1.2f, 1.2f, 0}, GizmoEdgeMode::Nearest);
+    ASSERT_TRUE(a);
+    ASSERT_TRUE(b);
+    EXPECT_EQ((*a)[1].id, (*b)[0].id);
+    EXPECT_NE((*a)[0].id, (*b)[0].id);
+    auto snap = MagneticSnap();
+    std::optional<std::uint64_t> id;
+    constexpr std::array<bool, 3> xy{true, true, false};
+    ASSERT_TRUE(snap.SnapTranslation({}, {1, 1, 0}, xy, *a, &id));
+    ASSERT_EQ(id, (*a)[1].id);
+    const auto held = snap.SnapTranslation({}, {1.2f, 1.2f, 0}, xy, *b, &id);
+    ASSERT_TRUE(held);
+    EXPECT_EQ(id, (*a)[1].id);
+    EXPECT_NEAR(held->x, 1.f, 1.e-6f);
+    EXPECT_NEAR(held->y, 1.f, 1.e-6f);
+}
+
+TEST(TransformGizmoTests, EdgeProjectionUsesWorldMetricAndPreservesLockedAxes)
+{
+    Transform world;
+    world.position = {10, 0, 0};
+    world.scale = {-2, 1, 1};
+    const GizmoVertexSource source{kCorners, kFaces, world, kInstance};
+    // The diagonal runs from (6,0) to (10,2). Projection of (8,0) is (7.6,0.8).
+    const auto points = source.EdgeCandidates({}, 1.f, {8, 0, 0}, GizmoEdgeMode::Nearest);
+    ASSERT_TRUE(points);
+    const auto& diagonal = (*points)[1];
+    EXPECT_NEAR(diagonal.target.position.x, 7.6f, 1.e-5f);
+    EXPECT_NEAR(diagonal.target.position.y, 0.8f, 1.e-5f);
+    const auto result = MagneticSnap().SnapTranslation({}, {8, 0, 0}, kMoveX, {&diagonal, 1});
+    ASSERT_TRUE(result);
+    EXPECT_NEAR(result->x, 7.6f, 1.e-5f);
+    EXPECT_FLOAT_EQ(result->y, 0.f);
+}
+
+TEST(TransformGizmoTests, CollapsedEdgesAndInvalidInputsAreNotTargets)
+{
+    auto vertices = kCorners;
+    const GizmoVertexSource source{vertices, kFaces, Transform{}, kInstance};
+    const auto mode = GizmoEdgeMode::Nearest;
+    MeshSurfaceHit hit{};
+    EXPECT_FALSE(source.EdgeCandidates(hit, 0.f, {}, mode));
+    EXPECT_FALSE(source.EdgeCandidates(hit, 1.f, {0, std::numeric_limits<float>::infinity(), 0}, mode));
+    hit.triangleIndex = 2;
+    EXPECT_FALSE(source.EdgeCandidates(hit, 1.f, {}, mode));
+    hit.triangleIndex = 0;
+    vertices[1] = vertices[0];
+    const auto edges = source.EdgeCandidates(hit, 1.f, {}, mode);
+    ASSERT_TRUE(edges);
+    EXPECT_FLOAT_EQ((*edges)[0].target.radius, 0.f);
+    EXPECT_FLOAT_EQ((*edges)[1].target.radius, 1.f);
+    vertices[2] = vertices[0];
+    EXPECT_FALSE(source.EdgeCandidates(hit, 1.f, {}, mode));
+}
+
+TEST(TransformGizmoTests, EdgeProjectionAvoidsFloatOverflowAcrossVeryLongSegments)
+{
+    const float huge = 2.e38f;
+    const Vec3 positions[] = {{-huge, 0, 0}, {huge, 0, 0}, {0, 2, 0}};
+    const std::uint32_t indices[] = {0, 1, 2};
+    const GizmoVertexSource source{positions, indices, Transform{}, kInstance};
+    const auto edges = source.EdgeCandidates({}, 1.f, {}, GizmoEdgeMode::Nearest);
+    ASSERT_TRUE(edges);
+    EXPECT_FLOAT_EQ((*edges)[0].target.position.x, 0.f);
+    for (const auto& edge : *edges) EXPECT_TRUE(edge.target.position.IsFinite());
+}
+
+TEST(TransformGizmoTests, EdgeDragScopesTheLatchToInstanceModeAndLifetime)
+{
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    SagaEditor::TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), Transform{}, Identity(), config));
+    ASSERT_EQ(gizmo.ActiveHandle(), GizmoHandle::AxisX);
+    GizmoVertexSource source{kCorners, kFaces, Transform{}, 0u};
+    const auto snap = MagneticSnap();
+    const auto middle = GizmoEdgeMode::Midpoint;
+    const auto ray = [&](float x) { return RayAt(camera, {grab + x, 0, 0}); };
+    const MeshSurfaceHit hit{};
+    const auto move = [&](float x)
+    {
+        return gizmo.UpdateEdgeDrag(ray(x), snap, source, hit, 0.25f, middle);
+    };
+    const auto first = move(0.9f);
+    ASSERT_TRUE(first);
+    EXPECT_NEAR(first->position[0], 1.0, 1.e-5);
+    EXPECT_EQ(gizmo.ActiveEdgeInstance(), 0u);
+    const auto held = move(1.28f);
+    ASSERT_TRUE(held);
+    EXPECT_NEAR(held->position[0], 1.0, 1.e-5);
+    source.instance = 1u;
+    const auto freeMove = move(1.28f);
+    ASSERT_TRUE(freeMove);
+    EXPECT_NEAR(freeMove->position[0], 1.28, 1.e-3);
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+    EXPECT_FALSE(gizmo.ActiveEdgeInstance());
+    ASSERT_TRUE(gizmo.UpdateEdgeDrag(ray(1.28f), snap, source, hit, 0.25f));
+    ASSERT_TRUE(gizmo.ActiveSnapId());
+    ASSERT_TRUE(move(1.28f));
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+    ASSERT_TRUE(move(1.f));
+    ASSERT_TRUE(gizmo.UpdateEdgeDrag(ray(1.f), snap, source, std::nullopt, 0.25f));
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+    EXPECT_FALSE(gizmo.ActiveEdgeInstance());
+    ASSERT_TRUE(move(1.f));
+    ASSERT_TRUE(gizmo.UpdateDrag(ray(1.f), snap));
+    EXPECT_FALSE(gizmo.ActiveEdgeInstance());
+    ASSERT_TRUE(move(1.f));
+    gizmo.EndDrag();
+    EXPECT_FALSE(gizmo.ActiveEdgeInstance());
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+}
+
 TEST(TransformGizmoTests, MovingAChildWritesItsLocalPosition)
 {
     const auto camera = Camera();
