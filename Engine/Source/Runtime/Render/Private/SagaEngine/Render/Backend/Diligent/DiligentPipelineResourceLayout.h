@@ -49,6 +49,10 @@ struct DiligentPipelineResourceLayout
         {
             stage |= Diligent::SHADER_TYPE_PIXEL;
         }
+        if ((slot.stages & Gfx::kGraphicsShaderStageCompute) != 0u)
+        {
+            stage |= Diligent::SHADER_TYPE_COMPUTE;
+        }
         result.names.push_back(Gfx::GraphicsInlineConstantsName(slot.slot));
         stages.push_back(stage);
     }

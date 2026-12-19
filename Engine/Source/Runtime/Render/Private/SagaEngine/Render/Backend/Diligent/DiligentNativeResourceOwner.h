@@ -78,6 +78,13 @@ public:
         DiligentNativeShaderToken fragmentShader,
         const Graphics::PipelineDesc& desc,
         std::string* diagnostic = nullptr);
+    /// A compute pipeline (Graphics::IsComputePipeline) running the native
+    /// shader behind `computeShader`.
+    [[nodiscard]] std::uint64_t CreateComputePipelineForToken(
+        DiligentNativePipelineToken token,
+        DiligentNativeShaderToken computeShader,
+        const Graphics::PipelineDesc& desc,
+        std::string* diagnostic = nullptr);
 
     [[nodiscard]] std::uint64_t CreateBufferForHandle(
         Graphics::BufferHandle handle,
@@ -170,6 +177,10 @@ public:
         DiligentNativeTextureToken token,
         std::uint32_t mip,
         std::uint32_t layer) const noexcept;
+    /// Unordered access view of one mip of a storage texture.
+    [[nodiscard]] Diligent::ITextureView* ResolveTextureStorageView(
+        DiligentNativeTextureToken token,
+        std::uint32_t mip) const noexcept;
     [[nodiscard]] Diligent::ISampler* ResolveSampler(
         DiligentNativeSamplerToken token) const noexcept;
     [[nodiscard]] Diligent::IShader* ResolveShader(

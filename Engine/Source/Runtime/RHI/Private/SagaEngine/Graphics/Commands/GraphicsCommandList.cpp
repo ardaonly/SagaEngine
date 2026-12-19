@@ -24,6 +24,7 @@ void GraphicsCommandList::Reset() noexcept
     m_diagnostics = {};
     m_closed = false;
     m_passOpen = false;
+    m_computePassOpen = false;
     m_timingScopeOpen = false;
     m_pipelineSet = false;
     m_indexBufferSet = false;
@@ -35,7 +36,7 @@ bool GraphicsCommandList::BeginRenderPass(const GraphicsRenderPassDesc& desc)
     {
         return false;
     }
-    if (m_passOpen)
+    if (m_passOpen || m_computePassOpen)
     {
         return Reject(GraphicsCommandError::RenderPassAlreadyOpen);
     }
@@ -84,7 +85,7 @@ bool GraphicsCommandList::EndRenderPass()
 
 bool GraphicsCommandList::SetPipeline(PipelineHandle pipeline)
 {
-    if (!RequirePassOpen())
+    if (!RequireAnyPassOpen())
     {
         return false;
     }
@@ -99,7 +100,7 @@ bool GraphicsCommandList::SetPipeline(PipelineHandle pipeline)
 
 bool GraphicsCommandList::SetBindingSet(BindingSetHandle bindingSet)
 {
-    if (!RequirePassOpen())
+    if (!RequireAnyPassOpen())
     {
         return false;
     }
@@ -120,7 +121,7 @@ bool GraphicsCommandList::SetConstants(
     std::uint32_t slot,
     std::span<const std::byte> data)
 {
-    if (!RequirePassOpen())
+    if (!RequireAnyPassOpen())
     {
         return false;
     }
@@ -254,7 +255,7 @@ bool GraphicsCommandList::BeginTimingScope(std::string_view name)
     {
         return false;
     }
-    if (m_passOpen)
+    if (m_passOpen || m_computePassOpen)
     {
         return Reject(GraphicsCommandError::TimingScopeInRenderPass);
     }
@@ -280,7 +281,7 @@ bool GraphicsCommandList::EndTimingScope()
     {
         return false;
     }
-    if (m_passOpen)
+    if (m_passOpen || m_computePassOpen)
     {
         return Reject(GraphicsCommandError::TimingScopeInRenderPass);
     }
@@ -307,7 +308,7 @@ bool GraphicsCommandList::GenerateMips(TextureHandle texture)
     {
         return false;
     }
-    if (m_passOpen)
+    if (m_passOpen || m_computePassOpen)
     {
         return Reject(GraphicsCommandError::MipGenerationInRenderPass);
     }
@@ -319,13 +320,71 @@ bool GraphicsCommandList::GenerateMips(TextureHandle texture)
     return true;
 }
 
+bool GraphicsCommandList::BeginComputePass()
+{
+    if (!RequireOpen())
+    {
+        return false;
+    }
+    if (m_passOpen || m_computePassOpen)
+    {
+        return Reject(GraphicsCommandError::RenderPassAlreadyOpen);
+    }
+    m_commands.emplace_back(BeginComputePassCommand{});
+    m_computePassOpen = true;
+    m_pipelineSet = false;
+    ++m_diagnostics.computePassCount;
+    return true;
+}
+
+bool GraphicsCommandList::EndComputePass()
+{
+    if (!RequireOpen())
+    {
+        return false;
+    }
+    if (!m_computePassOpen)
+    {
+        return Reject(GraphicsCommandError::ComputePassNotOpen);
+    }
+    m_commands.emplace_back(EndComputePassCommand{});
+    m_computePassOpen = false;
+    m_pipelineSet = false;
+    return true;
+}
+
+bool GraphicsCommandList::Dispatch(std::uint32_t groupCountX,
+                                   std::uint32_t groupCountY,
+                                   std::uint32_t groupCountZ)
+{
+    if (!RequireOpen())
+    {
+        return false;
+    }
+    if (!m_computePassOpen)
+    {
+        return Reject(GraphicsCommandError::ComputePassNotOpen);
+    }
+    if (!m_pipelineSet)
+    {
+        return Reject(GraphicsCommandError::PipelineNotSet);
+    }
+    if (groupCountX == 0u || groupCountY == 0u || groupCountZ == 0u)
+    {
+        return Reject(GraphicsCommandError::EmptyDispatch);
+    }
+    m_commands.emplace_back(DispatchCommand{groupCountX, groupCountY, groupCountZ});
+    ++m_diagnostics.dispatchCount;
+    return true;
+}
+
 bool GraphicsCommandList::Close()
 {
     if (!RequireOpen())
     {
         return false;
     }
-    if (m_passOpen)
+    if (m_passOpen || m_computePassOpen)
     {
         return Reject(GraphicsCommandError::RenderPassStillOpen);
     }
@@ -345,6 +404,11 @@ bool GraphicsCommandList::IsClosed() const noexcept
 bool GraphicsCommandList::IsRenderPassOpen() const noexcept
 {
     return m_passOpen;
+}
+
+bool GraphicsCommandList::IsComputePassOpen() const noexcept
+{
+    return m_computePassOpen;
 }
 
 bool GraphicsCommandList::IsTimingScopeOpen() const noexcept
@@ -410,8 +474,23 @@ bool GraphicsCommandList::RequirePassOpen() noexcept
     {
         return false;
     }
+    if (m_computePassOpen)
+    {
+        return Reject(GraphicsCommandError::ComputePassOpen);
+    }
     return m_passOpen ? true
                       : Reject(GraphicsCommandError::RenderPassNotOpen);
+}
+
+bool GraphicsCommandList::RequireAnyPassOpen() noexcept
+{
+    if (!RequireOpen())
+    {
+        return false;
+    }
+    return m_passOpen || m_computePassOpen
+               ? true
+               : Reject(GraphicsCommandError::RenderPassNotOpen);
 }
 
 namespace
@@ -596,6 +675,7 @@ GraphicsSubmitFailure ValidateCommandListResources(
     }
 
     InlineConstantTracker constants;
+    bool inComputePass = false;
     for (const auto& command : commands.Commands())
     {
         bool live = true;
@@ -606,16 +686,22 @@ GraphicsSubmitFailure ValidateCommandListResources(
                 using T = std::decay_t<decltype(cmd)>;
                 if constexpr (
                     std::is_same_v<T, BeginRenderPassCommand> ||
-                    std::is_same_v<T, EndRenderPassCommand>)
+                    std::is_same_v<T, EndRenderPassCommand> ||
+                    std::is_same_v<T, BeginComputePassCommand> ||
+                    std::is_same_v<T, EndComputePassCommand>)
                 {
                     constants.ResetPass();
+                    inComputePass = std::is_same_v<T, BeginComputePassCommand>;
                 }
                 else if constexpr (std::is_same_v<T, SetPipelineCommand>)
                 {
-                    live = IsLiveResource(
-                        backend,
-                        GraphicsResourceKind::Pipeline,
-                        cmd.pipeline);
+                    const auto query =
+                        backend.QueryResource(GraphicsResourceKind::Pipeline, cmd.pipeline);
+                    live = query.valid && query.live;
+                    if (live && query.computePipeline != inComputePass)
+                    {
+                        failure = GraphicsSubmitFailure::PipelineKindMismatch;
+                    }
                 }
                 else if constexpr (std::is_same_v<T, SetBindingSetCommand>)
                 {
@@ -642,7 +728,8 @@ GraphicsSubmitFailure ValidateCommandListResources(
                 }
                 else if constexpr (
                     std::is_same_v<T, DrawCommand> ||
-                    std::is_same_v<T, DrawIndexedCommand>)
+                    std::is_same_v<T, DrawIndexedCommand> ||
+                    std::is_same_v<T, DispatchCommand>)
                 {
                     if (!constants.MatchesLayout())
                     {

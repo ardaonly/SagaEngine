@@ -282,7 +282,7 @@ public:
             slot.desc.debugName,
         };
 
-        DescribeQueriedTexture(result, slot.desc);
+        DescribeQueriedResource(result, slot.desc);
         return result;
     }
 

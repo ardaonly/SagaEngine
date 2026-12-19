@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace SagaEngine::Graphics
@@ -51,12 +52,21 @@ inline constexpr std::uint32_t kMaxGraphicsTextureArrayLayers = 64u;
 /// layer. A depth target is a 2D image or a 2D array with one mip; a pass
 /// draws into one of its layers. Only a Depth32Float depth target may also
 /// be sampled. A color target needs a color format and a depth target a
-/// depth format, and a texture is never both. Textures that are only sampled
-/// are not limited here.
+/// depth format, and a texture is never both. A storage texture, which a
+/// compute shader writes one mip at a time, is a 2D image in a storage format
+/// with up to a full mip chain; it may also be sampled but not drawn into.
+/// Textures that are only sampled are not limited here.
 [[nodiscard]] constexpr bool IsValidTextureUsage(const TextureDesc& desc) noexcept
 {
     const bool color = HasFlag(desc.usage, TextureUsageFlags::RenderTarget);
     const bool depth = HasFlag(desc.usage, TextureUsageFlags::DepthStencil);
+    if (HasFlag(desc.usage, TextureUsageFlags::Storage))
+    {
+        return !color && !depth && desc.dimension == TextureDimension::Texture2D &&
+               desc.arrayLayers == 1u && desc.depth == 1u && desc.mipLevels >= 1u &&
+               desc.mipLevels <= FullMipChainLength(desc.width, desc.height) &&
+               IsStorageFormat(desc.format);
+    }
     if (!color && !depth)
     {
         return true;
@@ -85,9 +95,9 @@ inline constexpr std::uint32_t kMaxGraphicsTextureArrayLayers = 64u;
 }
 
 /// Copies the shape of a texture into a resource query result. Other kinds of
-/// resource leave those fields at zero, so this overload does nothing for them.
-constexpr void DescribeQueriedTexture(GraphicsResourceQueryResult& result,
-                                      const TextureDesc& desc) noexcept
+/// resource leave those fields at zero.
+constexpr void DescribeQueriedResource(GraphicsResourceQueryResult& result,
+                                       const TextureDesc& desc) noexcept
 {
     result.textureMipLevels = desc.mipLevels;
     result.textureArrayLayers = desc.arrayLayers;
@@ -95,7 +105,7 @@ constexpr void DescribeQueriedTexture(GraphicsResourceQueryResult& result,
 }
 
 template <typename DescT>
-constexpr void DescribeQueriedTexture(GraphicsResourceQueryResult&, const DescT&) noexcept
+constexpr void DescribeQueriedResource(GraphicsResourceQueryResult&, const DescT&) noexcept
 {
 }
 
@@ -127,11 +137,15 @@ struct VertexAttributeDesc
     VertexElementFormat format = VertexElementFormat::Float32x3;
 };
 
+/// A graphics pipeline names a vertex shader and usually a fragment shader;
+/// a compute pipeline names only `computeShader` and its binding layout and
+/// runs inside a compute pass. MakeComputePipelineDesc fills one in.
 struct PipelineDesc
 {
     std::string       debugName;
     ShaderHandle      vertexShader{};
     ShaderHandle      fragmentShader{};
+    ShaderHandle      computeShader{};
     std::vector<VertexAttributeDesc> vertexLayout;
     PrimitiveTopology topology         = PrimitiveTopology::TriangleList;
     ResourceFormat    colorFormat      = ResourceFormat::Bgra8Unorm;
@@ -151,6 +165,48 @@ struct PipelineDesc
     BindingLayoutHandle bindingLayout{};
     GraphicsBindingLayoutDesc bindingCompatibilityLayout{};
 };
+
+[[nodiscard]] constexpr bool IsComputePipeline(const PipelineDesc& desc) noexcept
+{
+    return desc.computeShader.IsValid();
+}
+
+/// A compute pipeline running `computeShader` with `bindingLayout`, with the
+/// raster fields set to what a compute pipeline must leave empty.
+[[nodiscard]] inline PipelineDesc MakeComputePipelineDesc(std::string debugName,
+                                                          ShaderHandle computeShader,
+                                                          BindingLayoutHandle bindingLayout)
+{
+    PipelineDesc desc{};
+    desc.debugName = std::move(debugName);
+    desc.computeShader = computeShader;
+    desc.bindingLayout = bindingLayout;
+    desc.colorTargetCount = 0u;
+    desc.colorFormat = ResourceFormat::Unknown;
+    desc.depthFormat = ResourceFormat::Unknown;
+    desc.depthTest = false;
+    desc.depthWrite = false;
+    desc.cullMode = CullMode::None;
+    return desc;
+}
+
+/// Checks a compute pipeline: no other shader, no vertex input, no targets
+/// and no depth or raster state.
+[[nodiscard]] constexpr bool IsValidComputePipelineDesc(const PipelineDesc& desc) noexcept
+{
+    return desc.computeShader.IsValid() && !desc.vertexShader.IsValid() &&
+           !desc.fragmentShader.IsValid() && desc.vertexLayout.empty() &&
+           desc.colorTargetCount == 0u && desc.colorFormat == ResourceFormat::Unknown &&
+           desc.depthFormat == ResourceFormat::Unknown && !desc.depthTest &&
+           !desc.depthWrite && !desc.alphaBlend && desc.slopeScaledDepthBias == 0.0f;
+}
+
+/// Records whether a queried pipeline is a compute pipeline.
+inline void DescribeQueriedResource(GraphicsResourceQueryResult& result,
+                                    const PipelineDesc& desc) noexcept
+{
+    result.computePipeline = IsComputePipeline(desc);
+}
 
 /// Checks the depth state of a pipeline. A pipeline that draws without a depth
 /// attachment names ResourceFormat::Unknown as its depth format and then may

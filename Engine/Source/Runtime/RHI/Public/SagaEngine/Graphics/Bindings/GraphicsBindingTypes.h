@@ -44,6 +44,9 @@ enum class GraphicsBindingType : std::uint8_t
     Sampler,
     StorageBuffer,
     InlineConstants,
+    /// One mip of a texture with Storage usage, written by a compute shader.
+    /// Appended so the types above keep their numbers.
+    StorageTexture,
 };
 
 enum class GraphicsBindingFrequency : std::uint8_t
@@ -111,6 +114,12 @@ struct GraphicsBindingLayoutSlot
     return "SagaBuffer" + std::to_string(slot);
 }
 
+/// A storage texture slot N is the shader's RWTexture2D SagaStorageN.
+[[nodiscard]] inline std::string GraphicsStorageTextureName(std::uint32_t slot)
+{
+    return "SagaStorage" + std::to_string(slot);
+}
+
 [[nodiscard]] constexpr bool IsValidGraphicsInlineConstantSize(
     std::uint64_t byteSize) noexcept
 {
@@ -133,6 +142,8 @@ struct GraphicsBindingResourceRef
     std::uint32_t arrayElement = 0;
     std::uint64_t bufferOffsetBytes = 0;
     std::uint64_t bufferRangeBytes = 0;
+    /// The mip a StorageTexture slot writes; 0 for every other slot type.
+    std::uint16_t mipLevel = 0;
 };
 
 struct GraphicsBindingSetDesc

@@ -315,6 +315,18 @@ GraphicsBindingValidationResult ValidateGraphicsBindingLayout(
                 slot.slot);
         }
 
+        // A storage texture is one mip of one texture, written only by
+        // compute shaders; it has no sampler and nothing to fall back to.
+        if (slot.type == GraphicsBindingType::StorageTexture &&
+            (slot.arrayCount != 1u || slot.stages != kGraphicsShaderStageCompute ||
+             !slot.required || slot.pairedSamplerSlot != kInvalidGraphicsBindingSlot ||
+             slot.fallbackPolicy != GraphicsBindingFallbackPolicy::None))
+        {
+            return MakeGraphicsBindingValidationError(
+                GraphicsBindingValidationCode::InvalidStorageTexture,
+                slot.slot);
+        }
+
         if (slot.arrayCount == 0u)
         {
             return MakeGraphicsBindingValidationError(
@@ -450,6 +462,16 @@ GraphicsBindingValidationResult ValidateGraphicsBindingSet(
                 ToGraphicsResourceKind(layoutSlot->type),
                 resource.kind);
         }
+
+        if (layoutSlot->type != GraphicsBindingType::StorageTexture &&
+            resource.mipLevel != 0u)
+        {
+            return MakeGraphicsBindingValidationError(
+                GraphicsBindingValidationCode::InvalidStorageTexture,
+                resource.slot,
+                ToGraphicsResourceKind(layoutSlot->type),
+                resource.kind);
+        }
     }
 
     for (const auto& layoutSlot : layout.slots)
@@ -490,6 +512,23 @@ GraphicsBindingValidationResult ValidateGraphicsBindingSet(
             if (!resourceResult.valid)
             {
                 return resourceResult;
+            }
+
+            if (layoutSlot.type == GraphicsBindingType::StorageTexture)
+            {
+                const auto query =
+                    queryResource
+                        ? queryResource(userData, resource->kind, resource->handle)
+                        : GraphicsResourceQueryResult{};
+                if (!HasFlag(query.textureUsage, TextureUsageFlags::Storage) ||
+                    resource->mipLevel >= query.textureMipLevels)
+                {
+                    return MakeGraphicsBindingValidationError(
+                        GraphicsBindingValidationCode::InvalidStorageTexture,
+                        layoutSlot.slot,
+                        expectedKind,
+                        resource->kind);
+                }
             }
 
             if (layoutSlot.type == GraphicsBindingType::Buffer)

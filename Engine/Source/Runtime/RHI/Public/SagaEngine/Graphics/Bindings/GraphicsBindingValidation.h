@@ -34,6 +34,9 @@ enum class GraphicsBindingValidationCode : std::uint8_t
     StaleBindingLayout,
     ExplicitCompatibilityKeyMismatch,
     InvalidConstantsSize,
+    /// A storage texture slot that is not one compute-only element, or a
+    /// texture bound to it without Storage usage or the mip it names.
+    InvalidStorageTexture,
 };
 
 struct GraphicsBindingValidationResult
@@ -56,6 +59,7 @@ using GraphicsBindingResourceQueryFn = GraphicsResourceQueryResult (*)(
     switch (type)
     {
     case GraphicsBindingType::Texture:
+    case GraphicsBindingType::StorageTexture:
         return GraphicsResourceKind::Texture;
     case GraphicsBindingType::Buffer:
         return GraphicsResourceKind::Buffer;
@@ -73,7 +77,8 @@ using GraphicsBindingResourceQueryFn = GraphicsResourceQueryResult (*)(
     return type == GraphicsBindingType::Texture ||
            type == GraphicsBindingType::Buffer ||
            type == GraphicsBindingType::Sampler ||
-           type == GraphicsBindingType::InlineConstants;
+           type == GraphicsBindingType::InlineConstants ||
+           type == GraphicsBindingType::StorageTexture;
 }
 
 [[nodiscard]] GraphicsBindingValidationResult MakeGraphicsBindingValidationError(

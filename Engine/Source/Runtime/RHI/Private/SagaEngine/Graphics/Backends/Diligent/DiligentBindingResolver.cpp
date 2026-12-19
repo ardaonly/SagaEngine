@@ -503,6 +503,37 @@ DiligentResolvedBindingSet DiligentGraphicsBackend::ResolveNativeBindingSet(
                 static_cast<::Diligent::IDeviceObject*>(srv);
             break;
         }
+        case DiligentCompiledBindingKind::StorageTexture:
+        {
+            if (resource.kind != GraphicsResourceKind::Texture)
+            {
+                AddDiagnostic(
+                    resolved,
+                    DiligentBindingFailureReason::ResourceKindMismatch,
+                    "storage texture binding received a non-texture resource");
+                CountFailure(m_NativeBindingDiagnostics, resolved.failure);
+                return resolved;
+            }
+            const auto textureHandle =
+                ToTypedHandle<TextureHandle>(resource.handle);
+            const auto* textureDesc = m_Textures.ResolveDesc(textureHandle);
+            auto* uav = m_NativeOwner->ResolveTextureStorageView(
+                m_Textures.NativeToken(textureHandle), resource.mipLevel);
+            if (!textureDesc || !HasFlag(textureDesc->usage, TextureUsageFlags::Storage) ||
+                !uav)
+            {
+                AddDiagnostic(
+                    resolved,
+                    DiligentBindingFailureReason::NativePayloadMissing,
+                    "storage texture has no view for the mip it names");
+                CountFailure(m_NativeBindingDiagnostics, resolved.failure);
+                return resolved;
+            }
+            resolvedResource.textureView = uav;
+            resolvedResource.nativeObject =
+                static_cast<::Diligent::IDeviceObject*>(uav);
+            break;
+        }
         case DiligentCompiledBindingKind::Sampler:
         {
             if (resource.kind != GraphicsResourceKind::Sampler)

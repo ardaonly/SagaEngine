@@ -174,7 +174,7 @@ private:
                 slot.desc.debugName,
             };
 
-            DescribeQueriedTexture(result, slot.desc);
+            DescribeQueriedResource(result, slot.desc);
             return result;
         }
 
@@ -816,6 +816,10 @@ private:
     [[nodiscard]] static constexpr bool IsValidPipelineDesc(
         const PipelineDesc& desc) noexcept
     {
+        if (IsComputePipeline(desc))
+        {
+            return IsValidComputePipelineDesc(desc);
+        }
         return IsValidPipelineTargets(desc) &&
                IsValidTopology(desc.topology) &&
                IsValidCullMode(desc.cullMode) &&

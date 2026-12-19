@@ -88,6 +88,9 @@ enum class GraphicsSubmitFailure : std::uint8_t
     /// Mips were asked of a texture that is not a sampled render target with
     /// more than one mip.
     CannotGenerateMips,
+    /// A graphics pipeline was set in a compute pass, or a compute pipeline
+    /// in a render pass.
+    PipelineKindMismatch,
 };
 
 /// Upper bound of inline constant memory in one frame. Each SetConstants call

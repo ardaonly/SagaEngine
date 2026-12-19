@@ -187,6 +187,22 @@ struct GenerateMipsCommand
     TextureHandle texture{};
 };
 
+struct BeginComputePassCommand
+{
+};
+
+struct EndComputePassCommand
+{
+};
+
+/// Runs the bound compute pipeline over a grid of thread groups.
+struct DispatchCommand
+{
+    std::uint32_t groupCountX = 1;
+    std::uint32_t groupCountY = 1;
+    std::uint32_t groupCountZ = 1;
+};
+
 using GraphicsCommand = std::variant<BeginRenderPassCommand,
                                      EndRenderPassCommand,
                                      SetPipelineCommand,
@@ -200,7 +216,10 @@ using GraphicsCommand = std::variant<BeginRenderPassCommand,
                                      DrawIndexedCommand,
                                      BeginTimingScopeCommand,
                                      EndTimingScopeCommand,
-                                     GenerateMipsCommand>;
+                                     GenerateMipsCommand,
+                                     BeginComputePassCommand,
+                                     EndComputePassCommand,
+                                     DispatchCommand>;
 
 enum class GraphicsCommandError : std::uint8_t
 {
@@ -222,6 +241,12 @@ enum class GraphicsCommandError : std::uint8_t
     TimingScopeStillOpen,
     InvalidTimingScope,
     MipGenerationInRenderPass,
+    /// A drawing command, or EndRenderPass, inside a compute pass.
+    ComputePassOpen,
+    /// Dispatch or EndComputePass outside a compute pass.
+    ComputePassNotOpen,
+    /// A dispatch with no thread groups.
+    EmptyDispatch,
 };
 
 struct GraphicsCommandListDiagnostics
@@ -234,14 +259,19 @@ struct GraphicsCommandListDiagnostics
     std::uint32_t constantUpdateCount = 0;
     std::uint64_t constantBytes = 0;
     std::uint32_t timingScopeCount = 0;
+    std::uint32_t computePassCount = 0;
+    std::uint32_t dispatchCount = 0;
 };
 
-/// Records draw work for one frame without touching a GPU. A backend replays a
-/// closed list with IGraphicsBackend::Submit. Every recording call checks the
-/// command against the list state; a rejected command is not recorded and is
-/// counted in Diagnostics(). Pipeline, binding set, constants and buffers are
-/// pass state: BeginRenderPass forgets the previous pass's bindings. Inline
-/// constants stay set for every later draw of the pass until set again.
+/// Records draw and compute work for one frame without touching a GPU. A
+/// backend replays a closed list with IGraphicsBackend::Submit. Every
+/// recording call checks the command against the list state; a rejected
+/// command is not recorded and is counted in Diagnostics(). Pipeline, binding
+/// set, constants and buffers are pass state: beginning a pass forgets the
+/// previous pass's bindings. Inline constants stay set for every later draw
+/// or dispatch of the pass until set again. A compute pass takes a compute
+/// pipeline, its binding set and constants, and dispatches; it draws nothing.
+/// Only one pass, render or compute, is open at a time.
 class GraphicsCommandList final
 {
 public:
@@ -297,12 +327,24 @@ public:
     /// the submit checks that.
     [[nodiscard]] bool GenerateMips(TextureHandle texture);
 
-    /// Ends recording. Fails while a render pass or a timed scope is still
-    /// open.
+    /// Opens a compute pass. Set a compute pipeline in it, then its binding
+    /// set and constants, then dispatch. Writes to storage textures are seen
+    /// by every later dispatch and pass.
+    [[nodiscard]] bool BeginComputePass();
+    [[nodiscard]] bool EndComputePass();
+    /// Runs the compute pipeline over groupCountX x Y x Z thread groups, each
+    /// as large as the shader's numthreads.
+    [[nodiscard]] bool Dispatch(std::uint32_t groupCountX,
+                                std::uint32_t groupCountY = 1u,
+                                std::uint32_t groupCountZ = 1u);
+
+    /// Ends recording. Fails while a render or compute pass or a timed scope
+    /// is still open.
     [[nodiscard]] bool Close();
 
     [[nodiscard]] bool IsClosed() const noexcept;
     [[nodiscard]] bool IsRenderPassOpen() const noexcept;
+    [[nodiscard]] bool IsComputePassOpen() const noexcept;
     [[nodiscard]] bool IsTimingScopeOpen() const noexcept;
     [[nodiscard]] std::span<const GraphicsCommand> Commands() const noexcept;
     [[nodiscard]] std::span<const GraphicsRenderPassDesc> RenderPasses()
@@ -318,6 +360,7 @@ private:
     [[nodiscard]] bool Reject(GraphicsCommandError error) noexcept;
     [[nodiscard]] bool RequireOpen() noexcept;
     [[nodiscard]] bool RequirePassOpen() noexcept;
+    [[nodiscard]] bool RequireAnyPassOpen() noexcept;
 
     std::vector<GraphicsCommand> m_commands;
     std::vector<GraphicsRenderPassDesc> m_passes;
@@ -326,6 +369,7 @@ private:
     GraphicsCommandListDiagnostics m_diagnostics{};
     bool m_closed = false;
     bool m_passOpen = false;
+    bool m_computePassOpen = false;
     bool m_timingScopeOpen = false;
     bool m_pipelineSet = false;
     bool m_indexBufferSet = false;

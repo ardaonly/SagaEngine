@@ -125,6 +125,8 @@ constexpr std::uint64_t kMaxB3NativeBufferBytes =
         return Diligent::SHADER_TYPE_VERTEX;
     case Gfx::ShaderStage::Fragment:
         return Diligent::SHADER_TYPE_PIXEL;
+    case Gfx::ShaderStage::Compute:
+        return Diligent::SHADER_TYPE_COMPUTE;
     default:
         return Diligent::SHADER_TYPE_UNKNOWN;
     }
@@ -704,7 +706,7 @@ std::uint64_t DiligentNativeResourceOwner::CreateShaderForToken(
     if (shaderType == Diligent::SHADER_TYPE_UNKNOWN ||
         desc.source.empty() || desc.entryPoint.empty())
     {
-        SetDiagnostic(diagnostic, "Native shaders require VS/PS source and entry point");
+        SetDiagnostic(diagnostic, "Native shaders require a stage, source and entry point");
         return 0u;
     }
 
@@ -737,6 +739,12 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
     const Gfx::PipelineDesc& desc,
     std::string* diagnostic)
 {
+    if (Gfx::IsComputePipeline(desc))
+    {
+        const auto* csSlot = m_Impl->Find(m_Impl->shaders, desc.computeShader);
+        return CreateComputePipelineForToken(
+            token, csSlot ? csSlot->token : DiligentNativeShaderToken{}, desc, diagnostic);
+    }
     const auto* vsSlot = m_Impl->Find(m_Impl->shaders, desc.vertexShader);
     const auto* psSlot = m_Impl->Find(m_Impl->shaders, desc.fragmentShader);
     return CreatePipelineForToken(
@@ -847,6 +855,48 @@ std::uint64_t DiligentNativeResourceOwner::CreatePipelineForToken(
     if (!pipeline)
     {
         SetDiagnostic(diagnostic, "Diligent graphics pipeline creation failed");
+        return 0u;
+    }
+
+    const auto serial = m_Impl->nextSerial++;
+    m_Impl->pipelines.push_back(
+        {token, {}, serial, serial, 0u, 0u, 0u, desc.debugName,
+         true, false, {pipeline, desc}});
+    return serial;
+}
+
+std::uint64_t DiligentNativeResourceOwner::CreateComputePipelineForToken(
+    DiligentNativePipelineToken token,
+    DiligentNativeShaderToken computeShader,
+    const Gfx::PipelineDesc& desc,
+    std::string* diagnostic)
+{
+    if (token.kind != DiligentNativeResourceKind::Pipeline ||
+        m_Impl->ContainsToken(m_Impl->pipelines, token) || !CanCreateNative())
+    {
+        SetDiagnostic(diagnostic, "Duplicate native pipeline token or no device");
+        return 0u;
+    }
+    const auto* csSlot = m_Impl->Find(m_Impl->shaders, computeShader);
+    if (!csSlot || csSlot->payload.desc.stage != Gfx::ShaderStage::Compute ||
+        !Gfx::IsValidComputePipelineDesc(desc))
+    {
+        SetDiagnostic(diagnostic, "Native compute pipeline requires a native compute shader");
+        return 0u;
+    }
+
+    Diligent::ComputePipelineStateCreateInfo ci;
+    ci.PSODesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
+    ci.PSODesc.PipelineType = Diligent::PIPELINE_TYPE_COMPUTE;
+    const auto resourceLayout = BuildPipelineResourceLayout(
+        desc.bindingCompatibilityLayout, ci.PSODesc.ResourceLayout);
+    ci.pCS = csSlot->payload.shader.RawPtr();
+
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;
+    m_Impl->services.Device()->CreateComputePipelineState(ci, &pipeline);
+    if (!pipeline)
+    {
+        SetDiagnostic(diagnostic, "Diligent compute pipeline creation failed");
         return 0u;
     }
 
@@ -1235,6 +1285,12 @@ Diligent::ITextureView* DiligentNativeResourceOwner::ResolveTextureTarget(
     DiligentNativeTextureToken token, std::uint32_t mip, std::uint32_t layer) const noexcept
 {
     return m_Impl->TextureFor(token).TargetView(mip, layer);
+}
+
+Diligent::ITextureView* DiligentNativeResourceOwner::ResolveTextureStorageView(
+    DiligentNativeTextureToken token, std::uint32_t mip) const noexcept
+{
+    return m_Impl->TextureFor(token).StorageView(mip);
 }
 
 Diligent::ISampler* DiligentNativeResourceOwner::ResolveSampler(

@@ -172,6 +172,7 @@
         "${SAGA_ROOT}/Tests/Unit/Render/FrustumTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsBindingValidationTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsCommandListTests.cpp"
+        "${SAGA_ROOT}/Tests/Unit/Render/GraphicsComputeTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsCoordinateConventionTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsFrameResourceAllocatorTests.cpp"
         "${SAGA_ROOT}/Tests/Unit/Render/GraphicsGpuTimingAccumulatorTests.cpp"

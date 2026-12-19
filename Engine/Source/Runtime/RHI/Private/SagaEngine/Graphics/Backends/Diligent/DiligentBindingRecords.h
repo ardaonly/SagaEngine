@@ -27,6 +27,7 @@ enum class DiligentCompiledBindingKind : std::uint8_t
     ConstantBuffer,
     Sampler,
     InlineConstants,
+    StorageTexture,
 };
 
 enum class DiligentBindingFailureReason : std::uint8_t
@@ -88,6 +89,8 @@ struct DiligentNativeBindingResourceRecord
     std::uint32_t arrayElement = 0;
     std::uint64_t bufferOffsetBytes = 0;
     std::uint64_t bufferRangeBytes = 0;
+    /// The mip a storage texture writes.
+    std::uint16_t mipLevel = 0;
     std::uint64_t resourceCreationSerial = 0;
     bool fallbackRequired = false;
     std::string shaderVariableName;

@@ -165,6 +165,10 @@ constexpr std::uint8_t kDiligentVariableTypeDynamic = 2u;
         entry.shaderVariableName = GraphicsInlineConstantsName(slot.slot);
         entry.diligentVariableType = kDiligentVariableTypeDynamic;
         break;
+    case GraphicsBindingType::StorageTexture:
+        entry.kind = DiligentCompiledBindingKind::StorageTexture;
+        entry.shaderVariableName = GraphicsStorageTextureName(slot.slot);
+        break;
     case GraphicsBindingType::StorageBuffer:
     default:
         entry.kind = DiligentCompiledBindingKind::Unknown;
@@ -293,6 +297,7 @@ DiligentNativeBindingSetRecord CompileDiligentNativeBindingSet(
         nativeResource.arrayElement = resource.arrayElement;
         nativeResource.bufferOffsetBytes = resource.bufferOffsetBytes;
         nativeResource.bufferRangeBytes = resource.bufferRangeBytes;
+        nativeResource.mipLevel = resource.mipLevel;
         nativeResource.resourceCreationSerial = query.creationSerial;
         nativeResource.shaderVariableName = entry->shaderVariableName;
         record.resources.push_back(std::move(nativeResource));

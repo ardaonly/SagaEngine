@@ -15,15 +15,23 @@
 namespace SagaEngine::Graphics::Backends::Diligent
 {
 
-/// Native textures are either sampled RGBA8 images with data, or render pass
-/// targets (color, optionally sampled, or depth) that start without data.
-/// IsValidTextureUsage sets the shapes a target may have.
+/// Native textures are either sampled RGBA8 images with data, render pass
+/// targets (color, optionally sampled, or depth) or storage textures that a
+/// compute shader writes; the last two start without data.
+/// IsValidTextureUsage sets the shapes a target or storage texture may have.
 [[nodiscard]] constexpr bool IsValidTextureDesc(
     const TextureDesc& desc) noexcept
 {
     if (desc.width == 0u || desc.height == 0u)
     {
         return false;
+    }
+    if (HasFlag(desc.usage, TextureUsageFlags::Storage))
+    {
+        constexpr auto kAllowed = TextureUsageFlags::Storage | TextureUsageFlags::Sampled;
+        return IsValidTextureUsage(desc) &&
+               (static_cast<std::uint16_t>(desc.usage) &
+                ~static_cast<std::uint16_t>(kAllowed)) == 0u;
     }
     if (IsAttachmentUsage(desc.usage))
     {
@@ -55,7 +63,8 @@ namespace SagaEngine::Graphics::Backends::Diligent
 
 [[nodiscard]] constexpr bool IsValidShaderStage(ShaderStage stage) noexcept
 {
-    return stage == ShaderStage::Vertex || stage == ShaderStage::Fragment;
+    return stage == ShaderStage::Vertex || stage == ShaderStage::Fragment ||
+           stage == ShaderStage::Compute;
 }
 
 [[nodiscard]] constexpr bool IsValidShaderDesc(const ShaderDesc& desc) noexcept
@@ -76,6 +85,10 @@ namespace SagaEngine::Graphics::Backends::Diligent
 [[nodiscard]] constexpr bool IsValidPipelineDesc(
     const PipelineDesc& desc) noexcept
 {
+    if (IsComputePipeline(desc))
+    {
+        return IsValidComputePipelineDesc(desc);
+    }
     // A depth-only pipeline may run its vertex shader alone; any pipeline
     // that writes color needs both stages.
     const bool depthOnly = desc.colorTargetCount == 0u;
@@ -145,7 +158,8 @@ namespace SagaEngine::Graphics::Backends::Diligent
         return true;
     }
 
-    if (!initialData.data || IsAttachmentUsage(desc.usage))
+    if (!initialData.data || IsAttachmentUsage(desc.usage) ||
+        HasFlag(desc.usage, TextureUsageFlags::Storage))
     {
         return false;
     }

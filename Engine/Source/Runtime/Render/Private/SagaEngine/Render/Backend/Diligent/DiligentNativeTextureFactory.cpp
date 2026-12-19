@@ -335,7 +335,73 @@ struct Rgba8MipLevel
     return result;
 }
 
+/// A storage texture: written by compute shaders through one view per mip,
+/// and sampled with all its mips when it is also Sampled.
+[[nodiscard]] DiligentNativeTexture CreateStorageTexture(
+    Diligent::IRenderDevice& device,
+    const Gfx::TextureDesc& desc,
+    std::string* diagnostic)
+{
+    const bool sampled = Gfx::HasFlag(desc.usage, Gfx::TextureUsageFlags::Sampled);
+
+    Diligent::TextureDesc nativeDesc;
+    nativeDesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
+    nativeDesc.Type = Diligent::RESOURCE_DIM_TEX_2D;
+    nativeDesc.Width = desc.width;
+    nativeDesc.Height = desc.height;
+    nativeDesc.Format = ToNativeTextureFormat(desc.format);
+    nativeDesc.Usage = Diligent::USAGE_DEFAULT;
+    nativeDesc.MipLevels = desc.mipLevels;
+    nativeDesc.BindFlags = Diligent::BIND_UNORDERED_ACCESS;
+    if (sampled)
+    {
+        nativeDesc.BindFlags |= Diligent::BIND_SHADER_RESOURCE;
+    }
+
+    DiligentNativeTexture result;
+    device.CreateTexture(nativeDesc, nullptr, &result.texture);
+    if (!result.texture)
+    {
+        SetDiagnostic(diagnostic, "Diligent storage texture creation failed");
+        return {};
+    }
+    if (sampled)
+    {
+        result.srv =
+            result.texture->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
+        if (!result.srv)
+        {
+            SetDiagnostic(diagnostic, "Diligent storage texture SRV creation failed");
+            return {};
+        }
+    }
+    for (std::uint32_t mip = 0; mip < desc.mipLevels; ++mip)
+    {
+        Diligent::TextureViewDesc view;
+        view.ViewType = Diligent::TEXTURE_VIEW_UNORDERED_ACCESS;
+        view.TextureDim = Diligent::RESOURCE_DIM_TEX_2D;
+        view.MostDetailedMip = mip;
+        view.NumMipLevels = 1u;
+        view.AccessFlags = Diligent::UAV_ACCESS_FLAG_READ_WRITE;
+        Diligent::RefCntAutoPtr<Diligent::ITextureView> uav;
+        result.texture->CreateView(view, &uav);
+        if (!uav)
+        {
+            SetDiagnostic(diagnostic, "Diligent storage texture view creation failed");
+            return {};
+        }
+        result.storage.push_back(std::move(uav));
+    }
+    result.bytes = AttachmentBytes(desc);
+    return result;
+}
+
 } // namespace
+
+Diligent::ITextureView* DiligentNativeTexture::StorageView(std::uint32_t mip) const noexcept
+{
+    return mip < storage.size() ? storage[mip].RawPtr() : nullptr;
+}
 
 Diligent::ITextureView* DiligentNativeTexture::TargetView(
     std::uint32_t mip, std::uint32_t layer) const noexcept
@@ -374,6 +440,14 @@ Diligent::TEXTURE_FORMAT ToNativeTextureFormat(
         return TEX_FORMAT_RGBA16_FLOAT;
     case Gfx::ResourceFormat::Rgba32Float:
         return TEX_FORMAT_RGBA32_FLOAT;
+    case Gfx::ResourceFormat::R8Unorm:
+        return TEX_FORMAT_R8_UNORM;
+    case Gfx::ResourceFormat::R8Uint:
+        return TEX_FORMAT_R8_UINT;
+    case Gfx::ResourceFormat::R32Float:
+        return TEX_FORMAT_R32_FLOAT;
+    case Gfx::ResourceFormat::R32Uint:
+        return TEX_FORMAT_R32_UINT;
     case Gfx::ResourceFormat::Unknown:
     default:
         return TEX_FORMAT_UNKNOWN;
@@ -402,6 +476,14 @@ Gfx::ResourceFormat FromNativeTextureFormat(
         return Gfx::ResourceFormat::Rgba16Float;
     case TEX_FORMAT_RGBA32_FLOAT:
         return Gfx::ResourceFormat::Rgba32Float;
+    case TEX_FORMAT_R8_UNORM:
+        return Gfx::ResourceFormat::R8Unorm;
+    case TEX_FORMAT_R8_UINT:
+        return Gfx::ResourceFormat::R8Uint;
+    case TEX_FORMAT_R32_FLOAT:
+        return Gfx::ResourceFormat::R32Float;
+    case TEX_FORMAT_R32_UINT:
+        return Gfx::ResourceFormat::R32Uint;
     default:
         return Gfx::ResourceFormat::Unknown;
     }
@@ -413,6 +495,18 @@ DiligentNativeTexture CreateNativeTexture(
     Gfx::GraphicsDataView initialData,
     std::string* diagnostic)
 {
+    if (Gfx::HasFlag(desc.usage, Gfx::TextureUsageFlags::Storage))
+    {
+        const auto bytes = AttachmentBytes(desc);
+        if (!Gfx::IsValidTextureUsage(desc) || initialData.sizeBytes != 0u || bytes == 0u ||
+            bytes > kMaxM4NativeTextureBytes)
+        {
+            SetDiagnostic(diagnostic, "Unsupported native Saga storage texture descriptor");
+            return {};
+        }
+        return CreateStorageTexture(device, desc, diagnostic);
+    }
+
     if (Gfx::IsAttachmentUsage(desc.usage))
     {
         if (!IsSupportedAttachmentDesc(desc) || initialData.sizeBytes != 0u)

@@ -32,12 +32,17 @@ struct DiligentNativeTexture
     /// Render target views of a color target, one per mip of each layer,
     /// layer by layer. Empty for any other texture.
     std::vector<Diligent::RefCntAutoPtr<Diligent::ITextureView>> targets;
+    /// Unordered access views of a storage texture, one per mip. Empty for
+    /// any other texture.
+    std::vector<Diligent::RefCntAutoPtr<Diligent::ITextureView>> storage;
     std::uint64_t bytes = 0;
 
     /// The render target view of one mip of one layer, or null when the
     /// texture has no such target.
     [[nodiscard]] Diligent::ITextureView* TargetView(
         std::uint32_t mip, std::uint32_t layer) const noexcept;
+    /// The storage view of one mip, or null when there is none.
+    [[nodiscard]] Diligent::ITextureView* StorageView(std::uint32_t mip) const noexcept;
 };
 
 [[nodiscard]] Diligent::TEXTURE_FORMAT ToNativeTextureFormat(
@@ -49,7 +54,7 @@ struct DiligentNativeTexture
     Diligent::TEXTURE_FORMAT format) noexcept;
 
 /// Creates a sampled image from data (with its mip chain), or an empty render
-/// pass target. On failure the texture is empty and `diagnostic` says why.
+/// pass target or storage texture. On failure the texture is empty and `diagnostic` says why.
 [[nodiscard]] DiligentNativeTexture CreateNativeTexture(
     Diligent::IRenderDevice& device,
     const Graphics::TextureDesc& desc,

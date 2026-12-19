@@ -156,7 +156,8 @@ private:
         const std::pair<GraphicsShaderStageFlags, ::Diligent::SHADER_TYPE>
             stages[] = {
                 {kGraphicsShaderStageVertex, ::Diligent::SHADER_TYPE_VERTEX},
-                {kGraphicsShaderStageFragment, ::Diligent::SHADER_TYPE_PIXEL}};
+                {kGraphicsShaderStageFragment, ::Diligent::SHADER_TYPE_PIXEL},
+                {kGraphicsShaderStageCompute, ::Diligent::SHADER_TYPE_COMPUTE}};
         for (const auto& [flag, type] : stages)
         {
             if ((slot.stages & flag) == 0u)
@@ -211,7 +212,15 @@ struct NativeGenerateMips
     ::Diligent::ITextureView* srv = nullptr;
 };
 
+/// A compute pass begins by letting go of the last render pass's targets,
+/// so its storage writes never alias a bound target.
+struct NativeBeginCompute
+{
+};
+
 using NativeOp = std::variant<NativeBeginPass,
+                              NativeBeginCompute,
+                              DispatchCommand,
                               NativeSetPipeline,
                               NativeCommitBindings,
                               NativeSetVertexBuffer,
@@ -386,10 +395,23 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                     binding.ResetPass();
                     ops.emplace_back(pass);
                 }
-                else if constexpr (std::is_same_v<T, EndRenderPassCommand>)
+                else if constexpr (std::is_same_v<T, BeginComputePassCommand>)
                 {
                     currentPipeline = {};
                     binding.ResetPass();
+                    ops.emplace_back(NativeBeginCompute{});
+                }
+                else if constexpr (
+                    std::is_same_v<T, EndRenderPassCommand> ||
+                    std::is_same_v<T, EndComputePassCommand>)
+                {
+                    currentPipeline = {};
+                    binding.ResetPass();
+                }
+                else if constexpr (std::is_same_v<T, DispatchCommand>)
+                {
+                    flushBindings();
+                    ops.emplace_back(cmd);
                 }
                 else if constexpr (std::is_same_v<T, SetPipelineCommand>)
                 {
@@ -543,6 +565,15 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                             native.stencilValue,
                             kTransition);
                     }
+                }
+                else if constexpr (std::is_same_v<T, NativeBeginCompute>)
+                {
+                    ctx->SetRenderTargets(0u, nullptr, nullptr, kTransition);
+                }
+                else if constexpr (std::is_same_v<T, DispatchCommand>)
+                {
+                    ctx->DispatchCompute(::Diligent::DispatchComputeAttribs{
+                        native.groupCountX, native.groupCountY, native.groupCountZ});
                 }
                 else if constexpr (std::is_same_v<T, NativeSetPipeline>)
                 {

@@ -44,7 +44,8 @@ TEST(GraphicsDiligentBackendAdapter, NativeShaderRejectsUnsupportedStage)
     EXPECT_TRUE(backend->Initialize({}, MakeSwapchain()));
 
     auto shader = MakeNativeShaderDesc();
-    shader.stage = Graphics::ShaderStage::Compute;
+    // Vertex, fragment and compute shaders are supported; nothing else is.
+    shader.stage = static_cast<Graphics::ShaderStage>(7);
 
     EXPECT_FALSE(backend->CreateShader(shader).IsValid());
     EXPECT_EQ(

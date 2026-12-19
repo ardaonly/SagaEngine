@@ -268,13 +268,15 @@ PipelineHandle DiligentGraphicsBackend::CreatePipeline(
     {
         const auto pipelineToken = m_NativeOwner->AllocateToken(
             RenderBackend::DiligentNativeResourceKind::Pipeline);
-        const auto vertexShaderToken = m_Shaders.NativeToken(storedDesc.vertexShader);
-        const auto fragmentShaderToken = m_Shaders.NativeToken(storedDesc.fragmentShader);
-        const auto serial = m_NativeOwner->CreatePipelineForToken(
-            pipelineToken,
-            vertexShaderToken,
-            fragmentShaderToken,
-            storedDesc);
+        const auto serial =
+            IsComputePipeline(storedDesc)
+                ? m_NativeOwner->CreateComputePipelineForToken(
+                      pipelineToken, m_Shaders.NativeToken(storedDesc.computeShader), storedDesc)
+                : m_NativeOwner->CreatePipelineForToken(
+                      pipelineToken,
+                      m_Shaders.NativeToken(storedDesc.vertexShader),
+                      m_Shaders.NativeToken(storedDesc.fragmentShader),
+                      storedDesc);
         if (serial == 0u)
         {
             m_Pipelines.Destroy(handle);

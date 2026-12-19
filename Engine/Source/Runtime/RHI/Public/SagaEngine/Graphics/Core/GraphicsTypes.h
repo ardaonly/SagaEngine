@@ -32,6 +32,13 @@ enum class ResourceFormat : std::uint8_t
     // Appended so the values above keep their numbers. Swapchains that
     // present in BGRA order with sRGB encoding report this format.
     Bgra8UnormSrgb,
+    // Single-channel formats, appended for compute work such as ambient
+    // occlusion: a normalized byte, an unsigned byte read as an integer, a
+    // float and an unsigned 32-bit integer.
+    R8Unorm,
+    R8Uint,
+    R32Float,
+    R32Uint,
 };
 
 enum class TextureDimension : std::uint8_t
@@ -125,6 +132,8 @@ enum class TextureUsageFlags : std::uint16_t
     DepthStencil = 1u << 2u,
     TransferSrc  = 1u << 3u,
     TransferDst  = 1u << 4u,
+    /// A compute shader may write the texture, one mip at a time.
+    Storage      = 1u << 5u,
 };
 
 enum class GraphicsResourceBacking : std::uint8_t
@@ -176,6 +185,8 @@ struct GraphicsResourceQueryResult
     std::uint16_t textureMipLevels = 0;
     std::uint16_t textureArrayLayers = 0;
     TextureUsageFlags textureUsage{};
+    /// True for a pipeline that runs in compute passes.
+    bool computePipeline = false;
 };
 
 [[nodiscard]] constexpr TextureUsageFlags operator|(
@@ -219,6 +230,10 @@ struct GraphicsResourceQueryResult
     case ResourceFormat::Rgba32Float:
     case ResourceFormat::Depth24Stencil8:
     case ResourceFormat::Depth32Float:
+    case ResourceFormat::R8Unorm:
+    case ResourceFormat::R8Uint:
+    case ResourceFormat::R32Float:
+    case ResourceFormat::R32Uint:
         return true;
     case ResourceFormat::Unknown:
     default:
@@ -237,7 +252,12 @@ struct GraphicsResourceQueryResult
     case ResourceFormat::Bgra8UnormSrgb:
     case ResourceFormat::Depth24Stencil8:
     case ResourceFormat::Depth32Float:
+    case ResourceFormat::R32Float:
+    case ResourceFormat::R32Uint:
         return 4u;
+    case ResourceFormat::R8Unorm:
+    case ResourceFormat::R8Uint:
+        return 1u;
     case ResourceFormat::Rgba16Float:
         return 8u;
     case ResourceFormat::Rgba32Float:
@@ -246,6 +266,33 @@ struct GraphicsResourceQueryResult
     default:
         return 0u;
     }
+}
+
+/// True for the formats a compute shader may write: the single-channel ones,
+/// Rgba8Unorm and the float colour formats. sRGB, BGRA and depth formats
+/// cannot be written that way.
+[[nodiscard]] constexpr bool IsStorageFormat(ResourceFormat format) noexcept
+{
+    switch (format)
+    {
+    case ResourceFormat::Rgba8Unorm:
+    case ResourceFormat::Rgba16Float:
+    case ResourceFormat::Rgba32Float:
+    case ResourceFormat::R8Unorm:
+    case ResourceFormat::R8Uint:
+    case ResourceFormat::R32Float:
+    case ResourceFormat::R32Uint:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/// True for the formats a shader reads as unsigned integers with Load; they
+/// cannot be filtered.
+[[nodiscard]] constexpr bool IsIntegerFormat(ResourceFormat format) noexcept
+{
+    return format == ResourceFormat::R8Uint || format == ResourceFormat::R32Uint;
 }
 
 /// True when the texture can be a render pass target.
