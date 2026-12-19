@@ -235,6 +235,31 @@ TEST(GraphicsNullBackendResources, DepthCompareIsLessOrLessEqual)
     EXPECT_FALSE(backend.CreatePipeline(pipeline).IsValid());
 }
 
+TEST(GraphicsNullBackendResources, TextureArraysHoldOneToSixtyFourLayers)
+{
+    Graphics::TextureDesc desc{};
+    desc.width = 64u;
+    desc.height = 64u;
+    desc.dimension = Graphics::TextureDimension::Texture2DArray;
+    desc.format = Graphics::ResourceFormat::Depth32Float;
+    desc.usage = Graphics::TextureUsageFlags::DepthStencil | Graphics::TextureUsageFlags::Sampled;
+    desc.arrayLayers = 1u;
+    EXPECT_TRUE(Graphics::IsValidTextureUsage(desc));
+    desc.arrayLayers = Graphics::kMaxGraphicsTextureArrayLayers;
+    EXPECT_TRUE(Graphics::IsValidTextureUsage(desc));
+    desc.arrayLayers = Graphics::kMaxGraphicsTextureArrayLayers + 1u;
+    EXPECT_FALSE(Graphics::IsValidTextureUsage(desc));
+
+    // Color arrays are targets too; a packed depth-stencil array still
+    // cannot be sampled.
+    desc.arrayLayers = 4u;
+    desc.format = Graphics::ResourceFormat::Depth24Stencil8;
+    EXPECT_FALSE(Graphics::IsValidTextureUsage(desc));
+    desc.format = Graphics::ResourceFormat::Rgba16Float;
+    desc.usage = Graphics::TextureUsageFlags::RenderTarget | Graphics::TextureUsageFlags::Sampled;
+    EXPECT_TRUE(Graphics::IsValidTextureUsage(desc));
+}
+
 TEST(GraphicsNullBackendResources, DepthOnlyPipelinesNameNoColorTarget)
 {
     Graphics::NullGraphicsBackend backend;

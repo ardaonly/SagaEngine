@@ -9,6 +9,7 @@
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentShadowFrustum.h"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -65,11 +66,28 @@ struct DrawList
     std::vector<DrawRecord> transparent; ///< Back to front.
 };
 
+/// The directional shadow's cascades this frame: cascade i covers the view
+/// out to `splits[i]` metres along `cameraForward`, from where cascade i - 1
+/// starts blending into it.
+struct ShadowCascades
+{
+    std::uint32_t count = 0; ///< 0 when there are no shadows this frame.
+    std::array<::SagaEngine::Math::Mat4, kSceneMaxShadowCascades> viewProj{};
+    std::array<ShadowProjectionMetrics, kSceneMaxShadowCascades> metrics{};
+    std::array<float, kSceneMaxShadowCascades> splits{};
+    ::SagaEngine::Math::Vec3 cameraForward{0.0f, 0.0f, -1.0f};
+};
+
+/// Share of each cascade, at its far end, that blends into the next one.
+inline constexpr float kShadowCascadeBlendBand = 0.1f;
+
+/// Logarithmic weight of the split between cascades (the practical split).
+inline constexpr float kShadowCascadeSplitLambda = 0.75f;
+
 /// What the frame constants need besides the camera, lights and environment.
 struct FrameSetup
 {
-    ::SagaEngine::Math::Mat4 lightViewProj = ::SagaEngine::Math::Mat4::Identity();
-    ShadowProjectionMetrics shadowMetrics{};
+    ShadowCascades cascades{};
     bool hdr = false;
 };
 
@@ -109,12 +127,22 @@ bool EnsureHdrTarget(DiligentBackendState& impl, std::uint32_t width, std::uint3
 /// for the debug draws that still use the device context.
 void BindBackBuffer(DiligentBackendState& impl, Diligent::IDeviceContext* ctx);
 
-/// Draws the shadow casters of `list` into the shadow map as a render graph
-/// of its own, run before the scene passes (DiligentShadowPass.cpp).
-/// Returns false when the graph could not run.
+/// Fits `count` cascades to the camera for a light shining along
+/// `lightDirection`, out to `maxDistance` metres, each `resolution` texels
+/// square. Returns no cascades when the camera cannot be fitted.
+[[nodiscard]] ShadowCascades FitShadowCascades(const Scene::Camera& camera,
+                                               const ::SagaEngine::Math::Vec3& lightDirection,
+                                               float maxDistance,
+                                               float casterPullback,
+                                               std::uint32_t resolution,
+                                               std::uint32_t count) noexcept;
+
+/// Draws the shadow casters of `list` into each cascade's layer of the
+/// shadow map as a render graph of its own, run before the scene passes
+/// (DiligentShadowPass.cpp). Returns false when the graph could not run.
 [[nodiscard]] bool RenderShadowGraph(DiligentBackendState& impl,
                                      const DrawList& list,
-                                     const ::SagaEngine::Math::Mat4& lightViewProj);
+                                     const ShadowCascades& cascades);
 
 // ─── Scene draws (DiligentSceneDraws.cpp) ───────────────────────────
 

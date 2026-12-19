@@ -123,29 +123,29 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     }
 
     // ── Shadow projection ───────────────────────────────────────────
-    // The map always follows the camera; a camera that cannot be fitted
+    // The cascades always follow the camera; a camera that cannot be fitted
     // (singular matrix) simply renders without shadows this frame.
     FrameSetup setup{};
     setup.hdr = target.hdr;
     bool shadowActive = false;
     if (shadowRequested)
     {
-        CameraFittedShadowInput fit{};
-        fit.lightDirection = lighting.directional.direction;
-        fit.cameraViewProj = camera.viewProj;
-        fit.cameraPosition = camera.position;
-        fit.maxDistance = quality.shadows.maxDistance;
-        fit.casterPullback = impl.shadowSettings.casterPullback;
-        fit.resolution = quality.shadows.resolution;
-        const auto fitted = BuildCameraFittedShadowViewProjection(fit);
-        if (fitted.fitted && EnsureShadowMap(impl, quality.shadows.resolution))
+        const auto cascades = FitShadowCascades(camera,
+                                                lighting.directional.direction,
+                                                quality.shadows.maxDistance,
+                                                impl.shadowSettings.casterPullback,
+                                                quality.shadows.resolution,
+                                                quality.shadows.cascades);
+        if (cascades.count > 0u &&
+            EnsureShadowMap(impl, quality.shadows.resolution, cascades.count))
         {
             shadowActive = true;
-            setup.lightViewProj = fitted.viewProj;
-            setup.shadowMetrics = fitted.metrics;
-            ++impl.currentFrameDiagnostics.shadowCameraFitted;
-            impl.currentFrameDiagnostics.shadowMapWidth = impl.shadow.width;
-            impl.currentFrameDiagnostics.shadowMapHeight = impl.shadow.height;
+            setup.cascades = cascades;
+            auto& diag = impl.currentFrameDiagnostics;
+            ++diag.shadowCameraFitted;
+            diag.shadowMapWidth = impl.shadow.width;
+            diag.shadowMapHeight = impl.shadow.height;
+            diag.shadowCascades = impl.shadow.cascades;
         }
     }
 
@@ -158,7 +158,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     // ── Passes ──────────────────────────────────────────────────────
     // A map that could not be drawn would hold stale depth.
     if (shadowActive)
-        shadowActive = RenderShadowGraph(impl, list, setup.lightViewProj);
+        shadowActive = RenderShadowGraph(impl, list, setup.cascades);
     (void)RenderSceneGraph(impl, list, target, frame, shadowActive, env.sky.enabled);
 
     Diligent::ITextureView* debugAtlas = nullptr;

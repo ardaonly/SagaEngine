@@ -303,7 +303,8 @@ TEST_F(CoordinateGPU, ShadowProjectionMatchesMainConvention)
     EXPECT_GT(darker.count, 80u);
     const auto diagnostics = m_Backend.LastFrameDiagnostics();
     EXPECT_EQ(diagnostics.shadowPassExecuted, 1u);
-    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u);
+    // Each caster is drawn once into every cascade it reaches.
+    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u * diagnostics.shadowCascades);
 
     m_Backend.DestroyMaterial(material);
     m_Backend.DestroyTexture(tex);

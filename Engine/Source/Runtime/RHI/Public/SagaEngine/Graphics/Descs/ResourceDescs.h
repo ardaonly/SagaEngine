@@ -42,13 +42,17 @@ struct TextureDesc
     return levels;
 }
 
-/// Checks that the usage flags fit the texture. A color target is a 2D image
-/// or a square cube (six layers in the order +X, -X, +Y, -Y, +Z, -Z), with up
-/// to a full mip chain; a render pass draws into one mip of one layer. A depth
-/// target is one plain 2D image (one mip, one layer) and cannot be sampled
-/// yet. A color target needs a color format and a depth target a depth
-/// format, and a texture is never both. Textures that are only sampled are
-/// not limited here.
+/// Most layers a 2D texture array may have.
+inline constexpr std::uint32_t kMaxGraphicsTextureArrayLayers = 64u;
+
+/// Checks that the usage flags fit the texture. A color target is a 2D image,
+/// a 2D array or a square cube (six layers in the order +X, -X, +Y, -Y, +Z,
+/// -Z), with up to a full mip chain; a render pass draws into one mip of one
+/// layer. A depth target is a 2D image or a 2D array with one mip; a pass
+/// draws into one of its layers. Only a Depth32Float depth target may also
+/// be sampled. A color target needs a color format and a depth target a
+/// depth format, and a texture is never both. Textures that are only sampled
+/// are not limited here.
 [[nodiscard]] constexpr bool IsValidTextureUsage(const TextureDesc& desc) noexcept
 {
     const bool color = HasFlag(desc.usage, TextureUsageFlags::RenderTarget);
@@ -63,17 +67,20 @@ struct TextureDesc
     }
     const bool plain = desc.dimension == TextureDimension::Texture2D &&
                        desc.arrayLayers == 1u;
+    const bool array = desc.dimension == TextureDimension::Texture2DArray &&
+                       desc.arrayLayers >= 1u &&
+                       desc.arrayLayers <= kMaxGraphicsTextureArrayLayers;
     if (depth)
     {
         // Only a 32-bit float depth target may also be sampled (a shadow
         // map, for example); a packed depth-stencil format may not.
-        return plain && desc.mipLevels == 1u && IsDepthFormat(desc.format) &&
+        return (plain || array) && desc.mipLevels == 1u && IsDepthFormat(desc.format) &&
                (!HasFlag(desc.usage, TextureUsageFlags::Sampled) ||
                 desc.format == ResourceFormat::Depth32Float);
     }
     const bool cube = desc.dimension == TextureDimension::Cube &&
                       desc.arrayLayers == 6u && desc.width == desc.height;
-    return (plain || cube) && IsColorFormat(desc.format) &&
+    return (plain || array || cube) && IsColorFormat(desc.format) &&
            desc.mipLevels <= FullMipChainLength(desc.width, desc.height);
 }
 

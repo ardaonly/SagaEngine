@@ -80,6 +80,9 @@ namespace DiligentRuntime = ::SagaEngine::Graphics::Backends::Diligent::Runtime;
 
 struct MeshGPU
 {
+    /// The asset's local bounds; a mesh without them is never culled.
+    MeshAabb bounds{};
+    bool hasBounds = false;
     Gfx::BufferHandle vertexBuffer;
     Gfx::BufferHandle indexBuffer;
     Diligent::Uint32  vertexStride = 0;
@@ -156,13 +159,15 @@ struct DirectionalShadowSettings
     ShadowBiasTuning bias{};
 };
 
-/// The directional shadow map, a Depth32Float texture on the graphics
-/// adapter that the shadow pass writes and the scene passes sample.
+/// The directional shadow map, a Depth32Float 2D array on the graphics
+/// adapter with one layer per cascade, that the shadow pass writes and the
+/// scene passes sample.
 struct ShadowResources
 {
     Gfx::TextureHandle texture{};
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+    std::uint32_t cascades = 0;
     std::uint32_t creationCount = 0;
     std::uint32_t recreationCount = 0;
 };
@@ -417,9 +422,9 @@ struct SceneDrawResources
     Gfx::SamplerHandle materialSampler{};
     Gfx::SamplerHandle shadowSampler{};
     Gfx::SamplerHandle environmentSampler{};
-    /// 1x1 depth texture bound in place of the shadow map when there is
-    /// none, cleared to the far plane the first frame it is bound. Draws
-    /// sample shadows only from a real map.
+    /// 1x1 depth array of one layer, bound in place of the shadow map when
+    /// there is none and cleared to the far plane the first frame it is
+    /// bound. Draws sample shadows only from a real map.
     Gfx::TextureHandle shadowFallback{};
     bool shadowFallbackCleared = false;
     std::vector<Pipeline> pipelines;
@@ -498,9 +503,11 @@ struct DiligentRenderBackend::Impl : DiligentBackendState
 
 // ─── Shared helpers (DiligentRenderBackendResources.cpp) ───────────────
 
-/// Makes the directional shadow map `resolution` texels square, replacing
-/// one of another size.
-[[nodiscard]] bool EnsureShadowMap(DiligentBackendState& impl, std::uint32_t resolution);
+/// Makes the directional shadow map `resolution` texels square with a layer
+/// for each of `cascades`, replacing one of another shape.
+[[nodiscard]] bool EnsureShadowMap(DiligentBackendState& impl,
+                                   std::uint32_t resolution,
+                                   std::uint32_t cascades);
 
 /// Destroys the shadow map on the graphics adapter and forgets its counts.
 void DestroyShadowMap(DiligentBackendState& impl) noexcept;

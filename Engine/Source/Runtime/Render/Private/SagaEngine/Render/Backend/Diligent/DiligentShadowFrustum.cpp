@@ -51,15 +51,20 @@ CameraFittedShadowResult BuildCameraFittedShadowViewProjection(
     forward = forward.Normalized();
 
     const float maxDistance = std::max(input.maxDistance, 0.5f);
+    const float minDistance = std::clamp(input.minDistance, 0.0f, maxDistance);
     for (int i = 0; i < 4; ++i)
     {
         const float nearDepth = (corners[i] - input.cameraPosition).Dot(forward);
         const float farDepth = (corners[i + 4] - input.cameraPosition).Dot(forward);
         const float span = farDepth - nearDepth;
-        const float t = span > 1.0e-5f
-            ? std::clamp((maxDistance - nearDepth) / span, 0.0f, 1.0f)
-            : 1.0f;
-        corners[i + 4] = corners[i] + (corners[i + 4] - corners[i]) * t;
+        const auto at = [&](float depth) {
+            const float t = span > 1.0e-5f ? std::clamp((depth - nearDepth) / span, 0.0f, 1.0f)
+                                           : (depth > nearDepth ? 1.0f : 0.0f);
+            return corners[i] + (corners[i + 4] - corners[i]) * t;
+        };
+        const Vec3 sliceNear = at(minDistance);
+        corners[i + 4] = at(maxDistance);
+        corners[i] = sliceNear;
     }
 
     Vec3 center{};
@@ -95,6 +100,50 @@ CameraFittedShadowResult BuildCameraFittedShadowViewProjection(
     result.metrics.depthRange = 2.0f * radius + pullback;
     result.fitted = true;
     return result;
+}
+
+CameraViewAxis ComputeCameraViewAxis(const Mat4& viewProj, const Vec3& position) noexcept
+{
+    CameraViewAxis axis{};
+    std::array<Vec3, 8> corners{};
+    if (!::SagaEngine::Math::FrustumCornersZO(viewProj, corners))
+        return axis;
+    Vec3 farCenter{};
+    for (int i = 4; i < 8; ++i)
+        farCenter += corners[i] * 0.25f;
+    const Vec3 forward = farCenter - position;
+    if (forward.LengthSq() < 1.0e-8f)
+        return axis;
+    axis.forward = forward.Normalized();
+    for (int i = 0; i < 4; ++i)
+        axis.nearDepth += (corners[i] - position).Dot(axis.forward) * 0.25f;
+    axis.valid = std::isfinite(axis.nearDepth);
+    return axis;
+}
+
+std::array<float, 4> ComputeCascadeSplits(float nearDistance,
+                                          float maxDistance,
+                                          std::uint32_t count,
+                                          float lambda) noexcept
+{
+    std::array<float, 4> splits{};
+    const std::uint32_t n = std::clamp(count, 1u, 4u);
+    const float farDepth = std::max(maxDistance, 0.5f);
+    const float nearDepth = std::clamp(nearDistance, 0.01f, farDepth);
+    const float weight = std::clamp(lambda, 0.0f, 1.0f);
+    for (std::uint32_t i = 0; i < 4; ++i)
+    {
+        if (i + 1u >= n)
+        {
+            splits[i] = farDepth;
+            continue;
+        }
+        const float part = static_cast<float>(i + 1u) / static_cast<float>(n);
+        const float logarithmic = nearDepth * std::pow(farDepth / nearDepth, part);
+        const float even = nearDepth + (farDepth - nearDepth) * part;
+        splits[i] = weight * logarithmic + (1.0f - weight) * even;
+    }
+    return splits;
 }
 
 ShadowBiasParams ComputeShadowBiasParams(const ShadowProjectionMetrics& metrics,

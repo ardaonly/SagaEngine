@@ -113,7 +113,8 @@ TEST_F(DiligentGPU, AlphaTestedCasterDropsClippedTexelsFromTheShadow)
         const auto darker = SagaTests::Render::FindDarkerPixelCentroid(lit, shadowed, 18.0f);
 
         EXPECT_EQ(diagnostics.shadowPassExecuted, 1u);
-        EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u);
+        // Each caster is drawn once into every cascade it reaches.
+        EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u * diagnostics.shadowCascades);
         if (testCase.casts)
             EXPECT_GT(darker.count, 80u);
         else
@@ -174,7 +175,8 @@ TEST_F(DiligentGPU, SkinnedCasterCastsWhereItsBonesPutIt)
     const auto left = SagaTests::Render::FindDarkerPixelCentroid(leftLit, leftShadow, 18.0f);
     const auto right = SagaTests::Render::FindDarkerPixelCentroid(rightLit, rightShadow, 18.0f);
     EXPECT_EQ(diagnostics.shadowPassExecuted, 1u);
-    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u);
+    // Each caster is drawn once into every cascade it reaches.
+    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u * diagnostics.shadowCascades);
     EXPECT_GT(left.count, 50u);
     EXPECT_GT(right.count, 50u);
     EXPECT_GT(right.x, left.x + 20.0f);
@@ -223,7 +225,8 @@ TEST_F(DiligentGPU, SkinnedDrawBeforeAStaticOneKeepsBothPasses)
     const auto diagnostics = m_Backend.LastFrameDiagnostics();
     const auto darker = SagaTests::Render::FindDarkerPixelCentroid(lit, shadowed, 18.0f);
     EXPECT_EQ(diagnostics.shadowPassExecuted, 1u);
-    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u);
+    // Each caster is drawn once into every cascade it reaches.
+    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u * diagnostics.shadowCascades);
     EXPECT_EQ(diagnostics.mainPassDrawCalls, 2u);
     EXPECT_EQ(diagnostics.rejectedDrawItems, 0u);
     EXPECT_GT(darker.count, 50u);

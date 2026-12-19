@@ -89,12 +89,14 @@ TEST_F(DiligentQualityGPU, EveryPresetDrawsTheSceneWithItsOwnCosts)
             EXPECT_EQ(diag.shadowPassExecuted, 1u);
             EXPECT_EQ(diag.shadowCameraFitted, 1u);
             EXPECT_EQ(diag.shadowMapWidth, expected.shadows.resolution);
+            EXPECT_EQ(diag.shadowCascades, expected.shadows.cascades);
         }
         else
         {
             EXPECT_EQ(diag.shadowPassExecuted, 0u);
             EXPECT_EQ(diag.shadowPassDrawCalls, 0u);
             EXPECT_EQ(diag.shadowMapWidth, 0u);
+            EXPECT_EQ(diag.shadowCascades, 0u);
         }
 
         const auto scaled = [&](std::uint32_t size) {
@@ -113,7 +115,8 @@ TEST_F(DiligentQualityGPU, SwitchingPresetsFreesAndRebuildsTheShadowMap)
 {
     (void)RenderAt(RenderQualityPreset::Ultra);
     EXPECT_EQ(m_Backend.LastFrameDiagnostics().shadowResourceCreationCount, 1u);
-    EXPECT_EQ(m_Backend.LastFrameDiagnostics().shadowMapWidth, 4096u);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().shadowMapWidth, 2048u);
+    EXPECT_EQ(m_Backend.LastFrameDiagnostics().shadowCascades, 4u);
 
     // Low turns shadows off and gives the map's memory back.
     (void)RenderAt(RenderQualityPreset::Low);
@@ -123,6 +126,7 @@ TEST_F(DiligentQualityGPU, SwitchingPresetsFreesAndRebuildsTheShadowMap)
     // Back on, the map is built fresh at the new size.
     (void)RenderAt(RenderQualityPreset::High);
     const auto diag = m_Backend.LastFrameDiagnostics();
+    EXPECT_EQ(diag.shadowCascades, 3u);
     EXPECT_EQ(diag.shadowResourceCreationCount, 1u);
     EXPECT_EQ(diag.shadowResourceRecreationCount, 0u);
     EXPECT_EQ(diag.shadowMapWidth, 2048u);
@@ -143,6 +147,9 @@ TEST_F(DiligentQualityGPU, ShadowMapLargerThanTheDeviceAllowsIsClampedAndReporte
     EXPECT_EQ(report.requested.shadows.resolution, 1u << 20u);
     EXPECT_LE(report.applied.shadows.resolution, Quality::kMaxShadowResolution);
     EXPECT_TRUE(report.adjustments & Quality::kShadowResolutionClamped);
+    // Ultra's four cascades share the memory budget: 4096 each.
+    EXPECT_EQ(report.applied.shadows.resolution, 4096u);
+    EXPECT_TRUE(report.adjustments & Quality::kShadowMemoryBudgetClamped);
 
     (void)RenderAndCapture(SagaTests::Render::MakeCamera(), MakeGameView());
     EXPECT_EQ(m_Backend.LastFrameDiagnostics().shadowMapWidth, report.applied.shadows.resolution);

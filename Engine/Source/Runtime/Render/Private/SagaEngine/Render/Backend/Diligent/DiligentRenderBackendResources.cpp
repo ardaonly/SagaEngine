@@ -5,6 +5,9 @@
 
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace SagaEngine::Render::Backend
 {
 
@@ -20,6 +23,22 @@ World::MeshId DiligentRenderBackend::CreateMesh(const MeshAsset& asset)
     MeshGPU gpu{};
     gpu.vertexStride = static_cast<Diligent::Uint32>(sizeof(MeshVertex));
     gpu.vertexCount  = static_cast<Diligent::Uint32>(lod.vertices.size());
+
+    // Bounds of the first LOD, so shadow casters can be culled per cascade.
+    {
+        MeshVec3 lo = lod.vertices.front().position;
+        MeshVec3 hi = lo;
+        for (const auto& vertex : lod.vertices)
+        {
+            lo = {std::min(lo.x, vertex.position.x), std::min(lo.y, vertex.position.y),
+                  std::min(lo.z, vertex.position.z)};
+            hi = {std::max(hi.x, vertex.position.x), std::max(hi.y, vertex.position.y),
+                  std::max(hi.z, vertex.position.z)};
+        }
+        gpu.bounds.centre = {(lo.x + hi.x) * 0.5f, (lo.y + hi.y) * 0.5f, (lo.z + hi.z) * 0.5f};
+        gpu.bounds.halfExtents = {(hi.x - lo.x) * 0.5f, (hi.y - lo.y) * 0.5f, (hi.z - lo.z) * 0.5f};
+        gpu.hasBounds = std::isfinite(lo.x + lo.y + lo.z + hi.x + hi.y + hi.z);
+    }
 
     // VB
     {
@@ -209,10 +228,11 @@ void DiligentRenderBackend::DestroyTexture(TextureHandle tex)
 
 // ─── Shadow map ──────────────────────────────────────────────────────
 
-bool EnsureShadowMap(DiligentBackendState& impl, std::uint32_t resolution)
+bool EnsureShadowMap(DiligentBackendState& impl, std::uint32_t resolution, std::uint32_t cascades)
 {
     auto& shadow = impl.shadow;
-    if (shadow.texture.IsValid() && shadow.width == resolution && shadow.height == resolution)
+    if (shadow.texture.IsValid() && shadow.width == resolution && shadow.height == resolution &&
+        shadow.cascades == cascades)
         return true;
     if (!impl.graphics)
         return false;
@@ -226,14 +246,17 @@ bool EnsureShadowMap(DiligentBackendState& impl, std::uint32_t resolution)
         shadow.texture = {};
         shadow.width = 0;
         shadow.height = 0;
+        shadow.cascades = 0;
     }
 
-    // Made on the graphics adapter: the shadow pass writes it as a render
-    // graph pass, and the scene passes sample it.
+    // Made on the graphics adapter: the shadow pass writes each cascade's
+    // layer as a render graph pass, and the scene passes sample them.
     Gfx::TextureDesc desc;
     desc.debugName = "DirectionalShadowMap";
     desc.width = resolution;
     desc.height = resolution;
+    desc.arrayLayers = static_cast<std::uint16_t>(cascades);
+    desc.dimension = Gfx::TextureDimension::Texture2DArray;
     desc.format = Gfx::ResourceFormat::Depth32Float;
     desc.usage = Gfx::TextureUsageFlags::DepthStencil | Gfx::TextureUsageFlags::Sampled;
     shadow.texture = impl.graphics->CreateTexture(desc);
@@ -245,6 +268,7 @@ bool EnsureShadowMap(DiligentBackendState& impl, std::uint32_t resolution)
 
     shadow.width  = resolution;
     shadow.height = resolution;
+    shadow.cascades = cascades;
     ++shadow.creationCount;
     ++diag.shadowResourceCreationCount;
     return true;

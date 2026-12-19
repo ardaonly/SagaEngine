@@ -62,6 +62,7 @@ struct RenderFrameDiagnostics
     std::uint32_t shadowResourceRecreationCount = 0;
     std::uint32_t shadowMapWidth        = 0;
     std::uint32_t shadowMapHeight       = 0;
+    std::uint32_t shadowCascades        = 0; ///< Layers of the shadow map, one per cascade.
     std::uint32_t shadowPassExecuted    = 0;
     std::uint32_t shadowSamplingEnabled = 0;
     std::uint32_t invalidNormalTransformDraws = 0;

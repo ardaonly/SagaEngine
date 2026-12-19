@@ -60,7 +60,8 @@ TEST_F(DiligentGPU, OccluderCastsShadowOnReceiver)
     EXPECT_GT(darker.count, 80u);
     const auto diagnostics = m_Backend.LastFrameDiagnostics();
     EXPECT_EQ(diagnostics.shadowPassExecuted, 1u);
-    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u);
+    // Each caster is drawn once into every cascade it reaches.
+    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u * diagnostics.shadowCascades);
 
     m_Backend.DestroyMaterial(groundMat);
     m_Backend.DestroyMaterial(cubeMat);
@@ -374,7 +375,8 @@ TEST_F(DiligentGPU, LightingAndShadowsRemainValidAcrossMultipleFrames)
 
         const auto diagnostics = m_Backend.LastFrameDiagnostics();
         EXPECT_EQ(diagnostics.shadowPassExecuted, 1u);
-        EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u);
+        // Each caster is drawn once into every cascade it reaches.
+        EXPECT_EQ(diagnostics.shadowPassDrawCalls, 2u * diagnostics.shadowCascades);
         EXPECT_EQ(diagnostics.mainPassDrawCalls, 2u);
         EXPECT_EQ(diagnostics.presentCalls, 1u);
         EXPECT_EQ(diagnostics.shadowResourceRecreationCount, 0u);

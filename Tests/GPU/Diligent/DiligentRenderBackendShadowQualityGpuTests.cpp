@@ -162,13 +162,15 @@ protected:
 
     void UseShadowQuality(float maxDistance,
                           std::uint32_t resolution,
-                          std::uint32_t filterRadius = 1u)
+                          std::uint32_t filterRadius = 1u,
+                          std::uint32_t cascades = 3u)
     {
         auto quality = SagaEngine::Render::Quality::MakeRenderQualitySettings(
             SagaEngine::Render::Quality::RenderQualityPreset::High);
         quality.shadows.maxDistance = maxDistance;
         quality.shadows.resolution = resolution;
         quality.shadows.filterRadius = filterRadius;
+        quality.shadows.cascades = cascades;
         m_Backend.SetQualitySettings(quality);
     }
 
@@ -297,8 +299,9 @@ TEST_F(DiligentShadowQualityGPU, ShadowEdgeFallsOffAcrossSeveralPixels)
 {
     CreateScene();
     // Coarse map: one texel spans several screen pixels, so an unfiltered
-    // compare would step in large blocks.
-    UseShadowQuality(12.0f, 256u);
+    // compare would step in large blocks. One cascade keeps it coarse near
+    // the camera too.
+    UseShadowQuality(12.0f, 256u, 1u, 1u);
 
     const auto edge = MeasureShadowEdge();
     ASSERT_GT(edge.contrast, 40.0f) << "column does not cross the shadow edge";

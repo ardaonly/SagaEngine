@@ -242,21 +242,24 @@ struct Rgba8MipLevel
     return bytes != 0u && bytes <= kMaxM4NativeTextureBytes;
 }
 
-/// One render target view per mip of each layer, so a pass can draw into a
-/// single cube face or mip.
+/// One target view per mip of each layer, so a pass can draw into a single
+/// cube face, array layer or mip. Depth targets get depth views.
 [[nodiscard]] bool CreateTargetViews(
     DiligentNativeTexture& result,
-    const Gfx::TextureDesc& desc)
+    const Gfx::TextureDesc& desc,
+    bool depth)
 {
-    const bool cube = desc.dimension == Gfx::TextureDimension::Cube;
+    const bool layered = desc.dimension == Gfx::TextureDimension::Cube ||
+                         desc.dimension == Gfx::TextureDimension::Texture2DArray;
     for (std::uint32_t layer = 0; layer < desc.arrayLayers; ++layer)
     {
         for (std::uint32_t mip = 0; mip < desc.mipLevels; ++mip)
         {
             Diligent::TextureViewDesc view;
-            view.ViewType = Diligent::TEXTURE_VIEW_RENDER_TARGET;
-            view.TextureDim = cube ? Diligent::RESOURCE_DIM_TEX_2D_ARRAY
-                                   : Diligent::RESOURCE_DIM_TEX_2D;
+            view.ViewType = depth ? Diligent::TEXTURE_VIEW_DEPTH_STENCIL
+                                  : Diligent::TEXTURE_VIEW_RENDER_TARGET;
+            view.TextureDim = layered ? Diligent::RESOURCE_DIM_TEX_2D_ARRAY
+                                      : Diligent::RESOURCE_DIM_TEX_2D;
             view.MostDetailedMip = mip;
             view.NumMipLevels = 1u;
             view.FirstArraySlice = layer;
@@ -281,11 +284,13 @@ struct Rgba8MipLevel
     const bool depth = Gfx::HasFlag(desc.usage, Gfx::TextureUsageFlags::DepthStencil);
     const bool sampled = Gfx::HasFlag(desc.usage, Gfx::TextureUsageFlags::Sampled);
     const bool cube = desc.dimension == Gfx::TextureDimension::Cube;
+    const bool array = desc.dimension == Gfx::TextureDimension::Texture2DArray;
 
     Diligent::TextureDesc nativeDesc;
     nativeDesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
-    nativeDesc.Type = cube ? Diligent::RESOURCE_DIM_TEX_CUBE
-                           : Diligent::RESOURCE_DIM_TEX_2D;
+    nativeDesc.Type = cube    ? Diligent::RESOURCE_DIM_TEX_CUBE
+                      : array ? Diligent::RESOURCE_DIM_TEX_2D_ARRAY
+                              : Diligent::RESOURCE_DIM_TEX_2D;
     nativeDesc.Width = desc.width;
     nativeDesc.Height = desc.height;
     nativeDesc.ArraySize = desc.arrayLayers;
@@ -320,7 +325,8 @@ struct Rgba8MipLevel
             return {};
         }
     }
-    if (!depth && !CreateTargetViews(result, desc))
+    // A plain depth texture is drawn into through its default view.
+    if ((!depth || array) && !CreateTargetViews(result, desc, depth))
     {
         SetDiagnostic(diagnostic, "Diligent render target view creation failed");
         return {};

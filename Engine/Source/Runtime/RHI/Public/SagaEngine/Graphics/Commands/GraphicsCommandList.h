@@ -53,6 +53,8 @@ struct GraphicsColorAttachment
     std::uint16_t arrayLayer = 0;
 };
 
+/// The depth target of a pass: one layer of the texture, which is the only
+/// layer unless the texture is a 2D array. The swapchain has only layer 0.
 struct GraphicsDepthAttachment
 {
     TextureHandle target{};
@@ -60,6 +62,7 @@ struct GraphicsDepthAttachment
     GraphicsStoreOp store = GraphicsStoreOp::Store;
     float clearDepth = 1.0f;
     std::uint8_t clearStencil = 0;
+    std::uint16_t arrayLayer = 0;
 };
 
 /// Targets of one render pass. Clearing is a load operation of the pass, not a

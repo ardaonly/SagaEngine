@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentShadowPass.cpp
 /// @brief The directional shadow pass as a render graph pass on the graphics
-///        adapter: every shadow caster drawn into the shadow map, before the
-///        scene passes sample it.
+///        adapter: every shadow caster drawn into the layers of the cascaded
+///        shadow map it reaches, before the scene passes sample it.
 
 #include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentScenePasses.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 
 #include "DiligentShadowShaders.inl"
@@ -324,16 +326,66 @@ struct ShadowDraw
     Gfx::PipelineHandle pipeline{};
     Gfx::BindingSetHandle bindingSet{};
     CasterConstants constants{};
+    std::uint32_t cascadeMask = 0u; ///< Bit i: the caster reaches cascade i.
 };
+
+/// Whether the box `bounds` under `model` lands on the square of the map
+/// that `viewProj` covers. Depth is left alone: casters between the light
+/// and the square shade it too.
+[[nodiscard]] bool TouchesCascade(const MeshAabb& bounds,
+                                  const ::SagaEngine::Math::Mat4& model,
+                                  const ::SagaEngine::Math::Mat4& viewProj) noexcept
+{
+    const auto toClip = viewProj * model;
+    constexpr float kHuge = std::numeric_limits<float>::max();
+    float minX = kHuge;
+    float maxX = -kHuge;
+    float minY = kHuge;
+    float maxY = -kHuge;
+    for (std::uint32_t corner = 0; corner < 8u; ++corner)
+    {
+        const ::SagaEngine::Math::Vec3 local{
+            bounds.centre.x + ((corner & 1u) ? bounds.halfExtents.x : -bounds.halfExtents.x),
+            bounds.centre.y + ((corner & 2u) ? bounds.halfExtents.y : -bounds.halfExtents.y),
+            bounds.centre.z + ((corner & 4u) ? bounds.halfExtents.z : -bounds.halfExtents.z)};
+        const auto clip = toClip.TransformPointHomogeneous(local);
+        // The light's projection is orthographic, so w stays 1.
+        if (!(std::abs(clip[3]) > 0.0f))
+            return true;
+        const float x = clip[0] / clip[3];
+        const float y = clip[1] / clip[3];
+        minX = std::min(minX, x);
+        maxX = std::max(maxX, x);
+        minY = std::min(minY, y);
+        maxY = std::max(maxY, y);
+    }
+    return maxX >= -1.0f && minX <= 1.0f && maxY >= -1.0f && minY <= 1.0f;
+}
+
+/// The cascades a caster is drawn into. Skinned casters move away from
+/// their bind pose bounds, so they go into every cascade.
+[[nodiscard]] std::uint32_t CascadeMaskOf(const DrawRecord& record,
+                                          const ShadowCascades& cascades) noexcept
+{
+    const std::uint32_t all = (1u << cascades.count) - 1u;
+    if (record.skinned || !record.mesh->hasBounds)
+        return all;
+    std::uint32_t mask = 0u;
+    for (std::uint32_t cascade = 0; cascade < cascades.count; ++cascade)
+    {
+        if (TouchesCascade(record.mesh->bounds, record.item->model, cascades.viewProj[cascade]))
+            mask |= 1u << cascade;
+    }
+    return mask;
+}
 
 } // namespace
 
-bool RenderShadowGraph(Impl& impl,
-                       const DrawList& list,
-                       const ::SagaEngine::Math::Mat4& lightViewProj)
+bool RenderShadowGraph(Impl& impl, const DrawList& list, const ShadowCascades& cascades)
 {
     SAGA_PROFILE_BLOCK("Render::ShadowPass");
-    if (!impl.graphics || !impl.shadow.texture.IsValid() || !EnsureShared(impl))
+    if (!impl.graphics || !impl.shadow.texture.IsValid() || cascades.count == 0u ||
+        cascades.count > impl.shadow.cascades || !EnsureShared(impl))
         return false;
 
     std::vector<ShadowDraw> draws;
@@ -342,6 +394,9 @@ bool RenderShadowGraph(Impl& impl,
     {
         const MaterialGPU& mat = *record.material;
         if (!mat.castsShadows)
+            continue;
+        const auto cascadeMask = CascadeMaskOf(record, cascades);
+        if (cascadeMask == 0u)
             continue;
         const bool alphaTest = mat.renderQueue == MaterialRenderQueue::AlphaTest;
         const auto variant = VariantIndex(record.skinned, alphaTest);
@@ -359,14 +414,12 @@ bool RenderShadowGraph(Impl& impl,
         draw.record = &record;
         draw.pipeline = pipeline;
         draw.bindingSet = bindingSet;
+        draw.cascadeMask = cascadeMask;
         Store(draw.constants.model, record.item->model);
         draw.constants.alpha = {
             mat.baseColor.w * record.item->tint[3], mat.alphaCutoff, 0.0f, 0.0f};
         draws.push_back(draw);
     }
-
-    LightConstants light{};
-    Store(light.lightViewProj, lightViewProj);
 
     auto& diag = impl.currentFrameDiagnostics;
     auto& graph = impl.frameGraph;
@@ -374,63 +427,75 @@ bool RenderShadowGraph(Impl& impl,
     const auto map = graph.ImportTexture("ShadowMap", impl.shadow.texture);
     const auto size = impl.shadow.width;
     graph.AddPass("Shadow", {}, {{map, RG::RGAccess::Write}}, [&](RG::RGPassContext& context) {
-        Gfx::GraphicsRenderPassDesc pass{};
-        pass.depth.target = context.Texture(map);
-        pass.depth.load = Gfx::GraphicsLoadOp::Clear;
-        pass.depth.clearDepth = 1.0f;
-
         Gfx::GraphicsViewport viewport{};
         viewport.width = static_cast<float>(size);
         viewport.height = static_cast<float>(size);
 
         auto& commands = context.Commands();
-        if (!commands.BeginRenderPass(pass) || !commands.SetViewport(viewport))
-            return;
-
         auto bones = std::make_unique<BoneConstants>();
-        Gfx::PipelineHandle lastPipeline{};
-        Gfx::BindingSetHandle lastSet{};
-        for (const auto& draw : draws)
+        for (std::uint32_t cascade = 0; cascade < cascades.count; ++cascade)
         {
-            const auto& record = *draw.record;
-            const auto& mesh = *record.mesh;
-            const bool newPipeline = draw.pipeline.index != lastPipeline.index ||
-                                     draw.pipeline.generation != lastPipeline.generation;
-            const bool newSet = newPipeline || draw.bindingSet.index != lastSet.index ||
-                                draw.bindingSet.generation != lastSet.generation;
-            bool ok = true;
-            if (newPipeline)
-                ok = commands.SetPipeline(draw.pipeline);
-            // A new binding set starts its constants afresh.
-            if (ok && newSet)
-                ok = commands.SetBindingSet(draw.bindingSet) &&
-                     commands.SetConstants(kLightSlot, light);
-            ok = ok && commands.SetConstants(kCasterSlot, draw.constants);
-            if (ok && record.skinned)
-            {
-                const auto& item = *record.item;
-                const std::uint32_t count = std::min<std::uint32_t>(item.boneCount, kSceneMaxBones);
-                std::memcpy(bones->bones, item.boneMatrices, count * sizeof(GpuFloat4x4));
-                std::memset(&bones->bones[count],
-                            0,
-                            (kSceneMaxBones - count) * sizeof(GpuFloat4x4));
-                ok = commands.SetConstants(kBonesSlot, *bones);
-            }
-            if (!ok)
-                break;
-            lastPipeline = draw.pipeline;
-            lastSet = draw.bindingSet;
+            Gfx::GraphicsRenderPassDesc pass{};
+            pass.depth.target = context.Texture(map);
+            pass.depth.arrayLayer = static_cast<std::uint16_t>(cascade);
+            pass.depth.load = Gfx::GraphicsLoadOp::Clear;
+            pass.depth.clearDepth = 1.0f;
+            if (!commands.BeginRenderPass(pass) || !commands.SetViewport(viewport))
+                return;
 
-            const bool indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
-            ok = commands.SetVertexBuffer(mesh.vertexBuffer) &&
-                 (indexed ? commands.SetIndexBuffer(mesh.indexBuffer) &&
-                                commands.DrawIndexed({mesh.indexCount, 1u, 0u, 0, 0u})
-                          : commands.Draw({mesh.vertexCount, 1u, 0u, 0u}));
+            LightConstants light{};
+            Store(light.lightViewProj, cascades.viewProj[cascade]);
+
+            // Each render pass binds its pipelines and constants afresh.
+            Gfx::PipelineHandle lastPipeline{};
+            Gfx::BindingSetHandle lastSet{};
+            bool ok = true;
+            for (const auto& draw : draws)
+            {
+                if ((draw.cascadeMask & (1u << cascade)) == 0u)
+                    continue;
+                const auto& record = *draw.record;
+                const auto& mesh = *record.mesh;
+                const bool newPipeline = draw.pipeline.index != lastPipeline.index ||
+                                         draw.pipeline.generation != lastPipeline.generation;
+                const bool newSet = newPipeline || draw.bindingSet.index != lastSet.index ||
+                                    draw.bindingSet.generation != lastSet.generation;
+                if (newPipeline)
+                    ok = commands.SetPipeline(draw.pipeline);
+                // A new binding set starts its constants afresh.
+                if (ok && newSet)
+                    ok = commands.SetBindingSet(draw.bindingSet) &&
+                         commands.SetConstants(kLightSlot, light);
+                ok = ok && commands.SetConstants(kCasterSlot, draw.constants);
+                if (ok && record.skinned)
+                {
+                    const auto& item = *record.item;
+                    const std::uint32_t count =
+                        std::min<std::uint32_t>(item.boneCount, kSceneMaxBones);
+                    std::memcpy(bones->bones, item.boneMatrices, count * sizeof(GpuFloat4x4));
+                    std::memset(&bones->bones[count],
+                                0,
+                                (kSceneMaxBones - count) * sizeof(GpuFloat4x4));
+                    ok = commands.SetConstants(kBonesSlot, *bones);
+                }
+                if (!ok)
+                    break;
+                lastPipeline = draw.pipeline;
+                lastSet = draw.bindingSet;
+
+                const bool indexed = mesh.indexBuffer.IsValid() && mesh.indexCount > 0;
+                ok = commands.SetVertexBuffer(mesh.vertexBuffer) &&
+                     (indexed ? commands.SetIndexBuffer(mesh.indexBuffer) &&
+                                    commands.DrawIndexed({mesh.indexCount, 1u, 0u, 0, 0u})
+                              : commands.Draw({mesh.vertexCount, 1u, 0u, 0u}));
+                if (!ok)
+                    break;
+                ++diag.shadowPassDrawCalls;
+            }
+            (void)commands.EndRenderPass();
             if (!ok)
-                break;
-            ++diag.shadowPassDrawCalls;
+                return;
         }
-        (void)commands.EndRenderPass();
     });
 
     bool submitted = false;

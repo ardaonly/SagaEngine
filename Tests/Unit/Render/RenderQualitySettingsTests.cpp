@@ -49,6 +49,7 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_GE(higher.shadows.resolution, lower.shadows.resolution);
         EXPECT_GE(higher.shadows.maxDistance, lower.shadows.maxDistance);
         EXPECT_GE(higher.shadows.filterRadius, lower.shadows.filterRadius);
+        EXPECT_GE(higher.shadows.cascades, lower.shadows.cascades);
         EXPECT_GE(higher.resolution.renderScale, lower.resolution.renderScale);
     }
 }
@@ -71,6 +72,21 @@ TEST(RenderQualitySettings, HighKeepsThePreviousGameShadowLook)
     EXPECT_FLOAT_EQ(high.resolution.renderScale, 1.0f);
 }
 
+TEST(RenderQualitySettings, CascadesGrowFromTwoToFourWithThePreset)
+{
+    const auto medium = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    EXPECT_EQ(medium.shadows.cascades, 2u);
+    EXPECT_EQ(medium.shadows.resolution, 1024u);
+    EXPECT_FLOAT_EQ(medium.shadows.maxDistance, 30.0f);
+    EXPECT_EQ(high.shadows.cascades, 3u);
+    EXPECT_EQ(ultra.shadows.cascades, 4u);
+    // Each cascade has a map of its own, so Ultra keeps 2048 per cascade.
+    EXPECT_EQ(ultra.shadows.resolution, 2048u);
+    EXPECT_FLOAT_EQ(ultra.shadows.maxDistance, 60.0f);
+}
+
 TEST(RenderQualitySettings, RecommendationFollowsTheAdapterClass)
 {
     using Quality::RenderAdapterClass;
@@ -90,6 +106,7 @@ TEST(RenderQualitySettings, OutOfRangeValuesAreClampedAndNamed)
     wild.shadows.resolution = 1u;
     wild.shadows.maxDistance = std::numeric_limits<float>::quiet_NaN();
     wild.shadows.filterRadius = 9u;
+    wild.shadows.cascades = 7u;
     wild.resolution.renderScale = 4.0f;
 
     std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
@@ -97,33 +114,73 @@ TEST(RenderQualitySettings, OutOfRangeValuesAreClampedAndNamed)
     EXPECT_EQ(clamped.shadows.resolution, Quality::kMinShadowResolution);
     EXPECT_FLOAT_EQ(clamped.shadows.maxDistance, Quality::kMinShadowDistance);
     EXPECT_EQ(clamped.shadows.filterRadius, Quality::kMaxShadowFilterRadius);
+    EXPECT_EQ(clamped.shadows.cascades, Quality::kMaxShadowCascades);
     EXPECT_FLOAT_EQ(clamped.resolution.renderScale, Quality::kMaxRenderScale);
     EXPECT_TRUE(adjustments & Quality::kShadowResolutionClamped);
     EXPECT_TRUE(adjustments & Quality::kShadowDistanceClamped);
     EXPECT_TRUE(adjustments & Quality::kShadowFilterClamped);
+    EXPECT_TRUE(adjustments & Quality::kShadowCascadesClamped);
     EXPECT_TRUE(adjustments & Quality::kRenderScaleClamped);
     EXPECT_FALSE(adjustments & Quality::kShadowResolutionAboveDeviceMax);
 
     wild.resolution.renderScale = 0.0f;
+    wild.shadows.cascades = 0u;
     adjustments = Quality::kRenderQualityUnchanged;
     EXPECT_FLOAT_EQ(
         Quality::ClampRenderQualitySettings(wild, {}, adjustments).resolution.renderScale,
         Quality::kMinRenderScale);
+    EXPECT_EQ(Quality::ClampRenderQualitySettings(wild, {}, adjustments).shadows.cascades,
+              Quality::kMinShadowCascades);
+}
+
+TEST(RenderQualitySettings, CascadesShareTheShadowMemoryBudget)
+{
+    EXPECT_EQ(Quality::MaxShadowResolutionForCascades(1u), 8192u);
+    EXPECT_EQ(Quality::MaxShadowResolutionForCascades(2u), 5792u);
+    EXPECT_EQ(Quality::MaxShadowResolutionForCascades(4u), 4096u);
+
+    // One cascade keeps the largest map.
+    Quality::RenderQualitySettings single{};
+    single.shadows.resolution = Quality::kMaxShadowResolution;
+    single.shadows.cascades = 1u;
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    EXPECT_EQ(Quality::ClampRenderQualitySettings(single, {}, adjustments).shadows.resolution,
+              8192u);
+    EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
+
+    // Four cascades of that size would take 1 GiB, so each is made smaller.
+    auto four = single;
+    four.shadows.cascades = 4u;
+    adjustments = Quality::kRenderQualityUnchanged;
+    const auto applied = Quality::ClampRenderQualitySettings(four, {}, adjustments);
+    EXPECT_EQ(applied.shadows.resolution, 4096u);
+    EXPECT_EQ(applied.shadows.cascades, 4u);
+    EXPECT_EQ(adjustments, Quality::kShadowMemoryBudgetClamped);
+
+    // Every preset fits the budget as it is.
+    for (const auto preset : kPresets)
+    {
+        adjustments = Quality::kRenderQualityUnchanged;
+        (void)Quality::ClampRenderQualitySettings(
+            Quality::MakeRenderQualitySettings(preset), {}, adjustments);
+        EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
+    }
 }
 
 TEST(RenderQualitySettings, DeviceTextureLimitCapsTheShadowMap)
 {
     auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
     Quality::RenderQualityLimits limits{};
-    limits.maxTexture2DSize = 2048u;
+    limits.maxTexture2DSize = 1024u;
 
     std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
     const auto applied = Quality::ClampRenderQualitySettings(ultra, limits, adjustments);
-    EXPECT_EQ(applied.shadows.resolution, 2048u);
+    EXPECT_EQ(applied.shadows.resolution, 1024u);
     EXPECT_EQ(adjustments, Quality::kShadowResolutionAboveDeviceMax);
     // Everything else the caller asked for survives.
     EXPECT_FLOAT_EQ(applied.shadows.maxDistance, ultra.shadows.maxDistance);
     EXPECT_EQ(applied.shadows.filterRadius, ultra.shadows.filterRadius);
+    EXPECT_EQ(applied.shadows.cascades, ultra.shadows.cascades);
     EXPECT_EQ(applied.preset, RenderQualityPreset::Ultra);
 }
 
