@@ -118,6 +118,17 @@ struct BloomQuality
     std::uint32_t levels = 6; ///< Halvings, from half the scene's size down; 1 to 8.
 };
 
+/// Reflections traced through the scene's depth, so smooth surfaces show
+/// what is on screen and not only the sky and the reflection probe. Rough
+/// surfaces fall back to those. Like ambient occlusion it applies only when
+/// a tone mapper is set.
+struct ScreenSpaceReflectionQuality
+{
+    bool enabled = true;
+    bool halfResolution = false; ///< Trace at half the scene's size in each direction.
+    std::uint32_t steps = 48;    ///< Most steps a ray takes through the depth; 8 to 128.
+};
+
 struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
@@ -127,6 +138,7 @@ struct RenderQualitySettings
     ReflectionQuality reflections{};
     AmbientOcclusionQuality ambientOcclusion{};
     BloomQuality bloom{};
+    ScreenSpaceReflectionQuality screenSpaceReflections{};
 };
 
 /// Hard ranges. Values outside them are clamped, never rejected.
@@ -151,6 +163,8 @@ inline constexpr float kMinAmbientOcclusionRadius = 0.05f;
 inline constexpr float kMaxAmbientOcclusionRadius = 5.0f;
 inline constexpr std::uint32_t kMinBloomLevels = 1;
 inline constexpr std::uint32_t kMaxBloomLevels = 8;
+inline constexpr std::uint32_t kMinScreenSpaceReflectionSteps = 8;
+inline constexpr std::uint32_t kMaxScreenSpaceReflectionSteps = 128;
 
 /// Fills every group for one level. High matches the game defaults that
 /// shipped before presets existed.
@@ -175,6 +189,9 @@ inline constexpr std::uint32_t kMaxBloomLevels = 8;
         settings.ambientOcclusion.level = AmbientOcclusionLevel::Low;
         settings.bloom.enabled = false;
         settings.bloom.levels = 4;
+        settings.screenSpaceReflections.enabled = false;
+        settings.screenSpaceReflections.halfResolution = true;
+        settings.screenSpaceReflections.steps = 32;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
@@ -185,6 +202,8 @@ inline constexpr std::uint32_t kMaxBloomLevels = 8;
         settings.ambientOcclusion.halfResolution = true;
         settings.ambientOcclusion.level = AmbientOcclusionLevel::Low;
         settings.bloom.levels = 4;
+        settings.screenSpaceReflections.halfResolution = true;
+        settings.screenSpaceReflections.steps = 32;
         break;
     case RenderQualityPreset::High:
         break;
@@ -196,6 +215,7 @@ inline constexpr std::uint32_t kMaxBloomLevels = 8;
         settings.reflections.environmentSize = 512;
         settings.ambientOcclusion.level = AmbientOcclusionLevel::High;
         settings.ambientOcclusion.denoisePasses = 3;
+        settings.screenSpaceReflections.steps = 64;
         break;
     }
     return settings;
@@ -247,6 +267,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kShadowMemoryBudgetClamped = 1u << 8,
     kAmbientOcclusionClamped = 1u << 9,
     kBloomClamped = 1u << 10,
+    kScreenSpaceReflectionClamped = 1u << 11,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -381,6 +402,13 @@ struct RenderQualityReport
     if (clampedLevels != levels)
         adjustments |= kBloomClamped;
     levels = clampedLevels;
+
+    auto& steps = out.screenSpaceReflections.steps;
+    const std::uint32_t clampedSteps =
+        std::clamp(steps, kMinScreenSpaceReflectionSteps, kMaxScreenSpaceReflectionSteps);
+    if (clampedSteps != steps)
+        adjustments |= kScreenSpaceReflectionClamped;
+    steps = clampedSteps;
     return out;
 }
 

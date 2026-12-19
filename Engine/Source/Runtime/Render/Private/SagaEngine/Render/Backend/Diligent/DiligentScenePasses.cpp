@@ -394,6 +394,47 @@ bool EnsureHdrTarget(Impl& impl, std::uint32_t width, std::uint32_t height)
     return true;
 }
 
+bool EnsureReflectionInputs(Impl& impl)
+{
+    auto& target = impl.hdrTarget;
+    if (target.normalRoughness.IsValid())
+        return true;
+    if (!impl.graphics || !target.color.IsValid())
+        return false;
+
+    // The opaque pipelines write every target in one format, the scene's.
+    Gfx::TextureDesc desc;
+    desc.width = target.width;
+    desc.height = target.height;
+    desc.format = Gfx::ResourceFormat::Rgba16Float;
+    desc.usage = Gfx::TextureUsageFlags::RenderTarget | Gfx::TextureUsageFlags::Sampled;
+    desc.debugName = "HdrSceneNormalRoughness";
+    target.normalRoughness = impl.graphics->CreateTexture(desc);
+    desc.debugName = "HdrSceneReflectionWeight";
+    target.reflectionWeight = impl.graphics->CreateTexture(desc);
+    desc.debugName = "HdrSceneAmbientReflection";
+    target.ambientReflection = impl.graphics->CreateTexture(desc);
+    if (!target.normalRoughness.IsValid() || !target.reflectionWeight.IsValid() ||
+        !target.ambientReflection.IsValid())
+    {
+        LOG_CAT_ERROR(Render, "Submit: failed to create the reflection inputs");
+        ReleaseReflectionInputs(impl);
+        return false;
+    }
+    return true;
+}
+
+void ReleaseReflectionInputs(Impl& impl) noexcept
+{
+    auto& target = impl.hdrTarget;
+    for (auto* texture : {&target.normalRoughness, &target.reflectionWeight, &target.ambientReflection})
+    {
+        if (impl.graphics && texture->IsValid())
+            impl.graphics->DestroyTexture(*texture);
+        *texture = {};
+    }
+}
+
 void BindBackBuffer(Impl& impl, Diligent::IDeviceContext* ctx)
 {
     auto* rtv = impl.runtime->SwapChain()->GetCurrentBackBufferRTV();

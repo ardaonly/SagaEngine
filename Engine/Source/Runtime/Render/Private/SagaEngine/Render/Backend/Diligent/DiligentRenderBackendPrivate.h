@@ -254,6 +254,14 @@ struct HdrSceneTarget
     Diligent::TEXTURE_FORMAT depthFormat = Diligent::TEX_FORMAT_D32_FLOAT;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+
+    /// What the opaque draws write for screen-space reflections, at the
+    /// scene's size; made only while the quality turns them on. World
+    /// normal and roughness, the share of the ambient reflection that shows
+    /// (fog and occlusion included), and that reflection.
+    Gfx::TextureHandle normalRoughness{};
+    Gfx::TextureHandle reflectionWeight{};
+    Gfx::TextureHandle ambientReflection{};
 };
 
 /// Graphics adapter objects of the tone map pass. The pipelines follow the
@@ -547,6 +555,8 @@ struct SceneDrawResources
         bool transparent = false;
         bool writesDepth = true;
         bool depthPrepassed = false;
+        /// Writes the four targets of SceneTarget::reflectionInputs.
+        bool reflectionInputs = false;
         Gfx::CullMode cullMode = Gfx::CullMode::Back;
         Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
         Gfx::ResourceFormat depthFormat = Gfx::ResourceFormat::Unknown;
@@ -563,6 +573,9 @@ struct SceneDrawResources
     Gfx::ShaderHandle staticVS{};
     Gfx::ShaderHandle skinnedVS{};
     Gfx::ShaderHandle scenePS{};
+    /// The scene pixel shader that also writes the reflection inputs; made
+    /// the first time an opaque pipeline needs it.
+    Gfx::ShaderHandle sceneReflectionInputsPS{};
     Gfx::ShaderHandle fullscreenVS{};
     Gfx::ShaderHandle skyPS{};
     /// Static and skinned scene layouts; only the skinned one has bones.
@@ -653,6 +666,9 @@ struct DiligentRenderBackend::Impl : DiligentBackendState
 /// `impl.sceneDraws`. Returns false and logs each shader that fails.
 [[nodiscard]] bool CreateSceneShaders(DiligentBackendState& impl);
 
+/// Compiles the scene pixel shader that also writes the reflection inputs.
+[[nodiscard]] Gfx::ShaderHandle CreateSceneReflectionInputsShader(DiligentBackendState& impl);
+
 /// HLSL of the fullscreen triangle and of the tone map, for the shaders the
 /// graphics adapter compiles.
 [[nodiscard]] const char* FullscreenVertexShaderSource() noexcept;
@@ -672,6 +688,13 @@ void DestroyShadowMap(DiligentBackendState& impl) noexcept;
 /// Destroys the HDR scene target on the graphics adapter, and the tone map
 /// binding set that reads it.
 void ReleaseHdrTarget(DiligentBackendState& impl) noexcept;
+
+/// Makes the reflection inputs of the HDR scene target at its size, when
+/// they are missing. Returns false when they could not be made.
+[[nodiscard]] bool EnsureReflectionInputs(DiligentBackendState& impl);
+
+/// Destroys the reflection inputs of the HDR scene target.
+void ReleaseReflectionInputs(DiligentBackendState& impl) noexcept;
 
 // ─── Render graph passes (DiligentToneMapPass.cpp) ─────────────────────
 

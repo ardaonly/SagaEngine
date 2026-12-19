@@ -103,6 +103,9 @@ struct SceneTarget
     /// The depth prepass already wrote the opaque depth: opaque draws test
     /// it with LessEqual and leave it as it is.
     bool depthPrepassed = false;
+    /// The opaque draws also write the inputs of screen-space reflections
+    /// (HdrSceneTarget's normals, reflection weight and ambient reflection).
+    bool reflectionInputs = false;
 };
 
 /// Normalizes the directional light, turning it and its shadows off when it

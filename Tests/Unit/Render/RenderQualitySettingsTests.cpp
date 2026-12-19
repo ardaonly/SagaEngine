@@ -57,6 +57,10 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_GE(higher.ambientOcclusion.denoisePasses, lower.ambientOcclusion.denoisePasses);
         EXPECT_GE(higher.bloom.enabled, lower.bloom.enabled);
         EXPECT_GE(higher.bloom.levels, lower.bloom.levels);
+        EXPECT_GE(higher.screenSpaceReflections.enabled, lower.screenSpaceReflections.enabled);
+        EXPECT_LE(higher.screenSpaceReflections.halfResolution,
+                  lower.screenSpaceReflections.halfResolution);
+        EXPECT_GE(higher.screenSpaceReflections.steps, lower.screenSpaceReflections.steps);
     }
 }
 
@@ -376,6 +380,45 @@ TEST(RenderQualitySettings, BloomLevelsAreClampedAndNamed)
     EXPECT_EQ(clamp(20u, adjustments), Quality::kMaxBloomLevels);
     EXPECT_EQ(adjustments, Quality::kBloomClamped);
     EXPECT_EQ(clamp(5u, adjustments), 5u);
+    EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
+}
+
+TEST(RenderQualitySettings, ScreenSpaceReflectionsAreOffOnLowAndTraceFartherWithThePreset)
+{
+    const auto low = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    const auto medium = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    EXPECT_FALSE(low.screenSpaceReflections.enabled);
+    EXPECT_TRUE(medium.screenSpaceReflections.enabled);
+    EXPECT_TRUE(medium.screenSpaceReflections.halfResolution);
+    EXPECT_EQ(medium.screenSpaceReflections.steps, 32u);
+    EXPECT_FALSE(high.screenSpaceReflections.halfResolution);
+    EXPECT_EQ(high.screenSpaceReflections.steps, 48u);
+    EXPECT_FALSE(ultra.screenSpaceReflections.halfResolution);
+    EXPECT_EQ(ultra.screenSpaceReflections.steps, 64u);
+
+    const Quality::RenderQualitySettings defaults{};
+    EXPECT_TRUE(defaults.screenSpaceReflections.enabled);
+    EXPECT_EQ(defaults.screenSpaceReflections.steps, 48u);
+}
+
+TEST(RenderQualitySettings, ScreenSpaceReflectionStepsAreClampedAndNamed)
+{
+    const auto clamp = [](std::uint32_t steps, std::uint32_t& adjustments)
+    {
+        Quality::RenderQualitySettings settings{};
+        settings.screenSpaceReflections.steps = steps;
+        adjustments = Quality::kRenderQualityUnchanged;
+        return Quality::ClampRenderQualitySettings(settings, {}, adjustments)
+            .screenSpaceReflections.steps;
+    };
+    std::uint32_t adjustments = 0;
+    EXPECT_EQ(clamp(1u, adjustments), Quality::kMinScreenSpaceReflectionSteps);
+    EXPECT_EQ(adjustments, Quality::kScreenSpaceReflectionClamped);
+    EXPECT_EQ(clamp(500u, adjustments), Quality::kMaxScreenSpaceReflectionSteps);
+    EXPECT_EQ(adjustments, Quality::kScreenSpaceReflectionClamped);
+    EXPECT_EQ(clamp(40u, adjustments), 40u);
     EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
 }
 

@@ -50,6 +50,8 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
         DestroyAmbientOcclusionResources(impl, true);
     if (!report.applied.bloom.enabled)
         DestroyBloomResources(impl, true);
+    if (!report.applied.screenSpaceReflections.enabled)
+        ReleaseReflectionInputs(impl);
 }
 
 } // namespace

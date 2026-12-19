@@ -81,6 +81,8 @@ struct RenderFrameDiagnostics
     /// they halved the scene into.
     std::uint32_t bloomPassExecuted     = 0;
     std::uint32_t bloomLevels           = 0;
+    /// Opaque passes that also wrote the inputs of screen-space reflections.
+    std::uint32_t reflectionInputsWritten = 0;
     /// Auto exposure passes that measured the scene this frame.
     std::uint32_t autoExposurePassExecuted = 0;
     /// GTAO passes that ran before the opaque draws this frame, and the size

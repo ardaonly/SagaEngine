@@ -124,16 +124,17 @@ struct ScenePSInput
     float2 UV        : TEXCOORD0;
 };
 
-float3 ApplyHeightFog(float3 color, float3 worldPos)
+// How much of the colour at `worldPos` the height fog replaces, 0 to 1.
+float HeightFogAmount(float3 worldPos)
 {
     if (g_FogColor.w < 0.5)
-        return color;
+        return 0.0;
 
     float3 toPoint = worldPos - g_CameraPosition.xyz;
     float  dist = length(toPoint);
     float  travelled = max(dist - g_FogParams.w, 0.0);
     if (travelled <= 0.0)
-        return color;
+        return 0.0;
 
     float falloff = max(g_FogParams.y, 0.0);
     float densityAtEye = g_FogParams.x *
@@ -143,8 +144,13 @@ float3 ApplyHeightFog(float3 color, float3 worldPos)
         ? (1.0 - exp(-heightTerm)) / heightTerm
         : 1.0;
     float amount = 1.0 - exp(-densityAtEye * integral * travelled);
-    amount = clamp(amount, 0.0, g_FogParams2.x);
-    return lerp(color, g_FogColor.rgb, amount);
+    return clamp(amount, 0.0, g_FogParams2.x);
+}
+
+float3 ApplyHeightFog(float3 color, float3 worldPos)
+{
+    float amount = HeightFogAmount(worldPos);
+    return amount > 0.0 ? lerp(color, g_FogColor.rgb, amount) : color;
 }
 
 // Sky colour seen along `dir`, without the sun.
@@ -484,8 +490,32 @@ float3 SpecularGGX(float3 N, float3 V, float3 L, float3 F0, float roughness, out
     return (D * G * F) / max(4.0 * NdotV * NdotL, 0.0001) * SAGA_PI;
 }
 
-float4 main(in ScenePSInput PSIn) : SV_Target
+#ifdef SAGA_REFLECTION_INPUTS
+// What screen-space reflections read besides the colour: the surface's
+// normal and roughness, how much ambient reflection it shows (fog and
+// occlusion included), and that reflection, so it can be swapped for what
+// the screen shows. Surfaces without PBR shading reflect nothing here.
+struct ScenePSOutput
 {
+    float4 Color             : SV_Target0;
+    float4 NormalRoughness   : SV_Target1;
+    float4 ReflectionWeight  : SV_Target2;
+    float4 AmbientReflection : SV_Target3;
+};
+#endif
+
+#ifdef SAGA_REFLECTION_INPUTS
+ScenePSOutput main(in ScenePSInput PSIn)
+#else
+float4 main(in ScenePSInput PSIn) : SV_Target
+#endif
+{
+#ifdef SAGA_REFLECTION_INPUTS
+    ScenePSOutput Out;
+    Out.NormalRoughness = float4(0.0, 0.0, 0.0, 1.0);
+    Out.ReflectionWeight = float4(0.0, 0.0, 0.0, 0.0);
+    Out.AmbientReflection = float4(0.0, 0.0, 0.0, 0.0);
+#endif
     float4 texColor = g_Albedo.Sample(g_Albedo_sampler, PSIn.UV) * g_BaseColor;
 
     float queue = g_ObjectFlags.z;
@@ -555,7 +585,20 @@ float4 main(in ScenePSInput PSIn) : SV_Target
             float specularVisibility = SpecularOcclusion(NdotV, ambientVisibility, roughness);
             color += EnvBRDFApprox(F0, roughness, NdotV) *
                      AmbientReflection(PSIn.WorldPos, R, roughness) * (occlusion * specularVisibility);
+#ifdef SAGA_REFLECTION_INPUTS
+            Out.NormalRoughness = float4(N, roughness);
+            Out.ReflectionWeight.rgb = EnvBRDFApprox(F0, roughness, NdotV) *
+                                       (occlusion * specularVisibility) *
+                                       (1.0 - HeightFogAmount(PSIn.WorldPos));
+            Out.AmbientReflection.rgb = AmbientReflection(PSIn.WorldPos, R, roughness);
+#endif
         }
+#ifdef SAGA_REFLECTION_INPUTS
+        else
+        {
+            Out.NormalRoughness = float4(N, 1.0);
+        }
+#endif
 
         if (g_LightDirection.w > 0.5)
         {
@@ -605,7 +648,12 @@ float4 main(in ScenePSInput PSIn) : SV_Target
     float alpha = texColor.a;
     if (g_PostParams.z > 0.5 && queue < 1.5)
         alpha = 1.0;
+#ifdef SAGA_REFLECTION_INPUTS
+    Out.Color = float4(color, alpha);
+    return Out;
+#else
     return float4(color, alpha);
+#endif
 }
 )";
 

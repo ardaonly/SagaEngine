@@ -118,6 +118,8 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         if (EnsureHdrTarget(impl, scaled(scDesc.Width), scaled(scDesc.Height)))
         {
             target = {Gfx::ResourceFormat::Rgba16Float, Gfx::ResourceFormat::Depth32Float, true};
+            target.reflectionInputs = quality.screenSpaceReflections.enabled &&
+                                      EnsureReflectionInputs(impl);
             impl.currentFrameDiagnostics.sceneTargetWidth = impl.hdrTarget.width;
             impl.currentFrameDiagnostics.sceneTargetHeight = impl.hdrTarget.height;
         }

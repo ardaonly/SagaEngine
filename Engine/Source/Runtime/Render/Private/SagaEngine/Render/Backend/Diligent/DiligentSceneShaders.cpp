@@ -75,6 +75,18 @@ bool CreateSceneShaders(DiligentBackendState& impl)
            draws.fullscreenVS.IsValid() && draws.skyPS.IsValid();
 }
 
+Gfx::ShaderHandle CreateSceneReflectionInputsShader(DiligentBackendState& impl)
+{
+    if (!impl.graphics)
+        return {};
+    return Compile(*impl.graphics,
+                   "Scene Reflection Inputs PS",
+                   "SagaEngine/Render/SceneReflectionInputs.ps",
+                   Gfx::ShaderStage::Fragment,
+                   false,
+                   "#define SAGA_REFLECTION_INPUTS 1\n" + SceneCommonShaderSource() + kScenePSBody);
+}
+
 const char* FullscreenVertexShaderSource() noexcept
 {
     return kFullscreenVS;

@@ -9,6 +9,7 @@
 #include "SagaEngine/Render/Backend/Diligent/DiligentScenePasses.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -238,6 +239,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     std::string name = key.skinned ? "SceneSkinned" : "SceneStatic";
     name += key.transparent ? "_blend" : "";
     name += key.depthPrepassed ? "_prepassed" : "";
+    name += key.reflectionInputs ? "_reflectionInputs" : "";
     name += "_c" + std::to_string(static_cast<int>(key.cullMode));
     return name;
 }
@@ -272,8 +274,11 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     }
     else
     {
+        if (key.reflectionInputs && !draws.sceneReflectionInputsPS.IsValid())
+            draws.sceneReflectionInputsPS = CreateSceneReflectionInputsShader(impl);
         desc.vertexShader = key.skinned ? draws.skinnedVS : draws.staticVS;
-        desc.fragmentShader = draws.scenePS;
+        desc.fragmentShader = key.reflectionInputs ? draws.sceneReflectionInputsPS : draws.scenePS;
+        desc.colorTargetCount = key.reflectionInputs ? 4u : 1u;
         desc.vertexLayout = SceneVertexLayout();
         desc.cullMode = key.cullMode;
         desc.depthTest = hasDepth;
@@ -530,7 +535,12 @@ void DestroySceneDrawResources(Impl& impl) noexcept
                 gfx.DestroyTexture(texture);
         }
         for (const auto shader :
-             {draws.skyPS, draws.fullscreenVS, draws.scenePS, draws.skinnedVS, draws.staticVS})
+             {draws.skyPS,
+              draws.fullscreenVS,
+              draws.scenePS,
+              draws.sceneReflectionInputsPS,
+              draws.skinnedVS,
+              draws.staticVS})
         {
             if (shader.IsValid())
                 gfx.DestroyShader(shader);
@@ -561,6 +571,7 @@ void RecordSceneDraws(Impl& impl,
         key.transparent = IsTransparentQueue(mat.renderQueue);
         key.writesDepth = mat.writesDepth;
         key.depthPrepassed = target.depthPrepassed && !key.transparent;
+        key.reflectionInputs = target.reflectionInputs && !key.transparent;
         key.cullMode = SceneCullMode(mat.cullMode, target.mirrored);
         key.colorFormat = target.colorFormat;
         key.depthFormat = target.depthFormat;
@@ -670,6 +681,15 @@ bool RenderSceneGraph(Impl& impl,
     const auto depth = target.hdr ? graph.ImportTexture("HdrSceneDepth", impl.hdrTarget.depth)
                                   : color;
     const bool hasDepth = target.depthFormat != Gfx::ResourceFormat::Unknown;
+    // The opaque draws also write what screen-space reflections read.
+    std::array<RG::RGResourceId, 3> reflectionInputs{};
+    if (target.reflectionInputs)
+    {
+        reflectionInputs = {
+            graph.ImportTexture("SceneNormalRoughness", impl.hdrTarget.normalRoughness),
+            graph.ImportTexture("SceneReflectionWeight", impl.hdrTarget.reflectionWeight),
+            graph.ImportTexture("SceneAmbientReflection", impl.hdrTarget.ambientReflection)};
+    }
     const auto extent = target.hdr
                             ? Gfx::GraphicsExtent{impl.hdrTarget.width, impl.hdrTarget.height}
                             : impl.graphics->GetSwapchainExtent();
@@ -687,7 +707,8 @@ bool RenderSceneGraph(Impl& impl,
     const auto beginPass = [=](RG::RGPassContext& context,
                                bool clearColor,
                                bool clearDepth,
-                               bool withColor = true) {
+                               bool withColor = true,
+                               bool withReflectionInputs = false) {
         Gfx::GraphicsRenderPassDesc pass{};
         if (withColor)
         {
@@ -695,6 +716,17 @@ bool RenderSceneGraph(Impl& impl,
             pass.colors[0].target = context.Texture(color);
             pass.colors[0].load = load(clearColor);
             pass.colors[0].clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+        }
+        if (withReflectionInputs)
+        {
+            // Cleared, so what no opaque draw covers reflects nothing.
+            for (const auto input : reflectionInputs)
+            {
+                auto& attachment = pass.colors[pass.colorCount++];
+                attachment.target = context.Texture(input);
+                attachment.load = Gfx::GraphicsLoadOp::Clear;
+                attachment.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+            }
         }
         if (hasDepth)
         {
@@ -734,13 +766,19 @@ bool RenderSceneGraph(Impl& impl,
         written = {{color, RG::RGAccess::Write}};
         opaqueInputs = {{depth, RG::RGAccess::Read}, {visibility, RG::RGAccess::Read}};
     }
+    if (target.reflectionInputs)
+    {
+        for (const auto input : reflectionInputs)
+            written.push_back({input, RG::RGAccess::Write});
+    }
 
     graph.AddPass("Opaque", opaqueInputs, written, [&](RG::RGPassContext& context) {
         SAGA_PROFILE_BLOCK("Render::OpaquePass");
-        if (!beginPass(context, target.hdr, target.hdr && !prepass))
+        if (!beginPass(context, target.hdr, target.hdr && !prepass, true, target.reflectionInputs))
             return;
         RecordSceneDraws(impl, context.Commands(), list.opaque, opaqueTarget, frame, shadowActive);
-        (void)context.Commands().EndRenderPass();
+        if (context.Commands().EndRenderPass() && target.reflectionInputs)
+            ++impl.currentFrameDiagnostics.reflectionInputsWritten;
     });
     if (drawSky)
     {
