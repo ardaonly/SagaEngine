@@ -37,6 +37,12 @@
         ]
       },
       {
+        "path": "Engine/Source/Runtime/DebugDraw",
+        "pages": [
+          "reference-rendering"
+        ]
+      },
+      {
         "path": "Engine/Source/Runtime/Diagnostics",
         "pages": [
           "diagnostics",
@@ -90,6 +96,12 @@
         "path": "Engine/Source/Runtime/Render",
         "pages": [
           "reference-rendering"
+        ]
+      },
+      {
+        "path": "Engine/Source/Runtime/Replay",
+        "pages": [
+          "reference-input-platform"
         ]
       },
       {

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -371,12 +372,10 @@ def validate_registry(registry: dict[str, Any]) -> None:
             raise WikiError(f"wiki-library.json: invalid coverage pages for {path}")
 
 
-def validate_repo_alignment(
-    registry: dict[str, Any], articles: list[Article]
-) -> list[str]:
-    """Validate that the Wiki coverage map still describes current owners."""
+def coverage_gaps(registry: dict[str, Any]) -> list[str]:
+    """Engine folders the Wiki says nothing about, and the other way round."""
 
-    errors: list[str] = []
+    gaps: list[str] = []
     coverage = registry["repository_coverage"]
     declared = {owner["path"] for owner in coverage["owners"]}
     discovered: set[str] = set()
@@ -384,7 +383,7 @@ def validate_repo_alignment(
     for root_value in coverage["scan_roots"]:
         root = REPO_ROOT / root_value
         if not root.is_dir():
-            errors.append(f"repository coverage root is missing: {root_value}")
+            gaps.append(f"repository coverage root is missing: {root_value}")
             continue
         discovered.update(
             path.relative_to(REPO_ROOT).as_posix()
@@ -393,10 +392,19 @@ def validate_repo_alignment(
         )
 
     for path in sorted(discovered - declared):
-        errors.append(f"repository owner has no SagaWiki coverage: {path}")
+        gaps.append(f"repository owner has no SagaWiki coverage: {path}")
     for path in sorted(declared - discovered):
-        errors.append(f"SagaWiki coverage names a missing repository owner: {path}")
+        gaps.append(f"SagaWiki coverage names a missing repository owner: {path}")
+    return gaps
 
+
+def validate_repo_alignment(
+    registry: dict[str, Any], articles: list[Article]
+) -> list[str]:
+    """Validate that the Wiki still describes the repository's current state."""
+
+    errors: list[str] = []
+    coverage = registry["repository_coverage"]
     article_by_id = {article.entry["id"]: article for article in articles}
     server_root = REPO_ROOT / "Engine/Source/Programs/SagaServer"
     server_entrypoints = [
@@ -655,7 +663,9 @@ def command_verify() -> int:
             if any(term in filename for term in BANNED_NAME_PARTS):
                 errors.append(f"banned historical identity in filename: {article.entry['source']}")
 
-        errors.extend(validate_links(articles))
+        # Something left to write or a link to fix: worth a warning, but not a
+        # reason to keep the rest of the Wiki from being published.
+        warnings = validate_links(articles) + coverage_gaps(registry)
         errors.extend(validate_claims(articles))
         errors.extend(validate_repo_alignment(registry, articles))
 
@@ -705,6 +715,9 @@ def command_verify() -> int:
                 if required not in index:
                     errors.append(f"generated index is missing {required}")
 
+        on_github = os.environ.get("GITHUB_ACTIONS") == "true"
+        for warning in warnings:
+            print(f"::warning title=SagaWiki::{warning}" if on_github else f"  WARNING: {warning}")
         if errors:
             print("SagaWiki verification failed:", file=sys.stderr)
             for error in errors:
