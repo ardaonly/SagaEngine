@@ -168,28 +168,89 @@ Vec3 ConstrainDelta(Vec3 delta, const std::array<bool, 3>& movable) noexcept
         if (!movable[i]) delta[i] = 0.0f;
     return delta;
 }
+
+struct PickedCorner
+{
+    std::uint32_t index;
+    Vec3 position;
+};
+
+std::optional<std::array<PickedCorner, 3>> WorldCorners(
+    const GizmoVertexSource& source, const MeshSurfaceHit& hit) noexcept
+{
+    const auto indices = source.indices;
+    if (indices.size() % 3 != 0 || hit.triangleIndex >= indices.size() / 3)
+        return std::nullopt;
+    const auto face = indices.subspan(hit.triangleIndex * 3, 3);
+    if (face[0] == face[1] || face[0] == face[2] || face[1] == face[2])
+        return std::nullopt;
+    std::array<PickedCorner, 3> result{};
+    for (std::size_t i = 0; i < result.size(); ++i)
+    {
+        const auto index = face[i];
+        if (index >= source.positions.size()) return std::nullopt;
+        const auto point = source.world.TransformPoint(source.positions[index]);
+        if (!point.IsFinite()) return std::nullopt;
+        result[i] = {index, point};
+    }
+    return result;
+}
+
+std::optional<Vec3> UnitDirection(double x, double y, double z) noexcept
+{
+    const double length = std::hypot(x, y, z);
+    if (!std::isfinite(length) || length == 0.0) return std::nullopt;
+    return Vec3{static_cast<float>(x / length), static_cast<float>(y / length),
+                static_cast<float>(z / length)};
+}
 }
 
 std::optional<std::array<GizmoSnapCandidate, 3>> GizmoVertexSource::Candidates(
     const MeshSurfaceHit& hit, float radius) const noexcept
 {
-    if (!ValidStep(radius) || indices.size() % 3 != 0 || hit.triangleIndex >= indices.size() / 3)
-        return std::nullopt;
-
-    const auto face = indices.subspan(hit.triangleIndex * 3, 3);
-    if (face[0] == face[1] || face[0] == face[2] || face[1] == face[2])
-        return std::nullopt;
+    if (!ValidStep(radius)) return std::nullopt;
+    const auto corners = WorldCorners(*this, hit);
+    if (!corners) return std::nullopt;
     std::array<GizmoSnapCandidate, 3> result{};
     for (std::size_t i = 0; i < result.size(); ++i)
     {
-        const auto index = face[i];
-        if (index >= positions.size()) return std::nullopt;
-        const auto point = world.TransformVector(positions[index]) + world.position;
-        if (!point.IsFinite()) return std::nullopt;
+        const auto& [index, point] = (*corners)[i];
         // Adjacent triangles share a target even if their winding differs.
         result[i] = {(std::uint64_t{instance} << 32) | index, {point, radius}};
     }
     return result;
+}
+
+std::optional<GizmoSurface> GizmoVertexSource::SurfaceAt(
+    const ViewportRay& ray, const MeshSurfaceHit& hit) const noexcept
+{
+    if (!std::isfinite(hit.distance) || hit.distance < 0.f ||
+        !hit.weights.IsFinite() || !ray.origin.IsFinite() || !ray.direction.IsFinite() ||
+        std::fabs(ray.direction.LengthSq() - 1.f) > 1.e-4f) return std::nullopt;
+    const auto corners = WorldCorners(*this, hit);
+    if (!corners) return std::nullopt;
+
+    // Transform first so shear, reflection and non-uniform scale affect the
+    // actual face. Widen before subtraction and products for large worlds.
+    const auto& a = (*corners)[0].position;
+    const auto& b = (*corners)[1].position;
+    const auto& c = (*corners)[2].position;
+    const double ux = double(b.x) - a.x, uy = double(b.y) - a.y, uz = double(b.z) - a.z;
+    const double vx = double(c.x) - a.x, vy = double(c.y) - a.y, vz = double(c.z) - a.z;
+    const auto n = UnitDirection(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    if (!n) return std::nullopt;
+    const float facing = ray.direction.Dot(*n);
+    if (!std::isfinite(facing) || std::fabs(facing) < kEpsilon) return std::nullopt;
+    const auto point = ray.PointAt(hit.distance);
+    if (!point.IsFinite()) return std::nullopt;
+    // A stale distance from a previous frame can place the pivot off the face.
+    const double error = (double(point.x) - a.x) * n->x + (double(point.y) - a.y) * n->y +
+                         (double(point.z) - a.z) * n->z;
+    const double scale = 1.0 + hit.distance + std::hypot(ux, uy, uz) + std::hypot(vx, vy, vz) +
+                         std::hypot(double(a.x), double(a.y), double(a.z));
+    if (std::abs(error) > 32.0 * std::numeric_limits<float>::epsilon() * scale)
+        return std::nullopt;
+    return GizmoSurface{point, facing > 0.f ? -*n : *n};
 }
 
 std::optional<std::array<GizmoSnapCandidate, 3>> GizmoVertexSource::EdgeCandidates(
@@ -427,6 +488,24 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateEdgeDrag(
     return result;
 }
 
+std::optional<SceneTransformReadModel> TransformGizmo::UpdateSurfaceDrag(
+    const ViewportRay& ray, const TransformGizmoSnap& snap,
+    const GizmoVertexSource& source, const std::optional<MeshSurfaceHit>& hit,
+    GizmoSurfaceOptions options) noexcept
+{
+    m_snapId.reset();
+    m_edgeInstance.reset();
+    if (!snap.enabled || !hit || !IsDragging() ||
+        (m_mode != GizmoMode::Translate && m_mode != GizmoMode::Universal))
+        return UpdateDrag(ray, snap, {});
+
+    const auto surface = source.SurfaceAt(ray, *hit);
+    if (!surface) return UpdateDrag(ray, snap, {});
+    if (!std::isfinite(options.offset)) return std::nullopt;
+    const auto point = surface->point + surface->normal * options.offset;
+    return LocalPreview(point, options.alignUp ? &surface->normal : nullptr);
+}
+
 std::optional<SceneTransformReadModel> TransformGizmo::UpdateDragImpl(
     const ViewportRay& ray, const TransformGizmoSnap& snap,
     std::span<const GizmoSnapCandidate> candidates, std::optional<std::uint64_t>* activeId) const noexcept
@@ -495,10 +574,35 @@ std::optional<SceneTransformReadModel> TransformGizmo::TranslateDrag(
     const auto world = snap.SnapTranslation(m_startWorld.position, delta, MovableAxes(m_handle),
                                             candidates, activeId);
     if (!world) return std::nullopt;
+    return LocalPreview(*world, nullptr);
+}
+
+std::optional<SceneTransformReadModel> TransformGizmo::LocalPreview(
+    Vec3 worldPoint, const Vec3* worldUp) const noexcept
+{
+    if (!worldPoint.IsFinite()) return std::nullopt;
     const auto inverse = m_parentWorld.TryInverse();
     if (!inverse) return {};
-    const auto local = inverse->TransformVector(*world - m_parentWorld.position);
+    const auto local = inverse->TransformVector(worldPoint - m_parentWorld.position);
     if (!local.IsFinite()) return {};
+    auto result = m_startLocal;
+    if (worldUp)
+    {
+        // The object's up axis is a direction, not a surface normal. Undo
+        // the full parent linear transform before rotating in parent space.
+        const auto desired = inverse->TransformVector(*worldUp);
+        const auto up = UnitDirection(desired.x, desired.y, desired.z);
+        const auto start = ToTransform(m_startLocal);
+        if (!up || !std::isfinite(start.scale.y) || start.scale.y == 0.f) return std::nullopt;
+        Transform basis;
+        basis.rotation = start.rotation.Normalized();
+        const auto from = basis.TransformPoint({0.f, start.scale.y < 0.f ? -1.f : 1.f, 0.f});
+        const auto turn = Quat::FromToRotation(from, *up);
+        const auto q = (turn * basis.rotation).Normalized();
+        if (!std::isfinite(q.x) || !std::isfinite(q.y) ||
+            !std::isfinite(q.z) || !std::isfinite(q.w)) return std::nullopt;
+        result.rotation = {q.x, q.y, q.z, q.w};
+    }
     result.position = {local.x, local.y, local.z};
     return result;
 }

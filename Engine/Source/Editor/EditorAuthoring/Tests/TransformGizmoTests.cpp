@@ -651,6 +651,186 @@ TEST(TransformGizmoTests, EdgeDragScopesTheLatchToInstanceModeAndLifetime)
     EXPECT_FALSE(gizmo.ActiveSnapId());
 }
 
+TEST(TransformGizmoTests, SurfaceUsesWorldHitDistanceAndFacesTheViewer)
+{
+    Transform world;
+    world.position = {1.f, 0.f, 1.f};
+    world.scale = {2.f, 3.f, 0.25f};
+    const ViewportPickMesh mesh(kCorners, kFaces);
+    const GizmoVertexSource source{kCorners, kFaces, world, kInstance};
+    const auto ray = DownRay(2.f, 1.f);
+    const auto hit = mesh.Intersect(ray, world, 0.f, 10.f);
+    ASSERT_TRUE(hit);
+    const auto surface = source.SurfaceAt(ray, *hit);
+    ASSERT_TRUE(surface);
+    EXPECT_NEAR(surface->point.x, 2.f, 1.e-5f);
+    EXPECT_NEAR(surface->point.y, 1.f, 1.e-5f);
+    EXPECT_NEAR(surface->point.z, 1.f, 1.e-5f);
+    EXPECT_FLOAT_EQ(surface->normal.z, 1.f);
+    const ViewportRay back{{2, 1, -3}, {0, 0, 1}};
+    const auto reverse = source.SurfaceAt(back, *hit);
+    ASSERT_TRUE(reverse);
+    EXPECT_FLOAT_EQ(reverse->normal.z, -1.f);
+}
+
+TEST(TransformGizmoTests, MirroredSlopesUseTransformedEdges)
+{
+    const Vec3 vertices[] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 1}};
+    const std::uint32_t indices[] = {0, 1, 2};
+    Transform world;
+    world.scale = {-3, 2, 1};
+    const GizmoVertexSource source{vertices, indices, world, kInstance};
+    const MeshSurfaceHit hit{0, 4.75f, {0.5f, 0.25f, 0.25f}};
+    const auto result = source.SurfaceAt(DownRay(-0.75f, 0.5f), hit);
+    ASSERT_TRUE(result);
+    EXPECT_NEAR(result->normal.Length(), 1.f, 1.e-6f);
+    EXPECT_NEAR(result->normal.y, -1.f / std::sqrt(5.f), 1.e-6f);
+    EXPECT_NEAR(result->normal.z, 2.f / std::sqrt(5.f), 1.e-6f);
+}
+
+TEST(TransformGizmoTests, SurfaceRejectsBadRaysStaleDistancesAndCollapsedFaces)
+{
+    auto vertices = kCorners;
+    const GizmoVertexSource source{vertices, kFaces, Transform{}, kInstance};
+    const auto ray = DownRay(0.5f, 0.5f);
+    MeshSurfaceHit hit{0, 5.f, {0.5f, 0.25f, 0.25f}};
+    ASSERT_TRUE(source.SurfaceAt(ray, hit));
+    EXPECT_FALSE(source.SurfaceAt({{0, 0, 0}, {1, 0, 0}}, hit));
+    EXPECT_FALSE(source.SurfaceAt({ray.origin, {0, 0, -2}}, hit));
+    for (float distance : {-1.f, 4.f, std::numeric_limits<float>::infinity()})
+    {
+        hit.distance = distance;
+        EXPECT_FALSE(source.SurfaceAt(ray, hit));
+    }
+    hit.distance = 5.f;
+    hit.triangleIndex = 2;
+    EXPECT_FALSE(source.SurfaceAt(ray, hit));
+    hit.triangleIndex = 0;
+    vertices[2] = {4, 0, 0};
+    EXPECT_FALSE(source.SurfaceAt(ray, hit));
+}
+
+TEST(TransformGizmoTests, SurfacePreviewUsesFullPivotAndSignedWorldOffset)
+{
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    auto initial = Identity();
+    initial.scale = {2, 3, 4};
+    const auto q = SagaEngine::Math::Quat::FromAxisAngle({0, 1, 0}, 0.7f);
+    initial.rotation = {q.x, q.y, q.z, q.w};
+    SagaEditor::TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), Transform{}, initial, config));
+    ASSERT_EQ(gizmo.ActiveHandle(), GizmoHandle::AxisX);
+    const GizmoVertexSource source{kCorners, kFaces, Transform{}, kInstance};
+    const auto ray = DownRay(0.375f, 0.5f);
+    const MeshSurfaceHit hit{0, 5.f, {0.5625f, 0.1875f, 0.25f}};
+    auto snap = MagneticSnap();
+    snap.translateStep = 1.f;
+    for (float offset : {0.25f, -0.125f, 0.f})
+    {
+        const auto preview = gizmo.UpdateSurfaceDrag(ray, snap, source, hit, {offset, false});
+        ASSERT_TRUE(preview);
+        EXPECT_NEAR(preview->position[0], 0.375, 1.e-6);
+        EXPECT_NEAR(preview->position[1], 0.5, 1.e-6);
+        EXPECT_NEAR(preview->position[2], offset, 1.e-6);
+        EXPECT_EQ(preview->rotation, initial.rotation);
+        EXPECT_EQ(preview->scale, initial.scale);
+    }
+    EXPECT_FALSE(gizmo.UpdateSurfaceDrag(ray, snap, source, hit,
+        {std::numeric_limits<float>::quiet_NaN(), false}));
+    gizmo.EndDrag();
+    EXPECT_FALSE(gizmo.UpdateSurfaceDrag(ray, snap, source, hit));
+}
+
+TEST(TransformGizmoTests, SurfaceAlignmentAccountsForParentAndSignedLocalScale)
+{
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    Transform parent;
+    parent.rotation = SagaEngine::Math::Quat::FromAxisAngle({1, 0, 0}, 0.6f);
+    parent.scale = {2, 3, 0.5f};
+    const GizmoVertexSource source{kCorners, kFaces, Transform{}, kInstance};
+    const MeshSurfaceHit hit{0, 5.f, {0.5f, 0.25f, 0.25f}};
+    const auto ray = DownRay(0.5f, 0.5f);
+    for (float y : {1.f, -2.f})
+    {
+        SagaEditor::TransformGizmo gizmo;
+        auto initial = Identity();
+        initial.scale[1] = y;
+        ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), parent, initial, config));
+        const auto preview = gizmo.UpdateSurfaceDrag(ray, MagneticSnap(), source, hit, {0.25f, true});
+        ASSERT_TRUE(preview);
+        const auto& p = preview->position;
+        const auto world = parent.TransformPoint({float(p[0]), float(p[1]), float(p[2])});
+        EXPECT_NEAR(world.x, 0.5f, 1.e-4f);
+        EXPECT_NEAR(world.y, 0.5f, 1.e-4f);
+        EXPECT_NEAR(world.z, 0.25f, 1.e-4f);
+        const auto& q = preview->rotation;
+        Transform child;
+        child.rotation = {float(q[0]), float(q[1]), float(q[2]), float(q[3])};
+        const auto up = parent.TransformPoint(child.TransformPoint({0, y, 0}));
+        EXPECT_NEAR(up.x, 0.f, 1.e-4f);
+        EXPECT_NEAR(up.y, 0.f, 1.e-4f);
+        EXPECT_GT(up.z, 0.f);
+        EXPECT_EQ(preview->scale, initial.scale);
+        const auto again = gizmo.UpdateSurfaceDrag(ray, MagneticSnap(), source, hit, {0.25f, true});
+        ASSERT_TRUE(again);
+        EXPECT_EQ(again->rotation, preview->rotation);
+    }
+}
+
+TEST(TransformGizmoTests, LeavingSurfaceModeClearsEdgesAndRestoresOrdinaryDrag)
+{
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    SagaEditor::TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), Transform{}, Identity(), config));
+    const GizmoVertexSource source{kCorners, kFaces, Transform{}, kInstance};
+    auto snap = MagneticSnap();
+    snap.translateStep = 0.5f;
+    const auto drag = RayAt(camera, {grab + 0.4f, 0, 0});
+    const MeshSurfaceHit hit{0, 5.f, {0.5f, 0.25f, 0.25f}};
+    ASSERT_TRUE(gizmo.UpdateEdgeDrag(drag, snap, source, hit, 0.1f));
+    ASSERT_TRUE(gizmo.ActiveEdgeInstance());
+    ASSERT_TRUE(gizmo.UpdateSurfaceDrag(DownRay(0.5f, 0.5f), snap, source, hit, {0.f, true}));
+    EXPECT_FALSE(gizmo.ActiveEdgeInstance());
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+    const auto grid = gizmo.UpdateSurfaceDrag(drag, snap, source, std::nullopt);
+    ASSERT_TRUE(grid);
+    EXPECT_NEAR(grid->position[0], 0.5, 1.e-5);
+    EXPECT_EQ(grid->rotation, Identity().rotation);
+    snap.enabled = false;
+    const auto raw = gizmo.UpdateSurfaceDrag(drag, snap, source, hit);
+    ASSERT_TRUE(raw);
+    EXPECT_NEAR(raw->position[0], 0.4, 1.e-3);
+    EXPECT_NEAR(raw->position[1], 0.0, 1.e-5);
+}
+
+TEST(TransformGizmoTests, UpsideDownSurfaceAlignmentHandlesOppositeAxes)
+{
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    const Vec3 vertices[] = {{0, 0, 0}, {2, 0, 0}, {0, 0, 2}};
+    const std::uint32_t indices[] = {0, 1, 2};
+    const GizmoVertexSource source{vertices, indices, Transform{}, kInstance};
+    const ViewportRay ray{{0.5f, -2.f, 0.5f}, {0, 1, 0}};
+    const MeshSurfaceHit hit{0, 2.f, {0.5f, 0.25f, 0.25f}};
+    SagaEditor::TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), Transform{}, Identity(), config));
+    const auto preview = gizmo.UpdateSurfaceDrag(ray, MagneticSnap(), source, hit, {0.125f, true});
+    ASSERT_TRUE(preview);
+    const auto& q = preview->rotation;
+    Transform rotated;
+    rotated.rotation = {float(q[0]), float(q[1]), float(q[2]), float(q[3])};
+    const auto up = rotated.TransformPoint({0, 1, 0});
+    EXPECT_NEAR(up.y, -1.f, 1.e-5f);
+    EXPECT_NEAR(preview->position[1], -0.125, 1.e-6);
+}
+
 TEST(TransformGizmoTests, MovingAChildWritesItsLocalPosition)
 {
     const auto camera = Camera();

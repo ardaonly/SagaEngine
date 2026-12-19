@@ -45,6 +45,18 @@ struct GizmoSnapCandidate
 
 enum class GizmoEdgeMode : std::uint8_t { Nearest, Midpoint };
 
+struct GizmoSurface
+{
+    SagaEngine::Math::Vec3 point;
+    SagaEngine::Math::Vec3 normal; ///< Unit world normal facing the picking ray's origin.
+};
+
+struct GizmoSurfaceOptions
+{
+    float offset = 0.f;  ///< Signed world units along the surface normal.
+    bool alignUp = false; ///< Align the scaled local +Y axis with the normal.
+};
+
 /// Non-owning view of the indexed triangle list used for a viewport pick.
 /// Keep the original vertex and triangle order, not the BVH traversal order.
 /// Assign a unique 32-bit token per mesh instance for the duration of a drag.
@@ -66,6 +78,10 @@ struct GizmoVertexSource
     [[nodiscard]] std::optional<std::array<GizmoSnapCandidate, 3>> EdgeCandidates(
         const MeshSurfaceHit& hit, float radius, SagaEngine::Math::Vec3 pivot,
         GizmoEdgeMode mode) const noexcept;
+
+    /// Supply the same world ray and mesh instance used for the visible hit.
+    [[nodiscard]] std::optional<GizmoSurface> SurfaceAt(
+        const ViewportRay& ray, const MeshSurfaceHit& hit) const noexcept;
 };
 
 /// Step sizes used while snapping is on.
@@ -147,6 +163,12 @@ public:
         const ViewportRay& ray, const TransformGizmoSnap& snap,
         const GizmoVertexSource& source, const std::optional<MeshSurfaceHit>& hit,
         float radius, GizmoEdgeMode mode = GizmoEdgeMode::Nearest) noexcept;
+    /// Explicit free placement. A valid hit replaces the handle constraint and
+    /// grid for this preview. A miss resumes the ordinary handle drag.
+    [[nodiscard]] std::optional<SceneTransformReadModel> UpdateSurfaceDrag(
+        const ViewportRay& ray, const TransformGizmoSnap& snap,
+        const GizmoVertexSource& source, const std::optional<MeshSurfaceHit>& hit,
+        GizmoSurfaceOptions options = {}) noexcept;
     /// For edge drags, interpret ActiveSnapId within this instance only.
     [[nodiscard]] std::optional<std::uint32_t> ActiveEdgeInstance() const noexcept
     {
@@ -176,6 +198,8 @@ private:
         SagaEngine::Math::Vec3 delta, const TransformGizmoSnap& snap,
         std::span<const GizmoSnapCandidate> candidates,
         std::optional<std::uint64_t>* activeId) const noexcept;
+    [[nodiscard]] std::optional<SceneTransformReadModel> LocalPreview(
+        SagaEngine::Math::Vec3 worldPoint, const SagaEngine::Math::Vec3* worldUp) const noexcept;
     std::optional<std::uint32_t> m_edgeInstance{};
     GizmoEdgeMode m_edgeMode = GizmoEdgeMode::Nearest;
     std::optional<std::uint64_t> m_snapId{};
