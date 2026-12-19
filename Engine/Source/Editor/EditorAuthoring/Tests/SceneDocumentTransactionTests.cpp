@@ -5,6 +5,7 @@
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
+#include "TestSourceRoot.h"
 
 #include <gtest/gtest.h>
 
@@ -228,6 +229,59 @@ TEST(SceneDocumentTransactionTests, DragBecomesOneUndoStep)
     EXPECT_DOUBLE_EQ(document.FindEntity("box")->transform->position[0], 0.0)
         << "a drag that never ends cleanly puts the entity back";
     std::filesystem::remove(path);
+}
+
+// The packager and the runtime play these components, so a scene that uses
+// them has to open in the editor as well.
+TEST(SceneDocumentTransactionTests, PhysicsAndLocalLightComponentsOpenAndAreChecked)
+{
+    const auto problem = [](const std::string& component) -> std::string
+    {
+        const auto path = WriteScene("component", (R"({"schemaVersion":2,"sceneId":"main","entities":[
+            {"entityId":"crate","name":"Crate","components":[)" + component + "]}]}").c_str());
+        SagaEditor::SceneDocument document(path);
+        const bool loaded = document.Load();
+        std::filesystem::remove(path);
+        if (loaded) return {};
+        const auto& diagnostics = document.Diagnostics();
+        return diagnostics.empty() ? "no diagnostic" : diagnostics.front().code;
+    };
+    const std::string body = R"({"type":"RigidBody","bodyType":"Dynamic","mass":2,"linearDamping":0,"angularDamping":0.1,"gravityScale":-1,"fixedRotation":false})";
+    const std::string collider = R"({"type":"Collider","shape":"Box","size":[1,2,1],"center":[0,1,0],"friction":0.5,"restitution":0,"isTrigger":false,"layer":3})";
+    const std::string point = R"({"type":"PointLight","color":[1,1,1],"intensity":5,"range":10})";
+    const std::string spot = R"({"type":"SpotLight","color":[1,1,1],"intensity":5,"range":10,"innerConeDegrees":20,"outerConeDegrees":40})";
+    EXPECT_EQ(problem(body + "," + collider + "," + point), "");
+    EXPECT_EQ(problem(spot), "");
+
+    const auto with = [](std::string text, const std::string& from, const std::string& to)
+    {
+        return text.replace(text.find(from), from.size(), to);
+    };
+    EXPECT_EQ(problem(with(body, R"("mass":2)", R"("mass":0)")), "Scene.RigidBodyInvalid");
+    EXPECT_EQ(problem(with(body, "Dynamic", "Floating")), "Scene.RigidBodyInvalid");
+    EXPECT_EQ(problem(with(collider, "[1,2,1]", "[1,0,1]")), "Scene.ColliderInvalid");
+    EXPECT_EQ(problem(with(collider, R"("layer":3)", R"("layer":3.5)")), "Scene.ColliderInvalid");
+    EXPECT_EQ(problem(with(collider, R"("isTrigger":false,)", "")), "Scene.ColliderInvalid");
+    EXPECT_EQ(problem(with(point, R"("range":10)", R"("range":0)")), "Scene.LocalLightInvalid");
+    EXPECT_EQ(problem(with(spot, R"("outerConeDegrees":40)", R"("outerConeDegrees":10)")), "Scene.LocalLightInvalid");
+    EXPECT_EQ(problem(point + "," + spot), "Scene.LocalLightDuplicate");
+}
+
+TEST(SceneDocumentTransactionTests, EverySampleSceneOpens)
+{
+    std::size_t opened = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(TestSourceRoot() / "Samples"))
+    {
+        if (entry.path().extension() != ".sagascene") continue;
+        SagaEditor::SceneDocument document(entry.path());
+        const bool loaded = document.Load();
+        std::string problems;
+        for (const auto& diagnostic : document.Diagnostics())
+            problems += "\n  " + diagnostic.code + ": " + diagnostic.message;
+        EXPECT_TRUE(loaded) << entry.path() << problems;
+        ++opened;
+    }
+    EXPECT_GE(opened, 4U);
 }
 
 TEST(SceneDocumentTransactionTests, EveryReadyMadeObjectIsAValidSceneEntity)

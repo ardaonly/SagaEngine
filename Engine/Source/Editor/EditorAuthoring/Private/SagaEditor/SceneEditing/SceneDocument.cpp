@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <set>
 #include <map>
 #include <string_view>
@@ -64,6 +65,26 @@ bool StringArray(const Json& value)
     for (const auto& item : value)
         if (!item.is_string() || item.get_ref<const std::string&>().empty()) return false;
     return true;
+}
+
+/// The number under `key`, or NaN, which no range check accepts.
+double NumberAt(const Json& value, std::string_view key)
+{
+    const auto iterator = value.find(key);
+    return iterator != value.end() && iterator->is_number()
+        ? iterator->get<double>() : std::numeric_limits<double>::quiet_NaN();
+}
+
+bool BooleanAt(const Json& value, std::string_view key)
+{
+    const auto iterator = value.find(key);
+    return iterator != value.end() && iterator->is_boolean();
+}
+
+bool OneOf(const Json& value, std::string_view key, std::initializer_list<std::string_view> allowed)
+{
+    return NonEmptyString(value, key) &&
+        std::ranges::find(allowed, value.at(key).get_ref<const std::string&>()) != allowed.end();
 }
 
 /// "DoorRoot: " for an object that has a readable name, so a broken scene
@@ -234,6 +255,56 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                     !NonEmptyString(component, "acceptedCategory"))
                     return {{"Scene.TriggerVolumeInvalid",
                         ObjectLabel(entity) + "Trigger zone needs a size above zero, on or off, and what it lets in."}};
+            }
+            // The physics and local light rules match what the packager and the
+            // runtime accept, so a scene that plays also opens here.
+            else if (type == "RigidBody" && schemaVersion == 2)
+            {
+                if (!ContainsOnly(component, {"type", "bodyType", "mass", "linearDamping",
+                        "angularDamping", "gravityScale", "fixedRotation"}) ||
+                    !OneOf(component, "bodyType", {"Dynamic", "Kinematic", "Static"}) ||
+                    !(NumberAt(component, "mass") > 0) ||
+                    !(NumberAt(component, "linearDamping") >= 0) ||
+                    !(NumberAt(component, "angularDamping") >= 0) ||
+                    !std::isfinite(NumberAt(component, "gravityScale")) ||
+                    !BooleanAt(component, "fixedRotation"))
+                    return {{"Scene.RigidBodyInvalid",
+                        ObjectLabel(entity) + "Physics body needs a body type, a mass above zero and damping that is not below zero."}};
+            }
+            else if (type == "Collider" && schemaVersion == 2)
+            {
+                const auto restitution = NumberAt(component, "restitution");
+                const auto layer = NumberAt(component, "layer");
+                if (!ContainsOnly(component, {"type", "shape", "size", "center", "friction",
+                        "restitution", "isTrigger", "layer"}) ||
+                    !OneOf(component, "shape", {"Box", "Sphere", "Capsule"}) ||
+                    !PositiveFiniteArray(component.value("size", Json{}), 3) ||
+                    !FiniteArray(component.value("center", Json{}), 3) ||
+                    !(NumberAt(component, "friction") >= 0) ||
+                    !(restitution >= 0 && restitution <= 1) ||
+                    !(layer >= 0 && layer <= 31) || std::floor(layer) != layer ||
+                    !BooleanAt(component, "isTrigger"))
+                    return {{"Scene.ColliderInvalid",
+                        ObjectLabel(entity) + "Collider needs a box, sphere or capsule shape, a size above zero, bounce between 0 and 1 and a layer from 0 to 31."}};
+            }
+            else if ((type == "PointLight" || type == "SpotLight") && schemaVersion == 2)
+            {
+                const bool spot = type == "SpotLight";
+                const auto inner = spot ? NumberAt(component, "innerConeDegrees") : 0.0;
+                const auto outer = spot ? NumberAt(component, "outerConeDegrees") : 1.0;
+                const auto color = component.value("color", Json{});
+                if (!(spot ? ContainsOnly(component, {"type", "color", "intensity", "range",
+                                 "innerConeDegrees", "outerConeDegrees"})
+                           : ContainsOnly(component, {"type", "color", "intensity", "range"})) ||
+                    !FiniteArray(color, 3) ||
+                    std::ranges::any_of(color, [](const Json& channel) { return channel.get<double>() < 0; }) ||
+                    !(NumberAt(component, "intensity") >= 0) || !(NumberAt(component, "range") > 0) ||
+                    !(inner >= 0 && outer > inner && outer < 180))
+                    return {{"Scene.LocalLightInvalid",
+                        ObjectLabel(entity) + "Light color, brightness, range or cone is missing or out of range."}};
+                if (componentTypes.contains(spot ? "PointLight" : "SpotLight"))
+                    return {{"Scene.LocalLightDuplicate",
+                        ObjectLabel(entity) + "an object holds one point or spot light."}};
             }
             else if (type == "ScriptEventBinding" && schemaVersion == 2)
             {
