@@ -277,8 +277,12 @@ struct ToneMapResources
     Gfx::BindingSetHandle bindingSet{};
     Gfx::TextureHandle boundScene{};
     Gfx::TextureHandle boundBloom{};
+    Gfx::TextureHandle boundExposure{};
     /// 1x1 black texture read in place of the bloom when it does not run.
     Gfx::TextureHandle bloomFallback{};
+    /// 1x1 R32Float read in place of the measured brightness when the
+    /// exposure is manual; the shader ignores it then.
+    Gfx::TextureHandle exposureFallback{};
 };
 
 /// Graphics adapter objects of bloom. The shaders, layouts and pipelines
@@ -307,6 +311,35 @@ struct BloomResources
     Gfx::TextureHandle sceneColor{};
     std::uint32_t sceneWidth = 0;
     std::uint32_t sceneHeight = 0;
+};
+
+/// Graphics adapter objects of auto exposure. The shaders, layouts and
+/// pipelines are made the first time it runs. The tiles follow the scene's
+/// size; the brightness it adapted to is kept across frames and resizes.
+struct AutoExposureResources
+{
+    Gfx::ShaderHandle histogramCS{};
+    Gfx::ShaderHandle adaptCS{};
+    Gfx::BindingLayoutHandle histogramLayout{};
+    Gfx::BindingLayoutHandle adaptLayout{};
+    Gfx::PipelineHandle histogram{};
+    Gfx::PipelineHandle adapt{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    /// 1x1 R32Float holding the log2 luminance the exposure adapted to.
+    /// `hasHistory` is true once a frame wrote it, so the next one eases
+    /// from it instead of snapping.
+    Gfx::TextureHandle adapted{};
+    bool hasHistory = false;
+
+    /// One row of 256 bins per 64 x 64 tile of the scene.
+    Gfx::TextureHandle tiles{};
+    std::uint32_t tilesX = 0;
+    std::uint32_t tilesY = 0;
+    Gfx::TextureHandle sceneColor{};
+    Gfx::BindingSetHandle histogramInputs{};
+    Gfx::BindingSetHandle adaptInputs{};
 };
 
 /// Mirrors cbuffer SagaConstants2 of the environment map passes.
@@ -575,6 +608,7 @@ struct DiligentBackendState
     ToneMapResources toneMap{};
     SmaaResources smaa{};
     BloomResources bloom{};
+    AutoExposureResources autoExposure{};
     AmbientOcclusionResources ambientOcclusion{};
     EnvironmentResources environment{};
     DebugDrawPass debugPass;
@@ -663,13 +697,15 @@ void DestroyToneMapResources(DiligentBackendState& impl) noexcept;
 /// that texture is destroyed.
 void ForgetToneMapInput(DiligentBackendState& impl) noexcept;
 
-/// Adds tone mapping and, when the quality asks for it, SMAA to
-/// `impl.frameGraph`: the HDR scene texture in, the back buffer out,
-/// composited over what the back buffer holds. When SMAA cannot run this
-/// frame the image is tone mapped without it. Returns false when nothing
-/// could be set up.
+/// Adds bloom and auto exposure when `post` asks for them, tone mapping
+/// and, when the quality asks for it, SMAA to `impl.frameGraph`: the HDR
+/// scene texture in, the back buffer out, composited over what the back
+/// buffer holds. When SMAA cannot run this frame the image is tone mapped
+/// without it. `frameSeconds` eases auto exposure. Returns false when
+/// nothing could be set up.
 [[nodiscard]] bool AddPostProcessPasses(DiligentBackendState& impl,
-                                        const Scene::PostProcessData& post);
+                                        const Scene::PostProcessData& post,
+                                        float frameSeconds);
 
 // ─── Render graph passes (DiligentSmaaPass.cpp) ────────────────────────
 
@@ -708,6 +744,22 @@ struct BloomFrame
 /// Destroys bloom's levels and the sets that read them or the scene; with
 /// `everything`, the shaders, layouts and pipelines too.
 void DestroyBloomResources(DiligentBackendState& impl, bool everything) noexcept;
+
+// ─── Render graph passes (DiligentAutoExposurePass.cpp) ───────────────
+
+/// Adds the auto exposure pass to `impl.frameGraph`, reading the HDR scene,
+/// when `post` asks for it. It eases the stored brightness by
+/// `frameSeconds`, or sets it at once with 0 or on the first frame. Returns
+/// the 1x1 texture the tone map reads, or an invalid one when the exposure
+/// is manual this frame.
+[[nodiscard]] Gfx::TextureHandle AddAutoExposurePass(DiligentBackendState& impl,
+                                                     const Scene::PostProcessData& post,
+                                                     float frameSeconds);
+
+/// Destroys the tiles and the sets that read them or the scene; with
+/// `everything`, the shaders, layouts, pipelines and the stored brightness
+/// too.
+void DestroyAutoExposureResources(DiligentBackendState& impl, bool everything) noexcept;
 
 // ─── Render graph passes (DiligentAmbientOcclusionPass.cpp) ────────────
 

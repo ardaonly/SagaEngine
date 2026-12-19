@@ -40,11 +40,11 @@ using Impl = DiligentBackendState;
 
 /// Runs tone mapping and SMAA on the render graph, after the scene graph and
 /// the world debug draws.
-void RenderFrameGraph(Impl& impl, const Scene::PostProcessData& post)
+void RenderFrameGraph(Impl& impl, const Scene::PostProcessData& post, float frameSeconds)
 {
     auto& graph = impl.frameGraph;
     graph.Clear();
-    if (!AddPostProcessPasses(impl, post))
+    if (!AddPostProcessPasses(impl, post, frameSeconds))
         return;
     if (!graph.Compile())
     {
@@ -200,7 +200,7 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
                        debugAtlas);
     }
     if (target.hdr)
-        RenderFrameGraph(impl, env.post);
+        RenderFrameGraph(impl, env.post, view.frameSeconds);
     if (view.debugDraw && (!impl.debugPass.batches.screen.empty() || !impl.debugPass.batches.text.screen.empty()))
     {
         BindBackBuffer(impl, ctx);

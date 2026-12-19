@@ -176,6 +176,7 @@ void SandboxHost::OnUpdate()
         SagaEngine::Render::Scene::RenderView view{};
         // Scenarios start from the game's look and may override any of it.
         view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
+        view.frameSeconds = dt;
         m_scenarioManager.PrepareRender(cam, view);
         // A scenario without a sun still shows its shapes, as in the editor.
         SagaEngine::Render::Scene::ApplyPreviewSunIfUnlit(view.lighting);

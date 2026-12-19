@@ -125,6 +125,13 @@ enum class ToneMapper : std::uint8_t
     AgX  = 2,  ///< AgX base curve; softer, keeps saturated colours.
 };
 
+/// How the frame's brightness is set before tone mapping.
+enum class ExposureMode : std::uint8_t
+{
+    Manual = 0, ///< PostProcessData::exposure multiplies the light.
+    Auto   = 1, ///< Measured from the scene each frame and eased towards it.
+};
+
 /// Post settings. Any tone mapper other than None renders the scene into a
 /// floating-point target first, so values above 1 survive until tone mapping.
 struct PostProcessData
@@ -134,6 +141,23 @@ struct PostProcessData
     /// Share of the blurred scene mixed into the frame before exposure, 0 to
     /// 1; 0 turns bloom off. The quality's bloom group sets its cost.
     float      bloomIntensity = 0.0f;
+
+    /// Auto measures the scene's average brightness on the GPU, leaving out
+    /// the darkest half of the pixels and the brightest 5 %, and exposes it
+    /// as middle grey. It needs a tone mapper; `exposure` is not used then.
+    ExposureMode exposureMode = ExposureMode::Manual;
+    /// Auto only: EV added to the measured exposure; +1 doubles the brightness.
+    float exposureCompensation = 0.0f;
+    /// Auto only: the average brightness it adapts within, in EV100, where 0
+    /// is an average luminance of 0.125. Darker or brighter scenes are
+    /// exposed as if they sat at the limit.
+    float autoExposureMinEv = -4.0f;
+    float autoExposureMaxEv = 16.0f;
+    /// Auto only: how fast the exposure follows the scene, in EV per second,
+    /// when the scene gets darker and when it gets brighter. The eye adapts
+    /// to light faster than to dark.
+    float adaptationSpeedDarker   = 1.0f;
+    float adaptationSpeedBrighter = 3.0f;
 };
 
 /// The scene seen from one point, drawn into a cube and used for the
@@ -221,6 +245,10 @@ struct RenderView
     /// Skinned items are left out of the probe.
     std::vector<DrawItem> probeDrawItems;
 
+    /// Seconds since the previous frame, for effects that ease in over time
+    /// such as auto exposure. 0 makes them reach their target at once.
+    float frameSeconds = 0.0f;
+
     // ── Per-frame counters (diagnostic) ──────────────────────────
 
     std::uint32_t visited         = 0;   ///< Entities the culler walked.
@@ -242,6 +270,7 @@ struct RenderView
         debugFont.reset();
         lighting = {};
         environment = {};
+        frameSeconds = 0.0f;
         visited          = 0;
         culledFrustum    = 0;
         culledDistance   = 0;

@@ -195,6 +195,7 @@ void DiligentRenderBackend::Shutdown()
         ReleaseHdrTarget(*m_Impl);
         DestroyAmbientOcclusionResources(*m_Impl, true);
         DestroyBloomResources(*m_Impl, true);
+        DestroyAutoExposureResources(*m_Impl, true);
         DestroySmaaResources(*m_Impl);
         DestroyEnvironmentResources(*m_Impl, true);
         DestroyToneMapResources(*m_Impl);

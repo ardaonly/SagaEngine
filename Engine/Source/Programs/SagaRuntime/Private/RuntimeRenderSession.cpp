@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -56,6 +57,8 @@ struct RuntimeRenderSession::Impl
     bool focused = true;
     bool focusLost = false;
     Saga::WindowMetrics metrics;
+    /// When the previous frame was drawn, for auto exposure's easing.
+    std::optional<std::chrono::steady_clock::time_point> lastFrame;
 
     void RefreshSurface()
     {
@@ -305,6 +308,10 @@ bool RuntimeRenderSession::RenderFrame(
     }
     SagaEngine::Render::Scene::RenderView view;
     view.environment = SagaEngine::Render::Scene::MakeOutdoorEnvironment();
+    const auto now = std::chrono::steady_clock::now();
+    if (impl_->lastFrame)
+        view.frameSeconds = std::chrono::duration<float>(now - *impl_->lastFrame).count();
+    impl_->lastFrame = now;
     std::uint32_t nextEntity = 0;
     const auto& world = impl_->world;
     const auto transforms = world.WorldTransforms();

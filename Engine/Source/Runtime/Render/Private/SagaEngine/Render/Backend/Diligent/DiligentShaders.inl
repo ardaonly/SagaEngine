@@ -666,11 +666,12 @@ float4 main(in FullscreenOutput In) : SV_Target
 // ─── Tone mapping ───────────────────────────────────────────────────
 
 // Runs on the graphics adapter, so its bindings follow SagaGraphics names:
-// texture slot 0 with its sampler in slot 1, inline constants in slot 2.
+// texture slots 0 and 3 with their samplers in the next slot, slot 5
+// without one, inline constants in slot 2.
 static constexpr char kToneMapPS[] = R"(
 cbuffer SagaConstants2
 {
-    float4 g_Post;  // x exposure, y tone mapper (1 ACES, 2 AgX), z premultiply
+    float4 g_Post;  // x exposure, y tone mapper (1 ACES, 2 AgX), z premultiply, w auto
     float4 g_Bloom; // x intensity (0 off), y 1 / levels summed into the bloom
 };
 
@@ -680,6 +681,8 @@ SamplerState SagaTexture0_sampler;
 // image as bright as it was.
 Texture2D    SagaTexture3;
 SamplerState SagaTexture3_sampler;
+// The log2 luminance auto exposure adapted to; read only when g_Post.w is set.
+Texture2D<float> SagaTexture5;
 
 struct FullscreenOutput
 {
@@ -744,7 +747,10 @@ float4 main(in FullscreenOutput In) : SV_Target
         float3 bloom = SagaTexture3.SampleLevel(SagaTexture3_sampler, In.UV, 0).rgb * g_Bloom.y;
         light = lerp(light, bloom, g_Bloom.x);
     }
-    float3 color = light * g_Post.x;
+    float exposure = g_Post.x;
+    if (g_Post.w > 0.5)
+        exposure *= exp2(-SagaTexture5.Load(int3(0, 0, 0)));
+    float3 color = light * exposure;
     if (g_Post.y > 1.5)
         color = ToneMapAgx(color);
     else if (g_Post.y > 0.5)
