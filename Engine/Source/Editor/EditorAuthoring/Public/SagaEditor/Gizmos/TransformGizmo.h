@@ -84,6 +84,26 @@ struct GizmoVertexSource
         const ViewportRay& ray, const MeshSurfaceHit& hit) const noexcept;
 };
 
+struct GizmoGroundPlacement
+{
+    SceneTransformReadModel local;
+    double distance; ///< Non-negative translation along world -Y.
+    SagaEngine::Math::Vec3 contact;
+    std::uint32_t groundInstance;
+    std::size_t groundTriangle;
+};
+
+/// Preview a single downward translation, without changing scene or drag state.
+/// All mesh transforms must describe the same current world snapshot. Supply
+/// nearby ground candidates only, with unique instance tokens. The moving
+/// instance is ignored. No orientation or scale changes are applied.
+/// Returns nullopt for invalid input, initial surface crossings or no support
+/// in [0, maxDistance]. A resting object returns a zero-distance preview.
+[[nodiscard]] std::optional<GizmoGroundPlacement> DropToGround(
+    const SceneTransformReadModel& local, const SagaEngine::Math::AffineTransform& parentWorld,
+    const GizmoVertexSource& moving, std::span<const GizmoVertexSource> ground,
+    float maxDistance);
+
 /// Step sizes used while snapping is on.
 struct TransformGizmoSnap
 {

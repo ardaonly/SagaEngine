@@ -176,12 +176,12 @@ struct PickedCorner
 };
 
 std::optional<std::array<PickedCorner, 3>> WorldCorners(
-    const GizmoVertexSource& source, const MeshSurfaceHit& hit) noexcept
+    const GizmoVertexSource& source, std::size_t triangleIndex) noexcept
 {
     const auto indices = source.indices;
-    if (indices.size() % 3 != 0 || hit.triangleIndex >= indices.size() / 3)
+    if (indices.size() % 3 != 0 || triangleIndex >= indices.size() / 3)
         return std::nullopt;
-    const auto face = indices.subspan(hit.triangleIndex * 3, 3);
+    const auto face = indices.subspan(triangleIndex * 3, 3);
     if (face[0] == face[1] || face[0] == face[2] || face[1] == face[2])
         return std::nullopt;
     std::array<PickedCorner, 3> result{};
@@ -203,13 +203,207 @@ std::optional<Vec3> UnitDirection(double x, double y, double z) noexcept
     return Vec3{static_cast<float>(x / length), static_cast<float>(y / length),
                 static_cast<float>(z / length)};
 }
+
+// A vertical sweep keeps XZ fixed. Clip each moving face to the vertical
+// prism of a ground triangle, retaining Y even for a vertical moving face.
+struct DropPoint
+{
+    double x, y, z;
+};
+
+struct DropBounds
+{
+    float minX, maxX, minZ, maxZ;
+
+    void Include(Vec3 p) noexcept
+    {
+        minX = (std::min)(minX, p.x);
+        maxX = (std::max)(maxX, p.x);
+        minZ = (std::min)(minZ, p.z);
+        maxZ = (std::max)(maxZ, p.z);
+    }
+
+    bool Overlaps(const DropBounds& b) const noexcept
+    {
+        return minX <= b.maxX && b.minX <= maxX && minZ <= b.maxZ && b.minZ <= maxZ;
+    }
+};
+
+struct DropFace
+{
+    std::array<Vec3, 3> points;
+    DropBounds bounds;
+};
+
+std::optional<DropFace> ReadDropFace(const GizmoVertexSource& source, std::size_t face) noexcept
+{
+    const auto corners = WorldCorners(source, face);
+    if (!corners) return std::nullopt;
+    const auto a = (*corners)[0].position;
+    DropFace result{{a, (*corners)[1].position, (*corners)[2].position}, {a.x, a.x, a.z, a.z}};
+    result.bounds.Include(result.points[1]);
+    result.bounds.Include(result.points[2]);
+    return result;
+}
+
+double DropSide(Vec3 a, Vec3 b, DropPoint p) noexcept
+{
+    return (double(b.x) - a.x) * (p.z - a.z) - (double(b.z) - a.z) * (p.x - a.x);
+}
+
+struct DropPolygon
+{
+    // Clipping a convex triangle by three half spaces adds at most three vertices.
+    std::array<DropPoint, 6> points{};
+    std::size_t count = 0;
+
+    bool Clip(Vec3 a, Vec3 b, double sign) noexcept
+    {
+        if (!count) return true;
+        DropPolygon next;
+        auto previous = points[count - 1];
+        double before = sign * DropSide(a, b, previous);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto p = points[i];
+            const double side = sign * DropSide(a, b, p);
+            if ((before < 0 && side > 0) || (before > 0 && side < 0))
+            {
+                if (next.count == next.points.size()) return false;
+                const double t = before / (before - side);
+                next.points[next.count++] = {std::lerp(previous.x, p.x, t),
+                                             std::lerp(previous.y, p.y, t),
+                                             std::lerp(previous.z, p.z, t)};
+            }
+            if (side >= 0)
+            {
+                if (next.count == next.points.size()) return false;
+                next.points[next.count++] = p;
+            }
+            previous = p;
+            before = side;
+        }
+        *this = next;
+        return true;
+    }
+};
+
+struct DropContact
+{
+    double distance;
+    Vec3 point;
+    std::uint32_t groundInstance;
+    std::size_t groundTriangle;
+};
+
+// The vertical gap is affine on the clipped polygon, so one of its vertices
+// is a first contact. This includes edge crossings and small raised platforms
+// that a ray at the pivot or each moving vertex would miss.
+bool ConsiderDrop(const DropFace& moving, const DropFace& ground, double area,
+                  std::uint32_t instance, std::size_t triangle, double limit,
+                  std::optional<DropContact>& best) noexcept
+{
+    DropPolygon poly;
+    for (auto v : moving.points) poly.points[poly.count++] = {v.x, v.y, v.z};
+    const auto& g = ground.points;
+    const double sign = area > 0 ? 1.0 : -1.0;
+    for (std::size_t i = 0; i < 3; ++i)
+        if (!poly.Clip(g[i], g[(i + 1) % 3], sign)) return false;
+    if (!poly.count) return true;
+
+    double low = std::numeric_limits<double>::infinity();
+    double high = -low;
+    Vec3 contact{};
+    for (std::size_t i = 0; i < poly.count; ++i)
+    {
+        const auto p = poly.points[i];
+        const double u = DropSide(g[2], g[0], p) / area;
+        const double v = DropSide(g[0], g[1], p) / area;
+        const double y = g[0].y + u * (double(g[1].y) - g[0].y) + v * (double(g[2].y) - g[0].y);
+        if (!std::isfinite(y) || std::abs(y) > (std::numeric_limits<float>::max)()) return false;
+        const double gap = p.y - y;
+        high = (std::max)(high, gap);
+        if (gap < low)
+        {
+            low = gap;
+            contact = {float(p.x), float(y), float(p.z)};
+        }
+    }
+    if (high < -1.e-6 || low > limit) return true;
+    if (low < -1.e-6 && high > 1.e-6) return false;
+    if (low < -1.e-6) return true; // touching the underside and moving away
+    const double distance = (std::max)(0.0, low);
+    if (!best || distance < best->distance ||
+        (distance == best->distance && (instance < best->groundInstance ||
+         (instance == best->groundInstance && triangle < best->groundTriangle))))
+        best = DropContact{distance, contact, instance, triangle};
+    return true;
+}
+}
+
+std::optional<GizmoGroundPlacement> DropToGround(
+    const SceneTransformReadModel& local, const SagaEngine::Math::AffineTransform& parentWorld,
+    const GizmoVertexSource& moving, std::span<const GizmoVertexSource> ground, float maxDistance)
+{
+    if (!std::isfinite(maxDistance) || maxDistance < 0.f || ground.empty() ||
+        moving.indices.empty() || moving.indices.size() % 3 != 0) return std::nullopt;
+    const auto inverse = parentWorld.TryInverse();
+    if (!inverse) return std::nullopt;
+
+    std::vector<DropFace> faces;
+    faces.reserve(moving.indices.size() / 3);
+    for (std::size_t i = 0; i < moving.indices.size() / 3; ++i)
+    {
+        const auto face = ReadDropFace(moving, i);
+        if (!face) return std::nullopt;
+        faces.push_back(*face);
+    }
+    auto footprint = faces.front().bounds;
+    for (const auto& face : faces)
+        for (auto p : face.points) footprint.Include(p);
+
+    std::optional<DropContact> best;
+    for (const auto& source : ground)
+    {
+        if (source.instance == moving.instance) continue;
+        if (source.indices.size() % 3 != 0) return std::nullopt;
+        for (std::size_t i = 0; i < source.indices.size() / 3; ++i)
+        {
+            const auto target = ReadDropFace(source, i);
+            if (!target) return std::nullopt;
+            if (!footprint.Overlaps(target->bounds)) continue;
+            const auto& g = target->points;
+            const double area = DropSide(g[0], g[1], {g[2].x, g[2].y, g[2].z});
+            if (area == 0.0) continue; // Vertical walls provide no support.
+            for (const auto& face : faces)
+            {
+                if (!face.bounds.Overlaps(target->bounds)) continue;
+                if (!ConsiderDrop(face, *target, area, source.instance, i, maxDistance, best))
+                    return std::nullopt;
+            }
+        }
+    }
+    if (!best) return std::nullopt;
+
+    // Transform the displacement only. A distant parent origin must not
+    // introduce a round-trip error into unchanged local coordinates.
+    const auto delta = inverse->TransformVector({0.f, -static_cast<float>(best->distance), 0.f});
+    if (!delta.IsFinite()) return std::nullopt;
+    auto placed = local;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        placed.position[axis] += delta[axis];
+        if (!std::isfinite(placed.position[axis])) return std::nullopt;
+    }
+    return GizmoGroundPlacement{placed, best->distance, best->point,
+                                best->groundInstance, best->groundTriangle};
 }
 
 std::optional<std::array<GizmoSnapCandidate, 3>> GizmoVertexSource::Candidates(
     const MeshSurfaceHit& hit, float radius) const noexcept
 {
     if (!ValidStep(radius)) return std::nullopt;
-    const auto corners = WorldCorners(*this, hit);
+    const auto corners = WorldCorners(*this, hit.triangleIndex);
     if (!corners) return std::nullopt;
     std::array<GizmoSnapCandidate, 3> result{};
     for (std::size_t i = 0; i < result.size(); ++i)
@@ -227,7 +421,7 @@ std::optional<GizmoSurface> GizmoVertexSource::SurfaceAt(
     if (!std::isfinite(hit.distance) || hit.distance < 0.f ||
         !hit.weights.IsFinite() || !ray.origin.IsFinite() || !ray.direction.IsFinite() ||
         std::fabs(ray.direction.LengthSq() - 1.f) > 1.e-4f) return std::nullopt;
-    const auto corners = WorldCorners(*this, hit);
+    const auto corners = WorldCorners(*this, hit.triangleIndex);
     if (!corners) return std::nullopt;
 
     // Transform first so shear, reflection and non-uniform scale affect the

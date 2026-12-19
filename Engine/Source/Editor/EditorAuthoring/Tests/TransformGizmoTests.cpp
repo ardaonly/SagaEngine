@@ -831,6 +831,163 @@ TEST(TransformGizmoTests, UpsideDownSurfaceAlignmentHandlesOppositeAxes)
     EXPECT_NEAR(preview->position[1], -0.125, 1.e-6);
 }
 
+namespace
+{
+using SagaEditor::DropToGround;
+
+const Vec3 kDropBox[] = {
+    {-1,-1,-1}, {1,-1,-1}, {-1,-1,1}, {1,-1,1},
+    {-1, 1,-1}, {1, 1,-1}, {-1, 1,1}, {1, 1,1}};
+constexpr std::uint32_t kDropBoxIndices[] = {
+    0,1,2, 2,1,3, 4,6,5, 5,6,7, 0,4,1, 1,4,5,
+    2,3,6, 6,3,7, 0,2,4, 4,2,6, 1,5,3, 3,5,7};
+const Vec3 kDropFloor[] = {{-10,0,-10}, {10,0,-10}, {-10,0,10}, {10,0,10}};
+constexpr std::uint32_t kDropTriangle[] = {0, 1, 2};
+
+GizmoVertexSource GroundAt(float y, std::uint32_t token = 2)
+{
+    Transform world;
+    world.position = {0, y, 0};
+    return {kDropFloor, kFaces, world, token};
+}
+
+GizmoVertexSource BoxAt(float y)
+{
+    Transform world;
+    world.position = {0, y, 0};
+    return {kDropBox, kDropBoxIndices, world, 1u};
+}
+
+SagaEditor::SceneTransformReadModel LocalAt(float y)
+{
+    auto local = Identity();
+    local.position[1] = y;
+    return local;
+}
+}
+
+TEST(TransformGizmoTests, DropStopsAtBoxBottomAndIsIdempotent)
+{
+    const GizmoVertexSource floor[] = {GroundAt(0)};
+    const auto first = DropToGround(LocalAt(5), Transform{}, BoxAt(5), floor, 4.f);
+    ASSERT_TRUE(first);
+    EXPECT_DOUBLE_EQ(first->distance, 4.0);
+    EXPECT_DOUBLE_EQ(first->local.position[1], 1.0);
+    EXPECT_FLOAT_EQ(first->contact.y, 0.f);
+    EXPECT_FALSE(DropToGround(LocalAt(5), Transform{}, BoxAt(5), floor, 3.99f));
+    const auto again = DropToGround(first->local, Transform{}, BoxAt(1), floor, 0.f);
+    ASSERT_TRUE(again);
+    EXPECT_DOUBLE_EQ(again->distance, 0.0);
+    EXPECT_EQ(again->local.position, first->local.position);
+}
+
+TEST(TransformGizmoTests, DropFindsSmallPlatformAwayFromPivotAndAllBoxCorners)
+{
+    const Vec3 ledge[] = {{0.25f,2,0.25f}, {0.75f,2,0.25f}, {0.25f,2,0.75f}};
+    const GizmoVertexSource platform{ledge, kDropTriangle, Transform{}, 7u};
+    const auto box = BoxAt(5);
+    const GizmoVertexSource scene[] = {box, GroundAt(0), GroundAt(9), platform};
+    const auto result = DropToGround(LocalAt(5), Transform{}, box, scene, 10.f);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->groundInstance, 7u);
+    EXPECT_DOUBLE_EQ(result->distance, 2.0);
+    EXPECT_GE(result->contact.x, 0.25f);
+    EXPECT_GE(result->contact.z, 0.25f);
+}
+
+TEST(TransformGizmoTests, DropFindsCrossingEdgesWithNoContainedCorners)
+{
+    const Vec3 beam[] = {{-3,0,-0.1f}, {3,0,-0.1f}, {0,0,0.1f}};
+    const Vec3 rail[] = {{0.4f,1,-3}, {0.6f,1,-3}, {0.5f,1,3}};
+    Transform world;
+    world.position = {0,4,0};
+    const GizmoVertexSource moving{beam, kDropTriangle, world, 1u};
+    const GizmoVertexSource scene[] = {{rail, kDropTriangle, Transform{}, 2u}};
+    const auto result = DropToGround(LocalAt(4), Transform{}, moving, scene, 5.f);
+    ASSERT_TRUE(result);
+    EXPECT_NEAR(result->distance, 3.0, 1.e-6);
+    EXPECT_GE(result->contact.x, 0.4f);
+    EXPECT_LE(result->contact.x, 0.6f);
+}
+
+TEST(TransformGizmoTests, DropChoosesHighestPointOfSlopeUnderFootprintInEitherWinding)
+{
+    const Vec3 ramp[] = {{-8,-3,-8}, {8,5,-8}, {0,1,8}};
+    const std::uint32_t reversed[] = {2, 1, 0};
+    const GizmoVertexSource a{ramp, kDropTriangle, Transform{}, 8u};
+    const GizmoVertexSource b{ramp, reversed, Transform{}, 5u};
+    for (const auto& surface : {a, b})
+    {
+        const auto hit = DropToGround(LocalAt(5), Transform{}, BoxAt(5), {&surface, 1}, 10.f);
+        ASSERT_TRUE(hit);
+        EXPECT_NEAR(hit->distance, 2.5, 1.e-6);
+        EXPECT_NEAR(hit->contact.x, 1.f, 1.e-6f);
+        EXPECT_NEAR(hit->contact.y, 1.5f, 1.e-6f);
+    }
+}
+
+TEST(TransformGizmoTests, DropPreservesRotationAndScaleThroughMirroredParent)
+{
+    Transform parent, child;
+    parent.position = {0, 10, 0};
+    parent.scale = {2, -3, 1};
+    parent.rotation = SagaEngine::Math::Quat::FromAxisAngle({0,0,1}, 1.57079633f);
+    child.scale = {-1.5f, 1, 1};
+    child.rotation = SagaEngine::Math::Quat::FromAxisAngle({0,0,1}, 0.78539816f);
+    auto local = Identity();
+    local.scale[0] = -1.5;
+    local.rotation = {child.rotation.x, child.rotation.y, child.rotation.z, child.rotation.w};
+    const GizmoVertexSource moving{kDropBox, kDropBoxIndices, parent.CombineWith(child), 1u};
+    const GizmoVertexSource scene[] = {GroundAt(0)};
+    const auto hit = DropToGround(local, parent, moving, scene, 20.f);
+    ASSERT_TRUE(hit);
+    EXPECT_EQ(hit->local.rotation, local.rotation);
+    EXPECT_EQ(hit->local.scale, local.scale);
+    const auto& p = hit->local.position;
+    child.position = {float(p[0]), float(p[1]), float(p[2])};
+    const auto pivot = parent.TransformPoint(child.position);
+    EXPECT_NEAR(pivot.x, 0.f, 1.e-4f);
+    EXPECT_NEAR(pivot.z, 0.f, 1.e-4f);
+    float bottom = std::numeric_limits<float>::infinity();
+    for (const auto& point : kDropBox)
+        bottom = (std::min)(bottom, parent.TransformPoint(child.TransformPoint(point)).y);
+    EXPECT_NEAR(bottom, 0.f, 1.e-4f);
+}
+
+TEST(TransformGizmoTests, DropIgnoresSelfWallsAndOverheadSurfacesAndBreaksTiesByToken)
+{
+    const Vec3 wall[] = {{0,0,-1}, {0,9,-1}, {0,0,1}};
+    const auto box = BoxAt(5);
+    const GizmoVertexSource blockers[] = {box, GroundAt(10), {wall, kDropTriangle, Transform{}, 4u}};
+    EXPECT_FALSE(DropToGround(LocalAt(5), Transform{}, box, blockers, 20.f));
+    const GizmoVertexSource scene[] = {GroundAt(0, 9), GroundAt(0, 3)};
+    const auto hit = DropToGround(LocalAt(5), Transform{}, box, scene, 10.f);
+    ASSERT_TRUE(hit);
+    EXPECT_EQ(hit->groundInstance, 3u);
+    EXPECT_EQ(hit->groundTriangle, 0u);
+}
+
+TEST(TransformGizmoTests, DropRejectsCrossingsSingularParentsAndBrokenInput)
+{
+    const auto box = BoxAt(5);
+    const auto local = LocalAt(5);
+    const GizmoVertexSource crossing[] = {GroundAt(0), GroundAt(5)};
+    EXPECT_FALSE(DropToGround(local, Transform{}, box, crossing, 10.f));
+    const GizmoVertexSource floor[] = {GroundAt(0)};
+    Transform singular;
+    singular.scale = {1,0,1};
+    EXPECT_FALSE(DropToGround(local, singular, box, floor, 10.f));
+    EXPECT_FALSE(DropToGround(local, Transform{}, box, floor, -1.f));
+    EXPECT_FALSE(DropToGround(local, Transform{}, box, floor, std::numeric_limits<float>::quiet_NaN()));
+    EXPECT_FALSE(DropToGround(local, Transform{}, box, {}, 10.f));
+    auto broken = box;
+    const std::uint32_t bad[] = {0, 1, 99};
+    broken.indices = bad;
+    EXPECT_FALSE(DropToGround(local, Transform{}, broken, floor, 10.f));
+    broken.indices = {};
+    EXPECT_FALSE(DropToGround(local, Transform{}, broken, floor, 10.f));
+}
+
 TEST(TransformGizmoTests, MovingAChildWritesItsLocalPosition)
 {
     const auto camera = Camera();
