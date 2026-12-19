@@ -34,6 +34,32 @@ struct PhysicsBinding
     bool operator==(const PhysicsBinding&) const = default;
 };
 
+/// Local pose and weld pivot are relative to the anchor, even for nested parts.
+/// An empty parent connects directly to the anchor. Others refer to earlier pieces.
+struct AssemblyPiece
+{
+    std::optional<std::size_t> parent{};
+    Math::Vec3 position{};
+    Math::Quat rotation = Math::Quat::Identity();
+    Physics::CollisionShape shape{};
+    Physics::CollisionFilter filter{};
+    float mass = 1.f;
+    Physics::FixedJoint weld{};
+};
+
+/// Bindings for one server-owned structure. The host owns the static anchor.
+class PhysicsAssembly
+{
+public:
+    [[nodiscard]] PhysicsBinding Anchor() const noexcept { return m_anchor; }
+    [[nodiscard]] std::span<const PhysicsBinding> Parts() const noexcept { return m_parts; }
+private:
+    friend class PhysicsAuthority;
+    PhysicsBinding m_anchor{};
+    std::vector<PhysicsBinding> m_parts;
+    std::vector<std::optional<std::size_t>> m_parents;
+};
+
 /// Upright capsule centred on the root transform. Dimensions in metres.
 struct CharacterConfig
 {
@@ -182,6 +208,15 @@ public:
     [[nodiscard]] std::optional<PhysicsRagdoll> SpawnRagdoll(Math::Vec3 pelvis,
         Math::Quat rotation = Math::Quat::Identity(), Physics::CollisionFilter filter = {2, ~2u});
     void DestroyRagdoll(const PhysicsRagdoll& doll);
+
+    /// Spawn dynamic pieces on a static solid. Replication requires a replicated
+    /// anchor. The host registers each returned entity with its interest manager.
+    [[nodiscard]] std::optional<PhysicsAssembly> SpawnAssembly(PhysicsBinding anchor,
+        std::span<const AssemblyPiece> pieces, bool replicate = false);
+    /// One root per input piece. Supported parts resolve to the anchor, detached
+    /// groups to their highest surviving part and missing bindings to {}.
+    void AssemblyRoots(const PhysicsAssembly& assembly, std::vector<PhysicsBinding>& roots) const;
+    void DestroyAssembly(const PhysicsAssembly& assembly);
 
     /// Only planar movement from the authenticated owner. No client-supplied poses.
     bool QueueMove(ClientId sender, PhysicsBinding target, InputCommand input);

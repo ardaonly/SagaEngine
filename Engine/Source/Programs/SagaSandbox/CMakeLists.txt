@@ -89,6 +89,7 @@ if(SAGA_ENABLE_JOLT)
             Private/src/Scenarios/PhysicsActorLab.h
             Private/src/Scenarios/VehicleLabScenario.cpp
             Private/src/Scenarios/RagdollLabScenario.cpp
+            Private/src/Scenarios/PhysicsFractureLabScenario.cpp
             Private/src/Scenarios/PhysicsLabView.h
             Private/src/Scenarios/CollisionLabScenario.cpp
             Private/src/Scenarios/PhysicsAuthorityLabScenario.cpp

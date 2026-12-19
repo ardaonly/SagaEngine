@@ -49,6 +49,7 @@ if(SAGA_ENABLE_JOLT)
             Public/SagaEngine/ServerAuthority/Simulation/PhysicsAuthority.h
             Private/SagaEngine/ServerAuthority/Simulation/PhysicsAuthority.cpp
             Private/SagaEngine/ServerAuthority/Simulation/PhysicsActors.cpp
+            Private/SagaEngine/ServerAuthority/Simulation/PhysicsAssemblies.cpp
             Public/SagaEngine/ServerAuthority/Simulation/PhysicsFireControl.h
             Private/SagaEngine/ServerAuthority/Simulation/PhysicsFireControl.cpp
             Public/SagaEngine/ServerAuthority/Simulation/CharacterPrediction.h
@@ -72,6 +73,7 @@ if(SAGA_ENABLE_JOLT)
             Tests/PhysicsCharacterTests.cpp
             Tests/CharacterPredictionTests.cpp
             Tests/PhysicsActorTests.cpp
+            Tests/PhysicsAssemblyTests.cpp
             Tests/PhysicsBudgetTests.cpp
             Tests/PhysicsRewindTests.cpp
             Tests/PhysicsFireTests.cpp
