@@ -11,6 +11,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -81,6 +82,22 @@ struct PhysicsRagdoll
 {
     std::array<PhysicsBinding, static_cast<std::size_t>(DollPart::Count)> parts{};
     PhysicsBinding operator[](DollPart part) const { return parts.at(static_cast<std::size_t>(part)); }
+};
+
+/// Host-only, instantaneous impulse. Radii in metres, peak in N s.
+struct RadialImpulse
+{
+    Math::Vec3 origin{};
+    float radius{}, peak{}, innerRadius{};
+    std::uint32_t targetMask = ~0u;
+    std::uint32_t coverMask = ~0u; // Zero disables occlusion.
+};
+
+struct RadialImpact
+{
+    PhysicsBinding target{};
+    Math::Vec3 point{}, impulse{};
+    std::optional<Math::Vec3> obstruction{}; // Blocked targets receive zero impulse.
 };
 
 struct AuthorityContact
@@ -167,6 +184,11 @@ public:
     bool SetShape(PhysicsBinding target, const Physics::CollisionShape& shape);
     bool Sleep(PhysicsBinding target);
     bool Impulse(PhysicsBinding target, Math::Vec3 impulse);
+    /// Call once per server event between ticks. Only unowned dynamic solids respond.
+    /// Linear falloff to the nearest surface, with a single cover ray per target.
+    /// Invalid settings return nullopt. Valid calls may have no targets.
+    [[nodiscard]] std::optional<std::vector<RadialImpact>> ApplyRadialImpulse(
+        const RadialImpulse& blast);
     /// Opt in to recording completed ticks, newest included. (0, 0) releases history.
     /// At most 64 frames and 262144 body poses. Reconfiguration clears the window.
     /// If a frame exceeds maxBodies it is unavailable, never partially recorded.

@@ -75,6 +75,7 @@ if(SAGA_ENABLE_JOLT)
             Tests/PhysicsBudgetTests.cpp
             Tests/PhysicsRewindTests.cpp
             Tests/PhysicsFireTests.cpp
+            Tests/PhysicsRadialImpulseTests.cpp
             Tests/PhysicsReplayBenchmark.cpp
     )
 endif()

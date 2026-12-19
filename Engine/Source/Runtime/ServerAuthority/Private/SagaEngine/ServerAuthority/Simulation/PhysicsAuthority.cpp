@@ -404,6 +404,57 @@ bool PhysicsAuthority::Impulse(PhysicsBinding target, Math::Vec3 impulse)
     return entry && m_physics.ApplyImpulse(entry->id, impulse);
 }
 
+std::optional<std::vector<RadialImpact>> PhysicsAuthority::ApplyRadialImpulse(
+    const RadialImpulse& blast)
+{
+    const float radius = blast.radius;
+    if (!blast.origin.IsFinite() || !std::isfinite(radius) || !(radius > 0.f) ||
+        !std::isfinite(blast.peak) || !(blast.peak > 0.f) || !blast.targetMask ||
+        !(blast.innerRadius >= 0.f && blast.innerRadius < radius)) return {};
+    const Math::Vec3 extent{radius, radius, radius};
+    if (!(blast.origin + extent).IsFinite() || !(blast.origin - extent).IsFinite()) return {};
+
+    // Penetrations keeps the deepest contact per body, including compound shapes.
+    std::vector<Physics::Penetration> contacts;
+    m_physics.Penetrations(Physics::CollisionShape::Sphere(radius), blast.origin,
+        Math::Quat::Identity(), contacts, {.mask = blast.targetMask, .includeTriggers = false});
+    std::vector<RadialImpact> impacts;
+    impacts.reserve(contacts.size());
+    for (const auto& hit : contacts)
+    {
+        const auto it = m_bindings.find(hit.body);
+        if (it == m_bindings.end()) continue;
+        const auto* entry = Find(it->second);
+        if (!entry || entry->owner || entry->id != hit.body) continue;
+        const auto body = m_physics.GetBody(hit.body);
+        if (!body || body->type != Physics::BodyType::Dynamic) continue;
+
+        // Jolt reports the direction that separates the probe from the solid.
+        // For an embedded source, apply at the origin with full strength.
+        const auto direction = (-hit.normal).TryNormalize(1.e-8f);
+        if (!direction || !direction->IsFinite() || !std::isfinite(hit.depth)) continue;
+        const float distance = std::max(0.f, radius - hit.depth);
+        if (distance >= radius) continue;
+        const auto point = blast.origin + *direction * distance;
+        if (blast.coverMask && distance > 0.f)
+        {
+            const auto cover = m_physics.Raycast(blast.origin, *direction, distance,
+                {.mask = blast.coverMask, .includeTriggers = false, .ignoreBody = hit.body});
+            if (cover.Hit())
+            {
+                impacts.push_back({entry->binding, point, {}, cover.point});
+                continue;
+            }
+        }
+        const float scale = distance <= blast.innerRadius ? 1.f :
+            (radius - distance) / (radius - blast.innerRadius);
+        const auto impulse = *direction * (blast.peak * scale);
+        if (m_physics.ApplyImpulseAtPoint(hit.body, impulse, point))
+            impacts.push_back({entry->binding, point, impulse});
+    }
+    return impacts;
+}
+
 std::optional<Physics::CollisionShape> PhysicsAuthority::PrimitiveShape(PhysicsBinding target) const
 {
     const auto* entry = Find(target);

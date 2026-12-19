@@ -96,6 +96,7 @@ if(SAGA_ENABLE_JOLT)
             Private/src/Scenarios/PhysicsReplicationLabScenario.cpp
             Private/src/Scenarios/PhysicsNetworkLabScenario.cpp
             Private/src/Scenarios/PhysicsRewindLabScenario.cpp
+            Private/src/Scenarios/PhysicsRadialImpulseLabScenario.cpp
             Private/src/Scenarios/CharacterLabScenario.cpp
             Private/src/Scenarios/PhysicsPredictionLabScenario.cpp
     )
