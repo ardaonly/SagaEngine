@@ -15,7 +15,7 @@
 // Game time runs as fast as the machine allows, so 10 minutes of play take
 // much less on the clock.
 
-#include "SagaEngine/Input/Commands/InputCommandSerializer.h"
+#include "SagaEngine/Input/Networking/InputCommandStream.h"
 #include "SagaEngine/Input/Replay/InputReplay.h"
 #include "SagaEngine/ServerAuthority/ZoneServer.h"
 
@@ -25,7 +25,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -49,8 +48,8 @@ namespace
 namespace Net = SagaEngine::Networking;
 namespace Sim = SagaEngine::ServerAuthority::Simulation;
 using SagaEngine::Input::FixedFromFloat;
-using SagaEngine::Input::InputCommandSerializer;
 using SagaEngine::Input::MakeInputCommand;
+using SagaEngine::Input::ZoneInputFrames;
 using Clock = std::chrono::steady_clock;
 
 double ResidentMegabytes()
@@ -68,22 +67,15 @@ double ResidentMegabytes()
 #endif
 }
 
-std::vector<std::uint8_t> MovementFrame(std::uint32_t sequence, std::uint32_t tick,
-                                        float moveX, float moveY)
+// The frame a connected client sends: the command plus the generation the
+// server gave its actor. The server drops commands without the right one.
+ZoneInputFrames::BoundCommand MovementFrame(std::uint32_t sequence, std::uint32_t tick, float moveX,
+                                            float moveY, std::uint64_t generation)
 {
     auto command = MakeInputCommand(sequence, tick, 1234);
     command.moveX = FixedFromFloat(moveX);
     command.moveY = FixedFromFloat(moveY);
-    const auto payload = InputCommandSerializer::Serialize(command);
-    std::vector<std::uint8_t> frame(Net::kServerPacketFrameHeaderSize + payload.size());
-    const std::uint16_t magic = Net::kServerPacketFrameMagic;
-    const auto length = static_cast<std::uint32_t>(payload.size());
-    std::memcpy(frame.data(), &magic, sizeof(magic));
-    frame[2] = static_cast<std::uint8_t>(Net::PacketType::InputCommand);
-    frame[3] = 0;
-    std::memcpy(frame.data() + 4, &length, sizeof(length));
-    std::memcpy(frame.data() + Net::kServerPacketFrameHeaderSize, payload.data(), payload.size());
-    return frame;
+    return ZoneInputFrames::EncodeBound(command, generation);
 }
 
 double Percentile(std::vector<double> values, double fraction)
@@ -122,6 +114,11 @@ int main(int argc, char** argv)
     config.tickRateHz = tickRate;
     config.maxClients = std::uint32_t(bots) + 1;
     SagaEngine::ServerAuthority::ZoneServer server(config);
+    if (!server.Initialize())
+    {
+        std::fprintf(stderr, "the zone server could not start\n");
+        return 1;
+    }
 
     for (int bot = 0; bot < bots; ++bot)
     {
@@ -153,8 +150,10 @@ int main(int argc, char** argv)
             // Each bot walks a slow circle with its own phase: inputs stay
             // within the allowed magnitude and change every tick.
             const double angle = double(tick) * 0.01 + double(bot) * 0.7;
+            // Generations count up from 1 in the order actors are registered.
             const auto frame = MovementFrame(std::uint32_t(tick), std::uint32_t(tick),
-                                             float(std::cos(angle) * 0.7), float(std::sin(angle) * 0.7));
+                                             float(std::cos(angle) * 0.7), float(std::sin(angle) * 0.7),
+                                             std::uint64_t(bot) + 1);
             ++sent;
             if (server.ProcessRawInboundPacketForTesting(Net::ClientId(1000 + bot), frame.data(), frame.size()) !=
                 Net::ServerPacketNormalizationStatus::Success)
@@ -172,6 +171,9 @@ int main(int argc, char** argv)
         // Replication would send these; draining them keeps the queue bounded
         // like a running server does.
         (void)server.ConsumeMovementDirtyReplicationIntentsForTesting();
+        // Moves the server clock to this tick. Commands are stamped with it on
+        // arrival, and ones too far ahead of it are dropped.
+        server.ForceTick(fixedDelta);
         tickMs.push_back(std::chrono::duration<double, std::milli>(Clock::now() - started).count());
 
         if (tick == warmup) memoryAfterWarmup = ResidentMegabytes();

@@ -13,6 +13,8 @@
 //       segfault, abort) leaves the input that caused it in D, ready to be
 //       replayed and added to the corpus as a regression test.
 
+#include "SagaEngine/Core/Log/Log.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -210,6 +212,10 @@ int main(int argc, char** argv)
         else
             paths.emplace_back(arg);
     }
+
+    // Almost every input is rejected with a warning. Printing them all takes
+    // most of the time and writes gigabytes over a nightly run.
+    SagaEngine::Core::Log::SetLevel(SagaEngine::Core::Log::Level::Fatal);
 
     fs::create_directories(crashDir);
     g_crashPath = (crashDir / (fs::path(argv[0]).stem().string() + "-crash.bin")).string();
