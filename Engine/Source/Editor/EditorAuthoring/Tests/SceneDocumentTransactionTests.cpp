@@ -351,6 +351,10 @@ TEST(SceneDocumentTransactionTests, EveryGamePieceComesWithItsOwnBehavior)
     // Coins and doors look for "player": the first Player gets that id.
     EXPECT_NE(document.FindEntity("player"), nullptr);
     EXPECT_NE(SagaEditor::FindGameplayPiece("coin"), nullptr);
+    // A small game needs no code: a start, things to collect, dangers and a finish.
+    EXPECT_EQ(SagaEditor::BuiltinGameplayPieces().size(), 12u);
+    for (const char* id : {"checkpoint", "goal", "lava", "chaser", "jump-pad", "speed-pad"})
+        EXPECT_NE(SagaEditor::FindGameplayPiece(id), nullptr) << id;
     EXPECT_EQ(SagaEditor::FindGameplayPiece("nope"), nullptr);
     std::filesystem::remove(path);
 }

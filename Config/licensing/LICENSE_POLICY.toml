@@ -486,6 +486,45 @@ effective_commit = ""
 notes = "Upstream Inter 4.1 and JetBrains Mono 2.304 font files used by the editor UI, retained unmodified with their exact licenses and checksummed provenance."
 
 [[domains]]
+id = "saga-assets"
+priority = 1300
+paths = ["Engine/Content/Editor/SagaAssets/**"]
+required = true
+domain_owner = "SagaEngine"
+rights_holder_refs = ["RH-ARDA-KOYUNCU"]
+current_license_mode = "fixed-spdx"
+resolution_requirement = "metadata-or-policy-default"
+current_license_expression = "CC-BY-4.0"
+target_license_mode = "fixed-spdx"
+target_license_expression = "CC-BY-4.0"
+provenance_review = "cleared"
+licensing_authority_review = "cleared"
+migration_status = "unchanged"
+effective_commit = ""
+notes = "Saga Assets: Saga-original characters, props, models and backdrops offered by the editor for game projects."
+
+[[domains]]
+id = "saga-assets-upstream"
+priority = 1400
+paths = [
+  "Engine/Content/Editor/SagaAssets/Kenney/**",
+  "Engine/Content/Editor/SagaAssets/KayKit/**",
+]
+required = true
+domain_owner = "upstream"
+rights_holder_refs = []
+current_license_mode = "fixed-spdx"
+resolution_requirement = "upstream-evidence-required"
+current_license_expression = "CC0-1.0"
+target_license_mode = "fixed-spdx"
+target_license_expression = "CC0-1.0"
+provenance_review = "cleared"
+licensing_authority_review = "upstream-controlled"
+migration_status = "unchanged"
+effective_commit = ""
+notes = "Selected Kenney New Platformer Pack 1.1 images and KayKit Prototype Bits 1.0 models, kept with their upstream license text and recorded source archives."
+
+[[domains]]
 id = "saga-content"
 priority = 200
 paths = ["Samples/**/Content/**"]

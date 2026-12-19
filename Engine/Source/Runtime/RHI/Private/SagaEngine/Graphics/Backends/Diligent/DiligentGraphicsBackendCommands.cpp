@@ -303,17 +303,23 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
             m_Textures.NativeToken(color.target), color.mipLevel, color.arrayLayer);
     };
     const auto resolveDepthTarget =
-        [&](TextureHandle target) -> ::Diligent::ITextureView*
+        [&](const GraphicsDepthAttachment& depth) -> ::Diligent::ITextureView*
     {
-        if (IsSwapchainTexture(target))
+        if (IsSwapchainTexture(depth.target))
         {
             return swapChain ? swapChain->GetDepthBufferDSV() : nullptr;
         }
-        auto* texture = m_NativeOwner->ResolveTexture(
-            m_Textures.NativeToken(target));
-        return texture ? texture->GetDefaultView(
-                             ::Diligent::TEXTURE_VIEW_DEPTH_STENCIL)
-                       : nullptr;
+        // A 2D array has a view for each layer; a plain depth texture has
+        // only its default view.
+        const auto token = m_Textures.NativeToken(depth.target);
+        if (auto* layer = m_NativeOwner->ResolveTextureTarget(token, 0u, depth.arrayLayer))
+        {
+            return layer;
+        }
+        auto* texture = m_NativeOwner->ResolveTexture(token);
+        return texture && depth.arrayLayer == 0u
+                   ? texture->GetDefaultView(::Diligent::TEXTURE_VIEW_DEPTH_STENCIL)
+                   : nullptr;
     };
 
     // Resolve the whole list first so a bad handle stops the submit before
@@ -366,7 +372,7 @@ bool DiligentGraphicsBackend::SubmitNative(const GraphicsCommandList& commands)
                     }
                     if (desc.depth.target.IsValid())
                     {
-                        pass.dsv = resolveDepthTarget(desc.depth.target);
+                        pass.dsv = resolveDepthTarget(desc.depth);
                         pass.clearDepth =
                             desc.depth.load == GraphicsLoadOp::Clear;
                         pass.depthValue = desc.depth.clearDepth;

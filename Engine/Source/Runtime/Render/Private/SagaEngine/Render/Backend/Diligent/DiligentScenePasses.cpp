@@ -241,7 +241,9 @@ GpuFrameConstants BuildFrameConstants(Impl& impl,
     if (!camera.viewProj.InverseChecked(invViewProj))
         invViewProj = Mat4::Identity();
     Store(frame->invViewProj, invViewProj);
-    Store(frame->lightViewProj, setup.lightViewProj);
+    const auto& cascades = setup.cascades;
+    for (std::uint32_t i = 0; i < cascades.count; ++i)
+        Store(frame->cascadeViewProj[i], cascades.viewProj[i]);
     frame->cameraPosition = F4(camera.position, 1.0f);
 
     frame->lightDirection = F4(lighting.directional.direction,
@@ -254,13 +256,27 @@ GpuFrameConstants BuildFrameConstants(Impl& impl,
     const auto& shadowQuality = impl.quality.applied.shadows;
     const std::uint32_t shadowRes = impl.shadow.width > 0 ? impl.shadow.width
                                                           : shadowQuality.resolution;
-    const ShadowBiasParams bias = ComputeShadowBiasParams(setup.shadowMetrics,
-                                                          impl.shadowSettings.bias);
-    frame->shadowParams = F4(bias.depthBiasNdc,
-                             bias.normalOffsetWorld,
+    frame->shadowParams = F4(kShadowCascadeBlendBand,
+                             0.0f,
                              1.0f / static_cast<float>(shadowRes),
                              static_cast<float>(std::min(shadowQuality.filterRadius,
                                                          Quality::kMaxShadowFilterRadius)));
+    float splits[kSceneMaxShadowCascades]{};
+    float depthBias[kSceneMaxShadowCascades]{};
+    float normalOffset[kSceneMaxShadowCascades]{};
+    for (std::uint32_t i = 0; i < cascades.count; ++i)
+    {
+        const ShadowBiasParams bias =
+            ComputeShadowBiasParams(cascades.metrics[i], impl.shadowSettings.bias);
+        splits[i] = cascades.splits[i];
+        depthBias[i] = bias.depthBiasNdc;
+        normalOffset[i] = bias.normalOffsetWorld;
+    }
+    frame->cameraForward = F4(cascades.cameraForward, static_cast<float>(cascades.count));
+    frame->cascadeSplits = F4(splits[0], splits[1], splits[2], splits[3]);
+    frame->cascadeDepthBias = F4(depthBias[0], depthBias[1], depthBias[2], depthBias[3]);
+    frame->cascadeNormalOffset =
+        F4(normalOffset[0], normalOffset[1], normalOffset[2], normalOffset[3]);
 
     frame->fogColor = F4(env.fog.color, env.fog.enabled ? 1.0f : 0.0f);
     frame->fogParams = F4(std::max(env.fog.density, 0.0f),
@@ -290,6 +306,50 @@ GpuFrameConstants BuildFrameConstants(Impl& impl,
         frame->probePosition = F4(probe.drawn.position, std::max(probe.drawn.blendDistance, 0.0f));
     }
     return *frame;
+}
+
+// ─── Shadow cascades ─────────────────────────────────────────────────
+
+ShadowCascades FitShadowCascades(const Scene::Camera& camera,
+                                 const Vec3& lightDirection,
+                                 float maxDistance,
+                                 float casterPullback,
+                                 std::uint32_t resolution,
+                                 std::uint32_t count) noexcept
+{
+    ShadowCascades cascades{};
+    const auto axis = ComputeCameraViewAxis(camera.viewProj, camera.position);
+    if (!axis.valid)
+        return cascades;
+    const std::uint32_t n = std::clamp(count, 1u, kSceneMaxShadowCascades);
+    const auto splits =
+        ComputeCascadeSplits(axis.nearDepth, maxDistance, n, kShadowCascadeSplitLambda);
+
+    float begin = 0.0f;   // where the cascade's own slice starts
+    float covered = 0.0f; // where its map has to start, its blend band included
+    for (std::uint32_t i = 0; i < n; ++i)
+    {
+        CameraFittedShadowInput fit{};
+        fit.lightDirection = lightDirection;
+        fit.cameraViewProj = camera.viewProj;
+        fit.cameraPosition = camera.position;
+        fit.minDistance = covered;
+        fit.maxDistance = splits[i];
+        fit.casterPullback = casterPullback;
+        fit.resolution = resolution;
+        const auto fitted = BuildCameraFittedShadowViewProjection(fit);
+        if (!fitted.fitted)
+            return {};
+        cascades.viewProj[i] = fitted.viewProj;
+        cascades.metrics[i] = fitted.metrics;
+        cascades.splits[i] = splits[i];
+        // The next cascade also covers the band where this one fades into it.
+        covered = splits[i] - (splits[i] - begin) * kShadowCascadeBlendBand;
+        begin = splits[i];
+    }
+    cascades.count = n;
+    cascades.cameraForward = axis.forward;
+    return cascades;
 }
 
 // ─── Render targets ──────────────────────────────────────────────────

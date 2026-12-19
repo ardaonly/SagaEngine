@@ -265,8 +265,9 @@ function(saga_setup_distribution)
         DESTINATION Engine/Distribution
         COMPONENT SagaDistribution
     )
-    # Editor fonts, icons and logo, read by Saga from <prefix>/content/editor.
-    foreach(_saga_editor_content IN ITEMS Fonts Icons Brand)
+    # Editor fonts, icons, logo and Saga Assets, read by Saga from
+    # <prefix>/content/editor.
+    foreach(_saga_editor_content IN ITEMS Fonts Icons Brand SagaAssets)
         string(TOLOWER "${_saga_editor_content}" _saga_editor_content_dir)
         install(DIRECTORY "${SAGA_ROOT}/Engine/Content/Editor/${_saga_editor_content}/"
             DESTINATION "content/editor/${_saga_editor_content_dir}"

@@ -32,14 +32,16 @@ namespace SagaEngine::Render::Quality
 
 using RenderQualityPreset = ::SagaEngine::Graphics::RenderQualityPreset;
 
-/// Directional shadow map budget. The map follows the camera and covers
-/// the view from the near plane out to `maxDistance` metres.
+/// Directional shadow budget. The maps follow the camera and cover the view
+/// from the near plane out to `maxDistance` metres, split into `cascades`
+/// slices that grow with distance, each with its own map.
 struct ShadowQuality
 {
     bool enabled = true;
-    std::uint32_t resolution = 2048; ///< Square map size in texels.
+    std::uint32_t resolution = 2048; ///< Square size of each cascade's map in texels.
     float maxDistance = 45.0f;       ///< Metres of view covered.
     std::uint32_t filterRadius = 1;  ///< PCF taps per side: 1 = 3x3, 2 = 5x5.
+    std::uint32_t cascades = 3;      ///< Slices of the view, 1 to 4.
 };
 
 /// Internal scene resolution relative to the output. Values below 1 draw
@@ -99,6 +101,12 @@ inline constexpr std::uint32_t kMaxShadowResolution = 8192;
 inline constexpr float kMinShadowDistance = 1.0f;
 inline constexpr float kMaxShadowDistance = 1000.0f;
 inline constexpr std::uint32_t kMaxShadowFilterRadius = 3;
+inline constexpr std::uint32_t kMinShadowCascades = 1;
+inline constexpr std::uint32_t kMaxShadowCascades = 4;
+/// Most memory the cascades of the shadow map may take together: one 8192
+/// map, or four 4096 ones. Each texel is a 32-bit depth.
+inline constexpr std::uint64_t kMaxShadowMapBytes = 256ull * 1024ull * 1024ull;
+inline constexpr std::uint64_t kShadowMapBytesPerTexel = 4ull;
 inline constexpr float kMinRenderScale = 0.5f;
 inline constexpr float kMaxRenderScale = 1.0f;
 inline constexpr std::uint32_t kMinEnvironmentSize = 32;
@@ -117,6 +125,7 @@ inline constexpr std::uint32_t kMaxEnvironmentSize = 1024;
         settings.shadows.enabled = false;
         settings.shadows.resolution = 1024;
         settings.shadows.maxDistance = 30.0f;
+        settings.shadows.cascades = 2;
         settings.resolution.renderScale = 0.75f;
         settings.antiAliasing.mode = AntiAliasingMode::Off;
         settings.reflections.environmentSize = 64;
@@ -125,15 +134,16 @@ inline constexpr std::uint32_t kMaxEnvironmentSize = 1024;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
         settings.shadows.maxDistance = 30.0f;
+        settings.shadows.cascades = 2;
         settings.antiAliasing.smaa = SmaaPreset::Medium;
         settings.reflections.environmentSize = 128;
         break;
     case RenderQualityPreset::High:
         break;
     case RenderQualityPreset::Ultra:
-        settings.shadows.resolution = 4096;
         settings.shadows.maxDistance = 60.0f;
         settings.shadows.filterRadius = 2;
+        settings.shadows.cascades = 4;
         settings.antiAliasing.smaa = SmaaPreset::Ultra;
         settings.reflections.environmentSize = 512;
         break;
@@ -183,6 +193,8 @@ enum RenderQualityAdjustment : std::uint32_t
     kShadowResolutionAboveDeviceMax = 1u << 4,
     kAntiAliasingClamped = 1u << 5,
     kReflectionClamped = 1u << 6,
+    kShadowCascadesClamped = 1u << 7,
+    kShadowMemoryBudgetClamped = 1u << 8,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -195,6 +207,20 @@ struct RenderQualityReport
     RenderAdapterClass adapter = RenderAdapterClass::Unknown;
     std::uint32_t adjustments = kRenderQualityUnchanged;
 };
+
+/// Largest map side whose `cascades` layers fit kMaxShadowMapBytes.
+[[nodiscard]] constexpr std::uint32_t MaxShadowResolutionForCascades(std::uint32_t cascades) noexcept
+{
+    const std::uint64_t texels =
+        kMaxShadowMapBytes / (kShadowMapBytesPerTexel * std::max<std::uint64_t>(cascades, 1u));
+    std::uint64_t side = 0;
+    for (std::uint64_t step = std::uint64_t{1} << 31u; step != 0u; step >>= 1u)
+    {
+        if ((side + step) * (side + step) <= texels)
+            side += step;
+    }
+    return static_cast<std::uint32_t>(side);
+}
 
 /// Clamps every value into its hard range and the device limits.
 /// Returns the usable settings and ORs the reasons into `adjustments`.
@@ -230,6 +256,21 @@ struct RenderQualityReport
     {
         shadows.filterRadius = kMaxShadowFilterRadius;
         adjustments |= kShadowFilterClamped;
+    }
+
+    const std::uint32_t cascades =
+        std::clamp(shadows.cascades, kMinShadowCascades, kMaxShadowCascades);
+    if (cascades != shadows.cascades)
+        adjustments |= kShadowCascadesClamped;
+    shadows.cascades = cascades;
+
+    // Every cascade has a layer of its own, so more cascades leave less
+    // room for each.
+    const std::uint32_t budgetResolution = MaxShadowResolutionForCascades(shadows.cascades);
+    if (shadows.resolution > budgetResolution)
+    {
+        shadows.resolution = budgetResolution;
+        adjustments |= kShadowMemoryBudgetClamped;
     }
 
     auto& scale = out.resolution.renderScale;

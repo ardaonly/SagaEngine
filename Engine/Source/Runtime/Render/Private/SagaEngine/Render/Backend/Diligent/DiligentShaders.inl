@@ -50,6 +50,7 @@ float HorizonFogAmount(float3 dir, float maxOpacity)
 static constexpr char kSceneCommonHLSL[] = R"(
 #define SAGA_MAX_LOCAL_LIGHTS 16
 #define SAGA_MAX_BONES 128
+#define SAGA_MAX_SHADOW_CASCADES 4
 #define SAGA_PI 3.14159265
 
 struct LocalLight
@@ -64,14 +65,14 @@ cbuffer SagaConstants0 // frame
 {
     float4x4 g_ViewProj;
     float4x4 g_InvViewProj;
-    float4x4 g_LightViewProj;
+    float4x4 g_CascadeViewProj[SAGA_MAX_SHADOW_CASCADES];
     float4   g_CameraPosition;
     float4   g_LightDirection;   // xyz = direction light rays travel, w = enabled
     float4   g_LightColor;       // rgb, w = intensity
     float4   g_AmbientColor;     // rgb, w = intensity
     float4   g_HemisphereSky;    // rgb, w = enabled
     float4   g_HemisphereGround; // rgb, w = intensity
-    float4   g_ShadowParams;     // x depth bias, y normal offset (m), z inv res, w pcf radius
+    float4   g_ShadowParams;     // x cascade blend band, z inv res, w pcf radius
     float4   g_FogColor;         // rgb, w = enabled
     float4   g_FogParams;        // x density, y height falloff, z base height, w start distance
     float4   g_FogParams2;       // x max opacity
@@ -83,6 +84,10 @@ cbuffer SagaConstants0 // frame
     float4   g_ProbeBoxMin;      // xyz, w = probe on
     float4   g_ProbeBoxMax;      // xyz, w = probe specular mips
     float4   g_ProbePosition;    // xyz, w = blend distance past the box
+    float4   g_CameraForward;    // xyz view direction, w = shadow cascade count
+    float4   g_CascadeSplits;    // far view depth of each cascade
+    float4   g_CascadeDepthBias; // each cascade's depth bias
+    float4   g_CascadeNormalOffset; // each cascade's normal offset (m)
     LocalLight g_LocalLights[SAGA_MAX_LOCAL_LIGHTS];
 };
 
@@ -222,7 +227,7 @@ Texture2D    g_MRAMap;
 SamplerState g_MRAMap_sampler;
 Texture2D    g_EmissiveMap;
 SamplerState g_EmissiveMap_sampler;
-Texture2D              g_ShadowMap;
+Texture2DArray         g_ShadowMap;
 SamplerComparisonState g_ShadowMap_sampler;
 // The sky filtered for rough reflections (one roughness step per mip) and
 // for diffuse light. Read only when g_LightCounts.y holds their mip count.
@@ -237,25 +242,23 @@ SamplerState           g_ProbeSpecular_sampler;
 TextureCube            g_ProbeIrradiance;
 SamplerState           g_ProbeIrradiance_sampler;
 
-// geomNormal is the interpolated vertex normal, not the normal-mapped one:
-// the offset must follow the surface that was rendered into the map.
-float ComputeShadowVisibility(float3 worldPos, float3 geomNormal, float3 toLight)
+// The visibility of `worldPos` in cascade `cascade` of the shadow map, 1
+// where the cascade's square does not reach. geomNormal is the interpolated
+// vertex normal, not the normal-mapped one: the offset must follow the
+// surface that was rendered into the map.
+float SampleShadowCascade(int cascade, float3 worldPos, float3 geomNormal, float ndl)
 {
-    if (g_ObjectFlags.y < 0.5)
-        return 1.0;
-
     // Normal offset: move the lookup off the surface, most at grazing light
     // where one texel covers the longest stretch of the receiver.
-    float ndl = saturate(dot(geomNormal, toLight));
-    float3 lookupPos = worldPos + geomNormal * (g_ShadowParams.y * (1.0 - ndl));
+    float3 lookupPos = worldPos + geomNormal * (g_CascadeNormalOffset[cascade] * (1.0 - ndl));
 
-    float4 lightClip = mul(g_LightViewProj, float4(lookupPos, 1.0));
+    float4 lightClip = mul(g_CascadeViewProj[cascade], float4(lookupPos, 1.0));
     if (abs(lightClip.w) < 0.00001)
         return 1.0;
 
     float3 ndc = lightClip.xyz / lightClip.w;
     float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    float receiverDepth = ndc.z - g_ShadowParams.x;
+    float receiverDepth = ndc.z - g_CascadeDepthBias[cascade];
 
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ||
         ndc.z < 0.0 || ndc.z > 1.0)
@@ -274,12 +277,45 @@ float ComputeShadowVisibility(float3 worldPos, float3 geomNormal, float3 toLight
         for (int x = -radius; x <= radius; ++x)
         {
             float2 sampleUv = uv + float2(float(x), float(y)) * texel;
-            visibility += g_ShadowMap.SampleCmpLevelZero(g_ShadowMap_sampler, sampleUv,
+            visibility += g_ShadowMap.SampleCmpLevelZero(g_ShadowMap_sampler,
+                                                         float3(sampleUv, float(cascade)),
                                                          receiverDepth);
             taps += 1.0;
         }
     }
     return visibility / taps;
+}
+
+// Picks the cascade by the view depth of `worldPos` and, in the far share
+// of a cascade given by g_ShadowParams.x, blends into the next one so the
+// boundary leaves no seam.
+float ComputeShadowVisibility(float3 worldPos, float3 geomNormal, float3 toLight)
+{
+    int count = int(g_CameraForward.w + 0.5);
+    if (g_ObjectFlags.y < 0.5 || count < 1)
+        return 1.0;
+
+    float ndl = saturate(dot(geomNormal, toLight));
+    float viewDepth = dot(worldPos - g_CameraPosition.xyz, g_CameraForward.xyz);
+
+    int cascade = 0;
+    while (cascade < count - 1 && viewDepth > g_CascadeSplits[cascade])
+        ++cascade;
+
+    float visibility = SampleShadowCascade(cascade, worldPos, geomNormal, ndl);
+    if (cascade < count - 1)
+    {
+        float start = cascade > 0 ? g_CascadeSplits[cascade - 1] : 0.0;
+        float end = g_CascadeSplits[cascade];
+        float bandStart = end - (end - start) * g_ShadowParams.x;
+        if (viewDepth > bandStart)
+        {
+            float t = saturate((viewDepth - bandStart) / max(end - bandStart, 0.0001));
+            float next = SampleShadowCascade(cascade + 1, worldPos, geomNormal, ndl);
+            visibility = lerp(visibility, next, t);
+        }
+    }
+    return visibility;
 }
 
 bool HasTexture(uint bit)

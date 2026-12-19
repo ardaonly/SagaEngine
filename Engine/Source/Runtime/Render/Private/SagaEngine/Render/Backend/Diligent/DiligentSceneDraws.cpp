@@ -439,6 +439,7 @@ bool CreateSceneDrawResources(Impl& impl)
     fallback.debugName = "DirectionalShadowFallback";
     fallback.width = 1u;
     fallback.height = 1u;
+    fallback.dimension = Gfx::TextureDimension::Texture2DArray;
     fallback.format = Gfx::ResourceFormat::Depth32Float;
     fallback.usage = Gfx::TextureUsageFlags::DepthStencil | Gfx::TextureUsageFlags::Sampled;
     draws.shadowFallback = gfx.CreateTexture(fallback);

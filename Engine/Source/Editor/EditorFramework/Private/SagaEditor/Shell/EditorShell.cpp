@@ -39,6 +39,7 @@
 #include "SagaEditor/Panels/HierarchyPanel.h"
 #include "SagaEditor/Panels/InspectorPanel.h"
 #include "SagaEditor/Panels/AssetBrowserPanel.h"
+#include "SagaEditor/Panels/KitPanel.h"
 #include "SagaEditor/Panels/ProblemsPanel.h"
 #include "SagaEditor/Panels/PackagesPanel.h"
 #include "SagaEditor/Panels/PerformanceTransitionPanel.h"
@@ -91,6 +92,7 @@ std::vector<MenuItemDescriptor> ViewMenuItems(std::string_view modeId)
     std::vector<MenuItemDescriptor> items{
         { "Hierarchy",       "saga.command.view.hierarchy",     "",             false },
         { "Inspector",       "saga.command.view.inspector",     "",             false },
+        { "Kit",             "saga.command.view.kit",           "",             false },
         { "Project Sources", "saga.command.view.project_sources","",            false },
         { "Code Box",        "saga.command.view.code_box",      "",             false },
         { "Problems",        "saga.command.view.problems",      "",             false },
@@ -506,6 +508,7 @@ void EditorShell::RegisterPanel(std::unique_ptr<IPanel> panel, UIDockArea area)
     {
         if (id == "saga.panel.hierarchy") return "saga.command.view.hierarchy";
         if (id == "saga.panel.inspector") return "saga.command.view.inspector";
+        if (id == "saga.panel.kit") return "saga.command.view.kit";
         if (id == "saga.panel.assetbrowser") return "saga.command.view.project_sources";
         if (id == "saga.panel.code_box") return "saga.command.view.code_box";
         if (id == "saga.panel.problems") return "saga.command.view.problems";
@@ -624,6 +627,11 @@ void EditorShell::RegisterDefaultPanels()
         return source;
     });
     RegisterPanel(std::move(hierarchy), UIDockArea::Left);
+    auto kit = std::make_unique<KitPanel>();
+    kit->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
+    kit->SetUndoRedoStack(&m_host->GetUndoRedoStack());
+    kit->SetSelectionManager(&m_host->GetSelectionManager());
+    RegisterPanel(std::move(kit), UIDockArea::Left);
     auto viewport = std::make_unique<WorldViewportPanel>();
     viewport->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     viewport->SetSelectionManager(&m_host->GetSelectionManager());

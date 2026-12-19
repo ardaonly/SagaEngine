@@ -8,6 +8,18 @@
   "description": "Compatibility projection only. Config/licensing/LICENSE_POLICY.toml is authoritative.",
   "rules": [
     {
+      "pattern": "Engine/Content/Editor/SagaAssets/KayKit/**",
+      "license": "CC0-1.0",
+      "domain_id": "saga-assets-upstream",
+      "priority": 1400
+    },
+    {
+      "pattern": "Engine/Content/Editor/SagaAssets/Kenney/**",
+      "license": "CC0-1.0",
+      "domain_id": "saga-assets-upstream",
+      "priority": 1400
+    },
+    {
       "pattern": "Engine/Content/Editor/Fonts/Inter/**",
       "license": "OFL-1.1",
       "domain_id": "editor-ui-fonts",
@@ -17,6 +29,12 @@
       "pattern": "Engine/Content/Editor/Fonts/JetBrainsMono/**",
       "license": "OFL-1.1",
       "domain_id": "editor-ui-fonts",
+      "priority": 1300
+    },
+    {
+      "pattern": "Engine/Content/Editor/SagaAssets/**",
+      "license": "CC-BY-4.0",
+      "domain_id": "saga-assets",
       "priority": 1300
     },
     {

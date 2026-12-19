@@ -111,6 +111,7 @@ struct ContentState
     std::mutex mutex;
     std::filesystem::path icons;
     std::filesystem::path brand;
+    std::filesystem::path sagaAssets;
 };
 
 ContentState& Content()
@@ -486,6 +487,14 @@ void SetEditorContentRoot(const std::filesystem::path& contentRoot)
     std::lock_guard lock(state.mutex);
     state.icons = ChildDirectory(contentRoot, "icons", "Icons");
     state.brand = ChildDirectory(contentRoot, "brand", "Brand");
+    state.sagaAssets = ChildDirectory(contentRoot, "sagaassets", "SagaAssets");
+}
+
+std::filesystem::path EditorSagaAssetsFolder()
+{
+    ContentState& state = Content();
+    std::lock_guard lock(state.mutex);
+    return state.sagaAssets;
 }
 
 const char* EditorIconName(EditorIcon icon) noexcept

@@ -18,6 +18,7 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/ReplayTimelinePanel.cpp
         Private/SagaEditorQt/Panels/HierarchyPanel.cpp
         Private/SagaEditorQt/Panels/InspectorPanel.cpp
+        Private/SagaEditorQt/Panels/KitPanel.cpp
         Private/SagaEditorQt/Panels/ProblemsPanel.cpp
         Private/SagaEditorQt/Panels/PackagesPanel.cpp
         Private/SagaEditorQt/Panels/PerformanceTransitionPanel.cpp

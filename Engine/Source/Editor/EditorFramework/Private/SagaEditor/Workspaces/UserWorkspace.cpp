@@ -111,7 +111,7 @@ Json DocksToJson(const std::vector<WorkspaceDockDefinition>& values)
 
 std::string DefaultArea(const std::string& panelId)
 {
-    if (panelId == "saga.panel.hierarchy") return "left";
+    if (panelId == "saga.panel.hierarchy" || panelId == "saga.panel.kit") return "left";
     if (panelId == "saga.panel.inspector") return "right";
     if (panelId == "saga.panel.viewport") return "center";
     return "bottom";
@@ -120,7 +120,7 @@ std::string DefaultArea(const std::string& panelId)
 const std::vector<std::string>& ProductPanelIds()
 {
     static const std::vector<std::string> ids = {
-        "saga.panel.hierarchy", "saga.panel.viewport", "saga.panel.inspector",
+        "saga.panel.hierarchy", "saga.panel.kit", "saga.panel.viewport", "saga.panel.inspector",
         "saga.panel.assetbrowser", "saga.panel.code_box", "saga.panel.problems",
         "saga.panel.packages", "saga.panel.performance_transition",
         "saga.panel.console", "saga.panel.gpu_timings",

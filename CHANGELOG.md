@@ -12,6 +12,19 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- The Kit: a panel of cards next to your objects with a search box and three
+  tabs. Saga has ready-made parts (Coin, Door, Player and more); double-click
+  one to add it to the scene with its behavior. Assets has Saga Assets, 127
+  characters, props, buildings and backgrounds with 3D models and 2D looks;
+  double-click one to copy it into your project's `Content/SagaAssets`
+  folder. My Kit keeps parts you save with "Save selected to My Kit", in
+  every project.
+- Six more ready-made parts, so a small game needs no code: Checkpoint,
+  Goal Flag, Lava, Chaser, Jump Pad and Speed Pad. Lava and the Chaser send
+  the player back to the last checkpoint it reached.
+- Saga Assets ship with Saga. Saga's own art is CC BY 4.0 (credit "Saga
+  Assets by Arda Koyuncu"); the Kenney and KayKit pieces are CC0. Each copied
+  asset brings an `asset.json` with its credit.
 - Quick shows your objects as cards in a strip under the scene: a big icon
   and the name, click to select, right-click to add, duplicate or delete.
   Balanced and Full Control keep the Hierarchy tree on the left.

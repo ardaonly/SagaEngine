@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MPL-2.0
+/// @file KitItems.h
+/// @brief The parts the Kit offers: ready-made Saga pieces, parts that
+///        project packages bring, and the creator's own saved parts.
+
+#pragma once
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace SagaEditor
+{
+
+class EditorDocumentWorkspace;
+class UndoRedoStack;
+class CSharpSourceDocument;
+
+/// Where a part comes from, as the Kit's sections show it.
+enum class KitSection
+{
+    Saga,     ///< Ready-made parts that come with Saga.
+    Packages, ///< Parts that the project's packages bring.
+    Mine,     ///< Parts the creator saved, shared by all their projects.
+};
+
+/// A C# file a part needs. It is copied into the project's script folder,
+/// where the creator can read and change it; a file already there is kept.
+struct KitScript
+{
+    std::string fileName; ///< "CollectibleCoin.cs".
+    std::string source;
+};
+
+/// One object of a part. "{entity}" in an attachmentId stands for the id
+/// the object gets in the scene.
+struct KitObject
+{
+    std::string name;
+    std::string componentsJson;            ///< JSON array, Transform first.
+    std::optional<std::size_t> parent;     ///< Place of the parent in the part.
+};
+
+struct KitItem
+{
+    std::string key;          ///< "saga/coin", "mine/Red Door".
+    KitSection section = KitSection::Saga;
+    std::string displayName;
+    std::string description;  ///< What it does, in one sentence.
+    std::string iconRole;     ///< "player", "light"...; empty: by components.
+    std::vector<KitObject> objects;
+    std::vector<KitScript> scripts;
+    bool steeredWithMove = false; ///< Reads the project's "Move" action.
+    std::filesystem::path folder; ///< The .sagaitem folder of a saved part.
+};
+
+/// The Saga section: game pieces with their behavior first, then plain objects.
+[[nodiscard]] std::vector<KitItem> SagaKitItems();
+
+/// %LOCALAPPDATA%\Saga\Backpack on Windows, ~/.local/share/Saga/Backpack
+/// elsewhere. The same folder for every project.
+[[nodiscard]] std::filesystem::path DefaultBackpackFolder();
+
+/// The parts saved in `folder`, one .sagaitem folder each, by name. A
+/// folder that cannot be read is listed in `problems`, if given.
+[[nodiscard]] std::vector<KitItem> LoadBackpack(const std::filesystem::path& folder,
+                                                std::vector<std::string>* problems = nullptr);
+
+/// What adding a part did.
+struct KitPlacement
+{
+    std::optional<std::string> entityId; ///< The part's first object.
+    std::string note;    ///< What it does in Play, or what was changed for it.
+    std::string failure; ///< Why nothing was added.
+};
+
+/// Adds the part to the open scene as one undoable step, under `parent`
+/// when given: its C# files first, then its objects.
+[[nodiscard]] KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
+                                        const KitItem& item, std::optional<std::string> parent);
+
+/// Saves the object and its children, with the C# files they run, as a
+/// part named `name` in `folder`. An existing part with that name is
+/// replaced. Empty on success, otherwise why it could not.
+[[nodiscard]] std::string SaveToBackpack(const EditorDocumentWorkspace& workspace,
+                                         const std::string& entityId, const std::string& name,
+                                         const std::filesystem::path& folder);
+
+/// The project C# file that declares the behavior, or nullptr.
+[[nodiscard]] const CSharpSourceDocument* FindBehaviorSource(
+    const EditorDocumentWorkspace& workspace, const std::string& behaviorModuleId);
+
+} // namespace SagaEditor

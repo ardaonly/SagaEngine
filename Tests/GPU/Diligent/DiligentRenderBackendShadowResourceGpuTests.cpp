@@ -30,7 +30,9 @@ TEST_F(DiligentGPU, ShadowPassSubmitsDepthDraws)
 
     const auto diagnostics = m_Backend.LastFrameDiagnostics();
     EXPECT_EQ(diagnostics.shadowPassExecuted, 1u);
-    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 1u);
+    EXPECT_EQ(diagnostics.shadowCascades, 3u);
+    // Each caster is drawn once into every cascade it reaches.
+    EXPECT_EQ(diagnostics.shadowPassDrawCalls, diagnostics.shadowCascades);
     EXPECT_EQ(diagnostics.mainPassDrawCalls, 1u);
     const auto mapSize = m_Backend.QualityReport().applied.shadows.resolution;
     EXPECT_EQ(diagnostics.shadowMapWidth, mapSize);
@@ -137,7 +139,8 @@ TEST_F(DiligentGPU, ShadowSamplingProducesValidatedPixels)
               20.0f);
     const auto diagnostics = m_Backend.LastFrameDiagnostics();
     EXPECT_EQ(diagnostics.shadowSamplingEnabled, 1u);
-    EXPECT_EQ(diagnostics.shadowPassDrawCalls, 1u);
+    // Each caster is drawn once into every cascade it reaches.
+    EXPECT_EQ(diagnostics.shadowPassDrawCalls, diagnostics.shadowCascades);
 
     m_Backend.DestroyMaterial(material);
     m_Backend.DestroyTexture(tex);

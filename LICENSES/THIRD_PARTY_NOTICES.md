@@ -102,6 +102,8 @@ distributions.
 | nlohmann/json | 3.11.3 | MIT | Serialization and configuration dependency |
 | Inter | 4.1 | OFL-1.1 | Editor interface font |
 | JetBrains Mono | 2.304 | OFL-1.1 | Editor code font |
+| Kenney New Platformer Pack | 1.1 | CC0-1.0 | Selected images in Saga Assets |
+| KayKit Prototype Bits | 1.0 | CC0-1.0 | Selected models in Saga Assets |
 
 Reviewed host profiles require `qt/*:shared=True` for the Editor distribution
 model.
@@ -122,6 +124,11 @@ requires a separate redistribution review.
 The editor fonts are unmodified upstream files in `content/editor/fonts/`.
 Their license, the SIL Open Font License 1.1, is in
 `licenses/ThirdParty/Inter/` and `licenses/ThirdParty/JetBrainsMono/`.
+
+Saga Assets (`content/editor/sagaassets/`) holds Saga-original art under
+CC-BY-4.0 and selected Kenney and KayKit files under CC0-1.0. Each upstream
+folder keeps its license text in `LICENSE.txt` and its source archive and
+changes in `SOURCE.md`.
 
 ## Server and persistence dependencies
 

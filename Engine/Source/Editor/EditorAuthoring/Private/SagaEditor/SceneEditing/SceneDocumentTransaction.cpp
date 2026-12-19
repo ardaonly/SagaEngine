@@ -89,6 +89,18 @@ std::optional<std::string> SceneDocumentTransaction::CreateEntity(
     return created;
 }
 
+std::optional<std::string> SceneDocumentTransaction::CreateEntityTree(
+    std::optional<std::string> parentEntityId, std::string treeJson)
+{
+    std::optional<std::string> created;
+    if (!PushMutation(journal_, document_, "Create Entity", [&]
+        {
+            created = document_.CreateEntityTree(parentEntityId, treeJson);
+            return created.has_value();
+        })) return std::nullopt;
+    return created;
+}
+
 bool SceneDocumentTransaction::DeleteEntities(std::vector<std::string> entityIds)
 {
     return PushMutation(journal_, document_,

@@ -39,6 +39,9 @@ enum class TextureDimension : std::uint8_t
     Texture2D = 0,
     Texture3D,
     Cube,
+    /// 2D layers of one size, sampled as Texture2DArray. Appended so the
+    /// values above keep their numbers.
+    Texture2DArray,
 };
 
 enum class ShaderStage : std::uint8_t

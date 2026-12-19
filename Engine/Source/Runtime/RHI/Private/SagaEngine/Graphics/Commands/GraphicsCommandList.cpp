@@ -53,7 +53,8 @@ bool GraphicsCommandList::BeginRenderPass(const GraphicsRenderPassDesc& desc)
             return Reject(GraphicsCommandError::InvalidRenderPass);
         }
     }
-    if (desc.colorCount == 0u && !desc.depth.target.IsValid())
+    if ((desc.colorCount == 0u && !desc.depth.target.IsValid()) ||
+        (IsSwapchainTexture(desc.depth.target) && desc.depth.arrayLayer != 0u))
     {
         return Reject(GraphicsCommandError::InvalidRenderPass);
     }
@@ -584,6 +585,13 @@ GraphicsSubmitFailure ValidateCommandListResources(
             !IsLiveTarget(backend, pass.depth.target))
         {
             return GraphicsSubmitFailure::UnknownResource;
+        }
+        if (pass.depth.target.IsValid() && !IsSwapchainTexture(pass.depth.target) &&
+            pass.depth.arrayLayer >=
+                backend.QueryResource(GraphicsResourceKind::Texture, pass.depth.target)
+                    .textureArrayLayers)
+        {
+            return GraphicsSubmitFailure::InvalidRenderTarget;
         }
     }
 

@@ -426,6 +426,52 @@ TEST(GraphicsNullBackendSubmit, PassesDrawIntoMipsAndLayersTheTargetHas)
               Graphics::GraphicsSubmitFailure::InvalidRenderTarget);
 }
 
+TEST(GraphicsNullBackendSubmit, DepthPassesDrawIntoLayersTheArrayHas)
+{
+    auto backend = InitializedNullBackend();
+    Graphics::TextureDesc desc{};
+    desc.width = 8u;
+    desc.height = 8u;
+    desc.arrayLayers = 4u;
+    desc.dimension = Graphics::TextureDimension::Texture2DArray;
+    desc.format = Graphics::ResourceFormat::Depth32Float;
+    desc.usage = Graphics::TextureUsageFlags::DepthStencil | Graphics::TextureUsageFlags::Sampled;
+    const auto array = backend.CreateTexture(desc);
+    ASSERT_TRUE(array.IsValid());
+
+    const auto submitPass = [&](Graphics::TextureHandle target, std::uint16_t layer)
+    {
+        Graphics::GraphicsRenderPassDesc pass{};
+        pass.depth.target = target;
+        pass.depth.load = Graphics::GraphicsLoadOp::Clear;
+        pass.depth.arrayLayer = layer;
+        Graphics::GraphicsCommandList list;
+        EXPECT_TRUE(list.BeginRenderPass(pass));
+        EXPECT_TRUE(list.EndRenderPass());
+        EXPECT_TRUE(list.Close());
+        return backend.Submit(list);
+    };
+    EXPECT_TRUE(submitPass(array, 3u));
+    EXPECT_FALSE(submitPass(array, 4u));
+    EXPECT_EQ(backend.GetLastSubmitFailure(),
+              Graphics::GraphicsSubmitFailure::InvalidRenderTarget);
+
+    // A plain depth texture has only layer 0.
+    desc.arrayLayers = 1u;
+    desc.dimension = Graphics::TextureDimension::Texture2D;
+    const auto plain = backend.CreateTexture(desc);
+    ASSERT_TRUE(plain.IsValid());
+    EXPECT_TRUE(submitPass(plain, 0u));
+    EXPECT_FALSE(submitPass(plain, 1u));
+
+    // The swapchain's depth is never layered.
+    Graphics::GraphicsRenderPassDesc swapchain{};
+    swapchain.depth.target = Graphics::SwapchainTextureHandle();
+    swapchain.depth.arrayLayer = 1u;
+    Graphics::GraphicsCommandList list;
+    EXPECT_FALSE(list.BeginRenderPass(swapchain));
+}
+
 TEST(GraphicsNullBackendSubmit, MipsAreMadeOnlyForSampledTargetsWithMips)
 {
     auto backend = InitializedNullBackend();

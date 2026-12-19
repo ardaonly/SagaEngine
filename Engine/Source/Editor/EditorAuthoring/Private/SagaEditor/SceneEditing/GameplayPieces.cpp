@@ -167,6 +167,282 @@ public sealed class PlayerControls : SagaBehavior
 }
 )cs";
 
+// Lava and the chaser send the player back to the last checkpoint it
+// reached, or to where it stood when Play started. They share these
+// values with the checkpoints, so the pieces work together as they are.
+
+constexpr const char* kCheckpoint = R"cs(using SagaEngine.Scripting;
+
+/// <summary>
+/// A post that turns green when the player reaches it. From then on, lava
+/// and chasers send the player back here instead of to the start. Only the
+/// checkpoint reached last stays green.
+/// </summary>
+public sealed class Checkpoint : SagaBehavior
+{
+    private bool reached;
+    private Vector3 saved;
+
+    public override void OnStart()
+    {
+        Self.Color = Color.Gray;
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        var player = World.Find("player");
+        if (!reached && player.IsValid && IsNear("player", 1.5f))
+        {
+            reached = true;
+            saved = player.Position;
+            Shared.Set("checkpoint.x", saved.X);
+            Shared.Set("checkpoint.y", saved.Y);
+            Shared.Set("checkpoint.z", saved.Z);
+            Shared.Set("checkpoint.set", 1);
+            Self.Color = Color.Green;
+            Log.Info("Checkpoint!");
+        }
+        // Another checkpoint was reached after this one.
+        if (reached && (Shared.Get("checkpoint.x") != saved.X || Shared.Get("checkpoint.z") != saved.Z))
+        {
+            reached = false;
+            Self.Color = Color.Gray;
+        }
+    }
+}
+)cs";
+
+constexpr const char* kLava = R"cs(using System;
+using SagaEngine.Scripting;
+
+/// <summary>
+/// A glowing floor the player must not step on. Walking onto it sends the
+/// player back to the last checkpoint, or to where it started, and adds
+/// one to the shared "falls" count. Scale it to cover more ground.
+/// </summary>
+public sealed class LavaFloor : SagaBehavior
+{
+    private bool glow;
+
+    public override void OnStart()
+    {
+        Self.Color = Color.Orange;
+        var player = World.Find("player");
+        if (player.IsValid && Shared.Get("start.set") == 0)
+        {
+            Shared.Set("start.x", player.Position.X);
+            Shared.Set("start.y", player.Position.Y);
+            Shared.Set("start.z", player.Position.Z);
+            Shared.Set("start.set", 1);
+        }
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        if (Every(0.5f))
+        {
+            glow = !glow;
+            Self.Color = glow ? Color.Red : Color.Orange;
+        }
+        var player = World.Find("player");
+        if (!player.IsValid)
+        {
+            return;
+        }
+        var size = Self.Scale;
+        var here = Self.Position;
+        var feet = player.Position;
+        var over = MathF.Abs(feet.X - here.X) < size.X / 2 + 0.3f &&
+                   MathF.Abs(feet.Z - here.Z) < size.Z / 2 + 0.3f;
+        if (over && feet.Y < here.Y + size.Y / 2 + 1)
+        {
+            if (Shared.Get("checkpoint.set") > 0)
+            {
+                player.Position = new Vector3(Shared.Get("checkpoint.x"), Shared.Get("checkpoint.y"), Shared.Get("checkpoint.z"));
+            }
+            else
+            {
+                player.Position = new Vector3(Shared.Get("start.x"), Shared.Get("start.y"), Shared.Get("start.z"));
+            }
+            Shared.Change("falls", 1);
+            Log.Info("Ouch! Falls: " + Shared.Get("falls"));
+        }
+    }
+}
+)cs";
+
+constexpr const char* kChaser = R"cs(using SagaEngine.Scripting;
+
+/// <summary>
+/// A red enemy that chases the player once it comes within 8 meters and
+/// goes home when the player gets away. Catching the player sends it back
+/// to the last checkpoint, or to where it started.
+/// </summary>
+public sealed class ChasingEnemy : SagaBehavior
+{
+    private float speed = 2.5f;
+    private Vector3 home;
+
+    public override void OnStart()
+    {
+        Self.Color = Color.Red;
+        home = Self.Position;
+        var player = World.Find("player");
+        if (player.IsValid && Shared.Get("start.set") == 0)
+        {
+            Shared.Set("start.x", player.Position.X);
+            Shared.Set("start.y", player.Position.Y);
+            Shared.Set("start.z", player.Position.Z);
+            Shared.Set("start.set", 1);
+        }
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        var player = World.Find("player");
+        if (!player.IsValid)
+        {
+            return;
+        }
+        if (IsNear("player", 8))
+        {
+            Face("player");
+            Chase("player", speed);
+        }
+        else
+        {
+            Self.MoveTowards(home.X, home.Y, home.Z, speed * deltaTime);
+        }
+        if (IsNear("player", 1))
+        {
+            if (Shared.Get("checkpoint.set") > 0)
+            {
+                player.Position = new Vector3(Shared.Get("checkpoint.x"), Shared.Get("checkpoint.y"), Shared.Get("checkpoint.z"));
+            }
+            else
+            {
+                player.Position = new Vector3(Shared.Get("start.x"), Shared.Get("start.y"), Shared.Get("start.z"));
+            }
+            Self.Position = home;
+            Log.Info("Caught!");
+        }
+    }
+}
+)cs";
+
+constexpr const char* kGoal = R"cs(using SagaEngine.Scripting;
+
+/// <summary>
+/// The finish: a white flag that turns green and spins when the player
+/// reaches it, and sends the "goal" message that other behaviors can wait
+/// for with Received("goal").
+/// </summary>
+public sealed class GoalFlag : SagaBehavior
+{
+    private bool reached;
+
+    public override void OnStart()
+    {
+        Self.Color = Color.White;
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        if (!reached && IsNear("player", 1.5f))
+        {
+            reached = true;
+            Self.Color = Color.Green;
+            Broadcast("goal");
+            Log.Info("You made it! Coins: " + Shared.Get("coins"));
+        }
+        if (reached)
+        {
+            Self.Rotate(0, 180 * deltaTime, 0);
+        }
+    }
+}
+)cs";
+
+constexpr const char* kJumpPad = R"cs(using SagaEngine.Scripting;
+
+/// <summary>
+/// A springy pad: stepping on it throws the player about two meters up,
+/// and the player lands where it jumped. Change 6 to jump higher or lower.
+/// </summary>
+public sealed class JumpPad : SagaBehavior
+{
+    private float lift;
+    private float ground;
+    private bool flying;
+
+    public override void OnStart()
+    {
+        Self.Color = Color.Green;
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        var player = World.Find("player");
+        if (!player.IsValid)
+        {
+            return;
+        }
+        if (!flying && IsNear("player", 1.2f))
+        {
+            flying = true;
+            lift = 6;
+            ground = player.Position.Y;
+        }
+        if (flying)
+        {
+            player.Move(0, lift * deltaTime, 0);
+            lift -= 9 * deltaTime;
+            if (lift < 0 && player.Position.Y <= ground)
+            {
+                var landed = player.Position;
+                player.Position = new Vector3(landed.X, ground, landed.Z);
+                flying = false;
+            }
+        }
+    }
+}
+)cs";
+
+constexpr const char* kSpeedPad = R"cs(using SagaEngine.Scripting;
+
+/// <summary>
+/// An arrow pad that pushes the player about six meters the way the pad
+/// faces. Turn the pad to choose the direction.
+/// </summary>
+public sealed class SpeedPad : SagaBehavior
+{
+    private float pushing;
+
+    public override void OnStart()
+    {
+        Self.Color = Color.Yellow;
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        var player = World.Find("player");
+        if (!player.IsValid)
+        {
+            return;
+        }
+        if (pushing <= 0 && IsNear("player", 1.2f))
+        {
+            pushing = 0.6f;
+        }
+        if (pushing > 0)
+        {
+            pushing -= deltaTime;
+            player.Move(Self.Forward * (10 * deltaTime));
+        }
+    }
+}
+)cs";
+
 std::string Shape(double height, double sx, double sy, double sz)
 {
     return nlohmann::json::array({
@@ -199,6 +475,18 @@ const std::vector<GameplayPiece>& BuiltinGameplayPieces()
               Shape(1, 0.6, 0.6, 0.15), "CollectibleCoin", kCoin),
         Piece("door", "Door", "Slides open when the player comes near, and closes again.",
               Shape(1.5, 2, 3, 0.3), "OpeningDoor", kDoor),
+        Piece("checkpoint", "Checkpoint", "Turns green when the player reaches it; lava and chasers send the player back here.",
+              Shape(1, 0.2, 2, 0.2), "Checkpoint", kCheckpoint),
+        Piece("goal", "Goal Flag", "The finish: turns green and sends \"goal\" when the player reaches it.",
+              Shape(1.5, 0.15, 3, 0.15), "GoalFlag", kGoal),
+        Piece("lava", "Lava", "Sends the player back to the last checkpoint when it steps on it.",
+              Shape(0.05, 4, 0.1, 4), "LavaFloor", kLava),
+        Piece("chaser", "Chaser", "An enemy that chases the player when it comes close.",
+              Shape(0.6, 1, 1.2, 1), "ChasingEnemy", kChaser),
+        Piece("jump-pad", "Jump Pad", "Throws the player up when it steps on it.",
+              Shape(0.05, 1.5, 0.1, 1.5), "JumpPad", kJumpPad),
+        Piece("speed-pad", "Speed Pad", "Pushes the player the way the pad faces.",
+              Shape(0.05, 1.5, 0.1, 1.5), "SpeedPad", kSpeedPad),
         Piece("moving-platform", "Moving Platform", "Slides three meters back and forth.",
               Shape(0.5, 3, 0.3, 3), "MovingPlatform", kPlatform),
         Piece("spinning-cube", "Spinning Cube", "Turns around all the time.",

@@ -292,6 +292,8 @@ const Allowlist& QtExposureAllowlist()
         {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
          "InspectorPanel.h", {"QWidget"}},
         {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
+         "KitPanel.h", {"QWidget"}},
+        {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
          "IPanel.h", {"QWidget"}},
         {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
          "ProblemsPanel.h", {"QWidget"}},

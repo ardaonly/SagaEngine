@@ -34,6 +34,10 @@ bool InitializeEditorContent(const std::filesystem::path& executablePath);
 /// `brand/` (any letter case). For tests that run from the source tree.
 void SetEditorContentRoot(const std::filesystem::path& contentRoot);
 
+/// The Saga Assets folder (`sagaassets/`, any letter case) of the content
+/// folder set above. Empty when it was not found.
+[[nodiscard]] std::filesystem::path EditorSagaAssetsFolder();
+
 /// Sets the widget's `role` and re-polishes it so the stylesheet applies.
 void SetStyleRole(QWidget* widget, const char* role);
 
