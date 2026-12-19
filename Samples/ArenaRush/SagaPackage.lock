@@ -1,6 +1,6 @@
 {
   "engineVersion": "0.0.11",
-  "graphHash": "sha256:48a027bbf9c20cd64cc8730008d2235af883331f16b6939970cf9ee15ff2e9a1",
+  "graphHash": "sha256:5077a900196001076ecaf7ca3b5f93ba33411d5ffcbb7bd4e155380add332d38",
   "intentHash": "sha256:164b47a120936857fb81817529da19ab9cf9494266e7575eed7093dff0d4caca",
   "packages": [
     {
@@ -80,7 +80,7 @@
           "artifactId": "com.saga.gameplay.foundation.managed-reference",
           "distributionPath": "Packages/com.saga.gameplay.foundation/0.0.11/managed/gameplay.highlevel.reference.json",
           "kind": "managedReference",
-          "resolvedAssemblyHash": "sha256:3facd36fe425c77865de93a1b0b7db97cc20fa62454653e146a7a833fcebf0de",
+          "resolvedAssemblyHash": "sha256:1bf2987500b344779a6ebe6cd912b73a810babb96e00a9a76d59da4234662099",
           "resolvedAssemblyLogicalPath": "references/com.saga.gameplay.foundation.managed-reference/SagaScript.RuntimeBridge.dll",
           "runtimeCompatibility": "0.0.11",
           "targetFramework": "net10.0",
@@ -99,7 +99,7 @@
       "version": "0.0.11"
     }
   ],
-  "projectHash": "sha256:78abf4d50e4c8112e23a55b33e522dc37d8b6a095d5cf7280c6576e5c6c08078",
+  "projectHash": "sha256:0b288327ab4a278228bc4a660dc81812a866fbca14013f66dc7cfb2ad8a093e4",
   "projectId": "80d7cf5e-69c2-4f89-a9b7-f27ea16da079",
   "schemaVersion": 1
 }
