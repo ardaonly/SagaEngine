@@ -43,7 +43,9 @@ void ComponentRegistry::RegisterType(ComponentTypeId id, ComponentMetadata metad
         m_typeToId.erase(type);
         throw;
     }
-    LOG_INFO("ComponentRegistry", "Registered '%s' id=%u", m_components.at(id).name.c_str(), id);
+    // Runs before main() for the built-in components, so anything printed here
+    // would end up in front of the output of commands such as `Saga --version`.
+    LOG_DEBUG("ComponentRegistry", "Registered '%s' id=%u", m_components.at(id).name.c_str(), id);
 }
 
 ComponentTypeId ComponentRegistry::TryGetId(std::type_index type) const noexcept
