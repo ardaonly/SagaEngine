@@ -233,7 +233,7 @@ struct Rgba8MipLevel
     {
         const std::uint64_t width = std::max(desc.width >> mip, 1u);
         const std::uint64_t height = std::max(desc.height >> mip, 1u);
-        bytes += width * height * desc.arrayLayers * BytesPerPixel(desc.format);
+        bytes += width * height * desc.arrayLayers * desc.depth * BytesPerPixel(desc.format);
     }
     return bytes;
 }
@@ -343,19 +343,26 @@ struct Rgba8MipLevel
 }
 
 /// A storage texture: written by compute shaders through one view per mip,
-/// and sampled with all its mips when it is also Sampled.
+/// and sampled with all its mips when it is also Sampled. A 3D one has one
+/// mip whose view covers every slice.
 [[nodiscard]] DiligentNativeTexture CreateStorageTexture(
     Diligent::IRenderDevice& device,
     const Gfx::TextureDesc& desc,
     std::string* diagnostic)
 {
     const bool sampled = Gfx::HasFlag(desc.usage, Gfx::TextureUsageFlags::Sampled);
+    const bool volume = desc.dimension == Gfx::TextureDimension::Texture3D;
+    const auto dimension = volume ? Diligent::RESOURCE_DIM_TEX_3D : Diligent::RESOURCE_DIM_TEX_2D;
 
     Diligent::TextureDesc nativeDesc;
     nativeDesc.Name = desc.debugName.empty() ? nullptr : desc.debugName.c_str();
-    nativeDesc.Type = Diligent::RESOURCE_DIM_TEX_2D;
+    nativeDesc.Type = dimension;
     nativeDesc.Width = desc.width;
     nativeDesc.Height = desc.height;
+    if (volume)
+    {
+        nativeDesc.Depth = desc.depth;
+    }
     nativeDesc.Format = ToNativeTextureFormat(desc.format);
     nativeDesc.Usage = Diligent::USAGE_DEFAULT;
     nativeDesc.MipLevels = desc.mipLevels;
@@ -386,9 +393,14 @@ struct Rgba8MipLevel
     {
         Diligent::TextureViewDesc view;
         view.ViewType = Diligent::TEXTURE_VIEW_UNORDERED_ACCESS;
-        view.TextureDim = Diligent::RESOURCE_DIM_TEX_2D;
+        view.TextureDim = dimension;
         view.MostDetailedMip = mip;
         view.NumMipLevels = 1u;
+        if (volume)
+        {
+            view.FirstDepthSlice = 0u;
+            view.NumDepthSlices = desc.depth;
+        }
         view.AccessFlags = Diligent::UAV_ACCESS_FLAG_READ_WRITE;
         Diligent::RefCntAutoPtr<Diligent::ITextureView> uav;
         result.texture->CreateView(view, &uav);

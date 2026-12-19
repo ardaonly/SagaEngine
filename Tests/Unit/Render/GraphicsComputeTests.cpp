@@ -190,6 +190,43 @@ TEST(BindingLayout, StorageTexturesAreOneRequiredComputeElement)
     EXPECT_TRUE(rejects([](auto& slot) { slot.pairedSamplerSlot = 4u; }));
 }
 
+TEST(GraphicsNullBackendResources, StorageTexturesMayBeVolumesOfOneMip)
+{
+    Graphics::NullGraphicsBackend backend;
+    EXPECT_TRUE(backend.Initialize(MakeHeadlessDesc(), {}));
+
+    Graphics::TextureDesc desc{};
+    desc.width = 16u;
+    desc.height = 8u;
+    desc.depth = 4u;
+    desc.dimension = Graphics::TextureDimension::Texture3D;
+    desc.format = Graphics::ResourceFormat::Rgba16Float;
+    desc.usage = Graphics::TextureUsageFlags::Storage | Graphics::TextureUsageFlags::Sampled;
+    EXPECT_TRUE(Graphics::IsValidTextureUsage(desc));
+    const auto texture = backend.CreateTexture(desc);
+    ASSERT_TRUE(texture.IsValid());
+    const auto query = backend.QueryResource(Graphics::GraphicsResourceKind::Texture, texture);
+    EXPECT_EQ(query.approximateBytes, 16u * 8u * 4u * 8u);
+
+    // One mip, up to the most slices, never drawn into, and only a volume
+    // has more than one slice.
+    auto mips = desc;
+    mips.mipLevels = 2u;
+    EXPECT_FALSE(Graphics::IsValidTextureUsage(mips));
+    auto deep = desc;
+    deep.depth = Graphics::kMaxGraphicsTexture3DDepth + 1u;
+    EXPECT_FALSE(Graphics::IsValidTextureUsage(deep));
+    deep.depth = Graphics::kMaxGraphicsTexture3DDepth;
+    EXPECT_TRUE(Graphics::IsValidTextureUsage(deep));
+    auto target = desc;
+    target.usage = Graphics::TextureUsageFlags::RenderTarget | Graphics::TextureUsageFlags::Sampled;
+    EXPECT_FALSE(Graphics::IsValidTextureUsage(target));
+    auto flat = desc;
+    flat.dimension = Graphics::TextureDimension::Texture2D;
+    EXPECT_FALSE(Graphics::IsValidTextureUsage(flat));
+    EXPECT_FALSE(backend.CreateTexture(flat).IsValid());
+}
+
 TEST(BindingSet, StorageTexturesNameAMipOfAStorageTexture)
 {
     Graphics::NullGraphicsBackend backend;

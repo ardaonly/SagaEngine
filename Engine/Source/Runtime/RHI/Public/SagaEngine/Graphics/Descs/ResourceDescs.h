@@ -46,6 +46,9 @@ struct TextureDesc
 /// Most layers a 2D texture array may have.
 inline constexpr std::uint32_t kMaxGraphicsTextureArrayLayers = 64u;
 
+/// Most slices a 3D texture may have.
+inline constexpr std::uint32_t kMaxGraphicsTexture3DDepth = 256u;
+
 /// Checks that the usage flags fit the texture. A color target is a 2D image,
 /// a 2D array or a square cube (six layers in the order +X, -X, +Y, -Y, +Z,
 /// -Z), with up to a full mip chain; a render pass draws into one mip of one
@@ -54,17 +57,22 @@ inline constexpr std::uint32_t kMaxGraphicsTextureArrayLayers = 64u;
 /// be sampled. A color target needs a color format and a depth target a
 /// depth format, and a texture is never both. A storage texture, which a
 /// compute shader writes one mip at a time, is a 2D image in a storage format
-/// with up to a full mip chain; it may also be sampled but not drawn into.
-/// Textures that are only sampled are not limited here.
+/// with up to a full mip chain, or a 3D one of one mip with up to
+/// kMaxGraphicsTexture3DDepth slices that a shader writes whole; it may also
+/// be sampled but not drawn into. Textures that are only sampled are not
+/// limited here.
 [[nodiscard]] constexpr bool IsValidTextureUsage(const TextureDesc& desc) noexcept
 {
     const bool color = HasFlag(desc.usage, TextureUsageFlags::RenderTarget);
     const bool depth = HasFlag(desc.usage, TextureUsageFlags::DepthStencil);
     if (HasFlag(desc.usage, TextureUsageFlags::Storage))
     {
-        return !color && !depth && desc.dimension == TextureDimension::Texture2D &&
-               desc.arrayLayers == 1u && desc.depth == 1u && desc.mipLevels >= 1u &&
-               desc.mipLevels <= FullMipChainLength(desc.width, desc.height) &&
+        const bool image = desc.dimension == TextureDimension::Texture2D && desc.depth == 1u &&
+                           desc.mipLevels >= 1u &&
+                           desc.mipLevels <= FullMipChainLength(desc.width, desc.height);
+        const bool volume = desc.dimension == TextureDimension::Texture3D && desc.depth >= 1u &&
+                            desc.depth <= kMaxGraphicsTexture3DDepth && desc.mipLevels == 1u;
+        return !color && !depth && (image || volume) && desc.arrayLayers == 1u &&
                IsStorageFormat(desc.format);
     }
     if (!color && !depth)

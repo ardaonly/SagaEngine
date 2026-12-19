@@ -2,8 +2,9 @@
 /// @file SagaGraphicsComputeGpuTests.cpp
 /// @brief Compute passes on the graphics adapter: a dispatch writes the mip of
 ///        a storage texture its binding set names, a later dispatch reads what
-///        an earlier one wrote, and the single-channel formats hold what a
-///        compute shader stores in them.
+///        an earlier one wrote, the single-channel formats hold what a
+///        compute shader stores in them, and a volume is written whole and
+///        sampled between its slices.
 
 #include "BindingGpuTestFixture.h"
 
@@ -508,4 +509,114 @@ void main(uint3 id : SV_DispatchThreadID)
 
     const auto capture = SubmitFrame(list);
     ExpectColumn(capture, 0u, {0.8f, 0.0f, 0.0f, 1.0f});
+}
+
+TEST_F(ComputeGPU, AVolumeIsWrittenWholeAndSampledBetweenItsSlices)
+{
+    constexpr std::uint32_t kSlices = 4u;
+    Graphics::TextureDesc volumeDesc{};
+    volumeDesc.debugName = "ComputeGPUVolume";
+    volumeDesc.width = 8u;
+    volumeDesc.height = 8u;
+    volumeDesc.depth = kSlices;
+    volumeDesc.dimension = Graphics::TextureDimension::Texture3D;
+    volumeDesc.format = Graphics::ResourceFormat::Rgba16Float;
+    volumeDesc.usage = Graphics::TextureUsageFlags::Storage | Graphics::TextureUsageFlags::Sampled;
+    const auto volume = m_gfx->CreateTexture(volumeDesc);
+    const auto result = CreateStorage(Graphics::ResourceFormat::Rgba8Unorm, 1u);
+    ASSERT_TRUE(volume.IsValid());
+    ASSERT_TRUE(result.IsValid());
+
+    // Every slice holds its index over the last one.
+    Graphics::GraphicsBindingLayoutDesc writeLayout{};
+    writeLayout.debugName = "VolumeWriteLayout";
+    writeLayout.slots = {ComputeConstantsSlot(), StorageSlot(1u, 601u)};
+    const auto writeLayoutHandle = m_gfx->CreateBindingLayout(writeLayout);
+    const auto writeShader = CreateComputeShader("VolumeWriteCS", R"(
+RWTexture3D<float4> SagaStorage1;
+
+[numthreads(4, 4, 4)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+    SagaStorage1[id] = float4(float(id.z) / g_Color.x, 0.0, 0.0, 1.0);
+}
+)");
+    const auto writePipeline = CreateComputePipeline("VolumeWritePipeline",
+                                                     writeShader,
+                                                     writeLayoutHandle);
+    ASSERT_TRUE(writePipeline.IsValid());
+    Graphics::GraphicsBindingSetDesc writeSet{};
+    writeSet.debugName = "VolumeWriteSet";
+    writeSet.layout = writeLayoutHandle;
+    writeSet.resources.push_back(TextureRef(1u, 601u, volume));
+    const auto writeSetHandle = m_gfx->CreateBindingSet(writeSet);
+    ASSERT_TRUE(writeSetHandle.IsValid());
+
+    // Samples halfway between the second and third slices into red and at
+    // the last slice's centre into green.
+    Graphics::GraphicsBindingLayoutDesc readLayout{};
+    readLayout.debugName = "VolumeReadLayout";
+    Graphics::GraphicsBindingLayoutSlot source{};
+    source.slot = 2u;
+    source.stableId = 602u;
+    source.type = Graphics::GraphicsBindingType::SampledTexture;
+    source.stages = Graphics::kGraphicsShaderStageCompute;
+    source.pairedSamplerSlot = 3u;
+    Graphics::GraphicsBindingLayoutSlot sampler{};
+    sampler.slot = 3u;
+    sampler.stableId = 603u;
+    sampler.type = Graphics::GraphicsBindingType::Sampler;
+    sampler.stages = Graphics::kGraphicsShaderStageCompute;
+    readLayout.slots = {ComputeConstantsSlot(), StorageSlot(1u, 601u), source, sampler};
+    const auto readLayoutHandle = m_gfx->CreateBindingLayout(readLayout);
+    const auto readShader = CreateComputeShader("VolumeReadCS", R"(
+RWTexture2D<float4> SagaStorage1;
+Texture3D SagaTexture2;
+SamplerState SagaTexture2_sampler;
+
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+    float between = SagaTexture2.SampleLevel(SagaTexture2_sampler, float3(0.5, 0.5, g_Color.x), 0.0).r;
+    float last = SagaTexture2.SampleLevel(SagaTexture2_sampler, float3(0.5, 0.5, g_Color.y), 0.0).r;
+    SagaStorage1[id.xy] = float4(between, last, 0.0, 1.0);
+}
+)");
+    const auto readPipeline = CreateComputePipeline("VolumeReadPipeline",
+                                                    readShader,
+                                                    readLayoutHandle);
+    ASSERT_TRUE(readPipeline.IsValid());
+    Graphics::GraphicsBindingSetDesc readSet{};
+    readSet.debugName = "VolumeReadSet";
+    readSet.layout = readLayoutHandle;
+    readSet.resources.push_back(TextureRef(1u, 601u, result));
+    readSet.resources.push_back(TextureRef(2u, 602u, volume));
+    Graphics::GraphicsBindingResourceRef samplerRef{};
+    samplerRef.slot = 3u;
+    samplerRef.stableId = 603u;
+    samplerRef.kind = Graphics::GraphicsResourceKind::Sampler;
+    samplerRef.handle = m_sampler;
+    readSet.resources.push_back(samplerRef);
+    const auto readSetHandle = m_gfx->CreateBindingSet(readSet);
+    ASSERT_TRUE(readSetHandle.IsValid());
+    CreateLookup(result, false);
+
+    Graphics::GraphicsCommandList list;
+    ASSERT_TRUE(list.BeginComputePass());
+    ASSERT_TRUE(list.SetPipeline(writePipeline));
+    ASSERT_TRUE(list.SetBindingSet(writeSetHandle));
+    ASSERT_TRUE(list.SetConstants(0u, FillConstants{{float(kSlices - 1u), 0.0f, 0.0f, 0.0f}}));
+    ASSERT_TRUE(list.Dispatch(2u, 2u, 1u));
+    ASSERT_TRUE(list.EndComputePass());
+    ASSERT_TRUE(list.BeginComputePass());
+    ASSERT_TRUE(list.SetPipeline(readPipeline));
+    ASSERT_TRUE(list.SetBindingSet(readSetHandle));
+    ASSERT_TRUE(list.SetConstants(0u, FillConstants{{0.5f, 0.875f, 0.0f, 0.0f}}));
+    ASSERT_TRUE(list.Dispatch(kSize / 8u, kSize / 8u));
+    ASSERT_TRUE(list.EndComputePass());
+    DrawLookups(list, {0.0f});
+    ASSERT_TRUE(list.Close());
+
+    const auto capture = SubmitFrame(list);
+    ExpectColumn(capture, 0u, {0.5f, 1.0f, 0.0f, 1.0f});
 }
