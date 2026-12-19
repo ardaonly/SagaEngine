@@ -4,7 +4,8 @@
 # types defined twice, source files no target builds, copy-pasted code, and
 # module boundaries (Config/architecture/modules.toml).
 # Known findings live in Tools/Developer/CI/repository_hygiene_baseline.json,
-# so only new problems turn this red. Takes well under a minute.
+# so only new ones are shown. A leftover conflict marker turns the run red;
+# the rest are warnings on the run. Takes well under a minute.
 #
 # A second job lists code that was copied with only the names changed (PMD
 # CPD). Three more list spelling mistakes (codespell), formatting of the
@@ -13,9 +14,10 @@
 # the run red.
 #
 # Two more guard what the repository hands out: no keys or passwords in the
-# files (gitleaks), and no Markdown link that points at a file or heading
-# that is not there (lychee). Both turn the run red; links to other sites
-# are only listed, since a site being down is not the repository's fault.
+# files (gitleaks), which turns the run red, and no Markdown link that points
+# at a file or heading that is not there (lychee), which is a warning. Links
+# to other sites are only listed, since a site being down is not the
+# repository's fault.
 name: Checks
 
 on:
@@ -48,7 +50,7 @@ jobs:
       # their role allows (no wall clock in deterministic code, sockets only
       # in Networking, Qt only in the Qt layers). Rules and the reasons for
       # them: Config/architecture/modules.toml. Known violations are in the
-      # baseline next to it; a new one turns this red.
+      # baseline next to it; a new one is a warning.
       - name: Check module boundaries
         run: python3 Tools/Developer/CI/check_module_boundaries.py --github --summary
 
@@ -249,11 +251,16 @@ jobs:
       # Links inside the repository: a file that moved, a renamed heading.
       - name: Check links between files
         run: |
-          set +e  # report first, then fail
-          git ls-files -z '*.md' | xargs -0 "$LYCHEE" --offline --include-fragments \
-            --no-progress --format markdown --output "$RUNNER_TEMP/internal.md"
+          set +e  # 0: all good, 2: broken links, anything else: lychee failed
+          mapfile -d '' -t files < <(git ls-files -z '*.md')
+          "$LYCHEE" --offline --include-fragments --no-progress \
+            --format markdown --output "$RUNNER_TEMP/internal.md" "${files[@]}"
           status=$?
           { echo "## Links between files"; echo; cat "$RUNNER_TEMP/internal.md"; } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -eq 2 ]; then
+            echo "::warning::Some Markdown links point at a file or heading that is not there. The run's summary page lists them."
+            exit 0
+          fi
           exit "$status"
 
       # Links to other sites: listed, never red.

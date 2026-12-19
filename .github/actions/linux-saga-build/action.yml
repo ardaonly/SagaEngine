@@ -38,6 +38,18 @@ runs:
           /usr/local/.ghcup /usr/local/share/powershell /usr/local/lib/node_modules
         df -h /
 
+    # Linking instrumented programs side by side can need more memory than
+    # the runner has, and it then ends the whole job without a message.
+    - name: Add swap space
+      shell: bash
+      run: |
+        swap=/mnt/saga-swap
+        [ -d /mnt ] && [ "$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9)" -ge 12 ] || swap=/saga-swap
+        if sudo fallocate -l 8G "$swap" && sudo chmod 600 "$swap" && sudo mkswap "$swap" > /dev/null; then
+          sudo swapon "$swap" || echo "::warning::Could not turn on extra swap space."
+        fi
+        free -h
+
     - name: Install build tools
       uses: ./.github/actions/linux-build-tools
 
@@ -70,7 +82,8 @@ runs:
         {
           conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
             -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True &&
-          cmake --preset linux-gcc -DSAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE=OFF ${{ inputs.cmake-args }} &&
+          cmake --preset linux-gcc -DSAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE=OFF \
+            -DCMAKE_JOB_POOLS=link=2 -DCMAKE_JOB_POOL_LINK=link ${{ inputs.cmake-args }} &&
           cmake --build --preset linux-gcc --parallel 4 $targets -- -k 0
         } 2>&1 | tee "test-results/${{ inputs.name }}-build.log"
         status="${PIPESTATUS[0]}"

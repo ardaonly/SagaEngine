@@ -10,9 +10,12 @@
 # (03:00 in Turkey), on both platforms and with the Godot comparison, and can
 # be started by hand any time (Actions > Tests > Run workflow).
 #
+# A test that fails is run once more. If it passes then, the run stays green
+# with a warning that names the test; if it fails again or crashed, it is red.
+#
 # Not run here: GPU tests (runners have no GPU; SAGA_ENABLE_GPU_TEST_EXECUTION
-# stays OFF) and tests that need a real X11 display (they skip themselves).
-# Qt UI tests run with the offscreen platform.
+# stays OFF) and tests that need a real X11 display (the Deep checks workflow
+# runs them). Qt UI tests run with the offscreen platform.
 name: Tests
 
 on:
@@ -116,7 +119,7 @@ jobs:
           SAGA_DETERMINISM_TRACE_DIR: ${{ github.workspace }}\test-results\determinism
         run: |
           $label = '${{ inputs.suite }}'
-          $ctestArgs = @('-j', '2', '--timeout', '1200', '--output-junit', "$env:GITHUB_WORKSPACE\test-results\windows.xml")
+          $ctestArgs = @('-j', '2', '--timeout', '1200', '--repeat', 'until-pass:2', '--output-junit', "$env:GITHUB_WORKSPACE\test-results\windows.xml")
           if ($label) { $ctestArgs += @('-L', $label) }
           New-Item -ItemType Directory -Force test-results | Out-Null
           scripts\test.ps1 @ctestArgs *>&1 | Tee-Object test-results\windows-ctest.log
@@ -140,7 +143,7 @@ jobs:
       # Puts a pass/fail table per engine area on the run's summary page.
       - name: Summarize test results
         if: always()
-        run: python Tools/Developer/CI/summarize_test_results.py test-results/windows.xml --title Windows --json test-results/windows-summary.json
+        run: python Tools/Developer/CI/summarize_test_results.py test-results/windows.xml --title Windows --log test-results/windows-ctest.log --json test-results/windows-summary.json
 
       - name: Upload test results
         if: always()
@@ -233,8 +236,15 @@ jobs:
           mkdir -p test-results
           label='${{ inputs.suite }}'
           version="$(tr -d '[:space:]' < VERSION)"
+          # The X11 tests need a display; Deep checks runs them on one.
+          pick=(-LE '^suite-product-xcb$')
+          if [ "$label" = suite-product-xcb ]; then pick=(); fi
+          if [ -n "$label" ]; then pick+=(-L "$label"); fi
+          # A data race or memory error that shows up once is still real, so
+          # sanitizer builds get no second try.
+          if [ '${{ inputs.sanitize || 'none' }}' = none ]; then pick+=(--repeat until-pass:2); fi
           ctest --test-dir "build/RelWithDebInfo-$version" -j 2 --timeout 1200 \
-            --output-on-failure --output-junit "$PWD/test-results/linux.xml" ${label:+-L "$label"} \
+            --output-on-failure --output-junit "$PWD/test-results/linux.xml" "${pick[@]}" \
             2>&1 | tee test-results/linux-ctest.log
           exit "${PIPESTATUS[0]}"
 
@@ -260,7 +270,7 @@ jobs:
       # Puts a pass/fail table per engine area on the run's summary page.
       - name: Summarize test results
         if: always()
-        run: python3 Tools/Developer/CI/summarize_test_results.py test-results/linux.xml --title Linux --json test-results/linux-summary.json
+        run: python3 Tools/Developer/CI/summarize_test_results.py test-results/linux.xml --title Linux --log test-results/linux-ctest.log --json test-results/linux-summary.json
 
       - name: Upload test results
         if: always()

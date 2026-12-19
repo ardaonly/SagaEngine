@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "check_repository_hygiene.py"
@@ -105,13 +106,20 @@ class RepositoryHygieneTests(unittest.TestCase):
         self.write("Engine/B.cpp", block("Product"))
         self.assertEqual(self.findings("duplicate-code"), [])
 
-    def test_baseline_keeps_known_findings_green_and_new_ones_red(self) -> None:
+    def test_new_upkeep_findings_warn_and_fail_only_when_strict(self) -> None:
         self.write("Engine/A.cpp", block("Sum"))
         self.write("Engine/B.cpp", block("Sum"))
         self.assertEqual(self.run_check("--update-baseline"), 0)
-        self.assertEqual(self.run_check(), 0)
+        self.assertEqual(self.run_check("--strict"), 0)
         self.write("Engine/C.cpp", block("Sum"))
-        self.assertEqual(self.run_check(), 1)
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(self.run_check("--github"), 0)
+        self.assertTrue(any(call.args[0].startswith("::warning::[duplicate-code]")
+                            for call in printed.call_args_list))
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(self.run_check("--github", "--strict"), 1)
+        self.assertTrue(any(call.args[0].startswith("::error::[duplicate-code]")
+                            for call in printed.call_args_list))
 
     def test_conflict_markers_are_never_baselined(self) -> None:
         self.write("Engine/A.h", ">>>>>>> theirs\n")

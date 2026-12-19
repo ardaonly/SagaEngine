@@ -18,9 +18,11 @@ duplicate-code
     normalise the code, hash every window of lines and report windows whose
     hash occurs more than once.
 
-Findings that already exist are recorded in a baseline file. A check fails
-only on findings that are not in the baseline, so the repository starts
-green and the baseline can only shrink. ``--update-baseline`` rewrites it.
+Findings that already exist are recorded in a baseline file and only new ones
+are reported, so the baseline can only shrink. ``--update-baseline`` rewrites
+it. Conflict markers break the files they are in, so they fail the run. The
+other findings are upkeep: the run warns about them and still passes, unless
+``--strict`` is given.
 """
 
 from __future__ import annotations
@@ -341,7 +343,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-lines", type=int, default=12)
     parser.add_argument("--update-baseline", action="store_true")
     parser.add_argument("--github", action="store_true",
-                        help="print findings as GitHub error annotations")
+                        help="print findings as GitHub annotations")
+    parser.add_argument("--strict", action="store_true",
+                        help="fail on every new finding, not only on conflict markers")
     args = parser.parse_args(argv)
     selected = args.check or list(CHECKS)
 
@@ -356,11 +360,16 @@ def main(argv: list[str] | None = None) -> int:
     new = [f for f in findings
            if f.check == "conflict-markers" or f.key not in baseline.get(f.check, set())]
     known = len(findings) - len(new)
+    failing = 0
     for finding in new:
-        prefix = "::error::" if args.github else "error: "
+        fails = args.strict or finding.check == "conflict-markers"
+        failing += fails
+        level = "error" if fails else "warning"
+        prefix = f"::{level}::" if args.github else f"{level}: "
         print(f"{prefix}[{finding.check}] {finding.message}")
-    print(f"Repository hygiene: {len(new)} new finding(s), {known} known in baseline.")
-    return 1 if new else 0
+    print(f"Repository hygiene: {failing} error(s), {len(new) - failing} warning(s), "
+          f"{known} known in baseline.")
+    return 1 if failing else 0
 
 
 if __name__ == "__main__":

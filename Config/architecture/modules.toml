@@ -17,9 +17,9 @@
 #                 SagaEngine/Render headers, and nowhere else
 # Plus: no module includes another module's Private headers.
 #
-# Violations that already existed are listed in modules-baseline.json and do
-# not fail the check; any new one does. The baseline can only shrink:
-# --update-baseline rewrites it after a fix.
+# Violations that already existed are listed in modules-baseline.json; only new
+# ones are reported, as warnings (errors with --strict). The baseline can only
+# shrink: --update-baseline rewrites it after a fix.
 
 # Lowest layer first. Within a layer modules may use each other (the cycle
 # rule still applies).

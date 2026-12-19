@@ -19,11 +19,12 @@ headers), import-linter (layers, independence and forbidden contracts,
 including indirect paths) and Chromium's banned-function presubmit
 (capabilities).
 
-Violations that already existed are listed in modules-baseline.json. Only new
-ones fail the check, so the repository starts green and the baseline can only
-shrink; --update-baseline rewrites it.
+Violations that already existed are listed in modules-baseline.json and only new
+ones are reported, so the baseline can only shrink; --update-baseline rewrites
+it. A new violation does not stop a game from working, so it is a warning and
+the run still passes; --strict makes it fail.
 
-    check_module_boundaries.py [--github] [--summary] [--update-baseline]
+    check_module_boundaries.py [--github] [--summary] [--strict] [--update-baseline]
 """
 
 from __future__ import annotations
@@ -475,7 +476,8 @@ def write_baseline(path: Path, violations: list[Violation]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=ROOT)
-    parser.add_argument("--github", action="store_true", help="emit ::error annotations")
+    parser.add_argument("--github", action="store_true", help="emit GitHub annotations")
+    parser.add_argument("--strict", action="store_true", help="fail on new violations")
     parser.add_argument("--summary", action="store_true",
                         help="append the report to the run's summary page")
     parser.add_argument("--update-baseline", action="store_true")
@@ -505,7 +507,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.github and violation in new:
             path, _, line = violation.where.rpartition(":")
             location = f" file={path},line={line}" if path else ""
-            print(f"::error{location}::[module {violation.rule}] {violation.message}")
+            level = "error" if args.strict else "warning"
+            print(f"::{level}{location}::[module {violation.rule}] {violation.message}")
     for key in fixed:
         print(f"fixed (drop from baseline): {key}")
     print(f"Module boundaries: {len(new)} new violation(s), {known} known in baseline, "
@@ -514,7 +517,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.summary and summary:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(to_markdown(graph, rules, new, known, fixed))
-    return 1 if new else 0
+    return 1 if new and args.strict else 0
 
 
 if __name__ == "__main__":

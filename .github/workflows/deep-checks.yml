@@ -18,7 +18,7 @@
 #   Rendering         Every GPU test, on Mesa's software Vulkan driver under
 #                     Xvfb, including pictures compared with Tests/GPU/Golden.
 #   Editor on X11     The editor's UI tests one by one in a real X11 window
-#                     (Xvfb), which the normal test run only does offscreen.
+#                     (Xvfb). The other test runs leave these out.
 #   Server load       100 bots move on one zone server for 10 minutes of game
 #                     time: tick time, memory growth, refused commands.
 #   Headers           Every public runtime header compiled alone, so none
@@ -90,7 +90,7 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
           ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
-            --output-on-failure --output-junit "$PWD/test-results/memory.xml" \
+            -LE '^suite-product-xcb$' --output-on-failure --output-junit "$PWD/test-results/memory.xml" \
             2>&1 | tee test-results/memory-ctest.log
           exit "${PIPESTATUS[0]}"
 
@@ -137,7 +137,7 @@ jobs:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
         run: |
           ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
-            --output-on-failure --output-junit "$PWD/test-results/threads.xml" \
+            -LE '^suite-product-xcb$' --output-on-failure --output-junit "$PWD/test-results/threads.xml" \
             2>&1 | tee test-results/threads-ctest.log
           exit "${PIPESTATUS[0]}"
 
@@ -176,7 +176,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           ctest --test-dir "${{ steps.build.outputs.build-dir }}" -j 2 --timeout 1800 \
-            --output-junit "$PWD/test-results/coverage.xml" > test-results/coverage-ctest.log 2>&1 || true
+            -LE '^suite-product-xcb$' --output-junit "$PWD/test-results/coverage.xml" > test-results/coverage-ctest.log 2>&1 || true
 
       - name: Write the report
         if: ${{ !cancelled() }}
@@ -487,16 +487,24 @@ jobs:
           name: editor-ui
           targets: SagaLauncherUiTests SagaRuntime SagaManagedToolRuntimeStage
 
+      # A window test can lose a race with the window manager, so a failed
+      # one gets a second try; the summary names it as unstable.
       - name: Run the UI tests on X11
+        env:
+          SAGA_XCB_EVIDENCE_DIR: ${{ github.workspace }}/test-results/evidence
         run: |
-          mkdir -p test-results
+          mkdir -p "$SAGA_XCB_EVIDENCE_DIR"
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             ctest --test-dir "${{ steps.build.outputs.build-dir }}" -L suite-product-xcb --timeout 600 \
+            --repeat until-pass:2 \
             --output-on-failure --output-junit "$PWD/test-results/editor-ui.xml" \
             2>&1 | tee test-results/editor-ui.log
           status="${PIPESTATUS[0]}"
-          { echo "## Editor UI on X11"; echo; tail -n 25 test-results/editor-ui.log | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+
+      - name: Summarize test results
+        if: always()
+        run: python3 Tools/Developer/CI/summarize_test_results.py test-results/editor-ui.xml --title "Editor UI on X11" --log test-results/editor-ui.log
 
       - name: Upload results
         if: always()

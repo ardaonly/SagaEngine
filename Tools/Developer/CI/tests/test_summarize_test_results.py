@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "summarize_test_results.py"
@@ -75,6 +76,30 @@ class SummarizeTestResultsTests(unittest.TestCase):
         self.assertIn("DeltaWireFuzzTests.ValidSnapshotRoundTrips", text)
         self.assertEqual(len(annotations), 1)
         self.assertTrue(annotations[0].startswith("::error"))
+
+    def summarise_with_log(self, first_try: str) -> tuple[int, str]:
+        log = self.path.with_suffix(".log")
+        log.write_text(f"1/3 Test #1: NetworkingModuleTests ......***{first_try}  0.06 sec\n"
+                       "    Test #1: NetworkingModuleTests ......   Passed    0.08 sec\n"
+                       "2/3 Test #2: ReplicationModuleTests .....***Failed  0.06 sec\n", encoding="utf-8")
+        page = self.path.with_suffix(".md")
+        page.unlink(missing_ok=True)
+        with mock.patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": str(page)}), \
+                mock.patch("builtins.print") as printed:
+            code = summary.main([str(self.path), "--title", "Linux", "--log", str(log)])
+        self.assertIn("### Unstable", page.read_text(encoding="utf-8"))
+        return code, "\n".join(str(call.args[0]) for call in printed.call_args_list)
+
+    def test_passing_on_the_second_try_is_a_warning(self) -> None:
+        code, lines = self.summarise_with_log("Failed")
+        self.assertEqual(code, 0)
+        self.assertIn("::warning title=Linux test is unstable::NetworkingModuleTests: failed", lines)
+        self.assertNotIn("unstable::ReplicationModuleTests", lines)
+
+    def test_a_crash_stays_an_error_even_when_the_second_try_passes(self) -> None:
+        code, lines = self.summarise_with_log("Exception: SegFault")
+        self.assertEqual(code, 1)
+        self.assertIn("::error title=Linux test is unstable::NetworkingModuleTests: crashed", lines)
 
     def test_json_totals(self) -> None:
         data = summary.to_json(summary.parse(self.path), "Linux")

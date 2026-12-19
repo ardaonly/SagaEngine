@@ -8,8 +8,15 @@ JUnit file, and the individual cases from each executable's output. Failed
 cases are listed with the first lines of their failure output, and each
 failure also becomes an ``::error::`` annotation on the run.
 
+The Tests workflow runs a failed test once more, so a hiccup does not turn the
+run red. The JUnit file only has the last try, so the first one is read from
+the ctest log given with --log: a test that passed the second time is listed
+as unstable and becomes a ``::warning::``. A crash is never a hiccup: it stays
+an ``::error::`` and this script then exits with 1.
+
 Usage:
-    python summarize_test_results.py test-results/windows.xml --title Windows
+    python summarize_test_results.py test-results/windows.xml --title Windows \\
+        --log test-results/windows-ctest.log
 The summary is appended to $GITHUB_STEP_SUMMARY when set, otherwise printed.
 """
 
@@ -36,6 +43,9 @@ GENERIC_LABELS = {
 GTEST_RUNNING_RE = re.compile(r"^\[==========\] Running (\d+) tests?", re.MULTILINE)
 GTEST_FAILED_RE = re.compile(r"^\[  FAILED  \] ([\w/.]+)(?: \(\d+ ms\))?$", re.MULTILINE)
 GTEST_SKIPPED_RE = re.compile(r"^\[  SKIPPED \] (\d+) tests?", re.MULTILINE)
+# One line per try: " 3/90 Test  #7: Name ....***Failed    1.20 sec", or
+# "***Exception: SegFault" for a crash.
+CTEST_FAILED_TRY_RE = re.compile(r"Test +#\d+: (\S+) \.*\s*\*\*\*(\w+)")
 FAILURE_LINE_RE = re.compile(r"(error|Failure|Expected|Which is|Value of|Actual)", re.IGNORECASE)
 
 
@@ -49,6 +59,11 @@ class TestTarget:
     cases_skipped: int = 0
     failed_cases: list[str] = field(default_factory=list)
     excerpt: list[str] = field(default_factory=list)
+    first_try: str = ""  # how it failed before it passed, e.g. Failed, Timeout, Exception
+
+    @property
+    def crashed_once(self) -> bool:
+        return self.first_try == "Exception"
 
 
 def area_of(labels: list[str]) -> str:
@@ -99,13 +114,26 @@ def parse(path: Path) -> list[TestTarget]:
     return targets
 
 
+def mark_retried(targets: list[TestTarget], log: str) -> None:
+    """Notes which passed tests had failed on their first try."""
+    failed_tries: dict[str, str] = {}
+    for name, how in CTEST_FAILED_TRY_RE.findall(log):
+        if how not in {"Skipped", "Not"} and failed_tries.get(name) != "Exception":
+            failed_tries[name] = how
+    for target in targets:
+        if target.status == "passed":
+            target.first_try = failed_tries.get(target.name, "")
+
+
 def render(targets: list[TestTarget], title: str) -> tuple[str, list[str]]:
     failed = [t for t in targets if t.status == "failed"]
     passed = sum(t.status == "passed" for t in targets)
     skipped = sum(t.status == "skipped" for t in targets)
     cases_passed = sum(t.cases_passed for t in targets)
     cases_failed = sum(len(t.failed_cases) for t in targets)
-    mark = "❌" if failed else "✅"
+    retried = [t for t in targets if t.first_try]
+    crashed = [t for t in retried if t.crashed_once]
+    mark = "❌" if failed or crashed else "⚠️" if retried else "✅"
 
     out = [f"## {mark} {title} tests", ""]
     out.append(f"**{passed}** of {len(targets)} test programs passed"
@@ -137,6 +165,17 @@ def render(targets: list[TestTarget], title: str) -> tuple[str, list[str]]:
             out += ["", "```", *target.excerpt, "```", "</details>", ""]
             annotations.append(f"::error title={title} test failed::{target.name}: "
                                + (", ".join(target.failed_cases[:5]) or "see the run summary"))
+    if retried:
+        out += ["### Unstable", "",
+                "These failed, then passed when run again. The log has the first failure.", ""]
+        for target in retried:
+            how = "crashed" if target.crashed_once else target.first_try.lower()
+            out.append(f"- {'❌' if target.crashed_once else '⚠️'} `{target.name}` ({target.area}): "
+                       f"{how} the first time")
+            level = "error" if target.crashed_once else "warning"
+            annotations.append(f"::{level} title={title} test is unstable::{target.name}: "
+                               f"{how} the first time, passed the second")
+        out.append("")
     return "\n".join(out) + "\n", annotations
 
 
@@ -154,6 +193,7 @@ def to_json(targets: list[TestTarget], title: str) -> dict:
         "programsPassed": sum(t.status == "passed" for t in targets),
         "programsFailed": sum(t.status == "failed" for t in targets),
         "programsSkipped": sum(t.status == "skipped" for t in targets),
+        "programsRetried": sum(bool(t.first_try) for t in targets),
         "casesPassed": sum(t.cases_passed for t in targets),
         "casesFailed": sum(len(t.failed_cases) for t in targets),
         "areas": dict(sorted(areas.items())),
@@ -167,12 +207,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("junit", type=Path)
     parser.add_argument("--title", default="Test")
     parser.add_argument("--json", type=Path, help="also write totals as JSON here")
+    parser.add_argument("--log", type=Path, help="ctest's output, to find tests that needed a second try")
     args = parser.parse_args(argv)
 
     if not args.junit.is_file():
         print(f"::warning::{args.junit} was not written; the tests did not run.")
         return 0
     targets = parse(args.junit)
+    if args.log and args.log.is_file():
+        # PowerShell's Tee-Object writes UTF-16 on older versions.
+        raw = args.log.read_bytes()
+        encoding = "utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8"
+        mark_retried(targets, raw.decode(encoding, errors="replace"))
     summary, annotations = render(targets, args.title)
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
@@ -186,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
             handle.write(summary)
     else:
         sys.stdout.buffer.write(summary.encode("utf-8"))
-    return 0
+    return 1 if any(t.crashed_once for t in targets) else 0
 
 
 if __name__ == "__main__":

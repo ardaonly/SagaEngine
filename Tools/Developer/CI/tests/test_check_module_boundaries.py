@@ -164,17 +164,19 @@ class BaselineTests(TreeTest):
                 mock.patch("builtins.print"):
             return cmb.main(["--root", str(root), *args])
 
-    def test_known_violations_pass_and_new_ones_fail(self) -> None:
+    def test_known_violations_pass_and_new_ones_warn_or_fail_when_strict(self) -> None:
         root = self.make_tree({"Runtime/Core/Private/Boot.cpp": "#include \"SagaEngine/Render/Draw.h\"\n"})
-        self.assertEqual(self.run_main(root), 1)
+        self.assertEqual(self.run_main(root), 0)
+        self.assertEqual(self.run_main(root, "--strict"), 1)
         self.assertEqual(self.run_main(root, "--update-baseline"), 0)
         baseline = json.loads((root / cmb.BASELINE).read_text(encoding="utf-8"))
         self.assertIn("layers|Runtime/Core|Runtime/Render", baseline["violations"])
-        self.assertEqual(self.run_main(root), 0)
+        self.assertEqual(self.run_main(root, "--strict"), 0)
         (root / "Engine/Source/Runtime/Math/Private/Timer.cpp").parent.mkdir(parents=True, exist_ok=True)
         (root / "Engine/Source/Runtime/Math/Private/Timer.cpp").write_text(
             "auto t = std::chrono::steady_clock::now();\n", encoding="utf-8")
-        self.assertEqual(self.run_main(root), 1)
+        self.assertEqual(self.run_main(root), 0)
+        self.assertEqual(self.run_main(root, "--strict"), 1)
 
     def test_summary_has_table_and_graph(self) -> None:
         root = self.make_tree({"Runtime/Core/Private/Boot.cpp": "#include \"SagaEngine/Render/Draw.h\"\n"})

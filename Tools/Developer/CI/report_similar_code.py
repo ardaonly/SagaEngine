@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Lists code that is copied with only the names changed, using PMD CPD.
 
-check_repository_hygiene.py fails the build on exact copies. This report goes
+check_repository_hygiene.py warns about exact copies. This report goes
 one step further: CPD reads C++ with every variable, function and type name
 treated as the same word, so a copy where `player` became `enemy` still
 matches. C# is compared as written (CPD cannot fold C# names). The result is
