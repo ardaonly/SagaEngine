@@ -831,328 +831,44 @@ TEST(TransformGizmoTests, UpsideDownSurfaceAlignmentHandlesOppositeAxes)
     EXPECT_NEAR(preview->position[1], -0.125, 1.e-6);
 }
 
-namespace
+TEST(TransformGizmoTests, SurfaceRejectsCoplanarHitFromAnotherTriangle)
 {
-using SagaEditor::DropToGround;
-
-const Vec3 kDropBox[] = {
-    {-1,-1,-1}, {1,-1,-1}, {-1,-1,1}, {1,-1,1},
-    {-1, 1,-1}, {1, 1,-1}, {-1, 1,1}, {1, 1,1}};
-constexpr std::uint32_t kDropBoxIndices[] = {
-    0,1,2, 2,1,3, 4,6,5, 5,6,7, 0,4,1, 1,4,5,
-    2,3,6, 6,3,7, 0,2,4, 4,2,6, 1,5,3, 3,5,7};
-const Vec3 kDropFloor[] = {{-10,0,-10}, {10,0,-10}, {-10,0,10}, {10,0,10}};
-constexpr std::uint32_t kDropTriangle[] = {0, 1, 2};
-
-GizmoVertexSource GroundAt(float y, std::uint32_t token = 2)
-{
-    Transform world;
-    world.position = {0, y, 0};
-    return {kDropFloor, kFaces, world, token};
+    const GizmoVertexSource source{kCorners, kFaces, Transform{}, kInstance};
+    const MeshSurfaceHit hit{0, 5.f, {0.5f, 0.25f, 0.25f}};
+    EXPECT_FALSE(source.SurfaceAt(DownRay(1.5f, 1.5f), hit));
+    EXPECT_TRUE(source.SurfaceAt(DownRay(1.f, 1.f), hit));
+    EXPECT_FALSE(source.EdgeCandidates(hit, 1.f, {}, static_cast<GizmoEdgeMode>(99)));
 }
 
-GizmoVertexSource BoxAt(float y)
+TEST(TransformGizmoTests, VertexAndCustomTargetsCannotInheritEachOthersLatch)
 {
-    Transform world;
-    world.position = {0, y, 0};
-    return {kDropBox, kDropBoxIndices, world, 1u};
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    SagaEditor::TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), Transform{}, Identity(), config));
+    const GizmoVertexSource source{kCorners, kFaces, Transform{}, 0u};
+    const MeshSurfaceHit hit{};
+    const auto snap = MagneticSnap();
+    const Candidate custom[] = {Point(0, 0.f, 1.f)};
+    const auto nearRay = RayAt(camera, {grab + 0.25f, 0, 0});
+    const auto outside = RayAt(camera, {grab - 1.1f, 0, 0});
+    ASSERT_TRUE(gizmo.UpdateDrag(nearRay, snap, custom));
+    ASSERT_EQ(gizmo.ActiveSnapId(), 0u);
+    ASSERT_TRUE(gizmo.UpdateVertexDrag(outside, snap, source, hit, 1.f));
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+    ASSERT_TRUE(gizmo.UpdateVertexDrag(nearRay, snap, source, hit, 1.f));
+    ASSERT_EQ(gizmo.ActiveSnapId(), 0u);
+    ASSERT_TRUE(gizmo.UpdateDrag(outside, snap, custom));
+    EXPECT_FALSE(gizmo.ActiveSnapId());
 }
 
-SagaEditor::SceneTransformReadModel LocalAt(float y)
+TEST(TransformGizmoTests, InvalidGridModeCannotSilentlyChangeTheDrag)
 {
-    auto local = Identity();
-    local.position[1] = y;
-    return local;
-}
-}
-
-TEST(TransformGizmoTests, DropStopsAtBoxBottomAndIsIdempotent)
-{
-    const GizmoVertexSource floor[] = {GroundAt(0)};
-    const auto first = DropToGround(LocalAt(5), Transform{}, BoxAt(5), floor, 4.f);
-    ASSERT_TRUE(first);
-    EXPECT_DOUBLE_EQ(first->distance, 4.0);
-    EXPECT_DOUBLE_EQ(first->local.position[1], 1.0);
-    EXPECT_FLOAT_EQ(first->contact.y, 0.f);
-    EXPECT_FALSE(DropToGround(LocalAt(5), Transform{}, BoxAt(5), floor, 3.99f));
-    const auto again = DropToGround(first->local, Transform{}, BoxAt(1), floor, 0.f);
-    ASSERT_TRUE(again);
-    EXPECT_DOUBLE_EQ(again->distance, 0.0);
-    EXPECT_EQ(again->local.position, first->local.position);
-}
-
-TEST(TransformGizmoTests, DropFindsSmallPlatformAwayFromPivotAndAllBoxCorners)
-{
-    const Vec3 ledge[] = {{0.25f,2,0.25f}, {0.75f,2,0.25f}, {0.25f,2,0.75f}};
-    const GizmoVertexSource platform{ledge, kDropTriangle, Transform{}, 7u};
-    const auto box = BoxAt(5);
-    const GizmoVertexSource scene[] = {box, GroundAt(0), GroundAt(9), platform};
-    const auto result = DropToGround(LocalAt(5), Transform{}, box, scene, 10.f);
-    ASSERT_TRUE(result);
-    EXPECT_EQ(result->groundInstance, 7u);
-    EXPECT_DOUBLE_EQ(result->distance, 2.0);
-    EXPECT_GE(result->contact.x, 0.25f);
-    EXPECT_GE(result->contact.z, 0.25f);
-}
-
-TEST(TransformGizmoTests, DropFindsCrossingEdgesWithNoContainedCorners)
-{
-    const Vec3 beam[] = {{-3,0,-0.1f}, {3,0,-0.1f}, {0,0,0.1f}};
-    const Vec3 rail[] = {{0.4f,1,-3}, {0.6f,1,-3}, {0.5f,1,3}};
-    Transform world;
-    world.position = {0,4,0};
-    const GizmoVertexSource moving{beam, kDropTriangle, world, 1u};
-    const GizmoVertexSource scene[] = {{rail, kDropTriangle, Transform{}, 2u}};
-    const auto result = DropToGround(LocalAt(4), Transform{}, moving, scene, 5.f);
-    ASSERT_TRUE(result);
-    EXPECT_NEAR(result->distance, 3.0, 1.e-6);
-    EXPECT_GE(result->contact.x, 0.4f);
-    EXPECT_LE(result->contact.x, 0.6f);
-}
-
-TEST(TransformGizmoTests, DropChoosesHighestPointOfSlopeUnderFootprintInEitherWinding)
-{
-    const Vec3 ramp[] = {{-8,-3,-8}, {8,5,-8}, {0,1,8}};
-    const std::uint32_t reversed[] = {2, 1, 0};
-    const GizmoVertexSource a{ramp, kDropTriangle, Transform{}, 8u};
-    const GizmoVertexSource b{ramp, reversed, Transform{}, 5u};
-    for (const auto& surface : {a, b})
-    {
-        const auto hit = DropToGround(LocalAt(5), Transform{}, BoxAt(5), {&surface, 1}, 10.f);
-        ASSERT_TRUE(hit);
-        EXPECT_NEAR(hit->distance, 2.5, 1.e-6);
-        EXPECT_NEAR(hit->contact.x, 1.f, 1.e-6f);
-        EXPECT_NEAR(hit->contact.y, 1.5f, 1.e-6f);
-    }
-}
-
-TEST(TransformGizmoTests, DropPreservesRotationAndScaleThroughMirroredParent)
-{
-    Transform parent, child;
-    parent.position = {0, 10, 0};
-    parent.scale = {2, -3, 1};
-    parent.rotation = SagaEngine::Math::Quat::FromAxisAngle({0,0,1}, 1.57079633f);
-    child.scale = {-1.5f, 1, 1};
-    child.rotation = SagaEngine::Math::Quat::FromAxisAngle({0,0,1}, 0.78539816f);
-    auto local = Identity();
-    local.scale[0] = -1.5;
-    local.rotation = {child.rotation.x, child.rotation.y, child.rotation.z, child.rotation.w};
-    const GizmoVertexSource moving{kDropBox, kDropBoxIndices, parent.CombineWith(child), 1u};
-    const GizmoVertexSource scene[] = {GroundAt(0)};
-    const auto hit = DropToGround(local, parent, moving, scene, 20.f);
-    ASSERT_TRUE(hit);
-    EXPECT_EQ(hit->local.rotation, local.rotation);
-    EXPECT_EQ(hit->local.scale, local.scale);
-    const auto& p = hit->local.position;
-    child.position = {float(p[0]), float(p[1]), float(p[2])};
-    const auto pivot = parent.TransformPoint(child.position);
-    EXPECT_NEAR(pivot.x, 0.f, 1.e-4f);
-    EXPECT_NEAR(pivot.z, 0.f, 1.e-4f);
-    float bottom = std::numeric_limits<float>::infinity();
-    for (const auto& point : kDropBox)
-        bottom = (std::min)(bottom, parent.TransformPoint(child.TransformPoint(point)).y);
-    EXPECT_NEAR(bottom, 0.f, 1.e-4f);
-}
-
-TEST(TransformGizmoTests, DropIgnoresSelfWallsAndOverheadSurfacesAndBreaksTiesByToken)
-{
-    const Vec3 wall[] = {{0,0,-1}, {0,9,-1}, {0,0,1}};
-    const auto box = BoxAt(5);
-    const GizmoVertexSource blockers[] = {box, GroundAt(10), {wall, kDropTriangle, Transform{}, 4u}};
-    EXPECT_FALSE(DropToGround(LocalAt(5), Transform{}, box, blockers, 20.f));
-    const GizmoVertexSource scene[] = {GroundAt(0, 9), GroundAt(0, 3)};
-    const auto hit = DropToGround(LocalAt(5), Transform{}, box, scene, 10.f);
-    ASSERT_TRUE(hit);
-    EXPECT_EQ(hit->groundInstance, 3u);
-    EXPECT_EQ(hit->groundTriangle, 0u);
-}
-
-TEST(TransformGizmoTests, DropRejectsCrossingsSingularParentsAndBrokenInput)
-{
-    const auto box = BoxAt(5);
-    const auto local = LocalAt(5);
-    const GizmoVertexSource crossing[] = {GroundAt(0), GroundAt(5)};
-    EXPECT_FALSE(DropToGround(local, Transform{}, box, crossing, 10.f));
-    const GizmoVertexSource floor[] = {GroundAt(0)};
-    Transform singular;
-    singular.scale = {1,0,1};
-    EXPECT_FALSE(DropToGround(local, singular, box, floor, 10.f));
-    EXPECT_FALSE(DropToGround(local, Transform{}, box, floor, -1.f));
-    EXPECT_FALSE(DropToGround(local, Transform{}, box, floor, std::numeric_limits<float>::quiet_NaN()));
-    EXPECT_FALSE(DropToGround(local, Transform{}, box, {}, 10.f));
-    auto broken = box;
-    const std::uint32_t bad[] = {0, 1, 99};
-    broken.indices = bad;
-    EXPECT_FALSE(DropToGround(local, Transform{}, broken, floor, 10.f));
-    broken.indices = {};
-    EXPECT_FALSE(DropToGround(local, Transform{}, broken, floor, 10.f));
-}
-
-namespace
-{
-using SagaEditor::AlignSelection;
-using SagaEditor::DistributeSelection;
-using SagaEditor::DropSelectionToGround;
-using SagaEditor::GizmoAlignment;
-using SagaEditor::GizmoDistribution;
-using SagaEditor::GizmoLayoutAxis;
-using SagaEditor::GizmoSelectionRoot;
-
-GizmoVertexSource LayoutBox(std::uint32_t token, float x, float halfWidth = 1.f, float y = 0.f)
-{
-    Transform world;
-    world.position = {x, y, 0};
-    world.scale = {halfWidth, 1, 1};
-    return {kDropBox, kDropBoxIndices, world, token};
-}
-
-GizmoSelectionRoot LayoutRoot(const GizmoVertexSource& box, float x, float y = 0.f)
-{
-    auto local = LocalAt(y);
-    local.position[0] = x;
-    return {box.instance, local, Transform{}, {&box, 1}};
-}
-}
-
-TEST(TransformGizmoTests, AlignmentUsesMeshExtentsAndKeepsReferenceAndInputOrder)
-{
-    const auto a = LayoutBox(10, 2, 2);
-    const auto b = LayoutBox(20, 9, 1);
-    const GizmoSelectionRoot roots[] = {LayoutRoot(b, 9), LayoutRoot(a, 2)};
-    for (auto kind : {GizmoAlignment::Minimum, GizmoAlignment::Center, GizmoAlignment::Maximum})
-    {
-        const auto edits = AlignSelection(roots, GizmoLayoutAxis::X, kind, 10);
-        ASSERT_TRUE(edits);
-        ASSERT_EQ(edits->size(), 2u);
-        EXPECT_EQ((*edits)[0].id, 20u);
-        EXPECT_EQ((*edits)[1].id, 10u);
-        const double expected = kind == GizmoAlignment::Minimum ? 1.0 :
-                                (kind == GizmoAlignment::Center ? 2.0 : 3.0);
-        EXPECT_DOUBLE_EQ((*edits)[0].local.position[0], expected);
-        EXPECT_EQ((*edits)[1].local.position, roots[1].local.position);
-    }
-    EXPECT_DOUBLE_EQ(roots[0].local.position[0], 9.0);
-    EXPECT_FALSE(AlignSelection(roots, GizmoLayoutAxis::X, GizmoAlignment::Center, 99));
-}
-
-TEST(TransformGizmoTests, CompoundMeshBoundsProduceOneEditPerRoot)
-{
-    // A child extends the first root's world bounds from [-1,1] to [-1,6].
-    const GizmoVertexSource family[] = {LayoutBox(1, 0), LayoutBox(2, 5)};
-    const auto other = LayoutBox(3, 10);
-    const GizmoSelectionRoot roots[] = {{100, Identity(), Transform{}, family}, LayoutRoot(other, 10)};
-    const auto edits = AlignSelection(roots, GizmoLayoutAxis::X, GizmoAlignment::Maximum, 3);
-    ASSERT_TRUE(edits);
-    ASSERT_EQ(edits->size(), 2u);
-    EXPECT_EQ(edits->front().id, 100u);
-    EXPECT_DOUBLE_EQ(edits->front().local.position[0], 5.0);
-    EXPECT_EQ(edits->back().local.position, roots[1].local.position);
-}
-
-TEST(TransformGizmoTests, EqualGapsAndEqualCentersDifferForUnequalWidths)
-{
-    const auto a = LayoutBox(1, 0);
-    const auto b = LayoutBox(2, 3, 2);
-    const auto c = LayoutBox(3, 12, 3);
-    const GizmoSelectionRoot roots[] = {LayoutRoot(c, 12), LayoutRoot(a, 0), LayoutRoot(b, 3)};
-    const auto gaps = DistributeSelection(roots, GizmoLayoutAxis::X, GizmoDistribution::EqualGaps);
-    const auto centers = DistributeSelection(roots, GizmoLayoutAxis::X, GizmoDistribution::EqualCenters);
-    ASSERT_TRUE(gaps);
-    ASSERT_TRUE(centers);
-    // [-1,1], [3,7], [9,15] leave two gaps of 2.
-    EXPECT_DOUBLE_EQ(gaps->back().local.position[0], 5.0);
-    EXPECT_DOUBLE_EQ(centers->back().local.position[0], 6.0);
-    for (std::size_t i = 0; i < 2; ++i)
-    {
-        EXPECT_EQ((*gaps)[i].local.position, roots[i].local.position);
-        EXPECT_EQ((*centers)[i].local.position, roots[i].local.position);
-    }
-}
-
-TEST(TransformGizmoTests, DistributionUsesStableIdsForTiedCenters)
-{
-    const auto a = LayoutBox(1, 0), b = LayoutBox(2, 5), c = LayoutBox(3, 5), d = LayoutBox(4, 12);
-    const GizmoSelectionRoot roots[] = {LayoutRoot(d, 12), LayoutRoot(c, 5), LayoutRoot(a, 0), LayoutRoot(b, 5)};
-    const auto edits = DistributeSelection(roots, GizmoLayoutAxis::X, GizmoDistribution::EqualCenters);
-    ASSERT_TRUE(edits);
-    EXPECT_DOUBLE_EQ((*edits)[1].local.position[0], 8.0);
-    EXPECT_DOUBLE_EQ((*edits)[3].local.position[0], 4.0);
-}
-
-TEST(TransformGizmoTests, InsufficientGapSpaceReturnsNoPartialPreview)
-{
-    const auto a = LayoutBox(1, 0), b = LayoutBox(2, 2, 2), c = LayoutBox(3, 4);
-    const GizmoSelectionRoot roots[] = {LayoutRoot(a, 0), LayoutRoot(b, 2), LayoutRoot(c, 4)};
-    EXPECT_FALSE(DistributeSelection(roots, GizmoLayoutAxis::X, GizmoDistribution::EqualGaps));
-    EXPECT_TRUE(DistributeSelection(roots, GizmoLayoutAxis::X, GizmoDistribution::EqualCenters));
-    EXPECT_FALSE(DistributeSelection({roots, 2}, GizmoLayoutAxis::X, GizmoDistribution::EqualGaps));
-}
-
-TEST(TransformGizmoTests, GroupDropExcludesSelectionAndKeepsUnsupportedMembersInFormation)
-{
-    const auto a = LayoutBox(11, 0, 1, 5);
-    const auto b = LayoutBox(12, 0, 1, 9);
-    const auto c = LayoutBox(13, 30, 1, 3);
-    const GizmoSelectionRoot roots[] = {LayoutRoot(a, 0, 5), LayoutRoot(b, 0, 9), LayoutRoot(c, 30, 3)};
-    const GizmoVertexSource scene[] = {a, b, c, GroundAt(0)};
-    const auto result = DropSelectionToGround(roots, scene, 8.f);
-    ASSERT_TRUE(result);
-    ASSERT_EQ(result->edits.size(), 3u);
-    EXPECT_DOUBLE_EQ(result->distance, 4.0);
-    EXPECT_EQ(result->groundInstance, 2u);
-    EXPECT_DOUBLE_EQ(result->edits[0].local.position[1], 1.0);
-    EXPECT_DOUBLE_EQ(result->edits[1].local.position[1], 5.0);
-    EXPECT_DOUBLE_EQ(result->edits[2].local.position[1], -1.0);
-    EXPECT_FALSE(DropSelectionToGround(roots, {scene, 3}, 8.f));
-    EXPECT_FALSE(DropSelectionToGround(roots, scene, 3.9f));
-}
-
-TEST(TransformGizmoTests, GroupDropUsesEachParentInverseAndFirstContact)
-{
-    const auto a = LayoutBox(11, 0, 1, 5);
-    const auto b = LayoutBox(12, 4, 1, 8);
-    Transform parent;
-    parent.position = {4, 8, 0};
-    parent.rotation = SagaEngine::Math::Quat::FromAxisAngle({0,0,1}, 1.57079633f);
-    parent.scale = {-2, 1, 1};
-    auto transformed = b;
-    transformed.world = parent;
-    const GizmoSelectionRoot roots[] = {LayoutRoot(a, 0, 5), {12, Identity(), parent, {&transformed, 1}}};
-    const GizmoVertexSource floor[] = {GroundAt(0)};
-    const auto result = DropSelectionToGround(roots, floor, 10.f);
-    ASSERT_TRUE(result);
-    EXPECT_DOUBLE_EQ(result->distance, 4.0);
-    const auto& local = result->edits[1].local;
-    const auto& p = local.position;
-    const auto pivot = parent.TransformPoint({float(p[0]), float(p[1]), float(p[2])});
-    EXPECT_NEAR(pivot.x, 4.f, 1.e-4f);
-    EXPECT_NEAR(pivot.y, 4.f, 1.e-4f);
-    EXPECT_EQ(local.rotation, roots[1].local.rotation);
-    EXPECT_EQ(local.scale, roots[1].local.scale);
-}
-
-TEST(TransformGizmoTests, InvalidSelectionRejectsEveryEdit)
-{
-    const auto a = LayoutBox(1, 0), b = LayoutBox(2, 4);
-    GizmoSelectionRoot roots[] = {LayoutRoot(a, 0), LayoutRoot(b, 4)};
-    const auto align = [&] { return AlignSelection(roots, GizmoLayoutAxis::Y, GizmoAlignment::Minimum, 1); };
-    ASSERT_TRUE(align());
-    roots[1].id = 1;
-    EXPECT_FALSE(align());
-    roots[1].id = 2;
-    roots[1].meshes = roots[0].meshes;
-    EXPECT_FALSE(align());
-    roots[1].meshes = {&b, 1};
-    Transform singular;
-    singular.scale = {1, 0, 1};
-    roots[1].parentWorld = singular;
-    EXPECT_FALSE(align());
-    roots[1].parentWorld = Transform{};
-    roots[1].local.position[0] = std::numeric_limits<float>::quiet_NaN();
-    EXPECT_FALSE(align());
-    roots[1].local = Identity();
-    roots[1].meshes = {};
-    EXPECT_FALSE(align());
+    auto snap = MagneticSnap();
+    snap.translateStep = 1.f;
+    snap.translationMode = static_cast<SagaEditor::GizmoTranslationSnap>(99);
+    EXPECT_FALSE(snap.SnapTranslation({}, {0.75f, 0, 0}));
 }
 
 TEST(TransformGizmoTests, MovingAChildWritesItsLocalPosition)

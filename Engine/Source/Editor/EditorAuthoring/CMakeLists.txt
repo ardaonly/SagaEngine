@@ -18,6 +18,9 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Authoring/ScriptPatchReviewWorkflowView.cpp
         Private/SagaEditor/Authoring/ProjectReadinessView.cpp
         Private/SagaEditor/Authoring/ViewNavigationWorkflowState.cpp
+        Private/SagaEditor/Gizmos/GizmoGeometry.h
+        Private/SagaEditor/Gizmos/GizmoPlacement.cpp
+        Private/SagaEditor/Gizmos/GizmoSnapping.cpp
         Private/SagaEditor/Gizmos/TransformGizmo.cpp
         Private/SagaEditor/Kit/KitItems.cpp
         Private/SagaEditor/Kit/SagaAssets.cpp
@@ -72,6 +75,8 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Gizmos/BoundsGizmo.h
         Public/SagaEditor/Gizmos/CameraGizmo.h
         Public/SagaEditor/Gizmos/SplineGizmo.h
+        Public/SagaEditor/Gizmos/GizmoPlacement.h
+        Public/SagaEditor/Gizmos/GizmoSnapping.h
         Public/SagaEditor/Gizmos/TransformGizmo.h
         Public/SagaEditor/Importers/AssetEvaluationImporter.h
         Public/SagaEditor/Importers/BlockGraphImporter.h
@@ -154,6 +159,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/BehaviorBlocksControllerTests.cpp
         Tests/ViewportCameraTests.cpp
         Tests/EditorRenderSceneSnapshotTests.cpp
+        Tests/GizmoPlacementTests.cpp
         Tests/TransformGizmoTests.cpp
         Tests/ViewportRayTests.cpp
         Tests/ViewportContentBuildCoordinatorTests.cpp
