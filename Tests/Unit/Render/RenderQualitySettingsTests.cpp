@@ -61,6 +61,9 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_LE(higher.screenSpaceReflections.halfResolution,
                   lower.screenSpaceReflections.halfResolution);
         EXPECT_GE(higher.screenSpaceReflections.steps, lower.screenSpaceReflections.steps);
+        EXPECT_GE(higher.contactShadows.enabled, lower.contactShadows.enabled);
+        EXPECT_LE(higher.contactShadows.halfResolution, lower.contactShadows.halfResolution);
+        EXPECT_GE(higher.contactShadows.steps, lower.contactShadows.steps);
     }
 }
 
@@ -419,6 +422,43 @@ TEST(RenderQualitySettings, ScreenSpaceReflectionStepsAreClampedAndNamed)
     EXPECT_EQ(clamp(500u, adjustments), Quality::kMaxScreenSpaceReflectionSteps);
     EXPECT_EQ(adjustments, Quality::kScreenSpaceReflectionClamped);
     EXPECT_EQ(clamp(40u, adjustments), 40u);
+    EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
+}
+
+TEST(RenderQualitySettings, ContactShadowsAreOffOnLowAndTakeMoreStepsWithThePreset)
+{
+    const auto low = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    const auto medium = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    EXPECT_FALSE(low.contactShadows.enabled);
+    EXPECT_TRUE(medium.contactShadows.enabled);
+    EXPECT_TRUE(medium.contactShadows.halfResolution);
+    EXPECT_EQ(medium.contactShadows.steps, 8u);
+    EXPECT_FALSE(high.contactShadows.halfResolution);
+    EXPECT_EQ(high.contactShadows.steps, 16u);
+    EXPECT_FALSE(ultra.contactShadows.halfResolution);
+    EXPECT_EQ(ultra.contactShadows.steps, 24u);
+
+    const Quality::RenderQualitySettings defaults{};
+    EXPECT_TRUE(defaults.contactShadows.enabled);
+    EXPECT_EQ(defaults.contactShadows.steps, 16u);
+}
+
+TEST(RenderQualitySettings, ContactShadowStepsAreClampedAndNamed)
+{
+    const auto clamp = [](std::uint32_t steps, std::uint32_t& adjustments) {
+        Quality::RenderQualitySettings settings{};
+        settings.contactShadows.steps = steps;
+        adjustments = Quality::kRenderQualityUnchanged;
+        return Quality::ClampRenderQualitySettings(settings, {}, adjustments).contactShadows.steps;
+    };
+    std::uint32_t adjustments = 0;
+    EXPECT_EQ(clamp(1u, adjustments), Quality::kMinContactShadowSteps);
+    EXPECT_EQ(adjustments, Quality::kContactShadowClamped);
+    EXPECT_EQ(clamp(500u, adjustments), Quality::kMaxContactShadowSteps);
+    EXPECT_EQ(adjustments, Quality::kContactShadowClamped);
+    EXPECT_EQ(clamp(12u, adjustments), 12u);
     EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
 }
 

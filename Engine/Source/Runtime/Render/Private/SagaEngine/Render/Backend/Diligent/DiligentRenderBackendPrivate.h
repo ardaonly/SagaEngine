@@ -103,9 +103,9 @@ struct TextureHandleHash
 
 /// What the scene shaders read through a material's binding set, in slot
 /// order: the material's four textures, the shadow map, the four
-/// environment cubes and the ambient occlusion visibility
-/// (DiligentSceneDraws.cpp names the slots).
-inline constexpr std::size_t kSceneTextureCount = 10u;
+/// environment cubes, the ambient occlusion visibility and the contact
+/// shadow visibility (DiligentSceneDraws.cpp names the slots).
+inline constexpr std::size_t kSceneTextureCount = 11u;
 using SceneTextureInputs = std::array<Gfx::TextureHandle, kSceneTextureCount>;
 
 /// A material's binding set for one vertex shader and the textures it was
@@ -393,6 +393,36 @@ struct ScreenSpaceReflectionResources
     Gfx::BindingSetHandle compositeInputs{};
 };
 
+/// Contact shadows: the compute shader that walks each pixel towards the
+/// sun through the scene's depth, and what it writes.
+struct ContactShadowResources
+{
+    Gfx::ShaderHandle shader{};
+    Gfx::BindingLayoutHandle layout{};
+    Gfx::PipelineHandle pipeline{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    /// The sun's visibility from 0 to 1 at the trace size, and the set that
+    /// reads `sceneDepth` into it.
+    Gfx::TextureHandle visibility{};
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    Gfx::TextureHandle sceneDepth{};
+    Gfx::BindingSetHandle inputs{};
+};
+
+/// What one frame's contact shadow pass uses, filled by
+/// PrepareContactShadows.
+struct ContactShadowFrame
+{
+    bool active = false;
+    Gfx::GraphicsExtent extent{};
+    float scale = 0.0f; ///< Of the scene's size, as the opaque draws read it.
+    std::uint32_t steps = 0;
+    GpuFloat4 towardsSun{}; ///< Unit direction to the sun in view space.
+};
+
 /// Mirrors cbuffer SagaConstants2 of the environment map passes.
 struct EnvironmentConstants
 {
@@ -636,6 +666,9 @@ struct SceneDrawResources
     /// 1x1 R8Uint holding 255, bound in place of the ambient occlusion
     /// visibility when GTAO does not run.
     Gfx::TextureHandle ambientOcclusionFallback{};
+    /// 1x1 R8Unorm holding 1, bound in place of the contact shadow
+    /// visibility when contact shadows do not run.
+    Gfx::TextureHandle contactShadowFallback{};
     std::vector<Pipeline> pipelines;
 };
 
@@ -667,6 +700,7 @@ struct DiligentBackendState
     AutoExposureResources autoExposure{};
     ScreenSpaceReflectionResources screenSpaceReflections{};
     AmbientOcclusionResources ambientOcclusion{};
+    ContactShadowResources contactShadows{};
     EnvironmentResources environment{};
     DebugDrawPass debugPass;
 
@@ -877,6 +911,34 @@ void AddAmbientOcclusionPass(DiligentBackendState& impl,
 /// scene depth; with `everything`, the shaders, layouts and pipelines too.
 /// The fallback stays with the scene draws.
 void DestroyAmbientOcclusionResources(DiligentBackendState& impl, bool everything) noexcept;
+
+// ─── Render graph passes (DiligentContactShadowPass.cpp) ───────────────
+
+/// Makes whatever contact shadows still lack for `quality` and the scene's
+/// size, and fills `frame` with the sun's direction from `lightDirection`,
+/// the way its light travels. Returns false, with `frame` inactive, when
+/// they are off or cannot run.
+[[nodiscard]] bool PrepareContactShadows(DiligentBackendState& impl,
+                                         const Quality::ContactShadowQuality& quality,
+                                         const Scene::Camera& camera,
+                                         const ::SagaEngine::Math::Vec3& lightDirection,
+                                         ContactShadowFrame& frame);
+
+/// Adds the contact shadow pass to `impl.frameGraph`: the scene depth in,
+/// the visibility the opaque draws read out.
+void AddContactShadowPass(DiligentBackendState& impl,
+                          const ContactShadowFrame& frame,
+                          RG::RGResourceId sceneDepth,
+                          const Scene::Camera& camera);
+
+/// The visibility the scene draws bind: the trace's while it has one,
+/// otherwise the fallback. Draws read it only when the frame constants say
+/// contact shadows ran.
+[[nodiscard]] Gfx::TextureHandle ContactShadowInput(const DiligentBackendState& impl) noexcept;
+
+/// Destroys the visibility and its set; with `everything`, the shader,
+/// layout and pipeline too. The fallback stays with the scene draws.
+void DestroyContactShadowResources(DiligentBackendState& impl, bool everything) noexcept;
 
 // ─── Render graph passes (DiligentShadowPass.cpp) ──────────────────────
 

@@ -95,6 +95,11 @@ struct RenderFrameDiagnostics
     std::uint32_t ambientOcclusionPassExecuted = 0;
     std::uint32_t ambientOcclusionWidth  = 0;
     std::uint32_t ambientOcclusionHeight = 0;
+    /// Contact shadow traces this frame, and the size they traced at; 0
+    /// when they did not run.
+    std::uint32_t contactShadowPassExecuted = 0;
+    std::uint32_t contactShadowWidth = 0;
+    std::uint32_t contactShadowHeight = 0;
     /// Times the sky environment maps were drawn this frame. They are drawn
     /// only when the sky, the sun, the fog or their size changed.
     std::uint32_t environmentMapUpdates = 0;

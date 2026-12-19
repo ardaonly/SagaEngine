@@ -80,7 +80,7 @@ cbuffer SagaConstants0 // frame
     float4   g_SkyHorizon;       // rgb, w = sun disk cos
     float4   g_SkyGround;        // rgb, w = sun disk intensity
     float4   g_PostParams;       // x exposure, y tone mapper, z hdr target active
-    float4   g_LightCounts;      // x local light count, y environment mips, z ambient occlusion scale
+    float4   g_LightCounts;      // x local light count, y environment mips, z ambient occlusion scale, w contact shadow scale
     float4   g_ProbeBoxMin;      // xyz, w = probe on
     float4   g_ProbeBoxMax;      // xyz, w = probe specular mips
     float4   g_ProbePosition;    // xyz, w = blend distance past the box
@@ -225,6 +225,7 @@ static constexpr char kScenePSBody[] = R"(
 #define g_ProbeIrradiance         SagaTexture19
 #define g_ProbeIrradiance_sampler SagaTexture19_sampler
 #define g_AmbientOcclusion        SagaTexture21
+#define g_ContactShadow           SagaTexture23
 
 Texture2D    g_Albedo;
 SamplerState g_Albedo_sampler;
@@ -252,6 +253,11 @@ SamplerState           g_ProbeIrradiance_sampler;
 // size. Read only when that scale is set, which is only for opaque draws
 // of the camera.
 Texture2D<uint>        g_AmbientOcclusion;
+// How much of the sun reaches each pixel past nearby surfaces, from 0 to
+// 1, at g_LightCounts.w times the target's size. Read only when that scale
+// is set, which is only for opaque draws of the camera while the sun casts
+// shadows.
+Texture2D<float>       g_ContactShadow;
 
 // How much of the sky reaches the opaque surface at `pixel`.
 float AmbientVisibility(float2 pixel, float queue)
@@ -260,6 +266,16 @@ float AmbientVisibility(float2 pixel, float queue)
         return 1.0;
     int2 texel = int2(pixel * g_LightCounts.z);
     return float(g_AmbientOcclusion.Load(int3(texel, 0))) / 255.0;
+}
+
+// How much of the sun reaches the opaque surface at `pixel` past what the
+// shadow map is too coarse to see.
+float ContactShadow(float2 pixel, float queue)
+{
+    if (g_LightCounts.w <= 0.0 || queue > 1.5)
+        return 1.0;
+    int2 texel = int2(pixel * g_LightCounts.w);
+    return g_ContactShadow.Load(int3(texel, 0));
 }
 
 // The share of the visibility that reaches the reflection, which narrows
@@ -605,6 +621,8 @@ float4 main(in ScenePSInput PSIn) : SV_Target
             float3 L = normalize(-g_LightDirection.xyz);
             float  ndl = saturate(dot(N, L));
             float  visibility = ComputeShadowVisibility(PSIn.WorldPos, geomN, L);
+            if (g_ObjectFlags.y > 0.5)
+                visibility = min(visibility, ContactShadow(PSIn.Pos.xy, queue));
             float3 radiance = g_LightColor.rgb * g_LightColor.w * ndl * visibility;
             if (pbr)
             {

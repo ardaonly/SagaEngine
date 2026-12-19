@@ -189,18 +189,25 @@ void RecordSky(DiligentBackendState& impl,
                const SceneTarget& target,
                const GpuFrameConstants& frame);
 
+/// The passes that read the opaque depth before the opaque draws.
+struct DepthPrepassReaders
+{
+    const AmbientOcclusionFrame& ambientOcclusion;
+    const ContactShadowFrame& contactShadows;
+};
+
 /// Draws the opaque records, the sky and the transparent records into the
 /// HDR target, or into the back buffer when `target` is not HDR, as a render
-/// graph of its own. When `ambientOcclusion` is active the opaque depth is
-/// drawn first and GTAO reads it from `camera`'s projection before the
-/// opaque draws. Returns false when the graph could not run.
+/// graph of its own. When a reader is active the opaque depth is drawn
+/// first, and GTAO and contact shadows read it with `camera`'s matrices
+/// before the opaque draws. Returns false when the graph could not run.
 [[nodiscard]] bool RenderSceneGraph(DiligentBackendState& impl,
                                     const DrawList& list,
                                     const SceneTarget& target,
                                     const GpuFrameConstants& frame,
                                     bool shadowActive,
                                     bool drawSky,
-                                    const AmbientOcclusionFrame& ambientOcclusion,
+                                    const DepthPrepassReaders& readers,
                                     const Scene::Camera& camera);
 
 // ─── Depth prepass (DiligentDepthPrepass.cpp) ───────────────────────

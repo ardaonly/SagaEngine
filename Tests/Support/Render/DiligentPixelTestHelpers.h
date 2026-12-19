@@ -78,6 +78,22 @@ struct PixelCentroid
     };
 }
 
+/// The pixel where `camera` sees the world point `world`; it must lie in
+/// front of the camera and inside the capture.
+[[nodiscard]] inline Rgba8 PixelSeenAt(const Backend::RenderFrameCapture& capture,
+                                       const Scene::Camera& camera,
+                                       Math::Vec3 world) noexcept
+{
+    const auto& m = camera.viewProj;
+    std::array<float, 4> clip{};
+    for (int row = 0; row < 4; ++row)
+        clip[row] = m.At(row, 0) * world.x + m.At(row, 1) * world.y + m.At(row, 2) * world.z +
+                    m.At(row, 3);
+    const float x = (clip[0] / clip[3] * 0.5f + 0.5f) * float(capture.width);
+    const float y = (0.5f - clip[1] / clip[3] * 0.5f) * float(capture.height);
+    return PixelAt(capture, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
+}
+
 [[nodiscard]] inline bool ColorNear(Rgba8 actual, Rgba8 expected,
                                     int tolerance) noexcept
 {

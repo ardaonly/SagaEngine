@@ -167,13 +167,26 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
                                 {impl.hdrTarget.width, impl.hdrTarget.height},
                                 ambientOcclusion))
         frame.lightCounts.z = ambientOcclusion.scale;
+    // Contact shadows sharpen the sun's shadow where the map is too coarse,
+    // so they run only while the sun casts one.
+    ContactShadowFrame contactShadows{};
+    if (target.hdr && shadowActive &&
+        PrepareContactShadows(
+            impl, quality.contactShadows, camera, lighting.directional.direction, contactShadows))
+        frame.lightCounts.w = contactShadows.scale;
 
     // ── Passes ──────────────────────────────────────────────────────
     // A map that could not be drawn would hold stale depth.
     if (shadowActive)
         shadowActive = RenderShadowGraph(impl, list, setup.cascades);
-    (void)RenderSceneGraph(
-        impl, list, target, frame, shadowActive, env.sky.enabled, ambientOcclusion, camera);
+    (void)RenderSceneGraph(impl,
+                           list,
+                           target,
+                           frame,
+                           shadowActive,
+                           env.sky.enabled,
+                           {ambientOcclusion, contactShadows},
+                           camera);
 
     Diligent::ITextureView* debugAtlas = nullptr;
     if (view.debugDraw)

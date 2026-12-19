@@ -66,7 +66,8 @@ struct GpuFrameConstants
     GpuFloat4   skyHorizon;       ///< rgb, w sun disk cos
     GpuFloat4   skyGround;        ///< rgb, w sun disk intensity
     GpuFloat4   postParams;       ///< x exposure, y tone mapper, z hdr target active
-    GpuFloat4   lightCounts;      ///< x local light count, y environment mips, z GTAO scale (0 off)
+    GpuFloat4
+        lightCounts; ///< x local light count, y environment mips, z GTAO scale, w contact shadow scale (0 off)
     GpuFloat4   probeBoxMin;      ///< xyz, w probe on
     GpuFloat4   probeBoxMax;      ///< xyz, w probe specular mips
     GpuFloat4   probePosition;    ///< xyz, w blend distance past the box

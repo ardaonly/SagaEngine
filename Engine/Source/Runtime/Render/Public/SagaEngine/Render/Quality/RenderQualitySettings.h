@@ -129,6 +129,18 @@ struct ScreenSpaceReflectionQuality
     std::uint32_t steps = 48;    ///< Most steps a ray takes through the depth; 8 to 128.
 };
 
+/// Short shadows of the sun traced through the scene's depth, so small
+/// gaps the shadow map is too coarse for, such as where an object stands
+/// on the ground, stay dark. Each pixel walks 0.3 m towards the sun. Like
+/// ambient occlusion it applies only when a tone mapper is set, and only
+/// while the sun casts shadows.
+struct ContactShadowQuality
+{
+    bool enabled = true;
+    bool halfResolution = false; ///< Trace at half the scene's size in each direction.
+    std::uint32_t steps = 16;    ///< Steps along each ray; 4 to 64.
+};
+
 struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
@@ -139,6 +151,7 @@ struct RenderQualitySettings
     AmbientOcclusionQuality ambientOcclusion{};
     BloomQuality bloom{};
     ScreenSpaceReflectionQuality screenSpaceReflections{};
+    ContactShadowQuality contactShadows{};
 };
 
 /// Hard ranges. Values outside them are clamped, never rejected.
@@ -165,6 +178,8 @@ inline constexpr std::uint32_t kMinBloomLevels = 1;
 inline constexpr std::uint32_t kMaxBloomLevels = 8;
 inline constexpr std::uint32_t kMinScreenSpaceReflectionSteps = 8;
 inline constexpr std::uint32_t kMaxScreenSpaceReflectionSteps = 128;
+inline constexpr std::uint32_t kMinContactShadowSteps = 4;
+inline constexpr std::uint32_t kMaxContactShadowSteps = 64;
 
 /// Fills every group for one level. High matches the game defaults that
 /// shipped before presets existed.
@@ -192,6 +207,9 @@ inline constexpr std::uint32_t kMaxScreenSpaceReflectionSteps = 128;
         settings.screenSpaceReflections.enabled = false;
         settings.screenSpaceReflections.halfResolution = true;
         settings.screenSpaceReflections.steps = 32;
+        settings.contactShadows.enabled = false;
+        settings.contactShadows.halfResolution = true;
+        settings.contactShadows.steps = 8;
         break;
     case RenderQualityPreset::Medium:
         settings.shadows.resolution = 1024;
@@ -204,6 +222,8 @@ inline constexpr std::uint32_t kMaxScreenSpaceReflectionSteps = 128;
         settings.bloom.levels = 4;
         settings.screenSpaceReflections.halfResolution = true;
         settings.screenSpaceReflections.steps = 32;
+        settings.contactShadows.halfResolution = true;
+        settings.contactShadows.steps = 8;
         break;
     case RenderQualityPreset::High:
         break;
@@ -216,6 +236,7 @@ inline constexpr std::uint32_t kMaxScreenSpaceReflectionSteps = 128;
         settings.ambientOcclusion.level = AmbientOcclusionLevel::High;
         settings.ambientOcclusion.denoisePasses = 3;
         settings.screenSpaceReflections.steps = 64;
+        settings.contactShadows.steps = 24;
         break;
     }
     return settings;
@@ -268,6 +289,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kAmbientOcclusionClamped = 1u << 9,
     kBloomClamped = 1u << 10,
     kScreenSpaceReflectionClamped = 1u << 11,
+    kContactShadowClamped = 1u << 12,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -409,6 +431,14 @@ struct RenderQualityReport
     if (clampedSteps != steps)
         adjustments |= kScreenSpaceReflectionClamped;
     steps = clampedSteps;
+
+    auto& contactSteps = out.contactShadows.steps;
+    const std::uint32_t clampedContactSteps = std::clamp(contactSteps,
+                                                         kMinContactShadowSteps,
+                                                         kMaxContactShadowSteps);
+    if (clampedContactSteps != contactSteps)
+        adjustments |= kContactShadowClamped;
+    contactSteps = clampedContactSteps;
     return out;
 }
 

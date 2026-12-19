@@ -12,7 +12,6 @@
 #include "SagaEngine/Render/Scene/RenderEnvironmentPresets.h"
 
 #include <array>
-#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -137,17 +136,9 @@ protected:
     [[nodiscard]] static SagaTests::Render::Rgba8 PixelOf(const RenderFrameCapture& capture,
                                                           Math::Vec3 world)
     {
-        const auto camera = MakeFloorCamera(float(kWidth) / float(kHeight));
-        const auto& m = camera.viewProj;
-        std::array<float, 4> clip{};
-        for (int row = 0; row < 4; ++row)
-            clip[row] = m.At(row, 0) * world.x + m.At(row, 1) * world.y + m.At(row, 2) * world.z +
-                        m.At(row, 3);
-        const float x = (clip[0] / clip[3] * 0.5f + 0.5f) * float(capture.width);
-        const float y = (0.5f - clip[1] / clip[3] * 0.5f) * float(capture.height);
-        return SagaTests::Render::PixelAt(capture,
-                                          static_cast<std::uint32_t>(x),
-                                          static_cast<std::uint32_t>(y));
+        return SagaTests::Render::PixelSeenAt(capture,
+                                              MakeFloorCamera(float(kWidth) / float(kHeight)),
+                                              world);
     }
 
     EngineRender::World::MeshId m_Floor = EngineRender::World::MeshId::kInvalid;

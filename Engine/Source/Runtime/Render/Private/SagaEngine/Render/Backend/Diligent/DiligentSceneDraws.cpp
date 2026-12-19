@@ -32,13 +32,18 @@ constexpr std::uint32_t kFirstTextureSlot = 3u;
 
 /// The material's own textures come first and may be missing: the adapter
 /// binds its white texture in their place. The shadow map, the environment
-/// cubes and the ambient occlusion visibility are always bound, as real
-/// maps or fallbacks. The visibility holds integers, read without a
-/// sampler.
+/// cubes and the two visibilities are always bound, as real maps or
+/// fallbacks. The visibilities are read texel by texel, without a sampler.
 constexpr std::size_t kMaterialTextureCount = 4u;
 constexpr std::size_t kShadowInput = 4u;
 constexpr std::size_t kAmbientOcclusionInput = 9u;
-static_assert(kAmbientOcclusionInput + 1u == kSceneTextureCount);
+constexpr std::size_t kContactShadowInput = 10u;
+static_assert(kContactShadowInput + 1u == kSceneTextureCount);
+
+[[nodiscard]] constexpr bool ReadWithoutSampler(std::size_t input) noexcept
+{
+    return input >= kAmbientOcclusionInput;
+}
 
 [[nodiscard]] constexpr std::uint32_t TextureSlot(std::size_t input) noexcept
 {
@@ -122,7 +127,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
             texture.required = false;
             texture.fallbackPolicy = Gfx::GraphicsBindingFallbackPolicy::OptionalSampledTexture;
         }
-        if (input == kAmbientOcclusionInput)
+        if (ReadWithoutSampler(input))
         {
             layout.slots.push_back(texture);
             continue;
@@ -168,7 +173,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
             texture.handle = inputs[input];
             desc.resources.push_back(texture);
         }
-        if (input == kAmbientOcclusionInput)
+        if (ReadWithoutSampler(input))
             continue;
         Gfx::GraphicsBindingResourceRef sampler{};
         sampler.slot = SamplerSlot(input);
@@ -205,6 +210,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     const auto environment = EnvironmentTextures(impl);
     std::copy(environment.begin(), environment.end(), inputs.begin() + kShadowInput + 1u);
     inputs[kAmbientOcclusionInput] = AmbientOcclusionInput(impl);
+    inputs[kContactShadowInput] = ContactShadowInput(impl);
     return std::all_of(inputs.begin() + kShadowInput,
                        inputs.end(),
                        [](const Gfx::TextureHandle& t) { return t.IsValid(); });
@@ -477,11 +483,15 @@ bool CreateSceneDrawResources(Impl& impl)
     visibleData.data = &fullVisibility;
     visibleData.sizeBytes = 1u;
     draws.ambientOcclusionFallback = gfx.CreateTexture(visible, visibleData);
+    visible.debugName = "ContactShadowFallback";
+    visible.format = Gfx::ResourceFormat::R8Unorm;
+    draws.contactShadowFallback = gfx.CreateTexture(visible, visibleData);
 
     const bool ok = draws.layouts[0].IsValid() && draws.layouts[1].IsValid() &&
                     draws.skySet.IsValid() && draws.materialSampler.IsValid() &&
                     draws.shadowSampler.IsValid() && draws.environmentSampler.IsValid() &&
-                    draws.shadowFallback.IsValid() && draws.ambientOcclusionFallback.IsValid();
+                    draws.shadowFallback.IsValid() && draws.ambientOcclusionFallback.IsValid() &&
+                    draws.contactShadowFallback.IsValid();
     if (!ok)
     {
         LOG_CAT_ERROR(Render, "Scene draws: failed to create layouts, samplers or fallbacks");
@@ -529,7 +539,8 @@ void DestroySceneDrawResources(Impl& impl) noexcept
             if (sampler.IsValid())
                 gfx.DestroySampler(sampler);
         }
-        for (const auto texture : {draws.shadowFallback, draws.ambientOcclusionFallback})
+        for (const auto texture :
+             {draws.shadowFallback, draws.ambientOcclusionFallback, draws.contactShadowFallback})
         {
             if (texture.IsValid())
                 gfx.DestroyTexture(texture);
@@ -666,7 +677,7 @@ bool RenderSceneGraph(Impl& impl,
                       const GpuFrameConstants& frame,
                       bool shadowActive,
                       bool drawSky,
-                      const AmbientOcclusionFrame& ambientOcclusion,
+                      const DepthPrepassReaders& readers,
                       const Scene::Camera& camera)
 {
     if (!PrepareSceneDraws(impl))
@@ -694,10 +705,13 @@ bool RenderSceneGraph(Impl& impl,
                             ? Gfx::GraphicsExtent{impl.hdrTarget.width, impl.hdrTarget.height}
                             : impl.graphics->GetSwapchainExtent();
 
-    // Ambient occlusion reads the opaque depth before anything is lit, so
-    // the depth is drawn on its own first. Without it the graph is the one
-    // that ran before GTAO existed.
-    const bool prepass = target.hdr && ambientOcclusion.active && PrepareDepthPrepass(impl);
+    // Ambient occlusion and contact shadows read the opaque depth before
+    // anything is lit, so the depth is drawn on its own first. Without them
+    // the graph is the one that ran before GTAO existed.
+    const auto& ambientOcclusion = readers.ambientOcclusion;
+    const auto& contactShadows = readers.contactShadows;
+    const bool prepass = target.hdr && (ambientOcclusion.active || contactShadows.active) &&
+                         PrepareDepthPrepass(impl);
     SceneTarget opaqueTarget = target;
     opaqueTarget.depthPrepassed = prepass;
 
@@ -760,11 +774,22 @@ bool RenderSceneGraph(Impl& impl,
                 RecordDepthPrepass(impl, context.Commands(), list.opaque, target, frame);
                 (void)context.Commands().EndRenderPass();
             });
-        AddAmbientOcclusionPass(impl, ambientOcclusion, depth, camera.projection);
-        const auto visibility =
-            graph.ImportTexture("GtaoVisibility", impl.ambientOcclusion.visibility);
         written = {{color, RG::RGAccess::Write}};
-        opaqueInputs = {{depth, RG::RGAccess::Read}, {visibility, RG::RGAccess::Read}};
+        opaqueInputs = {{depth, RG::RGAccess::Read}};
+        if (ambientOcclusion.active)
+        {
+            AddAmbientOcclusionPass(impl, ambientOcclusion, depth, camera.projection);
+            opaqueInputs.push_back(
+                {graph.ImportTexture("GtaoVisibility", impl.ambientOcclusion.visibility),
+                 RG::RGAccess::Read});
+        }
+        if (contactShadows.active)
+        {
+            AddContactShadowPass(impl, contactShadows, depth, camera);
+            opaqueInputs.push_back(
+                {graph.ImportTexture("ContactShadowVisibility", impl.contactShadows.visibility),
+                 RG::RGAccess::Read});
+        }
     }
     if (target.reflectionInputs)
     {

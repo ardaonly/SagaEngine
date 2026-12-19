@@ -48,6 +48,8 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
         DestroyEnvironmentResources(impl, false);
     if (!report.applied.ambientOcclusion.enabled)
         DestroyAmbientOcclusionResources(impl, true);
+    if (!report.applied.contactShadows.enabled)
+        DestroyContactShadowResources(impl, true);
     if (!report.applied.bloom.enabled)
         DestroyBloomResources(impl, true);
     if (!report.applied.screenSpaceReflections.enabled)
@@ -199,6 +201,7 @@ void DiligentRenderBackend::Shutdown()
         m_Impl->graphExecutor.ReleasePooledTextures(*m_Impl->graphics);
         ReleaseHdrTarget(*m_Impl);
         DestroyAmbientOcclusionResources(*m_Impl, true);
+        DestroyContactShadowResources(*m_Impl, true);
         DestroyBloomResources(*m_Impl, true);
         DestroyAutoExposureResources(*m_Impl, true);
         DestroyScreenSpaceReflectionResources(*m_Impl, true);
