@@ -153,6 +153,28 @@ const GizmoSnapCandidate* PickCandidate(const Vec3& world,
 }
 }
 
+std::optional<std::array<GizmoSnapCandidate, 3>> GizmoVertexSource::Candidates(
+    const MeshSurfaceHit& hit, float radius) const noexcept
+{
+    if (!ValidStep(radius) || indices.size() % 3 != 0 || hit.triangleIndex >= indices.size() / 3)
+        return std::nullopt;
+
+    const auto face = indices.subspan(hit.triangleIndex * 3, 3);
+    if (face[0] == face[1] || face[0] == face[2] || face[1] == face[2])
+        return std::nullopt;
+    std::array<GizmoSnapCandidate, 3> result{};
+    for (std::size_t i = 0; i < result.size(); ++i)
+    {
+        const auto index = face[i];
+        if (index >= positions.size()) return std::nullopt;
+        const auto point = world.TransformVector(positions[index]) + world.position;
+        if (!point.IsFinite()) return std::nullopt;
+        // Adjacent triangles share a target even if their winding differs.
+        result[i] = {(std::uint64_t{instance} << 32) | index, {point, radius}};
+    }
+    return result;
+}
+
 std::optional<Vec3> TransformGizmoSnap::SnapTranslation(
     Vec3 start, Vec3 delta, std::array<bool, 3> movable,
     std::span<const GizmoSnapCandidate> candidates, std::optional<std::uint64_t>* activeId) const noexcept
@@ -291,6 +313,20 @@ std::optional<SceneTransformReadModel> TransformGizmo::UpdateDrag(
     else
         m_snapId.reset();
     return result;
+}
+
+std::optional<SceneTransformReadModel> TransformGizmo::UpdateVertexDrag(
+    const ViewportRay& ray, const TransformGizmoSnap& snap,
+    const GizmoVertexSource& source, const std::optional<MeshSurfaceHit>& hit,
+    float radius) noexcept
+{
+    if (hit && snap.enabled && IsDragging() &&
+        (m_mode == GizmoMode::Translate || m_mode == GizmoMode::Universal))
+    {
+        if (const auto vertices = source.Candidates(*hit, radius))
+            return UpdateDrag(ray, snap, *vertices);
+    }
+    return UpdateDrag(ray, snap, {});
 }
 
 std::optional<SceneTransformReadModel> TransformGizmo::UpdateDragImpl(

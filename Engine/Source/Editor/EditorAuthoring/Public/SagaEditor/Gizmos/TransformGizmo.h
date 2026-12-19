@@ -43,6 +43,22 @@ struct GizmoSnapCandidate
     GizmoSnapTarget target{};
 };
 
+/// Non-owning view of the indexed triangle list used for a viewport pick.
+/// Keep the original vertex and triangle order, not the BVH traversal order.
+/// Assign a unique 32-bit token per mesh instance for the duration of a drag.
+/// Do not truncate scene handles. Renew the token if the topology changes.
+struct GizmoVertexSource
+{
+    std::span<const SagaEngine::Math::Vec3> positions;
+    std::span<const std::uint32_t> indices;
+    SagaEngine::Math::AffineTransform world;
+    std::uint32_t instance{};
+
+    /// Only the three corners of this visible hit, in world units.
+    [[nodiscard]] std::optional<std::array<GizmoSnapCandidate, 3>> Candidates(
+        const MeshSurfaceHit& hit, float radius) const noexcept;
+};
+
 /// Step sizes used while snapping is on.
 struct TransformGizmoSnap
 {
@@ -111,6 +127,12 @@ public:
     [[nodiscard]] std::optional<SceneTransformReadModel> UpdateDrag(
         const ViewportRay& ray, const TransformGizmoSnap& snap,
         std::span<const GizmoSnapCandidate> candidates = {}) noexcept;
+    /// Pass the visible hit after excluding the edited selection, or nullopt.
+    /// A miss clears the previous vertex and follows the regular snap policy.
+    [[nodiscard]] std::optional<SceneTransformReadModel> UpdateVertexDrag(
+        const ViewportRay& ray, const TransformGizmoSnap& snap,
+        const GizmoVertexSource& source, const std::optional<MeshSurfaceHit>& hit,
+        float radius) noexcept;
     [[nodiscard]] std::optional<std::uint64_t> ActiveSnapId() const noexcept { return m_snapId; }
     void EndDrag() noexcept;
     [[nodiscard]] bool IsDragging() const noexcept;

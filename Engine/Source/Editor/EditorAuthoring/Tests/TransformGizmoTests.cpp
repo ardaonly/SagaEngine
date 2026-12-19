@@ -338,6 +338,173 @@ TEST(TransformGizmoTests, DragTracksCurrentPositionAndClearsOnDisableOrEnd)
     EXPECT_FALSE(gizmo.ActiveSnapId());
 }
 
+namespace
+{
+using SagaEditor::ViewportPickMesh;
+using SagaEditor::ViewportRay;
+
+constexpr float kVertexRadius = 0.25f;
+constexpr std::uint32_t kInstance = 7u;
+
+const std::vector<Vec3> kCorners{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}, {2, 2, 0}};
+const std::vector<std::uint32_t> kFaces{0, 1, 2, 2, 1, 3};
+
+ViewportRay DownRay(float x, float y)
+{
+    return {{x, y, 5.f}, {0, 0, -1.f}};
+}
+}
+
+TEST(TransformGizmoTests, PickedFacesKeepSharedVertexIdsAcrossTriangleBoundaries)
+{
+    const ViewportPickMesh mesh(kCorners, kFaces);
+    const auto left = mesh.Intersect(DownRay(0.5f, 0.5f), Transform{}, 0.f, 10.f);
+    const auto right = mesh.Intersect(DownRay(1.5f, 1.5f), Transform{}, 0.f, 10.f);
+    ASSERT_TRUE(left);
+    ASSERT_TRUE(right);
+    ASSERT_NE(left->triangleIndex, right->triangleIndex);
+    const SagaEditor::GizmoVertexSource source{kCorners, kFaces, Transform{}, kInstance};
+    const auto first = source.Candidates(*left, kVertexRadius);
+    const auto second = source.Candidates(*right, kVertexRadius);
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(second);
+    auto snap = MagneticSnap();
+    std::optional<std::uint64_t> id;
+    const auto a = snap.SnapTranslation({}, {1.9f, 0, 0}, kMoveX, *first, &id);
+    ASSERT_TRUE(a);
+    ASSERT_TRUE(id);
+    EXPECT_FLOAT_EQ(a->x, 2.f);
+    const auto previous = id;
+    // Outside the normal radius but inside the hold radius on the next face.
+    const auto b = snap.SnapTranslation({}, {2.28f, 0, 0}, kMoveX, *second, &id);
+    ASSERT_TRUE(b);
+    EXPECT_EQ(id, previous);
+    EXPECT_FLOAT_EQ(b->x, 2.f);
+}
+
+TEST(TransformGizmoTests, PickedVertexMovesPivotAndMissingFaceRestoresGrid)
+{
+    const ViewportPickMesh mesh(kCorners, kFaces);
+    Transform world;
+    world.position = {0.375f, 0.f, 0.f};
+    const auto hit = mesh.Intersect(DownRay(0.5f, 0.1f), world, 0.f, 10.f);
+    ASSERT_TRUE(hit);
+    const auto camera = Camera();
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, kHeight);
+    const float grab = config.axisLength * 0.7f;
+    SagaEditor::TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(RayAt(camera, {grab, 0, 0}), Transform{}, Identity(), config));
+    ASSERT_EQ(gizmo.ActiveHandle(), GizmoHandle::AxisX);
+    const auto drag = RayAt(camera, {grab + 0.4f, 0, 0});
+    auto snap = MagneticSnap();
+    snap.translateStep = 0.5f;
+    const SagaEditor::GizmoVertexSource source{kCorners, kFaces, world, kInstance};
+    const auto moved = gizmo.UpdateVertexDrag(drag, snap, source, hit, kVertexRadius);
+    ASSERT_TRUE(moved);
+    EXPECT_NEAR(moved->position[0], 0.375, 1.e-5);
+    EXPECT_TRUE(gizmo.ActiveSnapId());
+    const auto miss = mesh.Intersect(DownRay(8.f, 8.f), world, 0.f, 10.f);
+    ASSERT_FALSE(miss);
+    const auto grid = gizmo.UpdateVertexDrag(drag, snap, source, miss, kVertexRadius);
+    ASSERT_TRUE(grid);
+    EXPECT_NEAR(grid->position[0], 0.5, 1.e-5);
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+}
+
+TEST(TransformGizmoTests, VertexIdsSeparateInstancesAndFollowWorldTransforms)
+{
+    const SagaEditor::MeshSurfaceHit hit{1, 2.f, {0.25f, 0.25f, 0.5f}};
+    Transform root, child;
+    root.position = {5, 7, 11};
+    root.scale = {-2, 3, 0.5f};
+    child.rotation = SagaEngine::Math::Quat::FromAxisAngle({0, 0, 1}, 0.78539816f);
+    child.position = {3, -1, 0};
+    SagaEditor::GizmoVertexSource source{kCorners, kFaces, root.CombineWith(child), kInstance};
+    const auto first = source.Candidates(hit, kVertexRadius);
+    ASSERT_TRUE(first);
+    const Vec3 expected = root.TransformPoint(child.TransformPoint(kCorners[3]));
+    const auto& target = (*first)[2].target;
+    EXPECT_NEAR(target.position.x, expected.x, 1.e-5f);
+    EXPECT_NEAR(target.position.y, expected.y, 1.e-5f);
+    EXPECT_NEAR(target.position.z, expected.z, 1.e-5f);
+    EXPECT_FLOAT_EQ(target.radius, kVertexRadius);
+
+    source.world = Transform{};
+    const auto moved = source.Candidates(hit, kVertexRadius);
+    ASSERT_TRUE(moved);
+    EXPECT_EQ((*moved)[2].id, (*first)[2].id);
+    EXPECT_FLOAT_EQ((*moved)[2].target.position.x, 2.f);
+    source.instance = 0xffffffffu;
+    const auto other = source.Candidates(hit, kVertexRadius);
+    ASSERT_TRUE(other);
+    EXPECT_NE((*other)[2].id, (*first)[2].id);
+}
+
+TEST(TransformGizmoTests, RejectsBadVertexRangesBeforeReadingCorners)
+{
+    SagaEditor::GizmoVertexSource source{kCorners, kFaces, Transform{}, kInstance};
+    SagaEditor::MeshSurfaceHit hit{};
+    hit.triangleIndex = (std::numeric_limits<std::size_t>::max)();
+    EXPECT_FALSE(source.Candidates(hit, 1.f));
+    hit.triangleIndex = 2;
+    EXPECT_FALSE(source.Candidates(hit, 1.f));
+    hit.triangleIndex = 0;
+    const std::uint32_t outside[]{0, 1, 4};
+    source.indices = outside;
+    EXPECT_FALSE(source.Candidates(hit, 1.f));
+    const std::uint32_t repeated[]{0, 1, 0};
+    source.indices = repeated;
+    EXPECT_FALSE(source.Candidates(hit, 1.f));
+    source.indices = std::span<const std::uint32_t>{kFaces}.first(4);
+    EXPECT_FALSE(source.Candidates(hit, 1.f));
+    source.indices = {};
+    EXPECT_FALSE(source.Candidates(hit, 1.f));
+}
+
+TEST(TransformGizmoTests, BadRadiusOrNonfiniteCornerCannotProducePartialTargets)
+{
+    auto positions = kCorners;
+    const auto inf = std::numeric_limits<float>::infinity();
+    const SagaEditor::GizmoVertexSource source{positions, kFaces, Transform{}, kInstance};
+    const SagaEditor::MeshSurfaceHit hit{};
+    EXPECT_FALSE(source.Candidates(hit, 0.f));
+    EXPECT_FALSE(source.Candidates(hit, -1.f));
+    EXPECT_FALSE(source.Candidates(hit, inf));
+    EXPECT_FALSE(source.Candidates(hit, std::numeric_limits<float>::quiet_NaN()));
+    positions[2].x = inf;
+    EXPECT_FALSE(source.Candidates(hit, 1.f));
+    positions[2].x = 0.f;
+    positions[3].y = inf;
+    EXPECT_TRUE(source.Candidates(hit, 1.f)); // An unrelated triangle is not inspected.
+}
+
+TEST(TransformGizmoTests, MeshHitResolvesOriginalIndicesAfterBvhPartitioning)
+{
+    std::vector<Vec3> positions;
+    std::vector<std::uint32_t> indices;
+    // Deliberately alternate spatial order. BVH leaf order is not a face ID.
+    for (std::uint32_t i = 0; i < 32; ++i)
+    {
+        const float x = 3.f * static_cast<float>((i * 13u) % 32u);
+        positions.push_back({x, 0, 0});
+        positions.push_back({x + 1.f, 0, 0});
+        positions.push_back({x, 1, 0});
+        indices.insert(indices.end(), {3u * i, 3u * i + 1u, 3u * i + 2u});
+    }
+    const ViewportPickMesh mesh(positions, indices);
+    const SagaEditor::GizmoVertexSource source{positions, indices, Transform{}, kInstance};
+    for (std::size_t i = 0; i < positions.size(); i += 3)
+    {
+        const float x = positions[i].x;
+        const auto hit = mesh.Intersect(DownRay(x + 0.25f, 0.25f), Transform{}, 0.f, 10.f);
+        ASSERT_TRUE(hit);
+        const auto points = source.Candidates(*hit, kVertexRadius);
+        ASSERT_TRUE(points);
+        EXPECT_FLOAT_EQ((*points)[0].target.position.x, x);
+        EXPECT_EQ((*points)[0].id, (std::uint64_t{kInstance} << 32) | i);
+    }
+}
+
 TEST(TransformGizmoTests, MovingAChildWritesItsLocalPosition)
 {
     const auto camera = Camera();
