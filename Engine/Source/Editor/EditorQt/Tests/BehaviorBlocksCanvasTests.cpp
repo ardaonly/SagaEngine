@@ -379,3 +379,52 @@ TEST(BehaviorBlocksCanvasTests, WorkModeDepthAndCodePlacementShapeTheCanvas)
     canvas.SetDepth(SagaEditor::BlockDepth::Low);
     EXPECT_EQ(Find<QToolButton>(canvas, QStringLiteral("SagaBlocksMoreControl")), nullptr);
 }
+
+TEST(BehaviorBlocksCanvasTests, NewCategoriesGetChipsThatWrapInANarrowBox)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.SetSource(QStringLiteral("Door.cs"), QString::fromLatin1(kSource));
+    auto projection = SagaEditor::ParseBehaviorBlocksProjection(kProjection);
+    SagaEditor::BehaviorBlockTemplate add;
+    add.templateId = "list.add";
+    add.category = "Lists";
+    add.label = "add {item} to {list}";
+    add.code = "{1}.Add({0});";
+    add.words = {{"w", "add", -1}};
+    projection.palette.push_back(add);
+    canvas.Present(projection);
+    canvas.resize(320, 600);
+    canvas.show();
+    QApplication::processEvents();
+
+    for (const char* id : {"Detect", "Math", "Lists"})
+        EXPECT_NE(Find<QToolButton>(canvas, QStringLiteral("saga.blocks.chip.%1").arg(QLatin1String(id))), nullptr) << id;
+    // Every chip stays inside the box; the row wraps instead of running off the edge.
+    auto* chips = Find<QWidget>(canvas, QStringLiteral("SagaBlocksChips"));
+    ASSERT_NE(chips, nullptr);
+    int rows = 0;
+    int lastTop = -1;
+    for (auto* chip : chips->findChildren<QToolButton*>())
+    {
+        EXPECT_LE(chip->geometry().right(), chips->width()) << chip->objectName().toStdString();
+        if (chip->geometry().top() != lastTop) ++rows;
+        lastTop = chip->geometry().top();
+    }
+    EXPECT_GE(rows, 2);
+
+    Find<QToolButton>(canvas, QStringLiteral("saga.blocks.chip.Lists"))->click();
+    QApplication::processEvents();
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.list.add")), nullptr);
+    EXPECT_EQ(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.motion.rotate")), nullptr);
+
+    // A variable can be a list of numbers or texts.
+    auto* kind = Find<QComboBox>(canvas, QStringLiteral("saga.blocks.variable-kind.Door"));
+    ASSERT_NE(kind, nullptr);
+    EXPECT_NE(kind->findData(QStringLiteral("NumberList")), -1);
+    EXPECT_NE(kind->findData(QStringLiteral("TextList")), -1);
+}

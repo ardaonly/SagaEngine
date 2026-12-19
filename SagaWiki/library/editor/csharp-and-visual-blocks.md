@@ -250,6 +250,29 @@ falls, `WalkWithInput(6, jumpAction: "Hop")` takes other input names, and
 whether it hit the ground, a wall or a ceiling. Walking needs the physics
 capability, and the input it reads, which the script tool grants on its own.
 
+### Detect, math and lists
+
+Three more categories cover what a game asks and works out. A block in them
+writes one line of C#, and any line with the same shape reads back as that
+block, whoever wrote it:
+
+| Category | Some of its blocks | C# |
+| --- | --- | --- |
+| Detect | if "Coin" is in the game; set score to the distance to "Player"; set score to the game time | `if (World.Find("Coin").Exists) { }`, `score = DistanceTo("Player");`, `score = Time.Elapsed;` |
+| Math | set score to a random number from 1 to 10; set score to 2.5 rounded; with a 50 percent chance | `score = Random.Range(1, 10);`, `score = MathF.Round(2.5f);`, `if (Random.Chance(50 / 100f)) { }` |
+| Lists | add 1 to items; set score to item 1 of items; for each item in items | `items.Add(1);`, `score = items[1 - 1];`, `foreach (var item in items) { }` |
+
+Motion, Looks, Control and Game grew too: step forward, slide to a point at a
+speed, put x at, face a direction, grow, set size to a percent, opacity, light
+brightness and color, if not / and / or, if a is more than b, and blocks that
+change another object by its scene id (show, color, put, remove).
+
+Lists count from 1 in their everyday blocks (item 1 is the first), like the
+letters of a text. Their low-level blocks, "set score to items at index 0" and
+"remove index 0 of items", count from 0 as C# does. Add a list with Make a
+variable > list of numbers or list of texts; it is a `List<float>` or
+`List<string>` field.
+
 ## Block and node classification
 
 SagaScript owns the block palette, its categories and slots (`BehaviorBlocks.cs`). Script tooling may extract node-library metadata from C# source. Metadata must classify a node honestly as runtime-backed, projection-only, or unsupported/placeholder according to available evidence. A visible node name or generated `node_metadata.json` does not prove inventory, audio, spawning, scheduling, or any other runtime feature by itself.

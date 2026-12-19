@@ -14,6 +14,7 @@ from cli_suite.test_language_service import TESTS as LANGUAGE_SERVICE_TESTS
 from cli_suite.test_block_library import TESTS as BLOCK_LIBRARY_TESTS
 from cli_suite.test_block_notes import TESTS as BLOCK_NOTES_TESTS
 from cli_suite.test_block_game import TESTS as BLOCK_GAME_TESTS
+from cli_suite.test_block_everyday import TESTS as BLOCK_EVERYDAY_TESTS
 
 TESTS = (
     *WORKER_PROTOCOL_TESTS,
@@ -22,6 +23,7 @@ TESTS = (
     *BLOCK_LIBRARY_TESTS,
     *BLOCK_NOTES_TESTS,
     *BLOCK_GAME_TESTS,
+    *BLOCK_EVERYDAY_TESTS,
     *ANALYSIS_TESTS,
     *PROJECTION_TESTS,
     *BLOCK_OPERATION_TESTS,

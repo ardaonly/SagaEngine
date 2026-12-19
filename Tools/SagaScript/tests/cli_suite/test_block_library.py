@@ -147,7 +147,7 @@ def test_blocks_from_libraries_functions_and_structure_edits() -> None:
         # A call the built-in blocks already show stays a built-in block.
         assert not any(item["templateId"].startswith("api:M:Entity.") for item in projection["palette"])
         categories = [item["category"] for item in projection["palette"]]
-        assert categories == sorted(categories, key=["Control", "Motion", "Looks", "Game", "Variables"].index)
+        assert categories == sorted(categories, key=["Control", "Motion", "Looks", "Detect", "Math", "Game", "Variables", "Lists"].index)
         assert palette["api:M:Exit.Quit"]["code"] == "Exit.Now();"
         # A base class in the same file shares its functions with the behaviors that derive from it.
         assert palette["function:GameBehavior.Shake"]["code"] == "Shake({0});"
@@ -330,7 +330,7 @@ def test_physics_package_blocks_read_in_both_levels() -> None:
         assert palette[ground]["code"] == "if (Physics.IsOnGround())\n{\n}"
         # The categories keep their order, with Physics after Variables.
         categories = [item["category"] for item in projection["palette"]]
-        order = ["Events", "Control", "Motion", "Looks", "Game", "Variables", "Physics", "Code"]
+        order = ["Events", "Control", "Motion", "Looks", "Detect", "Math", "Game", "Variables", "Lists", "Physics", "Code"]
         assert categories == sorted(categories, key=order.index)
         blocks = projection["behaviors"][0]["events"][0]["blocks"]
         assert [block["templateId"] for block in blocks] == [ground, near, impulse]

@@ -56,36 +56,117 @@ namespace
 constexpr const char* kTemplateMime = "application/x-saga-block-template";
 constexpr const char* kBlockMime = "application/x-saga-block-id";
 
-// The categories and their colors in each look. "Code" is C# that has no
-// block of its own, such as a call to one of the behavior's functions.
-// "Physics" belongs to the com.saga.physics package and shows only when the
-// package gives the palette blocks.
-enum Category : int { kEvents, kControl, kMotion, kLooks, kGame, kVariables, kPhysics, kCode, kCategoryCount };
+// The categories and their colors in each look. "Detect" asks about the
+// world (distance, keys, the clock), "Math" works a value out and "Lists"
+// keeps many values in order. "Code" is C# that has no block of its own,
+// such as a call to one of the behavior's functions. "Physics" belongs to
+// the com.saga.physics package and shows only when the package gives the
+// palette blocks.
+enum Category : int
+{
+    kEvents, kControl, kMotion, kLooks, kDetect, kMath, kGame, kVariables, kLists, kPhysics, kCode, kCategoryCount
+};
 constexpr const char* kCategoryIds[kCategoryCount] = {
-    "Events", "Control", "Motion", "Looks", "Game", "Variables", "Physics", "Code"};
+    "Events", "Control", "Motion", "Looks", "Detect", "Math", "Game", "Variables", "Lists", "Physics", "Code"};
 constexpr const char* kCategoryNames[kCategoryCount] = {
-    "Events", "Control", "Motion", "Sound and looks", "Game", "Variables", "Physics", "C#"};
+    "Events", "Control", "Motion", "Sound and looks", "Detect", "Math", "Game", "Variables", "Lists", "Physics", "C#"};
 constexpr const char* kSwissColor[kCategoryCount] = {
-    "#D9930D", "#9333C4", "#1F63D6", "#C23A4B", "#3E8A2E", "#B45B0A", "#0E8C8C", "#77776F"};
+    "#D9930D", "#9333C4", "#1F63D6", "#C23A4B", "#0B7FA6", "#4F46C8", "#3E8A2E", "#B45B0A", "#8A5A2B", "#0E8C8C",
+    "#77776F"};
 constexpr const char* kSoftFill[kCategoryCount] = {
-    "#FCEBC7", "#EEDDFA", "#DCE7FD", "#FADADF", "#DDF0D6", "#FBE2CC", "#D3F1EF", "#ECECE8"};
+    "#FCEBC7", "#EEDDFA", "#DCE7FD", "#FADADF", "#D4EEF7", "#E2E0FA", "#DDF0D6", "#FBE2CC", "#F1E4D6", "#D3F1EF",
+    "#ECECE8"};
 constexpr const char* kSoftText[kCategoryCount] = {
-    "#6B4700", "#5B1E85", "#123F8F", "#7E1F2C", "#23561A", "#6E3405", "#0B5454", "#3D3D3A"};
+    "#6B4700", "#5B1E85", "#123F8F", "#7E1F2C", "#0A4F69", "#2E2878", "#23561A", "#6E3405", "#55361A", "#0B5454",
+    "#3D3D3A"};
 constexpr const char* kCodeColor[kCategoryCount] = {
-    "#E2BE7A", "#C58AE5", "#67AEF5", "#E07F88", "#9BC57E", "#D9A066", "#5FC7C2", "#8A91A0"};
+    "#E2BE7A", "#C58AE5", "#67AEF5", "#E07F88", "#56B7DB", "#9A94F0", "#9BC57E", "#D9A066", "#C9A27A", "#5FC7C2",
+    "#8A91A0"};
 constexpr const char* kGlyphs[kCategoryCount] = {
     "M13 2L4 14H11L10 22L20 9H13Z",
     "M6 3V21M6 8H12A6 6 0 0 1 18 14V21",
     "M5 12H19M13 6L19 12L13 18",
     "M4 9H8L13 5V19L8 15H4ZM16.5 9A4 4 0 0 1 16.5 15",
+    "M2 12C5 7 8.5 5 12 5C15.5 5 19 7 22 12C19 17 15.5 19 12 19C8.5 19 5 17 2 12ZM12 9A3 3 0 1 0 12 15A3 3 0 1 0 12 9",
+    "M4 7H10M7 4V10M14 7H20M4 17H10M14 15H20M14 19H20",
     "M12 3L14.6 9.2L21 9.6L16 13.8L17.6 20L12 16.6L6.4 20L8 13.8L3 9.6L9.4 9.2Z",
     "M8 4C5 4 5 8 5 10S3 12 3 12S5 12 5 14S5 20 8 20M16 4C19 4 19 8 19 10S21 12 21 12S19 12 19 14S19 20 16 20",
+    "M3 5H5V7H3ZM3 11H5V13H3ZM3 17H5V19H3ZM8 6H21M8 12H21M8 18H21",
     "M4 18C6 9 10 5 13 5M16 7A3 3 0 1 0 16 13A3 3 0 1 0 16 7M3 21H21",
     "M8 7L3 12L8 17M16 7L21 12L16 17"};
 constexpr const char* kColorNames[] = {
     "White", "Black", "Gray", "Red", "Orange", "Yellow", "Gold", "Green", "Blue", "Purple", "Pink", "Clear"};
 
 QColor Hex(const char* value) { return QColor(QString::fromLatin1(value)); }
+
+/// Lays its widgets out in a row and starts a new row when the next one no
+/// longer fits, so every category chip stays visible in a narrow Code Box.
+class WrapLayout final : public QLayout
+{
+public:
+    explicit WrapLayout(QWidget* parent) : QLayout(parent) {}
+    ~WrapLayout() override
+    {
+        while (auto* item = takeAt(0)) delete item;
+    }
+
+    void addItem(QLayoutItem* item) override { items_.push_back(item); }
+    [[nodiscard]] int count() const override { return static_cast<int>(items_.size()); }
+    [[nodiscard]] QLayoutItem* itemAt(int index) const override
+    {
+        return index >= 0 && index < count() ? items_[static_cast<std::size_t>(index)] : nullptr;
+    }
+    QLayoutItem* takeAt(int index) override
+    {
+        if (index < 0 || index >= count()) return nullptr;
+        auto* item = items_[static_cast<std::size_t>(index)];
+        items_.erase(items_.begin() + index);
+        return item;
+    }
+    [[nodiscard]] Qt::Orientations expandingDirections() const override { return {}; }
+    [[nodiscard]] bool hasHeightForWidth() const override { return true; }
+    [[nodiscard]] int heightForWidth(int width) const override { return Arrange(QRect(0, 0, width, 0), false); }
+    void setGeometry(const QRect& rect) override
+    {
+        QLayout::setGeometry(rect);
+        (void)Arrange(rect, true);
+    }
+    [[nodiscard]] QSize sizeHint() const override { return minimumSize(); }
+    [[nodiscard]] QSize minimumSize() const override
+    {
+        // As narrow as the widest chip: the rest wraps.
+        QSize size;
+        for (const auto* item : items_) size = size.expandedTo(item->minimumSize());
+        const auto margins = contentsMargins();
+        return size + QSize(margins.left() + margins.right(), margins.top() + margins.bottom());
+    }
+
+private:
+    int Arrange(const QRect& rect, bool place) const
+    {
+        const auto margins = contentsMargins();
+        const auto area = rect.adjusted(margins.left(), margins.top(), -margins.right(), -margins.bottom());
+        int x = area.x();
+        int y = area.y();
+        int rowHeight = 0;
+        for (auto* item : items_)
+        {
+            const auto hint = item->sizeHint();
+            if (x > area.x() && x + hint.width() > area.right() + 1)
+            {
+                x = area.x();
+                y += rowHeight + spacing();
+                rowHeight = 0;
+            }
+            if (place) item->setGeometry(QRect(QPoint(x, y), hint));
+            x += hint.width() + spacing();
+            rowHeight = std::max(rowHeight, hint.height());
+        }
+        return y + rowHeight - rect.y() + margins.bottom();
+    }
+
+    std::vector<QLayoutItem*> items_;
+};
 
 int CategoryOf(const std::string& id)
 {
@@ -996,7 +1077,7 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     chips_ = new QWidget(this);
     chips_->setObjectName(QStringLiteral("SagaBlocksChips"));
     chips_->setAttribute(Qt::WA_StyledBackground);
-    chipsLayout_ = new QHBoxLayout(chips_);
+    chipsLayout_ = new WrapLayout(chips_);
     chipsLayout_->setContentsMargins(14, 10, 14, 10);
     chipsLayout_->setSpacing(6);
     layout->addWidget(chips_);
@@ -1526,7 +1607,6 @@ void BehaviorBlocksCanvas::BuildChips()
         { SetPaletteCategory(checked ? id : std::string{}); });
         chipsLayout_->addWidget(chip);
     }
-    chipsLayout_->addStretch(1);
 }
 
 void BehaviorBlocksCanvas::AddTokens(QHBoxLayout* row, QWidget* owner, const std::vector<BehaviorBlockToken>& tokens,
@@ -2063,6 +2143,8 @@ void BehaviorBlocksCanvas::BuildVariables(const BehaviorBlocksType& type, QLayou
     kind->addItem(QStringLiteral("number"), QStringLiteral("Number"));
     kind->addItem(QStringLiteral("text"), QStringLiteral("Text"));
     kind->addItem(QStringLiteral("true or false"), QStringLiteral("Toggle"));
+    kind->addItem(QStringLiteral("list of numbers"), QStringLiteral("NumberList"));
+    kind->addItem(QStringLiteral("list of texts"), QStringLiteral("TextList"));
     auto* add = new QPushButton(QStringLiteral("Add"), form);
     add->setObjectName(QStringLiteral("SagaBlocksTextButton"));
     add->setProperty("action", QString::fromStdString("saga.blocks.variable-add." + type.type));

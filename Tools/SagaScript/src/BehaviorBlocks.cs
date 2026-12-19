@@ -68,7 +68,12 @@ internal sealed record BlockTemplate(
     public string Faster { get; init; } = "";
 }
 
-internal enum BlockTemplateShape { Call, Assign, AssignVector, AssignColor, IfCall, Generic }
+/// <summary>
+/// Pattern: the template's own C# is the shape. A statement shows as the
+/// block when it has the same syntax as <see cref="BlockTemplate.Code"/>, each
+/// {0}, {1}... standing for any value and an empty body for any blocks.
+/// </summary>
+internal enum BlockTemplateShape { Call, Assign, AssignVector, AssignColor, IfCall, Generic, Pattern }
 
 internal static partial class BehaviorBlocks
 {
@@ -76,13 +81,25 @@ internal static partial class BehaviorBlocks
         ["White", "Black", "Gray", "Red", "Orange", "Yellow", "Gold", "Green", "Blue", "Purple", "Pink", "Clear"];
 
     public const string Events = "Events", Control = "Control", Motion = "Motion", Looks = "Looks",
-        Game = "Game", Variables = "Variables", Physics = "Physics", Code = "Code";
+        Game = "Game", Variables = "Variables", Physics = "Physics", Code = "Code",
+        Detect = "Detect", MathCategory = "Math", Lists = "Lists";
 
     private static BlockSlotTemplate Number(string name, string value) => new(name, BlockSlotKind.Number, value);
     private static BlockSlotTemplate Rate(string name, string value) => new(name, BlockSlotKind.Rate, value);
     private static BlockSlotTemplate Text(string name, string value) => new(name, BlockSlotKind.Text, value);
     private static BlockSlotTemplate Toggle(string name) => new(name, BlockSlotKind.Toggle, "true");
     private static BlockSlotTemplate Condition(string value) => new("condition", BlockSlotKind.Expression, value);
+    private static BlockSlotTemplate Value(string name, string value) => new(name, BlockSlotKind.Expression, value);
+    private static BlockSlotTemplate Variable(string name = "variable") => new(name, BlockSlotKind.Variable, "");
+    /// <summary>A list field of the behavior; its default picks the first list.</summary>
+    private static BlockSlotTemplate List() => new("list", BlockSlotKind.Variable, ListDefault);
+    private static BlockSlotTemplate ColorName(string name, string value) => new(name, BlockSlotKind.Color, value);
+
+    private const string ListDefault = "@list";
+
+    private static BlockTemplate Pattern(string id, string category, string label, string code,
+        BlockSlotTemplate[] slots, string level = "High", string description = "") =>
+        new(id, category, label, "", BlockTemplateShape.Pattern, code, slots) { Level = level, Description = description };
 
     public static readonly BlockTemplate[] Palette =
     [
@@ -197,6 +214,182 @@ internal static partial class BehaviorBlocks
             "{0} += {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "1")]),
         new("variable.reduce", Variables, "reduce {variable} by {value}", "", BlockTemplateShape.Generic,
             "{0} -= {1};", [new("variable", BlockSlotKind.Variable, ""), Number("value", "1")]),
+        // Everything below reads back by its own C#: a statement with the same
+        // syntax as a block's code shows as that block. The more exact blocks
+        // come first, so "slide to" is found before "move toward".
+
+        // Motion
+        Pattern("motion.step", Motion, "step forward {meters} meters", "Self.Position += Self.Forward * {0};",
+            [Number("meters", "1")], description: "Moves the way the object faces."),
+        Pattern("motion.step-each-second", Motion, "go forward {speed} meters each second",
+            "Self.Position += {0} * Self.Forward;", [Rate("speed", "2")],
+            description: "Moves the way the object faces, the same distance each second at any frame rate."),
+        Pattern("motion.rise", Motion, "rise by {meters} meters", "Self.Position += Vector3.Up * {0};",
+            [Number("meters", "1")]),
+        Pattern("motion.shift", Motion, "shift right by {meters} meters", "Self.Position += Vector3.Right * {0};",
+            [Number("meters", "1")], description: "A negative number shifts left."),
+        Pattern("motion.slide-to", Motion, "slide to {x} {y} {z} at {speed} meters each second",
+            "Self.MoveTowards({0}, {1}, {2}, {3} * Time.Delta);",
+            [Number("x", "0"), Number("y", "0"), Number("z", "0"), Number("speed", "2")],
+            description: "Call it every frame; it stops on arrival."),
+        Pattern("motion.go-to-object", Motion, "go to {target}", "Self.Position = World.Find({0}).Position;",
+            [Text("target", "Player")], description: "Jumps to the object with this scene id."),
+        Pattern("motion.set-x", Motion, "put x at {x}", "Self.Position = Self.Position with {{ X = {0} }};",
+            [Number("x", "0")]),
+        Pattern("motion.set-y", Motion, "put y at {y}", "Self.Position = Self.Position with {{ Y = {0} }};",
+            [Number("y", "0")]),
+        Pattern("motion.set-z", Motion, "put z at {z}", "Self.Position = Self.Position with {{ Z = {0} }};",
+            [Number("z", "0")]),
+        Pattern("motion.face-direction", Motion, "face direction {degrees} degrees",
+            "Self.Rotation = Self.Rotation with {{ Y = {0} }};", [Number("degrees", "90")],
+            description: "0 faces forward; the turn is around the up axis."),
+        new("motion.rotation", Motion, "set rotation to {x} {y} {z} degrees", "Self.Rotation",
+            BlockTemplateShape.AssignVector, "Self.Rotation = new Vector3({0}, {1}, {2});",
+            [Number("x", "0"), Number("y", "0"), Number("z", "0")]),
+
+        // Looks
+        Pattern("looks.toggle", Looks, "switch between shown and hidden", "Self.Visible = !Self.Visible;", []),
+        Pattern("looks.grow", Looks, "grow by {amount}", "Self.Scale += Vector3.One * {0};",
+            [Number("amount", "0.1")], description: "A negative number shrinks the object."),
+        Pattern("looks.size-percent", Looks, "set size to {percent} percent", "Self.Scale = Vector3.One * ({0} / 100f);",
+            [Number("percent", "100")]),
+        Pattern("looks.multiply-size", Looks, "multiply size by {times}", "Self.Scale *= {0};", [Number("times", "2")]),
+        Pattern("looks.opacity", Looks, "set opacity to {amount}", "Self.Color = Self.Color with {{ A = {0} }};",
+            [Number("amount", "0.5")], description: "1 is solid, 0 is invisible."),
+        Pattern("looks.blend", Looks, "blend color toward {color} by {amount}",
+            "Self.Color = Color.Lerp(Self.Color, Color.{0}, {1});", [ColorName("color", "Red"), Number("amount", "0.1")],
+            description: "0 keeps the color, 1 takes the new one."),
+        Pattern("looks.hex", Looks, "set color to hex {hex}", "Self.Color = Color.FromHex({0});",
+            [Text("hex", "#1F5EFF")]),
+        new("looks.light-brightness", Looks, "set light brightness to {value}", "Self.LightIntensity",
+            BlockTemplateShape.Assign, "Self.LightIntensity = {0};", [Number("value", "1")]),
+        new("looks.light-color", Looks, "set light color to {color}", "Self.LightColor",
+            BlockTemplateShape.AssignColor, "Self.LightColor = Color.{0};", [ColorName("color", "Yellow")]),
+        new("looks.light-range", Looks, "set light reach to {meters} meters", "Self.LightRange",
+            BlockTemplateShape.Assign, "Self.LightRange = {0};", [Number("meters", "10")]) { Level = "Low" },
+
+        // Detect: what is around the object, the keys and the clock.
+        Pattern("detect.if-exists", Detect, "if {target} is in the game", "if (World.Find({0}).Exists)\n{{\n}}",
+            [Text("target", "Coin")]),
+        Pattern("detect.if-shown", Detect, "if I am shown", "if (Self.Visible)\n{{\n}}", []),
+        Pattern("detect.if-pushed", Detect, "if {action} is pushed more than {amount}",
+            "if (Input.Value({0}) > {1})\n{{\n}}", [Text("action", "Throttle"), Number("amount", "0.5")]),
+        Pattern("detect.if-ahead", Detect, "if something is ahead within {meters} meters",
+            "if (Self.Raycast(Self.Forward, {0}, out var hit))\n{{\n}}", [Number("meters", "5")], level: "Low",
+            description: "Inside, hit.Object is what was hit and hit.Distance how far it is."),
+        Pattern("detect.distance", Detect, "set {variable} to the distance to {target}", "{0} = DistanceTo({1});",
+            [Variable(), Text("target", "Player")]),
+        Pattern("detect.game-time", Detect, "set {variable} to the game time", "{0} = Time.Elapsed;", [Variable()],
+            description: "Seconds since the game started."),
+        Pattern("detect.my-x", Detect, "set {variable} to my x position", "{0} = Self.Position.X;", [Variable()]),
+        Pattern("detect.my-y", Detect, "set {variable} to my y position", "{0} = Self.Position.Y;", [Variable()]),
+        Pattern("detect.my-z", Detect, "set {variable} to my z position", "{0} = Self.Position.Z;", [Variable()]),
+        Pattern("detect.input-value", Detect, "set {variable} to how far {action} is pushed",
+            "{0} = Input.Value({1});", [Variable(), Text("action", "Throttle")],
+            description: "0 when the key or stick is let go, 1 when it is all the way."),
+        Pattern("detect.frame", Detect, "set {variable} to the frame number", "{0} = Time.Frame;", [Variable()],
+            level: "Low"),
+
+        // Math: each block works a value out and keeps it in a variable.
+        Pattern("math.random", MathCategory, "set {variable} to a random number from {min} to {max}",
+            "{0} = Random.Range({1}, {2});", [Variable(), Number("min", "1"), Number("max", "10")],
+            description: "Whole numbers leave out the last one; numbers with a point can be anything in between. The same each run."),
+        Pattern("math.round", MathCategory, "set {variable} to {value} rounded", "{0} = MathF.Round({1});",
+            [Variable(), Number("value", "2.5")]),
+        Pattern("math.floor", MathCategory, "set {variable} to {value} rounded down", "{0} = MathF.Floor({1});",
+            [Variable(), Number("value", "2.5")]),
+        Pattern("math.ceiling", MathCategory, "set {variable} to {value} rounded up", "{0} = MathF.Ceiling({1});",
+            [Variable(), Number("value", "2.5")]),
+        Pattern("math.absolute", MathCategory, "set {variable} to {value} without its sign", "{0} = MathF.Abs({1});",
+            [Variable(), Number("value", "-3")]),
+        Pattern("math.square-root", MathCategory, "set {variable} to the square root of {value}",
+            "{0} = MathF.Sqrt({1});", [Variable(), Number("value", "16")]),
+        Pattern("math.sine", MathCategory, "set {variable} to the sine of {degrees} degrees",
+            "{0} = MathF.Sin({1} * MathF.PI / 180f);", [Variable(), Number("degrees", "90")]),
+        Pattern("math.cosine", MathCategory, "set {variable} to the cosine of {degrees} degrees",
+            "{0} = MathF.Cos({1} * MathF.PI / 180f);", [Variable(), Number("degrees", "0")]),
+        Pattern("math.remainder", MathCategory, "set {variable} to the remainder of {a} divided by {b}",
+            "{0} = {1} % {2};", [Variable(), Number("a", "7"), Number("b", "3")]),
+        Pattern("math.clamp", MathCategory, "set {variable} to {value} kept between {min} and {max}",
+            "{0} = Math.Clamp({1}, {2}, {3});", [Variable(), Number("value", "5"), Number("min", "0"), Number("max", "10")]),
+        Pattern("math.smaller", MathCategory, "set {variable} to the smaller of {a} and {b}", "{0} = MathF.Min({1}, {2});",
+            [Variable(), Number("a", "1"), Number("b", "2")]),
+        Pattern("math.larger", MathCategory, "set {variable} to the larger of {a} and {b}", "{0} = MathF.Max({1}, {2});",
+            [Variable(), Number("a", "1"), Number("b", "2")]),
+        Pattern("math.multiply", MathCategory, "multiply {variable} by {value}", "{0} *= {1};",
+            [Variable(), Number("value", "2")]),
+        Pattern("math.divide", MathCategory, "divide {variable} by {value}", "{0} /= {1};",
+            [Variable(), Number("value", "2")]),
+        Pattern("math.join", MathCategory, "set {variable} to {first} joined with {second}",
+            "{0} = string.Concat({1}, {2});", [Variable(), Text("first", "Score: "), Text("second", "10")],
+            description: "For a text variable."),
+        Pattern("math.length", MathCategory, "set {variable} to the length of {text}", "{0} = {1}.Length;",
+            [Variable(), Text("text", "hello")]),
+        Pattern("math.letter", MathCategory, "set {variable} to letter {position} of {text}",
+            "{0} = {2}[{1} - 1].ToString();", [Variable(), Number("position", "1"), Text("text", "hello")],
+            description: "Letters are counted from 1. For a text variable."),
+        Pattern("math.if-chance", MathCategory, "with a {percent} percent chance", "if (Random.Chance({0} / 100f))\n{{\n}}",
+            [Number("percent", "50")]),
+
+        // Lists: a list variable holds many numbers or texts in order,
+        // counted from 1 like the letters of a text.
+        Pattern("list.add", Lists, "add {item} to {list}", "{1}.Add({0});", [Number("item", "1"), List()]),
+        Pattern("list.insert", Lists, "insert {item} at position {position} of {list}", "{2}.Insert({1} - 1, {0});",
+            [Number("item", "1"), Number("position", "1"), List()]),
+        Pattern("list.replace", Lists, "replace item {position} of {list} with {item}", "{1}[{0} - 1] = {2};",
+            [Number("position", "1"), List(), Number("item", "1")]),
+        Pattern("list.remove-at", Lists, "remove item {position} of {list}", "{1}.RemoveAt({0} - 1);",
+            [Number("position", "1"), List()]),
+        Pattern("list.remove", Lists, "remove {item} from {list}", "{1}.Remove({0});", [Number("item", "1"), List()]),
+        Pattern("list.clear", Lists, "empty {list}", "{0}.Clear();", [List()]),
+        Pattern("list.item", Lists, "set {variable} to item {position} of {list}", "{0} = {2}[{1} - 1];",
+            [Variable(), Number("position", "1"), List()]),
+        Pattern("list.position", Lists, "set {variable} to the position of {item} in {list}",
+            "{0} = {2}.IndexOf({1}) + 1;", [Variable(), Number("item", "1"), List()],
+            description: "0 when the item is not in the list."),
+        Pattern("list.count", Lists, "set {variable} to the number of items in {list}", "{0} = {1}.Count;",
+            [Variable(), List()]),
+        Pattern("list.if-has", Lists, "if {collection} has {item}", "if ({0}.Contains({1}))\n{{\n}}",
+            [new("collection", BlockSlotKind.Variable, ListDefault), Number("item", "1")],
+            description: "Works for a list and for a text."),
+        new("control.for-each", Control, "for each item in {list}", "", BlockTemplateShape.Generic,
+            "foreach (var item in {0})\n{{\n}}", [List()]) { Description = "Runs its blocks once for each item of a list." },
+        Pattern("list.item-at-index", Lists, "set {variable} to {list} at index {index}", "{0} = {1}[{2}];",
+            [Variable(), List(), Number("index", "0")], level: "Low", description: "Counted from 0, as C# counts."),
+        Pattern("list.remove-index", Lists, "remove index {index} of {list}", "{1}.RemoveAt({0});",
+            [Number("index", "0"), List()], level: "Low", description: "Counted from 0, as C# counts."),
+
+        // Game: another object by its scene id, and copies of this one.
+        Pattern("game.object-active", Game, "set {target} active {active}", "World.Find({0}).Active = {1};",
+            [Text("target", "Door"), Toggle("active")]),
+        Pattern("game.object-shown", Game, "show {target} {visible}", "World.Find({0}).Visible = {1};",
+            [Text("target", "Door"), Toggle("visible")]),
+        Pattern("game.object-color", Game, "set color of {target} to {color}", "World.Find({0}).Color = Color.{1};",
+            [Text("target", "Door"), ColorName("color", "Green")]),
+        Pattern("game.object-position", Game, "put {target} at {x} {y} {z}",
+            "World.Find({0}).Position = new Vector3({1}, {2}, {3});",
+            [Text("target", "Coin"), Number("x", "0"), Number("y", "1"), Number("z", "0")]),
+        Pattern("game.object-remove", Game, "remove {target}", "World.Find({0}).Destroy();", [Text("target", "Coin")]),
+
+        // Variables
+        Pattern("variable.shared-get", Variables, "set {variable} to shared {name}", "{0} = Shared.Get({1});",
+            [Variable(), Text("name", "score")]),
+
+        // Control. The comparisons come last: any if of that shape reads as them.
+        new("control.while", Control, "repeat while {condition}", "", BlockTemplateShape.Generic,
+            "while ({0})\n{{\n}}", [Condition("false")])
+            { Level = "Low", Description = "Repeats inside one frame. To repeat over time, use Every frame." },
+        Pattern("control.if-not", Control, "if not {condition}", "if (!{0})\n{{\n}}", [Condition("Self.Visible")]),
+        Pattern("control.if-and", Control, "if {first} and {second}", "if ({0} && {1})\n{{\n}}",
+            [Value("first", "true"), Value("second", "true")]),
+        Pattern("control.if-or", Control, "if {first} or {second}", "if ({0} || {1})\n{{\n}}",
+            [Value("first", "true"), Value("second", "false")]),
+        Pattern("control.if-more", Control, "if {a} is more than {b}", "if ({0} > {1})\n{{\n}}",
+            [Value("a", "Time.Elapsed"), Number("b", "10")]),
+        Pattern("control.if-less", Control, "if {a} is less than {b}", "if ({0} < {1})\n{{\n}}",
+            [Value("a", "Time.Elapsed"), Number("b", "10")]),
+        Pattern("control.if-equals", Control, "if {a} equals {b}", "if ({0} == {1})\n{{\n}}",
+            [Value("a", "Shared.Get(\"score\")"), Number("b", "10")]),
     ];
 
     /// <summary>The events a behavior can react to, in the order they are shown.</summary>
@@ -472,7 +665,18 @@ internal static partial class BehaviorBlocks
                 }
             }
         }
-        if (template is null) return null;
+        // An assignment that shows C# in its box, such as "show !Self.Visible",
+        // reads better as a block of its own shape when there is one.
+        // A library call keeps its block unless a block of a more exact
+        // shape names it, such as "slide to" for MoveTowards at a speed.
+        if (template is null ||
+            template.Shape is BlockTemplateShape.Assign or BlockTemplateShape.AssignColor or BlockTemplateShape.AssignVector &&
+            values.Select((value, index) => PlainValue(template.Slots[index].Kind, value).Value).Any(value => value is null) ||
+            template.Library.Length > 0)
+        {
+            if (MatchPattern(statement, anchoredOnly: template is not null) is { } pattern) return pattern;
+            if (template is null) return null;
+        }
         var description = new Description
         {
             TemplateId = template.Id, Category = template.Category, Label = template.Label, Level = template.Level,
@@ -494,6 +698,124 @@ internal static partial class BehaviorBlocks
         }
         if (body is not null) description.Bodies.Add(new Body("", "", body));
         return description;
+    }
+
+    private const string PatternSlot = "__sagaSlot";
+
+    /// <summary>Each pattern template's code parsed once, with its values as named holes.</summary>
+    private static readonly Dictionary<string, StatementSyntax> PatternTrees = new(StringComparer.Ordinal);
+
+    private static StatementSyntax PatternTree(BlockTemplate template)
+    {
+        lock (PatternTrees)
+        {
+            if (!PatternTrees.TryGetValue(template.Id, out var tree))
+            {
+                var holes = Enumerable.Range(0, template.Slots.Length)
+                    .Select(index => (object)(PatternSlot + index.ToString(CultureInfo.InvariantCulture))).ToArray();
+                tree = SyntaxFactory.ParseStatement(string.Format(CultureInfo.InvariantCulture, template.Code, holes));
+                PatternTrees[template.Id] = tree;
+            }
+            return tree;
+        }
+    }
+
+    /// <summary>
+    /// The first pattern block with the statement's syntax, in palette order.
+    /// </summary>
+    /// <param name="anchoredOnly">Only blocks that name what they call, so
+    /// "add {item} to {list}" does not take a library's own Add.</param>
+    private static Description? MatchPattern(StatementSyntax statement, bool anchoredOnly = false)
+    {
+        foreach (var template in AllTemplates)
+        {
+            if (template.Shape != BlockTemplateShape.Pattern) continue;
+            if (anchoredOnly && PatternTree(template).DescendantNodes().OfType<MemberAccessExpressionSyntax>()
+                    .Any(access => access.Expression is IdentifierNameSyntax receiver && HoleIndex(receiver) is not null))
+                continue;
+            var values = new ExpressionSyntax?[template.Slots.Length];
+            var bodies = new List<StatementSyntax>();
+            if (!SameShape(PatternTree(template), statement, values, bodies) || values.Any(value => value is null))
+                continue;
+            var description = new Description
+            {
+                TemplateId = template.Id, Category = template.Category, Label = template.Label, Level = template.Level,
+            };
+            var slotIndex = 0;
+            foreach (var part in SplitLabel(template.Label))
+            {
+                if (part.StartsWith('{'))
+                {
+                    var slot = template.Slots[slotIndex];
+                    AddSlot(description, slot.Name, slot.Kind, values[slotIndex]!);
+                    ++slotIndex;
+                }
+                else
+                {
+                    description.Words.Add(new Token(description.Words.Count == 0 && bodies.Count > 0 ? "kw" : "w", part));
+                }
+            }
+            foreach (var body in bodies) description.Bodies.Add(new Body("", "", body));
+            return description;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="node"/> has the syntax of <paramref name="pattern"/>:
+    /// the same kinds and tokens, trivia aside. A hole takes any value (the
+    /// same one each time it appears), Color.{hole} any color name, and an
+    /// empty body any statement.
+    /// </summary>
+    private static bool SameShape(SyntaxNode pattern, SyntaxNode node, ExpressionSyntax?[] values,
+        List<StatementSyntax> bodies)
+    {
+        if (pattern is IdentifierNameSyntax hole && HoleIndex(hole) is { } index && node is ExpressionSyntax value)
+            return Bind(values, index, value);
+        if (pattern is MemberAccessExpressionSyntax
+                { Expression: IdentifierNameSyntax { Identifier.Text: "Color" }, Name: IdentifierNameSyntax colorHole } &&
+            HoleIndex(colorHole) is { } colorIndex)
+        {
+            return node is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "Color" } } color &&
+                   Bind(values, colorIndex, color);
+        }
+        if (pattern is BlockSyntax { Statements.Count: 0 } && pattern.Parent is StatementSyntax &&
+            node is StatementSyntax body)
+        {
+            bodies.Add(body);
+            return true;
+        }
+        if (pattern.RawKind != node.RawKind) return false;
+        var expected = pattern.ChildNodesAndTokens();
+        var actual = node.ChildNodesAndTokens();
+        if (expected.Count != actual.Count) return false;
+        for (var child = 0; child < expected.Count; ++child)
+        {
+            var (want, have) = (expected[child], actual[child]);
+            if (want.IsToken != have.IsToken) return false;
+            if (want.IsToken)
+            {
+                if (want.RawKind != have.RawKind || want.AsToken().ValueText != have.AsToken().ValueText) return false;
+            }
+            else if (!SameShape(want.AsNode()!, have.AsNode()!, values, bodies))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int? HoleIndex(IdentifierNameSyntax name) =>
+        name.Identifier.Text.StartsWith(PatternSlot, StringComparison.Ordinal) &&
+        int.TryParse(name.Identifier.Text.AsSpan(PatternSlot.Length), NumberStyles.None, CultureInfo.InvariantCulture,
+            out var index) ? index : null;
+
+    private static bool Bind(ExpressionSyntax?[] values, int index, ExpressionSyntax value)
+    {
+        if (index >= values.Length) return false;
+        if (values[index] is { } bound) return Flat(bound) == Flat(value);
+        values[index] = value;
+        return true;
     }
 
     private static IEnumerable<string> SplitLabel(string label)
@@ -553,7 +875,11 @@ internal static partial class BehaviorBlocks
             }
             if (number is not LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NumericLiteralExpression } literal)
                 return (null, value);
-            var plain = Convert.ToDouble(literal.Token.Value, CultureInfo.InvariantCulture);
+            // 0.1f is shown as 0.1, the number that was typed, not as the
+            // nearest double of the float.
+            var plain = literal.Token.Value is float single
+                ? double.Parse(single.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)
+                : Convert.ToDouble(literal.Token.Value, CultureInfo.InvariantCulture);
             return ((negative ? -plain : plain).ToString("R", CultureInfo.InvariantCulture), value);
         case BlockSlotKind.Rate:
             if (PlainValue(BlockSlotKind.Number, value) is ({ } zero, _) && zero == "0") return ("0", value);
@@ -576,6 +902,11 @@ internal static partial class BehaviorBlocks
             return value is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.Text: "Color" } } color &&
                    ColorNames.Contains(color.Name.Identifier.Text)
                 ? (color.Name.Identifier.Text, color.Name) : (null, value);
+        case BlockSlotKind.Variable:
+            return value is IdentifierNameSyntax ||
+                   value is MemberAccessExpressionSyntax access &&
+                   access.DescendantNodesAndSelf().All(node => node is MemberAccessExpressionSyntax or IdentifierNameSyntax or ThisExpressionSyntax)
+                ? (Flat(value), value) : (null, value);
         default:
             return (null, value);
         }
@@ -632,7 +963,8 @@ internal static partial class BehaviorBlocks
             template.Target.Length > 0)
         .Select(template => template.Target).ToHashSet(StringComparer.Ordinal);
 
-    private static readonly string[] CategoryOrder = [Events, Control, Motion, Looks, Game, Variables, Physics, Code];
+    private static readonly string[] CategoryOrder =
+        [Events, Control, Motion, Looks, Detect, MathCategory, Game, Variables, Lists, Physics, Code];
 
     private static string CallCategory(string callee)
     {
@@ -811,7 +1143,8 @@ internal static partial class BehaviorBlocks
                 slots.Add(new JsonObject { ["name"] = slot.Name, ["kind"] = slot.Kind.ToString(), ["default"] = slot.Default });
             var code = StatementCode(template, template.Slots.Select(slot =>
                 slot.Kind == BlockSlotKind.Variable ? "score" :
-                template.Library.Length > 0 ? PreviewValue(slot) : slot.Default).ToArray());
+                template.Library.Length > 0 || template.Shape == BlockTemplateShape.Pattern
+                    ? PreviewValue(slot) : slot.Default).ToArray());
             var statement = SyntaxFactory.ParseStatement(code);
             var description = Describe(statement);
             palette.Add(new JsonObject
@@ -1096,9 +1429,28 @@ internal static partial class BehaviorBlocks
         var target = description.Slots[slot];
         if (!target.Editable)
             throw new BlockEditException("Blocks.ReadOnlySlot", "This value can only be changed in C#.");
-        var replacement = FormatSlot(target.Kind, value);
+        var replacement = target.Kind == BlockSlotKind.Rate
+            ? FormatSlot(target.Kind, value)
+            : Grouped(target.EditTarget, FormatSlot(target.Kind, value));
         return source.Remove(target.EditTarget.SpanStart, target.EditTarget.Span.Length)
             .Insert(target.EditTarget.SpanStart, replacement);
+    }
+
+    /// <summary>
+    /// The value in brackets when it goes inside a bigger value and is not
+    /// a single name, number, text or call, so it keeps its meaning.
+    /// </summary>
+    private static string Grouped(SyntaxNode place, string value)
+    {
+        var inside = place.Parent is BinaryExpressionSyntax or PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax ||
+            place.Parent is MemberAccessExpressionSyntax access && access.Expression == place ||
+            place.Parent is ElementAccessExpressionSyntax element && element.Expression == place;
+        if (!inside) return value;
+        var parsed = SyntaxFactory.ParseExpression(value);
+        return parsed is IdentifierNameSyntax or LiteralExpressionSyntax or InvocationExpressionSyntax or
+            MemberAccessExpressionSyntax or ParenthesizedExpressionSyntax or ElementAccessExpressionSyntax or
+            ThisExpressionSyntax
+            ? value : "(" + value + ")";
     }
 
     private static string InsertTemplate(string source, string parentId, int index, BlockTemplate template,
@@ -1128,7 +1480,8 @@ internal static partial class BehaviorBlocks
             values[slot] = definition.Kind switch
             {
                 BlockSlotKind.Name => FormatSlot(BlockSlotKind.Name, given ?? UniqueLocalName(root, parentId, definition.Default)),
-                BlockSlotKind.Variable => FormatSlot(BlockSlotKind.Variable, given ?? DefaultVariable(root, parentId)),
+                BlockSlotKind.Variable => FormatSlot(BlockSlotKind.Variable,
+                    given ?? DefaultVariable(root, parentId, definition.Default == ListDefault)),
                 _ => FormatSlot(definition.Kind, given ?? definition.Default),
             };
         }
@@ -1148,16 +1501,22 @@ internal static partial class BehaviorBlocks
         return name;
     }
 
-    private static string DefaultVariable(SyntaxNode root, string parentId)
+    private static string DefaultVariable(SyntaxNode root, string parentId, bool list = false)
     {
         var method = FindMethod(root, parentId);
         if (method.Parent is ClassDeclarationSyntax type &&
             Fields(type).FirstOrDefault(item => !item.Field.Modifiers.Any(SyntaxKind.ConstKeyword) &&
-                                                !item.Field.Modifiers.Any(SyntaxKind.ReadOnlyKeyword)) is
+                                                (list ? IsList(item.Field.Declaration.Type)
+                                                      : !item.Field.Modifiers.Any(SyntaxKind.ReadOnlyKeyword) &&
+                                                        !IsList(item.Field.Declaration.Type))) is
             { Variable: { } variable })
             return variable.Identifier.Text;
-        throw new BlockEditException("Blocks.NoVariable", "Make a variable first.");
+        throw new BlockEditException("Blocks.NoVariable", list ? "Make a list first." : "Make a variable first.");
     }
+
+    private static bool IsList(TypeSyntax type) =>
+        type is GenericNameSyntax { Identifier.Text: "List" } ||
+        type is QualifiedNameSyntax { Right: GenericNameSyntax { Identifier.Text: "List" } };
 
     private static string Insert(string source, string parentId, int index, string code)
     {
@@ -1337,6 +1696,8 @@ internal static partial class BehaviorBlocks
             "Number" => $"private float {name} = 0;",
             "Text" => $"private string {name} = \"\";",
             "Toggle" => $"private bool {name} = false;",
+            "NumberList" => $"private readonly List<float> {name} = new();",
+            "TextList" => $"private readonly List<string> {name} = new();",
             _ => throw new BlockEditException("Blocks.InvalidValue", $"'{valueKind}' is not a variable kind."),
         };
         return InsertMember(source, type, declaration, atStart: true);

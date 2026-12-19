@@ -151,7 +151,7 @@ private:
     QComboBox* themeSelector_ = nullptr;
     QLabel* status_ = nullptr;
     QWidget* chips_ = nullptr;
-    QHBoxLayout* chipsLayout_ = nullptr;
+    QLayout* chipsLayout_ = nullptr;
     QScrollArea* paletteScroll_ = nullptr;
     QWidget* palette_ = nullptr;
     QVBoxLayout* paletteLayout_ = nullptr;
