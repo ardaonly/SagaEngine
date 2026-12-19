@@ -988,6 +988,173 @@ TEST(TransformGizmoTests, DropRejectsCrossingsSingularParentsAndBrokenInput)
     EXPECT_FALSE(DropToGround(local, Transform{}, broken, floor, 10.f));
 }
 
+namespace
+{
+using SagaEditor::AlignSelection;
+using SagaEditor::DistributeSelection;
+using SagaEditor::DropSelectionToGround;
+using SagaEditor::GizmoAlignment;
+using SagaEditor::GizmoDistribution;
+using SagaEditor::GizmoLayoutAxis;
+using SagaEditor::GizmoSelectionRoot;
+
+GizmoVertexSource LayoutBox(std::uint32_t token, float x, float halfWidth = 1.f, float y = 0.f)
+{
+    Transform world;
+    world.position = {x, y, 0};
+    world.scale = {halfWidth, 1, 1};
+    return {kDropBox, kDropBoxIndices, world, token};
+}
+
+GizmoSelectionRoot LayoutRoot(const GizmoVertexSource& box, float x, float y = 0.f)
+{
+    auto local = LocalAt(y);
+    local.position[0] = x;
+    return {box.instance, local, Transform{}, {&box, 1}};
+}
+}
+
+TEST(TransformGizmoTests, AlignmentUsesMeshExtentsAndKeepsReferenceAndInputOrder)
+{
+    const auto a = LayoutBox(10, 2, 2);
+    const auto b = LayoutBox(20, 9, 1);
+    const GizmoSelectionRoot roots[] = {LayoutRoot(b, 9), LayoutRoot(a, 2)};
+    for (auto kind : {GizmoAlignment::Minimum, GizmoAlignment::Center, GizmoAlignment::Maximum})
+    {
+        const auto edits = AlignSelection(roots, GizmoLayoutAxis::X, kind, 10);
+        ASSERT_TRUE(edits);
+        ASSERT_EQ(edits->size(), 2u);
+        EXPECT_EQ((*edits)[0].id, 20u);
+        EXPECT_EQ((*edits)[1].id, 10u);
+        const double expected = kind == GizmoAlignment::Minimum ? 1.0 :
+                                (kind == GizmoAlignment::Center ? 2.0 : 3.0);
+        EXPECT_DOUBLE_EQ((*edits)[0].local.position[0], expected);
+        EXPECT_EQ((*edits)[1].local.position, roots[1].local.position);
+    }
+    EXPECT_DOUBLE_EQ(roots[0].local.position[0], 9.0);
+    EXPECT_FALSE(AlignSelection(roots, GizmoLayoutAxis::X, GizmoAlignment::Center, 99));
+}
+
+TEST(TransformGizmoTests, CompoundMeshBoundsProduceOneEditPerRoot)
+{
+    // A child extends the first root's world bounds from [-1,1] to [-1,6].
+    const GizmoVertexSource family[] = {LayoutBox(1, 0), LayoutBox(2, 5)};
+    const auto other = LayoutBox(3, 10);
+    const GizmoSelectionRoot roots[] = {{100, Identity(), Transform{}, family}, LayoutRoot(other, 10)};
+    const auto edits = AlignSelection(roots, GizmoLayoutAxis::X, GizmoAlignment::Maximum, 3);
+    ASSERT_TRUE(edits);
+    ASSERT_EQ(edits->size(), 2u);
+    EXPECT_EQ(edits->front().id, 100u);
+    EXPECT_DOUBLE_EQ(edits->front().local.position[0], 5.0);
+    EXPECT_EQ(edits->back().local.position, roots[1].local.position);
+}
+
+TEST(TransformGizmoTests, EqualGapsAndEqualCentersDifferForUnequalWidths)
+{
+    const auto a = LayoutBox(1, 0);
+    const auto b = LayoutBox(2, 3, 2);
+    const auto c = LayoutBox(3, 12, 3);
+    const GizmoSelectionRoot roots[] = {LayoutRoot(c, 12), LayoutRoot(a, 0), LayoutRoot(b, 3)};
+    const auto gaps = DistributeSelection(roots, GizmoLayoutAxis::X, GizmoDistribution::EqualGaps);
+    const auto centers = DistributeSelection(roots, GizmoLayoutAxis::X, GizmoDistribution::EqualCenters);
+    ASSERT_TRUE(gaps);
+    ASSERT_TRUE(centers);
+    // [-1,1], [3,7], [9,15] leave two gaps of 2.
+    EXPECT_DOUBLE_EQ(gaps->back().local.position[0], 5.0);
+    EXPECT_DOUBLE_EQ(centers->back().local.position[0], 6.0);
+    for (std::size_t i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ((*gaps)[i].local.position, roots[i].local.position);
+        EXPECT_EQ((*centers)[i].local.position, roots[i].local.position);
+    }
+}
+
+TEST(TransformGizmoTests, DistributionUsesStableIdsForTiedCenters)
+{
+    const auto a = LayoutBox(1, 0), b = LayoutBox(2, 5), c = LayoutBox(3, 5), d = LayoutBox(4, 12);
+    const GizmoSelectionRoot roots[] = {LayoutRoot(d, 12), LayoutRoot(c, 5), LayoutRoot(a, 0), LayoutRoot(b, 5)};
+    const auto edits = DistributeSelection(roots, GizmoLayoutAxis::X, GizmoDistribution::EqualCenters);
+    ASSERT_TRUE(edits);
+    EXPECT_DOUBLE_EQ((*edits)[1].local.position[0], 8.0);
+    EXPECT_DOUBLE_EQ((*edits)[3].local.position[0], 4.0);
+}
+
+TEST(TransformGizmoTests, InsufficientGapSpaceReturnsNoPartialPreview)
+{
+    const auto a = LayoutBox(1, 0), b = LayoutBox(2, 2, 2), c = LayoutBox(3, 4);
+    const GizmoSelectionRoot roots[] = {LayoutRoot(a, 0), LayoutRoot(b, 2), LayoutRoot(c, 4)};
+    EXPECT_FALSE(DistributeSelection(roots, GizmoLayoutAxis::X, GizmoDistribution::EqualGaps));
+    EXPECT_TRUE(DistributeSelection(roots, GizmoLayoutAxis::X, GizmoDistribution::EqualCenters));
+    EXPECT_FALSE(DistributeSelection({roots, 2}, GizmoLayoutAxis::X, GizmoDistribution::EqualGaps));
+}
+
+TEST(TransformGizmoTests, GroupDropExcludesSelectionAndKeepsUnsupportedMembersInFormation)
+{
+    const auto a = LayoutBox(11, 0, 1, 5);
+    const auto b = LayoutBox(12, 0, 1, 9);
+    const auto c = LayoutBox(13, 30, 1, 3);
+    const GizmoSelectionRoot roots[] = {LayoutRoot(a, 0, 5), LayoutRoot(b, 0, 9), LayoutRoot(c, 30, 3)};
+    const GizmoVertexSource scene[] = {a, b, c, GroundAt(0)};
+    const auto result = DropSelectionToGround(roots, scene, 8.f);
+    ASSERT_TRUE(result);
+    ASSERT_EQ(result->edits.size(), 3u);
+    EXPECT_DOUBLE_EQ(result->distance, 4.0);
+    EXPECT_EQ(result->groundInstance, 2u);
+    EXPECT_DOUBLE_EQ(result->edits[0].local.position[1], 1.0);
+    EXPECT_DOUBLE_EQ(result->edits[1].local.position[1], 5.0);
+    EXPECT_DOUBLE_EQ(result->edits[2].local.position[1], -1.0);
+    EXPECT_FALSE(DropSelectionToGround(roots, {scene, 3}, 8.f));
+    EXPECT_FALSE(DropSelectionToGround(roots, scene, 3.9f));
+}
+
+TEST(TransformGizmoTests, GroupDropUsesEachParentInverseAndFirstContact)
+{
+    const auto a = LayoutBox(11, 0, 1, 5);
+    const auto b = LayoutBox(12, 4, 1, 8);
+    Transform parent;
+    parent.position = {4, 8, 0};
+    parent.rotation = SagaEngine::Math::Quat::FromAxisAngle({0,0,1}, 1.57079633f);
+    parent.scale = {-2, 1, 1};
+    auto transformed = b;
+    transformed.world = parent;
+    const GizmoSelectionRoot roots[] = {LayoutRoot(a, 0, 5), {12, Identity(), parent, {&transformed, 1}}};
+    const GizmoVertexSource floor[] = {GroundAt(0)};
+    const auto result = DropSelectionToGround(roots, floor, 10.f);
+    ASSERT_TRUE(result);
+    EXPECT_DOUBLE_EQ(result->distance, 4.0);
+    const auto& local = result->edits[1].local;
+    const auto& p = local.position;
+    const auto pivot = parent.TransformPoint({float(p[0]), float(p[1]), float(p[2])});
+    EXPECT_NEAR(pivot.x, 4.f, 1.e-4f);
+    EXPECT_NEAR(pivot.y, 4.f, 1.e-4f);
+    EXPECT_EQ(local.rotation, roots[1].local.rotation);
+    EXPECT_EQ(local.scale, roots[1].local.scale);
+}
+
+TEST(TransformGizmoTests, InvalidSelectionRejectsEveryEdit)
+{
+    const auto a = LayoutBox(1, 0), b = LayoutBox(2, 4);
+    GizmoSelectionRoot roots[] = {LayoutRoot(a, 0), LayoutRoot(b, 4)};
+    const auto align = [&] { return AlignSelection(roots, GizmoLayoutAxis::Y, GizmoAlignment::Minimum, 1); };
+    ASSERT_TRUE(align());
+    roots[1].id = 1;
+    EXPECT_FALSE(align());
+    roots[1].id = 2;
+    roots[1].meshes = roots[0].meshes;
+    EXPECT_FALSE(align());
+    roots[1].meshes = {&b, 1};
+    Transform singular;
+    singular.scale = {1, 0, 1};
+    roots[1].parentWorld = singular;
+    EXPECT_FALSE(align());
+    roots[1].parentWorld = Transform{};
+    roots[1].local.position[0] = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_FALSE(align());
+    roots[1].local = Identity();
+    roots[1].meshes = {};
+    EXPECT_FALSE(align());
+}
+
 TEST(TransformGizmoTests, MovingAChildWritesItsLocalPosition)
 {
     const auto camera = Camera();
