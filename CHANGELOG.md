@@ -19,6 +19,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   double-click one to copy it into your project's `Content/SagaAssets`
   folder. My Kit keeps parts you save with "Save selected to My Kit", in
   every project.
+- Six more ready-made parts, so a small game needs no code: Checkpoint,
+  Goal Flag, Lava, Chaser, Jump Pad and Speed Pad. Lava and the Chaser send
+  the player back to the last checkpoint it reached.
 - Saga Assets ship with Saga. Saga's own art is CC BY 4.0 (credit "Saga
   Assets by Arda Koyuncu"); the Kenney and KayKit pieces are CC0. Each copied
   asset brings an `asset.json` with its credit.

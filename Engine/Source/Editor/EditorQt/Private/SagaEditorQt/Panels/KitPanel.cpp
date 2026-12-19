@@ -56,6 +56,10 @@ EditorIcon IconForPart(const KitItem& item)
     if (role == "light") return EditorIcon::Light;
     if (role == "coin") return EditorIcon::Success;
     if (role == "door") return EditorIcon::TriggerArea;
+    if (role == "checkpoint") return EditorIcon::SpawnPoint;
+    if (role == "goal") return EditorIcon::Event;
+    if (role == "lava" || role == "chaser") return EditorIcon::Warning;
+    if (role == "jump-pad" || role == "speed-pad") return EditorIcon::Move;
     if (role == "cube" || role == "plane") return EditorIcon::Part;
     if (!item.scripts.empty()) return EditorIcon::BlockBehavior;
     return EditorIcon::Model;
