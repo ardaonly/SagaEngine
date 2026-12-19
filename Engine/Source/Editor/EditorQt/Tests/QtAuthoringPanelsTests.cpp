@@ -1698,3 +1698,52 @@ TEST(QtAuthoringPanelsTests, ProblemsReportedFromAnotherThreadReachTheListOnItsO
     EXPECT_EQ(problems.GetDiagnosticCount(), 2u);
     problems.OnShutdown();
 }
+
+TEST(QtAuthoringPanelsTests, NewBehaviorRightAfterANewPartLandsOnThatPart)
+{
+    // Making the C# file refreshes the Hierarchy. Its rows were rebuilt with
+    // the selection cleared, so the behavior went to no object and Saga said
+    // "This object already runs ..." while the new script stayed behind.
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    hierarchy.SetUndoRedoStack(&journal);
+    hierarchy.OnInit();
+    hierarchy.SetCardView(true);
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    const auto items = SagaEditor::SagaKitItems();
+    const auto cube = std::find_if(items.begin(), items.end(),
+        [](const auto& item) { return item.key == "saga/object.cube"; });
+    ASSERT_NE(cube, items.end());
+    const auto behaviors = [&](const std::string& id)
+    {
+        const auto& components = scene->FindEntity(id)->components;
+        return std::count_if(components.begin(), components.end(),
+            [](const auto& component) { return component.type == "BehaviorAttachment"; });
+    };
+    for (const char* name : {"hey", "test"})
+    {
+        const auto placed = SagaEditor::PlaceKitItem(fixture.workspace, journal, *cube, std::nullopt);
+        ASSERT_TRUE(placed.entityId.has_value());
+        selection.SetSelection(SagaEditor::SceneSelectionId("main", *placed.entityId));
+        QApplication::processEvents();
+        EXPECT_EQ(inspector.AddBehavior(name), "") << name;
+        EXPECT_EQ(behaviors(*placed.entityId), 1) << name;
+        EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", *placed.entityId))
+            << "the part stays selected";
+    }
+    // The same name twice is refused before anything is written.
+    EXPECT_EQ(inspector.AddBehavior("test"), "This object already runs Test.");
+    inspector.OnShutdown();
+    hierarchy.OnShutdown();
+}

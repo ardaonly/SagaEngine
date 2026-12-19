@@ -161,6 +161,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Fixed
 
+- New Behavior works on a part you just added. Making the C# file refreshed
+  the object list, which dropped the selection, so Saga said "This object
+  already runs ..." and left the new script unattached.
 - Saga no longer crashes a few seconds after opening or creating a project.
   Code problems reported while your scripts were being checked could change
   the Problems list from the wrong thread and corrupt it.

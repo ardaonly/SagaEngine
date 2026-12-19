@@ -490,8 +490,13 @@ struct HierarchyPanel::Impl
 
     void Populate()
     {
+        // Rebuilding the rows is not the user picking nothing: clearing
+        // them used to clear the selection everywhere, so a behavior added
+        // in the Inspector right after a new script landed on no object.
+        synchronizing = true;
         tree->clear();
         cards->clear();
+        synchronizing = false;
         if (!workspace || !workspace->ActiveScene()) return;
         const auto& scene = *workspace->ActiveScene();
         std::unordered_map<std::string, QTreeWidgetItem*> items;
@@ -531,6 +536,8 @@ struct HierarchyPanel::Impl
         RefreshIcons();
         ApplyNetworkCost();
         if (!searchBox->text().isEmpty()) ApplySearch(searchBox->text());
+        // The selected object stays selected in the new rows.
+        if (selection) SyncSelection(selection->GetAll());
     }
 
     // ── Network cost ────────────────────────────────────────────────────────

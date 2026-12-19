@@ -601,13 +601,31 @@ struct InspectorPanel::Impl
     {
         if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty())
             return "Select an object in an open scene first.";
-        const auto plan = PlanNewBehavior(typed, selectedEntityId);
+        // Making the script changes the project, and the panels refresh
+        // while it happens: hold on to the object the user picked.
+        const std::string entityId = selectedEntityId;
+        const auto plan = PlanNewBehavior(typed, entityId);
         if (plan.className.empty()) return "The name needs at least one letter.";
+        const auto* entity = workspace->ActiveScene()->FindEntity(entityId);
+        if (!entity) return "Select an object in an open scene first.";
+        // Asked before the file is made, so a refused name leaves no script behind.
+        const bool runsIt = std::any_of(entity->components.begin(), entity->components.end(),
+            [&](const SceneComponentReadModel& component)
+            {
+                return component.type == "BehaviorAttachment" &&
+                    component.canonicalProperties.find("\"" + plan.behaviorModuleId + "\"") != std::string::npos;
+            });
+        if (runsIt) return "This object already runs " + plan.className + ".";
         auto* script = workspace->CreateOrOpenScript(plan.fileName, NewBehaviorSource(plan.className));
         if (!script) return "Could not create " + plan.fileName + " in the project's script folder.";
-        SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
-        if (!transaction.AddComponent(selectedEntityId, NewBehaviorAttachmentJson(plan)))
-            return "This object already runs " + plan.className + ".";
+        auto* scene = workspace->ActiveScene();
+        if (!scene || !scene->FindEntity(entityId))
+            return "The object went away while " + plan.fileName + " was made.";
+        SceneDocumentTransaction transaction(*scene, *journal);
+        if (!transaction.AddComponent(entityId, NewBehaviorAttachmentJson(plan)))
+            return "Could not add " + plan.className + " to this object. " +
+                (scene->Diagnostics().empty() ? std::string("The scene refused it.")
+                                              : scene->Diagnostics().front().message);
         if (openScript) openScript(*script);
         return {};
     }
