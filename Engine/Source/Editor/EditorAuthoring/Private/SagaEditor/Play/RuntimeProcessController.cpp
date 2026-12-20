@@ -12,6 +12,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
@@ -49,6 +51,64 @@ std::string ReadBytes(const std::filesystem::path& path)
     if (input) bytes << input.rdbuf();
     return bytes.str();
 }
+
+/// Says in one line why SagaRuntime stopped before it was ready: what it wrote
+/// in its own result file, else the last error line it printed, else what the
+/// exit code means. Empty when nothing says more than "it exited".
+std::string StartupFailureReason(const ToolProcessResult& result,
+                                 const std::filesystem::path& resultPath,
+                                 const std::string& playSessionId,
+                                 const std::string& manifestHash)
+{
+    std::error_code error;
+    if (std::filesystem::is_regular_file(resultPath, error) && !error)
+    {
+        const auto parsed = SagaRuntime::Play::ParseRuntimeResultV1(
+            ReadBytes(resultPath), playSessionId, manifestHash);
+        if (parsed.Valid())
+        {
+            for (const auto* list : {&parsed.result->startupDiagnostics,
+                                     &parsed.result->runtimeDiagnostics})
+                if (!list->empty() && !list->front().message.empty())
+                    return list->front().message;
+        }
+    }
+    const auto lastErrorLine = [](const std::string& text) -> std::string
+    {
+        std::string found;
+        std::istringstream lines(text);
+        for (std::string line; std::getline(lines, line);)
+        {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+            std::string lower(line.size(), ' ');
+            std::transform(line.begin(), line.end(), lower.begin(),
+                [](const unsigned char value) { return static_cast<char>(std::tolower(value)); });
+            if (lower.find("error") != std::string::npos ||
+                lower.find("failed") != std::string::npos ||
+                lower.find("exception") != std::string::npos)
+                found = line;
+        }
+        if (found.size() > 300) found = found.substr(0, 297) + "...";
+        return found;
+    };
+    if (auto line = lastErrorLine(result.standardError); !line.empty()) return line;
+    if (auto line = lastErrorLine(result.standardOutput); !line.empty()) return line;
+    switch (static_cast<std::uint32_t>(result.exitCode))
+    {
+    case 0xC0000135U: return "Windows could not find a DLL that SagaRuntime needs";
+    case 0xC000007BU: return "a DLL next to SagaRuntime is for the wrong platform";
+    case 0xC0000005U: return "SagaRuntime crashed (access violation) while starting";
+    case 0xC0000409U: return "SagaRuntime stopped itself after a fatal error while starting";
+    default: break;
+    }
+    if (result.classification == ToolProcessExitClassification::NotStarted)
+        return result.diagnosticMessage.empty() ? "SagaRuntime could not be launched"
+                                                : result.diagnosticMessage;
+    if (result.exitCode != 0 && result.exitCode != -1)
+        return "SagaRuntime exited with code " + std::to_string(result.exitCode);
+    return {};
+}
+
 
 /// Each player window writes its own runtime files next to the server's:
 /// result-v1.json becomes result-v1.player-2.json for player 2.
@@ -496,8 +556,15 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
             SetState(RuntimePlayState::Failed, "Play.Runtime.StartupTimeout",
                      "SagaRuntime did not publish a valid startup-ready record before the deadline.");
         else
+        {
+            auto reason = StartupFailureReason(result, prepared.resultPath,
+                request.playSessionId, prepared.canonicalManifestHash);
+            while (!reason.empty() && (reason.back() == '.' || reason.back() == '\n'))
+                reason.pop_back();
             SetState(RuntimePlayState::Failed, "Play.Runtime.StartupFailure",
-                     "SagaRuntime exited before publishing a valid startup-ready record.");
+                (reason.empty() ? std::string("SagaRuntime exited before it was ready") : reason) +
+                    ". Its log is SagaRuntime.log in " + prepared.buildRoot.string() + ".");
+        }
         return;
     }
     if (!std::filesystem::is_regular_file(prepared.resultPath))

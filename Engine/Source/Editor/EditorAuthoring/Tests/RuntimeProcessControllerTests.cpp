@@ -144,7 +144,9 @@ publish_ready() {
         kill -SEGV $$
         ;;
     exit-before-ready)
-        exit 0
+        echo "Runtime: loading the scene"
+        echo "Runtime: Startup asset bootstrap failed: Mesh 'door.glb' is missing" >&2
+        exit 1
         ;;
     net-*)
         # A server Play: record how each process was started, then behave
@@ -1297,6 +1299,11 @@ TEST(RuntimeProcessControllerTests, ProcessExitBeforeReadinessIsStartupFailure)
     controller.Shutdown();
     EXPECT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Failed);
     EXPECT_EQ(snapshot.diagnosticCode, "Play.Runtime.StartupFailure");
+    // The person sees why the game stopped and where its log is.
+    EXPECT_NE(snapshot.message.find("Mesh 'door.glb' is missing"), std::string::npos)
+        << snapshot.message;
+    EXPECT_NE(snapshot.message.find("SagaRuntime.log"), std::string::npos)
+        << snapshot.message;
 }
 
 TEST(RuntimeProcessControllerTests, ProcessCrashAfterReadinessIsCrashFailure)
