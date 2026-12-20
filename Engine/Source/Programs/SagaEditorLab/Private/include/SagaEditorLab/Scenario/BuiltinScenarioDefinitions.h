@@ -11,7 +11,7 @@
 namespace SagaEditorLab
 {
 
-/// Return deterministic built-in scenarios available in the lab UI.
+/// Return built-in scenarios with their editor connection requirements.
 [[nodiscard]] std::vector<ScenarioDefinition> MakeBuiltinScenarioDefinitions();
 
 } // namespace SagaEditorLab

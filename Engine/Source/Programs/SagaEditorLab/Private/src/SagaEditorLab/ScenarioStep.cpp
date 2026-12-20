@@ -4,6 +4,8 @@
 
 #include "SagaEditorLab/Scenario/ScenarioStep.h"
 
+#include <charconv>
+#include <system_error>
 #include <utility>
 
 namespace SagaEditorLab
@@ -28,6 +30,7 @@ const char* ScenarioStepKindId(ScenarioStepKind kind) noexcept
         case ScenarioStepKind::OpenPanel:             return "saga.lab.step.open_panel";
         case ScenarioStepKind::ClosePanel:            return "saga.lab.step.close_panel";
         case ScenarioStepKind::RegisterMockExtension: return "saga.lab.step.register_mock_extension";
+        case ScenarioStepKind::Unknown:               break;
     }
     return "saga.lab.step.unknown";
 }
@@ -47,7 +50,32 @@ ScenarioStepKind ScenarioStepKindFromId(const std::string& id) noexcept
     if (id == "saga.lab.step.open_panel")              return ScenarioStepKind::OpenPanel;
     if (id == "saga.lab.step.close_panel")             return ScenarioStepKind::ClosePanel;
     if (id == "saga.lab.step.register_mock_extension") return ScenarioStepKind::RegisterMockExtension;
-    return ScenarioStepKind::Action;
+    return ScenarioStepKind::Unknown;
+}
+
+bool SelectionPayload::ParseIds(std::string_view text, std::vector<std::uint64_t>* output)
+{
+    std::vector<std::uint64_t> ids;
+    while (!text.empty())
+    {
+        const auto comma = text.find(',');
+        auto token = text.substr(0, comma);
+        const auto first = token.find_first_not_of(" \t");
+        if (first == std::string_view::npos) return false;
+        token = token.substr(first, token.find_last_not_of(" \t") - first + 1);
+
+        std::uint64_t id = 0;
+        const auto* end = token.data() + token.size();
+        const auto parsed = std::from_chars(token.data(), end, id);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || id == 0) return false;
+        if (output) ids.push_back(id);
+
+        if (comma == std::string_view::npos) break;
+        text.remove_prefix(comma + 1);
+        if (text.empty()) return false;
+    }
+    if (output) *output = std::move(ids);
+    return true;
 }
 
 // ─── Builders ─────────────────────────────────────────────────────────────────

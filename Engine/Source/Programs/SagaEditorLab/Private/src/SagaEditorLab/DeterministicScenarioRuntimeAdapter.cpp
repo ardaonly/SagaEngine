@@ -43,6 +43,11 @@ ScenarioAdapterResult DeterministicScenarioRuntimeAdapter::DispatchAction(
     }
 
     m_operations.push_back("action:" + commandId + ":" + argument);
+    if (commandId == "saga.command.edit.undo" || commandId == "saga.command.edit.redo" ||
+        commandId == "saga.command.file.save")
+    {
+        return ScenarioAdapterResult::Failure(commandId + " requires a connected editor");
+    }
     return ScenarioAdapterResult::Success();
 }
 
@@ -92,19 +97,19 @@ ScenarioAdapterResult DeterministicScenarioRuntimeAdapter::SetSelection(
 ScenarioAdapterResult DeterministicScenarioRuntimeAdapter::Undo()
 {
     m_operations.push_back("undo");
-    return ScenarioAdapterResult::Success();
+    return ScenarioAdapterResult::Failure("undo requires a connected editor");
 }
 
 ScenarioAdapterResult DeterministicScenarioRuntimeAdapter::Redo()
 {
     m_operations.push_back("redo");
-    return ScenarioAdapterResult::Success();
+    return ScenarioAdapterResult::Failure("redo requires a connected editor");
 }
 
 ScenarioAdapterResult DeterministicScenarioRuntimeAdapter::Save()
 {
     m_operations.push_back("save");
-    return ScenarioAdapterResult::Success();
+    return ScenarioAdapterResult::Failure("save requires a connected editor");
 }
 
 ScenarioAdapterResult DeterministicScenarioRuntimeAdapter::RegisterMockExtension(

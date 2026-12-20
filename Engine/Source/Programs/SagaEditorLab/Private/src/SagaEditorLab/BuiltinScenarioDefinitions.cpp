@@ -22,6 +22,12 @@ std::vector<ScenarioDefinition> MakeBuiltinScenarioDefinitions()
             "Customization Precedence",
             MakeCustomizationPrecedenceScenario(),
         },
+        {
+            "saga.lab.verify_saved_scene",
+            "Verify Saved Scene (Connected)",
+            {ScenarioStep::MakeAssertion("editor.scene.saved_copy", "matches")},
+            true,
+        },
     };
 }
 

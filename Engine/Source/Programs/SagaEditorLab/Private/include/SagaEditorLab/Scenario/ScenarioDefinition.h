@@ -18,6 +18,7 @@ struct ScenarioDefinition
     std::string id;                 ///< Stable scenario id used by reports.
     std::string name;               ///< Human-readable scenario name.
     std::vector<ScenarioStep> steps; ///< Ordered scenario operations.
+    bool requiresConnectedEditor = false; ///< Needs live editor state.
 };
 
 } // namespace SagaEditorLab

@@ -14,7 +14,9 @@ namespace SagaEditorLab
 /// Execution controls for ScenarioRunner.
 struct ScenarioRunnerOptions
 {
-    bool continueAfterFailure = false; ///< Continue after step failure and accumulate diagnostics.
+    /// Collect all definition errors, or continue after runtime failures in a valid scenario.
+    /// An invalid definition never executes any steps.
+    bool continueAfterFailure = false;
 };
 
 /// Runs pure scenario data through a caller-supplied runtime adapter.

@@ -10,6 +10,7 @@ saga_add_program(SagaEditorLab
         Private/include/SagaEditorLab/Scenario/EditorHostScenarioRuntimeAdapter.h
         Private/include/SagaEditorLab/Scenario/EditorShellScenarioRuntimeAdapter.h
         Private/include/SagaEditorLab/Scenario/AuthoringModeScenario.h
+        Private/include/SagaEditorLab/Scenario/SceneBatchCheck.h
         Private/include/SagaEditorLab/Scenario/ScenarioDefinition.h
         Private/include/SagaEditorLab/Scenario/ScenarioResult.h
         Private/include/SagaEditorLab/Scenario/ScenarioRunner.h
@@ -29,6 +30,8 @@ saga_register_module_tests(SagaEditorLab
     SOURCES
         Tests/EditorLabBuiltinScenarioTests.cpp
         Tests/EditorLabScenarioRunnerTests.cpp
+        Tests/EditorLabSceneBatchTests.cpp
+        Tests/EditorLabSceneHistoryTests.cpp
 )
 
 saga_add_program(SagaEditorLab
@@ -41,6 +44,7 @@ saga_add_program(SagaEditorLab
         Private/src/SagaEditorLab/EditorHostScenarioRuntimeAdapter.cpp
         Private/src/SagaEditorLab/EditorShellScenarioRuntimeAdapter.cpp
         Private/src/SagaEditorLab/AuthoringModeScenario.cpp
+        Private/src/SagaEditorLab/SceneBatchCheck.cpp
         Private/src/SagaEditorLab/ScenarioResult.cpp
         Private/src/SagaEditorLab/ScenarioRunner.cpp
         Private/src/SagaEditorLab/ScenarioRunnerDockPanel.cpp

@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 namespace SagaEditorLab
@@ -23,6 +24,66 @@ namespace
     diagnostic.stepIndex = static_cast<std::int32_t>(stepIndex);
     diagnostic.stepLabel = step.label;
     return diagnostic;
+}
+
+[[nodiscard]] bool Blank(std::string_view value)
+{
+    return value.find_first_not_of(" \t\r\n\f\v") == std::string_view::npos;
+}
+
+[[nodiscard]] const char* StepProblem(const ScenarioStep& step)
+{
+    switch (step.kind)
+    {
+        case ScenarioStepKind::Action:
+            return Blank(step.action.commandId) ? "missing command id" : nullptr;
+        case ScenarioStepKind::Assertion:
+            return Blank(step.assertion.statePath) ? "missing assertion path" : nullptr;
+        case ScenarioStepKind::Snapshot:
+            return Blank(step.snapshot.label) ? "missing snapshot label" : nullptr;
+        case ScenarioStepKind::LoadProject:
+            return Blank(step.loadProject.path) ? "missing project path" : nullptr;
+        case ScenarioStepKind::SetSelection:
+            return SelectionPayload::ParseIds(step.selection.entityIds)
+                ? nullptr : "invalid selection id list";
+        case ScenarioStepKind::OpenPanel:
+        case ScenarioStepKind::ClosePanel:
+            return Blank(step.panel.panelId) ? "missing panel id" : nullptr;
+        case ScenarioStepKind::RegisterMockExtension:
+            if (Blank(step.mockExtension.extensionId)) return "missing extension id";
+            return Blank(step.mockExtension.manifestJson) ? "missing extension manifest" : nullptr;
+        case ScenarioStepKind::Wait:
+        case ScenarioStepKind::Sleep:
+        case ScenarioStepKind::Undo:
+        case ScenarioStepKind::Redo:
+        case ScenarioStepKind::Save:
+            return nullptr;
+        case ScenarioStepKind::Unknown:
+            break;
+    }
+    return "unknown scenario step";
+}
+
+// Check the entire definition before the first step can change an open project.
+void ValidateScenario(const ScenarioDefinition& scenario, ScenarioResult& result,
+                      bool collectAll)
+{
+    if (Blank(scenario.id) || scenario.steps.empty())
+    {
+        result.AddDiagnostic({ScenarioDiagnostic::Severity::Error,
+            Blank(scenario.id) ? "missing scenario id" : "scenario has no steps", -1, {}});
+        if (!collectAll) return;
+    }
+
+    for (std::size_t index = 0; index < scenario.steps.size(); ++index)
+    {
+        const auto& step = scenario.steps[index];
+        if (const char* problem = StepProblem(step))
+        {
+            result.AddDiagnostic(MakeStepError(step, index, problem));
+            if (!collectAll) return;
+        }
+    }
 }
 
 [[nodiscard]] std::string AdapterFailureMessage(const ScenarioStep& step,
@@ -68,10 +129,11 @@ namespace
                                                  step.mockExtension.manifestJson);
         case ScenarioStepKind::Assertion:
         case ScenarioStepKind::Snapshot:
+        case ScenarioStepKind::Unknown:
             break;
     }
 
-    return ScenarioAdapterResult::Success();
+    return ScenarioAdapterResult::Failure("unhandled scenario step");
 }
 
 [[nodiscard]] ScenarioAdapterResult ExecuteAssertionStep(
@@ -98,9 +160,10 @@ namespace
 
     if (state.value != step.assertion.expectedValue)
     {
-        return ScenarioAdapterResult::Failure(
-            "Assertion failed for '" + step.assertion.statePath + "': expected '" +
-            step.assertion.expectedValue + "' but got '" + state.value + "'");
+        std::string message = "Assertion failed for '" + step.assertion.statePath +
+            "': expected '" + step.assertion.expectedValue + "' but got '" + state.value + "'";
+        if (!state.message.empty()) message += ": " + state.message;
+        return ScenarioAdapterResult::Failure(std::move(message));
     }
 
     return ScenarioAdapterResult::Success();
@@ -119,8 +182,10 @@ ScenarioResult ScenarioRunner::Run(const ScenarioDefinition& scenario,
     result.scenarioName = scenario.name;
     result.verdict = ScenarioVerdict::Pass;
     result.stepsTotal = static_cast<std::uint32_t>(scenario.steps.size());
+    ValidateScenario(scenario, result, options.continueAfterFailure);
 
-    for (std::size_t index = 0; index < scenario.steps.size(); ++index)
+    const std::size_t runnable = result.Ok() ? scenario.steps.size() : 0;
+    for (std::size_t index = 0; index < runnable; ++index)
     {
         const ScenarioStep& step = scenario.steps[index];
         ++result.stepsExecuted;

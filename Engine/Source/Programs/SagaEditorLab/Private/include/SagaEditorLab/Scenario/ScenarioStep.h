@@ -12,6 +12,8 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace SagaEditorLab
 {
@@ -62,6 +64,9 @@ enum class ScenarioStepKind : std::uint8_t
     /// Register a mock extension provided by the lab itself (used by
     /// extension-API integration scenarios).
     RegisterMockExtension,
+
+    /// Unrecognized input must never fall back to dispatching a command.
+    Unknown,
 };
 
 [[nodiscard]] const char*       ScenarioStepKindId(ScenarioStepKind kind) noexcept;
@@ -103,9 +108,12 @@ struct LoadProjectPayload
 
 struct SelectionPayload
 {
-    /// Comma-separated entity ids, e.g. "1001,1002,1003". Stored as a
-    /// string to keep the payload struct trivially copyable / JSON-friendly.
+    /// An empty string clears the selection. Otherwise every id must be valid.
     std::string entityIds;
+
+    /// Validation alone allocates no id buffer. On failure the output is unchanged.
+    [[nodiscard]] static bool ParseIds(std::string_view text,
+                                       std::vector<std::uint64_t>* output = nullptr);
 };
 
 struct PanelPayload

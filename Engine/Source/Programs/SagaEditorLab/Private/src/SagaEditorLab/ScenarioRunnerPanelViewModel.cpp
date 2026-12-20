@@ -46,6 +46,10 @@ ScenarioRunnerPanelViewModel::ScenarioRunnerPanelViewModel(
     std::vector<ScenarioDefinition> scenarios)
     : m_scenarios(std::move(scenarios))
 {
+    std::erase_if(m_scenarios, [](const ScenarioDefinition& scenario)
+    {
+        return scenario.requiresConnectedEditor;
+    });
     m_hasSelection = !m_scenarios.empty();
 }
 
@@ -91,8 +95,12 @@ bool ScenarioRunnerPanelViewModel::SelectScenario(const std::string& scenarioId)
         return false;
     }
 
-    m_selectedIndex = static_cast<std::size_t>(
-        std::distance(m_scenarios.begin(), found));
+    const auto index = static_cast<std::size_t>(std::distance(m_scenarios.begin(), found));
+    if (index != m_selectedIndex)
+    {
+        m_hasResult = false;
+    }
+    m_selectedIndex = index;
     m_hasSelection = true;
     return true;
 }
@@ -142,6 +150,10 @@ bool ScenarioRunnerPanelViewModel::SelectRuntimeMode(const std::string& modeId)
         return false;
     }
 
+    if (modeId != m_selectedRuntimeModeId)
+    {
+        m_hasResult = false;
+    }
     m_selectedRuntimeModeId = modeId;
     return true;
 }
@@ -163,6 +175,16 @@ void ScenarioRunnerPanelViewModel::RunScenario(const ScenarioDefinition& scenari
     if (m_selectedRuntimeModeId == kConnectedRuntimeModeId && m_runtimeAdapter)
     {
         m_lastResult = ScenarioRunner{}.Run(scenario, *m_runtimeAdapter);
+    }
+    else if (scenario.requiresConnectedEditor)
+    {
+        m_lastResult = {};
+        m_lastResult.scenarioId = scenario.id;
+        m_lastResult.scenarioName = scenario.name;
+        m_lastResult.verdict = ScenarioVerdict::Skipped;
+        m_lastResult.stepsTotal = static_cast<std::uint32_t>(scenario.steps.size());
+        m_lastResult.AddDiagnostic({ScenarioDiagnostic::Severity::Info,
+            "Choose Connected mode to run this scenario.", -1, {}});
     }
     else
     {

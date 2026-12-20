@@ -147,6 +147,7 @@ struct ScenarioRunnerPanel::Impl
                 {
                     (void)viewModel.SelectRuntimeMode(
                         modes[static_cast<std::size_t>(row)].id);
+                    RefreshResult();
                 }
             });
 

@@ -3,26 +3,28 @@
 /// @brief EditorHost-backed scenario adapter for EditorLab service-level checks.
 
 #include "SagaEditorLab/Scenario/EditorHostScenarioRuntimeAdapter.h"
+#include "SagaEditorLab/Scenario/ScenarioStep.h"
 
 #include "SagaEditor/Authoring/AuthoringMode.h"
 #include "SagaEditor/Commands/CommandDispatcher.h"
+#include "SagaEditor/Commands/CommandRegistry.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Customization/EditorCustomizationCatalog.h"
 #include "SagaEditor/Diagnostics/EditorDiagnostic.h"
 #include "SagaEditor/Diagnostics/IEditorDiagnosticsService.h"
 #include "SagaEditor/Host/EditorHost.h"
 #include "SagaEditor/Runtime/IEditorEngineBridge.h"
+#include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/Selection/SelectionManager.h"
+#include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <string>
-#include <string_view>
-#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -42,74 +44,6 @@ namespace
     return std::string(operation) +
         " requires a mounted editor shell or product workflow; "
         "EditorHostScenarioRuntimeAdapter only uses SagaEditor public services";
-}
-
-[[nodiscard]] std::string Trim(std::string_view value)
-{
-    while (!value.empty() && (value.front() == ' ' || value.front() == '\t'))
-    {
-        value.remove_prefix(1);
-    }
-    while (!value.empty() && (value.back() == ' ' || value.back() == '\t'))
-    {
-        value.remove_suffix(1);
-    }
-    return std::string(value);
-}
-
-[[nodiscard]] bool ParseSelectableId(std::string_view text,
-                                     SagaEditor::SelectableId& out)
-{
-    const std::string trimmed = Trim(text);
-    if (trimmed.empty())
-    {
-        return false;
-    }
-
-    SagaEditor::SelectableId parsed = SagaEditor::kInvalidSelectableId;
-    const char* begin = trimmed.data();
-    const char* end = begin + trimmed.size();
-    const std::from_chars_result result = std::from_chars(begin, end, parsed);
-    if (result.ec != std::errc{} || result.ptr != end)
-    {
-        return false;
-    }
-
-    out = parsed;
-    return true;
-}
-
-[[nodiscard]] std::vector<SagaEditor::SelectableId> ParseSelection(
-    const std::string& entityIds,
-    std::string& error)
-{
-    std::vector<SagaEditor::SelectableId> ids;
-    std::size_t start = 0;
-    while (start <= entityIds.size())
-    {
-        const std::size_t comma = entityIds.find(',', start);
-        const std::string_view token(
-            entityIds.data() + start,
-            (comma == std::string::npos ? entityIds.size() : comma) - start);
-
-        if (!Trim(token).empty())
-        {
-            SagaEditor::SelectableId id = SagaEditor::kInvalidSelectableId;
-            if (!ParseSelectableId(token, id))
-            {
-                error = "selection contains a non-numeric selectable id";
-                return {};
-            }
-            ids.push_back(id);
-        }
-
-        if (comma == std::string::npos)
-        {
-            break;
-        }
-        start = comma + 1;
-    }
-    return ids;
 }
 
 [[nodiscard]] std::string JoinSelection(
@@ -196,6 +130,102 @@ namespace
 
 } // namespace
 
+ScenarioAdapterResult CompareSceneEntities(
+    std::span<const SagaEditor::SceneEntityReadModel> expected,
+    std::span<const SagaEditor::SceneEntityReadModel> actual)
+{
+    if (expected.size() != actual.size())
+    {
+        return ScenarioAdapterResult::Failure("entity count changed from " +
+            std::to_string(expected.size()) + " to " + std::to_string(actual.size()));
+    }
+
+    // Scene order matters in the hierarchy. Repeated behavior types also have an order.
+    for (std::size_t i = 0; i < expected.size(); ++i)
+    {
+        const auto& a = expected[i];
+        const auto& b = actual[i];
+        const auto changed = [&a](const std::string& field)
+        {
+            return ScenarioAdapterResult::Failure("entity '" + a.entityId + "': " + field);
+        };
+        if (a.entityId != b.entityId)
+            return changed("id or order changed at index " + std::to_string(i) +
+                           " (found '" + b.entityId + "')");
+        if (a.name != b.name) return changed("name changed");
+        if (a.parentEntityId != b.parentEntityId) return changed("parent changed");
+        if (a.transform.has_value() != b.transform.has_value())
+            return changed("Transform presence changed");
+        if (a.transform)
+        {
+            if (a.transform->position != b.transform->position) return changed("position changed");
+            if (a.transform->rotation != b.transform->rotation) return changed("rotation changed");
+            if (a.transform->scale != b.transform->scale) return changed("scale changed");
+        }
+        if (a.components.size() != b.components.size()) return changed("component count changed");
+        for (std::size_t j = 0; j < a.components.size(); ++j)
+        {
+            const auto& before = a.components[j];
+            const auto& after = b.components[j];
+            if (before.type != after.type)
+                return changed("component " + std::to_string(j) + " changed from " +
+                               before.type + " to " + after.type);
+            if (before.canonicalProperties != after.canonicalProperties)
+                return changed(before.type + " properties changed at component " +
+                               std::to_string(j));
+        }
+    }
+    return ScenarioAdapterResult::Success();
+}
+
+ScenarioStateReadResult ReadSavedSceneState(const SagaEditor::SceneDocument* scene)
+{
+    if (!scene)
+    {
+        return ScenarioStateReadResult::Missing("open a scene first");
+    }
+    const auto& current = scene->Snapshot();
+    if (current.dirty)
+    {
+        return ScenarioStateReadResult::Value("unsaved");
+    }
+
+    // Reloading the active document would discard its undo history.
+    try
+    {
+        SagaEditor::SceneDocument saved(current.canonicalSourcePath);
+        if (!saved.Load())
+        {
+            const auto& issues = saved.Diagnostics();
+            return ScenarioStateReadResult::Failure(issues.empty()
+                ? "could not reopen saved scene" : issues.front().message);
+        }
+        std::string difference;
+        if (scene->SceneId() != saved.SceneId())
+            difference = "scene id changed";
+        else if (scene->Dimension() != saved.Dimension())
+            difference = "scene dimension changed";
+        else if (auto entities = CompareSceneEntities(scene->Entities(), saved.Entities());
+                 !entities.succeeded)
+            difference = std::move(entities.message);
+
+        if (saved.Snapshot().baseDiskHash != current.baseDiskHash)
+        {
+            auto state = ScenarioStateReadResult::Value("changed_on_disk");
+            state.message = difference.empty() ? "file bytes changed, compared scene fields match" : difference;
+            return state;
+        }
+        if (!difference.empty())
+            return ScenarioStateReadResult::Failure(std::move(difference));
+        return ScenarioStateReadResult::Value("matches");
+    }
+    catch (const std::exception& error)
+    {
+        return ScenarioStateReadResult::Failure(
+            std::string("could not reopen saved scene: ") + error.what());
+    }
+}
+
 EditorHostScenarioRuntimeAdapter::EditorHostScenarioRuntimeAdapter(
     SagaEditor::EditorHost& host) noexcept
     : m_host(host)
@@ -214,9 +244,24 @@ ScenarioAdapterResult EditorHostScenarioRuntimeAdapter::DispatchAction(
         return ScenarioAdapterResult::Failure(
             "EditorHost command dispatch does not accept scenario arguments yet");
     }
+    const auto& history = m_host.GetUndoRedoStack();
+    if ((commandId == "saga.command.edit.undo" && !history.CanUndo()) ||
+        (commandId == "saga.command.edit.redo" && !history.CanRedo()))
+    {
+        return ScenarioAdapterResult::Failure("no history entry for " + commandId);
+    }
     if (!m_host.GetCommandDispatcher().Dispatch(commandId))
     {
         return ScenarioAdapterResult::Failure("command was not registered or was disabled");
+    }
+    if (commandId == "saga.command.file.save")
+    {
+        // Save All returns void to the dispatcher, even on a document conflict.
+        const auto dirty = m_host.GetDocumentWorkspace().DirtyDocumentIds();
+        if (!dirty.empty())
+        {
+            return ScenarioAdapterResult::Failure("document still unsaved: " + dirty.front());
+        }
     }
     return ScenarioAdapterResult::Success();
 }
@@ -254,11 +299,10 @@ ScenarioAdapterResult EditorHostScenarioRuntimeAdapter::LoadProject(
 ScenarioAdapterResult EditorHostScenarioRuntimeAdapter::SetSelection(
     const std::string& entityIds)
 {
-    std::string error;
-    std::vector<SagaEditor::SelectableId> ids = ParseSelection(entityIds, error);
-    if (!error.empty())
+    std::vector<SagaEditor::SelectableId> ids;
+    if (!SelectionPayload::ParseIds(entityIds, &ids))
     {
-        return ScenarioAdapterResult::Failure(error);
+        return ScenarioAdapterResult::Failure("invalid selection id list");
     }
 
     m_host.GetSelectionManager().SetSelection(std::move(ids));
@@ -267,13 +311,33 @@ ScenarioAdapterResult EditorHostScenarioRuntimeAdapter::SetSelection(
 
 ScenarioAdapterResult EditorHostScenarioRuntimeAdapter::Undo()
 {
-    m_host.GetUndoRedoStack().Undo();
+    constexpr auto command = "saga.command.edit.undo";
+    if (m_host.GetCommandRegistry().Find(command))
+    {
+        return DispatchAction(command, {});
+    }
+    auto& history = m_host.GetUndoRedoStack();
+    if (!history.CanUndo())
+    {
+        return ScenarioAdapterResult::Failure("nothing to undo");
+    }
+    history.Undo();
     return ScenarioAdapterResult::Success();
 }
 
 ScenarioAdapterResult EditorHostScenarioRuntimeAdapter::Redo()
 {
-    m_host.GetUndoRedoStack().Redo();
+    constexpr auto command = "saga.command.edit.redo";
+    if (m_host.GetCommandRegistry().Find(command))
+    {
+        return DispatchAction(command, {});
+    }
+    auto& history = m_host.GetUndoRedoStack();
+    if (!history.CanRedo())
+    {
+        return ScenarioAdapterResult::Failure("nothing to redo");
+    }
+    history.Redo();
     return ScenarioAdapterResult::Success();
 }
 
@@ -381,6 +445,31 @@ ScenarioStateReadResult EditorHostScenarioRuntimeAdapter::ReadState(
     {
         return ReadModePanelDiff(m_host.GetAuthoringModeService(), statePath,
                                  "authoring.panels.diff.");
+    }
+    if (statePath == "editor.scene.saved_copy")
+    {
+        return ReadSavedSceneState(m_host.GetDocumentWorkspace().ActiveScene());
+    }
+    if (statePath == "editor.workspace.dirty_count")
+    {
+        return ScenarioStateReadResult::Value(
+            std::to_string(m_host.GetDocumentWorkspace().DirtyDocumentIds().size()));
+    }
+    if (statePath == "editor.history.can_undo")
+    {
+        return ScenarioStateReadResult::Value(BoolText(m_host.GetUndoRedoStack().CanUndo()));
+    }
+    if (statePath == "editor.history.can_redo")
+    {
+        return ScenarioStateReadResult::Value(BoolText(m_host.GetUndoRedoStack().CanRedo()));
+    }
+    if (statePath == "editor.history.undo_label")
+    {
+        return ScenarioStateReadResult::Value(m_host.GetUndoRedoStack().GetUndoLabel());
+    }
+    if (statePath == "editor.history.redo_label")
+    {
+        return ScenarioStateReadResult::Value(m_host.GetUndoRedoStack().GetRedoLabel());
     }
     if (statePath == "editor.selection.count")
     {

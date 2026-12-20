@@ -6,13 +6,25 @@
 
 #include "SagaEditorLab/Scenario/ScenarioRuntimeAdapter.h"
 
+#include <span>
+
 namespace SagaEditor
 {
 class EditorHost;
+class SceneDocument;
+struct SceneEntityReadModel;
 }
 
 namespace SagaEditorLab
 {
+
+/// Compare entities in authoring order and report the first changed field.
+[[nodiscard]] ScenarioAdapterResult CompareSceneEntities(
+    std::span<const SagaEditor::SceneEntityReadModel> expected,
+    std::span<const SagaEditor::SceneEntityReadModel> actual);
+
+/// Inspect a fresh load from disk without reloading the user's open document.
+[[nodiscard]] ScenarioStateReadResult ReadSavedSceneState(const SagaEditor::SceneDocument* scene);
 
 /// Routes EditorLab scenario operations through SagaEditor public services.
 class EditorHostScenarioRuntimeAdapter final : public IScenarioRuntimeAdapter
