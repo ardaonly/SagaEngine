@@ -165,6 +165,9 @@ public:
     [[nodiscard]] virtual bool IsVisible(const UiScreenId& screenId,
                                          UiDocumentHandle document) const noexcept = 0;
 
+    /// Only between frames, outside input dispatch.
+    [[nodiscard]] virtual bool ReloadActiveMenu() { return false; }
+
     [[nodiscard]] virtual UiDocumentHandle ActiveMenuDocument() const noexcept = 0;
 };
 

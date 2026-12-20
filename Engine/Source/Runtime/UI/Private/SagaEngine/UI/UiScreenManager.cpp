@@ -371,6 +371,16 @@ public:
             it->second.document == document;
     }
 
+    bool ReloadActiveMenu() override
+    {
+        if (menuStack_.empty()) return false;
+        auto& screen = screens_.at(menuStack_.back().value);
+        const auto next = backend_.ReloadModalDocument(screen.document);
+        if (!IsValid(next)) return false;
+        screen.document = next;
+        return true;
+    }
+
     UiDocumentHandle ActiveMenuDocument() const noexcept override
     {
         return menuStack_.empty() ? UiDocumentHandle::kInvalid

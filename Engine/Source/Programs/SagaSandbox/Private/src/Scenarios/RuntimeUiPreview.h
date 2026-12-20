@@ -5,6 +5,8 @@
 #include <SagaEngine/UI/RuntimeUiBootstrapper.h>
 #include "SagaSandbox/UI/SwissTechnical.h"
 #include <imgui.h>
+#include <map>
+#include <string>
 #include <string_view>
 
 namespace SagaSandbox
@@ -181,6 +183,85 @@ public:
         Swiss::Metric("Mapped pointer", "%.0f, %.0f", mapped_.x, mapped_.y);
     }
 
+    void ResetInspector()
+    {
+        screens_.clear();
+        pending_.clear();
+        result_.clear();
+    }
+
+    void Track(const std::string& screen, const std::string& id,
+               const std::string& key = "-")
+    {
+        screens_[screen].fields[id].binding = key;
+    }
+
+    void ObserveAction(const SagaEngine::UI::UiNamedAction& action)
+    {
+        const auto& e = action.sourceEvent;
+        const auto s = screens_.find(e.screenId.value);
+        if (s == screens_.end()) return;
+        const auto field = s->second.fields.find(e.elementId.value);
+        if (field != s->second.fields.end())
+            field->second.last = action.actionId.value;
+    }
+
+    bool ApplyReload(SagaEngine::UI::UiRuntimeContext& ui)
+    {
+        if (pending_.empty()) return false;
+        auto& screens = ui.Screens();
+        const auto stack = screens.MenuStack();
+        const bool ok = !stack.empty() &&
+            stack.back().value == pending_ &&
+            screens.ReloadActiveMenu();
+
+        result_ = pending_ + (ok ? " reloaded" : " reload rejected");
+        pending_.clear();
+        return ok;
+    }
+
+    void ShowInspector(const SagaEngine::UI::UiRuntimeContext& ui,
+                       std::string_view menu)
+    {
+        if (!ImGui::CollapsingHeader("Element inspector")) return;
+
+        const std::string screen(menu.empty() ? "hud" : menu);
+
+        if (!menu.empty() && ImGui::Button("Reload active menu"))
+            pending_ = screen;
+
+        if (!result_.empty())
+            ImGui::TextWrapped("%s", result_.c_str());
+
+        auto& data = screens_[screen];
+        auto& id = data.selected;
+
+        if (ImGui::BeginCombo("##element",
+            id.empty() ? "Choose element" : id.c_str()))
+        {
+            for (const auto& item : data.fields)
+                if (ImGui::Selectable(item.first.c_str(), id == item.first))
+                    id = item.first;
+            ImGui::EndCombo();
+        }
+
+        if (id.empty()) return;
+
+        const auto& field = data.fields.at(id);
+        ImGui::TextWrapped("/ui/%s.rml#%s", screen.c_str(), id.c_str());
+        ImGui::TextWrapped("Binding  %s", field.binding.c_str());
+        ImGui::TextWrapped("Last named action  %s", field.last.c_str());
+
+        if (const auto r = ui.ElementBounds(
+            SagaEngine::UI::UiScreenId::FromString(screen), id))
+        {
+            Swiss::Metric("Position px", "%.1f, %.1f", r->x, r->y);
+            Swiss::Metric("Size px", "%.1f x %.1f", r->width, r->height);
+            Outline(*r, IM_COL32(255, 190, 72, 255));
+        }
+        else ImGui::TextDisabled("No visible bounds");
+    }
+
     void ShowGuides(const SagaEngine::UI::UiRuntimeContext& ui, std::string_view menu) const
     {
         if (resolution_) Outline(viewport.SafeBounds(0), IM_COL32(140, 166, 190, 210));
@@ -195,6 +276,20 @@ public:
     }
 
 private:
+    struct Field
+    {
+        std::string binding = "-", last = "-";
+    };
+
+    struct Screen
+    {
+        std::map<std::string, Field> fields;
+        std::string selected;
+    };
+
+    std::map<std::string, Screen> screens_;
+    std::string pending_, result_;
+
     static void ShowCounters(const SagaEngine::UI::UiRenderStats& stats)
     {
         if (!ImGui::BeginTable("##render", 3, ImGuiTableFlags_SizingStretchSame |

@@ -166,6 +166,7 @@ public:
                 LOG_ERROR("RmlUiScenario", "%s", diagnostic.message.c_str());
             return false;
         }
+        preview_.ResetInspector();
         ui_ = std::move(result.context);
         if (!ui_->SetAccessibility(accessibility_)) return false;
         using Action = UI::UiActionType;
@@ -192,6 +193,8 @@ public:
     {
         if (!ui_) return;
         const bool active = metrics_->Drawable() && (!focused_ || *focused_);
+        if (active && preview_.ApplyReload(*ui_) && !ui_->Update(0))
+            return;
         if (active && preview_.Refresh(*metrics_))
         {
             ui_->SetViewport(preview_.viewport);
@@ -256,6 +259,7 @@ public:
         if (routed.lastPointer) preview_.ObservePointer(*routed.lastPointer);
         for (const auto& action : ui_->DrainNamedActions())
         {
+            preview_.ObserveAction(action);
             if (action.actionId.value == "theme") SetDark(!dark_);
             if (action.actionId.value == "contrast")
             {
@@ -306,6 +310,7 @@ public:
         {
             if (preview_.InspectingInput())
             {
+                preview_.ShowInspector(*ui_, menu);
                 Swiss::Section("Menu stack");
                 if (stack.empty()) ImGui::TextDisabled("Gameplay");
                 for (std::size_t i = 0; i < stack.size(); ++i)
@@ -371,7 +376,9 @@ private:
         binding.actionType = type;
         binding.actionId = UI::UiActionId::FromString(element);
         binding.targetScreenId = UI::UiScreenId::FromString(target);
-        return ui_->RegisterActionBinding(binding).Succeeded();
+        if (!ui_->RegisterActionBinding(binding).Succeeded()) return false;
+        preview_.Track(screen, element);
+        return true;
     }
 
     void ToggleControls()
@@ -461,6 +468,9 @@ private:
             bindings.text.push_back({UI::UiScreenId::FromString(key.substr(0, slash)),
                                      key.substr(slash + 1), {"text", key}});
         }
+        for (const auto& b : bindings.text)
+            preview_.Track(b.screen.value, b.element,
+                           b.source.scope + "/" + b.source.name);
         return ui_->SetBindings(std::move(bindings));
     }
 

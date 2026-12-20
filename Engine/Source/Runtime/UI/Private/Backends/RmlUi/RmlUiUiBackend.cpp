@@ -16,6 +16,9 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
+#include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
 #include <RmlUi/Core/Elements/ElementProgress.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
@@ -523,6 +526,150 @@ public:
         return true;
     }
 
+    SagaUI::UiDocumentHandle ReloadModalDocument(
+        SagaUI::UiDocumentHandle handle) override
+    {
+        constexpr auto invalid = SagaUI::UiDocumentHandle::kInvalid;
+        auto* state = FindDocument(handle);
+        if (!state || !state->document->IsVisible() || reloading_)
+            return invalid;
+
+        auto* old = state->document;
+        auto* focus = context_->GetFocusElement();
+        const auto mark = diagnosticStorage_.size();
+
+        struct Guard
+        {
+            bool& flag;
+            ~Guard() { flag = false; }
+        } guard{reloading_};
+
+        reloading_ = true;
+        Rml::Factory::ClearStyleSheetCache();
+        Rml::Factory::ClearTemplateCache();
+
+        const auto next = LoadDocument(
+            SagaUI::UiDocumentRequest::FromDocumentId(
+                state->documentId, false, state->screenId));
+
+        const auto reject = [&] {
+            if (IsValid(next)) (void)UnloadDocument(next);
+            diagnosticStorage_.resize(mark);
+            return invalid;
+        };
+
+        const auto failed = [&] {
+            return std::any_of(
+                diagnosticStorage_.begin() + mark,
+                diagnosticStorage_.end(),
+                [](const auto& d) {
+                    return d.severity != SagaUI::UiDiagnosticSeverity::Info;
+                });
+        };
+
+        if (!IsValid(next) || failed()) return reject();
+
+        auto* fresh = documents_.at(next).document;
+        std::vector<std::pair<Rml::Element*, Rml::Element*>> pairs;
+        std::unordered_map<Rml::String, Rml::Element*> ids;
+
+        const auto visit = [&](auto&& self, Rml::Element* node,
+                               bool collect) -> bool {
+            const auto& id = node->GetId();
+            if (!id.empty())
+            {
+                if (collect)
+                {
+                    if (!ids.emplace(id, node).second) return false;
+                }
+                else
+                {
+                    const auto it = ids.find(id);
+                    if (it == ids.end() ||
+                        it->second->GetTagName() != node->GetTagName())
+                        return false;
+                    pairs.emplace_back(node, it->second);
+                    ids.erase(it);
+                }
+            }
+            for (int i = 0; i < node->GetNumChildren(); ++i)
+                if (!self(self, node->GetChild(i), collect)) return false;
+            return true;
+        };
+
+        if (!visit(visit, fresh, true) || !visit(visit, old, false))
+            return reject();
+
+        if (old->GetId().empty()) pairs.emplace_back(old, fresh);
+
+        Rml::Element* restore = nullptr;
+        int start = 0, end = 0;
+
+        for (const auto& [a, b] : pairs)
+        {
+            if (a == focus && a != old) restore = b;
+            if (a->GetTagName() != "input" &&
+                a->GetTagName() != "textarea") continue;
+
+            const auto type = a->GetAttribute<Rml::String>("type", "text");
+            if (type != b->GetAttribute<Rml::String>("type", "text"))
+                return reject();
+
+            auto* from = dynamic_cast<Rml::ElementFormControl*>(a);
+            auto* to = dynamic_cast<Rml::ElementFormControl*>(b);
+            if (!from || !to) return reject();
+
+            if (a->GetTagName() == "input" &&
+                type != "text" && type != "password") continue;
+
+            to->SetValue(from->GetValue());
+
+            if (a != focus) continue;
+            Rml::String selected;
+
+            if (auto* field = dynamic_cast<Rml::ElementFormControlInput*>(a))
+                field->GetSelection(&start, &end, &selected);
+
+            if (auto* area = dynamic_cast<Rml::ElementFormControlTextArea*>(a))
+                area->GetSelection(&start, &end, &selected);
+        }
+
+        if (failed() || !ShowModalDocument(next)) return reject();
+
+        if (restore)
+        {
+            (void)restore->Focus();
+
+            if (auto* field =
+                dynamic_cast<Rml::ElementFormControlInput*>(restore))
+                field->SetSelectionRange(start, end);
+
+            if (auto* area =
+                dynamic_cast<Rml::ElementFormControlTextArea*>(restore))
+                area->SetSelectionRange(start, end);
+        }
+
+        context_->Update();
+
+        for (const auto& [a, b] : pairs)
+        {
+            b->SetScrollLeft(a->GetScrollLeft());
+            b->SetScrollTop(a->GetScrollTop());
+        }
+
+        if (failed() ||
+            (restore && context_->GetFocusElement() != restore) ||
+            !UnloadDocument(handle))
+        {
+            (void)reject();
+            RestoreModalFocus(handle);
+            return invalid;
+        }
+
+        diagnosticStorage_.resize(mark);
+        return next;
+    }
+
     bool Navigate(SagaUI::UiDocumentHandle handle, SagaUI::UiNavigation command) override
     {
         using Nav = SagaUI::UiNavigation;
@@ -855,7 +1002,7 @@ private:
         Rml::Event& event,
         SagaUI::UiEventType eventType)
     {
-        if (!config_.eventSink)
+        if (reloading_ || !config_.eventSink)
         {
             return;
         }
@@ -1079,6 +1226,7 @@ private:
     std::unique_ptr<EventBridgeListener> focusLostListener_;
     RmlUiRenderInterface renderInterface_;
     SagaUI::UiAccessibilityPreferences accessibility_;
+    bool reloading_ = false;
     bool darkScheme_ = false;
     Rml::Context* context_ = nullptr;
     std::unordered_map<SagaUI::UiDocumentHandle, DocumentState> documents_;

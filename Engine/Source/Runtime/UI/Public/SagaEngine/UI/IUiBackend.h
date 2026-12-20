@@ -81,6 +81,12 @@ public:
     /// True while a focused editable control requests OS text composition.
     [[nodiscard]] virtual bool WantsTextInput(UiDocumentHandle) const noexcept { return false; }
 
+    /// Return a fresh handle on success. Preserve the original on failure.
+    [[nodiscard]] virtual UiDocumentHandle ReloadModalDocument(UiDocumentHandle)
+    {
+        return UiDocumentHandle::kInvalid;
+    }
+
     [[nodiscard]] virtual UiInteractionSnapshot Interaction() const { return {}; }
 
     /// Advance UI animations, layout, and backend state.
