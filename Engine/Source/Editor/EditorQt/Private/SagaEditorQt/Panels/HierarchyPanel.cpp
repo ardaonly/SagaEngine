@@ -21,6 +21,7 @@
 #include "SagaEditorQt/EditorStyle.h"
 
 #include <QAction>
+#include <QComboBox>
 #include <QDropEvent>
 #include <QHeaderView>
 #include <QItemSelectionModel>
@@ -30,6 +31,7 @@
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QScopedValueRollback>
+#include <QSignalBlocker>
 #include <QToolButton>
 #include <QTimer>
 #include <QTreeWidget>
@@ -123,6 +125,12 @@ protected:
 struct HierarchyPanel::Impl
 {
     QWidget*     widget    = nullptr;
+    /// The scene being edited, like the scene tabs in Godot. Play starts here.
+    QComboBox*   scenePicker = nullptr;
+    QToolButton* newSceneButton = nullptr;
+    std::function<void(SceneDimension)> newScene;
+    std::function<void(const std::string&)> startScene;
+    QAction*     startSceneAction = nullptr;
     QLineEdit*   searchBox = nullptr;
     QToolButton* addButton = nullptr;
     EntityTree*  tree      = nullptr;
@@ -170,6 +178,44 @@ struct HierarchyPanel::Impl
         auto* layout = new QVBoxLayout(widget);
         layout->setContentsMargins(4, 4, 4, 4);
         layout->setSpacing(4);
+
+        // Which scene is open, and a new one, sit above its objects.
+        auto* sceneRow = new QHBoxLayout();
+        sceneRow->setContentsMargins(0, 0, 0, 0);
+        sceneRow->setSpacing(4);
+        scenePicker = new QComboBox(widget);
+        scenePicker->setObjectName(QStringLiteral("SagaHierarchyScenePicker"));
+        scenePicker->setToolTip(QStringLiteral("The scene you are editing. Play starts in this scene."));
+        scenePicker->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        scenePicker->setMinimumContentsLength(8);
+        sceneRow->addWidget(scenePicker, 1);
+        newSceneButton = new QToolButton(widget);
+        newSceneButton->setObjectName(QStringLiteral("SagaHierarchyNewSceneButton"));
+        newSceneButton->setText(QStringLiteral("+ Scene"));
+        newSceneButton->setToolTip(QStringLiteral("Add a 2D or 3D scene to the project"));
+        newSceneButton->setPopupMode(QToolButton::InstantPopup);
+        newSceneButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        auto* sceneMenu = new QMenu(newSceneButton);
+        sceneMenu->addAction(QStringLiteral("New 2D Scene…"), [this]
+        { if (newScene) newScene(SceneDimension::TwoD); });
+        sceneMenu->addAction(QStringLiteral("New 3D Scene…"), [this]
+        { if (newScene) newScene(SceneDimension::ThreeD); });
+        sceneMenu->addSeparator();
+        startSceneAction = sceneMenu->addAction(QStringLiteral("Set as Start Scene"), [this]
+        {
+            if (startScene && workspace && workspace->ActiveScene())
+                startScene(workspace->ActiveScene()->SceneId());
+        });
+        startSceneAction->setToolTip(QStringLiteral("An exported game starts in this scene"));
+        newSceneButton->setMenu(sceneMenu);
+        sceneRow->addWidget(newSceneButton);
+        layout->addLayout(sceneRow);
+        QObject::connect(scenePicker, &QComboBox::activated, widget, [this](int index)
+        {
+            if (!workspace || index < 0) return;
+            const auto id = scenePicker->itemData(index).toString().toStdString();
+            if (workspace->SetActiveScene(id) && selection) selection->ClearSelection();
+        });
 
         // Adding an object is one visible click away, beside the search.
         auto* topRow = new QHBoxLayout();
@@ -587,8 +633,36 @@ struct HierarchyPanel::Impl
             selection->ClearSelection();
     }
 
+    /// One entry per scene of the project, "(2D)" after a flat one.
+    void PopulateScenes()
+    {
+        const QSignalBlocker blocker(scenePicker);
+        scenePicker->clear();
+        const bool open = workspace && workspace->IsOpen() && workspace->ActiveScene();
+        scenePicker->setEnabled(open);
+        newSceneButton->setEnabled(open && (newScene || startScene));
+        startSceneAction->setEnabled(open && startScene &&
+            workspace->ActiveScene() != workspace->StartScene());
+        if (!open) return;
+        for (const auto& scene : workspace->Scenes())
+        {
+            auto label = QString::fromStdString(
+                scene->Snapshot().canonicalSourcePath.stem().string());
+            QStringList notes;
+            if (scene->Dimension() == SceneDimension::TwoD) notes << QStringLiteral("2D");
+            // Only worth saying once there is a choice.
+            if (workspace->Scenes().size() > 1 && scene.get() == workspace->StartScene())
+                notes << QStringLiteral("start");
+            if (!notes.isEmpty()) label += QStringLiteral("  (") + notes.join(QStringLiteral(", ")) + QStringLiteral(")");
+            scenePicker->addItem(label, QString::fromStdString(scene->SceneId()));
+            if (scene.get() == workspace->ActiveScene())
+                scenePicker->setCurrentIndex(scenePicker->count() - 1);
+        }
+    }
+
     void Populate()
     {
+        PopulateScenes();
         // Rebuilding the rows is not the user picking nothing: clearing
         // them used to clear the selection everywhere, so a behavior added
         // in the Inspector right after a new script landed on no object.
@@ -949,6 +1023,18 @@ void HierarchyPanel::SetSelectionManager(SelectionManager* mgr)
         { impl->SyncSelection(selection); });
         m_impl->SyncSelection(mgr->GetAll());
     }
+}
+
+void HierarchyPanel::SetNewSceneAction(std::function<void(SceneDimension)> action)
+{
+    m_impl->newScene = std::move(action);
+    m_impl->PopulateScenes();
+}
+
+void HierarchyPanel::SetStartSceneAction(std::function<void(const std::string&)> action)
+{
+    m_impl->startScene = std::move(action);
+    m_impl->PopulateScenes();
 }
 
 void HierarchyPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept

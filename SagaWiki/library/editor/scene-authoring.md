@@ -26,6 +26,20 @@ The current project-tooling schema expects scene identity, `SceneSourceTruth`, e
 
 Inspectors edit domain properties through authoring commands. Viewports visualize and manipulate a projection of scene state. Neither should bypass transaction, validation, or source ownership merely for interactive convenience.
 
+## 2D and 3D scenes
+
+A scene records whether it is 2D or 3D in its root `dimension` field (`"2D"` or `"3D"`). A scene without the field is 3D, so existing scenes keep working. The field is authoring data: the packager validates it and leaves the runtime scene payload unchanged.
+
+A 2D scene is drawn by an orthographic camera. Its Camera component uses `"projection": "Orthographic"` with `orthographicSize`, the half height of the visible area in meters, instead of `verticalFovDegrees`. Perspective cameras keep the field of view. The runtime builds the matching projection from whichever form the scene carries.
+
+The editor's **2D** toolbar button and **View > 2D Scene** switch the open scene in one undoable step. Going to 2D turns each camera orthographic with a size of 5, faces it straight down the scene's -Z axis, and moves it back to at least z = 10. Going back to 3D restores a 60 degree perspective camera. While a 2D scene is open the viewport shows the front orthographic view, every mouse drag pans, and the wheel zooms.
+
+## Several scenes
+
+A project can hold several scenes, each 2D or 3D on its own. The scene picker above the objects shows which one is open and switches to another. **+ Scene** next to it, or **File > New 2D Scene** and **File > New 3D Scene**, asks for a name and adds a scene: the file goes next to the project's first scene, named after the scene (`Level 2` becomes `Level2.sagascene` with the id `level-2.scene`), and the project file lists it and is saved straight away. A new 3D scene starts with ground, a sun and a camera; a new 2D scene with a sun and an orthographic camera.
+
+Play starts in the scene that is open. An exported game starts in the start scene: the first scene the project file lists. **+ Scene > Set as Start Scene** moves the open scene to the top of that list, and the picker marks it "(start)". Adding a scene changes the project file but not its packages, so the package lock is written again by itself.
+
 ## Imports and generated data
 
 Imported assets and generated scene data must remain traceable to their inputs. Reimport should preserve intentionally authored data or surface conflicts according to the owning contract; silent replacement is not a safe default.

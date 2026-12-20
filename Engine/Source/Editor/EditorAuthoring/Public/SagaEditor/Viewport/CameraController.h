@@ -67,6 +67,10 @@ struct CameraControllerConfig
     /// stutter-induced 600px frame from spinning the camera by half
     /// a turn.
     float maxPixelsPerTick = 200.0f;
+
+    /// For 2D scenes: the view never turns. Every drag pans across the
+    /// X/Y plane and the wheel zooms.
+    bool planar = false;
 };
 
 // ─── Camera Controller ────────────────────────────────────────────────────────

@@ -28,6 +28,7 @@ class IPanel;
 class ProductionDashboardPanel;
 class RuntimeProcessController;
 struct EditorWorkMode;
+enum class SceneDimension;
 
 // ─── Shell Configuration ──────────────────────────────────────────────────────
 
@@ -128,6 +129,8 @@ private:
     void ReportPlayFailure();
     /// Ticks Single Player or Server + 2 Players in the Play menu.
     void SyncPlayChoice();
+    /// Asks for a name and adds a 2D or 3D scene to the project, then shows it.
+    void NewScene(SceneDimension dimension);
     /// Starts Export Game in the background; one export at a time.
     void StartGameExport();
     /// Finishes a background export once it is done: open the folder or show why not.

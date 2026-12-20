@@ -11,6 +11,8 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace SagaEditor
@@ -52,8 +54,30 @@ public:
     [[nodiscard]] bool IsOpen() const noexcept;
     [[nodiscard]] const ProjectInfo* Project() const noexcept;
     [[nodiscard]] ProjectDocument* ProjectSource() const noexcept;
+    /// The scene the editor shows and Play starts: the project's first
+    /// scene until another is picked.
     [[nodiscard]] SceneDocument* ActiveScene() const noexcept;
     [[nodiscard]] const std::vector<std::unique_ptr<SceneDocument>>& Scenes() const noexcept;
+    /// Shows the scene with this id. False when the project has no such scene.
+    [[nodiscard]] bool SetActiveScene(std::string_view sceneId);
+    /// Adds a scene named `name` to the project and shows it. The file goes
+    /// next to the first scene (Scenes/ when there is none) with a camera and
+    /// a sun, and the project file lists it and is saved at once, so Play and
+    /// Export see it. `scene` is null and `problem` says why when no project
+    /// is open, the name has no letters or digits, the scene exists already,
+    /// or the project file has unsaved edits.
+    struct SceneCreation
+    {
+        SceneDocument* scene = nullptr;
+        std::string problem;
+    };
+    [[nodiscard]] SceneCreation CreateScene(const std::string& name, SceneDimension dimension);
+    /// The scene an exported game starts in: the first one the project file
+    /// lists, first in Scenes() too.
+    [[nodiscard]] SceneDocument* StartScene() const noexcept;
+    /// Moves this scene to the top of the project's scene list and saves the
+    /// project file. Empty when done, otherwise why not.
+    [[nodiscard]] std::string SetStartScene(std::string_view sceneId);
     [[nodiscard]] const std::vector<std::unique_ptr<CSharpSourceDocument>>& Scripts() const noexcept;
     [[nodiscard]] const std::vector<std::unique_ptr<InputMapDocument>>& InputMaps() const noexcept;
     /// The C# file `fileName` in the project's script folder: its open
@@ -92,6 +116,7 @@ private:
     std::unique_ptr<ProjectManager> manager_;
     std::unique_ptr<ProjectDocument> projectSource_;
     std::vector<std::unique_ptr<SceneDocument>> scenes_;
+    std::size_t activeScene_ = 0;
     std::vector<std::unique_ptr<CSharpSourceDocument>> scripts_;
     std::vector<std::unique_ptr<InputMapDocument>> inputs_;
     std::vector<ProjectSourceEntry> listing_;

@@ -39,6 +39,9 @@ struct PlaySourceSnapshot
     std::string trackedLockHash;
     std::vector<PlaySourceFileRevision> sources;
     std::vector<std::string> requiredDocumentIds;
+    /// The scene the game starts in: the one open in the editor for Play,
+    /// the project's first scene for an export. Empty with a single scene.
+    std::string startSceneId;
     std::uint64_t workspaceGeneration = 0;
     std::shared_ptr<const std::atomic_uint64_t> workspaceFence;
 };

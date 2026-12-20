@@ -18,6 +18,8 @@
 #include <QDockWidget>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QLabel>
 #include <QToolButton>
 #include <QTabBar>
@@ -691,6 +693,18 @@ bool QtUIMainWindow::AskYesNo(const std::string& title, const std::string& quest
     return QMessageBox::question(m_impl->window, QString::fromStdString(title),
                QString::fromStdString(question), QMessageBox::Yes | QMessageBox::No,
                QMessageBox::Yes) == QMessageBox::Yes;
+}
+
+std::optional<std::string> QtUIMainWindow::AskText(const std::string& title,
+    const std::string& question, const std::string& suggestion)
+{
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen")) return std::nullopt;
+    bool accepted = false;
+    const auto text = QInputDialog::getText(m_impl->window, QString::fromStdString(title),
+        QString::fromStdString(question), QLineEdit::Normal,
+        QString::fromStdString(suggestion), &accepted).trimmed();
+    if (!accepted || text.isEmpty()) return std::nullopt;
+    return text.toStdString();
 }
 
 void QtUIMainWindow::SetCommandEnabled(const std::string& commandId, bool enabled)

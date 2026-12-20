@@ -2040,3 +2040,57 @@ TEST(QtAuthoringPanelsTests, TwoNewBehaviorsBothReachTheSavedScene)
     inspector.OnShutdown(); codeBox.OnShutdown(); hierarchy.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, ScenePickerShowsEverySceneAndSwitchesTheOpenOne)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    std::vector<SagaEditor::SceneDimension> asked;
+    hierarchy.SetNewSceneAction([&asked](SagaEditor::SceneDimension dimension)
+    { asked.push_back(dimension); });
+    hierarchy.SetStartSceneAction([&fixture](const std::string& sceneId)
+    { EXPECT_EQ(fixture.workspace.SetStartScene(sceneId), ""); });
+    hierarchy.OnInit();
+    auto* picker = hierarchy.Widget()->findChild<QComboBox*>("SagaHierarchyScenePicker");
+    auto* add = hierarchy.Widget()->findChild<QToolButton*>("SagaHierarchyNewSceneButton");
+    auto* tree = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyTree");
+    ASSERT_NE(picker, nullptr);
+    ASSERT_NE(add, nullptr);
+    ASSERT_NE(tree, nullptr);
+    EXPECT_EQ(picker->count(), 1);
+    EXPECT_TRUE(add->isEnabled());
+
+    // "+ Scene" offers both kinds; the editor asks for the name.
+    ASSERT_NE(add->menu(), nullptr);
+    const auto actions = add->menu()->actions();
+    ASSERT_EQ(actions.size(), 4); // 2D, 3D, a line, Set as Start Scene.
+    actions[0]->trigger();
+    actions[1]->trigger();
+    EXPECT_FALSE(actions[3]->isEnabled()); // The only scene starts the game already.
+    EXPECT_EQ(asked, (std::vector<SagaEditor::SceneDimension>{
+        SagaEditor::SceneDimension::TwoD, SagaEditor::SceneDimension::ThreeD}));
+
+    const auto created = fixture.workspace.CreateScene("Level 2", SagaEditor::SceneDimension::TwoD);
+    ASSERT_NE(created.scene, nullptr) << created.problem;
+    ASSERT_EQ(picker->count(), 2);
+    EXPECT_EQ(picker->currentIndex(), 1);
+    EXPECT_EQ(picker->itemText(1), QStringLiteral("Level2  (2D)"));
+    EXPECT_EQ(picker->itemText(0), QStringLiteral("Scene  (start)"));
+    ASSERT_TRUE(actions[3]->isEnabled());
+    actions[3]->trigger();
+    EXPECT_EQ(picker->itemText(0), QStringLiteral("Level2  (2D, start)"));
+    EXPECT_EQ(picker->currentIndex(), 0);
+    EXPECT_FALSE(actions[3]->isEnabled());
+    EXPECT_FALSE(tree->findItems(QStringLiteral("MainCamera"), Qt::MatchRecursive).isEmpty());
+    EXPECT_TRUE(tree->findItems(QStringLiteral("Door"), Qt::MatchRecursive).isEmpty());
+
+    // Picking the other scene shows its objects.
+    picker->setCurrentIndex(1);
+    emit picker->activated(1);
+    ASSERT_NE(fixture.workspace.ActiveScene(), nullptr);
+    EXPECT_EQ(fixture.workspace.ActiveScene()->SceneId(), "main");
+    EXPECT_FALSE(tree->findItems(QStringLiteral("Door"), Qt::MatchRecursive).isEmpty());
+}

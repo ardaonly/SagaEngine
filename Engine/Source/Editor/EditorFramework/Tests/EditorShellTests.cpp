@@ -995,18 +995,18 @@ TEST(EditorAuthoringModeShellTest, ToolbarFollowsModeAndPersonalChoice)
         "saga.command.world.play", "saga.command.world.stop",
         "saga.command.file.save", "saga.command.edit.undo",
         "saga.command.edit.redo", "saga.command.view.code_box",
-        "saga.command.editor.customize"}));
+        "saga.command.scene.two_dimensional", "saga.command.editor.customize"}));
 
     ASSERT_TRUE(host.GetCommandDispatcher().Dispatch(
         "saga.command.authoring.full-control"));
-    EXPECT_EQ(commands().size(), 8u) << "Packages opens from the View menu, in its own window";
+    EXPECT_EQ(commands().size(), 9u) << "Packages opens from the View menu, in its own window";
     EXPECT_EQ(commands().back(), "saga.command.editor.customize");
 
     ASSERT_TRUE(host.GetEditorPreferences().SetToolbarCommands("full-control",
         std::vector<std::string>{"saga.command.view.problems"}));
     EXPECT_EQ(commands(), (std::vector<std::string>{
         "saga.command.world.play", "saga.command.view.problems",
-        "saga.command.editor.customize"}));
+        "saga.command.scene.two_dimensional", "saga.command.editor.customize"}));
     EXPECT_EQ(shell.GetActiveToolbarCommands(), (std::vector<std::string>{
         "saga.command.world.play", "saga.command.view.problems"}));
 
@@ -1015,3 +1015,55 @@ TEST(EditorAuthoringModeShellTest, ToolbarFollowsModeAndPersonalChoice)
 }
 
 } // namespace
+
+TEST(EditorAuthoringModeShellTest, NewSceneCommandsSitInTheFileMenuAndWaitForAProject)
+{
+    EditorHost host;
+    ASSERT_TRUE(host.Init(std::make_unique<MemoryEditorSettingsStore>()));
+    auto window = std::make_unique<FakeMainWindow>();
+    FakeMainWindow* windowRaw = window.get();
+    EditorShell shell;
+    EditorShellConfig cfg;
+    cfg.registerDefaultPanels = false;
+    cfg.showOnInit = false;
+    ASSERT_TRUE(shell.Init(host, std::move(window), cfg));
+
+    std::vector<std::string> fileItems;
+    for (const auto& menu : windowRaw->layout.menus)
+        if (menu.title == "File")
+            for (const auto& item : menu.items) fileItems.push_back(item.commandId);
+    EXPECT_NE(std::find(fileItems.begin(), fileItems.end(), "saga.command.file.new_scene_2d"),
+              fileItems.end());
+    EXPECT_NE(std::find(fileItems.begin(), fileItems.end(), "saga.command.file.new_scene_3d"),
+              fileItems.end());
+    (void)host.GetCommandDispatcher().Dispatch("saga.command.file.new_scene_2d");
+    EXPECT_EQ(windowRaw->status, "Open a project first.");
+
+    shell.Shutdown();
+    host.Shutdown();
+}
+
+TEST(EditorAuthoringModeShellTest, TwoDimensionalSceneSwitchWaitsForAProject)
+{
+    EditorHost host;
+    ASSERT_TRUE(host.Init(std::make_unique<MemoryEditorSettingsStore>()));
+    auto window = std::make_unique<FakeMainWindow>();
+    FakeMainWindow* windowRaw = window.get();
+    EditorShell shell;
+    EditorShellConfig cfg;
+    cfg.registerDefaultPanels = false;
+    cfg.showOnInit = false;
+    ASSERT_TRUE(shell.Init(host, std::move(window), cfg));
+
+    bool inViewMenu = false;
+    for (const auto& menu : windowRaw->layout.menus)
+        for (const auto& item : menu.items)
+            if (menu.title == "View" && item.commandId == "saga.command.scene.two_dimensional")
+                inViewMenu = true;
+    EXPECT_TRUE(inViewMenu);
+    (void)host.GetCommandDispatcher().Dispatch("saga.command.scene.two_dimensional");
+    EXPECT_EQ(windowRaw->status, "Open a project first.");
+
+    shell.Shutdown();
+    host.Shutdown();
+}

@@ -20,6 +20,7 @@ namespace SagaEditor
 class SelectionManager;
 class EditorDocumentWorkspace;
 class UndoRedoStack;
+enum class SceneDimension;
 
 /// Where the panel reads, while a server Play runs, what each object sends.
 struct HierarchyNetworkCostSource
@@ -53,6 +54,11 @@ public:
     /// Create, delete, duplicate and re-parent go through this journal, so
     /// each is one undoable step. Without it the tree is read-only.
     void SetUndoRedoStack(UndoRedoStack* journal) noexcept;
+    /// "+ Scene" above the objects asks this to add a 2D or 3D scene. The
+    /// scene picker beside it shows another scene of the project.
+    void SetNewSceneAction(std::function<void(SceneDimension)> action);
+    /// "Set as Start Scene" in the same menu asks this, with the open scene's id.
+    void SetStartSceneAction(std::function<void(const std::string&)> action);
 
     // ─── Presentation ─────────────────────────────────────────────────────────
     /// Cards show every object as a big icon with its name, in rows that

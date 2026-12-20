@@ -292,3 +292,82 @@ TEST(EditorDocumentWorkspaceTests, CreatesANewScriptOnceAndOpensAnExistingOne)
     workspace.Close();
     fs::remove_all(root);
 }
+
+TEST(EditorDocumentWorkspaceTests, AddsASceneToTheProjectAndShowsIt)
+{
+    const auto root = FixtureRoot();
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(root / "Project.sagaproj"));
+    auto* first = workspace.ActiveScene();
+    ASSERT_NE(first, nullptr);
+
+    const auto flat = workspace.CreateScene("Level 2", SagaEditor::SceneDimension::TwoD);
+    ASSERT_NE(flat.scene, nullptr) << flat.problem;
+    EXPECT_EQ(workspace.ActiveScene(), flat.scene);
+    EXPECT_EQ(flat.scene->SceneId(), "level-2.scene");
+    EXPECT_EQ(flat.scene->Dimension(), SagaEditor::SceneDimension::TwoD);
+    EXPECT_FALSE(flat.scene->Snapshot().dirty);
+    ASSERT_TRUE(fs::is_regular_file(root / "Scenes/Level2.sagascene"));
+    ASSERT_EQ(workspace.Scenes().size(), 2u);
+
+    // The project file lists it on disk straight away, so Play and Export see it.
+    EXPECT_FALSE(workspace.ProjectSource()->Snapshot().dirty);
+    const auto manifest = Read(root / "Project.sagaproj");
+    EXPECT_NE(manifest.find("\"level-2.scene\""), std::string::npos);
+    EXPECT_NE(manifest.find("\"Scenes/Level2.sagascene\""), std::string::npos);
+    EXPECT_TRUE(std::any_of(workspace.SourceListing().begin(), workspace.SourceListing().end(),
+        [](const auto& entry) { return entry.relativePath == fs::path("Scenes/Level2.sagascene"); }));
+
+    const auto deep = workspace.CreateScene("cave", SagaEditor::SceneDimension::ThreeD);
+    ASSERT_NE(deep.scene, nullptr) << deep.problem;
+    EXPECT_EQ(deep.scene->Dimension(), SagaEditor::SceneDimension::ThreeD);
+    EXPECT_NE(deep.scene->FindEntity("ground"), nullptr);
+    EXPECT_NE(deep.scene->FindEntity("main-camera"), nullptr);
+    EXPECT_TRUE(fs::is_regular_file(root / "Scenes/Cave.sagascene"));
+
+    ASSERT_TRUE(workspace.SetActiveScene("main"));
+    EXPECT_EQ(workspace.ActiveScene(), first);
+    EXPECT_FALSE(workspace.SetActiveScene("missing"));
+    EXPECT_EQ(workspace.ActiveScene(), first);
+
+    // A name that is taken or has nothing to name a file with changes nothing.
+    EXPECT_EQ(workspace.CreateScene("level 2", SagaEditor::SceneDimension::TwoD).scene, nullptr);
+    EXPECT_FALSE(workspace.CreateScene("!!", SagaEditor::SceneDimension::TwoD).problem.empty());
+    EXPECT_EQ(workspace.Scenes().size(), 3u);
+    workspace.Close();
+    EXPECT_EQ(workspace.ActiveScene(), nullptr);
+    fs::remove_all(root);
+}
+
+TEST(EditorDocumentWorkspaceTests, AnySceneCanBecomeTheStartSceneAndStaysOpen)
+{
+    const auto root = FixtureRoot();
+    Write(root / "Project.sagaproj",
+        R"({"scenes":[{"id":"main","kind":"scene","path":"Scenes/Main.sagascene"}]})");
+    auto client = std::make_shared<FakeProjectClient>();
+    client->result = ProjectResult(root);
+    SagaEditor::EditorDocumentWorkspace workspace(client);
+    ASSERT_TRUE(workspace.OpenProject(root / "Project.sagaproj"));
+    auto* main = workspace.ActiveScene();
+    auto* level = workspace.CreateScene("Level 2", SagaEditor::SceneDimension::TwoD).scene;
+    ASSERT_NE(level, nullptr);
+    EXPECT_EQ(workspace.StartScene(), main);
+
+    EXPECT_EQ(workspace.SetStartScene("level-2.scene"), "");
+    EXPECT_EQ(workspace.StartScene(), level);
+    EXPECT_EQ(workspace.ActiveScene(), level);
+    EXPECT_FALSE(workspace.ProjectSource()->Snapshot().dirty);
+    const auto manifest = Read(root / "Project.sagaproj");
+    ASSERT_NE(manifest.find("\"main\""), std::string::npos);
+    EXPECT_LT(manifest.find("level-2.scene"), manifest.find("\"main\""));
+
+    // Showing the other scene leaves the start scene alone.
+    ASSERT_TRUE(workspace.SetActiveScene("main"));
+    EXPECT_EQ(workspace.StartScene(), level);
+    EXPECT_EQ(workspace.SetStartScene("level-2.scene"), "");
+    EXPECT_FALSE(workspace.SetStartScene("missing").empty());
+    workspace.Close();
+    fs::remove_all(root);
+}

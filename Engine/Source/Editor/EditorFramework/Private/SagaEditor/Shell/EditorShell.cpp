@@ -16,6 +16,7 @@
 #include "SagaEditor/Notifications/EditorNotificationCenter.h"
 #include "SagaEditor/Packages/PackageAuthoring.h"
 #include "SagaEditor/Packages/PackageWorkflowController.h"
+#include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/Settings/IEditorSettingsStore.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditor/Workspaces/UserWorkspace.h"
@@ -103,6 +104,7 @@ std::vector<MenuItemDescriptor> ViewMenuItems(std::string_view modeId)
         { "Replay Timeline", "saga.command.view.replay_timeline", "",           false },
         { "", "", "", true },
         { "Preview Sun",     "saga.command.viewport.preview_sun", "",           false },
+        { "2D Scene",        "saga.command.scene.two_dimensional", "",          false },
         { "", "", "", true },
         { "Customize Editor…", "saga.command.editor.customize", "Ctrl+,",       false },
     };
@@ -316,6 +318,33 @@ bool EditorShell::Init(EditorHost&                    host,
         }});
     host.GetCommandRegistry().Register({"saga.command.file.exit", "Exit", "File",
         [this] { m_window->Close(); }});
+    host.GetCommandRegistry().Register({"saga.command.file.new_scene_2d", "New 2D Scene", "File",
+        [this] { NewScene(SceneDimension::TwoD); }});
+    host.GetCommandRegistry().Register({"saga.command.file.new_scene_3d", "New 3D Scene", "File",
+        [this] { NewScene(SceneDimension::ThreeD); }});
+    // One scene is either 2D or 3D, like a Godot scene's root. The switch
+    // rewrites its cameras too, so Play shows what the viewport shows.
+    host.GetCommandRegistry().Register({"saga.command.scene.two_dimensional",
+        "2D Scene", "World", [this, &host]
+        {
+            auto* scene = host.GetDocumentWorkspace().ActiveScene();
+            if (scene == nullptr)
+            {
+                m_window->SetStatusMessage("Open a project first.");
+                return;
+            }
+            const bool toTwoD = scene->Dimension() == SceneDimension::ThreeD;
+            if (!SceneDocumentTransaction(*scene, host.GetUndoRedoStack()).SetDimension(
+                    toTwoD ? SceneDimension::TwoD : SceneDimension::ThreeD))
+            {
+                m_window->SetStatusMessage("The scene could not change. Open Problems to see why.");
+                return;
+            }
+            m_window->SetCommandChecked("saga.command.scene.two_dimensional", toTwoD);
+            m_window->SetStatusMessage(toTwoD
+                ? "2D scene: objects sit on the X/Y plane and the camera looks straight at it. Drag to move the view."
+                : "3D scene: the camera sees in perspective again.");
+        }});
     host.GetCommandRegistry().Register({"saga.command.viewport.preview_sun",
         "Preview Sun", "View", [this]
         {
@@ -615,6 +644,20 @@ void EditorShell::RegisterDefaultPanels()
     hierarchy->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     hierarchy->SetUndoRedoStack(&m_host->GetUndoRedoStack());
     hierarchy->SetSelectionManager(&m_host->GetSelectionManager());
+    hierarchy->SetNewSceneAction([this](SceneDimension dimension) { NewScene(dimension); });
+    hierarchy->SetStartSceneAction([this](const std::string& sceneId)
+    {
+        const auto problem = m_host->GetDocumentWorkspace().SetStartScene(sceneId);
+        if (!problem.empty())
+        {
+            m_window->SetStatusMessage(problem);
+            return;
+        }
+        // The scene list in the project file changed, so the lock follows it.
+        if (auto* panel = dynamic_cast<PackagesPanel*>(FindPanel("saga.panel.packages")))
+            panel->OpenOrRefresh();
+        m_window->SetStatusMessage("An exported game now starts in this scene.");
+    });
     // During a server Play the game measures what each object sends.
     hierarchy->SetNetworkCostSource([this]
     {
@@ -797,6 +840,12 @@ void EditorShell::SyncWorkflowCommandState()
             FindPanel("saga.panel.viewport")))
         m_window->SetCommandChecked("saga.command.viewport.preview_sun",
                                     viewport->PreviewSunEnabled());
+    const auto* activeScene = projectOpen ? workspace.ActiveScene() : nullptr;
+    setEnabled("saga.command.scene.two_dimensional", activeScene != nullptr && !playActive);
+    setEnabled("saga.command.file.new_scene_2d", projectOpen && !playActive);
+    setEnabled("saga.command.file.new_scene_3d", projectOpen && !playActive);
+    m_window->SetCommandChecked("saga.command.scene.two_dimensional",
+        activeScene != nullptr && activeScene->Dimension() == SceneDimension::TwoD);
     // The choice applies to the next Play, so it waits while a game runs.
     setEnabled("saga.command.world.play_single", !playActive);
     setEnabled("saga.command.world.play_server", !playActive);
@@ -853,6 +902,32 @@ void EditorShell::ShowProblems(const char* source, std::vector<DocumentDiagnosti
     m_window->SetPanelVisible("saga.panel.problems", true);
     // A compile error takes you to its line (or block); the full list stays in Problems.
     if (first.line <= 0 || !ShowSourceLocation(first)) m_window->FocusPanel("saga.panel.problems");
+}
+
+void EditorShell::NewScene(SceneDimension dimension)
+{
+    if (!m_host || !m_window) return;
+    auto& workspace = m_host->GetDocumentWorkspace();
+    if (!workspace.IsOpen())
+    {
+        m_window->SetStatusMessage("Open a project first.");
+        return;
+    }
+    const bool flat = dimension == SceneDimension::TwoD;
+    const auto name = m_window->AskText(flat ? "New 2D Scene" : "New 3D Scene",
+        "Name the scene:", "Level " + std::to_string(workspace.Scenes().size() + 1));
+    if (!name) return;
+    const auto created = workspace.CreateScene(*name, dimension);
+    if (!created.scene)
+    {
+        m_window->SetStatusMessage(created.problem);
+        return;
+    }
+    // The project file now lists one more scene, so its package lock is
+    // written again; the dependencies stay as they were.
+    if (auto* panel = dynamic_cast<PackagesPanel*>(FindPanel("saga.panel.packages")))
+        panel->OpenOrRefresh();
+    m_window->SetStatusMessage("Added " + *name + ". Play starts the scene you have open.");
 }
 
 void EditorShell::StartGameExport()
@@ -1083,6 +1158,7 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
     for (const std::string& command : presentation.toolbarCommands)
         toolbar.push_back({EditorPreferencesService::ToolbarCommandLabel(command),
                            command, "", false});
+    toolbar.push_back({"2D", "saga.command.scene.two_dimensional", "", false});
     toolbar.push_back({"Customize Editor", "saga.command.editor.customize", "", false});
     const auto sameToolbar = [&toolbar](const std::vector<MenuItemDescriptor>& current)
     {
@@ -1347,6 +1423,9 @@ void EditorShell::BuildDefaultLayout()
         { "New Project…",    "saga.command.file.new_project",   "Ctrl+N",       false },
         { "Open Project…",   "saga.command.file.open_project",  "Ctrl+O",       false },
         { "Save All",        "saga.command.file.save",          "Ctrl+S",       false },
+        { "",                "",                                "",             true  },
+        { "New 2D Scene…",   "saga.command.file.new_scene_2d",  "",             false },
+        { "New 3D Scene…",   "saga.command.file.new_scene_3d",  "",             false },
         { "",                "",                                "",             true  },
         { "Export Game…",    "saga.command.file.export_game",   "",             false },
     };

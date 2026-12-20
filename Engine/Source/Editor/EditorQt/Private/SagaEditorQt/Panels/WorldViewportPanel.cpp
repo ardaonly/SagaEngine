@@ -479,7 +479,36 @@ private:
         sceneSubscription = SceneDocument::InvalidChangeSubscription;
         if (observedScene)
             sceneSubscription = observedScene->SubscribeChanges([this]
-            { RebuildScene(); RequestFrame(); });
+            { ++layoutRevision; ApplySceneDimension(); RebuildScene(); RequestFrame(); });
+        ApplySceneDimension();
+    }
+
+    /// A 2D scene is seen from the front without perspective, and the view
+    /// never turns: every drag pans, the wheel zooms. A 3D scene gets the
+    /// orbiting perspective view back.
+    void ApplySceneDimension()
+    {
+        const bool flat = observedScene && observedScene->Dimension() == SceneDimension::TwoD;
+        auto config = controller.GetConfig();
+        const bool changed = config.planar != flat;
+        config.planar = flat;
+        controller.SetConfig(config);
+        if (flat)
+        {
+            // Snapping keeps the pivot and distance, so a saved camera
+            // place in a 2D scene comes back facing the plane.
+            if (changed) camera.orthoHalfHeight = std::max(1.0f, camera.orbitRadius * 0.6f);
+            camera.SnapToAxis(AxisSnap::Front);
+            mode = ViewportMode::Front;
+        }
+        else if (changed)
+        {
+            camera.mode = ProjectionMode::Perspective;
+            camera.yawRadians = -0.5;
+            camera.pitchRadians = -0.45;
+            mode = ViewportMode::Perspective;
+        }
+        if (changed) RequestFrame();
     }
 
     void RebuildScene()

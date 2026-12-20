@@ -52,6 +52,13 @@ const CameraControllerConfig& CameraController::GetConfig() const noexcept
 CameraNavigationMode
 CameraController::ResolveMode(const ViewportInputState& input) const noexcept
 {
+    if (m_config.planar)
+    {
+        const bool dragging = HasButton(input.buttons, MouseButton::Right) ||
+            HasButton(input.buttons, MouseButton::Middle) ||
+            HasButton(input.buttons, MouseButton::Left);
+        return dragging ? CameraNavigationMode::Pan : CameraNavigationMode::Idle;
+    }
     if (HasButton(input.buttons, MouseButton::Right))
     {
         return CameraNavigationMode::Fly;
@@ -170,6 +177,11 @@ void CameraController::ApplyZoom(const ViewportInputState& input) noexcept
     // factor < 1.0 => smaller radius.
     const float factor = std::pow(m_config.zoomFactorPerTick, input.scrollDelta);
     m_camera->Zoom(factor);
+    // An orthographic view shows a fixed height; the distance alone would
+    // leave the picture the same size.
+    if (m_camera->mode == ProjectionMode::Orthographic)
+        m_camera->orthoHalfHeight = std::clamp(m_camera->orthoHalfHeight * factor,
+            m_camera->minOrbitRadius, m_camera->maxOrbitRadius);
 }
 
 // ─── Per-Frame Update ─────────────────────────────────────────────────────────

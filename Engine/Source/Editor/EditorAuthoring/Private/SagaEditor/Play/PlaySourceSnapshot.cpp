@@ -49,6 +49,7 @@ PlaySourceSnapshotResult CapturePlaySourceSnapshot(
     snapshot.projectPath = workspace.Project()->manifestPath;
     snapshot.trackedLockPath = snapshot.projectRoot / "SagaPackage.lock";
     snapshot.workspaceGeneration = workspace.Generation();
+    if (const auto* active = workspace.ActiveScene()) snapshot.startSceneId = active->SceneId();
     snapshot.workspaceFence = workspace.RevisionFence();
     std::error_code error;
     snapshot.projectHash = HashFile(snapshot.projectPath, error);

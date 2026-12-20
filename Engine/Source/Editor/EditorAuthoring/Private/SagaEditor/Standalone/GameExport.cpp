@@ -135,6 +135,10 @@ GameExportPlan PlanGameExport(const EditorDocumentWorkspace& workspace,
     }
     StandaloneBuildRequest request;
     request.source = std::move(*captured.snapshot);
+    // An exported game starts where the project starts, whichever scene is
+    // open in the editor.
+    if (const auto* start = workspace.StartScene())
+        request.source.startSceneId = start->SceneId();
     request.buildProfilesPath = profilesPath;
     request.profileId = verified.profileId;
     request.profileHash = verified.profileHash;

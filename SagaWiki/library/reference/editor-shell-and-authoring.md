@@ -235,6 +235,10 @@ dependencies stay the same: the engine moved or rehashed what the lock pins
 such as a new scene (`Package.Lock.ProjectChanged`). A changed dependency
 (`Package.Lock.StaleIntent`) waits for the creator in the Packages panel.
 
+A project can list several scenes. Play starts in the scene open in the
+editor; an exported game starts in the first scene the project file lists,
+which Set as Start Scene changes by moving a scene to the top of that list.
+
 The separate SagaRuntime result is accepted only through the strict
 `RuntimeResultV1` contract. Process exit zero or mere result-file presence is
 insufficient: schema, play-session identity, canonical launch hash, status,

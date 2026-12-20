@@ -48,6 +48,8 @@ public:
     void SetPlayActive(bool active) override;
     bool RevealFolder(const std::filesystem::path& folder) override;
     bool AskYesNo(const std::string& title, const std::string& question) override;
+    std::optional<std::string> AskText(const std::string& title, const std::string& question,
+        const std::string& suggestion) override;
     void ResetWorkspaceLayout() override;
     void ApplyWorkModeLayout(const WorkModeLayout& layout) override;
     void SetWorkModes(const std::vector<EditorWorkMode>& modes,

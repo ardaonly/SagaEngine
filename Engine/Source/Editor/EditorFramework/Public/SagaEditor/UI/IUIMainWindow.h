@@ -74,6 +74,11 @@ public:
     /// Asks the creator a yes or no question. Without a screen the answer is no.
     virtual bool AskYesNo(const std::string& /*title*/, const std::string& /*question*/)
     { return false; }
+    /// Asks the creator for a short text such as a name, starting from
+    /// `suggestion`. Nothing when they cancel or there is no screen.
+    virtual std::optional<std::string> AskText(const std::string& /*title*/,
+        const std::string& /*question*/, const std::string& /*suggestion*/)
+    { return std::nullopt; }
 
     /// Restore the backend's canonical dock placement.
     virtual void ResetWorkspaceLayout() {}

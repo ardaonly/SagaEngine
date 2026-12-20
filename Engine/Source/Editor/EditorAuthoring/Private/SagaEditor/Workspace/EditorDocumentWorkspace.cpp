@@ -4,11 +4,94 @@
 
 #include "SagaEngine/Core/Platform/ErrorText.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
+#include <cctype>
 #include <fstream>
+#include <set>
 
 namespace SagaEditor
 {
+namespace
+{
+using Json = nlohmann::json;
+
+/// "Level 2" -> "level-2": lower case letters and digits joined by dashes.
+std::string SceneSlug(const std::string& name)
+{
+    std::string slug;
+    for (const unsigned char character : name)
+    {
+        if (std::isalnum(character)) slug.push_back(static_cast<char>(std::tolower(character)));
+        else if (!slug.empty() && slug.back() != '-') slug.push_back('-');
+    }
+    while (!slug.empty() && slug.back() == '-') slug.pop_back();
+    return slug;
+}
+
+/// "level 2" -> "Level2": the file name keeps the creator's letters.
+std::string SceneFileStem(const std::string& name)
+{
+    std::string stem;
+    bool upper = true;
+    for (const unsigned char character : name)
+    {
+        if (!std::isalnum(character)) { upper = true; continue; }
+        stem.push_back(static_cast<char>(upper ? std::toupper(character) : character));
+        upper = false;
+    }
+    return stem;
+}
+
+Json Transform(Json position, Json rotation)
+{
+    return {{"type", "Transform"}, {"position", std::move(position)},
+            {"rotation", std::move(rotation)}, {"scale", {1, 1, 1}}};
+}
+
+Json Entity(std::string id, std::string name, Json components)
+{
+    return {{"entityId", std::move(id)}, {"name", std::move(name)},
+            {"components", std::move(components)}};
+}
+
+/// A 3D scene starts with ground, a sun and a camera looking at the middle;
+/// a 2D scene with a flat camera in front of the X/Y plane and a sun facing it.
+Json StarterScene(const std::string& sceneId, int schemaVersion, SceneDimension dimension)
+{
+    const Json sun = {{"type", "DirectionalLight"}, {"color", {1, 0.96, 0.88}},
+                      {"intensity", 1.2}, {"castsShadows", true}};
+    Json entities = Json::array();
+    Json scene = {{"schemaVersion", schemaVersion}, {"sceneId", sceneId}};
+    if (dimension == SceneDimension::TwoD)
+    {
+        scene["dimension"] = "2D";
+        entities.push_back(Entity("sun", "Sun",
+            {Transform({0, 0, 5}, {0, 0, 0, 1}), sun}));
+        entities.push_back(Entity("main-camera", "MainCamera",
+            {Transform({0, 0, 10}, {0, 0, 0, 1}),
+             {{"type", "Camera"}, {"projection", "Orthographic"}, {"primary", true},
+              {"orthographicSize", 5.0}, {"nearClip", 0.1}, {"farClip", 100}}}));
+    }
+    else
+    {
+        entities.push_back(Entity("ground", "Ground",
+            {Transform({0, 0, 0}, {0, 0, 0, 1}),
+             {{"type", "MeshRenderer"}, {"meshAssetId", "saga.primitive.plane.mesh"},
+              {"materialAssetId", "saga.primitive.plane.material"}}}));
+        entities.push_back(Entity("sun", "Sun",
+            {Transform({0, 5, 0}, {-0.382683, 0.353553, 0.146447, 0.840896}), sun}));
+        entities.push_back(Entity("main-camera", "MainCamera",
+            {Transform({0, 4, 8}, {-0.173648, 0, 0, 0.984808}),
+             {{"type", "Camera"}, {"projection", "Perspective"}, {"primary", true},
+              {"verticalFovDegrees", 60}, {"nearClip", 0.1}, {"farClip", 200}}}));
+    }
+    scene["entities"] = std::move(entities);
+    return scene;
+}
+} // namespace
+
 EditorDocumentWorkspace::EditorDocumentWorkspace(std::shared_ptr<IProjectToolClient> client)
     : client_(std::move(client)) {}
 EditorDocumentWorkspace::~EditorDocumentWorkspace()
@@ -126,6 +209,7 @@ bool EditorDocumentWorkspace::OpenValidated(std::unique_ptr<ProjectManager> next
     manager_ = std::move(nextManager);
     projectSource_ = std::move(nextProject);
     scenes_ = std::move(nextScenes);
+    activeScene_ = 0;
     scripts_ = std::move(nextScripts);
     inputs_ = std::move(nextInputs);
     listing_ = std::move(nextListing);
@@ -147,6 +231,7 @@ void EditorDocumentWorkspace::Close()
     manager_.reset();
     projectSource_.reset();
     scenes_.clear(); scripts_.clear(); inputs_.clear(); listing_.clear();
+    activeScene_ = 0;
     packageRecovery_.clear();
     MarkChanged();
 }
@@ -164,7 +249,134 @@ const ProjectInfo* EditorDocumentWorkspace::Project() const noexcept
 { return IsOpen() ? &manager_->GetCurrentProject() : nullptr; }
 ProjectDocument* EditorDocumentWorkspace::ProjectSource() const noexcept { return projectSource_.get(); }
 SceneDocument* EditorDocumentWorkspace::ActiveScene() const noexcept
+{ return activeScene_ < scenes_.size() ? scenes_[activeScene_].get() : nullptr; }
+
+bool EditorDocumentWorkspace::SetActiveScene(std::string_view sceneId)
+{
+    for (std::size_t index = 0; index < scenes_.size(); ++index)
+    {
+        if (scenes_[index]->SceneId() != sceneId) continue;
+        if (index != activeScene_)
+        {
+            activeScene_ = index;
+            MarkChanged();
+        }
+        return true;
+    }
+    return false;
+}
+
+SceneDocument* EditorDocumentWorkspace::StartScene() const noexcept
 { return scenes_.empty() ? nullptr : scenes_.front().get(); }
+
+std::string EditorDocumentWorkspace::SetStartScene(std::string_view sceneId)
+{
+    if (!IsOpen() || !projectSource_) return "Open a project first.";
+    const auto found = std::find_if(scenes_.begin(), scenes_.end(),
+        [sceneId](const auto& scene) { return scene->SceneId() == sceneId; });
+    if (found == scenes_.end()) return "The project has no such scene.";
+    if (found == scenes_.begin()) return {};
+    if (projectSource_->Snapshot().dirty) return "Save the project before changing the start scene.";
+    Json manifest = Json::parse(projectSource_->Text(), nullptr, false);
+    if (!manifest.is_object() || !manifest.contains("scenes") || !manifest["scenes"].is_array())
+        return "The project file could not be read.";
+    auto& listed = manifest["scenes"];
+    const auto entry = std::find_if(listed.begin(), listed.end(), [sceneId](const Json& item)
+    { return item.is_object() && item.value("id", std::string{}) == sceneId; });
+    if (entry == listed.end()) return "The project file does not list that scene.";
+    Json moved = *entry;
+    listed.erase(entry);
+    listed.insert(listed.begin(), std::move(moved));
+    const auto text = manifest.dump(2) + "\n";
+    if (text != projectSource_->Text() && (!projectSource_->ReplaceText(text) ||
+        projectSource_->Save() != DocumentSaveStatus::Saved))
+    {
+        if (projectSource_->Snapshot().dirty) (void)projectSource_->Reload();
+        return "Couldn't save the project file.";
+    }
+    // Scenes() follows the project file; the open scene stays open.
+    auto* active = ActiveScene();
+    std::rotate(scenes_.begin(), found, found + 1);
+    for (std::size_t index = 0; index < scenes_.size(); ++index)
+        if (scenes_[index].get() == active) activeScene_ = index;
+    MarkChanged();
+    return {};
+}
+
+EditorDocumentWorkspace::SceneCreation EditorDocumentWorkspace::CreateScene(
+    const std::string& name, SceneDimension dimension)
+{
+    if (!IsOpen() || !projectSource_) return {nullptr, "Open a project first."};
+    const auto slug = SceneSlug(name);
+    const auto stem = SceneFileStem(name);
+    if (slug.empty() || stem.empty())
+        return {nullptr, "Give the scene a name with letters or numbers."};
+    if (projectSource_->Snapshot().dirty)
+        return {nullptr, "Save the project before adding a scene."};
+
+    Json manifest = Json::parse(projectSource_->Text(), nullptr, false);
+    if (!manifest.is_object()) return {nullptr, "The project file could not be read."};
+    // Ids are unique across the whole project file, not only among scenes.
+    std::set<std::string> taken;
+    for (const auto& [key, value] : manifest.items())
+    {
+        (void)key;
+        if (!value.is_array()) continue;
+        for (const auto& item : value)
+            if (item.is_object() && item.contains("id") && item["id"].is_string())
+                taken.insert(item["id"].get<std::string>());
+    }
+    const auto& project = manager_->GetCurrentProject();
+    const std::filesystem::path root = project.rootPath;
+    const auto folder = scenes_.empty() ? std::filesystem::path("Scenes") :
+        std::filesystem::relative(scenes_.front()->Snapshot().canonicalSourcePath, root).parent_path();
+    const auto relativePath = folder / (stem + ".sagascene");
+    const auto path = root / relativePath;
+    std::error_code error;
+    const auto sceneId = slug + ".scene";
+    if (taken.contains(sceneId) || std::filesystem::exists(path, error))
+        return {nullptr, "There is already a scene called " + stem + "."};
+
+    // The new scene speaks the same scene version as the project's first one.
+    const int schemaVersion = [this]
+    {
+        if (scenes_.empty()) return 1;
+        std::error_code readError;
+        const auto first = Json::parse(ReadDocumentBytes(
+            scenes_.front()->Snapshot().canonicalSourcePath, readError), nullptr, false);
+        return !readError && first.is_object() && first.value("schemaVersion", 1) == 2 ? 2 : 1;
+    }();
+    std::filesystem::create_directories(path.parent_path(), error);
+    {
+        std::ofstream stream(path, std::ios::binary);
+        stream << StarterScene(sceneId, schemaVersion, dimension).dump(2) << "\n";
+        if (!stream)
+            return {nullptr, "Couldn't write " + relativePath.generic_string() + "."};
+    }
+    auto& scenes = manifest["scenes"];
+    if (!scenes.is_array()) scenes = Json::array();
+    scenes.push_back({{"id", sceneId}, {"kind", "scene"}, {"path", relativePath.generic_string()}});
+    auto document = std::make_unique<SceneDocument>(path);
+    if (!projectSource_->ReplaceText(manifest.dump(2) + "\n") ||
+        projectSource_->Save() != DocumentSaveStatus::Saved || !document->Load())
+    {
+        // Leave the project as it was: no file the project does not list.
+        if (projectSource_->Snapshot().dirty) (void)projectSource_->Reload();
+        std::filesystem::remove(path, error);
+        return {nullptr, "Couldn't add the scene to the project file."};
+    }
+    (void)document->SubscribeChanges([this] { MarkChanged(); });
+    auto* created = document.get();
+    scenes_.push_back(std::move(document));
+    activeScene_ = scenes_.size() - 1;
+    listing_.push_back({sceneId, "scene", relativePath, ProjectSourceClassification::SourceTruth});
+    std::sort(listing_.begin(), listing_.end(), [](const auto& left, const auto& right)
+    {
+        return left.relativePath.generic_string() < right.relativePath.generic_string();
+    });
+    MarkChanged();
+    return {created, {}};
+}
 const std::vector<std::unique_ptr<SceneDocument>>& EditorDocumentWorkspace::Scenes() const noexcept { return scenes_; }
 const std::vector<std::unique_ptr<CSharpSourceDocument>>& EditorDocumentWorkspace::Scripts() const noexcept { return scripts_; }
 const std::vector<std::unique_ptr<InputMapDocument>>& EditorDocumentWorkspace::InputMaps() const noexcept { return inputs_; }

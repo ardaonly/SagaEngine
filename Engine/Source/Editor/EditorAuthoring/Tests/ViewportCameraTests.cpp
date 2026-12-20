@@ -260,6 +260,37 @@ TEST_F(CameraControllerTest, ShiftLeftDragPansPivot)
     EXPECT_NE(m_camera.pivot, before);
 }
 
+TEST_F(CameraControllerTest, PlanarViewOnlyPansAndZooms)
+{
+    // A 2D scene: the view faces the X/Y plane and never turns.
+    m_camera.SnapToAxis(AxisSnap::Front);
+    auto config = m_controller->GetConfig();
+    config.planar = true;
+    m_controller->SetConfig(config);
+    const double yaw = m_camera.yawRadians;
+    const double pitch = m_camera.pitchRadians;
+    for (const auto button : {MouseButton::Left, MouseButton::Right, MouseButton::Middle})
+    {
+        auto input = BaseInput();
+        input.buttons = button;
+        input.mouseDeltaX = 40.0f;
+        input.mouseDeltaY = 20.0f;
+        const auto before = m_camera.pivot;
+        EXPECT_EQ(m_controller->Tick(input), CameraNavigationMode::Pan);
+        EXPECT_NE(m_camera.pivot, before);
+        EXPECT_FLOAT_EQ(m_camera.pivot.z, before.z) << "stays on the plane";
+    }
+    EXPECT_DOUBLE_EQ(m_camera.yawRadians, yaw);
+    EXPECT_DOUBLE_EQ(m_camera.pitchRadians, pitch);
+    auto wheel = BaseInput();
+    wheel.scrollDelta = 1.0f;
+    const float radius = m_camera.orbitRadius;
+    const float height = m_camera.orthoHalfHeight;
+    EXPECT_EQ(m_controller->Tick(wheel), CameraNavigationMode::Idle);
+    EXPECT_LT(m_camera.orbitRadius, radius);
+    EXPECT_LT(m_camera.orthoHalfHeight, height) << "the picture zooms in, too";
+}
+
 TEST_F(CameraControllerTest, MiddleDragAlsoPans)
 {
     auto input = BaseInput();

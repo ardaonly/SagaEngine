@@ -200,7 +200,17 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
         return result;
     }
 
-    const auto sceneRecord = OneArtifact(contentCurrent, "artifactType", "runtime.scene");
+    // A project with several scenes starts the game in the one asked for.
+    const auto sceneRecord = [&]() -> std::optional<Json>
+    {
+        if (snapshot.startSceneId.empty() ||
+            CountArtifacts(contentCurrent, "artifactType", "runtime.scene") < 2)
+            return OneArtifact(contentCurrent, "artifactType", "runtime.scene");
+        auto record = OneArtifact(contentCurrent, "artifactId", snapshot.startSceneId);
+        if (!record || record->value("artifactType", std::string{}) != "runtime.scene")
+            return std::nullopt;
+        return record;
+    }();
     const auto inputRecord = OneArtifact(contentCurrent, "artifactType", "runtime.input-map");
     const auto uiRecord = OneArtifact(contentCurrent, "artifactType", "runtime.ui-set");
     const auto assemblyRecord = OneArtifact(scriptCurrent, "artifactId", "scripts.assembly");

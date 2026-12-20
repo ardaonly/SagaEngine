@@ -12,6 +12,17 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Added
 
+- Several scenes in one project. **+ Scene** above your objects (or File >
+  New 2D Scene / New 3D Scene) names and adds a scene and opens it, and the
+  scene picker beside it switches between them. Play starts in the scene you
+  have open; an exported game starts in the start scene, which + Scene > Set
+  as Start Scene picks and the picker marks "(start)".
+- 2D games: press **2D** on the toolbar (or View > 2D Scene) to make the open
+  scene 2D. Its camera turns orthographic and looks straight at the scene, the
+  view shows it flat from the front, dragging pans and the wheel zooms. Press
+  it again to go back to 3D; both are one undo step. Played games use the same
+  flat camera.
+
 - The Kit: a panel of cards next to your objects with a search box and three
   tabs. Saga has ready-made parts (Coin, Door, Player and more); double-click
   one to add it to the scene with its behavior. Assets has Saga Assets, 127
@@ -168,6 +179,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   stays in the repository under `Samples/ArenaRush`.
 
 ### Fixed
+
+- The mouse wheel now zooms orthographic views (Front, Top, Side) instead
+  of doing nothing.
 
 - Play no longer turns grey when the project has unsaved changes. Play
   saves first, so only real problems (packages not ready, a broken file)
