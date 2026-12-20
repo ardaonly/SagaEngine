@@ -39,14 +39,6 @@ struct alignas(16) GpuFloat4x4
     float m[16]{};
 };
 
-struct GpuLocalLight
-{
-    GpuFloat4 positionRange;      ///< xyz position, w range
-    GpuFloat4 colorIntensity;     ///< rgb colour, w intensity
-    GpuFloat4 directionType;      ///< xyz spot direction, w 0 = point, 1 = spot
-    GpuFloat4 cone;               ///< x inner cos, y outer cos
-};
-
 struct GpuFrameConstants
 {
     GpuFloat4x4 viewProj;
@@ -77,7 +69,12 @@ struct GpuFrameConstants
     GpuFloat4   cascadeSplits;    ///< far view depth of each cascade
     GpuFloat4   cascadeDepthBias; ///< each cascade's depth bias
     GpuFloat4   cascadeNormalOffset; ///< each cascade's normal offset (m)
-    GpuLocalLight localLights[kSceneMaxLocalLights];
+    /// Where a pixel finds its local lights: x tiles across, y tiles down,
+    /// z depth slices, w 1 when the clusters were made (otherwise every
+    /// light is tried); then the near plane, slices per log of depth and the
+    /// target's size in pixels.
+    GpuFloat4 clusterGrid;
+    GpuFloat4 clusterDepth;
 };
 
 /// Shading model ids written to ObjectCB::flags.x.
@@ -108,9 +105,7 @@ struct GpuBoneConstants
     GpuFloat4x4 bones[kSceneMaxBones];
 };
 
-static_assert(sizeof(GpuLocalLight) == 64);
-static_assert(sizeof(GpuFrameConstants) == (4 + kSceneMaxShadowCascades) * 64 + 22 * 16 +
-                                               kSceneMaxLocalLights * sizeof(GpuLocalLight));
+static_assert(sizeof(GpuFrameConstants) == (4 + kSceneMaxShadowCascades) * 64 + 24 * 16);
 static_assert(sizeof(GpuObjectConstants) == 2 * 64 + 7 * 16);
 static_assert(sizeof(GpuBoneConstants) == kSceneMaxBones * 64);
 

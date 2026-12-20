@@ -309,7 +309,8 @@ TEST_F(DiligentEnvironmentGPU, LocalLightsBeyondLimitAreDroppedFarthestFirst)
 {
     const auto scene = CreateQuad(405u, {200u, 200u, 200u, 255u}, EngineRender::OpaqueShadingModel::LitDiffuse);
     auto view = MakeSingleDrawView(scene.mesh, scene.material);
-    for (int i = 0; i < 20; ++i)
+    constexpr int kLights = static_cast<int>(kMaxLocalLightsPerView) + 4;
+    for (int i = 0; i < kLights; ++i)
     {
         LocalLightData light{};
         light.position = {0.0f, 0.0f, 1.0f + static_cast<float>(i)};
@@ -320,7 +321,7 @@ TEST_F(DiligentEnvironmentGPU, LocalLightsBeyondLimitAreDroppedFarthestFirst)
     (void)RenderAndCapture(SagaTests::Render::MakeCamera(), view);
     const auto diag = m_Backend.LastFrameDiagnostics();
     EXPECT_EQ(diag.localLightsUploaded, static_cast<std::uint32_t>(kMaxLocalLightsPerView));
-    EXPECT_EQ(diag.localLightsDropped, 20u - static_cast<std::uint32_t>(kMaxLocalLightsPerView));
+    EXPECT_EQ(diag.localLightsDropped, 4u);
     Destroy(scene);
 }
 

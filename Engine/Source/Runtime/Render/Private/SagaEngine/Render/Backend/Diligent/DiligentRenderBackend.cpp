@@ -137,7 +137,8 @@ bool DiligentRenderBackend::Initialize(const SwapchainDesc& desc)
         LOG_CAT_ERROR(Render, "Graphics adapter over the render runtime failed to start");
         return rollback();
     }
-    if (!CreateToneMapResources(*m_Impl) || !CreateSceneDrawResources(*m_Impl))
+    if (!CreateToneMapResources(*m_Impl) || !CreateSceneDrawResources(*m_Impl) ||
+        !CreateLocalLightResources(*m_Impl))
     {
         return rollback();
     }
@@ -208,6 +209,7 @@ void DiligentRenderBackend::Shutdown()
         DestroyContactShadowResources(*m_Impl, true);
         DestroyVolumetricFogResources(*m_Impl, true);
         DestroyTemporalAAResources(*m_Impl, true);
+        DestroyLocalLightResources(*m_Impl);
         DestroyBloomResources(*m_Impl, true);
         DestroyAutoExposureResources(*m_Impl, true);
         DestroyScreenSpaceReflectionResources(*m_Impl, true);

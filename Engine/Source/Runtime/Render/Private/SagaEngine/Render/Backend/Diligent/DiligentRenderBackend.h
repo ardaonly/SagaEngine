@@ -73,6 +73,10 @@ struct RenderFrameDiagnostics
     std::uint32_t transparentDrawCalls  = 0;
     std::uint32_t localLightsUploaded   = 0;
     std::uint32_t localLightsDropped    = 0;
+    /// Local light passes that ran, and those that also sorted the lights
+    /// into the clusters of the view.
+    std::uint32_t localLightPassExecuted = 0;
+    std::uint32_t localLightClustersBuilt = 0;
     std::uint32_t skyPassExecuted       = 0;
     std::uint32_t toneMapPassExecuted   = 0;
     /// SMAA passes that ran after tone mapping this frame.

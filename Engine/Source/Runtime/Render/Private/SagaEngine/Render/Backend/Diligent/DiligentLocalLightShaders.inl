@@ -1,0 +1,80 @@
+/// @file DiligentLocalLightShaders.inl
+/// @brief The local light pass, included from DiligentLocalLightPass.cpp.
+///        Bindings follow SagaGraphics names: the constants as
+///        SagaConstants0 and storage slot N as SagaStorageN.
+
+namespace LocalLightShaders
+{
+
+// One thread per cluster: the view is cut into tiles across the screen
+// and slices along the view depth, thinner near the camera, and each
+// cluster keeps a bit for every light whose sphere reaches its box. The
+// first threads also copy the lights into the texture the draws read.
+static constexpr char kClusterCS[] = R"(
+cbuffer SagaConstants0
+{
+    float4x4 g_View;    // world to view
+    float4x4 g_InvProj; // clip to view
+    float4   g_Grid;    // x tiles across, y tiles down, z slices, w lights
+    float4   g_Depth;   // x near plane, y far end of the slices (the last one reaches on)
+    float4   g_Lights[SAGA_LIGHT_TEXELS];
+};
+
+RWTexture2D<float4> SagaStorage1; // three texels a light
+RWTexture3D<uint>   SagaStorage2; // four words a cluster, one after another in depth
+
+float SliceStart(uint slice)
+{
+    return g_Depth.x * pow(g_Depth.y / g_Depth.x, float(slice) / g_Grid.z);
+}
+
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+    const uint index = id.x;
+    const uint lights = (uint)g_Grid.w;
+    if (index < lights * 3u)
+        SagaStorage1[uint2(index, 0)] = g_Lights[index];
+
+    const uint across = (uint)g_Grid.x;
+    const uint down = (uint)g_Grid.y;
+    const uint slices = (uint)g_Grid.z;
+    if (index >= across * down * slices)
+        return;
+    const uint x = index % across;
+    const uint y = (index / across) % down;
+    const uint slice = index / (across * down);
+    const float nearEnd = SliceStart(slice);
+    const float farEnd = slice + 1u == slices ? 1.0e6 : SliceStart(slice + 1u);
+
+    // The cluster's box in view space, from its four corner rays.
+    float3 low = 1.0e30;
+    float3 high = -1.0e30;
+    [unroll]
+    for (uint corner = 0; corner < 4u; ++corner)
+    {
+        const float2 at = float2(float(x + (corner & 1u)) / g_Grid.x,
+                                 float(y + (corner >> 1u)) / g_Grid.y);
+        const float4 onPlane = mul(g_InvProj, float4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.5, 1.0));
+        float3 ray = onPlane.xyz / onPlane.w;
+        ray /= -ray.z;
+        low = min(low, min(ray * nearEnd, ray * farEnd));
+        high = max(high, max(ray * nearEnd, ray * farEnd));
+    }
+
+    uint words[4] = {0u, 0u, 0u, 0u};
+    for (uint light = 0; light < lights; ++light)
+    {
+        const float4 positionRange = g_Lights[light * 3u];
+        const float3 center = mul(g_View, float4(positionRange.xyz, 1.0)).xyz;
+        const float3 outside = center - clamp(center, low, high);
+        if (dot(outside, outside) <= positionRange.w * positionRange.w)
+            words[light >> 5u] |= 1u << (light & 31u);
+    }
+    [unroll]
+    for (uint word = 0; word < 4u; ++word)
+        SagaStorage2[uint3(x, y, slice * 4u + word)] = words[word];
+}
+)";
+
+} // namespace LocalLightShaders

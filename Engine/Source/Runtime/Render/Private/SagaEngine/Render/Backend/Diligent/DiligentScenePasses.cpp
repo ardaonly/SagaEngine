@@ -175,59 +175,6 @@ DrawList BuildDrawList(Impl& impl,
 
 // ─── Frame constants ─────────────────────────────────────────────────
 
-namespace
-{
-
-void WriteLocalLights(GpuFrameConstants& frame,
-                      const Scene::RenderLightingData& lighting,
-                      const Vec3& cameraPosition,
-                      RenderFrameDiagnostics& diag)
-{
-    const auto& lights = lighting.localLights;
-    std::vector<std::uint32_t> order;
-    order.reserve(lights.size());
-    for (std::uint32_t i = 0; i < lights.size(); ++i)
-    {
-        const auto& light = lights[i];
-        if (light.intensity > 0.0f && light.range > 0.0f &&
-            std::isfinite(light.position.x) && std::isfinite(light.position.y) &&
-            std::isfinite(light.position.z))
-        {
-            order.push_back(i);
-        }
-    }
-    if (order.size() > kSceneMaxLocalLights)
-    {
-        std::partial_sort(order.begin(), order.begin() + kSceneMaxLocalLights, order.end(),
-            [&](std::uint32_t a, std::uint32_t b)
-            {
-                return (lights[a].position - cameraPosition).LengthSq() <
-                       (lights[b].position - cameraPosition).LengthSq();
-            });
-        diag.localLightsDropped +=
-            static_cast<std::uint32_t>(order.size() - kSceneMaxLocalLights);
-        order.resize(kSceneMaxLocalLights);
-    }
-
-    for (std::uint32_t slot = 0; slot < order.size(); ++slot)
-    {
-        const auto& light = lights[order[slot]];
-        Vec3 dir = light.direction;
-        dir = dir.LengthSq() > 1.0e-8f ? dir.Normalized() : Vec3{0.0f, -1.0f, 0.0f};
-        const bool spot = light.type == Scene::LocalLightType::Spot;
-        auto& gpu = frame.localLights[slot];
-        gpu.positionRange  = F4(light.position, light.range);
-        gpu.colorIntensity = F4(light.color, light.intensity);
-        gpu.directionType  = F4(dir, spot ? 1.0f : 0.0f);
-        gpu.cone = F4(std::clamp(light.innerConeCos, -1.0f, 1.0f),
-                      std::clamp(light.outerConeCos, -1.0f, 1.0f), 0.0f, 0.0f);
-    }
-    frame.lightCounts = F4(static_cast<float>(order.size()), 0.0f, 0.0f, 0.0f);
-    diag.localLightsUploaded += static_cast<std::uint32_t>(order.size());
-}
-
-} // namespace
-
 GpuFrameConstants BuildFrameConstants(Impl& impl,
                                       const Scene::Camera& camera,
                                       const Scene::RenderLightingData& lighting,
@@ -297,7 +244,9 @@ GpuFrameConstants BuildFrameConstants(Impl& impl,
                            static_cast<float>(env.post.toneMapper),
                            setup.hdr ? 1.0f : 0.0f, 0.0f);
 
-    WriteLocalLights(*frame, lighting, camera.position, impl.currentFrameDiagnostics);
+    // The lights PrepareLocalLights picked for the camera, the same for
+    // every view of the frame; the clusters are the camera's alone.
+    frame->lightCounts = F4(static_cast<float>(impl.localLights.count), 0.0f, 0.0f, 0.0f);
     frame->lightCounts.y = EnvironmentMipCount(impl);
 
     const auto& probe = impl.environment.probe;

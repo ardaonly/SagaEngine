@@ -167,11 +167,25 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         }
     }
 
+    // The local lights go into their texture and the camera's clusters
+    // first, since the probe's faces read them too.
+    PrepareLocalLights(impl, lighting, camera.position);
+    GpuFloat4 clusterGrid{};
+    GpuFloat4 clusterDepth{};
+    RenderLocalLightGraph(impl,
+                          drawCamera,
+                          target.hdr ? impl.hdrTarget.width : scDesc.Width,
+                          target.hdr ? impl.hdrTarget.height : scDesc.Height,
+                          clusterGrid,
+                          clusterDepth);
+
     // Drawn first: the scene reads the sky's maps and the probe's. The
     // probe is lit by the sky's maps, so it comes after them.
     (void)PrepareEnvironment(impl, env, lighting);
     (void)PrepareReflectionProbe(impl, view, lighting);
     GpuFrameConstants frame = BuildFrameConstants(impl, drawCamera, lighting, env, setup);
+    frame.clusterGrid = clusterGrid;
+    frame.clusterDepth = clusterDepth;
     if (temporalAA.active)
     {
         Store(frame.prevViewProj, temporalAA.previousViewProj);

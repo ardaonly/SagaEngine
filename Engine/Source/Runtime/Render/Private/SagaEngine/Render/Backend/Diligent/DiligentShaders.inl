@@ -48,18 +48,9 @@ float HorizonFogAmount(float3 dir, float maxOpacity)
 // ─── Shared declarations ────────────────────────────────────────────
 
 static constexpr char kSceneCommonHLSL[] = R"(
-#define SAGA_MAX_LOCAL_LIGHTS 16
 #define SAGA_MAX_BONES 128
 #define SAGA_MAX_SHADOW_CASCADES 4
 #define SAGA_PI 3.14159265
-
-struct LocalLight
-{
-    float4 PositionRange;
-    float4 ColorIntensity;
-    float4 DirectionType;
-    float4 Cone;
-};
 
 cbuffer SagaConstants0 // frame
 {
@@ -90,7 +81,8 @@ cbuffer SagaConstants0 // frame
     float4   g_CascadeSplits;    // far view depth of each cascade
     float4   g_CascadeDepthBias; // each cascade's depth bias
     float4   g_CascadeNormalOffset; // each cascade's normal offset (m)
-    LocalLight g_LocalLights[SAGA_MAX_LOCAL_LIGHTS];
+    float4   g_ClusterGrid;      // x tiles across, y down, z depth slices, w clusters made
+    float4   g_ClusterDepth;     // x near plane, y slices per log of depth, zw target size
 };
 
 cbuffer SagaConstants1 // object
@@ -186,7 +178,7 @@ cbuffer SagaConstants2 // bones
     float4x4 g_BonePalette[SAGA_MAX_BONES];
 };
 #ifdef SAGA_MOTION_VECTORS
-cbuffer SagaConstants27 // last frame's bones
+cbuffer SagaConstants31 // last frame's bones
 {
     float4x4 g_PrevBonePalette[SAGA_MAX_BONES];
 };
@@ -360,6 +352,14 @@ Texture2D<uint>        g_AmbientOcclusion;
 // is set, which is only for opaque draws of the camera while the sun casts
 // shadows.
 Texture2D<float>       g_ContactShadow;
+// The local lights, three texels each (position and range, colour times
+// intensity and the outer cone, direction and the inner cone), and for
+// each cluster of the view four words with a bit for each light that
+// reaches it.
+#define g_LocalLightData     SagaTexture27
+#define g_LocalLightClusters SagaTexture29
+Texture2D<float4>      g_LocalLightData;
+Texture3D<uint>        g_LocalLightClusters;
 
 // How much of the sky reaches the opaque surface at `pixel`.
 float AmbientVisibility(float2 pixel, float queue)
@@ -563,26 +563,40 @@ float3 EnvBRDFApprox(float3 F0, float roughness, float NdotV)
     return F0 * AB.x + AB.y;
 }
 
-float LocalLightAttenuation(LocalLight light, float3 worldPos, out float3 toLight)
+// Local light `index`'s light at `worldPos`, coming from `toLight`.
+float3 LocalLightRadiance(int index, float3 worldPos, out float3 toLight)
 {
-    float3 delta = light.PositionRange.xyz - worldPos;
+    float4 positionRange = g_LocalLightData.Load(int3(index * 3, 0, 0));
+    float4 colorOuter = g_LocalLightData.Load(int3(index * 3 + 1, 0, 0));
+    float4 directionInner = g_LocalLightData.Load(int3(index * 3 + 2, 0, 0));
+    float3 delta = positionRange.xyz - worldPos;
     float  distSq = max(dot(delta, delta), 0.0001);
     float  dist = sqrt(distSq);
     toLight = delta / dist;
 
-    float range = max(light.PositionRange.w, 0.001);
+    float range = max(positionRange.w, 0.001);
     float ratio = dist / range;
     float window = saturate(1.0 - ratio * ratio * ratio * ratio);
     float atten = window * window / (distSq + 1.0);
 
-    if (light.DirectionType.w > 0.5)
+    // A point light marks its outer cone with -2.
+    if (colorOuter.w > -1.5)
     {
-        float cosAngle = dot(-toLight, normalize(light.DirectionType.xyz));
-        float inner = light.Cone.x;
-        float outer = min(light.Cone.y, inner - 0.0001);
+        float cosAngle = dot(-toLight, directionInner.xyz);
+        float inner = directionInner.w;
+        float outer = min(colorOuter.w, inner - 0.0001);
         atten *= saturate((cosAngle - outer) / (inner - outer));
     }
-    return atten;
+    return colorOuter.rgb * atten;
+}
+
+// The cluster `pixel` at `worldPos` falls in.
+uint3 LocalLightCluster(float2 pixel, float3 worldPos)
+{
+    float viewDepth = mul(g_ViewProj, float4(worldPos, 1.0)).w;
+    float slice = floor(log(max(viewDepth, g_ClusterDepth.x) / g_ClusterDepth.x) * g_ClusterDepth.y);
+    float2 tile = floor(pixel / g_ClusterDepth.zw * g_ClusterGrid.xy);
+    return uint3(clamp(tile, 0.0, g_ClusterGrid.xy - 1.0), clamp(slice, 0.0, g_ClusterGrid.z - 1.0));
 }
 
 // GGX / Smith / Schlick. Light intensity follows the Lambert convention of
@@ -606,6 +620,21 @@ float3 SpecularGGX(float3 N, float3 V, float3 L, float3 F0, float roughness, out
 
     F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
     return (D * G * F) / max(4.0 * NdotV * NdotL, 0.0001) * SAGA_PI;
+}
+
+// What local light `index` adds to a surface.
+float3 LocalLightShading(int index, float3 worldPos, float3 N, float3 V, float3 F0,
+                         float roughness, float3 diffuseColor, bool pbr)
+{
+    float3 L;
+    float3 radiance = LocalLightRadiance(index, worldPos, L) * saturate(dot(N, L));
+    if (all(radiance <= 0.0))
+        return 0.0;
+    if (!pbr)
+        return diffuseColor * radiance;
+    float3 F;
+    float3 spec = SpecularGGX(N, V, L, F0, roughness, F);
+    return (diffuseColor * (1.0 - F) + spec) * radiance;
 }
 
 #if defined(SAGA_REFLECTION_INPUTS) || defined(SAGA_MOTION_VECTORS)
@@ -759,26 +788,30 @@ float4 main(in ScenePSInput PSIn) : SV_Target
             }
         }
 
-        int lightCount = (int)g_LightCounts.x;
-        for (int i = 0; i < lightCount; ++i)
+        // Only the lights of the pixel's cluster, when the clusters were
+        // made for this view; otherwise every light.
+        if (g_ClusterGrid.w > 0.5)
         {
-            float3 L;
-            float  atten = LocalLightAttenuation(g_LocalLights[i], PSIn.WorldPos, L);
-            float  ndl = saturate(dot(N, L));
-            if (atten * ndl <= 0.0)
-                continue;
-            float3 radiance = g_LocalLights[i].ColorIntensity.rgb *
-                g_LocalLights[i].ColorIntensity.w * atten * ndl;
-            if (pbr)
+            uint3 cluster = LocalLightCluster(PSIn.Pos.xy, PSIn.WorldPos);
+            [loop]
+            for (uint word = 0; word < 4; ++word)
             {
-                float3 F;
-                float3 spec = SpecularGGX(N, V, L, F0, roughness, F);
-                color += (diffuseColor * (1.0 - F) + spec) * radiance;
+                uint bits = g_LocalLightClusters.Load(int4(cluster.xy, cluster.z * 4 + word, 0));
+                [loop]
+                while (bits != 0)
+                {
+                    uint bit = firstbitlow(bits);
+                    bits &= bits - 1;
+                    color += LocalLightShading(int(word * 32 + bit), PSIn.WorldPos, N, V, F0,
+                                               roughness, diffuseColor, pbr);
+                }
             }
-            else
-            {
-                color += diffuseColor * radiance;
-            }
+        }
+        else
+        {
+            int lightCount = (int)g_LightCounts.x;
+            for (int i = 0; i < lightCount; ++i)
+                color += LocalLightShading(i, PSIn.WorldPos, N, V, F0, roughness, diffuseColor, pbr);
         }
 
         color += emissive;

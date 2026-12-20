@@ -106,7 +106,7 @@ struct TextureHandleHash
 /// environment cubes, the ambient occlusion visibility, the contact shadow
 /// visibility and the volumetric fog's grid (DiligentSceneDraws.cpp names
 /// the slots).
-inline constexpr std::size_t kSceneTextureCount = 12u;
+inline constexpr std::size_t kSceneTextureCount = 14u;
 using SceneTextureInputs = std::array<Gfx::TextureHandle, kSceneTextureCount>;
 
 /// A material's binding set for one vertex shader and the textures it was
@@ -393,6 +393,28 @@ struct ScreenSpaceReflectionResources
     Gfx::BindingSetHandle copyInputs{};
     Gfx::BindingSetHandle traceInputs{};
     Gfx::BindingSetHandle compositeInputs{};
+};
+
+/// Local lights: the compute shader that copies them into a texture and
+/// sorts them into the clusters of the view, both textures, and the lights
+/// of this frame as the draws read them.
+struct LocalLightResources
+{
+    Gfx::ShaderHandle shader{};
+    Gfx::BindingLayoutHandle layout{};
+    Gfx::PipelineHandle pipeline{};
+    /// Three Rgba32Float texels a light, and four R32Uint words a cluster:
+    /// a bit for each light that reaches it.
+    Gfx::TextureHandle data{};
+    Gfx::TextureHandle clusters{};
+    Gfx::BindingSetHandle inputs{};
+    bool ready = false;
+
+    /// The lights of this frame, nearest to the camera first: position and
+    /// range, colour times intensity and the outer cone (-2 for a point
+    /// light), direction and the inner cone.
+    std::uint32_t count = 0;
+    std::array<GpuFloat4, 3u * kSceneMaxLocalLights> packed{};
 };
 
 /// Contact shadows: the compute shader that walks each pixel towards the
@@ -829,6 +851,7 @@ struct DiligentBackendState
     ScreenSpaceReflectionResources screenSpaceReflections{};
     AmbientOcclusionResources ambientOcclusion{};
     ContactShadowResources contactShadows{};
+    LocalLightResources localLights{};
     VolumetricFogResources volumetricFog{};
     TemporalAAResources temporalAA{};
     EnvironmentResources environment{};
@@ -1076,6 +1099,39 @@ void AddContactShadowPass(DiligentBackendState& impl,
 /// Destroys the visibility and its set; with `everything`, the shader,
 /// layout and pipeline too. The fallback stays with the scene draws.
 void DestroyContactShadowResources(DiligentBackendState& impl, bool everything) noexcept;
+
+// ─── Local lights (DiligentLocalLightPass.cpp) ─────────────────────────
+
+/// Makes the local light pass and its textures. Returns false when it
+/// cannot run; the draws then see no local lights.
+[[nodiscard]] bool CreateLocalLightResources(DiligentBackendState& impl);
+
+/// Picks this frame's local lights, the nearest to `cameraPosition` when
+/// there are too many, into `impl.localLights`, and counts them in the
+/// diagnostics.
+void PrepareLocalLights(DiligentBackendState& impl,
+                        const Scene::RenderLightingData& lighting,
+                        const ::SagaEngine::Math::Vec3& cameraPosition);
+
+/// Copies the lights into their texture and sorts them into the clusters
+/// of `camera`'s view, drawn into a target of `width` by `height`, as a
+/// render graph of its own. Fills `grid` and `depth` with what the draws
+/// need to find a pixel's cluster; both stay zero, and the draws go
+/// through every light, when the clusters could not be made.
+void RenderLocalLightGraph(DiligentBackendState& impl,
+                           const Scene::Camera& camera,
+                           std::uint32_t width,
+                           std::uint32_t height,
+                           GpuFloat4& grid,
+                           GpuFloat4& depth);
+
+/// The two textures the draws read, or invalid ones when the pass could
+/// not be made.
+[[nodiscard]] Gfx::TextureHandle LocalLightDataInput(const DiligentBackendState& impl) noexcept;
+[[nodiscard]] Gfx::TextureHandle LocalLightClusterInput(const DiligentBackendState& impl) noexcept;
+
+/// Destroys every local light object on the graphics adapter.
+void DestroyLocalLightResources(DiligentBackendState& impl) noexcept;
 
 // ─── Render graph passes (DiligentTemporalAAPass.cpp) ──────────────────
 

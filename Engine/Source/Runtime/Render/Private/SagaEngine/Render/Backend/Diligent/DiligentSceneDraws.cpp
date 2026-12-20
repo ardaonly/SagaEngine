@@ -32,19 +32,22 @@ constexpr std::uint32_t kFirstTextureSlot = 3u;
 
 /// The material's own textures come first and may be missing: the adapter
 /// binds its white texture in their place. The shadow map, the environment
-/// cubes, the two visibilities and the fog's grid are always bound, as
-/// real maps or fallbacks. The visibilities are read texel by texel,
-/// without a sampler.
+/// cubes, the two visibilities, the fog's grid and the local lights with
+/// their clusters are always bound, as real maps or fallbacks. The
+/// visibilities and the lights are read texel by texel, without a sampler.
 constexpr std::size_t kMaterialTextureCount = 4u;
 constexpr std::size_t kShadowInput = 4u;
 constexpr std::size_t kAmbientOcclusionInput = 9u;
 constexpr std::size_t kContactShadowInput = 10u;
 constexpr std::size_t kVolumetricFogInput = 11u;
-static_assert(kVolumetricFogInput + 1u == kSceneTextureCount);
+constexpr std::size_t kLocalLightDataInput = 12u;
+constexpr std::size_t kLocalLightClusterInput = 13u;
+static_assert(kLocalLightClusterInput + 1u == kSceneTextureCount);
 
 [[nodiscard]] constexpr bool ReadWithoutSampler(std::size_t input) noexcept
 {
-    return input == kAmbientOcclusionInput || input == kContactShadowInput;
+    return input == kAmbientOcclusionInput || input == kContactShadowInput ||
+           input == kLocalLightDataInput || input == kLocalLightClusterInput;
 }
 
 // The sky reads the fog's grid in slot 1 with its sampler in slot 2.
@@ -57,9 +60,9 @@ constexpr std::uint32_t kSkyFogSamplerSlot = 2u;
 }
 
 // Last frame's bones follow the textures; the skinned motion vertex shader
-// reads them as SagaConstants27.
+// reads them as SagaConstants31.
 constexpr std::uint32_t kPrevBonesSlot = TextureSlot(kSceneTextureCount);
-static_assert(kPrevBonesSlot == 27u);
+static_assert(kPrevBonesSlot == 31u);
 
 /// Which of SceneDrawResources::layouts, and of a material's sets, a draw
 /// uses.
@@ -240,6 +243,8 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     inputs[kAmbientOcclusionInput] = AmbientOcclusionInput(impl);
     inputs[kContactShadowInput] = ContactShadowInput(impl);
     inputs[kVolumetricFogInput] = VolumetricFogInput(impl);
+    inputs[kLocalLightDataInput] = LocalLightDataInput(impl);
+    inputs[kLocalLightClusterInput] = LocalLightClusterInput(impl);
     return std::all_of(inputs.begin() + kShadowInput,
                        inputs.end(),
                        [](const Gfx::TextureHandle& t) { return t.IsValid(); });

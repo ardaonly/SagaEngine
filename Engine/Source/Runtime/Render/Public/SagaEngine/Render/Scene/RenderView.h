@@ -71,7 +71,7 @@ struct LocalLightData
 };
 
 /// Per-view upper bound. Extra lights are dropped, nearest to the camera kept.
-inline constexpr std::size_t kMaxLocalLightsPerView = 16;
+inline constexpr std::size_t kMaxLocalLightsPerView = 128;
 
 struct RenderLightingData
 {
