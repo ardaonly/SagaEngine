@@ -2,6 +2,7 @@
 
 #include "SagaEditor/Documents/DocumentPersistence.h"
 
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <fstream>
@@ -9,6 +10,7 @@
 
 #ifndef _WIN32
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #else
 #include <windows.h>
@@ -44,8 +46,15 @@ DocumentPublicationResult AtomicDocumentPersistence::Publish(
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
     if (error) { result.error = error; return result; }
-    const auto temporary = path.parent_path() /
-        (path.filename().string() + ".saga-tmp-" + SafeOperation(operationId));
+    static std::atomic<unsigned long long> sequence{0};
+#ifdef _WIN32
+    const auto pid = ::GetCurrentProcessId();
+#else
+    const auto pid = ::getpid();
+#endif
+    auto temporary = path;
+    temporary += ".saga-tmp-" + SafeOperation(operationId) + "-" +
+        std::to_string(pid) + "-" + std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
     auto cleanup = [&]
     {
         if (const auto injected = Fault(DocumentPersistenceFaultPoint::TemporaryCleanup, temporary))
@@ -57,42 +66,43 @@ DocumentPublicationResult AtomicDocumentPersistence::Publish(
     if (const auto injected = Fault(DocumentPersistenceFaultPoint::TemporaryOpen, temporary))
     { result.error = injected; return result; }
 #ifdef _WIN32
+    const auto handle = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
     {
-        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-        if (!output) { result.error = std::make_error_code(std::errc::io_error); return result; }
-        if (const auto injected = Fault(DocumentPersistenceFaultPoint::TemporaryWrite, temporary))
-        { result.error = injected; output.close(); (void)cleanup(); return result; }
-        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        if (const auto injected = Fault(DocumentPersistenceFaultPoint::TemporaryFlush, temporary))
-        { result.error = injected; output.close(); (void)cleanup(); return result; }
-        output.flush();
-        if (!output) { result.error = std::make_error_code(std::errc::io_error); output.close(); (void)cleanup(); return result; }
-    }
-    if (const auto injected = Fault(DocumentPersistenceFaultPoint::FileSync, temporary))
-    { result.error = injected; (void)cleanup(); return result; }
-    const auto temporaryHandle = CreateFileW(temporary.c_str(), GENERIC_WRITE,
-        FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
-    if (temporaryHandle == INVALID_HANDLE_VALUE)
-    {
-        result.error = std::error_code(
-            static_cast<int>(GetLastError()), std::system_category());
-        (void)cleanup();
+        result.error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
         return result;
     }
-    if (!FlushFileBuffers(temporaryHandle))
-        result.error = std::error_code(
-            static_cast<int>(GetLastError()), std::system_category());
-    if (!CloseHandle(temporaryHandle) && !result.error)
-        result.error = std::error_code(
-            static_cast<int>(GetLastError()), std::system_category());
+    result.error = Fault(DocumentPersistenceFaultPoint::TemporaryWrite, temporary);
+    std::size_t offset = 0;
+    while (!result.error && offset < bytes.size())
+    {
+        DWORD written = 0;
+        const auto remaining = bytes.size() - offset;
+        const auto count = static_cast<DWORD>(remaining > 1048576 ? 1048576 : remaining);
+        if (!WriteFile(handle, bytes.data() + offset, count, &written, nullptr))
+            result.error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+        else if (written == 0)
+            result.error = std::make_error_code(std::errc::io_error);
+        offset += written;
+    }
+    if (!result.error) result.error = Fault(DocumentPersistenceFaultPoint::TemporaryFlush, temporary);
+    if (!result.error) result.error = Fault(DocumentPersistenceFaultPoint::FileSync, temporary);
+    if (!result.error && !FlushFileBuffers(handle))
+        result.error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+    if (!CloseHandle(handle) && !result.error)
+        result.error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
     if (result.error) { (void)cleanup(); return result; }
     if (const auto injected = Fault(DocumentPersistenceFaultPoint::AtomicRename, path))
     { result.error = injected; (void)cleanup(); return result; }
     if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
     { result.error = std::error_code(static_cast<int>(GetLastError()), std::system_category()); (void)cleanup(); return result; }
 #else
-    const auto descriptor = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    struct stat previous{};
+    const bool existing = ::stat(path.c_str(), &previous) == 0;
+    if (!existing && errno != ENOENT)
+    { result.error = std::error_code(errno, std::generic_category()); return result; }
+    const auto descriptor = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (descriptor < 0) { result.error = std::error_code(errno, std::generic_category()); return result; }
     if (const auto injected = Fault(DocumentPersistenceFaultPoint::TemporaryWrite, temporary))
     { result.error = injected; ::close(descriptor); (void)cleanup(); return result; }
@@ -100,12 +110,16 @@ DocumentPublicationResult AtomicDocumentPersistence::Publish(
     while (offset < bytes.size())
     {
         const auto written = ::write(descriptor, bytes.data() + offset, bytes.size() - offset);
+        if (written < 0 && errno == EINTR) continue;
+        if (written == 0) errno = EIO;
         if (written <= 0)
         { result.error = std::error_code(errno, std::generic_category()); ::close(descriptor); (void)cleanup(); return result; }
         offset += static_cast<std::size_t>(written);
     }
     if (const auto injected = Fault(DocumentPersistenceFaultPoint::TemporaryFlush, temporary))
     { result.error = injected; ::close(descriptor); (void)cleanup(); return result; }
+    if (existing && ::fchmod(descriptor, previous.st_mode & 0777) != 0)
+    { result.error = std::error_code(errno, std::generic_category()); ::close(descriptor); (void)cleanup(); return result; }
     if (const auto injected = Fault(DocumentPersistenceFaultPoint::FileSync, temporary))
     { result.error = injected; ::close(descriptor); (void)cleanup(); return result; }
     if (::fsync(descriptor) != 0)

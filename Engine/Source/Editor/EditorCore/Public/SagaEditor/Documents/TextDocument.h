@@ -79,6 +79,7 @@ public:
 
 private:
     [[nodiscard]] bool Validate(const std::string& text);
+    void RecordHistory();
     void Commit(std::string text, bool recordUndo);
     void PublishRecovery();
     void WriteRecovery();

@@ -28,6 +28,126 @@ std::string Read(const fs::path& path)
 }
 }
 
+TEST(DocumentRecoveryTests, IndependentPublishersDoNotShareTemporaryNames)
+{
+    using Point = SagaEditor::DocumentPersistenceFaultPoint;
+    const auto root = Root("nested");
+    const auto source = root / "Scripts/Door.cs";
+    fs::path first;
+    fs::path second;
+    SagaEditor::AtomicDocumentPersistence inner([&](Point point, const fs::path& path)
+    {
+        if (point == Point::TemporaryOpen) second = path;
+        return std::error_code{};
+    });
+    SagaEditor::AtomicDocumentPersistence outer([&](Point point, const fs::path& path)
+    {
+        if (point == Point::TemporaryWrite)
+        {
+            first = path;
+            EXPECT_TRUE(inner.Publish(source, "nested\n", "1").renamed);
+        }
+        return std::error_code{};
+    });
+    EXPECT_TRUE(outer.Publish(source, "outer\n", "1").renamed);
+    EXPECT_FALSE(first.empty());
+    EXPECT_FALSE(second.empty());
+    EXPECT_NE(first, second);
+    EXPECT_EQ(Read(source), "outer\n");
+    fs::remove_all(root);
+}
+
+TEST(DocumentRecoveryTests, HistoryEvictsOldEntriesAndBranchesAfterUndo)
+{
+    const auto root = Root("history");
+    SagaEditor::TextDocument document("door", SagaEditor::DocumentKind::CSharpSource,
+        root / "Scripts/Door.cs", 1, true);
+    ASSERT_TRUE(document.Load());
+    for (int edit = 1; edit <= 1030; ++edit)
+        ASSERT_TRUE(document.ReplaceText(std::to_string(edit)));
+    while (document.CanUndo()) ASSERT_TRUE(document.Undo());
+    EXPECT_EQ(document.Text(), "7");
+    ASSERT_TRUE(document.Redo());
+    EXPECT_EQ(document.Text(), "8");
+    ASSERT_TRUE(document.ReplaceText("branched"));
+    EXPECT_FALSE(document.CanRedo());
+    ASSERT_TRUE(document.DiscardRecovery());
+    fs::remove_all(root);
+}
+
+TEST(DocumentRecoveryTests, RetriesFailedWritesAndDirectorySyncWithoutAnotherEdit)
+{
+    using Point = SagaEditor::DocumentPersistenceFaultPoint;
+    for (const auto fault : {Point::TemporaryWrite, Point::ParentDirectorySync})
+    {
+        const auto root = Root("retry");
+        bool fail = true;
+        auto persistence = std::make_shared<SagaEditor::AtomicDocumentPersistence>(
+            [&](Point point, const fs::path&)
+            {
+                return fail && point == fault ? std::make_error_code(std::errc::io_error)
+                                             : std::error_code{};
+            });
+        SagaEditor::TextDocument document("door", SagaEditor::DocumentKind::CSharpSource,
+            root / "Scripts/Door.cs", 1, true, {}, persistence);
+        ASSERT_TRUE(document.Load());
+        ASSERT_TRUE(document.ReplaceText("pending\n"));
+        EXPECT_TRUE(document.HasPendingRecovery());
+        EXPECT_EQ(document.InspectRecovery(), SagaEditor::DocumentRecoveryStatus::IoFailure);
+        EXPECT_FALSE(document.Reload());
+        EXPECT_EQ(document.Text(), "pending\n");
+        fail = false;
+        document.FlushRecovery();
+        EXPECT_FALSE(document.HasPendingRecovery());
+        EXPECT_TRUE(document.Recovery().diagnostic.code.empty());
+        EXPECT_EQ(document.InspectRecovery(), SagaEditor::DocumentRecoveryStatus::Recoverable);
+        EXPECT_EQ(document.Recovery().recoverableText, "pending\n");
+        fs::remove_all(root);
+    }
+}
+
+TEST(DocumentRecoveryTests, FailedJournalRemovalOnUndoStaysVisibleUntilRetry)
+{
+    using Point = SagaEditor::DocumentPersistenceFaultPoint;
+    const auto root = Root("undo-retry");
+    bool fail = true;
+    auto persistence = std::make_shared<SagaEditor::AtomicDocumentPersistence>(
+        [&](Point point, const fs::path&)
+        {
+            return fail && point == Point::RecoveryCleanup ? std::make_error_code(std::errc::io_error)
+                                                           : std::error_code{};
+        });
+    SagaEditor::TextDocument document("door", SagaEditor::DocumentKind::CSharpSource,
+        root / "Scripts/Door.cs", 1, true, {}, persistence);
+    ASSERT_TRUE(document.Load());
+    ASSERT_TRUE(document.ReplaceText("pending\n"));
+    ASSERT_TRUE(document.Undo());
+    EXPECT_TRUE(document.HasPendingRecovery());
+    EXPECT_EQ(document.Recovery().diagnostic.code, "Document.RecoveryDiscardFailed");
+    fail = false;
+    document.FlushRecovery();
+    EXPECT_FALSE(document.HasPendingRecovery());
+    EXPECT_FALSE(fs::exists(document.Snapshot().recoveryReference));
+    EXPECT_EQ(document.Recovery().status, SagaEditor::DocumentRecoveryStatus::None);
+    fs::remove_all(root);
+}
+
+#ifndef _WIN32
+TEST(DocumentRecoveryTests, AtomicSavePreservesExistingAccessBits)
+{
+    const auto root = Root("mode");
+    const auto path = root / "Scripts/Door.cs";
+    const auto bits = fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read;
+    fs::permissions(path, bits);
+    SagaEditor::AtomicDocumentPersistence persistence;
+    const auto result = persistence.Publish(path, "changed\n", "1");
+    ASSERT_TRUE(result.renamed);
+    EXPECT_FALSE(result.error);
+    EXPECT_EQ(fs::status(path).permissions() & fs::perms::mask, bits);
+    fs::remove_all(root);
+}
+#endif
+
 TEST(DocumentRecoveryTests, RestartOffersExactBaseRecoveryWithoutAutomaticOverwrite)
 {
     const auto root = Root("restart");

@@ -105,6 +105,7 @@ bool TextDocument::Validate(const std::string& text)
 bool TextDocument::Load()
 {
     FlushRecovery();
+    if (recoveryPending_) return false;
     std::error_code error;
     auto bytes = ReadDocumentBytes(snapshot_.canonicalSourcePath, error);
     if (error)
@@ -133,8 +134,24 @@ void TextDocument::Commit(std::string text, bool recordUndo)
     snapshot_.dirty = HashDocumentBytes(text_) != snapshot_.baseDiskHash;
     if (!recordUndo)
         return;
+    RecordHistory();
+}
+
+void TextDocument::RecordHistory()
+{
+    // Always keep the current value, even for a single oversized script.
+    constexpr std::size_t budget = 16 * 1024 * 1024;
+    constexpr std::size_t maxEntries = 1024;
     history_.resize(historyCursor_);
     history_.push_back(text_);
+    auto first = history_.size() - 1;
+    auto bytes = text_.size();
+    while (first && history_.size() - first < maxEntries && bytes <= budget &&
+           history_[first - 1].size() <= budget - bytes)
+    {
+        bytes += history_[--first].size();
+    }
+    history_.erase(history_.begin(), history_.begin() + first);
     historyCursor_ = history_.size();
 }
 
@@ -177,9 +194,7 @@ bool TextDocument::ReplaceTextProvisional(
         restore();
         return false;
     }
-    history_.resize(historyCursor_);
-    history_.push_back(text_);
-    historyCursor_ = history_.size();
+    RecordHistory();
     PublishRecovery();
     return true;
 }
@@ -208,14 +223,10 @@ DocumentSaveStatus TextDocument::Save()
     if (publication.error)
         diagnostics_.push_back({"Document.PostRenameDurabilityWarning", SagaEngine::Core::ErrorText(publication.error),
             snapshot_.canonicalSourcePath});
-    recoveryPending_ = false;
-    std::error_code cleanupError;
-    if (!persistence_->Remove(snapshot_.recoveryReference, cleanupError) && cleanupError)
-        diagnostics_.push_back({"Document.RecoveryCleanupDeferred", SagaEngine::Core::ErrorText(cleanupError),
-            snapshot_.recoveryReference});
-    const auto projectIdentity = recovery_.projectIdentity;
-    recovery_ = {};
-    recovery_.projectIdentity = projectIdentity;
+    recoveryPending_ = !DiscardRecovery();
+    if (recoveryPending_)
+        diagnostics_.push_back({"Document.RecoveryCleanupDeferred",
+            recovery_.diagnostic.message, snapshot_.recoveryReference});
     return DocumentSaveStatus::Saved;
 }
 
@@ -285,11 +296,10 @@ void TextDocument::PublishRecovery()
 
 void TextDocument::WriteRecovery()
 {
-    recoveryPending_ = false;
+    recoveryPending_ = true;
     if (!snapshot_.dirty)
     {
-        std::error_code ignored;
-        (void)persistence_->Remove(snapshot_.recoveryReference, ignored);
+        recoveryPending_ = !DiscardRecovery();
         return;
     }
     lastRecoveryWrite_ = std::chrono::steady_clock::now();
@@ -305,13 +315,15 @@ void TextDocument::WriteRecovery()
     };
     const auto result = persistence_->Publish(snapshot_.recoveryReference,
         journal.dump(2) + "\n", "recovery-" + std::to_string(snapshot_.inMemoryRevision));
-    if (!result.renamed)
+    if (!result.renamed || result.error)
     {
         recovery_.status = DocumentRecoveryStatus::IoFailure;
         recovery_.diagnostic = {"Document.RecoveryPublishFailed", SagaEngine::Core::ErrorText(result.error),
             snapshot_.recoveryReference};
         return;
     }
+    recoveryPending_ = false;
+    recovery_.diagnostic = {};
     recovery_.status = DocumentRecoveryStatus::Recoverable;
     recovery_.documentId = snapshot_.documentId;
     recovery_.canonicalPath = snapshot_.canonicalSourcePath;
@@ -324,6 +336,7 @@ void TextDocument::WriteRecovery()
 DocumentRecoveryStatus TextDocument::InspectRecovery()
 {
     FlushRecovery();
+    if (recoveryPending_) return recovery_.status;
     const auto projectIdentity = recovery_.projectIdentity;
     recovery_ = {};
     recovery_.projectIdentity = projectIdentity;

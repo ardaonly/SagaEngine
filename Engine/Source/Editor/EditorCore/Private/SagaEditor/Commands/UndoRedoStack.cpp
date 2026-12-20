@@ -17,25 +17,14 @@ UndoRedoStack::UndoRedoStack(std::size_t maxDepth)
 
 void UndoRedoStack::Push(std::unique_ptr<IEditorAction> action)
 {
-    // Truncate any undone actions above the cursor
-    m_history.erase(m_history.begin() + static_cast<std::ptrdiff_t>(m_cursor),
-                    m_history.end());
-
-    // Evict oldest entry when the cap is reached
-    if (m_history.size() >= m_maxDepth)
-    {
-        m_history.erase(m_history.begin());
-        if (m_cursor > 0)
-            --m_cursor;
-    }
-
+    if (!action) return;
     action->Execute();
-    m_history.push_back(std::move(action));
-    ++m_cursor;
+    PushExecuted(std::move(action));
 }
 
 void UndoRedoStack::PushExecuted(std::unique_ptr<IEditorAction> action)
 {
+    if (!action || !m_maxDepth) return;
     m_history.erase(m_history.begin() + static_cast<std::ptrdiff_t>(m_cursor),
                     m_history.end());
     if (m_history.size() >= m_maxDepth)
@@ -54,8 +43,8 @@ void UndoRedoStack::Undo()
     if (!CanUndo())
         return;
 
+    m_history[m_cursor - 1]->Undo();
     --m_cursor;
-    m_history[m_cursor]->Undo();
 }
 
 void UndoRedoStack::Redo()
