@@ -325,6 +325,37 @@ TEST(RuntimeScriptSessionTests, LargeSceneTransformsFollowScriptSlotsAcrossDestr
     EXPECT_FLOAT_EQ(current.back().position.x, 7);
 }
 
+TEST(RuntimeScriptSessionTests, ParentFlagsFollowLiveSlotsAcrossCloneAndReparent)
+{
+    Play::RuntimeSceneArtifact scene;
+    scene.entities.push_back({.entityId = "door", .name = "Door", .parentEntityId = "room"});
+    scene.entities.push_back({.entityId = "room", .name = "Room"});
+    scene.entities.back().active = false;
+    RuntimeWorld world(scene);
+    auto& script = world.Script();
+    const auto door = world.Handle("door");
+    const auto room = world.Handle("room");
+    ASSERT_FALSE(world.IsActive(0));
+    EXPECT_FALSE(world.WorldStates().at(0).visible);
+    const auto copy = script.CloneEntity(door);
+    ASSERT_TRUE(copy.Succeeded());
+    EXPECT_FALSE(world.WorldStates().at(2).active);
+    ASSERT_TRUE(script.SetVisible(room, false).Succeeded());
+    ASSERT_TRUE(script.SetActive(room, true).Succeeded());
+    EXPECT_TRUE(world.IsActive(0));
+    EXPECT_FALSE(world.IsVisible(0));
+    ASSERT_TRUE(script.ClearParent(copy.entity));
+    EXPECT_TRUE(world.WorldStates().at(2).visible);
+    ASSERT_TRUE(script.DestroyEntity(room).Succeeded());
+    ASSERT_TRUE(script.CreateEntity("New").Succeeded());
+    const auto states = world.WorldStates();
+    ASSERT_EQ(states.size(), 4u);
+    EXPECT_FALSE(states[0].active);
+    EXPECT_FALSE(states[1].visible);
+    EXPECT_TRUE(states[2].active);
+    EXPECT_TRUE(states[3].visible);
+}
+
 TEST(RuntimeScriptSessionTests, DestroyingAParentDestroysItsChildren)
 {
     Play::RuntimeSceneArtifact scene;
@@ -367,6 +398,13 @@ TEST(RuntimeTriggerSessionTests, TriggerFollowsParentMotionAndLiveDetach)
     EXPECT_EQ(triggers.OverlapCount(), 0u);
     ASSERT_TRUE(world.Script().SetPosition(world.Handle("lift"), {10, 0, 0}).Succeeded());
     EXPECT_FLOAT_EQ(world.WorldTransforms().at(0).position.x, 10);
+    ASSERT_TRUE(triggers.Tick().empty());
+    EXPECT_EQ(triggers.OverlapCount(), 1u);
+    ASSERT_TRUE(world.Script().SetActive(world.Handle("lift"), false).Succeeded());
+    ASSERT_TRUE(triggers.Tick().empty());
+    EXPECT_EQ(triggers.OverlapCount(), 0u);
+    ASSERT_TRUE(world.Script().SetActive(world.Handle("lift"), true).Succeeded());
+    ASSERT_TRUE(world.Script().SetVisible(world.Handle("lift"), false).Succeeded());
     ASSERT_TRUE(triggers.Tick().empty());
     EXPECT_EQ(triggers.OverlapCount(), 1u);
     ASSERT_TRUE(world.Script().ClearParent(world.Handle("zone")));

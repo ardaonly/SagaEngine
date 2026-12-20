@@ -430,6 +430,11 @@ public:
         ScriptEntityHandle, bool) { return {}; }
     [[nodiscard]] virtual ScriptStateBoolResult GetVisible(
         ScriptEntityHandle) const { return {}; }
+    /// Read-only effective flags, including ancestors without script bindings.
+    [[nodiscard]] virtual ScriptStateBoolResult GetActiveInHierarchy(
+        ScriptEntityHandle) const { return {}; }
+    [[nodiscard]] virtual ScriptStateBoolResult GetVisibleInHierarchy(
+        ScriptEntityHandle) const { return {}; }
     /// Tint multiplied with the entity's material color.
     [[nodiscard]] virtual ScriptHostOperationResult SetColor(
         ScriptEntityHandle, ScriptColor) { return {}; }

@@ -104,14 +104,14 @@ std::optional<std::size_t> RuntimeWorld::IndexOf(
 
 bool RuntimeWorld::IsActive(const std::size_t index) const
 {
-    const auto* state = script_.Get<SagaEngine::ECS::EntityStateComponent>(HandleAt(index));
-    return state != nullptr && state->active;
+    const auto entity = script_.EcsEntity(HandleAt(index));
+    return entity && state_.StateInHierarchy(*entity).active;
 }
 
 bool RuntimeWorld::IsVisible(const std::size_t index) const
 {
-    const auto* state = script_.Get<SagaEngine::ECS::EntityStateComponent>(HandleAt(index));
-    return state != nullptr && state->visible;
+    const auto entity = script_.EcsEntity(HandleAt(index));
+    return entity && state_.StateInHierarchy(*entity).visible;
 }
 
 const SagaEngine::Math::Transform* RuntimeWorld::LocalTransform(const std::size_t index) const
@@ -120,14 +120,29 @@ const SagaEngine::Math::Transform* RuntimeWorld::LocalTransform(const std::size_
     return transform != nullptr ? &transform->transform : nullptr;
 }
 
+std::span<const SagaEngine::ECS::EntityHandle> RuntimeWorld::EntityOrder() const
+{
+    // slots stay put and the world checks the generation even if an id is used again
+    if (entityOrder_.empty()) entityOrder_.reserve(definitions_.size());
+    while (entityOrder_.size() < definitions_.size())
+    {
+        const auto handle = HandleAt(entityOrder_.size());
+        entityOrder_.push_back(script_.EcsEntity(handle).value_or(SagaEngine::ECS::EntityHandle{}));
+    }
+    return entityOrder_;
+}
+
+std::vector<SagaEngine::ECS::HierarchyState> RuntimeWorld::WorldStates() const
+{
+    return state_.StatesInHierarchy(EntityOrder());
+}
+
 std::vector<SagaEngine::Math::AffineTransform> RuntimeWorld::WorldTransforms() const
 {
-    transformOrder_.resize(definitions_.size());
-    for (std::size_t i = 0; i < definitions_.size(); ++i)
-        transformOrder_[i] = script_.EcsEntity(HandleAt(i)).value_or(SagaEngine::ECS::EntityHandle{});
-    if (!transformJobs_ && transformOrder_.size() >= SagaEngine::ECS::WorldState::kParallelTransformThreshold)
+    const auto order = EntityOrder();
+    if (!transformJobs_ && order.size() >= SagaEngine::ECS::WorldState::kParallelTransformThreshold)
         transformJobs_ = std::make_unique<SagaEngine::Core::JobSystem>(1);
-    return state_.WorldTransforms(transformOrder_, transformJobs_.get());
+    return state_.WorldTransforms(order, transformJobs_.get());
 }
 
 std::array<float, 4> RuntimeWorld::Tint(const std::size_t index) const
@@ -692,6 +707,13 @@ bool RuntimeScriptSession::Update(double fixedDelta)
                 return false;
             }
         startedEntities_ = std::max(startedEntities_, count);
+
+        // keep the instance in its old place when it comes back
+        activeUpdates_.clear();
+        for (const auto instance : updateOrder)
+            if (world_->IsActive(instanceEntity_.at(instance.value)))
+                activeUpdates_.push_back(instance);
+        return lifecycle.UpdateInstances(activeUpdates_, fixedDelta).Succeeded();
     }
     return lifecycle.UpdateInstances(updateOrder, fixedDelta).Succeeded();
 }
@@ -709,6 +731,7 @@ std::optional<RuntimePlayError> RuntimeScriptSession::Stop()
                 "Script OnDestroy failed.", "ScriptLifecycleFailure"};
     instances.clear();
     updateOrder.clear();
+    activeUpdates_.clear();
     instanceEntity_.clear();
     playing_ = false;
     return std::nullopt;

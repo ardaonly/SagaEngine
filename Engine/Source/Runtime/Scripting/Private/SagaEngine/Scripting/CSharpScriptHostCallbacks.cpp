@@ -1438,6 +1438,28 @@ namespace
     return NativeCallbackStatus::Ok;
 }
 
+NativeCallbackStatus CSharpScriptHost::Impl::GetHierarchyFlagFromManaged(
+    std::int64_t contextHandle, std::int64_t entityHandle, bool visibility, int* value)
+{
+    if (!value) return NativeCallbackStatus::InvalidArgument;
+    *value = 0;
+    InstanceState* state = nullptr;
+    const auto admitted = AdmitEntityOperation(contextHandle, entityHandle,
+        visibility ? kCapabilityAppearance : kCapabilityEntityActive,
+        visibility ? "Entity.GetVisibleInHierarchy" : "Entity.GetActiveInHierarchy", state);
+    if (admitted != NativeCallbackStatus::Ok) return admitted;
+    const ScriptEntityHandle entity{static_cast<std::uint64_t>(entityHandle)};
+    auto result = visibility ? options.world->GetVisibleInHierarchy(entity)
+                             : options.world->GetActiveInHierarchy(entity);
+    if (!result.Succeeded())
+    {
+        RecordWorldDiagnostics(*state, std::move(result.diagnostics));
+        return NativeCallbackStatus::InvalidEntity;
+    }
+    *value = result.value ? 1 : 0;
+    return NativeCallbackStatus::Ok;
+}
+
 [[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::DestroyEntityFromManaged(
     const std::int64_t contextHandle, const std::int64_t entityHandle)
 {
@@ -1603,6 +1625,18 @@ int CSharpScriptHost::Impl::GetEntityVisibleCallback(const std::int64_t contextH
                                                      int* visible) noexcept
 {
     SAGA_CALLBACK_BODY(impl->GetEntityVisibleFromManaged(contextHandle, entityHandle, visible))
+}
+
+int CSharpScriptHost::Impl::GetActiveInHierarchyCallback(
+    std::int64_t contextHandle, std::int64_t entityHandle, int* value) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->GetHierarchyFlagFromManaged(contextHandle, entityHandle, false, value))
+}
+
+int CSharpScriptHost::Impl::GetVisibleInHierarchyCallback(
+    std::int64_t contextHandle, std::int64_t entityHandle, int* value) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->GetHierarchyFlagFromManaged(contextHandle, entityHandle, true, value))
 }
 
 int CSharpScriptHost::Impl::DestroyEntityCallback(const std::int64_t contextHandle,

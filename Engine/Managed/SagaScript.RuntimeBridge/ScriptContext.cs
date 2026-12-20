@@ -445,7 +445,7 @@ public sealed class GameObject
         set => Host?.TrySetEntityVector(Handle, EntityVectorProperty.Scale, value.X, value.Y, value.Z, 0f);
     }
 
-    /// <summary>Whether the object is drawn. A hidden object keeps running.</summary>
+    /// <summary>Local visibility. Hiding an object leaves its behaviors running.</summary>
     public bool Visible
     {
         get => Host is not null && Host.TryGetEntityVisible(Handle, out var visible) && visible;
@@ -462,7 +462,13 @@ public sealed class GameObject
         set => Host?.TrySetEntityVector(Handle, EntityVectorProperty.Color, value.R, value.G, value.B, value.A);
     }
 
-    /// <summary>Whether the object takes part in the game at all.</summary>
+    /// <summary>True when this object and all its ancestors are active.</summary>
+    public bool ActiveInHierarchy => Host?.IsActiveInHierarchy(Handle) == true;
+
+    /// <summary>True when the entire chain is active and visible.</summary>
+    public bool VisibleInHierarchy => Host?.IsVisibleInHierarchy(Handle) == true;
+
+    /// <summary>Local activity, preserved when a parent is switched off.</summary>
     public bool Active
     {
         get => TryGetActive(out var active) && active;
@@ -917,9 +923,11 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, float*, int, float, uint, long, long*, float*, int*, int> PhysicsRaycastBatch;
 
     public delegate* unmanaged[Cdecl]<long, int, double, float*, int, int> ReplayPose;
+    public delegate* unmanaged[Cdecl]<long, long, int*, int> GetActiveInHierarchy;
+    public delegate* unmanaged[Cdecl]<long, long, int*, int> GetVisibleInHierarchy;
 
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 16;
+    public const int CurrentVersion = 17;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1256,6 +1264,22 @@ internal unsafe sealed class NativeScriptHost
         var status = Callbacks.GetEntityActive(ContextHandle, entityHandle, &result);
         active = result != 0;
         return status == NativeCallbackStatus.Ok;
+    }
+
+    public bool IsActiveInHierarchy(long entity)
+    {
+        int value = 0;
+        return Callbacks.GetActiveInHierarchy != null &&
+            Callbacks.GetActiveInHierarchy(ContextHandle, entity, &value) == NativeCallbackStatus.Ok &&
+            value != 0;
+    }
+
+    public bool IsVisibleInHierarchy(long entity)
+    {
+        int value = 0;
+        return Callbacks.GetVisibleInHierarchy != null &&
+            Callbacks.GetVisibleInHierarchy(ContextHandle, entity, &value) == NativeCallbackStatus.Ok &&
+            value != 0;
     }
 
     public bool TrySetEntityVector(long entityHandle, EntityVectorProperty property,

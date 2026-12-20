@@ -100,8 +100,10 @@ public:
 
     [[nodiscard]] bool IsDestroyed(std::size_t index) const noexcept
     { return script_.IsDestroyed(HandleAt(index)); }
+    /// Effective flags include every ancestor, even one without a script binding.
     [[nodiscard]] bool IsActive(std::size_t index) const;
     [[nodiscard]] bool IsVisible(std::size_t index) const;
+    [[nodiscard]] std::vector<SagaEngine::ECS::HierarchyState> WorldStates() const;
     /// Local transform; nullptr for a destroyed entity.
     [[nodiscard]] const SagaEngine::Math::Transform* LocalTransform(std::size_t index) const;
     /// World transforms in definition order. Destroyed slots hold identity.
@@ -112,11 +114,12 @@ public:
     [[nodiscard]] const SagaEngine::ECS::LocalLightComponent* LocalLight(std::size_t index) const;
 
 private:
+    [[nodiscard]] std::span<const SagaEngine::ECS::EntityHandle> EntityOrder() const;
     SagaEngine::Simulation::WorldState state_;
     SagaEngine::Scripting::WorldStateScriptWorld script_{state_};
     std::vector<RuntimeEntityDefinition> definitions_;
     mutable std::unique_ptr<SagaEngine::Core::JobSystem> transformJobs_;
-    mutable std::vector<SagaEngine::ECS::EntityHandle> transformOrder_;
+    mutable std::vector<SagaEngine::ECS::EntityHandle> entityOrder_;
 };
 
 class RuntimeScriptInputPort final : public SagaEngine::Scripting::ISagaScriptInputPort
@@ -278,7 +281,7 @@ public:
     [[nodiscard]] RuntimeNamedActionTarget MakeActionTarget(RuntimeScriptContracts& contracts);
     /// Ends the behaviors of removed objects (OnDestroy), starts the
     /// behaviors of copies made since the last update (OnCreate, OnStart),
-    /// then runs every behavior's update.
+    /// then updates the behaviors active at the start of this batch.
     [[nodiscard]] bool Update(double fixedDelta);
     [[nodiscard]] std::size_t InstanceCount() const;
     [[nodiscard]] std::optional<RuntimePlayError> Stop();
@@ -299,6 +302,7 @@ private:
     SagaEngine::Scripting::ScriptLifecycleService lifecycle;
     std::map<std::pair<std::string, std::string>, SagaEngine::Scripting::ScriptInstanceHandle> instances;
     std::vector<SagaEngine::Scripting::ScriptInstanceHandle> updateOrder;
+    std::vector<SagaEngine::Scripting::ScriptInstanceHandle> activeUpdates_;
     /// What starting a behavior after Start needs.
     std::shared_ptr<SagaEngine::Scripting::CSharpBehaviorBackend> backend_;
     SagaEngine::Scripting::ScriptPackageHandle package_{};

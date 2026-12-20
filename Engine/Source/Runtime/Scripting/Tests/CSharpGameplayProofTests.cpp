@@ -704,6 +704,58 @@ public sealed class Doors : SagaSystem
     EXPECT_TRUE(HasLog(logs, "Ecs:rebound"));
 }
 
+TEST(CSharpGameplayProofTests, GameObjectReadsLocalAndEffectiveFlagsThroughTheBridge)
+{
+    const auto root = TempProjectRoot("saga_csharp_hierarchy_flags_proof");
+    const auto source = R"csharp(
+namespace Game;
+using SagaEngine.Scripting;
+
+[SagaScriptId("script://gameplay/flags")]
+public sealed class FlagReader : SagaBehavior
+{
+    [BlockCallable, BlockCategory("Gameplay"), BlockName("Read Flags"), ServerOnly]
+    [RequiresCapability("Gameplay.Entity.Active")]
+    [RequiresCapability("World.Appearance.ReadWrite")]
+    public void ReadBlock() { }
+
+    public override void OnStart()
+    {
+        if (Self.Active && Self.Visible && Self.ActiveInHierarchy && !Self.VisibleInHierarchy)
+            Log.Info("Flags:hidden");
+    }
+
+    public override void OnUpdate(float dt)
+    {
+        if (Self.ActiveInHierarchy && Self.VisibleInHierarchy) Log.Info("Flags:shown");
+    }
+}
+)csharp";
+    ASSERT_TRUE(CompileProject(root, source, "HierarchyFlagsProof"));
+    SetGrantedCapabilities(root, {"Gameplay.Entity.Active", "World.Appearance.ReadWrite"});
+    WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto room = world.AddEntity("room", "Room");
+    const auto lamp = world.AddEntity("lamp", "Lamp");
+    ASSERT_TRUE(world.SetParent(lamp, room));
+    ASSERT_TRUE(world.SetVisible(room, false).Succeeded());
+    std::vector<ScriptLogEvent> logs;
+    CSharpScriptHost host(HostOptions(world, logs));
+    ScriptPackageValidationOptions validation;
+    validation.expectedPackageDestination = "server";
+    ScriptLifecycleService service(host, {}, validation);
+    const auto load = service.LoadPackage(MakePackageRequest(root));
+    ASSERT_TRUE(load.Succeeded()) << DescribeDiagnostics(load.diagnostics);
+    const auto reader = service.CreateInstance(MakeInstanceRequest(
+        load.package, "script://gameplay/flags", "Game.FlagReader", lamp));
+    ASSERT_TRUE(reader.Succeeded()) << DescribeDiagnostics(reader.diagnostics);
+    ASSERT_TRUE(service.StartInstance(reader.instance).Succeeded());
+    EXPECT_TRUE(HasLog(logs, "Flags:hidden"));
+    ASSERT_TRUE(world.SetVisible(room, true).Succeeded());
+    ASSERT_TRUE(service.UpdateInstance(reader.instance, 0.1).Succeeded());
+    EXPECT_TRUE(HasLog(logs, "Flags:shown"));
+}
+
 TEST(CSharpGameplayProofTests, AncestorQueriesKeepProximityAcrossBehaviorRemovalAndReparenting)
 {
     const auto root = TempProjectRoot("saga_csharp_gameplay_parents_proof");

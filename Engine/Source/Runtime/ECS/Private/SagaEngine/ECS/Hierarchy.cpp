@@ -4,6 +4,7 @@
 
 #include "SagaEngine/ECS/WorldState.h"
 #include "SagaEngine/Core/Threading/JobSystem.h"
+#include "SagaEngine/ECS/Components/EntityStateComponent.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 
 #include <cmath>
@@ -11,6 +12,36 @@
 #include <utility>
 
 namespace SagaEngine::ECS {
+
+namespace {
+
+HierarchyState LocalState(const ComponentBlock* block, EntityId id) noexcept
+{
+    const auto* state = block ? block->Find<EntityStateComponent>(id) : nullptr;
+    if (!state) return {true, true};
+    return {state->active, state->active && state->visible};
+}
+
+} // namespace
+
+HierarchyState WorldState::StateInHierarchy(EntityHandle entity) const noexcept
+{
+    if (!IsValid(entity)) return {};
+    const auto* block = GetBlock(ComponentRegistry::Instance().TryGetId<EntityStateComponent>());
+    if (!block) return {true, true};
+
+    // dont write this back to the child it still got its own switch
+    auto id = entity.id;
+    auto result = LocalState(block, id);
+    while (result.active)
+    {
+        const auto parent = m_parents.find(id);
+        if (parent == m_parents.end()) break;
+        id = parent->second;
+        result = LocalState(block, id).CombineWith(result);
+    }
+    return result;
+}
 
 EntityHandle WorldState::Parent(EntityHandle child) const noexcept
 {
@@ -205,18 +236,31 @@ std::unordered_map<EntityId, Math::AffineTransform> WorldState::WorldTransforms(
 std::vector<Math::AffineTransform> WorldState::WorldTransforms(
     std::span<const EntityHandle> order, Core::JobSystem* jobs) const
 {
-    std::vector<Math::AffineTransform> result(order.size());
-    if (order.empty()) return result;
-
     const auto* block = GetBlock(ComponentRegistry::Instance().TryGetId<TransformComponent>());
-    if (!block) return result;
+    if (!block) return std::vector<Math::AffineTransform>(order.size());
     const auto local = [block](EntityId id) noexcept {
         const auto* value = block->Find<TransformComponent>(id);
         return value ? value->transform : Math::Transform::Identity();
     };
+    return ProjectHierarchy<Math::AffineTransform>(order, jobs, local);
+}
+
+std::vector<HierarchyState> WorldState::StatesInHierarchy(std::span<const EntityHandle> order) const
+{
+    const auto* block = GetBlock(ComponentRegistry::Instance().TryGetId<EntityStateComponent>());
+    return ProjectHierarchy<HierarchyState>(order, nullptr,
+        [block](EntityId id) noexcept { return LocalState(block, id); });
+}
+
+template<typename Value, typename Local>
+std::vector<Value> WorldState::ProjectHierarchy(std::span<const EntityHandle> order,
+                                                 Core::JobSystem* jobs, Local local) const
+{
+    std::vector<Value> result(order.size());
+    if (order.empty()) return result;
 
     // only parents need a shared result and they can be outside the requested list
-    std::unordered_map<EntityId, Math::AffineTransform> bases;
+    std::unordered_map<EntityId, Value> bases;
     bases.reserve(m_children.size());
     std::vector<EntityId> path;
     for (const auto& [parent, children] : m_children)

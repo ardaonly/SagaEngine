@@ -556,6 +556,14 @@ public sealed class ChildDoors : SagaBehavior
 {
     public override void OnStart() { _ = Self.QueryInChildren<DoorController, TransformComponent>(); }
 }
+public sealed class ActivityReader : SagaBehavior
+{
+    public override void OnStart() { _ = Self.ActiveInHierarchy; }
+}
+public sealed class VisibilityReader : SagaBehavior
+{
+    public override void OnStart() { _ = Self.VisibleInHierarchy; }
+}
 public sealed class LightCheck : SagaBehavior
 {
     public override void OnStart() { _ = Self.Has<LocalLightComponent>(); }
@@ -583,6 +591,10 @@ public sealed class TintedObjects : SagaSystem
         assert user["entityIds"] == ["Door"]
         assert user["capabilities"] == [
             "Gameplay.Interaction.Request", "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity"]
+        assert behaviors["StarterArena.ActivityReader"]["capabilities"] == [
+            "Gameplay.Entity.Active", "Gameplay.State.ReadWrite"]
+        assert behaviors["StarterArena.VisibilityReader"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "World.Appearance.ReadWrite"]
         for name in ("TintedObjects", "LightCheck", "ChildDoors", "ParentDoor", "ParentLights"):
             assert behaviors["StarterArena." + name]["capabilities"] == [
                 "Gameplay.State.ReadWrite", "Gameplay.World.FindEntity"]

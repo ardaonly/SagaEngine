@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 16;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 17;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -231,6 +231,8 @@ struct NativeCallbackTable
         std::int64_t*, float*, int*) = nullptr;
     // Local motion only. xyz, quaternion xyzw, scale xyz, ten floats.
     int (*replayPose)(std::int64_t, int, double, float*, int) = nullptr;
+    NativeGetEntityActiveCallbackFn getActiveInHierarchy = nullptr;
+    NativeGetEntityActiveCallbackFn getVisibleInHierarchy = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -466,6 +468,8 @@ struct CSharpScriptHost::Impl
         std::int64_t, std::int64_t, int);
     [[nodiscard]] NativeCallbackStatus GetEntityVisibleFromManaged(
         std::int64_t, std::int64_t, int*);
+    [[nodiscard]] NativeCallbackStatus GetHierarchyFlagFromManaged(
+        std::int64_t, std::int64_t, bool visibility, int*);
     [[nodiscard]] NativeCallbackStatus DestroyEntityFromManaged(std::int64_t, std::int64_t);
     [[nodiscard]] NativeCallbackStatus RaycastFromManaged(std::int64_t contextHandle,
         const float* ray, float maxDistance, std::int64_t ignoreEntity,
@@ -573,6 +577,8 @@ struct CSharpScriptHost::Impl
     static int GetEntityVectorCallback(std::int64_t, std::int64_t, int, float*) noexcept;
     static int SetEntityVisibleCallback(std::int64_t, std::int64_t, int) noexcept;
     static int GetEntityVisibleCallback(std::int64_t, std::int64_t, int*) noexcept;
+    static int GetActiveInHierarchyCallback(std::int64_t, std::int64_t, int*) noexcept;
+    static int GetVisibleInHierarchyCallback(std::int64_t, std::int64_t, int*) noexcept;
     static int DestroyEntityCallback(std::int64_t, std::int64_t) noexcept;
     static int MatchesEntityCallback(std::int64_t, std::int64_t, int) noexcept;
     static int GetParentCallback(std::int64_t, std::int64_t, std::int64_t*) noexcept;

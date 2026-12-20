@@ -140,6 +140,18 @@ struct ChangeCursor
 
 enum class ReparentMode { KeepLocal, KeepWorld };
 
+/// Resolved state for a live hierarchy. Invalid handles produce two false flags.
+struct HierarchyState
+{
+    bool active{};
+    bool visible{};
+
+    [[nodiscard]] HierarchyState CombineWith(HierarchyState child) const noexcept
+    {
+        return {active && child.active, visible && child.visible};
+    }
+};
+
 /// Authoritative entity-component world snapshot for one simulation tick.
 class WorldState
 {
@@ -198,6 +210,11 @@ public:
                                  ReparentMode mode = ReparentMode::KeepLocal);
     [[nodiscard]] bool ClearParent(EntityHandle child, ReparentMode mode = ReparentMode::KeepLocal);
     [[nodiscard]] bool DestroySubtree(EntityHandle root);
+
+    /// A missing state component is neutral. Inactive nodes also stop drawing.
+    [[nodiscard]] HierarchyState StateInHierarchy(EntityHandle entity) const noexcept;
+    [[nodiscard]] std::vector<HierarchyState> StatesInHierarchy(
+        std::span<const EntityHandle> order) const;
 
     /// A node without a transform acts as an identity group. World axes retain shear.
     /// KeepWorld fails without changes if local TRS cannot preserve shape and orientation.
@@ -391,6 +408,9 @@ private:
     bool ChangeParent(EntityHandle child, EntityId parent, ReparentMode mode);
     void Unlink(EntityId child);
     Math::Transform LocalOrIdentity(EntityId id) const;
+    template<typename Value, typename Local>
+    std::vector<Value> ProjectHierarchy(std::span<const EntityHandle> order,
+                                        Core::JobSystem* jobs, Local local) const;
 
     friend class SystemCommandBuffer;
     friend class ParallelSystemExecutor;

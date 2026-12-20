@@ -179,6 +179,34 @@ TEST(WorldStateScriptWorldTests, CachedFilterPicksUpLateReplicaBindingsAndRecycl
     EXPECT_TRUE(world.QueryComponents(ScriptTransform).empty());
 }
 
+TEST(WorldStateScriptWorldTests, EffectiveFlagsCrossUnboundGroupsAndNeverReplaceLocalFlags)
+{
+    Simulation::WorldState state;
+    WorldStateScriptWorld world(state);
+    const auto root = world.AddEntity("root", "Root");
+    const auto child = world.AddEntity("child", "Child");
+    const auto group = state.CreateEntity();
+    ASSERT_TRUE(state.SetParent(group, *world.EcsEntity(root)));
+    ASSERT_TRUE(state.SetParent(*world.EcsEntity(child), group));
+    ASSERT_TRUE(world.SetActive(root, false).Succeeded());
+    EXPECT_TRUE(world.GetActive(child).value);
+    EXPECT_TRUE(world.GetVisible(child).value);
+    ASSERT_TRUE(world.GetActiveInHierarchy(child).Succeeded());
+    EXPECT_FALSE(world.GetActiveInHierarchy(child).value);
+    EXPECT_FALSE(world.GetVisibleInHierarchy(child).value);
+    ASSERT_TRUE(world.SetActive(root, true).Succeeded());
+    ASSERT_TRUE(world.SetVisible(root, false).Succeeded());
+    EXPECT_TRUE(world.GetActiveInHierarchy(child).value);
+    EXPECT_FALSE(world.GetVisibleInHierarchy(child).value);
+    ASSERT_TRUE(world.ClearParent(child));
+    EXPECT_TRUE(world.GetVisibleInHierarchy(child).value);
+    ASSERT_TRUE(world.DestroyEntity(child).Succeeded());
+    const auto replacement = world.AddEntity("child", "Child");
+    EXPECT_TRUE(world.GetVisibleInHierarchy(replacement).value);
+    EXPECT_FALSE(world.GetActiveInHierarchy(child).Succeeded());
+    EXPECT_FALSE(world.GetVisibleInHierarchy(child).Succeeded());
+}
+
 TEST(WorldStateScriptWorldTests, ScopedQueriesOnlyExposeBoundLiveDescendants)
 {
     Simulation::WorldState state;

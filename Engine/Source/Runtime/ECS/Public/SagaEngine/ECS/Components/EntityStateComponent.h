@@ -9,7 +9,7 @@
 
 namespace SagaEngine::ECS {
 
-/// Live on/off state of a scene entity.
+/// Local flags only. Ancestor changes never overwrite the stored values.
 ///
 /// An inactive entity is left out of physics, triggers and drawing. A hidden
 /// entity still runs its behaviors and keeps its body; only drawing stops.

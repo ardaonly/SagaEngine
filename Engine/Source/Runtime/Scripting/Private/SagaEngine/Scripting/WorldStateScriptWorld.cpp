@@ -470,6 +470,26 @@ ScriptStateBoolResult WorldStateScriptWorld::GetVisible(const ScriptEntityHandle
     return result;
 }
 
+ScriptStateBoolResult WorldStateScriptWorld::GetActiveInHierarchy(ScriptEntityHandle entity) const
+{
+    const auto ecs = EcsEntity(entity);
+    if (!ecs) return InvalidEntity<ScriptStateBoolResult>(entity, "GetActiveInHierarchy");
+    ScriptStateBoolResult result;
+    result.value = world_.StateInHierarchy(*ecs).active;
+    result.succeeded = true;
+    return result;
+}
+
+ScriptStateBoolResult WorldStateScriptWorld::GetVisibleInHierarchy(ScriptEntityHandle entity) const
+{
+    const auto ecs = EcsEntity(entity);
+    if (!ecs) return InvalidEntity<ScriptStateBoolResult>(entity, "GetVisibleInHierarchy");
+    ScriptStateBoolResult result;
+    result.value = world_.StateInHierarchy(*ecs).visible;
+    result.succeeded = true;
+    return result;
+}
+
 ScriptHostOperationResult WorldStateScriptWorld::SetColor(
     const ScriptEntityHandle entity, const ScriptColor color)
 {

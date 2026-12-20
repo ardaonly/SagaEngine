@@ -81,7 +81,7 @@ CanonicalRuntimeLaunchManifest Launch()
     manifest.scriptSourceRevision = hash;
     manifest.scriptSourceSetHash = hash;
     manifest.runtimeBridge = {"runtime.bridge", hash,
-                              "NativeCallbackTable.v14+NamedAction.v1",
+                              "NativeCallbackTable.v17+NamedAction.v1",
                               "net10.0", "0.0.11", "TrustedEngineDistribution"};
     manifest.requiredRuntimeCapabilities = {"World.Transform.ReadWrite"};
     manifest.toolVersions = {{"sagapack", "0.0.11"}, {"sagascript", "0.0.11"}};
@@ -120,7 +120,7 @@ std::string RuntimeResultBytes(std::string session = "session",
 TEST(RuntimeLaunchCompatibilityTests, WrongRuntimeBridgeAbiIsRejectedByRuntimeContract)
 {
     auto launch = Launch();
-    launch.runtimeBridge.abi = "NativeCallbackTable.v3+NamedAction.v1";
+    launch.runtimeBridge.abi = "NativeCallbackTable.v14+NamedAction.v1";
     const auto parsed = ParseCanonicalManifest(SerializeCanonical(launch));
     ASSERT_FALSE(parsed.Succeeded());
     EXPECT_TRUE(std::any_of(parsed.diagnostics.begin(), parsed.diagnostics.end(),

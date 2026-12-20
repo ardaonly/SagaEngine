@@ -315,6 +315,7 @@ bool RuntimeRenderSession::RenderFrame(
     std::uint32_t nextEntity = 0;
     const auto& world = impl_->world;
     const auto transforms = world.WorldTransforms();
+    const auto states = world.WorldStates();
     const auto& entities = world.Definitions();
     const RuntimeEntityDefinition* cameraEntity = nullptr;
     std::size_t cameraIndex = 0;
@@ -323,22 +324,21 @@ bool RuntimeRenderSession::RenderFrame(
     for (std::size_t index = 0; index < entities.size(); ++index)
     {
         const auto& entity = entities[index];
-        // A destroyed entity is neither a camera nor a light any more.
-        if (world.IsDestroyed(index)) continue;
-        const bool active = world.IsActive(index);
-        if (entity.primaryCamera)
+        // the viewport still needs its camera if a script switches off the whole room
+        if (entity.primaryCamera && !world.IsDestroyed(index))
         {
             cameraEntity = &entity;
             cameraIndex = index;
         }
+        if (!states[index].visible) continue;
         if (const auto* light = world.DirectionalLight(index))
         {
             lightIndex = index;
             directional = light;
         }
-        if (const auto* local = world.LocalLight(index); active && local != nullptr)
+        if (const auto* local = world.LocalLight(index))
             AddLocalLight(view, *local, transforms[index]);
-        if (!active || !world.IsVisible(index) || !entity.meshRenderer) continue;
+        if (!entity.meshRenderer) continue;
         SagaEngine::Render::Scene::DrawItem item;
         item.entity = static_cast<SagaEngine::Render::World::RenderEntityId>(nextEntity++);
         item.mesh = impl_->meshes.at(entity.meshRenderer->mesh.logicalId);

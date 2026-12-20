@@ -2,6 +2,7 @@
 /// @file HierarchyTests.cpp
 /// @brief Tests for world hierarchy, transforms and persistence.
 
+#include "SagaEngine/ECS/Components/EntityStateComponent.h"
 #include "SagaEngine/ECS/Components/TransformComponent.h"
 #include "SagaEngine/ECS/StandardComponents.h"
 #include "SagaEngine/Core/Threading/JobSystem.h"
@@ -21,6 +22,72 @@ protected:
     void SetUp() override { EnsureStandardComponentsRegistered(); }
     WorldState world;
 };
+
+TEST_F(HierarchyTests, ProjectsLiveFlagsWithoutChangingLocalState)
+{
+    const auto root = world.CreateEntity();
+    const auto group = world.CreateEntity();
+    const auto leaf = world.CreateEntity();
+    ASSERT_TRUE(world.SetParent(leaf, group));
+    ASSERT_TRUE(world.SetParent(group, root));
+    world.AddComponent<EntityStateComponent>(root, {false, true});
+    world.AddComponent<EntityStateComponent>(leaf);
+    const auto before = world.Serialize();
+    const auto off = world.StateInHierarchy(leaf);
+    EXPECT_FALSE(off.active);
+    EXPECT_FALSE(off.visible);
+    EXPECT_TRUE(world.GetComponent<EntityStateComponent>(leaf)->active);
+    EXPECT_TRUE(world.GetComponent<EntityStateComponent>(leaf)->visible);
+    EXPECT_EQ(world.Serialize(), before);
+
+    auto restored = WorldState::Deserialize(before);
+    const auto copy = restored.Resolve(leaf.id);
+    EXPECT_FALSE(restored.StateInHierarchy(copy).active);
+    ASSERT_TRUE(restored.ClearParent(copy));
+    EXPECT_TRUE(restored.StateInHierarchy(copy).visible);
+
+    *world.GetComponent<EntityStateComponent>(root) = {true, false};
+    EXPECT_TRUE(world.StateInHierarchy(leaf).active);
+    EXPECT_FALSE(world.StateInHierarchy(leaf).visible);
+    world.GetComponent<EntityStateComponent>(leaf)->visible = false;
+    world.RemoveComponent<EntityStateComponent>(root);
+    EXPECT_TRUE(world.StateInHierarchy(group).visible);
+    EXPECT_FALSE(world.StateInHierarchy(leaf).visible);
+    ASSERT_TRUE(world.ClearParent(leaf));
+    EXPECT_FALSE(world.StateInHierarchy(leaf).visible);
+}
+
+TEST_F(HierarchyTests, ProjectsOrderedFlagsAcrossMissingParentsAndRecycledSlots)
+{
+    const auto root = world.CreateEntity();
+    const auto child = world.CreateEntity();
+    const auto old = world.CreateEntity();
+    ASSERT_TRUE(world.SetParent(child, root));
+    world.AddComponent<EntityStateComponent>(root, {true, false});
+    ASSERT_TRUE(world.DestroyEntity(old));
+    const auto next = world.CreateEntity();
+    ASSERT_EQ(next.id, old.id);
+    WorldState other;
+    const EntityHandle order[]{child, old, next, {}, other.CreateEntity(), child};
+    const auto states = world.StatesInHierarchy(order);
+    ASSERT_EQ(states.size(), 6u);
+    for (std::size_t i = 0; i < states.size(); ++i)
+    {
+        const auto one = world.StateInHierarchy(order[i]);
+        EXPECT_EQ(states[i].active, one.active);
+        EXPECT_EQ(states[i].visible, one.visible);
+    }
+    EXPECT_TRUE(states[0].active);
+    EXPECT_FALSE(states[0].visible);
+    EXPECT_TRUE(states[2].visible);
+    for (auto i : {1u, 3u, 4u})
+    {
+        EXPECT_FALSE(states[i].active);
+        EXPECT_FALSE(states[i].visible);
+    }
+    ASSERT_TRUE(world.DestroyEntity(root));
+    EXPECT_TRUE(world.StatesInHierarchy(order).front().visible);
+}
 
 TEST_F(HierarchyTests, ComposesLiveLocalTransformsThroughGroups)
 {
@@ -272,6 +339,11 @@ TEST_F(HierarchyTests, TraversesAndDestroysDeepTreesWithoutRecursion)
     world.AddComponent<TransformComponent>(root).transform.position.x = 42;
     const EntityHandle order[]{last, root};
     EXPECT_EQ(world.WorldTransforms(order)[0].position.x, 42);
+    world.AddComponent<EntityStateComponent>(root, {false, true});
+    EXPECT_FALSE(world.StateInHierarchy(last).active);
+    EXPECT_FALSE(world.StatesInHierarchy(order)[0].visible);
+    world.GetComponent<EntityStateComponent>(root)->active = true;
+    EXPECT_TRUE(world.StatesInHierarchy(order)[0].visible);
     ASSERT_TRUE(world.DestroySubtree(root));
     EXPECT_EQ(world.EntityCount(), 0u);
 }

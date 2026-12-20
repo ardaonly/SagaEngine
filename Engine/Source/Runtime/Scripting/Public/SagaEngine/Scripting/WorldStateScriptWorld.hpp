@@ -232,6 +232,8 @@ public:
     [[nodiscard]] ScriptStateBoolResult GetActive(ScriptEntityHandle entity) const override;
     [[nodiscard]] ScriptHostOperationResult SetVisible(ScriptEntityHandle entity, bool visible) override;
     [[nodiscard]] ScriptStateBoolResult GetVisible(ScriptEntityHandle entity) const override;
+    [[nodiscard]] ScriptStateBoolResult GetActiveInHierarchy(ScriptEntityHandle entity) const override;
+    [[nodiscard]] ScriptStateBoolResult GetVisibleInHierarchy(ScriptEntityHandle entity) const override;
     [[nodiscard]] ScriptHostOperationResult SetColor(ScriptEntityHandle entity, ScriptColor color) override;
     [[nodiscard]] ScriptEntityColorResult GetColor(ScriptEntityHandle entity) const override;
 

@@ -1230,12 +1230,13 @@ internal static class ProjectWorker
             "TryGetPosition" or "TrySetPosition" or "Positions" or "SetPositions" or
             "LookAt" or "MoveTowards" or "Forward" or "DistanceTo" or "IsNear" =>
             "World.Transform.ReadWrite",
-        "Visible" or "Color" or "LightColor" or "LightIntensity" or "LightRange" or "SpotAngle" =>
+        "Visible" or "VisibleInHierarchy" or "Color" or "LightColor" or "LightIntensity" or
+            "LightRange" or "SpotAngle" =>
             "World.Appearance.ReadWrite",
         "Velocity" or "AngularVelocity" or "AddForce" or "AddImpulse" or "AddTorque" or "Raycast" or
             "IsTouching" or "Touching" or "Walk" =>
             "World.Physics.ReadWrite",
-        "Active" or "TryGetActive" or "TrySetActive" => "Gameplay.Entity.Active",
+        "Active" or "ActiveInHierarchy" or "TryGetActive" or "TrySetActive" => "Gameplay.Entity.Active",
         "RequestUse" => "Gameplay.Interaction.Request",
         "Destroy" => "Gameplay.World.DestroyEntity",
         "Clone" => "Gameplay.World.CreateEntity",
