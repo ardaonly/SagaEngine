@@ -21,6 +21,7 @@
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/QtUIMainWindow.h"
 #include "SagaEditorQt/CustomizeEditorDialog.h"
 #include "SagaEditor/Authoring/AuthoringMode.h"
@@ -85,7 +86,13 @@ namespace fs = std::filesystem;
 
 QApplication& Application()
 {
-    static const bool configured = [] { qputenv("QT_QPA_PLATFORM", "offscreen"); return true; }();
+    static const bool configured = []
+    {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        // The panels draw their icons from the editor's own content.
+        SagaEditor::SetEditorContentRoot(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor");
+        return true;
+    }();
     (void)configured;
     if (auto* existing = qobject_cast<QApplication*>(QCoreApplication::instance()))
         return *existing;
@@ -2002,6 +2009,31 @@ TEST(QtAuthoringPanelsTests, NewBehaviorRightAfterANewPartLandsOnThatPart)
     inspector.OnShutdown();
     hierarchy.OnShutdown();
 }
+
+TEST(QtAuthoringPanelsTests, ClosingTheInspectorTakesItsQueuedRefreshAlong)
+{
+    // A scene edit queues a refresh for the next event round. The panel can
+    // be gone by then; its screen stayed behind and ran the refresh anyway.
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::UndoRedoStack journal;
+    QPointer<QWidget> view;
+    {
+        SagaEditor::SelectionManager selection;
+        SagaEditor::InspectorPanel inspector;
+        inspector.SetDocumentWorkspace(&fixture.workspace);
+        inspector.SetSelectionManager(&selection);
+        inspector.SetUndoRedoStack(&journal);
+        inspector.OnInit();
+        selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+        EXPECT_EQ(inspector.AddBehavior("later"), "");
+        view = inspector.Widget();
+        inspector.OnShutdown();
+    }
+    EXPECT_TRUE(view.isNull()) << "the Inspector's screen goes with the panel";
+    QApplication::processEvents();
+}
+
 TEST(QtAuthoringPanelsTests, TwoNewBehaviorsBothReachTheSavedScene)
 {
     // New scripts were on disk while the saved scene ran none of them.
@@ -2027,7 +2059,9 @@ TEST(QtAuthoringPanelsTests, TwoNewBehaviorsBothReachTheSavedScene)
     inspector.OnInit();
     const auto items = SagaEditor::SagaKitItems();
     const auto cube = std::find_if(items.begin(), items.end(), [](const auto& item) { return item.key == "saga/object.cube"; });
+    ASSERT_NE(cube, items.end());
     const auto placed = SagaEditor::PlaceKitItem(fixture.workspace, journal, *cube, std::nullopt);
+    ASSERT_TRUE(placed.entityId.has_value());
     selection.SetSelection(SagaEditor::SceneSelectionId("main", *placed.entityId));
     QApplication::processEvents();
     EXPECT_EQ(inspector.AddBehavior("test"), "");
