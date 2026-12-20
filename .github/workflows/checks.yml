@@ -52,14 +52,17 @@ jobs:
       # them: Config/architecture/modules.toml. Known violations are in the
       # baseline next to it; a new one is a warning.
       - name: Check module boundaries
+        if: ${{ !cancelled() }}
         run: python3 Tools/Developer/CI/check_module_boundaries.py --github --summary
 
       # Hand-written files over 1000 lines, or longer than when they were last
       # reviewed. Warnings only.
       - name: Check file sizes
+        if: ${{ !cancelled() }}
         run: python3 Tools/Developer/RepoAudit/maintainability_audit.py --check --github
 
       - name: Test the CI tools
+        if: ${{ !cancelled() }}
         run: python3 -m unittest discover -s Tools/Developer/CI/tests
 
   similar-code:
@@ -261,6 +264,7 @@ jobs:
           "$LYCHEE" --offline --include-fragments --no-progress \
             --format markdown --output "$RUNNER_TEMP/internal.md" "${files[@]}"
           status=$?
+          cat "$RUNNER_TEMP/internal.md"
           { echo "## Links between files"; echo; cat "$RUNNER_TEMP/internal.md"; } >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -eq 2 ]; then
             echo "::warning::Some Markdown links point at a file or heading that is not there. The run's summary page lists them."

@@ -19,6 +19,11 @@
 name: Tests
 
 on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "SagaWiki/**"
+      - "**/*.md"
   schedule:
     - cron: "0 0 * * 0"
   workflow_dispatch:
@@ -101,7 +106,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force test-results | Out-Null
-          scripts\build.ps1 -Jobs 4 -- -- -k 0 *>&1 | Tee-Object test-results\windows-build.log
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            scripts\build.ps1 -Jobs 4 -- --target Saga SagaCoreModuleTests SagaNetworkingModuleTests SagaReplicationModuleTests SagaServerAuthorityModuleTests SagaEditorCoreModuleTests *>&1 | Tee-Object test-results\windows-build.log
+          } else {
+            scripts\build.ps1 -Jobs 4 -- -- -k 0 *>&1 | Tee-Object test-results\windows-build.log
+          }
           exit $LASTEXITCODE
 
       # Show the first compile errors on the run page, so nobody has to dig
@@ -123,6 +132,11 @@ jobs:
           $label = '${{ inputs.suite }}'
           $ctestArgs = @('-j', '2', '--timeout', '1200', '--repeat', 'until-pass:2', '--output-junit', "$env:GITHUB_WORKSPACE\test-results\windows.xml")
           if ($label) { $ctestArgs += @('-L', $label) }
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            $ctestArgs = @('-j', '2', '--timeout', '300', '--no-tests=error', '-R',
+              '^(SagaVersionReported|CoreModuleTests|NetworkingModuleTests|ReplicationModuleTests|ServerAuthorityModuleTests|DocumentRecoveryContractTests)$',
+              '--output-junit', "$env:GITHUB_WORKSPACE\test-results\windows.xml")
+          }
           New-Item -ItemType Directory -Force test-results | Out-Null
           scripts\test.ps1 @ctestArgs *>&1 | Tee-Object test-results\windows-ctest.log
           exit $LASTEXITCODE
@@ -160,6 +174,18 @@ jobs:
     if: inputs.platform != 'windows'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: saga_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d saga_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       QT_QPA_PLATFORM: offscreen
       SCCACHE_GHA_ENABLED: "true"
@@ -211,11 +237,16 @@ jobs:
           # Keeps old recipes (libpqxx, spirv-cross, ...) building with current CMake.
           mkdir -p ~/.conan2/extensions/hooks
           cp Config/conan/hooks/hook_cmake_compat.py ~/.conan2/extensions/hooks/
+          targets=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            targets=(--target Saga SagaCoreModuleTests SagaNetworkingModuleTests SagaReplicationModuleTests
+                     SagaServerAuthorityModuleTests SagaEditorCoreModuleTests SagaIntegrationTests)
+          fi
           {
             conan install . -pr:a Config/conan/profiles/linux-gcc --build=missing -c tools.build:jobs=4 \
               -c tools.system.package_manager:mode=install -c tools.system.package_manager:sudo=True &&
             cmake --preset linux-gcc -DSAGA_ENABLE_SAMPLE_EXECUTABLE_EVIDENCE=OFF ${{ inputs.sanitize == 'address' && '-DSAGA_SANITIZE=address,undefined' || inputs.sanitize == 'thread' && '-DSAGA_SANITIZE=thread' || '' }} &&
-            cmake --build --preset linux-gcc --parallel 4 -- -k 0
+            cmake --build --preset linux-gcc --parallel 4 "${targets[@]}" -- -k 0
           } 2>&1 | tee build.log
           status="${PIPESTATUS[0]}"
           mkdir -p test-results && mv build.log test-results/linux-build.log
@@ -229,6 +260,27 @@ jobs:
           grep -E ': (fatal )?error|FAILED: |CMake Error|ERROR: ' test-results/linux-build.log |
             head -40 | sed 's/^/::error::/' || true
 
+      - name: Check PostgreSQL persistence without skips
+        if: github.event_name == 'pull_request' || github.event_name == 'schedule'
+        env:
+          SAGA_POSTGRES_CONN: host=127.0.0.1 port=5432 dbname=saga_test user=postgres password=postgres
+        run: |
+          build="build/RelWithDebInfo-$(tr -d '[:space:]' < VERSION)"
+          binary=$(find "$build" -type f -name SagaIntegrationTests -print -quit)
+          test -x "$binary"
+          timeout 300 "$binary" --gtest_filter='EventLogTest.*:PostgreSQLTest.*' \
+            --gtest_output=xml:test-results/postgres.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("test-results/postgres.xml")
+          for suite in ("PostgreSQLTest", "EventLogTest"):
+              cases = root.findall(f".//testsuite[@name='{suite}']/testcase")
+              if not cases or any(test.get("result") != "completed" or
+                                  test.find("skipped") is not None for test in cases):
+                  raise SystemExit(f"{suite}: missing or skipped PostgreSQL tests")
+              print(f"{suite}: {len(cases)} passed, 0 skipped")
+          PY
+
       - name: Run tests
         env:
           # Leak reports from Qt and the .NET host would drown real findings.
@@ -238,6 +290,13 @@ jobs:
           SAGA_DETERMINISM_TRACE_DIR: ${{ github.workspace }}/test-results/determinism
         run: |
           mkdir -p test-results
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            version="$(tr -d '[:space:]' < VERSION)"
+            ctest --test-dir "build/RelWithDebInfo-$version" -j 2 --timeout 300 \
+              --output-on-failure --no-tests=error -R '^(SagaVersionReported|CoreModuleTests|NetworkingModuleTests|ReplicationModuleTests|ServerAuthorityModuleTests|DocumentRecoveryContractTests)$' \
+              --output-junit "$PWD/test-results/linux.xml" 2>&1 | tee test-results/linux-ctest.log
+            exit "${PIPESTATUS[0]}"
+          fi
           label='${{ inputs.suite }}'
           version="$(tr -d '[:space:]' < VERSION)"
           # The X11 tests need a display; Deep checks runs them on one.
@@ -256,7 +315,7 @@ jobs:
       # commands. A separate step, so a failure here does not hide the build
       # or the test results, and says which command failed and why.
       - name: Check sample evidence
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         run: |
           build="build/RelWithDebInfo-$(tr -d '[:space:]' < VERSION)"
           mkdir -p test-results

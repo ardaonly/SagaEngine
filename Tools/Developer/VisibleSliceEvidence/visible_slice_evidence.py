@@ -461,8 +461,7 @@ def graphical_evidence(runtimes: list[dict[str, Any]], repo_root: pathlib.Path,
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo-root", type=pathlib.Path, default=pathlib.Path.cwd())
-    parser.add_argument("--build-root", type=pathlib.Path,
-                        default=pathlib.Path("build/RelWithDebInfo-0.0.11"))
+    parser.add_argument("--build-root", type=pathlib.Path)
     parser.add_argument("--evidence-root", type=pathlib.Path,
                         default=pathlib.Path(".saga-private/evidence/visible-slice"))
     parser.add_argument("--command-json", action="append", type=parse_command, default=[])
@@ -473,6 +472,9 @@ def main() -> int:
     args = parser.parse_args()
 
     repo_root = args.repo_root.resolve()
+    if args.build_root is None:
+        version = (repo_root / "VERSION").read_text(encoding="utf-8").strip()
+        args.build_root = pathlib.Path("build") / f"RelWithDebInfo-{version}"
     build_root = args.build_root if args.build_root.is_absolute() else repo_root / args.build_root
     evidence_root = args.evidence_root if args.evidence_root.is_absolute() else repo_root / args.evidence_root
     commands = args.command_json or defaults(build_root)

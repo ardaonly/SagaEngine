@@ -29,7 +29,7 @@ modules = ["Runtime/Core", "Runtime/Math"]
 
 [[layers]]
 name = "diagnostics"
-modules = ["Runtime/Diagnostics"]
+modules = ["Runtime/Diagnostics", "Runtime/DebugDraw"]
 
 [[layers]]
 name = "platform and data"
@@ -45,7 +45,7 @@ modules = ["Runtime/Simulation", "Runtime/Render"]
 
 [[layers]]
 name = "gameplay systems"
-modules = ["Runtime/Replication", "Runtime/Scripting", "Runtime/UI", "Runtime/World"]
+modules = ["Runtime/Gameplay", "Runtime/Replication", "Runtime/Scripting", "Runtime/UI", "Runtime/World"]
 
 [[layers]]
 name = "runtime hosts"
