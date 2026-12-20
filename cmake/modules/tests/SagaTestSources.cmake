@@ -359,7 +359,14 @@
         )
         # Each fixture also builds the bridge project it references, in that
         # project's own obj folder, so only one of them builds at a time.
-        set_property(GLOBAL APPEND PROPERTY JOB_POOLS saga_dotnet_fixtures=1)
+        # CMake ignores CMAKE_JOB_POOLS once this property has a value, so pools
+        # given on the command line are carried over.
+        get_property(_saga_job_pools GLOBAL PROPERTY JOB_POOLS)
+        if(NOT _saga_job_pools)
+            set(_saga_job_pools ${CMAKE_JOB_POOLS})
+        endif()
+        set_property(GLOBAL PROPERTY JOB_POOLS
+            ${_saga_job_pools} saga_dotnet_fixtures=1)
 
         set(SAGA_GAMEPLAY_CONTRACT_FIXTURE_PROJECT
             "${SAGA_ROOT}/Tests/Fixtures/GameplayContracts/GameplayContractsFixture.csproj"
