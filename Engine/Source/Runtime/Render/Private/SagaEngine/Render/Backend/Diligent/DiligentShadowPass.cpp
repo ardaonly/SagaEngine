@@ -326,22 +326,20 @@ struct ShadowDraw
     Gfx::PipelineHandle pipeline{};
     Gfx::BindingSetHandle bindingSet{};
     CasterConstants constants{};
-    std::uint32_t cascadeMask = 0u; ///< Bit i: the caster reaches cascade i.
+    std::uint64_t viewMask = 0u; ///< Bit i: the caster reaches view i.
 };
 
-/// Whether the box `bounds` under `model` lands on the square of the map
-/// that `viewProj` covers. Depth is left alone: casters between the light
-/// and the square shade it too.
-[[nodiscard]] bool TouchesCascade(const MeshAabb& bounds,
-                                  const ::SagaEngine::Math::Mat4& model,
-                                  const ::SagaEngine::Math::Mat4& viewProj) noexcept
+/// Whether the box `bounds` under `model` may land in the view `viewProj`
+/// draws: false only when all eight corners lie beyond one of its clip
+/// planes. Without `cullDepth` only the planes beside the view count, so
+/// casters between the light and the view shade it too.
+[[nodiscard]] bool TouchesView(const MeshAabb& bounds,
+                               const ::SagaEngine::Math::Mat4& model,
+                               const ::SagaEngine::Math::Mat4& viewProj,
+                               bool cullDepth) noexcept
 {
     const auto toClip = viewProj * model;
-    constexpr float kHuge = std::numeric_limits<float>::max();
-    float minX = kHuge;
-    float maxX = -kHuge;
-    float minY = kHuge;
-    float maxY = -kHuge;
+    std::uint32_t inside = 0u; // Bit p: some corner is inside plane p.
     for (std::uint32_t corner = 0; corner < 8u; ++corner)
     {
         const ::SagaEngine::Math::Vec3 local{
@@ -349,43 +347,49 @@ struct ShadowDraw
             bounds.centre.y + ((corner & 2u) ? bounds.halfExtents.y : -bounds.halfExtents.y),
             bounds.centre.z + ((corner & 4u) ? bounds.halfExtents.z : -bounds.halfExtents.z)};
         const auto clip = toClip.TransformPointHomogeneous(local);
-        // The light's projection is orthographic, so w stays 1.
-        if (!(std::abs(clip[3]) > 0.0f))
-            return true;
-        const float x = clip[0] / clip[3];
-        const float y = clip[1] / clip[3];
-        minX = std::min(minX, x);
-        maxX = std::max(maxX, x);
-        minY = std::min(minY, y);
-        maxY = std::max(maxY, y);
+        const float x = clip[0];
+        const float y = clip[1];
+        const float z = clip[2];
+        const float w = clip[3];
+        inside |= (x >= -w ? 1u : 0u) | (x <= w ? 2u : 0u) | (y >= -w ? 4u : 0u) |
+                  (y <= w ? 8u : 0u) | (z >= 0.0f ? 16u : 0u) | (z <= w ? 32u : 0u);
     }
-    return maxX >= -1.0f && minX <= 1.0f && maxY >= -1.0f && minY <= 1.0f;
+    const std::uint32_t needed = cullDepth ? 63u : 15u;
+    return (inside & needed) == needed;
 }
 
-/// The cascades a caster is drawn into. Skinned casters move away from
-/// their bind pose bounds, so they go into every cascade.
-[[nodiscard]] std::uint32_t CascadeMaskOf(const DrawRecord& record,
-                                          const ShadowCascades& cascades) noexcept
+/// The views a caster is drawn into. Skinned casters move away from their
+/// bind pose bounds, so they go into every view.
+[[nodiscard]] std::uint64_t ViewMaskOf(const DrawRecord& record,
+                                       const std::vector<ShadowView>& views,
+                                       bool cullDepth) noexcept
 {
-    const std::uint32_t all = (1u << cascades.count) - 1u;
+    const std::uint64_t all = views.size() >= 64u ? ~std::uint64_t{0}
+                                                  : (std::uint64_t{1} << views.size()) - 1u;
     if (record.skinned || !record.mesh->hasBounds)
         return all;
-    std::uint32_t mask = 0u;
-    for (std::uint32_t cascade = 0; cascade < cascades.count; ++cascade)
+    std::uint64_t mask = 0u;
+    for (std::size_t view = 0; view < views.size(); ++view)
     {
-        if (TouchesCascade(record.mesh->bounds, record.item->model, cascades.viewProj[cascade]))
-            mask |= 1u << cascade;
+        if (TouchesView(record.mesh->bounds, record.item->model, views[view].viewProj, cullDepth))
+            mask |= std::uint64_t{1} << view;
     }
     return mask;
 }
 
 } // namespace
 
-bool RenderShadowGraph(Impl& impl, const DrawList& list, const ShadowCascades& cascades)
+bool DrawShadowViews(Impl& impl,
+                     const DrawList& list,
+                     Gfx::TextureHandle mapTexture,
+                     std::uint32_t size,
+                     const std::vector<ShadowView>& views,
+                     bool cullDepth,
+                     const char* passName,
+                     std::uint32_t& drawCalls)
 {
-    SAGA_PROFILE_BLOCK("Render::ShadowPass");
-    if (!impl.graphics || !impl.shadow.texture.IsValid() || cascades.count == 0u ||
-        cascades.count > impl.shadow.cascades || !EnsureShared(impl))
+    if (!impl.graphics || !mapTexture.IsValid() || views.empty() || views.size() > 64u ||
+        !EnsureShared(impl))
         return false;
 
     std::vector<ShadowDraw> draws;
@@ -395,8 +399,8 @@ bool RenderShadowGraph(Impl& impl, const DrawList& list, const ShadowCascades& c
         const MaterialGPU& mat = *record.material;
         if (!mat.castsShadows)
             continue;
-        const auto cascadeMask = CascadeMaskOf(record, cascades);
-        if (cascadeMask == 0u)
+        const auto viewMask = ViewMaskOf(record, views, cullDepth);
+        if (viewMask == 0u)
             continue;
         const bool alphaTest = mat.renderQueue == MaterialRenderQueue::AlphaTest;
         const auto variant = VariantIndex(record.skinned, alphaTest);
@@ -414,37 +418,36 @@ bool RenderShadowGraph(Impl& impl, const DrawList& list, const ShadowCascades& c
         draw.record = &record;
         draw.pipeline = pipeline;
         draw.bindingSet = bindingSet;
-        draw.cascadeMask = cascadeMask;
+        draw.viewMask = viewMask;
         Store(draw.constants.model, record.item->model);
         draw.constants.alpha = {
             mat.baseColor.w * record.item->tint[3], mat.alphaCutoff, 0.0f, 0.0f};
         draws.push_back(draw);
     }
 
-    auto& diag = impl.currentFrameDiagnostics;
     auto& graph = impl.frameGraph;
     graph.Clear();
-    const auto map = graph.ImportTexture("ShadowMap", impl.shadow.texture);
-    const auto size = impl.shadow.width;
-    graph.AddPass("Shadow", {}, {{map, RG::RGAccess::Write}}, [&](RG::RGPassContext& context) {
+    const auto map = graph.ImportTexture(std::string(passName) + "Map", mapTexture);
+    bool recorded = false;
+    graph.AddPass(passName, {}, {{map, RG::RGAccess::Write}}, [&](RG::RGPassContext& context) {
         Gfx::GraphicsViewport viewport{};
         viewport.width = static_cast<float>(size);
         viewport.height = static_cast<float>(size);
 
         auto& commands = context.Commands();
         auto bones = std::make_unique<BoneConstants>();
-        for (std::uint32_t cascade = 0; cascade < cascades.count; ++cascade)
+        for (std::size_t view = 0; view < views.size(); ++view)
         {
             Gfx::GraphicsRenderPassDesc pass{};
             pass.depth.target = context.Texture(map);
-            pass.depth.arrayLayer = static_cast<std::uint16_t>(cascade);
+            pass.depth.arrayLayer = static_cast<std::uint16_t>(views[view].layer);
             pass.depth.load = Gfx::GraphicsLoadOp::Clear;
             pass.depth.clearDepth = 1.0f;
             if (!commands.BeginRenderPass(pass) || !commands.SetViewport(viewport))
                 return;
 
             LightConstants light{};
-            Store(light.lightViewProj, cascades.viewProj[cascade]);
+            Store(light.lightViewProj, views[view].viewProj);
 
             // Each render pass binds its pipelines and constants afresh.
             Gfx::PipelineHandle lastPipeline{};
@@ -452,7 +455,7 @@ bool RenderShadowGraph(Impl& impl, const DrawList& list, const ShadowCascades& c
             bool ok = true;
             for (const auto& draw : draws)
             {
-                if ((draw.cascadeMask & (1u << cascade)) == 0u)
+                if ((draw.viewMask & (std::uint64_t{1} << view)) == 0u)
                     continue;
                 const auto& record = *draw.record;
                 const auto& mesh = *record.mesh;
@@ -490,12 +493,13 @@ bool RenderShadowGraph(Impl& impl, const DrawList& list, const ShadowCascades& c
                               : commands.Draw({mesh.vertexCount, 1u, 0u, 0u}));
                 if (!ok)
                     break;
-                ++diag.shadowPassDrawCalls;
+                ++drawCalls;
             }
             (void)commands.EndRenderPass();
             if (!ok)
                 return;
         }
+        recorded = true;
     });
 
     bool submitted = false;
@@ -507,7 +511,28 @@ bool RenderShadowGraph(Impl& impl, const DrawList& list, const ShadowCascades& c
     }
     // The pass reads this function's locals; nothing may run it later.
     graph.Clear();
-    if (!submitted)
+    return submitted && recorded;
+}
+
+bool RenderShadowGraph(Impl& impl, const DrawList& list, const ShadowCascades& cascades)
+{
+    SAGA_PROFILE_BLOCK("Render::ShadowPass");
+    if (!impl.shadow.texture.IsValid() || cascades.count == 0u ||
+        cascades.count > impl.shadow.cascades)
+        return false;
+
+    std::vector<ShadowView> views(cascades.count);
+    for (std::uint32_t cascade = 0; cascade < cascades.count; ++cascade)
+        views[cascade] = {cascades.viewProj[cascade], cascade};
+    auto& diag = impl.currentFrameDiagnostics;
+    if (!DrawShadowViews(impl,
+                         list,
+                         impl.shadow.texture,
+                         impl.shadow.width,
+                         views,
+                         false,
+                         "Shadow",
+                         diag.shadowPassDrawCalls))
     {
         LOG_CAT_ERROR(Render, "Submit: shadow graph was not submitted");
         return false;

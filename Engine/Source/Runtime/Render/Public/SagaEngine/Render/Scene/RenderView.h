@@ -57,7 +57,9 @@ enum class LocalLightType : std::uint8_t
 };
 
 /// Point or spot light. Spot lights shine along `direction`; the cone
-/// fades from `innerConeCos` (full) to `outerConeCos` (zero).
+/// fades from `innerConeCos` (full) to `outerConeCos` (zero). A light that
+/// casts shadows takes one layer of the local shadow map as a spot light
+/// and six as a point light, while the view's shadows are on.
 struct LocalLightData
 {
     LocalLightType           type = LocalLightType::Point;
@@ -68,6 +70,7 @@ struct LocalLightData
     float range        = 10.0f;
     float innerConeCos = 0.9f;
     float outerConeCos = 0.8f;
+    bool castsShadows = false;
 };
 
 /// Per-view upper bound. Extra lights are dropped, nearest to the camera kept.

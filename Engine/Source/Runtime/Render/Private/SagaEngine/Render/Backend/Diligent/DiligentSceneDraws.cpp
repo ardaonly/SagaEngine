@@ -42,7 +42,8 @@ constexpr std::size_t kContactShadowInput = 10u;
 constexpr std::size_t kVolumetricFogInput = 11u;
 constexpr std::size_t kLocalLightDataInput = 12u;
 constexpr std::size_t kLocalLightClusterInput = 13u;
-static_assert(kLocalLightClusterInput + 1u == kSceneTextureCount);
+constexpr std::size_t kLocalShadowInput = 14u;
+static_assert(kLocalShadowInput + 1u == kSceneTextureCount);
 
 [[nodiscard]] constexpr bool ReadWithoutSampler(std::size_t input) noexcept
 {
@@ -60,9 +61,9 @@ constexpr std::uint32_t kSkyFogSamplerSlot = 2u;
 }
 
 // Last frame's bones follow the textures; the skinned motion vertex shader
-// reads them as SagaConstants31.
+// reads them as SagaConstants33.
 constexpr std::uint32_t kPrevBonesSlot = TextureSlot(kSceneTextureCount);
-static_assert(kPrevBonesSlot == 31u);
+static_assert(kPrevBonesSlot == 33u);
 
 /// Which of SceneDrawResources::layouts, and of a material's sets, a draw
 /// uses.
@@ -182,7 +183,8 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
 {
     if (input < kMaterialTextureCount)
         return draws.materialSampler;
-    return input == kShadowInput ? draws.shadowSampler : draws.environmentSampler;
+    return input == kShadowInput || input == kLocalShadowInput ? draws.shadowSampler
+                                                               : draws.environmentSampler;
 }
 
 [[nodiscard]] Gfx::BindingSetHandle MakeMaterialSet(Impl& impl,
@@ -245,6 +247,9 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     inputs[kVolumetricFogInput] = VolumetricFogInput(impl);
     inputs[kLocalLightDataInput] = LocalLightDataInput(impl);
     inputs[kLocalLightClusterInput] = LocalLightClusterInput(impl);
+    const auto localShadows = LocalShadowInput(impl);
+    inputs[kLocalShadowInput] = localShadows.IsValid() ? localShadows
+                                                       : impl.sceneDraws.shadowFallback;
     return std::all_of(inputs.begin() + kShadowInput,
                        inputs.end(),
                        [](const Gfx::TextureHandle& t) { return t.IsValid(); });
@@ -460,10 +465,13 @@ GpuObjectConstants SceneObjectConstants(const DrawRecord& record, bool sampleSha
                          mat.emissive.z * emissiveScale,
                          0.0f);
     object.material = F4(mat.metallic, mat.roughness, mat.normalScale, mat.alphaCutoff);
+    const std::uint32_t bits = TextureBits(mat) | (IsLit(mat.shadingModel) && mat.receivesShadows
+                                                       ? kObjectReceivesLocalShadows
+                                                       : 0u);
     object.flags = F4(ShadingModelId(mat.shadingModel),
                       sampleShadows ? 1.0f : 0.0f,
                       static_cast<float>(mat.renderQueue),
-                      static_cast<float>(TextureBits(mat)));
+                      static_cast<float>(bits));
     return object;
 }
 
@@ -795,7 +803,8 @@ void RecordSky(Impl& impl,
 bool PrepareSceneDraws(Impl& impl)
 {
     return impl.graphics && impl.sceneDraws.layouts[0].IsValid() &&
-           (impl.shadow.texture.IsValid() || EnsureShadowFallbackCleared(impl));
+           ((impl.shadow.texture.IsValid() && LocalShadowInput(impl).IsValid()) ||
+            EnsureShadowFallbackCleared(impl));
 }
 
 bool RenderSceneGraph(Impl& impl,

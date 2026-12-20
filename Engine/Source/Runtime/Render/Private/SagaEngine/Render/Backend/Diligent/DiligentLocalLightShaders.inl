@@ -16,11 +16,22 @@ cbuffer SagaConstants0
     float4x4 g_View;    // world to view
     float4x4 g_InvProj; // clip to view
     float4   g_Grid;    // x tiles across, y tiles down, z slices, w lights
-    float4   g_Depth;   // x near plane, y far end of the slices (the last one reaches on)
+    float4   g_Depth;   // x near plane, y far end of the slices (the last one reaches on), z shadow layers
     float4   g_Lights[SAGA_LIGHT_TEXELS];
 };
 
-RWTexture2D<float4> SagaStorage1; // three texels a light
+// Each light's shadow (first layer or -1, sides, texel size per metre away,
+// one over the map's size), and each layer's light view-projection as four
+// columns.
+cbuffer SagaConstants3
+{
+    float4 g_Shadows[SAGA_MAX_LIGHTS];
+    float4 g_ShadowMatrices[SAGA_MAX_SHADOW_LAYERS * 4];
+};
+
+// Three texels a light, then a texel for each light's shadow, then four
+// for each layer of the local shadow map.
+RWTexture2D<float4> SagaStorage1;
 RWTexture3D<uint>   SagaStorage2; // four words a cluster, one after another in depth
 
 float SliceStart(uint slice)
@@ -35,6 +46,10 @@ void main(uint3 id : SV_DispatchThreadID)
     const uint lights = (uint)g_Grid.w;
     if (index < lights * 3u)
         SagaStorage1[uint2(index, 0)] = g_Lights[index];
+    if (index < lights)
+        SagaStorage1[uint2(SAGA_SHADOW_TEXEL + index, 0)] = g_Shadows[index];
+    if (index < (uint)g_Depth.z * 4u)
+        SagaStorage1[uint2(SAGA_MATRIX_TEXEL + index, 0)] = g_ShadowMatrices[index];
 
     const uint across = (uint)g_Grid.x;
     const uint down = (uint)g_Grid.y;

@@ -68,6 +68,9 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_GE(higher.volumetricFog.width, lower.volumetricFog.width);
         EXPECT_GE(higher.volumetricFog.height, lower.volumetricFog.height);
         EXPECT_GE(higher.volumetricFog.slices, lower.volumetricFog.slices);
+        EXPECT_GE(higher.localShadows.enabled, lower.localShadows.enabled);
+        EXPECT_GE(higher.localShadows.resolution, lower.localShadows.resolution);
+        EXPECT_GE(higher.localShadows.layers, lower.localShadows.layers);
     }
 }
 
@@ -499,6 +502,54 @@ TEST(RenderQualitySettings, VolumetricFogCellsAreClampedAndNamed)
     adjustments = Quality::kRenderQualityUnchanged;
     (void)Quality::ClampRenderQualitySettings(Quality::RenderQualitySettings{}, {}, adjustments);
     EXPECT_EQ(adjustments, Quality::kRenderQualityUnchanged);
+}
+
+TEST(RenderQualitySettings, LocalShadowsAreOffOnLowAndHoldMoreLightsWithThePreset)
+{
+    const auto low = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    const auto medium = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    EXPECT_FALSE(low.localShadows.enabled);
+    EXPECT_TRUE(medium.localShadows.enabled);
+    EXPECT_EQ(medium.localShadows.resolution, 512u);
+    EXPECT_EQ(medium.localShadows.layers, 12u);
+    EXPECT_EQ(high.localShadows.resolution, 1024u);
+    EXPECT_EQ(high.localShadows.layers, 24u);
+    EXPECT_EQ(ultra.localShadows.resolution, 1024u);
+    EXPECT_EQ(ultra.localShadows.layers, Quality::kMaxLocalShadowLayers);
+    EXPECT_EQ(Quality::RenderQualitySettings{}.localShadows.layers, high.localShadows.layers);
+}
+
+TEST(RenderQualitySettings, LocalShadowsAreClampedToTheirRangeAndBudget)
+{
+    Quality::RenderQualitySettings settings{};
+    settings.localShadows.resolution = 64u;
+    settings.localShadows.layers = 100u;
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    auto local = Quality::ClampRenderQualitySettings(settings, {}, adjustments).localShadows;
+    EXPECT_EQ(local.resolution, Quality::kMinLocalShadowResolution);
+    EXPECT_EQ(local.layers, Quality::kMaxLocalShadowLayers);
+    EXPECT_EQ(adjustments, Quality::kLocalShadowClamped);
+
+    // 36 layers of 2048 would take 576 MB: the side shrinks to fit.
+    settings.localShadows.resolution = Quality::kMaxLocalShadowResolution;
+    adjustments = Quality::kRenderQualityUnchanged;
+    local = Quality::ClampRenderQualitySettings(settings, {}, adjustments).localShadows;
+    EXPECT_EQ(adjustments, Quality::kLocalShadowClamped);
+    EXPECT_LE(std::uint64_t{local.resolution} * local.resolution * 4u * local.layers,
+              Quality::kMaxLocalShadowMapBytes);
+    EXPECT_GT(local.resolution, 1024u);
+
+    // A device that holds no texture that large.
+    settings.localShadows.resolution = 1024u;
+    settings.localShadows.layers = 6u;
+    Quality::RenderQualityLimits limits{};
+    limits.maxTexture2DSize = 512u;
+    adjustments = Quality::kRenderQualityUnchanged;
+    local = Quality::ClampRenderQualitySettings(settings, limits, adjustments).localShadows;
+    EXPECT_EQ(local.resolution, 512u);
+    EXPECT_NE(adjustments & Quality::kLocalShadowClamped, 0u);
 }
 
 TEST(RenderQualitySettings, NullBackendReportsWhatItWasGiven)

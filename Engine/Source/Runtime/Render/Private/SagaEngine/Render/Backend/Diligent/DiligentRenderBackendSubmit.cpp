@@ -170,6 +170,10 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     // The local lights go into their texture and the camera's clusters
     // first, since the probe's faces read them too.
     PrepareLocalLights(impl, lighting, camera.position);
+    // Their shadows are drawn before the lights' texture is filled, so a
+    // light whose layers could not be drawn goes in without them.
+    PrepareLocalShadows(impl, lighting, quality.localShadows, camera.viewProj, camera.position);
+    RenderLocalShadowGraph(impl, list);
     GpuFloat4 clusterGrid{};
     GpuFloat4 clusterDepth{};
     RenderLocalLightGraph(impl,

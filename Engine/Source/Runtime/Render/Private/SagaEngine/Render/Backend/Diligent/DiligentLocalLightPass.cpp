@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,16 @@ namespace
 constexpr std::uint32_t kConstantsSlot = 0u;
 constexpr std::uint32_t kDataSlot = 1u;
 constexpr std::uint32_t kClustersSlot = 2u;
+constexpr std::uint32_t kShadowConstantsSlot = 3u;
+
+/// Where the draws find each part in the lights' texture: three texels a
+/// light, then a texel for each light's shadow, then four for each layer of
+/// the local shadow map.
+constexpr std::uint32_t kShadowTexel = 3u * kSceneMaxLocalLights;
+constexpr std::uint32_t kMatrixTexel = kShadowTexel + kSceneMaxLocalLights;
+constexpr std::uint32_t kDataTexels = kMatrixTexel + 4u * kSceneMaxLocalShadowLayers;
+static_assert(kShadowTexel == 384u && kMatrixTexel == 512u,
+              "the scene shaders read the shadows and their matrices there");
 
 /// The grid: tiles across and down the screen, slices along the view
 /// depth, and where the slices end; the last one reaches on without end.
@@ -46,6 +57,14 @@ struct ClusterConstants
     std::array<GpuFloat4, 3u * kSceneMaxLocalLights> lights{};
 };
 static_assert(sizeof(ClusterConstants) <= Gfx::kMaxGraphicsInlineConstantBytes);
+
+/// Mirrors cbuffer SagaConstants3 of the cluster shader.
+struct ShadowConstants
+{
+    std::array<GpuFloat4, kSceneMaxLocalLights> shadows{};
+    std::array<GpuFloat4, 4u * kSceneMaxLocalShadowLayers> matrices{};
+};
+static_assert(sizeof(ShadowConstants) <= Gfx::kMaxGraphicsInlineConstantBytes);
 
 void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
 {
@@ -109,7 +128,12 @@ bool CreateLocalLightResources(DiligentBackendState& impl)
     shader.sourceIdentity = "SagaEngine/Render/LocalLightClusters.cs";
     shader.stage = Gfx::ShaderStage::Compute;
     shader.source = "#define SAGA_LIGHT_TEXELS " + std::to_string(3u * kSceneMaxLocalLights) +
-                    "\n" + LocalLightShaders::kClusterCS;
+                    "\n#define SAGA_SHADOW_TEXEL " + std::to_string(kShadowTexel) +
+                    "\n#define SAGA_MATRIX_TEXEL " + std::to_string(kMatrixTexel) +
+                    "\n#define SAGA_MAX_LIGHTS " + std::to_string(kSceneMaxLocalLights) +
+                    "\n#define SAGA_MAX_SHADOW_LAYERS " +
+                    std::to_string(kSceneMaxLocalShadowLayers) + "\n" +
+                    LocalLightShaders::kClusterCS;
     lights.shader = gfx.CreateShader(shader);
 
     Gfx::GraphicsBindingLayoutDesc layout{};
@@ -118,6 +142,8 @@ bool CreateLocalLightResources(DiligentBackendState& impl)
         Slot(kConstantsSlot, Gfx::GraphicsBindingType::InlineConstants, sizeof(ClusterConstants)));
     layout.slots.push_back(Slot(kDataSlot, Gfx::GraphicsBindingType::StorageTexture));
     layout.slots.push_back(Slot(kClustersSlot, Gfx::GraphicsBindingType::StorageTexture));
+    layout.slots.push_back(Slot(
+        kShadowConstantsSlot, Gfx::GraphicsBindingType::InlineConstants, sizeof(ShadowConstants)));
     lights.layout = gfx.CreateBindingLayout(layout);
     if (lights.shader.IsValid() && lights.layout.IsValid())
         lights.pipeline = gfx.CreatePipeline(
@@ -125,7 +151,7 @@ bool CreateLocalLightResources(DiligentBackendState& impl)
 
     Gfx::TextureDesc data{};
     data.debugName = "LocalLightData";
-    data.width = 3u * kSceneMaxLocalLights;
+    data.width = kDataTexels;
     data.height = 1u;
     data.format = Gfx::ResourceFormat::Rgba32Float;
     data.usage = Gfx::TextureUsageFlags::Storage | Gfx::TextureUsageFlags::Sampled;
@@ -165,6 +191,8 @@ void PrepareLocalLights(DiligentBackendState& impl,
     auto& out = impl.localLights;
     auto& diag = impl.currentFrameDiagnostics;
     out.count = 0;
+    out.shadowLayers = 0;
+    std::fill(out.shadows.begin(), out.shadows.end(), GpuFloat4{-1.0f, 0.0f, 0.0f, 0.0f});
     const auto& lights = lighting.localLights;
     std::vector<std::uint32_t> order;
     order.reserve(lights.size());
@@ -207,6 +235,7 @@ void PrepareLocalLights(DiligentBackendState& impl,
         out.packed[3u * slot + 1u] = F4(light.color * light.intensity,
                                         spot ? std::clamp(light.outerConeCos, -1.0f, 1.0f) : -2.0f);
         out.packed[3u * slot + 2u] = F4(dir, std::clamp(light.innerConeCos, -1.0f, 1.0f));
+        out.sources[slot] = order[slot];
     }
     out.count = static_cast<std::uint32_t>(order.size());
     diag.localLightsUploaded += out.count;
@@ -239,10 +268,14 @@ void RenderLocalLightGraph(DiligentBackendState& impl,
                       static_cast<float>(kTilesDown),
                       static_cast<float>(kSlices),
                       static_cast<float>(lights.count)};
-    constants.depth = {clustered ? nearPlane : 1.0f, kSlicesEnd, 0.0f, 0.0f};
+    constants.depth = {
+        clustered ? nearPlane : 1.0f, kSlicesEnd, static_cast<float>(lights.shadowLayers), 0.0f};
     std::copy(lights.packed.begin(),
               lights.packed.begin() + 3u * lights.count,
               constants.lights.begin());
+    auto shadows = std::make_unique<ShadowConstants>();
+    shadows->shadows = lights.shadows;
+    shadows->matrices = lights.shadowMatrices;
 
     auto& graph = impl.frameGraph;
     graph.Clear();
@@ -252,14 +285,16 @@ void RenderLocalLightGraph(DiligentBackendState& impl,
     graph.AddPass("LocalLights",
                   {},
                   {{data, RG::RGAccess::Write}, {clusters, RG::RGAccess::Write}},
-                  [&lights, &ran, &constants](RG::RGPassContext& context) {
+                  [&lights, &ran, &constants, &shadows](RG::RGPassContext& context) {
                       auto& commands = context.Commands();
                       if (!commands.BeginComputePass())
                           return;
                       constexpr std::uint32_t kThreads = kTilesAcross * kTilesDown * kSlices;
+                      static_assert(kThreads >= kDataTexels, "a thread for each texel");
                       const bool ok = commands.SetPipeline(lights.pipeline) &&
                                       commands.SetBindingSet(lights.inputs) &&
                                       commands.SetConstants(kConstantsSlot, constants) &&
+                                      commands.SetConstants(kShadowConstantsSlot, *shadows) &&
                                       commands.Dispatch((kThreads + 63u) / 64u, 1u, 1u);
                       ran = commands.EndComputePass() && ok;
                   });

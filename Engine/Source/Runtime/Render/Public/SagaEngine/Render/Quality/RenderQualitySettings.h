@@ -44,6 +44,16 @@ struct ShadowQuality
     std::uint32_t cascades = 3;      ///< Slices of the view, 1 to 4.
 };
 
+/// Shadows of the local lights that cast them. Each spot light takes one
+/// layer of the map and each point light six, one a side; the lights
+/// nearest the camera that the view can see get layers first.
+struct LocalShadowQuality
+{
+    bool enabled = true;
+    std::uint32_t resolution = 1024; ///< Square size of each layer in texels.
+    std::uint32_t layers = 24;       ///< Layers of the map, 6 to 36.
+};
+
 /// Internal scene resolution relative to the output. Values below 1 draw
 /// the scene into a smaller target and upscale it during tone mapping.
 struct ResolutionQuality
@@ -161,6 +171,7 @@ struct RenderQualitySettings
 {
     RenderQualityPreset preset = RenderQualityPreset::High;
     ShadowQuality shadows{};
+    LocalShadowQuality localShadows{};
     ResolutionQuality resolution{};
     AntiAliasingQuality antiAliasing{};
     ReflectionQuality reflections{};
@@ -183,6 +194,13 @@ inline constexpr std::uint32_t kMaxShadowCascades = 4;
 /// map, or four 4096 ones. Each texel is a 32-bit depth.
 inline constexpr std::uint64_t kMaxShadowMapBytes = 256ull * 1024ull * 1024ull;
 inline constexpr std::uint64_t kShadowMapBytesPerTexel = 4ull;
+inline constexpr std::uint32_t kMinLocalShadowResolution = 256;
+inline constexpr std::uint32_t kMaxLocalShadowResolution = 2048;
+/// One point light's six sides, up to six point lights.
+inline constexpr std::uint32_t kMinLocalShadowLayers = 6;
+inline constexpr std::uint32_t kMaxLocalShadowLayers = 36;
+/// Most memory the local shadow map may take.
+inline constexpr std::uint64_t kMaxLocalShadowMapBytes = 256ull * 1024ull * 1024ull;
 inline constexpr float kMinRenderScale = 0.5f;
 inline constexpr float kMaxRenderScale = 1.0f;
 inline constexpr std::uint32_t kMinEnvironmentSize = 32;
@@ -216,6 +234,9 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.shadows.resolution = 1024;
         settings.shadows.maxDistance = 30.0f;
         settings.shadows.cascades = 2;
+        settings.localShadows.enabled = false;
+        settings.localShadows.resolution = 512;
+        settings.localShadows.layers = 6;
         settings.resolution.renderScale = 0.75f;
         settings.antiAliasing.mode = AntiAliasingMode::Off;
         settings.reflections.environmentSize = 64;
@@ -240,6 +261,8 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.shadows.resolution = 1024;
         settings.shadows.maxDistance = 30.0f;
         settings.shadows.cascades = 2;
+        settings.localShadows.resolution = 512;
+        settings.localShadows.layers = 12;
         settings.antiAliasing.mode = AntiAliasingMode::Smaa;
         settings.antiAliasing.smaa = SmaaPreset::Medium;
         settings.reflections.environmentSize = 128;
@@ -260,6 +283,7 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.shadows.maxDistance = 60.0f;
         settings.shadows.filterRadius = 2;
         settings.shadows.cascades = 4;
+        settings.localShadows.layers = 36;
         settings.antiAliasing.smaa = SmaaPreset::Ultra;
         settings.reflections.environmentSize = 512;
         settings.ambientOcclusion.level = AmbientOcclusionLevel::High;
@@ -321,6 +345,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kScreenSpaceReflectionClamped = 1u << 11,
     kContactShadowClamped = 1u << 12,
     kVolumetricFogClamped = 1u << 13,
+    kLocalShadowClamped = 1u << 14,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -334,11 +359,12 @@ struct RenderQualityReport
     std::uint32_t adjustments = kRenderQualityUnchanged;
 };
 
-/// Largest map side whose `cascades` layers fit kMaxShadowMapBytes.
-[[nodiscard]] constexpr std::uint32_t MaxShadowResolutionForCascades(std::uint32_t cascades) noexcept
+/// Largest square side whose `layers` layers fit `bytes` of 32-bit depth.
+[[nodiscard]] constexpr std::uint32_t MaxShadowSideForLayers(std::uint64_t bytes,
+                                                             std::uint32_t layers) noexcept
 {
-    const std::uint64_t texels =
-        kMaxShadowMapBytes / (kShadowMapBytesPerTexel * std::max<std::uint64_t>(cascades, 1u));
+    const std::uint64_t texels = bytes /
+                                 (kShadowMapBytesPerTexel * std::max<std::uint64_t>(layers, 1u));
     std::uint64_t side = 0;
     for (std::uint64_t step = std::uint64_t{1} << 31u; step != 0u; step >>= 1u)
     {
@@ -346,6 +372,13 @@ struct RenderQualityReport
             side += step;
     }
     return static_cast<std::uint32_t>(side);
+}
+
+/// Largest map side whose `cascades` layers fit kMaxShadowMapBytes.
+[[nodiscard]] constexpr std::uint32_t MaxShadowResolutionForCascades(
+    std::uint32_t cascades) noexcept
+{
+    return MaxShadowSideForLayers(kMaxShadowMapBytes, cascades);
 }
 
 /// Clamps every value into its hard range and the device limits.
@@ -397,6 +430,25 @@ struct RenderQualityReport
     {
         shadows.resolution = budgetResolution;
         adjustments |= kShadowMemoryBudgetClamped;
+    }
+
+    auto& local = out.localShadows;
+    const std::uint32_t localResolution = std::clamp(local.resolution,
+                                                     kMinLocalShadowResolution,
+                                                     kMaxLocalShadowResolution);
+    const std::uint32_t localLayers = std::clamp(local.layers,
+                                                 kMinLocalShadowLayers,
+                                                 kMaxLocalShadowLayers);
+    if (localResolution != local.resolution || localLayers != local.layers)
+        adjustments |= kLocalShadowClamped;
+    local.resolution = localResolution;
+    local.layers = localLayers;
+    const std::uint32_t localMax = std::min(
+        MaxShadowSideForLayers(kMaxLocalShadowMapBytes, local.layers), limits.maxTexture2DSize);
+    if (local.resolution > localMax)
+    {
+        local.resolution = std::max(localMax, kMinLocalShadowResolution);
+        adjustments |= kLocalShadowClamped;
     }
 
     auto& scale = out.resolution.renderScale;

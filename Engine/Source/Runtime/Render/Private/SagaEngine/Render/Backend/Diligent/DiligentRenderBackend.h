@@ -77,6 +77,16 @@ struct RenderFrameDiagnostics
     /// into the clusters of the view.
     std::uint32_t localLightPassExecuted = 0;
     std::uint32_t localLightClustersBuilt = 0;
+    /// Local lights whose shadows were drawn this frame, those that cast
+    /// shadows but found no layer left, the layers and caster draws of the
+    /// local shadow pass, the passes that ran, and the times the map was
+    /// made.
+    std::uint32_t localShadowLightsDrawn = 0;
+    std::uint32_t localShadowLightsDropped = 0;
+    std::uint32_t localShadowLayersDrawn = 0;
+    std::uint32_t localShadowDrawCalls = 0;
+    std::uint32_t localShadowPassExecuted = 0;
+    std::uint32_t localShadowMapCreations = 0;
     std::uint32_t skyPassExecuted       = 0;
     std::uint32_t toneMapPassExecuted   = 0;
     /// SMAA passes that ran after tone mapping this frame.

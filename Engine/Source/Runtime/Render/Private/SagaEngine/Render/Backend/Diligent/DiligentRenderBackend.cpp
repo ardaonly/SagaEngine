@@ -42,6 +42,8 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
 
     if (!report.applied.shadows.enabled)
         DestroyShadowMap(impl);
+    if (!report.applied.localShadows.enabled)
+        DestroyLocalShadowMap(impl);
     if (report.applied.antiAliasing.mode != Quality::AntiAliasingMode::Smaa)
         DestroySmaaResources(impl);
     if (report.applied.antiAliasing.mode != Quality::AntiAliasingMode::Taa)
@@ -179,6 +181,7 @@ void DiligentRenderBackend::Shutdown()
         DestroySceneDrawResources(*m_Impl);
         DestroyShadowPassResources(*m_Impl);
         DestroyShadowMap(*m_Impl);
+        DestroyLocalShadowMap(*m_Impl);
         for (auto& [id, mesh] : m_Impl->meshCache)
         {
             (void)id;

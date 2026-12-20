@@ -178,7 +178,7 @@ cbuffer SagaConstants2 // bones
     float4x4 g_BonePalette[SAGA_MAX_BONES];
 };
 #ifdef SAGA_MOTION_VECTORS
-cbuffer SagaConstants31 // last frame's bones
+cbuffer SagaConstants33 // last frame's bones
 {
     float4x4 g_PrevBonePalette[SAGA_MAX_BONES];
 };
@@ -360,6 +360,16 @@ Texture2D<float>       g_ContactShadow;
 #define g_LocalLightClusters SagaTexture29
 Texture2D<float4>      g_LocalLightData;
 Texture3D<uint>        g_LocalLightClusters;
+// After the lights, a texel for each light's shadow (first layer of the
+// local shadow map or -1, sides, texel size per metre away, one over the
+// map's size), then each layer's light view-projection as four columns
+// (DiligentLocalLightPass.cpp writes them there).
+#define SAGA_LIGHT_SHADOW_TEXEL 384
+#define SAGA_LIGHT_MATRIX_TEXEL 512
+#define g_LocalShadowMap         SagaTexture31
+#define g_LocalShadowMap_sampler SagaTexture31_sampler
+Texture2DArray         g_LocalShadowMap;
+SamplerComparisonState g_LocalShadowMap_sampler;
 
 // How much of the sky reaches the opaque surface at `pixel`.
 float AmbientVisibility(float2 pixel, float queue)
@@ -600,6 +610,64 @@ uint3 LocalLightCluster(float2 pixel, float3 worldPos)
     return uint3(clamp(tile, 0.0, g_ClusterGrid.xy - 1.0), clamp(slice, 0.0, g_ClusterGrid.z - 1.0));
 }
 
+// How much of local light `index` at `lightPos` reaches `worldPos` past
+// what its layers of the local shadow map saw, 1 for a light without them.
+// A point light's side is the largest axis of the way from the light.
+float LocalLightShadow(int index, float3 lightPos, float3 worldPos, float3 geomNormal,
+                       float3 toLight, float dist)
+{
+    float4 shadow = g_LocalLightData.Load(int3(SAGA_LIGHT_SHADOW_TEXEL + index, 0, 0));
+    if (shadow.x < -0.5)
+        return 1.0;
+    int layer = int(shadow.x + 0.5);
+    if (shadow.y > 1.5)
+    {
+        float3 away = worldPos - lightPos;
+        float3 size = abs(away);
+        if (size.x >= size.y && size.x >= size.z)
+            layer += away.x >= 0.0 ? 0 : 1;
+        else if (size.y >= size.z)
+            layer += away.y >= 0.0 ? 2 : 3;
+        else
+            layer += away.z >= 0.0 ? 4 : 5;
+    }
+
+    // One texel of the layer covers more of the receiver farther from the
+    // light: the lookup moves off the surface by about that much, most at
+    // grazing light, and towards the light.
+    float texelSize = dist * shadow.z;
+    float ndl = saturate(dot(geomNormal, toLight));
+    float3 lookupPos = worldPos + geomNormal * (texelSize * 1.5 * (1.0 - ndl)) + toLight * texelSize;
+
+    int column = SAGA_LIGHT_MATRIX_TEXEL + layer * 4;
+    float4 lightClip = g_LocalLightData.Load(int3(column, 0, 0)) * lookupPos.x +
+                       g_LocalLightData.Load(int3(column + 1, 0, 0)) * lookupPos.y +
+                       g_LocalLightData.Load(int3(column + 2, 0, 0)) * lookupPos.z +
+                       g_LocalLightData.Load(int3(column + 3, 0, 0));
+    if (lightClip.w <= 0.00001)
+        return 1.0;
+    float3 ndc = lightClip.xyz / lightClip.w;
+    float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0)
+        return 1.0;
+
+    // A 3x3 of bilinear comparisons, as for the sun at radius 1.
+    float visibility = 0.0;
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            float2 sampleUv = uv + float2(float(x), float(y)) * shadow.w;
+            visibility += g_LocalShadowMap.SampleCmpLevelZero(g_LocalShadowMap_sampler,
+                                                              float3(sampleUv, float(layer)),
+                                                              ndc.z);
+        }
+    }
+    return visibility / 9.0;
+}
+
 // GGX / Smith / Schlick. Light intensity follows the Lambert convention of
 // this renderer (intensity 1 on a white surface facing the light gives 1),
 // so the specular lobe is scaled by PI to match.
@@ -623,14 +691,23 @@ float3 SpecularGGX(float3 N, float3 V, float3 L, float3 F0, float roughness, out
     return (D * G * F) / max(4.0 * NdotV * NdotL, 0.0001) * SAGA_PI;
 }
 
-// What local light `index` adds to a surface.
-float3 LocalLightShading(int index, float3 worldPos, float3 N, float3 V, float3 F0,
-                         float roughness, float3 diffuseColor, bool pbr)
+// What local light `index` adds to a surface; with `shadowed`, past the
+// casters between them.
+float3 LocalLightShading(int index, float3 worldPos, float3 geomNormal, float3 N, float3 V,
+                         float3 F0, float roughness, float3 diffuseColor, bool pbr, bool shadowed)
 {
     float3 L;
     float3 radiance = LocalLightRadiance(index, worldPos, L) * saturate(dot(N, L));
     if (all(radiance <= 0.0))
         return 0.0;
+    if (shadowed)
+    {
+        float3 lightPos = g_LocalLightData.Load(int3(index * 3, 0, 0)).xyz;
+        radiance *= LocalLightShadow(index, lightPos, worldPos, geomNormal, L,
+                                     length(lightPos - worldPos));
+        if (all(radiance <= 0.0))
+            return 0.0;
+    }
     if (!pbr)
         return diffuseColor * radiance;
     float3 F;
@@ -791,6 +868,7 @@ float4 main(in ScenePSInput PSIn) : SV_Target
 
         // Only the lights of the pixel's cluster, when the clusters were
         // made for this view; otherwise every light.
+        bool localShadows = HasTexture(8u);
         if (g_ClusterGrid.w > 0.5)
         {
             uint3 cluster = LocalLightCluster(PSIn.Pos.xy, PSIn.WorldPos);
@@ -803,8 +881,8 @@ float4 main(in ScenePSInput PSIn) : SV_Target
                 {
                     uint bit = firstbitlow(bits);
                     bits &= bits - 1;
-                    color += LocalLightShading(int(word * 32 + bit), PSIn.WorldPos, N, V, F0,
-                                               roughness, diffuseColor, pbr);
+                    color += LocalLightShading(int(word * 32 + bit), PSIn.WorldPos, geomN, N, V,
+                                               F0, roughness, diffuseColor, pbr, localShadows);
                 }
             }
         }
@@ -812,7 +890,8 @@ float4 main(in ScenePSInput PSIn) : SV_Target
         {
             int lightCount = (int)g_LightCounts.x;
             for (int i = 0; i < lightCount; ++i)
-                color += LocalLightShading(i, PSIn.WorldPos, N, V, F0, roughness, diffuseColor, pbr);
+                color += LocalLightShading(i, PSIn.WorldPos, geomN, N, V, F0, roughness,
+                                           diffuseColor, pbr, localShadows);
         }
 
         color += emissive;

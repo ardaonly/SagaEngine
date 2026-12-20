@@ -25,6 +25,8 @@ inline constexpr std::uint32_t kSceneMaxLocalLights =
     static_cast<std::uint32_t>(Scene::kMaxLocalLightsPerView);
 inline constexpr std::uint32_t kSceneMaxBones = Scene::kMaxBonesPerDraw;
 inline constexpr std::uint32_t kSceneMaxShadowCascades = 4;
+/// Layers of the local shadow map: six point lights' six sides.
+inline constexpr std::uint32_t kSceneMaxLocalShadowLayers = 36;
 
 struct alignas(16) GpuFloat4
 {
@@ -86,6 +88,8 @@ inline constexpr float kShaderModelLitPBR     = 2.0f;
 inline constexpr std::uint32_t kObjectHasNormalMap   = 1u << 0;
 inline constexpr std::uint32_t kObjectHasMRAMap      = 1u << 1;
 inline constexpr std::uint32_t kObjectHasEmissiveMap = 1u << 2;
+/// Not a texture: the draw takes the shadows of the local lights.
+inline constexpr std::uint32_t kObjectReceivesLocalShadows = 1u << 3;
 
 struct GpuObjectConstants
 {

@@ -22,6 +22,7 @@ void DiligentRenderBackend::BeginFrame()
     m_Impl->currentFrameDiagnostics = {};
     m_Impl->shadowSubmitAcceptedThisFrame = false;
     m_Impl->temporalAA.usedThisFrame = false;
+    m_Impl->localShadows.drawnThisFrame = false;
     auto frame = m_Impl->runtime->BeginFrame(0u);
     if (!frame.token.IsValid())
     {

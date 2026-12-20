@@ -104,9 +104,10 @@ struct TextureHandleHash
 /// What the scene shaders read through a material's binding set, in slot
 /// order: the material's four textures, the shadow map, the four
 /// environment cubes, the ambient occlusion visibility, the contact shadow
-/// visibility and the volumetric fog's grid (DiligentSceneDraws.cpp names
-/// the slots).
-inline constexpr std::size_t kSceneTextureCount = 14u;
+/// visibility, the volumetric fog's grid, the local lights with their
+/// clusters and the local shadow map (DiligentSceneDraws.cpp names the
+/// slots).
+inline constexpr std::size_t kSceneTextureCount = 15u;
 using SceneTextureInputs = std::array<Gfx::TextureHandle, kSceneTextureCount>;
 
 /// A material's binding set for one vertex shader and the textures it was
@@ -415,6 +416,28 @@ struct LocalLightResources
     /// light), direction and the inner cone.
     std::uint32_t count = 0;
     std::array<GpuFloat4, 3u * kSceneMaxLocalLights> packed{};
+    /// Where each of them sits in the view's own list.
+    std::array<std::uint32_t, kSceneMaxLocalLights> sources{};
+    /// A texel for each light's shadow (first layer of the local shadow
+    /// map or -1, sides, texel size per metre away, one over the map's
+    /// size) and each layer's light view-projection as four columns.
+    std::array<GpuFloat4, kSceneMaxLocalLights> shadows{};
+    std::array<GpuFloat4, 4u * kSceneMaxLocalShadowLayers> shadowMatrices{};
+    std::uint32_t shadowLayers = 0;
+};
+
+/// The local shadow map, a Depth32Float 2D array on the graphics adapter:
+/// one layer for each spot light that casts shadows and six for each such
+/// point light. Only the first Submit of a frame draws it.
+struct LocalShadowResources
+{
+    Gfx::TextureHandle texture{};
+    std::uint32_t size = 0;
+    std::uint32_t layers = 0;
+    /// This frame's layers: the light's view-projection of each, as handed
+    /// out by PrepareLocalShadows.
+    std::array<::SagaEngine::Math::Mat4, kSceneMaxLocalShadowLayers> viewProj{};
+    bool drawnThisFrame = false;
 };
 
 /// Contact shadows: the compute shader that walks each pixel towards the
@@ -852,6 +875,7 @@ struct DiligentBackendState
     AmbientOcclusionResources ambientOcclusion{};
     ContactShadowResources contactShadows{};
     LocalLightResources localLights{};
+    LocalShadowResources localShadows{};
     VolumetricFogResources volumetricFog{};
     TemporalAAResources temporalAA{};
     EnvironmentResources environment{};
@@ -1132,6 +1156,16 @@ void RenderLocalLightGraph(DiligentBackendState& impl,
 
 /// Destroys every local light object on the graphics adapter.
 void DestroyLocalLightResources(DiligentBackendState& impl) noexcept;
+
+// ─── Local shadows (DiligentLocalShadowPass.cpp) ───────────────────────
+// PrepareLocalShadows and RenderLocalShadowGraph are declared in
+// DiligentScenePasses.h, next to the draw list they read.
+
+/// The local shadow map the draws sample, or invalid when there is none yet.
+[[nodiscard]] Gfx::TextureHandle LocalShadowInput(const DiligentBackendState& impl) noexcept;
+
+/// Destroys the local shadow map.
+void DestroyLocalShadowMap(DiligentBackendState& impl) noexcept;
 
 // ─── Render graph passes (DiligentTemporalAAPass.cpp) ──────────────────
 
