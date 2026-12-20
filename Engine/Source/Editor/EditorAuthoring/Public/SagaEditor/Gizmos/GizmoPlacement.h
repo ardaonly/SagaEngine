@@ -79,6 +79,12 @@ struct GizmoGroupPlacement
     std::size_t groundTriangle;
 };
 
+/// Test selected triangle surfaces against the other meshes, including touching
+/// edges and coplanar faces. A closed shell fully inside another without contact
+/// is clear. Invalid geometry or an inconclusive narrow phase returns nullopt.
+[[nodiscard]] std::optional<bool> SelectionTouchesMeshes(
+    std::span<const GizmoSelectionRoot> roots, std::span<const GizmoVertexSource> others);
+
 /// Translate all roots by the first contact of any selected mesh. Members
 /// without direct support also move. Selected meshes never support each other.
 [[nodiscard]] std::optional<GizmoGroupPlacement> DropSelectionToGround(

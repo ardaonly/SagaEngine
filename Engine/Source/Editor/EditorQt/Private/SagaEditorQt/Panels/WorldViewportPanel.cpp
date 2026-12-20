@@ -124,7 +124,7 @@ public:
     {
         setFocusPolicy(Qt::StrongFocus);
         setMouseTracking(true);
-        setStatusTip(tr("WASD move | Q/E down/up | Shift boost | Right drag look | 1/2/3 tools | L axes | P pivot | Insert edit pivot | F focus"));
+        setStatusTip(tr("WASD move | Q/E down/up | Shift boost | Right drag look | 1/2/3 tools | L axes | P pivot and placement | Ctrl snap | Insert edit pivot | F focus"));
         flightTimer.setTimerType(Qt::PreciseTimer);
         flightTimer.setInterval(16);
         QObject::connect(&flightTimer, &QTimer::timeout, this, [this] { TickFlight(); });
@@ -168,6 +168,13 @@ public:
             {
                 contentDiagnostic.clear();
                 diagnosticLabel->hide();
+                // A held feature ID belongs to the old mesh topology.
+                if (transformDrag && meshPreview)
+                {
+                    ClearGizmoDrag();
+                    QToolTip::showText(mapToGlobal(lastPosition.toPoint()),
+                        tr("Scene geometry changed. Start the snap again."), this);
+                }
                 contentRoot = completed.contentRoot;
                 RebuildScene();
             }
@@ -490,7 +497,7 @@ protected:
             else if (event->button() == Qt::LeftButton && observedScene && journal)
             {
                 if (paint->Surface() && (!host.Status().backendReady ||
-                    host.LoadedSceneId() != observedScene->SceneId() || !paintGeometryReady))
+                    host.LoadedSceneId() != observedScene->SceneId() || !snapGeometryReady))
                     QToolTip::showText(event->globalPosition().toPoint(), tr("Wait for the scene meshes."), this);
                 else if (!paint->Begin(*observedScene))
                     QToolTip::showText(event->globalPosition().toPoint(), paint->Message(), this);
@@ -715,6 +722,12 @@ protected:
             return;
         }
         if (paint) { QWidget::keyPressEvent(event); return; }
+        if (transformDrag && event->key() == Qt::Key_Control)
+        {
+            if (!event->isAutoRepeat()) { UpdateGizmoDrag(lastPosition, true); RequestFrame(); }
+            event->accept();
+            return;
+        }
         const auto key = event->key();
         if (key == Qt::Key_Escape && previousTool && !event->isAutoRepeat())
         {
@@ -839,6 +852,12 @@ protected:
 
     void keyReleaseEvent(QKeyEvent* event) override
     {
+        if (transformDrag && event->key() == Qt::Key_Control)
+        {
+            if (!event->isAutoRepeat()) { UpdateGizmoDrag(lastPosition, false); RequestFrame(); }
+            event->accept();
+            return;
+        }
         const auto direction = FlightKey(event->key());
         if (direction != FlyDirection::None && HasDirection(flightMask, direction))
         {
@@ -1084,6 +1103,8 @@ private:
         if (flat)
         {
             StopFlight();
+            if (placement.mode == MoveSnapMode::Surface || placement.mode == MoveSnapMode::AlignSurface)
+                placement.mode = MoveSnapMode::Increment;
             // Snapping keeps the pivot and distance, so a saved camera
             // place in a 2D scene comes back facing the plane.
             if (changed) camera.orthoHalfHeight = std::max(1.0f, camera.orbitRadius * 0.6f);
@@ -1104,11 +1125,11 @@ private:
     void RebuildScene()
     {
         if (paint && paint->Surface()) paint->CancelStroke();
-        paintGeometryReady = false;
+        snapGeometryReady = false;
         if (!observedScene || contentRoot.empty()) return;
         auto built = BuildEditorRenderSceneSnapshot(*observedScene);
         if (built.Succeeded())
-            paintGeometryReady = host.LoadScene(std::move(built.snapshot), contentRoot);
+            snapGeometryReady = host.LoadScene(std::move(built.snapshot), contentRoot);
         RequestFrame();
     }
 
@@ -1211,7 +1232,7 @@ private:
             TransformGizmo::ConfigFor(camera, frame->pivot, height),
             static_cast<float>(PhysicalWidth()), height,
             transformDrag ? gizmo.ActiveHandle() : hoveredHandle, frame->axes);
-        if (previousTool || selectionPivot.mode == SelectionPivotMode::Custom)
+        if (previousTool || meshPreview || selectionPivot.mode == SelectionPivotMode::Custom)
         {
             // Mark the pivot independently of the active tool and scene geometry.
             const auto at = WorldToScreen(camera, frame->pivot, static_cast<float>(PhysicalWidth()), height);
@@ -1219,7 +1240,7 @@ private:
             {
                 const auto x = (*at)[0], y = (*at)[1];
                 const float r = static_cast<float>(devicePixelRatioF()) * 6.f;
-                const auto color = previousTool ? 0xff42c4ffu : 0xfff0f0f0u;
+                const auto color = meshPreview ? 0xff70eb62u : (previousTool ? 0xff42c4ffu : 0xfff0f0f0u);
                 for (const float side : {-r, r})
                 {
                     lines.push_back({{x, y - r}, {x + side, y}, color, 2.f});
@@ -1268,20 +1289,34 @@ private:
 
     void UpdateGizmoDrag(const QPointF& position, bool snapping)
     {
-        TransformGizmoSnap snap;
+        auto snap = placement.snap;
         snap.enabled = snapping;
-        const auto ray = transformDrag->Frame().ToLocal(RayAt(position));
-        const auto delta = gizmo.UpdateDrag(ray, snap);
-        if (!delta || position == pressPosition) transformDrag->ResetPreview();
+        snap.featureRadiusPixels *= static_cast<float>(devicePixelRatioF());
+        const auto delta = transformDrag->DragDelta(gizmo, RayAt(position), camera,
+            static_cast<float>(PhysicalWidth()), static_cast<float>(PhysicalHeight()),
+            snap, placement.mode, [this](const ViewportRay& ray) -> std::optional<SelectionMeshHit>
+            {
+                if (!snapGeometryReady) return {};
+                return host.PickSnapTarget(ray, camera, *transformDrag);
+            }, &meshPreview);
+        if (!delta || position == pressPosition)
+        {
+            meshPreview = false;
+            transformDrag->ResetPreview();
+        }
         else if (previousTool) transformDrag->PreviewPivot(*delta);
         else if (!transformDrag->Preview(*delta))
+        {
+            meshPreview = false;
             QToolTip::showText(mapToGlobal(position.toPoint()),
                 tr("Cannot apply this transform to the whole selection. Try local axes or uniform scale."), this);
+        }
     }
 
     void ClearGizmoDrag()
     {
         if (!transformDrag) return;
+        meshPreview = false;
         host.ClearTransformPreview();
         transformDrag.reset();
         gizmo.EndDrag();
@@ -1494,9 +1529,9 @@ private:
         add(tr("Reset pivot\tShift+P"), [this] { ResetPivot(); });
     }
 
-    void AddPaintAction(QMenu* menu)
+    void AddPlacementActions(QMenu* menu, const QPoint& at)
     {
-        if (!selection || !observedScene) return;
+        if (!observedScene || !selection) return;
         const auto ids = std::make_shared<const std::vector<SelectableId>>(selection->GetAll());
         auto* action = menu->addAction(tr("Paint Objects...\tB"));
         action->setObjectName("saga.viewport.paint");
@@ -1505,6 +1540,17 @@ private:
         {
             if (selection && revision == layoutRevision && *ids == selection->GetAll()) StartPainting();
         });
+        PopulatePlacementMenu(menu, this, observedScene->Dimension() == SceneDimension::TwoD,
+            journal && !previousTool, placement,
+            [this, ids, revision = layoutRevision]
+            {
+                return !shuttingDown && !transformDrag && selection && observedScene &&
+                       revision == layoutRevision && *ids == selection->GetAll();
+            },
+            [this, at](PlacementCommand command)
+            {
+                ApplyLayout(GizmoLayoutAxis::Y, command, at);
+            });
     }
 
     void ShowPivotMenu(const QPoint& at)
@@ -1513,7 +1559,7 @@ private:
         auto* menu = new QMenu(this);
         QObject::connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
         PopulatePivotMenu(menu, at);
-        AddPaintAction(menu);
+        AddPlacementActions(menu, at);
         menu->popup(at);
     }
 
@@ -1543,35 +1589,42 @@ private:
             });
         menu->addSeparator();
         PopulatePivotMenu(menu->addMenu(tr("Pivot")), at);
-        AddPaintAction(menu);
+        AddPlacementActions(menu, at);
         menu->popup(at);
     }
 
     void ApplyLayout(GizmoLayoutAxis axis, LayoutOperation operation, const QPoint& at)
     {
+        const auto* command = std::get_if<PlacementCommand>(&operation);
+        const bool check = command && *command == PlacementCommand::CheckContact;
+        if (!observedScene || !selection || (!check && !journal) || transformDrag) return;
         auto& scene = *observedScene;
+        if (command && (scene.Dimension() == SceneDimension::TwoD || (!check && previousTool))) return;
         const auto layout = ResolveSceneLayoutSelection(scene, selection->GetAll());
-        const auto built = BuildEditorRenderSceneSnapshot(scene);
-        if (layout.roots.size() < 2 || !built.Succeeded() || contentRoot.empty() ||
-            !host.Status().backendReady || host.LoadedSceneId() != scene.SceneId())
+        if (layout.roots.empty() || (!command && layout.roots.size() < 2)) return;
+        if (!snapGeometryReady || contentRoot.empty() || !host.Status().backendReady ||
+            host.LoadedSceneId() != scene.SceneId())
         {
             QToolTip::showText(at, tr("Wait for the current scene to finish loading."), this);
             return;
         }
 
         std::vector<std::vector<GizmoVertexSource>> meshes(layout.roots.size());
+        std::vector<GizmoVertexSource> others;
         std::uint32_t token = 0;
-        for (const auto& source : built.snapshot.entities)
+        // RebuildScene binds this immutable snapshot on each scene revision.
+        for (const auto& source : host.LayoutEntities())
         {
             const auto owner = layout.rootByEntity.find(source.sceneEntityId);
-            if (owner == layout.rootByEntity.end()) continue;
+            if (!command && owner == layout.rootByEntity.end()) continue;
             const auto mesh = host.LayoutMesh(source, ++token);
             if (!mesh)
             {
-                QToolTip::showText(at, tr("A selected mesh is unavailable. Nothing moved."), this);
+                QToolTip::showText(at, tr("Mesh data is unavailable. Nothing moved."), this);
                 return;
             }
-            meshes[owner->second].push_back(*mesh);
+            if (owner == layout.rootByEntity.end()) others.push_back(*mesh);
+            else meshes[owner->second].push_back(*mesh);
         }
 
         std::vector<GizmoSelectionRoot> roots;
@@ -1590,7 +1643,23 @@ private:
                              *entity.transform, parent, meshes[i]});
         }
 
+        if (check)
+        {
+            const auto hit = SelectionTouchesMeshes(roots, others);
+            QToolTip::showText(at, !hit ? tr("Could not determine mesh surface contact.") :
+                *hit ? tr("A selected surface touches or crosses another mesh.") :
+                       tr("No surface contact with unselected meshes."), this);
+            return;
+        }
         SceneDocumentTransaction transaction(scene, *journal);
+        if (command)
+        {
+            if (transaction.DropToGround(roots, others, placement.dropLimit)) RequestFrame();
+            else QToolTip::showText(at,
+                tr("Nothing moved. Check for existing contact, intersections or missing ground within %1 units.")
+                    .arg(placement.dropLimit), this);
+            return;
+        }
         const auto* alignment = std::get_if<GizmoAlignment>(&operation);
         const bool changed = alignment ?
             transaction.AlignSelection(roots, axis, *alignment, roots.front().id) :
@@ -1697,8 +1766,10 @@ private:
     QTimer flightTimer;
     QElapsedTimer flightClock;
     FlyDirection flightMask = FlyDirection::None;
-    bool paintGeometryReady = false;
+    bool snapGeometryReady = false;
     std::unique_ptr<ObjectPaintTool> paint;
+    bool meshPreview = false;
+    ViewportPlacementSettings placement;
     bool localAxes = false;
     SelectionPivot selectionPivot;
     std::optional<GizmoMode> previousTool;

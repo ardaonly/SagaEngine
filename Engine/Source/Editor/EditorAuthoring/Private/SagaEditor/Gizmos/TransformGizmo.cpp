@@ -117,8 +117,8 @@ void TransformGizmo::SetMode(GizmoMode mode) noexcept
 
 GizmoMode TransformGizmo::GetMode() const noexcept { return m_mode; }
 
-GizmoHitConfig TransformGizmo::ConfigFor(const ViewportCamera& camera, const Vec3& origin,
-                                         float viewportHeight) noexcept
+float TransformGizmo::WorldUnitsPerPixel(const ViewportCamera& camera, const Vec3& origin,
+                                          float viewportHeight) noexcept
 {
     const float height = std::max(viewportHeight, 1.0f);
     float worldPerPixel = 2.0f * camera.orthoHalfHeight / height;
@@ -128,6 +128,13 @@ GizmoHitConfig TransformGizmo::ConfigFor(const ViewportCamera& camera, const Vec
                                      camera.nearPlane);
         worldPerPixel = 2.0f * depth * std::tan(camera.fovYRadians * 0.5f) / height;
     }
+    return worldPerPixel;
+}
+
+GizmoHitConfig TransformGizmo::ConfigFor(const ViewportCamera& camera, const Vec3& origin,
+                                         float viewportHeight) noexcept
+{
+    const float worldPerPixel = WorldUnitsPerPixel(camera, origin, viewportHeight);
     GizmoHitConfig config;
     config.axisLength = kHandlePixels * worldPerPixel;
     config.planeHalfExtent = 14.0f * worldPerPixel;

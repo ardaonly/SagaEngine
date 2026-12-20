@@ -3,6 +3,7 @@
 #pragma once
 
 #include "SagaEditor/Gizmos/TransformGizmo.h"
+#include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEditor/Viewport/ViewportCamera.h"
@@ -14,13 +15,12 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace SagaEditor
 {
-class SceneTransformSelection;
-
 enum class QtRenderHostState : std::uint8_t
 {
     Created,
@@ -92,6 +92,9 @@ public:
     /// Returns the number of affected mesh instances. Never retains the drag.
     std::size_t PreviewTransforms(const SceneTransformSelection& drag);
     void ClearTransformPreview() noexcept;
+    /// Read-only bind poses in the same order as the picking instances.
+    /// Borrow until the next LoadScene or teardown. Excludes drag previews.
+    [[nodiscard]] std::span<const EditorRenderEntitySnapshot> LayoutEntities() const noexcept;
     /// Borrow uploaded picking geometry for a synchronous layout operation.
     /// The spans expire on scene/resource replacement or host teardown.
     [[nodiscard]] std::optional<GizmoVertexSource> LayoutMesh(
@@ -103,6 +106,10 @@ public:
         const ViewportCamera& camera);
     [[nodiscard]] std::optional<EditorSurfaceHit> PickSurface(float pixelX, float pixelY,
                                                             const ViewportCamera& camera) const;
+    /// Skip all moving subtrees before picking the nearest remaining triangle.
+    /// The returned mesh view expires when scene resources change.
+    [[nodiscard]] std::optional<SelectionMeshHit> PickSnapTarget(
+        const ViewportRay& ray, const ViewportCamera& camera, const SceneTransformSelection& drag) const;
     [[nodiscard]] std::optional<std::string> Pick(float pixelX, float pixelY,
                                                    const ViewportCamera& camera) const;
     /// Scene-scoped handles survive a resource rebuild without matching another scene.

@@ -58,6 +58,10 @@ struct GizmoVertexSource
     SagaEngine::Math::AffineTransform world;
     std::uint32_t instance{};
 
+    /// Optional conservative bound of the immutable positions before instancing.
+    /// Leave empty when borrowing geometry without a verified asset bound.
+    std::optional<SagaEngine::Math::Aabb3> localBounds{};
+
     /// Only the three corners of this visible hit, in world units.
     [[nodiscard]] std::optional<std::array<GizmoSnapCandidate, 3>> Candidates(
         const MeshSurfaceHit& hit, float radius) const noexcept;
@@ -87,6 +91,9 @@ struct TransformGizmoSnap
     /// Extra capture distance as a fraction of the held radius, clamped
     /// to [0, 1]. Zero always selects the nearest in-range candidate.
     float hysteresis = 0.2f;
+
+    /// Vertex and edge capture radius in physical viewport pixels.
+    float featureRadiusPixels = 12.f;
 
     /// Use the total world delta since drag start, never the previous preview.
     /// Locked coordinates stay at start. An in-range target wins over the grid

@@ -182,8 +182,8 @@ std::optional<Vec3> TransformGizmoSnap::SnapTranslation(
     Vec3 start, Vec3 delta, std::array<bool, 3> movable,
     std::span<const GizmoSnapCandidate> candidates, std::optional<std::uint64_t>* activeId) const noexcept
 {
-    const auto previous = activeId ? *activeId : std::optional<std::uint64_t>{};
-    if (activeId) activeId->reset();
+    std::optional<std::uint64_t> previous;
+    if (activeId) previous.swap(*activeId);
     if (!start.IsFinite() || !delta.IsFinite()) return std::nullopt;
     delta = ConstrainDelta(delta, movable);
 

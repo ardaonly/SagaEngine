@@ -4,6 +4,7 @@
 
 #include "SagaEditor/Viewport/ViewportRay.h"
 
+#include "SagaEngine/Math/ConvexQuery.h"
 #include "SagaEngine/Math/SurfaceQueries.h"
 
 #include <cmath>
@@ -170,7 +171,8 @@ ClosestRayToSegment(const ViewportRay& ray,
 }
 
 ViewportPickMesh::ViewportPickMesh(std::vector<Vec3> positions, std::vector<std::uint32_t> indices)
-    : mesh_(std::move(positions), std::move(indices))
+    : mesh_(std::move(positions), std::move(indices)),
+      localBounds_(SagaEngine::Math::ConvexHull3{mesh_.Positions()}.Bounds())
 {
 }
 

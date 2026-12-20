@@ -272,6 +272,9 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     ASSERT_TRUE(host.LoadScene(single, contentRoot));
     const auto mesh = host.LayoutMesh(single.entities.front(), 1);
     ASSERT_TRUE(mesh);
+    ASSERT_TRUE(mesh->localBounds);
+    ASSERT_EQ(host.LayoutEntities().size(), 1u);
+    EXPECT_EQ(host.LayoutEntities().front().sceneEntityId, single.entities.front().sceneEntityId);
     SagaEditor::ViewportCamera camera;
     float best = 0;
     for (std::size_t i = 2; i < mesh->indices.size(); i += 3)
@@ -289,10 +292,29 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     const SagaEditor::SelectableId picked[]{handle(1)};
     auto drag = SagaEditor::SceneTransformSelection::Capture(scene, picked, false);
     ASSERT_TRUE(drag);
+    const auto ray = SagaEditor::ScreenToWorldRay(camera, 320, 180, 640, 360);
+    EXPECT_FALSE(host.PickSnapTarget(ray, camera, *drag));
+    auto layered = single;
+    auto behind = single.entities.front();
+    behind.sceneEntityId = "unselected-target";
+    behind.worldTransform.position += ray.direction * .5f;
+    layered.entities.push_back(behind);
+    ASSERT_TRUE(host.LoadScene(layered, contentRoot));
+    const auto front = host.PickSurface(320, 180, camera);
+    ASSERT_TRUE(front);
+    EXPECT_EQ(front->entityId, single.entities.front().sceneEntityId);
+    const auto target = host.PickSnapTarget(ray, camera, *drag);
+    ASSERT_TRUE(target);
+    EXPECT_EQ(target->source.instance, 1u);
+    EXPECT_NEAR(target->hit.distance, front->distance + .5f, 1.e-4f);
+    EXPECT_TRUE(target->source.SurfaceAt(ray, target->hit));
+    ASSERT_TRUE(host.LoadScene(single, contentRoot));
     SagaEditor::SceneTransformReadModel delta;
     delta.position[0] = 1000;
     ASSERT_TRUE(drag->Preview(delta));
     EXPECT_EQ(host.PreviewTransforms(*drag), 1u);
+    ASSERT_EQ(host.LayoutEntities().size(), 1u);
+    EXPECT_EQ(host.LayoutEntities().front().worldTransform, single.entities.front().worldTransform);
     EXPECT_FALSE(host.Pick(320, 180, camera));
     host.ClearTransformPreview();
     EXPECT_TRUE(host.Pick(320, 180, camera));
@@ -301,6 +323,7 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     EXPECT_EQ(host.PreviewTransforms(*drag), 1u);
     EXPECT_TRUE(host.Pick(320, 180, camera));
     ASSERT_TRUE(host.LoadScene(other, contentRoot));
+    EXPECT_FALSE(host.PickSnapTarget(ray, camera, *drag));
     EXPECT_EQ(host.PreviewTransforms(*drag), 0u);
     EXPECT_EQ(backend->nextMesh, 3u);
     EXPECT_EQ(backend->nextMaterial, 6u);

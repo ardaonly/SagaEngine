@@ -168,6 +168,35 @@ struct QtRenderHost::Impl
         return true;
     }
 
+    struct MeshPick
+    {
+        std::size_t index;
+        MeshSurfaceHit hit;
+    };
+
+    std::optional<MeshPick> TraceMesh(const ViewportRay& ray, const ViewportCamera& camera,
+                                      const SceneTransformSelection* exclude = nullptr) const
+    {
+        const float depthRate = ray.direction.Dot(camera.GetForward());
+        if (!(depthRate > 0)) return {};
+        const float minDistance = camera.nearPlane / depthRate;
+        float maxDistance = camera.farPlane / depthRate;
+        std::optional<MeshPick> nearest;
+        for (const auto& entity : entities)
+        {
+            const auto index = static_cast<std::size_t>(entity.renderId);
+            if (exclude && exclude->Affects(snapshot.entities[index].sceneEntityId)) continue;
+            const auto& mesh = pickMeshes.at(entity.mesh);
+            const auto hit = mesh.Intersect(ray, entity.world, minDistance, maxDistance);
+            if (hit && (!nearest || hit->distance < maxDistance))
+            {
+                maxDistance = hit->distance;
+                nearest = MeshPick{index, *hit};
+            }
+        }
+        return nearest;
+    }
+
     void BindEntities()
     {
         entities.clear();
@@ -422,6 +451,13 @@ std::size_t QtRenderHost::PreviewTransforms(const SceneTransformSelection& drag)
 const std::string& QtRenderHost::LoadedSceneId() const noexcept
 { return impl_->snapshot.sceneId; }
 
+std::span<const EditorRenderEntitySnapshot> QtRenderHost::LayoutEntities() const noexcept
+{
+    if (!impl_->status.backendReady || impl_->entities.size() != impl_->snapshot.entities.size())
+        return {};
+    return impl_->snapshot.entities;
+}
+
 std::optional<GizmoVertexSource> QtRenderHost::LayoutMesh(
     const EditorRenderEntitySnapshot& entity, std::uint32_t instance) const
 {
@@ -430,7 +466,7 @@ std::optional<GizmoVertexSource> QtRenderHost::LayoutMesh(
     const auto mesh = impl_->pickMeshes.find(handle->second);
     if (mesh == impl_->pickMeshes.end()) return std::nullopt;
     return GizmoVertexSource{mesh->second.Positions(), mesh->second.Indices(),
-                             entity.worldTransform, instance};
+                             entity.worldTransform, instance, mesh->second.LocalBounds()};
 }
 
 bool QtRenderHost::RequestFrame(const ViewportCamera& camera)
@@ -482,24 +518,24 @@ std::optional<EditorSurfaceHit> QtRenderHost::PickSurface(float x, float y,
     if (!impl_->surface.width || !impl_->surface.height) return {};
     const auto ray = ScreenToWorldRay(camera, x, y, static_cast<float>(impl_->surface.width),
                                       static_cast<float>(impl_->surface.height));
-    const float depthRate = ray.direction.Dot(camera.GetForward());
-    if (!(depthRate > 0)) return {};
-    const float minDistance = camera.nearPlane / depthRate;
-    float maxDistance = camera.farPlane / depthRate;
-    std::optional<EditorSurfaceHit> nearest;
-    for (const auto& entity : impl_->entities)
-    {
-        const auto& mesh = impl_->pickMeshes.at(entity.mesh);
-        const auto hit = mesh.Intersect(ray, entity.world, minDistance, maxDistance);
-        if (hit && (!nearest || hit->distance < maxDistance))
-        {
-            maxDistance = hit->distance;
-            const auto index = static_cast<std::size_t>(entity.renderId);
-            nearest = EditorSurfaceHit{impl_->snapshot.entities[index].sceneEntityId, hit->triangleIndex,
-                                       hit->distance, ray.PointAt(hit->distance), hit->weights};
-        }
-    }
-    return nearest;
+    const auto pick = impl_->TraceMesh(ray, camera);
+    if (!pick) return {};
+    const auto& hit = pick->hit;
+    return EditorSurfaceHit{impl_->snapshot.entities[pick->index].sceneEntityId, hit.triangleIndex,
+                            hit.distance, ray.PointAt(hit.distance), hit.weights};
+}
+
+std::optional<SelectionMeshHit> QtRenderHost::PickSnapTarget(
+    const ViewportRay& ray, const ViewportCamera& camera, const SceneTransformSelection& drag) const
+{
+    if (drag.SceneId() != LoadedSceneId() || !impl_->status.backendReady) return {};
+    const auto pick = impl_->TraceMesh(ray, camera, &drag);
+    if (!pick) return {};
+    auto source = LayoutMesh(impl_->snapshot.entities[pick->index],
+                             static_cast<std::uint32_t>(pick->index));
+    if (!source) return {};
+    source->world = impl_->entities[pick->index].world;
+    return SelectionMeshHit{*source, pick->hit};
 }
 
 std::optional<std::string> QtRenderHost::Pick(float x, float y, const ViewportCamera& camera) const

@@ -418,6 +418,191 @@ TEST_F(SceneLayoutTests, PivotEditRespectsLocalAxesAndTheScenePlane)
     EXPECT_TRUE(drag->Edits().empty());
 }
 
+TEST_F(SceneLayoutTests, VertexProbeUsesTheUnsnappedPivotAndTheOriginalLocalAxes)
+{
+    using namespace SagaEditor;
+    const SelectableId ids[]{roots[1].id};
+    auto local = *document.FindEntity("b")->transform;
+    local.rotation = {0, 0, 1, 0};
+    ASSERT_TRUE(transaction.SetTransform("b", local));
+    auto drag = SceneTransformSelection::Capture(document, ids, true);
+    ASSERT_TRUE(drag);
+    ViewportCamera camera;
+    camera.SnapToAxis(AxisSnap::Front);
+    camera.pivot = drag->Frame().pivot;
+    const auto config = TransformGizmo::ConfigFor(camera, camera.pivot, 600);
+    const float grab = config.axisLength * .7f;
+    const auto ray = [&](float dx) { return ViewportRay{{3.f - grab - dx, 0, 10}, {0, 0, -1}}; };
+    TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(drag->Frame().ToLocal(ray(0)), {}, {}, config));
+    ASSERT_EQ(gizmo.ActiveHandle(), GizmoHandle::AxisX);
+    const Vec3 corners[] = {{2.625f, 0, 0}, {4, -1, 0}, {4, 1, 0}};
+    const std::uint32_t indices[] = {0, 1, 2};
+    int queries = 0;
+    const auto pick = [&](const ViewportRay& probe) -> std::optional<SelectionMeshHit>
+    {
+        EXPECT_NEAR(probe.origin.x, 2.7f, 1.e-4f);
+        if (++queries > 1) return {};
+        return SelectionMeshHit{{corners, indices, {}, 9}, {0, probe.origin.z, {1, 0, 0}}};
+    };
+    TransformGizmoSnap snap;
+    bool snapped = false;
+    const auto update = [&]
+    {
+        return drag->DragDelta(gizmo, ray(.3f), camera, 800, 600,
+                               snap, MoveSnapMode::Vertex, pick, &snapped);
+    };
+    const auto unsnapped = update();
+    ASSERT_TRUE(unsnapped);
+    EXPECT_EQ(queries, 0);
+    EXPECT_NEAR(unsnapped->position[0], .3, 1.e-5);
+    snap.enabled = true;
+    const auto hit = update();
+    ASSERT_TRUE(hit && snapped && gizmo.ActiveSnapId());
+    ASSERT_TRUE(drag->Preview(*hit));
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 2.625f);
+    const auto miss = update();
+    ASSERT_TRUE(miss);
+    EXPECT_NEAR(miss->position[0], .3, 1.e-5);
+    EXPECT_FALSE(gizmo.ActiveSnapId());
+    EXPECT_FALSE(snapped);
+    EXPECT_EQ(queries, 2);
+    ExpectX(document, 0, 3, 12);
+}
+
+TEST_F(SceneLayoutTests, SnapRadiusUsesTheViewportScaleAndClearsTheLatch)
+{
+    using namespace SagaEditor;
+    const SelectableId ids[]{roots[0].id};
+    auto drag = SceneTransformSelection::Capture(document, ids, false);
+    ASSERT_TRUE(drag);
+    ViewportCamera camera;
+    camera.SnapToAxis(AxisSnap::Front);
+    camera.orthoHalfHeight = 5.f;
+    const auto config = TransformGizmo::ConfigFor(camera, {}, 600);
+    const float x = config.axisLength * .7f;
+    TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag({{x, 0, 10}, {0, 0, -1}}, {}, {}, config));
+    const Vec3 corners[] = {{.6f, 0, 0}, {-1, -1, 0}, {-1, 1, 0}};
+    const std::uint32_t indices[] = {0, 1, 2};
+    TransformGizmoSnap snap;
+    snap.enabled = true;
+    int queries = 0;
+    const auto verify = [&](float radius, float height, bool expected)
+    {
+        snap.featureRadiusPixels = radius;
+        bool held = false;
+        const auto delta = drag->DragDelta(gizmo, {{x + .5f, 0, 10}, {0, 0, -1}}, camera,
+            height, height, snap, MoveSnapMode::Vertex, [&](const ViewportRay& ray)
+            {
+                ++queries;
+                return SelectionMeshHit{{corners, indices, {}, 3}, {0, ray.origin.z, {1, 0, 0}}};
+            }, &held);
+        ASSERT_TRUE(delta);
+        EXPECT_EQ(held, expected);
+        EXPECT_EQ(gizmo.ActiveSnapId().has_value(), expected);
+        EXPECT_NEAR(delta->position[0], expected ? .6 : .5, 1.e-5);
+    };
+    verify(8, 600, true);
+    verify(4, 600, false);
+    verify(8, 1200, false);
+    verify(16, 1200, true);
+    verify(0, 600, false);
+    verify(std::numeric_limits<float>::quiet_NaN(), 600, false);
+    EXPECT_EQ(queries, 4);
+}
+
+TEST_F(SceneLayoutTests, EdgeAndGridModesRespectCustomPivotAndConstrainedAxis)
+{
+    using namespace SagaEditor;
+    const SelectableId ids[]{roots[0].id, roots[1].id};
+    SelectionPivot pivot;
+    ASSERT_TRUE(pivot.SetWorldPoint(document, ResolveSceneLayoutSelection(document, ids), {1.25f, 0, 0}));
+    auto drag = SceneTransformSelection::Capture(document, ids, false, pivot);
+    ASSERT_TRUE(drag);
+    ViewportCamera camera;
+    camera.SnapToAxis(AxisSnap::Front);
+    camera.pivot = drag->Pivot();
+    const auto config = TransformGizmo::ConfigFor(camera, camera.pivot, 600);
+    const float x = camera.pivot.x + config.axisLength * .7f;
+    TransformGizmo gizmo;
+    ASSERT_TRUE(gizmo.BeginDrag(drag->Frame().ToLocal({{x, 0, 10}, {0, 0, -1}}), {}, {}, config));
+    const Vec3 corners[] = {{.6f, -.95f, 0}, {2.6f, 1.05f, 0}, {3, -2, 0}};
+    const std::uint32_t indices[] = {0, 1, 2};
+    TransformGizmoSnap snap;
+    snap.enabled = true;
+    int queries = 0;
+    const auto check = [&](MoveSnapMode mode, double expected)
+    {
+        const auto delta = drag->DragDelta(gizmo, {{x + .37f, 0, 10}, {0, 0, -1}}, camera, 800, 600,
+            snap, mode, [&](const ViewportRay& ray)
+            {
+                ++queries;
+                return SelectionMeshHit{{corners, indices, {}, 8}, {0, ray.origin.z, {0, 0, 0}}};
+            });
+        ASSERT_TRUE(delta);
+        EXPECT_NEAR(delta->position[0], expected, 1.e-5);
+        EXPECT_DOUBLE_EQ(delta->position[1], 0);
+        ASSERT_TRUE(drag->Preview(*delta));
+        ASSERT_EQ(drag->Edits().size(), 2u);
+        EXPECT_NEAR(drag->Edits()[1].transform.position[0] - drag->Edits()[0].transform.position[0],
+                    3., 1.e-5);
+    };
+    check(MoveSnapMode::Increment, .5);
+    check(MoveSnapMode::Grid, .25);
+    EXPECT_EQ(queries, 0);
+    check(MoveSnapMode::Edge, .335);
+    check(MoveSnapMode::Midpoint, .35);
+    EXPECT_EQ(queries, 2);
+    ExpectX(document, 0, 3, 12);
+}
+
+TEST_F(SceneLayoutTests, SurfaceUsesCursorAndRotatesTheGroupOnlyInThreeDimensions)
+{
+    using namespace SagaEditor;
+    const SelectableId ids[]{roots[0].id, roots[1].id};
+    const Vec3 corners[] = {{-5, -5, 2}, {10, -5, 2}, {3, 8, 2}};
+    const std::uint32_t indices[] = {0, 1, 2};
+    for (const bool flat : {false, true})
+    {
+        if (flat) { ASSERT_TRUE(transaction.SetDimension(SceneDimension::TwoD)); }
+        auto drag = SceneTransformSelection::Capture(document, ids, false);
+        ASSERT_TRUE(drag);
+        ViewportCamera camera;
+        camera.SnapToAxis(AxisSnap::Front);
+        camera.pivot = drag->Pivot();
+        const auto config = TransformGizmo::ConfigFor(camera, camera.pivot, 600);
+        const float x = camera.pivot.x + config.axisLength * .7f;
+        TransformGizmo gizmo;
+        ASSERT_TRUE(gizmo.BeginDrag(drag->Frame().ToLocal({{x, 0, 10}, {0, 0, -1}}), {}, {}, config));
+        TransformGizmoSnap snap;
+        snap.enabled = true;
+        int queries = 0;
+        for (const auto mode : {MoveSnapMode::Surface, MoveSnapMode::AlignSurface})
+        {
+            const auto delta = drag->DragDelta(gizmo, {{4, 1, 10}, {0, 0, -1}}, camera, 800, 600,
+                snap, mode, [&](const ViewportRay&)
+                {
+                    ++queries;
+                    return SelectionMeshHit{{corners, indices, {}, 4}, {0, 8, {0, 0, 0}}};
+                });
+            ASSERT_TRUE(delta);
+            ASSERT_TRUE(drag->Preview(*delta));
+            if (flat)
+            {
+                EXPECT_FLOAT_EQ(drag->Pivot().z, 0.f);
+                EXPECT_EQ(queries, 0);
+                continue;
+            }
+            EXPECT_EQ(drag->Pivot(), Vec3(4, 1, 2));
+            ASSERT_EQ(drag->Edits().size(), 2u);
+            const auto& q = drag->Edits().front().transform.rotation;
+            const SagaEngine::Math::Quat rotation{float(q[0]), float(q[1]), float(q[2]), float(q[3])};
+            EXPECT_NEAR(rotation.Rotate({0, 1, 0}).z, mode == MoveSnapMode::Surface ? 0.f : 1.f, 1.e-5f);
+        }
+    }
+}
+
 TEST_F(SceneLayoutTests, SnappedPivotDragLeavesTheSceneAndHistoryUntouched)
 {
     using namespace SagaEditor;
@@ -770,6 +955,38 @@ TEST_F(SceneLayoutTests, HundredRootsMoveTogetherAndUndoTogether)
     verify(2);
 }
 
+TEST_F(SceneLayoutTests, GroundDropPublishesOnceAndRejectsAStaleSelection)
+{
+    const GizmoVertexSource ground[] = {GroundAt(-5, 90)};
+    EXPECT_FALSE(transaction.DropToGround(roots, ground, 3.99f));
+    EXPECT_FALSE(journal.CanUndo());
+    ASSERT_TRUE(transaction.DropToGround(roots, ground, 4.f));
+    EXPECT_EQ(journal.GetUndoLabel(), "Drop to Ground");
+    for (const auto* id : {"a", "b", "c"})
+        EXPECT_DOUBLE_EQ(document.FindEntity(id)->transform->position[1], -4.0);
+    ExpectX(document, 0, 3, 12);
+    EXPECT_FALSE(transaction.DropToGround(roots, ground, 10.f));
+    journal.Undo();
+    EXPECT_FALSE(journal.CanUndo());
+    for (const auto* id : {"a", "b", "c"})
+        EXPECT_DOUBLE_EQ(document.FindEntity(id)->transform->position[1], 0.0);
+    journal.Redo();
+    EXPECT_DOUBLE_EQ(document.FindEntity("b")->transform->position[1], -4.0);
+}
+
+TEST_F(SceneLayoutTests, GroundDropRejectsRestingCrossedAndPlanarObjects)
+{
+    const GizmoVertexSource resting[] = {GroundAt(-1, 90)};
+    const GizmoVertexSource crossed[] = {GroundAt(-4, 91), GroundAt(0, 92)};
+    EXPECT_FALSE(transaction.DropToGround({roots, 1}, resting, 10.f));
+    EXPECT_FALSE(transaction.DropToGround({roots, 1}, crossed, 10.f));
+    EXPECT_FALSE(journal.CanUndo());
+    ASSERT_TRUE(transaction.SetDimension(SagaEditor::SceneDimension::TwoD));
+    EXPECT_FALSE(transaction.DropToGround({roots, 1}, {crossed, 1}, 10.f));
+    journal.Undo();
+    EXPECT_FALSE(journal.CanUndo());
+}
+
 TEST_F(SceneLayoutTests, AlignUndoRedoAndReopen)
 {
     ASSERT_TRUE(transaction.AlignSelection(roots, GizmoLayoutAxis::X,
@@ -1013,6 +1230,43 @@ TEST(TransformGizmoTests, InvalidSelectionRejectsEveryEdit)
     roots[1].local = SagaEditor::SceneTransformReadModel{};
     roots[1].meshes = {};
     EXPECT_FALSE(align());
+}
+
+TEST(GizmoPlacementTests, ContactUsesTriangleSurfacesAndSkipsTheMovingInstance)
+{
+    using SagaEditor::SelectionTouchesMeshes;
+    const Vec3 a[] = {{0,0,0}, {2,0,0}, {0,2,0}};
+    const Vec3 b[] = {{2,2,0}, {1,2,0}, {2,1,0}};
+    const Vec3 c[] = {{.5f,.5f,-1}, {.5f,.5f,1}, {.5f,1,0}};
+    const GizmoVertexSource moving{a, kDropTriangle, {}, 1};
+    const GizmoSelectionRoot roots[] = {LayoutRoot(moving, 0)};
+    const GizmoVertexSource others[] = {moving, {b, kDropTriangle, {}, 2}, {c, kDropTriangle, {}, 3}};
+    EXPECT_EQ(SelectionTouchesMeshes(roots, {others, 2}), false); // Overlapping boxes, disjoint faces.
+    EXPECT_EQ(SelectionTouchesMeshes(roots, others), true); // A vertical triangle cuts the face.
+    auto touching = others[1];
+    touching.world.position.x = -1;
+    EXPECT_EQ(SelectionTouchesMeshes(roots, {&touching, 1}), true);
+    const std::uint32_t bad[] = {0, 1, 9};
+    touching.indices = bad;
+    EXPECT_FALSE(SelectionTouchesMeshes(roots, {&touching, 1}).has_value());
+}
+
+TEST(GizmoPlacementTests, CachedBoundsFollowTheFullInstanceTransform)
+{
+    auto support = LayoutBox(8, 0);
+    support.world.xAxis = {-2, 0, 0};
+    support.world.yAxis = {-1, 1, 0};
+    support.world.position.x = 3.5f;
+    const auto moving = BoxAt(6);
+    const auto plain = DropToGround(LocalAt(6), {}, moving, {&support, 1}, 10.f);
+    ASSERT_TRUE(plain);
+    support.localBounds = SagaEngine::Math::Aabb3{{-1,-1,-1}, {1,1,1}};
+    const auto bounded = DropToGround(LocalAt(6), {}, moving, {&support, 1}, 10.f);
+    ASSERT_TRUE(bounded);
+    EXPECT_DOUBLE_EQ(bounded->distance, plain->distance);
+    EXPECT_EQ(bounded->groundTriangle, plain->groundTriangle);
+    support.world.position.y = 12;
+    EXPECT_FALSE(DropToGround(LocalAt(6), {}, moving, {&support, 1}, 10.f));
 }
 
 TEST(GizmoPlacementTests, IndexedDropKeepsWideFacesAndInclusiveContactsOnBothAxes)

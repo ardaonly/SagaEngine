@@ -174,6 +174,16 @@ bool SceneDocumentTransaction::DistributeSelection(std::span<const GizmoSelectio
     return edits && CommitLayout(journal_, document_, "Distribute Selection", roots, *edits);
 }
 
+bool SceneDocumentTransaction::DropToGround(std::span<const GizmoSelectionRoot> roots,
+                                              std::span<const GizmoVertexSource> ground,
+                                              float maxDistance)
+{
+    if (document_.Dimension() != SceneDimension::ThreeD) return false;
+    const auto placement = SagaEditor::DropSelectionToGround(roots, ground, maxDistance);
+    return placement && placement->distance > 0.0 &&
+           CommitLayout(journal_, document_, "Drop to Ground", roots, placement->edits);
+}
+
 std::optional<std::string> SceneDocumentTransaction::CreateEntity(
     std::string name, std::optional<std::string> parentEntityId, std::string componentsJson)
 {

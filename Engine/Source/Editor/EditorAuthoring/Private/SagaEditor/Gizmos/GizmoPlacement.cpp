@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Gizmos/GizmoPlacement.h"
+#include "SagaEngine/Math/ConvexQuery.h"
 #include "GizmoGeometry.h"
 
 #include <algorithm>
@@ -24,21 +25,49 @@ struct DropPoint
 
 struct DropBounds
 {
-    float minX, maxX, minZ, maxZ;
+    float minX, maxX, minZ, maxZ, minY, maxY;
 
     void Include(Vec3 p) noexcept
     {
         minX = (std::min)(minX, p.x);
         maxX = (std::max)(maxX, p.x);
+        minY = (std::min)(minY, p.y);
+        maxY = (std::max)(maxY, p.y);
         minZ = (std::min)(minZ, p.z);
         maxZ = (std::max)(maxZ, p.z);
     }
 
-    bool Overlaps(const DropBounds& b) const noexcept
+    // The interval covers the entire downward sweep, including initial
+    // crossings. A stationary query uses zero travel and no contact slop.
+    bool CanReach(const DropBounds& b, double travel, double slop) const noexcept
     {
-        return minX <= b.maxX && b.minX <= maxX && minZ <= b.maxZ && b.minZ <= maxZ;
+        return minX <= b.maxX && b.minX <= maxX && minZ <= b.maxZ && b.minZ <= maxZ &&
+               double(maxY) + slop >= b.minY && double(minY) - b.maxY <= travel + slop;
     }
 };
+
+// A local AABB remains conservative under the full affine transform, including
+// mirrored and sheared instances. Transform eight corners once per candidate.
+// Without a usable bound, keep the regular per-triangle validation path.
+bool OutsideSweep(const DropBounds& footprint, const GizmoVertexSource& source,
+                  double travel, double slop) noexcept
+{
+    if (!source.localBounds || source.indices.size() <= 9) return false;
+    const auto& box = *source.localBounds;
+    const Vec3 a = source.world.TransformPoint(box.min);
+    if (!a.IsFinite()) return false;
+    DropBounds bounds{a.x, a.x, a.z, a.z, a.y, a.y};
+    for (int mask = 1; mask < 8; ++mask)
+    {
+        const auto point = source.world.TransformPoint({
+            (mask & 1) ? box.max.x : box.min.x,
+            (mask & 2) ? box.max.y : box.min.y,
+            (mask & 4) ? box.max.z : box.min.z});
+        if (!point.IsFinite()) return false;
+        bounds.Include(point);
+    }
+    return !footprint.CanReach(bounds, travel, slop);
+}
 
 struct DropFace
 {
@@ -51,7 +80,7 @@ std::optional<DropFace> ReadDropFace(const GizmoVertexSource& source, std::size_
     const auto corners = WorldCorners(source, face);
     if (!corners) return std::nullopt;
     const auto a = (*corners)[0].position;
-    DropFace result{{a, (*corners)[1].position, (*corners)[2].position}, {a.x, a.x, a.z, a.z}};
+    DropFace result{{a, (*corners)[1].position, (*corners)[2].position}, {a.x, a.x, a.z, a.z, a.y, a.y}};
     result.bounds.Include(result.points[1]);
     result.bounds.Include(result.points[2]);
     return result;
@@ -99,6 +128,8 @@ struct DropPolygon
     }
 };
 
+constexpr double kDropSlop = 1.e-6;
+
 struct DropContact
 {
     double distance;
@@ -140,9 +171,9 @@ bool ConsiderDrop(const DropFace& moving, const DropFace& ground, double area,
             contact = {float(p.x), float(y), float(p.z)};
         }
     }
-    if (high < -1.e-6 || low > limit) return true;
-    if (low < -1.e-6 && high > 1.e-6) return false;
-    if (low < -1.e-6) return true; // touching the underside and moving away
+    if (high < -kDropSlop || low > limit) return true;
+    if (low < -kDropSlop && high > kDropSlop) return false;
+    if (low < -kDropSlop) return true; // touching the underside and moving away
     const double distance = (std::max)(0.0, low);
     if (!best || distance < best->distance ||
         (distance == best->distance && (instance < best->groundInstance ||
@@ -299,13 +330,18 @@ std::optional<GizmoSelectionEdits> DistributeSelection(
     return AxisEdits(roots, component, shifts);
 }
 
-std::optional<GizmoGroupPlacement> DropSelectionToGround(
-    std::span<const GizmoSelectionRoot> roots, std::span<const GizmoVertexSource> ground,
-    float maxDistance)
+namespace
 {
+// A visitor returns true to stop at a confirmed contact, false to continue,
+// or nullopt when the query cannot establish a safe answer.
+template<class Visitor>
+std::optional<bool> VisitPlacementPairs(LayoutRoots roots, std::span<const GizmoVertexSource> others,
+                                        double travel, bool drop, Visitor visit)
+{
+    const double slop = drop ? kDropSlop : 0.0;
     std::set<std::uint32_t> instances;
-    if (!std::isfinite(maxDistance) || maxDistance < 0.f || ground.empty() ||
-        !ValidateRoots(roots, instances)) return std::nullopt;
+    if (!ValidateRoots(roots, instances)) return std::nullopt;
+    if (others.empty()) return false;
 
     std::vector<DropFace> faces;
     std::size_t total = 0;
@@ -346,7 +382,7 @@ std::optional<GizmoGroupPlacement> DropSelectionToGround(
     if (faces.size() >= 64)
     {
         std::size_t queries = 0;
-        for (const auto& source : ground)
+        for (const auto& source : others)
         {
             if (instances.contains(source.instance)) continue;
             queries += source.indices.size() / 3;
@@ -368,32 +404,63 @@ std::optional<GizmoGroupPlacement> DropSelectionToGround(
         }
     }
 
-    std::optional<DropContact> best;
-    for (const auto& source : ground)
+    for (const auto& source : others)
     {
         if (instances.contains(source.instance)) continue;
-        if (source.indices.size() % 3 != 0) return std::nullopt;
+        if (source.indices.empty() || source.indices.size() % 3 != 0) return std::nullopt;
+        if (OutsideSweep(footprint, source, travel, slop)) continue;
         for (std::size_t i = 0; i < source.indices.size() / 3; ++i)
         {
             const auto target = ReadDropFace(source, i);
             if (!target) return std::nullopt;
-            if (!footprint.Overlaps(target->bounds)) continue;
+            if (!footprint.CanReach(target->bounds, travel, slop)) continue;
             const auto& g = target->points;
-            const double area = DropSide(g[0], g[1], {g[2].x, g[2].y, g[2].z});
-            if (area == 0.0) continue; // Vertical walls provide no support.
+            const double area = drop ? DropSide(g[0], g[1], {g[2].x, g[2].y, g[2].z}) : 0.0;
+            if (drop && area == 0.0) continue; // Only skip vertical walls when seeking support.
             const auto start = std::lower_bound(prefixMax.begin(), prefixMax.end(), lower(target->bounds));
             const auto first = static_cast<std::size_t>(start - prefixMax.begin());
             for (std::size_t j = first; j < faces.size(); ++j)
             {
                 const auto& face = faces[j];
                 if (!prefixMax.empty() && lower(face.bounds) > upper(target->bounds)) break;
-                if (!face.bounds.Overlaps(target->bounds)) continue;
-                if (!ConsiderDrop(face, *target, area, source.instance, i, maxDistance, best))
-                    return std::nullopt;
+                if (!face.bounds.CanReach(target->bounds, travel, slop)) continue;
+                const auto stop = visit(face, *target, area, source.instance, i);
+                if (!stop || *stop) return stop;
             }
         }
     }
-    if (!best) return std::nullopt;
+    return false;
+}
+} // namespace
+
+std::optional<bool> SelectionTouchesMeshes(
+    std::span<const GizmoSelectionRoot> roots, std::span<const GizmoVertexSource> others)
+{
+    using SagaEngine::Math::ConvexHull3;
+    return VisitPlacementPairs(roots, others, 0.0, false,
+        [](const DropFace& a, const DropFace& b, double, std::uint32_t, std::size_t)
+        {
+            // One convex query per candidate triangle pair preserves holes.
+            return SagaEngine::Math::IntersectsConvex(ConvexHull3{a.points}, ConvexHull3{b.points});
+        });
+}
+
+std::optional<GizmoGroupPlacement> DropSelectionToGround(
+    std::span<const GizmoSelectionRoot> roots, std::span<const GizmoVertexSource> ground,
+    float maxDistance)
+{
+    if (!std::isfinite(maxDistance) || maxDistance < 0.f || ground.empty()) return std::nullopt;
+    std::optional<DropContact> best;
+    const auto result = VisitPlacementPairs(roots, ground, maxDistance, true,
+        [&](const DropFace& face, const DropFace& target, double area,
+            std::uint32_t instance, std::size_t triangle) -> std::optional<bool>
+        {
+            if (!ConsiderDrop(face, target, area, instance, triangle, maxDistance, best))
+                return std::nullopt;
+            // Even after finding support, a later crossing must cancel the whole edit.
+            return false;
+        });
+    if (!result || !best) return std::nullopt;
 
     const std::vector<double> shifts(roots.size(), -best->distance);
     auto edits = AxisEdits(roots, 1, shifts);

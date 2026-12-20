@@ -13,6 +13,7 @@ namespace SagaEditor
 {
 class UndoRedoStack;
 
+struct GizmoVertexSource;
 struct GizmoSelectionRoot;
 enum class GizmoLayoutAxis : std::uint8_t;
 enum class GizmoAlignment : std::uint8_t;
@@ -34,6 +35,9 @@ public:
                                       std::uint64_t referenceId);
     [[nodiscard]] bool DistributeSelection(std::span<const GizmoSelectionRoot> roots,
                                            GizmoLayoutAxis axis, GizmoDistribution mode);
+    /// A whole group descends by the first contact distance. Never moves 2D layers.
+    [[nodiscard]] bool DropToGround(std::span<const GizmoSelectionRoot> roots,
+                                    std::span<const GizmoVertexSource> ground, float maxDistance);
     /// Each of these is one undoable step. Create and Duplicate return the new id.
     [[nodiscard]] std::optional<std::string> CreateEntity(
         std::string name, std::optional<std::string> parentEntityId, std::string componentsJson);

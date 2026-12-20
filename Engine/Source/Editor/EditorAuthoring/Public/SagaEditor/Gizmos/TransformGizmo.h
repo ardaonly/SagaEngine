@@ -42,6 +42,10 @@ public:
     void SetMode(GizmoMode mode) noexcept;
     [[nodiscard]] GizmoMode GetMode() const noexcept;
 
+    [[nodiscard]] static float WorldUnitsPerPixel(const ViewportCamera& camera,
+                                                   const SagaEngine::Math::Vec3& origin,
+                                                   float viewportHeight) noexcept;
+
     /// Handle sizes for an entity at `origin`, about 110 pixels long.
     [[nodiscard]] static GizmoHitConfig ConfigFor(const ViewportCamera& camera,
                                                   const SagaEngine::Math::Vec3& origin,

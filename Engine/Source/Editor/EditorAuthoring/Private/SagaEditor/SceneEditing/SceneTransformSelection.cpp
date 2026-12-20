@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 
+#include "SagaEditor/Gizmos/TransformGizmo.h"
+
 #include <array>
 #include <cmath>
 #include <utility>
@@ -121,6 +123,84 @@ Vec3 ToVector(const std::array<double, 3>& v) noexcept
 {
     return {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
 }
+}
+
+std::optional<SceneTransformReadModel> SceneTransformSelection::DragDelta(
+    TransformGizmo& gizmo, const ViewportRay& cursor, const ViewportCamera& camera,
+    float width, float height, TransformGizmoSnap snap, MoveSnapMode mode,
+    const std::function<std::optional<SelectionMeshHit>(const ViewportRay&)>& pick,
+    bool* snappedToMesh) const
+{
+    if (snappedToMesh) *snappedToMesh = false;
+    const auto ray = frame_.ToLocal(cursor);
+    const auto ordinary = [&] { return gizmo.UpdateDrag(ray, snap, {}); };
+    if (!snap.enabled || !gizmo.IsDragging() || gizmo.GetMode() != GizmoMode::Translate)
+        return ordinary();
+
+    const auto inverse = frame_.axes.Conjugate();
+    const bool surface = mode == MoveSnapMode::Surface || mode == MoveSnapMode::AlignSurface;
+    if (mode == MoveSnapMode::Increment || mode == MoveSnapMode::Grid || (surface && planar_))
+    {
+        snap.translationMode = mode == MoveSnapMode::Grid ? GizmoTranslationSnap::WorldGrid
+                                                         : GizmoTranslationSnap::DragIncrement;
+        snap.gridOrigin = inverse.Rotate(-frame_.pivot);
+        return ordinary();
+    }
+
+    // Missing geometry must release the held feature without jumping to a grid.
+    snap.translateStep = 0.f;
+    snap.translationTarget.reset();
+    if (!pick || !(width > 0 && height > 0) || !std::isfinite(width) || !std::isfinite(height))
+        return ordinary();
+    if (surface)
+    {
+        // Free placement follows the pointer and intentionally releases the axis.
+        const auto target = pick(cursor);
+        if (!target) return ordinary();
+        const auto face = target->source.SurfaceAt(cursor, target->hit);
+        if (!face) return ordinary();
+        const auto offset = inverse.Rotate(face->point - frame_.pivot);
+        if (!offset.IsFinite()) return {};
+        SceneTransformReadModel delta;
+        delta.position = {offset.x, offset.y, offset.z};
+        if (mode == MoveSnapMode::AlignSurface)
+        {
+            if (roots_.empty()) return {};
+            const auto up = roots_.front().world.yAxis.TryNormalize();
+            if (!up) return {};
+            const auto turn = Quat::FromToRotation(inverse.Rotate(*up), inverse.Rotate(face->normal));
+            delta.rotation = {turn.x, turn.y, turn.z, turn.w};
+        }
+        if (snappedToMesh) *snappedToMesh = true;
+        return delta;
+    }
+
+    if (!(snap.featureRadiusPixels > 0.f) || !std::isfinite(snap.featureRadiusPixels))
+        return ordinary();
+    // A handle can be far from its pivot. Probe the moving pivot, without
+    // updating the gizmo's sticky candidate until the real query is ready.
+    const auto raw = std::as_const(gizmo).UpdateDrag(ray, {});
+    if (!raw) return ordinary();
+    const auto pivot = frame_.pivot + frame_.axes.Rotate(ToVector(raw->position));
+    const auto pixel = WorldToScreen(camera, pivot, width, height);
+    if (!pixel || !((*pixel)[0] >= 0 && (*pixel)[0] < width &&
+                    (*pixel)[1] >= 0 && (*pixel)[1] < height)) return ordinary();
+    const auto target = pick(ScreenToWorldRay(camera, (*pixel)[0], (*pixel)[1], width, height));
+    if (!target) return ordinary();
+
+    // Convert just the instance transform. The shared mesh stays in object space.
+    auto source = target->source;
+    source.world.position -= frame_.pivot;
+    const AffineTransform basis = Transform::FromPositionRotation({}, inverse);
+    source.world = basis.CombineWith(source.world);
+    const float radius = snap.featureRadiusPixels *
+                         TransformGizmo::WorldUnitsPerPixel(camera, pivot, height);
+    const auto delta = mode == MoveSnapMode::Vertex
+        ? gizmo.UpdateVertexDrag(ray, snap, source, target->hit, radius)
+        : gizmo.UpdateEdgeDrag(ray, snap, source, target->hit, radius,
+            mode == MoveSnapMode::Midpoint ? GizmoEdgeMode::Midpoint : GizmoEdgeMode::Nearest);
+    if (snappedToMesh) *snappedToMesh = delta && gizmo.ActiveSnapId();
+    return delta;
 }
 
 void SceneTransformSelection::PreviewPivot(const SceneTransformReadModel& delta) noexcept

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 #pragma once
 
+#include "SagaEditor/Gizmos/GizmoSnapping.h"
 #include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEditor/Viewport/ViewportRay.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -12,6 +14,16 @@
 
 namespace SagaEditor
 {
+class TransformGizmo;
+enum class MoveSnapMode { Increment, Grid, Vertex, Edge, Midpoint, Surface, AlignSurface };
+
+/// Borrowed geometry. Consume the hit synchronously before the next scene load.
+struct SelectionMeshHit
+{
+    GizmoVertexSource source;
+    MeshSurfaceHit hit;
+};
+
 enum class SelectionPivotMode { Center, Active, Individual, Custom };
 
 /// Viewport state. The custom point follows the primary entity through edits and undo.
@@ -53,6 +65,13 @@ public:
     [[nodiscard]] SagaEngine::Math::AffineTransform PreviewWorld(
         const EditorRenderEntitySnapshot& entity) const noexcept;
     [[nodiscard]] SagaEngine::Math::Vec3 Pivot() const noexcept { return frame_.pivot + offset_; }
+    /// The cursor ray is in world space. Return a delta in the original handle
+    /// frame, suitable for both Preview and PreviewPivot. Sizes are physical pixels.
+    [[nodiscard]] std::optional<SceneTransformReadModel> DragDelta(
+        TransformGizmo& gizmo, const ViewportRay& cursor, const ViewportCamera& camera,
+        float width, float height, TransformGizmoSnap snap, MoveSnapMode mode,
+        const std::function<std::optional<SelectionMeshHit>(const ViewportRay&)>& pick,
+        bool* snappedToMesh = nullptr) const;
     [[nodiscard]] bool Preview(const SceneTransformReadModel& delta);
     /// Move only the temporary handle, with no entity edits to publish.
     void PreviewPivot(const SceneTransformReadModel& delta) noexcept;
