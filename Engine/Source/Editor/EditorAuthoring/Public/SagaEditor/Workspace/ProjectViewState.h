@@ -10,6 +10,7 @@
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -31,6 +32,29 @@ struct ProjectViewState
 {
     std::optional<ViewportCameraPose> camera;
 };
+
+/// A named projection plus the zoom and clipping distance used by framing.
+struct CameraBookmark
+{
+    ViewportCameraPose pose;
+    std::string view = "perspective";
+    float orthoHalfHeight = 5.0f;
+    float farPlane = 5000.0f;
+
+    friend bool operator==(const CameraBookmark&, const CameraBookmark&) = default;
+};
+
+/// Personal views are independent for each scene and dimension.
+using CameraBookmarks = std::map<int, CameraBookmark>;
+inline constexpr int FirstCameraBookmark = 4;
+inline constexpr int LastCameraBookmark = 9;
+
+[[nodiscard]] CameraBookmarks LoadCameraBookmarks(const std::filesystem::path& projectRoot,
+    const std::string& sceneId, bool planar);
+
+/// Replace one numbered view, or pass nullopt to clear it.
+[[nodiscard]] bool SaveCameraBookmark(const std::filesystem::path& projectRoot,
+    const std::string& sceneId, bool planar, int number, const std::optional<CameraBookmark>& value);
 
 /// Where the view state of the project rooted at `projectRoot` is kept.
 [[nodiscard]] std::filesystem::path ProjectViewStatePath(

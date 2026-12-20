@@ -129,6 +129,7 @@ public:
         flightTimer.setInterval(16);
         QObject::connect(&flightTimer, &QTimer::timeout, this, [this] { TickFlight(); });
         setStatusTip(statusTip() + tr(" | Ctrl+drag box | +Shift add | +Alt remove"));
+        setStatusTip(statusTip() + tr(" | 0 views | Ctrl+4-9 save | 4-9 recall"));
         setAttribute(Qt::WA_NativeWindow);
         setAttribute(Qt::WA_OpaquePaintEvent);
         setAttribute(Qt::WA_NoSystemBackground);
@@ -286,6 +287,96 @@ public:
         ProjectViewState state;
         state.camera = Pose();
         (void)SaveProjectViewState(viewStateRoot, state);
+    }
+
+    enum class ViewAction { Recall, Save, Clear };
+
+    bool CanUseBookmarks() const
+    {
+        return !shuttingDown && observedScene && !viewStateRoot.empty() && !paint &&
+               !transformDrag && !BoxActive() && input.buttons == MouseButton::None;
+    }
+
+    void UseBookmark(int number, ViewAction action)
+    {
+        if (!CanUseBookmarks()) return;
+        StopFlight();
+        const auto at = mapToGlobal(rect().center());
+        const bool planar = controller.GetConfig().planar;
+        const auto& id = observedScene->SceneId();
+        if (action == ViewAction::Recall)
+        {
+            const auto views = LoadCameraBookmarks(viewStateRoot, id, planar);
+            const auto found = views.find(number);
+            if (found == views.end())
+            {
+                QToolTip::showText(at, tr("View %1 is empty. Press Ctrl+%1 to save it.").arg(number), this);
+                return;
+            }
+            const auto& view = found->second;
+            const auto target = view.view == "top" ? ViewportMode::Top :
+                                view.view == "right" ? ViewportMode::Right :
+                                view.view == "front" ? ViewportMode::Front : ViewportMode::Perspective;
+            SetMode(target);
+            ApplyPose(view.pose);
+            camera.orthoHalfHeight = view.orthoHalfHeight;
+            camera.farPlane = view.farPlane;
+            (void)camera.Sanitize();
+            if (planar) camera.SnapToAxis(AxisSnap::Front);
+            hoveredHandle = GizmoHandle::None;
+            RequestFrame();
+            QToolTip::showText(at, tr("View %1").arg(number), this);
+            return;
+        }
+
+        std::optional<CameraBookmark> value;
+        if (action == ViewAction::Save)
+        {
+            const auto projection = planar || mode == ViewportMode::Front ? "front" :
+                                    mode == ViewportMode::Top ? "top" :
+                                    mode == ViewportMode::Right ? "right" : "perspective";
+            value = CameraBookmark{Pose(), projection, camera.orthoHalfHeight, camera.farPlane};
+        }
+        if (!SaveCameraBookmark(viewStateRoot, id, planar, number, value))
+            QToolTip::showText(at, tr("Could not update .saga/user/editor-view.json"), this);
+        else
+            QToolTip::showText(at, (value ? tr("Saved view %1") : tr("Cleared view %1")).arg(number), this);
+    }
+
+    void ShowBookmarks()
+    {
+        StopFlight();
+        const bool planar = controller.GetConfig().planar;
+        const auto views = LoadCameraBookmarks(viewStateRoot, observedScene->SceneId(), planar);
+        auto* menu = new QMenu(this);
+        menu->setObjectName(QStringLiteral("saga.viewport.bookmarks"));
+        QObject::connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+        menu->addSection(tr("Camera bookmarks"));
+        for (int number = FirstCameraBookmark; number <= LastCameraBookmark; ++number)
+        {
+            const auto found = views.find(number);
+            const bool saved = found != views.end();
+            const auto label = saved ? QString::fromStdString(found->second.view) : tr("empty");
+            auto* group = menu->addMenu(tr("%1   %2").arg(number).arg(label));
+            const auto add = [&](const QString& text, ViewAction action, bool enabled)
+            {
+                auto* item = group->addAction(text);
+                item->setEnabled(enabled);
+                QObject::connect(item, &QAction::triggered, this,
+                    [this, number, action, revision = layoutRevision, root = viewStateRoot,
+                     scene = observedScene, planar]
+                    {
+                        if (!CanUseBookmarks() || revision != layoutRevision || root != viewStateRoot ||
+                            scene != observedScene || planar != controller.GetConfig().planar) return;
+                        UseBookmark(number, action);
+                    });
+            };
+            add(tr("Recall\t%1").arg(number), ViewAction::Recall, saved);
+            add((saved ? tr("Overwrite\tCtrl+%1") : tr("Save\tCtrl+%1")).arg(number), ViewAction::Save, true);
+            add(tr("Clear"), ViewAction::Clear, saved);
+        }
+        const auto cursor = QCursor::pos();
+        menu->popup(rect().contains(mapFromGlobal(cursor)) ? cursor : mapToGlobal(rect().center()));
     }
 
     void BindSelection(SelectionManager* value)
@@ -629,6 +720,20 @@ protected:
         {
             EndGizmoDrag(false);
             FinishPivotEdit();
+            event->accept();
+            return;
+        }
+        const bool viewNumber = key >= Qt::Key_4 && key <= Qt::Key_9;
+        if (((key == Qt::Key_0 && !event->modifiers()) ||
+             (viewNumber && (!event->modifiers() || event->modifiers() == Qt::ControlModifier))) &&
+            CanUseBookmarks())
+        {
+            if (!event->isAutoRepeat())
+            {
+                if (key == Qt::Key_0) ShowBookmarks();
+                else UseBookmark(key - Qt::Key_0, event->modifiers() == Qt::ControlModifier ?
+                                 ViewAction::Save : ViewAction::Recall);
+            }
             event->accept();
             return;
         }

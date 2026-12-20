@@ -459,6 +459,59 @@ TEST(QtAuthoringPanelsTests, ViewportFramesSelectionAndSceneWithoutEditing)
     viewport.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, ViewportBookmarksRestoreTheCameraAcrossReopeningWithoutSceneEdits)
+{
+    (void)Application();
+    Fixture fixture;
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    const auto revision = scene->Snapshot().inMemoryRevision;
+    SagaEditor::SelectionManager selection;
+    const auto door = SagaEditor::SceneSelectionId("main", "door");
+    const auto send = [](SagaEditor::WorldViewportPanel& viewport, Qt::Key key,
+                         Qt::KeyboardModifiers modifiers = Qt::NoModifier, bool repeat = false)
+    {
+        QKeyEvent event(QEvent::KeyPress, key, modifiers, QString{}, repeat);
+        QApplication::sendEvent(viewport.Widget(), &event);
+    };
+    SagaEditor::ViewportCameraPose saved;
+    {
+        SagaEditor::WorldViewportPanel viewport;
+        viewport.SetDocumentWorkspace(&fixture.workspace);
+        viewport.SetSelectionManager(&selection);
+        viewport.OnInit();
+        selection.SetSelection(door);
+        viewport.SetViewportMode(SagaEditor::ViewportMode::Right);
+        saved = viewport.GetCameraPose();
+        send(viewport, Qt::Key_4, Qt::ControlModifier);
+        viewport.SetViewportMode(SagaEditor::ViewportMode::Front);
+        send(viewport, Qt::Key_4, Qt::ControlModifier, true);
+        send(viewport, Qt::Key_5);
+        EXPECT_EQ(viewport.GetViewportMode(), SagaEditor::ViewportMode::Front);
+        send(viewport, Qt::Key_4);
+        EXPECT_EQ(viewport.GetViewportMode(), SagaEditor::ViewportMode::Right);
+        EXPECT_EQ(viewport.GetCameraPose(), saved);
+        EXPECT_EQ(selection.GetPrimary(), door);
+        viewport.SetViewportMode(SagaEditor::ViewportMode::Front);
+        viewport.OnShutdown();
+    }
+    const auto disk = SagaEditor::LoadCameraBookmarks(fixture.root, scene->SceneId(), false);
+    ASSERT_EQ(disk.size(), 1u);
+    EXPECT_EQ(disk.at(4).pose, saved);
+    SagaEditor::WorldViewportPanel reopened;
+    reopened.SetDocumentWorkspace(&fixture.workspace);
+    reopened.SetSelectionManager(&selection);
+    reopened.OnInit();
+    reopened.SetViewportMode(SagaEditor::ViewportMode::Front);
+    send(reopened, Qt::Key_4, Qt::AltModifier);
+    EXPECT_EQ(reopened.GetViewportMode(), SagaEditor::ViewportMode::Front);
+    send(reopened, Qt::Key_4);
+    EXPECT_EQ(reopened.GetViewportMode(), SagaEditor::ViewportMode::Right);
+    EXPECT_EQ(reopened.GetCameraPose(), saved);
+    EXPECT_EQ(scene->Snapshot().inMemoryRevision, revision);
+    reopened.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, ViewportBoxUsesPhysicalPixelsAndCameraClipPlanes)
 {
     using Box = SagaEditor::ViewportBoxSelection;
