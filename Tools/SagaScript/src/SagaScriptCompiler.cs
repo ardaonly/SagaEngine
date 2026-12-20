@@ -38,14 +38,15 @@ internal static class SagaScriptCompiler
 
     public static SagaScriptCompileResult Compile(SagaScriptCompileRequest request)
     {
-        Directory.CreateDirectory(request.ManifestOutputDirectory);
-        Directory.CreateDirectory(request.ArtifactOutputDirectory);
-        ClearAssemblyOutputs(request);
+        if (string.IsNullOrWhiteSpace(request.AssemblyName) ||
+            Path.GetFileName(request.AssemblyName) != request.AssemblyName)
+            throw new ArgumentException("Assembly name must be a single file name.");
+        using var publication = new CompilePublication(request);
 
         var diagnostics = request.Analysis.Diagnostics.ToList();
         if (!request.Analysis.Summary.HasBlockingDiagnostics)
         {
-            EmitAssembly(request, diagnostics);
+            EmitAssembly(request with { ArtifactOutputDirectory = publication.Artifacts }, diagnostics);
         }
 
         var summary = SagaScriptAnalyzer.BuildSummary(diagnostics);
@@ -58,26 +59,28 @@ internal static class SagaScriptCompiler
         var scriptArtifacts = ManifestWriter.BuildScriptArtifactManifest(
             analysis,
             request.ProjectRoot,
-            request.ArtifactOutputDirectory,
-            request.AssemblyName);
+            publication.Artifacts,
+            request.AssemblyName,
+            request.ArtifactOutputDirectory);
         var genericArtifacts = ManifestWriter.BuildGenericScriptArtifactManifest(scriptArtifacts);
         var diagnosticsReport = ManifestWriter.BuildDiagnosticReport(analysis);
 
         ManifestWriter.WriteJson(
-            Path.Combine(request.ManifestOutputDirectory, "script_bindings.json"),
+            Path.Combine(publication.Manifests, "script_bindings.json"),
             ManifestWriter.BuildBindingManifest(analysis));
         ManifestWriter.WriteJson(
-            Path.Combine(request.ManifestOutputDirectory, "script_capabilities.json"),
+            Path.Combine(publication.Manifests, "script_capabilities.json"),
             ManifestWriter.BuildCapabilityManifest(analysis));
         ManifestWriter.WriteJson(
-            Path.Combine(request.ManifestOutputDirectory, "script_artifacts.json"),
+            Path.Combine(publication.Manifests, "script_artifacts.json"),
             scriptArtifacts);
         ManifestWriter.WriteJson(
-            Path.Combine(request.ManifestOutputDirectory, "artifact_manifest.scripts.json"),
+            Path.Combine(publication.Manifests, "artifact_manifest.scripts.json"),
             genericArtifacts);
         ManifestWriter.WriteJson(
-            Path.Combine(request.ManifestOutputDirectory, "sagascript_diagnostics.json"),
+            Path.Combine(publication.Manifests, "sagascript_diagnostics.json"),
             diagnosticsReport);
+        publication.Commit(!summary.HasBlockingDiagnostics);
 
         return new SagaScriptCompileResult
         {
@@ -149,14 +152,6 @@ internal static class SagaScriptCompiler
             runtimeBridgeAssembly,
             Path.Combine(request.ArtifactOutputDirectory, RuntimeBridgeAssemblyName),
             overwrite: true);
-    }
-
-    private static void ClearAssemblyOutputs(SagaScriptCompileRequest request)
-    {
-        TryDelete(Path.Combine(request.ArtifactOutputDirectory, request.AssemblyName + ".scripts.dll"));
-        TryDelete(Path.Combine(request.ArtifactOutputDirectory, request.AssemblyName + ".scripts.pdb"));
-        TryDelete(Path.Combine(request.ArtifactOutputDirectory, request.AssemblyName + ".scripts.runtimeconfig.json"));
-        TryDelete(Path.Combine(request.ArtifactOutputDirectory, RuntimeBridgeAssemblyName));
     }
 
     private static IReadOnlyList<MetadataReference> BuildMetadataReferences(

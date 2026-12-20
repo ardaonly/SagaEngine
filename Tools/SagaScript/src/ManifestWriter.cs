@@ -82,7 +82,8 @@ internal static class ManifestWriter
         AnalysisResult result,
         string projectRoot,
         string artifactOutputDirectory,
-        string assemblyName)
+        string assemblyName,
+        string? publishedDirectory = null)
     {
         var assemblyPath = Path.Combine(artifactOutputDirectory, assemblyName + ".scripts.dll");
         var runtimeConfigPath = Path.Combine(artifactOutputDirectory, assemblyName + ".scripts.runtimeconfig.json");
@@ -97,6 +98,13 @@ internal static class ManifestWriter
         }
 
         var assemblyHash = ComputeFileHash(assemblyPath);
+        var hasSymbols = File.Exists(symbolsPath);
+        if (publishedDirectory is not null)
+        {
+            assemblyPath = Path.Combine(publishedDirectory, Path.GetFileName(assemblyPath));
+            runtimeConfigPath = Path.Combine(publishedDirectory, Path.GetFileName(runtimeConfigPath));
+            symbolsPath = Path.Combine(publishedDirectory, Path.GetFileName(symbolsPath));
+        }
         var entries = result.Bindings
             .GroupBy(binding => binding.ScriptId, StringComparer.Ordinal)
             .Select(group =>
@@ -108,7 +116,7 @@ internal static class ManifestWriter
                     ScriptId = group.Key,
                     AssemblyPath = MakeRelative(projectRoot, assemblyPath),
                     RuntimeConfigPath = MakeRelative(projectRoot, runtimeConfigPath),
-                    SymbolsPath = File.Exists(symbolsPath) ? MakeRelative(projectRoot, symbolsPath) : null,
+                    SymbolsPath = hasSymbols ? MakeRelative(projectRoot, symbolsPath) : null,
                     Hash = "sha256:" + assemblyHash,
                     Authority = first.Authority,
                     PackageDestinationIntent = PackageDestinationForAuthority(first.Authority),

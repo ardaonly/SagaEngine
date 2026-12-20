@@ -15,6 +15,8 @@ internal static class PackageGenerationPublisher
                 "--generated-out is required for package resolution.");
         var root = Path.GetFullPath(outputRoot);
         Directory.CreateDirectory(root);
+        using var writer = new FileStream(Path.Combine(root, ".publication.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         WaitForRuntimeBridgePublicationBarrier();
         VerifyRuntimeBridgePublicationInput(graph, runtimeBridgePath);
         var staging = Path.Combine(Path.GetDirectoryName(root)!,
@@ -64,8 +66,7 @@ internal static class PackageGenerationPublisher
         byte[]? priorLock = publishLock && File.Exists(lockPath)
             ? File.ReadAllBytes(lockPath) : null;
         var currentPath = Path.Combine(root, "manifests", "current.json");
-        byte[]? priorCurrent = File.Exists(currentPath)
-            ? File.ReadAllBytes(currentPath) : null;
+        var lockWritten = false;
         try
         {
             Directory.CreateDirectory(staging);
@@ -85,8 +86,12 @@ internal static class PackageGenerationPublisher
             var finalGeneration = Path.Combine(root, "generations", GenerationPaths.DirectoryName(generationId));
             Directory.CreateDirectory(Path.GetDirectoryName(finalGeneration)!);
             if (!Directory.Exists(finalGeneration)) Directory.Move(staging, finalGeneration);
-            else Directory.Delete(staging, recursive: true);
-            if (publishLock) AtomicWrite(lockPath, files["SagaPackage.lock"]);
+            else VerifyExistingGeneration(finalGeneration, files);
+            if (publishLock)
+            {
+                AtomicWrite(lockPath, files["SagaPackage.lock"]);
+                lockWritten = true;
+            }
             InjectFailure("before-current-publish");
             AtomicWrite(currentPath, CanonicalJson.Serialize(new
             {
@@ -99,14 +104,37 @@ internal static class PackageGenerationPublisher
         }
         catch
         {
-            if (publishLock) Restore(lockPath, priorLock);
-            Restore(currentPath, priorCurrent);
+            if (lockWritten) Restore(lockPath, priorLock);
             throw;
         }
         finally
         {
             if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         }
+    }
+
+    private static void VerifyExistingGeneration(string directory, Dictionary<string, byte[]> expected)
+    {
+        // Never repair a published generation in place. Its readers may still be using it.
+        var pending = new Stack<string>();
+        pending.Push(directory);
+        var remaining = new HashSet<string>(expected.Keys, StringComparer.Ordinal);
+        while (pending.TryPop(out var current))
+        {
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException($"Linked generation entry: {current}");
+            if (Directory.Exists(current))
+            {
+                foreach (var entry in Directory.EnumerateFileSystemEntries(current))
+                    pending.Push(entry);
+                continue;
+            }
+            var key = Path.GetRelativePath(directory, current).Replace('\\', '/');
+            if (!remaining.Remove(key) || CanonicalJson.HashFile(current) != CanonicalJson.Hash(expected[key]))
+                throw new InvalidDataException($"Unexpected or corrupt generation file: {key}");
+        }
+        if (remaining.Count != 0)
+            throw new InvalidDataException($"Incomplete package generation: {directory}");
     }
 
     private static byte[] BuildApiOwnershipCatalog(VerifiedPackageGraph graph)

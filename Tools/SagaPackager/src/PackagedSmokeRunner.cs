@@ -178,15 +178,13 @@ internal static class PackagedSmokeRunner
             {
                 process.Kill(entireProcessTree: true);
             }
-            catch
+            catch (InvalidOperationException) when (process.HasExited)
             {
                 // Process may already have exited between timeout and kill.
             }
         }
-        else
-        {
-            process.WaitForExit();
-        }
+        // The timed overload can return before the final stdout/stderr callbacks.
+        await process.WaitForExitAsync();
         start.Stop();
         await stdout.FlushAsync();
         await stderr.FlushAsync();

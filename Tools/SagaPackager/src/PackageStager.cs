@@ -23,9 +23,10 @@ internal static class PackageStager
             };
         }
 
-        var outputRoot = Path.GetFullPath(Path.Combine(resolved.ProjectRoot, resolved.Profile.OutputDirectory));
+        var outputRoot = Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(Path.Combine(resolved.ProjectRoot, resolved.Profile.OutputDirectory)));
         var allowedRoot = Path.GetFullPath(Path.Combine(resolved.ProjectRoot, "Build", "Packages"));
-        if (!IsUnder(outputRoot, allowedRoot))
+        if (!IsUnder(outputRoot, allowedRoot) || Path.GetRelativePath(allowedRoot, outputRoot) == ".")
         {
             diagnostics.Add(ProjectResolver.Error(
                 "Package.Stage.OutputOutsideBuildPackages",
@@ -48,27 +49,52 @@ internal static class PackageStager
             };
         }
 
-        if (Directory.Exists(outputRoot))
-        {
-            Directory.Delete(outputRoot, recursive: true);
-        }
-        Directory.CreateDirectory(outputRoot);
-
-        CopyProjectFiles(resolved, outputRoot);
-        WriteManifests(resolved, outputRoot);
-        WritePackageManifest(resolved, outputRoot);
-
+        var parent = Path.GetDirectoryName(outputRoot)!;
+        Directory.CreateDirectory(parent);
+        var prefix = Path.Combine(parent, $".{Path.GetFileName(outputRoot)}");
+        var staging = $"{prefix}.stage-{Guid.NewGuid():N}";
+        var backup = $"{prefix}.previous-{Guid.NewGuid():N}";
+        using var writer = new FileStream(prefix + ".stage.lock", FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None);
         var stageManifestPath = Path.Combine(outputRoot, "package_stage_manifest.json");
-        var stagedFiles = ListStagedFiles(outputRoot);
-        ReportWriter.Write(stageManifestPath, new
+        List<StagedFile> stagedFiles;
+        Directory.CreateDirectory(staging);
+        try
         {
-            schemaVersion = 1,
-            tool = "sagapack",
-            status = "Passed",
-            stagedPackagePath = Normalize(outputRoot),
-            files = stagedFiles,
-        });
-        stagedFiles = ListStagedFiles(outputRoot);
+            CopyProjectFiles(resolved, staging);
+            WriteManifests(resolved, staging);
+            WritePackageManifest(resolved, staging);
+            ReportWriter.Write(Path.Combine(staging, "package_stage_manifest.json"), new
+            {
+                schemaVersion = 1,
+                tool = "sagapack",
+                status = "Passed",
+                stagedPackagePath = Normalize(outputRoot),
+                files = ListStagedFiles(staging),
+            });
+            stagedFiles = ListStagedFiles(staging);
+            var replacing = Directory.Exists(outputRoot);
+            if (replacing)
+            {
+                if ((File.GetAttributes(outputRoot) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Cannot replace a linked package directory.");
+                Directory.Move(outputRoot, backup);
+            }
+            try
+            {
+                Directory.Move(staging, outputRoot);
+            }
+            catch
+            {
+                if (replacing && !Directory.Exists(outputRoot)) Directory.Move(backup, outputRoot);
+                throw;
+            }
+            if (replacing) Directory.Delete(backup, recursive: true);
+        }
+        finally
+        {
+            if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        }
 
         return new PackageReport
         {
