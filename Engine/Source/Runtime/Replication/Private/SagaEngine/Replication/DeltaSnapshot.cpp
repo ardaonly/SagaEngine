@@ -41,20 +41,13 @@ bool ReadLE(const uint8_t* data, std::size_t size, std::size_t& offset, T& out) 
 
 // ─── DeltaSnapshotBuilder ─────────────────────────────────────────────────────
 
-DeltaSnapshotBuilder::DeltaSnapshotBuilder(ComponentSerializeFn serializeFn)
-    : m_serializeFn(std::move(serializeFn))
-{
-    assert(m_serializeFn && "ComponentSerializeFn must not be null");
-    m_serializeTemp.resize(kSerializeTempSize);
-}
-
 void DeltaSnapshotBuilder::BeginSnapshot(ClientId clientId,
                                           uint64_t serverTick,
                                           uint64_t sequence,
                                           uint64_t clientLastAckedSequence)
 {
     m_clientId           = clientId;
-    m_header             = DeltaSnapshotHeader{};
+    m_header             = DeltaChunkHeader{};
     m_header.version     = kDeltaSnapshotVersion;
     m_header.serverTick  = serverTick;
     m_header.sequence    = sequence;
@@ -138,7 +131,10 @@ std::vector<std::vector<uint8_t>> DeltaSnapshotBuilder::Finalize()
 
     for (const auto& delta : m_pendingDeltas)
     {
+        if (!delta.FitsWire()) return {};
         const std::size_t estimatedSize = delta.EstimatedWireBytes();
+        if (estimatedSize > kMaxSnapshotBytes - (m_schemaVersion ? kVersionedHeaderSize : kHeaderWireSize))
+            return {};
 
         if (entityCountInChunk > 0 &&
             current.size() + estimatedSize > kMaxSnapshotBytes)
@@ -291,7 +287,7 @@ bool DeltaSnapshotDecoder::Decode(const uint8_t* data, std::size_t size)
     return offset == size;
 }
 
-const DeltaSnapshotHeader& DeltaSnapshotDecoder::GetHeader() const noexcept
+const DeltaChunkHeader& DeltaSnapshotDecoder::GetHeader() const noexcept
 {
     return m_header;
 }

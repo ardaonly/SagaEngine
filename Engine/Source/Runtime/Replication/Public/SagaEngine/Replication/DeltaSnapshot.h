@@ -19,7 +19,7 @@
 ///   - A legacy tombstone (0xFFFF) refers to generation zero only.
 ///     For recycled IDs, 0xFFFE is followed by the 16-bit entity generation.
 ///   - If the payload exceeds kMaxSnapshotBytes the builder splits it into
-///     multiple MTU-safe chunks, each with its own DeltaSnapshotHeader.
+///     multiple MTU-safe chunks, each with its own DeltaChunkHeader.
 
 #pragma once
 
@@ -63,6 +63,15 @@ struct EntityDelta
 
     [[nodiscard]] bool HasGeneration() const noexcept { return isNew || versioned || generation != 0; }
 
+    [[nodiscard]] bool FitsWire() const noexcept
+    {
+        if (isTombstone) return components.empty();
+        if (components.size() >= 0xFFFCu) return false;
+        for (const auto& component : components)
+            if (component.typeId > UINT16_MAX || component.bytes.size() > UINT16_MAX) return false;
+        return true;
+    }
+
     [[nodiscard]] std::size_t EstimatedWireBytes() const noexcept
     {
         if (isTombstone)
@@ -74,9 +83,9 @@ struct EntityDelta
     }
 };
 
-// ─── DeltaSnapshotHeader ──────────────────────────────────────────────────────
+// ─── DeltaChunkHeader ──────────────────────────────────────────────────────
 
-struct DeltaSnapshotHeader
+struct DeltaChunkHeader
 {
     uint32_t version{kDeltaSnapshotVersion};
     uint64_t serverTick{0};
@@ -86,22 +95,12 @@ struct DeltaSnapshotHeader
     uint32_t payloadBytes{0};
 };
 
-// ─── ComponentSerializeFn ─────────────────────────────────────────────────────
 
 /// Serialize one component into outBuf. Returns bytes written, or 0 on failure.
-using ComponentSerializeFn = std::function<std::size_t(
-    EntityId        entityId,
-    ComponentTypeId typeId,
-    uint8_t*        outBuf,
-    std::size_t     outBufSize)>;
-
-// ─── DeltaSnapshotBuilder ─────────────────────────────────────────────────────
-
 class DeltaSnapshotBuilder final
 {
 public:
     DeltaSnapshotBuilder() = default;
-    explicit DeltaSnapshotBuilder(ComponentSerializeFn serializeFn);
 
     DeltaSnapshotBuilder(const DeltaSnapshotBuilder&)            = delete;
     DeltaSnapshotBuilder& operator=(const DeltaSnapshotBuilder&) = delete;
@@ -139,13 +138,10 @@ private:
     void WriteEntityDelta(std::vector<uint8_t>& buf, const EntityDelta& delta) const;
 
     uint32_t                 m_schemaVersion{0};
-    ComponentSerializeFn     m_serializeFn;
     ClientId                 m_clientId{0};
-    DeltaSnapshotHeader      m_header;
+    DeltaChunkHeader      m_header;
     std::vector<EntityDelta> m_pendingDeltas;
 
-    static constexpr std::size_t kSerializeTempSize = 8192;
-    std::vector<uint8_t>         m_serializeTemp;
 };
 
 // ─── DeltaSnapshotDecoder ─────────────────────────────────────────────────────
@@ -158,13 +154,13 @@ public:
     /// Decode a raw payload. Returns false if the payload is malformed.
     [[nodiscard]] bool Decode(const uint8_t* data, std::size_t size);
 
-    [[nodiscard]] const DeltaSnapshotHeader&      GetHeader() const noexcept;
+    [[nodiscard]] const DeltaChunkHeader&      GetHeader() const noexcept;
     [[nodiscard]] const std::vector<EntityDelta>& GetDeltas() const noexcept;
 
     void Clear();
 
 private:
-    DeltaSnapshotHeader      m_header;
+    DeltaChunkHeader      m_header;
     std::vector<EntityDelta> m_deltas;
 };
 

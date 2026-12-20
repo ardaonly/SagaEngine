@@ -134,7 +134,8 @@ public:
 
     [[nodiscard]] WorldSnapshotResult Capture(uint64_t serverTick,
                                                uint32_t zoneId  = 0,
-                                               uint32_t shardId = 0);
+                                               uint32_t shardId = 0,
+                                               std::optional<uint64_t> captureTimeMs = std::nullopt);
 
 private:
     SnapshotSerializeFn        m_serializeFn;
@@ -158,7 +159,7 @@ public:
                                        SnapshotDeserializeFn deserializeFn);
 
 private:
-    [[nodiscard]] bool ValidateHeader(const SnapshotFileHeader& hdr,
+    [[nodiscard]] bool ValidateHeader(const SnapshotFileHeader& hdr, const uint8_t* data,
                                        std::size_t               totalSize,
                                        std::string&              errorOut) const;
 };

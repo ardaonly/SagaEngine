@@ -7,7 +7,7 @@
 ///          packet into a `DecodedWorldSnapshot` that the pipeline can
 ///          apply.  All bounds checking and CRC32 validation happens here.
 ///
-/// Wire format (must match server-side WorldSnapshotCapture::Capture):
+/// V3 network format from DeltaSnapshotBuilder::FinalizeFull. The V2 disk record uses a separate 72-byte header.
 ///   [SnapshotFileHeader: 88 bytes — extended with schemaVersion, protocolVersion]
 ///     magic(4) | version(4) | serverTick(8) | captureTime(8) |
 ///     zoneId(4) | shardId(4) | entityCount(4) | payloadCRC32(4) |

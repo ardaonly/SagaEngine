@@ -7,6 +7,7 @@
 #include "SagaShared/Replication/SnapshotContracts.hpp"
 #include "SagaEngine/Core/Log/Log.h"
 
+#include "SagaEngine/Replication/WorldSnapshotWire.h"
 #include <cassert>
 #include <chrono>
 #include <cstring>
@@ -20,18 +21,6 @@ static constexpr const char* kTag = "WorldSnapshot";
 
 namespace
 {
-
-uint32_t ComputeCRC32(const uint8_t* data, std::size_t size) noexcept
-{
-    uint32_t crc = 0xFFFFFFFFu;
-    for (std::size_t i = 0; i < size; ++i)
-    {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc >> 1) ^ (0xEDB88320u & -(crc & 1u));
-    }
-    return crc ^ 0xFFFFFFFFu;
-}
 
 template<typename T>
 void WriteLE(std::vector<uint8_t>& buf, T value) noexcept
@@ -64,7 +53,7 @@ std::vector<uint8_t> DeltaSnapshotBuilder::FinalizeFull() const
     std::vector<uint8_t> bytes(headerSize);
     for (const auto& entity : m_pendingDeltas)
     {
-        if (entity.isTombstone || !entity.isNew ||
+        if (!entity.FitsWire() || entity.isTombstone || !entity.isNew ||
             entity.EstimatedWireBytes() > SagaShared::Replication::kFullPayloadLimit - (bytes.size() - headerSize))
             return {};
         WriteEntityDelta(bytes, entity);
@@ -91,7 +80,7 @@ WorldSnapshotCapture::WorldSnapshotCapture(SnapshotSerializeFn        serializeF
 
 WorldSnapshotResult WorldSnapshotCapture::Capture(uint64_t serverTick,
                                                     uint32_t zoneId,
-                                                    uint32_t shardId)
+                                                    uint32_t shardId, std::optional<uint64_t> captureTimeMs)
 {
     const auto captureStart = std::chrono::steady_clock::now();
 
@@ -99,14 +88,7 @@ WorldSnapshotResult WorldSnapshotCapture::Capture(uint64_t serverTick,
 
     const auto entityList = m_enumeratorFn();
 
-    if (entityList.empty())
-    {
-        result.success     = true;
-        result.entityCount = 0;
-        LOG_INFO(kTag, "Snapshot captured — tick %llu | 0 entities (world empty)",
-                 static_cast<unsigned long long>(serverTick));
-        return result;
-    }
+    if (entityList.size() > UINT32_MAX) return result;
 
     std::vector<uint8_t> payload;
     payload.reserve(entityList.size() * 256);
@@ -119,6 +101,7 @@ WorldSnapshotResult WorldSnapshotCapture::Capture(uint64_t serverTick,
         if (componentTypes.empty())
             continue;
 
+        if (componentTypes.size() > UINT16_MAX) return result;
         WriteLE(payload, entityId);
         WriteLE(payload, static_cast<uint16_t>(componentTypes.size()));
 
@@ -128,12 +111,13 @@ WorldSnapshotResult WorldSnapshotCapture::Capture(uint64_t serverTick,
                 entityId, typeId,
                 m_scratchBuf.data(), m_scratchBuf.size());
 
-            if (written == 0)
+            if (written == 0 || written > UINT16_MAX || written > m_scratchBuf.size() || typeId > UINT16_MAX)
             {
                 LOG_WARN(kTag,
-                    "Serialize returned 0 for entity %llu component %u — skipping",
+                    "Invalid serialization for entity %llu component %u",
                     static_cast<unsigned long long>(entityId),
                     static_cast<unsigned int>(typeId));
+                return result;
             }
 
             WriteLE(payload, static_cast<uint16_t>(typeId));
@@ -158,6 +142,7 @@ WorldSnapshotResult WorldSnapshotCapture::Capture(uint64_t serverTick,
     hdr.captureTimeUnixMs = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
+    if (captureTimeMs) hdr.captureTimeUnixMs = *captureTimeMs;
     hdr.zoneId       = zoneId;
     hdr.shardId      = shardId;
     hdr.entityCount  = entityCount;
@@ -201,10 +186,15 @@ WorldSnapshotRestoreResult WorldSnapshotDecoder::Decode(const uint8_t* data, std
 
     std::memcpy(&result.header, data, sizeof(SnapshotFileHeader));
 
-    if (!ValidateHeader(result.header, size, result.errorMessage))
+    if (!ValidateHeader(result.header, data, size, result.errorMessage))
         return result;
 
     std::size_t offset = sizeof(SnapshotFileHeader);
+    if (result.header.entityCount > (size - offset) / (sizeof(EntityId) + 2))
+    {
+        result.errorMessage = "Invalid entity count";
+        return result;
+    }
     result.entities.reserve(result.header.entityCount);
 
     for (uint32_t e = 0; e < result.header.entityCount; ++e)
@@ -220,6 +210,11 @@ WorldSnapshotRestoreResult WorldSnapshotDecoder::Decode(const uint8_t* data, std
             return result;
         }
 
+        if (componentCount > (size - offset) / 4)
+        {
+            result.errorMessage = "Invalid component count";
+            return result;
+        }
         rec.componentTypeIds.reserve(componentCount);
         rec.componentData.reserve(componentCount);
 
@@ -236,7 +231,7 @@ WorldSnapshotRestoreResult WorldSnapshotDecoder::Decode(const uint8_t* data, std
                 return result;
             }
 
-            if (offset + dataLen > size)
+            if (!dataLen || dataLen > size - offset)
             {
                 result.errorMessage = "Component data overflows payload "
                     "(entity index " + std::to_string(e) + ")";
@@ -253,6 +248,11 @@ WorldSnapshotRestoreResult WorldSnapshotDecoder::Decode(const uint8_t* data, std
         result.entities.push_back(std::move(rec));
     }
 
+    if (offset != size)
+    {
+        result.errorMessage = "Trailing snapshot data";
+        return result;
+    }
     result.success = true;
 
     LOG_INFO(kTag, "Snapshot decoded — tick %llu | entities %zu",
@@ -267,7 +267,7 @@ bool WorldSnapshotDecoder::DecodeAndApply(const uint8_t*        data,
                                            SnapshotDeserializeFn deserializeFn)
 {
     auto decoded = Decode(data, size);
-    if (!decoded.success)
+    if (!decoded.success || !deserializeFn)
     {
         LOG_ERROR(kTag, "DecodeAndApply: decode failed — %s",
                   decoded.errorMessage.c_str());
@@ -287,7 +287,8 @@ bool WorldSnapshotDecoder::DecodeAndApply(const uint8_t*        data,
                 rec.componentData[c].data(),
                 rec.componentData[c].size());
 
-            ok ? ++applied : ++failed;
+            if (!ok) return false;
+            ++applied;
         }
     }
 
@@ -298,7 +299,7 @@ bool WorldSnapshotDecoder::DecodeAndApply(const uint8_t*        data,
     return failed == 0;
 }
 
-bool WorldSnapshotDecoder::ValidateHeader(const SnapshotFileHeader& hdr,
+bool WorldSnapshotDecoder::ValidateHeader(const SnapshotFileHeader& hdr, const uint8_t* data,
                                            std::size_t               totalSize,
                                            std::string&              errorOut) const
 {
@@ -326,7 +327,7 @@ bool WorldSnapshotDecoder::ValidateHeader(const SnapshotFileHeader& hdr,
     }
 
     const uint32_t actualCRC = ComputeCRC32(
-        reinterpret_cast<const uint8_t*>(&hdr) + payloadOffset,
+        data + payloadOffset,
         payloadSize);
 
     if (actualCRC != hdr.payloadCRC32)

@@ -127,7 +127,10 @@ void ReplicationManager::Shutdown()
     _pimpl->published.clear();
     _pimpl->dirtyComponents.clear();
     _pimpl->registeredEntities.clear();
-    _pimpl->rpcRegistry.clear();
+    {
+        std::lock_guard<std::mutex> rpcLock(_rpcMutex);
+        _pimpl->rpcRegistry.clear();
+    }
     LOG_INFO("Replication", "Shutdown complete");
 }
 
@@ -410,7 +413,7 @@ ReplicationManager::CollectPendingUpdates(ClientId clientId, std::size_t budget)
                   const float scoreB = (itB != state.priorities.end())
                                        ? itB->second.CalculateScore() : 0.0f;
 
-                  return scoreA > scoreB;
+                  return scoreA == scoreB ? a < b : scoreA > scoreB;
               });
 
     for (EntityId entityId : targetEntities)
