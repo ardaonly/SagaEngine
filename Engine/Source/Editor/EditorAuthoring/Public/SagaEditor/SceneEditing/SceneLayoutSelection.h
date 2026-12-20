@@ -6,7 +6,6 @@
 
 #include <span>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace SagaEditor
@@ -24,60 +23,75 @@ struct SceneLayoutSelection
     if (selection.empty()) return {};
     using Entity = const SceneEntityReadModel*;
     std::unordered_map<SelectableId, Entity> selected;
+    selected.reserve(selection.size());
     for (const auto id : selection)
         if (id == kInvalidSelectableId || !selected.emplace(id, nullptr).second) return {};
 
-    std::unordered_map<std::string_view, Entity> entities;
-    entities.reserve(scene.Entities().size());
-    std::unordered_set<Entity> picked;
-    for (const auto& entity : scene.Entities())
+    // FindEntity returns a pointer into the document's contiguous read model.
+    // Use one temporary slot per entity instead of two additional maps of the scene.
+    struct Slot
     {
-        if (!entities.emplace(entity.entityId, &entity).second) return {};
+        Entity owner = nullptr;
+        bool picked = false;
+        bool resolved = false;
+    };
+    const auto& entities = scene.Entities();
+    std::vector<Slot> slotsByEntity(entities.size());
+    const auto slotFor = [&](Entity entity) -> Slot&
+    {
+        return slotsByEntity[static_cast<std::size_t>(entity - entities.data())];
+    };
+    std::size_t matches = 0;
+    for (const auto& entity : entities)
+    {
+        if (scene.FindEntity(entity.entityId) != &entity) return {};
         const auto match = selected.find(SceneSelectionId(scene.SceneId(), entity.entityId));
         if (match == selected.end()) continue;
         if (match->second) return {};
         match->second = &entity;
-        picked.insert(&entity);
+        slotFor(&entity).picked = true;
+        ++matches;
     }
-    if (picked.size() != selection.size()) return {};
+    if (matches != selection.size()) return {};
 
-    // Resolve each ancestor path once. A selected ancestor owns its entire subtree.
-    std::unordered_map<Entity, Entity> owners;
-    owners.reserve(entities.size());
     std::vector<Entity> path;
-    for (const auto& entry : scene.Entities())
+    for (const auto& entry : entities)
     {
         Entity node = &entry;
         Entity owner = nullptr;
         path.clear();
         while (node)
         {
-            const auto known = owners.find(node);
-            if (known != owners.end()) { owner = known->second; break; }
+            const auto& slot = slotFor(node);
+            if (slot.resolved) { owner = slot.owner; break; }
             if (path.size() >= entities.size()) return {};
             path.push_back(node);
             if (!node->parentEntityId) break;
-            const auto parent = entities.find(*node->parentEntityId);
-            if (parent == entities.end()) return {};
-            node = parent->second;
+            node = scene.FindEntity(*node->parentEntityId);
+            if (!node) return {};
         }
         for (auto it = path.rbegin(); it != path.rend(); ++it)
         {
-            if (!owner && picked.contains(*it)) owner = *it;
-            owners.emplace(*it, owner);
+            auto& slot = slotFor(*it);
+            if (!owner && slot.picked) owner = *it;
+            slot.owner = owner;
+            slot.resolved = true;
         }
     }
 
     SceneLayoutSelection result;
+    result.roots.reserve(selection.size());
+    result.rootByEntity.reserve(selection.size());
     for (const auto id : selection)
     {
-        const auto* root = owners.at(selected.at(id));
+        const auto* root = slotFor(selected.at(id)).owner;
         if (!root || !root->transform) return {};
         if (result.rootByEntity.emplace(root->entityId, result.roots.size()).second)
             result.roots.push_back(root);
     }
-    for (const auto& [entity, root] : owners)
-        if (root) result.rootByEntity.emplace(entity->entityId, result.rootByEntity.at(root->entityId));
+    for (const auto& entity : entities)
+        if (const auto* root = slotFor(&entity).owner)
+            result.rootByEntity.emplace(entity.entityId, result.rootByEntity.at(root->entityId));
     return result;
 }
 } // namespace SagaEditor

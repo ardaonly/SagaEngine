@@ -150,6 +150,7 @@ public:
 
 private:
     [[nodiscard]] bool RefreshReadModel();
+    [[nodiscard]] bool PublishReadModel();
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -3,6 +3,7 @@
 #include "SagaEditorQtRender/QtRenderHost.h"
 
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
+#include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 #include "SagaEditor/Viewport/ViewportRay.h"
 #include "SagaEngine/Math/Mat4.h"
 #include "SagaEngine/Render/Assets/CookedRenderAssetLoader.h"
@@ -49,7 +50,8 @@ struct QtRenderHost::Impl
 {
     struct ResourceEntity
     {
-        EditorRenderEntitySnapshot source;
+        // Same order as snapshot.entities. Strings live only in that snapshot.
+        SagaEngine::Math::AffineTransform world;
         MeshId mesh = MeshId::kInvalid;
         MaterialId material = MaterialId::kInvalid;
         RenderEntityId renderId = RenderEntityId::kInvalid;
@@ -63,6 +65,8 @@ struct QtRenderHost::Impl
     EditorRenderSceneSnapshot snapshot;
     std::filesystem::path contentRoot;
     std::vector<ResourceEntity> entities;
+    std::vector<SelectableId> previewSelection;
+    std::vector<std::size_t> previewIndices;
     std::map<std::string, MeshId> meshes;
     std::map<std::string, MaterialId> materials;
     std::map<std::string, MaterialId> highlightedMaterials;
@@ -94,6 +98,8 @@ struct QtRenderHost::Impl
         materials.clear();
         highlightedMaterials.clear();
         entities.clear();
+        previewSelection.clear();
+        previewIndices.clear();
     }
 
     bool UploadScene()
@@ -165,9 +171,12 @@ struct QtRenderHost::Impl
     void BindEntities()
     {
         entities.clear();
+        previewSelection.clear();
+        previewIndices.clear();
+        entities.reserve(snapshot.entities.size());
         std::uint32_t nextId = 0;
         for (const auto& source : snapshot.entities)
-            entities.push_back({source, meshes.at(source.meshArtifactId),
+            entities.push_back({source.worldTransform, meshes.at(source.meshArtifactId),
                 materials.at(source.materialArtifactId), static_cast<RenderEntityId>(nextId++),
                 SceneSelectionId(snapshot.sceneId, source.sceneEntityId)});
     }
@@ -269,14 +278,16 @@ struct QtRenderHost::Impl
     SagaEngine::Render::Scene::RenderView BuildView() const
     {
         SagaEngine::Render::Scene::RenderView view;
+        view.drawItems.reserve(entities.size());
         for (const auto& entity : entities)
         {
             SagaEngine::Render::Scene::DrawItem item;
             item.entity = entity.renderId;
             item.mesh = entity.mesh;
+            const auto index = static_cast<std::size_t>(entity.renderId);
             item.material = highlighted.contains(entity.selectionId) ?
-                highlightedMaterials.at(entity.source.materialArtifactId) : entity.material;
-            item.model = SagaEngine::Math::Mat4::FromAffine(entity.source.worldTransform);
+                highlightedMaterials.at(snapshot.entities[index].materialArtifactId) : entity.material;
+            item.model = SagaEngine::Math::Mat4::FromAffine(entity.world);
             view.drawItems.push_back(item);
         }
         // The same sky, fog, ambient and tone mapping the game uses, so the
@@ -330,19 +341,52 @@ void QtRenderHost::Show()
 void QtRenderHost::Hide()
 { if (impl_->status.backendReady) impl_->status.state = QtRenderHostState::Hidden; }
 
-bool QtRenderHost::LoadScene(const EditorRenderSceneSnapshot& snapshot,
+bool QtRenderHost::LoadScene(EditorRenderSceneSnapshot snapshot,
                              const std::filesystem::path& cookedContentRoot)
 {
+    // No old instance may survive a failed replacement or an unattached surface.
+    impl_->previewSelection.clear();
+    impl_->previewIndices.clear();
+    impl_->entities.clear();
     if (impl_->status.backendReady && cookedContentRoot == impl_->contentRoot &&
         impl_->ResourcesUploadedFor(snapshot))
     {
-        impl_->snapshot = snapshot;
+        impl_->snapshot = std::move(snapshot);
         impl_->BindEntities();
         return true;
     }
-    impl_->snapshot = snapshot; impl_->contentRoot = cookedContentRoot;
+    impl_->snapshot = std::move(snapshot); impl_->contentRoot = cookedContentRoot;
     impl_->status.diagnostics.clear();
     return !impl_->status.backendReady || impl_->UploadScene();
+}
+
+void QtRenderHost::ClearTransformPreview() noexcept
+{
+    for (const auto i : impl_->previewIndices)
+        impl_->entities[i].world = impl_->snapshot.entities[i].worldTransform;
+    impl_->previewSelection.clear();
+    impl_->previewIndices.clear();
+}
+
+std::size_t QtRenderHost::PreviewTransforms(const SceneTransformSelection& drag)
+{
+    if (drag.SceneId() != impl_->snapshot.sceneId || impl_->entities.empty())
+    {
+        ClearTransformPreview();
+        return 0;
+    }
+    if (impl_->previewSelection != drag.Selection())
+    {
+        ClearTransformPreview();
+        impl_->previewSelection = drag.Selection();
+        for (std::size_t i = 0; i < impl_->entities.size(); ++i)
+            if (drag.Affects(impl_->snapshot.entities[i].sceneEntityId))
+                impl_->previewIndices.push_back(i);
+    }
+    // Absolute from the immutable bind pose. Drawing and picking share this value.
+    for (const auto i : impl_->previewIndices)
+        impl_->entities[i].world = drag.PreviewWorld(impl_->snapshot.entities[i].worldTransform);
+    return impl_->previewIndices.size();
 }
 
 const std::string& QtRenderHost::LoadedSceneId() const noexcept
@@ -416,11 +460,12 @@ std::optional<EditorSurfaceHit> QtRenderHost::PickSurface(float x, float y,
     for (const auto& entity : impl_->entities)
     {
         const auto& mesh = impl_->pickMeshes.at(entity.mesh);
-        const auto hit = mesh.Intersect(ray, entity.source.worldTransform, minDistance, maxDistance);
+        const auto hit = mesh.Intersect(ray, entity.world, minDistance, maxDistance);
         if (hit && (!nearest || hit->distance < maxDistance))
         {
             maxDistance = hit->distance;
-            nearest = EditorSurfaceHit{entity.source.sceneEntityId, hit->triangleIndex,
+            const auto index = static_cast<std::size_t>(entity.renderId);
+            nearest = EditorSurfaceHit{impl_->snapshot.entities[index].sceneEntityId, hit->triangleIndex,
                                        hit->distance, ray.PointAt(hit->distance), hit->weights};
         }
     }

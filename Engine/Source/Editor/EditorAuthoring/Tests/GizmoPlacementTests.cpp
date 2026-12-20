@@ -12,6 +12,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <nlohmann/json.hpp>
 
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -295,10 +297,14 @@ TEST_F(SceneLayoutTests, DragPreviewIsAbsoluteAndOneUndoRestoresTheWholeGroup)
     ASSERT_TRUE(drag->Preview(delta));
     EXPECT_TRUE(drag->Edits().empty());
     EXPECT_FALSE(transaction.SetTransforms(drag->Edits()));
+    const SceneTransformEdit* storage = nullptr;
     for (int i = 1; i <= 100; ++i)
     {
         delta.position[0] = i;
         ASSERT_TRUE(drag->Preview(delta));
+        ASSERT_EQ(drag->Edits().size(), 3u);
+        if (i == 1) storage = drag->Edits().data();
+        EXPECT_EQ(storage, drag->Edits().data());
     }
     ExpectX(document, 0, 3, 12);
     EXPECT_FALSE(document.Snapshot().dirty);
@@ -406,7 +412,146 @@ TEST_F(SceneLayoutTests, LocalAxisFollowsPrimaryAndUnrepresentableScaleClearsPre
     delta.scale[0] = 2;
     EXPECT_FALSE(drag->Preview(delta));
     EXPECT_TRUE(drag->Edits().empty());
+    const SagaEngine::Math::AffineTransform original = Transform::FromPosition({2, 4, 6});
+    EXPECT_EQ(drag->PreviewWorld(original), original);
+    delta = {};
+    delta.position[1] = 3;
+    ASSERT_TRUE(drag->Preview(delta));
+    ASSERT_EQ(drag->Edits().size(), 2u);
     ExpectX(document, 0, 3, 12);
+}
+
+TEST_F(SceneLayoutTests, EntityIndexTracksPublicationUndoRedoAndReload)
+{
+    const auto verify = [&]
+    {
+        for (const auto& entity : document.Entities())
+            EXPECT_EQ(document.FindEntity(entity.entityId), &entity);
+    };
+    verify();
+    const auto id = transaction.CreateEntity("Extra", std::nullopt,
+        R"([{"type":"Transform","position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}])");
+    ASSERT_TRUE(id);
+    ASSERT_NE(document.FindEntity(*id), nullptr);
+    verify();
+    journal.Undo();
+    EXPECT_EQ(document.FindEntity(*id), nullptr);
+    verify();
+    journal.Redo();
+    EXPECT_NE(document.FindEntity(*id), nullptr);
+    verify();
+    (void)document.Save();
+    ASSERT_TRUE(document.Reload());
+    verify();
+}
+
+TEST_F(SceneLayoutTests, ChildBeforeParentResolvesThroughTheSameWorldIndex)
+{
+    using namespace SagaEditor;
+    ASSERT_TRUE(transaction.SetParent("a", std::string("c")));
+    const SelectableId ids[]{roots[0].id, roots[2].id, roots[1].id};
+    const auto layout = ResolveSceneLayoutSelection(document, ids);
+    ASSERT_EQ(layout.roots.size(), 2u);
+    EXPECT_EQ(layout.roots.front()->entityId, "c");
+    EXPECT_EQ(layout.rootByEntity.at("a"), 0u);
+    EXPECT_EQ(layout.rootByEntity.at("b"), 1u);
+    auto drag = SceneTransformSelection::Capture(document, ids, false);
+    ASSERT_TRUE(drag);
+    EXPECT_TRUE(drag->Affects("a"));
+    EXPECT_FALSE(drag->Affects("outside"));
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 7.5f);
+}
+
+TEST_F(SceneLayoutTests, DISABLED_ProfileLargeTransformSelection)
+{
+    using namespace SagaEditor;
+    using Json = nlohmann::json;
+    using Clock = std::chrono::steady_clock;
+    constexpr int meshCount = 10000, selectedCount = 100, samples = 120;
+    const auto measure = [&](const char* name, auto&& task)
+    {
+        const auto start = Clock::now();
+        task();
+        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+            Clock::now() - start).count();
+        RecordProperty(name, std::to_string(elapsed));
+        std::cout << name << " = " << elapsed << " us\n";
+    };
+    Json input = {{"schemaVersion", 2}, {"sceneId", "large"}, {"entities", Json::array()}};
+    std::vector<SelectableId> ids;
+    for (int i = 0; i < meshCount; ++i)
+    {
+        const auto id = "entity-" + std::to_string(i);
+        if (i % (meshCount / selectedCount) == 0) ids.push_back(SceneSelectionId("large", id));
+        input["entities"].push_back({
+            {"entityId", id}, {"name", id},
+            {"components", Json::array({
+                Json{{"type", "Transform"}, {"position", {i, 0, 0}},
+                     {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}},
+                Json{{"type", "MeshRenderer"}, {"meshAssetId", "mesh"}, {"materialAssetId", "material"}}
+            })}
+        });
+    }
+    Json copy;
+    std::string bytes;
+    measure("json_copy_us", [&] { copy = input; });
+    measure("json_dump_us", [&] { bytes = copy.dump(2) + "\n"; });
+    copy = nullptr;
+    measure("json_parse_us", [&] { copy = Json::parse(bytes); });
+    ASSERT_EQ(copy, input);
+    RecordProperty("serialized_bytes", std::to_string(bytes.size()));
+    std::cout << "serialized_bytes = " << bytes.size() << '\n';
+    std::ofstream(path, std::ios::binary) << bytes;
+    input = nullptr;
+    copy = nullptr;
+    SceneDocument scene(path);
+    bool ok = false;
+    measure("load_validate_read_us", [&] { ok = scene.Load(); });
+    ASSERT_TRUE(ok);
+    SceneLayoutSelection selection;
+    measure("resolve_us", [&] { selection = ResolveSceneLayoutSelection(scene, ids); });
+    ASSERT_EQ(selection.roots.size(), static_cast<std::size_t>(selectedCount));
+    selection = {};
+    EditorRenderSceneSnapshotResult built;
+    measure("snapshot_us", [&] { built = BuildEditorRenderSceneSnapshot(scene); });
+    ASSERT_TRUE(built.Succeeded());
+    ASSERT_EQ(built.snapshot.entities.size(), static_cast<std::size_t>(meshCount));
+    std::optional<SceneTransformSelection> drag;
+    measure("capture_us", [&] { drag = SceneTransformSelection::Capture(scene, ids, false); });
+    ASSERT_TRUE(drag);
+    std::vector<std::size_t> indices;
+    const auto& meshes = built.snapshot.entities;
+    measure("preview_index_us", [&]
+    {
+        for (std::size_t i = 0; i < meshes.size(); ++i)
+            if (drag->Affects(meshes[i].sceneEntityId)) indices.push_back(i);
+    });
+    ASSERT_EQ(indices.size(), static_cast<std::size_t>(selectedCount));
+    SceneTransformReadModel delta;
+    double checksum = 0;
+    measure("preview_120_us", [&]
+    {
+        for (int step = 1; step <= samples; ++step)
+        {
+            delta.position[1] = step;
+            if (!drag->Preview(delta)) { ok = false; return; }
+            for (const auto i : indices)
+                checksum += drag->PreviewWorld(meshes[i].worldTransform).position.y;
+        }
+    });
+    ASSERT_TRUE(ok);
+    EXPECT_DOUBLE_EQ(checksum, selectedCount * samples * (samples + 1) / 2.0);
+    const auto storage = indices.capacity() * sizeof(std::size_t) +
+        drag->Edits().capacity() * sizeof(SceneTransformEdit);
+    // Two vector capacities only. Excludes string allocations, DOMs and render resources.
+    RecordProperty("index_and_edit_buffer_bytes", std::to_string(storage));
+    std::cout << "index_and_edit_buffer_bytes = " << storage << '\n';
+    EXPECT_FALSE(scene.CanUndo());
+    measure("commit_validate_publish_us", [&] { ok = scene.SetTransforms(drag->Edits()); });
+    ASSERT_TRUE(ok);
+    measure("undo_reparse_us", [&] { ok = scene.Undo(); });
+    ASSERT_TRUE(ok);
+    EXPECT_FALSE(scene.CanUndo());
 }
 
 TEST_F(SceneLayoutTests, HundredRootsMoveTogetherAndUndoTogether)

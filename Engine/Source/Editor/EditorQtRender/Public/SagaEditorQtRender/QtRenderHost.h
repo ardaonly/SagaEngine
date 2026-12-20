@@ -18,6 +18,8 @@
 
 namespace SagaEditor
 {
+class SceneTransformSelection;
+
 enum class QtRenderHostState : std::uint8_t
 {
     Created,
@@ -79,9 +81,13 @@ public:
     /// Uploads the scene's meshes and materials. When every mesh and material
     /// is already uploaded from the same content, only the entities change,
     /// so moving an object does not reload anything.
-    [[nodiscard]] bool LoadScene(const EditorRenderSceneSnapshot& snapshot,
+    [[nodiscard]] bool LoadScene(EditorRenderSceneSnapshot snapshot,
                                  const std::filesystem::path& cookedContentRoot);
     [[nodiscard]] const std::string& LoadedSceneId() const noexcept;
+    /// Reuse the bound meshes and the original snapshot during a drag.
+    /// Returns the number of affected mesh instances. Never retains the drag.
+    std::size_t PreviewTransforms(const SceneTransformSelection& drag);
+    void ClearTransformPreview() noexcept;
     /// Borrow uploaded picking geometry for a synchronous layout operation.
     /// The spans expire on scene/resource replacement or host teardown.
     [[nodiscard]] std::optional<GizmoVertexSource> LayoutMesh(

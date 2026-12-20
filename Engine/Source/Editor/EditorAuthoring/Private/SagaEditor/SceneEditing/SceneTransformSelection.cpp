@@ -52,23 +52,33 @@ std::optional<SceneTransformSelection> SceneTransformSelection::Capture(
     drag.frame_ = *frame;
     drag.planar_ = scene.Dimension() == SceneDimension::TwoD;
     drag.ids_.assign(ids.begin(), ids.end());
+    drag.sceneId_ = scene.SceneId();
     drag.roots_.reserve(layout.roots.size());
+    drag.edits_.reserve(layout.roots.size());
     for (const auto* entity : layout.roots)
     {
         const auto parent = entity->parentEntityId ?
             SceneEntityWorldTransform(scene, *entity->parentEntityId) : AffineTransform{};
         const auto inverse = parent.TryInverse();
         if (!inverse) return {};
-        drag.roots_.push_back({entity->entityId, *entity->transform,
+        drag.edits_.push_back({entity->entityId, *entity->transform});
+        drag.roots_.push_back({*entity->transform,
             SceneEntityWorldTransform(scene, entity->entityId), *inverse});
     }
+    drag.affected_.reserve(layout.rootByEntity.size());
     for (const auto& entry : layout.rootByEntity) drag.affected_.emplace(entry.first);
     return drag;
 }
 
+const std::vector<SceneTransformEdit>& SceneTransformSelection::Edits() const noexcept
+{
+    static const std::vector<SceneTransformEdit> empty;
+    return previewValid_ ? edits_ : empty;
+}
+
 void SceneTransformSelection::ResetPreview() noexcept
 {
-    edits_.clear();
+    previewValid_ = false;
     offset_ = {};
     linear_ = {};
 }
@@ -105,10 +115,9 @@ bool SceneTransformSelection::Preview(const SceneTransformReadModel& delta)
         const AffineTransform inverse = Transform::FromPositionRotation({}, frame_.axes.Conjugate());
         linear = basis.CombineWith(Transform{{}, turn.Normalized(), scale}).CombineWith(inverse);
     }
-    std::vector<SceneTransformEdit> pending;
-    pending.reserve(roots_.size());
-    for (const auto& root : roots_)
+    for (std::size_t i = 0; i < roots_.size(); ++i)
     {
+        const auto& root = roots_[i];
         auto next = root.local;
         const Vec3 arm = root.world.position - frame_.pivot;
         const Vec3 motion = shift + (linear.TransformVector(arm) - arm);
@@ -133,25 +142,27 @@ bool SceneTransformSelection::Preview(const SceneTransformReadModel& delta)
                     next.scale[axis] = v;
             }
         }
-        pending.push_back({root.id, next});
+        edits_[i].transform = next;
     }
-    edits_ = std::move(pending);
+    previewValid_ = true;
     offset_ = shift;
     linear_ = linear;
     return true;
 }
 
+AffineTransform SceneTransformSelection::PreviewWorld(const AffineTransform& original) const noexcept
+{
+    if (!previewValid_) return original;
+    const auto relative = original.position - frame_.pivot;
+    auto world = linear_.CombineWith(original);
+    world.position = original.position + (linear_.TransformVector(relative) - relative) + offset_;
+    return world;
+}
+
 void SceneTransformSelection::ApplyPreview(EditorRenderSceneSnapshot& snapshot) const
 {
-    if (edits_.empty()) return;
+    if (!previewValid_) return;
     for (auto& entity : snapshot.entities)
-    {
-        if (!affected_.contains(entity.sceneEntityId)) continue;
-        auto& world = entity.worldTransform;
-        const auto relative = world.position - frame_.pivot;
-        const auto position = world.position + (linear_.TransformVector(relative) - relative) + offset_;
-        world = linear_.CombineWith(world);
-        world.position = position;
-    }
+        if (Affects(entity.sceneEntityId)) entity.worldTransform = PreviewWorld(entity.worldTransform);
 }
 } // namespace SagaEditor

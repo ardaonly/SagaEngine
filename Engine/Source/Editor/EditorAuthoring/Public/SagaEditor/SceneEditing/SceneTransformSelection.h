@@ -33,7 +33,11 @@ public:
         const SceneDocument& scene, std::span<const SelectableId> ids, bool local);
     [[nodiscard]] const SelectionFrame& Frame() const noexcept { return frame_; }
     [[nodiscard]] const std::vector<SelectableId>& Selection() const noexcept { return ids_; }
-    [[nodiscard]] const std::vector<SceneTransformEdit>& Edits() const noexcept { return edits_; }
+    [[nodiscard]] const std::vector<SceneTransformEdit>& Edits() const noexcept;
+    [[nodiscard]] const std::string& SceneId() const noexcept { return sceneId_; }
+    [[nodiscard]] bool Affects(const std::string& id) const { return affected_.contains(id); }
+    [[nodiscard]] SagaEngine::Math::AffineTransform PreviewWorld(
+        const SagaEngine::Math::AffineTransform& original) const noexcept;
     [[nodiscard]] SagaEngine::Math::Vec3 Pivot() const noexcept { return frame_.pivot + offset_; }
     [[nodiscard]] bool Preview(const SceneTransformReadModel& delta);
     void ResetPreview() noexcept;
@@ -41,7 +45,6 @@ public:
 private:
     struct Root
     {
-        std::string id;
         SceneTransformReadModel local;
         SagaEngine::Math::AffineTransform world, inverseParent;
     };
@@ -49,7 +52,10 @@ private:
     std::vector<SelectableId> ids_;
     std::vector<Root> roots_;
     std::unordered_set<std::string> affected_;
+    std::string sceneId_;
+    // One slot per root. Invalid or reset deltas hide the entire buffer.
     std::vector<SceneTransformEdit> edits_;
+    bool previewValid_ = false;
     SagaEngine::Math::AffineTransform linear_{};
     SagaEngine::Math::Vec3 offset_{};
     bool planar_ = false;

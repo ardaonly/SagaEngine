@@ -8,8 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <map>
-#include <set>
+#include <vector>
 
 namespace SagaEditor
 {
@@ -49,34 +48,46 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
     result.snapshot.sceneId = document.SceneId();
     result.snapshot.revisionHash = HashDocumentBytes(document.Snapshot().baseDiskHash +
         std::to_string(document.Snapshot().inMemoryRevision));
-    std::map<std::string, const SceneEntityReadModel*> byId;
-    for (const auto& entity : document.Entities()) byId.emplace(entity.entityId, &entity);
-    std::map<std::string, AffineTransform> world;
-    std::set<std::string> visiting;
-    const auto resolveWorld = [&](const auto& self, const SceneEntityReadModel& entity) -> AffineTransform
+    // Reuse the document ID index. Resolve each ancestor once and avoid recursing
+    // through deep scenes, including scenes saved in child-before-parent order.
+    const auto& entities = document.Entities();
+    enum class State : unsigned char { Unseen, Visiting, Done };
+    std::vector<State> state(entities.size(), State::Unseen);
+    std::vector<AffineTransform> world(entities.size());
+    std::vector<std::size_t> path;
+    for (std::size_t i = 0; i < entities.size(); ++i)
     {
-        if (const auto found = world.find(entity.entityId); found != world.end()) return found->second;
-        if (!visiting.insert(entity.entityId).second)
+        path.clear();
+        auto cursor = i;
+        while (state[cursor] == State::Unseen)
         {
-            result.diagnostics.push_back("Scene snapshot encountered a parent cycle: " + entity.entityId);
-            return {};
+            path.push_back(cursor);
+            state[cursor] = State::Visiting;
+            const auto& parentId = entities[cursor].parentEntityId;
+            if (!parentId) break;
+            const auto* parent = document.FindEntity(*parentId);
+            if (!parent)
+            {
+                result.diagnostics.push_back("Scene snapshot parent is missing: " + *parentId);
+                return result;
+            }
+            cursor = static_cast<std::size_t>(parent - entities.data());
+            if (state[cursor] == State::Visiting)
+            {
+                result.diagnostics.push_back("Scene snapshot encountered a parent cycle: " + parent->entityId);
+                return result;
+            }
         }
-        AffineTransform value = LocalTransform(entity);
-        if (entity.parentEntityId)
+        for (auto it = path.rbegin(); it != path.rend(); ++it)
         {
-            const auto parent = byId.find(*entity.parentEntityId);
-            if (parent == byId.end())
-                result.diagnostics.push_back("Scene snapshot parent is missing: " + *entity.parentEntityId);
-            else value = self(self, *parent->second).CombineWith(value);
+            const auto& node = entities[*it];
+            const AffineTransform local = LocalTransform(node);
+            world[*it] = node.parentEntityId ? world[cursor].CombineWith(local) : local;
+            state[*it] = State::Done;
+            cursor = *it;
         }
-        visiting.erase(entity.entityId);
-        world.emplace(entity.entityId, value);
-        return value;
-    };
-
-    for (const auto& entity : document.Entities())
-    {
-        const auto worldTransform = resolveWorld(resolveWorld, entity);
+        const auto& entity = entities[i];
+        const auto& worldTransform = world[i];
         if (const auto* mesh = Component(entity, "MeshRenderer"))
         {
             try

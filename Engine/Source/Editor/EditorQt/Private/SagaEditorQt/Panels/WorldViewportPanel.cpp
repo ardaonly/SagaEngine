@@ -308,6 +308,8 @@ protected:
     QPaintEngine* paintEngine() const override { return nullptr; }
     void paintEvent(QPaintEvent*) override
     {
+        // Coalesce mouse events. Only the last valid delta needs to reach the renderer.
+        if (transformDrag) host.PreviewTransforms(*transformDrag);
         UpdateGizmoOverlay();
         (void)host.RequestFrame(camera);
     }
@@ -725,10 +727,7 @@ private:
         if (!observedScene || contentRoot.empty()) return;
         auto built = BuildEditorRenderSceneSnapshot(*observedScene);
         if (built.Succeeded())
-        {
-            if (transformDrag) transformDrag->ApplyPreview(built.snapshot);
-            (void)host.LoadScene(built.snapshot, contentRoot);
-        }
+            (void)host.LoadScene(std::move(built.snapshot), contentRoot);
         RequestFrame();
     }
 
@@ -853,12 +852,13 @@ private:
     void BeginGizmoDrag(const QPointF& position)
     {
         if (!journal || !selection || !observedScene || selection->IsEmpty()) return;
-        auto captured = SceneTransformSelection::Capture(*observedScene, selection->GetAll(), localAxes);
-        if (!captured) return;
-        const auto& frame = captured->Frame();
-        if (!gizmo.BeginDrag(frame.ToLocal(RayAt(position)), {}, {},
-                TransformGizmo::ConfigFor(camera, frame.pivot, static_cast<float>(PhysicalHeight()))))
+        const auto frame = GizmoFrame();
+        if (!frame || !gizmo.BeginDrag(frame->ToLocal(RayAt(position)), {}, {},
+                TransformGizmo::ConfigFor(camera, frame->pivot, static_cast<float>(PhysicalHeight()))))
             return;
+        // Only allocate drag state after the user grabs a handle.
+        auto captured = SceneTransformSelection::Capture(*observedScene, selection->GetAll(), localAxes);
+        if (!captured) { gizmo.EndDrag(); return; }
         transformDrag = std::move(captured);
         RequestFrame();
     }
@@ -873,12 +873,12 @@ private:
         else if (!transformDrag->Preview(*delta))
             QToolTip::showText(mapToGlobal(position.toPoint()),
                 tr("Cannot apply this transform to the whole selection. Try local axes or uniform scale."), this);
-        RebuildScene();
     }
 
     void ClearGizmoDrag()
     {
         if (!transformDrag) return;
+        host.ClearTransformPreview();
         transformDrag.reset();
         gizmo.EndDrag();
         hoveredHandle = GizmoHandle::None;
@@ -901,7 +901,6 @@ private:
             if (changed && observedScene == scene && selection && selection->IsEmpty())
                 selection->SetSelection(ids);
         }
-        if (!changed) RebuildScene();
         RequestFrame();
     }
 

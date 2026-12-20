@@ -486,6 +486,8 @@ struct SceneDocument::Impl
     Json root;
     std::string sceneId;
     std::vector<SceneEntityReadModel> entities;
+    // Views borrow entity IDs. Build after all vector growth, clear before mutation.
+    std::unordered_map<std::string_view, std::size_t> byId;
     std::map<ChangeSubscription, ChangeCallback> callbacks;
     ChangeSubscription nextSubscription = 1;
 
@@ -559,17 +561,23 @@ const std::vector<SceneEntityReadModel>& SceneDocument::Entities() const noexcep
 
 const SceneEntityReadModel* SceneDocument::FindEntity(std::string_view entityId) const noexcept
 {
-    for (const auto& entity : impl_->entities)
-        if (entity.entityId == entityId) return &entity;
-    return nullptr;
+    const auto it = impl_->byId.find(entityId);
+    return it == impl_->byId.end() ? nullptr : &impl_->entities[it->second];
 }
 
 bool SceneDocument::RefreshReadModel()
 {
     try { impl_->root = Json::parse(impl_->text.Text()); }
     catch (const Json::exception&) { return false; }
+    return PublishReadModel();
+}
+
+bool SceneDocument::PublishReadModel()
+{
+    impl_->byId.clear();
     impl_->sceneId = impl_->root["sceneId"].get<std::string>();
     impl_->entities.clear();
+    impl_->entities.reserve(impl_->root["entities"].size());
     for (const auto& source : impl_->root["entities"])
     {
         SceneEntityReadModel entity;
@@ -592,6 +600,9 @@ bool SceneDocument::RefreshReadModel()
         }
         impl_->entities.push_back(std::move(entity));
     }
+    impl_->byId.reserve(impl_->entities.size());
+    for (std::size_t i = 0; i < impl_->entities.size(); ++i)
+        impl_->byId.emplace(impl_->entities[i].entityId, i);
     const auto callbacks = impl_->callbacks;
     for (const auto& [subscription, callback] : callbacks)
     {
@@ -693,7 +704,9 @@ bool SceneDocument::SetPositions(std::span<const ScenePositionEdit> edits)
     auto next = impl_->root;
     if (!ApplyTransformBatch(next, edits)) return false;
     if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
-    return RefreshReadModel();
+    // ReplaceText validated this exact serialization. Reuse the candidate DOM.
+    impl_->root = std::move(next);
+    return PublishReadModel();
 }
 
 bool SceneDocument::SetTransforms(std::span<const SceneTransformEdit> edits)
@@ -702,7 +715,8 @@ bool SceneDocument::SetTransforms(std::span<const SceneTransformEdit> edits)
     auto next = impl_->root;
     if (!ApplyTransformBatch(next, edits)) return false;
     if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
-    return RefreshReadModel();
+    impl_->root = std::move(next);
+    return PublishReadModel();
 }
 
 std::optional<std::string> SceneDocument::CreateEntity(

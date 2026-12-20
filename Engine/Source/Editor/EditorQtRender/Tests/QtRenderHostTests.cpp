@@ -5,6 +5,8 @@
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
+#include "SagaEditor/SceneEditing/SceneTransformSelection.h"
+#include <cmath>
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEngine/Render/Materials/Material.h"
 
@@ -232,6 +234,46 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     ASSERT_TRUE(host.RequestFrame({}));
     EXPECT_EQ(backend->drawMaterials, normal);
     EXPECT_EQ(backend->nextMaterial, 6U) << "selection changes reuse uploaded materials";
+
+    // Isolate one cooked mesh and place the centre ray through a triangle interior.
+    auto single = sceneData;
+    single.entities = {sceneData.entities[1]};
+    single.entities.front().worldTransform = {};
+    ASSERT_TRUE(host.LoadScene(single, contentRoot));
+    const auto mesh = host.LayoutMesh(single.entities.front(), 1);
+    ASSERT_TRUE(mesh);
+    SagaEditor::ViewportCamera camera;
+    float best = 0;
+    for (std::size_t i = 2; i < mesh->indices.size(); i += 3)
+    {
+        const auto a = mesh->positions[mesh->indices[i - 2]];
+        const auto b = mesh->positions[mesh->indices[i - 1]];
+        const auto c = mesh->positions[mesh->indices[i]];
+        const float area = std::abs((b - a).Cross(c - a).z);
+        if (area <= best) continue;
+        camera.pivot = (a + b + c) * (1.f / 3.f);
+        best = area;
+    }
+    ASSERT_GT(best, 0.f);
+    ASSERT_TRUE(host.Pick(320, 180, camera));
+    const SagaEditor::SelectableId picked[]{handle(1)};
+    auto drag = SagaEditor::SceneTransformSelection::Capture(scene, picked, false);
+    ASSERT_TRUE(drag);
+    SagaEditor::SceneTransformReadModel delta;
+    delta.position[0] = 1000;
+    ASSERT_TRUE(drag->Preview(delta));
+    EXPECT_EQ(host.PreviewTransforms(*drag), 1u);
+    EXPECT_FALSE(host.Pick(320, 180, camera));
+    host.ClearTransformPreview();
+    EXPECT_TRUE(host.Pick(320, 180, camera));
+    EXPECT_EQ(host.PreviewTransforms(*drag), 1u);
+    drag->ResetPreview();
+    EXPECT_EQ(host.PreviewTransforms(*drag), 1u);
+    EXPECT_TRUE(host.Pick(320, 180, camera));
+    ASSERT_TRUE(host.LoadScene(other, contentRoot));
+    EXPECT_EQ(host.PreviewTransforms(*drag), 0u);
+    EXPECT_EQ(backend->nextMesh, 3u);
+    EXPECT_EQ(backend->nextMaterial, 6u);
     host.Destroy();
 
     std::error_code ignored;
