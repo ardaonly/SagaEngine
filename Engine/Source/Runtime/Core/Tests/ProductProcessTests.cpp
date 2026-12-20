@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -200,26 +201,59 @@ TEST(ProductProcessTests, KeepsTheTenNewestLogsOfOneProgram)
     std::filesystem::remove_all(root);
 }
 
+#ifndef _WIN32
+TEST(ProductProcessTests, CrashDumpRespectsSmallByteLimit)
+{
+    const auto root = FreshDirectory("saga-crash-size-limit");
+    EXPECT_EXIT(
+        {
+            SagaEngine::Core::Log::CrashHandlerConfig config;
+            config.dumpDirectory = root.string();
+            config.fileStem = "limited";
+            config.maxDumpBytes = 32;
+            if (!SagaEngine::Core::Log::InstallCrashHandler(config)) std::_Exit(1);
+            std::abort();
+        },
+        ::testing::KilledBySignal(SIGABRT), "");
+    const auto reports = FilesWithExtension(root, ".txt");
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_EQ(std::filesystem::file_size(reports.front()), 32u);
+    std::filesystem::remove_all(root);
+}
+#endif
+
 TEST(ProductProcessTests, ACrashLeavesAReportWithTheStackAndTheLog)
 {
     const auto root = FreshDirectory("saga-crash-end-to-end-test");
     StateFolder state(root);
 
-    EXPECT_DEATH(
+#ifdef _WIN32
+    const auto expectedExit = ::testing::ExitedWithCode(3);
+#else
+    const auto expectedExit = ::testing::KilledBySignal(SIGABRT);
+#endif
+    EXPECT_EXIT(
         {
             SagaEngine::Core::PrepareProductProcess("saga-crash-test");
             SagaEngine::Core::Log::Logf(SagaEngine::Core::Log::Level::Info, "editor",
                                         "Opening the door scene");
             std::abort();
         },
-        "");
+        expectedExit, "");
 
     const auto reports = SagaEngine::Core::UnseenCrashReports(SagaEngine::Core::CrashReportDirectory());
     ASSERT_EQ(reports.size(), 1u);
     EXPECT_EQ(reports.front().filename().string().rfind("saga-crash-test.", 0), 0u);
     const std::string summary = ReadAll(reports.front());
     EXPECT_NE(summary.find("log="), std::string::npos);
-    EXPECT_NE(summary.find("stack:"), std::string::npos);
+#ifdef _WIN32
+    EXPECT_NE(summary.find("  #00 "), std::string::npos);
+    EXPECT_NE(summary.find("+0x"), std::string::npos);
+#elif (defined(__linux__) || defined(__APPLE__)) && (defined(__x86_64__) || defined(__aarch64__))
+    const auto frame = summary.find("  #00 pc=0x");
+    ASSERT_NE(frame, std::string::npos);
+    EXPECT_NE(std::strtoull(summary.c_str() + frame + 11, nullptr, 16), 0ull);
+#endif
 
     const std::string full = SagaEngine::Core::AttachLogTailToCrashReport(reports.front());
     EXPECT_NE(full.find("--- Last lines of the log ---"), std::string::npos);

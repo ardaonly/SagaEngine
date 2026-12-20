@@ -3,9 +3,8 @@
 /// @brief Async-signal-safe crash dump writer.
 ///
 /// Implementation notes:
-///   - Everything inside the signal handlers is strictly async-signal-
-///     safe.  No malloc, no C++ streams, no locks.  The writer formats
-///     into a static buffer and then calls `write(2)` once.
+///   - On POSIX, record the interrupted PC without invoking an unwinder.
+///     Only bounded writes and async-signal-safe operations run there.
 ///   - The config is captured into static storage at Install time so
 ///     the handler does not have to chase a pointer that might be
 ///     freed before the crash.
@@ -38,10 +37,11 @@
     #include <csignal>
     #include <fcntl.h>
     #include <unistd.h>
-    #if __has_include(<execinfo.h>)
-        #include <execinfo.h>
-        #define SAGA_CRASH_HAS_BACKTRACE 1
-    #endif
+    #include <cerrno>
+    #include <memory>
+    #include <new>
+    #include <pthread.h>
+    #include <ucontext.h>
 #endif
 
 namespace SagaEngine::Core::Log {
@@ -311,16 +311,21 @@ void WriteWindowsCrash(EXCEPTION_POINTERS* info, const char* reason) noexcept
     if (summary != INVALID_HANDLE_VALUE)
     {
         DWORD written = 0;
+        const auto limit = static_cast<DWORD>(g_config.maxDumpBytes);
         if (textLength > 0)
-            ::WriteFile(summary, text,
-                        static_cast<DWORD>(std::min(textLength, static_cast<int>(sizeof(text)) - 1)),
-                        &written, nullptr);
+        {
+            const auto count = static_cast<DWORD>(std::min(textLength, static_cast<int>(sizeof(text)) - 1));
+            ::WriteFile(summary, text, std::min(count, limit), &written, nullptr);
+        }
         ::FlushFileBuffers(summary);
         const int stackLength = DescribeWindowsStack(
             info != nullptr ? info->ContextRecord : nullptr,
             record != nullptr ? record->ExceptionCode : 0);
-        if (stackLength > 0)
-            ::WriteFile(summary, g_stackText, static_cast<DWORD>(stackLength), &written, nullptr);
+        if (stackLength > 0 && written < limit)
+        {
+            const auto count = std::min(static_cast<DWORD>(stackLength), limit - written);
+            ::WriteFile(summary, g_stackText, count, &written, nullptr);
+        }
         ::CloseHandle(summary);
     }
 }
@@ -370,10 +375,63 @@ void HandleWindowsInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t
 
 #if !defined(_WIN32)
 
+constexpr int crashSignals[] = { SIGSEGV, SIGILL, SIGFPE, SIGABRT, SIGBUS };
+constexpr std::size_t signalCount = sizeof(crashSignals) / sizeof(crashSignals[0]);
+struct sigaction previousActions[signalCount]{};
+static_assert(std::atomic<bool>::is_always_lock_free);
+
+// sigaltstack is thread-local. Respect stacks provided by a host or sanitizer.
+thread_local std::unique_ptr<unsigned char[]> crashStack;
+
+bool PrepareCrashStack()
+{
+    stack_t current{};
+    if (::sigaltstack(nullptr, &current) != 0) return false;
+    if ((current.ss_flags & SS_DISABLE) == 0) return true;
+    stack_t stack{};
+    stack.ss_size = 64 * 1024;
+    crashStack.reset(new (std::nothrow) unsigned char[stack.ss_size]);
+    if (!crashStack) return false;
+    stack.ss_sp = crashStack.get();
+    if (::sigaltstack(&stack, nullptr) == 0) return true;
+    crashStack.reset();
+    return false;
+}
+
+void ReleaseCrashStack()
+{
+    if (!crashStack) return;
+    stack_t current{};
+    if (::sigaltstack(nullptr, &current) != 0) return;
+    if (current.ss_sp == crashStack.get())
+    {
+        stack_t disabled{};
+        disabled.ss_flags = SS_DISABLE;
+        if (::sigaltstack(&disabled, nullptr) != 0) return;
+    }
+    crashStack.reset();
+}
+
+std::uintptr_t InterruptedPc(void* context) noexcept
+{
+    if (!context) return 0;
+#if defined(__linux__) && defined(__x86_64__) && defined(REG_RIP)
+    return static_cast<std::uintptr_t>(static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP]);
+#elif defined(__linux__) && defined(__aarch64__)
+    return static_cast<ucontext_t*>(context)->uc_mcontext.pc;
+#elif defined(__APPLE__) && defined(__x86_64__)
+    return static_cast<ucontext_t*>(context)->uc_mcontext->__ss.__rip;
+#elif defined(__APPLE__) && defined(__aarch64__)
+    return static_cast<ucontext_t*>(context)->uc_mcontext->__ss.__pc;
+#else
+    return 0;
+#endif
+}
+
 /// Synchronous, async-signal-safe crash handler.  Runs in the context
 /// of the crashing thread; it MUST return or re-raise so the kernel
 /// can continue the termination sequence.
-[[noreturn]] void HandlePosixCrash(int signo, siginfo_t* info, void* /*context*/)
+[[noreturn]] void HandlePosixCrash(int signo, siginfo_t* info, void* context)
 {
     // Re-entrancy guard: a crash inside the handler is pathological.
     // Abort immediately so we don't corrupt any half-written dump.
@@ -381,13 +439,11 @@ void HandleWindowsInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t
     if (!g_alreadyHandling.compare_exchange_strong(
             expected, true, std::memory_order_acq_rel))
     {
-        _exit(139);
+        _exit(128 + signo);
     }
 
-    // Pre-sized stack buffer.  8 KiB is the envelope; we can bump it
-    // via config, but the static sized here matches the default so
-    // the common case uses no heap.
-    char buf[8192];
+    // The one-shot guard also gives this thread exclusive use of the buffer.
+    static char buf[8192];
     std::size_t len = 0;
 
     len = AppendLiteral(buf, sizeof(buf), len, "=== SagaEngine crash dump ===\n");
@@ -419,6 +475,16 @@ void HandleWindowsInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t
         len = AppendLiteral(buf, sizeof(buf), len, "\n");
     }
 
+    const auto pc = InterruptedPc(context);
+    if (pc != 0)
+    {
+        len = AppendLiteral(buf, sizeof(buf), len, "stack:\n  #00 pc=0x");
+        for (std::size_t digit = sizeof(pc) * 2; digit && len + 1 < sizeof(buf); --digit)
+            buf[len++] = "0123456789abcdef"[(pc >> ((digit - 1) * 4)) & 15];
+        len = AppendLiteral(buf, sizeof(buf), len, "\n");
+    }
+    if (len > g_config.maxDumpBytes) len = g_config.maxDumpBytes;
+
     // Compose the dump file path in a second static buffer.  Opening
     // the file is the one syscall sequence we cannot elide, and it is
     // on the POSIX async-signal-safe list.
@@ -442,19 +508,11 @@ void HandleWindowsInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t
         while (written < static_cast<ssize_t>(len))
         {
             const ssize_t n = ::write(fd, buf + written, len - written);
+            if (n < 0 && errno == EINTR) continue;
             if (n <= 0)
                 break;
             written += n;
         }
-#if defined(SAGA_CRASH_HAS_BACKTRACE)
-        // backtrace() was warmed up in Install, so it no longer loads
-        // libgcc here; backtrace_symbols_fd writes straight to the file.
-        void* frames[64];
-        const int frameCount = ::backtrace(frames, 64);
-        static const char stackTitle[] = "stack:\n";
-        if (::write(fd, stackTitle, sizeof(stackTitle) - 1) > 0 && frameCount > 0)
-            ::backtrace_symbols_fd(frames, frameCount, fd);
-#endif
         ::close(fd);
     }
 
@@ -464,9 +522,13 @@ void HandleWindowsInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t
     // status observed by the parent init.
     if (g_config.reRaiseAfterDump)
     {
-        ::raise(signo);
+        sigset_t unblock;
+        ::sigemptyset(&unblock);
+        ::sigaddset(&unblock, signo);
+        if (::pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr) == 0)
+            ::raise(signo);
     }
-    _exit(139);
+    _exit(128 + signo);
 }
 
 #endif // !_WIN32
@@ -510,27 +572,23 @@ bool InstallCrashHandler(const CrashHandlerConfig& config)
     g_installed.store(true, std::memory_order_release);
     return true;
 #else
-#if defined(SAGA_CRASH_HAS_BACKTRACE)
-    {
-        // The first backtrace() call may load libgcc and allocate; do
-        // that now, not inside the signal handler.
-        void* warmUp[2];
-        (void)::backtrace(warmUp, 2);
-    }
-#endif
+    if (g_installed.load(std::memory_order_acquire)) return true;
+    if (!PrepareCrashStack()) return false;
     struct sigaction action{};
     action.sa_sigaction = &HandlePosixCrash;
     action.sa_flags     = SA_SIGINFO | SA_RESETHAND | SA_ONSTACK;
     sigemptyset(&action.sa_mask);
 
-    // Install for every signal that realistically means "the process
-    // is dead, please dump and exit".  SIGPIPE and friends are
-    // deliberately left alone — they are recoverable.
-    const int signals[] = { SIGSEGV, SIGILL, SIGFPE, SIGABRT, SIGBUS };
-    for (const int s : signals)
+    for (std::size_t i = 0; i < signalCount; ++i)
     {
-        if (::sigaction(s, &action, nullptr) != 0)
-            return false;
+        if (::sigaction(crashSignals[i], &action, &previousActions[i]) == 0) continue;
+        while (i > 0)
+        {
+            --i;
+            ::sigaction(crashSignals[i], &previousActions[i], nullptr);
+        }
+        ReleaseCrashStack();
+        return false;
     }
 
     g_installed.store(true, std::memory_order_release);
@@ -554,18 +612,11 @@ void UninstallCrashHandler()
     g_alreadyHandling.store(false, std::memory_order_release);
     g_installed.store(false, std::memory_order_release);
 #else
-    struct sigaction action{};
-    action.sa_handler = SIG_DFL;
-    sigemptyset(&action.sa_mask);
-    action.sa_flags = 0;
-
-    const int signals[] = { SIGSEGV, SIGILL, SIGFPE, SIGABRT, SIGBUS };
-    for (const int s : signals)
-    {
-        ::sigaction(s, &action, nullptr);
-    }
-
-    g_installed.store(false, std::memory_order_release);
+    if (!g_installed.exchange(false, std::memory_order_acq_rel)) return;
+    for (std::size_t i = 0; i < signalCount; ++i)
+        ::sigaction(crashSignals[i], &previousActions[i], nullptr);
+    ReleaseCrashStack();
+    g_alreadyHandling.store(false, std::memory_order_release);
 #endif
 }
 

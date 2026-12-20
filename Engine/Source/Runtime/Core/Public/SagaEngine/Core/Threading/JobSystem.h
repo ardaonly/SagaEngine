@@ -2,6 +2,7 @@
 #pragma once
 
 #include <atomic>
+#include <exception>
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -21,7 +22,11 @@ public:
 
 private:
     friend class JobSystem;
-    std::shared_ptr<std::atomic<int>> _counter;
+    struct Completion {
+        std::atomic<bool> done{false};
+        std::exception_ptr error;
+    };
+    std::shared_ptr<Completion> _counter;
 };
 
 class JobSystem {
@@ -53,22 +58,17 @@ private:
 
 template<typename F>
 JobHandle JobSystem::Schedule(F&& job, std::vector<JobHandle> dependencies) {
-    auto counter = std::make_shared<std::atomic<int>>(1);
-
-    auto wrappedJob = [func = std::forward<F>(job), counter]() mutable {
-        func();
-        counter->fetch_sub(1, std::memory_order_release);
-    };
-
-    if (!dependencies.empty()) {
-        auto depJob = [this, deps = std::move(dependencies), func = std::move(wrappedJob)]() mutable {
+    auto counter = std::make_shared<JobHandle::Completion>();
+    Enqueue([deps = std::move(dependencies), func = std::forward<F>(job), counter]() mutable {
+        try {
             for (const auto& dep : deps) dep.Wait();
             func();
-        };
-        Enqueue(std::move(depJob));
-    } else {
-        Enqueue(std::move(wrappedJob));
-    }
+        } catch (...) {
+            counter->error = std::current_exception();
+        }
+        counter->done.store(true, std::memory_order_release);
+        counter->done.notify_all();
+    });
 
     JobHandle handle;
     handle._counter = counter;

@@ -63,7 +63,8 @@ namespace SagaEngine::Core {
 struct ArenaStats
 {
     std::size_t bytesInUse       = 0; ///< Bytes currently reserved for live allocations.
-    std::size_t bytesAllocated   = 0; ///< Cumulative bytes ever requested (high-water mark).
+    std::size_t bytesAllocated   = 0; ///< Peak usage including alignment padding.
+    std::size_t totalRequested   = 0; ///< Lifetime requested bytes excluding padding.
     std::size_t bytesCommitted   = 0; ///< Sum of every block's size — i.e. heap footprint.
     std::uint32_t blockCount     = 0; ///< Number of chained blocks.
     std::uint32_t allocations    = 0; ///< Successful `Allocate` calls since last `Reset`.

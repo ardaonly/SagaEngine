@@ -73,10 +73,8 @@ struct CrashHandlerConfig
     /// that want to continue after capturing a dump.
     bool reRaiseAfterDump = true;
 
-    /// Maximum dump text size in bytes.  The handler uses a static
-    /// buffer of this size — larger values waste BSS, smaller values
-    /// truncate stack traces in the wild.  8 KiB holds ~60 frames of
-    /// symbolised backtrace which is more than enough for postmortem.
+    /// Upper bound on the initial text report. Excludes the separate minidump
+    /// and any log tail attached later by the next process.
     std::uint32_t maxDumpBytes = 8 * 1024;
 
     /// Log file this process writes, in UTF-8. When set, the report
@@ -144,8 +142,8 @@ extern FrameTagProbe g_frameTagProbe;
 /// degraded but still functional.
 [[nodiscard]] bool InstallCrashHandler(const CrashHandlerConfig& config);
 
-/// Remove any installed handlers and reset signal disposition to the
-/// OS default.  Safe to call multiple times; safe to call if
+/// Remove installed handlers. On POSIX, restore the previous dispositions
+/// on the installing thread. Safe to call multiple times, including if
 /// `InstallCrashHandler` was never called.  Mostly useful for tests.
 void UninstallCrashHandler();
 

@@ -16,15 +16,6 @@ namespace {
 /// silently promote to max-align.
 constexpr std::size_t kMinAlignment = alignof(std::max_align_t);
 
-/// Round `offset` up to the next multiple of `alignment`.  Requires
-/// `alignment` to already be a power of two — callers go through
-/// `NormaliseAlignment` first.
-[[nodiscard]] std::size_t AlignUp(std::size_t offset,
-                                  std::size_t alignment) noexcept
-{
-    return (offset + alignment - 1) & ~(alignment - 1);
-}
-
 } // namespace
 
 // ─── Construction ─────────────────────────────────────────────────────────
@@ -51,59 +42,33 @@ void* ArenaAllocator::Allocate(std::size_t bytes,
     if (bytes == 0)
         return nullptr;
 
-    const std::size_t alignedReq = NormaliseAlignment(alignment);
-
-    // Try the active block first.  In the common case (no prior
-    // Rewind) there is only one block and this path fires every
-    // time.  If the block is full we append a fresh one and retry
-    // exactly once — a second failure is a hard out-of-budget.
-    for (std::size_t attempt = 0; attempt < 2; ++attempt)
+    const auto align = NormaliseAlignment(alignment);
+    if (!align || bytes > SIZE_MAX - (align - 1))
     {
-        if (activeBlock_ < blocks_.size())
-        {
-            Block& block = blocks_[activeBlock_];
-
-            const std::size_t oldOffset = block.offset;
-            const std::size_t aligned   = AlignUp(oldOffset, alignedReq);
-
-            if (aligned + bytes <= block.size)
-            {
-                // Commit the allocation — update the block cursor
-                // and the stats in lockstep so every counter stays
-                // consistent even under allocation failure paths.
-                std::uint8_t* base  = block.data.get() + aligned;
-                block.offset        = aligned + bytes;
-
-                const std::size_t padding = aligned - oldOffset;
-                const std::size_t taken   = padding + bytes;
-
-                stats_.bytesInUse     += taken;
-                stats_.bytesAllocated += taken;
-                ++stats_.allocations;
-
-                return base;
-            }
-        }
-
-        // Head block cannot satisfy the request.  Append a fresh
-        // block large enough for the payload *and* worst-case
-        // alignment padding so the retry always succeeds.
-        if (!AppendBlock(bytes + alignedReq))
+        ++stats_.allocationFailures;
+        return nullptr;
+    }
+    for (std::size_t i = activeBlock_; ; ++i)
+    {
+        if (i == blocks_.size() && !AppendBlock(bytes + align - 1))
         {
             ++stats_.allocationFailures;
             return nullptr;
         }
-
-        activeBlock_ = static_cast<std::uint32_t>(blocks_.size() - 1);
+        auto& block = blocks_[i];
+        auto* ptr = block.data.get() + block.offset;
+        const auto padding = (0u - reinterpret_cast<std::uintptr_t>(ptr)) & (align - 1);
+        const auto available = block.size - block.offset;
+        if (padding > available || bytes > available - padding) continue;
+        activeBlock_ = static_cast<std::uint32_t>(i);
+        block.offset += padding + bytes;
+        stats_.bytesInUse += padding + bytes;
+        stats_.bytesAllocated = std::max(stats_.bytesAllocated, stats_.bytesInUse);
+        stats_.totalRequested += bytes;
+        ++stats_.allocations;
+        return ptr + padding;
     }
-
-    // Unreachable: either the second attempt succeeded and returned
-    // above, or AppendBlock failed and returned nullptr already.
-    ++stats_.allocationFailures;
-    return nullptr;
 }
-
-// ─── Mark / Rewind ────────────────────────────────────────────────────────
 
 ArenaAllocator::Marker ArenaAllocator::Mark() const noexcept
 {
@@ -117,7 +82,7 @@ ArenaAllocator::Marker ArenaAllocator::Mark() const noexcept
 
 void ArenaAllocator::Rewind(Marker marker) noexcept
 {
-    if (marker.blockIndex >= blocks_.size())
+    if (marker.blockIndex >= blocks_.size() || marker.blockOffset > blocks_[marker.blockIndex].offset)
     {
         // Marker is stale (e.g. arena was Shrink()ed in between).
         // Fall back to a full reset rather than silently misbehaving.
@@ -185,6 +150,7 @@ bool ArenaAllocator::AppendBlock(std::size_t minBytes) noexcept
 {
     const std::size_t size = std::max(blockBytes_, minBytes);
 
+    if (size > SIZE_MAX - stats_.bytesCommitted) return false;
     Block block;
     try
     {
@@ -202,7 +168,8 @@ bool ArenaAllocator::AppendBlock(std::size_t minBytes) noexcept
     block.size   = size;
     block.offset = 0;
 
-    blocks_.push_back(std::move(block));
+    try { blocks_.push_back(std::move(block)); }
+    catch (...) { return false; }
 
     stats_.bytesCommitted += size;
     stats_.blockCount      = static_cast<std::uint32_t>(blocks_.size());
@@ -222,6 +189,7 @@ std::size_t ArenaAllocator::NormaliseAlignment(std::size_t alignment) noexcept
         return alignment;
 
     std::size_t pow = kMinAlignment;
+    if (alignment > SIZE_MAX / 2 + 1) return 0;
     while (pow < alignment)
         pow <<= 1;
     return pow;

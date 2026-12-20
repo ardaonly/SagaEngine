@@ -306,7 +306,10 @@ std::string AttachLogTailToCrashReport(const std::filesystem::path& report, std:
     addition += tail;
     {
         std::ofstream output(report, std::ios::binary | std::ios::app);
-        if (output) output << addition;
+        if (!output) return text;
+        output << addition;
+        output.close();
+        if (!output) return text;
     }
     return text + addition;
 }

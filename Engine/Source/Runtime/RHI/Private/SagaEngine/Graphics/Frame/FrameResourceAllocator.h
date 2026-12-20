@@ -106,7 +106,7 @@ public:
 
         const auto currentBytes = m_FrameBytes[m_CurrentFrameSlot];
         const auto alignedOffset = AlignUp(currentBytes, alignment);
-        if (alignedOffset > m_Config.bytesPerFrame ||
+        if (alignedOffset < currentBytes || alignedOffset > m_Config.bytesPerFrame ||
             sizeBytes > m_Config.bytesPerFrame - alignedOffset)
         {
             ++m_FailedAllocationCount;
