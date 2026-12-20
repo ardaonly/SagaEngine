@@ -1036,8 +1036,14 @@ TEST(EditorAuthoringModeShellTest, NewSceneCommandsSitInTheFileMenuAndWaitForAPr
               fileItems.end());
     EXPECT_NE(std::find(fileItems.begin(), fileItems.end(), "saga.command.file.new_scene_3d"),
               fileItems.end());
-    (void)host.GetCommandDispatcher().Dispatch("saga.command.file.new_scene_2d");
-    EXPECT_EQ(windowRaw->status, "Open a project first.");
+    // Without a project the commands are grey, so asking for one does nothing.
+    for (const char* id : {"saga.command.file.new_scene_2d", "saga.command.file.new_scene_3d"})
+    {
+        const auto* command = host.GetCommandRegistry().Find(id);
+        ASSERT_NE(command, nullptr) << id;
+        EXPECT_FALSE(command->enabled) << id;
+        EXPECT_FALSE(host.GetCommandDispatcher().Dispatch(id)) << id;
+    }
 
     shell.Shutdown();
     host.Shutdown();
@@ -1061,8 +1067,11 @@ TEST(EditorAuthoringModeShellTest, TwoDimensionalSceneSwitchWaitsForAProject)
             if (menu.title == "View" && item.commandId == "saga.command.scene.two_dimensional")
                 inViewMenu = true;
     EXPECT_TRUE(inViewMenu);
-    (void)host.GetCommandDispatcher().Dispatch("saga.command.scene.two_dimensional");
-    EXPECT_EQ(windowRaw->status, "Open a project first.");
+    // Without a scene the switch is grey, so asking for it does nothing.
+    const auto* command = host.GetCommandRegistry().Find("saga.command.scene.two_dimensional");
+    ASSERT_NE(command, nullptr);
+    EXPECT_FALSE(command->enabled);
+    EXPECT_FALSE(host.GetCommandDispatcher().Dispatch("saga.command.scene.two_dimensional"));
 
     shell.Shutdown();
     host.Shutdown();

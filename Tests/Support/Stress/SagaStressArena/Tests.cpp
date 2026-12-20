@@ -4,7 +4,7 @@
 
 #include "SagaStressArena/ScenarioRunner.hpp"
 
-#include "SagaEngine/Input/Commands/InputCommandSerializer.h"
+#include "SagaEngine/Input/Networking/InputCommandStream.h"
 #include "SagaEngine/ServerAuthority/ZoneServer.h"
 
 #include <gtest/gtest.h>
@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -25,10 +24,9 @@ namespace
 
 using SagaEngine::Input::FixedFromFloat;
 using SagaEngine::Input::InputCommand;
-using SagaEngine::Input::InputCommandSerializer;
 using SagaEngine::Input::MakeInputCommand;
+using SagaEngine::Input::ZoneInputFrames;
 using SagaEngine::Networking::ClientId;
-using SagaEngine::Networking::PacketType;
 using SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult;
 using SagaEngine::ServerAuthority::Simulation::AuthoritativeMovementDecision;
 using SagaEngine::ServerAuthority::Simulation::EntityId;
@@ -103,32 +101,6 @@ std::vector<std::string> HealthRuleViolationNames(const nlohmann::json& report)
     return names;
 }
 
-std::vector<std::uint8_t> MakeFrame(PacketType packetType,
-                                    const std::vector<std::uint8_t>& payload)
-{
-    std::vector<std::uint8_t> frame(
-        SagaEngine::Networking::kServerPacketFrameHeaderSize + payload.size());
-
-    const std::uint16_t magic =
-        SagaEngine::Networking::kServerPacketFrameMagic;
-    const std::uint32_t bodyLength =
-        static_cast<std::uint32_t>(payload.size());
-
-    std::memcpy(frame.data(), &magic, sizeof(magic));
-    frame[2] = static_cast<std::uint8_t>(packetType);
-    frame[3] = 0;
-    std::memcpy(frame.data() + 4, &bodyLength, sizeof(bodyLength));
-    if (!payload.empty())
-    {
-        std::memcpy(
-            frame.data() + SagaEngine::Networking::kServerPacketFrameHeaderSize,
-            payload.data(),
-            payload.size());
-    }
-
-    return frame;
-}
-
 InputCommand NetworkCommand(std::uint32_t sequence,
                             float moveX,
                             float moveY,
@@ -140,10 +112,13 @@ InputCommand NetworkCommand(std::uint32_t sequence,
     return command;
 }
 
-std::vector<std::uint8_t> SerializeCommand(const InputCommand& command)
+/// The frame a connected client sends: the command plus the generation the
+/// server gave its actor. The server drops commands without the right one.
+std::vector<std::uint8_t> MakeCommandFrame(const InputCommand& command,
+                                          std::uint64_t generation)
 {
-    const auto bytes = InputCommandSerializer::Serialize(command);
-    return std::vector<std::uint8_t>(bytes.begin(), bytes.end());
+    const auto frame = ZoneInputFrames::EncodeBound(command, generation);
+    return std::vector<std::uint8_t>(frame.begin(), frame.end());
 }
 
 ZoneServerConfig TestConfig()
@@ -363,9 +338,7 @@ TEST(SagaStressArenaTests, DirectHarnessMovementMutatesOnlyDuringTick)
                   Vector3{0.0f, 0.0f, 0.0f}),
               ActorOwnershipResult::Registered);
 
-    const auto frame = MakeFrame(
-        PacketType::InputCommand,
-        SerializeCommand(NetworkCommand(1, 0.0f, 1.0f)));
+    const auto frame = MakeCommandFrame(NetworkCommand(1, 0.0f, 1.0f), 1);
     EXPECT_EQ(server.ProcessRawInboundPacketForTesting(
                   client,
                   frame.data(),

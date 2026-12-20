@@ -8,7 +8,7 @@
 #include "SagaEngine/Diagnostics/DiagnosticSystem.hpp"
 #include "SagaEngine/Diagnostics/Health/HealthRule.hpp"
 #include "SagaEngine/Diagnostics/Report/DiagnosticReportWriter.hpp"
-#include "SagaEngine/Input/Commands/InputCommandSerializer.h"
+#include "SagaEngine/Input/Networking/InputCommandStream.h"
 #include "SagaEngine/Networking/NetworkChaosLayer.h"
 #include "SagaEngine/ServerAuthority/ZoneServer.h"
 
@@ -33,8 +33,8 @@ using SagaEngine::Diagnostics::HealthSeverity;
 using SagaEngine::Diagnostics::ResourceType;
 using SagaEngine::Input::FixedFromFloat;
 using SagaEngine::Input::InputCommand;
-using SagaEngine::Input::InputCommandSerializer;
 using SagaEngine::Input::MakeInputCommand;
+using SagaEngine::Input::ZoneInputFrames;
 using SagaEngine::Networking::ClientId;
 using SagaEngine::Networking::PacketType;
 using SagaEngine::ServerAuthority::Simulation::ActorOwnershipResult;
@@ -186,11 +186,14 @@ void RecordMemoryResourceProof(DiagnosticSystem& diagnostics,
     return command;
 }
 
-[[nodiscard]] std::vector<std::uint8_t> SerializeCommand(
-    const InputCommand& command)
+/// The frame a connected client sends: the command plus the generation the
+/// server gave its actor. The server drops commands without the right one.
+[[nodiscard]] std::vector<std::uint8_t> MakeCommandFrame(
+    const InputCommand& command,
+    std::uint64_t generation)
 {
-    const auto bytes = InputCommandSerializer::Serialize(command);
-    return std::vector<std::uint8_t>(bytes.begin(), bytes.end());
+    const auto frame = ZoneInputFrames::EncodeBound(command, generation);
+    return std::vector<std::uint8_t>(frame.begin(), frame.end());
 }
 
 [[nodiscard]] std::vector<std::uint8_t> MakeFrame(
@@ -408,13 +411,14 @@ ScenarioRunResult ScenarioRunner::Run(const StressScenarioConfig& config)
              ++actorIndex)
         {
             const ClientId clientId = actors[actorIndex].first;
-            const auto frame = MakeFrame(
-                PacketType::InputCommand,
-                SerializeCommand(NetworkCommand(
+            // Generations count up from 1 in the order actors are registered.
+            const auto frame = MakeCommandFrame(
+                NetworkCommand(
                     tick * 100 + actorIndex,
                     0.0f,
                     1.0f,
-                    1)));
+                    1),
+                std::uint64_t{actorIndex} + 1);
 
             if (chaosScenario)
             {
@@ -489,9 +493,8 @@ ScenarioRunResult ScenarioRunner::Run(const StressScenarioConfig& config)
 
     if (result.diagnostics.empty() || !result.config.failFast)
     {
-        const auto unknownClientFrame = MakeFrame(
-            PacketType::InputCommand,
-            SerializeCommand(NetworkCommand(900000, 1.0f, 0.0f, 1)));
+        const auto unknownClientFrame = MakeCommandFrame(
+            NetworkCommand(900000, 1.0f, 0.0f, 1), 1);
         (void)server.ProcessRawInboundPacketForTesting(
             static_cast<ClientId>(999999),
             unknownClientFrame.data(),
