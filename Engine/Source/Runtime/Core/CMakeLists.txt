@@ -12,26 +12,19 @@ saga_add_runtime_module(Core
         Private/SagaEngine/Core/Application/Application.cpp
         Private/SagaEngine/Core/Memory/ArenaAllocator.cpp
         Private/SagaEngine/Core/Memory/MemoryTracker.cpp
-        Private/SagaEngine/Core/Modules/ModuleManager.cpp
-        Private/SagaEngine/Core/Modules/ModuleRegistry.cpp
         Private/SagaEngine/Core/Platform/ErrorText.cpp
         Private/SagaEngine/Core/Platform/ProcessPaths.cpp
         Private/SagaEngine/Core/Platform/ProductProcess.cpp
         Private/SagaEngine/Core/Profiling/ProfileZones.cpp
         Private/SagaEngine/Core/Profiling/Profiler.cpp
-        Private/SagaEngine/Core/Subsystem/SubsystemManager.cpp
         Private/SagaEngine/Core/Threading/JobSystem.cpp
         Private/SagaEngine/Core/Threading/TaskGraph.cpp
         Private/SagaEngine/Core/Time/Time.cpp
         Public/SagaEngine/Core/Application/Application.h
         Public/SagaEngine/Core/Encoding/VarInt.h
-        Public/SagaEngine/Core/Events/EventBus.h
         Public/SagaEngine/Core/Memory/ArenaAllocator.h
         Public/SagaEngine/Core/Memory/MemoryTracker.h
         Public/SagaEngine/Core/Memory/PoolAllocator.h
-        Public/SagaEngine/Core/Modules/IModule.h
-        Public/SagaEngine/Core/Modules/ModuleManager.h
-        Public/SagaEngine/Core/Modules/ModuleRegistry.h
         Public/SagaEngine/Core/Platform/ErrorText.h
         Public/SagaEngine/Core/Platform/ProcessPaths.h
         Public/SagaEngine/Core/Platform/ProductProcess.h
@@ -39,7 +32,6 @@ saga_add_runtime_module(Core
         Public/SagaEngine/Core/Profiling/Profiler.h
         Public/SagaEngine/Core/Profiling/ProfilerMacros.h
         Public/SagaEngine/Core/Subsystem/ISubsystem.h
-        Public/SagaEngine/Core/Subsystem/SubsystemManager.h
         Public/SagaEngine/Core/Threading/AtomicCounter.h
         Public/SagaEngine/Core/Threading/CacheLine.h
         Public/SagaEngine/Core/Threading/JobSystem.h
@@ -61,7 +53,6 @@ saga_register_module_tests(Core
         Tests/ProductProcessTests.cpp
         Tests/ProfilerMacrosTests.cpp
         Tests/ProfilerTests.cpp
-        Tests/StaticModuleLifecycleTests.cpp
 )
 
 saga_add_runtime_module(Core
