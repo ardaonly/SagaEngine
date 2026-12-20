@@ -29,6 +29,7 @@ std::optional<PhysicsAssembly> PhysicsAuthority::SpawnAssembly(PhysicsBinding an
     }
 
     PhysicsAssembly result;
+    result.m_session = m_assemblySession;
     result.m_anchor = anchor;
     result.m_parts.reserve(pieces.size());
     result.m_parents.reserve(pieces.size());
@@ -73,6 +74,11 @@ void PhysicsAuthority::AssemblyRoots(const PhysicsAssembly& assembly,
                                      std::vector<PhysicsBinding>& roots) const
 {
     roots.clear();
+    if (assembly.m_session != m_assemblySession)
+    {
+        roots.resize(assembly.m_parts.size());
+        return;
+    }
     roots.reserve(assembly.m_parts.size());
     const bool anchored = Find(assembly.m_anchor) != nullptr;
     for (std::size_t i = 0; i < assembly.m_parts.size(); ++i)
@@ -99,6 +105,7 @@ void PhysicsAuthority::AssemblyRoots(const PhysicsAssembly& assembly,
 
 void PhysicsAuthority::DestroyAssembly(const PhysicsAssembly& assembly)
 {
+    if (assembly.m_session != m_assemblySession) return;
     for (auto it = assembly.m_parts.rbegin(); it != assembly.m_parts.rend(); ++it)
         if (Detach(*it)) (void)m_world.DestroyEntity(it->entity);
 }

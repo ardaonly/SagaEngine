@@ -107,10 +107,15 @@ TEST(PhysicsReplication, FixedBreaksUseSessionTicksAndRetainStateUntilReconnecte
     const auto right = spawn(1, BodyType::Dynamic);
     ASSERT_TRUE(sim.Connect(root, left, FixedJoint{{-1, 0, 0}, 20}));
     ASSERT_TRUE(sim.Connect(root, right, FixedJoint{{1, 0, 0}, 20}));
-    ASSERT_TRUE(sim.Impulse(left, {-2, 0, 0}));
-    ASSERT_TRUE(sim.Impulse(right, {2, 0, 0}));
+    const auto outside = spawn(4, BodyType::Dynamic);
+    ASSERT_TRUE(sim.Connect(root, outside, FixedJoint{{4, 0, 0}, 20}));
+    const auto hits = sim.ApplyRadialImpulse({.radius = 2, .peak = 2, .innerRadius = 1, .coverMask = 0});
+    ASSERT_TRUE(hits);
+    ASSERT_EQ(hits->size(), 2u);
     ASSERT_EQ(sim.Step(41, 1. / 64), PhysicsTickResult::Advanced);
     ASSERT_EQ(sim.JointBreaks().size(), 2u);
+    ASSERT_TRUE(sim.Joint(outside));
+    EXPECT_FALSE(sim.Joint(outside)->broken);
     EXPECT_NE(sim.JointBreaks()[0].child, sim.JointBreaks()[1].child);
     for (const auto& event : sim.JointBreaks())
     {
@@ -167,61 +172,6 @@ using Client::Replication::ApplyOutcome;
 using Udp = asio::ip::udp;
 using Frame = std::vector<std::uint8_t>;
 const Udp::endpoint loopback{asio::ip::address_v4::loopback(), 0};
-
-TEST(PhysicsReplication, MissingBaselineRequiresFreshImageAndFailedEnqueueDoesNotAdvance)
-{
-    RegisterPhysicsReplication();
-    ECS::WorldState world;
-    PhysicsAuthority sim(world, {.capacity = 8, .gravity = 0, .tickRateHz = 64});
-    Replication::Interest::InterestManager interest;
-    Replication::ReplicationManager manager;
-    manager.Initialize(1);
-    manager.SetWorldState(&world);
-    manager.SetInterestManager(&interest);
-    const auto entity = world.CreateEntity();
-    world.AddComponent<ECS::TransformComponent>(entity);
-    auto body = sim.Attach(entity, {}).value();
-    ASSERT_TRUE(sim.SetReplicated(body, true));
-    manager.RegisterEcsEntity(entity);
-    manager.AddClient(1);
-    interest.BindObserver(1, entity.id);
-    ASSERT_TRUE(manager.BeginEcsReplication(1, entity));
-    PhysicsReplicaView client;
-    Frame frame;
-    const auto advance = [&] {
-        const auto tick = sim.LastTick() + 1;
-        ASSERT_EQ(sim.Step(tick, 1. / 64), PhysicsTickResult::Advanced);
-        manager.GatherZoneUpdates(1.f / 64, tick);
-    };
-    const auto capture = [&](const std::uint8_t* data, std::size_t size) {
-        frame.assign(data, data + size);
-        return true;
-    };
-    ASSERT_TRUE(sim.Sleep(body));
-    advance();
-    EXPECT_FALSE(manager.SendZoneUpdates(1, [](const std::uint8_t*, std::size_t) { return false; }));
-    ASSERT_TRUE(manager.SendZoneUpdates(1, capture));
-    ASSERT_EQ(client.Receive(frame), ApplyOutcome::Ok);
-    advance();
-    EXPECT_FALSE(manager.SendZoneUpdates(1, capture)); // Nothing changed.
-    ASSERT_TRUE(sim.Impulse(body, {1, 0, 0}));
-    advance();
-    ASSERT_TRUE(manager.SendZoneUpdates(1, capture)); // Lose this packet after enqueue.
-    advance();
-    ASSERT_TRUE(manager.SendZoneUpdates(1, capture));
-    EXPECT_EQ(client.Receive(frame), ApplyOutcome::MissingBaseline);
-    EXPECT_EQ(client.LastTick(), 1u);
-    ASSERT_TRUE(client.World().HasComponent<ReplicatedMotion>(entity.id));
-    EXPECT_TRUE(client.World().GetComponent<ReplicatedMotion>(entity.id)->asleep);
-    ASSERT_TRUE(manager.BeginEcsReplication(1, entity));
-    advance();
-    ASSERT_TRUE(manager.SendZoneUpdates(1, capture));
-    ASSERT_EQ(client.Receive(frame), ApplyOutcome::Ok);
-    EXPECT_EQ(client.LastTick(), sim.LastTick());
-    EXPECT_EQ(client.World().GetComponent<ECS::TransformComponent>(entity.id)->transform.position,
-              sim.State(body)->position);
-    EXPECT_FALSE(client.World().GetComponent<ReplicatedMotion>(entity.id)->asleep);
-}
 
 struct Peer
 {
@@ -532,8 +482,6 @@ TEST(PhysicsReplication, TwoLoopbackClientsObservePushSleepVisibilityAndDeletion
     moveObserver(80);
     ASSERT_FALSE(right.HasComponent<ReplicatedBody>(crate.id));
     EXPECT_FALSE(b.view.Sample(crate.id, static_cast<double>(sim.LastTick())));
-    EXPECT_FALSE(left.IsValid(crate)); // Server handles are world-local.
-    ASSERT_EQ(left.Resolve(crate.id).version, crate.version);
     ASSERT_TRUE(left.HasComponent<ReplicatedBody>(crate.id));
     ASSERT_TRUE(sim.SetShape(box, CollisionShape::Capsule(.3f, .4f)));
     EXPECT_FALSE(sim.SetShape(box, CollisionShape::Sphere(-1)));

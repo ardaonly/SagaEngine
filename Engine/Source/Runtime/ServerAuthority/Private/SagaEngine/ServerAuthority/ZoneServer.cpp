@@ -13,7 +13,6 @@
 #include "SagaEngine/Diagnostics/DiagnosticSystem.hpp"
 
 #include "SagaEngine/ECS/Components/TransformComponent.h"
-#include "SagaEngine/ECS/Components/EntityStateComponent.h"
 #include "SagaEngine/ECS/ParallelSystemExecutor.h"
 #include "SagaEngine/ServerAuthority/Gameplay/GameplayCommandDispatcher.h"
 #include <map>
@@ -489,10 +488,10 @@ void ZoneServer::TickLoop()
     LOG_INFO(kTag, "Tick loop started — %u Hz on zone %u", m_config.tickRateHz, m_config.zoneId);
 
     m_simTick->Reset();
+    auto previous = std::chrono::steady_clock::now();
 
     while (!m_shutdownRequested.load(std::memory_order_acquire))
     {
-        const auto tickStart = std::chrono::steady_clock::now();
 
         // ── Advance time accumulator ─────────────────────────────────────────
 
@@ -500,7 +499,8 @@ void ZoneServer::TickLoop()
         std::this_thread::sleep_until(deadline);
 
         const auto wakeTime = std::chrono::steady_clock::now();
-        const double wallDelta = std::chrono::duration<double>(wakeTime - tickStart).count();
+        const double wallDelta = std::chrono::duration<double>(wakeTime - previous).count();
+        previous = wakeTime;
 
         const uint32_t ticksToRun = m_simTick->Advance(wallDelta);
 
@@ -511,12 +511,6 @@ void ZoneServer::TickLoop()
         }
 
         // ── Stats & logging ───────────────────────────────────────────────────
-
-        const uint64_t durationUs = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now() - tickStart).count());
-
-        UpdateTickStats(durationUs);
 
         const auto now = std::chrono::steady_clock::now();
         const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -537,7 +531,7 @@ void ZoneServer::ExecuteTick(uint64_t tickIndex, double fixedDelta)
     const auto tickStart = std::chrono::steady_clock::now();
 
     // ── Step 1: drain inbound input packets ─────────────────────────────────
-    DrainInputPackets();
+    DrainInputPackets(tickIndex);
 
     // ── Step 2: step authoritative simulation ────────────────────────────────
     StepSimulation(tickIndex, fixedDelta);
@@ -555,12 +549,13 @@ void ZoneServer::ExecuteTick(uint64_t tickIndex, double fixedDelta)
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - tickStart).count());
 
-    m_stats.lastTickDurationUs.store(durationUs, std::memory_order_relaxed);
+    UpdateTickStats(durationUs);
     RecordTickReliabilityDiagnostics(tickIndex, durationUs);
 
     if (durationUs > m_config.maxTickBudgetUs)
     {
         m_stats.totalTickBudgetOverruns.fetch_add(1, std::memory_order_relaxed);
+        ForEachListener([&](auto* listener) { listener->OnTickBudgetOverrun(tickIndex, durationUs); });
         NotifyTickCompleted(tickIndex, durationUs);
         LOG_WARN(kTag, "Tick %llu budget overrun: %llu µs (budget %u µs)",
                  static_cast<unsigned long long>(tickIndex),
@@ -573,21 +568,21 @@ void ZoneServer::ExecuteTick(uint64_t tickIndex, double fixedDelta)
     }
 }
 
-void ZoneServer::DrainInputPackets()
+void ZoneServer::DrainInputPackets(uint64_t tickIndex)
 {
     if (!m_networkRuntime->connectionManager)
         return;
 
     m_networkRuntime->connectionManager->DrainInboundPackets(
-        [this](ClientId clientId, const uint8_t* data, std::size_t size)
+        [this, tickIndex](ClientId clientId, const uint8_t* data, std::size_t size)
         {
-            (void)ProcessRawInboundPacket(clientId, data, size);
+            (void)ProcessRawInboundPacket(clientId, data, size, tickIndex);
         });
 }
 
 ::SagaEngine::Networking::ServerPacketNormalizationStatus
 ZoneServer::ProcessRawInboundPacket(
-    ClientId clientId, const std::uint8_t* data, std::size_t size)
+    ClientId clientId, const std::uint8_t* data, std::size_t size, uint64_t tickIndex)
 {
     const auto result = ::SagaEngine::Networking::NormalizeServerPacketFrame(
         clientId, data, size);
@@ -607,12 +602,12 @@ ZoneServer::ProcessRawInboundPacket(
     }
 
     m_stats.totalPacketsNormalized.fetch_add(1, std::memory_order_relaxed);
-    HandleNormalizedInboundPacket(result.packet);
+    HandleNormalizedInboundPacket(result.packet, tickIndex);
     return result.status;
 }
 
 void ZoneServer::HandleNormalizedInboundPacket(
-    const ::SagaEngine::Networking::NormalizedServerPacketView& packet)
+    const ::SagaEngine::Networking::NormalizedServerPacketView& packet, uint64_t tickIndex)
 {
     if (m_config.enableDetailedPacketLog)
     {
@@ -650,7 +645,7 @@ void ZoneServer::HandleNormalizedInboundPacket(
     intakePacket.packetType = packet.packetType;
     intakePacket.payload = packet.payload;
     intakePacket.payloadSize = packet.payloadSize;
-    intakePacket.serverTick = m_simTick ? m_simTick->CurrentTick() : 0;
+    intakePacket.serverTick = tickIndex;
     intakePacket.recvTimeUnixMs = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
@@ -735,8 +730,7 @@ ZoneServer::TickMovementAuthority(uint64_t tickIndex, double fixedDelta)
         using Decision = Simulation::AuthoritativeMovementDecision;
         if (result.decision == Decision::Accepted || result.decision == Decision::Clamped)
         {
-            std::lock_guard<std::mutex> lock(m_listenerMutex);
-            for (auto* listener : m_listeners) listener->OnPlayerInput(result);
+            ForEachListener([&](auto* listener) { listener->OnPlayerInput(result); });
         }
     }
 
@@ -781,8 +775,8 @@ void ZoneServer::CommitInteractions(double fixedDelta)
     }
     auto& world = *m_worldState;
     const auto active = [&](ECS::EntityHandle entity) {
-        const auto* state = world.GetComponent<ECS::EntityStateComponent>(entity);
-        return (!state || state->active) && world.HasComponent<ECS::TransformComponent>(entity);
+        return world.StateInHierarchy(entity).active &&
+               world.HasComponent<ECS::TransformComponent>(entity);
     };
     std::erase_if(m_interactions->rules, [&](const auto& entry) { return !world.IsValid(entry.second.target); });
     for (const auto& [client, cmd] : requests)
@@ -1074,59 +1068,6 @@ ZoneServer::FindControlledActor(ClientId clientId) const
 }
 
 // ─── Observer ─────────────────────────────────────────────────────────────────
-
-void ZoneServer::AddListener(IZoneServerListener* listener)
-{
-    std::lock_guard<std::mutex> lock(m_listenerMutex);
-    m_listeners.push_back(listener);
-}
-
-void ZoneServer::RemoveListener(IZoneServerListener* listener)
-{
-    std::lock_guard<std::mutex> lock(m_listenerMutex);
-    m_listeners.erase(
-        std::remove(m_listeners.begin(), m_listeners.end(), listener),
-        m_listeners.end());
-}
-
-void ZoneServer::NotifyServerStarted()
-{
-    RecordServerStartedLifecycle();
-    std::lock_guard<std::mutex> lock(m_listenerMutex);
-    for (auto* l : m_listeners) l->OnServerStarted(m_config.zoneId, m_boundPort.load());
-}
-
-void ZoneServer::NotifyServerStopped()
-{
-    RecordServerStoppedLifecycle();
-    std::lock_guard<std::mutex> lock(m_listenerMutex);
-    for (auto* l : m_listeners) l->OnServerStopped(m_config.zoneId);
-}
-
-void ZoneServer::NotifyClientConnected(ClientId clientId)
-{
-    std::lock_guard<std::mutex> lock(m_listenerMutex);
-    for (auto* l : m_listeners) l->OnClientConnected(clientId, m_config.zoneId);
-}
-
-void ZoneServer::NotifyClientDisconnected(ClientId clientId)
-{
-    std::lock_guard<std::mutex> lock(m_listenerMutex);
-    for (auto* l : m_listeners) l->OnClientDisconnected(clientId, m_config.zoneId);
-}
-
-void ZoneServer::NotifyInboundPacketNormalized(
-    const ::SagaEngine::Networking::NormalizedServerPacketView& packet)
-{
-    std::lock_guard<std::mutex> lock(m_listenerMutex);
-    for (auto* l : m_listeners) l->OnInboundPacketNormalized(packet);
-}
-
-void ZoneServer::NotifyTickCompleted(uint64_t tick, uint64_t durationUs)
-{
-    std::lock_guard<std::mutex> lock(m_listenerMutex);
-    for (auto* l : m_listeners) l->OnTickCompleted(tick, durationUs);
-}
 
 void ZoneServer::RecordDiagnosticCounter(const char* name, double amount)
 {
@@ -1527,7 +1468,7 @@ void ZoneServer::ForceTick(double wallDeltaSeconds)
 ZoneServer::ProcessRawInboundPacketForTesting(
     ClientId clientId, const std::uint8_t* data, std::size_t size)
 {
-    return ProcessRawInboundPacket(clientId, data, size);
+    return ProcessRawInboundPacket(clientId, data, size, m_simTick ? m_simTick->CurrentTick() : 0);
 }
 
 SagaEngine::ServerAuthority::Simulation::AuthoritativeMovementTickReport

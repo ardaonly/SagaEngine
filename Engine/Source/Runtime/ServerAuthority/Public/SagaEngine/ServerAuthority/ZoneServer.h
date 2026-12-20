@@ -287,12 +287,12 @@ private:
 
     void TickLoop();
     void ExecuteTick(uint64_t tickIndex, double fixedDelta);
-    void DrainInputPackets();
+    void DrainInputPackets(uint64_t tickIndex);
     [[nodiscard]] ::SagaEngine::Networking::ServerPacketNormalizationStatus
         ProcessRawInboundPacket(
-        ClientId clientId, const std::uint8_t* data, std::size_t size);
+        ClientId clientId, const std::uint8_t* data, std::size_t size, uint64_t tickIndex);
     void HandleNormalizedInboundPacket(
-        const ::SagaEngine::Networking::NormalizedServerPacketView& packet);
+        const ::SagaEngine::Networking::NormalizedServerPacketView& packet, uint64_t tickIndex);
     void StepSimulation(uint64_t tickIndex, double fixedDelta);
     [[nodiscard]] SagaEngine::ServerAuthority::Simulation::AuthoritativeMovementTickReport
         TickMovementAuthority(uint64_t tickIndex, double fixedDelta);
@@ -373,6 +373,9 @@ private:
     // ── Tick loop state ───────────────────────────────────────────────────────
 
     std::thread  m_tickThread;
+    void ForEachListener(const std::function<void(IZoneServerListener*)>& notify);
+    // Removing a borrowed listener waits for dispatch, except for self-removal.
+    std::recursive_mutex m_dispatchMutex;
     mutable std::mutex m_listenerMutex;
     std::vector<IZoneServerListener*> m_listeners;
     mutable std::mutex m_movementAuthorityMutex;

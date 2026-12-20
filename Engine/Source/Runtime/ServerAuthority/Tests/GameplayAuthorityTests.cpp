@@ -183,6 +183,25 @@ TEST_F(GameplayAuthorityTests, OnlyTheAssignedSessionCanQueueAndEachRequestCommi
     EXPECT_FALSE(world->GetComponent<State>(door)->visible);
 }
 
+TEST_F(GameplayAuthorityTests, ParentActivityIsCheckedForActorAndTargetAtCommit)
+{
+    const auto parent = Create(0);
+    ASSERT_TRUE(world->SetParent(door, parent));
+    Send(Use(1));
+    world->GetComponent<State>(parent)->active = false;
+    Tick();
+    EXPECT_EQ(calls, 0u);
+    ASSERT_TRUE(world->ClearParent(door));
+    ASSERT_TRUE(world->SetParent(actor, parent));
+    Send(Use(2));
+    Tick();
+    EXPECT_EQ(calls, 0u);
+    *world->GetComponent<State>(parent) = {true, false};
+    Send(Use(3));
+    Tick();
+    EXPECT_EQ(calls, 1u);
+}
+
 TEST_F(GameplayAuthorityTests, RechecksDistanceActivityAndLifetimeAtCommit)
 {
     Send(Use(1));

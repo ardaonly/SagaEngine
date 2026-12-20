@@ -55,6 +55,10 @@ public:
     [[nodiscard]] std::span<const PhysicsBinding> Parts() const noexcept { return m_parts; }
 private:
     friend class PhysicsAuthority;
+    // Local identity only. A restarted authority can bind the same ECS handles
+    // in the same order, even if the previous authority has been destroyed.
+    struct Session {};
+    std::shared_ptr<const Session> m_session;
     PhysicsBinding m_anchor{};
     std::vector<PhysicsBinding> m_parts;
     std::vector<std::optional<std::size_t>> m_parents;
@@ -215,7 +219,9 @@ public:
         std::span<const AssemblyPiece> pieces, bool replicate = false);
     /// One root per input piece. Supported parts resolve to the anchor, detached
     /// groups to their highest surviving part and missing bindings to {}.
+    /// Assemblies from another session yield one empty binding per part.
     void AssemblyRoots(const PhysicsAssembly& assembly, std::vector<PhysicsBinding>& roots) const;
+    /// A stale or foreign assembly cannot tear down this session's bodies.
     void DestroyAssembly(const PhysicsAssembly& assembly);
 
     /// Only planar movement from the authenticated owner. No client-supplied poses.
@@ -313,6 +319,8 @@ private:
     const Entry* Find(PhysicsBinding binding) const;
     struct Columns;
     void Publish(const Entry& entry, const Columns& columns);
+    const std::shared_ptr<const PhysicsAssembly::Session> m_assemblySession =
+        std::make_shared<PhysicsAssembly::Session>();
     ECS::WorldState& m_world;
     Physics::RigidBodyWorld m_physics;
     float m_gravity;

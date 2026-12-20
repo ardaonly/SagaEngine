@@ -80,7 +80,8 @@ bool InputCommandQueue::Enqueue(const InputCommand& cmd)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
 
-    if (IsDuplicateLocked(cmd.sequence))
+    if (IsDuplicateLocked(cmd.sequence) || std::any_of(m_Ring.begin(), m_Ring.end(),
+        [&](const auto& queued) { return queued.sequence == cmd.sequence; }))
     {
         ++m_Stats.duplicates;
         return false;
@@ -275,6 +276,7 @@ std::size_t InputCommandRouter::DrainAll(
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
 
+    outByClient.clear();
     std::size_t total = 0;
 
     for (const auto& [clientId, queuePtr] : m_Queues)

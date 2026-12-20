@@ -211,7 +211,13 @@ TEST(PhysicsBudget, RemoteTranslationAccumulatesAgainstLastSuccessfulImage)
         if (sent) EXPECT_EQ(view.Receive(packet), Client::Replication::ApplyOutcome::Ok);
         return sent;
     };
+    const auto reject = [&] {
+        bool attempted = false;
+        EXPECT_FALSE(manager.SendZoneUpdates(1, [&](auto, auto) { attempted = true; return false; }));
+        EXPECT_TRUE(attempted);
+    };
     advance();
+    reject(); // A failed first enqueue must leave the full snapshot available.
     ASSERT_TRUE(send(1, coarse));
     ASSERT_TRUE(send(2, exact));
     for (int i = 0; i < 2; ++i)
@@ -222,9 +228,7 @@ TEST(PhysicsBudget, RemoteTranslationAccumulatesAgainstLastSuccessfulImage)
     }
     EXPECT_EQ(coarse.LastTick(), 1u);
     advance();
-    bool attempted = false;
-    EXPECT_FALSE(manager.SendZoneUpdates(1, [&](auto, auto) { attempted = true; return false; }));
-    EXPECT_TRUE(attempted);
+    reject(); // Retry the delta against the last successful baseline.
     ASSERT_TRUE(send(1, coarse));
     ASSERT_EQ(coarse.LastTick(), 4u);
     EXPECT_EQ(coarse.World().GetComponent<ECS::TransformComponent>(entity.id)->transform.position.x,
