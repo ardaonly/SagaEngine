@@ -406,8 +406,8 @@ TEST_F(ConcurrentEntityStressTest, QueryUnderLoad)
     const auto t1 = std::chrono::steady_clock::now();
     const double elapsedMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
-    // Every third entity has velocity
-    EXPECT_EQ(results.size(), static_cast<size_t>(kEntities / 3));
+    // Every third entity has velocity, counting the first one
+    EXPECT_EQ(results.size(), static_cast<size_t>((kEntities + 2) / 3));
     // Query should be fast — under 50ms for 50k entities
     EXPECT_LT(elapsedMs, 50.0);
 }

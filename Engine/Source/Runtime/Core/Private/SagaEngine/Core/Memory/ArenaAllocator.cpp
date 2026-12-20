@@ -20,9 +20,13 @@ constexpr std::size_t kMinAlignment = alignof(std::max_align_t);
 
 // ─── Construction ─────────────────────────────────────────────────────────
 
-ArenaAllocator::ArenaAllocator(std::size_t blockBytes) noexcept
+ArenaAllocator::ArenaAllocator(std::size_t blockBytes, std::size_t budgetBytes) noexcept
     : blockBytes_(blockBytes == 0 ? kDefaultBlockBytes : blockBytes)
+    , budgetBytes_(budgetBytes)
 {
+    // One block never takes more than the whole budget.
+    if (budgetBytes_ != 0) blockBytes_ = std::min(blockBytes_, budgetBytes_);
+
     // Prime the arena with one initial block so the first
     // `Allocate` is as cheap as every subsequent one.  Failure to
     // allocate the initial block leaves the arena empty; the next
@@ -148,7 +152,14 @@ void ArenaAllocator::Shrink() noexcept
 
 bool ArenaAllocator::AppendBlock(std::size_t minBytes) noexcept
 {
-    const std::size_t size = std::max(blockBytes_, minBytes);
+    std::size_t size = std::max(blockBytes_, minBytes);
+    if (budgetBytes_ != 0)
+    {
+        // The last block may be a short one, so the whole budget is usable.
+        const std::size_t left = budgetBytes_ - std::min(budgetBytes_, stats_.bytesCommitted);
+        if (minBytes > left) return false;
+        size = std::min(size, left);
+    }
 
     if (size > SIZE_MAX - stats_.bytesCommitted) return false;
     Block block;

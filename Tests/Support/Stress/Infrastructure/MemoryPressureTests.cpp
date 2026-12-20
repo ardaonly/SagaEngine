@@ -38,8 +38,9 @@ TEST_F(MemoryPressureStressTest, ArenaBudgetEnforcement)
 {
     SAGA_PROFILE_FUNCTION();
 
-    // Create a small arena (64 KiB)
-    ArenaAllocator arena(64u * 1024u);
+    // 64 KiB blocks, 256 KiB in all.
+    constexpr size_t kBudget = 256u * 1024u;
+    ArenaAllocator arena(64u * 1024u, kBudget);
 
     std::vector<void*> allocations;
     size_t totalAllocated = 0;
@@ -54,14 +55,18 @@ TEST_F(MemoryPressureStressTest, ArenaBudgetEnforcement)
         totalAllocated += 1024;
     }
 
-    // Should have allocated a significant amount but not exceeded budget
-    EXPECT_GT(totalAllocated, 0u);
-    EXPECT_LE(totalAllocated, arena.Stats().bytesCommitted + 1024);
+    // Every byte of the budget is used and not one more.
+    EXPECT_EQ(totalAllocated, kBudget);
+    EXPECT_EQ(arena.Stats().bytesCommitted, kBudget);
 
     // Stats should reflect allocations
     const auto& stats = arena.Stats();
     EXPECT_GT(stats.allocations, 0u);
     EXPECT_EQ(stats.allocationFailures, 1u); // The final failed allocation
+
+    // A full arena is usable again once it is reset.
+    arena.Reset();
+    EXPECT_NE(arena.Allocate(1024, 16), nullptr);
 }
 
 // ─── Test: arena rewind preserves block commitment ────────────────────────────
@@ -159,9 +164,12 @@ TEST_F(MemoryPressureStressTest, PoolAllocatorThroughput)
         ptrs.push_back(ptr);
     }
 
-    // Pool should be exhausted
+    // The first block is used up; the pool grows by another one.
+    EXPECT_EQ(pool.GetFreeCount(), 0u);
     PoolObject* overflow = pool.Allocate();
-    EXPECT_EQ(overflow, nullptr);
+    ASSERT_NE(overflow, nullptr);
+    EXPECT_EQ(pool.GetFreeCount(), kPoolCapacity - 1);
+    pool.Deallocate(overflow);
 
     // Free all
     for (PoolObject* ptr : ptrs)
