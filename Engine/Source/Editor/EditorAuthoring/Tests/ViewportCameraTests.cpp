@@ -39,6 +39,51 @@ TEST(ViewportCameraTest, DefaultCameraLooksDownNegativeZ)
     EXPECT_TRUE(VecApprox(cam.GetUp(),      Vec3{0.0f, 1.0f,  0.0f}));
 }
 
+TEST(ViewportCameraTest, FreeLookRotatesAtTheEyeAndOrbitsStillUseThePivot)
+{
+    ViewportCamera camera;
+    camera.pivot = {2.0f, 1.0f, 3.0f};
+    CameraController controller(&camera);
+    ViewportInputState input;
+    input.buttons = MouseButton::Right;
+    input.mouseDeltaX = 50.0f;
+    input.mouseDeltaY = -20.0f;
+    const auto eye = camera.GetPosition();
+    EXPECT_EQ(controller.Tick(input), CameraNavigationMode::Fly);
+    EXPECT_TRUE(VecApprox(camera.GetPosition(), eye));
+    EXPECT_GT(camera.GetForward().x, 0.0f);
+    EXPECT_GT(camera.GetForward().y, 0.0f);
+    const auto pivot = camera.pivot;
+    input.buttons = MouseButton::Left;
+    EXPECT_EQ(controller.Tick(input), CameraNavigationMode::Orbit);
+    EXPECT_TRUE(VecApprox(camera.pivot, pivot));
+}
+
+TEST(ViewportCameraTest, KeyboardFlightUsesElapsedTimeAndWorldHeight)
+{
+    ViewportCamera camera;
+    CameraController controller(&camera);
+    ViewportInputState input;
+    input.flyMask = FlyDirection::Forward | FlyDirection::Right;
+    input.deltaSeconds = 0.01f;
+    for (int i = 0; i < 100; ++i)
+        EXPECT_EQ(controller.Tick(input), CameraNavigationMode::Fly);
+    const float speed = controller.GetConfig().flyBaseSpeed;
+    EXPECT_NEAR(camera.pivot.LengthSq(), speed * speed, 0.001f);
+    camera.pitchRadians = -0.8;
+    const auto before = camera.pivot;
+    input.flyMask = FlyDirection::Up;
+    input.deltaSeconds = 0.25f;
+    controller.Tick(input);
+    EXPECT_TRUE(VecApprox(camera.pivot, before + Vec3{0.0f, speed * 0.25f, 0.0f}));
+    input.flyMask = FlyDirection::Down;
+    controller.Tick(input);
+    EXPECT_TRUE(VecApprox(camera.pivot, before));
+    camera.SnapToAxis(AxisSnap::Front);
+    EXPECT_EQ(controller.Tick(input), CameraNavigationMode::Idle);
+    EXPECT_TRUE(VecApprox(camera.pivot, before));
+}
+
 TEST(ViewportCameraTest, PositionDerivedFromOrbitRadius)
 {
     ViewportCamera cam;

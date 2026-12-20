@@ -59,7 +59,9 @@ CameraController::ResolveMode(const ViewportInputState& input) const noexcept
             HasButton(input.buttons, MouseButton::Left);
         return dragging ? CameraNavigationMode::Pan : CameraNavigationMode::Idle;
     }
-    if (HasButton(input.buttons, MouseButton::Right))
+    if (HasButton(input.buttons, MouseButton::Right) ||
+        (input.buttons == MouseButton::None && input.flyMask != FlyDirection::None &&
+         m_camera->mode == ProjectionMode::Perspective))
     {
         return CameraNavigationMode::Fly;
     }
@@ -125,9 +127,13 @@ void CameraController::ApplyFly(const ViewportInputState& input) noexcept
 
     const double yawDelta   = -dx * m_config.flyLookSensitivity;
     const double pitchDelta = -dy * m_config.flyLookSensitivity;
-    if (yawDelta != 0.0 || pitchDelta != 0.0)
+    if (HasButton(input.buttons, MouseButton::Right) && (yawDelta != 0.0 || pitchDelta != 0.0))
     {
+        // Free look turns around the eye. Only orbit rotates around the pivot.
+        const auto eye = m_camera->GetPosition();
         m_camera->Rotate(yawDelta, pitchDelta);
+        if (m_camera->mode == ProjectionMode::Perspective)
+            m_camera->pivot = eye + m_camera->GetForward() * m_camera->orbitRadius;
     }
 
     if (input.flyMask == FlyDirection::None || input.deltaSeconds <= 0.0f)
@@ -149,20 +155,18 @@ void CameraController::ApplyFly(const ViewportInputState& input) noexcept
 
     const auto fwd   = m_camera->GetForward();
     const auto right = m_camera->GetRight();
-    const auto up    = m_camera->GetUp();
-
-    ViewportCamera::Vec3 move{0.0f, 0.0f, 0.0f};
-    if (HasDirection(input.flyMask, FlyDirection::Forward))  move += fwd   *  step;
-    if (HasDirection(input.flyMask, FlyDirection::Backward)) move += fwd   * -step;
-    if (HasDirection(input.flyMask, FlyDirection::Right))    move += right *  step;
-    if (HasDirection(input.flyMask, FlyDirection::Left))     move += right * -step;
-    if (HasDirection(input.flyMask, FlyDirection::Up))       move += up    *  step;
-    if (HasDirection(input.flyMask, FlyDirection::Down))     move += up    * -step;
-
-    if (move.LengthSq() > 0.0f)
+    const auto axis = [&](FlyDirection positive, FlyDirection negative)
     {
-        m_camera->Pan(move);
-    }
+        return static_cast<float>(HasDirection(input.flyMask, positive)) -
+               static_cast<float>(HasDirection(input.flyMask, negative));
+    };
+    // Q/E follow world height even when looking down at a scene.
+    const auto move = fwd * axis(FlyDirection::Forward, FlyDirection::Backward) +
+                      right * axis(FlyDirection::Right, FlyDirection::Left) +
+                      ViewportCamera::Vec3{0.0f, axis(FlyDirection::Up, FlyDirection::Down), 0.0f};
+    const float lengthSq = move.LengthSq();
+    if (lengthSq > 0.0f)
+        m_camera->Pan(move * (step / std::sqrt(std::max(1.0f, lengthSq))));
 }
 
 void CameraController::ApplyZoom(const ViewportInputState& input) noexcept

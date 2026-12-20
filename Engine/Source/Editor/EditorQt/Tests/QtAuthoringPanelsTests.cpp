@@ -35,6 +35,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
+#include <QFocusEvent>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QGroupBox>
@@ -297,6 +298,35 @@ TEST(QtAuthoringPanelsTests, ViewportDistinguishesModifiedMissesDragsAndPlainCli
     viewport.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, ViewportFlightAndToolKeysStayLocal)
+{
+    (void)Application();
+    SagaEditor::WorldViewportPanel viewport;
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    const auto key = [&](QEvent::Type type, Qt::Key value)
+    {
+        QKeyEvent event(type, value, Qt::NoModifier);
+        event.ignore();
+        QApplication::sendEvent(surface, &event);
+        return event.isAccepted();
+    };
+    for (const auto value : {Qt::Key_W, Qt::Key_A, Qt::Key_S, Qt::Key_D, Qt::Key_Q, Qt::Key_E})
+    {
+        EXPECT_TRUE(key(QEvent::KeyPress, value));
+        EXPECT_TRUE(key(QEvent::KeyRelease, value));
+    }
+    for (const auto value : {Qt::Key_1, Qt::Key_2, Qt::Key_3})
+        EXPECT_TRUE(key(QEvent::KeyPress, value));
+    EXPECT_TRUE(key(QEvent::KeyPress, Qt::Key_W));
+    QFocusEvent focusOut(QEvent::FocusOut);
+    QApplication::sendEvent(surface, &focusOut);
+    EXPECT_FALSE(key(QEvent::KeyRelease, Qt::Key_W));
+    viewport.SetViewportMode(SagaEditor::ViewportMode::Front);
+    EXPECT_FALSE(key(QEvent::KeyPress, Qt::Key_D));
+    viewport.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, ViewportGizmoDragIsOneUndoableMove)
 {
     (void)Application();
@@ -333,6 +363,9 @@ TEST(QtAuthoringPanelsTests, ViewportGizmoDragIsOneUndoableMove)
     };
     send(QEvent::MouseButtonPress, pixel(grab), Qt::LeftButton);
     send(QEvent::MouseMove, pixel(grab + 1.0f), Qt::LeftButton);
+    // A hierarchy refresh may temporarily lose the highlighted row. The
+    // captured drag must keep following the original entity until release.
+    selection.ClearSelection();
     send(QEvent::MouseMove, pixel(grab + 2.0f), Qt::LeftButton);
     send(QEvent::MouseButtonRelease, pixel(grab + 2.0f), Qt::NoButton);
 

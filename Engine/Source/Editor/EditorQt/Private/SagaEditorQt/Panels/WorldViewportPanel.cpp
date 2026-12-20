@@ -22,6 +22,9 @@
 #include <QApplication>
 #include <QFutureWatcher>
 #include <QDeadlineTimer>
+#include <QCursor>
+#include <QElapsedTimer>
+#include <QFocusEvent>
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QHideEvent>
@@ -113,6 +116,10 @@ public:
     {
         setFocusPolicy(Qt::StrongFocus);
         setMouseTracking(true);
+        setStatusTip(tr("WASD move | Q/E down/up | Shift boost | Right drag look | 1/2/3 tools | F focus"));
+        flightTimer.setTimerType(Qt::PreciseTimer);
+        flightTimer.setInterval(16);
+        QObject::connect(&flightTimer, &QTimer::timeout, this, [this] { TickFlight(); });
         setAttribute(Qt::WA_NativeWindow);
         setAttribute(Qt::WA_OpaquePaintEvent);
         setAttribute(Qt::WA_NoSystemBackground);
@@ -184,6 +191,7 @@ public:
 
     void SetMode(ViewportMode value)
     {
+        StopFlight();
         mode = value;
         switch (mode)
         {
@@ -307,7 +315,19 @@ protected:
         RebuildScene(); RequestFrame();
     }
     void hideEvent(QHideEvent* event) override
-    { pendingPick.reset(); host.Hide(); QWidget::hideEvent(event); }
+    {
+        ResetViewportInput();
+        host.Hide();
+        QWidget::hideEvent(event);
+    }
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        StopFlight();
+        pendingPick.reset();
+        layoutClick = false;
+        if (!transformDrag) input = {};
+        QWidget::focusOutEvent(event);
+    }
     void resizeEvent(QResizeEvent* event) override
     {
         diagnosticLabel->setGeometry(rect());
@@ -317,8 +337,11 @@ protected:
     void mousePressEvent(QMouseEvent* event) override
     {
         pendingPick.reset();
+        if (event->button() != Qt::RightButton) StopFlight();
+        if (transformDrag) { event->accept(); return; }
         layoutClick = event->button() == Qt::RightButton && event->buttons() == Qt::RightButton &&
-                      !event->modifiers() && !transformDrag && selection && selection->Count() >= 2;
+                      !event->modifiers() && !transformDrag && flightMask == FlyDirection::None &&
+                      selection && selection->Count() >= 2;
         lastPosition = event->position(); pressPosition = lastPosition;
         input.buttons = Buttons(event->buttons()); input.modifiers = Modifiers(event->modifiers());
         setFocus();
@@ -336,6 +359,9 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override
     {
         const auto position = event->position();
+        // Keep a stationary right click available for the selection menu.
+        if (layoutClick && event->buttons() == Qt::RightButton &&
+            (position - pressPosition).manhattanLength() < kClickDistance) return;
         if (layoutClick && (position - pressPosition).manhattanLength() >= kClickDistance)
             layoutClick = false;
         // A pan or orbit can end back at its start. It must never become a click.
@@ -353,9 +379,20 @@ protected:
         input.cursorY = static_cast<float>(position.y() * devicePixelRatioF());
         input.viewportW = static_cast<float>(PhysicalWidth()); input.viewportH = static_cast<float>(PhysicalHeight());
         input.buttons = Buttons(event->buttons()); input.modifiers = Modifiers(event->modifiers());
-        input.deltaSeconds = 1.0f / 60.0f;
+        // The flight timer owns keyboard translation. Mouse events only turn the view.
+        input.deltaSeconds = 0.0f;
         (void)controller.Tick(input); input.mouseDeltaX = input.mouseDeltaY = 0.0f;
-        lastPosition = position; RequestFrame();
+        lastPosition = position;
+#if defined(Q_OS_WIN)
+        if (event->buttons() == Qt::RightButton && CanFly() && width() > 40 && height() > 40 &&
+            !rect().adjusted(4, 4, -4, -4).contains(position.toPoint()))
+        {
+            const auto centre = rect().center();
+            lastPosition = centre;
+            QCursor::setPos(mapToGlobal(centre));
+        }
+#endif
+        RequestFrame();
     }
     void mouseReleaseEvent(QMouseEvent* event) override
     {
@@ -393,12 +430,44 @@ protected:
     }
     void wheelEvent(QWheelEvent* event) override
     {
+        if (transformDrag) { event->accept(); return; }
+        if (CanFly() && event->buttons().testFlag(Qt::RightButton))
+        {
+            layoutClick = false;
+            auto config = controller.GetConfig();
+            const float ticks = static_cast<float>(event->angleDelta().y()) / 120.0f;
+            config.flyBaseSpeed = std::clamp(config.flyBaseSpeed * std::pow(1.25f, ticks), 0.5f, 128.0f);
+            controller.SetConfig(config);
+            QToolTip::showText(event->globalPosition().toPoint(),
+                tr("Camera speed: %1 units/s").arg(config.flyBaseSpeed, 0, 'f', 1), this);
+            event->accept();
+            return;
+        }
         input.scrollDelta = static_cast<float>(event->angleDelta().y()) / 120.0f;
         input.viewportW = static_cast<float>(PhysicalWidth()); input.viewportH = static_cast<float>(PhysicalHeight());
         (void)controller.Tick(input); input.scrollDelta = 0.0f; RequestFrame();
     }
     void keyPressEvent(QKeyEvent* event) override
     {
+        const auto direction = FlightKey(event->key());
+        if (direction != FlyDirection::None && CanFly() &&
+            !(event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) &&
+            (input.buttons == MouseButton::None || input.buttons == MouseButton::Right))
+        {
+            if (!event->isAutoRepeat())
+            {
+                layoutClick = false;
+                if (flightTimer.isActive()) TickFlight();
+                flightMask |= direction;
+                if (!flightTimer.isActive())
+                {
+                    flightClock.start();
+                    flightTimer.start();
+                }
+            }
+            event->accept();
+            return;
+        }
         if ((event->key() == Qt::Key_Menu ||
             (event->key() == Qt::Key_F10 && event->modifiers() == Qt::ShiftModifier)) &&
             selection && selection->Count() >= 2 && !transformDrag && !event->isAutoRepeat() &&
@@ -408,8 +477,20 @@ protected:
             event->accept();
             return;
         }
+        if (event->key() == Qt::Key_Escape && flightTimer.isActive())
+        {
+            StopFlight();
+            event->accept();
+            return;
+        }
         if (event->key() == Qt::Key_Escape) layoutClick = false;
-        if (event->key() == Qt::Key_F) FocusSelection();
+        if (event->key() == Qt::Key_F && !event->modifiers() && !transformDrag)
+        {
+            StopFlight();
+            FocusSelection();
+            event->accept();
+            return;
+        }
         else if (event->key() == Qt::Key_Escape && !event->isAutoRepeat())
         {
             pendingPick.reset();
@@ -419,16 +500,92 @@ protected:
             return;
         }
         else if (!event->modifiers() && input.buttons == MouseButton::None && !transformDrag &&
-                 (event->key() == Qt::Key_W || event->key() == Qt::Key_E || event->key() == Qt::Key_R))
+                 (event->key() == Qt::Key_1 || event->key() == Qt::Key_2 ||
+                  event->key() == Qt::Key_3 || event->key() == Qt::Key_R ||
+                  (!CanFly() && (event->key() == Qt::Key_W || event->key() == Qt::Key_E))))
         {
-            gizmo.SetMode(event->key() == Qt::Key_W ? GizmoMode::Translate :
-                          event->key() == Qt::Key_E ? GizmoMode::Rotate : GizmoMode::Scale);
+            const auto key = event->key();
+            gizmo.SetMode((key == Qt::Key_1 || key == Qt::Key_W) ? GizmoMode::Translate :
+                          (key == Qt::Key_2 || key == Qt::Key_E) ? GizmoMode::Rotate : GizmoMode::Scale);
+            hoveredHandle = GizmoHandle::None;
             RequestFrame();
+            event->accept();
+            return;
         }
         QWidget::keyPressEvent(event);
     }
 
+    void keyReleaseEvent(QKeyEvent* event) override
+    {
+        const auto direction = FlightKey(event->key());
+        if (direction != FlyDirection::None && HasDirection(flightMask, direction))
+        {
+            if (!event->isAutoRepeat())
+            {
+                // Integrate the last fraction of a frame, including very short taps.
+                TickFlight();
+                flightMask = static_cast<FlyDirection>(
+                    static_cast<unsigned>(flightMask) & ~static_cast<unsigned>(direction));
+                if (flightMask == FlyDirection::None) StopFlight();
+            }
+            event->accept();
+            return;
+        }
+        QWidget::keyReleaseEvent(event);
+    }
+
 private:
+    static FlyDirection FlightKey(int key) noexcept
+    {
+        switch (key)
+        {
+            case Qt::Key_W: return FlyDirection::Forward;
+            case Qt::Key_S: return FlyDirection::Backward;
+            case Qt::Key_A: return FlyDirection::Left;
+            case Qt::Key_D: return FlyDirection::Right;
+            case Qt::Key_Q: return FlyDirection::Down;
+            case Qt::Key_E: return FlyDirection::Up;
+            default: return FlyDirection::None;
+        }
+    }
+
+    bool CanFly() const noexcept
+    {
+        return !shuttingDown && !transformDrag && !controller.GetConfig().planar &&
+               camera.mode == ProjectionMode::Perspective;
+    }
+
+    void StopFlight()
+    {
+        flightTimer.stop();
+        flightMask = FlyDirection::None;
+    }
+
+    void ResetViewportInput()
+    {
+        StopFlight();
+        pendingPick.reset();
+        layoutClick = false;
+        input = {};
+        if (transformDrag) EndGizmoDrag(false);
+    }
+
+    void TickFlight()
+    {
+        if (!CanFly() || !hasFocus() || !isVisible() || flightMask == FlyDirection::None)
+        {
+            StopFlight();
+            return;
+        }
+        ViewportInputState step;
+        step.flyMask = flightMask;
+        step.modifiers = Modifiers(QGuiApplication::keyboardModifiers());
+        step.deltaSeconds = std::min(0.05f, static_cast<float>(flightClock.nsecsElapsed()) * 1.0e-9f);
+        flightClock.start();
+        (void)controller.Tick(step);
+        RequestFrame();
+    }
+
     std::uint32_t PhysicalWidth() const
     { return static_cast<std::uint32_t>(std::max(1.0, width() * devicePixelRatioF())); }
     std::uint32_t PhysicalHeight() const
@@ -495,6 +652,7 @@ private:
         controller.SetConfig(config);
         if (flat)
         {
+            StopFlight();
             // Snapping keeps the pivot and distance, so a saved camera
             // place in a 2D scene comes back facing the plane.
             if (changed) camera.orthoHalfHeight = std::max(1.0f, camera.orbitRadius * 0.6f);
@@ -597,13 +755,32 @@ private:
 
     void UpdateGizmoOverlay()
     {
-        const auto* entity = GizmoEntity();
-        if (!entity) { host.SetOverlayLines({}); return; }
-        const auto origin = GizmoOrigin(*entity);
+        // Selection notifications can temporarily empty the selection during a
+        // document refresh. Keep drawing the captured handle at its live world point.
+        auto origin = dragOrigin;
+        if (!origin)
+        {
+            const auto* entity = GizmoEntity();
+            if (!entity) { host.SetOverlayLines({}); return; }
+            origin = GizmoOrigin(*entity);
+        }
         const auto height = static_cast<float>(PhysicalHeight());
-        host.SetOverlayLines(gizmo.Draw(camera, origin, TransformGizmo::ConfigFor(camera, origin, height),
+        auto lines = gizmo.Draw(camera, *origin, TransformGizmo::ConfigFor(camera, *origin, height),
             static_cast<float>(PhysicalWidth()), height,
-            transformDrag ? gizmo.ActiveHandle() : hoveredHandle));
+            transformDrag ? gizmo.ActiveHandle() : hoveredHandle);
+        if (transformDrag && gizmo.GetMode() == GizmoMode::Translate)
+        {
+            // A narrow dark outline keeps the handles legible over bright geometry.
+            const auto count = lines.size();
+            lines.reserve(2 * count);
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                lines.push_back(lines[i]);
+                lines[i].colorRgba8 = 0xd4191513u;
+                lines[i].thickness += 2.5f;
+            }
+        }
+        host.SetOverlayLines(std::move(lines));
     }
 
     void UpdateGizmoHover(const QPointF& position)
@@ -630,7 +807,10 @@ private:
         if (!gizmo.BeginDrag(RayAt(position), parentWorld, *entity->transform,
                 TransformGizmo::ConfigFor(camera, origin, static_cast<float>(PhysicalHeight()))))
             return;
-        transformDrag = std::make_unique<SceneTransformDrag>(scene, *journal, entity->entityId);
+        dragEntityId = entity->entityId;
+        dragOrigin = origin;
+        transformDrag = std::make_unique<SceneTransformDrag>(scene, *journal, dragEntityId);
+        RequestFrame();
     }
 
     void UpdateGizmoDrag(const QPointF& position, bool snapping)
@@ -638,7 +818,11 @@ private:
         TransformGizmoSnap snap;
         snap.enabled = snapping;
         if (const auto transform = gizmo.UpdateDrag(RayAt(position), snap))
-            (void)transformDrag->Update(*transform);
+        {
+            if (transformDrag->Update(*transform) && transformDrag && observedScene &&
+                observedScene->FindEntity(dragEntityId))
+                dragOrigin = SceneEntityWorldTransform(*observedScene, dragEntityId).position;
+        }
     }
 
     void EndGizmoDrag(bool keep)
@@ -647,6 +831,11 @@ private:
         if (keep) (void)transformDrag->Commit();
         else transformDrag->Cancel();
         transformDrag.reset();
+        if (keep && observedScene && selection && selection->IsEmpty() &&
+            observedScene->FindEntity(dragEntityId))
+            selection->SetSelection(SceneSelectionId(observedScene->SceneId(), dragEntityId));
+        dragOrigin.reset();
+        dragEntityId.clear();
         gizmo.EndDrag();
         input.buttons = MouseButton::None;
         RequestFrame();
@@ -745,6 +934,7 @@ private:
 
     void DetachWorkspace()
     {
+        StopFlight();
         pendingPick.reset();
         EndGizmoDrag(false);
         SaveViewState();
@@ -770,6 +960,11 @@ private:
     ViewportCamera camera;
     CameraController controller;
     ViewportInputState input;
+    QTimer flightTimer;
+    QElapsedTimer flightClock;
+    FlyDirection flightMask = FlyDirection::None;
+    std::optional<SagaEngine::Math::Vec3> dragOrigin;
+    std::string dragEntityId;
     QTimer resizeTimer;
     QTimer contentBuildTimer;
     QFutureWatcher<ViewportContentBuildResult>* contentWatcher;

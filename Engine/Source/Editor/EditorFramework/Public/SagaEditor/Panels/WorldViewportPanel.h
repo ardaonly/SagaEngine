@@ -27,9 +27,9 @@ enum class ViewportMode : uint8_t { Perspective, Top, Front, Right };
 // ─── World Viewport Panel ─────────────────────────────────────────────────────
 
 /// Renders the 3D world view.
-/// Handles mouse orbit, WASD fly-cam, and scroll-to-zoom. The selected entity
-/// gets move (W), rotate (E) and scale (R) handles; holding Ctrl while
-/// dragging snaps to the grid.
+/// In perspective, WASD moves, Q/E changes height, Shift boosts speed and
+/// right drag looks around. Right + wheel adjusts speed. The wheel alone zooms.
+/// 1/2/3 select move, rotate and scale. Hold Ctrl when dragging to snap.
 class WorldViewportPanel : public IPanel
 {
 public:

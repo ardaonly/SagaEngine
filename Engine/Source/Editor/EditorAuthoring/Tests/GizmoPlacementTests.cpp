@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Gizmos/GizmoPlacement.h"
+#include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
@@ -201,6 +202,32 @@ GizmoSelectionRoot LayoutRoot(const GizmoVertexSource& box, float x, float y = 0
     local.position[0] = x;
     return {box.instance, local, Transform{}, {&box, 1}};
 }
+}
+
+TEST(TransformGizmoTests, TranslationArrowsFollowCapturedHandleDuringMotion)
+{
+    SagaEditor::ViewportCamera camera;
+    camera.pivot = {0.0f, 1.0f, 0.0f};
+    camera.orbitRadius = 10.0f;
+    camera.pitchRadians = -0.25;
+    SagaEditor::TransformGizmo gizmo;
+    const auto config = SagaEditor::TransformGizmo::ConfigFor(camera, {}, 600.0f);
+    const auto grab = SagaEditor::WorldToScreen(camera, {config.axisLength * 0.7f, 0, 0}, 800, 600);
+    ASSERT_TRUE(grab);
+    const auto ray = SagaEditor::ScreenToWorldRay(camera, (*grab)[0], (*grab)[1], 800, 600);
+    ASSERT_TRUE(gizmo.BeginDrag(ray, Transform{}, {}, config));
+    for (const float x : {0.0f, 0.5f, 2.0f})
+    {
+        const Vec3 origin{x, 0.0f, 0.0f};
+        const auto live = SagaEditor::TransformGizmo::ConfigFor(camera, origin, 600.0f);
+        const auto lines = gizmo.Draw(camera, origin, live, 800, 600, gizmo.ActiveHandle());
+        const auto centre = SagaEditor::WorldToScreen(camera, origin, 800, 600);
+        ASSERT_TRUE(centre);
+        EXPECT_GE(std::count_if(lines.begin(), lines.end(), [&](const auto& line)
+            { return line.from == *centre; }), 3);
+        EXPECT_TRUE(gizmo.IsDragging());
+    }
+    gizmo.EndDrag();
 }
 
 namespace
