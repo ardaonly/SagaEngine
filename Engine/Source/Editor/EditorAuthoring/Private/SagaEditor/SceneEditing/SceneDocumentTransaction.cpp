@@ -23,7 +23,13 @@ public:
     void Execute() override
     {
         if (executedOnce_) (void)document_.Redo();
-        else { succeeded_ = execute_(); executedOnce_ = true; }
+        else
+        {
+            // Release captures, including borrowed inputs, before storing the action.
+            auto first = std::move(execute_);
+            succeeded_ = first();
+            executedOnce_ = true;
+        }
     }
     void Undo() override { if (succeeded_) (void)document_.Undo(); }
     [[nodiscard]] bool Succeeded() const noexcept { return succeeded_; }
@@ -140,6 +146,13 @@ bool CommitLayout(UndoRedoStack& journal, SceneDocument& document, const char* l
             return document.SetPositions(batch);
         });
 }
+}
+
+bool SceneDocumentTransaction::SetTransforms(std::span<const SceneTransformEdit> edits)
+{
+    // PushMutation runs the callback synchronously. Redo uses the document history.
+    return PushMutation(journal_, document_, edits.size() == 1 ? "Edit Transform" : "Transform Selection",
+        [&document = document_, edits] { return document.SetTransforms(edits); });
 }
 
 bool SceneDocumentTransaction::AlignSelection(std::span<const GizmoSelectionRoot> roots,

@@ -3,6 +3,7 @@
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SelectionLayoutMenu.h"
 #include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
+#include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 #include <QToolTip>
 
 #include "SagaEditor/Gizmos/TransformGizmo.h"
@@ -116,7 +117,7 @@ public:
     {
         setFocusPolicy(Qt::StrongFocus);
         setMouseTracking(true);
-        setStatusTip(tr("WASD move | Q/E down/up | Shift boost | Right drag look | 1/2/3 tools | F focus"));
+        setStatusTip(tr("WASD move | Q/E down/up | Shift boost | Right drag look | 1/2/3 tools | L world/local | F focus"));
         flightTimer.setTimerType(Qt::PreciseTimer);
         flightTimer.setInterval(16);
         QObject::connect(&flightTimer, &QTimer::timeout, this, [this] { TickFlight(); });
@@ -189,9 +190,16 @@ public:
     UndoRedoStack* journal = nullptr;
     TransformGizmo gizmo;
 
+    void BindJournal(UndoRedoStack* value) noexcept
+    {
+        if (journal != value) EndGizmoDrag(false);
+        journal = value;
+    }
+
     void SetMode(ViewportMode value)
     {
         StopFlight();
+        EndGizmoDrag(false);
         mode = value;
         switch (mode)
         {
@@ -271,11 +279,18 @@ public:
 
     void BindSelection(SelectionManager* value)
     {
+        EndGizmoDrag(false);
+        cachedFrame.reset();
         DetachSelection(); selection = value;
         if (selection)
         {
             selectionSubscription = selection->Subscribe([this](const auto& values)
             {
+                cachedFrame.reset();
+                // A single captured handle survives a transient empty hierarchy row.
+                if (transformDrag && values != transformDrag->Selection() &&
+                    !(values.empty() && transformDrag->Selection().size() == 1))
+                    EndGizmoDrag(false);
                 host.SetHighlightedSelection(values);
                 RequestFrame();
             });
@@ -325,7 +340,8 @@ protected:
         StopFlight();
         pendingPick.reset();
         layoutClick = false;
-        if (!transformDrag) input = {};
+        EndGizmoDrag(false);
+        input = {};
         QWidget::focusOutEvent(event);
     }
     void resizeEvent(QResizeEvent* event) override
@@ -449,6 +465,21 @@ protected:
     }
     void keyPressEvent(QKeyEvent* event) override
     {
+        if (event->key() == Qt::Key_L && !event->modifiers() &&
+            input.buttons == MouseButton::None && !transformDrag && !controller.GetConfig().planar)
+        {
+            if (!event->isAutoRepeat())
+            {
+                localAxes = !localAxes;
+                cachedFrame.reset();
+                hoveredHandle = GizmoHandle::None;
+                QToolTip::showText(mapToGlobal(rect().center()),
+                    localAxes ? tr("Local axes") : tr("World axes"), this);
+                RequestFrame();
+            }
+            event->accept();
+            return;
+        }
         const auto direction = FlightKey(event->key());
         if (direction != FlyDirection::None && CanFly() &&
             !(event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) &&
@@ -631,12 +662,32 @@ private:
         if (observedScene && sceneSubscription != SceneDocument::InvalidChangeSubscription)
             observedScene->UnsubscribeChanges(sceneSubscription);
         auto* nextScene = workspace ? workspace->ActiveScene() : nullptr;
-        if (observedScene != nextScene) { pendingPick.reset(); ++layoutRevision; }
+        cachedFrame.reset();
+        const bool switched = observedScene != nextScene;
+        if (switched)
+        {
+            pendingPick.reset();
+            ++layoutRevision;
+            ClearGizmoDrag();
+        }
         observedScene = nextScene;
         sceneSubscription = SceneDocument::InvalidChangeSubscription;
         if (observedScene)
             sceneSubscription = observedScene->SubscribeChanges([this]
-            { ++layoutRevision; ApplySceneDimension(); RebuildScene(); RequestFrame(); });
+            {
+                ++layoutRevision;
+                cachedFrame.reset();
+                ClearGizmoDrag();
+                ApplySceneDimension();
+                RebuildScene();
+                RequestFrame();
+            });
+        if (switched)
+        {
+            if (observedScene) RebuildScene();
+            else if (!contentRoot.empty()) (void)host.LoadScene({}, contentRoot);
+            RequestFrame();
+        }
         ApplySceneDimension();
     }
 
@@ -672,8 +723,12 @@ private:
     void RebuildScene()
     {
         if (!observedScene || contentRoot.empty()) return;
-        const auto built = BuildEditorRenderSceneSnapshot(*observedScene);
-        if (built.Succeeded()) (void)host.LoadScene(built.snapshot, contentRoot);
+        auto built = BuildEditorRenderSceneSnapshot(*observedScene);
+        if (built.Succeeded())
+        {
+            if (transformDrag) transformDrag->ApplyPreview(built.snapshot);
+            (void)host.LoadScene(built.snapshot, contentRoot);
+        }
         RequestFrame();
     }
 
@@ -724,11 +779,19 @@ private:
         contentWatcher = nullptr;
     }
 
-    const SceneEntityReadModel* GizmoEntity() const
+    std::optional<SelectionFrame> GizmoFrame()
     {
-        // SceneTransformDrag writes one object. Do not silently move just the primary.
-        if (!selection || selection->Count() != 1) return nullptr;
-        return PrimaryEntityWithTransform();
+        if (transformDrag)
+        {
+            auto frame = transformDrag->Frame();
+            frame.pivot = transformDrag->Pivot();
+            return frame;
+        }
+        if (!observedScene || !selection || selection->IsEmpty()) return {};
+        if (!cachedFrame)
+            cachedFrame = TransformFrame(*observedScene,
+                ResolveSceneLayoutSelection(*observedScene, selection->GetAll()), localAxes);
+        return cachedFrame;
     }
 
     const SceneEntityReadModel* PrimaryEntityWithTransform() const
@@ -755,19 +818,13 @@ private:
 
     void UpdateGizmoOverlay()
     {
-        // Selection notifications can temporarily empty the selection during a
-        // document refresh. Keep drawing the captured handle at its live world point.
-        auto origin = dragOrigin;
-        if (!origin)
-        {
-            const auto* entity = GizmoEntity();
-            if (!entity) { host.SetOverlayLines({}); return; }
-            origin = GizmoOrigin(*entity);
-        }
+        const auto frame = GizmoFrame();
+        if (!frame) { host.SetOverlayLines({}); return; }
         const auto height = static_cast<float>(PhysicalHeight());
-        auto lines = gizmo.Draw(camera, *origin, TransformGizmo::ConfigFor(camera, *origin, height),
+        auto lines = gizmo.Draw(camera, frame->pivot,
+            TransformGizmo::ConfigFor(camera, frame->pivot, height),
             static_cast<float>(PhysicalWidth()), height,
-            transformDrag ? gizmo.ActiveHandle() : hoveredHandle);
+            transformDrag ? gizmo.ActiveHandle() : hoveredHandle, frame->axes);
         if (transformDrag && gizmo.GetMode() == GizmoMode::Translate)
         {
             // A narrow dark outline keeps the handles legible over bright geometry.
@@ -785,31 +842,24 @@ private:
 
     void UpdateGizmoHover(const QPointF& position)
     {
-        const auto* entity = GizmoEntity();
+        const auto frame = GizmoFrame();
         GizmoHandle hovered = GizmoHandle::None;
-        if (entity)
-        {
-            const auto origin = GizmoOrigin(*entity);
-            hovered = gizmo.HitTest(RayAt(position), origin,
-                TransformGizmo::ConfigFor(camera, origin, static_cast<float>(PhysicalHeight())));
-        }
+        if (frame)
+            hovered = gizmo.HitTest(frame->ToLocal(RayAt(position)), {},
+                TransformGizmo::ConfigFor(camera, frame->pivot, static_cast<float>(PhysicalHeight())));
         if (hovered != hoveredHandle) { hoveredHandle = hovered; RequestFrame(); }
     }
 
     void BeginGizmoDrag(const QPointF& position)
     {
-        const auto* entity = GizmoEntity();
-        if (!entity || !journal) return;
-        auto& scene = *workspace->ActiveScene();
-        const auto parentWorld = entity->parentEntityId ?
-            SceneEntityWorldTransform(scene, *entity->parentEntityId) : SagaEngine::Math::Transform{};
-        const auto origin = GizmoOrigin(*entity);
-        if (!gizmo.BeginDrag(RayAt(position), parentWorld, *entity->transform,
-                TransformGizmo::ConfigFor(camera, origin, static_cast<float>(PhysicalHeight()))))
+        if (!journal || !selection || !observedScene || selection->IsEmpty()) return;
+        auto captured = SceneTransformSelection::Capture(*observedScene, selection->GetAll(), localAxes);
+        if (!captured) return;
+        const auto& frame = captured->Frame();
+        if (!gizmo.BeginDrag(frame.ToLocal(RayAt(position)), {}, {},
+                TransformGizmo::ConfigFor(camera, frame.pivot, static_cast<float>(PhysicalHeight()))))
             return;
-        dragEntityId = entity->entityId;
-        dragOrigin = origin;
-        transformDrag = std::make_unique<SceneTransformDrag>(scene, *journal, dragEntityId);
+        transformDrag = std::move(captured);
         RequestFrame();
     }
 
@@ -817,27 +867,41 @@ private:
     {
         TransformGizmoSnap snap;
         snap.enabled = snapping;
-        if (const auto transform = gizmo.UpdateDrag(RayAt(position), snap))
-        {
-            if (transformDrag->Update(*transform) && transformDrag && observedScene &&
-                observedScene->FindEntity(dragEntityId))
-                dragOrigin = SceneEntityWorldTransform(*observedScene, dragEntityId).position;
-        }
+        const auto ray = transformDrag->Frame().ToLocal(RayAt(position));
+        const auto delta = gizmo.UpdateDrag(ray, snap);
+        if (!delta || position == pressPosition) transformDrag->ResetPreview();
+        else if (!transformDrag->Preview(*delta))
+            QToolTip::showText(mapToGlobal(position.toPoint()),
+                tr("Cannot apply this transform to the whole selection. Try local axes or uniform scale."), this);
+        RebuildScene();
+    }
+
+    void ClearGizmoDrag()
+    {
+        if (!transformDrag) return;
+        transformDrag.reset();
+        gizmo.EndDrag();
+        hoveredHandle = GizmoHandle::None;
+        input.buttons = MouseButton::None;
     }
 
     void EndGizmoDrag(bool keep)
     {
         if (!transformDrag) return;
-        if (keep) (void)transformDrag->Commit();
-        else transformDrag->Cancel();
-        transformDrag.reset();
-        if (keep && observedScene && selection && selection->IsEmpty() &&
-            observedScene->FindEntity(dragEntityId))
-            selection->SetSelection(SceneSelectionId(observedScene->SceneId(), dragEntityId));
-        dragOrigin.reset();
-        dragEntityId.clear();
-        gizmo.EndDrag();
-        input.buttons = MouseButton::None;
+        // Release capture before document notifications can synchronously rebind the panel.
+        auto drag = std::move(*transformDrag);
+        ClearGizmoDrag();
+        auto* scene = observedScene;
+        const auto& ids = drag.Selection();
+        bool changed = false;
+        if (keep && scene && journal && selection && !drag.Edits().empty() &&
+            (selection->GetAll() == ids || (ids.size() == 1 && selection->IsEmpty())))
+        {
+            changed = SceneDocumentTransaction(*scene, *journal).SetTransforms(drag.Edits());
+            if (changed && observedScene == scene && selection && selection->IsEmpty())
+                selection->SetSelection(ids);
+        }
+        if (!changed) RebuildScene();
         RequestFrame();
     }
 
@@ -963,8 +1027,8 @@ private:
     QTimer flightTimer;
     QElapsedTimer flightClock;
     FlyDirection flightMask = FlyDirection::None;
-    std::optional<SagaEngine::Math::Vec3> dragOrigin;
-    std::string dragEntityId;
+    bool localAxes = false;
+    std::optional<SelectionFrame> cachedFrame;
     QTimer resizeTimer;
     QTimer contentBuildTimer;
     QFutureWatcher<ViewportContentBuildResult>* contentWatcher;
@@ -988,7 +1052,7 @@ private:
     static constexpr double kClickDistance = 4.0; // Logical pixels, independent of display scale.
     std::optional<SelectionManager::PickMode> pendingPick;
     GizmoHandle hoveredHandle = GizmoHandle::None;
-    std::unique_ptr<SceneTransformDrag> transformDrag;
+    std::optional<SceneTransformSelection> transformDrag;
 };
 
 struct WorldViewportPanel::Impl { ViewportSurface* surface = new ViewportSurface(); };
@@ -1009,7 +1073,7 @@ void WorldViewportPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace
 void WorldViewportPanel::SetSelectionManager(SelectionManager* selection) noexcept
 { m_impl->surface->BindSelection(selection); }
 void WorldViewportPanel::SetUndoRedoStack(UndoRedoStack* journal) noexcept
-{ m_impl->surface->journal = journal; }
+{ m_impl->surface->BindJournal(journal); }
 void WorldViewportPanel::SetPreviewSunEnabled(bool enabled)
 { m_impl->surface->SetPreviewSun(enabled); }
 bool WorldViewportPanel::PreviewSunEnabled() const noexcept

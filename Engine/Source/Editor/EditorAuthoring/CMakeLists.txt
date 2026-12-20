@@ -22,6 +22,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Gizmos/GizmoPlacement.cpp
         Private/SagaEditor/Gizmos/GizmoSnapping.cpp
         Private/SagaEditor/Gizmos/TransformGizmo.cpp
+        Private/SagaEditor/SceneEditing/SceneTransformSelection.cpp
         Private/SagaEditor/Kit/KitItems.cpp
         Private/SagaEditor/Kit/SagaAssets.cpp
         Private/SagaEditor/InspectorEditing/ComponentEditorRegistry.cpp
@@ -113,6 +114,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/SceneEditing/ScatterPlacement.h
         Public/SagaEditor/SceneEditing/SceneSelectionIdentity.h
         Public/SagaEditor/SceneEditing/SceneLayoutSelection.h
+        Public/SagaEditor/SceneEditing/SceneTransformSelection.h
         Public/SagaEditor/Scripting/NewBehavior.h
         Public/SagaEditor/Scripting/ScriptAnalysisCoordinator.h
         Public/SagaEditor/Scripting/ScriptProjectionSession.h

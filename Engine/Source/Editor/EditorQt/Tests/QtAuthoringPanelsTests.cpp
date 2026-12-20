@@ -394,7 +394,24 @@ TEST(QtAuthoringPanelsTests, ViewportGizmoDragIsOneUndoableMove)
     send(QEvent::MouseButtonRelease, pixel(grab + 1.0f), Qt::NoButton);
     EXPECT_EQ(selection.Count(), 2U);
     EXPECT_DOUBLE_EQ(fixture.workspace.ActiveScene()->FindEntity("door")->transform->position[0], 0.0);
-    EXPECT_FALSE(journal.CanUndo()) << "a group drag must not move only the primary";
+    auto& scene = *fixture.workspace.ActiveScene();
+    EXPECT_NEAR(scene.FindEntity("root")->transform->position[0], 1.0, 0.01);
+    ASSERT_TRUE(journal.CanUndo());
+    journal.Undo();
+    EXPECT_DOUBLE_EQ(scene.FindEntity("root")->transform->position[0], 0.0);
+    EXPECT_FALSE(journal.CanUndo());
+
+    // A document change during the preview invalidates the captured values.
+    send(QEvent::MouseButtonPress, pixel(grab), Qt::LeftButton);
+    send(QEvent::MouseMove, pixel(grab + 1.0f), Qt::LeftButton);
+    EXPECT_DOUBLE_EQ(scene.FindEntity("root")->transform->position[0], 0.0);
+    SagaEditor::SceneDocumentTransaction edit(scene, journal);
+    ASSERT_TRUE(edit.RenameEntity("door", "Changed"));
+    send(QEvent::MouseButtonRelease, pixel(grab + 1.0f), Qt::NoButton);
+    EXPECT_DOUBLE_EQ(scene.FindEntity("root")->transform->position[0], 0.0);
+    EXPECT_EQ(journal.GetUndoLabel(), "Rename Entity");
+    journal.Undo();
+    EXPECT_FALSE(journal.CanUndo());
     viewport.OnShutdown();
 }
 

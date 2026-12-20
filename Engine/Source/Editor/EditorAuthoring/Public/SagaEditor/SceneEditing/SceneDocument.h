@@ -29,6 +29,12 @@ struct ScenePositionEdit
     std::array<double, 3> position;
 };
 
+struct SceneTransformEdit
+{
+    std::string entityId;
+    SceneTransformReadModel transform;
+};
+
 /// The rotation as Euler angles in degrees: x is pitch, y is yaw, z is roll,
 /// applied yaw, then pitch, then roll.
 [[nodiscard]] std::array<double, 3> RotationToEulerDegrees(
@@ -83,6 +89,7 @@ public:
                                     const SceneTransformReadModel& transform);
     /// One document change. Invalid, duplicate or entirely unchanged edits return false.
     [[nodiscard]] bool SetPositions(std::span<const ScenePositionEdit> edits);
+    [[nodiscard]] bool SetTransforms(std::span<const SceneTransformEdit> edits);
     /// Adds an entity. componentsJson is a JSON array of components. Returns
     /// the new entity id, made unique from the name. "{entity}" in a
     /// behavior's attachmentId becomes that id.

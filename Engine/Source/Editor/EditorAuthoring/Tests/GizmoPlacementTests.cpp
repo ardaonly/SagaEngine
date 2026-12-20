@@ -4,6 +4,8 @@
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
+#include "SagaEditor/SceneEditing/SceneTransformSelection.h"
+#include <cmath>
 #include "SagaEditor/Viewport/ViewportRay.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 
@@ -280,6 +282,177 @@ protected:
         }
     }
 };
+}
+
+TEST_F(SceneLayoutTests, DragPreviewIsAbsoluteAndOneUndoRestoresTheWholeGroup)
+{
+    using namespace SagaEditor;
+    const SelectableId ids[]{roots[0].id, roots[1].id, roots[2].id};
+    auto drag = SceneTransformSelection::Capture(document, ids, false);
+    ASSERT_TRUE(drag);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 5.f);
+    SceneTransformReadModel delta;
+    ASSERT_TRUE(drag->Preview(delta));
+    EXPECT_TRUE(drag->Edits().empty());
+    EXPECT_FALSE(transaction.SetTransforms(drag->Edits()));
+    for (int i = 1; i <= 100; ++i)
+    {
+        delta.position[0] = i;
+        ASSERT_TRUE(drag->Preview(delta));
+    }
+    ExpectX(document, 0, 3, 12);
+    EXPECT_FALSE(document.Snapshot().dirty);
+    EXPECT_FALSE(document.CanUndo());
+    ASSERT_EQ(drag->Edits().size(), 3u);
+    ASSERT_TRUE(transaction.SetTransforms(drag->Edits()));
+    ExpectX(document, 100, 103, 112);
+    EXPECT_EQ(journal.GetUndoLabel(), "Transform Selection");
+    journal.Undo();
+    ExpectX(document, 0, 3, 12);
+    EXPECT_FALSE(journal.CanUndo());
+
+    // A cancelled preview or an invalid batch must preserve the redo branch.
+    drag->ResetPreview();
+    EXPECT_TRUE(drag->Edits().empty());
+    ASSERT_TRUE(drag->Preview(delta));
+    auto broken = drag->Edits();
+    broken.back().transform.scale[2] = std::numeric_limits<double>::infinity();
+    EXPECT_FALSE(transaction.SetTransforms(broken));
+    broken = drag->Edits();
+    broken.back().entityId = "missing";
+    EXPECT_FALSE(transaction.SetTransforms(broken));
+    broken.back().entityId = "a";
+    EXPECT_FALSE(transaction.SetTransforms(broken));
+    ExpectX(document, 0, 3, 12);
+    journal.Redo();
+    ExpectX(document, 100, 103, 112);
+}
+
+TEST_F(SceneLayoutTests, GroupRotationAndScaleUseTheMeanOfRootOrigins)
+{
+    using namespace SagaEditor;
+    const SelectableId ids[]{roots[0].id, roots[2].id};
+    auto drag = SceneTransformSelection::Capture(document, ids, false);
+    ASSERT_TRUE(drag);
+    SceneTransformReadModel delta;
+    delta.rotation = {0, 0, 1, 0};
+    ASSERT_TRUE(drag->Preview(delta));
+    ASSERT_TRUE(transaction.SetTransforms(drag->Edits()));
+    ExpectX(document, 12, 3, 0);
+    EXPECT_NEAR(std::abs(document.FindEntity("a")->transform->rotation[2]), 1, 1.e-5);
+    journal.Undo();
+    ExpectX(document, 0, 3, 12);
+    delta = {};
+    delta.scale[0] = 2;
+    ASSERT_TRUE(drag->Preview(delta));
+    ASSERT_TRUE(transaction.SetTransforms(drag->Edits()));
+    ExpectX(document, -6, 3, 18);
+    EXPECT_DOUBLE_EQ(document.FindEntity("c")->transform->scale[0], 2);
+    journal.Undo();
+    ExpectX(document, 0, 3, 12);
+    journal.Redo();
+    ExpectX(document, -6, 3, 18);
+    (void)document.Save();
+    SceneDocument reopened(path);
+    ASSERT_TRUE(reopened.Load());
+    ExpectX(reopened, -6, 3, 18);
+    EXPECT_DOUBLE_EQ(reopened.FindEntity("a")->transform->scale[0], 2);
+}
+
+TEST_F(SceneLayoutTests, PreviewIncludesDescendantsButCommitsOnlyIndependentRoots)
+{
+    using namespace SagaEditor;
+    ASSERT_TRUE(transaction.SetParent("c", std::string("a")));
+    const SelectableId ids[]{roots[2].id, roots[1].id, roots[0].id};
+    const auto child = document.FindEntity("c")->transform->position;
+    auto drag = SceneTransformSelection::Capture(document, ids, false);
+    ASSERT_TRUE(drag);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 1.5f);
+    SceneTransformReadModel delta;
+    delta.position[0] = 4;
+    ASSERT_TRUE(drag->Preview(delta));
+    EditorRenderSceneSnapshot snapshot;
+    for (const auto* id : {"a", "b", "c", "outside"})
+    {
+        EditorRenderEntitySnapshot entity;
+        entity.sceneEntityId = id;
+        snapshot.entities.push_back(entity);
+    }
+    drag->ApplyPreview(snapshot);
+    EXPECT_FLOAT_EQ(snapshot.entities[2].worldTransform.position.x, 4);
+    EXPECT_FLOAT_EQ(snapshot.entities[3].worldTransform.position.x, 0);
+    ASSERT_EQ(drag->Edits().size(), 2u);
+    ASSERT_TRUE(transaction.SetTransforms(drag->Edits()));
+    EXPECT_EQ(document.FindEntity("c")->transform->position, child);
+    EXPECT_DOUBLE_EQ(document.FindEntity("a")->transform->position[0], 4);
+}
+
+TEST_F(SceneLayoutTests, LocalAxisFollowsPrimaryAndUnrepresentableScaleClearsPreview)
+{
+    using namespace SagaEditor;
+    auto local = *document.FindEntity("a")->transform;
+    local.rotation = {0, 0, 0.3826834323650898, 0.9238795325112867};
+    ASSERT_TRUE(transaction.SetTransform("a", local));
+    const SelectableId ids[]{roots[0].id, roots[1].id};
+    auto drag = SceneTransformSelection::Capture(document, ids, true);
+    ASSERT_TRUE(drag);
+    SceneTransformReadModel delta;
+    delta.position[0] = 1;
+    ASSERT_TRUE(drag->Preview(delta));
+    ASSERT_EQ(drag->Edits().size(), 2u);
+    EXPECT_NEAR(drag->Edits()[1].transform.position[0], 3.70710678, 1.e-5);
+    EXPECT_NEAR(drag->Edits()[1].transform.position[1], 0.70710678, 1.e-5);
+    delta = {};
+    delta.scale[0] = 2;
+    EXPECT_FALSE(drag->Preview(delta));
+    EXPECT_TRUE(drag->Edits().empty());
+    ExpectX(document, 0, 3, 12);
+}
+
+TEST_F(SceneLayoutTests, HundredRootsMoveTogetherAndUndoTogether)
+{
+    using namespace SagaEditor;
+    std::vector<SelectableId> ids;
+    {
+        std::ofstream file(path);
+        file << R"({"schemaVersion":2,"sceneId":"many","entities":[)";
+        for (int i = 0; i < 100; ++i)
+        {
+            const auto id = "item" + std::to_string(i);
+            if (i) file << ',';
+            file << R"({"entityId":")" << id << R"(","name":")" << id
+                 << R"(","components":[{"type":"Transform","position":[)" << i
+                 << R"(,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}]})";
+            ids.push_back(SceneSelectionId("many", id));
+        }
+        file << "]}";
+    }
+    SceneDocument many(path);
+    ASSERT_TRUE(many.Load());
+    UndoRedoStack history;
+    SceneDocumentTransaction edit(many, history);
+    auto drag = SceneTransformSelection::Capture(many, ids, false);
+    ASSERT_TRUE(drag);
+    SceneTransformReadModel delta;
+    delta.position[0] = 2;
+    ASSERT_TRUE(drag->Preview(delta));
+    ASSERT_EQ(drag->Edits().size(), 100u);
+    ASSERT_TRUE(edit.SetTransforms(drag->Edits()));
+    const auto verify = [&](int offset)
+    {
+        for (int i = 0; i < 100; ++i)
+        {
+            const auto* entity = many.FindEntity("item" + std::to_string(i));
+            ASSERT_TRUE(entity && entity->transform);
+            EXPECT_DOUBLE_EQ(entity->transform->position[0], i + offset);
+        }
+    };
+    verify(2);
+    history.Undo();
+    verify(0);
+    EXPECT_FALSE(history.CanUndo());
+    history.Redo();
+    verify(2);
 }
 
 TEST_F(SceneLayoutTests, AlignUndoRedoAndReopen)

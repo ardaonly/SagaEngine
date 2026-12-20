@@ -98,7 +98,9 @@ public:
                                                        const GizmoHitConfig& config,
                                                        float viewportWidth,
                                                        float viewportHeight,
-                                                       GizmoHandle highlighted) const;
+                                                       GizmoHandle highlighted,
+                                                       SagaEngine::Math::Quat axes =
+                                                           SagaEngine::Math::Quat::Identity()) const;
 
 private:
     [[nodiscard]] std::optional<SagaEngine::Math::Vec3> DragPoint(

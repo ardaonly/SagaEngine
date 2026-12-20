@@ -391,10 +391,14 @@ GizmoHandle TransformGizmo::ActiveHandle() const noexcept { return m_handle; }
 
 std::vector<TransformGizmoLine> TransformGizmo::Draw(const ViewportCamera& camera, const Vec3& origin,
                                                      const GizmoHitConfig& config, float width,
-                                                     float height, GizmoHandle highlighted) const
+                                                     float height, GizmoHandle highlighted,
+                                                     SagaEngine::Math::Quat axes) const
 {
     std::vector<TransformGizmoLine> lines;
-    const auto project = [&](const Vec3& point) { return WorldToScreen(camera, point, width, height); };
+    const auto project = [&](const Vec3& point)
+    {
+        return WorldToScreen(camera, origin + axes.Rotate(point - origin), width, height);
+    };
     const auto line = [&](const Vec3& a, const Vec3& b, std::uint32_t color, float thickness)
     {
         const auto from = project(a);

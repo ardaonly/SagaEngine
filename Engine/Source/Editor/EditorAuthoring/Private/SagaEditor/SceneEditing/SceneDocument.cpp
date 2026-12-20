@@ -636,20 +636,19 @@ bool SceneDocument::SetTransform(std::string_view entityId,
     return false;
 }
 
-bool SceneDocument::SetPositions(std::span<const ScenePositionEdit> edits)
+namespace
 {
-    if (edits.empty() || impl_->root.is_null()) return false;
-    std::unordered_map<std::string_view, const ScenePositionEdit*> pending;
+template<class Edit>
+bool ApplyTransformBatch(Json& next, std::span<const Edit> edits)
+{
+    std::unordered_map<std::string_view, const Edit*> pending;
     pending.reserve(edits.size());
     for (const auto& edit : edits)
     {
-        for (double value : edit.position)
-            if (!std::isfinite(value)) return false;
         if (!pending.emplace(edit.entityId, &edit).second) return false;
     }
 
     // Resolve the whole batch before publishing any text or notifying observers.
-    auto next = impl_->root;
     bool changed = false;
     for (auto& entity : next.at("entities"))
     {
@@ -658,18 +657,50 @@ bool SceneDocument::SetPositions(std::span<const ScenePositionEdit> edits)
         for (auto& component : entity.at("components"))
         {
             if (component.at("type") != "Transform") continue;
-            const auto& position = it->second->position;
-            if (ReadArray<3>(component.at("position")) != position)
+            const auto assign = [&]<std::size_t N>(const char* field, const std::array<double, N>& values)
             {
-                component["position"] = position;
-                changed = true;
+                for (double v : values) if (!std::isfinite(v)) return false;
+                if (!component.contains(field) || ReadArray<N>(component.at(field)) != values)
+                {
+                    component[field] = values;
+                    changed = true;
+                }
+                return true;
+            };
+            const auto& edit = *it->second;
+            if constexpr (requires { edit.transform; })
+            {
+                const auto& value = edit.transform;
+                double norm = 0;
+                for (double v : value.rotation) norm += v * v;
+                if (!(norm > 0) || !std::isfinite(norm) ||
+                    !assign("position", value.position) || !assign("rotation", value.rotation) ||
+                    !assign("scale", value.scale)) return false;
             }
+            else if (!assign("position", edit.position)) return false;
             pending.erase(it);
             break;
         }
         if (pending.empty()) break;
     }
-    if (!changed || !pending.empty()) return false;
+    return changed && pending.empty();
+}
+}
+
+bool SceneDocument::SetPositions(std::span<const ScenePositionEdit> edits)
+{
+    if (edits.empty() || impl_->root.is_null()) return false;
+    auto next = impl_->root;
+    if (!ApplyTransformBatch(next, edits)) return false;
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+    return RefreshReadModel();
+}
+
+bool SceneDocument::SetTransforms(std::span<const SceneTransformEdit> edits)
+{
+    if (edits.empty() || impl_->root.is_null()) return false;
+    auto next = impl_->root;
+    if (!ApplyTransformBatch(next, edits)) return false;
     if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
     return RefreshReadModel();
 }

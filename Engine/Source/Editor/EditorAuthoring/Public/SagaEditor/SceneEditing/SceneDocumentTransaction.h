@@ -26,6 +26,7 @@ public:
     /// Makes the scene 2D or 3D, cameras included, as one undoable step.
     [[nodiscard]] bool SetDimension(SceneDimension dimension);
     [[nodiscard]] bool SetTransform(std::string entityId, SceneTransformReadModel transform);
+    [[nodiscard]] bool SetTransforms(std::span<const SceneTransformEdit> edits);
     /// Use SceneSelectionId for root IDs and current world meshes for each subtree.
     /// The caller supplies independent roots from the current scene snapshot.
     [[nodiscard]] bool AlignSelection(std::span<const GizmoSelectionRoot> roots,

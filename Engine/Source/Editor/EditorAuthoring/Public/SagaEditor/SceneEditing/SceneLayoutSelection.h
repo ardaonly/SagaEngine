@@ -21,7 +21,7 @@ struct SceneLayoutSelection
 [[nodiscard]] inline SceneLayoutSelection ResolveSceneLayoutSelection(
     const SceneDocument& scene, std::span<const SelectableId> selection)
 {
-    if (selection.size() < 2) return {};
+    if (selection.empty()) return {};
     using Entity = const SceneEntityReadModel*;
     std::unordered_map<SelectableId, Entity> selected;
     for (const auto id : selection)
