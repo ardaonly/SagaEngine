@@ -506,6 +506,8 @@ struct TemporalAAResources
     /// resolve ran.
     bool usedThisFrame = false;
     bool resolved = false;
+    /// Frames since the history started, for GTAO's noise.
+    std::uint32_t frames = 0;
     /// The camera's unjittered view-projection last frame, and each entity.
     ::SagaEngine::Math::Mat4 previousViewProj = ::SagaEngine::Math::Mat4::Identity();
     bool previousViewProjValid = false;
@@ -527,6 +529,8 @@ struct TemporalAAFrame
     ::SagaEngine::Math::Mat4 previousViewProj = ::SagaEngine::Math::Mat4::Identity();
     bool historyValid = false;
     std::uint32_t write = 0; ///< The history written this frame.
+    /// GTAO varies its noise by this frame index (0 to 63).
+    std::uint32_t noiseIndex = 0;
 };
 
 /// Mirrors cbuffer SagaConstants2 of the environment map passes.
@@ -719,6 +723,9 @@ struct AmbientOcclusionFrame
     Gfx::GraphicsExtent extent{}; ///< Size GTAO searches at.
     float scale = 0.0f;           ///< That size over the scene's.
     Quality::AmbientOcclusionQuality quality{};
+    /// XeGTAO's noise index: the frame under temporal anti-aliasing, so
+    /// the noise moves and averages out, and 0 otherwise.
+    std::uint32_t noiseIndex = 0;
 };
 
 /// Graphics adapter objects of the scene passes: opaque, transparent and sky

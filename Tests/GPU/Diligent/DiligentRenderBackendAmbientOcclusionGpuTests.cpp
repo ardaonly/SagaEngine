@@ -7,7 +7,9 @@
 
 #include "DiligentGpuTestFixture.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 using namespace SagaEngine::Render::Backend;
@@ -271,6 +273,51 @@ TEST_F(DiligentAmbientOcclusionGPU, SwitchingOffAndBackOnDrawsTheSameFrame)
     const auto again = RenderWith(HighWithAo(true), MakeCornerView(m_Lit));
     EXPECT_EQ(m_Backend.LastFrameDiagnostics().ambientOcclusionPassExecuted, 1u);
     EXPECT_EQ(CountDiffering(first, again, 0), 0u);
+}
+
+TEST_F(DiligentAmbientOcclusionGPU, UnderTemporalAntiAliasingItsNoiseAveragesOut)
+{
+    // GTAO searches a few directions per pixel, turned by a pattern that
+    // leaves grain. Under temporal anti-aliasing the pattern turns every
+    // frame and the frames are blended, so the grain fades while the
+    // darkening at the wall's foot stays.
+    const auto view = MakeCornerView(m_Lit);
+    const auto single = RenderWith(HighWithAo(true), view);
+    auto temporal = HighWithAo(true);
+    temporal.antiAliasing.mode = Quality::AntiAliasingMode::Taa;
+    for (int frame = 0; frame < 23; ++frame)
+        (void)RenderWith(temporal, view);
+    const auto settled = RenderWith(temporal, view);
+    ASSERT_EQ(m_Backend.LastFrameDiagnostics().temporalAAPassExecuted, 1u);
+
+    // Grain: how far each pixel differs from its four neighbours, over the
+    // floor just in front of the wall, where the occlusion is strongest.
+    const auto grain = [this](const RenderFrameCapture& capture) {
+        const auto low = At({-1.5f, 0.0f, 0.6f});
+        const auto high = At({1.5f, 0.0f, 0.05f});
+        float sum = 0.0f;
+        std::uint32_t pixels = 0;
+        const auto luma = [&capture](std::uint32_t x, std::uint32_t y) {
+            return SagaTests::Render::Luminance(SagaTests::Render::PixelAt(capture, x, y));
+        };
+        for (std::uint32_t y = std::min(low.y, high.y) + 1u; y + 1u < std::max(low.y, high.y); ++y)
+        {
+            for (std::uint32_t x = std::min(low.x, high.x) + 1u; x + 1u < std::max(low.x, high.x);
+                 ++x)
+            {
+                sum += std::abs(4.0f * luma(x, y) - luma(x - 1u, y) - luma(x + 1u, y) -
+                                luma(x, y - 1u) - luma(x, y + 1u));
+                ++pixels;
+            }
+        }
+        return pixels > 0u ? sum / static_cast<float>(pixels) : 0.0f;
+    };
+    const float before = grain(single);
+    const float after = grain(settled);
+    // A pattern that stayed put would be sharpened, not averaged.
+    EXPECT_LT(after, before * 0.95f) << "single frame " << before << ", settled " << after;
+    const auto foot = At({0.0f, 0.01f, 0.01f});
+    EXPECT_NEAR(Brightness(settled, foot), Brightness(single, foot), 4.0f);
 }
 
 TEST_F(DiligentAmbientOcclusionGPU, WithoutToneMappingItDoesNotRun)

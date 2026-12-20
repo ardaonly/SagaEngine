@@ -203,6 +203,7 @@ void ForgetHistory(TemporalAAResources& taa) noexcept
     taa.historyValid = false;
     taa.previousViewProjValid = false;
     taa.jitterIndex = 0;
+    taa.frames = 0;
     taa.entities.clear();
 }
 
@@ -398,6 +399,9 @@ bool PrepareTemporalAA(DiligentBackendState& impl,
                                                        : frame.unjitteredViewProj;
     frame.historyValid = taa.historyValid;
     frame.write = taa.current ^ 1u;
+    // XeGTAO's noise runs over 64 frames.
+    frame.noiseIndex = taa.frames;
+    taa.frames = (taa.frames + 1u) % 64u;
     frame.active = true;
     taa.resolved = false;
     return true;

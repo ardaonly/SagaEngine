@@ -463,7 +463,8 @@ void AddAmbientOcclusionPass(DiligentBackendState& impl,
 {
     // Our matrices are column-major and act on column vectors, which is the
     // same array as XeGTAO's row-major matrix acting on row vectors. The
-    // noise index stays 0 because nothing accumulates frames yet.
+    // noise index moves only under temporal anti-aliasing, which averages
+    // it out.
     XeGTAO::GTAOSettings settings{};
     settings.QualityLevel = static_cast<int>(frame.quality.level);
     settings.DenoisePasses = static_cast<int>(frame.quality.denoisePasses);
@@ -475,7 +476,7 @@ void AddAmbientOcclusionPass(DiligentBackendState& impl,
                                 settings,
                                 projection.Data(),
                                 true,
-                                0u);
+                                frame.noiseIndex);
 
     auto& graph = impl.frameGraph;
     const auto visibility = graph.ImportTexture("GtaoVisibility", impl.ambientOcclusion.visibility);

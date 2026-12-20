@@ -208,6 +208,11 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         frame.fogParams2.z = static_cast<float>(volumetricFog.cells[2]);
     }
 
+    // Under temporal anti-aliasing GTAO moves its noise each frame, and the
+    // resolve averages it out.
+    if (temporalAA.active)
+        ambientOcclusion.noiseIndex = temporalAA.noiseIndex;
+
     // ── Passes ──────────────────────────────────────────────────────
     // A map that could not be drawn would hold stale depth.
     if (shadowActive)
