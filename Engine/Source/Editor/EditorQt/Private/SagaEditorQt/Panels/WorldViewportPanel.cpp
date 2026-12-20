@@ -3,6 +3,7 @@
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SelectionLayoutMenu.h"
 #include "ObjectPaintTool.h"
+#include "ViewportBoxSelection.h"
 #include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
 #include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 #include <QToolTip>
@@ -127,6 +128,7 @@ public:
         flightTimer.setTimerType(Qt::PreciseTimer);
         flightTimer.setInterval(16);
         QObject::connect(&flightTimer, &QTimer::timeout, this, [this] { TickFlight(); });
+        setStatusTip(statusTip() + tr(" | Ctrl+drag box | +Shift add | +Alt remove"));
         setAttribute(Qt::WA_NativeWindow);
         setAttribute(Qt::WA_OpaquePaintEvent);
         setAttribute(Qt::WA_NoSystemBackground);
@@ -207,6 +209,7 @@ public:
     {
         StopPainting();
         StopFlight();
+        CancelBox();
         EndGizmoDrag(false);
         mode = value;
         switch (mode)
@@ -288,6 +291,7 @@ public:
     void BindSelection(SelectionManager* value)
     {
         EndGizmoDrag(false);
+        CancelBox();
         ResetPivot();
         DetachSelection(); selection = value;
         if (selection)
@@ -295,6 +299,7 @@ public:
             selectionSubscription = selection->Subscribe([this](const auto& values)
             {
                 StopPainting();
+                CancelBox();
                 cachedFrame.reset();
                 // A single captured handle survives a transient empty hierarchy row.
                 if (transformDrag && values != transformDrag->Selection() &&
@@ -358,6 +363,7 @@ protected:
     void focusOutEvent(QFocusEvent* event) override
     {
         if (paint) { paint->CancelStroke(); RequestFrame(); }
+        CancelBox();
         StopFlight();
         pendingPick.reset();
         layoutClick = false;
@@ -368,6 +374,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override
     {
         if (paint) paint->CancelStroke();
+        CancelBox();
         diagnosticLabel->setGeometry(rect());
         resizeTimer.start();
         QWidget::resizeEvent(event);
@@ -375,6 +382,14 @@ protected:
     void mousePressEvent(QMouseEvent* event) override
     {
         pendingPick.reset();
+        if (event->button() == Qt::LeftButton || !event->buttons().testFlag(Qt::LeftButton))
+            boxState = BoxState::Idle;
+        else if (boxState != BoxState::Idle)
+        {
+            CancelBox();
+            event->accept();
+            return;
+        }
         if (event->button() != Qt::RightButton) StopFlight();
         if (transformDrag) { event->accept(); return; }
         if (paint)
@@ -407,11 +422,41 @@ protected:
             pendingPick = HasModifier(input.modifiers, KeyModifiers::Ctrl) ? Mode::Toggle :
                           HasModifier(input.modifiers, KeyModifiers::Shift) ? Mode::Add :
                           Mode::Replace;
+            // Handle hits and painting have first refusal. A short Ctrl click still toggles.
+            if (event->modifiers().testFlag(Qt::ControlModifier))
+            {
+                using Op = ViewportBoxSelection::Operation;
+                boxOperation = event->modifiers().testFlag(Qt::AltModifier) ? Op::Remove :
+                               event->modifiers().testFlag(Qt::ShiftModifier) ? Op::Add : Op::Replace;
+                boxState = BoxState::Armed;
+            }
         }
     }
     void mouseMoveEvent(QMouseEvent* event) override
     {
         const auto position = event->position();
+        if (boxState != BoxState::Idle)
+        {
+            if (!event->buttons().testFlag(Qt::LeftButton))
+            {
+                CancelBox();
+                boxState = BoxState::Idle;
+                input.buttons = Buttons(event->buttons());
+            }
+            else if (boxState != BoxState::Cancelled)
+            {
+                lastPosition = position;
+                if ((position - pressPosition).manhattanLength() >= kClickDistance)
+                {
+                    boxState = BoxState::Dragging;
+                    pendingPick.reset();
+                    hoveredHandle = GizmoHandle::None;
+                }
+                if (boxState == BoxState::Dragging) RequestFrame();
+            }
+            event->accept();
+            return;
+        }
         if (paint)
         {
             if (paint->Drawing() && !event->buttons().testFlag(Qt::LeftButton))
@@ -457,6 +502,21 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override
     {
         input.buttons = Buttons(event->buttons());
+        if (boxState != BoxState::Idle)
+        {
+            if (event->button() != Qt::LeftButton) { event->accept(); return; }
+            const auto state = boxState;
+            boxState = BoxState::Idle;
+            const bool moved = (event->position() - pressPosition).manhattanLength() >= kClickDistance;
+            if (state != BoxState::Armed || moved)
+            {
+                pendingPick.reset();
+                RequestFrame();
+                event->accept();
+                if (state != BoxState::Cancelled && moved) SelectBox(event->position());
+                return;
+            }
+        }
         if (paint)
         {
             if (event->button() == Qt::LeftButton && paint->Drawing() && observedScene && journal)
@@ -522,6 +582,7 @@ protected:
     }
     void wheelEvent(QWheelEvent* event) override
     {
+        if (BoxActive()) { event->accept(); return; }
         if (paint && paint->Drawing()) { event->accept(); return; }
         if (transformDrag) { event->accept(); return; }
         if (CanFly() && event->buttons().testFlag(Qt::RightButton))
@@ -542,6 +603,12 @@ protected:
     }
     void keyPressEvent(QKeyEvent* event) override
     {
+        if (BoxActive())
+        {
+            if (event->key() == Qt::Key_Escape) CancelBox();
+            event->accept();
+            return;
+        }
         if (paint && event->key() == Qt::Key_Escape)
         {
             StopPainting();
@@ -759,10 +826,49 @@ private:
     void ResetViewportInput()
     {
         StopFlight();
+        CancelBox();
         pendingPick.reset();
         layoutClick = false;
         input = {};
         if (transformDrag) EndGizmoDrag(false);
+    }
+
+    bool BoxActive() const noexcept
+    {
+        return boxState == BoxState::Armed || boxState == BoxState::Dragging;
+    }
+
+    void CancelBox()
+    {
+        if (!BoxActive()) return;
+        boxState = BoxState::Cancelled;
+        pendingPick.reset();
+        RequestFrame();
+    }
+
+    ViewportBoxSelection BoxAt(const QPointF& end) const
+    {
+        return {pressPosition, end, devicePixelRatioF(),
+                static_cast<int>(PhysicalWidth()), static_cast<int>(PhysicalHeight())};
+    }
+
+    void SelectBox(const QPointF& end)
+    {
+        if (!selection || !observedScene || shuttingDown || !host.Status().backendReady ||
+            host.LoadedSceneId() != observedScene->SceneId()) return;
+        const auto box = BoxAt(end);
+        if (box.pixels.isEmpty()) return;
+        const ViewportBoxSelection::Query query(box, camera,
+            static_cast<float>(PhysicalWidth()), static_cast<float>(PhysicalHeight()));
+        std::vector<SelectableId> hits;
+        bool available = false;
+        host.VisitMeshBounds([&](const std::string& id, const SagaEngine::Math::Aabb3& bounds)
+        {
+            if (!observedScene->FindEntity(id)) return;
+            available = true;
+            if (query.Matches(bounds)) hits.push_back(SceneSelectionId(observedScene->SceneId(), id));
+        });
+        if (available) ViewportBoxSelection::Apply(*selection, boxOperation, hits);
     }
 
     void TickFlight()
@@ -830,6 +936,7 @@ private:
         const bool switched = observedScene != nextScene;
         if (switched)
         {
+            CancelBox();
             StopPainting();
             pendingPick.reset();
             ++layoutRevision;
@@ -841,6 +948,7 @@ private:
         if (observedScene)
             sceneSubscription = observedScene->SubscribeChanges([this]
             {
+                CancelBox();
                 ++layoutRevision;
                 cachedFrame.reset();
                 if (paint) paint->CancelStroke();
@@ -980,6 +1088,11 @@ private:
 
     void UpdateGizmoOverlay()
     {
+        if (boxState == BoxState::Dragging)
+        {
+            host.SetOverlayLines(BoxAt(lastPosition).Overlay(static_cast<float>(devicePixelRatioF())));
+            return;
+        }
         if (paint)
         {
             host.SetOverlayLines(paint->Overlay(camera, static_cast<float>(PhysicalWidth()),
@@ -1448,6 +1561,7 @@ private:
     void DetachWorkspace()
     {
         StopPainting();
+        CancelBox();
         StopFlight();
         pendingPick.reset();
         EndGizmoDrag(false);
@@ -1506,6 +1620,9 @@ private:
     SelectionSubscription selectionSubscription = kInvalidSelectionSubscription;
     static constexpr double kClickDistance = 4.0; // Logical pixels, independent of display scale.
     std::optional<SelectionManager::PickMode> pendingPick;
+    enum class BoxState { Idle, Armed, Dragging, Cancelled };
+    BoxState boxState = BoxState::Idle;
+    ViewportBoxSelection::Operation boxOperation = ViewportBoxSelection::Operation::Replace;
     GizmoHandle hoveredHandle = GizmoHandle::None;
     std::optional<SceneTransformSelection> transformDrag;
 };

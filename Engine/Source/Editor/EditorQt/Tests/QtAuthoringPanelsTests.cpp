@@ -31,6 +31,7 @@
 #include "SagaEditor/Shell/EditorShell.h"
 #include "SagaEditor/Themes/ThemeRegistry.h"
 #include "SagaEditor/Workspace/ProjectViewState.h"
+#include "../Private/SagaEditorQt/Panels/ViewportBoxSelection.h"
 
 #include <gtest/gtest.h>
 
@@ -455,6 +456,131 @@ TEST(QtAuthoringPanelsTests, ViewportFramesSelectionAndSceneWithoutEditing)
     EXPECT_FLOAT_EQ(key(Qt::Key_Home), 13.f);
     EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door"));
     EXPECT_EQ(scene->Snapshot().inMemoryRevision, revision);
+    viewport.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, ViewportBoxUsesPhysicalPixelsAndCameraClipPlanes)
+{
+    using Box = SagaEditor::ViewportBoxSelection;
+    using SagaEngine::Math::Aabb3;
+    SagaEditor::ViewportCamera camera;
+    camera.pivot = {};
+    camera.orbitRadius = 5.f;
+    camera.orthoHalfHeight = 5.f;
+    camera.nearPlane = .1f;
+    camera.farPlane = 10.f;
+    const Box inside({150, 100}, {250, 200}, 2, 800, 600);
+    const Box crossing({250, 200}, {150, 100}, 2, 800, 600);
+    EXPECT_EQ(inside.pixels, crossing.pixels);
+    const auto lines = inside.Overlay(2);
+    ASSERT_EQ(lines.size(), 8u);
+    EXPECT_FLOAT_EQ(lines.front().from[0], 300.f);
+    EXPECT_FLOAT_EQ(lines.front().from[1], 200.f);
+    EXPECT_FLOAT_EQ(lines.front().to[0], 500.f);
+    EXPECT_NE(lines.back().colorRgba8, crossing.Overlay(2).back().colorRgba8);
+    for (const auto projection : {SagaEditor::ProjectionMode::Perspective,
+                                  SagaEditor::ProjectionMode::Orthographic})
+    {
+        camera.mode = projection;
+        const Box::Query full(inside, camera, 800, 600);
+        const Box::Query touch(crossing, camera, 800, 600);
+        const Aabb3 centre{{-.1f,-.1f,-.1f}, {.1f,.1f,.1f}};
+        const Aabb3 partial{{.5f,0,0}, {3,1,1}};
+        EXPECT_TRUE(full.Matches(centre));
+        EXPECT_TRUE(touch.Matches(centre));
+        EXPECT_FALSE(full.Matches(partial));
+        EXPECT_TRUE(touch.Matches(partial));
+        EXPECT_FALSE(touch.Matches({{-4,0,0}, {-3,1,1}}));
+        EXPECT_FALSE(touch.Matches({{0,3,0}, {1,4,1}}));
+        EXPECT_FALSE(touch.Matches({{0,0,6}, {1,1,7}}));
+        EXPECT_FALSE(touch.Matches({{0,0,-9}, {1,1,-8}}));
+        EXPECT_FALSE(full.Matches({{0,0,4}, {1,1,6}}));
+        EXPECT_TRUE(touch.Matches({{0,0,4}, {1,1,6}}));
+    }
+    camera.mode = SagaEditor::ProjectionMode::Perspective;
+    camera.yawRadians = .8;
+    camera.pitchRadians = -.35;
+    const Box offCentre({40, 30}, {140, 130}, 1, 800, 600);
+    const Box::Query rotated(offCentre, camera, 800, 600);
+    const auto sample = SagaEditor::ScreenToWorldRay(camera, 90, 80, 800, 600).PointAt(3.f);
+    EXPECT_TRUE(rotated.Matches({sample, sample}));
+    EXPECT_FALSE(rotated.Matches({camera.pivot, camera.pivot}));
+    const Box clipped({20, 40}, {-60, -40}, 2, 800, 600);
+    EXPECT_EQ(clipped.pixels, QRectF(0, 0, 40, 80));
+    const Box empty({25, 25}, {25, 90}, 1, 800, 600);
+    EXPECT_TRUE(empty.Overlay(1).empty());
+    EXPECT_FALSE(Box::Query(empty, camera, 800, 600).Matches({{0,0,0}, {1,1,1}}));
+}
+
+TEST(QtAuthoringPanelsTests, ViewportBoxPublishesOneOrderedSelection)
+{
+    using Box = SagaEditor::ViewportBoxSelection;
+    using Op = Box::Operation;
+    using Ids = std::vector<SagaEditor::SelectableId>;
+    SagaEditor::SelectionManager selection;
+    int changes = 0;
+    const auto subscription = selection.Subscribe([&](const auto&) { ++changes; });
+    Box::Apply(selection, Op::Replace, {8, 2, 8, SagaEditor::kInvalidSelectableId});
+    EXPECT_EQ(selection.GetAll(), (Ids{8, 2}));
+    EXPECT_EQ(changes, 1);
+    Box::Apply(selection, Op::Add, {2, 6, 4});
+    EXPECT_EQ(selection.GetAll(), (Ids{8, 2, 6, 4}));
+    EXPECT_EQ(selection.GetPrimary(), 8u);
+    EXPECT_EQ(changes, 2);
+    Box::Apply(selection, Op::Remove, {2, 8});
+    EXPECT_EQ(selection.GetAll(), (Ids{6, 4}));
+    EXPECT_EQ(changes, 3);
+    Box::Apply(selection, Op::Add, {4});
+    Box::Apply(selection, Op::Remove, {});
+    EXPECT_EQ(changes, 3);
+    Box::Apply(selection, Op::Replace, {});
+    EXPECT_TRUE(selection.IsEmpty());
+    EXPECT_EQ(changes, 4);
+    selection.Unsubscribe(subscription);
+}
+
+TEST(QtAuthoringPanelsTests, ViewportBoxCancelsWithoutChangingSelectionOrScene)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::WorldViewportPanel viewport;
+    viewport.SetDocumentWorkspace(&fixture.workspace);
+    viewport.SetSelectionManager(&selection);
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    surface->resize(800, 600);
+    const auto door = SagaEditor::SceneSelectionId("main", "door");
+    selection.SetSelection(door);
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    const auto revision = scene->Snapshot().inMemoryRevision;
+    const auto before = viewport.GetCameraPose().pivot;
+    const auto send = [&](QEvent::Type type, QPointF at, Qt::MouseButtons buttons)
+    {
+        QMouseEvent event(type, at, surface->mapToGlobal(at),
+            type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+            buttons, Qt::ControlModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    send(QEvent::MouseButtonPress, {20, 20}, Qt::LeftButton);
+    send(QEvent::MouseMove, {600, 400}, Qt::LeftButton);
+    QKeyEvent cancel(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(surface, &cancel);
+    send(QEvent::MouseMove, {700, 500}, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, {20, 20}, Qt::NoButton);
+    EXPECT_EQ(selection.GetPrimary(), door);
+    send(QEvent::MouseButtonPress, {20, 20}, Qt::LeftButton);
+    send(QEvent::MouseMove, {500, 200}, Qt::LeftButton);
+    QFocusEvent lost(QEvent::FocusOut);
+    QApplication::sendEvent(surface, &lost);
+    send(QEvent::MouseButtonRelease, {500, 200}, Qt::NoButton);
+    EXPECT_EQ(selection.GetPrimary(), door);
+    EXPECT_EQ(viewport.GetCameraPose().pivot, before);
+    EXPECT_EQ(scene->Snapshot().inMemoryRevision, revision);
+    QKeyEvent clear(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(surface, &clear);
+    EXPECT_TRUE(selection.IsEmpty());
     viewport.OnShutdown();
 }
 
