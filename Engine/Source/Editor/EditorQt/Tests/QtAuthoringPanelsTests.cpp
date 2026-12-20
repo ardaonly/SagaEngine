@@ -415,6 +415,49 @@ TEST(QtAuthoringPanelsTests, ViewportFlightStartsUnderPointerAndStopsOnFocusLoss
     viewport.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, ViewportFramesSelectionAndSceneWithoutEditing)
+{
+    (void)Application();
+    Fixture fixture;
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    SagaEditor::SceneTransformReadModel local;
+    local.position[0] = 10;
+    ASSERT_TRUE(scene->SetTransform("root", local));
+    local.position[0] = 6;
+    ASSERT_TRUE(scene->SetTransform("door", local));
+    const auto revision = scene->Snapshot().inMemoryRevision;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::WorldViewportPanel viewport;
+    viewport.SetDocumentWorkspace(&fixture.workspace);
+    viewport.SetSelectionManager(&selection);
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    surface->resize(360, 720);
+    const auto key = [&](Qt::Key code, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+    {
+        QKeyEvent event(QEvent::KeyPress, code, modifiers);
+        QApplication::sendEvent(surface, &event);
+        return viewport.GetCameraPose().pivot[0];
+    };
+    const auto initial = viewport.GetCameraPose().pivot[0];
+    EXPECT_FLOAT_EQ(key(Qt::Key_F), initial);
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    EXPECT_FLOAT_EQ(key(Qt::Key_F, Qt::ControlModifier), initial);
+    EXPECT_FLOAT_EQ(key(Qt::Key_F), 16.f);
+    selection.AddToSelection(SagaEditor::SceneSelectionId("main", "root"));
+    EXPECT_FLOAT_EQ(key(Qt::Key_F), 13.f);
+    EXPECT_EQ(selection.Count(), 2u);
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "root"));
+    EXPECT_FLOAT_EQ(key(Qt::Key_F), 13.f);
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    EXPECT_FLOAT_EQ(key(Qt::Key_F), 16.f);
+    EXPECT_FLOAT_EQ(key(Qt::Key_Home), 13.f);
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door"));
+    EXPECT_EQ(scene->Snapshot().inMemoryRevision, revision);
+    viewport.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, ViewportGizmoDragIsOneUndoableMove)
 {
     (void)Application();

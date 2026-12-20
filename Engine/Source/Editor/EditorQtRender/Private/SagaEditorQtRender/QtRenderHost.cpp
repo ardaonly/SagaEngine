@@ -360,6 +360,36 @@ bool QtRenderHost::LoadScene(EditorRenderSceneSnapshot snapshot,
     return !impl_->status.backendReady || impl_->UploadScene();
 }
 
+void QtRenderHost::VisitMeshBounds(
+    const std::function<void(const std::string&, const SagaEngine::Math::Aabb3&)>& visit) const
+{
+    using SagaEngine::Math::Aabb3;
+    using SagaEngine::Math::Vec3;
+    if (!visit) return;
+    for (const auto& entity : impl_->entities)
+    {
+        const auto mesh = impl_->pickMeshes.find(entity.mesh);
+        if (mesh == impl_->pickMeshes.end()) continue;
+        const auto box = mesh->second.LocalBounds();
+        if (!box) continue;
+        // Eight corners per instance also cover negative scale and hierarchy shear.
+        const Vec3 first = entity.world.TransformPoint(box->min);
+        Aabb3 world{first, first};
+        bool valid = first.IsFinite();
+        for (unsigned i = 1; valid && i < 8; ++i)
+        {
+            const auto p = entity.world.TransformPoint({(i & 1u) ? box->max.x : box->min.x,
+                                                        (i & 2u) ? box->max.y : box->min.y,
+                                                        (i & 4u) ? box->max.z : box->min.z});
+            if (!p.IsFinite()) { valid = false; break; }
+            world.min = SagaEngine::Math::Min(world.min, p);
+            world.max = SagaEngine::Math::Max(world.max, p);
+        }
+        const auto index = static_cast<std::size_t>(entity.renderId);
+        if (valid) visit(impl_->snapshot.entities[index].sceneEntityId, world);
+    }
+}
+
 void QtRenderHost::ClearTransformPreview() noexcept
 {
     for (const auto i : impl_->previewIndices)

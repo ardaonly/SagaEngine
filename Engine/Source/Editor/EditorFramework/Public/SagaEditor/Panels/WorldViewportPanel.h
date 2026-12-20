@@ -31,6 +31,7 @@ enum class ViewportMode : uint8_t { Perspective, Top, Front, Right };
 /// In perspective, WASD moves, Q/E changes height, Shift boosts speed and
 /// right drag looks around. Right + wheel adjusts speed. The wheel alone zooms.
 /// 1/2/3 select move, rotate and scale. Hold Ctrl when dragging to snap.
+/// F frames the selected subtrees. Home frames all visible scene geometry.
 class WorldViewportPanel : public IPanel
 {
 public:

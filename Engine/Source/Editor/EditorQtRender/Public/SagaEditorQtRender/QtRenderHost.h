@@ -6,6 +6,7 @@
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEditor/Viewport/ViewportCamera.h"
+#include "SagaEngine/Math/Geometry3.h"
 #include "SagaEngine/Platform/IWindow.h"
 #include "SagaEngine/Render/Backend/IRenderBackend.h"
 
@@ -84,6 +85,9 @@ public:
     [[nodiscard]] bool LoadScene(EditorRenderSceneSnapshot snapshot,
                                  const std::filesystem::path& cookedContentRoot);
     [[nodiscard]] const std::string& LoadedSceneId() const noexcept;
+    /// Visit current world bounds synchronously. Never upload or copy geometry.
+    void VisitMeshBounds(
+        const std::function<void(const std::string&, const SagaEngine::Math::Aabb3&)>& visit) const;
     /// Reuse the bound meshes and the original snapshot during a drag.
     /// Returns the number of affected mesh instances. Never retains the drag.
     std::size_t PreviewTransforms(const SceneTransformSelection& drag);

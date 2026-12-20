@@ -167,36 +167,24 @@ void ViewportCamera::FrameBounds(const Vec3& worldCentre,
                                  float       boundsRadius,
                                  float       aspect) noexcept
 {
+    if (!worldCentre.IsFinite() || !std::isfinite(boundsRadius)) return;
     const float radius = boundsRadius > 0.0f ? boundsRadius : 1.0f;
-
-    pivot           = worldCentre;
-    orthoHalfHeight = radius;
-
+    const float limit = aspect > 0.0f ? std::min(aspect, 1.0f) : 1.0f;
+    const float halfHeight = radius / limit;
+    if (!std::isfinite(halfHeight)) return;
+    float distance = radius * 2.0f;
     if (mode == ProjectionMode::Perspective)
     {
-        // Distance required for a vertical fov to enclose the sphere
-        // exactly, plus a 25% margin so the sphere does not kiss the
-        // viewport edge. A non-positive aspect falls back to 1.0
-        // so square viewports do not blow up.
-        const float halfFov = std::max(fovYRadians * 0.5f,
-                                       kMinFovYRadians * 0.5f);
-        const float distV = radius / std::tan(halfFov);
-
-        // Account for narrow viewports — when aspect < 1, the
-        // horizontal fov becomes the binding constraint.
-        const float a     = aspect > 0.0f ? aspect : 1.0f;
-        const float distH = a < 1.0f ? distV / a : distV;
-
-        SetOrbitRadius(std::max(distV, distH) * 1.25f);
+        // The frustum sides must be tangent to the sphere, not its centre plane.
+        const float halfFov = std::clamp(fovYRadians, kMinFovYRadians, kMaxFovYRadians) * 0.5f;
+        distance = std::hypot(radius, halfHeight / std::tan(halfFov)) * 1.1f;
     }
-    else
-    {
-        // Orthographic mode: frame the radius with a small margin and
-        // pull the camera back enough that the near plane stays in
-        // front of the framed bounds.
-        orthoHalfHeight = radius * 1.1f;
-        SetOrbitRadius(std::max(radius * 2.0f, minOrbitRadius));
-    }
+    distance = std::max(distance, radius + nearPlane * 1.1f);
+    if (!std::isfinite(distance) || distance > maxOrbitRadius) return;
+    pivot = worldCentre;
+    orthoHalfHeight = halfHeight * 1.1f;
+    SetOrbitRadius(distance);
+    farPlane = std::max(farPlane, orbitRadius + radius * 1.1f);
 }
 
 // ─── Validation ───────────────────────────────────────────────────────────────

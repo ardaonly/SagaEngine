@@ -187,6 +187,30 @@ TEST(ViewportCameraTest, FrameBoundsHandlesZeroRadius)
     EXPECT_GT(cam.orbitRadius, 0.0f);
 }
 
+TEST(ViewportCameraTest, FramingFitsPortraitViewsAndWideLensesWithoutTurning)
+{
+    ViewportCamera cam;
+    cam.yawRadians = 0.7;
+    cam.pitchRadians = -0.4;
+    const auto before = cam.GetForward();
+    cam.fovYRadians = 2.0943951f; // 120 degrees
+    cam.FrameBounds({3, 2, 1}, 4.f, 2.f);
+    const float halfFov = cam.fovYRadians * 0.5f;
+    EXPECT_GT(cam.orbitRadius * std::sin(halfFov), 4.f);
+    EXPECT_TRUE(VecApprox(cam.GetForward(), before));
+    cam.FrameBounds({3, 2, 1}, 4.f, 0.25f);
+    const float halfWidth = std::atan(std::tan(halfFov) * 0.25f);
+    EXPECT_GT(cam.orbitRadius * std::sin(halfWidth), 4.f);
+    cam.SnapToAxis(SagaEditor::AxisSnap::Front);
+    cam.FrameBounds({3, 2, 1}, 4.f, 0.25f);
+    EXPECT_GT(cam.orthoHalfHeight * 0.25f, 4.f);
+    EXPECT_TRUE(VecApprox(cam.pivot, Vec3{3, 2, 1}));
+    cam.FrameBounds({}, 0.001f, 1.f);
+    EXPECT_GT(cam.orbitRadius - 0.001f, cam.nearPlane);
+    cam.FrameBounds({}, 3000.f, 1.f);
+    EXPECT_GT(cam.farPlane, cam.orbitRadius + 3000.f);
+}
+
 TEST(ViewportCameraTest, SanitizeClampsBadInputs)
 {
     ViewportCamera cam;

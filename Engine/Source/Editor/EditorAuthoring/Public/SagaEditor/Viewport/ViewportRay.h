@@ -127,6 +127,8 @@ class ViewportPickMesh
 public:
     using Vec3 = SagaEngine::Math::Vec3;
     ViewportPickMesh(std::vector<Vec3> positions, std::vector<std::uint32_t> indices);
+    [[nodiscard]] std::optional<SagaEngine::Math::Aabb3> LocalBounds() const noexcept
+    { return mesh_.LocalBounds(); }
     [[nodiscard]] std::span<const Vec3> Positions() const noexcept { return mesh_.Positions(); }
     [[nodiscard]] std::span<const std::uint32_t> Indices() const noexcept { return mesh_.Indices(); }
     [[nodiscard]] std::optional<MeshSurfaceHit> Intersect(const ViewportRay& ray,

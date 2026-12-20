@@ -240,6 +240,36 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     single.entities = {sceneData.entities[1]};
     single.entities.front().worldTransform = {};
     ASSERT_TRUE(host.LoadScene(single, contentRoot));
+    const auto checkBounds = [&](const SagaEngine::Math::AffineTransform& world)
+    {
+        const auto current = host.LayoutMesh(single.entities.front(), 1);
+        ASSERT_TRUE(current);
+        std::size_t visited = 0;
+        host.VisitMeshBounds([&](const std::string& id, const SagaEngine::Math::Aabb3& box)
+        {
+            ++visited;
+            EXPECT_EQ(id, single.entities.front().sceneEntityId);
+            for (const auto index : current->indices)
+            {
+                ASSERT_LT(index, current->positions.size());
+                EXPECT_LE(box.DistanceSquared(world.TransformPoint(current->positions[index])), 1.e-8f);
+            }
+        });
+        EXPECT_EQ(visited, 1u);
+    };
+    checkBounds(single.entities.front().worldTransform);
+    auto transformed = single;
+    SagaEngine::Math::Transform parentPose, childPose;
+    parentPose.position = {20, -7, 9};
+    parentPose.scale = {-2, 3, 1};
+    childPose.rotation = {0, 0, .38268343f, .92387953f};
+    const SagaEngine::Math::AffineTransform stretched = parentPose;
+    const SagaEngine::Math::AffineTransform rotated = childPose;
+    const auto pose = stretched.CombineWith(rotated);
+    transformed.entities.front().worldTransform = pose;
+    ASSERT_TRUE(host.LoadScene(transformed, contentRoot));
+    checkBounds(pose);
+    ASSERT_TRUE(host.LoadScene(single, contentRoot));
     const auto mesh = host.LayoutMesh(single.entities.front(), 1);
     ASSERT_TRUE(mesh);
     SagaEditor::ViewportCamera camera;

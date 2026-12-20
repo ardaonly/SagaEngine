@@ -630,10 +630,14 @@ protected:
             return;
         }
         if (event->key() == Qt::Key_Escape) layoutClick = false;
-        if (event->key() == Qt::Key_F && !event->modifiers() && !transformDrag)
+        if ((key == Qt::Key_F || key == Qt::Key_Home) && !event->modifiers() &&
+            !transformDrag && input.buttons == MouseButton::None)
         {
-            StopFlight();
-            FocusSelection();
+            if (!event->isAutoRepeat())
+            {
+                StopFlight();
+                FrameView(key == Qt::Key_Home);
+            }
             event->accept();
             return;
         }
@@ -972,11 +976,6 @@ private:
         return ScreenToWorldRay(camera, static_cast<float>(position.x() * devicePixelRatioF()),
             static_cast<float>(position.y() * devicePixelRatioF()),
             static_cast<float>(PhysicalWidth()), static_cast<float>(PhysicalHeight()));
-    }
-
-    SagaEngine::Math::Vec3 GizmoOrigin(const SceneEntityReadModel& entity) const
-    {
-        return SceneEntityWorldTransform(*workspace->ActiveScene(), entity.entityId).position;
     }
 
     void UpdateGizmoOverlay()
@@ -1385,12 +1384,64 @@ private:
             QToolTip::showText(at, tr("No change. Check the selection and its current layout."), this);
     }
 
-    void FocusSelection()
+    void FrameView(bool entireScene)
     {
-        const auto* entity = PrimaryEntityWithTransform();
-        if (!entity) return;
-        controller.FrameBounds(GizmoOrigin(*entity), 1.5f,
-            height() ? static_cast<float>(width()) / height() : 1.0f);
+        if (!observedScene) return;
+        SceneLayoutSelection layout;
+        if (!entireScene)
+        {
+            if (!selection || selection->IsEmpty()) return;
+            layout = ResolveSceneLayoutSelection(*observedScene, selection->GetAll());
+            if (layout.roots.empty()) return;
+        }
+
+        using SagaEngine::Math::Aabb3;
+        std::optional<Aabb3> bounds;
+        const auto include = [&](const Aabb3& box)
+        {
+            if (!box.min.IsFinite() || !box.max.IsFinite()) return;
+            if (!bounds) { bounds = box; return; }
+            bounds->min = SagaEngine::Math::Min(bounds->min, box.min);
+            bounds->max = SagaEngine::Math::Max(bounds->max, box.max);
+        };
+        std::vector<bool> hasMesh(layout.roots.size(), false);
+        if (host.LoadedSceneId() == observedScene->SceneId())
+        {
+            host.VisitMeshBounds([&](const std::string& id, const Aabb3& box)
+            {
+                if (!entireScene)
+                {
+                    const auto owner = layout.rootByEntity.find(id);
+                    if (owner == layout.rootByEntity.end()) return;
+                    hasMesh[owner->second] = true;
+                }
+                include(box);
+            });
+        }
+
+        // If a subtree has no loaded mesh, its transform handles still matter.
+        // Ignore distant helper objects when framing a scene with visible content.
+        if ((!entireScene && std::find(hasMesh.begin(), hasMesh.end(), false) != hasMesh.end()) ||
+            (entireScene && !bounds))
+        {
+            for (const auto& entity : observedScene->Entities())
+            {
+                if (!entity.transform) continue;
+                if (!entireScene)
+                {
+                    const auto owner = layout.rootByEntity.find(entity.entityId);
+                    if (owner == layout.rootByEntity.end() || hasMesh[owner->second]) continue;
+                }
+                const auto point = SceneEntityWorldTransform(*observedScene, entity.entityId).position;
+                include({point, point});
+            }
+        }
+        if (!bounds) return;
+        const auto centre = bounds->min * 0.5f + bounds->max * 0.5f;
+        const float radius = std::sqrt((bounds->max - centre).LengthSq());
+        controller.FrameBounds(centre, radius > 0.f ? radius : 1.5f,
+            static_cast<float>(PhysicalWidth()) / static_cast<float>(PhysicalHeight()));
+        hoveredHandle = GizmoHandle::None;
         RequestFrame();
     }
 

@@ -31,6 +31,13 @@ public:
     [[nodiscard]] std::span<const Vec3> Positions() const noexcept { return positions_; }
     [[nodiscard]] std::span<const std::uint32_t> Indices() const noexcept { return indices_; }
 
+    /// The root encloses exactly the triangles accepted at construction.
+    [[nodiscard]] std::optional<Aabb3> LocalBounds() const noexcept
+    {
+        if (nodes_.empty() || order_.empty()) return {};
+        return nodes_.front().bounds;
+    }
+
     /// Closest forward hit in the inclusive [minT, maxT] interval. Ties
     /// resolve to the lowest original triangle index. Direction need not be unit.
     [[nodiscard]] std::optional<MeshRayHit> Intersect(Ray3 ray, float minT = 0,
