@@ -100,7 +100,8 @@ struct LoadedResource
     std::size_t         memoryBytes = 0;    ///< Memory footprint.
     std::uint64_t       lastUsedTick = 0;   ///< Last access tick (for LRU eviction).
     std::uint64_t       loadedTick = 0;     ///< Tick when resource was loaded.
-    void*               data = nullptr;     ///< Opaque pointer to loaded data.
+    void*               data = nullptr;
+    std::shared_ptr<void> owner;     ///< Opaque pointer to loaded data.
     std::uint32_t       currentLod = 0;     ///< Current LOD level.
     std::uint32_t       targetLod = 0;      ///< Target LOD level.
     float               lodTransitionProgress = 1.f; ///< 0.0 = start, 1.0 = complete.
@@ -180,17 +181,17 @@ public:
     // ─── Request submission ───────────────────────────────────────────────────
 
     /// Submit a streaming request. Thread-safe.
-    /// Returns the request ID for tracking.
+    /// Returns 0 on rejection. Identical pending requests share one cancellable ID.
     [[nodiscard]] std::uint64_t SubmitRequest(StreamRequest request);
 
-    /// Cancel a pending request (no-op if already loading or loaded).
+    /// Cancel a queued request or discard its in-flight result.
     void CancelRequest(std::uint64_t requestId);
 
     // ─── Resource access ──────────────────────────────────────────────────────
 
     /// Get a loaded resource by path, or nullptr if not loaded.
-    /// Thread-safe (shared lock).
-    [[nodiscard]] const LoadedResource* GetResource(const std::string& assetPath) const;
+    /// The snapshot owns the resource until the last reader releases it.
+    [[nodiscard]] std::shared_ptr<const LoadedResource> GetResource(const std::string& assetPath) const;
 
     /// Check if a resource is currently loaded.
     [[nodiscard]] bool IsResourceLoaded(const std::string& assetPath) const;
@@ -219,6 +220,8 @@ private:
 
     mutable std::mutex            requestMutex_;
     std::priority_queue<StreamRequest> requestQueue_;
+    std::unordered_map<std::string, StreamRequest> pending_;
+    mutable std::uint64_t currentTick_ = 0;
     std::condition_variable       requestCv_;
     std::atomic<bool>             running_{false};
     std::atomic<std::uint64_t>    nextRequestId_{1};
@@ -226,7 +229,7 @@ private:
     // ─── Loaded resources ─────────────────────────────────────────────────────
 
     mutable std::shared_mutex     resourceMutex_;
-    std::unordered_map<std::string, LoadedResource> loadedResources_;
+    mutable std::unordered_map<std::string, LoadedResource> loadedResources_;
     std::size_t currentMemoryUsage_ = 0;
 
     // ─── Completed requests (main thread processing) ──────────────────────────
@@ -235,7 +238,7 @@ private:
     {
         std::uint64_t requestId;
         std::string   assetPath;
-        void*         data;
+        std::shared_ptr<void> data;
         std::size_t   memoryBytes;
         bool          success;
     };

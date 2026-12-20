@@ -70,88 +70,73 @@ void ResourceStreamingPipeline::Start()
 
 void ResourceStreamingPipeline::Shutdown()
 {
-    if (!running_.load())
-        return;
-
-    running_.store(false);
-    requestCv_.notify_all();
-
-    for (auto& thread : workerThreads_)
     {
-        if (thread.joinable())
-            thread.join();
+        std::lock_guard lock(requestMutex_);
+        running_.store(false);
+        pending_.clear();
+        requestQueue_ = {};
     }
-
+    requestCv_.notify_all();
+    for (auto& thread : workerThreads_)
+        if (thread.joinable()) thread.join();
     workerThreads_.clear();
 
-    // Release all loaded resources
+    decltype(loadedResources_) retired;
+    decltype(completedRequests_) abandoned;
     {
-        std::unique_lock<std::shared_mutex> lock(resourceMutex_);
-        for (auto& [path, resource] : loadedResources_)
-        {
-            if (resource.data && releaseFn_)
-                releaseFn_(resource.data, resource.memoryBytes);
-        }
-        loadedResources_.clear();
+        std::scoped_lock lock(resourceMutex_, completionMutex_);
+        retired.swap(loadedResources_);
+        abandoned.swap(completedRequests_);
         currentMemoryUsage_ = 0;
+        currentTick_ = lastBudgetEnforcementTick_ = 0;
     }
-
-    LOG_INFO(kTag, "Streaming pipeline shut down. All resources released.");
 }
-
-// ─── Request submission ───────────────────────────────────────────────────────
 
 std::uint64_t ResourceStreamingPipeline::SubmitRequest(StreamRequest request)
 {
-    const std::uint64_t requestId = nextRequestId_.fetch_add(1);
-    request.requestId = requestId;
-
+    std::scoped_lock lock(requestMutex_, resourceMutex_);
+    if (request.assetPath.empty()) return 0;
+    if (auto it = loadedResources_.find(request.assetPath); it != loadedResources_.end())
     {
-        std::lock_guard<std::mutex> lock(requestMutex_);
-
-        // Check if already loaded
-        {
-            std::shared_lock<std::shared_mutex> rLock(resourceMutex_);
-            if (loadedResources_.count(request.assetPath) > 0)
-            {
-                // Already loaded — just update LRU tick
-                auto& res = loadedResources_[request.assetPath];
-                res.lastUsedTick = request.submitTick;
-                return requestId;
-            }
-        }
-
-        // Check if already in queue
-        // (Linear scan — queue size is bounded by maxPendingRequests)
-        // For simplicity, we allow duplicates; deduplication happens in worker.
-
-        requestQueue_.push(std::move(request));
+        if (it->second.type != request.type) return 0;
+        it->second.lastUsedTick = std::max(currentTick_, request.submitTick);
+        return nextRequestId_.fetch_add(1);
     }
-
+    if (auto it = pending_.find(request.assetPath); it != pending_.end())
+        return it->second.type == request.type ? it->second.requestId : 0;
+    if (pending_.size() >= config_.maxPendingRequests) return 0;
+    const auto id = request.requestId = nextRequestId_.fetch_add(1);
+    pending_.emplace(request.assetPath, request);
+    requestQueue_.push(std::move(request));
     requestCv_.notify_one();
-    return requestId;
+    return id;
 }
 
 void ResourceStreamingPipeline::CancelRequest(std::uint64_t requestId)
 {
-    // Cancellation is tricky with a priority_queue — we mark it as cancelled
-    // by checking in the worker. For a full implementation, a separate
-    // cancellation set would be needed.
-    (void)requestId;
+    std::lock_guard lock(requestMutex_);
+    std::erase_if(pending_, [=](const auto& item) { return item.second.requestId == requestId; });
+    // Also bound the physical heap when cancelled requests outpace workers.
+    if (!requestQueue_.empty())
+    {
+        decltype(requestQueue_) active;
+        while (!requestQueue_.empty())
+        {
+            if (requestQueue_.top().requestId != requestId) active.push(requestQueue_.top());
+            requestQueue_.pop();
+        }
+        requestQueue_.swap(active);
+    }
 }
 
-// ─── Resource access ──────────────────────────────────────────────────────────
-
-const LoadedResource* ResourceStreamingPipeline::GetResource(
+std::shared_ptr<const LoadedResource> ResourceStreamingPipeline::GetResource(
     const std::string& assetPath) const
 {
-    std::shared_lock<std::shared_mutex> lock(resourceMutex_);
+    std::unique_lock lock(resourceMutex_);
     auto it = loadedResources_.find(assetPath);
-    if (it != loadedResources_.end())
-    {
-        return &it->second;
-    }
-    return nullptr;
+    if (it == loadedResources_.end()) return {};
+    it->second.lastUsedTick = currentTick_;
+    return std::make_shared<const LoadedResource>(it->second);
 }
 
 bool ResourceStreamingPipeline::IsResourceLoaded(const std::string& assetPath) const
@@ -167,6 +152,7 @@ void ResourceStreamingPipeline::SetResourceLodTarget(
     auto it = loadedResources_.find(assetPath);
     if (it != loadedResources_.end())
     {
+        if (it->second.targetLod == targetLod) return;
         it->second.targetLod = targetLod;
         if (it->second.currentLod != targetLod)
         {
@@ -180,43 +166,43 @@ void ResourceStreamingPipeline::SetResourceLodTarget(
 void ResourceStreamingPipeline::Tick(std::uint64_t currentTick, float deltaTimeSec)
 {
     SAGA_PROFILE_BLOCK("ResourceStreamingPipeline::Tick");
-
-    // Process completion callbacks (main thread only)
+    std::vector<CompletionEntry> ready;
     {
-        std::lock_guard<std::mutex> lock(completionMutex_);
-        for (const auto& entry : completedRequests_)
+        std::lock_guard lock(completionMutex_);
+        ready.swap(completedRequests_);
+    }
+    {
+        std::unique_lock lock(resourceMutex_);
+        currentTick_ = currentTick;
+    }
+    for (auto& entry : ready)
+    {
         {
-            if (entry.success)
+            std::scoped_lock lock(requestMutex_, resourceMutex_);
+            const auto it = pending_.find(entry.assetPath);
+            if (it == pending_.end() || it->second.requestId != entry.requestId) continue;
+            const auto type = it->second.type;
+            pending_.erase(it);
+            if (entry.data && entry.memoryBytes <= SIZE_MAX - currentMemoryUsage_)
             {
-                LoadedResource resource;
+                auto& resource = loadedResources_[entry.assetPath];
                 resource.assetPath = entry.assetPath;
+                resource.type = type;
                 resource.memoryBytes = entry.memoryBytes;
-                resource.lastUsedTick = currentTick;
-                resource.loadedTick = currentTick;
-                resource.data = entry.data;
-                resource.currentLod = 0;
-                resource.targetLod = 0;
-                resource.lodTransitionProgress = 1.f;
-
-                {
-                    std::unique_lock<std::shared_mutex> rLock(resourceMutex_);
-                    loadedResources_[entry.assetPath] = std::move(resource);
-                    currentMemoryUsage_ += entry.memoryBytes;
-                }
-
-                if (onLoaded_)
-                    onLoaded_(entry.requestId, entry.assetPath, entry.data);
-            }
-            else
-            {
-                if (onFailed_)
-                    onFailed_(entry.requestId, entry.assetPath);
+                resource.lastUsedTick = resource.loadedTick = currentTick;
+                resource.owner = entry.data;
+                resource.data = entry.data.get();
+                currentMemoryUsage_ += entry.memoryBytes;
+                entry.success = true;
             }
         }
-        completedRequests_.clear();
+        if (entry.success)
+        {
+            if (onLoaded_) onLoaded_(entry.requestId, entry.assetPath, entry.data.get());
+        }
+        else if (onFailed_) onFailed_(entry.requestId, entry.assetPath);
     }
 
-    // Update LOD transitions
     UpdateLodTransitions(deltaTimeSec, currentTick);
 
     // Enforce memory budget periodically
@@ -232,7 +218,7 @@ void ResourceStreamingPipeline::Tick(std::uint64_t currentTick, float deltaTimeS
 std::size_t ResourceStreamingPipeline::GetPendingRequestCount() const noexcept
 {
     std::lock_guard<std::mutex> lock(requestMutex_);
-    return requestQueue_.size();
+    return pending_.size();
 }
 
 std::size_t ResourceStreamingPipeline::GetLoadedResourceCount() const noexcept
@@ -277,54 +263,28 @@ void ResourceStreamingPipeline::WorkerThreadFunc()
 
             request = requestQueue_.top();
             requestQueue_.pop();
+            const auto it = pending_.find(request.assetPath);
+            if (it == pending_.end() || it->second.requestId != request.requestId) continue;
         }
-
-        SAGA_PROFILE_BLOCK("StreamWorker::LoadResource");
-
-        // Check if already loaded (double-check after dequeue)
+        CompletionEntry entry{};
+        entry.requestId = request.requestId;
+        entry.assetPath = request.assetPath;
+        try
         {
-            std::shared_lock<std::shared_mutex> rLock(resourceMutex_);
-            if (loadedResources_.count(request.assetPath) > 0)
+            if (loadFn_)
             {
-                continue; // Skip — already loaded
+                auto release = releaseFn_;
+                if (auto* data = loadFn_(request.assetPath, entry.memoryBytes))
+                    entry.data = std::shared_ptr<void>(data,
+                        [release = std::move(release), bytes = entry.memoryBytes](void* ptr) {
+                            if (release) release(ptr, bytes);
+                        });
             }
         }
-
-        // Load the resource
-        if (loadFn_)
-        {
-            std::size_t memoryBytes = 0;
-            void* data = loadFn_(request.assetPath, memoryBytes);
-
-            CompletionEntry entry;
-            entry.requestId = request.requestId;
-            entry.assetPath = request.assetPath;
-            entry.data = data;
-            entry.memoryBytes = memoryBytes;
-            entry.success = (data != nullptr);
-
-            {
-                std::lock_guard<std::mutex> lock(completionMutex_);
-                completedRequests_.push_back(std::move(entry));
-            }
-        }
-        else
-        {
-            // No load function — simulate success for testing
-            CompletionEntry entry;
-            entry.requestId = request.requestId;
-            entry.assetPath = request.assetPath;
-            entry.data = nullptr; // Placeholder
-            entry.memoryBytes = 1024; // Simulated 1KB
-            entry.success = true;
-
-            {
-                std::lock_guard<std::mutex> lock(completionMutex_);
-                completedRequests_.push_back(std::move(entry));
-            }
-        }
+        catch (...) { LOG_WARN(kTag, "Resource load failed: %s", request.assetPath.c_str()); }
+        std::lock_guard lock(completionMutex_);
+        completedRequests_.push_back(std::move(entry));
     }
-
     activeWorkers_.fetch_sub(1);
 }
 
@@ -334,7 +294,7 @@ void ResourceStreamingPipeline::EnforceMemoryBudget(std::uint64_t currentTick)
 {
     SAGA_PROFILE_BLOCK("ResourceStreamingPipeline::EnforceMemoryBudget");
 
-    while (currentMemoryUsage_ > config_.memoryBudgetBytes)
+    while (GetCurrentMemoryUsage() > config_.memoryBudgetBytes)
     {
         if (!EvictLruResource())
             break; // Nothing left to evict
@@ -368,17 +328,11 @@ bool ResourceStreamingPipeline::EvictLruResource()
 
     const std::string path = lruIt->first;
     const std::size_t memoryBytes = lruIt->second.memoryBytes;
-    void* data = lruIt->second.data;
-
-    // Release the resource
-    if (data && releaseFn_)
-    {
-        releaseFn_(data, memoryBytes);
-    }
-
+    auto retired = std::move(lruIt->second.owner);
     currentMemoryUsage_ -= memoryBytes;
     loadedResources_.erase(lruIt);
-
+    lock.unlock();
+    retired.reset();
     if (onEvicted_)
         onEvicted_(path);
 
@@ -409,7 +363,7 @@ void ResourceStreamingPipeline::UpdateLodTransitions(float deltaTimeSec,
             }
         }
 
-        resource.lastUsedTick = currentTick;
+        (void)currentTick;
     }
 }
 
