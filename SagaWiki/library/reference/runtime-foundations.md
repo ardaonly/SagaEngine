@@ -11,11 +11,7 @@ Core, Math, ECS, and Simulation form the lower part of the current runtime depen
 
 ## Core owns mechanisms, not domain policy
 
-Core contains the general mechanisms used by higher modules. Its public headers currently cover application lifetime, module and subsystem registration, events, jobs and task graphs, time, profiling, allocation helpers, logging, crash capture, and low-level memory accounting.
-
-`IModule`, `ModuleRegistry`, and `ModuleManager` define process-local module lifecycle. A composition owner may use them to register and order modules, but individual domain modules still own their startup policy. A module manager must not become a second location for Render, Scripting, World, or networking behavior.
-
-`EventBus` provides in-process publication. It is not a durable message broker, a replication channel, or an editor collaboration transport. Event payload ownership and lifetime must remain explicit at the caller boundary.
+Core contains the general mechanisms used by higher modules. Its public headers currently cover application lifetime, the subsystem interface, jobs and task graphs, time, profiling, allocation helpers, logging, crash capture, and low-level memory accounting.
 
 `JobSystem` and `TaskGraph` provide bounded work scheduling and dependency ordering. They do not make arbitrary domain state thread-safe. The owner submitting work remains responsible for borrows, mutation, cancellation, deterministic joins, and shutdown ordering.
 

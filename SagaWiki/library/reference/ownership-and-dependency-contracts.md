@@ -68,7 +68,7 @@ Runtime modules do not depend on editor modules or programs. A low-level runtime
 - Scripting owns runtime script lifecycle, binding, package validation, and C# host contracts.
 - Networking owns transport-neutral networking and fault-injection policy; Replication owns snapshot/delta/interest and client replication behavior.
 - Persistence owns storage contracts and concrete storage adapters.
-- World owns cells, partitioning, relevance, world events, and a narrow public facade.
+- World owns cells, partitioning, world events, and a narrow public facade.
 - ServerAuthority owns authoritative zones, actor ownership, command intake, and server-specific connection composition.
 - SagaRuntime owns runtime composition rather than absorbing each domain implementation.
 
