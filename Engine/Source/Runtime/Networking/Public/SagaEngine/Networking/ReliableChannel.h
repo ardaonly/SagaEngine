@@ -45,6 +45,7 @@ struct PendingPacket {
 /// @brief Runtime statistics for monitoring and diagnostics.
 struct ChannelStatistics {
     uint64_t packetsSent{0};
+    uint64_t duplicatesReceived{0};
     uint64_t packetsAcknowledged{0};
     uint64_t packetsRetransmitted{0};
     uint64_t packetsLost{0};
@@ -61,6 +62,7 @@ struct ChannelStatistics {
 
     void Reset() {
         packetsSent = 0;
+        duplicatesReceived = 0;
         packetsAcknowledged = 0;
         packetsRetransmitted = 0;
         packetsLost = 0;
@@ -123,30 +125,30 @@ public:
     ChannelStatistics GetStatistics() const;
     void ResetStatistics();
 
-    float GetRtt() const { return m_Statistics.currentRttMs; }
-    float GetJitter() const { return m_Statistics.jitterMs; }
-    float GetPacketLossRate() const { return m_Statistics.packetLossRate; }
+    float GetRtt() const { return GetStatistics().currentRttMs; }
+    float GetJitter() const { return GetStatistics().jitterMs; }
+    float GetPacketLossRate() const { return GetStatistics().packetLossRate; }
 
     using OnPacketAcknowledgedCallback = std::function<void(uint32_t sequence)>;
     using OnPacketLostCallback = std::function<void(uint32_t sequence)>;
     using OnRttUpdatedCallback = std::function<void(float rttMs)>;
 
-    void SetOnPacketAcknowledged(OnPacketAcknowledgedCallback cb) { m_OnPacketAcknowledged = std::move(cb); }
-    void SetOnPacketLost(OnPacketLostCallback cb) { m_OnPacketLost = std::move(cb); }
-    void SetOnRttUpdated(OnRttUpdatedCallback cb) { m_OnRttUpdated = std::move(cb); }
+    void SetOnPacketAcknowledged(OnPacketAcknowledgedCallback cb) { std::lock_guard lock(m_Mutex); m_OnPacketAcknowledged = std::move(cb); }
+    void SetOnPacketLost(OnPacketLostCallback cb) { std::lock_guard lock(m_Mutex); m_OnPacketLost = std::move(cb); }
+    void SetOnRttUpdated(OnRttUpdatedCallback cb) { std::lock_guard lock(m_Mutex); m_OnRttUpdated = std::move(cb); }
 
 private:
     ConnectionId m_ConnectionId;
     ReliableChannelConfig m_Config;
-    bool m_IsConnected{false};
+    std::atomic<bool> m_IsConnected{false};
 
     std::atomic<uint32_t> m_NextSendSequence{1};
     std::atomic<uint32_t> m_NextExpectedSequence{1};
 
     std::deque<PendingPacket> m_SendWindow;
     std::unordered_map<uint32_t, Packet> m_ReassemblyBuffer;
-    std::unordered_set<uint32_t> m_ProcessedSequences;
-    std::vector<uint32_t> m_ReceivedSequences;
+    void ReceiveLocked(const uint8_t* data, size_t size);
+    std::vector<std::function<void()>> m_Notifications;
     std::vector<Packet> m_ReceivedPackets;
     std::vector<Packet> m_PacketsToSend;
     std::vector<uint32_t> m_PendingAcks;
@@ -168,7 +170,6 @@ private:
 
     // SACK: bitmask of recently received sequences (relative to m_NextExpectedSequence)
     static constexpr uint32_t kSackBitmaskSize = 32;
-    uint32_t m_SackBitmask{0};
 
     OnPacketAcknowledgedCallback m_OnPacketAcknowledged;
     OnPacketLostCallback m_OnPacketLost;
@@ -185,9 +186,7 @@ private:
     void UpdateRtt(uint32_t sequence, uint32_t rtt, bool isRetransmission);
     void CalculateRttStatistics();
     bool IsSequenceValid(uint32_t sequence) const;
-    bool IsSequenceInWindow(uint32_t sequence) const;
     uint32_t BuildSackBitmask() const;
-    bool IsSetInSack(uint32_t sequence) const;
     void InvokeOnPacketAcknowledged(uint32_t sequence);
     void InvokeOnPacketLost(uint32_t sequence);
     void InvokeOnRttUpdated(float rttMs);

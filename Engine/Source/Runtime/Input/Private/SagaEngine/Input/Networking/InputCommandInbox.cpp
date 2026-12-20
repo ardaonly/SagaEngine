@@ -23,13 +23,13 @@ InputCommandInbox::PushReceived(const InputCommand& cmd)
 
     ++m_totalReceived;
 
-    if (m_lastProcessedSequence > 0 && !IsInWindow(cmd.sequence))
+    if (m_hasLastCommand && !IsInWindow(cmd.sequence))
     {
         ++m_droppedCount;
         return PushResult::OutOfWindow;
     }
 
-    if (cmd.sequence <= m_lastProcessedSequence && m_lastProcessedSequence > 0)
+    if (cmd.sequence <= m_lastProcessedSequence && m_hasLastCommand)
     {
         ++m_duplicateCount;
         return PushResult::Duplicate;
@@ -57,14 +57,23 @@ InputCommandInbox::PushReceived(const InputCommand& cmd)
 // ─── ConsumeForTick ───────────────────────────────────────────────────────────
 
 InputCommandInbox::TickResult
-InputCommandInbox::ConsumeForTick(uint32_t /*serverTick*/)
+InputCommandInbox::ConsumeForTick(uint32_t serverTick)
 {
-    m_commandsThisTick = 0;
+
 
     TickResult result;
 
     std::lock_guard<std::mutex> lock(m_mutex);
 
+    if (!m_hasTick || serverTick != m_tick)
+    {
+        if (m_hasTick && serverTick - m_tick >= 0x80000000u) return result;
+        m_tick = serverTick;
+        m_hasTick = true;
+        m_commandsThisTick = 0;
+    }
+    if (m_commandsThisTick >= kMaxCommandsPerTick) return result;
+    ++m_commandsThisTick;
     if (m_queue.empty())
     {
         ++m_lateCount;
@@ -103,6 +112,7 @@ void InputCommandInbox::Reset()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_queue.clear();
+    m_hasTick = false;
     m_lastCommand           = {};
     m_hasLastCommand        = false;
     m_lastProcessedSequence = 0;

@@ -100,7 +100,7 @@ public:
     /// The network layer uses this to build InputAck packets.
     [[nodiscard]] uint32_t GetLastProcessedSequence() const noexcept
     {
-        return m_lastProcessedSequence;
+        std::lock_guard lock(m_mutex); return m_lastProcessedSequence;
     }
 
     // ── Diagnostics ───────────────────────────────────────────────────────────
@@ -111,11 +111,11 @@ public:
     }
 
     [[nodiscard]] size_t   GetQueueDepth()           const;
-    [[nodiscard]] uint32_t GetTotalReceived()         const noexcept { return m_totalReceived; }
-    [[nodiscard]] uint32_t GetDuplicateCount()        const noexcept { return m_duplicateCount; }
-    [[nodiscard]] uint32_t GetDroppedCount()          const noexcept { return m_droppedCount; }
-    [[nodiscard]] uint32_t GetLateCount()             const noexcept { return m_lateCount; }
-    [[nodiscard]] uint32_t GetFallbackCount()         const noexcept { return m_fallbackCount; }
+    [[nodiscard]] uint32_t GetTotalReceived()         const noexcept { std::lock_guard lock(m_mutex); return m_totalReceived; }
+    [[nodiscard]] uint32_t GetDuplicateCount()        const noexcept { std::lock_guard lock(m_mutex); return m_duplicateCount; }
+    [[nodiscard]] uint32_t GetDroppedCount()          const noexcept { std::lock_guard lock(m_mutex); return m_droppedCount; }
+    [[nodiscard]] uint32_t GetLateCount()             const noexcept { std::lock_guard lock(m_mutex); return m_lateCount; }
+    [[nodiscard]] uint32_t GetFallbackCount()         const noexcept { std::lock_guard lock(m_mutex); return m_fallbackCount; }
 
     /// Reset all state. Call on reconnect.
     void Reset();
@@ -139,6 +139,8 @@ private:
     bool                                        m_hasLastCommand = false;
 
     uint32_t m_lastProcessedSequence = 0;
+    bool m_hasTick = false;
+    uint32_t m_tick = 0;
     uint32_t m_commandsThisTick      = 0;   ///< reset each ConsumeForTick call
 
     // Diagnostics (atomic-free: written only from guarded paths)

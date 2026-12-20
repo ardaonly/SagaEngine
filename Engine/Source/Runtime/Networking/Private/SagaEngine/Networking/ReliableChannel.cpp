@@ -14,7 +14,7 @@ namespace SagaEngine::Networking {
 constexpr float SMOOTHING_FACTOR = 0.125f;   ///< EWMA alpha for RTT smoothing
 constexpr float VARIATION_FACTOR = 0.25f;    ///< EWMA alpha for RTT variance
 constexpr size_t MAX_RTT_SAMPLES = 100;      ///< Cap on RTT sample history
-constexpr size_t MAX_PROCESSED_HISTORY = 1024; ///< Max processed sequences to retain
+ ///< Max processed sequences to retain
 
 // ─── Construction & Lifecycle ───────────────────────────────────────────────
 
@@ -28,18 +28,19 @@ bool ReliableChannel::Initialize(const ReliableChannelConfig& config) {
         LOG_WARN("ReliableChannel", "Channel already initialized");
         return false;
     }
+    if (!config.windowSize || config.windowSize >= 0x80000000u ||
+        !std::isfinite(config.rttTimeoutMultiplier) || config.rttTimeoutMultiplier < 0) return false;
     m_Config = config;
     m_SendWindow.clear();
     m_ReassemblyBuffer.clear();
     m_ReceivedPackets.clear();
     m_PacketsToSend.clear();
     m_PendingAcks.clear();
-    m_ProcessedSequences.clear();
+    m_Notifications.clear();
     m_RttSamples.clear();
     m_DupAckCounts.clear();
     m_NextSendSequence.store(1, std::memory_order_relaxed);
     m_NextExpectedSequence.store(1, std::memory_order_relaxed);
-    m_SackBitmask = 0;
     m_SmoothedRtt = 0.0f;
     m_RttVariation = 0.0f;
     m_LastRttUpdateTime = 0;
@@ -65,7 +66,7 @@ void ReliableChannel::Shutdown() {
     m_ReceivedPackets.clear();
     m_PacketsToSend.clear();
     m_PendingAcks.clear();
-    m_ProcessedSequences.clear();
+    m_Notifications.clear();
     m_DupAckCounts.clear();
 }
 
@@ -79,7 +80,9 @@ bool ReliableChannel::Send(Packet packet) {
     
     // Allow unlimited queuing, but only track window_size as "in flight"
     // The window size limit applies to unacknowledged packets waiting for ACK
-    if (m_SendWindow.size() >= m_Config.windowSize) {
+    if (m_SendWindow.size() >= m_Config.windowSize ||
+        (!m_SendWindow.empty() && m_NextSendSequence.load() -
+            m_SendWindow.front().packet.GetSequence() >= m_Config.windowSize)) {
         LOG_WARN("ReliableChannel", "Send window full (%zu/%u)",
             m_SendWindow.size(), m_Config.windowSize);
         return false;
@@ -106,7 +109,17 @@ bool ReliableChannel::Send(Packet packet) {
 // ─── Receive Path ───────────────────────────────────────────────────────────
 
 void ReliableChannel::Receive(const uint8_t* data, size_t size) {
-    std::lock_guard<std::mutex> lock(m_Mutex);
+    std::vector<std::function<void()>> notifications;
+    {
+        std::lock_guard lock(m_Mutex);
+        if (!m_IsConnected) return;
+        ReceiveLocked(data, size);
+        notifications.swap(m_Notifications);
+    }
+    for (auto& notify : notifications) notify();
+}
+
+void ReliableChannel::ReceiveLocked(const uint8_t* data, size_t size) {
     Packet packet;
     if (!Packet::Deserialize(data, size, packet)) {
         LOG_WARN("ReliableChannel", "Failed to deserialize packet");
@@ -136,16 +149,15 @@ void ReliableChannel::Receive(const uint8_t* data, size_t size) {
 }
 
 void ReliableChannel::Update(uint32_t currentTimeMs) {
-    std::lock_guard<std::mutex> lock(m_Mutex);
-    if (!m_IsConnected) {
-        return;
+    std::vector<std::function<void()>> notifications;
+    {
+        std::lock_guard lock(m_Mutex);
+        if (!m_IsConnected) return;
+        m_NowMs = currentTimeMs;
+        CheckRetransmissions(currentTimeMs);
+        notifications.swap(m_Notifications);
     }
-    m_NowMs = currentTimeMs;
-    CheckRetransmissions(currentTimeMs);
-    if (m_PacketsSinceLastAck >= m_Config.ackFrequency) {
-        SendAck();
-        m_PacketsSinceLastAck = 0;
-    }
+    for (auto& notify : notifications) notify();
 }
 
 std::vector<Packet> ReliableChannel::GetReceivedPackets() {
@@ -159,6 +171,7 @@ std::vector<Packet> ReliableChannel::GetPacketsToSend() {
     std::lock_guard<std::mutex> lock(m_Mutex);
     std::vector<Packet> packets;
     packets.swap(m_PacketsToSend);
+    for (const auto& packet : packets) m_Statistics.bytesSent += packet.GetTotalSize();
     return packets;
 }
 
@@ -182,138 +195,51 @@ void ReliableChannel::ProcessPacket(const Packet& packet) {
         return;
     }
 
-    if (m_ProcessedSequences.find(sequence) != m_ProcessedSequences.end()) {
-        LOG_DEBUG("ReliableChannel", "Duplicate sequence %u", sequence);
-        m_Statistics.packetsAcknowledged++;
+    uint32_t expected = m_NextExpectedSequence.load(std::memory_order_relaxed);
+    if (sequence - expected >= 0x80000000u || !m_ReassemblyBuffer.emplace(sequence, packet).second) {
+        ++m_Statistics.duplicatesReceived;
         SendAck();
         return;
     }
-
-    if (m_ReassemblyBuffer.find(sequence) != m_ReassemblyBuffer.end()) {
-        LOG_DEBUG("ReliableChannel", "Sequence %u already in buffer", sequence);
-        return;
-    }
-
-    LOG_DEBUG("ReliableChannel", "Processing seq %u (expected %u)", sequence,
-             m_NextExpectedSequence.load(std::memory_order_relaxed));
-
-    m_ReassemblyBuffer[sequence] = packet;
-    m_ReceivedSequences.push_back(sequence);
-    m_PacketsSinceLastAck++;
-
-    // NACK on gap detection: if this packet is beyond expected and there's a hole
-    uint32_t expected = m_NextExpectedSequence.load(std::memory_order_relaxed);
-    if (sequence > expected) {
-        LOG_DEBUG("ReliableChannel", "Gap detected: expected %u, got %u. Sending NACK.",
-                 expected, sequence);
-        // Send NACK for the expected sequence to trigger fast retransmit on sender
+    if (sequence != expected) {
         SendNack(expected);
-        m_Statistics.nacksSent++;
+        ++m_Statistics.nacksSent;
     }
-
-    // Deliver in-order contiguous block
-    while (m_ReassemblyBuffer.find(expected) != m_ReassemblyBuffer.end()) {
-        m_ReceivedPackets.push_back(m_ReassemblyBuffer[expected]);
-        m_ProcessedSequences.insert(expected);
-        m_ReassemblyBuffer.erase(expected);
-
-        if (m_ProcessedSequences.size() > MAX_PROCESSED_HISTORY) {
-            uint32_t oldest = *m_ProcessedSequences.begin();
-            m_ProcessedSequences.erase(oldest);
-        }
-
-        expected++;
+    for (;;) {
+        auto it = m_ReassemblyBuffer.find(expected);
+        if (it == m_ReassemblyBuffer.end()) break;
+        m_ReceivedPackets.push_back(std::move(it->second));
+        m_ReassemblyBuffer.erase(it);
+        ++expected;
     }
     m_NextExpectedSequence.store(expected, std::memory_order_relaxed);
     SendAck();
 }
 
-// ─── ACK Processing with SACK ───────────────────────────────────────────────
-
 void ReliableChannel::ProcessAck(uint32_t ackSequence, uint32_t sackBitmask) {
-    LOG_DEBUG("ReliableChannel", "ProcessAck: ackSeq=%u, sackMask=0x%X, windowSize=%zu",
-             ackSequence, sackBitmask, m_SendWindow.size());
-
-    // Process cumulative ACK. The ACK covers every sequence up to and
-    // including ackSequence, not just ackSequence itself: when the ACK for
-    // an earlier packet was lost, this later ACK is the only one that will
-    // ever confirm it, and keeping it would retransmit it until it counts
-    // as lost.
-    auto it = std::find_if(m_SendWindow.begin(), m_SendWindow.end(),
-        [ackSequence](const PendingPacket& p) {
-            return p.packet.GetSequence() == ackSequence;
-        });
-    const auto covered = std::count_if(m_SendWindow.begin(), m_SendWindow.end(),
-        [ackSequence](const PendingPacket& p) {
-            return p.packet.GetSequence() < ackSequence;
-        });
-    if (it == m_SendWindow.end() && covered == 0) {
-        // Packet already acknowledged or not found - track duplicate ACK count
-        // This is used for fast retransmit detection
-        m_DupAckCounts[ackSequence]++;
-        LOG_DEBUG("ReliableChannel", "Duplicate ACK for seq %u (count=%u, threshold=%u)",
-                 ackSequence, m_DupAckCounts[ackSequence], m_Config.dupAckThreshold);
-
-        // Check if we should trigger fast retransmit
-        if (m_DupAckCounts[ackSequence] >= m_Config.dupAckThreshold) {
-            LOG_DEBUG("ReliableChannel", "Fast retransmit triggered for seq %u (dup ACKs=%u)",
-                     ackSequence, m_DupAckCounts[ackSequence]);
-            FastRetransmitPacket(ackSequence);
-        }
-        return;
+    if (m_SendWindow.empty()) return;
+    const auto first = m_SendWindow.front().packet.GetSequence();
+    const auto last = m_NextSendSequence.load() - 1u;
+    if (last - ackSequence >= 0x80000000u) return; // unsent sequence
+    if (sackBitmask) ++m_Statistics.sacksReceived;
+    const auto before = m_SendWindow.size();
+    std::erase_if(m_SendWindow, [&](const PendingPacket& pending) {
+        const auto seq = pending.packet.GetSequence();
+        const uint32_t bit = seq - (ackSequence + 1u);
+        const bool cumulative = ackSequence - seq < 0x80000000u;
+        if (!cumulative && (bit >= kSackBitmaskSize || !(sackBitmask & (1u << bit)))) return false;
+        if (seq == ackSequence && !pending.isRetransmission && pending.sendTime && m_NowMs != pending.sendTime)
+            UpdateRtt(seq, m_NowMs - pending.sendTime, false);
+        m_DupAckCounts.erase(seq);
+        ++m_Statistics.packetsAcknowledged;
+        InvokeOnPacketAcknowledged(seq);
+        return true;
+    });
+    if (before == m_SendWindow.size() && ackSequence + 1u == first &&
+        ++m_DupAckCounts[first] >= m_Config.dupAckThreshold) {
+        FastRetransmitPacket(first);
+        m_DupAckCounts.erase(first);
     }
-
-    LOG_DEBUG("ReliableChannel", "ACK received for seq %u, removing from window", ackSequence);
-
-    uint32_t rtt = 0;
-    bool isRetransmission = true;
-    if (it != m_SendWindow.end()) {
-        if (it->sendTime > 0 && m_NowMs >= it->sendTime) {
-            rtt = m_NowMs - it->sendTime;
-        }
-        isRetransmission = it->isRetransmission;
-        m_SendWindow.erase(it);
-        m_Statistics.packetsAcknowledged++;
-    }
-    if (covered > 0) {
-        m_SendWindow.erase(std::remove_if(m_SendWindow.begin(), m_SendWindow.end(),
-            [ackSequence](const PendingPacket& p) {
-                return p.packet.GetSequence() < ackSequence;
-            }), m_SendWindow.end());
-        m_Statistics.packetsAcknowledged += static_cast<uint64_t>(covered);
-    }
-    if (rtt > 0) m_Statistics.currentRttMs = static_cast<float>(rtt);
-
-    // Karn's Algorithm: don't update RTT from retransmitted packets
-    if (rtt > 0 && !isRetransmission) {
-        UpdateRtt(ackSequence, rtt, false);
-    }
-
-    // Process SACK bitmask: acknowledge packets indicated by sender as received
-    if (sackBitmask != 0) {
-        m_Statistics.sacksReceived++;
-        uint32_t baseSeq = ackSequence + 1;
-        for (uint32_t bit = 0; bit < kSackBitmaskSize; ++bit) {
-            if (sackBitmask & (1u << bit)) {
-                uint32_t sackSeq = baseSeq + bit;
-                auto sackIt = std::find_if(m_SendWindow.begin(), m_SendWindow.end(),
-                    [sackSeq](const PendingPacket& p) {
-                        return p.packet.GetSequence() == sackSeq;
-                    });
-                if (sackIt != m_SendWindow.end()) {
-                    // SACK'd packet: count as duplicate ACK for fast retransmit tracking
-                    m_DupAckCounts[sackSeq]++;
-                    m_SendWindow.erase(sackIt);
-                    m_Statistics.packetsAcknowledged++;
-                }
-            }
-        }
-    }
-
-    // Reset dup ACK count for the cumulatively ACK'd packet
-    m_DupAckCounts.erase(ackSequence);
-
-    InvokeOnPacketAcknowledged(ackSequence);
 }
 
 void ReliableChannel::ProcessNack(uint32_t nackSequence) {
@@ -331,6 +257,7 @@ void ReliableChannel::SendAck() {
     ackPacket.Write(sackBitmask);
     m_PacketsToSend.push_back(std::move(ackPacket));
     m_LastAckSent = lastAck;
+    m_PacketsSinceLastAck = 0;
     m_PendingAcks.clear();
 }
 
@@ -351,46 +278,37 @@ void ReliableChannel::CheckRetransmissions(uint32_t currentTimeMs) {
             pending.sendTime = currentTimeMs;
             continue;
         }
-        uint32_t timeout = static_cast<uint32_t>(
-            m_SmoothedRtt * m_Config.rttTimeoutMultiplier);
-        timeout = std::max(timeout, m_Config.rttTimeoutMs);
+        const double estimate = std::max<double>(m_SmoothedRtt * m_Config.rttTimeoutMultiplier,
+                                                 m_SmoothedRtt + 4.0 * m_RttVariation);
+        const auto timeout = std::max(m_Config.rttTimeoutMs,
+            static_cast<uint32_t>(std::min<double>(UINT32_MAX, estimate)));
         if (currentTimeMs - pending.sendTime >= timeout) {
             if (pending.retransmitCount >= m_Config.maxRetransmissions) {
-                m_Statistics.packetsLost++;
+                ++m_Statistics.packetsLost;
+                m_Statistics.packetLossRate = static_cast<float>(m_Statistics.packetsLost) /
+                    std::max<uint64_t>(1, m_Statistics.packetsSent);
                 InvokeOnPacketLost(pending.packet.GetSequence());
                 pending.acknowledged = true;
+                m_DupAckCounts.erase(pending.packet.GetSequence());
+                // Ordered delivery cannot advance across an unrecoverable gap.
+                m_IsConnected = false;
             } else {
-                m_Statistics.timeoutRetransmits++;
+                ++m_Statistics.timeoutRetransmits;
                 RetransmitPacket(pending);
             }
         }
     }
+    std::erase_if(m_SendWindow, [](const auto& p) { return p.acknowledged; });
 }
 
-void ReliableChannel::FastRetransmitPacket(uint32_t duplicateAckSeq) {
-    LOG_DEBUG("ReliableChannel", "FastRetransmitPacket: dupAck for seq %u, windowSize=%zu",
-             duplicateAckSeq, m_SendWindow.size());
-
-    // Find the first unacknowledged packet AFTER the duplicate ACK sequence.
-    // With cumulative ACKs, receiving duplicate ACKs for seq X means the receiver
-    // has already received X but is waiting for packets after X.
-    // We should retransmit the earliest unacked packet in the window.
+void ReliableChannel::FastRetransmitPacket(uint32_t sequence) {
     for (auto& pending : m_SendWindow) {
-        if (!pending.acknowledged) {
-            LOG_DEBUG("ReliableChannel", "Fast retransmitting seq %u (earliest unacked, dupAck for %u)",
-                     pending.packet.GetSequence(), duplicateAckSeq);
-            pending.retransmitCount++;
-            pending.sendTime = 0; // Trigger immediate resend on next Update
-            pending.isRetransmission = true;
-            m_PacketsToSend.push_back(pending.packet);
-            m_Statistics.packetsRetransmitted++;
-            m_Statistics.fastRetransmits++;
-            m_DupAckCounts.erase(duplicateAckSeq);
-            return;
-        }
+        if (pending.packet.GetSequence() != sequence) continue;
+        if (pending.retransmitCount >= m_Config.maxRetransmissions) return;
+        RetransmitPacket(pending);
+        ++m_Statistics.fastRetransmits;
+        return;
     }
-
-    LOG_DEBUG("ReliableChannel", "FastRetransmitPacket: no unacked packets found for seq %u", duplicateAckSeq);
 }
 
 void ReliableChannel::RetransmitPacket(PendingPacket& pending) {
@@ -456,62 +374,32 @@ void ReliableChannel::CalculateRttStatistics() {
 
 bool ReliableChannel::IsSequenceValid(uint32_t sequence) const {
     uint32_t expected = m_NextExpectedSequence.load(std::memory_order_relaxed);
-    int32_t diff = static_cast<int32_t>(sequence) - static_cast<int32_t>(expected);
-    return diff >= -static_cast<int32_t>(m_Config.windowSize) &&
-        diff <= static_cast<int32_t>(m_Config.windowSize);
+    return sequence - expected < m_Config.windowSize || expected - sequence <= m_Config.windowSize;
 }
-
-bool ReliableChannel::IsSequenceInWindow(uint32_t sequence) const {
-    if (m_SendWindow.empty()) {
-        return false;
-    }
-    uint32_t oldest = m_SendWindow.front().packet.GetSequence();
-    uint32_t newest = m_SendWindow.back().packet.GetSequence();
-    return sequence >= oldest && sequence <= newest;
-}
-
-// ─── SACK Bitmask ───────────────────────────────────────────────────────────
 
 uint32_t ReliableChannel::BuildSackBitmask() const {
-    // Build a 32-bit bitmask of sequences received after m_NextExpectedSequence
-    // Bit 0 = expected, Bit 1 = expected+1, etc.
-    uint32_t bitmask = 0;
-    uint32_t expected = m_NextExpectedSequence.load(std::memory_order_relaxed);
-    for (uint32_t seq : m_ReceivedSequences) {
-        if (seq >= expected && seq < expected + kSackBitmaskSize) {
-            uint32_t bit = seq - expected;
-            bitmask |= (1u << bit);
-        }
-    }
-    return bitmask;
+    const auto expected = m_NextExpectedSequence.load(std::memory_order_relaxed);
+    uint32_t bits = 0;
+    for (uint32_t bit = 0; bit < kSackBitmaskSize; ++bit)
+        if (m_ReassemblyBuffer.contains(expected + bit)) bits |= 1u << bit;
+    return bits;
 }
-
-bool ReliableChannel::IsSetInSack(uint32_t sequence) const {
-    uint32_t expected = m_NextExpectedSequence.load(std::memory_order_relaxed);
-    if (sequence < expected || sequence >= expected + kSackBitmaskSize) {
-        return false;
-    }
-    uint32_t bit = sequence - expected;
-    return (m_SackBitmask & (1u << bit)) != 0;
-}
-
-// ─── Callback Invokers ──────────────────────────────────────────────────────
 
 void ReliableChannel::InvokeOnPacketAcknowledged(uint32_t sequence) {
     if (m_OnPacketAcknowledged) {
-        m_OnPacketAcknowledged(sequence);
+        m_Notifications.emplace_back([cb = m_OnPacketAcknowledged, sequence] { cb(sequence); });
     }
 }
 
 void ReliableChannel::InvokeOnPacketLost(uint32_t sequence) {
     if (m_OnPacketLost) {
-        m_OnPacketLost(sequence);
+        m_Notifications.emplace_back([cb = m_OnPacketLost, sequence] { cb(sequence); });
     }
 }
 
 void ReliableChannel::InvokeOnRttUpdated(float rttMs) {
     if (m_OnRttUpdated) {
-        m_OnRttUpdated(rttMs);
+        m_Notifications.emplace_back([cb = m_OnRttUpdated, rttMs] { cb(rttMs); });
     }
 }
 

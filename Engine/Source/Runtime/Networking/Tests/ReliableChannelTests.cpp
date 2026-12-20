@@ -50,7 +50,8 @@ TEST_F(ReliableChannelTest, Acknowledgement) {
     auto ackData = ackPacket.GetSerializedData();
     m_Channel->Receive(ackData.data(), ackData.size());
     auto stats = m_Channel->GetStatistics();
-    EXPECT_EQ(stats.packetsAcknowledged, 1);
+    EXPECT_EQ(stats.packetsAcknowledged, 1u);
+    EXPECT_EQ(stats.duplicatesReceived, 0u);
 }
 
 TEST_F(ReliableChannelTest, OutOfOrderDelivery) {
@@ -86,7 +87,8 @@ TEST_F(ReliableChannelTest, DuplicateDetection) {
     m_Channel->Receive(data.data(), data.size());
     m_Channel->Receive(data.data(), data.size());
     auto stats = m_Channel->GetStatistics();
-    EXPECT_EQ(stats.packetsAcknowledged, 1);
+    EXPECT_EQ(stats.packetsAcknowledged, 0);
+    EXPECT_EQ(stats.duplicatesReceived, 1u);
 }
 
 TEST_F(ReliableChannelTest, Statistics) {
@@ -170,7 +172,13 @@ TEST_F(ReliableChannelTest, SackBitmaskInAck) {
         }
     }
     
-    EXPECT_GE(ackPackets.size(), 2); // At least 2 ACKs
+    ASSERT_GE(ackPackets.size(), 2u);
+    size_t offset = 0;
+    uint32_t base = 1, bits = 0;
+    ASSERT_TRUE(ackPackets.back().Read(base, offset));
+    ASSERT_TRUE(ackPackets.back().Read(bits, offset));
+    EXPECT_EQ(base, 0u);
+    EXPECT_EQ(bits, (1u << 2) | (1u << 4)); // At least 2 ACKs
 
     // Verify ACK packets have SACK bitmask payload (8 bytes: 4 for seq + 4 for bitmask)
     for (const auto& ack : ackPackets) {
@@ -191,7 +199,12 @@ TEST_F(ReliableChannelTest, SackAcknowledgesOutOfOrderPackets) {
     // Acknowledge with SACK: ACK seq 3, SACK bitmask has bits 5, 7, 9 set
     Packet ack(PacketType::Ack);
     ack.Write(static_cast<uint32_t>(3)); // Cumulative ACK up to seq 3
-    uint32_t sackBitmask = (1u << 2) | (1u << 4) | (1u << 6); // Sequences 5, 7, 9 relative to 4
+    std::vector<uint32_t> confirmed;
+    m_Channel->SetOnPacketAcknowledged([&](uint32_t id) {
+        confirmed.push_back(id);
+        (void)m_Channel->GetStatistics();
+    });
+    uint32_t sackBitmask = (1u << 1) | (1u << 3) | (1u << 5); // Sequences 5, 7, 9 relative to 4
     ack.Write(sackBitmask);
     auto ackData = ack.GetSerializedData();
     m_Channel->Receive(ackData.data(), ackData.size());
@@ -199,7 +212,8 @@ TEST_F(ReliableChannelTest, SackAcknowledgesOutOfOrderPackets) {
     auto stats = m_Channel->GetStatistics();
     EXPECT_GT(stats.sacksReceived, 0);
     // Should have acknowledged seq 3 + SACK'd packets
-    EXPECT_GE(stats.packetsAcknowledged, 1);
+    EXPECT_EQ(stats.packetsAcknowledged, 6u);
+    EXPECT_EQ(confirmed, (std::vector<uint32_t>{1, 2, 3, 5, 7, 9}));
 }
 
 // ─── NACK (Negative Acknowledgment) Tests ───────────────────────────────────

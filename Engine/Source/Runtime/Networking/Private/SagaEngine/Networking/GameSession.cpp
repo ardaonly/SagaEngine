@@ -218,12 +218,13 @@ struct GameSession::Impl
         socket->SendTo(to, bytes);
     }
 
-    void RawToPeer(Peer& peer, const Packet& packet)
+    bool RawToPeer(Peer& peer, const Packet& packet)
     {
         const auto bytes = packet.GetSerializedData();
-        socket->SendTo(peer.address, bytes);
+        if (!socket->SendTo(peer.address, bytes)) return false;
         peer.wireBytes += bytes.size();
         peer.lastSentMs = nowMs;
+        return true;
     }
 
     void Emit(GameSessionEvent event)
@@ -248,12 +249,12 @@ struct GameSession::Impl
         if (reliable)
         {
             auto packet = MessagePacket(PacketType::RPCEvent, channel, bytes);
+            if (peer.waiting.size() >= 256 || peer.lost) return false;
             if (!peer.waiting.empty() || !peer.channel->Send(packet))
                 peer.waiting.push_back(std::move(packet));
             return true;
         }
-        RawToPeer(peer, MessagePacket(PacketType::Custom, channel, bytes));
-        return true;
+        return RawToPeer(peer, MessagePacket(PacketType::Custom, channel, bytes));
     }
 
     /// Hands the datagram to a peer that is already known. False when it is
@@ -487,7 +488,7 @@ GameSession::~GameSession() { Close(); }
 
 bool GameSession::Host(std::unique_ptr<IDatagramSocket> socket)
 {
-    if (!socket || m_Impl->role != Impl::Role::None) return false;
+    if (!socket || m_Impl->closed || m_Impl->role != Impl::Role::None) return false;
     m_Impl->socket = std::move(socket);
     m_Impl->role = Impl::Role::Server;
     return true;
@@ -496,7 +497,7 @@ bool GameSession::Host(std::unique_ptr<IDatagramSocket> socket)
 bool GameSession::Join(std::unique_ptr<IDatagramSocket> socket, const NetworkAddress& server,
                        std::string playerName)
 {
-    if (!socket || m_Impl->role != Impl::Role::None) return false;
+    if (!socket || m_Impl->closed || m_Impl->role != Impl::Role::None) return false;
     auto& impl = *m_Impl;
     impl.socket = std::move(socket);
     impl.role = Impl::Role::Client;
