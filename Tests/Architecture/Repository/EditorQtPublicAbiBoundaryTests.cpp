@@ -288,8 +288,6 @@ const Allowlist& QtExposureAllowlist()
         {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
          "CustomizeWorkspacePanel.h", {"QWidget"}},
         {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
-         "GpuTimingsPanel.h", {"QWidget"}},
-        {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
          "HierarchyPanel.h", {"QWidget"}},
         {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
          "InspectorPanel.h", {"QWidget"}},
@@ -307,8 +305,6 @@ const Allowlist& QtExposureAllowlist()
          "PerformanceTransitionPanel.h", {"QWidget"}},
         {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
          "CodeBoxPanel.h", {"QWidget"}},
-        {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
-         "ReplayTimelinePanel.h", {"QWidget"}},
         {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"
          "ShortcutPreferencesPanel.h", {"QWidget"}},
         {"Engine/Source/Editor/EditorFramework/Public/SagaEditor/Panels/"

@@ -741,10 +741,10 @@ void EditorShell::RegisterDefaultPanels()
     RegisterPanel(std::move(console), UIDockArea::Bottom);
     // The viewport outlives the panel: both are owned here and the viewport
     // was registered first.
-    auto gpuTimings = std::make_unique<GpuTimingsPanel>();
+    auto gpuTimings = GpuTimingsPanel::Create();
     gpuTimings->SetSource([viewportPanel] { return viewportPanel->GpuTimings(); });
     RegisterPanel(std::move(gpuTimings), UIDockArea::Bottom);
-    RegisterPanel(std::make_unique<ReplayTimelinePanel>(), UIDockArea::Bottom);
+    RegisterPanel(ReplayTimelinePanel::Create(), UIDockArea::Bottom);
     // The console keeps a running record of what the status bar only shows
     // for a moment: every editor notification, oldest first.
     for (const EditorNotification& past : m_host->GetEditorNotificationCenter().Recent())

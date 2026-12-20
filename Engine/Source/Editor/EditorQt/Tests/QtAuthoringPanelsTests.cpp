@@ -1425,7 +1425,8 @@ TEST(QtAuthoringPanelsTests, PackagesPanelRendersVerifiedPermanentCatalogState)
 TEST(QtAuthoringPanelsTests, GpuTimingsPanelShowsEachPassAndTheFrame)
 {
     (void)Application();
-    SagaEditor::GpuTimingsPanel panel;
+    const auto owned = SagaEditor::GpuTimingsPanel::Create();
+    auto& panel = *owned;
     EXPECT_EQ(panel.GetPanelId(), "saga.panel.gpu_timings");
     EXPECT_EQ(panel.GetTitle(), "GPU Timings");
     auto* summary = panel.Widget()->findChild<QLabel*>("GpuTimingsSummary");
