@@ -158,8 +158,8 @@ TEST(BehaviorBlocksCanvasTests, ShowsBlocksAndTurnsGesturesIntoCSharpOperations)
     ASSERT_NE(speed, nullptr) << "a variable's starting value is editable";
 
     x->setText(QStringLiteral("12"));
-    emit x->editingFinished();
-    emit x->editingFinished(); // Return then focus loss: still one edit.
+    Q_EMIT x->editingFinished();
+    Q_EMIT x->editingFinished(); // Return then focus loss: still one edit.
     QCoreApplication::processEvents();
     ASSERT_EQ(applied.size(), 1u);
     EXPECT_EQ(applied[0].kind, "setSlot");
@@ -168,7 +168,7 @@ TEST(BehaviorBlocksCanvasTests, ShowsBlocksAndTurnsGesturesIntoCSharpOperations)
     EXPECT_EQ(applied[0].value, "12");
 
     y->setText(QStringLiteral("speed * deltaTime"));
-    emit y->editingFinished();
+    Q_EMIT y->editingFinished();
     QCoreApplication::processEvents();
     ASSERT_EQ(applied.size(), 2u);
     EXPECT_EQ(applied[1].value, "speed * deltaTime");
@@ -229,7 +229,7 @@ TEST(BehaviorBlocksCanvasTests, ShowsBlocksAndTurnsGesturesIntoCSharpOperations)
     auto* soft = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/OnUpdate/0.0"));
     ASSERT_NE(soft, nullptr);
     soft->setText(QStringLiteral("fast"));
-    emit soft->editingFinished();
+    Q_EMIT soft->editingFinished();
     QCoreApplication::processEvents();
     EXPECT_EQ(soft->text(), QStringLiteral("0"));
 }

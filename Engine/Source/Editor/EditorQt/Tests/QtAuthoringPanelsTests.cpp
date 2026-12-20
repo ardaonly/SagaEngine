@@ -919,14 +919,14 @@ TEST(QtAuthoringPanelsTests, HierarchySelectsHundredsWithOneNotification)
     int calls = 0;
     const auto sub = selection.Subscribe([&](const auto&) { ++calls; });
     search->setText(QStringLiteral("Lamp"));
-    emit search->returnPressed();
+    Q_EMIT search->returnPressed();
     EXPECT_EQ(selection.Count(), 512U);
     EXPECT_EQ(tree->selectedItems().size(), 512);
     EXPECT_EQ(cards->selectedItems().size(), 512);
-    emit search->returnPressed();
+    Q_EMIT search->returnPressed();
     EXPECT_EQ(calls, 1);
     search->setText(QStringLiteral("no matching object"));
-    emit search->returnPressed();
+    Q_EMIT search->returnPressed();
     EXPECT_TRUE(selection.IsEmpty());
     EXPECT_EQ(calls, 2);
     selection.Unsubscribe(sub);
@@ -1884,7 +1884,7 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     const auto coin = cards->findItems(QStringLiteral("Coin"), Qt::MatchExactly);
     ASSERT_EQ(coin.size(), 1);
     EXPECT_FALSE(coin.front()->icon().isNull());
-    emit cards->itemActivated(coin.front());
+    Q_EMIT cards->itemActivated(coin.front());
     ASSERT_EQ(scene->Entities().size(), count + 1);
     const auto& added = scene->Entities().back();
     EXPECT_EQ(added.name, "Coin");
@@ -1904,7 +1904,7 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     search->setText(QStringLiteral("pearl"));
     const auto pearl = cards->findItems(QStringLiteral("Pearl"), Qt::MatchExactly);
     ASSERT_EQ(pearl.size(), 1);
-    emit cards->itemActivated(pearl.front());
+    Q_EMIT cards->itemActivated(pearl.front());
     EXPECT_TRUE(fs::exists(fixture.root / "Content" / "SagaAssets" / "saga.pearl" / "asset.json"))
         << notice->text().toStdString();
     EXPECT_TRUE(notice->text().contains(QStringLiteral("CC BY 4.0")));
@@ -2096,7 +2096,7 @@ TEST(QtAuthoringPanelsTests, ScenePickerShowsEverySceneAndSwitchesTheOpenOne)
 
     // Picking the other scene shows its objects.
     picker->setCurrentIndex(1);
-    emit picker->activated(1);
+    Q_EMIT picker->activated(1);
     ASSERT_NE(fixture.workspace.ActiveScene(), nullptr);
     EXPECT_EQ(fixture.workspace.ActiveScene()->SceneId(), "main");
     EXPECT_FALSE(tree->findItems(QStringLiteral("Door"), Qt::MatchRecursive).isEmpty());

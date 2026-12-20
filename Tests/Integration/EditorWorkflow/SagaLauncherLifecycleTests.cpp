@@ -94,7 +94,7 @@ testing::AssertionResult RenameInEditor(QWidget& window, const QString& from, co
         }, 10000))
         return testing::AssertionFailure() << "inspector did not show " << from.toStdString();
     name->setText(to);
-    emit name->editingFinished();
+    Q_EMIT name->editingFinished();
     if (!WaitUntil([&] { return HierarchyHas(window, to); }, 10000))
         return testing::AssertionFailure() << "rename to " << to.toStdString() << " did not land";
     return testing::AssertionSuccess();
