@@ -9,6 +9,7 @@
 #include "SagaEngine/Math/TriangleBvh.h"
 #include "SagaEngine/Math/Transform.h"
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include <array>
@@ -126,6 +127,8 @@ class ViewportPickMesh
 public:
     using Vec3 = SagaEngine::Math::Vec3;
     ViewportPickMesh(std::vector<Vec3> positions, std::vector<std::uint32_t> indices);
+    [[nodiscard]] std::span<const Vec3> Positions() const noexcept { return mesh_.Positions(); }
+    [[nodiscard]] std::span<const std::uint32_t> Indices() const noexcept { return mesh_.Indices(); }
     [[nodiscard]] std::optional<MeshSurfaceHit> Intersect(const ViewportRay& ray,
         const SagaEngine::Math::AffineTransform& transform, float minDistance, float maxDistance) const noexcept;
 

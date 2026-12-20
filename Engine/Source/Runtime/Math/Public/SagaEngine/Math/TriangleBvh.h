@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace SagaEngine::Math
@@ -25,6 +26,10 @@ class TriangleBvh
 public:
     /// Skips incomplete triplets, bad indices and triangles with non-finite vertices.
     TriangleBvh(std::vector<Vec3> positions, std::vector<std::uint32_t> indices);
+
+    /// Original indexed geometry, including any input triangles skipped by the BVH.
+    [[nodiscard]] std::span<const Vec3> Positions() const noexcept { return positions_; }
+    [[nodiscard]] std::span<const std::uint32_t> Indices() const noexcept { return indices_; }
 
     /// Closest forward hit in the inclusive [minT, maxT] interval. Ties
     /// resolve to the lowest original triangle index. Direction need not be unit.

@@ -97,6 +97,41 @@ TEST(EditorSelectionHistoryTest, DuplicateCurrentSelectionDoesNotCreateEntry)
     EXPECT_EQ(history.GoBack(), (std::vector<SelectableId>{1, 2}));
 }
 
+TEST(EditorSelectionManagerTest, PickingKeepsSelectionOrderAndNotifiesOnlyOnChanges)
+{
+    SagaEditor::SelectionManager selection;
+    using Mode = SagaEditor::SelectionManager::PickMode;
+    int calls = 0;
+    const auto subscription = selection.Subscribe([&](const auto&) { ++calls; });
+    selection.ApplyPick(9, Mode::Replace);
+    selection.ApplyPick(9, Mode::Replace);
+    selection.ApplyPick(4, Mode::Add);
+    selection.ApplyPick(4, Mode::Add);
+    selection.ApplyPick(7, Mode::Toggle);
+    EXPECT_EQ(selection.GetAll(), (std::vector<SelectableId>{9, 4, 7}));
+    EXPECT_EQ(calls, 3);
+    selection.ApplyPick(9, Mode::Toggle);
+    EXPECT_EQ(selection.GetPrimary(), 4U);
+    selection.ApplyPick(4, Mode::Replace);
+    EXPECT_EQ(selection.GetAll(), (std::vector<SelectableId>{4}));
+    EXPECT_EQ(calls, 5);
+    selection.Unsubscribe(subscription);
+}
+
+TEST(EditorSelectionManagerTest, ModifiedMissKeepsTheGroupAndPlainMissClearsIt)
+{
+    SagaEditor::SelectionManager selection;
+    using Mode = SagaEditor::SelectionManager::PickMode;
+    selection.SetSelection({7, 3});
+    selection.ApplyPick(SagaEditor::kInvalidSelectableId, Mode::Toggle);
+    selection.ApplyPick(SagaEditor::kInvalidSelectableId, Mode::Add);
+    EXPECT_EQ(selection.GetAll(), (std::vector<SelectableId>{7, 3}));
+    selection.ApplyPick(SagaEditor::kInvalidSelectableId, Mode::Replace);
+    EXPECT_TRUE(selection.IsEmpty());
+    selection.ApplyPick(SagaEditor::kInvalidSelectableId, Mode::Add);
+    EXPECT_TRUE(selection.IsEmpty());
+}
+
 TEST(EditorSelectionManagerTest, SubscriptionCanBeDetachedBeforePanelDestruction)
 {
     SagaEditor::SelectionManager manager;

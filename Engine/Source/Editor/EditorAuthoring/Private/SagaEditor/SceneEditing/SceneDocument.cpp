@@ -636,6 +636,44 @@ bool SceneDocument::SetTransform(std::string_view entityId,
     return false;
 }
 
+bool SceneDocument::SetPositions(std::span<const ScenePositionEdit> edits)
+{
+    if (edits.empty() || impl_->root.is_null()) return false;
+    std::unordered_map<std::string_view, const ScenePositionEdit*> pending;
+    pending.reserve(edits.size());
+    for (const auto& edit : edits)
+    {
+        for (double value : edit.position)
+            if (!std::isfinite(value)) return false;
+        if (!pending.emplace(edit.entityId, &edit).second) return false;
+    }
+
+    // Resolve the whole batch before publishing any text or notifying observers.
+    auto next = impl_->root;
+    bool changed = false;
+    for (auto& entity : next.at("entities"))
+    {
+        const auto it = pending.find(entity.at("entityId").get_ref<const std::string&>());
+        if (it == pending.end()) continue;
+        for (auto& component : entity.at("components"))
+        {
+            if (component.at("type") != "Transform") continue;
+            const auto& position = it->second->position;
+            if (ReadArray<3>(component.at("position")) != position)
+            {
+                component["position"] = position;
+                changed = true;
+            }
+            pending.erase(it);
+            break;
+        }
+        if (pending.empty()) break;
+    }
+    if (!changed || !pending.empty()) return false;
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+    return RefreshReadModel();
+}
+
 std::optional<std::string> SceneDocument::CreateEntity(
     std::string name, std::optional<std::string> parentEntityId,
     std::string_view componentsJson)

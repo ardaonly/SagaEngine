@@ -5,12 +5,18 @@
 #include "SagaEditor/SceneEditing/SceneDocument.h"
 
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace SagaEditor
 {
 class UndoRedoStack;
+
+struct GizmoSelectionRoot;
+enum class GizmoLayoutAxis : std::uint8_t;
+enum class GizmoAlignment : std::uint8_t;
+enum class GizmoDistribution : std::uint8_t;
 
 class SceneDocumentTransaction
 {
@@ -20,6 +26,13 @@ public:
     /// Makes the scene 2D or 3D, cameras included, as one undoable step.
     [[nodiscard]] bool SetDimension(SceneDimension dimension);
     [[nodiscard]] bool SetTransform(std::string entityId, SceneTransformReadModel transform);
+    /// Use SceneSelectionId for root IDs and current world meshes for each subtree.
+    /// The caller supplies independent roots from the current scene snapshot.
+    [[nodiscard]] bool AlignSelection(std::span<const GizmoSelectionRoot> roots,
+                                      GizmoLayoutAxis axis, GizmoAlignment alignment,
+                                      std::uint64_t referenceId);
+    [[nodiscard]] bool DistributeSelection(std::span<const GizmoSelectionRoot> roots,
+                                           GizmoLayoutAxis axis, GizmoDistribution mode);
     /// Each of these is one undoable step. Create and Duplicate return the new id.
     [[nodiscard]] std::optional<std::string> CreateEntity(
         std::string name, std::optional<std::string> parentEntityId, std::string componentsJson);

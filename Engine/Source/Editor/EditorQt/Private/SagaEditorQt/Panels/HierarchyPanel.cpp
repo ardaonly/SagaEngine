@@ -23,11 +23,13 @@
 #include <QAction>
 #include <QDropEvent>
 #include <QHeaderView>
+#include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QHBoxLayout>
 #include <QMenu>
+#include <QScopedValueRollback>
 #include <QToolButton>
 #include <QTimer>
 #include <QTreeWidget>
@@ -42,6 +44,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace SagaEditor
@@ -92,7 +95,12 @@ protected:
     void dropEvent(QDropEvent* event) override
     {
         const auto dragged = selectedItems();
-        if (dragged.empty() || !onReparent) { event->ignore(); return; }
+        // Reparenting still accepts one object. Never move just part of a selection.
+        const auto indexes = selectionModel()->selectedIndexes();
+        const auto count = std::count_if(indexes.begin(), indexes.end(),
+            [](const QModelIndex& index) { return index.column() == 0; });
+        if (dragged.size() != 1 || count != 1 || !onReparent)
+        { event->ignore(); return; }
         auto* target = itemAt(event->position().toPoint());
         std::string parent;
         if (target)
@@ -140,6 +148,9 @@ struct HierarchyPanel::Impl
     SceneDocument* observedScene = nullptr;
     SceneDocument::ChangeSubscription sceneSubscription = SceneDocument::InvalidChangeSubscription;
     bool synchronizing = false;
+    QAbstractItemView* selectionSource = nullptr;
+    struct ObjectRow { QTreeWidgetItem* item; QListWidgetItem* card; };
+    std::unordered_map<SelectableId, ObjectRow> objectRows;
 
     // What each object sends while a server Play runs, measured by the game.
     QWidget* networkBox = nullptr;
@@ -188,6 +199,7 @@ struct HierarchyPanel::Impl
         tree->setColumnHidden(1, true);
         tree->setUniformRowHeights(true);
         tree->setIconSize(QSize(16, 16));
+        tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
         tree->setDragDropMode(QAbstractItemView::InternalMove);
         tree->setDefaultDropAction(Qt::MoveAction);
         tree->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -226,6 +238,14 @@ struct HierarchyPanel::Impl
         scatterAction = addAction("saga.hierarchy.scatter", "Scatter Objects...", QKeySequence());
         deleteAction = addAction("saga.hierarchy.delete", "Delete", QKeySequence(QKeySequence::Delete));
         unparentAction = addAction("saga.hierarchy.unparent", "Move to Top Level", QKeySequence());
+        auto* selectAll = addAction("saga.hierarchy.select-all", "Select Matching Objects",
+                                    QKeySequence(QKeySequence::SelectAll));
+        QObject::connect(selectAll, &QAction::triggered, [this] { SelectMatches(); });
+        searchBox->setToolTip(QStringLiteral("Press Enter to select matching objects"));
+        QObject::connect(searchBox, &QLineEdit::returnPressed, [this]
+        {
+            if (!searchBox->text().isEmpty()) SelectMatches();
+        });
         QObject::connect(createAction, &QAction::triggered, [this] { CreatePreset("empty"); });
         for (const auto& preset : BuiltinSceneObjectPresets())
         {
@@ -273,7 +293,10 @@ struct HierarchyPanel::Impl
         });
         QObject::connect(cards, &QWidget::customContextMenuRequested, [this, addPieces](const QPoint& at)
         {
-            if (auto* card = cards->itemAt(at)) cards->setCurrentItem(card);
+            if (auto* card = cards->itemAt(at))
+            {
+                if (!card->isSelected()) cards->setCurrentItem(card);
+            }
             else cards->clearSelection();
             QMenu menu(cards);
             menu.addAction(createAction);
@@ -294,7 +317,10 @@ struct HierarchyPanel::Impl
         });
         QObject::connect(tree, &QWidget::customContextMenuRequested, [this, addPieces](const QPoint& at)
         {
-            if (auto* item = tree->itemAt(at)) tree->setCurrentItem(item);
+            if (auto* item = tree->itemAt(at))
+            {
+                if (!item->isSelected()) tree->setCurrentItem(item);
+            }
             else tree->clearSelection();
             QMenu menu(tree);
             menu.addAction(createAction);
@@ -320,19 +346,23 @@ struct HierarchyPanel::Impl
 
         QObject::connect(searchBox, &QLineEdit::textChanged, [this](const QString& text) { ApplySearch(text); });
         QObject::connect(tree, &QTreeWidget::itemSelectionChanged, [this]
-        {
-            if (synchronizing || !selection) return;
-            const auto selected = tree->selectedItems();
-            if (selected.empty()) selection->ClearSelection();
-            else selection->SetSelection(selected.front()->data(0, Qt::UserRole).toULongLong());
-        });
+            { PublishSelection(tree); });
         QObject::connect(cards, &QListWidget::itemSelectionChanged, [this]
+            { PublishSelection(cards); });
+    }
+
+    void SelectMatches()
+    {
+        if (!selection) return;
+        // A parent may be visible only to show the path to a match.
+        // Cards mirror scene order and are filtered by the object's own name.
+        std::vector<SelectableId> ids;
+        for (int row = 0; row < cards->count(); ++row)
         {
-            if (synchronizing || !selection) return;
-            const auto selected = cards->selectedItems();
-            if (selected.empty()) selection->ClearSelection();
-            else selection->SetSelection(selected.front()->data(Qt::UserRole).toULongLong());
-        });
+            const auto* card = cards->item(row);
+            if (!card->isHidden()) ids.push_back(card->data(Qt::UserRole).toULongLong());
+        }
+        if (ids != selection->GetAll()) selection->SetSelection(std::move(ids));
     }
 
     /// Hides the rows and cards whose name does not hold the text. A row
@@ -370,7 +400,7 @@ struct HierarchyPanel::Impl
         cards->setIconSize(QSize(32, 32));
         cards->setGridSize(QSize(84, 68));
         cards->setSpacing(4);
-        cards->setSelectionMode(QAbstractItemView::SingleSelection);
+        cards->setSelectionMode(QAbstractItemView::ExtendedSelection);
         cards->setContextMenuPolicy(Qt::CustomContextMenu);
         cards->setVisible(false);
         layout->addWidget(cards);
@@ -387,14 +417,15 @@ struct HierarchyPanel::Impl
 
     [[nodiscard]] std::string SelectedId() const
     {
+        if (selection && selection->Count() > 1) return {};
         if (cardView)
         {
             const auto chosen = cards->selectedItems();
-            return chosen.empty() ? std::string{}
+            return chosen.size() != 1 ? std::string{}
                 : chosen.front()->data(Qt::UserRole + 1).toString().toStdString();
         }
         const auto selected = tree->selectedItems();
-        return selected.empty() ? std::string{}
+        return selected.size() != 1 ? std::string{}
             : selected.front()->data(0, Qt::UserRole + 1).toString().toStdString();
     }
 
@@ -518,11 +549,41 @@ struct HierarchyPanel::Impl
 
     void DeleteSelected()
     {
-        const auto id = SelectedId();
-        if (id.empty()) return;
-        if (Edit([&](SceneDocumentTransaction& edit) { return edit.DeleteEntities({id}); },
-                 "Another object still uses this one (for example as an event target), "
-                 "so it was not deleted.") && selection)
+        std::vector<std::string> ids;
+        if (selection)
+        {
+            ids.reserve(selection->Count());
+            for (const auto id : selection->GetAll())
+            {
+                const auto found = objectRows.find(id);
+                if (found == objectRows.end() || found->second.card->isHidden())
+                {
+                    ShowNotice("Some selected objects are hidden or missing. Check the selection before deleting.");
+                    return;
+                }
+                ids.push_back(found->second.card->data(Qt::UserRole + 1).toString().toStdString());
+            }
+        }
+        else if (const auto id = SelectedId(); !id.empty()) ids.push_back(id);
+        if (ids.empty()) return;
+        // DeleteEntities removes subtrees. A name match must not silently
+        // take an unmatched child with it while the search is active.
+        if (!searchBox->text().isEmpty())
+        {
+            for (const auto& entry : objectRows)
+            {
+                const auto& row = entry.second;
+                if (!row.card->isHidden()) continue;
+                for (auto* parent = row.item->parent(); parent; parent = parent->parent())
+                {
+                    if (!parent->isSelected()) continue;
+                    ShowNotice("Clear the search to review child objects before deleting their parent.");
+                    return;
+                }
+            }
+        }
+        if (Edit([&](SceneDocumentTransaction& edit) { return edit.DeleteEntities(std::move(ids)); },
+                 "Could not delete the selection. Another object may still use it.") && selection)
             selection->ClearSelection();
     }
 
@@ -532,6 +593,7 @@ struct HierarchyPanel::Impl
         // them used to clear the selection everywhere, so a behavior added
         // in the Inspector right after a new script landed on no object.
         synchronizing = true;
+        objectRows.clear();
         tree->clear();
         cards->clear();
         synchronizing = false;
@@ -544,8 +606,8 @@ struct HierarchyPanel::Impl
         {
             // Every object is a card, nested ones too; the tooltip says where it sits.
             auto* card = new QListWidgetItem(QString::fromStdString(entity.name), cards);
-            card->setData(Qt::UserRole,
-                QVariant::fromValue<qulonglong>(SceneSelectionId(scene.SceneId(), entity.entityId)));
+            const auto id = SceneSelectionId(scene.SceneId(), entity.entityId);
+            card->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(id));
             card->setData(Qt::UserRole + 1, QString::fromStdString(entity.entityId));
             card->setData(kIconRole, static_cast<int>(IconForEntity(entity)));
             card->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
@@ -553,12 +615,10 @@ struct HierarchyPanel::Impl
             card->setToolTip(parent == names.end() ? QString::fromStdString(entity.name)
                 : QStringLiteral("%1 (inside %2)").arg(QString::fromStdString(entity.name),
                                                       QString::fromStdString(parent->second)));
-        }
-        for (const auto& entity : scene.Entities())
-        {
+
             auto* item = new QTreeWidgetItem(QStringList{QString::fromStdString(entity.name)});
-            item->setData(0, Qt::UserRole,
-                QVariant::fromValue<qulonglong>(SceneSelectionId(scene.SceneId(), entity.entityId)));
+            item->setData(0, Qt::UserRole, QVariant::fromValue<qulonglong>(id));
+            objectRows.emplace(id, ObjectRow{item, card});
             item->setData(0, Qt::UserRole + 1, QString::fromStdString(entity.entityId));
             item->setData(0, kIconRole, static_cast<int>(IconForEntity(entity)));
             items.emplace(entity.entityId, item);
@@ -758,27 +818,60 @@ struct HierarchyPanel::Impl
         }
     }
 
+    void PublishSelection(QAbstractItemView* source)
+    {
+        if (synchronizing || !selection) return;
+        const auto indexes = source->selectionModel()->selectedIndexes();
+        std::unordered_set<SelectableId> pending;
+        for (const auto& index : indexes)
+            if (index.column() == 0) pending.insert(index.data(Qt::UserRole).toULongLong());
+
+        // Qt can return the rows in a different order after Ctrl or Shift.
+        // Keep the primary and the other surviving objects in selection order.
+        std::vector<SelectableId> ids;
+        ids.reserve(pending.size());
+        for (const auto id : selection->GetAll())
+            if (pending.erase(id)) ids.push_back(id);
+        for (const auto& index : indexes)
+        {
+            if (index.column() != 0) continue;
+            const auto id = index.data(Qt::UserRole).toULongLong();
+            if (pending.erase(id)) ids.push_back(id);
+        }
+        if (ids == selection->GetAll()) return;
+        QScopedValueRollback<QAbstractItemView*> origin(selectionSource, source);
+        selection->SetSelection(std::move(ids));
+    }
+
     void SyncSelection(const std::vector<SelectableId>& selected)
     {
-        synchronizing = true;
-        tree->clearSelection();
-        if (!selected.empty())
+        QScopedValueRollback<bool> guard(synchronizing, true);
+        QItemSelection treeRows;
+        QItemSelection cardRows;
+        for (const auto id : selected)
         {
-            const auto matches = tree->findItems("*", Qt::MatchWildcard | Qt::MatchRecursive);
-            for (auto* item : matches)
-                if (item->data(0, Qt::UserRole).toULongLong() == selected.front())
-                { item->setSelected(true); tree->scrollToItem(item); break; }
+            const auto found = objectRows.find(id);
+            if (found == objectRows.end()) continue;
+            const auto& [item, card] = found->second;
+            if (selectionSource != tree)
+                treeRows.select(tree->indexFromItem(item, 0), tree->indexFromItem(item, 1));
+            if (selectionSource != cards)
+            {
+                const auto index = cards->indexFromItem(card);
+                cardRows.select(index, index);
+            }
         }
-        cards->clearSelection();
-        if (!selected.empty())
-            for (int row = 0; row < cards->count(); ++row)
-                if (cards->item(row)->data(Qt::UserRole).toULongLong() == selected.front())
-                {
-                    cards->item(row)->setSelected(true);
-                    cards->scrollToItem(cards->item(row));
-                    break;
-                }
-        synchronizing = false;
+        // Apply one batch per view. Rewriting the source would reset its Shift anchor.
+        if (selectionSource != tree)
+            tree->selectionModel()->select(treeRows, QItemSelectionModel::ClearAndSelect);
+        if (selectionSource != cards)
+            cards->selectionModel()->select(cardRows, QItemSelectionModel::ClearAndSelect);
+        if (selected.empty() || selectionSource) return;
+        const auto primary = objectRows.find(selected.front());
+        if (primary == objectRows.end()) return;
+        const auto& [item, card] = primary->second;
+        if (!item->isHidden()) tree->scrollToItem(item);
+        if (!card->isHidden()) cards->scrollToItem(card);
     }
 
     void DetachSelection()

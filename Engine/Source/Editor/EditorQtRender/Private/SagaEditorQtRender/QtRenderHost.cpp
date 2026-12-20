@@ -2,6 +2,7 @@
 
 #include "SagaEditorQtRender/QtRenderHost.h"
 
+#include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Viewport/ViewportRay.h"
 #include "SagaEngine/Math/Mat4.h"
 #include "SagaEngine/Render/Assets/CookedRenderAssetLoader.h"
@@ -19,6 +20,7 @@
 #include <fstream>
 #include <map>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace SagaEditor
 {
@@ -51,6 +53,7 @@ struct QtRenderHost::Impl
         MeshId mesh = MeshId::kInvalid;
         MaterialId material = MaterialId::kInvalid;
         RenderEntityId renderId = RenderEntityId::kInvalid;
+        SelectableId selectionId = kInvalidSelectableId;
     };
 
     std::map<MeshId, ViewportPickMesh> pickMeshes;
@@ -63,7 +66,7 @@ struct QtRenderHost::Impl
     std::map<std::string, MeshId> meshes;
     std::map<std::string, MaterialId> materials;
     std::map<std::string, MaterialId> highlightedMaterials;
-    std::string highlighted;
+    std::unordered_set<SelectableId> highlighted;
     bool previewSun = true;
     std::vector<TransformGizmoLine> overlayLines;
     SagaEngine::Render::Backend::RenderOverlayTextureHandle overlayTexture{};
@@ -165,7 +168,8 @@ struct QtRenderHost::Impl
         std::uint32_t nextId = 0;
         for (const auto& source : snapshot.entities)
             entities.push_back({source, meshes.at(source.meshArtifactId),
-                materials.at(source.materialArtifactId), static_cast<RenderEntityId>(nextId++)});
+                materials.at(source.materialArtifactId), static_cast<RenderEntityId>(nextId++),
+                SceneSelectionId(snapshot.sceneId, source.sceneEntityId)});
     }
 
     [[nodiscard]] bool ResourcesUploadedFor(const EditorRenderSceneSnapshot& next) const
@@ -270,7 +274,7 @@ struct QtRenderHost::Impl
             SagaEngine::Render::Scene::DrawItem item;
             item.entity = entity.renderId;
             item.mesh = entity.mesh;
-            item.material = entity.source.sceneEntityId == highlighted ?
+            item.material = highlighted.contains(entity.selectionId) ?
                 highlightedMaterials.at(entity.source.materialArtifactId) : entity.material;
             item.model = SagaEngine::Math::Mat4::FromAffine(entity.source.worldTransform);
             view.drawItems.push_back(item);
@@ -339,6 +343,20 @@ bool QtRenderHost::LoadScene(const EditorRenderSceneSnapshot& snapshot,
     impl_->snapshot = snapshot; impl_->contentRoot = cookedContentRoot;
     impl_->status.diagnostics.clear();
     return !impl_->status.backendReady || impl_->UploadScene();
+}
+
+const std::string& QtRenderHost::LoadedSceneId() const noexcept
+{ return impl_->snapshot.sceneId; }
+
+std::optional<GizmoVertexSource> QtRenderHost::LayoutMesh(
+    const EditorRenderEntitySnapshot& entity, std::uint32_t instance) const
+{
+    const auto handle = impl_->meshes.find(entity.meshArtifactId);
+    if (handle == impl_->meshes.end()) return std::nullopt;
+    const auto mesh = impl_->pickMeshes.find(handle->second);
+    if (mesh == impl_->pickMeshes.end()) return std::nullopt;
+    return GizmoVertexSource{mesh->second.Positions(), mesh->second.Indices(),
+                             entity.worldTransform, instance};
 }
 
 bool QtRenderHost::RequestFrame(const ViewportCamera& camera)
@@ -415,7 +433,17 @@ std::optional<std::string> QtRenderHost::Pick(float x, float y, const ViewportCa
     if (hit) return hit->entityId;
     return {};
 }
-void QtRenderHost::SetHighlightedEntity(std::string id) { impl_->highlighted = std::move(id); }
+void QtRenderHost::SetHighlightedSelection(const std::vector<SelectableId>& selection)
+{
+    impl_->highlighted.clear();
+    impl_->highlighted.reserve(selection.size());
+    impl_->highlighted.insert(selection.begin(), selection.end());
+}
+void QtRenderHost::SetHighlightedEntity(std::string id)
+{
+    impl_->highlighted.clear();
+    if (!id.empty()) impl_->highlighted.insert(SceneSelectionId(impl_->snapshot.sceneId, id));
+}
 void QtRenderHost::SetPreviewSunEnabled(bool enabled) noexcept { impl_->previewSun = enabled; }
 bool QtRenderHost::PreviewSunEnabled() const noexcept { return impl_->previewSun; }
 SagaEngine::Graphics::GraphicsGpuTimingReport QtRenderHost::GpuTimings() const

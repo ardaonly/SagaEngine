@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Gizmos/GizmoPlacement.h"
+#include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
+#include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
+#include "SagaEditor/Viewport/ViewportRay.h"
+#include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 
 #include <gtest/gtest.h>
 #include <algorithm>
@@ -192,6 +201,162 @@ GizmoSelectionRoot LayoutRoot(const GizmoVertexSource& box, float x, float y = 0
     local.position[0] = x;
     return {box.instance, local, Transform{}, {&box, 1}};
 }
+}
+
+namespace
+{
+class SceneLayoutTests : public ::testing::Test
+{
+protected:
+    const std::filesystem::path path = std::filesystem::temp_directory_path() /
+        ("saga-layout-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    SagaEditor::SceneDocument document{path};
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::SceneDocumentTransaction transaction{document, journal};
+    const GizmoVertexSource boxes[3] = {LayoutBox(1, 0), LayoutBox(2, 3, 2), LayoutBox(3, 12, 3)};
+    GizmoSelectionRoot roots[3] = {LayoutRoot(boxes[0], 0), LayoutRoot(boxes[1], 3),
+                                   LayoutRoot(boxes[2], 12)};
+
+    void SetUp() override
+    {
+        std::ofstream(path) << R"({"schemaVersion":2,"sceneId":"main","entities":[
+          {"entityId":"a","name":"A","components":[
+            {"type":"Transform","position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}]},
+          {"entityId":"b","name":"B","components":[
+            {"type":"Transform","position":[3,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}]},
+          {"entityId":"c","name":"C","components":[
+            {"type":"Transform","position":[12,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}]}
+        ]})";
+        ASSERT_TRUE(document.Load());
+        const char* ids[] = {"a", "b", "c"};
+        for (std::size_t i = 0; i < 3; ++i)
+            roots[i].id = SagaEditor::SceneSelectionId(document.SceneId(), ids[i]);
+    }
+
+    void TearDown() override
+    {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+    }
+
+    void ExpectX(const SagaEditor::SceneDocument& scene, double a, double b, double c)
+    {
+        const char* ids[] = {"a", "b", "c"};
+        const double expected[] = {a, b, c};
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            const auto* entity = scene.FindEntity(ids[i]);
+            ASSERT_NE(entity, nullptr);
+            ASSERT_TRUE(entity->transform);
+            EXPECT_DOUBLE_EQ(entity->transform->position[0], expected[i]);
+        }
+    }
+};
+}
+
+TEST_F(SceneLayoutTests, AlignUndoRedoAndReopen)
+{
+    ASSERT_TRUE(transaction.AlignSelection(roots, GizmoLayoutAxis::X,
+                                           GizmoAlignment::Maximum, roots[1].id));
+    ExpectX(document, 4, 3, 2);
+    EXPECT_EQ(journal.GetUndoLabel(), "Align Selection");
+    journal.Undo();
+    ExpectX(document, 0, 3, 12);
+    EXPECT_FALSE(journal.CanUndo());
+    journal.Redo();
+    ExpectX(document, 4, 3, 2);
+    (void)document.Save();
+    EXPECT_FALSE(document.Snapshot().dirty);
+    SagaEditor::SceneDocument reopened(path);
+    ASSERT_TRUE(reopened.Load());
+    ExpectX(reopened, 4, 3, 2);
+}
+
+TEST_F(SceneLayoutTests, DistributionKeepsExtremesAndUsesMeshWidth)
+{
+    ASSERT_TRUE(transaction.DistributeSelection(roots, GizmoLayoutAxis::X,
+                                                GizmoDistribution::EqualGaps));
+    ExpectX(document, 0, 5, 12);
+    EXPECT_EQ(journal.GetUndoLabel(), "Distribute Selection");
+    journal.Undo();
+    ExpectX(document, 0, 3, 12);
+    ASSERT_TRUE(transaction.DistributeSelection(roots, GizmoLayoutAxis::X,
+                                                GizmoDistribution::EqualCenters));
+    ExpectX(document, 0, 6, 12);
+}
+
+TEST_F(SceneLayoutTests, NoOpStaleAndMissingRootsLeaveHistoryAlone)
+{
+    const auto align = [&](GizmoLayoutAxis axis)
+    {
+        return transaction.AlignSelection(roots, axis, GizmoAlignment::Center, roots[0].id);
+    };
+    EXPECT_FALSE(align(GizmoLayoutAxis::Y));
+    roots[2].local.position[0] = 13;
+    EXPECT_FALSE(align(GizmoLayoutAxis::X));
+    roots[2].local.position[0] = 12;
+    roots[2].id = SagaEditor::SceneSelectionId("main", "missing");
+    EXPECT_FALSE(align(GizmoLayoutAxis::X));
+    EXPECT_FALSE(document.Snapshot().dirty);
+    EXPECT_FALSE(journal.CanUndo());
+    ExpectX(document, 0, 3, 12);
+}
+
+TEST_F(SceneLayoutTests, InvalidBatchCannotPublishAPartialChange)
+{
+    SagaEditor::ScenePositionEdit edits[] = {{"a", {4, 0, 0}}, {"missing", {1, 0, 0}}};
+    EXPECT_FALSE(document.SetPositions(edits));
+    edits[1].entityId = "a";
+    EXPECT_FALSE(document.SetPositions(edits));
+    edits[1].entityId = "b";
+    edits[1].position[0] = std::numeric_limits<double>::infinity();
+    EXPECT_FALSE(document.SetPositions(edits));
+    EXPECT_FALSE(document.CanUndo());
+    EXPECT_FALSE(document.Snapshot().dirty);
+    ExpectX(document, 0, 3, 12);
+}
+
+TEST(SceneLayoutGeometryTests, InstancesShareThePickingGeometry)
+{
+    const SagaEditor::ViewportPickMesh mesh(
+        std::vector<Vec3>{kDropBox[0], kDropBox[1], kDropBox[2]}, {0, 1, 2});
+    const GizmoVertexSource first{mesh.Positions(), mesh.Indices(), Transform{}, 1u};
+    const GizmoVertexSource second{mesh.Positions(), mesh.Indices(), Transform{}, 2u};
+    ASSERT_EQ(first.positions.size(), 3u);
+    ASSERT_EQ(first.indices.size(), 3u);
+    EXPECT_EQ(first.positions.data(), second.positions.data());
+    EXPECT_EQ(first.indices.data(), second.indices.data());
+    EXPECT_EQ(first.indices[2], 2u);
+}
+
+TEST_F(SceneLayoutTests, LayoutUsesTopmostSelectedRootAndIncludesUnselectedChildren)
+{
+    ASSERT_TRUE(transaction.SetParent("c", std::string("a")));
+    const SagaEditor::SelectableId picked[] = {roots[2].id, roots[1].id, roots[0].id};
+    const auto family = SagaEditor::ResolveSceneLayoutSelection(document, picked);
+    ASSERT_EQ(family.roots.size(), 2u);
+    EXPECT_EQ(family.roots[0]->entityId, "a");
+    EXPECT_EQ(family.roots[1]->entityId, "b");
+    EXPECT_EQ(family.rootByEntity.at("c"), 0u);
+
+    const SagaEditor::SelectableId parents[] = {roots[1].id, roots[0].id};
+    const auto indirect = SagaEditor::ResolveSceneLayoutSelection(document, parents);
+    ASSERT_EQ(indirect.roots.size(), 2u);
+    EXPECT_EQ(indirect.rootByEntity.at("c"), 1u);
+    const SagaEditor::SelectableId stale[] = {roots[0].id, SagaEditor::kInvalidSelectableId};
+    EXPECT_TRUE(SagaEditor::ResolveSceneLayoutSelection(document, stale).roots.empty());
+}
+
+TEST_F(SceneLayoutTests, NeverMoveAChildTwice)
+{
+    ASSERT_TRUE(transaction.SetParent("c", std::string("a")));
+    EXPECT_FALSE(transaction.AlignSelection(roots, GizmoLayoutAxis::X,
+                                            GizmoAlignment::Center, roots[1].id));
+    ExpectX(document, 0, 3, 12);
+    journal.Undo();
+    EXPECT_FALSE(document.FindEntity("c")->parentEntityId);
+    EXPECT_FALSE(journal.CanUndo());
 }
 
 TEST(TransformGizmoTests, AlignmentUsesMeshExtentsAndKeepsReferenceAndInputOrder)

@@ -20,6 +20,27 @@ namespace SagaEditor
 
 // ─── Mutation ─────────────────────────────────────────────────────────────────
 
+void SelectionManager::ApplyPick(SelectableId id, PickMode mode)
+{
+    if (id == kInvalidSelectableId)
+    {
+        if (mode == PickMode::Replace) ClearSelection();
+        return;
+    }
+    switch (mode)
+    {
+        case PickMode::Replace:
+            if (Count() != 1 || GetPrimary() != id) SetSelection(id);
+            break;
+        case PickMode::Add:
+            AddToSelection(id);
+            break;
+        case PickMode::Toggle:
+            ToggleSelection(id);
+            break;
+    }
+}
+
 void SelectionManager::SetSelection(SelectableId id)
 {
     m_selection = { id };

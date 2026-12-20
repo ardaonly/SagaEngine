@@ -3,6 +3,7 @@
 #pragma once
 
 #include "SagaEditor/Gizmos/TransformGizmo.h"
+#include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEditor/Viewport/ViewportCamera.h"
 #include "SagaEngine/Platform/IWindow.h"
@@ -80,6 +81,11 @@ public:
     /// so moving an object does not reload anything.
     [[nodiscard]] bool LoadScene(const EditorRenderSceneSnapshot& snapshot,
                                  const std::filesystem::path& cookedContentRoot);
+    [[nodiscard]] const std::string& LoadedSceneId() const noexcept;
+    /// Borrow uploaded picking geometry for a synchronous layout operation.
+    /// The spans expire on scene/resource replacement or host teardown.
+    [[nodiscard]] std::optional<GizmoVertexSource> LayoutMesh(
+        const EditorRenderEntitySnapshot& entity, std::uint32_t instance) const;
     [[nodiscard]] bool RequestFrame(const ViewportCamera& camera);
     /// Renders and captures before presentation advances the swapchain. This
     /// explicit evidence path avoids readback cost during normal UI frames.
@@ -89,6 +95,9 @@ public:
                                                             const ViewportCamera& camera) const;
     [[nodiscard]] std::optional<std::string> Pick(float pixelX, float pixelY,
                                                    const ViewportCamera& camera) const;
+    /// Scene-scoped handles survive a resource rebuild without matching another scene.
+    void SetHighlightedSelection(const std::vector<SelectableId>& selection);
+    /// Select one entity in the loaded scene, or clear with an empty name.
     void SetHighlightedEntity(std::string sceneEntityId);
     /// When the scene has no directional light, a stand-in sun lights the
     /// view so new scenes are not black. It is never saved into the scene.

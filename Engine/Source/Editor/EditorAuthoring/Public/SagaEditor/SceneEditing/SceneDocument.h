@@ -9,6 +9,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 
 namespace SagaEditor
@@ -19,6 +21,12 @@ struct SceneTransformReadModel
     std::array<double, 3> position{0.0, 0.0, 0.0};
     std::array<double, 4> rotation{0.0, 0.0, 0.0, 1.0};
     std::array<double, 3> scale{1.0, 1.0, 1.0};
+};
+
+struct ScenePositionEdit
+{
+    std::string entityId;
+    std::array<double, 3> position;
 };
 
 /// The rotation as Euler angles in degrees: x is pitch, y is yaw, z is roll,
@@ -73,6 +81,8 @@ public:
     [[nodiscard]] bool RenameEntity(std::string_view entityId, std::string name);
     [[nodiscard]] bool SetTransform(std::string_view entityId,
                                     const SceneTransformReadModel& transform);
+    /// One document change. Invalid, duplicate or entirely unchanged edits return false.
+    [[nodiscard]] bool SetPositions(std::span<const ScenePositionEdit> edits);
     /// Adds an entity. componentsJson is a JSON array of components. Returns
     /// the new entity id, made unique from the name. "{entity}" in a
     /// behavior's attachmentId becomes that id.

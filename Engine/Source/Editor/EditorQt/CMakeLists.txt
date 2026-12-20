@@ -34,6 +34,7 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/ShortcutPreferencesPanel.cpp
         Private/SagaEditorQt/Panels/CodeBoxPanel.cpp
         Private/SagaEditorQt/Panels/WorldViewportPanel.cpp
+        Private/SagaEditorQt/Panels/SelectionLayoutMenu.h
         Private/SagaEditorQt/QtSettingsStore.cpp
         Private/SagaEditorQt/QtUIMainWindow.cpp
         Private/SagaEditorQt/Style/CSharpHighlighter.cpp

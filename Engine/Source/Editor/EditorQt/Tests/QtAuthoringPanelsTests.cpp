@@ -72,8 +72,11 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
+
+#include "../Private/SagaEditorQt/Panels/SelectionLayoutMenu.h"
 
 namespace
 {
@@ -90,6 +93,44 @@ QApplication& Application()
     static char* argv[] = {name, nullptr};
     static QApplication application(argc, argv);
     return application;
+}
+
+TEST(QtSelectionLayoutTests, MenuRespectsSceneDimensionAndIndependentRootCount)
+{
+    using namespace SagaEditor;
+    (void)Application();
+    std::optional<GizmoLayoutAxis> chosenAxis;
+    std::optional<LayoutOperation> chosenOperation;
+    const auto choose = [&](GizmoLayoutAxis axis, LayoutOperation operation)
+    {
+        chosenAxis = axis;
+        chosenOperation = operation;
+    };
+    QWidget owner;
+    auto* flat = CreateSelectionLayoutMenu(&owner, QStringLiteral("Box"),
+                                           SceneDimension::TwoD, 2, choose);
+    ASSERT_EQ(flat->actions().size(), 3);
+    auto* x = flat->actions().at(1)->menu();
+    ASSERT_NE(x, nullptr);
+    ASSERT_EQ(x->actions().size(), 7);
+    EXPECT_TRUE(x->actions().at(1)->isEnabled());
+    EXPECT_FALSE(x->actions().at(5)->isEnabled());
+    EXPECT_FALSE(x->actions().at(6)->isEnabled());
+    x->actions().at(2)->trigger();
+    ASSERT_TRUE(chosenAxis && chosenOperation);
+    EXPECT_EQ(*chosenAxis, GizmoLayoutAxis::X);
+    EXPECT_EQ(std::get<GizmoAlignment>(*chosenOperation), GizmoAlignment::Center);
+
+    auto* spatial = CreateSelectionLayoutMenu(&owner, QStringLiteral("Box"),
+                                              SceneDimension::ThreeD, 3, choose);
+    ASSERT_EQ(spatial->actions().size(), 4);
+    auto* z = spatial->actions().at(3)->menu();
+    ASSERT_NE(z, nullptr);
+    ASSERT_EQ(z->actions().size(), 7);
+    ASSERT_TRUE(z->actions().at(6)->isEnabled());
+    z->actions().at(6)->trigger();
+    EXPECT_EQ(*chosenAxis, GizmoLayoutAxis::Z);
+    EXPECT_EQ(std::get<GizmoDistribution>(*chosenOperation), GizmoDistribution::EqualGaps);
 }
 
 class FakeClient final : public SagaEditor::IProjectToolClient
@@ -208,6 +249,53 @@ TEST(QtAuthoringPanelsTests, InspectorEditsTransformInDegreesOneAxisAtATime)
     inspector.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, ViewportDistinguishesModifiedMissesDragsAndPlainClicks)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::WorldViewportPanel viewport;
+    const std::vector<SagaEditor::SelectableId> group{
+        SagaEditor::SceneSelectionId("main", "door"), SagaEditor::SceneSelectionId("main", "root")};
+    selection.SetSelection(group);
+    viewport.SetDocumentWorkspace(&fixture.workspace);
+    viewport.SetSelectionManager(&selection);
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    surface->resize(800, 600);
+    const QPointF start(20, 20);
+    const auto send = [&](QEvent::Type type, QPointF at, Qt::KeyboardModifiers modifiers)
+    {
+        const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        const auto buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent event(type, at, surface->mapToGlobal(at), button, buttons, modifiers);
+        QApplication::sendEvent(surface, &event);
+    };
+
+    // The fixture has no renderable meshes. Modifiers belong to the press.
+    for (auto modifier : {Qt::ShiftModifier, Qt::ControlModifier, Qt::MetaModifier})
+    {
+        send(QEvent::MouseButtonPress, start, modifier);
+        send(QEvent::MouseButtonRelease, start, Qt::NoModifier);
+        EXPECT_EQ(selection.GetAll(), group);
+    }
+    send(QEvent::MouseButtonPress, start, Qt::NoModifier);
+    send(QEvent::MouseMove, start + QPointF(12, 0), Qt::NoModifier);
+    send(QEvent::MouseMove, start, Qt::NoModifier);
+    send(QEvent::MouseButtonRelease, start, Qt::NoModifier);
+    EXPECT_EQ(selection.GetAll(), group);
+    send(QEvent::MouseButtonPress, start, Qt::NoModifier);
+    send(QEvent::MouseButtonRelease, start, Qt::NoModifier);
+    EXPECT_TRUE(selection.IsEmpty());
+
+    selection.SetSelection(group);
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(surface, &escape);
+    EXPECT_TRUE(selection.IsEmpty());
+    EXPECT_FALSE(fixture.workspace.ActiveScene()->Snapshot().dirty);
+    viewport.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, ViewportGizmoDragIsOneUndoableMove)
 {
     (void)Application();
@@ -256,6 +344,23 @@ TEST(QtAuthoringPanelsTests, ViewportGizmoDragIsOneUndoableMove)
     EXPECT_FALSE(journal.CanUndo()) << "the drag was a single step";
     EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door"))
         << "releasing a drag does not pick another entity";
+
+    send(QEvent::MouseButtonPress, pixel(grab), Qt::LeftButton);
+    send(QEvent::MouseMove, pixel(grab + 1.0f), Qt::LeftButton);
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(surface, &escape);
+    send(QEvent::MouseButtonRelease, pixel(grab), Qt::NoButton);
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", "door"));
+    EXPECT_DOUBLE_EQ(fixture.workspace.ActiveScene()->FindEntity("door")->transform->position[0], 0.0);
+    EXPECT_FALSE(journal.CanUndo());
+
+    selection.AddToSelection(SagaEditor::SceneSelectionId("main", "root"));
+    send(QEvent::MouseButtonPress, pixel(grab), Qt::LeftButton);
+    send(QEvent::MouseMove, pixel(grab + 1.0f), Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, pixel(grab + 1.0f), Qt::NoButton);
+    EXPECT_EQ(selection.Count(), 2U);
+    EXPECT_DOUBLE_EQ(fixture.workspace.ActiveScene()->FindEntity("door")->transform->position[0], 0.0);
+    EXPECT_FALSE(journal.CanUndo()) << "a group drag must not move only the primary";
     viewport.OnShutdown();
 }
 
@@ -676,6 +781,148 @@ TEST(QtAuthoringPanelsTests, HierarchyCardsShowEveryObjectAndFollowTheSelection)
     hierarchy.SetCardView(false);
     EXPECT_TRUE(tree->isVisibleTo(hierarchy.Widget()));
     EXPECT_FALSE(cards->isVisibleTo(hierarchy.Widget()));
+    hierarchy.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, HierarchyKeepsThePrimaryAcrossViewsAndRowRebuilds)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    hierarchy.SetUndoRedoStack(&journal);
+    hierarchy.OnInit();
+    auto* tree = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyTree");
+    auto* cards = hierarchy.Widget()->findChild<QListWidget*>("SagaHierarchyCards");
+    ASSERT_NE(tree, nullptr);
+    ASSERT_NE(cards, nullptr);
+    EXPECT_EQ(tree->selectionMode(), QAbstractItemView::ExtendedSelection);
+    EXPECT_EQ(cards->selectionMode(), QAbstractItemView::ExtendedSelection);
+    const auto root = SagaEditor::SceneSelectionId("main", "root");
+    const auto door = SagaEditor::SceneSelectionId("main", "door");
+    auto* top = tree->topLevelItem(0);
+    ASSERT_NE(top, nullptr);
+    ASSERT_NE(top->child(0), nullptr);
+    top->child(0)->setSelected(true);
+    top->setSelected(true);
+    EXPECT_EQ(selection.GetAll(), (std::vector<SagaEditor::SelectableId>{door, root}));
+    EXPECT_EQ(cards->selectedItems().size(), 2);
+    EXPECT_FALSE(fixture.workspace.ActiveScene()->Snapshot().dirty);
+
+    hierarchy.SetCardView(true);
+    auto* duplicate = tree->findChild<QAction*>("saga.hierarchy.duplicate");
+    ASSERT_NE(duplicate, nullptr);
+    duplicate->trigger();
+    EXPECT_FALSE(journal.CanUndo());
+    ASSERT_TRUE(fixture.workspace.ActiveScene()->RenameEntity("door", "Gate"));
+    EXPECT_EQ(selection.GetPrimary(), door);
+    EXPECT_EQ(tree->selectedItems().size(), 2);
+    ASSERT_EQ(cards->selectedItems().size(), 2);
+    const auto gates = cards->findItems(QStringLiteral("Gate"), Qt::MatchExactly);
+    ASSERT_EQ(gates.size(), 1);
+    gates.front()->setSelected(false);
+    EXPECT_EQ(selection.GetAll(), (std::vector<SagaEditor::SelectableId>{root}));
+    EXPECT_EQ(tree->selectedItems().size(), 1);
+    selection.ClearSelection();
+    EXPECT_TRUE(tree->selectedItems().empty());
+    EXPECT_TRUE(cards->selectedItems().empty());
+    hierarchy.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, HierarchyDeletesOnlyMatchesInOneUndoStepAndPersistsTheResult)
+{
+    (void)Application();
+    Fixture fixture;
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    const auto second = scene->DuplicateEntity("door");
+    ASSERT_TRUE(second.has_value());
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    hierarchy.SetUndoRedoStack(&journal);
+    hierarchy.OnInit();
+    auto* tree = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyTree");
+    auto* search = hierarchy.Widget()->findChild<QLineEdit*>();
+    ASSERT_NE(tree, nullptr);
+    ASSERT_NE(search, nullptr);
+    auto* selectAll = tree->findChild<QAction*>("saga.hierarchy.select-all");
+    auto* remove = tree->findChild<QAction*>("saga.hierarchy.delete");
+    ASSERT_NE(selectAll, nullptr);
+    ASSERT_NE(remove, nullptr);
+    EXPECT_EQ(selectAll->shortcut(), QKeySequence(QKeySequence::SelectAll));
+    search->setText(QStringLiteral("dOOr"));
+    selectAll->trigger();
+    ASSERT_EQ(selection.Count(), 2U);
+    EXPECT_FALSE(selection.IsSelected(SagaEditor::SceneSelectionId("main", "root")));
+    remove->trigger();
+    EXPECT_TRUE(selection.IsEmpty());
+    ASSERT_EQ(scene->Entities().size(), 1U);
+    EXPECT_NE(scene->FindEntity("root"), nullptr);
+    EXPECT_EQ(journal.GetUndoLabel(), "Delete Entities");
+    journal.Undo();
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_NE(scene->FindEntity("door"), nullptr);
+    EXPECT_NE(scene->FindEntity(*second), nullptr);
+
+    search->setText(QStringLiteral("Root"));
+    selectAll->trigger();
+    remove->trigger();
+    EXPECT_EQ(scene->Entities().size(), 3U) << "a hidden child would be lost";
+    EXPECT_FALSE(journal.CanUndo());
+    ASSERT_TRUE(journal.CanRedo());
+    journal.Redo();
+    ASSERT_EQ(scene->Save(), SagaEditor::DocumentSaveStatus::Saved);
+    SagaEditor::SceneDocument reopened(fixture.root / "Scene.sagascene");
+    ASSERT_TRUE(reopened.Load());
+    ASSERT_EQ(reopened.Entities().size(), 1U);
+    EXPECT_NE(reopened.FindEntity("root"), nullptr);
+    hierarchy.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, HierarchySelectsHundredsWithOneNotification)
+{
+    (void)Application();
+    Fixture fixture;
+    std::string objects = "[";
+    for (int i = 0; i < 512; ++i)
+    {
+        if (i) objects += ',';
+        objects += R"({"name":"Lamp )" + std::to_string(i) + R"(","components":[]})";
+    }
+    objects += ']';
+    ASSERT_TRUE(fixture.workspace.ActiveScene()->CreateEntityTree("root", objects).has_value());
+    SagaEditor::SelectionManager selection;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    hierarchy.OnInit();
+    auto* tree = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyTree");
+    auto* cards = hierarchy.Widget()->findChild<QListWidget*>("SagaHierarchyCards");
+    auto* search = hierarchy.Widget()->findChild<QLineEdit*>();
+    ASSERT_NE(tree, nullptr);
+    ASSERT_NE(cards, nullptr);
+    ASSERT_NE(search, nullptr);
+    hierarchy.SetCardView(true);
+    int calls = 0;
+    const auto sub = selection.Subscribe([&](const auto&) { ++calls; });
+    search->setText(QStringLiteral("Lamp"));
+    emit search->returnPressed();
+    EXPECT_EQ(selection.Count(), 512U);
+    EXPECT_EQ(tree->selectedItems().size(), 512);
+    EXPECT_EQ(cards->selectedItems().size(), 512);
+    emit search->returnPressed();
+    EXPECT_EQ(calls, 1);
+    search->setText(QStringLiteral("no matching object"));
+    emit search->returnPressed();
+    EXPECT_TRUE(selection.IsEmpty());
+    EXPECT_EQ(calls, 2);
+    selection.Unsubscribe(sub);
     hierarchy.OnShutdown();
 }
 

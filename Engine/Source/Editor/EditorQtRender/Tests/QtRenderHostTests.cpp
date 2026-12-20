@@ -4,6 +4,7 @@
 #include "SagaEditor/Processes/ToolProcessRunner.h"
 #include "SagaEditor/Project/SagaProjectKitClient.h"
 #include "SagaEditor/SceneEditing/SceneDocument.h"
+#include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEngine/Render/Materials/Material.h"
 
@@ -19,6 +20,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <vector>
 
 namespace
 {
@@ -63,12 +65,17 @@ public:
     void BeginFrame() override { ++begins; }
     void Submit(const SagaEngine::Render::Scene::Camera&,
                 const SagaEngine::Render::Scene::RenderView& view) override
-    { draws = view.DrawCount(); lighting = view.lighting; environment = view.environment; }
+    {
+        draws = view.DrawCount(); lighting = view.lighting; environment = view.environment;
+        drawMaterials.clear();
+        for (const auto& item : view.drawItems) drawMaterials.push_back(item.material);
+    }
     void EndFrame() override { ++ends; }
     bool initialized = false;
     int shutdowns = 0, begins = 0, ends = 0;
     std::uint32_t lastWidth = 0, lastHeight = 0;
     std::size_t draws = 0;
+    std::vector<SagaEngine::Render::World::MaterialId> drawMaterials;
     SagaEngine::Render::Scene::RenderLightingData lighting{};
     SagaEngine::Render::Scene::RenderEnvironmentData environment{};
     std::uint32_t nextMesh = 0, nextMaterial = 0;
@@ -189,8 +196,42 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     EXPECT_EQ(backend->nextMaterial, 6U);
     ASSERT_TRUE(host.RequestFrame({}));
     EXPECT_EQ(backend->draws, 3U);
-    host.SetHighlightedEntity("door-mesh");
-    EXPECT_TRUE(host.RequestFrame({}));
+    const auto normal = backend->drawMaterials;
+    const auto& sceneData = snapshot.snapshot;
+    ASSERT_EQ(normal.size(), 3U);
+    ASSERT_EQ(sceneData.entities.size(), normal.size());
+    const auto handle = [&](std::size_t index)
+    {
+        return SagaEditor::SceneSelectionId(sceneData.sceneId, sceneData.entities[index].sceneEntityId);
+    };
+    host.SetHighlightedSelection({handle(0), handle(2), handle(0)});
+    ASSERT_TRUE(host.RequestFrame({}));
+    ASSERT_EQ(backend->drawMaterials.size(), normal.size());
+    EXPECT_NE(backend->drawMaterials[0], normal[0]);
+    EXPECT_EQ(backend->drawMaterials[1], normal[1]);
+    EXPECT_NE(backend->drawMaterials[2], normal[2]);
+    const auto highlighted = backend->drawMaterials;
+
+    auto other = sceneData;
+    other.sceneId += "-other";
+    ASSERT_TRUE(host.LoadScene(other, contentRoot));
+    EXPECT_EQ(host.LoadedSceneId(), other.sceneId);
+    ASSERT_TRUE(host.RequestFrame({}));
+    EXPECT_EQ(backend->drawMaterials, normal) << "same entity names in a different scene";
+    ASSERT_TRUE(host.LoadScene(sceneData, contentRoot));
+    EXPECT_EQ(host.LoadedSceneId(), sceneData.sceneId);
+    ASSERT_TRUE(host.RequestFrame({}));
+    EXPECT_EQ(backend->drawMaterials, highlighted);
+
+    host.SetHighlightedEntity(sceneData.entities.front().sceneEntityId);
+    ASSERT_TRUE(host.RequestFrame({}));
+    ASSERT_EQ(backend->drawMaterials.size(), normal.size());
+    EXPECT_EQ(backend->drawMaterials[0], highlighted[0]);
+    EXPECT_EQ(backend->drawMaterials[2], normal[2]);
+    host.SetHighlightedSelection({});
+    ASSERT_TRUE(host.RequestFrame({}));
+    EXPECT_EQ(backend->drawMaterials, normal);
+    EXPECT_EQ(backend->nextMaterial, 6U) << "selection changes reuse uploaded materials";
     host.Destroy();
 
     std::error_code ignored;

@@ -39,6 +39,11 @@ public:
 
     // ─── Mutation ─────────────────────────────────────────────────────────────
 
+    enum class PickMode { Replace, Add, Toggle };
+
+    /// A miss clears a plain pick and leaves an additive or toggle pick alone.
+    void ApplyPick(SelectableId id, PickMode mode);
+
     /// Replace the selection with a single object.
     void SetSelection(SelectableId id);
 

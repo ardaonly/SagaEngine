@@ -4,8 +4,11 @@
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 
 #include "SagaEditor/Commands/UndoRedoStack.h"
+#include "SagaEditor/Gizmos/GizmoPlacement.h"
+#include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 
 #include <cmath>
+#include <unordered_map>
 
 namespace SagaEditor
 {
@@ -75,6 +78,87 @@ bool PushMutation(UndoRedoStack& journal, SceneDocument& document, std::string l
     journal.PushExecuted(std::move(action));
     return true;
 }
+
+bool CommitLayout(UndoRedoStack& journal, SceneDocument& document, const char* label,
+                  std::span<const GizmoSelectionRoot> roots, const GizmoSelectionEdits& edits)
+{
+    if (edits.size() != roots.size()) return false;
+    std::unordered_map<std::uint64_t, std::size_t> selected;
+    selected.reserve(roots.size());
+    for (std::size_t i = 0; i < roots.size(); ++i)
+    {
+        if (roots[i].id == kInvalidSelectableId || edits[i].id != roots[i].id ||
+            !selected.emplace(roots[i].id, i).second) return false;
+    }
+
+    // Resolve stable selection IDs once. Never interpret a mesh instance as an entity.
+    std::unordered_map<std::string_view, const SceneEntityReadModel*> byEntityId;
+    byEntityId.reserve(document.Entities().size());
+    std::vector<const SceneEntityReadModel*> targets(roots.size(), nullptr);
+    for (const auto& entity : document.Entities())
+    {
+        byEntityId.emplace(entity.entityId, &entity);
+        const auto found = selected.find(SceneSelectionId(document.SceneId(), entity.entityId));
+        if (found == selected.end()) continue;
+        auto& target = targets[found->second];
+        if (target) return false;
+        target = &entity;
+    }
+
+    std::vector<ScenePositionEdit> positions;
+    positions.reserve(roots.size());
+    for (std::size_t i = 0; i < roots.size(); ++i)
+    {
+        const auto* entity = targets[i];
+        if (!entity || !entity->transform) return false;
+        const auto& current = *entity->transform;
+        const auto& start = roots[i].local;
+        if (current.position != start.position || current.rotation != start.rotation ||
+            current.scale != start.scale) return false;
+
+        // A child already moves with a selected ancestor, even across unselected levels.
+        auto* ancestor = entity;
+        std::size_t remaining = byEntityId.size();
+        while (ancestor->parentEntityId)
+        {
+            if (remaining-- == 0) return false;
+            const auto parent = byEntityId.find(*ancestor->parentEntityId);
+            if (parent == byEntityId.end()) return false;
+            ancestor = parent->second;
+            if (selected.contains(SceneSelectionId(document.SceneId(), ancestor->entityId)))
+                return false;
+        }
+        if (current.position != edits[i].local.position)
+            positions.push_back({entity->entityId, edits[i].local.position});
+    }
+    if (positions.empty()) return false;
+    return PushMutation(journal, document, label,
+        [&document, editsToApply = std::move(positions)]() mutable
+        {
+            // Only the first execution needs the edits. Redo uses the document history.
+            const auto batch = std::move(editsToApply);
+            return document.SetPositions(batch);
+        });
+}
+}
+
+bool SceneDocumentTransaction::AlignSelection(std::span<const GizmoSelectionRoot> roots,
+                                               GizmoLayoutAxis axis, GizmoAlignment alignment,
+                                               std::uint64_t referenceId)
+{
+    if (roots.size() < 2 || (document_.Dimension() == SceneDimension::TwoD &&
+                             axis == GizmoLayoutAxis::Z)) return false;
+    const auto edits = SagaEditor::AlignSelection(roots, axis, alignment, referenceId);
+    return edits && CommitLayout(journal_, document_, "Align Selection", roots, *edits);
+}
+
+bool SceneDocumentTransaction::DistributeSelection(std::span<const GizmoSelectionRoot> roots,
+                                                    GizmoLayoutAxis axis, GizmoDistribution mode)
+{
+    if (roots.size() < 3 || (document_.Dimension() == SceneDimension::TwoD &&
+                             axis == GizmoLayoutAxis::Z)) return false;
+    const auto edits = SagaEditor::DistributeSelection(roots, axis, mode);
+    return edits && CommitLayout(journal_, document_, "Distribute Selection", roots, *edits);
 }
 
 std::optional<std::string> SceneDocumentTransaction::CreateEntity(

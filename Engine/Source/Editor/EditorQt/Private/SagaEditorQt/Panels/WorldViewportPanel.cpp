@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Panels/WorldViewportPanel.h"
+#include "SelectionLayoutMenu.h"
+#include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
+#include <QToolTip>
 
 #include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Processes/ToolProcessRunner.h"
@@ -262,11 +265,15 @@ public:
     {
         DetachSelection(); selection = value;
         if (selection)
+        {
             selectionSubscription = selection->Subscribe([this](const auto& values)
             {
-                highlightedSelection = values.empty() ? kInvalidSelectableId : values.front();
-                UpdateHighlight(); RequestFrame();
+                host.SetHighlightedSelection(values);
+                RequestFrame();
             });
+            host.SetHighlightedSelection(selection->GetAll());
+        }
+        RequestFrame();
     }
 
     void Shutdown()
@@ -300,7 +307,7 @@ protected:
         RebuildScene(); RequestFrame();
     }
     void hideEvent(QHideEvent* event) override
-    { host.Hide(); QWidget::hideEvent(event); }
+    { pendingPick.reset(); host.Hide(); QWidget::hideEvent(event); }
     void resizeEvent(QResizeEvent* event) override
     {
         diagnosticLabel->setGeometry(rect());
@@ -309,15 +316,31 @@ protected:
     }
     void mousePressEvent(QMouseEvent* event) override
     {
+        pendingPick.reset();
+        layoutClick = event->button() == Qt::RightButton && event->buttons() == Qt::RightButton &&
+                      !event->modifiers() && !transformDrag && selection && selection->Count() >= 2;
         lastPosition = event->position(); pressPosition = lastPosition;
         input.buttons = Buttons(event->buttons()); input.modifiers = Modifiers(event->modifiers());
         setFocus();
         if (event->button() == Qt::LeftButton && !event->modifiers().testFlag(Qt::ShiftModifier))
             BeginGizmoDrag(event->position());
+        if (event->button() == Qt::LeftButton && event->buttons() == Qt::LeftButton &&
+            !transformDrag && selection && observedScene)
+        {
+            using Mode = SelectionManager::PickMode;
+            pendingPick = HasModifier(input.modifiers, KeyModifiers::Ctrl) ? Mode::Toggle :
+                          HasModifier(input.modifiers, KeyModifiers::Shift) ? Mode::Add :
+                          Mode::Replace;
+        }
     }
     void mouseMoveEvent(QMouseEvent* event) override
     {
         const auto position = event->position();
+        if (layoutClick && (position - pressPosition).manhattanLength() >= kClickDistance)
+            layoutClick = false;
+        // A pan or orbit can end back at its start. It must never become a click.
+        if (pendingPick && (position - pressPosition).manhattanLength() >= kClickDistance)
+            pendingPick.reset();
         if (transformDrag)
         {
             UpdateGizmoDrag(position, event->modifiers().testFlag(Qt::ControlModifier));
@@ -337,20 +360,34 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override
     {
         input.buttons = Buttons(event->buttons());
+        const bool openLayout = layoutClick && event->button() == Qt::RightButton &&
+            !event->buttons() && (event->position() - pressPosition).manhattanLength() < kClickDistance;
+        layoutClick = false;
+        if (openLayout)
+        {
+            ShowLayoutMenu(event->globalPosition().toPoint());
+            return;
+        }
         if (transformDrag && event->button() == Qt::LeftButton)
         {
             EndGizmoDrag(true);
             RequestFrame(); return;
         }
-        const auto delta = event->position() - pressPosition;
-        if (event->button() == Qt::LeftButton &&
-            std::abs(delta.x()) + std::abs(delta.y()) < 4.0 && selection &&
-            workspace && workspace->ActiveScene())
+        const auto pickMode = pendingPick;
+        pendingPick.reset();
+        if (pickMode && event->button() == Qt::LeftButton &&
+            (event->position() - pressPosition).manhattanLength() < kClickDistance &&
+            selection && observedScene)
         {
+            // The previous scene can still be on screen while the new content builds.
+            const auto& loaded = host.LoadedSceneId();
+            if (!loaded.empty() && loaded != observedScene->SceneId()) return;
             const auto picked = host.Pick(static_cast<float>(event->position().x() * devicePixelRatioF()),
                 static_cast<float>(event->position().y() * devicePixelRatioF()), camera);
-            if (picked) selection->SetSelection({SceneSelectionId(workspace->ActiveScene()->SceneId(), *picked)});
-            else selection->ClearSelection();
+            if (picked && !observedScene->FindEntity(*picked)) return;
+            const auto id = picked ? SceneSelectionId(observedScene->SceneId(), *picked)
+                                   : kInvalidSelectableId;
+            selection->ApplyPick(id, *pickMode);
         }
         RequestFrame();
     }
@@ -362,8 +399,25 @@ protected:
     }
     void keyPressEvent(QKeyEvent* event) override
     {
+        if ((event->key() == Qt::Key_Menu ||
+            (event->key() == Qt::Key_F10 && event->modifiers() == Qt::ShiftModifier)) &&
+            selection && selection->Count() >= 2 && !transformDrag && !event->isAutoRepeat() &&
+            input.buttons == MouseButton::None)
+        {
+            ShowLayoutMenu(mapToGlobal(rect().center()));
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_Escape) layoutClick = false;
         if (event->key() == Qt::Key_F) FocusSelection();
-        else if (event->key() == Qt::Key_Escape && transformDrag) EndGizmoDrag(false);
+        else if (event->key() == Qt::Key_Escape && !event->isAutoRepeat())
+        {
+            pendingPick.reset();
+            if (transformDrag) EndGizmoDrag(false);
+            else if (selection) selection->ClearSelection();
+            event->accept();
+            return;
+        }
         else if (!event->modifiers() && input.buttons == MouseButton::None && !transformDrag &&
                  (event->key() == Qt::Key_W || event->key() == Qt::Key_E || event->key() == Qt::Key_R))
         {
@@ -419,7 +473,9 @@ private:
     {
         if (observedScene && sceneSubscription != SceneDocument::InvalidChangeSubscription)
             observedScene->UnsubscribeChanges(sceneSubscription);
-        observedScene = workspace ? workspace->ActiveScene() : nullptr;
+        auto* nextScene = workspace ? workspace->ActiveScene() : nullptr;
+        if (observedScene != nextScene) { pendingPick.reset(); ++layoutRevision; }
+        observedScene = nextScene;
         sceneSubscription = SceneDocument::InvalidChangeSubscription;
         if (observedScene)
             sceneSubscription = observedScene->SubscribeChanges([this]
@@ -430,8 +486,7 @@ private:
     {
         if (!observedScene || contentRoot.empty()) return;
         const auto built = BuildEditorRenderSceneSnapshot(*observedScene);
-        if (built.Succeeded())
-        { (void)host.LoadScene(built.snapshot, contentRoot); UpdateHighlight(); }
+        if (built.Succeeded()) (void)host.LoadScene(built.snapshot, contentRoot);
         RequestFrame();
     }
 
@@ -482,23 +537,19 @@ private:
         contentWatcher = nullptr;
     }
 
-    void UpdateHighlight()
+    const SceneEntityReadModel* GizmoEntity() const
     {
-        if (!workspace || !workspace->ActiveScene() || highlightedSelection == kInvalidSelectableId)
-        { host.SetHighlightedEntity({}); return; }
-        for (const auto& entity : workspace->ActiveScene()->Entities())
-            if (SceneSelectionId(workspace->ActiveScene()->SceneId(), entity.entityId) == highlightedSelection)
-            { host.SetHighlightedEntity(entity.entityId); return; }
-        host.SetHighlightedEntity({});
+        // SceneTransformDrag writes one object. Do not silently move just the primary.
+        if (!selection || selection->Count() != 1) return nullptr;
+        return PrimaryEntityWithTransform();
     }
 
-    const SceneEntityReadModel* SelectedEntity() const
+    const SceneEntityReadModel* PrimaryEntityWithTransform() const
     {
-        if (!workspace || !workspace->ActiveScene() || highlightedSelection == kInvalidSelectableId)
-            return nullptr;
-        const auto& scene = *workspace->ActiveScene();
-        for (const auto& entity : scene.Entities())
-            if (SceneSelectionId(scene.SceneId(), entity.entityId) == highlightedSelection)
+        if (!observedScene || !selection || selection->IsEmpty()) return nullptr;
+        const auto primary = selection->GetPrimary();
+        for (const auto& entity : observedScene->Entities())
+            if (SceneSelectionId(observedScene->SceneId(), entity.entityId) == primary)
                 return entity.transform ? &entity : nullptr;
         return nullptr;
     }
@@ -517,7 +568,7 @@ private:
 
     void UpdateGizmoOverlay()
     {
-        const auto* entity = SelectedEntity();
+        const auto* entity = GizmoEntity();
         if (!entity) { host.SetOverlayLines({}); return; }
         const auto origin = GizmoOrigin(*entity);
         const auto height = static_cast<float>(PhysicalHeight());
@@ -528,7 +579,7 @@ private:
 
     void UpdateGizmoHover(const QPointF& position)
     {
-        const auto* entity = SelectedEntity();
+        const auto* entity = GizmoEntity();
         GizmoHandle hovered = GizmoHandle::None;
         if (entity)
         {
@@ -541,7 +592,7 @@ private:
 
     void BeginGizmoDrag(const QPointF& position)
     {
-        const auto* entity = SelectedEntity();
+        const auto* entity = GizmoEntity();
         if (!entity || !journal) return;
         auto& scene = *workspace->ActiveScene();
         const auto parentWorld = entity->parentEntityId ?
@@ -572,22 +623,100 @@ private:
         RequestFrame();
     }
 
+    void ShowLayoutMenu(const QPoint& at)
+    {
+        if (!observedScene || !selection || !journal || transformDrag || shuttingDown) return;
+        const auto layout = ResolveSceneLayoutSelection(*observedScene, selection->GetAll());
+        if (layout.roots.size() < 2)
+        {
+            QToolTip::showText(at, tr("Select at least two independent objects with transforms."), this);
+            return;
+        }
+        const auto name = QString::fromStdString(layout.roots.front()->name).left(60)
+            .replace(QStringLiteral("&"), QStringLiteral("&&"));
+        const auto ids = std::make_shared<const std::vector<SelectableId>>(selection->GetAll());
+        auto* menu = CreateSelectionLayoutMenu(this, name, observedScene->Dimension(), layout.roots.size(),
+            [this, at, ids, revision = layoutRevision](
+                GizmoLayoutAxis axis, LayoutOperation operation)
+            {
+                if (shuttingDown || !observedScene || !journal || transformDrag || !selection ||
+                    revision != layoutRevision || *ids != selection->GetAll())
+                {
+                    QToolTip::showText(at, tr("The scene or selection changed. Open the menu again."), this);
+                    return;
+                }
+                ApplyLayout(axis, operation, at);
+            });
+        menu->popup(at);
+    }
+
+    void ApplyLayout(GizmoLayoutAxis axis, LayoutOperation operation, const QPoint& at)
+    {
+        auto& scene = *observedScene;
+        const auto layout = ResolveSceneLayoutSelection(scene, selection->GetAll());
+        const auto built = BuildEditorRenderSceneSnapshot(scene);
+        if (layout.roots.size() < 2 || !built.Succeeded() || contentRoot.empty() ||
+            !host.Status().backendReady || host.LoadedSceneId() != scene.SceneId())
+        {
+            QToolTip::showText(at, tr("Wait for the current scene to finish loading."), this);
+            return;
+        }
+
+        std::vector<std::vector<GizmoVertexSource>> meshes(layout.roots.size());
+        std::uint32_t token = 0;
+        for (const auto& source : built.snapshot.entities)
+        {
+            const auto owner = layout.rootByEntity.find(source.sceneEntityId);
+            if (owner == layout.rootByEntity.end()) continue;
+            const auto mesh = host.LayoutMesh(source, ++token);
+            if (!mesh)
+            {
+                QToolTip::showText(at, tr("A selected mesh is unavailable. Nothing moved."), this);
+                return;
+            }
+            meshes[owner->second].push_back(*mesh);
+        }
+
+        std::vector<GizmoSelectionRoot> roots;
+        roots.reserve(layout.roots.size());
+        for (std::size_t i = 0; i < layout.roots.size(); ++i)
+        {
+            const auto& entity = *layout.roots[i];
+            if (meshes[i].empty())
+            {
+                QToolTip::showText(at, tr("Each object or group needs a visible mesh."), this);
+                return;
+            }
+            const auto parent = entity.parentEntityId ?
+                SceneEntityWorldTransform(scene, *entity.parentEntityId) : SagaEngine::Math::AffineTransform{};
+            roots.push_back({SceneSelectionId(scene.SceneId(), entity.entityId),
+                             *entity.transform, parent, meshes[i]});
+        }
+
+        SceneDocumentTransaction transaction(scene, *journal);
+        const auto* alignment = std::get_if<GizmoAlignment>(&operation);
+        const bool changed = alignment ?
+            transaction.AlignSelection(roots, axis, *alignment, roots.front().id) :
+            transaction.DistributeSelection(roots, axis, std::get<GizmoDistribution>(operation));
+        if (changed) RequestFrame();
+        else if (operation == LayoutOperation{GizmoDistribution::EqualGaps})
+            QToolTip::showText(at, tr("No change. Check the available space between the outer objects."), this);
+        else
+            QToolTip::showText(at, tr("No change. Check the selection and its current layout."), this);
+    }
+
     void FocusSelection()
     {
-        if (!workspace || !workspace->ActiveScene()) return;
-        for (const auto& entity : workspace->ActiveScene()->Entities())
-            if (entity.transform && SceneSelectionId(workspace->ActiveScene()->SceneId(), entity.entityId) == highlightedSelection)
-            {
-                controller.FrameBounds({static_cast<float>(entity.transform->position[0]),
-                    static_cast<float>(entity.transform->position[1]),
-                    static_cast<float>(entity.transform->position[2])}, 1.5f,
-                    height() ? static_cast<float>(width()) / height() : 1.0f);
-                RequestFrame(); return;
-            }
+        const auto* entity = PrimaryEntityWithTransform();
+        if (!entity) return;
+        controller.FrameBounds(GizmoOrigin(*entity), 1.5f,
+            height() ? static_cast<float>(width()) / height() : 1.0f);
+        RequestFrame();
     }
 
     void DetachWorkspace()
     {
+        pendingPick.reset();
         EndGizmoDrag(false);
         SaveViewState();
         viewStateRoot.clear();
@@ -604,6 +733,8 @@ private:
         if (selection && selectionSubscription != kInvalidSelectionSubscription)
             selection->Unsubscribe(selectionSubscription);
         selection = nullptr; selectionSubscription = kInvalidSelectionSubscription;
+        pendingPick.reset();
+        host.SetHighlightedSelection({});
     }
 
     QtRenderHost host;
@@ -621,6 +752,8 @@ private:
     std::string contentDiagnostic;
     QPointF lastPosition, pressPosition;
     bool framePending = false;
+    bool layoutClick = false;
+    std::uint64_t layoutRevision = 0;
     bool shuttingDown = false;
     std::uint64_t nextContentOperation = 0;
     EditorDocumentWorkspace::ChangeSubscription workspaceSubscription =
@@ -628,7 +761,8 @@ private:
     SceneDocument* observedScene = nullptr;
     SceneDocument::ChangeSubscription sceneSubscription = SceneDocument::InvalidChangeSubscription;
     SelectionSubscription selectionSubscription = kInvalidSelectionSubscription;
-    SelectableId highlightedSelection = kInvalidSelectableId;
+    static constexpr double kClickDistance = 4.0; // Logical pixels, independent of display scale.
+    std::optional<SelectionManager::PickMode> pendingPick;
     GizmoHandle hoveredHandle = GizmoHandle::None;
     std::unique_ptr<SceneTransformDrag> transformDrag;
 };

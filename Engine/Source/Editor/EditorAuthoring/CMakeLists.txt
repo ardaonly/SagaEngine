@@ -112,6 +112,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/SceneEditing/PropPlacement.h
         Public/SagaEditor/SceneEditing/ScatterPlacement.h
         Public/SagaEditor/SceneEditing/SceneSelectionIdentity.h
+        Public/SagaEditor/SceneEditing/SceneLayoutSelection.h
         Public/SagaEditor/Scripting/NewBehavior.h
         Public/SagaEditor/Scripting/ScriptAnalysisCoordinator.h
         Public/SagaEditor/Scripting/ScriptProjectionSession.h
