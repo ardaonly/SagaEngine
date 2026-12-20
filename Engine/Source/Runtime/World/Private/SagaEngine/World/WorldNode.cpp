@@ -3,6 +3,7 @@
 /// @brief World simulation, relevance and per-session ECS snapshot generation.
 
 #include "SagaEngine/World/WorldNode.h"
+#include <cmath>
 #include "SagaEngine/Core/Time/Time.h"
 #include "SagaEngine/Core/Log/Log.h"
 #include "SagaEngine/Math/Vec3.h"
@@ -40,6 +41,14 @@ WorldNode::~WorldNode() = default;
 
 bool WorldNode::Init(const WorldNodeConfig& config) noexcept
 {
+    if (!std::isfinite(config.worldTickHz) || config.worldTickHz < 1 ||
+        config.worldTickHz > 1000000 || std::floor(config.worldTickHz) != config.worldTickHz)
+        return false;
+    if (!m_eventStream.Close()) return false;
+    if (m_snapshotBuilder) Shutdown();
+    m_scheduler.Reset(static_cast<uint32_t>(config.worldTickHz));
+    m_eventStream.ResetHistory();
+    m_world = std::make_unique<WorldState>();
     m_config = config;
     m_worldTick = 0;
     m_stats = WorldNodeStats{};
@@ -94,6 +103,7 @@ void WorldNode::Tick() noexcept
 
     // Step 6: Flush cell events to the event stream.
     FlushEvents();
+    if (!m_eventStream.FlushPending()) LOG_ERROR(kTag, "Event journal flush failed");
 
     const auto tickEnd = steady_clock::now();
     m_stats.tickDurationMs = static_cast<float>(
@@ -174,11 +184,12 @@ void WorldNode::RemoveCell(SimCellId id) noexcept
 
 void WorldNode::SpawnEntity(EntityId id, SimCellId cellId) noexcept
 {
+    if (m_entityCells.contains(id)) return;
     SimCell* cell = GetOrCreateCell(cellId);
     if (!cell)
         return;
 
-    cell->AddEntity(id);
+    cell->AddEntity(id, SimCell::Kind::Other, false);
     m_entityCells[id] = PackCellCoord(cellId);
     m_stats.entitiesTotal = m_entityCells.size();
 
@@ -201,7 +212,7 @@ void WorldNode::DespawnEntity(EntityId id) noexcept
     const SimCellId cellId = UnpackCellCoord(it->second);
     SimCell* cell = GetCell(cellId);
     if (cell)
-        cell->RemoveEntity(id);
+        cell->RemoveEntity(id, false);
 
     m_entityCells.erase(it);
     m_entityDirtyStates.erase(id);
@@ -217,22 +228,20 @@ void WorldNode::DespawnEntity(EntityId id) noexcept
     m_eventStream.Append(std::move(evt));
 }
 
-void WorldNode::MoveEntity(EntityId id, SimCellId /*fromCell*/, SimCellId toCell) noexcept
+void WorldNode::MoveEntity(EntityId id, SimCellId fromCell, SimCellId toCell) noexcept
 {
     auto it = m_entityCells.find(id);
     if (it == m_entityCells.end())
         return;
 
-    const uint32_t oldKey = it->second;
+    if (it->second != PackCellCoord(fromCell) || fromCell == toCell) return;
+    auto* oldCell = GetCell(fromCell);
+    if (!oldCell || !oldCell->HasEntity(id)) return;
+    auto* newCell = GetOrCreateCell(toCell);
+    if (!newCell) return;
+    newCell->AddEntity(id, oldCell->KindOf(id), false);
+    oldCell->RemoveEntity(id, false);
     it->second = PackCellCoord(toCell);
-
-    SimCell* oldCell = GetCell(UnpackCellCoord(oldKey));
-    if (oldCell)
-        oldCell->RemoveEntity(id);
-
-    SimCell* newCell = GetOrCreateCell(toCell);
-    if (newCell)
-        newCell->AddEntity(id);
 
     WorldEvent evt;
     evt.type      = WorldEventType::EntityMoved;
@@ -254,6 +263,7 @@ SimCell* WorldNode::GetEntityCell(EntityId id) noexcept
 
 uint64_t WorldNode::AddClientSession(EntityId controlledEntity) noexcept
 {
+    if (m_clients.size() >= m_config.maxClients) return 0;
     const uint64_t sid = m_nextSessionId++;
     ClientSession session;
     session.sessionId        = sid;
@@ -456,7 +466,22 @@ void WorldNode::FlushEvents() noexcept
         for (auto& evt : events)
         {
             WorldEvent we;
-            we.type      = static_cast<WorldEventType>(static_cast<uint16_t>(evt.type));
+            switch (evt.type)
+            {
+                case SimCellEventType::Created: we.type = WorldEventType::CellCreated; break;
+                case SimCellEventType::EntitiesLoaded: we.type = WorldEventType::CellLoaded; break;
+                case SimCellEventType::Activated: we.type = WorldEventType::CellActive; break;
+                case SimCellEventType::Dormant: we.type = WorldEventType::CellDormant; break;
+                case SimCellEventType::EntitySpawned: we.type = WorldEventType::EntitySpawned; break;
+                case SimCellEventType::EntityDespawned: we.type = WorldEventType::EntityDespawned; break;
+                case SimCellEventType::SplitInitiated:
+                case SimCellEventType::SplitCompleted: we.type = WorldEventType::CellSplit; break;
+                case SimCellEventType::MergeInitiated:
+                case SimCellEventType::MergeCompleted: we.type = WorldEventType::CellMerge; break;
+                case SimCellEventType::MigrateStarted:
+                case SimCellEventType::MigrateComplete: we.type = WorldEventType::CellMigrate; break;
+                case SimCellEventType::TickDomain: we.type = WorldEventType::DomainTick; break;
+            }
             we.cellId    = cellId;
             we.entityId  = evt.entityId;
             we.worldTick = m_worldTick;
@@ -484,10 +509,10 @@ bool WorldNode::BuildSnapshot(ClientSession& session, std::vector<EntityId> enti
     // each client saw a different last tick so one send cant clear changes for everyone
     for (const auto id : entities)
     {
-        const auto handle = m_world.Resolve(id);
+        const auto handle = m_world->Resolve(id);
         if (!handle.IsValid() || !m_entityCells.contains(id)) continue;
         Replication::EntityDelta image;
-        if (!Replication::CaptureEntity(m_world, handle, image)) return false;
+        if (!Replication::CaptureEntity(*m_world, handle, image)) return false;
         const auto old = previous.find(id);
         if (image.components.empty() && old == previous.end()) continue;
         current.emplace(id, std::move(image));
@@ -498,7 +523,7 @@ bool WorldNode::BuildSnapshot(ClientSession& session, std::vector<EntityId> enti
         for (const auto& [id, old] : previous)
         {
             if (current.contains(id)) continue;
-            const auto handle = m_world.Resolve(id);
+            const auto handle = m_world->Resolve(id);
             if (!handle.IsValid() || !m_entityCells.contains(id) || handle.version != old.generation)
                 builder.AddTombstone(id, old.generation);
             else
@@ -550,10 +575,10 @@ bool WorldNode::BuildSnapshot(ClientSession& session, std::vector<EntityId> enti
 
 float WorldNode::GetEntityDistanceSq(EntityId a, EntityId b) const noexcept
 {
-    const auto from = m_world.WorldTransform(m_world.Resolve(a));
-    const auto to = m_world.WorldTransform(m_world.Resolve(b));
-    if (!from || !to || !m_world.HasComponent<ECS::TransformComponent>(a) ||
-        !m_world.HasComponent<ECS::TransformComponent>(b)) return FLT_MAX;
+    const auto from = m_world->WorldTransform(m_world->Resolve(a));
+    const auto to = m_world->WorldTransform(m_world->Resolve(b));
+    if (!from || !to || !m_world->HasComponent<ECS::TransformComponent>(a) ||
+        !m_world->HasComponent<ECS::TransformComponent>(b)) return FLT_MAX;
     const auto offset = from->position - to->position;
     return offset.x * offset.x + offset.z * offset.z;
 }

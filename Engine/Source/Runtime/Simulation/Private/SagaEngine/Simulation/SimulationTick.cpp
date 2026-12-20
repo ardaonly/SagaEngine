@@ -6,6 +6,7 @@
 #include "SagaEngine/Core/Log/Log.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace SagaEngine::Simulation {
 
@@ -29,7 +30,7 @@ float SimulationTick::Alpha() const noexcept
 
 uint32_t SimulationTick::Advance(double wallDeltaSeconds) noexcept
 {
-    if (wallDeltaSeconds <= 0.0) return 0u;
+    if (!std::isfinite(wallDeltaSeconds) || wallDeltaSeconds <= 0.0) return 0u;
 
     m_accumulator += wallDeltaSeconds;
 
@@ -44,14 +45,9 @@ uint32_t SimulationTick::Advance(double wallDeltaSeconds) noexcept
         m_accumulator = maxAccumulator;
     }
 
-    uint32_t ticks = 0u;
-    while (m_accumulator >= m_fixedDelta)
-    {
-        m_accumulator -= m_fixedDelta;
-        ++m_currentTick;
-        ++ticks;
-    }
-
+    const auto ticks = static_cast<uint32_t>(m_accumulator / m_fixedDelta);
+    m_accumulator = std::max(0.0, m_accumulator - ticks * m_fixedDelta);
+    m_currentTick += ticks;
     return ticks;
 }
 

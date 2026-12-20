@@ -49,7 +49,7 @@ namespace SagaEngine::World {
 struct SimDomainDescriptor
 {
     SimDomainType   type            = SimDomainType::Combat;
-    const char*     name            = "unnamed";
+    std::string     name            = "unnamed";
     uint32_t        ticksPerSecond  = 60;  ///< Target frequency.
     uint32_t        cellCount       = 0;   ///< How many cells registered with this domain.
 };
@@ -79,6 +79,12 @@ public:
 
     /// Register a simulation domain.  Must be called before Tick().
     /// Overwriting an existing domain of the same type is allowed (hot reload).
+    void Reset(uint32_t baseHz) noexcept
+    {
+        m_worldHz = baseHz ? baseHz : 60;
+        m_domains = {};
+        for (auto& cells : m_domainCells) cells.clear();
+    }
     void RegisterDomain(SimDomainType type, const char* name,
                         uint32_t ticksPerSecond) noexcept;
 
@@ -135,6 +141,7 @@ private:
     };
 
     // One entry per domain type.
+    uint32_t m_worldHz = 60;
     std::array<DomainState, static_cast<size_t>(SimDomainType::Count)> m_domains{};
 
     // Per-domain cell registry: domain → list of cell IDs.

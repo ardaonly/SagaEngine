@@ -10,13 +10,18 @@ namespace SagaEngine::World {
 
 static constexpr const char* kTag = "SimCell";
 
-void SimCell::AddEntity(EntityId id) noexcept
+void SimCell::AddEntity(EntityId id, Kind kind, bool emit) noexcept
 {
     if (!m_entities.insert(id).second)
         return; // already present
 
     m_metrics.entityCount = static_cast<uint32_t>(m_entities.size());
-    m_metrics.lastActivityTick = static_cast<uint64_t>(Core::Time::GetTime() * 60.0); // ~60hz tick count
+    if (kind != Kind::Other) m_kinds.emplace(id, kind);
+    if (kind == Kind::Player) ++m_metrics.playerCount;
+    if (kind == Kind::Npc) ++m_metrics.npcCount;
+    m_metrics.lastActivityTick = static_cast<uint64_t>(Core::Time::GetTime() * 60.0);
+    UpdateMetrics();
+    if (!emit) return; // ~60hz tick count
 
     SimCellEvent evt;
     evt.type      = SimCellEventType::EntitySpawned;
@@ -25,13 +30,20 @@ void SimCell::AddEntity(EntityId id) noexcept
     m_events.push_back(evt);
 }
 
-void SimCell::RemoveEntity(EntityId id) noexcept
+void SimCell::RemoveEntity(EntityId id, bool emit) noexcept
 {
     if (!m_entities.erase(id))
         return;
 
     m_metrics.entityCount = static_cast<uint32_t>(m_entities.size());
-    m_metrics.lastActivityTick = Core::Time::GetTime() * 1000.0;
+    const auto kind = KindOf(id);
+    m_kinds.erase(id);
+    if (kind == Kind::Player) --m_metrics.playerCount;
+    if (kind == Kind::Npc) --m_metrics.npcCount;
+    m_metrics.lastActivityTick = static_cast<uint64_t>(Core::Time::GetTime() * 60.0);
+    m_lowStateStartTick = m_metrics.lastActivityTick;
+    UpdateMetrics();
+    if (!emit) return;
 
     SimCellEvent evt;
     evt.type      = SimCellEventType::EntityDespawned;
@@ -70,7 +82,7 @@ void SimCell::UpdateMetrics() noexcept
 // compiled into SagaEngine.lib.
 
 std::pair<SimCellId, SimCellId>
-SimCell::ExecuteSplit(PositionQueryFn positionQuery) const noexcept
+SimCell::ExecuteSplit(PositionQueryFn positionQuery, SplitMembers* members) const noexcept
 {
     if (!positionQuery)
     {
@@ -154,11 +166,7 @@ SimCell::ExecuteSplit(PositionQueryFn positionQuery) const noexcept
              static_cast<uint32_t>(entitiesA.size()), idA.worldX, idA.worldZ,
              static_cast<uint32_t>(entitiesB.size()), idB.worldX, idB.worldZ);
 
-    // Caller (WorldNode) is responsible for creating child cells and moving entities.
-    // The partition lists are returned via the event system or direct callback.
-    // For the vertical slice, the WorldNode will query this cell's partition lists.
-    // Production: this would directly move entities via WorldNode reference.
-
+    if (members) *members = {std::move(entitiesA), std::move(entitiesB)};
     return {idA, idB};
 }
 
@@ -166,7 +174,7 @@ void SimCell::ExecuteMergeInto(SimCell& target) noexcept
 {
     // Transfer all entities from this cell to the target.
     for (EntityId eid : m_entities)
-        target.AddEntity(eid);
+        target.AddEntity(eid, KindOf(eid));
 
     // Log the merge event.
     SimCellEvent evt;
@@ -178,6 +186,7 @@ void SimCell::ExecuteMergeInto(SimCell& target) noexcept
 
     // Clear this cell.
     m_entities.clear();
+    m_kinds.clear();
     m_metrics.entityCount = 0;
     m_metrics.playerCount = 0;
     m_metrics.npcCount = 0;
@@ -203,7 +212,15 @@ void SimCell::SetState(SimCellState newState) noexcept
         return;
 
     SimCellEvent evt;
-    evt.type      = SimCellEventType::Created; // generic structural event
+    switch (newState)
+    {
+        case SimCellState::Active: evt.type = SimCellEventType::Activated; break;
+        case SimCellState::Dormant: evt.type = SimCellEventType::Dormant; break;
+        case SimCellState::Loading: m_state = newState; return;
+        case SimCellState::Splitting: evt.type = SimCellEventType::SplitInitiated; break;
+        case SimCellState::Merging: evt.type = SimCellEventType::MergeInitiated; break;
+        case SimCellState::Migrating: evt.type = SimCellEventType::MigrateStarted; break;
+    } // generic structural event
     evt.timestamp = static_cast<uint64_t>(Core::Time::GetTime() * 1'000'000.0);
     evt.data      = static_cast<uint32_t>(newState);
     m_events.push_back(evt);

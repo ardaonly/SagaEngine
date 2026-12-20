@@ -16,9 +16,9 @@ void DomainScheduler::RegisterDomain(SimDomainType type, const char* name,
 
     auto& ds = m_domains[idx];
     ds.descriptor.type            = type;
-    ds.descriptor.name            = name;
-    ds.descriptor.ticksPerSecond  = ticksPerSecond;
-    ds.interval                   = ticksPerSecond > 0 ? (60u / ticksPerSecond) : 1u;
+    ds.descriptor.name            = name ? name : "unnamed";
+    ds.descriptor.ticksPerSecond  = std::min(ticksPerSecond, m_worldHz);
+    ds.interval                   = ticksPerSecond ? m_worldHz : 0u;
     ds.accumulator                = 0;
     ds.active                     = true;
     ds.stats                      = DomainStats{};
@@ -43,7 +43,7 @@ void DomainScheduler::RegisterCell(SimCellId cellId, SimDomainType domain) noexc
     // Check if already registered.
     for (const auto& cid : m_domainCells[dIdx])
     {
-        if (cid.worldX == cellId.worldX && cid.worldZ == cellId.worldZ)
+        if (cid == cellId)
             return; // duplicate
     }
 
@@ -61,7 +61,7 @@ void DomainScheduler::UnregisterCell(SimCellId cellId, SimDomainType domain) noe
     cells.erase(
         std::remove_if(cells.begin(), cells.end(),
             [cellId](SimCellId c) {
-                return c.worldX == cellId.worldX && c.worldZ == cellId.worldZ;
+                return c == cellId;
             }),
         cells.end());
 
@@ -76,7 +76,7 @@ void DomainScheduler::UnregisterCellAll(SimCellId cellId) noexcept
         cells.erase(
             std::remove_if(cells.begin(), cells.end(),
                 [cellId](SimCellId c) {
-                    return c.worldX == cellId.worldX && c.worldZ == cellId.worldZ;
+                    return c == cellId;
                 }),
             cells.end());
         m_domains[d].descriptor.cellCount = static_cast<uint32_t>(cells.size());
@@ -94,7 +94,7 @@ void DomainScheduler::Tick(uint64_t worldTick,
         if (!ds.active || ds.interval == 0)
             continue;
 
-        ds.accumulator++;
+        ds.accumulator += ds.descriptor.ticksPerSecond;
 
         if (ds.accumulator < ds.interval)
             continue;

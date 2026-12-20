@@ -6,6 +6,13 @@
 #include "SagaEngine/Core/Log/Log.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <atomic>
+#ifdef _WIN32
+#include <io.h>
+#endif
 #include <cstring>
 
 #if defined(_WIN32)
@@ -21,19 +28,36 @@ namespace SagaEngine::World {
 
 static constexpr const char* kTag = "EventStream";
 
-// ─── Binary format constants ──────────────────────────────────────────────────
-//
-// Event file format (append-only):
-//   [Header: 42 bytes]
-//     sequence(8) | worldTick(8) | timestampUs(8) | type(2) |
-//     cellX(2) | cellZ(2) | entityId(4) | data(4) | payloadLen(4)
-//   [Payload: payloadLen bytes]
+namespace {
+constexpr uint16_t kGenerationFlag = 0x8000;
+constexpr size_t kLegacyHeader = 3 * sizeof(uint64_t) + 3 * sizeof(uint16_t) + 3 * sizeof(uint32_t);
+constexpr size_t kEventHeaderSize = kLegacyHeader + sizeof(uint16_t);
 
-static constexpr size_t kEventHeaderSize = 42;
+bool Sync(FILE* file)
+{
+    if (std::fflush(file) != 0) return false;
+#ifdef _WIN32
+    return _commit(_fileno(file)) == 0;
+#else
+    return ::fsync(fileno(file)) == 0;
+#endif
+}
+
+bool ReadFileBytes(const std::string& name, std::vector<uint8_t>& data)
+{
+    std::ifstream in(name, std::ios::binary | std::ios::ate);
+    if (!in || in.tellg() < 0) return false;
+    data.resize(static_cast<size_t>(in.tellg()));
+    in.seekg(0);
+    return in && (data.empty() || in.read(reinterpret_cast<char*>(data.data()), data.size()));
+}
+} // namespace
 
 EventStream::EventStream(const EventStreamConfig& config)
     : m_logPath(config.logPath ? config.logPath : "events.log")
     , m_snapshotPath(config.snapshotPath ? config.snapshotPath : "snapshot.bin")
+    , m_retainedEvents(config.retainedEvents)
+    , m_retainedSnapshots(config.retainedSnapshots)
     , m_flushThreshold(std::max<size_t>(1, config.flushBytes))
     , m_fsyncOnFlush(config.fsyncOnFlush)
 {
@@ -41,7 +65,7 @@ EventStream::EventStream(const EventStreamConfig& config)
 
 EventStream::~EventStream()
 {
-    Close();
+    if (!Close() && m_fileHandle) std::fclose(static_cast<FILE*>(m_fileHandle));
 }
 
 // ─── In-memory event ops ──────────────────────────────────────────────────────
@@ -154,213 +178,87 @@ std::vector<WorldEvent> EventStream::GetEventsAfter(uint64_t lastSeenSeq) const 
     std::vector<WorldEvent> out;
     out.reserve(m_events.size()); // upper bound
 
-    bool found = false;
     for (const auto& evt : m_events)
-    {
-        if (!found)
-        {
-            if (evt.sequence == lastSeenSeq)
-                found = true;
-            continue;
-        }
-        out.push_back(evt);
-    }
-
+        if (evt.sequence > lastSeenSeq) out.push_back(evt);
     return out;
 }
 
-// ─── Disk persistence ─────────────────────────────────────────────────────────
+void EventStream::ResetHistory() noexcept
+{
+    m_events.clear();
+    m_snapshots.clear();
+    m_lastSequence = 0;
+    m_goodBytes = 0;
+}
 
 bool EventStream::Open(const char* path) noexcept
 {
-    const char* effectivePath = path ? path : m_logPath.c_str();
-    if (effectivePath[0] == '\0')
-        return false;
-
-    Close();
-    std::strncpy(m_filePath, effectivePath, sizeof(m_filePath) - 1);
-    m_filePath[sizeof(m_filePath) - 1] = '\0';
-
-#if defined(_WIN32)
-    HANDLE h = CreateFileA(
-        effectivePath,
-        FILE_APPEND_DATA,
-        FILE_SHARE_READ,
-        nullptr,
-        OPEN_ALWAYS,
-        FILE_ATTRIBUTE_NORMAL,
-        nullptr);
-
-    if (h == INVALID_HANDLE_VALUE)
+    const std::string name = path ? path : m_logPath;
+    if (name.empty() || !Close()) return false;
+    FILE* f = std::fopen(name.c_str(), "ab");
+    if (!f) return false;
+    if (std::setvbuf(f, nullptr, _IONBF, 0) != 0)
     {
-        LOG_ERROR(kTag, "Failed to open event log: %s", effectivePath);
+        std::fclose(f);
         return false;
     }
-    m_fileHandle = h;
-#else
-    FILE* f = std::fopen(effectivePath, "ab");
-    if (!f)
-    {
-        LOG_ERROR(kTag, "Failed to open event log: %s", effectivePath);
-        return false;
-    }
+    m_filePath = name;
     m_fileHandle = f;
-#endif
-
-    LOG_INFO(kTag, "Event log opened: %s", effectivePath);
-    return true;
+    if (LoadFromFile()) return true;
+    // Never append beyond an incomplete record.
+    Close();
+    return false;
 }
 
-void EventStream::Close() noexcept
+bool EventStream::Close() noexcept
 {
-    FlushPending();
-
-#if defined(_WIN32)
-    if (m_fileHandle && m_fileHandle != INVALID_HANDLE_VALUE)
-    {
-        CloseHandle(static_cast<HANDLE>(m_fileHandle));
-        m_fileHandle = nullptr;
-    }
-#else
-    if (m_fileHandle)
-    {
-        std::fclose(static_cast<FILE*>(m_fileHandle));
-        m_fileHandle = nullptr;
-    }
-#endif
-
-    m_filePath[0] = '\0';
+    if (!m_fileHandle) return !m_writeError;
+    if (!FlushPending()) return false;
+    auto* file = static_cast<FILE*>(m_fileHandle);
+    m_fileHandle = nullptr;
+    m_writeError = std::fclose(file) != 0;
+    return !m_writeError;
 }
 
-void EventStream::FlushPending() noexcept
+bool EventStream::FlushPending() noexcept
 {
-    if (m_writeBuffer.empty() || !m_fileHandle)
-        return;
-
-#if defined(_WIN32)
-    HANDLE h = static_cast<HANDLE>(m_fileHandle);
-    DWORD written = 0;
-    BOOL ok = WriteFile(h, m_writeBuffer.data(),
-                        static_cast<DWORD>(m_writeBuffer.size()), &written, nullptr);
-    if (!ok || written != m_writeBuffer.size())
+    if (!m_fileHandle) return !m_writeError && m_writeBuffer.empty();
+    auto* file = static_cast<FILE*>(m_fileHandle);
+    std::clearerr(file);
+    if (!m_writeBuffer.empty())
     {
-        LOG_ERROR(kTag, "Failed to write event buffer to disk.");
-        return;
+        const auto count = std::fwrite(m_writeBuffer.data(), 1, m_writeBuffer.size(), file);
+        m_writeBuffer.erase(m_writeBuffer.begin(), m_writeBuffer.begin() + count);
+        m_needsSync = true;
     }
-
-    if (m_fsyncOnFlush) FlushFileBuffers(h);
-#else
-    FILE* f = static_cast<FILE*>(m_fileHandle);
-    size_t written = std::fwrite(m_writeBuffer.data(), 1,
-                                  m_writeBuffer.size(), f);
-    if (written != m_writeBuffer.size())
-    {
-        LOG_ERROR(kTag, "Failed to write event buffer to disk.");
-        return;
-    }
-
-    std::fflush(f);
-#if defined(_POSIX_VERSION)
-    if (m_fsyncOnFlush) fsync(fileno(f));
-#endif
-#endif
-
-    m_writeBuffer.clear();
+    m_writeError = !m_writeBuffer.empty() || std::ferror(file) ||
+        (m_needsSync && (m_fsyncOnFlush ? !Sync(file) : std::fflush(file) != 0));
+    if (!m_writeError) m_needsSync = false;
+    return !m_writeError;
 }
 
 bool EventStream::LoadFromFile() noexcept
 {
-    if (!m_filePath[0])
+    std::vector<uint8_t> bytes;
+    if (!FlushPending() || !ReadFileBytes(m_filePath.empty() ? m_logPath : m_filePath, bytes))
         return false;
 
-#if defined(_WIN32)
-    // Open for reading.
-    HANDLE h = CreateFileA(
-        m_filePath,
-        GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE, // Open keeps the append handle alive
-        nullptr,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-        nullptr);
-
-    if (h == INVALID_HANDLE_VALUE)
-        return false; // File doesn't exist yet — not an error.
-
-    LARGE_INTEGER fileSize;
-    if (!GetFileSizeEx(h, &fileSize))
+    ResetHistory();
+    while (m_goodBytes < bytes.size())
     {
-        CloseHandle(h);
-        return false;
+        const auto* start = bytes.data() + m_goodBytes;
+        auto record = DeserializeEvent(start, bytes.size() - m_goodBytes);
+        if (!record || record->sequence != m_lastSequence + 1)
+        {
+            if (m_fileHandle) Close();
+            return false;
+        }
+        uint16_t type;
+        std::memcpy(&type, start + 3 * sizeof(uint64_t), sizeof(type));
+        m_goodBytes += ((type & kGenerationFlag) ? kEventHeaderSize : kLegacyHeader) + record->payload.size();
+        m_lastSequence = record->sequence;
+        m_events.push_back(std::move(*record));
     }
-
-    if (fileSize.QuadPart == 0)
-    {
-        CloseHandle(h);
-        return true; // Empty file.
-    }
-
-    // Read entire file.
-    std::vector<uint8_t> buffer(static_cast<size_t>(fileSize.QuadPart));
-    DWORD read = 0;
-    BOOL ok = ReadFile(h, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr);
-    CloseHandle(h);
-
-    if (!ok || read == 0)
-        return false;
-#else
-    FILE* f = std::fopen(m_filePath, "rb");
-    if (!f)
-        return false;
-
-    std::fseek(f, 0, SEEK_END);
-    const long fileSize = std::ftell(f);
-    std::fseek(f, 0, SEEK_SET);
-
-    if (fileSize <= 0)
-    {
-        std::fclose(f);
-        return true;
-    }
-
-    std::vector<uint8_t> buffer(static_cast<size_t>(fileSize));
-    const size_t read = std::fread(buffer.data(), 1, buffer.size(), f);
-    std::fclose(f);
-
-    if (read == 0)
-        return false;
-#endif
-
-    // Replace the in-memory view with the persisted log. Repeated loads must
-    // not duplicate events that were already present in memory.
-    m_events.clear();
-    m_lastSequence = 0;
-
-    // Parse events from buffer.
-    size_t offset = 0;
-    while (offset + kEventHeaderSize <= buffer.size())
-    {
-        auto evtOpt = DeserializeEvent(buffer.data() + offset,
-                                        buffer.size() - offset);
-        if (!evtOpt)
-            break; // Malformed or end of data.
-
-        WorldEvent evt = std::move(*evtOpt);
-        m_events.push_back(std::move(evt));
-
-        if (m_events.back().sequence > m_lastSequence)
-            m_lastSequence = m_events.back().sequence;
-
-        // Advance past header + payload.
-        uint32_t payloadLen = 0;
-        std::memcpy(&payloadLen,
-                    buffer.data() + offset + kEventHeaderSize - sizeof(payloadLen),
-                    sizeof(payloadLen));
-        offset += kEventHeaderSize + payloadLen;
-    }
-
-    LOG_INFO(kTag, "Loaded %zu events from disk (last seq: %llu).",
-             m_events.size(), static_cast<unsigned long long>(m_lastSequence));
     return true;
 }
 
@@ -382,76 +280,49 @@ bool EventStream::SaveSnapshot(const WorldSnapshot& snap) noexcept
     std::memcpy(buffer.data() + off, &dataLen, 4);           off += 4;
     std::memcpy(buffer.data() + off, snap.stateData.data(), snap.stateData.size());
 
-    const char* snapPath = m_snapshotPath.c_str();
+    if (!FlushPending() || m_snapshotPath.empty()) return false;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto type = fs::symlink_status(m_snapshotPath, ec).type();
+    if (type != fs::file_type::not_found && type != fs::file_type::regular) return false;
 
-#if defined(_WIN32)
-    HANDLE h = CreateFileA(snapPath, GENERIC_WRITE, 0, nullptr,
-                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return false;
-    DWORD written = 0;
-    BOOL ok = WriteFile(h, buffer.data(), static_cast<DWORD>(buffer.size()), &written, nullptr);
-    if (m_fsyncOnFlush) FlushFileBuffers(h);
-    CloseHandle(h);
-    return ok && written == buffer.size();
+    static std::atomic<uint64_t> next{0};
+#ifdef _WIN32
+    const auto pid = GetCurrentProcessId();
 #else
-    FILE* f = std::fopen(snapPath, "wb");
-    if (!f)
+    const auto pid = getpid();
+#endif
+    const auto tmp = m_snapshotPath + ".tmp-" + std::to_string(pid) + "-" + std::to_string(next++);
+    FILE* f = std::fopen(tmp.c_str(), "wbx");
+    if (!f) return false;
+    bool ok = std::fwrite(buffer.data(), 1, buffer.size(), f) == buffer.size() && Sync(f);
+    if (std::fclose(f) != 0) ok = false;
+#ifdef _WIN32
+    if (ok) ok = MoveFileExA(tmp.c_str(), m_snapshotPath.c_str(),
+                              MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    if (ok) ok = std::rename(tmp.c_str(), m_snapshotPath.c_str()) == 0;
+#endif
+    if (!ok)
+    {
+        std::remove(tmp.c_str());
         return false;
-    size_t written = std::fwrite(buffer.data(), 1, buffer.size(), f);
-    std::fflush(f);
-#if defined(_POSIX_VERSION)
-    if (m_fsyncOnFlush) fsync(fileno(f));
-#endif
-    std::fclose(f);
-    return written == buffer.size();
-#endif
+    }
+    if (m_retainedSnapshots && m_snapshots.size() > m_retainedSnapshots)
+        m_snapshots.erase(m_snapshots.begin(), m_snapshots.end() - m_retainedSnapshots);
+    if (m_fileHandle && m_retainedEvents && m_events.size() > m_retainedEvents)
+    {
+        auto end = m_events.end() - m_retainedEvents;
+        m_events.erase(m_events.begin(), std::find_if(m_events.begin(), end,
+            [&](const auto& e) { return e.sequence > snap.baseSequence; }));
+    }
+    return true;
 }
 
 std::optional<WorldSnapshot> EventStream::LoadLatestSnapshot() const noexcept
 {
-    const char* snapPath = m_snapshotPath.c_str();
-
-#if defined(_WIN32)
-    HANDLE h = CreateFileA(snapPath, GENERIC_READ, FILE_SHARE_READ, nullptr,
-                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return std::nullopt;
-
-    LARGE_INTEGER fileSize;
-    if (!GetFileSizeEx(h, &fileSize) || fileSize.QuadPart < 28)
-    {
-        CloseHandle(h);
-        return std::nullopt;
-    }
-
-    std::vector<uint8_t> buffer(static_cast<size_t>(fileSize.QuadPart));
-    DWORD read = 0;
-    BOOL ok = ReadFile(h, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr);
-    CloseHandle(h);
-    if (!ok || read < 28)
-        return std::nullopt;
-#else
-    FILE* f = std::fopen(snapPath, "rb");
-    if (!f)
-        return std::nullopt;
-
-    std::fseek(f, 0, SEEK_END);
-    const long fileSize = std::ftell(f);
-    std::fseek(f, 0, SEEK_SET);
-
-    if (fileSize < 28)
-    {
-        std::fclose(f);
-        return std::nullopt;
-    }
-
-    std::vector<uint8_t> buffer(static_cast<size_t>(fileSize));
-    const size_t rd = std::fread(buffer.data(), 1, buffer.size(), f);
-    std::fclose(f);
-    if (rd < 28)
-        return std::nullopt;
-#endif
+    std::vector<uint8_t> buffer;
+    if (!ReadFileBytes(m_snapshotPath, buffer) || buffer.size() < 28) return std::nullopt;
 
     WorldSnapshot snap;
     size_t off = 0;
@@ -461,7 +332,7 @@ std::optional<WorldSnapshot> EventStream::LoadLatestSnapshot() const noexcept
     uint32_t dataLen = 0;
     std::memcpy(&dataLen, buffer.data() + off, 4);           off += 4;
 
-    if (off + dataLen > buffer.size())
+    if (dataLen == 0 || dataLen != buffer.size() - off)
         return std::nullopt;
 
     snap.stateData.assign(buffer.data() + off, buffer.data() + off + dataLen);
@@ -479,7 +350,7 @@ std::vector<uint8_t> EventStream::SerializeEvent(const WorldEvent& evt) const no
     std::memcpy(out.data() + off, &evt.worldTick, 8);   off += 8;
     std::memcpy(out.data() + off, &evt.timestampUs, 8); off += 8;
 
-    uint16_t typeVal = static_cast<uint16_t>(evt.type);
+    uint16_t typeVal = static_cast<uint16_t>(evt.type) | kGenerationFlag;
     std::memcpy(out.data() + off, &typeVal, 2);         off += 2;
 
     int16_t cx = evt.cellId.worldX;
@@ -493,6 +364,7 @@ std::vector<uint8_t> EventStream::SerializeEvent(const WorldEvent& evt) const no
     uint32_t payloadLen = static_cast<uint32_t>(evt.payload.size());
     std::memcpy(out.data() + off, &payloadLen, 4);      off += 4;
 
+    std::memcpy(out.data() + off, &evt.cellId.gen, 2); off += 2;
     if (!evt.payload.empty())
     {
         std::memcpy(out.data() + off, evt.payload.data(), evt.payload.size());
@@ -504,7 +376,7 @@ std::vector<uint8_t> EventStream::SerializeEvent(const WorldEvent& evt) const no
 std::optional<WorldEvent> EventStream::DeserializeEvent(
     const uint8_t* data, size_t size) noexcept
 {
-    if (size < kEventHeaderSize)
+    if (size < kLegacyHeader)
         return std::nullopt;
 
     WorldEvent evt;
@@ -516,7 +388,7 @@ std::optional<WorldEvent> EventStream::DeserializeEvent(
 
     uint16_t typeVal = 0;
     std::memcpy(&typeVal, data + off, 2); off += 2;
-    evt.type = static_cast<WorldEventType>(typeVal);
+    evt.type = static_cast<WorldEventType>(typeVal & ~kGenerationFlag);
 
     int16_t cx = 0, cz = 0;
     std::memcpy(&cx, data + off, 2); off += 2;
@@ -531,7 +403,13 @@ std::optional<WorldEvent> EventStream::DeserializeEvent(
     uint32_t payloadLen = 0;
     std::memcpy(&payloadLen, data + off, 4); off += 4;
 
-    if (size < off + payloadLen)
+    if (typeVal & kGenerationFlag)
+    {
+        if (size < kEventHeaderSize) return std::nullopt;
+        std::memcpy(&evt.cellId.gen, data + off, 2);
+        off += 2;
+    }
+    if (payloadLen > size - off)
         return std::nullopt; // Incomplete payload.
 
     if (payloadLen > 0)

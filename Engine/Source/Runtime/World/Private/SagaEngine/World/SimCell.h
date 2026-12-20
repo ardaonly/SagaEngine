@@ -171,7 +171,9 @@ enum class SimCellEventType : uint8_t
     MergeInitiated, ///< Cell density dropped below threshold.
     MergeCompleted, ///< Absorbed by neighbour.
     MigrateStarted, ///< Cell data sent to target node.
-    MigrateComplete,///< Ownership transferred; source dormant.
+    MigrateComplete,
+    Activated,
+    Dormant,///< Ownership transferred; source dormant.
 };
 
 struct SimCellEvent
@@ -244,10 +246,17 @@ public:
     // ─── Entity management ────────────────────────────────────────────────────
 
     /// Add an entity to this cell.  The entity must not already be in a cell.
-    void AddEntity(EntityId id) noexcept;
+    enum class Kind { Other, Player, Npc };
+    using SplitMembers = std::pair<std::vector<EntityId>, std::vector<EntityId>>;
+    [[nodiscard]] Kind KindOf(EntityId id) const noexcept
+    {
+        const auto it = m_kinds.find(id);
+        return it == m_kinds.end() ? Kind::Other : it->second;
+    }
+    void AddEntity(EntityId id, Kind kind = Kind::Other, bool emit = true) noexcept;
 
     /// Remove an entity from this cell.  No-op if not present.
-    void RemoveEntity(EntityId id) noexcept;
+    void RemoveEntity(EntityId id, bool emit = true) noexcept;
 
     /// Return true if the entity is in this cell.
     [[nodiscard]] bool HasEntity(EntityId id) const noexcept;
@@ -290,7 +299,7 @@ public:
     ///                       Returns false if the entity has no Transform.
     using PositionQueryFn = std::function<bool(EntityId, Vec3& outPosition)>;
     [[nodiscard]] std::pair<SimCellId, SimCellId>
-        ExecuteSplit(PositionQueryFn positionQuery) const noexcept;
+        ExecuteSplit(PositionQueryFn positionQuery, SplitMembers* members = nullptr) const noexcept;
 
     /// Execute a merge: transfer all entities from this cell into the
     /// target cell.  The source cell is left empty and Dormant.
@@ -316,6 +325,7 @@ private:
     SimCellState        m_state   = SimCellState::Dormant;
     SimDomainMask       m_domains = 0;
 
+    std::unordered_map<EntityId, Kind> m_kinds;
     std::unordered_set<EntityId> m_entities;
 
     SimCellMetrics     m_metrics{};

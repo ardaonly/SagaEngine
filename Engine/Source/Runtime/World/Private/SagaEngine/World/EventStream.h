@@ -62,6 +62,7 @@ enum class WorldEventType : uint16_t
     EntityMoved       = 0x0012,
 
     // Domain simulation
+    DomainTick        = 0x001F,
     CombatTick        = 0x0020,
     MovementTick      = 0x0021,
     EconomyTick       = 0x0022,
@@ -89,6 +90,7 @@ enum class WorldEventType : uint16_t
         case WorldEventType::EntitySpawned:     return "EntitySpawned";
         case WorldEventType::EntityDespawned:   return "EntityDespawned";
         case WorldEventType::EntityMoved:       return "EntityMoved";
+        case WorldEventType::DomainTick:        return "DomainTick";
         case WorldEventType::CombatTick:        return "CombatTick";
         case WorldEventType::MovementTick:      return "MovementTick";
         case WorldEventType::EconomyTick:       return "EconomyTick";
@@ -140,7 +142,10 @@ struct EventStreamConfig
     const char* logPath      = "events.log";    ///< Append-only event log file.
     const char* snapshotPath = "snapshot.bin"; ///< Latest snapshot file.
     bool        fsyncOnFlush = true;             ///< Durability vs performance trade-off.
-    size_t      flushBytes   = 64 * 1024;        ///< Flush when buffer exceeds this.
+    size_t      flushBytes   = 64 * 1024;
+    // Zero retains complete replay history. Limits apply after a durable checkpoint.
+    size_t retainedEvents = 0;
+    size_t retainedSnapshots = 0;        ///< Flush when buffer exceeds this.
 };
 
 // ─── Event stream ───────────────────────────────────────────────────────────────
@@ -210,21 +215,25 @@ public:
     /// not exist.  Returns false on I/O error.
     ///
     /// The file format is append-only binary:
-    ///   [Event header: 32 bytes] [payload: variable]
+    ///   [Legacy header: 42 bytes, V2: 44 bytes] [payload: variable]
     ///   header = sequence(8) | worldTick(8) | timestampUs(8) | type(2) |
     ///            cellX(2) | cellZ(2) | entityId(4) | data(4) | payloadLen(4)
+    /// V2 sets bit 15 of type and appends generation(2) to the header.
     bool Open(const char* path = nullptr) noexcept;
 
     /// Close the file and flush any pending writes.
-    void Close() noexcept;
+    bool Close() noexcept;
 
     /// Flush the in-memory event buffer to disk.  Called periodically by
     /// the WorldNode (typically every tick).  Uses fsync for durability.
-    void FlushPending() noexcept;
+    bool FlushPending() noexcept;
 
     /// Load all events from disk into memory.  Called during WorldNode
     /// startup to reconstruct state from the event log.
     bool LoadFromFile() noexcept;
+    [[nodiscard]] size_t ValidLogBytes() const noexcept { return m_goodBytes; }
+    [[nodiscard]] bool HasWriteError() const noexcept { return m_writeError; }
+    void ResetHistory() noexcept;
 
     /// Save the latest snapshot to disk.
     bool SaveSnapshot(const WorldSnapshot& snap) noexcept;
@@ -251,9 +260,13 @@ private:
     // Disk persistence.
     void*                     m_fileHandle = nullptr; ///< Opaque FILE* (platform-specific).
     std::vector<uint8_t>      m_writeBuffer;          ///< Buffered events before flush.
-    char                      m_filePath[512] = {};    ///< Copy of the open path.
+    std::string               m_filePath;
+    size_t m_goodBytes = 0;
+    bool m_needsSync = false;
+    bool m_writeError = false;    ///< Copy of the open path.
     std::string               m_logPath;
     std::string               m_snapshotPath;
+    size_t m_retainedEvents = 0, m_retainedSnapshots = 0;
     size_t                    m_flushThreshold = 64 * 1024;
     bool                      m_fsyncOnFlush = true;
 };

@@ -146,6 +146,8 @@ public:
     // ─── World tick ────────────────────────────────────────────────────────────
 
     /// Execute one world tick.  Called at worldTickHz (default 60hz).
+    // Submit input and advance gameplay externally before Tick. This node
+    // dispatches due domains, replicates and flushes queued world events.
     void Tick() noexcept;
 
     // ─── Cell management ──────────────────────────────────────────────────────
@@ -161,7 +163,7 @@ public:
     void RemoveCell(SimCellId id) noexcept;
 
     /// Return all active cells.
-    [[nodiscard]] const std::unordered_map<uint32_t, SimCell>& Cells() const noexcept
+    [[nodiscard]] const std::unordered_map<uint64_t, SimCell>& Cells() const noexcept
     {
         return m_cells;
     }
@@ -232,7 +234,7 @@ public:
     [[nodiscard]] DomainScheduler&        Scheduler() noexcept { return m_scheduler; }
     [[nodiscard]] EventStream&            Events()  noexcept { return m_eventStream; }
     [[nodiscard]] RelevanceGraph&         Relevance() noexcept { return m_relevanceGraph; }
-    [[nodiscard]] WorldState&             WorldStateRef() noexcept { return m_world; }
+    [[nodiscard]] WorldState&             WorldStateRef() noexcept { return *m_world; }
 
     [[nodiscard]] uint64_t WorldTick() const noexcept { return m_worldTick; }
 
@@ -259,17 +261,19 @@ private:
 
     // ─── Cell coord packing ────────────────────────────────────────────────────
 
-    [[nodiscard]] static uint32_t PackCellCoord(SimCellId id) noexcept
+    [[nodiscard]] static uint64_t PackCellCoord(SimCellId id) noexcept
     {
-        return (static_cast<uint32_t>(static_cast<uint16_t>(id.worldX)) << 16) |
+        return (static_cast<uint64_t>(id.gen) << 32) |
+               (static_cast<uint32_t>(static_cast<uint16_t>(id.worldX)) << 16) |
                static_cast<uint32_t>(static_cast<uint16_t>(id.worldZ));
     }
 
-    [[nodiscard]] static SimCellId UnpackCellCoord(uint32_t packed) noexcept
+    [[nodiscard]] static SimCellId UnpackCellCoord(uint64_t packed) noexcept
     {
         SimCellId id;
         id.worldX = static_cast<int16_t>(static_cast<uint16_t>(packed >> 16));
         id.worldZ = static_cast<int16_t>(static_cast<uint16_t>(packed & 0xFFFF));
+        id.gen = static_cast<uint16_t>(packed >> 32);
         return id;
     }
 
@@ -283,10 +287,10 @@ private:
     uint64_t         m_worldTick = 0;
 
     // Cells: packed coord → SimCell
-    std::unordered_map<uint32_t, SimCell> m_cells;
+    std::unordered_map<uint64_t, SimCell> m_cells;
 
     // Entity → packed cell coord (for fast lookup).
-    std::unordered_map<EntityId, uint32_t> m_entityCells;
+    std::unordered_map<EntityId, uint64_t> m_entityCells;
 
     // Entity dirty tracking: entityId → dirty state
     std::unordered_map<EntityId, EntityDirtyState> m_entityDirtyStates;
@@ -296,7 +300,7 @@ private:
     uint64_t                                    m_nextSessionId = 1;
 
     // World state (ECS).
-    WorldState m_world;
+    std::unique_ptr<WorldState> m_world = std::make_unique<WorldState>();
 
     // Subsystems.
     DomainScheduler   m_scheduler;

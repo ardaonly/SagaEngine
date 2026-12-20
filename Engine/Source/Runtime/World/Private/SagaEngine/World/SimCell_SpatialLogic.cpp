@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include "SagaEngine/Core/Time/Time.h"
 
 namespace SagaEngine::World {
 
@@ -56,8 +57,7 @@ struct SimCellPartitionConfig
 /// @return true if cell should split, false otherwise.
 bool SimCell::ShouldSplit() const noexcept
 {
-    static constexpr SimCellPartitionConfig kDefaultConfig{};
-    const auto& config = kDefaultConfig;
+    const auto& config = m_thresholds;
     const auto& metrics = Metrics();
 
     // Primary trigger: too many total entities.
@@ -100,15 +100,16 @@ bool SimCell::ShouldSplit() const noexcept
 /// @return true if cells should merge, false otherwise.
 bool SimCell::ShouldMerge() const noexcept
 {
-    static constexpr SimCellPartitionConfig kDefaultConfig{};
-    const auto& config = kDefaultConfig;
+    const auto& config = m_thresholds;
 
     // State check: only merge stable cells, not mid-transition.
     if (m_state != SimCellState::Active && m_state != SimCellState::Dormant)
         return false;
 
     // Hysteresis: don't merge immediately after a split.
-    const uint64_t currentTick = m_metrics.lastActivityTick;
+    if (m_metrics.entityCount >= config.minEntities) return false;
+    const auto currentTick = static_cast<uint64_t>(Core::Time::GetTime() * 60.0);
+    if (currentTick < m_lowStateStartTick) return false;
     if (currentTick - m_lowStateStartTick < config.mergeGraceTicks)
         return false;
 

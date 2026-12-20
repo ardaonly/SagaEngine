@@ -60,6 +60,7 @@ TEST(EventStreamTests, UsesConfiguredPathsAndRoundTripsEventsAndSnapshot)
         WorldEvent event;
         event.type = WorldEventType::EntitySpawned;
         event.entityId = 17;
+        event.cellId.gen = 7;
         event.payload = {4, 5, 6};
         writer.Append(std::move(event));
         writer.Close();
@@ -78,6 +79,8 @@ TEST(EventStreamTests, UsesConfiguredPathsAndRoundTripsEventsAndSnapshot)
     ASSERT_EQ(reader.EventCount(), 1u);
     ASSERT_NE(reader.GetEvent(1), nullptr);
     EXPECT_EQ(reader.GetEvent(1)->entityId, 17u);
+    EXPECT_EQ(reader.GetEvent(1)->cellId.gen, 7);
+    EXPECT_EQ(reader.GetEventsAfter(0).size(), 1u);
     EXPECT_EQ(reader.GetEvent(1)->payload, (std::vector<uint8_t>{4, 5, 6}));
 
     const auto restored = reader.LoadLatestSnapshot();
