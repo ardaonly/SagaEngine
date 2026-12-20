@@ -57,6 +57,13 @@ class WorkflowContractTests(unittest.TestCase):
         rules = {finding.rule for finding in checker.check_workflow("fixture.yml", text)}
         self.assertEqual(rules, {"concurrency", "timeout"})
 
+    def test_a_job_that_calls_a_local_workflow_needs_no_timeout(self) -> None:
+        call = workflow() + "  call:\n    uses: ./.github/workflows/other.yml\n"
+        self.assertEqual(checker.check_workflow("fixture.yml", call), [])
+        remote = workflow() + f"  call:\n    uses: a/b/.github/workflows/other.yml@{PIN}\n"
+        rules = {finding.rule for finding in checker.check_workflow("fixture.yml", remote)}
+        self.assertEqual(rules, {"timeout"})
+
     def test_rejects_hidden_failures(self) -> None:
         findings = checker.check_workflow(
             "fixture.yml", workflow("      - run: false\n        continue-on-error: ON # hidden\n")

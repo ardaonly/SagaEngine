@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Uses a finished Windows package the way someone who just downloaded Saga
+# does, on runners that did not build it. Product calls this after every build
+# of main and Release before it publishes, so a package that fails here is
+# never the newest download and never a release.
+#
+# The runners do have Visual Studio and .NET, so every program is started with
+# an environment in which neither can be found, and the libraries it needs are
+# checked by name (Tools/Developer/CI/windows_package_test.py).
+name: Windows package tests
+
+on:
+  workflow_call:
+    inputs:
+      zip-artifact:
+        description: Artifact with the package zip
+        type: string
+        required: true
+      installer-artifact:
+        description: Artifact with SagaSetup-*.exe
+        type: string
+        required: true
+      tools-artifact:
+        description: Artifact with SagaStandaloneBuild.exe
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-package-tests-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  start:
+    name: Windows package on a clean machine
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.zip-artifact }}
+          path: package
+
+      - name: Start Saga and SagaRuntime
+        run: python Tools/Developer/CI/windows_package_test.py start --package package
+
+      # How big the download is and how long the programs take to start,
+      # against the last build of main. Growth past 5% is a warning on the
+      # run page, never red: a bigger package can be the right change.
+      - name: Measure the package
+        shell: pwsh
+        run: |
+          $zip = (Get-ChildItem package\*.zip).FullName
+          $tree = Join-Path $env:RUNNER_TEMP 'measured'
+          Expand-Archive $zip $tree
+          python Tools/Developer/CI/package_metrics.py $zip --tree (Get-ChildItem $tree -Directory).FullName --out package-metrics/now.json
+
+      - name: Restore the last package numbers
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: package-baseline
+          key: package-baseline-windows-${{ github.run_id }}
+          restore-keys: package-baseline-windows-
+
+      - name: Compare with the last build
+        shell: bash
+        run: |
+          python Tools/Developer/CI/perf_history.py package-metrics/now.json \
+            --baseline package-baseline/package.json --threshold 0.05 \
+            --title "Windows package size and start time" --unit "MiB or ms" --worse bigger --github
+          mkdir -p package-baseline
+          cp package-metrics/now.json package-baseline/package.json
+
+      - name: Save this build's numbers
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: package-baseline
+          key: package-baseline-windows-${{ github.run_id }}
+
+  installer:
+    name: Windows installer
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Download the installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.installer-artifact }}
+          path: package
+
+      - name: Install, start and uninstall Saga
+        run: python Tools/Developer/CI/windows_package_test.py installer --package package
+
+  first-game:
+    name: Windows first game
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.zip-artifact }}
+          path: package
+
+      - name: Download the exporter
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.tools-artifact }}
+          path: package-tools
+
+      - name: Export the sample and play it
+        run: python Tools/Developer/CI/windows_package_test.py game --package package --exporter package-tools/SagaStandaloneBuild.exe

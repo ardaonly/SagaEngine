@@ -13,6 +13,8 @@ import re
 ACTION_RE = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)", re.MULTILINE)
 PINNED_ACTION_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 JOB_RE = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$", re.MULTILINE)
+LOCAL_WORKFLOW_CALL_RE = re.compile(
+    r"^    uses:\s*\./\.github/workflows/[A-Za-z0-9_-]+\.yml\s*$", re.MULTILINE)
 JOB_NAME_RE = re.compile(r"^    name:\s*([^#\n]+?)\s*$", re.MULTILINE)
 CONTINUE_ON_ERROR_RE = re.compile(
     r"^\s*continue-on-error\s*:\s*(?:true|yes|on)\s*(?:#.*)?$",
@@ -148,6 +150,10 @@ def check_workflow(path: str, text: str) -> list[Finding]:
     if not jobs:
         findings.append(Finding(path, "jobs", "workflow has no parseable jobs"))
     for name, body in jobs.items():
+        # GitHub accepts no timeout on a job that only calls another workflow;
+        # the jobs of that workflow are checked in their own file.
+        if LOCAL_WORKFLOW_CALL_RE.search(body):
+            continue
         if "\n    timeout-minutes:" not in body:
             findings.append(Finding(path, "timeout", f"job {name} has no timeout"))
 
