@@ -49,15 +49,16 @@ TEST(CMakeTargetBoundaryTests, VerifiedStylesheetIsRuntimeRenderAuthority)
 {
     const auto root = std::filesystem::path(SAGA_SOURCE_ROOT);
     const auto rml = ReadText(root / "Samples/StarterArena/Content/UI/HUD/interaction-prompt.rml"),
-        packager = ReadText(root / "Tools/SagaPackager/src/UiContentCompiler.cs");
+        packager = ReadText(root / "Tools/SagaPackager/src/UiContentCompiler.cs"),
+        templates = ReadText(root / "Tools/SagaPackager/src/UiTemplates.cs");
     const auto session = ReadText(root / "Engine/Source/Programs/SagaRuntime/"
         "Private/RuntimeUiSession.cpp"), backend = ReadText(root / "Engine/Source/Runtime/UI/"
         "Private/Backends/RmlUi/RmlUiUiBackend.cpp");
     EXPECT_NE(rml.find("<link type=\"text/rcss\" "
         "href=\"interaction-prompt.rcss\"/>"), std::string::npos);
     EXPECT_EQ(rml.find("<style>"), std::string::npos);
-    EXPECT_NE(packager.find("InlineStyleForbidden"), std::string::npos);
-    EXPECT_NE(packager.find("StylesheetUnreferenced"), std::string::npos);
+    EXPECT_NE(templates.find("InlineStyleForbidden"), std::string::npos);
+    EXPECT_NE(templates.find("StylesheetUnreferenced"), std::string::npos);
     EXPECT_NE(packager.find("/resources/{resource.ProjectRelativePath}"), std::string::npos);
     EXPECT_NE(session.find("ui.stylesheets"), std::string::npos);
     EXPECT_NE(session.find("verifiedResourcePaths"), std::string::npos);

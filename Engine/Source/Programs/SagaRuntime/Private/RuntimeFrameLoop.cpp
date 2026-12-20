@@ -143,21 +143,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         return {false, 1, RuntimeHostDiagnostics::PlayEnvelopeRequired,
             "SagaRuntime requires --play-envelope for canonical project Play."};
 
-    auto [envelope, diagnostics] = RuntimeLaunchSession::ReadEnvelope(playEnvelope);
-    // Several player windows share one envelope; each keeps its own result,
-    // startup record and log so they do not overwrite the server's.
-    if (!netOptions.outputTag.empty())
-    {
-        const auto tagged = [&](const std::filesystem::path& path) -> std::filesystem::path
-        {
-            if (path.empty()) return path;
-            return path.parent_path() /
-                (path.stem().string() + "." + netOptions.outputTag + path.extension().string());
-        };
-        envelope.resultPath = tagged(envelope.resultPath);
-        envelope.startupReadyPath = tagged(envelope.startupReadyPath);
-        envelope.logPath = tagged(envelope.logPath);
-    }
+    auto [envelope, diagnostics] = RuntimeLaunchSession::ReadEnvelope(playEnvelope, netOptions.outputTag);
     RuntimeGameplayResultContext result{};
     result.resultPath = envelope.resultPath;
     result.logPath = envelope.logPath;

@@ -60,7 +60,8 @@ bool RuntimeLaunchSession::WriteJson(const std::filesystem::path& path, const Js
     return !error;
 }
 
-RuntimeLaunchReadResult RuntimeLaunchSession::ReadEnvelope(const std::filesystem::path& path)
+RuntimeLaunchReadResult RuntimeLaunchSession::ReadEnvelope(
+    const std::filesystem::path& path, const std::string& outputTag)
 {
     RuntimeLaunchReadResult result;
     Json root;
@@ -114,6 +115,11 @@ RuntimeLaunchReadResult RuntimeLaunchSession::ReadEnvelope(const std::filesystem
     auto validation = Play::ValidateLocalEnvelope(envelope,
         {buildRoot, buildRoot.parent_path(), envelope.runtimeExecutable.parent_path()});
     result.diagnostics.insert(result.diagnostics.end(), validation.begin(), validation.end());
+    if (!outputTag.empty())
+        for (auto* output : {&envelope.resultPath, &envelope.startupReadyPath, &envelope.logPath})
+            if (!output->empty())
+                output->replace_filename(output->stem().string() + "." + outputTag +
+                                         output->extension().string());
     return result;
 }
 
