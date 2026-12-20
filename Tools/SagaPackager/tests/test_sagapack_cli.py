@@ -1154,6 +1154,43 @@ def test_builtin_primitives_need_no_project_asset() -> None:
             item["code"] for item in load(refused / "compile-result.json")["diagnostics"]]
 
 
+def test_two_dimensional_scene_uses_an_orthographic_camera() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = root / "EmptyProject"
+        shutil.copytree(REPO_ROOT / "Samples" / "EmptyProject", project, ignore=shutil.ignore_patterns("Build"))
+        manifest = project / "EmptyProject.sagaproj"
+        scene_path = project / "Scenes" / "Main.sagascene"
+        original_scene = load(scene_path)
+
+        def scene_codes(dimension: object, camera: dict) -> list[str]:
+            scene = json.loads(json.dumps(original_scene))
+            if dimension is not None:
+                scene["dimension"] = dimension
+            for entity in scene["entities"]:
+                entity["components"] = [
+                    {"type": "Camera", "primary": True, "nearClip": 0.1, "farClip": 100, **camera}
+                    if component["type"] == "Camera" else component
+                    for component in entity["components"]]
+            write_json(scene_path, scene)
+            output = root / ("scenes-" + str(len(list(root.iterdir()))))
+            run_cli("compile-scenes", "--project", str(manifest), "--out", str(output))
+            return [item["code"] for item in load(output / "compile-result.json")["diagnostics"]]
+
+        orthographic = {"projection": "Orthographic", "orthographicSize": 5}
+        perspective = {"projection": "Perspective", "verticalFovDegrees": 60}
+        rejected = {"Scene.Component.CameraInvalid", "Scene.Source.DimensionInvalid",
+                    "Content.Schema.UnknownField", "Content.Schema.FiniteNumberRequired"}
+        assert not rejected & set(scene_codes("2D", orthographic))
+        assert not rejected & set(scene_codes("3D", perspective))
+        assert not rejected & set(scene_codes(None, perspective))
+        assert "Scene.Source.DimensionInvalid" in scene_codes("2.5D", orthographic)
+        assert "Scene.Component.CameraInvalid" in scene_codes("2D", {**orthographic, "orthographicSize": 0})
+        # Each projection takes only its own setting.
+        assert "Content.Schema.UnknownField" in scene_codes("2D", {**orthographic, "verticalFovDegrees": 60})
+        assert "Content.Schema.UnknownField" in scene_codes("3D", {**perspective, "orthographicSize": 5})
+
+
 def test_material_surface_values_are_optional_and_range_checked() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1203,6 +1240,7 @@ def run_all() -> None:
         test_duplicate_package_artifact_identity_is_rejected,
         test_starter_content_is_deterministic_across_clean_roots,
         test_builtin_primitives_need_no_project_asset,
+        test_two_dimensional_scene_uses_an_orthographic_camera,
         test_material_surface_values_are_optional_and_range_checked,
         *VISIBLE_SLICE_TESTS,
         test_invalid_scene_does_not_replace_current_manifest,

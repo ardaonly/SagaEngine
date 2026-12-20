@@ -36,7 +36,8 @@ namespace
     return {entity.entityId, entity.name, entity.meshRenderer,
             entity.scriptBehaviors, entity.actionBindings, entity.triggerParticipant,
             entity.triggerVolume, entity.eventBindings, entity.rigidBody, entity.collider,
-            entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip};
+            entity.primaryCamera, entity.verticalFovDegrees, entity.nearClip, entity.farClip,
+            entity.orthographicSize};
 }
 } // namespace
 

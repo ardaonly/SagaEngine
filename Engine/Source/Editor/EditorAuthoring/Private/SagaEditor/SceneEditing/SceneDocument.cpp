@@ -112,12 +112,16 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
     const auto schemaVersion = root.is_object()
         ? root.value("schemaVersion", -1)
         : -1;
-    if (!root.is_object() || !ContainsOnly(root, {"schemaVersion", "sceneId", "entities"}) ||
+    if (!root.is_object() || !ContainsOnly(root, {"schemaVersion", "sceneId", "dimension", "entities"}) ||
         (schemaVersion != 1 && schemaVersion != 2) ||
         !root.contains("sceneId") || !root["sceneId"].is_string() ||
         root["sceneId"].get<std::string>().empty() ||
         !root.contains("entities") || !root["entities"].is_array())
         return {{"Scene.SchemaInvalid", "The scene file is not in a format this version of Saga can open."}};
+    if (root.contains("dimension") &&
+        (!root["dimension"].is_string() ||
+         (root["dimension"] != "2D" && root["dimension"] != "3D")))
+        return {{"Scene.DimensionInvalid", "The scene says it is neither 2D nor 3D."}};
 
     std::set<std::string> ids;
     std::set<std::string> attachmentIds;
@@ -159,19 +163,26 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
             }
             else if (type == "Camera")
             {
-                if (!ContainsOnly(component, {"type", "projection", "primary", "verticalFovDegrees", "nearClip", "farClip"}) ||
-                    component.value("projection", std::string{}) != "Perspective" ||
+                // A perspective camera has a field of view; an orthographic
+                // (2D) camera has a size, half the height it shows.
+                const bool orthographic = component.value("projection", std::string{}) == "Orthographic";
+                const std::string spread = orthographic ? "orthographicSize" : "verticalFovDegrees";
+                const std::string message = orthographic
+                    ? "Camera settings are out of range. Size must be above 0, and far must be beyond near."
+                    : "Camera settings are out of range. Field of view must be between 0 and 180, and far must be beyond near.";
+                if (!ContainsOnly(component, {"type", "projection", "primary", spread, "nearClip", "farClip"}) ||
+                    (!orthographic && component.value("projection", std::string{}) != "Perspective") ||
                     !component.contains("primary") || !component["primary"].is_boolean() ||
-                    !component.contains("verticalFovDegrees") || !component["verticalFovDegrees"].is_number() ||
+                    !component.contains(spread) || !component[spread].is_number() ||
                     !component.contains("nearClip") || !component["nearClip"].is_number() ||
                     !component.contains("farClip") || !component["farClip"].is_number())
-                    return {{"Scene.CameraInvalid", ObjectLabel(entity) + "Camera settings are out of range. Field of view must be between 0 and 180, and far must be beyond near."}};
-                const auto fov = component["verticalFovDegrees"].get<double>();
+                    return {{"Scene.CameraInvalid", ObjectLabel(entity) + message}};
+                const auto value = component[spread].get<double>();
                 const auto nearClip = component["nearClip"].get<double>();
                 const auto farClip = component["farClip"].get<double>();
-                if (!std::isfinite(fov) || !std::isfinite(nearClip) || !std::isfinite(farClip) ||
-                    fov <= 0 || fov >= 180 || nearClip <= 0 || farClip <= nearClip)
-                    return {{"Scene.CameraInvalid", ObjectLabel(entity) + "Camera settings are out of range. Field of view must be between 0 and 180, and far must be beyond near."}};
+                if (!std::isfinite(value) || !std::isfinite(nearClip) || !std::isfinite(farClip) ||
+                    value <= 0 || (!orthographic && value >= 180) || nearClip <= 0 || farClip <= nearClip)
+                    return {{"Scene.CameraInvalid", ObjectLabel(entity) + message}};
             }
             else if (type == "DirectionalLight")
             {
@@ -492,6 +503,58 @@ SceneDocument::~SceneDocument() = default;
 const DocumentSnapshot& SceneDocument::Snapshot() const noexcept { return impl_->text.Snapshot(); }
 const std::vector<DocumentDiagnostic>& SceneDocument::Diagnostics() const noexcept { return impl_->text.Diagnostics(); }
 const std::string& SceneDocument::SceneId() const noexcept { return impl_->sceneId; }
+
+SceneDimension SceneDocument::Dimension() const noexcept
+{
+    return impl_->root.is_object() && impl_->root.value("dimension", std::string{}) == "2D"
+        ? SceneDimension::TwoD : SceneDimension::ThreeD;
+}
+
+bool SceneDocument::SetDimension(SceneDimension dimension)
+{
+    if (!impl_->root.is_object() || dimension == Dimension()) return false;
+    auto next = impl_->root;
+    const bool twoD = dimension == SceneDimension::TwoD;
+    // A 3D scene stays without the field, so files made before 2D existed
+    // read the same.
+    if (twoD) next["dimension"] = "2D";
+    else next.erase("dimension");
+    for (auto& entity : next["entities"])
+    {
+        Json* camera = nullptr;
+        Json* transform = nullptr;
+        for (auto& component : entity["components"])
+        {
+            const auto type = component.value("type", std::string{});
+            if (type == "Camera") camera = &component;
+            else if (type == "Transform") transform = &component;
+        }
+        if (!camera) continue;
+        if (twoD && camera->value("projection", std::string{}) != "Orthographic")
+        {
+            camera->erase("verticalFovDegrees");
+            (*camera)["projection"] = "Orthographic";
+            (*camera)["orthographicSize"] = 5.0;
+            // Looking down -Z at the X/Y plane, from in front of it.
+            if (transform)
+            {
+                (*transform)["rotation"] = Json::array({0.0, 0.0, 0.0, 1.0});
+                auto& position = (*transform)["position"];
+                if (position.is_array() && position.size() == 3 && position[2].is_number() &&
+                    position[2].get<double>() < 1.0)
+                    position[2] = 10.0;
+            }
+        }
+        else if (!twoD && camera->value("projection", std::string{}) != "Perspective")
+        {
+            camera->erase("orthographicSize");
+            (*camera)["projection"] = "Perspective";
+            (*camera)["verticalFovDegrees"] = 60.0;
+        }
+    }
+    if (!impl_->text.ReplaceText(next.dump(2) + "\n")) return false;
+    return RefreshReadModel();
+}
 const std::vector<SceneEntityReadModel>& SceneDocument::Entities() const noexcept { return impl_->entities; }
 
 const SceneEntityReadModel* SceneDocument::FindEntity(std::string_view entityId) const noexcept

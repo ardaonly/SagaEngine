@@ -846,3 +846,37 @@ TEST(RuntimeSceneArtifactLoaderTests, RejectsMalformedPhysicsAndLightComponents)
     std::error_code ignored;
     std::filesystem::remove_all(root, ignored);
 }
+
+TEST(RuntimeSceneArtifactLoaderTests, ReadsAnOrthographicCameraForTwoDimensionalGames)
+{
+    const auto root = Temporary("scene-orthographic");
+    const auto path = root / "scene.json";
+    const auto load = [&](Json camera)
+    {
+        auto payload = ScenePayload();
+        payload["entities"][0]["components"].push_back(std::move(camera));
+        Write(path, ArtifactBytes("game.scene", "runtime.scene", std::move(payload)));
+        return LoadRuntimeSceneArtifact(path);
+    };
+    const Json orthographic = {{"farClip", 100}, {"nearClip", 0.1}, {"orthographicSize", 6},
+        {"primary", true}, {"projection", "Orthographic"}, {"type", "Camera"}};
+    const auto loaded = load(orthographic);
+    ASSERT_TRUE(loaded.Succeeded()) << loaded.diagnostics.front().code;
+    EXPECT_TRUE(loaded.value->entities.front().primaryCamera);
+    EXPECT_DOUBLE_EQ(loaded.value->entities.front().orthographicSize, 6.0);
+
+    auto noSize = orthographic;
+    noSize["orthographicSize"] = 0;
+    EXPECT_TRUE(HasDiagnostic(load(noSize), "Runtime.Scene.CameraInvalid"));
+    auto fieldOfView = orthographic;
+    fieldOfView["verticalFovDegrees"] = 60;
+    EXPECT_TRUE(HasDiagnostic(load(fieldOfView), "Runtime.Scene.CameraInvalid"));
+
+    const Json perspective = {{"farClip", 100}, {"nearClip", 0.1}, {"verticalFovDegrees", 60},
+        {"primary", true}, {"projection", "Perspective"}, {"type", "Camera"}};
+    const auto perspectiveLoaded = load(perspective);
+    ASSERT_TRUE(perspectiveLoaded.Succeeded());
+    EXPECT_DOUBLE_EQ(perspectiveLoaded.value->entities.front().orthographicSize, 0.0);
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+}

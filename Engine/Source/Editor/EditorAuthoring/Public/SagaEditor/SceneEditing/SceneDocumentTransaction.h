@@ -17,6 +17,8 @@ class SceneDocumentTransaction
 public:
     SceneDocumentTransaction(SceneDocument& document, UndoRedoStack& journal);
     [[nodiscard]] bool RenameEntity(std::string entityId, std::string name);
+    /// Makes the scene 2D or 3D, cameras included, as one undoable step.
+    [[nodiscard]] bool SetDimension(SceneDimension dimension);
     [[nodiscard]] bool SetTransform(std::string entityId, SceneTransformReadModel transform);
     /// Each of these is one undoable step. Create and Duplicate return the new id.
     [[nodiscard]] std::optional<std::string> CreateEntity(

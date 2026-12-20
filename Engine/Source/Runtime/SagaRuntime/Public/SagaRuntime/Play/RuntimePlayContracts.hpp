@@ -322,6 +322,8 @@ struct RuntimeSceneEntity
     std::array<double, 4> tint{1.0, 1.0, 1.0, 1.0};
     bool primaryCamera = false;
     double verticalFovDegrees = 60.0;
+    /// Above zero for an orthographic (2D) camera: half the height it shows.
+    double orthographicSize = 0.0;
     double nearClip = 0.1;
     double farClip = 1000.0;
     bool directionalLight = false;

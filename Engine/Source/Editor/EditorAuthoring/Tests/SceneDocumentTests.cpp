@@ -108,3 +108,65 @@ TEST(SceneDocumentTests, ABrokenSceneFileNamesTheObjectInInspectorWords)
         EXPECT_EQ(message.find("Invalid"), std::string::npos) << message;
     }
 }
+
+TEST(SceneDocumentTests, ASceneTurnsTwoDimensionalWithItsCameraAndBackInOneUndo)
+{
+    const auto source = TestSourceRoot() / "Samples/EmptyProject/Scenes/Main.sagascene";
+    const auto temp = std::filesystem::temp_directory_path() / "saga_scene_document_dimension.sagascene";
+    std::filesystem::copy_file(source, temp, std::filesystem::copy_options::overwrite_existing);
+    SagaEditor::SceneDocument document(temp);
+    ASSERT_TRUE(document.Load());
+    EXPECT_EQ(document.Dimension(), SagaEditor::SceneDimension::ThreeD);
+    const auto camera = [&]
+    {
+        for (const auto& entity : document.Entities())
+            for (const auto& component : entity.components)
+                if (component.type == "Camera") return std::make_pair(&entity, component.canonicalProperties);
+        return std::make_pair(static_cast<const SagaEditor::SceneEntityReadModel*>(nullptr), std::string{});
+    };
+    ASSERT_NE(camera().first, nullptr);
+
+    ASSERT_TRUE(document.SetDimension(SagaEditor::SceneDimension::TwoD));
+    EXPECT_EQ(document.Dimension(), SagaEditor::SceneDimension::TwoD);
+    auto [entity, properties] = camera();
+    EXPECT_NE(properties.find("\"Orthographic\""), std::string::npos) << properties;
+    EXPECT_NE(properties.find("orthographicSize"), std::string::npos) << properties;
+    EXPECT_EQ(properties.find("verticalFovDegrees"), std::string::npos) << properties;
+    ASSERT_TRUE(entity->transform.has_value());
+    EXPECT_EQ(entity->transform->rotation, (std::array<double, 4>{0, 0, 0, 1})) << "faces the X/Y plane";
+    EXPECT_GE(entity->transform->position[2], 1.0) << "in front of the plane";
+    EXPECT_FALSE(document.SetDimension(SagaEditor::SceneDimension::TwoD)) << "already 2D";
+
+    ASSERT_TRUE(document.SetDimension(SagaEditor::SceneDimension::ThreeD));
+    EXPECT_NE(camera().second.find("\"Perspective\""), std::string::npos);
+    ASSERT_TRUE(document.Undo());
+    EXPECT_EQ(document.Dimension(), SagaEditor::SceneDimension::TwoD);
+    ASSERT_TRUE(document.Undo());
+    EXPECT_EQ(document.Dimension(), SagaEditor::SceneDimension::ThreeD);
+    EXPECT_NE(camera().second.find("verticalFovDegrees"), std::string::npos);
+    std::filesystem::remove(temp);
+}
+
+TEST(SceneDocumentTests, TwoDimensionalScenesCheckTheirSettings)
+{
+    const auto camera = SceneProblem("orthographic",
+        R"({"entityId":"cam","name":"MainCamera","components":[{"type":"Camera",)"
+        R"("projection":"Orthographic","primary":true,"orthographicSize":0,)"
+        R"("nearClip":0.1,"farClip":100}]})");
+    EXPECT_EQ(camera.rfind("\"MainCamera\": Camera settings are out of range. Size", 0), 0u) << camera;
+    EXPECT_TRUE(SceneProblem("orthographic-ok",
+        R"({"entityId":"cam","name":"MainCamera","components":[{"type":"Camera",)"
+        R"("projection":"Orthographic","primary":true,"orthographicSize":5,)"
+        R"("nearClip":0.1,"farClip":100}]})").empty());
+
+    const auto path = std::filesystem::temp_directory_path() / "saga_scene_dimension_invalid.sagascene";
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << R"({"schemaVersion":2,"sceneId":"flat.scene","dimension":"4D","entities":[]})";
+    }
+    SagaEditor::SceneDocument document(path);
+    EXPECT_FALSE(document.Load());
+    ASSERT_FALSE(document.Diagnostics().empty());
+    EXPECT_EQ(document.Diagnostics().front().code, "Scene.DimensionInvalid");
+    std::filesystem::remove(path);
+}

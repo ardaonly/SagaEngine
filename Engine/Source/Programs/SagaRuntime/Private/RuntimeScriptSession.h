@@ -56,6 +56,8 @@ struct RuntimeEntityDefinition
     double verticalFovDegrees = 60.0;
     double nearClip = 0.1;
     double farClip = 1000.0;
+    /// Above zero for an orthographic (2D) camera: half the height it shows.
+    double orthographicSize = 0.0;
 };
 
 /// The world a Play session runs: one Simulation::WorldState holding every

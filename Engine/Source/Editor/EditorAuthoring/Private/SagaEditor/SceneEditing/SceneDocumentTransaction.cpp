@@ -126,6 +126,13 @@ bool SceneDocumentTransaction::SetParent(std::string entityId,
         [this, entityId, parentEntityId] { return document_.SetParent(entityId, parentEntityId); });
 }
 
+bool SceneDocumentTransaction::SetDimension(SceneDimension dimension)
+{
+    return PushMutation(journal_, document_,
+        dimension == SceneDimension::TwoD ? "Make Scene 2D" : "Make Scene 3D",
+        [this, dimension] { return document_.SetDimension(dimension); });
+}
+
 bool SceneDocumentTransaction::AddComponent(std::string entityId, std::string componentJson)
 {
     return PushMutation(journal_, document_, "Add Component", [this, entityId, componentJson]

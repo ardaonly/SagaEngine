@@ -290,8 +290,14 @@ internal static class ContentCompiler
             return;
         }
         var value = source.RootElement;
-        RejectUnknown(value, path, ["schemaVersion", "sceneId", "entities"], diagnostics);
+        RejectUnknown(value, path, ["schemaVersion", "sceneId", "dimension", "entities"], diagnostics);
         var sceneSchema = RequireSchemaOneOrTwo(value, path, diagnostics);
+        // "2D" or "3D" says how the editor shows the scene; the game reads
+        // its camera, so the compiled scene does not carry it.
+        if (value.TryGetProperty("dimension", out var dimension) &&
+            (dimension.ValueKind != JsonValueKind.String || dimension.GetString() is not ("2D" or "3D")))
+            diagnostics.Add(Error("Scene.Source.DimensionInvalid", path + "#dimension",
+                "dimension must be \"2D\" or \"3D\"."));
         var sceneId = String(value, "sceneId", path, diagnostics);
         if (sceneId != reference.Id)
         {
@@ -353,16 +359,23 @@ internal static class ContentCompiler
                         components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
                     case "Camera":
-                        RejectUnknown(component, entityId + "#Camera",
-                            ["type", "projection", "primary", "verticalFovDegrees", "nearClip", "farClip"], diagnostics);
                         var projection = String(component, "projection", entityId, diagnostics);
-                        var fov = Number(component, "verticalFovDegrees", entityId, diagnostics);
+                        // A perspective camera has a field of view; an
+                        // orthographic one (2D) has a size: half the height
+                        // it shows, in meters.
+                        var orthographic = projection == "Orthographic";
+                        RejectUnknown(component, entityId + "#Camera", orthographic
+                            ? ["type", "projection", "primary", "orthographicSize", "nearClip", "farClip"]
+                            : ["type", "projection", "primary", "verticalFovDegrees", "nearClip", "farClip"], diagnostics);
+                        var spread = Number(component, orthographic ? "orthographicSize" : "verticalFovDegrees",
+                            entityId, diagnostics);
                         var nearClip = Number(component, "nearClip", entityId, diagnostics);
                         var farClip = Number(component, "farClip", entityId, diagnostics);
-                        if (projection != "Perspective" || fov <= 0 || fov >= 180 || nearClip <= 0 || farClip <= nearClip ||
+                        var spreadValid = orthographic ? spread > 0 : projection == "Perspective" && spread > 0 && spread < 180;
+                        if (!spreadValid || nearClip <= 0 || farClip <= nearClip ||
                             !component.TryGetProperty("primary", out var primary) || primary.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                             diagnostics.Add(Error("Scene.Component.CameraInvalid", entityId,
-                                "Camera requires Perspective, primary, 0<FOV<180, and 0<nearClip<farClip."));
+                                "Camera requires primary, 0<nearClip<farClip, and either Perspective with 0<FOV<180 or Orthographic with orthographicSize>0."));
                         components.Add(JsonNode.Parse(component.GetRawText())!.AsObject());
                         break;
                     case "DirectionalLight":

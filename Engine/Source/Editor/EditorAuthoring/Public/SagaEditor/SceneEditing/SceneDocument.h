@@ -44,6 +44,14 @@ struct SceneEntityReadModel
     std::vector<SceneComponentReadModel> components;
 };
 
+/// How a scene is made and shown. A 2D scene lays its objects out on the
+/// X/Y plane and its camera is orthographic; a 3D scene uses all three axes.
+enum class SceneDimension
+{
+    ThreeD,
+    TwoD,
+};
+
 class SceneDocument final : public IDocument
 {
 public:
@@ -56,6 +64,8 @@ public:
     [[nodiscard]] const DocumentSnapshot& Snapshot() const noexcept override;
     [[nodiscard]] const std::vector<DocumentDiagnostic>& Diagnostics() const noexcept override;
     [[nodiscard]] const std::string& SceneId() const noexcept;
+    /// 3D unless the scene file says "dimension": "2D".
+    [[nodiscard]] SceneDimension Dimension() const noexcept;
     [[nodiscard]] const std::vector<SceneEntityReadModel>& Entities() const noexcept;
     [[nodiscard]] const SceneEntityReadModel* FindEntity(std::string_view entityId) const noexcept;
 
@@ -100,6 +110,10 @@ public:
     [[nodiscard]] bool SetComponentProperty(std::string_view entityId, std::string_view type,
                                             std::string_view property, std::string_view valueJson,
                                             std::string_view attachmentId = {});
+    /// Makes the scene 2D or 3D in one change. Its cameras follow: in 2D a
+    /// camera becomes orthographic and faces the X/Y plane from the front;
+    /// in 3D it goes back to a perspective view. Objects keep their places.
+    [[nodiscard]] bool SetDimension(SceneDimension dimension);
     [[nodiscard]] DocumentSaveStatus Save() override;
     [[nodiscard]] bool Reload() override;
     [[nodiscard]] DocumentExternalChangeState CheckExternalChange() override;

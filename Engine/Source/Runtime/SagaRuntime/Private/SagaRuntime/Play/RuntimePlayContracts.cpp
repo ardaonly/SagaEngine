@@ -863,21 +863,29 @@ ArtifactLoadResult<RuntimeSceneArtifact> LoadRuntimeSceneArtifact(
             }
             else if (type == "Camera")
             {
-                const auto fov = component.value("verticalFovDegrees", -1.0);
+                // Perspective cameras have a field of view; orthographic
+                // ones (2D games) a size, half the height they show.
+                const bool orthographic = component.value("projection", std::string{}) == "Orthographic";
+                const auto spread = component.value(
+                    orthographic ? "orthographicSize" : "verticalFovDegrees", -1.0);
                 const auto nearClip = component.value("nearClip", -1.0);
                 const auto farClip = component.value("farClip", -1.0);
+                const bool spreadValid = std::isfinite(spread) && (orthographic ? spread > 0.0 :
+                    component.value("projection", std::string{}) == "Perspective" &&
+                    spread > 0.0 && spread < 180.0);
                 if (!ExactFields(component, {"farClip", "nearClip", "primary", "projection", "type",
-                                              "verticalFovDegrees"}) ||
-                    component.value("projection", std::string{}) != "Perspective" ||
+                                              orthographic ? "orthographicSize" : "verticalFovDegrees"}) ||
+                    !spreadValid ||
                     !component.contains("primary") || !component["primary"].is_boolean() ||
-                    !std::isfinite(fov) || !std::isfinite(nearClip) || !std::isfinite(farClip) ||
-                    fov <= 0.0 || fov >= 180.0 || nearClip <= 0.0 || farClip <= nearClip)
+                    !std::isfinite(nearClip) || !std::isfinite(farClip) ||
+                    nearClip <= 0.0 || farClip <= nearClip)
                     result.diagnostics.push_back(Error("Runtime.Scene.CameraInvalid",
                         "Runtime camera values are malformed or non-finite.", entity.entityId));
                 else
                 {
                     entity.primaryCamera = component["primary"].get<bool>();
-                    entity.verticalFovDegrees = fov;
+                    if (orthographic) entity.orthographicSize = spread;
+                    else entity.verticalFovDegrees = spread;
                     entity.nearClip = nearClip;
                     entity.farClip = farClip;
                 }

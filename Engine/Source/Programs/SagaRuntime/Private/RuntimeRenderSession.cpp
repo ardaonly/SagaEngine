@@ -357,10 +357,19 @@ bool RuntimeRenderSession::RenderFrame(
     const auto up = transform.rotation.Rotate({0.0f, 1.0f, 0.0f});
     camera.view = SagaEngine::Math::Mat4::LookAtRH(camera.position, camera.position + forward, up);
     constexpr float pi = 3.14159265358979323846f;
-    camera.projection = SagaEngine::Math::Mat4::PerspectiveRH_ZO(
-        static_cast<float>(cameraEntity->verticalFovDegrees) * pi / 180.0f,
-        Height() ? static_cast<float>(Width()) / Height() : 1.0f,
-        static_cast<float>(cameraEntity->nearClip), static_cast<float>(cameraEntity->farClip));
+    const float aspect = Height() ? static_cast<float>(Width()) / Height() : 1.0f;
+    if (cameraEntity->orthographicSize > 0.0)
+    {
+        // A 2D camera shows a fixed height; the width follows the window.
+        const auto halfHeight = static_cast<float>(cameraEntity->orthographicSize);
+        camera.projection = SagaEngine::Math::Mat4::OrthoRH_ZO(
+            -halfHeight * aspect, halfHeight * aspect, -halfHeight, halfHeight,
+            static_cast<float>(cameraEntity->nearClip), static_cast<float>(cameraEntity->farClip));
+    }
+    else
+        camera.projection = SagaEngine::Math::Mat4::PerspectiveRH_ZO(
+            static_cast<float>(cameraEntity->verticalFovDegrees) * pi / 180.0f, aspect,
+            static_cast<float>(cameraEntity->nearClip), static_cast<float>(cameraEntity->farClip));
     camera.RecomputeViewProj();
     camera.RecomputeFrustum();
     if (directional)
