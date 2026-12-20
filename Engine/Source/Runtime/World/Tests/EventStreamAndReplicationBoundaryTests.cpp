@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEngine/World/EventStream.h"
-#include "SagaEngine/World/WorldNode.h"
 #include "SagaEngine/Client/Replication/DeltaSnapshotWire.h"
-#include "SagaEngine/Client/Replication/WorldSnapshotWire.h"
 #include "SagaEngine/Client/Replication/EcsSnapshotApply.h"
 #include "SagaEngine/Replication/EcsSnapshotCodec.h"
-#include "SagaEngine/ECS/Components/TransformComponent.h"
-#include "SagaEngine/ECS/Components/EntityStateComponent.h"
 #include "SagaEngine/ECS/Components/TintComponent.h"
-#include "SagaEngine/ECS/Components/LightComponents.h"
 #include "SagaEngine/ECS/StandardComponents.h"
 
 #include <gtest/gtest.h>
@@ -93,105 +88,7 @@ TEST(EventStreamTests, UsesConfiguredPathsAndRoundTripsEventsAndSnapshot)
 
 namespace Net = Client::Replication;
 
-TEST(WorldNodeReplicationBoundaryTests, TwoClientsReceiveIndependentGenerationSafeUpdates)
-{
-    ECS::EnsureStandardComponentsRegistered();
-    WorldNode node;
-    ASSERT_TRUE(node.Init({}));
-    auto& server = node.WorldStateRef();
-    constexpr EntityId id = 0xAB000042u;
-    ASSERT_TRUE(server.SpawnEntity({id, 513}));
-    node.SpawnEntity(id, {0, 0});
-    node.Relevance().SetEdge(1, {.target = id, .weight = 1.0f, .reason = RelevanceReason::Custom});
-    server.AddComponent<ECS::TransformComponent>(id).transform.position.x = 17;
-    server.AddComponent<ECS::EntityStateComponent>(id).visible = false;
-    server.AddComponent<ECS::TintComponent>(id).rgba[0] = 0.5f;
-    server.AddComponent<ECS::DirectionalLightComponent>(id).castsShadows = true;
-    server.AddComponent<ECS::LocalLightComponent>(id).range = 24;
-    const auto a = node.AddClientSession(1);
-    const auto b = node.AddClientSession(1);
-    ASSERT_TRUE(node.ReplicateToClient(a));
-    ASSERT_TRUE(node.ReplicateToClient(b));
-    const auto& first = *node.GetClientSession(a);
-    const auto& second = *node.GetClientSession(b);
-    EXPECT_FALSE(first.snapshotIsDelta);
-    EXPECT_EQ(first.snapshotBytes, second.snapshotBytes);
-    auto full = Net::DecodeSnapshotWire(first.snapshotBytes.data(), first.snapshotBytes.size());
-    ASSERT_TRUE(full.success) << full.error;
-    ASSERT_EQ(full.decoded.entities.size(), 1u);
-    EXPECT_EQ(full.decoded.entities[0].entityId, id);
-    EXPECT_EQ(full.decoded.entities[0].generation, 513);
-    EXPECT_EQ(full.decoded.entities[0].components.size(), 5u);
-
-    ECS::WorldState client;
-    Net::AuthorityTable authority;
-    for (auto type : {ECS::TransformComponent::kTypeId, ECS::EntityStateComponent::kTypeId,
-                      ECS::TintComponent::kTypeId, ECS::DirectionalLightComponent::kTypeId,
-                      ECS::LocalLightComponent::kTypeId})
-        authority.Register(type, Net::ReplicationAuthority::ServerOwned);
-    Net::SnapshotApplyPipeline pipeline;
-    ASSERT_TRUE(pipeline.Configure(&client, Net::MakeFullSnapshotApplyFn(authority),
-                                   Net::MakeDeltaSnapshotApplyFn(authority)));
-    ASSERT_EQ(pipeline.SubmitFull({full.decoded.serverTick, 1, full.decoded.payload,
-                                   full.decoded.payloadCRC32}), Net::ApplyOutcome::Ok);
-    const auto original = client.Resolve(id);
-    ASSERT_EQ(original.version, 513);
-    EXPECT_FLOAT_EQ(client.GetComponent<ECS::TransformComponent>(original)->transform.position.x, 17);
-    EXPECT_FALSE(client.GetComponent<ECS::EntityStateComponent>(original)->visible);
-    EXPECT_FLOAT_EQ(client.GetComponent<ECS::TintComponent>(original)->rgba[0], 0.5f);
-    EXPECT_TRUE(client.GetComponent<ECS::DirectionalLightComponent>(original)->castsShadows);
-    EXPECT_FLOAT_EQ(client.GetComponent<ECS::LocalLightComponent>(original)->range, 24);
-    EXPECT_FALSE(node.ReplicateToClient(a));
-
-    server.GetComponent<ECS::TransformComponent>(id)->transform.position.x = 25;
-    ASSERT_TRUE(node.ReplicateToClient(a));
-    ASSERT_TRUE(first.snapshotIsDelta);
-    EXPECT_FALSE(node.ReplicateToClient(a));
-    ASSERT_TRUE(node.ReplicateToClient(b));
-    EXPECT_EQ(first.snapshotBytes, second.snapshotBytes);
-    const auto change = Net::DecodeDeltaWire(first.snapshotBytes.data(), first.snapshotBytes.size());
-    ASSERT_TRUE(change.success) << change.error;
-    ASSERT_EQ(change.decoded.entities.size(), 1u);
-    EXPECT_EQ(change.decoded.entities[0].components.size(), 1u);
-    EXPECT_EQ(change.decoded.entities[0].generation, 513);
-    EXPECT_EQ(change.decoded.baselineTick, full.decoded.serverTick);
-    Net::DecodedDeltaSnapshot update{change.decoded.baselineTick, change.decoded.serverTick, 1,
-                                     change.decoded.payload};
-    ASSERT_EQ(pipeline.SubmitDelta(Net::DecodedDeltaSnapshot(update)), Net::ApplyOutcome::Ok);
-    EXPECT_FLOAT_EQ(client.GetComponent<ECS::TransformComponent>(original)->transform.position.x, 25);
-
-    const auto apply = Net::MakeDeltaSnapshotApplyFn(authority);
-    const auto applyLatest = [&]() {
-        const auto packet = Net::DecodeDeltaWire(first.snapshotBytes.data(), first.snapshotBytes.size());
-        return packet.success && apply(client, {packet.decoded.baselineTick, packet.decoded.serverTick,
-                                               packet.decoded.entityCount, packet.decoded.payload});
-    };
-    server.RemoveComponent<ECS::TintComponent>(id);
-    ASSERT_TRUE(node.ReplicateToClient(a));
-    ASSERT_TRUE(applyLatest());
-    EXPECT_FALSE(client.HasComponent<ECS::TintComponent>(original));
-    EXPECT_TRUE(client.IsValid(original));
-
-    server.DestroyEntity(id);
-    ASSERT_TRUE(server.SpawnEntity({id, 514}));
-    server.AddComponent<ECS::TransformComponent>(id).transform.position.x = 99;
-    ASSERT_TRUE(node.ReplicateToClient(a));
-    ASSERT_TRUE(applyLatest());
-    EXPECT_FALSE(client.IsValid(original));
-    EXPECT_EQ(client.Resolve(id).version, 514);
-    EXPECT_FALSE(apply(client, update));
-    EXPECT_FALSE(Net::MakeFullSnapshotApplyFn(authority)(client, {1, 1, full.decoded.payload}));
-    EXPECT_FLOAT_EQ(client.GetComponent<ECS::TransformComponent>(id)->transform.position.x, 99);
-
-    node.DespawnEntity(id);
-    ASSERT_TRUE(node.ReplicateToClient(a));
-    ASSERT_TRUE(applyLatest());
-    EXPECT_FALSE(client.IsAlive(id));
-    EXPECT_FALSE(node.ReplicateToClient(a));
-    node.Shutdown();
-}
-
-TEST(WorldNodeReplicationBoundaryTests, TruncatedImageCannotPartlyUpdateTheWorld)
+TEST(EcsReplicationBoundaryTests, TruncatedImageCannotPartlyUpdateTheWorld)
 {
     ECS::EnsureStandardComponentsRegistered();
     ECS::WorldState server;
@@ -224,58 +121,6 @@ TEST(WorldNodeReplicationBoundaryTests, TruncatedImageCannotPartlyUpdateTheWorld
     EXPECT_FALSE(client.IsAlive(2));
     bytes.resize(Replication::DeltaSnapshotBuilder::kHeaderWireSize + 7);
     EXPECT_FALSE(Net::DecodeDeltaWire(bytes.data(), bytes.size()).success);
-}
-
-TEST(WorldNodeReplicationBoundaryTests, LargeChangesPublishOneCompleteTickWithoutDroppingEntities)
-{
-    ECS::EnsureStandardComponentsRegistered();
-    WorldNode node;
-    ASSERT_TRUE(node.Init({}));
-    auto& server = node.WorldStateRef();
-    for (EntityId id = 2; id < 72; ++id)
-    {
-        ASSERT_TRUE(server.EnsureEntity(id));
-        server.AddComponent<ECS::TransformComponent>(id);
-        node.SpawnEntity(id, {0, 0});
-        node.Relevance().SetEdge(1, {.target = id, .weight = 1.0f, .reason = RelevanceReason::Custom});
-    }
-    const auto session = node.AddClientSession(1);
-    ASSERT_TRUE(node.ReplicateToClient(session));
-    for (EntityId id = 2; id < 72; ++id)
-        server.GetComponent<ECS::TransformComponent>(id)->transform.position.x = static_cast<float>(id);
-    ASSERT_TRUE(node.ReplicateToClient(session));
-    const auto& packet = *node.GetClientSession(session);
-    EXPECT_FALSE(packet.snapshotIsDelta);
-    const auto full = Net::DecodeSnapshotWire(packet.snapshotBytes.data(), packet.snapshotBytes.size());
-    ASSERT_TRUE(full.success) << full.error;
-    ASSERT_EQ(full.decoded.entities.size(), 70u);
-    EXPECT_EQ(full.decoded.entities.front().entityId, 2u);
-    EXPECT_EQ(full.decoded.entities.back().entityId, 71u);
-    EXPECT_FALSE(node.ReplicateToClient(session));
-    node.Shutdown();
-}
-
-TEST(WorldNodeReplicationBoundaryTests, SuppressesSnapshotsWithoutRealComponentData)
-{
-    WorldNode node;
-    ASSERT_TRUE(node.Init(WorldNodeConfig{}));
-    const SimCellId cell{0, 0};
-    node.SpawnEntity(1, cell);
-    node.SpawnEntity(2, cell);
-    node.MarkEntityDirty(2, ComponentMask{1});
-    node.Relevance().SetEdge(1, RelevanceEdge{
-        .target = 2,
-        .weight = 1.0f,
-        .reason = RelevanceReason::Custom,
-    });
-    const auto sessionId = node.AddClientSession(1);
-
-    EXPECT_FALSE(node.ReplicateToClient(sessionId));
-    ASSERT_NE(node.GetClientSession(sessionId), nullptr);
-    EXPECT_TRUE(node.GetClientSession(sessionId)->needsFullSnapshot);
-    EXPECT_EQ(node.Stats().snapshotsSent, 0u);
-
-    node.Shutdown();
 }
 
 } // namespace

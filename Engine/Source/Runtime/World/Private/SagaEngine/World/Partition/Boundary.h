@@ -23,9 +23,7 @@
 ///              fail if the streaming budget is tight and the player
 ///              is not actually going to cross into them.
 ///
-///          The cross-zone handshake (see `CrossZoneVisibility.h`)
-///          takes over once the player is standing on a seam between
-///          two zones.  Inside a single zone the boundary is a local
+///          Seams between two zones are not handled here.  Inside a single zone the boundary is a local
 ///          concept that never crosses a process boundary.
 ///
 /// Design rules:
@@ -37,8 +35,7 @@
 ///     priority so the loader can submit all inner-ring cells at
 ///     `High` and all outer-ring cells at `Low` with a single pass.
 ///   - Zone-local.  Boundaries never reach across zones; cross-zone
-///     streaming is handled by the apron replicas in
-///     `CrossZoneVisibility.h`.
+///     streaming is outside this type.
 ///
 /// What this header is NOT:
 ///   - Not a visibility query.  Whether a cell is *rendered* is a

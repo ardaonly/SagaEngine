@@ -19,7 +19,7 @@
 ///   - Events are ordered by monotonic sequence number
 ///   - Snapshots are periodic full-state captures with a base sequence
 ///   - Replaying from snapshot + events after it is faster than from scratch
-///   - The stream is single-writer (WorldNode simulation thread)
+///   - The stream is single-writer (simulation thread)
 ///   - Events are flushed to disk asynchronously via AppendBatch
 ///
 /// What this is NOT:
@@ -158,7 +158,7 @@ struct EventStreamConfig
 ///   3. Periodically take snapshots
 ///   4. Replay from snapshot + remaining events to reconstruct state
 ///
-/// Thread model: single-writer (WorldNode simulation thread).
+/// Thread model: single-writer (simulation thread).
 class EventStream
 {
 public:
@@ -225,10 +225,10 @@ public:
     bool Close() noexcept;
 
     /// Flush the in-memory event buffer to disk.  Called periodically by
-    /// the WorldNode (typically every tick).  Uses fsync for durability.
+    /// the owner (typically every tick).  Uses fsync for durability.
     bool FlushPending() noexcept;
 
-    /// Load all events from disk into memory.  Called during WorldNode
+    /// Load all events from disk into memory.  Called during owner
     /// startup to reconstruct state from the event log.
     bool LoadFromFile() noexcept;
     [[nodiscard]] size_t ValidLogBytes() const noexcept { return m_goodBytes; }
