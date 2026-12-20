@@ -50,7 +50,11 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
         DestroyDepthOfFieldResources(impl, false);
     if (report.applied.antiAliasing.mode != Quality::AntiAliasingMode::Smaa)
         DestroySmaaResources(impl);
-    if (report.applied.antiAliasing.mode != Quality::AntiAliasingMode::Taa)
+    if (!report.applied.motionBlur.enabled)
+        DestroyMotionBlurResources(impl, false);
+    // Motion blur keeps the motion vectors without temporal anti-aliasing.
+    if (report.applied.antiAliasing.mode != Quality::AntiAliasingMode::Taa &&
+        !report.applied.motionBlur.enabled)
         DestroyTemporalAAResources(impl, true);
     if (report.applied.reflections.environmentSize == 0u)
         DestroyEnvironmentResources(impl, false);
@@ -219,6 +223,7 @@ void DiligentRenderBackend::Shutdown()
         DestroyLocalLightResources(*m_Impl);
         DestroyIrradianceVolume(*m_Impl, true);
         DestroyDepthOfFieldResources(*m_Impl, true);
+        DestroyMotionBlurResources(*m_Impl, true);
         DestroyBloomResources(*m_Impl, true);
         DestroyAutoExposureResources(*m_Impl, true);
         DestroyScreenSpaceReflectionResources(*m_Impl, true);

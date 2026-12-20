@@ -153,6 +153,17 @@ struct DepthOfFieldData
     float focalLengthMm = 0.0f; ///< 0: from the camera's field of view.
 };
 
+/// Motion blur: what moves on screen between two frames blurs along its
+/// path, as a camera whose shutter stays open for `shutter` of the frame
+/// blurs it (0.5, a 180 degree shutter, is the film look). The camera's own
+/// turns and moves blur the whole frame. Like bloom it needs a tone mapper;
+/// the quality's motion blur group sets its cost and the longest blur.
+struct MotionBlurData
+{
+    bool enabled = false;
+    float shutter = 0.5f; ///< Share of the frame the shutter is open, 0 to 1.
+};
+
 /// Post settings. Any tone mapper other than None renders the scene into a
 /// floating-point target first, so values above 1 survive until tone mapping.
 struct PostProcessData
@@ -181,6 +192,7 @@ struct PostProcessData
     float adaptationSpeedBrighter = 3.0f;
 
     DepthOfFieldData depthOfField{};
+    MotionBlurData motionBlur{};
 };
 
 /// The scene seen from one point, drawn into a cube and used for the

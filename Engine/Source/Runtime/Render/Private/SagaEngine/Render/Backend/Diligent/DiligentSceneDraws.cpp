@@ -840,7 +840,8 @@ bool RenderSceneGraph(Impl& impl,
             graph.ImportTexture("SceneReflectionWeight", impl.hdrTarget.reflectionWeight),
             graph.ImportTexture("SceneAmbientReflection", impl.hdrTarget.ambientReflection)};
     }
-    // And, for temporal anti-aliasing, how far each pixel moved.
+    // And, for temporal anti-aliasing or motion blur, how far each pixel
+    // moved.
     const bool motionVectors = target.motionVectors && prepasses.temporalAA.active;
     const auto velocity = motionVectors
                               ? graph.ImportTexture("SceneVelocity", impl.temporalAA.velocity)
@@ -996,7 +997,7 @@ bool RenderSceneGraph(Impl& impl,
     });
     // The finished scene is blended into the history before it is tone
     // mapped.
-    if (motionVectors)
+    if (motionVectors && prepasses.temporalAA.resolve)
         AddTemporalAAPasses(impl, prepasses.temporalAA, color, depth, velocity);
 
     bool submitted = false;

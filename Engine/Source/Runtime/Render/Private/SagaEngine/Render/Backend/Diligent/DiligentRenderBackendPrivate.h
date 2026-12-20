@@ -435,6 +435,64 @@ struct DepthOfFieldConstants
     GpuFloat4 gather{}; ///< samples
 };
 
+/// Mirrors cbuffer SagaConstants0 of the motion blur compute shaders.
+struct MotionBlurConstants
+{
+    GpuFloat4x4 invViewProj{};        ///< this frame's clip to world, as drawn
+    GpuFloat4x4 unjitteredViewProj{}; ///< this frame's world to clip, without jitter
+    GpuFloat4x4 prevViewProj{};       ///< last frame's world to clip, without jitter
+    GpuFloat4x4 invProj{};            ///< clip to view, as drawn
+    GpuFloat4 size{};                 ///< scene size, tile grid size
+    GpuFloat4 blur{}; ///< pixels per UV of motion, longest radius, tile size, samples
+};
+
+/// Motion blur: four compute passes at the scene's size (each pixel's
+/// blur in pixels and its view depth, the fastest blur of each tile, the
+/// fastest around each tile, and the blur gathered along it) and a draw
+/// that copies the result back into the scene's colour.
+struct MotionBlurResources
+{
+    Gfx::ShaderHandle velocityCS{};
+    Gfx::ShaderHandle tileCS{};
+    Gfx::ShaderHandle neighbourCS{};
+    Gfx::ShaderHandle gatherCS{};
+    Gfx::ShaderHandle copyPS{};
+    Gfx::BindingLayoutHandle velocityLayout{};
+    Gfx::BindingLayoutHandle tileLayout{};
+    Gfx::BindingLayoutHandle neighbourLayout{};
+    Gfx::BindingLayoutHandle gatherLayout{};
+    Gfx::BindingLayoutHandle copyLayout{};
+    Gfx::PipelineHandle velocity{};
+    Gfx::PipelineHandle tile{};
+    Gfx::PipelineHandle neighbour{};
+    Gfx::PipelineHandle gather{};
+    Gfx::PipelineHandle copy{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    Gfx::TextureHandle blurVectors{}; ///< blur in pixels and view depth
+    Gfx::TextureHandle tiles{};       ///< fastest blur of each tile
+    Gfx::TextureHandle neighbours{};  ///< fastest blur around each tile
+    Gfx::TextureHandle blurred{};     ///< the blurred scene
+    Gfx::BindingSetHandle velocityInputs{};
+    Gfx::BindingSetHandle tileInputs{};
+    Gfx::BindingSetHandle neighbourInputs{};
+    Gfx::BindingSetHandle gatherInputs{};
+    Gfx::BindingSetHandle copyInputs{};
+    std::uint32_t width = 0; ///< The scene's size.
+    std::uint32_t height = 0;
+    std::uint32_t tileSize = 0;
+    std::uint32_t tilesX = 0;
+    std::uint32_t tilesY = 0;
+    Gfx::TextureHandle sceneColor{};
+    Gfx::TextureHandle sceneDepth{};
+    Gfx::TextureHandle motion{};
+
+    /// This frame's: whether the passes run, and their constants.
+    bool active = false;
+    MotionBlurConstants constants{};
+};
+
 /// Depth of field: two compute passes (the scene's colour and circle of
 /// confusion, then the blur gathered on a disc) at full or half size, and
 /// a draw that blends the blur over the scene's colour where it is wider
@@ -670,6 +728,9 @@ struct TemporalAAFrame
     ::SagaEngine::Math::Mat4 invViewProj = ::SagaEngine::Math::Mat4::Identity();
     ::SagaEngine::Math::Mat4 previousViewProj = ::SagaEngine::Math::Mat4::Identity();
     bool historyValid = false;
+    /// False when only the motion vectors are written, for motion blur,
+    /// without the jitter, the history or the resolve.
+    bool resolve = false;
     std::uint32_t write = 0; ///< The history written this frame.
     /// GTAO varies its noise by this frame index (0 to 63).
     std::uint32_t noiseIndex = 0;
@@ -975,6 +1036,7 @@ struct DiligentBackendState
     LocalShadowResources localShadows{};
     IrradianceVolumeResources irradiance{};
     DepthOfFieldResources depthOfField{};
+    MotionBlurResources motionBlur{};
     VolumetricFogResources volumetricFog{};
     TemporalAAResources temporalAA{};
     EnvironmentResources environment{};
@@ -1285,6 +1347,32 @@ void AddDepthOfFieldPasses(DiligentBackendState& impl);
 /// layouts and pipelines too.
 void DestroyDepthOfFieldResources(DiligentBackendState& impl, bool everything) noexcept;
 
+// ─── Motion blur (DiligentMotionBlurPass.cpp) ───────────────────────────
+
+/// Whether this frame needs the motion vectors for motion blur: the
+/// quality and the view ask for it with a shutter that is open.
+[[nodiscard]] bool WantsMotionBlur(const Quality::MotionBlurQuality& quality,
+                                   const Scene::MotionBlurData& shutter) noexcept;
+
+/// Sets this frame's motion blur from the view's shutter and the quality,
+/// for `camera` as drawn into the HDR target, reading the motion vectors
+/// that `motion` says were written. Leaves it off without them.
+void PrepareMotionBlur(DiligentBackendState& impl,
+                       const Quality::MotionBlurQuality& quality,
+                       const Scene::MotionBlurData& shutter,
+                       const Scene::Camera& camera,
+                       const TemporalAAFrame& motion);
+
+/// Adds the motion blur passes to the frame graph after depth of field and
+/// before bloom, when PrepareMotionBlur turned them on: they read the HDR
+/// colour, its depth and the motion vectors and copy the blurred scene back
+/// into the colour.
+void AddMotionBlurPasses(DiligentBackendState& impl);
+
+/// Destroys the targets and their sets; with `everything`, the shaders,
+/// layouts and pipelines too.
+void DestroyMotionBlurResources(DiligentBackendState& impl, bool everything) noexcept;
+
 // ─── Irradiance volume (DiligentIrradianceVolume.cpp) ──────────────────
 // PrepareIrradianceVolume is declared in DiligentIrradianceVolume.h.
 
@@ -1300,11 +1388,14 @@ void DestroyIrradianceVolume(DiligentBackendState& impl, bool everything) noexce
 
 /// Makes whatever temporal anti-aliasing still lacks for the scene's size
 /// and, when the quality asks for it, fills `frame` and shifts `camera`'s
-/// projection by this frame's jitter. Returns false, with `frame` inactive
-/// and `camera` as it was, when it does not run; the history then starts
-/// afresh the next time it does.
+/// projection by this frame's jitter. Without it but with `motion`, only
+/// the motion vectors are written, for motion blur: `frame` is active
+/// without a jitter or a resolve. Returns false, with `frame` inactive and
+/// `camera` as it was, when neither runs; the history then starts afresh
+/// the next time it does.
 [[nodiscard]] bool PrepareTemporalAA(DiligentBackendState& impl,
                                      const Quality::AntiAliasingQuality& quality,
+                                     bool motion,
                                      Scene::Camera& camera,
                                      TemporalAAFrame& frame);
 

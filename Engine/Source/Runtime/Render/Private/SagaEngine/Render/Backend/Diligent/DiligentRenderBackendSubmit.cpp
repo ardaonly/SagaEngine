@@ -135,16 +135,22 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     // frame: everything drawn into the scene follows the jittered copy,
     // while the draw list, the shadow cascades and the debug lines keep the
     // camera as given.
+    // Motion blur needs the same motion vectors, with or without it.
     Scene::Camera drawCamera = camera;
     TemporalAAFrame temporalAA{};
+    const bool motionBlur = target.hdr && WantsMotionBlur(quality.motionBlur, env.post.motionBlur);
     if (target.hdr)
         target.motionVectors = PrepareTemporalAA(
-            impl, quality.antiAliasing, drawCamera, temporalAA);
+            impl, quality.antiAliasing, motionBlur, drawCamera, temporalAA);
     // Depth of field runs on the HDR scene before bloom, with the camera as
     // drawn.
     impl.depthOfField.active = false;
     if (target.hdr)
         PrepareDepthOfField(impl, quality.depthOfField, env.post.depthOfField, drawCamera);
+    // Motion blur follows it, along the motion the opaque draws write.
+    impl.motionBlur.active = false;
+    if (motionBlur)
+        PrepareMotionBlur(impl, quality.motionBlur, env.post.motionBlur, drawCamera, temporalAA);
 
     // ── Shadow projection ───────────────────────────────────────────
     // The cascades always follow the camera; a camera that cannot be fitted

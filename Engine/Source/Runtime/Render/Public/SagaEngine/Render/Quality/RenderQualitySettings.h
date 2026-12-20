@@ -154,6 +154,17 @@ struct DepthOfFieldQuality
     float maxBlur = 0.02f;      ///< Share of the width, 0.005 to 0.05.
 };
 
+/// Motion blur for views that ask for it. Each pixel gathers `samples`
+/// taps along the fastest motion around it, and a pixel's blur reaches at
+/// most `maxBlur` of the scene's width to either side. Like bloom it
+/// applies only with a tone mapper.
+struct MotionBlurQuality
+{
+    bool enabled = true;
+    std::uint32_t samples = 12; ///< 4 to 32.
+    float maxBlur = 0.03f;      ///< Share of the width, 0.005 to 0.05.
+};
+
 /// Reflections traced through the scene's depth, so smooth surfaces show
 /// what is on screen and not only the sky and the reflection probe. Rough
 /// surfaces fall back to those. Like ambient occlusion it applies only when
@@ -202,6 +213,7 @@ struct RenderQualitySettings
     AmbientOcclusionQuality ambientOcclusion{};
     BloomQuality bloom{};
     DepthOfFieldQuality depthOfField{};
+    MotionBlurQuality motionBlur{};
     ScreenSpaceReflectionQuality screenSpaceReflections{};
     ContactShadowQuality contactShadows{};
     VolumetricFogQuality volumetricFog{};
@@ -234,6 +246,10 @@ inline constexpr std::uint32_t kMinDepthOfFieldSamples = 8;
 inline constexpr std::uint32_t kMaxDepthOfFieldSamples = 96;
 inline constexpr float kMinDepthOfFieldBlur = 0.005f;
 inline constexpr float kMaxDepthOfFieldBlur = 0.05f;
+inline constexpr std::uint32_t kMinMotionBlurSamples = 4;
+inline constexpr std::uint32_t kMaxMotionBlurSamples = 32;
+inline constexpr float kMinMotionBlurLength = 0.005f;
+inline constexpr float kMaxMotionBlurLength = 0.05f;
 inline constexpr float kMinRenderScale = 0.5f;
 inline constexpr float kMaxRenderScale = 1.0f;
 inline constexpr std::uint32_t kMinEnvironmentSize = 32;
@@ -275,6 +291,8 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.indirectLight.probesPerFrame = 4;
         settings.depthOfField.enabled = false;
         settings.depthOfField.samples = 16;
+        settings.motionBlur.enabled = false;
+        settings.motionBlur.samples = 8;
         settings.resolution.renderScale = 0.75f;
         settings.antiAliasing.mode = AntiAliasingMode::Off;
         settings.reflections.environmentSize = 64;
@@ -304,6 +322,7 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.indirectLight.probes = 8;
         settings.indirectLight.probesPerFrame = 8;
         settings.depthOfField.samples = 16;
+        settings.motionBlur.samples = 8;
         settings.antiAliasing.mode = AntiAliasingMode::Smaa;
         settings.antiAliasing.smaa = SmaaPreset::Medium;
         settings.reflections.environmentSize = 128;
@@ -329,6 +348,7 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.indirectLight.probesPerFrame = 32;
         settings.depthOfField.halfResolution = false;
         settings.depthOfField.samples = 48;
+        settings.motionBlur.samples = 16;
         settings.antiAliasing.smaa = SmaaPreset::Ultra;
         settings.reflections.environmentSize = 512;
         settings.ambientOcclusion.level = AmbientOcclusionLevel::High;
@@ -393,6 +413,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kLocalShadowClamped = 1u << 14,
     kIndirectLightClamped = 1u << 15,
     kDepthOfFieldClamped = 1u << 16,
+    kMotionBlurClamped = 1u << 17,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -522,6 +543,18 @@ struct RenderQualityReport
         adjustments |= kDepthOfFieldClamped;
     dof.samples = dofSamples;
     dof.maxBlur = maxBlur;
+
+    auto& motion = out.motionBlur;
+    const std::uint32_t motionSamples = std::clamp(motion.samples,
+                                                   kMinMotionBlurSamples,
+                                                   kMaxMotionBlurSamples);
+    const float motionLength = motion.maxBlur >= kMinMotionBlurLength
+                                   ? std::min(motion.maxBlur, kMaxMotionBlurLength)
+                                   : kMinMotionBlurLength;
+    if (motionSamples != motion.samples || motionLength != motion.maxBlur)
+        adjustments |= kMotionBlurClamped;
+    motion.samples = motionSamples;
+    motion.maxBlur = motionLength;
 
     auto& scale = out.resolution.renderScale;
     const float clampedScale = scale >= kMinRenderScale ? std::min(scale, kMaxRenderScale)

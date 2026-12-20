@@ -77,6 +77,8 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_GE(higher.depthOfField.enabled, lower.depthOfField.enabled);
         EXPECT_LE(higher.depthOfField.halfResolution, lower.depthOfField.halfResolution);
         EXPECT_GE(higher.depthOfField.samples, lower.depthOfField.samples);
+        EXPECT_GE(higher.motionBlur.enabled, lower.motionBlur.enabled);
+        EXPECT_GE(higher.motionBlur.samples, lower.motionBlur.samples);
     }
 }
 
@@ -632,6 +634,45 @@ TEST(RenderQualitySettings, DepthOfFieldSamplesAndBlurAreClampedAndNamed)
     adjustments = Quality::kRenderQualityUnchanged;
     (void)Quality::ClampRenderQualitySettings(Quality::RenderQualitySettings{}, {}, adjustments);
     EXPECT_EQ(adjustments & Quality::kDepthOfFieldClamped, 0u);
+}
+
+TEST(RenderQualitySettings, MotionBlurIsOffOnLowAndGathersMoreWithThePreset)
+{
+    const auto low = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    const auto medium = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    EXPECT_FALSE(low.motionBlur.enabled);
+    EXPECT_TRUE(medium.motionBlur.enabled);
+    EXPECT_EQ(medium.motionBlur.samples, 8u);
+    EXPECT_EQ(high.motionBlur.samples, 12u);
+    EXPECT_EQ(ultra.motionBlur.samples, 16u);
+    EXPECT_FLOAT_EQ(high.motionBlur.maxBlur, 0.03f);
+    EXPECT_EQ(Quality::RenderQualitySettings{}.motionBlur.samples, high.motionBlur.samples);
+}
+
+TEST(RenderQualitySettings, MotionBlurSamplesAndLengthAreClampedAndNamed)
+{
+    Quality::RenderQualitySettings settings{};
+    settings.motionBlur.samples = 0u;
+    settings.motionBlur.maxBlur = 0.5f;
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    auto blur = Quality::ClampRenderQualitySettings(settings, {}, adjustments).motionBlur;
+    EXPECT_EQ(blur.samples, Quality::kMinMotionBlurSamples);
+    EXPECT_FLOAT_EQ(blur.maxBlur, Quality::kMaxMotionBlurLength);
+    EXPECT_EQ(adjustments, Quality::kMotionBlurClamped);
+
+    settings.motionBlur.samples = 500u;
+    settings.motionBlur.maxBlur = -std::numeric_limits<float>::infinity();
+    adjustments = Quality::kRenderQualityUnchanged;
+    blur = Quality::ClampRenderQualitySettings(settings, {}, adjustments).motionBlur;
+    EXPECT_EQ(blur.samples, Quality::kMaxMotionBlurSamples);
+    EXPECT_FLOAT_EQ(blur.maxBlur, Quality::kMinMotionBlurLength);
+    EXPECT_EQ(adjustments, Quality::kMotionBlurClamped);
+
+    adjustments = Quality::kRenderQualityUnchanged;
+    (void)Quality::ClampRenderQualitySettings(Quality::RenderQualitySettings{}, {}, adjustments);
+    EXPECT_EQ(adjustments & Quality::kMotionBlurClamped, 0u);
 }
 
 TEST(RenderQualitySettings, NullBackendReportsWhatItWasGiven)

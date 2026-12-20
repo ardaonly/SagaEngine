@@ -5,7 +5,9 @@
 ///        far each pixel moved, and one render graph pass after the
 ///        transparent draws blends the scene into a history along that
 ///        motion and sharpens the result back into the scene colour, before
-///        bloom and tone mapping read it.
+///        bloom and tone mapping read it. Motion blur without temporal
+///        anti-aliasing has the opaque draws write the same motion, with
+///        no jitter and no history.
 
 #include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentRenderBackendPrivate.h"
@@ -207,7 +209,8 @@ void ForgetHistory(TemporalAAResources& taa) noexcept
     taa.entities.clear();
 }
 
-void ReleaseTargets(DiligentBackendState& impl) noexcept
+/// Frees the histories and the sets that read them, keeping the velocity.
+void ReleaseHistories(DiligentBackendState& impl) noexcept
 {
     auto& taa = impl.temporalAA;
     if (impl.graphics)
@@ -220,11 +223,8 @@ void ReleaseTargets(DiligentBackendState& impl) noexcept
             if (set.IsValid())
                 impl.graphics->DestroyBindingSet(set);
         }
-        for (const auto texture : {taa.velocity,
-                                   taa.history[0],
-                                   taa.history[1],
-                                   taa.historyDepth[0],
-                                   taa.historyDepth[1]})
+        for (const auto texture :
+             {taa.history[0], taa.history[1], taa.historyDepth[0], taa.historyDepth[1]})
         {
             if (texture.IsValid())
                 impl.graphics->DestroyTexture(texture);
@@ -232,9 +232,19 @@ void ReleaseTargets(DiligentBackendState& impl) noexcept
     }
     taa.resolveInputs = {};
     taa.sharpenInputs = {};
-    taa.velocity = {};
     taa.history = {};
     taa.historyDepth = {};
+    taa.current = 0;
+    taa.historyValid = false;
+}
+
+void ReleaseTargets(DiligentBackendState& impl) noexcept
+{
+    auto& taa = impl.temporalAA;
+    ReleaseHistories(impl);
+    if (impl.graphics && taa.velocity.IsValid())
+        impl.graphics->DestroyTexture(taa.velocity);
+    taa.velocity = {};
     taa.sceneColor = {};
     taa.sceneDepth = {};
     taa.width = 0;
@@ -258,27 +268,48 @@ void AddTexture(Gfx::GraphicsBindingSetDesc& desc, std::uint32_t slot, Gfx::Text
     return a.index == b.index && a.generation == b.generation;
 }
 
-/// The velocity and histories at the scene's size and the sets that read
-/// the scene into them, made again when the scene's targets change.
-[[nodiscard]] bool EnsureTargets(DiligentBackendState& impl)
+/// The velocity at the scene's size and, with `histories`, the histories
+/// and the sets that read the scene into them, made again when the scene's
+/// targets change. Without `histories` the histories are freed.
+[[nodiscard]] bool EnsureTargets(DiligentBackendState& impl, bool histories)
 {
     auto& taa = impl.temporalAA;
     const auto& scene = impl.hdrTarget;
-    if (taa.velocity.IsValid() && taa.width == scene.width && taa.height == scene.height &&
-        Same(taa.sceneColor, scene.color) && Same(taa.sceneDepth, scene.depth))
+    if (!taa.velocity.IsValid() || taa.width != scene.width || taa.height != scene.height ||
+        !Same(taa.sceneColor, scene.color) || !Same(taa.sceneDepth, scene.depth))
+    {
+        ReleaseTargets(impl);
+        Gfx::TextureDesc desc{};
+        desc.width = scene.width;
+        desc.height = scene.height;
+        desc.format = Gfx::ResourceFormat::Rgba16Float;
+        desc.debugName = "TemporalAAVelocity";
+        desc.usage = Gfx::TextureUsageFlags::RenderTarget | Gfx::TextureUsageFlags::Sampled;
+        taa.velocity = impl.graphics->CreateTexture(desc);
+        if (!taa.velocity.IsValid())
+        {
+            LOG_CAT_ERROR(Render, "Temporal AA: failed to create the velocity target");
+            return false;
+        }
+        taa.width = scene.width;
+        taa.height = scene.height;
+        taa.sceneColor = scene.color;
+        taa.sceneDepth = scene.depth;
+    }
+    if (!histories)
+    {
+        ReleaseHistories(impl);
+        return true;
+    }
+    if (taa.history[0].IsValid())
         return true;
 
-    ReleaseTargets(impl);
     auto& gfx = *impl.graphics;
     Gfx::TextureDesc desc{};
     desc.width = scene.width;
     desc.height = scene.height;
-    desc.format = Gfx::ResourceFormat::Rgba16Float;
-    desc.debugName = "TemporalAAVelocity";
-    desc.usage = Gfx::TextureUsageFlags::RenderTarget | Gfx::TextureUsageFlags::Sampled;
-    taa.velocity = gfx.CreateTexture(desc);
     desc.usage = Gfx::TextureUsageFlags::Storage | Gfx::TextureUsageFlags::Sampled;
-    bool ok = taa.velocity.IsValid();
+    bool ok = true;
     for (std::size_t i = 0; ok && i < taa.history.size(); ++i)
     {
         desc.format = Gfx::ResourceFormat::Rgba16Float;
@@ -324,10 +355,6 @@ void AddTexture(Gfx::GraphicsBindingSetDesc& desc, std::uint32_t slot, Gfx::Text
         ReleaseTargets(impl);
         return false;
     }
-    taa.width = scene.width;
-    taa.height = scene.height;
-    taa.sceneColor = scene.color;
-    taa.sceneDepth = scene.depth;
     return true;
 }
 
@@ -354,26 +381,46 @@ void AddTexture(Gfx::GraphicsBindingSetDesc& desc, std::uint32_t slot, Gfx::Text
 
 bool PrepareTemporalAA(DiligentBackendState& impl,
                        const Quality::AntiAliasingQuality& quality,
+                       bool motion,
                        Scene::Camera& camera,
                        TemporalAAFrame& frame)
 {
     frame = {};
     auto& taa = impl.temporalAA;
-    if (quality.mode != Quality::AntiAliasingMode::Taa || !impl.graphics ||
-        !impl.hdrTarget.color.IsValid() || !impl.hdrTarget.depth.IsValid())
+    const bool resolve = quality.mode == Quality::AntiAliasingMode::Taa;
+    if ((!resolve && !motion) || !impl.graphics || !impl.hdrTarget.color.IsValid() ||
+        !impl.hdrTarget.depth.IsValid())
     {
         ForgetHistory(taa);
         return false;
     }
-    // A second view this frame would blend into the first one's history.
+    // A second view this frame would blend into the first one's history,
+    // or move by the first one's motion.
     if (taa.usedThisFrame)
         return false;
-    if (!EnsureSharedResources(impl) || !EnsureTargets(impl))
+    if ((resolve && !EnsureSharedResources(impl)) || !EnsureTargets(impl, resolve))
     {
         ForgetHistory(taa);
         return false;
     }
     taa.usedThisFrame = true;
+
+    // Motion alone: the camera stays as given and nothing is resolved, so
+    // the history starts afresh once temporal anti-aliasing runs again.
+    if (!resolve)
+    {
+        taa.historyValid = false;
+        taa.jitterIndex = 0;
+        taa.frames = 0;
+        taa.resolved = false;
+        frame.unjitteredViewProj = camera.viewProj;
+        if (!camera.viewProj.InverseChecked(frame.invViewProj))
+            frame.invViewProj = ::SagaEngine::Math::Mat4::Identity();
+        frame.previousViewProj = taa.previousViewProjValid ? taa.previousViewProj
+                                                           : frame.unjitteredViewProj;
+        frame.active = true;
+        return true;
+    }
 
     // A history that starts afresh starts the jitter afresh too, so the same
     // frames are drawn the same way.
@@ -403,6 +450,7 @@ bool PrepareTemporalAA(DiligentBackendState& impl,
     frame.noiseIndex = taa.frames;
     taa.frames = (taa.frames + 1u) % 64u;
     frame.active = true;
+    frame.resolve = true;
     taa.resolved = false;
     return true;
 }

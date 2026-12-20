@@ -100,6 +100,10 @@ struct RenderFrameDiagnostics
     std::uint32_t depthOfFieldPassExecuted = 0;
     std::uint32_t depthOfFieldWidth = 0;
     std::uint32_t depthOfFieldHeight = 0;
+    /// Motion blur passes that ran this frame, and the side of its tiles in
+    /// pixels.
+    std::uint32_t motionBlurPassExecuted = 0;
+    std::uint32_t motionBlurTileSize = 0;
     std::uint32_t skyPassExecuted       = 0;
     std::uint32_t toneMapPassExecuted   = 0;
     /// SMAA passes that ran after tone mapping this frame.

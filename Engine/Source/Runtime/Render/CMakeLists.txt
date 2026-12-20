@@ -126,6 +126,7 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentIrradianceVolume.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentLocalLightPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentLocalShadowPass.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentMotionBlurPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceToken.h
