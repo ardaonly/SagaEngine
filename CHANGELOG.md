@@ -191,6 +191,10 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   packager by hand. A lock that is wrong for another reason is left alone.
 - The Code view now colors C# the same way as the C# beside the blocks in
   Split, and uses a monospace font.
+- Problems no longer says "Layout and shortcut changes are off because
+  Saga's editor setup did not load" on every start.
+- Object cards in Quick are sized to the font, so names such as Ground and
+  MainCamera are no longer cut to "Grou...".
 - A number typed with a decimal, such as 0.1, showed in its block as
   0.10000000149011612.
 - The category chips above the block palette wrap onto a second row in a

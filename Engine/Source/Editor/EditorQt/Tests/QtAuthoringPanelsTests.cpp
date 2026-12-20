@@ -56,6 +56,7 @@
 #include <QTextLayout>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QFontMetrics>
 #include <QPlainTextEdit>
 #include <QTextCursor>
 #include <QPushButton>
@@ -749,6 +750,12 @@ TEST(QtAuthoringPanelsTests, HierarchyCardsShowEveryObjectAndFollowTheSelection)
     EXPECT_TRUE(cards->isVisibleTo(hierarchy.Widget()));
     EXPECT_FALSE(tree->isVisibleTo(hierarchy.Widget()));
     ASSERT_EQ(cards->count(), 2) << "nested objects are cards too";
+    // Every card is wide enough for a name such as MainCamera; cards used
+    // to take the first card's size and cut the rest to "Grou...".
+    EXPECT_FALSE(cards->uniformItemSizes());
+    EXPECT_GE(cards->gridSize().width(),
+        QFontMetrics(cards->font()).horizontalAdvance(QStringLiteral("MainCamera")));
+    EXPECT_GE(cards->iconSize().width(), 40);
     const auto door = cards->findItems(QStringLiteral("Door"), Qt::MatchExactly);
     ASSERT_EQ(door.size(), 1);
     EXPECT_FALSE(door.front()->icon().isNull());

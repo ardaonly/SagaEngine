@@ -492,9 +492,16 @@ void WorkspaceCustomizationSession::PublishDiagnostics() const
         return;
     }
 
+    // Saga's work modes lay the editor out themselves; without a composition
+    // file there is nothing to customize, and that is not a problem to show.
+    std::vector<EditorCustomizationDiagnostic> published;
+    for (const auto& diagnostic : m_diagnosticsSnapshot)
+        if (m_snapshot != nullptr ||
+            diagnostic.code != "Customization.NoCompositionSnapshot")
+            published.push_back(diagnostic);
     m_diagnosticsService->ReplaceSource(
         kWorkspaceCustomizationDiagnosticSource,
-        ToEditorDiagnostics(m_diagnosticsSnapshot));
+        ToEditorDiagnostics(published));
 }
 
 void WorkspaceCustomizationSession::AddDiagnostic(

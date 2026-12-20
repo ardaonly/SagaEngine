@@ -23,6 +23,7 @@
 #include <QAction>
 #include <QComboBox>
 #include <QDropEvent>
+#include <QFontMetrics>
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -440,21 +441,35 @@ struct HierarchyPanel::Impl
         cards->setWrapping(true);
         cards->setResizeMode(QListView::Adjust);
         cards->setMovement(QListView::Static);
-        cards->setUniformItemSizes(true);
+        // Uniform sizes would measure every card by the first one, so a
+        // short first name ("Sun") cut the others to "Grou...".
+        cards->setUniformItemSizes(false);
         cards->setWordWrap(true);
-        cards->setTextElideMode(Qt::ElideRight);
-        cards->setIconSize(QSize(32, 32));
-        cards->setGridSize(QSize(84, 68));
+        cards->setTextElideMode(Qt::ElideMiddle);
         cards->setSpacing(4);
+        SizeCards();
         cards->setSelectionMode(QAbstractItemView::ExtendedSelection);
         cards->setContextMenuPolicy(Qt::CustomContextMenu);
         cards->setVisible(false);
         layout->addWidget(cards);
     }
 
+    /// The card grid follows the panel's font, so names such as
+    /// "MainCamera" fit on two lines at any display scale.
+    void SizeCards()
+    {
+        if (!cards) return;
+        const QFontMetrics metrics(cards->font());
+        const int icon = std::max(40, metrics.height() * 2 + 8);
+        const int width = std::max(icon + 32, metrics.horizontalAdvance(QStringLiteral("MainCamera")) + 20);
+        cards->setIconSize(QSize(icon, icon));
+        cards->setGridSize(QSize(width, icon + metrics.lineSpacing() * 2 + 14));
+    }
+
     void ShowCards(bool on)
     {
         cardView = on;
+        if (on) SizeCards();
         cards->setVisible(on);
         tree->setVisible(!on);
         // The network list explains rows of the tree; cards show no costs.

@@ -1096,3 +1096,30 @@ TEST(ShortcutCustomizationFeedbackTests, FailureMessageCarriesFirstDiagnosticDet
 }
 
 } // namespace
+
+TEST(WorkspaceCustomizationSessionTests, BuiltInLayoutWithoutCompositionShowsNoProblem)
+{
+    const fs::path root =
+        fs::temp_directory_path() / "saga_customization_without_composition";
+    fs::remove_all(root);
+    EditorDiagnosticsService diagnostics;
+
+    WorkspaceCustomizationSessionConfig workspaceConfig;
+    workspaceConfig.workspaceRoot = root;
+    workspaceConfig.diagnosticsService = &diagnostics;
+    WorkspaceCustomizationSession workspace;
+    ASSERT_TRUE(workspace.Init(std::move(workspaceConfig)));
+    workspace.RefreshAvailability(MakeAvailability());
+
+    ShortcutCustomizationSessionConfig shortcutConfig;
+    shortcutConfig.workspaceRoot = root;
+    shortcutConfig.diagnosticsService = &diagnostics;
+    ShortcutCustomizationSession shortcuts;
+    ASSERT_TRUE(shortcuts.Init(std::move(shortcutConfig)));
+    shortcuts.RefreshAvailability(MakeAvailability());
+
+    // The panels still know why they are locked; Problems stays clear.
+    EXPECT_FALSE(workspace.Diagnostics().empty());
+    EXPECT_TRUE(diagnostics.GetAll().empty());
+    fs::remove_all(root);
+}
