@@ -357,6 +357,9 @@
         add_custom_target(SagaScriptRuntimeBridge
             DEPENDS "${SAGA_SCRIPT_RUNTIME_BRIDGE_ASSEMBLY}"
         )
+        # Each fixture also builds the bridge project it references, in that
+        # project's own obj folder, so only one of them builds at a time.
+        set_property(GLOBAL APPEND PROPERTY JOB_POOLS saga_dotnet_fixtures=1)
 
         set(SAGA_GAMEPLAY_CONTRACT_FIXTURE_PROJECT
             "${SAGA_ROOT}/Tests/Fixtures/GameplayContracts/GameplayContractsFixture.csproj"
@@ -387,10 +390,11 @@
                 "${SAGA_ROOT}/Tests/Fixtures/GameplayContracts/ChallengeConsumer.cs"
                 "${SAGA_ROOT}/Tests/Fixtures/GameplayContracts/CollectibleConsumer.cs"
                 "${SAGA_ROOT}/Tests/Fixtures/GameplayContracts/Program.cs"
+            JOB_POOL saga_dotnet_fixtures
             COMMENT "Building managed gameplay contract fixture"
             VERBATIM
         )
-        add_custom_target(SagaGameplayContractManagedTests
+        add_custom_target(SagaGameplayContractManagedTests ALL
             DEPENDS "${SAGA_GAMEPLAY_CONTRACT_FIXTURE_ASSEMBLY}"
         )
         add_test(
@@ -431,10 +435,11 @@
                 "${SAGA_ROOT}/Tests/Fixtures/ArenaRushComposition/Program.cs"
                 "${SAGA_ROOT}/Samples/ArenaRush/Scripts/ArenaRushGameMode.cs"
                 "${SAGA_ROOT}/Samples/ArenaRush/Scripts/ArenaRushCollectibleStore.cs"
+            JOB_POOL saga_dotnet_fixtures
             COMMENT "Building Arena Rush composition fixture"
             VERBATIM
         )
-        add_custom_target(SagaArenaRushCompositionManagedTests
+        add_custom_target(SagaArenaRushCompositionManagedTests ALL
             DEPENDS "${SAGA_ARENA_RUSH_COMPOSITION_FIXTURE_ASSEMBLY}"
         )
         add_test(
@@ -475,10 +480,11 @@
                 "${SAGA_ROOT}/Tests/Fixtures/ArenaRushComposition/Program.cs"
                 "${SAGA_ROOT}/Samples/ArenaRush/Scripts/ArenaRushGameMode.cs"
                 "${SAGA_ROOT}/Samples/ArenaRush/Conversions/ArenaRushCollectibleStore.lowlevel.cs.txt"
+            JOB_POOL saga_dotnet_fixtures
             COMMENT "Building converted Arena Rush composition fixture"
             VERBATIM
         )
-        add_custom_target(SagaArenaRushLowLevelCompositionManagedTests
+        add_custom_target(SagaArenaRushLowLevelCompositionManagedTests ALL
             DEPENDS "${SAGA_ARENA_RUSH_LOWLEVEL_FIXTURE_ASSEMBLY}"
         )
         add_test(
@@ -517,10 +523,11 @@
                 SagaScriptRuntimeBridge
                 "${SAGA_COLLECTIBLE_BENCHMARK_PROJECT}"
                 "${SAGA_ROOT}/Tests/Fixtures/CollectibleBenchmark/Program.cs"
+            JOB_POOL saga_dotnet_fixtures
             COMMENT "Building collectible benchmark fixture"
             VERBATIM
         )
-        add_custom_target(SagaCollectibleBenchmarkManagedTests
+        add_custom_target(SagaCollectibleBenchmarkManagedTests ALL
             DEPENDS "${SAGA_COLLECTIBLE_BENCHMARK_ASSEMBLY}"
         )
         add_test(

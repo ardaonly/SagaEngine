@@ -9,12 +9,8 @@
 ///          Consumes a RawInputFrame (from backend), filters events relevant
 ///          to its device type, updates its InputState (current + edge detection).
 ///
-/// Hierarchy vs IInputDevice.h:
-///   Old IInputDevice: polled one event at a time, tracked state itself,
-///   exposed IsKeyDown() — mixing platform and state responsibilities.
-///
-///   This InputDevice: receives a full RawInputFrame each tick, extracts
-///   only what it cares about, and owns an InputState. No platform knowledge.
+/// Receives a full RawInputFrame each tick, extracts only what it
+/// cares about, and owns an InputState. No platform knowledge.
 ///
 /// Rules  :
 ///   - No platform headers included here.

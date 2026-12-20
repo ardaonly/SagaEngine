@@ -19,7 +19,7 @@ The boundary can be summarized as:
 Assets manifests
   -> Resources identity and registry
   -> IAssetSource or virtual file system
-  -> StreamingManager / ResourceStreamingPipeline
+  -> StreamingManager
   -> ResourceManager residency
   -> domain decoder and device upload
   -> Render, Audio, Script, or other consumer
@@ -132,7 +132,7 @@ Callbacks, if supported, run in a documented context. A worker callback cannot c
 
 ## Resource streaming pipeline
 
-`ResourceStreamingPipeline` coordinates registry lookup, request planning, source access, and result publication. It is useful when the caller needs a complete request lifecycle rather than a raw source read. The pipeline reports stage-specific errors: unknown identity is different from missing bytes; missing bytes are different from decode failure; decode failure is different from cancellation.
+A complete request covers registry lookup, request planning, source access, and result publication. Each stage reports stage-specific errors: unknown identity is different from missing bytes; missing bytes are different from decode failure; decode failure is different from cancellation.
 
 A pipeline stage should not silently change the requested asset kind. If a mesh path contains texture-like bytes, validation fails. Typed wrappers can verify headers/schema before constructing domain objects. Generic infrastructure remains independent of Render and Audio by transporting bytes and neutral metadata.
 

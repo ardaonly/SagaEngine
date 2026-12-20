@@ -18,6 +18,9 @@ for s in StarterArena EmptyProject; do
 done
 ```
 
+Then add them to `_saga_compat_projects` in
+`Engine/Source/Editor/EditorAuthoring/CMakeLists.txt`.
+
 Never edit an existing zip. If an old project can no longer be supported on
 purpose, delete its folder in the same change that breaks it, and say so in
 the changelog.

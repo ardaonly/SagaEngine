@@ -44,6 +44,12 @@ protected:
         (void)IconApplication();
         SetEditorContentRoot(std::filesystem::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor");
     }
+
+    void TearDown() override
+    {
+        // One test points at missing content; the tests after it share this root.
+        SetEditorContentRoot(std::filesystem::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor");
+    }
 };
 
 TEST_F(EditorIconsTest, EveryIconDrawsOnEverySurface)

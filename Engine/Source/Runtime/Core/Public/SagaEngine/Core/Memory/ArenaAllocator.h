@@ -92,7 +92,10 @@ public:
         std::size_t   blockOffset = 0;
     };
 
-    explicit ArenaAllocator(std::size_t blockBytes = kDefaultBlockBytes) noexcept;
+    /// `budgetBytes` is the most heap memory every block together may
+    /// take; a request past it returns nullptr.  Zero means no limit.
+    explicit ArenaAllocator(std::size_t blockBytes = kDefaultBlockBytes,
+                            std::size_t budgetBytes = 0) noexcept;
 
     ~ArenaAllocator() noexcept;
 
@@ -104,7 +107,8 @@ public:
     // ── Allocation ────────────────────────────────────────────────────────
 
     /// Allocate `bytes` with `alignment` guarantees.  Returns nullptr
-    /// if the request exceeds the arena budget (no heap fallback).
+    /// if the request exceeds the arena budget (no heap fallback) or
+    /// the heap is exhausted.
     /// `alignment` must be a power of two; non-powers-of-two are
     /// clamped up to the next power of two.
     [[nodiscard]] void* Allocate(
@@ -162,6 +166,7 @@ public:
 
     [[nodiscard]] const ArenaStats& Stats() const noexcept { return stats_; }
     [[nodiscard]] std::size_t       BlockBytes() const noexcept { return blockBytes_; }
+    [[nodiscard]] std::size_t       BudgetBytes() const noexcept { return budgetBytes_; }
     [[nodiscard]] std::size_t       BlockCount() const noexcept { return blocks_.size(); }
 
 private:
@@ -176,7 +181,8 @@ private:
 
     /// Append a new block sized `max(blockBytes_, minBytes)`.  Used
     /// both when the head block runs out of room and when an
-    /// oversized request needs a dedicated block.
+    /// oversized request needs a dedicated block.  False when the
+    /// budget or the heap has no room for it.
     [[nodiscard]] bool AppendBlock(std::size_t minBytes) noexcept;
 
     /// Clamp an alignment request up to the next power of two.  The
@@ -188,6 +194,7 @@ private:
 
     std::vector<Block>   blocks_;
     std::size_t          blockBytes_  = kDefaultBlockBytes; ///< Default block capacity.
+    std::size_t          budgetBytes_ = 0;                  ///< Most bytes all blocks may take; 0 is no limit.
     std::uint32_t        activeBlock_ = 0;                  ///< Index of the block the next allocation will try first.
     ArenaStats           stats_{};
 };

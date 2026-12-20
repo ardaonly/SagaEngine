@@ -112,7 +112,7 @@ TEST(PersistenceContractTests, EventLogCommitsAndDoesNotClaimReplaySupport)
     }
 
     ASSERT_EQ(database->appendCount.load(std::memory_order_acquire), 1u);
-    EXPECT_EQ(database->lastType, "BATCH_COMMIT");
+    EXPECT_EQ(database->lastType, "BATCH_COMMIT_V2");
     EXPECT_FALSE(database->lastPayload.empty());
 
     bool replayCallbackCalled = false;

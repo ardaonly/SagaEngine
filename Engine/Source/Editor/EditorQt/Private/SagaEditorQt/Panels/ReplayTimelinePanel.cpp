@@ -784,39 +784,45 @@ private:
         summary_->setToolTip(summary_->text());
     }
 };
+
+class QtReplayTimelinePanel final : public ReplayTimelinePanel
+{
+public:
+    ~QtReplayTimelinePanel() override { delete widget_.data(); }
+
+    [[nodiscard]] PanelId GetPanelId() const override { return "saga.panel.replay_timeline"; }
+    [[nodiscard]] std::string GetTitle() const override { return "Replay Timeline"; }
+    [[nodiscard]] QWidget* Widget() const noexcept override { return widget_.data(); }
+    void OnShutdown() override { if (widget_) widget_->Pause(); }
+
+    [[nodiscard]] bool OpenRecording(const std::filesystem::path& path) override
+    {
+        return widget_ && widget_->Open(path);
+    }
+
+    [[nodiscard]] bool CompareRecording(const std::filesystem::path& other, std::uint32_t currentTick,
+                                        std::uint32_t otherTick, double tolerance) override
+    {
+        return widget_ && widget_->Compare(other, ReplayAlignment{currentTick, otherTick, tolerance});
+    }
+
+    [[nodiscard]] bool SaveTest(const std::filesystem::path& path, bool currentTickOnly) override
+    {
+        return widget_ && widget_->SaveTest(path, currentTickOnly);
+    }
+
+    [[nodiscard]] bool CheckTest(const std::filesystem::path& path) override
+    {
+        return widget_ && widget_->CheckTest(path);
+    }
+
+private:
+    QPointer<TimelineWidget> widget_ = new TimelineWidget();
+};
 } // namespace
 
-struct ReplayTimelinePanel::Impl
+std::unique_ptr<ReplayTimelinePanel> ReplayTimelinePanel::Create()
 {
-    QPointer<TimelineWidget> widget = new TimelineWidget();
-    ~Impl() { delete widget.data(); }
-};
-
-ReplayTimelinePanel::ReplayTimelinePanel() : impl_(std::make_unique<Impl>()) {}
-ReplayTimelinePanel::~ReplayTimelinePanel() = default;
-PanelId ReplayTimelinePanel::GetPanelId() const { return "saga.panel.replay_timeline"; }
-std::string ReplayTimelinePanel::GetTitle() const { return "Replay Timeline"; }
-QWidget* ReplayTimelinePanel::Widget() const noexcept { return impl_->widget.data(); }
-void ReplayTimelinePanel::OnShutdown() { if (impl_->widget) impl_->widget->Pause(); }
-
-bool ReplayTimelinePanel::OpenRecording(const std::filesystem::path& path)
-{
-    return impl_->widget && impl_->widget->Open(path);
-}
-
-bool ReplayTimelinePanel::CompareRecording(const std::filesystem::path& other, std::uint32_t currentTick,
-                                           std::uint32_t otherTick, double tolerance)
-{
-    return impl_->widget && impl_->widget->Compare(other, ReplayAlignment{currentTick, otherTick, tolerance});
-}
-
-bool ReplayTimelinePanel::SaveTest(const std::filesystem::path& path, bool currentTickOnly)
-{
-    return impl_->widget && impl_->widget->SaveTest(path, currentTickOnly);
-}
-
-bool ReplayTimelinePanel::CheckTest(const std::filesystem::path& path)
-{
-    return impl_->widget && impl_->widget->CheckTest(path);
+    return std::make_unique<QtReplayTimelinePanel>();
 }
 } // namespace SagaEditor

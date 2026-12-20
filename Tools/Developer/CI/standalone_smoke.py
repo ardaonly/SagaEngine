@@ -35,6 +35,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from windows_libraries import missing_libraries, system_folder
+
 
 @dataclass
 class Check:
@@ -351,6 +353,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--min-frames", type=int, default=120)
     parser.add_argument("--multiplayer", action="store_true",
                         help="play a match with a server and two players instead of the interaction smoke")
+    parser.add_argument("--check-libraries", action="store_true",
+                        help="Windows: every DLL the game needs must be in it or part of Windows")
     parser.add_argument("--max-startup-seconds", type=float, default=30.0)
     parser.add_argument("--max-memory-mb", type=float, default=2048.0)
     args = parser.parse_args(argv)
@@ -387,6 +391,11 @@ def main(argv: list[str] | None = None) -> int:
             return finish(report, args.report)
         size = sum(f.stat().st_size for f in output.rglob("*") if f.is_file())
         report.metrics["exportSizeMb"] = round(size / (1024 * 1024), 1)
+
+        if args.check_libraries:
+            missing = missing_libraries(output / "bin", system_folder())
+            report.check("libraries", not missing, "the game brings every DLL it needs" if not missing
+                         else "missing " + ", ".join(sorted(missing)))
 
         command, envelope, envelope_dir = load_launch(output)
         working_dir = output / "Project"

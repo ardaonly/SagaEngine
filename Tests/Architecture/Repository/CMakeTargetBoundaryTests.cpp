@@ -887,7 +887,9 @@ TEST(CMakeTargetBoundaryTests, RuntimeHostComposesCohesivePrivateSessions)
         EXPECT_EQ(frameLoop.find(detail), std::string::npos) << detail;
     EXPECT_EQ(headless.find("RuntimeRenderSession"), std::string::npos);
     EXPECT_NE(graphical.find("RuntimeUiSession ui;"), std::string::npos);
-    EXPECT_LT(graphical.find("RuntimeRenderSession render("), graphical.find("RuntimeUiSession ui;"));
+    // The caller owns the renderer and lends it, so the UI made after it goes first.
+    EXPECT_NE(graphical.find("auto& render = *session;"), std::string::npos);
+    EXPECT_LT(graphical.find("auto& render = *session;"), graphical.find("RuntimeUiSession ui;"));
     EXPECT_EQ(graphical.find("render.Shutdown("), std::string::npos);
     EXPECT_NE(launch.find("Runtime.Envelope.SchemaInvalid"), std::string::npos);
     EXPECT_EQ(frameLoop.find("Runtime.Envelope.SchemaInvalid"), std::string::npos);

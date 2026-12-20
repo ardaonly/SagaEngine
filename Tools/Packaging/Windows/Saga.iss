@@ -56,7 +56,7 @@ Name: "{autodesktop}\Saga"; Filename: "{app}\bin\Saga.exe"; Tasks: desktopicon
 
 [Registry]
 ; Per-user file association (HKCU\Software\Classes via HKA in a per-user install).
-Root: HKA; Subkey: "Software\Classes\.sagaproj"; ValueType: string; ValueName: ""; ValueData: "Saga.Project"; Flags: uninsdeletevalue; Tasks: associate
+Root: HKA; Subkey: "Software\Classes\.sagaproj"; ValueType: string; ValueName: ""; ValueData: "Saga.Project"; Flags: uninsdeletevalue uninsdeletekeyifempty; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Saga.Project"; ValueType: string; ValueName: ""; ValueData: "Saga Project"; Flags: uninsdeletekey; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Saga.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\Saga.exe"",0"; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Saga.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\Saga.exe"" ""%1"""; Tasks: associate

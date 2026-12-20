@@ -20,7 +20,7 @@
 /// What this is NOT:
 ///   - Not a "zone". Zones are static. Cells are dynamic.
 ///   - Not an ECS world. Cells contain entities but simulation runs via domains.
-///   - Not a network endpoint. Migration is handled by WorldNode.
+///   - Not a network endpoint. Migration is handled by the owner.
 
 #pragma once
 
@@ -204,12 +204,11 @@ struct SimCellThresholds
 ///   Created(id, footprint) → Load() → Activate() → [Tick() × N] → Destroy()
 ///
 /// Structural changes (split/merge/migrate) transition through intermediate
-/// states so that other cells and the WorldNode can react consistently.
+/// states so that other cells and the owner can react consistently.
 ///
 /// Thread model:
-///   A SimCell is ticked by the DomainScheduler on the owning WorldNode's
-///   simulation thread.  Cross-cell queries go through the RelevanceGraph,
-///   not direct method calls.
+///   A SimCell is ticked on its owner's simulation thread.  Cells do not call
+///   each other directly.
 class SimCell
 {
 public:
@@ -307,12 +306,12 @@ public:
 
     // ─── Events ───────────────────────────────────────────────────────────────
 
-    /// Append an event to this cell's event log.  The caller (WorldNode)
+    /// Append an event to this cell's event log.  The caller
     /// is responsible for persisting the event to the EventStream.
     void AppendEvent(SimCellEvent evt) noexcept;
 
     /// Drain and return all events since the last call.  Used by the
-    /// WorldNode to batch events to the EventStream.
+    /// owner to batch events to the EventStream.
     [[nodiscard]] std::vector<SimCellEvent> DrainEvents() noexcept;
 
     // ─── State transitions ────────────────────────────────────────────────────

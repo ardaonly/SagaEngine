@@ -21,6 +21,7 @@
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditorQt/EditorStyle.h"
 #include "SagaEditorQt/QtUIMainWindow.h"
 #include "SagaEditorQt/CustomizeEditorDialog.h"
 #include "SagaEditor/Authoring/AuthoringMode.h"
@@ -86,7 +87,13 @@ namespace fs = std::filesystem;
 
 QApplication& Application()
 {
-    static const bool configured = [] { qputenv("QT_QPA_PLATFORM", "offscreen"); return true; }();
+    static const bool configured = []
+    {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        // The panels draw their icons from the editor's own content.
+        SagaEditor::SetEditorContentRoot(fs::path(SAGA_SOURCE_ROOT) / "Engine" / "Content" / "Editor");
+        return true;
+    }();
     (void)configured;
     if (auto* existing = qobject_cast<QApplication*>(QCoreApplication::instance()))
         return *existing;
@@ -969,14 +976,14 @@ TEST(QtAuthoringPanelsTests, HierarchySelectsHundredsWithOneNotification)
     int calls = 0;
     const auto sub = selection.Subscribe([&](const auto&) { ++calls; });
     search->setText(QStringLiteral("Lamp"));
-    emit search->returnPressed();
+    Q_EMIT search->returnPressed();
     EXPECT_EQ(selection.Count(), 512U);
     EXPECT_EQ(tree->selectedItems().size(), 512);
     EXPECT_EQ(cards->selectedItems().size(), 512);
-    emit search->returnPressed();
+    Q_EMIT search->returnPressed();
     EXPECT_EQ(calls, 1);
     search->setText(QStringLiteral("no matching object"));
-    emit search->returnPressed();
+    Q_EMIT search->returnPressed();
     EXPECT_TRUE(selection.IsEmpty());
     EXPECT_EQ(calls, 2);
     selection.Unsubscribe(sub);
@@ -1468,7 +1475,8 @@ TEST(QtAuthoringPanelsTests, PackagesPanelRendersVerifiedPermanentCatalogState)
 TEST(QtAuthoringPanelsTests, GpuTimingsPanelShowsEachPassAndTheFrame)
 {
     (void)Application();
-    SagaEditor::GpuTimingsPanel panel;
+    const auto owned = SagaEditor::GpuTimingsPanel::Create();
+    auto& panel = *owned;
     EXPECT_EQ(panel.GetPanelId(), "saga.panel.gpu_timings");
     EXPECT_EQ(panel.GetTitle(), "GPU Timings");
     auto* summary = panel.Widget()->findChild<QLabel*>("GpuTimingsSummary");
@@ -1934,7 +1942,7 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     const auto coin = cards->findItems(QStringLiteral("Coin"), Qt::MatchExactly);
     ASSERT_EQ(coin.size(), 1);
     EXPECT_FALSE(coin.front()->icon().isNull());
-    emit cards->itemActivated(coin.front());
+    Q_EMIT cards->itemActivated(coin.front());
     ASSERT_EQ(scene->Entities().size(), count + 1);
     const auto& added = scene->Entities().back();
     EXPECT_EQ(added.name, "Coin");
@@ -1954,7 +1962,7 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     search->setText(QStringLiteral("pearl"));
     const auto pearl = cards->findItems(QStringLiteral("Pearl"), Qt::MatchExactly);
     ASSERT_EQ(pearl.size(), 1);
-    emit cards->itemActivated(pearl.front());
+    Q_EMIT cards->itemActivated(pearl.front());
     EXPECT_TRUE(fs::exists(fixture.root / "Content" / "SagaAssets" / "saga.pearl" / "asset.json"))
         << notice->text().toStdString();
     EXPECT_TRUE(notice->text().contains(QStringLiteral("CC BY 4.0")));
@@ -2052,6 +2060,31 @@ TEST(QtAuthoringPanelsTests, NewBehaviorRightAfterANewPartLandsOnThatPart)
     inspector.OnShutdown();
     hierarchy.OnShutdown();
 }
+
+TEST(QtAuthoringPanelsTests, ClosingTheInspectorTakesItsQueuedRefreshAlong)
+{
+    // A scene edit queues a refresh for the next event round. The panel can
+    // be gone by then; its screen stayed behind and ran the refresh anyway.
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::UndoRedoStack journal;
+    QPointer<QWidget> view;
+    {
+        SagaEditor::SelectionManager selection;
+        SagaEditor::InspectorPanel inspector;
+        inspector.SetDocumentWorkspace(&fixture.workspace);
+        inspector.SetSelectionManager(&selection);
+        inspector.SetUndoRedoStack(&journal);
+        inspector.OnInit();
+        selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+        EXPECT_EQ(inspector.AddBehavior("later"), "");
+        view = inspector.Widget();
+        inspector.OnShutdown();
+    }
+    EXPECT_TRUE(view.isNull()) << "the Inspector's screen goes with the panel";
+    QApplication::processEvents();
+}
+
 TEST(QtAuthoringPanelsTests, TwoNewBehaviorsBothReachTheSavedScene)
 {
     // New scripts were on disk while the saved scene ran none of them.
@@ -2077,7 +2110,9 @@ TEST(QtAuthoringPanelsTests, TwoNewBehaviorsBothReachTheSavedScene)
     inspector.OnInit();
     const auto items = SagaEditor::SagaKitItems();
     const auto cube = std::find_if(items.begin(), items.end(), [](const auto& item) { return item.key == "saga/object.cube"; });
+    ASSERT_NE(cube, items.end());
     const auto placed = SagaEditor::PlaceKitItem(fixture.workspace, journal, *cube, std::nullopt);
+    ASSERT_TRUE(placed.entityId.has_value());
     selection.SetSelection(SagaEditor::SceneSelectionId("main", *placed.entityId));
     QApplication::processEvents();
     EXPECT_EQ(inspector.AddBehavior("test"), "");
@@ -2146,7 +2181,7 @@ TEST(QtAuthoringPanelsTests, ScenePickerShowsEverySceneAndSwitchesTheOpenOne)
 
     // Picking the other scene shows its objects.
     picker->setCurrentIndex(1);
-    emit picker->activated(1);
+    Q_EMIT picker->activated(1);
     ASSERT_NE(fixture.workspace.ActiveScene(), nullptr);
     EXPECT_EQ(fixture.workspace.ActiveScene()->SceneId(), "main");
     EXPECT_FALSE(tree->findItems(QStringLiteral("Door"), Qt::MatchRecursive).isEmpty());

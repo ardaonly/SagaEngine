@@ -25,8 +25,10 @@ struct RuntimeLaunchReadResult final
 class RuntimeLaunchSession final
 {
 public:
+    /// Several player windows share one envelope. With an output tag, this one
+    /// keeps its own result, startup record and log beside the server's.
     [[nodiscard]] static RuntimeLaunchReadResult ReadEnvelope(
-        const std::filesystem::path& path);
+        const std::filesystem::path& path, const std::string& outputTag = {});
     [[nodiscard]] static std::optional<RuntimePlayError> PublishReady(
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope);
     [[nodiscard]] static std::string ReadFile(const std::filesystem::path& path);

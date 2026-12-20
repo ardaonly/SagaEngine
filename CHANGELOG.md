@@ -183,6 +183,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Fixed
 
+- The editor could crash when it closed right after a change to the scene.
+- Uninstalling Saga on Windows also removes its empty `.sagaproj` file type
+  entry.
 - The mouse wheel now zooms orthographic views (Front, Top, Side) instead
   of doing nothing.
 

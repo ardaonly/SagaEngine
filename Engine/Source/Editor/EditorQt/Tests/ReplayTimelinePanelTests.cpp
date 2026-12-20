@@ -45,7 +45,7 @@ protected:
 #else
         root = folder.path().toStdString();
 #endif
-        panel = std::make_unique<ReplayTimelinePanel>();
+        panel = ReplayTimelinePanel::Create();
         widget = panel->Widget();
         widget->resize(980, 290);
         widget->show();

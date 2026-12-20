@@ -29,6 +29,7 @@
 #include <QJsonObject>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPointer>
 #include <QToolButton>
 #include <QGroupBox>
 #include <QLabel>
@@ -179,7 +180,7 @@ QString RawValueText(const QJsonValue& value)
 
 struct InspectorPanel::Impl
 {
-    QWidget*     widget       = nullptr; ///< Outer panel widget (owned by Qt).
+    QPointer<QWidget> widget;            ///< Outer panel widget; a dock may delete it first.
     QScrollArea* scrollArea   = nullptr; ///< Scrollable host for the editor list.
     QWidget*     editorHost   = nullptr; ///< Vertical stack of editor frames.
     QVBoxLayout* editorLayout = nullptr; ///< Layout that holds editor frames.
@@ -262,6 +263,14 @@ struct InspectorPanel::Impl
         scrollArea->setWidget(editorHost);
     }
 
+    /// The screen goes with the panel. A refresh it still has queued would
+    /// otherwise reach a panel that no longer exists.
+    ~Impl()
+    {
+        editors.clear();
+        delete widget.data();
+    }
+
     enum TransformRow : std::size_t { PositionRow = 0, RotationRow = 1, ScaleRow = 2 };
 
     void ClearSceneForm()
@@ -320,7 +329,7 @@ struct InspectorPanel::Impl
         SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
         if (!transaction.SetComponentProperty(selectedEntityId, type, key, ToJsonText(value), attachment))
             // Refused or unchanged: show the stored value again.
-            QTimer::singleShot(0, widget, [this] { ShowComponentValues(); });
+            QTimer::singleShot(0, widget.data(), [this] { ShowComponentValues(); });
     }
 
     void ShowComponentValues()
@@ -802,7 +811,7 @@ struct InspectorPanel::Impl
             observedScene = workspace->ActiveScene();
             sceneSubscription = observedScene->SubscribeChanges([this]
             {
-                QTimer::singleShot(0, widget, [this]
+                QTimer::singleShot(0, widget.data(), [this]
                 {
                     RebuildSceneEntity(selectionMgr ? selectionMgr->GetPrimary() : kInvalidSelectableId);
                 });

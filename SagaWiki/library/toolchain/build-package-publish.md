@@ -203,7 +203,8 @@ Example: releasing `0.0.11`.
 
 5. Pushing the tag starts the **Release** workflow on GitHub. It checks that
    the tag matches `VERSION` and that `CHANGELOG.md` has a `## [0.0.11]`
-   section, builds Windows and Linux, checks `Saga --version`, and publishes
+   section, builds Windows and Linux, checks `Saga --version`, runs the
+   [Windows package tests](#windows-package-tests), and publishes
    `SagaSetup-0.0.11.exe`, `Saga-0.0.11-windows-x64.zip` and
    `SAGA-linux-x64-v0.0.11.tar.gz` as a GitHub Release whose notes are that
    changelog section.
@@ -214,6 +215,27 @@ If the workflow fails, nothing is published. Fix the problem on `main`, then
 move the tag to the fixed commit (`git tag -f v0.0.11` and
 `git push -f origin v0.0.11`) to run it again. Never move a tag after its
 release has been published; release a new patch version instead.
+
+### Windows package tests
+
+After every build of `main`, and before a release is published, GitHub uses the
+finished Windows package on machines that did not build it
+(`.github/workflows/windows-package-tests.yml`):
+
+- **Windows package on a clean machine** looks for DLLs the package needs but
+  does not bring, then starts `Saga` and `SagaRuntime`. It also warns when the
+  download or the start time grew by more than 5%.
+- **Windows installer** installs `SagaSetup-<version>.exe` silently, opens Saga,
+  uninstalls it and checks that no file, shortcut or registry entry is left.
+- **Windows first game** exports the packaged StarterArena sample and plays the
+  exported game headless.
+
+Visual Studio and .NET are hidden from every program in these tests. To run one
+yourself, for example on a package from `scripts\package.ps1 -ZipOnly`:
+
+```powershell
+python Tools\Developer\CI\windows_package_test.py start --package dist
+```
 
 ### Choosing the next number
 

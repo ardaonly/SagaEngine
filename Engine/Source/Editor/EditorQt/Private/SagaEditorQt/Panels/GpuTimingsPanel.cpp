@@ -31,11 +31,9 @@ constexpr int kRefreshMilliseconds = 500;
     return QString::number(value, 'f', 2) + QStringLiteral(" ms");
 }
 
-} // namespace
-
 // ─── Qt Widget Implementation ────────────────────────────────────────────────
 
-struct GpuTimingsPanel::Impl
+struct GpuTimingsScreen
 {
     QWidget* widget = nullptr;
     QLabel* summaryLabel = nullptr;
@@ -43,11 +41,11 @@ struct GpuTimingsPanel::Impl
     // The dock may delete the widget, and the timer with it, before the
     // panel goes away.
     QPointer<QTimer> timer;
-    Source source;
+    GpuTimingsPanel::Source source;
     GpuTimingsSnapshot shown;
     std::string summary;
 
-    Impl()
+    GpuTimingsScreen()
     {
         widget = new QWidget();
         auto* layout = new QVBoxLayout(widget);
@@ -89,7 +87,7 @@ struct GpuTimingsPanel::Impl
         Show({});
     }
 
-    ~Impl()
+    ~GpuTimingsScreen()
     {
         if (timer)
         {
@@ -137,44 +135,47 @@ struct GpuTimingsPanel::Impl
     }
 };
 
-// ─── GpuTimingsPanel ─────────────────────────────────────────────────────────
+// ─── Panel ───────────────────────────────────────────────────────────────────
 
-GpuTimingsPanel::GpuTimingsPanel()
-    : m_impl(std::make_unique<Impl>())
+class QtGpuTimingsPanel final : public GpuTimingsPanel
 {
-}
+public:
+    [[nodiscard]] PanelId GetPanelId() const override { return "saga.panel.gpu_timings"; }
+    [[nodiscard]] std::string GetTitle() const override { return "GPU Timings"; }
+    [[nodiscard]] QWidget* Widget() const noexcept override { return m_screen.widget; }
 
-GpuTimingsPanel::~GpuTimingsPanel() = default;
+    void OnInit() override
+    {
+        if (m_screen.timer)
+            m_screen.timer->start();
+    }
 
-PanelId GpuTimingsPanel::GetPanelId() const { return "saga.panel.gpu_timings"; }
-std::string GpuTimingsPanel::GetTitle() const { return "GPU Timings"; }
-QWidget* GpuTimingsPanel::Widget() const noexcept { return m_impl->widget; }
+    void OnShutdown() override
+    {
+        if (m_screen.timer)
+            m_screen.timer->stop();
+    }
 
-void GpuTimingsPanel::OnInit()
+    void SetSource(Source source) override
+    {
+        m_screen.source = std::move(source);
+        m_screen.Refresh();
+    }
+
+    void Refresh() override { m_screen.Refresh(); }
+
+    [[nodiscard]] const GpuTimingsSnapshot& Shown() const noexcept override { return m_screen.shown; }
+    [[nodiscard]] std::string SummaryText() const override { return m_screen.summary; }
+
+private:
+    GpuTimingsScreen m_screen;
+};
+
+} // namespace
+
+std::unique_ptr<GpuTimingsPanel> GpuTimingsPanel::Create()
 {
-    if (m_impl->timer)
-        m_impl->timer->start();
+    return std::make_unique<QtGpuTimingsPanel>();
 }
-
-void GpuTimingsPanel::OnShutdown()
-{
-    if (m_impl->timer)
-        m_impl->timer->stop();
-}
-
-void GpuTimingsPanel::SetSource(Source source)
-{
-    m_impl->source = std::move(source);
-    m_impl->Refresh();
-}
-
-void GpuTimingsPanel::Refresh() { m_impl->Refresh(); }
-
-const GpuTimingsSnapshot& GpuTimingsPanel::Shown() const noexcept
-{
-    return m_impl->shown;
-}
-
-std::string GpuTimingsPanel::SummaryText() const { return m_impl->summary; }
 
 } // namespace SagaEditor

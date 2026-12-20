@@ -94,9 +94,11 @@ namespace
     {
         return ScenarioStateReadResult::Missing("authoring-mode diff path is malformed");
     }
-    const auto find = [&modes](const std::string& id)
+    const auto find = [&modes](const std::string& requested)
         -> const SagaEditor::AuthoringMode*
     {
+        // Scenarios still say level1..level3 for the work modes.
+        const auto id = SagaEditor::CanonicalEditorWorkModeId(requested);
         const auto it = std::find_if(
             modes.Modes().begin(), modes.Modes().end(),
             [&id](const SagaEditor::AuthoringMode& mode) {

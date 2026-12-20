@@ -2,6 +2,10 @@
 function(saga_setup_thirdparty)
     find_package(asio CONFIG REQUIRED)
     find_package(Qt6 CONFIG REQUIRED COMPONENTS Core Gui Widgets)
+    # Qt's lowercase keyword macros (slots, signals, emit) rewrite ordinary names
+    # in engine headers. Every target that links Qt uses Q_SLOTS, Q_SIGNALS, Q_EMIT.
+    set_property(TARGET Qt6::Core APPEND PROPERTY
+        INTERFACE_COMPILE_DEFINITIONS QT_NO_KEYWORDS)
     find_package(libpqxx CONFIG REQUIRED)
     find_package(hiredis CONFIG REQUIRED)
     find_package(redis++ CONFIG REQUIRED)

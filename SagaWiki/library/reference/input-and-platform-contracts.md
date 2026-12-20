@@ -60,7 +60,7 @@ Focused replication or sample evidence can show that one command path is determi
 
 ## Platform abstraction
 
-The same module currently exposes `IWindow`, `IInputDevice`, `IFileSystem`, `IHighPrecisionTimer`, `IDebugRenderer2D`, and `PlatformFactory`. These interfaces give programs a vendor-neutral construction and usage boundary. They do not make Input the owner of general asset I/O, rendering, or diagnostics.
+The same module currently exposes `IWindow`, `IFileSystem`, `IHighPrecisionTimer`, `IDebugRenderer2D`, and `PlatformFactory`. These interfaces give programs a vendor-neutral construction and usage boundary. They do not make Input the owner of general asset I/O, rendering, or diagnostics.
 
 `IFileSystem` at this layer supports platform access required by the host. Asset identity, VFS policy, package mounts, and resource streaming remain Assets/Resources concerns. `IDebugRenderer2D` is a narrow diagnostic/platform port, not an alternate Render API.
 

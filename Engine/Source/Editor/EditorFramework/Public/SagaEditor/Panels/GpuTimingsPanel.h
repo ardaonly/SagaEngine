@@ -2,7 +2,7 @@
 /// @file GpuTimingsPanel.h
 /// @brief Panel that shows how long the GPU spends on each render pass.
 ///
-/// Qt-free header. All widget internals live in the Impl (GpuTimingsPanel.cpp).
+/// Qt-free header. EditorQt implements the panel (GpuTimingsPanel.cpp).
 
 #pragma once
 
@@ -41,36 +41,24 @@ struct GpuTimingsSnapshot
 
 /// Lists GPU milliseconds per pass and for the whole frame. While visible it
 /// asks its source for new numbers twice a second.
-class GpuTimingsPanel final : public IPanel
+class GpuTimingsPanel : public IPanel
 {
 public:
     using Source = std::function<GpuTimingsSnapshot()>;
 
-    GpuTimingsPanel();
-    ~GpuTimingsPanel() override;
-
-    [[nodiscard]] PanelId GetPanelId() const override;
-    [[nodiscard]] std::string GetTitle() const override;
-    [[nodiscard]] QWidget* Widget() const noexcept override;
-
-    void OnInit() override;
-    void OnShutdown() override;
+    [[nodiscard]] static std::unique_ptr<GpuTimingsPanel> Create();
 
     /// Where the numbers come from, usually the world viewport. Without a
     /// source the panel says nothing is being measured.
-    void SetSource(Source source);
+    virtual void SetSource(Source source) = 0;
 
     /// Reads the source now instead of waiting for the next tick.
-    void Refresh();
+    virtual void Refresh() = 0;
 
     /// What the panel shows at the moment.
-    [[nodiscard]] const GpuTimingsSnapshot& Shown() const noexcept;
+    [[nodiscard]] virtual const GpuTimingsSnapshot& Shown() const noexcept = 0;
     /// The line above the table, such as "Frame 4.20 ms over 30 frames".
-    [[nodiscard]] std::string SummaryText() const;
-
-private:
-    struct Impl;
-    std::unique_ptr<Impl> m_impl;
+    [[nodiscard]] virtual std::string SummaryText() const = 0;
 };
 
 } // namespace SagaEditor
