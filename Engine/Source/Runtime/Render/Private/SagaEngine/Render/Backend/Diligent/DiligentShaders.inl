@@ -549,7 +549,8 @@ float3 AmbientReflection(float3 worldPos, float3 dir, float roughness)
                                                BoxProjectedDirection(worldPos, dir), mip).rgb;
     return lerp(sky, probe, weight);
 }
-
+)"
+R"(
 // Karis' analytic fit of the split-sum BRDF term ("Physically Based Shading
 // on Mobile", 2014): how much of the prefiltered light a surface reflects,
 // without a lookup texture.
