@@ -1022,13 +1022,18 @@ float4 main(in FullscreenOutput In) : SV_Target
 // ─── Tone mapping ───────────────────────────────────────────────────
 
 // Runs on the graphics adapter, so its bindings follow SagaGraphics names:
-// texture slots 0 and 3 with their samplers in the next slot, slot 5
+// texture slots 0, 3 and 6 with their samplers in the next slot, slot 5
 // without one, inline constants in slot 2.
 static constexpr char kToneMapPS[] = R"(
 cbuffer SagaConstants2
 {
-    float4 g_Post;  // x exposure, y tone mapper (1 ACES, 2 AgX), z premultiply, w auto
-    float4 g_Bloom; // x intensity (0 off), y 1 / levels summed into the bloom
+    float4 g_Post;    // x exposure, y tone mapper (1 ACES, 2 AgX), z premultiply, w auto
+    float4 g_Bloom;   // x intensity (0 off), y 1 / levels summed into the bloom
+    float4 g_Grade;   // x grading on, y saturation, z contrast, w look table intensity (0 off)
+    float4 g_Balance[3]; // rows of the white balance matrix
+    float4 g_Slope;
+    float4 g_Offset;
+    float4 g_Power;
 };
 
 Texture2D    SagaTexture0;
@@ -1039,6 +1044,10 @@ Texture2D    SagaTexture3;
 SamplerState SagaTexture3_sampler;
 // The log2 luminance auto exposure adapted to; read only when g_Post.w is set.
 Texture2D<float> SagaTexture5;
+// The look table, N squares of N x N side by side; read only when g_Grade.w
+// is set.
+Texture2D    SagaTexture6;
+SamplerState SagaTexture6_sampler;
 
 struct FullscreenOutput
 {
@@ -1094,6 +1103,49 @@ float3 ToneMapAgx(float3 color)
     return pow(max(v, 0.0), 2.2);
 }
 
+// White balance, saturation and contrast around middle grey, then the ASC
+// CDL's slope, offset and power per channel.
+float3 Grade(float3 color)
+{
+    color = float3(dot(g_Balance[0].xyz, color),
+                   dot(g_Balance[1].xyz, color),
+                   dot(g_Balance[2].xyz, color));
+    float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+    color = max(lerp(luma.xxx, color, g_Grade.y), 0.0);
+    color = 0.18 * pow(color / 0.18 + 1e-10, g_Grade.z);
+    return pow(max(color * g_Slope.rgb + g_Offset.rgb, 0.0), g_Power.rgb);
+}
+
+float3 ToDisplay(float3 c)
+{
+    float3 curve = 1.055 * pow(max(c, 0.0031308), 1.0 / 2.4) - 0.055;
+    return lerp(curve, c * 12.92, step(c, 0.0031308));
+}
+
+float3 FromDisplay(float3 c)
+{
+    float3 curve = pow((max(c, 0.04045) + 0.055) / 1.055, 2.4);
+    return lerp(curve, c / 12.92, step(c, 0.04045));
+}
+
+// Looks the display colour up in the look table, bilinear inside a square
+// and linear between the two nearest squares.
+float3 LookUp(float3 color)
+{
+    float width;
+    float size;
+    SagaTexture6.GetDimensions(width, size);
+    float3 cell = saturate(ToDisplay(saturate(color))) * (size - 1.0);
+    float blue = floor(cell.b);
+    float2 texel = (cell.rg + 0.5) / float2(size * size, size);
+    float2 square = float2(1.0 / size, 0.0);
+    float3 low = SagaTexture6.SampleLevel(SagaTexture6_sampler, texel + square * blue, 0).rgb;
+    float3 high = SagaTexture6.SampleLevel(
+        SagaTexture6_sampler, texel + square * min(blue + 1.0, size - 1.0), 0).rgb;
+    float3 graded = FromDisplay(saturate(lerp(low, high, cell.b - blue)));
+    return lerp(color, graded, g_Grade.w);
+}
+
 float4 main(in FullscreenOutput In) : SV_Target
 {
     float4 hdr = SagaTexture0.SampleLevel(SagaTexture0_sampler, In.UV, 0);
@@ -1107,10 +1159,14 @@ float4 main(in FullscreenOutput In) : SV_Target
     if (g_Post.w > 0.5)
         exposure *= exp2(-SagaTexture5.Load(int3(0, 0, 0)));
     float3 color = light * exposure;
+    if (g_Grade.x > 0.5)
+        color = Grade(color);
     if (g_Post.y > 1.5)
         color = ToneMapAgx(color);
     else if (g_Post.y > 0.5)
         color = ToneMapAces(color);
+    if (g_Grade.w > 0.0)
+        color = LookUp(color);
     // SMAA's input is premultiplied, so edge pixels blend without fringes.
     if (g_Post.z > 0.5)
         color *= saturate(hdr.a);

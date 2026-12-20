@@ -289,7 +289,9 @@ struct ToneMapResources
     Gfx::TextureHandle boundScene{};
     Gfx::TextureHandle boundBloom{};
     Gfx::TextureHandle boundExposure{};
-    /// 1x1 black texture read in place of the bloom when it does not run.
+    Gfx::TextureHandle boundLookTable{};
+    /// 1x1 black texture read in place of the bloom, and of the look table,
+    /// when they do not run.
     Gfx::TextureHandle bloomFallback{};
     /// 1x1 R32Float read in place of the measured brightness when the
     /// exposure is manual; the shader ignores it then.

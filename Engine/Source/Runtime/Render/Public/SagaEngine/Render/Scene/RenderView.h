@@ -30,6 +30,11 @@
 namespace SagaEngine::DebugDraw { struct Frame; }
 namespace SagaEngine::Render::Backend { struct DebugFont; }
 
+namespace SagaEngine::Render
+{
+enum class TextureHandle : std::uint32_t;
+} // namespace SagaEngine::Render
+
 namespace SagaEngine::Render::Scene
 {
 
@@ -164,6 +169,39 @@ struct MotionBlurData
     float shutter = 0.5f; ///< Share of the frame the shutter is open, 0 to 1.
 };
 
+/// Colour grading of the exposed light before the tone mapper, in the order
+/// a colourist works: white balance, saturation, contrast, then slope,
+/// offset and power per channel (the ASC CDL); and after the tone mapper a
+/// look table an artist made. Like bloom it needs a tone mapper. The
+/// defaults change nothing.
+struct ColorGradingData
+{
+    bool enabled = false;
+    /// The colour temperature of the light the camera is balanced for, in
+    /// kelvin (1500 to 15000): below 6500 the image turns cooler, above it
+    /// warmer. `tint` (-1 to 1) moves it towards magenta, below 0 towards
+    /// green.
+    float temperature = 6500.0f;
+    float tint = 0.0f;
+    /// 0 is grey, 1 as drawn, above 1 more colourful.
+    float saturation = 1.0f;
+    /// Spreads the light around middle grey (0.18) in stops: above 1 dark
+    /// gets darker and bright brighter.
+    float contrast = 1.0f;
+    ::SagaEngine::Math::Vec3 slope{1.0f, 1.0f, 1.0f};
+    ::SagaEngine::Math::Vec3 offset{0.0f, 0.0f, 0.0f};
+    ::SagaEngine::Math::Vec3 power{1.0f, 1.0f, 1.0f};
+    /// A look table: a texture N * N wide and N high (N from 2 to 64), N
+    /// squares side by side with red across each square, green down it and
+    /// blue from square to square, holding the display colour (sRGB) each
+    /// colour turns into. Create it with TextureColorSpace::Linear and
+    /// without mips so its values are read as stored. Invalid: none.
+    ::SagaEngine::Render::TextureHandle lookTable =
+        static_cast<::SagaEngine::Render::TextureHandle>(0xFFFFFFFFu);
+    /// How much of the look table is mixed in, 0 to 1.
+    float lookTableIntensity = 1.0f;
+};
+
 /// Post settings. Any tone mapper other than None renders the scene into a
 /// floating-point target first, so values above 1 survive until tone mapping.
 struct PostProcessData
@@ -193,6 +231,7 @@ struct PostProcessData
 
     DepthOfFieldData depthOfField{};
     MotionBlurData motionBlur{};
+    ColorGradingData colorGrading{};
 };
 
 /// The scene seen from one point, drawn into a cube and used for the
