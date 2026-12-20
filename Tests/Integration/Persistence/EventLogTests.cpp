@@ -55,7 +55,7 @@ TEST_F(EventLogTest, AppendSingleEvent) {
     EXPECT_GT(seq, 0);
     EXPECT_EQ(_eventLog->GetCurrentSequence(), 2);
     
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    ASSERT_TRUE(_eventLog->Flush());
     auto stats = _eventLog->GetStatistics();
     EXPECT_EQ(stats.totalEvents, 1);
 }
@@ -66,10 +66,11 @@ TEST_F(EventLogTest, AppendMultipleEvents) {
         _eventLog->Append("BatchEvent", data, 1000 + i);
     }
     
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    ASSERT_TRUE(_eventLog->Flush());
     auto stats = _eventLog->GetStatistics();
     EXPECT_EQ(stats.totalEvents, 50);
-    EXPECT_LT(stats.failedCommits, 5);
+    EXPECT_EQ(stats.failedCommits, 0u);
+    EXPECT_EQ(stats.committedSequence, 50u);
 }
 
 TEST_F(EventLogTest, QueueBackpressure) {
@@ -80,12 +81,14 @@ TEST_F(EventLogTest, QueueBackpressure) {
     
     auto strictLog = std::make_unique<EventLog>(_db, strictConfig);
     
+    uint64_t rejected = 0;
     for (uint32_t i = 0; i < 100; ++i) {
-        strictLog->Append("FloodEvent", {}, i);
+        if (!strictLog->Append("FloodEvent", {}, i)) ++rejected;
     }
     
     auto stats = strictLog->GetStatistics();
-    EXPECT_LT(stats.pendingEvents, strictConfig.maxQueueSize);
+    EXPECT_LE(stats.pendingEvents, strictConfig.maxQueueSize);
+    EXPECT_EQ(stats.totalEvents + rejected, 100u);
 }
 
 TEST_F(EventLogTest, Flush) {
@@ -93,8 +96,7 @@ TEST_F(EventLogTest, Flush) {
         _eventLog->Append("FlushEvent", {}, i);
     }
     
-    _eventLog->Flush();
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    ASSERT_TRUE(_eventLog->Flush());
     
     auto stats = _eventLog->GetStatistics();
     EXPECT_EQ(stats.pendingEvents, 0);
@@ -114,7 +116,7 @@ TEST_F(EventLogTest, ConcurrentAppend) {
     }
     
     for (auto& t : threads) t.join();
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    ASSERT_TRUE(_eventLog->Flush());
     
     EXPECT_EQ(successCount.load(), 100);
     auto stats = _eventLog->GetStatistics();
@@ -126,7 +128,7 @@ TEST_F(EventLogTest, Statistics) {
         _eventLog->Append("StatEvent", {}, i);
     }
     
-    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    ASSERT_TRUE(_eventLog->Flush());
     auto stats = _eventLog->GetStatistics();
     
     EXPECT_EQ(stats.totalEvents, 10);

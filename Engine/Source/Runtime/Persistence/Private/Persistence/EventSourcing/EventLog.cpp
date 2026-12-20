@@ -6,19 +6,19 @@
 #include <thread>
 #include <condition_variable>
 #include <future>
+#include <deque>
+#include <algorithm>
 
 namespace SagaEngine::Persistence {
 
 struct EventLog::Impl {
-    struct PendingEvent {
-        EventRecord record;
-        std::promise<uint64_t> promise;
-        
-        PendingEvent() = default;
-        explicit PendingEvent(EventRecord&& r) : record(std::move(r)) {}
-    };
-
-    std::deque<PendingEvent> queue;
+    std::deque<EventRecord> queue;
+    std::condition_variable completed;
+    uint64_t attempts = 0;
+    uint64_t failures = 0;
+    bool paused = false;
+    std::future<bool> response;
+    size_t inFlight = 0;
     std::mutex queueMutex;
     std::condition_variable queueCV;
     std::thread workerThread;
@@ -34,7 +34,7 @@ EventLog::EventLog(std::shared_ptr<IDatabase> database, const EventLogConfig& co
     , _database(std::move(database))
     , _config(config)
 {
-    if (!_database || !_database->IsHealthy()) {
+    if (!_config.batchSize || !_config.maxQueueSize || !_config.commitTimeoutMs || !_database || !_database->IsHealthy()) {
         LOG_ERROR("EventLog", "Invalid database instance");
         return;
     }
@@ -45,63 +45,54 @@ EventLog::EventLog(std::shared_ptr<IDatabase> database, const EventLogConfig& co
 }
 
 EventLog::~EventLog() {
-    _pimpl->shutdown.store(true, std::memory_order_release);
+    if (IsHealthy() && !Flush())
+        LOG_ERROR("EventLog", "Shutdown with uncommitted events");
+    {
+        std::lock_guard lock(_pimpl->queueMutex);
+        _pimpl->shutdown.store(true, std::memory_order_release);
+    }
     _pimpl->queueCV.notify_all();
     if (_pimpl->workerThread.joinable()) {
         _pimpl->workerThread.join();
     }
-    Flush();
     LOG_INFO("EventLog", "Shutdown complete (total=%llu, failed=%llu)", 
         _pimpl->totalEvents.load(), _pimpl->failedCommits.load());
 }
 
 uint64_t EventLog::Append(const std::string& type, const std::vector<uint8_t>& data, EntityId entityId) {
-    if (!_isHealthy.load(std::memory_order_acquire)) {
-        return 0;
-    }
+    if (!IsHealthy() || type.size() > UINT32_MAX || data.size() > UINT32_MAX ||
+        (_config.synchronousValidation && (type.empty() || !_database->IsHealthy()))) return 0;
 
-    {
-        std::unique_lock lock(_pimpl->queueMutex);
-        if (_pimpl->queue.size() >= _config.maxQueueSize) {
-            LOG_WARN("EventLog", "Queue full, dropping event");
-            return 0;
-        }
-    }
-
-    uint64_t seq = _nextSequence.fetch_add(1, std::memory_order_acq_rel);
-    
     EventRecord record;
-    record.sequenceId = seq;
-    record.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
     record.type = type;
     record.data = data;
     record.entityId = entityId;
+    record.timestamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
 
-    {
-        std::lock_guard lock(_pimpl->queueMutex);
-        _pimpl->queue.emplace_back(std::move(record));
-    }
+    std::unique_lock lock(_pimpl->queueMutex);
+    if (_pimpl->shutdown || _pimpl->queue.size() >= _config.maxQueueSize) return 0;
+    const auto seq = _nextSequence.load();
+    record.sequenceId = seq;
+    _pimpl->queue.emplace_back(std::move(record));
+    _nextSequence.store(seq + 1);
+    ++_pimpl->totalEvents;
+    lock.unlock();
     _pimpl->queueCV.notify_one();
-    _pimpl->totalEvents.fetch_add(1, std::memory_order_relaxed);
-
     return seq;
 }
 
-void EventLog::Flush() {
-    std::vector<EventRecord> batch;
-    {
-        std::lock_guard lock(_pimpl->queueMutex);
-        if (_pimpl->queue.empty()) return;
-        batch.reserve(_pimpl->queue.size());
-        for (auto& item : _pimpl->queue) {
-            batch.push_back(std::move(item.record));
-        }
-        _pimpl->queue.clear();
-    }
-    if (!batch.empty()) {
-        CommitBatch(batch);
-    }
+bool EventLog::Flush() {
+    if (!IsHealthy()) return false;
+    std::unique_lock lock(_pimpl->queueMutex);
+    const auto target = _nextSequence.load() - 1;
+    const auto failures = _pimpl->failures;
+    _pimpl->paused = false;
+    _pimpl->queueCV.notify_one();
+    _pimpl->completed.wait_for(lock, std::chrono::milliseconds(_config.commitTimeoutMs), [&] {
+        return _committedSequence.load() >= target || _pimpl->failures != failures || _pimpl->shutdown;
+    });
+    return _committedSequence.load() >= target;
 }
 
 bool EventLog::ReplayFrom(uint64_t sequenceId, EventReplayCallback callback) {
@@ -117,6 +108,7 @@ EventLog::Stats EventLog::GetStatistics() const {
     {
         std::lock_guard lock(_pimpl->queueMutex);
         stats.pendingEvents = _pimpl->queue.size();
+    stats.committedSequence = _committedSequence.load();
     }
     stats.failedCommits = _pimpl->failedCommits.load(std::memory_order_acquire);
     stats.avgCommitLatencyMs = _pimpl->avgCommitLatencyMs.load(std::memory_order_acquire);
@@ -125,57 +117,49 @@ EventLog::Stats EventLog::GetStatistics() const {
 
 void EventLog::WorkerLoop() {
     SAGA_PROFILE_BLOCK("EventLog::WorkerLoop");
-    std::vector<EventRecord> batch;
-    batch.reserve(_config.batchSize);
-    auto lastFlush = std::chrono::steady_clock::now();
-
-    while (!_pimpl->shutdown.load(std::memory_order_acquire)) {
-        {
-            std::unique_lock lock(_pimpl->queueMutex);
-            auto waitResult = _pimpl->queueCV.wait_for(lock, 
-                std::chrono::milliseconds(_config.flushIntervalMs), 
-                [this]() { 
-                    return _pimpl->shutdown.load(std::memory_order_acquire) || 
-                           !_pimpl->queue.empty(); 
-                });
-            
-            if (_pimpl->queue.empty() && !waitResult) {
-                auto now = std::chrono::steady_clock::now();
-                if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastFlush).count() >= _config.flushIntervalMs) {
-                } else {
-                    continue; 
-                }
-            }
-
-            size_t count = std::min(_pimpl->queue.size(), static_cast<size_t>(_config.batchSize));
-            for (size_t i = 0; i < count; ++i) {
-                batch.push_back(std::move(_pimpl->queue.front().record));
-                _pimpl->queue.pop_front();
-            }
+    std::unique_lock lock(_pimpl->queueMutex);
+    for (;;) {
+        _pimpl->queueCV.wait(lock, [&] {
+            return _pimpl->shutdown || (!_pimpl->paused && !_pimpl->queue.empty());
+        });
+        if (_pimpl->shutdown) break;
+        // Keep the entire prefix charged against capacity until confirmed.
+        const size_t count = _pimpl->inFlight ? _pimpl->inFlight :
+            std::min<size_t>(_config.batchSize, _pimpl->queue.size());
+        std::vector<EventRecord> batch(_pimpl->queue.begin(), _pimpl->queue.begin() + count);
+        lock.unlock();
+        const auto start = std::chrono::steady_clock::now();
+        bool ok = false;
+        try { ok = CommitBatch(batch); }
+        catch (const std::exception& e) { LOG_ERROR("EventLog", "Commit failed: %s", e.what()); }
+        const auto ms = std::chrono::duration<float, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        lock.lock();
+        const float average = _pimpl->avgCommitLatencyMs.load();
+        _pimpl->avgCommitLatencyMs = average + (ms - average) / static_cast<float>(++_pimpl->attempts);
+        if (ok) {
+            _committedSequence.store(batch.back().sequenceId);
+            _pimpl->queue.erase(_pimpl->queue.begin(), _pimpl->queue.begin() + count);
+        } else {
+            ++_pimpl->failures;
+            _pimpl->failedCommits += count;
+            _pimpl->paused = true;
         }
-
-        if (!batch.empty()) {
-            auto start = std::chrono::steady_clock::now();
-            bool success = CommitBatch(batch);
-            auto end = std::chrono::steady_clock::now();
-            
-            float latency = std::chrono::duration<float, std::milli>(end - start).count();
-            _pimpl->avgCommitLatencyMs.store(latency, std::memory_order_relaxed);
-
-            if (!success) {
-                _pimpl->failedCommits.fetch_add(batch.size(), std::memory_order_relaxed);
-                LOG_ERROR("EventLog", "Commit failed for %zu events", batch.size());
-            } else {
-                _committedSequence.store(batch.back().sequenceId, std::memory_order_release);
-            }
-            batch.clear();
-            lastFlush = std::chrono::steady_clock::now();
-        }
+        _pimpl->completed.notify_all();
     }
 }
 
 bool EventLog::CommitBatch(std::vector<EventRecord>& batch) {
     SAGA_PROFILE_BLOCK("EventLog::CommitBatch");
+    auto waitForReply = [&] {
+        if (_pimpl->response.wait_for(std::chrono::milliseconds(_config.commitTimeoutMs)) !=
+            std::future_status::ready) return false;
+        _pimpl->inFlight = 0;
+        return _pimpl->response.get();
+    };
+    // Preserve the original response across timeouts. Never issue a second
+    // write while the database may still complete the first one.
+    if (_pimpl->response.valid()) return waitForReply();
     if (!_database->IsHealthy()) return false;
 
     std::vector<uint8_t> buffer;
@@ -188,6 +172,12 @@ bool EventLog::CommitBatch(std::vector<EventRecord>& batch) {
         reinterpret_cast<const uint8_t*>(&count) + sizeof(count));
 
     for (const auto& evt : batch) {
+        const auto appendField = [&](const auto& field) {
+            const auto* first = reinterpret_cast<const uint8_t*>(&field);
+            buffer.insert(buffer.end(), first, first + sizeof(field));
+        };
+        appendField(evt.entityId);
+        appendField(evt.timestamp);
         uint32_t typeLen = static_cast<uint32_t>(evt.type.size());
         uint32_t dataLen = static_cast<uint32_t>(evt.data.size());
         
@@ -204,19 +194,14 @@ bool EventLog::CommitBatch(std::vector<EventRecord>& batch) {
         buffer.insert(buffer.end(), evt.data.begin(), evt.data.end());
     }
 
-    std::atomic<bool> done{false};
-    std::atomic<bool> success{false};
-    
-    _database->AppendEvent("BATCH_COMMIT", buffer, [&](DatabaseStatus status) {
-        success.store(status.IsSuccess(), std::memory_order_release);
-        done.store(true, std::memory_order_release);
+    auto completion = std::make_shared<std::promise<bool>>();
+    auto response = completion->get_future();
+    _database->AppendEvent("BATCH_COMMIT_V2", buffer, [completion](DatabaseStatus status) {
+        completion->set_value(status.IsSuccess());
     });
-
-    while (!done.load(std::memory_order_acquire)) {
-        std::this_thread::yield();
-    }
-
-    return success.load(std::memory_order_acquire);
+    _pimpl->response = std::move(response);
+    _pimpl->inFlight = batch.size();
+    return waitForReply();
 }
 
 } // namespace SagaEngine::Persistence

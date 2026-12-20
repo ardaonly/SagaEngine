@@ -30,6 +30,7 @@ struct DatabaseStats {
     uint64_t totalReads{0};
     uint64_t totalErrors{0};
     float averageWriteLatencyMs{0.0f};
+    float averageReadLatencyMs{0.0f};
     uint32_t pendingWrites{0};
 };
 

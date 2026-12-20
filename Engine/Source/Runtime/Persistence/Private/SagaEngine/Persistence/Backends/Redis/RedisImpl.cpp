@@ -101,6 +101,7 @@ namespace SagaEngine::Persistence {
 
 struct RedisDatabase::Impl {
     struct WriteRequest {
+        bool erase = false;
         std::string key;
         std::vector<uint8_t> value;
         DatabaseCallback callback;
@@ -116,7 +117,26 @@ struct RedisDatabase::Impl {
     std::atomic<bool> shutdown{false};
     
     std::atomic<uint32_t> pendingWrites{0};
-    std::atomic<float> avgWriteLatencyMs{0.0f};
+    std::mutex latencyMutex;
+    uint64_t reads = 0, writes = 0;
+    float avgReadLatencyMs = 0, avgWriteLatencyMs = 0;
+    void Measure(float sample, bool read) {
+        std::lock_guard lock(latencyMutex);
+        auto& mean = read ? avgReadLatencyMs : avgWriteLatencyMs;
+        auto& count = read ? reads : writes;
+        mean += (sample - mean) / static_cast<float>(++count);
+    }
+    DatabaseStatus Enqueue(WriteRequest request, uint32_t capacity) {
+        {
+            std::lock_guard lock(queueMutex);
+            if (shutdown) return Failure(DatabaseError::Cancelled, "Database is shutting down");
+            if (pendingWrites >= capacity) return Failure(DatabaseError::QueueFull, "Write queue full");
+            writeQueue.push(std::move(request));
+            ++pendingWrites;
+        }
+        queueCV.notify_one();
+        return DatabaseStatus::Success();
+    }
 };
 
 RedisDatabase::RedisDatabase(const RedisConfig& config)
@@ -167,7 +187,10 @@ void RedisDatabase::Shutdown() {
     SAGA_PROFILE_BLOCK("Redis::Shutdown");
 
     _isHealthy.store(false, std::memory_order_release);
-    _pimpl->shutdown.store(true, std::memory_order_release);
+    {
+        std::lock_guard lock(_pimpl->queueMutex);
+        _pimpl->shutdown.store(true, std::memory_order_release);
+    }
     _pimpl->queueCV.notify_all();
     
     if (_pimpl->workerThread.joinable()) {
@@ -216,19 +239,24 @@ void RedisDatabase::AppendEvent(const std::string& type, const std::vector<uint8
         _totalErrors.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    try {
-        const std::string payload(data.begin(), data.end());
-        const std::vector<std::pair<std::string, std::string>> fields{
-            {"type", type}, {"data", payload}};
-        _pimpl->redis->xadd("events", "*", fields.begin(), fields.end());
-        _totalWrites.fetch_add(1, std::memory_order_relaxed);
-        if (cb) cb(DatabaseStatus::Success());
-    }
-    catch (const std::exception& e) {
-        LOG_ERROR("Redis", "AppendEvent failed: %s", e.what());
-        _totalErrors.fetch_add(1, std::memory_order_relaxed);
-        if (cb) cb(Failure(DatabaseError::BackendFailure, e.what()));
-    }
+    DatabaseStatus status;
+    auto complete = [&](DatabaseStatus result) { status = std::move(result); };
+    [&] {
+        try {
+            const std::string payload(data.begin(), data.end());
+            const std::vector<std::pair<std::string, std::string>> fields{
+                {"type", type}, {"data", payload}};
+            _pimpl->redis->xadd("events", "*", fields.begin(), fields.end());
+            _totalWrites.fetch_add(1, std::memory_order_relaxed);
+            complete(DatabaseStatus::Success());
+        }
+        catch (const std::exception& e) {
+            LOG_ERROR("Redis", "AppendEvent failed: %s", e.what());
+            _totalErrors.fetch_add(1, std::memory_order_relaxed);
+            complete(Failure(DatabaseError::BackendFailure, e.what()));
+        }
+    }();
+    if (cb) cb(std::move(status));
 }
 
 void RedisDatabase::SetCache(const std::string& key, const std::vector<uint8_t>& value, DatabaseCallback cb) {
@@ -238,25 +266,17 @@ void RedisDatabase::SetCache(const std::string& key, const std::vector<uint8_t>&
         return;
     }
     
-    if (_pimpl->pendingWrites.load(std::memory_order_acquire) >= _config.writeQueueSize) {
-        if (cb) cb(Failure(DatabaseError::QueueFull, "Redis write queue is full"));
-        _totalErrors.fetch_add(1, std::memory_order_relaxed);
-        return;
+    Impl::WriteRequest request;
+    request.key = key;
+    request.value = value;
+    request.callback = cb;
+    request.enqueueTime = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    auto status = _pimpl->Enqueue(std::move(request), _config.writeQueueSize);
+    if (!status) {
+        ++_totalErrors;
+        if (cb) cb(std::move(status));
     }
-
-    {
-        std::lock_guard<std::mutex> lock(_pimpl->queueMutex);
-        Impl::WriteRequest request;
-        request.key = key;
-        request.value = value;
-        request.callback = std::move(cb);
-        request.enqueueTime = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-        _pimpl->writeQueue.push(std::move(request));
-    }
-    
-    _pimpl->pendingWrites.fetch_add(1, std::memory_order_relaxed);
-    _pimpl->queueCV.notify_one();
 }
 
 void RedisDatabase::GetCache(const std::string& key, DataReadCallback cb) {
@@ -270,26 +290,35 @@ void RedisDatabase::GetCache(const std::string& key, DataReadCallback cb) {
 
     auto startTime = std::chrono::steady_clock::now();
     
-    try {
-        auto val = _pimpl->redis->get(key);
-        
-        auto endTime = std::chrono::steady_clock::now();
-        float latency = std::chrono::duration<float, std::milli>(endTime - startTime).count();
-        _pimpl->avgWriteLatencyMs.store(latency, std::memory_order_relaxed);
-        _totalReads.fetch_add(1, std::memory_order_relaxed);
-        
-        if (!val) {
-            if (cb) cb(Failure(DatabaseError::NotFound, "Key was not found"), std::nullopt);
-            return;
+    DatabaseStatus status;
+    std::optional<std::vector<uint8_t>> value;
+    auto complete = [&](DatabaseStatus result, std::optional<std::vector<uint8_t>> data) {
+        status = std::move(result);
+        value = std::move(data);
+    };
+    [&] {
+        try {
+            auto val = _pimpl->redis->get(key);
+
+            auto endTime = std::chrono::steady_clock::now();
+            float latency = std::chrono::duration<float, std::milli>(endTime - startTime).count();
+            _pimpl->Measure(latency, true);
+            _totalReads.fetch_add(1, std::memory_order_relaxed);
+
+            if (!val) {
+                complete(Failure(DatabaseError::NotFound, "Key was not found"), std::nullopt);
+                return;
+            }
+            complete(DatabaseStatus::Success(),
+                       std::vector<uint8_t>(val->begin(), val->end()));
         }
-        if (cb) cb(DatabaseStatus::Success(),
-                   std::vector<uint8_t>(val->begin(), val->end()));
-    }
-    catch (const std::exception& e) {
-        LOG_ERROR("Redis", "GetCache failed: %s", e.what());
-        if (cb) cb(Failure(DatabaseError::BackendFailure, e.what()), std::nullopt);
-        _totalErrors.fetch_add(1, std::memory_order_relaxed);
-    }
+        catch (const std::exception& e) {
+            LOG_ERROR("Redis", "GetCache failed: %s", e.what());
+            complete(Failure(DatabaseError::BackendFailure, e.what()), std::nullopt);
+            _totalErrors.fetch_add(1, std::memory_order_relaxed);
+        }
+    }();
+    if (cb) cb(std::move(status), std::move(value));
 }
 
 void RedisDatabase::DeleteCache(const std::string& key, DatabaseCallback cb) {
@@ -298,15 +327,16 @@ void RedisDatabase::DeleteCache(const std::string& key, DatabaseCallback cb) {
         _totalErrors.fetch_add(1, std::memory_order_relaxed);
         return;
     }
-    try {
-        _pimpl->redis->del(key);
-        if (cb) cb(DatabaseStatus::Success());
-        _totalWrites.fetch_add(1, std::memory_order_relaxed);
-    }
-    catch (const std::exception& e) {
-        LOG_ERROR("Redis", "DeleteCache failed: %s", e.what());
-        if (cb) cb(Failure(DatabaseError::BackendFailure, e.what()));
-        _totalErrors.fetch_add(1, std::memory_order_relaxed);
+    Impl::WriteRequest request;
+    request.key = key;
+    request.erase = true;
+    request.callback = cb;
+    request.enqueueTime = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    auto status = _pimpl->Enqueue(std::move(request), _config.writeQueueSize);
+    if (!status) {
+        ++_totalErrors;
+        if (cb) cb(std::move(status));
     }
 }
 
@@ -335,10 +365,13 @@ void RedisDatabase::ProcessWriteQueue() {
         std::string error;
         
         try {
+            if (request.erase) _pimpl->redis->del(request.key);
+            else {
             std::string valueStr(request.value.begin(), request.value.end());
             _pimpl->redis->set(request.key, 
                               sw::redis::StringView(valueStr.data(), valueStr.size()),
                               std::chrono::seconds(_config.ttlSeconds));
+            }
             success = true;
         }
         catch (const std::exception& e) {
@@ -348,18 +381,18 @@ void RedisDatabase::ProcessWriteQueue() {
         
         auto endTime = std::chrono::steady_clock::now();
         float latency = std::chrono::duration<float, std::milli>(endTime - startTime).count();
-        _pimpl->avgWriteLatencyMs.store(latency, std::memory_order_relaxed);
+        _pimpl->Measure(latency, false);
         
         if (success) _totalWrites.fetch_add(1, std::memory_order_relaxed);
         else _totalErrors.fetch_add(1, std::memory_order_relaxed);
         
         _pimpl->pendingWrites.fetch_sub(1, std::memory_order_relaxed);
         
-        if (request.callback) {
+        if (request.callback) try {
             request.callback(success
                 ? DatabaseStatus::Success()
                 : Failure(DatabaseError::BackendFailure, std::move(error)));
-        }
+        } catch (...) { LOG_ERROR("Persistence", "Write callback threw"); }
     }
 }
 
@@ -368,7 +401,11 @@ DatabaseStats RedisDatabase::GetStatistics() const {
     stats.totalWrites = _totalWrites.load(std::memory_order_acquire);
     stats.totalReads = _totalReads.load(std::memory_order_acquire);
     stats.totalErrors = _totalErrors.load(std::memory_order_acquire);
-    stats.averageWriteLatencyMs = _pimpl->avgWriteLatencyMs.load(std::memory_order_acquire);
+    {
+        std::lock_guard lock(_pimpl->latencyMutex);
+        stats.averageWriteLatencyMs = _pimpl->avgWriteLatencyMs;
+        stats.averageReadLatencyMs = _pimpl->avgReadLatencyMs;
+    }
     stats.pendingWrites = _pimpl->pendingWrites.load(std::memory_order_acquire);
     return stats;
 }

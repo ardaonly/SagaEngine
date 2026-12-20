@@ -52,6 +52,7 @@ namespace SagaEngine::Persistence {
 
 struct PostgreSQLDatabase::Impl {
     struct WriteRequest {
+        bool erase = false;
         EntitySnapshot snapshot;
         DatabaseCallback callback;
         uint64_t enqueueTime;
@@ -65,7 +66,26 @@ struct PostgreSQLDatabase::Impl {
     std::thread workerThread;
     std::atomic<bool> shutdown{false};
     std::atomic<uint32_t> pendingWrites{0};
-    std::atomic<float> avgWriteLatencyMs{0.0f};
+    std::mutex latencyMutex;
+    uint64_t reads = 0, writes = 0;
+    float avgReadLatencyMs = 0, avgWriteLatencyMs = 0;
+    void Measure(float sample, bool read) {
+        std::lock_guard lock(latencyMutex);
+        auto& mean = read ? avgReadLatencyMs : avgWriteLatencyMs;
+        auto& count = read ? reads : writes;
+        mean += (sample - mean) / static_cast<float>(++count);
+    }
+    DatabaseStatus Enqueue(WriteRequest request, uint32_t capacity) {
+        {
+            std::lock_guard lock(queueMutex);
+            if (shutdown) return Failure(DatabaseError::Cancelled, "Database is shutting down");
+            if (pendingWrites >= capacity) return Failure(DatabaseError::QueueFull, "Write queue full");
+            writeQueue.push(std::move(request));
+            ++pendingWrites;
+        }
+        queueCV.notify_one();
+        return DatabaseStatus::Success();
+    }
     
     bool InitializeSchema(pqxx::connection& conn) {
         try {
@@ -146,7 +166,7 @@ bool PostgreSQLDatabase::Initialize() {
     _pimpl->connectionPool.clear();
     
     try {
-        for (uint32_t i = 0; i < _config.maxConnectionPool; ++i) {
+        for (uint32_t i = 0; i < _config.maxConnectionPool && i < 1; ++i) {
             auto conn = std::make_unique<pqxx::connection>(_config.connectionString.c_str());
             if (conn->is_open()) {
                 _pimpl->connectionPool.push_back(std::move(conn));
@@ -180,7 +200,10 @@ void PostgreSQLDatabase::Shutdown() {
     SAGA_PROFILE_BLOCK("PostgreSQL::Shutdown");
 
     _isHealthy.store(false, std::memory_order_release);
-    _pimpl->shutdown.store(true, std::memory_order_release);
+    {
+        std::lock_guard lock(_pimpl->queueMutex);
+        _pimpl->shutdown.store(true, std::memory_order_release);
+    }
     _pimpl->queueCV.notify_all();
     
     if (_pimpl->workerThread.joinable()) {
@@ -202,25 +225,16 @@ void PostgreSQLDatabase::WriteEntity(const EntitySnapshot& snapshot, DatabaseCal
         return;
     }
     
-    if (_pimpl->pendingWrites.load(std::memory_order_acquire) >= _config.writeQueueSize) {
-        LOG_WARN("PostgreSQL", "Write queue full");
-        if (cb) cb(Failure(DatabaseError::QueueFull, "Write queue is full"));
-        _totalErrors.fetch_add(1, std::memory_order_relaxed);
-        return;
+    Impl::WriteRequest request;
+    request.snapshot = snapshot;
+    request.callback = cb;
+    request.enqueueTime = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    auto status = _pimpl->Enqueue(std::move(request), _config.writeQueueSize);
+    if (!status) {
+        ++_totalErrors;
+        if (cb) cb(std::move(status));
     }
-    
-    {
-        std::lock_guard<std::mutex> lock(_pimpl->queueMutex);
-        Impl::WriteRequest request;
-        request.snapshot = snapshot;
-        request.callback = std::move(cb);
-        request.enqueueTime = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
-        _pimpl->writeQueue.push(std::move(request));
-    }
-    
-    _pimpl->pendingWrites.fetch_add(1, std::memory_order_relaxed);
-    _pimpl->queueCV.notify_one();
 }
 
 void PostgreSQLDatabase::ReadEntity(EntityId entityId, EntityReadCallback cb) {
@@ -234,56 +248,65 @@ void PostgreSQLDatabase::ReadEntity(EntityId entityId, EntityReadCallback cb) {
 
     auto startTime = std::chrono::steady_clock::now();
     
-    try {
-        std::lock_guard<std::mutex> lock(_pimpl->poolMutex);
-        
-        if (_pimpl->connectionPool.empty()) {
-            if (cb) cb(Failure(DatabaseError::BackendFailure, "No database connections"), std::nullopt);
-            _totalErrors.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
-        
-        pqxx::work txn{*_pimpl->connectionPool[0]};
-        
-        pqxx::result result = txn.exec_params(
-            "SELECT entity_id, version, source_timestamp, snapshot_data, component_types "
-            "FROM entities WHERE entity_id = $1 AND is_deleted = FALSE",
-            static_cast<int64_t>(entityId)
-        );
-        
-        auto endTime = std::chrono::steady_clock::now();
-        float latency = std::chrono::duration<float, std::milli>(endTime - startTime).count();
-        _pimpl->avgWriteLatencyMs.store(latency, std::memory_order_relaxed);
-        _totalReads.fetch_add(1, std::memory_order_relaxed);
-        
-        if (result.empty()) {
-            if (cb) cb(Failure(DatabaseError::NotFound, "Entity was not found"), std::nullopt);
-            return;
-        }
+    DatabaseStatus status;
+    std::optional<EntitySnapshot> value;
+    auto complete = [&](DatabaseStatus result, std::optional<EntitySnapshot> data) {
+        status = std::move(result);
+        value = std::move(data);
+    };
+    [&] {
+        try {
+            std::lock_guard<std::mutex> lock(_pimpl->poolMutex);
 
-        const auto data = result[0]["snapshot_data"].as<pqxx::bytes>();
-        const auto encodedTypes = result[0]["component_types"].as<pqxx::bytes>();
-        auto componentTypes = DecodeComponentTypes(encodedTypes);
-        if (!componentTypes) {
-            if (cb) cb(Failure(DatabaseError::InvalidData, "Stored component type data is invalid"), std::nullopt);
-            _totalErrors.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
+            if (_pimpl->connectionPool.empty()) {
+                complete(Failure(DatabaseError::BackendFailure, "No database connections"), std::nullopt);
+                _totalErrors.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
 
-        EntitySnapshot snapshot;
-        snapshot.entityId = result[0]["entity_id"].as<EntityId>();
-        snapshot.version = result[0]["version"].as<uint64_t>();
-        snapshot.timestamp = result[0]["source_timestamp"].as<uint64_t>();
-        snapshot.data.reserve(data.size());
-        for (const auto value : data) snapshot.data.push_back(std::to_integer<uint8_t>(value));
-        snapshot.componentTypes = std::move(*componentTypes);
-        if (cb) cb(DatabaseStatus::Success(), std::move(snapshot));
-    }
-    catch (const std::exception& e) {
-        LOG_ERROR("PostgreSQL", "Read failed: %s", e.what());
-        if (cb) cb(Failure(DatabaseError::BackendFailure, e.what()), std::nullopt);
-        _totalErrors.fetch_add(1, std::memory_order_relaxed);
-    }
+            pqxx::work txn{*_pimpl->connectionPool[0]};
+
+            pqxx::result result = txn.exec_params(
+                "SELECT entity_id, version, source_timestamp, snapshot_data, component_types "
+                "FROM entities WHERE entity_id = $1 AND is_deleted = FALSE",
+                static_cast<int64_t>(entityId)
+            );
+
+            auto endTime = std::chrono::steady_clock::now();
+            float latency = std::chrono::duration<float, std::milli>(endTime - startTime).count();
+            _pimpl->Measure(latency, true);
+            _totalReads.fetch_add(1, std::memory_order_relaxed);
+
+            if (result.empty()) {
+                complete(Failure(DatabaseError::NotFound, "Entity was not found"), std::nullopt);
+                return;
+            }
+
+            const auto data = result[0]["snapshot_data"].as<pqxx::bytes>();
+            const auto encodedTypes = result[0]["component_types"].as<pqxx::bytes>();
+            auto componentTypes = DecodeComponentTypes(encodedTypes);
+            if (!componentTypes) {
+                complete(Failure(DatabaseError::InvalidData, "Stored component type data is invalid"), std::nullopt);
+                _totalErrors.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+
+            EntitySnapshot snapshot;
+            snapshot.entityId = result[0]["entity_id"].as<EntityId>();
+            snapshot.version = result[0]["version"].as<uint64_t>();
+            snapshot.timestamp = result[0]["source_timestamp"].as<uint64_t>();
+            snapshot.data.reserve(data.size());
+            for (const auto value : data) snapshot.data.push_back(std::to_integer<uint8_t>(value));
+            snapshot.componentTypes = std::move(*componentTypes);
+            complete(DatabaseStatus::Success(), std::move(snapshot));
+        }
+        catch (const std::exception& e) {
+            LOG_ERROR("PostgreSQL", "Read failed: %s", e.what());
+            complete(Failure(DatabaseError::BackendFailure, e.what()), std::nullopt);
+            _totalErrors.fetch_add(1, std::memory_order_relaxed);
+        }
+    }();
+    if (cb) cb(std::move(status), std::move(value));
 }
 
 void PostgreSQLDatabase::DeleteEntity(EntityId entityId, DatabaseCallback cb) {
@@ -295,31 +318,16 @@ void PostgreSQLDatabase::DeleteEntity(EntityId entityId, DatabaseCallback cb) {
         return;
     }
 
-    try {
-        std::lock_guard<std::mutex> lock(_pimpl->poolMutex);
-        
-        if (_pimpl->connectionPool.empty()) {
-            if (cb) cb(Failure(DatabaseError::BackendFailure, "No database connections"));
-            _totalErrors.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
-        
-        pqxx::work txn{*_pimpl->connectionPool[0]};
-        
-        txn.exec_params(
-            "UPDATE entities SET is_deleted = TRUE, updated_at = NOW() WHERE entity_id = $1",
-            static_cast<int64_t>(entityId)
-        );
-        
-        txn.commit();
-        _totalWrites.fetch_add(1, std::memory_order_relaxed);
-        
-        if (cb) cb(DatabaseStatus::Success());
-    }
-    catch (const std::exception& e) {
-        LOG_ERROR("PostgreSQL", "Delete failed: %s", e.what());
-        if (cb) cb(Failure(DatabaseError::BackendFailure, e.what()));
-        _totalErrors.fetch_add(1, std::memory_order_relaxed);
+    Impl::WriteRequest request;
+    request.snapshot.entityId = entityId;
+    request.erase = true;
+    request.callback = cb;
+    request.enqueueTime = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    auto status = _pimpl->Enqueue(std::move(request), _config.writeQueueSize);
+    if (!status) {
+        ++_totalErrors;
+        if (cb) cb(std::move(status));
     }
 }
 
@@ -332,38 +340,43 @@ void PostgreSQLDatabase::AppendEvent(const std::string& type, const std::vector<
         return;
     }
 
-    try {
-        std::lock_guard<std::mutex> lock(_pimpl->poolMutex);
-        
-        if (_pimpl->connectionPool.empty()) {
-            if (cb) cb(Failure(DatabaseError::BackendFailure, "No database connections"));
-            _totalErrors.fetch_add(1, std::memory_order_relaxed);
-            return;
+    DatabaseStatus status;
+    auto complete = [&](DatabaseStatus result) { status = std::move(result); };
+    [&] {
+        try {
+            std::lock_guard<std::mutex> lock(_pimpl->poolMutex);
+
+            if (_pimpl->connectionPool.empty()) {
+                complete(Failure(DatabaseError::BackendFailure, "No database connections"));
+                _totalErrors.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+
+            pqxx::work txn{*_pimpl->connectionPool[0]};
+
+            pqxx::bytes_view dataView(
+                reinterpret_cast<const std::byte*>(data.data()),
+                data.size()
+            );
+
+            txn.exec_params(
+                "INSERT INTO event_log (event_type, event_data) VALUES ($1, $2)",
+                type,
+                dataView
+            );
+
+            txn.commit();
+            _totalWrites.fetch_add(1, std::memory_order_relaxed);
+
+            complete(DatabaseStatus::Success());
         }
-        
-        pqxx::work txn{*_pimpl->connectionPool[0]};
-        
-        pqxx::bytes_view dataView(
-            reinterpret_cast<const std::byte*>(data.data()),
-            data.size()
-        );
-        
-        txn.exec_params(
-            "INSERT INTO event_log (event_type, event_data) VALUES ($1, $2)",
-            type,
-            dataView
-        );
-        
-        txn.commit();
-        _totalWrites.fetch_add(1, std::memory_order_relaxed);
-        
-        if (cb) cb(DatabaseStatus::Success());
-    }
-    catch (const std::exception& e) {
-        LOG_ERROR("PostgreSQL", "AppendEvent failed: %s", e.what());
-        if (cb) cb(Failure(DatabaseError::BackendFailure, e.what()));
-        _totalErrors.fetch_add(1, std::memory_order_relaxed);
-    }
+        catch (const std::exception& e) {
+            LOG_ERROR("PostgreSQL", "AppendEvent failed: %s", e.what());
+            complete(Failure(DatabaseError::BackendFailure, e.what()));
+            _totalErrors.fetch_add(1, std::memory_order_relaxed);
+        }
+    }();
+    if (cb) cb(std::move(status));
 }
 
 void PostgreSQLDatabase::ClearTestData(EntityId minId, EntityId maxId) {
@@ -438,6 +451,10 @@ void PostgreSQLDatabase::ProcessWriteQueue() {
             } else {
                 pqxx::work txn{*_pimpl->connectionPool[0]};
 
+                if (request.erase) {
+                    txn.exec_params("UPDATE entities SET is_deleted = TRUE, updated_at = NOW() WHERE entity_id = $1",
+                                    static_cast<int64_t>(request.snapshot.entityId));
+                } else {
                 const pqxx::bytes_view dataView(
                     reinterpret_cast<const std::byte*>(request.snapshot.data.data()),
                     request.snapshot.data.size());
@@ -445,7 +462,7 @@ void PostgreSQLDatabase::ProcessWriteQueue() {
                 const pqxx::bytes_view componentTypesView(
                     encodedTypes.data(), encodedTypes.size());
 
-                txn.exec_params(
+                auto written = txn.exec_params(
                     R"(
                     INSERT INTO entities (
                         entity_id, version, source_timestamp, snapshot_data,
@@ -458,6 +475,7 @@ void PostgreSQLDatabase::ProcessWriteQueue() {
                         component_types = $5,
                         updated_at = NOW(),
                         is_deleted = FALSE
+                    WHERE entities.version <= EXCLUDED.version
                     )",
                     static_cast<int64_t>(request.snapshot.entityId),
                     static_cast<int64_t>(request.snapshot.version),
@@ -466,6 +484,7 @@ void PostgreSQLDatabase::ProcessWriteQueue() {
                     componentTypesView
                 );
                 
+                if (!written.affected_rows()) throw std::runtime_error("Stale entity version");
                 // The snapshot blob is canonical. The legacy components table
                 // cannot represent per-component byte ranges, so retaining rows
                 // there would falsely duplicate the entire snapshot for every type.
@@ -473,6 +492,7 @@ void PostgreSQLDatabase::ProcessWriteQueue() {
                     "DELETE FROM components WHERE entity_id = $1",
                     static_cast<int64_t>(request.snapshot.entityId));
                 
+                }
                 txn.commit();
                 success = true;
             }
@@ -484,18 +504,18 @@ void PostgreSQLDatabase::ProcessWriteQueue() {
         
         auto endTime = std::chrono::steady_clock::now();
         float latency = std::chrono::duration<float, std::milli>(endTime - startTime).count();
-        _pimpl->avgWriteLatencyMs.store(latency, std::memory_order_relaxed);
+        _pimpl->Measure(latency, false);
         
         if (success) _totalWrites.fetch_add(1, std::memory_order_relaxed);
         else _totalErrors.fetch_add(1, std::memory_order_relaxed);
         
         _pimpl->pendingWrites.fetch_sub(1, std::memory_order_relaxed);
         
-        if (request.callback) {
+        if (request.callback) try {
             request.callback(success
                 ? DatabaseStatus::Success()
                 : Failure(DatabaseError::BackendFailure, std::move(error)));
-        }
+        } catch (...) { LOG_ERROR("Persistence", "Write callback threw"); }
     }
 }
 
@@ -504,7 +524,11 @@ DatabaseStats PostgreSQLDatabase::GetStatistics() const {
     stats.totalWrites = _totalWrites.load(std::memory_order_acquire);
     stats.totalReads = _totalReads.load(std::memory_order_acquire);
     stats.totalErrors = _totalErrors.load(std::memory_order_acquire);
-    stats.averageWriteLatencyMs = _pimpl->avgWriteLatencyMs.load(std::memory_order_acquire);
+    {
+        std::lock_guard lock(_pimpl->latencyMutex);
+        stats.averageWriteLatencyMs = _pimpl->avgWriteLatencyMs;
+        stats.averageReadLatencyMs = _pimpl->avgReadLatencyMs;
+    }
     stats.pendingWrites = _pimpl->pendingWrites.load(std::memory_order_acquire);
     return stats;
 }

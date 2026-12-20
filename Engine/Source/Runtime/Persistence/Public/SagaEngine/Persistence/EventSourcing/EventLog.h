@@ -26,6 +26,7 @@ struct EventLogConfig {
     uint32_t flushIntervalMs{500};
     uint32_t maxQueueSize{4096};
     bool synchronousValidation{false};
+    uint32_t commitTimeoutMs{5000};
 };
 
 class EventLog {
@@ -44,12 +45,14 @@ public:
     bool ReplayFrom(uint64_t sequenceId, EventReplayCallback callback);
 
     uint64_t GetCurrentSequence() const { return _nextSequence.load(std::memory_order_acquire); }
-    void Flush();
+    // Wait for the accepted prefix. Failed batches remain queued for the next Flush.
+    bool Flush();
     bool IsHealthy() const { return _isHealthy.load(std::memory_order_acquire); }
 
     struct Stats {
         uint64_t totalEvents{0};
         uint64_t pendingEvents{0};
+        uint64_t committedSequence{0};
         uint64_t failedCommits{0};
         float avgCommitLatencyMs{0.0f};
     };
