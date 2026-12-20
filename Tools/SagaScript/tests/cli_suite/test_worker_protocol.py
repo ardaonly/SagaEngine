@@ -457,6 +457,10 @@ public sealed class Splitter : SagaBehavior
         Self.Clone();
     }
 }
+public sealed class Finish : SagaBehavior
+{
+    public override void OnStart() => World.LoadScene("Level2");
+}
 public sealed class Runner : SagaBehavior
 {
     public override void OnUpdate(float dt) => WalkWithInput(6, jumpAction: "Hop");
@@ -511,6 +515,10 @@ public sealed class Walker : SagaBehavior
         assert behaviors["StarterArena.Splitter"]["capabilities"] == [
             "Gameplay.State.ReadWrite", "Gameplay.World.CreateEntity", "Gameplay.World.FindEntity"]
         assert behaviors["StarterArena.Splitter"]["entityIds"] == ["Rock"]
+        # Changing the scene names a scene, not an object.
+        assert behaviors["StarterArena.Finish"]["capabilities"] == [
+            "Gameplay.State.ReadWrite", "Gameplay.World.LoadScene"]
+        assert behaviors["StarterArena.Finish"]["entityIds"] == []
         # Walking goes through physics; with input it also reads a move vector
         # and a jump press, by default or by the names given.
         runner = behaviors["StarterArena.Runner"]

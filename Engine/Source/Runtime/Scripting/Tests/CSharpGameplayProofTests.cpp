@@ -33,15 +33,18 @@ using SagaEngine::ECS::ComponentRegistry;
 using SagaEngine::ECS::TransformComponent;
 using SagaEngine::Scripting::CSharpScriptHost;
 using SagaEngine::Scripting::CSharpScriptHostOptions;
+using SagaEngine::Scripting::ISagaScriptRuntimePort;
 using SagaEngine::Scripting::ScriptClassId;
 using SagaEngine::Scripting::ScriptEntityHandle;
 using SagaEngine::Scripting::ScriptHostDiagnostics::CapabilityGrantMissing;
+using SagaEngine::Scripting::ScriptHostOperationResult;
 using SagaEngine::Scripting::ScriptInstanceCreateRequest;
 using SagaEngine::Scripting::ScriptInstanceHandle;
 using SagaEngine::Scripting::ScriptLifecycleService;
 using SagaEngine::Scripting::ScriptLogEvent;
 using SagaEngine::Scripting::ScriptPackageLoadRequest;
 using SagaEngine::Scripting::ScriptPackageValidationOptions;
+using SagaEngine::Scripting::ScriptStateContext;
 using SagaEngine::Scripting::WorldStateScriptWorld;
 using SagaEngine::Simulation::WorldState;
 
@@ -926,6 +929,77 @@ public sealed class UseDoor : SagaBehavior
     EXPECT_EQ(request.targetGeneration, door.version);
     EXPECT_EQ(request.sessionRevision, 91u);
     EXPECT_EQ(request.sequence, 1u);
+}
+
+TEST(CSharpGameplayProofTests, LoadSceneReachesTheRuntimeAndSharedValuesOutliveTheScene)
+{
+    const auto root = TempProjectRoot("saga_csharp_load_scene_proof");
+    ASSERT_TRUE(CompileProject(root, R"csharp(
+namespace Game;
+using SagaEngine.Scripting;
+
+[SagaScriptId("script://gameplay/goal")]
+public sealed class Goal : SagaBehavior
+{
+    [BlockCallable, BlockCategory("Gameplay"), BlockName("Go"), ServerOnly]
+    [RequiresCapability("Gameplay.World.LoadScene")]
+    public void GoBlock() { }
+
+    public override void OnStart()
+    {
+        Shared.Change("visits", 1);
+        Log.Info("Visits:" + Shared.Get("visits"));
+        Log.Info("Level2:" + World.LoadScene("Level2"));
+        Log.Info("Level9:" + World.LoadScene("Level9"));
+    }
+}
+)csharp", "LoadSceneProof"));
+    SetGrantedCapabilities(root, {"Gameplay.World.LoadScene"});
+
+    class ScenePort final : public ISagaScriptRuntimePort
+    {
+    public:
+        ScriptHostOperationResult RequestExit(const ScriptStateContext&) override { return {}; }
+        ScriptHostOperationResult LoadScene(const ScriptStateContext&, const std::string& scene) override
+        {
+            asked.push_back(scene);
+            ScriptHostOperationResult result;
+            result.succeeded = scene == "Level2";
+            return result;
+        }
+        std::vector<std::string> asked;
+    } port;
+    WorldState firstState, secondState;
+    WorldStateScriptWorld first(firstState), second(secondState);
+    std::vector<ScriptLogEvent> logs;
+    auto options = HostOptions(first, logs);
+    options.runtimePort = &port;
+    CSharpScriptHost host(options);
+    ScriptPackageValidationOptions validation;
+    validation.expectedPackageDestination = "server";
+    ScriptLifecycleService service(host, {}, validation);
+    const auto load = service.LoadPackage(MakePackageRequest(root));
+    ASSERT_TRUE(load.Succeeded()) << DescribeDiagnostics(load.diagnostics);
+    const auto start = [&]
+    {
+        const auto created = service.CreateInstance(
+            MakeInstanceRequest(load.package, "script://gameplay/goal", "Game.Goal"));
+        EXPECT_TRUE(created.Succeeded()) << DescribeDiagnostics(created.diagnostics);
+        EXPECT_TRUE(service.StartInstance(created.instance).Succeeded());
+        return created.instance;
+    };
+
+    const auto instance = start();
+    EXPECT_EQ(port.asked, (std::vector<std::string>{"Level2", "Level9"}));
+    EXPECT_TRUE(HasLog(logs, "Visits:1"));
+    EXPECT_TRUE(HasLog(logs, "Level2:True"));
+    EXPECT_TRUE(HasLog(logs, "Level9:False"));
+    // A scene cannot change under a behavior that still runs.
+    EXPECT_FALSE(host.BeginScene(&second));
+    ASSERT_TRUE(service.DestroyInstance(instance).Succeeded());
+    ASSERT_TRUE(host.BeginScene(&second));
+    (void)start();
+    EXPECT_TRUE(HasLog(logs, "Visits:2"));
 }
 
 TEST(CSharpGameplayProofTests, EditorlessCompiledScriptCanCreateEntityWhenGranted)

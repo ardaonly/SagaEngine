@@ -280,6 +280,17 @@ public sealed class ScriptWorld
     public GameObject Clone(string stableEntityId) => Find(stableEntityId).Clone();
 
     /// <summary>
+    /// Switches the game to another scene of the project once this frame's
+    /// update is done. <paramref name="scene"/> is the scene file's name
+    /// without its ending ("Level2") or the scene id. Every object of the old
+    /// scene goes away; Shared values, such as a score, stay. Naming the
+    /// scene that is running starts it again. In multiplayer only the server
+    /// can do this, and every player moves along. False, with a line in the
+    /// log, when there is no such scene; the game keeps running.
+    /// </summary>
+    public bool LoadScene(string scene) => Host is not null && Host.LoadScene(scene);
+
+    /// <summary>
     /// Casts a ray from <paramref name="origin"/> along <paramref name="direction"/>
     /// and finds the closest object with a Collider within <paramref name="maxDistance"/>
     /// meters. Trigger colliders are skipped. Returns false when nothing is hit.
@@ -925,9 +936,10 @@ public unsafe struct NativeCallbackTable
     public delegate* unmanaged[Cdecl]<long, int, double, float*, int, int> ReplayPose;
     public delegate* unmanaged[Cdecl]<long, long, int*, int> GetActiveInHierarchy;
     public delegate* unmanaged[Cdecl]<long, long, int*, int> GetVisibleInHierarchy;
+    public delegate* unmanaged[Cdecl]<long, byte*, int> LoadScene;
 
     /// <summary>Layout version shared with the native host.</summary>
-    public const int CurrentVersion = 17;
+    public const int CurrentVersion = 18;
 }
 
 /// <summary>What a batch physics call does; matches the native PhysicsBatchKind.</summary>
@@ -1455,6 +1467,17 @@ internal unsafe sealed class NativeScriptHost
     public bool RequestExit() =>
         Callbacks.RequestExit != null &&
         Callbacks.RequestExit(ContextHandle) == NativeCallbackStatus.Ok;
+
+    public bool LoadScene(string scene)
+    {
+        if (Callbacks.LoadScene == null) return false;
+        Span<byte> scratch = stackalloc byte[Utf8Argument.StackBytes];
+        using var argument = new Utf8Argument(scene, scratch);
+        fixed (byte* pointer = argument.Bytes)
+        {
+            return Callbacks.LoadScene(ContextHandle, pointer) == NativeCallbackStatus.Ok;
+        }
+    }
 
     public void Log(ScriptLogLevel level, string message)
     {

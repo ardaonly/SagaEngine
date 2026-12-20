@@ -235,15 +235,52 @@ private:
     std::set<std::string> released_;
 };
 
-class RuntimeExitPort final : public SagaEngine::Scripting::ISagaScriptRuntimePort
+/// A scene a script can ask for, by either name.
+struct RuntimeSceneChoice
+{
+    std::string id;
+    std::string name;
+};
+
+/// Why this process may not change the scene itself.
+enum class RuntimeSceneRule
+{
+    Allowed,
+    PlayersFollowServer, ///< A multiplayer client: the server decides.
+    EvidenceRun,         ///< A scripted evidence run checks one scene.
+};
+
+/// What scripts ask of the running game as a whole: to end it, or to go to
+/// another scene. Both are only noted here; the frame loop acts between ticks.
+class RuntimeControlPort final : public SagaEngine::Scripting::ISagaScriptRuntimePort
 {
 public:
     SagaEngine::Scripting::ScriptHostOperationResult RequestExit(
         const SagaEngine::Scripting::ScriptStateContext&) override;
+    /// The last accepted request of a tick wins. A refused one is reported
+    /// on standard output, once per behavior and scene, and changes nothing.
+    SagaEngine::Scripting::ScriptHostOperationResult LoadScene(
+        const SagaEngine::Scripting::ScriptStateContext& context,
+        const std::string& scene) override;
+
+    void SetScenes(std::vector<RuntimeSceneChoice> scenes, RuntimeSceneRule rule);
+    /// Index of the scene with this id or, failing that, this name.
+    [[nodiscard]] std::optional<std::size_t> FindScene(std::string_view scene) const;
+    /// The scene to switch to, as an index into the known scenes.
+    [[nodiscard]] std::optional<std::size_t> RequestedScene() const noexcept { return scene_; }
+    void ClearScene() noexcept { scene_.reset(); }
+
     [[nodiscard]] bool Requested() const noexcept { return requested_; }
-    void Reset() noexcept { requested_ = false; }
+    void Reset() noexcept { requested_ = false; scene_.reset(); }
+
 private:
+    void Report(const std::string& behavior, const std::string& scene, const std::string& problem);
+
     bool requested_ = false;
+    std::vector<RuntimeSceneChoice> scenes_;
+    RuntimeSceneRule rule_ = RuntimeSceneRule::Allowed;
+    std::optional<std::size_t> scene_;
+    std::set<std::pair<std::string, std::string>> reported_;
 };
 
 class RuntimeNamedActionTarget final : public SagaRuntime::Play::INamedActionTarget
@@ -274,13 +311,20 @@ class RuntimeScriptSession final
 public:
     RuntimeScriptSession(const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,
-        RuntimeStateStore& stateStore, RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort,
+        RuntimeStateStore& stateStore, RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
         SagaEngine::Scripting::ISagaScriptNetPort* netPort = nullptr);
     [[nodiscard]] std::optional<RuntimePlayError> Start(
         const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope,
         const RuntimePlayArtifacts& artifacts, RuntimeWorld& world,
         RuntimeScriptContracts& contracts);
-    [[nodiscard]] RuntimeNamedActionTarget MakeActionTarget(RuntimeScriptContracts& contracts);
+    /// After Stop: points the host at the next scene's world, or at none
+    /// between worlds. The loaded code and Shared values stay.
+    [[nodiscard]] std::optional<RuntimePlayError> BeginScene(RuntimeWorld* world);
+    /// Starts the behaviors of the scene given to BeginScene.
+    [[nodiscard]] std::optional<RuntimePlayError> StartScene(
+        const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope, RuntimeWorld& world,
+        const RuntimeScriptContracts& contracts);
+    [[nodiscard]] RuntimeNamedActionTarget MakeActionTarget(const RuntimeScriptContracts& contracts);
     /// Ends the behaviors of removed objects (OnDestroy), starts the
     /// behaviors of copies made since the last update (OnCreate, OnStart),
     /// then updates the behaviors active at the start of this batch.

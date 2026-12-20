@@ -144,12 +144,13 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
     static BridgeInvokeNamedActionFn sharedInvokeNamedAction = nullptr;
     static BridgeInvokeInt32BinaryMethodFn sharedInvokeInt32BinaryMethod = nullptr;
     static BridgeReleasePackageFn sharedReleasePackage = nullptr;
+    static BridgeBeginSceneFn sharedBeginScene = nullptr;
 
     if (sharedLoadAssembly != nullptr && sharedCreateInstance != nullptr &&
         sharedInvokeLifecycle != nullptr && sharedInvokeUpdateBatch != nullptr &&
         sharedInvokeUiNamedAction != nullptr &&
         sharedInvokeNamedAction != nullptr && sharedInvokeInt32BinaryMethod != nullptr &&
-        sharedReleasePackage != nullptr)
+        sharedReleasePackage != nullptr && sharedBeginScene != nullptr)
     {
         loadAssemblyAndGetFunctionPointer = sharedLoadAssemblyAndGetFunctionPointer;
         loadAssembly = sharedLoadAssembly;
@@ -160,6 +161,7 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
         invokeNamedAction = sharedInvokeNamedAction;
         invokeInt32BinaryMethod = sharedInvokeInt32BinaryMethod;
         releasePackage = sharedReleasePackage;
+        beginScene = sharedBeginScene;
         return true;
     }
 
@@ -181,7 +183,8 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
             !bind("SagaBridge_InvokeUiNamedAction", invokeUiNamedAction) ||
             !bind("SagaBridge_InvokeNamedAction", invokeNamedAction) ||
             !bind("SagaBridge_InvokeInt32BinaryMethod", invokeInt32BinaryMethod) ||
-            !bind("SagaBridge_ReleasePackage", releasePackage))
+            !bind("SagaBridge_ReleasePackage", releasePackage) ||
+            !bind("SagaBridge_BeginScene", beginScene))
         {
             loadAssembly = nullptr;
             auto diagnostic = MakeDiagnostic(ScriptHostDiagnostics::ManagedBridgeLoadFailed,
@@ -279,6 +282,7 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
     sharedInvokeNamedAction = invokeNamedAction;
     sharedInvokeInt32BinaryMethod = invokeInt32BinaryMethod;
     sharedReleasePackage = releasePackage;
+    sharedBeginScene = beginScene;
     return true;
 }
 
@@ -349,7 +353,8 @@ CSharpScriptHost::Impl::HostFxrApi::~HostFxrApi()
            LoadBridgeFunction("InvokeUiNamedAction", invokeUiNamedAction, diagnostics) &&
            LoadBridgeFunction("InvokeNamedAction", invokeNamedAction, diagnostics) &&
            LoadBridgeFunction("InvokeInt32BinaryMethod", invokeInt32BinaryMethod, diagnostics) &&
-           LoadBridgeFunction("ReleasePackage", releasePackage, diagnostics);
+           LoadBridgeFunction("ReleasePackage", releasePackage, diagnostics) &&
+           LoadBridgeFunction("BeginScene", beginScene, diagnostics);
 }
 
 template <typename Function>

@@ -31,7 +31,7 @@ inline constexpr std::string_view kArtifactsManifestFileName = "script_artifacts
 inline constexpr std::string_view kBridgeTypeName =
     "SagaEngine.Scripting.RuntimeBridge.NativeBridge, SagaScript.RuntimeBridge";
 inline constexpr std::size_t kBridgeErrorBufferSize = 2048;
-inline constexpr std::int32_t kNativeCallbackTableVersion = 17;
+inline constexpr std::int32_t kNativeCallbackTableVersion = 18;
 inline constexpr std::string_view kCapabilityCreateEntity = "Gameplay.World.CreateEntity";
 inline constexpr std::string_view kCapabilityTransformRead = "Gameplay.Transform.Read";
 inline constexpr std::string_view kCapabilityTransformWrite = "Gameplay.Transform.Write";
@@ -44,6 +44,7 @@ inline constexpr std::string_view kCapabilityEntityActive = "Gameplay.Entity.Act
 inline constexpr std::string_view kCapabilityRuntimeExit = "Runtime.Exit";
 inline constexpr std::string_view kCapabilityAppearance = "World.Appearance.ReadWrite";
 inline constexpr std::string_view kCapabilityDestroyEntity = "Gameplay.World.DestroyEntity";
+inline constexpr std::string_view kCapabilityLoadScene = "Gameplay.World.LoadScene";
 inline constexpr std::string_view kCapabilityInteraction = "Gameplay.Interaction.Request";
 inline constexpr std::string_view kCapabilityPhysics = "World.Physics.ReadWrite";
 
@@ -233,6 +234,8 @@ struct NativeCallbackTable
     int (*replayPose)(std::int64_t, int, double, float*, int) = nullptr;
     NativeGetEntityActiveCallbackFn getActiveInHierarchy = nullptr;
     NativeGetEntityActiveCallbackFn getVisibleInHierarchy = nullptr;
+    /// Scene id or scene file name to switch the game to after this tick.
+    int (*loadScene)(std::int64_t, const char*) = nullptr;
 };
 
 using BridgeLoadAssemblyFn = int (*)(const char*, char*, int, std::int64_t*);
@@ -253,6 +256,7 @@ using BridgeInvokeNamedActionFn = int (*)(std::int64_t, const char*, const char*
 using BridgeInvokeInt32BinaryMethodFn =
     int (*)(std::int64_t, const char*, std::int32_t, std::int32_t, std::int32_t*, char*, int);
 using BridgeReleasePackageFn = int (*)(std::int64_t);
+using BridgeBeginSceneFn = int (*)(std::int64_t);
 
 [[nodiscard]] ScriptDiagnostic MakeDiagnostic(std::string code,
                                               std::string title,
@@ -380,6 +384,7 @@ struct CSharpScriptHost::Impl
         const ScriptNamedActionInvocation& invocation);
     [[nodiscard]] CSharpInt32BinaryMethodInvocationResult InvokeInt32BinaryMethod(
         const CSharpInt32BinaryMethodInvocation& invocation);
+    [[nodiscard]] bool BeginScene(ISagaScriptWorld* world);
     [[nodiscard]] std::size_t InstanceCount() const noexcept
     { return instances.size(); }
 
@@ -460,6 +465,7 @@ struct CSharpScriptHost::Impl
     [[nodiscard]] NativeCallbackStatus SetStateDoubleFromManaged(
         std::int64_t, const char*, double);
     [[nodiscard]] NativeCallbackStatus RequestExitFromManaged(std::int64_t);
+    [[nodiscard]] NativeCallbackStatus LoadSceneFromManaged(std::int64_t, const char*);
     [[nodiscard]] NativeCallbackStatus SetEntityVectorFromManaged(
         std::int64_t, std::int64_t, int, float, float, float, float);
     [[nodiscard]] NativeCallbackStatus GetEntityVectorFromManaged(
@@ -572,6 +578,7 @@ struct CSharpScriptHost::Impl
         std::int64_t, const char*, std::int32_t) noexcept;
     static int SetStateDoubleCallback(std::int64_t, const char*, double) noexcept;
     static int RequestExitCallback(std::int64_t) noexcept;
+    static int LoadSceneCallback(std::int64_t, const char*) noexcept;
     static int SetEntityVectorCallback(
         std::int64_t, std::int64_t, int, float, float, float, float) noexcept;
     static int GetEntityVectorCallback(std::int64_t, std::int64_t, int, float*) noexcept;
@@ -644,6 +651,7 @@ struct CSharpScriptHost::Impl
     BridgeInvokeNamedActionFn invokeNamedAction = nullptr;
     BridgeInvokeInt32BinaryMethodFn invokeInt32BinaryMethod = nullptr;
     BridgeReleasePackageFn releasePackage = nullptr;
+    BridgeBeginSceneFn beginScene = nullptr;
     std::uint64_t nextPackageHandle = 1;
     std::uint64_t nextInstanceHandle = 1;
     std::uint64_t nextActiveInstanceToken = 1;

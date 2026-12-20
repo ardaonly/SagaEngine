@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -42,6 +43,9 @@ struct PlaySourceSnapshot
     /// The scene the game starts in: the one open in the editor for Play,
     /// the project's first scene for an export. Empty with a single scene.
     std::string startSceneId;
+    /// Scene id to the file name a script may use instead, as in
+    /// World.LoadScene("Level2").
+    std::map<std::string, std::string> sceneNames;
     std::uint64_t workspaceGeneration = 0;
     std::shared_ptr<const std::atomic_uint64_t> workspaceFence;
 };

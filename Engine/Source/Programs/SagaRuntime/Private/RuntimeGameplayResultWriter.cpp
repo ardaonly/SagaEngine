@@ -194,6 +194,8 @@ RuntimeHostResult FinishRuntimePlay(const RuntimeGameplayResultContext& context,
             {"collectibleIds", proof.collectibleEntityIds},
             {"inputActions", staticInputActionCount},
             {"uiArtifactBindings", staticUiBindingCount}}},
+        {"scene", artifacts.scene.artifactId},
+        {"sceneChanges", proof.sceneChanges},
         {"simulationTicks", ticks},
         {"transition", proof.challengeMicrogame
             ? (headless

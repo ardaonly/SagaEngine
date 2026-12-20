@@ -22,6 +22,15 @@ std::string HashFile(const std::filesystem::path& path, std::error_code& error)
     const auto bytes = ReadDocumentBytes(path, error);
     return error ? std::string{} : HashDocumentBytes(bytes);
 }
+
+/// "Scenes/Level2.sagascene" is Level2, and so is "Level2.scene.json".
+std::string SceneName(const std::filesystem::path& path)
+{
+    auto name = path.stem();
+    if (name.extension() == ".scene") name = name.stem();
+    const auto text = name.generic_u8string();
+    return {text.begin(), text.end()};
+}
 } // namespace
 
 PlaySourceSnapshotResult CapturePlaySourceSnapshot(
@@ -80,7 +89,11 @@ PlaySourceSnapshotResult CapturePlaySourceSnapshot(
             state.canonicalSourcePath, std::move(relative), hash});
         snapshot.requiredDocumentIds.push_back(state.documentId);
     };
-    for (const auto& scene : workspace.Scenes()) addDocument("scene", *scene);
+    for (const auto& scene : workspace.Scenes())
+    {
+        addDocument("scene", *scene);
+        snapshot.sceneNames[scene->SceneId()] = SceneName(scene->Snapshot().canonicalSourcePath);
+    }
     for (const auto& script : workspace.Scripts()) addDocument("script", *script);
     for (const auto& input : workspace.InputMaps()) addDocument("inputMap", *input);
     std::set<std::filesystem::path> capturedPaths;

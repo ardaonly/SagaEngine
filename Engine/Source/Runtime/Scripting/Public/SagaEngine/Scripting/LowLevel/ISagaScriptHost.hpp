@@ -563,6 +563,10 @@ public:
     virtual ~ISagaScriptRuntimePort() = default;
     [[nodiscard]] virtual ScriptHostOperationResult RequestExit(
         const ScriptStateContext&) = 0;
+    /// Asks to switch the game to another scene, by scene id or by the scene
+    /// file's name. The port decides when; it reports a scene it refuses.
+    [[nodiscard]] virtual ScriptHostOperationResult LoadScene(
+        const ScriptStateContext&, const std::string&) { return {}; }
 };
 
 /// How this process takes part in a multiplayer game.

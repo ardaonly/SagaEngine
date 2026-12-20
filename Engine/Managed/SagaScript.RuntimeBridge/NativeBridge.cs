@@ -469,6 +469,26 @@ public static unsafe class NativeBridge
         return BridgeStatus.Ok;
     }
 
+    /// <summary>
+    /// Called between two scenes, when the behaviors of the last one are
+    /// gone. The package and what its behaviors share stay; players are
+    /// announced again to the behaviors of the new scene.
+    /// </summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) }, EntryPoint = "SagaBridge_BeginScene")]
+    public static int BeginScene(long packageHandle)
+    {
+        lock (Sync)
+        {
+            if (!Packages.TryGetValue(packageHandle, out var package)) return BridgeStatus.InvalidArgument;
+            foreach (var (handle, _) in Instances
+                         .Where(item => ReferenceEquals(item.Value.Session, package.Session)).ToArray())
+                Instances.Remove(handle);
+            NetHub.Instance.ForgetSession(package.Session);
+        }
+
+        return BridgeStatus.Ok;
+    }
+
     private static string ReadUtf8(byte* value)
     {
         if (value is null)

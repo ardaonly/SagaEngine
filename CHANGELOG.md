@@ -17,6 +17,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
   scene picker beside it switches between them. Play starts in the scene you
   have open; an exported game starts in the start scene, which + Scene > Set
   as Start Scene picks and the picker marks "(start)".
+- A behavior can switch the game to another scene: the "go to scene" block or
+  `World.LoadScene("Level2")`. Shared values such as a score come along. In
+  multiplayer everyone switches together.
 - 2D games: press **2D** on the toolbar (or View > 2D Scene) to make the open
   scene 2D. Its camera turns orthographic and looks straight at the scene, the
   view shows it flat from the front, dragging pans and the wheel zooms. Press

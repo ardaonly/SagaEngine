@@ -29,6 +29,8 @@ struct RuntimePlayEvidence final
 
     std::uint64_t frames = 0;
     bool gracefulStop = false;
+    /// How often the game moved to another scene before this one.
+    std::uint64_t sceneChanges = 0;
     std::string observedEntityId;
     std::vector<double> observedHeights;
     std::vector<std::string> observedPrompts;

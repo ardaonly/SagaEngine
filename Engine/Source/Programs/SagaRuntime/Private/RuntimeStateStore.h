@@ -62,6 +62,9 @@ public:
     [[nodiscard]] std::optional<RuntimeTypedStateSnapshot> SnapshotValue(
         SagaEngine::Scripting::ScriptEntityHandle entity,
         const std::string& behaviorId, const std::string& key) const;
+    /// Forgets the last scene's values: each belonged to a behavior on one of
+    /// its objects. Revisions go on counting, so players see what is new.
+    void BeginScene() { active_.clear(); values_.clear(); }
     [[nodiscard]] std::size_t KeyCount() const noexcept
     { return values_.size(); }
 

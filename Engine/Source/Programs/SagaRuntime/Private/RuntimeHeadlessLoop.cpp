@@ -4,6 +4,7 @@
 
 #include "RuntimeArtifactSession.h"
 #include "RuntimeLaunchSession.h"
+#include "RuntimeNetSession.h"
 #include "RuntimePhysicsSession.h"
 #include "RuntimePlayEvidence.h"
 
@@ -24,9 +25,15 @@ int IntValue(const std::optional<RuntimeTypedStateSnapshot>& snapshot)
 }
 } // namespace
 
+bool RuntimeFrameExecution::SceneChangeWaiting() const
+{
+    return controlPort.RequestedScene().has_value() || net.PendingScene().has_value();
+}
+
 std::optional<RuntimePlayError> RuntimeFrameExecution::RunHeadless()
 {
-    if (auto error = RuntimeLaunchSession::PublishReady(envelope)) return error;
+    if (firstScene)
+        if (auto error = RuntimeLaunchSession::PublishReady(envelope)) return error;
     if (!smokeInteractions)
     {
         while (!std::filesystem::exists(envelope.stopPath))
@@ -35,6 +42,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunHeadless()
                 return RuntimePlayError{"Runtime.Script.UpdateFailed",
                     "Script OnUpdate failed.", "ScriptLifecycleFailure"};
             ++proof.frames;
+            if (SceneChangeWaiting()) return std::nullopt;
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
         proof.gracefulStop = true;

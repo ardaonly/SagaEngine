@@ -110,6 +110,25 @@ public:
     [[nodiscard]] const SagaEngine::Replay::MultiplayerRecording* Recording() const noexcept
     { return recording_.get(); }
 
+    // ── Changing the scene ──────────────────────────────────────────────
+
+    /// Moves the session to another scene's world; the players stay. Call
+    /// with every behavior stopped and state already cleared for the scene.
+    ///
+    /// Server: tells every player which scene it is and sends them its world.
+    /// Client: call it for the scene in PendingScene. The client is Ready
+    /// again once the server's world arrived.
+    ///
+    /// Who owns what starts over, and every player is announced again, so
+    /// the new scene's behaviors get OnPlayerJoined for each. Messages sent
+    /// in the old scene are dropped. A recording ends before this.
+    void BeginScene(SagaEngine::Scripting::ISagaScriptWorld& world, std::size_t sceneEntityCount,
+                    std::string sceneId);
+    /// Client: the id of the scene the server moved to, until BeginScene.
+    /// What the server sends after it waits here meanwhile.
+    [[nodiscard]] const std::optional<std::string>& PendingScene() const noexcept
+    { return pendingScene_; }
+
     /// Says goodbye to the other side.
     void Stop();
 
@@ -221,10 +240,14 @@ private:
         SagaEngine::Scripting::ScriptEntityHandle entity) const noexcept;
     [[nodiscard]] EntityRecord Read(std::size_t index) const;
     void HandleSessionEvent(SagaEngine::Networking::GameSessionEvent& event);
+    void ClientHandleMessage(SagaEngine::Networking::GameSessionEvent& event);
+    /// A game message, when it was sent in the scene this side is in.
+    void ReceiveGameMessage(NetPeerId from, SagaEngine::Networking::GameSessionEvent& event);
 
     // Server
     void ServerPeerJoined(NetPeerId id, const std::string& name);
     void ServerPeerLeft(NetPeerId id, const std::string& name);
+    void ServerSendScene(NetPeerId to);
     void ServerSendWorld(PeerState& peer);
     void ServerSendState(PeerState& peer);
     void ServerSendOwner(std::size_t index, NetPeerId to = kNetEveryone);
@@ -232,6 +255,7 @@ private:
     void ServerCheckOwnedMoves();
 
     // Client
+    void ClientReceiveScene(std::span<const std::uint8_t> bytes);
     void ClientReceiveWorld(std::span<const std::uint8_t> bytes);
     void ClientReceiveState(std::span<const std::uint8_t> bytes);
     void ClientReceiveOwner(std::span<const std::uint8_t> bytes);
@@ -258,12 +282,18 @@ private:
     [[nodiscard]] std::uint64_t WireBytesSent() const;
 
     RuntimeNetOptions options_;
-    SagaEngine::Scripting::ISagaScriptWorld& world_;
+    SagaEngine::Scripting::ISagaScriptWorld* world_;
     std::size_t entityCount_;
     RuntimeStateStore& state_;
     std::string gameIdentity_;
     std::unique_ptr<SagaEngine::Networking::GameSession> session_;
     std::vector<SagaEngine::Networking::GameSessionEvent> events_;
+
+    std::string sceneId_;              ///< Server: the scene it moved to; empty in the first one.
+    std::uint8_t sceneNumber_ = 0;     ///< Counts scene changes; tags moves and game messages.
+    std::optional<std::string> pendingScene_;
+    std::uint8_t pendingNumber_ = 0;
+    std::vector<SagaEngine::Networking::GameSessionEvent> waiting_; ///< Client: for the pending scene.
 
     std::vector<NetPeerId> owners_;
     std::vector<OwnedEntity> owned_;

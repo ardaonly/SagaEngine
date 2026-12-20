@@ -35,6 +35,9 @@ GAME_STUBS = BLOCK_STUBS.replace(
     "public bool AtLeast(string name, float value) => false; "
     "public void Set(string name, float value) { } public void Change(string name, float amount) { } }\n"
 )
+GAME_STUBS = GAME_STUBS.replace(
+    "public sealed class WorldPort { ",
+    "public sealed class WorldPort { public bool LoadScene(string scene) => false; ")
 
 GAME_SOURCE = (
     "public sealed class Coin : SagaBehavior\n"
@@ -90,6 +93,14 @@ GAME_SOURCE = (
     "    }\n"
     "}\n"
     "\n"
+    "public sealed class Door : SagaBehavior\n"
+    "{\n"
+    "    public override void OnStart()\n"
+    "    {\n"
+    "        World.LoadScene(\"Castle\");\n"
+    "    }\n"
+    "}\n"
+    "\n"
     "public sealed class Walker : SagaBehavior\n"
     "{\n"
     "    public override void OnUpdate(float deltaTime)\n"
@@ -138,7 +149,8 @@ def test_game_blocks_read_and_insert() -> None:
         messages.append(_request(21, "blocks/plan", root, **identity, payload={
             **exact, "operation": {"kind": "setSlot", "blockId": "Coin/OnUpdate/1", "slot": 0, "value": "Goal"}}))
         for request_id, template in ((24, "game.copy"), (25, "game.copy-at"),
-                                     (26, "motion.walk-input"), (27, "motion.walk")):
+                                     (26, "motion.walk-input"), (27, "motion.walk"),
+                                     (28, "game.load-scene")):
             messages.append(_request(request_id, "blocks/plan", root, **identity, payload={
                 **exact, "operation": {"kind": "insert", "parentId": "Coin/OnStart", "templateId": template}}))
         messages.append(_request(40, "shutdown", root))
@@ -176,6 +188,9 @@ def test_game_blocks_read_and_insert() -> None:
         assert _words(copy) == ["make a copy of", "Coin"]
         assert copy_at["templateId"] == "game.copy-at"
         assert _words(copy_at) == ["make a copy of", "Coin", "at", "1", "2.5", "3"]
+        (go_to,) = event("Door", "OnStart")
+        assert go_to["templateId"] == "game.load-scene"
+        assert _words(go_to) == ["go to scene", "Castle"]
         walk_input, walk = event("Walker", "OnUpdate")
         assert walk_input["templateId"] == "motion.walk-input"
         assert _words(walk_input) == ["walk with the move keys at", "6", "and jump", "1.5"]
@@ -186,6 +201,7 @@ def test_game_blocks_read_and_insert() -> None:
         assert palette["control.every"]["container"] is True
         assert palette["control.received"]["category"] == "Control"
         assert palette["game.broadcast"]["category"] == "Game"
+        assert palette["game.load-scene"]["category"] == "Game"
         assert palette["variable.shared-change"]["category"] == "Variables"
 
         def candidate(request_id: int) -> str:
@@ -208,6 +224,7 @@ def test_game_blocks_read_and_insert() -> None:
             25: "        CopyAt(\"Coin\", 0, 1, 0);\n",
             26: "        WalkWithInput(5, 1.2f);\n",
             27: "        Walk(0, -2);\n",
+            28: "        World.LoadScene(\"Level2\");\n",
         }
         for request_id, text in expected.items():
             assert ("        Shared.Set(\"score\", 0);\n" + text + "    }\n") in candidate(request_id), request_id

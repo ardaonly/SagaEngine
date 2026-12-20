@@ -76,4 +76,9 @@ std::size_t CSharpScriptHost::InstanceCount() const noexcept
     return impl_->InstanceCount();
 }
 
+bool CSharpScriptHost::BeginScene(ISagaScriptWorld* world)
+{
+    return impl_->BeginScene(world);
+}
+
 } // namespace SagaEngine::Scripting

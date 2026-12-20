@@ -33,6 +33,10 @@ public:
     ~RuntimeRenderSession();
 
     [[nodiscard]] bool Initialize();
+    /// Draws another world in the same window. Meshes and materials both
+    /// scenes use are kept; the new ones are uploaded. Null between worlds,
+    /// when nothing may be drawn.
+    [[nodiscard]] bool SetWorld(RuntimeWorld* world);
     void Shutdown();
     [[nodiscard]] bool ShouldClose() const noexcept;
     [[nodiscard]] const SagaEngine::Input::InputActionSet& PollLogicalActions(

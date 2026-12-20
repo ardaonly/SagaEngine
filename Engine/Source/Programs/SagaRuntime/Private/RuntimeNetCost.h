@@ -99,6 +99,8 @@ public:
     /// the game spawns while it plays are named too.
     using EntityLookup = std::function<std::pair<std::string, std::string>(std::size_t)>;
     void SetEntityLookup(EntityLookup lookup) { lookup_ = std::move(lookup); }
+    /// Objects are counted by index, and another scene has others.
+    void BeginScene() { window_.clear(); }
     void SetPlayerName(std::string name) { playerName_ = std::move(name); }
 
     /// Counts one send: bytes is what one recipient gets. A message sent to

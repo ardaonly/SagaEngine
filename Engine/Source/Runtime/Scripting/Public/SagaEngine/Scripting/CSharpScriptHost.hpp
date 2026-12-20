@@ -92,6 +92,12 @@ public:
 
     [[nodiscard]] std::size_t InstanceCount() const noexcept;
 
+    /// Points the host at the world of the next scene. Every instance of the
+    /// last scene must be destroyed first. What the game shares (Shared) and
+    /// its loaded code stay. Pass null between worlds. False when instances
+    /// are still alive or the managed side could not start over.
+    [[nodiscard]] bool BeginScene(ISagaScriptWorld* world);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -10,6 +10,7 @@
 #include "RuntimeScriptContracts.h"
 #include "RuntimeGameplaySession.h"
 #include "RuntimeLaunchSession.h"
+#include "RuntimeNetSession.h"
 #include "RuntimeRenderSession.h"
 #include "RuntimeScriptSession.h"
 #include "RuntimeZoneInput.h"
@@ -703,13 +704,56 @@ TEST(RuntimeScriptSessionTests, MissingOperationCatalogReturnsStructuredFailure)
     RuntimeWorld world({});
     RuntimeStateStore state;
     RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
-    RuntimeExitPort exitPort;
+    RuntimeControlPort exitPort;
     RuntimeScriptSession scripts(envelope, artifacts, world, state, input, exitPort);
     const auto error = scripts.Start(envelope, artifacts, world, contracts);
     ASSERT_TRUE(error);
     EXPECT_EQ(error->code, "Runtime.Script.OperationCatalogMissing");
     EXPECT_EQ(error->classification, "ScriptLoadFailure");
     EXPECT_EQ(scripts.InstanceCount(), 0U);
+}
+
+TEST(RuntimeControlPortTests, FindsASceneByIdOrFileNameAndRefusesTheRest)
+{
+    using namespace SagaRuntimeApp;
+    RuntimeControlPort port;
+    // A scene's id wins over another scene's file name.
+    port.SetScenes({{"main.scene", "Main"}, {"level-2.scene", "Level2"}, {"odd", "main.scene"}},
+        RuntimeSceneRule::Allowed);
+    SagaEngine::Scripting::ScriptStateContext context;
+    context.behaviorId = "Game.Goal";
+    EXPECT_FALSE(port.RequestedScene());
+    EXPECT_TRUE(port.LoadScene(context, "Level2").Succeeded());
+    EXPECT_EQ(port.RequestedScene(), std::optional<std::size_t>(1));
+    EXPECT_TRUE(port.LoadScene(context, "main.scene").Succeeded());
+    EXPECT_EQ(port.RequestedScene(), std::optional<std::size_t>(0));
+    port.ClearScene();
+
+    testing::internal::CaptureStdout();
+    EXPECT_FALSE(port.LoadScene(context, "Level9").Succeeded());
+    EXPECT_FALSE(port.LoadScene(context, "Level9").Succeeded());
+    EXPECT_FALSE(port.LoadScene(context, "").Succeeded());
+    const auto output = testing::internal::GetCapturedStdout();
+    EXPECT_FALSE(port.RequestedScene());
+    const auto first = output.find("Game.Goal: World.LoadScene(\"Level9\")");
+    ASSERT_NE(first, std::string::npos) << output;
+    EXPECT_EQ(output.find("Level9", first + 45), std::string::npos) << output;
+    EXPECT_NE(output.find("Main, Level2"), std::string::npos) << output;
+    EXPECT_FALSE(port.Requested());
+}
+
+TEST(RuntimeControlPortTests, PlayersFollowTheServerInsteadOfChoosing)
+{
+    using namespace SagaRuntimeApp;
+    RuntimeControlPort port;
+    port.SetScenes({{"main.scene", "Main"}, {"level-2.scene", "Level2"}},
+        RuntimeSceneRule::PlayersFollowServer);
+    testing::internal::CaptureStdout();
+    EXPECT_FALSE(port.LoadScene({}, "Level2").Succeeded());
+    EXPECT_NE(testing::internal::GetCapturedStdout().find("only the server"), std::string::npos);
+    EXPECT_FALSE(port.RequestedScene());
+    // It still finds the scene the server names.
+    EXPECT_EQ(port.FindScene("level-2.scene"), std::optional<std::size_t>(1));
 }
 
 TEST(RuntimeScriptSessionTests, NativeGenerationReachesManifestVerificationWithoutManagedFiles)
@@ -734,7 +778,7 @@ TEST(RuntimeScriptSessionTests, NativeGenerationReachesManifestVerificationWitho
     RuntimeWorld world({});
     RuntimeStateStore state;
     RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
-    RuntimeExitPort exitPort;
+    RuntimeControlPort exitPort;
     RuntimeScriptSession scripts(envelope, artifacts, world, state, input, exitPort);
     const auto error = scripts.Start(envelope, artifacts, world, contracts);
     ASSERT_TRUE(error);
@@ -1725,8 +1769,10 @@ TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInter
         return world.Script().SetPosition(world.Handle("door"),
             {0.0F, actions.DispatchCount() == 1 ? 1.0F : 0.0F, 0.0F}).Succeeded();
     }, [] { return RuntimeGameplayOwnershipCounters{}; });
+    RuntimeControlPort control;
+    RuntimeNetSession offline({}, world.Script(), world.EntityCount(), state, {});
     RuntimeFrameExecution run{envelope, artifacts, world, state, gameplay, physics,
-        actions, binding, proof, true};
+        actions, binding, proof, true, control, offline, true};
     const auto error = run.RunHeadless();
     ASSERT_FALSE(error) << (error ? error->code : "");
     EXPECT_EQ(actions.DispatchCount(), 2U);

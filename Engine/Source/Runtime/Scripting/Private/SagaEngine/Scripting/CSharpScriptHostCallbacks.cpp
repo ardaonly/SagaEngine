@@ -1014,6 +1014,19 @@ namespace
         ? NativeCallbackStatus::Ok : NativeCallbackStatus::OperationFailed;
 }
 
+[[nodiscard]] NativeCallbackStatus CSharpScriptHost::Impl::LoadSceneFromManaged(
+    const std::int64_t contextHandle, const char* scene)
+{
+    auto* state = FindInstanceByContext(contextHandle);
+    if (state == nullptr || scene == nullptr) return NativeCallbackStatus::InvalidArgument;
+    if (!RequireCapability(*state, kCapabilityLoadScene, "World.LoadScene"))
+        return NativeCallbackStatus::CapabilityDenied;
+    // A refused scene is the port's to report: the game goes on.
+    return options.runtimePort != nullptr &&
+        options.runtimePort->LoadScene(StateContext(*state), scene).Succeeded()
+        ? NativeCallbackStatus::Ok : NativeCallbackStatus::OperationFailed;
+}
+
 int CSharpScriptHost::Impl::LogCallback(const std::int64_t contextHandle,
                                         const int level,
                                         const char* message) noexcept
@@ -1593,6 +1606,12 @@ int CSharpScriptHost::Impl::RequestExitCallback(
     const std::int64_t contextHandle) noexcept
 {
     SAGA_CALLBACK_BODY(impl->RequestExitFromManaged(contextHandle))
+}
+
+int CSharpScriptHost::Impl::LoadSceneCallback(
+    const std::int64_t contextHandle, const char* scene) noexcept
+{
+    SAGA_CALLBACK_BODY(impl->LoadSceneFromManaged(contextHandle, scene))
 }
 
 int CSharpScriptHost::Impl::SetEntityVectorCallback(const std::int64_t contextHandle,

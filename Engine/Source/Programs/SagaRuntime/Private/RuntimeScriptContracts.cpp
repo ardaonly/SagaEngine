@@ -304,20 +304,28 @@ std::optional<RuntimePlayError> RuntimeScriptContracts::Validate(
         }
     }
 
-    for (const auto& entity : world.Definitions())
-        for (const auto& behavior : entity.scriptBehaviors)
-        {
-            if (!behavior.enabled) continue;
-            const auto grants = behaviorCapabilities.find(behavior.behaviorModuleId);
-            if (grants == behaviorCapabilities.end())
-                return RuntimePlayError{"Runtime.Script.BehaviorManifestMismatch",
-                    "Scene behavior is absent from the verified behavior manifest.", "ScriptLoadFailure"};
-            for (const auto& capability : behavior.requiredCapabilities)
-                if (!grantedCapabilities.contains(capability) || !grants->second.contains(capability))
-                    return RuntimePlayError{"Runtime.Script.CapabilityNotGranted",
-                        "Scene behavior requests a capability absent from its verified grant.",
-                        "ScriptLoadFailure"};
-        }
+    const auto validateEntities = [&](const auto& entities) -> std::optional<RuntimePlayError>
+    {
+        for (const auto& entity : entities)
+            for (const auto& behavior : entity.scriptBehaviors)
+            {
+                if (!behavior.enabled) continue;
+                const auto grants = behaviorCapabilities.find(behavior.behaviorModuleId);
+                if (grants == behaviorCapabilities.end())
+                    return RuntimePlayError{"Runtime.Script.BehaviorManifestMismatch",
+                        "Scene behavior is absent from the verified behavior manifest.", "ScriptLoadFailure"};
+                for (const auto& capability : behavior.requiredCapabilities)
+                    if (!grantedCapabilities.contains(capability) || !grants->second.contains(capability))
+                        return RuntimePlayError{"Runtime.Script.CapabilityNotGranted",
+                            "Scene behavior requests a capability absent from its verified grant.",
+                            "ScriptLoadFailure"};
+            }
+        return std::nullopt;
+    };
+    if (auto error = validateEntities(world.Definitions())) return error;
+    // Scenes the game can switch to are checked now, not in the middle of it.
+    for (const auto& scene : artifacts.scenes)
+        if (auto error = validateEntities(scene.artifact.entities)) return error;
     if (artifacts.ui) return RuntimeUiSession::ValidateBindings(*artifacts.ui, stateWrites);
     return std::nullopt;
 }

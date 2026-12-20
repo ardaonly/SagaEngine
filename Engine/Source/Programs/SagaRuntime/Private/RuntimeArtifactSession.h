@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace SagaRuntimeApp
@@ -16,10 +17,20 @@ namespace SagaRuntimeApp
 
 struct RuntimeGameplayResultContext;
 
+/// A scene the running game can switch to.
+struct RuntimePlayScene
+{
+    std::string name; ///< Scene file name without its extension; may be empty.
+    SagaRuntime::Play::RuntimeSceneArtifact artifact;
+};
+
 struct RuntimePlayArtifacts
 {
     SagaRuntime::Play::CanonicalRuntimeLaunchManifest launch;
+    /// The scene being played.
     SagaRuntime::Play::RuntimeSceneArtifact scene;
+    /// Every scene of the project, the one the game starts in first.
+    std::vector<RuntimePlayScene> scenes;
     SagaRuntime::Play::RuntimeInputMapArtifact input;
     std::optional<SagaRuntime::Play::RuntimeUiSetArtifact> ui;
     std::filesystem::path nativeScriptLibrary;

@@ -81,7 +81,7 @@ CanonicalRuntimeLaunchManifest Launch()
     manifest.scriptSourceRevision = hash;
     manifest.scriptSourceSetHash = hash;
     manifest.runtimeBridge = {"runtime.bridge", hash,
-                              "NativeCallbackTable.v17+NamedAction.v1",
+                              "NativeCallbackTable.v18+NamedAction.v1",
                               "net10.0", "0.0.11", "TrustedEngineDistribution"};
     manifest.requiredRuntimeCapabilities = {"World.Transform.ReadWrite"};
     manifest.toolVersions = {{"sagapack", "0.0.11"}, {"sagascript", "0.0.11"}};
@@ -210,6 +210,59 @@ TEST(RuntimeLaunchManifestDeterminismTests, ProjectWithoutInputOrUiLaunchesWitho
     halfPresent["artifacts"]["uiSet"] = {{"hash", ""}, {"logicalId", ""}};
     EXPECT_FALSE(ParseCanonicalManifest(halfPresent.dump()).Succeeded())
         << "an absent artifact is left out, not written empty";
+}
+
+TEST(RuntimeLaunchManifestDeterminismTests, SingleSceneLaunchHasNoSceneList)
+{
+    const auto bytes = SerializeCanonical(Launch());
+    const auto json = Json::parse(bytes);
+    EXPECT_FALSE(json.contains("sceneName"));
+    EXPECT_FALSE(json.contains("otherScenes"));
+    const auto parsed = ParseCanonicalManifest(bytes, Sha256Bytes(bytes));
+    ASSERT_TRUE(parsed.Succeeded());
+    EXPECT_TRUE(parsed.manifest->otherScenes.empty());
+
+    auto named = Launch();
+    named.sceneName = "Level1";
+    const auto namedParsed = ParseCanonicalManifest(SerializeCanonical(named));
+    ASSERT_TRUE(namedParsed.Succeeded());
+    EXPECT_EQ(namedParsed.manifest->sceneName, "Level1");
+}
+
+TEST(RuntimeLaunchManifestDeterminismTests, SeveralScenesRoundTripInStableOrder)
+{
+    const auto hash = "sha256:" + std::string(64, 'e');
+    auto launch = Launch();
+    launch.sceneName = "Level1";
+    launch.otherScenes = {{{"menu.scene", hash}, "Menu"}, {{"level-2.scene", hash}, "Level2"}};
+    const auto bytes = SerializeCanonical(launch);
+    const auto parsed = ParseCanonicalManifest(bytes, Sha256Bytes(bytes));
+    ASSERT_TRUE(parsed.Succeeded()) << parsed.diagnostics.front().code;
+    EXPECT_EQ(parsed.manifest->sceneName, "Level1");
+    ASSERT_EQ(parsed.manifest->otherScenes.size(), 2U);
+    EXPECT_EQ(parsed.manifest->otherScenes[0].artifact.logicalId, "level-2.scene");
+    EXPECT_EQ(parsed.manifest->otherScenes[0].artifact.hash, hash);
+    EXPECT_EQ(parsed.manifest->otherScenes[0].name, "Level2");
+    EXPECT_EQ(parsed.manifest->otherScenes[1].name, "Menu");
+    std::swap(launch.otherScenes[0], launch.otherScenes[1]);
+    EXPECT_EQ(SerializeCanonical(launch), bytes);
+}
+
+TEST(RuntimeLaunchManifestDeterminismTests, RejectsBrokenSceneLists)
+{
+    const auto hash = "sha256:" + std::string(64, 'e');
+    auto launch = Launch();
+    launch.sceneName = "Level1";
+    launch.otherScenes = {{{launch.scene.logicalId, hash}, "Again"}};
+    EXPECT_FALSE(ParseCanonicalManifest(SerializeCanonical(launch)).Succeeded())
+        << "the start scene is not also another scene";
+    launch.otherScenes = {{{"level-2.scene", "not-a-hash"}, "Level2"}};
+    EXPECT_FALSE(ParseCanonicalManifest(SerializeCanonical(launch)).Succeeded());
+    launch.otherScenes = {{{"level-2.scene", hash}, ""}};
+    EXPECT_FALSE(ParseCanonicalManifest(SerializeCanonical(launch)).Succeeded());
+    launch.otherScenes = {{{"level-2.scene", hash}, "Level2"}};
+    launch.sceneName.clear();
+    EXPECT_FALSE(ParseCanonicalManifest(SerializeCanonical(launch)).Succeeded());
 }
 
 TEST(RuntimeResultV1Tests, AcceptsSuccessfulSessionBoundResult)

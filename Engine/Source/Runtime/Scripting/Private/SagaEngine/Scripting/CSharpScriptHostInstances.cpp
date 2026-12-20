@@ -40,6 +40,18 @@ CSharpScriptHost::Impl::~Impl()
     }
 }
 
+bool CSharpScriptHost::Impl::BeginScene(ISagaScriptWorld* world)
+{
+    if (!instances.empty()) return false;
+    options.world = world;
+    for (const auto& [_, package] : packages)
+        for (const auto& managedPackage : package.managedPackages)
+            if (beginScene == nullptr ||
+                static_cast<BridgeStatus>(beginScene(managedPackage.bridgeHandle)) != BridgeStatus::Ok)
+                return false;
+    return true;
+}
+
 std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
     const InstanceIdentity& identity) const noexcept
 {
@@ -151,6 +163,7 @@ std::size_t CSharpScriptHost::Impl::InstanceIdentityHash::operator()(
         &CSharpScriptHost::Impl::ReplayPoseCallback,
         &CSharpScriptHost::Impl::GetActiveInHierarchyCallback,
         &CSharpScriptHost::Impl::GetVisibleInHierarchyCallback,
+        &CSharpScriptHost::Impl::LoadSceneCallback,
     };
 
     for (const auto& managedPackage : packageIterator->second.managedPackages)

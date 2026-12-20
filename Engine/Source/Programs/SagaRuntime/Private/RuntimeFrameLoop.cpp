@@ -10,11 +10,14 @@
 #include "RuntimeNetSession.h"
 #include "RuntimePhysicsSession.h"
 #include "RuntimePlayEvidence.h"
+#include "RuntimeRenderSession.h"
 #include "RuntimeScriptContracts.h"
 
 #include <chrono>
 #include <cstdio>
+#include <memory>
 #include <thread>
+#include <utility>
 
 namespace SagaRuntimeApp
 {
@@ -51,6 +54,50 @@ RuntimeHostResult VerifyInput(const Play::RuntimeInputMapArtifact& map, const Ru
     if (!matched) return {false, 1, "Runtime.Input.ReplayFailed", zone.Error()};
     return {true, 0, {}, {}};
 }
+
+std::vector<RuntimeSceneChoice> SceneChoices(const RuntimePlayArtifacts& artifacts)
+{
+    std::vector<RuntimeSceneChoice> choices;
+    for (const auto& scene : artifacts.scenes) choices.push_back({scene.artifact.artifactId, scene.name});
+    return choices;
+}
+
+/// The --record-net file. A recording covers one world, so it ends with the
+/// scene it started in.
+class RuntimeNetRecording final
+{
+public:
+    RuntimeNetRecording(RuntimeNetSession& net, std::filesystem::path path)
+        : net_(net), path_(std::move(path)) {}
+
+    [[nodiscard]] bool Start()
+    {
+        active_ = !path_.empty();
+        return !active_ || net_.BeginRecording(RuntimeGameplaySession::TickRate);
+    }
+    [[nodiscard]] bool Active() const noexcept { return active_; }
+    [[nodiscard]] std::optional<RuntimePlayError> Finish(
+        const SagaEngine::Scripting::WorldStateScriptWorld& world)
+    {
+        if (!std::exchange(active_, false)) return std::nullopt;
+        using SagaEngine::Replay::WorldRecordResult;
+        const auto status = net_.FinishRecording(world);
+        if (status == WorldRecordResult::LimitReached && net_.Recording()->Worlds().FrameCount())
+            std::fprintf(stderr, "Multiplayer recording limit reached. Saving completed checkpoints only.\n");
+        else if (status != WorldRecordResult::Ok)
+            return RuntimePlayError{"Runtime.Net.RecordFailed", "Cannot capture multiplayer checkpoint.",
+                "NetworkFailure", false};
+        if (net_.Recording()->Save(path_) != WorldRecordResult::Ok)
+            return RuntimePlayError{"Runtime.Net.RecordWrite", "Cannot save multiplayer recording.",
+                "NetworkFailure", false};
+        return std::nullopt;
+    }
+
+private:
+    RuntimeNetSession& net_;
+    std::filesystem::path path_;
+    bool active_ = false;
+};
 } // namespace
 
 RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
@@ -133,7 +180,7 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     RuntimeScriptContracts contracts;
     if (auto error = contracts.Read(envelope, artifacts)) return fail(*error);
 
-    RuntimeWorld world(artifacts.scene);
+    auto world = std::make_unique<RuntimeWorld>(artifacts.scene);
     RuntimeStateStore stateStore(contracts.stateWrites);
     RuntimeScriptInputPort inputPort(std::move(contracts.inputReads), std::move(contracts.inputContexts));
     const auto profile = headless || smokeInteractions ? std::filesystem::path{}
@@ -141,15 +188,19 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
     if (!inputPort.Configure(artifacts.input, profile))
         return fail({"Runtime.Input.BindingInvalid", "Could not configure input contexts.",
                      "ArtifactFailure", false});
-    RuntimeExitPort exitPort;
+    RuntimeControlPort controlPort;
+    controlPort.SetScenes(SceneChoices(artifacts),
+        smokeInteractions ? RuntimeSceneRule::EvidenceRun
+        : netOptions.role == RuntimeNetRole::Client ? RuntimeSceneRule::PlayersFollowServer
+        : RuntimeSceneRule::Allowed);
 
     // Multiplayer: the server runs the rules and each player runs their own
     // character. A player joins and receives the world before any behavior
     // starts, so its first frame already shows the server's game.
-    RuntimeNetSession net(netOptions, world.Script(), world.EntityCount(), stateStore,
+    RuntimeNetSession net(netOptions, world->Script(), world->EntityCount(), stateStore,
         envelope.canonicalManifestHash);
-    const bool recordingNet = !netOptions.recording.empty();
-    if (recordingNet && !net.BeginRecording(RuntimeGameplaySession::TickRate))
+    RuntimeNetRecording recording(net, netOptions.recording);
+    if (!recording.Start())
         return fail({"Runtime.Net.RecordStart", "Cannot start multiplayer recording.", "NetworkFailure", false});
     if (auto error = net.Start())
         return fail({"Runtime.Net.StartFailed", *error, "NetworkFailure", false});
@@ -159,12 +210,39 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - netClock).count());
     };
-    while (!net.Ready() && !net.Ended())
+    // Puts a scene's fresh world in place. No behavior may be running.
+    const auto enterScene = [&](const std::size_t index)
     {
-        net.BeginFrame(netNow());
-        net.EndFrame(netNow(), 0.0);
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
+        artifacts.scene = artifacts.scenes[index].artifact;
+        stateStore.BeginScene();
+        world = std::make_unique<RuntimeWorld>(artifacts.scene);
+        net.BeginScene(world->Script(), world->EntityCount(), artifacts.scene.artifactId);
+    };
+    const auto unknownScene = [&]
+    {
+        return RuntimePlayError{"Runtime.Net.SceneUnknown",
+            "The server moved to a scene this build does not have: " + *net.PendingScene(),
+            "NetworkFailure", false};
+    };
+    // A player waits for the server's world, in whichever scene it is by then.
+    const auto joinWorld = [&]() -> std::optional<RuntimePlayError>
+    {
+        while (!net.Ready() && !net.Ended())
+        {
+            if (net.PendingScene())
+            {
+                const auto index = controlPort.FindScene(*net.PendingScene());
+                if (!index) return unknownScene();
+                enterScene(*index);
+                continue;
+            }
+            net.BeginFrame(netNow());
+            net.EndFrame(netNow(), 0.0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return std::nullopt;
+    };
+    if (auto error = joinWorld()) return fail(*error);
     if (!net.Ready())
         return fail({"Runtime.Net.JoinRefused", *net.Ended(), "NetworkFailure", false});
     if (netOptions.measureCost)
@@ -174,97 +252,150 @@ RuntimeHostResult RunRuntimeFrameLoop(const std::filesystem::path& playEnvelope,
         net.MeasureCost(RuntimeNetCostMeter::ReportPathFor(envelope.resultPath, netOptions.outputTag),
             [&world](std::size_t index) -> std::pair<std::string, std::string>
             {
-                const auto& definitions = world.Definitions();
+                const auto& definitions = world->Definitions();
                 if (index >= definitions.size()) return {};
                 return {definitions[index].entityId, definitions[index].name};
             });
     }
 
     // Behaviors read the session to decide where they run (com.saga.net).
-    RuntimeScriptSession scripts(envelope, artifacts, world, stateStore, inputPort, exitPort,
+    RuntimeScriptSession scripts(envelope, artifacts, *world, stateStore, inputPort, controlPort,
         net.Role() == RuntimeNetRole::Offline ? nullptr : &net);
-    if (auto error = scripts.Start(envelope, artifacts, world, contracts)) return fail(*error);
-
-    auto target = scripts.MakeActionTarget(contracts);
-    Play::ScriptActionBindingDispatcher dispatcher(target);
-    if (const auto errors = dispatcher.Build(artifacts.scene); !errors.empty())
-        return fail({errors.front().code, errors.front().message, "ActionBindingFailure"});
-    Play::ScriptEventBindingDispatcher eventDispatcher(target);
-    if (const auto errors = eventDispatcher.Build(artifacts.scene); !errors.empty())
-        return fail({errors.front().code, errors.front().message, "EventBindingFailure"});
-    RuntimeTriggerSession triggers(world, eventDispatcher);
-    RuntimePhysicsSession physics(world);
-
-    RuntimeUiBinding binding;
-    if (artifacts.ui)
-    {
-        if (auto error = RuntimeUiSession::ResolveBinding(
-                *artifacts.ui, artifacts.input, world, stateStore, binding))
-            return fail(*error);
-    }
-
-    RuntimePlayEvidence proof(artifacts, world);
-    if (smokeInteractions && proof.observedEntityId.empty())
-        return fail({"Runtime.Script.ActionBindingMissing",
-            "Runtime scene has no observable script action binding.", "ActionBindingFailure"});
-
+    if (auto error = scripts.Start(envelope, artifacts, *world, contracts)) return fail(*error);
     RuntimeZoneInput zone(inputPort);
     if (inputOptions.localZone && !zone.Start(inputOptions.recording))
         return fail({"Runtime.Input.ZoneStartFailed", zone.Error(), "InputFailure"});
 
-    RuntimeGameplaySession gameplay(world, inputPort, triggers,
-        [&](double fixedDelta)
-        {
-            if (net.Role() == RuntimeNetRole::Offline) return scripts.Update(fixedDelta);
-            net.BeginFrame(netNow());
-            const bool updated = scripts.Update(fixedDelta);
-            net.EndFrame(netNow(), fixedDelta);
-            // The server went away: end this player's game the way a script would.
-            if (net.Ended() && !exitPort.Requested()) (void)exitPort.RequestExit({});
-            return updated;
-        },
-        [&]
-        {
-            return RuntimeGameplayOwnershipCounters{
-                world.EntityCount(), scripts.InstanceCount(), eventDispatcher.BindingCount(),
-                0, stateStore.KeyCount(), proof.PendingRespawns(stateStore, binding.entity)};
-        }, &physics, inputOptions.localZone ? &zone : nullptr);
-    if (recordingNet)
+    const auto projectUi = artifacts.ui;
+    std::unique_ptr<RuntimeRenderSession> render;
+    std::optional<RuntimePlayEvidence> proof;
+    std::uint64_t actions = 0;
+    std::uint64_t ticks = 0;
+    // One round per scene. Everything inside belongs to that scene; what is
+    // outside (scripts' shared values, input, the network, the window) stays.
+    for (;;)
     {
-        net.RecordTick(world.Script());
-        gameplay.SetTickObserver([&] { net.RecordTick(world.Script()); });
-    }
-    proof.liveOwnershipBaseline = gameplay.LiveOwnershipCounters();
-    proof.liveOwnershipFinal = proof.liveOwnershipBaseline;
-    proof.Record(world, stateStore, binding, artifacts.input);
+        {
+            auto target = scripts.MakeActionTarget(contracts);
+            Play::ScriptActionBindingDispatcher dispatcher(target);
+            if (const auto errors = dispatcher.Build(artifacts.scene); !errors.empty())
+                return fail({errors.front().code, errors.front().message, "ActionBindingFailure"});
+            Play::ScriptEventBindingDispatcher eventDispatcher(target);
+            if (const auto errors = eventDispatcher.Build(artifacts.scene); !errors.empty())
+                return fail({errors.front().code, errors.front().message, "EventBindingFailure"});
+            RuntimeTriggerSession triggers(*world, eventDispatcher);
+            RuntimePhysicsSession physics(*world);
 
-    RuntimeFrameExecution execution{envelope, artifacts, world, stateStore, gameplay,
-        physics, dispatcher, binding, proof, smokeInteractions};
-    const auto failure = headless
-        ? execution.RunHeadless()
-        : execution.RunGraphical(diagnostics, inputPort, exitPort, eventDispatcher);
-    net.Stop();
-    if (recordingNet)
-    {
-        using SagaEngine::Replay::WorldRecordResult;
-        const auto status = net.FinishRecording(world.Script());
-        if (status == WorldRecordResult::LimitReached && net.Recording()->Worlds().FrameCount())
-            std::fprintf(stderr, "Multiplayer recording limit reached. Saving completed checkpoints only.\n");
-        else if (status != WorldRecordResult::Ok)
-            return fail({"Runtime.Net.RecordFailed", "Cannot capture multiplayer checkpoint.",
-                "NetworkFailure", false});
-        if (net.Recording()->Save(netOptions.recording) != WorldRecordResult::Ok)
-            return fail({"Runtime.Net.RecordWrite", "Cannot save multiplayer recording.", "NetworkFailure", false});
+            RuntimeUiBinding binding;
+            artifacts.ui = projectUi;
+            if (artifacts.ui)
+            {
+                if (auto error = RuntimeUiSession::ResolveBinding(
+                        *artifacts.ui, artifacts.input, *world, stateStore, binding))
+                {
+                    if (artifacts.scenes.size() < 2) return fail(*error);
+                    // The interface belongs to objects of another scene.
+                    artifacts.ui.reset();
+                    binding = {};
+                    std::printf("[scene] %s plays without the project's interface: %s\n",
+                        artifacts.scene.artifactId.c_str(), error->message.c_str());
+                    std::fflush(stdout);
+                }
+            }
+
+            const auto previous = std::exchange(proof, std::nullopt);
+            proof.emplace(artifacts, *world);
+            if (previous)
+            {
+                proof->frames = previous->frames;
+                proof->sceneChanges = previous->sceneChanges + 1;
+            }
+            if (smokeInteractions && proof->observedEntityId.empty())
+                return fail({"Runtime.Script.ActionBindingMissing",
+                    "Runtime scene has no observable script action binding.", "ActionBindingFailure"});
+
+            RuntimeGameplaySession gameplay(*world, inputPort, triggers,
+                [&](double fixedDelta)
+                {
+                    if (net.Role() == RuntimeNetRole::Offline) return scripts.Update(fixedDelta);
+                    net.BeginFrame(netNow());
+                    const bool updated = scripts.Update(fixedDelta);
+                    net.EndFrame(netNow(), fixedDelta);
+                    // The server went away: end this player's game the way a script would.
+                    if (net.Ended() && !controlPort.Requested()) (void)controlPort.RequestExit({});
+                    return updated;
+                },
+                [&]
+                {
+                    return RuntimeGameplayOwnershipCounters{
+                        world->EntityCount(), scripts.InstanceCount(), eventDispatcher.BindingCount(),
+                        0, stateStore.KeyCount(), proof->PendingRespawns(stateStore, binding.entity)};
+                }, &physics, inputOptions.localZone ? &zone : nullptr);
+            if (recording.Active())
+            {
+                net.RecordTick(world->Script());
+                gameplay.SetTickObserver([&] { net.RecordTick(world->Script()); });
+            }
+            proof->liveOwnershipBaseline = gameplay.LiveOwnershipCounters();
+            proof->liveOwnershipFinal = proof->liveOwnershipBaseline;
+            proof->Record(*world, stateStore, binding, artifacts.input);
+
+            RuntimeFrameExecution execution{envelope, artifacts, *world, stateStore, gameplay,
+                physics, dispatcher, binding, *proof, smokeInteractions, controlPort, net,
+                proof->sceneChanges == 0};
+            const auto failure = headless
+                ? execution.RunHeadless()
+                : execution.RunGraphical(render, diagnostics, inputPort, eventDispatcher);
+            if (failure)
+            {
+                if (!zone.Error().empty())
+                    return fail({"Runtime.Input.ZoneFailed", zone.Error(), "InputFailure"});
+                return fail(*failure);
+            }
+            actions += dispatcher.DispatchCount();
+            ticks += gameplay.TickCount();
+        }
+
+        if (proof->gracefulStop || (render && render->ShouldClose())) break;
+        const auto next = net.PendingScene()
+            ? controlPort.FindScene(*net.PendingScene()) : controlPort.RequestedScene();
+        if (!next && net.PendingScene()) return fail(unknownScene());
+        if (!next) break;
+        if (recording.Active())
+        {
+            std::printf("[scene] The multiplayer recording ends here: it covers one scene.\n");
+            if (auto error = recording.Finish(world->Script())) return fail(*error);
+        }
+        if (auto error = scripts.Stop()) return fail(*error);
+        // What OnDestroy asked for came too late: the next scene is chosen.
+        controlPort.ClearScene();
+        if (render) (void)render->SetWorld(nullptr);
+        if (auto error = scripts.BeginScene(nullptr)) return fail(*error);
+        enterScene(*next);
+        if (auto error = joinWorld()) return fail(*error);
+        std::printf("[scene] Now playing %s.\n", artifacts.scene.artifactId.c_str());
+        std::fflush(stdout);
+        if (auto error = scripts.BeginScene(world.get())) return fail(*error);
+        // The server went away while this player was on the way to the scene.
+        if (!net.Ready())
+        {
+            ++proof->sceneChanges;
+            proof->gracefulStop = true;
+            break;
+        }
+        if (auto error = scripts.StartScene(envelope, *world, contracts)) return fail(*error);
     }
+    render.reset();
+    net.Stop();
+    if (auto error = recording.Finish(world->Script())) return fail(*error);
     if (!zone.Error().empty())
         return fail({"Runtime.Input.ZoneFailed", zone.Error(), "InputFailure"});
-    if (failure) return fail(*failure);
     if (inputOptions.localZone && !zone.Finish())
         return fail({"Runtime.Input.ZoneFinishFailed", zone.Error(), "InputFailure"});
     if (!inputOptions.recording.empty()) PrintZoneReport(zone.Report(), zone.Prediction(), true);
     if (auto error = scripts.Stop()) return fail(*error);
 
-    return FinishRuntimePlay(result, diagnostics, artifacts, proof,
-        dispatcher.DispatchCount(), gameplay.TickCount(), headless, smokeInteractions);
+    return FinishRuntimePlay(result, diagnostics, artifacts, *proof,
+        actions, ticks, headless, smokeInteractions);
 }
 } // namespace SagaRuntimeApp

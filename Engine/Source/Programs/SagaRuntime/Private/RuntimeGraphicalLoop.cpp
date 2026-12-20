@@ -108,13 +108,17 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::PositionParticipant()
 }
 
 std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
+    std::unique_ptr<RuntimeRenderSession>& session,
     std::vector<SagaRuntime::Play::RuntimeDiagnostic>& diagnostics,
-    RuntimeScriptInputPort& inputPort, const RuntimeExitPort& exitPort,
+    RuntimeScriptInputPort& inputPort,
     SagaRuntime::Play::ScriptEventBindingDispatcher& eventDispatcher)
 {
-    RuntimeRenderSession render(world, envelope.artifacts, diagnostics,
-        envelope.workingDirectory / "captures");
-    if (!render.Initialize())
+    const bool opening = !session;
+    if (opening)
+        session = std::make_unique<RuntimeRenderSession>(world, envelope.artifacts, diagnostics,
+            envelope.workingDirectory / "captures");
+    auto& render = *session;
+    if (opening ? !render.Initialize() : !render.SetWorld(&world))
     {
         if (diagnostics.empty())
             return RuntimePlayError{"Runtime.Render.InitializeFailed",
@@ -137,7 +141,8 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             "Verified runtime UI context, font, document, or prompt failed to initialize.",
             "UiBootstrapFailure"};
     }
-    if (auto error = RuntimeLaunchSession::PublishReady(envelope)) return error;
+    if (firstScene)
+        if (auto error = RuntimeLaunchSession::PublishReady(envelope)) return error;
     bool recordedOpen = false;
     std::string bindingLabel;
     const auto evidenceAction = !artifacts.ui || artifacts.ui->schemaVersion == 1
@@ -209,6 +214,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
             return RuntimePlayError{"Runtime.Script.UpdateFailed",
                 "Script OnUpdate failed.", "ScriptLifecycleFailure"};
         }
+        if (!controlPort.Requested() && SceneChangeWaiting()) { ++proof.frames; break; }
         std::optional<RuntimeEvidenceCaptureRequest> captureRequest;
         if (smokeInteractions)
         {
@@ -228,7 +234,7 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunGraphical(
              proof.frames == 190))
             proof.RecordUi(ui, stateStore, binding.entity);
         ++proof.frames;
-        if (exitPort.Requested()) { proof.gracefulStop = true; break; }
+        if (controlPort.Requested()) { proof.gracefulStop = true; break; }
         if (smokeInteractions && proof.frames >= 350) break;
     }
     proof.Record(world, stateStore, binding, artifacts.input);

@@ -878,6 +878,162 @@ TEST(RuntimeProcessControllerTests, CubeBehaviorBuiltWithBlocksRunsInPlay)
     std::filesystem::remove_all(parent, ignored);
 }
 
+std::string ReadText(const std::filesystem::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+/// Adds a cube with a behavior of this source to the open scene.
+void AddBehaviorCube(SagaEditor::EditorDocumentWorkspace& workspace, SagaEditor::UndoRedoStack& journal,
+                     const std::string& name, const std::string& source)
+{
+    ASSERT_NE(workspace.ActiveScene(), nullptr);
+    SagaEditor::SceneDocumentTransaction edit(*workspace.ActiveScene(), journal);
+    const auto cube = edit.CreateEntity(name + " Cube", std::nullopt,
+        SagaEditor::FindSceneObjectPreset("cube")->componentsJson);
+    ASSERT_TRUE(cube.has_value());
+    const auto plan = SagaEditor::PlanNewBehavior(name, *cube);
+    ASSERT_NE(workspace.CreateOrOpenScript(plan.fileName, source), nullptr);
+    ASSERT_TRUE(edit.AddComponent(*cube, SagaEditor::NewBehaviorAttachmentJson(plan)));
+}
+
+TEST(RuntimeProcessControllerTests, BehaviorSwitchesTheGameToAnotherSceneAloneAndInMultiplayer)
+{
+    // Two scenes: the first asks for one that does not exist, then goes to
+    // Level2. The shared score comes along and the old behavior says goodbye.
+    const auto parent = TemporaryParent("saga-scenes-");
+    auto workspace = MakeProductWorkspace();
+    const auto product = std::filesystem::path(SAGA_BUILD_ROOT) / "bin/Saga";
+    const auto created = workspace.CreateProject(SagaEditor::MakeProjectTemplateRequest(
+        SagaEditor::ProjectTemplateId::Empty, parent / "TwoScenes", "Two Scenes", product));
+    ASSERT_TRUE(created.passed);
+    ASSERT_NE(workspace.ActiveScene(), nullptr);
+    const std::string first(workspace.ActiveScene()->SceneId());
+    SagaEditor::UndoRedoStack journal;
+    AddBehaviorCube(workspace, journal, "Opener", R"(using SagaEngine.Scripting;
+
+public sealed class Opener : SagaBehavior
+{
+    public override void OnStart()
+    {
+        Shared.Set("score", 7);
+        if (!World.LoadScene("Level9")) Log.Info("no Level9");
+    }
+
+    public override void OnUpdate(float deltaTime)
+    {
+        if (After(0.5f)) World.LoadScene("Level2");
+    }
+
+    public override void OnDestroy() => Log.Info("opener left");
+}
+)");
+    if (HasFatalFailure()) return;
+    const auto second = workspace.CreateScene("Level2", SagaEditor::SceneDimension::ThreeD);
+    ASSERT_NE(second.scene, nullptr) << second.problem;
+    const std::string secondId(second.scene->SceneId());
+    AddBehaviorCube(workspace, journal, "Arrival", R"(using SagaEngine.Scripting;
+
+public sealed class Arrival : SagaBehavior
+{
+    public override void OnStart() => Log.Info("arrived with " + Shared.Get("score"));
+
+    public override void OnUpdate(float deltaTime)
+    {
+        if (After(0.2f)) Log.Info("level 2 runs");
+    }
+}
+)");
+    if (HasFatalFailure()) return;
+    ASSERT_TRUE(workspace.SaveAll());
+    ASSERT_TRUE(workspace.SetActiveScene(first));
+
+    SagaEditor::RuntimeProcessController controller;
+    SagaEditor::RuntimeProcessLaunchRequest request;
+    request.playSessionId = "two-scenes";
+    request.runtimeExecutable = RuntimeExecutable();
+    request.headless = true;
+    request.startupTimeout = std::chrono::seconds(60);
+    request.runtimeTimeout = std::chrono::seconds(60);
+    ASSERT_TRUE(controller.Start(workspace, request));
+    ASSERT_TRUE(WaitForState(controller, SagaEditor::RuntimePlayState::Running, std::chrono::seconds(90)))
+        << controller.Snapshot().diagnosticCode << ": " << controller.Snapshot().message;
+    const auto findFile = [&](std::string_view name)
+    {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(parent / "TwoScenes"))
+            if (entry.is_regular_file() && entry.path().filename() == name) return entry.path();
+        return std::filesystem::path{};
+    };
+    const auto waitForText = [](const std::filesystem::path& path, std::string_view text)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (ReadText(path).find(text) == std::string::npos &&
+               std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        return ReadText(path);
+    };
+    const auto runtimeLog = findFile("SagaRuntime.log");
+    ASSERT_FALSE(runtimeLog.empty());
+    const auto log = waitForText(runtimeLog, "level 2 runs");
+    controller.Stop();
+    controller.Shutdown();
+    const auto snapshot = controller.Snapshot();
+    ASSERT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Completed)
+        << snapshot.diagnosticCode << ": " << snapshot.message << "\n" << log;
+    ASSERT_TRUE(snapshot.runtimeResult.has_value());
+    EXPECT_TRUE(snapshot.runtimeResult->Successful());
+    EXPECT_EQ(snapshot.runtimeResult->shutdownClassification, "GracefulStop");
+    EXPECT_NE(log.find("World.LoadScene(\"Level9\")"), std::string::npos) << log;
+    EXPECT_NE(log.find("no Level9"), std::string::npos) << log;
+    const auto left = log.find("opener left");
+    const auto arrived = log.find("arrived with 7");
+    ASSERT_NE(left, std::string::npos) << log;
+    ASSERT_NE(arrived, std::string::npos) << log;
+    EXPECT_LT(left, arrived) << log;
+    EXPECT_NE(log.find("level 2 runs"), std::string::npos) << log;
+    const auto result = ReadText(snapshot.resultPath);
+    EXPECT_NE(result.find("\"" + secondId + "\""), std::string::npos) << result;
+
+    // The same launch as a match: the server goes to Level2 and the player follows.
+    const auto envelope = findFile("local-launch-envelope-v1.json");
+    ASSERT_FALSE(envelope.empty());
+    const auto stop = envelope.parent_path().parent_path() / "stop-request-v1.json";
+    ASSERT_TRUE(std::filesystem::remove(stop)) << stop;
+    const auto run = [&](const std::string& arguments, const std::filesystem::path& output)
+    {
+#ifdef _WIN32
+        const std::string outer = "\"";
+#else
+        const std::string outer;
+#endif
+        const auto command = outer + "\"" + RuntimeExecutable().string() +
+            "\" --headless --play-envelope \"" + envelope.string() + "\" " + arguments +
+            " > \"" + output.string() + "\" 2>&1" + outer;
+        return std::system(command.c_str());
+    };
+    const auto serverLog = parent / "server.log", playerLog = parent / "player.log";
+    int serverCode = -1, playerCode = -1;
+    std::thread server([&]
+    { serverCode = run("--net-server 27991 --net-output-tag server", serverLog); });
+    std::thread player([&]
+    { playerCode = run("--net-join 127.0.0.1:27991 --player-name Ada --net-output-tag player-1", playerLog); });
+    const auto playerText = waitForText(playerLog, "Now playing " + secondId);
+    const auto serverText = waitForText(serverLog, "level 2 runs");
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    std::ofstream(stop) << "{}\n";
+    server.join();
+    player.join();
+    EXPECT_NE(playerText.find("Now playing " + secondId), std::string::npos) << playerText;
+    EXPECT_NE(serverText.find("level 2 runs"), std::string::npos) << serverText;
+    EXPECT_EQ(serverCode, 0) << ReadText(serverLog);
+    EXPECT_EQ(playerCode, 0) << ReadText(playerLog);
+
+    workspace.Close();
+    std::error_code ignored;
+    std::filesystem::remove_all(parent, ignored);
+}
+
 TEST(RuntimeProcessControllerTests, ExportedGameRunsAfterItsFolderIsMoved)
 {
     // Export Game: one request from the open project, a folder that runs on

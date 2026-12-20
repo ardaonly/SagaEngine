@@ -178,6 +178,10 @@ internal static partial class BehaviorBlocks
             "Copy({0});", [Text("target", "Coin")]),
         new("game.copy-at", Game, "make a copy of {target} at {x} {y} {z}", "CopyAt", BlockTemplateShape.Call,
             "CopyAt({0}, {1}, {2}, {3});", [Text("target", "Coin"), Number("x", "0"), Number("y", "1"), Number("z", "0")]),
+        // A queued request: the rest of this update still runs in the old scene.
+        new("game.load-scene", Game, "go to scene {name}", "World.LoadScene", BlockTemplateShape.Call,
+            "World.LoadScene({0});", [Text("name", "Level2")])
+            { Description = "Shared values stay. In multiplayer the server decides and everyone moves together." },
         // The same per-behavior motion take is shared by blocks and C#.
         new("replay.record", Game, "record this object's motion", "Replay.StartRecording", BlockTemplateShape.Call,
             "Replay.StartRecording();", []),

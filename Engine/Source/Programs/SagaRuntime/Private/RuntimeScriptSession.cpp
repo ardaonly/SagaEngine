@@ -418,12 +418,61 @@ Scripting::ScriptInputVectorResult RuntimeScriptInputPort::GetVector(
     return result;
 }
 
-Scripting::ScriptHostOperationResult RuntimeExitPort::RequestExit(
+Scripting::ScriptHostOperationResult RuntimeControlPort::RequestExit(
     const Scripting::ScriptStateContext&)
 {
     requested_ = true;
     Scripting::ScriptHostOperationResult result;
     result.succeeded = true;
+    return result;
+}
+
+void RuntimeControlPort::SetScenes(std::vector<RuntimeSceneChoice> scenes, const RuntimeSceneRule rule)
+{
+    scenes_ = std::move(scenes);
+    rule_ = rule;
+}
+
+std::optional<std::size_t> RuntimeControlPort::FindScene(const std::string_view scene) const
+{
+    if (scene.empty()) return std::nullopt;
+    for (const auto field : {&RuntimeSceneChoice::id, &RuntimeSceneChoice::name})
+        for (std::size_t index = 0; index < scenes_.size(); ++index)
+            if (scenes_[index].*field == scene) return index;
+    return std::nullopt;
+}
+
+void RuntimeControlPort::Report(
+    const std::string& behavior, const std::string& scene, const std::string& problem)
+{
+    // A behavior may ask every frame; say it once.
+    if (!reported_.emplace(behavior, scene).second) return;
+    std::fprintf(stdout, "[script error] %s: World.LoadScene(\"%s\"): %s\n",
+        behavior.c_str(), scene.c_str(), problem.c_str());
+    std::fflush(stdout);
+}
+
+Scripting::ScriptHostOperationResult RuntimeControlPort::LoadScene(
+    const Scripting::ScriptStateContext& context, const std::string& scene)
+{
+    Scripting::ScriptHostOperationResult result;
+    if (rule_ == RuntimeSceneRule::PlayersFollowServer)
+        Report(context.behaviorId, scene, "only the server changes the scene; players follow it.");
+    else if (rule_ == RuntimeSceneRule::EvidenceRun)
+        Report(context.behaviorId, scene, "a scripted evidence run stays in its scene.");
+    else if (const auto found = FindScene(scene))
+    {
+        scene_ = found;
+        result.succeeded = true;
+    }
+    else
+    {
+        std::string known;
+        for (const auto& choice : scenes_)
+            known += (known.empty() ? "" : ", ") + (choice.name.empty() ? choice.id : choice.name);
+        Report(context.behaviorId, scene, "the project has no scene with this name. Its scenes: " +
+            known + ".");
+    }
     return result;
 }
 
@@ -447,7 +496,7 @@ namespace
 Scripting::CSharpScriptHostOptions MakeHostOptions(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
     RuntimeWorld& world, RuntimeStateStore& stateStore,
-    RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort,
+    RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
     Scripting::ISagaScriptNetPort* netPort)
 {
     const auto& launch = artifacts.launch;
@@ -461,7 +510,7 @@ Scripting::CSharpScriptHostOptions MakeHostOptions(
     hostOptions.statePort = &stateStore;
     hostOptions.grantStatePortAccess = true;
     hostOptions.inputPort = &inputPort;
-    hostOptions.runtimePort = &exitPort;
+    hostOptions.runtimePort = &controlPort;
     hostOptions.netPort = netPort;
     // What behaviors say (Log.Info and the Say block) goes to standard output,
     // which Play keeps as SagaRuntime.log. A game that says something every
@@ -502,9 +551,9 @@ std::string DescribeHostFailure(std::string detail, const Scripting::ScriptHostO
 RuntimeScriptSession::RuntimeScriptSession(
     const Play::ResolvedLocalLaunchEnvelope& envelope, const RuntimePlayArtifacts& artifacts,
     RuntimeWorld& world, RuntimeStateStore& stateStore,
-    RuntimeScriptInputPort& inputPort, RuntimeExitPort& exitPort,
+    RuntimeScriptInputPort& inputPort, RuntimeControlPort& controlPort,
     Scripting::ISagaScriptNetPort* netPort)
-    : host(MakeHostOptions(envelope, artifacts, world, stateStore, inputPort, exitPort, netPort)),
+    : host(MakeHostOptions(envelope, artifacts, world, stateStore, inputPort, controlPort, netPort)),
       lifecycle(host)
 {
 }
@@ -566,6 +615,22 @@ std::optional<RuntimePlayError> RuntimeScriptSession::Start(
             "ScriptLoadFailure"};
     if (auto error = contracts.Validate(artifacts, world, backendCatalog)) return error;
     return StartInstances(envelope, world, contracts, package.package, csharpBackend);
+}
+
+std::optional<RuntimePlayError> RuntimeScriptSession::BeginScene(RuntimeWorld* world)
+{
+    world_ = world;
+    startedEntities_ = 0;
+    if (host.BeginScene(world == nullptr ? nullptr : &world->Script())) return std::nullopt;
+    return RuntimePlayError{"Runtime.Script.SceneChangeFailed",
+        "The script host could not move to another scene.", "ScriptLifecycleFailure"};
+}
+
+std::optional<RuntimePlayError> RuntimeScriptSession::StartScene(
+    const Play::ResolvedLocalLaunchEnvelope& envelope, RuntimeWorld& world,
+    const RuntimeScriptContracts& contracts)
+{
+    return StartInstances(envelope, world, contracts, package_, backend_);
 }
 
 std::optional<RuntimePlayError> RuntimeScriptSession::StartInstances(
@@ -690,9 +755,10 @@ void RuntimeScriptSession::RetireRemovedEntities()
     }
 }
 
-RuntimeNamedActionTarget RuntimeScriptSession::MakeActionTarget(RuntimeScriptContracts& contracts)
+RuntimeNamedActionTarget RuntimeScriptSession::MakeActionTarget(
+    const RuntimeScriptContracts& contracts)
 {
-    return RuntimeNamedActionTarget(host, instances, std::move(contracts.methods));
+    return RuntimeNamedActionTarget(host, instances, contracts.methods);
 }
 
 bool RuntimeScriptSession::Update(double fixedDelta)

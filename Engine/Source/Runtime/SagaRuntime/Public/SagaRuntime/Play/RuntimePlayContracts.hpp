@@ -26,6 +26,14 @@ struct ArtifactIdentity
     std::string hash;
 };
 
+/// A scene the running game can switch to. The name is the scene file's name
+/// without its extension, so scripts can ask for either the id or the name.
+struct LaunchSceneIdentity
+{
+    ArtifactIdentity artifact;
+    std::string name;
+};
+
 struct RuntimeBridgeIdentity
 {
     std::string logicalReferenceId;
@@ -44,6 +52,11 @@ struct CanonicalRuntimeLaunchManifest
     std::string playSessionId;
     std::string runtimeProfile = "Client";
     ArtifactIdentity scene;
+    /// File name of the start scene, so a script can load it again by name.
+    /// Optional; required when otherScenes is not empty.
+    std::string sceneName;
+    /// The project's other scenes. Empty for a single-scene game.
+    std::vector<LaunchSceneIdentity> otherScenes;
     ArtifactIdentity input;
     ArtifactIdentity uiSet;
     ArtifactIdentity scriptAssembly;

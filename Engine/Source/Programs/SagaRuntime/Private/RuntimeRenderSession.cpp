@@ -42,7 +42,7 @@ namespace Input = SagaEngine::Input;
 
 struct RuntimeRenderSession::Impl
 {
-    RuntimeWorld& world;
+    RuntimeWorld* world;
     const std::map<std::string, std::filesystem::path>& artifacts;
     std::vector<Play::RuntimeDiagnostic>& diagnostics;
     std::unique_ptr<Saga::PlatformFactory> platform;
@@ -73,7 +73,7 @@ struct RuntimeRenderSession::Impl
          const std::map<std::string, std::filesystem::path>& sourceArtifacts,
          std::vector<Play::RuntimeDiagnostic>& sourceDiagnostics,
          std::filesystem::path capturePath)
-        : world(sourceWorld), artifacts(sourceArtifacts), diagnostics(sourceDiagnostics),
+        : world(&sourceWorld), artifacts(sourceArtifacts), diagnostics(sourceDiagnostics),
           evidence(std::move(capturePath)) {}
 
     bool Fail(std::string code)
@@ -84,7 +84,7 @@ struct RuntimeRenderSession::Impl
 
     bool UploadResources()
     {
-        for (const auto& entity : world.Definitions())
+        for (const auto& entity : world->Definitions())
         {
             if (!entity.meshRenderer) continue;
             const auto& renderer = *entity.meshRenderer;
@@ -180,6 +180,12 @@ bool RuntimeRenderSession::Initialize()
         }
     });
     return impl_->UploadResources();
+}
+
+bool RuntimeRenderSession::SetWorld(RuntimeWorld* world)
+{
+    impl_->world = world;
+    return !world || impl_->UploadResources();
 }
 
 void RuntimeRenderSession::Shutdown()
@@ -313,7 +319,8 @@ bool RuntimeRenderSession::RenderFrame(
         view.frameSeconds = std::chrono::duration<float>(now - *impl_->lastFrame).count();
     impl_->lastFrame = now;
     std::uint32_t nextEntity = 0;
-    const auto& world = impl_->world;
+    if (!impl_->world) return impl_->Fail("Runtime.Render.WorldMissing");
+    const auto& world = *impl_->world;
     const auto transforms = world.WorldTransforms();
     const auto states = world.WorldStates();
     const auto& entities = world.Definitions();

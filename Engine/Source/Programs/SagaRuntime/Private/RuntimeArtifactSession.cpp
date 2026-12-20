@@ -31,7 +31,7 @@ void VerifyDependencies(const Play::ResolvedLocalLaunchEnvelope& envelope,
     std::vector<Play::RuntimeDiagnostic>& diagnostics,
     std::filesystem::path& nativeScriptLibrary)
 {
-    if (launch.runtimeBridge.abi != "NativeCallbackTable.v17+NamedAction.v1" ||
+    if (launch.runtimeBridge.abi != "NativeCallbackTable.v18+NamedAction.v1" ||
         launch.runtimeBridge.targetFramework != "net10.0")
     {
         diagnostics.push_back({"Runtime.Bridge.AbiMismatch",
@@ -78,6 +78,7 @@ void VerifyDependencies(const Play::ResolvedLocalLaunchEnvelope& envelope,
         launchArtifacts.push_back(launch.scriptAssembly);
         launchArtifacts.push_back(launch.scriptRuntimeConfig);
     }
+    for (const auto& scene : launch.otherScenes) launchArtifacts.push_back(scene.artifact);
     if (hasInput) launchArtifacts.push_back(launch.input);
     if (hasUi) launchArtifacts.push_back(launch.uiSet);
     if (launch.schemaVersion >= 3)
@@ -188,6 +189,17 @@ std::optional<RuntimePlayError> RuntimeArtifactSession::Load(
         return RuntimePlayError{"Runtime.Play.ArtifactLoadFailed",
             "Runtime scene, input, or UI artifact failed strict loading.", "ArtifactFailure", false};
     artifacts.scene = std::move(*sceneResult.value);
+    artifacts.scenes.push_back({launch.sceneName, artifacts.scene});
+    for (const auto& scene : launch.otherScenes)
+    {
+        auto loaded = Play::LoadRuntimeSceneArtifact(
+            envelope.artifacts.at(scene.artifact.logicalId));
+        if (!loaded.Succeeded())
+            return RuntimePlayError{"Runtime.Play.ArtifactLoadFailed",
+                "The runtime artifact of scene \"" + scene.name + "\" failed strict loading.",
+                "ArtifactFailure", false};
+        artifacts.scenes.push_back({scene.name, std::move(*loaded.value)});
+    }
     artifacts.input = std::move(*inputResult.value);
     artifacts.ui = std::move(uiResult.value);
     return std::nullopt;

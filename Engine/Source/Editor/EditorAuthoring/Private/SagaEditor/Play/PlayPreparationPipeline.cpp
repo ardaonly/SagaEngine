@@ -258,6 +258,23 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
             "Runtime scene, input, or UI artifact failed containment/schema/hash validation."));
         return result;
     }
+    // The game can switch to every other scene, so each is checked like the first.
+    std::vector<Json> otherScenes;
+    for (const auto& record : contentCurrent["artifacts"])
+    {
+        if (record.value("artifactType", std::string{}) != "runtime.scene" ||
+            record.value("artifactId", std::string{}) ==
+                sceneRecord->value("artifactId", std::string{})) continue;
+        const auto path = contentPath(record);
+        if (!IsContained(contentRoot, path) ||
+            !RuntimePlay::LoadRuntimeSceneArtifact(path).Succeeded())
+        {
+            result.diagnostics.push_back(Diagnostic("Play.Prepare.RuntimeArtifactInvalid",
+                "A runtime scene failed containment/schema/hash validation.", path));
+            return result;
+        }
+        otherScenes.push_back(record);
+    }
     std::map<std::string, std::filesystem::path> scriptPaths;
     for (const auto* record : {&*assemblyRecord, &*runtimeConfigRecord,
                                &*behaviorRecord, &*behaviorModuleRecord,
@@ -372,6 +389,14 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
             "A package, script, or content publication input changed before launch assembly."));
         return result;
     }
+    for (const auto& record : otherScenes)
+        if (const auto path = contentPath(record);
+            !pinPublicationInput(path, record.value("fileHash", std::string{})))
+        {
+            result.diagnostics.push_back(Diagnostic("Play.Prepare.PublicationInputInvalid",
+                "A scene changed before launch assembly.", path));
+            return result;
+        }
     for (const auto& [id, path] : scriptPaths)
     {
         const auto record = OneArtifact(scriptCurrent, "artifactId", id);
@@ -403,6 +428,18 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     launch.playSessionId = request.playSessionId;
     launch.scene = {sceneRecord->value("artifactId", std::string{}),
         sceneRecord->value("fileHash", std::string{})};
+    // Scripts may ask for a scene by its file name; the id always works.
+    const auto sceneName = [&snapshot](const std::string& id)
+    {
+        const auto found = snapshot.sceneNames.find(id);
+        return found == snapshot.sceneNames.end() || found->second.empty() ? id : found->second;
+    };
+    launch.sceneName = sceneName(launch.scene.logicalId);
+    for (const auto& record : otherScenes)
+    {
+        const auto id = record.value("artifactId", std::string{});
+        launch.otherScenes.push_back({{id, record.value("fileHash", std::string{})}, sceneName(id)});
+    }
     if (hasInput)
         launch.input = {inputRecord->value("artifactId", std::string{}),
             inputRecord->value("fileHash", std::string{})};
@@ -430,7 +467,7 @@ PlayPreparationResult PlayPreparationPipeline::Prepare(
     launch.scriptSourceRevision = scriptCurrent.value("sourceRevision", std::string{});
     launch.scriptSourceSetHash = scriptCurrent.value("sourceSetHash", std::string{});
     launch.runtimeBridge = {bridgeReference.value("artifactId", std::string{}), bridgeHash,
-        "NativeCallbackTable.v17+NamedAction.v1",
+        "NativeCallbackTable.v18+NamedAction.v1",
         bridgeReference.value("targetFramework", std::string{}),
         bridgeReference.value("runtimeCompatibility", std::string{}),
         bridgeReference.value("trust", std::string{})};

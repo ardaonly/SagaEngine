@@ -229,6 +229,36 @@ removed" runs once and nothing else of it runs again. An object that was
 removed is not found any more, so blocks that name it (if near, chase, if
 touching) just do nothing.
 
+### Going to another scene
+
+A game with several scenes, such as a menu and levels, moves between them
+with one block:
+
+| Block | C# | What it does |
+| --- | --- | --- |
+| go to scene "Level2" | `World.LoadScene("Level2");` | Switches the game to that scene of the project. |
+
+The name is the scene file's name without its ending, or the scene id
+(`level-2.scene`). The switch happens when the frame's update is done, so the
+rest of the code still runs in the old scene. Then "When removed" runs for
+every behavior, the old scene's objects go away, and the new scene starts from
+the beginning. Naming the scene that is running starts it again.
+
+Shared values stay, so a score goes along from level to level. Everything
+that belongs to an object, such as its place and its behaviors' fields and
+state, starts over. A project interface tied to objects of one scene is shown
+only in the scenes that have those objects.
+
+When the project has no scene with that name, the game keeps running and the
+log says which scenes there are; in C#, `World.LoadScene` returns `false`.
+
+In multiplayer only the server switches, and every player follows and gets
+the new scene's world; players who join later start in that scene. A player's
+own `World.LoadScene` is ignored with a line in the log. `OnPlayerJoined` runs
+again in the new scene for each player, so spawning characters there works as
+in the first one. A `--record-net` recording covers one scene and is saved
+when the game leaves it.
+
 ### Walking
 
 "move" puts an object somewhere even if a wall is in the way. A player or an

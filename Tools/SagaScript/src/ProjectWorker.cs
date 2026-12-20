@@ -804,6 +804,13 @@ internal static class ProjectWorker
                         }
                         if (target.ContainingType.ToDisplayString() ==
                                 "SagaEngine.Scripting.ScriptWorld" &&
+                            target.Name == "LoadScene")
+                        {
+                            entityCapabilities.Add("Gameplay.World.LoadScene");
+                            continue;
+                        }
+                        if (target.ContainingType.ToDisplayString() ==
+                                "SagaEngine.Scripting.ScriptWorld" &&
                             target.Name == "Raycast")
                         {
                             entityCapabilities.Add("World.Physics.ReadWrite");

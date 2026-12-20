@@ -88,6 +88,18 @@ struct Process
         EXPECT_FALSE(error.has_value()) << error.value_or("");
     }
 
+    /// The next scene has the same four objects, all at the origin.
+    void ReplaceWorld()
+    {
+        std::destroy_at(&script);
+        std::destroy_at(&state);
+        std::construct_at(&state);
+        std::construct_at(&script, state);
+        for (const auto* id : {"floor", "coin", "ada", "bora"}) script.AddEntity(id, id);
+        store.BeginScene();
+        store.OnInstanceActivated(context);
+    }
+
     static Scripting::ScriptEntityHandle Handle(std::size_t index) { return {index + 1}; }
     std::array<float, 3> Position(std::size_t index) const
     {
@@ -147,6 +159,14 @@ struct Arena
             EXPECT_TRUE(ada.net->BeginRecording(60));
         }
         Run(10);
+    }
+
+    /// What every process does between two scenes: a fresh world, no values
+    /// of the old behaviors, and then the session.
+    void Enter(Process& process, const std::string& scene)
+    {
+        process.ReplaceWorld();
+        process.net->BeginScene(process.script, 4, scene);
     }
 
     /// Frames of 16 ms on all three, server last as a real server would be
@@ -334,6 +354,99 @@ TEST(RuntimeNetSession, PlayerMessagesGoThroughTheServer)
         EXPECT_EQ(messages[0].bytes, boom);
         EXPECT_FALSE(messages[0].reliable);
     }
+}
+
+TEST(RuntimeNetSession, EveryoneFollowsTheServerToAnotherScene)
+{
+    Arena arena;
+    ASSERT_TRUE(arena.server.net->SetOwner(Process::Handle(kAda), arena.ada.net->LocalPlayer()));
+    ASSERT_TRUE(arena.server.store.SetInt32(arena.server.context, "score", 9).Succeeded());
+    arena.Run(5);
+    for (Process* process : {&arena.server, &arena.ada, &arena.bora})
+        (void)process->net->TakePlayerEvents();
+    // Sent in the old scene: nobody may hear it in the new one.
+    const std::vector<std::uint8_t> late{'l', 'a', 't', 'e'};
+    EXPECT_TRUE(arena.ada.net->SendMessage(0, 7, late, true));
+
+    arena.Enter(arena.server, "level-2.scene");
+    (void)arena.server.script.SetPosition(Process::Handle(kCoin), {0.0F, 4.0F, 0.0F});
+    EXPECT_EQ(arena.server.net->OwnerOf(Process::Handle(kAda)), 0U);
+    const std::vector<std::uint8_t> hello{'h', 'i'};
+    EXPECT_TRUE(arena.server.net->SendMessage(kNetEveryone, 2, hello, true));
+    arena.Run(3);
+
+    for (Process* player : {&arena.ada, &arena.bora})
+    {
+        ASSERT_TRUE(player->net->PendingScene());
+        EXPECT_EQ(*player->net->PendingScene(), "level-2.scene");
+        EXPECT_FALSE(player->net->Ready());
+        // The old world stays as it was until this player switches.
+        EXPECT_TRUE(Near(player->Position(kCoin), {0.0F, 1.0F, 5.0F}));
+        arena.Enter(*player, *player->net->PendingScene());
+        EXPECT_FALSE(player->net->PendingScene());
+        EXPECT_TRUE(player->net->Ready());
+    }
+    arena.Run(40);
+
+    EXPECT_TRUE(arena.server.net->TakeMessages().empty());
+    for (Process* process : {&arena.server, &arena.ada, &arena.bora})
+    {
+        EXPECT_TRUE(Near(process->Position(kCoin), {0.0F, 4.0F, 0.0F}));
+        // The new scene's behaviors meet both players again.
+        const auto events = process->net->TakePlayerEvents();
+        ASSERT_EQ(events.size(), 2U);
+        EXPECT_TRUE(events[0].joined);
+        EXPECT_EQ(events[1].player.name, "Bora");
+        EXPECT_EQ(process->net->Players().size(), 2U);
+    }
+    for (Process* player : {&arena.ada, &arena.bora})
+    {
+        const auto messages = player->net->TakeMessages();
+        ASSERT_EQ(messages.size(), 1U);
+        EXPECT_EQ(messages[0].bytes, hello);
+        EXPECT_EQ(player->net->OwnerOf(Process::Handle(kAda)), 0U);
+    }
+
+    // Play goes on as usual: shared values and the player's own character.
+    ASSERT_TRUE(arena.server.store.SetInt32(arena.server.context, "score", 1).Succeeded());
+    ASSERT_TRUE(arena.server.net->SetOwner(Process::Handle(kAda), arena.ada.net->LocalPlayer()));
+    arena.Run(5);
+    (void)arena.ada.script.SetPosition(Process::Handle(kAda), {0.2F, 0.0F, 0.0F});
+    arena.Run(40);
+    EXPECT_EQ(arena.ada.Score(), 1);
+    EXPECT_TRUE(Near(arena.server.Position(kAda), {0.2F, 0.0F, 0.0F}));
+    EXPECT_TRUE(Near(arena.bora.Position(kAda), {0.2F, 0.0F, 0.0F}));
+}
+
+TEST(RuntimeNetSession, LatePlayerJoinsTheSceneBeingPlayed)
+{
+    Arena arena;
+    arena.Enter(arena.server, "level-2.scene");
+    (void)arena.server.script.SetPosition(Process::Handle(kCoin), {0.0F, 4.0F, 0.0F});
+    arena.Run(3);
+    // The server may move on before a player followed the first time.
+    arena.Enter(arena.server, "level-3.scene");
+    (void)arena.server.script.SetPosition(Process::Handle(kCoin), {0.0F, 6.0F, 0.0F});
+    arena.Run(3);
+    EXPECT_EQ(arena.ada.net->PendingScene(), std::optional<std::string>("level-2.scene"));
+    arena.Enter(arena.ada, "level-2.scene");
+    EXPECT_EQ(arena.ada.net->PendingScene(), std::optional<std::string>("level-3.scene"));
+    arena.Enter(arena.ada, "level-3.scene");
+    EXPECT_TRUE(arena.ada.net->Ready());
+    EXPECT_TRUE(Near(arena.ada.Position(kCoin), {0.0F, 6.0F, 0.0F}));
+
+    Process cem(Client("Cem"), arena.network, "10.0.0.13");
+    for (int frame = 0; frame < 10; ++frame)
+    {
+        arena.Run(1);
+        cem.net->BeginFrame(arena.now);
+        cem.net->EndFrame(arena.now, 0.016);
+    }
+    ASSERT_EQ(cem.net->PendingScene(), std::optional<std::string>("level-3.scene"));
+    EXPECT_FALSE(cem.net->Ready());
+    arena.Enter(cem, "level-3.scene");
+    EXPECT_TRUE(cem.net->Ready());
+    EXPECT_TRUE(Near(cem.Position(kCoin), {0.0F, 6.0F, 0.0F}));
 }
 
 TEST(RuntimeNetSession, LeavingPlayerHandsTheirCharacterBack)

@@ -5,6 +5,7 @@
 
 #include <SagaRuntime/Play/RuntimePlayContracts.hpp>
 
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -16,13 +17,16 @@ class RuntimeStateStore;
 class RuntimeGameplaySession;
 class RuntimePhysicsSession;
 class RuntimeScriptInputPort;
-class RuntimeExitPort;
+class RuntimeControlPort;
+class RuntimeNetSession;
 class RuntimeRenderSession;
 struct RuntimePlayArtifacts;
 struct RuntimePlayEvidence;
 struct RuntimeUiBinding;
 
-/// Both adapters borrow one simulation. No window or render resources in headless Play.
+/// Both adapters borrow one simulation and run one scene: they return when
+/// the game ends or moves to another scene. No window or render resources in
+/// headless Play.
 struct RuntimeFrameExecution final
 {
     const SagaRuntime::Play::ResolvedLocalLaunchEnvelope& envelope;
@@ -35,14 +39,21 @@ struct RuntimeFrameExecution final
     const RuntimeUiBinding& binding;
     RuntimePlayEvidence& proof;
     bool smokeInteractions;
+    const RuntimeControlPort& controlPort;
+    const RuntimeNetSession& net;
+    bool firstScene;
 
     [[nodiscard]] std::optional<RuntimePlayError> RunHeadless();
+    /// Opens the window into an empty session; a later scene draws in it.
     [[nodiscard]] std::optional<RuntimePlayError> RunGraphical(
+        std::unique_ptr<RuntimeRenderSession>& session,
         std::vector<SagaRuntime::Play::RuntimeDiagnostic>& diagnostics,
-        RuntimeScriptInputPort& inputPort, const RuntimeExitPort& exitPort,
+        RuntimeScriptInputPort& inputPort,
         SagaRuntime::Play::ScriptEventBindingDispatcher& eventDispatcher);
 
 private:
+    /// A script, or the server this player follows, asked for another scene.
+    [[nodiscard]] bool SceneChangeWaiting() const;
     [[nodiscard]] bool Tick(int count);
     [[nodiscard]] bool DispatchChallengeAction(std::string_view action);
     [[nodiscard]] bool CollectRound();

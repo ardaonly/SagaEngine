@@ -107,6 +107,44 @@ ArtifactIdentity ParseArtifact(const Json& parent, std::string_view name,
     return result;
 }
 
+/// Reads the scenes the game can switch to. A launch from before scenes could
+/// be switched has neither field; a list of other scenes needs sceneName too.
+void ParseOtherScenes(const Json& root, CanonicalRuntimeLaunchManifest& manifest,
+                      std::vector<RuntimeDiagnostic>& diagnostics)
+{
+    const bool hasName = root.contains("sceneName");
+    const bool hasScenes = root.contains("otherScenes");
+    if (!hasName && !hasScenes) return;
+    if (!NonEmptyString(root, "sceneName") || (hasScenes &&
+        (!root["otherScenes"].is_array() || root["otherScenes"].empty())))
+    {
+        diagnostics.push_back(Error("Runtime.Launch.SceneListInvalid",
+            "A launch with several scenes requires sceneName and a non-empty otherScenes list."));
+        return;
+    }
+    manifest.sceneName = root["sceneName"].get<std::string>();
+    if (!hasScenes) return;
+    std::set<std::string> ids{manifest.scene.logicalId};
+    for (const auto& entry : root["otherScenes"])
+    {
+        if (!ExactFields(entry, {"hash", "logicalId", "name"}) ||
+            !NonEmptyString(entry, "hash") || !NonEmptyString(entry, "logicalId") ||
+            !NonEmptyString(entry, "name") ||
+            !IsSha256(entry["hash"].get_ref<const std::string&>()))
+        {
+            diagnostics.push_back(Error("Runtime.Launch.SceneListInvalid",
+                "Each other scene requires only logicalId, name, and SHA-256 hash."));
+            continue;
+        }
+        LaunchSceneIdentity scene{{entry["logicalId"].get<std::string>(),
+            entry["hash"].get<std::string>()}, entry["name"].get<std::string>()};
+        if (!ids.insert(scene.artifact.logicalId).second)
+            diagnostics.push_back(Error("Runtime.Launch.SceneDuplicate",
+                "A scene is listed more than once.", scene.artifact.logicalId));
+        manifest.otherScenes.push_back(std::move(scene));
+    }
+}
+
 template <typename T>
 ArtifactLoadResult<T> ArtifactFailure(std::string code, std::string message,
                                       const std::filesystem::path& path)
@@ -211,6 +249,20 @@ std::string SerializeCanonical(const CanonicalRuntimeLaunchManifest& manifest)
         root["artifacts"]["behaviorArtifacts"] = ArtifactJson(manifest.behaviorArtifacts);
     }
     if (manifest.schemaVersion == 4) root["artifacts"]["apiOperations"] = ArtifactJson(manifest.apiOperations);
+    if (!manifest.sceneName.empty()) root["sceneName"] = manifest.sceneName;
+    if (!manifest.otherScenes.empty())
+    {
+        auto scenes = manifest.otherScenes;
+        std::sort(scenes.begin(), scenes.end(), [](const auto& left, const auto& right)
+        { return left.artifact.logicalId < right.artifact.logicalId; });
+        root["otherScenes"] = Json::array();
+        for (const auto& scene : scenes)
+        {
+            auto entry = ArtifactJson(scene.artifact);
+            entry["name"] = scene.name;
+            root["otherScenes"].push_back(std::move(entry));
+        }
+    }
     return Canonical(root);
 }
 
@@ -230,7 +282,8 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
         return result;
     }
     const auto schemaVersion = root.value("schemaVersion", -1);
-    if (!ExactFields(root, {"artifacts", "packageGraphHash", "playSessionId", "projectHash", "projectId",
+    if (!ExactFields(root, {"artifacts", "otherScenes", "packageGraphHash", "playSessionId", "projectHash",
+                            "projectId", "sceneName",
                             "requiredRuntimeCapabilities", "runtimeBridge", "runtimeProfile",
                             "schemaVersion", "scriptSourceRevision", "scriptSourceSetHash", "toolVersions"}) ||
         (schemaVersion != 1 && schemaVersion != 2 && schemaVersion != 3 && schemaVersion != 4) ||
@@ -290,6 +343,7 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
     manifest.namedActions = ParseArtifact(artifacts, "namedActions", result.diagnostics);
     manifest.packageGeneration = ParseArtifact(artifacts, "packageGeneration", result.diagnostics);
     manifest.scene = ParseArtifact(artifacts, "scene", result.diagnostics);
+    ParseOtherScenes(root, manifest, result.diagnostics);
     manifest.scriptAssembly = ParseArtifact(artifacts, "scriptAssembly", result.diagnostics);
     manifest.scriptAssemblyManifest = ParseArtifact(
         artifacts, "scriptAssemblyManifest", result.diagnostics);
@@ -302,7 +356,7 @@ CanonicalManifestResult ParseCanonicalManifest(std::string_view bytes,
                               "runtimeCompatibility", "targetFramework", "trust"}) ||
         !NonEmptyString(bridge, "abi") || !NonEmptyString(bridge, "logicalReferenceId") ||
         !NonEmptyString(bridge, "targetFramework") || !NonEmptyString(bridge, "runtimeCompatibility") ||
-        bridge.value("abi", std::string{}) != "NativeCallbackTable.v17+NamedAction.v1" ||
+        bridge.value("abi", std::string{}) != "NativeCallbackTable.v18+NamedAction.v1" ||
         bridge.value("targetFramework", std::string{}) != "net10.0" ||
         bridge.value("runtimeCompatibility", std::string{}) != "0.0.11" ||
         bridge.value("trust", std::string{}) != "TrustedEngineDistribution" ||
