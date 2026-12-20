@@ -140,6 +140,11 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     if (target.hdr)
         target.motionVectors = PrepareTemporalAA(
             impl, quality.antiAliasing, drawCamera, temporalAA);
+    // Depth of field runs on the HDR scene before bloom, with the camera as
+    // drawn.
+    impl.depthOfField.active = false;
+    if (target.hdr)
+        PrepareDepthOfField(impl, quality.depthOfField, env.post.depthOfField, drawCamera);
 
     // ── Shadow projection ───────────────────────────────────────────
     // The cascades always follow the camera; a camera that cannot be fitted

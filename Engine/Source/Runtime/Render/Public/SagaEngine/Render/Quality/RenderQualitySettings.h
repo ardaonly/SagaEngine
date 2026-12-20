@@ -142,6 +142,18 @@ struct BloomQuality
     std::uint32_t levels = 6; ///< Halvings, from half the scene's size down; 1 to 8.
 };
 
+/// Depth of field for views that ask for it. The blur is gathered at half
+/// the scene's size in each direction when `halfResolution` is set, from
+/// `samples` taps on a disc, and reaches at most `maxBlur` of the scene's
+/// width from a pixel. Like bloom it applies only with a tone mapper.
+struct DepthOfFieldQuality
+{
+    bool enabled = true;
+    bool halfResolution = true;
+    std::uint32_t samples = 32; ///< 8 to 96.
+    float maxBlur = 0.02f;      ///< Share of the width, 0.005 to 0.05.
+};
+
 /// Reflections traced through the scene's depth, so smooth surfaces show
 /// what is on screen and not only the sky and the reflection probe. Rough
 /// surfaces fall back to those. Like ambient occlusion it applies only when
@@ -189,6 +201,7 @@ struct RenderQualitySettings
     ReflectionQuality reflections{};
     AmbientOcclusionQuality ambientOcclusion{};
     BloomQuality bloom{};
+    DepthOfFieldQuality depthOfField{};
     ScreenSpaceReflectionQuality screenSpaceReflections{};
     ContactShadowQuality contactShadows{};
     VolumetricFogQuality volumetricFog{};
@@ -217,6 +230,10 @@ inline constexpr std::uint32_t kMinIrradianceProbes = 2;
 inline constexpr std::uint32_t kMaxIrradianceProbes = 32;
 inline constexpr std::uint32_t kMinIrradianceProbesPerFrame = 1;
 inline constexpr std::uint32_t kMaxIrradianceProbesPerFrame = 64;
+inline constexpr std::uint32_t kMinDepthOfFieldSamples = 8;
+inline constexpr std::uint32_t kMaxDepthOfFieldSamples = 96;
+inline constexpr float kMinDepthOfFieldBlur = 0.005f;
+inline constexpr float kMaxDepthOfFieldBlur = 0.05f;
 inline constexpr float kMinRenderScale = 0.5f;
 inline constexpr float kMaxRenderScale = 1.0f;
 inline constexpr std::uint32_t kMinEnvironmentSize = 32;
@@ -256,6 +273,8 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.indirectLight.enabled = false;
         settings.indirectLight.probes = 6;
         settings.indirectLight.probesPerFrame = 4;
+        settings.depthOfField.enabled = false;
+        settings.depthOfField.samples = 16;
         settings.resolution.renderScale = 0.75f;
         settings.antiAliasing.mode = AntiAliasingMode::Off;
         settings.reflections.environmentSize = 64;
@@ -284,6 +303,7 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.localShadows.layers = 12;
         settings.indirectLight.probes = 8;
         settings.indirectLight.probesPerFrame = 8;
+        settings.depthOfField.samples = 16;
         settings.antiAliasing.mode = AntiAliasingMode::Smaa;
         settings.antiAliasing.smaa = SmaaPreset::Medium;
         settings.reflections.environmentSize = 128;
@@ -307,6 +327,8 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.localShadows.layers = 36;
         settings.indirectLight.probes = 16;
         settings.indirectLight.probesPerFrame = 32;
+        settings.depthOfField.halfResolution = false;
+        settings.depthOfField.samples = 48;
         settings.antiAliasing.smaa = SmaaPreset::Ultra;
         settings.reflections.environmentSize = 512;
         settings.ambientOcclusion.level = AmbientOcclusionLevel::High;
@@ -370,6 +392,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kVolumetricFogClamped = 1u << 13,
     kLocalShadowClamped = 1u << 14,
     kIndirectLightClamped = 1u << 15,
+    kDepthOfFieldClamped = 1u << 16,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -486,6 +509,19 @@ struct RenderQualityReport
         adjustments |= kIndirectLightClamped;
     indirect.probes = probes;
     indirect.probesPerFrame = probesPerFrame;
+
+    auto& dof = out.depthOfField;
+    const std::uint32_t dofSamples = std::clamp(dof.samples,
+                                                kMinDepthOfFieldSamples,
+                                                kMaxDepthOfFieldSamples);
+    // NaN fails both comparisons, so it lands on the minimum.
+    const float maxBlur = dof.maxBlur >= kMinDepthOfFieldBlur
+                              ? std::min(dof.maxBlur, kMaxDepthOfFieldBlur)
+                              : kMinDepthOfFieldBlur;
+    if (dofSamples != dof.samples || maxBlur != dof.maxBlur)
+        adjustments |= kDepthOfFieldClamped;
+    dof.samples = dofSamples;
+    dof.maxBlur = maxBlur;
 
     auto& scale = out.resolution.renderScale;
     const float clampedScale = scale >= kMinRenderScale ? std::min(scale, kMaxRenderScale)

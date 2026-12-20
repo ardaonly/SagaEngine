@@ -74,6 +74,9 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_GE(higher.indirectLight.enabled, lower.indirectLight.enabled);
         EXPECT_GE(higher.indirectLight.probes, lower.indirectLight.probes);
         EXPECT_GE(higher.indirectLight.probesPerFrame, lower.indirectLight.probesPerFrame);
+        EXPECT_GE(higher.depthOfField.enabled, lower.depthOfField.enabled);
+        EXPECT_LE(higher.depthOfField.halfResolution, lower.depthOfField.halfResolution);
+        EXPECT_GE(higher.depthOfField.samples, lower.depthOfField.samples);
     }
 }
 
@@ -589,6 +592,46 @@ TEST(RenderQualitySettings, IndirectLightProbesAreClampedAndNamed)
     indirect = Quality::ClampRenderQualitySettings(settings, {}, adjustments).indirectLight;
     EXPECT_EQ(indirect.probes, Quality::kMaxIrradianceProbes);
     EXPECT_EQ(indirect.probesPerFrame, Quality::kMinIrradianceProbesPerFrame);
+}
+
+TEST(RenderQualitySettings, DepthOfFieldIsOffOnLowAndGathersMoreWithThePreset)
+{
+    const auto low = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    const auto medium = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    EXPECT_FALSE(low.depthOfField.enabled);
+    EXPECT_TRUE(medium.depthOfField.enabled);
+    EXPECT_EQ(medium.depthOfField.samples, 16u);
+    EXPECT_EQ(high.depthOfField.samples, 32u);
+    EXPECT_EQ(ultra.depthOfField.samples, 48u);
+    EXPECT_TRUE(high.depthOfField.halfResolution);
+    EXPECT_FALSE(ultra.depthOfField.halfResolution);
+    EXPECT_EQ(Quality::RenderQualitySettings{}.depthOfField.samples, high.depthOfField.samples);
+}
+
+TEST(RenderQualitySettings, DepthOfFieldSamplesAndBlurAreClampedAndNamed)
+{
+    Quality::RenderQualitySettings settings{};
+    settings.depthOfField.samples = 1u;
+    settings.depthOfField.maxBlur = 1.0f;
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    auto dof = Quality::ClampRenderQualitySettings(settings, {}, adjustments).depthOfField;
+    EXPECT_EQ(dof.samples, Quality::kMinDepthOfFieldSamples);
+    EXPECT_FLOAT_EQ(dof.maxBlur, Quality::kMaxDepthOfFieldBlur);
+    EXPECT_EQ(adjustments, Quality::kDepthOfFieldClamped);
+
+    settings.depthOfField.samples = 1000u;
+    settings.depthOfField.maxBlur = std::numeric_limits<float>::quiet_NaN();
+    adjustments = Quality::kRenderQualityUnchanged;
+    dof = Quality::ClampRenderQualitySettings(settings, {}, adjustments).depthOfField;
+    EXPECT_EQ(dof.samples, Quality::kMaxDepthOfFieldSamples);
+    EXPECT_FLOAT_EQ(dof.maxBlur, Quality::kMinDepthOfFieldBlur);
+    EXPECT_EQ(adjustments, Quality::kDepthOfFieldClamped);
+
+    adjustments = Quality::kRenderQualityUnchanged;
+    (void)Quality::ClampRenderQualitySettings(Quality::RenderQualitySettings{}, {}, adjustments);
+    EXPECT_EQ(adjustments & Quality::kDepthOfFieldClamped, 0u);
 }
 
 TEST(RenderQualitySettings, NullBackendReportsWhatItWasGiven)

@@ -379,7 +379,9 @@ bool AddPostProcessPasses(DiligentBackendState& impl,
     if (!impl.graphics || !impl.runtime || !impl.runtime->SwapChain())
         return false;
 
-    // Bloom and auto exposure read the scene before it is tone mapped.
+    // Depth of field, bloom and auto exposure read the scene before it is
+    // tone mapped, and depth of field blurs it first.
+    AddDepthOfFieldPasses(impl);
     const auto bloom = AddBloomPass(impl, post);
     const auto exposure = AddAutoExposurePass(impl, post, frameSeconds);
     const auto& aa = impl.quality.applied.antiAliasing;

@@ -95,6 +95,11 @@ struct RenderFrameDiagnostics
     std::uint32_t irradianceShadowDrawCalls = 0;
     std::uint32_t irradianceVolumeUpdates = 0;
     std::uint32_t irradianceVolumeRead = 0;
+    /// Depth of field passes that ran this frame, and the size the blur was
+    /// gathered at.
+    std::uint32_t depthOfFieldPassExecuted = 0;
+    std::uint32_t depthOfFieldWidth = 0;
+    std::uint32_t depthOfFieldHeight = 0;
     std::uint32_t skyPassExecuted       = 0;
     std::uint32_t toneMapPassExecuted   = 0;
     /// SMAA passes that ran after tone mapping this frame.

@@ -426,6 +426,49 @@ struct LocalLightResources
     std::uint32_t shadowLayers = 0;
 };
 
+/// Mirrors cbuffer SagaConstants0 of the depth of field compute shaders.
+struct DepthOfFieldConstants
+{
+    GpuFloat4x4 invProj{};
+    GpuFloat4 lens{};   ///< radius scale, focus distance, widest radius, scene pixels a blur pixel
+    GpuFloat4 size{};   ///< blur size, scene size
+    GpuFloat4 gather{}; ///< samples
+};
+
+/// Depth of field: two compute passes (the scene's colour and circle of
+/// confusion, then the blur gathered on a disc) at full or half size, and
+/// a draw that blends the blur over the scene's colour where it is wider
+/// than a pixel.
+struct DepthOfFieldResources
+{
+    Gfx::ShaderHandle prepareCS{};
+    Gfx::ShaderHandle gatherCS{};
+    Gfx::ShaderHandle compositePS{};
+    Gfx::BindingLayoutHandle prepareLayout{};
+    Gfx::BindingLayoutHandle gatherLayout{};
+    Gfx::BindingLayoutHandle compositeLayout{};
+    Gfx::PipelineHandle prepare{};
+    Gfx::PipelineHandle gather{};
+    Gfx::PipelineHandle composite{};
+    Gfx::SamplerHandle sampler{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    Gfx::TextureHandle input{};   ///< colour and radius
+    Gfx::TextureHandle blurred{}; ///< blurred colour and the blur's radius
+    Gfx::BindingSetHandle prepareInputs{};
+    Gfx::BindingSetHandle gatherInputs{};
+    Gfx::BindingSetHandle compositeInputs{};
+    std::uint32_t width = 0; ///< Blur size.
+    std::uint32_t height = 0;
+    Gfx::TextureHandle sceneColor{};
+    Gfx::TextureHandle sceneDepth{};
+
+    /// This frame's: whether the pass runs, and its constants.
+    bool active = false;
+    DepthOfFieldConstants constants{};
+};
+
 /// What an irradiance volume's probes were drawn from: when any of it
 /// changes, the probes are drawn again.
 struct IrradianceVolumeKey
@@ -931,6 +974,7 @@ struct DiligentBackendState
     LocalLightResources localLights{};
     LocalShadowResources localShadows{};
     IrradianceVolumeResources irradiance{};
+    DepthOfFieldResources depthOfField{};
     VolumetricFogResources volumetricFog{};
     TemporalAAResources temporalAA{};
     EnvironmentResources environment{};
@@ -1221,6 +1265,25 @@ void DestroyLocalLightResources(DiligentBackendState& impl) noexcept;
 
 /// Destroys the local shadow map.
 void DestroyLocalShadowMap(DiligentBackendState& impl) noexcept;
+
+// ─── Depth of field (DiligentDepthOfFieldPass.cpp) ──────────────────────
+
+/// Sets this frame's depth of field from the view's lens and the quality,
+/// for `camera` as drawn into the HDR target. Leaves it off without a
+/// perspective camera, a tone mapper or the quality's depth of field.
+void PrepareDepthOfField(DiligentBackendState& impl,
+                         const Quality::DepthOfFieldQuality& quality,
+                         const Scene::DepthOfFieldData& lens,
+                         const Scene::Camera& camera);
+
+/// Adds the depth of field passes to the frame graph before bloom, when
+/// PrepareDepthOfField turned them on: they read the HDR colour and depth
+/// and blend the blur back into the colour.
+void AddDepthOfFieldPasses(DiligentBackendState& impl);
+
+/// Destroys the targets and their sets; with `everything`, the shaders,
+/// layouts and pipelines too.
+void DestroyDepthOfFieldResources(DiligentBackendState& impl, bool everything) noexcept;
 
 // ─── Irradiance volume (DiligentIrradianceVolume.cpp) ──────────────────
 // PrepareIrradianceVolume is declared in DiligentIrradianceVolume.h.

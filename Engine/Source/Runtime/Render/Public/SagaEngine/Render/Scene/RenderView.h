@@ -139,6 +139,20 @@ enum class ExposureMode : std::uint8_t
     Auto   = 1, ///< Measured from the scene each frame and eased towards it.
 };
 
+/// Depth of field: what lies nearer or farther than `focusDistance` blurs
+/// as a lens at `fStop` blurs it, more the wider the aperture (the smaller
+/// the f-number) and the longer the lens. The focal length is taken from
+/// the camera's field of view on a 36 mm sensor unless `focalLengthMm`
+/// gives one. Like bloom it needs a tone mapper; the quality's depth of
+/// field group sets its cost and the widest blur.
+struct DepthOfFieldData
+{
+    bool enabled = false;
+    float focusDistance = 10.0f; ///< Metres from the camera.
+    float fStop = 2.8f;
+    float focalLengthMm = 0.0f; ///< 0: from the camera's field of view.
+};
+
 /// Post settings. Any tone mapper other than None renders the scene into a
 /// floating-point target first, so values above 1 survive until tone mapping.
 struct PostProcessData
@@ -165,6 +179,8 @@ struct PostProcessData
     /// to light faster than to dark.
     float adaptationSpeedDarker   = 1.0f;
     float adaptationSpeedBrighter = 3.0f;
+
+    DepthOfFieldData depthOfField{};
 };
 
 /// The scene seen from one point, drawn into a cube and used for the
