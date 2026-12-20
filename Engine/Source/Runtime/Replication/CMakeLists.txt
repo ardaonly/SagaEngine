@@ -4,7 +4,6 @@ saga_add_runtime_module(Replication
     TARGET SagaEngine
     SOURCES
         Private/SagaEngine/Client/Interpolation/InterpolationBuffer.cpp
-        Private/SagaEngine/Client/Replication/AdaptiveInterestManager.cpp
         Private/SagaEngine/Client/Replication/CatastrophicRecoveryManager.cpp
         Private/SagaEngine/Client/Replication/DeltaSnapshotWire.cpp
         Private/SagaEngine/Client/Replication/DeterminismVerifier.cpp
@@ -27,25 +26,20 @@ saga_add_runtime_module(Replication
         Private/SagaEngine/Client/Replication/TickDriftCorrector.cpp
         Private/SagaEngine/Client/Replication/WorldSnapshotWire.cpp
         Private/SagaEngine/Replication/SnapshotBuilder.cpp
-        Private/SagaEngine/Replication/Client/Prediction.cpp
-        Private/SagaEngine/Replication/DeltaBaselineCompressor.cpp
         Private/SagaEngine/Replication/DeltaSnapshot.cpp
         Private/SagaEngine/Replication/EcsSnapshotCodec.cpp
         Private/SagaEngine/Replication/Interest/InterestArea.cpp
         Private/SagaEngine/Replication/Interest/VisibilityGraph.cpp
         Private/SagaEngine/Replication/MovementDirtyReplicationBridge.cpp
         Private/SagaEngine/Replication/RPC.cpp
-        Private/SagaEngine/Replication/ReplicationGraph.cpp
         Private/SagaEngine/Replication/ReplicationManager.cpp
         Private/SagaEngine/Replication/ReplicationState.cpp
-        Private/SagaEngine/Replication/RleSnapshotCompressor.cpp
         Private/SagaEngine/Replication/WorldSnapshot.cpp
         Private/SagaEngine/Replication/WorldSnapshotWire.cpp
         Public/SagaEngine/Client/Gameplay/GameplayCommandClient.h
         Public/SagaEngine/Client/Gameplay/ZoneGameplaySession.h
         Public/SagaEngine/Client/Interpolation/InterpolationBuffer.h
         Public/SagaEngine/Client/Prediction/ReconciliationBuffer.h
-        Public/SagaEngine/Client/Replication/AdaptiveInterestManager.h
         Public/SagaEngine/Client/Replication/CatastrophicRecoveryManager.h
         Public/SagaEngine/Client/Replication/DeltaSnapshotWire.h
         Public/SagaEngine/Client/Replication/DeterminismVerifier.h
@@ -79,21 +73,14 @@ saga_add_runtime_module(Replication
         Public/SagaEngine/Gameplay/Commands/Trade.h
         Public/SagaEngine/Gameplay/Commands/UseItem.h
         Public/SagaEngine/Replication/SnapshotBuilder.h
-        Public/SagaEngine/Replication/Client/Prediction.h
-        Public/SagaEngine/Replication/DeltaBaselineCompressor.h
         Public/SagaEngine/Replication/DeltaSnapshot.h
         Public/SagaEngine/Replication/EcsSnapshotCodec.h
-        Public/SagaEngine/Replication/ISnapshotCompressor.h
         Public/SagaEngine/Replication/Interest/InterestArea.h
         Public/SagaEngine/Replication/Interest/VisibilityGraph.h
         Public/SagaEngine/Replication/MovementDirtyReplicationBridge.h
         Public/SagaEngine/Replication/RPC.h
-        Public/SagaEngine/Replication/ReplicationGraph.h
-        Public/SagaEngine/Replication/ReplicationLod.h
         Public/SagaEngine/Replication/ReplicationManager.h
-        Public/SagaEngine/Replication/ReplicationPriority.h
         Public/SagaEngine/Replication/ReplicationState.h
-        Public/SagaEngine/Replication/RleSnapshotCompressor.h
         Public/SagaEngine/Replication/SchemaVersion.h
         Public/SagaEngine/Replication/WorldSnapshot.h
         Public/SagaEngine/Replication/WorldSnapshotWire.h

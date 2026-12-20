@@ -93,7 +93,7 @@ using ShardMeshPeerStateHandler = std::function<void(ZoneId peer, ShardPeerState
 // ─── Interface ──────────────────────────────────────────────────────────────
 
 /// Abstract mesh interface.  One instance per zone process.  Owned by
-/// ZoneServer and handed to subsystems at boot via SubsystemManager.
+/// ZoneServer and handed to subsystems at boot.
 class IShardMesh
 {
 public:
