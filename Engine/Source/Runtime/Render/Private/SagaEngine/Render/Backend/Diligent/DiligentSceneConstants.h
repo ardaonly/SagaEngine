@@ -77,6 +77,13 @@ struct GpuFrameConstants
     /// target's size in pixels.
     GpuFloat4 clusterGrid;
     GpuFloat4 clusterDepth;
+    /// The irradiance volume: its box (w of the first 1 when its probes are
+    /// read, w of the second the blend distance past it), and the probes
+    /// along each side (w how far a lookup moves off the surface, in
+    /// metres).
+    GpuFloat4 irradianceBoxMin;
+    GpuFloat4 irradianceBoxMax;
+    GpuFloat4 irradianceGrid;
 };
 
 /// Shading model ids written to ObjectCB::flags.x.
@@ -109,7 +116,7 @@ struct GpuBoneConstants
     GpuFloat4x4 bones[kSceneMaxBones];
 };
 
-static_assert(sizeof(GpuFrameConstants) == (4 + kSceneMaxShadowCascades) * 64 + 24 * 16);
+static_assert(sizeof(GpuFrameConstants) == (4 + kSceneMaxShadowCascades) * 64 + 27 * 16);
 static_assert(sizeof(GpuObjectConstants) == 2 * 64 + 7 * 16);
 static_assert(sizeof(GpuBoneConstants) == kSceneMaxBones * 64);
 

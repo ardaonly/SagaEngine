@@ -44,6 +44,8 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
         DestroyShadowMap(impl);
     if (!report.applied.localShadows.enabled)
         DestroyLocalShadowMap(impl);
+    if (!report.applied.indirectLight.enabled)
+        DestroyIrradianceVolume(impl, false);
     if (report.applied.antiAliasing.mode != Quality::AntiAliasingMode::Smaa)
         DestroySmaaResources(impl);
     if (report.applied.antiAliasing.mode != Quality::AntiAliasingMode::Taa)
@@ -213,6 +215,7 @@ void DiligentRenderBackend::Shutdown()
         DestroyVolumetricFogResources(*m_Impl, true);
         DestroyTemporalAAResources(*m_Impl, true);
         DestroyLocalLightResources(*m_Impl);
+        DestroyIrradianceVolume(*m_Impl, true);
         DestroyBloomResources(*m_Impl, true);
         DestroyAutoExposureResources(*m_Impl, true);
         DestroyScreenSpaceReflectionResources(*m_Impl, true);

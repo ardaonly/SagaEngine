@@ -43,7 +43,8 @@ constexpr std::size_t kVolumetricFogInput = 11u;
 constexpr std::size_t kLocalLightDataInput = 12u;
 constexpr std::size_t kLocalLightClusterInput = 13u;
 constexpr std::size_t kLocalShadowInput = 14u;
-static_assert(kLocalShadowInput + 1u == kSceneTextureCount);
+constexpr std::size_t kIrradianceInput = 15u; // red, green and blue
+static_assert(kIrradianceInput + 3u == kSceneTextureCount);
 
 [[nodiscard]] constexpr bool ReadWithoutSampler(std::size_t input) noexcept
 {
@@ -61,9 +62,9 @@ constexpr std::uint32_t kSkyFogSamplerSlot = 2u;
 }
 
 // Last frame's bones follow the textures; the skinned motion vertex shader
-// reads them as SagaConstants33.
+// reads them as SagaConstants39.
 constexpr std::uint32_t kPrevBonesSlot = TextureSlot(kSceneTextureCount);
-static_assert(kPrevBonesSlot == 33u);
+static_assert(kPrevBonesSlot == 39u);
 
 /// Which of SceneDrawResources::layouts, and of a material's sets, a draw
 /// uses.
@@ -250,6 +251,8 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     const auto localShadows = LocalShadowInput(impl);
     inputs[kLocalShadowInput] = localShadows.IsValid() ? localShadows
                                                        : impl.sceneDraws.shadowFallback;
+    const auto irradiance = IrradianceVolumeInputs(impl);
+    std::copy(irradiance.begin(), irradiance.end(), inputs.begin() + kIrradianceInput);
     return std::all_of(inputs.begin() + kShadowInput,
                        inputs.end(),
                        [](const Gfx::TextureHandle& t) { return t.IsValid(); });

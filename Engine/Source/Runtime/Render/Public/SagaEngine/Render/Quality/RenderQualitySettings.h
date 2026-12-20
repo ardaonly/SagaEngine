@@ -54,6 +54,17 @@ struct LocalShadowQuality
     std::uint32_t layers = 24;       ///< Layers of the map, 6 to 36.
 };
 
+/// Indirect light from the view's irradiance volume. `probes` is how many
+/// probes run along the box's longest side; the other sides get as many as
+/// keep them about as far apart, two at least. `probesPerFrame` of them are
+/// drawn again each frame while the volume is being redrawn.
+struct IndirectLightQuality
+{
+    bool enabled = true;
+    std::uint32_t probes = 12;
+    std::uint32_t probesPerFrame = 16;
+};
+
 /// Internal scene resolution relative to the output. Values below 1 draw
 /// the scene into a smaller target and upscale it during tone mapping.
 struct ResolutionQuality
@@ -172,6 +183,7 @@ struct RenderQualitySettings
     RenderQualityPreset preset = RenderQualityPreset::High;
     ShadowQuality shadows{};
     LocalShadowQuality localShadows{};
+    IndirectLightQuality indirectLight{};
     ResolutionQuality resolution{};
     AntiAliasingQuality antiAliasing{};
     ReflectionQuality reflections{};
@@ -201,6 +213,10 @@ inline constexpr std::uint32_t kMinLocalShadowLayers = 6;
 inline constexpr std::uint32_t kMaxLocalShadowLayers = 36;
 /// Most memory the local shadow map may take.
 inline constexpr std::uint64_t kMaxLocalShadowMapBytes = 256ull * 1024ull * 1024ull;
+inline constexpr std::uint32_t kMinIrradianceProbes = 2;
+inline constexpr std::uint32_t kMaxIrradianceProbes = 32;
+inline constexpr std::uint32_t kMinIrradianceProbesPerFrame = 1;
+inline constexpr std::uint32_t kMaxIrradianceProbesPerFrame = 64;
 inline constexpr float kMinRenderScale = 0.5f;
 inline constexpr float kMaxRenderScale = 1.0f;
 inline constexpr std::uint32_t kMinEnvironmentSize = 32;
@@ -237,6 +253,9 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.localShadows.enabled = false;
         settings.localShadows.resolution = 512;
         settings.localShadows.layers = 6;
+        settings.indirectLight.enabled = false;
+        settings.indirectLight.probes = 6;
+        settings.indirectLight.probesPerFrame = 4;
         settings.resolution.renderScale = 0.75f;
         settings.antiAliasing.mode = AntiAliasingMode::Off;
         settings.reflections.environmentSize = 64;
@@ -263,6 +282,8 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.shadows.cascades = 2;
         settings.localShadows.resolution = 512;
         settings.localShadows.layers = 12;
+        settings.indirectLight.probes = 8;
+        settings.indirectLight.probesPerFrame = 8;
         settings.antiAliasing.mode = AntiAliasingMode::Smaa;
         settings.antiAliasing.smaa = SmaaPreset::Medium;
         settings.reflections.environmentSize = 128;
@@ -284,6 +305,8 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.shadows.filterRadius = 2;
         settings.shadows.cascades = 4;
         settings.localShadows.layers = 36;
+        settings.indirectLight.probes = 16;
+        settings.indirectLight.probesPerFrame = 32;
         settings.antiAliasing.smaa = SmaaPreset::Ultra;
         settings.reflections.environmentSize = 512;
         settings.ambientOcclusion.level = AmbientOcclusionLevel::High;
@@ -346,6 +369,7 @@ enum RenderQualityAdjustment : std::uint32_t
     kContactShadowClamped = 1u << 12,
     kVolumetricFogClamped = 1u << 13,
     kLocalShadowClamped = 1u << 14,
+    kIndirectLightClamped = 1u << 15,
 };
 
 /// What the backend was asked for, what it uses, and why they differ.
@@ -450,6 +474,18 @@ struct RenderQualityReport
         local.resolution = std::max(localMax, kMinLocalShadowResolution);
         adjustments |= kLocalShadowClamped;
     }
+
+    auto& indirect = out.indirectLight;
+    const std::uint32_t probes = std::clamp(indirect.probes,
+                                            kMinIrradianceProbes,
+                                            kMaxIrradianceProbes);
+    const std::uint32_t probesPerFrame = std::clamp(indirect.probesPerFrame,
+                                                    kMinIrradianceProbesPerFrame,
+                                                    kMaxIrradianceProbesPerFrame);
+    if (probes != indirect.probes || probesPerFrame != indirect.probesPerFrame)
+        adjustments |= kIndirectLightClamped;
+    indirect.probes = probes;
+    indirect.probesPerFrame = probesPerFrame;
 
     auto& scale = out.resolution.renderScale;
     const float clampedScale = scale >= kMinRenderScale ? std::min(scale, kMaxRenderScale)

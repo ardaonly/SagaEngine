@@ -105,9 +105,9 @@ struct TextureHandleHash
 /// order: the material's four textures, the shadow map, the four
 /// environment cubes, the ambient occlusion visibility, the contact shadow
 /// visibility, the volumetric fog's grid, the local lights with their
-/// clusters and the local shadow map (DiligentSceneDraws.cpp names the
-/// slots).
-inline constexpr std::size_t kSceneTextureCount = 15u;
+/// clusters, the local shadow map and the irradiance volume's three
+/// textures (DiligentSceneDraws.cpp names the slots).
+inline constexpr std::size_t kSceneTextureCount = 18u;
 using SceneTextureInputs = std::array<Gfx::TextureHandle, kSceneTextureCount>;
 
 /// A material's binding set for one vertex shader and the textures it was
@@ -424,6 +424,60 @@ struct LocalLightResources
     std::array<GpuFloat4, kSceneMaxLocalLights> shadows{};
     std::array<GpuFloat4, 4u * kSceneMaxLocalShadowLayers> shadowMatrices{};
     std::uint32_t shadowLayers = 0;
+};
+
+/// What an irradiance volume's probes were drawn from: when any of it
+/// changes, the probes are drawn again.
+struct IrradianceVolumeKey
+{
+    Scene::IrradianceVolumeData volume{};
+    std::array<std::uint32_t, 3> cells{};
+    std::uint64_t light = 0; ///< The sky, the sun and the local lights.
+    bool shadows = false;
+
+    [[nodiscard]] bool operator==(const IrradianceVolumeKey& other) const noexcept
+    {
+        return volume.boxMin == other.volume.boxMin && volume.boxMax == other.volume.boxMax &&
+               volume.revision == other.volume.revision && cells == other.cells &&
+               light == other.light && shadows == other.shadows;
+    }
+};
+
+/// The irradiance volume: the probes' small cube faces, the compute pass
+/// that turns each probe's faces into first-order spherical harmonics, and
+/// two sets of three volume textures (red, green, blue), one read by the
+/// scene while the other is filled a few probes each frame.
+struct IrradianceVolumeResources
+{
+    Gfx::ShaderHandle shader{};
+    Gfx::BindingLayoutHandle layout{};
+    Gfx::PipelineHandle pipeline{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    /// The faces of the probes drawn in one frame, six layers a probe, and
+    /// the depth they are drawn with.
+    Gfx::TextureHandle faces{};
+    Gfx::TextureHandle depth{};
+    std::uint32_t faceLayers = 0;
+
+    struct Set
+    {
+        std::array<Gfx::TextureHandle, 3> channels{};
+        Gfx::BindingSetHandle inputs{};
+        std::array<std::uint32_t, 3> cells{};
+    };
+    std::array<Set, 2> sets{};
+    /// The set the scene reads, or -1 before one was finished.
+    int front = -1;
+    IrradianceVolumeKey shown{};
+    /// The set being filled, its key and the next probe to draw.
+    bool building = false;
+    IrradianceVolumeKey wanted{};
+    std::uint32_t next = 0;
+    bool drawnThisFrame = false;
+    /// True when this frame's scene reads the front set.
+    bool active = false;
 };
 
 /// The local shadow map, a Depth32Float 2D array on the graphics adapter:
@@ -876,6 +930,7 @@ struct DiligentBackendState
     ContactShadowResources contactShadows{};
     LocalLightResources localLights{};
     LocalShadowResources localShadows{};
+    IrradianceVolumeResources irradiance{};
     VolumetricFogResources volumetricFog{};
     TemporalAAResources temporalAA{};
     EnvironmentResources environment{};
@@ -1166,6 +1221,17 @@ void DestroyLocalLightResources(DiligentBackendState& impl) noexcept;
 
 /// Destroys the local shadow map.
 void DestroyLocalShadowMap(DiligentBackendState& impl) noexcept;
+
+// ─── Irradiance volume (DiligentIrradianceVolume.cpp) ──────────────────
+// PrepareIrradianceVolume is declared in DiligentIrradianceVolume.h.
+
+/// The three volume textures the draws read: the front set when the scene
+/// reads it this frame, otherwise fallbacks the shaders leave alone.
+[[nodiscard]] std::array<Gfx::TextureHandle, 3> IrradianceVolumeInputs(
+    const DiligentBackendState& impl) noexcept;
+
+/// Destroys the volume's textures; with `everything`, its pass too.
+void DestroyIrradianceVolume(DiligentBackendState& impl, bool everything) noexcept;
 
 // ─── Render graph passes (DiligentTemporalAAPass.cpp) ──────────────────
 

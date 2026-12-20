@@ -23,6 +23,7 @@
 
 #include "SagaEngine/Core/Profiling/ProfilerMacros.h"
 #include "SagaEngine/Render/Backend/DebugFont.h"
+#include "SagaEngine/Render/Backend/Diligent/DiligentIrradianceVolume.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentReflectionProbe.h"
 #include "SagaEngine/Render/Backend/Diligent/DiligentScenePasses.h"
 
@@ -187,9 +188,11 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     // probe is lit by the sky's maps, so it comes after them.
     (void)PrepareEnvironment(impl, env, lighting);
     (void)PrepareReflectionProbe(impl, view, lighting);
+    PrepareIrradianceVolume(impl, view, lighting);
     GpuFrameConstants frame = BuildFrameConstants(impl, drawCamera, lighting, env, setup);
     frame.clusterGrid = clusterGrid;
     frame.clusterDepth = clusterDepth;
+    FillIrradianceConstants(impl, view, frame);
     if (temporalAA.active)
     {
         Store(frame.prevViewProj, temporalAA.previousViewProj);

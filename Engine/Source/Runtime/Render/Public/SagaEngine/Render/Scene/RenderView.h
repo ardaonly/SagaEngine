@@ -187,6 +187,27 @@ struct ReflectionProbeData
     std::uint32_t revision = 0;
 };
 
+/// A box of light probes for indirect light: a grid of probes across the
+/// box, each drawing the scene around it in small cube faces lit by the sun
+/// (with its shadows), the local lights and the sky. Inside the box, lit
+/// surfaces take their diffuse ambient light from the probes instead of the
+/// sky, so light bounced off a lit floor or a coloured wall reaches the
+/// surfaces around it, and a room under a roof grows dark; it fades back to
+/// the sky over `blendDistance` past the box.
+///
+/// The probes see RenderView::probeDrawItems, the same list as the
+/// reflection probe. They are drawn again, a few each frame, when
+/// `revision`, the box, the sky, the sun, the local lights or the quality
+/// changes; until a new set is done the previous one stays in use.
+struct IrradianceVolumeData
+{
+    bool enabled = false;
+    ::SagaEngine::Math::Vec3 boxMin{-8.0f, 0.0f, -8.0f};
+    ::SagaEngine::Math::Vec3 boxMax{8.0f, 4.0f, 8.0f};
+    float blendDistance = 1.0f;
+    std::uint32_t revision = 0;
+};
+
 struct RenderEnvironmentData
 {
     SkyData               sky{};
@@ -194,6 +215,7 @@ struct RenderEnvironmentData
     HemisphereAmbientData hemisphere{};
     PostProcessData       post{};
     ReflectionProbeData   probe{};
+    IrradianceVolumeData irradiance{};
 };
 
 /// Bone palette limit of the skinned shaders. Extra bones are ignored.
@@ -246,7 +268,8 @@ struct RenderView
     RenderLightingData lighting{};
     RenderEnvironmentData environment{};
 
-    /// What the reflection probe sees, not culled to the camera; see
+    /// What the reflection probe and the irradiance volume see, not culled
+    /// to the camera; see
     /// Culling::CollectProbeDrawItems. Given on the frames that raise the
     /// probe's revision and kept by the backend until the next one.
     /// Skinned items are left out of the probe.

@@ -83,6 +83,9 @@ cbuffer SagaConstants0 // frame
     float4   g_CascadeNormalOffset; // each cascade's normal offset (m)
     float4   g_ClusterGrid;      // x tiles across, y down, z depth slices, w clusters made
     float4   g_ClusterDepth;     // x near plane, y slices per log of depth, zw target size
+    float4   g_IrradianceBoxMin; // xyz, w = probes read
+    float4   g_IrradianceBoxMax; // xyz, w = blend distance past the box
+    float4   g_IrradianceGrid;   // xyz probes along each side, w lookup offset (m)
 };
 
 cbuffer SagaConstants1 // object
@@ -178,7 +181,7 @@ cbuffer SagaConstants2 // bones
     float4x4 g_BonePalette[SAGA_MAX_BONES];
 };
 #ifdef SAGA_MOTION_VECTORS
-cbuffer SagaConstants33 // last frame's bones
+cbuffer SagaConstants39 // last frame's bones
 {
     float4x4 g_PrevBonePalette[SAGA_MAX_BONES];
 };
@@ -370,6 +373,22 @@ Texture3D<uint>        g_LocalLightClusters;
 #define g_LocalShadowMap_sampler SagaTexture31_sampler
 Texture2DArray         g_LocalShadowMap;
 SamplerComparisonState g_LocalShadowMap_sampler;
+// The irradiance volume's probes: for each colour channel, the mean light
+// around the probe and how it leans towards each axis (first-order
+// spherical harmonics of the cosine-weighted light). Read only when
+// g_IrradianceBoxMin.w is set.
+#define g_IrradianceRed           SagaTexture33
+#define g_IrradianceRed_sampler   SagaTexture33_sampler
+#define g_IrradianceGreen         SagaTexture35
+#define g_IrradianceGreen_sampler SagaTexture35_sampler
+#define g_IrradianceBlue          SagaTexture37
+#define g_IrradianceBlue_sampler  SagaTexture37_sampler
+Texture3D<float4>      g_IrradianceRed;
+SamplerState           g_IrradianceRed_sampler;
+Texture3D<float4>      g_IrradianceGreen;
+SamplerState           g_IrradianceGreen_sampler;
+Texture3D<float4>      g_IrradianceBlue;
+SamplerState           g_IrradianceBlue_sampler;
 
 // How much of the sky reaches the opaque surface at `pixel`.
 float AmbientVisibility(float2 pixel, float queue)
@@ -538,14 +557,42 @@ float3 BoxProjectedDirection(float3 worldPos, float3 dir)
     return p + dir * distance - g_ProbePosition.xyz;
 }
 
+// The light the irradiance volume's probes give a surface at `worldPos`
+// facing `dir`, and in `weight` how much of it to take: all of it inside
+// the box, fading to none at the blend distance past it. The lookup moves
+// off the surface a little so it leans on the probes in front of it.
+float3 VolumeIrradiance(float3 worldPos, float3 dir, out float weight)
+{
+    weight = 0.0;
+    if (g_IrradianceBoxMin.w < 0.5)
+        return 0.0;
+    float3 boxMin = g_IrradianceBoxMin.xyz;
+    float3 boxMax = g_IrradianceBoxMax.xyz;
+    float3 outside = max(max(boxMin - worldPos, worldPos - boxMax), 0.0);
+    weight = 1.0 - saturate(length(outside) / max(g_IrradianceBoxMax.w, 0.0001));
+    if (weight <= 0.0)
+        return 0.0;
+    float3 cells = g_IrradianceGrid.xyz;
+    float3 at = saturate((worldPos + dir * g_IrradianceGrid.w - boxMin) / max(boxMax - boxMin, 0.0001));
+    float3 uvw = (at * (cells - 1.0) + 0.5) / cells;
+    float4 r = g_IrradianceRed.SampleLevel(g_IrradianceRed_sampler, uvw, 0.0);
+    float4 g = g_IrradianceGreen.SampleLevel(g_IrradianceGreen_sampler, uvw, 0.0);
+    float4 b = g_IrradianceBlue.SampleLevel(g_IrradianceBlue_sampler, uvw, 0.0);
+    return max(float3(r.x + dot(r.yzw, dir), g.x + dot(g.yzw, dir), b.x + dot(b.yzw, dir)), 0.0);
+}
+
 float3 AmbientIrradiance(float3 worldPos, float3 dir)
 {
     float3 sky = SkyIrradiance(dir);
     float weight = ProbeWeight(worldPos);
-    if (weight <= 0.0)
-        return sky;
-    float3 probe = g_ProbeIrradiance.SampleLevel(g_ProbeIrradiance_sampler, dir, 0.0).rgb;
-    return lerp(sky, probe, weight);
+    if (weight > 0.0)
+    {
+        float3 probe = g_ProbeIrradiance.SampleLevel(g_ProbeIrradiance_sampler, dir, 0.0).rgb;
+        sky = lerp(sky, probe, weight);
+    }
+    float volumeWeight;
+    float3 volume = VolumeIrradiance(worldPos, dir, volumeWeight);
+    return volumeWeight > 0.0 ? lerp(sky, volume, volumeWeight) : sky;
 }
 
 float3 AmbientReflection(float3 worldPos, float3 dir, float roughness)

@@ -87,6 +87,14 @@ struct RenderFrameDiagnostics
     std::uint32_t localShadowDrawCalls = 0;
     std::uint32_t localShadowPassExecuted = 0;
     std::uint32_t localShadowMapCreations = 0;
+    /// The irradiance volume: probes drawn this frame and their scene and
+    /// sun shadow draws, the times a new set of probes was finished, and
+    /// whether the scene read the volume.
+    std::uint32_t irradianceProbesDrawn = 0;
+    std::uint32_t irradianceDrawCalls = 0;
+    std::uint32_t irradianceShadowDrawCalls = 0;
+    std::uint32_t irradianceVolumeUpdates = 0;
+    std::uint32_t irradianceVolumeRead = 0;
     std::uint32_t skyPassExecuted       = 0;
     std::uint32_t toneMapPassExecuted   = 0;
     /// SMAA passes that ran after tone mapping this frame.

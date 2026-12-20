@@ -71,6 +71,9 @@ TEST(RenderQualitySettings, HigherPresetsNeverSpendLess)
         EXPECT_GE(higher.localShadows.enabled, lower.localShadows.enabled);
         EXPECT_GE(higher.localShadows.resolution, lower.localShadows.resolution);
         EXPECT_GE(higher.localShadows.layers, lower.localShadows.layers);
+        EXPECT_GE(higher.indirectLight.enabled, lower.indirectLight.enabled);
+        EXPECT_GE(higher.indirectLight.probes, lower.indirectLight.probes);
+        EXPECT_GE(higher.indirectLight.probesPerFrame, lower.indirectLight.probesPerFrame);
     }
 }
 
@@ -550,6 +553,42 @@ TEST(RenderQualitySettings, LocalShadowsAreClampedToTheirRangeAndBudget)
     local = Quality::ClampRenderQualitySettings(settings, limits, adjustments).localShadows;
     EXPECT_EQ(local.resolution, 512u);
     EXPECT_NE(adjustments & Quality::kLocalShadowClamped, 0u);
+}
+
+TEST(RenderQualitySettings, IndirectLightIsOffOnLowAndHasMoreProbesWithThePreset)
+{
+    const auto low = Quality::MakeRenderQualitySettings(RenderQualityPreset::Low);
+    const auto medium = Quality::MakeRenderQualitySettings(RenderQualityPreset::Medium);
+    const auto high = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
+    const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
+    EXPECT_FALSE(low.indirectLight.enabled);
+    EXPECT_TRUE(medium.indirectLight.enabled);
+    EXPECT_EQ(medium.indirectLight.probes, 8u);
+    EXPECT_EQ(high.indirectLight.probes, 12u);
+    EXPECT_EQ(ultra.indirectLight.probes, 16u);
+    EXPECT_EQ(medium.indirectLight.probesPerFrame, 8u);
+    EXPECT_EQ(high.indirectLight.probesPerFrame, 16u);
+    EXPECT_EQ(ultra.indirectLight.probesPerFrame, 32u);
+    EXPECT_EQ(Quality::RenderQualitySettings{}.indirectLight.probes, high.indirectLight.probes);
+}
+
+TEST(RenderQualitySettings, IndirectLightProbesAreClampedAndNamed)
+{
+    Quality::RenderQualitySettings settings{};
+    settings.indirectLight.probes = 1u;
+    settings.indirectLight.probesPerFrame = 1000u;
+    std::uint32_t adjustments = Quality::kRenderQualityUnchanged;
+    auto indirect = Quality::ClampRenderQualitySettings(settings, {}, adjustments).indirectLight;
+    EXPECT_EQ(indirect.probes, Quality::kMinIrradianceProbes);
+    EXPECT_EQ(indirect.probesPerFrame, Quality::kMaxIrradianceProbesPerFrame);
+    EXPECT_EQ(adjustments, Quality::kIndirectLightClamped);
+
+    settings.indirectLight.probes = 100u;
+    settings.indirectLight.probesPerFrame = 0u;
+    adjustments = Quality::kRenderQualityUnchanged;
+    indirect = Quality::ClampRenderQualitySettings(settings, {}, adjustments).indirectLight;
+    EXPECT_EQ(indirect.probes, Quality::kMaxIrradianceProbes);
+    EXPECT_EQ(indirect.probesPerFrame, Quality::kMinIrradianceProbesPerFrame);
 }
 
 TEST(RenderQualitySettings, NullBackendReportsWhatItWasGiven)

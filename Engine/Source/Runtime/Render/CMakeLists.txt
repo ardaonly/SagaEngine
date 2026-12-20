@@ -121,6 +121,8 @@ saga_add_runtime_module(Render
         Private/SagaEngine/Render/Backend/Diligent/DiligentFrameSlotTracker.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentGpuTimeline.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentGpuTimeline.h
+        Private/SagaEngine/Render/Backend/Diligent/DiligentIrradianceVolume.cpp
+        Private/SagaEngine/Render/Backend/Diligent/DiligentIrradianceVolume.h
         Private/SagaEngine/Render/Backend/Diligent/DiligentLocalLightPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentLocalShadowPass.cpp
         Private/SagaEngine/Render/Backend/Diligent/DiligentNativeResourceOwner.cpp
