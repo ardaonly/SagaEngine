@@ -43,6 +43,9 @@ constexpr float kIntensity = 0.2f;
 {
     auto settings = Quality::MakeRenderQualitySettings(RenderQualityPreset::High);
     settings.bloom.enabled = enabled;
+    // Frames are compared one with another, so nothing may carry over from
+    // the frame before: temporal anti-aliasing would.
+    settings.antiAliasing.mode = Quality::AntiAliasingMode::Smaa;
     return settings;
 }
 

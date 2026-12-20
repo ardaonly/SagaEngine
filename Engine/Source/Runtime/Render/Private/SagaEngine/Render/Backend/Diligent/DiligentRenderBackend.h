@@ -106,6 +106,10 @@ struct RenderFrameDiagnostics
     std::uint32_t volumetricFogWidth = 0;
     std::uint32_t volumetricFogHeight = 0;
     std::uint32_t volumetricFogSlices = 0;
+    /// Opaque passes that wrote motion vectors, and temporal anti-aliasing
+    /// resolves this frame.
+    std::uint32_t motionVectorsWritten = 0;
+    std::uint32_t temporalAAPassExecuted = 0;
     /// Times the sky environment maps were drawn this frame. They are drawn
     /// only when the sky, the sun, the fog or their size changed.
     std::uint32_t environmentMapUpdates = 0;

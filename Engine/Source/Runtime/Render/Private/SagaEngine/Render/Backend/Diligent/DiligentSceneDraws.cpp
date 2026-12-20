@@ -56,6 +56,18 @@ constexpr std::uint32_t kSkyFogSamplerSlot = 2u;
     return kFirstTextureSlot + 2u * static_cast<std::uint32_t>(input);
 }
 
+// Last frame's bones follow the textures; the skinned motion vertex shader
+// reads them as SagaConstants27.
+constexpr std::uint32_t kPrevBonesSlot = TextureSlot(kSceneTextureCount);
+static_assert(kPrevBonesSlot == 27u);
+
+/// Which of SceneDrawResources::layouts, and of a material's sets, a draw
+/// uses.
+[[nodiscard]] constexpr std::size_t LayoutVariant(bool skinned, bool motionVectors) noexcept
+{
+    return skinned ? (motionVectors ? 2u : 1u) : 0u;
+}
+
 [[nodiscard]] constexpr std::uint32_t SamplerSlot(std::size_t input) noexcept
 {
     return TextureSlot(input) + 1u;
@@ -103,12 +115,15 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
 
 /// The frame and object constants, the bones for skinned draws, and every
 /// texture with its sampler.
-[[nodiscard]] Gfx::GraphicsBindingLayoutDesc MakeSceneLayout(bool skinned)
+[[nodiscard]] Gfx::GraphicsBindingLayoutDesc MakeSceneLayout(std::size_t variant)
 {
+    const bool skinned = variant != 0u;
     constexpr auto kBothStages = Gfx::kGraphicsShaderStageVertex |
                                  Gfx::kGraphicsShaderStageFragment;
     Gfx::GraphicsBindingLayoutDesc layout{};
-    layout.debugName = skinned ? "SceneSkinnedLayout" : "SceneLayout";
+    layout.debugName = variant == 2u ? "SceneSkinnedMotionLayout"
+                       : skinned     ? "SceneSkinnedLayout"
+                                     : "SceneLayout";
     layout.slots.push_back(ConstantsSlot(
         kFrameSlot, kBothStages, Gfx::GraphicsBindingFrequency::Pass, sizeof(GpuFrameConstants)));
     layout.slots.push_back(ConstantsSlot(
@@ -116,6 +131,13 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     if (skinned)
     {
         layout.slots.push_back(ConstantsSlot(kBonesSlot,
+                                             Gfx::kGraphicsShaderStageVertex,
+                                             Gfx::GraphicsBindingFrequency::Draw,
+                                             sizeof(GpuBoneConstants)));
+    }
+    if (variant == 2u)
+    {
+        layout.slots.push_back(ConstantsSlot(kPrevBonesSlot,
                                              Gfx::kGraphicsShaderStageVertex,
                                              Gfx::GraphicsBindingFrequency::Draw,
                                              sizeof(GpuBoneConstants)));
@@ -161,13 +183,13 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
 }
 
 [[nodiscard]] Gfx::BindingSetHandle MakeMaterialSet(Impl& impl,
-                                                    bool skinned,
+                                                    std::size_t variant,
                                                     const SceneTextureInputs& inputs)
 {
     const auto& draws = impl.sceneDraws;
     Gfx::GraphicsBindingSetDesc desc{};
-    desc.debugName = skinned ? "SceneSkinnedMaterial" : "SceneMaterial";
-    desc.layout = draws.layouts[skinned ? 1u : 0u];
+    desc.debugName = variant != 0u ? "SceneSkinnedMaterial" : "SceneMaterial";
+    desc.layout = draws.layouts[variant];
     for (std::size_t input = 0; input < kSceneTextureCount; ++input)
     {
         if (inputs[input].IsValid())
@@ -225,12 +247,14 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
 
 /// The material's set for this kind of draw, made again when what it reads
 /// changed since it was made.
-[[nodiscard]] Gfx::BindingSetHandle MaterialSetFor(Impl& impl, MaterialGPU& material, bool skinned)
+[[nodiscard]] Gfx::BindingSetHandle MaterialSetFor(Impl& impl,
+                                                   MaterialGPU& material,
+                                                   std::size_t variant)
 {
     SceneTextureInputs inputs{};
     if (!InputsFor(impl, material, inputs))
         return {};
-    auto& entry = material.sceneSets[skinned ? 1u : 0u];
+    auto& entry = material.sceneSets[variant];
     const bool current = entry.set.IsValid() &&
                          std::equal(inputs.begin(),
                                     inputs.end(),
@@ -240,7 +264,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
         return entry.set;
     if (entry.set.IsValid())
         impl.graphics->DestroyBindingSet(entry.set);
-    entry.set = MakeMaterialSet(impl, skinned, inputs);
+    entry.set = MakeMaterialSet(impl, variant, inputs);
     entry.inputs = inputs;
     return entry.set;
 }
@@ -253,6 +277,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     name += key.transparent ? "_blend" : "";
     name += key.depthPrepassed ? "_prepassed" : "";
     name += key.reflectionInputs ? "_reflectionInputs" : "";
+    name += key.motionVectors ? "_motion" : "";
     name += "_c" + std::to_string(static_cast<int>(key.cullMode));
     return name;
 }
@@ -287,11 +312,29 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
     }
     else
     {
-        if (key.reflectionInputs && !draws.sceneReflectionInputsPS.IsValid())
-            draws.sceneReflectionInputsPS = CreateSceneReflectionInputsShader(impl);
-        desc.vertexShader = key.skinned ? draws.skinnedVS : draws.staticVS;
-        desc.fragmentShader = key.reflectionInputs ? draws.sceneReflectionInputsPS : draws.scenePS;
-        desc.colorTargetCount = key.reflectionInputs ? 4u : 1u;
+        if (key.motionVectors)
+        {
+            auto& vs = draws.motionVS[key.skinned ? 1u : 0u];
+            auto& ps = draws.motionPS[key.reflectionInputs ? 1u : 0u];
+            if (!vs.IsValid())
+                vs = CreateSceneMotionShader(impl, Gfx::ShaderStage::Vertex, key.skinned);
+            if (!ps.IsValid())
+                ps = CreateSceneMotionShader(impl,
+                                             Gfx::ShaderStage::Fragment,
+                                             key.reflectionInputs);
+            desc.vertexShader = vs;
+            desc.fragmentShader = ps;
+        }
+        else
+        {
+            if (key.reflectionInputs && !draws.sceneReflectionInputsPS.IsValid())
+                draws.sceneReflectionInputsPS = CreateSceneReflectionInputsShader(impl);
+            desc.vertexShader = key.skinned ? draws.skinnedVS : draws.staticVS;
+            desc.fragmentShader = key.reflectionInputs ? draws.sceneReflectionInputsPS
+                                                       : draws.scenePS;
+        }
+        desc.colorTargetCount = static_cast<std::uint8_t>(1u + (key.reflectionInputs ? 3u : 0u) +
+                                                          (key.motionVectors ? 1u : 0u));
         desc.vertexLayout = SceneVertexLayout();
         desc.cullMode = key.cullMode;
         desc.depthTest = hasDepth;
@@ -300,7 +343,7 @@ void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
         if (key.depthPrepassed)
             desc.depthCompare = Gfx::DepthCompare::LessEqual;
         desc.alphaBlend = key.transparent;
-        desc.bindingLayout = draws.layouts[key.skinned ? 1u : 0u];
+        desc.bindingLayout = draws.layouts[LayoutVariant(key.skinned, key.motionVectors)];
     }
     const auto pipeline = impl.graphics->CreatePipeline(desc);
     // A failed state is remembered too, so it is not retried each frame.
@@ -399,6 +442,7 @@ GpuObjectConstants SceneObjectConstants(const DrawRecord& record, bool sampleSha
 
     GpuObjectConstants object{};
     Store(object.model, record.item->model);
+    Store(object.prevModel, record.item->model);
     object.normalRow0 = record.normalRows.rows[0];
     object.normalRow1 = record.normalRows.rows[1];
     object.normalRow2 = record.normalRows.rows[2];
@@ -433,8 +477,8 @@ bool CreateSceneDrawResources(Impl& impl)
     auto& gfx = *impl.graphics;
     auto& draws = impl.sceneDraws;
 
-    draws.layouts[0] = gfx.CreateBindingLayout(MakeSceneLayout(false));
-    draws.layouts[1] = gfx.CreateBindingLayout(MakeSceneLayout(true));
+    for (std::size_t variant = 0; variant < draws.layouts.size(); ++variant)
+        draws.layouts[variant] = gfx.CreateBindingLayout(MakeSceneLayout(variant));
 
     Gfx::GraphicsBindingLayoutDesc skyLayout{};
     skyLayout.debugName = "SkyLayout";
@@ -510,9 +554,10 @@ bool CreateSceneDrawResources(Impl& impl)
     draws.volumetricFogFallback = gfx.CreateTexture(noFog);
 
     const bool ok = draws.layouts[0].IsValid() && draws.layouts[1].IsValid() &&
-                    draws.skyLayout.IsValid() && draws.materialSampler.IsValid() &&
-                    draws.shadowSampler.IsValid() && draws.environmentSampler.IsValid() &&
-                    draws.shadowFallback.IsValid() && draws.ambientOcclusionFallback.IsValid() &&
+                    draws.layouts[2].IsValid() && draws.skyLayout.IsValid() &&
+                    draws.materialSampler.IsValid() && draws.shadowSampler.IsValid() &&
+                    draws.environmentSampler.IsValid() && draws.shadowFallback.IsValid() &&
+                    draws.ambientOcclusionFallback.IsValid() &&
                     draws.contactShadowFallback.IsValid() && draws.volumetricFogFallback.IsValid();
     if (!ok)
     {
@@ -550,7 +595,8 @@ void DestroySceneDrawResources(Impl& impl) noexcept
         }
         if (draws.skySet.IsValid())
             gfx.DestroyBindingSet(draws.skySet);
-        for (const auto layout : {draws.layouts[0], draws.layouts[1], draws.skyLayout})
+        for (const auto layout :
+             {draws.layouts[0], draws.layouts[1], draws.layouts[2], draws.skyLayout})
         {
             if (layout.IsValid())
                 gfx.DestroyBindingLayout(layout);
@@ -569,13 +615,16 @@ void DestroySceneDrawResources(Impl& impl) noexcept
             if (texture.IsValid())
                 gfx.DestroyTexture(texture);
         }
-        for (const auto shader :
-             {draws.skyPS,
-              draws.fullscreenVS,
-              draws.scenePS,
-              draws.sceneReflectionInputsPS,
-              draws.skinnedVS,
-              draws.staticVS})
+        for (const auto shader : {draws.skyPS,
+                                  draws.fullscreenVS,
+                                  draws.scenePS,
+                                  draws.sceneReflectionInputsPS,
+                                  draws.skinnedVS,
+                                  draws.staticVS,
+                                  draws.motionVS[0],
+                                  draws.motionVS[1],
+                                  draws.motionPS[0],
+                                  draws.motionPS[1]})
         {
             if (shader.IsValid())
                 gfx.DestroyShader(shader);
@@ -607,12 +656,16 @@ void RecordSceneDraws(Impl& impl,
         key.writesDepth = mat.writesDepth;
         key.depthPrepassed = target.depthPrepassed && !key.transparent;
         key.reflectionInputs = target.reflectionInputs && !key.transparent;
+        key.motionVectors = target.motionVectors && !key.transparent;
         key.cullMode = SceneCullMode(mat.cullMode, target.mirrored);
         key.colorFormat = target.colorFormat;
         key.depthFormat = target.depthFormat;
         const auto pipeline = FindOrCreatePipeline(impl, key);
-        const auto set = pipeline.IsValid() ? MaterialSetFor(impl, mat, record.skinned)
-                                            : Gfx::BindingSetHandle{};
+        const auto set = pipeline.IsValid()
+                             ? MaterialSetFor(impl,
+                                              mat,
+                                              LayoutVariant(record.skinned, key.motionVectors))
+                             : Gfx::BindingSetHandle{};
         if (!set.IsValid())
         {
             ++diag.rejectedDrawItems;
@@ -630,11 +683,30 @@ void RecordSceneDraws(Impl& impl,
         // A new binding set starts its constants afresh.
         if (ok && newSet)
             ok = commands.SetBindingSet(set) && commands.SetConstants(kFrameSlot, frame);
-        ok = ok && commands.SetConstants(kObjectSlot, SceneObjectConstants(record, sampleShadows));
+        auto object = SceneObjectConstants(record, sampleShadows);
+        // Where the entity was last frame; a draw that was not there, or
+        // has no entity, moves only with the camera.
+        const EntityMotionHistory* previous =
+            key.motionVectors
+                ? PreviousMotion(impl, static_cast<std::uint64_t>(record.item->entity))
+                : nullptr;
+        if (previous)
+            Store(object.prevModel, previous->model);
+        ok = ok && commands.SetConstants(kObjectSlot, object);
         if (ok && record.skinned)
         {
             FillSceneBones(*bones, *record.item);
             ok = commands.SetConstants(kBonesSlot, *bones);
+            if (ok && key.motionVectors)
+            {
+                if (previous && !previous->bones.empty())
+                {
+                    const std::size_t count = std::min<std::size_t>(previous->bones.size() / 16u,
+                                                                    kSceneMaxBones);
+                    std::memcpy(bones->bones, previous->bones.data(), count * sizeof(GpuFloat4x4));
+                }
+                ok = commands.SetConstants(kPrevBonesSlot, *bones);
+            }
         }
         if (!ok)
         {
@@ -751,6 +823,11 @@ bool RenderSceneGraph(Impl& impl,
             graph.ImportTexture("SceneReflectionWeight", impl.hdrTarget.reflectionWeight),
             graph.ImportTexture("SceneAmbientReflection", impl.hdrTarget.ambientReflection)};
     }
+    // And, for temporal anti-aliasing, how far each pixel moved.
+    const bool motionVectors = target.motionVectors && prepasses.temporalAA.active;
+    const auto velocity = motionVectors
+                              ? graph.ImportTexture("SceneVelocity", impl.temporalAA.velocity)
+                              : RG::RGResourceId{};
     const auto extent = target.hdr
                             ? Gfx::GraphicsExtent{impl.hdrTarget.width, impl.hdrTarget.height}
                             : impl.graphics->GetSwapchainExtent();
@@ -772,7 +849,7 @@ bool RenderSceneGraph(Impl& impl,
                                bool clearColor,
                                bool clearDepth,
                                bool withColor = true,
-                               bool withReflectionInputs = false) {
+                               bool withSceneTargets = false) {
         Gfx::GraphicsRenderPassDesc pass{};
         if (withColor)
         {
@@ -781,17 +858,21 @@ bool RenderSceneGraph(Impl& impl,
             pass.colors[0].load = load(clearColor);
             pass.colors[0].clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
         }
-        if (withReflectionInputs)
+        // Cleared, so what no opaque draw covers reflects nothing and moves
+        // only with the camera.
+        const auto clearInto = [&](RG::RGResourceId input) {
+            auto& attachment = pass.colors[pass.colorCount++];
+            attachment.target = context.Texture(input);
+            attachment.load = Gfx::GraphicsLoadOp::Clear;
+            attachment.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+        };
+        if (withSceneTargets && target.reflectionInputs)
         {
-            // Cleared, so what no opaque draw covers reflects nothing.
             for (const auto input : reflectionInputs)
-            {
-                auto& attachment = pass.colors[pass.colorCount++];
-                attachment.target = context.Texture(input);
-                attachment.load = Gfx::GraphicsLoadOp::Clear;
-                attachment.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
-            }
+                clearInto(input);
         }
+        if (withSceneTargets && motionVectors)
+            clearInto(velocity);
         if (hasDepth)
         {
             pass.depth.target = context.Texture(depth);
@@ -854,14 +935,21 @@ bool RenderSceneGraph(Impl& impl,
         for (const auto input : reflectionInputs)
             written.push_back({input, RG::RGAccess::Write});
     }
+    if (motionVectors)
+        written.push_back({velocity, RG::RGAccess::Write});
+    opaqueTarget.motionVectors = motionVectors;
 
     graph.AddPass("Opaque", opaqueInputs, written, [&](RG::RGPassContext& context) {
         SAGA_PROFILE_BLOCK("Render::OpaquePass");
-        if (!beginPass(context, target.hdr, target.hdr && !prepass, true, target.reflectionInputs))
+        if (!beginPass(context, target.hdr, target.hdr && !prepass, true, true))
             return;
         RecordSceneDraws(impl, context.Commands(), list.opaque, opaqueTarget, frame, shadowActive);
-        if (context.Commands().EndRenderPass() && target.reflectionInputs)
-            ++impl.currentFrameDiagnostics.reflectionInputsWritten;
+        if (context.Commands().EndRenderPass())
+        {
+            impl.currentFrameDiagnostics.reflectionInputsWritten += target.reflectionInputs ? 1u
+                                                                                            : 0u;
+            impl.currentFrameDiagnostics.motionVectorsWritten += motionVectors ? 1u : 0u;
+        }
     });
     if (drawSky)
     {
@@ -889,6 +977,10 @@ bool RenderSceneGraph(Impl& impl,
         RecordSceneDraws(impl, context.Commands(), list.transparent, target, frame, shadowActive);
         (void)context.Commands().EndRenderPass();
     });
+    // The finished scene is blended into the history before it is tone
+    // mapped.
+    if (motionVectors)
+        AddTemporalAAPasses(impl, prepasses.temporalAA, color, depth, velocity);
 
     bool submitted = false;
     if (graph.Compile())

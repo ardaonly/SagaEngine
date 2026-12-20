@@ -119,8 +119,9 @@ struct SceneMaterialSet
 
 struct MaterialGPU
 {
-    /// Binding sets for static and skinned draws, made on first use.
-    std::array<SceneMaterialSet, 2> sceneSets{};
+    /// Binding sets for static draws, skinned draws and skinned draws that
+    /// also write motion vectors, made on first use.
+    std::array<SceneMaterialSet, 3> sceneSets{};
     MaterialRenderQueue renderQueue = MaterialRenderQueue::Opaque;
     MaterialCullMode    cullMode   = MaterialCullMode::Back;
     OpaqueShadingModel  shadingModel = OpaqueShadingModel::Unlit;
@@ -460,6 +461,74 @@ struct VolumetricFogFrame
     GpuFloat4 light{};                    ///< x anisotropy, y the sun's share.
 };
 
+/// Where a drawn entity was last frame, for its motion vectors.
+struct EntityMotionHistory
+{
+    ::SagaEngine::Math::Mat4 model = ::SagaEngine::Math::Mat4::Identity();
+    std::vector<float> bones; ///< Sixteen floats a bone, as DrawItem's.
+};
+
+/// Temporal anti-aliasing: the motion vectors the opaque draws write, the
+/// history it blends into, and where the camera and each entity were the
+/// frame before.
+struct TemporalAAResources
+{
+    Gfx::ShaderHandle resolveCS{};
+    Gfx::ShaderHandle sharpenPS{};
+    Gfx::BindingLayoutHandle resolveLayout{};
+    Gfx::BindingLayoutHandle sharpenLayout{};
+    Gfx::PipelineHandle resolve{};
+    Gfx::PipelineHandle sharpen{};
+    Gfx::SamplerHandle sampler{};
+    bool sharedReady = false;
+    bool sharedFailed = false;
+
+    /// At the scene's size: the motion of each pixel since the last frame
+    /// in UV (Rgba16Float, as the other opaque targets; z is 1 where a draw
+    /// wrote it, w its view depth last frame) and two histories, colour with
+    /// coverage and view depth, that take turns being read and written.
+    Gfx::TextureHandle velocity{};
+    std::array<Gfx::TextureHandle, 2> history{};
+    std::array<Gfx::TextureHandle, 2> historyDepth{};
+    std::array<Gfx::BindingSetHandle, 2> resolveInputs{};
+    std::array<Gfx::BindingSetHandle, 2> sharpenInputs{};
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    Gfx::TextureHandle sceneColor{};
+    Gfx::TextureHandle sceneDepth{};
+
+    /// The history written last, whether it holds a frame yet, and the next
+    /// sample of the camera's jitter.
+    std::uint32_t current = 0;
+    bool historyValid = false;
+    std::uint32_t jitterIndex = 0;
+    /// Only the first Submit of a frame is anti-aliased; set when the
+    /// resolve ran.
+    bool usedThisFrame = false;
+    bool resolved = false;
+    /// The camera's unjittered view-projection last frame, and each entity.
+    ::SagaEngine::Math::Mat4 previousViewProj = ::SagaEngine::Math::Mat4::Identity();
+    bool previousViewProjValid = false;
+    std::unordered_map<std::uint64_t, EntityMotionHistory> entities;
+};
+
+/// What one frame's temporal anti-aliasing uses, filled by
+/// PrepareTemporalAA.
+struct TemporalAAFrame
+{
+    bool active = false;
+    /// The jitter added to the camera this frame, in pixels.
+    float jitterX = 0.0f;
+    float jitterY = 0.0f;
+    /// This frame's view-projection without the jitter and the inverse of
+    /// the jittered one, and last frame's without its jitter.
+    ::SagaEngine::Math::Mat4 unjitteredViewProj = ::SagaEngine::Math::Mat4::Identity();
+    ::SagaEngine::Math::Mat4 invViewProj = ::SagaEngine::Math::Mat4::Identity();
+    ::SagaEngine::Math::Mat4 previousViewProj = ::SagaEngine::Math::Mat4::Identity();
+    bool historyValid = false;
+    std::uint32_t write = 0; ///< The history written this frame.
+};
+
 /// Mirrors cbuffer SagaConstants2 of the environment map passes.
 struct EnvironmentConstants
 {
@@ -667,6 +736,8 @@ struct SceneDrawResources
         bool depthPrepassed = false;
         /// Writes the four targets of SceneTarget::reflectionInputs.
         bool reflectionInputs = false;
+        /// Also writes the motion vectors, after any reflection inputs.
+        bool motionVectors = false;
         Gfx::CullMode cullMode = Gfx::CullMode::Back;
         Gfx::ResourceFormat colorFormat = Gfx::ResourceFormat::Unknown;
         Gfx::ResourceFormat depthFormat = Gfx::ResourceFormat::Unknown;
@@ -686,10 +757,18 @@ struct SceneDrawResources
     /// The scene pixel shader that also writes the reflection inputs; made
     /// the first time an opaque pipeline needs it.
     Gfx::ShaderHandle sceneReflectionInputsPS{};
+    /// The static and skinned vertex shaders that also pass on where the
+    /// vertex was the frame before, and the pixel shaders, without and with
+    /// the reflection inputs, that write the motion vectors; made the first
+    /// time an opaque pipeline needs them.
+    std::array<Gfx::ShaderHandle, 2> motionVS{};
+    std::array<Gfx::ShaderHandle, 2> motionPS{};
     Gfx::ShaderHandle fullscreenVS{};
     Gfx::ShaderHandle skyPS{};
-    /// Static and skinned scene layouts; only the skinned one has bones.
-    std::array<Gfx::BindingLayoutHandle, 2> layouts{};
+    /// Static and skinned scene layouts; only the skinned ones have bones.
+    /// The third is the skinned one with last frame's bones as well, for
+    /// motion vectors.
+    std::array<Gfx::BindingLayoutHandle, 3> layouts{};
     Gfx::BindingLayoutHandle skyLayout{};
     Gfx::BindingSetHandle skySet{};
     Gfx::SamplerHandle materialSampler{};
@@ -744,6 +823,7 @@ struct DiligentBackendState
     AmbientOcclusionResources ambientOcclusion{};
     ContactShadowResources contactShadows{};
     VolumetricFogResources volumetricFog{};
+    TemporalAAResources temporalAA{};
     EnvironmentResources environment{};
     DebugDrawPass debugPass;
 
@@ -789,6 +869,13 @@ struct DiligentRenderBackend::Impl : DiligentBackendState
 
 /// Compiles the scene pixel shader that also writes the reflection inputs.
 [[nodiscard]] Gfx::ShaderHandle CreateSceneReflectionInputsShader(DiligentBackendState& impl);
+
+/// A scene shader that also handles motion vectors: for the vertex stage,
+/// the skinned one when `variant` is set; for the fragment stage, the one
+/// that also writes the reflection inputs when it is set.
+[[nodiscard]] Gfx::ShaderHandle CreateSceneMotionShader(DiligentBackendState& impl,
+                                                        Gfx::ShaderStage stage,
+                                                        bool variant);
 
 /// HLSL of the fullscreen triangle and of the tone map, for the shaders the
 /// graphics adapter compiles.
@@ -982,6 +1069,42 @@ void AddContactShadowPass(DiligentBackendState& impl,
 /// Destroys the visibility and its set; with `everything`, the shader,
 /// layout and pipeline too. The fallback stays with the scene draws.
 void DestroyContactShadowResources(DiligentBackendState& impl, bool everything) noexcept;
+
+// ─── Render graph passes (DiligentTemporalAAPass.cpp) ──────────────────
+
+/// Makes whatever temporal anti-aliasing still lacks for the scene's size
+/// and, when the quality asks for it, fills `frame` and shifts `camera`'s
+/// projection by this frame's jitter. Returns false, with `frame` inactive
+/// and `camera` as it was, when it does not run; the history then starts
+/// afresh the next time it does.
+[[nodiscard]] bool PrepareTemporalAA(DiligentBackendState& impl,
+                                     const Quality::AntiAliasingQuality& quality,
+                                     Scene::Camera& camera,
+                                     TemporalAAFrame& frame);
+
+/// Where `entity` was drawn last frame, or nullptr when it was not.
+[[nodiscard]] const EntityMotionHistory* PreviousMotion(const DiligentBackendState& impl,
+                                                        std::uint64_t entity) noexcept;
+
+/// Adds the resolve, which blends the scene into the history along the
+/// motion vectors, and the pass that sharpens the result back into the
+/// scene colour, after the transparent draws.
+void AddTemporalAAPasses(DiligentBackendState& impl,
+                         const TemporalAAFrame& frame,
+                         RG::RGResourceId color,
+                         RG::RGResourceId depth,
+                         RG::RGResourceId velocity);
+
+/// Remembers where the camera and every drawn entity were this frame, and
+/// forgets the entities that were not drawn.
+void FinishTemporalAAFrame(DiligentBackendState& impl,
+                           const TemporalAAFrame& frame,
+                           const std::vector<const Scene::DrawItem*>& drawn);
+
+/// Destroys the velocity, the histories and their sets and forgets the
+/// motion; with `everything`, the shaders, layouts, pipelines and sampler
+/// too.
+void DestroyTemporalAAResources(DiligentBackendState& impl, bool everything) noexcept;
 
 // ─── Render graph passes (DiligentVolumetricFogPass.cpp) ───────────────
 

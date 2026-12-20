@@ -33,6 +33,9 @@ namespace
     settings.shadows.maxDistance = 60.0f;
     settings.shadows.cascades = 1;
     settings.contactShadows.enabled = contactShadows;
+    // Frames are compared one with another, so nothing may carry over from
+    // the frame before: temporal anti-aliasing would.
+    settings.antiAliasing.mode = Quality::AntiAliasingMode::Smaa;
     return settings;
 }
 

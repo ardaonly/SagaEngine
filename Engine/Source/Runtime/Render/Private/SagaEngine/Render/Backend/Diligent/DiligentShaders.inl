@@ -65,6 +65,8 @@ cbuffer SagaConstants0 // frame
 {
     float4x4 g_ViewProj;
     float4x4 g_InvViewProj;
+    float4x4 g_PrevViewProj;       // last frame's, without its jitter
+    float4x4 g_UnjitteredViewProj; // this frame's, without its jitter
     float4x4 g_CascadeViewProj[SAGA_MAX_SHADOW_CASCADES];
     float4   g_CameraPosition;
     float4   g_LightDirection;   // xyz = direction light rays travel, w = enabled
@@ -94,6 +96,7 @@ cbuffer SagaConstants0 // frame
 cbuffer SagaConstants1 // object
 {
     float4x4 g_Model;
+    float4x4 g_PrevModel;        // where the object was last frame
     float4   g_NormalRow0;
     float4   g_NormalRow1;
     float4   g_NormalRow2;
@@ -122,6 +125,11 @@ struct ScenePSInput
     float3 Normal    : NORMAL;
     float4 Tangent   : TANGENT;
     float2 UV        : TEXCOORD0;
+#ifdef SAGA_MOTION_VECTORS
+    // Clip positions without the jitter, this frame and the last.
+    float4 CurrentClip  : TEXCOORD2;
+    float4 PreviousClip : TEXCOORD3;
+#endif
 };
 
 // The height fog's optical depth from the camera to `worldPos`.
@@ -177,6 +185,12 @@ cbuffer SagaConstants2 // bones
 {
     float4x4 g_BonePalette[SAGA_MAX_BONES];
 };
+#ifdef SAGA_MOTION_VECTORS
+cbuffer SagaConstants27 // last frame's bones
+{
+    float4x4 g_PrevBonePalette[SAGA_MAX_BONES];
+};
+#endif
 #endif
 
 void main(in SceneVSInput VSIn, out ScenePSInput PSIn)
@@ -208,6 +222,19 @@ void main(in SceneVSInput VSIn, out ScenePSInput PSIn)
     float3 worldTangent = mul(g_Model, float4(localTangent, 0.0)).xyz;
     PSIn.Tangent = float4(worldTangent, VSIn.Handedness < 0.0 ? -1.0 : 1.0);
     PSIn.UV = VSIn.UV0;
+
+#ifdef SAGA_MOTION_VECTORS
+    float4 previousLocal = float4(VSIn.Pos, 1.0);
+#ifdef SAGA_SKINNED
+    float4x4 previousSkin = g_PrevBonePalette[idx.x] * VSIn.BoneWgt.x;
+    previousSkin += g_PrevBonePalette[idx.y] * VSIn.BoneWgt.y;
+    previousSkin += g_PrevBonePalette[idx.z] * VSIn.BoneWgt.z;
+    previousSkin += g_PrevBonePalette[idx.w] * VSIn.BoneWgt.w;
+    previousLocal = mul(previousSkin, previousLocal);
+#endif
+    PSIn.CurrentClip = mul(g_UnjitteredViewProj, worldPos);
+    PSIn.PreviousClip = mul(g_PrevViewProj, mul(g_PrevModel, previousLocal));
+#endif
 }
 )";
 
@@ -581,28 +608,49 @@ float3 SpecularGGX(float3 N, float3 V, float3 L, float3 F0, float roughness, out
     return (D * G * F) / max(4.0 * NdotV * NdotL, 0.0001) * SAGA_PI;
 }
 
-#ifdef SAGA_REFLECTION_INPUTS
+#if defined(SAGA_REFLECTION_INPUTS) || defined(SAGA_MOTION_VECTORS)
+#define SAGA_SCENE_TARGETS 1
+#endif
+
+#ifdef SAGA_SCENE_TARGETS
 // What screen-space reflections read besides the colour: the surface's
 // normal and roughness, how much ambient reflection it shows (fog and
 // occlusion included), and that reflection, so it can be swapped for what
 // the screen shows. Surfaces without PBR shading reflect nothing here.
+// After them, how far the surface moved on screen since the last frame,
+// for temporal anti-aliasing.
 struct ScenePSOutput
 {
     float4 Color             : SV_Target0;
+#ifdef SAGA_REFLECTION_INPUTS
     float4 NormalRoughness   : SV_Target1;
     float4 ReflectionWeight  : SV_Target2;
     float4 AmbientReflection : SV_Target3;
-};
+#ifdef SAGA_MOTION_VECTORS
+    float4 Velocity          : SV_Target4;
 #endif
+#elif defined(SAGA_MOTION_VECTORS)
+    float4 Velocity          : SV_Target1;
+#endif
+};
 
-#ifdef SAGA_REFLECTION_INPUTS
 ScenePSOutput main(in ScenePSInput PSIn)
 #else
 float4 main(in ScenePSInput PSIn) : SV_Target
 #endif
 {
-#ifdef SAGA_REFLECTION_INPUTS
+#ifdef SAGA_SCENE_TARGETS
     ScenePSOutput Out;
+#endif
+#ifdef SAGA_MOTION_VECTORS
+    // In UV, from where the surface was to where it is.
+    float2 current = PSIn.CurrentClip.xy / PSIn.CurrentClip.w;
+    float2 previous = PSIn.PreviousClip.xy / PSIn.PreviousClip.w;
+    // z marks a drawn pixel; w is its view depth last frame, for the
+    // resolve to see what it covered then.
+    Out.Velocity = float4((current - previous) * float2(0.5, -0.5), 1.0, PSIn.PreviousClip.w);
+#endif
+#ifdef SAGA_REFLECTION_INPUTS
     Out.NormalRoughness = float4(0.0, 0.0, 0.0, 1.0);
     Out.ReflectionWeight = float4(0.0, 0.0, 0.0, 0.0);
     Out.AmbientReflection = float4(0.0, 0.0, 0.0, 0.0);
@@ -741,7 +789,7 @@ float4 main(in ScenePSInput PSIn) : SV_Target
     float alpha = texColor.a;
     if (g_PostParams.z > 0.5 && queue < 1.5)
         alpha = 1.0;
-#ifdef SAGA_REFLECTION_INPUTS
+#ifdef SAGA_SCENE_TARGETS
     Out.Color = float4(color, alpha);
     return Out;
 #else

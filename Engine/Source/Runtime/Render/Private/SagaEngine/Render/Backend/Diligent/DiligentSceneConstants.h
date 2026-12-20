@@ -51,6 +51,8 @@ struct GpuFrameConstants
 {
     GpuFloat4x4 viewProj;
     GpuFloat4x4 invViewProj;
+    GpuFloat4x4 prevViewProj;                             ///< Last frame's, without its jitter.
+    GpuFloat4x4 unjitteredViewProj;                       ///< This frame's, without its jitter.
     GpuFloat4x4 cascadeViewProj[kSceneMaxShadowCascades]; ///< Light view-projection of each cascade.
     GpuFloat4   cameraPosition;   ///< xyz
     GpuFloat4   lightDirection;   ///< xyz ray direction, w directional enabled
@@ -91,6 +93,7 @@ inline constexpr std::uint32_t kObjectHasEmissiveMap = 1u << 2;
 struct GpuObjectConstants
 {
     GpuFloat4x4 model;
+    GpuFloat4x4 prevModel; ///< Where the object was last frame.
     GpuFloat4   normalRow0;
     GpuFloat4   normalRow1;
     GpuFloat4   normalRow2;
@@ -106,10 +109,9 @@ struct GpuBoneConstants
 };
 
 static_assert(sizeof(GpuLocalLight) == 64);
-static_assert(sizeof(GpuFrameConstants) ==
-              (2 + kSceneMaxShadowCascades) * 64 + 22 * 16 +
-                  kSceneMaxLocalLights * sizeof(GpuLocalLight));
-static_assert(sizeof(GpuObjectConstants) == 64 + 7 * 16);
+static_assert(sizeof(GpuFrameConstants) == (4 + kSceneMaxShadowCascades) * 64 + 22 * 16 +
+                                               kSceneMaxLocalLights * sizeof(GpuLocalLight));
+static_assert(sizeof(GpuObjectConstants) == 2 * 64 + 7 * 16);
 static_assert(sizeof(GpuBoneConstants) == kSceneMaxBones * 64);
 
 } // namespace SagaEngine::Render::Backend

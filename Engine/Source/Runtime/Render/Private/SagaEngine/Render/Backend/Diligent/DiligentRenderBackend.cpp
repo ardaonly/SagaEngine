@@ -42,8 +42,10 @@ void ApplyQuality(DiligentBackendState& impl, const Quality::RenderQualitySettin
 
     if (!report.applied.shadows.enabled)
         DestroyShadowMap(impl);
-    if (report.applied.antiAliasing.mode == Quality::AntiAliasingMode::Off)
+    if (report.applied.antiAliasing.mode != Quality::AntiAliasingMode::Smaa)
         DestroySmaaResources(impl);
+    if (report.applied.antiAliasing.mode != Quality::AntiAliasingMode::Taa)
+        DestroyTemporalAAResources(impl, true);
     if (report.applied.reflections.environmentSize == 0u)
         DestroyEnvironmentResources(impl, false);
     if (!report.applied.ambientOcclusion.enabled)
@@ -205,6 +207,7 @@ void DiligentRenderBackend::Shutdown()
         DestroyAmbientOcclusionResources(*m_Impl, true);
         DestroyContactShadowResources(*m_Impl, true);
         DestroyVolumetricFogResources(*m_Impl, true);
+        DestroyTemporalAAResources(*m_Impl, true);
         DestroyBloomResources(*m_Impl, true);
         DestroyAutoExposureResources(*m_Impl, true);
         DestroyScreenSpaceReflectionResources(*m_Impl, true);

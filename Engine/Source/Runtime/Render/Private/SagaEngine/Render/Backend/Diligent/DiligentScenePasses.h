@@ -106,6 +106,9 @@ struct SceneTarget
     /// The opaque draws also write the inputs of screen-space reflections
     /// (HdrSceneTarget's normals, reflection weight and ambient reflection).
     bool reflectionInputs = false;
+    /// The opaque draws also write motion vectors for temporal
+    /// anti-aliasing (TemporalAAResources::velocity).
+    bool motionVectors = false;
 };
 
 /// Normalizes the directional light, turning it and its shadows off when it
@@ -196,6 +199,9 @@ struct ScenePrepasses
     const AmbientOcclusionFrame& ambientOcclusion;
     const ContactShadowFrame& contactShadows;
     const VolumetricFogFrame& volumetricFog;
+    /// Not a prepass: temporal anti-aliasing runs after the transparent
+    /// draws, but the opaque draws write its motion vectors.
+    const TemporalAAFrame& temporalAA;
 };
 
 /// Draws the opaque records, the sky and the transparent records into the

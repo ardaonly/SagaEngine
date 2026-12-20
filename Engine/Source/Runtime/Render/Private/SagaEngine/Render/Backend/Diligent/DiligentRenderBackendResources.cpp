@@ -288,10 +288,11 @@ void ReleaseHdrTarget(DiligentBackendState& impl) noexcept
 {
     auto& target = impl.hdrTarget;
     ForgetToneMapInput(impl);
-    // GTAO, contact shadows, bloom and the exposure histogram follow the
-    // scene's size and read it.
+    // GTAO, contact shadows, temporal anti-aliasing, bloom and the exposure
+    // histogram follow the scene's size and read it.
     DestroyAmbientOcclusionResources(impl, false);
     DestroyContactShadowResources(impl, false);
+    DestroyTemporalAAResources(impl, false);
     DestroyBloomResources(impl, false);
     DestroyAutoExposureResources(impl, false);
     DestroyScreenSpaceReflectionResources(impl, false);

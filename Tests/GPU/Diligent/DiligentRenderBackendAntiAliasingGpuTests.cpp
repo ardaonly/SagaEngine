@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file DiligentRenderBackendAntiAliasingGpuTests.cpp
-/// @brief GPU tests for SMAA: which presets run it, that it softens a
-///        tilted edge, leaves flat areas alone and can be switched off.
+/// @brief GPU tests for SMAA: which presets run it and which run temporal
+///        anti-aliasing instead, that it softens a tilted edge, leaves flat
+///        areas alone and can be switched off.
 
 #include "DiligentGpuTestFixture.h"
 
@@ -82,15 +83,18 @@ protected:
     EngineRender::TextureHandle m_Texture = EngineRender::TextureHandle::kInvalid;
 };
 
-TEST_F(DiligentAntiAliasingGPU, SmaaRunsOnEveryPresetButLow)
+TEST_F(DiligentAntiAliasingGPU, MediumRunsSmaaAndHigherPresetsTemporalAA)
 {
     for (const auto preset : kPresets)
     {
         SCOPED_TRACE(static_cast<int>(preset));
         (void)RenderWith(Quality::MakeRenderQualitySettings(preset));
         const auto diag = m_Backend.LastFrameDiagnostics();
+        const bool temporal = preset == RenderQualityPreset::High ||
+                              preset == RenderQualityPreset::Ultra;
         EXPECT_EQ(diag.toneMapPassExecuted, 1u);
-        EXPECT_EQ(diag.smaaPassExecuted, preset == RenderQualityPreset::Low ? 0u : 1u);
+        EXPECT_EQ(diag.smaaPassExecuted, preset == RenderQualityPreset::Medium ? 1u : 0u);
+        EXPECT_EQ(diag.temporalAAPassExecuted, temporal ? 1u : 0u);
     }
 }
 

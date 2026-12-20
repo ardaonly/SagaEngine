@@ -98,6 +98,36 @@ Gfx::ShaderHandle CreateSceneReflectionInputsShader(DiligentBackendState& impl)
                        FogVolumeSource(25u) + kScenePSBody);
 }
 
+Gfx::ShaderHandle CreateSceneMotionShader(DiligentBackendState& impl,
+                                          Gfx::ShaderStage stage,
+                                          bool variant)
+{
+    if (!impl.graphics)
+        return {};
+    std::string source = "#define SAGA_MOTION_VECTORS 1\n";
+    if (stage == Gfx::ShaderStage::Vertex)
+    {
+        source += SceneCommonShaderSource() + kSceneVSBody;
+        return Compile(*impl.graphics,
+                       variant ? "Scene Skinned Motion VS" : "Scene Motion VS",
+                       variant ? "SagaEngine/Render/SceneSkinnedMotion.vs"
+                               : "SagaEngine/Render/SceneMotion.vs",
+                       stage,
+                       variant,
+                       std::move(source));
+    }
+    if (variant)
+        source += "#define SAGA_REFLECTION_INPUTS 1\n";
+    source += SceneCommonShaderSource() + FogVolumeSource(25u) + kScenePSBody;
+    return Compile(*impl.graphics,
+                   variant ? "Scene Reflection Inputs Motion PS" : "Scene Motion PS",
+                   variant ? "SagaEngine/Render/SceneReflectionInputsMotion.ps"
+                           : "SagaEngine/Render/SceneMotion.ps",
+                   stage,
+                   false,
+                   std::move(source));
+}
+
 const char* FullscreenVertexShaderSource() noexcept
 {
     return kFullscreenVS;

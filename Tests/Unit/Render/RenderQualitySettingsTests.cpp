@@ -211,15 +211,15 @@ TEST(RenderQualitySettings, AntiAliasingIsOffOnLowAndGrowsWithThePreset)
     const auto ultra = Quality::MakeRenderQualitySettings(RenderQualityPreset::Ultra);
     EXPECT_EQ(low.antiAliasing.mode, AntiAliasingMode::Off);
     EXPECT_EQ(medium.antiAliasing.mode, AntiAliasingMode::Smaa);
-    EXPECT_EQ(high.antiAliasing.mode, AntiAliasingMode::Smaa);
-    EXPECT_EQ(ultra.antiAliasing.mode, AntiAliasingMode::Smaa);
+    EXPECT_EQ(high.antiAliasing.mode, AntiAliasingMode::Taa);
+    EXPECT_EQ(ultra.antiAliasing.mode, AntiAliasingMode::Taa);
     EXPECT_EQ(medium.antiAliasing.smaa, SmaaPreset::Medium);
     EXPECT_EQ(high.antiAliasing.smaa, SmaaPreset::High);
     EXPECT_EQ(ultra.antiAliasing.smaa, SmaaPreset::Ultra);
 
     // A default-built settings value is the High look.
     const Quality::RenderQualitySettings defaults{};
-    EXPECT_EQ(defaults.antiAliasing.mode, AntiAliasingMode::Smaa);
+    EXPECT_EQ(defaults.antiAliasing.mode, AntiAliasingMode::Taa);
     EXPECT_EQ(defaults.antiAliasing.smaa, SmaaPreset::High);
 }
 

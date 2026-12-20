@@ -241,6 +241,9 @@ GpuFrameConstants BuildFrameConstants(Impl& impl,
     if (!camera.viewProj.InverseChecked(invViewProj))
         invViewProj = Mat4::Identity();
     Store(frame->invViewProj, invViewProj);
+    // Without temporal anti-aliasing nothing moved and nothing is jittered.
+    Store(frame->prevViewProj, camera.viewProj);
+    Store(frame->unjitteredViewProj, camera.viewProj);
     const auto& cascades = setup.cascades;
     for (std::uint32_t i = 0; i < cascades.count; ++i)
         Store(frame->cascadeViewProj[i], cascades.viewProj[i]);

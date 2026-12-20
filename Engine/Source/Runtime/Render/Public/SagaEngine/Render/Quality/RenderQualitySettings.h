@@ -51,12 +51,15 @@ struct ResolutionQuality
     float renderScale = 1.0f;
 };
 
-/// Edge smoothing applied to the tone-mapped image. Only the tone-mapped
-/// path smooths edges; a view without a tone mapper is drawn as is.
+/// Edge smoothing. Only the tone-mapped path smooths edges; a view without a
+/// tone mapper is drawn as is.
 enum class AntiAliasingMode : std::uint8_t
 {
     Off = 0,
-    Smaa, ///< SMAA 1x: morphological, one frame, no motion vectors.
+    Smaa, ///< SMAA 1x on the tone-mapped image: morphological, one frame.
+    /// Temporal: the camera shifts by less than a pixel each frame and the
+    /// frames are blended along the scene's motion, before tone mapping.
+    Taa,
 };
 
 /// SMAA's own levels. Higher ones search farther along an edge, follow
@@ -71,8 +74,8 @@ enum class SmaaPreset : std::uint8_t
 
 struct AntiAliasingQuality
 {
-    AntiAliasingMode mode = AntiAliasingMode::Smaa;
-    SmaaPreset smaa = SmaaPreset::High;
+    AntiAliasingMode mode = AntiAliasingMode::Taa;
+    SmaaPreset smaa = SmaaPreset::High; ///< Used when `mode` is Smaa.
 };
 
 /// Light from the sky on lit surfaces. The sky is drawn into a cube map of
@@ -237,6 +240,7 @@ inline constexpr std::uint32_t kMaxVolumetricFogCells = 256;
         settings.shadows.resolution = 1024;
         settings.shadows.maxDistance = 30.0f;
         settings.shadows.cascades = 2;
+        settings.antiAliasing.mode = AntiAliasingMode::Smaa;
         settings.antiAliasing.smaa = SmaaPreset::Medium;
         settings.reflections.environmentSize = 128;
         settings.ambientOcclusion.halfResolution = true;
@@ -404,7 +408,7 @@ struct RenderQualityReport
 
     // A value no enumerator names falls back to the nearest known one.
     auto& aa = out.antiAliasing;
-    if (aa.mode > AntiAliasingMode::Smaa)
+    if (aa.mode > AntiAliasingMode::Taa)
     {
         aa.mode = AntiAliasingMode::Off;
         adjustments |= kAntiAliasingClamped;

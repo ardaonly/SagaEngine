@@ -104,10 +104,8 @@ TEST_F(DiligentGpuTimingGPU, EveryPassOfAGameFrameIsTimedInOrder)
                                         "Sky",
                                         "ScreenSpaceReflections",
                                         "Transparent",
-                                        "ToneMap",
-                                        "SmaaEdges",
-                                        "SmaaWeights",
-                                        "SmaaBlend"}));
+                                        "TemporalAA",
+                                        "ToneMap"}));
 
     double passes = 0.0;
     for (const auto& scope : report.scopes)
@@ -163,8 +161,6 @@ TEST_F(DiligentGpuTimingGPU, TimingsKeepComingWhileFramesKeepComing)
                                         "Opaque",
                                         "ScreenSpaceReflections",
                                         "Transparent",
-                                        "ToneMap",
-                                        "SmaaEdges",
-                                        "SmaaWeights",
-                                        "SmaaBlend"}));
+                                        "TemporalAA",
+                                        "ToneMap"}));
 }

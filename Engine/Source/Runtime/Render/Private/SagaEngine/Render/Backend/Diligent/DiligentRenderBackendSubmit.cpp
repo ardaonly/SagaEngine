@@ -38,6 +38,11 @@ namespace
 
 using Impl = DiligentBackendState;
 
+void Store(GpuFloat4x4& dst, const ::SagaEngine::Math::Mat4& src) noexcept
+{
+    std::copy(src.Data(), src.Data() + 16, dst.m);
+}
+
 /// Runs tone mapping and SMAA on the render graph, after the scene graph and
 /// the world debug draws.
 void RenderFrameGraph(Impl& impl, const Scene::PostProcessData& post, float frameSeconds)
@@ -125,6 +130,16 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
         }
     }
 
+    // Temporal anti-aliasing moves the camera by less than a pixel each
+    // frame: everything drawn into the scene follows the jittered copy,
+    // while the draw list, the shadow cascades and the debug lines keep the
+    // camera as given.
+    Scene::Camera drawCamera = camera;
+    TemporalAAFrame temporalAA{};
+    if (target.hdr)
+        target.motionVectors = PrepareTemporalAA(
+            impl, quality.antiAliasing, drawCamera, temporalAA);
+
     // ── Shadow projection ───────────────────────────────────────────
     // The cascades always follow the camera; a camera that cannot be fitted
     // (singular matrix) simply renders without shadows this frame.
@@ -156,7 +171,12 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     // probe is lit by the sky's maps, so it comes after them.
     (void)PrepareEnvironment(impl, env, lighting);
     (void)PrepareReflectionProbe(impl, view, lighting);
-    GpuFrameConstants frame = BuildFrameConstants(impl, camera, lighting, env, setup);
+    GpuFrameConstants frame = BuildFrameConstants(impl, drawCamera, lighting, env, setup);
+    if (temporalAA.active)
+    {
+        Store(frame.prevViewProj, temporalAA.previousViewProj);
+        Store(frame.unjitteredViewProj, temporalAA.unjitteredViewProj);
+    }
 
     // Ambient occlusion needs the offscreen depth; the opaque draws read it
     // at its scale of the scene's size.
@@ -171,8 +191,11 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
     // so they run only while the sun casts one.
     ContactShadowFrame contactShadows{};
     if (target.hdr && shadowActive &&
-        PrepareContactShadows(
-            impl, quality.contactShadows, camera, lighting.directional.direction, contactShadows))
+        PrepareContactShadows(impl,
+                              quality.contactShadows,
+                              drawCamera,
+                              lighting.directional.direction,
+                              contactShadows))
         frame.lightCounts.w = contactShadows.scale;
     // Volumetric fog lights its grid with the shadow map, so the scene and
     // the sky read the fog from it in place of the height fog.
@@ -195,8 +218,16 @@ void DiligentRenderBackend::Submit(const Scene::Camera&     camera,
                            frame,
                            shadowActive,
                            env.sky.enabled,
-                           {ambientOcclusion, contactShadows, volumetricFog},
-                           camera);
+                           {ambientOcclusion, contactShadows, volumetricFog, temporalAA},
+                           drawCamera);
+    if (temporalAA.active)
+    {
+        std::vector<const Scene::DrawItem*> drawn;
+        drawn.reserve(list.opaque.size());
+        for (const auto& record : list.opaque)
+            drawn.push_back(record.item);
+        FinishTemporalAAFrame(impl, temporalAA, drawn);
+    }
 
     Diligent::ITextureView* debugAtlas = nullptr;
     if (view.debugDraw)
