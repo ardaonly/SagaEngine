@@ -356,6 +356,7 @@
                 SagaScriptRuntimeBridge
                 "${SAGA_CSHARP_SCRIPT_FIXTURE_PROJECT}"
                 "${SAGA_ROOT}/Tests/Fixtures/CSharpScriptHost/TestScripts.cs"
+            JOB_POOL saga_dotnet_fixtures
             COMMENT "Building C# script host fixture assembly"
             VERBATIM
         )

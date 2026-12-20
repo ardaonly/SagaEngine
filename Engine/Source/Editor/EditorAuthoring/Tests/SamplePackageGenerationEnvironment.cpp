@@ -26,7 +26,7 @@ public:
     void SetUp() override
     {
         const auto toolchain = SagaEditor::DiscoverScriptAnalysisToolchain();
-        for (const char* sample : {"StarterArena", "ArenaRush"})
+        for (const char* sample : {"StarterArena", "ArenaRush", "CoinRushArena"})
         {
             const auto root = TestSourceRoot() / "Samples" / sample;
             const auto report = std::filesystem::path(SAGA_BUILD_ROOT) /
