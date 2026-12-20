@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditor/Panels/CodeBoxPanel.h"
+#include "SagaEditorQt/Style/CSharpHighlighter.h"
 
 #include "SagaEditor/Commands/CommandDispatcher.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
@@ -39,6 +40,7 @@
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QFontMetricsF>
 #include <QSyntaxHighlighter>
 #include <QStringListModel>
 #include <QTextCharFormat>
@@ -116,88 +118,6 @@ protected:
 private:
     QStringListModel* completionModel_ = nullptr;
     QCompleter* completer_ = nullptr;
-};
-
-/// Code colors for the editor's own background. The dark set was the only
-/// one, and on Saga's white editor its pale blue names and yellow methods
-/// were close to invisible. Each light color reads at 4.5:1 or better.
-struct CodeColors
-{
-    QColor keyword, comment, string, type, method, name;
-};
-
-CodeColors CodeColorsFor(const QWidget* editor)
-{
-    const bool dark = editor && editor->palette().color(QPalette::Base).lightness() < 128;
-    if (dark)
-        return {QColor("#569cd6"), QColor("#6a9955"), QColor("#ce9178"),
-                QColor("#4ec9b0"), QColor("#dcdcaa"), QColor("#9cdcfe")};
-    // Plain names keep the theme's text color on a light background.
-    return {QColor("#1f5fbf"), QColor("#3d7a3d"), QColor("#a8311e"),
-            QColor("#1d7a8c"), QColor("#7a5a12"), QColor()};
-}
-
-class CSharpHighlighter final : public QSyntaxHighlighter
-{
-public:
-    CSharpHighlighter(QTextDocument* document, const QWidget* editor)
-        : QSyntaxHighlighter(document), editor_(editor) {}
-    void SetSemantic(std::vector<std::tuple<int, int, QString>> spans)
-    { semantic_ = std::move(spans); semanticCurrent_ = true; rehighlight(); }
-    void ClearSemantic() { semantic_.clear(); semanticCurrent_ = false; rehighlight(); }
-    /// After a keystroke the old spans no longer line up with the text.
-    /// The edited lines lose them as Qt repaints those lines; the rest of
-    /// the script keeps its colors until the next semantic pass.
-    void ForgetSemantic() { semantic_.clear(); semanticCurrent_ = false; }
-protected:
-    void highlightBlock(const QString& text) override
-    {
-        const auto colors = CodeColorsFor(editor_);
-        if (semanticCurrent_)
-        {
-            const auto blockStart = currentBlock().position();
-            const auto blockEnd = blockStart + text.size();
-            for (const auto& [start, length, kind] : semantic_)
-            {
-                const auto end = start + length;
-                if (end <= blockStart || start >= blockEnd) continue;
-                QTextCharFormat format;
-                if (kind.contains(QStringLiteral("comment"))) format.setForeground(colors.comment);
-                else if (kind.contains(QStringLiteral("string"))) format.setForeground(colors.string);
-                else if (kind.contains(QStringLiteral("keyword"))) format.setForeground(colors.keyword);
-                else if (kind.contains(QStringLiteral("class")) || kind.contains(QStringLiteral("struct"))) format.setForeground(colors.type);
-                else if (kind.contains(QStringLiteral("method"))) format.setForeground(colors.method);
-                else if (colors.name.isValid()) format.setForeground(colors.name);
-                else continue;
-                const auto clippedStart = std::max<qsizetype>(start, blockStart);
-                const auto clippedEnd = std::min<qsizetype>(end, blockEnd);
-                setFormat(static_cast<int>(clippedStart - blockStart),
-                    static_cast<int>(clippedEnd - clippedStart), format);
-            }
-            return;
-        }
-        static const QRegularExpression keywords(
-            QStringLiteral("\\b(class|namespace|public|private|protected|void|bool|float|double|int|string|return|if|else|new|using|sealed|override)\\b"));
-        auto matches = keywords.globalMatch(text);
-        while (matches.hasNext())
-        {
-            const auto match = matches.next();
-            setFormat(match.capturedStart(), match.capturedLength(), colors.keyword);
-        }
-        const auto comment = text.indexOf(QStringLiteral("//"));
-        if (comment >= 0) setFormat(comment, text.size() - comment, colors.comment);
-        static const QRegularExpression strings(QStringLiteral("\"(?:\\\\.|[^\"\\\\])*\""));
-        matches = strings.globalMatch(text);
-        while (matches.hasNext())
-        {
-            const auto match = matches.next();
-            setFormat(match.capturedStart(), match.capturedLength(), colors.string);
-        }
-    }
-private:
-    const QWidget* editor_ = nullptr;
-    std::vector<std::tuple<int, int, QString>> semantic_;
-    bool semanticCurrent_ = false;
 };
 
 class ScriptSourceMutationPort final : public IScriptSourceMutationPort
@@ -297,7 +217,7 @@ struct CodeBoxPanel::Impl
     QAction* saveAction = nullptr;
     QAction* restartAction = nullptr;
     LanguageCodeEditor* editor = nullptr;
-    CSharpHighlighter* highlighter = nullptr;
+    CSharpCodeHighlighter* highlighter = nullptr;
     QListWidget* diagnostics = nullptr;
     QListWidget* languageResults = nullptr;
     QLabel* languageResultTitle = nullptr;
@@ -449,8 +369,16 @@ struct CodeBoxPanel::Impl
         editor->setAccessibleName(QStringLiteral("Code Box C# editor"));
         editor->setUndoRedoEnabled(false);
         editor->setLineWrapMode(QPlainTextEdit::NoWrap);
-        highlighter = new CSharpHighlighter(editor->document(), editor);
-        editor->paletteChanged = [this] { if (highlighter) highlighter->rehighlight(); };
+        // The same font and colors as the C# beside the blocks, so Code and
+        // Split show one script the same way.
+        editor->setFont(CodeFont(13));
+        editor->setTabStopDistance(4 * QFontMetricsF(editor->font()).horizontalAdvance(QLatin1Char(' ')));
+        highlighter = new CSharpCodeHighlighter(editor->document());
+        highlighter->SetDark(editor->palette().color(QPalette::Base).lightness() < 128);
+        editor->paletteChanged = [this]
+        {
+            if (highlighter) highlighter->SetDark(editor->palette().color(QPalette::Base).lightness() < 128);
+        };
         scriptingLayout->addWidget(editor, 3);
         // Problems and results take room only when there is something in them,
         // and never more than about three lines: under a short scene the code

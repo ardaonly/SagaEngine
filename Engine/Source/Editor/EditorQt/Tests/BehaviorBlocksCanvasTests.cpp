@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "SagaEditorQt/Panels/BehaviorBlocksCanvas.h"
+#include "SagaEditorQt/Style/CSharpHighlighter.h"
 
 #include <gtest/gtest.h>
 
@@ -15,6 +16,8 @@
 #include <QPushButton>
 #include <QSplitter>
 #include <QTextBlock>
+#include <QTextDocument>
+#include <QTextLayout>
 #include <QToolButton>
 
 #include <vector>
@@ -427,4 +430,45 @@ TEST(BehaviorBlocksCanvasTests, NewCategoriesGetChipsThatWrapInANarrowBox)
     ASSERT_NE(kind, nullptr);
     EXPECT_NE(kind->findData(QStringLiteral("NumberList")), -1);
     EXPECT_NE(kind->findData(QStringLiteral("TextList")), -1);
+}
+
+namespace
+{
+QColor ColorAt(const QTextDocument& document, int position)
+{
+    const QTextBlock block = document.findBlock(position);
+    for (const auto& range : block.layout()->formats())
+        if (position - block.position() >= range.start && position - block.position() < range.start + range.length)
+            return range.format.foreground().color();
+    return {};
+}
+}
+
+TEST(BehaviorBlocksCanvasTests, CodeReadsInTheSameColorsBeforeAndAfterTheScriptToolNamesIt)
+{
+    (void)Application();
+    const QString code = QStringLiteral("public class Door { void Open() { speed = 2.5f; Log.Info(\"hi\"); } }");
+    for (const bool dark : {false, true})
+    {
+        QTextDocument typed(code);
+        SagaEditor::CSharpCodeHighlighter lexical(&typed);
+        lexical.SetDark(dark);
+        lexical.rehighlight();
+
+        QTextDocument named(code);
+        SagaEditor::CSharpCodeHighlighter semantic(&named);
+        semantic.SetDark(dark);
+        semantic.SetSemantic({{0, 6, QStringLiteral("keyword")}, {7, 5, QStringLiteral("keyword")},
+                              {13, 4, QStringLiteral("class name")}, {20, 4, QStringLiteral("keyword")},
+                              {25, 4, QStringLiteral("method name")}});
+        for (const int at : {0, 7, 20})
+        {
+            EXPECT_TRUE(ColorAt(typed, at).isValid()) << at;
+            EXPECT_EQ(ColorAt(typed, at), ColorAt(named, at)) << "keyword at " << at << " dark " << dark;
+        }
+        EXPECT_EQ(ColorAt(typed, 25), ColorAt(named, 25)) << "method name, dark " << dark;
+        EXPECT_NE(ColorAt(typed, 0), ColorAt(typed, 25));
+    }
+    const QFont font = SagaEditor::CodeFont(13);
+    EXPECT_TRUE(font.fixedPitch());
 }

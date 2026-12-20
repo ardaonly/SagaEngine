@@ -175,6 +175,8 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 - Opening a project made with an earlier Saga build updates its
   `SagaPackage.lock` for this build, so Play works again without running the
   packager by hand. A lock that is wrong for another reason is left alone.
+- The Code view now colors C# the same way as the C# beside the blocks in
+  Split, and uses a monospace font.
 - A number typed with a decimal, such as 0.1, showed in its block as
   0.10000000149011612.
 - The category chips above the block palette wrap onto a second row in a

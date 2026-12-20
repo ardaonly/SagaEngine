@@ -165,7 +165,7 @@ private:
     QLabel* footerTitle_ = nullptr;
     QLabel* footerNote_ = nullptr;
     QPlainTextEdit* code_ = nullptr;
-    class BlockCodeHighlighter* highlighter_ = nullptr;
+    class CSharpCodeHighlighter* highlighter_ = nullptr;
     bool movingCodeCursor_ = false;
 };
 

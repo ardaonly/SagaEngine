@@ -3,6 +3,7 @@
 #include "SagaEditorQt/Panels/BehaviorBlocksCanvas.h"
 
 #include "SagaEditorQt/EditorIcons.h"
+#include "SagaEditorQt/Style/CSharpHighlighter.h"
 
 #include <QAction>
 #include <QApplication>
@@ -971,75 +972,6 @@ const BehaviorBlock* BlockAtLine(const std::vector<BehaviorBlock>& blocks, int l
 }
 } // namespace
 
-/// Colors the C# under the blocks with the same colors as the blocks.
-class BlockCodeHighlighter final : public QSyntaxHighlighter
-{
-public:
-    explicit BlockCodeHighlighter(QTextDocument* document) : QSyntaxHighlighter(document) {}
-    void SetDark(bool dark)
-    {
-        if (dark_ == dark) return;
-        dark_ = dark;
-        rehighlight();
-    }
-
-protected:
-    void highlightBlock(const QString& text) override
-    {
-        const auto format = [this](const char* light, const char* dark)
-        {
-            QTextCharFormat result;
-            result.setForeground(Hex(dark_ ? dark : light));
-            return result;
-        };
-        static const QSet<QString> keywords = {
-            QStringLiteral("public"), QStringLiteral("private"), QStringLiteral("protected"),
-            QStringLiteral("internal"), QStringLiteral("override"), QStringLiteral("virtual"),
-            QStringLiteral("void"), QStringLiteral("class"), QStringLiteral("sealed"), QStringLiteral("static"),
-            QStringLiteral("readonly"), QStringLiteral("const"), QStringLiteral("var"), QStringLiteral("new"),
-            QStringLiteral("return"), QStringLiteral("if"), QStringLiteral("else"), QStringLiteral("for"),
-            QStringLiteral("foreach"), QStringLiteral("in"), QStringLiteral("while"), QStringLiteral("do"),
-            QStringLiteral("break"), QStringLiteral("continue"), QStringLiteral("true"), QStringLiteral("false"),
-            QStringLiteral("null"), QStringLiteral("this"), QStringLiteral("base"), QStringLiteral("using"),
-            QStringLiteral("namespace"), QStringLiteral("float"), QStringLiteral("int"), QStringLiteral("bool"),
-            QStringLiteral("string"), QStringLiteral("double"), QStringLiteral("async"), QStringLiteral("await"),
-            QStringLiteral("is"), QStringLiteral("as"), QStringLiteral("switch"), QStringLiteral("case"),
-            QStringLiteral("default"), QStringLiteral("out"), QStringLiteral("ref")};
-        static const QRegularExpression identifier(QStringLiteral("\\b[A-Za-z_][A-Za-z0-9_]*\\b"));
-        static const QRegularExpression number(QStringLiteral("\\b\\d+(\\.\\d+)?[fFdDmM]?\\b"));
-        static const QRegularExpression string(QStringLiteral("\"(?:[^\"\\\\]|\\\\.)*\""));
-        for (auto words = identifier.globalMatch(text); words.hasNext();)
-        {
-            const auto match = words.next();
-            const auto word = match.captured();
-            auto after = match.capturedEnd();
-            while (after < text.size() && text[after].isSpace()) ++after;
-            const bool call = after < text.size() && text[after] == QLatin1Char('(');
-            const bool member = match.capturedStart() > 0 && text[match.capturedStart() - 1] == QLatin1Char('.');
-            if (keywords.contains(word)) setFormat(match.capturedStart(), match.capturedLength(), format("#9333C4", "#C58AE5"));
-            else if (call) setFormat(match.capturedStart(), match.capturedLength(), format("#1F63D6", "#67AEF5"));
-            else if (word[0].isUpper() && !member)
-                setFormat(match.capturedStart(), match.capturedLength(), format("#946200", "#E2BE7A"));
-            else if (member) setFormat(match.capturedStart(), match.capturedLength(), format("#C23A4B", "#E07F88"));
-        }
-        for (auto numbers = number.globalMatch(text); numbers.hasNext();)
-        {
-            const auto match = numbers.next();
-            setFormat(match.capturedStart(), match.capturedLength(), format("#B45B0A", "#D9A066"));
-        }
-        for (auto strings = string.globalMatch(text); strings.hasNext();)
-        {
-            const auto match = strings.next();
-            setFormat(match.capturedStart(), match.capturedLength(), format("#3E8A2E", "#9BC57E"));
-        }
-        const auto comment = text.indexOf(QStringLiteral("//"));
-        if (comment >= 0) setFormat(comment, static_cast<int>(text.size() - comment), format("#8A8A85", "#6A6D73"));
-    }
-
-private:
-    bool dark_ = false;
-};
-
 BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     : QWidget(parent)
 {
@@ -1164,7 +1096,7 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     code_->setFont(MonoFont(12));
     code_->setToolTip(QStringLiteral("Click a block to see the lines it writes, or click a line to find its block. "
                                      "Edit the C# in the C# tab."));
-    highlighter_ = new BlockCodeHighlighter(code_->document());
+    highlighter_ = new CSharpCodeHighlighter(code_->document());
     footerLayout->addWidget(code_, 1);
     QObject::connect(code_, &QPlainTextEdit::cursorPositionChanged, this, [this]
     {
