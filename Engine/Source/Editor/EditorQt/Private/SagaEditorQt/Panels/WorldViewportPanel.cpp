@@ -117,7 +117,7 @@ public:
     {
         setFocusPolicy(Qt::StrongFocus);
         setMouseTracking(true);
-        setStatusTip(tr("WASD move | Q/E down/up | Shift boost | Right drag look | 1/2/3 tools | L world/local | F focus"));
+        setStatusTip(tr("WASD move | Q/E down/up | Shift boost | Right drag look | 1/2/3 tools | L axes | P pivot | Insert edit pivot | F focus"));
         flightTimer.setTimerType(Qt::PreciseTimer);
         flightTimer.setInterval(16);
         QObject::connect(&flightTimer, &QTimer::timeout, this, [this] { TickFlight(); });
@@ -280,7 +280,7 @@ public:
     void BindSelection(SelectionManager* value)
     {
         EndGizmoDrag(false);
-        cachedFrame.reset();
+        ResetPivot();
         DetachSelection(); selection = value;
         if (selection)
         {
@@ -291,6 +291,12 @@ public:
                 if (transformDrag && values != transformDrag->Selection() &&
                     !(values.empty() && transformDrag->Selection().size() == 1))
                     EndGizmoDrag(false);
+                if (!transformDrag)
+                {
+                    FinishPivotEdit();
+                    selectionPivot.localPoint.reset();
+                    if (selectionPivot.mode == SelectionPivotMode::Custom) selectionPivot.mode = SelectionPivotMode::Center;
+                }
                 host.SetHighlightedSelection(values);
                 RequestFrame();
             });
@@ -309,7 +315,7 @@ protected:
     void paintEvent(QPaintEvent*) override
     {
         // Coalesce mouse events. Only the last valid delta needs to reach the renderer.
-        if (transformDrag) host.PreviewTransforms(*transformDrag);
+        if (transformDrag && !previousTool) host.PreviewTransforms(*transformDrag);
         UpdateGizmoOverlay();
         (void)host.RequestFrame(camera);
     }
@@ -359,7 +365,7 @@ protected:
         if (transformDrag) { event->accept(); return; }
         layoutClick = event->button() == Qt::RightButton && event->buttons() == Qt::RightButton &&
                       !event->modifiers() && !transformDrag && flightMask == FlyDirection::None &&
-                      selection && selection->Count() >= 2;
+                      selection && !selection->IsEmpty();
         lastPosition = event->position(); pressPosition = lastPosition;
         input.buttons = Buttons(event->buttons()); input.modifiers = Modifiers(event->modifiers());
         setFocus();
@@ -467,6 +473,32 @@ protected:
     }
     void keyPressEvent(QKeyEvent* event) override
     {
+        const auto key = event->key();
+        if (key == Qt::Key_Escape && previousTool && !event->isAutoRepeat())
+        {
+            EndGizmoDrag(false);
+            FinishPivotEdit();
+            event->accept();
+            return;
+        }
+        if (!transformDrag && input.buttons == MouseButton::None && observedScene && selection &&
+            !selection->IsEmpty() && ((key == Qt::Key_Insert && !event->modifiers()) ||
+            (key == Qt::Key_P && (!event->modifiers() || event->modifiers() == Qt::ShiftModifier))))
+        {
+            if (!event->isAutoRepeat())
+            {
+                StopFlight();
+                if (key == Qt::Key_Insert) TogglePivotEdit();
+                else if (event->modifiers() == Qt::ShiftModifier) ResetPivot();
+                else
+                {
+                    const auto cursor = QCursor::pos();
+                    ShowPivotMenu(rect().contains(mapFromGlobal(cursor)) ? cursor : mapToGlobal(rect().center()));
+                }
+            }
+            event->accept();
+            return;
+        }
         if (event->key() == Qt::Key_L && !event->modifiers() &&
             input.buttons == MouseButton::None && !transformDrag && !controller.GetConfig().planar)
         {
@@ -503,7 +535,7 @@ protected:
         }
         if ((event->key() == Qt::Key_Menu ||
             (event->key() == Qt::Key_F10 && event->modifiers() == Qt::ShiftModifier)) &&
-            selection && selection->Count() >= 2 && !transformDrag && !event->isAutoRepeat() &&
+            selection && !selection->IsEmpty() && !transformDrag && !event->isAutoRepeat() &&
             input.buttons == MouseButton::None)
         {
             ShowLayoutMenu(mapToGlobal(rect().center()));
@@ -537,7 +569,7 @@ protected:
                   event->key() == Qt::Key_3 || event->key() == Qt::Key_R ||
                   (!CanFly() && (event->key() == Qt::Key_W || event->key() == Qt::Key_E))))
         {
-            const auto key = event->key();
+            FinishPivotEdit();
             gizmo.SetMode((key == Qt::Key_1 || key == Qt::Key_W) ? GizmoMode::Translate :
                           (key == Qt::Key_2 || key == Qt::Key_E) ? GizmoMode::Rotate : GizmoMode::Scale);
             hoveredHandle = GizmoHandle::None;
@@ -671,6 +703,7 @@ private:
             pendingPick.reset();
             ++layoutRevision;
             ClearGizmoDrag();
+            ResetPivot();
         }
         observedScene = nextScene;
         sceneSubscription = SceneDocument::InvalidChangeSubscription;
@@ -789,7 +822,7 @@ private:
         if (!observedScene || !selection || selection->IsEmpty()) return {};
         if (!cachedFrame)
             cachedFrame = TransformFrame(*observedScene,
-                ResolveSceneLayoutSelection(*observedScene, selection->GetAll()), localAxes);
+                ResolveSceneLayoutSelection(*observedScene, selection->GetAll()), localAxes, selectionPivot);
         return cachedFrame;
     }
 
@@ -824,6 +857,22 @@ private:
             TransformGizmo::ConfigFor(camera, frame->pivot, height),
             static_cast<float>(PhysicalWidth()), height,
             transformDrag ? gizmo.ActiveHandle() : hoveredHandle, frame->axes);
+        if (previousTool || selectionPivot.mode == SelectionPivotMode::Custom)
+        {
+            // Mark the pivot independently of the active tool and scene geometry.
+            const auto at = WorldToScreen(camera, frame->pivot, static_cast<float>(PhysicalWidth()), height);
+            if (at)
+            {
+                const auto x = (*at)[0], y = (*at)[1];
+                const float r = static_cast<float>(devicePixelRatioF()) * 6.f;
+                const auto color = previousTool ? 0xff42c4ffu : 0xfff0f0f0u;
+                for (const float side : {-r, r})
+                {
+                    lines.push_back({{x, y - r}, {x + side, y}, color, 2.f});
+                    lines.push_back({{x, y + r}, {x + side, y}, color, 2.f});
+                }
+            }
+        }
         if (transformDrag && gizmo.GetMode() == GizmoMode::Translate)
         {
             // A narrow dark outline keeps the handles legible over bright geometry.
@@ -857,7 +906,7 @@ private:
                 TransformGizmo::ConfigFor(camera, frame->pivot, static_cast<float>(PhysicalHeight()))))
             return;
         // Only allocate drag state after the user grabs a handle.
-        auto captured = SceneTransformSelection::Capture(*observedScene, selection->GetAll(), localAxes);
+        auto captured = SceneTransformSelection::Capture(*observedScene, selection->GetAll(), localAxes, selectionPivot);
         if (!captured) { gizmo.EndDrag(); return; }
         transformDrag = std::move(captured);
         RequestFrame();
@@ -870,6 +919,7 @@ private:
         const auto ray = transformDrag->Frame().ToLocal(RayAt(position));
         const auto delta = gizmo.UpdateDrag(ray, snap);
         if (!delta || position == pressPosition) transformDrag->ResetPreview();
+        else if (previousTool) transformDrag->PreviewPivot(*delta);
         else if (!transformDrag->Preview(*delta))
             QToolTip::showText(mapToGlobal(position.toPoint()),
                 tr("Cannot apply this transform to the whole selection. Try local axes or uniform scale."), this);
@@ -893,15 +943,145 @@ private:
         ClearGizmoDrag();
         auto* scene = observedScene;
         const auto& ids = drag.Selection();
-        bool changed = false;
+        if (previousTool)
+        {
+            if (keep && scene && selection && selection->GetAll() == ids &&
+                drag.Pivot() != drag.Frame().pivot)
+                PlacePivot(drag.Pivot(), mapToGlobal(lastPosition.toPoint()));
+            RequestFrame();
+            return;
+        }
         if (keep && scene && journal && selection && !drag.Edits().empty() &&
             (selection->GetAll() == ids || (ids.size() == 1 && selection->IsEmpty())))
         {
-            changed = SceneDocumentTransaction(*scene, *journal).SetTransforms(drag.Edits());
-            if (changed && observedScene == scene && selection && selection->IsEmpty())
-                selection->SetSelection(ids);
+            // The hierarchy can temporarily clear and restore selection while publishing.
+            const auto savedPivot = selectionPivot;
+            auto* selectionOwner = selection;
+            if (SceneDocumentTransaction(*scene, *journal).SetTransforms(drag.Edits()) &&
+                observedScene == scene && selection == selectionOwner)
+            {
+                if (selection->IsEmpty()) selection->SetSelection(ids);
+                if (observedScene == scene && selection == selectionOwner && selection->GetAll() == ids)
+                {
+                    selectionPivot = savedPivot;
+                    PivotChanged();
+                }
+            }
         }
         RequestFrame();
+    }
+
+    void PivotChanged()
+    {
+        cachedFrame.reset();
+        hoveredHandle = GizmoHandle::None;
+        RequestFrame();
+    }
+
+    void FinishPivotEdit()
+    {
+        if (!previousTool) return;
+        gizmo.SetMode(*previousTool);
+        previousTool.reset();
+        PivotChanged();
+    }
+
+    void ResetPivot()
+    {
+        FinishPivotEdit();
+        selectionPivot = {};
+        PivotChanged();
+    }
+
+    void TogglePivotEdit()
+    {
+        if (previousTool) { FinishPivotEdit(); return; }
+        if (!journal || !GizmoFrame()) return;
+        previousTool = gizmo.GetMode();
+        gizmo.SetMode(GizmoMode::Translate);
+        PivotChanged();
+        QToolTip::showText(mapToGlobal(rect().center()),
+            tr("Drag the arrows to move the pivot. Ctrl snaps. Insert finishes."), this);
+    }
+
+    void PlacePivot(SagaEngine::Math::Vec3 point, const QPoint& at)
+    {
+        const auto layout = ResolveSceneLayoutSelection(*observedScene, selection->GetAll());
+        if (!selectionPivot.SetWorldPoint(*observedScene, layout, point))
+        {
+            QToolTip::showText(at, tr("The active object's transform cannot anchor this pivot."), this);
+            return;
+        }
+        PivotChanged();
+    }
+
+    void PopulatePivotMenu(QMenu* menu, const QPoint& at)
+    {
+        menu->setObjectName(QStringLiteral("saga.selection.pivot"));
+        const auto ids = std::make_shared<const std::vector<SelectableId>>(selection->GetAll());
+        const auto add = [&](const QString& title, auto apply)
+        {
+            auto* action = menu->addAction(title);
+            QObject::connect(action, &QAction::triggered, this,
+                [this, apply, ids, at, revision = layoutRevision]
+                {
+                    if (shuttingDown || transformDrag || !selection || !observedScene ||
+                        revision != layoutRevision || *ids != selection->GetAll())
+                    {
+                        QToolTip::showText(at, tr("The scene or selection changed. Open the menu again."), this);
+                        return;
+                    }
+                    apply();
+                });
+            return action;
+        };
+        const auto modeAction = [&](SelectionPivotMode choice, const QString& title)
+        {
+            auto* action = add(title, [this, choice]
+            {
+                FinishPivotEdit();
+                selectionPivot.mode = choice;
+                PivotChanged();
+            });
+            action->setCheckable(true);
+            action->setChecked(selectionPivot.mode == choice);
+            return action;
+        };
+        menu->addSection(tr("Transform pivot"));
+        modeAction(SelectionPivotMode::Center, tr("Selection center"));
+        modeAction(SelectionPivotMode::Active, tr("Active object"));
+        modeAction(SelectionPivotMode::Individual, tr("Individual origins"));
+        modeAction(SelectionPivotMode::Custom, tr("Custom pivot"))->setEnabled(selectionPivot.localPoint.has_value());
+        menu->addSeparator();
+        add(previousTool ? tr("Finish editing pivot\tInsert") : tr("Edit pivot with arrows\tInsert"),
+            [this] { TogglePivotEdit(); })->setEnabled(journal != nullptr);
+        add(tr("Set pivot on surface here"), [this, at]
+        {
+            const auto pos = mapFromGlobal(at);
+            const auto ratio = devicePixelRatioF();
+            if (rect().contains(pos) && host.Status().backendReady &&
+                host.LoadedSceneId() == observedScene->SceneId())
+            {
+                if (const auto hit = host.PickSurface(static_cast<float>(pos.x() * ratio),
+                                                     static_cast<float>(pos.y() * ratio), camera))
+                {
+                    FinishPivotEdit();
+                    PlacePivot(hit->position, at);
+                    return;
+                }
+            }
+            QToolTip::showText(at, tr("Point at a visible mesh and open the pivot menu again."), this);
+        });
+        add(tr("Reset pivot\tShift+P"), [this] { ResetPivot(); });
+    }
+
+    void ShowPivotMenu(const QPoint& at)
+    {
+        if (!GizmoFrame()) return;
+        auto* menu = new QMenu(this);
+        QObject::connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+        PopulatePivotMenu(menu, at);
+        menu->popup(at);
     }
 
     void ShowLayoutMenu(const QPoint& at)
@@ -910,7 +1090,7 @@ private:
         const auto layout = ResolveSceneLayoutSelection(*observedScene, selection->GetAll());
         if (layout.roots.size() < 2)
         {
-            QToolTip::showText(at, tr("Select at least two independent objects with transforms."), this);
+            ShowPivotMenu(at);
             return;
         }
         const auto name = QString::fromStdString(layout.roots.front()->name).left(60)
@@ -928,6 +1108,8 @@ private:
                 }
                 ApplyLayout(axis, operation, at);
             });
+        menu->addSeparator();
+        PopulatePivotMenu(menu->addMenu(tr("Pivot")), at);
         menu->popup(at);
     }
 
@@ -1027,6 +1209,8 @@ private:
     QElapsedTimer flightClock;
     FlyDirection flightMask = FlyDirection::None;
     bool localAxes = false;
+    SelectionPivot selectionPivot;
+    std::optional<GizmoMode> previousTool;
     std::optional<SelectionFrame> cachedFrame;
     QTimer resizeTimer;
     QTimer contentBuildTimer;

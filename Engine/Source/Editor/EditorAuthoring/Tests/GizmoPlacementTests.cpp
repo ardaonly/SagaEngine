@@ -334,6 +334,174 @@ TEST_F(SceneLayoutTests, DragPreviewIsAbsoluteAndOneUndoRestoresTheWholeGroup)
     ExpectX(document, 100, 103, 112);
 }
 
+TEST_F(SceneLayoutTests, ActivePivotUsesTheFirstPickEvenWhenItsParentIsSelected)
+{
+    using namespace SagaEditor;
+    ASSERT_TRUE(transaction.SetParent("c", std::string("a")));
+    const SelectableId ids[]{roots[2].id, roots[0].id, roots[1].id};
+    SelectionPivot pivot;
+    pivot.mode = SelectionPivotMode::Active;
+    auto drag = SceneTransformSelection::Capture(document, ids, false, pivot);
+    ASSERT_TRUE(drag);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 12.f);
+    SceneTransformReadModel delta;
+    delta.rotation = {0, 0, 1, 0};
+    ASSERT_TRUE(drag->Preview(delta));
+    ASSERT_EQ(drag->Edits().size(), 2u);
+    ASSERT_TRUE(transaction.SetTransforms(drag->Edits()));
+    ExpectX(document, 24, 21, 12);
+    EXPECT_FLOAT_EQ(SceneEntityWorldTransform(document, "c").position.x, 12.f);
+    journal.Undo();
+    ExpectX(document, 0, 3, 12);
+}
+
+TEST_F(SceneLayoutTests, IndividualOriginsKeepEachRootInPlaceAndMoveItsChildren)
+{
+    using namespace SagaEditor;
+    ASSERT_TRUE(transaction.SetParent("c", std::string("b")));
+    const SelectableId ids[]{roots[0].id, roots[1].id};
+    SelectionPivot pivot;
+    pivot.mode = SelectionPivotMode::Individual;
+    auto drag = SceneTransformSelection::Capture(document, ids, false, pivot);
+    ASSERT_TRUE(drag);
+    EditorRenderEntitySnapshot child;
+    child.sceneEntityId = "c";
+    child.worldTransform = SceneEntityWorldTransform(document, "c");
+    SceneTransformReadModel delta;
+    delta.scale[0] = 2;
+    ASSERT_TRUE(drag->Preview(delta));
+    const auto preview = drag->PreviewWorld(child);
+    EXPECT_FLOAT_EQ(preview.position.x, 3.f + 2.f * (child.worldTransform.position.x - 3.f));
+    ASSERT_TRUE(transaction.SetTransforms(drag->Edits()));
+    EXPECT_FLOAT_EQ(SceneEntityWorldTransform(document, "a").position.x, 0.f);
+    EXPECT_FLOAT_EQ(SceneEntityWorldTransform(document, "b").position.x, 3.f);
+    EXPECT_EQ(SceneEntityWorldTransform(document, "c"), preview);
+    journal.Undo();
+    EXPECT_EQ(SceneEntityWorldTransform(document, "c"), child.worldTransform);
+    delta = {};
+    delta.rotation = {0, 0, 1, 0};
+    ASSERT_TRUE(drag->Preview(delta));
+    EXPECT_FLOAT_EQ(drag->PreviewWorld(child).position.x, 6.f - child.worldTransform.position.x);
+    delta = {};
+    delta.position[0] = 4;
+    ASSERT_TRUE(drag->Preview(delta));
+    EXPECT_FLOAT_EQ(drag->PreviewWorld(child).position.x, child.worldTransform.position.x + 4.f);
+}
+
+TEST_F(SceneLayoutTests, PivotEditRespectsLocalAxesAndTheScenePlane)
+{
+    using namespace SagaEditor;
+    const SelectableId ids[]{roots[1].id};
+    auto local = *document.FindEntity("b")->transform;
+    local.rotation = {0, 0, 1, 0};
+    ASSERT_TRUE(transaction.SetTransform("b", local));
+    auto drag = SceneTransformSelection::Capture(document, ids, true);
+    ASSERT_TRUE(drag);
+    SceneTransformReadModel delta;
+    delta.position[0] = 2;
+    drag->PreviewPivot(delta);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 1.f);
+    EXPECT_TRUE(drag->Edits().empty());
+
+    ASSERT_TRUE(transaction.SetDimension(SceneDimension::TwoD));
+    SelectionPivot pivot;
+    ASSERT_TRUE(pivot.SetWorldPoint(document, ResolveSceneLayoutSelection(document, ids), {4, 5, 7}));
+    drag = SceneTransformSelection::Capture(document, ids, true, pivot);
+    ASSERT_TRUE(drag);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 4.f);
+    EXPECT_FLOAT_EQ(drag->Pivot().y, 5.f);
+    EXPECT_FLOAT_EQ(drag->Pivot().z, 0.f);
+    delta = {};
+    delta.position[2] = 1;
+    drag->PreviewPivot(delta);
+    EXPECT_FLOAT_EQ(drag->Pivot().z, 0.f);
+    EXPECT_TRUE(drag->Edits().empty());
+}
+
+TEST_F(SceneLayoutTests, SnappedPivotDragLeavesTheSceneAndHistoryUntouched)
+{
+    using namespace SagaEditor;
+    const SelectableId ids[]{roots[0].id};
+    auto drag = SceneTransformSelection::Capture(document, ids, false);
+    ASSERT_TRUE(drag);
+    ViewportCamera camera;
+    camera.pivot = {0, 1, 0};
+    camera.orbitRadius = 10.f;
+    camera.pitchRadians = -0.25;
+    TransformGizmo gizmo;
+    const auto config = TransformGizmo::ConfigFor(camera, {}, 600.f);
+    const float grab = config.axisLength * .7f;
+    const auto start = WorldToScreen(camera, {grab, 0, 0}, 800, 600);
+    const auto end = WorldToScreen(camera, {grab + 1.f, 0, 0}, 800, 600);
+    ASSERT_TRUE(start && end);
+    const auto ray = [&](const auto& p)
+    {
+        return drag->Frame().ToLocal(ScreenToWorldRay(camera, p[0], p[1], 800, 600));
+    };
+    ASSERT_TRUE(gizmo.BeginDrag(ray(*start), {}, {}, config));
+    TransformGizmoSnap snap;
+    snap.enabled = true;
+    const auto delta = gizmo.UpdateDrag(ray(*end), snap);
+    ASSERT_TRUE(delta);
+    drag->PreviewPivot(*delta);
+    EXPECT_GT(drag->Pivot().x, 0.f);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, static_cast<float>(delta->position[0]));
+    EXPECT_TRUE(drag->Edits().empty());
+    drag->ResetPreview();
+    gizmo.EndDrag();
+    EXPECT_EQ(drag->Pivot(), Vec3::Zero());
+    ExpectX(document, 0, 3, 12);
+    EXPECT_FALSE(document.Snapshot().dirty);
+    EXPECT_FALSE(document.CanUndo());
+    EXPECT_FALSE(journal.CanUndo());
+}
+
+TEST_F(SceneLayoutTests, CustomPivotFollowsThePrimaryThroughMoveUndoAndRotation)
+{
+    using namespace SagaEditor;
+    const SelectableId ids[]{roots[1].id, roots[0].id};
+    SelectionPivot pivot;
+    const auto layout = ResolveSceneLayoutSelection(document, ids);
+    ASSERT_TRUE(pivot.SetWorldPoint(document, layout, {4, 0, 0}));
+    EXPECT_FALSE(pivot.SetWorldPoint(document, layout, {std::numeric_limits<float>::infinity(), 0, 0}));
+    ASSERT_TRUE(pivot.localPoint);
+    EXPECT_FLOAT_EQ(pivot.localPoint->x, 1.f);
+    const auto capture = [&] { return SceneTransformSelection::Capture(document, ids, false, pivot); };
+    auto drag = capture();
+    ASSERT_TRUE(drag);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 4.f);
+    SceneTransformReadModel delta;
+    delta.position[0] = 2;
+    drag->PreviewPivot(delta);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 6.f);
+    EXPECT_TRUE(drag->Edits().empty());
+    drag->ResetPreview();
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 4.f);
+    EXPECT_FALSE(document.Snapshot().dirty);
+    EXPECT_FALSE(journal.CanUndo());
+    ASSERT_TRUE(drag->Preview(delta));
+    ASSERT_TRUE(transaction.SetTransforms(drag->Edits()));
+    ExpectX(document, 2, 5, 12);
+    drag = capture();
+    ASSERT_TRUE(drag);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 6.f);
+    journal.Undo();
+    drag = capture();
+    ASSERT_TRUE(drag);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 4.f);
+    delta = {};
+    delta.rotation = {0, 0, 1, 0};
+    ASSERT_TRUE(drag->Preview(delta));
+    ASSERT_TRUE(transaction.SetTransforms(drag->Edits()));
+    ExpectX(document, 8, 5, 12);
+    drag = capture();
+    ASSERT_TRUE(drag);
+    EXPECT_FLOAT_EQ(drag->Pivot().x, 4.f);
+    journal.Undo();
+    ExpectX(document, 0, 3, 12);
+    EXPECT_FALSE(journal.CanUndo());
+}
+
 TEST_F(SceneLayoutTests, GroupRotationAndScaleUseTheMeanOfRootOrigins)
 {
     using namespace SagaEditor;
@@ -412,8 +580,10 @@ TEST_F(SceneLayoutTests, LocalAxisFollowsPrimaryAndUnrepresentableScaleClearsPre
     delta.scale[0] = 2;
     EXPECT_FALSE(drag->Preview(delta));
     EXPECT_TRUE(drag->Edits().empty());
-    const SagaEngine::Math::AffineTransform original = Transform::FromPosition({2, 4, 6});
-    EXPECT_EQ(drag->PreviewWorld(original), original);
+    EditorRenderEntitySnapshot original;
+    original.sceneEntityId = "a";
+    original.worldTransform = Transform::FromPosition({2, 4, 6});
+    EXPECT_EQ(drag->PreviewWorld(original), original.worldTransform);
     delta = {};
     delta.position[1] = 3;
     ASSERT_TRUE(drag->Preview(delta));
@@ -536,7 +706,7 @@ TEST_F(SceneLayoutTests, DISABLED_ProfileLargeTransformSelection)
             delta.position[1] = step;
             if (!drag->Preview(delta)) { ok = false; return; }
             for (const auto i : indices)
-                checksum += drag->PreviewWorld(meshes[i].worldTransform).position.y;
+                checksum += drag->PreviewWorld(meshes[i]).position.y;
         }
     });
     ASSERT_TRUE(ok);

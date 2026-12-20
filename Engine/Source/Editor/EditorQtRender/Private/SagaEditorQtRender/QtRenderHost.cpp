@@ -385,7 +385,7 @@ std::size_t QtRenderHost::PreviewTransforms(const SceneTransformSelection& drag)
     }
     // Absolute from the immutable bind pose. Drawing and picking share this value.
     for (const auto i : impl_->previewIndices)
-        impl_->entities[i].world = drag.PreviewWorld(impl_->snapshot.entities[i].worldTransform);
+        impl_->entities[i].world = drag.PreviewWorld(impl_->snapshot.entities[i]);
     return impl_->previewIndices.size();
 }
 

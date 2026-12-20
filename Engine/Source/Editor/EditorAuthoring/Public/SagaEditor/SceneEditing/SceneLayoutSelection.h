@@ -15,6 +15,7 @@ struct SceneLayoutSelection
 {
     std::vector<const SceneEntityReadModel*> roots;
     std::unordered_map<std::string_view, std::size_t> rootByEntity;
+    const SceneEntityReadModel* primary = nullptr;
 };
 
 [[nodiscard]] inline SceneLayoutSelection ResolveSceneLayoutSelection(
@@ -80,6 +81,7 @@ struct SceneLayoutSelection
     }
 
     SceneLayoutSelection result;
+    result.primary = selected.at(selection.front());
     result.roots.reserve(selection.size());
     result.rootByEntity.reserve(selection.size());
     for (const auto id : selection)

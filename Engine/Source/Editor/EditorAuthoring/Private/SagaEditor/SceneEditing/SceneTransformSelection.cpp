@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 
+#include <array>
 #include <cmath>
 #include <utility>
 
@@ -17,8 +18,23 @@ ViewportRay SelectionFrame::ToLocal(const ViewportRay& world) const noexcept
     return {inverse.Rotate(world.origin - pivot), inverse.Rotate(world.direction)};
 }
 
+bool SelectionPivot::SetWorldPoint(const SceneDocument& scene,
+    const SceneLayoutSelection& layout, Vec3 point)
+{
+    if (!layout.primary || !point.IsFinite()) return false;
+    const auto primary = SceneEntityWorldTransform(scene, layout.primary->entityId);
+    const auto inverse = primary.TryInverse();
+    if (!inverse) return false;
+    if (scene.Dimension() == SceneDimension::TwoD) point.z = primary.position.z;
+    const auto anchor = inverse->TransformPoint(point);
+    if (!anchor.IsFinite()) return false;
+    localPoint = anchor;
+    mode = SelectionPivotMode::Custom;
+    return true;
+}
+
 std::optional<SelectionFrame> TransformFrame(const SceneDocument& scene,
-    const SceneLayoutSelection& layout, bool local)
+    const SceneLayoutSelection& layout, bool local, const SelectionPivot& pivot)
 {
     if (layout.roots.empty()) return {};
     SelectionFrame result;
@@ -39,17 +55,32 @@ std::optional<SelectionFrame> TransformFrame(const SceneDocument& scene,
     const double count = static_cast<double>(layout.roots.size());
     result.pivot = {static_cast<float>(x / count), static_cast<float>(y / count),
                     static_cast<float>(z / count)};
+    if (pivot.mode == SelectionPivotMode::Active || pivot.mode == SelectionPivotMode::Custom)
+    {
+        if (!layout.primary) return {};
+        const auto active = SceneEntityWorldTransform(scene, layout.primary->entityId);
+        result.pivot = active.position;
+        if (pivot.mode == SelectionPivotMode::Custom)
+        {
+            if (!pivot.localPoint) return {};
+            result.pivot = active.TransformPoint(*pivot.localPoint);
+            if (scene.Dimension() == SceneDimension::TwoD) result.pivot.z = active.position.z;
+        }
+    }
+    if (!result.pivot.IsFinite()) return {};
     return result;
 }
 
 std::optional<SceneTransformSelection> SceneTransformSelection::Capture(
-    const SceneDocument& scene, std::span<const SelectableId> ids, bool local)
+    const SceneDocument& scene, std::span<const SelectableId> ids, bool local,
+    const SelectionPivot& pivot)
 {
     const auto layout = ResolveSceneLayoutSelection(scene, ids);
-    const auto frame = TransformFrame(scene, layout, local);
+    const auto frame = TransformFrame(scene, layout, local, pivot);
     if (!frame) return {};
     SceneTransformSelection drag;
     drag.frame_ = *frame;
+    drag.individual_ = pivot.mode == SelectionPivotMode::Individual;
     drag.planar_ = scene.Dimension() == SceneDimension::TwoD;
     drag.ids_.assign(ids.begin(), ids.end());
     drag.sceneId_ = scene.SceneId();
@@ -66,7 +97,8 @@ std::optional<SceneTransformSelection> SceneTransformSelection::Capture(
             SceneEntityWorldTransform(scene, entity->entityId), *inverse});
     }
     drag.affected_.reserve(layout.rootByEntity.size());
-    for (const auto& entry : layout.rootByEntity) drag.affected_.emplace(entry.first);
+    for (const auto& [id, owner] : layout.rootByEntity)
+        drag.affected_.emplace(std::string(id), owner);
     return drag;
 }
 
@@ -83,18 +115,29 @@ void SceneTransformSelection::ResetPreview() noexcept
     linear_ = {};
 }
 
+namespace
+{
+Vec3 ToVector(const std::array<double, 3>& v) noexcept
+{
+    return {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
+}
+}
+
+void SceneTransformSelection::PreviewPivot(const SceneTransformReadModel& delta) noexcept
+{
+    ResetPreview();
+    const auto offset = frame_.axes.Rotate(ToVector(delta.position));
+    if (offset.IsFinite() && (!planar_ || offset.z == 0.f)) offset_ = offset;
+}
+
 bool SceneTransformSelection::Preview(const SceneTransformReadModel& delta)
 {
     ResetPreview();
-    const auto vec = [](const auto& v)
-    {
-        return Vec3{static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2])};
-    };
     const auto& q = delta.rotation;
     const Quat turn{static_cast<float>(q[0]), static_cast<float>(q[1]),
                     static_cast<float>(q[2]), static_cast<float>(q[3])};
-    const Vec3 shift = frame_.axes.Rotate(vec(delta.position));
-    auto scale = vec(delta.scale);
+    const Vec3 shift = frame_.axes.Rotate(ToVector(delta.position));
+    auto scale = ToVector(delta.scale);
     if (!shift.IsFinite() || !scale.IsFinite() || !(std::abs(turn.NormSq() - 1.f) <= 1.e-4f))
         return false;
     if (planar_)
@@ -119,7 +162,7 @@ bool SceneTransformSelection::Preview(const SceneTransformReadModel& delta)
     {
         const auto& root = roots_[i];
         auto next = root.local;
-        const Vec3 arm = root.world.position - frame_.pivot;
+        const Vec3 arm = individual_ ? Vec3::Zero() : root.world.position - frame_.pivot;
         const Vec3 motion = shift + (linear.TransformVector(arm) - arm);
         const Vec3 localMotion = root.inverseParent.TransformVector(motion);
         if (!localMotion.IsFinite()) return false;
@@ -150,10 +193,18 @@ bool SceneTransformSelection::Preview(const SceneTransformReadModel& delta)
     return true;
 }
 
-AffineTransform SceneTransformSelection::PreviewWorld(const AffineTransform& original) const noexcept
+AffineTransform SceneTransformSelection::PreviewWorld(const EditorRenderEntitySnapshot& entity) const noexcept
 {
+    const auto& original = entity.worldTransform;
     if (!previewValid_) return original;
-    const auto relative = original.position - frame_.pivot;
+    Vec3 pivot = frame_.pivot;
+    if (individual_)
+    {
+        const auto owner = affected_.find(entity.sceneEntityId);
+        if (owner == affected_.end()) return original;
+        pivot = roots_[owner->second].world.position;
+    }
+    const auto relative = original.position - pivot;
     auto world = linear_.CombineWith(original);
     world.position = original.position + (linear_.TransformVector(relative) - relative) + offset_;
     return world;
@@ -163,6 +214,6 @@ void SceneTransformSelection::ApplyPreview(EditorRenderSceneSnapshot& snapshot) 
 {
     if (!previewValid_) return;
     for (auto& entity : snapshot.entities)
-        if (Affects(entity.sceneEntityId)) entity.worldTransform = PreviewWorld(entity.worldTransform);
+        if (Affects(entity.sceneEntityId)) entity.worldTransform = PreviewWorld(entity);
 }
 } // namespace SagaEditor
