@@ -372,4 +372,57 @@ PackageInspectionResult ManagedPackageWorkflowToolAdapter::InspectCanonical(
         "--runtime-bridge", toolchain_.runtimeBridge.string(), "--out",
         output.string()}, output, context, "editor.packages.inspection-failed");
 }
+
+PackageCandidateResolution ManagedPackageWorkflowToolAdapter::RelockForEngine(
+    const PackageWorkflowCapture& capture,
+    const std::filesystem::path& stagingRoot,
+    const PackageToolOperationContext& context) const
+{
+    if (context.progress) context.progress("Checking the package lock");
+    std::error_code error;
+    std::filesystem::create_directories(stagingRoot, error);
+    if (error) return CandidateFailure("editor.packages.relock-output-failed",
+        SagaEngine::Core::ErrorText(error));
+    const auto verifyReport = stagingRoot / "lock-verify.json";
+    // lock-verify exits with a failure when it finds problems; the report
+    // says which, so the exit code alone decides nothing here.
+    const auto process = ManagedToolRuntime(toolchain_.managedRuntime).Run(
+        ManagedToolId::Packager, {"lock-verify", "--project",
+            capture.manifestPath.string(), "--engine-root",
+            toolchain_.engineRoot.string(), "--lock", capture.lockPath.string(),
+            "--runtime-bridge", toolchain_.runtimeBridge.string(), "--out",
+            verifyReport.string()},
+        ProcessRequest(context, toolchain_.timeout));
+    Json report;
+    if (!process.preflightDiagnostics.empty() ||
+        (process.process.classification != ToolProcessExitClassification::Succeeded &&
+         process.process.classification != ToolProcessExitClassification::Failed) ||
+        !ReadJson(verifyReport, report))
+        return CandidateFailure("editor.packages.lock-verify-failed",
+            ProcessFailure(process));
+    if (report.value("status", std::string{}) == "Passed")
+        return CandidateFailure("editor.packages.lock-current",
+            "The package lock already matches this engine.");
+    // Only a change that leaves the dependencies alone is repaired: the files
+    // the lock pins moved or changed hash with the engine, or the project
+    // file changed elsewhere (a new scene). A stale or broken dependency
+    // intent stays the user's decision in the Packages panel.
+    static constexpr std::string_view kEngineSide[] = {
+        "Package.Lock.ArtifactHashMismatch", "Package.Lock.GraphMismatch",
+        "Package.Lock.SchemaOrEngineMismatch", "Package.Lock.ProjectChanged"};
+    bool any = false;
+    for (const auto& item : report.value("diagnostics", Json::array()))
+    {
+        if (item.value("severity", std::string{"Error"}) != "Error") continue;
+        const auto code = item.value("code", std::string{});
+        if (std::find(std::begin(kEngineSide), std::end(kEngineSide), code) ==
+            std::end(kEngineSide))
+            return CandidateFailure("editor.packages.relock-not-engine-change",
+                item.value("message", code));
+        any = true;
+    }
+    if (!any) return CandidateFailure("editor.packages.lock-verify-failed",
+        "The package lock check failed without saying why.");
+    return ResolveCandidate(capture, capture.manifestPath, stagingRoot, context);
+}
 }

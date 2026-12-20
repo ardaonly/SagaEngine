@@ -140,6 +140,20 @@ TEST(ProjectReadinessSessionTests, AppliesRequiredBlockingPrecedence)
     EXPECT_EQ(session.State(), ProjectReadinessState::ConformanceFailed);
 }
 
+TEST(ProjectReadinessSessionTests, UnsavedEditsAloneLeavePlayAvailable)
+{
+    ProjectReadinessSession session;
+    session.SetDirty(true);
+    EXPECT_EQ(session.State(), ProjectReadinessState::Dirty);
+    EXPECT_TRUE(session.CanPlayOrBuild());
+    EXPECT_FALSE(session.PackagePaletteAvailable());
+    session.SetToolingOutOfDate(true);
+    EXPECT_FALSE(session.CanPlayOrBuild());
+    session.SetToolingOutOfDate(false);
+    session.SetMutating(true);
+    EXPECT_FALSE(session.CanPlayOrBuild());
+}
+
 TEST(PackageTransactionReviewTests, NormalizesSemanticLists)
 {
     PackageTransactionReview review;

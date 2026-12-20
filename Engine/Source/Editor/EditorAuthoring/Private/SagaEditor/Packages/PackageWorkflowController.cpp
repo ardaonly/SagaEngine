@@ -9,6 +9,7 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace SagaEditor
 {
@@ -118,20 +119,12 @@ PackageWorkflowResult PackageWorkflowController::OpenOrRefresh()
         return result;
     }
     auto [capture, captured] = Capture();
-    if (captured.status == PackageWorkflowStatus::Rejected)
-    {
-        catalog_.Invalidate();
-        projection_.PackageGenerationChanged({}, {});
-        auto refreshed = RefreshDerived(capture);
-        PackageWorkflowResult result;
-        result.status = refreshed.passed ? PackageWorkflowStatus::Applied
-                                         : PackageWorkflowStatus::ToolingOutOfDate;
-        result.code = refreshed.code;
-        result.message = refreshed.message;
-        Finish(result);
-        return result;
-    }
     auto refreshed = RefreshDerived(capture);
+    // A project made with an earlier engine build pins that build's package
+    // files. Opening it relocks the same dependencies for this engine instead
+    // of leaving Play unavailable until someone runs the packager by hand.
+    if (!refreshed.passed && !cancellation_->load() && RelockForEngine(capture))
+        refreshed = RefreshDerived(Capture().first);
     PackageWorkflowResult result;
     result.status = refreshed.passed ? PackageWorkflowStatus::Applied
                                      : PackageWorkflowStatus::ToolingOutOfDate;
@@ -324,6 +317,49 @@ PackageWorkflowResult PackageWorkflowController::RetryRefresh()
     }
     Finish(result);
     return result;
+}
+
+bool PackageWorkflowController::RelockForEngine(
+    const PackageWorkflowCapture& capture)
+{
+    if (capture.projectRoot.empty() || capture.manifestPath.empty() ||
+        capture.lockPath.empty())
+        return false;
+    auto [lease, acquired] = ProjectMutationLease::Acquire(
+        capture.projectRoot, "package-relock");
+    if (!acquired.succeeded) return false;
+    const std::string operationId = "package-relock-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto stagingRoot = lease.ProjectRoot() /
+        ".saga/local/transactions/package" / operationId;
+    SetState(PackageWorkflowControllerState::Resolving,
+        "Updating the package lock for this engine");
+    const auto resolution = adapter_->RelockForEngine(capture, stagingRoot,
+        {cancellation_, [this](std::string_view progress)
+        { SetState(PackageWorkflowControllerState::Resolving,
+            std::string(progress)); }});
+    bool published = false;
+    // The intent must still be the one that was checked, and nobody may have
+    // rewritten the lock meanwhile.
+    const auto current = Capture().first;
+    if (resolution.passed && !resolution.candidateLockBytes.empty() &&
+        current.manifestBytes == capture.manifestBytes &&
+        current.lockBytes == capture.lockBytes &&
+        resolution.candidateLockBytes != capture.lockBytes)
+    {
+        ProjectMutationTransaction transaction(lease, operationId,
+            "package-relock-v1");
+        auto mutation = transaction.Stage({{std::filesystem::relative(
+            capture.lockPath, lease.ProjectRoot()), resolution.candidateLockBytes}});
+        if (mutation.succeeded) mutation = transaction.MarkCommit();
+        if (mutation.succeeded) mutation = transaction.Publish();
+        published = mutation.succeeded;
+        if (!published && transaction.Journal().commitMarker)
+            readiness_.SetRecoveryRequired(true);
+    }
+    std::error_code ignored;
+    std::filesystem::remove_all(stagingRoot, ignored);
+    return published;
 }
 
 PackageRefreshResult PackageWorkflowController::RefreshDerived(

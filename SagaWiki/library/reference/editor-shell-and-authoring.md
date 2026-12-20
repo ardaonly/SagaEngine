@@ -228,6 +228,13 @@ rewrite `SagaPackage.lock`. The selected immutable package generation,
 RuntimeBridge, reference/API metadata, SagaScript generation, and content
 artifacts are byte-hash pinned and rechecked at publication handoffs.
 
+The Packages panel writes the lock again on its own only when the
+dependencies stay the same: the engine moved or rehashed what the lock pins
+(`Package.Lock.ArtifactHashMismatch`, `Package.Lock.GraphMismatch`,
+`Package.Lock.SchemaOrEngineMismatch`), or the project file changed elsewhere,
+such as a new scene (`Package.Lock.ProjectChanged`). A changed dependency
+(`Package.Lock.StaleIntent`) waits for the creator in the Packages panel.
+
 The separate SagaRuntime result is accepted only through the strict
 `RuntimeResultV1` contract. Process exit zero or mere result-file presence is
 insufficient: schema, play-session identity, canonical launch hash, status,

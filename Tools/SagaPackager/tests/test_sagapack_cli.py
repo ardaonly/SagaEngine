@@ -880,6 +880,26 @@ def test_lock_verify_rejects_stale_intent_and_corrupt_artifact_hash() -> None:
         assert "Package.Resolve.VersionMismatch" in stale_codes
 
 
+def test_lock_verify_names_a_project_change_that_keeps_its_dependencies() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = copy_starter(root)
+        output = root / "resolved"
+        assert run_resolve(project, REPO_ROOT, output).returncode == 0
+        lock_path = output / "SagaPackage.lock"
+
+        # Adding a scene changes the project file but not what it depends on.
+        manifest = load(project / "StarterArena.sagaproj")
+        manifest["scenes"].append(
+            {"id": "starter-arena.second", "kind": "scene", "path": "Scenes/Second.sagascene"})
+        write_json(project / "StarterArena.sagaproj", manifest)
+        changed = run_lock_verify(project, REPO_ROOT, lock_path, root / "changed.json")
+        assert changed.returncode == 1
+        codes = [item["code"] for item in load(root / "changed.json")["diagnostics"]]
+        assert "Package.Lock.ProjectChanged" in codes
+        assert "Package.Lock.StaleIntent" not in codes
+
+
 def test_lock_verify_rejects_mismatched_selected_generation() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1174,6 +1194,7 @@ def run_all() -> None:
             run_cli, load, REPO_ROOT, ARENA_ROOT, RUNTIME_BRIDGE_ASSEMBLY),
         test_package_resolution_is_offline_and_deterministic_across_roots,
         test_lock_verify_rejects_stale_intent_and_corrupt_artifact_hash,
+        test_lock_verify_names_a_project_change_that_keeps_its_dependencies,
         test_lock_verify_rejects_mismatched_selected_generation,
         test_runtime_bridge_mutation_before_generation_publish_preserves_current,
         test_resolution_rejects_missing_artifacts_modules_and_provenance_gaps,

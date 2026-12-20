@@ -57,6 +57,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QPlainTextEdit>
+#include <QTextCursor>
 #include <QPushButton>
 #include <QScreen>
 #include <QStackedWidget>
@@ -1747,3 +1748,48 @@ TEST(QtAuthoringPanelsTests, NewBehaviorRightAfterANewPartLandsOnThatPart)
     inspector.OnShutdown();
     hierarchy.OnShutdown();
 }
+TEST(QtAuthoringPanelsTests, TwoNewBehaviorsBothReachTheSavedScene)
+{
+    // New scripts were on disk while the saved scene ran none of them.
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    hierarchy.SetUndoRedoStack(&journal);
+    hierarchy.OnInit();
+    hierarchy.SetCardView(true);
+    SagaEditor::CodeBoxPanel codeBox;
+    codeBox.SetUndoRedoStack(&journal);
+    codeBox.SetDocumentWorkspace(&fixture.workspace);
+    codeBox.OnInit();
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.SetOpenScriptHandler([&](SagaEditor::CSharpSourceDocument& script) { codeBox.OpenScript(script); });
+    inspector.OnInit();
+    const auto items = SagaEditor::SagaKitItems();
+    const auto cube = std::find_if(items.begin(), items.end(), [](const auto& item) { return item.key == "saga/object.cube"; });
+    const auto placed = SagaEditor::PlaceKitItem(fixture.workspace, journal, *cube, std::nullopt);
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", *placed.entityId));
+    QApplication::processEvents();
+    EXPECT_EQ(inspector.AddBehavior("test"), "");
+    QApplication::processEvents();
+    auto* editor = codeBox.Widget()->findChild<QPlainTextEdit*>();
+    ASSERT_NE(editor, nullptr);
+    editor->moveCursor(QTextCursor::End);
+    editor->insertPlainText("// typed\n");
+    QApplication::processEvents();
+    EXPECT_TRUE(fixture.workspace.SaveAll());
+    auto readScene = [&]{ std::ifstream f(fixture.root / "Scene.sagascene"); return std::string{std::istreambuf_iterator<char>(f), {}}; };
+    EXPECT_NE(readScene().find("behavior://project/test"), std::string::npos) << readScene();
+    EXPECT_EQ(inspector.AddBehavior("yes"), "");
+    QApplication::processEvents();
+    EXPECT_TRUE(fixture.workspace.SaveAll());
+    EXPECT_NE(readScene().find("behavior://project/yes"), std::string::npos) << readScene();
+    inspector.OnShutdown(); codeBox.OnShutdown(); hierarchy.OnShutdown();
+}
+

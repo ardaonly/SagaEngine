@@ -125,9 +125,20 @@ public:
     }
     PackageInspectionResult InspectCanonical(const PackageWorkflowCapture&,
         const PackageToolOperationContext&) const override { return {}; }
+    PackageCandidateResolution RelockForEngine(const PackageWorkflowCapture&,
+        const fs::path& stagingRoot,
+        const PackageToolOperationContext&) const override
+    {
+        ++relockCalls;
+        relockStagingRoot = stagingRoot;
+        return relockResult;
+    }
 
     mutable int resolveCalls = 0;
     mutable int refreshCalls = 0;
+    mutable int relockCalls = 0;
+    mutable fs::path relockStagingRoot;
+    PackageCandidateResolution relockResult;
     mutable fs::path usageStagingRoot;
     bool reportUsage = false;
     PackageInspectionResult refreshResult;
@@ -242,4 +253,33 @@ TEST_F(PackageWorkflowControllerTests, UsageDiagnosticsPublishExactLocationWitho
     EXPECT_EQ(diagnostic.location.line, 7);
     EXPECT_EQ(diagnostic.location.column, 21);
     EXPECT_EQ(diagnostic.message.find("Fixture.Use"), std::string::npos);
+}
+
+TEST_F(PackageWorkflowControllerTests, OpeningAProjectFromAnEarlierEngineRelocksItsPackages)
+{
+    adapter->refreshResult = {false,
+        "editor.packages.generation-refresh-failed", "lock pins old files", {}};
+    adapter->relockResult = {true, {}, {}, "engine-lock\n", {}, "sha256:engine"};
+    const auto manifest = Read(root / "Fixture.sagaproj");
+    (void)controller->OpenOrRefresh();
+    EXPECT_EQ(adapter->relockCalls, 1);
+    EXPECT_EQ(adapter->refreshCalls, 2);
+    EXPECT_EQ(Read(root / "SagaPackage.lock"), "engine-lock\n");
+    EXPECT_EQ(Read(root / "Fixture.sagaproj"), manifest);
+    EXPECT_FALSE(fs::exists(adapter->relockStagingRoot));
+    EXPECT_TRUE(ProjectMutationRecovery::Scan(root).empty());
+}
+
+TEST_F(PackageWorkflowControllerTests, ALockThatIsWrongForAnotherReasonIsLeftAlone)
+{
+    adapter->refreshResult = {false,
+        "editor.packages.generation-refresh-failed", "intent changed", {}};
+    adapter->relockResult = {false, "editor.packages.relock-not-engine-change",
+        "intent changed", {}, {}, {}};
+    const auto result = controller->OpenOrRefresh();
+    EXPECT_EQ(result.status, PackageWorkflowStatus::ToolingOutOfDate);
+    EXPECT_EQ(adapter->relockCalls, 1);
+    EXPECT_EQ(adapter->refreshCalls, 1);
+    EXPECT_EQ(Read(root / "SagaPackage.lock"), "base-lock\n");
+    EXPECT_FALSE(readiness.CanPlayOrBuild());
 }

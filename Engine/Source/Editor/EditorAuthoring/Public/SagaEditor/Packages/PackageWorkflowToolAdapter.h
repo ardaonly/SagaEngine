@@ -56,6 +56,23 @@ public:
     [[nodiscard]] virtual PackageInspectionResult InspectCanonical(
         const PackageWorkflowCapture& capture,
         const PackageToolOperationContext& context) const = 0;
+    /// After an engine update the project's lock still pins the previous
+    /// engine's package files, so the generation can't be refreshed. When the
+    /// lock is wrong only in that way (the dependency intent itself is
+    /// unchanged), resolves the same intent against this engine into
+    /// stagingRoot and returns the candidate lock. It publishes nothing; any
+    /// other lock problem is returned as a failure.
+    [[nodiscard]] virtual PackageCandidateResolution RelockForEngine(
+        const PackageWorkflowCapture& capture,
+        const std::filesystem::path& stagingRoot,
+        const PackageToolOperationContext& context) const
+    {
+        (void)capture;
+        (void)stagingRoot;
+        (void)context;
+        return {false, "editor.packages.relock-unavailable",
+            "This package tool can't relock a project.", {}, {}, {}};
+    }
 };
 
 struct ManagedPackageWorkflowToolchain final
@@ -90,6 +107,10 @@ public:
         const PackageToolOperationContext& context) const override;
     [[nodiscard]] PackageInspectionResult InspectCanonical(
         const PackageWorkflowCapture& capture,
+        const PackageToolOperationContext& context) const override;
+    [[nodiscard]] PackageCandidateResolution RelockForEngine(
+        const PackageWorkflowCapture& capture,
+        const std::filesystem::path& stagingRoot,
         const PackageToolOperationContext& context) const override;
 
 private:

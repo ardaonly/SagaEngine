@@ -136,8 +136,14 @@ public:
     void SetArtifactsOutOfDate(bool value) noexcept;
     void SetConformanceFailed(bool value) noexcept;
     [[nodiscard]] ProjectReadinessState State() const noexcept;
+    /// Unsaved edits do not block Play or Build: both save before they run.
     [[nodiscard]] bool CanPlayOrBuild() const noexcept
-    { return State() == ProjectReadinessState::Ready; }
+    {
+        const ProjectReadinessState state = State();
+        return state == ProjectReadinessState::Ready ||
+            (state == ProjectReadinessState::Dirty && !toolingOutOfDate_ &&
+             !artifactsOutOfDate_ && !conformanceFailed_);
+    }
     [[nodiscard]] bool PackagePaletteAvailable() const noexcept
     { return State() == ProjectReadinessState::Ready; }
 

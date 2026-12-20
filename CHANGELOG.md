@@ -132,6 +132,9 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Changed
 
+- Changing the project file without changing its packages (adding a scene,
+  say) no longer stops Play: Saga writes the package lock again by itself.
+
 - C# API: the object type behind `Self` and `World.Find` is now `GameObject`
   (was `ScriptEntity`), so compiler messages name it plainly. The unused
   `Self.Transform` facade (`SelfFacade`, `TransformFacade`, `Vector3Value`) is
@@ -166,6 +169,12 @@ them, in one line. Group entries under Added, Changed, Fixed or Removed.
 
 ### Fixed
 
+- Play no longer turns grey when the project has unsaved changes. Play
+  saves first, so only real problems (packages not ready, a broken file)
+  keep it off.
+- Opening a project made with an earlier Saga build updates its
+  `SagaPackage.lock` for this build, so Play works again without running the
+  packager by hand. A lock that is wrong for another reason is left alone.
 - A number typed with a decimal, such as 0.1, showed in its block as
   0.10000000149011612.
 - The category chips above the block palette wrap onto a second row in a

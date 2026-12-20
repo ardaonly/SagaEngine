@@ -56,7 +56,7 @@ internal sealed record LockedPackage
 internal sealed record SagaPackageLock
 {
     public int SchemaVersion { get; init; } = 1;
-    public string EngineVersion { get; init; } = "0.0.11";
+    public string EngineVersion { get; init; } = PackageCompatibility.RuntimeVersion;
     public string ProjectId { get; init; } = "";
     public string ProjectHash { get; init; } = "";
     public string IntentHash { get; init; } = "";
@@ -134,7 +134,7 @@ internal sealed record GenerationManifest
 
 internal static class PackageResolutionService
 {
-    private const string EngineVersion = "0.0.11";
+    private const string EngineVersion = PackageCompatibility.RuntimeVersion;
     private static readonly JsonSerializerOptions Options = CanonicalJson.SerializerOptions;
 
     public static PackageResolutionReport Resolve(string projectInput, string engineRoot,
@@ -254,11 +254,17 @@ internal static class PackageResolutionService
                 diagnostics.Add(Error("Package.Lock.SchemaOrEngineMismatch", lockPath,
                     "Lock schemaVersion must be 1 and engineVersion must be exactly 0.0.11."));
             }
-            if (existing.ProjectId != graph.Lock.ProjectId || existing.ProjectHash != graph.Lock.ProjectHash ||
-                existing.IntentHash != graph.Lock.IntentHash)
+            if (existing.ProjectId != graph.Lock.ProjectId || existing.IntentHash != graph.Lock.IntentHash)
             {
                 diagnostics.Add(Error("Package.Lock.StaleIntent", lockPath,
                     "Lock project identity, project hash, or dependency intent is stale."));
+            }
+            else if (existing.ProjectHash != graph.Lock.ProjectHash)
+            {
+                // The project file changed (a scene or input map was added, say)
+                // while its dependencies stayed the same.
+                diagnostics.Add(Error("Package.Lock.ProjectChanged", lockPath,
+                    "The project file changed since the lock was written; its dependencies did not."));
             }
             var existingArtifacts = new Dictionary<string, LockedArtifact>(StringComparer.Ordinal);
             foreach (var artifact in existing.Packages.SelectMany(package => package.Artifacts))

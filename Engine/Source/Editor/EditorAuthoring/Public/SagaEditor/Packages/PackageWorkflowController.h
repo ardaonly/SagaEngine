@@ -115,6 +115,9 @@ private:
         PackageWorkflowSelection selection);
     [[nodiscard]] PackageRefreshResult RefreshDerived(
         const PackageWorkflowCapture& committedCapture);
+    /// Rewrites the lock for this engine when an engine update is the only
+    /// reason it no longer verifies. True when a new lock was published.
+    [[nodiscard]] bool RelockForEngine(const PackageWorkflowCapture& capture);
     [[nodiscard]] std::pair<PackageWorkflowCapture, PackageWorkflowResult>
         Capture() const;
     void SetState(PackageWorkflowControllerState state,

@@ -394,7 +394,7 @@ internal static class ProjectWorker
         {
             var bridge = request.RuntimeBridge;
             if (bridge.Trust != "TrustedEngineDistribution" || bridge.TargetFramework != ToolInfo.TargetFramework ||
-                bridge.RuntimeCompatibility != "0.0.11")
+                bridge.RuntimeCompatibility != PackageCompatibility.RuntimeVersion)
                 throw new InvalidOperationException("Runtime bridge trust/framework/runtime compatibility is invalid.");
             if (!File.Exists(bridge.DescriptorPath) || CanonicalJson.HashFile(bridge.DescriptorPath) != bridge.DescriptorHash)
                 throw new InvalidOperationException("Runtime bridge descriptor is missing or hash-mismatched.");
