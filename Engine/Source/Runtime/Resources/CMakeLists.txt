@@ -15,7 +15,6 @@ saga_add_runtime_module(Resources
         Private/SagaEngine/Resources/Formats/GltfMeshImporter.h
         Private/SagaEngine/Resources/Formats/TextureImporter.cpp
         Private/SagaEngine/Resources/ResourceManager.cpp
-        Private/SagaEngine/Resources/ResourceStreamingPipeline.cpp
         Private/SagaEngine/Resources/RuntimeAssetRegistryBootstrapper.cpp
         Private/SagaEngine/Resources/StreamingBudget.cpp
         Private/SagaEngine/Resources/StreamingManager.cpp
@@ -31,7 +30,6 @@ saga_add_runtime_module(Resources
         Public/SagaEngine/Resources/Formats/TextureImporter.h
         Public/SagaEngine/Resources/IAssetSource.h
         Public/SagaEngine/Resources/ResourceManager.h
-        Public/SagaEngine/Resources/ResourceStreamingPipeline.h
         Public/SagaEngine/Resources/RuntimeAssetRegistryBootstrapper.h
         Public/SagaEngine/Resources/StreamingBudget.h
         Public/SagaEngine/Resources/StreamingManager.h

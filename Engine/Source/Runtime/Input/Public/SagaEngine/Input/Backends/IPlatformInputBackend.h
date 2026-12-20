@@ -6,16 +6,7 @@
 /// Purpose: Sole point of contact between the OS/SDK and the input system.
 ///          Implementations: SDLInputBackend, Win32InputBackend, etc.
 ///
-///
-/// Why the old IInputDevice was wrong:
-///   - IsKeyDown() leaks state tracking into the backend layer.
-///     State tracking belongs in InputState (Input::Core).
-///   - PollEvent() returned one event at a time, causing interleaving
-///     and making consistent per-frame snapshots impossible.
-///   - PollTextInput() as a separate string-based call had no timestamp
-///     and didn't compose with the frame model.
-///
-/// This interface fixes all of the above:
+/// Contract:
 ///   - Backend produces a RawInputFrame per poll — a complete snapshot.
 ///   - State tracking is zero — backend collects events only.
 ///   - Text input flows through the same frame model.
