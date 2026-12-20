@@ -16,6 +16,7 @@
 
 namespace SagaEditor
 {
+struct ViewportCameraPose;
 class EditorDocumentWorkspace;
 class SelectionManager;
 class UndoRedoStack;
@@ -47,6 +48,7 @@ public:
     // ─── Camera ───────────────────────────────────────────────────────────────
     void                        SetViewportMode(ViewportMode mode);
     [[nodiscard]] ViewportMode  GetViewportMode() const noexcept;
+    [[nodiscard]] ViewportCameraPose GetCameraPose() const noexcept;
     void SetDocumentWorkspace(EditorDocumentWorkspace* workspace) noexcept;
     void SetSelectionManager(SelectionManager* selection) noexcept;
     /// Where gizmo drags are recorded. Without it the gizmo only draws.

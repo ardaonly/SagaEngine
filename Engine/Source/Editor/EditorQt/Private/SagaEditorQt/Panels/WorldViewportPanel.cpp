@@ -21,7 +21,9 @@
 #include "SagaEditorQtRender/QtRenderHost.h"
 
 #include <QtConcurrent/QtConcurrentRun>
+#include <QAbstractSpinBox>
 #include <QApplication>
+#include <QComboBox>
 #include <QFutureWatcher>
 #include <QDeadlineTimer>
 #include <QCursor>
@@ -32,6 +34,9 @@
 #include <QHideEvent>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QTextEdit>
 #include <QMouseEvent>
 #include <QPaintEngine>
 #include <QPaintEvent>
@@ -326,6 +331,7 @@ protected:
     void showEvent(QShowEvent* event) override
     {
         QWidget::showEvent(event);
+        qApp->installEventFilter(this);
         if (host.Status().state == QtRenderHostState::Hidden) host.Show();
         else if (!host.Status().backendReady)
         {
@@ -343,6 +349,7 @@ protected:
     }
     void hideEvent(QHideEvent* event) override
     {
+        qApp->removeEventFilter(this);
         StopPainting();
         ResetViewportInput();
         host.Hide();
@@ -591,16 +598,13 @@ protected:
             event->accept();
             return;
         }
-        const auto direction = FlightKey(event->key());
-        if (direction != FlyDirection::None && CanFly() &&
-            !(event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) &&
-            (input.buttons == MouseButton::None || input.buttons == MouseButton::Right))
+        if (IsFlightKey(*event))
         {
             if (!event->isAutoRepeat())
             {
                 layoutClick = false;
                 if (flightTimer.isActive()) TickFlight();
-                flightMask |= direction;
+                flightMask |= FlightKey(event->key());
                 if (!flightTimer.isActive())
                 {
                     flightClock.start();
@@ -695,6 +699,51 @@ private:
     {
         return !shuttingDown && !transformDrag && !controller.GetConfig().planar &&
                camera.mode == ProjectionMode::Perspective;
+    }
+
+    bool IsFlightKey(const QKeyEvent& key) const noexcept
+    {
+        return !paint && CanFly() && FlightKey(key.key()) != FlyDirection::None &&
+               !(key.modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) &&
+               (input.buttons == MouseButton::None || input.buttons == MouseButton::Right);
+    }
+
+    // Take focus on the first deliberate movement key, never on pointer entry.
+    // Text input and keyboard grabs remain owned by their original widgets.
+    bool eventFilter(QObject* receiver, QEvent* event) override
+    {
+        const auto type = event->type();
+        if (type != QEvent::ShortcutOverride && type != QEvent::KeyPress) return false;
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (!IsFlightKey(*key) || !isVisible() || !isEnabled() || !isActiveWindow() ||
+            QApplication::activePopupWidget() || QApplication::activeModalWidget() ||
+            QWidget::keyboardGrabber()) return false;
+
+        if (receiver != this)
+        {
+            auto* focus = QApplication::focusWidget();
+            if (receiver != (focus ? focus : window()) || hasFocus() || !underMouse() ||
+                key->isAutoRepeat() || QApplication::mouseButtons() != Qt::NoButton ||
+                (focus && focus->window() != window())) return false;
+            for (auto* widget = focus; widget; widget = widget->parentWidget())
+            {
+                if (widget->testAttribute(Qt::WA_InputMethodEnabled) ||
+                    qobject_cast<QLineEdit*>(widget) || qobject_cast<QAbstractSpinBox*>(widget) ||
+                    qobject_cast<QComboBox*>(widget) || qobject_cast<QPlainTextEdit*>(widget) ||
+                    qobject_cast<QTextEdit*>(widget)) return false;
+                if (widget == window()) break;
+            }
+        }
+        if (type == QEvent::ShortcutOverride)
+        {
+            event->accept();
+            return true;
+        }
+        if (receiver == this) return false; // Normal QWidget dispatch.
+        setFocus(Qt::ShortcutFocusReason);
+        if (hasFocus()) keyPressEvent(key);
+        event->accept();
+        return true;
     }
 
     void StopFlight()
@@ -1423,6 +1472,8 @@ void WorldViewportPanel::SetViewportMode(ViewportMode mode)
     m_impl->surface->SetMode(mode);
 }
 ViewportMode WorldViewportPanel::GetViewportMode() const noexcept { return m_impl->surface->mode; }
+ViewportCameraPose WorldViewportPanel::GetCameraPose() const noexcept
+{ return m_impl->surface->Pose(); }
 void WorldViewportPanel::SetDocumentWorkspace(EditorDocumentWorkspace* workspace) noexcept
 { m_impl->surface->BindWorkspace(workspace); }
 void WorldViewportPanel::SetSelectionManager(SelectionManager* selection) noexcept

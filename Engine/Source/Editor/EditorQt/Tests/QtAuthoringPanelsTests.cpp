@@ -30,6 +30,7 @@
 #include "SagaEditor/Settings/MemoryEditorSettingsStore.h"
 #include "SagaEditor/Shell/EditorShell.h"
 #include "SagaEditor/Themes/ThemeRegistry.h"
+#include "SagaEditor/Workspace/ProjectViewState.h"
 
 #include <gtest/gtest.h>
 
@@ -331,6 +332,86 @@ TEST(QtAuthoringPanelsTests, ViewportFlightAndToolKeysStayLocal)
     EXPECT_FALSE(key(QEvent::KeyRelease, Qt::Key_W));
     viewport.SetViewportMode(SagaEditor::ViewportMode::Front);
     EXPECT_FALSE(key(QEvent::KeyPress, Qt::Key_D));
+    viewport.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, ViewportFlightStartsUnderPointerAndStopsOnFocusLoss)
+{
+    (void)Application();
+    QWidget owner;
+    owner.resize(640, 460);
+    QPushButton sidebar(&owner);
+    QLineEdit search(&owner);
+    search.move(180, 0);
+    SagaEditor::WorldViewportPanel viewport;
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    surface->setParent(&owner);
+    surface->setGeometry(0, 50, 640, 400);
+    owner.show();
+    owner.activateWindow();
+    const auto pump = [](int milliseconds)
+    {
+        QElapsedTimer clock;
+        clock.start();
+        do
+        {
+            QApplication::processEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (clock.elapsed() < milliseconds);
+    };
+    pump(30);
+    const auto sendKey = [](QWidget* target, QEvent::Type type, Qt::Key code,
+                            Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+    {
+        QKeyEvent event(type, code, modifiers, code == Qt::Key_W ? QStringLiteral("w") : QString());
+        QApplication::sendEvent(target, &event);
+    };
+    const auto initial = viewport.GetCameraPose().pivot;
+    // Simulate hover without moving the test machine's cursor.
+    search.setFocus();
+    ASSERT_TRUE(search.hasFocus());
+    surface->setAttribute(Qt::WA_UnderMouse, true);
+    sendKey(&search, QEvent::KeyPress, Qt::Key_W);
+    sendKey(&search, QEvent::KeyRelease, Qt::Key_W);
+    EXPECT_EQ(search.text(), QStringLiteral("w"));
+    EXPECT_TRUE(search.hasFocus());
+    sidebar.setFocus();
+    surface->setAttribute(Qt::WA_UnderMouse, false);
+    sendKey(&sidebar, QEvent::KeyPress, Qt::Key_W);
+    sendKey(&sidebar, QEvent::KeyRelease, Qt::Key_W);
+    EXPECT_TRUE(sidebar.hasFocus());
+    surface->setAttribute(Qt::WA_UnderMouse, true);
+    sendKey(&sidebar, QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier);
+    sendKey(&sidebar, QEvent::KeyRelease, Qt::Key_S, Qt::ControlModifier);
+    EXPECT_TRUE(sidebar.hasFocus());
+    EXPECT_EQ(viewport.GetCameraPose().pivot, initial);
+
+    sendKey(&sidebar, QEvent::KeyPress, Qt::Key_W);
+    ASSERT_TRUE(surface->hasFocus());
+    pump(80);
+    EXPECT_LT(viewport.GetCameraPose().pivot[2], initial[2]);
+    sendKey(surface, QEvent::KeyRelease, Qt::Key_W);
+    const auto stopped = viewport.GetCameraPose().pivot;
+    pump(45);
+    EXPECT_EQ(viewport.GetCameraPose().pivot, stopped);
+
+    sendKey(surface, QEvent::KeyPress, Qt::Key_D);
+    pump(80);
+    EXPECT_GT(viewport.GetCameraPose().pivot[0], stopped[0]);
+    search.setFocus();
+    const auto blurred = viewport.GetCameraPose().pivot;
+    pump(45);
+    EXPECT_EQ(viewport.GetCameraPose().pivot, blurred);
+    sendKey(&search, QEvent::KeyRelease, Qt::Key_D);
+
+    viewport.SetViewportMode(SagaEditor::ViewportMode::Front);
+    sidebar.setFocus();
+    surface->setAttribute(Qt::WA_UnderMouse, true);
+    sendKey(&sidebar, QEvent::KeyPress, Qt::Key_D);
+    sendKey(&sidebar, QEvent::KeyRelease, Qt::Key_D);
+    EXPECT_TRUE(sidebar.hasFocus());
+    owner.hide();
     viewport.OnShutdown();
 }
 
