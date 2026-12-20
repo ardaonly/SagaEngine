@@ -28,7 +28,7 @@ namespace
 class ScatterMap final : public QWidget
 {
 public:
-    explicit ScatterMap(QWidget* parent) : QWidget(parent)
+    explicit ScatterMap(bool flat, QWidget* parent) : QWidget(parent), sign_(flat ? -1 : 1)
     {
         setMinimumSize(360, 300);
         setObjectName("SagaScatterMap");
@@ -40,12 +40,13 @@ public:
     std::function<void(double, double)> moveArea;
 
 private:
+    const double sign_;
     double zoom_ = 1;
     QPointF anchor_;
     QPointF start_, previousOffset_;
     bool dragging_ = false;
 
-    QPointF Project(double x, double z) const { return anchor_ + QPointF(x, z) * zoom_; }
+    QPointF Project(double x, double z) const { return anchor_ + QPointF(x, sign_ * z) * zoom_; }
 
     void mousePressEvent(QMouseEvent* event) override
     {
@@ -58,8 +59,8 @@ private:
     void mouseMoveEvent(QMouseEvent* event) override
     {
         if (!dragging_ || !(event->buttons() & Qt::LeftButton)) return;
-        auto p = previousOffset_ + (event->position() - start_) / zoom_;
-        moveArea(p.x(), p.y());
+        const auto delta = (event->position() - start_) / zoom_;
+        moveArea(previousOffset_.x() + delta.x(), previousOffset_.y() + sign_ * delta.y());
     }
 
     void mouseReleaseEvent(QMouseEvent*) override
@@ -77,9 +78,9 @@ private:
         {
             zoom_ = std::min((width() - 48) / area.width, (height() - 48) / area.depth);
             anchor_ = QPointF(width() / 2.0, height() / 2.0) -
-                QPointF(area.offsetX, area.offsetZ) * zoom_;
+                QPointF(area.offsetX, sign_ * area.offsetZ) * zoom_;
         }
-        const QRectF region(Project(area.offsetX - area.width / 2, area.offsetZ - area.depth / 2),
+        const QRectF region(Project(area.offsetX - area.width / 2, area.offsetZ - sign_ * area.depth / 2),
                             QSizeF(area.width * zoom_, area.depth * zoom_));
         auto tint = palette().highlight().color();
         tint.setAlpha(24);
@@ -102,7 +103,7 @@ private:
         const auto radius = area.minDistance * zoom_ * 0.5;
         for (const auto& pose : preview.copies)
         {
-            const auto pos = Project(pose.position[0], pose.position[2]);
+            const auto pos = Project(pose.position[0], pose.position[sign_ < 0 ? 1 : 2]);
             if (radius > 5)
             {
                 p.setBrush(Qt::NoBrush);
@@ -112,15 +113,15 @@ private:
             const auto& r = pose.rotation;
             const SagaEngine::Math::Quat rotation{static_cast<float>(r[0]), static_cast<float>(r[1]),
                 static_cast<float>(r[2]), static_cast<float>(r[3])};
-            const auto front = rotation.Rotate(SagaEngine::Math::Vec3::Forward());
+            const auto front = rotation.Rotate(sign_ < 0 ? SagaEngine::Math::Vec3::Right() : SagaEngine::Math::Vec3::Forward());
             p.setPen(QPen(palette().highlight(), 1.5));
-            p.drawLine(pos, pos + QPointF(front.x, front.z) * 7);
+            p.drawLine(pos, pos + QPointF(front.x, sign_ < 0 ? -front.y : front.z) * 7);
             p.setBrush(palette().highlight());
             const double size = std::clamp(2.5 * std::abs(pose.scale[0]), 1.5, 5.0);
             p.drawEllipse(pos, size, size);
         }
         p.setPen(palette().text().color());
-        p.drawText(10, height() - 7, tr("Top view    + Source    Squares: existing meshes"));
+        p.drawText(10, height() - 7, tr("+ Source    Squares: existing meshes"));
     }
 };
 }
@@ -140,7 +141,8 @@ std::optional<ScatterSettings> AskScatterPlacement(QWidget* parent, const Scatte
     outer->addWidget(title);
     auto* row = new QHBoxLayout;
     outer->addLayout(row, 1);
-    auto* map = new ScatterMap(&dialog);
+    const bool flat = placement.Is2D();
+    auto* map = new ScatterMap(flat, &dialog);
     row->addWidget(map, 1);
     auto* form = new QFormLayout;
     row->addLayout(form);
@@ -166,13 +168,13 @@ std::optional<ScatterSettings> AskScatterPlacement(QWidget* parent, const Scatte
         return box;
     };
     auto* width = number("Width", "Width (X)", 0.01, 100000, 30);
-    auto* depth = number("Depth", "Depth (Z)", 0.01, 100000, 30);
+    auto* depth = number("Depth", flat ? "Height (Y)" : "Depth (Z)", 0.01, 100000, 30);
     auto* x = number("OffsetX", "Center X", -100000, 100000, 0);
-    auto* z = number("OffsetZ", "Center Z", -100000, 100000, 0);
+    auto* z = number(flat ? "OffsetY" : "OffsetZ", flat ? "Center Y" : "Center Z", -100000, 100000, 0);
     auto* gap = number("Gap", "Min. spacing", 0.01, 100000, 2);
     auto* low = number("MinScale", "Min. scale", 0.01, 100, 0.8);
     auto* high = number("MaxScale", "Max. scale", 0.01, 100, 1.2);
-    auto* yaw = number("Yaw", "Yaw +/- (deg)", 0, 180, 180);
+    auto* yaw = number("Yaw", flat ? "Turn +/- (deg)" : "Yaw +/- (deg)", 0, 180, 180);
     auto* seedRow = new QHBoxLayout;
     auto* seed = new QSpinBox;
     seed->setObjectName("SagaScatterSeed");
@@ -194,7 +196,7 @@ std::optional<ScatterSettings> AskScatterPlacement(QWidget* parent, const Scatte
     form->addRow(groves);
     form->addRow(avoid);
     form->addRow(partial);
-    outer->addWidget(new QLabel(QStringLiteral(
+    outer->addWidget(new QLabel(flat ? QStringLiteral("Local XY plane. Copies keep their depth.") : QStringLiteral(
         "Spacing uses parent-local XZ pivots. Copies stay at the source height.")));
     auto* summary = new QLabel;
     summary->setObjectName("SagaScatterSummary");

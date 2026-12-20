@@ -352,19 +352,26 @@ std::optional<SceneTransformReadModel> TransformGizmo::TranslateDrag(
 std::optional<SceneTransformReadModel> TransformGizmo::LocalPreview(
     Vec3 worldPoint, const Vec3* worldUp) const noexcept
 {
+    return PlaceWorldPivot(m_startLocal, m_parentWorld, worldPoint, worldUp);
+}
+
+std::optional<SceneTransformReadModel> PlaceWorldPivot(
+    const SceneTransformReadModel& startLocal, const SagaEngine::Math::AffineTransform& parentWorld,
+    Vec3 worldPoint, const Vec3* worldUp) noexcept
+{
     if (!worldPoint.IsFinite()) return std::nullopt;
-    const auto inverse = m_parentWorld.TryInverse();
+    const auto inverse = parentWorld.TryInverse();
     if (!inverse) return {};
-    const auto local = inverse->TransformVector(worldPoint - m_parentWorld.position);
+    const auto local = inverse->TransformVector(worldPoint - parentWorld.position);
     if (!local.IsFinite()) return {};
-    auto result = m_startLocal;
+    auto result = startLocal;
     if (worldUp)
     {
         // The object's up axis is a direction, not a surface normal. Undo
         // the full parent linear transform before rotating in parent space.
         const auto desired = inverse->TransformVector(*worldUp);
         const auto up = UnitDirection(desired.x, desired.y, desired.z);
-        const auto start = ToTransform(m_startLocal);
+        const auto start = ToTransform(startLocal);
         if (!up || !std::isfinite(start.scale.y) || start.scale.y == 0.f) return std::nullopt;
         Transform basis;
         basis.rotation = start.rotation.Normalized();

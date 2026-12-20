@@ -3,11 +3,10 @@
 #include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEngine/Math/MathConstants.h"
 #include "SagaEngine/Math/Noise.h"
-#include "SagaEngine/Math/SpatialGrid3.h"
+#include "PlacementSampling.h"
 
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <random>
 #include <utility>
 
@@ -15,59 +14,15 @@ namespace SagaEditor
 {
 using SagaEngine::Math::AffineTransform;
 using SagaEngine::Math::DegreesToRadians;
-using SagaEngine::Math::GridAxisAt;
-using SagaEngine::Math::GridCell3;
 using SagaEngine::Math::Noise;
 using SagaEngine::Math::Quat;
 using SagaEngine::Math::Vec3;
 
 namespace
 {
-
-double Unit(std::mt19937& engine)
-{
-    // Consume exactly one 32-bit value, independent of the STL's distribution implementation.
-    return static_cast<double>(engine()) * (1.0 / 4294967296.0);
-}
-
-bool Within(double x, double low, double high)
-{
-    return std::isfinite(x) && x >= low && x <= high;
-}
-
-class PivotGrid
-{
-public:
-    explicit PivotGrid(double gap) : gap_(gap) {}
-
-    void Add(ScatterPoint point) { cells_[Cell(point)].push_back(point); }
-
-    bool Near(ScatterPoint point) const
-    {
-        const auto cell = Cell(point);
-        for (int z = -1; z <= 1; ++z)
-            for (int x = -1; x <= 1; ++x)
-            {
-                const auto it = cells_.find({cell.x + x, 0, cell.z + z});
-                if (it == cells_.end()) continue;
-                for (const auto other : it->second)
-                {
-                    const auto dx = other.x - point.x, dz = other.z - point.z;
-                    if (dx * dx + dz * dz < gap_ * gap_) return true;
-                }
-            }
-        return false;
-    }
-
-private:
-    GridCell3 Cell(ScatterPoint point) const
-    {
-        // Only validated points inside the expanded region reach the grid.
-        return {*GridAxisAt(point.x, gap_), 0, *GridAxisAt(point.z, gap_)};
-    }
-    double gap_;
-    std::map<GridCell3, std::vector<ScatterPoint>> cells_;
-};
+using PlacementDetail::PivotGrid;
+using PlacementDetail::Unit;
+using PlacementDetail::Within;
 
 ScatterLayout Refused(std::string reason)
 {
@@ -108,7 +63,7 @@ ScatterPlacement::ScatterPlacement(const SceneDocument& scene, std::string_view 
             obstacleError_ = "A mesh has an invalid position.";
             return;
         }
-        meshes_.push_back({local.x - anchor[0], local.z - anchor[2]});
+        meshes_.push_back({local.x - anchor[0], Is2D() ? local.y - anchor[1] : local.z - anchor[2]});
     }
     std::sort(meshes_.begin(), meshes_.end(),
         [](ScatterPoint a, ScatterPoint b) { return a.x < b.x; });
@@ -170,7 +125,7 @@ ScatterLayout ScatterPlacement::Preview(const ScatterSettings& s) const
         grid.Add(p);
 
         auto copy = source;
-        copy.position = {p.x, 0, p.z};
+        copy.position = {p.x, Is2D() ? p.z : 0, Is2D() ? 0 : p.z};
         const auto factor = s.minScale + Unit(style) * (s.maxScale - s.minScale);
         for (auto& axis : copy.scale)
         {
@@ -180,7 +135,8 @@ ScatterLayout ScatterPlacement::Preview(const ScatterSettings& s) const
         const auto yaw = static_cast<float>((2 * Unit(style) - 1) * s.yawDegrees);
         if (s.yawDegrees > 0)
         {
-            const auto q = (Quat::FromAxisAngle(Vec3::Up(), DegreesToRadians(yaw)) * orientation).Normalized();
+            const auto axis = Is2D() ? Vec3::Back() : Vec3::Up();
+            const auto q = (Quat::FromAxisAngle(axis, DegreesToRadians(yaw)) * orientation).Normalized();
             copy.rotation = {q.x, q.y, q.z, q.w};
         }
         result.copies.push_back(copy);

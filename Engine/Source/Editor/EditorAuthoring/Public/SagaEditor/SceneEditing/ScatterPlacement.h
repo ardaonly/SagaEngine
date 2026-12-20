@@ -9,7 +9,8 @@ namespace SagaEditor
 {
 struct ScatterSettings
 {
-    // Parent-local XZ coordinates, relative to the original object's pivot.
+    // Relative to the source pivot. The second coordinate (depth, offsetZ)
+    // measures parent-local Y in a 2D scene, Z in a 3D scene.
     double width = 30, depth = 30;
     double offsetX = 0, offsetZ = 0;
     double minDistance = 2;

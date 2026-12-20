@@ -26,8 +26,8 @@ namespace
 class PathMap final : public QWidget
 {
 public:
-    explicit PathMap(const PathSettings& settings, QWidget* parent)
-        : QWidget(parent), settings_(settings)
+    explicit PathMap(const PathSettings& settings, bool flat, QWidget* parent)
+        : QWidget(parent), settings_(settings), flat_(flat)
     {
         setMinimumSize(400, 200);
         setObjectName("SagaPathMap");
@@ -40,13 +40,15 @@ public:
 
 private:
     const PathSettings& settings_;
+    const bool flat_;
+    double Vertical(const PathSettings::Point& point) const { return flat_ ? -point[1] : point[2]; }
     QPointF origin_;
     double pixels_ = 1;
     int drag_ = -1;
 
     QPointF Project(const PathSettings::Point& point) const
     {
-        return origin_ + QPointF(point[0], point[2]) * pixels_;
+        return origin_ + QPointF(point[0], Vertical(point)) * pixels_;
     }
 
     void paintEvent(QPaintEvent*) override
@@ -62,8 +64,8 @@ private:
             {
                 minX = std::min(minX, point[0]);
                 maxX = std::max(maxX, point[0]);
-                minZ = std::min(minZ, point[2]);
-                maxZ = std::max(maxZ, point[2]);
+                minZ = std::min(minZ, Vertical(point));
+                maxZ = std::max(maxZ, Vertical(point));
             };
             for (const auto& point : settings_.offsets) include(point);
             for (const auto& point : layout.guide) include(point);
@@ -91,7 +93,7 @@ private:
             painter.drawEllipse(pos, 6, 6);
             painter.drawText(pos + QPointF(7, -7), QString::number(i + 1));
         }
-        painter.drawText(10, height() - 9, tr("Top view   +X right   +Z down"));
+        painter.drawText(10, height() - 9, flat_ ? tr("Front view   +X right   +Y up") : tr("Top view   +X right   +Z down"));
     }
 
     void mousePressEvent(QMouseEvent* event) override
@@ -102,7 +104,7 @@ private:
             const auto delta = event->position() - Project(settings_.offsets[i]);
             if (QPointF::dotProduct(delta, delta) > 100) continue;
             drag_ = i;
-            movePoint(i, settings_.offsets[i][0], settings_.offsets[i][2]);
+            movePoint(i, settings_.offsets[i][0], Vertical(settings_.offsets[i]));
             return;
         }
     }
@@ -138,7 +140,8 @@ std::optional<PathSettings> AskPathPlacement(QWidget* parent, const PathPlacemen
         .arg(QString::fromStdString(source->name)));
     title->setTextFormat(Qt::PlainText);
     panel->addWidget(title);
-    auto* map = new PathMap(settings, &dialog);
+    const bool flat = placement.Is2D();
+    auto* map = new PathMap(settings, flat, &dialog);
     panel->addWidget(map, 1);
     auto* points = new QHBoxLayout;
     panel->addLayout(points);
@@ -161,6 +164,7 @@ std::optional<PathSettings> AskPathPlacement(QWidget* parent, const PathPlacemen
             other.parentEntityId != source->parentEntityId) continue;
         auto offset = other.transform->position;
         for (std::size_t i = 0; i < 3; ++i) offset[i] -= source->transform->position[i];
+        if (flat) offset[2] = 0;
         coordinates.push_back(offset);
         markers->addItem(QString::fromStdString(other.name + " [" + other.entityId + "]"));
     }
@@ -179,6 +183,7 @@ std::optional<PathSettings> AskPathPlacement(QWidget* parent, const PathPlacemen
         field->setPrefix(QString::fromLatin1(names[i]) + QStringLiteral("  "));
         field->setObjectName(QStringLiteral("SagaPath") + QString::fromLatin1(names[i]));
         axes->addWidget(field);
+        if (flat && i == 2) field->hide();
     }
     panel->addWidget(new QLabel(QStringLiteral("Offsets and spacing use the source parent's local units.")));
     auto* options = new QHBoxLayout;
@@ -194,7 +199,8 @@ std::optional<PathSettings> AskPathPlacement(QWidget* parent, const PathPlacemen
     auto* fit = new QCheckBox(QStringLiteral("Fit"));
     fit->setToolTip(QStringLiteral("Adjust spacing to divide the full path into equal intervals."));
     auto* follow = new QCheckBox(QStringLiteral("Face along path"));
-    follow->setToolTip(QStringLiteral("Align each new object's forward axis (-Z) with the path."));
+    follow->setToolTip(flat ? QStringLiteral("Align local +X with the path in XY.") :
+                       QStringLiteral("Align each new object's forward axis (-Z) with the path."));
     options->addWidget(closed);
     options->addWidget(fit);
     options->addWidget(follow);
@@ -253,16 +259,16 @@ std::optional<PathSettings> AskPathPlacement(QWidget* parent, const PathPlacemen
         {
             if (!add->isEnabled()) return;
             index = static_cast<int>(settings.offsets.size());
-            settings.offsets.push_back({x, settings.offsets.back()[1], z});
+            settings.offsets.push_back({x, settings.offsets.back()[1], 0});
         }
         settings.offsets[index][0] = std::clamp(x, -1000000.0, 1000000.0);
-        settings.offsets[index][2] = std::clamp(z, -1000000.0, 1000000.0);
+        settings.offsets[index][flat ? 1 : 2] = std::clamp(flat ? -z : z, -1000000.0, 1000000.0);
         select(index);
     };
     QObject::connect(add, &QPushButton::clicked, &dialog, [&]
     {
         const auto end = settings.offsets.back();
-        map->movePoint(-1, end[0] + settings.spacing, end[2]);
+        map->movePoint(-1, end[0] + settings.spacing, flat ? -end[1] : end[2]);
     });
     QObject::connect(remove, &QPushButton::clicked, &dialog, [&]
     {

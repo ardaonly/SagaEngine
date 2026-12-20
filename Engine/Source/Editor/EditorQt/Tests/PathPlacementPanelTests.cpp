@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Panels/HierarchyPanel.h"
+#include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 
+#include "../Private/SagaEditorQt/Panels/ObjectPaintTool.h"
+
 #include <QAction>
+#include <QCheckBox>
+#include <QDialogButtonBox>
 #include <QApplication>
 #include <QDialog>
 #include <QDoubleSpinBox>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTemporaryDir>
@@ -42,16 +49,25 @@ public:
         const SagaEditor::ProjectTemplateRequest&) const override { return {}; }
 };
 
-void ExercisePlacementPanel(bool scatter)
+// Destroy an application we own before Qt thread-local storage is torn down.
+struct PlacementApplication
 {
-    if (!QApplication::instance())
+    int argc = 1;
+    char name[32] = "SagaPathPlacementTests";
+    char* argv[2] = {name, nullptr};
+    std::unique_ptr<QApplication> app;
+
+    PlacementApplication()
     {
+        if (QApplication::instance()) return;
         qputenv("QT_QPA_PLATFORM", "offscreen");
-        static int argc = 1;
-        static char name[] = "SagaPathPlacementTests";
-        static char* argv[] = {name, nullptr};
-        static QApplication application(argc, argv);
+        app = std::make_unique<QApplication>(argc, argv);
     }
+};
+
+void ExercisePlacementPanel(bool scatter, bool flat = false)
+{
+    PlacementApplication application;
     QTemporaryDir directory;
     ASSERT_TRUE(directory.isValid());
     const auto root = std::filesystem::path(directory.path().toStdWString());
@@ -66,7 +82,9 @@ void ExercisePlacementPanel(bool scatter)
     ASSERT_TRUE(workspace.OpenProject(root));
     SagaEditor::SelectionManager selection;
     SagaEditor::UndoRedoStack journal;
+    QWidget dock;
     SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.Widget()->setParent(&dock);
     hierarchy.SetDocumentWorkspace(&workspace);
     hierarchy.SetSelectionManager(&selection);
     hierarchy.SetUndoRedoStack(&journal);
@@ -80,6 +98,11 @@ void ExercisePlacementPanel(bool scatter)
     tree->setCurrentItem(rows.front());
     auto* scene = workspace.ActiveScene();
     ASSERT_TRUE(scene);
+    if (flat)
+    {
+        ASSERT_TRUE(scene->SetDimension(SagaEditor::SceneDimension::TwoD));
+        ASSERT_EQ(scene->Save(), SagaEditor::DocumentSaveStatus::Saved);
+    }
     for (const bool commit : {false, true})
     {
         bool opened = false;
@@ -106,6 +129,12 @@ void ExercisePlacementPanel(bool scatter)
                     dialog->reject();
                     ADD_FAILURE() << "Missing scatter controls";
                     return;
+                }
+                if (flat)
+                {
+                    auto* y = dialog->findChild<QDoubleSpinBox*>("SagaScatterOffsetY");
+                    EXPECT_NE(y, nullptr);
+                    if (y) y->setValue(15);
                 }
                 next->click();
                 EXPECT_EQ(seed->value(), 43);
@@ -134,6 +163,11 @@ void ExercisePlacementPanel(bool scatter)
                 dialog->reject();
                 ADD_FAILURE() << "Missing path controls";
                 return;
+            }
+            if (flat)
+            {
+                auto* z = dialog->findChild<QDoubleSpinBox*>("SagaPathZ");
+                EXPECT_TRUE(z && z->isHidden());
             }
             spacing->setValue(100);
             EXPECT_FALSE(apply->isEnabled());
@@ -174,5 +208,155 @@ TEST(PathPlacementPanelTests, RepeatAlongPathPreviewsCancelsAndCommitsFromHierar
 TEST(ScatterPlacementPanelTests, ScatterPreviewsCancelsAndCommitsFromHierarchy)
 {
     ExercisePlacementPanel(true);
+}
+
+TEST(PathPlacementPanelTests, FlatSceneUsesXYControls)
+{
+    ExercisePlacementPanel(false, true);
+    ExercisePlacementPanel(true, true);
+}
+
+TEST(ObjectPaintPanelTests, RelativeWeightsAndCancelThenCommitOnPlane)
+{
+    PlacementApplication application;
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto file = std::filesystem::path(directory.path().toStdString()) / "Paint.sagascene";
+    std::ofstream(file) << R"({"schemaVersion":2,"sceneId":"test","dimension":"2D","entities":[
+        {"entityId":"a","name":"A","components":[
+            {"type":"Transform","position":[0,0,7],"rotation":[0,0,0,1],"scale":[1,1,1]}]},
+        {"entityId":"b","name":"B","components":[
+            {"type":"Transform","position":[2,0,7],"rotation":[0,0,0,1],"scale":[1,1,1]}]}
+    ]})";
+    SagaEditor::SceneDocument scene(file);
+    ASSERT_TRUE(scene.Load());
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::ObjectPaintTool tool;
+    QWidget owner;
+    QTimer::singleShot(0, &owner, [&]
+    {
+        auto* dialog = owner.findChild<QDialog*>("SagaObjectBrush");
+        if (!dialog)
+        {
+            if (auto* modal = QApplication::activeModalWidget()) modal->close();
+            FAIL() << "Missing brush dialog";
+        }
+        const auto fields = dialog->findChildren<QSpinBox*>("SagaBrushWeight");
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        auto* surface = dialog->findChild<QCheckBox*>("SagaBrushSurface");
+        auto* samples = dialog->findChild<QSpinBox*>("SagaBrushSamples");
+        if (fields.size() != 2 || !buttons || !surface || !samples)
+        {
+            dialog->reject();
+            FAIL() << "Missing palette";
+        }
+        EXPECT_FALSE(surface->isVisible());
+        samples->setValue(1);
+        for (auto* field : fields) field->setValue(0);
+        auto* start = buttons->button(QDialogButtonBox::Ok);
+        EXPECT_FALSE(start->isEnabled());
+        fields[1]->setValue(7);
+        if (start->isEnabled()) start->click();
+        else dialog->reject();
+    });
+    ASSERT_TRUE(tool.Configure(&owner, scene, {scene.FindEntity("a"), scene.FindEntity("b")}));
+    const auto pick = [&](float x, float y) { return tool.OnPlane({{x,y,20}, {0,0,-1}}); };
+    ASSERT_TRUE(tool.Begin(scene));
+    tool.Move({10, 20}, pick);
+    EXPECT_TRUE(tool.Drawing());
+    EXPECT_FALSE(tool.Overlay({}, 800, 600, 1).empty());
+    tool.CancelStroke();
+    EXPECT_FALSE(tool.Drawing());
+    EXPECT_FALSE(journal.CanUndo());
+    EXPECT_FALSE(scene.Snapshot().dirty);
+    ASSERT_TRUE(tool.Begin(scene));
+    tool.Move({10, 20}, pick);
+    ASSERT_TRUE(tool.Finish(scene, journal));
+    ASSERT_TRUE(scene.FindEntity("b-1"));
+    EXPECT_EQ(scene.FindEntity("a-1"), nullptr);
+    EXPECT_EQ(scene.Entities().size(), 4u);
+    journal.Undo();
+    EXPECT_EQ(scene.Entities().size(), 2u);
+    EXPECT_FALSE(journal.CanUndo());
+}
+
+TEST(ObjectPaintPanelTests, ViewportDragPreviewsCancelsAndCommitsOnlyOnRelease)
+{
+    PlacementApplication application;
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    const auto root = std::filesystem::path(directory.path().toStdWString());
+    std::ofstream(root / "Project.sagaproj") << "{}\n";
+    std::ofstream(root / "Scene.sagascene") << R"({"schemaVersion":2,"sceneId":"main","entities":[
+        {"entityId":"tree","name":"Tree","components":[
+            {"type":"Transform","position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}]}
+    ]})";
+    SagaEditor::EditorDocumentWorkspace workspace(std::make_shared<PathProjectClient>());
+    ASSERT_TRUE(workspace.OpenProject(root));
+    auto* scene = workspace.ActiveScene();
+    ASSERT_TRUE(scene);
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    QWidget dock;
+    SagaEditor::WorldViewportPanel viewport;
+    viewport.Widget()->setParent(&dock);
+    viewport.SetDocumentWorkspace(&workspace);
+    viewport.SetSelectionManager(&selection);
+    viewport.SetUndoRedoStack(&journal);
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    surface->resize(800, 600);
+    const auto id = SagaEditor::SceneSelectionId("main", "tree");
+    selection.SetSelection(id);
+    const auto key = [&](Qt::Key value)
+    {
+        QKeyEvent event(QEvent::KeyPress, value, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    const auto send = [&](QEvent::Type type, double x)
+    {
+        const QPointF at(x, 400);
+        const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        const auto buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent event(type, at, surface->mapToGlobal(at), button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    for (bool cancel : {true, false})
+    {
+        bool opened = false;
+        QTimer inspect;
+        inspect.setSingleShot(true);
+        QObject::connect(&inspect, &QTimer::timeout, surface, [&]
+        {
+            auto* dialog = surface->findChild<QDialog*>("SagaObjectBrush");
+            if (!dialog)
+            {
+                if (auto* modal = QApplication::activeModalWidget()) modal->close();
+                FAIL() << "No paint settings";
+            }
+            opened = true;
+            dialog->accept();
+        });
+        inspect.start(0);
+        key(Qt::Key_B);
+        ASSERT_TRUE(opened);
+        send(QEvent::MouseButtonPress, 200);
+        send(QEvent::MouseMove, 600);
+        EXPECT_EQ(scene->Entities().size(), 1u);
+        EXPECT_FALSE(journal.CanUndo());
+        if (cancel) key(Qt::Key_Escape);
+        send(QEvent::MouseButtonRelease, 600);
+        EXPECT_EQ(selection.GetPrimary(), id);
+        if (cancel) { EXPECT_FALSE(scene->Snapshot().dirty); }
+    }
+    const auto count = scene->Entities().size();
+    EXPECT_GT(count, 3u);
+    key(Qt::Key_Escape);
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), 1u);
+    EXPECT_FALSE(journal.CanUndo());
+    journal.Redo();
+    EXPECT_EQ(scene->Entities().size(), count);
+    viewport.OnShutdown();
 }
 }

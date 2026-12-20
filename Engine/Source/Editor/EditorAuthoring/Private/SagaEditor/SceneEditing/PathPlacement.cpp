@@ -37,7 +37,7 @@ PathLayout PathPlacement::Preview(const PathSettings& settings) const
             if (!std::isfinite(value) || std::abs(value) > 1000000)
                 return Refuse("Each offset must be within one million units of the start.");
         knots.emplace_back(static_cast<float>(offset[0]), static_cast<float>(offset[1]),
-                           static_cast<float>(offset[2]));
+                           Is2D() ? 0.f : static_cast<float>(offset[2]));
     }
     const auto spline = Spline3::FromCatmullRom(knots, settings.closed);
     if (!spline) return Refuse(settings.closed ? "A loop needs three distinct points."
@@ -67,7 +67,11 @@ PathLayout PathPlacement::Preview(const PathSettings& settings) const
         copy.position = Coordinates(sample->position);
         if (settings.follow)
         {
-            const auto q = sample->Rotation();
+            // The planar heading is local +X. A 3D look rotation would tilt a sprite.
+            const auto q = Is2D()
+                ? SagaEngine::Math::Quat::FromAxisAngle(Vec3::Back(),
+                    std::atan2(sample->tangent.y, sample->tangent.x))
+                : sample->Rotation();
             copy.rotation = {q.x, q.y, q.z, q.w};
             for (auto v : copy.rotation)
                 if (!std::isfinite(v)) return Refuse("Cannot orient a copy on this path.");

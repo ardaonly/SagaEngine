@@ -12,6 +12,11 @@
 
 namespace SagaEditor
 {
+/// Convert a world pivot into the parent frame, optionally aligning scaled +Y.
+[[nodiscard]] std::optional<SceneTransformReadModel> PlaceWorldPivot(
+    const SceneTransformReadModel& startLocal, const SagaEngine::Math::AffineTransform& parentWorld,
+    SagaEngine::Math::Vec3 worldPoint, const SagaEngine::Math::Vec3* worldUp = nullptr) noexcept;
+
 struct GizmoGroundPlacement
 {
     SceneTransformReadModel local;

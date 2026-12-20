@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/SceneEditing/PathPlacement.h"
+#include "SagaEditor/SceneEditing/ObjectBrush.h"
+#include "SagaEditor/Viewport/EditorRenderSceneSnapshot.h"
 #include "SagaEditor/SceneEditing/ScatterPlacement.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 
@@ -348,6 +350,186 @@ TEST_F(PathPlacementTests, RefusesScriptedChildrenInsteadOfCopyingBindings)
     EXPECT_FALSE(tool.Commit(scene, history, {}, error));
     EXPECT_FALSE(history.CanUndo());
     EXPECT_EQ(scene.Entities().size(), 3u);
+}
+
+TEST_F(PathPlacementTests, FlatHeadingFollowsXYAndKeepsTheSourceLayer)
+{
+    ASSERT_TRUE(scene.SetDimension(SceneDimension::TwoD));
+    PathSettings s;
+    s.offsets = {{0,10,300}};
+    s.follow = true;
+    const PathPlacement pathTool(scene, "lamp");
+    const auto plan = pathTool.Preview(s);
+    ASSERT_EQ(plan.copies.size(), 2u) << plan.error;
+    EXPECT_NEAR(plan.length, 10, 0.001);
+    const auto& last = plan.copies.back();
+    EXPECT_EQ(last.position[2], 0);
+    EXPECT_NEAR(last.position[1], 10, 0.001);
+    EXPECT_NEAR(last.rotation[2], std::sqrt(0.5), 0.001);
+    EXPECT_NEAR(last.rotation[3], std::sqrt(0.5), 0.001);
+    std::string error;
+    ASSERT_TRUE(pathTool.Commit(scene, history, s, error)) << error;
+    const auto world = SceneEntityWorldTransform(scene, "lamp-2");
+    EXPECT_NEAR(world.position.y, 12, 0.001);
+    EXPECT_NEAR(world.position.z, -4, 0.001);
+}
+
+TEST_F(ScatterPlacementTests, FlatScatterChecksXYObstaclesAndTurnsAroundZ)
+{
+    ASSERT_TRUE(scene.SetDimension(SceneDimension::TwoD));
+    ScatterSettings s;
+    s.count = 1;
+    s.offsetZ = 12;
+    s.width = s.depth = 0.1;
+    const ScatterPlacement tool(scene, "lamp");
+    const auto plan = tool.Preview(s);
+    ASSERT_EQ(plan.copies.size(), 1u) << plan.error;
+    const auto& pose = plan.copies.front();
+    EXPECT_NEAR(pose.position[1], 12, 0.051);
+    EXPECT_EQ(pose.position[2], 0);
+    EXPECT_EQ(pose.rotation[1], 0);
+    EXPECT_NE(pose.rotation[2], 0);
+    std::string error;
+    ASSERT_TRUE(tool.Commit(scene, history, s, error)) << error;
+    EXPECT_TRUE(ScatterPlacement(scene, "lamp").Preview(s).copies.empty());
+    history.Undo();
+    EXPECT_EQ(ScatterPlacement(scene, "lamp").Preview(s).copies.size(), 1u);
+}
+
+using ObjectBrushTests = PathPlacementTests;
+constexpr std::string_view lampPalette[] = {"lamp"};
+
+TEST_F(ObjectBrushTests, WeightedStrokeSurvivesEventSplitsAndOneUndo)
+{
+    const auto rock = scene.CreateEntity("Rock", "road",
+        R"([{"type":"Transform","position":[1,2,3],"rotation":[0,0,0,1],"scale":[1,1,1]}])");
+    ASSERT_TRUE(rock);
+    const std::string_view palette[] = {"lamp", *rock};
+    BrushSettings s;
+    s.radius = 8;
+    s.weights = {1, 3};
+    s.samples = 1;
+    s.spacing = 6;
+    ObjectBrush whole(scene, palette, s), split(scene, palette, s);
+    ASSERT_TRUE(whole.Error().empty()) << whole.Error();
+    const auto pick = [&](float x, float y) { return whole.OnPlane({{x,50,y}, {0,-1,0}}); };
+    whole.Trace(0, 10, pick);
+    whole.Trace(120, 10, pick);
+    for (int i = 0; i <= 120; ++i) split.Trace(static_cast<float>(i), 10, pick);
+    ASSERT_EQ(whole.Points().size(), 16u);
+    ASSERT_EQ(whole.Points().size(), split.Points().size());
+    std::size_t lamps = 0;
+    for (std::size_t i = 0; i < whole.Points().size(); ++i)
+    {
+        EXPECT_EQ(whole.Choices()[i], split.Choices()[i]);
+        EXPECT_EQ(whole.Points()[i], split.Points()[i]);
+        if (!whole.Choices()[i]) ++lamps;
+    }
+    EXPECT_GT(lamps, 0u);
+    EXPECT_LT(lamps, whole.Points().size());
+    EXPECT_FALSE(history.CanUndo());
+    std::string error;
+    const auto id = whole.Commit(scene, history, error);
+    ASSERT_TRUE(id) << error;
+    EXPECT_EQ(scene.Entities().size(), 5u + 16u + lamps);
+    EXPECT_FALSE(split.Commit(scene, history, error));
+    history.Undo();
+    EXPECT_FALSE(history.CanUndo());
+    ASSERT_EQ(scene.Entities().size(), 4u);
+    history.Redo();
+    ASSERT_EQ(scene.Save(), DocumentSaveStatus::Saved);
+    SceneDocument reopened(path);
+    ASSERT_TRUE(reopened.Load());
+    ASSERT_TRUE(reopened.FindEntity(*id));
+    for (std::size_t i = 0; i < whole.Points().size(); ++i)
+    {
+        const auto suffix = std::to_string(i + 1);
+        const auto key = (whole.Choices()[i] ? "rock-" : "lamp-") + suffix;
+        const auto* child = reopened.FindEntity(key);
+        ASSERT_TRUE(child) << key;
+        EXPECT_EQ(child->parentEntityId, id);
+        EXPECT_EQ(SceneEntityWorldTransform(reopened, key).position, whole.Points()[i]);
+        if (!whole.Choices()[i])
+        {
+            const auto* bulb = reopened.FindEntity("bulb-" + suffix);
+            ASSERT_TRUE(bulb);
+            EXPECT_EQ(bulb->parentEntityId, key);
+        }
+    }
+}
+
+TEST_F(ObjectBrushTests, UsesVisibleMeshNormalAndRejectsSteepFacesAndMisses)
+{
+    using SagaEngine::Math::Vec3;
+    const ViewportPickMesh mesh({{-10,-5,-10}, {10,5,-10}, {0,0,10}}, {0,1,2});
+    const ViewportRay ray{{0,10,0}, {0,-1,0}};
+    const auto hit = mesh.Intersect(ray, {}, 0, 20);
+    ASSERT_TRUE(hit);
+    const GizmoVertexSource source{mesh.Positions(), mesh.Indices(), {}, 1};
+    const auto face = source.SurfaceAt(ray, *hit);
+    ASSERT_TRUE(face);
+    BrushSettings s;
+    s.surface = true;
+    s.maxSlope = 20;
+    s.samples = 1;
+    s.offset = 1;
+    ObjectBrush blocked(scene, lampPalette, s);
+    blocked.Trace(10, 10, [&](float,float) { return face; });
+    EXPECT_TRUE(blocked.Points().empty());
+    EXPECT_FALSE(blocked.OnPlane(ray));
+    std::string error;
+    EXPECT_FALSE(blocked.Commit(scene, history, error));
+    EXPECT_FALSE(history.CanUndo());
+    s.maxSlope = 30;
+    ObjectBrush brush(scene, lampPalette, s);
+    brush.Trace(10, 10, [&](float,float) { return std::optional<GizmoSurface>{}; });
+    EXPECT_TRUE(brush.Points().empty());
+    brush.Trace(24, 10, [&](float,float) { return face; });
+    ASSERT_EQ(brush.Points().size(), 1u);
+    ASSERT_TRUE(brush.Commit(scene, history, error)) << error;
+    const auto world = SceneEntityWorldTransform(scene, "lamp-1");
+    EXPECT_LT((world.position - (face->point + face->normal)).Length(), 0.0001f);
+    EXPECT_LT((world.TransformVector(Vec3::Up()).Normalized() - face->normal).Length(), 0.0001f);
+}
+
+TEST_F(ObjectBrushTests, FlatSpacingIncludesYAndPreservesDepth)
+{
+    ASSERT_TRUE(scene.SetDimension(SceneDimension::TwoD));
+    BrushSettings s;
+    s.samples = 1;
+    ObjectBrush brush(scene, lampPalette, s);
+    EXPECT_FALSE(brush.OnPlane({{0,0,15}, {0,0,1}}));
+    EXPECT_FALSE(brush.OnPlane({{0,0,15}, {1,0,0}}));
+    const auto pick = [&](float x, float y) { return brush.OnPlane({{x,y,15}, {0,0,-1}}); };
+    brush.Trace(10, 0, pick);
+    brush.Trace(10, 28, pick);
+    ASSERT_EQ(brush.Points().size(), 3u);
+    std::string error;
+    ASSERT_TRUE(brush.Commit(scene, history, error)) << error;
+    EXPECT_EQ(SceneEntityWorldTransform(scene, "lamp-3").position, (SagaEngine::Math::Vec3{10,28,-4}));
+    s.surface = true;
+    EXPECT_FALSE(ObjectBrush(scene, lampPalette, s).Error().empty());
+}
+
+TEST_F(ObjectBrushTests, InvalidPalettesDoNotEditAndCapacityCountsChildren)
+{
+    const std::string_view duplicate[] = {"lamp", "lamp"};
+    const std::string_view nested[] = {"lamp", "bulb"};
+    EXPECT_FALSE(ObjectBrush(scene, duplicate, {}).Error().empty());
+    EXPECT_FALSE(ObjectBrush(scene, nested, {}).Error().empty());
+    BrushSettings s;
+    s.weights = {0};
+    EXPECT_FALSE(ObjectBrush(scene, lampPalette, s).Error().empty());
+    s.weights = {1};
+    s.radius = 8;
+    s.samples = 1;
+    ObjectBrush brush(scene, lampPalette, s);
+    const auto pick = [&](float x, float y) { return brush.OnPlane({{x,50,y}, {0,-1,0}}); };
+    for (int i = 0; i < 600; ++i) brush.Trace(4.f * i, 1, pick);
+    EXPECT_TRUE(brush.Full());
+    EXPECT_EQ(brush.Points().size(), 512u);
+    EXPECT_FALSE(scene.Snapshot().dirty);
+    EXPECT_FALSE(history.CanUndo());
 }
 }
 }

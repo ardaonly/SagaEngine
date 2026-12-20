@@ -2,6 +2,7 @@
 
 #include "SagaEditor/Panels/WorldViewportPanel.h"
 #include "SelectionLayoutMenu.h"
+#include "ObjectPaintTool.h"
 #include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
 #include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 #include <QToolTip>
@@ -192,12 +193,14 @@ public:
 
     void BindJournal(UndoRedoStack* value) noexcept
     {
+        if (journal != value) StopPainting();
         if (journal != value) EndGizmoDrag(false);
         journal = value;
     }
 
     void SetMode(ViewportMode value)
     {
+        StopPainting();
         StopFlight();
         EndGizmoDrag(false);
         mode = value;
@@ -286,6 +289,7 @@ public:
         {
             selectionSubscription = selection->Subscribe([this](const auto& values)
             {
+                StopPainting();
                 cachedFrame.reset();
                 // A single captured handle survives a transient empty hierarchy row.
                 if (transformDrag && values != transformDrag->Selection() &&
@@ -339,12 +343,14 @@ protected:
     }
     void hideEvent(QHideEvent* event) override
     {
+        StopPainting();
         ResetViewportInput();
         host.Hide();
         QWidget::hideEvent(event);
     }
     void focusOutEvent(QFocusEvent* event) override
     {
+        if (paint) { paint->CancelStroke(); RequestFrame(); }
         StopFlight();
         pendingPick.reset();
         layoutClick = false;
@@ -354,6 +360,7 @@ protected:
     }
     void resizeEvent(QResizeEvent* event) override
     {
+        if (paint) paint->CancelStroke();
         diagnosticLabel->setGeometry(rect());
         resizeTimer.start();
         QWidget::resizeEvent(event);
@@ -363,6 +370,21 @@ protected:
         pendingPick.reset();
         if (event->button() != Qt::RightButton) StopFlight();
         if (transformDrag) { event->accept(); return; }
+        if (paint)
+        {
+            setFocus();
+            if (event->button() == Qt::RightButton) StopPainting();
+            else if (event->button() == Qt::LeftButton && observedScene && journal)
+            {
+                if (paint->Surface() && (!host.Status().backendReady ||
+                    host.LoadedSceneId() != observedScene->SceneId() || !paintGeometryReady))
+                    QToolTip::showText(event->globalPosition().toPoint(), tr("Wait for the scene meshes."), this);
+                else if (!paint->Begin(*observedScene))
+                    QToolTip::showText(event->globalPosition().toPoint(), paint->Message(), this);
+                else PaintAt(event->position());
+            }
+            return;
+        }
         layoutClick = event->button() == Qt::RightButton && event->buttons() == Qt::RightButton &&
                       !event->modifiers() && !transformDrag && flightMask == FlyDirection::None &&
                       selection && !selection->IsEmpty();
@@ -383,6 +405,13 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override
     {
         const auto position = event->position();
+        if (paint)
+        {
+            if (paint->Drawing() && !event->buttons().testFlag(Qt::LeftButton))
+                paint->CancelStroke();
+            PaintAt(position);
+            return;
+        }
         // Keep a stationary right click available for the selection menu.
         if (layoutClick && event->buttons() == Qt::RightButton &&
             (position - pressPosition).manhattanLength() < kClickDistance) return;
@@ -421,6 +450,38 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override
     {
         input.buttons = Buttons(event->buttons());
+        if (paint)
+        {
+            if (event->button() == Qt::LeftButton && paint->Drawing() && observedScene && journal)
+            {
+                PaintAt(event->position());
+                // The transaction notifies the workspace synchronously.
+                auto tool = std::move(paint);
+                auto* scene = observedScene;
+                const auto ids = selection ? selection->GetAll() : std::vector<SelectableId>{};
+                const auto savedPivot = selectionPivot;
+                auto* owner = selection;
+                auto* history = journal;
+                const bool committed = tool->Finish(*scene, *history);
+                QToolTip::showText(event->globalPosition().toPoint(), tool->Message(), this);
+                const auto stillBound = [&]
+                {
+                    return !shuttingDown && observedScene == scene && selection && selection == owner &&
+                           journal == history && !ids.empty() && !paint && !transformDrag && !previousTool;
+                };
+                if (committed && stillBound() && selection->IsEmpty()) selection->SetSelection(ids);
+                if (stillBound() &&
+                    ids == selection->GetAll() && tool->Flat() == (scene->Dimension() == SceneDimension::TwoD))
+                {
+                    selectionPivot = savedPivot;
+                    cachedFrame.reset();
+                    paint = std::move(tool);
+                }
+                else if (!paint) unsetCursor();
+                RequestFrame();
+            }
+            return;
+        }
         const bool openLayout = layoutClick && event->button() == Qt::RightButton &&
             !event->buttons() && (event->position() - pressPosition).manhattanLength() < kClickDistance;
         layoutClick = false;
@@ -454,6 +515,7 @@ protected:
     }
     void wheelEvent(QWheelEvent* event) override
     {
+        if (paint && paint->Drawing()) { event->accept(); return; }
         if (transformDrag) { event->accept(); return; }
         if (CanFly() && event->buttons().testFlag(Qt::RightButton))
         {
@@ -473,6 +535,21 @@ protected:
     }
     void keyPressEvent(QKeyEvent* event) override
     {
+        if (paint && event->key() == Qt::Key_Escape)
+        {
+            StopPainting();
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_B && !event->modifiers() && !event->isAutoRepeat() &&
+            !transformDrag && input.buttons == MouseButton::None)
+        {
+            if (paint) StopPainting();
+            else StartPainting();
+            event->accept();
+            return;
+        }
+        if (paint) { QWidget::keyPressEvent(event); return; }
         const auto key = event->key();
         if (key == Qt::Key_Escape && previousTool && !event->isAutoRepeat())
         {
@@ -700,6 +777,7 @@ private:
         const bool switched = observedScene != nextScene;
         if (switched)
         {
+            StopPainting();
             pendingPick.reset();
             ++layoutRevision;
             ClearGizmoDrag();
@@ -712,6 +790,7 @@ private:
             {
                 ++layoutRevision;
                 cachedFrame.reset();
+                if (paint) paint->CancelStroke();
                 ClearGizmoDrag();
                 ApplySceneDimension();
                 RebuildScene();
@@ -752,15 +831,18 @@ private:
             camera.pitchRadians = -0.45;
             mode = ViewportMode::Perspective;
         }
+        if (changed) StopPainting();
         if (changed) RequestFrame();
     }
 
     void RebuildScene()
     {
+        if (paint && paint->Surface()) paint->CancelStroke();
+        paintGeometryReady = false;
         if (!observedScene || contentRoot.empty()) return;
         auto built = BuildEditorRenderSceneSnapshot(*observedScene);
         if (built.Succeeded())
-            (void)host.LoadScene(std::move(built.snapshot), contentRoot);
+            paintGeometryReady = host.LoadScene(std::move(built.snapshot), contentRoot);
         RequestFrame();
     }
 
@@ -850,6 +932,12 @@ private:
 
     void UpdateGizmoOverlay()
     {
+        if (paint)
+        {
+            host.SetOverlayLines(paint->Overlay(camera, static_cast<float>(PhysicalWidth()),
+                static_cast<float>(PhysicalHeight()), static_cast<float>(devicePixelRatioF())));
+            return;
+        }
         const auto frame = GizmoFrame();
         if (!frame) { host.SetOverlayLines({}); return; }
         const auto height = static_cast<float>(PhysicalHeight());
@@ -971,6 +1059,71 @@ private:
         RequestFrame();
     }
 
+    void StopPainting()
+    {
+        if (!paint) return;
+        paint.reset();
+        unsetCursor();
+        input.buttons = MouseButton::None;
+        RequestFrame();
+    }
+
+    void StartPainting()
+    {
+        if (!observedScene || !selection || !journal || shuttingDown || transformDrag || paint) return;
+        if (previousTool)
+        {
+            QToolTip::showText(mapToGlobal(rect().center()), tr("Press Insert to finish editing the pivot first."), this);
+            return;
+        }
+        StopFlight();
+        auto* scene = observedScene;
+        auto* history = journal;
+        auto* owner = selection;
+        const auto ids = selection->GetAll();
+        const auto revision = layoutRevision;
+        std::vector<const SceneEntityReadModel*> roots;
+        if (ids.size() == 1)
+        {
+            if (const auto* entity = PrimaryEntityWithTransform()) roots.push_back(entity);
+        }
+        else roots = ResolveSceneLayoutSelection(*observedScene, ids).roots;
+        auto tool = std::make_unique<ObjectPaintTool>();
+        if (!tool->Configure(this, *observedScene, roots))
+        {
+            if (!tool->Message().isEmpty()) QToolTip::showText(mapToGlobal(rect().center()), tool->Message(), this);
+            return;
+        }
+        if (shuttingDown || revision != layoutRevision || observedScene != scene || journal != history ||
+            selection != owner || ids != selection->GetAll() || transformDrag || previousTool || paint) return;
+        pendingPick.reset();
+        layoutClick = false;
+        hoveredHandle = GizmoHandle::None;
+        paint = std::move(tool);
+        setCursor(Qt::CrossCursor);
+        setFocus();
+        RequestFrame();
+    }
+
+    void PaintAt(const QPointF& position)
+    {
+        paint->Move(position, [this](float x, float y) -> std::optional<GizmoSurface>
+        {
+            if (x < 0 || y < 0 || x >= width() || y >= height()) return {};
+            const auto ray = RayAt({x, y});
+            if (!paint->Surface()) return paint->OnPlane(ray);
+            const auto ratio = static_cast<float>(devicePixelRatioF());
+            const auto hit = host.PickSurface(x * ratio, y * ratio, camera);
+            if (!hit) return {};
+            const auto* entity = paint->Mesh(hit->entityId);
+            if (!entity) return {};
+            const auto mesh = host.LayoutMesh(*entity, 1);
+            if (!mesh) return {};
+            return mesh->SurfaceAt(ray, {hit->triangleIndex, hit->distance, hit->weights});
+        });
+        RequestFrame();
+    }
+
     void PivotChanged()
     {
         cachedFrame.reset();
@@ -1075,12 +1228,26 @@ private:
         add(tr("Reset pivot\tShift+P"), [this] { ResetPivot(); });
     }
 
+    void AddPaintAction(QMenu* menu)
+    {
+        if (!selection || !observedScene) return;
+        const auto ids = std::make_shared<const std::vector<SelectableId>>(selection->GetAll());
+        auto* action = menu->addAction(tr("Paint Objects...\tB"));
+        action->setObjectName("saga.viewport.paint");
+        action->setEnabled(journal && !previousTool && !transformDrag && !paint);
+        QObject::connect(action, &QAction::triggered, this, [this, ids, revision = layoutRevision]
+        {
+            if (selection && revision == layoutRevision && *ids == selection->GetAll()) StartPainting();
+        });
+    }
+
     void ShowPivotMenu(const QPoint& at)
     {
         if (!GizmoFrame()) return;
         auto* menu = new QMenu(this);
         QObject::connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
         PopulatePivotMenu(menu, at);
+        AddPaintAction(menu);
         menu->popup(at);
     }
 
@@ -1110,6 +1277,7 @@ private:
             });
         menu->addSeparator();
         PopulatePivotMenu(menu->addMenu(tr("Pivot")), at);
+        AddPaintAction(menu);
         menu->popup(at);
     }
 
@@ -1179,6 +1347,7 @@ private:
 
     void DetachWorkspace()
     {
+        StopPainting();
         StopFlight();
         pendingPick.reset();
         EndGizmoDrag(false);
@@ -1194,6 +1363,7 @@ private:
     }
     void DetachSelection()
     {
+        StopPainting();
         if (selection && selectionSubscription != kInvalidSelectionSubscription)
             selection->Unsubscribe(selectionSubscription);
         selection = nullptr; selectionSubscription = kInvalidSelectionSubscription;
@@ -1208,6 +1378,8 @@ private:
     QTimer flightTimer;
     QElapsedTimer flightClock;
     FlyDirection flightMask = FlyDirection::None;
+    bool paintGeometryReady = false;
+    std::unique_ptr<ObjectPaintTool> paint;
     bool localAxes = false;
     SelectionPivot selectionPivot;
     std::optional<GizmoMode> previousTool;

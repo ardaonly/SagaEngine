@@ -47,6 +47,8 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/SceneEditing/PathPlacement.cpp
         Private/SagaEditor/SceneEditing/PropPlacement.cpp
         Private/SagaEditor/SceneEditing/ScatterPlacement.cpp
+        Private/SagaEditor/SceneEditing/PlacementSampling.h
+        Private/SagaEditor/SceneEditing/ObjectBrush.cpp
         Private/SagaEditor/SceneEditing/GameplayPieces.cpp
         Private/SagaEditor/SceneEditing/SceneObjectPresets.cpp
         Private/SagaEditor/SceneEditing/SceneSelectionIdentity.cpp
@@ -112,6 +114,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/SceneEditing/PathPlacement.h
         Public/SagaEditor/SceneEditing/PropPlacement.h
         Public/SagaEditor/SceneEditing/ScatterPlacement.h
+        Public/SagaEditor/SceneEditing/ObjectBrush.h
         Public/SagaEditor/SceneEditing/SceneSelectionIdentity.h
         Public/SagaEditor/SceneEditing/SceneLayoutSelection.h
         Public/SagaEditor/SceneEditing/SceneTransformSelection.h

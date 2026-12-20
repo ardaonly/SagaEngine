@@ -21,6 +21,8 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/PathPlacementDialog.h
         Private/SagaEditorQt/Panels/ScatterDialog.cpp
         Private/SagaEditorQt/Panels/ScatterDialog.h
+        Private/SagaEditorQt/Panels/ObjectPaintTool.h
+        Private/SagaEditorQt/Panels/ObjectPaintTool.cpp
         Private/SagaEditorQt/Panels/InspectorPanel.cpp
         Private/SagaEditorQt/Panels/KitPanel.cpp
         Private/SagaEditorQt/Panels/ProblemsPanel.cpp
