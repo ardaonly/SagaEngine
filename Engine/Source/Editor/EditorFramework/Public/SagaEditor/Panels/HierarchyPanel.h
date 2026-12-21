@@ -71,6 +71,11 @@ public:
     /// returns to the panel's own rows.
     void SetStripView(bool strip);
     [[nodiscard]] bool StripView() const noexcept;
+    /// Groups the tree's top objects under WORLD, LIGHT & CAMERA and
+    /// PLAYERS (Balanced), each object under the group of what it is; the
+    /// objects inside them stay inside their parents. Off lists them as one tree.
+    void SetKindGroups(bool groups);
+    [[nodiscard]] bool KindGroups() const noexcept;
     /// Shows only the objects whose name holds the text, as the panel's
     /// own search box does.
     void SetSearchText(const std::string& text);

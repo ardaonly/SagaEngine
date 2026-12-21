@@ -189,6 +189,10 @@ QToolButton#CodeBoxViewRelatedCode:hover, QToolButton#CodeBoxViewRelatedCode:che
 QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
 QToolButton#SagaKitPackages { color: {text}; }
 QWidget#SagaKit QListWidget#SagaHierarchyCards { background: {surface}; border: 0; }
+QTreeWidget#SagaHierarchyTree[sagaGrouped="true"] { border: 0; background: {surface}; outline: 0; }
+QTreeWidget#SagaHierarchyTree[sagaGrouped="true"]::item { padding: 4px 6px; border: 0; }
+QTreeWidget#SagaHierarchyTree[sagaGrouped="true"]::item:hover,
+QTreeWidget#SagaHierarchyTree[sagaGrouped="true"]::item:selected { background: transparent; color: {text}; }
 QWidget#SagaHierarchyStripActions QToolButton { color: {text}; padding: 4px 6px; }
 QGroupBox[role="plainGroup"] { border: 0; margin-top: 0; padding: 0; }
 QLineEdit[role="inspectorName"] { border: 1px solid transparent; background: transparent; font-size: 16px; font-weight: 600; padding: 0 2px; }

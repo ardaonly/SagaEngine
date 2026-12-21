@@ -34,6 +34,8 @@
 #include <QListWidget>
 #include <QHBoxLayout>
 #include <QMenu>
+#include <QPainter>
+#include <QStyledItemDelegate>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QToolButton>
@@ -43,6 +45,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -63,6 +66,84 @@ constexpr int kCostEntityRole = Qt::UserRole + 3;
 /// At most this many senders are listed under the tree; the rest are small.
 constexpr int kMaxCostRows = 40;
 
+/// The groups of the tree's top objects in Balanced, in their order.
+enum class ObjectGroup : int { World, LightAndCamera, Players };
+constexpr std::array<const char*, 3> kGroupNames{"WORLD", "LIGHT & CAMERA", "PLAYERS"};
+/// A group's row carries its group; object rows never do.
+constexpr int kGroupRole = Qt::UserRole + 4;
+
+/// Lights and cameras light and show the world; the player and its start
+/// are the players; the rest is the world.
+ObjectGroup GroupOf(const SceneEntityReadModel& entity)
+{
+    const auto icon = IconForEntity(entity);
+    if (icon == EditorIcon::Camera || icon == EditorIcon::Light || icon == EditorIcon::SpotLight)
+        return ObjectGroup::LightAndCamera;
+    std::string name = entity.name;
+    std::transform(name.begin(), name.end(), name.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (icon == EditorIcon::SpawnPoint || name.find("player") != std::string::npos) return ObjectGroup::Players;
+    return ObjectGroup::World;
+}
+
+/// Balanced's rows, drawn as the editor design shows them: a group's
+/// heading in small, spaced capitals with its arrow on the right, and the
+/// chosen object in bold.
+class GroupedRowsDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        if (!index.data(kGroupRole).isValid())
+        {
+            QStyledItemDelegate::paint(painter, option, index);
+            return;
+        }
+        const auto* view = qobject_cast<const QTreeView*>(option.widget);
+        const bool open = view && view->isExpanded(index);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        auto muted = option.palette.color(QPalette::Text);
+        muted.setAlpha(150);
+        auto font = option.font;
+        font.setPixelSize(11);
+        font.setWeight(QFont::DemiBold);
+        font.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
+        painter->setFont(font);
+        painter->setPen(muted);
+        // The heading sits low in its row, so the space above it parts the groups.
+        const QRect text = option.rect.adjusted(14, 16, -30, -2);
+        painter->drawText(text, Qt::AlignLeft | Qt::AlignVCenter, index.data(Qt::DisplayRole).toString());
+        // A small filled arrow on the right: down while open, right while shut.
+        const QPointF at(option.rect.right() - 16.0, text.center().y() + 0.5);
+        QPolygonF arrow;
+        if (open) arrow << at + QPointF(-4, -2) << at + QPointF(4, -2) << at + QPointF(0, 3);
+        else arrow << at + QPointF(-2, -4) << at + QPointF(3, 0) << at + QPointF(-2, 4);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(muted);
+        painter->drawPolygon(arrow);
+        painter->restore();
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        auto size = QStyledItemDelegate::sizeHint(option, index);
+        size.setHeight(std::max(size.height(), 28));
+        // A heading's row is taller: the room above it parts it from the group before.
+        if (index.data(kGroupRole).isValid()) size.setHeight(size.height() + 16);
+        return size;
+    }
+
+protected:
+    void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (option->state.testFlag(QStyle::State_Selected)) option->font.setWeight(QFont::DemiBold);
+    }
+};
+
 /// A tree that reports where an entity was dropped and leaves the actual move
 /// to the scene, which rebuilds the tree once the change is accepted.
 class EntityTree final : public QTreeWidget
@@ -71,8 +152,49 @@ public:
     using QTreeWidget::QTreeWidget;
     /// Dropped entity id, new parent id (empty for the top level).
     std::function<void(const std::string&, const std::string&)> onReparent;
+    /// Balanced: the chosen row is marked across the whole width with the
+    /// accent bar at its left edge.
+    bool grouped = false;
 
 protected:
+    void drawRow(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        const bool chosen = grouped && selectionModel() && selectionModel()->isSelected(index);
+        const QRect row(0, option.rect.top(), viewport()->width(), option.rect.height());
+        // The whole row is marked, from the window's edge, not just the name.
+        if (chosen) painter->fillRect(row, palette().color(QPalette::Highlight));
+        else if (grouped && option.state.testFlag(QStyle::State_MouseOver) &&
+                 !index.data(kGroupRole).isValid())
+            painter->fillRect(row, palette().color(QPalette::Window));
+        QTreeWidget::drawRow(painter, option, index);
+        if (chosen) painter->fillRect(QRect(0, option.rect.top(), 3, option.rect.height()),
+                                      palette().color(QPalette::Link));
+    }
+
+    /// Balanced draws its own small arrow for an object with objects inside,
+    /// in the same muted ink as the headings.
+    void drawBranches(QPainter* painter, const QRect& rect, const QModelIndex& index) const override
+    {
+        if (!grouped)
+        {
+            QTreeWidget::drawBranches(painter, rect, index);
+            return;
+        }
+        if (!model()->hasChildren(index)) return;
+        auto ink = palette().color(QPalette::Text);
+        ink.setAlpha(150);
+        const QPointF at(rect.right() - indentation() / 2.0, rect.center().y() + 0.5);
+        QPolygonF arrow;
+        if (isExpanded(index)) arrow << at + QPointF(-3.5, -1.5) << at + QPointF(3.5, -1.5) << at + QPointF(0, 2.5);
+        else arrow << at + QPointF(-1.5, -3.5) << at + QPointF(2.5, 0) << at + QPointF(-1.5, 3.5);
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(ink);
+        painter->drawPolygon(arrow);
+        painter->restore();
+    }
+
     void dropEvent(QDropEvent* event) override
     {
         const auto dragged = selectedItems();
@@ -130,6 +252,14 @@ struct HierarchyPanel::Impl
     QAbstractItemDelegate* plainDelegate = nullptr;
     KitCardDelegate* stripDelegate = nullptr;
     bool         stripView = false;
+    bool         kindGroups = false;
+    QAbstractItemDelegate* plainTreeDelegate = nullptr;
+    QAbstractItemDelegate* groupedDelegate = nullptr;
+    int          plainIndentation = -1;
+    QAction*     searchLens = nullptr;
+    /// The groups shut by the creator, kept shut when the rows are made again.
+    std::unordered_set<int> shutGroups;
+    bool         openingRows = false; ///< The rows being opened after a rebuild, not by the creator.
     bool         cardsBeforeStrip = false;
     QLabel*      notice    = nullptr;
     QAction*     deleteAction = nullptr;
@@ -263,6 +393,21 @@ struct HierarchyPanel::Impl
             }, "That move would put the object inside itself.");
             Select(id);
         };
+        // A group's heading opens and shuts with one click.
+        QObject::connect(tree, &QTreeWidget::itemClicked, [](QTreeWidgetItem* item, int)
+        {
+            if (item && item->data(0, kGroupRole).isValid()) item->setExpanded(!item->isExpanded());
+        });
+        QObject::connect(tree, &QTreeWidget::itemCollapsed, [this](QTreeWidgetItem* item)
+        {
+            if (!openingRows && item->data(0, kGroupRole).isValid())
+                shutGroups.insert(item->data(0, kGroupRole).toInt());
+        });
+        QObject::connect(tree, &QTreeWidget::itemExpanded, [this](QTreeWidgetItem* item)
+        {
+            if (!openingRows && item->data(0, kGroupRole).isValid())
+                shutGroups.erase(item->data(0, kGroupRole).toInt());
+        });
         layout->addWidget(tree);
         BuildCards(layout);
         notice = new QLabel(widget);
@@ -387,7 +532,9 @@ struct HierarchyPanel::Impl
                 menu.addAction(duplicateAction);
                 menu.addAction(repeatAction);
                 menu.addAction(scatterAction);
-                if (tree->selectedItems().front()->parent()) menu.addAction(unparentAction);
+                if (auto* parent = tree->selectedItems().front()->parent();
+                    parent && !parent->data(0, kGroupRole).isValid())
+                    menu.addAction(unparentAction);
                 menu.addSeparator();
                 menu.addAction(deleteAction);
             }
@@ -428,7 +575,10 @@ struct HierarchyPanel::Impl
     {
         const auto visit = [&text](QTreeWidgetItem* item, const auto& self) -> bool
         {
-            bool visible = text.isEmpty() || item->text(0).contains(text, Qt::CaseInsensitive);
+            // A group shows while one of its objects does, never for its own name.
+            const bool group = item->data(0, kGroupRole).isValid();
+            bool visible = !group && (text.isEmpty() || item->text(0).contains(text, Qt::CaseInsensitive));
+            if (group && text.isEmpty()) visible = true;
             for (int child = 0; child < item->childCount(); ++child)
                 visible = self(item->child(child), self) || visible;
             item->setHidden(!visible);
@@ -825,6 +975,7 @@ struct HierarchyPanel::Impl
     void Populate()
     {
         PopulateScenes();
+        if (kindGroups) searchBox->setPlaceholderText(QStringLiteral("Find in %1").arg(SceneTitle()));
         const auto* active = workspace ? workspace->ActiveScene() : nullptr;
         // Every saved edit moves the workspace generation, and the workspace
         // listener then subscribes again before calling this. The rows hold
@@ -870,20 +1021,82 @@ struct HierarchyPanel::Impl
             item->setData(0, kIconRole, icon);
             items.emplace(entity.entityId, item);
         }
+        std::array<QTreeWidgetItem*, kGroupNames.size()> groups{};
         for (const auto& entity : scene.Entities())
         {
             auto* item = items.at(entity.entityId);
             if (entity.parentEntityId && items.contains(*entity.parentEntityId))
                 items.at(*entity.parentEntityId)->addChild(item);
+            else if (kindGroups)
+            {
+                auto*& group = groups[static_cast<std::size_t>(GroupOf(entity))];
+                if (!group) group = MakeGroupRow(static_cast<int>(GroupOf(entity)));
+                group->addChild(item);
+            }
             else tree->addTopLevelItem(item);
         }
+        // The groups keep their order, and a group with nothing in it is left out.
+        for (auto* group : groups)
+            if (group) tree->addTopLevelItem(group);
+        const QScopedValueRollback<bool> opening(openingRows, true);
         tree->expandAll();
+        for (int top = 0; top < tree->topLevelItemCount(); ++top)
+            if (auto* group = tree->topLevelItem(top); group->data(0, kGroupRole).isValid() &&
+                shutGroups.contains(group->data(0, kGroupRole).toInt()))
+                group->setExpanded(false);
         RefreshIcons();
         FitStrip();
         ApplyNetworkCost();
         if (!searchBox->text().isEmpty()) ApplySearch(searchBox->text());
         // The selected object stays selected in the new rows.
         if (selection) SyncSelection(selection->GetAll());
+    }
+
+    /// A group's heading row: small capitals, not chosen or dragged, and an
+    /// object dropped on it goes to the top of the scene.
+    QTreeWidgetItem* MakeGroupRow(int group)
+    {
+        auto* row = new QTreeWidgetItem(QStringList{QString::fromLatin1(kGroupNames[static_cast<std::size_t>(group)])});
+        row->setData(0, kGroupRole, group);
+        row->setFlags(Qt::ItemIsEnabled | Qt::ItemIsDropEnabled);
+        return row;
+    }
+
+    void ShowKindGroups(bool on)
+    {
+        kindGroups = on;
+        // Balanced draws the tree as the editor design does: headings with
+        // their arrow on the right, no arrows of their own on the left, and
+        // the chosen row marked across the whole width.
+        if (!plainTreeDelegate) plainTreeDelegate = tree->itemDelegate();
+        if (!groupedDelegate) groupedDelegate = new GroupedRowsDelegate(tree);
+        if (plainIndentation < 0) plainIndentation = tree->indentation();
+        tree->grouped = on;
+        tree->setItemDelegate(on ? groupedDelegate : plainTreeDelegate);
+        tree->setRootIsDecorated(!on);
+        tree->setUniformRowHeights(!on);
+        tree->setIndentation(on ? 16 : plainIndentation);
+        tree->setProperty("sagaGrouped", on);
+        tree->style()->unpolish(tree);
+        tree->style()->polish(tree);
+        if (!searchLens)
+            searchLens = searchBox->addAction(MakeEditorIcon(EditorIcon::Search, EditorIconSurface::Theme,
+                                                             EditorIconColor::Mono), QLineEdit::LeadingPosition);
+        searchLens->setVisible(on);
+        searchBox->setPlaceholderText(on ? QStringLiteral("Find in %1").arg(SceneTitle())
+                                         : QStringLiteral("Search"));
+        // The rows are made again in their new places.
+        displayedRows.clear();
+        Populate();
+    }
+
+    [[nodiscard]] QString SceneTitle() const
+    {
+        const auto* active = workspace ? workspace->ActiveScene() : nullptr;
+        if (!active || active->SceneId().empty()) return QStringLiteral("the scene");
+        auto title = QString::fromStdString(active->SceneId());
+        title[0] = title[0].toUpper();
+        return title;
     }
 
     // ── Network cost ────────────────────────────────────────────────────────
@@ -1265,6 +1478,14 @@ void HierarchyPanel::SetStripView(bool strip)
 }
 
 bool HierarchyPanel::StripView() const noexcept { return m_impl->stripView; }
+
+void HierarchyPanel::SetKindGroups(bool groups)
+{
+    if (m_impl->kindGroups == groups) return;
+    m_impl->ShowKindGroups(groups);
+}
+
+bool HierarchyPanel::KindGroups() const noexcept { return m_impl->kindGroups; }
 
 void HierarchyPanel::SetSearchText(const std::string& text)
 {

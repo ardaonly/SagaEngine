@@ -1371,8 +1371,12 @@ void EditorShell::ApplyModePresentation(const EditorWorkMode& mode)
     const EffectiveWorkModePresentation presentation =
         m_host->GetEditorPreferences().Effective(mode);
     if (auto* hierarchy = dynamic_cast<HierarchyPanel*>(FindPanel("saga.panel.hierarchy")))
+    {
         hierarchy->SetNetworkCostVisibility(ParseNetworkCostVisibility(presentation.networkCost)
             .value_or(NetworkCostVisibility::Expensive));
+        // Balanced sorts the scene's objects under World, Light & Camera and Players.
+        hierarchy->SetKindGroups(mode.id == "balanced");
+    }
     if (auto* codeBox = dynamic_cast<CodeBoxPanel*>(FindPanel("saga.panel.code_box")))
     {
         codeBox->SetWorkModePresentation(presentation.codeBoxView,
