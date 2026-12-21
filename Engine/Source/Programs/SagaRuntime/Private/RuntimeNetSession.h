@@ -230,6 +230,7 @@ private:
         std::uint32_t acceptedMs = 0;
         std::uint32_t lastSequence = 0;
         bool hasReport = false;
+        bool awaitingTransform = false; ///< New owner waits for the server's starting pose.
     };
     struct Glide
     {

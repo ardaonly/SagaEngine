@@ -744,12 +744,7 @@ void RuntimeNetSession::ServerPeerLeft(NetPeerId id, const std::string& name)
     // What they moved goes back to the server.
     for (std::size_t index = 0; index < entityCount_; ++index)
         if (owners_[index] == id)
-        {
-            owners_[index] = 0;
-            Observe({0, NetEventKind::OwnerChanged, 0, HandleAt(index).value});
-            owned_[index] = {};
-            ServerSendOwner(index);
-        }
+            (void)SetOwner(HandleAt(index), 0);
     Writer left;
     left.Put(kPlayerLeft);
     left.Put(id);
@@ -768,17 +763,25 @@ bool RuntimeNetSession::SetOwner(Scripting::ScriptEntityHandle entity, NetPeerId
     if (owner != 0 && std::none_of(players_.begin(), players_.end(),
             [owner](const RuntimeNetPlayer& player) { return player.id == owner; }))
         return false;
-    if (owners_[*index] == owner) return true;
+    const auto previous = owners_[*index];
+    if (previous == owner) return true;
     owners_[*index] = owner;
     Observe({0, NetEventKind::OwnerChanged, owner, entity.value});
     auto& owned = owned_[*index];
+    // A player can regain control while a move from their last turn is in flight.
+    const auto nextEpoch = static_cast<std::uint8_t>(owned.epoch + 1U);
     owned = {};
-    owned.epoch = 1;
+    owned.epoch = nextEpoch;
     const auto record = Read(*index);
     owned.position = record.position;
     owned.rotation = record.rotation;
     owned.acceptedMs = nowMs_;
     ServerSendOwner(*index);
+    // The previous owner may have predicted a move, and the new owner may
+    // still be interpolating. Give both a fresh pose after the owner message.
+    for (auto& peer : peers_)
+        if (peer.id == owner || peer.id == previous) peer.sent[*index].known = false;
+    lastSendMs_ = 0;
     return true;
 }
 
@@ -1074,6 +1077,8 @@ void RuntimeNetSession::ClientReceiveWorld(std::span<const std::uint8_t> bytes, 
 
         const bool mine = owners_[index] != 0 && owners_[index] == localPlayer_;
         auto& glide = glides_[index];
+        if (mine && (fields & kFieldPosition) && (fields & kFieldRotation))
+            owned_[index].awaitingTransform = false;
         // Catch up to all changes queued while loading before starting
         // the new scene. Only live movement needs smoothing.
         const auto current = world_->GetPosition(entity);
@@ -1136,8 +1141,9 @@ void RuntimeNetSession::ClientReceiveOwner(std::span<const std::uint8_t> bytes)
     owners_[index] = owner;
     owned_[index].epoch = epoch;
     owned_[index].hasReport = false;
-    if (owner == localPlayer_ && !wasMine)
+    if (owner != 0 && owner == localPlayer_ && !wasMine)
     {
+        owned_[index].awaitingTransform = true;
         glides_[index].active = false;
         LOG_INFO(kTag, "This player now controls entity %u.", static_cast<unsigned>(index));
     }
@@ -1154,7 +1160,7 @@ void RuntimeNetSession::ClientSendMoves(std::uint32_t nowMs)
     std::uint16_t count = 0;
     for (std::size_t index = 0; index < entityCount_; ++index)
     {
-        if (owners_[index] != localPlayer_) continue;
+        if (owners_[index] != localPlayer_ || owned_[index].awaitingTransform) continue;
         const auto entity = HandleAt(index);
         const auto position = world_->GetPosition(entity);
         const auto rotation = world_->GetRotation(entity);

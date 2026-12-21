@@ -354,6 +354,63 @@ TEST(RuntimeNetSession, OtherPlayersGlideInsteadOfJumping)
     EXPECT_TRUE(Near(arena.bora.Position(kAda), {-1.0F, 0.0F, 0.0F}, 1e-2F));
 }
 
+TEST(RuntimeNetSession, NewOwnerStartsFromTheServerPoseInsteadOfAnInterpolatedFrame)
+{
+    Arena arena;
+    const auto character = Process::Handle(kAda);
+    const auto ada = arena.ada.net->LocalPlayer();
+    const auto bora = arena.bora.net->LocalPlayer();
+    ASSERT_TRUE(arena.server.net->SetOwner(character, ada));
+    arena.Run(5);
+    (void)arena.ada.script.SetPosition(character, {-2.0F, 0.0F, 0.0F});
+    arena.Run(5);
+    ASSERT_TRUE(Near(arena.server.Position(kAda), {-2.0F, 0.0F, 0.0F}));
+    ASSERT_GT(arena.bora.Position(kAda)[0], -3.0F);
+    ASSERT_LT(arena.bora.Position(kAda)[0], -2.0F);
+
+    // Deliver control first. The server's world update is still pending.
+    ASSERT_TRUE(arena.server.net->SetOwner(character, bora));
+    arena.now += 16;
+    arena.server.net->BeginFrame(arena.now);
+    arena.bora.net->BeginFrame(arena.now);
+    ASSERT_EQ(arena.bora.net->OwnerOf(character), bora);
+    arena.bora.net->EndFrame(arena.now, 0.016);
+    arena.server.net->EndFrame(arena.now, 0.016);
+    arena.Run(5);
+    EXPECT_TRUE(Near(arena.server.Position(kAda), {-2.0F, 0.0F, 0.0F}));
+    EXPECT_TRUE(Near(arena.bora.Position(kAda), {-2.0F, 0.0F, 0.0F}));
+
+    // The new owner can move again as soon as the pose has arrived.
+    (void)arena.bora.script.SetPosition(character, {-1.5F, 0.0F, 0.0F});
+    arena.Run(40);
+    EXPECT_TRUE(Near(arena.server.Position(kAda), {-1.5F, 0.0F, 0.0F}));
+    EXPECT_TRUE(Near(arena.ada.Position(kAda), {-1.5F, 0.0F, 0.0F}));
+}
+
+TEST(RuntimeNetSession, RegainingControlDoesNotAdmitAMoveFromThePreviousTurn)
+{
+    Arena arena;
+    const auto character = Process::Handle(kAda);
+    const auto ada = arena.ada.net->LocalPlayer();
+    ASSERT_TRUE(arena.server.net->SetOwner(character, ada));
+    arena.Run(6);
+
+    // Ada sent a perfectly legal move. It reaches the server only after
+    // her first turn ended and she was given the same character again.
+    arena.now += 64;
+    arena.ada.net->BeginFrame(arena.now);
+    (void)arena.ada.script.SetPosition(character, {-2.5F, 0.0F, 0.0F});
+    arena.ada.net->EndFrame(arena.now, 0.016);
+    ASSERT_TRUE(arena.server.net->SetOwner(character, 0));
+    ASSERT_TRUE(arena.server.net->SetOwner(character, ada));
+    arena.server.net->BeginFrame(arena.now);
+    EXPECT_TRUE(Near(arena.server.Position(kAda), {-3.0F, 0.0F, 0.0F}));
+    arena.server.net->EndFrame(arena.now, 0.016);
+    arena.Run(10);
+    EXPECT_TRUE(Near(arena.ada.Position(kAda), {-3.0F, 0.0F, 0.0F}));
+    EXPECT_TRUE(Near(arena.server.Position(kAda), {-3.0F, 0.0F, 0.0F}));
+}
+
 TEST(RuntimeNetSession, TooFastIsUndone)
 {
     Arena arena;
@@ -612,6 +669,31 @@ TEST(RuntimeNetSession, FullOldSceneQueueCannotHideTheNextScene)
     EXPECT_TRUE(arena.ada.net->TakeMessages().empty());
     EXPECT_TRUE(Near(arena.ada.Position(kCoin), {0.0F, 2.0F, 0.0F}));
     EXPECT_EQ(arena.ada.net->OwnerOf(Process::Handle(kBora)), owner);
+}
+
+TEST(RuntimeNetSession, LatePlayerSeesTheServerStateAfterControlIsRevoked)
+{
+    Arena arena;
+    const auto shared = Process::Handle(kCoin);
+    const auto ada = arena.ada.net->LocalPlayer();
+    ASSERT_TRUE(arena.server.net->SetOwner(shared, ada));
+    arena.Run(5);
+    ASSERT_TRUE(arena.server.net->SetOwner(shared, 0));
+    (void)arena.server.script.SetPosition(shared, {0.0F, 3.0F, 5.0F});
+    arena.Run(40);
+
+    Process cem(Client("Cem"), arena.network, "10.0.0.13");
+    arena.JoinLate(cem);
+    ASSERT_TRUE(cem.net->Ready());
+    EXPECT_FALSE(cem.net->SetOwner(shared, cem.net->LocalPlayer()));
+    EXPECT_FALSE(arena.ada.net->SetOwner(shared, ada));
+    for (Process* peer : {&arena.ada, &arena.bora, &cem})
+    {
+        EXPECT_EQ(peer->net->OwnerOf(shared), 0U);
+        EXPECT_FALSE(peer->net->RunsBehaviorsOn(shared));
+        EXPECT_TRUE(Near(peer->Position(kCoin), {0.0F, 3.0F, 5.0F}));
+    }
+    EXPECT_TRUE(arena.server.net->RunsBehaviorsOn(shared));
 }
 
 TEST(RuntimeNetSession, LatePlayerJoinsTheSceneBeingPlayed)
