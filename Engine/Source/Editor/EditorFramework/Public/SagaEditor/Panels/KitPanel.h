@@ -10,6 +10,7 @@
 
 #include "SagaEditor/Panels/IPanel.h"
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -51,6 +52,19 @@ public:
     /// strip under the scene reads Objects, Kit, Assets, My Kit in one row.
     /// The Kit tab stays the one shown.
     void SetObjectsTab(bool on);
+
+    /// With a placer, one click on a part's card starts placing it by
+    /// pointing in the scene: `begin` gets the part's name, how wide it
+    /// stands, a `place` that adds it at a point with a turn (true when it
+    /// was added) and an `ended` to call when placing ends. A double click
+    /// still adds it straight away and calls `cancel` first. No placer
+    /// (the default) keeps one click as a plain selection.
+    using PlaceAtPoint = std::function<bool(const std::array<float, 3>& position, float turnDegrees)>;
+    void SetPointPlacer(std::function<void(const std::string& name, float footprint, PlaceAtPoint place,
+                                           std::function<void()> ended)> begin,
+                        std::function<void()> cancel);
+    /// The part being placed by pointing, if any.
+    [[nodiscard]] std::string PlacingKey() const;
     [[nodiscard]] bool ObjectsTab() const noexcept;
 
     /// Where My Kit keeps saved parts. Defaults to DefaultBackpackFolder().

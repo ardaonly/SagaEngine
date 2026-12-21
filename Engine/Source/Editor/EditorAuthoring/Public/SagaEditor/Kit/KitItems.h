@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -76,10 +77,30 @@ struct KitPlacement
     std::string failure; ///< Why nothing was added.
 };
 
+/// Where a part goes when it is placed by pointing at the scene.
+struct KitPlacementAt
+{
+    std::array<float, 3> position{}; ///< The point it stands on.
+    float turnDegrees = 0.0f;        ///< Its turn: around the up axis in 3D, on the screen in 2D.
+    bool twoDimensional = false;
+};
+
+/// A part's object components moved to `at`: its Transform's position is
+/// shifted by the point, so a part that stands on its base keeps standing,
+/// and its rotation is turned. An object with no Transform gets one.
+[[nodiscard]] std::string MoveKitObject(const std::string& componentsJson, const KitPlacementAt& at);
+
+/// How wide the part stands, in meters, for the mark shown while placing
+/// it: its widest top object on the ground in 3D, on the screen in 2D.
+/// Between 0.5 and 8; 1 when its size can not be read.
+[[nodiscard]] float KitItemFootprint(const KitItem& item, bool twoDimensional);
+
 /// Adds the part to the open scene as one undoable step, under `parent`
-/// when given: its C# files first, then its objects.
+/// when given: its C# files first, then its objects. With `at`, its top
+/// objects stand there.
 [[nodiscard]] KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
-                                        const KitItem& item, std::optional<std::string> parent);
+                                        const KitItem& item, std::optional<std::string> parent,
+                                        std::optional<KitPlacementAt> at = std::nullopt);
 
 /// Saves the object and its children, with the C# files they run, as a
 /// part named `name` in `folder`. An existing part with that name is

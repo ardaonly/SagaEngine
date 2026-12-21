@@ -10,6 +10,7 @@
 
 #include "SagaEditor/Panels/GpuTimingsPanel.h"
 #include "SagaEditor/Panels/IPanel.h"
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -64,6 +65,17 @@ public:
     void ShowRange(const std::string& sceneEntityId, std::optional<float> meters);
     [[nodiscard]] std::string RangeEntity() const;
     [[nodiscard]] float RangeMeters() const noexcept;
+
+    /// Places a part by pointing: a mark follows the pointer on the scene's
+    /// surfaces, or on the ground (the screen's plane in 2D), turned with R
+    /// (Shift+R the other way). A left click calls `place` with the point
+    /// and the turn in degrees; it ends placing unless Shift is held or
+    /// `place` says no. A right click or Esc ends it without placing.
+    /// `ended` is called whenever placing ends. `footprint` sizes the mark.
+    void BeginPlacing(std::function<bool(const std::array<float, 3>& position, float turnDegrees)> place,
+                      std::function<void()> ended = {}, float footprint = 1.0f);
+    void CancelPlacing();
+    [[nodiscard]] bool Placing() const noexcept;
 
     void OnInit()     override;
     void OnShutdown() override;

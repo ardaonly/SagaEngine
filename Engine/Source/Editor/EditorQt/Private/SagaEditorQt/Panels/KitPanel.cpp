@@ -148,6 +148,9 @@ struct KitPanel::Impl
     QFrame* divider = nullptr;
     QStackedWidget* pages = nullptr;
     std::function<void(const std::string&)> runCommand;
+    std::function<void(const std::string&, float, KitPanel::PlaceAtPoint, std::function<void()>)> beginPointing;
+    std::function<void()> cancelPointing;
+    std::string pointingKey; ///< The part being placed by pointing.
 
     /// In Quick the scene's objects are the first tab of the strip: the
     /// same cards, selection, Duplicate and Delete as the Hierarchy's.
@@ -285,6 +288,8 @@ struct KitPanel::Impl
         QObject::connect(category, &QComboBox::currentIndexChanged, [this] { Populate(); });
         QObject::connect(cards, &QListWidget::itemActivated,
                          [this](QListWidgetItem* item) { Use(item->data(kKeyRole).toString().toStdString()); });
+        QObject::connect(cards, &QListWidget::itemClicked,
+                         [this](QListWidgetItem* item) { Point(item->data(kKeyRole).toString().toStdString()); });
         QObject::connect(cards, &QListWidget::customContextMenuRequested, [this](const QPoint& at)
         {
             auto* item = cards->itemAt(at);
@@ -567,8 +572,65 @@ struct KitPanel::Impl
 
     void Use(const std::string& key)
     {
+        StopPointing();
         if (key.rfind("asset/", 0) == 0) CopyAsset(key.substr(6), SagaAssetParts::All);
         else Place(key);
+    }
+
+    /// One click on a part's card: place it by pointing in the scene.
+    void Point(const std::string& key)
+    {
+        if (!beginPointing || key.rfind("asset/", 0) == 0) return;
+        const auto* part = FindPart(key);
+        if (!part) return;
+        if (!workspace || !workspace->ActiveScene() || !journal)
+        {
+            ShowNotice("Open a project with a scene to add parts.");
+            return;
+        }
+        if (key == pointingKey) return; // a second click on the same card
+        StopPointing();
+        const bool twoDimensional = workspace->ActiveScene()->Dimension() == SceneDimension::TwoD;
+        pointingKey = key;
+        ShowNotice("Click in the scene to place " + part->displayName + ". R turns it, Esc cancels.");
+        auto begin = beginPointing;
+        begin(part->displayName, KitItemFootprint(*part, twoDimensional),
+              [this, key](const std::array<float, 3>& position, float turnDegrees)
+              { return PlaceAt(key, position, turnDegrees); },
+              [this, key]
+              {
+                  if (pointingKey != key) return;
+                  pointingKey.clear();
+                  ShowNotice({});
+              });
+    }
+
+    void StopPointing()
+    {
+        if (pointingKey.empty()) return;
+        pointingKey.clear();
+        ShowNotice({});
+        if (cancelPointing) cancelPointing();
+    }
+
+    bool PlaceAt(const std::string& key, const std::array<float, 3>& position, float turnDegrees)
+    {
+        const auto* part = FindPart(key);
+        if (!part || !workspace || !workspace->ActiveScene() || !journal) return false;
+        KitPlacementAt at;
+        at.position = position;
+        at.turnDegrees = turnDegrees;
+        at.twoDimensional = workspace->ActiveScene()->Dimension() == SceneDimension::TwoD;
+        const auto placed = PlaceKitItem(*workspace, *journal, *part, std::nullopt, at);
+        if (!placed.entityId)
+        {
+            ShowNotice(placed.failure);
+            return false;
+        }
+        if (selection && workspace->ActiveScene())
+            selection->SetSelection(SceneSelectionId(workspace->ActiveScene()->SceneId(), *placed.entityId));
+        if (!placed.note.empty()) ShowNotice(placed.note);
+        return true;
     }
 
     void Place(const std::string& key)
@@ -700,6 +762,9 @@ void KitPanel::OnInit()
 
 void KitPanel::OnShutdown()
 {
+    m_impl->StopPointing();
+    m_impl->beginPointing = {};
+    m_impl->cancelPointing = {};
     m_impl->Detach();
     if (m_impl->objects) m_impl->objects->OnShutdown();
 }
@@ -759,6 +824,16 @@ void KitPanel::SetSagaAssetsFolder(const std::filesystem::path& folder)
 }
 
 void KitPanel::SetObjectsTab(bool on) { m_impl->ShowObjectsTab(on); }
+
+void KitPanel::SetPointPlacer(std::function<void(const std::string&, float, PlaceAtPoint, std::function<void()>)> begin,
+                              std::function<void()> cancel)
+{
+    m_impl->StopPointing();
+    m_impl->beginPointing = std::move(begin);
+    m_impl->cancelPointing = std::move(cancel);
+}
+
+std::string KitPanel::PlacingKey() const { return m_impl->pointingKey; }
 
 bool KitPanel::ObjectsTab() const noexcept
 {

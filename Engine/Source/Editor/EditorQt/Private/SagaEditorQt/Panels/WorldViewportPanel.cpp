@@ -10,6 +10,7 @@
 #include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 #include <QToolTip>
 
+#include "SagaEditor/Gizmos/PlacementMarker.h"
 #include "SagaEditor/Gizmos/RangeRing.h"
 #include "SagaEditor/Gizmos/TransformGizmo.h"
 #include "SagaEditor/Processes/ToolProcessRunner.h"
@@ -355,6 +356,109 @@ public:
         rangeMeters = size;
         RequestFrame();
     }
+
+    /// A part being placed by pointing: where it would stand and its turn.
+    struct PlacingState
+    {
+        std::function<bool(const std::array<float, 3>&, float)> place;
+        std::function<void()> ended;
+        std::optional<SagaEngine::Math::Vec3> at;
+        float turnDegrees = 0.0f;
+        float footprint = 1.0f;
+        bool rightDown = false;
+    };
+    std::optional<PlacingState> placing;
+
+    bool TwoDimensionalScene() const
+    { return observedScene && observedScene->Dimension() == SceneDimension::TwoD; }
+
+    void BeginPlacing(std::function<bool(const std::array<float, 3>&, float)> place,
+                      std::function<void()> ended, float footprint)
+    {
+        EndPlacing();
+        if (!observedScene || shuttingDown || !place) { if (ended) ended(); return; }
+        if (paint) StopPainting();
+        if (previousTool) FinishPivotEdit();
+        EndGizmoDrag(false);
+        CancelBox();
+        StopFlight();
+        pendingPick.reset();
+        layoutClick = false;
+        hoveredHandle = GizmoHandle::None;
+        placing = PlacingState{std::move(place), std::move(ended), std::nullopt, 0.0f,
+                               footprint > 0.0f ? footprint : 1.0f, false};
+        setCursor(Qt::CrossCursor);
+        setFocus();
+        const auto local = QPointF(mapFromGlobal(QCursor::pos()));
+        if (rect().contains(local.toPoint())) placing->at = PlacementPoint(local);
+        RequestFrame();
+    }
+
+    void EndPlacing()
+    {
+        if (!placing) return;
+        auto ended = std::move(placing->ended);
+        placing.reset();
+        unsetCursor();
+        RequestFrame();
+        if (ended) ended();
+    }
+
+    /// Where a part would stand under the pointer: on the surface it points
+    /// at in 3D, else on the ground (y = 0), or on the screen's plane
+    /// (z = 0) in 2D. Snapping rounds it to the snap step.
+    std::optional<SagaEngine::Math::Vec3> PlacementPoint(const QPointF& position)
+    {
+        if (!observedScene || !rect().contains(position.toPoint())) return std::nullopt;
+        const bool twoDimensional = TwoDimensionalScene();
+        std::optional<SagaEngine::Math::Vec3> point;
+        if (!twoDimensional && host.Status().backendReady && host.LoadedSceneId() == observedScene->SceneId())
+        {
+            const auto ratio = static_cast<float>(devicePixelRatioF());
+            if (const auto hit = host.PickSurface(static_cast<float>(position.x()) * ratio,
+                                                  static_cast<float>(position.y()) * ratio, camera))
+                point = hit->position;
+        }
+        if (!point)
+        {
+            const auto ray = RayAt(position);
+            const float along = twoDimensional ? ray.direction.z : ray.direction.y;
+            const float from = twoDimensional ? ray.origin.z : ray.origin.y;
+            if (std::abs(along) < 1e-6f) return std::nullopt;
+            const float t = -from / along;
+            if (!(t >= 0.0f) || !std::isfinite(t)) return std::nullopt;
+            point = SagaEngine::Math::Vec3{ray.origin.x + ray.direction.x * t, ray.origin.y + ray.direction.y * t,
+                                           ray.origin.z + ray.direction.z * t};
+            if (twoDimensional) point->z = 0.0f; else point->y = 0.0f;
+        }
+        if (snapAlways && SnapStep() > 0.0f)
+        {
+            const float step = SnapStep();
+            const auto round = [step](float value) { return std::round(value / step) * step; };
+            point->x = round(point->x);
+            if (twoDimensional) point->y = round(point->y); else point->z = round(point->z);
+        }
+        return point;
+    }
+
+    void PlaceAt(const QPointF& position, bool keepPlacing)
+    {
+        const auto point = PlacementPoint(position);
+        if (!point) return;
+        placing->at = point;
+        auto place = placing->place; // placing can end while the part is added
+        const bool placed = place({point->x, point->y, point->z}, placing->turnDegrees);
+        if (placing && placed && !keepPlacing) EndPlacing();
+        RequestFrame();
+    }
+
+    std::vector<TransformGizmoLine> PlacingLines() const
+    {
+        if (!placing || !placing->at) return {};
+        return PlacementMarkerOverlay(camera, *placing->at, placing->turnDegrees, TwoDimensionalScene(),
+            placing->footprint, static_cast<float>(PhysicalWidth()), static_cast<float>(PhysicalHeight()),
+            static_cast<float>(devicePixelRatioF()));
+    }
     bool snapAlways = false;
     /// The scene bar listens here for tool, view and scene changes.
     std::function<void()> onViewChanged;
@@ -540,6 +644,7 @@ public:
 
     void Shutdown()
     {
+        placing.reset();
         DetachWorkspace(); DetachSelection(); StopContentBuild(); host.Detach();
     }
 
@@ -582,6 +687,7 @@ protected:
         contentBuildTimer.stop();
         resizeTimer.stop();
         StopPainting();
+        EndPlacing();
         ResetViewportInput();
         host.Hide();
         QWidget::hideEvent(event);
@@ -619,6 +725,18 @@ protected:
         }
         if (event->button() != Qt::RightButton) StopFlight();
         if (transformDrag) { event->accept(); return; }
+        if (placing)
+        {
+            setFocus();
+            if (event->button() == Qt::LeftButton)
+            {
+                PlaceAt(event->position(), event->modifiers().testFlag(Qt::ShiftModifier));
+                event->accept();
+                return;
+            }
+            // Other buttons still move the camera; a right click ends placing.
+            placing->rightDown = event->button() == Qt::RightButton;
+        }
         if (paint)
         {
             setFocus();
@@ -658,6 +776,7 @@ protected:
                 boxState = BoxState::Armed;
             }
         }
+        if (placing) { layoutClick = false; pendingPick.reset(); }
     }
     void mouseMoveEvent(QMouseEvent* event) override
     {
@@ -689,6 +808,14 @@ protected:
             if (paint->Drawing() && !event->buttons().testFlag(Qt::LeftButton))
                 paint->CancelStroke();
             PaintAt(position);
+            return;
+        }
+        if (placing && !event->buttons())
+        {
+            if (!hasFocus()) setFocus();
+            placing->at = PlacementPoint(position);
+            lastPosition = position;
+            RequestFrame();
             return;
         }
         // Keep a stationary right click available for the selection menu.
@@ -784,6 +911,17 @@ protected:
             }
             return;
         }
+        if (placing && event->button() == Qt::RightButton && placing->rightDown)
+        {
+            placing->rightDown = false;
+            if ((event->position() - pressPosition).manhattanLength() < kClickDistance)
+            {
+                layoutClick = false;
+                EndPlacing();
+                event->accept();
+                return;
+            }
+        }
         const bool openLayout = layoutClick && event->button() == Qt::RightButton &&
             !event->buttons() && (event->position() - pressPosition).manhattanLength() < kClickDistance;
         layoutClick = false;
@@ -854,6 +992,25 @@ protected:
             StopPainting();
             event->accept();
             return;
+        }
+        if (placing)
+        {
+            if (event->key() == Qt::Key_Escape)
+            {
+                EndPlacing();
+                event->accept();
+                return;
+            }
+            if (event->key() == Qt::Key_R && !event->isAutoRepeat() &&
+                (event->modifiers() & ~Qt::ShiftModifier) == Qt::NoModifier)
+            {
+                const float step = event->modifiers().testFlag(Qt::ShiftModifier) ? -90.0f : 90.0f;
+                placing->turnDegrees = std::fmod(placing->turnDegrees + step + 360.0f, 360.0f);
+                RequestFrame();
+                event->accept();
+                return;
+            }
+            if (event->key() == Qt::Key_B) { event->accept(); return; }
         }
         if (event->key() == Qt::Key_B && !event->modifiers() && !event->isAutoRepeat() &&
             !transformDrag && input.buttons == MouseButton::None)
@@ -1256,6 +1413,7 @@ private:
         {
             CancelBox();
             StopPainting();
+            EndPlacing();
             pendingPick.reset();
             snapshotBuilder = {};
             ++layoutRevision;
@@ -1425,6 +1583,14 @@ private:
         {
             host.SetOverlayLines(paint->Overlay(camera, static_cast<float>(PhysicalWidth()),
                 static_cast<float>(PhysicalHeight()), static_cast<float>(devicePixelRatioF())));
+            return;
+        }
+        if (placing)
+        {
+            auto lines = RangeLines();
+            const auto marker = PlacingLines();
+            lines.insert(lines.end(), marker.begin(), marker.end());
+            host.SetOverlayLines(std::move(lines));
             return;
         }
         const auto frame = GizmoFrame();
@@ -2204,6 +2370,13 @@ void WorldViewportPanel::ShowRange(const std::string& sceneEntityId, std::option
     m_impl->surface->ShowRange(sceneEntityId, meters);
 }
 std::string WorldViewportPanel::RangeEntity() const { return m_impl->surface->rangeEntity; }
+void WorldViewportPanel::BeginPlacing(std::function<bool(const std::array<float, 3>&, float)> place,
+                                      std::function<void()> ended, float footprint)
+{
+    m_impl->surface->BeginPlacing(std::move(place), std::move(ended), footprint);
+}
+void WorldViewportPanel::CancelPlacing() { m_impl->surface->EndPlacing(); }
+bool WorldViewportPanel::Placing() const noexcept { return m_impl->surface->placing.has_value(); }
 float WorldViewportPanel::RangeMeters() const noexcept { return m_impl->surface->rangeMeters; }
 bool WorldViewportPanel::PlayProblemShown() const noexcept
 {

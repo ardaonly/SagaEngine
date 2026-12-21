@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <utility>
 #include <cstdlib>
@@ -218,8 +219,75 @@ const CSharpSourceDocument* FindBehaviorSource(const EditorDocumentWorkspace& wo
     return nullptr;
 }
 
+float KitItemFootprint(const KitItem& item, bool twoDimensional)
+{
+    double widest = 0.0;
+    for (const auto& object : item.objects)
+    {
+        if (object.parent) continue;
+        Json components;
+        try { components = Json::parse(object.componentsJson); }
+        catch (const Json::exception&) { continue; }
+        if (!components.is_array()) continue;
+        for (const auto& component : components)
+        {
+            if (!component.is_object() || component.value("type", std::string{}) != "Transform") continue;
+            const auto scale = component.find("scale");
+            if (scale == component.end() || !scale->is_array() || scale->size() != 3) continue;
+            if (!(*scale)[0].is_number() || !(*scale)[twoDimensional ? 1 : 2].is_number()) continue;
+            widest = std::max({widest, std::abs((*scale)[0].get<double>()),
+                               std::abs((*scale)[twoDimensional ? 1 : 2].get<double>())});
+        }
+    }
+    if (!(widest > 0.0)) return 1.0f;
+    return static_cast<float>(std::clamp(widest, 0.5, 8.0));
+}
+
+std::string MoveKitObject(const std::string& componentsJson, const KitPlacementAt& at)
+{
+    Json components;
+    try { components = Json::parse(componentsJson); }
+    catch (const Json::exception&) { return componentsJson; }
+    if (!components.is_array()) return componentsJson;
+    auto transform = std::find_if(components.begin(), components.end(), [](const Json& component)
+    { return component.is_object() && component.value("type", std::string{}) == "Transform"; });
+    if (transform == components.end())
+    {
+        components.insert(components.begin(), Json{{"type", "Transform"}, {"position", {0, 0, 0}},
+                                                   {"rotation", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}});
+        transform = components.begin();
+    }
+    std::array<double, 3> position{0, 0, 0};
+    if (const auto found = transform->find("position"); found != transform->end() && found->is_array() &&
+        found->size() == 3)
+        for (std::size_t axis = 0; axis < 3; ++axis) position[axis] = (*found)[axis].get<double>();
+    for (std::size_t axis = 0; axis < 3; ++axis) position[axis] += at.position[axis];
+    (*transform)["position"] = {position[0], position[1], position[2]};
+    if (at.turnDegrees != 0.0f)
+    {
+        std::array<double, 4> r{0, 0, 0, 1}; // x, y, z, w
+        if (const auto found = transform->find("rotation"); found != transform->end() && found->is_array() &&
+            found->size() == 4)
+            for (std::size_t part = 0; part < 4; ++part) r[part] = (*found)[part].get<double>();
+        const double half = static_cast<double>(at.turnDegrees) * 3.14159265358979323846 / 360.0;
+        // The turn: around the up axis (y) in 3D, around the axis out of the screen (z) in 2D.
+        const double tx = 0.0;
+        const double ty = at.twoDimensional ? 0.0 : std::sin(half);
+        const double tz = at.twoDimensional ? std::sin(half) : 0.0;
+        const double tw = std::cos(half);
+        const std::array<double, 4> turned{
+            tw * r[0] + tx * r[3] + ty * r[2] - tz * r[1],
+            tw * r[1] - tx * r[2] + ty * r[3] + tz * r[0],
+            tw * r[2] + tx * r[1] - ty * r[0] + tz * r[3],
+            tw * r[3] - tx * r[0] - ty * r[1] - tz * r[2]};
+        (*transform)["rotation"] = {turned[0], turned[1], turned[2], turned[3]};
+    }
+    return components.dump();
+}
+
 KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& journal,
-                          const KitItem& item, std::optional<std::string> parent)
+                          const KitItem& item, std::optional<std::string> parent,
+                          std::optional<KitPlacementAt> at)
 {
     KitPlacement placement;
     auto* scene = workspace.ActiveScene();
@@ -237,7 +305,10 @@ KitPlacement PlaceKitItem(EditorDocumentWorkspace& workspace, UndoRedoStack& jou
     for (const auto& object : item.objects)
     {
         Json entry = {{"name", object.name}};
-        try { entry["components"] = Json::parse(object.componentsJson); }
+        // Only the part's top objects move; the rest follow them.
+        const auto components = at && !object.parent ? MoveKitObject(object.componentsJson, *at)
+                                                      : object.componentsJson;
+        try { entry["components"] = Json::parse(components); }
         catch (const Json::exception&) { placement.failure = item.displayName + " is damaged."; return placement; }
         if (object.parent) entry["parent"] = *object.parent;
         tree.push_back(std::move(entry));

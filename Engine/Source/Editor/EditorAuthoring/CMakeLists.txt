@@ -22,6 +22,7 @@ saga_add_editor_module(EditorAuthoring
         Private/SagaEditor/Gizmos/GizmoPlacement.cpp
         Private/SagaEditor/Gizmos/GizmoSnapping.cpp
         Private/SagaEditor/Gizmos/TransformGizmo.cpp
+        Private/SagaEditor/Gizmos/PlacementMarker.cpp
         Private/SagaEditor/Gizmos/RangeRing.cpp
         Private/SagaEditor/SceneEditing/SceneTransformSelection.cpp
         Private/SagaEditor/Kit/KitItems.cpp
@@ -86,6 +87,7 @@ saga_add_editor_module(EditorAuthoring
         Public/SagaEditor/Gizmos/GizmoPlacement.h
         Public/SagaEditor/Gizmos/GizmoSnapping.h
         Public/SagaEditor/Gizmos/TransformGizmo.h
+        Public/SagaEditor/Gizmos/PlacementMarker.h
         Public/SagaEditor/Gizmos/RangeRing.h
         Public/SagaEditor/Importers/AssetEvaluationImporter.h
         Public/SagaEditor/Importers/BlockGraphImporter.h
@@ -180,6 +182,7 @@ saga_register_module_tests(EditorAuthoring
         Tests/EditorRenderSceneSnapshotTests.cpp
         Tests/GizmoPlacementTests.cpp
         Tests/TransformGizmoTests.cpp
+        Tests/KitPlacementTests.cpp
         Tests/RangeRingTests.cpp
         Tests/ViewportRayTests.cpp
         Tests/ViewportContentBuildCoordinatorTests.cpp

@@ -1313,7 +1313,34 @@ void EditorShell::ApplyAuthoringMode(const EditorWorkMode& mode, bool restoreLay
     // Quick shows the objects as the first tab of the Kit strip under the
     // scene; the other modes keep the Hierarchy as a tree beside it.
     if (auto* kit = dynamic_cast<KitPanel*>(FindPanel("saga.panel.kit")))
-        kit->SetObjectsTab(mode.id == "quick-production");
+    {
+        const bool quick = mode.id == "quick-production";
+        kit->SetObjectsTab(quick);
+        // In Quick one click on a part places it by pointing in the scene.
+        if (quick)
+            kit->SetPointPlacer(
+                [this](const std::string& name, float footprint, KitPanel::PlaceAtPoint place,
+                       std::function<void()> ended)
+                {
+                    auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport"));
+                    if (!viewport) { if (ended) ended(); return; }
+                    if (m_codeBoxPanel && m_codeBoxPanel->PresentedAsPage()) LeaveBlocksPage();
+                    if (m_window)
+                        m_window->SetStatusMessage("Placing " + name +
+                                                   ":  Click to place   R Rotate   Esc Cancel");
+                    viewport->BeginPlacing(std::move(place), [this, ended = std::move(ended)]
+                    {
+                        if (m_window) m_window->SetStatusMessage({});
+                        if (ended) ended();
+                    }, footprint);
+                },
+                [this]
+                {
+                    if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
+                        viewport->CancelPlacing();
+                });
+        else kit->SetPointPlacer({}, {});
+    }
     (void)m_host->GetUserWorkspaceService().ActivateMode(mode);
     ApplyUserWorkspace(restoreLayout);
     ApplyModePresentation(mode);

@@ -2687,6 +2687,110 @@ TEST(QtAuthoringPanelsTests, KitPlacesPearlAsReusableUndoableGeometry)
     kit.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, OneClickOnAKitPartPlacesItWherePointedInTheScene)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    QWidget dock;
+    SagaEditor::WorldViewportPanel viewport;
+    viewport.Widget()->setParent(&dock);
+    viewport.SetDocumentWorkspace(&fixture.workspace);
+    viewport.SetSelectionManager(&selection);
+    viewport.SetUndoRedoStack(&journal);
+    viewport.OnInit();
+    auto* surface = viewport.Widget();
+    surface->resize(800, 600);
+    SagaEditor::KitPanel kit;
+    kit.SetDocumentWorkspace(&fixture.workspace);
+    kit.SetUndoRedoStack(&journal);
+    kit.SetSelectionManager(&selection);
+    kit.SetBackpackFolder(fs::path(fixture.root.string() + "-kit"));
+    std::string placingName;
+    float placingSize = 0.0f;
+    kit.SetPointPlacer(
+        [&](const std::string& name, float footprint, SagaEditor::KitPanel::PlaceAtPoint place,
+            std::function<void()> ended)
+        {
+            placingName = name;
+            placingSize = footprint;
+            viewport.BeginPlacing(std::move(place), std::move(ended), footprint);
+        },
+        [&] { viewport.CancelPlacing(); });
+    kit.OnInit();
+    auto* cards = kit.Widget()->findChild<QListWidget*>("SagaKitCards");
+    ASSERT_NE(cards, nullptr);
+    const auto coin = cards->findItems(QStringLiteral("Coin"), Qt::MatchExactly);
+    ASSERT_EQ(coin.size(), 1);
+    const auto count = scene->Entities().size();
+    const auto key = [&](Qt::Key value)
+    {
+        QKeyEvent event(QEvent::KeyPress, value, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    const auto mouse = [&](QEvent::Type type, Qt::MouseButton button, const QPointF& at)
+    {
+        const auto buttons = type == QEvent::MouseButtonPress ? Qt::MouseButtons(button) : Qt::MouseButtons();
+        QMouseEvent event(type, at, surface->mapToGlobal(at), button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    const QPointF ground(520, 470); // below the middle: the ground in front of the camera
+
+    // One click starts placing; nothing is added until the scene is clicked.
+    Q_EMIT cards->itemClicked(coin.front());
+    EXPECT_EQ(placingName, "Coin");
+    EXPECT_GT(placingSize, 0.0f);
+    EXPECT_TRUE(viewport.Placing());
+    EXPECT_FALSE(kit.PlacingKey().empty());
+    EXPECT_EQ(scene->Entities().size(), count);
+
+    // Esc and a right click both end it without adding anything.
+    key(Qt::Key_Escape);
+    EXPECT_FALSE(viewport.Placing());
+    EXPECT_TRUE(kit.PlacingKey().empty());
+    Q_EMIT cards->itemClicked(coin.front());
+    ASSERT_TRUE(viewport.Placing());
+    mouse(QEvent::MouseButtonPress, Qt::RightButton, ground);
+    mouse(QEvent::MouseButtonRelease, Qt::RightButton, ground);
+    EXPECT_FALSE(viewport.Placing());
+    EXPECT_EQ(scene->Entities().size(), count);
+
+    // R turns it a quarter; a left click puts it on the ground there, as
+    // one undoable step, and selects it.
+    Q_EMIT cards->itemClicked(coin.front());
+    key(Qt::Key_R);
+    mouse(QEvent::MouseMove, Qt::NoButton, ground);
+    mouse(QEvent::MouseButtonPress, Qt::LeftButton, ground);
+    mouse(QEvent::MouseButtonRelease, Qt::LeftButton, ground);
+    ASSERT_EQ(scene->Entities().size(), count + 1);
+    EXPECT_FALSE(viewport.Placing());
+    EXPECT_TRUE(kit.PlacingKey().empty());
+    const auto pointed = scene->Entities().back();
+    EXPECT_EQ(selection.GetPrimary(), SagaEditor::SceneSelectionId("main", pointed.entityId));
+    ASSERT_TRUE(pointed.transform);
+
+    // A double click still adds it straight away, where the part sits by itself.
+    Q_EMIT cards->itemClicked(coin.front());
+    Q_EMIT cards->itemActivated(coin.front());
+    EXPECT_FALSE(viewport.Placing());
+    ASSERT_EQ(scene->Entities().size(), count + 2);
+    const auto plain = scene->Entities().back();
+    ASSERT_TRUE(plain.transform);
+    EXPECT_NEAR(pointed.transform->position[1], plain.transform->position[1], 1e-6)
+        << "it stands on the ground as high as it stands by itself";
+    EXPECT_GT(std::abs(pointed.transform->position[0] - plain.transform->position[0]) +
+              std::abs(pointed.transform->position[2] - plain.transform->position[2]), 0.1);
+    EXPECT_GT(std::abs(pointed.transform->rotation[1] - plain.transform->rotation[1]), 0.1) << "R turned it";
+    journal.Undo();
+    journal.Undo();
+    EXPECT_EQ(scene->Entities().size(), count);
+    kit.OnShutdown();
+    viewport.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
 {
     (void)Application();
