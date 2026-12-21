@@ -1193,6 +1193,10 @@ private:
 
     void BindScene()
     {
+        if (observedScene && workspace && observedScene == workspace->ActiveScene() &&
+            boundSceneGeneration == workspace->Generation() &&
+            sceneSubscription != SceneDocument::InvalidChangeSubscription) return;
+        boundSceneGeneration = workspace ? workspace->Generation() : 0;
         if (observedScene && sceneSubscription != SceneDocument::InvalidChangeSubscription)
             observedScene->UnsubscribeChanges(sceneSubscription);
         auto* nextScene = workspace ? workspace->ActiveScene() : nullptr;
@@ -1203,6 +1207,7 @@ private:
             CancelBox();
             StopPainting();
             pendingPick.reset();
+            snapshotBuilder = {};
             ++layoutRevision;
             ClearGizmoDrag();
             ResetPivot();
@@ -1269,7 +1274,7 @@ private:
         if (paint && paint->Surface()) paint->CancelStroke();
         snapGeometryReady = false;
         if (!observedScene || contentRoot.empty() || !CanRenderViewport()) return;
-        auto built = BuildEditorRenderSceneSnapshot(*observedScene);
+        auto built = snapshotBuilder.Build(*observedScene);
         if (built.Succeeded())
             snapGeometryReady = host.LoadScene(std::move(built.snapshot), contentRoot);
         RequestFrame();
@@ -1898,6 +1903,7 @@ private:
         contentBuildTimer.stop();
         contentDeferred = false;
         publishedInputs.reset();
+        snapshotBuilder = {};
         snapGeometryReady = false;
     }
     void DetachSelection()
@@ -1935,6 +1941,8 @@ private:
     std::filesystem::path viewStateRoot;
     std::string contentDiagnostic;
     QPointF lastPosition, pressPosition;
+    EditorRenderSceneSnapshotBuilder snapshotBuilder;
+    std::uint64_t boundSceneGeneration = 0;
     std::optional<ViewportContentBuildRequest> publishedInputs;
     bool contentDeferred = false;
     bool resizeDeferred = false;

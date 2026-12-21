@@ -4,9 +4,11 @@
 
 #include "SagaEngine/Math/Transform.h"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace SagaEditor
@@ -43,6 +45,27 @@ struct EditorRenderSceneSnapshotResult
     EditorRenderSceneSnapshot snapshot;
     std::vector<std::string> diagnostics;
     [[nodiscard]] bool Succeeded() const noexcept { return diagnostics.empty(); }
+};
+
+/// Owned by one viewport. Snapshots own their data and never refer back to the builder.
+class EditorRenderSceneSnapshotBuilder final
+{
+public:
+    [[nodiscard]] EditorRenderSceneSnapshotResult Build(const SceneDocument& document);
+    [[nodiscard]] std::size_t LastPropertyParseCount() const noexcept { return parseCount_; }
+
+private:
+    struct MeshIds { std::string mesh, material; };
+    template<class T> struct Entry { T value; bool used = false; };
+    std::unordered_map<std::string, Entry<MeshIds>> meshes_;
+    std::unordered_map<std::string, Entry<EditorDirectionalLightSnapshot>> lights_;
+    std::size_t parseCount_ = 0;
+    std::size_t previousMeshCount_ = 0;
+
+    enum class State : unsigned char { Unseen, Visiting, Done };
+    std::vector<State> states_;
+    std::vector<SagaEngine::Math::AffineTransform> transforms_;
+    std::vector<std::size_t> path_;
 };
 
 [[nodiscard]] EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(

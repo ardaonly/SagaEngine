@@ -1181,6 +1181,54 @@ TEST(QtAuthoringPanelsTests, HierarchyCardsShowEveryObjectAndFollowTheSelection)
     hierarchy.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, HierarchyRetainsRowsAndCollapsedBranchesDuringTransformEdits)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::HierarchyPanel hierarchy;
+    hierarchy.SetDocumentWorkspace(&fixture.workspace);
+    hierarchy.SetSelectionManager(&selection);
+    hierarchy.OnInit();
+    auto* tree = hierarchy.Widget()->findChild<QTreeWidget*>("SagaHierarchyTree");
+    auto* cards = hierarchy.Widget()->findChild<QListWidget*>("SagaHierarchyCards");
+    ASSERT_NE(tree, nullptr);
+    ASSERT_NE(cards, nullptr);
+    auto* scene = fixture.workspace.ActiveScene();
+    ASSERT_NE(scene, nullptr);
+    const auto root = SagaEditor::SceneSelectionId("main", "root");
+    selection.SetSelection(root);
+    ASSERT_NE(tree->topLevelItem(0), nullptr);
+    ASSERT_EQ(cards->count(), 2);
+    tree->topLevelItem(0)->setExpanded(false);
+    const QPersistentModelIndex branch(tree->model()->index(0, 0));
+    const QPersistentModelIndex card(cards->model()->index(0, 0));
+    ASSERT_TRUE(branch.isValid());
+    ASSERT_TRUE(card.isValid());
+    SagaEditor::SceneTransformReadModel pose;
+    for (int i = 1; i <= 12; ++i)
+    {
+        pose.position[0] = i;
+        ASSERT_TRUE(scene->SetTransform("door", pose));
+    }
+    EXPECT_TRUE(branch.isValid());
+    EXPECT_TRUE(card.isValid());
+    ASSERT_NE(tree->topLevelItem(0), nullptr);
+    EXPECT_FALSE(tree->topLevelItem(0)->isExpanded());
+    EXPECT_EQ(selection.GetPrimary(), root);
+    EXPECT_EQ(tree->selectedItems().size(), 1);
+    EXPECT_EQ(cards->selectedItems().size(), 1);
+
+    ASSERT_TRUE(scene->RenameEntity("root", "Entrance"));
+    ASSERT_NE(tree->topLevelItem(0), nullptr);
+    EXPECT_EQ(tree->topLevelItem(0)->text(0), QStringLiteral("Entrance"));
+    const auto doors = cards->findItems(QStringLiteral("Door"), Qt::MatchExactly);
+    ASSERT_EQ(doors.size(), 1);
+    EXPECT_TRUE(doors.front()->toolTip().contains(QStringLiteral("Entrance")));
+    EXPECT_EQ(selection.GetPrimary(), root);
+    hierarchy.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, HierarchyKeepsThePrimaryAcrossViewsAndRowRebuilds)
 {
     (void)Application();

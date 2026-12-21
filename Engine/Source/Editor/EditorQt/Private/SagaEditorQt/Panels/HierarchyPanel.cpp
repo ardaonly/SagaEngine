@@ -152,6 +152,16 @@ struct HierarchyPanel::Impl
     QAbstractItemView* selectionSource = nullptr;
     struct ObjectRow { QTreeWidgetItem* item; QListWidgetItem* card; };
     std::unordered_map<SelectableId, ObjectRow> objectRows;
+    // Only fields displayed by the two views, in document order. No document pointers.
+    struct RowIdentity
+    {
+        std::string id, name;
+        std::optional<std::string> parent;
+        int icon;
+    };
+    std::vector<RowIdentity> displayedRows;
+    std::string displayedScene;
+    std::uint64_t observedGeneration = 0;
 
     // What each object sends while a server Play runs, measured by the game.
     QWidget* networkBox = nullptr;
@@ -761,13 +771,18 @@ struct HierarchyPanel::Impl
     void PopulateScenes()
     {
         const QSignalBlocker blocker(scenePicker);
-        scenePicker->clear();
         const bool open = workspace && workspace->IsOpen() && workspace->ActiveScene();
         scenePicker->setEnabled(open);
         newSceneButton->setEnabled(open && (newScene || startScene));
         startSceneAction->setEnabled(open && startScene &&
             workspace->ActiveScene() != workspace->StartScene());
-        if (!open) return;
+        if (!open)
+        {
+            if (scenePicker->count()) scenePicker->clear();
+            return;
+        }
+        int row = 0;
+        int active = -1;
         for (const auto& scene : workspace->Scenes())
         {
             auto label = QString::fromStdString(
@@ -778,15 +793,42 @@ struct HierarchyPanel::Impl
             if (workspace->Scenes().size() > 1 && scene.get() == workspace->StartScene())
                 notes << QStringLiteral("start");
             if (!notes.isEmpty()) label += QStringLiteral("  (") + notes.join(QStringLiteral(", ")) + QStringLiteral(")");
-            scenePicker->addItem(label, QString::fromStdString(scene->SceneId()));
-            if (scene.get() == workspace->ActiveScene())
-                scenePicker->setCurrentIndex(scenePicker->count() - 1);
+            const auto id = QString::fromStdString(scene->SceneId());
+            if (row == scenePicker->count()) scenePicker->addItem(label, id);
+            else
+            {
+                if (scenePicker->itemText(row) != label) scenePicker->setItemText(row, label);
+                if (scenePicker->itemData(row).toString() != id) scenePicker->setItemData(row, id);
+            }
+            if (scene.get() == workspace->ActiveScene()) active = row;
+            ++row;
         }
+        while (scenePicker->count() > row) scenePicker->removeItem(scenePicker->count() - 1);
+        if (active != scenePicker->currentIndex()) scenePicker->setCurrentIndex(active);
+    }
+
+    bool RowsMatch(const SceneDocument& scene)
+    {
+        const auto& entities = scene.Entities();
+        if (displayedScene != scene.SceneId() || displayedRows.size() != entities.size()) return false;
+        for (std::size_t i = 0; i < entities.size(); ++i)
+        {
+            const auto& row = displayedRows[i];
+            const auto& entity = entities[i];
+            if (row.id != entity.entityId || row.name != entity.name ||
+                row.parent != entity.parentEntityId || row.icon != static_cast<int>(IconForEntity(entity)))
+                return false;
+        }
+        return true;
     }
 
     void Populate()
     {
         PopulateScenes();
+        const auto* active = workspace ? workspace->ActiveScene() : nullptr;
+        if (active && active == observedScene && RowsMatch(*active)) return;
+        displayedRows.clear();
+        displayedScene.clear();
         // Rebuilding the rows is not the user picking nothing: clearing
         // them used to clear the selection everywhere, so a behavior added
         // in the Inspector right after a new script landed on no object.
@@ -795,11 +837,13 @@ struct HierarchyPanel::Impl
         tree->clear();
         cards->clear();
         synchronizing = false;
-        if (!workspace || !workspace->ActiveScene()) return;
-        const auto& scene = *workspace->ActiveScene();
+        if (!active) return;
+        const auto& scene = *active;
+        displayedScene = scene.SceneId();
+        displayedRows.reserve(scene.Entities().size());
+        objectRows.reserve(scene.Entities().size());
         std::unordered_map<std::string, QTreeWidgetItem*> items;
-        std::unordered_map<std::string, std::string> names;
-        for (const auto& entity : scene.Entities()) names.emplace(entity.entityId, entity.name);
+        items.reserve(scene.Entities().size());
         for (const auto& entity : scene.Entities())
         {
             // Every object is a card, nested ones too; the tooltip says where it sits.
@@ -807,18 +851,20 @@ struct HierarchyPanel::Impl
             const auto id = SceneSelectionId(scene.SceneId(), entity.entityId);
             card->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(id));
             card->setData(Qt::UserRole + 1, QString::fromStdString(entity.entityId));
-            card->setData(kIconRole, static_cast<int>(IconForEntity(entity)));
+            const auto icon = static_cast<int>(IconForEntity(entity));
+            displayedRows.push_back({entity.entityId, entity.name, entity.parentEntityId, icon});
+            card->setData(kIconRole, icon);
             card->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
-            const auto parent = entity.parentEntityId ? names.find(*entity.parentEntityId) : names.end();
-            card->setToolTip(parent == names.end() ? QString::fromStdString(entity.name)
+            const auto* parent = entity.parentEntityId ? scene.FindEntity(*entity.parentEntityId) : nullptr;
+            card->setToolTip(!parent ? QString::fromStdString(entity.name)
                 : QStringLiteral("%1 (inside %2)").arg(QString::fromStdString(entity.name),
-                                                      QString::fromStdString(parent->second)));
+                                                      QString::fromStdString(parent->name)));
 
             auto* item = new QTreeWidgetItem(QStringList{QString::fromStdString(entity.name)});
             item->setData(0, Qt::UserRole, QVariant::fromValue<qulonglong>(id));
             objectRows.emplace(id, ObjectRow{item, card});
             item->setData(0, Qt::UserRole + 1, QString::fromStdString(entity.entityId));
-            item->setData(0, kIconRole, static_cast<int>(IconForEntity(entity)));
+            item->setData(0, kIconRole, icon);
             items.emplace(entity.entityId, item);
         }
         for (const auto& entity : scene.Entities())
@@ -1098,11 +1144,21 @@ struct HierarchyPanel::Impl
 
     void RefreshWorkspace()
     {
+        // The current scene already notifies us about entity edits. A script edit
+        // should not detach the scene listener or walk the entire hierarchy.
+        if (observedScene && workspace && observedScene == workspace->ActiveScene() &&
+            observedGeneration == workspace->Generation() &&
+            sceneSubscription != SceneDocument::InvalidChangeSubscription)
+        {
+            PopulateScenes();
+            return;
+        }
         DetachScene();
         Populate();
         if (workspace && workspace->ActiveScene())
         {
             observedScene = workspace->ActiveScene();
+            observedGeneration = workspace->Generation();
             sceneSubscription = observedScene->SubscribeChanges(
                 [this] { Populate(); });
         }

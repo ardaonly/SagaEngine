@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 namespace SagaEditor
@@ -44,6 +45,30 @@ const SceneComponentReadModel* Component(const SceneEntityReadModel& entity,
 
 EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocument& document)
 {
+    return EditorRenderSceneSnapshotBuilder{}.Build(document);
+}
+
+EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const SceneDocument& document)
+{
+    // Only decoded component properties survive edits. Never cache world poses by entity ID.
+    parseCount_ = 0;
+    for (auto& pair : meshes_) pair.second.used = false;
+    for (auto& pair : lights_) pair.second.used = false;
+    const auto decode = [this](auto& cache, const std::string& source, auto parse) -> const auto&
+    {
+        auto it = cache.find(source);
+        if (it == cache.end())
+        {
+            ++parseCount_;
+            // Parse before insertion so a malformed component cannot poison a later build.
+            auto value = parse(Json::parse(source));
+            it = cache.try_emplace(source).first;
+            it->second.value = std::move(value);
+        }
+        it->second.used = true;
+        return it->second.value;
+    };
+
     EditorRenderSceneSnapshotResult result;
     result.snapshot.sceneId = document.SceneId();
     result.snapshot.revisionHash = HashDocumentBytes(document.Snapshot().baseDiskHash +
@@ -51,10 +76,12 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
     // Reuse the document ID index. Resolve each ancestor once and avoid recursing
     // through deep scenes, including scenes saved in child-before-parent order.
     const auto& entities = document.Entities();
-    enum class State : unsigned char { Unseen, Visiting, Done };
-    std::vector<State> state(entities.size(), State::Unseen);
-    std::vector<AffineTransform> world(entities.size());
-    std::vector<std::size_t> path;
+    result.snapshot.entities.reserve(std::min(previousMeshCount_, entities.size()));
+    auto& state = states_;
+    auto& world = transforms_;
+    auto& path = path_;
+    state.assign(entities.size(), State::Unseen);
+    world.resize(entities.size());
     for (std::size_t i = 0; i < entities.size(); ++i)
     {
         path.clear();
@@ -68,12 +95,16 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
             const auto* parent = document.FindEntity(*parentId);
             if (!parent)
             {
+                meshes_.clear();
+                lights_.clear();
                 result.diagnostics.push_back("Scene snapshot parent is missing: " + *parentId);
                 return result;
             }
             cursor = static_cast<std::size_t>(parent - entities.data());
             if (state[cursor] == State::Visiting)
             {
+                meshes_.clear();
+                lights_.clear();
                 result.diagnostics.push_back("Scene snapshot encountered a parent cycle: " + parent->entityId);
                 return result;
             }
@@ -92,12 +123,16 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
         {
             try
             {
-                const auto properties = Json::parse(mesh->canonicalProperties);
+                const auto& ids = decode(meshes_, mesh->canonicalProperties, [](const Json& properties)
+                {
+                    return MeshIds{properties.value("meshAssetId", std::string{}),
+                                   properties.value("materialAssetId", std::string{})};
+                });
                 EditorRenderEntitySnapshot renderEntity;
                 renderEntity.sceneEntityId = entity.entityId;
                 renderEntity.worldTransform = worldTransform;
-                renderEntity.meshArtifactId = properties.value("meshAssetId", std::string{});
-                renderEntity.materialArtifactId = properties.value("materialAssetId", std::string{});
+                renderEntity.meshArtifactId = ids.mesh;
+                renderEntity.materialArtifactId = ids.material;
                 if (renderEntity.meshArtifactId.empty() || renderEntity.materialArtifactId.empty())
                     result.diagnostics.push_back("MeshRenderer lacks logical artifact identity: " + entity.entityId);
                 else result.snapshot.entities.push_back(std::move(renderEntity));
@@ -109,23 +144,32 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
         {
             try
             {
-                const auto properties = Json::parse(light->canonicalProperties);
-                const auto color = properties.at("color");
-                EditorDirectionalLightSnapshot snapshot;
+                auto snapshot = decode(lights_, light->canonicalProperties, [](const Json& properties)
+                {
+                    const auto& color = properties.at("color");
+                    EditorDirectionalLightSnapshot value;
+                    value.color = {color.at(0).get<float>(), color.at(1).get<float>(),
+                        color.at(2).get<float>()};
+                    value.intensity = properties.at("intensity").get<float>();
+                    value.castsShadows = properties.value("castsShadows", true);
+                    return value;
+                });
                 snapshot.direction = worldTransform.rotation.Rotate({0.0f, -1.0f, 0.0f});
-                snapshot.color = {color.at(0).get<float>(), color.at(1).get<float>(),
-                    color.at(2).get<float>()};
-                snapshot.intensity = properties.at("intensity").get<float>();
-                snapshot.castsShadows = properties.value("castsShadows", true);
                 result.snapshot.directionalLight = snapshot;
             }
             catch (const Json::exception&)
             { result.diagnostics.push_back("DirectionalLight properties are malformed: " + entity.entityId); }
         }
     }
-    std::sort(result.snapshot.entities.begin(), result.snapshot.entities.end(),
-        [](const auto& left, const auto& right)
-        { return left.sceneEntityId < right.sceneEntityId; });
+    const auto unused = [](const auto& pair) { return !pair.second.used; };
+    std::erase_if(meshes_, unused);
+    std::erase_if(lights_, unused);
+    auto& rendered = result.snapshot.entities;
+    previousMeshCount_ = rendered.size();
+    const auto byId = [](const auto& left, const auto& right)
+    { return left.sceneEntityId < right.sceneEntityId; };
+    if (!std::is_sorted(rendered.begin(), rendered.end(), byId))
+        std::sort(rendered.begin(), rendered.end(), byId);
     return result;
 }
 

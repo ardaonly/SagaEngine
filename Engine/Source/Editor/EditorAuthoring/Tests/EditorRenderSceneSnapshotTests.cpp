@@ -23,6 +23,68 @@ TEST(EditorRenderSceneSnapshotTests, BuildsStableHierarchyAndLogicalRenderIdenti
     EXPECT_FALSE(result.snapshot.revisionHash.empty());
 }
 
+TEST(EditorRenderSceneSnapshotTests, MovementReusesPropertiesButRecomputesChildPoses)
+{
+    SagaEditor::SceneDocument scene(TestSourceRoot() /
+        "Samples/StarterArena/Scenes/StarterArena.sagascene");
+    ASSERT_TRUE(scene.Load());
+    SagaEditor::EditorRenderSceneSnapshotBuilder builder;
+    const auto first = builder.Build(scene);
+    ASSERT_TRUE(first.Succeeded());
+    ASSERT_EQ(first.snapshot.entities.size(), 3u);
+    EXPECT_GT(builder.LastPropertyParseCount(), 0u);
+    SagaEditor::SceneTransformReadModel parent;
+    parent.position = {11, 7, 3};
+    ASSERT_TRUE(scene.SetTransform("door-root", parent));
+    const auto moved = builder.Build(scene);
+    ASSERT_TRUE(moved.Succeeded());
+    EXPECT_EQ(builder.LastPropertyParseCount(), 0u);
+    EXPECT_NE(first.snapshot.revisionHash, moved.snapshot.revisionHash);
+    const auto fresh = SagaEditor::BuildEditorRenderSceneSnapshot(scene);
+    ASSERT_TRUE(fresh.Succeeded());
+    ASSERT_EQ(moved.snapshot.entities.size(), fresh.snapshot.entities.size());
+    ASSERT_EQ(moved.snapshot.entities.size(), 3u);
+    for (std::size_t i = 0; i < moved.snapshot.entities.size(); ++i)
+    {
+        const auto& actual = moved.snapshot.entities[i];
+        const auto& expected = fresh.snapshot.entities[i];
+        EXPECT_EQ(actual.sceneEntityId, expected.sceneEntityId);
+        EXPECT_EQ(actual.worldTransform, expected.worldTransform);
+        EXPECT_EQ(actual.meshArtifactId, expected.meshArtifactId);
+        EXPECT_EQ(actual.materialArtifactId, expected.materialArtifactId);
+    }
+    EXPECT_NE(first.snapshot.entities[1].worldTransform, moved.snapshot.entities[1].worldTransform);
+    EXPECT_EQ(moved.snapshot.entities[1].worldTransform,
+              SagaEditor::SceneEntityWorldTransform(scene, "door-mesh"));
+}
+
+TEST(EditorRenderSceneSnapshotTests, LightRotationIsLiveAndUnusedMeshPropertiesAreEvicted)
+{
+    SagaEditor::EditorRenderSceneSnapshotBuilder builder;
+    SagaEditor::SceneDocument arena(TestSourceRoot() /
+        "Samples/StarterArena/Scenes/StarterArena.sagascene");
+    SagaEditor::SceneDocument scene(TestSourceRoot() /
+        "Samples/EmptyProject/Scenes/Main.sagascene");
+    ASSERT_TRUE(arena.Load());
+    ASSERT_TRUE(scene.Load());
+    ASSERT_TRUE(builder.Build(arena).Succeeded());
+    const auto first = builder.Build(scene);
+    ASSERT_TRUE(first.Succeeded());
+    ASSERT_TRUE(first.snapshot.directionalLight);
+    SagaEditor::SceneTransformReadModel sun;
+    sun.rotation = {0, 0, .7071067811865476, .7071067811865476};
+    ASSERT_TRUE(scene.SetTransform("sun", sun));
+    const auto changed = builder.Build(scene);
+    ASSERT_TRUE(changed.Succeeded());
+    ASSERT_TRUE(changed.snapshot.directionalLight);
+    EXPECT_EQ(builder.LastPropertyParseCount(), 0u);
+    EXPECT_EQ(changed.snapshot.directionalLight->direction,
+        SagaEditor::SceneEntityWorldTransform(scene, "sun").rotation.Rotate({0,-1,0}));
+    EXPECT_EQ(changed.snapshot.directionalLight->intensity, first.snapshot.directionalLight->intensity);
+    ASSERT_TRUE(builder.Build(arena).Succeeded());
+    EXPECT_GT(builder.LastPropertyParseCount(), 0u);
+}
+
 TEST(EditorRenderSceneSnapshotTests, ViewportAndSnapshotAgreeOnShear)
 {
     SagaEditor::SceneDocument scene(TestSourceRoot() /
