@@ -286,12 +286,16 @@ function(saga_register_local_test_suites)
             SagaCoinRushArenaLockCurrent
         TARGETS SagaManagedToolRuntimeStage SagaScriptRuntimeBridge)
 
+    set(_saga_linux_package_tests)
+    if(NOT WIN32)
+        set(_saga_linux_package_tests SagaLinuxDistributionWhitelistTests)
+    endif()
     saga_define_test_suite(
         NAME architecture
         DESCRIPTION "Repository ownership and dependency-boundary validation"
         ENVIRONMENT "local-no-display-no-gpu"
         TIMEOUT 300
-        TESTS RepoAuditTests SagaLinuxDistributionWhitelistTests
+        TESTS RepoAuditTests ${_saga_linux_package_tests}
             ArchitectureTests EditorQtPublicAbiBoundaryTests SagaBoundaryPolicy
         TARGETS SagaArchitectureTests)
 

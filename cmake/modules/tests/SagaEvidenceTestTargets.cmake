@@ -14,7 +14,9 @@
             LABELS "repository;architecture;python")
     endif()
 
-    if(_saga_python3 AND
+    # The Linux package check reads POSIX execute bits, which Windows files do
+    # not carry, and the Linux package is only built on Linux.
+    if(_saga_python3 AND NOT WIN32 AND
        EXISTS "${SAGA_ROOT}/Tools/Developer/DistributionCheck/tests/test_linux_distribution_whitelist.py")
         add_test(NAME SagaLinuxDistributionWhitelistTests
             COMMAND "${_saga_python3}"
