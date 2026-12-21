@@ -12,6 +12,7 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QFrame>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -84,6 +85,13 @@ bool HierarchyHas(QWidget& window, const QString& name)
 {
     auto* tree = HierarchyTree(window);
     return tree && !tree->findItems(name, Qt::MatchExactly | Qt::MatchRecursive).empty();
+}
+
+/// What the editor's status bar last said, such as why a save failed.
+std::string StatusText(QWidget& window)
+{
+    auto* label = window.findChild<QLabel*>("SagaStatusMessage");
+    return label ? label->text().toStdString() : std::string("(no status)");
 }
 
 /// Selects `from` in the hierarchy and renames it in the inspector.
@@ -369,7 +377,8 @@ TEST(SagaHomeUiTest, CreateEditSaveCloseReopenKeepsTheSameState)
         ASSERT_NE(save, nullptr);
         EXPECT_EQ(save->shortcut(), QKeySequence(QStringLiteral("Ctrl+S")));
         save->trigger();
-        ASSERT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip"; }, 5000));
+        ASSERT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip"; }, 5000))
+            << "save left the title " << window.windowTitle().toStdString() << ": " << StatusText(window);
         EXPECT_NE(ReadTextFile(root / "Scenes/Main.sagascene").find("\"Floor\""), std::string::npos);
 
         window.ReturnHome();
@@ -721,13 +730,14 @@ TEST(SagaHomeUiTest, AddMenuObjectsUndoRedoAndSave)
     EXPECT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip •"; }, 5000));
 
     undo->trigger();
-    EXPECT_TRUE(WaitUntil([&] { return !HierarchyHas(window, "Light"); }, 5000)) << "Undo removes the light";
+    EXPECT_TRUE(WaitUntil([&] { return !HierarchyHas(window, "Light"); }, 5000)) << "Undo removes the light: " << StatusText(window);
     EXPECT_TRUE(HierarchyHas(window, "Cube")) << "Undo takes back one step only";
     redo->trigger();
     EXPECT_TRUE(WaitUntil([&] { return HierarchyHas(window, "Light"); }, 5000)) << "Redo brings it back";
 
     save->trigger();
-    ASSERT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip"; }, 5000));
+    ASSERT_TRUE(WaitUntil([&] { return window.windowTitle() == "Saga — Roundtrip"; }, 5000))
+        << "save left the title " << window.windowTitle().toStdString() << ": " << StatusText(window);
     const auto scene = ReadTextFile(root / "Scenes/Main.sagascene");
     EXPECT_NE(scene.find("\"Cube\""), std::string::npos);
     EXPECT_NE(scene.find("\"Light\""), std::string::npos);
