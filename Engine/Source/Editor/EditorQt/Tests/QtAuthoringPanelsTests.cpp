@@ -61,6 +61,7 @@
 #include <QTextBlock>
 #include <QTextLayout>
 #include <QScrollArea>
+#include <QSlider>
 #include <QScrollBar>
 #include <QFontMetrics>
 #include <QPlainTextEdit>
@@ -849,6 +850,68 @@ TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
     inspector.SetDetail(SagaEditor::InspectorDetail::Complete);
     EXPECT_EQ(widget->findChild<QToolButton*>("SagaInspectorAddComponent")->text(), QStringLiteral("Add Component"));
     EXPECT_NE(widget->findChild<QLineEdit*>("SagaInspectorBehaviorAttachment.behaviorModuleId"), nullptr);
+    inspector.OnShutdown();
+}
+
+TEST(QtAuthoringPanelsTests, InspectorInQuickShowsABehaviorsSettingsForThisObject)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::SelectionManager selection;
+    SagaEditor::UndoRedoStack journal;
+    SagaEditor::InspectorPanel inspector;
+    inspector.SetDocumentWorkspace(&fixture.workspace);
+    inspector.SetSelectionManager(&selection);
+    inspector.SetUndoRedoStack(&journal);
+    inspector.OnInit();
+    selection.SetSelection(SagaEditor::SceneSelectionId("main", "door"));
+    ASSERT_EQ(inspector.AddBehavior("door opener"), "");
+    SagaEditor::CSharpSourceDocument* script = nullptr;
+    for (const auto& candidate : fixture.workspace.Scripts())
+        if (candidate->Snapshot().canonicalSourcePath.stem() == "DoorOpener") script = candidate.get();
+    ASSERT_NE(script, nullptr);
+    ASSERT_TRUE(script->ReplaceText(R"cs(using SagaEngine.Scripting;
+
+public sealed class DoorOpener : SagaBehavior
+{
+    /// <summary>Measured from where the door stands closed.</summary>
+    [SagaSetting("m", Min = 0, Max = 10)]
+    public float OpeningDistance = 3;
+}
+)cs"));
+    inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
+    QApplication::processEvents();
+    auto* widget = inspector.Widget();
+    auto* distance = widget->findChild<QDoubleSpinBox*>("SagaInspectorSetting.OpeningDistance");
+    ASSERT_NE(distance, nullptr) << "the setting shows under its behavior";
+    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorSetting.OpeningDistanceLabel")->text(),
+              QStringLiteral("Opening distance"));
+    EXPECT_DOUBLE_EQ(distance->value(), 3.0);
+    EXPECT_EQ(distance->suffix(), QStringLiteral(" m"));
+    EXPECT_NE(widget->findChild<QSlider*>("SagaInspectorSetting.OpeningDistanceSlider"), nullptr);
+    auto* reset = widget->findChild<QToolButton*>("SagaInspectorSetting.OpeningDistanceReset");
+    ASSERT_NE(reset, nullptr);
+    EXPECT_FALSE(reset->isVisibleTo(widget)) << "nothing to reset while the default is used";
+    EXPECT_FALSE(widget->findChild<QLabel*>("SagaInspectorSetting.OpeningDistanceDefault")->isVisibleTo(widget));
+
+    // A changed value is this object's own; the script keeps its default.
+    distance->setValue(2.0);
+    QApplication::processEvents();
+    const auto own = [&]
+    {
+        const auto& components = fixture.workspace.ActiveScene()->FindEntity("door")->components;
+        return std::find_if(components.begin(), components.end(),
+            [](const auto& component) { return component.type == "BehaviorAttachment"; })->canonicalProperties;
+    };
+    EXPECT_NE(own().find("\"OpeningDistance\":2"), std::string::npos) << own();
+    EXPECT_NE(script->Text().find("OpeningDistance = 3;"), std::string::npos);
+    EXPECT_TRUE(reset->isVisibleTo(widget));
+    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorSetting.OpeningDistanceDefault")->text(),
+              QStringLiteral("Default 3 m"));
+    reset->click();
+    QApplication::processEvents();
+    EXPECT_EQ(own().find("OpeningDistance"), std::string::npos) << own();
+    EXPECT_DOUBLE_EQ(distance->value(), 3.0);
     inspector.OnShutdown();
 }
 

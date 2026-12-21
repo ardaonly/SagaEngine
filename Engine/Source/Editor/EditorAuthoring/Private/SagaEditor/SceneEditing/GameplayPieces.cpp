@@ -24,13 +24,17 @@ namespace
 constexpr const char* kSpinning = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// Turns its object all the time. Change 90 to spin faster or slower.
+/// Turns its object all the time.
 /// </summary>
 public sealed class SpinningObject : SagaBehavior
 {
+    /// <summary>How far it turns each second.</summary>
+    [SagaSetting("deg/s", Min = 0, Max = 720)]
+    public float TurnSpeed = 90;
+
     public override void OnUpdate(float deltaTime)
     {
-        Self.Rotate(0, 90 * deltaTime, 0);
+        Self.Rotate(0, TurnSpeed * deltaTime, 0);
     }
 }
 )cs";
@@ -42,14 +46,18 @@ constexpr const char* kFloating = R"cs(using SagaEngine.Scripting;
 /// </summary>
 public sealed class FloatingObject : SagaBehavior
 {
-    private float speed = 0.5f;
+    /// <summary>How fast it rises and sinks.</summary>
+    [SagaSetting("m/s", Min = 0, Max = 5)]
+    public float Speed = 0.5f;
+
+    private float direction = 1;
 
     public override void OnUpdate(float deltaTime)
     {
-        Self.Move(0, speed * deltaTime, 0);
+        Self.Move(0, direction * Speed * deltaTime, 0);
         if (Every(1))
         {
-            speed = -speed;
+            direction = -direction;
         }
     }
 }
@@ -58,18 +66,22 @@ public sealed class FloatingObject : SagaBehavior
 constexpr const char* kPlatform = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// Slides back and forth: three meters one way, then three meters back.
+/// Slides back and forth: two seconds one way, then two seconds back.
 /// </summary>
 public sealed class MovingPlatform : SagaBehavior
 {
-    private float speed = 1.5f;
+    /// <summary>How fast it slides; it goes twice this far each way.</summary>
+    [SagaSetting("m/s", Min = 0, Max = 10)]
+    public float Speed = 1.5f;
+
+    private float direction = 1;
 
     public override void OnUpdate(float deltaTime)
     {
-        Self.Move(speed * deltaTime, 0, 0);
+        Self.Move(direction * Speed * deltaTime, 0, 0);
         if (Every(2))
         {
-            speed = -speed;
+            direction = -direction;
         }
     }
 }
@@ -83,6 +95,10 @@ constexpr const char* kCoin = R"cs(using SagaEngine.Scripting;
 /// </summary>
 public sealed class CollectibleCoin : SagaBehavior
 {
+    /// <summary>How close the player comes to pick it up.</summary>
+    [SagaSetting("m", Min = 0, Max = 5)]
+    public float PickupDistance = 1;
+
     public override void OnStart()
     {
         Self.Color = Color.Gold;
@@ -91,7 +107,7 @@ public sealed class CollectibleCoin : SagaBehavior
     public override void OnUpdate(float deltaTime)
     {
         Self.Rotate(0, 180 * deltaTime, 0);
-        if (IsNear("player", 1))
+        if (IsNear("player", PickupDistance))
         {
             Shared.Change("coins", 1);
             Log.Info("Coins: " + Shared.Get("coins"));
@@ -104,11 +120,23 @@ public sealed class CollectibleCoin : SagaBehavior
 constexpr const char* kDoor = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// Slides up out of the way while the player is within 3 meters of where
-/// it stands closed, and back down once the player walks away.
+/// Slides up out of the way while the player is near where it stands
+/// closed, and back down once the player walks away.
 /// </summary>
 public sealed class OpeningDoor : SagaBehavior
 {
+    /// <summary>Measured from where the door stands closed.</summary>
+    [SagaSetting("m", Min = 0, Max = 10)]
+    public float OpeningDistance = 3;
+
+    /// <summary>How far up the door slides.</summary>
+    [SagaSetting("m", Min = 0, Max = 10)]
+    public float LiftHeight = 2.5f;
+
+    /// <summary>How fast the door opens and closes.</summary>
+    [SagaSetting("m/s", Min = 0.5, Max = 10)]
+    public float Speed = 3;
+
     private Vector3 closed;
 
     public override void OnStart()
@@ -119,15 +147,15 @@ public sealed class OpeningDoor : SagaBehavior
     public override void OnUpdate(float deltaTime)
     {
         var player = World.Find("player");
-        var open = player.IsValid && Vector3.Distance(player.Position, closed) < 3;
+        var open = player.IsValid && Vector3.Distance(player.Position, closed) < OpeningDistance;
         var raised = Self.Position.Y - closed.Y;
-        if (open && raised < 2.5f)
+        if (open && raised < LiftHeight)
         {
-            Self.Move(0, 3 * deltaTime, 0);
+            Self.Move(0, Speed * deltaTime, 0);
         }
         if (!open && raised > 0)
         {
-            Self.Move(0, -3 * deltaTime, 0);
+            Self.Move(0, -Speed * deltaTime, 0);
         }
     }
 }
@@ -141,7 +169,10 @@ constexpr const char* kPlayer = R"cs(using SagaEngine.Scripting;
 /// </summary>
 public sealed class PlayerControls : SagaBehavior
 {
-    private float speed = 5;
+    /// <summary>How fast the player walks.</summary>
+    [SagaSetting("m/s", Min = 1, Max = 20)]
+    public float MoveSpeed = 5;
+
     private GameObject? view;
     private Vector3 viewOffset;
 
@@ -158,7 +189,7 @@ public sealed class PlayerControls : SagaBehavior
     public override void OnUpdate(float deltaTime)
     {
         var move = Input.Vector("Move");
-        Self.Move(move.X * speed * deltaTime, 0, -move.Y * speed * deltaTime);
+        Self.Move(move.X * MoveSpeed * deltaTime, 0, -move.Y * MoveSpeed * deltaTime);
         if (view is { IsValid: true })
         {
             view.Position = Self.Position + viewOffset;
@@ -180,6 +211,10 @@ constexpr const char* kCheckpoint = R"cs(using SagaEngine.Scripting;
 /// </summary>
 public sealed class Checkpoint : SagaBehavior
 {
+    /// <summary>How close the player comes to reach it.</summary>
+    [SagaSetting("m", Min = 0, Max = 5)]
+    public float ReachDistance = 1.5f;
+
     private bool reached;
     private Vector3 saved;
 
@@ -191,7 +226,7 @@ public sealed class Checkpoint : SagaBehavior
     public override void OnUpdate(float deltaTime)
     {
         var player = World.Find("player");
-        if (!reached && player.IsValid && IsNear("player", 1.5f))
+        if (!reached && player.IsValid && IsNear("player", ReachDistance))
         {
             reached = true;
             saved = player.Position;
@@ -274,13 +309,20 @@ public sealed class LavaFloor : SagaBehavior
 constexpr const char* kChaser = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
-/// A red enemy that chases the player once it comes within 8 meters and
-/// goes home when the player gets away. Catching the player sends it back
-/// to the last checkpoint, or to where it started.
+/// A red enemy that chases the player once it comes near and goes home
+/// when the player gets away. Catching the player sends it back to the
+/// last checkpoint, or to where it started.
 /// </summary>
 public sealed class ChasingEnemy : SagaBehavior
 {
-    private float speed = 2.5f;
+    /// <summary>How close the player comes before the chase starts.</summary>
+    [SagaSetting("m", Min = 0, Max = 30)]
+    public float ChaseDistance = 8;
+
+    /// <summary>How fast it runs.</summary>
+    [SagaSetting("m/s", Min = 0, Max = 10)]
+    public float Speed = 2.5f;
+
     private Vector3 home;
 
     public override void OnStart()
@@ -304,14 +346,14 @@ public sealed class ChasingEnemy : SagaBehavior
         {
             return;
         }
-        if (IsNear("player", 8))
+        if (IsNear("player", ChaseDistance))
         {
             Face("player");
-            Chase("player", speed);
+            Chase("player", Speed);
         }
         else
         {
-            Self.MoveTowards(home.X, home.Y, home.Z, speed * deltaTime);
+            Self.MoveTowards(home.X, home.Y, home.Z, Speed * deltaTime);
         }
         if (IsNear("player", 1))
         {
@@ -339,6 +381,10 @@ constexpr const char* kGoal = R"cs(using SagaEngine.Scripting;
 /// </summary>
 public sealed class GoalFlag : SagaBehavior
 {
+    /// <summary>How close the player comes to finish.</summary>
+    [SagaSetting("m", Min = 0, Max = 5)]
+    public float ReachDistance = 1.5f;
+
     private bool reached;
 
     public override void OnStart()
@@ -348,7 +394,7 @@ public sealed class GoalFlag : SagaBehavior
 
     public override void OnUpdate(float deltaTime)
     {
-        if (!reached && IsNear("player", 1.5f))
+        if (!reached && IsNear("player", ReachDistance))
         {
             reached = true;
             Self.Color = Color.Green;
@@ -367,10 +413,14 @@ constexpr const char* kJumpPad = R"cs(using SagaEngine.Scripting;
 
 /// <summary>
 /// A springy pad: stepping on it throws the player about two meters up,
-/// and the player lands where it jumped. Change 6 to jump higher or lower.
+/// and the player lands where it jumped.
 /// </summary>
 public sealed class JumpPad : SagaBehavior
 {
+    /// <summary>How hard it throws the player up; higher jumps higher.</summary>
+    [SagaSetting("m/s", Min = 1, Max = 20)]
+    public float JumpSpeed = 6;
+
     private float lift;
     private float ground;
     private bool flying;
@@ -390,7 +440,7 @@ public sealed class JumpPad : SagaBehavior
         if (!flying && IsNear("player", 1.2f))
         {
             flying = true;
-            lift = 6;
+            lift = JumpSpeed;
             ground = player.Position.Y;
         }
         if (flying)
@@ -416,6 +466,10 @@ constexpr const char* kSpeedPad = R"cs(using SagaEngine.Scripting;
 /// </summary>
 public sealed class SpeedPad : SagaBehavior
 {
+    /// <summary>How fast it pushes the player.</summary>
+    [SagaSetting("m/s", Min = 0, Max = 30)]
+    public float PushSpeed = 10;
+
     private float pushing;
 
     public override void OnStart()
@@ -437,7 +491,7 @@ public sealed class SpeedPad : SagaBehavior
         if (pushing > 0)
         {
             pushing -= deltaTime;
-            player.Move(Self.Forward * (10 * deltaTime));
+            player.Move(Self.Forward * (PushSpeed * deltaTime));
         }
     }
 }
@@ -487,7 +541,7 @@ const std::vector<GameplayPiece>& BuiltinGameplayPieces()
               Shape(0.05, 1.5, 0.1, 1.5), "JumpPad", kJumpPad),
         Piece("speed-pad", "Speed Pad", "Pushes the player the way the pad faces.",
               Shape(0.05, 1.5, 0.1, 1.5), "SpeedPad", kSpeedPad),
-        Piece("moving-platform", "Moving Platform", "Slides three meters back and forth.",
+        Piece("moving-platform", "Moving Platform", "Slides back and forth.",
               Shape(0.5, 3, 0.3, 3), "MovingPlatform", kPlatform),
         Piece("spinning-cube", "Spinning Cube", "Turns around all the time.",
               Shape(0.5, 1, 1, 1), "SpinningObject", kSpinning),

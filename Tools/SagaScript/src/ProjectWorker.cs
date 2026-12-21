@@ -844,6 +844,31 @@ internal static class ProjectWorker
                     }
                 }
                 foreach (var rootMethod in roots) Visit(rootMethod);
+                // A [SagaSetting] field is filled from the object's own settings
+                // before the behavior starts, so it is a configuration read too.
+                foreach (var field in typeSymbol.GetMembers().OfType<IFieldSymbol>())
+                {
+                    if (!field.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() ==
+                            "SagaEngine.Scripting.SagaSettingAttribute"))
+                        continue;
+                    var setting = field.Type.SpecialType switch
+                    {
+                        SpecialType.System_Single => ("GetDouble", "Double"),
+                        SpecialType.System_Double => ("GetDouble", "Double"),
+                        SpecialType.System_Int32 => ("GetInt32", "Int32"),
+                        SpecialType.System_String => ("GetString", "String"),
+                        _ => default,
+                    };
+                    if (setting == default || field.IsStatic || field.IsReadOnly || field.IsConst ||
+                        field.DeclaredAccessibility != Accessibility.Public)
+                    {
+                        diagnostics.Add(Error("Script.Worker.SettingInvalid", relative,
+                            $"[SagaSetting] {field.Name} must be a public field that is not static or " +
+                            "readonly, of type float, double, int or string."));
+                        continue;
+                    }
+                    configurationAccesses.Add((setting.Item1, setting.Item2, field.Name));
+                }
                 var capabilities = new SortedSet<string>(StringComparer.Ordinal) { "Gameplay.State.ReadWrite" };
                 if (text.Contains("TryGetPosition", StringComparison.Ordinal) ||
                     text.Contains("TrySetPosition", StringComparison.Ordinal))

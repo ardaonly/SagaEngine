@@ -13,6 +13,7 @@
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
+#include "SagaEditor/Scripting/BehaviorSettings.h"
 #include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
@@ -22,6 +23,9 @@
 
 #include <QAbstractButton>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QSlider>
+#include <QSpinBox>
 #include <QFontMetrics>
 #include <QPainter>
 #include <QRegularExpression>
@@ -48,6 +52,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <functional>
 #include <optional>
 #include <sstream>
 #include <utility>
@@ -139,6 +145,21 @@ protected:
         painter.drawPolygon(arrow);
     }
 };
+
+/// A setting's unit as the creator reads it: "deg/s" is "°/s".
+QString DisplayUnit(const std::string& unit)
+{
+    auto text = QString::fromStdString(unit);
+    text.replace(QStringLiteral("deg"), QString(QChar(0x00B0)));
+    return text;
+}
+
+/// "3 m", "90 °/s": a number with its unit, as the design writes it.
+QString WithUnit(double value, const std::string& unit)
+{
+    const auto number = QString::number(value, 'g', 6);
+    return unit.empty() ? number : number + QLatin1Char(' ') + DisplayUnit(unit);
+}
 
 /// What a behavior's script says it does: the /// summary right above its
 /// class, in one paragraph, without the XML tags around it.
@@ -322,6 +343,9 @@ struct InspectorPanel::Impl
     QToolButton* blocksTab = nullptr;
     /// Quick folds position, rotation and size under one line.
     bool transformOpen = false;
+    /// Each behavior setting shows its value again when the scene or the
+    /// script changes, without rebuilding the rows under the cursor.
+    std::vector<std::function<void()>> settingRefreshers;
 
     ComponentEditorRegistry* registry        = nullptr; ///< Non-owning.
     InspectorBinder*         binder          = nullptr; ///< Non-owning.
@@ -592,6 +616,7 @@ struct InspectorPanel::Impl
         selectedEntityId.clear();
         sceneGroup->setVisible(false);
         quickHeader->setVisible(false);
+        settingRefreshers.clear();
     }
 
     const SceneEntityReadModel* ResolveEntity(SelectableId selected) const
@@ -756,7 +781,11 @@ struct InspectorPanel::Impl
             });
         }
         sceneForm->addRow(header);
-        if (Quick() && type == "BehaviorAttachment") AddBehaviorSummary(component);
+        if (Quick() && type == "BehaviorAttachment")
+        {
+            AddBehaviorSummary(component);
+            AddBehaviorSettings(component);
+        }
 
         const auto object = ParseComponent(component);
         for (auto it = object.begin(); it != object.end(); ++it)
@@ -896,6 +925,252 @@ struct InspectorPanel::Impl
         remove->setObjectName(QString::fromStdString("saga.inspector.remove." + type));
         more->setMenu(menu);
         headerLayout->addWidget(more);
+    }
+
+    // ─── Behavior settings ─────────────────────────────────────────────────
+
+    /// The object's own values for its behavior, from instanceConfiguration.
+    QJsonObject OwnSettings(const std::string& attachment) const
+    {
+        const auto* entity = workspace && workspace->ActiveScene() ?
+            workspace->ActiveScene()->FindEntity(selectedEntityId) : nullptr;
+        if (!entity) return {};
+        for (const auto& component : entity->components)
+            if (component.type == "BehaviorAttachment" && AttachmentOf(component) == attachment)
+                return ParseComponent(component).value(QStringLiteral("instanceConfiguration")).toObject();
+        return {};
+    }
+
+    void WriteOwnSettings(const std::string& attachment, const QJsonObject& values)
+    {
+        CommitComponentProperty("BehaviorAttachment", attachment, "instanceConfiguration", values);
+    }
+
+    /// The setting as the script declares it now, so a default changed in
+    /// code shows at once.
+    std::optional<BehaviorSetting> CurrentSetting(const std::string& moduleId, const std::string& name) const
+    {
+        const auto* script = FindBehaviorScript(moduleId);
+        if (!script) return std::nullopt;
+        for (auto& setting : ReadBehaviorSettings(script->Text()))
+            if (setting.name == name) return setting;
+        return std::nullopt;
+    }
+
+    /// The settings a behavior's C# declares with [SagaSetting], each with
+    /// its value for this object, as the editor design shows them. A value
+    /// changed here is this object's own unless the creator picks every
+    /// object, which changes the default in the script.
+    void AddBehaviorSettings(const SceneComponentReadModel& component)
+    {
+        const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId"))
+                                  .toString().toStdString();
+        const auto* script = FindBehaviorScript(moduleId);
+        if (!script) return;
+        const auto settings = ReadBehaviorSettings(script->Text());
+        if (settings.empty()) return;
+        const auto attachment = AttachmentOf(component);
+        int users = 0;
+        for (const auto& entity : workspace->ActiveScene()->Entities())
+            for (const auto& other : entity.components)
+                if (other.type == "BehaviorAttachment" &&
+                    ParseComponent(other).value(QStringLiteral("behaviorModuleId")).toString().toStdString() == moduleId)
+                    ++users;
+        QComboBox* scope = nullptr;
+        if (users > 1)
+        {
+            auto* used = new QLabel(QStringLiteral("Used by %1 objects in this scene.").arg(users), sceneGroup);
+            used->setObjectName(QStringLiteral("SagaInspectorSettingUsers"));
+            SetStyleRole(used, "muted");
+            sceneForm->addRow(used);
+            scope = new QComboBox(sceneGroup);
+            scope->setObjectName(QStringLiteral("SagaInspectorSettingScope"));
+            scope->addItem(QStringLiteral("This object only"));
+            scope->addItem(QStringLiteral("Every object with %1").arg(ReadableReference(QString::fromStdString(moduleId))));
+            scope->setToolTip(QStringLiteral("Every object changes the default in the script. Objects with their own value keep it."));
+            sceneForm->addRow(QStringLiteral("Apply changes to"), scope);
+        }
+        for (const auto& setting : settings) AddSettingRow(setting, moduleId, attachment, scope);
+    }
+
+    void AddSettingRow(const BehaviorSetting& declared, const std::string& moduleId,
+                       const std::string& attachment, QComboBox* scope)
+    {
+        const auto name = declared.name;
+        const auto key = QString::fromStdString(name);
+        const auto everyObject = [scope] { return scope && scope->currentIndex() == 1; };
+        // Writes a value: as this object's own, or as the script's default.
+        const auto commit = [this, moduleId, attachment, name, key, everyObject](const QJsonValue& value)
+        {
+            const auto current = CurrentSetting(moduleId, name);
+            if (!current) return;
+            if (everyObject())
+            {
+                auto* script = FindBehaviorScript(moduleId);
+                const auto literal = current->Numeric()
+                    ? BehaviorSettingLiteral(current->type, value.toDouble())
+                    : BehaviorSettingLiteral(current->type, value.toString().toStdString());
+                const auto changed = script ? WithBehaviorSettingDefault(script->Text(), name, literal) : std::nullopt;
+                if (changed && script->ReplaceText(*changed))
+                {
+                    auto own = OwnSettings(attachment);
+                    if (own.contains(key))
+                    {
+                        own.remove(key);
+                        WriteOwnSettings(attachment, own);
+                    }
+                }
+                for (const auto& refresh : settingRefreshers) refresh();
+                return;
+            }
+            auto own = OwnSettings(attachment);
+            own.insert(key, current->type == "int" ? QJsonValue(static_cast<int>(std::lround(value.toDouble())))
+                                                   : value);
+            WriteOwnSettings(attachment, own);
+        };
+        const auto reset = [this, attachment, key]
+        {
+            auto own = OwnSettings(attachment);
+            if (!own.contains(key)) return;
+            own.remove(key);
+            WriteOwnSettings(attachment, own);
+        };
+        const auto objectName = QStringLiteral("SagaInspectorSetting.") + key;
+
+        auto* label = new QLabel(QString::fromStdString(declared.label), sceneGroup);
+        label->setObjectName(objectName + QStringLiteral("Label"));
+        label->setToolTip(declared.description.empty() ? key
+            : QString::fromStdString(declared.description) + QStringLiteral(" (") + key + QLatin1Char(')'));
+        auto* defaultLine = new QWidget(sceneGroup);
+        auto* defaultRow = new QHBoxLayout(defaultLine);
+        defaultRow->setContentsMargins(0, 0, 0, 0);
+        auto* defaultText = new QLabel(defaultLine);
+        defaultText->setObjectName(objectName + QStringLiteral("Default"));
+        SetStyleRole(defaultText, "muted");
+        defaultRow->addWidget(defaultText, 1);
+        auto* resetButton = new QToolButton(defaultLine);
+        resetButton->setObjectName(objectName + QStringLiteral("Reset"));
+        resetButton->setText(QStringLiteral("Reset"));
+        resetButton->setToolTip(QStringLiteral("Use the default again"));
+        resetButton->setAutoRaise(true);
+        SetButtonKind(resetButton, "link");
+        defaultRow->addWidget(resetButton);
+        QObject::connect(resetButton, &QToolButton::clicked, reset);
+
+        if (!declared.Numeric())
+        {
+            auto* text = new QLineEdit(sceneGroup);
+            text->setObjectName(objectName);
+            sceneForm->addRow(label, text);
+            sceneForm->addRow(defaultLine);
+            QObject::connect(text, &QLineEdit::editingFinished, [text, commit] { commit(text->text()); });
+            const auto refresh = [this, moduleId, attachment, name, key, text, defaultText, resetButton, defaultLine]
+            {
+                const auto current = CurrentSetting(moduleId, name);
+                if (!current) return;
+                const auto own = OwnSettings(attachment);
+                const bool mine = own.value(key).isString();
+                if (!text->hasFocus())
+                    text->setText(mine ? own.value(key).toString() : QString::fromStdString(current->DefaultString()));
+                defaultText->setText(QStringLiteral("Default ") + QString::fromStdString(current->DefaultString()));
+                resetButton->setVisible(mine);
+                defaultLine->setVisible(mine);
+            };
+            refresh();
+            settingRefreshers.push_back(refresh);
+            return;
+        }
+
+        const bool whole = declared.type == "int";
+        const bool ranged = declared.min && declared.max && *declared.max > *declared.min;
+        auto* number = new QDoubleSpinBox(sceneGroup);
+        number->setObjectName(objectName);
+        number->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        number->setKeyboardTracking(false);
+        number->setDecimals(whole ? 0 : 2);
+        number->setSingleStep(whole ? 1.0 : 0.1);
+        // The slider shows the usual range; typing may go past it.
+        number->setRange(-1000000.0, 1000000.0);
+        if (!declared.unit.empty()) number->setSuffix(QLatin1Char(' ') + DisplayUnit(declared.unit));
+        number->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        number->setFixedWidth(96);
+        auto* field = new QWidget(sceneGroup);
+        auto* fieldRow = new QHBoxLayout(field);
+        fieldRow->setContentsMargins(0, 0, 0, 0);
+        fieldRow->addStretch(1);
+        fieldRow->addWidget(number);
+        sceneForm->addRow(label, field);
+        QObject::connect(number, qOverload<double>(&QDoubleSpinBox::valueChanged),
+                         [commit](double value) { commit(value); });
+
+        QSlider* slider = nullptr;
+        if (ranged)
+        {
+            const double low = *declared.min;
+            const double high = *declared.max;
+            auto* sliderBox = new QWidget(sceneGroup);
+            auto* column = new QVBoxLayout(sliderBox);
+            column->setContentsMargins(0, 0, 0, 0);
+            column->setSpacing(0);
+            slider = new QSlider(Qt::Horizontal, sliderBox);
+            slider->setObjectName(objectName + QStringLiteral("Slider"));
+            slider->setRange(0, 1000);
+            column->addWidget(slider);
+            auto* ends = new QHBoxLayout();
+            auto* lowText = new QLabel(WithUnit(low, declared.unit), sliderBox);
+            auto* highText = new QLabel(WithUnit(high, declared.unit), sliderBox);
+            SetStyleRole(lowText, "muted");
+            SetStyleRole(highText, "muted");
+            ends->addWidget(lowText);
+            ends->addStretch(1);
+            ends->addWidget(highText);
+            column->addLayout(ends);
+            sceneForm->addRow(sliderBox);
+            const auto valueAt = [low, high, whole](int position)
+            {
+                const double value = low + (high - low) * position / 1000.0;
+                return whole ? std::round(value) : std::round(value * 100.0) / 100.0;
+            };
+            // Dragging shows the value; letting go writes it once, so one
+            // drag is one step to undo.
+            QObject::connect(slider, &QSlider::valueChanged, [slider, number, valueAt, commit](int position)
+            {
+                const QSignalBlocker blocker(number);
+                number->setValue(valueAt(position));
+                if (!slider->isSliderDown()) commit(valueAt(position));
+            });
+            QObject::connect(slider, &QSlider::sliderReleased, [slider, valueAt, commit]
+            { commit(valueAt(slider->value())); });
+        }
+        sceneForm->addRow(defaultLine);
+
+        const auto refresh = [this, moduleId, attachment, name, key, number, slider, defaultText,
+                              resetButton, defaultLine, declared]
+        {
+            const auto current = CurrentSetting(moduleId, name);
+            if (!current) return;
+            const auto own = OwnSettings(attachment);
+            const bool mine = own.value(key).isDouble();
+            const double fallback = current->DefaultNumber().value_or(0.0);
+            const double value = mine ? own.value(key).toDouble() : fallback;
+            {
+                const QSignalBlocker blocker(number);
+                if (!number->hasFocus()) number->setValue(value);
+            }
+            if (slider && declared.min && declared.max)
+            {
+                const QSignalBlocker blocker(slider);
+                const double span = *declared.max - *declared.min;
+                slider->setValue(static_cast<int>(std::lround(
+                    std::clamp((value - *declared.min) / span, 0.0, 1.0) * 1000.0)));
+            }
+            defaultText->setText(QStringLiteral("Default ") + WithUnit(fallback, current->unit));
+            // The default shows only beside a value of this object's own.
+            resetButton->setVisible(mine);
+            defaultLine->setVisible(mine);
+        };
+        refresh();
+        settingRefreshers.push_back(refresh);
     }
 
     /// What the behavior does, in the words of its script's summary.
@@ -1149,6 +1424,7 @@ struct InspectorPanel::Impl
         if (Quick()) ShowQuickHeader(*entity);
         if (entity->transform) ShowTransformValues(*entity->transform);
         ShowComponentValues();
+        for (const auto& refresh : settingRefreshers) refresh();
         return true;
     }
 

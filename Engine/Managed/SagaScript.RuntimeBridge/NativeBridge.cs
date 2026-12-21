@@ -204,9 +204,11 @@ public static unsafe class NativeBridge
             switch (lifecycleMethod)
             {
             case 0:
+                instance.ApplySettingsOnce();
                 instance.OnCreate();
                 break;
             case 1:
+                instance.ApplySettingsOnce();
                 instance.RunStart();
                 break;
             case 2:

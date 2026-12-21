@@ -190,6 +190,11 @@ QToolButton[kind="inspectorTab"] { color: {muted}; border: 0; border-bottom: 2px
 QToolButton[kind="inspectorTab"]:hover { color: {text}; }
 QToolButton[kind="inspectorTab"]:checked { color: {text}; border-bottom-color: {accent}; font-weight: 600; }
 QScrollArea#SagaInspectorScroll, QWidget#SagaInspectorBody { background: {surface}; }
+QToolButton[kind="link"] { color: {accent}; border: 0; background: transparent; padding: 0 2px; }
+QToolButton[kind="link"]:hover { text-decoration: underline; }
+QWidget#SagaInspectorBody QSlider::groove:horizontal { height: 2px; background: {line}; }
+QWidget#SagaInspectorBody QSlider::sub-page:horizontal { background: {accent}; }
+QWidget#SagaInspectorBody QSlider::handle:horizontal { width: 8px; height: 16px; margin: -7px 0; background: {surface}; border: 2px solid {accent}; }
 QToolButton[kind="inspectorAdd"] { color: {text}; border: 1px solid {lineStrong}; background: {surface}; padding: 6px 10px; }
 QToolButton[kind="inspectorAdd"]:hover { border-color: {accent}; }
 QFrame[role="sceneToolbar"] { background: {surface}; border: 0; border-bottom: 1px solid {line}; }

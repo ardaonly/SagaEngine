@@ -263,6 +263,19 @@ public abstract class SagaScript : IQueryTerm
         hub.AfterUpdate(this);
     }
 
+    private bool settingsApplied;
+
+    /// <summary>
+    /// Puts the object's own setting values into the behavior's [SagaSetting]
+    /// fields, once, before OnCreate or OnStart runs.
+    /// </summary>
+    internal void ApplySettingsOnce()
+    {
+        if (settingsApplied) return;
+        settingsApplied = true;
+        SagaSettings.Apply(this);
+    }
+
     /// <summary>
     /// Runs OnStart, or, in a multiplayer game, keeps it for the first frame the
     /// behavior runs on this machine.
