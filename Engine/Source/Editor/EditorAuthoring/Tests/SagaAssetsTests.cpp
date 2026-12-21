@@ -197,7 +197,8 @@ TEST(SagaAssetsTests, CopyingTheSameModelAgainReusesItsProjectRecord)
     const auto* pearl = catalog->Find("saga.pearl");
     ASSERT_NE(pearl, nullptr);
     const auto project = TempFolder("same-model");
-    const auto first = SagaEditor::ImportSagaAsset(*catalog, *pearl, project, SagaEditor::SagaAssetParts::Models);
+    const auto first =
+        SagaEditor::ImportSagaAsset(*catalog, *pearl, project, SagaEditor::SagaAssetParts::Models);
     ASSERT_TRUE(first.failure.empty()) << first.failure;
     const auto folder = project / first.folder;
     const auto record = ReadJson(folder / "asset.json");
@@ -213,7 +214,8 @@ TEST(SagaAssetsTests, CopyingTheSameModelAgainReusesItsProjectRecord)
     const auto* item = reopened->Find(pearl->id);
     ASSERT_NE(item, nullptr);
     ASSERT_TRUE(SagaEditor::ProjectHasSagaAsset(project, *item));
-    const auto again = SagaEditor::ImportSagaAsset(*reopened, *item, project, SagaEditor::SagaAssetParts::Models);
+    const auto again =
+        SagaEditor::ImportSagaAsset(*reopened, *item, project, SagaEditor::SagaAssetParts::Models);
     ASSERT_TRUE(again.failure.empty()) << again.failure;
     EXPECT_EQ(again.folder, first.folder);
     EXPECT_EQ(again.files, first.files);
@@ -229,7 +231,8 @@ TEST(SagaAssetsTests, ChangingTheSelectionKeepsEditedAndUntrackedFiles)
     const auto* pearl = catalog->Find("saga.pearl");
     ASSERT_NE(pearl, nullptr);
     const auto project = TempFolder("local-changes");
-    const auto first = SagaEditor::ImportSagaAsset(*catalog, *pearl, project, SagaEditor::SagaAssetParts::Models);
+    const auto first =
+        SagaEditor::ImportSagaAsset(*catalog, *pearl, project, SagaEditor::SagaAssetParts::Models);
     ASSERT_TRUE(first.failure.empty()) << first.failure;
     const auto folder = project / first.folder;
     const auto record = ReadJson(folder / "asset.json");
@@ -243,8 +246,8 @@ TEST(SagaAssetsTests, ChangingTheSelectionKeepsEditedAndUntrackedFiles)
 
     const auto model = folder / "saga.pearl.glb";
     std::ofstream(model, std::ios::binary) << "edited";
-    const auto unchanged = SagaEditor::ImportSagaAsset(*catalog, *pearl, project,
-                                                        SagaEditor::SagaAssetParts::Models);
+    const auto unchanged =
+        SagaEditor::ImportSagaAsset(*catalog, *pearl, project, SagaEditor::SagaAssetParts::Models);
     EXPECT_FALSE(unchanged.failure.empty());
     const auto edited = SagaEditor::ImportSagaAsset(*catalog, *pearl, project);
     EXPECT_NE(edited.failure.find("saga.pearl.glb"), std::string::npos) << edited.failure;

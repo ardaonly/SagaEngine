@@ -73,7 +73,8 @@ bool SafeRelative(const std::string& path)
 /// digits, '.', '-' and '_' and may not start or end with a dot.
 bool SafeId(const std::string& id)
 {
-    if (id.empty() || id.front() == '.' || id.back() == '.') return false;
+    if (id.empty() || id.front() == '.' || id.back() == '.')
+        return false;
     return std::all_of(id.begin(), id.end(), [](unsigned char c)
     {
         return std::isalnum(c) || c == '.' || c == '-' || c == '_';
@@ -151,19 +152,23 @@ std::vector<SagaAssetGroup> ReadGroups(const Json& root, const char* key)
             if (entry.is_object()) groups.push_back({Text(entry, "id"), Text(entry, "title")});
     return groups;
 }
+
 std::optional<Json> ReadCopyRecord(const fs::path& folder, const std::string& id)
 {
     std::error_code error;
     const auto path = folder / "asset.json";
     if (!fs::is_directory(fs::symlink_status(folder, error)) ||
-        !fs::is_regular_file(fs::symlink_status(path, error))) return std::nullopt;
+        !fs::is_regular_file(fs::symlink_status(path, error)))
+        return std::nullopt;
     const auto bytes = ReadBytes(path);
-    if (!bytes) return std::nullopt;
+    if (!bytes)
+        return std::nullopt;
     auto record = Json::parse(*bytes, nullptr, false);
     if (!record.is_object() || Text(record, "schema") != kImportSchema ||
         !record.contains("schemaVersion") || record.at("schemaVersion") != 1 ||
         Text(record, "id") != id || !record.contains("files") ||
-        !record.at("files").is_array() || record.at("files").empty()) return std::nullopt;
+        !record.at("files").is_array() || record.at("files").empty())
+        return std::nullopt;
     return record;
 }
 
@@ -183,7 +188,8 @@ std::string ReplacementProblem(const fs::path& folder, const Json& record)
     for (fs::directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
     {
         const auto name = it->path().filename();
-        if (name == "asset.json") continue;
+        if (name == "asset.json")
+            continue;
         const auto found = expected.find(name);
         if (found == expected.end() || !fs::is_regular_file(it->symlink_status(error)))
             return "The project folder contains files outside the original copy.";
@@ -192,18 +198,37 @@ std::string ReplacementProblem(const fs::path& folder, const Json& record)
             return name.string() + " has changed or cannot be read.";
         expected.erase(found);
     }
-    if (error) return "Saga could not check the project folder.";
-    if (!expected.empty()) return "A file from the original copy is missing.";
+    if (error)
+        return "Saga could not check the project folder.";
+    if (!expected.empty())
+        return "A file from the original copy is missing.";
     return {};
 }
 
 using CopyFiles = std::vector<std::pair<std::string, std::string>>;
 
+std::string WriteCopy(const fs::path& next, const CopyFiles& payload)
+{
+    std::error_code error;
+    if (!fs::create_directory(next, error))
+        return "Saga could not prepare the new copy.";
+    for (const auto& [name, bytes] : payload)
+    {
+        std::ofstream file(next / name, std::ios::binary | std::ios::trunc);
+        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        file.close();
+        if (!file)
+            return "Saga could not write " + name + " into the project.";
+    }
+    return {};
+}
+
 std::string PublishCopy(const fs::path& target, const Json& record, const CopyFiles& payload)
 {
     std::error_code error;
     const auto status = fs::symlink_status(target, error);
-    if (!fs::status_known(status)) return "Saga could not check the project folder.";
+    if (!fs::status_known(status))
+        return "Saga could not check the project folder.";
 
     const auto id = Text(record, "id");
     const bool replacing = fs::exists(status);
@@ -211,8 +236,10 @@ std::string PublishCopy(const fs::path& target, const Json& record, const CopyFi
     if (replacing)
     {
         prior = ReadCopyRecord(target, id);
-        if (!prior) return "The folder has no matching Saga asset record.";
-        if (*prior == record) return ReplacementProblem(target, *prior);
+        if (!prior)
+            return "The folder has no matching Saga asset record.";
+        if (*prior == record)
+            return ReplacementProblem(target, *prior);
     }
 
     // No valid asset id starts with a dot. Never reuse a folder left by
@@ -224,28 +251,16 @@ std::string PublishCopy(const fs::path& target, const Json& record, const CopyFi
     if (error || !fs::create_directory(staging, error))
         return "Saga could not start copying. Check " + staging.generic_string() + ".";
 
-    const auto finish = [&](std::string problem)
-    {
-        fs::remove_all(staging, error);
-        return problem;
-    };
-    if (!fs::create_directory(next, error)) return finish("Saga could not prepare the new copy.");
-    for (const auto& [name, bytes] : payload)
-    {
-        std::ofstream file(next / name, std::ios::binary | std::ios::trunc);
-        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        file.close();
-        if (!file) return finish("Saga could not write " + name + " into the project.");
-    }
-
-    std::string problem;
-    if (replacing)
+    auto problem = WriteCopy(next, payload);
+    bool movedPrevious = false;
+    if (problem.empty() && replacing)
     {
         fs::rename(target, previous, error);
-        if (error) return finish("Saga could not move the earlier copy.");
-        // Verify the actual directory we moved, including any changes made
-        // while the new files were being written.
-        if (ReadCopyRecord(previous, id) != prior)
+        movedPrevious = !error;
+        if (error)
+            problem = "Saga could not move the earlier copy.";
+        // Check what we actually moved, including edits made during the copy.
+        else if (ReadCopyRecord(previous, id) != prior)
             problem = "The asset record changed while copying.";
         else
             problem = ReplacementProblem(previous, *prior);
@@ -253,15 +268,17 @@ std::string PublishCopy(const fs::path& target, const Json& record, const CopyFi
     if (problem.empty())
     {
         fs::rename(next, target, error);
-        if (!error) return finish({});
-        problem = "Saga could not put the new copy in place.";
+        if (error)
+            problem = "Saga could not put the new copy in place.";
     }
-    if (replacing)
+    if (!problem.empty() && movedPrevious)
     {
         fs::rename(previous, target, error);
-        if (error) return problem + " Recover the earlier copy from " + previous.generic_string() + ".";
+        if (error)
+            return problem + " Recover the earlier copy from " + previous.generic_string() + ".";
     }
-    return finish(problem);
+    fs::remove_all(staging, error);
+    return problem;
 }
 } // namespace
 
@@ -358,7 +375,9 @@ fs::path SagaAssetProjectFolder(const SagaAssetItem& item)
 
 bool ProjectHasSagaAsset(const fs::path& projectRoot, const SagaAssetItem& item)
 {
-    return SafeId(item.id) && ReadCopyRecord(projectRoot / SagaAssetProjectFolder(item), item.id).has_value();
+    if (!SafeId(item.id))
+        return false;
+    return ReadCopyRecord(projectRoot / SagaAssetProjectFolder(item), item.id).has_value();
 }
 
 SagaAssetImport ImportSagaAsset(const SagaAssetCatalog& catalog, const SagaAssetItem& item,
@@ -452,7 +471,8 @@ SagaAssetImport ImportSagaAsset(const SagaAssetCatalog& catalog, const SagaAsset
         result.failure = "Could not copy " + result.folder.generic_string() + ". " + result.failure;
         return result;
     }
-    for (const auto& file : payload) result.files.push_back(result.folder / file.first);
+    for (const auto& file : payload)
+        result.files.push_back(result.folder / file.first);
     return result;
 }
 
