@@ -152,6 +152,10 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 QStatusBar { background: {surface}; color: {muted}; border-top: 1px solid {line}; font-size: 12px; }
 QStatusBar::item { border: 0; }
+QStatusBar QLabel { color: {muted}; font-size: 12px; }
+QLabel[role="statusState"] { color: {text}; font-weight: 600; }
+QLabel#SagaStatusContext { color: {text}; }
+QFrame[role="statusDivider"] { background: {line}; border: 0; }
 
 QToolBar#SagaEditorWorkspaceToolbar { padding: 0 8px 0 4px; spacing: 0px; min-height: 48px; }
 QToolBar#SagaEditorWorkspaceToolbar::separator { margin: 14px 6px; }

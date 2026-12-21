@@ -1942,6 +1942,10 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
     EXPECT_TRUE(selectTool->isChecked());
     EXPECT_NE(sceneBar->findChild<QToolButton*>(QStringLiteral("SagaSceneDimension")), nullptr)
         << "2D or 3D is chosen over the scene, not in the header";
+    // The status bar says what the editor is doing and which key plays.
+    auto* statusState = owner.findChild<QLabel*>(QStringLiteral("SagaStatusState"));
+    ASSERT_NE(statusState, nullptr);
+    EXPECT_EQ(statusState->text(), QStringLiteral("Ready"));
     auto* objectsDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.hierarchy"));
     ASSERT_NE(objectsDock, nullptr);
     auto* cards = objectsDock->findChild<QListWidget*>(QStringLiteral("SagaHierarchyCards"));

@@ -43,6 +43,9 @@ public:
 
     void ApplyShellLayout(const ShellLayout& layout)  override;
     void SetStatusMessage(const std::string& message) override;
+    void SetStatusState(UIStatusState state, const std::string& label) override;
+    void SetStatusContext(const std::string& context) override;
+    void SetStatusHint(const std::string& hint) override;
     void SetCommandEnabled(const std::string& commandId, bool enabled) override;
     void SetCommandChecked(const std::string& commandId, bool checked) override;
     void SetPlayActive(bool active) override;

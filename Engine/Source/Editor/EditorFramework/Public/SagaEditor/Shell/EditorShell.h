@@ -29,6 +29,8 @@ class ProductionDashboardPanel;
 class RuntimeProcessController;
 struct EditorWorkMode;
 enum class SceneDimension;
+enum class RuntimePlayState;
+class SceneDocument;
 
 // ─── Shell Configuration ──────────────────────────────────────────────────────
 
@@ -125,6 +127,8 @@ private:
         UIDockArea fallback) const;
     void WireNotificationSink();
     void SyncWorkflowCommandState();
+    /// The status bar: Ready or Playing, the scene and selected object, F5.
+    void SyncStatusBar(RuntimePlayState runtimeState, const SceneDocument* scene);
     /// Shows why the last Play failed, once per Play session.
     void ReportPlayFailure();
     /// Ticks Single Player or Server + 2 Players in the Play menu.

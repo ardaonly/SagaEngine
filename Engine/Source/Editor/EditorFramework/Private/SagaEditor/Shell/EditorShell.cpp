@@ -3,6 +3,7 @@
 /// @brief Main editor shell implementation.
 
 #include "SagaEditor/Shell/EditorShell.h"
+#include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/Composition/EditorCompositionSession.h"
 #include "SagaEditor/Composition/EditorCompositionShellAdapter.h"
 #include "SagaEditor/Host/EditorHost.h"
@@ -31,6 +32,7 @@
 #include "SagaEditor/Panels/IPanel.h"
 
 #include <algorithm>
+#include <cctype>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -797,6 +799,57 @@ void EditorShell::OfferRecovery()
     SyncWorkflowCommandState();
 }
 
+void EditorShell::SyncStatusBar(RuntimePlayState runtimeState, const SceneDocument* scene)
+{
+    // What the editor is doing.
+    switch (runtimeState)
+    {
+        case RuntimePlayState::Preparing:
+        case RuntimePlayState::Starting:
+            m_window->SetStatusState(UIStatusState::Working, "Starting the game");
+            break;
+        case RuntimePlayState::Running:
+            m_window->SetStatusState(UIStatusState::Playing, "Playing");
+            break;
+        case RuntimePlayState::Stopping:
+            m_window->SetStatusState(UIStatusState::Working, "Stopping");
+            break;
+        case RuntimePlayState::Failed:
+            m_window->SetStatusState(UIStatusState::Problem, "Run failed");
+            break;
+        default:
+            m_window->SetStatusState(UIStatusState::Ready, "Ready");
+            break;
+    }
+
+    // Where the creator is: the scene, then the selected object.
+    std::string context;
+    if (scene)
+    {
+        context = scene->SceneId();
+        if (!context.empty())
+            context[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(context[0])));
+        const auto& selection = m_host->GetSelectionManager();
+        const auto picked = selection.GetAll();
+        if (picked.size() > 1)
+            context += " / " + std::to_string(picked.size()) + " objects";
+        else if (picked.size() == 1)
+            for (const auto& entity : scene->Entities())
+                if (SceneSelectionId(scene->SceneId(), entity.entityId) == picked.front())
+                {
+                    context += " / " + (entity.name.empty() ? entity.entityId : entity.name);
+                    break;
+                }
+    }
+    m_window->SetStatusContext(context);
+
+    // The keys that help next.
+    const bool playing = runtimeState == RuntimePlayState::Running ||
+        runtimeState == RuntimePlayState::Starting || runtimeState == RuntimePlayState::Preparing;
+    m_window->SetStatusHint(!scene ? std::string{} :
+        playing ? "F5  Stop" : "F5  Play");
+}
+
 void EditorShell::SyncWorkflowCommandState()
 {
     if (!m_host || !m_window)
@@ -847,6 +900,7 @@ void EditorShell::SyncWorkflowCommandState()
         m_window->SetCommandChecked("saga.command.viewport.preview_sun",
                                     viewport->PreviewSunEnabled());
     const auto* activeScene = projectOpen ? workspace.ActiveScene() : nullptr;
+    SyncStatusBar(runtimeState, activeScene);
     setEnabled("saga.command.scene.two_dimensional", activeScene != nullptr && !playActive);
     setEnabled("saga.command.file.new_scene_2d", projectOpen && !playActive);
     setEnabled("saga.command.file.new_scene_3d", projectOpen && !playActive);
@@ -1457,7 +1511,7 @@ void EditorShell::BuildDefaultLayout()
     MenuDescriptor play;
     play.title = "Play";
     play.items = {
-        { "Play",               "saga.command.world.play",        "",           false },
+        { "Play",               "saga.command.world.play",        "F5",         false },
         { "", "", "", true },
         { "Single Player",      "saga.command.world.play_single", "",           false },
         { "Server + 2 Players", "saga.command.world.play_server", "",           false },

@@ -19,6 +19,16 @@ namespace SagaEditor
 {
 // ─── Dock Area Hint ───────────────────────────────────────────────────────────
 
+/// What the editor is doing, for the dot or mark at the start of the status
+/// bar: ready, busy (starting or stopping the game), playing, or a problem.
+enum class UIStatusState : uint8_t
+{
+    Ready,
+    Working,
+    Playing,
+    Problem,
+};
+
 /// Typed editor-shell dock placement hint interpreted by the Qt composition.
 enum class UIDockArea : uint8_t
 {
@@ -63,6 +73,13 @@ public:
 
     /// Write a message to the status bar.
     virtual void SetStatusMessage(const std::string& message) = 0;
+
+    /// The status bar's parts, as in the editor design: what the editor is
+    /// doing ("Ready"), where the creator is ("Main / Door") and the keys
+    /// that help next ("F5  Play"). Repeating a value changes nothing.
+    virtual void SetStatusState(UIStatusState, const std::string& /*label*/) {}
+    virtual void SetStatusContext(const std::string& /*context*/) {}
+    virtual void SetStatusHint(const std::string& /*hint*/) {}
 
     /// Synchronise every native action representing a command.
     virtual void SetCommandEnabled(const std::string&, bool) {}

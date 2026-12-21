@@ -310,6 +310,102 @@ struct QtUIMainWindow::Impl
     QAction* headerRightMarker = nullptr;
     bool saveDirty = false;
     bool hidWindowMenuBar = false;
+    /// The status bar's parts: a mark and a word for the state, where the
+    /// creator is, the latest message, and keys on the right.
+    QWidget* statusRow = nullptr;
+    QLabel* statusMark = nullptr;
+    QLabel* statusState = nullptr;
+    QLabel* statusContext = nullptr;
+    QFrame* statusContextDivider = nullptr;
+    QLabel* statusMessage = nullptr;
+    QLabel* statusHint = nullptr;
+    UIStatusState shownState = UIStatusState::Ready;
+    bool stateShown = false;
+
+    void EnsureStatusRow()
+    {
+        if (statusRow)
+            return;
+        QStatusBar* bar = window->statusBar();
+        bar->clearMessage();
+        statusRow = new QWidget(bar);
+        statusRow->setObjectName(QStringLiteral("SagaStatusRow"));
+        auto* row = new QHBoxLayout(statusRow);
+        row->setContentsMargins(8, 0, 8, 0);
+        row->setSpacing(6);
+        statusMark = new QLabel(statusRow);
+        statusMark->setFixedSize(14, 14);
+        statusState = new QLabel(statusRow);
+        statusState->setObjectName(QStringLiteral("SagaStatusState"));
+        SetStyleRole(statusState, "statusState");
+        const auto divider = [this]
+        {
+            auto* line = new QFrame(statusRow);
+            SetStyleRole(line, "statusDivider");
+            line->setFixedSize(1, 14);
+            return line;
+        };
+        statusContext = new QLabel(statusRow);
+        statusContext->setObjectName(QStringLiteral("SagaStatusContext"));
+        statusMessage = new QLabel(statusRow);
+        statusMessage->setObjectName(QStringLiteral("SagaStatusMessage"));
+        SetStyleRole(statusMessage, "statusMessage");
+        statusMessage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        row->addWidget(statusMark);
+        row->addWidget(statusState);
+        row->addSpacing(10);
+        statusContextDivider = divider();
+        row->addWidget(statusContextDivider);
+        row->addSpacing(10);
+        row->addWidget(statusContext);
+        row->addSpacing(16);
+        row->addWidget(statusMessage, 1);
+        bar->addWidget(statusRow, 1);
+        statusHint = new QLabel(bar);
+        statusHint->setObjectName(QStringLiteral("SagaStatusHint"));
+        SetStyleRole(statusHint, "statusMessage");
+        bar->addPermanentWidget(statusHint);
+        statusContextDivider->hide();
+        statusContext->hide();
+        ShowStatusState(UIStatusState::Ready, "Ready");
+    }
+
+    void ShowStatusState(UIStatusState state, const std::string& label)
+    {
+        const QString text = QString::fromStdString(label);
+        if (stateShown && state == shownState && statusState->text() == text)
+            return;
+        stateShown = true;
+        shownState = state;
+        statusState->setText(text);
+        const auto mark = [this](EditorIcon icon)
+        {
+            statusMark->setPixmap(MakeEditorIcon(icon, EditorIconSurface::Theme,
+                EditorIconColor::Category, 14).pixmap(14, 14));
+        };
+        switch (state)
+        {
+            case UIStatusState::Ready: mark(EditorIcon::Success); break;
+            case UIStatusState::Working: mark(EditorIcon::Info); break;
+            case UIStatusState::Problem: mark(EditorIcon::Error); break;
+            case UIStatusState::Playing:
+            {
+                // A green dot, as on a recording light: the game is running.
+                QPixmap dot(QSize(14, 14) * 2);
+                dot.setDevicePixelRatio(2.0);
+                dot.fill(Qt::transparent);
+                QPainter painter(&dot);
+                painter.setRenderHint(QPainter::Antialiasing, true);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(IsDarkTheme() ? QColor(QStringLiteral("#8FCB78"))
+                                               : QColor(QStringLiteral("#2E8A4C")));
+                painter.drawEllipse(QRectF(3, 3, 8, 8));
+                painter.end();
+                statusMark->setPixmap(dot);
+                break;
+            }
+        }
+    }
 
     void ShowPlayState()
     {
@@ -491,6 +587,11 @@ struct QtUIMainWindow::Impl
         // A window the editor borrowed gets its menu bar back.
         if (!ownsWindow && hidWindowMenuBar && window->menuWidget())
             window->menuWidget()->setVisible(true);
+        // The status bar's parts belong to the editor, not to a borrowed window.
+        delete statusRow;
+        statusRow = nullptr;
+        delete statusHint;
+        statusHint = nullptr;
         delete toast;
         toast = nullptr;
         if (modeToolbar)
@@ -888,6 +989,15 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
     {
         QAction* action = bar->addAction(QString::fromStdString(play->label));
         impl.BindCommand(action, play->commandId);
+        // The Play menu's shortcut (F5) stays on the one Play button, which
+        // also stops the game.
+        std::string playShortcut = play->shortcut;
+        if (playShortcut.empty() && playMenu)
+            for (const MenuItemDescriptor& item : playMenu->items)
+                if (item.commandId == kPrimaryToolbarCommand && !item.shortcut.empty())
+                    playShortcut = item.shortcut;
+        if (!playShortcut.empty())
+            action->setShortcut(QKeySequence(QString::fromStdString(playShortcut)));
         if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(action)))
         {
             button->setObjectName(QStringLiteral("SagaPlayButton"));
@@ -943,7 +1053,35 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
 
 void QtUIMainWindow::SetStatusMessage(const std::string& message)
 {
-    m_impl->window->statusBar()->showMessage(QString::fromStdString(message));
+    m_impl->EnsureStatusRow();
+    const QString text = QString::fromStdString(message);
+    m_impl->statusMessage->setText(text);
+    m_impl->statusMessage->setToolTip(text);
+}
+
+void QtUIMainWindow::SetStatusState(UIStatusState state, const std::string& label)
+{
+    m_impl->EnsureStatusRow();
+    m_impl->ShowStatusState(state, label);
+}
+
+void QtUIMainWindow::SetStatusContext(const std::string& context)
+{
+    m_impl->EnsureStatusRow();
+    const QString text = QString::fromStdString(context);
+    if (m_impl->statusContext->text() == text && m_impl->statusContext->isVisible() == !text.isEmpty())
+        return;
+    m_impl->statusContext->setText(text);
+    m_impl->statusContext->setVisible(!text.isEmpty());
+    m_impl->statusContextDivider->setVisible(!text.isEmpty());
+}
+
+void QtUIMainWindow::SetStatusHint(const std::string& hint)
+{
+    m_impl->EnsureStatusRow();
+    const QString text = QString::fromStdString(hint);
+    if (m_impl->statusHint->text() != text)
+        m_impl->statusHint->setText(text);
 }
 
 void QtUIMainWindow::SetPlayActive(bool active)
