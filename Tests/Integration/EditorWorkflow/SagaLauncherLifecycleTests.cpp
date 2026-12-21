@@ -96,7 +96,10 @@ testing::AssertionResult RenameInEditor(QWidget& window, const QString& from, co
     QLineEdit* name = nullptr;
     if (!WaitUntil([&]
         {
+            // Quick names the object in the Inspector's header; the other
+            // modes keep a Name field.
             name = window.findChild<QLineEdit*>("SagaInspectorName");
+            if (!name) name = window.findChild<QLineEdit*>("SagaInspectorQuickName");
             return name && name->text() == from;
         }, 10000))
         return testing::AssertionFailure() << "inspector did not show " << from.toStdString();
