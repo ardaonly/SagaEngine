@@ -719,7 +719,6 @@ public sealed class FlagReader : SagaBehavior
 {
     [BlockCallable, BlockCategory("Gameplay"), BlockName("Read Flags"), ServerOnly]
     [RequiresCapability("Gameplay.Entity.Active")]
-    [RequiresCapability("World.Appearance.ReadWrite")]
     public void ReadBlock() { }
 
     public override void OnStart()
@@ -735,6 +734,8 @@ public sealed class FlagReader : SagaBehavior
 }
 )csharp";
     ASSERT_TRUE(CompileProject(root, source, "HierarchyFlagsProof"));
+    // A script declares only creator capabilities; World.* comes from the
+    // grant, as the editor derives it from what the script reads.
     SetGrantedCapabilities(root, {"Gameplay.Entity.Active", "World.Appearance.ReadWrite"});
     WorldState state;
     WorldStateScriptWorld world(state);
