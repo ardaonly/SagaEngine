@@ -25,10 +25,16 @@ void PrintBacktrace(int number)
 
 [[maybe_unused]] const bool kInstalled = []
 {
+    // A stack overflow leaves no stack to print from: run on a spare one.
+    static char spare[256 * 1024];
+    stack_t alternate{};
+    alternate.ss_sp = spare;
+    alternate.ss_size = sizeof(spare);
+    sigaltstack(&alternate, nullptr);
     struct sigaction action{};
     action.sa_handler = PrintBacktrace;
     sigemptyset(&action.sa_mask);
-    action.sa_flags = SA_RESETHAND | SA_NODEFER;
+    action.sa_flags = SA_RESETHAND | SA_NODEFER | SA_ONSTACK;
     for (const int number : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT})
         sigaction(number, &action, nullptr);
     return true;
