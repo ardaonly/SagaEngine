@@ -665,7 +665,9 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
         }
         const auto usage = request.analyzeUsage(
             request.packageId, request.module, active->stagingRoot);
-        const bool stale = usage.sourceInventoryHash != request.capture.sourceInventoryHash ||
+        // A failed analysis carries no inputs to compare: its own reason is
+        // the one the person needs.
+        const bool stale = usage.passed && (usage.sourceInventoryHash != request.capture.sourceInventoryHash ||
             usage.generationId != request.capture.generationId ||
             usage.generationHash != request.capture.generationHash ||
             usage.graphHash != request.capture.graphHash ||
@@ -678,7 +680,7 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
                     request.capture.generationManifestHash) ||
             (!usage.referenceInventoryHash.empty() &&
                 usage.referenceInventoryHash !=
-                    request.capture.referenceInventoryHash);
+                    request.capture.referenceInventoryHash));
         if (!usage.passed || stale)
         {
             std::filesystem::remove_all(active->stagingRoot, error);

@@ -318,6 +318,44 @@ TEST(PackageModuleWorkflowTests, LastModuleRemovalStillRequiresCleanUsage)
     fs::remove_all(root);
 }
 
+TEST(PackageModuleWorkflowTests, FailedUsageAnalysisReportsItsOwnReason)
+{
+    const auto root = WorkflowRoot("usage-failed");
+    std::ofstream(root / "Fixture.sagaproj") <<
+        R"({"dependencies":[{"packageId":"pkg","version":"1","modules":["instrumentation"]}]})";
+    ProjectReadinessSession readiness;
+    PackageStateCatalog catalog;
+    std::string diagnostic;
+    ASSERT_TRUE(catalog.LoadInspection(Inspection(true), diagnostic)) << diagnostic;
+    PackageModuleWorkflow workflow(readiness, catalog);
+    PackageWorkflowPrepareRequest request;
+    request.capture = Capture(root);
+    request.capture.graphHash = catalog.GraphHash();
+    request.capture.generationId = catalog.GenerationId();
+    request.packageId = "pkg";
+    request.module = "instrumentation";
+    request.operation = PackageModuleOperation::Disable;
+    request.recapture = [&] { return request.capture; };
+    request.resolveCandidate = [](const auto&, const auto&)
+    { return CandidateResolution(false); };
+    // A failed analysis reports no inputs; that is not a change to them.
+    request.analyzeUsage = [](auto, auto, const auto&)
+    {
+        PackageUsageAnalysis failed;
+        failed.passed = false;
+        failed.code = "editor.packages.usage-analysis-failed";
+        failed.message = "The ownership catalog could not be read.";
+        return failed;
+    };
+    const auto result = workflow.Prepare(request);
+    EXPECT_EQ(result.status, PackageWorkflowStatus::Rejected);
+    EXPECT_EQ(result.code, "editor.packages.usage-analysis-failed");
+    EXPECT_EQ(result.message, "The ownership catalog could not be read.");
+    EXPECT_FALSE(workflow.Active());
+    EXPECT_EQ(Capture(root).manifestBytes, request.capture.manifestBytes);
+    fs::remove_all(root);
+}
+
 TEST(ProjectReadinessSessionTests, AppliesRequiredBlockingPrecedence)
 {
     ProjectReadinessSession session;
