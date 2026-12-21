@@ -154,7 +154,7 @@ TEST(SagaAssetsTests, CopyingAnAssetBringsOnlyTheChosenFilesAndItsCredit)
     ASSERT_TRUE(all.failure.empty()) << all.failure;
     EXPECT_TRUE(fs::is_regular_file(project / all.folder / "saga.pearl.glb"));
     EXPECT_TRUE(fs::is_regular_file(project / all.folder / "saga.pearl.preview.png"));
-    EXPECT_FALSE(fs::exists(project / "Content" / "SagaAssets" / "saga.pearl.copying"));
+    EXPECT_FALSE(fs::exists(project / "Content" / "SagaAssets" / ".saga.pearl.copying"));
     fs::remove_all(project);
 }
 
@@ -187,5 +187,119 @@ TEST(SagaAssetsTests, ACatalogThatPointsOutsideItsFolderIsRefused)
     EXPECT_FALSE(SagaEditor::LoadSagaAssetCatalog(root, &problem));
     EXPECT_NE(problem.find("outside the catalog folder"), std::string::npos) << problem;
     EXPECT_FALSE(SagaEditor::LoadSagaAssetCatalog(root / "missing", &problem));
+    fs::remove_all(root);
+}
+
+TEST(SagaAssetsTests, CopyingTheSameModelAgainReusesItsProjectRecord)
+{
+    const auto catalog = SagaEditor::LoadSagaAssetCatalog(ShippedAssets());
+    ASSERT_TRUE(catalog);
+    const auto* pearl = catalog->Find("saga.pearl");
+    ASSERT_NE(pearl, nullptr);
+    const auto project = TempFolder("same-model");
+    const auto first = SagaEditor::ImportSagaAsset(*catalog, *pearl, project, SagaEditor::SagaAssetParts::Models);
+    ASSERT_TRUE(first.failure.empty()) << first.failure;
+    const auto folder = project / first.folder;
+    const auto record = ReadJson(folder / "asset.json");
+    EXPECT_EQ(record.at("id"), pearl->id);
+    ASSERT_TRUE(fs::is_regular_file(folder / "saga.pearl.glb"));
+
+    // Use a distinct time rather than relying on the filesystem's clock resolution.
+    const auto model = folder / "saga.pearl.glb";
+    fs::last_write_time(model, fs::last_write_time(model) - std::chrono::hours(1));
+    const auto time = fs::last_write_time(model);
+    const auto reopened = SagaEditor::LoadSagaAssetCatalog(ShippedAssets());
+    ASSERT_TRUE(reopened);
+    const auto* item = reopened->Find(pearl->id);
+    ASSERT_NE(item, nullptr);
+    ASSERT_TRUE(SagaEditor::ProjectHasSagaAsset(project, *item));
+    const auto again = SagaEditor::ImportSagaAsset(*reopened, *item, project, SagaEditor::SagaAssetParts::Models);
+    ASSERT_TRUE(again.failure.empty()) << again.failure;
+    EXPECT_EQ(again.folder, first.folder);
+    EXPECT_EQ(again.files, first.files);
+    EXPECT_EQ(ReadJson(folder / "asset.json"), record);
+    EXPECT_EQ(fs::last_write_time(model), time);
+    fs::remove_all(project);
+}
+
+TEST(SagaAssetsTests, ChangingTheSelectionKeepsEditedAndUntrackedFiles)
+{
+    const auto catalog = SagaEditor::LoadSagaAssetCatalog(ShippedAssets());
+    ASSERT_TRUE(catalog);
+    const auto* pearl = catalog->Find("saga.pearl");
+    ASSERT_NE(pearl, nullptr);
+    const auto project = TempFolder("local-changes");
+    const auto first = SagaEditor::ImportSagaAsset(*catalog, *pearl, project, SagaEditor::SagaAssetParts::Models);
+    ASSERT_TRUE(first.failure.empty()) << first.failure;
+    const auto folder = project / first.folder;
+    const auto record = ReadJson(folder / "asset.json");
+    const auto extra = folder / "notes.json";
+    std::ofstream(extra) << R"({"note":"keep"})";
+    const auto blocked = SagaEditor::ImportSagaAsset(*catalog, *pearl, project);
+    EXPECT_FALSE(blocked.failure.empty());
+    EXPECT_TRUE(blocked.files.empty());
+    EXPECT_EQ(ReadJson(extra).at("note"), "keep");
+    ASSERT_TRUE(fs::remove(extra));
+
+    const auto model = folder / "saga.pearl.glb";
+    std::ofstream(model, std::ios::binary) << "edited";
+    const auto unchanged = SagaEditor::ImportSagaAsset(*catalog, *pearl, project,
+                                                        SagaEditor::SagaAssetParts::Models);
+    EXPECT_FALSE(unchanged.failure.empty());
+    const auto edited = SagaEditor::ImportSagaAsset(*catalog, *pearl, project);
+    EXPECT_NE(edited.failure.find("saga.pearl.glb"), std::string::npos) << edited.failure;
+    EXPECT_EQ(fs::file_size(model), 6u);
+    EXPECT_EQ(ReadJson(folder / "asset.json"), record);
+    EXPECT_FALSE(fs::exists(folder / "saga.pearl.png"));
+    EXPECT_FALSE(fs::exists(folder.parent_path() / ".saga.pearl.copying"));
+    fs::remove_all(project);
+}
+
+TEST(SagaAssetsTests, AForeignRecordAndAnInterruptedCopyAreNeverRemoved)
+{
+    const auto root = TinyCatalog("foreign", kAbcHash);
+    const auto catalog = SagaEditor::LoadSagaAssetCatalog(root);
+    ASSERT_TRUE(catalog);
+    const auto& item = catalog->items.front();
+    const auto project = TempFolder("foreign-project");
+    const auto folder = project / SagaEditor::SagaAssetProjectFolder(item);
+    const auto previous = folder.parent_path() / ".saga.one.copying" / "previous";
+    fs::create_directories(previous);
+    std::ofstream(previous / "keep.txt") << "keep";
+    EXPECT_FALSE(SagaEditor::ImportSagaAsset(*catalog, item, project).failure.empty());
+    EXPECT_FALSE(fs::exists(folder));
+    EXPECT_TRUE(fs::is_regular_file(previous / "keep.txt"));
+
+    fs::remove_all(previous.parent_path());
+    ASSERT_TRUE(SagaEditor::ImportSagaAsset(*catalog, item, project).failure.empty());
+    auto record = ReadJson(folder / "asset.json");
+    ASSERT_TRUE(fs::remove(folder / "asset.json"));
+    EXPECT_FALSE(SagaEditor::ImportSagaAsset(*catalog, item, project).failure.empty());
+    EXPECT_TRUE(fs::is_regular_file(folder / "one.png"));
+    record["id"] = "another.asset";
+    std::ofstream(folder / "asset.json") << record.dump();
+    EXPECT_FALSE(SagaEditor::ProjectHasSagaAsset(project, item));
+    EXPECT_FALSE(SagaEditor::ImportSagaAsset(*catalog, item, project).failure.empty());
+    EXPECT_EQ(ReadJson(folder / "asset.json"), record);
+    fs::remove_all(project);
+    fs::remove_all(root);
+}
+
+TEST(SagaAssetsTests, DifferentSourceFoldersCannotOverwriteOneProjectFile)
+{
+    const auto root = TinyCatalog("collision", kAbcHash);
+    auto catalog = SagaEditor::LoadSagaAssetCatalog(root);
+    ASSERT_TRUE(catalog);
+    auto& item = catalog->items.front();
+    auto second = item.costumes.front();
+    second.file = "other/ONE.png";
+    fs::create_directories(root / "other");
+    std::ofstream(root / second.file, std::ios::binary) << "abc";
+    item.costumes.push_back(second);
+    const auto project = TempFolder("collision-project");
+    const auto result = SagaEditor::ImportSagaAsset(*catalog, item, project);
+    EXPECT_NE(result.failure.find("duplicate"), std::string::npos) << result.failure;
+    EXPECT_FALSE(fs::exists(project / "Content"));
+    fs::remove_all(project);
     fs::remove_all(root);
 }
