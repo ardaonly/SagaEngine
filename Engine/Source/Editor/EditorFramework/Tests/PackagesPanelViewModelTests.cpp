@@ -31,7 +31,8 @@ TEST(PackagesPanelViewModelTests, ProjectsVerifiedRowsAndReadinessActions)
     ASSERT_TRUE(catalog.LoadInspection(Inspection, diagnostic)) << diagnostic;
     SagaEditor::ProjectReadinessSession readiness;
     SagaEditor::PackagesPanelViewModel model;
-    model.Refresh(catalog, readiness);
+    EXPECT_TRUE(model.Refresh(catalog, readiness));
+    EXPECT_FALSE(model.Refresh(catalog, readiness));
     ASSERT_EQ(model.Rows().size(), 2);
     EXPECT_EQ(model.Rows()[0].state, "Enabled");
     EXPECT_TRUE(model.Rows()[0].canDisable);
@@ -40,7 +41,8 @@ TEST(PackagesPanelViewModelTests, ProjectsVerifiedRowsAndReadinessActions)
     EXPECT_EQ(model.Rows()[1].capabilities, "DevelopmentDiagnostics");
 
     readiness.SetToolingOutOfDate(true);
-    model.Refresh(catalog, readiness);
+    EXPECT_TRUE(model.Refresh(catalog, readiness));
+    EXPECT_FALSE(model.Refresh(catalog, readiness));
     EXPECT_TRUE(model.BusyOrUnavailable());
     EXPECT_FALSE(model.Rows()[0].canDisable);
     EXPECT_FALSE(model.Rows()[1].canEnable);

@@ -82,6 +82,7 @@ public:
                              RuntimeProcessLaunchRequest request);
     void Stop();
     void Shutdown();
+    [[nodiscard]] RuntimePlayState CurrentPlayState() const;
     [[nodiscard]] RuntimeProcessSnapshot Snapshot() const;
 
 private:

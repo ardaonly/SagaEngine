@@ -22,12 +22,15 @@ struct PackagesPanelRow final
     std::string trust;
     bool canEnable = false;
     bool canDisable = false;
+
+    bool operator==(const PackagesPanelRow&) const = default;
 };
 
 class PackagesPanelViewModel final
 {
 public:
-    void Refresh(const PackageStateCatalog& catalog,
+    /// Returns true only when the projected rows or their availability changed.
+    bool Refresh(const PackageStateCatalog& catalog,
         const ProjectReadinessSession& readiness);
     [[nodiscard]] const std::vector<PackagesPanelRow>& Rows() const noexcept
     { return rows_; }

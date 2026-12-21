@@ -835,16 +835,30 @@ void EditorShell::SyncStatusBar(RuntimePlayState runtimeState, const SceneDocume
         if (!context.empty())
             context[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(context[0])));
         const auto& selection = m_host->GetSelectionManager();
-        const auto picked = selection.GetAll();
+        const auto& picked = selection.GetAll();
         if (picked.size() > 1)
             context += " / " + std::to_string(picked.size()) + " objects";
         else if (picked.size() == 1)
-            for (const auto& entity : scene->Entities())
-                if (SceneSelectionId(scene->SceneId(), entity.entityId) == picked.front())
-                {
-                    context += " / " + (entity.name.empty() ? entity.entityId : entity.name);
-                    break;
-                }
+        {
+            const auto& entities = scene->Entities();
+            const auto matches = [&](std::size_t index)
+            {
+                return SceneSelectionId(scene->SceneId(), entities[index].entityId) == picked.front();
+            };
+            // Keep no entity pointers. A rename reads the latest name and a reorder
+            // or scene switch falls back to the normal search.
+            if (m_statusEntityIndex >= entities.size() || !matches(m_statusEntityIndex))
+            {
+                m_statusEntityIndex = 0;
+                while (m_statusEntityIndex < entities.size() && !matches(m_statusEntityIndex))
+                    ++m_statusEntityIndex;
+            }
+            if (m_statusEntityIndex < entities.size())
+            {
+                const auto& entity = entities[m_statusEntityIndex];
+                context += " / " + (entity.name.empty() ? entity.entityId : entity.name);
+            }
+        }
     }
     m_window->SetStatusContext(context);
 
@@ -862,7 +876,7 @@ void EditorShell::SyncWorkflowCommandState()
 
     auto& workspace = m_host->GetDocumentWorkspace();
     const bool projectOpen = workspace.IsOpen();
-    const bool dirty = projectOpen && !workspace.DirtyDocumentIds().empty();
+    const bool dirty = projectOpen && workspace.HasDirtyDocuments();
     m_host->GetProjectReadinessSession().SetDirty(dirty);
     if (dirty != m_lastDirty)
     {
@@ -871,7 +885,7 @@ void EditorShell::SyncWorkflowCommandState()
             m_dirtyChanged(dirty);
     }
     const RuntimePlayState runtimeState = m_runtimeProcessController
-        ? m_runtimeProcessController->Snapshot().state
+        ? m_runtimeProcessController->CurrentPlayState()
         : RuntimePlayState::Idle;
     if (runtimeState == RuntimePlayState::Failed) ReportPlayFailure();
     const bool exporting = m_gameExport.valid();

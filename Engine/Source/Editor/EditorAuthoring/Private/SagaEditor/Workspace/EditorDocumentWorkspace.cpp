@@ -422,6 +422,17 @@ CSharpSourceDocument* EditorDocumentWorkspace::CreateOrOpenScript(
     return created;
 }
 
+bool EditorDocumentWorkspace::HasDirtyDocuments() const
+{
+    if (projectSource_ && projectSource_->Snapshot().dirty) return true;
+    const auto anyDirty = [](const auto& documents)
+    {
+        return std::any_of(documents.begin(), documents.end(),
+            [](const auto& document) { return document->Snapshot().dirty; });
+    };
+    return anyDirty(scenes_) || anyDirty(scripts_) || anyDirty(inputs_);
+}
+
 std::vector<std::string> EditorDocumentWorkspace::DirtyDocumentIds() const
 {
     std::vector<std::string> ids;

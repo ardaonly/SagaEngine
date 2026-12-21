@@ -179,9 +179,11 @@ TEST(EditorDocumentWorkspaceTests, ProjectManifestParticipatesInDirtyInventoryAn
     ASSERT_TRUE(workspace.OpenProject(root));
 
     ASSERT_TRUE(workspace.ProjectSource()->ReplaceText("{\"changed\":true}\n"));
+    EXPECT_TRUE(workspace.HasDirtyDocuments());
     ASSERT_EQ(workspace.DirtyDocumentIds().size(), 1U);
     EXPECT_EQ(workspace.DirtyDocumentIds().front(), "project:Project.sagaproj");
     ASSERT_TRUE(workspace.SaveAll());
+    EXPECT_FALSE(workspace.HasDirtyDocuments());
     EXPECT_TRUE(workspace.DirtyDocumentIds().empty());
     EXPECT_EQ(Read(root / "Project.sagaproj"), "{\"changed\":true}\n");
     fs::remove_all(root);

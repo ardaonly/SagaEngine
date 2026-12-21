@@ -1116,6 +1116,7 @@ void QtUIMainWindow::SetStatusHint(const std::string& hint)
 
 void QtUIMainWindow::SetPlayActive(bool active)
 {
+    if (m_impl->playActive == active) return;
     m_impl->playActive = active;
     m_impl->ShowPlayState();
 }
@@ -1155,7 +1156,7 @@ void QtUIMainWindow::SetCommandEnabled(const std::string& commandId, bool enable
         return;
     for (QAction* action : it->second)
         action->setEnabled(enabled);
-    if (commandId == "saga.command.file.save")
+    if (commandId == "saga.command.file.save" && m_impl->saveDirty != enabled)
     {
         m_impl->saveDirty = enabled;
         m_impl->ShowSaveState();

@@ -1758,6 +1758,40 @@ TEST(QtAuthoringPanelsTests, CodeBoxSelectsEachCanonicalSourceDocument)
     panel.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, UnchangedPackageRefreshKeepsTheLiveCard)
+{
+    (void)Application();
+    SagaEditor::PackageStateCatalog catalog;
+    SagaEditor::ProjectReadinessSession readiness;
+    std::string diagnostic;
+    const char* inspection = R"({
+      "schemaVersion":1,"status":"Passed","offline":true,
+      "graphHash":"sha256:graph","generationId":"generation",
+      "modules":[
+        {"packageId":"challenge","version":"1","module":"core","enabled":true,
+         "runtimeReadiness":"Ready","artifactKinds":["apiSurface"],
+         "apiSurfaces":["challenge/core"],"blocksSurfaces":["challenge/core"],
+         "capabilities":["Gameplay"],"license":"MPL-2.0",
+         "trust":"TrustedEngineDistribution","origin":"built-in","offline":true}
+      ]})";
+    ASSERT_TRUE(catalog.LoadInspection(inspection, diagnostic)) << diagnostic;
+    SagaEditor::PackagesPanel panel;
+    panel.SetCatalog(&catalog);
+    panel.SetReadiness(&readiness);
+    panel.OnInit();
+    auto* widget = panel.Widget();
+    ASSERT_NE(widget, nullptr);
+    auto* card = widget->findChild<QWidget*>(QStringLiteral("PackageCard"));
+    ASSERT_NE(card, nullptr);
+    card->setAccessibleDescription(QStringLiteral("retained"));
+    for (int i = 0; i < 10; ++i) panel.Refresh();
+    const auto cards = widget->findChildren<QWidget*>(QStringLiteral("PackageCard"));
+    ASSERT_EQ(cards.size(), 1);
+    EXPECT_EQ(cards.front(), card);
+    EXPECT_EQ(cards.front()->accessibleDescription(), QStringLiteral("retained"));
+    panel.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, PackagesPanelRendersVerifiedPermanentCatalogState)
 {
     (void)Application();

@@ -235,6 +235,12 @@ RuntimeProcessSnapshot RuntimeProcessController::Snapshot() const
     return snapshot_;
 }
 
+RuntimePlayState RuntimeProcessController::CurrentPlayState() const
+{
+    std::scoped_lock lock(mutex_);
+    return snapshot_.state;
+}
+
 void RuntimeProcessController::SetState(RuntimePlayState state, std::string code,
                                         std::string message)
 {

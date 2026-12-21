@@ -66,8 +66,9 @@ bool WaitForState(SagaEditor::RuntimeProcessController& controller,
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (std::chrono::steady_clock::now() < deadline)
     {
-        if (controller.Snapshot().state == expected) return true;
-        if (Terminal(controller.Snapshot().state)) return false;
+        const auto state = controller.CurrentPlayState();
+        if (state == expected) return true;
+        if (Terminal(state)) return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     return false;

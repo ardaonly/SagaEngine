@@ -167,6 +167,7 @@ private:
     bool m_canReturnHome = false;
     std::function<void()> m_workspaceChanged;
     std::function<void(bool)> m_dirtyChanged;
+    std::size_t m_statusEntityIndex = 0; ///< A hint validated against the current scene and selection.
     bool m_lastDirty = false;
     std::string m_reportedPlayFailure; ///< Play session whose failure is already shown.
     /// Play runs a server on this computer and opens player windows that join it.

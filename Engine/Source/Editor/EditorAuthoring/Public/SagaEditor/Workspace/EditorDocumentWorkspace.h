@@ -89,6 +89,8 @@ public:
     [[nodiscard]] const std::vector<ProjectSourceEntry>& SourceListing() const noexcept;
     /// Why the last OpenProject call failed; empty after a successful open.
     [[nodiscard]] const std::vector<DocumentDiagnostic>& LastOpenDiagnostics() const noexcept;
+    /// Stop on the first unsaved document without collecting or sorting its peers.
+    [[nodiscard]] bool HasDirtyDocuments() const;
     [[nodiscard]] std::vector<std::string> DirtyDocumentIds() const;
     [[nodiscard]] bool HasRecoveryRequired() const noexcept;
     [[nodiscard]] const std::vector<ProjectMutationRecoveryResult>&

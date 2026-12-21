@@ -439,11 +439,55 @@ struct PackagesPanel::Impl
 
     void Refresh()
     {
-        const auto selected = controller ? controller->Snapshot().selection
-                                         : PackageWorkflowSelection{};
+        // Programmatic selection must not feed back into controller->Select().
+        const QSignalBlocker updating(rows);
+        if (!catalog || !readiness)
+        {
+            if (!model.Rows().empty())
+            {
+                model = {};
+                rows->clear();
+                gallery->SetCards({});
+            }
+            SyncActions();
+            return;
+        }
+
+        if (model.Refresh(*catalog, *readiness))
+        {
+            RebuildRows();
+            RebuildGallery();
+        }
+
+        if (controller)
+        {
+            const auto selected = controller->Snapshot().selection;
+            const auto& data = model.Rows();
+            const auto matches = [&](const PackagesPanelRow& row)
+            { return row.packageId == selected.packageId && row.module == selected.module; };
+            const auto items = rows->selectedItems();
+            const int index = items.isEmpty() ? -1 : rows->indexOfTopLevelItem(items.front());
+            if (index < 0 || static_cast<std::size_t>(index) >= data.size() ||
+                !matches(data[static_cast<std::size_t>(index)]))
+            {
+                if (!items.isEmpty()) rows->clearSelection();
+                if (!selected.packageId.empty())
+                {
+                    for (std::size_t i = 0; i < data.size(); ++i)
+                    {
+                        if (!matches(data[i])) continue;
+                        rows->topLevelItem(static_cast<int>(i))->setSelected(true);
+                        break;
+                    }
+                }
+            }
+        }
+        SyncActions();
+    }
+
+    void RebuildRows()
+    {
         rows->clear();
-        if (!catalog || !readiness) { SyncActions(); return; }
-        model.Refresh(*catalog, *readiness);
         for (const auto& row : model.Rows())
         {
             auto* item = new QTreeWidgetItem({
@@ -456,11 +500,7 @@ struct PackagesPanel::Impl
                 QString::fromStdString(row.license),
                 QString::fromStdString(row.trust)});
             rows->addTopLevelItem(item);
-            if (row.packageId == selected.packageId && row.module == selected.module)
-                item->setSelected(true);
         }
-        RebuildGallery();
-        SyncActions();
     }
 
     /// One card for each package; it counts as added once every one of its
