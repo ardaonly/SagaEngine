@@ -145,8 +145,17 @@ TEST_F(MultiplayerPlayTests, ServerOpensTheDoorForBothPlayers)
     const bool together = WaitForTwoPlayers(controller);
     controller.Shutdown();
     const auto snapshot = controller.Snapshot();
-    ASSERT_TRUE(together) << snapshot.playersJoined << " players ready. "
-                          << snapshot.diagnosticCode << " " << snapshot.message;
+    if (!together)
+    {
+        // A failed window says why only in its own log.
+        std::string logs;
+        std::error_code error;
+        for (const auto& entry : fs::recursive_directory_iterator(root / "Build/Editor/Play", error))
+            if (entry.is_regular_file() && entry.path().extension() == ".log")
+                logs += "\n--- " + entry.path().filename().string() + "\n" + ReadBytes(entry.path());
+        FAIL() << snapshot.playersJoined << " players ready. "
+               << snapshot.diagnosticCode << " " << snapshot.message << logs;
+    }
     ASSERT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Completed)
         << snapshot.diagnosticCode << " " << snapshot.message;
     ASSERT_TRUE(snapshot.runtimeResult.has_value());
