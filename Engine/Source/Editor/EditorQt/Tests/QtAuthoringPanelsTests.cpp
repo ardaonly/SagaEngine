@@ -2262,7 +2262,7 @@ TEST(QtAuthoringPanelsTests, KitAddsPartsCopiesAssetsAndSavesToMyKit)
     ASSERT_NE(save, nullptr);
     ASSERT_NE(notice, nullptr);
     ASSERT_EQ(sections->count(), 3);
-    EXPECT_EQ(sections->tabText(0), QStringLiteral("Saga"));
+    EXPECT_EQ(sections->tabText(0), QStringLiteral("Kit"));
     EXPECT_EQ(sections->tabText(1), QStringLiteral("Assets"));
     EXPECT_EQ(sections->tabText(2), QStringLiteral("My Kit"));
 

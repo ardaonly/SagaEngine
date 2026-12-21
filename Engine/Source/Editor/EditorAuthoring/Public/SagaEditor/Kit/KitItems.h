@@ -48,6 +48,7 @@ struct KitItem
     KitSection section = KitSection::Saga;
     std::string displayName;
     std::string description;  ///< What it does, in one sentence.
+    std::string tagline;      ///< What it does in two or three words, for its card.
     std::string iconRole;     ///< "player", "light"...; empty: by components.
     std::vector<KitObject> objects;
     std::vector<KitScript> scripts;

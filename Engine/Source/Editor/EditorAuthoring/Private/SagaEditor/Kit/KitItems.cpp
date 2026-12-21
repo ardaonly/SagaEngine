@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <utility>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -34,6 +35,25 @@ constexpr const char* kScriptFolder = "scripts";
 constexpr const char* kItemExtension = ".sagaitem";
 
 /// What a plain object is for, in the Kit's words.
+/// Two or three words for a Kit card, the way the editor design writes
+/// them: what the part does, not what it is.
+std::string Tagline(const std::string& id)
+{
+    static const std::pair<const char*, const char*> lines[] = {
+        {"player", "Move with keys"}, {"coin", "Collect on touch"},
+        {"door", "Opens on approach"}, {"checkpoint", "Save a position"},
+        {"goal", "Finish the level"}, {"lava", "Back to checkpoint"},
+        {"chaser", "Chases the player"}, {"jump-pad", "Launch upward"},
+        {"speed-pad", "Push forward"}, {"moving-platform", "Move sideways"},
+        {"spinning-cube", "Spins in place"}, {"floating-cube", "Floats up and down"},
+        {"cube", "Build a surface"}, {"plane", "A flat floor"},
+        {"camera", "What the player sees"}, {"light", "Light the scene"},
+    };
+    for (const auto& [key, line] : lines)
+        if (id == key) return line;
+    return {};
+}
+
 std::string PresetDescription(const std::string& id)
 {
     if (id == "cube") return "A block to build with. It rests on the ground.";
@@ -128,6 +148,7 @@ std::vector<KitItem> SagaKitItems()
         item.key = "saga/" + piece.id;
         item.displayName = piece.displayName;
         item.description = piece.description;
+        item.tagline = Tagline(piece.id);
         item.iconRole = piece.id;
         item.objects.push_back({piece.displayName, piece.componentsJson, std::nullopt});
         item.scripts.push_back({piece.scriptFileName, piece.scriptSource});
@@ -141,6 +162,7 @@ std::vector<KitItem> SagaKitItems()
         item.key = "saga/object." + preset.id;
         item.displayName = preset.displayName;
         item.description = PresetDescription(preset.id);
+        item.tagline = Tagline(preset.id);
         item.iconRole = preset.id;
         item.objects.push_back({preset.displayName, preset.componentsJson, std::nullopt});
         items.push_back(std::move(item));

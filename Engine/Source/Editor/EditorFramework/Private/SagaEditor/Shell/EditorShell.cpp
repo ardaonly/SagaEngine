@@ -673,6 +673,11 @@ void EditorShell::RegisterDefaultPanels()
     });
     RegisterPanel(std::move(hierarchy), UIDockArea::Left);
     auto kit = std::make_unique<KitPanel>();
+    kit->SetCommandRunner([this](const std::string& commandId)
+    {
+        if (m_host)
+            (void)m_host->GetCommandDispatcher().Dispatch(commandId);
+    });
     kit->SetDocumentWorkspace(&m_host->GetDocumentWorkspace());
     kit->SetUndoRedoStack(&m_host->GetUndoRedoStack());
     kit->SetSelectionManager(&m_host->GetSelectionManager());

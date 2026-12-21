@@ -14,9 +14,12 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
+#include "KitCardDelegate.h"
 
 #include <QAction>
 #include <QComboBox>
+#include <QEvent>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -28,6 +31,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -66,6 +70,32 @@ EditorIcon IconForPart(const KitItem& item)
 }
 
 QString Q(const std::string& text) { return QString::fromStdString(text); }
+
+/// Keeps the cards in one row that scrolls sideways while the Kit is a
+/// strip under the scene, and lets them wrap when it is a tall column.
+class KitWrapWatcher final : public QObject
+{
+public:
+    explicit KitWrapWatcher(QListWidget* cards) : QObject(cards), cards_(cards) {}
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Resize)
+        {
+            const bool wrap = cards_->height() >= 2 * KitCardDelegate::CardSize().height();
+            if (cards_->isWrapping() != wrap)
+            {
+                cards_->setWrapping(wrap);
+                cards_->setHorizontalScrollBarPolicy(wrap ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+                cards_->setVerticalScrollBarPolicy(wrap ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QListWidget* cards_;
+};
 } // namespace
 
 struct KitPanel::Impl
@@ -77,6 +107,9 @@ struct KitPanel::Impl
     QListWidget* cards = nullptr;
     QLabel* notice = nullptr;
     QToolButton* save = nullptr;
+    QToolButton* packages = nullptr;
+    QLabel* caption = nullptr;
+    std::function<void(const std::string&)> runCommand;
 
     EditorDocumentWorkspace* workspace = nullptr;
     UndoRedoStack* journal = nullptr;
@@ -103,41 +136,78 @@ struct KitPanel::Impl
         layout->setContentsMargins(6, 6, 6, 6);
         layout->setSpacing(6);
 
+        // One header row, as in the editor design: the sections as tabs,
+        // what they hold, then search and Packages on the right.
         auto* top = new QHBoxLayout();
-        search = new QLineEdit(widget);
-        search->setObjectName("SagaKitSearch");
-        search->setPlaceholderText("Search the Kit");
-        search->setClearButtonEnabled(true);
-        top->addWidget(search, 1);
-        category = new QComboBox(widget);
-        category->setObjectName("SagaKitCategory");
-        category->setToolTip("Show one kind of asset");
-        top->addWidget(category);
-        layout->addLayout(top);
-
+        top->setSpacing(8);
         sections = new QTabBar(widget);
         sections->setObjectName("SagaKitSections");
         sections->setDocumentMode(true);
         sections->setExpanding(false);
-        sections->addTab("Saga");
+        sections->setDrawBase(false);
+        sections->addTab("Kit");
         sections->addTab("Assets");
         sections->addTab("My Kit");
         sections->setTabToolTip(kSagaTab, "Ready-made parts with their behavior. Double-click to add one.");
         sections->setTabToolTip(kAssetsTab, "Characters, props, models and backdrops to copy into your project.");
         sections->setTabToolTip(kMineTab, "Parts you saved. They are here in every project.");
-        layout->addWidget(sections);
+        top->addWidget(sections);
+        auto* divider = new QFrame(widget);
+        SetStyleRole(divider, "kitDivider");
+        divider->setFixedSize(1, 18);
+        top->addWidget(divider);
+        caption = new QLabel(widget);
+        caption->setObjectName("SagaKitCaption");
+        SetStyleRole(caption, "muted");
+        top->addWidget(caption);
+        top->addStretch(1);
+        category = new QComboBox(widget);
+        category->setObjectName("SagaKitCategory");
+        category->setToolTip("Show one kind of asset");
+        top->addWidget(category);
+        save = new QToolButton(widget);
+        save->setObjectName("SagaKitSave");
+        save->setText("Save selected to My Kit");
+        save->setToolTip("Keep the selected object, its children and their C# files as a part "
+                         "you can add to any project.");
+        save->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        BindThemedIcon(save, [this](const QIcon& icon) { save->setIcon(icon); }, EditorIcon::Save,
+                       EditorIconSurface::Theme, EditorIconColor::Mono);
+        top->addWidget(save);
+        search = new QLineEdit(widget);
+        search->setObjectName("SagaKitSearch");
+        search->setPlaceholderText("Search the Kit");
+        search->setClearButtonEnabled(true);
+        search->setMinimumWidth(160);
+        search->setMaximumWidth(220);
+        top->addWidget(search, 1);
+        packages = new QToolButton(widget);
+        packages->setObjectName("SagaKitPackages");
+        packages->setText("Packages");
+        packages->setToolTip("Add blocks and parts from packages");
+        packages->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        BindThemedIcon(packages, [this](const QIcon& icon) { packages->setIcon(icon); },
+                       EditorIcon::Package, EditorIconSurface::Theme, EditorIconColor::Category);
+        top->addWidget(packages);
+        layout->addLayout(top);
 
         cards = new QListWidget(widget);
         cards->setObjectName("SagaKitCards");
         cards->setViewMode(QListWidget::IconMode);
-        cards->setIconSize(QSize(48, 48));
-        cards->setGridSize(QSize(92, 84));
+        cards->setItemDelegate(new KitCardDelegate(cards));
+        cards->setGridSize(KitCardDelegate::CardSize());
+        cards->setIconSize(QSize(36, 36));
         cards->setResizeMode(QListWidget::Adjust);
         cards->setMovement(QListWidget::Static);
-        cards->setWordWrap(true);
         cards->setUniformItemSizes(true);
+        cards->setMouseTracking(true);
+        cards->setFrameShape(QFrame::NoFrame);
         cards->setSelectionMode(QAbstractItemView::SingleSelection);
         cards->setContextMenuPolicy(Qt::CustomContextMenu);
+        // Under the scene the Kit is one row of cards that scrolls sideways;
+        // in a tall column the cards wrap.
+        cards->setFlow(QListView::LeftToRight);
+        cards->installEventFilter(new KitWrapWatcher(cards));
         layout->addWidget(cards, 1);
 
         notice = new QLabel(widget);
@@ -147,15 +217,6 @@ struct KitPanel::Impl
         notice->setVisible(false);
         layout->addWidget(notice);
 
-        save = new QToolButton(widget);
-        save->setObjectName("SagaKitSave");
-        save->setText("Save selected to My Kit");
-        save->setToolTip("Keep the selected object, its children and their C# files as a part "
-                         "you can add to any project.");
-        save->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        BindThemedIcon(save, [this](const QIcon& icon) { save->setIcon(icon); }, EditorIcon::Save,
-                       EditorIconSurface::Theme, EditorIconColor::Mono);
-        layout->addWidget(save, 0, Qt::AlignLeft);
 
         QObject::connect(search, &QLineEdit::textChanged, [this] { Populate(); });
         QObject::connect(sections, &QTabBar::currentChanged, [this] { Populate(); });
@@ -169,6 +230,8 @@ struct KitPanel::Impl
             ShowMenu(item->data(kKeyRole).toString().toStdString(), cards->viewport()->mapToGlobal(at));
         });
         QObject::connect(save, &QToolButton::clicked, [this] { SaveSelected(); });
+        QObject::connect(packages, &QToolButton::clicked, [this]
+        { if (runCommand) runCommand("saga.command.view.packages"); });
         BindThemedIcon(cards, [this](const QIcon&) { Populate(); }, EditorIcon::Part);
     }
 
@@ -253,10 +316,12 @@ struct KitPanel::Impl
         return icon;
     }
 
-    void AddCard(const QIcon& icon, const std::string& title, const std::string& key, const QString& tip)
+    void AddCard(const QIcon& icon, const std::string& title, const std::string& key, const QString& tip,
+                 const std::string& tagline = {})
     {
         auto* card = new QListWidgetItem(icon, Q(title), cards);
         card->setData(kKeyRole, Q(key));
+        card->setData(kKitCardTaglineRole, Q(tagline));
         card->setToolTip(tip);
         card->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
     }
@@ -273,7 +338,7 @@ struct KitPanel::Impl
             tip += "<br><i>Double-click to add it to the scene.</i>";
             AddCard(MakeEditorIcon(IconForPart(part), EditorIconSurface::Theme,
                                    EditorIconColor::Category, 48),
-                    part.displayName, part.key, tip);
+                    part.displayName, part.key, tip, part.tagline);
         }
     }
 
@@ -282,6 +347,8 @@ struct KitPanel::Impl
         cards->clear();
         const int tab = sections->currentIndex();
         category->setVisible(tab == kAssetsTab);
+        caption->setText(tab == kSagaTab ? "Ready-to-use objects" :
+                         tab == kAssetsTab ? "Models and pictures" : "Parts you saved");
         const QString text = search->text().trimmed();
         if (tab == kSagaTab) AddParts(sagaItems, text);
         else if (tab == kMineTab)
@@ -307,7 +374,8 @@ struct KitPanel::Impl
                 tip += " · " + parts.join(", ");
                 if (source) tip += "<br>" + Q(source->title).toHtmlEscaped() + ", " + Q(source->license);
                 tip += "<br><i>Double-click to copy it into your project.</i>";
-                AddCard(Picture(*catalog, *item), item->title, "asset/" + item->id, tip);
+                AddCard(Picture(*catalog, *item), item->title, "asset/" + item->id, tip,
+                        parts.isEmpty() ? std::string{} : parts.front().toStdString());
             }
         }
         else ShowNotice(assetsProblem);
@@ -317,7 +385,8 @@ struct KitPanel::Impl
     void UpdateSave()
     {
         const bool canSave = sections->currentIndex() != kAssetsTab && !SelectedEntity().empty();
-        save->setVisible(sections->currentIndex() != kAssetsTab);
+        // Saving belongs to My Kit, where the saved parts show.
+        save->setVisible(sections->currentIndex() == kMineTab);
         save->setEnabled(canSave);
     }
 
@@ -467,6 +536,11 @@ void KitPanel::SetSelectionManager(SelectionManager* selection)
         m_impl->selectionSubscribed = true;
     }
     m_impl->UpdateSave();
+}
+
+void KitPanel::SetCommandRunner(std::function<void(const std::string&)> run)
+{
+    m_impl->runCommand = std::move(run);
 }
 
 void KitPanel::SetBackpackFolder(const std::filesystem::path& folder)

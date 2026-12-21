@@ -176,6 +176,9 @@ QToolButton[kind="primaryArrow"] { background: {text}; border: 0; border-left: 1
 QToolButton[kind="primaryArrow"]:hover { background: {muted}; }
 QToolButton[kind="primaryArrow"]:disabled { background: {line}; }
 QToolButton[kind="primaryArrow"]::menu-indicator { image: none; width: 0; }
+QFrame[role="kitDivider"] { background: {line}; border: 0; }
+QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
+QToolButton#SagaKitPackages { color: {text}; }
 QFrame[role="sceneToolbar"] { background: {surface}; border: 0; border-bottom: 1px solid {line}; }
 QFrame[role="sceneDivider"] { background: {line}; border: 0; }
 QToolButton[kind="sceneTool"] { color: {text}; border: 1px solid transparent; padding: 4px 10px; font-weight: 500; }

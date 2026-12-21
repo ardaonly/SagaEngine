@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 /// @file KitPanel.h
-/// @brief The Kit: ready-made parts to drop into the scene (Saga), ready-made
+/// @brief The Kit: ready-made parts to drop into the scene (Kit), ready-made
 ///        art to copy into the project (Saga Assets) and the creator's own
 ///        saved parts (My Kit), as cards with a search box.
 ///
@@ -11,6 +11,7 @@
 #include "SagaEditor/Panels/IPanel.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -42,6 +43,9 @@ public:
     /// The selected object is what "Save to My Kit" saves; an added part
     /// becomes the selection.
     void SetSelectionManager(SelectionManager* selection);
+
+    /// Runs an editor command by id; Packages opens the Packages panel.
+    void SetCommandRunner(std::function<void(const std::string&)> run);
 
     /// Where My Kit keeps saved parts. Defaults to DefaultBackpackFolder().
     void SetBackpackFolder(const std::filesystem::path& folder);
