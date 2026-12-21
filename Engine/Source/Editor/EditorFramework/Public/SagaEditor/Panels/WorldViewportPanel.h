@@ -11,6 +11,7 @@
 #include "SagaEditor/Panels/GpuTimingsPanel.h"
 #include "SagaEditor/Panels/IPanel.h"
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -49,6 +50,12 @@ public:
 
     /// Runs an editor command by id, such as switching the scene to 2D.
     void SetCommandRunner(std::function<void(const std::string&)> run);
+
+    /// A strip over the scene that says why the game did not start, with
+    /// Try again (the Play command) and Open run log for the log file.
+    void ShowPlayProblem(const std::string& message, const std::filesystem::path& log);
+    void HidePlayProblem();
+    [[nodiscard]] bool PlayProblemShown() const noexcept;
 
     void OnInit()     override;
     void OnShutdown() override;

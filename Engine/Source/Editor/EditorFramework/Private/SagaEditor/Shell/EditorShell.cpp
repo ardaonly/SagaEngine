@@ -52,6 +52,7 @@
 #include "SagaEditor/Panels/ReplayTimelinePanel.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
 #include "SagaEditor/Panels/WorldViewportPanel.h"
+#include "SagaEditor/SceneEditing/GameplayPieces.h"
 
 #include <algorithm>
 #include <charconv>
@@ -263,6 +264,18 @@ bool EditorShell::Init(EditorHost&                    host,
             SyncPlayChoice();
             m_window->SetStatusMessage(
                 "Play starts a server on this computer and opens 2 player windows that join it.");
+        }});
+    // Restart beside Stop: stop the game, then start it again once it has stopped.
+    host.GetCommandRegistry().Register({"saga.command.world.restart", "Restart", "World",
+        [this]
+        {
+            const auto state = m_runtimeProcessController->Snapshot().state;
+            if (state != RuntimePlayState::Preparing && state != RuntimePlayState::Starting &&
+                state != RuntimePlayState::Running)
+                return;
+            m_restartAfterStop = true;
+            m_runtimeProcessController->Stop();
+            m_window->SetStatusMessage("Restarting the game...");
         }});
     host.GetCommandRegistry().Register({"saga.command.world.stop", "Stop", "World",
         [this]
@@ -867,6 +880,26 @@ void EditorShell::SyncStatusBar(RuntimePlayState runtimeState, const SceneDocume
         runtimeState == RuntimePlayState::Starting || runtimeState == RuntimePlayState::Preparing;
     m_window->SetStatusHint(!scene ? std::string{} :
         playing ? "F5  Stop" : "F5  Play");
+
+    // While the game runs, the keys that play it, read once per Play from
+    // the project's controls.
+    if (runtimeState == RuntimePlayState::Running && m_runtimeProcessController)
+    {
+        const auto session = m_runtimeProcessController->Snapshot().playSessionId;
+        if (session != m_controlsSession)
+        {
+            m_controlsSession = session;
+            PlayControlsHint hint;
+            const auto& maps = m_host->GetDocumentWorkspace().InputMaps();
+            if (!maps.empty()) hint = PlayControlsFromInputMap(maps.front()->Text());
+            m_window->SetStatusControls(hint.keys, hint.words);
+        }
+    }
+    else if (!m_controlsSession.empty())
+    {
+        m_controlsSession.clear();
+        m_window->SetStatusControls({}, {});
+    }
 }
 
 void EditorShell::SyncWorkflowCommandState()
@@ -888,6 +921,20 @@ void EditorShell::SyncWorkflowCommandState()
         ? m_runtimeProcessController->CurrentPlayState()
         : RuntimePlayState::Idle;
     if (runtimeState == RuntimePlayState::Failed) ReportPlayFailure();
+    // A new Play hides the last one's problem strip.
+    if (runtimeState == RuntimePlayState::Preparing || runtimeState == RuntimePlayState::Starting ||
+        runtimeState == RuntimePlayState::Running)
+        if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
+            if (viewport->PlayProblemShown()) viewport->HidePlayProblem();
+    // Restart: once the game has stopped, Play starts it again.
+    if (m_restartAfterStop && runtimeState != RuntimePlayState::Preparing &&
+        runtimeState != RuntimePlayState::Starting && runtimeState != RuntimePlayState::Running &&
+        runtimeState != RuntimePlayState::Stopping)
+    {
+        m_restartAfterStop = false;
+        if (m_host) (void)m_host->GetCommandDispatcher().Dispatch("saga.command.world.play");
+        return;
+    }
     const bool exporting = m_gameExport.valid();
     if (exporting) FinishGameExport();
     const bool playTransition =
@@ -933,6 +980,8 @@ void EditorShell::SyncWorkflowCommandState()
         runtimeState == RuntimePlayState::Preparing ||
         runtimeState == RuntimePlayState::Starting ||
         runtimeState == RuntimePlayState::Running);
+    setEnabled("saga.command.world.restart", !m_restartAfterStop &&
+        (runtimeState == RuntimePlayState::Starting || runtimeState == RuntimePlayState::Running));
     for (const EditorWorkMode& mode : m_host->GetEditorWorkModeService().Modes())
         setEnabled("saga.command.authoring." + mode.id, !playTransition);
     setEnabled("saga.command.authoring.reset_layout", !playTransition);
@@ -965,9 +1014,37 @@ void EditorShell::ReportPlayFailure()
     if (snapshot.state != RuntimePlayState::Failed ||
         snapshot.playSessionId == m_reportedPlayFailure) return;
     m_reportedPlayFailure = snapshot.playSessionId;
+    m_restartAfterStop = false;
     auto diagnostics = snapshot.diagnostics;
     if (diagnostics.empty())
         diagnostics.push_back({snapshot.diagnosticCode, snapshot.message, {}, 0, 0});
+    // The strip over the scene says it where the creator is looking, with
+    // Try again and the run's log.
+    if (auto* viewport = dynamic_cast<WorldViewportPanel*>(FindPanel("saga.panel.viewport")))
+    {
+        std::string message = diagnostics.front().message;
+        // The log has its own button; the sentence that names its folder goes.
+        if (const auto log = message.find(" Its log is SagaRuntime.log"); log != std::string::npos)
+            message.erase(log);
+        if (diagnostics.size() > 1)
+            message += " (" + std::to_string(diagnostics.size() - 1) +
+                (diagnostics.size() == 2 ? " more problem" : " more problems") + " in Problems)";
+        const auto log = snapshot.resultPath.empty() ? std::filesystem::path{}
+                                                     : snapshot.resultPath.parent_path() / "SagaRuntime.log";
+        viewport->ShowPlayProblem(message, log);
+    }
+    // Quick keeps the scene in view: the strip says why, and only a problem
+    // in code opens it. The other modes open Problems as before.
+    if (m_activeAuthoringModeId == "quick-production")
+    {
+        auto report = DescribeProblems(diagnostics, kPlayDiagnosticSource, "Play stopped");
+        m_window->SetStatusMessage(report.statusMessage);
+        const auto first = report.problems.empty() ? EditorDiagnosticLocation{}
+                                                   : report.problems.front().location;
+        m_host->GetEditorDiagnosticsService().ReplaceSource(kPlayDiagnosticSource, std::move(report.problems));
+        if (first.line > 0) (void)ShowSourceLocation(first);
+        return;
+    }
     ShowProblems(kPlayDiagnosticSource, std::move(diagnostics), "Play stopped");
 }
 

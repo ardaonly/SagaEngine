@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 #include <utility>
 
@@ -599,6 +600,60 @@ std::optional<std::string> InputMapWithMoveAction(std::string_view inputMapJson)
         {"runtimeRole", "Gameplay"},
     });
     return map.dump(2) + "\n";
+}
+
+PlayControlsHint PlayControlsFromInputMap(std::string_view inputMapJson)
+{
+    nlohmann::json map;
+    try { map = nlohmann::json::parse(inputMapJson); }
+    catch (const nlohmann::json::exception&) { return {}; }
+    if (!map.is_object() || !map.contains("actions") || !map["actions"].is_array()) return {};
+    const auto keysOf = [](const nlohmann::json& action)
+    {
+        std::vector<std::string> keys;
+        if (!action.contains("bindings") || !action["bindings"].is_array()) return keys;
+        for (const auto& binding : action["bindings"])
+            if (binding.is_object() && binding.value("device", std::string{}) == "Keyboard")
+            {
+                const auto control = binding.value("control", std::string{});
+                if (!control.empty() && std::find(keys.begin(), keys.end(), control) == keys.end())
+                    keys.push_back(control);
+            }
+        return keys;
+    };
+    const auto lower = [](std::string text)
+    {
+        std::transform(text.begin(), text.end(), text.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    };
+    const auto has = [](const std::vector<std::string>& keys, std::initializer_list<const char*> wanted)
+    {
+        return std::all_of(wanted.begin(), wanted.end(), [&keys](const char* key)
+            { return std::find(keys.begin(), keys.end(), key) != keys.end(); });
+    };
+    for (const auto& action : map["actions"])
+    {
+        if (!action.is_object() || lower(action.value("actionId", std::string{})) != "move") continue;
+        const auto keys = keysOf(action);
+        if (keys.empty()) break;
+        const bool arrows = has(keys, {"Up", "Down", "Left", "Right"});
+        if (has(keys, {"W", "A", "S", "D"}))
+            return {{"W", "A", "S", "D"}, arrows ? "or arrow keys to move" : "to move"};
+        if (arrows) return {{"Arrow keys"}, "to move"};
+        return {std::vector<std::string>(keys.begin(), keys.begin() + std::min<std::size_t>(keys.size(), 4)),
+                "to move"};
+    }
+    for (const auto& action : map["actions"])
+    {
+        if (!action.is_object()) continue;
+        const auto keys = keysOf(action);
+        if (keys.empty()) continue;
+        auto name = action.value("displayName", action.value("actionId", std::string{}));
+        return {std::vector<std::string>(keys.begin(), keys.begin() + std::min<std::size_t>(keys.size(), 2)),
+                "to " + lower(name)};
+    }
+    return {};
 }
 
 } // namespace SagaEditor

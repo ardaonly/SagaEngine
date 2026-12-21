@@ -377,6 +377,20 @@ TEST(SceneDocumentTransactionTests, ThePlayerAddsMoveControlsOnlyOnce)
     EXPECT_FALSE(SagaEditor::InputMapWithMoveAction("{}").has_value());
 }
 
+TEST(SceneDocumentTransactionTests, PlayShowsTheKeysThatMoveThePlayer)
+{
+    const std::string map = R"({"actions":[{"actionId":"Interact","bindings":[{"control":"E","device":"Keyboard","displayName":"Keyboard E"}],"displayName":"Interact","runtimeRole":"Gameplay"}],"inputMapId":"game.input","schemaVersion":1})";
+    const auto interact = SagaEditor::PlayControlsFromInputMap(map);
+    EXPECT_EQ(interact.keys, (std::vector<std::string>{"E"})) << "without Move, the first action with keys";
+    EXPECT_EQ(interact.words, "to interact");
+    const auto withMove = SagaEditor::InputMapWithMoveAction(map);
+    ASSERT_TRUE(withMove.has_value());
+    const auto move = SagaEditor::PlayControlsFromInputMap(*withMove);
+    EXPECT_EQ(move.keys, (std::vector<std::string>{"W", "A", "S", "D"}));
+    EXPECT_EQ(move.words, "or arrow keys to move");
+    EXPECT_TRUE(SagaEditor::PlayControlsFromInputMap("not json").keys.empty());
+}
+
 TEST(SceneDocumentTransactionTests, ComponentsAreAddedEditedAndRemovedAsUndoableSteps)
 {
     const auto path = std::filesystem::temp_directory_path() /

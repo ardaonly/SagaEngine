@@ -156,6 +156,9 @@ QStatusBar QLabel { color: {muted}; font-size: 12px; }
 QLabel[role="statusState"] { color: {text}; font-weight: 600; }
 QLabel#SagaStatusContext { color: {text}; }
 QFrame[role="statusDivider"] { background: {line}; border: 0; }
+QLabel[role="keycap"] { color: {text}; background: {surface}; border: 1px solid {lineStrong}; padding: 0 5px; min-width: 10px; font-weight: 600; font-size: 11px; }
+QFrame[role="playProblem"] { background: {surface}; border: 0; border-bottom: 1px solid {line}; border-left: 3px solid #D92D20; }
+QLabel[role="playProblemTitle"] { color: {text}; font-weight: 600; }
 
 QToolBar#SagaEditorWorkspaceToolbar { padding: 0 8px 0 4px; spacing: 0px; min-height: 48px; }
 QToolBar#SagaEditorWorkspaceToolbar::separator { margin: 14px 6px; }

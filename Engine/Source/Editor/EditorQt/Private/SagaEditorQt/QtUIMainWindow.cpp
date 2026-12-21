@@ -84,6 +84,7 @@ std::optional<ToolbarIcon> ToolbarIconFor(const std::string& commandId)
 
 /// The one primary button of the editor: running the game.
 constexpr const char* kPrimaryToolbarCommand = "saga.command.world.play";
+constexpr const char* kRestartCommand = "saga.command.world.restart";
 
 /// The work mode switcher sits just before this toolbar command.
 constexpr const char* kCustomizeEditorCommand = "saga.command.editor.customize";
@@ -320,6 +321,12 @@ struct QtUIMainWindow::Impl
     QFrame* statusContextDivider = nullptr;
     QLabel* statusMessage = nullptr;
     QLabel* statusHint = nullptr;
+    /// While the game runs: the keys that play it, in key boxes, and their words.
+    QWidget* statusControls = nullptr;
+    std::vector<std::string> shownControlKeys;
+    std::string shownControlWords;
+    /// Restart beside Stop while the game runs.
+    QPointer<QAction> restartAction;
     UIStatusState shownState = UIStatusState::Ready;
     bool stateShown = false;
 
@@ -362,6 +369,13 @@ struct QtUIMainWindow::Impl
         row->addSpacing(16);
         row->addWidget(statusMessage, 1);
         bar->addWidget(statusRow, 1);
+        statusControls = new QWidget(bar);
+        statusControls->setObjectName(QStringLiteral("SagaStatusControls"));
+        auto* controls = new QHBoxLayout(statusControls);
+        controls->setContentsMargins(0, 0, 12, 0);
+        controls->setSpacing(4);
+        statusControls->hide();
+        bar->addPermanentWidget(statusControls);
         statusHint = new QLabel(bar);
         statusHint->setObjectName(QStringLiteral("SagaStatusHint"));
         SetStyleRole(statusHint, "statusMessage");
@@ -412,6 +426,8 @@ struct QtUIMainWindow::Impl
     {
         if (playOptionsButton)
             playOptionsButton->setEnabled(!playActive);
+        if (restartAction)
+            restartAction->setVisible(playActive);
         if (!playAction) return;
         playAction->setText(playActive ? QStringLiteral("Stop") : QStringLiteral("Play"));
         playAction->setIcon(playActive ? stopIcon : playIcon);
@@ -606,6 +622,8 @@ struct QtUIMainWindow::Impl
         statusRow = nullptr;
         delete statusHint;
         statusHint = nullptr;
+        delete statusControls;
+        statusControls = nullptr;
         delete toast;
         toast = nullptr;
         if (modeToolbar)
@@ -1004,6 +1022,20 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
 
     if (play)
     {
+        // While the game runs, Restart beside Stop starts it over.
+        QAction* restart = bar->addAction(QStringLiteral("Restart"));
+        impl.BindCommand(restart, kRestartCommand);
+        restart->setToolTip(QStringLiteral("Stop the game and start it again"));
+        if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(restart)))
+        {
+            button->setObjectName(QStringLiteral("SagaRestartButton"));
+            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        }
+        BindThemedIcon(bar, [restart](const QIcon& drawn) { restart->setIcon(drawn); },
+                       EditorIcon::Redo, EditorIconSurface::Theme, EditorIconColor::Mono);
+        restart->setVisible(false);
+        impl.restartAction = restart;
+
         QAction* action = bar->addAction(QString::fromStdString(play->label));
         impl.BindCommand(action, play->commandId);
         // The Play menu's shortcut (F5) stays on the one Play button, which
@@ -1112,6 +1144,39 @@ void QtUIMainWindow::SetStatusHint(const std::string& hint)
     const QString text = QString::fromStdString(hint);
     if (m_impl->statusHint->text() != text)
         m_impl->statusHint->setText(text);
+}
+
+void QtUIMainWindow::SetStatusControls(const std::vector<std::string>& keys, const std::string& words)
+{
+    m_impl->EnsureStatusRow();
+    auto& impl = *m_impl;
+    if (impl.shownControlKeys == keys && impl.shownControlWords == words)
+        return;
+    impl.shownControlKeys = keys;
+    impl.shownControlWords = words;
+    auto* layout = impl.statusControls->layout();
+    while (QLayoutItem* item = layout->takeAt(0))
+    {
+        delete item->widget();
+        delete item;
+    }
+    for (const std::string& key : keys)
+    {
+        auto* cap = new QLabel(QString::fromStdString(key), impl.statusControls);
+        cap->setObjectName(QStringLiteral("SagaStatusKey"));
+        SetStyleRole(cap, "keycap");
+        cap->setAlignment(Qt::AlignCenter);
+        layout->addWidget(cap);
+    }
+    if (!words.empty())
+    {
+        auto* text = new QLabel(QString::fromStdString(words), impl.statusControls);
+        text->setObjectName(QStringLiteral("SagaStatusControlsWords"));
+        SetStyleRole(text, "statusMessage");
+        static_cast<QHBoxLayout*>(layout)->addSpacing(4);
+        layout->addWidget(text);
+    }
+    impl.statusControls->setVisible(!keys.empty());
 }
 
 void QtUIMainWindow::SetPlayActive(bool active)

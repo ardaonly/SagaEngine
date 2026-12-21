@@ -38,4 +38,14 @@ struct GameplayPiece
 /// action or the text is not an input map.
 [[nodiscard]] std::optional<std::string> InputMapWithMoveAction(std::string_view inputMapJson);
 
+/// The keys that play the game, for the status bar while it runs: the keys
+/// of the Move action ("W", "A", "S", "D") and what they do ("or arrow keys
+/// to move"). Without a Move action, the first action that has keys.
+struct PlayControlsHint
+{
+    std::vector<std::string> keys;
+    std::string words;
+};
+[[nodiscard]] PlayControlsHint PlayControlsFromInputMap(std::string_view inputMapJson);
+
 } // namespace SagaEditor

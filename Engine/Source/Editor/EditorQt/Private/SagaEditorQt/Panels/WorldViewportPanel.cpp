@@ -4,6 +4,7 @@
 #include "SelectionLayoutMenu.h"
 #include "ObjectPaintTool.h"
 #include "ViewportBoxSelection.h"
+#include "PlayProblemStrip.h"
 #include "SceneToolbar.h"
 #include "SagaEditor/SceneEditing/SceneLayoutSelection.h"
 #include "SagaEditor/SceneEditing/SceneTransformSelection.h"
@@ -2025,6 +2026,7 @@ struct WorldViewportPanel::Impl
     /// a viewport used on its own (as in tests) stays the bare surface.
     QWidget* frame = nullptr;
     SceneToolbar* toolbar = nullptr;
+    PlayProblemStrip* playProblem = nullptr;
     std::function<void(const std::string&)> runCommand;
 
     SceneToolbarState State() const
@@ -2062,6 +2064,10 @@ struct WorldViewportPanel::Impl
         column->setSpacing(0);
         toolbar = new SceneToolbar(frame);
         column->addWidget(toolbar);
+        // Why the game did not start sits right under the bar, above the scene.
+        playProblem = new PlayProblemStrip(frame);
+        playProblem->onTryAgain = [this] { if (runCommand) runCommand("saga.command.world.play"); };
+        column->addWidget(playProblem);
         column->addWidget(surface, 1);
         frame->setFocusProxy(surface);
 
@@ -2153,6 +2159,19 @@ QWidget* WorldViewportPanel::DockWidget() const noexcept
 }
 void WorldViewportPanel::SetCommandRunner(std::function<void(const std::string&)> run)
 { m_impl->runCommand = std::move(run); }
+void WorldViewportPanel::ShowPlayProblem(const std::string& message, const std::filesystem::path& log)
+{
+    if (!m_impl->frame) m_impl->BuildFrame();
+    m_impl->playProblem->Show(message, log);
+}
+void WorldViewportPanel::HidePlayProblem()
+{
+    if (m_impl->playProblem && m_impl->playProblem->isVisibleTo(m_impl->frame)) m_impl->playProblem->hide();
+}
+bool WorldViewportPanel::PlayProblemShown() const noexcept
+{
+    return m_impl->playProblem && m_impl->playProblem->isVisibleTo(m_impl->frame);
+}
 void WorldViewportPanel::OnInit() {}
 void WorldViewportPanel::OnShutdown() { m_impl->surface->Shutdown(); }
 void WorldViewportPanel::SetViewportMode(ViewportMode mode)

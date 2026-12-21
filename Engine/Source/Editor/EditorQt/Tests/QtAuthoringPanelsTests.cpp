@@ -264,6 +264,31 @@ TEST(QtAuthoringPanelsTests, InspectorEditsTransformInDegreesOneAxisAtATime)
     inspector.OnShutdown();
 }
 
+TEST(QtAuthoringPanelsTests, ThePlayProblemStripSaysWhyAndTriesAgain)
+{
+    (void)Application();
+    Fixture fixture;
+    SagaEditor::WorldViewportPanel viewport;
+    std::vector<std::string> ran;
+    viewport.SetCommandRunner([&ran](const std::string& id) { ran.push_back(id); });
+    viewport.SetDocumentWorkspace(&fixture.workspace);
+    viewport.OnInit();
+    auto* frame = viewport.DockWidget();
+    auto* strip = frame->findChild<QFrame*>(QStringLiteral("SagaPlayProblem"));
+    ASSERT_NE(strip, nullptr);
+    EXPECT_FALSE(viewport.PlayProblemShown()) << "nothing to say before a Play";
+    viewport.ShowPlayProblem("Mesh 'door.glb' is missing.", fixture.root / "no-such.log");
+    EXPECT_TRUE(viewport.PlayProblemShown());
+    EXPECT_EQ(frame->findChild<QLabel*>(QStringLiteral("SagaPlayProblemMessage"))->text(),
+              QStringLiteral("Mesh 'door.glb' is missing."));
+    EXPECT_FALSE(frame->findChild<QToolButton*>(QStringLiteral("SagaPlayProblemLog"))->isVisibleTo(frame))
+        << "no log on disk, no button for it";
+    frame->findChild<QToolButton*>(QStringLiteral("SagaPlayProblemTryAgain"))->click();
+    EXPECT_EQ(ran, (std::vector<std::string>{"saga.command.world.play"}));
+    EXPECT_FALSE(viewport.PlayProblemShown()) << "Try again clears it";
+    viewport.OnShutdown();
+}
+
 TEST(QtAuthoringPanelsTests, ViewportDistinguishesModifiedMissesDragsAndPlainClicks)
 {
     (void)Application();
@@ -2148,6 +2173,10 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
     auto* statusState = owner.findChild<QLabel*>(QStringLiteral("SagaStatusState"));
     ASSERT_NE(statusState, nullptr);
     EXPECT_EQ(statusState->text(), QStringLiteral("Ready"));
+    // Restart sits beside Play and shows only while the game runs.
+    auto* restart = owner.findChild<QToolButton*>(QStringLiteral("SagaRestartButton"));
+    ASSERT_NE(restart, nullptr);
+    EXPECT_FALSE(restart->isVisible());
     auto* objectsDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.hierarchy"));
     auto* kitDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.kit"));
     ASSERT_NE(objectsDock, nullptr);

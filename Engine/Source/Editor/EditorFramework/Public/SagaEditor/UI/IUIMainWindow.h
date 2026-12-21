@@ -80,6 +80,10 @@ public:
     virtual void SetStatusState(UIStatusState, const std::string& /*label*/) {}
     virtual void SetStatusContext(const std::string& /*context*/) {}
     virtual void SetStatusHint(const std::string& /*hint*/) {}
+    /// While the game runs: the keys that play it, each in a key box, and
+    /// what they do ("W A S D" "or arrow keys to move"). No keys hide it.
+    virtual void SetStatusControls(const std::vector<std::string>& /*keys*/,
+                                   const std::string& /*words*/) {}
 
     /// Synchronise every native action representing a command.
     virtual void SetCommandEnabled(const std::string&, bool) {}
