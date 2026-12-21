@@ -202,6 +202,24 @@ struct ColorGradingData
     float lookTableIntensity = 1.0f;
 };
 
+/// What a camera's lens and film add to the finished image, as Unreal's
+/// image effects do. Like bloom they need a tone mapper. The defaults
+/// change nothing.
+struct LensEffectsData
+{
+    /// Darkens the image towards its corners as a real lens does, by the
+    /// cosine-fourth law: 1 leaves a quarter of the light in the corners,
+    /// 0 none darker. 0 to 1.
+    float vignette = 0.0f;
+    /// Film grain, new each frame: 1 brightens or darkens each pixel by up
+    /// to a fifth of its light, and the image as a whole stays as bright.
+    /// 0 to 1.
+    float grain = 0.0f;
+    /// Chromatic aberration: towards the edges red spreads outwards and
+    /// blue inwards, 1 moving each 1 % of the way from the centre. 0 to 1.
+    float chromaticAberration = 0.0f;
+};
+
 /// Post settings. Any tone mapper other than None renders the scene into a
 /// floating-point target first, so values above 1 survive until tone mapping.
 struct PostProcessData
@@ -232,6 +250,7 @@ struct PostProcessData
     DepthOfFieldData depthOfField{};
     MotionBlurData motionBlur{};
     ColorGradingData colorGrading{};
+    LensEffectsData lens{};
 };
 
 /// The scene seen from one point, drawn into a cube and used for the

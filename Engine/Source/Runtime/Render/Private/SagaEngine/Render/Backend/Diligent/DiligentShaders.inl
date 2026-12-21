@@ -1034,6 +1034,8 @@ cbuffer SagaConstants2
     float4 g_Slope;
     float4 g_Offset;
     float4 g_Power;
+    float4 g_Lens;    // x vignette, y grain, z chromatic aberration, w width / height
+    float4 g_Grain;   // x this frame's grain seed
 };
 
 Texture2D    SagaTexture0;
@@ -1146,9 +1148,32 @@ float3 LookUp(float3 color)
     return lerp(color, graded, g_Grade.w);
 }
 
+// Where `uv` lies from the centre of the image, 1 at its corners.
+float FromCentre(float2 uv)
+{
+    float2 aspect = float2(g_Lens.w, 1.0);
+    return length((uv - 0.5) * aspect) / length(0.5 * aspect);
+}
+
+// A value in [0, 1) that looks random for each pixel and seed.
+float Hash(float2 pixel, float seed)
+{
+    float3 p = frac(float3(pixel.xyx + seed) * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+
 float4 main(in FullscreenOutput In) : SV_Target
 {
     float4 hdr = SagaTexture0.SampleLevel(SagaTexture0_sampler, In.UV, 0);
+    // Chromatic aberration: red is read nearer the centre, so it spreads
+    // outwards, and blue further out, so it draws inwards.
+    if (g_Lens.z > 0.0)
+    {
+        float2 offset = In.UV - 0.5;
+        hdr.r = SagaTexture0.SampleLevel(SagaTexture0_sampler, 0.5 + offset * (1.0 - g_Lens.z), 0).r;
+        hdr.b = SagaTexture0.SampleLevel(SagaTexture0_sampler, 0.5 + offset * (1.0 + g_Lens.z), 0).b;
+    }
     float3 light = max(hdr.rgb, 0.0);
     if (g_Bloom.x > 0.0)
     {
@@ -1158,6 +1183,12 @@ float4 main(in FullscreenOutput In) : SV_Target
     float exposure = g_Post.x;
     if (g_Post.w > 0.5)
         exposure *= exp2(-SagaTexture5.Load(int3(0, 0, 0)));
+    // The vignette falls off as the cosine of the angle to the fourth.
+    if (g_Lens.x > 0.0)
+    {
+        float r = FromCentre(In.UV);
+        exposure *= lerp(1.0, 1.0 / ((1.0 + r * r) * (1.0 + r * r)), g_Lens.x);
+    }
     float3 color = light * exposure;
     if (g_Grade.x > 0.5)
         color = Grade(color);
@@ -1167,6 +1198,13 @@ float4 main(in FullscreenOutput In) : SV_Target
         color = ToneMapAces(color);
     if (g_Grade.w > 0.0)
         color = LookUp(color);
+    // Grain: the sum of two hashes, -1 to 1 and 0 on average, scales the
+    // light of each pixel.
+    if (g_Lens.y > 0.0)
+    {
+        float noise = Hash(In.Pos.xy, g_Grain.x) + Hash(In.Pos.yx + 17.0, g_Grain.x) - 1.0;
+        color = saturate(color * (1.0 + 0.2 * g_Lens.y * noise));
+    }
     // SMAA's input is premultiplied, so edge pixels blend without fringes.
     if (g_Post.z > 0.5)
         color *= saturate(hdr.a);

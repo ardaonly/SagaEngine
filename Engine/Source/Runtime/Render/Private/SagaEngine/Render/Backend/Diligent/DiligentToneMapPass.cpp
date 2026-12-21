@@ -34,6 +34,9 @@ constexpr float kNeutralTemperature = 6500.0f;
 
 /// Auto exposure exposes the measured average as this luminance.
 constexpr float kMiddleGrey = 0.18f;
+/// How far from the centre, as a share of the way, chromatic aberration at
+/// its strongest moves red and blue apart.
+constexpr float kMostChromaticAberration = 0.01f;
 
 /// Mirrors cbuffer SagaConstants2 of the tone map shader.
 struct ToneMapConstants
@@ -45,6 +48,8 @@ struct ToneMapConstants
     GpuFloat4 slope{};
     GpuFloat4 offset{};
     GpuFloat4 power{};
+    GpuFloat4 lens{};  ///< x vignette, y grain, z chromatic aberration, w width / height
+    GpuFloat4 grain{}; ///< x this frame's grain seed
 };
 
 using Matrix3 = std::array<std::array<float, 3>, 3>;
@@ -489,6 +494,20 @@ namespace
     const bool graded = grading.enabled;
     const bool lookedUp = constants.grade.w > 0.0f;
     const auto extent = impl.graphics->GetSwapchainExtent();
+    const auto amount = [](float value) {
+        return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
+    };
+    constants.lens = {amount(post.lens.vignette),
+                      amount(post.lens.grain),
+                      kMostChromaticAberration * amount(post.lens.chromaticAberration),
+                      extent.height > 0u
+                          ? static_cast<float>(extent.width) / static_cast<float>(extent.height)
+                          : 1.0f};
+    // The grain moves on each frame, through 1024 patterns.
+    constants.grain = {
+        static_cast<float>(impl.runtime->Status().frameIndex % 1024u) * 7.31f, 0.0f, 0.0f, 0.0f};
+    const bool lensed = constants.lens.x > 0.0f || constants.lens.y > 0.0f ||
+                        constants.lens.z > 0.0f;
 
     auto& graph = impl.frameGraph;
     const auto scene = graph.ImportTexture("HdrSceneColor", impl.hdrTarget.color);
@@ -533,6 +552,7 @@ namespace
                       {
                           diagnostics.colorGradingApplied += graded ? 1u : 0u;
                           diagnostics.lookTableApplied += lookedUp ? 1u : 0u;
+                          diagnostics.lensEffectsApplied += lensed ? 1u : 0u;
                       }
                   });
     return true;

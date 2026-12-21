@@ -108,6 +108,8 @@ struct RenderFrameDiagnostics
     /// also read a look table.
     std::uint32_t colorGradingApplied = 0;
     std::uint32_t lookTableApplied = 0;
+    /// Tone map passes that added a vignette, grain or chromatic aberration.
+    std::uint32_t lensEffectsApplied = 0;
     std::uint32_t skyPassExecuted       = 0;
     std::uint32_t toneMapPassExecuted   = 0;
     /// SMAA passes that ran after tone mapping this frame.
