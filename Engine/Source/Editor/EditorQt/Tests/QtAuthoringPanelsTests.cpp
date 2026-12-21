@@ -35,6 +35,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
@@ -844,7 +845,7 @@ TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
     EXPECT_TRUE(widget->findChild<QToolButton*>("SagaInspectorSettingsTab")->isChecked());
     EXPECT_NE(widget->findChild<QToolButton*>("SagaInspectorBlocksTab"), nullptr);
     // Position, rotation and size wait under one line.
-    auto* fold = widget->findChild<QToolButton*>("SagaInspectorTransformToggle");
+    auto* fold = widget->findChild<QAbstractButton*>("SagaInspectorTransformToggle");
     auto* positionX = widget->findChild<QDoubleSpinBox*>("SagaInspectorPositionX");
     ASSERT_NE(fold, nullptr);
     ASSERT_NE(positionX, nullptr);
@@ -1998,7 +1999,7 @@ TEST(QtAuthoringPanelsTests, CodeBoxSelectsEachCanonicalSourceDocument)
     panel.OnShutdown();
 }
 
-TEST(QtAuthoringPanelsTests, UnchangedPackageRefreshKeepsTheLiveCard)
+TEST(QtAuthoringPanelsTests, UnchangedPackageRefreshKeepsTheLiveRow)
 {
     (void)Application();
     SagaEditor::PackageStateCatalog catalog;
@@ -2021,14 +2022,16 @@ TEST(QtAuthoringPanelsTests, UnchangedPackageRefreshKeepsTheLiveCard)
     panel.OnInit();
     auto* widget = panel.Widget();
     ASSERT_NE(widget, nullptr);
-    auto* card = widget->findChild<QWidget*>(QStringLiteral("PackageCard"));
-    ASSERT_NE(card, nullptr);
-    card->setAccessibleDescription(QStringLiteral("retained"));
+    // The modules are rows of one list beside their details.
+    auto* browser = widget->findChild<QListWidget*>(QStringLiteral("PackageBrowser"));
+    ASSERT_NE(browser, nullptr);
+    ASSERT_EQ(browser->count(), 1);
+    auto* row = browser->item(0);
+    row->setData(Qt::UserRole + 7, QStringLiteral("retained"));
     for (int i = 0; i < 10; ++i) panel.Refresh();
-    const auto cards = widget->findChildren<QWidget*>(QStringLiteral("PackageCard"));
-    ASSERT_EQ(cards.size(), 1);
-    EXPECT_EQ(cards.front(), card);
-    EXPECT_EQ(cards.front()->accessibleDescription(), QStringLiteral("retained"));
+    ASSERT_EQ(browser->count(), 1);
+    EXPECT_EQ(browser->item(0), row);
+    EXPECT_EQ(browser->item(0)->data(Qt::UserRole + 7).toString(), QStringLiteral("retained"));
     panel.OnShutdown();
 }
 
