@@ -1789,6 +1789,45 @@ TEST(RuntimeFrameLoopTests, HeadlessPublishesReadyBeforeTicksAndRecordsBothInter
     EXPECT_EQ(result.at("interactionActionCount"), 2U);
 }
 
+TEST(RuntimeFrameLoopTests, HeadlessExitEndsTheCurrentTickWithoutAStopFile)
+{
+    using namespace SagaRuntimeApp;
+    ScopedFiles files;
+    Play::ResolvedLocalLaunchEnvelope envelope;
+    envelope.startupReadyPath = files.Root() / "ready.json";
+    envelope.stopPath = files.Root() / "stop.json";
+    envelope.playSessionId = "headless-exit";
+    envelope.canonicalManifestHash = "sha256:" + std::string(64, 'a');
+    RuntimePlayArtifacts artifacts;
+    RuntimeWorld world(artifacts.scene);
+    RuntimeStateStore state;
+    RuntimeScriptInputPort input(RuntimeScriptInputPort::Policy{});
+    RuntimeUiBinding binding;
+    RuntimeControlPort control;
+    AcceptingNamedActionTarget target;
+    Play::ScriptActionBindingDispatcher actions(target);
+    Play::ScriptEventBindingDispatcher events(target);
+    RuntimeTriggerSession triggers(world, events);
+    RuntimePhysicsSession physics(world);
+    RuntimePlayEvidence proof(artifacts, world);
+    RuntimeNetOptions options;
+    options.role = RuntimeNetRole::Client;
+    RuntimeNetSession client(options, world.Script(), world.EntityCount(), state, {});
+    RuntimeGameplaySession gameplay(world, input, triggers, [&](double)
+    {
+        // A second tick fails immediately instead of hanging the test.
+        if (gameplay.TickCount() != 0) return false;
+        return control.RequestExit({}).Succeeded();
+    }, [] { return RuntimeGameplayOwnershipCounters{}; });
+    RuntimeFrameExecution run{envelope, artifacts, world, state, gameplay, physics,
+        actions, binding, proof, false, control, client, true};
+    const auto error = run.RunHeadless();
+    ASSERT_FALSE(error) << (error ? error->code : "");
+    EXPECT_EQ(gameplay.TickCount(), 1U);
+    EXPECT_TRUE(proof.gracefulStop);
+    EXPECT_FALSE(std::filesystem::exists(envelope.stopPath));
+}
+
 TEST(RuntimeFrameLoopTests, ReportsReadyPublicationFailure)
 {
     using namespace SagaRuntimeApp;

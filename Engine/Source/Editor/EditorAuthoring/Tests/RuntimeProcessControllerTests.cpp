@@ -1489,5 +1489,21 @@ TEST(RuntimeProcessControllerTests, ServerStopsWhenEveryPlayerWindowCloses)
     EXPECT_EQ(snapshot.playersJoined, 2U);
     EXPECT_GE(snapshot.networkPort, 27100);
     EXPECT_LE(snapshot.networkPort, 27999);
+
+    // Reuse the same controller, session directory and port. The first player
+    // exits before publishing a record and the second reports the wrong session.
+    const auto previous = snapshot.startupReadyPath.parent_path() / "startup-ready-v1.player-1.json";
+    ASSERT_TRUE(std::filesystem::is_regular_file(previous));
+    request.runtimeExecutable = RuntimeTestHelper("net-partial");
+    const auto stopped = root / "net-partial.server.stopped";
+    std::filesystem::remove(stopped);
+    ASSERT_TRUE(controller.Start(workspace, request));
+    const auto restarted = WaitForTerminal(controller);
+    controller.Shutdown();
+    EXPECT_TRUE(Terminal(restarted.state));
+    EXPECT_TRUE(std::filesystem::exists(stopped));
+    EXPECT_EQ(restarted.networkPort, snapshot.networkPort);
+    EXPECT_EQ(restarted.playersJoined, 0U);
+    EXPECT_FALSE(std::filesystem::exists(previous));
 }
 #endif

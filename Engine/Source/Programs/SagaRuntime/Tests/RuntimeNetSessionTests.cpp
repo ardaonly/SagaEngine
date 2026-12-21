@@ -755,6 +755,16 @@ TEST(RuntimeNetSession, LeavingPlayerHandsTheirCharacterBack)
     EXPECT_FALSE(events[0].joined);
     EXPECT_EQ(events[0].player.name, "Bora");
     EXPECT_EQ(arena.ada.net->Players().size(), 1U);
+
+    // The remaining player keeps receiving state and the server now moves
+    // the character that the departing player handed back.
+    ASSERT_TRUE(arena.server.store.SetInt32(arena.server.context, "score", 9).Succeeded());
+    (void)arena.server.script.SetPosition(Process::Handle(kBora), {2.0F, 0.0F, 0.0F});
+    arena.Run(40);
+    EXPECT_FALSE(arena.ada.net->Ended().has_value());
+    EXPECT_EQ(arena.ada.Score(), 9);
+    EXPECT_EQ(arena.ada.net->OwnerOf(Process::Handle(kBora)), 0U);
+    EXPECT_TRUE(Near(arena.ada.Position(kBora), {2.0F, 0.0F, 0.0F}));
 }
 
 TEST(RuntimeNetSession, ClosingServerEndsThePlayersGame)

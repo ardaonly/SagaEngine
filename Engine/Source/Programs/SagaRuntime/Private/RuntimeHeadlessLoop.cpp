@@ -42,6 +42,8 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunHeadless()
                 return RuntimePlayError{"Runtime.Script.UpdateFailed",
                     "Script OnUpdate failed.", "ScriptLifecycleFailure"};
             ++proof.frames;
+            // A script or a disconnected client can end Play without a Stop file.
+            if (controlPort.Requested()) break;
             if (SceneChangeWaiting()) return std::nullopt;
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
