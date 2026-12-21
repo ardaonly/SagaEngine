@@ -43,6 +43,7 @@
 #include <QDoubleSpinBox>
 #include <QGroupBox>
 #include <QToolButton>
+#include <QMenuBar>
 #include <QMenu>
 #include <QCheckBox>
 #include <QRadioButton>
@@ -1917,6 +1918,21 @@ TEST(QtAuthoringPanelsTests, WorkModeSwitcherAndCustomizeEditorFollowTheMode)
     ASSERT_NE(full, nullptr);
     EXPECT_TRUE(quick->isChecked());
     EXPECT_EQ(full->text(), QStringLiteral("Full Control"));
+    // One header row, as in the design: the menus move into it, Saved is a
+    // state, and the arrow beside Play holds the other ways to play.
+    EXPECT_FALSE(owner.menuBar()->isVisible()) << "the menus sit in the header row";
+    EXPECT_NE(owner.findChild<QMenuBar*>(QStringLiteral("SagaHeaderMenus")), nullptr);
+    EXPECT_NE(owner.findChild<QToolButton*>(QStringLiteral("SagaProjectButton")), nullptr);
+    auto* saveState = owner.findChild<QToolButton*>(QStringLiteral("SagaSaveState"));
+    ASSERT_NE(saveState, nullptr);
+    EXPECT_EQ(saveState->text(), QStringLiteral("Saved"));
+    auto* playOptions = owner.findChild<QToolButton*>(QStringLiteral("SagaPlayOptions"));
+    ASSERT_NE(playOptions, nullptr);
+    ASSERT_NE(playOptions->menu(), nullptr);
+    QStringList ways;
+    for (QAction* action : playOptions->menu()->actions())
+        ways << action->text();
+    EXPECT_TRUE(ways.contains(QStringLiteral("Server + 2 Players"))) << ways.join(", ").toStdString();
     auto* objectsDock = owner.findChild<QDockWidget*>(QStringLiteral("saga.panel.hierarchy"));
     ASSERT_NE(objectsDock, nullptr);
     auto* cards = objectsDock->findChild<QListWidget*>(QStringLiteral("SagaHierarchyCards"));

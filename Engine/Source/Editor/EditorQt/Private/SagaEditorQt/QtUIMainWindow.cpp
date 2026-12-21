@@ -18,6 +18,7 @@
 #include <QDockWidget>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QVBoxLayout>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QLabel>
@@ -29,6 +30,12 @@
 #include <QStatusBar>
 #include <QToolBar>
 #include <QTimer>
+#include <QKeySequence>
+#include <QPainter>
+#include <QPalette>
+#include <QStyle>
+#include <QPixmap>
+#include <QPolygonF>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QStackedWidget>
@@ -38,6 +45,7 @@
 #include <QScreen>
 #include <QObject>
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <unordered_map>
@@ -81,6 +89,74 @@ constexpr const char* kPrimaryToolbarCommand = "saga.command.world.play";
 constexpr const char* kCustomizeEditorCommand = "saga.command.editor.customize";
 
 constexpr int kToastMilliseconds = 4000;
+
+/// Commands that act on the whole project; the project button lists them.
+bool IsProjectCommand(const std::string& commandId)
+{
+    return commandId == "saga.command.file.new_project" ||
+           commandId == "saga.command.file.open_project" ||
+           commandId == "saga.command.file.close_project" ||
+           commandId == "saga.command.file.export_game";
+}
+
+/// The project's name from a window title such as "Saga — Blockout •". The
+/// dot marks unsaved changes, which the Saved button shows instead.
+QString ProjectNameFromTitle(QString title)
+{
+    const QString dash = QStringLiteral(" \u2014 ");
+    const int at = title.indexOf(dash);
+    if (at < 0)
+        return {};
+    title = title.mid(at + dash.size());
+    if (title.endsWith(QStringLiteral(" \u2022")))
+        title.chop(2);
+    return title.trimmed();
+}
+
+/// A small down chevron in the given color, for the arrow beside Play.
+QIcon ChevronIcon(const QColor& color)
+{
+    QIcon icon;
+    for (const qreal ratio : {1.0, 2.0})
+    {
+        QPixmap pixmap(QSize(10, 10) * ratio);
+        pixmap.setDevicePixelRatio(ratio);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QPen pen(color, 1.6);
+        pen.setCapStyle(Qt::SquareCap);
+        pen.setJoinStyle(Qt::MiterJoin);
+        painter.setPen(pen);
+        painter.drawPolyline(QPolygonF({QPointF(2, 3.5), QPointF(5, 6.5), QPointF(8, 3.5)}));
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
+
+/// Calls back whenever the theme changes, so drawn pictures follow it.
+class PaletteWatcher final : public QObject
+{
+public:
+    PaletteWatcher(QWidget* watched, std::function<void()> onChange)
+        : QObject(watched), onChange_(std::move(onChange))
+    {
+        watched->installEventFilter(this);
+        onChange_();
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::ApplicationPaletteChange ||
+            event->type() == QEvent::PaletteChange)
+            onChange_();
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    std::function<void()> onChange_;
+};
 
 Qt::DockWidgetArea WorkModeDockArea(const std::string& area)
 {
@@ -226,13 +302,73 @@ struct QtUIMainWindow::Impl
     QIcon playIcon;
     QIcon stopIcon;
     bool playActive = false;
+    /// The header's parts: the project button, the Saved state, the arrow
+    /// beside Play, and the point the mode tabs are inserted before.
+    QPointer<QToolButton> projectButton;
+    QPointer<QToolButton> saveButton;
+    QPointer<QToolButton> playOptionsButton;
+    QAction* headerRightMarker = nullptr;
+    bool saveDirty = false;
+    bool hidWindowMenuBar = false;
 
     void ShowPlayState()
     {
+        if (playOptionsButton)
+            playOptionsButton->setEnabled(!playActive);
         if (!playAction) return;
         playAction->setText(playActive ? QStringLiteral("Stop") : QStringLiteral("Play"));
         playAction->setIcon(playActive ? stopIcon : playIcon);
         playAction->setToolTip(playActive ? QStringLiteral("Stop the game") : QStringLiteral("Play the game"));
+    }
+
+    /// "Saved" while nothing waits to be saved; "Save" when something does.
+    void ShowSaveState()
+    {
+        if (!saveButton) return;
+        saveButton->setText(saveDirty ? QStringLiteral("Save") : QStringLiteral("Saved"));
+        saveButton->setToolTip(saveDirty ? QStringLiteral("Save your changes (Ctrl+S)")
+                                         : QStringLiteral("Every change is saved"));
+        saveButton->setProperty("dirty", saveDirty);
+        saveButton->style()->unpolish(saveButton);
+        saveButton->style()->polish(saveButton);
+    }
+
+    void ShowProjectName()
+    {
+        if (!projectButton) return;
+        const QString name = ProjectNameFromTitle(window->windowTitle());
+        projectButton->setText(name.isEmpty() ? QStringLiteral("Project") : name);
+    }
+
+    /// Ties a menu or toolbar action to its command, so the shell can enable,
+    /// check and run it by id.
+    void BindCommand(QAction* action, const std::string& commandId)
+    {
+        commandActions[commandId].push_back(action);
+        action->setData(QString::fromStdString(commandId));
+        QObject::connect(action, &QAction::triggered, action, [this, action]
+        {
+            if (onCommand)
+                onCommand(action->data().toString().toStdString());
+        });
+    }
+
+    void FillMenu(QMenu* menu, const std::vector<MenuItemDescriptor>& items)
+    {
+        for (const MenuItemDescriptor& item : items)
+        {
+            if (item.separator)
+            {
+                menu->addSeparator();
+                continue;
+            }
+            QAction* action = menu->addAction(QString::fromStdString(item.label));
+            // The shortcut is shown as authored; ShortcutManager binds it.
+            if (!item.shortcut.empty())
+                action->setShortcut(QKeySequence(QString::fromStdString(item.shortcut)));
+            if (!item.commandId.empty())
+                BindCommand(action, item.commandId);
+        }
     }
 
     void StartWorkflowStateTimer()
@@ -352,6 +488,9 @@ struct QtUIMainWindow::Impl
 
     ~Impl()
     {
+        // A window the editor borrowed gets its menu bar back.
+        if (!ownsWindow && hidWindowMenuBar && window->menuWidget())
+            window->menuWidget()->setVisible(true);
         delete toast;
         toast = nullptr;
         if (modeToolbar)
@@ -430,7 +569,7 @@ struct QtUIMainWindow::Impl
         container->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         auto* row = new QHBoxLayout(container);
         row->setContentsMargins(12, 0, 12, 0);
-        row->setSpacing(4);
+        row->setSpacing(headerRightMarker && host == mainToolbar ? 0 : 4);
         row->addStretch(1);
         auto* group = new QButtonGroup(container);
         group->setExclusive(true);
@@ -448,12 +587,16 @@ struct QtUIMainWindow::Impl
             button->setCheckable(true);
             button->setChecked(mode.id == activeWorkMode);
             button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            button->setIconSize(QSize(20, 20));
+            // In the header the modes are tabs, as in the design: the open
+            // one is underlined in Saga blue.
+            const bool tab = host == mainToolbar && headerRightMarker != nullptr;
+            const int iconSize = tab ? 16 : 20;
+            button->setIconSize(QSize(iconSize, iconSize));
             button->setCursor(Qt::PointingHandCursor);
-            SetButtonKind(button, "mode");
+            SetButtonKind(button, tab ? "modeTab" : "mode");
             BindThemedIcon(button, [button](const QIcon& icon) { button->setIcon(icon); },
                            WorkModeIcon(mode.iconRole), EditorIconSurface::Theme,
-                           EditorIconColor::Category, 20);
+                           EditorIconColor::Category, iconSize);
             group->addButton(button);
             row->addWidget(button);
             modeButtons.emplace_back(button);
@@ -468,10 +611,11 @@ struct QtUIMainWindow::Impl
         }
         row->addStretch(1);
 
-        QAction* before = nullptr;
-        for (QAction* action : host->actions())
-            if (action->data().toString() == QLatin1String(kCustomizeEditorCommand))
-                before = action;
+        QAction* before = host == mainToolbar ? headerRightMarker : nullptr;
+        if (!before)
+            for (QAction* action : host->actions())
+                if (action->data().toString() == QLatin1String(kCustomizeEditorCommand))
+                    before = action;
         QAction* inserted = before ? host->insertWidget(before, container)
                                    : host->addWidget(container);
         inserted->setProperty("sagaWorkModeSwitcher", true);
@@ -539,133 +683,262 @@ int QtUIMainWindow::GetHeight() const noexcept { return m_impl->window->height()
 
 void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
 {
-    m_impl->commandActions.clear();
-    QMenuBar* bar = m_impl->window->menuBar();
-    bar->setVisible(layout.showMenuBar);
-    bar->clear();
+    Impl& impl = *m_impl;
+    impl.commandActions.clear();
+    impl.headerRightMarker = nullptr;
+    impl.playAction = nullptr;
+    impl.RetireToolbar(impl.mainToolbar);
 
-    m_impl->window->statusBar()->setVisible(layout.showStatusBar);
+    // With toolbar commands the editor gets one header row, as in the design:
+    // the brand, the project, the menus, the mode tabs and the commands.
+    // Without them the menus keep the window's own menu bar.
+    const bool header = !layout.mainToolbarItems.empty();
+    QMenuBar* windowBar = impl.window->menuBar();
+    windowBar->clear();
+    windowBar->setVisible(layout.showMenuBar && !header);
+    impl.hidWindowMenuBar = header;
+    impl.window->statusBar()->setVisible(layout.showStatusBar);
 
+    if (!header)
+    {
+        for (const MenuDescriptor& menuDesc : layout.menus)
+            impl.FillMenu(windowBar->addMenu(QString::fromStdString(menuDesc.title)),
+                          menuDesc.items);
+        impl.RebuildWorkModeSwitcher();
+        return;
+    }
+
+    auto* bar = new QToolBar(QStringLiteral("Workspace"), impl.window);
+    impl.mainToolbar = bar;
+    bar->setObjectName(QStringLiteral("SagaEditorWorkspaceToolbar"));
+    bar->setMovable(false);
+    bar->setFloatable(false);
+    bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    bar->setIconSize(QSize(16, 16));
+    bar->setVisible(layout.showMainToolbar);
+
+    // ── Brand ────────────────────────────────────────────────────────────────
+    auto* brand = new QWidget(bar);
+    brand->setObjectName(QStringLiteral("SagaHeaderBrand"));
+    auto* brandRow = new QHBoxLayout(brand);
+    brandRow->setContentsMargins(6, 0, 10, 0);
+    brandRow->setSpacing(8);
+    auto* logo = new QLabel(brand);
+    logo->setObjectName(QStringLiteral("SagaHeaderLogo"));
+    logo->setFixedSize(22, 22);
+    new PaletteWatcher(logo, [logo] { logo->setPixmap(MakeSagaLogo(IsDarkTheme(), 22)); });
+    auto* name = new QLabel(QStringLiteral("Saga"), brand);
+    SetStyleRole(name, "brand");
+    brandRow->addWidget(logo);
+    brandRow->addWidget(name);
+    bar->addWidget(brand);
+    bar->addSeparator();
+
+    // ── Project ──────────────────────────────────────────────────────────────
+    const MenuDescriptor* playMenu = nullptr;
+    const MenuDescriptor* modeMenu = nullptr;
+    std::vector<MenuItemDescriptor> projectItems;
     for (const MenuDescriptor& menuDesc : layout.menus)
     {
-        QMenu* menu = bar->addMenu(QString::fromStdString(menuDesc.title));
-
-        for (const MenuItemDescriptor& item : menuDesc.items)
+        if (menuDesc.title == "Play") playMenu = &menuDesc;
+        if (menuDesc.title == "Mode") modeMenu = &menuDesc;
+        if (menuDesc.title == "File")
+            for (const MenuItemDescriptor& item : menuDesc.items)
+                if (IsProjectCommand(item.commandId))
+                    projectItems.push_back(item);
+    }
+    auto* project = new QToolButton(bar);
+    project->setObjectName(QStringLiteral("SagaProjectButton"));
+    project->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    SetButtonKind(project, "project");
+    if (!projectItems.empty())
+    {
+        auto* menu = new QMenu(project);
+        impl.FillMenu(menu, projectItems);
+        project->setMenu(menu);
+        project->setPopupMode(QToolButton::InstantPopup);
+        QToolButton* button = project;
+        new PaletteWatcher(project, [button]
         {
-            if (item.separator)
+            button->setIcon(ChevronIcon(button->palette().color(QPalette::WindowText)));
+        });
+        project->setLayoutDirection(Qt::RightToLeft); // the arrow after the name
+    }
+    impl.projectButton = project;
+    impl.ShowProjectName();
+    QObject::connect(impl.window, &QWidget::windowTitleChanged, project,
+                     [m = m_impl.get()] { m->ShowProjectName(); });
+    bar->addWidget(project);
+
+    // ── Menus ────────────────────────────────────────────────────────────────
+    // Play's choices sit under the arrow beside Play and the modes are tabs,
+    // so the Play and Mode menus leave the row; Mode's workspace commands
+    // move to the end of View.
+    if (layout.showMenuBar)
+    {
+        // A menu bar stretches to the row's height; a box keeps it centered.
+        auto* menuBox = new QWidget(bar);
+        auto* menuColumn = new QVBoxLayout(menuBox);
+        menuColumn->setContentsMargins(0, 0, 0, 0);
+        auto* menus = new QMenuBar(menuBox);
+        menuColumn->addWidget(menus, 0, Qt::AlignVCenter);
+        menus->setObjectName(QStringLiteral("SagaHeaderMenus"));
+        menus->setNativeMenuBar(false);
+        bool modePlaced = false;
+        for (const MenuDescriptor& menuDesc : layout.menus)
+        {
+            if (&menuDesc == playMenu || &menuDesc == modeMenu)
+                continue;
+            QMenu* menu = menus->addMenu(QString::fromStdString(menuDesc.title));
+            impl.FillMenu(menu, menuDesc.items);
+            if (menuDesc.title == "View" && modeMenu)
             {
                 menu->addSeparator();
-                continue;
-            }
-
-            QAction* action = menu->addAction(QString::fromStdString(item.label));
-
-            // Display the shortcut hint as authored; the actual binding
-            // lives in `ShortcutManager`. Empty hints are skipped so we
-            // don't show a lonely "Ctrl+" with no key letter.
-            if (!item.shortcut.empty())
-            {
-                action->setShortcut(
-                    QKeySequence(QString::fromStdString(item.shortcut)));
-            }
-
-            // The descriptor carries the command id, not a handler. We
-            // stash the id on the action and let a higher layer
-            // (EditorShell) connect the dispatcher to QAction::triggered.
-            // This keeps the IUIMainWindow surface decoupled from the
-            // command-dispatch service.
-            if (!item.commandId.empty())
-            {
-                m_impl->commandActions[item.commandId].push_back(action);
-                action->setData(QString::fromStdString(item.commandId));
-                QObject::connect(action, &QAction::triggered,
-                    [this, action]()
-                    {
-                        if (!m_impl->onCommand)
-                            return;
-                        m_impl->onCommand(action->data().toString().toStdString());
-                    });
+                impl.FillMenu(menu->addMenu(QStringLiteral("Mode")), modeMenu->items);
+                modePlaced = true;
             }
         }
+        if (modeMenu && !modePlaced)
+            impl.FillMenu(menus->addMenu(QString::fromStdString(modeMenu->title)),
+                          modeMenu->items);
+        bar->addWidget(menuBox);
     }
 
-    m_impl->RetireToolbar(m_impl->mainToolbar);
+    // The mode tabs go between the menus and the commands.
+    auto* marker = new QWidget(bar);
+    marker->setFixedWidth(0);
+    impl.headerRightMarker = bar->addWidget(marker);
 
-    if (!layout.mainToolbarItems.empty())
+    // ── Commands, in the design's order ──────────────────────────────────────
+    std::vector<MenuItemDescriptor> others;
+    const MenuItemDescriptor* play = nullptr;
+    const MenuItemDescriptor* save = nullptr;
+    const MenuItemDescriptor* undo = nullptr;
+    const MenuItemDescriptor* redo = nullptr;
+    const MenuItemDescriptor* customize = nullptr;
+    const MenuItemDescriptor* twoD = nullptr;
+    for (const MenuItemDescriptor& item : layout.mainToolbarItems)
     {
-        m_impl->mainToolbar = new QToolBar(QStringLiteral("Workspace"), m_impl->window);
-        m_impl->mainToolbar->setObjectName(QStringLiteral("SagaEditorWorkspaceToolbar"));
-        m_impl->mainToolbar->setMovable(false);
-        m_impl->mainToolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        m_impl->mainToolbar->setIconSize(QSize(16, 16));
-        m_impl->mainToolbar->setVisible(layout.showMainToolbar);
-
-        for (const MenuItemDescriptor& item : layout.mainToolbarItems)
-        {
-            if (item.separator)
-            {
-                m_impl->mainToolbar->addSeparator();
-                continue;
-            }
-
-            QAction* action =
-                m_impl->mainToolbar->addAction(QString::fromStdString(item.label));
-            if (!item.commandId.empty())
-            {
-                m_impl->commandActions[item.commandId].push_back(action);
-                action->setData(QString::fromStdString(item.commandId));
-                QObject::connect(action, &QAction::triggered,
-                    [this, action]()
-                    {
-                        if (!m_impl->onCommand)
-                            return;
-                        m_impl->onCommand(action->data().toString().toStdString());
-                    });
-            }
-
-            // Toolbar buttons are ghost buttons (the stylesheet's default for
-            // QToolButton); Play alone is primary, with its icon in the
-            // primary button's text color.
-            const bool primary = item.commandId == kPrimaryToolbarCommand;
-            if (primary)
-            {
-                if (auto* button = qobject_cast<QToolButton*>(
-                        m_impl->mainToolbar->widgetForAction(action)))
-                    SetButtonKind(button, "primary");
-                m_impl->playAction = action;
-                QObject::connect(action, &QObject::destroyed, m_impl->window,
-                    [impl = m_impl.get(), action] { if (impl->playAction == action) impl->playAction = nullptr; });
-                Impl* impl = m_impl.get();
-                BindThemedIcon(m_impl->mainToolbar,
-                    [impl](const QIcon& drawn) { impl->playIcon = drawn; impl->ShowPlayState(); },
-                    EditorIcon::Play, EditorIconSurface::Inverse, EditorIconColor::Mono);
-                BindThemedIcon(m_impl->mainToolbar,
-                    [impl](const QIcon& drawn) { impl->stopIcon = drawn; impl->ShowPlayState(); },
-                    EditorIcon::Stop, EditorIconSurface::Inverse, EditorIconColor::Mono);
-                continue;
-            }
-            if (const std::optional<ToolbarIcon> icon = ToolbarIconFor(item.commandId))
-            {
-                BindThemedIcon(m_impl->mainToolbar,
-                               [action](const QIcon& drawn) { action->setIcon(drawn); },
-                               icon->icon,
-                               primary ? EditorIconSurface::Inverse : EditorIconSurface::Theme,
-                               icon->color);
-                // Play keeps its label; the other commands show their icon
-                // and name it in the tooltip, so the mode switcher has room.
-                if (!primary)
-                {
-                    action->setToolTip(QString::fromStdString(item.label));
-                    if (auto* button = qobject_cast<QToolButton*>(
-                            m_impl->mainToolbar->widgetForAction(action)))
-                        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-                }
-            }
-        }
-
-        m_impl->window->addToolBar(Qt::TopToolBarArea, m_impl->mainToolbar);
+        if (item.separator) continue;
+        if (item.commandId == kPrimaryToolbarCommand) play = &item;
+        else if (item.commandId == "saga.command.file.save") save = &item;
+        else if (item.commandId == "saga.command.edit.undo") undo = &item;
+        else if (item.commandId == "saga.command.edit.redo") redo = &item;
+        else if (item.commandId == kCustomizeEditorCommand) customize = &item;
+        else if (item.commandId == "saga.command.scene.two_dimensional") twoD = &item;
+        // Play turns into Stop while the game runs, so Stop needs no button.
+        else if (item.commandId == "saga.command.world.stop" &&
+                 std::any_of(layout.mainToolbarItems.begin(), layout.mainToolbarItems.end(),
+                     [](const MenuItemDescriptor& other)
+                     { return other.commandId == kPrimaryToolbarCommand; }))
+            continue;
+        else others.push_back(item);
     }
-    m_impl->RebuildWorkModeSwitcher();
+
+    const auto addIconCommand = [&impl, bar](const MenuItemDescriptor& item)
+    {
+        QAction* action = bar->addAction(QString::fromStdString(item.label));
+        if (!item.commandId.empty())
+            impl.BindCommand(action, item.commandId);
+        if (const std::optional<ToolbarIcon> icon = ToolbarIconFor(item.commandId))
+        {
+            BindThemedIcon(bar, [action](const QIcon& drawn) { action->setIcon(drawn); },
+                           icon->icon, EditorIconSurface::Theme, icon->color);
+            // The icon says it; the tooltip names it.
+            action->setToolTip(QString::fromStdString(item.label));
+            if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(action)))
+                button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        }
+        return action;
+    };
+
+    if (save)
+    {
+        // Saved is a state first: it reads "Saved", and turns into a Save
+        // button only while something waits to be saved.
+        QAction* saveAction = new QAction(QString::fromStdString(save->label), bar);
+        impl.BindCommand(saveAction, save->commandId);
+        auto* button = new QToolButton(bar);
+        button->setObjectName(QStringLiteral("SagaSaveState"));
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        SetButtonKind(button, "saveState");
+        BindThemedIcon(button, [button](const QIcon& drawn) { button->setIcon(drawn); },
+                       EditorIcon::Save, EditorIconSurface::Theme, EditorIconColor::Mono);
+        QObject::connect(button, &QToolButton::clicked, button, [m = m_impl.get(), saveAction]
+        {
+            if (m->saveDirty)
+                saveAction->trigger();
+        });
+        impl.saveButton = button;
+        impl.ShowSaveState();
+        bar->addWidget(button);
+        if (undo || redo)
+            bar->addSeparator();
+    }
+    if (undo) addIconCommand(*undo);
+    if (redo) addIconCommand(*redo);
+    for (const MenuItemDescriptor& item : others) addIconCommand(item);
+    if (twoD)
+    {
+        QAction* action = bar->addAction(QString::fromStdString(twoD->label));
+        impl.BindCommand(action, twoD->commandId);
+    }
+
+    if (play)
+    {
+        QAction* action = bar->addAction(QString::fromStdString(play->label));
+        impl.BindCommand(action, play->commandId);
+        if (auto* button = qobject_cast<QToolButton*>(bar->widgetForAction(action)))
+        {
+            button->setObjectName(QStringLiteral("SagaPlayButton"));
+            SetButtonKind(button, "primary");
+        }
+        impl.playAction = action;
+        QObject::connect(action, &QObject::destroyed, impl.window,
+            [m = m_impl.get(), action] { if (m->playAction == action) m->playAction = nullptr; });
+        Impl* owner = m_impl.get();
+        BindThemedIcon(bar,
+            [owner](const QIcon& drawn) { owner->playIcon = drawn; owner->ShowPlayState(); },
+            EditorIcon::Play, EditorIconSurface::Inverse, EditorIconColor::Mono);
+        BindThemedIcon(bar,
+            [owner](const QIcon& drawn) { owner->stopIcon = drawn; owner->ShowPlayState(); },
+            EditorIcon::Stop, EditorIconSurface::Inverse, EditorIconColor::Mono);
+
+        // The arrow beside Play holds the other ways to play.
+        std::vector<MenuItemDescriptor> choices;
+        if (playMenu)
+            for (const MenuItemDescriptor& item : playMenu->items)
+                if (item.commandId != kPrimaryToolbarCommand &&
+                    !(item.separator && (choices.empty() || choices.back().separator)))
+                    choices.push_back(item);
+        while (!choices.empty() && choices.back().separator)
+            choices.pop_back();
+        if (!choices.empty())
+        {
+            auto* options = new QToolButton(bar);
+            options->setObjectName(QStringLiteral("SagaPlayOptions"));
+            options->setToolTip(QStringLiteral("Other ways to play"));
+            options->setPopupMode(QToolButton::InstantPopup);
+            SetButtonKind(options, "primaryArrow");
+            auto* menu = new QMenu(options);
+            impl.FillMenu(menu, choices);
+            options->setMenu(menu);
+            new PaletteWatcher(options, [options]
+            {
+                const QColor arrow = IsDarkTheme() ? QColor(QStringLiteral("#111111"))
+                                                   : QColor(QStringLiteral("#FFFFFF"));
+                options->setIcon(ChevronIcon(arrow));
+            });
+            impl.playOptionsButton = options;
+            bar->addWidget(options);
+        }
+    }
+    if (customize)
+        addIconCommand(*customize);
+
+    impl.window->addToolBar(Qt::TopToolBarArea, bar);
+    impl.ShowPlayState();
+    impl.RebuildWorkModeSwitcher();
 }
 
 void QtUIMainWindow::SetStatusMessage(const std::string& message)
@@ -714,6 +987,11 @@ void QtUIMainWindow::SetCommandEnabled(const std::string& commandId, bool enable
         return;
     for (QAction* action : it->second)
         action->setEnabled(enabled);
+    if (commandId == "saga.command.file.save")
+    {
+        m_impl->saveDirty = enabled;
+        m_impl->ShowSaveState();
+    }
 }
 
 void QtUIMainWindow::SetCommandChecked(const std::string& commandId, bool checked)

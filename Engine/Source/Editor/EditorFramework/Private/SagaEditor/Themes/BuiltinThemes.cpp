@@ -153,6 +153,25 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QStatusBar { background: {surface}; color: {muted}; border-top: 1px solid {line}; font-size: 12px; }
 QStatusBar::item { border: 0; }
 
+QToolBar#SagaEditorWorkspaceToolbar { padding: 0 8px 0 4px; spacing: 0px; min-height: 48px; }
+QToolBar#SagaEditorWorkspaceToolbar::separator { margin: 14px 6px; }
+QLabel[role="brand"] { font-size: 17px; font-weight: 700; }
+QToolButton[kind="project"] { color: {text}; font-weight: 600; padding: 4px 8px; }
+QToolButton[kind="project"]::menu-indicator { image: none; width: 0; }
+QMenuBar#SagaHeaderMenus { background: transparent; border: 0; }
+QMenuBar#SagaHeaderMenus::item { padding: 6px 10px; color: {text}; }
+QToolButton[kind="modeTab"] { color: {muted}; border: 0; border-bottom: 2px solid transparent;
+    padding: 0 16px; min-height: 44px; font-weight: 500; }
+QToolButton[kind="modeTab"]:hover { color: {text}; background: {background}; }
+QToolButton[kind="modeTab"]:checked { color: {text}; background: {accentSoft}; border-bottom-color: {accent}; font-weight: 600; }
+QToolButton[kind="saveState"] { color: {text}; border: 0; padding: 4px 8px; }
+QToolButton[kind="saveState"][dirty="true"] { font-weight: 600; }
+QToolButton[kind="saveState"][dirty="true"]:hover { border: 1px solid {line}; padding: 3px 7px; }
+QToolButton#SagaPlayButton { padding: 6px 18px 6px 14px; margin-left: 8px; margin-right: 0; }
+QToolButton[kind="primaryArrow"] { background: {text}; border: 0; border-left: 1px solid {muted}; padding: 6px 8px; margin-right: 6px; }
+QToolButton[kind="primaryArrow"]:hover { background: {muted}; }
+QToolButton[kind="primaryArrow"]:disabled { background: {line}; }
+QToolButton[kind="primaryArrow"]::menu-indicator { image: none; width: 0; }
 QToolButton[kind="mode"] { color: {text}; border: 1px solid {line}; padding: 5px 12px; font-weight: 500; }
 QToolButton[kind="mode"]:hover { border-color: {lineStrong}; }
 QToolButton[kind="mode"]:checked { background: {accentSoft}; border-color: {accent}; font-weight: 600; }
