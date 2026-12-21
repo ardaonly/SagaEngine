@@ -247,6 +247,8 @@ struct CodeBoxPanel::Impl
     std::unique_ptr<BehaviorBlocksController> blocksController;
     QFutureWatcher<BehaviorBlocksProjection>* blocksWatcher = nullptr;
     bool blocksRefreshPending = false;
+    bool waitingForBlockPackages = false;
+    std::string blocksRequestIdentity;
     EditorDocumentWorkspace* workspace = nullptr;
     UndoRedoStack* journal = nullptr;
     CommandDispatcher* dispatcher = nullptr;
@@ -405,6 +407,7 @@ struct CodeBoxPanel::Impl
         blockCanvas->SetOperationHandler([this](const BehaviorBlockOperation& operation) -> std::string
         {
             if (!blocksController || !document) return "Open a C# behavior first.";
+            if (waitingForBlockPackages) return "Refresh packages before editing blocks.";
             QApplication::setOverrideCursor(Qt::WaitCursor);
             auto failure = blocksController->Apply(*document, operation);
             QApplication::restoreOverrideCursor();
@@ -598,7 +601,10 @@ struct CodeBoxPanel::Impl
         QObject::connect(blocksWatcher, &QFutureWatcher<BehaviorBlocksProjection>::finished, widget, [this]
         {
             auto result = blocksWatcher->result();
-            const bool current = document && result.documentId == document->Snapshot().documentId &&
+            if (waitingForBlockPackages) return;
+            const bool current = document && languageSession &&
+                blocksRequestIdentity == languageSession->Snapshot().projectSnapshotIdentity &&
+                result.documentId == document->Snapshot().documentId &&
                 result.documentVersion == document->Snapshot().inMemoryRevision &&
                 (!result.Succeeded() || result.sourceHash == HashDocumentBytes(document->Text()));
             if (current)
@@ -800,8 +806,36 @@ struct CodeBoxPanel::Impl
             blocksController = std::make_unique<BehaviorBlocksController>(*languageSession, *journal);
     }
 
+    void RefreshBlockPackages(const ScriptProjectionSnapshot& snapshot)
+    {
+        if (!document || !languageSession) return;
+        if (snapshot.state == ScriptProjectionState::PackageGenerationChanged)
+        {
+            waitingForBlockPackages = true;
+            blocksRefreshPending = false;
+            blockCanvas->Present({.diagnostic = "Updating blocks. If this fails, retry in Packages."});
+            return;
+        }
+        // Package refresh starts saved-source analysis after publishing the
+        // generation. Its revision belongs to the workspace, not this buffer.
+        if (snapshot.state != ScriptProjectionState::Analyzing ||
+            snapshot.identity.packageGenerationId.empty()) return;
+        languageSession->Refresh();
+        const auto& active = languageSession->Snapshot();
+        waitingForBlockPackages =
+            active.packageGenerationId != snapshot.identity.packageGenerationId ||
+            active.packageGeneration != snapshot.identity.packageGenerationHash;
+        if (waitingForBlockPackages)
+        {
+            blockCanvas->Present({.diagnostic = "Refresh packages to load the current blocks."});
+            return;
+        }
+        StartBlocksProjection();
+    }
+
     void StartBlocksProjection()
     {
+        if (waitingForBlockPackages) return;
         if (!blocksController || !document || blocksWatcher->isRunning() ||
             languageSession->State() != LanguageServiceState::Ready)
         {
@@ -809,6 +843,7 @@ struct CodeBoxPanel::Impl
             return;
         }
         blocksRefreshPending = false;
+        blocksRequestIdentity = languageSession->Snapshot().projectSnapshotIdentity;
         auto* controller = blocksController.get();
         auto source = document->Snapshot();
         auto sourceText = document->Text();
@@ -828,6 +863,7 @@ struct CodeBoxPanel::Impl
         synchronizing = true;
         if (!document)
         {
+            waitingForBlockPackages = false;
             identity->setText("No C# source open"); SetState(QString()); editor->clear(); editor->setEnabled(false);
             highlighter->ClearSemantic();
             recover->setVisible(false); discardRecovery->setVisible(false);
@@ -1184,12 +1220,13 @@ struct CodeBoxPanel::Impl
         if (!projectionSession) return;
         QPointer<ReadOnlyBlocksWidget> target = blocks;
         projectionSubscription = projectionSession->Subscribe(
-            [this, target](const ScriptProjectionSnapshot& snapshot)
+            [this, target, session](const ScriptProjectionSnapshot& snapshot)
             {
                 if (!target) return;
-                QMetaObject::invokeMethod(target, [this, target, snapshot]
+                QMetaObject::invokeMethod(target, [this, target, session, snapshot]
                 {
-                    if (!target) return;
+                    if (!target || session != projectionSession) return;
+                    RefreshBlockPackages(snapshot);
                     if (document && snapshot.identity.documentRevision != 0 &&
                         snapshot.identity.documentRevision !=
                             document->Snapshot().inMemoryRevision)

@@ -140,26 +140,55 @@ internal static class PackageGenerationPublisher
     private static byte[] BuildApiOwnershipCatalog(VerifiedPackageGraph graph)
     {
         var entries = new List<object>();
-        foreach (var package in graph.Lock.Packages
-                     .OrderBy(item => item.PackageId, StringComparer.Ordinal))
+        // The foundation assembly also contains optional APIs. Removing the
+        // last module must leave their symbols disabled, not unowned.
+        var selected = graph.Lock.Packages
+            .Where(package => package.Trust == "TrustedEngineDistribution")
+            .ToDictionary(package => package.PackageId, StringComparer.Ordinal);
+        var bridge = graph.Lock.Packages.SelectMany(package => package.Artifacts)
+            .Single(artifact => artifact.Kind == "managedReference");
+        var packages = Path.Combine(graph.DistributionRoot, "Packages");
+        var ids = Directory.EnumerateDirectories(packages)
+            .Select(directory => Path.GetFileName(directory))
+            .Union(selected.Keys, StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal);
+        foreach (var id in ids)
         {
-            var manifestPath = Path.Combine(graph.DistributionRoot, "Packages",
-                package.PackageId, package.Version, "package.json");
+            selected.TryGetValue(id, out var package);
+            var version = graph.Lock.EngineVersion;
+            var manifestPath = Path.Combine(packages, id, version, "package.json");
+            if (package is null && !File.Exists(manifestPath)) continue;
             var manifest = JsonSerializer.Deserialize<BuiltinPackageManifest>(
                 File.ReadAllBytes(manifestPath), CanonicalJson.SerializerOptions)
                 ?? throw new PackageResolutionException(
                     "Package.Ownership.ManifestInvalid", manifestPath,
                     "Package manifest could not be loaded for API ownership.");
+            if (manifest.SchemaVersion != 1 || manifest.PackageId != id ||
+                manifest.Version != version || manifest.Trust != "TrustedEngineDistribution")
+                throw new PackageResolutionException("Package.Ownership.ManifestInvalid",
+                    manifestPath, "Built-in package identity or trust does not match the distribution.");
             foreach (var artifact in manifest.Artifacts
                          .Where(item => item.Kind == "apiSurface")
                          .OrderBy(item => item.ArtifactId, StringComparer.Ordinal))
             {
+                if (!ProjectLoader.IsProjectRelative(artifact.Path) ||
+                    !artifact.Path.StartsWith($"Packages/{id}/{version}/", StringComparison.Ordinal))
+                    throw new PackageResolutionException("Package.Ownership.PathInvalid",
+                        manifestPath, "API surface must be inside its built-in package.");
                 var descriptorPath = Path.Combine(graph.DistributionRoot, artifact.Path);
                 using var descriptor = JsonDocument.Parse(File.ReadAllBytes(descriptorPath));
                 var root = descriptor.RootElement;
+                // An unselected package can only restrict symbols already
+                // supplied by this bridge. It never contributes a reference.
+                if (package is null &&
+                    (root.GetProperty("runtimeReadiness").GetString() != "RuntimeBacked" ||
+                     root.GetProperty("runtimeImplementation").GetProperty(
+                         "managedReferenceArtifactId").GetString() != bridge.ArtifactId))
+                    continue;
                 var module = root.GetProperty("module").GetString() ?? "";
                 var surface = root.GetProperty("surfaceId").GetString() ?? "";
-                var enabled = package.Modules.Contains(module, StringComparer.Ordinal);
+                var enabled = package is not null &&
+                    package.Modules.Contains(module, StringComparer.Ordinal);
                 foreach (var api in root.GetProperty("apis").EnumerateArray())
                 {
                     var documentationId = api.TryGetProperty("documentationId",
@@ -172,8 +201,7 @@ internal static class PackageGenerationPublisher
                     {
                         documentationId,
                         apiId = api.GetProperty("apiId").GetString() ?? "",
-                        surface, module, packageId = package.PackageId,
-                        packageVersion = package.Version,
+                        surface, module, packageId = id, packageVersion = version,
                         capability = api.GetProperty("capability").GetString() ?? "",
                         projection = api.GetProperty("blockProjection").GetString() ?? "",
                         enabled,

@@ -67,7 +67,40 @@ def _run(messages: list[dict[str, object]]) -> tuple[list[dict[str, object]], st
     return [json.loads(line) for line in stdout.splitlines()], stderr, process.returncode
 
 
-def _package_snapshot(root: Path) -> tuple[dict[str, object], Path]:
+def _run_in_order(messages: list[dict[str, object]]) -> dict[int, dict[str, object]]:
+    """Wait for each reply. Reconfiguration cancels outstanding projection requests."""
+    env = os.environ.copy()
+    env.setdefault("DOTNET_CLI_HOME",
+                   os.path.join(tempfile.gettempdir(), "sagascript-language-service-home"))
+    env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+    ensure_cli_built(env)
+    process = subprocess.Popen(
+        ["dotnet", str(CLI_ASSEMBLY), "language-service", "--stdio"],
+        cwd=REPO_ROOT, env=env, text=True, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert process.stdin is not None and process.stdout is not None
+    by_id: dict[int, dict[str, object]] = {}
+    for message in messages:
+        process.stdin.write(json.dumps(message, ensure_ascii=True) + "\n")
+        process.stdin.flush()
+        while True:
+            line = process.stdout.readline()
+            assert line, "Language service closed before responding."
+            response = json.loads(line)
+            if (response["messageType"] != "notification" and
+                    response["requestId"] == message["requestId"]):
+                by_id[int(response["requestId"])] = response
+                break
+    process.stdin.close()
+    code = process.wait(timeout=20)
+    stderr = process.stderr.read() if process.stderr is not None else ""
+    assert code == 0, stderr
+    return by_id
+
+
+def _package_snapshot(
+    root: Path, *, extra_modules: dict[str, list[str]] | None = None,
+) -> tuple[dict[str, object], Path]:
     env = os.environ.copy()
     env.setdefault("DOTNET_CLI_HOME", os.path.join(tempfile.gettempdir(), "sagascript-language-service-home"))
     env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
@@ -79,6 +112,15 @@ def _package_snapshot(root: Path) -> tuple[dict[str, object], Path]:
         project_root,
         ignore=shutil.ignore_patterns("Build", ".saga"),
     )
+    project = project_root / "ArenaRush.sagaproj"
+    if extra_modules:
+        intent = json.loads(project.read_text(encoding="utf-8"))
+        version = intent["dependencies"][0]["version"]
+        for package, modules in extra_modules.items():
+            intent["dependencies"].append({
+                "packageId": package, "modules": modules, "version": version,
+            })
+        project.write_text(json.dumps(intent, indent=2) + "\n", encoding="utf-8")
     packages = project_root / "Build/Packages"
     report = project_root / "Build/TestSetup/package-generation.json"
     report.parent.mkdir(parents=True)
@@ -86,9 +128,9 @@ def _package_snapshot(root: Path) -> tuple[dict[str, object], Path]:
         [
             "dotnet",
             str(PACKAGER_ASSEMBLY),
-            "generation-refresh",
+            "resolve" if extra_modules else "generation-refresh",
             "--project",
-            str(project_root / "ArenaRush.sagaproj"),
+            str(project),
             "--engine-root",
             str(REPO_ROOT),
             "--lock",
@@ -772,32 +814,7 @@ def test_reconfiguration_commits_b_and_rolls_back_invalid_candidate() -> None:
             _request(8, "shutdown", root,
                      projectSnapshotIdentity="snapshot-2"),
         ]
-        env = os.environ.copy()
-        env.setdefault("DOTNET_CLI_HOME",
-                       os.path.join(tempfile.gettempdir(), "sagascript-language-service-home"))
-        env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
-        ensure_cli_built(env)
-        process = subprocess.Popen(
-            ["dotnet", str(CLI_ASSEMBLY), "language-service", "--stdio"],
-            cwd=REPO_ROOT, env=env, text=True, stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        assert process.stdin is not None and process.stdout is not None
-        by_id: dict[int, dict[str, object]] = {}
-        for message in messages:
-            process.stdin.write(json.dumps(message, ensure_ascii=True) + "\n")
-            process.stdin.flush()
-            while True:
-                line = process.stdout.readline()
-                assert line, "Language service closed before responding."
-                response = json.loads(line)
-                if (response["messageType"] != "notification" and
-                        response["requestId"] == message["requestId"]):
-                    by_id[int(response["requestId"])] = response
-                    break
-        process.stdin.close()
-        code = process.wait(timeout=20)
-        stderr = process.stderr.read() if process.stderr is not None else ""
-        assert code == 0, stderr
+        by_id = _run_in_order(messages)
         assert by_id[4]["messageType"] == "response", by_id[4]
         assert by_id[4]["projectSnapshotIdentity"] == "snapshot-1"
         assert by_id[4]["payload"]["acceptedProjectSnapshotIdentity"] == \

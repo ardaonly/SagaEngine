@@ -1492,6 +1492,9 @@ void BehaviorBlocksCanvas::BuildChips()
     bool physics = false;
     for (const auto& entry : projection_.palette)
         if (CategoryOf(entry.category) == kPhysics) { physics = true; break; }
+    // Removing the last physics module also removes the only way to clear this filter.
+    if (!physics && projection_.Succeeded() && paletteCategory_ == kCategoryIds[kPhysics])
+        paletteCategory_.clear();
     for (int category = 0; category < kCode; ++category)
     {
         if (category == kPhysics && !physics) continue;

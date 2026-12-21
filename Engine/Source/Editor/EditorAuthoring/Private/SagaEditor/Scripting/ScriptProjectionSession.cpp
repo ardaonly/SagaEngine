@@ -91,7 +91,9 @@ void ScriptProjectionSession::ProjectClosed()
 void ScriptProjectionSession::PackageGenerationChanged(std::string generationId,
     std::string generationHash)
 {
-    if (snapshot_.identity.packageGenerationId == generationId &&
+    // Empty identities invalidate the current generation before a refresh,
+    // even when the first generation has not been published yet.
+    if (!generationId.empty() && snapshot_.identity.packageGenerationId == generationId &&
         snapshot_.identity.packageGenerationHash == generationHash) return;
     snapshot_.state = ScriptProjectionState::PackageGenerationChanged;
     snapshot_.projection.reset();

@@ -42,6 +42,16 @@ TEST(ScriptProjectionSessionTests, PublishesOnlyExactAnalyzingIdentity)
     EXPECT_EQ(session.Snapshot().state, SagaEditor::ScriptProjectionState::Current);
 }
 
+TEST(ScriptProjectionSessionTests, RefreshInvalidatesAnUnsavedProjectionWithoutAGeneration)
+{
+    SagaEditor::ScriptProjectionSession session;
+    session.Dirty(12, "sha256:source");
+    ASSERT_TRUE(session.PublishUnsaved(12, "sha256:source", Projection("12")));
+    session.PackageGenerationChanged({}, {});
+    EXPECT_EQ(session.Snapshot().state, SagaEditor::ScriptProjectionState::PackageGenerationChanged);
+    EXPECT_EQ(session.Snapshot().projection, nullptr);
+}
+
 TEST(ScriptProjectionSessionTests, DirtyCloseCancelAndPackageReplacementInvalidatePublication)
 {
     SagaEditor::ScriptProjectionSession session;

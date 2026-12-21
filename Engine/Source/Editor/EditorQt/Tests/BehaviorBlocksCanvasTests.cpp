@@ -383,6 +383,39 @@ TEST(BehaviorBlocksCanvasTests, WorkModeDepthAndCodePlacementShapeTheCanvas)
     EXPECT_EQ(Find<QToolButton>(canvas, QStringLiteral("SagaBlocksMoreControl")), nullptr);
 }
 
+TEST(BehaviorBlocksCanvasTests, RemovingPhysicsClearsOnlyTheMissingCategory)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetSource(QStringLiteral("Door.cs"), QString::fromLatin1(kSource));
+    const auto original = SagaEditor::ParseBehaviorBlocksProjection(kProjection);
+    auto enabled = original;
+    SagaEditor::BehaviorBlockTemplate jump;
+    jump.templateId = "physics.jump";
+    jump.category = "Physics";
+    jump.label = "jump";
+    jump.code = "Physics.Jump(2);";
+    jump.words = {{"w", "jump", -1}};
+    enabled.palette.push_back(jump);
+    canvas.Present(enabled);
+    auto* physics = Find<QToolButton>(canvas, QStringLiteral("saga.blocks.chip.Physics"));
+    ASSERT_NE(physics, nullptr);
+    physics->click();
+    const auto rotate = QStringLiteral("saga.blocks.palette.motion.rotate");
+    EXPECT_EQ(Find<QPushButton>(canvas, rotate), nullptr);
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.physics.jump")), nullptr);
+
+    canvas.Present(original);
+    EXPECT_EQ(Find<QToolButton>(canvas, QStringLiteral("saga.blocks.chip.Physics")), nullptr);
+    EXPECT_NE(Find<QPushButton>(canvas, rotate), nullptr);
+
+    canvas.SetPaletteCategory("Control");
+    canvas.Present(enabled);
+    canvas.Present(original);
+    EXPECT_EQ(Find<QPushButton>(canvas, rotate), nullptr);
+    EXPECT_NE(Find<QPushButton>(canvas, QStringLiteral("saga.blocks.palette.control.if-else")), nullptr);
+}
+
 TEST(BehaviorBlocksCanvasTests, NewCategoriesGetChipsThatWrapInANarrowBox)
 {
     (void)Application();

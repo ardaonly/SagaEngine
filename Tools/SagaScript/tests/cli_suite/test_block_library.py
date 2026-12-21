@@ -12,6 +12,7 @@ from .test_language_service import (
     _package_snapshot,
     _request,
     _run,
+    _run_in_order,
     _sha256_text,
 )
 
@@ -274,7 +275,9 @@ def test_physics_package_blocks_read_in_both_levels() -> None:
     """com.saga.physics: everyday blocks, the low level under them, and questions as if blocks."""
     with tempfile.TemporaryDirectory(prefix="sagascript-physics-") as temporary:
         root = Path(temporary).resolve()
-        payload, _ = _package_snapshot(root)
+        payload, _ = _package_snapshot(root, extra_modules={
+            "com.saga.physics": ["physics.highlevel", "physics.lowlevel"],
+        })
         document = root / "Crate.cs"
         source = (
             "using SagaEngine.Scripting;\n"
@@ -340,6 +343,75 @@ def test_physics_package_blocks_read_in_both_levels() -> None:
         assert "        if (Physics.IsOnGround())\n        {\n        }\n" in candidate["candidateText"]
 
 
+def test_physics_blocks_follow_module_changes_without_reopening_source() -> None:
+    """The same unsaved C# buffer sees the original, enabled and restored graphs."""
+    with tempfile.TemporaryDirectory(prefix="sagascript-block-visibility-") as temporary:
+        root = Path(temporary).resolve()
+        original, _ = _package_snapshot(root)
+        enabled, _ = _package_snapshot(root / "enabled", extra_modules={
+            "com.saga.physics": ["physics.highlevel"],
+        })
+        enabled["canonicalRoot"] = str(root)
+        assert enabled["packageGraphHash"] != original["packageGraphHash"]
+
+        source = (
+            "using SagaEngine.Scripting;\n"
+            "public sealed class Crate : SagaBehavior\n"
+            "{\n"
+            "    public override void OnUpdate(float deltaTime)\n"
+            "    {\n"
+            "        Physics.Jump(2);\n"
+            "    }\n"
+            "}\n"
+        )
+        identity = {"documentId": "crate", "documentVersion": 7}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        jump = "api:M:SagaEngine.Scripting.ScriptPhysics.Jump(System.Single)"
+        low = "api:M:SagaEngine.Scripting.ScriptBodies.FindNear(System.Single,SagaEngine.Scripting.BodyList)"
+        insert = {"kind": "insert", "parentId": "Crate/OnUpdate", "templateId": jump}
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root, payload=original),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(root / "Crate.cs"), "text": source}),
+        ]
+        for step, snapshot in enumerate((original, enabled, original)):
+            start = 4 + step * 4
+            if step:
+                messages.append(_request(
+                    start - 1, "project/reconfigure", root,
+                    projectSnapshotIdentity=f"snapshot-{step}",
+                    payload={**snapshot, "candidateProjectSnapshotIdentity": f"snapshot-{step + 1}"}))
+            current = {**identity, "projectSnapshotIdentity": f"snapshot-{step + 1}"}
+            messages.extend([
+                _request(start, "blocks/projection", root, **current, payload=exact),
+                _request(start + 1, "blocks/plan", root, **current,
+                         payload={**exact, "operation": insert}),
+                _request(start + 2, "diagnostics", root, **current),
+            ])
+        messages.append(_request(15, "shutdown", root, projectSnapshotIdentity="snapshot-3"))
+        replies = _run_in_order(messages)
+        for step in range(3):
+            start = 4 + step * 4
+            active = step == 1
+            projection = replies[start]["payload"]
+            assert projection["documentVersion"] == 7
+            assert projection["sourceHash"] == exact["sourceHash"]
+            assert projection["projectSnapshotIdentity"] == f"snapshot-{step + 1}"
+            palette = {item["templateId"] for item in projection["palette"]}
+            assert (jump in palette) == active
+            assert low not in palette
+            plan = replies[start + 1]["payload"]
+            if active:
+                assert plan["accepted"] and plan["candidateText"].count("Physics.Jump(") == 2
+            else:
+                assert plan["code"] == "Blocks.UnknownTemplate", plan
+            errors = replies[start + 2]["payload"]
+            assert any(item["id"] == "Script.PackageVisibility.DisabledModule"
+                       and "physics.highlevel" in item["message"] for item in errors) == (not active)
+
+
 TESTS = (test_blocks_from_libraries_functions_and_structure_edits,
          test_runtime_bridge_blocks_come_from_the_package_reference,
-         test_physics_package_blocks_read_in_both_levels)
+         test_physics_package_blocks_read_in_both_levels,
+         test_physics_blocks_follow_module_changes_without_reopening_source)

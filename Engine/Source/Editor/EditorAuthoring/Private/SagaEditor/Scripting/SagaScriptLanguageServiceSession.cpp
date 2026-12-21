@@ -158,9 +158,10 @@ void SagaScriptLanguageServiceSession::Refresh()
     {
         if (!client_.Reconfigure(nextSnapshot))
         { refreshing_ = false; return; }
+        // Reconfigure retains open buffers. Reopening the same revisions
+        // would be rejected as stale documents.
         snapshot_ = std::move(nextSnapshot);
         RememberPublishedIdentity();
-        synchronizedVersions_.clear();
     }
     for (const auto& script : workspace_.Scripts())
     {
