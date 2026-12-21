@@ -504,6 +504,78 @@ private:
 /// A block on the canvas: drawn in its look, dragged to move it, and a
 /// place to drop a block before it (or inside it, for a container).
 /// The words over the C# that the blocks write.
+/// The C# beside the blocks, with its line numbers in a narrow column on
+/// the left, as a code editor shows them.
+class NumberedCode final : public QPlainTextEdit
+{
+public:
+    explicit NumberedCode(QWidget* parent) : QPlainTextEdit(parent), gutter_(new Gutter(this))
+    {
+        gutter_->setObjectName(QStringLiteral("SagaBlocksCodeLineNumbers"));
+        QObject::connect(this, &QPlainTextEdit::blockCountChanged, this, [this](int) { Fit(); });
+        QObject::connect(this, &QPlainTextEdit::updateRequest, this, [this](const QRect& rect, int dy)
+        {
+            if (dy) gutter_->scroll(0, dy);
+            else gutter_->update(0, rect.y(), gutter_->width(), rect.height());
+            if (rect.contains(viewport()->rect())) Fit();
+        });
+        Fit();
+    }
+
+    [[nodiscard]] int GutterWidth() const
+    {
+        int digits = 2;
+        for (int count = std::max(1, blockCount()); count >= 100; count /= 10) ++digits;
+        return 14 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits;
+    }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QPlainTextEdit::resizeEvent(event);
+        const auto area = contentsRect();
+        gutter_->setGeometry(area.left(), area.top(), GutterWidth(), area.height());
+    }
+
+private:
+    struct Gutter final : QWidget
+    {
+        explicit Gutter(NumberedCode* code) : QWidget(code), code(code) {}
+        void paintEvent(QPaintEvent* event) override { code->PaintGutter(event->rect()); }
+        NumberedCode* code;
+    };
+
+    void Fit()
+    {
+        setViewportMargins(GutterWidth(), 0, 0, 0);
+        const auto area = contentsRect();
+        gutter_->setGeometry(area.left(), area.top(), GutterWidth(), area.height());
+    }
+
+    void PaintGutter(const QRect& area)
+    {
+        QPainter painter(gutter_);
+        auto number = palette().color(QPalette::Text);
+        number.setAlpha(110);
+        painter.setPen(number);
+        painter.setFont(font());
+        const int right = gutter_->width() - 8;
+        auto block = firstVisibleBlock();
+        int top = qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
+        while (block.isValid() && top <= area.bottom())
+        {
+            const int height = qRound(blockBoundingRect(block).height());
+            if (block.isVisible() && top + height >= area.top())
+                painter.drawText(0, top, right, height, Qt::AlignRight | Qt::AlignVCenter,
+                                 QString::number(block.blockNumber() + 1));
+            block = block.next();
+            top += height;
+        }
+    }
+
+    Gutter* gutter_;
+};
+
 QString FooterTitle(const QString& fileName)
 {
     return fileName.isEmpty() ? QStringLiteral("The C# your blocks write")
@@ -1001,6 +1073,18 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     // selector stays as the canvas's record of it, out of the way.
     themeSelector_->setVisible(false);
     toolbarLayout->addWidget(status_, 1);
+    paletteToggle_ = new QToolButton(toolbar);
+    paletteToggle_->setObjectName(QStringLiteral("SagaBlocksPaletteToggle"));
+    paletteToggle_->setText(QStringLiteral("Add a block"));
+    paletteToggle_->setToolTip(QStringLiteral("Show the blocks you can add"));
+    paletteToggle_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    paletteToggle_->setIcon(MakeEditorIcon(EditorIcon::Add, EditorIconSurface::Theme, EditorIconColor::Mono));
+    paletteToggle_->setCheckable(true);
+    paletteToggle_->setAutoRaise(true);
+    paletteToggle_->setVisible(false);
+    toolbarLayout->insertWidget(0, paletteToggle_);
+    toolbarLayout->addStretch(0);
+    QObject::connect(paletteToggle_, &QToolButton::toggled, this, [this](bool shown) { SetPaletteShown(shown); });
     layout->addWidget(toolbar);
     QObject::connect(themeSelector_, &QComboBox::currentIndexChanged, this, [this](int index)
     {
@@ -1127,7 +1211,7 @@ BehaviorBlocksCanvas::BehaviorBlocksCanvas(QWidget* parent)
     // Under the title, the note says which lines the chosen block wrote.
     footerNote_->setVisible(false);
     footerLayout->addWidget(footerNote_);
-    code_ = new QPlainTextEdit(footer_);
+    code_ = new NumberedCode(footer_);
     code_->setObjectName(QStringLiteral("SagaBlocksCode"));
     code_->setAccessibleName(QStringLiteral("The C# these blocks are"));
     code_->setReadOnly(true);
@@ -1266,8 +1350,10 @@ void BehaviorBlocksCanvas::SetPaletteSideList(bool sideList)
 {
     if (sideList_ == sideList) return;
     sideList_ = sideList;
-    chips_->setVisible(!sideList);
-    chipsRule_->setVisible(!sideList);
+    chips_->setVisible(!sideList && paletteShown_);
+    chipsRule_->setVisible(!sideList && paletteShown_);
+    if (sideList) SetPaletteShown(true);
+    paletteToggle_->setVisible(!sideList && codePlacement_ == BlockCodePlacement::Beside);
     categoryList_->setVisible(sideList);
     paletteTitle_->setVisible(sideList);
     paletteColumn_->setFixedWidth(sideList ? 420 : 300);
@@ -1279,6 +1365,20 @@ void BehaviorBlocksCanvas::SetPaletteSideList(bool sideList)
     Rebuild();
 }
 
+void BehaviorBlocksCanvas::SetPaletteShown(bool shown)
+{
+    paletteShown_ = shown;
+    paletteColumn_->setVisible(shown);
+    chips_->setVisible(shown && !sideList_);
+    chipsRule_->setVisible(shown && !sideList_);
+    if (paletteToggle_->isChecked() != shown)
+    {
+        const QSignalBlocker quiet(paletteToggle_);
+        paletteToggle_->setChecked(shown);
+    }
+    if (shown && paletteToggle_->isVisible()) paletteSearch_->setFocus();
+}
+
 void BehaviorBlocksCanvas::SetOpenPackages(std::function<void()> open)
 {
     openPackages_ = std::move(open);
@@ -1288,6 +1388,11 @@ void BehaviorBlocksCanvas::SetOpenPackages(std::function<void()> open)
 void BehaviorBlocksCanvas::Select(const std::string& blockId)
 {
     if (blockId.empty()) HideValuePanel();
+    if (blockId != codeSlotOwner_)
+    {
+        codeSlotOwner_.clear();
+        codeSlotIndex_ = -1;
+    }
     const bool changed = selected_ != blockId;
     selected_ = blockId;
     ShowSelection();
@@ -1849,12 +1954,12 @@ QWidget* BehaviorBlocksCanvas::BuildSlot(const std::string& ownerId, const Behav
         QObject::connect(line, &QLineEdit::textChanged, line, fit);
         // In Quick a number that measures something (a turn, a distance, a
         // time) opens its value panel when it is chosen; x, y and z do not.
-        if (sideList_ && (slot.kind == "Number" || slot.kind == "Rate") && HasMeasure(projection_, ownerId, index))
-        {
-            line->setProperty("sagaValueOwner", QString::fromStdString(ownerId));
-            line->setProperty("sagaValueSlot", index);
-            line->installEventFilter(this);
-        }
+        // Any box, chosen, also boxes its value in the C# beside the blocks.
+        line->setProperty("sagaValueOwner", QString::fromStdString(ownerId));
+        line->setProperty("sagaValueSlot", index);
+        line->setProperty("sagaValuePanel",
+            sideList_ && (slot.kind == "Number" || slot.kind == "Rate") && HasMeasure(projection_, ownerId, index));
+        line->installEventFilter(this);
         QPointer<QLineEdit> guard(line);
         QObject::connect(line, &QLineEdit::editingFinished, this, [guard, commit, previous]
         {
@@ -2083,6 +2188,9 @@ void BehaviorBlocksCanvas::SetCodePlacement(BlockCodePlacement placement)
         return;
     codePlacement_ = placement;
     footer_->setVisible(placement != BlockCodePlacement::Hidden);
+    // Beside its C#, the palette waits behind "Add a block" (Quick keeps its list).
+    paletteToggle_->setVisible(placement == BlockCodePlacement::Beside && !sideList_);
+    SetPaletteShown(placement != BlockCodePlacement::Beside || sideList_);
     if (placement == BlockCodePlacement::Beside)
     {
         split_->setOrientation(Qt::Horizontal);
@@ -2625,6 +2733,17 @@ void BehaviorBlocksCanvas::ShowCodeLines()
     // The pointed-at block is a lighter preview; the chosen one is plain to see.
     mark(pointed, chrome.dark ? 50 : 34);
     mark(chosen, chrome.dark ? 110 : 78);
+    // The value being typed in a block is boxed in its line, so its source is plain.
+    if (const auto span = ChosenValueSpan())
+    {
+        QTextEdit::ExtraSelection selection;
+        selection.cursor = QTextCursor(code_->document());
+        selection.cursor.setPosition(span->first);
+        selection.cursor.setPosition(span->first + span->second, QTextCursor::KeepAnchor);
+        selection.format.setBackground(chrome.accent);
+        selection.format.setForeground(QColor(Qt::white));
+        selections.push_back(selection);
+    }
     code_->setExtraSelections(selections);
 
     if (chosen.first == 0 || static_cast<int>(chosen.first) > code_->blockCount())
@@ -2638,6 +2757,79 @@ void BehaviorBlocksCanvas::ShowCodeLines()
         : QStringLiteral("Lines %1 to %2 come from this block").arg(chosen.first).arg(chosen.second));
     footerNote_->setToolTip(footerNote_->text());
     footerNote_->setVisible(true);
+}
+
+QString BehaviorBlocksCanvas::ChosenPlace() const
+{
+    const auto lines = LinesOf(selected_);
+    if (selected_.empty() || lines.first == 0) return {};
+    QString where;
+    for (const auto& type : projection_.behaviors)
+    {
+        for (const auto& event : type.events)
+            if (selected_ == event.id || selected_.rfind(event.id + "/", 0) == 0)
+                where = QString::fromStdString(event.event.empty() ? event.label : event.event);
+        for (const auto& variable : type.variables)
+            if (selected_ == variable.id) where = QString::fromStdString(variable.name);
+    }
+    QStringList parts;
+    if (!sourceName_.isEmpty()) parts << sourceName_;
+    if (!where.isEmpty()) parts << where;
+    parts << QStringLiteral("Line %1").arg(lines.first);
+    return parts.join(QStringLiteral(" / "));
+}
+
+std::optional<std::pair<int, int>> BehaviorBlocksCanvas::ChosenValueSpan() const
+{
+    if (codeSlotOwner_.empty() || codeSlotIndex_ < 0) return std::nullopt;
+    // The value as the projection has it, and which of the block's equal values it is.
+    const std::vector<BehaviorBlockSlot>* inputs = nullptr;
+    std::uint32_t first = 0;
+    std::uint32_t last = 0;
+    if (const auto* block = FindBehaviorBlock(projection_, codeSlotOwner_))
+    {
+        inputs = &block->inputs;
+        first = block->startLine;
+        // A container's own values are on its first line, not in its body.
+        last = block->container ? block->startLine : std::max(block->startLine, block->endLine);
+    }
+    for (const auto& type : projection_.behaviors)
+        for (const auto& variable : type.variables)
+            if (variable.id == codeSlotOwner_)
+            {
+                inputs = &variable.inputs;
+                first = variable.startLine;
+                last = std::max(variable.startLine, variable.endLine);
+            }
+    if (!inputs || codeSlotIndex_ >= static_cast<int>(inputs->size()) || first == 0) return std::nullopt;
+    const auto value = QString::fromStdString((*inputs)[static_cast<std::size_t>(codeSlotIndex_)].value).trimmed();
+    if (value.isEmpty()) return std::nullopt;
+    int ordinal = 0;
+    int equal = 0;
+    for (int index = 0; index < static_cast<int>(inputs->size()); ++index)
+        if (QString::fromStdString((*inputs)[static_cast<std::size_t>(index)].value).trimmed() == value)
+        {
+            if (index < codeSlotIndex_) ++ordinal;
+            ++equal;
+        }
+    // Every place the value stands alone in the block's lines.
+    const auto alone = [](QChar c) { return !(c.isLetterOrNumber() || c == QLatin1Char('_') || c == QLatin1Char('.')); };
+    std::vector<int> found;
+    for (auto line = first; line <= last && static_cast<int>(line) <= code_->blockCount(); ++line)
+    {
+        const auto block = code_->document()->findBlockByNumber(static_cast<int>(line) - 1);
+        const auto text = block.text();
+        for (int at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1))
+        {
+            const bool startsAlone = at == 0 || alone(text[at - 1]);
+            const int end = at + static_cast<int>(value.size());
+            const bool endsAlone = end >= text.size() || alone(text[end]);
+            if (startsAlone && endsAlone) found.push_back(block.position() + at);
+        }
+    }
+    // Only a safe match is shown: as many places in the code as the block has equal values.
+    if (static_cast<int>(found.size()) != equal) return std::nullopt;
+    return std::pair<int, int>{found[static_cast<std::size_t>(ordinal)], static_cast<int>(value.size())};
 }
 
 void BehaviorBlocksCanvas::SelectAtLine(int line)
@@ -2905,8 +3097,16 @@ bool BehaviorBlocksCanvas::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::Resize && watched == eventsScroll_->viewport()) PlaceValuePanel();
     if (event->type() == QEvent::FocusIn)
         if (auto* line = qobject_cast<QLineEdit*>(watched); line && line->property("sagaValueSlot").isValid())
-            ShowValuePanel(line->property("sagaValueOwner").toString().toStdString(),
-                           line->property("sagaValueSlot").toInt());
+        {
+            const auto owner = line->property("sagaValueOwner").toString().toStdString();
+            // Typing in a block's box chooses the block, and its value is boxed in the C#.
+            if (owner != selected_) Select(owner);
+            codeSlotOwner_ = owner;
+            codeSlotIndex_ = line->property("sagaValueSlot").toInt();
+            ShowCodeLines();
+            if (line->property("sagaValuePanel").toBool()) ShowValuePanel(codeSlotOwner_, codeSlotIndex_);
+            else HideValuePanel();
+        }
     return QWidget::eventFilter(watched, event);
 }
 

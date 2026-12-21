@@ -80,6 +80,13 @@ public:
     /// Selects the block, variable or event that holds a C# line (1-based).
     void SelectAtLine(int line);
     [[nodiscard]] const std::string& Selected() const noexcept { return selected_; }
+    /// Where the chosen block is in its C#, as "Door.cs / OnUpdate / Line 7".
+    /// Empty when nothing is chosen.
+    [[nodiscard]] QString ChosenPlace() const;
+    /// Where in the C# the value being typed in a block's box is: its first
+    /// character and its length. Nothing when its place can not be told for
+    /// sure, such as a value written twice where the block has it once.
+    [[nodiscard]] std::optional<std::pair<int, int>> ChosenValueSpan() const;
     /// Runs one operation the way a gesture on the canvas would.
     bool Apply(const BehaviorBlockOperation& operation);
     /// Adds a palette block after the selected block, at the end of the
@@ -104,6 +111,10 @@ public:
     /// Off, the categories are chips over the canvas.
     void SetPaletteSideList(bool sideList);
     [[nodiscard]] bool PaletteSideList() const noexcept { return sideList_; }
+    /// With the C# beside the blocks, the palette waits behind "Add a block"
+    /// so the blocks and their code share the width; this opens or closes it.
+    void SetPaletteShown(bool shown);
+    [[nodiscard]] bool PaletteShown() const noexcept { return paletteShown_; }
     /// Shows "Add package" under the side list's blocks; empty hides it.
     void SetOpenPackages(std::function<void()> open);
     /// Whether a chosen measure in the side list opens its value panel.
@@ -163,6 +174,8 @@ private:
     BlockDepth depth_ = BlockDepth::Mixed;
     bool moreControlOpen_ = false;
     bool sideList_ = false;
+    bool paletteShown_ = true;
+    QToolButton* paletteToggle_ = nullptr;
     std::function<void()> openPackages_;
     QWidget* paletteColumn_ = nullptr;
     QLabel* paletteTitle_ = nullptr;
@@ -174,6 +187,8 @@ private:
     QWidget* valueLink_ = nullptr;
     std::string valueOwner_;
     int valueSlot_ = -1;
+    std::string codeSlotOwner_; ///< The block whose value box was last typed in.
+    int codeSlotIndex_ = -1;
     bool twoD_ = false;
     bool valuePanelEnabled_ = true;
     std::string paletteCategory_;

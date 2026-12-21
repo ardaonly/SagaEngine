@@ -914,6 +914,10 @@ void EditorShell::SyncStatusBar(RuntimePlayState runtimeState, const SceneDocume
             }
         }
     }
+    // In Balanced and Full Control, the code being worked on: the file, the
+    // method and the line of the chosen block or of the cursor.
+    if (m_codeBoxPanel && m_activeAuthoringModeId != "quick-production")
+        if (auto place = m_codeBoxPanel->CodePlace(); !place.empty()) context = std::move(place);
     m_window->SetStatusContext(context);
 
     // The keys that help next.

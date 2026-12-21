@@ -73,6 +73,10 @@ public:
     /// Back to the Code Box's own strip, as a panel under the scene.
     void PresentInDock();
     [[nodiscard]] bool PresentedAsPage() const noexcept;
+    /// Where the creator is in the code while the Code Box has the keyboard:
+    /// "Door.cs / OnUpdate / Line 7" for a chosen block, "Door.cs / Line 12"
+    /// in the C#. Empty otherwise.
+    [[nodiscard]] std::string CodePlace() const;
     /// Opens the packages from "Add package" under the page's palette.
     void SetOpenPackages(std::function<void()> open);
     /// Whether a chosen turn, distance or time in Quick's blocks opens its panel.

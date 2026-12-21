@@ -1099,7 +1099,7 @@ struct CodeBoxPanel::Impl
             state->setText(text);
             return;
         }
-        if (text == QLatin1String("Analysis passed")) state->setText(QStringLiteral("No problems"));
+        if (text == QLatin1String("Analysis passed")) state->setText(QStringLiteral("Code check passed"));
         else if (text == QLatin1String("Analysis failed")) state->setText(QStringLiteral("Problems found"));
         else if (text.contains(QLatin1String("recovery"))) state->setText(text);
         else if (text == QLatin1String("Language service unavailable"))
@@ -1512,6 +1512,16 @@ void CodeBoxPanel::PresentAsPage(const std::string& objectName, std::function<vo
 void CodeBoxPanel::PresentInDock() { impl_->PresentInDock(); }
 
 bool CodeBoxPanel::PresentedAsPage() const noexcept { return impl_->asPage; }
+std::string CodeBoxPanel::CodePlace() const
+{
+    auto* focus = QApplication::focusWidget();
+    auto* box = impl_->widget;
+    if (!focus || !box || !box->isVisible() || !box->isAncestorOf(focus)) return {};
+    if (impl_->tabs->currentWidget() == impl_->blockCanvas) return impl_->blockCanvas->ChosenPlace().toStdString();
+    if (impl_->tabs->currentWidget() != impl_->scriptingTab || !impl_->document) return {};
+    return impl_->document->Snapshot().canonicalSourcePath.filename().string() + " / Line " +
+           std::to_string(impl_->editor->textCursor().blockNumber() + 1);
+}
 
 void CodeBoxPanel::SetOpenPackages(std::function<void()> open) { impl_->blockCanvas->SetOpenPackages(std::move(open)); }
 

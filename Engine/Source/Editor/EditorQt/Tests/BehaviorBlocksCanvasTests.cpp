@@ -292,6 +292,88 @@ TEST(BehaviorBlocksCanvasTests, ABlockShowsTheCSharpLinesItWrites)
     EXPECT_FALSE(note->isVisible());
 }
 
+TEST(BehaviorBlocksCanvasTests, AChosenValueIsBoxedInItsLineOfCSharp)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    canvas.SetSource(QStringLiteral("Door.cs"), QString::fromLatin1(kSource));
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.SetCodePlacement(SagaEditor::BlockCodePlacement::Beside);
+    canvas.resize(1100, 600);
+    canvas.show();
+    QApplication::processEvents();
+    auto* code = Find<QPlainTextEdit>(canvas, QStringLiteral("SagaBlocksCode"));
+    ASSERT_NE(code, nullptr);
+    // The C# beside the blocks has its line numbers, as a code editor does.
+    auto* numbers = Find<QWidget>(canvas, QStringLiteral("SagaBlocksCodeLineNumbers"));
+    ASSERT_NE(numbers, nullptr);
+    EXPECT_GT(numbers->width(), 0);
+    EXPECT_GE(code->viewport()->x(), numbers->width());
+    EXPECT_TRUE(canvas.ChosenPlace().isEmpty()) << "nothing chosen";
+
+    // Beside the C#, the palette waits behind Add a block, so the blocks and
+    // their code share the width.
+    auto* toggle = Find<QToolButton>(canvas, QStringLiteral("SagaBlocksPaletteToggle"));
+    auto* chips = Find<QWidget>(canvas, QStringLiteral("SagaBlocksChips"));
+    auto* search = Find<QLineEdit>(canvas, QStringLiteral("SagaBlocksSearch"));
+    ASSERT_NE(toggle, nullptr);
+    ASSERT_NE(chips, nullptr);
+    ASSERT_NE(search, nullptr);
+    EXPECT_TRUE(toggle->isVisible());
+    EXPECT_FALSE(canvas.PaletteShown());
+    EXPECT_FALSE(chips->isVisible());
+    EXPECT_FALSE(search->isVisible());
+    toggle->click();
+    EXPECT_TRUE(canvas.PaletteShown());
+    EXPECT_TRUE(chips->isVisible());
+    EXPECT_TRUE(search->isVisible());
+    toggle->click();
+    EXPECT_FALSE(search->isVisible());
+    canvas.SetCodePlacement(SagaEditor::BlockCodePlacement::Below);
+    EXPECT_TRUE(canvas.PaletteShown()) << "under the blocks the palette keeps its place";
+    EXPECT_FALSE(toggle->isVisible());
+    canvas.SetCodePlacement(SagaEditor::BlockCodePlacement::Beside);
+    EXPECT_FALSE(canvas.PaletteShown());
+
+    const auto boxed = [&]() -> QString
+    {
+        for (const auto& selection : code->extraSelections())
+            if (selection.cursor.hasSelection()) return selection.cursor.selectedText();
+        return {};
+    };
+    const auto choose = [&](const char* name)
+    {
+        auto* box = Find<QLineEdit>(canvas, QString::fromLatin1(name));
+        EXPECT_NE(box, nullptr) << name;
+        if (!box) return;
+        QFocusEvent focus(QEvent::FocusIn);
+        QApplication::sendEvent(box, &focus);
+    };
+
+    // Typing in the turn's first box chooses its block and boxes its own 0,
+    // not the second one on the same line.
+    choose("saga.blocks.slot.Door/OnUpdate/0.0");
+    EXPECT_EQ(canvas.Selected(), "Door/OnUpdate/0");
+    ASSERT_TRUE(canvas.ChosenValueSpan());
+    const auto line = code->document()->findBlockByNumber(6);
+    EXPECT_EQ(canvas.ChosenValueSpan()->first - line.position(), line.text().indexOf(QStringLiteral("(0")) + 1);
+    EXPECT_EQ(boxed(), QStringLiteral("0"));
+    EXPECT_EQ(canvas.ChosenPlace(), QStringLiteral("Door.cs / OnUpdate / Line 7"));
+    choose("saga.blocks.slot.Door/OnUpdate/0.1");
+    EXPECT_EQ(boxed(), QStringLiteral("90 * deltaTime"));
+
+    // A field's starting value is boxed where the field is written.
+    choose("saga.blocks.slot.Door/@fields/speed.0");
+    EXPECT_EQ(boxed(), QStringLiteral("2"));
+    EXPECT_EQ(canvas.ChosenPlace(), QStringLiteral("Door.cs / speed / Line 3"));
+
+    // Choosing another block lets the value go.
+    canvas.Select("Door/OnUpdate/1");
+    EXPECT_FALSE(canvas.ChosenValueSpan());
+    EXPECT_TRUE(boxed().isEmpty());
+    EXPECT_EQ(canvas.ChosenPlace(), QStringLiteral("Door.cs / OnUpdate / Line 8"));
+}
+
 TEST(BehaviorBlocksCanvasTests, BlocksReadNamesAsWordsAndFullControlKeepsTheCSharpName)
 {
     (void)Application();
