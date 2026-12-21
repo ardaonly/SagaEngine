@@ -1403,6 +1403,7 @@ TEST(RuntimeProcessControllerTests, ServerPlayOpensTwoPlayerWindowsThatJoinIt)
         std::filesystem::remove(root / (std::string("net-record.") + role + ".args"));
     SagaEditor::RuntimeProcessController controller;
     auto request = HelperRequest("server-two-players", "net-record");
+    request.headless = false; // The editor opens visible player windows by default.
     request.networkPlayers = 2;
     request.networkPort = 27123;
     request.gracefulStopTimeout = std::chrono::seconds(2);
@@ -1451,6 +1452,9 @@ TEST(RuntimeProcessControllerTests, OnlyPlayersReadyForThisSessionCountAsJoined)
     SagaEditor::EditorDocumentWorkspace workspace;
     ASSERT_TRUE(workspace.OpenProject(StarterArenaProject()));
     SagaEditor::RuntimeProcessController controller;
+    const auto root = RuntimeTestHelper("net-partial").parent_path();
+    const auto arguments = root / "net-partial.player-3.args";
+    std::filesystem::remove(arguments);
     auto request = HelperRequest("players-partial", "net-partial");
     request.networkPlayers = 3;
     request.gracefulStopTimeout = std::chrono::seconds(2);
@@ -1462,6 +1466,8 @@ TEST(RuntimeProcessControllerTests, OnlyPlayersReadyForThisSessionCountAsJoined)
     // Player 3 was ready before closing, so it counts exactly once.
     EXPECT_TRUE(Terminal(snapshot.state));
     EXPECT_EQ(snapshot.playersJoined, 1U);
+    const auto player = RecordedArguments(arguments);
+    EXPECT_NE(std::find(player.begin(), player.end(), "--headless"), player.end());
 }
 
 TEST(RuntimeProcessControllerTests, ServerStopsWhenEveryPlayerWindowCloses)

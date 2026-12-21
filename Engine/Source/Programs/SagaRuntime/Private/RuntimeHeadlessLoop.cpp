@@ -45,6 +45,10 @@ std::optional<RuntimePlayError> RuntimeFrameExecution::RunHeadless()
             if (SceneChangeWaiting()) return std::nullopt;
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
+        // Match the initial observation with this peer's final view before
+        // teardown. Only the live network run needs this extra sample.
+        if (net.Role() != RuntimeNetRole::Offline)
+            proof.Record(world, stateStore, binding, artifacts.input);
         proof.gracefulStop = true;
         return std::nullopt;
     }

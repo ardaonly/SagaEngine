@@ -397,6 +397,7 @@ void RuntimeProcessController::Run(PlaySourceSnapshot sourceSnapshot,
             "--net-join", "127.0.0.1:" + std::to_string(port),
             "--player-name", "Player " + std::to_string(index),
             "--net-output-tag", window->tag, "--net-cost"};
+        if (request.headless) client.arguments.emplace_back("--headless");
         client.workingDirectory = prepared.buildRoot;
         client.inheritEnvironment = false;
         client.environment = process.environment;

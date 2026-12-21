@@ -26,11 +26,11 @@ struct RuntimeProcessLaunchRequest
 {
     std::string playSessionId;
     std::filesystem::path runtimeExecutable;
+    /// Run without a window, including each client of a local multiplayer session.
     bool headless = false;
     bool smokeInteractions = false;
-    /// 0 plays alone in one window. Above 0, Play starts the game as a
-    /// headless server on this computer, then opens this many player windows
-    /// that join it, so the game is tested the way players will see it.
+    /// 0 plays alone. Above 0, Play starts a headless server on this
+    /// computer and launches this many clients to join it.
     /// At most 8; smoke runs stay single player.
     std::uint32_t networkPlayers = 0;
     /// The server's UDP port. 0 picks one from 27100 to 27999 by session.
