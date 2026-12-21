@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 # SagaPackage.lock records the byte hashes of these inputs on every platform.
 Samples/**/*.sagaproj text eol=lf
+# RuntimeArtifactSession compares the tracked and generated locks byte for byte.
+Samples/**/SagaPackage.lock text eol=lf
 Engine/Distribution/Packages/**/*.json text eol=lf
