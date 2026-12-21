@@ -181,6 +181,17 @@ QWidget#SagaKit QListWidget#SagaKitCards { background: {surface}; border: 0; }
 QToolButton#SagaKitPackages { color: {text}; }
 QWidget#SagaKit QListWidget#SagaHierarchyCards { background: {surface}; border: 0; }
 QWidget#SagaHierarchyStripActions QToolButton { color: {text}; padding: 4px 6px; }
+QGroupBox[role="plainGroup"] { border: 0; margin-top: 0; padding: 0; }
+QLineEdit[role="inspectorName"] { border: 1px solid transparent; background: transparent; font-size: 16px; font-weight: 600; padding: 0 2px; }
+QLineEdit[role="inspectorName"]:focus { border-color: {accent}; background: {surface}; }
+QLabel[role="inspectorSection"] { font-size: 14px; font-weight: 600; }
+QFrame[role="inspectorRule"] { background: {line}; border: 0; }
+QToolButton[kind="inspectorTab"] { color: {muted}; border: 0; border-bottom: 2px solid transparent; padding: 6px 0; background: transparent; }
+QToolButton[kind="inspectorTab"]:hover { color: {text}; }
+QToolButton[kind="inspectorTab"]:checked { color: {text}; border-bottom-color: {accent}; font-weight: 600; }
+QScrollArea#SagaInspectorScroll, QWidget#SagaInspectorBody { background: {surface}; }
+QToolButton[kind="inspectorAdd"] { color: {text}; border: 1px solid {lineStrong}; background: {surface}; padding: 6px 10px; }
+QToolButton[kind="inspectorAdd"]:hover { border-color: {accent}; }
 QFrame[role="sceneToolbar"] { background: {surface}; border: 0; border-bottom: 1px solid {line}; }
 QFrame[role="sceneDivider"] { background: {line}; border: 0; }
 QToolButton[kind="sceneTool"] { color: {text}; border: 1px solid transparent; padding: 4px 10px; font-weight: 500; }

@@ -16,9 +16,15 @@
 #include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/Selection/SelectionManager.h"
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
+#include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
+#include "EntityIcon.h"
 
+#include <QAbstractButton>
 #include <QCheckBox>
+#include <QFontMetrics>
+#include <QPainter>
+#include <QRegularExpression>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QFrame>
@@ -43,6 +49,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <sstream>
 #include <utility>
 
 namespace SagaEditor
@@ -51,6 +58,122 @@ namespace
 {
 const QString kNothingSelected =
     QStringLiteral("Select an object in the scene or the Hierarchy, or add one with + Add.");
+/// Quick has no Hierarchy: the objects are cards under the scene.
+const QString kNothingSelectedQuick =
+    QStringLiteral("Select an object in the scene or under Objects, or add a part from the Kit.");
+
+/// An on/off switch as in the editor design: a box in Saga blue with the
+/// knob on the right when on, an outline with the knob on the left when off.
+class InspectorSwitch final : public QCheckBox
+{
+public:
+    using QCheckBox::QCheckBox;
+
+    [[nodiscard]] QSize sizeHint() const override { return {30, 16}; }
+    [[nodiscard]] QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        const QRect box(0, (height() - 16) / 2, 30, 16);
+        const QColor accent(QStringLiteral("#1F5EFF"));
+        const QColor line = palette().color(QPalette::Mid);
+        const bool on = isChecked();
+        const QColor edge = isEnabled() ? (on ? accent : line) : line;
+        painter.fillRect(box, on ? edge : palette().color(QPalette::Base));
+        painter.setPen(edge);
+        painter.drawRect(box.adjusted(0, 0, -1, -1));
+        const QRect knob = on ? QRect(box.right() - 12, box.top() + 3, 10, 10)
+                              : QRect(box.left() + 3, box.top() + 3, 10, 10);
+        painter.fillRect(knob, on ? QColor(Qt::white) : edge);
+        if (hasFocus())
+        {
+            painter.setPen(QPen(accent, 1, Qt::DotLine));
+            painter.drawRect(box.adjusted(-2, -2, 1, 1));
+        }
+    }
+
+    bool hitButton(const QPoint& at) const override { return rect().contains(at); }
+};
+
+/// A line that opens and closes what is under it: the words on the left,
+/// a small arrow on the right that points down while it is open.
+class DisclosureRow final : public QAbstractButton
+{
+public:
+    explicit DisclosureRow(const QString& text, QWidget* parent) : QAbstractButton(parent)
+    {
+        setText(text);
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+
+    [[nodiscard]] QSize sizeHint() const override
+    {
+        QFont bold = font();
+        bold.setWeight(QFont::DemiBold);
+        return {QFontMetrics(bold).horizontalAdvance(text()) + 24, QFontMetrics(bold).height() + 16};
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QFont bold = font();
+        bold.setWeight(QFont::DemiBold);
+        painter.setFont(bold);
+        const QColor ink = palette().color(QPalette::WindowText);
+        painter.setPen(ink);
+        painter.drawText(rect().adjusted(0, 0, -20, 0), Qt::AlignLeft | Qt::AlignVCenter, text());
+        const QPointF centre(width() - 8.0, height() / 2.0);
+        QPolygonF arrow;
+        if (isChecked())
+            arrow << centre + QPointF(-4, -2) << centre + QPointF(4, -2) << centre + QPointF(0, 3);
+        else
+            arrow << centre + QPointF(-2, -4) << centre + QPointF(3, 0) << centre + QPointF(-2, 4);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ink);
+        painter.drawPolygon(arrow);
+    }
+};
+
+/// What a behavior's script says it does: the /// summary right above its
+/// class, in one paragraph, without the XML tags around it.
+QString BehaviorSummary(const std::string& source)
+{
+    std::vector<std::string> lines;
+    std::istringstream stream(source);
+    for (std::string line; std::getline(stream, line);)
+    {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        lines.push_back(line);
+    }
+    const auto trimmed = [](const std::string& line)
+    {
+        const auto first = line.find_first_not_of(" \t");
+        return first == std::string::npos ? std::string{} : line.substr(first);
+    };
+    for (std::size_t index = 0; index < lines.size(); ++index)
+    {
+        const auto text = trimmed(lines[index]);
+        if (text.find("class ") == std::string::npos || text.rfind("//", 0) == 0) continue;
+        QStringList words;
+        for (std::size_t above = index; above-- > 0;)
+        {
+            const auto line = trimmed(lines[above]);
+            if (line.rfind('[', 0) == 0) continue; // An attribute between the comment and the class.
+            if (line.rfind("///", 0) != 0) break;
+            words.prepend(QString::fromStdString(line.substr(3)));
+        }
+        QString summary = words.join(QLatin1Char(' '));
+        summary.remove(QRegularExpression(QStringLiteral("<[^>]*>")));
+        return summary.simplified();
+    }
+    return {};
+}
 
 /// One value as JSON text, such as 60, true or "Perspective".
 std::string ToJsonText(const QJsonValue& value)
@@ -188,6 +311,18 @@ struct InspectorPanel::Impl
     QGroupBox* sceneGroup = nullptr;
     QFormLayout* sceneForm = nullptr;
 
+    /// Quick's header, as in the editor design: the object's picture, its
+    /// name and where it sits, a menu, then Settings and Blocks.
+    QWidget* quickHeader = nullptr;
+    QLabel* headerIcon = nullptr;
+    QLineEdit* headerName = nullptr;
+    QLabel* headerPath = nullptr;
+    QToolButton* headerMore = nullptr;
+    QToolButton* settingsTab = nullptr;
+    QToolButton* blocksTab = nullptr;
+    /// Quick folds position, rotation and size under one line.
+    bool transformOpen = false;
+
     ComponentEditorRegistry* registry        = nullptr; ///< Non-owning.
     InspectorBinder*         binder          = nullptr; ///< Non-owning.
     SelectionManager*        selectionMgr    = nullptr; ///< Non-owning.
@@ -232,6 +367,8 @@ struct InspectorPanel::Impl
         layout->setContentsMargins(4, 4, 4, 4);
 
         scrollArea = new QScrollArea(widget);
+        scrollArea->setObjectName(QStringLiteral("SagaInspectorScroll"));
+        scrollArea->setFrameShape(QFrame::NoFrame);
         scrollArea->setWidgetResizable(true);
         // Rows wrap or shrink to the panel; sideways scrolling would hide
         // the buttons at the right end of a row, such as a behavior's Edit.
@@ -239,10 +376,14 @@ struct InspectorPanel::Impl
         layout->addWidget(scrollArea);
 
         editorHost = new QWidget();
+        editorHost->setObjectName(QStringLiteral("SagaInspectorBody"));
         editorLayout = new QVBoxLayout(editorHost);
         editorLayout->setContentsMargins(0, 0, 0, 0);
         editorLayout->setSpacing(2);
         editorLayout->setAlignment(Qt::AlignTop);
+
+        BuildQuickHeader();
+        editorLayout->addWidget(quickHeader);
 
         sceneGroup = new QGroupBox("Scene Entity", editorHost);
         sceneForm = new QFormLayout(sceneGroup);
@@ -273,6 +414,169 @@ struct InspectorPanel::Impl
 
     enum TransformRow : std::size_t { PositionRow = 0, RotationRow = 1, ScaleRow = 2 };
 
+    [[nodiscard]] bool Quick() const { return detail == InspectorDetail::Essential; }
+
+    void BuildQuickHeader()
+    {
+        quickHeader = new QWidget(editorHost);
+        quickHeader->setObjectName(QStringLiteral("SagaInspectorHeader"));
+        auto* column = new QVBoxLayout(quickHeader);
+        column->setContentsMargins(8, 8, 4, 0);
+        column->setSpacing(8);
+        auto* top = new QHBoxLayout();
+        top->setSpacing(10);
+        headerIcon = new QLabel(quickHeader);
+        headerIcon->setObjectName(QStringLiteral("SagaInspectorHeaderIcon"));
+        headerIcon->setFixedSize(32, 32);
+        top->addWidget(headerIcon, 0, Qt::AlignTop);
+        auto* names = new QVBoxLayout();
+        names->setSpacing(0);
+        headerName = new QLineEdit(quickHeader);
+        headerName->setObjectName(QStringLiteral("SagaInspectorQuickName"));
+        headerName->setToolTip(QStringLiteral("The object's name. Click to rename it."));
+        SetStyleRole(headerName, "inspectorName");
+        names->addWidget(headerName);
+        headerPath = new QLabel(quickHeader);
+        headerPath->setObjectName(QStringLiteral("SagaInspectorPath"));
+        SetStyleRole(headerPath, "muted");
+        names->addWidget(headerPath);
+        top->addLayout(names, 1);
+        headerMore = new QToolButton(quickHeader);
+        headerMore->setObjectName(QStringLiteral("SagaInspectorMore"));
+        headerMore->setText(QStringLiteral("\u22EF"));
+        headerMore->setToolTip(QStringLiteral("More for this object"));
+        headerMore->setAutoRaise(true);
+        headerMore->setPopupMode(QToolButton::InstantPopup);
+        auto* more = new QMenu(headerMore);
+        auto* duplicate = more->addAction(QStringLiteral("Duplicate"), [this] { DuplicateSelected(); });
+        duplicate->setObjectName(QStringLiteral("saga.inspector.duplicate"));
+        auto* remove = more->addAction(QStringLiteral("Delete"), [this] { DeleteSelected(); });
+        remove->setObjectName(QStringLiteral("saga.inspector.delete"));
+        headerMore->setMenu(more);
+        top->addWidget(headerMore, 0, Qt::AlignTop);
+        column->addLayout(top);
+
+        auto* tabs = new QHBoxLayout();
+        tabs->setSpacing(18);
+        settingsTab = new QToolButton(quickHeader);
+        settingsTab->setObjectName(QStringLiteral("SagaInspectorSettingsTab"));
+        settingsTab->setText(QStringLiteral("Settings"));
+        settingsTab->setCheckable(true);
+        settingsTab->setChecked(true);
+        SetButtonKind(settingsTab, "inspectorTab");
+        tabs->addWidget(settingsTab);
+        // Blocks shows the object's behavior as blocks, under the scene.
+        blocksTab = new QToolButton(quickHeader);
+        blocksTab->setObjectName(QStringLiteral("SagaInspectorBlocksTab"));
+        blocksTab->setText(QStringLiteral("Blocks"));
+        blocksTab->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        SetButtonKind(blocksTab, "inspectorTab");
+        BindThemedIcon(blocksTab, [button = blocksTab](const QIcon& icon) { button->setIcon(icon); },
+                       EditorIcon::BlockBehavior, EditorIconSurface::Theme, EditorIconColor::Category);
+        tabs->addWidget(blocksTab);
+        tabs->addStretch(1);
+        column->addLayout(tabs);
+        auto* rule = new QFrame(quickHeader);
+        SetStyleRole(rule, "inspectorRule");
+        rule->setFixedHeight(1);
+        column->addWidget(rule);
+        quickHeader->setVisible(false);
+
+        QObject::connect(settingsTab, &QToolButton::clicked, [this] { settingsTab->setChecked(true); });
+        QObject::connect(blocksTab, &QToolButton::clicked, [this]
+        {
+            if (auto* script = FirstBehaviorScript(); script && openScript) openScript(*script);
+        });
+        QObject::connect(headerName, &QLineEdit::editingFinished, [this] { CommitName(headerName); });
+    }
+
+    /// The script of the object's first behavior, which Blocks opens.
+    CSharpSourceDocument* FirstBehaviorScript() const
+    {
+        const auto* entity = workspace && workspace->ActiveScene() ?
+            workspace->ActiveScene()->FindEntity(selectedEntityId) : nullptr;
+        if (!entity) return nullptr;
+        for (const auto& component : entity->components)
+            if (component.type == "BehaviorAttachment")
+                if (auto* script = FindBehaviorScript(ParseComponent(component)
+                        .value(QStringLiteral("behaviorModuleId")).toString().toStdString()))
+                    return script;
+        return nullptr;
+    }
+
+    /// "Main / Root / Door": the scene, then the objects it sits inside.
+    QString PathOf(const SceneEntityReadModel& entity) const
+    {
+        const auto& scene = *workspace->ActiveScene();
+        QStringList parts;
+        for (const auto* at = &entity; at;)
+        {
+            parts.prepend(QString::fromStdString(at->name));
+            at = at->parentEntityId ? scene.FindEntity(*at->parentEntityId) : nullptr;
+        }
+        auto sceneName = QString::fromStdString(scene.Snapshot().canonicalSourcePath.stem().string());
+        if (!sceneName.isEmpty()) sceneName[0] = sceneName[0].toUpper();
+        parts.prepend(sceneName);
+        return parts.join(QStringLiteral("  /  "));
+    }
+
+    void ShowQuickHeader(const SceneEntityReadModel& entity)
+    {
+        headerIcon->setPixmap(MakeEditorIcon(IconForEntity(entity), EditorIconSurface::Theme,
+                                             EditorIconColor::Category, 32).pixmap(32, 32));
+        if (!headerName->hasFocus()) headerName->setText(QString::fromStdString(entity.name));
+        headerPath->setText(PathOf(entity));
+        const bool canOpen = openScript && FirstBehaviorScript() != nullptr;
+        blocksTab->setEnabled(canOpen);
+        blocksTab->setToolTip(canOpen ? QStringLiteral("Show this object's behavior as blocks")
+                                      : QStringLiteral("This object has no behavior yet. Add one below."));
+        headerMore->setEnabled(journal != nullptr);
+        quickHeader->setVisible(true);
+    }
+
+    void CommitName(QLineEdit* editor)
+    {
+        if (!workspace || !workspace->ActiveScene() || !journal || !editor) return;
+        const auto* current = workspace->ActiveScene()->FindEntity(selectedEntityId);
+        const auto name = editor->text().toStdString();
+        if (!current || current->name == name || name.empty()) return;
+        SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
+        (void)transaction.RenameEntity(selectedEntityId, name);
+    }
+
+    void DuplicateSelected()
+    {
+        if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty()) return;
+        auto& scene = *workspace->ActiveScene();
+        std::optional<std::string> copy;
+        {
+            SceneDocumentTransaction transaction(scene, *journal);
+            copy = transaction.DuplicateEntity(selectedEntityId);
+        }
+        if (copy && selectionMgr) selectionMgr->SetSelection(SceneSelectionId(scene.SceneId(), *copy));
+    }
+
+    void DeleteSelected()
+    {
+        if (!workspace || !workspace->ActiveScene() || !journal || selectedEntityId.empty()) return;
+        const std::string id = selectedEntityId;
+        bool deleted = false;
+        {
+            SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
+            deleted = transaction.DeleteEntities({id});
+        }
+        if (deleted && selectionMgr) selectionMgr->ClearSelection();
+    }
+
+    /// A thin line between the sections of Quick's Inspector.
+    void AddRule()
+    {
+        auto* rule = new QFrame(sceneGroup);
+        SetStyleRole(rule, "inspectorRule");
+        rule->setFixedHeight(1);
+        sceneForm->addRow(rule);
+    }
+
     void ClearSceneForm()
     {
         while (sceneForm->count() > 0)
@@ -287,6 +591,7 @@ struct InspectorPanel::Impl
         componentSignature.clear();
         selectedEntityId.clear();
         sceneGroup->setVisible(false);
+        quickHeader->setVisible(false);
     }
 
     const SceneEntityReadModel* ResolveEntity(SelectableId selected) const
@@ -408,14 +713,16 @@ struct InspectorPanel::Impl
             const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId")).toString();
             if (!moduleId.isEmpty()) title->setText(ReadableReference(moduleId));
         }
-        title->setStyleSheet(QStringLiteral("font-weight: 600;"));
+        if (Quick()) SetStyleRole(title, "inspectorSection");
+        else title->setStyleSheet(QStringLiteral("font-weight: 600;"));
         // A long name gives way to the buttons beside it instead of pushing
         // them out of the panel; the whole name stays in the tooltip.
         title->setToolTip(QStringLiteral("%1 (%2)").arg(title->text(), QString::fromStdString(type)));
         title->setMinimumWidth(0);
         title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         headerLayout->addWidget(title, 1);
-        if (type == "BehaviorAttachment" && openScript)
+        if (Quick()) AddQuickSectionHeader(component, header, headerLayout);
+        if (!Quick() && type == "BehaviorAttachment" && openScript)
         {
             // A behavior opens in the Code Box under the scene, as blocks in
             // Quick and as C# in Full Control.
@@ -434,7 +741,7 @@ struct InspectorPanel::Impl
                     openScript(*script);
             });
         }
-        if (journal)
+        if (journal && !Quick())
         {
             auto* remove = new QToolButton(header);
             remove->setObjectName(QString::fromStdString("SagaInspectorRemove" + type));
@@ -449,19 +756,24 @@ struct InspectorPanel::Impl
             });
         }
         sceneForm->addRow(header);
+        if (Quick() && type == "BehaviorAttachment") AddBehaviorSummary(component);
 
         const auto object = ParseComponent(component);
         for (auto it = object.begin(); it != object.end(); ++it)
         {
             const auto key = it.key().toStdString();
             if (key == "type") continue;
+            // Quick names the script in the title and puts on/off beside it.
+            if (Quick() && type == "BehaviorAttachment" &&
+                (key == "behaviorModuleId" || key == "enabled")) continue;
             const auto value = it.value();
             const auto name = QString::fromStdString("SagaInspector" + type + "." + key);
             ComponentField field{type, attachment, key};
             QWidget* editor = nullptr;
             if (value.isBool())
             {
-                field.toggle = new QCheckBox(sceneGroup);
+                // Quick shows on/off as the design's switch.
+                field.toggle = Quick() ? new InspectorSwitch(sceneGroup) : new QCheckBox(sceneGroup);
                 field.toggle->setObjectName(name);
                 QObject::connect(field.toggle, &QCheckBox::toggled, [this, type, attachment, key](bool checked)
                 { CommitComponentProperty(type, attachment, key, checked); });
@@ -535,6 +847,70 @@ struct InspectorPanel::Impl
             sceneForm->addRow(label, editor);
             componentFields.push_back(std::move(field));
         }
+        if (Quick()) AddRule();
+    }
+
+    /// Quick's section header: on/off for a behavior, and a menu with what
+    /// else can be done to the section, so the row stays short.
+    void AddQuickSectionHeader(const SceneComponentReadModel& component, QWidget* header,
+                               QHBoxLayout* headerLayout)
+    {
+        const auto type = component.type;
+        const auto attachment = AttachmentOf(component);
+        const auto object = ParseComponent(component);
+        if (type == "BehaviorAttachment" && object.value(QStringLiteral("enabled")).isBool())
+        {
+            ComponentField field{type, attachment, "enabled"};
+            auto* on = new InspectorSwitch(header);
+            on->setObjectName(QStringLiteral("SagaInspectorBehaviorAttachment.enabled"));
+            on->setToolTip(QStringLiteral("On: the behavior runs in Play. Off: the object keeps it but it does nothing."));
+            QObject::connect(on, &QCheckBox::toggled, [this, type, attachment](bool checked)
+            { CommitComponentProperty(type, attachment, "enabled", checked); });
+            field.toggle = on;
+            headerLayout->addWidget(on);
+            componentFields.push_back(std::move(field));
+        }
+        if (!journal) return;
+        auto* more = new QToolButton(header);
+        more->setObjectName(QString::fromStdString("SagaInspectorSectionMore" + type));
+        more->setText(QStringLiteral("\u22EF"));
+        more->setToolTip(QStringLiteral("More"));
+        more->setAutoRaise(true);
+        more->setPopupMode(QToolButton::InstantPopup);
+        auto* menu = new QMenu(more);
+        if (type == "BehaviorAttachment" && openScript)
+        {
+            const auto moduleId = object.value(QStringLiteral("behaviorModuleId")).toString().toStdString();
+            auto* blocks = menu->addAction(QStringLiteral("Show as blocks"), [this, moduleId]
+            {
+                if (auto* script = FindBehaviorScript(moduleId); script && openScript) openScript(*script);
+            });
+            blocks->setEnabled(FindBehaviorScript(moduleId) != nullptr);
+        }
+        auto* remove = menu->addAction(QStringLiteral("Remove"), [this, type, attachment]
+        {
+            if (!workspace || !workspace->ActiveScene() || !journal) return;
+            SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
+            (void)transaction.RemoveComponent(selectedEntityId, type, attachment);
+        });
+        remove->setObjectName(QString::fromStdString("saga.inspector.remove." + type));
+        more->setMenu(menu);
+        headerLayout->addWidget(more);
+    }
+
+    /// What the behavior does, in the words of its script's summary.
+    void AddBehaviorSummary(const SceneComponentReadModel& component)
+    {
+        const auto moduleId = ParseComponent(component).value(QStringLiteral("behaviorModuleId"))
+                                  .toString().toStdString();
+        const auto* script = FindBehaviorScript(moduleId);
+        const auto summary = script ? BehaviorSummary(script->Text()) : QString();
+        if (summary.isEmpty()) return;
+        auto* about = new QLabel(summary, sceneGroup);
+        about->setObjectName(QStringLiteral("SagaInspectorBehaviorAbout"));
+        about->setWordWrap(true);
+        SetStyleRole(about, "muted");
+        sceneForm->addRow(about);
     }
 
     void AddComponentMenu(const SceneEntityReadModel& entity)
@@ -543,8 +919,17 @@ struct InspectorPanel::Impl
         auto* add = new QToolButton(sceneGroup);
         add->setObjectName(QStringLiteral("SagaInspectorAddComponent"));
         add->setText(detail == InspectorDetail::Complete ? QStringLiteral("Add Component")
-                                                         : QStringLiteral("Add to Object"));
+                     : Quick() ? QStringLiteral("Add behavior") : QStringLiteral("Add to Object"));
         add->setPopupMode(QToolButton::InstantPopup);
+        if (Quick())
+        {
+            // One wide button at the end, as in the editor design.
+            SetButtonKind(add, "inspectorAdd");
+            add->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            add->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            BindThemedIcon(add, [add](const QIcon& icon) { add->setIcon(icon); }, EditorIcon::Add,
+                           EditorIconSurface::Theme, EditorIconColor::Mono);
+        }
         auto* menu = new QMenu(add);
         for (const auto& preset : BuiltinComponentPresets())
         {
@@ -684,9 +1069,14 @@ struct InspectorPanel::Impl
 
     void AddTransformRow(const QString& label, std::size_t row)
     {
+        AddTransformRow(label, row, sceneForm, sceneGroup);
+    }
+
+    void AddTransformRow(const QString& label, std::size_t row, QFormLayout* form, QWidget* parent)
+    {
         static const char* axes[] = {"X", "Y", "Z"};
         static const char* rowNames[] = {"Position", "Rotation", "Scale"};
-        auto* host = new QWidget(sceneGroup);
+        auto* host = new QWidget(parent);
         auto* layout = new QHBoxLayout(host);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(4);
@@ -717,7 +1107,34 @@ struct InspectorPanel::Impl
             QObject::connect(editor, qOverload<double>(&QDoubleSpinBox::valueChanged),
                 [this, row, axis](double value) { CommitTransformAxis(row, axis, value); });
         }
-        sceneForm->addRow(label, host);
+        form->addRow(label, host);
+    }
+
+    /// Quick keeps position, rotation and size under one line that opens
+    /// them, after the object's behaviors.
+    void AddFoldedTransform(const SceneTransformReadModel& transform)
+    {
+        auto* toggle = new DisclosureRow(QStringLiteral("Position, rotation and size"), sceneGroup);
+        toggle->setObjectName(QStringLiteral("SagaInspectorTransformToggle"));
+        toggle->setChecked(transformOpen);
+        sceneForm->addRow(toggle);
+        auto* box = new QWidget(sceneGroup);
+        box->setObjectName(QStringLiteral("SagaInspectorTransformBox"));
+        auto* form = new QFormLayout(box);
+        form->setContentsMargins(0, 0, 0, 4);
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        AddTransformRow(QStringLiteral("Position"), PositionRow, form, box);
+        AddTransformRow(QStringLiteral("Rotation"), RotationRow, form, box);
+        AddTransformRow(QStringLiteral("Size"), ScaleRow, form, box);
+        box->setVisible(transformOpen);
+        sceneForm->addRow(box);
+        QObject::connect(toggle, &QAbstractButton::toggled, [this, box](bool open)
+        {
+            transformOpen = open;
+            box->setVisible(open);
+        });
+        ShowTransformValues(transform);
+        AddRule();
     }
 
     /// Keeps the open editors when only values changed, so a spin box the
@@ -729,6 +1146,7 @@ struct InspectorPanel::Impl
             componentSignature != ComponentSignature(*entity)) return false;
         if (nameEditor && !nameEditor->hasFocus())
             nameEditor->setText(QString::fromStdString(entity->name));
+        if (Quick()) ShowQuickHeader(*entity);
         if (entity->transform) ShowTransformValues(*entity->transform);
         ShowComponentValues();
         return true;
@@ -743,7 +1161,7 @@ struct InspectorPanel::Impl
         {
             if (editors.empty())
             {
-                placeholder->setText(kNothingSelected);
+                placeholder->setText(Quick() ? kNothingSelectedQuick : kNothingSelected);
                 placeholder->setVisible(true);
             }
             return;
@@ -754,7 +1172,20 @@ struct InspectorPanel::Impl
         placeholder->setVisible(false);
         // Quick and Balanced speak of objects; the id is for Full Control.
         sceneGroup->setTitle(detail == InspectorDetail::Complete ? QStringLiteral("Scene Entity")
-                                                                 : QStringLiteral("Object"));
+                             : Quick() ? QString() : QStringLiteral("Object"));
+        // Quick's header names the object; the sections below need no box.
+        SetStyleRole(sceneGroup, Quick() ? "plainGroup" : "");
+        if (Quick())
+        {
+            ShowQuickHeader(*entity);
+            nameEditor = headerName;
+            for (const auto& component : entity->components)
+                if (component.type != "Transform") AddComponentFields(component);
+            ShowComponentValues();
+            if (entity->transform) AddFoldedTransform(*entity->transform);
+            AddComponentMenu(*entity);
+            return;
+        }
         if (detail == InspectorDetail::Complete)
         {
             auto* identity = new QLabel(QString::fromStdString(entity->entityId), sceneGroup);
@@ -765,15 +1196,7 @@ struct InspectorPanel::Impl
         nameEditor = new QLineEdit(QString::fromStdString(entity->name), sceneGroup);
         nameEditor->setObjectName(QStringLiteral("SagaInspectorName"));
         sceneForm->addRow("Name", nameEditor);
-        QObject::connect(nameEditor, &QLineEdit::editingFinished, [this]
-        {
-            if (!workspace || !workspace->ActiveScene() || !journal || !nameEditor) return;
-            const auto* current = workspace->ActiveScene()->FindEntity(selectedEntityId);
-            const auto name = nameEditor->text().toStdString();
-            if (!current || current->name == name) return;
-            SceneDocumentTransaction transaction(*workspace->ActiveScene(), *journal);
-            (void)transaction.RenameEntity(selectedEntityId, name);
-        });
+        QObject::connect(nameEditor, &QLineEdit::editingFinished, [this] { CommitName(nameEditor); });
         if (entity->transform)
         {
             AddTransformRow("Position", PositionRow);

@@ -19,6 +19,7 @@
 #include "SagaEditor/Workspace/EditorDocumentWorkspace.h"
 #include "SagaEditorQt/EditorIcons.h"
 #include "SagaEditorQt/EditorStyle.h"
+#include "EntityIcon.h"
 #include "KitCardDelegate.h"
 
 #include <QAction>
@@ -61,31 +62,6 @@ constexpr int kIconRole = Qt::UserRole + 2;
 constexpr int kCostEntityRole = Qt::UserRole + 3;
 /// At most this many senders are listed under the tree; the rest are small.
 constexpr int kMaxCostRows = 40;
-
-/// The Saga 16 object icon for an entity: its most telling component, so
-/// a creator sees a camera, a light or a script at a glance.
-EditorIcon IconForEntity(const SceneEntityReadModel& entity)
-{
-    const auto has = [&entity](std::string_view type)
-    {
-        return std::any_of(entity.components.begin(), entity.components.end(),
-            [type](const SceneComponentReadModel& component) { return component.type == type; });
-    };
-    if (has("Camera")) return EditorIcon::Camera;
-    if (has("SpotLight")) return EditorIcon::SpotLight;
-    if (has("DirectionalLight") || has("PointLight")) return EditorIcon::Light;
-    if (has("TriggerVolume")) return EditorIcon::TriggerArea;
-    if (has("BehaviorAttachment") || has("BehaviorReference")) return EditorIcon::ScriptCSharp;
-    if (has("ScriptActionBinding") || has("ScriptEventBinding")) return EditorIcon::Event;
-    if (has("MeshRenderer")) return EditorIcon::Part;
-    // Scenes mark the player's start with a named empty entity.
-    std::string name = entity.name;
-    std::transform(name.begin(), name.end(), name.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (name.find("spawn") != std::string::npos || name.find("playerstart") != std::string::npos)
-        return EditorIcon::SpawnPoint;
-    return EditorIcon::Model;
-}
 
 /// A tree that reports where an entity was dropped and leaves the actual move
 /// to the scene, which rebuilds the tree once the change is accepted.

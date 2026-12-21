@@ -28,6 +28,7 @@ saga_add_editor_module(EditorQt
         Private/SagaEditorQt/Panels/SceneToolbar.cpp
         Private/SagaEditorQt/Panels/InspectorPanel.cpp
         Private/SagaEditorQt/Panels/KitPanel.cpp
+        Private/SagaEditorQt/Panels/EntityIcon.h
         Private/SagaEditorQt/Panels/KitCardDelegate.h
         Private/SagaEditorQt/Panels/KitCardDelegate.cpp
         Private/SagaEditorQt/Panels/ProblemsPanel.cpp

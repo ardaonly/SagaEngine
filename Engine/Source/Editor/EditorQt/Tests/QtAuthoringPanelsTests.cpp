@@ -772,9 +772,30 @@ TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
     QApplication::processEvents();
 
     inspector.SetDetail(SagaEditor::InspectorDetail::Essential);
-    auto* script = widget->findChild<QLabel*>("SagaInspectorBehaviorAttachment.behaviorModuleId");
+    auto* script = widget->findChild<QLabel*>("SagaInspectorTitleBehaviorAttachment");
     ASSERT_NE(script, nullptr);
-    EXPECT_EQ(script->text(), QStringLiteral("Door Opener"));
+    EXPECT_EQ(script->text(), QStringLiteral("Door Opener")) << "the section is titled with the script";
+    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorBehaviorAttachment.behaviorModuleId"), nullptr)
+        << "the script is named once, in the title";
+    auto* running = widget->findChild<QCheckBox*>("SagaInspectorBehaviorAttachment.enabled");
+    ASSERT_NE(running, nullptr) << "on and off sit beside the title";
+    EXPECT_TRUE(running->isChecked());
+    // The header names the object and where it sits; Settings and Blocks follow.
+    auto* header = widget->findChild<QWidget*>("SagaInspectorHeader");
+    ASSERT_NE(header, nullptr);
+    EXPECT_TRUE(header->isVisibleTo(widget));
+    EXPECT_EQ(widget->findChild<QLineEdit*>("SagaInspectorQuickName")->text(), QStringLiteral("Door"));
+    EXPECT_EQ(widget->findChild<QLabel*>("SagaInspectorPath")->text(), QStringLiteral("Scene  /  Root  /  Door"));
+    EXPECT_TRUE(widget->findChild<QToolButton*>("SagaInspectorSettingsTab")->isChecked());
+    EXPECT_NE(widget->findChild<QToolButton*>("SagaInspectorBlocksTab"), nullptr);
+    // Position, rotation and size wait under one line.
+    auto* fold = widget->findChild<QToolButton*>("SagaInspectorTransformToggle");
+    auto* positionX = widget->findChild<QDoubleSpinBox*>("SagaInspectorPositionX");
+    ASSERT_NE(fold, nullptr);
+    ASSERT_NE(positionX, nullptr);
+    EXPECT_FALSE(positionX->isVisibleTo(widget));
+    fold->click();
+    EXPECT_TRUE(positionX->isVisibleTo(widget));
     auto* shape = widget->findChild<QLabel*>("SagaInspectorMeshRenderer.meshAssetId");
     ASSERT_NE(shape, nullptr);
     EXPECT_EQ(shape->text(), QStringLiteral("Cube"));
@@ -787,7 +808,14 @@ TEST(QtAuthoringPanelsTests, InspectorInQuickNamesTheScriptAndShowsOnlyWords)
         EXPECT_FALSE(label->text().contains(QStringLiteral("://")) || label->text().startsWith(QLatin1Char('[')) ||
                      label->text().startsWith(QLatin1Char('{')))
             << label->text().toStdString() << " is engine wording";
-    EXPECT_EQ(widget->findChild<QToolButton*>("SagaInspectorAddComponent")->text(), QStringLiteral("Add to Object"));
+    EXPECT_EQ(widget->findChild<QToolButton*>("SagaInspectorAddComponent")->text(), QStringLiteral("Add behavior"));
+    // Renaming in the header renames the object.
+    auto* name = widget->findChild<QLineEdit*>("SagaInspectorQuickName");
+    name->setText(QStringLiteral("Front Door"));
+    Q_EMIT name->editingFinished();
+    EXPECT_EQ(fixture.workspace.ActiveScene()->FindEntity("door")->name, "Front Door");
+    journal.Undo();
+    QApplication::processEvents();
 
     inspector.SetDetail(SagaEditor::InspectorDetail::Complete);
     EXPECT_EQ(widget->findChild<QToolButton*>("SagaInspectorAddComponent")->text(), QStringLiteral("Add Component"));
