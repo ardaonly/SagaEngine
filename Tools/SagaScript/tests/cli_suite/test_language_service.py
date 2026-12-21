@@ -934,10 +934,41 @@ def test_blocks_project_and_edit_behavior_csharp() -> None:
         assert ("        if (Input.IsPressed(\"Jump\"))\n        {\n"
                 "            Self.Rotate(0, 90 * deltaTime, 0);\n            Log.Info") in moved
         assert "    public override void OnDestroy()\n    {\n    }\n}\n" in candidate(15)
-        assert "Self.Rotate(0, 1 * Time.Delta, 0);" in candidate(16)
+        assert candidate(16) == source.replace("90 * deltaTime", "1 * deltaTime")
         assert ("            if (Input.IsHeld(\"Jump\"))\n            {\n            }\n"
                 "            Log.Info") in candidate(17)
         assert "Self.Rotate(0, 90 * Time.Delta, 0);" in candidate(18)
+
+
+def test_rate_edits_preserve_delta_order_comments_and_line_endings() -> None:
+    with tempfile.TemporaryDirectory(prefix="sagascript-block-rate-") as temporary:
+        root = Path(temporary).resolve()
+        factors = "90 /* degrees */ * deltaTime, Time.Delta * /* axis */ 4, -/* reverse */5 * deltaTime"
+        source = (BLOCK_SOURCE.replace("0, 90 * deltaTime, 0", factors) + BLOCK_STUBS).replace("\n", "\r\n")
+        identity = {"documentId": "door", "documentVersion": 3}
+        exact = {"sourceText": source, "sourceHash": _sha256_text(source)}
+        messages = [
+            _request(1, "initialize", root),
+            _request(2, "project/open", root),
+            _request(3, "document/open", root, **identity,
+                     payload={"path": str(root / "Door.cs"), "text": source}),
+        ]
+        edits = [
+            (0, "0", "90 /* degrees */", "0 /* degrees */"),
+            (1, "2 + 3", "/* axis */ 4", "/* axis */ (2 + 3)"),
+            (2, "-2.5", "-/* reverse */5", "-/* reverse */2.5f"),
+            (2, "7", "-/* reverse */5", "/* reverse */7"),
+        ]
+        for request_id, (slot, value, _, _) in enumerate(edits, 4):
+            operation = {"kind": "setSlot", "blockId": "Door/OnUpdate/0", "slot": slot, "value": value}
+            messages.append(_request(request_id, "blocks/plan", root, **identity,
+                                     payload={**exact, "operation": operation}))
+        messages.append(_request(8, "shutdown", root))
+        replies = _run_in_order(messages)
+        for request_id, (_, _, before, after) in enumerate(edits, 4):
+            plan = replies[request_id]["payload"]
+            assert plan["accepted"], plan["diagnostics"]
+            assert plan["candidateText"] == source.replace(before, after)
 
 
 RICH_BLOCK_SOURCE = (
@@ -1062,6 +1093,7 @@ def test_blocks_cover_variables_conditions_and_loops() -> None:
 
 TESTS = (test_reuses_workspace_and_rejects_stale_versions,
          test_blocks_project_and_edit_behavior_csharp,
+         test_rate_edits_preserve_delta_order_comments_and_line_endings,
          test_blocks_cover_variables_conditions_and_loops,
          test_utf16_positions_and_path_escape_fail_closed,
          test_all_interactive_features_and_preflight,

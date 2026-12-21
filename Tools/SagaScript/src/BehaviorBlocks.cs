@@ -885,7 +885,8 @@ internal static partial class BehaviorBlocks
             if (value is not BinaryExpressionSyntax { RawKind: (int)SyntaxKind.MultiplyExpression } product)
                 return (null, value);
             var amount = IsDelta(product.Right) ? product.Left : IsDelta(product.Left) ? product.Right : null;
-            return amount is null ? (null, value) : (PlainValue(BlockSlotKind.Number, amount).Value, value);
+            // Keep the author's delta source, operand order and trivia outside the amount.
+            return amount is null ? (null, value) : PlainValue(BlockSlotKind.Number, amount);
         case BlockSlotKind.Text:
             return value is LiteralExpressionSyntax { RawKind: (int)SyntaxKind.StringLiteralExpression } text &&
                    !text.Token.Text.StartsWith('@') && !text.Token.Text.StartsWith("\"\"\"", StringComparison.Ordinal)
@@ -1267,6 +1268,15 @@ internal static partial class BehaviorBlocks
 
     // ─── Values ─────────────────────────────────────────────────────────────
 
+    private static string FormatRate(string value, bool includeDelta)
+    {
+        var amount = FormatSlot(BlockSlotKind.Number, value);
+        // An expression must stay a single factor on either side of the product.
+        if (!double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            amount = "(" + amount + ")";
+        return includeDelta && amount != "0" ? amount + " * Time.Delta" : amount;
+    }
+
     /// <summary>A box value as C#: numbers become float literals, text a string literal.</summary>
     private static string FormatSlot(BlockSlotKind kind, string value)
     {
@@ -1282,13 +1292,7 @@ internal static partial class BehaviorBlocks
             var formatted = ((float)number).ToString("R", CultureInfo.InvariantCulture);
             return formatted.Contains('.') || formatted.Contains('E') ? formatted + "f" : formatted;
         case BlockSlotKind.Rate:
-        {
-            var amount = FormatSlot(BlockSlotKind.Number, value);
-            if (amount == "0") return "0";
-            // An expression amount keeps its own precedence: (speed + 1) * Time.Delta.
-            var plain = double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out _);
-            return (plain ? amount : "(" + amount + ")") + " * Time.Delta";
-        }
+            return FormatRate(value, includeDelta: true);
         case BlockSlotKind.Text:
             return SymbolDisplay.FormatLiteral(value, quote: true);
         case BlockSlotKind.Toggle:
@@ -1428,9 +1432,16 @@ internal static partial class BehaviorBlocks
         var target = description.Slots[slot];
         if (!target.Editable)
             throw new BlockEditException("Blocks.ReadOnlySlot", "This value can only be changed in C#.");
+        // Only a bare zero needs a new delta factor. Existing rates target the number.
         var replacement = target.Kind == BlockSlotKind.Rate
-            ? FormatSlot(target.Kind, value)
+            ? FormatRate(value, includeDelta: target.Node == target.EditTarget)
             : Grouped(target.EditTarget, FormatSlot(target.Kind, value));
+        if (target.Kind == BlockSlotKind.Rate && target.EditTarget is PrefixUnaryExpressionSyntax minus)
+        {
+            // The sign belongs to the value, but a comment between it and the literal does not.
+            var trivia = source[minus.OperatorToken.Span.End..minus.Operand.SpanStart];
+            replacement = replacement.Insert(replacement.StartsWith('-') ? 1 : 0, trivia);
+        }
         return source.Remove(target.EditTarget.SpanStart, target.EditTarget.Span.Length)
             .Insert(target.EditTarget.SpanStart, replacement);
     }

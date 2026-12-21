@@ -50,6 +50,7 @@ constexpr std::string_view kSpinner =
     "        if (turns > 3)\n"
     "        {\n"
     "            turns = 0;\n"
+    "            Self.Rotate(0, 60 /* degrees */ * deltaTime, 0);\n"
     "        }\n"
     "        else\n"
     "        {\n"
@@ -127,6 +128,19 @@ TEST(BehaviorBlocksControllerTests, ProjectsBlocksAndEachEditIsOneUndoableCSharp
     EXPECT_EQ(spinner.events[0].scope.size(), 2u);
     EXPECT_EQ(rotate.text, "Self.Rotate(0, 90, 0);");
     EXPECT_TRUE(rotate.note.empty());
+
+    const auto* rate = SagaEditor::FindBehaviorBlock(projection, "Spinner/OnUpdate/1/1");
+    ASSERT_NE(rate, nullptr);
+    ASSERT_EQ(rate->templateId, "motion.spin");
+    SagaEditor::BehaviorBlockOperation setRate{.kind = "setSlot", .blockId = rate->id, .value = "30", .slot = 1};
+    ASSERT_EQ(controller.Apply(document, setRate), "");
+    std::string expected(original);
+    const auto amount = expected.find("60 /* degrees */");
+    ASSERT_NE(amount, std::string::npos);
+    expected.replace(amount, 2, "30");
+    EXPECT_EQ(document.Text(), expected);
+    journal.Undo();
+    EXPECT_EQ(document.Text(), original);
 
     SagaEditor::BehaviorBlockOperation setSpeed{.kind = "setSlot", .blockId = rotate.id, .value = "45", .slot = 1};
     EXPECT_EQ(controller.Apply(document, setSpeed), "");
