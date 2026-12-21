@@ -115,7 +115,8 @@ public:
     /// Moves the session to another scene's world; the players stay. Call
     /// with every behavior stopped and state already cleared for the scene.
     ///
-    /// Server: tells every player which scene it is and sends them its world.
+    /// Server: announces the scene now and sends its initialized world at
+    /// the end of the first frame, after the scene's behaviors have started.
     /// Client: call it for the scene in PendingScene. The client is Ready
     /// again once the server's world arrived.
     ///
@@ -217,6 +218,9 @@ private:
         NetPeerId id = 0;
         std::vector<EntityRecord> sent; ///< What this player last got, per entity.
         std::uint64_t stateRevision = 0;
+        bool sentEmptyWorld = false;
+        bool scenePending = false;
+        std::size_t nextOwner = 0; ///< Resume the initial ownership list after a full queue.
     };
     struct OwnedEntity
     {
@@ -240,23 +244,24 @@ private:
         SagaEngine::Scripting::ScriptEntityHandle entity) const noexcept;
     [[nodiscard]] EntityRecord Read(std::size_t index) const;
     void HandleSessionEvent(SagaEngine::Networking::GameSessionEvent& event);
-    void ClientHandleMessage(SagaEngine::Networking::GameSessionEvent& event);
+    void ClientHandleMessage(SagaEngine::Networking::GameSessionEvent& event, bool enteringScene);
     /// A game message, when it was sent in the scene this side is in.
     void ReceiveGameMessage(NetPeerId from, SagaEngine::Networking::GameSessionEvent& event);
 
     // Server
     void ServerPeerJoined(NetPeerId id, const std::string& name);
     void ServerPeerLeft(NetPeerId id, const std::string& name);
-    void ServerSendScene(NetPeerId to);
+    [[nodiscard]] bool ServerSendScene(NetPeerId to);
+    void ServerSendUpdate(PeerState& peer);
     void ServerSendWorld(PeerState& peer);
-    void ServerSendState(PeerState& peer);
-    void ServerSendOwner(std::size_t index, NetPeerId to = kNetEveryone);
+    [[nodiscard]] bool ServerSendState(PeerState& peer);
+    bool ServerSendOwner(std::size_t index, NetPeerId to = kNetEveryone);
     void ServerReceiveMoves(NetPeerId from, std::span<const std::uint8_t> bytes);
     void ServerCheckOwnedMoves();
 
     // Client
     void ClientReceiveScene(std::span<const std::uint8_t> bytes);
-    void ClientReceiveWorld(std::span<const std::uint8_t> bytes);
+    void ClientReceiveWorld(std::span<const std::uint8_t> bytes, bool enteringScene);
     void ClientReceiveState(std::span<const std::uint8_t> bytes);
     void ClientReceiveOwner(std::span<const std::uint8_t> bytes);
     void ClientReceivePlayers(std::span<const std::uint8_t> bytes);
@@ -306,6 +311,7 @@ private:
     NetPeerId localPlayer_ = 0;
     bool everJoined_ = false;
     bool receivedWorld_ = false;
+    bool sceneStartPending_ = false; ///< Server: first frame after BeginScene.
     std::uint32_t nowMs_ = 0;
     std::uint32_t lastSendMs_ = 0;
     std::uint32_t lastMoveSendMs_ = 0;

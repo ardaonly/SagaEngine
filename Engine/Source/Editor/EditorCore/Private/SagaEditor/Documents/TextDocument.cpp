@@ -208,11 +208,18 @@ DocumentSaveStatus TextDocument::Save()
     if (!Validate(text_))
         return DocumentSaveStatus::ValidationFailed;
     if (CheckExternalChange() != DocumentExternalChangeState::Unchanged)
+    {
+        // Keep the candidate tied to the original base. A later load must see the conflict.
+        FlushRecovery();
         return DocumentSaveStatus::Conflict;
+    }
     const auto publication = persistence_->Publish(snapshot_.canonicalSourcePath, text_,
         std::to_string(snapshot_.inMemoryRevision));
     if (!publication.renamed)
     {
+        // A save can fail while the journal is still one edit behind. Retry only
+        // pending recovery and leave the source error visible to the caller.
+        FlushRecovery();
         diagnostics_ = {{"Document.AtomicSaveFailed", SagaEngine::Core::ErrorText(publication.error), snapshot_.canonicalSourcePath}};
         return DocumentSaveStatus::WriteFailed;
     }

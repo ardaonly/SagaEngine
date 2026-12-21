@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
+# SagaPackage.lock records the byte hashes of these inputs on every platform.
+Samples/**/*.sagaproj text eol=lf
+Engine/Distribution/Packages/**/*.json text eol=lf

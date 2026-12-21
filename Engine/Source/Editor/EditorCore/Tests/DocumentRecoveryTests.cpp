@@ -6,6 +6,12 @@
 
 #include <chrono>
 #include <fstream>
+#include <functional>
+#include <memory>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace
 {
@@ -26,6 +32,39 @@ std::string Read(const fs::path& path)
     std::ifstream input(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
+
+// Arm only around Save(). ReplaceText can write a journal through the same
+// publisher, and the document may have normalized the caller's source path.
+struct SaveFault
+{
+    using Point = SagaEditor::DocumentPersistenceFaultPoint;
+
+    explicit SaveFault(Point selected) : target(selected) {}
+
+    std::error_code operator()(Point current, const fs::path& path)
+    {
+        if (!armed) return {};
+        if (current == Point::TemporaryOpen) temporary = path;
+        if (current != target) return {};
+        ++hits;
+        observed = path;
+        return std::make_error_code(std::errc::io_error);
+    }
+
+    SagaEditor::DocumentSaveStatus DuringSave(SagaEditor::TextDocument& document)
+    {
+        armed = true;
+        const auto status = document.Save();
+        armed = false;
+        return status;
+    }
+
+    Point target;
+    bool armed = false;
+    int hits = 0;
+    fs::path observed;
+    fs::path temporary;
+};
 }
 
 TEST(DocumentRecoveryTests, IndependentPublishersDoNotShareTemporaryNames)
@@ -195,19 +234,45 @@ TEST(DocumentRecoveryTests, PreRenameFaultsPreserveCanonicalBytes)
     for (const auto point : {Point::TemporaryOpen, Point::TemporaryWrite,
             Point::TemporaryFlush, Point::FileSync, Point::AtomicRename})
     {
+        SCOPED_TRACE(::testing::Message() << "Publication fault " << static_cast<int>(point));
         const auto root = Root("fault");
-        auto persistence = std::make_shared<SagaEditor::AtomicDocumentPersistence>(
-            [point, source = root / "Scripts/Door.cs"](Point current, const fs::path& path)
-            {
-                return current == point && (path == source || path.filename().string().find("Door.cs.saga-tmp") == 0)
-                    ? std::make_error_code(std::errc::io_error) : std::error_code{};
-            });
+        SaveFault fault(point);
+        auto persistence = std::make_shared<SagaEditor::AtomicDocumentPersistence>(std::ref(fault));
+        // Exercise a path that normalizes differently even without a Windows short name.
+        const auto alias = root / "Scripts" / "." / "Door.cs";
         SagaEditor::TextDocument document("door", SagaEditor::DocumentKind::CSharpSource,
-            root / "Scripts/Door.cs", 1, true, {}, persistence);
+            alias, 1, true, {}, persistence);
         ASSERT_TRUE(document.Load());
         ASSERT_TRUE(document.ReplaceText("replacement\n"));
-        EXPECT_EQ(document.Save(), SagaEditor::DocumentSaveStatus::WriteFailed);
-        EXPECT_EQ(Read(root / "Scripts/Door.cs"), "original\n");
+        document.FlushRecovery();
+        ASSERT_FALSE(document.HasPendingRecovery());
+        const auto before = document.Snapshot();
+        ASSERT_TRUE(fs::equivalent(alias, before.canonicalSourcePath));
+        const auto journal = Read(before.recoveryReference);
+        ASSERT_FALSE(journal.empty());
+
+        const auto status = fault.DuringSave(document);
+        ASSERT_EQ(fault.hits, 1);
+        ASSERT_FALSE(fault.temporary.empty());
+        EXPECT_EQ(fault.observed, point == Point::AtomicRename ? before.canonicalSourcePath : fault.temporary);
+        EXPECT_FALSE(fs::exists(fault.temporary));
+        EXPECT_EQ(status, SagaEditor::DocumentSaveStatus::WriteFailed);
+        EXPECT_EQ(Read(before.canonicalSourcePath), "original\n");
+        EXPECT_EQ(Read(before.recoveryReference), journal);
+        EXPECT_EQ(document.Text(), "replacement\n");
+        EXPECT_EQ(document.Snapshot().baseDiskHash, before.baseDiskHash);
+        EXPECT_EQ(document.Snapshot().inMemoryRevision, before.inMemoryRevision);
+        EXPECT_TRUE(document.Snapshot().dirty);
+        EXPECT_TRUE(document.CanUndo());
+        EXPECT_EQ(document.RequestClose(), SagaEditor::DocumentCloseStatus::RequiresDecision);
+        ASSERT_FALSE(document.Diagnostics().empty());
+        EXPECT_EQ(document.Diagnostics().front().code, "Document.AtomicSaveFailed");
+
+        ASSERT_EQ(document.Save(), SagaEditor::DocumentSaveStatus::Saved);
+        EXPECT_EQ(Read(before.canonicalSourcePath), "replacement\n");
+        EXPECT_FALSE(fs::exists(before.recoveryReference));
+        EXPECT_FALSE(document.Snapshot().dirty);
+        EXPECT_TRUE(document.Diagnostics().empty());
         fs::remove_all(root);
     }
 }
@@ -217,25 +282,180 @@ TEST(DocumentRecoveryTests, PostRenameSyncAndRecoveryCleanupFaultsKeepNewCanonic
     using Point = SagaEditor::DocumentPersistenceFaultPoint;
     for (const auto point : {Point::ParentDirectorySync, Point::RecoveryCleanup})
     {
+        SCOPED_TRACE(::testing::Message() << "Publication fault " << static_cast<int>(point));
         const auto root = Root("post-rename");
-        auto persistence = std::make_shared<SagaEditor::AtomicDocumentPersistence>(
-            [point, source = root / "Scripts/Door.cs"](Point current, const fs::path& path)
-            {
-                const auto applies = point == Point::ParentDirectorySync
-                    ? path == source.parent_path() : path.extension() == ".json";
-                return current == point && applies
-                    ? std::make_error_code(std::errc::io_error) : std::error_code{};
-            });
+        SaveFault fault(point);
+        auto persistence = std::make_shared<SagaEditor::AtomicDocumentPersistence>(std::ref(fault));
         SagaEditor::TextDocument document("door", SagaEditor::DocumentKind::CSharpSource,
             root / "Scripts/Door.cs", 1, true, {}, persistence);
         ASSERT_TRUE(document.Load());
         ASSERT_TRUE(document.ReplaceText("replacement\n"));
-        EXPECT_EQ(document.Save(), SagaEditor::DocumentSaveStatus::Saved);
-        EXPECT_EQ(Read(root / "Scripts/Door.cs"), "replacement\n");
-        EXPECT_FALSE(document.Snapshot().dirty);
+        document.FlushRecovery();
+        ASSERT_FALSE(document.HasPendingRecovery());
+        const auto& snapshot = document.Snapshot();
+        ASSERT_TRUE(fs::is_regular_file(snapshot.recoveryReference));
+
+        const auto status = fault.DuringSave(document);
+        ASSERT_EQ(fault.hits, 1);
+        const bool cleanup = point == Point::RecoveryCleanup;
+        const auto target = cleanup ? snapshot.recoveryReference : snapshot.canonicalSourcePath.parent_path();
+        EXPECT_EQ(fault.observed, target);
+        EXPECT_EQ(status, SagaEditor::DocumentSaveStatus::Saved);
+        EXPECT_EQ(Read(snapshot.canonicalSourcePath), "replacement\n");
+        EXPECT_FALSE(snapshot.dirty);
+        ASSERT_EQ(document.Diagnostics().size(), 1u);
+        EXPECT_EQ(document.Diagnostics().front().code,
+                  cleanup ? "Document.RecoveryCleanupDeferred" : "Document.PostRenameDurabilityWarning");
+        EXPECT_EQ(document.HasPendingRecovery(), cleanup);
+        EXPECT_EQ(fs::exists(snapshot.recoveryReference), cleanup);
+        document.FlushRecovery();
+        EXPECT_FALSE(document.HasPendingRecovery());
+        EXPECT_FALSE(fs::exists(snapshot.recoveryReference));
+        EXPECT_EQ(Read(snapshot.canonicalSourcePath), "replacement\n");
         fs::remove_all(root);
     }
 }
+
+TEST(DocumentRecoveryTests, FailedSaveRetriesThePendingJournalBeforeReturning)
+{
+    using Point = SagaEditor::DocumentPersistenceFaultPoint;
+    for (const bool failJournalAgain : {false, true})
+    {
+        SCOPED_TRACE(::testing::Message() << "Journal also fails " << failJournalAgain);
+        const auto root = Root("pending-save");
+        fs::path journal;
+        bool blockJournal = false;
+        bool blockSource = false;
+        int journalAttempts = 0;
+        auto persistence = std::make_shared<SagaEditor::AtomicDocumentPersistence>(
+            [&](Point point, const fs::path& path) -> std::error_code
+            {
+                if (point != Point::AtomicRename) return {};
+                const bool recovery = path == journal;
+                if (recovery) ++journalAttempts;
+                if (recovery ? blockJournal : blockSource)
+                    return std::make_error_code(std::errc::io_error);
+                return {};
+            });
+        const auto source = root / "Scripts/Door.cs";
+        SagaEditor::TextDocument document("door", SagaEditor::DocumentKind::CSharpSource,
+            source, 1, true, {}, persistence);
+        ASSERT_TRUE(document.Load());
+        journal = document.Snapshot().recoveryReference;
+        ASSERT_TRUE(document.ReplaceText("first\n"));
+        document.FlushRecovery();
+        const auto previous = Read(journal);
+        ASSERT_FALSE(previous.empty());
+
+        // Leave the latest edit pending even on machines slower than the typing interval.
+        blockJournal = true;
+        ASSERT_TRUE(document.ReplaceText("latest\n"));
+        ASSERT_TRUE(document.HasPendingRecovery());
+        blockJournal = failJournalAgain;
+        blockSource = true;
+        journalAttempts = 0;
+        ASSERT_EQ(document.Save(), SagaEditor::DocumentSaveStatus::WriteFailed);
+        EXPECT_EQ(journalAttempts, 1);
+        EXPECT_EQ(Read(source), "original\n");
+        EXPECT_EQ(document.Text(), "latest\n");
+        EXPECT_TRUE(document.Snapshot().dirty);
+        EXPECT_EQ(document.HasPendingRecovery(), failJournalAgain);
+        ASSERT_FALSE(document.Diagnostics().empty());
+        EXPECT_EQ(document.Diagnostics().front().code, "Document.AtomicSaveFailed");
+        if (failJournalAgain)
+        {
+            EXPECT_EQ(Read(journal), previous);
+            EXPECT_EQ(document.Recovery().status, SagaEditor::DocumentRecoveryStatus::IoFailure);
+            EXPECT_EQ(document.Recovery().diagnostic.code, "Document.RecoveryPublishFailed");
+            blockJournal = false;
+            document.FlushRecovery();
+        }
+        EXPECT_FALSE(document.HasPendingRecovery());
+
+        // A second reader sees the disk state without flushing the original document.
+        SagaEditor::TextDocument reader("door", SagaEditor::DocumentKind::CSharpSource, source, 1, true);
+        ASSERT_TRUE(reader.Load());
+        EXPECT_EQ(reader.Text(), "original\n");
+        EXPECT_EQ(reader.Recovery().status, SagaEditor::DocumentRecoveryStatus::Recoverable);
+        EXPECT_EQ(reader.Recovery().recoverableText, "latest\n");
+        blockSource = false;
+        ASSERT_EQ(document.Save(), SagaEditor::DocumentSaveStatus::Saved);
+        EXPECT_EQ(Read(source), "latest\n");
+        EXPECT_FALSE(fs::exists(journal));
+        fs::remove_all(root);
+    }
+}
+
+TEST(DocumentRecoveryTests, SaveConflictKeepsLatestCandidateOnItsOriginalBase)
+{
+    using Point = SagaEditor::DocumentPersistenceFaultPoint;
+    const auto root = Root("pending-conflict");
+    const auto source = root / "Scripts/Door.cs";
+    bool block = true;
+    auto persistence = std::make_shared<SagaEditor::AtomicDocumentPersistence>(
+        [&](Point point, const fs::path&)
+        {
+            return block && point == Point::TemporaryWrite ? std::make_error_code(std::errc::io_error)
+                                                         : std::error_code{};
+        });
+    SagaEditor::TextDocument document("door", SagaEditor::DocumentKind::CSharpSource,
+        source, 1, true, {}, persistence);
+    ASSERT_TRUE(document.Load());
+    const auto base = document.Snapshot().baseDiskHash;
+    ASSERT_TRUE(document.ReplaceText("local\n"));
+    ASSERT_TRUE(document.HasPendingRecovery());
+    block = false;
+    std::ofstream(source, std::ios::binary | std::ios::trunc) << "external\n";
+    ASSERT_EQ(document.Save(), SagaEditor::DocumentSaveStatus::Conflict);
+    EXPECT_FALSE(document.HasPendingRecovery());
+    EXPECT_EQ(document.Snapshot().baseDiskHash, base);
+    EXPECT_EQ(document.Snapshot().externalChange, SagaEditor::DocumentExternalChangeState::Changed);
+    EXPECT_TRUE(document.Snapshot().dirty);
+    EXPECT_EQ(document.Text(), "local\n");
+
+    SagaEditor::TextDocument reader("door", SagaEditor::DocumentKind::CSharpSource, source, 1, true);
+    ASSERT_TRUE(reader.Load());
+    EXPECT_EQ(reader.Recovery().status, SagaEditor::DocumentRecoveryStatus::StaleBase);
+    EXPECT_EQ(reader.Recovery().baseDiskHash, base);
+    EXPECT_EQ(reader.Recovery().recoverableText, "local\n");
+    EXPECT_FALSE(reader.RecoverAsDirtyBuffer());
+    EXPECT_EQ(reader.Text(), "external\n");
+    EXPECT_EQ(Read(source), "external\n");
+    fs::remove_all(root);
+}
+
+#ifdef _WIN32
+TEST(DocumentRecoveryTests, WindowsSharingViolationLeavesTheDocumentReadyToRetry)
+{
+    const auto root = Root("sharing");
+    const auto source = root / "Scripts/Door.cs";
+    SagaEditor::TextDocument document("door", SagaEditor::DocumentKind::CSharpSource, source, 1, true);
+    ASSERT_TRUE(document.Load());
+    ASSERT_TRUE(document.ReplaceText("pending\n"));
+    document.FlushRecovery();
+    const auto journal = document.Snapshot().recoveryReference;
+    ASSERT_TRUE(fs::is_regular_file(journal));
+
+    // Readers may still check the base, but the open handle denies replacement.
+    const auto handle = ::CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(handle, INVALID_HANDLE_VALUE);
+    const auto status = document.Save();
+    ASSERT_TRUE(::CloseHandle(handle));
+    ASSERT_EQ(status, SagaEditor::DocumentSaveStatus::WriteFailed);
+    EXPECT_EQ(Read(source), "original\n");
+    EXPECT_EQ(document.Text(), "pending\n");
+    EXPECT_TRUE(document.Snapshot().dirty);
+    EXPECT_EQ(document.InspectRecovery(), SagaEditor::DocumentRecoveryStatus::Recoverable);
+    EXPECT_EQ(document.Recovery().recoverableText, "pending\n");
+
+    ASSERT_EQ(document.Save(), SagaEditor::DocumentSaveStatus::Saved);
+    EXPECT_EQ(Read(source), "pending\n");
+    EXPECT_FALSE(document.Snapshot().dirty);
+    EXPECT_FALSE(fs::exists(journal));
+    fs::remove_all(root);
+}
+#endif
 
 TEST(DocumentRecoveryTests, SuccessfulSaveRemovesObsoleteJournal)
 {

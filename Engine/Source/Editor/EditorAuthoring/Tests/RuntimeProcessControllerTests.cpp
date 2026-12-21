@@ -3,10 +3,13 @@
 #include "SagaEditor/Play/RuntimeProcessController.h"
 #include "SagaEditor/Commands/UndoRedoStack.h"
 #include "SagaEditor/Diagnostics/EditorDiagnosticsService.h"
+#include "SagaEditor/Packages/PackageWorkflowController.h"
 #include "SagaEditor/SceneEditing/SceneDocumentTransaction.h"
 #include "SagaEditor/SceneEditing/SceneObjectPresets.h"
 #include "SagaEditor/Scripting/NewBehavior.h"
 #include "SagaEditor/Scripting/SagaScriptLanguageServiceSession.h"
+#include "SagaEditor/Scripting/ScriptAnalysisCoordinator.h"
+#include "SagaEditor/Scripting/ScriptProjectionSession.h"
 #include "SagaEditor/VisualBlocks/BehaviorBlocksController.h"
 #include "SagaEditor/Play/PlayPreparationPipeline.h"
 #include "SagaEditor/Processes/ToolProcessRunner.h"
@@ -951,6 +954,25 @@ public sealed class Arrival : SagaBehavior
     ASSERT_TRUE(workspace.SaveAll());
     ASSERT_TRUE(workspace.SetActiveScene(first));
 
+    // EditorShell refreshes the packages when a new scene changes the project
+    // manifest. Play itself only verifies the selected generation.
+    const auto lockPath = parent / "TwoScenes" / "SagaPackage.lock";
+    {
+        SagaEditor::ProjectReadinessSession readiness;
+        SagaEditor::PackageStateCatalog catalog;
+        SagaEditor::PackageModuleWorkflow workflow(readiness, catalog);
+        SagaEditor::ScriptAnalysisCoordinator analysis;
+        SagaEditor::ScriptProjectionSession projection;
+        SagaEditor::EditorDiagnosticsService diagnostics;
+        SagaEditor::PackageWorkflowController packages(workspace, readiness, catalog,
+            workflow, analysis, projection, diagnostics);
+        const auto refreshed = packages.OpenOrRefresh();
+        ASSERT_EQ(refreshed.status, SagaEditor::PackageWorkflowStatus::Applied)
+            << refreshed.code << ": " << refreshed.message;
+    }
+    const auto selectedLock = ReadText(lockPath);
+    ASSERT_FALSE(selectedLock.empty());
+
     SagaEditor::RuntimeProcessController controller;
     SagaEditor::RuntimeProcessLaunchRequest request;
     request.playSessionId = "two-scenes";
@@ -1030,6 +1052,7 @@ public sealed class Arrival : SagaBehavior
     EXPECT_NE(serverText.find("level 2 runs"), std::string::npos) << serverText;
     EXPECT_EQ(serverCode, 0) << ReadText(serverLog);
     EXPECT_EQ(playerCode, 0) << ReadText(playerLog);
+    EXPECT_EQ(ReadText(lockPath), selectedLock) << "Play must leave the selected package lock intact";
 
     workspace.Close();
     std::error_code ignored;

@@ -109,6 +109,32 @@ def copy_sample(sample: Path, destination: Path) -> None:
                     ignore=shutil.ignore_patterns("Build", ".saga", "bin", "obj"))
 
 
+def select_packages(report: Report, args: argparse.Namespace, project_file: Path) -> bool:
+    """A refresh can select a generation, but must leave the sample lock intact."""
+    project = project_file.parent
+    lock = project / "SagaPackage.lock"
+    try:
+        before = lock.read_bytes()
+    except OSError as error:
+        return report.check("packages", False, f"Cannot read SagaPackage.lock before refresh: {error}")
+
+    refreshed = run_tool([args.dotnet, args.packager, "generation-refresh", "--project", project_file,
+                          "--engine-root", args.engine_root, "--lock", lock,
+                          "--generated-out", project / "Build/Packages",
+                          "--runtime-bridge", args.runtime_bridge,
+                          "--out", project / "Build/TestSetup/package-generation.json"], timeout=300)
+    if refreshed.returncode != 0:
+        detail = tail(refreshed.stdout + refreshed.stderr)
+        return report.check("packages", False, detail or f"generation-refresh exited {refreshed.returncode}")
+    try:
+        after = lock.read_bytes()
+    except OSError as error:
+        return report.check("packages", False, f"Cannot read SagaPackage.lock after refresh: {error}")
+    if before != after:
+        return report.check("packages", False, "generation-refresh changed the tracked SagaPackage.lock")
+    return report.check("packages", True, "package generation selected from the tracked lock")
+
+
 def load_launch(output: Path) -> tuple[list[str], dict, Path]:
     """The command, environment and envelope the export records for itself."""
     run = json.loads((output / "StandaloneRun.saga.json").read_text(encoding="utf-8"))
@@ -367,17 +393,7 @@ def main(argv: list[str] | None = None) -> int:
         output = work / "o"
         copy_sample(args.sample, project)
         project_file = project / project_file.name
-        lock = project / "SagaPackage.lock"
-        lock_before = lock.read_bytes()
-
-        refreshed = run_tool([args.dotnet, args.packager, "generation-refresh", "--project", project_file,
-                              "--engine-root", args.engine_root, "--lock", lock,
-                              "--generated-out", project / "Build/Packages",
-                              "--runtime-bridge", args.runtime_bridge,
-                              "--out", project / "Build/TestSetup/package-generation.json"], timeout=300)
-        if not report.check("packages", refreshed.returncode == 0 and lock.read_bytes() == lock_before,
-                            "package generation selected from the tracked lock" if refreshed.returncode == 0
-                            else tail(refreshed.stdout + refreshed.stderr)):
+        if not select_packages(report, args, project_file):
             return finish(report, args.report)
 
         started = time.monotonic()

@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -60,6 +64,78 @@ FAKE_GAME = textwrap.dedent("""
         "status": status, "framesExecuted": frames, "shutdownClassification": shutdown,
         "interactionActionCount": 2}))
 """)
+
+
+class CheckoutTests(unittest.TestCase):
+    def test_windows_checkout_keeps_locked_input_bytes(self) -> None:
+        root = Path(__file__).resolve().parents[4]
+        if not (root / ".git").exists() or shutil.which("git") is None:
+            self.skipTest("requires a Git checkout")
+
+        def git(*args: str) -> bytes:
+            return subprocess.check_output(["git", "-c", "core.autocrlf=true", *args], cwd=root)
+
+        # Ask Git for checkout bytes without writing files or changing the user's config.
+        for pattern in ("Samples/**/*.sagaproj", "Engine/Distribution/Packages/**/*.json"):
+            paths = git("ls-files", "-z", "--", ":(glob)" + pattern).split(b"\0")
+            self.assertTrue(any(paths), pattern)
+            for raw in filter(None, paths):
+                path = raw.decode("utf-8")
+                with self.subTest(path=path):
+                    expected = git("cat-file", "blob", ":" + path)
+                    actual = git("cat-file", "--filters", "--path=" + path, ":" + path)
+                    self.assertNotIn(b"\r\n", expected)
+                    self.assertEqual(actual, expected)
+
+
+class PackageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        self.project = root / "StarterArena.sagaproj"
+        self.project.write_bytes(b"{}\n")
+        self.lock = root / "SagaPackage.lock"
+        self.lock.write_bytes(b"{}\n")
+        self.report = smoke.Report("StarterArena")
+        self.args = argparse.Namespace(
+            dotnet="dotnet", packager="sagapack.dll", engine_root=root, runtime_bridge=root / "bridge.dll")
+
+    def test_refresh_accepts_an_unchanged_lock(self) -> None:
+        with patch.object(smoke, "run_tool", return_value=subprocess.CompletedProcess([], 0)):
+            self.assertTrue(smoke.select_packages(self.report, self.args, self.project))
+        self.assertTrue(self.report.passed)
+
+    def test_refresh_rejects_line_ending_only_changes(self) -> None:
+        def rewrite(*args, **kwargs):
+            self.lock.write_bytes(b"{}\r\n")
+            return subprocess.CompletedProcess([], 0)
+
+        with patch.object(smoke, "run_tool", side_effect=rewrite):
+            self.assertFalse(smoke.select_packages(self.report, self.args, self.project))
+        self.assertIn("changed the tracked SagaPackage.lock", self.report.checks[-1].detail)
+
+    def test_missing_lock_is_reported_before_invoking_the_packager(self) -> None:
+        self.lock.unlink()
+        with patch.object(smoke, "run_tool") as tool:
+            self.assertFalse(smoke.select_packages(self.report, self.args, self.project))
+        tool.assert_not_called()
+        self.assertIn("before refresh", self.report.checks[-1].detail)
+
+    def test_disappearing_lock_is_reported_after_refresh(self) -> None:
+        def remove(*args, **kwargs):
+            self.lock.unlink()
+            return subprocess.CompletedProcess([], 0)
+
+        with patch.object(smoke, "run_tool", side_effect=remove):
+            self.assertFalse(smoke.select_packages(self.report, self.args, self.project))
+        self.assertIn("after refresh", self.report.to_json()["checks"][-1]["detail"])
+
+    def test_failed_refresh_keeps_the_packager_diagnostic(self) -> None:
+        failure = subprocess.CompletedProcess([], 1, stdout="", stderr="Package.Lock.GraphMismatch")
+        with patch.object(smoke, "run_tool", return_value=failure):
+            self.assertFalse(smoke.select_packages(self.report, self.args, self.project))
+        self.assertIn("Package.Lock.GraphMismatch", self.report.checks[-1].detail)
 
 
 class GameTest(unittest.TestCase):

@@ -287,7 +287,8 @@ struct QtUIMainWindow::Impl
     WorkflowStateCallback                         onWorkflowStatePoll;
     QToolBar*                                     mainToolbar = nullptr;
     QToolBar*                                     modeToolbar = nullptr;
-    QTimer*                                       workflowStateTimer = nullptr;
+    QObject*                                      editorContext = nullptr;
+    QObject*                                      commandContext = nullptr;
     std::vector<EditorWorkMode>                   workModes;
     std::string                                   activeWorkMode;
     /// The switcher's buttons, so a check follows the mode even while a
@@ -442,7 +443,7 @@ struct QtUIMainWindow::Impl
     {
         commandActions[commandId].push_back(action);
         action->setData(QString::fromStdString(commandId));
-        QObject::connect(action, &QAction::triggered, action, [this, action]
+        QObject::connect(action, &QAction::triggered, commandContext, [this, action]
         {
             if (onCommand)
                 onCommand(action->data().toString().toStdString());
@@ -469,7 +470,7 @@ struct QtUIMainWindow::Impl
 
     void StartWorkflowStateTimer()
     {
-        workflowStateTimer = new QTimer(window);
+        auto* workflowStateTimer = new QTimer(editorContext);
         workflowStateTimer->setObjectName(kWorkflowStateTimerObjectName);
         workflowStateTimer->setInterval(100);
         QObject::connect(workflowStateTimer, &QTimer::timeout,
@@ -504,12 +505,15 @@ struct QtUIMainWindow::Impl
         window->setDockNestingEnabled(true);
         // Tabs sit on top of a zone and name its panels, as in a browser.
         window->setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
-        dockChromeTimer = new QTimer(window);
+        editorContext = new QObject(window);
+        commandContext = new QObject(editorContext);
+        dockChromeTimer = new QTimer(editorContext);
+        dockChromeTimer->setObjectName(QStringLiteral("SagaEditorDockChromeTimer"));
         dockChromeTimer->setSingleShot(true);
         dockChromeTimer->setInterval(0);
-        QObject::connect(dockChromeTimer, &QTimer::timeout, window,
+        QObject::connect(dockChromeTimer, &QTimer::timeout, editorContext,
                          [this] { RefreshDockChrome(); });
-        QObject::connect(window, &QMainWindow::tabifiedDockWidgetActivated, window,
+        QObject::connect(window, &QMainWindow::tabifiedDockWidgetActivated, editorContext,
                          [this](QDockWidget*) { ScheduleDockChrome(); });
     }
 
@@ -565,7 +569,7 @@ struct QtUIMainWindow::Impl
                 BindThemedIcon(close, [close](const QIcon& icon) { close->setIcon(icon); },
                                EditorIcon::Close, EditorIconSurface::Theme,
                                EditorIconColor::Mono, 10);
-                QObject::connect(close, &QToolButton::clicked, tabs, [this, tabs, close]
+                QObject::connect(close, &QToolButton::clicked, editorContext, [this, tabs, close]
                 {
                     for (int at = 0; at < tabs->count(); ++at)
                     {
@@ -587,6 +591,13 @@ struct QtUIMainWindow::Impl
 
     ~Impl()
     {
+        // The product window survives ReturnHome. Disconnect the editor before
+        // restoring its menu bar or removing docks that can still emit signals.
+        delete editorContext;
+        editorContext = nullptr;
+        commandContext = nullptr;
+        dockChromeTimer = nullptr;
+
         // A window the editor borrowed gets its menu bar back.
         if (!ownsWindow && hidWindowMenuBar && window->menuWidget())
             window->menuWidget()->setVisible(true);
@@ -602,13 +613,6 @@ struct QtUIMainWindow::Impl
             window->removeToolBar(modeToolbar);
             delete modeToolbar;
             modeToolbar = nullptr;
-        }
-        if (workflowStateTimer)
-        {
-            workflowStateTimer->stop();
-            workflowStateTimer->disconnect();
-            delete workflowStateTimer;
-            workflowStateTimer = nullptr;
         }
         if (mainToolbar)
         {
@@ -704,7 +708,7 @@ struct QtUIMainWindow::Impl
             group->addButton(button);
             row->addWidget(button);
             modeButtons.emplace_back(button);
-            QObject::connect(button, &QToolButton::clicked, button,
+            QObject::connect(button, &QToolButton::clicked, commandContext,
                 [this, id = mode.id]
                 {
                     if (id == activeWorkMode)
@@ -788,7 +792,13 @@ int QtUIMainWindow::GetHeight() const noexcept { return m_impl->window->height()
 void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
 {
     Impl& impl = *m_impl;
+    // A toolbar retired with deleteLater can still receive input this turn.
+    delete impl.commandContext;
+    impl.commandContext = new QObject(impl.editorContext);
     impl.commandActions.clear();
+    impl.projectButton = nullptr;
+    impl.saveButton = nullptr;
+    impl.playOptionsButton = nullptr;
     impl.headerRightMarker = nullptr;
     impl.playAction = nullptr;
     impl.RetireToolbar(impl.mainToolbar);
@@ -806,8 +816,11 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
     if (!header)
     {
         for (const MenuDescriptor& menuDesc : layout.menus)
-            impl.FillMenu(windowBar->addMenu(QString::fromStdString(menuDesc.title)),
-                          menuDesc.items);
+        {
+            auto* menu = windowBar->addMenu(QString::fromStdString(menuDesc.title));
+            QObject::connect(impl.commandContext, &QObject::destroyed, menu, &QObject::deleteLater);
+            impl.FillMenu(menu, menuDesc.items);
+        }
         impl.RebuildWorkModeSwitcher();
         return;
     }
@@ -870,7 +883,7 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
     }
     impl.projectButton = project;
     impl.ShowProjectName();
-    QObject::connect(impl.window, &QWidget::windowTitleChanged, project,
+    QObject::connect(impl.window, &QWidget::windowTitleChanged, impl.commandContext,
                      [m = m_impl.get()] { m->ShowProjectName(); });
     bar->addWidget(project);
 
@@ -968,7 +981,8 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
         SetButtonKind(button, "saveState");
         BindThemedIcon(button, [button](const QIcon& drawn) { button->setIcon(drawn); },
                        EditorIcon::Save, EditorIconSurface::Theme, EditorIconColor::Mono);
-        QObject::connect(button, &QToolButton::clicked, button, [m = m_impl.get(), saveAction]
+        QObject::connect(button, &QToolButton::clicked, impl.commandContext,
+                         [m = m_impl.get(), saveAction]
         {
             if (m->saveDirty)
                 saveAction->trigger();
@@ -1007,14 +1021,27 @@ void QtUIMainWindow::ApplyShellLayout(const ShellLayout& layout)
             SetButtonKind(button, "primary");
         }
         impl.playAction = action;
-        QObject::connect(action, &QObject::destroyed, impl.window,
+        QObject::connect(action, &QObject::destroyed, impl.commandContext,
             [m = m_impl.get(), action] { if (m->playAction == action) m->playAction = nullptr; });
         Impl* owner = m_impl.get();
+        const QPointer<QObject> context(impl.commandContext);
         BindThemedIcon(bar,
-            [owner](const QIcon& drawn) { owner->playIcon = drawn; owner->ShowPlayState(); },
+            [owner, context](const QIcon& drawn)
+            {
+                if (!context)
+                    return;
+                owner->playIcon = drawn;
+                owner->ShowPlayState();
+            },
             EditorIcon::Play, EditorIconSurface::Inverse, EditorIconColor::Mono);
         BindThemedIcon(bar,
-            [owner](const QIcon& drawn) { owner->stopIcon = drawn; owner->ShowPlayState(); },
+            [owner, context](const QIcon& drawn)
+            {
+                if (!context)
+                    return;
+                owner->stopIcon = drawn;
+                owner->ShowPlayState();
+            },
             EditorIcon::Stop, EditorIconSurface::Inverse, EditorIconColor::Mono);
 
         // The arrow beside Play holds the other ways to play.
@@ -1266,7 +1293,7 @@ void QtUIMainWindow::ApplyWorkModeLayout(const WorkModeLayout& layout)
 
     // Visibility is applied after the layout, so sizes and open tabs are set
     // once the panels of this mode are shown.
-    QTimer::singleShot(0, window,
+    QTimer::singleShot(0, m_impl->editorContext,
         [window, horizontalDocks, horizontalSizes, verticalDocks, verticalSizes, firstTabs]
         {
             // Panels shown for this mode settle their own minimum sizes first,
@@ -1386,11 +1413,11 @@ void QtUIMainWindow::DockPanel(QWidget*           widget,
         m_impl->window->addDockWidget(Impl::ToDockArea(area), dock);
     }
 
-    QObject::connect(dock, &QDockWidget::visibilityChanged, dock,
+    QObject::connect(dock, &QDockWidget::visibilityChanged, m_impl->editorContext,
                      [this](bool) { m_impl->ScheduleDockChrome(); });
-    QObject::connect(dock, &QDockWidget::topLevelChanged, dock,
+    QObject::connect(dock, &QDockWidget::topLevelChanged, m_impl->editorContext,
                      [this](bool) { m_impl->ScheduleDockChrome(); });
-    QObject::connect(dock, &QDockWidget::dockLocationChanged, dock,
+    QObject::connect(dock, &QDockWidget::dockLocationChanged, m_impl->editorContext,
                      [this](Qt::DockWidgetArea) { m_impl->ScheduleDockChrome(); });
 
     m_impl->dockMap[panelId] = dock;

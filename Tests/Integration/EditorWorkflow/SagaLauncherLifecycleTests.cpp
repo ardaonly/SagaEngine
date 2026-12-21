@@ -6,10 +6,15 @@
 
 #include "Launcher/SagaNewProjectDialog.h"
 
+#include "SagaEditor/Shell/ShellLayout.h"
 #include "SagaEditor/Workspace/ProjectViewState.h"
 
+#include <QCoreApplication>
+#include <QEvent>
 #include <QFrame>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QTreeWidget>
 
@@ -17,6 +22,8 @@
 
 namespace
 {
+constexpr const char* kDockChromeTimerObjectName = "SagaEditorDockChromeTimer";
+
 /// A failed open shows a modal error box. Closes the next modal dialog that
 /// appears, so the test does not wait for a person to press OK. Returns a
 /// flag that turns true once a dialog was closed.
@@ -237,24 +244,29 @@ TEST(SagaHomeUiTest, FailedOpenStaysHomeAndEditorCanUnmountAndRemount)
     EXPECT_FALSE(window.OpenProject("missing-project.sagaproj"));
     EXPECT_TRUE(*dismissed) << "a failed open explains itself in an error box";
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Home);
+    EXPECT_TRUE(window.findChildren<QTimer*>(kDockChromeTimerObjectName).empty());
 
     const auto project = TestSourceRoot() /
         "Samples/StarterArena/StarterArena.sagaproj";
     ASSERT_TRUE(window.OpenProject(project));
+    EXPECT_EQ(window.findChildren<QTimer*>(kDockChromeTimerObjectName).size(), 1);
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Editor);
     EXPECT_EQ(window.windowTitle(), "Saga — StarterArena");
     EXPECT_NE(window.findChild<QDockWidget*>("saga.panel.hierarchy"), nullptr);
     EXPECT_NE(window.findChild<QDockWidget*>("saga.panel.inspector"), nullptr);
 
     window.ReturnHome();
+    EXPECT_TRUE(window.findChildren<QTimer*>(kDockChromeTimerObjectName).empty());
     QApplication::processEvents();
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Home);
     EXPECT_EQ(window.windowTitle(), "Saga");
     EXPECT_TRUE(window.findChildren<QDockWidget*>().empty());
 
     ASSERT_TRUE(window.OpenProject(project));
+    EXPECT_EQ(window.findChildren<QTimer*>(kDockChromeTimerObjectName).size(), 1);
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Editor);
     window.ReturnHome();
+    EXPECT_TRUE(window.findChildren<QTimer*>(kDockChromeTimerObjectName).empty());
     QApplication::processEvents();
     EXPECT_EQ(window.State(), SagaProduct::SagaMainWindowState::Home);
 }
@@ -513,6 +525,135 @@ TEST(SagaHomeUiTest, AttachedWorkflowTimerDoesNotOutliveEditorAdapter)
         EXPECT_EQ(callbackCount, 0);
         EXPECT_EQ(timerCount(), baseline);
     }
+}
+
+TEST(SagaHomeUiTest, DockRefreshStopsWhenTheEditorDetaches)
+{
+    QMainWindow owner;
+    auto* stack = new QStackedWidget(&owner);
+    owner.setCentralWidget(stack);
+    for (int cycle = 0; cycle < 3; ++cycle)
+    {
+        QPointer<QTimer> refresh;
+        QPointer<QDockWidget> retired;
+        {
+            SagaEditor::QtUIMainWindow editorWindow(owner, *stack);
+            editorWindow.DockPanel(new QWidget(), "saga.panel.hierarchy",
+                                   "Hierarchy", SagaEditor::UIDockArea::Left);
+            retired = owner.findChild<QDockWidget*>("saga.panel.hierarchy");
+            ASSERT_FALSE(retired.isNull());
+            const auto timers = owner.findChildren<QTimer*>(kDockChromeTimerObjectName);
+            ASSERT_EQ(timers.size(), 1);
+            refresh = timers.front();
+            refresh->stop();
+            Q_EMIT owner.tabifiedDockWidgetActivated(retired.data());
+            ASSERT_TRUE(refresh->isActive());
+            ASSERT_TRUE(QMetaObject::invokeMethod(
+                refresh.data(), "timeout", Qt::QueuedConnection));
+            editorWindow.UndockPanel("saga.panel.hierarchy");
+        }
+
+        ASSERT_TRUE(refresh.isNull());
+        if (retired)
+            QCoreApplication::sendPostedEvents(retired.data(), QEvent::DeferredDelete);
+        EXPECT_TRUE(retired.isNull());
+        QApplication::processEvents();
+        EXPECT_TRUE(owner.findChildren<QTimer*>(kDockChromeTimerObjectName).empty());
+    }
+}
+
+TEST(SagaHomeUiTest, ReplacedShellActionsStopDispatchingBeforeDeferredDeletion)
+{
+    QMainWindow owner;
+    auto* stack = new QStackedWidget(&owner);
+    owner.setCentralWidget(stack);
+    int calls = 0;
+    SagaEditor::QtUIMainWindow editorWindow(owner, *stack);
+    editorWindow.SetOnCommand([&calls](const std::string&) { ++calls; });
+    SagaEditor::ShellLayout layout;
+    layout.menus.push_back({"File", {{"Save", "saga.test.save", {}, false}}});
+    layout.mainToolbarItems.push_back({"Play", "saga.command.world.play", {}, false});
+    editorWindow.ApplyShellLayout(layout);
+    QPointer<QAction> save = FindCommand(&owner, "saga.test.save");
+    QPointer<QAction> play = FindCommand(&owner, "saga.command.world.play");
+    ASSERT_FALSE(save.isNull());
+    ASSERT_FALSE(play.isNull());
+    save->trigger();
+    play->trigger();
+    ASSERT_EQ(calls, 2);
+
+    editorWindow.ApplyShellLayout(SagaEditor::ShellLayout{});
+    if (save)
+        save->trigger();
+    if (play)
+        play->trigger();
+    EXPECT_EQ(calls, 2);
+}
+
+TEST(SagaHomeUiTest, QueuedMenuCommandCannotReachNextEditor)
+{
+    QMainWindow owner;
+    auto* stack = new QStackedWidget(&owner);
+    owner.setCentralWidget(stack);
+    int oldCalls = 0;
+    int newCalls = 0;
+    QPointer<QAction> pending;
+    QPointer<QMenu> menu;
+    SagaEditor::ShellLayout layout;
+    layout.menus.push_back({"File", {{"Save", "saga.test.save", {}, false}}});
+    {
+        SagaEditor::QtUIMainWindow first(owner, *stack);
+        first.SetOnCommand([&oldCalls](const std::string&) { ++oldCalls; });
+        first.ApplyShellLayout(layout);
+        pending = FindCommand(&owner, "saga.test.save");
+        ASSERT_FALSE(pending.isNull());
+        menu = qobject_cast<QMenu*>(pending->parent());
+        ASSERT_FALSE(menu.isNull());
+        ASSERT_TRUE(QMetaObject::invokeMethod(
+            pending.data(), "trigger", Qt::QueuedConnection));
+    }
+
+    SagaEditor::QtUIMainWindow second(owner, *stack);
+    second.SetOnCommand([&newCalls](const std::string&) { ++newCalls; });
+    second.ApplyShellLayout(layout);
+    if (pending)
+        QCoreApplication::sendPostedEvents(pending.data(), QEvent::MetaCall);
+    EXPECT_EQ(oldCalls, 0);
+    EXPECT_EQ(newCalls, 0);
+    if (menu)
+        QCoreApplication::sendPostedEvents(menu.data(), QEvent::DeferredDelete);
+    EXPECT_TRUE(menu.isNull());
+    EXPECT_TRUE(pending.isNull());
+
+    auto* current = FindCommand(&owner, "saga.test.save");
+    ASSERT_NE(current, nullptr);
+    current->trigger();
+    EXPECT_EQ(newCalls, 1);
+}
+
+TEST(SagaHomeUiTest, DetachingHeaderRestoresTheBorrowedMenuBar)
+{
+    QMainWindow owner;
+    auto* stack = new QStackedWidget(&owner);
+    owner.setCentralWidget(stack);
+    QPointer<QMenuBar> original = owner.menuBar();
+    original->setVisible(true);
+    ASSERT_FALSE(original->isHidden());
+    {
+        SagaEditor::QtUIMainWindow editorWindow(owner, *stack);
+        SagaEditor::ShellLayout header;
+        header.mainToolbarItems.push_back({"Play", "saga.command.world.play", {}, false});
+        editorWindow.ApplyShellLayout(header);
+        ASSERT_FALSE(original.isNull());
+        EXPECT_TRUE(original->isHidden());
+        // The previous toolbar is still waiting for deferred deletion.
+        editorWindow.ApplyShellLayout(header);
+    }
+
+    ASSERT_FALSE(original.isNull());
+    EXPECT_EQ(owner.menuWidget(), original.data());
+    EXPECT_FALSE(original->isHidden());
+    owner.setWindowTitle(QStringLiteral("Home"));
 }
 
 TEST(SagaHomeUiTest, AttachedEditorLeavesClosePolicyWithProductWindow)

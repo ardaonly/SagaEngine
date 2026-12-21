@@ -458,15 +458,12 @@ void RuntimeNetSession::EndFrame(std::uint32_t nowMs, double frameSeconds)
     {
         ServerCheckOwnedMoves();
         const auto interval = 1000U / std::max<std::uint32_t>(1, options_.sendRateHz);
-        if (nowMs - lastSendMs_ >= interval)
+        const bool initial = std::exchange(sceneStartPending_, false);
+        if (initial || nowMs - lastSendMs_ >= interval)
         {
             lastSendMs_ = nowMs;
             ++costRound_;
-            for (auto& peer : peers_)
-            {
-                ServerSendWorld(peer);
-                ServerSendState(peer);
-            }
+            for (auto& peer : peers_) ServerSendUpdate(peer);
         }
     }
     else
@@ -517,17 +514,17 @@ void RuntimeNetSession::HandleSessionEvent(Net::GameSessionEvent& event)
             break;
         case Kind::Message:
             if (pendingScene_) waiting_.push_back(std::move(event));
-            else ClientHandleMessage(event);
+            else ClientHandleMessage(event, false);
             break;
     }
 }
 
-void RuntimeNetSession::ClientHandleMessage(Net::GameSessionEvent& event)
+void RuntimeNetSession::ClientHandleMessage(Net::GameSessionEvent& event, bool enteringScene)
 {
     switch (event.channel)
     {
         case kPlayersChannel: ClientReceivePlayers(event.bytes); break;
-        case kWorldChannel: ClientReceiveWorld(event.bytes); break;
+        case kWorldChannel: ClientReceiveWorld(event.bytes, enteringScene); break;
         case kStateChannel: ClientReceiveState(event.bytes); break;
         case kOwnerChannel: ClientReceiveOwner(event.bytes); break;
         case kSceneChannel: ClientReceiveScene(event.bytes); break;
@@ -569,14 +566,16 @@ void RuntimeNetSession::BeginScene(Scripting::ISagaScriptWorld& world,
         ++sceneNumber_;
         sceneId_ = std::move(sceneId);
         LOG_INFO(kTag, "Every player moves to the scene %s.", sceneId_.c_str());
-        ++costRound_;
+        // OnStart runs after BeginScene. Publish its changes in the first
+        // world instead of sending the authored defaults and waiting a tick.
+        sceneStartPending_ = true;
         for (auto& peer : peers_)
         {
             peer.sent.assign(entityCount_, {});
             peer.stateRevision = 0;
-            ServerSendScene(peer.id);
-            ServerSendWorld(peer);
-            ServerSendState(peer);
+            peer.sentEmptyWorld = false;
+            peer.nextOwner = 0;
+            peer.scenePending = !ServerSendScene(peer.id);
         }
         return;
     }
@@ -590,17 +589,18 @@ void RuntimeNetSession::BeginScene(Scripting::ISagaScriptWorld& world,
     {
         // The server may have moved on again already.
         if (pendingScene_) waiting_.push_back(std::move(event));
-        else ClientHandleMessage(event);
+        else ClientHandleMessage(event, true);
     }
 }
 
-void RuntimeNetSession::ServerSendScene(NetPeerId to)
+bool RuntimeNetSession::ServerSendScene(NetPeerId to)
 {
     Writer writer;
     writer.Put(sceneNumber_);
     writer.PutString(sceneId_);
-    session_->Send(to, kSceneChannel, writer.Bytes(), true);
+    if (!session_->Send(to, kSceneChannel, writer.Bytes(), true)) return false;
     CountCost(RuntimeNetCostKind::Players, std::nullopt, {}, {}, writer.Size(), 1);
+    return true;
 }
 
 void RuntimeNetSession::ClientReceiveScene(std::span<const std::uint8_t> bytes)
@@ -724,13 +724,12 @@ void RuntimeNetSession::ServerPeerJoined(NetPeerId id, const std::string& name)
     peer.sent.resize(entityCount_);
     peers_.push_back(std::move(peer));
     // A newcomer starts in the game's first scene; send it to this one.
-    if (!sceneId_.empty()) ServerSendScene(id);
-    // The full world and every owner, before anything else changes.
-    ++costRound_;
-    ServerSendWorld(peers_.back());
-    ServerSendState(peers_.back());
-    for (std::size_t index = 0; index < entityCount_; ++index)
-        if (owners_[index] != 0) ServerSendOwner(index, id);
+    if (!sceneId_.empty()) peers_.back().scenePending = !ServerSendScene(id);
+    if (!sceneStartPending_)
+    {
+        ++costRound_;
+        ServerSendUpdate(peers_.back());
+    }
     playerEvents_.push_back({true, {id, name}});
     Observe({0, NetEventKind::Joined, id});
 }
@@ -783,26 +782,62 @@ bool RuntimeNetSession::SetOwner(Scripting::ScriptEntityHandle entity, NetPeerId
     return true;
 }
 
-void RuntimeNetSession::ServerSendOwner(std::size_t index, NetPeerId to)
+bool RuntimeNetSession::ServerSendOwner(std::size_t index, NetPeerId to)
 {
+    // The first frame sends the final owner list, including OnStart changes.
+    if (sceneStartPending_) return true;
     Writer writer;
     writer.Put(static_cast<std::uint16_t>(index));
     writer.Put(owners_[index]);
     writer.Put(owned_[index].epoch);
     if (to == kNetEveryone) session_->Broadcast(kOwnerChannel, writer.Bytes(), true);
-    else session_->Send(to, kOwnerChannel, writer.Bytes(), true);
+    else if (!session_->Send(to, kOwnerChannel, writer.Bytes(), true)) return false;
     CountCost(RuntimeNetCostKind::Owner, index, {}, {}, writer.Size(),
               to == kNetEveryone ? PlayerCount() : 1);
+    return true;
+}
+
+void RuntimeNetSession::ServerSendUpdate(PeerState& peer)
+{
+    // Reliable channels share an order. The last world record lets the
+    // player start, so the scene, owners and score must be queued first.
+    if (peer.scenePending)
+    {
+        if (!ServerSendScene(peer.id)) return;
+        peer.scenePending = false;
+        peer.nextOwner = 0;
+    }
+    while (peer.nextOwner < entityCount_)
+    {
+        if (owners_[peer.nextOwner] != 0 && !ServerSendOwner(peer.nextOwner, peer.id)) return;
+        ++peer.nextOwner;
+    }
+    if (ServerSendState(peer)) ServerSendWorld(peer);
 }
 
 void RuntimeNetSession::ServerSendWorld(PeerState& peer)
 {
-    Writer writer;
-    const auto flush = [&]
+    if (entityCount_ == 0)
     {
-        if (writer.Empty()) return;
-        session_->Send(peer.id, kWorldChannel, writer.Bytes(), true);
+        // An empty scene still needs one world message to release Ready().
+        if (!peer.sentEmptyWorld)
+            peer.sentEmptyWorld = session_->Send(peer.id, kWorldChannel, {}, true);
+        return;
+    }
+    Writer writer;
+    std::size_t first = 0;
+    const auto flush = [&](std::size_t end)
+    {
+        if (writer.Empty()) return true;
+        if (!session_->Send(peer.id, kWorldChannel, writer.Bytes(), true))
+        {
+            // The reliable queue is full. Retry this range next round, not
+            // just the entities that changed since the rejected message.
+            for (auto i = first; i < end; ++i) peer.sent[i].known = false;
+            return false;
+        }
         writer.Clear();
+        return true;
     };
     for (std::size_t index = 0; index < entityCount_; ++index)
     {
@@ -824,7 +859,8 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
             if (fresh || !Near(sent.color, now.color)) fields |= kFieldColor;
             if (fields == 0) continue;
         }
-        if (writer.Size() + 64 > kMessageBudget) flush();
+        if (writer.Size() + 64 > kMessageBudget && !flush(index)) return;
+        if (writer.Empty()) first = index;
         const auto before = writer.Size();
         writer.Put(static_cast<std::uint16_t>(index));
         writer.Put(fields);
@@ -839,26 +875,29 @@ void RuntimeNetSession::ServerSendWorld(PeerState& peer)
                   writer.Size() - before, 1, fields, costRound_);
         sent = now;
     }
-    flush();
+    (void)flush(entityCount_);
 }
 
-void RuntimeNetSession::ServerSendState(PeerState& peer)
+bool RuntimeNetSession::ServerSendState(PeerState& peer)
 {
     const auto changed = state_.ChangedSince(peer.stateRevision);
-    if (changed.empty()) return;
+    if (changed.empty()) return true;
     Writer writer;
+    auto revision = peer.stateRevision;
     const auto flush = [&]
     {
-        if (writer.Empty()) return;
-        session_->Send(peer.id, kStateChannel, writer.Bytes(), true);
+        if (writer.Empty()) return true;
+        if (!session_->Send(peer.id, kStateChannel, writer.Bytes(), true)) return false;
+        peer.stateRevision = revision;
         writer.Clear();
+        return true;
     };
     for (const auto& item : changed)
     {
         std::size_t size = 8 + 2 + item.behavior.size() + 2 + item.key.size() + 1 + 8;
         if (const auto* text = std::get_if<std::string>(&item.value)) size += 2 + text->size();
         if (size > kMessageBudget) continue; // A value too large for one message stays local.
-        if (writer.Size() + size > kMessageBudget) flush();
+        if (writer.Size() + size > kMessageBudget && !flush()) return false;
         const auto before = writer.Size();
         writer.Put(item.entity);
         writer.PutString(item.behavior);
@@ -874,9 +913,9 @@ void RuntimeNetSession::ServerSendState(PeerState& peer)
         CountCost(RuntimeNetCostKind::Shared,
                   IndexOf(Scripting::ScriptEntityHandle{item.entity}), item.behavior, item.key,
                   writer.Size() - before, 1, 0, costRound_);
-        peer.stateRevision = std::max(peer.stateRevision, item.revision);
+        revision = item.revision;
     }
-    flush();
+    return flush();
 }
 
 void RuntimeNetSession::ServerReceiveMoves(NetPeerId from, std::span<const std::uint8_t> bytes)
@@ -996,8 +1035,11 @@ void RuntimeNetSession::ClientReceivePlayers(std::span<const std::uint8_t> bytes
     }
 }
 
-void RuntimeNetSession::ClientReceiveWorld(std::span<const std::uint8_t> bytes)
+void RuntimeNetSession::ClientReceiveWorld(std::span<const std::uint8_t> bytes, bool enteringScene)
 {
+    // The first world includes every index in order, even destroyed ones.
+    // Large worlds span multiple reliable messages.
+    bool complete = entityCount_ == 0 && bytes.empty();
     Reader reader(bytes);
     while (!reader.AtEnd())
     {
@@ -1013,6 +1055,7 @@ void RuntimeNetSession::ClientReceiveWorld(std::span<const std::uint8_t> bytes)
         if ((fields & kFieldScale) && !reader.Get(scale)) return;
         if ((fields & kFieldColor) && !reader.Get(color)) return;
         if (index >= entityCount_) continue;
+        if (index + 1U == entityCount_) complete = true;
         const auto entity = HandleAt(index);
         if (fields & kFieldDestroyed)
         {
@@ -1031,12 +1074,12 @@ void RuntimeNetSession::ClientReceiveWorld(std::span<const std::uint8_t> bytes)
 
         const bool mine = owners_[index] != 0 && owners_[index] == localPlayer_;
         auto& glide = glides_[index];
-        // The first picture of the world, the player's own character and
-        // long jumps land at once; everything else glides there.
+        // Catch up to all changes queued while loading before starting
+        // the new scene. Only live movement needs smoothing.
         const auto current = world_->GetPosition(entity);
         const bool far = (fields & kFieldPosition) && current.Succeeded() &&
             Distance(V(current.position), position) > kSnapDistance;
-        if (!receivedWorld_ || mine || far)
+        if (!receivedWorld_ || enteringScene || mine || far)
         {
             if (fields & kFieldPosition) (void)world_->SetPosition(entity, V(position));
             if (fields & kFieldRotation) (void)world_->SetRotation(entity, Q(rotation));
@@ -1054,7 +1097,7 @@ void RuntimeNetSession::ClientReceiveWorld(std::span<const std::uint8_t> bytes)
         if (fields & kFieldRotation) glide.rotation = rotation;
         glide.active = true;
     }
-    receivedWorld_ = true;
+    if (complete) receivedWorld_ = true;
 }
 
 void RuntimeNetSession::ClientReceiveState(std::span<const std::uint8_t> bytes)
@@ -1102,7 +1145,7 @@ void RuntimeNetSession::ClientReceiveOwner(std::span<const std::uint8_t> bytes)
 
 void RuntimeNetSession::ClientSendMoves(std::uint32_t nowMs)
 {
-    if (localPlayer_ == 0) return;
+    if (!Ready()) return;
     const auto interval = 1000U / std::max<std::uint32_t>(1, options_.sendRateHz);
     if (nowMs - lastMoveSendMs_ < interval) return;
     const bool refresh = nowMs - lastMoveSendMs_ >= kMoveRefreshMs;
