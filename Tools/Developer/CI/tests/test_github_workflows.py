@@ -127,6 +127,20 @@ class WorkflowContractTests(unittest.TestCase):
                 rules = {f.rule for f in checker.check_workflow(f".github/workflows/{name}", text)}
                 self.assertIn("permissions", rules)
 
+    def test_cleanup_write_access_is_scoped_to_one_job(self) -> None:
+        path = ".github/workflows/cleanup-dependabot.yml"
+        job = self.release_workflow("cleanup", "contents").replace(
+            "      contents: write", "      contents: write\n      pull-requests: read")
+        self.assertEqual(checker.check_workflow(path, job), [])
+        for name, fixture in (
+            ("other.yml", job),
+            (path, job.replace("  cleanup:", "  build:")),
+            (path, job.replace("pull-requests: read", "pull-requests: write")),
+            (path, job.replace("contents: read", "contents: write")),
+        ):
+            with self.subTest(name=name, fixture=fixture):
+                self.assertIn("permissions", {f.rule for f in checker.check_workflow(name, fixture)})
+
     def test_release_workflow_top_level_write_is_rejected(self) -> None:
         text = self.release_workflow("publish", "contents").replace(
             "permissions:\n  contents: read\n", "permissions:\n  contents: write\n", 1)

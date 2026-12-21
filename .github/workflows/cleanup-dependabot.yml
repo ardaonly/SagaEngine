@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Dependabot branch cleanup
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/cleanup-dependabot.yml"
+      - "Tools/Developer/CI/cleanup_dependabot.py"
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: List eligible branches without deleting them
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-branch-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Remove retired Dependabot branches
+    if: github.repository == 'ardaonly/SagaEngine' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      # Only the trusted main branch supplies code. Never check out a PR.
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          sparse-checkout: |
+            Tools/Developer/CI
+      - name: Check branch ownership and remove unchanged heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.preview }}
+        run: |
+          args=()
+          if [[ "$PREVIEW" == "false" ]]; then args+=(--apply); fi
+          python3 Tools/Developer/CI/cleanup_dependabot.py "${args[@]}"
+        shell: bash

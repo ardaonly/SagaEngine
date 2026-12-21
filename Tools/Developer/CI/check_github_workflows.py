@@ -32,11 +32,10 @@ REPOSITORY_WRITE_RE = re.compile(
 )
 
 
-# The only write permissions any workflow may hold: the release workflow's
-# publish job needs contents: write to create the GitHub Release, and the wiki
-# deploy job needs pages: write to publish SagaWiki to GitHub Pages. Every
-# other job, and every workflow's top level, stays read-only.
-RELEASE_WRITE_ALLOWLIST = {
+# Only these jobs may publish a release, deploy Pages or delete retired bot
+# branches. Workflow defaults and all other jobs stay read-only.
+JOB_WRITE_ALLOWLIST = {
+    ("cleanup-dependabot.yml", "cleanup"): "contents",
     ("release.yml", "publish"): "contents",
     ("deploy-sagawiki.yml", "deploy"): "pages",
 }
@@ -106,7 +105,7 @@ def allowed_write_stripped(path: str, text: str) -> str:
     """
     name = Path(path).name
     jobs = workflow_jobs(text)
-    for (workflow_name, job_name), scope in RELEASE_WRITE_ALLOWLIST.items():
+    for (workflow_name, job_name), scope in JOB_WRITE_ALLOWLIST.items():
         if name != workflow_name or job_name not in jobs:
             continue
         body = jobs[job_name]
