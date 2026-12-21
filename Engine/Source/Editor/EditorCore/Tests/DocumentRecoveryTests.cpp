@@ -11,6 +11,10 @@
 
 #ifdef _WIN32
 #include <windows.h>
+// Keep the common dialog macro from rewriting TextDocument::ReplaceText.
+#ifdef ReplaceText
+#undef ReplaceText
+#endif
 #endif
 
 namespace
