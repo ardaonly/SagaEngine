@@ -118,7 +118,7 @@ enum class SagaAssetParts
 struct SagaAssetImport
 {
     std::filesystem::path folder;              ///< Relative to the project.
-    std::vector<std::filesystem::path> files;  ///< Written, relative to the project.
+    std::vector<std::filesystem::path> files;  ///< Copied or reused, relative to the project.
     std::string credit;  ///< The attribution line, for the creator to keep.
     std::string failure; ///< Why nothing was copied.
 };
@@ -129,14 +129,15 @@ struct SagaAssetImport
 /// Copies the chosen files of `item` into `projectRoot`/Content/SagaAssets/
 /// <id>/, checking each file's SHA-256, with an asset.json that records the
 /// title, the source, the license, the credit line, the clips and each
-/// file's hash. Copying again replaces the earlier copy. Nothing is
-/// written when a file is missing or does not match its hash.
+/// file's hash. An identical copy is reused. A new selection replaces
+/// an intact copy of the same id. Untracked files, edited payloads and
+/// unrelated folders block replacement and are reported in failure.
 [[nodiscard]] SagaAssetImport ImportSagaAsset(const SagaAssetCatalog& catalog,
                                               const SagaAssetItem& item,
                                               const std::filesystem::path& projectRoot,
                                               SagaAssetParts parts = SagaAssetParts::All);
 
-/// True when the project already holds a copy of `item`.
+/// True for a matching project copy record. Import checks the file hashes.
 [[nodiscard]] bool ProjectHasSagaAsset(const std::filesystem::path& projectRoot,
                                        const SagaAssetItem& item);
 

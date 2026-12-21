@@ -11,6 +11,8 @@
 #include <cctype>
 #include <fstream>
 #include <iomanip>
+#include <map>
+#include <set>
 #include <sstream>
 #include <system_error>
 
@@ -68,10 +70,11 @@ bool SafeRelative(const std::string& path)
 }
 
 /// An asset id becomes a folder name, so it may only hold letters,
-/// digits, '.', '-' and '_' and may not start with a dot.
+/// digits, '.', '-' and '_' and may not start or end with a dot.
 bool SafeId(const std::string& id)
 {
-    if (id.empty() || id.front() == '.') return false;
+    if (id.empty() || id.front() == '.' || id.back() == '.')
+        return false;
     return std::all_of(id.begin(), id.end(), [](unsigned char c)
     {
         return std::isalnum(c) || c == '.' || c == '-' || c == '_';
@@ -148,6 +151,134 @@ std::vector<SagaAssetGroup> ReadGroups(const Json& root, const char* key)
         for (const auto& entry : *list)
             if (entry.is_object()) groups.push_back({Text(entry, "id"), Text(entry, "title")});
     return groups;
+}
+
+std::optional<Json> ReadCopyRecord(const fs::path& folder, const std::string& id)
+{
+    std::error_code error;
+    const auto path = folder / "asset.json";
+    if (!fs::is_directory(fs::symlink_status(folder, error)) ||
+        !fs::is_regular_file(fs::symlink_status(path, error)))
+        return std::nullopt;
+    const auto bytes = ReadBytes(path);
+    if (!bytes)
+        return std::nullopt;
+    auto record = Json::parse(*bytes, nullptr, false);
+    if (!record.is_object() || Text(record, "schema") != kImportSchema ||
+        !record.contains("schemaVersion") || record.at("schemaVersion") != 1 ||
+        Text(record, "id") != id || !record.contains("files") ||
+        !record.at("files").is_array() || record.at("files").empty())
+        return std::nullopt;
+    return record;
+}
+
+// Only replace files that still match the last import. Walk the directory
+// itself so a name in a damaged record can never direct a read elsewhere.
+std::string ReplacementProblem(const fs::path& folder, const Json& record)
+{
+    std::map<fs::path, std::string> expected;
+    for (const auto& entry : record.at("files"))
+    {
+        const auto name = Text(entry, "file");
+        if (name.empty() || !expected.emplace(name, Text(entry, "sha256")).second)
+            return "The file list in asset.json is invalid.";
+    }
+
+    std::error_code error;
+    for (fs::directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
+    {
+        const auto name = it->path().filename();
+        if (name == "asset.json")
+            continue;
+        const auto found = expected.find(name);
+        if (found == expected.end() || !fs::is_regular_file(it->symlink_status(error)))
+            return "The project folder contains files outside the original copy.";
+        const auto bytes = ReadBytes(it->path());
+        if (!bytes || Sha256Hex(*bytes) != found->second)
+            return name.string() + " has changed or cannot be read.";
+        expected.erase(found);
+    }
+    if (error)
+        return "Saga could not check the project folder.";
+    if (!expected.empty())
+        return "A file from the original copy is missing.";
+    return {};
+}
+
+using CopyFiles = std::vector<std::pair<std::string, std::string>>;
+
+std::string WriteCopy(const fs::path& next, const CopyFiles& payload)
+{
+    std::error_code error;
+    if (!fs::create_directory(next, error))
+        return "Saga could not prepare the new copy.";
+    for (const auto& [name, bytes] : payload)
+    {
+        std::ofstream file(next / name, std::ios::binary | std::ios::trunc);
+        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        file.close();
+        if (!file)
+            return "Saga could not write " + name + " into the project.";
+    }
+    return {};
+}
+
+std::string PublishCopy(const fs::path& target, const Json& record, const CopyFiles& payload)
+{
+    std::error_code error;
+    const auto status = fs::symlink_status(target, error);
+    if (!fs::status_known(status))
+        return "Saga could not check the project folder.";
+
+    const auto id = Text(record, "id");
+    const bool replacing = fs::exists(status);
+    std::optional<Json> prior;
+    if (replacing)
+    {
+        prior = ReadCopyRecord(target, id);
+        if (!prior)
+            return "The folder has no matching Saga asset record.";
+        if (*prior == record)
+            return ReplacementProblem(target, *prior);
+    }
+
+    // No valid asset id starts with a dot. Never reuse a folder left by
+    // another copy: it might still contain the only copy of the old files.
+    const auto staging = target.parent_path() / ("." + id + ".copying");
+    const auto next = staging / "next";
+    const auto previous = staging / "previous";
+    fs::create_directories(target.parent_path(), error);
+    if (error || !fs::create_directory(staging, error))
+        return "Saga could not start copying. Check " + staging.generic_string() + ".";
+
+    auto problem = WriteCopy(next, payload);
+    bool movedPrevious = false;
+    if (problem.empty() && replacing)
+    {
+        fs::rename(target, previous, error);
+        movedPrevious = !error;
+        if (error)
+            problem = "Saga could not move the earlier copy.";
+        // Check what we actually moved, including edits made during the copy.
+        else if (ReadCopyRecord(previous, id) != prior)
+            problem = "The asset record changed while copying.";
+        else
+            problem = ReplacementProblem(previous, *prior);
+    }
+    if (problem.empty())
+    {
+        fs::rename(next, target, error);
+        if (error)
+            problem = "Saga could not put the new copy in place.";
+    }
+    if (!problem.empty() && movedPrevious)
+    {
+        fs::rename(previous, target, error);
+        if (error)
+            return problem + " Recover the earlier copy from " + previous.generic_string() + ".";
+    }
+    fs::remove_all(staging, error);
+    return problem;
 }
 } // namespace
 
@@ -244,14 +375,20 @@ fs::path SagaAssetProjectFolder(const SagaAssetItem& item)
 
 bool ProjectHasSagaAsset(const fs::path& projectRoot, const SagaAssetItem& item)
 {
-    std::error_code error;
-    return fs::is_regular_file(projectRoot / SagaAssetProjectFolder(item) / "asset.json", error);
+    if (!SafeId(item.id))
+        return false;
+    return ReadCopyRecord(projectRoot / SagaAssetProjectFolder(item), item.id).has_value();
 }
 
 SagaAssetImport ImportSagaAsset(const SagaAssetCatalog& catalog, const SagaAssetItem& item,
                                 const fs::path& projectRoot, SagaAssetParts parts)
 {
     SagaAssetImport result;
+    if (!SafeId(item.id))
+    {
+        result.failure = "The asset has no usable id.";
+        return result;
+    }
     const auto* source = catalog.Source(item.source);
     if (!source)
     {
@@ -278,7 +415,8 @@ SagaAssetImport ImportSagaAsset(const SagaAssetCatalog& catalog, const SagaAsset
     }
 
     // Read and check every file before anything is written.
-    std::vector<std::pair<std::string, std::string>> payload; // file name, bytes
+    CopyFiles payload;
+    std::set<std::string> names{"asset.json"};
     Json files = Json::array();
     for (const auto& copy : copies)
     {
@@ -295,6 +433,12 @@ SagaAssetImport ImportSagaAsset(const SagaAssetCatalog& catalog, const SagaAsset
             return result;
         }
         const std::string name = fs::path(copy.from).filename().string();
+        if (name.empty() || name.back() == '.' || name.back() == ' ' ||
+            name.find_first_of(":\\") != std::string::npos || !names.insert(Lower(name)).second)
+        {
+            result.failure = "The asset contains an invalid or duplicate file name: " + name + ".";
+            return result;
+        }
         files.push_back({{"file", name}, {"sha256", hash}});
         payload.emplace_back(name, std::move(*bytes));
     }
@@ -321,38 +465,14 @@ SagaAssetImport ImportSagaAsset(const SagaAssetCatalog& catalog, const SagaAsset
     payload.emplace_back("asset.json", record.dump(2) + "\n");
 
     result.folder = SagaAssetProjectFolder(item);
-    const fs::path target = projectRoot / result.folder;
-    fs::path staging = target;
-    staging += ".copying";
-    std::error_code error;
-    fs::remove_all(staging, error);
-    fs::create_directories(staging, error);
-    if (error)
+    result.failure = PublishCopy(projectRoot / result.folder, record, payload);
+    if (!result.failure.empty())
     {
-        result.failure = "Saga could not make the folder " + result.folder.generic_string() + ".";
+        result.failure = "Could not copy " + result.folder.generic_string() + ". " + result.failure;
         return result;
     }
-    for (const auto& [name, bytes] : payload)
-    {
-        std::ofstream file(staging / name, std::ios::binary | std::ios::trunc);
-        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        if (!file)
-        {
-            fs::remove_all(staging, error);
-            result.failure = "Saga could not write " + name + " into the project.";
-            return result;
-        }
-    }
-    fs::remove_all(target, error);
-    error.clear();
-    fs::rename(staging, target, error);
-    if (error)
-    {
-        fs::remove_all(staging, error);
-        result.failure = "Saga could not finish copying into " + result.folder.generic_string() + ".";
-        return result;
-    }
-    for (const auto& [name, bytes] : payload) result.files.push_back(result.folder / name);
+    for (const auto& file : payload)
+        result.files.push_back(result.folder / file.first);
     return result;
 }
 
