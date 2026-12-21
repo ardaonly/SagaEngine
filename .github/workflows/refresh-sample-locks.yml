@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Writes the sample projects' SagaPackage.lock files again with Saga's own
+# packager, for when an engine change (a new RuntimeBridge, a changed engine
+# package) leaves them pinning files that no longer exist.
+#
+# Started by hand only (Actions > Refresh sample locks > Run workflow). It
+# builds just the RuntimeBridge and the packager, exactly as the CMake build
+# does, resolves StarterArena, ArenaRush and CoinRushArena, checks each new
+# lock with lock-verify and shows what changed. Linux and Windows do the same
+# work; a lock must not depend on the machine, so the run is red when the two
+# disagree. The new locks are the "sample-locks" artifact. Nothing is pushed:
+# someone commits the locks after reading the change.
+name: Refresh sample locks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-sample-locks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+
+jobs:
+  linux:
+    name: Sample locks on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Install the .NET SDK from global.json
+        run: |
+          curl -sSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile global.json --install-dir "$HOME/.dotnet"
+          echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+          echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+
+      - name: Build the RuntimeBridge and the packager
+        run: |
+          dotnet --version
+          dotnet build Engine/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.csproj \
+            --configuration Release --output "$RUNNER_TEMP/bridge" --nologo --verbosity minimal
+          dotnet build Tools/SagaPackager/SagaPackager.csproj \
+            --configuration Release --output "$RUNNER_TEMP/packager" --nologo --verbosity minimal
+          sha256sum "$RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll"
+
+      - name: Resolve and verify the sample locks
+        run: |
+          status=0
+          for sample in StarterArena ArenaRush CoinRushArena; do
+            lock="Samples/$sample/SagaPackage.lock"
+            cp "$lock" "$RUNNER_TEMP/$sample.old.lock"
+            dotnet "$RUNNER_TEMP/packager/sagapack.dll" resolve \
+              --project "Samples/$sample/$sample.sagaproj" --engine-root . \
+              --lock "$lock" --generated-out "$RUNNER_TEMP/generated/$sample" \
+              --runtime-bridge "$RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll" \
+              --out "$RUNNER_TEMP/$sample.resolve.json" || status=1
+            dotnet "$RUNNER_TEMP/packager/sagapack.dll" lock-verify \
+              --project "Samples/$sample/$sample.sagaproj" --engine-root . --lock "$lock" \
+              --runtime-bridge "$RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll" \
+              --out "$RUNNER_TEMP/$sample.verify.json" || status=1
+            {
+              echo "### $sample"
+              echo '```diff'
+              diff -u "$RUNNER_TEMP/$sample.old.lock" "$lock" || true
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          exit $status
+
+      - name: Upload the locks
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-locks
+          path: Samples/*/SagaPackage.lock
+          if-no-files-found: error
+
+  windows:
+    name: Sample locks on Windows
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Install the .NET SDK from global.json
+        shell: pwsh
+        run: |
+          $sdk = (Get-Content global.json | ConvertFrom-Json).sdk.version
+          $have = (& dotnet --list-sdks 2>$null) -match "^$([regex]::Escape($sdk)) "
+          if (-not $have) {
+            & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://dot.net/v1/dotnet-install.ps1))) -JsonFile global.json -InstallDir "$env:ProgramFiles\dotnet"
+          }
+
+      - name: Build the RuntimeBridge and the packager
+        shell: pwsh
+        run: |
+          dotnet --version
+          dotnet build Engine/Managed/SagaScript.RuntimeBridge/SagaScript.RuntimeBridge.csproj `
+            --configuration Release --output "$env:RUNNER_TEMP/bridge" --nologo --verbosity minimal
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          dotnet build Tools/SagaPackager/SagaPackager.csproj `
+            --configuration Release --output "$env:RUNNER_TEMP/packager" --nologo --verbosity minimal
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-FileHash "$env:RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll" -Algorithm SHA256
+
+      - name: Resolve and verify the sample locks
+        shell: pwsh
+        run: |
+          $status = 0
+          foreach ($sample in 'StarterArena', 'ArenaRush', 'CoinRushArena') {
+            $lock = "Samples/$sample/SagaPackage.lock"
+            dotnet "$env:RUNNER_TEMP/packager/sagapack.dll" resolve `
+              --project "Samples/$sample/$sample.sagaproj" --engine-root . `
+              --lock $lock --generated-out "$env:RUNNER_TEMP/generated/$sample" `
+              --runtime-bridge "$env:RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll" `
+              --out "$env:RUNNER_TEMP/$sample.resolve.json"
+            if ($LASTEXITCODE -ne 0) { $status = 1 }
+            dotnet "$env:RUNNER_TEMP/packager/sagapack.dll" lock-verify `
+              --project "Samples/$sample/$sample.sagaproj" --engine-root . --lock $lock `
+              --runtime-bridge "$env:RUNNER_TEMP/bridge/SagaScript.RuntimeBridge.dll" `
+              --out "$env:RUNNER_TEMP/$sample.verify.json"
+            if ($LASTEXITCODE -ne 0) { $status = 1 }
+          }
+          exit $status
+
+      - name: Upload the locks
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sample-locks-windows
+          path: Samples/*/SagaPackage.lock
+          if-no-files-found: error
+
+  compare:
+    name: Sample locks agree on both platforms
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download the Linux locks
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sample-locks
+          path: linux
+
+      - name: Download the Windows locks
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sample-locks-windows
+          path: windows
+
+      - name: Compare
+        run: |
+          if diff -ru linux windows; then
+            echo "Both platforms wrote the same locks." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The locks differ between Linux and Windows." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
