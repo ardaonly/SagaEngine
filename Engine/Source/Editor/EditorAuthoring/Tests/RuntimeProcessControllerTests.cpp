@@ -1410,6 +1410,11 @@ TEST(RuntimeProcessControllerTests, ServerPlayOpensTwoPlayerWindowsThatJoinIt)
     EXPECT_EQ(running.playersJoined, 2U);
     const auto server = RecordedArguments(root / "net-record.server.args");
     EXPECT_NE(std::find(server.begin(), server.end(), "--headless"), server.end());
+    const auto envelope = std::find(server.begin(), server.end(), "--play-envelope");
+    ASSERT_NE(envelope, server.end());
+    ASSERT_NE(std::next(envelope), server.end());
+    const auto& launchPath = *std::next(envelope);
+    ASSERT_FALSE(launchPath.empty());
     EXPECT_TRUE(HasPair(server, "--net-server", "27123"));
     EXPECT_TRUE(HasPair(server, "--net-max-players", "2"));
     // Every process measures what it sends, for the editor to show.
@@ -1421,6 +1426,7 @@ TEST(RuntimeProcessControllerTests, ServerPlayOpensTwoPlayerWindowsThatJoinIt)
     for (const std::string index : {"1", "2"})
     {
         const auto player = RecordedArguments(root / ("net-record.player-" + index + ".args"));
+        EXPECT_TRUE(HasPair(player, "--play-envelope", launchPath)) << index;
         EXPECT_TRUE(HasPair(player, "--net-join", "127.0.0.1:27123")) << index;
         EXPECT_TRUE(HasPair(player, "--player-name", "Player " + index)) << index;
         EXPECT_TRUE(HasPair(player, "--net-output-tag", "player-" + index)) << index;

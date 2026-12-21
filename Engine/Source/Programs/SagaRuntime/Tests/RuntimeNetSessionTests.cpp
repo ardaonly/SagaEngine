@@ -70,7 +70,8 @@ const std::string kBehavior = "CoinRush.Rules";
 /// One process: its world, its state and its network session.
 struct Process
 {
-    Process(RuntimeNetOptions options, SimNetwork& network, const std::string& address)
+    Process(RuntimeNetOptions options, SimNetwork& network, const std::string& address,
+            std::string gameIdentity = "coin-rush-1")
         : script(state)
         , store(RuntimeStateStore::TypedWritePolicy{{kBehavior, {{"score", "Int32"}}}})
     {
@@ -83,7 +84,7 @@ struct Process
         context.behaviorId = kBehavior;
         context.activeInstanceToken = 77;
         store.OnInstanceActivated(context);
-        net = std::make_unique<RuntimeNetSession>(options, script, 4, store, "coin-rush-1");
+        net = std::make_unique<RuntimeNetSession>(options, script, 4, store, std::move(gameIdentity));
         const auto port = options.role == RuntimeNetRole::Server ? options.port : std::uint16_t{50000};
         const auto error = net->Start(std::make_unique<SimSocket>(network, Net::NetworkAddress(address, port)));
         EXPECT_FALSE(error.has_value()) << error.value_or("");
@@ -240,6 +241,32 @@ TEST(RuntimeNetSession, PlayersJoinAndEveryoneKnowsWhoIsPlaying)
     ASSERT_EQ(arena.ada.net->Players().size(), 2U);
     ASSERT_EQ(arena.bora.net->Players().size(), 2U);
     EXPECT_EQ(arena.bora.net->Players()[0].name, "Ada");
+}
+
+TEST(RuntimeNetSession, DifferentBuildIsRefusedWithoutInterruptingTheMatch)
+{
+    Arena arena;
+    ASSERT_TRUE(arena.ada.net->Ready());
+    ASSERT_TRUE(arena.bora.net->Ready());
+    const auto ada = arena.ada.net->LocalPlayer();
+    const auto bora = arena.bora.net->LocalPlayer();
+    (void)arena.server.net->TakePlayerEvents();
+
+    Process stale(Client("Cem"), arena.network, "10.0.0.13", "coin-rush-2");
+    arena.JoinLate(stale);
+    ASSERT_TRUE(stale.net->EndedBeforeJoining());
+    EXPECT_FALSE(stale.net->Ready());
+    EXPECT_NE(stale.net->Ended()->find(Net::RejectReasonText(Net::RejectReason::DifferentGame)),
+              std::string::npos);
+    EXPECT_TRUE(arena.server.net->TakePlayerEvents().empty());
+    EXPECT_EQ(arena.server.net->Players().size(), 2U);
+
+    ASSERT_TRUE(arena.server.store.SetInt32(arena.server.context, "score", 7).Succeeded());
+    arena.Run(5);
+    EXPECT_EQ(arena.ada.net->LocalPlayer(), ada);
+    EXPECT_EQ(arena.bora.net->LocalPlayer(), bora);
+    EXPECT_EQ(arena.ada.Score(), 7);
+    EXPECT_EQ(arena.bora.Score(), 7);
 }
 
 TEST(RuntimeNetSession, ServerChangesReachEveryPlayer)

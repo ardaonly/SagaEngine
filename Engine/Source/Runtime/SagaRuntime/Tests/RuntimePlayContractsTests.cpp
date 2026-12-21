@@ -159,6 +159,26 @@ TEST(RuntimeLaunchManifestDeterminismTests, CanonicalBytesRoundTripAndRejectAbso
     EXPECT_EQ(rejected.diagnostics.front().code, "Runtime.Launch.ManifestSchemaInvalid");
 }
 
+TEST(RuntimeLaunchManifestDeterminismTests, PackageGraphChangesTheLaunchIdentity)
+{
+    auto launch = Launch();
+    const auto original = ParseCanonicalManifest(SerializeCanonical(launch));
+    ASSERT_TRUE(original.Succeeded());
+
+    // Keep the generation and session unchanged to isolate the package graph.
+    launch.packageGraphHash = "sha256:" + std::string(64, 'b');
+    const auto bytes = SerializeCanonical(launch);
+    const auto changed = ParseCanonicalManifest(bytes);
+    ASSERT_TRUE(changed.Succeeded());
+    EXPECT_EQ(changed.manifest->packageGraphHash, launch.packageGraphHash);
+    EXPECT_NE(changed.hash, original.hash);
+
+    const auto stale = ParseCanonicalManifest(bytes, original.hash);
+    EXPECT_FALSE(stale.Succeeded());
+    ASSERT_FALSE(stale.diagnostics.empty());
+    EXPECT_EQ(stale.diagnostics.front().code, "Runtime.Launch.ManifestHashMismatch");
+}
+
 TEST(RuntimeLaunchManifestDeterminismTests, SchemaThreePinsGenericBehaviorCatalogs)
 {
     auto launch = Launch();
