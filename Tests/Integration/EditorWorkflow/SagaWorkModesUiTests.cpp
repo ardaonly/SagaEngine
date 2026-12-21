@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QTextCursor>
 #include <QToolButton>
@@ -78,25 +79,40 @@ TEST(SagaWorkModesUiTest,
     auto* codeDock = window.findChild<QDockWidget*>("saga.panel.code_box");
     ASSERT_NE(codeDock, nullptr);
     codeDock->show();
-    auto* sourceSelector = codeDock->findChild<QComboBox*>();
-    ASSERT_NE(sourceSelector, nullptr);
-    const int sourceIndex = sourceSelector->findText(
-        QStringLiteral("ArenaRushGameMode.cs"));
-    ASSERT_GE(sourceIndex, 0);
-    sourceSelector->setCurrentIndex(sourceIndex);
-    auto* editor = codeDock->findChild<QPlainTextEdit*>();
+    auto* scripts = codeDock->findChild<QTabBar*>("CodeBoxScriptTabs");
+    ASSERT_NE(scripts, nullptr);
+    int sourceIndex = 0;
+    while (sourceIndex < scripts->count() &&
+           scripts->tabText(sourceIndex) != QStringLiteral("ArenaRushGameMode.cs"))
+        ++sourceIndex;
+    ASSERT_LT(sourceIndex, scripts->count());
+    scripts->setCurrentIndex(sourceIndex);
+    const auto selectedPath = scripts->tabToolTip(sourceIndex);
+    ASSERT_FALSE(selectedPath.isEmpty());
+    auto* editor = codeDock->findChild<QPlainTextEdit*>("CodeBoxCSharpEditor");
     ASSERT_NE(editor, nullptr);
     const QString unsavedMarker = QStringLiteral("\n// unsaved-work-mode-proof");
     editor->moveCursor(QTextCursor::End);
     editor->insertPlainText(unsavedMarker);
     const int cursorBefore = editor->textCursor().position();
+    const auto unsavedSource = editor->toPlainText();
+    ASSERT_TRUE(unsavedSource.endsWith(unsavedMarker));
+    const auto checkSource = [&]
+    {
+        auto* tabs = window.findChild<QTabBar*>("CodeBoxScriptTabs");
+        ASSERT_NE(tabs, nullptr);
+        ASSERT_GE(tabs->currentIndex(), 0);
+        EXPECT_EQ(tabs->tabToolTip(tabs->currentIndex()), selectedPath);
+        auto* current = window.findChild<QPlainTextEdit*>("CodeBoxCSharpEditor");
+        ASSERT_NE(current, nullptr);
+        EXPECT_EQ(current->toPlainText(), unsavedSource);
+        EXPECT_EQ(current->textCursor().position(), cursorBefore);
+    };
 
     EXPECT_TRUE(switchTo("balanced"));
-    EXPECT_TRUE(editor->toPlainText().endsWith(unsavedMarker));
-    EXPECT_EQ(editor->textCursor().position(), cursorBefore);
+    checkSource();
     EXPECT_TRUE(switchTo("full-control"));
-    EXPECT_TRUE(editor->toPlainText().endsWith(unsavedMarker));
-    EXPECT_EQ(editor->textCursor().position(), cursorBefore);
+    checkSource();
 
     auto* performanceDock =
         window.findChild<QDockWidget*>("saga.panel.performance_transition");
@@ -166,13 +182,13 @@ TEST(SagaWorkModesUiTest,
     EXPECT_TRUE(performanceDock->isFloating())
         << "Performance opens in its own window, not under the scene";
     EXPECT_TRUE(switchTo("quick-production"));
-    EXPECT_TRUE(editor->toPlainText().endsWith(unsavedMarker));
+    checkSource();
     EXPECT_TRUE(switchTo("full-control"));
 
     EXPECT_EQ(ReadWorkModeFile(projectPath), projectBefore);
     EXPECT_EQ(ReadWorkModeFile(lockPath), lockBefore);
     EXPECT_EQ(ReadWorkModeFile(sourcePath), sourceBefore);
-    EXPECT_TRUE(editor->toPlainText().endsWith(unsavedMarker));
+    checkSource();
     ASSERT_TRUE(window.grab().save(QString::fromStdString(
         (evidence / "work-modes-full-control.png").string())));
 }
