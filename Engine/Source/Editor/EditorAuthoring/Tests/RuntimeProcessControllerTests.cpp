@@ -1006,12 +1006,16 @@ public sealed class Arrival : SagaBehavior
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         return ReadText(path);
     };
-    const auto runtimeLog = findFile("SagaRuntime.log");
-    ASSERT_FALSE(runtimeLog.empty());
-    const auto log = waitForText(runtimeLog, "level 2 runs");
+    // Play keeps what the game printed in SagaRuntime.log once the game has
+    // stopped. Level 2 starts after half a second of play and speaks 0.2 s
+    // later; give it several times that before stopping.
+    std::this_thread::sleep_for(std::chrono::seconds(3));
     controller.Stop();
     controller.Shutdown();
     const auto snapshot = controller.Snapshot();
+    const auto runtimeLog = findFile("SagaRuntime.log");
+    ASSERT_FALSE(runtimeLog.empty());
+    const auto log = ReadText(runtimeLog);
     ASSERT_EQ(snapshot.state, SagaEditor::RuntimePlayState::Completed)
         << snapshot.diagnosticCode << ": " << snapshot.message << "\n" << log;
     ASSERT_TRUE(snapshot.runtimeResult.has_value());
