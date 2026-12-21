@@ -704,6 +704,7 @@ paths = [
   ".clang-format",
   ".clang-tidy",
   ".dockerignore",
+  ".gitattributes",
   ".gitignore",
   ".gitmodules",
   "CMakeLists.txt",

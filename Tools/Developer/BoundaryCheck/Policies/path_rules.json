@@ -410,6 +410,12 @@
       "priority": 100
     },
     {
+      "pattern": ".gitattributes",
+      "license": "MPL-2.0",
+      "domain_id": "repository-root-build",
+      "priority": 100
+    },
+    {
       "pattern": ".github/**",
       "license": "MPL-2.0",
       "domain_id": "repository-automation",
