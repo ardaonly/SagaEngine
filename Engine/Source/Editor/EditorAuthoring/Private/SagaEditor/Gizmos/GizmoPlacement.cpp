@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SagaEditor/Gizmos/GizmoPlacement.h"
+#include "SagaEditor/Viewport/ViewportRay.h"
 #include "SagaEngine/Math/ConvexQuery.h"
 #include "GizmoGeometry.h"
 
@@ -46,26 +47,14 @@ struct DropBounds
     }
 };
 
-// A local AABB remains conservative under the full affine transform, including
-// mirrored and sheared instances. Transform eight corners once per candidate.
 // Without a usable bound, keep the regular per-triangle validation path.
 bool OutsideSweep(const DropBounds& footprint, const GizmoVertexSource& source,
                   double travel, double slop) noexcept
 {
     if (!source.localBounds || source.indices.size() <= 9) return false;
-    const auto& box = *source.localBounds;
-    const Vec3 a = source.world.TransformPoint(box.min);
-    if (!a.IsFinite()) return false;
-    DropBounds bounds{a.x, a.x, a.z, a.z, a.y, a.y};
-    for (int mask = 1; mask < 8; ++mask)
-    {
-        const auto point = source.world.TransformPoint({
-            (mask & 1) ? box.max.x : box.min.x,
-            (mask & 2) ? box.max.y : box.min.y,
-            (mask & 4) ? box.max.z : box.min.z});
-        if (!point.IsFinite()) return false;
-        bounds.Include(point);
-    }
+    const auto box = ViewportWorldBounds(*source.localBounds, source.world);
+    if (!box) return false;
+    const DropBounds bounds{box->min.x, box->max.x, box->min.z, box->max.z, box->min.y, box->max.y};
     return !footprint.CanReach(bounds, travel, slop);
 }
 
@@ -355,6 +344,7 @@ std::optional<bool> VisitPlacementPairs(LayoutRoots roots, std::span<const Gizmo
         }
     }
     faces.reserve(total);
+    DropBounds footprint{};
     for (const auto& root : roots)
     {
         for (const auto& mesh : root.meshes)
@@ -363,13 +353,13 @@ std::optional<bool> VisitPlacementPairs(LayoutRoots roots, std::span<const Gizmo
             {
                 const auto face = ReadDropFace(mesh, i);
                 if (!face) return std::nullopt;
+                if (faces.empty()) footprint = face->bounds;
+                else
+                    for (const auto point : face->points) footprint.Include(point);
                 faces.push_back(*face);
             }
         }
     }
-    auto footprint = faces.front().bounds;
-    for (const auto& face : faces)
-        for (auto p : face.points) footprint.Include(p);
 
     // For large batches, reject whole ranges before the XZ bounds test.
     // prefixMax[i] covers every face through i, including long, thin faces.
@@ -379,8 +369,12 @@ std::optional<bool> VisitPlacementPairs(LayoutRoots roots, std::span<const Gizmo
     const auto lower = [useX](const DropBounds& b) { return useX ? b.minX : b.minZ; };
     const auto upper = [useX](const DropBounds& b) { return useX ? b.maxX : b.maxZ; };
     std::vector<float> prefixMax;
-    if (faces.size() >= 64)
+    // Defer sorting until a target triangle survives both rejection stages.
+    // In particular, a dense but distant scene needs no sorted copy or prefix.
+    bool indexPending = faces.size() >= 64;
+    const auto prepareIndex = [&]
     {
+        indexPending = false;
         std::size_t queries = 0;
         for (const auto& source : others)
         {
@@ -388,21 +382,19 @@ std::optional<bool> VisitPlacementPairs(LayoutRoots roots, std::span<const Gizmo
             queries += source.indices.size() / 3;
             if (queries >= 16) break;
         }
-        if (queries >= 16)
+        if (queries < 16) return;
+        std::stable_sort(faces.begin(), faces.end(), [&](const DropFace& a, const DropFace& b)
         {
-            std::stable_sort(faces.begin(), faces.end(), [&](const DropFace& a, const DropFace& b)
-            {
-                return lower(a.bounds) < lower(b.bounds);
-            });
-            prefixMax.reserve(faces.size());
-            float highest = upper(faces.front().bounds);
-            for (const auto& face : faces)
-            {
-                highest = (std::max)(highest, upper(face.bounds));
-                prefixMax.push_back(highest);
-            }
+            return lower(a.bounds) < lower(b.bounds);
+        });
+        prefixMax.reserve(faces.size());
+        float highest = upper(faces.front().bounds);
+        for (const auto& face : faces)
+        {
+            highest = (std::max)(highest, upper(face.bounds));
+            prefixMax.push_back(highest);
         }
-    }
+    };
 
     for (const auto& source : others)
     {
@@ -417,6 +409,7 @@ std::optional<bool> VisitPlacementPairs(LayoutRoots roots, std::span<const Gizmo
             const auto& g = target->points;
             const double area = drop ? DropSide(g[0], g[1], {g[2].x, g[2].y, g[2].z}) : 0.0;
             if (drop && area == 0.0) continue; // Only skip vertical walls when seeking support.
+            if (indexPending) prepareIndex();
             const auto start = std::lower_bound(prefixMax.begin(), prefixMax.end(), lower(target->bounds));
             const auto first = static_cast<std::size_t>(start - prefixMax.begin());
             for (std::size_t j = first; j < faces.size(); ++j)

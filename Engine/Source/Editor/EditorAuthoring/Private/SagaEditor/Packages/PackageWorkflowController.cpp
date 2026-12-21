@@ -260,6 +260,12 @@ PackageWorkflowResult PackageWorkflowController::Apply()
                     captured.message, {}};
             committedCapture_ = capture;
             return RefreshDerived(capture);
+        },
+        [this](const PackageWorkflowCapture& base)
+        {
+            const auto checked = adapter_->InspectCanonical(base, {cancellation_, {}});
+            return PackageRefreshResult{checked.passed, checked.code,
+                checked.message, checked.inspectionBytes};
         });
     {
         const std::lock_guard lock(stateMutex_);

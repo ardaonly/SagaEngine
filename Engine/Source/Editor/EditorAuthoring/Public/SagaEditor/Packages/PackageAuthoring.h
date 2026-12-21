@@ -35,15 +35,16 @@ struct DependencyIntentEditResult final
     std::string candidateBytes;
 };
 
-/// Performs a span edit of one dependency's modules array. JSON outside the
-/// selected token is retained byte-for-byte apart from required CRLF-to-LF
-/// normalization.
+/// Edit a module list in place. Creating or removing a dependency requires
+/// an exact catalog version. Preserve unrelated tokens and normalize CRLF.
 class DependencyIntentEditor final
 {
 public:
     [[nodiscard]] static DependencyIntentEditResult Edit(
         std::string_view manifestBytes, std::string_view packageId,
-        std::string_view moduleId, PackageModuleOperation operation);
+        std::string_view moduleId, PackageModuleOperation operation,
+        std::string_view catalogVersion = {},
+        std::string_view catalogSource = {});
 };
 
 struct PackageCatalogModule final
@@ -61,6 +62,12 @@ struct PackageCatalogModule final
     std::string trust;
     std::string origin;
     bool offline = false;
+    // Discovery only. Active block surfaces are still supplied by the graph.
+    std::vector<std::string> previewBlockApiIds;
+    std::string localSourceHash;
+
+    [[nodiscard]] bool IsLocalData() const;
+    [[nodiscard]] bool CanChange() const;
 
     bool operator==(const PackageCatalogModule&) const = default;
 };
@@ -72,6 +79,8 @@ public:
         std::string& diagnostic);
     [[nodiscard]] const std::vector<PackageCatalogModule>& Modules() const noexcept
     { return modules_; }
+    [[nodiscard]] const std::vector<std::string>& LocalWarnings() const noexcept
+    { return localWarnings_; }
     [[nodiscard]] const std::string& GraphHash() const noexcept
     { return graphHash_; }
     [[nodiscard]] const std::string& GenerationId() const noexcept
@@ -82,6 +91,7 @@ public:
 
 private:
     std::vector<PackageCatalogModule> modules_;
+    std::vector<std::string> localWarnings_;
     std::string graphHash_;
     std::string generationId_;
 };
@@ -108,6 +118,7 @@ struct PackageTransactionReview final
     std::vector<std::string> refreshPlan;
     bool stale = false;
     bool blocked = false;
+    std::string localSourceHash;
 
     void Normalize();
 };
@@ -292,7 +303,9 @@ public:
     [[nodiscard]] PackageWorkflowResult Apply(
         std::string_view transactionId,
         const std::function<PackageWorkflowCapture()>& recapture,
-        const std::function<PackageRefreshResult()>& refresh);
+        const std::function<PackageRefreshResult()>& refresh,
+        const std::function<PackageRefreshResult(const PackageWorkflowCapture&)>&
+            inspectCurrent = {});
     [[nodiscard]] PackageWorkflowResult Cancel();
     [[nodiscard]] PackageWorkflowResult RetryRefresh(
         const std::function<PackageRefreshResult()>& refresh);

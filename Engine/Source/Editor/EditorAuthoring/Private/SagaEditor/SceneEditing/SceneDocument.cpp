@@ -31,6 +31,12 @@ bool FiniteArray(const Json& value, std::size_t size)
     return true;
 }
 
+bool FiniteArrayAt(const Json& object, std::string_view key, std::size_t size)
+{
+    const auto it = object.find(key);
+    return it != object.end() && FiniteArray(*it, size);
+}
+
 bool PositiveFiniteArray(const Json& value, std::size_t size)
 {
     if (!FiniteArray(value, size)) return false;
@@ -99,16 +105,9 @@ std::string ObjectLabel(const Json& entity)
 // The scene file is written by the editor, so these only show when it was
 // edited by hand or saved halfway. They say what is wrong in the words the
 // Inspector uses; the code keeps the exact rule.
-std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
+std::vector<DocumentDiagnostic> ValidateScene(const Json& root)
 {
     std::vector<DocumentDiagnostic> diagnostics;
-    Json root;
-    try { root = Json::parse(text); }
-    catch (const Json::exception& error)
-    {
-        return {{"Scene.JsonInvalid",
-            std::string("The scene file is damaged and cannot be read. ") + error.what()}};
-    }
     const auto schemaVersion = root.is_object()
         ? root.value("schemaVersion", -1)
         : -1;
@@ -156,9 +155,9 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
             if (type == "Transform")
             {
                 if (!ContainsOnly(component, {"type", "position", "rotation", "scale"}) ||
-                    !FiniteArray(component.value("position", Json{}), 3) ||
-                    !FiniteArray(component.value("rotation", Json{}), 4) ||
-                    !FiniteArray(component.value("scale", Json{}), 3))
+                    !FiniteArrayAt(component, "position", 3) ||
+                    !FiniteArrayAt(component, "rotation", 4) ||
+                    !FiniteArrayAt(component, "scale", 3))
                     return {{"Scene.TransformInvalid", ObjectLabel(entity) + "Transform position, rotation or scale has a value that is not a number."}};
             }
             else if (type == "Camera")
@@ -187,7 +186,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
             else if (type == "DirectionalLight")
             {
                 if (!ContainsOnly(component, {"type", "color", "intensity", "castsShadows"}) ||
-                    !FiniteArray(component.value("color", Json{}), 3) ||
+                    !FiniteArrayAt(component, "color", 3) ||
                     !component.contains("intensity") || !component["intensity"].is_number() ||
                     !std::isfinite(component["intensity"].get<double>()) ||
                     component["intensity"].get<double>() < 0 ||
@@ -290,7 +289,7 @@ std::vector<DocumentDiagnostic> ValidateScene(const std::string& text)
                         "restitution", "isTrigger", "layer"}) ||
                     !OneOf(component, "shape", {"Box", "Sphere", "Capsule"}) ||
                     !PositiveFiniteArray(component.value("size", Json{}), 3) ||
-                    !FiniteArray(component.value("center", Json{}), 3) ||
+                    !FiniteArrayAt(component, "center", 3) ||
                     !(NumberAt(component, "friction") >= 0) ||
                     !(restitution >= 0 && restitution <= 1) ||
                     !(layer >= 0 && layer <= 31) || std::floor(layer) != layer ||
@@ -482,8 +481,10 @@ std::array<double, 4> EulerDegreesToRotation(const std::array<double, 3>& degree
 
 struct SceneDocument::Impl
 {
-    TextDocument text;
     Json root;
+    // Only set while ReplaceText synchronously validates a staged tree.
+    std::optional<std::string> stagedBytes;
+    TextDocument text;
     std::string sceneId;
     std::vector<SceneEntityReadModel> entities;
     // Views borrow entity IDs. Build after all vector growth, clear before mutation.
@@ -495,7 +496,48 @@ struct SceneDocument::Impl
     // unspecified, and MSVC moved the path first, leaving the id "scene:".
     explicit Impl(const std::filesystem::path& path)
         : text("scene:" + path.filename().string(), DocumentKind::Scene,
-               path, 1, true, ValidateScene) {}
+               path, 1, true, [this](const std::string& bytes) { return Validate(bytes); }) {}
+
+    std::vector<DocumentDiagnostic> Validate(const std::string& bytes) const
+    {
+        try
+        {
+            // The same schema and reference checks run on every path. Only the exact
+            // serialization of the current append can reuse the in-memory JSON.
+            if (stagedBytes && *stagedBytes == bytes) return ValidateScene(root);
+            return ValidateScene(Json::parse(bytes));
+        }
+        catch (const Json::exception& error)
+        {
+            return {{"Scene.JsonInvalid",
+                std::string("The scene file is damaged and cannot be read. ") + error.what()}};
+        }
+    }
+
+    bool AppendTree(Json& tree)
+    {
+        auto& target = root.at("entities");
+        struct PendingAppend
+        {
+            Json& array;
+            std::optional<std::string>& bytes;
+            std::size_t originalSize;
+            bool committed = false;
+
+            ~PendingAppend()
+            {
+                bytes.reset();
+                if (!committed) array.get_ref<Json::array_t&>().resize(originalSize);
+            }
+        } pending{target, stagedBytes, target.size()};
+
+        target.get_ref<Json::array_t&>().reserve(target.size() + tree.size());
+        for (auto& entity : tree) target.push_back(std::move(entity));
+        stagedBytes = root.dump(2);
+        stagedBytes->push_back('\n');
+        pending.committed = text.ReplaceText(*stagedBytes);
+        return pending.committed;
+    }
 };
 
 SceneDocument::SceneDocument(std::filesystem::path sourcePath)
@@ -572,14 +614,17 @@ bool SceneDocument::RefreshReadModel()
     return PublishReadModel();
 }
 
-bool SceneDocument::PublishReadModel()
+bool SceneDocument::PublishReadModel(std::size_t unchangedPrefix)
 {
+    // Growing the vector may relocate short ID strings, even in the unchanged prefix.
     impl_->byId.clear();
     impl_->sceneId = impl_->root["sceneId"].get<std::string>();
-    impl_->entities.clear();
-    impl_->entities.reserve(impl_->root["entities"].size());
-    for (const auto& source : impl_->root["entities"])
+    const auto& sources = impl_->root.at("entities");
+    impl_->entities.resize(unchangedPrefix);
+    impl_->entities.reserve(sources.size());
+    for (std::size_t i = unchangedPrefix; i < sources.size(); ++i)
     {
+        const auto& source = sources[i];
         SceneEntityReadModel entity;
         entity.entityId = source["entityId"].get<std::string>();
         entity.name = source["name"].get<std::string>();
@@ -767,17 +812,17 @@ std::optional<std::string> SceneDocument::CreateEntityTree(
     try { tree = Json::parse(treeJson); }
     catch (const Json::exception&) { return std::nullopt; }
     if (!tree.is_array() || tree.empty()) return std::nullopt;
-    auto next = impl_->root;
-    auto takenIds = EntityIds(next);
+    auto takenIds = EntityIds(impl_->root);
     std::set<std::string> takenAttachments;
-    for (const auto& entity : next["entities"])
+    for (const auto& entity : impl_->root.at("entities"))
         for (const auto& component : entity["components"])
             if (component.contains("attachmentId"))
                 takenAttachments.insert(component.value("attachmentId", std::string{}));
     std::vector<std::string> ids;
+    ids.reserve(tree.size());
     for (std::size_t index = 0; index < tree.size(); ++index)
     {
-        const auto& item = tree[index];
+        auto& item = tree[index];
         if (!item.is_object() || !item.contains("name") || !item["name"].is_string() ||
             item["name"].get<std::string>().empty() || !item.contains("components") ||
             !item["components"].is_array()) return std::nullopt;
@@ -792,7 +837,7 @@ std::optional<std::string> SceneDocument::CreateEntityTree(
         const auto name = item["name"].get<std::string>();
         const auto id = UniqueValue(SlugFromName(name), takenIds);
         takenIds.insert(id);
-        auto components = item["components"];
+        auto components = std::move(item["components"]);
         for (auto& component : components)
         {
             if (!component.is_object() || !component.contains("attachmentId") ||
@@ -805,13 +850,18 @@ std::optional<std::string> SceneDocument::CreateEntityTree(
             takenAttachments.insert(attachment);
             component["attachmentId"] = attachment;
         }
-        Json entity = {{"entityId", id}, {"name", name}, {"components", std::move(components)}};
-        if (parent) entity["parentEntityId"] = *parent;
-        next["entities"].push_back(std::move(entity));
+        item = Json::object();
+        item["entityId"] = id;
+        item["name"] = name;
+        item["components"] = std::move(components);
+        if (parent) item["parentEntityId"] = *parent;
         ids.push_back(id);
     }
-    if (!impl_->text.ReplaceText(next.dump(2) + "\n") || !RefreshReadModel())
-        return std::nullopt;
+
+    // Resolve the entire tree before touching the scene. ReplaceText owns validation,
+    // history and recovery. Notify observers only after the new IDs are indexed.
+    const auto prefix = impl_->entities.size();
+    if (!impl_->AppendTree(tree) || !PublishReadModel(prefix)) return std::nullopt;
     return ids.front();
 }
 

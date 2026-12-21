@@ -6,6 +6,45 @@
 
 #include <gtest/gtest.h>
 
+TEST(EditorRenderSceneSnapshotTests, RebuildsOnlyAffectedWorldTransforms)
+{
+    SagaEditor::SceneDocument scene(TestSourceRoot() /
+        "Samples/StarterArena/Scenes/StarterArena.sagascene");
+    ASSERT_TRUE(scene.Load());
+    SagaEditor::EditorRenderSceneSnapshotBuilder builder;
+    const auto check = [&](std::size_t expected)
+    {
+        const auto cached = builder.Build(scene);
+        ASSERT_TRUE(cached.Succeeded());
+        EXPECT_EQ(builder.LastWorldRebuildCount(), expected);
+        const auto fresh = SagaEditor::BuildEditorRenderSceneSnapshot(scene);
+        ASSERT_TRUE(fresh.Succeeded());
+        ASSERT_EQ(cached.snapshot.entities.size(), fresh.snapshot.entities.size());
+        for (std::size_t i = 0; i < fresh.snapshot.entities.size(); ++i)
+            EXPECT_EQ(cached.snapshot.entities[i].worldTransform, fresh.snapshot.entities[i].worldTransform);
+        ASSERT_TRUE(cached.snapshot.directionalLight);
+        ASSERT_TRUE(fresh.snapshot.directionalLight);
+        EXPECT_EQ(cached.snapshot.directionalLight->direction, fresh.snapshot.directionalLight->direction);
+    };
+    check(scene.Entities().size());
+    check(0);
+    ASSERT_TRUE(scene.RenameEntity("door-root", "Renamed door"));
+    check(0);
+    SagaEditor::SceneTransformReadModel edit;
+    edit.position = {4, 2, 1};
+    ASSERT_TRUE(scene.SetTransform("door-mesh", edit));
+    check(1);
+    edit.scale = {-2, 3, 1};
+    ASSERT_TRUE(scene.SetTransform("door-root", edit));
+    check(2);
+    ASSERT_TRUE(scene.SetParent("door-mesh", std::string("door-frame")));
+    check(1);
+    edit.rotation = {0, 0, 1, 0};
+    ASSERT_TRUE(scene.SetTransform("starter-arena", edit));
+    check(scene.Entities().size());
+    check(0);
+}
+
 TEST(EditorRenderSceneSnapshotTests, BuildsStableHierarchyAndLogicalRenderIdentities)
 {
     SagaEditor::SceneDocument scene(TestSourceRoot() /

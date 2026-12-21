@@ -118,6 +118,58 @@ private:
 };
 }
 
+TEST_F(ProductPackageWorkflowFixture, AddFirstPhysicsModuleCancelApplyUndoAndRedo)
+{
+    auto& controller = host.GetPackageWorkflowController();
+    ASSERT_EQ(controller.OpenOrRefresh().status, PackageWorkflowStatus::Applied);
+    const auto project = root / "ArenaRush.sagaproj";
+    const auto lock = root / "SagaPackage.lock";
+    const auto before = ReadFile(project);
+    const auto lockBefore = ReadFile(lock);
+    const auto& catalog = host.GetPackageStateCatalog();
+    const auto* physics = catalog.Find("com.saga.physics", "physics.highlevel");
+    ASSERT_NE(physics, nullptr);
+    ASSERT_FALSE(physics->enabled);
+    EXPECT_TRUE(physics->blocksSurfaces.empty());
+    EXPECT_NE(std::find(physics->previewBlockApiIds.begin(), physics->previewBlockApiIds.end(),
+        "ScriptPhysics.Jump"), physics->previewBlockApiIds.end());
+    const auto version = physics->version;
+    controller.Select({"com.saga.physics", "physics.highlevel"});
+    const auto pending = controller.PrepareSelected(PackageModuleOperation::Enable);
+    ASSERT_EQ(pending.status, PackageWorkflowStatus::Prepared) << pending.message;
+    ASSERT_TRUE(pending.review.has_value());
+    EXPECT_EQ(pending.review->version, version);
+    ASSERT_EQ(controller.Cancel().status, PackageWorkflowStatus::Cancelled);
+    EXPECT_EQ(ReadFile(project), before);
+    EXPECT_EQ(ReadFile(lock), lockBefore);
+
+    const auto enable = controller.PrepareSelected(PackageModuleOperation::Enable);
+    ASSERT_EQ(enable.status, PackageWorkflowStatus::Prepared) << enable.message;
+    const auto applied = controller.Apply();
+    ASSERT_EQ(applied.status, PackageWorkflowStatus::Applied) << applied.message;
+    const auto installed = nlohmann::json::parse(ReadFile(project));
+    const auto expected = nlohmann::json::parse(before);
+    ASSERT_EQ(installed.at("dependencies").size(), expected.at("dependencies").size() + 1);
+    const auto& added = installed.at("dependencies").back();
+    EXPECT_EQ(added.at("packageId"), "com.saga.physics");
+    EXPECT_EQ(added.at("version"), version);
+    EXPECT_EQ(added.at("modules"), nlohmann::json::array({"physics.highlevel"}));
+    EXPECT_NE(ReadFile(lock), lockBefore);
+    const auto* low = catalog.Find("com.saga.physics", "physics.lowlevel");
+    ASSERT_NE(low, nullptr);
+    EXPECT_FALSE(low->enabled);
+
+    const auto undo = controller.PrepareUndo();
+    ASSERT_EQ(undo.status, PackageWorkflowStatus::Prepared) << undo.message;
+    ASSERT_EQ(controller.Apply().status, PackageWorkflowStatus::Applied);
+    EXPECT_EQ(nlohmann::json::parse(ReadFile(project)), expected);
+    const auto redo = controller.PrepareRedo();
+    ASSERT_EQ(redo.status, PackageWorkflowStatus::Prepared) << redo.message;
+    ASSERT_EQ(controller.Apply().status, PackageWorkflowStatus::Applied);
+    EXPECT_EQ(nlohmann::json::parse(ReadFile(project)), installed);
+    EXPECT_TRUE(ProjectMutationRecovery::Scan(root).empty());
+}
+
 TEST_F(ProductPackageWorkflowFixture,
        CanonicalOpenPrepareCancelAndTwentyEnableDisableCycles)
 {

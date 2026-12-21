@@ -48,6 +48,8 @@ internal static class PackageGenerationPublisher
             common.graphHash, surfaces, projectionPolicy = "FilterRawAndInternal",
         });
         files["api_ownership_v1.json"] = BuildApiOwnershipCatalog(graph);
+        if (graph.LocalData.Count != 0)
+            files[LocalDataPackage.Output] = LocalDataPackage.Serialize(graph);
         var bridge = artifacts.Single(item => item.Kind == "managedReference");
         files[bridge.ResolvedAssemblyLogicalPath] = graph.RuntimeBridge.Bytes;
         var entries = files.OrderBy(item => item.Key, StringComparer.Ordinal)
@@ -82,6 +84,7 @@ internal static class PackageGenerationPublisher
                 InjectFailure($"after-write-{++writeIndex}");
             }
             VerifyRuntimeBridgePublicationInput(graph, runtimeBridgePath);
+            LocalDataPackage.CheckSources(graph);
             InjectFailure("before-generation-publish");
             var finalGeneration = Path.Combine(root, "generations", GenerationPaths.DirectoryName(generationId));
             Directory.CreateDirectory(Path.GetDirectoryName(finalGeneration)!);

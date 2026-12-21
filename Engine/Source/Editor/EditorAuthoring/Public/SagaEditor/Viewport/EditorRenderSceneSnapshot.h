@@ -53,6 +53,7 @@ class EditorRenderSceneSnapshotBuilder final
 public:
     [[nodiscard]] EditorRenderSceneSnapshotResult Build(const SceneDocument& document);
     [[nodiscard]] std::size_t LastPropertyParseCount() const noexcept { return parseCount_; }
+    [[nodiscard]] std::size_t LastWorldRebuildCount() const noexcept { return rebuilt_; }
 
 private:
     struct MeshIds { std::string mesh, material; };
@@ -62,7 +63,15 @@ private:
     std::size_t parseCount_ = 0;
     std::size_t previousMeshCount_ = 0;
 
-    enum class State : unsigned char { Unseen, Visiting, Done };
+    struct PoseInput
+    {
+        SagaEngine::Math::Transform local;
+        std::size_t parent = 0;
+    };
+    std::vector<PoseInput> inputs_;
+    bool posesValid_ = false;
+    std::size_t rebuilt_ = 0;
+    enum class State : unsigned char { Unseen, Visiting, Reused, Rebuilt };
     std::vector<State> states_;
     std::vector<SagaEngine::Math::AffineTransform> transforms_;
     std::vector<std::size_t> path_;

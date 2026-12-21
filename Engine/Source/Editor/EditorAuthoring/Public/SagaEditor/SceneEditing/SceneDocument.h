@@ -5,6 +5,7 @@
 #include "SagaEditor/Documents/TextDocument.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -150,7 +151,7 @@ public:
 
 private:
     [[nodiscard]] bool RefreshReadModel();
-    [[nodiscard]] bool PublishReadModel();
+    [[nodiscard]] bool PublishReadModel(std::size_t unchangedPrefix = 0);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

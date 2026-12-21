@@ -37,10 +37,12 @@ std::string FileBytes(const fs::path& path)
 
 PackageWorkflowCapture Capture(const fs::path& root)
 {
+    const bool applied = FileBytes(root / "SagaPackage.lock") == "lock-candidate\n";
     return {root, root / "Fixture.sagaproj", root / "SagaPackage.lock",
         FileBytes(root / "Fixture.sagaproj"), FileBytes(root / "SagaPackage.lock"),
-        "sha256:sources", "generation-1", "sha256:generation",
-        "sha256:graph", "sha256:ownership"};
+        "sha256:sources", applied ? "candidate-generation" : "generation-1",
+        "sha256:generation", applied ? "sha256:candidate-graph" : "sha256:graph",
+        "sha256:ownership"};
 }
 
 std::string Inspection(bool enabled)
@@ -112,6 +114,208 @@ TEST(DependencyIntentEditorTests, SemanticNoOpsReturnNoChanges)
     EXPECT_EQ(DependencyIntentEditor::Edit(input, "pkg", "absent",
         PackageModuleOperation::Disable).status,
         DependencyIntentEditStatus::NoChanges);
+}
+
+TEST(DependencyIntentEditorTests, PinsFirstModuleWithoutEditingNestedProperties)
+{
+    const std::string original =
+        R"({"ext":{"dependencies":[],"text":"[}"},"dependencies":[ ]})";
+    const auto add = DependencyIntentEditor::Edit(original, "com.saga.physics",
+        "physics.highlevel", PackageModuleOperation::Enable, "0.0.11");
+    ASSERT_EQ(add.status, DependencyIntentEditStatus::Changed) << add.message;
+    EXPECT_EQ(add.candidateBytes,
+        R"({"ext":{"dependencies":[],"text":"[}"},"dependencies":[)"
+        R"({"modules":["physics.highlevel"],"packageId":"com.saga.physics","version":"0.0.11"} ]})");
+    const auto remove = DependencyIntentEditor::Edit(add.candidateBytes,
+        "com.saga.physics", "physics.highlevel", PackageModuleOperation::Disable, "0.0.11");
+    ASSERT_EQ(remove.status, DependencyIntentEditStatus::Changed);
+    EXPECT_EQ(remove.candidateBytes, original);
+    EXPECT_EQ(DependencyIntentEditor::Edit(original, "p", "m",
+        PackageModuleOperation::Enable).status, DependencyIntentEditStatus::Invalid);
+    EXPECT_EQ(DependencyIntentEditor::Edit(add.candidateBytes, "com.saga.physics",
+        "physics.lowlevel", PackageModuleOperation::Enable, "0.0.12").code,
+        "Project.PackageTransaction.VersionMismatch");
+}
+
+TEST(DependencyIntentEditorTests, RemovesOnlyTheSelectedDependencyAndItsSeparator)
+{
+    const std::string a = R"({"packageId":"a","version":"1","modules":["m"]})";
+    const std::string b = R"({"packageId":"b","version":"1","modules":["m"]})";
+    const std::string c = R"({"packageId":"c","version":"1","modules":["m"]})";
+    const std::string prefix = R"({"dependencies":[)";
+    const auto remove = [&](const std::string& items)
+    {
+        return DependencyIntentEditor::Edit(prefix + items + "]}", "b", "m",
+            PackageModuleOperation::Disable, "1");
+    };
+    const auto expected = prefix + a + "," + c + "]}";
+    EXPECT_EQ(remove(b + "," + a + "," + c).candidateBytes, expected);
+    EXPECT_EQ(remove(a + "," + b + "," + c).candidateBytes, expected);
+    EXPECT_EQ(remove(a + "," + c + "," + b).candidateBytes, expected);
+    EXPECT_EQ(remove(b + "," + b).code, "Project.PackageTransaction.DuplicateDependency");
+    EXPECT_EQ(DependencyIntentEditor::Edit(R"({"schemaVersion":0})", "b", "m",
+        PackageModuleOperation::Enable, "1").candidateBytes,
+        R"({"schemaVersion":0,"dependencies":[{"modules":["m"],"packageId":"b","version":"1"}]})");
+}
+
+TEST(DependencyIntentEditorTests, PinsAndRemovesLocalSourcesWithoutChangingOtherModules)
+{
+    const std::string id = "org.example.movement";
+    const std::string source = "local:Packages/" + id;
+    const std::string original = R"({"dependencies":[],"custom":{"source":"keep"}})";
+    const auto enable = PackageModuleOperation::Enable;
+    const auto disable = PackageModuleOperation::Disable;
+    auto add = DependencyIntentEditor::Edit(original, id, "player", enable, "1.2.0", source);
+    ASSERT_EQ(add.status, DependencyIntentEditStatus::Changed);
+    EXPECT_NE(add.candidateBytes.find(R"("source":"local:Packages/org.example.movement")"),
+        std::string::npos);
+    auto both = DependencyIntentEditor::Edit(add.candidateBytes, id, "vehicle", enable, "1.2.0", source);
+    ASSERT_EQ(both.status, DependencyIntentEditStatus::Changed);
+    EXPECT_NE(both.candidateBytes.find(R"("modules":["player","vehicle"])"), std::string::npos);
+    EXPECT_EQ(DependencyIntentEditor::Edit(both.candidateBytes, id, "vehicle", disable,
+        "1.2.0", source).candidateBytes, add.candidateBytes);
+    EXPECT_EQ(DependencyIntentEditor::Edit(add.candidateBytes, id, "player", disable,
+        "1.2.0", source).candidateBytes, original);
+    EXPECT_EQ(DependencyIntentEditor::Edit(add.candidateBytes, id, "player", disable,
+        "1.2.0").code, "Project.PackageTransaction.SourceMismatch");
+    EXPECT_EQ(DependencyIntentEditor::Edit(original, id, "player", enable,
+        "1.2.0", "local:../elsewhere").code, "Project.PackageTransaction.SourceMismatch");
+}
+
+TEST(PackageModuleWorkflowTests, RechecksLocalSourceBeforePublishingTheReviewedSelection)
+{
+    const auto root = WorkflowRoot("local-data");
+    const auto report = [](bool enabled, char digest)
+    {
+        return std::string(R"({"schemaVersion":1,"status":"Passed","offline":true,"graphHash":")") +
+            (enabled ? "sha256:candidate-graph" : "sha256:graph") + R"(","generationId":")" +
+            (enabled ? "candidate-generation" : "generation-1") + R"(","modules":[{
+             "packageId":"org.example.movement","version":"1.2.0","module":"player",
+             "runtimeReadiness":"DataOnly","artifactKinds":["localData"],"apiSurfaces":[],
+             "blocksSurfaces":[],"capabilities":[],"license":"MIT","trust":"ProjectLocalData",
+             "offline":true,"origin":"local:Packages/org.example.movement","localSourceHash":"sha256:)" +
+            std::string(64, digest) + R"(","enabled":)" + (enabled ? "true" : "false") + "}]}";
+    };
+    ProjectReadinessSession readiness;
+    PackageStateCatalog catalog;
+    std::string diagnostic;
+    ASSERT_TRUE(catalog.LoadInspection(report(false, 'a'), diagnostic)) << diagnostic;
+    PackageModuleWorkflow workflow(readiness, catalog);
+    PackageWorkflowPrepareRequest request;
+    request.capture = Capture(root);
+    request.packageId = "org.example.movement";
+    request.module = "player";
+    request.recapture = [&] { return Capture(root); };
+    char candidateDigest = 'b';
+    request.resolveCandidate = [&](const auto& staged, const auto&)
+    {
+        EXPECT_NE(FileBytes(staged).find(R"("source":"local:Packages/org.example.movement")"),
+            std::string::npos);
+        return PackageCandidateResolution{true, {}, {}, "lock-candidate\n",
+            report(true, candidateDigest), "sha256:candidate-graph"};
+    };
+    EXPECT_EQ(workflow.Prepare(request).code, "Project.PackageTransaction.CandidateMismatch");
+    candidateDigest = 'a';
+    auto prepared = workflow.Prepare(request);
+    ASSERT_TRUE(prepared.review.has_value()) << prepared.message;
+    EXPECT_EQ(workflow.Cancel().status, PackageWorkflowStatus::Cancelled);
+    EXPECT_EQ(Capture(root).manifestBytes, request.capture.manifestBytes);
+    const auto apply = [&](const std::string& transaction, char currentDigest)
+    {
+        return workflow.Apply(transaction, request.recapture,
+            [&] { return PackageRefreshResult{true, {}, {}, report(true, 'a')}; },
+            [&](const auto&) { return PackageRefreshResult{true, {}, {}, report(false, currentDigest)}; });
+    };
+    prepared = workflow.Prepare(request);
+    ASSERT_TRUE(prepared.review.has_value()) << prepared.message;
+    auto stale = apply(prepared.review->transactionId, 'b');
+    EXPECT_EQ(stale.code, "Project.PackageTransaction.LocalSourceChanged");
+    EXPECT_FALSE(workflow.Active());
+    EXPECT_TRUE(workflow.History().empty());
+    EXPECT_EQ(Capture(root).manifestBytes, request.capture.manifestBytes);
+    EXPECT_EQ(Capture(root).lockBytes, request.capture.lockBytes);
+    prepared = workflow.Prepare(request);
+    ASSERT_TRUE(prepared.review.has_value()) << prepared.message;
+    EXPECT_EQ(apply(prepared.review->transactionId, 'a').status, PackageWorkflowStatus::Applied);
+    EXPECT_NE(Capture(root).manifestBytes.find("local:Packages/org.example.movement"), std::string::npos);
+    EXPECT_EQ(Capture(root).lockBytes, "lock-candidate\n");
+    ASSERT_TRUE(workflow.UndoIntent().has_value());
+    EXPECT_EQ(workflow.UndoIntent()->operation, PackageModuleOperation::Disable);
+    fs::remove_all(root);
+}
+
+TEST(PackageModuleWorkflowTests, RejectsStaleCatalogAndWrongResolvedStateBeforeReview)
+{
+    const auto root = WorkflowRoot("first-module");
+    std::ofstream(root / "Fixture.sagaproj") << R"({"dependencies":[]})";
+    ProjectReadinessSession readiness;
+    PackageStateCatalog catalog;
+    std::string diagnostic;
+    ASSERT_TRUE(catalog.LoadInspection(Inspection(false), diagnostic)) << diagnostic;
+    PackageModuleWorkflow workflow(readiness, catalog);
+    PackageWorkflowPrepareRequest request;
+    request.capture = Capture(root);
+    request.packageId = "pkg";
+    request.module = "instrumentation";
+    request.recapture = [&] { return request.capture; };
+    int resolves = 0;
+    request.resolveCandidate = [&](const auto& staged, const auto&)
+    {
+        ++resolves;
+        EXPECT_EQ(FileBytes(staged),
+            R"({"dependencies":[{"modules":["instrumentation"],"packageId":"pkg","version":"1"}]})");
+        return CandidateResolution(false);
+    };
+    EXPECT_EQ(workflow.Prepare(request).code, "Project.PackageTransaction.StaleCatalog");
+    EXPECT_EQ(resolves, 0);
+    request.capture.graphHash = catalog.GraphHash();
+    request.capture.generationId = catalog.GenerationId();
+    EXPECT_EQ(workflow.Prepare(request).code, "Project.PackageTransaction.CandidateMismatch");
+    EXPECT_EQ(resolves, 1);
+    EXPECT_FALSE(workflow.Active());
+    EXPECT_EQ(Capture(root).manifestBytes, request.capture.manifestBytes);
+    EXPECT_EQ(Capture(root).lockBytes, request.capture.lockBytes);
+    EXPECT_EQ(readiness.State(), ProjectReadinessState::Ready);
+    fs::remove_all(root);
+}
+
+TEST(PackageModuleWorkflowTests, LastModuleRemovalStillRequiresCleanUsage)
+{
+    const auto root = WorkflowRoot("last-module");
+    std::ofstream(root / "Fixture.sagaproj") <<
+        R"({"dependencies":[{"packageId":"pkg","version":"1","modules":["instrumentation"]}]})";
+    ProjectReadinessSession readiness;
+    PackageStateCatalog catalog;
+    std::string diagnostic;
+    ASSERT_TRUE(catalog.LoadInspection(Inspection(true), diagnostic)) << diagnostic;
+    PackageModuleWorkflow workflow(readiness, catalog);
+    PackageWorkflowPrepareRequest request;
+    request.capture = Capture(root);
+    request.capture.graphHash = catalog.GraphHash();
+    request.capture.generationId = catalog.GenerationId();
+    request.packageId = "pkg";
+    request.module = "instrumentation";
+    request.operation = PackageModuleOperation::Disable;
+    request.recapture = [&] { return request.capture; };
+    request.resolveCandidate = [](const auto& staged, const auto&)
+    {
+        EXPECT_EQ(FileBytes(staged), R"({"dependencies":[]})");
+        return CandidateResolution(false);
+    };
+    request.analyzeUsage = [before = request.capture](auto, auto, const auto&)
+    {
+        return PackageUsageAnalysis{true, {}, {}, before.sourceInventoryHash,
+            before.generationId, before.generationHash, before.graphHash,
+            before.ownershipCatalogHash, {"Scripts/Door.cs:4:8"}};
+    };
+    const auto result = workflow.Prepare(request);
+    EXPECT_EQ(result.code, "Project.PackageTransaction.ModuleInUse");
+    ASSERT_TRUE(result.review.has_value());
+    EXPECT_TRUE(result.review->blocked);
+    EXPECT_FALSE(workflow.Active());
+    EXPECT_EQ(Capture(root).manifestBytes, request.capture.manifestBytes);
+    EXPECT_EQ(Capture(root).lockBytes, request.capture.lockBytes);
+    fs::remove_all(root);
 }
 
 TEST(ProjectReadinessSessionTests, AppliesRequiredBlockingPrecedence)

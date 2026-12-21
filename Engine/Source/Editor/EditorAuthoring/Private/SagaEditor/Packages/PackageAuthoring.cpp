@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cctype>
 #include <fstream>
 #include <openssl/sha.h>
 #include <iomanip>
@@ -69,17 +68,30 @@ std::size_t Matching(std::string_view bytes, std::size_t start,
 std::size_t FindProperty(std::string_view bytes, std::string_view name,
     std::size_t begin, std::size_t end)
 {
-    const auto needle = '"' + std::string(name) + '"';
-    for (auto position = bytes.find(needle, begin);
-         position != std::string_view::npos && position < end;
-         position = bytes.find(needle, position + needle.size()))
+    // The complete document has already parsed. Only match a direct member,
+    // even if an extension contains a nested member of the same name.
+    int depth = 0;
+    auto result = std::string_view::npos;
+    for (auto index = begin; index < end; ++index)
     {
-        auto cursor = position + needle.size();
-        while (cursor < end &&
-               std::isspace(static_cast<unsigned char>(bytes[cursor]))) ++cursor;
-        if (cursor < end && bytes[cursor] == ':') return cursor + 1;
+        const char ch = bytes[index];
+        if (ch == '{' || ch == '[') ++depth;
+        else if (ch == '}' || ch == ']') --depth;
+        else if (ch == '"')
+        {
+            const auto after = SkipString(bytes, index);
+            if (after == std::string_view::npos) return after;
+            const auto colon = bytes.find_first_not_of(" \t\r\n", after);
+            if (depth == 1 && colon < end && bytes[colon] == ':' &&
+                Json::parse(bytes.substr(index, after - index)) == std::string(name))
+            {
+                if (result != std::string_view::npos) return std::string_view::npos;
+                result = colon + 1;
+            }
+            index = after - 1;
+        }
     }
-    return std::string_view::npos;
+    return result;
 }
 
 template <typename T>
@@ -124,12 +136,33 @@ bool SameCapture(const PackageWorkflowCapture& left,
         left.references == right.references &&
         left.derivedStateCurrent == right.derivedStateCurrent;
 }
+
+// Enabled flags may change in the candidate, but package contents may not.
+bool MatchLocalInputs(const std::vector<PackageCatalogModule>& inputs,
+    const PackageStateCatalog& catalog)
+{
+    for (const auto& input : inputs)
+    {
+        const auto* current = catalog.Find(input.packageId, input.module);
+        if (!input.IsLocalData() || !current || !current->IsLocalData() ||
+            !current->offline || current->version != input.version ||
+            current->localSourceHash != input.localSourceHash)
+            return false;
+    }
+    return true;
+}
 }
 
 DependencyIntentEditResult DependencyIntentEditor::Edit(
     std::string_view manifestBytes, std::string_view packageId,
-    std::string_view moduleId, PackageModuleOperation operation)
+    std::string_view moduleId, PackageModuleOperation operation,
+    std::string_view catalogVersion, std::string_view catalogSource)
 {
+    if (!catalogSource.empty() && (catalogVersion.empty() ||
+        catalogSource != "local:Packages/" + std::string(packageId)))
+        return {DependencyIntentEditStatus::Invalid,
+            "Project.PackageTransaction.SourceMismatch",
+            "Expected the matching project-local package source.", {}};
     if (packageId.empty() || moduleId.empty())
         return {DependencyIntentEditStatus::Invalid,
             "Project.PackageTransaction.InvalidIntent",
@@ -142,11 +175,31 @@ DependencyIntentEditResult DependencyIntentEditor::Edit(
         return {DependencyIntentEditStatus::Invalid,
             "Project.PackageTransaction.InvalidManifest", exception.what(), {}};
     }
-    if (!document.is_object() || !document.contains("dependencies") ||
-        !document["dependencies"].is_array())
+    if (!document.is_object() || (document.contains("dependencies") &&
+        !document["dependencies"].is_array()))
         return {DependencyIntentEditStatus::Invalid,
             "Project.PackageTransaction.InvalidManifest",
-            "The project manifest requires a dependencies array.", {}};
+            "Expected a project object with an optional dependencies array.", {}};
+
+    const auto insertDependency = [&](std::size_t position, bool newArray,
+                                      bool needsComma) -> DependencyIntentEditResult
+    {
+        if (operation != PackageModuleOperation::Enable || catalogVersion.empty())
+            return {DependencyIntentEditStatus::Invalid,
+                "Project.PackageTransaction.PackageNotFound",
+                "Adding a dependency requires a current catalog version.", {}};
+        Json dependency = {{"modules", Json::array({std::string(moduleId)})},
+            {"packageId", std::string(packageId)}, {"version", std::string(catalogVersion)}};
+        if (!catalogSource.empty()) dependency["source"] = std::string(catalogSource);
+        std::string addition = needsComma ? "," : "";
+        if (newArray) addition += "\"dependencies\":[";
+        addition += dependency.dump();
+        if (newArray) addition += "]";
+        bytes.insert(position, addition);
+        return {DependencyIntentEditStatus::Changed, {}, {}, std::move(bytes)};
+    };
+    if (!document.contains("dependencies"))
+        return insertDependency(bytes.rfind('}'), true, !document.empty());
 
     const auto dependenciesValue = FindProperty(
         bytes, "dependencies", 0, bytes.size());
@@ -159,37 +212,52 @@ DependencyIntentEditResult DependencyIntentEditor::Edit(
             "Project.PackageTransaction.IntentSpanMissing",
             "The dependency token span could not be located.", {}};
 
+    const auto& dependencies = document.at("dependencies");
     std::size_t objectStart = std::string::npos;
     std::size_t objectEnd = std::string::npos;
-    for (auto cursor = arrayStart + 1; cursor < arrayEnd;)
+    auto cursor = arrayStart + 1;
+    for (const auto& dependency : dependencies)
     {
-        if (bytes[cursor] == '"')
-        {
-            cursor = SkipString(bytes, cursor);
-            if (cursor == std::string::npos) break;
-            continue;
-        }
-        if (bytes[cursor] != '{') { ++cursor; continue; }
-        const auto end = Matching(bytes, cursor, '{', '}');
-        if (end == std::string::npos) break;
-        try
-        {
-            const auto dependency = Json::parse(
-                bytes.substr(cursor, end - cursor + 1));
-            if (dependency.value("packageId", "") == packageId)
-            {
-                objectStart = cursor;
-                objectEnd = end + 1;
-                break;
-            }
-        }
-        catch (...) {}
+        const auto start = bytes.find_first_not_of(" \t\r\n,", cursor);
+        if (start >= arrayEnd || bytes[start] != '{' || !dependency.is_object() ||
+            !dependency.contains("packageId") || !dependency.at("packageId").is_string())
+            return {DependencyIntentEditStatus::Invalid,
+                "Project.PackageTransaction.InvalidManifest",
+                "Every dependency must have a package identity.", {}};
+        const auto end = Matching(bytes, start, '{', '}');
+        if (end >= arrayEnd || FindProperty(bytes, "packageId", start, end + 1) ==
+            std::string::npos)
+            return {DependencyIntentEditStatus::Invalid,
+                "Project.PackageTransaction.IntentSpanMissing",
+                "Cannot identify a unique dependency token.", {}};
         cursor = end + 1;
+        if (dependency.at("packageId") != std::string(packageId)) continue;
+        if (objectStart != std::string::npos)
+            return {DependencyIntentEditStatus::Invalid,
+                "Project.PackageTransaction.DuplicateDependency",
+                "The project lists this package more than once.", {}};
+        if (!catalogVersion.empty() && (FindProperty(bytes, "version", start, cursor) ==
+            std::string::npos || dependency.at("version") != std::string(catalogVersion)))
+            return {DependencyIntentEditStatus::Invalid,
+                "Project.PackageTransaction.VersionMismatch",
+                "The catalog does not match the project's pinned version.", {}};
+        if (dependency.contains("source") != !catalogSource.empty() ||
+            (!catalogSource.empty() &&
+                (FindProperty(bytes, "source", start, cursor) == std::string::npos ||
+                 dependency.at("source") != std::string(catalogSource))))
+            return {DependencyIntentEditStatus::Invalid,
+                "Project.PackageTransaction.SourceMismatch",
+                "Refresh the catalog before changing a dependency from another source.", {}};
+        if (!dependency.contains("modules") || !dependency.at("modules").is_array())
+            return {DependencyIntentEditStatus::Invalid,
+                "Project.PackageTransaction.InvalidModules",
+                "A dependency must contain a module array.", {}};
+        objectStart = start;
+        objectEnd = cursor;
     }
     if (objectStart == std::string::npos)
-        return {DependencyIntentEditStatus::Invalid,
-            "Project.PackageTransaction.PackageNotFound",
-            "The requested package is not present in dependency intent.", {}};
+        return insertDependency(cursor, false, !dependencies.empty());
+
     const auto modulesValue = FindProperty(
         bytes, "modules", objectStart, objectEnd);
     const auto modulesStart = modulesValue == std::string::npos
@@ -222,13 +290,43 @@ DependencyIntentEditResult DependencyIntentEditor::Edit(
     else
         modules.erase(found);
     if (modules.empty())
-        return {DependencyIntentEditStatus::Invalid,
-            "Project.PackageTransaction.EmptyDependency",
-            "A dependency must retain at least one enabled module.", {}};
+    {
+        if (catalogVersion.empty())
+            return {DependencyIntentEditStatus::Invalid,
+                "Project.PackageTransaction.EmptyDependency",
+                "Removing the last module requires a current catalog version.", {}};
+        // Consume one adjacent separator, leaving every sibling intact.
+        const auto next = bytes.find_first_not_of(" \t\r\n", objectEnd);
+        const auto previous = bytes.find_last_not_of(" \t\r\n", objectStart - 1);
+        if (next < arrayEnd && bytes[next] == ',')
+            objectEnd = next + 1;
+        else if (previous != std::string::npos && bytes[previous] == ',')
+            objectStart = previous;
+        bytes.erase(objectStart, objectEnd - objectStart);
+        return {DependencyIntentEditStatus::Changed, {}, {}, std::move(bytes)};
+    }
     SortUnique(modules);
     const auto replacement = Json(modules).dump();
     bytes.replace(modulesStart, modulesEnd - modulesStart + 1, replacement);
     return {DependencyIntentEditStatus::Changed, {}, {}, std::move(bytes)};
+}
+
+bool PackageCatalogModule::IsLocalData() const
+{
+    return trust == "ProjectLocalData" && runtimeReadiness == "DataOnly" &&
+        !packageId.empty() && packageId != "com.saga" && !packageId.starts_with("com.saga.") &&
+        origin == "local:Packages/" + packageId &&
+        localSourceHash.size() == 71 && localSourceHash.starts_with("sha256:") &&
+        localSourceHash.find_first_not_of("0123456789abcdef", 7) == std::string::npos &&
+        artifactKinds.size() == 1 && artifactKinds.front() == "localData" &&
+        apiSurfaces.empty() && blocksSurfaces.empty() && previewBlockApiIds.empty() &&
+        capabilities.empty();
+}
+
+bool PackageCatalogModule::CanChange() const
+{
+    return offline && !version.empty() && !module.empty() &&
+        ((trust == "TrustedEngineDistribution" && localSourceHash.empty()) || IsLocalData());
 }
 
 bool PackageStateCatalog::LoadInspection(
@@ -264,10 +362,16 @@ bool PackageStateCatalog::LoadInspection(
             module.trust = row.at("trust").get<std::string>();
             module.origin = row.at("origin").get<std::string>();
             module.offline = row.at("offline").get<bool>();
+            module.localSourceHash = row.value("localSourceHash", std::string{});
+            module.previewBlockApiIds = row.value("previewBlockApiIds",
+                std::vector<std::string>{});
+            SortUnique(module.previewBlockApiIds);
             SortUnique(module.artifactKinds);
             SortUnique(module.apiSurfaces);
             SortUnique(module.blocksSurfaces);
             SortUnique(module.capabilities);
+            if (!module.localSourceHash.empty() && !module.IsLocalData())
+                throw std::runtime_error("Local data metadata cannot declare code or API surfaces.");
             candidate.push_back(std::move(module));
         }
         std::sort(candidate.begin(), candidate.end(),
@@ -276,6 +380,22 @@ bool PackageStateCatalog::LoadInspection(
                 return std::tie(left.packageId, left.module) <
                     std::tie(right.packageId, right.module);
             });
+        for (std::size_t i = 1; i < candidate.size(); ++i)
+        {
+            const auto& previous = candidate[i - 1];
+            const auto& current = candidate[i];
+            if (previous.packageId == current.packageId &&
+                (previous.version != current.version || previous.module == current.module ||
+                 previous.localSourceHash != current.localSourceHash || previous.trust != current.trust))
+                throw std::runtime_error(
+                    "Package selection requires one version and unique module IDs.");
+        }
+        localWarnings_.clear();
+        if (value.contains("diagnostics") && value.at("diagnostics").is_array())
+            for (const auto& item : value.at("diagnostics"))
+                if (item.is_object() && item.value("code", std::string{}) == "Package.Inspect.LocalSkipped")
+                    localWarnings_.push_back(item.value("path", std::string{}) + " - " +
+                        item.value("message", std::string{}));
         modules_ = std::move(candidate);
         graphHash_ = value.at("graphHash").get<std::string>();
         generationId_ = value.at("generationId").get<std::string>();
@@ -293,17 +413,23 @@ bool PackageStateCatalog::LoadInspection(
 const PackageCatalogModule* PackageStateCatalog::Find(
     std::string_view packageId, std::string_view module) const noexcept
 {
-    const auto found = std::find_if(modules_.begin(), modules_.end(),
-        [&](const auto& entry)
+    // LoadInspection orders rows by the same key. Rechecking several
+    // pinned modules should not scan the entire gallery for each one.
+    const auto key = std::tie(packageId, module);
+    const auto found = std::lower_bound(modules_.begin(), modules_.end(), key,
+        [](const auto& entry, const auto& target)
         {
-            return entry.packageId == packageId && entry.module == module;
+            return entry.packageId < std::get<0>(target) ||
+                (entry.packageId == std::get<0>(target) && entry.module < std::get<1>(target));
         });
-    return found == modules_.end() ? nullptr : &*found;
+    return found != modules_.end() && found->packageId == packageId &&
+        found->module == module ? &*found : nullptr;
 }
 
 void PackageStateCatalog::Invalidate()
 {
     modules_.clear();
+    localWarnings_.clear();
     graphHash_.clear();
     generationId_.clear();
 }
@@ -351,6 +477,8 @@ struct PackageModuleWorkflow::ActiveReview final
     PackageTransactionReview review;
     std::string candidateManifest;
     std::string candidateLock;
+    // Includes pinned data even when the operation targets a built-in.
+    std::vector<PackageCatalogModule> localInputs;
     std::filesystem::path stagingRoot;
     ProjectMutationLease lease;
     PackageHistoryIntent historyIntent = PackageHistoryIntent::Forward;
@@ -386,8 +514,30 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
             "Project.PackageTransaction.InvalidRequest",
             "Capture, recapture, paths, and resolver are required.", {}};
 
+    const auto* selected = catalog_.Find(request.packageId, request.module);
+    if (selected && (!request.capture.derivedStateCurrent ||
+        catalog_.GraphHash().empty() || catalog_.GenerationId().empty() ||
+        catalog_.GraphHash() != request.capture.graphHash ||
+        catalog_.GenerationId() != request.capture.generationId ||
+        !selected->CanChange()))
+        return {PackageWorkflowStatus::Rejected,
+            "Project.PackageTransaction.StaleCatalog",
+            "Refresh the offline catalog before changing this module.", {}};
+    if (!selected && !catalog_.Modules().empty())
+        return {PackageWorkflowStatus::Rejected,
+            "Project.PackageTransaction.ModuleNotFound",
+            "The requested module is absent from the current catalog.", {}};
+    if (selected && request.operation == PackageModuleOperation::Disable &&
+        std::find(selected->artifactKinds.begin(), selected->artifactKinds.end(),
+            "managedReference") != selected->artifactKinds.end())
+        return {PackageWorkflowStatus::Rejected,
+            "Project.PackageTransaction.RequiredReference",
+            "This module supplies the project's managed runtime reference.", {}};
+    const std::string version = selected ? selected->version : std::string{};
+    const bool local = selected && selected->IsLocalData();
     const auto edit = DependencyIntentEditor::Edit(request.capture.manifestBytes,
-        request.packageId, request.module, request.operation);
+        request.packageId, request.module, request.operation, version,
+        local ? std::string_view(selected->origin) : std::string_view{});
     if (edit.status == DependencyIntentEditStatus::NoChanges)
         return {PackageWorkflowStatus::NoChanges, {}, {}, {}};
     if (edit.status != DependencyIntentEditStatus::Changed)
@@ -400,6 +550,9 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
     readiness_.SetMutating(true);
     auto active = std::make_unique<ActiveReview>();
     active->base = request.capture;
+    for (const auto& input : catalog_.Modules())
+        if (input.trust == "ProjectLocalData" && (input.enabled || &input == selected))
+            active->localInputs.push_back(input);
     active->candidateManifest = edit.candidateBytes;
     active->historyIntent = request.historyIntent;
     active->lease = std::move(lease);
@@ -477,18 +630,29 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
             "Project.PackageTransaction.InvalidCandidateCatalog",
             catalogDiagnostic, {}};
     }
-    if (const auto* row = candidateCatalog.Find(request.packageId, request.module))
+    const auto* row = candidateCatalog.Find(request.packageId, request.module);
+    if (candidateCatalog.GraphHash() != resolved.candidateGraphHash || !row ||
+        !row->CanChange() || row->IsLocalData() != local ||
+        !MatchLocalInputs(active->localInputs, candidateCatalog) ||
+        (!version.empty() && row->version != version) ||
+        row->enabled != (request.operation == PackageModuleOperation::Enable))
     {
-        active->review.version = row->version;
-        active->review.capabilities = row->capabilities;
-        active->review.license = row->license;
-        active->review.trust = row->trust;
-        active->review.offline = row->offline;
-        active->review.surfaceChanges = row->apiSurfaces;
-        active->review.surfaceChanges.insert(active->review.surfaceChanges.end(),
-            row->blocksSurfaces.begin(), row->blocksSurfaces.end());
-        active->review.artifactChanges = row->artifactKinds;
+        std::filesystem::remove_all(active->stagingRoot, error);
+        readiness_.SetMutating(false);
+        return {PackageWorkflowStatus::Rejected,
+            "Project.PackageTransaction.CandidateMismatch",
+            "The resolved graph does not match the requested module change.", {}};
     }
+    active->review.version = row->version;
+    active->review.localSourceHash = row->localSourceHash;
+    active->review.capabilities = row->capabilities;
+    active->review.license = row->license;
+    active->review.trust = row->trust;
+    active->review.offline = row->offline;
+    active->review.surfaceChanges = row->apiSurfaces;
+    active->review.surfaceChanges.insert(active->review.surfaceChanges.end(),
+        row->blocksSurfaces.begin(), row->blocksSurfaces.end());
+    active->review.artifactChanges = row->artifactKinds;
     if (request.operation == PackageModuleOperation::Disable)
     {
         if (!request.analyzeUsage)
@@ -560,7 +724,8 @@ PackageWorkflowResult PackageModuleWorkflow::Prepare(
 PackageWorkflowResult PackageModuleWorkflow::Apply(
     std::string_view transactionId,
     const std::function<PackageWorkflowCapture()>& recapture,
-    const std::function<PackageRefreshResult()>& refresh)
+    const std::function<PackageRefreshResult()>& refresh,
+    const std::function<PackageRefreshResult(const PackageWorkflowCapture&)>& inspectCurrent)
 {
     if (!active_ && transactionId == lastAppliedTransactionId_)
         return {PackageWorkflowStatus::Rejected,
@@ -575,6 +740,27 @@ PackageWorkflowResult PackageModuleWorkflow::Apply(
             "Project.PackageTransaction.AlreadyApplied",
             "A reviewed transaction can be applied only once.", active_->review};
     active_->applyAttempted = true;
+    if (!active_->localInputs.empty())
+    {
+        // Reuse the managed parser and the canonical project root. Never read
+        // a path supplied by the panel, and never repin data during Apply.
+        const auto inspected = inspectCurrent ? inspectCurrent(active_->base) : PackageRefreshResult{};
+        PackageStateCatalog fresh;
+        std::string diagnostic;
+        if (!inspected.passed || !fresh.LoadInspection(inspected.inspectionBytes, diagnostic) ||
+            fresh.GraphHash() != active_->base.graphHash ||
+            fresh.GenerationId() != active_->base.generationId ||
+            !MatchLocalInputs(active_->localInputs, fresh))
+        {
+            auto review = active_->review;
+            review.stale = true;
+            ReleaseActive(true);
+            readiness_.SetMutating(false);
+            return {PackageWorkflowStatus::Rejected,
+                "Project.PackageTransaction.LocalSourceChanged",
+                "Local data changed or could not be verified. Refresh and review again.", review};
+        }
+    }
     const auto current = recapture ? recapture() : PackageWorkflowCapture{};
     if (current.manifestBytes != active_->base.manifestBytes ||
         current.lockBytes != active_->base.lockBytes)

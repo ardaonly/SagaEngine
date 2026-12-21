@@ -33,7 +33,9 @@ public:
 
 private:
     std::vector<std::string> sources_;
+    std::vector<std::string> paintedGroups_;
     BrushSettings settings_;
+    bool spaceAcrossStrokes_ = true;
     bool flat_ = false;
     QString message_;
     std::unique_ptr<ObjectBrush> stroke_;

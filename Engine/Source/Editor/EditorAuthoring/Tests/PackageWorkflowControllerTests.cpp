@@ -80,7 +80,7 @@ public:
           "schemaVersion":1,"status":"Passed","offline":true,
           "graphHash":"sha256:candidate","generationId":"candidate",
           "modules":[{"packageId":"pkg","version":"1","module":"instrumentation",
-          "enabled":true,"runtimeReadiness":"Ready","artifactKinds":["apiSurface"],
+          "enabled":false,"runtimeReadiness":"Ready","artifactKinds":["apiSurface"],
           "apiSurfaces":["pkg/instrumentation"],"blocksSurfaces":[],
           "capabilities":["Diagnostics"],"license":"MPL-2.0",
           "trust":"TrustedEngineDistribution","origin":"fixture","offline":true}]})",

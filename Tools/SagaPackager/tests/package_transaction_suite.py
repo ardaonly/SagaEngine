@@ -95,6 +95,18 @@ def run_tests(run_cli: Callable[..., object], load: Callable[[Path], dict],
         assert rows["collectibles.lowlevel"]["enabled"] is False
         assert rows["collectibles.lowlevel"]["runtimeReadiness"] == "RuntimeBacked"
         assert rows["collectibles.lowlevel"]["blocksSurfaces"] == []
+        assert rows["collectibles.lowlevel"]["previewBlockApiIds"] == []
+        physics = rows["physics.highlevel"]
+        assert not physics["enabled"] and not physics["blocksSurfaces"]
+        preview = physics["previewBlockApiIds"]
+        assert preview == sorted(set(preview))
+        assert "ScriptPhysics.Jump" in preview
+        assert "ScriptPhysics.SceneGravity" not in preview
+        assert "CollectibleInstrumentation.Create" in (
+            rows["collectibles.instrumentation"]["previewBlockApiIds"])
+        assert rows["collectibles.highlevel"]["blocksSurfaces"]
+        assert "CollectiblesHighLevel.Collect" in (
+            rows["collectibles.highlevel"]["previewBlockApiIds"])
 
     # A lock that no longer matches the engine distribution must fail closed and
     # explain itself on stderr, not only inside the report file.

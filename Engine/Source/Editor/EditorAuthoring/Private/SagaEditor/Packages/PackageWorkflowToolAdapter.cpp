@@ -264,7 +264,7 @@ PackageUsageAnalysis ManagedPackageWorkflowToolAdapter::AnalyzeUsage(
         {"generationManifestHash", capture.generationManifestHash},
         {"referenceHash", capture.referenceInventoryHash},
         {"ownershipCatalogPath", (capture.projectRoot / "Build/Packages/generations" /
-            capture.generationId / "api_ownership_v1.json").generic_string()},
+            GenerationDirectoryName(capture.generationId) / "api_ownership_v1.json").generic_string()},
         {"ownershipCatalogHash", capture.ownershipCatalogHash},
         {"packageId", packageId}, {"module", module}};
     Json manifest;

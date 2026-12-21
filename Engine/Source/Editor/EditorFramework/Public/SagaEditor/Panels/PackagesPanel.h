@@ -37,8 +37,8 @@ public:
     void Undo();
     void Redo();
     void Refresh();
-    /// Full Control shows the module list and its transaction buttons under
-    /// the package gallery; the other modes show only the gallery.
+    /// Full Control adds the technical table and transaction history actions
+    /// below the searchable catalog shared by all modes.
     void SetTechnicalDetails(bool technicalDetails);
 
 private:

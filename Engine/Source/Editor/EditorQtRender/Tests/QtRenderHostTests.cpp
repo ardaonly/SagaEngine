@@ -69,6 +69,7 @@ public:
                 const SagaEngine::Render::Scene::RenderView& view) override
     {
         draws = view.DrawCount(); lighting = view.lighting; environment = view.environment;
+        if (!view.drawItems.empty()) firstModelX = view.drawItems.front().model.TransformPoint({}).x;
         drawMaterials.clear();
         for (const auto& item : view.drawItems) drawMaterials.push_back(item.material);
     }
@@ -77,6 +78,7 @@ public:
     int shutdowns = 0, begins = 0, ends = 0;
     std::uint32_t lastWidth = 0, lastHeight = 0;
     std::size_t draws = 0;
+    float firstModelX = 0.f;
     std::vector<SagaEngine::Render::World::MaterialId> drawMaterials;
     SagaEngine::Render::Scene::RenderLightingData lighting{};
     SagaEngine::Render::Scene::RenderEnvironmentData environment{};
@@ -294,6 +296,7 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     ASSERT_TRUE(drag);
     const auto ray = SagaEditor::ScreenToWorldRay(camera, 320, 180, 640, 360);
     EXPECT_FALSE(host.PickSnapTarget(ray, camera, *drag));
+    const auto initialBounds = *mesh->localBounds;
     auto layered = single;
     auto behind = single.entities.front();
     behind.sceneEntityId = "unselected-target";
@@ -306,6 +309,13 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     const auto target = host.PickSnapTarget(ray, camera, *drag);
     ASSERT_TRUE(target);
     EXPECT_EQ(target->source.instance, 1u);
+    ASSERT_TRUE(target->source.localBounds);
+    EXPECT_EQ(target->source.world, behind.worldTransform);
+    // Two instances of this asset share the same BVH storage after a rebind.
+    const auto bound = host.LayoutMesh(layered.entities.front(), 0);
+    ASSERT_TRUE(bound);
+    EXPECT_EQ(target->source.positions.data(), bound->positions.data());
+    EXPECT_EQ(target->source.indices.data(), bound->indices.data());
     EXPECT_NEAR(target->hit.distance, front->distance + .5f, 1.e-4f);
     EXPECT_TRUE(target->source.SurfaceAt(ray, target->hit));
     ASSERT_TRUE(host.LoadScene(single, contentRoot));
@@ -316,12 +326,86 @@ TEST(QtRenderHostTests, ConsumesSagaPackagerCookedStarterArenaArtifacts)
     ASSERT_EQ(host.LayoutEntities().size(), 1u);
     EXPECT_EQ(host.LayoutEntities().front().worldTransform, single.entities.front().worldTransform);
     EXPECT_FALSE(host.Pick(320, 180, camera));
+    std::size_t previewBounds = 0;
+    host.VisitMeshBounds([&](const std::string&, const SagaEngine::Math::Aabb3& box)
+    {
+        ++previewBounds;
+        EXPECT_LE(box.min.x, initialBounds.min.x + 1000.f);
+        EXPECT_GE(box.max.x, initialBounds.max.x + 1000.f);
+        EXPECT_NEAR(box.min.x, initialBounds.min.x + 1000.f, .01f);
+        EXPECT_NEAR(box.max.x, initialBounds.max.x + 1000.f, .01f);
+    });
+    EXPECT_EQ(previewBounds, 1u);
     host.ClearTransformPreview();
+    checkBounds(single.entities.front().worldTransform);
     EXPECT_TRUE(host.Pick(320, 180, camera));
     EXPECT_EQ(host.PreviewTransforms(*drag), 1u);
     drag->ResetPreview();
     EXPECT_EQ(host.PreviewTransforms(*drag), 1u);
     EXPECT_TRUE(host.Pick(320, 180, camera));
+
+    // Many instances sharing one mesh. Two coincide on the centre ray.
+    // The first click and subsequent indexed picks must agree on the tie.
+    auto many = single;
+    for (int i = 1; i < 127; ++i)
+    {
+        auto copy = single.entities.front();
+        copy.sceneEntityId = "distant-" + std::to_string(i);
+        copy.worldTransform.position.x = (i % 2 ? -1.f : 1.f) * (10000.f + 10.f * i);
+        many.entities.push_back(copy);
+    }
+    auto peer = single.entities.front();
+    peer.sceneEntityId = "indexed-peer";
+    many.entities.push_back(peer);
+    ASSERT_TRUE(host.LoadScene(many, contentRoot));
+    const auto& originalId = single.entities.front().sceneEntityId;
+    EXPECT_EQ(host.Pick(320, 180, camera), originalId);
+    ASSERT_TRUE(drag->Preview(delta));
+    ASSERT_EQ(host.PreviewTransforms(*drag), 1u);
+    // Build the index during a drag, then return to the original pose.
+    auto shifted = camera;
+    shifted.pivot.x += 1000.f;
+    EXPECT_EQ(host.Pick(320, 180, shifted), originalId);
+    EXPECT_EQ(host.Pick(320, 180, camera), peer.sceneEntityId);
+    const auto shiftedRay = SagaEditor::ScreenToWorldRay(shifted, 320, 180, 640, 360);
+    EXPECT_FALSE(host.PickSnapTarget(shiftedRay, shifted, *drag));
+    host.ClearTransformPreview();
+    drag->ResetPreview();
+    EXPECT_FALSE(host.Pick(320, 180, shifted));
+    EXPECT_EQ(host.Pick(320, 180, camera), originalId);
+    const auto snapPeer = host.PickSnapTarget(ray, camera, *drag);
+    ASSERT_TRUE(snapPeer);
+    EXPECT_EQ(snapPeer->source.instance, many.entities.size() - 1);
+
+    // Move one instance while keeping the warm selection, draw list and pick tree.
+    ASSERT_TRUE(host.RequestFrame(camera));
+    const auto builds = host.Status().pickIndexBuilds;
+    ASSERT_GT(builds, 0u);
+    const auto views = host.Status().viewBuilds;
+    const auto changes = host.Status().refreshedTransforms;
+    host.SetHighlightedEntity(originalId);
+    many.entities.front().worldTransform.position.x = 1000.f;
+    ASSERT_TRUE(host.LoadScene(many, contentRoot));
+    EXPECT_EQ(host.Pick(320, 180, camera), peer.sceneEntityId);
+    EXPECT_EQ(host.Pick(320, 180, shifted), originalId);
+    EXPECT_EQ(host.Pick(320, 180, camera), peer.sceneEntityId);
+    ASSERT_TRUE(host.RequestFrame(camera));
+    EXPECT_FLOAT_EQ(backend->firstModelX, 1000.f);
+    ASSERT_EQ(backend->drawMaterials.size(), many.entities.size());
+    EXPECT_NE(backend->drawMaterials.front(), backend->drawMaterials.back());
+    ASSERT_TRUE(host.LoadScene(many, contentRoot));
+    ASSERT_TRUE(host.RequestFrame(camera));
+    EXPECT_EQ(host.Status().refreshedTransforms, changes + 1);
+    EXPECT_EQ(host.Status().pickIndexBuilds, builds);
+    EXPECT_EQ(host.Status().viewBuilds, views);
+
+    many.entities.front().sceneEntityId = "replacement";
+    ASSERT_TRUE(host.LoadScene(many, contentRoot));
+    ASSERT_TRUE(host.RequestFrame(camera));
+    EXPECT_EQ(host.Status().viewBuilds, views + 1);
+    EXPECT_EQ(host.Pick(320, 180, shifted), many.entities.front().sceneEntityId);
+    ASSERT_EQ(backend->drawMaterials.size(), many.entities.size());
+    EXPECT_EQ(backend->drawMaterials.front(), backend->drawMaterials.back());
     ASSERT_TRUE(host.LoadScene(other, contentRoot));
     EXPECT_FALSE(host.PickSnapTarget(ray, camera, *drag));
     EXPECT_EQ(host.PreviewTransforms(*drag), 0u);

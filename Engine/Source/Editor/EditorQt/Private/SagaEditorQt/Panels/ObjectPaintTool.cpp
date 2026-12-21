@@ -77,6 +77,10 @@ bool ObjectPaintTool::Configure(QWidget* parent, const SceneDocument& scene,
     gap->setRange(0.01, 100000);
     gap->setValue(1);
     form->addRow(flat_ ? QObject::tr("Stroke spacing (XY)") : QObject::tr("Stroke spacing (XZ)"), gap);
+    auto* space = new QCheckBox(QObject::tr("Keep spacing from earlier strokes in this session"));
+    space->setObjectName("SagaBrushSpaceAcrossStrokes");
+    space->setChecked(true);
+    form->addRow(space);
     auto* surface = new QCheckBox(QObject::tr("Paint on visible mesh surfaces"));
     surface->setObjectName("SagaBrushSurface");
     auto* align = new QCheckBox(QObject::tr("Align up to face normal"));
@@ -119,6 +123,8 @@ bool ObjectPaintTool::Configure(QWidget* parent, const SceneDocument& scene,
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() != QDialog::Accepted) return false;
+    paintedGroups_.clear();
+    spaceAcrossStrokes_ = space->isChecked();
     settings_.weights.clear();
     for (const auto* weight : weights) settings_.weights.push_back(static_cast<unsigned>(weight->value()));
     settings_.seed = static_cast<std::uint32_t>(seed->value());
@@ -138,7 +144,7 @@ bool ObjectPaintTool::Begin(const SceneDocument& scene)
     message_.clear();
     if ((scene.Dimension() == SceneDimension::TwoD) != flat_) return false;
     std::vector<std::string_view> ids(sources_.begin(), sources_.end());
-    auto brush = std::make_unique<ObjectBrush>(scene, ids, settings_);
+    auto brush = std::make_unique<ObjectBrush>(scene, ids, settings_, paintedGroups_);
     if (!brush->Error().empty())
     {
         message_ = QString::fromStdString(brush->Error());
@@ -182,11 +188,14 @@ bool ObjectPaintTool::Finish(SceneDocument& scene, UndoRedoStack& journal)
     auto stroke = std::move(stroke_);
     meshes_.clear();
     std::string error;
-    if (!stroke->Commit(scene, journal, error))
+    const auto group = stroke->Commit(scene, journal, error);
+    if (!group)
     {
         message_ = QString::fromStdString(error);
         return false;
     }
+    if (spaceAcrossStrokes_ && std::find(paintedGroups_.begin(), paintedGroups_.end(), *group) == paintedGroups_.end())
+        paintedGroups_.push_back(*group);
     ++settings_.seed;
     message_ = (stroke->Full() ? QObject::tr("Stroke limit reached. Painted %1 props.") :
                                  QObject::tr("Painted %1 props. Drag again or press Esc to exit."))

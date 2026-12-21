@@ -4,10 +4,10 @@
 
 #include "SagaEditor/Viewport/ViewportRay.h"
 
-#include "SagaEngine/Math/ConvexQuery.h"
 #include "SagaEngine/Math/SurfaceQueries.h"
 
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace SagaEditor
@@ -170,9 +170,39 @@ ClosestRayToSegment(const ViewportRay& ray,
     return RaySegmentClosest{hit->t, hit->s, hit->distSq};
 }
 
+std::optional<SagaEngine::Math::Aabb3> ViewportWorldBounds(
+    const SagaEngine::Math::Aabb3& local, const SagaEngine::Math::AffineTransform& world) noexcept
+{
+    const auto& lo = local.min;
+    const auto& hi = local.max;
+    if (!lo.IsFinite() || !hi.IsFinite() || lo.x > hi.x || lo.y > hi.y || lo.z > hi.z)
+        return {};
+
+    // Each column contributes independently, even under reflection and shear.
+    using SagaEngine::Math::Min;
+    using SagaEngine::Math::Max;
+    const Vec3 x0 = world.xAxis * lo.x, x1 = world.xAxis * hi.x;
+    const Vec3 y0 = world.yAxis * lo.y, y1 = world.yAxis * hi.y;
+    const Vec3 z0 = world.zAxis * lo.z, z1 = world.zAxis * hi.z;
+    const Vec3 lower = Min(x0, x1) + Min(y0, y1) + Min(z0, z1) + world.position;
+    const Vec3 upper = Max(x0, x1) + Max(y0, y1) + Max(z0, z1) + world.position;
+
+    // Bounds and triangle transforms may contract different multiply-adds.
+    // Cover both rounding paths using the absolute terms before cancellation.
+    // Only the broad phase grows. Placement still tests the original triangles.
+    const auto magnitude = [](Vec3 v) { return Max(v, -v); };
+    const Vec3 terms = Max(magnitude(x0), magnitude(x1)) + Max(magnitude(y0), magnitude(y1)) +
+                       Max(magnitude(z0), magnitude(z1)) + magnitude(world.position);
+    constexpr float slack = 8.f * std::numeric_limits<float>::epsilon();
+    constexpr float tiny = 8.f * (std::numeric_limits<float>::min)();
+    const Vec3 pad = terms * slack + Vec3{tiny, tiny, tiny};
+    const SagaEngine::Math::Aabb3 result{lower - pad, upper + pad};
+    if (!result.min.IsFinite() || !result.max.IsFinite()) return {};
+    return result;
+}
+
 ViewportPickMesh::ViewportPickMesh(std::vector<Vec3> positions, std::vector<std::uint32_t> indices)
-    : mesh_(std::move(positions), std::move(indices)),
-      localBounds_(SagaEngine::Math::ConvexHull3{mesh_.Positions()}.Bounds())
+    : mesh_(std::move(positions), std::move(indices))
 {
 }
 

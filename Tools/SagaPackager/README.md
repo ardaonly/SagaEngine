@@ -38,9 +38,9 @@ A material source may set `metallic` and `roughness` from 0 to 1; they reach
 the artifact only when set, so existing material hashes do not change, and a
 value out of range fails as `Asset.Source.MaterialSurfaceInvalid`.
 
-`resolve` is deliberately offline and built-in-only. It accepts exact engine
-version intents, resolves artifacts exclusively from the trusted engine
-distribution, and publishes a schema-version-1 lock, C# reference, API-surface,
+`resolve` runs offline. Built-ins use the exact engine version and obtain
+executable artifacts exclusively from the trusted distribution. Resolution
+publishes a schema-version-1 lock, C# reference, API-surface,
 Visual Blocks surface metadata, and verified RuntimeBridge copy as one immutable
 generation selected by `manifests/current.json`. Lock records use logical
 distribution-relative paths; absolute paths are limited to local reports.
@@ -55,6 +55,70 @@ revalidates their source immediately before publication, and writes that exact
 snapshot so a concurrent binary change cannot replace current state.
 Scene compilation consumes hash-verified SagaScript semantic evidence; it does
 not implement a second regex or Roslyn behavior analyzer.
+
+## Local data libraries
+
+Keep the project's existing runtime dependency. To try a local library, create
+`Packages/org.example.movement/package.json` in a copy of StarterArena.
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "data",
+  "packageId": "org.example.movement",
+  "version": "1.2.0",
+  "license": "MIT",
+  "origin": "Example",
+  "modules": {
+    "player": { "walkSpeed": 4, "jumpHeight": 1.5 },
+    "vehicle": { "speed": 25 }
+  }
+}
+```
+
+In the editor, open Packages, choose Local data and click Refresh. Search for
+`player`, choose Add to project, then inspect the source, version and license.
+Cancel to leave the project unchanged. Apply to select only that module.
+Review removal drops the dependency when its last module is removed. The
+source stays on disk. The existing review, usage check, undo and redo flows
+also apply to these changes.
+
+For a manual CLI selection, append this entry to the project's existing
+`dependencies` array.
+
+```json
+{
+  "packageId": "org.example.movement",
+  "version": "1.2.0",
+  "source": "local:Packages/org.example.movement",
+  "modules": ["player"]
+}
+```
+
+Run the existing `resolve` command with that project and its lock and output
+paths. Run `lock-verify` with the same inputs. In the selected generation,
+`local_data_v1.json` now contains the player settings. The vehicle settings
+remain outside that output. `inspect` lists both modules. It reports only
+metadata, including `localSourceHash`, and never exports inactive values.
+
+Discovery scans direct children of the project's Packages directory.
+It skips links, sorts the catalog by package and module, and reports
+invalid unselected manifests as `Package.Inspect.LocalSkipped` warnings.
+Each manifest is limited to 1 MiB. Pinned libraries remain
+subject to strict lock verification. The editor checks the source again
+before applying a review. Refresh the catalog if the file changed. Older
+inspection reports without local source hashes yield read-only data rows.
+
+A local library is a single JSON document up to 1 MiB. It uses an exact
+three-part version and a project-relative source matching the package ID.
+The engine namespace is reserved. The lock pins the entire source document,
+including unselected modules. After editing it, review the source and run
+`resolve` explicitly. A refresh cannot approve changed data. No other files
+in the directory are loaded. This format supplies data to tools reading the
+generation. It grants no managed references, executable code, block APIs or
+automatic gameplay behavior.
+
+## Publish checks
 
 `publish-check` accepts optional, precomputed governance reports. These reports
 are external inputs produced outside SagaPackager; SagaPackager consumes and

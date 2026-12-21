@@ -1251,6 +1251,79 @@ TEST(GizmoPlacementTests, ContactUsesTriangleSurfacesAndSkipsTheMovingInstance)
     EXPECT_FALSE(SelectionTouchesMeshes(roots, {&touching, 1}).has_value());
 }
 
+TEST(GizmoPlacementTests, WorldBoundsCoverMirrorsShearAndCollapsedAxes)
+{
+    const SagaEngine::Math::Aabb3 box{{-2, -1, 3}, {4, 2, 5}};
+    SagaEngine::Math::AffineTransform world;
+    world.position = {8, -2, 5};
+    world.xAxis = {-2, 0, 1};
+    world.yAxis = {1, 3, -1};
+    world.zAxis = {0, 0, 0};
+    const auto bounds = SagaEditor::ViewportWorldBounds(box, world);
+    ASSERT_TRUE(bounds);
+    const Vec3 lo{-1, -5, 1}, hi{14, 4, 10};
+    for (int i = 0; i < 3; ++i)
+    {
+        EXPECT_LE(bounds->min[i], lo[i]);
+        EXPECT_GE(bounds->max[i], hi[i]);
+        EXPECT_NEAR(bounds->min[i], lo[i], 3.e-5f);
+        EXPECT_NEAR(bounds->max[i], hi[i], 3.e-5f);
+    }
+}
+
+TEST(GizmoPlacementTests, LargeOpposingTermsKeepBoundaryVerticesInside)
+{
+    const SagaEngine::Math::Aabb3 box{{-4.1f, -2.3f, 1.5f}, {3.7f, 2.8f, 4.9f}};
+    SagaEngine::Math::AffineTransform world;
+    world.xAxis = {-31003.93f, 4.2f, 3.2f};
+    world.yAxis = {9001.05f, -17.1f, 24.f};
+    world.zAxis = {126.3f, 0, -731.2f};
+    world.position = {-152935.3f, 27.f, 1100.f};
+    const auto bounds = SagaEditor::ViewportWorldBounds(box, world);
+    ASSERT_TRUE(bounds);
+    for (unsigned i = 0; i < 8; ++i)
+    {
+        const Vec3 p{(i & 1u) ? box.max.x : box.min.x, (i & 2u) ? box.max.y : box.min.y,
+                     (i & 4u) ? box.max.z : box.min.z};
+        EXPECT_FLOAT_EQ(bounds->DistanceSquared(world.TransformPoint(p)), 0.f);
+    }
+}
+
+TEST(GizmoPlacementTests, UnusableBoundsCannotHideSupport)
+{
+    using SagaEngine::Math::Aabb3;
+    const auto inf = std::numeric_limits<float>::infinity();
+    EXPECT_FALSE(SagaEditor::ViewportWorldBounds(Aabb3{{-1, 0, 0}, {inf, 1, 1}}, {}));
+    SagaEngine::Math::AffineTransform overflow;
+    overflow.xAxis.x = (std::numeric_limits<float>::max)();
+    EXPECT_FALSE(SagaEditor::ViewportWorldBounds(Aabb3{{0, 0, 0}, {2, 1, 1}}, overflow));
+
+    auto support = LayoutBox(8, 0);
+    support.localBounds = Aabb3{{100, -1, -1}, {90, 1, 1}};
+    EXPECT_FALSE(SagaEditor::ViewportWorldBounds(*support.localBounds, support.world));
+    const auto result = DropToGround(LocalAt(6), {}, BoxAt(6), {&support, 1}, 4.f);
+    ASSERT_TRUE(result);
+    EXPECT_DOUBLE_EQ(result->distance, 4.0);
+}
+
+TEST(GizmoPlacementTests, DistantMeshesBeforeContactDoNotDiscardANearTarget)
+{
+    auto moving = BoxAt(5);
+    std::vector<std::uint32_t> dense;
+    for (int i = 0; i < 8; ++i)
+        dense.insert(dense.end(), moving.indices.begin(), moving.indices.end());
+    moving.indices = dense;
+    auto farBox = LayoutBox(8, 500);
+    farBox.indices = dense;
+    farBox.localBounds = SagaEngine::Math::Aabb3{{-1,-1,-1}, {1,1,1}};
+    EXPECT_FALSE(DropToGround(LocalAt(5), {}, moving, {&farBox, 1}, 4.f));
+    const GizmoVertexSource targets[] = {farBox, GroundAt(0, 7), GroundAt(0, 2)};
+    const auto result = DropToGround(LocalAt(5), {}, moving, targets, 4.f);
+    ASSERT_TRUE(result);
+    EXPECT_DOUBLE_EQ(result->distance, 4.0);
+    EXPECT_EQ(result->groundInstance, 2u);
+}
+
 TEST(GizmoPlacementTests, CachedBoundsFollowTheFullInstanceTransform)
 {
     auto support = LayoutBox(8, 0);

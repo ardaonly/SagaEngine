@@ -9,17 +9,18 @@
 #include "SagaEditorQt/EditorIcons.h"
 
 #include <QtConcurrent/QtConcurrentRun>
+#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFrame>
 #include <QFutureWatcher>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QPointer>
 #include <QPushButton>
-#include <QResizeEvent>
-#include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSplitter>
 #include <QTextEdit>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -27,14 +28,12 @@
 
 #include <algorithm>
 #include <functional>
-#include <map>
 
 namespace SagaEditor
 {
 namespace
 {
-/// How the gallery shows a package: a name and a line anyone can read,
-/// and its icon. Packages Saga does not know yet get a name from their id.
+/// Use short labels for bundled packages and keep unknown IDs discoverable.
 struct PackageLook final
 {
     QString name;
@@ -46,8 +45,7 @@ PackageLook LookOf(const std::string& packageId)
 {
     if (packageId == "com.saga.physics")
         return {QStringLiteral("Physics"),
-            QStringLiteral("Jump, push, explode and freeze things. Low-level "
-                           "blocks move many bodies at once."),
+            QStringLiteral("Move objects and interact with rigid bodies."),
             EditorIcon::PackagePhysics};
     if (packageId == "com.saga.net")
         return {QStringLiteral("Multiplayer"),
@@ -70,59 +68,6 @@ PackageLook LookOf(const std::string& packageId)
     return {name, QString::fromStdString(packageId), EditorIcon::Package};
 }
 
-/// The cards of the gallery, laid out in as many columns as fit.
-class PackageGallery final : public QWidget
-{
-public:
-    explicit PackageGallery(QWidget* parent) : QWidget(parent)
-    {
-        grid_ = new QGridLayout(this);
-        grid_->setContentsMargins(0, 0, 0, 0);
-        grid_->setSpacing(12);
-    }
-
-    void SetCards(std::vector<QWidget*> cards)
-    {
-        for (auto* card : cards_) card->deleteLater();
-        cards_ = std::move(cards);
-        columns_ = 0;
-        Relayout();
-    }
-
-protected:
-    void resizeEvent(QResizeEvent* event) override
-    {
-        QWidget::resizeEvent(event);
-        Relayout();
-    }
-
-private:
-    void Relayout()
-    {
-        constexpr int kCardWidth = 220;
-        const int columns = std::max(1, (width() + grid_->spacing()) /
-            (kCardWidth + grid_->spacing()));
-        if (columns == columns_ && grid_->count() == static_cast<int>(cards_.size()))
-            return;
-        columns_ = columns;
-        while (grid_->count() > 0) delete grid_->takeAt(0);
-        for (int index = 0; index < static_cast<int>(cards_.size()); ++index)
-        {
-            cards_[static_cast<std::size_t>(index)]->setParent(this);
-            grid_->addWidget(cards_[static_cast<std::size_t>(index)],
-                index / columns, index % columns, Qt::AlignTop);
-            cards_[static_cast<std::size_t>(index)]->show();
-        }
-        grid_->setRowStretch(grid_->rowCount(), 1);
-        for (int column = 0; column < columns; ++column)
-            grid_->setColumnStretch(column, 1);
-    }
-
-    QGridLayout* grid_ = nullptr;
-    std::vector<QWidget*> cards_;
-    int columns_ = 0;
-};
-
 QString OperationName(PackageModuleOperation operation)
 {
     return operation == PackageModuleOperation::Enable
@@ -141,7 +86,7 @@ class PackageReviewDialog final : public QDialog
 {
 public:
     PackageReviewDialog(const PackageTransactionReview& review, bool canApply,
-                        QWidget* parent) : QDialog(parent)
+                        bool technical, QWidget* parent) : QDialog(parent)
     {
         setObjectName(QStringLiteral("PackageReviewDialog"));
         setAccessibleName(QStringLiteral("Package transaction review"));
@@ -154,27 +99,56 @@ public:
                      QString::fromStdString(review.packageId),
                      QString::fromStdString(review.module),
                      QString::fromStdString(review.version)), this);
+        title->setTextFormat(Qt::PlainText);
+        title->setWordWrap(true);
         title->setAccessibleName(QStringLiteral("Package review identity"));
         layout->addWidget(title);
         auto* details = new QTextEdit(this);
         details->setAccessibleName(QStringLiteral("Package review details"));
         details->setReadOnly(true);
-        details->setPlainText(
-            QStringLiteral("Intent\n%1 → %2\n\nGraph\n%3 → %4\n\n"
-                           "Module changes\n%5\nSurfaces\n%6\nArtifacts\n%7\n"
-                           "Capabilities\n%8\nLicense\n%9\nTrust / provenance\n%10\n"
-                           "Offline\n%11\nUsage impact\n%12\nRefresh plan\n%13")
+        if (review.blocked)
+        {
+            setWindowTitle(QStringLiteral("Module in use"));
+            details->setPlainText(
+                QStringLiteral("These references still use this module.\n"
+                               "Update them before removing it. The project and lockfile "
+                               "are unchanged.\n\n") + Lines(review.usageImpact));
+            layout->addWidget(details, 1);
+            buttons_ = new QDialogButtonBox(QDialogButtonBox::Close, this);
+            connect(buttons_, &QDialogButtonBox::rejected, this, &QDialog::reject);
+            layout->addWidget(buttons_);
+            return;
+        }
+        QString summary = QStringLiteral(
+            "Only the selected module will change.\n"
+            "Applying updates the project and its package lockfile.\n\n"
+            "Declared capabilities\n%1\nLicense\n%2\nSource trust\n%3\n")
+            .arg(Lines(review.capabilities), QString::fromStdString(review.license),
+                 QString::fromStdString(review.trust));
+        if (!review.localSourceHash.empty())
+        {
+            summary += QStringLiteral("\nProject data\nPackages/%1/package.json\n%2\n\n"
+                                      "Only selected JSON modules are exported. "
+                                      "The source file stays in the project.")
+                .arg(QString::fromStdString(review.packageId),
+                     QString::fromStdString(review.localSourceHash));
+        }
+        if (technical)
+        {
+            summary += QStringLiteral("\nIntent\n%1 → %2\n\nGraph\n%3 → %4\n\n"
+                                      "Module changes\n%5\nSurfaces\n%6\nArtifacts\n%7\n"
+                                      "Offline\n%8\nUsage impact\n%9\nRefresh plan\n%10")
                 .arg(QString::fromStdString(review.baseIntentHash),
                      QString::fromStdString(review.candidateIntentHash),
                      QString::fromStdString(review.baseGraphHash),
                      QString::fromStdString(review.candidateGraphHash),
                      Lines(review.moduleChanges), Lines(review.surfaceChanges),
-                     Lines(review.artifactChanges), Lines(review.capabilities),
-                     QString::fromStdString(review.license),
-                     QString::fromStdString(review.trust),
+                     Lines(review.artifactChanges),
                      review.offline ? QStringLiteral("Available offline")
                                     : QStringLiteral("Not available offline"),
-                     Lines(review.usageImpact), Lines(review.refreshPlan)));
+                     Lines(review.usageImpact), Lines(review.refreshPlan));
+        }
+        details->setPlainText(summary);
         layout->addWidget(details, 1);
         buttons_ = new QDialogButtonBox(
             QDialogButtonBox::Apply | QDialogButtonBox::Cancel, this);
@@ -251,10 +225,17 @@ struct PackagesPanel::Impl
 {
     QWidget* widget = nullptr;
     QLabel* status = nullptr;
-    PackageGallery* gallery = nullptr;
+    QComboBox* scope = nullptr;
+    QLineEdit* search = nullptr;
+    QListWidget* browser = nullptr;
+    QLabel* heading = nullptr;
+    QTextEdit* preview = nullptr;
+    QPushButton* change = nullptr;
+    QPushButton* rescan = nullptr;
+    QLabel* localWarnings = nullptr;
+    PackageWorkflowSelection browsing;
     QWidget* technical = nullptr;
     bool technicalDetails = false;
-    std::string adding;
     QTreeWidget* rows = nullptr;
     QPushButton* enable = nullptr;
     QPushButton* disable = nullptr;
@@ -280,20 +261,88 @@ struct PackagesPanel::Impl
         auto* layout = new QVBoxLayout(widget);
         status = new QLabel(QStringLiteral("Package state unavailable"), widget);
         status->setAccessibleName(QStringLiteral("Package workflow status"));
-        auto* title = new QLabel(QStringLiteral("Add a package"), widget);
-        title->setAccessibleName(QStringLiteral("Package gallery title"));
-        auto titleFont = title->font();
-        titleFont.setPointSizeF(titleFont.pointSizeF() * 1.3);
-        titleFont.setBold(true);
-        title->setFont(titleFont);
-        layout->addWidget(title);
-        auto* scroll = new QScrollArea(widget);
-        scroll->setFrameShape(QFrame::NoFrame);
-        scroll->setWidgetResizable(true);
-        gallery = new PackageGallery(scroll);
-        gallery->setAccessibleName(QStringLiteral("Package gallery"));
-        scroll->setWidget(gallery);
-        layout->addWidget(scroll, 1);
+        auto* filters = new QHBoxLayout();
+        filters->addWidget(new QLabel(QStringLiteral("Packages"), widget));
+        scope = new QComboBox(widget);
+        scope->setObjectName(QStringLiteral("PackageScope"));
+        scope->setAccessibleName(QStringLiteral("Package filter"));
+        scope->addItems({QStringLiteral("Browse"), QStringLiteral("In project"),
+            QStringLiteral("Block libraries"), QStringLiteral("Local data")});
+        filters->addWidget(scope);
+        search = new QLineEdit(widget);
+        search->setObjectName(QStringLiteral("PackageSearch"));
+        search->setAccessibleName(QStringLiteral("Search packages and blocks"));
+        search->setPlaceholderText(QStringLiteral("Search packages and blocks"));
+        search->setClearButtonEnabled(true);
+        filters->addWidget(search, 1);
+        rescan = new QPushButton(QStringLiteral("Refresh"), widget);
+        rescan->setObjectName(QStringLiteral("PackageRescan"));
+        rescan->setAccessibleName(QStringLiteral("Refresh packages and local data"));
+        rescan->setToolTip(QStringLiteral("Scan Packages/<id>/package.json and refresh the catalog"));
+        rescan->setEnabled(false);
+        QObject::connect(rescan, &QPushButton::clicked, widget, [this]
+        {
+            Start([controller = controller] { return controller->OpenOrRefresh(); });
+        });
+        filters->addWidget(rescan);
+        layout->addLayout(filters);
+        localWarnings = new QLabel(widget);
+        localWarnings->setObjectName(QStringLiteral("PackageLocalWarnings"));
+        localWarnings->setTextFormat(Qt::PlainText);
+        localWarnings->setWordWrap(true);
+        localWarnings->hide();
+        layout->addWidget(localWarnings);
+
+        auto* split = new QSplitter(Qt::Horizontal, widget);
+        split->setChildrenCollapsible(false);
+        browser = new QListWidget();
+        browser->setObjectName(QStringLiteral("PackageBrowser"));
+        browser->setAccessibleName(QStringLiteral("Package modules"));
+        browser->setIconSize(QSize(24, 24));
+        browser->setUniformItemSizes(true);
+        auto* details = new QWidget();
+        split->addWidget(browser);
+        split->addWidget(details);
+        auto* right = new QVBoxLayout(details);
+        right->setContentsMargins(6, 0, 0, 0);
+        auto* top = new QHBoxLayout();
+        heading = new QLabel(QStringLiteral("No modules available"), details);
+        heading->setTextFormat(Qt::PlainText);
+        heading->setWordWrap(true);
+        auto font = heading->font();
+        font.setBold(true);
+        heading->setFont(font);
+        top->addWidget(heading, 1);
+        change = new QPushButton(QStringLiteral("Add to project"), details);
+        change->setObjectName(QStringLiteral("PackageChangeButton"));
+        change->setEnabled(false);
+        top->addWidget(change);
+        right->addLayout(top);
+        preview = new QTextEdit(details);
+        preview->setObjectName(QStringLiteral("PackagePreview"));
+        preview->setAccessibleName(QStringLiteral("Module details and declared capabilities"));
+        preview->setReadOnly(true);
+        right->addWidget(preview, 1);
+        split->setStretchFactor(0, 2);
+        split->setStretchFactor(1, 3);
+        layout->addWidget(split, 1);
+        QObject::connect(scope, &QComboBox::currentIndexChanged, widget,
+            [this] { RebuildBrowser(); });
+        QObject::connect(search, &QLineEdit::textChanged, widget,
+            [this] { RebuildBrowser(); });
+        QObject::connect(browser, &QListWidget::currentRowChanged, widget,
+            [this]
+            {
+                UpdatePreview();
+                if (controller && BrowsedRow() && !watcher->isRunning() &&
+                    controller->Snapshot().selection != browsing)
+                    controller->Select(browsing);
+                SyncActions();
+            });
+        QObject::connect(change, &QPushButton::clicked, widget,
+            [this] { ReviewModule(); });
+        status->setTextFormat(Qt::PlainText);
+        status->setWordWrap(true);
         layout->addWidget(status);
         technical = new QWidget(widget);
         auto* technicalLayout = new QVBoxLayout(technical);
@@ -340,6 +389,14 @@ struct PackagesPanel::Impl
                 {
                     const auto& row = model.Rows()[static_cast<std::size_t>(index)];
                     controller->Select({row.packageId, row.module});
+                    const QSignalBlocker updating(browser);
+                    for (int i = 0; i < browser->count(); ++i)
+                    {
+                        if (browser->item(i)->data(Qt::UserRole).toInt() != index) continue;
+                        browser->setCurrentRow(i);
+                        UpdatePreview();
+                        break;
+                    }
                 }
                 SyncActions();
             });
@@ -348,10 +405,10 @@ struct PackagesPanel::Impl
             widget, [this]
             {
                 const auto result = watcher->result();
-                adding.clear();
                 Refresh();
-                if (result.status == PackageWorkflowStatus::Prepared &&
-                    result.review && controller)
+                if (result.review && controller &&
+                    (result.status == PackageWorkflowStatus::Prepared ||
+                     result.review->blocked))
                     ShowReview(*result.review);
             });
     }
@@ -373,9 +430,17 @@ struct PackagesPanel::Impl
     {
         if (reviewDialog) reviewDialog->close();
         const auto snapshot = controller->Snapshot();
-        auto* dialog = new PackageReviewDialog(review, snapshot.canApply, widget);
+        auto* dialog = new PackageReviewDialog(review, snapshot.canApply,
+            technicalDetails, widget);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         reviewDialog = dialog;
+        if (review.blocked)
+        {
+            // A rejected disable already released its lease. Closing this
+            // explanation must never cancel a subsequent transaction.
+            dialog->show();
+            return;
+        }
         QObject::connect(dialog, &QDialog::accepted, widget, [this]
         { Start([controller = controller] { return controller->Apply(); }); });
         QObject::connect(dialog, &QDialog::rejected, widget, [this]
@@ -421,42 +486,60 @@ struct PackagesPanel::Impl
         undo->setEnabled(!watcher->isRunning() && snapshot.canUndo);
         redo->setEnabled(!watcher->isRunning() && snapshot.canRedo);
         rows->setEnabled(idle);
-        for (auto* button : gallery->findChildren<QPushButton*>(
-                 QStringLiteral("PackageAddButton")))
-        {
-            const bool added = button->property("added").toBool();
-            const auto packageId = button->property("packageId").toString().toStdString();
-            button->setEnabled(idle && !added && !model.BusyOrUnavailable());
-            button->setText(added ? QStringLiteral("Added")
-                : packageId == adding ? QStringLiteral("Adding…")
-                                      : QStringLiteral("Add"));
-        }
-        status->setText(snapshot.progress.empty()
-            ? QString::fromStdString(snapshot.message.empty()
-                ? "Ready" : snapshot.message)
-            : QString::fromStdString(snapshot.progress));
+        browser->setEnabled(idle);
+        rescan->setEnabled(controller && idle && !model.BusyOrUnavailable());
+        const auto* row = BrowsedRow();
+        change->setEnabled(controller && idle && row &&
+            (row->canEnable || row->canDisable));
+        if (!snapshot.active && !snapshot.message.empty())
+            status->setText(QString::fromStdString(snapshot.message));
+        else if (snapshot.active && !snapshot.progress.empty())
+            status->setText(QString::fromStdString(snapshot.progress));
+        else if (snapshot.state == PackageWorkflowControllerState::AwaitingReview)
+            status->setText(QStringLiteral("Review the pending change"));
+        else if (model.BusyOrUnavailable())
+            status->setText(QStringLiteral("Save your changes or refresh the project to edit packages."));
+        else
+            status->setText(QStringLiteral("Ready"));
     }
 
     void Refresh()
     {
+        // During worker updates the catalog is being replaced. Only read
+        // immutable controller snapshots until the operation completes.
+        if (watcher->isRunning() || (controller && controller->Snapshot().active))
+        {
+            SyncActions();
+            return;
+        }
         // Programmatic selection must not feed back into controller->Select().
         const QSignalBlocker updating(rows);
         if (!catalog || !readiness)
         {
+            localWarnings->hide();
             if (!model.Rows().empty())
             {
                 model = {};
                 rows->clear();
-                gallery->SetCards({});
+                RebuildBrowser();
             }
             SyncActions();
             return;
         }
 
+        const auto& skipped = catalog->LocalWarnings();
+        localWarnings->setVisible(!skipped.empty());
+        if (!skipped.empty())
+        {
+            localWarnings->setText(QStringLiteral("Skipped local data (%1) · %2")
+                .arg(static_cast<qulonglong>(skipped.size()))
+                .arg(QString::fromStdString(skipped.front())));
+            localWarnings->setToolTip(Lines(skipped).toHtmlEscaped());
+        }
         if (model.Refresh(*catalog, *readiness))
         {
             RebuildRows();
-            RebuildGallery();
+            RebuildBrowser();
         }
 
         if (controller)
@@ -503,93 +586,115 @@ struct PackagesPanel::Impl
         }
     }
 
-    /// One card for each package; it counts as added once every one of its
-    /// modules is enabled.
-    void RebuildGallery()
+    const PackagesPanelRow* BrowsedRow() const
     {
-        std::map<std::string, bool> packages;
-        for (const auto& row : model.Rows())
+        const auto* item = browser->currentItem();
+        if (!item) return nullptr;
+        const int index = item->data(Qt::UserRole).toInt();
+        if (index < 0 || static_cast<std::size_t>(index) >= model.Rows().size())
+            return nullptr;
+        return &model.Rows()[static_cast<std::size_t>(index)];
+    }
+
+    void RebuildBrowser()
+    {
+        const QSignalBlocker updating(browser);
+        browser->clear();
+        const auto query = search->text().trimmed();
+        int restore = 0;
+        for (std::size_t i = 0; i < model.Rows().size(); ++i)
         {
-            const bool enabled = row.state == "Enabled";
-            const auto found = packages.find(row.packageId);
-            if (found == packages.end()) packages.emplace(row.packageId, enabled);
-            else found->second = found->second && enabled;
+            const auto& row = model.Rows()[i];
+            if (scope->currentIndex() == 1 && !row.enabled) continue;
+            if (scope->currentIndex() == 2 && row.previewBlockApiIds.empty()) continue;
+            if (scope->currentIndex() == 3 && row.trust != "ProjectLocalData") continue;
+            const auto look = LookOf(row.packageId);
+            const auto matches = [&](const std::string& value)
+            { return QString::fromStdString(value).contains(query, Qt::CaseInsensitive); };
+            if (!query.isEmpty() && !look.name.contains(query, Qt::CaseInsensitive) &&
+                !matches(row.packageId) && !matches(row.module) &&
+                !matches(row.capabilities) && !matches(row.origin) &&
+                !std::any_of(row.previewBlockApiIds.begin(), row.previewBlockApiIds.end(), matches))
+                continue;
+
+            const auto label = look.name + (row.enabled ? QStringLiteral("   ·   In project")
+                                                        : QString{}) +
+                QStringLiteral("\n") + QString::fromStdString(row.module);
+            auto* item = new QListWidgetItem(MakeEditorIcon(look.icon,
+                EditorIconSurface::Theme, EditorIconColor::Category, 24), label, browser);
+            item->setData(Qt::UserRole, static_cast<int>(i));
+            item->setToolTip(QString::fromStdString(row.packageId));
+            if (row.packageId == browsing.packageId && row.module == browsing.module)
+                restore = browser->count() - 1;
         }
-        std::vector<QWidget*> cards;
-        for (const auto& [packageId, added] : packages)
-            cards.push_back(MakeCard(packageId, added));
-        gallery->SetCards(std::move(cards));
+        if (browser->count() > 0) browser->setCurrentRow(restore);
+        UpdatePreview();
+        SyncActions();
     }
 
-    QWidget* MakeCard(const std::string& packageId, bool added)
+    void UpdatePreview()
     {
-        const auto look = LookOf(packageId);
-        auto* card = new QFrame();
-        card->setObjectName(QStringLiteral("PackageCard"));
-        card->setAccessibleName(look.name + QStringLiteral(" package"));
-        card->setFrameShape(QFrame::StyledPanel);
-        card->setMinimumWidth(200);
-        card->setToolTip(QString::fromStdString(packageId));
-        auto* layout = new QVBoxLayout(card);
-        layout->setSpacing(6);
-        auto* icon = new QLabel(card);
-        icon->setPixmap(MakeEditorIcon(look.icon, EditorIconSurface::Theme,
-            EditorIconColor::Category, 48).pixmap(48, 48));
-        layout->addWidget(icon);
-        auto* name = new QLabel(look.name, card);
-        auto nameFont = name->font();
-        nameFont.setBold(true);
-        name->setFont(nameFont);
-        layout->addWidget(name);
-        auto* description = new QLabel(look.description, card);
-        description->setWordWrap(true);
-        layout->addWidget(description, 1);
-        auto* add = new QPushButton(card);
-        add->setObjectName(QStringLiteral("PackageAddButton"));
-        add->setAccessibleName(QStringLiteral("Add ") + look.name);
-        add->setProperty("packageId", QString::fromStdString(packageId));
-        add->setProperty("added", added);
-        QObject::connect(add, &QPushButton::clicked, card,
-            [this, packageId] { Add(packageId); });
-        layout->addWidget(add);
-        return card;
-    }
-
-    /// Adds a package by enabling each of its modules. Outside Full Control
-    /// a change that passes its own checks is applied without the review
-    /// dialog; a blocked one still opens it. Full Control reviews each module.
-    void Add(const std::string& packageId)
-    {
-        if (!controller || watcher->isRunning()) return;
-        std::vector<std::string> modules;
-        for (const auto& row : model.Rows())
-            if (row.packageId == packageId && row.canEnable)
-                modules.push_back(row.module);
-        if (modules.empty()) return;
-        adding = packageId;
-        if (technicalDetails)
+        const auto* row = BrowsedRow();
+        if (!row)
         {
-            controller->Select({packageId, modules.front()});
-            Start([controller = controller]
-                { return controller->PrepareSelected(PackageModuleOperation::Enable); });
+            heading->setText(model.Rows().empty() ? QStringLiteral("No modules available")
+                                                  : QStringLiteral("No matching modules"));
+            if (scope->currentIndex() == 3 && search->text().trimmed().isEmpty())
+                preview->setPlainText(QStringLiteral(
+                    "Place a JSON data library in Packages/<id>/package.json "
+                    "inside the project, then click Refresh."));
+            else
+                preview->clear();
+            change->hide();
             return;
         }
-        Start([controller = controller, packageId, modules]
+        browsing = {row->packageId, row->module};
+        const auto look = LookOf(row->packageId);
+        heading->setText(look.name + QStringLiteral("  ") + QString::fromStdString(row->version));
+        change->show();
+        const bool localData = row->trust == "ProjectLocalData";
+        change->setText(localData && row->localSourceHash.empty() ? QStringLiteral("Project data")
+            : row->required && row->enabled ? QStringLiteral("Required by project")
+            : row->enabled ? QStringLiteral("Review removal") : QStringLiteral("Add to project"));
+        QString text = look.description + QStringLiteral("\n") +
+            QString::fromStdString(row->module) + QStringLiteral("\n\n");
+        if (localData)
         {
-            PackageWorkflowResult result;
-            result.status = PackageWorkflowStatus::NoChanges;
-            for (const auto& module : modules)
-            {
-                controller->Select({packageId, module});
-                result = controller->PrepareSelected(PackageModuleOperation::Enable);
-                if (result.status != PackageWorkflowStatus::Prepared) return result;
-                if (!result.review || result.review->blocked || result.review->stale)
-                    return result;  // the review dialog explains what stops it
-                result = controller->Apply();
-                if (result.status != PackageWorkflowStatus::Applied) return result;
-            }
-            return result;
-        });
+            text += QStringLiteral("Local data library\n%1/package.json\nLicense: %2\n\n"
+                                   "Exports JSON data only. Removing a module keeps its source file.")
+                .arg(QString::fromStdString(row->origin), QString::fromStdString(row->license));
+            if (row->localSourceHash.empty())
+                text += QStringLiteral("\n\nUpdate the package tools and refresh to edit this library.");
+            else if (technicalDetails)
+                text += QStringLiteral("\n\n") + QString::fromStdString(row->localSourceHash);
+            preview->setPlainText(text);
+            return;
+        }
+        if (row->required && row->enabled)
+            text += QStringLiteral("Provides the managed runtime reference.\n\n");
+        text += QStringLiteral("Declared capabilities\n") +
+            (row->capabilities.empty() ? QStringLiteral("None listed")
+                                       : QString::fromStdString(row->capabilities));
+        text += QStringLiteral("\n\nAPIs with block support\n");
+        text += row->previewBlockApiIds.empty() ? QStringLiteral("No preview listed\n")
+                                               : Lines(row->previewBlockApiIds);
+        text += QStringLiteral("\nPackage\n%1\n%2\n%3 · %4\nRuntime: %5")
+            .arg(QString::fromStdString(row->packageId), QString::fromStdString(row->origin),
+                 QString::fromStdString(row->license), QString::fromStdString(row->trust),
+                 QString::fromStdString(row->runtimeReadiness));
+        preview->setPlainText(text);
+    }
+
+    void ReviewModule()
+    {
+        const auto* row = BrowsedRow();
+        if (!row || !controller || watcher->isRunning() ||
+            (!row->canEnable && !row->canDisable)) return;
+        const auto operation = row->enabled ? PackageModuleOperation::Disable
+                                            : PackageModuleOperation::Enable;
+        controller->Select({row->packageId, row->module});
+        Start([controller = controller, operation]
+            { return controller->PrepareSelected(operation); });
     }
 
     void AttachController(PackageWorkflowController* next)

@@ -49,6 +49,8 @@
 #include <QThread>
 #include <QWheelEvent>
 #include <QWidget>
+#include <QWindow>
+#include <QStatusBar>
 #include <QVBoxLayout>
 
 #if defined(Q_OS_LINUX)
@@ -532,7 +534,7 @@ protected:
     void paintEvent(QPaintEvent*) override
     {
         if (!CanRenderViewport()) return;
-        // Coalesce mouse events. Only the last valid delta needs to reach the renderer.
+        FlushGizmoPreview();
         if (transformDrag && !previousTool) host.PreviewTransforms(*transformDrag);
         UpdateGizmoOverlay();
         (void)host.RequestFrame(camera);
@@ -778,6 +780,11 @@ protected:
         }
         if (transformDrag && event->button() == Qt::LeftButton)
         {
+            if (event->position() != lastPosition)
+            {
+                lastPosition = event->position();
+                UpdateGizmoDrag(lastPosition, event->modifiers().testFlag(Qt::ControlModifier));
+            }
             EndGizmoDrag(true);
             RequestFrame(); return;
         }
@@ -909,6 +916,7 @@ protected:
             if (!event->isAutoRepeat())
             {
                 layoutClick = false;
+                pendingPick.reset();
                 if (flightTimer.isActive()) TickFlight();
                 flightMask |= FlightKey(event->key());
                 if (!flightTimer.isActive())
@@ -1022,9 +1030,11 @@ private:
 
     bool IsFlightKey(const QKeyEvent& key) const noexcept
     {
-        return !paint && CanFly() && FlightKey(key.key()) != FlyDirection::None &&
+        const auto buttons = QApplication::mouseButtons();
+        return !paint && !BoxActive() && CanFly() && FlightKey(key.key()) != FlyDirection::None &&
                !(key.modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) &&
-               (input.buttons == MouseButton::None || input.buttons == MouseButton::Right);
+               (buttons == Qt::NoButton || buttons == Qt::RightButton ||
+                (hasFocus() && buttons == Qt::LeftButton));
     }
 
     // Take focus on the first deliberate movement key, never on pointer entry.
@@ -1032,13 +1042,27 @@ private:
     bool eventFilter(QObject* receiver, QEvent* event) override
     {
         const auto type = event->type();
-        if (type != QEvent::ShortcutOverride && type != QEvent::KeyPress) return false;
+        if (type != QEvent::ShortcutOverride && type != QEvent::KeyPress &&
+            type != QEvent::KeyRelease) return false;
         auto* key = static_cast<QKeyEvent*>(event);
+        const auto dir = FlightKey(key->key());
+        if (dir == FlyDirection::None) return false;
+        // The scene is a native child window. Handle its keys once, before forwarding.
+        const bool nativeKey = hasFocus() &&
+            (receiver == windowHandle() || receiver == window()->windowHandle());
+        if (type == QEvent::KeyRelease)
+        {
+            if (!nativeKey || !HasDirection(flightMask, dir)) return false;
+            if (QApplication::activePopupWidget() || QApplication::activeModalWidget() ||
+                QWidget::keyboardGrabber()) { StopFlight(); return false; }
+            keyReleaseEvent(key);
+            return true;
+        }
         if (!IsFlightKey(*key) || !isVisible() || !isEnabled() || !isActiveWindow() ||
             QApplication::activePopupWidget() || QApplication::activeModalWidget() ||
             QWidget::keyboardGrabber()) return false;
 
-        if (receiver != this)
+        if (!nativeKey && receiver != this)
         {
             auto* focus = QApplication::focusWidget();
             if (receiver != (focus ? focus : window()) || hasFocus() || !underMouse() ||
@@ -1059,10 +1083,10 @@ private:
             return true;
         }
         if (receiver == this) return false; // Normal QWidget dispatch.
-        setFocus(Qt::ShortcutFocusReason);
-        if (hasFocus()) keyPressEvent(key);
-        event->accept();
-        return true;
+        if (!nativeKey) setFocus(Qt::ShortcutFocusReason);
+        if (!hasFocus()) return false;
+        keyPressEvent(key);
+        return key->isAccepted();
     }
 
     void StopFlight()
@@ -1133,6 +1157,18 @@ private:
         flightClock.start();
         (void)controller.Tick(step);
         RequestFrame();
+        if (!flightInfo.isValid() || flightInfo.elapsed() >= 125)
+        {
+            flightInfo.start();
+            if (auto* bar = window()->findChild<QStatusBar*>(QString(), Qt::FindDirectChildrenOnly))
+            {
+                const auto eye = camera.GetPosition();
+                bar->showMessage(tr("Camera   X %1   Y %2   Z %3   |   Draws %4   Frame %5")
+                    .arg(eye.x, 0, 'f', 2).arg(eye.y, 0, 'f', 2).arg(eye.z, 0, 'f', 2)
+                    .arg(static_cast<qulonglong>(host.Status().drawCount))
+                    .arg(static_cast<qulonglong>(host.Status().framesRendered)), 900);
+            }
+        }
     }
 
     std::uint32_t PhysicalWidth() const
@@ -1452,22 +1488,36 @@ private:
                 if (!snapGeometryReady) return {};
                 return host.PickSnapTarget(ray, camera, *transformDrag);
             }, &meshPreview);
+        pendingGizmoDelta.reset();
         if (!delta || position == pressPosition)
         {
             meshPreview = false;
             transformDrag->ResetPreview();
         }
         else if (previousTool) transformDrag->PreviewPivot(*delta);
-        else if (!transformDrag->Preview(*delta))
+        else
+        {
+            // Track snapping per event, but expand only the latest delta over the selection.
+            pendingGizmoDelta = *delta;
+        }
+    }
+
+    void FlushGizmoPreview()
+    {
+        if (!transformDrag || !pendingGizmoDelta) return;
+        const bool valid = transformDrag->Preview(*pendingGizmoDelta);
+        pendingGizmoDelta.reset();
+        if (!valid)
         {
             meshPreview = false;
-            QToolTip::showText(mapToGlobal(position.toPoint()),
+            QToolTip::showText(mapToGlobal(lastPosition.toPoint()),
                 tr("Cannot apply this transform to the whole selection. Try local axes or uniform scale."), this);
         }
     }
 
     void ClearGizmoDrag()
     {
+        pendingGizmoDelta.reset();
         if (!transformDrag) return;
         meshPreview = false;
         host.ClearTransformPreview();
@@ -1479,6 +1529,7 @@ private:
 
     void EndGizmoDrag(bool keep)
     {
+        if (keep) FlushGizmoPreview();
         if (!transformDrag) return;
         // Release capture before document notifications can synchronously rebind the panel.
         auto drag = std::move(*transformDrag);
@@ -1922,6 +1973,7 @@ private:
     ViewportInputState input;
     QTimer flightTimer;
     QElapsedTimer flightClock;
+    QElapsedTimer flightInfo;
     FlyDirection flightMask = FlyDirection::None;
     bool snapGeometryReady = false;
     std::unique_ptr<ObjectPaintTool> paint;
@@ -1962,6 +2014,7 @@ private:
     BoxState boxState = BoxState::Idle;
     ViewportBoxSelection::Operation boxOperation = ViewportBoxSelection::Operation::Replace;
     GizmoHandle hoveredHandle = GizmoHandle::None;
+    std::optional<SceneTransformReadModel> pendingGizmoDelta;
     std::optional<SceneTransformSelection> transformDrag;
 };
 
@@ -2010,6 +2063,7 @@ struct WorldViewportPanel::Impl
         toolbar = new SceneToolbar(frame);
         column->addWidget(toolbar);
         column->addWidget(surface, 1);
+        frame->setFocusProxy(surface);
 
         toolbar->onTool = [this](SceneToolbarState::Tool tool)
         {
@@ -2033,7 +2087,11 @@ struct WorldViewportPanel::Impl
             Sync();
         };
         toolbar->fillSnapMenu = [this](QMenu* menu) { surface->FillSnapMenu(menu); };
-        toolbar->onView = [this](ViewportMode view) { surface->SetMode(view); };
+        toolbar->onView = [this](ViewportMode view)
+        {
+            if (view != surface->mode) surface->SetMode(view);
+            surface->setFocus(Qt::OtherFocusReason);
+        };
         toolbar->listObjects = [this]
         {
             std::vector<SceneToolbarObject> list;

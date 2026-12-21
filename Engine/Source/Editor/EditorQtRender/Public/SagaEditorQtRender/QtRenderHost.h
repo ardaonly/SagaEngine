@@ -46,6 +46,10 @@ struct QtRenderHostStatus
     std::uint64_t framesRendered = 0;
     std::size_t drawCount = 0;
     std::vector<std::string> diagnostics;
+    // Lifetime counts for scene and picking work.
+    std::uint64_t viewBuilds = 0;
+    std::uint64_t refreshedTransforms = 0;
+    std::uint64_t pickIndexBuilds = 0;
 };
 
 struct EditorSurfaceHit

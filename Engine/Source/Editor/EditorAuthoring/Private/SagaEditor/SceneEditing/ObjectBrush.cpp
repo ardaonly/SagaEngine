@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <unordered_map>
 
 namespace SagaEditor
 {
@@ -36,7 +37,7 @@ struct ObjectBrush::Stroke
 };
 
 ObjectBrush::ObjectBrush(const SceneDocument& scene, std::span<const std::string_view> sources,
-                         BrushSettings settings)
+                         BrushSettings settings, std::span<const std::string> previousGroups)
     : PropPlacement(scene, sources), stroke_(std::make_unique<Stroke>(std::move(settings)))
 {
     if (!Error().empty()) return;
@@ -66,6 +67,26 @@ ObjectBrush::ObjectBrush(const SceneDocument& scene, std::span<const std::string
     if (!normal) { RefusePlacement("Cannot paint under a singular parent transform."); return; }
     stroke.normal = *normal;
     stroke.origin = SceneEntityWorldTransform(scene, Source().entityId).position;
+
+    if (previousGroups.empty()) return;
+    // Read the live children so moving, deleting or undoing a group frees its old space.
+    // Only direct children are placement roots. Lights and other descendants are not obstacles.
+    std::unordered_map<std::string_view, std::optional<SagaEngine::Math::AffineTransform>> groups;
+    for (const auto& id : previousGroups) groups.try_emplace(id);
+    for (const auto& entity : scene.Entities())
+    {
+        if (!entity.parentEntityId || !entity.transform) continue;
+        const auto group = groups.find(*entity.parentEntityId);
+        if (group == groups.end()) continue;
+        auto& world = group->second;
+        if (!world) world = SceneEntityWorldTransform(scene, group->first);
+        const auto& local = entity.transform->position;
+        const auto point = world->TransformPoint({static_cast<float>(local[0]),
+            static_cast<float>(local[1]), static_cast<float>(local[2])});
+        if (!point.IsFinite() || std::abs(point.x) > 1.e9f || std::abs(point.y) > 1.e9f ||
+            std::abs(point.z) > 1.e9f) continue;
+        stroke.grid.Add({point.x, Is2D() ? point.y : point.z});
+    }
 }
 
 ObjectBrush::~ObjectBrush() = default;
@@ -160,7 +181,7 @@ std::optional<std::string> ObjectBrush::Commit(SceneDocument& scene,
 {
     if (stroke_->copies.empty())
     {
-        error = Error().empty() ? "No valid hits. Check the paint plane or slope limit." : Error();
+        error = Error().empty() ? "No valid hits. Check spacing, the paint plane or the slope limit." : Error();
         return {};
     }
     return CommitCopies(scene, journal, stroke_->copies, " Paint", error, stroke_->choices);

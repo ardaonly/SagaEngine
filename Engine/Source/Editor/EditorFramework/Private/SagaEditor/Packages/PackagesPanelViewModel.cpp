@@ -31,8 +31,15 @@ bool PackagesPanelViewModel::Refresh(const PackageStateCatalog& catalog,
         }
         row.license = module.license;
         row.trust = module.trust;
-        row.canEnable = !busy && !module.enabled;
-        row.canDisable = !busy && module.enabled;
+        row.enabled = module.enabled;
+        row.origin = module.origin;
+        row.previewBlockApiIds = module.previewBlockApiIds;
+        row.required = std::find(module.artifactKinds.begin(), module.artifactKinds.end(),
+            "managedReference") != module.artifactKinds.end();
+        row.localSourceHash = module.localSourceHash;
+        const bool available = !busy && module.CanChange();
+        row.canEnable = available && !module.enabled;
+        row.canDisable = available && module.enabled && !row.required;
         next.push_back(std::move(row));
     }
     // Catalogs often arrive in display order. Avoid sorting them again on idle polls.

@@ -275,9 +275,49 @@ TEST(ObjectPaintPanelTests, RelativeWeightsAndCancelThenCommitOnPlane)
     ASSERT_TRUE(scene.FindEntity("b-1"));
     EXPECT_EQ(scene.FindEntity("a-1"), nullptr);
     EXPECT_EQ(scene.Entities().size(), 4u);
+    const auto place = [&](double x, double y)
+    {
+        if (!tool.Begin(scene)) { ADD_FAILURE() << "Cannot start a stroke"; return false; }
+        tool.Move({x, y}, pick);
+        return tool.Finish(scene, journal);
+    };
+    const auto revision = scene.Snapshot().inMemoryRevision;
+    EXPECT_FALSE(place(10, 20));
+    EXPECT_FALSE(place(10, 20.75));
+    EXPECT_EQ(scene.Snapshot().inMemoryRevision, revision);
+    ASSERT_TRUE(place(10, 21)); // The exact spacing boundary is allowed.
+    journal.Undo();
     journal.Undo();
     EXPECT_EQ(scene.Entities().size(), 2u);
     EXPECT_FALSE(journal.CanUndo());
+    journal.Redo();
+    EXPECT_FALSE(place(10, 20));
+    journal.Undo();
+    EXPECT_TRUE(place(10, 20));
+
+    QTimer::singleShot(0, &owner, [&]
+    {
+        auto* dialog = owner.findChild<QDialog*>("SagaObjectBrush");
+        if (!dialog)
+        {
+            if (auto* modal = QApplication::activeModalWidget()) modal->close();
+            FAIL() << "Missing brush dialog";
+        }
+        auto* spacing = dialog->findChild<QCheckBox*>("SagaBrushSpaceAcrossStrokes");
+        auto* samples = dialog->findChild<QSpinBox*>("SagaBrushSamples");
+        if (!spacing || !samples)
+        {
+            dialog->reject();
+            FAIL() << "Missing spacing controls";
+        }
+        EXPECT_TRUE(spacing->isChecked());
+        spacing->setChecked(false);
+        samples->setValue(1);
+        dialog->accept();
+    });
+    ASSERT_TRUE(tool.Configure(&owner, scene, {scene.FindEntity("a")}));
+    EXPECT_TRUE(place(10, 20));
+    EXPECT_TRUE(place(10, 20));
 }
 
 TEST(ObjectPaintPanelTests, ViewportDragPreviewsCancelsAndCommitsOnlyOnRelease)

@@ -999,6 +999,222 @@ def test_resolution_rejects_missing_artifacts_modules_and_provenance_gaps() -> N
         assert not (root / "output" / "SagaPackage.lock").exists()
 
 
+def add_data_library(project: Path) -> Path:
+    manifest = project / "StarterArena.sagaproj"
+    intent = load(manifest)
+    package_id = "org.example.movement"
+    intent["dependencies"].append({
+        "packageId": package_id, "version": "1.2.0",
+        "source": f"local:Packages/{package_id}", "modules": ["player"],
+    })
+    write_json(manifest, intent)
+    path = project / "Packages" / package_id / "package.json"
+    write_json(path, {
+        "schemaVersion": 1, "kind": "data", "packageId": package_id,
+        "license": "MIT", "origin": "Example", "version": "1.2.0",
+        "modules": {"player": {"walkSpeed": 4, "jumpHeight": 1.5},
+                    "vehicle": {"speed": 25}},
+    })
+    return path
+
+
+def test_local_data_resolves_only_selected_modules() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = copy_starter(root / "project")
+        other = copy_starter(root / "elsewhere")
+        source = add_data_library(project)
+        add_data_library(other)
+        output = root / "output"
+        lock = output / "SagaPackage.lock"
+        generated = output / "generated"
+        selected = generated / "manifests/current.json"
+        resolved = run_resolve(project, REPO_ROOT, output)
+        assert resolved.returncode == 0, resolved.stderr
+        copy = run_resolve(other, REPO_ROOT, root / "copy")
+        assert copy.returncode == 0, copy.stderr
+        assert lock.read_bytes() == (root / "copy/SagaPackage.lock").read_bytes()
+        assert selected.read_bytes() == (root / "copy/generated/manifests/current.json").read_bytes()
+        entry = next(p for p in load(lock)["packages"] if p["packageId"] == "org.example.movement")
+        assert entry["sourceIdentity"] == "local:Packages/org.example.movement"
+        assert entry["trust"] == "ProjectLocalData" and entry["artifacts"] == []
+        generation = (generated / load(selected)["generationManifestPath"]).parent
+        payload = generation / "local_data_v1.json"
+        data = load(payload)
+        assert data["graphHash"] == load(lock)["graphHash"]
+        assert data["packages"] == [{
+            "packageId": entry["packageId"], "version": "1.2.0",
+            "sourceHash": entry["sourceHash"],
+            "modules": {"player": {"walkSpeed": 4, "jumpHeight": 1.5}},
+        }]
+        for name in ("api_ownership_v1.json", "csharp_references_v1.json",
+                     "api_surfaces_v1.json", "visual_blocks_surfaces_v1.json"):
+            assert b"org.example.movement" not in (generation / name).read_bytes()
+
+        args = ("--project", str(project / "StarterArena.sagaproj"), "--engine-root",
+                str(REPO_ROOT), "--lock", str(lock), "--generated-out", str(generated),
+                "--runtime-bridge", str(RUNTIME_BRIDGE_ASSEMBLY), "--out", str(root / "report.json"))
+        inspected = run_cli("inspect", *args)
+        assert inspected.returncode == 0, inspected.stderr
+        rows = [m for m in load(root / "report.json")["modules"]
+                if m["packageId"] == "org.example.movement"]
+        assert [(m["module"], m["enabled"]) for m in rows] == [("player", True), ("vehicle", False)]
+        for row in rows:
+            assert row["blocksSurfaces"] == [] and row["runtimeReadiness"] == "DataOnly"
+            assert row["localSourceHash"] == entry["sourceHash"]
+            assert row["origin"] == "local:Packages/org.example.movement"
+
+        # Transactions keep the candidate manifest outside the source root.
+        staged = root / "transaction/candidate.sagaproj"
+        staged.parent.mkdir()
+        shutil.copy2(project / "StarterArena.sagaproj", staged)
+        candidate = run_cli("resolve-candidate", "--project", str(staged),
+                            "--project-root", str(project), "--engine-root", str(REPO_ROOT),
+                            "--lock", str(staged.parent / "candidate.lock"),
+                            "--generated-out", str(staged.parent / "generated"),
+                            "--runtime-bridge", str(RUNTIME_BRIDGE_ASSEMBLY),
+                            "--out", str(staged.parent / "resolve.json"))
+        assert candidate.returncode == 0, candidate.stderr
+        assert (staged.parent / "candidate.lock").read_bytes() == lock.read_bytes()
+
+        original_payload = payload.read_bytes()
+        payload.write_bytes(original_payload + b" ")
+        assert run_cli("lock-verify", *args).returncode == 1
+        errors = load(root / "report.json")["diagnostics"]
+        assert "Package.Generation.FileHashMismatch" in {d["code"] for d in errors}
+        payload.write_bytes(original_payload)
+        assert run_cli("lock-verify", *args).returncode == 0
+
+        before = (lock.read_bytes(), selected.read_bytes(), payload.read_bytes())
+        changed = load(source)
+        changed["modules"]["player"]["walkSpeed"] = 7
+        write_json(source, changed)
+        assert run_cli("lock-verify", *args).returncode == 1
+        errors = load(root / "report.json")["diagnostics"]
+        assert "Package.Lock.LocalSourceChanged" in {d["code"] for d in errors}
+        assert run_cli("generation-refresh", *args).returncode == 1
+        assert before == (lock.read_bytes(), selected.read_bytes(), payload.read_bytes())
+        assert run_resolve(project, REPO_ROOT, output).returncode == 0
+        assert lock.read_bytes() != before[0]
+        assert selected.read_bytes() != before[1]
+        assert payload.read_bytes() == before[2]
+        assert run_cli("lock-verify", *args).returncode == 0
+
+
+def test_local_data_discovery_does_not_change_selection() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = copy_starter(root)
+        manifest = project / "StarterArena.sagaproj"
+        original = manifest.read_bytes()
+        output = root / "out"
+        resolved = run_resolve(project, REPO_ROOT, output)
+        assert resolved.returncode == 0, resolved.stderr
+        lock = output / "SagaPackage.lock"
+        generated = output / "generated"
+        current = generated / "manifests/current.json"
+        before = (original, lock.read_bytes(), current.read_bytes())
+        source = add_data_library(project)
+        manifest.write_bytes(original)
+        bad = project / "Packages/org.example.invalid/package.json"
+        write_json(bad, {**load(source), "packageId": "org.example.invalid",
+                         "artifacts": [{"kind": "managedReference"}]})
+        report = root / "inspect.json"
+
+        def inspect(path: Path) -> list[dict]:
+            proc = run_cli("inspect", "--project", str(path), "--project-root", str(project),
+                           "--engine-root", str(REPO_ROOT), "--lock", str(lock),
+                           "--generated-out", str(generated), "--out", str(report),
+                           "--runtime-bridge", str(RUNTIME_BRIDGE_ASSEMBLY))
+            assert proc.returncode == 0, proc.stderr
+            result = load(report)
+            assert result["graphHash"] == load(lock)["graphHash"]
+            assert any(d["code"] == "Package.Inspect.LocalSkipped" and d["severity"] == "Warning"
+                       and d["path"] == "Packages/org.example.invalid/package.json"
+                       for d in result["diagnostics"])
+            assert all(row["packageId"] != "org.example.invalid" for row in result["modules"])
+            return [row for row in result["modules"] if row["trust"] == "ProjectLocalData"]
+
+        rows = inspect(manifest)
+        assert [row["module"] for row in rows] == ["player", "vehicle"]
+        assert all(not row["enabled"] and row["artifactKinds"] == ["localData"] for row in rows)
+        assert all(not row["apiSurfaces"] and not row["previewBlockApiIds"] for row in rows)
+        assert all(row["packageId"] == "org.example.movement" for row in rows)
+        assert "walkSpeed" not in report.read_text(encoding="utf-8")
+        staged = root / "candidate.sagaproj"
+        staged.write_bytes(original)
+        assert inspect(staged) == rows
+        edited = load(source)
+        edited["modules"]["vehicle"]["speed"] = 42
+        write_json(source, edited)
+        assert inspect(manifest)[0]["localSourceHash"] != rows[0]["localSourceHash"]
+        # Adding other libraries must not evict the last removable module
+        # from the candidate catalog (also used for a subsequent undo).
+        for index in range(65):
+            other_id = f"org.demo.library{index}"
+            write_json(project / "Packages" / other_id / "package.json",
+                       {**edited, "packageId": other_id, "modules": {"defaults": {}}})
+        crowded = inspect(staged)
+        assert len(crowded) == 67
+        assert [m["module"] for m in crowded if m["packageId"] == "org.example.movement"] == [
+            "player", "vehicle"]
+        source.unlink()
+        assert all(row["packageId"] != "org.example.movement" for row in inspect(manifest))
+        assert (manifest.read_bytes(), lock.read_bytes(), current.read_bytes()) == before
+        generation = (generated / load(current)["generationManifestPath"]).parent
+        assert not (generation / "local_data_v1.json").exists()
+
+
+def test_local_data_rejects_invalid_sources_and_executable_metadata() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        project = copy_starter(root)
+        source = add_data_library(project)
+        manifest = project / "StarterArena.sagaproj"
+        document = load(manifest)
+        package = load(source)
+        output = root / "out"
+
+        def rejected() -> None:
+            attempt = run_resolve(project, REPO_ROOT, output)
+            assert attempt.returncode == 1, attempt.stderr
+            errors = load(output / "resolve-report.json")["diagnostics"]
+            assert "Package.Local.Invalid" in {d["code"] for d in errors}
+            assert not (output / "SagaPackage.lock").exists()
+            assert not (output / "generated/manifests/current.json").exists()
+
+        for update in ({"kind": "managedReference"}, {"artifacts": [{"kind": "analyzer"}]},
+                       {"version": "1.2.1"}, {"packageId": "org.example.another"},
+                       {"trust": "TrustedEngineDistribution"}, {"modules": {"other": {}}},
+                       {"modules": {"player": 1}}, {"license": " "}):
+            write_json(source, {**package, **update})
+            rejected()
+        write_json(source, package)
+        source.write_text(source.read_text(encoding="utf-8").replace(
+            '"walkSpeed": 4', '"walkSpeed": 3, "walkSpeed": 4'), encoding="utf-8")
+        rejected()
+        write_json(source, package)
+        for update in ({"source": "local:../outside"}, {"source": "local:C:/outside"},
+                       {"source": "local:Packages/org.other.data"}, {"source": "registry:test"},
+                       {"modules": ["player", "player"]},
+                       {"packageId": "com.saga.other", "source": "local:Packages/com.saga.other"}):
+            edited = load(manifest)
+            edited["dependencies"][-1].update(update)
+            write_json(manifest, edited)
+            rejected()
+            write_json(manifest, document)
+        source.write_bytes(b" " * (1024 * 1024) + b"{}")
+        rejected()
+        write_json(source, package)
+        moved = source.rename(root / "elsewhere.json")
+        rejected()
+        try:
+            source.symlink_to(moved)
+        except (OSError, NotImplementedError):
+            return  # Windows may disallow symlinks for this account.
+        rejected()
+
+
 def test_project_local_package_cannot_supply_executable_artifacts() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1236,6 +1452,9 @@ def run_all() -> None:
         test_runtime_bridge_mutation_before_generation_publish_preserves_current,
         test_resolution_rejects_missing_artifacts_modules_and_provenance_gaps,
         test_project_local_package_cannot_supply_executable_artifacts,
+        test_local_data_resolves_only_selected_modules,
+        test_local_data_discovery_does_not_change_selection,
+        test_local_data_rejects_invalid_sources_and_executable_metadata,
         test_resolution_failure_injection_preserves_complete_generation,
         test_duplicate_package_artifact_identity_is_rejected,
         test_starter_content_is_deterministic_across_clean_roots,

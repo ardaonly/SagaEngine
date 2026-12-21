@@ -189,7 +189,7 @@ SceneToolbar::SceneToolbar(QWidget* parent) : QFrame(parent)
         QAction* choice = viewMenu->addAction(ViewName(view));
         choice->setCheckable(true);
         QObject::connect(choice, &QAction::triggered, this, [this, view]
-        { if (view != state_.view && onView) onView(view); });
+        { if (onView) onView(view); });
     }
     QObject::connect(viewMenu, &QMenu::aboutToShow, this, [this, viewMenu]
     {

@@ -5,6 +5,7 @@
 #include "SagaEditor/SceneEditing/SceneSelectionIdentity.h"
 #include "SagaEditor/SceneEditing/SceneTransformSelection.h"
 #include "SagaEditor/Viewport/ViewportRay.h"
+#include "SagaEngine/Math/Geometry3.h"
 #include "SagaEngine/Math/Mat4.h"
 #include "SagaEngine/Render/Assets/CookedRenderAssetLoader.h"
 #include "SagaEngine/Render/Backend/RenderBackendFactory.h"
@@ -19,8 +20,10 @@
 #include <cmath>
 #include <utility>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace SagaEditor
@@ -56,7 +59,142 @@ struct QtRenderHost::Impl
         MaterialId material = MaterialId::kInvalid;
         RenderEntityId renderId = RenderEntityId::kInvalid;
         SelectableId selectionId = kInvalidSelectableId;
+        // The map owns stable nodes until ResetSceneResources clears the instances.
+        std::reference_wrapper<const ViewportPickMesh> pickMesh;
+        bool inPreview = false;
     };
+
+    // Broad phase over instances, independent of each asset's triangle BVH.
+    // Only snapshot indices are stored. The render order and mesh data never move.
+    struct PickIndex
+    {
+        using Box = SagaEngine::Math::Aabb3;
+        struct Item { Box bounds; std::size_t index; };
+        struct Node
+        {
+            Box bounds;
+            std::size_t first, count, end; // count == 0 for branches, end skips the subtree.
+        };
+
+        std::vector<Item> items;
+        std::vector<Node> nodes;
+        std::vector<std::size_t> fallback;
+        std::vector<std::size_t> itemForEntity;
+
+        Box RangeBounds(std::size_t first, std::size_t last) const
+        {
+            auto box = items[first].bounds;
+            for (auto i = first + 1; i < last; ++i)
+            {
+                box.min = SagaEngine::Math::Min(box.min, items[i].bounds.min);
+                box.max = SagaEngine::Math::Max(box.max, items[i].bounds.max);
+            }
+            return box;
+        }
+
+        void BuildRange(std::size_t first, std::size_t last)
+        {
+            const auto box = RangeBounds(first, last);
+            const auto node = nodes.size();
+            const auto count = last - first;
+            nodes.push_back({box, first, count, node + 1});
+            if (count <= 8) return;
+
+            const auto extent = box.max - box.min;
+            const int axis = extent.x >= extent.y && extent.x >= extent.z ? 0 :
+                             extent.y >= extent.z ? 1 : 2;
+            const auto centre = [axis](const Item& item)
+            {
+                return double(item.bounds.min[axis]) + item.bounds.max[axis];
+            };
+            const auto mid = first + count / 2;
+            const auto begin = items.begin();
+            std::nth_element(begin + first, begin + mid, begin + last,
+                [&](const Item& a, const Item& b)
+                {
+                    const auto x = centre(a), y = centre(b);
+                    return x == y ? a.index < b.index : x < y;
+                });
+            BuildRange(first, mid);
+            BuildRange(mid, last);
+            nodes[node].count = 0;
+            nodes[node].end = nodes.size();
+        }
+
+        PickIndex(const std::vector<ResourceEntity>& instances, const EditorRenderSceneSnapshot& scene)
+        {
+            items.reserve(instances.size());
+            for (std::size_t i = 0; i < instances.size(); ++i)
+            {
+                const auto local = instances[i].pickMesh.get().LocalBounds();
+                if (!local) continue; // No valid triangles.
+                // A first query can arrive midway through a preview. Always index the bind pose.
+                const auto box = ViewportWorldBounds(*local, scene.entities[i].worldTransform);
+                if (box) items.push_back({*box, i});
+                else fallback.push_back(i); // Unrepresentable world bound: keep the exact test.
+            }
+            if (items.empty()) return;
+            nodes.reserve(items.size() / 2 + 1);
+            BuildRange(0, items.size());
+            itemForEntity.assign(instances.size(), items.size());
+            for (std::size_t j = 0; j < items.size(); ++j)
+                itemForEntity[items[j].index] = j;
+        }
+
+        // Left subtree end points at the right child.
+        void RefitPath(std::size_t node, std::size_t slot)
+        {
+            auto& n = nodes[node];
+            if (n.count)
+            {
+                n.bounds = RangeBounds(n.first, n.first + n.count);
+                return;
+            }
+            const auto left = node + 1;
+            const auto right = nodes[left].end;
+            RefitPath(slot < nodes[right].first ? left : right, slot);
+            n.bounds.min = SagaEngine::Math::Min(nodes[left].bounds.min, nodes[right].bounds.min);
+            n.bounds.max = SagaEngine::Math::Max(nodes[left].bounds.max, nodes[right].bounds.max);
+        }
+
+        bool Refit(std::size_t i, const ResourceEntity& entity)
+        {
+            // Preserve exact-test fallbacks.
+            if (items.empty() || itemForEntity[i] == items.size()) return true;
+            const auto local = entity.pickMesh.get().LocalBounds();
+            if (!local) return false;
+            const auto box = ViewportWorldBounds(*local, entity.world);
+            if (!box) return false;
+            const auto slot = itemForEntity[i];
+            items[slot].bounds = *box;
+            RefitPath(0, slot);
+            return true;
+        }
+
+        // Depth-first storage lets a ray skip a whole branch without a query stack.
+        // The exact mesh test can shorten the distance limit during traversal.
+        template<class Visit>
+        void Query(const ViewportRay& ray, float minDistance, const float& limit, Visit visit) const
+        {
+            const auto overlaps = [&](const Box& box)
+            {
+                const auto interval = SagaEngine::Math::IntersectRay({ray.origin, ray.direction}, box, limit);
+                return interval && interval->exit >= minDistance;
+            };
+            for (const auto i : fallback) visit(i);
+            for (std::size_t i = 0; i < nodes.size();)
+            {
+                const auto& node = nodes[i];
+                if (!overlaps(node.bounds)) { i = node.end; continue; }
+                ++i;
+                for (auto j = node.first; j < node.first + node.count; ++j)
+                    if (overlaps(items[j].bounds)) visit(items[j].index);
+            }
+        }
+    };
+
+    std::optional<PickIndex> pickIndex;
+    bool pickedSinceBind = false;
 
     std::map<MeshId, ViewportPickMesh> pickMeshes;
     BackendFactory factory;
@@ -71,6 +209,8 @@ struct QtRenderHost::Impl
     std::map<std::string, MaterialId> materials;
     std::map<std::string, MaterialId> highlightedMaterials;
     std::unordered_set<SelectableId> highlighted;
+    std::unordered_multimap<SelectableId, std::size_t> drawsBySelection;
+    std::optional<SagaEngine::Render::Scene::RenderView> cachedView;
     bool previewSun = true;
     std::vector<TransformGizmoLine> overlayLines;
     SagaEngine::Render::Backend::RenderOverlayTextureHandle overlayTexture{};
@@ -84,6 +224,17 @@ struct QtRenderHost::Impl
 
     void Fail(std::string message) { status.diagnostics.push_back(std::move(message)); }
 
+    void ClearBindings()
+    {
+        cachedView.reset();
+        drawsBySelection.clear();
+        pickIndex.reset();
+        pickedSinceBind = false;
+        entities.clear();
+        previewSelection.clear();
+        previewIndices.clear();
+    }
+
     void ResetSceneResources()
     {
         if (backend)
@@ -93,13 +244,11 @@ struct QtRenderHost::Impl
             for (const auto& [_, material] : highlightedMaterials)
                 backend->DestroyMaterial(material);
         }
+        ClearBindings();
         pickMeshes.clear();
         meshes.clear();
         materials.clear();
         highlightedMaterials.clear();
-        entities.clear();
-        previewSelection.clear();
-        previewIndices.clear();
     }
 
     bool UploadScene()
@@ -168,6 +317,12 @@ struct QtRenderHost::Impl
         return true;
     }
 
+    static GizmoVertexSource VertexSource(const ViewportPickMesh& mesh,
+        const SagaEngine::Math::AffineTransform& world, std::uint32_t instance)
+    {
+        return {mesh.Positions(), mesh.Indices(), world, instance, mesh.LocalBounds()};
+    }
+
     struct MeshPick
     {
         std::size_t index;
@@ -175,39 +330,78 @@ struct QtRenderHost::Impl
     };
 
     std::optional<MeshPick> TraceMesh(const ViewportRay& ray, const ViewportCamera& camera,
-                                      const SceneTransformSelection* exclude = nullptr) const
+                                      const SceneTransformSelection* exclude = nullptr)
     {
         const float depthRate = ray.direction.Dot(camera.GetForward());
         if (!(depthRate > 0)) return {};
         const float minDistance = camera.nearPlane / depthRate;
         float maxDistance = camera.farPlane / depthRate;
         std::optional<MeshPick> nearest;
-        for (const auto& entity : entities)
+        const auto test = [&](std::size_t index)
         {
-            const auto index = static_cast<std::size_t>(entity.renderId);
-            if (exclude && exclude->Affects(snapshot.entities[index].sceneEntityId)) continue;
-            const auto& mesh = pickMeshes.at(entity.mesh);
-            const auto hit = mesh.Intersect(ray, entity.world, minDistance, maxDistance);
-            if (hit && (!nearest || hit->distance < maxDistance))
-            {
-                maxDistance = hit->distance;
-                nearest = MeshPick{index, *hit};
-            }
+            if (exclude && exclude->Affects(snapshot.entities[index].sceneEntityId)) return;
+            const auto& entity = entities[index];
+            const auto hit = entity.pickMesh.get().Intersect(ray, entity.world, minDistance, maxDistance);
+            if (!hit) return;
+            // Tree order differs from scene order. Preserve the old first-wins tie.
+            if (nearest && hit->distance == maxDistance && index >= nearest->index) return;
+            maxDistance = hit->distance;
+            nearest = MeshPick{index, *hit};
+        };
+
+        // Avoid building a tree for small scenes or a single click between edits.
+        if (entities.size() < 64 || !pickedSinceBind)
+        {
+            pickedSinceBind = true;
+            for (std::size_t i = 0; i < entities.size(); ++i) test(i);
+            return nearest;
         }
+        if (!pickIndex)
+        {
+            pickIndex.emplace(entities, snapshot);
+            ++status.pickIndexBuilds;
+        }
+        // Preview instances may have left their original boxes. Test each exactly
+        // once at its current pose, without rebuilding the tree on mouse motion.
+        for (const auto i : previewIndices) test(i);
+        pickIndex->Query(ray, minDistance, maxDistance, [&](std::size_t i)
+        {
+            if (!entities[i].inPreview) test(i);
+        });
         return nearest;
     }
 
     void BindEntities()
     {
-        entities.clear();
-        previewSelection.clear();
-        previewIndices.clear();
+        ClearBindings();
         entities.reserve(snapshot.entities.size());
         std::uint32_t nextId = 0;
         for (const auto& source : snapshot.entities)
-            entities.push_back({source.worldTransform, meshes.at(source.meshArtifactId),
+        {
+            const auto mesh = meshes.at(source.meshArtifactId);
+            entities.push_back({source.worldTransform, mesh,
                 materials.at(source.materialArtifactId), static_cast<RenderEntityId>(nextId++),
-                SceneSelectionId(snapshot.sceneId, source.sceneEntityId)});
+                SceneSelectionId(snapshot.sceneId, source.sceneEntityId), std::cref(pickMeshes.at(mesh))});
+        }
+    }
+
+    bool SameBindings(const EditorRenderSceneSnapshot& next) const
+    {
+        if (snapshot.sceneId != next.sceneId || entities.size() != next.entities.size() ||
+            snapshot.entities.size() != entities.size()) return false;
+        const auto& a = snapshot.directionalLight;
+        const auto& b = next.directionalLight;
+        if (a.has_value() != b.has_value()) return false;
+        if (a && (a->direction != b->direction || a->color != b->color ||
+                  a->intensity != b->intensity || a->castsShadows != b->castsShadows)) return false;
+        for (std::size_t i = 0; i < entities.size(); ++i)
+        {
+            const auto& old = snapshot.entities[i];
+            const auto& now = next.entities[i];
+            if (old.sceneEntityId != now.sceneEntityId || old.meshArtifactId != now.meshArtifactId ||
+                old.materialArtifactId != now.materialArtifactId) return false;
+        }
+        return true;
     }
 
     [[nodiscard]] bool ResourcesUploadedFor(const EditorRenderSceneSnapshot& next) const
@@ -250,6 +444,8 @@ struct QtRenderHost::Impl
             }
         }
         RB::RenderOverlayDrawList list;
+        list.vertices.reserve(overlayLines.size() * 4);
+        list.indices.reserve(overlayLines.size() * 6);
         const float scale = std::max(surface.devicePixelRatio, 1.0f);
         for (const auto& line : overlayLines)
         {
@@ -302,6 +498,56 @@ struct QtRenderHost::Impl
         camera.RecomputeViewProj();
         camera.RecomputeFrustum();
         return camera;
+    }
+
+    // The camera and overlay are submitted separately. Draw order matches entities.
+    const SagaEngine::Render::Scene::RenderView& View()
+    {
+        if (!cachedView)
+        {
+            cachedView.emplace(BuildView());
+            ++status.viewBuilds;
+        }
+        return *cachedView;
+    }
+
+    void SetWorld(std::size_t i, const SagaEngine::Math::AffineTransform& world) noexcept
+    {
+        entities[i].world = world;
+        if (cachedView)
+            cachedView->drawItems[i].model = SagaEngine::Math::Mat4::FromAffine(world);
+    }
+
+    void SetHighlights(std::unordered_set<SelectableId> next)
+    {
+        if (next == highlighted) return;
+        if (cachedView)
+        {
+            if (drawsBySelection.empty())
+            {
+                drawsBySelection.reserve(entities.size());
+                for (std::size_t i = 0; i < entities.size(); ++i)
+                    drawsBySelection.emplace(entities[i].selectionId, i);
+            }
+
+            // One selectable may contribute several draw items.
+            const auto update = [&](SelectableId id, bool selected)
+            {
+                const auto [first, last] = drawsBySelection.equal_range(id);
+                for (auto it = first; it != last; ++it)
+                {
+                    const auto i = it->second;
+                    cachedView->drawItems[i].material = selected
+                        ? highlightedMaterials.at(snapshot.entities[i].materialArtifactId)
+                        : entities[i].material;
+                }
+            };
+            for (const auto id : highlighted)
+                if (!next.contains(id)) update(id, false);
+            for (const auto id : next)
+                if (!highlighted.contains(id)) update(id, true);
+        }
+        highlighted = std::move(next);
     }
 
     SagaEngine::Render::Scene::RenderView BuildView() const
@@ -373,10 +619,29 @@ void QtRenderHost::Hide()
 bool QtRenderHost::LoadScene(EditorRenderSceneSnapshot snapshot,
                              const std::filesystem::path& cookedContentRoot)
 {
+    if (impl_->status.backendReady && cookedContentRoot == impl_->contentRoot &&
+        impl_->SameBindings(snapshot))
+    {
+        // Restore the old bind pose before comparing the committed transforms.
+        ClearTransformPreview();
+        for (std::size_t i = 0; i < impl_->entities.size(); ++i)
+        {
+            const auto& world = snapshot.entities[i].worldTransform;
+            if (impl_->entities[i].world == world) continue;
+            impl_->SetWorld(i, world);
+            ++impl_->status.refreshedTransforms;
+            if (impl_->pickIndex && !impl_->pickIndex->Refit(i, impl_->entities[i]))
+            {
+                // Invalid bound: discard stale boxes.
+                impl_->pickIndex.reset();
+                impl_->pickedSinceBind = false;
+            }
+        }
+        impl_->snapshot = std::move(snapshot);
+        return true;
+    }
     // No old instance may survive a failed replacement or an unattached surface.
-    impl_->previewSelection.clear();
-    impl_->previewIndices.clear();
-    impl_->entities.clear();
+    impl_->ClearBindings();
     if (impl_->status.backendReady && cookedContentRoot == impl_->contentRoot &&
         impl_->ResourcesUploadedFor(snapshot))
     {
@@ -392,37 +657,25 @@ bool QtRenderHost::LoadScene(EditorRenderSceneSnapshot snapshot,
 void QtRenderHost::VisitMeshBounds(
     const std::function<void(const std::string&, const SagaEngine::Math::Aabb3&)>& visit) const
 {
-    using SagaEngine::Math::Aabb3;
-    using SagaEngine::Math::Vec3;
     if (!visit) return;
     for (const auto& entity : impl_->entities)
     {
-        const auto mesh = impl_->pickMeshes.find(entity.mesh);
-        if (mesh == impl_->pickMeshes.end()) continue;
-        const auto box = mesh->second.LocalBounds();
-        if (!box) continue;
-        // Eight corners per instance also cover negative scale and hierarchy shear.
-        const Vec3 first = entity.world.TransformPoint(box->min);
-        Aabb3 world{first, first};
-        bool valid = first.IsFinite();
-        for (unsigned i = 1; valid && i < 8; ++i)
-        {
-            const auto p = entity.world.TransformPoint({(i & 1u) ? box->max.x : box->min.x,
-                                                        (i & 2u) ? box->max.y : box->min.y,
-                                                        (i & 4u) ? box->max.z : box->min.z});
-            if (!p.IsFinite()) { valid = false; break; }
-            world.min = SagaEngine::Math::Min(world.min, p);
-            world.max = SagaEngine::Math::Max(world.max, p);
-        }
+        const auto local = entity.pickMesh.get().LocalBounds();
+        if (!local) continue;
+        const auto world = ViewportWorldBounds(*local, entity.world);
+        if (!world) continue;
         const auto index = static_cast<std::size_t>(entity.renderId);
-        if (valid) visit(impl_->snapshot.entities[index].sceneEntityId, world);
+        visit(impl_->snapshot.entities[index].sceneEntityId, *world);
     }
 }
 
 void QtRenderHost::ClearTransformPreview() noexcept
 {
     for (const auto i : impl_->previewIndices)
-        impl_->entities[i].world = impl_->snapshot.entities[i].worldTransform;
+    {
+        impl_->SetWorld(i, impl_->snapshot.entities[i].worldTransform);
+        impl_->entities[i].inPreview = false;
+    }
     impl_->previewSelection.clear();
     impl_->previewIndices.clear();
 }
@@ -440,11 +693,14 @@ std::size_t QtRenderHost::PreviewTransforms(const SceneTransformSelection& drag)
         impl_->previewSelection = drag.Selection();
         for (std::size_t i = 0; i < impl_->entities.size(); ++i)
             if (drag.Affects(impl_->snapshot.entities[i].sceneEntityId))
+            {
                 impl_->previewIndices.push_back(i);
+                impl_->entities[i].inPreview = true;
+            }
     }
     // Absolute from the immutable bind pose. Drawing and picking share this value.
     for (const auto i : impl_->previewIndices)
-        impl_->entities[i].world = drag.PreviewWorld(impl_->snapshot.entities[i]);
+        impl_->SetWorld(i, drag.PreviewWorld(impl_->snapshot.entities[i]));
     return impl_->previewIndices.size();
 }
 
@@ -465,15 +721,14 @@ std::optional<GizmoVertexSource> QtRenderHost::LayoutMesh(
     if (handle == impl_->meshes.end()) return std::nullopt;
     const auto mesh = impl_->pickMeshes.find(handle->second);
     if (mesh == impl_->pickMeshes.end()) return std::nullopt;
-    return GizmoVertexSource{mesh->second.Positions(), mesh->second.Indices(),
-                             entity.worldTransform, instance, mesh->second.LocalBounds()};
+    return Impl::VertexSource(mesh->second, entity.worldTransform, instance);
 }
 
 bool QtRenderHost::RequestFrame(const ViewportCamera& camera)
 {
     if (!impl_->backend || !impl_->status.backendReady ||
         impl_->status.state != QtRenderHostState::Attached) return false;
-    const auto view = impl_->BuildView();
+    const auto& view = impl_->View();
     const auto renderCamera = impl_->Camera(camera);
     impl_->backend->BeginFrame(); impl_->backend->Submit(renderCamera, view);
     impl_->SubmitOverlay();
@@ -498,7 +753,7 @@ std::optional<QtRenderFrameEvidence> QtRenderHost::CaptureFrame(
 {
     if (!impl_->backend || !impl_->status.backendReady ||
         impl_->status.state != QtRenderHostState::Attached) return std::nullopt;
-    const auto view = impl_->BuildView();
+    const auto& view = impl_->View();
     const auto renderCamera = impl_->Camera(camera);
     impl_->backend->BeginFrame();
     impl_->backend->Submit(renderCamera, view);
@@ -531,11 +786,10 @@ std::optional<SelectionMeshHit> QtRenderHost::PickSnapTarget(
     if (drag.SceneId() != LoadedSceneId() || !impl_->status.backendReady) return {};
     const auto pick = impl_->TraceMesh(ray, camera, &drag);
     if (!pick) return {};
-    auto source = LayoutMesh(impl_->snapshot.entities[pick->index],
-                             static_cast<std::uint32_t>(pick->index));
-    if (!source) return {};
-    source->world = impl_->entities[pick->index].world;
-    return SelectionMeshHit{*source, pick->hit};
+    const auto& entity = impl_->entities[pick->index];
+    const auto source = Impl::VertexSource(entity.pickMesh.get(), entity.world,
+                                           static_cast<std::uint32_t>(pick->index));
+    return SelectionMeshHit{source, pick->hit};
 }
 
 std::optional<std::string> QtRenderHost::Pick(float x, float y, const ViewportCamera& camera) const
@@ -546,16 +800,18 @@ std::optional<std::string> QtRenderHost::Pick(float x, float y, const ViewportCa
 }
 void QtRenderHost::SetHighlightedSelection(const std::vector<SelectableId>& selection)
 {
-    impl_->highlighted.clear();
-    impl_->highlighted.reserve(selection.size());
-    impl_->highlighted.insert(selection.begin(), selection.end());
+    impl_->SetHighlights(std::unordered_set<SelectableId>(selection.begin(), selection.end()));
 }
 void QtRenderHost::SetHighlightedEntity(std::string id)
 {
-    impl_->highlighted.clear();
-    if (!id.empty()) impl_->highlighted.insert(SceneSelectionId(impl_->snapshot.sceneId, id));
+    if (id.empty()) impl_->SetHighlights({});
+    else impl_->SetHighlights({SceneSelectionId(impl_->snapshot.sceneId, id)});
 }
-void QtRenderHost::SetPreviewSunEnabled(bool enabled) noexcept { impl_->previewSun = enabled; }
+void QtRenderHost::SetPreviewSunEnabled(bool enabled) noexcept
+{
+    if (impl_->previewSun != enabled) impl_->cachedView.reset();
+    impl_->previewSun = enabled;
+}
 bool QtRenderHost::PreviewSunEnabled() const noexcept { return impl_->previewSun; }
 SagaEngine::Graphics::GraphicsGpuTimingReport QtRenderHost::GpuTimings() const
 {

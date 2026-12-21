@@ -83,6 +83,7 @@ internal sealed record VerifiedPackageGraph
 {
     public ProjectLoadResult Project { get; init; } = new();
     public string DistributionRoot { get; init; } = "";
+    public IReadOnlyList<LocalDataPackage> LocalData { get; init; } = [];
     public SagaPackageLock Lock { get; init; } = new();
     public VerifiedRuntimeBridge RuntimeBridge { get; init; } = new();
     public IReadOnlyList<SagaProjectKit.Core.ProjectDiagnostic> Diagnostics { get; init; } = [];
@@ -202,6 +203,11 @@ internal static class PackageResolutionService
         if (verified.Status != "Passed")
             return verified with { Command = "generation-refresh" };
         var graph = BuildGraph(projectInput, engineRoot, runtimeBridgePath);
+        if (!graph.Passed || graph.Lock.GraphHash != verified.GraphHash ||
+            graph.Lock.ProjectHash != verified.ProjectHash)
+            return Report("generation-refresh", graph, lockPath, generatedOutputRoot,
+                [.. graph.Diagnostics, Error("Package.Generation.InputsChanged", projectInput,
+                    "The project or its packages changed after verification.")]);
         try
         {
             PackageGenerationPublisher.Publish(graph, lockPath, generatedOutputRoot,
@@ -266,6 +272,16 @@ internal static class PackageResolutionService
                 diagnostics.Add(Error("Package.Lock.ProjectChanged", lockPath,
                     "The project file changed since the lock was written; its dependencies did not."));
             }
+            // Automatic engine relocking must never approve edited project data.
+            foreach (var local in graph.LocalData)
+            {
+                var entry = local.Package;
+                if (!existing.Packages.Any(item => item.PackageId == entry.PackageId &&
+                    item.Version == entry.Version && item.Trust == LocalDataPackage.Trust &&
+                    item.SourceIdentity == entry.SourceIdentity && item.SourceHash == entry.SourceHash))
+                    diagnostics.Add(Error("Package.Lock.LocalSourceChanged", entry.PackageId,
+                        "Local package contents changed. Review and resolve the project explicitly."));
+            }
             var existingArtifacts = new Dictionary<string, LockedArtifact>(StringComparer.Ordinal);
             foreach (var artifact in existing.Packages.SelectMany(package => package.Artifacts))
             {
@@ -306,11 +322,35 @@ internal static class PackageResolutionService
         var runtimeBridge = ReadRuntimeBridge(runtimeBridgePath, diagnostics);
         var distributionRoot = Path.GetFullPath(Path.Combine(ResolveEngineRoot(engineRoot), "Engine", "Distribution"));
         var packages = new List<LockedPackage>();
+        var localData = new List<LocalDataPackage>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
         if (project.Manifest is not null)
         {
             foreach (var intent in project.Manifest.Dependencies.OrderBy(item => item.PackageId, StringComparer.Ordinal))
             {
-                ResolveDependency(intent, distributionRoot, runtimeBridge, packages, diagnostics);
+                if (!visited.Add(intent.PackageId))
+                {
+                    diagnostics.Add(Error("Package.Resolve.DuplicatePackage", intent.PackageId,
+                        "Declare each package once and list all required modules together."));
+                    continue;
+                }
+                if (intent.Source is null)
+                {
+                    ResolveDependency(intent, distributionRoot, runtimeBridge, packages, diagnostics);
+                    continue;
+                }
+                try
+                {
+                    var library = LocalDataPackage.Load(project.ProjectRoot, intent);
+                    localData.Add(library);
+                    packages.Add(library.Package);
+                }
+                catch (Exception exception) when (exception is IOException or InvalidDataException or
+                    JsonException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    diagnostics.Add(Error("Package.Local.Invalid", intent.PackageId ?? "",
+                        exception.Message));
+                }
             }
         }
         var orderedPackages = packages.OrderBy(item => item.PackageId, StringComparer.Ordinal)
@@ -322,10 +362,8 @@ internal static class PackageResolutionService
         ValidateRuntimeBackedOwnership(orderedPackages, distributionRoot, diagnostics);
         var intentPayload = project.Manifest?.Dependencies
             .OrderBy(item => item.PackageId, StringComparer.Ordinal)
-            .Select(item => new
+            .Select(item => item with
             {
-                item.PackageId,
-                item.Version,
                 Modules = item.Modules.OrderBy(module => module, StringComparer.Ordinal).ToArray(),
             }).ToArray() ?? [];
         var intentHash = CanonicalJson.Hash(CanonicalJson.Serialize(intentPayload));
@@ -339,6 +377,7 @@ internal static class PackageResolutionService
         {
             Project = project,
             DistributionRoot = Normalize(distributionRoot),
+            LocalData = localData,
             Lock = new SagaPackageLock
             {
                 ProjectId = project.Manifest?.ProjectId ?? "",
@@ -493,6 +532,12 @@ internal static class PackageResolutionService
             if (!entries.ContainsKey(required))
                 diagnostics.Add(Error("Package.Generation.FileMissing", required,
                     "Selected package generation is incomplete."));
+
+        var hasLocalFile = entries.TryGetValue(LocalDataPackage.Output, out var localFile);
+        if (graph.LocalData.Count == 0 ? hasLocalFile :
+            localFile?.Hash != CanonicalJson.Hash(LocalDataPackage.Serialize(graph)))
+            diagnostics.Add(Error("Package.Generation.LocalDataMismatch", LocalDataPackage.Output,
+                "The selected data modules do not match the verified package graph."));
 
         if (trackedLock is null || !entries.ContainsKey("SagaPackage.lock")) return;
         var generationLockPath = Path.Combine(generationRoot, "SagaPackage.lock");
@@ -850,6 +895,7 @@ internal static class PackageResolutionService
         foreach (var package in graph.Lock.Packages
                      .OrderBy(item => item.PackageId, StringComparer.Ordinal))
         {
+            if (package.Trust == LocalDataPackage.Trust) continue;
             var packageManifestPath = Path.Combine(graph.DistributionRoot,
                 "Packages", package.PackageId, package.Version, "package.json");
             var manifest = JsonSerializer.Deserialize<BuiltinPackageManifest>(

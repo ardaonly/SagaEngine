@@ -22,6 +22,11 @@ struct PackagesPanelRow final
     std::string trust;
     bool canEnable = false;
     bool canDisable = false;
+    bool enabled = false;
+    bool required = false;
+    std::string origin;
+    std::vector<std::string> previewBlockApiIds;
+    std::string localSourceHash;
 
     bool operator==(const PackagesPanelRow&) const = default;
 };

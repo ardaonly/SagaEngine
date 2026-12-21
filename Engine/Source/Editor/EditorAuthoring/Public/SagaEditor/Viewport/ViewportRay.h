@@ -121,14 +121,19 @@ struct MeshSurfaceHit
     SagaEngine::Math::Vec3 weights;
 };
 
+/// Conservative world bounds using the full affine basis. An invalid result
+/// cannot be used to discard geometry.
+[[nodiscard]] std::optional<SagaEngine::Math::Aabb3> ViewportWorldBounds(
+    const SagaEngine::Math::Aabb3& local, const SagaEngine::Math::AffineTransform& world) noexcept;
+
 /// A single local-space mesh shared by every instance of an editor asset.
 class ViewportPickMesh
 {
 public:
     using Vec3 = SagaEngine::Math::Vec3;
     ViewportPickMesh(std::vector<Vec3> positions, std::vector<std::uint32_t> indices);
-    [[nodiscard]] const std::optional<SagaEngine::Math::Aabb3>& LocalBounds() const noexcept
-    { return localBounds_; }
+    [[nodiscard]] std::optional<SagaEngine::Math::Aabb3> LocalBounds() const noexcept
+    { return mesh_.LocalBounds(); }
     [[nodiscard]] std::span<const Vec3> Positions() const noexcept { return mesh_.Positions(); }
     [[nodiscard]] std::span<const std::uint32_t> Indices() const noexcept { return mesh_.Indices(); }
     [[nodiscard]] std::optional<MeshSurfaceHit> Intersect(const ViewportRay& ray,
@@ -136,7 +141,6 @@ public:
 
 private:
     SagaEngine::Math::TriangleBvh mesh_;
-    std::optional<SagaEngine::Math::Aabb3> localBounds_;
 };
 
 } // namespace SagaEditor

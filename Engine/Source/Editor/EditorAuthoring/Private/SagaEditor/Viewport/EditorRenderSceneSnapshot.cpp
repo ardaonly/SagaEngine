@@ -50,7 +50,7 @@ EditorRenderSceneSnapshotResult BuildEditorRenderSceneSnapshot(const SceneDocume
 
 EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const SceneDocument& document)
 {
-    // Only decoded component properties survive edits. Never cache world poses by entity ID.
+    rebuilt_ = 0;
     parseCount_ = 0;
     for (auto& pair : meshes_) pair.second.used = false;
     for (auto& pair : lights_) pair.second.used = false;
@@ -80,6 +80,11 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
     auto& state = states_;
     auto& world = transforms_;
     auto& path = path_;
+    const bool reuse = posesValid_ && inputs_.size() == entities.size() &&
+                       world.size() == entities.size();
+    // A failed traversal must never publish a partially updated cache.
+    posesValid_ = false;
+    inputs_.resize(entities.size());
     state.assign(entities.size(), State::Unseen);
     world.resize(entities.size());
     for (std::size_t i = 0; i < entities.size(); ++i)
@@ -92,7 +97,9 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
             state[cursor] = State::Visiting;
             const auto& parentId = entities[cursor].parentEntityId;
             if (!parentId) break;
-            const auto* parent = document.FindEntity(*parentId);
+            const auto saved = inputs_[cursor].parent;
+            const auto* parent = reuse && saved < entities.size() && entities[saved].entityId == *parentId
+                ? &entities[saved] : document.FindEntity(*parentId);
             if (!parent)
             {
                 meshes_.clear();
@@ -112,9 +119,23 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
         for (auto it = path.rbegin(); it != path.rend(); ++it)
         {
             const auto& node = entities[*it];
-            const AffineTransform local = LocalTransform(node);
-            world[*it] = node.parentEntityId ? world[cursor].CombineWith(local) : local;
-            state[*it] = State::Done;
+            const auto local = LocalTransform(node);
+            const auto parent = node.parentEntityId ? cursor : entities.size();
+            auto& input = inputs_[*it];
+            // An unchanged parent slot is sufficient only if its own inputs were reused.
+            if (reuse && input.parent == parent && input.local == local &&
+                (!node.parentEntityId || state[parent] == State::Reused))
+            {
+                state[*it] = State::Reused;
+            }
+            else
+            {
+                const AffineTransform affine = local;
+                world[*it] = node.parentEntityId ? world[parent].CombineWith(affine) : affine;
+                input = {local, parent};
+                state[*it] = State::Rebuilt;
+                ++rebuilt_;
+            }
             cursor = *it;
         }
         const auto& entity = entities[i];
@@ -170,6 +191,7 @@ EditorRenderSceneSnapshotResult EditorRenderSceneSnapshotBuilder::Build(const Sc
     { return left.sceneEntityId < right.sceneEntityId; };
     if (!std::is_sorted(rendered.begin(), rendered.end(), byId))
         std::sort(rendered.begin(), rendered.end(), byId);
+    posesValid_ = result.Succeeded();
     return result;
 }
 

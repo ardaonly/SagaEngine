@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -169,4 +170,125 @@ TEST(SceneDocumentTests, TwoDimensionalScenesCheckTheirSettings)
     ASSERT_FALSE(document.Diagnostics().empty());
     EXPECT_EQ(document.Diagnostics().front().code, "Scene.DimensionInvalid");
     std::filesystem::remove(path);
+}
+
+namespace
+{
+class SceneTreeAppendTests : public ::testing::Test
+{
+protected:
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() /
+        ("saga-tree-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const std::filesystem::path file = folder / "Test.sagascene";
+    SagaEditor::SceneDocument scene{file};
+
+    void SetUp() override
+    {
+        std::filesystem::create_directories(folder);
+        std::ofstream(file) << R"({"schemaVersion":2,"sceneId":"test","dimension":"2D","entities":[)"
+            R"({"entityId":"a","name":"Original","components":[{"type":"Transform",)"
+            R"("position":[1,2,3],"rotation":[0,0,0,1],"scale":[1,1,1]}]}]})";
+        ASSERT_TRUE(scene.Load());
+    }
+
+    void TearDown() override
+    {
+        (void)scene.DiscardRecovery();
+        std::filesystem::remove_all(folder);
+    }
+};
+
+TEST_F(SceneTreeAppendTests, RejectedSuffixLeavesNoRowsIdsHistoryOrNotifications)
+{
+    const auto revision = scene.Snapshot().inMemoryRevision;
+    int changes = 0;
+    const auto subscription = scene.SubscribeChanges([&] { ++changes; });
+    EXPECT_FALSE(scene.CreateEntityTree("a", R"([{"name":"A","components":[]},
+        {"name":"Bad","parent":0,"components":[{"type":"Transform","position":[0]}]}])"));
+    ASSERT_FALSE(scene.Diagnostics().empty());
+    EXPECT_EQ(scene.Diagnostics().front().code, "Scene.TransformInvalid");
+    EXPECT_FALSE(scene.CreateEntityTree("a", R"([{"name":"A","components":[]},
+        {"name":"Bad","parent":1,"components":[]}])"));
+    EXPECT_EQ(scene.Snapshot().inMemoryRevision, revision);
+    EXPECT_FALSE(scene.Snapshot().dirty);
+    EXPECT_FALSE(scene.CanUndo());
+    EXPECT_EQ(changes, 0);
+    EXPECT_EQ(scene.Entities().size(), 1u);
+    EXPECT_FALSE(scene.FindEntity("a-2"));
+
+    const auto group = scene.CreateEntityTree("a", R"([{"name":"A","components":[]}])");
+    ASSERT_TRUE(group);
+    EXPECT_EQ(*group, "a-2");
+    EXPECT_EQ(changes, 1);
+    scene.UnsubscribeChanges(subscription);
+    ASSERT_TRUE(scene.Undo());
+    EXPECT_FALSE(scene.CanUndo());
+    EXPECT_FALSE(scene.Snapshot().dirty);
+    EXPECT_EQ(scene.Entities().size(), 1u);
+}
+
+TEST_F(SceneTreeAppendTests, ReallocationReindexesBothOldAndNewIdsBeforeNotifying)
+{
+    std::size_t changes = 0;
+    const auto subscription = scene.SubscribeChanges([&]
+    {
+        ++changes;
+        for (const auto& entity : scene.Entities())
+            EXPECT_EQ(scene.FindEntity(entity.entityId), &entity);
+    });
+    ASSERT_TRUE(scene.FindEntity("a"));
+    ASSERT_FALSE(scene.FindEntity("a")->components.empty());
+    const auto original = scene.FindEntity("a")->components.front().canonicalProperties;
+    std::string tree = R"([{"name":"Group","components":[]})";
+    for (int i = 0; i < 1024; ++i)
+        tree += R"(,{"name":"Oak )" + std::to_string(i) + R"(","parent":0,"components":[]})";
+    tree += "]";
+    ASSERT_TRUE(scene.CreateEntityTree("a", tree));
+    ASSERT_TRUE(scene.CreateEntityTree("a", tree));
+    EXPECT_EQ(changes, 2u);
+    EXPECT_EQ(scene.Entities().size(), 2051u);
+    ASSERT_TRUE(scene.FindEntity("oak-1023-2"));
+    EXPECT_EQ(scene.FindEntity("oak-1023-2")->parentEntityId, "group-2");
+    ASSERT_TRUE(scene.Undo());
+    EXPECT_FALSE(scene.FindEntity("group-2"));
+    EXPECT_TRUE(scene.FindEntity("oak-1023"));
+    ASSERT_TRUE(scene.Redo());
+    EXPECT_EQ(changes, 4u);
+    scene.UnsubscribeChanges(subscription);
+    ASSERT_EQ(scene.Save(), SagaEditor::DocumentSaveStatus::Saved);
+    SagaEditor::SceneDocument reopened(file);
+    ASSERT_TRUE(reopened.Load());
+    EXPECT_EQ(reopened.Dimension(), SagaEditor::SceneDimension::TwoD);
+    ASSERT_EQ(reopened.Entities().size(), scene.Entities().size());
+    ASSERT_TRUE(reopened.FindEntity("a"));
+    EXPECT_EQ(reopened.FindEntity("a")->components.front().canonicalProperties, original);
+    for (const auto& entity : scene.Entities())
+    {
+        const auto* saved = reopened.FindEntity(entity.entityId);
+        ASSERT_TRUE(saved);
+        EXPECT_EQ(saved->parentEntityId, entity.parentEntityId);
+    }
+}
+
+TEST_F(SceneTreeAppendTests, ObserverCanStartAnotherEditAfterTheAppend)
+{
+    int callbacks = 0;
+    const auto subscription = scene.SubscribeChanges([&]
+    {
+        if (++callbacks == 1)
+        {
+            ASSERT_TRUE(scene.FindEntity("oak"));
+            EXPECT_TRUE(scene.RenameEntity("oak", "Pine"));
+        }
+    });
+    ASSERT_TRUE(scene.CreateEntityTree("a", R"([{"name":"Oak","components":[]}])"));
+    scene.UnsubscribeChanges(subscription);
+    EXPECT_EQ(callbacks, 2);
+    ASSERT_TRUE(scene.FindEntity("oak"));
+    EXPECT_EQ(scene.FindEntity("oak")->name, "Pine");
+    ASSERT_TRUE(scene.Undo());
+    EXPECT_EQ(scene.FindEntity("oak")->name, "Oak");
+    ASSERT_TRUE(scene.Undo());
+    EXPECT_FALSE(scene.FindEntity("oak"));
+}
 }

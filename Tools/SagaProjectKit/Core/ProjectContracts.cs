@@ -46,6 +46,10 @@ public sealed record ProjectReference
 
 public sealed record ProjectDependency
 {
+    // Omitted for built-ins so their serialized intent remains byte-compatible.
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Source { get; init; }
     public string PackageId { get; init; } = "";
     public string Version { get; init; } = "";
     public IReadOnlyList<string> Modules { get; init; } = [];

@@ -71,6 +71,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTreeWidget>
+#include <QWindow>
 
 #include <algorithm>
 #include <chrono>
@@ -349,8 +350,9 @@ TEST(QtAuthoringPanelsTests, ViewportFlightStartsUnderPointerAndStopsOnFocusLoss
     SagaEditor::WorldViewportPanel viewport;
     viewport.OnInit();
     auto* surface = viewport.Widget();
-    surface->setParent(&owner);
-    surface->setGeometry(0, 50, 640, 400);
+    auto* frame = viewport.DockWidget();
+    frame->setParent(&owner);
+    frame->setGeometry(0, 50, 640, 400);
     owner.show();
     owner.activateWindow();
     const auto pump = [](int milliseconds)
@@ -364,7 +366,7 @@ TEST(QtAuthoringPanelsTests, ViewportFlightStartsUnderPointerAndStopsOnFocusLoss
         } while (clock.elapsed() < milliseconds);
     };
     pump(30);
-    const auto sendKey = [](QWidget* target, QEvent::Type type, Qt::Key code,
+    const auto sendKey = [](QObject* target, QEvent::Type type, Qt::Key code,
                             Qt::KeyboardModifiers modifiers = Qt::NoModifier)
     {
         QKeyEvent event(type, code, modifiers, code == Qt::Key_W ? QStringLiteral("w") : QString());
@@ -407,6 +409,33 @@ TEST(QtAuthoringPanelsTests, ViewportFlightStartsUnderPointerAndStopsOnFocusLoss
     pump(45);
     EXPECT_EQ(viewport.GetCameraPose().pivot, blurred);
     sendKey(&search, QEvent::KeyRelease, Qt::Key_D);
+
+    frame->setFocus();
+    ASSERT_TRUE(surface->hasFocus());
+    search.setFocus();
+    const QPointF at(40, 40);
+    for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease})
+    {
+        QMouseEvent mouse(type, at, surface->mapToGlobal(at), Qt::LeftButton,
+            type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(surface, &mouse);
+    }
+    ASSERT_TRUE(surface->hasFocus());
+    auto* window = owner.windowHandle();
+    ASSERT_NE(window, nullptr);
+    for (auto key : {Qt::Key_W, Qt::Key_A, Qt::Key_S, Qt::Key_D})
+    {
+        const auto before = viewport.GetCameraPose().pivot;
+        sendKey(window, QEvent::KeyPress, key);
+        pump(80);
+        sendKey(window, QEvent::KeyRelease, key);
+        const auto after = viewport.GetCameraPose().pivot;
+        const int axis = key == Qt::Key_A || key == Qt::Key_D ? 0 : 2;
+        const float sign = key == Qt::Key_W || key == Qt::Key_A ? -1.f : 1.f;
+        EXPECT_GT(sign * (after[axis] - before[axis]), 0.f);
+        pump(45);
+        EXPECT_EQ(viewport.GetCameraPose().pivot, after);
+    }
 
     viewport.SetViewportMode(SagaEditor::ViewportMode::Front);
     sidebar.setFocus();

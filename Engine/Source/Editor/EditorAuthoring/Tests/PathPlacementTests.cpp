@@ -492,6 +492,42 @@ TEST_F(ObjectBrushTests, UsesVisibleMeshNormalAndRejectsSteepFacesAndMisses)
     EXPECT_LT((world.TransformVector(Vec3::Up()).Normalized() - face->normal).Length(), 0.0001f);
 }
 
+TEST_F(ObjectBrushTests, PriorStrokeUsesCurrentWorldPivotsAndSkipsDescendants)
+{
+    BrushSettings settings;
+    settings.samples = 1;
+    settings.spacing = 2;
+    ObjectBrush first(scene, lampPalette, settings);
+    const auto pick = [&](float x, float z) { return first.OnPlane({{x,50,z}, {0,-1,0}}); };
+    first.Trace(-8, 12, pick);
+    std::string error;
+    const auto id = first.Commit(scene, history, error);
+    ASSERT_TRUE(id) << error;
+    const std::string groups[] = {*id};
+    const auto allowed = [&](float x, float z)
+    {
+        ObjectBrush brush(scene, lampPalette, settings, groups);
+        brush.Trace(x, z, pick);
+        return !brush.Points().empty();
+    };
+    EXPECT_FALSE(allowed(-8, 12));
+    EXPECT_FALSE(allowed(-9, 11));
+    EXPECT_TRUE(allowed(-10, 12));
+    ASSERT_TRUE(scene.FindEntity(*id));
+    auto moved = *scene.FindEntity(*id)->transform;
+    moved.position[0] += 20;
+    ASSERT_TRUE(scene.SetTransform(*id, moved));
+    EXPECT_TRUE(allowed(-8, 12));
+    EXPECT_FALSE(allowed(12, 12));
+    ASSERT_TRUE(scene.FindEntity("bulb-1"));
+    auto light = *scene.FindEntity("bulb-1")->transform;
+    light.position[0] += 10;
+    ASSERT_TRUE(scene.SetTransform("bulb-1", light));
+    EXPECT_TRUE(allowed(32, 12));
+    ASSERT_TRUE(scene.DeleteEntities({*id}));
+    EXPECT_TRUE(allowed(12, 12));
+}
+
 TEST_F(ObjectBrushTests, FlatSpacingIncludesYAndPreservesDepth)
 {
     ASSERT_TRUE(scene.SetDimension(SceneDimension::TwoD));

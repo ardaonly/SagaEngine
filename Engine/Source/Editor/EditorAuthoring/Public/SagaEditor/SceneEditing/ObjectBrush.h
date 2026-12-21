@@ -28,8 +28,9 @@ class ObjectBrush final : public PropPlacement
 {
 public:
     using Picker = std::function<std::optional<GizmoSurface>(float, float)>;
+    /// Optional IDs returned by earlier commits in this paint session.
     ObjectBrush(const SceneDocument& scene, std::span<const std::string_view> sources,
-                BrushSettings settings);
+                BrushSettings settings, std::span<const std::string> previousGroups = {});
     ~ObjectBrush();
 
     [[nodiscard]] std::optional<GizmoSurface> OnPlane(const ViewportRay& ray) const;

@@ -12,9 +12,14 @@ internal sealed record PackageModuleCatalogEntry
     public string Module { get; init; } = "";
     public bool Enabled { get; init; }
     public string RuntimeReadiness { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition =
+        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? LocalSourceHash { get; init; }
     public IReadOnlyList<string> ArtifactKinds { get; init; } = [];
     public IReadOnlyList<string> ApiSurfaces { get; init; } = [];
     public IReadOnlyList<string> BlocksSurfaces { get; init; } = [];
+    // Discovery metadata only. Never publish disabled modules to the palette.
+    public IReadOnlyList<string> PreviewBlockApiIds { get; init; } = [];
     public IReadOnlyList<string> Capabilities { get; init; } = [];
     public string License { get; init; } = "";
     public string Trust { get; init; } = "";
@@ -53,6 +58,14 @@ internal static class PackageInspectionService
             engineRoot, runtimeBridgePath, projectRoot);
         var diagnostics = verification.Diagnostics.ToList();
         var modules = new List<PackageModuleCatalogEntry>();
+        if (verification.Status == "Passed" && (!graph.Passed ||
+            graph.Lock.GraphHash != verification.GraphHash ||
+            graph.Lock.ProjectHash != verification.ProjectHash))
+            diagnostics.Add(new ProjectDiagnostic
+            {
+                Code = "Package.Inspect.InputsChanged", Path = projectInput,
+                Message = "Package inputs changed during inspection.",
+            });
         var distributionRoot = Path.Combine(ResolveEngineRoot(engineRoot),
             "Engine", "Distribution");
         var packageRoot = Path.Combine(distributionRoot, "Packages");
@@ -86,6 +99,7 @@ internal static class PackageInspectionService
                             artifact.Module == module).ToArray();
                         var surfaces = new List<string>();
                         var blocks = new List<string>();
+                        var preview = new SortedSet<string>(StringComparer.Ordinal);
                         var capabilities = new HashSet<string>(
                             StringComparer.Ordinal);
                         var readiness = new HashSet<string>(
@@ -108,10 +122,14 @@ internal static class PackageInspectionService
                             {
                                 capabilities.Add(api.GetProperty("capability")
                                     .GetString() ?? "");
-                                if (enabled &&
-                                    api.GetProperty("blockProjection")
-                                        .GetString() == "Supported")
-                                    blocks.Add(surface);
+                                if (api.GetProperty("blockProjection").GetString() != "Supported")
+                                    continue;
+                                if (enabled) blocks.Add(surface);
+                                if (api.TryGetProperty("visibility", out var visibility) &&
+                                    visibility.GetString() == "Public" &&
+                                    api.TryGetProperty("apiId", out var id) &&
+                                    id.GetString() is { Length: > 0 } apiId)
+                                    preview.Add(apiId);
                             }
                         }
                         modules.Add(new PackageModuleCatalogEntry
@@ -133,6 +151,7 @@ internal static class PackageInspectionService
                             BlocksSurfaces = blocks.Distinct(StringComparer.Ordinal)
                                 .OrderBy(item => item, StringComparer.Ordinal)
                                 .ToArray(),
+                            PreviewBlockApiIds = preview.ToArray(),
                             Capabilities = capabilities.OrderBy(item => item,
                                 StringComparer.Ordinal).ToArray(),
                             License = manifest.License,
@@ -163,6 +182,9 @@ internal static class PackageInspectionService
                 Message = "Engine package distribution is missing.",
             });
         }
+
+        if (!diagnostics.Any(item => item.Severity == "Error"))
+            AppendLocalLibraries(graph, modules, diagnostics);
 
         var generationId = "";
         var generationHash = "";
@@ -209,6 +231,73 @@ internal static class PackageInspectionService
                 .ThenBy(item => item.Module, StringComparer.Ordinal).ToArray(),
             Diagnostics = sorted,
         };
+    }
+
+    private static void AppendLocalLibraries(VerifiedPackageGraph graph,
+        List<PackageModuleCatalogEntry> modules, List<ProjectDiagnostic> diagnostics)
+    {
+        var seen = modules.Select(item => item.PackageId).ToHashSet(StringComparer.Ordinal);
+        void Append(LocalDataPackage library)
+        {
+            var package = library.Package;
+            if (!seen.Add(package.PackageId)) return;
+            foreach (var id in library.AvailableModules)
+                modules.Add(new PackageModuleCatalogEntry
+                {
+                    PackageId = package.PackageId, Version = package.Version, Module = id,
+                    Enabled = library.Selected.ContainsKey(id), Trust = package.Trust,
+                    License = package.License, Origin = package.SourceIdentity,
+                    RuntimeReadiness = "DataOnly", LocalSourceHash = package.SourceHash,
+                    ArtifactKinds = ["localData"],
+                });
+        }
+
+        void Warn(string path, string message) => diagnostics.Add(new ProjectDiagnostic
+        {
+            Severity = "Warning", Code = "Package.Inspect.LocalSkipped",
+            Path = path, Message = message,
+        });
+
+        // Pinned packages have already passed lock verification. Always show them,
+        // even if enumeration fails. A removed dependency must still be
+        // discoverable by the candidate inspector and by Undo.
+        foreach (var library in graph.LocalData) Append(library);
+        var root = graph.Project.ProjectRoot;
+        var folder = new DirectoryInfo(Path.Combine(root, "Packages"));
+        if (!folder.Exists) return;
+        try
+        {
+            if ((folder.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                Warn("Packages", "Linked package directories are not inspected.");
+                return;
+            }
+            // Report rows and diagnostics are sorted once, after discovery.
+            foreach (var dir in folder.EnumerateDirectories())
+            {
+                if (seen.Contains(dir.Name)) continue;
+                var path = $"Packages/{dir.Name}/package.json";
+                try
+                {
+                    if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        Warn(path, "Linked package directories are not inspected.");
+                        continue;
+                    }
+                    if (!File.Exists(Path.Combine(dir.FullName, "package.json"))) continue;
+                    Append(LocalDataPackage.Discover(root, dir.Name));
+                }
+                catch (Exception exception) when (exception is IOException or InvalidDataException or
+                    JsonException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    Warn(path, exception.Message);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Warn("Packages", exception.Message);
+        }
     }
 
     private static string ResolveEngineRoot(string input)
