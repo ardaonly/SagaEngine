@@ -15,6 +15,7 @@
 #include <utility>
 
 class QComboBox;
+class QFrame;
 class QHBoxLayout;
 class QLayout;
 class QLabel;
@@ -105,6 +106,8 @@ public:
     [[nodiscard]] bool PaletteSideList() const noexcept { return sideList_; }
     /// Shows "Add package" under the side list's blocks; empty hides it.
     void SetOpenPackages(std::function<void()> open);
+    /// A 2D scene: the angle dial is drawn as on the screen, not from above.
+    void SetSceneTwoDimensional(bool twoDimensional);
 
     /// Where the creator dragged each event's stack of blocks on the canvas,
     /// by event id. Events without a place stay in the column on the left.
@@ -116,7 +119,15 @@ public:
     /// Puts every stack back in the column on the left.
     void TidyUp();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
+    /// Quick's value panel beside a chosen number: what it is, its value
+    /// with its unit, and a slider across a usual range.
+    void ShowValuePanel(const std::string& ownerId, int slot);
+    void PlaceValuePanel();
+    void HideValuePanel();
     void Rebuild();
     void ApplyChrome();
     void BuildChips();
@@ -157,6 +168,11 @@ private:
     QVBoxLayout* categoryListLayout_ = nullptr;
     QToolButton* addPackage_ = nullptr;
     QWidget* chipsRule_ = nullptr;
+    QFrame* valuePanel_ = nullptr;
+    QWidget* valueLink_ = nullptr;
+    std::string valueOwner_;
+    int valueSlot_ = -1;
+    bool twoD_ = false;
     std::string paletteCategory_;
     QString paletteFilter_;
     QLineEdit* paletteSearch_ = nullptr;

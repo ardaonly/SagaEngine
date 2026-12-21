@@ -828,6 +828,8 @@ void EditorShell::ShowBlocksPage()
     if (!m_window || !m_codeBoxPanel) return;
     m_codeBoxPanel->SetOpenPackages([this]
     { (void)m_host->GetCommandDispatcher().Dispatch("saga.command.view.packages"); });
+    const auto* scene = m_host->GetDocumentWorkspace().ActiveScene();
+    m_codeBoxPanel->SetSceneTwoDimensional(scene && scene->Dimension() == SceneDimension::TwoD);
     m_codeBoxPanel->PresentAsPage(SelectedObjectName(), [this] { LeaveBlocksPage(); });
     m_window->ShowPanelAsPage(m_codeBoxPanel->GetPanelId());
 }

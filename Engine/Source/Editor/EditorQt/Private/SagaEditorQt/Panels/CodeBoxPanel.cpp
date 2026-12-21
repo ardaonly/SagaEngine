@@ -1515,6 +1515,11 @@ bool CodeBoxPanel::PresentedAsPage() const noexcept { return impl_->asPage; }
 
 void CodeBoxPanel::SetOpenPackages(std::function<void()> open) { impl_->blockCanvas->SetOpenPackages(std::move(open)); }
 
+void CodeBoxPanel::SetSceneTwoDimensional(bool twoDimensional)
+{
+    impl_->blockCanvas->SetSceneTwoDimensional(twoDimensional);
+}
+
 void CodeBoxPanel::RequestDefinition() { impl_->StartLanguageRequest("definition", true); }
 void CodeBoxPanel::RequestReferences() { impl_->StartLanguageRequest("references", true); }
 void CodeBoxPanel::RequestSymbols() { impl_->StartLanguageRequest("symbols", false); }

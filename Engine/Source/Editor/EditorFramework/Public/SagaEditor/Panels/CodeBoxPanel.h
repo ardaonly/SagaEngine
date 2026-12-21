@@ -75,6 +75,8 @@ public:
     [[nodiscard]] bool PresentedAsPage() const noexcept;
     /// Opens the packages from "Add package" under the page's palette.
     void SetOpenPackages(std::function<void()> open);
+    /// The open scene is 2D: a turn is drawn as on the screen, not from above.
+    void SetSceneTwoDimensional(bool twoDimensional);
 
 private:
     struct Impl;

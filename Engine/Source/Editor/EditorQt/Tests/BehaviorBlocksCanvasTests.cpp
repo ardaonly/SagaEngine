@@ -8,6 +8,9 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDoubleSpinBox>
+#include <QFocusEvent>
+#include <QSlider>
 #include <QEnterEvent>
 #include <QFrame>
 #include <QLabel>
@@ -552,4 +555,129 @@ TEST(BehaviorBlocksCanvasTests, QuicksPaletteListsTheCategoriesBesideTheBlocks)
     EXPECT_FALSE(list->isVisibleTo(&canvas));
     EXPECT_TRUE(Find<QWidget>(canvas, QStringLiteral("SagaBlocksChips"))->isVisibleTo(&canvas));
     EXPECT_NE(Find<QToolButton>(canvas, QStringLiteral("saga.blocks.chip.Motion")), nullptr);
+}
+
+TEST(BehaviorBlocksCanvasTests, AChosenMeasureInQuickOpensItsValuePanel)
+{
+    (void)Application();
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.resize(1200, 700);
+    canvas.SetPaletteSideList(true);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kProjection));
+    canvas.show();
+    QApplication::processEvents();
+    const auto choose = [&canvas](const char* name)
+    {
+        auto* line = Find<QLineEdit>(canvas, QString::fromLatin1(name));
+        EXPECT_NE(line, nullptr) << name;
+        if (!line) return;
+        QFocusEvent focus(QEvent::FocusIn);
+        QApplication::sendEvent(line, &focus);
+    };
+
+    choose("saga.blocks.slot.Door/@fields/speed.0");
+    auto* panel = Find<QFrame>(canvas, QStringLiteral("SagaBlocksValuePanel"));
+    ASSERT_NE(panel, nullptr);
+    EXPECT_TRUE(panel->isVisible());
+    EXPECT_EQ(Find<QLabel>(*panel, QStringLiteral("SagaBlocksValueTitle"))->text(), QStringLiteral("Speed"));
+    auto* box = Find<QDoubleSpinBox>(*panel, QStringLiteral("SagaBlocksValueBox"));
+    auto* slider = Find<QSlider>(*panel, QStringLiteral("SagaBlocksValueSlider"));
+    ASSERT_NE(box, nullptr);
+    ASSERT_NE(slider, nullptr);
+    EXPECT_DOUBLE_EQ(box->value(), 2.0);
+    EXPECT_EQ(slider->maximum(), 10) << "a round number about twice the value, at least 10";
+
+    box->setValue(4.0);
+    EXPECT_EQ(Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/@fields/speed.0"))->text(),
+              QStringLiteral("4")) << "the block shows the new number at once";
+    Q_EMIT box->editingFinished();
+    QApplication::processEvents();
+    ASSERT_EQ(applied.size(), 1u);
+    EXPECT_EQ(applied.back().kind, "setSlot");
+    EXPECT_EQ(applied.back().blockId, "Door/@fields/speed");
+    EXPECT_EQ(applied.back().slot, 0);
+    EXPECT_EQ(applied.back().value, "4");
+    slider->setValue(7);
+    QApplication::processEvents();
+    ASSERT_EQ(applied.size(), 2u);
+    EXPECT_EQ(applied.back().value, "7");
+
+    Find<QToolButton>(*panel, QStringLiteral("SagaBlocksValueClose"))->click();
+    EXPECT_FALSE(panel->isVisible());
+
+    // A value written as C#, and a bare x, y or z, have no panel.
+    choose("saga.blocks.slot.Door/OnUpdate/0.1");
+    EXPECT_FALSE(panel->isVisible());
+    choose("saga.blocks.slot.Door/OnUpdate/0.0");
+    EXPECT_FALSE(panel->isVisible()) << "x measures nothing on its own";
+    // Outside Quick a number is edited where it stands.
+    canvas.SetPaletteSideList(false);
+    QApplication::processEvents();
+    choose("saga.blocks.slot.Door/OnUpdate/0.0");
+    EXPECT_FALSE(panel->isVisible());
+}
+
+TEST(BehaviorBlocksCanvasTests, AnAngleInQuickTurnsOnADialDrawnFromAboveOrOnTheScreen)
+{
+    (void)Application();
+    constexpr const char* kFace = R"json({
+      "documentId": "door", "documentVersion": 1, "sourceHash": "sha256:x",
+      "behaviors": [{"type": "Door", "missingEvents": [], "variables": [], "events": [{
+        "id": "Door/OnStart", "event": "OnStart", "label": "When the game starts", "kind": "event", "startLine": 3,
+        "blocks": [{"id": "Door/OnStart/0", "templateId": "motion.face-direction", "category": "Motion",
+          "label": "face direction {degrees} degrees", "code": "Self.Rotation = Self.Rotation with { Y = 90 };",
+          "container": false, "bodies": [], "startLine": 5, "endLine": 5,
+          "words": [{"t": "w", "x": "face direction"}, {"t": "slot", "x": "90", "slot": 0}, {"t": "w", "x": "degrees"}],
+          "tokens": [{"t": "slot", "x": "", "slot": 0}],
+          "slots": [{"name": "degrees", "kind": "Number", "value": "90", "editable": true}]}]}]}],
+      "palette": [{"templateId": "motion.face-direction", "category": "Motion", "label": "face direction {degrees} degrees",
+        "code": "Self.Rotation = Self.Rotation with {{ Y = {0} }};", "container": false, "bodies": 0,
+        "description": "0 faces forward; the turn is around the up axis.",
+        "slots": [{"name": "degrees", "kind": "Number", "default": "90"}],
+        "words": [{"t": "w", "x": "face direction"}, {"t": "slot", "x": "", "slot": 0}], "tokens": []}]
+    })json";
+    SagaEditor::BehaviorBlocksCanvas canvas;
+    std::vector<SagaEditor::BehaviorBlockOperation> applied;
+    canvas.SetOperationHandler([&](const SagaEditor::BehaviorBlockOperation& operation)
+    { applied.push_back(operation); return std::string{}; });
+    canvas.SetTheme(SagaEditor::BlockTheme::SwissLabel);
+    canvas.resize(1200, 700);
+    canvas.SetPaletteSideList(true);
+    canvas.Present(SagaEditor::ParseBehaviorBlocksProjection(kFace));
+    canvas.show();
+    QApplication::processEvents();
+    auto* line = Find<QLineEdit>(canvas, QStringLiteral("saga.blocks.slot.Door/OnStart/0.0"));
+    ASSERT_NE(line, nullptr);
+    QFocusEvent focus(QEvent::FocusIn);
+    QApplication::sendEvent(line, &focus);
+
+    auto* panel = Find<QFrame>(canvas, QStringLiteral("SagaBlocksValuePanel"));
+    ASSERT_NE(panel, nullptr);
+    EXPECT_TRUE(panel->isVisible());
+    EXPECT_EQ(Find<QLabel>(*panel, QStringLiteral("SagaBlocksValueTitle"))->text(), QStringLiteral("Face direction"));
+    EXPECT_EQ(Find<QLabel>(*panel, QStringLiteral("SagaBlocksValueLabel"))->text(), QStringLiteral("Angle"));
+    EXPECT_NE(Find<QWidget>(*panel, QStringLiteral("SagaBlocksValueDial")), nullptr);
+    EXPECT_EQ(Find<QSlider>(*panel, QStringLiteral("SagaBlocksValueSlider")), nullptr) << "a turn has a dial, not a slider";
+    EXPECT_TRUE(Find<QLabel>(*panel, QStringLiteral("SagaBlocksValueCaption"))->text().startsWith(
+        QStringLiteral("Seen from above")));
+    EXPECT_DOUBLE_EQ(Find<QDoubleSpinBox>(*panel, QStringLiteral("SagaBlocksValueBox"))->value(), 90.0);
+
+    QToolButton* back = nullptr;
+    for (auto* preset : panel->findChildren<QToolButton*>(QStringLiteral("SagaBlocksValuePreset")))
+        if (preset->property("sagaPreset").toInt() == -90) back = preset;
+    ASSERT_NE(back, nullptr);
+    back->click();
+    QApplication::processEvents();
+    ASSERT_EQ(applied.size(), 1u);
+    EXPECT_EQ(applied.back().kind, "setSlot");
+    EXPECT_EQ(applied.back().value, "-90");
+    EXPECT_EQ(line->text(), QStringLiteral("-90"));
+
+    canvas.SetSceneTwoDimensional(true);
+    EXPECT_TRUE(Find<QLabel>(*panel, QStringLiteral("SagaBlocksValueCaption"))->text().startsWith(
+        QStringLiteral("As on the screen"))) << "a 2D scene turns on the screen";
 }
